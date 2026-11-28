@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+
+// Just enough of a DOM for ui/js/lead.js to build 领航's lines: elements, text, classes, events.
+class Node {
+  constructor() { this.parent = null; this.connected = false; }
+  get isConnected() { let node = this; while (node.parent) node = node.parent; return node.connected; }
+  replaceWith(next) { const list = this.parent.children; list[list.indexOf(this)] = next; next.parent = this.parent; this.parent = null; }
+}
+class Text extends Node {
+  constructor(text) { super(); this.text = text; }
+  get textContent() { return this.text; }
+}
+class Element extends Node {
+  constructor(tag) {
+    super();
+    this.tag = tag; this.children = []; this.attributes = {}; this.dataset = {}; this.style = {}; this.listeners = {};
+    const classes = new Set();
+    this.classList = { add: name => classes.add(name), contains: name => classes.has(name), toggle: (name, on) => (on ?? !classes.has(name)) ? classes.add(name) : classes.delete(name) };
+  }
+  append(...nodes) { for (const node of nodes) if (node !== null && node !== undefined && node !== false) { node.parent = this; this.children.push(node); } }
+  setAttribute(key, value) { this.attributes[key] = String(value); }
+  addEventListener(type, handler) { (this.listeners[type] ??= []).push(handler); }
+  click() { for (const handler of this.listeners.click ?? []) handler({ currentTarget: this }); }
+  get textContent() { return this.children.map(child => child.textContent).join(''); }
+  /** Every element under this one with the class. */
+  all(name) { return this.children.flatMap(child => child instanceof Element ? [...(child.classList.contains(name) ? [child] : []), ...child.all(name)] : []); }
+  one(name) { return this.all(name)[0]; }
+}
+const document = { createElement: tag => new Element(tag), createTextNode: text => new Text(text) };
+// core.js's h, on the fake DOM.
+const h = (tag, props, ...children) => {
+  const [name, ...rest] = tag.split(/(?=[.#])/);
+  const element = document.createElement(name || 'div');
+  for (const part of rest) if (part.startsWith('.')) element.classList.add(part.slice(1));
+  if (props && (typeof props !== 'object' || props instanceof Node || Array.isArray(props))) children.unshift(props);
+  else if (props) {
+    for (const [key, value] of Object.entries(props)) {
+      if (value === undefined || value === null || value === false) continue;
+      if (key === 'on') for (const [event, handler] of Object.entries(value)) element.addEventListener(event, handler);
+      else if (key === 'dataset') Object.assign(element.dataset, value);
+      else element.setAttribute(key, value);
+    }
+  }
+  for (const child of children.flat(Infinity)) if (child !== undefined && child !== null && child !== false) element.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  return element;
+};
+
+const load = get => {
+  const CF = { h, get, errorText: error => String(error?.message ?? error), findConversation: id => id === 'c1' ? { id, name: '修登录页样式' } : undefined };
+  runInNewContext(readFileSync(new URL('../ui/js/lead.js', import.meta.url), 'utf8'), { window: { CF }, document });
+  return CF.lead.process;
+};
+/** A line put on a connected page, as the thread holds it. */
+const mount = node => { const page = h('div'); page.connected = true; page.append(node); return page; };
+const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+
+const RUN = {
+  id: 'r1', startedAt: '2026-11-27T10:02:00.000Z', endedAt: '2026-11-27T10:02:21.400Z', ms: 21400, outcome: 'acted', items: ['d1'],
+  trigger: { type: 'permission', key: 'p:t:p', conversationId: 'c1', conversation: '修登录页样式', projectId: 'app', text: 'Bash：npm test -- auth' },
+  steps: [
+    { kind: 'tool', at: 1800, ms: 40, name: 'read_conversation', input: { conversation: 'c1' }, output: '用户：登录页按钮对不齐\nAI：改好了', size: 20 },
+    { kind: 'text', at: 6100, text: '只是跑测试，看一眼 test 脚本。' },
+    { kind: 'tool', at: 7200, ms: 900, name: 'run_command', input: { command: 'cat package.json' }, output: '"test": "vitest run"', size: 5000 },
+    { kind: 'tool', at: 9800, ms: 0, name: 'run_command', input: { command: 'rm -rf node_modules/.cache' }, output: '这条命令不能跑', size: 7, blocked: '要删除文件' },
+    { kind: 'tool', at: 21400, ms: 5, name: 'approve', input: { reason: '只是跑测试，符合规矩 r1' }, output: '做了', size: 2 },
+    { kind: 'text', at: 21400, text: '批了。', final: true },
+  ],
+};
+
+test('a thread line written before runs were kept gets no 怎么判断的', () => {
+  const process = load(() => { throw new Error('not read'); });
+  for (const item of [{ id: 'd0', type: 'did', action: 'approve' }, { id: 'n0', type: 'note', text: '以前' }, { id: 'u0', type: 'user', text: 'hi' }])
+    assert.equal(process(item), null, item.type);
+});
+
+test('怎么判断的 is folded until opened, then shows the run: event, looks with outputs folded, the blocked command, the action and its reason', async () => {
+  const asked = [];
+  const process = load(async path => { asked.push(path); return RUN; });
+  const page = mount(process({ id: 'd1', type: 'did', run: 'r1' }));
+  let why = page.children[0];
+  // Folded: one short line, nothing read yet.
+  assert.equal(why.one('lead-process'), undefined);
+  assert.equal(why.textContent, '›怎么判断的');
+  assert.deepEqual(asked, []);
+
+  why.one('lead-why-toggle').click();
+  await settle();
+  why = page.children[0];
+  assert.deepEqual(asked, ['lead/runs/r1']);
+  const steps = why.all('lead-st');
+  assert.deepEqual(steps.map(step => ['event', 'look', 'think', 'blocked', 'action'].find(kind => step.classList.contains(kind))), ['event', 'look', 'think', 'look', 'blocked', 'action']);
+  assert.match(steps[0].textContent, /收到等批准：Bash：npm test -- auth/);
+  assert.match(steps[1].textContent, /读对话「修登录页样式」/);
+  assert.match(steps[2].textContent, /只是跑测试/);
+  assert.match(steps[3].textContent, /查cat package\.json/);
+  assert.match(steps[4].textContent, /没跑：要删除文件/);
+  assert.match(steps[5].textContent, /批准/);
+  assert.equal(steps[5].one('reason').textContent, '只是跑测试，符合规矩 r1');
+  // Its last words are the line above: left out.
+  assert.doesNotMatch(why.textContent, /批了。/);
+  assert.match(why.one('foot').textContent, /共 6 步 · 21 秒 · 自己定了/);
+  assert.match(why.one('lead-why-toggle').textContent, /查了 2 处 · 21 秒/);
+
+  // Outputs are folded to their first line until asked for; a clipped one says so.
+  assert.equal(steps[3].all('more')[0].textContent, '看输出');
+  assert.equal(steps[3].one('sum').textContent, '→ "test": "vitest run"');
+  steps[3].one('more').click();
+  const opened = why.all('lead-st')[3];
+  assert.equal(opened.one('more').textContent, '收起输出');
+  const pre = opened.children.find(child => child.tag === 'pre');
+  assert.match(pre.textContent, /^"test": "vitest run"\n…（太长，只留了前 20 字，原文 5000 字）$/);
+
+  // Folded again: the run is not read twice.
+  why.one('lead-why-toggle').click();
+  assert.equal(page.children[0].one('lead-process'), undefined);
+  page.children[0].one('lead-why-toggle').click();
+  assert.ok(page.children[0].one('lead-process'));
+  assert.deepEqual(asked, ['lead/runs/r1']);
+});
+
+test('a run no longer kept says so in a line; one that could not be read is tried again', async () => {
+  const process = load(async path => { if (path.endsWith('gone')) throw new Error('过程记录已清理'); throw new Error('connection lost'); });
+  const gone = mount(process({ id: 'd2', type: 'did', run: 'gone' }));
+  gone.children[0].one('lead-why-toggle').click();
+  assert.equal(gone.children[0].one('lead-process').textContent, '在取…');
+  await settle();
+  assert.equal(gone.children[0].one('lead-process').textContent, '过程记录已清理');
+  assert.equal(gone.children[0].all('lead-st').length, 0);
+
+  let calls = 0;
+  const flaky = load(async () => { calls += 1; if (calls === 1) throw new Error('connection lost'); return RUN; });
+  const page = mount(flaky({ id: 'd3', type: 'ask', run: 'r1' }));
+  page.children[0].one('lead-why-toggle').click();
+  await settle();
+  assert.match(page.children[0].one('lead-process').textContent, /暂时取不到/);
+  page.children[0].one('lead-why-toggle').click();
+  page.children[0].one('lead-why-toggle').click();
+  await settle();
+  assert.equal(page.children[0].all('lead-st').length, 6);
+});

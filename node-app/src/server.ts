@@ -1454,6 +1454,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return { accepted: true };
     })],
     ['POST', /^lead\/undo\/([\w-]+)$/, async (_request, [id]) => leadCall(async () => { await lead.undo(identifier(id)); return { accepted: true }; })],
+    // How a run of 领航's model went, step by step (a thread item's `run`); the list is the newest first, `before` an ISO time.
+    ['GET', /^lead\/runs$/, async (_request, _params, url) => lead.runList(url.searchParams.get('before') ?? '')],
+    ['GET', /^lead\/runs\/([\w-]+)$/, async (_request, [id]) => {
+      const found = lead.run(identifier(id));
+      if (!found) throw new HttpError(404, '过程记录已清理');
+      return found;
+    }],
     // { enabled }: 领航 starts or stops handling things; { follow } on a conversation: 领航在跟 / 我自己来.
     ['PUT', /^lead\/settings$/, async request => leadCall(async () => {
       const input = await body(request);

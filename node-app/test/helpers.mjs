@@ -228,8 +228,10 @@ export async function systemModel(script, { pace = 0 } = {}) {
       let said;
       try { said = script(prompt, results, body); }
       catch { response.writeHead(500, { 'content-type': 'application/json' }); response.end(JSON.stringify({ type: 'error', error: { type: 'api_error', message: 'down' } })); return; }
+      // A string is the model's last words; [[name, input], …] its tool calls; { text, calls } words and then calls, in one message.
+      const calls = typeof said === 'string' ? [] : Array.isArray(said) ? said : said.calls;
       const content = typeof said === 'string' ? [{ type: 'text', text: said }]
-        : said.map(([name, input], index) => ({ type: 'tool_use', id: 'call-' + requests.length + '-' + index, name, input }));
+        : [...(Array.isArray(said) ? [] : [{ type: 'text', text: said.text }]), ...calls.map(([name, input], index) => ({ type: 'tool_use', id: 'call-' + requests.length + '-' + index, name, input }))];
       const stop_reason = typeof said === 'string' ? 'end_turn' : 'tool_use';
       if (!body.stream) { response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify({ stop_reason, content })); return; }
       response.writeHead(200, { 'content-type': 'text/event-stream' });

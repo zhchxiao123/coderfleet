@@ -35,6 +35,8 @@ export interface RunOptions {
   readonly signal?: AbortSignal;
   /** What the model has written so far in the message it is on. */
   onText?(text: string): void;
+  /** What the model wrote in a message it finished (between tool calls, or its last words); messages with no text are left out. */
+  onMessage?(text: string): void;
   onTool?(call: ToolCall): void;
 }
 
@@ -81,6 +83,9 @@ const APIS: Record<string, { api: string; baseUrl: string }> = {
 const CONTEXT_WINDOW = 100_000;
 /** A decision is short; this also fits every model's output limit. */
 const MAX_OUTPUT = 4096;
+
+/** The text of a message, without its tool calls. */
+const written = (message: PiMessage): string => (Array.isArray(message.content) ? message.content : []).map(block => record(block)).filter(block => block.type === 'text').map(block => text(block.text)).join('').trim();
 
 /** Runs the model until it stops calling tools (its last words are the answer) or a call ends the run. */
 export async function run(options: RunOptions): Promise<{ text: string; ended: boolean }> {
@@ -138,6 +143,7 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
   session.subscribe(event => {
     if (event.type === 'message_start' && event.message?.role === 'assistant') { draft = ''; options.onText?.(''); }
     else if (event.type === 'message_update' && event.assistantMessageEvent?.type === 'text_delta') { draft += event.assistantMessageEvent.delta ?? ''; options.onText?.(draft); }
+    else if (event.type === 'message_end' && event.message?.role === 'assistant') { const said = written(event.message); if (said) options.onMessage?.(said); }
     else if (event.type === 'tool_execution_start') options.onTool?.({ name: text(event.toolName), input: record(event.args) });
   });
   let late = false;
@@ -155,8 +161,7 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
     if (!last || last.role !== 'assistant') throw new EngineError('模型没有回答');
     if (last.stopReason === 'error' || last.stopReason === 'aborted') throw new EngineError('请求系统模型失败：' + (last.errorMessage || last.stopReason));
     if (last.stopReason === 'length') throw new EngineError('模型输出未完成（达到长度上限）');
-    const said = (Array.isArray(last.content) ? last.content : []).map(block => record(block)).filter(block => block.type === 'text').map(block => text(block.text)).join('').trim();
-    return { text: said, ended: false };
+    return { text: written(last), ended: false };
   } catch (error) {
     throw error instanceof EngineError ? error : new EngineError(message(error));
   } finally {

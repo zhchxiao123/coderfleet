@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createServer, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chooseAccount, dangerous, mergeBlockers, mustAsk, pickAccount } from '../dist/lead.js';
 import { run } from '../dist/lead-engine.js';
+import { LeadRuns } from '../dist/lead-runs.js';
 import { deviceAllowed } from '../dist/server.js';
 import { environment, lastTurn, systemModel, until } from './helpers.mjs';
 import { fakeClaude, jobCodex } from './fakes.mjs';
@@ -521,6 +522,15 @@ test('停止 ends the run going on for good, and what was queued comes next', { 
     assert.equal(note.text, '你让我停下了，这一轮到此为止');
     const [said] = await until(() => items('lead'), value => value.length === 1, 'the queued answer');
     assert.equal(said.text, '第二句收到了。');
+    // Each run is kept: the stopped one as not done, the user's words it was for named by their thread line.
+    const [first, second] = await items('user');
+    const stopped = (await env.get('lead/runs/' + note.run)).body;
+    assert.deepEqual([stopped.outcome, stopped.error, stopped.trigger.type, stopped.trigger.item, stopped.trigger.text, stopped.items], ['error', '你让它停下了', 'user', first.id, '第一句', [note.id]]);
+    await until(async () => (await env.get('lead/runs/' + said.run)).status, value => value === 200, 'the second run kept');
+    const answered = (await env.get('lead/runs/' + said.run)).body;
+    assert.deepEqual([answered.outcome, answered.trigger.item, answered.items], ['none', second.id, [said.id]]);
+    // Its last words are the thread's line: kept as the final step.
+    assert.deepEqual(answered.steps, [{ kind: 'text', at: answered.steps[0].at, text: '第二句收到了。', final: true }]);
     const after = (await env.get('lead')).body;
     assert.deepEqual([after.run, after.working, after.draft], [null, null, '']);
     // Not carried on: the stopped run asked the model once, and its words never became an answer.
@@ -640,4 +650,103 @@ test('领航 settles a job: answers what it asks, and accepts it once reviewed',
     assert.deepEqual(turns.map(turn => [turn.role ?? '', Boolean(turn.lead?.prompt)]), [['', false], ['', true], ['review', false], ['accept', true]]);
     assert.equal((await env.get('lead')).body.items.filter(item => item.type === 'ask').length, 0);
   } finally { await env.close(); await llm.close(); }
+});
+
+test('each run of the model is kept step by step, and the thread lines it wrote point to it', { timeout: 120_000 }, async () => {
+  const { env, talk, items, close } = await setup((prompt, results) => {
+    if (!results) return { text: '先看看它的测试脚本。', calls: [['run_command', { command: 'head -c 3000 /dev/zero | tr "\\0" x' }]] };
+    if (/^x+$/.test(results[0])) return { text: '输出很长，没问题。再试一条推送。', calls: [['run_command', { command: 'git push origin main' }]] };
+    return [['approve', { reason: '只是列目录' }]];
+  });
+  try {
+    // A line from before runs were kept: no `run`, and it stays as it was.
+    mkdirSync(join(env.root, 'state', 'lead'), { recursive: true });
+    appendFileSync(join(env.root, 'state', 'lead', 'thread.jsonl'), JSON.stringify({ id: 'old1', at: '2026-01-01T00:00:00.000Z', type: 'note', text: '以前的记录' }) + '\n');
+    await env.restart();
+    await env.put('lead/settings', { enabled: true });
+    const conversation = await talk('tool');
+    const [did] = await until(() => items('did'), value => value.length === 1, 'approved');
+    assert.match(did.run, /^[a-f0-9]{12}$/);
+    const [old] = await items('note');
+    assert.equal(old.run, undefined);
+
+    const found = (await env.get('lead/runs/' + did.run)).body;
+    assert.equal(found.id, did.run);
+    assert.equal(found.outcome, 'acted');
+    assert.deepEqual(found.items, [did.id]);
+    assert.equal(found.trigger.type, 'permission');
+    assert.equal(found.trigger.conversationId, conversation);
+    assert.match(found.trigger.key, /^p:/);
+    assert.match(found.trigger.text, /Bash：ls/);
+    assert.ok(found.startedAt <= found.endedAt && found.ms >= 0);
+    // In order: the words before each call, each call; the last call ends the run.
+    assert.deepEqual(found.steps.map(step => step.kind === 'text' ? 'text:' + step.text : 'tool:' + step.name), [
+      'text:先看看它的测试脚本。', 'tool:run_command', 'text:输出很长，没问题。再试一条推送。', 'tool:run_command', 'tool:approve']);
+    const [, long, , blocked, approve] = found.steps;
+    assert.equal(long.size, 3000);
+    assert.equal(long.output, 'x'.repeat(2000) + '…');
+    assert.equal(long.blocked, undefined);
+    assert.ok(long.ms >= 0 && long.at >= 0);
+    assert.equal(blocked.blocked, '要推送');
+    assert.match(blocked.output, /不能跑/);
+    assert.deepEqual(approve.input, { reason: '只是列目录' });
+    assert.equal(approve.output, '做了');
+    assert.ok(found.steps.every((step, index) => !index || step.at >= found.steps[index - 1].at));
+    // What was said in the thread stays as it was: the evidence, without the command that was kept from running.
+    assert.equal(did.evidence.length, 1);
+
+    // The turn the approval let finish is read too: a run of its own, behind the `seen` line.
+    const [seen] = await until(() => items('seen'), value => value.length === 1, 'seen');
+    await until(async () => (await env.get('lead/runs/' + seen.run)).status, value => value === 200, 'seen run kept');
+    const second = (await env.get('lead/runs/' + seen.run)).body;
+    assert.equal(second.outcome, 'seen');
+    assert.equal(second.trigger.type, 'finished');
+    assert.deepEqual(second.items, [seen.id]);
+
+    // On disk: one line a run, in the day's file, as private as the thread.
+    const directory = join(env.root, 'state', 'lead', 'runs');
+    const [file] = readdirSync(directory);
+    assert.match(file, /^\d{4}-\d{2}-\d{2}\.jsonl$/);
+    const lines = readFileSync(join(directory, file), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(lines.map(line => line.id), [did.run, seen.run]);
+    if (process.platform !== 'win32') assert.equal(statSync(join(directory, file)).mode & 0o777, 0o600);
+
+    const list = (await env.get('lead/runs')).body;
+    assert.deepEqual(list.runs.map(item => item.id), [seen.run, did.run]);
+    assert.equal(list.runs[1].steps, 5);
+    assert.equal(list.more, false);
+    assert.deepEqual((await env.get('lead/runs?before=' + encodeURIComponent(second.startedAt))).body.runs.map(item => item.id), [did.run]);
+    assert.equal((await env.get('lead/runs/0123456789ab')).status, 404);
+  } finally { await close(); }
+});
+
+test('kept runs: days past keeping are deleted, then the oldest while all of them are too big; other files stay', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'lead-runs-'));
+  try {
+    const now = new Date('2026-11-27T12:00:00.000Z');
+    const day = ago => new Date(now.getTime() - ago * 86_400_000).toISOString().slice(0, 10);
+    const write = (name, size = 10) => writeFileSync(join(directory, name), 'x'.repeat(size));
+    for (const ago of [0, 1, 29, 30, 31, 45]) write(day(ago) + '.jsonl');
+    write('notes.txt'); write('old.jsonl');
+    new LeadRuns(directory).prune(now);
+    assert.deepEqual(readdirSync(directory).sort(), [day(30), day(29), day(1), day(0)].map(name => name + '.jsonl').concat(['notes.txt', 'old.jsonl']).sort());
+
+    // Too big: the oldest days go, never the newest one.
+    const small = new LeadRuns(directory, { days: 30, size: 25 });
+    small.prune(now);
+    assert.deepEqual(readdirSync(directory).filter(name => name.endsWith('.jsonl') && name !== 'old.jsonl').sort(), [day(1), day(0)].map(name => name + '.jsonl'));
+    write(day(0) + '.jsonl', 100);
+    small.prune(now);
+    assert.deepEqual(readdirSync(directory).filter(name => /^\d/.test(name)), [day(0) + '.jsonl']);
+
+    // Read back by id, newest first; a line cut off by a crash is skipped.
+    rmSync(join(directory, day(0) + '.jsonl'));
+    const runs = new LeadRuns(directory);
+    const record = (id, startedAt) => ({ id, startedAt, endedAt: startedAt, ms: 1, trigger: { type: 'user', key: 'u:x', text: 'x' }, outcome: 'none', items: [], steps: [{ kind: 'text', at: 0, text: 'hi' }] });
+    runs.add(record('a', new Date().toISOString()));
+    appendFileSync(join(directory, new Date().toISOString().slice(0, 10) + '.jsonl'), '{"id":"cut');
+    assert.equal(runs.get('a').steps[0].text, 'hi');
+    assert.equal(runs.get('missing'), undefined);
+    assert.deepEqual(runs.list().runs.map(item => [item.id, item.steps]), [['a', 1]]);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });

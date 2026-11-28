@@ -1261,6 +1261,44 @@ input[type=time], input[type=number] {
 .lead-note.undone .what { text-decoration: line-through; color: var(--text-3); }
 .lead-note .lead-link { margin-left: 4px; }
 .lead-note .lead-more { flex-basis: 100%; }
+/* How a run went: folded under the line it wrote. */
+.lead-why { margin-top: -10px; font-size: 12.5px; }
+.lead-why-toggle { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 0; color: var(--text-3); font-size: 12px; }
+.lead-why-toggle:hover { color: var(--accent); }
+.lead-why-toggle .lead-why-stat { color: var(--text-3); }
+.lead-why-toggle .chev { display: inline-block; font-size: 11px; transition: transform .15s; }
+.lead-why-toggle.open .chev { transform: rotate(90deg); }
+.lead-process { margin-top: 6px; padding: 10px 14px 8px; border-radius: 12px; background: var(--surface-2); font-size: 13px; color: var(--text-2); }
+.lead-process.quiet { padding: 8px 14px; color: var(--text-3); font-size: 12.5px; }
+.lead-process .foot { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line-strong); font-size: 12px; color: var(--text-3); }
+.lead-process .user-images { margin: 6px 0 0 24px; }
+.lead-tl { list-style: none; margin: 0; padding: 0; position: relative; }
+.lead-tl::before { content: ''; position: absolute; left: 7px; top: 8px; bottom: 8px; width: 1.5px; background: var(--line-strong); }
+.lead-st { position: relative; padding: 3px 0 3px 24px; }
+.lead-st .ic { position: absolute; left: 0; top: 6px; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; font-size: 9.5px; line-height: 1; background: var(--surface); border: 1.5px solid var(--line-strong); color: var(--text-3); box-sizing: border-box; }
+.lead-st.event .ic { border-color: var(--text-3); }
+.lead-st.look .ic { border-color: var(--accent); color: var(--accent); }
+.lead-st.think .ic { border-style: dashed; border-color: var(--text-3); }
+.lead-st.blocked .ic { border-color: var(--red); color: var(--red); }
+.lead-st.action .ic { background: var(--green); border-color: var(--green); color: #fff; }
+.lead-st.action.ask .ic { background: var(--amber); border-color: var(--amber); }
+.lead-st.action.error .ic { background: var(--red); border-color: var(--red); }
+.lead-st .line { display: flex; gap: 8px; align-items: baseline; }
+.lead-st .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.lead-st .what .k { color: var(--text-3); margin-right: 4px; }
+.lead-st .what .said { color: var(--text); }
+.lead-st .what code { font: 12px var(--mono); color: var(--text); background: var(--hover); padding: 1px 5px; border-radius: 5px; overflow-wrap: anywhere; }
+.lead-st .what .no { color: var(--red); }
+.lead-st.think .what { font-style: italic; white-space: pre-wrap; }
+.lead-st.action .what { color: var(--text); font-weight: 550; }
+.lead-st .when { color: var(--text-3); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lead-st .sum { color: var(--text-3); font-size: 12.5px; margin-top: 1px; overflow-wrap: anywhere; }
+.lead-st .sum.bad { color: var(--red); }
+.lead-st .reason { color: var(--text-2); font-size: 12.5px; margin-top: 2px; }
+.lead-st .reason::before { content: '理由：'; color: var(--text-3); }
+.lead-st .more { border: 0; background: none; padding: 0; margin-left: 6px; color: var(--text-3); font-size: 11.5px; white-space: nowrap; }
+.lead-st .more:hover { color: var(--accent); }
+.lead-st pre { margin: 4px 0 2px; padding: 8px 10px; border-radius: 8px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); font: 11.5px/1.5 var(--mono); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
 .lead-say { margin: 8px 0; line-height: 1.75; font-size: 14.5px; overflow-wrap: anywhere; }
 .lead-say p { margin: 0 0 6px; }
 .lead-say .mine { color: var(--text-2); }

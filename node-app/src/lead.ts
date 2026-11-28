@@ -11,6 +11,7 @@
 // In the backend's state directory:
 // lead/thread.jsonl  the thread, one item a line, only appended to
 // lead/state.json    switch, rules, conversations the user keeps, handled events
+// lead/runs/         each run of the model, step by step (lead-runs.ts); what a run wrote to the thread names it in `run`
 // lead/uploads/      files the user gave it (`/lead/uploads/<16 hex>-<name>`); a conversation they are handed to gets copies
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs';
@@ -19,6 +20,7 @@ import { type Changes, type Criterion, type Job } from './jobs.js';
 import { HELPER_CARD } from './helper-host.js';
 import { atomicJSON, active, entries, message, record, text, type Permission, type Question, type Turn } from './state.js';
 import { run, StoppedError, type Image, type ToolCall, type ToolSpec } from './lead-engine.js';
+import { LeadRuns, type LeadRun, type RunOutcome, type RunStep, type RunTrigger } from './lead-runs.js';
 import { configured, type SystemLLMConfig } from './translate.js';
 
 /** How a file given to 领航 is referred to: this, then its name in the uploads directory. */
@@ -28,7 +30,8 @@ export const leadUploads = (stateDirectory: string): string => join(stateDirecto
 export interface Rule { readonly id: string; readonly text: string; /** Also enforced in code: cannot be removed. */ readonly fixed?: boolean }
 
 export type AskKind = 'approval' | 'question' | 'finished' | 'job' | 'failed';
-interface Base { readonly id: string; readonly at: string }
+/** `run`: the run of the model that wrote it (lead-runs.ts); not on lines written before runs were kept, nor on what no run wrote. */
+interface Base { readonly id: string; readonly at: string; readonly run?: string }
 /** One command 领航 ran in the project to check something, and what it printed. */
 export interface Evidence { readonly command: string; readonly output: string }
 export interface Did extends Base {
@@ -151,6 +154,12 @@ const THREAD_SHOWN = 200;
 /** Conversations listed as being followed: every one that waits or runs, then the latest that stopped. */
 const WATCHED_SHOWN = 12;
 const WAITS: Record<AskKind, string> = { approval: '等你 · 要你批一个操作', question: '等你 · 有问题要你答', finished: '等你 · 有事要你定', job: '等你 · 「做完为止」的活要你定', failed: '等你 · 这一轮失败了' };
+/** Thread items a run names as its own. */
+const RUN_ITEMS: ReadonlySet<LeadItem['type']> = new Set(['did', 'ask', 'seen', 'lead', 'note']);
+/** How much of a run's steps is kept: each input value, each output, each stretch of the model's words. */
+const STEP_INPUT = 500;
+const STEP_OUTPUT = 2000;
+const STEP_TEXT = 1000;
 const TOUCHED: Record<string, string> = { approve: '我批了它要做的操作', answer: '它问的我答了', reply: '我回了它', accept: '我收下了', start: '我开的', stop: '', seen: '我看过，没有留事情给你' };
 
 const DEFAULT_RULES: readonly Rule[] = [
@@ -220,6 +229,12 @@ export function chooseAccount(project: LeadProject, name: string): { account: st
 }
 
 const clip = (value: string, size: number): string => value.length > size ? value.slice(0, size) + '…' : value;
+/** A tool call's input as a run keeps it: long values clipped. */
+const stepInput = (input: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(input).map(([key, value]) => {
+  if (typeof value === 'string') return [key, clip(value, STEP_INPUT)];
+  const written = JSON.stringify(value) ?? '';
+  return [key, written.length > STEP_INPUT ? clip(written, STEP_INPUT) : value];
+}));
 const tail = (value: string, size: number): string => value.length > size ? '…' + value.slice(-size) : value;
 const short = (): string => randomUUID().replaceAll('-', '').slice(0, 12);
 /** What an approval is about, in one line. */
@@ -289,10 +304,15 @@ export class Lead {
   private draft = '';
   private step = '';
   private runs: number[] = [];
+  private readonly records: LeadRuns;
+  /** The run of the model going on, as it is kept. */
+  private recording: { id: string; start: number; trigger: RunTrigger; steps: RunStep[]; items: string[]; kinds: Set<string>; acted: boolean; result?: Outcome['kind']; error?: string } | undefined;
 
   public constructor(stateDirectory: string, private readonly host: LeadHost) {
     this.directory = join(stateDirectory, 'lead');
     this.uploads = leadUploads(stateDirectory);
+    this.records = new LeadRuns(join(this.directory, 'runs'));
+    try { this.records.prune(); } catch (error) { console.error('Lead runs not pruned:', message(error)); }
     let raw = '';
     try { raw = readFileSync(join(this.directory, 'thread.jsonl'), 'utf8'); } catch { /* no thread yet */ }
     for (const line of raw.split('\n')) {
@@ -342,10 +362,13 @@ export class Lead {
     }
   }
 
-  private append<T extends LeadItem>(item: T): T {
+  private append<T extends LeadItem>(written: T): T {
+    const recording = this.recording;
+    const item = recording && RUN_ITEMS.has(written.type) ? { ...written, run: recording.id } : written;
     mkdirSync(this.directory, { recursive: true });
     appendFileSync(join(this.directory, 'thread.jsonl'), JSON.stringify(item) + '\n', { mode: 0o600 });
     this.index(item);
+    if (recording && item.run) { recording.items.push(item.id); recording.kinds.add(item.type); }
     return item;
   }
 
@@ -492,6 +515,17 @@ export class Lead {
     if (this.open.has(ask.id)) this.resolve(ask, answer, 'user');
   }
 
+  /** One run of the model, step by step; undefined when it is not kept (any more). */
+  public run(id: string): (LeadRun & { live?: true }) | undefined {
+    const recording = this.recording;
+    // The run going on: its steps so far.
+    if (recording?.id === id) return { id, startedAt: new Date(recording.start).toISOString(), endedAt: '', ms: Date.now() - recording.start, trigger: recording.trigger, outcome: 'none', items: [...recording.items], steps: [...recording.steps], live: true };
+    return this.records.get(id);
+  }
+
+  /** The latest runs before `before` (ISO time), newest first, without their steps. */
+  public runList(before = ''): ReturnType<LeadRuns['list']> { return this.records.list(before); }
+
   /** Takes back what can be: the turn it started, or let go on, is stopped. */
   public async undo(id: string): Promise<void> {
     const item = this.items.find(entry => entry.id === id);
@@ -568,6 +602,7 @@ export class Lead {
         this.append({ ...this.stamp(), type: 'note', text: '这件事我没处理成：' + message(error) });
       } finally {
         if (event.type !== 'user') this.handled(event.key);
+        this.keep();
         this.busy = undefined; this.halt = undefined; this.draft = ''; this.step = '';
       }
     }
@@ -829,30 +864,91 @@ export class Lead {
   private async loop(prompt: string, tools: readonly ToolSpec[], only: string | undefined, evidence: Evidence[], act: (call: ToolCall) => Promise<boolean>, stopOnAction: boolean, live: boolean, images: readonly Image[] = []): Promise<Outcome> {
     let acted = false;
     let asked: Outcome | undefined;
-    const result = await run({
-      llm: this.host.llm(), directory: join(this.directory, 'engine'), system: SYSTEM, prompt, images, tools, limitMs: RUN_LIMIT_MS, signal: this.halt?.signal,
-      onText: words => { if (live) this.draft = words; },
-      onTool: call => { this.step = this.stepOf(call); },
-      call: async call => {
-        if (call.name === 'ask_user') {
-          asked = { kind: 'ask', question: text(call.input.question), lean: text(call.input.lean), options: [] };
-          return { output: '交给用户了', end: true };
-        }
-        try {
-          const looked = await this.look(call, only, evidence);
-          if (looked !== undefined) return { output: looked };
-          if (!await act(call)) return { output: '没有这个工具' };
-          acted = true;
-          return { output: '做了', end: stopOnAction };
-        } catch (error) {
-          // What the action could not do is the model's to react to (or to hand to the user).
-          return { output: '没做成：' + message(error) };
-        } finally { this.step = ''; }
-      },
-    });
-    if (asked) return asked;
+    const recording = this.record();
+    const perform = async (call: ToolCall): Promise<{ output: string; end?: boolean }> => {
+      if (call.name === 'ask_user') {
+        asked = { kind: 'ask', question: text(call.input.question), lean: text(call.input.lean), options: [] };
+        return { output: '交给用户了', end: true };
+      }
+      try {
+        const looked = await this.look(call, only, evidence);
+        if (looked !== undefined) return { output: looked };
+        if (!await act(call)) return { output: '没有这个工具' };
+        acted = true;
+        recording.acted = true;
+        return { output: '做了', end: stopOnAction };
+      } catch (error) {
+        // What the action could not do is the model's to react to (or to hand to the user).
+        return { output: '没做成：' + message(error) };
+      } finally { this.step = ''; }
+    };
+    let result: Awaited<ReturnType<typeof run>>;
+    try {
+      result = await run({
+        llm: this.host.llm(), directory: join(this.directory, 'engine'), system: SYSTEM, prompt, images, tools, limitMs: RUN_LIMIT_MS, signal: this.halt?.signal,
+        onText: words => { if (live) this.draft = words; },
+        onMessage: words => { recording.steps.push({ kind: 'text', at: Date.now() - recording.start, text: clip(words, STEP_TEXT) }); },
+        onTool: call => { this.step = this.stepOf(call); },
+        call: async call => {
+          const begun = Date.now();
+          const index = recording.steps.length;
+          // Kept in the order the calls began; filled in when the call is over.
+          recording.steps.push({ kind: 'tool', at: begun - recording.start, ms: 0, name: call.name, input: stepInput(call.input), output: '', size: 0 });
+          let output = '';
+          try {
+            const done = await perform(call);
+            output = done.output;
+            return done;
+          } finally {
+            const blocked = call.name === 'run_command' ? dangerous(text(call.input.command).trim()) : '';
+            recording.steps[index] = { ...recording.steps[index] as RunStep & { kind: 'tool' }, ms: Date.now() - begun, output: clip(output, STEP_OUTPUT), size: output.length, ...(blocked ? { blocked } : {}) };
+          }
+        },
+      });
+    } catch (error) {
+      recording.error = error instanceof StoppedError ? '你让它停下了' : message(error);
+      throw error;
+    }
     // A run that goes on after acting (the user's own) ends on what the model says about it.
-    return result.ended || acted && !result.text ? { kind: 'acted' } : { kind: 'none', text: result.text };
+    const outcome: Outcome = asked ?? (result.ended || acted && !result.text ? { kind: 'acted' } : { kind: 'none', text: result.text });
+    recording.result = outcome.kind;
+    return outcome;
+  }
+
+  /** Starts keeping the run about to begin: what is written to the thread from now until the event is over names it. */
+  private record(): NonNullable<Lead['recording']> {
+    const event = this.busy as Event;
+    this.recording = { id: short(), start: Date.now(), trigger: this.triggerOf(event), steps: [], items: [], kinds: new Set(), acted: false };
+    return this.recording;
+  }
+
+  /** The event a run was for, as its record says it. */
+  private triggerOf(event: Event): RunTrigger {
+    if (event.type === 'user') return { type: 'user', key: event.key, item: event.key.slice(2), text: clip(event.text || '（只发了附件）', 300) };
+    const conversation = this.conversationOf(event);
+    const where = conversation ? { conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId } : {};
+    let about = '';
+    if (event.type === 'permission') {
+      const permission = this.host.liveTurns().find(turn => turn.id === event.turnId)?.permission;
+      about = permission ? permission.questions && !permission.id.startsWith(HELPER_CARD) ? clip(permission.questions.map(item => item.question).join(' / '), 300) : approvalLine(permission) : '';
+    } else if (event.type === 'finished') about = tail(this.host.turns(event.conversationId).find(turn => turn.id === event.turnId)?.answer.trim() ?? '', 300);
+    else about = this.host.job(event.conversationId)?.job.title ?? '';
+    return { type: event.type, key: event.key, ...where, text: about };
+  }
+
+  /** Writes down the run the event just over had, if it had one. */
+  private keep(): void {
+    const recording = this.recording;
+    this.recording = undefined;
+    if (!recording) return;
+    const outcome: RunOutcome = recording.error ? 'error' : recording.result === 'ask' || recording.kinds.has('ask') ? 'ask' : recording.kinds.has('seen') ? 'seen' : recording.acted ? 'acted' : 'none';
+    const last = recording.steps.findLastIndex(step => step.kind === 'tool');
+    const steps = recording.steps.map((step, index) => step.kind === 'text' && index > last ? { ...step, final: true as const } : step);
+    const end = Date.now();
+    try {
+      this.records.add({ id: recording.id, startedAt: new Date(recording.start).toISOString(), endedAt: new Date(end).toISOString(), ms: end - recording.start,
+        trigger: recording.trigger, outcome, ...(recording.error ? { error: clip(recording.error, 500) } : {}), items: recording.items, steps });
+    } catch (error) { console.error('Lead run not kept:', message(error)); }
   }
 
   /** One run for an event of a followed conversation: it acts with one of `actions`, or the user gets a card. */

@@ -61,14 +61,109 @@
       h('span.what', parts[0], h('b', parts[1]), parts[2]), extra);
   }
 
+  // ── How a run went: under each line a run of 领航's model wrote (its `run`), folded; read from the backend when opened. ──
+  // id → the run as read ({ gone }: no longer kept; { failed }: not read this time, tried again when opened again).
+  const runs = new Map();
+  // Lines whose run is unfolded, and steps whose output is open.
+  const unfolded = new Set();
+  const outputs = new Set();
+  // Each line's newest 怎么判断的 node: what a finished read redraws (the thread may have been redrawn meanwhile).
+  const whyNodes = new Map();
+  const TRIGGERS = { permission: '等批准', finished: '这一轮结束了', job: '「做完为止」的活', user: '你说' };
+  const OUTCOMES = { acted: '自己定了', ask: '交给你了', seen: '看过，没事', none: '回了你', error: '没处理成' };
+  const LOOKS = { run_command: '查', read_conversation: '读对话', job_status: '看活' };
+  const named = id => CF.findConversation(id)?.name || id || '';
+  const values = value => value && typeof value === 'object' ? Object.values(value).join('；') : String(value ?? '');
+  const ACTS = {
+    approve: () => '批准',
+    answer_question: input => '替你答：' + values(input.answers),
+    reply: input => '回它：' + (input.text || ''),
+    accept_job: () => '收下，让它合并',
+    nothing: () => '没有留事情给你',
+    ask_user: input => '问你：' + (input.question || ''),
+    answer_card: input => '把你的话转过去：' + (input.answer || ''),
+    send: input => '发给「' + named(input.conversation) + '」：' + (input.text || ''),
+    stop: input => '让「' + named(input.conversation) + '」停下',
+    start_work: input => '开新对话（' + (input.project || '') + '）：' + (input.text || ''),
+    add_rule: input => '记下规矩：' + (input.text || ''),
+    remove_rule: input => '去掉规矩 ' + (input.rule || ''),
+    follow: input => (input.follow ? '接着跟「' : '交给你自己管「') + named(input.conversation) + '」',
+  };
+  const secs = ms => ms >= 60000 ? Math.round(ms / 60000) + ' 分钟' : ms >= 10000 ? Math.round(ms / 1000) + ' 秒' : (ms / 1000).toFixed(1) + ' 秒';
+  const offset = ms => '+' + (ms >= 60000 ? Math.floor(ms / 60000) + ':' + String(Math.floor(ms % 60000 / 1000)).padStart(2, '0') : (ms / 1000).toFixed(1) + 's');
+  const firstLine = output => clip(output.split('\n').map(line => line.trim()).find(Boolean) || '（没有输出）', 90);
+
+  /** One step: what the model wrote, a look (its output folded), a command the fixed rules kept, or an action and its reason. */
+  function stepRow(run, step, index) {
+    const line = (what, extra = null) => h('div.line', h('div.what', what, extra), h('span.when', { title: step.ms ? '用了 ' + secs(step.ms) : '' }, offset(step.at)));
+    if (step.kind === 'text') return h('li.lead-st.think', h('span.ic', '…'), line(step.text));
+    const input = step.input || {};
+    if (step.blocked) return h('li.lead-st.blocked', h('span.ic', '✕'), line([h('code', input.command || ''), ' ', h('span.no', '没跑：' + step.blocked)]));
+    if (LOOKS[step.name]) {
+      const key = run.id + ':' + index;
+      const open = outputs.has(key);
+      const node = h('li.lead-st.look', h('span.ic', '⌕'),
+        line([h('span.k', LOOKS[step.name]), step.name === 'run_command' ? h('code', input.command || '') : '「' + named(input.conversation) + '」' + (step.name === 'job_status' ? '那件活' : '')],
+          h('button.more', { on: { click: () => { open ? outputs.delete(key) : outputs.add(key); node.replaceWith(stepRow(run, step, index)); } } }, open ? '收起输出' : '看输出')),
+        open ? h('pre', step.output + (step.size > step.output.length ? '\n…（太长，只留了前 ' + step.output.length + ' 字，原文 ' + step.size + ' 字）' : ''))
+          : h('div.sum', '→ ' + firstLine(step.output)));
+      return node;
+    }
+    const failed = step.output.startsWith('没做成');
+    return h('li.lead-st.action' + (step.name === 'ask_user' ? '.ask' : '') + (failed ? '.error' : ''), h('span.ic', step.name === 'ask_user' ? '?' : failed ? '!' : '✓'),
+      line((ACTS[step.name] || (() => step.name))(input)),
+      failed ? h('div.sum.bad', step.output) : null,
+      input.reason || input.lean ? h('div.reason', input.reason || input.lean) : null);
+  }
+
+  /** A run's steps, from the event it was for. Its last words are left out: the line above says them. */
+  function timeline(run) {
+    const trigger = run.trigger || {};
+    return h('ol.lead-tl',
+      h('li.lead-st.event', h('span.ic', '↓'), h('div.line', h('div.what', h('span.k', '收到'), (TRIGGERS[trigger.type] || '一件事') + (trigger.text ? '：' : ''), h('span.said', trigger.text || '')), h('span.when', '0s'))),
+      run.steps.map((step, index) => step.final ? null : stepRow(run, step, index)),
+      run.outcome === 'error' ? h('li.lead-st.action.error', h('span.ic', '!'), h('div.line', h('div.what', '没处理成：' + (run.error || '')), h('span.when', offset(run.ms)))) : null);
+  }
+
+  /** Under a line a run wrote: 怎么判断的, folded. Lines written before runs were kept have no `run` and get nothing. */
+  function process(item) {
+    if (!item.run) return null;
+    const open = unfolded.has(item.id);
+    const run = runs.get(item.run);
+    const looks = run?.steps ? run.steps.filter(step => step.kind === 'tool' && LOOKS[step.name] && !step.blocked).length : 0;
+    const node = h('div.lead-why');
+    whyNodes.set(item.id, node);
+    const redraw = () => { const current = whyNodes.get(item.id); if (current?.isConnected) current.replaceWith(process(item)); };
+    node.append(h('button.lead-why-toggle' + (open ? '.open' : ''), { 'aria-expanded': String(open), on: { click: () => {
+      if (open) { unfolded.delete(item.id); if (runs.get(item.run)?.failed) runs.delete(item.run); } else unfolded.add(item.id);
+      node.replaceWith(process(item));
+    } } }, h('span.chev', '›'), '怎么判断的', run?.steps ? h('span.lead-why-stat', (looks ? ' · 查了 ' + looks + ' 处' : '') + ' · ' + secs(run.ms)) : null));
+    if (!open) return node;
+    if (!run) {
+      runs.set(item.run, { loading: true });
+      CF.get('lead/runs/' + encodeURIComponent(item.run))
+        .then(found => runs.set(item.run, found))
+        // Deleted after its days were up (the backend says so), or not readable right now.
+        .catch(error => runs.set(item.run, /已清理|not found/i.test(CF.errorText(error)) ? { gone: true } : { failed: true }))
+        .finally(redraw);
+    }
+    node.append(!run || run.loading ? h('div.lead-process.quiet', '在取…')
+      : run.gone ? h('div.lead-process.quiet', '过程记录已清理')
+      : run.failed ? h('div.lead-process.quiet', '过程记录暂时取不到，收起再点开试试')
+      : h('div.lead-process', timeline(run), attachmentList(item.attachments),
+        h('div.foot', run.live ? '还在处理…' : '共 ' + (run.steps.filter(step => !step.final).length + 1) + ' 步 · ' + secs(run.ms) + ' · ' + (OUTCOMES[run.outcome] || run.outcome))));
+    return node;
+  }
+
   function didRow(item) {
     const open = opened.has(item.id);
     const node = note(item, (DID[item.action] || (entry => ['「', entry.conversation, '」' + entry.action]))(item), [
       item.undone ? h('span.lead-tag', '已撤回') : null,
-      link(open ? '收起' : '依据', () => { open ? opened.delete(item.id) : opened.add(item.id); node.replaceWith(didRow(item)); }),
+      // A line with a run shows how it got there below it instead.
+      item.run ? null : link(open ? '收起' : '依据', () => { open ? opened.delete(item.id) : opened.add(item.id); node.replaceWith(didRow(item)); }),
       link('打开对话', () => openConversation(item)),
       item.undo ? link('撤回', async () => { await CF.api('POST', 'lead/undo/' + item.id); await CF.lead.refresh(); }) : null,
-      open ? h('dl.lead-more',
+      open && !item.run ? h('dl.lead-more',
         item.asked ? [h('dt', '它问'), h('dd', item.asked)] : null,
         item.evidence.length ? [h('dt', '我进项目里看了'), evidence(item.evidence)] : null,
         item.said ? [h('dt', item.action === 'start' ? '我交代的' : '我回'), h('dd', item.said)] : null,
@@ -88,7 +183,7 @@
       !old && item.why ? h('p.mine', item.why) : null,
       item.lean ? h('p.mine', item.lean) : null,
       quote ? h('details', h('summary', '它的原话'), h('div.quote', CF.markdown(quote))) : null,
-      item.evidence.length ? h('details', h('summary', '我看了项目里 ' + item.evidence.length + ' 处'), h('dl.lead-more', evidence(item.evidence))) : null,
+      item.evidence.length && !item.run ? h('details', h('summary', '我看了项目里 ' + item.evidence.length + ' 处'), h('dl.lead-more', evidence(item.evidence))) : null,
     ];
     if (item.resolved) {
       return h('div.lead-say.closed', { dataset: { project: item.projectId } }, body,
@@ -202,11 +297,13 @@
     watch.replaceChildren(watchPanel(state) ?? '');
     const atEnd = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80;
     for (const id of cards.keys()) if (!state.items.some(item => item.id === id && !item.resolved)) cards.delete(id);
+    // A run still going on is read again once the thread has moved on.
+    for (const [id, run] of runs) if (run.live) runs.delete(id);
     inner.replaceChildren(
       state.items.length ? null : h('div.lead-hello', h('span.glyph', CF.icon('spark', 22)), h('h2', '领航'),
         h('p', state.enabled ? '现在没有要你定的事。哪个对话停下来等你，我先看；我定不了的，会在这里跟你说。'
           : '你同时开着好几个对话的时候，它替你盯着：能定的小事它定，拿不准的、删除推送这类要紧的，它拿来问你。它自己不改代码。')),
-      ...state.items.filter(item => !only || !item.projectId || item.projectId === only).map(itemNode),
+      ...state.items.filter(item => !only || !item.projectId || item.projectId === only).flatMap(item => [itemNode(item), process(item)]),
       state.draft ? words(state.draft) : null,
       state.working !== null && !state.draft ? h('div.running-status', h('span.orb'),
         h('span.shimmer', state.step ? '领航' + state.step + '…' : '领航在看' + (state.working ? '「' + state.working + '」' : '') + '…')) : null);
@@ -225,6 +322,9 @@
   }
 
   CF.lead = {
+    /** What goes under a thread line: how its run went (null for a line without one). */
+    process,
+
     mount(container) {
       const inner = h('div.transcript-inner');
       const transcript = h('div.transcript', inner);
