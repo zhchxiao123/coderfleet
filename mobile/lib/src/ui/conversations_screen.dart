@@ -138,6 +138,18 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         });
   }
 
+  /// 我知道了: the reminder leaves 等你处理 for the day's section, until something newer happens there.
+  Future<void> _dismiss(Conversation conversation) async {
+    final client = widget.state.client, current = feed;
+    if (client == null || current == null) return;
+    try {
+      await client.leadDismiss(conversation.id, conversation.reminder);
+    } on BackendError catch (error) {
+      if (mounted) showMessage(context, error.message);
+    }
+    await current.refresh();
+  }
+
   /// 领航's thread; like a conversation, the list stops polling while it is open.
   void _lead() {
     final client = widget.state.client, current = feed;
@@ -285,7 +297,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                                       child: Text(section, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: item.attention ? palette.amber : palette.text3)))
                                 else
                                   Padding(padding: const EdgeInsets.only(left: 16), child: Divider(color: palette.line)),
-                                _Row(conversation: item, project: _place(current.project(item.projectId), item), onTap: () => _open(conversation: item)),
+                                _Row(conversation: item, project: _place(current.project(item.projectId), item), onTap: () => _open(conversation: item),
+                                    onDismiss: item.attention && item.reminder.isNotEmpty ? () => _dismiss(item) : null),
                               ]);
                             }))),
               ]);
@@ -324,10 +337,12 @@ String _section(Conversation conversation, DateTime now) {
 
 /// One conversation: its name and time, the line its latest answer ended on, then its state (in words) and project.
 class _Row extends StatelessWidget {
-  const _Row({required this.conversation, required this.project, required this.onTap});
+  const _Row({required this.conversation, required this.project, required this.onTap, this.onDismiss});
   final Conversation conversation;
   final String project;
   final VoidCallback onTap;
+  /// 我知道了, on what only tells the user something.
+  final VoidCallback? onDismiss;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
@@ -360,6 +375,7 @@ class _Row extends StatelessWidget {
             Text(' · ', style: small),
           ],
           Expanded(child: Text(project, maxLines: 1, overflow: TextOverflow.ellipsis, style: small)),
+          if (onDismiss != null) DismissButton(onPressed: onDismiss!),
         ])),
       ]),
     ));

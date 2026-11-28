@@ -272,7 +272,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     final list = view.watching;
     final groups = {for (final item in list) item.projectId}.toList();
     final running = list.where((item) => item.status == 'running').length;
-    int waits(String projectId) => view.items.where((item) => item.open && (projectId.isEmpty || item.projectId == projectId)).length;
+    int waits(String projectId) => view.items.where((item) => item.open && !item.dismissed && (projectId.isEmpty || item.projectId == projectId)).length;
     Widget chip(String projectId, String label) {
       final count = waits(projectId);
       return Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(
@@ -311,7 +311,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                   const SizedBox(width: 6),
                   Text('${list.where((item) => item.projectId == projectId).length} 个对话', style: TextStyle(color: palette.text3, fontSize: 12)),
                 ])),
-                for (final item in list.where((item) => item.projectId == projectId)) _WatchRow(item: item, onTap: () => openConversation(item.id)),
+                for (final item in list.where((item) => item.projectId == projectId)) _WatchRow(item: item, onTap: () => openConversation(item.id),
+                    onDismiss: item.reminder.isEmpty ? null : () => act(() => widget.client.leadDismiss(item.id, item.reminder))),
               ],
               Padding(padding: const EdgeInsets.fromLTRB(12, 6, 12, 0), child: Text(
                   list.isEmpty ? '现在没有在跑或等你的对话，有动静我会接。' : view.rest > 0 ? '其余 ${view.rest} 个对话停着，有动静我会接。' : '',
@@ -403,9 +404,11 @@ class _Working extends StatelessWidget {
 
 /// One followed conversation: where it stands, and since when.
 class _WatchRow extends StatelessWidget {
-  const _WatchRow({required this.item, required this.onTap});
+  const _WatchRow({required this.item, required this.onTap, this.onDismiss});
   final LeadWatch item;
   final VoidCallback onTap;
+  /// 我知道了, on what only tells the user something.
+  final VoidCallback? onDismiss;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
@@ -423,9 +426,23 @@ class _WatchRow extends StatelessWidget {
         ConstrainedBox(constraints: const BoxConstraints(maxWidth: 140), child: Text(item.note, maxLines: 1, overflow: TextOverflow.ellipsis,
             style: TextStyle(color: colour, fontSize: 12.5, fontWeight: FontWeight.w500))),
         if (item.at != null) Padding(padding: const EdgeInsets.only(left: 6), child: Text(relativeTime(item.at!), style: TextStyle(color: palette.text3, fontSize: 12))),
+        if (onDismiss != null) DismissButton(onPressed: onDismiss!),
       ]),
     ));
   }
+}
+
+/// 我知道了: one tap, no confirmation; what it waves off comes back when something newer happens (the home list and 领航's list both use it).
+class DismissButton extends StatelessWidget {
+  const DismissButton({super.key, required this.onPressed});
+  final VoidCallback onPressed;
+  @override
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.only(left: 6), child: OutlinedButton(
+      onPressed: onPressed,
+      style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, tapTargetSize: MaterialTapTargetSize.shrinkWrap, minimumSize: const Size(0, 28),
+          padding: const EdgeInsets.symmetric(horizontal: 10), foregroundColor: context.palette.text2, side: BorderSide(color: context.palette.line),
+          textStyle: const TextStyle(fontSize: 12.5)),
+      child: const Text('我知道了')));
 }
 
 /// A line about a conversation, faint: project, then the words with its name in bold.

@@ -1,0 +1,94 @@
+// 我知道了: a reminder that only tells the user something (a failed turn, a job done) leaves 等你处理 with one tap,
+// comes back when something newer happens there, and is never offered on what must be answered.
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'fake_backend.dart';
+import 'test_app.dart';
+
+double top(WidgetTester tester, String text) => tester.getTopLeft(find.text(text)).dy;
+
+void main() {
+  testWidgets('home: 我知道了 only on a failed turn or a job done; tapped, the conversation goes back to its day, and a new failure brings it back', (tester) async {
+    final now = DateTime.now();
+    final backend = FakeBackend();
+    backend.conversation('coderfleet', '早就停着的对话', updatedAt: now.subtract(const Duration(minutes: 40)));
+    backend.conversation('coderfleet', '要批准推送', attention: true, updatedAt: now.subtract(const Duration(minutes: 3)));
+    final job = backend.conversation('reminis-app', '端口做完了', attention: true, updatedAt: now.subtract(const Duration(minutes: 2)))..['reminder'] = 'j:job';
+    final failed = backend.conversation('coderfleet', '跑挂了的对话', status: 'failed', attention: true, updatedAt: now.subtract(const Duration(minutes: 1)))..['reminder'] = 't:1';
+    backend.conversations.sort((a, b) => (b['updatedAt'] as String).compareTo(a['updatedAt'] as String));
+    await pumpApp(tester, backend);
+
+    expect(find.text('等你处理'), findsOneWidget);
+    // The two reminders have it; the approval does not.
+    expect(find.text('我知道了'), findsNWidgets(2));
+    Finder row(String name) => find.ancestor(of: find.text(name), matching: find.byType(InkWell)).first;
+    expect(find.descendant(of: row('要批准推送'), matching: find.text('我知道了')), findsNothing);
+    expect(find.descendant(of: row('跑挂了的对话'), matching: find.text('我知道了')), findsOneWidget);
+    expect(find.descendant(of: row('端口做完了'), matching: find.text('我知道了')), findsOneWidget);
+    expect(top(tester, '跑挂了的对话'), lessThan(top(tester, '今天')));
+
+    // One tap, no confirmation: it leaves 等你处理 for 今天.
+    await tester.tap(find.descendant(of: row('跑挂了的对话'), matching: find.text('我知道了')));
+    await settle(tester);
+    final sent = backend.requests.where((item) => item['method'] == 'POST' && item['path'] == 'lead/dismiss').single['body'];
+    expect(sent, {'conversation': failed['id'], 'reminder': 't:1'});
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('我知道了'), findsOneWidget);
+    expect(find.descendant(of: row('跑挂了的对话'), matching: find.text('我知道了')), findsNothing);
+    expect(top(tester, '跑挂了的对话'), greaterThan(top(tester, '今天')));
+    expect(top(tester, '要批准推送'), lessThan(top(tester, '今天')));
+
+    // It fails again: back in 等你处理, with the button again.
+    failed..['attention'] = true..['reminder'] = 't:2'..['updatedAt'] = DateTime.now().toUtc().toIso8601String();
+    backend.changed();
+    await settle(tester);
+    expect(find.descendant(of: row('跑挂了的对话'), matching: find.text('我知道了')), findsOneWidget);
+    expect(top(tester, '跑挂了的对话'), lessThan(top(tester, '今天')));
+
+    // Waving off the job leaves only the approval waiting.
+    await tester.tap(find.descendant(of: row('端口做完了'), matching: find.text('我知道了')));
+    await settle(tester);
+    expect(job['attention'], false);
+    expect(top(tester, '端口做完了'), greaterThan(top(tester, '今天')));
+    await teardown(tester);
+  });
+
+  testWidgets('领航: 我知道了 on a failed conversation in its list; tapped, it rests with the others and the counts follow', (tester) async {
+    tester.view.physicalSize = const Size(1000, 3200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final backend = FakeBackend();
+    final named = backend.seedLead();
+    final docs = named['docs']!;
+    // 补文档 failed: a reminder, with its card in the thread.
+    final watching = (backend.lead!['watching'] as List).cast<Map<String, dynamic>>();
+    watching.firstWhere((item) => item['id'] == docs['id'])['reminder'] = 't:docs';
+    backend.leadItems.add({'id': 'a6', 'type': 'ask', 'kind': 'failed', 'conversationId': docs['id'], 'conversation': docs['name'], 'projectId': 'coderfleet',
+      'turnId': 't-docs', 'at': DateTime.now().toUtc().toIso8601String(), 'asked': '这一轮失败了：quota exceeded', 'why': '失败的回合由你定怎么办', 'lean': '',
+      'options': ['让它重试', '我去看'], 'free': true, 'evidence': <Map<String, dynamic>>[], 'resolved': null});
+    backend.changed();
+    await pumpApp(tester, backend);
+    await tester.tap(find.byTooltip('领航'));
+    await settle(tester);
+
+    expect(find.textContaining('5 件等你'), findsWidgets);
+    expect(find.text('其余 4 个对话停着，有动静我会接。'), findsOneWidget);
+    // Only the failed one has it: not the approval waiting, not the running one.
+    expect(find.text('我知道了'), findsOneWidget);
+    expect(find.text('等你批准'), findsOneWidget);
+
+    await tester.tap(find.text('我知道了'));
+    await settle(tester);
+    expect(backend.requests.where((item) => item['path'] == 'lead/dismiss').single['body'], {'conversation': docs['id'], 'reminder': 't:docs'});
+    expect(find.text('我知道了'), findsNothing);
+    expect(find.text('失败了'), findsNothing);
+    expect(find.text('其余 5 个对话停着，有动静我会接。'), findsOneWidget);
+    expect(find.textContaining('4 件等你'), findsWidgets);
+    // The card itself stays in the thread, still answerable.
+    expect(find.text('这一轮失败了：quota exceeded'), findsOneWidget);
+    expect(find.text('让它重试'), findsOneWidget);
+    await teardown(tester);
+  });
+}

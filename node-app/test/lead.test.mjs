@@ -61,7 +61,7 @@ test('new work goes to the project\'s usual account unless it is nearly used up'
 
 test('a phone may read and answer 领航, not switch it on or off', () => {
   for (const [method, path] of [['GET', 'lead'], ['GET', 'lead/changes'], ['POST', 'lead/messages'], ['POST', 'lead/stop'], ['POST', 'lead/uploads'], ['GET', 'lead/uploads/0123456789abcdef-a.png'],
-    ['POST', 'lead/asks/abc123'], ['POST', 'lead/undo/abc123'], ['PUT', 'conversations/abc/lead']])
+    ['POST', 'lead/asks/abc123'], ['POST', 'lead/undo/abc123'], ['POST', 'lead/dismiss'], ['PUT', 'conversations/abc/lead']])
     assert.equal(deviceAllowed(method, path), true, method + ' ' + path);
   assert.equal(deviceAllowed('PUT', 'lead/settings'), false);
 });
@@ -234,6 +234,117 @@ test('我去看 on an approval card: the card closes, nothing reaches the conver
     await until(async () => (await env.get('conversations')).body.find(item => item.id === conversation).attention, value => value === false, 'no longer waiting');
     assert.equal((await items('ask')).length, 1);
   } finally { await close(); }
+});
+
+test('我知道了 waves off a failed turn once: it rests with the others until the next run, and never applies to an approval', { timeout: 120_000 }, async () => {
+  const { env, talk, items, close } = await setup(prompt => /这一轮结束了/.test(event(prompt)) ? [['nothing', {}]] : '说不好');
+  const conversations = async () => (await env.get('conversations')).body;
+  const lead = async () => (await env.get('lead')).body;
+  try {
+    await env.put('lead/settings', { enabled: true });
+    const failed = await talk('fail');
+    const [card] = await until(() => items('ask'), value => value.length === 1, 'failed card');
+    assert.equal(card.kind, 'failed');
+    let view = await lead();
+    const [row] = view.watching;
+    assert.deepEqual([row.id, row.status, row.reminder], [failed, 'waiting', card.key]);
+    assert.equal(view.waiting, 1);
+    const listed = (await conversations()).find(item => item.id === failed);
+    assert.deepEqual([listed.attention, listed.reminder], [true, card.key]);
+
+    // An approval waits for the user: no 我知道了 on it, in the list nor in the conversations.
+    const approval = await talk('tool');
+    await until(() => items('ask'), value => value.length === 2, 'approval card');
+    view = await lead();
+    const waits = view.watching.find(item => item.id === approval);
+    assert.equal(waits.status, 'waiting');
+    assert.equal(waits.reminder, undefined);
+    assert.equal((await conversations()).find(item => item.id === approval).reminder, undefined);
+    assert.equal(view.waiting, 2);
+    assert.equal((await env.post('lead/dismiss', { conversation: approval, reminder: card.key })).status, 409);
+    assert.equal((await env.post('lead/dismiss', { conversation: approval, reminder: '' })).status, 409);
+    // Only the reminder that was shown is waved off.
+    assert.equal((await env.post('lead/dismiss', { conversation: failed, reminder: 't:other' })).status, 409);
+
+    assert.deepEqual((await env.post('lead/dismiss', { conversation: failed, reminder: card.key })).body, { dismissed: true });
+    view = await lead();
+    assert.deepEqual(view.watching.map(item => item.id), [approval]);
+    assert.equal(view.rest, 1);
+    assert.equal(view.waiting, 1);
+    // The card itself stays in the thread as it was, still answerable.
+    const kept = (await items('ask')).find(item => item.id === card.id);
+    assert.deepEqual([kept.resolved, kept.dismissed], [null, true]);
+    const after = await conversations();
+    assert.deepEqual([after.find(item => item.id === failed).attention, after.find(item => item.id === failed).reminder], [false, undefined]);
+    assert.equal(after.find(item => item.id === approval).attention, true);
+    // Kept by the backend: a restart does not bring it back.
+    await env.restart();
+    view = await lead();
+    assert.deepEqual(view.watching.map(item => item.id), [approval]);
+    assert.equal((await conversations()).find(item => item.id === failed).attention, false);
+
+    // It fails again: a new reminder, shown again.
+    await env.post('conversations/' + failed + '/turns', { prompt: 'fail' });
+    const again = await until(() => lead(), value => value.watching.some(item => item.id === failed && item.reminder && item.reminder !== card.key), 'failed again');
+    assert.equal(again.waiting, 2);
+    assert.equal((await conversations()).find(item => item.id === failed).attention, true);
+    // Waved off again, then a new message that runs: its next failure shows once more.
+    await env.post('lead/dismiss', { conversation: failed, reminder: again.watching.find(item => item.id === failed).reminder });
+    assert.equal((await lead()).watching.some(item => item.id === failed), false);
+    await env.post('conversations/' + failed + '/turns', { prompt: 'hello' });
+    await until(() => lastTurn(env, failed), value => value.status === 'done', 'new run');
+    await env.post('conversations/' + failed + '/turns', { prompt: 'fail' });
+    await until(() => lead(), value => value.watching.some(item => item.id === failed && item.status === 'waiting'), 'shown after a new run');
+  } finally { await close(); }
+});
+
+test('我知道了 on a job: done and waiting to be accepted, or failed, but not stopped with a question', { timeout: 120_000 }, async () => {
+  let settle = true;
+  const llm = await systemModel(prompt => {
+    const about = event(prompt);
+    if (/有标准要用户定/.test(about)) return settle ? [['reply', { text: '用 8080。\nwrite port.txt 8080', reason: '别处都用 8080' }]] : '这个你来定';
+    if (/等用户收下/.test(about)) return '这次你来收';
+    return [['nothing', {}]];
+  });
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\nNAME=codex-b TYPE=codex\n',
+    projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\nNAME=web-review ACCOUNT=codex-b PATH=${project}\n`,
+    containers: { 'codex-web': 'running', 'codex-web-review': 'running' }, bins: { codex: jobCodex },
+  });
+  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
+  const lead = async () => (await env.get('lead')).body;
+  try {
+    appendFileSync(join(env.workspace, 'config.conf'), 'SYSTEM_LLM_API_KEY=sk-ant-test-secret-000\nSYSTEM_LLM_MODEL=m\nSYSTEM_LLM_BASE_URL=http://127.0.0.1:' + llm.port + '\n');
+    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
+    writeFileSync(join(env.project, 'readme.md'), 'one\n');
+    git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
+    await env.put('lead/settings', { enabled: true });
+    const done = (await env.post('conversations', { projectId: 'web', name: '端口' })).body.id;
+    await env.post('conversations/' + done + '/turns', { prompt: 'ask', job: true });
+    const view = await until(() => lead(), value => value.items.some(item => item.type === 'ask' && item.conversationId === done && /做完了/.test(item.asked)), 'done job card', 600);
+    const card = view.items.find(item => item.type === 'ask' && item.conversationId === done && /做完了/.test(item.asked));
+    assert.equal(card.kind, 'job');
+    assert.equal(view.watching.find(item => item.id === done).reminder, card.key);
+    // Its question to the user before (the criteria to settle) was answered by 领航; nothing else waits.
+    await env.post('lead/dismiss', { conversation: done, reminder: card.key });
+    assert.equal((await lead()).watching.some(item => item.id === done), false);
+    assert.equal((await env.get('conversations')).body.find(item => item.id === done).attention, false);
+
+    const failed = (await env.post('conversations', { projectId: 'web', name: '失败' })).body.id;
+    await env.post('conversations/' + failed + '/turns', { prompt: 'fail', job: true });
+    const stopped = await until(() => lead(), value => value.watching.some(item => item.id === failed && item.status === 'waiting'), 'failed job card', 600);
+    assert.ok(stopped.watching.find(item => item.id === failed).reminder);
+
+    // A job that stopped to ask the user something: that has to be answered.
+    settle = false;
+    const asks = (await env.post('conversations', { projectId: 'web', name: '问' })).body.id;
+    await env.post('conversations/' + asks + '/turns', { prompt: 'ask', job: true });
+    const question = await until(() => lead(), value => value.watching.some(item => item.id === asks && item.status === 'waiting'), 'job question card', 600);
+    assert.equal(question.watching.find(item => item.id === asks).reminder, undefined);
+    assert.equal((await env.get('conversations')).body.find(item => item.id === asks).reminder, undefined);
+    const ask = question.items.find(item => item.type === 'ask' && item.conversationId === asks);
+    assert.equal((await env.post('lead/dismiss', { conversation: asks, reminder: ask.key })).status, 409);
+  } finally { await env.close(); await llm.close(); }
 });
 
 test('领航 starts new work as the account it is told, and says which one when that fails', { timeout: 120_000 }, async () => {

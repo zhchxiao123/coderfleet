@@ -33,6 +33,8 @@ class FakeBackend {
   /// 领航 (GET lead/changes): null is a backend from before it (404).
   Map<String, dynamic>? lead;
   final leadItems = <Map<String, dynamic>>[];
+  /// Conversations whose reminder was waved off (POST lead/dismiss).
+  final dismissed = <String>[];
 
   String _id() => (++_ids).toRadixString(16).padLeft(12, '0');
   void _touch() => _version++;
@@ -217,7 +219,7 @@ class FakeBackend {
       case ('GET', ['lead', 'changes']) when lead != null:
         final etag = 'l$_version';
         if (request.url.queryParameters['since'] == etag) return _unchanged(request, etag);
-        final open = leadItems.where((item) => item['type'] == 'ask' && item['resolved'] == null).length;
+        final open = leadItems.where((item) => item['type'] == 'ask' && item['resolved'] == null && item['dismissed'] != true).length;
         return _json({'etag': etag, ...lead!, 'waiting': open, 'items': leadItems});
       case ('POST', ['lead', 'messages']) when lead != null:
         final files = (body['attachments'] as List? ?? const []).cast<String>();
@@ -238,6 +240,23 @@ class FakeBackend {
         ask['resolved'] = {'answer': answers == null ? answer : answers.values.join('；'), 'by': 'user'};
         _touch();
         return _json({'accepted': true});
+      case ('POST', ['lead', 'dismiss']):
+        // Like the backend: only the reminder shown (a failed turn, a job done) is waved off; it goes back with the others at rest.
+        final id = body['conversation'], reminder = '${body['reminder'] ?? ''}';
+        final listed = conversations.where((item) => item['id'] == id).firstOrNull;
+        final row = (lead?['watching'] as List?)?.cast<Map<String, dynamic>>().where((item) => item['id'] == id).firstOrNull;
+        if (reminder.isEmpty || (listed?['reminder'] ?? row?['reminder']) != reminder) return _json({'error': '这一条要你处理，不能只点「我知道了」'}, 409);
+        dismissed.add(id as String);
+        listed?..['attention'] = false..remove('reminder');
+        if (row != null) {
+          (lead!['watching'] as List).remove(row);
+          lead!['rest'] = (lead!['rest'] as int? ?? 0) + 1;
+        }
+        for (final item in leadItems) {
+          if (item['type'] == 'ask' && item['conversationId'] == id && (item['kind'] == 'failed' || item['kind'] == 'job')) item['dismissed'] = true;
+        }
+        _touch();
+        return _json({'dismissed': true});
       case ('POST', ['lead', 'undo', final id]) when lead != null:
         final did = leadItems.where((item) => item['id'] == id && item['type'] == 'did').firstOrNull;
         if (did == null || did['undo'] != 'stop' || did['undone'] == true) return _json({'error': '这一轮已经结束了，撤不回了'}, 409);

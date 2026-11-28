@@ -247,6 +247,9 @@ class BackendClient {
   Future<void> leadAnswer(String askId, {String? answer, Map<String, String>? answers}) =>
       _call('POST', 'lead/asks/$askId', body: {'answer': ?answer, 'answers': ?answers});
 
+  /// 我知道了: [reminder] (a failed turn, a job done) leaves what waits, until something newer happens in the conversation.
+  Future<void> leadDismiss(String conversationId, String reminder) => _call('POST', 'lead/dismiss', body: {'conversation': conversationId, 'reminder': reminder});
+
   /// Takes back what 领航 settled (stops the turn it started or let go on).
   Future<void> leadUndo(String didId) => _call('POST', 'lead/undo/$didId');
 

@@ -163,7 +163,7 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['GET', /^turns\/[\w-]+\/tools\/.+$/], ['GET', /^turns\/[\w-]+\/files$/], ['POST', /^turns\/[\w-]+\/(permission|cancel)$/],
   ['GET', /^system-llm$/], ['POST', /^translate$/],
   // 领航: its thread, the user's words and answers to it, and who keeps a conversation. Its switch stays on the computer.
-  ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(messages|stop|asks\/[\w-]+|undo\/[\w-]+)$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
+  ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(messages|stop|dismiss|asks\/[\w-]+|undo\/[\w-]+)$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
 ];
 export function deviceAllowed(method: string, path: string): boolean {
   return DEVICE_ROUTES.some(([allowed, pattern]) => allowed === method && pattern.test(path));
@@ -328,6 +328,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const projects = new Map(readWorkspace(workspace).projects.map(item => [item.name, item]));
     const followed = lead.follows();
     const asked = lead.asking();
+    const reminders = own ? new Map<string, string>() : lead.reminders();
     return store.conversations({ archived }).map(item => {
       const summary = summaries.get(item.id);
       const owner = projects.get(item.projectId);
@@ -339,6 +340,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         // Waiting for the user. What stops in a conversation 领航 follows waits for 领航, until it hands it over as a card
         // (`own`: 领航's own reading, which sees every stop).
         attention: !own && followed(item.id) ? asked.has(item.id) : summary?.attention ?? false,
+        // 我知道了: what it waits with only tells the user something (a failed turn, a job done); POST lead/dismiss with it waves it off.
+        ...(followed(item.id) && reminders.has(item.id) ? { reminder: reminders.get(item.id) } : {}),
         // 做完为止: the state of the job this conversation works on ('' when it has none).
         job: jobStates.get(item.id) ?? '',
         // 定时: the rule of the schedule that started this conversation ('' when the user did).
@@ -1452,6 +1455,12 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const input = await body(request);
       await lead.answerAsk(identifier(id), { answer: text(input.answer), answers: Object.fromEntries(Object.entries(record(input.answers)).map(([question, value]) => [question, text(value)])) });
       return { accepted: true };
+    })],
+    // { conversation, reminder }: 我知道了 on a reminder the list showed (its `reminder`); refused when it no longer is the current one.
+    ['POST', /^lead\/dismiss$/, async request => leadCall(async () => {
+      const input = await body(request);
+      lead.dismiss(text(input.conversation), text(input.reminder));
+      return { dismissed: true };
     })],
     ['POST', /^lead\/undo\/([\w-]+)$/, async (_request, [id]) => leadCall(async () => { await lead.undo(identifier(id)); return { accepted: true }; })],
     // How a run of 领航's model went, step by step (a thread item's `run`); the list is the newest first, `before` an ISO time.

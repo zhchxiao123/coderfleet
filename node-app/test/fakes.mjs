@@ -232,6 +232,8 @@ async function handle(message) {
     say(' folded:' + folded.map(item => item.message.content).join(','));
     finish();
     lifecycle(message.uuid, 'completed');
+  } else if (prompt === 'fail') {
+    send({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'quota exceeded', errors: ['quota exceeded'], session_id: sessionId });
   } else if (prompt === 'stubborn') {
     // Ignores interrupts and the end of its input.
     say('working');
