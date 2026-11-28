@@ -20,7 +20,14 @@ class Element extends Node {
     const classes = new Set();
     this.classList = { add: name => classes.add(name), contains: name => classes.has(name), toggle: (name, on) => (on ?? !classes.has(name)) ? classes.add(name) : classes.delete(name) };
   }
-  append(...nodes) { for (const node of nodes) if (node !== null && node !== undefined && node !== false) { node.parent = this; this.children.push(node); } }
+  append(...nodes) {
+    for (const node of nodes) {
+      if (node === null || node === undefined || node === false) continue;
+      // A real element would write an array as text.
+      if (!(node instanceof Node)) throw new TypeError('append takes nodes, got ' + typeof node);
+      node.parent = this; this.children.push(node);
+    }
+  }
   setAttribute(key, value) { this.attributes[key] = String(value); }
   addEventListener(type, handler) { (this.listeners[type] ??= []).push(handler); }
   click() { for (const handler of this.listeners.click ?? []) handler({ currentTarget: this }); }
@@ -121,14 +128,28 @@ test('怎么判断的 is folded until opened, then shows the run: event, looks w
   assert.deepEqual(asked, ['lead/runs/r1']);
 });
 
-test('a run no longer kept says so in a line; one that could not be read is tried again', async () => {
+test('a run no longer kept says so in a line, and what the line keeps itself is still shown; one that could not be read is tried again', async () => {
   const process = load(async path => { if (path.endsWith('gone')) throw new Error('过程记录已清理'); throw new Error('connection lost'); });
-  const gone = mount(process({ id: 'd2', type: 'did', run: 'gone' }));
+  const did = { id: 'd2', type: 'did', action: 'reply', run: 'gone', asked: '选 A 还是 B', said: '用 B', reason: '你说过别占端口', evidence: [{ command: 'grep supertest package.json', output: '"supertest": "^7"' }] };
+  const gone = mount(process(did));
   gone.children[0].one('lead-why-toggle').click();
   assert.equal(gone.children[0].one('lead-process').textContent, '在取…');
   await settle();
   assert.equal(gone.children[0].one('lead-process').textContent, '过程记录已清理');
   assert.equal(gone.children[0].all('lead-st').length, 0);
+  // The did's own 依据 from the thread: asked, looks, said, reason.
+  const kept = gone.children[0].one('lead-more').textContent;
+  for (const part of ['它问', '选 A 还是 B', 'grep supertest package.json', '"supertest": "^7"', '我回', '用 B', '依据', '你说过别占端口']) assert.ok(kept.includes(part), part);
+  // An ask keeps its looks; a line keeping nothing gets only the sentence.
+  const ask = mount(process({ id: 'a2', type: 'ask', run: 'gone', evidence: [{ command: 'git status', output: 'clean' }] }));
+  ask.children[0].one('lead-why-toggle').click();
+  await settle();
+  assert.match(ask.children[0].one('lead-more').textContent, /git statusclean/);
+  const seen = mount(process({ id: 's2', type: 'seen', run: 'gone' }));
+  seen.children[0].one('lead-why-toggle').click();
+  await settle();
+  assert.equal(seen.children[0].one('lead-more'), undefined);
+  assert.equal(seen.children[0].one('lead-process').textContent, '过程记录已清理');
 
   let calls = 0;
   const flaky = load(async () => { calls += 1; if (calls === 1) throw new Error('connection lost'); return RUN; });
@@ -140,4 +161,14 @@ test('a run no longer kept says so in a line; one that could not be read is trie
   page.children[0].one('lead-why-toggle').click();
   await settle();
   assert.equal(page.children[0].all('lead-st').length, 6);
+});
+
+test('what a run kept clipped is shown whole when the line itself keeps it whole', async () => {
+  const said = '用方案 B：' + '别占端口。'.repeat(200);
+  const clipped = { ...RUN, id: 'r2', steps: [{ kind: 'tool', at: 100, ms: 5, name: 'reply', input: { text: said.slice(0, 500) + '…', reason: '你说过' }, output: '做了', size: 2 }] };
+  const process = load(async () => clipped);
+  const page = mount(process({ id: 'd4', type: 'did', action: 'reply', run: 'r2', said }));
+  page.children[0].one('lead-why-toggle').click();
+  await settle();
+  assert.equal(page.children[0].one('action').one('what').textContent, '回它：' + said);
 });

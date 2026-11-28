@@ -93,23 +93,39 @@
   const offset = ms => '+' + (ms >= 60000 ? Math.floor(ms / 60000) + ':' + String(Math.floor(ms % 60000 / 1000)).padStart(2, '0') : (ms / 1000).toFixed(1) + 's');
   const firstLine = output => clip(output.split('\n').map(line => line.trim()).find(Boolean) || '（没有输出）', 90);
 
+  /** What a line keeps itself (thread.jsonl): a did's 依据, an ask's looks; null for the rest. Shown when its run cannot be. */
+  function stored(item) {
+    if (item.type === 'ask') return item.evidence?.length ? h('dl.lead-more', h('dt', '我进项目里看了'), evidence(item.evidence)) : null;
+    if (item.type !== 'did') return null;
+    return h('dl.lead-more',
+      item.asked ? [h('dt', '它问'), h('dd', item.asked)] : null,
+      item.evidence?.length ? [h('dt', '我进项目里看了'), evidence(item.evidence)] : null,
+      item.said ? [h('dt', item.action === 'start' ? '我交代的' : '我回'), h('dd', item.said)] : null,
+      item.attachments?.length ? [h('dt', '一起交过去的附件'), h('dd', attachmentList(item.attachments))] : null,
+      item.reason ? [h('dt', '依据'), h('dd', item.reason)] : null);
+  }
+  /** A step's input with a clipped text the line keeps whole (a did's `said`) put back whole. */
+  const whole = (input, item) => Object.fromEntries(Object.entries(input).map(([key, value]) =>
+    [key, typeof value === 'string' && value.endsWith('…') && item?.said?.length >= value.length && item.said.startsWith(value.slice(0, -1)) ? item.said : value]));
+
   /** One step: what the model wrote, a look (its output folded), a command the fixed rules kept, or an action and its reason. */
-  function stepRow(run, step, index) {
+  function stepRow(run, step, index, item) {
     const line = (what, extra = null) => h('div.line', h('div.what', what, extra), h('span.when', { title: step.ms ? '用了 ' + secs(step.ms) : '' }, offset(step.at)));
     if (step.kind === 'text') return h('li.lead-st.think', h('span.ic', '…'), line(step.text));
-    const input = step.input || {};
+    let input = step.input || {};
     if (step.blocked) return h('li.lead-st.blocked', h('span.ic', '✕'), line([h('code', input.command || ''), ' ', h('span.no', '没跑：' + step.blocked)]));
     if (LOOKS[step.name]) {
       const key = run.id + ':' + index;
       const open = outputs.has(key);
       const node = h('li.lead-st.look', h('span.ic', '⌕'),
         line([h('span.k', LOOKS[step.name]), step.name === 'run_command' ? h('code', input.command || '') : '「' + named(input.conversation) + '」' + (step.name === 'job_status' ? '那件活' : '')],
-          h('button.more', { on: { click: () => { open ? outputs.delete(key) : outputs.add(key); node.replaceWith(stepRow(run, step, index)); } } }, open ? '收起输出' : '看输出')),
+          h('button.more', { on: { click: () => { open ? outputs.delete(key) : outputs.add(key); node.replaceWith(stepRow(run, step, index, item)); } } }, open ? '收起输出' : '看输出')),
         open ? h('pre', step.output + (step.size > step.output.length ? '\n…（太长，只留了前 ' + step.output.length + ' 字，原文 ' + step.size + ' 字）' : ''))
           : h('div.sum', '→ ' + firstLine(step.output)));
       return node;
     }
     const failed = step.output.startsWith('没做成');
+    input = whole(input, item);
     return h('li.lead-st.action' + (step.name === 'ask_user' ? '.ask' : '') + (failed ? '.error' : ''), h('span.ic', step.name === 'ask_user' ? '?' : failed ? '!' : '✓'),
       line((ACTS[step.name] || (() => step.name))(input)),
       failed ? h('div.sum.bad', step.output) : null,
@@ -117,15 +133,15 @@
   }
 
   /** A run's steps, from the event it was for. Its last words are left out: the line above says them. */
-  function timeline(run) {
+  function timeline(run, item) {
     const trigger = run.trigger || {};
     return h('ol.lead-tl',
       h('li.lead-st.event', h('span.ic', '↓'), h('div.line', h('div.what', h('span.k', '收到'), (TRIGGERS[trigger.type] || '一件事') + (trigger.text ? '：' : ''), h('span.said', trigger.text || '')), h('span.when', '0s'))),
-      run.steps.map((step, index) => step.final ? null : stepRow(run, step, index)),
+      run.steps.map((step, index) => step.final ? null : stepRow(run, step, index, item)),
       run.outcome === 'error' ? h('li.lead-st.action.error', h('span.ic', '!'), h('div.line', h('div.what', '没处理成：' + (run.error || '')), h('span.when', offset(run.ms)))) : null);
   }
 
-  /** Under a line a run wrote: 怎么判断的, folded. Lines written before runs were kept have no `run` and get nothing. */
+  /** Under a line a run wrote: 怎么判断的, folded. Lines written before runs were kept have no `run` and get nothing (a did keeps its 依据). */
   function process(item) {
     if (!item.run) return null;
     const open = unfolded.has(item.id);
@@ -147,11 +163,11 @@
         .catch(error => runs.set(item.run, /已清理|not found/i.test(CF.errorText(error)) ? { gone: true } : { failed: true }))
         .finally(redraw);
     }
-    node.append(!run || run.loading ? h('div.lead-process.quiet', '在取…')
-      : run.gone ? h('div.lead-process.quiet', '过程记录已清理')
-      : run.failed ? h('div.lead-process.quiet', '过程记录暂时取不到，收起再点开试试')
-      : h('div.lead-process', timeline(run), attachmentList(item.attachments),
-        h('div.foot', run.live ? '还在处理…' : '共 ' + (run.steps.filter(step => !step.final).length + 1) + ' 步 · ' + secs(run.ms) + ' · ' + (OUTCOMES[run.outcome] || run.outcome))));
+    node.append(...[!run || run.loading ? h('div.lead-process.quiet', '在取…')
+      // Without the run, what the line keeps itself is still shown.
+      : run.gone || run.failed ? [h('div.lead-process.quiet', run.gone ? '过程记录已清理' : '过程记录暂时取不到，收起再点开试试'), stored(item)]
+      : h('div.lead-process', timeline(run, item), attachmentList(item.attachments),
+        h('div.foot', run.live ? '还在处理…' : '共 ' + (run.steps.filter(step => !step.final).length + 1) + ' 步 · ' + secs(run.ms) + ' · ' + (OUTCOMES[run.outcome] || run.outcome)))].flat());
     return node;
   }
 
@@ -163,12 +179,7 @@
       item.run ? null : link(open ? '收起' : '依据', () => { open ? opened.delete(item.id) : opened.add(item.id); node.replaceWith(didRow(item)); }),
       link('打开对话', () => openConversation(item)),
       item.undo ? link('撤回', async () => { await CF.api('POST', 'lead/undo/' + item.id); await CF.lead.refresh(); }) : null,
-      open && !item.run ? h('dl.lead-more',
-        item.asked ? [h('dt', '它问'), h('dd', item.asked)] : null,
-        item.evidence.length ? [h('dt', '我进项目里看了'), evidence(item.evidence)] : null,
-        item.said ? [h('dt', item.action === 'start' ? '我交代的' : '我回'), h('dd', item.said)] : null,
-        item.attachments?.length ? [h('dt', '一起交过去的附件'), h('dd', attachmentList(item.attachments))] : null,
-        item.reason ? [h('dt', '依据'), h('dd', item.reason)] : null) : null]);
+      open && !item.run ? stored(item) : null]);
     return node;
   }
 
