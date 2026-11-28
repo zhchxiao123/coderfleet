@@ -249,7 +249,7 @@
     const projects = [...new Set(list.map(item => item.projectId))];
     if (!projects.includes(only)) only = '';
     const count = status => list.filter(item => item.status === status).length;
-    const waits = projectId => state.items.filter(item => item.type === 'ask' && !item.resolved && (!projectId || item.projectId === projectId)).length;
+    const waits = projectId => state.items.filter(item => item.type === 'ask' && !item.resolved && !item.dismissed && (!projectId || item.projectId === projectId)).length;
     const pick = projectId => { only = projectId; render(true); };
     const chip = (projectId, label) => h('button.lead-filter' + (only === projectId ? '.on' : ''), { on: { click: () => pick(projectId) } },
       projectId ? dot(projectId) : null, label, waits(projectId) ? h('b', String(waits(projectId))) : null);
@@ -263,9 +263,17 @@
         projects.filter(projectId => !only || projectId === only).map(projectId => {
           const rows = list.filter(item => item.projectId === projectId);
           return [h('div.group', dot(projectId), projectId, h('small', rows.length + ' 个对话')),
-            rows.map(item => h('button.item', { on: { click: () => openConversation({ conversationId: item.id }) } },
-              h('span.mark', mark(item)), h('span.name', item.name), h('span.account', item.account),
-              h('span.state.' + item.status, item.note), h('span.when', item.at ? CF.relative(item.at) : '')))];
+            rows.map(item => {
+              const row = h('button.item', { on: { click: () => openConversation({ conversationId: item.id }) } },
+                h('span.mark', mark(item)), h('span.name', item.name), h('span.account', item.account),
+                h('span.state.' + item.status, item.note), h('span.when', item.at ? CF.relative(item.at) : ''));
+              // 我知道了: only on what just tells the user something (a failed turn, a job done); it rests with the others until something newer happens.
+              return item.reminder ? h('div.lead-watch-row', row, h('button.lead-ack', { title: '收起这一条；它再有新动静会回来', on: { click: event => CF.busy(event.currentTarget, async () => {
+                await CF.api('POST', 'lead/dismiss', { conversation: item.id, reminder: item.reminder });
+                await CF.app.refreshConversations();
+                await CF.lead.refresh();
+              }) } }, '我知道了')) : row;
+            })];
         }),
         h('div.rest', list.length ? (state.rest ? '其余 ' + state.rest + ' 个对话停着，有动静我会接。' : '') : '现在没有在跑或等你的对话，有动静我会接。'))));
   }

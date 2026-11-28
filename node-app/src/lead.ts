@@ -90,6 +90,8 @@ interface State {
   manual: string[];
   /** Keys of events already handled, oldest first. */
   handled: string[];
+  /** 我知道了: per conversation, the reminder the user waved off (`reminder`); a newer one shows again. */
+  dismissed: Record<string, string>;
 }
 
 export interface LeadConversation {
@@ -332,6 +334,7 @@ export class Lead {
       enabled: raw.enabled === true, since: text(raw.since),
       rules: Array.isArray(raw.rules) ? entries(raw.rules).map(item => ({ id: text(item.id), text: text(item.text), ...(item.fixed === true ? { fixed: true } : {}) })).filter(item => item.id && item.text) : [...DEFAULT_RULES],
       manual: list(raw.manual), handled: list(raw.handled),
+      dismissed: Object.fromEntries(Object.entries(record(raw.dismissed)).filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
     };
   }
 
@@ -397,22 +400,66 @@ export class Lead {
     return id => !manual.has(id);
   }
 
-  /** Conversations with a card the user has not answered yet. */
-  public asking(): Set<string> { return new Set(this.handedOver().map(ask => ask.conversationId)); }
+  /** Conversations with a card the user has not answered yet (nor waved off with 我知道了). */
+  public asking(): Set<string> {
+    const { dismissed } = this.read();
+    return new Set(this.handedOver().filter(ask => dismissed[ask.conversationId] !== ask.key).map(ask => ask.conversationId));
+  }
+
+  /** What the user may wave off with 我知道了, by conversation: the `reminder` of each card that only tells them something. */
+  public reminders(): Map<string, string> {
+    const { dismissed } = this.read();
+    return new Map(this.handedOver().flatMap(ask => {
+      const reminder = this.reminder(ask);
+      return reminder && dismissed[ask.conversationId] !== reminder ? [[ask.conversationId, reminder] as const] : [];
+    }));
+  }
 
   /** Open cards, and those closed with 我去看 whose subject still waits. */
   private handedOver(): Ask[] { return [...this.open.values(), ...this.mine.values()]; }
+
+  /**
+   * 我知道了 applies to what only tells the user something, read from the real state: a failed turn, a job done and waiting to be
+   * accepted, or a job whose turn failed. Its key names that one event, so a new turn (a new run, a message, another failure) shows again.
+   * '' for what must be answered (approvals, questions, what a conversation asks), and without a card for anything but a failed turn.
+   */
+  private reminder(ask: Ask | undefined, conversation?: LeadConversation, since = ''): string {
+    if (!ask) {
+      const last = conversation?.last;
+      return conversation && !conversation.attention && conversation.status === 'failed' && last?.finishedAt && last.finishedAt > since ? 't:' + last.id : '';
+    }
+    if (ask.kind === 'failed') return ask.key;
+    if (ask.kind !== 'job') return '';
+    const job = this.host.job(ask.conversationId)?.job;
+    return job && (job.state === 'review' || (job.state === 'waiting' && job.reason === 'failed')) ? ask.key : '';
+  }
+
+  /** 我知道了: the reminder leaves the list of what waits (the card stays in the thread, still answerable) until something newer happens there. */
+  public dismiss(conversationId: string, reminder: string): void {
+    const conversation = this.host.conversations().find(item => item.id === conversationId);
+    if (!conversation) throw new LeadError('这个对话已经不在了');
+    const state = this.read();
+    const ask = this.handedOver().find(item => item.conversationId === conversationId);
+    const current = this.reminder(ask, conversation, state.since);
+    if (!reminder || current !== reminder) throw new LeadError(current ? '这个对话又有了新动静，先看一眼' : '这一条要你处理，不能只点「我知道了」');
+    const live = new Set(this.host.conversations().map(item => item.id));
+    this.update(next => {
+      next.dismissed[conversationId] = reminder;
+      // Conversations deleted since are forgotten.
+      for (const id of Object.keys(next.dismissed)) if (!live.has(id)) delete next.dismissed[id];
+    });
+  }
 
   public view(): Record<string, unknown> {
     const state = this.read();
     const resolved = new Map(this.items.flatMap(item => item.type === 'resolved' ? [[item.ask, item] as const] : []));
     const shown = this.items.filter(item => item.type !== 'resolved' && item.type !== 'undone').slice(-THREAD_SHOWN).map(item =>
-      item.type === 'ask' ? { ...item, resolved: resolved.get(item.id) ?? null }
+      item.type === 'ask' ? { ...item, resolved: resolved.get(item.id) ?? null, ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}) }
         : item.type === 'did' ? { ...item, undone: this.undone.has(item.id), undo: this.undoable(item) } : item);
     const llm = this.host.llm();
     return {
       configured: configured(llm), model: llm.model, enabled: state.enabled, rules: state.rules, manual: state.manual,
-      waiting: this.open.size, items: shown, ...this.watched(state),
+      waiting: [...this.open.values()].filter(ask => state.dismissed[ask.conversationId] !== ask.key).length, items: shown, ...this.watched(state),
       // What it is looking at right now ('' when idle).
       working: this.busy ? (this.busy.type === 'user' ? '你的话' : this.conversationOf(this.busy)?.name ?? '') : null,
       // Its answer to the user as it is being written, and what it is looking at meanwhile.
@@ -434,8 +481,12 @@ export class Lead {
       const at = item.last?.finishedAt ?? '';
       const failed = item.status === 'failed' && at > state.since;
       if (!ask && !running && !failed) return [];
+      // Waved off with 我知道了: at rest with the others, until something newer happens there.
+      const reminder = running && !ask ? '' : this.reminder(ask, item, state.since);
+      if (reminder && state.dismissed[item.id] === reminder) return [];
       const note = TOUCHED[this.touched.get(item.last?.id ?? '') ?? ''] ?? '';
-      const row = (status: string, text: string, rank: number) => [{ rank, id: item.id, name: item.name, projectId: item.projectId, account: item.account, status, note: text, at: running ? '' : at }];
+      const row = (status: string, text: string, rank: number) => [{ rank, id: item.id, name: item.name, projectId: item.projectId, account: item.account, status, note: text, at: running ? '' : at,
+        ...(reminder ? { reminder } : {}) }];
       if (ask) return row('waiting', WAITS[ask.kind], 0);
       if (running) return row('running', '在跑' + (note ? ' · ' + note : ''), 1);
       return row('failed', '失败了', 2);

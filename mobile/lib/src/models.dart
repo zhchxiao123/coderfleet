@@ -48,16 +48,18 @@ class ModelOption {
 }
 
 class Conversation {
-  Conversation({required this.id, required this.projectId, required this.name, required this.status, required this.attention, required this.updatedAt, required this.turns, this.preview = '', this.account});
+  Conversation({required this.id, required this.projectId, required this.name, required this.status, required this.attention, required this.updatedAt, required this.turns, this.preview = '', this.account, this.reminder = ''});
   factory Conversation.fromJson(Map<String, dynamic> json) => Conversation(
         id: _text(json['id']), projectId: _text(json['projectId']), name: _text(json['name']), status: _text(json['status']),
         attention: json['attention'] == true, updatedAt: DateTime.tryParse(_text(json['updatedAt'])) ?? DateTime.fromMillisecondsSinceEpoch(0),
-        turns: json['turns'] is int ? json['turns'] as int : 0, preview: _text(json['preview']), account: json['account'] as String?);
+        turns: json['turns'] is int ? json['turns'] as int : 0, preview: _text(json['preview']), account: json['account'] as String?, reminder: _text(json['reminder']));
   /// `preview`: the line the latest answer ended on ('' while it runs or when there is none).
   final String id, projectId, name, status, preview;
   /// The project's account this conversation uses; '' when the project no longer holds it (null: the backend does not say).
   final String? account;
   final bool attention;
+  /// 我知道了: what it waits with only tells the user something (a failed turn, a job done), named for [BackendClient.leadDismiss]; '' otherwise.
+  final String reminder;
   final DateTime updatedAt;
   final int turns;
   bool get busy => status == 'starting' || status == 'running';
@@ -231,7 +233,7 @@ class LeadItem {
     required this.id, required this.type, this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false,
     this.kind = '', this.quote, this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
-    this.attachments = const [],
+    this.attachments = const [], this.dismissed = false,
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
         id: _text(json['id']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
@@ -242,7 +244,7 @@ class LeadItem {
         why: _text(json['why']), lean: _text(json['lean']), options: _strings(json['options']),
         questions: _maps(json['questions']).map(Question.fromJson).toList(), free: json['free'] == true,
         resolved: json['resolved'] is Map ? LeadResolved(answer: _text(_map(json['resolved'])['answer']), by: _text(_map(json['resolved'])['by'])) : null,
-        attachments: _strings(json['attachments']));
+        attachments: _strings(json['attachments']), dismissed: json['dismissed'] == true);
   final String id, type, text, conversationId, conversation, projectId;
   /// `did`: approve / answer / reply / accept / stop / start, and whether it can still be taken back (`undo` = 'stop').
   final String action, asked, said, reason, undo;
@@ -257,6 +259,8 @@ class LeadItem {
   /// The answer may be any text (it goes to the conversation as a message).
   final bool free;
   final LeadResolved? resolved;
+  /// `ask`: waved off with 我知道了; it stays in the thread, still answerable, but no longer counts as waiting.
+  final bool dismissed;
   /// `user`: the files sent with the words (paths under /lead/uploads/); `did`: the ones it handed over to the conversation.
   final List<String> attachments;
   bool get canUndo => undo.isNotEmpty && !undone;
@@ -265,11 +269,12 @@ class LeadItem {
 
 /// A conversation 领航 follows that waits, runs or failed: `status` is waiting / running / failed, `note` says it in words.
 class LeadWatch {
-  LeadWatch({required this.id, required this.name, required this.projectId, required this.account, required this.status, required this.note, this.at});
+  LeadWatch({required this.id, required this.name, required this.projectId, required this.account, required this.status, required this.note, this.at, this.reminder = ''});
   factory LeadWatch.fromJson(Map<String, dynamic> json) => LeadWatch(
         id: _text(json['id']), name: _text(json['name']), projectId: _text(json['projectId']), account: _text(json['account']),
-        status: _text(json['status']), note: _text(json['note']), at: DateTime.tryParse(_text(json['at'])));
-  final String id, name, projectId, account, status, note;
+        status: _text(json['status']), note: _text(json['note']), at: DateTime.tryParse(_text(json['at'])), reminder: _text(json['reminder']));
+  /// `reminder`: as on [Conversation], for 我知道了.
+  final String id, name, projectId, account, status, note, reminder;
   final DateTime? at;
 }
 
