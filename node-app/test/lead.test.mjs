@@ -669,6 +669,120 @@ test('停止 while 领航 is looking into a project: the look is its last step',
   } finally { await close(); }
 });
 
+// The model writes slowly and then acts in the same message: stopped while it writes, the action must never happen.
+const slowly = '我先把它要做的事想清楚，再决定要不要替你答应。'.repeat(6);
+// Stops the run 领航 is on for an event whose key starts with `prefix`, once the model has been asked about it (`about`); returns that run's key.
+const stopEvent = async (env, llm, prefix, about) => {
+  const view = await until(() => env.get('lead'), value => value.body.run?.startsWith(prefix) && llm.requests.some(request => about.test(event(request.prompt))), 'the run for ' + prefix);
+  assert.deepEqual((await env.post('lead/stop', { run: view.body.run })).body, { stopped: true });
+  return view.body.run;
+};
+// What a stopped event run leaves: the card for the user, its run kept as stopped, nothing done, no note, and nothing more asked of the model.
+const stoppedCard = async (env, llm, items, conversation, run) => {
+  const card = await until(async () => (await items('ask')).find(item => item.conversationId === conversation), value => value, 'the card for ' + conversation);
+  assert.equal(card.key, run);
+  assert.equal(card.why, '你让我停下了，这件你来');
+  assert.equal(card.lean, '');
+  assert.equal(card.resolved, null);
+  const kept = await until(() => env.get('lead/runs/' + card.run), value => value.status === 200, 'the stopped run kept');
+  assert.deepEqual([kept.body.outcome, kept.body.error], ['error', '你让它停下了']);
+  assert.equal(llm.requests.filter(request => request.results).length, 0);
+  assert.deepEqual(await items('did'), []);
+  assert.deepEqual(await items('note'), []);
+  assert.deepEqual((await env.post('lead/stop', { run })).body, { stopped: false });
+  return card;
+};
+
+test('停止 while 领航 is on an approval, a question or a finished turn: the user gets the card, and the run goes no further', { timeout: 120_000 }, async () => {
+  const { llm, env, talk, items, close } = await setup(prompt => {
+    const about = event(prompt);
+    if (/这一轮结束了/.test(about)) return { text: slowly, calls: [['reply', { text: '接着做', reason: '规矩里说了可以' }]] };
+    if (/选择题/.test(about)) return { text: slowly, calls: [['answer_question', { answers: { 'Pick one?': 'A' }, reason: '规矩里说了选 A' }]] };
+    return { text: slowly, calls: [['approve', { reason: '只是列目录' }]] };
+  }, { finished: true, pace: 100 });
+  try {
+    await env.put('lead/settings', { enabled: true });
+
+    // Waiting for approval.
+    const approval = await talk('tool');
+    const waiting = await until(() => lastTurn(env, approval), value => value.permission, 'approval');
+    const first = await stopEvent(env, llm, 'p:' + waiting.id + ':', /等批准/);
+    const card = await stoppedCard(env, llm, items, approval, first);
+    assert.equal(card.kind, 'approval');
+    assert.deepEqual(card.options, ['批准', '拒绝', '我去看']);
+    assert.match(card.asked, /Bash：ls/);
+    // The approval still waits, for the user: 领航 neither approved it nor shows as having touched it.
+    const still = await lastTurn(env, approval);
+    assert.deepEqual([still.id, still.permission?.id, still.lead], [waiting.id, waiting.permission.id, undefined]);
+    assert.equal((await env.get('conversations')).body.find(item => item.id === approval).attention, true);
+
+    // Waiting for an answer.
+    const question = await talk('ask');
+    const asking = await until(() => lastTurn(env, question), value => value.permission, 'question');
+    const second = await stopEvent(env, llm, 'p:' + asking.id + ':', /选择题/);
+    const answer = await stoppedCard(env, llm, items, question, second);
+    assert.equal(answer.kind, 'question');
+    assert.equal(answer.questions[0].question, 'Pick one?');
+    assert.equal((await lastTurn(env, question)).permission?.id, asking.permission.id);
+
+    // A turn that ended, read for what it leaves to the user.
+    const finished = await talk('要的话我就做');
+    const ended = await until(() => lastTurn(env, finished), value => value.status === 'done', 'finished turn');
+    const third = await stopEvent(env, llm, 't:' + ended.id, /这一轮结束了/);
+    const read = await stoppedCard(env, llm, items, finished, third);
+    assert.equal(read.kind, 'finished');
+    assert.equal(read.quote, ended.answer.trim());
+    assert.deepEqual(read.options, ['我去看']);
+
+    // Scans go on: no event is taken up again, no reply reaches the conversation, and the model is asked nothing more.
+    const calls = llm.requests.length;
+    await new Promise(resolve => setTimeout(resolve, 2500));
+    assert.equal(llm.requests.length, calls);
+    assert.equal(calls, 3);
+    assert.equal((await items('ask')).length, 3);
+    assert.deepEqual(await items('did'), []);
+    assert.deepEqual((await env.get('conversations/' + finished + '/turns')).body.map(turn => turn.id), [ended.id]);
+    assert.equal((await lastTurn(env, approval)).permission?.id, waiting.permission.id);
+    assert.equal((await env.get('lead')).body.run, null);
+    assert.equal((await env.get('lead')).body.waiting, 3);
+  } finally { await close(); }
+});
+
+test('停止 while 领航 settles what a job (做完为止) stopped to ask: the user gets the card, and no reply is sent', { timeout: 120_000 }, async () => {
+  const llm = await systemModel(prompt => /有标准要用户定/.test(event(prompt))
+    ? { text: slowly, calls: [['reply', { text: '用 8080。\nwrite port.txt 8080', reason: '别处都用 8080' }]] } : [['nothing', {}]], { pace: 100 });
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\nNAME=codex-b TYPE=codex\n',
+    projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\nNAME=web-review ACCOUNT=codex-b PATH=${project}\n`,
+    containers: { 'codex-web': 'running', 'codex-web-review': 'running' }, bins: { codex: jobCodex },
+  });
+  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
+  const items = async type => (await env.get('lead')).body.items.filter(item => item.type === type);
+  try {
+    appendFileSync(join(env.workspace, 'config.conf'), 'SYSTEM_LLM_API_KEY=sk-ant-test-secret-000\nSYSTEM_LLM_MODEL=m\nSYSTEM_LLM_BASE_URL=http://127.0.0.1:' + llm.port + '\n');
+    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
+    writeFileSync(join(env.project, 'readme.md'), 'one\n');
+    git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
+    await env.put('lead/settings', { enabled: true });
+    const conversation = (await env.post('conversations', { projectId: 'web', name: '端口' })).body.id;
+    await env.post('conversations/' + conversation + '/turns', { prompt: 'ask', job: true });
+    const run = await stopEvent(env, llm, 'j:' + conversation + ':', /有标准要用户定/);
+    const card = await stoppedCard(env, llm, items, conversation, run);
+    assert.equal(card.kind, 'job');
+    assert.match(card.asked, /用哪个端口/);
+    assert.deepEqual(card.options, ['我去看']);
+    // The job still waits on the question; no turn was sent to it and nothing was written.
+    await new Promise(resolve => setTimeout(resolve, 2500));
+    const job = (await env.get('conversations/' + conversation + '/job')).body.job;
+    assert.deepEqual([job.state, job.reason], ['waiting', 'question']);
+    assert.equal((await env.get('conversations/' + conversation + '/turns')).body.length, 1);
+    assert.equal(existsSync(join(env.project, 'port.txt')), false);
+    assert.equal(llm.requests.length, 1);
+    assert.equal((await items('ask')).length, 1);
+    assert.deepEqual(await items('did'), []);
+  } finally { await env.close(); await llm.close(); }
+});
+
 test('the model is reached through SYSTEM_LLM_PROXY, an OpenAI-style one too, and a failed request is tried again', { timeout: 60_000 }, async () => {
   const directory = mkdtempSync(join(tmpdir(), 'cf-engine-'));
   let failures = 1;
