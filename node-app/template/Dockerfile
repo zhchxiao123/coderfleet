@@ -19,16 +19,30 @@ ENV LC_ALL=C.UTF-8
 # ── 基础系统工具 ──────────────────────────────────────────
 RUN apt-get update && apt-get install -y --no-install-recommends \
     # 网络工具
-    curl wget ca-certificates netcat-openbsd iputils-ping dnsutils \
-    # 开发基础
-    git git-lfs build-essential pkg-config \
+    curl wget ca-certificates netcat-openbsd iputils-ping dnsutils iproute2 \
+    # 远程与传输（ssh/scp/sftp/ssh-keygen；relay 容器里 ssh 经 ALL_PROXY 出网，见下一段）
+    openssh-client rsync \
+    # 开发基础（gnupg、xz-utils 原本只是被别的包间接带入，这里写明）
+    git git-lfs build-essential pkg-config gnupg xz-utils \
     # Python 依赖
     libssl-dev libffi-dev zlib1g-dev libbz2-dev \
     libreadline-dev libsqlite3-dev liblzma-dev \
     # 系统工具与常用开发工具
     bash-completion less vim nano tmux jq fzf htop tree zip unzip fd-find tzdata \
+    # 诊断排障（procps 基础镜像已带，写明是为了不依赖基础镜像；mtr 走 ICMP，只在 PROXY=off 容器里能用）
+    procps lsof file strace psmisc socat mtr-tiny \
+    # 数据库客户端
+    sqlite3 postgresql-client redis-tools \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# relay 容器没有出网路由：设了 ALL_PROXY 时 ssh 也经 relay 的 HTTP CONNECT 出去；
+# PROXY=off 容器没有 ALL_PROXY，这段不生效；本机和容器网段永远直连
+# （172.21.* 是 INTERNAL_SUBNET 的默认值；改了网段时，连别的容器的 ssh 会改经 relay 转一手）
+RUN printf '%s\n' \
+    'Match host *,!localhost,!127.0.0.1,!172.21.* exec "env | grep -q ^ALL_PROXY=."' \
+    "    ProxyCommand sh -c 'p=\"\${ALL_PROXY#*://}\"; p=\"\${p##*@}\"; exec nc -X connect -x \"\${p%%/*}\" \"\$0\" \"\$1\"' %h %p" \
+    > /etc/ssh/ssh_config.d/coderfleet-relay.conf
 
 # ── GitHub CLI (gh) ───────────────────────────────────────
 RUN mkdir -p -m 755 /etc/apt/keyrings \
