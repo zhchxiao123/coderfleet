@@ -315,7 +315,7 @@ class _MoreState extends State<_More> {
 
 /// The section a conversation is listed under: the ones waiting for the user first, the rest by day.
 String _section(Conversation conversation, DateTime now) {
-  if (conversation.attention) return '等你确认';
+  if (conversation.attention) return '等你处理';
   final local = conversation.updatedAt.toLocal(), today = DateTime(now.year, now.month, now.day);
   if (!local.isBefore(today)) return '今天';
   if (!local.isBefore(today.subtract(const Duration(days: 1)))) return '昨天';
@@ -331,7 +331,10 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final (color, label) = conversation.attention
+    // A failed turn waits for the user too (retry or take over), but there is nothing to approve.
+    final (color, label) = conversation.attention && conversation.status == 'failed'
+        ? (palette.red, '失败了 · 等你定')
+        : conversation.attention
         ? (palette.amber, '等你确认')
         : conversation.busy
             ? (palette.accent, '进行中')

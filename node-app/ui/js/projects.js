@@ -53,6 +53,13 @@
      * setting (the backend holds the same rules). `chosen` is in the order they were picked,
      * the first being the account the project is built on; `locked` cannot be unpicked.
      */
+    /** A line for binding Antigravity next to another account: the project's image may not carry its CLI. */
+    agyNote(names, added) {
+      const fresh = names.slice(1).filter(name => added.includes(name));
+      return fresh.some(name => CF.state.accounts.find(item => item.name === name)?.type === 'antigravity')
+        ? 'Antigravity 要项目镜像里装有 agy，没装的话它的对话会直接失败。' : '';
+    },
+
     accountChoice(accounts, chosen, locked = '') {
       const list = h('div.account-choice');
       const render = () => {
@@ -102,6 +109,8 @@
         try {
           const result = await CF.api('POST', 'projects', { name: name.value.trim(), accounts: chosen, path: path.value.trim(), start: start.checked });
           sheet.close();
+          const note = CF.projects.agyNote(chosen, chosen);
+          if (note) CF.toast(note);
           await CF.app.refreshProjects();
           if (result.operation) void track(result.name, '启动', result.operation);
         } catch (error) { sheet.error(error); }
@@ -178,7 +187,9 @@
         try { await CF.api('PUT', 'projects/' + project.id + '/accounts', { accounts: chosen }); } catch (error) { sheet.error(error); return; }
         sheet.close();
         await Promise.all([CF.app.refreshProjects(), CF.app.refreshConversations()]);
-        if (!restart) { CF.toast(running ? '已保存，重启项目后生效' : '已保存，启动项目时生效'); return; }
+        const note = CF.projects.agyNote(chosen, chosen.filter(name => !project.accounts.some(item => item.name === name)));
+        if (!restart) { CF.toast((running ? '已保存，重启项目后生效' : '已保存，启动项目时生效') + (note ? '。' + note : '')); return; }
+        if (note) CF.toast(note);
         const operation = await CF.api('POST', 'projects/' + project.id + '/restart');
         if (operation) void track(project.id, '重启', operation);
       };

@@ -96,6 +96,16 @@ test('Antigravity turns run in the persistent project container and survive a se
   } finally { await env.close(); }
 });
 
+test('a project image without agy fails the turn with a plain reason', async () => {
+  const env = await agyEnvironment({ bins: {} });
+  try {
+    const conversation = (await env.post('conversations', { projectId: 'agy' })).body.id;
+    assert.equal((await env.post('conversations/' + conversation + '/turns', { prompt: 'hello' })).status, 200);
+    const turn = await until(() => lastTurn(env, conversation), value => value.status === 'failed', 'failed turn');
+    assert.equal(turn.error, '这个项目的镜像里没装 Antigravity，换个账号或给镜像装上 agy');
+  } finally { await env.close(); }
+});
+
 test('a relay account refuses a container attached to a non-internal network', async () => {
   const env = await agyEnvironment({ network: 'bridge' });
   try {

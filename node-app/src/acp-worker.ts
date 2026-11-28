@@ -411,10 +411,17 @@ export function toolOutput(tool: Json): string | undefined {
   return blocks.length ? JSON.stringify(tool.content) : undefined;
 }
 
-function cliVersion(command: readonly string[], env: NodeJS.ProcessEnv): Promise<string> {
+/** The CLI's version; `undefined` when the command is not in the container at all. */
+function cliVersion(command: readonly string[], env: NodeJS.ProcessEnv): Promise<string | undefined> {
   return new Promise(resolve => {
-    execFile(command[0] as string, command.slice(1), { env, timeout: 10_000 }, (error, stdout) => resolve(error ? '' : stdout.trim()));
+    execFile(command[0] as string, command.slice(1), { env, timeout: 10_000 }, (error, stdout) =>
+      resolve(error ? ((error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : '') : stdout.trim()));
   });
+}
+
+/** What to tell the user when the agent's CLI is not in the project's image. */
+export function missingCli(agent: AcpAgent): string {
+  return '这个项目的镜像里没装 ' + agent.label + '，换个账号或给镜像装上 ' + agent.command[0];
 }
 
 export async function runWorker(spec: WorkerSpec): Promise<number> {
@@ -438,7 +445,9 @@ export async function runWorker(spec: WorkerSpec): Promise<number> {
     if (agent.envAuth && !spec.env_auth) delete env[agent.envAuth.variable];
     let actual = '';
     if (agent.version) {
-      actual = await cliVersion(agent.version.command, env);
+      const found = await cliVersion(agent.version.command, env);
+      if (found === undefined) throw new AcpError(missingCli(agent));
+      actual = found;
       if (actual !== agent.version.expected) throw new AcpError(agent.label + ' ' + agent.version.expected + ' is required (found ' + (actual || 'unknown') + ')');
     }
     turn.system('coderfleet_backend', { execution_backend: 'acp', agent: spec.agent || 'antigravity', cli_version: actual });

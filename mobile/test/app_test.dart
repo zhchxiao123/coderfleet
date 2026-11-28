@@ -19,7 +19,8 @@ void main() {
     expect(find.text('请帮我梳理一下服务启动流程'), findsOneWidget);
     expect(find.text('修一下登录页的样式'), findsOneWidget);
     // The one waiting for the user leads the list under its own heading; states are written out.
-    expect(find.text('等你确认'), findsNWidgets(2));
+    expect(find.text('等你处理'), findsOneWidget);
+    expect(find.text('等你确认'), findsOneWidget);
     expect(find.text('失败'), findsOneWidget);
     expect(find.text('今天'), findsOneWidget);
 
@@ -33,6 +34,14 @@ void main() {
     await settle(tester);
     expect(backend.requests.where((item) => item['path'].toString().endsWith('/permission')).single['body'], {'id': 'p1', 'decision': 'allow'});
     expect(find.text('允许'), findsNothing);
+    await teardown(tester);
+  });
+
+  testWidgets('a failed turn waiting for the user reads as failed, not as an approval', (tester) async {
+    final backend = FakeBackend()..conversation('coderfleet', '诊断网络链路', status: 'failed', attention: true);
+    await pumpApp(tester, backend);
+    expect(find.text('失败了 · 等你定'), findsOneWidget);
+    expect(find.text('等你确认'), findsNothing);
     await teardown(tester);
   });
 
