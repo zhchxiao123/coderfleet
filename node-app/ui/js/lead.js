@@ -267,6 +267,13 @@
               const row = h('button.item', { on: { click: () => openConversation({ conversationId: item.id }) } },
                 h('span.mark', mark(item)), h('span.name', item.name), h('span.account', item.account),
                 h('span.state.' + item.status, item.note), h('span.when', item.at ? CF.relative(item.at) : ''));
+              // 停下: only on a row whose turn is going on; it ends that turn (not carried on), and says so until the turn is over.
+              if (item.turn) return h('div.lead-watch-row', row, h('button.lead-ack.lead-stop', { title: item.stopping ? '正在停下这一轮' : '结束这一轮，不会接着跑', disabled: item.stopping || null,
+                on: { click: event => CF.busy(event.currentTarget, async () => {
+                  await CF.api('POST', 'turns/' + item.turn + '/cancel');
+                  await CF.app.refreshConversations();
+                  await CF.lead.refresh();
+                }) } }, item.stopping ? '正在停下…' : '停下'));
               // 我知道了: only on what just tells the user something (a failed turn, a job done); it rests with the others until something newer happens.
               return item.reminder ? h('div.lead-watch-row', row, h('button.lead-ack', { title: '收起这一条；它再有新动静会回来', on: { click: event => CF.busy(event.currentTarget, async () => {
                 await CF.api('POST', 'lead/dismiss', { conversation: item.id, reminder: item.reminder });
@@ -343,6 +350,8 @@
   CF.lead = {
     /** What goes under a thread line: how its run went (null for a line without one). */
     process,
+    /** The list of followed conversations above the thread (null when 领航 is off). */
+    watchPanel,
 
     mount(container) {
       const inner = h('div.transcript-inner');

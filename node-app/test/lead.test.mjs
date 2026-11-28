@@ -511,6 +511,27 @@ test('the user talks to 领航: rules, new work, and who keeps a conversation', 
   } finally { await close(); }
 });
 
+test('a running conversation in 领航\'s list names its turn, for 停下; asked to stop, it says so until the turn is over', { timeout: 120_000 }, async () => {
+  const { env, talk, close } = await setup(() => '好');
+  try {
+    await env.put('lead/settings', { enabled: true });
+    // Ignores the interrupt: the turn stays on a while after 停下 was asked.
+    const conversation = await talk('stubborn');
+    const turn = await until(() => lastTurn(env, conversation), value => value.status === 'running' && value.controlReady, 'running turn');
+    const [row] = (await until(() => env.get('lead').then(value => value.body), value => value.watching.some(item => item.id === conversation), 'listed')).watching;
+    assert.deepEqual([row.status, row.note, row.turn, row.stopping], ['running', '在跑', turn.id, undefined]);
+    // 停下 is the turn's own cancel, as in the conversation.
+    assert.equal((await env.post('turns/' + row.turn + '/cancel')).status, 200);
+    const stopping = await until(() => env.get('lead').then(value => value.body.watching.find(item => item.id === conversation)), value => value?.stopping, 'stopping');
+    assert.deepEqual([stopping.status, stopping.note, stopping.turn], ['running', '正在停下', turn.id]);
+    await until(() => lastTurn(env, conversation), value => value.status === 'cancelled', 'stopped turn', 500);
+    // Over: nothing left to stop there.
+    const after = (await env.get('lead')).body.watching.find(item => item.id === conversation);
+    assert.equal(after?.turn, undefined);
+    assert.notEqual(after?.status, 'running');
+  } finally { await close(); }
+});
+
 test('files given to 领航 are checked, read by the model, and go along with what it hands to a conversation', { timeout: 120_000 }, async () => {
   const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
   let paths = [];
