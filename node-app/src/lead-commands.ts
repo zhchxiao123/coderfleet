@@ -212,15 +212,16 @@ function tests(name: string, args: readonly string[]): string | undefined {
       return only(name, run ? args.slice(2) : rest, SWITCHES, pathish) && name + ' 跑测试时每个词都要是项目里的路径；给选项传值请写成 --选项=值';
     }
     case 'npx': {
-      // Without `--no`, npx downloads and runs a package of that name when the project has none.
-      if (first !== '--no' && first !== '--no-install') return 'npx 要写成 npx --no <工具>：不然项目里没装时它会从网上下载同名的包来跑';
-      const tool = args[1] ?? '';
-      const own = args.slice(2);
+      // Without `--no`, npx downloads and runs a package of that name when the project has none; without `--`,
+      // npx reads the options after the tool's name itself (`--noEmit` would never reach tsc).
+      if (first !== '--no' || args[1] !== '--') return 'npx 要写成 npx --no -- <工具> …：不带 --no 没装时会从网上下载同名的包来跑，不带 -- 后面的选项会被 npx 自己吃掉';
+      const tool = args[2] ?? '';
+      const own = args.slice(3);
       if (tool === 'tsc') return tsc(own);
       // vitest's words are files or filters, but some are its commands (init, watch…): only `run` is.
       if (tool === 'vitest') return only(tool, own, TEST_FILTERS, word => word === 'run' || pathish(word));
       if (tool === 'jest') return only(tool, own, TEST_FILTERS, pathish);
-      return 'npx --no 只放行 tsc --noEmit、vitest、jest';
+      return 'npx --no -- 只放行 tsc --noEmit、vitest、jest';
     }
     case 'tsc': return tsc(args);
     case 'node':
@@ -313,7 +314,7 @@ function simple(words: readonly Word[]): string {
     case 'rg': return has(args, '--pre', '--pre-glob', '--hostname-bin') ? 'rg --pre / --hostname-bin 会运行别的程序' : '';
     // Only into a folder of the project: tests run from elsewhere would run what is not the project's.
     case 'cd': return args.length === 1 && !rest[0]?.wild && local(args[0] as string) && !(args[0] as string).startsWith('-') ? '' : 'cd 只能进项目里的子目录（相对路径，或 /workspace 下面）';
-    case 'ss': return has(args, '-K', '--kill') ? 'ss -K 会关掉连接' : '';
+    case 'ss': return has(args, '-K', '--kill', '-D', '--diag') ? 'ss -K 会关掉连接，-D 会写文件' : '';
     case 'top': return args.some(arg => /^-[a-zA-Z\d]*b/.test(arg)) ? '' : 'top 只放行 -b（批处理）';
     case 'find': {
       const bad = args.find(arg => ['-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fprintf', '-fls'].includes(arg));
@@ -413,7 +414,8 @@ function read(command: string): { why: string } | { simples: { words: Read[]; re
           at += 2; continue;
         }
         if (inner === '`') return why('用了命令替换');
-        if (inner === '$') {
+        // `$` right before the closing quote is just a `$`.
+        if (inner === '$' && command[at + 1] !== '"') {
           const skip = dollar(at);
           if (typeof skip === 'string') return why(skip);
           if (skip > 0) { raw(command.slice(at, skip)); at = skip; continue; }
@@ -506,6 +508,12 @@ function read(command: string): { why: string } | { simples: { words: Read[]; re
   end();
   if (both) return why('要放到后台运行');
   return { simples, joins };
+}
+
+/** The words of `command` as the shell will get them, one line per simple command ('' when it cannot be read): what the fixed rules also look at, quotes undone. */
+export function readWords(command: string): string {
+  const reading = read(command);
+  return 'why' in reading ? '' : reading.simples.map(({ words }) => words.map(item => item.text).join(' ')).join('\n');
 }
 
 /**
