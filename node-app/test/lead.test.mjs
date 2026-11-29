@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { chooseAccount, dangerous, mergeBlockers, mustAsk, pickAccount, refused } from '../dist/lead.js';
+import { answerOnly, chooseAccount, dangerous, mergeBlockers, mustAsk, pickAccount, refused, workMode } from '../dist/lead.js';
 import { asChecked, checkOnly } from '../dist/lead-commands.js';
 import { run } from '../dist/lead-engine.js';
 import { LeadRuns } from '../dist/lead-runs.js';
@@ -129,6 +129,41 @@ test('what run_command runs is the words as checked: bash gets them quoted, and 
     assert.equal(asChecked('git log @{u}..HEAD'), "'git' 'log' '@{u}..HEAD'");
     assert.throws(() => asChecked('touch a'));
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('work 领航 starts gets its own branch and a review unless the user said not this time, or only an answer is wanted', () => {
+  // The user's own few words, found in what they said: holding on to the review, not this time, or nothing recognised.
+  const said = phrase => workMode({ words: '帮我改一下登录页，' + phrase, text: '改登录页', deliverable: 'change', said: phrase });
+  const notThisTime = ['不用做完为止', '不要复审', '别开分支', '不用列标准', '无需核对', '直接改', '这次直接改', '不用做完为止，直接改',
+    '不用「做完为止」', '不用 做完为止', '没必要做完为止', '不想走做完为止', '用不着做完为止', '不用搞做完为止', '不需要走一遍做完为止', '没必要开分支', '不想开分支',
+    '不用另开分支', '不用单独开分支', '不用帮我开个分支', '别给我开分支', '不用麻烦开分支'];
+  for (const phrase of notThisTime) assert.deepEqual(said(phrase), { job: false, answer: false, insisted: false, why: '你说这次不用（「' + phrase + '」），直接在项目目录里做，不核对' }, phrase);
+  const holding = ['做完为止', '要复审', '开个分支', '列个标准', '别直接改', '不要直接改，开分支', '勿直接在主目录', '不用直接改', '不用跑测试，开个分支',
+    '不能跳过复审', '别忘了开分支', '不管怎样都要复审', '不要省掉复审', '一定别漏了核对', '不许跳过做完为止', '没复审不能合'];
+  for (const phrase of holding) assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, true], phrase);
+  // A "no" not recognised never turns into holding on to it, nor into not this time: the branch and review, with how to say it.
+  for (const phrase of ['直接告诉我', '这次不用', '不用了', '不用测试', '不用跑测试开个分支']) {
+    assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
+    assert.match(said(phrase).why, /没认成.*「不用开分支」或「直接改」/, phrase);
+  }
+  // Words the user did not say count for nothing, and each piece of work goes by its own.
+  assert.equal(workMode({ words: '把登录页改了', text: '改登录页', deliverable: 'change', said: '不用复审' }).job, true);
+  const both = '首页做完为止，文案直接改';
+  assert.equal(workMode({ words: both, text: '改首页', deliverable: 'change', said: '做完为止' }).insisted, true);
+  assert.equal(workMode({ words: both, text: '改文案', deliverable: 'change', said: '直接改' }).job, false);
+  assert.deepEqual(workMode({ words: both, text: '改文案', deliverable: 'change' }), { job: true, answer: false, insisted: false, why: '在独立分支上做，做完会逐条核对，改动不大就由我来收下' });
+
+  // Only an answer: when the model and the task's words agree; anything that leaves a change behind gets the branch.
+  assert.deepEqual(workMode({ words: 'x', text: '查一下 CI 为什么慢，告诉我原因', deliverable: 'answer' }), { job: false, answer: true, insisted: false, why: '只要结论，直接在项目里答，不开分支' });
+  assert.equal(workMode({ words: 'x', text: '看看能不能修一下登录页', deliverable: 'answer' }).job, true);
+  assert.equal(workMode({ words: 'x', text: '查一下 CI 为什么慢', deliverable: 'change' }).job, true);
+  assert.equal(workMode({ words: 'x', text: '调研一下 X，写一份文档放 docs/', deliverable: 'answer' }).job, true);
+  assert.equal(workMode({ words: 'x', text: '查一下 CI 为什么慢' }).job, true);
+  // Asked for in so many words, it is held on to even when only an answer looks wanted.
+  assert.equal(workMode({ words: '做完为止：查一下为什么慢', text: '查一下为什么慢', deliverable: 'answer', said: '做完为止' }).job, true);
+  assert.equal(answerOnly('分析一下这段日志是什么意思？'), true);
+  assert.equal(answerOnly('分析日志，然后 fix 掉'), false);
+  assert.equal(answerOnly('把按钮改成蓝色'), false);
 });
 
 test('a job is 领航\'s to accept only when reviewed, complete, small and deleting nothing', () => {
@@ -494,6 +529,74 @@ test('领航 starts new work as the account it is told, and says which one when 
     assert.equal((await conversations()).length, 2);
     assert.equal((await items('did')).length, 2);
   } finally { await close(); }
+});
+
+test('领航 opens work in its own branch by default, in the project when only an answer is wanted or the user said not this time', { timeout: 120_000 }, async () => {
+  const llm = await systemModel((prompt, results) => {
+    const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
+    if (!said) return [['nothing', {}]];
+    if (results) return /没成功/.test(results.join()) ? '没办成：' + results.join() : '办好了。';
+    if (/为什么慢/.test(said)) return [['start_work', { project: 'web', text: '查一下 CI 为什么慢，告诉我原因', deliverable: 'answer' }]];
+    if (/不用做完为止/.test(said)) return [['start_work', { project: 'web', text: 'write direct.txt x', deliverable: 'change', said: '不用做完为止' }]];
+    if (/要复审/.test(said)) return [['start_work', { project: 'web', text: 'write held.txt x', deliverable: 'change', said: '要复审' }]];
+    return [['start_work', { project: 'web', text: 'write branch.txt y', deliverable: 'change' }]];
+  });
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: jobCodex },
+  });
+  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
+  const items = async type => (await env.get('lead')).body.items.filter(item => item.type === type);
+  const say = async words => {
+    const before = (await items('lead')).length;
+    assert.equal((await env.post('lead/messages', { text: words })).status, 200);
+    return (await until(() => items('lead'), value => value.length > before, 'reply to ' + words)).at(-1).text;
+  };
+  const started = async count => (await until(() => items('did'), value => value.length === count, count + ' started')).at(-1);
+  const jobOf = async conversation => (await env.get('conversations/' + conversation + '/job')).body.job;
+  const first = async conversation => (await until(() => env.get('conversations/' + conversation + '/turns'), result => result.body[0]?.status === 'done', 'first turn')).body[0];
+  try {
+    appendFileSync(join(env.workspace, 'config.conf'), 'SYSTEM_LLM_API_KEY=sk-ant-test-secret-000\nSYSTEM_LLM_MODEL=m\nSYSTEM_LLM_BASE_URL=http://127.0.0.1:' + llm.port + '\n');
+    await env.put('lead/settings', { enabled: true });
+    // Not a git repository: by default the work starts in the project's directory, and says why.
+    assert.equal(await say('把首页改一下'), '办好了。');
+    const plain = await started(1);
+    assert.match(plain.reason, /^这个项目不能开独立分支（项目不是 git 仓库.*），直接在项目目录里做，做完不经核对；账号 codex-a/);
+    assert.equal(await jobOf(plain.conversationId), null);
+    // Held on to by the user: nothing is opened, the reason is said, and no empty conversation is left.
+    assert.match(await say('写 held.txt，要复审'), /没办成：.*你要的独立分支和核对在这个项目用不了：项目不是 git 仓库/);
+    assert.equal((await items('did')).length, 1);
+    assert.equal((await env.get('conversations')).body.length, 1);
+
+    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
+    writeFileSync(join(env.project, 'readme.md'), 'one\n');
+    git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
+    // Only an answer: no branch, and the first turn is told not to change files.
+    await say('CI 为什么慢？');
+    const answer = await started(2);
+    assert.equal(answer.reason, '只要结论，直接在项目里答，不开分支；账号 codex-a');
+    assert.equal(await jobOf(answer.conversationId), null);
+    const told = JSON.parse((await first(answer.conversationId)).answer.split('\n')[0]);
+    assert.deepEqual([told.answer, told.preamble, told.cwd], [true, false, env.project]);
+    // The user said not this time: the project's directory, no job, the user's words in the reason.
+    await say('这次不用做完为止，直接写');
+    const direct = await started(3);
+    assert.match(direct.reason, /^你说这次不用（「不用做完为止」），直接在项目目录里做，不核对/);
+    assert.equal(await jobOf(direct.conversationId), null);
+    await first(direct.conversationId);
+    assert.equal(readFileSync(join(env.project, 'direct.txt'), 'utf8'), 'x\n');
+    // By default: its own branch, with the criteria and review the job brings.
+    await say('写个 branch.txt');
+    const branch = await started(4);
+    assert.match(branch.reason, /^在独立分支上做，做完会逐条核对/);
+    const job = await jobOf(branch.conversationId);
+    assert.ok(job && job.branch.startsWith('cf/'));
+    const opened = JSON.parse((await first(branch.conversationId)).answer.split('\n')[0]);
+    assert.equal(opened.preamble, true);
+    assert.notEqual(opened.cwd, env.project);
+    // Settled by the job (criteria met, reviewed) before the service is closed.
+    await until(() => jobOf(branch.conversationId), value => value.state !== 'working', 'job settled', 600);
+  } finally { await env.close(); await llm.close(); }
 });
 
 test('领航 reads every answer a turn ends on, and replies a few times in a row at most', { timeout: 120_000 }, async () => {

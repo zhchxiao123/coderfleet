@@ -46,7 +46,7 @@
     /** The sidebar dot of a conversation with a job; null for any other. */
     dot(state) {
       const info = STATES[state];
-      return info?.dot ? h('span.dot.' + info.dot, { title: '做完为止 · ' + info.label }) : null;
+      return info?.dot ? h('span.dot.' + info.dot, { title: '独立分支 · ' + info.label }) : null;
     },
     /** In place of a user bubble: a turn the service started itself. */
     systemLine(turn) {
