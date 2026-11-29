@@ -48,6 +48,7 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'python3 -m unittest -v tests.test_a', 'echo a#b',
     'git diff --text a b', 'git reflog -n 5', 'git stash show -p', 'git config --list', 'git config --get-regexp alias', 'npx --no vitest run src/a.test.ts', 'du -sh * | sort -h', 'ls -d src/*/', 'git log @{2.days.ago}',
     'date -d yesterday', 'sed -n \'10,20p;30p\' a', 'python3 -m json.tool package.json', 'ls [ab]*', 'git reflog show -n 5 HEAD', 'git reflog -n 3',
+    'python3 -m json.tool --indent 2 package.json', 'git log --output-indicator-new=+ -p -1', 'cd src && ls', 'cd node-app && npm test', 'go test ./...',
     'node --test test/*.test.mjs', 'git diff -- src/*', 'ls 2>/dev/null', 'git log --oneline \\\n  -5', 'git branch --contains abc --sort=-committerdate', 'hostname --fqdn', 'date +%F', 'type git', 'git -P log -1', 'git show HEAD@{1}', 'date -Iseconds', 'date -u +%s', 'grep -n \'a$\' a', 'cat src/*.ts', 'ls -d */',
   ];
   for (const command of allowed) assert.equal(checkOnly(command), '', command);
@@ -93,6 +94,9 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'echo x | uniq - -- -x.js', 'uniq a -- -out', 'node --test /tmp/w/-x.js', 'echo 1 | node --test /dev/stdin', 'node --test ../x.test.mjs', 'go test /abs/pkg', 'python3 -m pytest /abs/x.py',
     'pytest @args.txt', 'npx --no tsc --noEmit @opts', 'npx tsc --noEmit', 'npx vitest run', 'git reflog drop HEAD', 'git reflog HEAD', 'echo $((-1))', 'echo x$((1) (2))', 'python3 -m json.tool a b',
     'python3 -m json.tool - out', 'hostname -- -x', 'date -- 0101',
+    // Leaving the project before running tests, a path the tool expands itself, a program run by a reader.
+    'cd .. && node --test evil.js', 'cd && npm test', 'cd - && npm test', 'cd /tmp && pytest', 'cd .? && node --test x.js', 'node --test \'{../evil.js,}\'', 'node --test \'{/abs/evil.js,}\'',
+    'node --test .*/x.js', 'npm test -- init browser', 'npx --no jest init', 'rg --hostname-bin=./x.sh --hyperlink-format=default a f', 'rg --hostname-b=./x.sh a',
   ];
   for (const command of blocked) assert.notEqual(checkOnly(command), '', command);
   // The fixed rules come first, and are named as such.

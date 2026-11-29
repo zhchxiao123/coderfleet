@@ -30,7 +30,7 @@ const READERS = new Set([
   'cat', 'head', 'tail', 'ls', 'wc', 'stat', 'du', 'df', 'pwd', 'echo', 'diff', 'cmp', 'comm', 'nl', 'cut', 'tr',
   'basename', 'dirname', 'realpath', 'readlink', 'which', 'true', 'false', 'test', '[', 'sleep', 'uptime', 'free', 'ps', 'pgrep',
   'id', 'whoami', 'uname', 'nproc', 'lsof', 'jq', 'grep', 'egrep', 'fgrep', 'column', 'fold', 'expand', 'md5sum', 'sha1sum',
-  'sha256sum', 'cksum', 'od', 'hexdump', 'strings', 'tac', 'rev', 'seq', 'cd',
+  'sha256sum', 'cksum', 'od', 'hexdump', 'strings', 'tac', 'rev', 'seq',
 ]);
 
 const positional = (args: readonly string[]): string[] => args.filter(arg => !arg.startsWith('-'));
@@ -69,7 +69,7 @@ function git(args: readonly string[]): string {
   }
   const sub = args[index] ?? '';
   const rest = args.slice(index + 1);
-  if (rest.some(arg => /^--(output|ext-diff|textconv|open-files-in-pager|paginate|exec)/.test(arg)) || has(rest, '--output', '--ext-diff', '--textconv', '--open-files-in-pager', '--paginate', '--exec')
+  if (has(rest, '--output', '--ext-diff', '--textconv', '--open-files-in-pager', '--paginate', '--exec')
     || (sub === 'grep' && has(rest, '-O')))
     return 'git ' + sub + ' 的这个选项会写文件或调外部程序';
   if (GIT_READ.has(sub)) return '';
@@ -142,7 +142,11 @@ const TSC: Options = {
  * A word a test tool may be given as a file, a package or a filter: inside the project. Not an absolute path
  * (`/dev/stdin` would be run as a test), `~`, `..`, nor `@file` (tsc and pytest read options from it).
  */
-const local = (word: string): boolean => !/^[/@~]/.test(word) && !word.split('/').includes('..');
+// (A part that starts with `.` and has a wildcard, like `.?` or `.*`, may match `..`.)
+const local = (word: string): boolean => !/^[/@~]/.test(word) && !/[{}]/.test(word)
+  && word.split('/').every(part => part === '...' || (!part.includes('..') && !/^\.[^/]*[*?[]/.test(part)));
+/** A file or directory given to a test tool that runs it (`test/a.test.mjs`, `./pkg/...`), not a word it could take as one of its commands (`init`). */
+const pathish = (word: string): boolean => local(word) && /[/.]/.test(word);
 
 /**
  * Why `args` are not all ones `tool` may be given: every option must be in `allowed` (a value taken
@@ -186,7 +190,7 @@ function tests(name: string, args: readonly string[]): string | undefined {
       const run = first === 'run' || first === 'run-script';
       const script = run ? args[1] ?? '' : first;
       if (!['test', 't'].includes(first) && !((run || name === 'yarn') && /^(test|check|typecheck)(:[\w:-]+)?$/.test(script))) return name + ' 只放行跑测试（test、run test*、run check / typecheck）和 ls';
-      return only(name, run ? args.slice(2) : rest, TEST_FILTERS);
+      return only(name, run ? args.slice(2) : rest, TEST_FILTERS, pathish);
     }
     case 'npx': {
       // Without `--no`, npx downloads and runs a package of that name when the project has none.
@@ -195,8 +199,8 @@ function tests(name: string, args: readonly string[]): string | undefined {
       const own = args.slice(2);
       if (tool === 'tsc') return tsc(own);
       // vitest's words are files or filters, but some are its commands (init, watch…): only `run` is.
-      if (tool === 'vitest') return only(tool, own, TEST_FILTERS, word => word === 'run' || (local(word) && /[/.]/.test(word)));
-      if (tool === 'jest') return only(tool, own, TEST_FILTERS);
+      if (tool === 'vitest') return only(tool, own, TEST_FILTERS, word => word === 'run' || pathish(word));
+      if (tool === 'jest') return only(tool, own, TEST_FILTERS, pathish);
       return 'npx --no 只放行 tsc --noEmit、vitest、jest';
     }
     case 'tsc': return tsc(args);
@@ -209,7 +213,10 @@ function tests(name: string, args: readonly string[]): string | undefined {
       if (first === '-m' && args[1] === 'pytest') return only('pytest', args.slice(2), PYTEST);
       if (first === '-m' && args[1] === 'unittest') return only('unittest', args.slice(2), UNITTEST);
       // json.tool's second file is where it writes: one file at most, or the input.
-      if (first === '-m' && args[1] === 'json.tool') return args.slice(2).filter(arg => arg === '-' || !arg.startsWith('-')).length > 1 ? 'json.tool 的第二个文件是输出，会被写' : only('json.tool', args.slice(2), { '--sort-keys': false, '--indent': true, '--compact': false, '--no-ensure-ascii': false });
+      if (first === '-m' && args[1] === 'json.tool') {
+        let files = 0;
+        return only('json.tool', args.slice(2), { '--sort-keys': false, '--indent': true, '--compact': false, '--no-ensure-ascii': false }, word => (files += 1) === 1 && local(word));
+      }
       return name + ' 只放行 -m pytest / -m unittest / -m json.tool';
     case 'go':
       if (first === 'test' || first === 'vet') return only('go ' + first, rest, first === 'test' ? GO_TEST : { '-json': false });
@@ -284,7 +291,9 @@ function simple(words: readonly Word[]): string {
       '-I': false, '--all-ip-addresses': false, '-A': false, '--all-fqdns': false, '-a': false, '--alias': false }, () => false) ? 'hostname 只放行显示（-f、-s、-i…），带名字会改主机名' : '';
     case 'tree': return has(args, '-o', '-R') ? 'tree -o / -R 会写文件' : '';
     case 'file': return has(args, '-C', '--compile') ? 'file -C 会写文件' : '';
-    case 'rg': return has(args, '--pre', '--pre-glob') ? 'rg --pre 会运行别的程序' : '';
+    case 'rg': return has(args, '--pre', '--pre-glob', '--hostname-bin') ? 'rg --pre / --hostname-bin 会运行别的程序' : '';
+    // Only into a folder of the project: tests run from elsewhere would run what is not the project's.
+    case 'cd': return args.length === 1 && !rest[0]?.wild && local(args[0] as string) && !(args[0] as string).startsWith('-') ? '' : 'cd 只能进项目里的子目录（相对路径）';
     case 'top': return args.includes('-b') ? '' : 'top 只放行 -b（批处理）';
     case 'find': {
       const bad = args.find(arg => ['-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fprintf', '-fls'].includes(arg));
