@@ -87,7 +87,9 @@ function git(args: readonly string[]): string {
     case 'config': return listing(list => (list.length === 1 && (list[0] === '--list' || list[0] === '-l'))
       || (list.length === 2 && ['--get', '--get-all', '--get-regexp'].includes(list[0] as string) && !list[1]?.startsWith('-')), '读配置（--list，或 --get 名字）');
     case 'submodule': return listing(list => list[0] === 'status' && list.slice(1).every(arg => arg === '--recursive'), 'submodule status');
-    case 'reflog': return listing(list => !only('git reflog', list[0] === 'show' ? list.slice(1) : list, { '-n': true, '--date': true, '--format': true, '--oneline': false }, word => !['expire', 'delete', 'exists', 'write'].includes(word)), '查看 reflog');
+    // Only `git reflog [options]` or `git reflog show [options] [ref]`: any other first word may be one of its commands (drop, expire…).
+    case 'reflog': return listing(list => !only('git reflog', list[0] === 'show' ? list.slice(1) : list, { '-n': true, '--date': true, '--format': true, '--oneline': false },
+      word => list[0] === 'show' && !word.startsWith('-')), 'git reflog [选项] 或 git reflog show [选项] [引用]');
     default: return 'git ' + (sub || '') + ' 不是只读的 git 命令';
   }
 }
@@ -137,17 +139,23 @@ const TSC: Options = {
 };
 
 /**
+ * A word a test tool may be given as a file, a package or a filter: inside the project. Not an absolute path
+ * (`/dev/stdin` would be run as a test), `~`, `..`, nor `@file` (tsc and pytest read options from it).
+ */
+const local = (word: string): boolean => !/^[/@~]/.test(word) && !word.split('/').includes('..');
+
+/**
  * Why `args` are not all ones `tool` may be given: every option must be in `allowed` (a value taken
  * as the next word or after `=`); words that are not options are let through when `plain` says so.
  */
-function only(tool: string, args: readonly string[], allowed: Options, plain: (word: string) => boolean = () => true): string {
+function only(tool: string, args: readonly string[], allowed: Options, plain: (word: string) => boolean = local): string {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index] as string;
     if (arg === '--') continue;
     if (!arg.startsWith('-')) {
       // tsc and others read `--noEmit false` as the option's value.
       if ((arg === 'true' || arg === 'false') && args[index - 1]?.startsWith('-')) return tool + ' 的选项后面不能跟 ' + arg;
-      if (!plain(arg)) return tool + ' 不能带 ' + arg;
+      if (!plain(arg)) return tool + ' 不能带 ' + arg + (local(arg) ? '' : '（只能是项目里的相对路径或名字）');
       continue;
     }
     const name = arg.split('=')[0] as string;
@@ -163,7 +171,7 @@ function only(tool: string, args: readonly string[], allowed: Options, plain: (w
 }
 
 function tsc(args: readonly string[]): string {
-  return only('tsc', args, TSC, word => /\.[cm]?tsx?$/.test(word)) || (args.includes('--noEmit') ? '' : 'tsc 只放行 --noEmit');
+  return only('tsc', args, TSC, word => local(word) && /\.[cm]?tsx?$/.test(word)) || (args.includes('--noEmit') ? '' : 'tsc 只放行 --noEmit');
 }
 
 /** Running a project's tests (or a type check without output): each tool, with what it may be asked; undefined for what is not a test tool. */
@@ -180,12 +188,17 @@ function tests(name: string, args: readonly string[]): string | undefined {
       if (!['test', 't'].includes(first) && !((run || name === 'yarn') && /^(test|check|typecheck)(:[\w:-]+)?$/.test(script))) return name + ' 只放行跑测试（test、run test*、run check / typecheck）和 ls';
       return only(name, run ? args.slice(2) : rest, TEST_FILTERS);
     }
-    case 'npx':
-      if (first === 'tsc') return tsc(rest);
+    case 'npx': {
+      // Without `--no`, npx downloads and runs a package of that name when the project has none.
+      if (first !== '--no' && first !== '--no-install') return 'npx 要写成 npx --no <工具>：不然项目里没装时它会从网上下载同名的包来跑';
+      const tool = args[1] ?? '';
+      const own = args.slice(2);
+      if (tool === 'tsc') return tsc(own);
       // vitest's words are files or filters, but some are its commands (init, watch…): only `run` is.
-      if (first === 'vitest') return only(first, rest, TEST_FILTERS, word => word === 'run' || /[/.]/.test(word));
-      if (first === 'jest') return only(first, rest, TEST_FILTERS);
-      return 'npx 只放行 tsc --noEmit、vitest、jest';
+      if (tool === 'vitest') return only(tool, own, TEST_FILTERS, word => word === 'run' || (local(word) && /[/.]/.test(word)));
+      if (tool === 'jest') return only(tool, own, TEST_FILTERS);
+      return 'npx --no 只放行 tsc --noEmit、vitest、jest';
+    }
     case 'tsc': return tsc(args);
     case 'node':
       if (version && args.length === 1) return '';
@@ -195,7 +208,9 @@ function tests(name: string, args: readonly string[]): string | undefined {
       if (version && args.length === 1) return '';
       if (first === '-m' && args[1] === 'pytest') return only('pytest', args.slice(2), PYTEST);
       if (first === '-m' && args[1] === 'unittest') return only('unittest', args.slice(2), UNITTEST);
-      return name + ' 只放行 -m pytest / -m unittest';
+      // json.tool's second file is where it writes: one file at most, or the input.
+      if (first === '-m' && args[1] === 'json.tool') return args.slice(2).filter(arg => arg === '-' || !arg.startsWith('-')).length > 1 ? 'json.tool 的第二个文件是输出，会被写' : only('json.tool', args.slice(2), { '--sort-keys': false, '--indent': true, '--compact': false, '--no-ensure-ascii': false });
+      return name + ' 只放行 -m pytest / -m unittest / -m json.tool';
     case 'go':
       if (first === 'test' || first === 'vet') return only('go ' + first, rest, first === 'test' ? GO_TEST : { '-json': false });
       if (first === 'list') return only('go list', rest, GO_LIST);
@@ -262,8 +277,11 @@ function simple(words: readonly Word[]): string {
     case 'printf': return has(args, '-v') ? 'printf -v 会设变量' : '';
     // `-s` alone, after flags that take no value (`-us`), or `--set`; not `-Iseconds`.
     // Also `date MMDDhhmm`: a word that is not a format (`+%s`) sets the clock.
-    case 'date': return args.some(arg => /^-[uR]*s/.test(arg)) || has(args, '--set') || positional(args).some(arg => !arg.startsWith('+')) ? 'date -s 或带日期参数会改系统时间' : '';
-    case 'hostname': return positional(args).length || has(args, '-F', '-b', '--file', '--boot') ? 'hostname 带参数会改主机名' : '';
+    // Showing a date (`-d yesterday`, `+%F`, `-Iseconds`); not `-s`, nor a bare date, which set the clock.
+    case 'date': return only('date', args.filter(arg => !/^-I\w*$|^--iso-8601(=\w+)?$/.test(arg)), { '-d': true, '--date': true, '-u': false, '--utc': false, '--universal': false, '-R': false,
+      '--rfc-email': false, '-r': true, '--reference': true, '--rfc-3339': true }, word => word.startsWith('+')) ? 'date 只放行显示日期（-d、-u、+格式），不能设时间' : '';
+    case 'hostname': return only('hostname', args, { '-f': false, '--fqdn': false, '-s': false, '--short': false, '-d': false, '--domain': false, '-i': false, '--ip-address': false,
+      '-I': false, '--all-ip-addresses': false, '-A': false, '--all-fqdns': false, '-a': false, '--alias': false }, () => false) ? 'hostname 只放行显示（-f、-s、-i…），带名字会改主机名' : '';
     case 'tree': return has(args, '-o', '-R') ? 'tree -o / -R 会写文件' : '';
     case 'file': return has(args, '-C', '--compile') ? 'file -C 会写文件' : '';
     case 'rg': return has(args, '--pre', '--pre-glob') ? 'rg --pre 会运行别的程序' : '';
@@ -274,12 +292,13 @@ function simple(words: readonly Word[]): string {
     }
     case 'sort': return has(args, '-o', '--output', '--compress-program') ? 'sort -o / --compress-program 会写文件或运行别的程序' : '';
     // A second file (`-` for the input counts) is where it writes.
-    case 'uniq': return args.filter(arg => arg === '-' || !arg.startsWith('-')).length > 1 || rest.some(word => word.wild) ? 'uniq 的第二个文件是输出，会被写' : '';
+    case 'uniq': return args.includes('--') || args.filter(arg => arg === '-' || !arg.startsWith('-')).length > 1 || rest.some(word => word.wild) ? 'uniq 的第二个文件是输出，会被写' : '';
     case 'sed': {
       // Only printing lines, by number or by pattern: `sed -n '10,40p' file`, `sed -n '/TODO/p' file`. Anything else could write (-i, w, e).
       const address = '(\\d+|\\$|/[^/\\\\]*/)';
       const script = positional(args)[0] ?? '';
-      return args.filter(arg => arg.startsWith('-')).every(arg => arg === '-n') && args.includes('-n') && new RegExp('^' + address + '(,' + address + ')?p$').test(script)
+      const print = address + '(,' + address + ')?p';
+      return args.filter(arg => arg.startsWith('-')).every(arg => arg === '-n') && args.includes('-n') && new RegExp('^' + print + '(;' + print + ')*$').test(script)
         ? '' : 'sed 只放行 sed -n \'起,止p\' 或 sed -n \'/模式/p\' 按行打印';
     }
     case 'git': return git(args);
@@ -327,9 +346,11 @@ function read(command: string): { why: string } | { simples: { words: Read[]; re
   /** A piece the shell is to see as it is (already checked). */
   const raw = (value: string): void => { word = (word ?? '') + value; flush(); shell += value; };
   /** `$((…))` (arithmetic) is let through when it is only numbers and operators; the index after it, or -1. */
+  // Only after something literal that does not start with `-` (a negative result must not become an option), and with no
+  // parentheses inside (bash may then read it as a command substitution).
   const arithmetic = (at: number): number => {
     const close = command.indexOf('))', at + 3);
-    return close > 0 && /^[\d\s+\-*/%()]*$/.test(command.slice(at + 3, close)) ? close + 2 : -1;
+    return word && !word.startsWith('-') && close > 0 && /^[\d\s+\-*/%]*$/.test(command.slice(at + 3, close)) ? close + 2 : -1;
   };
   /** At a `$`: the index after the arithmetic it starts, -2 for a literal `$`, or why it cannot be let through. */
   const dollar = (at: number): number | string => {
@@ -408,10 +429,14 @@ function read(command: string): { why: string } | { simples: { words: Read[]; re
       return why('用了花括号展开或命令分组，检查的和执行的会不一样');
     }
     if (char === '(' || char === ')') return why('用了子 shell 或命令分组');
-    if (char === '*' || char === '?' || (char === '[' && (word !== undefined || (after !== ' ' && after !== '')))) {
-      if (!wild && (!word || word.startsWith('-'))) glob = true;
-      wild = true;
-      raw(char); index += 1; continue;
+    if (char === '*' || char === '?' || char === '[') {
+      // A bracket goes to the shell whole (`[ab]`, `[!0-9]`) when it is plain, or is an ordinary character (`[ -d x ]`).
+      const bracket = char === '[' ? /^\[[!^]?[\w.-]+\]/.exec(command.slice(index))?.[0] : char;
+      if (bracket) {
+        if (!wild && (!word || word.startsWith('-'))) glob = true;
+        wild = true;
+        raw(bracket); index += bracket.length; continue;
+      }
     }
     if (char === '<') {
       if (after === '<') return why('用了 here-document');
