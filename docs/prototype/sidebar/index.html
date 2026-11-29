@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>CoderFleet 侧边栏 · 方案原型</title>
+<!-- 真实 App 的样式：变量、字体、窗口栏 / 图标栏 / 侧边栏外壳和「现状」的列表样式都来自这里。 -->
+<link rel="stylesheet" href="../../../node-app/ui/theme.css">
+<style>
+/* ── 原型外框（不是方案的一部分） ── */
+body { overflow: auto; background: #e9ebef; padding: 0 0 40px; }
+@media (prefers-color-scheme: dark) { body { background: #08090c; } }
+.proto-bar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 14px; padding: 12px 24px; background: color-mix(in srgb, var(--canvas) 92%, transparent); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+.proto-bar h1 { font-size: 14px; margin: 0; font-weight: 650; }
+.proto-tabs { display: flex; gap: 4px; padding: 3px; border-radius: 10px; background: var(--fill); }
+.proto-tabs button { border: 0; background: none; padding: 5px 12px; border-radius: 8px; font-size: 13px; color: var(--text-2); }
+.proto-tabs button.on { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-card); }
+.proto-bar .hint { margin-left: auto; font-size: 12px; color: var(--text-3); }
+.proto-stage { display: flex; gap: 24px; justify-content: center; align-items: flex-start; padding: 24px; }
+.shot { width: 302px; flex: none; }
+.shot img { width: 302px; border-radius: 10px; box-shadow: var(--shadow-float); display: block; }
+.shot p { font-size: 12px; color: var(--text-3); margin: 6px 2px; }
+
+/* 一个 1180×860 的假窗口，网格和真实 App 一样：52px 图标栏 + 264px 侧边栏 + 页面。 */
+.win { width: 1180px; height: 860px; flex: none; border-radius: 12px; overflow: hidden; box-shadow: var(--shadow-lg); }
+.win.app { display: grid; padding: 0; height: 860px; }
+.traffic { display: flex; gap: 8px; padding: 0 14px 0 16px; }
+.traffic i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+.traffic i:nth-child(1) { background: #ff5f57; } .traffic i:nth-child(2) { background: #febc2e; } .traffic i:nth-child(3) { background: #28c840; }
+.win .win-nav { padding-left: 0; }
+.win .win-page { align-items: center; padding-left: 22px; font-size: 13px; font-weight: 600; color: var(--text); }
+.win .main { overflow: auto; }
+
+/* 右边页面：本方案的说明。 */
+.notes { max-width: 760px; padding: 28px 40px 60px; font-size: 13.5px; color: var(--text-2); line-height: 1.65; }
+.notes h2 { font-size: 20px; color: var(--text); margin: 0 0 4px; }
+.notes .pitch { font-size: 14px; color: var(--text); margin: 0 0 16px; }
+.notes table { border-collapse: collapse; width: 100%; margin: 8px 0 18px; }
+.notes th, .notes td { text-align: left; vertical-align: top; padding: 8px 10px; border-top: 1px solid var(--line); }
+.notes th { width: 112px; color: var(--text); font-weight: 600; white-space: nowrap; }
+.notes h3 { font-size: 13.5px; color: var(--text); margin: 18px 0 6px; }
+.notes ul { margin: 0; padding-left: 18px; }
+.notes code { font-family: var(--mono); font-size: 12px; background: var(--fill); padding: 1px 5px; border-radius: 5px; }
+.notes .count-box { display: inline-flex; gap: 14px; padding: 8px 12px; border-radius: 10px; background: var(--surface-2); font-size: 12.5px; margin-bottom: 10px; }
+.notes .count-box b { color: var(--text); }
+.notes .bad { color: var(--red); } .notes .good { color: var(--green); }
+
+/* 现状：鼠标停在一条对话上，同一条的其它副本一起描边。 */
+.sidebar .dup-hit { box-shadow: inset 0 0 0 1.5px var(--red); background: var(--red-soft) !important; }
+
+/* ── 新方案共用的零件 ── */
+.p-top { display: flex; gap: 6px; align-items: center; padding: 10px 10px 6px; }
+.p-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 9px; border-radius: 9px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text-3); }
+.p-search:focus-within { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft); }
+.p-search input { flex: 1; min-width: 0; border: 0; background: none; box-shadow: none !important; padding: 0; height: 30px; font-size: 13px; outline: none; }
+.p-icon { position: relative; flex: none; width: 32px; height: 32px; border: 0; border-radius: 9px; display: grid; place-items: center; background: var(--surface); color: var(--text-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.p-icon:hover { background: var(--hover); color: var(--text); }
+.p-icon.on { background: var(--active); color: var(--text); box-shadow: none; }
+.p-icon .badge { position: absolute; top: -4px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--amber); color: #fff; font-size: 10.5px; font-weight: 650; display: grid; place-items: center; box-shadow: 0 0 0 2px var(--panel); }
+.p-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 8px 12px; }
+
+.p-lead { display: flex; align-items: center; gap: 8px; width: calc(100% - 16px); height: 34px; margin: 0 8px 2px; padding: 0 8px; border: 0; border-radius: 9px; background: none; color: var(--text); text-align: left; font-size: 13px; }
+.p-lead:hover { background: var(--hover); }
+.p-lead.selected { background: var(--active); font-weight: 560; }
+.p-lead .mk { width: 20px; height: 20px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; flex: none; }
+.p-lead .t { flex: 1; }
+.p-lead small { color: var(--text-3); font-size: 11.5px; }
+.p-lead .pill { min-width: 18px; height: 18px; padding: 0 6px; border-radius: 9px; background: var(--amber); color: #fff; font-size: 11px; font-weight: 650; display: grid; place-items: center; }
+
+.p-sec { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; margin-top: 4px; background: var(--panel); font-size: 12px; font-weight: 600; color: var(--text-3); border: 0; width: 100%; text-align: left; }
+.p-sec .chev { display: grid; opacity: 0; transition: transform 0.15s, opacity 0.12s; margin-left: -2px; }
+.p-sec:hover .chev, .p-sec.folded .chev { opacity: 1; }
+.p-sec.folded .chev { transform: rotate(-90deg); }
+.p-sec .n { margin-left: auto; font-weight: 500; font-variant-numeric: tabular-nums; }
+.p-sec.wait { color: var(--amber); }
+.p-sec.run { color: var(--accent); }
+
+/* 两行的一条对话：标题独占第一行，第二行放项目 / 账号 / 状态。 */
+.p-item { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 8px; align-items: center; width: 100%; padding: 5px 8px 6px 10px; border: 0; border-radius: 9px; background: none; text-align: left; color: var(--text); }
+.p-item:hover { background: var(--hover); }
+.p-item.selected { background: var(--active); }
+.p-item.selected .p-title { font-weight: 600; }
+.p-title { min-width: 0; font-size: 13px; line-height: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: 4px; }
+.p-title span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.p-title svg { flex: none; color: var(--text-3); }
+.p-sub { grid-column: 1 / -1; display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 11.5px; line-height: 16px; color: var(--text-3); white-space: nowrap; overflow: hidden; }
+.p-sub .proj { overflow: hidden; text-overflow: ellipsis; }
+.p-sub .sep { opacity: 0.6; }
+.p-state { font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+.p-state.wait { color: var(--amber); font-weight: 600; }
+.p-state.run, .p-state.lead { color: var(--accent); }
+.p-state.failed { color: var(--red); }
+.p-more { display: none; width: 22px; height: 20px; border-radius: 6px; place-items: center; color: var(--text-3); margin: -2px -4px -2px 0; }
+.p-more:hover { background: var(--active); color: var(--text); }
+.p-item:hover .p-state { display: none; }
+.p-item:hover .p-more { display: grid; }
+.p-item.compact { grid-template-rows: auto; height: 30px; padding-top: 0; padding-bottom: 0; }
+.p-item.compact .p-title { color: var(--text-2); }
+.p-item.compact.selected .p-title { color: var(--text); }
+.p-sched { color: var(--text-3); }
+.p-moreline { display: block; width: 100%; border: 0; background: none; text-align: left; padding: 5px 10px; font-size: 12px; color: var(--text-3); border-radius: 8px; }
+.p-moreline:hover { color: var(--text); background: var(--hover); }
+.spin { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--accent-soft); border-top-color: var(--accent); animation: p-spin 0.9s linear infinite; flex: none; }
+@keyframes p-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+
+/* A：项目 chip 行 */
+.p-chiprow { display: flex; align-items: center; gap: 5px; padding: 4px 10px 6px; }
+.p-chiprow > .p-chip { box-shadow: -8px 0 8px -2px var(--panel); }
+.p-chips { flex: 1; min-width: 0; display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; }
+.p-chips::-webkit-scrollbar { display: none; }
+.p-chip { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 24px; max-width: 120px; padding: 0 9px; border: 0; border-radius: 12px; background: var(--fill); color: var(--text-2); font-size: 12px; }
+.p-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-chip:hover { background: var(--active); color: var(--text); }
+.p-chip.on { background: var(--ink); color: var(--ink-text); font-weight: 560; }
+.p-chip .x { display: grid; margin-right: -3px; opacity: 0.8; }
+.p-pop { position: absolute; z-index: 20; width: 236px; max-height: 360px; overflow: auto; padding: 5px; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-float); }
+.p-pop button { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 8px; border: 0; border-radius: 7px; background: none; text-align: left; font-size: 13px; color: var(--text); }
+.p-pop button:hover { background: var(--hover); }
+.p-pop .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-pop small { color: var(--text-3); font-size: 11.5px; }
+.p-pop .lbl { padding: 6px 8px 2px; font-size: 11.5px; color: var(--text-3); }
+.p-pop .pin { color: var(--accent); display: grid; }
+
+/* B：状态条 + 项目树 */
+.p-status { display: flex; gap: 6px; padding: 2px 10px 6px; }
+.p-status button { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 0; border-radius: 8px; font-size: 12px; font-weight: 560; }
+.p-status .w { background: var(--amber-soft); color: var(--amber); }
+.p-status .r { background: var(--accent-soft); color: var(--accent); }
+.p-status button.on { box-shadow: inset 0 0 0 1.5px currentColor; }
+.p-status .clear { margin-left: auto; background: none; color: var(--text-3); font-weight: 400; padding: 0 4px; }
+.p-proj { display: flex; align-items: center; gap: 6px; width: 100%; height: 30px; padding: 0 6px 0 4px; border: 0; border-radius: 8px; background: none; text-align: left; font-size: 13px; font-weight: 560; color: var(--text); }
+.p-proj:hover { background: var(--hover); }
+.p-proj .chev { display: grid; color: var(--text-3); transition: transform 0.15s; }
+.p-proj.folded .chev { transform: rotate(-90deg); }
+.p-proj .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-proj .agg { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; }
+.p-proj .agg .a { color: var(--amber); display: inline-flex; align-items: center; gap: 3px; }
+.p-proj .agg .b { color: var(--accent); display: inline-flex; align-items: center; gap: 3px; }
+.p-proj .when { font-size: 11.5px; color: var(--text-3); font-weight: 400; }
+.p-proj .acts { display: none; gap: 0; }
+.p-proj:hover .acts { display: inline-flex; }
+.p-proj:hover .when { display: none; }
+.p-proj .acts span { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: var(--text-3); }
+.p-proj .acts span:hover { background: var(--active); color: var(--text); }
+.p-proj .pinmk { color: var(--accent); display: grid; }
+.p-kids { margin: 0 0 4px 11px; padding-left: 6px; border-left: 1px solid var(--line); }
+.p-kids .p-item { padding-left: 8px; }
+.p-label { padding: 12px 8px 4px; font-size: 12px; font-weight: 600; color: var(--text-3); }
+
+/* C：视图切换 + 状态 tab */
+.p-tabs { display: flex; gap: 2px; padding: 0 10px; border-bottom: 1px solid var(--line); }
+.p-tabs button { position: relative; border: 0; background: none; padding: 6px 6px 7px; font-size: 12.5px; color: var(--text-3); white-space: nowrap; }
+.p-tabs button b { font-weight: 600; margin-left: 2px; }
+.p-tabs button.on { color: var(--text); font-weight: 600; }
+.p-tabs button.on::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--text); }
+.p-tabs .w b { color: var(--amber); } .p-tabs .r b { color: var(--accent); } .p-tabs .f b { color: var(--red); }
+.p-viewbar { display: flex; align-items: center; gap: 6px; padding: 8px 10px 2px; font-size: 12px; color: var(--text-3); }
+.p-seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--fill); margin-left: auto; }
+.p-seg button { border: 0; background: none; padding: 2px 8px; border-radius: 6px; font-size: 12px; color: var(--text-2); }
+.p-seg button.on { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-card); }
+.p-quota { margin-left: auto; font-size: 11px; color: var(--text-3); font-weight: 400; }
+.p-meter { width: 34px; height: 4px; border-radius: 2px; background: var(--fill); overflow: hidden; flex: none; }
+.p-meter i { display: block; height: 100%; background: var(--green); }
+.p-empty { padding: 18px 10px; font-size: 12.5px; color: var(--text-3); }
+</style>
+</head>
+<body>
+<div class="proto-bar">
+  <h1>侧边栏方案原型</h1>
+  <div class="proto-tabs" id="tabs"></div>
+  <span class="hint">假数据 · 今天按 2026-11-28 13:30 算 · 点、悬停、折叠、⌘K 都能试</span>
+</div>
+<div class="proto-stage" id="stage"></div>
+
+<script>
+'use strict';
+// ── 小工具：和 App 的 h() 同一种写法 ───────────────────────────
+function h(spec, ...rest) {
+  const [tag, ...classes] = spec.split('.');
+  const node = document.createElement(tag || 'div');
+  if (classes.length) node.className = classes.join(' ');
+  let attrs = null;
+  if (rest.length && rest[0] && typeof rest[0] === 'object' && !(rest[0] instanceof Node) && !Array.isArray(rest[0])) attrs = rest.shift();
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (key === 'on') for (const [ev, fn] of Object.entries(value)) node.addEventListener(ev, fn);
+    else if (key === 'style') node.setAttribute('style', value);
+    else if (value !== null && value !== undefined && value !== false) node.setAttribute(key, value === true ? '' : value);
+  }
+  const add = child => {
+    if (child === null || child === undefined || child === false) return;
+    if (Array.isArray(child)) child.forEach(add);
+    else node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  };
+  rest.forEach(add);
+  return node;
+}
+// 图标：直接抄自 node-app/ui/js/core.js 的 ICONS（这一版没有新增图标）。
+const ICONS = {
+  plus: '<path d="M8 3v10M3 8h10"/>',
+  sidebar: '<rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M6.5 3v10"/>',
+  pin: '<path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5"/>',
+  folder: '<path d="M2.5 4.5A1.5 1.5 0 0 1 4 3h2.4l1.4 1.5H12A1.5 1.5 0 0 1 13.5 6v5.5A1.5 1.5 0 0 1 12 13H4a1.5 1.5 0 0 1-1.5-1.5z"/>',
+  user: '<circle cx="8" cy="5.5" r="2.5"/><path d="M3 13.5c.6-2.4 2.6-3.8 5-3.8s4.4 1.4 5 3.8"/>',
+  sliders: '<path d="M2.5 4.5h6M11.5 4.5h2M2.5 8h1.5M7 8h6.5M2.5 11.5h7M12.5 11.5h1"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="5.5" cy="8" r="1.5"/><circle cx="11" cy="11.5" r="1.5"/>',
+  more: '<circle cx="4" cy="8" r=".9"/><circle cx="8" cy="8" r=".9"/><circle cx="12" cy="8" r=".9"/>',
+  chevron: '<path d="m6 4 4 4-4 4"/>',
+  down: '<path d="m4 6 4 4 4-4"/>',
+  x: '<path d="m4 4 8 8M12 4l-8 8"/>',
+  compose: '<path d="M8.5 3H4.5A1.5 1.5 0 0 0 3 4.5v7A1.5 1.5 0 0 0 4.5 13h7a1.5 1.5 0 0 0 1.5-1.5V7.5"/><path d="m7 9 .5-2L12 2.5a1.4 1.4 0 0 1 2 2L9.5 9 7.5 9.5z"/>',
+  search: '<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>',
+  spark: '<path d="M8 2.5v3M8 10.5v3M2.5 8h3M10.5 8h3M4.2 4.2l1.6 1.6M10.2 10.2l1.6 1.6M11.8 4.2l-1.6 1.6M5.8 10.2l-1.6 1.6"/>',
+  home: '<path d="M2.5 7 8 2.5 13.5 7v6a.5.5 0 0 1-.5.5h-3V10h-4v3.5H3a.5.5 0 0 1-.5-.5z"/>',
+  clock: '<circle cx="8" cy="8" r="6"/><path d="M8 4.8V8l2 1.4"/>',
+  device: '<rect x="2" y="3" width="12" height="8" rx="1.5"/><path d="M6 13.5h4"/>',
+};
+function icon(name, size = 16) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16'); svg.setAttribute('width', size); svg.setAttribute('height', size);
+  svg.setAttribute('fill', name === 'more' ? 'currentColor' : 'none'); svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.5'); svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round');
+  svg.innerHTML = ICONS[name] || '';
+  return svg;
+}
+
+// ── 假数据：照截图里的真实对话名造 ─────────────────────────────
+const NOW = new Date('2026-11-28T13:30:00');
+const PROJECTS = [
+  { id: 'dsh', name: 'dsh-cubesandbox-verify', pinned: true },
+  { id: 'aiw', name: 'ai-workspace', pinned: true },
+  { id: 'harness', name: 'byclaw-harness' },
+  { id: 'reminis', name: 'reminis' },
+  { id: 'cf', name: 'coderfleet' },
+  { id: 'beng', name: 'bengyixia' },
+];
+// state: lead 领航在跟 · wait 等你确认 · run 进行中 · job 做完为止(在跑) · queued 排队 · failed 失败 · done 结束
+const T = (d, hm) => '2026-' + d + 'T' + hm + ':00';
+const CONVS = [
+  { id: 1, name: '确认服务器免密登录是否生效', p: 'dsh', acct: 'claude-a', at: T('11-28', '13:20'), state: 'lead' },
+  { id: 2, name: '172 生产环境链路诊断与修复', p: 'dsh', acct: 'claude-a', at: T('11-28', '11:50'), state: 'done' },
+  { id: 3, name: '排查沙箱到 172 生产集群 SSH 超时', p: 'dsh', acct: 'codex-1', at: T('11-28', '10:40'), state: 'failed' },
+  { id: 4, name: '诊断 172 环境 SSH 网络链路', p: 'dsh', acct: 'claude-a', at: T('11-28', '09:15'), state: 'failed' },
+  { id: 5, name: '分析 dsh-cubesandbox-verify 镜像体积', p: 'dsh', acct: 'codex-1', at: T('11-27', '18:02'), state: 'failed' },
+  { id: 6, name: 'Byclaw容器中间件PR自检', p: 'dsh', acct: 'claude-a', at: T('11-27', '10:12'), state: 'done' },
+  { id: 7, name: 'cubesandbox 冷启动耗时对比', p: 'dsh', acct: 'claude-a', at: T('11-25', '16:40'), state: 'done' },
+  { id: 8, name: '巡检沙箱回收情况', p: 'dsh', acct: 'claude-a', at: T('11-28', '09:00'), state: 'done', sched: '每天 09:00' },
+  { id: 9, name: 'ACS MicroVM 规格核对', p: 'dsh', acct: 'codex-1', at: T('11-20', '15:30'), state: 'done' },
+  { id: 10, name: '修复手机端附件文件卡片显示', p: 'aiw', acct: 'claude-b', at: T('11-28', '13:07'), state: 'done' },
+  { id: 11, name: '领航页对话折叠面板可记住状态', p: 'aiw', acct: 'claude-b', at: T('11-28', '11:57'), state: 'done' },
+  { id: 12, name: '领航面板与手机端新增等待提醒', p: 'aiw', acct: 'claude-b', at: T('11-28', '10:02'), state: 'done' },
+  { id: 13, name: '补领航停在对话事件时的通知', p: 'aiw', acct: 'codex-1', at: T('11-28', '04:50'), state: 'done' },
+  { id: 14, name: '侧边栏重新设计原型', p: 'aiw', acct: 'claude-b', at: T('11-28', '13:28'), state: 'run' },
+  { id: 15, name: '手机端 CF_SEND 标记解析', p: 'aiw', acct: 'codex-1', at: T('11-28', '13:12'), state: 'wait' },
+  { id: 16, name: 'frp 隧道断线自动重连', p: 'aiw', acct: 'claude-b', at: T('11-26', '22:10'), state: 'done' },
+  { id: 17, name: 'TTFT P99 压测 60 用户', p: 'harness', acct: 'claude-a', at: T('11-28', '12:40'), state: 'wait' },
+  { id: 18, name: '群聊巡检循环根因（做完为止）', p: 'harness', acct: 'claude-a', at: T('11-28', '12:55'), state: 'job' },
+  { id: 19, name: '工作区 Skill 投影 ENOENT', p: 'harness', acct: 'codex-1', at: T('11-25', '11:20'), state: 'done' },
+  { id: 20, name: 'D0.6.1 回移 #382', p: 'harness', acct: 'claude-a', at: T('11-24', '17:45'), state: 'done' },
+  { id: 21, name: '每周 harness 依赖巡检', p: 'harness', acct: 'antigravity-1', at: T('11-24', '08:00'), state: 'done', sched: '每周一 08:00' },
+  { id: 22, name: '墨水屏固件字形刷机验证', p: 'reminis', acct: 'claude-b', at: T('11-28', '13:25'), state: 'queued' },
+  { id: 23, name: 'iPhone 同步审计修复', p: 'reminis', acct: 'claude-b', at: T('11-27', '21:30'), state: 'done' },
+  { id: 24, name: '分享扩展 App Group 配置', p: 'reminis', acct: 'codex-1', at: T('11-21', '14:05'), state: 'done' },
+  { id: 25, name: 'Electron 打包签名失败', p: 'cf', acct: 'claude-a', at: T('11-26', '19:20'), state: 'failed' },
+  { id: 26, name: 'frp 证书续期', p: 'cf', acct: 'claude-b', at: T('11-28', '13:10'), state: 'lead' },
+  { id: 27, name: '抓娃娃机设施手感调参', p: 'beng', acct: 'claude-a', at: T('10-18', '20:00'), state: 'done' },
+  { id: 28, name: '1.0.1 提审材料', p: 'beng', acct: 'claude-b', at: T('10-15', '16:30'), state: 'done' },
+];
+const ARCHIVED = [
+  { id: 91, name: '旧版 Python CLI 迁移清单', p: 'cf', acct: 'claude-a', at: T('11-02', '10:00'), state: 'done' },
+  { id: 92, name: 'Web 控制台下线', p: 'cf', acct: 'claude-a', at: T('10-30', '10:00'), state: 'done' },
+];
+const ACCOUNTS = [
+  { id: 'claude-a', label: 'claude-a', kind: 'Claude', quota: 38 },
+  { id: 'claude-b', label: 'claude-b', kind: 'Claude', quota: 71 },
+  { id: 'codex-1', label: 'codex-1', kind: 'Codex', quota: 55 },
+  { id: 'antigravity-1', label: 'antigravity-1', kind: 'Antigravity', quota: 90 },
+];
+const LEAD = { following: 2, asks: 1 }; // 领航在跟 2 个对话，自己有 1 件要问你
+const DAY = 86400000;
+const proj = id => PROJECTS.find(item => item.id === id);
+const time = item => Date.parse(item.at);
+const startOfToday = new Date(NOW); startOfToday.setHours(0, 0, 0, 0);
+const isWaiting = item => item.state === 'wait';
+const isRunning = item => ['run', 'job', 'queued', 'lead'].includes(item.state);
+function shortTime(item) {
+  const t = time(item);
+  const d = new Date(t);
+  if (t >= +startOfToday) return d.toTimeString().slice(0, 5);
+  if (t >= +startOfToday - DAY) return '昨天';
+  if (t >= +startOfToday - 6 * DAY) return '周' + '日一二三四五六'[d.getDay()];
+  return (d.getMonth() + 1) + '/' + d.getDate();
+}
+const byTime = (a, b) => time(b) - time(a);
+const lastUsed = p => Math.max(0, ...CONVS.filter(item => item.p === p).map(time));
+
+// ── 原型状态 ───────────────────────────────────────────────
+const ui = {
+  plan: location.hash.slice(1) || 'a',
+  selected: 10, lead: false, query: '',
+  folded: new Set(['sec:older', 'sec:archived', 'proj-older']),
+  open: new Set(),          // B：手动打开的项目
+  more: new Set(),          // 「全部 N 个」已展开
+  aProject: '', aPop: false, // A：项目过滤
+  bFilter: '',              // B：状态条过滤 wait / run
+  cTab: 'all', cView: 'time', // C
+};
+const rerender = () => render();
+const toggle = (set, key) => { set.has(key) ? set.delete(key) : set.add(key); rerender(); };
+const select = id => { ui.selected = id; ui.lead = false; rerender(); };
+const matches = item => !ui.query || item.name.toLowerCase().includes(ui.query) || proj(item.p).name.includes(ui.query);
+
+// ── 现状：照 renderConversations()/renderSidebar() 搭，用 App 自己的 class ──
+function currentSidebar() {
+  const place = item => [proj(item.p).name, item.acct].join(' · ');
+  const meta = item => {
+    if (item.state === 'wait') return h('span.dot.waiting', { title: '等你确认' });
+    if (item.state === 'job') return h('span.dot.busy');
+    if (item.state === 'lead') return h('span.lead-tag.live', icon('spark', 11), '在跟');
+    if (item.state === 'queued') return h('span.dot');
+    if (item.state === 'run') return h('span.dot.busy');
+    if (item.state === 'failed') return h('span.dot.failed');
+    return h('span.meta', shortTime(item));
+  };
+  const btn = (item, extra = '', sub = null) => h('button.conv-item' + extra + (!ui.lead && ui.selected === item.id ? '.selected' : ''), {
+    'data-id': item.id, title: item.name, on: { click: () => select(item.id) },
+  }, item.sched ? h('span.clock-mark', icon('clock', 13)) : null,
+    sub ? h('span.lines', h('span.title', item.name), h('span.sub', sub)) : h('span.title', item.name), meta(item),
+    h('span.conv-actions', icon('more', 14)));
+  const section = (key, label, body, count) => {
+    const folded = ui.folded.has('sec:' + key);
+    return h('div.recent-group' + (folded ? '.collapsed' : ''),
+      h('div.project-group-head.recent-head', { role: 'button', on: { click: () => toggle(ui.folded, 'sec:' + key) } },
+        h('span.chev', icon('down', 12)), h('span.name', label), count !== undefined ? h('span.count', String(count)) : null),
+      folded ? null : body());
+  };
+  const visible = CONVS.filter(matches);
+  const active = visible.filter(item => isWaiting(item) || ['run', 'job', 'lead'].includes(item.state));
+  const recent = visible.filter(item => !active.includes(item) && time(item) >= +startOfToday - DAY).sort(byTime).slice(0, 5);
+  const selectedProject = CONVS.find(item => item.id === ui.selected)?.p;
+  const group = (project, older) => {
+    const items = visible.filter(item => item.p === project.id).sort(byTime);
+    if (ui.query && !items.length) return null;
+    const openByDefault = project.pinned || project.id === selectedProject;
+    const folded = !ui.query && (ui.folded.has('cur:' + project.id) || (!openByDefault && !ui.open.has('cur:' + project.id)));
+    const all = ui.more.has('cur:' + project.id);
+    return h('div.project-group' + (folded ? '.collapsed' : '') + (older ? '.older' : ''),
+      h('div.project-group-head' + (project.pinned ? '.pinned' : ''), { role: 'button', on: { click: () => {
+        const key = 'cur:' + project.id;
+        if (folded) { ui.folded.delete(key); ui.open.add(key); } else { ui.folded.add(key); ui.open.delete(key); }
+        rerender();
+      } } }, h('span.chev', icon('down', 12)), h('span.name', project.name),
+        project.pinned ? h('span.pin-mark', icon('pin', 11)) : null,
+        folded ? h('span.count', shortTime({ at: new Date(lastUsed(project.id)).toISOString() })) : null,
+        h('button.icon-btn.add.group-more', icon('more', 14)), h('button.icon-btn.add', icon('plus', 14))),
+      folded ? null : h('div.conv-list', (all ? items : items.slice(0, 6)).map(item => btn(item)),
+        items.length > 6 ? h('button.conv-more', { on: { click: () => toggle(ui.more, 'cur:' + project.id) } }, all ? '收起' : '全部 ' + items.length + ' 个对话') : null));
+  };
+  const cutoff = +NOW - 30 * DAY;
+  const isOlder = project => !project.pinned && project.id !== selectedProject && lastUsed(project.id) < cutoff;
+  const current = PROJECTS.filter(project => !isOlder(project)).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || lastUsed(b.id) - lastUsed(a.id));
+  const older = PROJECTS.filter(isOlder);
+  const waiting = CONVS.filter(isWaiting);
+  return [
+    h('div.sidebar-top',
+      h('div.workspace-head', h('img.brand-mark', { src: '../../../node-app/ui/brand/mark.png', alt: '' }), h('div.names', h('strong', 'CoderFleet'))),
+      h('button.new-chat', icon('compose', 15), h('span.label', '新对话')),
+      h('label.search', icon('search', 14), searchInput('搜索对话…'), h('span.kbd', '⌘K'))),
+    h('button.lead-row' + (ui.lead ? '.selected' : ''), { on: { click: () => { ui.lead = true; rerender(); } } },
+      h('span.mark', icon('spark', 15)), h('span.lines', h('strong', '领航'), h('small', LEAD.asks + ' 件等你回')), h('span.count', String(LEAD.asks))),
+    waiting.length ? h('button.attention-row', { on: { click: () => select(waiting[0].id) } }, h('span.dot.waiting'), h('strong', waiting.length + ' 个等你确认'), h('span.name', waiting[0].name), icon('chevron', 12)) : null,
+    h('div.sidebar-scroll', h('div',
+      ui.query ? null : [
+        active.length ? section('active', '进行中', () => h('div.conv-list', active.map(item => btn(item, '.recent', place(item))))) : null,
+        recent.length ? section('recent', '最近', () => h('div.conv-list', recent.map(item => btn(item, '.recent', place(item))))) : null,
+        h('div.sidebar-label', '项目')],
+      current.map(project => group(project, false)),
+      older.length ? section('older', '更早的项目', () => h('div.older-projects', older.map(project => group(project, true))), older.length) : null,
+      section('archived', '已归档', () => h('div.conv-list', ARCHIVED.map(item => btn(item, '.recent', place(item)))), ARCHIVED.length))),
+  ];
+}
+
+// ── 新方案共用：搜索框、领航行、两行对话 ─────────────────────────
+let searchNode = null;
+function searchInput(placeholder) {
+  const input = h('input', { placeholder, spellcheck: 'false', value: ui.query });
+  input.value = ui.query;
+  input.addEventListener('input', () => { ui.query = input.value.trim().toLowerCase(); rerender(); });
+  searchNode = input;
+  return input;
+}
+function pSearch() { return h('label.p-search', icon('search', 14), searchInput('搜索对话、项目…'), h('span.kbd', '⌘K')); }
+function pLead() {
+  return h('button.p-lead' + (ui.lead ? '.selected' : ''), { on: { click: () => { ui.lead = true; rerender(); } } },
+    h('span.mk', icon('spark', 12)), h('span.t', '领航'),
+    LEAD.asks ? h('span.pill', { title: '领航自己有 ' + LEAD.asks + ' 件要问你' }, String(LEAD.asks)) : h('small', '跟着 ' + LEAD.following + ' 个'));
+}
+function stateLabel(item) {
+  if (item.state === 'wait') return h('span.p-state.wait', '等你确认');
+  if (item.state === 'lead') return h('span.p-state.lead', icon('spark', 11), '在跟');
+  if (item.state === 'run' || item.state === 'job') return h('span.p-state.run', h('span.spin'), item.state === 'job' ? '做完为止' : '在跑');
+  if (item.state === 'queued') return h('span.p-state', '排队');
+  if (item.state === 'failed') return h('span.p-state.failed', { title: '失败' }, h('span.dot.failed'), shortTime(item));
+  return h('span.p-state', shortTime(item));
+}
+/** 一条对话。opts.compact = 单行（项目树里）；opts.hideProject = 已在项目里，第二行不再写项目名。 */
+function pItem(item, opts = {}) {
+  const sub = [opts.hideProject ? null : h('span.proj', proj(item.p).name), item.acct].filter(Boolean);
+  return h('button.p-item' + (opts.compact ? '.compact' : '') + (!ui.lead && ui.selected === item.id ? '.selected' : ''), {
+    'data-id': item.id, title: [item.name, proj(item.p).name, item.acct].join(' · '), on: { click: () => select(item.id) },
+  }, h('span.p-title', item.sched ? h('span.p-sched', { title: '定时：' + item.sched }, icon('clock', 12)) : null, h('span', item.name)),
+    h('span', { style: 'display:flex;align-items:center' }, stateLabel(item), h('span.p-more', { title: '更多' }, icon('more', 14))),
+    opts.compact ? null : h('span.p-sub', sub.flatMap((node, i) => i ? [h('span.sep', '·'), node] : [node]), item.sched ? [h('span.sep', '·'), item.sched] : null));
+}
+function pSection(key, label, items, render, opts = {}) {
+  if (!items.length && !opts.always) return null;
+  const folded = !ui.query && ui.folded.has('sec:' + key);
+  const limit = opts.limit && !ui.more.has('sec:' + key) && !ui.query ? opts.limit : Infinity;
+  return [
+    h('button.p-sec' + (folded ? '.folded' : '') + (opts.tone ? '.' + opts.tone : ''), { on: { click: () => toggle(ui.folded, 'sec:' + key) } },
+      h('span.chev', icon('down', 11)), label, h('span.n', String(items.length))),
+    folded ? null : [items.slice(0, limit).map(render),
+      items.length > limit ? h('button.p-moreline', { on: { click: () => toggle(ui.more, 'sec:' + key) } }, '再看 ' + (items.length - limit) + ' 个') : null],
+  ];
+}
+
+// ── 方案 A：单一时间线 ────────────────────────────────────
+function planA(sidebar) {
+  const scope = CONVS.filter(item => (!ui.aProject || item.p === ui.aProject) && matches(item)).sort(byTime);
+  const hideProject = Boolean(ui.aProject);
+  const row = item => pItem(item, { hideProject });
+  const used = new Set();
+  const take = pred => scope.filter(item => !used.has(item.id) && pred(item)).map(item => (used.add(item.id), item));
+  // 领航在跟、又停下来等你的，先归领航处理，所以留在「在跑」，不进「等你回」——和现在的规则一致。
+  const waiting = take(isWaiting);
+  const running = take(isRunning);
+  const today = take(item => time(item) >= +startOfToday);
+  const yesterday = take(item => time(item) >= +startOfToday - DAY);
+  const week = take(item => time(item) >= +startOfToday - 6 * DAY);
+  const older = take(() => true);
+  const pinned = PROJECTS.filter(project => project.pinned);
+  const chosen = ui.aProject && !proj(ui.aProject).pinned ? proj(ui.aProject) : null;
+  const projectsButton = h('button.p-chip', { on: { click: event => { event.stopPropagation(); ui.aPop = !ui.aPop; rerender(); } } }, h('span', '项目'), icon('down', 11));
+  const chips = h('div.p-chips',
+    h('button.p-chip' + (!ui.aProject ? '.on' : ''), { on: { click: () => { ui.aProject = ''; rerender(); } } }, h('span', '全部')),
+    chosen ? h('button.p-chip.on', { on: { click: () => { ui.aProject = ''; rerender(); } } }, h('span', chosen.name), h('span.x', icon('x', 10))) : null,
+    pinned.map(project => h('button.p-chip' + (ui.aProject === project.id ? '.on' : ''), { title: project.name + '（已置顶）',
+      on: { click: () => { ui.aProject = ui.aProject === project.id ? '' : project.id; rerender(); } } }, h('span', project.name),
+      ui.aProject === project.id ? h('span.x', icon('x', 10)) : null)),
+  );
+  const nodes = [
+    h('div.p-top', pSearch(), h('button.p-icon', { title: '新对话（在当前项目里开）' }, icon('compose', 15))),
+    pLead(),
+    h('div.p-chiprow', chips, projectsButton),
+    h('div.p-scroll',
+      pSection('wait', '等你回', waiting, row, { tone: 'wait' }),
+      pSection('run', '在跑', running, row, { tone: 'run' }),
+      pSection('today', '今天', today, row),
+      pSection('yesterday', '昨天', yesterday, row),
+      pSection('week', '这周', week, row),
+      pSection('older', '更早', older, row, { limit: 5 }),
+      pSection('archived', '已归档', ARCHIVED.filter(matches), row),
+      scope.length ? null : h('div.p-empty', '没有匹配的对话。')),
+  ];
+  if (ui.aPop) {
+    const pop = h('div.p-pop', { style: 'right: 8px; top: 116px', on: { click: event => event.stopPropagation() } },
+      h('div.lbl', '按项目看（右键置顶到上面一排）'),
+      [...PROJECTS].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || lastUsed(b.id) - lastUsed(a.id)).map(project => h('button', {
+        on: { click: () => { ui.aProject = project.id; ui.aPop = false; rerender(); } } },
+        icon('folder', 14), h('span.nm', project.name), project.pinned ? h('span.pin', icon('pin', 11)) : null,
+        h('small', CONVS.filter(item => item.p === project.id).length + ' 个'))));
+    sidebar.style.position = 'relative';
+    nodes.push(pop);
+  }
+  return nodes;
+}
+
+// ── 方案 B：收拢顶部 + 项目树 ───────────────────────────────
+function planB() {
+  const waiting = CONVS.filter(isWaiting), running = CONVS.filter(isRunning);
+  const selectedProject = ui.lead ? '' : CONVS.find(item => item.id === ui.selected)?.p;
+  const pass = item => matches(item) && (!ui.bFilter || (ui.bFilter === 'wait' ? isWaiting(item) : isRunning(item)));
+  const tree = project => {
+    const items = CONVS.filter(item => item.p === project.id && pass(item)).sort(byTime);
+    if ((ui.query || ui.bFilter) && !items.length) return null;
+    const all = CONVS.filter(item => item.p === project.id);
+    const forced = Boolean(ui.query || ui.bFilter);
+    const folded = !forced && !ui.open.has(project.id) && !(project.id === selectedProject && !ui.folded.has('b:' + project.id));
+    const w = all.filter(isWaiting).length, r = all.filter(isRunning).length;
+    const showAll = ui.more.has('b:' + project.id) || forced;
+    return h('div',
+      h('button.p-proj' + (folded ? '.folded' : ''), { title: project.name, on: { click: () => {
+        if (folded) { ui.open.add(project.id); ui.folded.delete('b:' + project.id); } else { ui.open.delete(project.id); ui.folded.add('b:' + project.id); }
+        rerender();
+      } } }, h('span.chev', icon('down', 12)), h('span.nm', project.name),
+        project.pinned ? h('span.pinmk', { title: '已置顶' }, icon('pin', 11)) : null,
+        h('span.agg', w ? h('span.a', { title: w + ' 个等你确认' }, h('span.dot.waiting'), String(w)) : null, r ? h('span.b', { title: r + ' 个在跑' }, h('span.spin'), String(r)) : null),
+        h('span.when', shortTime({ at: new Date(lastUsed(project.id)).toISOString() })),
+        h('span.acts', h('span', { title: '在这个项目里新建对话' }, icon('plus', 13)), h('span', { title: '置顶、查看项目…' }, icon('more', 13)))),
+      folded ? null : h('div.p-kids', (showAll ? items : items.slice(0, 6)).map(item => pItem(item, { compact: true, hideProject: true })),
+        items.length > 6 && !forced ? h('button.p-moreline', { on: { click: () => toggle(ui.more, 'b:' + project.id) } }, showAll ? '收起' : '全部 ' + items.length + ' 个') : null));
+  };
+  const cutoff = +NOW - 30 * DAY;
+  const sorted = [...PROJECTS].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || lastUsed(b.id) - lastUsed(a.id));
+  const current = sorted.filter(project => project.pinned || lastUsed(project.id) >= cutoff);
+  const older = sorted.filter(project => !current.includes(project));
+  const olderFolded = !ui.query && ui.folded.has('proj-older');
+  return [
+    h('div.p-top', pSearch(),
+      h('button.p-icon' + (ui.lead ? '.on' : ''), { title: '领航 · ' + LEAD.asks + ' 件要问你', on: { click: () => { ui.lead = true; rerender(); } } }, icon('spark', 15),
+        LEAD.asks ? h('span.badge', String(LEAD.asks)) : null),
+      h('button.p-icon', { title: '新对话' }, icon('compose', 15))),
+    h('div.p-status',
+      waiting.length ? h('button.w' + (ui.bFilter === 'wait' ? '.on' : ''), { title: '只看等你确认的', on: { click: () => { ui.bFilter = ui.bFilter === 'wait' ? '' : 'wait'; rerender(); } } }, h('span.dot.waiting'), waiting.length + ' 等你') : null,
+      running.length ? h('button.r' + (ui.bFilter === 'run' ? '.on' : ''), { title: '只看在跑的', on: { click: () => { ui.bFilter = ui.bFilter === 'run' ? '' : 'run'; rerender(); } } }, h('span.spin'), running.length + ' 在跑') : null,
+      ui.bFilter ? h('button.clear', { on: { click: () => { ui.bFilter = ''; rerender(); } } }, '看全部') : null),
+    h('div.p-scroll',
+      current.map(tree),
+      older.length && !ui.bFilter ? [
+        h('button.p-sec' + (olderFolded ? '.folded' : ''), { on: { click: () => toggle(ui.folded, 'proj-older') } }, h('span.chev', icon('down', 11)), '更早的项目', h('span.n', String(older.length))),
+        olderFolded ? null : older.map(tree)] : null,
+      ui.bFilter ? null : pSection('archived', '已归档', ARCHIVED.filter(matches), item => pItem(item, { compact: true }))),
+  ];
+}
+
+// ── 方案 C：状态 tab + 视图切换 ─────────────────────────────
+function planC() {
+  const tabs = [
+    ['all', '全部', () => true, ''], ['wait', '等你', isWaiting, 'w'], ['run', '在跑', isRunning, 'r'],
+    ['failed', '失败', item => item.state === 'failed', 'f'], ['sched', '定时', item => Boolean(item.sched), ''],
+  ];
+  const tab = tabs.find(t => t[0] === ui.cTab);
+  const items = CONVS.filter(item => tab[2](item) && matches(item)).sort(byTime);
+  let body;
+  if (ui.cView === 'time') {
+    const used = new Set();
+    const take = pred => items.filter(item => !used.has(item.id) && pred(item)).map(item => (used.add(item.id), item));
+    const row = item => pItem(item);
+    body = [
+      pSection('c-today', '今天', take(item => time(item) >= +startOfToday), row),
+      pSection('c-yesterday', '昨天', take(item => time(item) >= +startOfToday - DAY), row),
+      pSection('c-week', '这周', take(item => time(item) >= +startOfToday - 6 * DAY), row),
+      pSection('c-older', '更早', take(() => true), row, { limit: 5 }),
+    ];
+  } else if (ui.cView === 'project') {
+    body = [...PROJECTS].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || lastUsed(b.id) - lastUsed(a.id)).map(project =>
+      pSection('c-p-' + project.id, project.name + (project.pinned ? ' 📌' : ''), items.filter(item => item.p === project.id), item => pItem(item, { compact: true, hideProject: true }), { limit: 6 }));
+  } else {
+    body = ACCOUNTS.map(account => {
+      const mine = items.filter(item => item.acct === account.id);
+      if (!mine.length) return null;
+      const folded = ui.folded.has('sec:c-a-' + account.id);
+      return [h('button.p-sec' + (folded ? '.folded' : ''), { on: { click: () => toggle(ui.folded, 'sec:c-a-' + account.id) } },
+        h('span.chev', icon('down', 11)), account.label, h('span.p-quota', account.kind + ' · 剩 ' + account.quota + '%'),
+        h('span.p-meter', h('i', { style: 'width:' + account.quota + '%;' + (account.quota < 40 ? 'background:var(--amber)' : '') }))),
+      folded ? null : mine.map(item => pItem(item))];
+    });
+  }
+  return [
+    h('div.p-top', pSearch(), h('button.p-icon', { title: '新对话' }, icon('compose', 15))),
+    pLead(),
+    h('div.p-tabs', tabs.map(([key, label, pred, tone]) => {
+      const n = CONVS.filter(pred).length;
+      return h('button' + (tone ? '.' + tone : '') + (ui.cTab === key ? '.on' : ''), { on: { click: () => { ui.cTab = key; rerender(); } } }, label, key === 'all' ? null : h('b', String(n)));
+    })),
+    h('div.p-viewbar', '分组',
+      h('div.p-seg', [['time', '时间'], ['project', '项目'], ['account', '账号']].map(([key, label]) =>
+        h('button' + (ui.cView === key ? '.on' : ''), { on: { click: () => { ui.cView = key; rerender(); } } }, label)))),
+    h('div.p-scroll', body, items.length ? null : h('div.p-empty', '这一栏没有对话。')),
+  ];
+}
+
+// ── 右边页面：每个方案的说明 ────────────────────────────────
+const NOTES = {
+  now: {
+    title: '现状', pitch: '照 node-app/ui/js/app.js 的 renderSidebar() / renderConversations() 搭的，用的是 App 自己的 class。左边贴着你发来的截图对照。',
+    rows: [
+      ['分区', '品牌头 → 新对话 → 搜索 → 领航 → N 个等你确认 → 进行中 → 最近（今天/昨天最多 5 条）→ 项目（置顶的和当前的默认开，各 6 条）→ 更早的项目 → 已归档'],
+      ['出现次数', '进行中 / 最近里的对话，在它所属的项目组里还会再出现一次（项目组开着时）。把鼠标停在任何一条上，所有副本会一起标红。'],
+      ['折叠记忆', '进行中 / 最近 / 更早 / 已归档记在 localStorage（cf.folded.*）；项目组的开合只记在内存里（collapsed / opened 两个 Set），重启 App 就忘。'],
+    ],
+    tries: ['把鼠标停在「确认服务器免密登录是否生效」或「修复手机端附件文件卡片显示」上', '折叠一个项目，再切到别的方案回来（项目开合在真 App 里重启就丢）'],
+  },
+  a: {
+    title: 'A · 单一时间线', pitch: '一条对话只出现一次。按「等你回 → 在跑 → 今天 → 昨天 → 这周 → 更早」排；项目降级成每条的第二行和顶上一排过滤 chip。',
+    rows: [
+      ['分区', '顶部一行：搜索（⌘K）+ 新对话图标。领航一行（数字只算领航自己要问你的）。项目 chip：全部 / 置顶的项目 / 「项目 ▾」挑任意一个。下面是一条时间线，分区头吸顶。'],
+      ['出现次数', '<b class="good">恰好 1 次</b>。等你和在跑的从时间段里拿走，不会在「今天」里再出现一遍。'],
+      ['常用动作', '新对话：顶部图标，在当前 chip 的项目里开（「全部」时沿用现在的规则：当前/上次的项目）。改名/归档/删除：悬停 ⋯ 或右键。在某项目开新对话：选它的 chip 再点新建。置顶项目 = 把它放到 chip 行。'],
+      ['好处', '去掉重复；顶部从 5 块压到 3 行，列表起点从 246px 提到 119px（这个 860px 高的窗口里首屏不同对话 11 → 13 条，窗口越高差得越多）；项目名挪到第二行、不再缩进，标题宽度中位数 161 → 191px；分组逻辑只有「时间」一套；和手机端首页（等你处理 + 按天）是同一个模型，两端讲同一种话。'],
+      ['代价', '两行一条，单条高 44px（现在项目里 32px），同样高度放的条数少一点——但每条都是不同的对话。看不到「每个项目最近在干什么」的总览，要靠 chip 切。项目多时 chip 行要横向滑。'],
+    ],
+    tries: ['点 chip「dsh-cubesandbox-verify」：列表只剩这个项目，第二行的项目名自动省掉', '点「项目 ▾」挑 reminis', '在搜索框打「172」或「frp」', '悬停一条看 ⋯；点分区头折叠'],
+  },
+  b: {
+    title: 'B · 收拢顶部 + 项目树', pitch: '主体只有一棵项目树。顶部一行收齐搜索、领航、新对话；「等你 / 在跑」变成一条状态过滤，不再单独列一遍对话。',
+    rows: [
+      ['分区', '顶部一行：搜索 + 领航图标（角标=领航要问你的）+ 新对话。状态条：「2 等你」「5 在跑」两个按钮，点一下树只留下这些对话。树：置顶项目 → 最近 30 天用过的 → 更早的项目 → 已归档。项目默认折叠（选中对话所在的项目展开），折叠时在头上显示 ●2 / ◌1。'],
+      ['出现次数', '<b class="good">恰好 1 次</b>（在它的项目下）。'],
+      ['常用动作', '新对话：顶部图标；在某项目开：悬停项目头的 ＋。置顶：项目头 ⋯。看要处理的：点状态条，不用一个个展开项目。'],
+      ['好处', '最接近现在的心智（人是按项目想事情的），改动最小；去掉重复；列表起点提到 83px，6 个项目一屏看全，项目头直接告诉你哪个项目有事；单行 30px，最省地方。'],
+      ['代价', '跨项目看「今天做了什么」要靠状态条或搜索，时间感弱；标题仍是单行，和状态挤在一起会被截断（比现在好一点，因为不再缩进 28px）；和手机端的模型不同。'],
+    ],
+    tries: ['点「2 等你」：树只剩 2 条，项目自动展开', '展开 / 折叠 byclaw-harness，看头上的 ●1 ◌1', '悬停项目头看 ＋ 和 ⋯；点右上角领航图标'],
+  },
+  c: {
+    title: 'C · 状态 tab + 视图切换', pitch: '把「看哪些」（全部 / 等你 / 在跑 / 失败 / 定时）和「怎么分组」（时间 / 项目 / 账号）拆成两个独立的开关。',
+    rows: [
+      ['分区', '顶部：搜索 + 新对话；领航一行；一排状态 tab 带计数；一个「时间 / 项目 / 账号」三段开关。每种组合下列表只有一种分组。'],
+      ['出现次数', '<b class="good">恰好 1 次</b>（任何组合下）。'],
+      ['常用动作', '和 A 一样；多了「按账号」：每个账号的剩余额度和它在跑的对话放在一起——这是 CoderFleet 独有的维度（多账号拼额度）。'],
+      ['好处', '最灵活：想按项目的人和想按时间的人都满意；「失败」「定时」能一键筛出来；账号视图直接服务 North Star。'],
+      ['代价', '概念最多：两个开关 × 5 个 tab，用户得记住自己现在在哪种视图里；顶部又长回 4 行；两个开关的状态要存、要在手机端对应；做起来最大。'],
+    ],
+    tries: ['切 tab「失败」再切分组「账号」', '分组切「项目」看和现状的区别（没有进行中/最近重复）'],
+  },
+};
+function notesFor(plan, sidebar) {
+  const n = NOTES[plan];
+  const rows = [...sidebar.querySelectorAll('[data-id]')];
+  const ids = new Set(rows.map(node => node.dataset.id));
+  const dups = rows.length - ids.size;
+  return h('div.notes',
+    h('h2', n.title), h('p.pitch', n.pitch),
+    h('div.count-box', h('span', '侧边栏里现在画了 ', h('b', String(rows.length)), ' 行对话'), h('span', '其中不同的对话 ', h('b', String(ids.size)), ' 个'),
+      h('span' + (dups ? '.bad' : '.good'), dups ? '重复 ' + dups + ' 行' : '没有重复')),
+    h('table', n.rows.map(([k, v]) => { const td = h('td'); td.innerHTML = v; return h('tr', h('th', k), td); })),
+    h('h3', '试试看'), h('ul', n.tries.map(t => h('li', t))),
+    h('h3', '完整的诊断、对比和推荐'), h('p', '见同目录的 ', h('code', 'README.md'), '。'));
+}
+
+// ── 外框 ─────────────────────────────────────────────────
+const PLANS = [['now', '现状'], ['a', 'A 单一时间线'], ['b', 'B 项目树'], ['c', 'C 视图切换']];
+function render() {
+  const keepFocus = document.activeElement === searchNode ? [searchNode.selectionStart, searchNode.selectionEnd] : null;
+  const scrollTop = document.querySelector('.sidebar .p-scroll, .sidebar .sidebar-scroll')?.scrollTop ?? 0;
+  document.getElementById('tabs').replaceChildren(...PLANS.map(([key, label]) => h('button' + (ui.plan === key ? '.on' : ''), {
+    on: { click: () => { ui.plan = key; ui.aPop = false; history.replaceState(null, '', '#' + key); render(); } } }, label)));
+  const sidebar = h('aside.sidebar');
+  const body = ui.plan === 'now' ? currentSidebar() : ui.plan === 'a' ? planA(sidebar) : ui.plan === 'b' ? planB() : planC();
+  sidebar.append(...body.flat(Infinity).filter(Boolean));
+  const selected = ui.lead ? '领航' : CONVS.find(item => item.id === ui.selected)?.name;
+  const main = h('main.main');
+  const win = h('div.win.app',
+    h('header.winbar', h('div.win-nav', h('span.traffic', h('i'), h('i'), h('i')),
+      h('button.icon-btn.win-back', icon('chevron', 16)), h('button.icon-btn', { style: 'opacity:.45' }, icon('chevron', 16)), h('button.icon-btn.sidebar-toggle', icon('sidebar', 16))),
+      h('div.win-page', selected || '')),
+    h('nav.rail', ['home', 'clock', 'folder', 'user', 'sliders'].map((name, i) => h('button.rail-btn' + (i === 0 ? '.on' : ''), icon(name, 18))), h('span.rail-space'), h('button.rail-btn', icon('device', 18))),
+    sidebar, main);
+  const stage = document.getElementById('stage');
+  stage.replaceChildren(...[ui.plan === 'now' ? h('div.shot', h('img', { src: 'current-screenshot.png', alt: '现在的截图' }), h('p', '你发来的截图（Retina 两倍图缩到 302px 宽）')) : null, win].filter(Boolean));
+  main.append(notesFor(ui.plan, sidebar));
+  // 现状：悬停一条，同一条对话的所有副本一起标红。
+  if (ui.plan === 'now') sidebar.querySelectorAll('[data-id]').forEach(node => {
+    node.addEventListener('mouseenter', () => sidebar.querySelectorAll('[data-id="' + node.dataset.id + '"]').forEach(copy => { if (sidebar.querySelectorAll('[data-id="' + node.dataset.id + '"]').length > 1) copy.classList.add('dup-hit'); }));
+    node.addEventListener('mouseleave', () => sidebar.querySelectorAll('.dup-hit').forEach(copy => copy.classList.remove('dup-hit')));
+  });
+  const scroller = sidebar.querySelector('.p-scroll, .sidebar-scroll');
+  if (scroller) scroller.scrollTop = scrollTop;
+  if (keepFocus && searchNode) { searchNode.focus(); searchNode.setSelectionRange(...keepFocus); }
+}
+window.addEventListener('hashchange', () => { const plan = location.hash.slice(1); if (PLANS.some(([key]) => key === plan) && plan !== ui.plan) { ui.plan = plan; ui.aPop = false; render(); } });
+document.addEventListener('click', () => { if (ui.aPop) { ui.aPop = false; render(); } });
+document.addEventListener('keydown', event => {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); searchNode?.focus(); searchNode?.select(); }
+  if (event.key === 'Escape' && ui.aPop) { ui.aPop = false; render(); }
+});
+render();
+</script>
+</body>
+</html>
