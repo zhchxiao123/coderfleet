@@ -39,14 +39,15 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'sleep 1; echo seen', 'cd sub && ls', 'cat port.txt && git rev-parse --abbrev-ref HEAD', 'head -c 3000 /dev/zero | tr "\\0" x', 'git status --short', 'git log --oneline -5',
     'git diff main...HEAD -- src', 'git show HEAD~1:src/a.ts', 'git -C /workspace --no-pager log -1', 'git -c safe.directory=\'*\' status', 'git blame src/a.ts', 'git branch -a', 'git branch --show-current',
     'git branch --contains abc', 'git tag -l', 'git remote -v', 'git stash list', 'git worktree list', 'git config --get user.name', 'git log @{u}..HEAD', 'git log --format=\'%h > %s\'',
-    'npm test', 'npm test -- --grep lead', 'npm run test:unit', 'pnpm test', 'yarn test', 'npx tsc --noEmit', 'tsc --noEmit -p .', 'node --test test/a.test.mjs', 'CI=1 npm test',
+    'npm test', 'npm test -- --grep lead', 'npm run test:unit', 'pnpm test', 'yarn test', 'npx --no tsc --noEmit', 'tsc --noEmit -p .', 'node --test test/a.test.mjs', 'CI=1 npm test',
     'pytest -q', 'python3 -m pytest tests', 'go test ./...', 'go vet ./...', 'cargo test', 'cargo clippy', 'make test', 'flutter test', 'flutter analyze', 'dart analyze', './gradlew test',
     'npm test 2>&1 | tail -30', 'ls missing 2>/dev/null', 'git status >/dev/null && echo ok', 'jq .version package.json', 'diff a b', 'sort a | uniq -c', 'date', 'test -f a && cat a', '[ -d src ] && ls src',
     'wc -l < src/a.ts', 'sed -n \'/TODO/p\' src/a.ts', 'sed -n \'/start/,/end/p\' a', 'find . -name "*.ts" | xargs grep -l token', 'grep -rl x . | xargs -r wc -l',
-    'timeout 60 npm test', 'command -v node', 'npx vitest run src/a.test.ts', 'npx jest -t "parses dates"', 'pytest -x -k "lead and not slow" tests/test_a.py', 'go test -run TestLead -count=1 ./node/...',
+    'timeout 60 npm test', 'command -v node', 'npx --no vitest run src/a.test.ts', 'npx --no jest -t "parses dates"', 'pytest -x -k "lead and not slow" tests/test_a.py', 'go test -run TestLead -count=1 ./node/...',
     'cargo test -p core -- --nocapture', 'mvn -q test -Dtest=LeadTest', './gradlew test --tests LeadTest', 'node --test --test-name-pattern="restart" test/lead.test.mjs', 'npm ls --depth=0',
     'python3 -m unittest -v tests.test_a', 'echo a#b',
-    'git diff --text a b', 'git reflog -n 5', 'git stash show -p', 'git config --list', 'git config --get-regexp alias', 'npx vitest run src/a.test.ts', 'du -sh * | sort -h', 'ls -d src/*/', 'git log @{2.days.ago}',
+    'git diff --text a b', 'git reflog -n 5', 'git stash show -p', 'git config --list', 'git config --get-regexp alias', 'npx --no vitest run src/a.test.ts', 'du -sh * | sort -h', 'ls -d src/*/', 'git log @{2.days.ago}',
+    'date -d yesterday', 'sed -n \'10,20p;30p\' a', 'python3 -m json.tool package.json', 'ls [ab]*', 'git reflog show -n 5 HEAD', 'git reflog -n 3',
     'node --test test/*.test.mjs', 'git diff -- src/*', 'ls 2>/dev/null', 'git log --oneline \\\n  -5', 'git branch --contains abc --sort=-committerdate', 'hostname --fqdn', 'date +%F', 'type git', 'git -P log -1', 'git show HEAD@{1}', 'date -Iseconds', 'date -u +%s', 'grep -n \'a$\' a', 'cat src/*.ts', 'ls -d */',
   ];
   for (const command of allowed) assert.equal(checkOnly(command), '', command);
@@ -72,22 +73,26 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'git grep -O\'touch /tmp/p\' pat', 'git grep --open-files-in-pager=sh x', 'git -p log', 'git log --paginate', 'node --test --import \'data:text/javascript,1\'', 'node --test -r ./x.js',
     'go test -exec \'sh -c\' ./...', 'go test -toolexec x ./...', 'go test -o bin ./...', 'go test -coverprofile=c.out ./...', 'go env -w GOFLAGS=x', 'pytest --basetemp=.', 'pytest --junitxml=r.xml',
     'pytest -p evil', 'python3 -m pytest -o cache_dir=x', 'sort --compress-program=sh a', 'cargo test --config x', 'cargo test -Zunstable-options', 'tsc --noEmit --init', 'tsc --noEmit --incremental',
-    'npx tsc --noEmit -b', 'npm test -- -u', 'npx jest --updateSnapshot', 'npx vitest -u', 'npx jest --outputFile=r.json', 'flutter test --update-goldens', 'xxd a b', 'tree -R', 'file -C -m x',
+    'npx --no tsc --noEmit -b', 'npm test -- -u', 'npx --no jest --updateSnapshot', 'npx --no vitest -u', 'npx --no jest --outputFile=r.json', 'flutter test --update-goldens', 'xxd a b', 'tree -R', 'file -C -m x',
     'awk \'{print $1}\' a', 'printenv',
     // Where the shell and a reading of the words part ways: comments, quoted names read from.
     'cat x #\'\ntouch PWN1\n#\'', 'ls # x', 'cat <\'nofile;echo x\' ; touch PWN2 \\\'', 'wc -l < "a b"',
     // Test tools take only filters and how much to print.
     'node --test --test-reporter-destination=out.txt', 'node --test --redirect-warnings=w.txt', 'node --test --test-update-snapshots', 'node --test --cpu-prof',
     'mvn test exec:exec -Dexec.executable=touch', './gradlew test --init-script x', 'gradle test clean', 'go test -ldflags=-extld=x ./...', 'go vet -vettool=/usr/bin/touch ./...',
-    'npm test -- --update-snapshot', 'pytest --log-file=F', 'npx tsc --noEmit --generateCpuProfile F', 'dart test --file-reporter=json:F', 'go test -mod=mod ./...',
+    'npm test -- --update-snapshot', 'pytest --log-file=F', 'npx --no tsc --noEmit --generateCpuProfile F', 'dart test --file-reporter=json:F', 'go test -mod=mod ./...',
     // A backslash-newline joins lines; a quoted digit is a word, not a stream; abbreviated long options; a value that is an option.
     'ls \\\n#\'\ntouch PWN\n#\'', 'sort a \\\n-o out', 'find . \\\n-fprint fp', 'git branch \'7\'>/dev/null', 'uniq a \'1\'>/dev/null', 'git grep --open="mkdir zz" b',
     'git branch --set-upstream-t=tmp1', 'git branch --unset-u', 'sort --outp=out2 a', 'sort --compress-prog=x a', 'date --se=2020-01-01', 'date --s 2020-01-01', 'date 01011200',
-    'file --comp -m x', 'hostname --fil=x', 'npx jest -t --updateSnapshot', 'npm test -- -t -u', 'npx jest --maxWorkers --outputFile=r.json', 'npm test -- --grep', 'uniq *',
+    'file --comp -m x', 'hostname --fil=x', 'npx --no jest -t --updateSnapshot', 'npm test -- -t -u', 'npx --no jest --maxWorkers --outputFile=r.json', 'npm test -- --grep', 'uniq *',
     // The input as a file name, a redirection run on into a word, a boolean given a value, git config's own options, wildcards that may expand to an option.
-    'echo pwned | uniq - out.txt', 'echo hi >&2x', 'ls 2>&1x', 'tsc --noEmit false', 'npx tsc --noEmit false -p .', 'git config -f -l x.y val', 'git config --file --get x', 'git config --comment -l core.fsmonitor x',
-    'find . -*', 'find . \'\'*', 'find . -[d]elete', 'sort -* a', 'echo $[1+2]', 'git log x@{a,b}', 'git log @{1..2}', 'npx vitest init browser', 'git branch --sort -committerdate',
+    'echo pwned | uniq - out.txt', 'echo hi >&2x', 'ls 2>&1x', 'tsc --noEmit false', 'npx --no tsc --noEmit false -p .', 'git config -f -l x.y val', 'git config --file --get x', 'git config --comment -l core.fsmonitor x',
+    'find . -*', 'find . \'\'*', 'find . -[d]elete', 'sort -* a', 'echo $[1+2]', 'git log x@{a,b}', 'git log @{1..2}', 'npx --no vitest init browser', 'git branch --sort -committerdate',
     'git stash show --output=x', 'git remote add', 'git worktree list --lock', 'git reflog expire --all', 'git reflog delete x',
+    // Writing through a tool's own arguments, running what is not the project's, fetching code.
+    'echo x | uniq - -- -x.js', 'uniq a -- -out', 'node --test /tmp/w/-x.js', 'echo 1 | node --test /dev/stdin', 'node --test ../x.test.mjs', 'go test /abs/pkg', 'python3 -m pytest /abs/x.py',
+    'pytest @args.txt', 'npx --no tsc --noEmit @opts', 'npx tsc --noEmit', 'npx vitest run', 'git reflog drop HEAD', 'git reflog HEAD', 'echo $((-1))', 'echo x$((1) (2))', 'python3 -m json.tool a b',
+    'python3 -m json.tool - out', 'hostname -- -x', 'date -- 0101',
   ];
   for (const command of blocked) assert.notEqual(checkOnly(command), '', command);
   // The fixed rules come first, and are named as such.
@@ -105,7 +110,7 @@ test('what run_command runs is the words as checked: bash gets them quoted, and 
     const same = [
       ['echo checked-$((1+1))', 'checked-2\n'], ['echo "a|b; c > d"', 'a|b; c > d\n'], ['echo \'it\'"\'"\'s\'', "it's\n"], ['printf "%s\\n" "a\\tb" \'c\\d\'', 'a\\tb\nc\\d\n'],
       ['head -c 4 /dev/zero | tr "\\0" x', 'xxxx'], ['ls *.ts', 'a.ts\nb.ts\n'], ['cat *.ts | wc -l', '2\n'], ['echo ~/x', '/home/someone/x\n'], ['CI=1 echo ok && echo two', 'ok\ntwo\n'],
-      ['ls missing 2>/dev/null || echo none', 'none\n'], ['echo err >&2 2>&1', ''], ['wc -l < notes.txt', '1\n'], ['echo a \\\n  b', 'a b\n'], ['echo a#b', 'a#b\n'], ['echo \'\'', '\n'],
+      ['ls missing 2>/dev/null || echo none', 'none\n'], ['echo err >&2 2>&1', ''], ['wc -l < notes.txt', '1\n'], ['echo a \\\n  b', 'a b\n'], ['echo a#b', 'a#b\n'], ['echo \'\'', '\n'], ['ls [ab]*.ts', 'a.ts\nb.ts\n'], ['ls [!a]*.ts', 'b.ts\n'],
     ];
     for (const [command, printed] of same) {
       assert.equal(checkOnly(command), '', command);
