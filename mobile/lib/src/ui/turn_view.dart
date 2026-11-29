@@ -194,26 +194,37 @@ String shortTime(DateTime time, {DateTime? now}) {
 
 final _sendMarker = RegExp(r'<!--\s*CF_SEND:\s*([^>]+?)\s*-->');
 final _quotedCode = RegExp(r'```[\s\S]*?(?:```|$)|`[^`\n]*`');
+/// A file name has a letter or digit; `…` or `...` in a marker is the agent talking about markers.
+final _namedFile = RegExp(r'[\p{L}\p{N}]', unicode: true);
 
 /// Answer text cut at the agent's file markers, <!-- CF_SEND: path -->, as the desktop App
 /// shows them: each piece is Markdown (`text`) or a file to save (`file`, relative to the
-/// project). A marker quoted in code is text. While [live], a marker still being written is held back.
+/// project). A marker quoted in code is text. One whose last path segment has no letter or digit
+/// (`<!-- CF_SEND: … -->`) is the agent talking about markers: it is shown as code, since Markdown
+/// would hide it and the rest of its line. While [live], a marker still being written is held back.
 List<({String text, String file})> answerParts(String text, {bool live = false}) {
   if (!text.contains('CF_SEND')) return [(text: text, file: '')];
   final code = _quotedCode.allMatches(text).toList();
   bool quoted(int index) => code.any((match) => index >= match.start && index < match.end);
   final parts = <({String text, String file})>[];
+  final before = StringBuffer();
   var last = 0;
   for (final match in _sendMarker.allMatches(text)) {
     if (quoted(match.start)) continue;
-    final before = text.substring(last, match.start);
-    if (before.trim().isNotEmpty) parts.add((text: before, file: ''));
-    parts.add((text: '', file: match.group(1)!.trim().replaceFirst(RegExp(r'^/workspace/'), '').replaceFirst(RegExp(r'^\./'), '')));
+    before.write(text.substring(last, match.start));
     last = match.end;
+    if (!_namedFile.hasMatch(match.group(1)!.trim().split('/').last)) {
+      before.write('`${match.group(0)}`');
+      continue;
+    }
+    if (before.toString().trim().isNotEmpty) parts.add((text: before.toString(), file: ''));
+    before.clear();
+    parts.add((text: '', file: match.group(1)!.trim().replaceFirst(RegExp(r'^/workspace/'), '').replaceFirst(RegExp(r'^\./'), '')));
   }
   var rest = text.substring(last);
   final open = rest.lastIndexOf('<!--');
   if (live && open >= 0 && !rest.substring(open).contains('-->') && !quoted(last + open)) rest = rest.substring(0, open);
+  rest = '$before$rest';
   if (rest.trim().isNotEmpty || parts.isEmpty) parts.add((text: rest, file: ''));
   return parts;
 }

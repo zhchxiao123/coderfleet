@@ -171,6 +171,14 @@ void main() {
     expect(answerParts('a\n<!-- CF_SEND: ./x.txt -->\nb `<!-- CF_SEND: y -->`'),
         [(text: 'a\n', file: ''), (text: '', file: 'x.txt'), (text: '\nb `<!-- CF_SEND: y -->`', file: '')]);
     expect(answerParts('<!-- CF_SEND: a.zip -->'), [(text: '', file: 'a.zip')]);
+    // Placeholders with no name in them are the agent talking about markers: shown as code, not files.
+    for (final placeholder in ['…', '...', '/workspace/…', 'out/...']) {
+      expect(answerParts('a <!-- CF_SEND: $placeholder --> b'), [(text: 'a `<!-- CF_SEND: $placeholder -->` b', file: '')]);
+    }
+    expect(answerParts('x <!-- CF_SEND: … -->\n<!-- CF_SEND: a.zip -->\ny'),
+        [(text: 'x `<!-- CF_SEND: … -->`\n', file: ''), (text: '', file: 'a.zip'), (text: '\ny', file: '')]);
+    expect(answerParts('<!-- CF_SEND: 报告 -->'), [(text: '', file: '报告')]);
+    expect(answerParts('<!-- CF_SEND: out/v2 -->'), [(text: '', file: 'out/v2')]);
     expect(answerParts('<!--CF_SEND:a.zip-->\ndone <!-- CF_SEND: b', live: true), [(text: '', file: 'a.zip'), (text: '\ndone ', file: '')]);
   });
 
