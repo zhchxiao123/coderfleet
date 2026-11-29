@@ -269,12 +269,15 @@ class LeadItem {
 
 /// A conversation 领航 follows that waits, runs or failed: `status` is waiting / running / failed, `note` says it in words.
 class LeadWatch {
-  LeadWatch({required this.id, required this.name, required this.projectId, required this.account, required this.status, required this.note, this.at, this.reminder = ''});
+  LeadWatch({required this.id, required this.name, required this.projectId, required this.account, required this.status, required this.note, this.at, this.reminder = '', this.turn = '', this.stopping = false});
   factory LeadWatch.fromJson(Map<String, dynamic> json) => LeadWatch(
         id: _text(json['id']), name: _text(json['name']), projectId: _text(json['projectId']), account: _text(json['account']),
-        status: _text(json['status']), note: _text(json['note']), at: DateTime.tryParse(_text(json['at'])), reminder: _text(json['reminder']));
-  /// `reminder`: as on [Conversation], for 我知道了.
-  final String id, name, projectId, account, status, note, reminder;
+        status: _text(json['status']), note: _text(json['note']), at: DateTime.tryParse(_text(json['at'])), reminder: _text(json['reminder']),
+        turn: _text(json['turn']), stopping: json['stopping'] == true);
+  /// `reminder`: as on [Conversation], for 我知道了. `turn`: the turn going on there, for 停下 ('' when nothing runs).
+  final String id, name, projectId, account, status, note, reminder, turn;
+  /// 停下 was asked and the turn is not over yet.
+  final bool stopping;
   final DateTime? at;
 }
 
@@ -289,14 +292,15 @@ class LeadRule {
 class LeadView {
   LeadView({
     required this.configured, required this.enabled, this.model = '', this.rules = const [], this.waiting = 0, this.items = const [],
-    this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '',
+    this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.run,
   });
   factory LeadView.fromJson(Map<String, dynamic> json) => LeadView(
         configured: json['configured'] == true, enabled: json['enabled'] == true, model: _text(json['model']),
         rules: _maps(json['rules']).map((item) => LeadRule(_text(item['text']), fixed: item['fixed'] == true)).toList(),
         waiting: json['waiting'] is int ? json['waiting'] as int : 0, items: _maps(json['items']).map(LeadItem.fromJson).toList(),
         watching: _maps(json['watching']).map(LeadWatch.fromJson).toList(), rest: json['rest'] is int ? json['rest'] as int : 0,
-        working: json['working'] is String ? json['working'] as String : null, draft: _text(json['draft']), step: _text(json['step']));
+        working: json['working'] is String ? json['working'] as String : null, draft: _text(json['draft']), step: _text(json['step']),
+        run: json['run'] is String && (json['run'] as String).isNotEmpty ? json['run'] as String : null);
   /// `configured`: the backend has a system model for 领航 to judge with.
   final bool configured, enabled;
   final String model;
@@ -310,6 +314,8 @@ class LeadView {
   /// What it is looking at right now ('' for the user's words; null when idle), its answer as it is being written, and its current step.
   final String? working;
   final String draft, step;
+  /// The run going on, for 停止 to name (null when idle).
+  final String? run;
 }
 
 List<T> parseList<T>(Object? value, T Function(Map<String, dynamic>) parse) => _maps(value).map(parse).toList();

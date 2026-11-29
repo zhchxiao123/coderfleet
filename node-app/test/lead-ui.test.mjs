@@ -172,3 +172,30 @@ test('what a run kept clipped is shown whole when the line itself keeps it whole
   await settle();
   assert.equal(page.children[0].one('action').one('what').textContent, '回它：' + said);
 });
+
+test('停下 is on the followed conversations whose turn is going on: it cancels that turn, and waits as 正在停下 until the turn is over', async () => {
+  const calls = [];
+  const CF = { h, errorText: error => String(error?.message ?? error), relative: () => '刚刚', state: { conversations: [{ projectId: 'app' }] } };
+  runInNewContext(readFileSync(new URL('../ui/js/lead.js', import.meta.url), 'utf8'), { window: { CF }, document });
+  CF.api = async (method, path, body) => { calls.push([method, path, body]); return {}; };
+  CF.busy = async (button, action) => action();
+  CF.app = { refreshConversations: async () => calls.push(['refresh conversations']) };
+  CF.lead.refresh = async () => calls.push(['refresh lead']);
+  const row = (id, status, extra = {}) => ({ id, name: id, projectId: 'app', account: 'claude-a', status, note: status, at: status === 'running' ? '' : '2026-11-28T10:00:00.000Z', ...extra });
+  const panel = CF.lead.watchPanel({ enabled: true, waiting: 1, rest: 0, items: [], watching: [
+    row('waits', 'waiting'), row('runs', 'running', { turn: 't1' }), row('failed', 'failed', { reminder: 'k' }), row('quiet', 'running') ] });
+  const rowOf = name => panel.all('item').find(item => item.one('name').textContent === name).parent;
+  // Only the running row with a turn has it; what waits or failed does not.
+  assert.deepEqual(panel.all('lead-stop').map(button => button.textContent), ['停下']);
+  assert.equal(rowOf('runs').one('lead-stop').textContent, '停下');
+  assert.equal(rowOf('waits').classList.contains('lead-watch-row'), false);
+  assert.equal(rowOf('failed').one('lead-ack').textContent, '我知道了');
+  assert.equal(rowOf('quiet').classList.contains('lead-watch-row'), false);
+  rowOf('runs').one('lead-stop').click();
+  await settle();
+  assert.deepEqual(calls, [['POST', 'turns/t1/cancel', undefined], ['refresh conversations'], ['refresh lead']]);
+  // Asked already: it says so and is not pressed again.
+  const stopping = CF.lead.watchPanel({ enabled: true, waiting: 0, rest: 0, items: [], watching: [row('runs', 'running', { turn: 't1', stopping: true, note: '正在停下' })] }).one('lead-stop');
+  assert.equal(stopping.textContent, '正在停下…');
+  assert.equal(stopping.attributes.disabled, 'true');
+});

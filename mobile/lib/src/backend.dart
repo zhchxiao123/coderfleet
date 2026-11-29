@@ -250,6 +250,9 @@ class BackendClient {
   /// 我知道了: [reminder] (a failed turn, a job done) leaves what waits, until something newer happens in the conversation.
   Future<void> leadDismiss(String conversationId, String reminder) => _call('POST', 'lead/dismiss', body: {'conversation': conversationId, 'reminder': reminder});
 
+  /// 停止 for 领航's own [run] (as the view named it): ended, not carried on. Already over: nothing happens.
+  Future<void> leadStop(String run) => _call('POST', 'lead/stop', body: {'run': run});
+
   /// Takes back what 领航 settled (stops the turn it started or let go on).
   Future<void> leadUndo(String didId) => _call('POST', 'lead/undo/$didId');
 

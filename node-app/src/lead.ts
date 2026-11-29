@@ -475,6 +475,7 @@ export class Lead {
     const manual = new Set(state.manual);
     const asks = new Map(this.handedOver().map(ask => [ask.conversationId, ask] as const));
     const followed = this.host.conversations().filter(item => !manual.has(item.id));
+    const liveTurns = this.host.liveTurns().filter(active);
     const rows = followed.flatMap(item => {
       const ask = asks.get(item.id);
       const running = item.attention || item.status === 'running' || item.status === 'starting';
@@ -485,10 +486,13 @@ export class Lead {
       const reminder = running && !ask ? '' : this.reminder(ask, item, state.since);
       if (reminder && state.dismissed[item.id] === reminder) return [];
       const note = TOUCHED[this.touched.get(item.last?.id ?? '') ?? ''] ?? '';
-      const row = (status: string, text: string, rank: number) => [{ rank, id: item.id, name: item.name, projectId: item.projectId, account: item.account, status, note: text, at: running ? '' : at,
-        ...(reminder ? { reminder } : {}) }];
+      const row = (status: string, text: string, rank: number, extra: Record<string, unknown> = {}) => [{ rank, id: item.id, name: item.name, projectId: item.projectId, account: item.account, status, note: text, at: running ? '' : at,
+        ...(reminder ? { reminder } : {}), ...extra }];
       if (ask) return row('waiting', WAITS[ask.kind], 0);
-      if (running) return row('running', '在跑' + (note ? ' · ' + note : ''), 1);
+      // 停下 ends the turn going on there (`turn`, for turns/<turn>/cancel); asked already, it says so until the turn is over.
+      const live = running ? liveTurns.findLast(turn => turn.conversationId === item.id) : undefined;
+      if (live?.cancelRequested) return row('running', '正在停下', 1, { turn: live.id, stopping: true });
+      if (running) return row('running', '在跑' + (note ? ' · ' + note : ''), 1, live ? { turn: live.id } : {});
       return row('failed', '失败了', 2);
     }).sort((left, right) => left.rank - right.rank || right.at.localeCompare(left.at)).slice(0, WATCHED_SHOWN);
     return { watching: rows.map(({ rank: _rank, ...row }) => row), rest: followed.length - rows.length };

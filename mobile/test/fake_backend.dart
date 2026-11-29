@@ -267,8 +267,20 @@ class FakeBackend {
         final turn = turns.values.expand((list) => list).firstWhere((item) => item['id'] == turnId);
         turn['status'] = 'cancelled';
         pending.remove(turnId);
+        // Like the backend: 领航's list says so until the turn is over.
+        for (final row in (lead?['watching'] as List? ?? const []).cast<Map<String, dynamic>>()) {
+          if (row['turn'] == turnId) row..['stopping'] = true..['note'] = '正在停下';
+        }
         _touch();
         return _json({'accepted': true});
+      // 停止 for the run the view named: it ends, and 领航 is idle again.
+      case ('POST', ['lead', 'stop']) when lead != null:
+        final run = body['run'];
+        if (run != lead!['run']) return _json({'stopped': false});
+        lead!.addAll({'run': null, 'working': null, 'draft': '', 'step': ''});
+        leadItems.add({'id': _id(), 'at': DateTime.now().toUtc().toIso8601String(), 'type': 'note', 'text': '已停止'});
+        _touch();
+        return _json({'stopped': true});
     }
     return _json({'error': 'Unknown API endpoint'}, 404);
   });

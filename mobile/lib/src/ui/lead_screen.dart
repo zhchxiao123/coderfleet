@@ -47,6 +47,10 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   bool sending = false, folded = false, _chatOpen = false;
   /// The project the page is narrowed to ('' for all).
   String only = '';
+  /// 停下 asked for these turns of followed conversations, until the backend says so itself.
+  final _stopping = <String>{};
+  /// 停止 asked for this run of 领航's own, until the view has moved on from it.
+  String? _stoppingRun;
 
   @override
   void initState() {
@@ -135,6 +139,21 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     }
     // What was just said is at the end.
     if (sent && scroller.hasClients) scroller.jumpTo(0);
+  }
+
+  /// 停下 on a followed conversation: ends the turn going on there, with the conversation's own cancel.
+  Future<void> stopTurn(String turnId) async {
+    setState(() => _stopping.add(turnId));
+    await act(() => widget.client.cancel(turnId));
+    if (mounted) setState(() => _stopping.remove(turnId));
+  }
+
+  /// 停止 for 领航's own run, the one the view names (as on the desktop): it is not carried on.
+  Future<void> stopRun(String run) async {
+    if (_stoppingRun != null) return;
+    setState(() => _stoppingRun = run);
+    final asked = await act(() => widget.client.leadStop(run));
+    if (!asked && mounted) setState(() => _stoppingRun = null);
   }
 
   void _rules(LeadView view) => showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (sheet) {
@@ -312,7 +331,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                   Text('${list.where((item) => item.projectId == projectId).length} 个对话', style: TextStyle(color: palette.text3, fontSize: 12)),
                 ])),
                 for (final item in list.where((item) => item.projectId == projectId)) _WatchRow(item: item, onTap: () => openConversation(item.id),
-                    onDismiss: item.reminder.isEmpty ? null : () => act(() => widget.client.leadDismiss(item.id, item.reminder))),
+                    onDismiss: item.reminder.isEmpty ? null : () => act(() => widget.client.leadDismiss(item.id, item.reminder)),
+                    stopping: item.stopping || _stopping.contains(item.turn), onStop: item.turn.isEmpty ? null : () => stopTurn(item.turn)),
               ],
               Padding(padding: const EdgeInsets.fromLTRB(12, 6, 12, 0), child: Text(
                   list.isEmpty ? '现在没有在跑或等你的对话，有动静我会接。' : view.rest > 0 ? '其余 ${view.rest} 个对话停着，有动静我会接。' : '',
@@ -331,7 +351,11 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
             ? ('领航还没开始', '在电脑上的领航页打开它：之后对话里的批准和问题先到它这里。')
             : null;
     final ready = view.configured && !sending;
-    final canSend = ready && !attachments.uploading && (input.text.trim().isNotEmpty || !attachments.isEmpty);
+    final content = input.text.trim().isNotEmpty || !attachments.isEmpty;
+    final canSend = ready && !attachments.uploading && content;
+    // While 领航 is on a run and nothing is typed, the button stops it (as on the desktop); typed words are sent after the run.
+    if (_stoppingRun != null && _stoppingRun != view.run) _stoppingRun = null;
+    final run = content ? null : view.run;
     return SafeArea(top: false, child: Padding(padding: const EdgeInsets.fromLTRB(10, 4, 10, 8), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (notice != null)
         Container(margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(12),
@@ -368,11 +392,18 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                 )),
             ]))),
             const SizedBox(width: 6),
-            Tooltip(message: '发送', child: Material(
-              color: canSend ? palette.ink : palette.fill, shape: const CircleBorder(),
-              child: InkWell(customBorder: const CircleBorder(), onTap: canSend ? () => say(input.text, typed: true) : null,
-                  child: SizedBox(width: 36, height: 36, child: Icon(Icons.arrow_upward_rounded, size: 20, color: canSend ? palette.inkText : palette.text3))),
-            )),
+            if (run != null)
+              Tooltip(message: _stoppingRun != null ? '正在停止…' : '停止', child: Material(
+                color: palette.ink.withValues(alpha: _stoppingRun != null ? 0.45 : 1), shape: const CircleBorder(),
+                child: InkWell(customBorder: const CircleBorder(), onTap: _stoppingRun != null ? null : () => stopRun(run), child: SizedBox(width: 36, height: 36,
+                    child: Center(child: Container(width: 11, height: 11, decoration: BoxDecoration(color: palette.inkText, borderRadius: BorderRadius.circular(2.5)))))),
+              ))
+            else
+              Tooltip(message: '发送', child: Material(
+                color: canSend ? palette.ink : palette.fill, shape: const CircleBorder(),
+                child: InkWell(customBorder: const CircleBorder(), onTap: canSend ? () => say(input.text, typed: true) : null,
+                    child: SizedBox(width: 36, height: 36, child: Icon(Icons.arrow_upward_rounded, size: 20, color: canSend ? palette.inkText : palette.text3))),
+              )),
           ]),
         ]),
       ),
@@ -404,11 +435,14 @@ class _Working extends StatelessWidget {
 
 /// One followed conversation: where it stands, and since when.
 class _WatchRow extends StatelessWidget {
-  const _WatchRow({required this.item, required this.onTap, this.onDismiss});
+  const _WatchRow({required this.item, required this.onTap, this.onDismiss, this.onStop, this.stopping = false});
   final LeadWatch item;
   final VoidCallback onTap;
   /// 我知道了, on what only tells the user something.
   final VoidCallback? onDismiss;
+  /// 停下, on a conversation whose turn is going on; `stopping`: asked, the turn is not over yet.
+  final VoidCallback? onStop;
+  final bool stopping;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
@@ -427,6 +461,7 @@ class _WatchRow extends StatelessWidget {
             style: TextStyle(color: colour, fontSize: 12.5, fontWeight: FontWeight.w500))),
         if (item.at != null) Padding(padding: const EdgeInsets.only(left: 6), child: Text(relativeTime(item.at!), style: TextStyle(color: palette.text3, fontSize: 12))),
         if (onDismiss != null) DismissButton(onPressed: onDismiss!),
+        if (onStop != null) _RowButton(label: stopping ? '正在停下…' : '停下', onPressed: stopping ? null : onStop),
       ]),
     ));
   }
@@ -437,12 +472,21 @@ class DismissButton extends StatelessWidget {
   const DismissButton({super.key, required this.onPressed});
   final VoidCallback onPressed;
   @override
+  Widget build(BuildContext context) => _RowButton(label: '我知道了', onPressed: onPressed);
+}
+
+/// A small outlined button at the end of a list row; null [onPressed] shows it greyed out.
+class _RowButton extends StatelessWidget {
+  const _RowButton({required this.label, required this.onPressed});
+  final String label;
+  final VoidCallback? onPressed;
+  @override
   Widget build(BuildContext context) => Padding(padding: const EdgeInsets.only(left: 6), child: OutlinedButton(
       onPressed: onPressed,
       style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, tapTargetSize: MaterialTapTargetSize.shrinkWrap, minimumSize: const Size(0, 28),
           padding: const EdgeInsets.symmetric(horizontal: 10), foregroundColor: context.palette.text2, side: BorderSide(color: context.palette.line),
           textStyle: const TextStyle(fontSize: 12.5)),
-      child: const Text('我知道了')));
+      child: Text(label)));
 }
 
 /// A line about a conversation, faint: project, then the words with its name in bold.

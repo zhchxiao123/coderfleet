@@ -15,12 +15,14 @@ import 'fake_backend.dart';
 import 'test_app.dart';
 
 /// The app with 领航 seeded, on its page; a tall screen so the whole thread is laid out.
-Future<(FakeBackend, Map<String, Map<String, dynamic>>)> openLead(WidgetTester tester) async {
+/// [prepare] changes the seeded state before the app first reads it.
+Future<(FakeBackend, Map<String, Map<String, dynamic>>)> openLead(WidgetTester tester, {void Function(FakeBackend, Map<String, Map<String, dynamic>>)? prepare}) async {
   tester.view.physicalSize = const Size(1000, 3200);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final backend = FakeBackend();
   final named = backend.seedLead();
+  prepare?.call(backend, named);
   await pumpApp(tester, backend);
   await tester.tap(find.byTooltip('领航'));
   await settle(tester);
@@ -154,6 +156,66 @@ void main() {
     await tester.tap(find.text('「补文档」'));
     await settle(tester);
     expect(backend.queries.any((url) => url.path == '/v1/conversations/${named['docs']!['id']}/changes'), isTrue);
+    await teardown(tester);
+  });
+
+  testWidgets('停下 on a followed conversation whose turn runs: it cancels that turn and waits as 正在停下; what waits or failed has none', (tester) async {
+    late String turnId;
+    final (backend, _) = await openLead(tester, prepare: (backend, named) {
+      turnId = backend.addTurn(named['login']!['id'] as String, {'prompt': '改登录页', 'status': 'running'})['id'] as String;
+      final watching = (backend.lead!['watching'] as List).cast<Map<String, dynamic>>();
+      watching.firstWhere((item) => item['id'] == named['login']!['id'])['turn'] = turnId;
+    });
+    // Only on the running row: the waiting and the failed ones have no 停下.
+    expect(find.widgetWithText(OutlinedButton, '停下'), findsOneWidget);
+    Finder rowOf(String name) => find.ancestor(of: find.text(name).first, matching: find.byType(Row)).first;
+    expect(find.descendant(of: rowOf('修登录页'), matching: find.text('停下')), findsOneWidget);
+    expect(find.descendant(of: rowOf('端口读环境变量'), matching: find.text('停下')), findsNothing);
+    expect(find.descendant(of: rowOf('补文档'), matching: find.text('停下')), findsNothing);
+    expect(find.text('暂停'), findsNothing);
+
+    await tester.tap(find.widgetWithText(OutlinedButton, '停下'));
+    await settle(tester);
+    expect(posts(backend, 'turns/$turnId/cancel'), hasLength(1));
+    expect(backend.requests.where((item) => item['path'] == 'lead/stop'), isEmpty);
+    // The row follows: asked to stop, not pressed again.
+    expect(find.text('正在停下'), findsOneWidget);
+    final stopping = find.widgetWithText(OutlinedButton, '正在停下…');
+    expect(stopping, findsOneWidget);
+    expect(tester.widget<OutlinedButton>(stopping).onPressed, isNull);
+    await teardown(tester);
+  });
+
+  testWidgets('停止 for 领航\'s own run: only while it runs and nothing is typed; it names the run, and the page does not stay on 正在回复', (tester) async {
+    final (backend, _) = await openLead(tester, prepare: (backend, _) => backend.lead!['run'] = 'u:demo');
+    expect(find.byTooltip('停止'), findsOneWidget);
+    expect(find.byTooltip('发送'), findsNothing);
+    expect(find.text('领航在读对话「修登录页」…'), findsOneWidget);
+    // Typed words are sent after the run: the button sends again.
+    final box = find.widgetWithText(TextField, '直接说就行：交代一件事，或者一句话回它问你的几件事…');
+    await tester.enterText(box, '先别合并');
+    await tester.pump();
+    expect(find.byTooltip('停止'), findsNothing);
+    expect(find.byTooltip('发送'), findsOneWidget);
+    await tester.enterText(box, '');
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('停止'));
+    await settle(tester);
+    expect(posts(backend, 'lead/stop').single['body'], {'run': 'u:demo'});
+    // Idle again: no 停止, no line saying it is working, and the box sends.
+    expect(find.byTooltip('停止'), findsNothing);
+    expect(find.byTooltip('正在停止…'), findsNothing);
+    expect(find.byTooltip('发送'), findsOneWidget);
+    expect(find.text('领航在读对话「修登录页」…'), findsNothing);
+    expect(find.text('已停止'), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('no 停止 while 领航 is idle', (tester) async {
+    await openLead(tester);
+    expect(find.byTooltip('停止'), findsNothing);
+    expect(find.byTooltip('发送'), findsOneWidget);
     await teardown(tester);
   });
 
