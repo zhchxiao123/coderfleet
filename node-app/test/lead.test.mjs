@@ -450,6 +450,41 @@ test('领航 reads every answer a turn ends on, and replies a few times in a row
   } finally { await close(); }
 });
 
+test('several things handed over at once are questions on the card: each picked, they go to the conversation as one message', { timeout: 120_000 }, async () => {
+  const questions = [
+    { question: '220 的磁盘删哪一批？', header: '220 磁盘清理', options: [{ label: '先删明确没用的', description: '约 11GB' }, { label: '先都别动' }], lean: '分两批更稳' },
+    { question: '钉钉 401 谁去查？', header: '钉钉 401', options: [{ label: '开对话加日志' }, { label: '我自己去查' }] },
+    // Nothing to pick from: dropped.
+    { question: '还有别的吗？', options: [] },
+  ];
+  const { env, talk, items, close } = await setup(prompt => {
+    if (!/这一轮结束了/.test(event(prompt))) return '好';
+    // The user's picks come back as a turn of their own: nothing waits in it.
+    if (/删哪一批？：/.test(event(prompt))) return [['nothing', {}]];
+    return [['ask_user', { question: '172 的巡检回来了，两件要你定', lean: '我的倾向写在每件里', questions }]];
+  }, { finished: true });
+  try {
+    await env.put('lead/settings', { enabled: true });
+    const conversation = await talk('巡检结果：两件事等你定');
+    const [ask] = await until(() => items('ask'), value => value.length === 1, 'card');
+    assert.equal(ask.kind, 'finished');
+    assert.equal(ask.asked, '172 的巡检回来了，两件要你定');
+    assert.deepEqual(ask.questions.map(item => [item.question, item.header, item.options.map(option => option.label), item.lean ?? '']),
+      [['220 的磁盘删哪一批？', '220 磁盘清理', ['先删明确没用的', '先都别动'], '分两批更稳'], ['钉钉 401 谁去查？', '钉钉 401', ['开对话加日志', '我自己去查'], '']]);
+    assert.deepEqual(ask.options, ['我去看']);
+    // Every one has to be picked.
+    assert.equal((await env.post('lead/asks/' + ask.id, { answers: { '220 的磁盘删哪一批？': '先删明确没用的' } })).status, 409);
+    assert.equal((await items('ask'))[0].resolved, null);
+    assert.deepEqual((await env.post('lead/asks/' + ask.id, { answers: { '220 的磁盘删哪一批？': '先删明确没用的', '钉钉 401 谁去查？': '我自己去查' } })).body, { accepted: true });
+    const turn = await until(() => lastTurn(env, conversation), value => value.prompt !== '巡检结果：两件事等你定' && value.status === 'done', 'the picks sent');
+    assert.equal(turn.prompt, '220 的磁盘删哪一批？：先删明确没用的\n钉钉 401 谁去查？：我自己去查');
+    assert.equal(turn.lead, undefined);
+    const [answered] = await items('ask');
+    assert.deepEqual([answered.resolved.by, answered.resolved.answer], ['user', '先删明确没用的；我自己去查']);
+    assert.equal((await env.post('lead/asks/' + ask.id, { answers: { '220 的磁盘删哪一批？': '先都别动', '钉钉 401 谁去查？': '我自己去查' } })).status, 409);
+  } finally { await close(); }
+});
+
 test('the user talks to 领航: rules, new work, and who keeps a conversation', { timeout: 120_000 }, async () => {
   const { env, talk, items, close } = await setup((prompt, results) => {
     const said = prompt.split('## 用户刚对你说\n')[1] ?? '';

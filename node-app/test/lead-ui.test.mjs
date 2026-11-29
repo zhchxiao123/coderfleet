@@ -29,6 +29,8 @@ class Element extends Node {
     }
   }
   setAttribute(key, value) { this.attributes[key] = String(value); }
+  // No conversation links in what these tests render.
+  querySelectorAll() { return []; }
   addEventListener(type, handler) { (this.listeners[type] ??= []).push(handler); }
   click() { for (const handler of this.listeners.click ?? []) handler({ currentTarget: this }); }
   get textContent() { return this.children.map(child => child.textContent).join(''); }
@@ -236,4 +238,109 @@ test('正在跟的对话 folds from its whole head, says so with ▾/▸ and ari
   press(draw(), { closest: () => null });
   assert.equal(stored.get('cf.leadWatchFolded'), '0');
   assert.equal(fresh()().classList.contains('folded'), false);
+});
+
+// 方案 C: what 领航 hands over is a line, a bar that opens it whole, and the quick answers; what it settled itself folds into a sentence.
+const loadThread = () => {
+  const calls = [];
+  const CF = { h, errorText: error => String(error?.message ?? error), relative: () => '刚刚', icon: () => h('i'), markdown: text => h('div', text),
+    findConversation: () => undefined, state: { conversations: [{ projectId: 'app' }] } };
+  runInNewContext(readFileSync(new URL('../ui/js/lead.js', import.meta.url), 'utf8'), { window: { CF }, document });
+  CF.api = async (method, path, body) => { calls.push(JSON.parse(JSON.stringify([method, path, body]))); return {}; };
+  CF.busy = async (button, action) => action();
+  CF.lead.refresh = async () => calls.push(['refresh lead']);
+  CF.lead.say = async text => calls.push(['say', text]);
+  return { CF, calls };
+};
+const base = { at: '2026-11-28T10:00:00.000Z', conversationId: 'c1', projectId: 'app', turnId: 't1', evidence: [] };
+const QUESTIONS = [
+  { question: '220 的磁盘删哪一批？', header: '220 磁盘清理', multiSelect: false, lean: '分两批更稳', options: [{ label: '先删明确没用的', description: '约 11GB' }, { label: '先都别动', description: '' }] },
+  { question: '钉钉 401 谁去查？', header: '钉钉 401', multiSelect: false, lean: '手核太费人', options: [{ label: '开对话加日志', description: '' }, { label: '我自己去查', description: '' }] },
+];
+const asks = {
+  three: { ...base, id: 'a1', type: 'ask', kind: 'finished', conversation: '172 巡检', key: 'k1', asked: '172 的巡检回来了，**两件**要你定', quote: '它的原话', why: '', lean: '倾向写在每件里', options: ['我去看'], questions: QUESTIONS, free: true, resolved: null },
+  merged: { ...base, id: 'a2', type: 'ask', kind: 'job', conversation: '侧边栏改版', key: 'k2', asked: '做完了（12 个文件，+708 −0），可以合并吗？', why: '改了 12 个文件，超过 10 个，这次合不合由你定', lean: '', options: ['收下并合并', '我去看'], free: true,
+    resolved: { at: base.at, answer: '收下并合并', by: 'user' } },
+  one: { ...base, id: 'a3', type: 'ask', kind: 'question', conversation: '选个方案', key: 'k3', asked: 'Pick one?', why: '', lean: '', options: [], free: true, resolved: null,
+    questions: [{ question: 'Pick one?', header: '', multiSelect: false, options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] }] },
+};
+const seen = id => ({ ...base, id, type: 'seen', conversation: '172 巡检' });
+const did = (id, undo = '') => ({ ...base, id, type: 'did', action: 'reply', conversation: '免密登录', asked: '改 authorized_keys 吗', said: '走跳板', reason: '规矩', undo });
+
+test('方案 C: a card is a line, a bar that says where it stands, and the quick answers; an answered one shows the user\'s answer as theirs', async () => {
+  const { CF, calls } = loadThread();
+  const nodes = CF.lead.thread([seen('s1'), did('d1'), asks.three, asks.merged, did('d2', 'stop')]);
+  const page = mount(h('div', nodes));
+  // The two settled lines in a row are one sentence, folded; the one that can still be taken back stands alone with 撤回.
+  assert.match(page.one('lead-quiet').textContent, /这期间我自己办了 2 件，没有要你管的。看是哪几件/);
+  assert.equal(page.all('lead-note').length, 1);
+  assert.match(page.all('lead-note')[0].textContent, /撤回/);
+  // The card waiting: its line without markdown, a bar with what waits, and the quick answers.
+  const [waiting, answered] = page.all('lead-bar');
+  assert.match(page.one('lead-said').textContent, /停下来等你：172 的巡检回来了，两件要你定/);
+  assert.match(waiting.textContent, /172 巡检要你定 · 2 件待定 · 点开看全文/);
+  const actions = page.all('lead-actions');
+  assert.equal(actions.length, 1);
+  assert.deepEqual(actions[0].all('btn').map(button => button.textContent), ['逐件定（2 件）', '都按你说的办', '我去看']);
+  // 都按你说的办 picks what 领航 leans to on every question.
+  actions[0].all('btn')[1].click();
+  await settle();
+  assert.deepEqual(calls[0], ['POST', 'lead/asks/a1', { answers: { '220 的磁盘删哪一批？': '先删明确没用的', '钉钉 401 谁去查？': '开对话加日志' } }]);
+  // The answered card: the bar says so, its why is no longer said, and the user's answer is a bubble of theirs.
+  assert.equal(answered.classList.contains('done'), true);
+  assert.match(answered.textContent, /已处理 · 你说：收下并合并/);
+  assert.equal(page.all('lead-reason').length, 0);
+  assert.deepEqual(page.all('bubble').map(bubble => bubble.textContent), ['收下并合并']);
+  // A question with one answer is answered right in the line.
+  const single = mount(h('div', CF.lead.thread([asks.one])));
+  assert.deepEqual(single.one('lead-actions').all('btn').map(button => button.textContent), ['A', 'B']);
+  single.one('lead-actions').all('btn')[1].click();
+  await settle();
+  assert.deepEqual(calls.at(-2), ['POST', 'lead/asks/a3', { answers: { 'Pick one?': 'B' } }]);
+});
+
+test('方案 C: the settled lines unfold on a click, each with what it did', () => {
+  const { CF } = loadThread();
+  const page = mount(h('div', CF.lead.thread([seen('s1'), did('d1')])));
+  page.one('lead-quiet').one('lead-link').click();
+  const open = mount(h('div', CF.lead.thread([seen('s1'), did('d1')])));
+  assert.equal(open.one('lead-quiet').one('lead-link').textContent, '收起');
+  assert.deepEqual(open.all('lead-note').map(row => row.one('what').textContent), ['「172 巡检」做完了，我看过，没有留事情给你', '我回了「免密登录」：走跳板']);
+  // One settled line alone is said as it is.
+  assert.equal(mount(h('div', CF.lead.thread([seen('s9')]))).all('lead-quiet').length, 0);
+  // What was taken back stays in sight, between the folded runs.
+  const back = mount(h('div', CF.lead.thread([seen('s1'), { ...did('d1'), undone: true }, seen('s2')])));
+  assert.equal(back.all('lead-quiet').length, 0);
+  assert.match(back.all('lead-note')[1].textContent, /已撤回/);
+});
+
+test('方案 C: the card whole in the drawer: picks on its questions survive a redraw, and submit sends them once every one is picked', async () => {
+  const { CF, calls } = loadThread();
+  let card = mount(h('div', CF.lead.card(asks.three)));
+  assert.match(card.one('headline').textContent, /停下来等你：172 的巡检回来了/);
+  assert.deepEqual(card.all('question').map(question => question.one('lead-q-head').textContent), ['220 磁盘清理', '钉钉 401']);
+  assert.match(card.all('question')[0].one('lead-q-lean').textContent, /我倾向 分两批更稳/);
+  assert.match(card.textContent, /它的原话/);
+  const submit = () => card.one('df').all('btn').at(-1);
+  assert.equal(submit().textContent, '提交（0/2）');
+  assert.equal(submit().attributes.disabled, 'true');
+  card.all('question')[0].all('option')[1].click();
+  // Redrawn (the page redraws when anything changes): the pick is still there.
+  card = mount(h('div', CF.lead.card(asks.three)));
+  assert.deepEqual(card.all('question')[0].all('option').map(option => option.classList.contains('on')), [false, true]);
+  assert.equal(submit().attributes.disabled, 'true');
+  card.all('question')[1].all('option')[0].click();
+  card = mount(h('div', CF.lead.card(asks.three)));
+  assert.equal(submit().textContent, '提交（2/2）');
+  assert.equal(submit().attributes.disabled, undefined);
+  submit().click();
+  await settle();
+  assert.deepEqual(calls[0], ['POST', 'lead/asks/a1', { answers: { '220 的磁盘删哪一批？': '先都别动', '钉钉 401 谁去查？': '开对话加日志' } }]);
+  // An answered card says what was answered, with nothing left to press.
+  // Answered, its questions stay to read with nothing to pick.
+  const answeredThree = mount(h('div', CF.lead.card({ ...asks.three, resolved: { at: base.at, answer: '先都别动；开对话加日志', by: 'user' } })));
+  assert.deepEqual(answeredThree.all('option').map(option => option.attributes.disabled), ['true', 'true', 'true', 'true']);
+  const done = mount(h('div', CF.lead.card(asks.merged)));
+  assert.equal(done.one('df').textContent, '你说：收下并合并');
+  assert.match(done.textContent, /当时为什么问你改了 12 个文件/);
 });

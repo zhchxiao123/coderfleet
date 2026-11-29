@@ -99,11 +99,12 @@ class QuestionOption {
 }
 
 class Question {
-  Question({required this.question, required this.header, required this.multiSelect, required this.options});
+  Question({required this.question, required this.header, required this.multiSelect, required this.options, this.lean = ''});
   factory Question.fromJson(Map<String, dynamic> json) => Question(
         question: _text(json['question']), header: _text(json['header']), multiSelect: json['multiSelect'] == true,
-        options: _maps(json['options']).map((item) => QuestionOption(_text(item['label']), _text(item['description']))).toList());
-  final String question, header;
+        options: _maps(json['options']).map((item) => QuestionOption(_text(item['label']), _text(item['description']))).toList(), lean: _text(json['lean']));
+  /// `lean`: on a question of 领航's, its view; its first option is the one it would pick.
+  final String question, header, lean;
   final bool multiSelect;
   final List<QuestionOption> options;
 }

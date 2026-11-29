@@ -7,6 +7,7 @@ import 'package:coderfleet_mobile/src/state.dart';
 import 'package:coderfleet_mobile/src/ui/attachments.dart';
 import 'package:coderfleet_mobile/src/ui/lead_screen.dart';
 import 'package:coderfleet_mobile/src/ui/theme.dart';
+import 'package:coderfleet_mobile/src/ui/turn_view.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -50,12 +51,20 @@ void main() {
     expect(find.text('现在都在忙什么'), findsWidgets);
     expect(find.textContaining('要做的操作我批了：npm test', findRichText: true), findsOneWidget);
     expect(find.textContaining('做完了，我看过，没有留事情给你', findRichText: true), findsOneWidget);
-    expect(find.text('要执行 git push origin main'), findsOneWidget);
-    expect(find.text('端口默认用多少？'), findsOneWidget);
-    expect(find.text('收下并合并'), findsOneWidget);
-    expect(find.text('我倾向 docs/'), findsOneWidget);
-    // An answered card says how it closed and has no buttons.
-    expect(find.text('你说：拒绝'), findsOneWidget);
+    // What 领航 hands over is a line in its words, a bar that says where it stands, and the quick answers.
+    expect(find.textContaining('要做一个操作，等批准：要执行 git push origin main', findRichText: true), findsOneWidget);
+    expect(find.text('推送一律问你'), findsOneWidget);
+    expect(find.textContaining('问你：端口默认用多少？', findRichText: true), findsOneWidget);
+    expect(find.text('要你批准 · 点开看全文'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, '收下并合并'), findsOneWidget);
+    // 领航's view is in the card whole, not in the line.
+    expect(find.text('我倾向 docs/'), findsNothing);
+    // An answered card: the bar says how it closed, the user's answer is theirs, and nothing is left to press; why it was asked is not said again.
+    final answered = find.byKey(const ValueKey('a5'));
+    expect(find.descendant(of: answered, matching: find.text('已处理 · 你说：拒绝')), findsOneWidget);
+    expect(find.descendant(of: answered, matching: find.byType(UserMessage)), findsOneWidget);
+    expect(find.descendant(of: answered, matching: find.byType(OutlinedButton)), findsNothing);
+    expect(find.text('删除一律问你'), findsNothing);
     // What 领航 is looking at right now.
     expect(find.text('领航在读对话「修登录页」…'), findsOneWidget);
     await teardown(tester);
@@ -66,27 +75,106 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, '批准'));
     await settle(tester);
     expect(posts(backend, 'lead/asks/a1').single['body'], {'answer': '批准'});
-    expect(find.text('你说：批准'), findsOneWidget);
+    expect(find.text('已处理 · 你说：批准'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(ChoiceChip, '8877'));
-    await tester.pump();
-    await tester.tap(find.widgetWithText(FilledButton, '提交回答'));
+    // One question with one answer is picked right in the line.
+    await tester.tap(find.widgetWithText(OutlinedButton, '8877'));
     await settle(tester);
     expect(posts(backend, 'lead/asks/a2').single['body'], {'answers': {'默认端口': '8877'}});
 
     await tester.tap(find.widgetWithText(FilledButton, '收下并合并'));
     await settle(tester);
     expect(posts(backend, 'lead/asks/a3').single['body'], {'answer': '收下并合并'});
-    expect(find.text('你说：收下并合并'), findsOneWidget);
+    expect(find.text('已处理 · 你说：收下并合并'), findsOneWidget);
 
-    // A card that takes any text: the reply goes as written.
+    // A card that takes any text, opened whole from its bar: 领航's view is there, and the reply goes as written.
+    await tester.tap(find.text('要你定 · 点开看全文'));
+    await settle(tester);
+    expect(find.text('我倾向 docs/'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextField, '回复它（原样转给这个对话）'), '写到 docs/lead.md');
     await tester.pump();
     await tester.tap(find.widgetWithText(FilledButton, '回复'));
     await settle(tester);
     expect(posts(backend, 'lead/asks/a4').single['body'], {'answer': '写到 docs/lead.md'});
-    expect(find.text('你说：写到 docs/lead.md'), findsOneWidget);
+    // The sheet closes; the line says so.
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text('已处理 · 你说：写到 docs/lead.md'), findsOneWidget);
     expect(find.text('在替你跟 7 个对话 · 没有要你管的'), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('several things 领航 handed over as questions keep the card\'s own answers, and go back as picks', (tester) async {
+    final (backend, _) = await openLead(tester, prepare: (backend, named) {
+      final docs = named['docs']!;
+      backend.leadItems
+        ..clear()
+        ..add({'id': 'a6', 'type': 'ask', 'kind': 'finished', 'conversationId': docs['id'], 'conversation': docs['name'], 'projectId': 'coderfleet', 'turnId': 't6',
+          'at': '2026-11-28T10:00:00.000Z', 'asked': '巡检回来了，两件要你定', 'quote': '巡检结果', 'why': '', 'lean': '倾向写在每件里', 'options': ['我去看'], 'free': true,
+          'questions': [
+            {'question': '磁盘删哪一批？', 'header': '磁盘', 'multiSelect': false, 'lean': '分两批', 'options': [{'label': '先删没用的', 'description': ''}, {'label': '先别动', 'description': ''}]},
+            {'question': '401 谁去查？', 'header': '401', 'multiSelect': false, 'options': [{'label': '加日志', 'description': ''}, {'label': '我去查', 'description': ''}]},
+          ],
+          'evidence': <Map<String, dynamic>>[], 'resolved': null});
+    });
+    // In the line: the card's own answers, and 逐件定 to open it whole; no 都按你说的办 while one question has no view.
+    expect(find.widgetWithText(OutlinedButton, '我去看'), findsOneWidget);
+    expect(find.text('要你定 · 2 件待定 · 点开看全文'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, '都按你说的办'), findsNothing);
+    await tester.tap(find.widgetWithText(FilledButton, '逐件定（2 件）'));
+    await settle(tester);
+    expect(find.text('磁盘'), findsOneWidget);
+    expect(find.textContaining('我倾向  分两批', findRichText: true), findsOneWidget);
+    final submit = find.widgetWithText(FilledButton, '提交回答');
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    await tester.tap(find.widgetWithText(ChoiceChip, '先别动'));
+    await tester.pump();
+    // Closed and opened again: the pick is still there.
+    await tester.tapAt(const Offset(500, 20));
+    await settle(tester);
+    expect(find.byType(BottomSheet), findsNothing);
+    await tester.tap(find.widgetWithText(FilledButton, '逐件定（2 件）'));
+    await settle(tester);
+    expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '先别动')).selected, isTrue);
+    await tester.tap(find.widgetWithText(ChoiceChip, '加日志'));
+    await tester.pump();
+    await tester.tap(submit);
+    await settle(tester);
+    expect(posts(backend, 'lead/asks/a6').single['body'], {'answers': {'磁盘删哪一批？': '先别动', '401 谁去查？': '加日志'}});
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text('已处理 · 你说：先别动；加日志'), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('都按你说的办 picks 领航\'s view on every question; what it settled in a row is one sentence, unfolded on a tap', (tester) async {
+    final (backend, _) = await openLead(tester, prepare: (backend, named) {
+      final docs = named['docs']!, login = named['login']!;
+      Map<String, dynamic> about(Map<String, dynamic> conversation) =>
+          {'conversationId': conversation['id'], 'conversation': conversation['name'], 'projectId': 'coderfleet', 'turnId': 't', 'at': '2026-11-28T10:00:00.000Z'};
+      backend.leadItems
+        ..clear()
+        ..addAll([
+          {'id': 's1', 'type': 'seen', ...about(docs)},
+          {'id': 'd1', 'type': 'did', 'action': 'reply', ...about(login), 'asked': '', 'said': '走跳板', 'reason': '规矩', 'undo': '', 'undone': false, 'evidence': <Map<String, dynamic>>[]},
+          {'id': 'a7', 'type': 'ask', 'kind': 'job', ...about(docs), 'asked': '做完了（2 个文件，+556 −0），可以合并吗？', 'why': '改了 556 行，超过 400 行，这次合不合由你定', 'lean': '',
+            'options': ['收下并合并', '我去看'], 'free': true, 'evidence': <Map<String, dynamic>>[], 'resolved': null,
+            'questions': [
+              {'question': '合进 main 吗？', 'header': '合并', 'multiSelect': false, 'lean': '文档而已', 'options': [{'label': '合', 'description': ''}, {'label': '先不合', 'description': ''}]},
+              {'question': '原型要吗？', 'header': '原型', 'multiSelect': false, 'lean': '中间产物', 'options': [{'label': '不要', 'description': ''}, {'label': '要', 'description': ''}]},
+            ]},
+        ]);
+    });
+    expect(find.text('这期间我自己办了 2 件，没有要你管的。'), findsOneWidget);
+    expect(find.textContaining('做完了，我看过', findRichText: true), findsNothing);
+    await tester.tap(find.text('看是哪几件'));
+    await tester.pump();
+    expect(find.textContaining('做完了，我看过，没有留事情给你', findRichText: true), findsOneWidget);
+    expect(find.textContaining('：走跳板', findRichText: true), findsOneWidget);
+    expect(find.text('收起'), findsOneWidget);
+
+    expect(find.text('改了 556 行，超过 400 行，这次合不合由你定'), findsOneWidget);
+    await tester.tap(find.widgetWithText(OutlinedButton, '都按你说的办'));
+    await settle(tester);
+    expect(posts(backend, 'lead/asks/a7').single['body'], {'answers': {'合进 main 吗？': '合', '原型要吗？': '不要'}});
     await teardown(tester);
   });
 
@@ -152,7 +240,9 @@ void main() {
     await tester.pageBack();
     await settle(tester);
 
-    // The conversation a card is about.
+    // The conversation a card is about: from the card whole, which closes on the way.
+    await tester.tap(find.text('要你定 · 点开看全文'));
+    await settle(tester);
     await tester.tap(find.text('「补文档」'));
     await settle(tester);
     expect(backend.queries.any((url) => url.path == '/v1/conversations/${named['docs']!['id']}/changes'), isTrue);
