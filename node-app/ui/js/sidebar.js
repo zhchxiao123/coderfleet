@@ -129,7 +129,11 @@
     const state = meta(item);
     // ⋯ on hover (and right-click): rename, archive, delete.
     const more = h('span.conv-actions', { role: 'button', tabIndex: 0, title: '更多', 'aria-label': '对话操作',
-      on: { click: event => { event.stopPropagation(); CF.menu(more, CF.conversationMenu(item)); } } }, CF.icon('more', 14));
+      on: {
+        click: event => { event.stopPropagation(); CF.menu(more, CF.conversationMenu(item)); },
+        // A span is not pressed by the keyboard on its own.
+        keydown: event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); CF.menu(more, CF.conversationMenu(item)); } },
+      } }, CF.icon('more', 14));
     const node = h('button.conv-row' + (view.name === 'chat' && view.conversationId === item.id ? '.selected' : ''), {
       title: [item.name, projectName, account, CF.fullTime(item.updatedAt)].filter(Boolean).join(' · '), dataset: { id: item.id },
       on: {

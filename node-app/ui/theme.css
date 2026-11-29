@@ -954,7 +954,8 @@ img.qr { width: 240px; height: 240px; image-rendering: pixelated; border-radius:
 /* ── Conversation actions (⋯ on hover) ─────────────────── */
 .conv-actions { display: none; flex: none; width: 22px; height: 22px; margin-right: -4px; border-radius: 6px; align-items: center; justify-content: center; color: var(--text-3); }
 .conv-actions:hover { background: var(--hover); color: var(--text); }
-.conv-row:hover .conv-actions, .conv-row:focus-visible .conv-actions { display: inline-flex; }
+.conv-row:hover .conv-actions, .conv-row:focus-visible .conv-actions, .conv-row:focus-within .conv-actions { display: inline-flex; }
+.conv-actions:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; color: var(--text); }
 .sidebar-empty.small { padding: 4px 8px; font-size: 12px; }
 
 /* ── Files the agent sent (<!-- CF_SEND: path -->) ─────── */
@@ -1304,6 +1305,9 @@ input[type=time], input[type=number] {
 .conv-section-head .count { font-weight: 400; opacity: 0.8; font-variant-numeric: tabular-nums; }
 .conv-row { display: grid; gap: 1px; width: 100%; min-width: 0; padding: 5px 8px 6px 10px; border: 0; border-radius: 9px; background: none; text-align: left; color: var(--text); transition: background 0.12s; }
 .conv-row.single { height: 32px; align-content: center; padding-top: 0; padding-bottom: 0; }
+/* The draft row keeps 新对话 whole; a long project name is the part that is cut. */
+.conv-row.single .title { flex: none; }
+.conv-row.single .meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; }
 .conv-row:hover { background: var(--hover); }
 .conv-row.selected { background: var(--active); }
 .conv-row.selected .title { font-weight: 600; }
@@ -1317,7 +1321,7 @@ input[type=time], input[type=number] {
 .conv-line .lead-tag { margin-left: 0; }
 /* ⋯ lies over the time or state it stands in for, which keeps its place so the title is not cut anew. */
 .conv-line .conv-actions { position: absolute; top: 0; right: 0; height: 18px; }
-.conv-row:not(.single):is(:hover, :focus-visible) .conv-line > :is(.meta, .lead-tag, .dot) { visibility: hidden; }
+.conv-row:not(.single):is(:hover, :focus-visible, :focus-within) .conv-line > :is(.meta, .lead-tag, .dot) { visibility: hidden; }
 .sub-line { height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 16px; color: var(--text-3); }
 .conv-section[data-section="waiting"] .sub-line, .conv-section[data-section="running"] .sub-line { color: var(--text-2); }
 .conv-more { display: block; width: 100%; padding: 5px 10px; border: 0; border-radius: 8px; background: none; text-align: left; font-size: 12px; color: var(--text-3); }
