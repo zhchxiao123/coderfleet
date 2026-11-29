@@ -221,6 +221,31 @@
   const sidebarOpen = () => !appNode.classList.contains('sidebar-hidden');
   try { if (localStorage.getItem('cf.sidebarHidden') === '1') appNode.classList.add('sidebar-hidden'); } catch { /* storage unavailable */ }
   CF.app.toggleSidebar = () => { setSidebar(!sidebarOpen()); renderWinbar(); };
+  // The sidebar's right edge drags to widen it (double-click: back to the default), remembered across launches.
+  const applyWidth = px => appNode.style.setProperty('--sidebar-w', px + 'px');
+  const grip = h('div.sidebar-grip', { role: 'separator', 'aria-orientation': 'vertical', title: '拖动调整侧边栏宽度（双击恢复）' });
+  grip.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    grip.setPointerCapture(event.pointerId);
+    appNode.classList.add('resizing');
+    const left = sidebar.getBoundingClientRect().left;
+    const drag = move => applyWidth(CF.sidebar.width.set(move.clientX - left, window.innerWidth));
+    const done = () => {
+      appNode.classList.remove('resizing');
+      grip.removeEventListener('pointermove', drag);
+      grip.removeEventListener('pointerup', done);
+      grip.removeEventListener('pointercancel', done);
+    };
+    grip.addEventListener('pointermove', drag);
+    grip.addEventListener('pointerup', done);
+    grip.addEventListener('pointercancel', done);
+  });
+  grip.addEventListener('dblclick', () => applyWidth(CF.sidebar.width.reset()));
+  appNode.append(grip);
+  applyWidth(CF.sidebar.width.get(window.innerWidth));
+  // A narrower window takes the sidebar in with it; what was chosen stays remembered.
+  window.addEventListener('resize', () => applyWidth(CF.sidebar.width.get(window.innerWidth)));
   document.addEventListener('keydown', event => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
@@ -288,7 +313,7 @@
   }
 
   /**
-   * The sidebar: search and new conversation in one row, 领航, the project chips, then one
+   * The sidebar: search and new conversation in one row, 领航, the project line, then one
    * timeline where every conversation appears once (CF.sidebar).
    */
   function renderSidebar() {
@@ -304,7 +329,7 @@
       on: { click: () => CF.app.go({ name: 'lead' }) },
     }, h('span.mark', CF.icon('spark', 12)), h('span.name', '领航'),
       lead.waiting ? h('span.count', String(lead.waiting)) : h('small', !lead.enabled ? '还没开始' : '都在它手里')) : null;
-    // New chat opens straight away in the chosen chip's project, else the current or last-used one;
+    // New chat opens straight away in the project the list is narrowed to, else the current or last-used one;
     // the project is switched from the chip in the composer.
     const newChat = h('button.new-chat', { title: '新对话', 'aria-label': '新对话', on: { click: () => {
       const target = CF.chat.defaultProject(CF.sidebar.project() || view.projectId);
@@ -321,7 +346,7 @@
         h('label.search', CF.icon('search', 14), search, h('span.kbd', CF.transport?.platform === 'darwin' ? '⌘K' : 'Ctrl K')),
         newChat),
       leadRow,
-      CF.state.connected ? CF.sidebar.chips() : null,
+      CF.state.connected ? CF.sidebar.scope() : null,
       h('div.sidebar-scroll',
         conversationsHost),
       h('div.sidebar-foot', activityHost),

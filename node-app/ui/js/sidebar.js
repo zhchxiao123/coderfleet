@@ -1,6 +1,6 @@
 'use strict';
 // The sidebar's conversation list: one timeline where every conversation appears once
-// (等你回 → 在跑 → 今天 → 昨天 → 这周 → 更早 → 已归档), narrowed by a row of project chips.
+// (等你回 → 在跑 → 今天 → 昨天 → 这周 → 更早 → 已归档), narrowed by the project line above it.
 (() => {
   const CF = window.CF;
   const { h } = CF;
@@ -40,8 +40,8 @@
   const chatProjects = () => CF.pins.sort(CF.state.projects.filter(item => item.chat && item.active));
 
   /**
-   * The project chip that is on, or '' for 全部. Until the backend's projects are loaded the choice is kept
-   * but not applied; a project that is then gone or stopped chatting turns the chip off, said once.
+   * The project the list is narrowed to, or '' for 全部项目. Until the backend's projects are loaded the choice is kept
+   * but not applied; a project that is then gone or stopped chatting clears it, said once.
    */
   const project = () => {
     const id = read(projectKey(), '');
@@ -57,33 +57,52 @@
     { label: '查看项目', icon: 'folder', run: () => CF.app.go({ name: 'projects' }) },
   ];
 
-  /** 全部, the chosen project, the pinned projects, then 项目 ▾ for any other. */
-  const chips = () => {
+  /** How many listed conversations a project has; with no id, how many all chat projects have. */
+  const count = id => {
+    const listed = chatProjects();
+    return CF.state.conversations.filter(entry => id ? entry.projectId === id : listed.some(item => item.id === entry.projectId)).length;
+  };
+
+  /**
+   * One line saying which project the list is narrowed to (全部项目 when none). Clicking it lists every
+   * project by its full name with how many conversations it has, pinned first.
+   */
+  const scope = () => {
     const current = project();
     const list = chatProjects();
-    const chip = (item, on) => {
-      const node = h('button.chip' + (on ? '.on' : ''), {
-        title: item.name + (CF.pins.has(item.id) ? ' · 已置顶' : '') + (on ? '（再点一下看全部）' : ''), 'aria-pressed': String(on),
-        dataset: { project: item.id },
-        on: {
-          click: () => setProject(on ? '' : item.id),
-          contextmenu: event => { event.preventDefault(); CF.menu(node, projectMenu(item)); },
-        },
-      }, h('span', item.name), on ? CF.icon('x', 10) : null);
-      return node;
-    };
-    const chosen = list.find(item => item.id === current && !CF.pins.has(item.id));
-    const more = h('button.chip.chip-more', { title: '按项目看', on: { click: () => CF.menu(more, list.map(item => ({
-      label: item.name, icon: CF.pins.has(item.id) ? 'pin' : 'folder', checked: item.id === current,
-      hint: CF.state.conversations.filter(entry => entry.projectId === item.id).length + ' 个对话' + (CF.pins.has(item.id) ? ' · 已置顶' : ''),
-      run: () => setProject(item.id),
-    }))) } }, h('span', '项目'), CF.icon('down', 11));
-    return h('div.chip-row',
-      h('div.chips',
-        h('button.chip' + (current ? '' : '.on'), { 'aria-pressed': String(!current), on: { click: () => setProject('') } }, h('span', '全部')),
-        chosen ? chip(chosen, true) : null,
-        list.filter(item => CF.pins.has(item.id)).map(item => chip(item, item.id === current))),
-      list.length ? more : null);
+    const chosen = list.find(item => item.id === current);
+    const node = h('button.scope', {
+      title: (chosen ? chosen.name + (CF.pins.has(chosen.id) ? ' · 已置顶' : '') : '全部项目') + ' · ' + count(current) + ' 个对话（点击按项目看）', 'aria-haspopup': 'menu',
+      dataset: { project: current },
+      on: {
+        click: () => CF.menu(node, [
+          { label: '全部项目', icon: 'layers', trail: String(count('')), checked: !current, run: () => setProject('') },
+          list.length ? '-' : null,
+          ...list.map(item => ({
+            label: item.name, icon: CF.pins.has(item.id) ? 'pin' : 'folder', trail: String(count(item.id)), checked: item.id === current,
+            run: () => setProject(item.id),
+          })),
+        ], { alignStart: true }),
+        contextmenu: event => { event.preventDefault(); if (chosen) CF.menu(node, projectMenu(chosen)); },
+      },
+    }, h('span.scope-icon', CF.icon(chosen ? (CF.pins.has(chosen.id) ? 'pin' : 'folder') : 'layers', 14)),
+    h('span.name', chosen ? chosen.name : '全部项目'),
+    h('span.count', h('span', String(count(current))), h('span', '个对话')), h('span.caret', CF.icon('down', 11)));
+    return node;
+  };
+
+  /** How wide the sidebar may be dragged, and what it is until then. */
+  const WIDTH = { key: 'cf.sidebarWidth', initial: 264, min: 220, max: 480, page: 420, rail: 52 };
+  /** `px` kept within the limits, leaving the page beside it its least width in a window `windowWidth` wide. */
+  const clampWidth = (px, windowWidth) => Math.round(Math.max(WIDTH.min, Math.min(px, WIDTH.max, windowWidth - WIDTH.rail - WIDTH.page)));
+  const width = {
+    initial: WIDTH.initial,
+    clamp: clampWidth,
+    /** The remembered width as it fits this window; the default when none was chosen or it cannot be read. */
+    get: windowWidth => { const saved = read(WIDTH.key, null); return clampWidth(Number.isFinite(saved) ? saved : WIDTH.initial, windowWidth); },
+    /** Remembers a dragged width and returns what it was kept to. */
+    set: (px, windowWidth) => { const kept = clampWidth(px, windowWidth); write(WIDTH.key, kept); return kept; },
+    reset: () => { write(WIDTH.key, null); return WIDTH.initial; },
   };
 
   function meta(item) {
@@ -99,16 +118,22 @@
     return h('span.meta', { title: CF.fullTime(item.updatedAt) }, CF.shortTime(item.updatedAt));
   }
 
-  /** One conversation: its title and state, then where it runs (the project only when the list is not one project's). */
+  /**
+   * One conversation: its title alone on the first line (it may wrap onto a second), then where it runs
+   * (the project only when the list is not one project's) with its time or state at the end.
+   * A state that is only a dot stays beside the title.
+   */
   function row(item, showProject) {
     const { view } = CF.state;
     const projectName = CF.state.projects.find(entry => entry.id === item.projectId)?.name || item.projectId;
     const account = CF.conversationAccount(item);
-    const sub = [showProject ? projectName : '', account, item.schedule || ''].filter(Boolean).join(' · ');
+    const where = [showProject ? projectName : '', account, item.schedule || ''].filter(Boolean).join(' · ');
+    const state = meta(item);
+    const dot = state.classList.contains('dot');
     // ⋯ on hover (and right-click): rename, archive, delete.
     const more = h('span.conv-actions', { role: 'button', tabIndex: 0, title: '更多', 'aria-label': '对话操作',
       on: { click: event => { event.stopPropagation(); CF.menu(more, CF.conversationMenu(item)); } } }, CF.icon('more', 14));
-    const node = h('button.conv-row' + (sub ? '' : '.single') + (view.name === 'chat' && view.conversationId === item.id ? '.selected' : ''), {
+    const node = h('button.conv-row' + (view.name === 'chat' && view.conversationId === item.id ? '.selected' : ''), {
       title: [item.name, projectName, account, CF.fullTime(item.updatedAt)].filter(Boolean).join(' · '), dataset: { id: item.id },
       on: {
         click: () => CF.app.go({ name: 'chat', conversationId: item.id, projectId: item.projectId }),
@@ -116,8 +141,8 @@
       },
     }, h('span.conv-line',
       item.schedule ? h('span.clock-mark', { title: '定时开的：' + item.schedule }, CF.icon('clock', 12)) : null,
-      h('span.title', item.name), meta(item), more),
-    sub ? h('span.sub', sub) : null);
+      h('span.title', item.name), dot ? state : null),
+    h('span.sub-line', h('span.sub', where), dot ? null : state, more));
     return node;
   }
 
@@ -135,7 +160,7 @@
     return h('section.conv-section', { dataset: { section: key } }, head, closed ? null : render());
   }
 
-  /** The list under the chips. `filter` is the search text, lower-cased: while searching nothing is folded or cut short. */
+  /** The list under the project line. `filter` is the search text, lower-cased: while searching nothing is folded or cut short. */
   function list(filter = '') {
     const { view, conversations, archived, connected } = CF.state;
     const current = project();
@@ -168,5 +193,5 @@
     return h('div', draft, parts, archivedPart);
   }
 
-  CF.sidebar = { sections, chips, list, project };
+  CF.sidebar = { sections, scope, list, project, width };
 })();

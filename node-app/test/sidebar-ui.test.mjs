@@ -130,57 +130,78 @@ test('sections() puts each conversation in the first section that takes it', () 
   ]);
 });
 
-test('a row has its title and state on one line, then the project and account', () => {
+test('a row has its title on a line of its own, then where it runs with the time at the end', () => {
   const { sidebar, calls } = load();
   const list = sidebar.list();
   const row = list.all('conv-row').find(item => item.dataset.id === 'today');
   assert.ok(row.classList.contains('selected'));
-  assert.equal(row.one('title').textContent, '对话 today');
-  assert.equal(row.one('meta').textContent, 'd0');
+  // Nothing but the title (and a clock or a state dot) shares the title's line.
+  assert.equal(row.one('conv-line').textContent, '对话 today');
+  assert.equal(row.one('conv-line').one('meta'), undefined);
+  assert.equal(row.one('sub-line').one('meta').textContent, 'd0');
   assert.equal(row.one('sub').textContent, 'dsh-cubesandbox-verify · Claude');
   const scheduled = list.all('conv-row').find(item => item.dataset.id === 'sched');
-  assert.ok(scheduled.one('clock-mark'));
+  assert.ok(scheduled.one('conv-line').one('clock-mark'));
   assert.equal(scheduled.one('sub').textContent, 'dsh-cubesandbox-verify · Claude · 每天 09:00');
-  assert.ok(row.one('conv-actions'), '⋯ for rename, archive, delete');
+  assert.ok(row.one('sub-line').one('conv-actions'), '⋯ for rename, archive, delete');
   row.click();
   assert.deepEqual(plain(calls.go), [{ name: 'chat', conversationId: 'today', projectId: 'dsh' }]);
 });
 
-test('pinned projects are the chips; 全部 is on until one is chosen', () => {
-  const { sidebar } = load({ pins: ['aiw', 'dsh'] });
-  const chips = sidebar.chips();
-  const labels = chips.all('chip').map(item => item.textContent);
-  assert.deepEqual(labels, ['全部', 'ai-workspace', 'dsh-cubesandbox-verify', '项目']);
-  assert.ok(chips.all('chip')[0].classList.contains('on'));
-  assert.equal(chips.all('chip').filter(item => item.classList.contains('on')).length, 1);
+test('在跟 goes to the second line; a state that is only a dot stays beside the title', () => {
+  const { sidebar } = load({ conversations: [conv('followed', 'aiw', 0, { status: 'running', lead: true }), conv('busy', 'aiw', 0, { status: 'running' }), conv('wait', 'aiw', 0, { attention: true })] });
+  const rows = Object.fromEntries(sidebar.list().all('conv-row').map(item => [item.dataset.id, item]));
+  assert.equal(rows.followed.one('conv-line').textContent, '对话 followed');
+  assert.equal(rows.followed.one('sub-line').one('lead-tag').textContent, '在跟');
+  for (const id of ['busy', 'wait']) {
+    assert.ok(rows[id].one('conv-line').one('dot'));
+    assert.equal(rows[id].one('sub-line').one('dot'), undefined);
+    assert.equal(rows[id].one('meta'), undefined, 'a state takes the place of the time');
+  }
 });
 
-test('choosing a project narrows the list to it and leaves its name off the rows', () => {
+test('the project line says 全部项目 until one is chosen, and lists every project in full with its count, pinned first', () => {
+  const { sidebar, calls } = load({ pins: ['harness'] });
+  const scope = sidebar.scope();
+  assert.equal(scope.one('name').textContent, '全部项目');
+  assert.equal(scope.one('count').textContent, '9个对话');
+  scope.click();
+  assert.deepEqual(plain(calls.menus.at(-1).filter(item => item !== '-').map(item => [item.label, item.trail, Boolean(item.checked), item.icon])), [
+    ['全部项目', '9', true, 'layers'],
+    ['byclaw-harness', '2', false, 'pin'],
+    ['dsh-cubesandbox-verify', '4', false, 'folder'],
+    ['ai-workspace', '3', false, 'folder'],
+  ]);
+});
+
+test('choosing a project narrows the list to it, names it on the project line and leaves its name off the rows', () => {
   const { sidebar, storage, calls } = load({ pins: ['aiw'] });
-  const chips = sidebar.chips();
-  // 项目 ▾ lists every active chat project; picking one turns its chip on.
-  chips.one('chip-more').click();
+  sidebar.scope().click();
   const menu = calls.menus.at(-1);
-  assert.deepEqual(plain(menu.map(item => item.label)), ['ai-workspace', 'dsh-cubesandbox-verify', 'byclaw-harness']);
   menu.find(item => item.label === 'dsh-cubesandbox-verify').run();
   assert.equal(storage['cf.sidebar.project:b1'], '"dsh"');
   assert.ok(calls.rerender > 0);
   assert.equal(sidebar.project(), 'dsh');
-  const again = sidebar.chips();
-  assert.deepEqual(again.all('chip').map(item => [item.textContent, item.classList.contains('on')]),
-    [['全部', false], ['dsh-cubesandbox-verify', true], ['ai-workspace', false], ['项目', false]]);
+  const again = sidebar.scope();
+  assert.equal(again.one('name').textContent, 'dsh-cubesandbox-verify');
+  assert.equal(again.one('count').textContent, '4个对话');
+  again.click();
+  assert.deepEqual(plain(calls.menus.at(-1).filter(item => item.checked).map(item => item.label)), ['dsh-cubesandbox-verify']);
   const list = sidebar.list();
   assert.deepEqual([...ids(list)].sort(), ['lead-wait', 'old', 'sched', 'today']);
   const row = list.all('conv-row').find(item => item.dataset.id === 'today');
   assert.equal(row.one('sub').textContent, 'Claude');
-  // A row with nothing for the second line is one line.
+  // 全部项目 in the menu takes the narrowing off.
+  calls.menus.at(-1).find(item => item.label === '全部项目').run();
+  assert.equal(sidebar.project(), '');
+  // With nothing to say where it runs, the second line still carries the time.
   const { sidebar: other } = load({ storage: { 'cf.sidebar.project:b1': '"aiw"' } });
-  const oneLine = other.list().all('conv-row').find(item => item.dataset.id === 'yesterday');
-  assert.ok(oneLine.classList.contains('single'));
-  assert.equal(oneLine.one('sub'), undefined);
+  const bare = other.list().all('conv-row').find(item => item.dataset.id === 'yesterday');
+  assert.equal(bare.one('sub').textContent, '');
+  assert.equal(bare.one('sub-line').one('meta').textContent, 'd1');
 });
 
-test('a chip whose project is gone or stopped is turned off once the projects are known, and the user is told', () => {
+test('a chosen project that is gone or stopped is cleared once the projects are known, and the user is told', () => {
   const { sidebar, storage, calls } = load({ storage: { 'cf.sidebar.project:b1': '"off"' } });
   assert.equal(sidebar.project(), '');
   assert.equal(storage['cf.sidebar.project:b1'], '""');
@@ -189,12 +210,12 @@ test('a chip whose project is gone or stopped is turned off once the projects ar
   assert.equal(calls.toasts.length, 1, 'said once');
 });
 
-test('the chosen chip survives the sidebar drawn while the backend is still connecting', () => {
+test('the chosen project survives the sidebar drawn while the backend is still connecting', () => {
   const { sidebar, storage, calls, CF } = load({ storage: { 'cf.sidebar.project:b1': '"dsh"' } });
   const projects = CF.state.projects;
   Object.assign(CF.state, { connected: false, projects: [] });
   sidebar.list();
-  sidebar.chips();
+  sidebar.scope();
   assert.equal(storage['cf.sidebar.project:b1'], '"dsh"');
   assert.equal(calls.toasts.length, 0);
   Object.assign(CF.state, { connected: true, projects });
@@ -202,10 +223,36 @@ test('the chosen chip survives the sidebar drawn while the backend is still conn
   assert.deepEqual([...ids(sidebar.list())].sort(), ['lead-wait', 'old', 'sched', 'today']);
 });
 
-test('right-clicking a chip pins, starts a conversation or opens the project', () => {
-  const { sidebar, calls } = load({ pins: ['aiw'] });
-  sidebar.chips().all('chip').find(item => item.dataset.project === 'aiw').fire('contextmenu');
+test('right-clicking the project line of a chosen project pins, starts a conversation or opens the project', () => {
+  const { sidebar, calls } = load({ pins: ['aiw'], storage: { 'cf.sidebar.project:b1': '"aiw"' } });
+  sidebar.scope().fire('contextmenu');
   assert.deepEqual(plain(calls.menus.at(-1).map(item => item.label)), ['取消置顶', '新对话', '查看项目']);
+  // 全部项目 is no project: nothing to pin or open.
+  const { sidebar: all, calls: none } = load();
+  all.scope().fire('contextmenu');
+  assert.equal(none.menus.length, 0);
+});
+
+test('the sidebar is 264 wide until dragged; a dragged width is remembered and kept within the window', () => {
+  const { sidebar, storage } = load();
+  assert.equal(sidebar.width.get(1280), 264);
+  assert.equal(sidebar.width.set(340.4, 1280), 340);
+  assert.equal(storage['cf.sidebarWidth'], '340');
+  // A later launch reads it back.
+  assert.equal(load({ storage }).sidebar.width.get(1280), 340);
+  // Never narrower than 220 or wider than 480, and the page beside it keeps 420.
+  assert.equal(sidebar.width.set(40, 1280), 220);
+  assert.equal(sidebar.width.set(900, 1600), 480);
+  assert.equal(sidebar.width.set(460, 900), 428);
+  // A window made narrower takes the sidebar in without forgetting the choice.
+  storage['cf.sidebarWidth'] = '460';
+  assert.equal(sidebar.width.get(900), 428);
+  assert.equal(storage['cf.sidebarWidth'], '460');
+  // Something unreadable in storage is the default, not a broken layout.
+  for (const bad of ['"wide"', '{', 'null']) { storage['cf.sidebarWidth'] = bad; assert.equal(sidebar.width.get(1280), 264); }
+  storage['cf.sidebarWidth'] = '300';
+  assert.equal(sidebar.width.reset(), 264);
+  assert.equal(sidebar.width.get(1280), 264);
 });
 
 test('folding a section is remembered in one place; 已归档 starts folded and loads when opened', () => {
