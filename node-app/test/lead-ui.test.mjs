@@ -237,3 +237,146 @@ test('正在跟的对话 folds from its whole head, says so with ▾/▸ and ari
   assert.equal(stored.get('cf.leadWatchFolded'), '0');
   assert.equal(fresh()().classList.contains('folded'), false);
 });
+
+// The whole page on core.js's own h and attachments, for what the composer keeps between visits.
+class Field extends Element {
+  constructor(tag) { super(tag); this.value = ''; this.hidden = false; this.disabled = false; this.title = ''; this.scrollTop = 0; this.clientHeight = 0; this.focused = false; this.selection = null; }
+  replaceChildren(...nodes) { for (const child of this.children) child.parent = null; this.children = []; this.append(...nodes.filter(node => node !== null && node !== undefined && node !== false).map(node => node instanceof Node ? node : new Text(String(node)))); }
+  get textContent() { return super.textContent; }
+  set textContent(text) { this.replaceChildren(text); }
+  // A box is as tall as its lines.
+  get scrollHeight() { return this.tag === 'textarea' ? 20 * this.value.split('\n').length : 0; }
+  focus() { this.focused = true; }
+  setSelectionRange(start, end) { this.selection = [start, end]; }
+  fire(type, event = {}) { for (const handler of this.listeners[type] ?? []) handler({ preventDefault() {}, currentTarget: this, ...event }); }
+  find(tag) { return this.children.flatMap(child => child instanceof Field ? [...(child.tag === tag ? [child] : []), ...child.find(tag)] : []); }
+}
+const page = () => {
+  const fieldDocument = { createElement: tag => new Field(tag), createTextNode: text => new Text(text), createElementNS: (_, tag) => new Field(tag) };
+  const window = { coderFleet: {} };
+  runInNewContext(readFileSync(new URL('../ui/js/core.js', import.meta.url), 'utf8'), { window, document: fieldDocument, Element: Field, Node, navigator: {}, setTimeout, clearTimeout, Intl, Date });
+  const CF = window.CF;
+  const state = { enabled: true, configured: true, items: [], watching: [], rest: 0, waiting: 0, rules: [], run: null, working: null, draft: null };
+  const sent = [];
+  const uploads = [];
+  CF.state.backendId = 'local';
+  CF.state.lead = state;
+  CF.get = async () => state;
+  CF.api = async (method, path, body) => { sent.push([method, path, body]); if (CF.failNext) { CF.failNext = false; throw new Error('断了'); } return {}; };
+  CF.toast = () => {};
+  CF.transport = { upload: (backend, project, name) => new Promise(resolve => uploads.push(() => resolve({ path: 'lead/uploads/' + name }))) };
+  CF.app = { setBar: () => {}, rerender: () => {}, go: () => {} };
+  CF.chat = { sync: () => {} };
+  runInNewContext(readFileSync(new URL('../ui/js/lead.js', import.meta.url), 'utf8'), { window: { CF }, document: fieldDocument, localStorage: { getItem: () => null, setItem: () => {} } });
+  const visit = () => {
+    const container = new Field('div'); container.connected = true;
+    CF.lead.mount(container);
+    const textarea = container.find('textarea')[0];
+    return { container, textarea, row: container.one('attach-row'), send: container.one('send'), type: value => { textarea.value = value; textarea.fire('input'); } };
+  };
+  return { CF, sent, uploads, visit };
+};
+
+test('领航 keeps what was typed and attached across leaving the page: the same text, caret at its end, the box sized to it, the files with an upload still going on', async () => {
+  const { sent, uploads, visit } = page();
+  let shown = visit();
+  const typed = '  第一行\n\n    缩进的第三行  ';
+  shown.type(typed);
+  shown.textarea.fire('paste', { clipboardData: { files: [{ name: 'notes.txt', size: 3, type: 'text/plain' }] } });
+  assert.equal(shown.row.hidden, false);
+  // Away and back while the file is still uploading.
+  shown.container.connected = false;
+  shown = visit();
+  assert.equal(shown.textarea.value, typed);
+  assert.deepEqual(shown.textarea.selection, [typed.length, typed.length]);
+  assert.equal(shown.textarea.focused, true);
+  assert.equal(shown.textarea.style.height, '60px');
+  assert.equal(shown.row.hidden, false);
+  assert.equal(shown.row.all('attach').length, 1);
+  assert.ok(shown.row.one('spinner'));
+  assert.equal(shown.send.disabled, true);
+  // The upload ends into the page shown now.
+  uploads[0]();
+  await settle(); await settle();
+  assert.equal(shown.row.one('spinner'), undefined);
+  assert.equal(shown.send.disabled, false);
+  // Sent: the box, the draft and the files are gone, also on the next visit.
+  shown.textarea.fire('keydown', { key: 'Enter' });
+  await settle(); await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.filter(call => call[1] === 'lead/messages'))), [['POST', 'lead/messages', { text: typed.trim(), attachments: ['lead/uploads/notes.txt'] }]]);
+  assert.equal(shown.textarea.value, '');
+  assert.equal(shown.row.hidden, true);
+  shown.container.connected = false;
+  shown = visit();
+  assert.equal(shown.textarea.value, '');
+  assert.equal(shown.row.hidden, true);
+  assert.equal(shown.send.disabled, true);
+});
+
+test('领航 keeps the draft when sending fails, leaves it alone for a hint chip, and keeps one per backend', async () => {
+  const { CF, sent, visit } = page();
+  let shown = visit();
+  shown.type('还没说完');
+  CF.failNext = true;
+  CF.fail = () => {};
+  shown.textarea.fire('keydown', { key: 'Enter' });
+  await settle(); await settle();
+  assert.equal(shown.textarea.value, '还没说完');
+  // A hint says only its words.
+  shown.container.one('lead-chip').click();
+  await settle(); await settle();
+  assert.deepEqual(sent.filter(call => call[1] === 'lead/messages').map(call => call[2].text), ['还没说完', '现在都在忙什么']);
+  shown.container.connected = false;
+  shown = visit();
+  assert.equal(shown.textarea.value, '还没说完');
+  // Another backend has its own 领航 and its own box.
+  CF.state.backendId = 'remote';
+  shown.container.connected = false;
+  assert.equal(visit().textarea.value, '');
+  CF.state.backendId = 'local';
+  assert.equal(visit().textarea.value, '还没说完');
+});
+
+test('a send that ends after the page was built again clears the box shown now, but not what was typed there since', async () => {
+  const { CF, visit } = page();
+  let release;
+  let posts = 0;
+  CF.api = (method, path) => path === 'lead/messages' ? (posts += 1, new Promise(resolve => { release = resolve; })) : Promise.resolve({});
+  let shown = visit();
+  shown.type('第一句');
+  shown.textarea.fire('keydown', { key: 'Enter' });
+  shown.container.connected = false;
+  shown = visit();
+  assert.equal(shown.textarea.value, '第一句');
+  // Still going out: the page built again does not send it a second time.
+  assert.equal(shown.send.disabled, true);
+  shown.textarea.fire('keydown', { key: 'Enter' });
+  shown.send.click();
+  assert.equal(posts, 1);
+  release({});
+  await settle(); await settle();
+  assert.equal(shown.textarea.value, '');
+  shown.type('第二句');
+  shown.textarea.fire('keydown', { key: 'Enter' });
+  shown.container.connected = false;
+  const again = visit();
+  again.type('第二句，又补了半句');
+  release({});
+  await settle(); await settle();
+  assert.equal(again.textarea.value, '第二句，又补了半句');
+  again.container.connected = false;
+  assert.equal(visit().textarea.value, '第二句，又补了半句');
+});
+
+test('a draft brought back while 领航 has no system model cannot be sent', () => {
+  const { CF, visit } = page();
+  let shown = visit();
+  shown.type('先记着');
+  assert.equal(shown.send.disabled, false);
+  CF.state.lead = { ...CF.state.lead, configured: false };
+  shown.container.connected = false;
+  shown = visit();
+  assert.equal(shown.textarea.value, '先记着');
+  assert.equal(shown.textarea.disabled, true);
+  assert.equal(shown.send.disabled, true);
+});

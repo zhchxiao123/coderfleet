@@ -14,6 +14,9 @@
   const cards = new Map();
   const opened = new Set();
   let watching = 0;
+  // What the user typed and attached and has not sent yet, per backend: the page is built again on every visit.
+  const drafts = new Map();
+  const draftOf = () => { let draft = drafts.get(CF.state.backendId); if (!draft) drafts.set(CF.state.backendId, draft = { text: '', files: {}, sending: false }); return draft; };
   // The project the page is narrowed to ('' for all), and whether the list above is folded (kept across reloads).
   let only = '';
   let folded = false;
@@ -369,9 +372,10 @@
       const sendButton = h('button.send', { title: '发送', disabled: true }, CF.icon('send', 16));
       const hint = h('span.hint', 'Enter 发送');
       const autosize = () => { textarea.style.height = 'auto'; textarea.style.height = Math.min(textarea.scrollHeight, 240) + 'px'; };
+      const draft = draftOf();
       // Files for 领航: kept by the backend; whatever it hands to a conversation goes along with them.
       const attach = CF.attachments({ projectId: null, upload: (name, file) => CF.transport.upload(CF.state.backendId, null, name, file),
-        alive: () => host?.isConnected && parts?.textarea === textarea, onChange: () => updateSend() });
+        alive: () => host?.isConnected && parts?.textarea === textarea, onChange: () => updateSend(), kept: draft.files });
       // One button, as in a conversation: with an empty box while 领航 is on a run it stops that run.
       const updateSend = () => {
         const state = view();
@@ -381,7 +385,8 @@
         const stopping = Boolean(run) && !content;
         sendButton.classList.toggle('stop', stopping);
         sendButton.replaceChildren(stopping ? h('span.stop-mark') : CF.icon('send', 16));
-        sendButton.disabled = stopping ? Boolean(sendButton.dataset.stopping) : !content || attach.uploading();
+        // Sending is per draft: a page built again while it goes out does not send it a second time.
+        sendButton.disabled = stopping ? Boolean(sendButton.dataset.stopping) : !content || attach.uploading() || draft.sending || !state?.configured;
         sendButton.title = stopping ? (sendButton.dataset.stopping ? '正在停止…' : '停止（Esc）') : '发送（Enter）';
         sendButton.setAttribute('aria-label', sendButton.title);
         hint.textContent = sendButton.dataset.stopping ? '正在停止…'
@@ -405,15 +410,24 @@
         const text = (said ?? textarea.value).trim();
         // A hint chip says only its words; the box sends what is typed and attached.
         const attachments = said === undefined ? attach.paths() : [];
-        if ((!text && !attachments.length) || sendButton.dataset.busy || (said === undefined && attach.uploading())) return;
-        sendButton.dataset.busy = '1';
+        if ((!text && !attachments.length) || draft.sending || (said === undefined && attach.uploading())) return;
+        draft.sending = true;
+        updateSend();
+        const typed = textarea.value;
         try {
           await CF.lead.say(text, attachments);
-          if (said === undefined) { textarea.value = ''; autosize(); attach.clear(); }
+          // What was sent leaves the box and the draft; what was typed or attached meanwhile stays.
+          if (said === undefined) {
+            if (draft.text === typed) draft.text = '';
+            // The page may have been built again meanwhile; then its box shows the draft.
+            const box = parts?.draft === draft ? parts : { textarea, autosize };
+            if (box.textarea.value === typed) { box.textarea.value = ''; box.autosize(); }
+            attach.clear(attachments);
+          }
         } catch (error) { CF.fail(error); }
-        finally { delete sendButton.dataset.busy; updateSend(); }
+        finally { draft.sending = false; (parts?.draft === draft ? parts.updateSend : updateSend)(); }
       };
-      textarea.addEventListener('input', () => { autosize(); updateSend(); });
+      textarea.addEventListener('input', () => { draft.text = textarea.value; autosize(); updateSend(); });
       textarea.addEventListener('paste', attach.paste);
       textarea.addEventListener('keydown', event => {
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); void send(); }
@@ -423,13 +437,18 @@
       host = h('div.chat.lead-chat', watch, transcript,
         h('div.composer-wrap', notice, h('div.composer', { on: attach.drop }, attach.row, textarea, attach.input,
           h('div.composer-bar', attachButton, HINTS.map(hint => h('button.lead-chip', { on: { click: () => void send(hint) } }, hint)), hint, sendButton))));
-      parts = { transcript, inner, notice, textarea, watch, updateSend };
+      parts = { transcript, inner, notice, textarea, watch, updateSend, draft, autosize };
       container.replaceChildren(h('div.chat-row', host));
       shown = ''; cards.clear();
       render(true);
       transcript.scrollTop = transcript.scrollHeight;
       void CF.lead.refresh();
+      // Back on the page: the unsent words as they were, the caret after them, the files beside them.
+      textarea.value = draft.text;
+      attach.render();
+      autosize();
       textarea.focus();
+      textarea.setSelectionRange(textarea.value.length, textarea.value.length);
     },
 
     /** Says something to 领航 as the user, maybe with files uploaded to it. */
