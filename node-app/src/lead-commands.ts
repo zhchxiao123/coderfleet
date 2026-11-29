@@ -260,7 +260,13 @@ function tests(name: string, args: readonly string[]): string | undefined {
     case 'python': case 'python3':
       if (version && args.length === 1) return '';
       if (first === '-m' && args[1] === 'pytest') return only('pytest', clusters(args.slice(2)), PYTEST);
-      if (first === '-m' && args[1] === 'unittest') return only('unittest', args.slice(2), UNITTEST);
+      // unittest calls a callable it is named (`unittest venv.main` makes a venv): only test modules (`tests.…`, `test_…`),
+      // test files in the project, or discover.
+      if (first === '-m' && args[1] === 'unittest') {
+        const named = args.slice(2);
+        if (named[0] === 'discover') return only('unittest discover', named.slice(1), { ...UNITTEST, '-s': 'path', '-t': 'path', '-p': true }, () => false);
+        return only('unittest', named, UNITTEST, word => /^(tests\.|test_)[\w.]*$/.test(word) || (local(word) && /(^|\/)test[\w-]*\.py$/.test(word)));
+      }
       // json.tool's second file is where it writes: one file at most, or the input.
       if (first === '-m' && args[1] === 'json.tool') {
         let files = 0;
@@ -312,11 +318,14 @@ function simple(words: readonly Word[]): string {
   if (READERS.has(name)) return '';
   // Readers with a rule, which take wildcards like the others: nothing they are given can make them write.
   if (name === 'grep' || name === 'egrep' || name === 'fgrep') {
-    const down = args.some(arg => (/^-[a-zA-Z]*[rR]/.test(arg) && !arg.startsWith('--')) || /^--(recursive|dereference-recursive|directories=recurse)/.test(arg));
+    // Searching down however it is written: -r, -R, --rec…, or any choice of what to do with folders (-d recurse, --directories …).
+    const down = args.some(arg => (/^-[a-zA-Z]*[rRd]/.test(arg) && !arg.startsWith('--'))) || has(args, '--recursive', '--dereference-recursive', '--directories');
     return !down || searched(args, 'efmABCdD').every(local) ? '' : 'grep -r 往下搜的目录只能在项目里（往下搜会读到里面所有文件，包括密钥）';
   }
   // `env` and `$ENV` in a jq program print the environment: secrets.
-  if (name === 'jq') return args.some(arg => /\benv\b|\$ENV/.test(arg)) ? 'jq 的 env / $ENV 会打出环境变量（可能有密钥）' : '';
+  // jq's program must be on the command line, where it is seen (not -f FILE, -L modules, include/import).
+  if (name === 'jq') return args.some(arg => /\benv\b|\$ENV|\b(include|import)\b/.test(arg)) || has(args, '-f', '-L', '--from-file')
+    ? 'jq 的 env / $ENV 会打出环境变量；程序要写在命令行上（不能 -f、-L、include）' : '';
   // Wrappers: the command they run is checked in their place.
   if (name === 'timeout') {
     let at = 0;
@@ -339,8 +348,12 @@ function simple(words: readonly Word[]): string {
     if (rest.slice(0, at + 1).some(word => word.wild)) return 'xargs 自己的参数里不能有通配符';
     // What it is given comes from the input, any name at all: only commands no argument can make write.
     // grep too, but not searching down: the input could name any folder (`echo ~/.ssh | xargs grep -r …`).
-    const grep = ['grep', 'egrep', 'fgrep'].includes(target) && !args.slice(at + 1).some(arg => (/^-[a-zA-Z]*[rR]/.test(arg) && !arg.startsWith('--')) || /^--(recursive|dereference-recursive|directories)/.test(arg));
-    return (READERS.has(target) && target !== 'cd') || grep ? '' : 'xargs 只放行接读文件的命令（grep、cat、wc…），grep 不能带 -r';
+    // grep too when its own words end with `--`: then what comes from the input is files, never an option (-r).
+    // Nor searching down: the input could name any folder.
+    const own = args.slice(at + 1, -1);
+    const grep = ['grep', 'egrep', 'fgrep'].includes(target) && args.at(-1) === '--' && !simple(rest.slice(at, -1))
+      && !own.some(arg => (/^-[a-zA-Z]*[rRd]/.test(arg) && !arg.startsWith('--')) || has([arg], '--recursive', '--dereference-recursive', '--directories'));
+    return (READERS.has(target) && target !== 'cd') || grep ? '' : 'xargs 只放行接读文件的命令（cat、wc…），接 grep 要以 -- 结尾（xargs grep -l 词 --）';
   }
   // Expanded, a wildcard may become several words, landing where nothing checked them (`git -C r* log` → `git -C repo rm log`).
   if (rest.some(word => word.wild)) return name + ' 的参数里有不加引号的通配符：展开后可能变成好几个词或选项；加上引号交给命令自己匹配（比如 git 的路径、node --test \'test/*.mjs\'）';
@@ -369,8 +382,13 @@ function simple(words: readonly Word[]): string {
     case 'top': return args.some(arg => /^-[a-zA-Z\d]*b/.test(arg)) ? '' : 'top 只放行 -b（批处理）';
     case 'find': {
       // The folders before the expression are searched down: only the project's (see grep -r).
-      const roots = args.slice(0, Math.max(0, args.findIndex(arg => /^[-(!]/.test(arg)))).concat(args.findIndex(arg => /^[-(!]/.test(arg)) < 0 ? args : []);
+      // Options before the starting points: -H, -L, -P, -D what, -Olevel.
+      let first = 0;
+      while (/^-([HLP]|D|O\d*)$/.test(args[first] ?? '')) first += args[first] === '-D' ? 2 : 1;
+      const end = args.findIndex((arg, at) => at >= first && /^[-(!]/.test(arg));
+      const roots = args.slice(first, end < 0 ? args.length : end);
       if (!roots.every(local)) return 'find 往下找的目录只能在项目里（往下找再交给读命令，会读到里面的密钥）';
+      if (args.some(arg => arg.startsWith('-files0-from'))) return 'find -files0-from 从别处读起点，看不到';
       const bad = args.find(arg => ['-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fprintf', '-fls'].includes(arg));
       return bad ? 'find ' + bad + ' 会改文件或运行别的命令' : '';
     }
@@ -428,6 +446,8 @@ function read(command: string): { why: string } | { simples: { words: Read[]; re
   const add = (value: string): void => { word = (word ?? '') + value; literal += value; };
   /** A piece the shell is to see as it is (already checked). */
   const raw = (value: string): void => { word = (word ?? '') + value; flush(); shell += value; };
+  /** `$((…))`: the shell gets it as it is; the checks read a number there (`.env.$((1))` is `.env.1`). */
+  const arith = (value: string): void => { word = (word ?? '') + '0'; flush(); shell += value; };
   /** `$((…))` (arithmetic) is let through when it is only numbers and operators; the index after it, or -1. */
   // Only after something literal that does not start with `-` (a negative result must not become an option), and with no
   // parentheses inside (bash may then read it as a command substitution).
@@ -471,7 +491,7 @@ function read(command: string): { why: string } | { simples: { words: Read[]; re
         if (inner === '$' && command[at + 1] !== '"') {
           const skip = dollar(at);
           if (typeof skip === 'string') return why(skip);
-          if (skip > 0) { raw(command.slice(at, skip)); at = skip; continue; }
+          if (skip > 0) { arith(command.slice(at, skip)); at = skip; continue; }
         }
         add(inner); at += 1;
       }
@@ -484,7 +504,7 @@ function read(command: string): { why: string } | { simples: { words: Read[]; re
     if (char === '$') {
       const skip = dollar(index);
       if (typeof skip === 'string') return why(skip);
-      if (skip > 0) { raw(command.slice(index, skip)); index = skip; continue; }
+      if (skip > 0) { arith(command.slice(index, skip)); index = skip; continue; }
       add(char); index += 1; continue;
     }
     if (char === ' ' || char === '\t') { end(); index += 1; continue; }
@@ -581,9 +601,17 @@ export function readWords(command: string): string {
 export function checkOnly(command: string): string {
   const reading = read(command);
   if ('why' in reading) return reading.why;
-  for (const { words } of reading.simples) {
+  for (const [index, { words }] of reading.simples.entries()) {
     const why = simple(words);
     if (why) return why;
+    // xargs hands on names it reads, which nothing here sees: only from what lists the project's files.
+    const head = words.find(item => !/^[A-Za-z_]\w*=/.test(item.text))?.text;
+    if (head === 'xargs' || (head === 'timeout' && words.some(item => item.text === 'xargs'))) {
+      const before = reading.simples[index - 1]?.words.find(item => !/^[A-Za-z_]\w*=/.test(item.text))?.text ?? '';
+      const listed = reading.simples[index - 1]?.words.map(item => item.text) ?? [];
+      const lister = before === 'find' || (before === 'git' && listed.includes('ls-files')) || (['grep', 'egrep', 'fgrep', 'rg'].includes(before) && listed.some(word => /^-[a-zA-Z]*[lL]/.test(word) || word === '--files-with-matches' || word === '--files'));
+      if (reading.joins[index - 1] !== '|' || !lister) return 'xargs 只能接在 find、git ls-files、grep -l、rg -l 后面（别的输入里的文件名看不到）';
+    }
   }
   return '';
 }

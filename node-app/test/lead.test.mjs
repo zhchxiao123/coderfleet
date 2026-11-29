@@ -42,7 +42,7 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'npm test', 'npm test -- --grep=lead', 'npm run test:unit', 'pnpm test', 'yarn test', 'npx --no -- tsc --noEmit', 'tsc --noEmit -p .', 'node --test test/a.test.mjs', 'CI=1 npm test',
     'pytest -q', 'python3 -m pytest tests', 'go test ./...', 'go vet ./...', 'cargo test', 'cargo clippy', 'make test', 'flutter test', 'flutter analyze', 'dart analyze', './gradlew test',
     'npm test 2>&1 | tail -30', 'ls missing 2>/dev/null', 'git status >/dev/null && echo ok', 'jq .version package.json', 'diff a b', 'sort a | uniq -c', 'date', 'test -f a && cat a', '[ -d src ] && ls src',
-    'wc -l < src/a.ts', 'sed -n \'/TODO/p\' src/a.ts', 'sed -n \'/start/,/end/p\' a', 'find . -name "*.ts" | xargs grep -l token', 'grep -rl x . | xargs -r wc -l',
+    'wc -l < src/a.ts', 'sed -n \'/TODO/p\' src/a.ts', 'sed -n \'/start/,/end/p\' a', 'find . -name "*.ts" | xargs grep -l token --', 'grep -rl x . | xargs -r wc -l',
     'timeout 60 npm test', 'command -v node', 'npx --no -- vitest run src/a.test.ts', 'npx --no -- jest -t "parses dates"', 'pytest -x -k "lead and not slow" tests/test_a.py', 'go test -run TestLead -count=1 ./node/...',
     'cargo test -p core -- --nocapture', 'mvn -q test -Dtest=LeadTest', './gradlew test --tests LeadTest', 'node --test --test-name-pattern="restart" test/lead.test.mjs', 'npm ls --depth=0',
     'python3 -m unittest -v tests.test_a', 'echo a#b',
@@ -51,7 +51,9 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'python3 -m json.tool --indent 2 package.json', 'git log --output-indicator-new=+ -p -1', 'cd src && ls', 'cd node-app && npm test', 'go test ./...',
     'top -bn1', 'git stash show -p stash@{1}', 'git tag -l -n5', 'pytest -xvs tests', 'git --version', 'git config get user.name', 'git config list', 'npm test -- --testNamePattern=lead test/a.test.mjs',
     'grep -rn TODO src', 'grep -rn -e foo -e bar .', 'grep -n x src/*.ts', 'rg -n token src', 'find src test -name x', 'find /workspace -maxdepth 2', 'jq .version package.json',
-    'git branch --color=always', 'ps aux', 'ps -ef', 'ps -e -o pid,cmd', 'ps -u user', 'ps -o pid,user', 'pytest tests/test_a.py::test_lead', 'cargo test lead::tests', 'grep "foo$" a', 'cat a 0</dev/null', 'find . -name x | xargs -n1 grep -l a', 'ls ../*', 'git -C sub status', 'cd /workspace/src && ls', 'node --test /workspace/test/a.test.mjs', 'git config user.name', 'git branch -av', 'sed -n \'10,+5p\' a', 'ss -tlnp', 'netstat -tlnp',
+    'python3 -m unittest discover -s tests -p "test_*.py"', 'python3 -m unittest tests.test_lead', 'python3 -m unittest test_lead.LeadTest', 'python3 -m unittest tests/test_lead.py',
+    'git ls-files | xargs wc -l', 'grep -l TODO src/a.ts | xargs cat', 'find -L . -name "*.md" | xargs wc -l', 'timeout 60 find . -name x',
+    'git branch --color=always', 'ps aux', 'ps -ef', 'ps -e -o pid,cmd', 'ps -u user', 'ps -o pid,user', 'pytest tests/test_a.py::test_lead', 'cargo test lead::tests', 'grep "foo$" a', 'cat a 0</dev/null', 'find . -name x | xargs -n1 grep -l a --', 'ls ../*', 'git -C sub status', 'cd /workspace/src && ls', 'node --test /workspace/test/a.test.mjs', 'git config user.name', 'git branch -av', 'sed -n \'10,+5p\' a', 'ss -tlnp', 'netstat -tlnp',
     'node --test \'test/*.test.mjs\'', 'git diff -- \'src/*\'', 'tsc --noEmit -p tsconfig.json', 'mvn -q test -pl core', 'ls 2>/dev/null', 'git log --oneline \\\n  -5', 'git branch --contains abc --sort=-committerdate', 'hostname --fqdn', 'date +%F', 'type git', 'git -P log -1', 'git show HEAD@{1}', 'date -Iseconds', 'date -u +%s', 'grep -n \'a$\' a', 'cat src/*.ts', 'ls -d */',
   ];
   for (const command of allowed) assert.equal(checkOnly(command), '', command);
@@ -114,6 +116,11 @@ test('run_command runs only commands that look and check: an allowlist, with the
     // Reading secrets: the environment through /proc or jq, account folders searched down.
     'jq -n env', 'jq -n \'$ENV\'', 'grep -r "" ~/.ssh', 'grep -rh token ~/.claude', 'grep -r "" /home/byclaw/.codex', 'grep -R x /etc', 'grep --recursive x ..', 'rg token ~/.claude', 'rg -e x /home',
     'find ~ -name \'id_?sa\' | xargs cat', 'find / -name x', 'echo ~/.ssh | xargs grep -r ""',
+    // unittest calls what it is named; reading through what xargs is fed, recursion spelled otherwise, jq programs from files.
+    'python3 -m unittest venv.main', 'python3 -m unittest tempfile.mkdtemp', 'python3 -m unittest list pip._internal.cli.main.main', 'python3 -m unittest discover -s /tmp/x',
+    'grep --rec -h token /root/.claude', 'grep -d recurse token /root/.claude', 'grep --directories recurse x /root', 'printf "%s\\n" -r -h token /root/.claude | xargs grep',
+    'find . -name x | xargs grep -l a', 'find . | xargs grep -r x --', 'find -L /root/.claude -type f | xargs cat', 'find -files0-from - -type f', 'printf %s \'$ENV\' | jq -n -f /dev/stdin',
+    'jq -L /tmp/m -n \'include "x"; .\'', 'du -a /proc/1 | grep environ | cut -f2 | xargs cat', 'du -a ~/.claude | cut -f2 | xargs cat', 'echo a | xargs cat',
     'pytest -q=c/tmp/x/evil.ini', 'python3 -m pytest -x=ocache_dir=/abs', 'python3 -m unittest discover -v=s/tmp/x', 'ps eww', 'ps auxe', 'ps --environment',
     'dart test %2E%2E/outside/evil_test.dart', 'dart test file:///tmp/x/evil_test.dart', 'dart test %2Ftmp%2Fx_test.dart', 'node --test a:b.mjs', 'pytest tests/%2e%2e/x.py',
     'timeout -k * 5 cat x', 'timeout 5 timeout -k * 5 cat x', 'cat x | xargs -n * cat', 'cat .env*', 'cat .e[n]v', 'grep -r KEY .en?', 'cat ~/.ss?/id_*', 'cat ~/.codex/auth.js?n', 'cat ~/.claude/.cred*', 'ss --diag=x', 'git -C /tmp/evil status --short', 'git -C .. log', 'git -C /workspace/../etc log', 'cd /workspacex', 'node --test /workspace2/x.js', 'git --git-dir=/tmp/e/.git log', 'git --work-tree=../other status', 'ss -K dst 1.2.3.4',
@@ -126,6 +133,7 @@ test('run_command runs only commands that look and check: an allowlist, with the
   assert.deepEqual(refused('cat \'.e\'nv'), { why: '要动密钥或登录信息', fixed: true });
   assert.deepEqual(refused('git show HEAD:.e\'\'nv'), { why: '要动密钥或登录信息', fixed: true });
   assert.deepEqual(refused('cat <.env'), { why: '要动密钥或登录信息', fixed: true });
+  assert.deepEqual(refused('cat .env.$((1))'), { why: '要动密钥或登录信息', fixed: true });
   assert.deepEqual(refused('cat /proc/self/environ'), { why: '要动密钥或登录信息', fixed: true });
   for (const command of ['cat /proc/*/environ', 'cat /proc/self/enviro?', 'cat /proc/[0-9]*/environ', 'cat /proc/self/task/1/environ', 'cat /proc/1//environ'])
     assert.deepEqual(refused(command), { why: '要动密钥或登录信息', fixed: true }, command);
