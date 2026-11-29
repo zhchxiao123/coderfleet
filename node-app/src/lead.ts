@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import { type Changes, type Criterion, type Job } from './jobs.js';
 import { HELPER_CARD } from './helper-host.js';
 import { atomicJSON, active, entries, message, record, text, type Permission, type Question, type Turn } from './state.js';
+import { checkOnly } from './lead-commands.js';
 import { run, StoppedError, type Image, type ToolCall, type ToolSpec } from './lead-engine.js';
 import { LeadRuns, type LeadRun, type RunOutcome, type RunStep, type RunTrigger } from './lead-runs.js';
 import { configured, type SystemLLMConfig } from './translate.js';
@@ -193,6 +194,14 @@ const SECRET = /(?:^|[\s/'"=])\.env(?:\.[\w.-]+)?(?=$|[\s'"])|\.ssh\/|\bid_(?:rs
 export function dangerous(command: string): string {
   for (const [pattern, why] of DANGEROUS) if (pattern.test(command)) return why;
   return SECRET.test(command) ? '要动密钥或登录信息' : '';
+}
+
+/** Why run_command will not run `command`: a fixed rule first, then the allowlist of commands that only look and check; '' when it may. */
+export function refused(command: string): { why: string; fixed: boolean } | undefined {
+  const fixed = dangerous(command);
+  if (fixed) return { why: fixed, fixed: true };
+  const why = checkOnly(command);
+  return why ? { why, fixed: false } : undefined;
 }
 
 /** Why an approval must go to the user; '' when 领航 may judge it. */
@@ -919,8 +928,9 @@ export class Lead {
     const command = text(call.input.command).trim();
     const target = only ?? id;
     if (!command || !target) return '要有 command' + (only ? '' : ' 和 conversation');
-    const why = dangerous(command);
-    if (why) return '这条命令不能跑（' + why + '）。这类事交给用户：调用 ask_user。';
+    const no = refused(command);
+    if (no?.fixed) return '这条命令不能跑（' + no.why + '）。这类事交给用户：调用 ask_user。';
+    if (no) return '这条命令不能跑（' + no.why + '）。run_command 只放行查证的命令：读文件（cat、head、grep、find、ls、sed -n \'起,止p\'…）、只读的 git（status、log、diff、show…）、跑测试（npm test、pytest、go test…）、看进程和磁盘（ps、df、du…），不能有重定向写文件或命令替换。换一条查证的命令；要改东西就让原对话去做；必须由用户定就 ask_user。';
     let output: string;
     try { output = await this.host.exec(target, command); }
     catch (error) { output = '没跑成：' + message(error); }
@@ -985,7 +995,7 @@ export class Lead {
             output = done.output;
             return done;
           } finally {
-            const blocked = call.name === 'run_command' ? dangerous(text(call.input.command).trim()) : '';
+            const blocked = call.name === 'run_command' ? refused(text(call.input.command).trim())?.why ?? '' : '';
             recording.steps[index] = { ...recording.steps[index] as RunStep & { kind: 'tool' }, ms: Date.now() - begun, output: clip(output, STEP_OUTPUT), size: output.length, ...(blocked ? { blocked } : {}) };
           }
         },
@@ -1040,7 +1050,7 @@ export class Lead {
   private async decide(event: Event, conversation: LeadConversation, material: string, actions: readonly ToolSpec[], evidence: Evidence[],
     act: (call: ToolCall) => Promise<boolean>, card: (why: string, lean?: string, evidence?: readonly Evidence[], question?: string) => void, gone: () => boolean): Promise<void> {
     if (!this.budget()) { card('这一小时我已经处理了 ' + RUNS_PER_HOUR + ' 件，超过上限了，这件你来'); return; }
-    const look = tool('run_command', '在这个对话的项目容器里跑一条命令来查证（看文件、看 diff、跑测试）。只查不改。', { command: { ...str, description: 'bash 命令' } });
+    const look = tool('run_command', '在这个对话的项目容器里跑一条命令来查证（看文件、看 diff、跑测试）。只查不改：只放行读文件、只读 git、跑测试、看进程和磁盘的命令，别的不会执行。', { command: { ...str, description: 'bash 命令' } });
     let outcome: Outcome;
     try {
       outcome = await this.loop(this.material() + '\n\n## 现在要你处理的事\n' + material + '\n\n能定就调用对应的工具；拿不准就 ask_user。',
@@ -1109,7 +1119,7 @@ export class Lead {
     };
     const tools = [
       ...LOOK,
-      tool('run_command', '在某个对话的项目容器里跑一条命令来查证（看文件、看 diff、跑测试）。只查不改。', { ...conversation, command: { ...str, description: 'bash 命令' } }),
+      tool('run_command', '在某个对话的项目容器里跑一条命令来查证（看文件、看 diff、跑测试）。只查不改：只放行读文件、只读 git、跑测试、看进程和磁盘的命令，别的不会执行。', { ...conversation, command: { ...str, description: 'bash 命令' } }),
       tool('answer_card', '用户这句话是在回答一张还没回的卡片：把答案转回那个对话。批准类卡片的答案只能是「' + ALLOW + '」「' + DENY + '」或「' + MINE + '」（用户要自己去那个对话里处理：卡片关掉，什么都不发，那个请求留着等用户）；收下一件活是「' + ACCEPT + '」。', {
         card: { ...str, description: '卡片 ID' }, answer: { ...str, description: '答案；除上面几个固定说法外，原样转给那个对话' }, ...carry }, ['card', 'answer']),
       tool('send', '替用户给某个对话发一句话。', { ...conversation, text: str, ...carry }, ['conversation', 'text']),

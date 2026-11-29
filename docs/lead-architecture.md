@@ -9,7 +9,7 @@
 - **它怎么知道对话停下了：轮询。** 后端主循环每秒调一次 `lead.scan()`（`server.ts` 里的 250 ms 定时器，`titlesTicked` 那一段），从回合记录里找新的 `permission`（等批准/等回答）、新结束的回合、「做完为止」活的状态变化；不是推送，`runner.onFinish` 没有通知领航。
 - **事件一件一件处理**（`queue` + `pump()`，同时只有一个模型运行）。每件事是一次模型运行：先过代码里写死的规则（`mustAsk` / `dangerous` / `mergeBlockers` / 每小时 120 次 / 连续代回 3 次），过了才让模型判断；模型要么调用动作工具，要么 `ask_user` 出一张卡片。
 - **它只做决定不干活**：所有动作都走 App 和手机请求用的同一组函数（`LeadHost`，在 `server.ts` 里实现）——批准/回答走 `answerPermission → runner.decide`，回话走 `sendMessage`，收下走 `acceptJob`，开新活走 `newConversation + sendMessage({job})`。代码、提交、合并都是原对话自己的 agent 做。
-- **`run_command` 在后端所在那台机器的 Docker 里执行**：`docker exec <该对话账号的项目容器> bash -c 'cd <活的工作目录或 /workspace> && …'`（`server.ts` 的 `exec` → `docker.ts shellText`，120 s 超时）。后端是本机的就在本机 Docker，后端装在远程 SSH 主机上就在那台主机的 Docker；**不在用户自己的机器上跑**，也不经过机器助手（helper）。
+- **`run_command` 在后端所在那台机器的 Docker 里执行**：`docker exec <该对话账号的项目容器> bash -c 'cd <活的工作目录或 /workspace> && …'`（`server.ts` 的 `exec` → `docker.ts shellText`，120 s 超时）。后端是本机的就在本机 Docker，后端装在远程 SSH 主机上就在那台主机的 Docker；**不在用户自己的机器上跑**，也不经过机器助手（helper）。能跑什么由代码定：先过固定规则，再过查证命令白名单（`lead-commands.ts`），不在名单里的不进容器。
 - **合并是两段判定**：复审（独立、只读的复审回合，`jobs.ts reviewPrompt` / `server.ts review → settleReview`）给出「通过」后，活进入 `review` 状态；领航再用 `mergeBlockers`（复审通过、标准全勾、≤10 个文件、≤400 行、不删文件）把关，全满足才让模型决定 `accept_job`；收下 = 给原对话发 `acceptPrompt` 让它自己 `git merge`，之后 `jobs.finish` 用 git 确认已合并才关掉活、删工作目录。
 - **「睡觉期间」没有单独的策略。** 代码里没有按时间段或「用户在不在」区分的逻辑（设计稿 §7 第 2 条明确是「只看开关，不看你在不在看」）。用户不在时起作用的只有这些通用的闸：开关（默认关）、每个对话的 领航在跟/我自己来、固定规则一律交给用户、每小时 120 次模型运行上限、同一对话连续代回 3 次后必须交给用户、单次运行 10 分钟上限。拿不准的事就是一张卡片，一直等用户回来。
 - **桌面和手机看同一份状态**：都长轮询 `GET lead/changes`（etag，最多等 20–25 s）。差别：手机不能开关领航（`PUT lead/settings` 不在 `DEVICE_ROUTES` 里），也看不到「怎么判断的」运行时间线（`lead/runs` 不对手机开放）。
@@ -53,7 +53,7 @@
 |---|---|---|
 | `read_conversation` | 都有 | `Lead.lookAt` → `host.turns()`：最近 6 轮的提示、工具、回答 |
 | `job_status` | 都有 | `host.job()` + `host.changes()`（`jobs.changes`，容器里 `git diff`） |
-| `run_command` | 都有（对话事件限当前对话；用户的话要写 `conversation`） | 先 `dangerous(command)`（删除/git clean/reset --hard/push/tag/publish/deploy/sudo/curl\|sh/密钥路径），命中不跑、让模型 `ask_user`；否则 `host.exec` → `docker exec` 项目容器，工作目录 = 活的 worktree 或 `/workspace`，120 s；输出给模型 ≤8000 字、存证据 ≤1500 字。**「只查不改」只靠提示词和这张黑名单，不是只读挂载。** |
+| `run_command` | 都有（对话事件限当前对话；用户的话要写 `conversation`） | 两道闸，任一命中都不执行、不进容器：先 `dangerous(command)`（固定规则：删除/git clean/reset --hard/push/tag/publish/deploy/sudo/curl\|sh/密钥路径，命中让模型 `ask_user`），再 `checkOnly(command)`（`lead-commands.ts` 的**白名单**：读文件、只读 git、跑测试、看进程/磁盘；命令替换、子 shell、后台、here-doc、重定向写文件一律不行；`;` `&&` `\|\|` `\|` 连起来的每一段都要在名单里；挡下时告诉模型能跑什么）。都过了才 `host.exec` → `docker exec` 项目容器，工作目录 = 活的 worktree 或 `/workspace`，120 s；输出给模型 ≤8000 字、存证据 ≤1500 字。被挡的步骤记进运行记录的 `blocked`，桌面时间线显示「没跑：原因」。（2026-11-29 起；之前只有黑名单。） |
 | `ask_user` | 都有 | 结束运行 → 出 `ask` 卡片（问题 + 倾向 + 证据） |
 | `approve` | 审批事件 | `host.answer` → `answerPermission` → `runner.decide` → 写 `.control` 邮箱 `approval-<id>` |
 | `answer_question` | 选择题事件 | 同上，`answer-<id>` |
@@ -188,7 +188,7 @@ sequenceDiagram
   else 全满足
     L->>E: 活的标题、标准、改动清单、工作目录
     E->>L: run_command "git diff …" / "npm test"
-    L->>L: dangerous(command) 黑名单
+    L->>L: dangerous(command) 固定规则 → checkOnly(command) 白名单（任一挡下就不跑，原因回给模型）
     L->>D: shellText(container, job.directory, command, 120s)
     D-->>L: 输出（≤8000 给模型，≤1500 记为证据）
     alt accept_job
@@ -240,7 +240,7 @@ flowchart TB
     end
     subgraph L3["L3 工具执行层"]
       LOOKT["看：read_conversation · job_status"]
-      RUNC["查证：run_command<br/>dangerous() 黑名单 → docker exec"]
+      RUNC["查证：run_command<br/>dangerous() 固定规则 → checkOnly() 白名单 → docker exec"]
       ACTT["动作：approve · answer_question · reply · nothing · accept_job<br/>仅用户发话：answer_card · send · stop · start_work · add_rule · remove_rule · follow"]
       ASKT["ask_user → 卡片"]
     end
@@ -311,7 +311,7 @@ flowchart TB
 ## 5. 和设计稿的出入、值得注意的点
 
 1. **感知方式**：设计稿说「回合结束在 `runner.onFinish` 里加一行通知领航」；实际 `onFinish` 不通知领航，三类事件全靠每秒 `scan()` 轮询（`server.ts` 主循环）。延迟最多约 1 s，代价是每秒读一遍对话列表。
-2. **`run_command` 的「只查不改」不是强制的**：容器里是普通 `bash -c`，有写权限；拦截只有 `dangerous()` 正则黑名单和系统提示词。比如 `sed -i`、`git commit`、`npm install` 都不在黑名单里。
+2. **`run_command` 的「只查不改」现在由白名单在代码里守住（2026-11-29）**：原先只有 `dangerous()` 黑名单加提示词，`sed -i`、`git commit`、`npm install` 都能跑；现在只放行查证类命令（见 L3）。仍然要知道的：跑测试本身是执行项目代码，测试脚本若写文件（构建产物、快照）会写进工作目录；白名单管的是领航「发出的命令」，管不到测试代码内部做什么。
 3. **`run_command` 跑在后端那台机器**：后端在远程主机时，命令在远程主机的项目容器里执行；和那个对话的 agent 看到的环境一致，账号/容器/代理隔离不变。
 4. **系统模型的请求从后端进程直接发出**，不经过账号容器的 relay；要走代理得配 `SYSTEM_LLM_PROXY`。
 5. **手机端能力是桌面的子集**：没有开关（`PUT lead/settings` 不在 `DEVICE_ROUTES`），没有「怎么判断的」运行时间线（`lead/runs` 不对手机开放，`node-app/README.md` 也写了 "neither is open to the phone yet"）。

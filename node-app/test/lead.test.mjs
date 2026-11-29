@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { chooseAccount, dangerous, mergeBlockers, mustAsk, pickAccount } from '../dist/lead.js';
+import { chooseAccount, dangerous, mergeBlockers, mustAsk, pickAccount, refused } from '../dist/lead.js';
+import { checkOnly } from '../dist/lead-commands.js';
 import { run } from '../dist/lead-engine.js';
 import { LeadRuns } from '../dist/lead-runs.js';
 import { deviceAllowed } from '../dist/server.js';
@@ -29,6 +30,42 @@ test('the fixed rules send deleting, pushing, publishing and secrets to the user
   assert.notEqual(card({ command: 'ls' }, 'helper-1'), '');
   // No structure to read: the whole text is judged.
   assert.notEqual(mustAsk({ id: 'p', title: 'Shell', details: 'git push origin main' }), '');
+});
+
+test('run_command runs only commands that look and check: an allowlist, with the fixed rules before it', () => {
+  const allowed = [
+    'cat README.md', 'head -n 50 src/a.ts', 'tail -20 log.txt', 'ls -la', 'wc -l src/*.ts', 'grep -rn "a|b; c > d" src/', 'rg -n token src', 'find . -name "*.ts" -newer x',
+    'sed -n \'10,40p\' src/a.ts', 'sed -n 5p a', 'stat a', 'du -sh .', 'df -h', 'ps aux | grep node', 'pgrep -fl node', 'free -m', 'top -b -n 1', 'uptime', 'echo checked-$((1+1))',
+    'sleep 1; echo seen', 'cd sub && ls', 'cat port.txt && git rev-parse --abbrev-ref HEAD', 'head -c 3000 /dev/zero | tr "\\0" x', 'git status --short', 'git log --oneline -5',
+    'git diff main...HEAD -- src', 'git show HEAD~1:src/a.ts', 'git -C /workspace --no-pager log -1', 'git -c safe.directory=\'*\' status', 'git blame src/a.ts', 'git branch -a', 'git branch --show-current',
+    'git branch --contains abc', 'git tag -l', 'git remote -v', 'git stash list', 'git worktree list', 'git config --get user.name', 'git log @{u}..HEAD', 'git log --format=\'%h > %s\'',
+    'npm test', 'npm test -- --grep lead', 'npm run test:unit', 'pnpm test', 'yarn test', 'npx tsc --noEmit', 'tsc --noEmit -p .', 'node --test test/a.test.mjs', 'CI=1 npm test',
+    'pytest -q', 'python3 -m pytest tests', 'go test ./...', 'go vet ./...', 'cargo test', 'cargo clippy', 'make test', 'flutter test', 'flutter analyze', 'dart analyze', './gradlew test',
+    'npm test 2>&1 | tail -30', 'ls missing 2>/dev/null', 'git status >/dev/null && echo ok', 'jq .version package.json', 'diff a b', 'sort a | uniq -c', 'date', 'test -f a && cat a', '[ -d src ] && ls src',
+    'wc -l < src/a.ts',
+  ];
+  for (const command of allowed) assert.equal(checkOnly(command), '', command);
+  const blocked = [
+    // Writing files, however it is spelled.
+    'echo x > a.txt', 'echo x >> a.txt', 'cat a | tee b', 'sed -i s/a/b/ a.ts', 'sed -ni 1p a', 'sed s/a/b/w out a', 'sed -n 1e a', 'touch a', 'mkdir d', 'cp a b', 'mv a b', 'rm a',
+    'chmod +x a', 'ln -s a b', 'truncate -s 0 a', 'dd if=a of=b', 'find . -name "*.tmp" -exec rm {} +', 'find . -delete', 'sort -o a a', 'sort a -o a', 'uniq a b', 'tree -o out', 'xxd -r a b',
+    'awk \'{print > "x"}\' a', 'perl -pi -e s/a/b/ a', 'python3 -c "open(\'a\',\'w\')"', 'node -e "1"', 'patch -p1 < x.diff',
+    // Git that changes something.
+    'git commit -am x', 'git add .', 'git checkout -- a', 'git restore a', 'git switch main', 'git merge x', 'git rebase main', 'git stash', 'git stash pop', 'git apply x.diff',
+    'git branch new', 'git branch -d old', 'git tag v1', 'git remote add o url', 'git config user.name x', 'git worktree add ../w', 'git diff --output=x', 'git -c core.pager=sh log', 'git fetch', 'git pull',
+    // Installing, building, running other code.
+    'npm install', 'npm ci', 'npm run build', 'npm run deploy', 'npx some-tool', 'yarn add x', 'pip install x', 'cargo build', 'cargo clippy --fix', 'make', 'make install', 'go build', 'tsc', 'go run .',
+    'bash -c "ls"', 'sh x.sh', './x.sh', 'eval ls', 'xargs rm', 'env ls', 'timeout 5 rm a', 'nohup ls', 'docker ps', 'kill 1', 'pkill node', 'printenv', 'env',
+    // What hides a command, or leaves it running.
+    'echo $(rm a)', 'echo "$(rm a)"', 'echo `rm a`', 'cat <(ls)', '(ls)', '{ ls; }', 'ls &', 'sleep 100 & echo', 'cat <<EOF\nx\nEOF', '$X a', 'PATH=/tmp ls', 'LD_PRELOAD=x ls',
+    'ls; touch a', 'cat a && cp a b', 'cat a || rm a', 'grep x a | xargs rm', 'date -s 2020-01-01', 'hostname evil', 'echo "unclosed',
+  ];
+  for (const command of blocked) assert.notEqual(checkOnly(command), '', command);
+  // The fixed rules come first, and are named as such.
+  assert.deepEqual(refused('git push origin main'), { why: '要推送', fixed: true });
+  assert.deepEqual(refused('cat .env'), { why: '要动密钥或登录信息', fixed: true });
+  assert.equal(refused('touch a')?.fixed, false);
+  assert.equal(refused('git status'), undefined);
 });
 
 test('a job is 领航\'s to accept only when reviewed, complete, small and deleting nothing', () => {
@@ -730,6 +767,28 @@ test('switching 领航 off drops what conversations wait with, not what the user
     await env.put('lead/settings', { enabled: false });
     const said = await until(() => items('lead'), value => value.some(item => item.text === '第二句收到了。'), 'the second answered');
     assert.ok(said.length >= 1);
+  } finally { await close(); }
+});
+
+test('a command off the allowlist never reaches the container: the model is told why, and the run keeps it as not run', { timeout: 120_000 }, async () => {
+  const { env, talk, items, close } = await setup((prompt, results) => {
+    if (!results) return [['run_command', { command: 'touch made-by-lead' }]];
+    if (results.length === 1 && /不能跑/.test(results[0])) return [['run_command', { command: 'cat readme-lead.txt | grep -c line' }]];
+    return [['approve', { reason: '看过了' }]];
+  });
+  try {
+    writeFileSync(join(env.project, 'readme-lead.txt'), 'line one\nline two\n');
+    await env.put('lead/settings', { enabled: true });
+    await talk('tool');
+    const [did] = await until(() => items('did'), value => value.length === 1, 'approved');
+    // Not run: nothing was made in the project, and the evidence has only the command that ran.
+    assert.equal(existsSync(join(env.project, 'made-by-lead')), false);
+    assert.deepEqual(did.evidence, [{ command: 'cat readme-lead.txt | grep -c line', output: '2' }]);
+    const steps = (await env.get('lead/runs/' + did.run)).body.steps.filter(step => step.name === 'run_command');
+    assert.equal(steps[0].blocked, 'touch 不在查证命令的白名单里');
+    assert.match(steps[0].output, /不能跑.*只放行查证的命令/);
+    assert.equal(steps[1].blocked, undefined);
+    assert.equal(steps[1].output, '2');
   } finally { await close(); }
 });
 
