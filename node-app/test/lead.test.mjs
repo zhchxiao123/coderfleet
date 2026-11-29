@@ -51,7 +51,7 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'python3 -m json.tool --indent 2 package.json', 'git log --output-indicator-new=+ -p -1', 'cd src && ls', 'cd node-app && npm test', 'go test ./...',
     'top -bn1', 'git stash show -p stash@{1}', 'git tag -l -n5', 'pytest -xvs tests', 'git --version', 'git config get user.name', 'git config list', 'npm test -- --testNamePattern=lead test/a.test.mjs',
     'grep "foo$" a', 'git -C sub status', 'cd /workspace/src && ls', 'node --test /workspace/test/a.test.mjs', 'git config user.name', 'git branch -av', 'sed -n \'10,+5p\' a', 'ss -tlnp', 'netstat -tlnp',
-    'node --test test/*.test.mjs', 'git diff -- src/*', 'ls 2>/dev/null', 'git log --oneline \\\n  -5', 'git branch --contains abc --sort=-committerdate', 'hostname --fqdn', 'date +%F', 'type git', 'git -P log -1', 'git show HEAD@{1}', 'date -Iseconds', 'date -u +%s', 'grep -n \'a$\' a', 'cat src/*.ts', 'ls -d */',
+    'node --test \'test/*.test.mjs\'', 'git diff -- \'src/*\'', 'tsc --noEmit -p tsconfig.json', 'mvn -q test -pl core', 'ls 2>/dev/null', 'git log --oneline \\\n  -5', 'git branch --contains abc --sort=-committerdate', 'hostname --fqdn', 'date +%F', 'type git', 'git -P log -1', 'git show HEAD@{1}', 'date -Iseconds', 'date -u +%s', 'grep -n \'a$\' a', 'cat src/*.ts', 'ls -d */',
   ];
   for (const command of allowed) assert.equal(checkOnly(command), '', command);
   const blocked = [
@@ -104,7 +104,11 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'npm test -- --grep lead', 'npm run lint',
     // Patterns a test tool expands itself, another repository's configuration.
     'node --test \'[.][.]/evil.test.js\'', 'node --test \'[.].\'/x.js', 'node --test \'x/[.][.]/[.][.]/evil.test.js\'', 'npm test -- \'[.][.]/evil.test.js\'', 'npm test -- [.][.]/x.js',
-    'npx --no tsc --noEmit', 'npx --no jest -t x', 'ss -D out.txt', 'ss --diag=x', 'git -C /tmp/evil status --short', 'git -C .. log', 'git -C /workspace/../etc log', 'cd /workspacex', 'node --test /workspace2/x.js', 'git --git-dir=/tmp/e/.git log', 'git --work-tree=../other status', 'ss -K dst 1.2.3.4',
+    'npx --no tsc --noEmit', 'npx --no jest -t x', 'ss -D out.txt',
+    // A wildcard the shell makes into several words; a value naming a file outside; what a switch means to the script; scripts that fix or update.
+    'git -C r* log', 'node --test test/*.test.mjs', 'git diff -- src/*', 'mvn test -pl d*', './gradlew test --tests c*', 'npx --no -- tsc --noEmit -p /tmp/rvout/tsconfig.json',
+    'tsc --noEmit --project=/tmp/x.json', 'mvn -q test -pl /abs', 'npm run typecheck -- -i', 'npm test -- --runInBand', 'npm run check:fix', 'npm run test:update', 'yarn test:update-snapshots',
+    'pnpm run check:write', 'npm run test:watch', 'npm test -- --silent', 'ss --diag=x', 'git -C /tmp/evil status --short', 'git -C .. log', 'git -C /workspace/../etc log', 'cd /workspacex', 'node --test /workspace2/x.js', 'git --git-dir=/tmp/e/.git log', 'git --work-tree=../other status', 'ss -K dst 1.2.3.4',
   ];
   for (const command of blocked) assert.notEqual(checkOnly(command), '', command);
   // The fixed rules come first, and are named as such.

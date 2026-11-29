@@ -10,7 +10,7 @@
 // expansion, command and process substitution (only `$((digits))` and git's `@{…}` pass). So are
 // subshells and groups, background jobs, here-documents, and output redirections other than to
 // /dev/null or between streams. Unquoted wildcards are let through only to commands that have no
-// option that writes or runs anything (a file named `-delete` must not become an option).
+// option that writes or runs anything: expanded, one may become several words or an option.
 //
 // Running tests runs the project's own code: that is what checking it means, and a test that writes
 // files (a build, a snapshot) writes them. What is refused is what turns a check into a change on
@@ -18,9 +18,8 @@
 // updating snapshots, writing reports or loading code from the command line.
 
 /** One word of a command: its text after quote removal, and whether an unquoted wildcard is in it. */
-interface Word { readonly text: string; readonly glob: boolean; readonly wild: boolean }
-// `wild`: an unquoted wildcard is in it. `glob`: what it expands to may start with `-`, since nothing
-// literal (or only `-`) comes before its first wildcard: `*`, `''*`, `-*`, `-[d]elete`. `src/*.ts` cannot.
+interface Word { readonly text: string; readonly wild: boolean }
+// `wild`: an unquoted wildcard is in it, so the shell may make it several words, or one that starts with `-`.
 
 /** Variables a command may be given in front of it. */
 const ASSIGNABLE = new Set(['CI', 'NODE_ENV', 'FORCE_COLOR', 'NO_COLOR', 'TZ', 'LANG', 'LC_ALL', 'TERM', 'COLUMNS']);
@@ -105,7 +104,8 @@ function git(args: readonly string[]): string {
 }
 
 /** Options a command may be given: `true` for those that take a value (`-k expr` or `-k=expr`). */
-type Options = Readonly<Record<string, boolean>>;
+/** `true`: the option takes a value; `'path'`: a value that names a file or folder, which must be inside the project. */
+type Options = Readonly<Record<string, boolean | 'path'>>;
 const GIT_BRANCH: Options = {
   '-a': false, '-r': false, '-v': false, '-vv': false, '--all': false, '--remotes': false, '--list': false, '-l': false, '--show-current': false, '--contains': true,
   '--no-contains': true, '--merged': true, '--no-merged': true, '--points-at': true, '--sort': true, '--format': true, '--color': false, '--no-color': false, '--verbose': false,
@@ -118,8 +118,6 @@ const TEST_FILTERS: Options = {
   '--silent': false, '-s': false, '--grep': true, '-g': true, '-t': true, '--testNamePattern': true, '--test-name-pattern': true, '--run': false, '--bail': false,
   '--verbose': false, '--passWithNoTests': false, '--runInBand': false, '-i': false, '--ci': false, '--maxWorkers': true, '--testTimeout': true, '--color': false, '--no-color': false, '--colors': false,
 };
-/** TEST_FILTERS as switches: for npm, pnpm and yarn, which do not read a value after them. */
-const SWITCHES: Options = Object.fromEntries(Object.keys(TEST_FILTERS).map(name => [name, false]));
 const NPM_LS: Options = { '--depth': true, '--all': false, '-a': false, '--json': false, '--parseable': false, '-p': false, '--long': false, '-l': false, '--omit': true };
 const NODE_TEST: Options = { '--test': false, '--test-name-pattern': true, '--test-skip-pattern': true, '--test-only': false, '--test-concurrency': true, '--test-timeout': true, '--no-warnings': false, '--enable-source-maps': false };
 const PYTEST: Options = {
@@ -143,10 +141,10 @@ const DART: Options = {
   '--name': true, '--plain-name': true, '-n': true, '--reporter': true, '-r': true, '--fatal-infos': false, '--no-fatal-infos': false, '--fatal-warnings': false, '--no-fatal-warnings': false,
   '--no-pub': false, '--concurrency': true, '-j': true, '--tags': true, '-t': true, '--exclude-tags': true, '-x': true,
 };
-const MVN: Options = { '-q': false, '-B': false, '-o': false, '--offline': false, '-pl': true, '-am': false, '-fae': false, '--fail-at-end': false, '-e': false };
+const MVN: Options = { '-q': false, '-B': false, '-o': false, '--offline': false, '-pl': 'path', '-am': false, '-fae': false, '--fail-at-end': false, '-e': false };
 const GRADLE: Options = { '--tests': true, '-q': false, '--quiet': false, '--info': false, '-i': false, '--offline': false, '--console': true, '--continue': false, '--stacktrace': false };
 const TSC: Options = {
-  '--noEmit': false, '-p': true, '--project': true, '--pretty': false, '--skipLibCheck': false, '--listFiles': false, '--extendedDiagnostics': false, '--diagnostics': false,
+  '--noEmit': false, '-p': 'path', '--project': 'path', '--pretty': false, '--skipLibCheck': false, '--listFiles': false, '--extendedDiagnostics': false, '--diagnostics': false,
   '--strict': false, '--noErrorTruncation': false,
 };
 
@@ -182,8 +180,9 @@ function only(tool: string, args: readonly string[], allowed: Options, plain: (w
       // Some parsers (jest's) do not take a word starting with `-` as the value: it would be read as an option.
       const value = args[index + 1];
       if (value === undefined || value.startsWith('-')) return tool + ' 的 ' + name + ' 后面要跟值';
+      if (allowed[name] === 'path' && !local(value)) return tool + ' 的 ' + name + ' 只能指向项目里的文件';
       index += 1;
-    }
+    } else if (allowed[name] === 'path' && !local(arg.slice(name.length + 1))) return tool + ' 的 ' + name + ' 只能指向项目里的文件';
   }
   return '';
 }
@@ -206,10 +205,15 @@ function tests(name: string, args: readonly string[]): string | undefined {
       if (first === 'ls' || first === 'list') return only(name, rest, NPM_LS);
       const run = first === 'run' || first === 'run-script';
       const script = run ? args[1] ?? '' : first;
-      if (!['test', 't'].includes(first) && !((run || name === 'yarn') && /^(test|check|typecheck)(:[\w:-]+)?$/.test(script))) return name + ' 只放行跑测试（test、run test*、run check / typecheck）和 ls';
-      // npm reads the options before `--` itself, as switches without a value; the script gets every other word.
-      // So no word is taken as an option's value here: each one must be a path (`--testNamePattern=…` passes a value).
-      return only(name, run ? args.slice(2) : rest, SWITCHES, pathish) && name + ' 跑测试时每个词都要是项目里的路径；给选项传值请写成 --选项=值';
+      // Scripts that by name fix, update or write (`check:fix`, `test:update`) are not checks.
+      const checking = /^(test|check|typecheck)(:[\w:-]+)?$/.test(script) && !/fix|updat|writ|snap|watch|record|gen|golden|(^|[:-])u$/i.test(script);
+      if (!['test', 't'].includes(first) && !((run || name === 'yarn') && checking)) return name + ' 只放行跑测试（test、run test*、run check / typecheck）和 ls';
+      // npm reads the options before `--` itself, as switches without a value; the script gets every other word, and
+      // what a switch means there depends on the script (`-i` is --incremental to tsc). So only paths, and filters written `--name=value`.
+      const words = run ? args.slice(2) : rest;
+      const end = words.includes('--') ? words.indexOf('--') : words.length;
+      const odd = words.find((word, at) => !(word === '--' || (word === '--silent' && at < end) || /^--(grep|testNamePattern|test-name-pattern|testPathPattern)=./.test(word) || (!word.startsWith('-') && pathish(word))));
+      return odd === undefined ? '' : name + ' 跑测试时只能带项目里的路径和 --grep=、--testNamePattern= 这样的筛选（不能带 ' + odd + '）';
     }
     case 'npx': {
       // Without `--no`, npx downloads and runs a package of that name when the project has none; without `--`,
@@ -297,7 +301,8 @@ function simple(words: readonly Word[]): string {
     // What it is given comes from the input, any name at all: only commands no argument can make write.
     return READERS.has(target) && target !== 'cd' ? '' : 'xargs 只放行接读文件的命令（grep、cat、wc…）';
   }
-  if (rest.some(word => word.glob)) return name + ' 的参数里有不加引号的通配符：展开出来的文件名可能变成选项；加上引号交给命令自己匹配（比如 git 的路径），或换只读的命令';
+  // Expanded, a wildcard may become several words, landing where nothing checked them (`git -C r* log` → `git -C repo rm log`).
+  if (rest.some(word => word.wild)) return name + ' 的参数里有不加引号的通配符：展开后可能变成好几个词或选项；加上引号交给命令自己匹配（比如 git 的路径、node --test \'test/*.mjs\'）';
   switch (name) {
     case 'command': return args[0] === '-v' || args[0] === '-V' ? '' : 'command 只放行 -v（查命令在不在）';
     case 'type': return '';
@@ -355,7 +360,6 @@ function read(command: string): { why: string } | { simples: { words: Read[]; re
   /** The word as the shell will get it: quoted text, with the raw pieces between. */
   let shell = '';
   let literal = '';
-  let glob = false;
   let wild = false;
   /** Whether the word so far has a quote or an escape in it: then a lone digit before `>` is a word, not a file descriptor. */
   let quoted = false;
@@ -367,9 +371,9 @@ function read(command: string): { why: string } | { simples: { words: Read[]; re
   const end = (): void => {
     if (word !== undefined) {
       flush();
-      (simples.at(-1) as { words: Read[] }).words.push({ text: word, glob, wild, shell: shell || '\'\'' });
+      (simples.at(-1) as { words: Read[] }).words.push({ text: word, wild, shell: shell || '\'\'' });
     }
-    word = undefined; shell = ''; literal = ''; glob = false; wild = false; quoted = false;
+    word = undefined; shell = ''; literal = ''; wild = false; quoted = false;
   };
   const next = (join: string): void => { end(); joins.push(join); simples.push({ words: [], redirects: [] }); };
   const add = (value: string): void => { word = (word ?? '') + value; literal += value; };
@@ -464,7 +468,6 @@ function read(command: string): { why: string } | { simples: { words: Read[]; re
       // A bracket goes to the shell whole (`[ab]`, `[!0-9]`) when it is plain, or is an ordinary character (`[ -d x ]`).
       const bracket = char === '[' ? /^\[[!^]?[\w.-]+\]/.exec(command.slice(index))?.[0] : char;
       if (bracket) {
-        if (!wild && (!word || word.startsWith('-'))) glob = true;
         wild = true;
         raw(bracket); index += bracket.length; continue;
       }
