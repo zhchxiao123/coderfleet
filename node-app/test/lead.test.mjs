@@ -189,6 +189,14 @@ test('work 领航 starts gets its own branch and a review unless the user said n
     ['刚刚直接改了，结果全挂了', '直接改'], ['那次不用复审，结果线上炸了', '不用复审'], ['去年跳过复审，出了大事故', '跳过复审'], ['防止直接改', '防止直接改'], ['拒绝跳过复审', '拒绝跳过复审'],
     ['我反对不用复审', '我反对不用复审'], ['首页做完为止，文案直接改', '直接改'], ['不用开分支，改完告诉我', '不用开分支']])
     assert.equal(copied(words, few).job, true, words + ' / ' + few);
+  // Asking to skip it with a bare "不" ("要不直接改吧", "为什么不直接改") or with a question is never holding on to it.
+  for (const phrase of ['要不直接改吧', '为什么不直接改', '怎么不直接改？', '干嘛不直接改', '何不直接改', '不能直接改吗？', '不直接改吗', '不能跳过复审吗？', '为啥不跳过复审', '要不跳过复审吧'])
+    for (const few of [phrase, phrase.includes('跳过') ? '跳过复审' : '直接改']) assert.equal(copied(phrase, few).insisted, false, phrase + ' / ' + few);
+  for (const phrase of ['千万别直接改', '别直接改']) assert.equal(copied('改登录页，' + phrase, phrase).insisted, true, phrase);
+  // A condition, someone's words or a "no" before it in the sentence: never not this time. A plain reason before it is fine.
+  for (const [words, few] of [['如果只是改文案，直接改', '直接改'], ['要是改动小，不用开分支', '不用开分支'], ['我没说：直接改', '直接改'], ['别这样：直接改', '直接改'],
+    ['我从没说过：不用复审', '不用复审'], ['谁说的：不用复审', '不用复审'], ['no 直接改', 'no 直接改']]) assert.equal(copied(words, few).job, true, words + ' / ' + few);
+  for (const [words, few] of [['就一行，直接改', '直接改'], ['小改，直接改', '直接改']]) assert.equal(copied(words, few).job, false, words + ' / ' + few);
   // Waved off in words not among the few known ways of asking: not held on to.
   for (const phrase of ['这点小事开分支浪费时间', '开个分支太重了', '走做完为止太费劲', '做完为止太啰嗦', '开分支有点小题大做', '开个分支多此一举', '做完为止拉倒吧', '还开分支呢'])
     assert.equal(copied(phrase, phrase).insisted, false, phrase);

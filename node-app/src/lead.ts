@@ -238,13 +238,16 @@ export interface WorkMode { readonly job: boolean; readonly answer: boolean; rea
 const OBJECT = '(?:做完为止|标准|复审|核对|分支|流程|review)';
 /** What may stand between a "no" and what it is about: a closed list, so a "no" to something else is never read as one. */
 const FILLER = '(?:用|要|必|需要|想|着|再|走|搞|开|建|新建|新|列|做|另|单独|帮我|给我|麻烦|一遍|一个|个|了|「|」|\\s)*';
-const NOT = '(?:不要|不能|不许|不准|不用|不必|别|不|勿)';
+/** Saying "don't": never a bare "不", which also asks ("要不直接改吧", "为什么不直接改"). */
+const DONT = '(?:千万|一定|绝对)?(?:不要|不能|不许|不准|不用|不必|别|勿)';
 const DIRECT = '直接(?:改|在主目录|在项目里)';
-/** The user holding on to the branch and review: "别直接改", "不能跳过复审", "不管怎样都要复审", "没复审不能合". */
-const INSIST = new RegExp([NOT + DIRECT, NOT + '(?:跳过|省掉?|省略|忘了?|忘记|漏了?|漏掉|少了?)' + FILLER + OBJECT,
-  '(?:不管|无论)[^，。,.;；!！?？\\n]*?都(?:要|得)' + FILLER + OBJECT, '没(?:有)?' + OBJECT + '(?:就)?不(?:能|许|准)'].join('|'));
 /** What may come before a "no" or an ask in its clause: a closed list ("这次", "这个", "小改", an item named "B"); any other words before it and it is not read as one. */
-const SUBJECT = '(?:这次|这回|这一次|此次|本次|这件事?|这个|这里|这种|这些|这点小事|小改|小事|[A-Za-z0-9]{1,3}\\s?)?';
+const SUBJECT = '(?:这次|这回|这一次|此次|本次|这件事?|这个|这里|这种|这些|这点小事|小改|小事|[A-Z0-9]{1,3}\\s?)?';
+/** The user holding on to the branch and review, a clause that is nothing but: "别直接改", "不能跳过复审", "不管怎样都要复审", "没复审不能合". */
+const INSIST = new RegExp('^' + SUBJECT + '(?:' + [DONT + DIRECT + '(?:改|做)?', DONT + '(?:跳过|省掉?|省略|忘了?|忘记|漏了?|漏掉|少了?)' + FILLER + OBJECT,
+  '(?:不管|无论)[^，。,.;；!！?？\\n]*?都(?:要|得)' + FILLER + OBJECT, '没(?:有)?' + OBJECT + '(?:就)?不(?:能|许|准)(?:合并?|上线|提交|发布)?'].join('|') + ')(?:了|啊|吧)?$');
+/** What before a "no" in its sentence makes it a condition, someone's words or a "no" to it ("如果只是改文案，直接改", "我没说：直接改", "别这样：直接改"). */
+const BEFORE = /如果|要是|假如|万一|除非|只要|但是|不过|可是|说|讲|以为|觉得|^(?:我|你|他|她|谁)?(?:没|不|别|从没|从不|并没|才不)/;
 /**
  * Not this time: a clause that is nothing but a "no" said in one of a few ways and what it is about ("不用开分支", "复审就免了"), or
  * "直接改" (not "直接改了": that is about what was done), after at most a subject from a closed list and with at most "吧/就好" after it.
@@ -271,20 +274,20 @@ const CHANGING = /改|修|加|添|新增|删|移除|去掉|去除|干掉|清理|
 /** Whether the work asks only for an answer: words that ask, and none that change anything. */
 export function answerOnly(task: string): boolean { return ASKING.test(task) && !CHANGING.test(task); }
 
-/** The sentence of `words` that `said` stands in, cut into its clauses: those `said` covers, and those after them; and all of `words` after it. */
-function around(words: string, said: string): { sentence: string; mine: string[]; after: string[]; rest: string } {
+/** The sentence of `words` that `said` stands in, cut into its clauses: those before `said`, those it covers and those after; and all of `words` after it. */
+function around(words: string, said: string): { sentence: string; before: string[]; mine: string[]; after: string[]; rest: string } {
   const at = words.indexOf(said);
   let start = at;
   while (start > 0 && !SENTENCES.test(words[start - 1] as string)) start -= 1;
   let end = at + said.length;
   while (end < words.length && !SENTENCES.test(words[end] as string)) end += 1;
   const sentence = words.slice(start, end);
-  const parts = { sentence, mine: [] as string[], after: [] as string[], rest: words.slice(at + said.length) };
+  const parts = { sentence, before: [] as string[], mine: [] as string[], after: [] as string[], rest: words.slice(at + said.length) };
   let from = 0;
   for (const piece of sentence.split(CLAUSES)) {
     const to = from + piece.length;
     const clause = piece.trim();
-    if (clause && to > at - start) (from >= at - start + said.length ? parts.after : parts.mine).push(clause);
+    if (clause) (to <= at - start ? parts.before : from >= at - start + said.length ? parts.after : parts.mine).push(clause);
     from = to + 1;
   }
   return parts;
@@ -304,10 +307,10 @@ export function workMode(input: { words: string; text: string; deliverable?: str
   // Found once: said twice ("首页别直接改，文案直接改"), there is no telling which one it is.
   const found = said && input.words.includes(said) && input.words.indexOf(said) === input.words.lastIndexOf(said) ? around(input.words, said) : undefined;
   if (found) {
-    const { sentence, mine, after, rest } = found;
-    if (INSIST.test(said) || mine.some(clause => INSIST.test(clause))) return job(own, true);
+    const { sentence, before, mine, after, rest } = found;
+    if (!QUESTION.test(sentence) && mine.some(clause => INSIST.test(clause))) return job(own, true);
     // Its clauses all a "no" in a known form; nothing else after it in the sentence, nor anything later that could take it back.
-    if (!QUESTION.test(sentence) && !after.length && mine.some(clause => OPT_OUT.test(clause))
+    if (!QUESTION.test(sentence) && !after.length && !before.some(clause => BEFORE.test(clause)) && mine.some(clause => OPT_OUT.test(clause))
       && mine.every((clause, index) => OPT_OUT.test(clause) || (SETTLED.test(clause) && mine.slice(index + 1).some(next => OPT_OUT.test(next))))
       && !rest.split(CLAUSES).some(clause => NEGATION.test(clause) || OPT_IN.test(clause) || TURNS.test(clause)) && !QUESTION.test(rest))
       return { job: false, answer: false, insisted: false, why: '你说这次不用（「' + said + '」），直接在项目目录里做，不核对' };
