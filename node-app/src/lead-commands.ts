@@ -168,7 +168,9 @@ const pathish = (word: string): boolean => local(word) && /[/.]/.test(word);
  * in a test folder or named as a test, and not a package's (node_modules). Any other script of the project is not a test.
  */
 const testish = (word: string): boolean => local(word) && !word.split('/').includes('node_modules')
-  && (/(^|\/)(tests?|__tests__|specs?|integration_test)(\/|$)/.test(word) || /(^|\/)[^/]*(test|spec)[^/]*$/i.test(word.replace(/::.*$/, '')));
+  && (/(^|\/)(tests?|__tests__|specs?|integration_test)(\/|$)/.test(word)
+    // Named as a test the usual ways: test_a.py, a_test.go, a.test.mjs, a.spec.ts (not inspect.js, latest.py).
+    || /(^|\/)((test|spec)s?[._-][^/]*|[^/]*[._-](test|spec)s?(\.[^/]*)?)$/i.test(word.replace(/::.*$/, '')));
 
 /**
  * Why `args` are not all ones `tool` may be given: every option must be in `allowed` (a value taken
@@ -231,6 +233,26 @@ function searched(args: readonly string[], takes: string): string[] {
   return folders;
 }
 
+/** `python3 -P …` (`args`: after -P): pytest, unittest discover, json.tool. */
+function python(name: string, args: readonly string[]): string {
+  if (args[0] !== '-m') return name + ' 只放行 -P -m pytest / unittest discover / json.tool';
+  const module = args[1] ?? '';
+  const own = args.slice(2);
+  if (module === 'pytest') return only('pytest', clusters(own), PYTEST, testish);
+  // unittest calls whatever callable it is named (`unittest venv.main` makes a venv), and with -P cannot import the
+  // project's modules by name anyway: only discover, which finds the tests itself.
+  if (module === 'unittest') {
+    return own[0] === 'discover' ? only('unittest discover', own.slice(1), { ...UNITTEST, '-s': 'path', '-t': 'path', '-p': true }, () => false)
+      : 'unittest 只放行 discover（python3 -P -m unittest discover -s tests）';
+  }
+  // json.tool's second file is where it writes: one file at most, or the input.
+  if (module === 'json.tool') {
+    let files = 0;
+    return only('json.tool', own, { '--sort-keys': false, '--indent': true, '--compact': false, '--no-ensure-ascii': false }, word => (files += 1) === 1 && local(word));
+  }
+  return name + ' 只放行 -P -m pytest / unittest discover / json.tool';
+}
+
 /** Running a project's tests (or a type check without output): each tool, with what it may be asked; undefined for what is not a test tool. */
 function tests(name: string, args: readonly string[]): string | undefined {
   const first = args[0] ?? '';
@@ -249,8 +271,8 @@ function tests(name: string, args: readonly string[]): string | undefined {
       // what a switch means there depends on the script (`-i` is --incremental to tsc). So only paths, and filters written `--name=value`.
       const words = run ? args.slice(2) : rest;
       const end = words.includes('--') ? words.indexOf('--') : words.length;
-      const odd = words.find((word, at) => !(word === '--' || (word === '--silent' && at < end) || /^--(grep|testNamePattern|test-name-pattern|testPathPattern)=./.test(word) || (!word.startsWith('-') && pathish(word))));
-      return odd === undefined ? '' : name + ' 跑测试时只能带项目里的路径和 --grep=、--testNamePattern= 这样的筛选（不能带 ' + odd + '）';
+      const odd = words.find((word, at) => !(word === '--' || (word === '--silent' && at < end) || /^--(grep|testNamePattern|test-name-pattern|testPathPattern)=./.test(word) || (!word.startsWith('-') && testish(word))));
+      return odd === undefined ? '' : name + ' 跑测试时只能带项目里的测试文件和 --grep=、--testNamePattern= 这样的筛选（不能带 ' + odd + '）';
     }
     case 'npx': {
       // Without `--no`, npx downloads and runs a package of that name when the project has none; without `--`,
@@ -260,8 +282,8 @@ function tests(name: string, args: readonly string[]): string | undefined {
       const own = args.slice(3);
       if (tool === 'tsc') return tsc(own);
       // vitest's words are files or filters, but some are its commands (init, watch…): only `run` is.
-      if (tool === 'vitest') return only(tool, own, TEST_FILTERS, word => word === 'run' || pathish(word));
-      if (tool === 'jest') return only(tool, own, TEST_FILTERS, pathish);
+      if (tool === 'vitest') return only(tool, own, TEST_FILTERS, word => word === 'run' || testish(word));
+      if (tool === 'jest') return only(tool, own, TEST_FILTERS, testish);
       return 'npx --no -- 只放行 tsc --noEmit、vitest、jest';
     }
     case 'tsc': return tsc(args);
@@ -269,22 +291,12 @@ function tests(name: string, args: readonly string[]): string | undefined {
       if (version && args.length === 1) return '';
       return first === '--test' ? only('node', args, NODE_TEST, testish) : 'node 只放行 --test 和 --version';
     case 'pytest': return only('pytest', clusters(args), PYTEST, testish);
-    case 'python': case 'python3':
+    case 'python': case 'python3': {
       if (version && args.length === 1) return '';
-      if (first === '-m' && args[1] === 'pytest') return only('pytest', clusters(args.slice(2)), PYTEST, testish);
-      // unittest calls a callable it is named (`unittest venv.main` makes a venv): only test modules (`tests.…`, `test_…`),
-      // test files in the project, or discover.
-      if (first === '-m' && args[1] === 'unittest') {
-        const named = args.slice(2);
-        if (named[0] === 'discover') return only('unittest discover', named.slice(1), { ...UNITTEST, '-s': 'path', '-t': 'path', '-p': true }, () => false);
-        return only('unittest', named, UNITTEST, word => /^(tests\.|test_)[\w.]*$/.test(word) || (local(word) && /(^|\/)test[\w-]*\.py$/.test(word)));
-      }
-      // json.tool's second file is where it writes: one file at most, or the input.
-      if (first === '-m' && args[1] === 'json.tool') {
-        let files = 0;
-        return only('json.tool', args.slice(2), { '--sort-keys': false, '--indent': true, '--compact': false, '--no-ensure-ascii': false }, word => (files += 1) === 1 && local(word));
-      }
-      return name + ' 只放行 -m pytest / -m unittest / -m json.tool';
+      // `-m` imports from the current folder first (a project's json/tool.py would run): only with -P, which leaves it out.
+      if (first !== '-P') return name + ' 要写成 ' + name + ' -P -m …（-P 不让当前目录里的同名模块顶替）';
+      return python(name, args.slice(1));
+    }
     case 'go':
       if (first === 'test' || first === 'vet') return only('go ' + first, rest, first === 'test' ? GO_TEST : { '-json': false });
       if (first === 'list') return only('go list', rest, GO_LIST);
@@ -345,6 +357,8 @@ function simple(words: readonly Word[]): string {
     if (!/^\d+(\.\d+)?[smhd]?$/.test(args[at] ?? '')) return 'timeout 后面要先写时长';
     // Its own words are not checked as a command: a wildcard there could expand into one.
     if (rest.slice(0, at + 1).some(word => word.wild)) return 'timeout 自己的参数里不能有通配符';
+    // What it runs is a program: `CI=./x` there is a file to run, not a variable.
+    if (/^[A-Za-z_]\w*=/.test(rest[at + 1]?.text ?? '')) return 'timeout 后面要直接写命令，不能写变量赋值';
     return simple(rest.slice(at + 1));
   }
   if (name === 'xargs') {
@@ -386,7 +400,9 @@ function simple(words: readonly Word[]): string {
       if (has(args, '--pre', '--pre-glob', '--hostname-bin')) return 'rg --pre / --hostname-bin 会运行别的程序';
       return searched(args, 'efgtTmABCMj').every(local) ? '' : 'rg 往下搜的目录只能在项目里（往下搜会读到里面所有文件，包括密钥）';
     // Only into a folder of the project: tests run from elsewhere would run what is not the project's.
-    case 'cd': return args.length === 1 && !rest[0]?.wild && local(args[0] as string) && !(args[0] as string).startsWith('-') ? '' : 'cd 只能进项目里的子目录（相对路径，或 /workspace 下面）';
+    // Not into a package (node_modules): tests run there would be the package's.
+    case 'cd': return args.length === 1 && !rest[0]?.wild && local(args[0] as string) && !(args[0] as string).startsWith('-') && !(args[0] as string).split('/').includes('node_modules')
+      ? '' : 'cd 只能进项目里的子目录（相对路径，或 /workspace 下面；不能进 node_modules）';
     // `ps e` (BSD style, no dash) prints each process's environment: secrets.
     // (A BSD flag word is letters only, and not the value of the option before it, as `user` in `ps -u user`.)
     // (After an option that takes a value, a word is that value: `user` in `ps -u user`. `-e` and `-A` take none.)

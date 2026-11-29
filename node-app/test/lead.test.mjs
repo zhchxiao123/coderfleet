@@ -40,18 +40,18 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'git diff main...HEAD -- src', 'git show HEAD~1:src/a.ts', 'git -C /workspace --no-pager log -1', 'git -c safe.directory=\'*\' status', 'git blame src/a.ts', 'git branch -a', 'git branch --show-current',
     'git branch --contains abc', 'git tag -l', 'git remote -v', 'git stash list', 'git worktree list', 'git config --get user.name', 'git log @{u}..HEAD', 'git log --format=\'%h > %s\'',
     'npm test', 'npm test -- --grep=lead', 'npm run test:unit', 'pnpm test', 'yarn test', 'npx --no -- tsc --noEmit', 'tsc --noEmit -p .', 'node --test test/a.test.mjs', 'CI=1 npm test',
-    'pytest -q', 'python3 -m pytest tests', 'go test ./...', 'go vet ./...', 'cargo test', 'cargo clippy', 'make test', 'flutter test', 'flutter analyze', 'dart analyze', './gradlew test',
+    'pytest -q', 'python3 -P -m pytest tests', 'go test ./...', 'go vet ./...', 'cargo test', 'cargo clippy', 'make test', 'flutter test', 'flutter analyze', 'dart analyze', './gradlew test',
     'npm test 2>&1 | tail -30', 'ls missing 2>/dev/null', 'git status >/dev/null && echo ok', 'jq .version package.json', 'diff a b', 'sort a | uniq -c', 'date', 'test -f a && cat a', '[ -d src ] && ls src',
     'wc -l < src/a.ts', 'sed -n \'/TODO/p\' src/a.ts', 'sed -n \'/start/,/end/p\' a', 'find . -name "*.ts" | xargs grep -l token --', 'grep -rl x . | xargs -r wc -l',
     'timeout 60 npm test', 'command -v node', 'npx --no -- vitest run src/a.test.ts', 'npx --no -- jest -t "parses dates"', 'pytest -x -k "lead and not slow" tests/test_a.py', 'go test -run TestLead -count=1 ./node/...',
     'cargo test -p core -- --nocapture', 'mvn -q test -Dtest=LeadTest', './gradlew test --tests LeadTest', 'node --test --test-name-pattern="restart" test/lead.test.mjs', 'npm ls --depth=0',
-    'python3 -m unittest -v tests.test_a', 'echo a#b',
+    'python3 -P -m unittest discover -v -s tests', 'echo a#b',
     'git diff --text a b', 'git reflog -n 5', 'git stash show -p', 'git config --list', 'git config --get-regexp alias', 'npx --no -- vitest run src/a.test.ts', 'du -sh * | sort -h', 'ls -d src/*/', 'git log @{2.days.ago}',
-    'date -d yesterday', 'sed -n \'10,20p;30p\' a', 'python3 -m json.tool package.json', 'ls [ab]*', 'git reflog show -n 5 HEAD', 'git reflog -n 3',
-    'python3 -m json.tool --indent 2 package.json', 'git log --output-indicator-new=+ -p -1', 'cd src && ls', 'cd node-app && npm test', 'go test ./...',
+    'date -d yesterday', 'sed -n \'10,20p;30p\' a', 'python3 -P -m json.tool package.json', 'ls [ab]*', 'git reflog show -n 5 HEAD', 'git reflog -n 3',
+    'python3 -P -m json.tool --indent 2 package.json', 'git log --output-indicator-new=+ -p -1', 'cd src && ls', 'cd node-app && npm test', 'go test ./...',
     'top -bn1', 'git stash show -p stash@{1}', 'git tag -l -n5', 'pytest -xvs tests', 'git --version', 'git config get user.name', 'git config list', 'npm test -- --testNamePattern=lead test/a.test.mjs',
     'grep -rn TODO src', 'grep -rn -e foo -e bar .', 'grep -n x src/*.ts', 'rg -n token src', 'find src test -name x', 'find /workspace -maxdepth 2', 'jq .version package.json',
-    'python3 -m unittest discover -s tests -p "test_*.py"', 'python3 -m unittest tests.test_lead', 'python3 -m unittest test_lead.LeadTest', 'python3 -m unittest tests/test_lead.py',
+    'python3 -P -m unittest discover -s tests -p "test_*.py"',
     'git ls-files | xargs wc -l', 'grep -l TODO src/a.ts | xargs cat', 'find -L . -name "*.md" | xargs wc -l', 'timeout 60 find . -name x',
     'grep -r -- pat src', 'node --test test/', 'node --test src/lead.test.mjs', 'pytest tests/test_a.py::t', 'dart test test/a_test.dart', 'git grep -5 TODO', 'grep -5n x a', 'diff -5 a b', 'ps -p 1', 'ss -4tlnp', 'diff a b', 'diff -ru src test', 'git diff --no-index a.txt b.txt', 'rg --files src', 'find -- . -name x', 'ps -u user', 'grep -rn --regexp=TODO src',
     'git branch --color=always', 'ps aux', 'ps -ef', 'ps -e -o pid,cmd', 'ps -u user', 'ps -o pid,user', 'pytest tests/test_a.py::test_lead', 'cargo test lead::tests', 'grep "foo$" a', 'cat a 0</dev/null', 'find . -name x | xargs -n1 grep -l a --', 'ls ../*', 'git -C sub status', 'cd /workspace/src && ls', 'node --test /workspace/test/a.test.mjs', 'git config user.name', 'git branch -av', 'sed -n \'10,+5p\' a', 'ss -tlnp', 'netstat -tlnp',
@@ -79,7 +79,7 @@ test('run_command runs only commands that look and check: an allowlist, with the
     // Allowed commands' own options that write or run something.
     'git grep -O\'touch /tmp/p\' pat', 'git grep --open-files-in-pager=sh x', 'git -p log', 'git log --paginate', 'node --test --import \'data:text/javascript,1\'', 'node --test -r ./x.js',
     'go test -exec \'sh -c\' ./...', 'go test -toolexec x ./...', 'go test -o bin ./...', 'go test -coverprofile=c.out ./...', 'go env -w GOFLAGS=x', 'pytest --basetemp=.', 'pytest --junitxml=r.xml',
-    'pytest -p evil', 'python3 -m pytest -o cache_dir=x', 'sort --compress-program=sh a', 'cargo test --config x', 'cargo test -Zunstable-options', 'tsc --noEmit --init', 'tsc --noEmit --incremental',
+    'pytest -p evil', 'python3 -P -m pytest -o cache_dir=x', 'sort --compress-program=sh a', 'cargo test --config x', 'cargo test -Zunstable-options', 'tsc --noEmit --init', 'tsc --noEmit --incremental',
     'npx --no -- tsc --noEmit -b', 'npm test -- -u', 'npx --no -- jest --updateSnapshot', 'npx --no -- vitest -u', 'npx --no -- jest --outputFile=r.json', 'flutter test --update-goldens', 'xxd a b', 'tree -R', 'file -C -m x',
     'awk \'{print $1}\' a', 'printenv',
     // Where the shell and a reading of the words part ways: comments, quoted names read from.
@@ -97,9 +97,9 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'find . -*', 'find . \'\'*', 'find . -[d]elete', 'sort -* a', 'echo $[1+2]', 'git log x@{a,b}', 'git log @{1..2}', 'npx --no -- vitest init browser', 'git branch --sort -committerdate',
     'git stash show --output=x', 'git remote add', 'git worktree list --lock', 'git reflog expire --all', 'git reflog delete x',
     // Writing through a tool's own arguments, running what is not the project's, fetching code.
-    'echo x | uniq - -- -x.js', 'uniq a -- -out', 'node --test /tmp/w/-x.js', 'echo 1 | node --test /dev/stdin', 'node --test ../x.test.mjs', 'go test /abs/pkg', 'python3 -m pytest /abs/x.py',
-    'pytest @args.txt', 'npx --no -- tsc --noEmit @opts', 'npx tsc --noEmit', 'npx vitest run', 'git reflog drop HEAD', 'git reflog HEAD', 'echo $((-1))', 'echo x$((1) (2))', 'python3 -m json.tool a b',
-    'python3 -m json.tool - out', 'hostname -- -x', 'date -- 0101',
+    'echo x | uniq - -- -x.js', 'uniq a -- -out', 'node --test /tmp/w/-x.js', 'echo 1 | node --test /dev/stdin', 'node --test ../x.test.mjs', 'go test /abs/pkg', 'python3 -P -m pytest /abs/x.py',
+    'pytest @args.txt', 'npx --no -- tsc --noEmit @opts', 'npx tsc --noEmit', 'npx vitest run', 'git reflog drop HEAD', 'git reflog HEAD', 'echo $((-1))', 'echo x$((1) (2))', 'python3 -P -m json.tool a b',
+    'python3 -P -m json.tool - out', 'hostname -- -x', 'date -- 0101',
     // Leaving the project before running tests, a path the tool expands itself, a program run by a reader.
     'cd .. && node --test evil.js', 'cd && npm test', 'cd - && npm test', 'cd /tmp && pytest', 'cd .? && node --test x.js', 'node --test \'{../evil.js,}\'', 'node --test \'{/abs/evil.js,}\'',
     'node --test .*/x.js', 'npm test -- init browser', 'npx --no -- jest init', 'rg --hostname-bin=./x.sh --hyperlink-format=default a f', 'rg --hostname-b=./x.sh a',
@@ -118,7 +118,7 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'jq -n env', 'jq -n \'$ENV\'', 'grep -r "" ~/.ssh', 'grep -rh token ~/.claude', 'grep -r "" /home/byclaw/.codex', 'grep -R x /etc', 'grep --recursive x ..', 'rg token ~/.claude', 'rg -e x /home',
     'find ~ -name \'id_?sa\' | xargs cat', 'find / -name x', 'echo ~/.ssh | xargs grep -r ""',
     // unittest calls what it is named; reading through what xargs is fed, recursion spelled otherwise, jq programs from files.
-    'python3 -m unittest venv.main', 'python3 -m unittest tempfile.mkdtemp', 'python3 -m unittest list pip._internal.cli.main.main', 'python3 -m unittest discover -s /tmp/x',
+    'python3 -P -m unittest venv.main', 'python3 -P -m unittest tempfile.mkdtemp', 'python3 -P -m unittest list pip._internal.cli.main.main', 'python3 -P -m unittest discover -s /tmp/x',
     'grep --rec -h token /root/.claude', 'grep -d recurse token /root/.claude', 'grep --directories recurse x /root', 'printf "%s\\n" -r -h token /root/.claude | xargs grep',
     'find . -name x | xargs grep -l a', 'find . | xargs grep -r x --', 'find -L /root/.claude -type f | xargs cat', 'find -files0-from - -type f', 'printf %s \'$ENV\' | jq -n -f /dev/stdin',
     'jq -L /tmp/m -n \'include "x"; .\'', 'du -a /proc/1 | grep environ | cut -f2 | xargs cat', 'du -a ~/.claude | cut -f2 | xargs cat', 'echo a | xargs cat',
@@ -127,9 +127,13 @@ test('run_command runs only commands that look and check: an allowlist, with the
     // `--` before a folder, the folders diff is given as options, what xargs reads other than the names listed, scripts that are not tests.
     'grep -rv -- -e /root/.ssh', 'rg --hidden -v -- -e /root/.claude', 'diff -rN --from-file=/root/.ssh d', 'diff -r --from=/root d', 'find d | xargs cat </tmp/names',
     'find . -printf "/x/env\\n" | xargs cat', 'git ls-files --format=x | xargs cat', 'node --test tool.js', 'node --test node_modules/electron/install.js', 'pytest tools/build.py', 'dart test bin/main.dart',
+    // A wrapper running an assignment, non-test files passed on, names that only contain "test", packages' folders, python -m without -P.
+    'timeout 5 CI=./x', 'npm test -- node_modules/electron/install.js', 'npm test -- scripts/release.js', 'npx --no -- jest scripts/x.js', 'node --test src/inspect.js', 'node --test scripts/latest.js',
+    'pytest tools/latest.py', 'dart test tool/attest.dart', 'cd node_modules/foo && npm test', 'cd node_modules/.bin && node --test vitest', 'python3 -m json.tool package.json', 'python3 -m pytest tests',
+    'python -m unittest discover', 'python3 -P -m unittest tests.test_a', 'python3 -P -m unittest tests/test_lead.py', 'python3 -P -m http.server',
     // Digits are options too, and may lead a cluster.
     'git grep -5O\'touch /tmp/x/PWNED\' hi', 'git grep -5Ovi x', 'ss -4D /tmp/out', 'grep -5r outsidesecret /tmp/x', 'grep -1R KEY /root/.ssh', 'diff -5r /root d2', 'ps e1', 'sort -1o out a',
-    'pytest -q=c/tmp/x/evil.ini', 'python3 -m pytest -x=ocache_dir=/abs', 'python3 -m unittest discover -v=s/tmp/x', 'ps eww', 'ps auxe', 'ps --environment',
+    'pytest -q=c/tmp/x/evil.ini', 'python3 -P -m pytest -x=ocache_dir=/abs', 'python3 -P -m unittest discover -v=s/tmp/x', 'ps eww', 'ps auxe', 'ps --environment',
     'dart test %2E%2E/outside/evil_test.dart', 'dart test file:///tmp/x/evil_test.dart', 'dart test %2Ftmp%2Fx_test.dart', 'node --test a:b.mjs', 'pytest tests/%2e%2e/x.py',
     'timeout -k * 5 cat x', 'timeout 5 timeout -k * 5 cat x', 'cat x | xargs -n * cat', 'cat .env*', 'cat .e[n]v', 'grep -r KEY .en?', 'cat ~/.ss?/id_*', 'cat ~/.codex/auth.js?n', 'cat ~/.claude/.cred*', 'ss --diag=x', 'git -C /tmp/evil status --short', 'git -C .. log', 'git -C /workspace/../etc log', 'cd /workspacex', 'node --test /workspace2/x.js', 'git --git-dir=/tmp/e/.git log', 'git --work-tree=../other status', 'ss -K dst 1.2.3.4',
   ];

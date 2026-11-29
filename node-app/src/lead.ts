@@ -1032,7 +1032,7 @@ export class Lead {
     if (!command || !target) return '要有 command' + (only ? '' : ' 和 conversation');
     const no = refused(command);
     if (no?.fixed) return '这条命令不能跑（' + no.why + '）。这类事交给用户：调用 ask_user。';
-    if (no) return '这条命令不能跑（' + no.why + '）。run_command 只放行查证的命令：读文件（cat、head、grep、find、ls、sed -n \'起,止p\'…）、只读的 git（status、log、diff、show…）、跑测试（npm test、pytest、go test、npx --no -- vitest…，文件只能是项目里的相对路径）、看进程和磁盘（ps、df、du…），不能有重定向写文件或命令替换。换一条查证的命令；要改东西就让原对话去做；必须由用户定就 ask_user。';
+    if (no) return '这条命令不能跑（' + no.why + '）。run_command 只放行查证的命令：读文件（cat、head、grep、find、ls、sed -n \'起,止p\'…）、只读的 git（status、log、diff、show…）、跑测试（npm test、pytest、python3 -P -m pytest、go test、npx --no -- vitest…，文件只能是项目里的测试文件）、看进程和磁盘（ps、df、du…），不能有重定向写文件或命令替换。换一条查证的命令；要改东西就让原对话去做；必须由用户定就 ask_user。';
     let output: string;
     // The shell gets the words as they were checked, not the text the model wrote.
     try { output = await this.host.exec(target, asChecked(command)); }
