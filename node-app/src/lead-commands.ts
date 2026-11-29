@@ -163,6 +163,12 @@ const local = (word: string): boolean => (!/^[/@~]/.test(word) || /^\/workspace(
   && word.split('/').every(part => part === '...' || (!part.includes('..') && !/^\.[^/]*[*?[]/.test(part)));
 /** A file or directory given to a test tool that runs it (`test/a.test.mjs`, `./pkg/...`), not a word it could take as one of its commands (`init`). */
 const pathish = (word: string): boolean => local(word) && /[/.]/.test(word);
+/**
+ * A file or folder of the project's tests, for tools that run what they are given (node --test, pytest, dart test):
+ * in a test folder or named as a test, and not a package's (node_modules). Any other script of the project is not a test.
+ */
+const testish = (word: string): boolean => local(word) && !word.split('/').includes('node_modules')
+  && (/(^|\/)(tests?|__tests__|specs?|integration_test)(\/|$)/.test(word) || /(^|\/)[^/]*(test|spec)[^/]*$/i.test(word.replace(/::.*$/, '')));
 
 /**
  * Why `args` are not all ones `tool` may be given: every option must be in `allowed` (a value taken
@@ -175,7 +181,7 @@ function only(tool: string, args: readonly string[], allowed: Options, plain: (w
     if (!arg.startsWith('-')) {
       // tsc and others read `--noEmit false` as the option's value.
       if ((arg === 'true' || arg === 'false') && args[index - 1]?.startsWith('-')) return tool + ' 的选项后面不能跟 ' + arg;
-      if (!plain(arg)) return tool + ' 不能带 ' + arg + (local(arg) ? '' : '（只能是项目里的相对路径或名字）');
+      if (!plain(arg)) return tool + ' 不能带 ' + arg + (local(arg) ? '（要跑的文件只能是项目里的测试文件或测试目录）' : '（只能是项目里的相对路径或名字）');
       continue;
     }
     const name = arg.split('=')[0] as string;
@@ -209,9 +215,12 @@ function searched(args: readonly string[], takes: string): string[] {
   const folders: string[] = [];
   // No pattern word when it is given by -e/-f (or --regexp/--file, abbreviated too), nor for `rg --files`.
   let pattern = args.some(arg => /^-[a-zA-Z\d]*[ef]/.test(arg) && !arg.startsWith('--')) || has(args, '--regexp', '--file', '--files');
+  let options = true;
   for (let at = 0; at < args.length; at += 1) {
     const arg = args[at] as string;
-    if (arg.startsWith('-') && arg.length > 1) {
+    // After `--` every word is the pattern or a folder, even one that starts with `-`.
+    if (options && arg === '--') { options = false; continue; }
+    if (options && arg.startsWith('-') && arg.length > 1) {
       // A short option that takes a value, written alone (`-e pat`), takes the next word.
       if (!arg.startsWith('--') && takes.includes(arg.slice(-1)) && arg.length === 2) at += 1;
       continue;
@@ -258,11 +267,11 @@ function tests(name: string, args: readonly string[]): string | undefined {
     case 'tsc': return tsc(args);
     case 'node':
       if (version && args.length === 1) return '';
-      return first === '--test' ? only('node', args, NODE_TEST) : 'node 只放行 --test 和 --version';
-    case 'pytest': return only('pytest', clusters(args), PYTEST);
+      return first === '--test' ? only('node', args, NODE_TEST, testish) : 'node 只放行 --test 和 --version';
+    case 'pytest': return only('pytest', clusters(args), PYTEST, testish);
     case 'python': case 'python3':
       if (version && args.length === 1) return '';
-      if (first === '-m' && args[1] === 'pytest') return only('pytest', clusters(args.slice(2)), PYTEST);
+      if (first === '-m' && args[1] === 'pytest') return only('pytest', clusters(args.slice(2)), PYTEST, testish);
       // unittest calls a callable it is named (`unittest venv.main` makes a venv): only test modules (`tests.…`, `test_…`),
       // test files in the project, or discover.
       if (first === '-m' && args[1] === 'unittest') {
@@ -288,7 +297,7 @@ function tests(name: string, args: readonly string[]): string | undefined {
     case 'make': return only('make', args, { '-k': false, '-s': false }, word => ['test', 'tests', 'check'].includes(word)) || (positional(args).length ? '' : 'make 只放行 test / check');
     case 'flutter': case 'dart':
       if (version && args.length === 1) return '';
-      return first === 'test' || first === 'analyze' ? only(name + ' ' + first, rest, DART) : name + ' 只放行 test、analyze';
+      return first === 'test' || first === 'analyze' ? only(name + ' ' + first, rest, DART, first === 'test' ? testish : local) : name + ' 只放行 test、analyze';
     case 'mvn': {
       if (version && args.length === 1) return '';
       const property = (arg: string): boolean => /^-D(test|failIfNoTests|surefire\.failIfNoSpecifiedTests)=[\w.#*,-]*$/.test(arg);
@@ -383,7 +392,11 @@ function simple(words: readonly Word[]): string {
     // (After an option that takes a value, a word is that value: `user` in `ps -u user`. `-e` and `-A` take none.)
     case 'ps': return args.some((arg, at) => /^[a-zA-Z\d]+$/.test(arg) && arg.includes('e') && !/^-([oOpuUgGtCqs]|-(pid|ppid|user|format|sort|group|tty))$/.test(args[at - 1] ?? '')) || has(args, '--environment') ? 'ps e 会打出进程的环境变量（可能有密钥）' : '';
     // Comparing folders down reads all of them: only the project's.
-    case 'diff': return (args.some(arg => /^-[a-zA-Z\d]*r/.test(arg) && !arg.startsWith('--')) || has(args, '--recursive')) && !positional(args).every(local) ? 'diff -r 只能比项目里的目录' : '';
+    case 'diff': {
+      // What it compares: the words, and --from-file= / --to-file= (abbreviated too).
+      const compared = [...positional(args), ...args.filter(arg => arg.includes('=') && (long(arg, '--from-file') || long(arg, '--to-file'))).map(arg => arg.slice(arg.indexOf('=') + 1))];
+      return (args.some(arg => /^-[a-zA-Z\d]*r/.test(arg) && !arg.startsWith('--')) || has(args, '--recursive')) && !compared.every(local) ? 'diff -r 只能比项目里的目录' : '';
+    }
     case 'ss': return has(args, '-K', '--kill', '-D', '--diag') ? 'ss -K 会关掉连接，-D 会写文件' : '';
     case 'top': return args.some(arg => /^-[a-zA-Z\d]*b/.test(arg)) ? '' : 'top 只放行 -b（批处理）';
     case 'find': {
@@ -619,7 +632,9 @@ export function checkOnly(command: string): string {
       const before = reading.simples[index - 1]?.words.find(item => !/^[A-Za-z_]\w*=/.test(item.text))?.text ?? '';
       const listed = reading.simples[index - 1]?.words.map(item => item.text) ?? [];
       const lister = before === 'find' || (before === 'git' && listed.includes('ls-files')) || (['grep', 'egrep', 'fgrep', 'rg'].includes(before) && listed.some(word => /^-[a-zA-Z]*[lL]/.test(word) || word === '--files-with-matches' || word === '--files'));
-      if (reading.joins[index - 1] !== '|' || !lister) return 'xargs 只能接在 find、git ls-files、grep -l、rg -l 后面（别的输入里的文件名看不到）';
+      // …printing the names as they are (not find -printf, git ls-files --format), and not overridden by a `<` of its own.
+      const printed = !listed.some(word => word.startsWith('-printf') || word.startsWith('-fprintf') || word.startsWith('--format'));
+      if (reading.joins[index - 1] !== '|' || !lister || !printed || reading.simples[index]?.inputs.length) return 'xargs 只能接在 find、git ls-files、grep -l、rg -l 后面，原样拿它们列出的文件名（别的输入里的文件名看不到）';
     }
   }
   return '';
