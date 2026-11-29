@@ -14,9 +14,15 @@
   const cards = new Map();
   const opened = new Set();
   let watching = 0;
-  // The project the page is narrowed to ('' for all), and whether the list above is folded.
+  // The project the page is narrowed to ('' for all), and whether the list above is folded (kept across reloads).
   let only = '';
   let folded = false;
+  try { folded = localStorage.getItem('cf.leadWatchFolded') === '1'; } catch { /* storage unavailable */ }
+  const fold = () => {
+    folded = !folded;
+    try { localStorage.setItem('cf.leadWatchFolded', folded ? '1' : '0'); } catch { /* storage unavailable */ }
+    render(true);
+  };
 
   const view = () => CF.state.lead;
   const clip = (text, size) => text.length > size ? text.slice(0, size) + '…' : text;
@@ -255,8 +261,9 @@
       projectId ? dot(projectId) : null, label, waits(projectId) ? h('b', String(waits(projectId))) : null);
     const mark = item => item.status === 'running' ? h('span.spinner') : h('span.dot' + (item.status === 'waiting' ? '.waiting' : item.status === 'failed' ? '.failed' : '.running'));
     return h('div.lead-watch' + (folded ? '.folded' : ''), h('div.box',
-      h('div.head',
-        h('button.title', { title: folded ? '展开' : '收起', on: { click: () => { folded = !folded; render(true); } } }, '正在跟的对话'),
+      // The whole head folds the list, but the project chips only narrow it.
+      h('div.head', { on: { click: event => { if (!event.target?.closest?.('.filters')) fold(); } } },
+        h('button.title', { title: folded ? '展开' : '收起', 'aria-expanded': String(!folded) }, h('span.chev', folded ? '▸' : '▾'), '正在跟的对话'),
         h('span.sum', [count('running') ? count('running') + ' 个在跑' : '', state.waiting ? state.waiting + ' 件等你' : '没有要你管的'].filter(Boolean).join(' · ')),
         projects.length > 1 ? h('span.filters', chip('', '全部'), projects.map(projectId => chip(projectId, projectId))) : null),
       folded ? null : h('div.rows',
