@@ -151,6 +151,12 @@ test('work 领航 starts gets its own branch and a review unless the user said n
     '不可以直接改', '不可直接改', '禁止直接改', '不要 直接改', '直接改不行', '直接改可不行', '直接改是不对的', '别不复审直接改'])
     assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
   for (const phrase of ['不用了，直接改', '这次就直接改吧']) assert.equal(said(phrase).job, false, phrase);
+  // A "no" with anything around it that could turn it (a question, 我没说…, 上次…, …不行, …会出事) is never not this time.
+  for (const phrase of ['直接改会被骂', '我没说不用复审', '谁说不用开分支了', '不是不用复审', '这次不能不用复审', '别以为不用复审', '不用复审是不行的', '不要复审的话不行',
+    '改完不用复审就合并不行', '不用复审？', '直接改吗', '直接改。不可以', '不用复审？那不行'])
+    assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
+  for (const phrase of ['直接改？不行，开分支', '直接改，不行，要复审', '直接改？不，要复审', '直接改的话会出事，开分支', '直接改之前要复审', '上次不用复审，这次要复审', '不用做完为止？不，要做完为止'])
+    assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, true], phrase);
   // Nothing recognised and no "no" in it: no word about skipping.
   for (const phrase of ['直接告诉我', '必须复审', '记得复审']) assert.deepEqual(said(phrase), { job: true, answer: false, insisted: false, why: '在独立分支上做，做完会逐条核对，改动不大就由我来收下' }, phrase);
   // Words the user did not say count for nothing, and each piece of work goes by its own.
@@ -171,7 +177,9 @@ test('work 领航 starts gets its own branch and a review unless the user said n
   assert.equal(answerOnly('分析一下这段日志是什么意思？'), true);
   assert.equal(answerOnly('分析日志，然后 fix 掉'), false);
   assert.equal(answerOnly('把按钮改成蓝色'), false);
-  for (const task of ['分析一下然后把依赖更新到最新', '查一下为什么失败，解决掉', '看看能不能优化一下', '查一下，清理掉', '分析下要不要重命名', '查一下哪里该写测试'])
+  for (const task of ['分析一下然后把依赖更新到最新', '查一下为什么失败，解决掉', '看看能不能优化一下', '查一下，清理掉', '分析下要不要重命名', '查一下哪里该写测试',
+    '看看能不能把超时调大', '查一下哪些依赖过期了，升到最新', '看看为什么挂了，重启一下服务', '检查一下 lint 报错并处理', '看看是什么问题，弄好它', '查一下为什么失败，搞定它',
+    '调研下，把方案落地', '分析下然后回滚到上个版本', '看看依赖，把 lodash 换成原生', '评估一下，然后切到新版本', '查一下为什么慢，重写这个函数', '调研一下并接入 sentry', '看看 README，翻译成英文'])
     assert.equal(answerOnly(task), false, task);
   assert.equal(answerOnly('调研一下 X 方案'), true);
 });

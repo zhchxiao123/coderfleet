@@ -243,14 +243,19 @@ const DIRECT = '直接(?:改|在主目录|在项目里)';
 /** The user holding on to the branch and review: "别直接改", "不能跳过复审", "不管怎样都要复审", "没复审不能合". */
 const INSIST = new RegExp([NOT + DIRECT, NOT + '(?:跳过|省掉?|省略|忘了?|忘记|漏了?|漏掉|少了?)' + FILLER + OBJECT,
   '(?:不管|无论)[^，。,.;；!！?？\\n]*?都(?:要|得)' + FILLER + OBJECT, '没(?:有)?' + OBJECT + '(?:就)?不(?:能|许|准)'].join('|'));
-/** Not this time: a "no" said in one of a few ways, then what it is about. ("直接改" counts too, in a clause with no "no" in it.) */
-const OPT_OUT = new RegExp('(?:不用|不要|不必|不需要|无需|免|别|没必要|用不着|甭|不想)' + FILLER + OBJECT);
-const DIRECTLY = new RegExp(DIRECT);
+/**
+ * Not this time: a clause that is nothing but a "no" said in one of a few ways and what it is about, or "直接改", with at most
+ * "这次/就" before and "吧/了" after. Anything more around it (我没说…, 上次…, …不行, …会出事) is not read as one.
+ */
+const OPT_OUT = new RegExp('^(?:这次|这回|这一次|这件)?(?:就|先)?(?:(?:不用|不要|不必|不需要|无需|免|别|没必要|用不着|甭|不想)' + FILLER + OBJECT
+  + '|直接(?:改|在主目录(?:里)?(?:改|做)?|在项目里(?:改|做)?))」?(?:吧|了|就行|就好|就可以|即可)?$');
+/** What may stand alone beside such a clause: "不用了，直接改". */
+const SETTLED = /^(?:不用了|算了|好了|行了)$/;
 const OPT_IN = /做完为止|要复审|要核对|列(?:个)?标准|开(?:个|一个)?分支/;
 const NEGATION = /[不别没勿无免甭禁莫]/;
 const CLAUSES = /[，。,.;；!！?？\n]/;
 const ASKING = /调研|研究|查(?:一下|查|看)|看看|分析|解释|为什么|是什么|怎么回事|对比|比较|评估|估(?:一下|算)|总结|梳理|列出|告诉我|有没有|能不能|是否|[?？]/;
-const CHANGING = /改|修|加|添|新增|删|移除|去掉|清理|实现|重构|升级|更新|优化|解决|迁移|替换|调整|调(?:一下|成|到)|重命名|安装|装(?:上|一下)|推送|配置|格式化|写(?:入|到|进|一份|个|成|测试)|生成|创建|新建|提交|合并|补|文档|docs\/|\.md\b|PR|commit|fix|add|implement|refactor|update/i;
+const CHANGING = /改|修|加|添|新增|删|移除|去掉|干掉|清理|整理|消除|实现|重构|重写|升级|升到|升一下|降级|更新|优化|解决|处理|弄好|搞定|落地|接入|迁移|替换|换成|切到|回滚|调整|调(?:一下|成|到|大|小|高|低)|重命名|安装|装(?:上|一下)|用上|启用|禁用|打开|关掉|关闭|重启|部署|推送|配置|格式化|翻译|写(?:入|到|进|一份|个|成|测试)|生成|创建|新建|提交|合并|补|文档|docs\/|\.md\b|PR|commit|fix|add|implement|refactor|update/i;
 
 /** Whether the work asks only for an answer: words that ask, and none that change anything. */
 export function answerOnly(task: string): boolean { return ASKING.test(task) && !CHANGING.test(task); }
@@ -265,10 +270,11 @@ export function workMode(input: { words: string; text: string; deliverable?: str
   const said = (input.said ?? '').trim();
   const job = (why: string, insisted = false): WorkMode => ({ job: true, answer: false, insisted, why });
   const own = '在独立分支上做，做完会逐条核对，改动不大就由我来收下';
-  const clauses = said.split(CLAUSES);
+  const clauses = said.split(CLAUSES).map(clause => clause.trim()).filter(Boolean);
   if (said && input.words.includes(said)) {
     if (INSIST.test(said)) return job(own, true);
-    if (OPT_OUT.test(said) || clauses.some(clause => DIRECTLY.test(clause) && !NEGATION.test(clause))) return { job: false, answer: false, insisted: false, why: '你说这次不用（「' + said + '」），直接在项目目录里做，不核对' };
+    // Every clause one of those, at least one a "no" itself, and no question in it.
+    if (!/[?？]/.test(said) && clauses.some(clause => OPT_OUT.test(clause)) && clauses.every(clause => OPT_OUT.test(clause) || SETTLED.test(clause))) return { job: false, answer: false, insisted: false, why: '你说这次不用（「' + said + '」），直接在项目目录里做，不核对' };
     if (clauses.some(clause => OPT_IN.test(clause) && !NEGATION.test(clause))) return job(own, true);
   }
   if (input.deliverable === 'answer' && answerOnly(input.text)) return { job: false, answer: true, insisted: false, why: '只要结论，直接在项目里答，不开分支' };
