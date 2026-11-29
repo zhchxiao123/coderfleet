@@ -136,8 +136,7 @@ const GO_LIST: Options = { '-f': true, '-json': false, '-m': false, '-deps': fal
 const CARGO: Options = {
   '-p': true, '--package': true, '--all': false, '--workspace': false, '--lib': false, '--bins': false, '--tests': false, '--test': true, '--release': false, '--all-features': false,
   '--features': true, '-F': true, '--no-default-features': false, '-q': false, '--quiet': false, '--all-targets': false, '--locked': false, '--offline': false, '--frozen': false,
-  '--nocapture': false, '--test-threads': true, '--exact': false, '--ignored': false, '--include-ignored': false, '--no-fail-fast': false, '-D': true, '-W': true, '-A': true,
-  '--message-format': true, '--depth': true, '--format-version': true, '--no-deps': false,
+  '--no-fail-fast': false, '--message-format': true, '--depth': true, '--format-version': true, '--no-deps': false,
 };
 const DART: Options = {
   '--name': true, '--plain-name': true, '-n': true, '--reporter': true, '-r': true, '--fatal-infos': false, '--no-fatal-infos': false, '--fatal-warnings': false, '--no-fatal-warnings': false,
@@ -311,14 +310,27 @@ function tests(name: string, args: readonly string[]): string | undefined {
       return python(name, args.slice(1));
     }
     case 'go':
+      // What follows -- (or -args) goes to the test binary as its own flags.
+      if (rest.includes('--')) return 'go ' + first + ' 不能带 --';
       if (first === 'test' || first === 'vet') return only('go ' + first, rest, first === 'test' ? GO_TEST : { '-json': false });
       if (first === 'list') return only('go list', rest, GO_LIST);
       if (first === 'version') return only('go version', rest, {});
       if (first === 'env') return only('go env', rest, { '-json': false });
       return 'go 只放行 test、vet、list、version、env';
-    case 'cargo':
+    case 'cargo': {
       if (version && args.length === 1) return '';
-      return ['test', 'check', 'clippy', 'tree', 'metadata'].includes(first) ? only('cargo ' + first, rest, CARGO) : 'cargo 只放行 test、check、clippy、tree、metadata';
+      if (!['test', 'check', 'clippy', 'tree', 'metadata'].includes(first)) return 'cargo 只放行 test、check、clippy、tree、metadata';
+      const split = rest.indexOf('--');
+      const own = only('cargo ' + first, split < 0 ? rest : rest.slice(0, split), CARGO, word => /^[\w:.-]+$/.test(word));
+      if (own || split < 0) return own;
+      // After -- the words go to the test harness (cargo test) or the compiler (clippy) as their own options: only what
+      // chooses and reports, never what writes (--logfile, --emit, -o).
+      const after = rest.slice(split + 1);
+      if (first === 'test') return only('cargo test --', after, { '--nocapture': false, '--show-output': false, '--test-threads': true, '--exact': false, '--ignored': false,
+        '--include-ignored': false, '-q': false, '--quiet': false }, word => /^[\w:]+$/.test(word));
+      if (first === 'clippy') return only('cargo clippy --', after, { '-D': true, '-W': true, '-A': true }, () => false);
+      return 'cargo ' + first + ' 不能带 --';
+    }
     case 'make': return only('make', args, { '-k': false, '-s': false }, word => ['test', 'tests', 'check'].includes(word)) || (positional(args).length ? '' : 'make 只放行 test / check');
     case 'flutter': case 'dart':
       if (version && args.length === 1) return '';
