@@ -44,11 +44,11 @@ const long = (arg: string, name: string): boolean => {
   if (WHOLE.has(written) && written !== name) return false;
   return written.startsWith('--') && written.length >= 3 && name.startsWith(written);
 };
-/** `--name` (or an abbreviation of it), or a short option `-x` alone, glued to its value (`-xvalue`) or in a cluster (`-ax`). */
+/** `--name` (or an abbreviation of it), or a short option `-x` alone, glued to its value (`-xvalue`) or in a cluster (`-ax`, `-5x`: digits are options too). */
 const has = (args: readonly string[], ...names: string[]): boolean => args.some(arg => names.some(name => {
   if (name.startsWith('--')) return long(arg, name);
   if (arg === name) return true;
-  return /^-[A-Za-z]/.test(arg) && !arg.startsWith('--') && arg.slice(1).includes(name.slice(1));
+  return /^-[A-Za-z\d]/.test(arg) && !arg.startsWith('--') && arg.slice(1).includes(name.slice(1));
 }));
 const GIT_READ = new Set(['status', 'log', 'diff', 'show', 'blame', 'rev-parse', 'ls-files', 'ls-tree', 'grep', 'describe', 'shortlog', 'cat-file',
   'merge-base', 'rev-list', 'name-rev', 'count-objects', 'whatchanged', 'check-ignore', 'show-ref', 'for-each-ref', 'diff-tree', 'diff-index', 'diff-files']);
@@ -208,7 +208,7 @@ function tsc(args: readonly string[]): string {
 function searched(args: readonly string[], takes: string): string[] {
   const folders: string[] = [];
   // No pattern word when it is given by -e/-f (or --regexp/--file, abbreviated too), nor for `rg --files`.
-  let pattern = args.some(arg => /^-[a-zA-Z]*[ef]/.test(arg) && !arg.startsWith('--')) || has(args, '--regexp', '--file', '--files');
+  let pattern = args.some(arg => /^-[a-zA-Z\d]*[ef]/.test(arg) && !arg.startsWith('--')) || has(args, '--regexp', '--file', '--files');
   for (let at = 0; at < args.length; at += 1) {
     const arg = args[at] as string;
     if (arg.startsWith('-') && arg.length > 1) {
@@ -322,7 +322,7 @@ function simple(words: readonly Word[]): string {
   // Readers with a rule, which take wildcards like the others: nothing they are given can make them write.
   if (name === 'grep' || name === 'egrep' || name === 'fgrep') {
     // Searching down however it is written: -r, -R, --rec…, or any choice of what to do with folders (-d recurse, --directories …).
-    const down = args.some(arg => (/^-[a-zA-Z]*[rRd]/.test(arg) && !arg.startsWith('--'))) || has(args, '--recursive', '--dereference-recursive', '--directories');
+    const down = args.some(arg => (/^-[a-zA-Z\d]*[rRd]/.test(arg) && !arg.startsWith('--'))) || has(args, '--recursive', '--dereference-recursive', '--directories');
     return !down || searched(args, 'efmABCdD').every(local) ? '' : 'grep -r 往下搜的目录只能在项目里（往下搜会读到里面所有文件，包括密钥）';
   }
   // `env` and `$ENV` in a jq program print the environment: secrets.
@@ -355,7 +355,7 @@ function simple(words: readonly Word[]): string {
     // Nor searching down: the input could name any folder.
     const own = args.slice(at + 1, -1);
     const grep = ['grep', 'egrep', 'fgrep'].includes(target) && args.at(-1) === '--' && !simple(rest.slice(at, -1))
-      && !own.some(arg => (/^-[a-zA-Z]*[rRd]/.test(arg) && !arg.startsWith('--')) || has([arg], '--recursive', '--dereference-recursive', '--directories'));
+      && !own.some(arg => (/^-[a-zA-Z\d]*[rRd]/.test(arg) && !arg.startsWith('--')) || has([arg], '--recursive', '--dereference-recursive', '--directories'));
     return (READERS.has(target) && target !== 'cd') || grep ? '' : 'xargs 只放行接读文件的命令（cat、wc…），接 grep 要以 -- 结尾（xargs grep -l 词 --）';
   }
   // Expanded, a wildcard may become several words, landing where nothing checked them (`git -C r* log` → `git -C repo rm log`).
@@ -381,9 +381,9 @@ function simple(words: readonly Word[]): string {
     // `ps e` (BSD style, no dash) prints each process's environment: secrets.
     // (A BSD flag word is letters only, and not the value of the option before it, as `user` in `ps -u user`.)
     // (After an option that takes a value, a word is that value: `user` in `ps -u user`. `-e` and `-A` take none.)
-    case 'ps': return args.some((arg, at) => /^[a-zA-Z]+$/.test(arg) && arg.includes('e') && !/^-([oOpuUgGtCqs]|-(pid|ppid|user|format|sort|group|tty))$/.test(args[at - 1] ?? '')) || has(args, '--environment') ? 'ps e 会打出进程的环境变量（可能有密钥）' : '';
+    case 'ps': return args.some((arg, at) => /^[a-zA-Z\d]+$/.test(arg) && arg.includes('e') && !/^-([oOpuUgGtCqs]|-(pid|ppid|user|format|sort|group|tty))$/.test(args[at - 1] ?? '')) || has(args, '--environment') ? 'ps e 会打出进程的环境变量（可能有密钥）' : '';
     // Comparing folders down reads all of them: only the project's.
-    case 'diff': return (args.some(arg => /^-[a-zA-Z]*r/.test(arg) && !arg.startsWith('--')) || has(args, '--recursive')) && !positional(args).every(local) ? 'diff -r 只能比项目里的目录' : '';
+    case 'diff': return (args.some(arg => /^-[a-zA-Z\d]*r/.test(arg) && !arg.startsWith('--')) || has(args, '--recursive')) && !positional(args).every(local) ? 'diff -r 只能比项目里的目录' : '';
     case 'ss': return has(args, '-K', '--kill', '-D', '--diag') ? 'ss -K 会关掉连接，-D 会写文件' : '';
     case 'top': return args.some(arg => /^-[a-zA-Z\d]*b/.test(arg)) ? '' : 'top 只放行 -b（批处理）';
     case 'find': {
