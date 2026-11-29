@@ -70,7 +70,7 @@ const CONVERSATIONS = [
 
 /** sidebar.js loaded against a fake CF; returns it and what it called. */
 const load = ({ pins = [], conversations = CONVERSATIONS, archived = [], storage = {}, view = { name: 'chat', conversationId: 'today', projectId: 'dsh' } } = {}) => {
-  const calls = { go: [], rerender: 0, refreshArchived: 0, menus: [] };
+  const calls = { go: [], rerender: 0, refreshArchived: 0, menus: [], toasts: [] };
   const localStorage = { getItem: key => storage[key] ?? null, setItem: (key, value) => { storage[key] = String(value); } };
   const CF = {
     h,
@@ -80,6 +80,7 @@ const load = ({ pins = [], conversations = CONVERSATIONS, archived = [], storage
       sort: list => [...list].sort((a, b) => (pins.includes(a.id) ? pins.indexOf(a.id) : Infinity) - (pins.includes(b.id) ? pins.indexOf(b.id) : Infinity)),
     },
     togglePin: () => {},
+    toast: text => calls.toasts.push(text),
     daysAgo: iso => Number(String(iso).slice(1)),
     shortTime: iso => iso,
     fullTime: iso => iso,
@@ -179,11 +180,26 @@ test('choosing a project narrows the list to it and leaves its name off the rows
   assert.equal(oneLine.one('sub'), undefined);
 });
 
-test('a chip whose project is gone or stopped is turned off, not kept as a filter', () => {
-  const { sidebar, storage } = load({ storage: { 'cf.sidebar.project:b1': '"off"' } });
+test('a chip whose project is gone or stopped is turned off once the projects are known, and the user is told', () => {
+  const { sidebar, storage, calls } = load({ storage: { 'cf.sidebar.project:b1': '"off"' } });
   assert.equal(sidebar.project(), '');
   assert.equal(storage['cf.sidebar.project:b1'], '""');
+  assert.equal(calls.toasts.length, 1);
   assert.equal(ids(sidebar.list()).length, 9);
+  assert.equal(calls.toasts.length, 1, 'said once');
+});
+
+test('the chosen chip survives the sidebar drawn while the backend is still connecting', () => {
+  const { sidebar, storage, calls, CF } = load({ storage: { 'cf.sidebar.project:b1': '"dsh"' } });
+  const projects = CF.state.projects;
+  Object.assign(CF.state, { connected: false, projects: [] });
+  sidebar.list();
+  sidebar.chips();
+  assert.equal(storage['cf.sidebar.project:b1'], '"dsh"');
+  assert.equal(calls.toasts.length, 0);
+  Object.assign(CF.state, { connected: true, projects });
+  assert.equal(sidebar.project(), 'dsh');
+  assert.deepEqual([...ids(sidebar.list())].sort(), ['lead-wait', 'old', 'sched', 'today']);
 });
 
 test('right-clicking a chip pins, starts a conversation or opens the project', () => {

@@ -39,11 +39,15 @@
   /** Projects conversations can be had in: active chat projects, pinned first. */
   const chatProjects = () => CF.pins.sort(CF.state.projects.filter(item => item.chat && item.active));
 
-  /** The project chip that is on, or '' for 全部. A project that is gone or stopped chatting turns the chip off. */
+  /**
+   * The project chip that is on, or '' for 全部. Until the backend's projects are loaded the choice is kept
+   * but not applied; a project that is then gone or stopped chatting turns the chip off, said once.
+   */
   const project = () => {
     const id = read(projectKey(), '');
-    if (id && !chatProjects().some(item => item.id === id)) { write(projectKey(), ''); return ''; }
-    return id;
+    if (!id || chatProjects().some(item => item.id === id)) return id;
+    if (CF.state.connected) { write(projectKey(), ''); CF.toast('之前选的项目已不能对话，改看全部项目'); }
+    return '';
   };
   const setProject = id => { write(projectKey(), id); CF.app.rerender(); };
 
