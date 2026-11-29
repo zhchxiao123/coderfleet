@@ -53,7 +53,7 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'grep -rn TODO src', 'grep -rn -e foo -e bar .', 'grep -n x src/*.ts', 'rg -n token src', 'find src test -name x', 'find /workspace -maxdepth 2', 'jq .version package.json',
     'python3 -P -m unittest discover -s tests -p "test_*.py"',
     'git ls-files | xargs wc -l', 'grep -l TODO src/a.ts | xargs cat', 'find -L . -name "*.md" | xargs wc -l', 'timeout 60 find . -name x',
-    'grep -r -- pat src', 'node --test test/', 'node --test src/lead.test.mjs', 'pytest tests/test_a.py::t', 'dart test test/a_test.dart', 'git grep -5 TODO', 'grep -5n x a', 'diff -5 a b', 'ps -p 1', 'ss -4tlnp', 'diff a b', 'diff -ru src test', 'git diff --no-index a.txt b.txt', 'rg --files src', 'find -- . -name x', 'ps -u user', 'grep -rn --regexp=TODO src',
+    'python3 -P -m unittest discover -s tests -p \'test_*.py\'', 'python3 -P -m unittest discover -v -s test', 'pytest app/tests.py', 'node --test src/a-test.js', 'grep -r -- pat src', 'node --test test/', 'node --test src/lead.test.mjs', 'pytest tests/test_a.py::t', 'dart test test/a_test.dart', 'git grep -5 TODO', 'grep -5n x a', 'diff -5 a b', 'ps -p 1', 'ss -4tlnp', 'diff a b', 'diff -ru src test', 'git diff --no-index a.txt b.txt', 'rg --files src', 'find -- . -name x', 'ps -u user', 'grep -rn --regexp=TODO src',
     'git branch --color=always', 'ps aux', 'ps -ef', 'ps -e -o pid,cmd', 'ps -u user', 'ps -o pid,user', 'pytest tests/test_a.py::test_lead', 'cargo test lead::tests', 'grep "foo$" a', 'cat a 0</dev/null', 'find . -name x | xargs -n1 grep -l a --', 'ls ../*', 'git -C sub status', 'cd /workspace/src && ls', 'node --test /workspace/test/a.test.mjs', 'git config user.name', 'git branch -av', 'sed -n \'10,+5p\' a', 'ss -tlnp', 'netstat -tlnp',
     'node --test \'test/*.test.mjs\'', 'git diff -- \'src/*\'', 'tsc --noEmit -p tsconfig.json', 'mvn -q test -pl core', 'ls 2>/dev/null', 'git log --oneline \\\n  -5', 'git branch --contains abc --sort=-committerdate', 'hostname --fqdn', 'date +%F', 'type git', 'git -P log -1', 'git show HEAD@{1}', 'date -Iseconds', 'date -u +%s', 'grep -n \'a$\' a', 'cat src/*.ts', 'ls -d */',
   ];
@@ -131,6 +131,9 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'timeout 5 CI=./x', 'npm test -- node_modules/electron/install.js', 'npm test -- scripts/release.js', 'npx --no -- jest scripts/x.js', 'node --test src/inspect.js', 'node --test scripts/latest.js',
     'pytest tools/latest.py', 'dart test tool/attest.dart', 'cd node_modules/foo && npm test', 'cd node_modules/.bin && node --test vitest', 'python3 -m json.tool package.json', 'python3 -m pytest tests',
     'python -m unittest discover', 'python3 -P -m unittest tests.test_a', 'python3 -P -m unittest tests/test_lead.py', 'python3 -P -m http.server',
+    // discover from anywhere but a test folder, with any pattern or top; scripts that run tests rather than being one.
+    'python3 -P -m unittest discover', 'python3 -P -m unittest discover -s scripts -p \'*.py\'', 'python3 -P -m unittest discover -s scripts -t .', 'python3 -P -m unittest discover -s tests -t .',
+    'python3 -P -m unittest discover -s tests -p \'*.py\'', 'node --test scripts/run_tests.js', 'pytest tools/run-tests.py', 'node --test build-tests.js', 'dart test tool/gen_tests.dart',
     // Digits are options too, and may lead a cluster.
     'git grep -5O\'touch /tmp/x/PWNED\' hi', 'git grep -5Ovi x', 'ss -4D /tmp/out', 'grep -5r outsidesecret /tmp/x', 'grep -1R KEY /root/.ssh', 'diff -5r /root d2', 'ps e1', 'sort -1o out a',
     'pytest -q=c/tmp/x/evil.ini', 'python3 -P -m pytest -x=ocache_dir=/abs', 'python3 -P -m unittest discover -v=s/tmp/x', 'ps eww', 'ps auxe', 'ps --environment',

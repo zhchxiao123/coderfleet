@@ -169,8 +169,9 @@ const pathish = (word: string): boolean => local(word) && /[/.]/.test(word);
  */
 const testish = (word: string): boolean => local(word) && !word.split('/').includes('node_modules')
   && (/(^|\/)(tests?|__tests__|specs?|integration_test)(\/|$)/.test(word)
-    // Named as a test the usual ways: test_a.py, a_test.go, a.test.mjs, a.spec.ts (not inspect.js, latest.py).
-    || /(^|\/)((test|spec)s?[._-][^/]*|[^/]*[._-](test|spec)s?(\.[^/]*)?)$/i.test(word.replace(/::.*$/, '')));
+    // Named as a test the usual ways: test_a.py, a_test.go, a.test.mjs, a.spec.ts, tests.py (not inspect.js, latest.py,
+    // nor run_tests.js and the like, which run tests rather than being one).
+    || /(^|\/)((test|spec)[._-][^/]*|[^/]+[._-](test|spec)(\.[^/.]+)+|(tests?|specs?)\.[^/.]+)$/i.test(word.replace(/::.*$/, '')));
 
 /**
  * Why `args` are not all ones `tool` may be given: every option must be in `allowed` (a value taken
@@ -242,8 +243,14 @@ function python(name: string, args: readonly string[]): string {
   // unittest calls whatever callable it is named (`unittest venv.main` makes a venv), and with -P cannot import the
   // project's modules by name anyway: only discover, which finds the tests itself.
   if (module === 'unittest') {
-    return own[0] === 'discover' ? only('unittest discover', own.slice(1), { ...UNITTEST, '-s': 'path', '-t': 'path', '-p': true }, () => false)
-      : 'unittest 只放行 discover（python3 -P -m unittest discover -s tests）';
+    // discover imports every module its pattern matches and each package's __init__ on the way: only from a test folder
+    // (-s, required), no other top (-t), and a pattern that names tests.
+    if (own[0] !== 'discover') return 'unittest 只放行 discover（python3 -P -m unittest discover -s tests）';
+    const options = own.slice(1);
+    const value = (flag: string): string | undefined => options[options.indexOf(flag) + 1];
+    if (!options.includes('-s') || !testish(value('-s') ?? '') || !/(^|\/)(tests?|__tests__)(\/|$)/.test(value('-s') ?? '')) return 'unittest discover 要写 -s 测试目录（tests、test）';
+    if (options.includes('-p') && !/^(test[*_\w-]*|\*_test)\.py$/.test(value('-p') ?? '')) return 'unittest discover 的 -p 只能是测试文件名的模式（test*.py、*_test.py）';
+    return only('unittest discover', options, { ...UNITTEST, '-s': 'path', '-p': true }, () => false);
   }
   // json.tool's second file is where it writes: one file at most, or the input.
   if (module === 'json.tool') {
