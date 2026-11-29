@@ -39,7 +39,7 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'sleep 1; echo seen', 'cd sub && ls', 'cat port.txt && git rev-parse --abbrev-ref HEAD', 'head -c 3000 /dev/zero | tr "\\0" x', 'git status --short', 'git log --oneline -5',
     'git diff main...HEAD -- src', 'git show HEAD~1:src/a.ts', 'git -C /workspace --no-pager log -1', 'git -c safe.directory=\'*\' status', 'git blame src/a.ts', 'git branch -a', 'git branch --show-current',
     'git branch --contains abc', 'git tag -l', 'git remote -v', 'git stash list', 'git worktree list', 'git config --get user.name', 'git log @{u}..HEAD', 'git log --format=\'%h > %s\'',
-    'npm test', 'npm test -- --grep lead', 'npm run test:unit', 'pnpm test', 'yarn test', 'npx --no tsc --noEmit', 'tsc --noEmit -p .', 'node --test test/a.test.mjs', 'CI=1 npm test',
+    'npm test', 'npm test -- --grep=lead', 'npm run test:unit', 'pnpm test', 'yarn test', 'npx --no tsc --noEmit', 'tsc --noEmit -p .', 'node --test test/a.test.mjs', 'CI=1 npm test',
     'pytest -q', 'python3 -m pytest tests', 'go test ./...', 'go vet ./...', 'cargo test', 'cargo clippy', 'make test', 'flutter test', 'flutter analyze', 'dart analyze', './gradlew test',
     'npm test 2>&1 | tail -30', 'ls missing 2>/dev/null', 'git status >/dev/null && echo ok', 'jq .version package.json', 'diff a b', 'sort a | uniq -c', 'date', 'test -f a && cat a', '[ -d src ] && ls src',
     'wc -l < src/a.ts', 'sed -n \'/TODO/p\' src/a.ts', 'sed -n \'/start/,/end/p\' a', 'find . -name "*.ts" | xargs grep -l token', 'grep -rl x . | xargs -r wc -l',
@@ -49,6 +49,7 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'git diff --text a b', 'git reflog -n 5', 'git stash show -p', 'git config --list', 'git config --get-regexp alias', 'npx --no vitest run src/a.test.ts', 'du -sh * | sort -h', 'ls -d src/*/', 'git log @{2.days.ago}',
     'date -d yesterday', 'sed -n \'10,20p;30p\' a', 'python3 -m json.tool package.json', 'ls [ab]*', 'git reflog show -n 5 HEAD', 'git reflog -n 3',
     'python3 -m json.tool --indent 2 package.json', 'git log --output-indicator-new=+ -p -1', 'cd src && ls', 'cd node-app && npm test', 'go test ./...',
+    'top -bn1', 'git stash show -p stash@{1}', 'git tag -l -n5', 'pytest -xvs tests', 'git --version', 'git config get user.name', 'git config list', 'npm test -- --testNamePattern=lead test/a.test.mjs',
     'node --test test/*.test.mjs', 'git diff -- src/*', 'ls 2>/dev/null', 'git log --oneline \\\n  -5', 'git branch --contains abc --sort=-committerdate', 'hostname --fqdn', 'date +%F', 'type git', 'git -P log -1', 'git show HEAD@{1}', 'date -Iseconds', 'date -u +%s', 'grep -n \'a$\' a', 'cat src/*.ts', 'ls -d */',
   ];
   for (const command of allowed) assert.equal(checkOnly(command), '', command);
@@ -85,7 +86,7 @@ test('run_command runs only commands that look and check: an allowlist, with the
     // A backslash-newline joins lines; a quoted digit is a word, not a stream; abbreviated long options; a value that is an option.
     'ls \\\n#\'\ntouch PWN\n#\'', 'sort a \\\n-o out', 'find . \\\n-fprint fp', 'git branch \'7\'>/dev/null', 'uniq a \'1\'>/dev/null', 'git grep --open="mkdir zz" b',
     'git branch --set-upstream-t=tmp1', 'git branch --unset-u', 'sort --outp=out2 a', 'sort --compress-prog=x a', 'date --se=2020-01-01', 'date --s 2020-01-01', 'date 01011200',
-    'file --comp -m x', 'hostname --fil=x', 'npx --no jest -t --updateSnapshot', 'npm test -- -t -u', 'npx --no jest --maxWorkers --outputFile=r.json', 'npm test -- --grep', 'uniq *',
+    'file --comp -m x', 'hostname --fil=x', 'npx --no jest -t --updateSnapshot', 'npm test -- -t -u', 'npx --no jest --maxWorkers --outputFile=r.json', 'uniq *',
     // The input as a file name, a redirection run on into a word, a boolean given a value, git config's own options, wildcards that may expand to an option.
     'echo pwned | uniq - out.txt', 'echo hi >&2x', 'ls 2>&1x', 'tsc --noEmit false', 'npx --no tsc --noEmit false -p .', 'git config -f -l x.y val', 'git config --file --get x', 'git config --comment -l core.fsmonitor x',
     'find . -*', 'find . \'\'*', 'find . -[d]elete', 'sort -* a', 'echo $[1+2]', 'git log x@{a,b}', 'git log @{1..2}', 'npx --no vitest init browser', 'git branch --sort -committerdate',
@@ -97,6 +98,9 @@ test('run_command runs only commands that look and check: an allowlist, with the
     // Leaving the project before running tests, a path the tool expands itself, a program run by a reader.
     'cd .. && node --test evil.js', 'cd && npm test', 'cd - && npm test', 'cd /tmp && pytest', 'cd .? && node --test x.js', 'node --test \'{../evil.js,}\'', 'node --test \'{/abs/evil.js,}\'',
     'node --test .*/x.js', 'npm test -- init browser', 'npx --no jest init', 'rg --hostname-bin=./x.sh --hyperlink-format=default a f', 'rg --hostname-b=./x.sh a',
+    // npm, pnpm and yarn read their options as switches: the word after one goes to the script as a file.
+    'npm test -g /tmp/evil.test.mjs', 'npm test -t ../evil.test.mjs', 'npm run test -t /dev/stdin', 'pnpm test --grep /dev/stdin', 'yarn test -g /dev/stdin', 'npm test --maxWorkers ../../x.test.mjs',
+    'npm test -- --grep lead', 'npm run lint',
   ];
   for (const command of blocked) assert.notEqual(checkOnly(command), '', command);
   // The fixed rules come first, and are named as such.

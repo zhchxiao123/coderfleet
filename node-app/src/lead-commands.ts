@@ -55,6 +55,7 @@ const GIT_READ = new Set(['status', 'log', 'diff', 'show', 'blame', 'rev-parse',
   'merge-base', 'rev-list', 'name-rev', 'count-objects', 'whatchanged', 'check-ignore', 'show-ref', 'for-each-ref', 'diff-tree', 'diff-index', 'diff-files']);
 
 function git(args: readonly string[]): string {
+  if (args.length === 1 && args[0] === '--version') return '';
   let index = 0;
   // Options before the subcommand: where to look, and nothing that runs anything.
   while (index < args.length && args[index]?.startsWith('-')) {
@@ -78,14 +79,15 @@ function git(args: readonly string[]): string {
     // Listing branches and tags: only these options, and names only as patterns of --list.
     case 'branch': case 'tag': {
       const listed = has(rest, '--list') || rest.includes('-l');
-      return only('git ' + sub, rest, sub === 'branch' ? GIT_BRANCH : GIT_TAG, () => listed);
+      return only('git ' + sub, rest.map(arg => /^-n\d+$/.test(arg) ? '-n' : arg), sub === 'branch' ? GIT_BRANCH : GIT_TAG, () => listed);
     }
     case 'remote': return listing(list => !list.length || (list.length === 1 && list[0] === '-v') || (list.length === 2 && (list[0] === 'show' || list[0] === 'get-url') && !list[1]?.startsWith('-')), '查看远端（-v、show、get-url）');
-    case 'stash': return listing(list => (list.length === 1 && list[0] === 'list') || (list[0] === 'show' && !only('git stash show', list.slice(1), { '-p': false, '--stat': false, '--name-only': false })), 'stash list / show');
+    case 'stash': return listing(list => (list.length === 1 && list[0] === 'list') || (list[0] === 'show' && !only('git stash show', list.slice(1), { '-p': false, '--stat': false, '--name-only': false }, word => !word.startsWith('-'))), 'stash list / show');
     case 'worktree': return listing(list => list[0] === 'list' && list.slice(1).every(arg => arg === '--porcelain' || arg === '-v'), 'worktree list');
     // Reading the configuration: exactly `--list` / `-l`, or `--get`, `--get-all`, `--get-regexp` and one name.
-    case 'config': return listing(list => (list.length === 1 && (list[0] === '--list' || list[0] === '-l'))
-      || (list.length === 2 && ['--get', '--get-all', '--get-regexp'].includes(list[0] as string) && !list[1]?.startsWith('-')), '读配置（--list，或 --get 名字）');
+    // (`list` and `get NAME` are how newer git writes the same.)
+    case 'config': return listing(list => (list.length === 1 && ['--list', '-l', 'list'].includes(list[0] as string))
+      || (list.length === 2 && ['--get', '--get-all', '--get-regexp', 'get'].includes(list[0] as string) && !list[1]?.startsWith('-')), '读配置（--list，或 --get 名字）');
     case 'submodule': return listing(list => list[0] === 'status' && list.slice(1).every(arg => arg === '--recursive'), 'submodule status');
     // Only `git reflog [options]` or `git reflog show [options] [ref]`: any other first word may be one of its commands (drop, expire…).
     case 'reflog': return listing(list => !only('git reflog', list[0] === 'show' ? list.slice(1) : list, { '-n': true, '--date': true, '--format': true, '--oneline': false },
@@ -108,6 +110,8 @@ const TEST_FILTERS: Options = {
   '--silent': false, '-s': false, '--grep': true, '-g': true, '-t': true, '--testNamePattern': true, '--test-name-pattern': true, '--run': false, '--bail': false,
   '--verbose': false, '--passWithNoTests': false, '--runInBand': false, '-i': false, '--ci': false, '--maxWorkers': true, '--testTimeout': true, '--color': false, '--no-color': false, '--colors': false,
 };
+/** TEST_FILTERS as switches: for npm, pnpm and yarn, which do not read a value after them. */
+const SWITCHES: Options = Object.fromEntries(Object.keys(TEST_FILTERS).map(name => [name, false]));
 const NPM_LS: Options = { '--depth': true, '--all': false, '-a': false, '--json': false, '--parseable': false, '-p': false, '--long': false, '-l': false, '--omit': true };
 const NODE_TEST: Options = { '--test': false, '--test-name-pattern': true, '--test-skip-pattern': true, '--test-only': false, '--test-concurrency': true, '--test-timeout': true, '--no-warnings': false, '--enable-source-maps': false };
 const PYTEST: Options = {
@@ -174,6 +178,9 @@ function only(tool: string, args: readonly string[], allowed: Options, plain: (w
   return '';
 }
 
+/** pytest's switches written together (`-xvs`) as they are one by one. */
+const clusters = (args: readonly string[]): string[] => args.flatMap(arg => /^-[qvxs]{2,}$/.test(arg) && arg !== '-vv' ? [...arg.slice(1)].map(letter => '-' + letter) : [arg]);
+
 function tsc(args: readonly string[]): string {
   return only('tsc', args, TSC, word => local(word) && /\.[cm]?tsx?$/.test(word)) || (args.includes('--noEmit') ? '' : 'tsc 只放行 --noEmit');
 }
@@ -190,7 +197,9 @@ function tests(name: string, args: readonly string[]): string | undefined {
       const run = first === 'run' || first === 'run-script';
       const script = run ? args[1] ?? '' : first;
       if (!['test', 't'].includes(first) && !((run || name === 'yarn') && /^(test|check|typecheck)(:[\w:-]+)?$/.test(script))) return name + ' 只放行跑测试（test、run test*、run check / typecheck）和 ls';
-      return only(name, run ? args.slice(2) : rest, TEST_FILTERS, pathish);
+      // npm reads the options before `--` itself, as switches without a value; the script gets every other word.
+      // So no word is taken as an option's value here: each one must be a path (`--testNamePattern=…` passes a value).
+      return only(name, run ? args.slice(2) : rest, SWITCHES, pathish) && name + ' 跑测试时每个词都要是项目里的路径；给选项传值请写成 --选项=值';
     }
     case 'npx': {
       // Without `--no`, npx downloads and runs a package of that name when the project has none.
@@ -207,10 +216,10 @@ function tests(name: string, args: readonly string[]): string | undefined {
     case 'node':
       if (version && args.length === 1) return '';
       return first === '--test' ? only('node', args, NODE_TEST) : 'node 只放行 --test 和 --version';
-    case 'pytest': return only('pytest', args, PYTEST);
+    case 'pytest': return only('pytest', clusters(args), PYTEST);
     case 'python': case 'python3':
       if (version && args.length === 1) return '';
-      if (first === '-m' && args[1] === 'pytest') return only('pytest', args.slice(2), PYTEST);
+      if (first === '-m' && args[1] === 'pytest') return only('pytest', clusters(args.slice(2)), PYTEST);
       if (first === '-m' && args[1] === 'unittest') return only('unittest', args.slice(2), UNITTEST);
       // json.tool's second file is where it writes: one file at most, or the input.
       if (first === '-m' && args[1] === 'json.tool') {
@@ -294,7 +303,7 @@ function simple(words: readonly Word[]): string {
     case 'rg': return has(args, '--pre', '--pre-glob', '--hostname-bin') ? 'rg --pre / --hostname-bin 会运行别的程序' : '';
     // Only into a folder of the project: tests run from elsewhere would run what is not the project's.
     case 'cd': return args.length === 1 && !rest[0]?.wild && local(args[0] as string) && !(args[0] as string).startsWith('-') ? '' : 'cd 只能进项目里的子目录（相对路径）';
-    case 'top': return args.includes('-b') ? '' : 'top 只放行 -b（批处理）';
+    case 'top': return args.some(arg => /^-[a-zA-Z\d]*b/.test(arg)) ? '' : 'top 只放行 -b（批处理）';
     case 'find': {
       const bad = args.find(arg => ['-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fprintf', '-fls'].includes(arg));
       return bad ? 'find ' + bad + ' 会改文件或运行别的命令' : '';
