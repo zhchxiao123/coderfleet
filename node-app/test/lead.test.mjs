@@ -43,7 +43,9 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'pytest -q', 'python3 -m pytest tests', 'go test ./...', 'go vet ./...', 'cargo test', 'cargo clippy', 'make test', 'flutter test', 'flutter analyze', 'dart analyze', './gradlew test',
     'npm test 2>&1 | tail -30', 'ls missing 2>/dev/null', 'git status >/dev/null && echo ok', 'jq .version package.json', 'diff a b', 'sort a | uniq -c', 'date', 'test -f a && cat a', '[ -d src ] && ls src',
     'wc -l < src/a.ts', 'sed -n \'/TODO/p\' src/a.ts', 'sed -n \'/start/,/end/p\' a', 'find . -name "*.ts" | xargs grep -l token', 'grep -rl x . | xargs -r wc -l',
-    'timeout 60 npm test', 'command -v node', 'type git', 'git -P log -1', 'git show HEAD@{1}', 'date -Iseconds', 'date -u +%s', 'grep -n \'a$\' a', 'cat src/*.ts', 'ls -d */',
+    'timeout 60 npm test', 'command -v node', 'npx vitest run src/a.test.ts', 'npx jest -t "parses dates"', 'pytest -x -k "lead and not slow" tests/test_a.py', 'go test -run TestLead -count=1 ./node/...',
+    'cargo test -p core -- --nocapture', 'mvn -q test -Dtest=LeadTest', './gradlew test --tests LeadTest', 'node --test --test-name-pattern="restart" test/lead.test.mjs', 'npm ls --depth=0',
+    'python3 -m unittest -v tests.test_a', 'echo a#b', 'type git', 'git -P log -1', 'git show HEAD@{1}', 'date -Iseconds', 'date -u +%s', 'grep -n \'a$\' a', 'cat src/*.ts', 'ls -d */',
   ];
   for (const command of allowed) assert.equal(checkOnly(command), '', command);
   const blocked = [
@@ -70,6 +72,12 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'pytest -p evil', 'python3 -m pytest -o cache_dir=x', 'sort --compress-program=sh a', 'cargo test --config x', 'cargo test -Zunstable-options', 'tsc --noEmit --init', 'tsc --noEmit --incremental',
     'npx tsc --noEmit -b', 'npm test -- -u', 'npx jest --updateSnapshot', 'npx vitest -u', 'npx jest --outputFile=r.json', 'flutter test --update-goldens', 'xxd a b', 'tree -R', 'file -C -m x',
     'awk \'{print $1}\' a', 'printenv',
+    // Where the shell and a reading of the words part ways: comments, quoted names read from.
+    'cat x #\'\ntouch PWN1\n#\'', 'ls # x', 'cat <\'nofile;echo x\' ; touch PWN2 \\\'', 'wc -l < "a b"',
+    // Test tools take only filters and how much to print.
+    'node --test --test-reporter-destination=out.txt', 'node --test --redirect-warnings=w.txt', 'node --test --test-update-snapshots', 'node --test --cpu-prof',
+    'mvn test exec:exec -Dexec.executable=touch', './gradlew test --init-script x', 'gradle test clean', 'go test -ldflags=-extld=x ./...', 'go vet -vettool=/usr/bin/touch ./...',
+    'npm test -- --update-snapshot', 'pytest --log-file=F', 'npx tsc --noEmit --generateCpuProfile F', 'dart test --file-reporter=json:F', 'go test -mod=mod ./...',
   ];
   for (const command of blocked) assert.notEqual(checkOnly(command), '', command);
   // The fixed rules come first, and are named as such.

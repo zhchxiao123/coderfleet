@@ -14,7 +14,8 @@
 //
 // Running tests runs the project's own code: that is what checking it means, and a test that writes
 // files (a build, a snapshot) writes them. What is refused is what turns a check into a change on
-// purpose: updating snapshots, writing reports, loading code from the command line.
+// purpose: so each test tool takes only a short list of options (filters, how much to print), not
+// updating snapshots, writing reports or loading code from the command line.
 
 /** One word of a command: its text after quote removal, and whether an unquoted wildcard is in it. */
 interface Word { readonly text: string; readonly glob: boolean }
@@ -37,9 +38,6 @@ const has = (args: readonly string[], ...names: string[]): boolean => args.some(
   if (arg === name) return true;
   return /^-[A-Za-z]/.test(arg) && !arg.startsWith('--') && arg.slice(1).includes(name.slice(1));
 }));
-/** Options that update, report into files or load code, refused for every test runner. */
-const TEST_WRITES = /^(-u|--update\w*|--output-?[fF]ile.*|--watch\w*|--write.*|--update-goldens|--require|--import|--loader|--experimental-loader|-r|--eval|-e|--print|-p)(=.*)?$/;
-
 const GIT_READ = new Set(['status', 'log', 'diff', 'show', 'blame', 'rev-parse', 'ls-files', 'ls-tree', 'grep', 'describe', 'shortlog', 'cat-file',
   'merge-base', 'rev-list', 'name-rev', 'count-objects', 'whatchanged', 'check-ignore', 'show-ref', 'for-each-ref', 'diff-tree', 'diff-index', 'diff-files']);
 
@@ -76,52 +74,115 @@ function git(args: readonly string[]): string {
   }
 }
 
+/** Options a test tool may be given: `true` for those that take a value (`-k expr` or `-k=expr`). */
+type Options = Readonly<Record<string, boolean>>;
+const TEST_FILTERS: Options = {
+  '--silent': false, '-s': false, '--grep': true, '-g': true, '-t': true, '--testNamePattern': true, '--test-name-pattern': true, '--run': false, '--bail': false,
+  '--verbose': false, '--passWithNoTests': false, '--runInBand': false, '-i': false, '--ci': false, '--maxWorkers': true, '--testTimeout': true, '--color': false, '--no-color': false, '--colors': false,
+};
+const NPM_LS: Options = { '--depth': true, '--all': false, '-a': false, '--json': false, '--parseable': false, '-p': false, '--long': false, '-l': false, '--omit': true };
+const NODE_TEST: Options = { '--test': false, '--test-name-pattern': true, '--test-skip-pattern': true, '--test-only': false, '--test-concurrency': true, '--test-timeout': true, '--no-warnings': false, '--enable-source-maps': false };
+const PYTEST: Options = {
+  '-q': false, '-v': false, '-vv': false, '-x': false, '-k': true, '-m': true, '--tb': true, '-s': false, '--lf': false, '--ff': false, '--last-failed': false, '--failed-first': false,
+  '--maxfail': true, '-ra': false, '-rA': false, '--no-header': false, '--co': false, '--collect-only': false, '-n': true, '--durations': true, '--exitfirst': false, '--quiet': false, '--verbose': false,
+  '--strict-markers': false, '--disable-warnings': false,
+};
+const UNITTEST: Options = { '-v': false, '-q': false, '-f': false, '-k': true, '-b': false };
+const GO_TEST: Options = {
+  '-v': false, '-run': true, '-skip': true, '-count': true, '-race': false, '-short': false, '-timeout': true, '-failfast': false, '-cover': false, '-json': false, '-p': true,
+  '-bench': true, '-benchmem': false, '-benchtime': true, '-tags': true, '-shuffle': true, '-parallel': true, '-cpu': true,
+};
+const GO_LIST: Options = { '-f': true, '-json': false, '-m': false, '-deps': false, '-test': false, '-e': false };
+const CARGO: Options = {
+  '-p': true, '--package': true, '--all': false, '--workspace': false, '--lib': false, '--bins': false, '--tests': false, '--test': true, '--release': false, '--all-features': false,
+  '--features': true, '-F': true, '--no-default-features': false, '-q': false, '--quiet': false, '--all-targets': false, '--locked': false, '--offline': false, '--frozen': false,
+  '--nocapture': false, '--test-threads': true, '--exact': false, '--ignored': false, '--include-ignored': false, '--no-fail-fast': false, '-D': true, '-W': true, '-A': true,
+  '--message-format': true, '--depth': true, '--format-version': true, '--no-deps': false,
+};
+const DART: Options = {
+  '--name': true, '--plain-name': true, '-n': true, '--reporter': true, '-r': true, '--fatal-infos': false, '--no-fatal-infos': false, '--fatal-warnings': false, '--no-fatal-warnings': false,
+  '--no-pub': false, '--concurrency': true, '-j': true, '--tags': true, '-t': true, '--exclude-tags': true, '-x': true,
+};
+const MVN: Options = { '-q': false, '-B': false, '-o': false, '--offline': false, '-pl': true, '-am': false, '-fae': false, '--fail-at-end': false, '-e': false };
+const GRADLE: Options = { '--tests': true, '-q': false, '--quiet': false, '--info': false, '-i': false, '--offline': false, '--console': true, '--continue': false, '--stacktrace': false };
+const TSC: Options = {
+  '--noEmit': false, '-p': true, '--project': true, '--pretty': false, '--skipLibCheck': false, '--listFiles': false, '--extendedDiagnostics': false, '--diagnostics': false,
+  '--strict': false, '--noErrorTruncation': false,
+};
+
+/**
+ * Why `args` are not all ones `tool` may be given: every option must be in `allowed` (a value taken
+ * as the next word or after `=`); words that are not options are let through when `plain` says so.
+ */
+function only(tool: string, args: readonly string[], allowed: Options, plain: (word: string) => boolean = () => true): string {
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] as string;
+    if (arg === '--') continue;
+    if (!arg.startsWith('-')) {
+      if (!plain(arg)) return tool + ' 不能带 ' + arg;
+      continue;
+    }
+    const name = arg.split('=')[0] as string;
+    if (!(name in allowed)) return tool + ' 的选项 ' + name + ' 不在白名单里（跑测试只放行筛选、输出详略这类选项）';
+    if (allowed[name] && !arg.includes('=')) index += 1;
+  }
+  return '';
+}
+
 function tsc(args: readonly string[]): string {
-  const bad = args.find(arg => /^(--init|-b|--build|--incremental|-i|--tsBuildInfoFile|--generateTrace|--watch|-w|--outFile|--outDir|--declarationDir)(=.*)?$/.test(arg));
-  if (bad) return 'tsc 的 ' + bad + ' 会写文件';
-  return args.includes('--noEmit') ? '' : 'tsc 只放行 --noEmit';
+  return only('tsc', args, TSC) || (args.includes('--noEmit') ? '' : 'tsc 只放行 --noEmit');
 }
 
-/** `args`: pytest's (undefined when python is not running pytest or unittest); `version`: only asked its version. */
-function pytest(name: string, args: readonly string[] | undefined, version: boolean): string {
-  if (version) return '';
-  if (!args) return name + ' 只放行 -m pytest / -m unittest';
-  const bad = args.find(arg => /^(--basetemp|--junit-?xml|--result-?log|-p|-o|-c|--override-ini|--pastebin|--debug|--confcutdir|--rootdir|--cache-clear|--snapshot-update|--update-snapshots)(=.*)?$/.test(arg) || /^-[pco]./.test(arg));
-  return bad ? name + ' 的 ' + bad + ' 会写文件、加载插件或改配置' : '';
-}
-
-/** Running a project's tests (or a type check without output): what each tool may be asked; undefined for what is not a test tool. */
+/** Running a project's tests (or a type check without output): each tool, with what it may be asked; undefined for what is not a test tool. */
 function tests(name: string, args: readonly string[]): string | undefined {
   const first = args[0] ?? '';
-  const ok = (allowed: boolean, what: string): string => allowed ? '' : name + ' 只放行 ' + what;
-  const writes = args.find(arg => TEST_WRITES.test(arg));
-  const guarded = (why: string): string => writes ? name + ' 的 ' + writes + ' 会改文件、写报告或加载命令行里的代码' : why;
+  const rest = args.slice(1);
+  const version = first === '-v' || first === '--version' || first === '-V';
   switch (name) {
     case 'npm': case 'pnpm': case 'yarn': {
-      const script = first === 'run' || first === 'run-script' ? args[1] ?? '' : first;
-      const named = /^(test|check|typecheck)(:[\w:-]+)?$/.test(script);
-      return guarded(ok(['test', 't', 'ls', 'list', '-v', '--version'].includes(first) || ((first === 'run' || first === 'run-script') && named) || (name === 'yarn' && named),
-        '跑测试（test、run test*、run check / typecheck）和 ls'));
+      if (version && args.length === 1) return '';
+      if (first === 'ls' || first === 'list') return only(name, rest, NPM_LS);
+      const run = first === 'run' || first === 'run-script';
+      const script = run ? args[1] ?? '' : first;
+      if (!['test', 't'].includes(first) && !((run || name === 'yarn') && /^(test|check|typecheck)(:[\w:-]+)?$/.test(script))) return name + ' 只放行跑测试（test、run test*、run check / typecheck）和 ls';
+      return only(name, run ? args.slice(2) : rest, TEST_FILTERS);
     }
-    case 'npx': return first === 'tsc' ? tsc(args.slice(1)) : guarded(ok(first === 'vitest' || first === 'jest', 'tsc --noEmit、vitest、jest'));
+    case 'npx':
+      if (first === 'tsc') return tsc(rest);
+      if (first === 'vitest' || first === 'jest') return only(first, rest, TEST_FILTERS, word => word === 'run' || !word.includes('='));
+      return 'npx 只放行 tsc --noEmit、vitest、jest';
     case 'tsc': return tsc(args);
-    case 'node': return guarded(ok(first === '--test' || first === '-v' || first === '--version', '--test 和 --version'));
-    case 'python': case 'python3': return pytest(name, first === '-m' && ['pytest', 'unittest'].includes(args[1] ?? '') ? args.slice(2) : undefined, first === '--version' || first === '-V');
-    case 'pytest': return pytest(name, args, false);
-    case 'go': {
-      const bad = args.find(arg => /^-{1,2}(exec|toolexec|o|c|outputdir|\w*profile|trace|overlay|modfile|pgo)(=.*)?$/.test(arg));
-      if (bad) return 'go 的 ' + bad + ' 会写文件或运行别的程序';
-      return ok(['test', 'vet', 'version', 'list', 'env'].includes(first) && !(first === 'env' && (args.includes('-w') || args.includes('-u'))), 'test、vet、version、list、env');
+    case 'node':
+      if (version && args.length === 1) return '';
+      return first === '--test' ? only('node', args, NODE_TEST) : 'node 只放行 --test 和 --version';
+    case 'pytest': return only('pytest', args, PYTEST);
+    case 'python': case 'python3':
+      if (version && args.length === 1) return '';
+      if (first === '-m' && args[1] === 'pytest') return only('pytest', args.slice(2), PYTEST);
+      if (first === '-m' && args[1] === 'unittest') return only('unittest', args.slice(2), UNITTEST);
+      return name + ' 只放行 -m pytest / -m unittest';
+    case 'go':
+      if (first === 'test' || first === 'vet') return only('go ' + first, rest, first === 'test' ? GO_TEST : { '-json': false });
+      if (first === 'list') return only('go list', rest, GO_LIST);
+      if (first === 'version') return only('go version', rest, {});
+      if (first === 'env') return only('go env', rest, { '-json': false });
+      return 'go 只放行 test、vet、list、version、env';
+    case 'cargo':
+      if (version && args.length === 1) return '';
+      return ['test', 'check', 'clippy', 'tree', 'metadata'].includes(first) ? only('cargo ' + first, rest, CARGO) : 'cargo 只放行 test、check、clippy、tree、metadata';
+    case 'make': return only('make', args, { '-k': false, '-s': false }, word => ['test', 'tests', 'check'].includes(word)) || (positional(args).length ? '' : 'make 只放行 test / check');
+    case 'flutter': case 'dart':
+      if (version && args.length === 1) return '';
+      return first === 'test' || first === 'analyze' ? only(name + ' ' + first, rest, DART) : name + ' 只放行 test、analyze';
+    case 'mvn': {
+      if (version && args.length === 1) return '';
+      const property = (arg: string): boolean => /^-D(test|failIfNoTests|surefire\.failIfNoSpecifiedTests)=[\w.#*,-]*$/.test(arg);
+      if (!args.includes('test')) return 'mvn 只放行 test';
+      return only('mvn', args.filter(arg => !property(arg)), MVN, word => word === 'test');
     }
-    case 'cargo': {
-      const bad = args.find(arg => /^(--fix|--config|-Z.*|--target-dir|--out-dir|--artifact-dir)(=.*)?$/.test(arg));
-      if (bad) return 'cargo 的 ' + bad + ' 会改文件或换配置';
-      return ok(['test', 'check', 'clippy', 'tree', 'metadata', '--version'].includes(first), 'test、check、clippy、tree');
-    }
-    case 'make': return ok(positional(args).length > 0 && positional(args).every(target => ['test', 'tests', 'check'].includes(target)) && args.every(arg => !arg.startsWith('-') || arg === '-k' || arg === '-s'), 'test / check');
-    case 'flutter': case 'dart': return guarded(ok(['test', 'analyze', '--version'].includes(first), 'test、analyze'));
-    case 'mvn': return ok(first === 'test' || first === '-v' || first === '--version', 'test');
-    case 'gradle': case './gradlew': return ok(first === 'test' || first === 'check', 'test、check');
+    case 'gradle': case './gradlew':
+      if (!positional(args).some(task => task === 'test' || task === 'check')) return name + ' 只放行 test、check';
+      return only(name, args, GRADLE, word => word === 'test' || word === 'check');
     default: return undefined;
   }
 }
@@ -251,6 +312,8 @@ export function checkOnly(command: string): string {
       add(char); index += 1; continue;
     }
     if (char === ' ' || char === '\t') { end(); index += 1; continue; }
+    // A comment hides what follows from the shell but not from this reading: refused.
+    if (char === '#' && word === undefined) return '用了注释（#），检查的和执行的会不一样';
     if (char === '\n' || char === ';') { next(); index += 1; continue; }
     if (char === '|') { next(); index += after === '|' ? 2 : 1; continue; }
     if (char === '&') {
@@ -276,7 +339,7 @@ export function checkOnly(command: string): string {
       while (command[index] === ' ') index += 1;
       const start = index;
       while (index < command.length && !/[\s;|&<>]/.test(command[index] as string)) index += 1;
-      if (/[$`{*?[]/.test(command.slice(start, index))) return '读入的文件名要写成普通路径';
+      if (!/^[\w./@:+,=~-]+$/.test(command.slice(start, index))) return '读入的文件名要写成普通路径（不带引号和特殊字符）';
       continue;
     }
     if (char === '>') {
