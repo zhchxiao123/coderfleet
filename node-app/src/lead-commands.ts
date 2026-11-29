@@ -28,7 +28,7 @@ const ASSIGNABLE = new Set(['CI', 'NODE_ENV', 'FORCE_COLOR', 'NO_COLOR', 'TZ', '
 const READERS = new Set([
   'cat', 'head', 'tail', 'ls', 'wc', 'stat', 'du', 'df', 'pwd', 'echo', 'diff', 'cmp', 'comm', 'nl', 'cut', 'tr',
   'basename', 'dirname', 'realpath', 'readlink', 'which', 'true', 'false', 'test', '[', 'sleep', 'uptime', 'free', 'pgrep',
-  'id', 'whoami', 'uname', 'nproc', 'lsof', 'jq', 'grep', 'egrep', 'fgrep', 'column', 'fold', 'expand', 'md5sum', 'sha1sum',
+  'id', 'whoami', 'uname', 'nproc', 'lsof', 'column', 'fold', 'expand', 'md5sum', 'sha1sum',
   'sha256sum', 'cksum', 'od', 'hexdump', 'strings', 'tac', 'rev', 'seq', 'netstat',
 ]);
 
@@ -198,6 +198,27 @@ function tsc(args: readonly string[]): string {
   return only('tsc', args, TSC, word => local(word) && /\.[cm]?tsx?$/.test(word)) || (args.includes('--noEmit') ? '' : 'tsc 只放行 --noEmit');
 }
 
+/**
+ * The folders a search goes down into, for grep -r and rg: every word but the pattern and options' values. `takes`: its
+ * short options that take a value. Searching down a folder reads every file in it, secrets too (~/.ssh, ~/.claude):
+ * only the project's folders may be searched so.
+ */
+function searched(args: readonly string[], takes: string): string[] {
+  const folders: string[] = [];
+  let pattern = args.some(arg => /^-[a-zA-Z]*[ef]/.test(arg) && !arg.startsWith('--') || /^--(regexp|file)\b/.test(arg));
+  for (let at = 0; at < args.length; at += 1) {
+    const arg = args[at] as string;
+    if (arg.startsWith('-') && arg.length > 1) {
+      // A short option that takes a value, written alone (`-e pat`), takes the next word.
+      if (!arg.startsWith('--') && takes.includes(arg.slice(-1)) && arg.length === 2) at += 1;
+      continue;
+    }
+    if (!pattern) { pattern = true; continue; }
+    folders.push(arg);
+  }
+  return folders;
+}
+
 /** Running a project's tests (or a type check without output): each tool, with what it may be asked; undefined for what is not a test tool. */
 function tests(name: string, args: readonly string[]): string | undefined {
   const first = args[0] ?? '';
@@ -289,6 +310,13 @@ function simple(words: readonly Word[]): string {
   if (rest.some(word => word.wild && (word.text.startsWith('~') || word.text.split('/').some(part => part.startsWith('.') && part !== '.' && part !== '..'))))
     return '带通配符的路径不能进隐藏目录或 ~（可能读到密钥文件）；写出具体文件名';
   if (READERS.has(name)) return '';
+  // Readers with a rule, which take wildcards like the others: nothing they are given can make them write.
+  if (name === 'grep' || name === 'egrep' || name === 'fgrep') {
+    const down = args.some(arg => (/^-[a-zA-Z]*[rR]/.test(arg) && !arg.startsWith('--')) || /^--(recursive|dereference-recursive|directories=recurse)/.test(arg));
+    return !down || searched(args, 'efmABCdD').every(local) ? '' : 'grep -r 往下搜的目录只能在项目里（往下搜会读到里面所有文件，包括密钥）';
+  }
+  // `env` and `$ENV` in a jq program print the environment: secrets.
+  if (name === 'jq') return args.some(arg => /\benv\b|\$ENV/.test(arg)) ? 'jq 的 env / $ENV 会打出环境变量（可能有密钥）' : '';
   // Wrappers: the command they run is checked in their place.
   if (name === 'timeout') {
     let at = 0;
@@ -310,7 +338,9 @@ function simple(words: readonly Word[]): string {
     const target = args[at] ?? '';
     if (rest.slice(0, at + 1).some(word => word.wild)) return 'xargs 自己的参数里不能有通配符';
     // What it is given comes from the input, any name at all: only commands no argument can make write.
-    return READERS.has(target) && target !== 'cd' ? '' : 'xargs 只放行接读文件的命令（grep、cat、wc…）';
+    // grep too, but not searching down: the input could name any folder (`echo ~/.ssh | xargs grep -r …`).
+    const grep = ['grep', 'egrep', 'fgrep'].includes(target) && !args.slice(at + 1).some(arg => (/^-[a-zA-Z]*[rR]/.test(arg) && !arg.startsWith('--')) || /^--(recursive|dereference-recursive|directories)/.test(arg));
+    return (READERS.has(target) && target !== 'cd') || grep ? '' : 'xargs 只放行接读文件的命令（grep、cat、wc…），grep 不能带 -r';
   }
   // Expanded, a wildcard may become several words, landing where nothing checked them (`git -C r* log` → `git -C repo rm log`).
   if (rest.some(word => word.wild)) return name + ' 的参数里有不加引号的通配符：展开后可能变成好几个词或选项；加上引号交给命令自己匹配（比如 git 的路径、node --test \'test/*.mjs\'）';
@@ -327,7 +357,9 @@ function simple(words: readonly Word[]): string {
       '-I': false, '--all-ip-addresses': false, '-A': false, '--all-fqdns': false, '-a': false, '--alias': false }, () => false) ? 'hostname 只放行显示（-f、-s、-i…），带名字会改主机名' : '';
     case 'tree': return has(args, '-o', '-R') ? 'tree -o / -R 会写文件' : '';
     case 'file': return has(args, '-C', '--compile') ? 'file -C 会写文件' : '';
-    case 'rg': return has(args, '--pre', '--pre-glob', '--hostname-bin') ? 'rg --pre / --hostname-bin 会运行别的程序' : '';
+    case 'rg':
+      if (has(args, '--pre', '--pre-glob', '--hostname-bin')) return 'rg --pre / --hostname-bin 会运行别的程序';
+      return searched(args, 'efgtTmABCMj').every(local) ? '' : 'rg 往下搜的目录只能在项目里（往下搜会读到里面所有文件，包括密钥）';
     // Only into a folder of the project: tests run from elsewhere would run what is not the project's.
     case 'cd': return args.length === 1 && !rest[0]?.wild && local(args[0] as string) && !(args[0] as string).startsWith('-') ? '' : 'cd 只能进项目里的子目录（相对路径，或 /workspace 下面）';
     // `ps e` (BSD style, no dash) prints each process's environment: secrets.
@@ -336,6 +368,9 @@ function simple(words: readonly Word[]): string {
     case 'ss': return has(args, '-K', '--kill', '-D', '--diag') ? 'ss -K 会关掉连接，-D 会写文件' : '';
     case 'top': return args.some(arg => /^-[a-zA-Z\d]*b/.test(arg)) ? '' : 'top 只放行 -b（批处理）';
     case 'find': {
+      // The folders before the expression are searched down: only the project's (see grep -r).
+      const roots = args.slice(0, Math.max(0, args.findIndex(arg => /^[-(!]/.test(arg)))).concat(args.findIndex(arg => /^[-(!]/.test(arg)) < 0 ? args : []);
+      if (!roots.every(local)) return 'find 往下找的目录只能在项目里（往下找再交给读命令，会读到里面的密钥）';
       const bad = args.find(arg => ['-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fprintf', '-fls'].includes(arg));
       return bad ? 'find ' + bad + ' 会改文件或运行别的命令' : '';
     }

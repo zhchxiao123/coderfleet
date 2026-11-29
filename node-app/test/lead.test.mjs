@@ -50,6 +50,7 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'date -d yesterday', 'sed -n \'10,20p;30p\' a', 'python3 -m json.tool package.json', 'ls [ab]*', 'git reflog show -n 5 HEAD', 'git reflog -n 3',
     'python3 -m json.tool --indent 2 package.json', 'git log --output-indicator-new=+ -p -1', 'cd src && ls', 'cd node-app && npm test', 'go test ./...',
     'top -bn1', 'git stash show -p stash@{1}', 'git tag -l -n5', 'pytest -xvs tests', 'git --version', 'git config get user.name', 'git config list', 'npm test -- --testNamePattern=lead test/a.test.mjs',
+    'grep -rn TODO src', 'grep -rn -e foo -e bar .', 'grep -n x src/*.ts', 'rg -n token src', 'find src test -name x', 'find /workspace -maxdepth 2', 'jq .version package.json',
     'git branch --color=always', 'ps aux', 'ps -ef', 'ps -e -o pid,cmd', 'ps -u user', 'ps -o pid,user', 'pytest tests/test_a.py::test_lead', 'cargo test lead::tests', 'grep "foo$" a', 'cat a 0</dev/null', 'find . -name x | xargs -n1 grep -l a', 'ls ../*', 'git -C sub status', 'cd /workspace/src && ls', 'node --test /workspace/test/a.test.mjs', 'git config user.name', 'git branch -av', 'sed -n \'10,+5p\' a', 'ss -tlnp', 'netstat -tlnp',
     'node --test \'test/*.test.mjs\'', 'git diff -- \'src/*\'', 'tsc --noEmit -p tsconfig.json', 'mvn -q test -pl core', 'ls 2>/dev/null', 'git log --oneline \\\n  -5', 'git branch --contains abc --sort=-committerdate', 'hostname --fqdn', 'date +%F', 'type git', 'git -P log -1', 'git show HEAD@{1}', 'date -Iseconds', 'date -u +%s', 'grep -n \'a$\' a', 'cat src/*.ts', 'ls -d */',
   ];
@@ -110,6 +111,9 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'tsc --noEmit --project=/tmp/x.json', 'mvn -q test -pl /abs', 'npm run typecheck -- -i', 'npm test -- --runInBand', 'npm run check:fix', 'npm run test:update', 'yarn test:update-snapshots',
     'pnpm run check:write', 'npm run test:watch', 'npm test -- --silent',
     // A wrapper's own words, and wildcards into hidden folders.
+    // Reading secrets: the environment through /proc or jq, account folders searched down.
+    'jq -n env', 'jq -n \'$ENV\'', 'grep -r "" ~/.ssh', 'grep -rh token ~/.claude', 'grep -r "" /home/byclaw/.codex', 'grep -R x /etc', 'grep --recursive x ..', 'rg token ~/.claude', 'rg -e x /home',
+    'find ~ -name \'id_?sa\' | xargs cat', 'find / -name x', 'echo ~/.ssh | xargs grep -r ""',
     'pytest -q=c/tmp/x/evil.ini', 'python3 -m pytest -x=ocache_dir=/abs', 'python3 -m unittest discover -v=s/tmp/x', 'ps eww', 'ps auxe', 'ps --environment',
     'dart test %2E%2E/outside/evil_test.dart', 'dart test file:///tmp/x/evil_test.dart', 'dart test %2Ftmp%2Fx_test.dart', 'node --test a:b.mjs', 'pytest tests/%2e%2e/x.py',
     'timeout -k * 5 cat x', 'timeout 5 timeout -k * 5 cat x', 'cat x | xargs -n * cat', 'cat .env*', 'cat .e[n]v', 'grep -r KEY .en?', 'cat ~/.ss?/id_*', 'cat ~/.codex/auth.js?n', 'cat ~/.claude/.cred*', 'ss --diag=x', 'git -C /tmp/evil status --short', 'git -C .. log', 'git -C /workspace/../etc log', 'cd /workspacex', 'node --test /workspace2/x.js', 'git --git-dir=/tmp/e/.git log', 'git --work-tree=../other status', 'ss -K dst 1.2.3.4',
@@ -123,6 +127,8 @@ test('run_command runs only commands that look and check: an allowlist, with the
   assert.deepEqual(refused('git show HEAD:.e\'\'nv'), { why: '要动密钥或登录信息', fixed: true });
   assert.deepEqual(refused('cat <.env'), { why: '要动密钥或登录信息', fixed: true });
   assert.deepEqual(refused('cat /proc/self/environ'), { why: '要动密钥或登录信息', fixed: true });
+  for (const command of ['cat /proc/*/environ', 'cat /proc/self/enviro?', 'cat /proc/[0-9]*/environ', 'cat /proc/self/task/1/environ', 'cat /proc/1//environ'])
+    assert.deepEqual(refused(command), { why: '要动密钥或登录信息', fixed: true }, command);
   assert.deepEqual(refused('tr "\\0" "\\n" < /proc/1/environ'), { why: '要动密钥或登录信息', fixed: true });
   assert.equal(refused('touch a')?.fixed, false);
   assert.equal(refused('git status'), undefined);

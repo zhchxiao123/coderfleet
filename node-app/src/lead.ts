@@ -192,7 +192,7 @@ const DANGEROUS: readonly [RegExp, string][] = [
   [/deploy/i, '看起来是部署'],
   [/\bsudo\b|\bcurl\b.*\|\s*(?:ba)?sh\b/, '要用管理员权限或直接运行下载的脚本'],
 ];
-const SECRET = /(?:^|[\s/'"=:])\.env(?:\.[\w.-]+)?(?=$|[\s'"])|\.ssh\/|\bid_(?:rsa|ed25519|ecdsa)\b|\.npmrc\b|\.netrc\b|\.pem\b|\bcredentials?(?:\.json)?\b|\bauth\.json\b|\.aws\/|keychain|\/proc\/(?:self|thread-self|\d+)\/environ/i;
+const SECRET = /(?:^|[\s/'"=:])\.env(?:\.[\w.-]+)?(?=$|[\s'"])|\.ssh\/|\bid_(?:rsa|ed25519|ecdsa)\b|\.npmrc\b|\.netrc\b|\.pem\b|\bcredentials?(?:\.json)?\b|\bauth\.json\b|\.aws\/|keychain|\/proc\/\S*(?:environ|[*?[])/i;
 
 /** Why a shell command must go to the user; '' when the fixed rules have nothing against it. */
 export function dangerous(command: string): string {
