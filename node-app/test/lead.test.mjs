@@ -6,7 +6,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chooseAccount, dangerous, mergeBlockers, mustAsk, pickAccount, refused } from '../dist/lead.js';
-import { checkOnly } from '../dist/lead-commands.js';
+import { asChecked, checkOnly } from '../dist/lead-commands.js';
 import { run } from '../dist/lead-engine.js';
 import { LeadRuns } from '../dist/lead-runs.js';
 import { deviceAllowed } from '../dist/server.js';
@@ -46,6 +46,7 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'timeout 60 npm test', 'command -v node', 'npx vitest run src/a.test.ts', 'npx jest -t "parses dates"', 'pytest -x -k "lead and not slow" tests/test_a.py', 'go test -run TestLead -count=1 ./node/...',
     'cargo test -p core -- --nocapture', 'mvn -q test -Dtest=LeadTest', './gradlew test --tests LeadTest', 'node --test --test-name-pattern="restart" test/lead.test.mjs', 'npm ls --depth=0',
     'python3 -m unittest -v tests.test_a', 'echo a#b',
+    'git diff --text a b', 'git reflog -n 5', 'git stash show -p', 'git config --list', 'git config --get-regexp alias', 'npx vitest run src/a.test.ts', 'du -sh * | sort -h', 'ls -d src/*/', 'git log @{2.days.ago}',
     'node --test test/*.test.mjs', 'git diff -- src/*', 'ls 2>/dev/null', 'git log --oneline \\\n  -5', 'git branch --contains abc --sort=-committerdate', 'hostname --fqdn', 'date +%F', 'type git', 'git -P log -1', 'git show HEAD@{1}', 'date -Iseconds', 'date -u +%s', 'grep -n \'a$\' a', 'cat src/*.ts', 'ls -d */',
   ];
   for (const command of allowed) assert.equal(checkOnly(command), '', command);
@@ -83,6 +84,10 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'ls \\\n#\'\ntouch PWN\n#\'', 'sort a \\\n-o out', 'find . \\\n-fprint fp', 'git branch \'7\'>/dev/null', 'uniq a \'1\'>/dev/null', 'git grep --open="mkdir zz" b',
     'git branch --set-upstream-t=tmp1', 'git branch --unset-u', 'sort --outp=out2 a', 'sort --compress-prog=x a', 'date --se=2020-01-01', 'date --s 2020-01-01', 'date 01011200',
     'file --comp -m x', 'hostname --fil=x', 'npx jest -t --updateSnapshot', 'npm test -- -t -u', 'npx jest --maxWorkers --outputFile=r.json', 'npm test -- --grep', 'uniq *',
+    // The input as a file name, a redirection run on into a word, a boolean given a value, git config's own options, wildcards that may expand to an option.
+    'echo pwned | uniq - out.txt', 'echo hi >&2x', 'ls 2>&1x', 'tsc --noEmit false', 'npx tsc --noEmit false -p .', 'git config -f -l x.y val', 'git config --file --get x', 'git config --comment -l core.fsmonitor x',
+    'find . -*', 'find . \'\'*', 'find . -[d]elete', 'sort -* a', 'echo $[1+2]', 'git log x@{a,b}', 'git log @{1..2}', 'npx vitest init browser', 'git branch --sort -committerdate',
+    'git stash show --output=x', 'git remote add', 'git worktree list --lock', 'git reflog expire --all', 'git reflog delete x',
   ];
   for (const command of blocked) assert.notEqual(checkOnly(command), '', command);
   // The fixed rules come first, and are named as such.
@@ -90,6 +95,27 @@ test('run_command runs only commands that look and check: an allowlist, with the
   assert.deepEqual(refused('cat .env'), { why: '要动密钥或登录信息', fixed: true });
   assert.equal(refused('touch a')?.fixed, false);
   assert.equal(refused('git status'), undefined);
+});
+
+test('what run_command runs is the words as checked: bash gets them quoted, and prints what the reading saw', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'lead-checked-'));
+  try {
+    for (const name of ['a.ts', 'b.ts', '-delete', 'notes.txt']) writeFileSync(join(directory, name), name + '\n');
+    const bash = command => execFileSync('bash', ['-c', command], { cwd: directory, encoding: 'utf8', env: { ...process.env, HOME: '/home/someone' } });
+    const same = [
+      ['echo checked-$((1+1))', 'checked-2\n'], ['echo "a|b; c > d"', 'a|b; c > d\n'], ['echo \'it\'"\'"\'s\'', "it's\n"], ['printf "%s\\n" "a\\tb" \'c\\d\'', 'a\\tb\nc\\d\n'],
+      ['head -c 4 /dev/zero | tr "\\0" x', 'xxxx'], ['ls *.ts', 'a.ts\nb.ts\n'], ['cat *.ts | wc -l', '2\n'], ['echo ~/x', '/home/someone/x\n'], ['CI=1 echo ok && echo two', 'ok\ntwo\n'],
+      ['ls missing 2>/dev/null || echo none', 'none\n'], ['echo err >&2 2>&1', ''], ['wc -l < notes.txt', '1\n'], ['echo a \\\n  b', 'a b\n'], ['echo a#b', 'a#b\n'], ['echo \'\'', '\n'],
+    ];
+    for (const [command, printed] of same) {
+      assert.equal(checkOnly(command), '', command);
+      assert.equal(bash(asChecked(command)), printed, command + ' → ' + asChecked(command));
+    }
+    // Quoted, a word is never an option made from a file name, a variable or a pattern.
+    assert.equal(asChecked('git log --format=\'%h $HOME\' -1'), "'git' 'log' '--format=%h $HOME' '-1'");
+    assert.equal(asChecked('git log @{u}..HEAD'), "'git' 'log' '@{u}..HEAD'");
+    assert.throws(() => asChecked('touch a'));
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
 test('a job is 领航\'s to accept only when reviewed, complete, small and deleting nothing', () => {

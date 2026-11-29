@@ -19,7 +19,7 @@ import { join } from 'node:path';
 import { type Changes, type Criterion, type Job } from './jobs.js';
 import { HELPER_CARD } from './helper-host.js';
 import { atomicJSON, active, entries, message, record, text, type Permission, type Question, type Turn } from './state.js';
-import { checkOnly } from './lead-commands.js';
+import { asChecked, checkOnly } from './lead-commands.js';
 import { run, StoppedError, type Image, type ToolCall, type ToolSpec } from './lead-engine.js';
 import { LeadRuns, type LeadRun, type RunOutcome, type RunStep, type RunTrigger } from './lead-runs.js';
 import { configured, type SystemLLMConfig } from './translate.js';
@@ -932,7 +932,8 @@ export class Lead {
     if (no?.fixed) return '这条命令不能跑（' + no.why + '）。这类事交给用户：调用 ask_user。';
     if (no) return '这条命令不能跑（' + no.why + '）。run_command 只放行查证的命令：读文件（cat、head、grep、find、ls、sed -n \'起,止p\'…）、只读的 git（status、log、diff、show…）、跑测试（npm test、pytest、go test…）、看进程和磁盘（ps、df、du…），不能有重定向写文件或命令替换。换一条查证的命令；要改东西就让原对话去做；必须由用户定就 ask_user。';
     let output: string;
-    try { output = await this.host.exec(target, command); }
+    // The shell gets the words as they were checked, not the text the model wrote.
+    try { output = await this.host.exec(target, asChecked(command)); }
     catch (error) { output = '没跑成：' + message(error); }
     evidence.push({ command: clip(command, 500), output: clip(output, 1500) });
     return clip(output, 8000) || '（没有输出）';
