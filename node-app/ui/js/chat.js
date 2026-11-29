@@ -309,22 +309,11 @@
       if (quoted(match.index)) continue;
       const before = text.slice(last, match.index);
       if (before.trim()) parts.push(CF.markdown(before));
-      parts.push(sendCard(projectId, match[1]));
+      parts.push(CF.files.card(projectId, match[1]));
       last = match.index + match[0].length;
     }
     if (text.slice(last).trim()) parts.push(CF.markdown(text.slice(last)));
     return h('div', parts);
-  }
-
-  function sendCard(projectId, raw) {
-    const path = raw.trim().replace(/^\/workspace\//, '').replace(/^\.\//, '');
-    const name = path.split('/').pop() || path;
-    const extension = /\.([A-Za-z0-9]{1,6})$/.exec(name)?.[1]?.toUpperCase() || '';
-    const entry = { name, path, size: null };
-    const save = h('button.btn.small', { title: '保存到本机', on: { click: event => { event.stopPropagation(); void CF.busy(save, () => CF.files.save(projectId, path)); } } }, CF.icon('download', 13), '下载');
-    return h('div.send-card', { role: 'button', tabIndex: 0, title: '预览 ' + path, on: { click: () => CF.files.preview(projectId, entry) } },
-      h('span.file-icon', CF.icon('file', 20), extension ? h('small', extension) : null),
-      h('span.send-meta', h('strong', name), h('small', path)), save);
   }
 
   /** A user message: its images above the text, like mainstream chat apps. */

@@ -64,6 +64,8 @@
     stop: item => ['我让「', item.conversation, '」停下了'],
     start: item => ['开了新对话「', item.conversation, '」：' + clip(item.said, 80) + (item.attachments?.length ? '（带了 ' + item.attachments.length + ' 个附件）' : '')],
   };
+  /** The files of the turn a line is about (what the user attached there, what its AI sent): cards from that conversation's project. */
+  const turnFiles = item => item.files?.length ? h('div.lead-files', item.files.map(path => CF.files.card(item.projectId, path))) : null;
   /** What 领航 settled by itself: one faint line. */
   function note(item, parts, extra = null) {
     return h('div.lead-note' + (item.undone ? '.undone' : ''), { dataset: { project: item.projectId } }, dot(item.projectId), h('span.project', item.projectId),
@@ -203,6 +205,7 @@
       !old && item.why ? h('p.mine', item.why) : null,
       item.lean ? h('p.mine', item.lean) : null,
       quote ? h('details', h('summary', '它的原话'), h('div.quote', CF.markdown(quote))) : null,
+      turnFiles(item),
       item.evidence.length && !item.run ? h('details', h('summary', '我看了项目里 ' + item.evidence.length + ' 处'), h('dl.lead-more', evidence(item.evidence))) : null,
     ];
     if (item.resolved) {
@@ -246,7 +249,7 @@
     if (item.type === 'lead') return words(item.text);
     if (item.type === 'note') return h('div.turn-note', item.text);
     if (item.type === 'did') return didRow(item);
-    if (item.type === 'seen') return note(item, ['「', item.conversation, '」做完了，我看过，没有留事情给你']);
+    if (item.type === 'seen') return note(item, ['「', item.conversation, '」做完了，我看过，没有留事情给你'], turnFiles(item));
     if (item.type === 'ask') return askNode(item);
     return null;
   }

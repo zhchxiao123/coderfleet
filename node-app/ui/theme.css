@@ -1177,6 +1177,8 @@ input[type=time], input[type=number] {
 .lead-note.undone .what { text-decoration: line-through; color: var(--text-3); }
 .lead-note .lead-link { margin-left: 4px; }
 .lead-note .lead-more { flex-basis: 100%; }
+.lead-files { display: flex; flex-wrap: wrap; gap: 0 10px; flex-basis: 100%; }
+.lead-files .send-card { margin: 6px 0; min-width: 0; flex: 0 1 320px; font-size: 13.5px; line-height: 1.4; }
 /* How a run went: folded under the line it wrote. */
 .lead-why { margin-top: -10px; font-size: 12.5px; }
 .lead-why-toggle { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 0; color: var(--text-3); font-size: 12px; }

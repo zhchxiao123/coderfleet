@@ -118,6 +118,10 @@ async function handle(message) {
     const images = prompt.filter(block => block.type === 'image' || block.type === 'document').map(block => block.source.media_type + ':' + block.source.data.length);
     say('images:' + images.join(',') + ':' + text);
     finish();
+  } else if (prompt === 'sendfile') {
+    // Offers files with CF_SEND markers (the test writes them; one leaves the project), and quotes one in code, which is not an offer.
+    say('写好了 <!-- CF_SEND: /workspace/out/report.txt --> 还有 <!-- CF_SEND: link.txt --> <!-- CF_SEND: ../secret.txt --> 和 \`<!-- CF_SEND: quoted.txt -->\`');
+    finish();
   } else if (prompt === 'subagent') {
     // An Agent call whose own steps carry its ID (parent_tool_use_id).
     send({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'tool_use', id: 'agent-1', name: 'Agent', input: { description: 'Review platform deployment-tag diff', subagent_type: 'general-purpose' } }] } });

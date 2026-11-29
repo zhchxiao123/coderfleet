@@ -267,6 +267,7 @@ const page = () => {
   CF.transport = { upload: (backend, project, name) => new Promise(resolve => uploads.push(() => resolve({ path: 'lead/uploads/' + name }))) };
   CF.app = { setBar: () => {}, rerender: () => {}, go: () => {} };
   CF.chat = { sync: () => {} };
+  runInNewContext(readFileSync(new URL('../ui/js/files.js', import.meta.url), 'utf8'), { window: { CF }, document: fieldDocument });
   runInNewContext(readFileSync(new URL('../ui/js/lead.js', import.meta.url), 'utf8'), { window: { CF }, document: fieldDocument, localStorage: { getItem: () => null, setItem: () => {} } });
   const visit = () => {
     const container = new Field('div'); container.connected = true;
@@ -379,4 +380,26 @@ test('a draft brought back while 领航 has no system model cannot be sent', () 
   assert.equal(shown.textarea.value, '先记着');
   assert.equal(shown.textarea.disabled, true);
   assert.equal(shown.send.disabled, true);
+});
+
+test('the lines about a conversation\'s turn show its files as cards from that conversation\'s project', async () => {
+  const { CF, visit } = page();
+  const asked = [];
+  CF.get = async path => { asked.push(path); return path === 'lead' ? CF.state.lead : { kind: 'text', content: 'report body', truncated: false }; };
+  CF.sheet = options => { asked.push('sheet:' + options.title); return { foot: () => {} }; };
+  CF.markdown = text => h('div', text);
+  CF.state.lead = { ...CF.state.lead, items: [
+    { id: 's1', type: 'seen', at: '', conversationId: 'c1', conversation: '写报告', projectId: 'web', turnId: 't1', files: ['out/report.txt', '.coderfleet-uploads/0123456789abcdef-shot.png'] },
+    { id: 'a1', type: 'ask', at: '', kind: 'finished', conversationId: 'c2', conversation: '出图', projectId: 'app', turnId: 't2', asked: '选哪张', quote: '', why: '', lean: '', options: ['我去看'], free: true, evidence: [], files: ['out/a.png'] },
+    { id: 's2', type: 'seen', at: '', conversationId: 'c3', conversation: '没文件', projectId: 'app', turnId: 't3' },
+  ] };
+  const shown = visit();
+  const lines = shown.container.all('lead-files');
+  assert.equal(lines.length, 2);
+  assert.deepEqual(lines[0].all('send-meta').map(meta => meta.textContent), ['report.txtout/report.txt', '0123456789abcdef-shot.png.coderfleet-uploads/0123456789abcdef-shot.png']);
+  assert.deepEqual(lines[1].all('send-meta').map(meta => meta.textContent), ['a.pngout/a.png']);
+  // Opened from its own project, not 领航's.
+  lines[0].one('send-card').click();
+  await settle();
+  assert.deepEqual(asked.filter(path => path !== 'lead'), ['sheet:report.txt', 'projects/web/files/preview?path=out%2Freport.txt']);
 });

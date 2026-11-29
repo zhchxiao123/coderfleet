@@ -51,8 +51,9 @@
 
 | 工具 | 何时有 | 实际执行 |
 |---|---|---|
-| `read_conversation` | 都有 | `Lead.lookAt` → `host.turns()`：最近 6 轮的提示、工具、回答 |
-| `job_status` | 都有 | `host.job()` + `host.changes()`（`jobs.changes`，容器里 `git diff`） |
+| `read_conversation` | 都有（对话事件限当前对话，写别的对话直接拒） | `Lead.lookAt` → `host.turns()`：最近 6 轮的提示、工具、回答，用户在回合里插的话，每轮用户附的文件和 AI 用 CF_SEND 发出的文件（`turnFiles`，相对项目的路径） |
+| `read_file` | 都有（对话事件限当前对话，写别的对话直接拒） | 只读 `turnFiles` 列出的文件（该对话任一轮的附件或 CF_SEND 文件，代码里引用的标记不算）；`host.file` → `files.ts` 的 `resolveInside`（真实路径要在目录里，符号链接逃出去就拒；做完为止的活没结束时，AI 发出的文件在它的 worktree 里找，附件仍在项目根的 `.coderfleet-uploads/`），和文件面板、手机下载 CF_SEND 同一道闸。图片随工具结果给模型看（≤5 MB；pi 目录里不认识、或认识但不收图的模型只收到一句「图片略去」），文本给内容（≤40000 字），PDF 和其它二进制只说读不了。文件留在项目里，不复制给领航 |
+| `job_status` | 都有（对话事件限当前对话） | `host.job()` + `host.changes()`（`jobs.changes`，容器里 `git diff`） |
 | `run_command` | 都有（对话事件限当前对话；用户的话要写 `conversation`） | 两道闸，任一命中都不执行、不进容器：先 `dangerous(command)`（固定规则：删除/git clean/reset --hard/push/tag/publish/deploy/sudo/curl\|sh/密钥路径，命中让模型 `ask_user`），再 `checkOnly(command)`（`lead-commands.ts` 的**白名单**：读文件、只读 git、跑测试、看进程/磁盘；变量、`$'…'`、花括号展开、命令替换、子 shell、后台、here-doc、重定向写文件一律不行（检查的和执行的会不一样）；以不加引号的通配符开头的词只给纯读命令（展开后可能以 `-` 开头变成选项）；长选项的缩写和全称一样对待；注释（`#`）不行，`<` 读入的只能是普通路径；放行的读命令里能写文件或跑程序的选项另外挡（`git grep -O`、`find -exec`、`sort -o`…），跑测试的工具每个只认一小份选项白名单（筛选、输出详略），更新快照、写报告、加任务、加载代码都不行，给它的文件/包/筛选只能是项目里的相对路径（不能是 `/dev/stdin` 这类绝对路径、`..`、工具自己会展开的花括号、`@文件`），`cd` 只能进项目里的子目录，`npm`/`pnpm`/`yarn` 的每个词都要是路径、给选项传值写成 `--选项=值`（`python3 -m unittest 模块`、`go test 包` 仍可能指到标准库里的测试，算已知边界），`npx` 只认 `npx --no`（否则没装时会下载同名包来跑）；`;` `&&` `\|\|` `\|` 连起来的每一段都要在名单里；挡下时告诉模型能跑什么）。都过了才执行，而且执行的不是模型写的原文，是检查器读出的词逐个重新加引号拼成的命令（`asChecked`，只有校验过的通配符、`$((数字))`、开头的 `~/` 不加引号），shell 不会再读出别的意思：`host.exec` → `docker exec` 项目容器，工作目录 = 活的 worktree 或 `/workspace`，120 s；输出给模型 ≤8000 字、存证据 ≤1500 字。被挡的步骤记进运行记录的 `blocked`，桌面时间线显示「没跑：原因」。（2026-11-29 起；之前只有黑名单。） |
 | `ask_user` | 都有 | 结束运行 → 出 `ask` 卡片（问题 + 倾向 + 证据） |
 | `approve` | 审批事件 | `host.answer` → `answerPermission` → `runner.decide` → 写 `.control` 邮箱 `approval-<id>` |
@@ -78,6 +79,7 @@
 | `<stateDirectory>/lead/state.json` | `enabled`、`since`、`rules`、`manual`、`handled`（最多 5000）、`dismissed`、`pending`（还没答完的用户的话） | `atomicJSON`，一次同步读-改-写（`update()`） |
 | `<stateDirectory>/lead/runs/<UTC 日>.jsonl` | 每次模型运行的步骤 | 只追加，30 天 / 50 MB |
 | `<stateDirectory>/lead/uploads/` | 用户给领航的文件 | 交给对话时复制到该项目的 `.coderfleet-uploads/` |
+| `ask` / `seen` 条目的 `files` | 那一轮的文件（`turnFiles`），写条目时记下 | 领航页按条目的 `projectId` 显示成文件卡片（`CF.files.card`，和对话里 CF_SEND 的卡片同一个），点开走 `projects/:name/files/preview` |
 | `<stateDirectory>/lead/engine/` | pi 的（空）凭据文件 `auth.json` | key 只在内存 |
 | `<stateDirectory>/jobs.json`、`follow-ups.json` | 「做完为止」的活、排队消息 | 同上 |
 | `<workspace>/conversations/<id>.json`、`tasks/<id>.json`、`tasks/<id>.log` | 对话和回合记录（领航读它们） | `store.ts` |

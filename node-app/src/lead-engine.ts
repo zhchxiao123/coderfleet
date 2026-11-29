@@ -28,8 +28,10 @@ export interface RunOptions {
   /** Shown to the model with the prompt; it is then registered as taking images. */
   readonly images?: readonly Image[];
   readonly tools: readonly ToolSpec[];
-  /** Performs a call. `end`: the run is over with it, the model is not asked again. */
-  call(call: ToolCall): Promise<{ output: string; end?: boolean }>;
+  /** A tool may answer with images: shown to a model pi's catalog says takes them; to any other pi says in words that an image was left out. */
+  readonly toolImages?: boolean;
+  /** Performs a call. `end`: the run is over with it, the model is not asked again. `images` go with the output. */
+  call(call: ToolCall): Promise<{ output: string; end?: boolean; images?: readonly Image[] }>;
   readonly limitMs: number;
   /** Stops the run the way its time limit does. */
   readonly signal?: AbortSignal;
@@ -41,7 +43,7 @@ export interface RunOptions {
 }
 
 // The part of pi's SDK used here.
-interface PiModel { readonly id: string; readonly contextWindow: number; readonly maxTokens: number }
+interface PiModel { readonly id: string; readonly contextWindow: number; readonly maxTokens: number; readonly input?: readonly string[] }
 type PiStream = (model: unknown, context: unknown, options?: Record<string, unknown>) => unknown;
 interface PiRuntime {
   getModels(): readonly PiModel[];
@@ -99,7 +101,7 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
   const known = runtime.getModels().find(item => item.id === llm.model);
   runtime.registerProvider(PROVIDER, {
     name: 'CoderFleet system model', baseUrl: llm.baseUrl || provider.baseUrl, apiKey: PROVIDER, api: provider.api,
-    models: [{ type: 'chat', id: llm.model, name: llm.model, reasoning: false, input: options.images?.length ? ['text', 'image'] : ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    models: [{ type: 'chat', id: llm.model, name: llm.model, reasoning: false, input: options.images?.length || options.toolImages && known?.input?.includes('image') ? ['text', 'image'] : ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow: known?.contextWindow ?? CONTEXT_WINDOW, maxTokens: Math.min(known?.maxTokens ?? MAX_OUTPUT, MAX_OUTPUT) }],
   });
   // Set as a value, not as configuration: pi reads `$NAME` and `!command` in a configured key.
@@ -124,7 +126,8 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
       if (ended) return { content: [{ type: 'text', text: '已经结束' }], details: undefined, terminate: true };
       const result = await options.call({ name: tool.name, input: record(input) });
       if (result.end) { ended = true; void session?.abort(); }
-      return { content: [{ type: 'text', text: result.output }], details: undefined, terminate: result.end === true };
+      const images = (result.images ?? []).map(image => ({ type: 'image' as const, data: image.data, mimeType: image.mimeType }));
+      return { content: [{ type: 'text', text: result.output }, ...images], details: undefined, terminate: result.end === true };
     },
   }));
   const nothing = { diagnostics: [] };

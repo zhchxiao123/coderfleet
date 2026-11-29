@@ -101,5 +101,17 @@
     return node;
   }
 
-  CF.files = { panel, preview, save };
+  /** A file of the project as a card to preview or save: what an answer sent (CF_SEND), or a conversation's file shown in 领航. */
+  function card(projectId, raw) {
+    const path = raw.trim().replace(/^\/workspace\//, '').replace(/^\.\//, '');
+    const name = path.split('/').pop() || path;
+    const extension = /\.([A-Za-z0-9]{1,6})$/.exec(name)?.[1]?.toUpperCase() || '';
+    const entry = { name, path, size: null };
+    const saveButton = h('button.btn.small', { title: '保存到本机', on: { click: event => { event.stopPropagation(); void CF.busy(saveButton, () => save(projectId, path)); } } }, CF.icon('download', 13), '下载');
+    return h('div.send-card', { role: 'button', tabIndex: 0, title: '预览 ' + path, on: { click: () => preview(projectId, entry) } },
+      h('span.file-icon', CF.icon('file', 20), extension ? h('small', extension) : null),
+      h('span.send-meta', h('strong', name), h('small', path)), saveButton);
+  }
+
+  CF.files = { panel, preview, save, card };
 })();

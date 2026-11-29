@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createServer, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { chooseAccount, dangerous, mergeBlockers, mustAsk, pickAccount, refused } from '../dist/lead.js';
+import { chooseAccount, dangerous, mergeBlockers, mustAsk, pickAccount, refused, turnFiles } from '../dist/lead.js';
 import { asChecked, checkOnly } from '../dist/lead-commands.js';
 import { run } from '../dist/lead-engine.js';
 import { LeadRuns } from '../dist/lead-runs.js';
@@ -140,6 +140,16 @@ test('a job is 领航\'s to accept only when reviewed, complete, small and delet
   assert.equal(mergeBlockers({ review: { account: 'b', verdict: 'pass', turnId: 't' } }, [], small).length, 1);
   const big = { files: Array.from({ length: 11 }, (_, index) => ({ path: index + '.ts', added: 50, removed: 0, status: index ? 'modified' : 'deleted' })), added: 550, removed: 0 };
   assert.equal(mergeBlockers({ review: { account: 'b', verdict: 'pass', turnId: 't' } }, done, big).length, 3);
+});
+
+test('a turn\'s files: what the user attached, with its message or while it ran, and what its AI sent outside code', () => {
+  const up = name => '/workspace/.coderfleet-uploads/0123456789abcdef-' + name;
+  assert.deepEqual(turnFiles({
+    images: [up('a.png')], answer: '好了 <!-- CF_SEND: ./b.txt --> `<!-- CF_SEND: c.txt -->` <!-- CF_SEND: /workspace/b.txt -->',
+    blocks: [{ kind: 'user', text: '看这个', images: [up('d.txt')] }, { kind: 'text', text: '<!-- CF_SEND: e.md -->' }, { kind: 'tool', id: 't' }],
+    heldMessages: [{ kind: 'user', text: '还有', images: [up('f.pdf'), up('a.png')] }],
+  }), { attached: ['.coderfleet-uploads/0123456789abcdef-a.png', '.coderfleet-uploads/0123456789abcdef-d.txt', '.coderfleet-uploads/0123456789abcdef-f.pdf'], sent: ['b.txt', 'e.md'] });
+  assert.deepEqual(turnFiles({ answer: '' }), { attached: [], sent: [] });
 });
 
 test('new work goes to the project\'s usual account unless it is nearly used up', () => {
@@ -717,6 +727,80 @@ test('files given to 领航 are checked, read by the model, and go along with wh
   } finally { await close(); }
 });
 
+test('a conversation\'s files reach 领航: listed when it reads the conversation, read where they are, only those, and shown on the lines about that turn', { timeout: 120_000 }, async () => {
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const ids = {};
+  const reads = [];
+  let other = [];
+  const { llm, env, talk, items, close } = await setup((prompt, results) => {
+    const about = event(prompt);
+    // A turn of the conversation that made the files ended: it tries to read another conversation's file there.
+    if (about) {
+      if (results) { other = results; return [['nothing', { reason: '只是汇报' }]]; }
+      return ids.made && about.includes(ids.made) ? [['read_file', { conversation: ids.given, path: reads[0][1] }], ['read_conversation', { conversation: ids.given }]] : [['nothing', { reason: '只是汇报' }]];
+    }
+    const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
+    if (!/看看文件/.test(said)) return '好。';
+    if (!results) return [['read_conversation', { conversation: ids.made }], ['read_conversation', { conversation: ids.given }]];
+    if (results[0].includes('<对话内容>')) return reads.map(([conversation, path]) => ['read_file', { conversation, path }]);
+    return '看完了。';
+  }, { finished: true });
+  try {
+    await env.put('lead/settings', { enabled: true });
+    // One conversation offers files it wrote (one of them a link out of the project), another got files from the user.
+    mkdirSync(join(env.project, 'out'), { recursive: true });
+    writeFileSync(join(env.project, 'out', 'report.txt'), 'report body');
+    const outside = join(env.root, 'secret.txt');
+    writeFileSync(outside, 'not yours');
+    symlinkSync(outside, join(env.project, 'link.txt'));
+    writeFileSync(join(env.project, 'quoted.txt'), 'only quoted');
+    writeFileSync(join(env.project, 'package.json'), '{}');
+    const picture = (await env.upload('app', 'shot.png', PNG)).body.path;
+    const notes = (await env.upload('app', 'notes.txt', Buffer.from('notes from the user'))).body.path;
+    ids.given = (await env.post('conversations', { projectId: 'app', name: 'given' })).body.id;
+    assert.equal((await env.post('conversations/' + ids.given + '/turns', { prompt: 'look', images: [picture, notes] })).status, 200);
+    await until(() => lastTurn(env, ids.given), value => value.status === 'done', 'given turn');
+    const rel = path => path.replace('/workspace/', '');
+    ids.made = (await env.post('conversations', { projectId: 'app', name: 'made' })).body.id;
+    reads.push([ids.given, rel(picture)], [ids.given, picture], [ids.given, rel(notes)], [ids.made, 'out/report.txt'], [ids.made, 'link.txt'], [ids.made, 'quoted.txt'], [ids.made, 'package.json'], [ids.made, '../secret.txt'], ['nope', 'out/report.txt']);
+    await env.post('conversations/' + ids.made + '/turns', { prompt: 'sendfile' });
+    await until(() => lastTurn(env, ids.made), value => value.status === 'done', 'sendfile turn');
+
+    // The lines about those turns carry their files, for the page to show from the project.
+    const seen = await until(() => items('seen'), value => value.length === 2, 'both turns seen');
+    assert.deepEqual(seen.find(item => item.conversationId === ids.made).files, ['out/report.txt', 'link.txt', '../secret.txt']);
+    assert.deepEqual(seen.find(item => item.conversationId === ids.given).files, [rel(picture), rel(notes)]);
+    // In the run about the turn that made files, another conversation is not looked at, nor its files read.
+    assert.deepEqual(other.map(result => /只能看这个对话自己的/.test(result)), [true, true]);
+
+    const before = (await items('lead')).length;
+    await env.post('lead/messages', { text: '看看文件' });
+    assert.equal((await until(() => items('lead'), value => value.length > before, 'reply')).at(-1).text, '看完了。');
+    const looked = llm.requests.find(request => request.results?.[0]?.includes('<对话内容>')).results;
+    assert.match(looked[0], /AI（done）：[^\n]*\nAI 发出的文件：out\/report\.txt、link\.txt、\.\.\/secret\.txt\n/);
+    assert.match(looked[1], new RegExp('用户：look（附件：' + rel(picture).replaceAll('.', '\\.') + '、' + rel(notes).replaceAll('.', '\\.') + '）'));
+    assert.match(looked[1], /可以用 read_file 读/);
+    const read = llm.requests.at(-1);
+    const [shot, again, words, report, link, quoted, unnamed, escaped, gone] = read.results;
+    // The picture goes with the tool's answer (this test's model \`m\` is not known to read images: pi says so in words instead);
+    // named as the conversation names it, it is the same file.
+    assert.match(shot, /shot\.png[\s\S]*图片[\s\S]*image omitted/);
+    assert.match(again, /shot\.png[\s\S]*图片/);
+    assert.match(words, /notes from the user/);
+    assert.match(report, /report body/);
+    // A link out of the project, a marker quoted in code, a file no turn names, a path it sent that leaves the project, a conversation that is not there.
+    assert.match(link, /读不了/);
+    assert.doesNotMatch(link, /not yours/);
+    assert.match(quoted, /这个对话里没有这个文件/);
+    assert.match(unnamed, /这个对话里没有这个文件/);
+    assert.match(escaped, /读不了/);
+    assert.doesNotMatch(escaped, /not yours/);
+    assert.equal(gone, '没有这个对话');
+    // Nothing of the project was copied out to 领航.
+    assert.ok(!existsSync(join(env.root, 'state', 'lead', 'uploads')));
+  } finally { await close(); }
+});
+
 test('what 领航 writes to the user shows as it comes, and what it is looking at meanwhile', { timeout: 120_000 }, async () => {
   const answer = '都停着，没有要你管的。这句话是一段一段到的。';
   const { env, talk, items, close } = await setup((prompt, results) => results ? answer
@@ -985,6 +1069,30 @@ test('停止 while 领航 settles what a job (做完为止) stopped to ask: the 
     assert.equal((await items('ask')).length, 1);
     assert.deepEqual(await items('did'), []);
   } finally { await env.close(); await llm.close(); }
+});
+
+test('a tool\'s images reach a model the catalog says takes images; any other model is told in words one was left out', { timeout: 60_000 }, async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'cf-engine-'));
+  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const llm = await systemModel((prompt, results) => results ? '看过了' : [['peek', { what: 'a' }]]);
+  const ask = model => run({
+    llm: { provider: 'anthropic', apiKey: 'sk-test', model, proxy: '', baseUrl: 'http://127.0.0.1:' + llm.port }, directory, system: '你只做决定', prompt: '看一下', limitMs: 30_000, toolImages: true,
+    tools: [{ name: 'peek', description: 'look', parameters: { type: 'object', properties: { what: { type: 'string' } }, required: ['what'] } }],
+    call: async () => ({ output: '一张图', images: [{ data: PNG, mimeType: 'image/png' }] }),
+  });
+  // A tool's answer as sent: blocks, or just its text.
+  const result = () => [llm.requests.at(-1).body.messages.at(-1).content.find(block => block.type === 'tool_result').content].flat();
+  try {
+    assert.deepEqual(await ask('claude-sonnet-4-5'), { text: '看过了', ended: false });
+    assert.deepEqual(result().find(block => block.type === 'image')?.source, { type: 'base64', media_type: 'image/png', data: PNG });
+    // A model pi does not know may not read images: the request still goes, without the picture.
+    assert.deepEqual(await ask('m'), { text: '看过了', ended: false });
+    assert.equal(result().some(block => block.type === 'image'), false);
+    assert.match(JSON.stringify(result()), /image omitted/);
+  } finally {
+    await llm.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('the model is reached through SYSTEM_LLM_PROXY, an OpenAI-style one too, and a failed request is tried again', { timeout: 60_000 }, async () => {

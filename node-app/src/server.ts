@@ -2,7 +2,7 @@ import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { randomBytes } from 'node:crypto';
 import { copyFileSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +12,7 @@ import {
   addAccount, addProject, envKeys, initWorkspace, readSettings, readWorkspace, removeAccount, setProjectActive, updateEnv, writeSettings, WorkspaceError, type Account, type WorkspaceProject, projectAs, setProjectAccounts, readProjectEnv, writeProjectEnv, projectHelperAccess, projectMountSpecs, setProjectHelper, setProjectMounts, defaultProjectImage, projectImage, readProjectDockerfile, setProjectImage, writeProjectDockerfile,
 } from './conf.js';
 import { projectMounts } from './compose.js';
-import { assertContainer, codexModels, models, shellText } from './docker.js';
+import { assertContainer, codexModels, containerPath, models, shellText } from './docker.js';
 import { Devices, FailedAuth, type Device } from './devices.js';
 import { FollowUps, type FollowUp } from './follow-ups.js';
 import { acceptPrompt, CHECK_ROUNDS, closedNote, criteria, JobError, Jobs, open as jobOpen, preamble, reviewFeedback, reviewPrompt, reviewVerdict, unmetFeedback, type Job } from './jobs.js';
@@ -23,7 +23,7 @@ import { Lifecycle } from './lifecycle.js';
 import { label as ruleLabel, nextAfter, parseRule, ScheduleError, Schedules, type Run, type Schedule } from './schedules.js';
 import { ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { Titles } from './titles.js';
-import { FileAccessError, listFiles, previewFile, rawFile, sentFile } from './files.js';
+import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
 import { active, identifier, message, readConfig, record, text, type Conversation, type Turn } from './state.js';
@@ -805,6 +805,16 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       await assertContainer(config.dockerPath, target);
       const job = jobs.get(id);
       return shellText(config.dockerPath, target.container, job && jobOpen(job) ? job.directory : '/workspace', command);
+    },
+    // Behind the gate of the App's file panel and a phone's CF_SEND download: inside the directory, symlinks included. What a
+    // 做完为止 turn sent is in its worktree; uploads are the project's own (the worktree links to them).
+    file: (id, path) => {
+      const root = project(leadConversation(id).projectId).path;
+      const job = jobs.get(id);
+      const where = job && jobOpen(job) && !path.startsWith('.coderfleet-uploads/') ? join(root, relative(containerPath(''), job.directory)) : root;
+      const { target } = resolveInside(where, path);
+      if (!statSync(target).isFile()) throw new LeadError('不是文件');
+      return target;
     },
     projects: () => readWorkspace(workspace).projects.map(item => ({
       id: item.name, defaultAccount: defaultAccount(item)?.name ?? '',

@@ -20,7 +20,7 @@ const TEXT_LIMIT = 512 * 1024;
 const RAW_LIMIT = 50 * 1024 * 1024;
 
 /** The real path of `rel` under `root`; rejects anything that leaves it. */
-function resolveInside(root: string, rel: string): { base: string; target: string } {
+export function resolveInside(root: string, rel: string): { base: string; target: string } {
   let base: string;
   try { base = realpathSync(root); } catch { throw new FileAccessError(404, '项目目录不存在'); }
   if (rel.includes('\0')) throw new FileAccessError(400, '路径不合法');
@@ -81,7 +81,7 @@ export function rawFile(root: string, rel: string): { name: string; size: number
 }
 
 /** A path as an agent names it (/workspace/a.txt, ./a.txt), relative to the project. */
-const sentPath = (raw: string): string => raw.trim().replace(/^\/workspace\//, '').replace(/^\.\//, '');
+export const sentPath = (raw: string): string => raw.trim().replace(/^\/workspace\//, '').replace(/^\.\//, '');
 
 /**
  * The files an answer offers: its <!-- CF_SEND: path --> markers, relative to the
