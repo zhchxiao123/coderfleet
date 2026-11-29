@@ -264,7 +264,7 @@ const ASK_FOR = new RegExp('^' + SUBJECT + '(?:要|得|必须|一定要|务必|�
 /** An ask for it anywhere in a clause, for telling whether something said later turns a "no". */
 const OPT_IN = /做完为止|复审|核对|标准|分支|review/;
 /** What, anywhere after a "no", may take it back or put a condition on it. */
-const TURNS = /开玩笑|说笑|骗你|逗你|除非|但是|不过|可是|还是|要是|如果|万一|才怪/;
+const TURNS = /算了|开玩笑|说笑|骗你|逗你|除非|但是|不过|可是|还是|要是|如果|万一|才怪/;
 const NEGATION = /[不别没勿无免甭禁莫]/;
 /** Words with a "no" character in them that say no "no" ("错别字", "别的"). */
 const NOT_A_NO = /错别字|别的|别人|别处|特别|区别|分别|级别|类别|识别/g;
@@ -273,7 +273,7 @@ const QUESTION = /[?？吗]/;
 const CLAUSES = /[，。,.;；!！?？:：\n]/;
 const SENTENCES = /[。！!；;\n]/;
 const ASKING = /调研|研究|查(?:一下|查|看)|看看|分析|解释|为什么|是什么|怎么回事|对比|比较|评估|估(?:一下|算)|总结|梳理|列出|告诉我|有没有|能不能|是否|[?？]/;
-const CHANGING = /改|修|加|添|新增|删|升|降|回退|恢复|实施|MR|合一下|关了|清(?!楚|单|晰)|移除|去掉|去除|干掉|清理|清掉|清空|清除|消掉|整理|消除|变(?!慢|快|化|了)|做成|转成|合到|复制|拷贝|卸载|发布|发版|上线|打包|设置|设成|停掉|停止|启动|跑通|弄绿|提速|简化|精简|纠正|订正|重新组织|画|\brm\b|\bmv\b|remove|delete|rename|install|create|write|change|revert|merge|rebase|publish|deploy|build|release|实现|重构|重写|拆|抽(?:成|出|到)|挪|移到|移动|升级|升到|升一|降级|更新|bump|优化|解决|处理|弄好|搞定|落地|接入|迁移|替换|换|切到|回滚|调整|调(?:一下|成|到|大|小|高|低)|重命名|安装|装|搭|建(?!议)|用上|启用|禁用|打开|关掉|关闭|重启|部署|推送|push|配置|格式化|统一|翻译|写|注释|标出|标记|保存|存到|存成|记到|记下|导出|放(?:进|到|在)|草稿|生成|创建|新建|提交|合并|补|文档|docs\/|\.md\b|\.txt\b|PR|commit|fix|add|implement|refactor|update/i;
+const CHANGING = /改|修|加|添|新增|删|去了|做(?:了|出来|个|一个|成|好|掉)|重做|支持|引入|开启|适配|兼容|延长|搞(?:个|一个)|下线|标注|提上去|跑起来|消灭|瘦身|升|降|回退|恢复|实施|MR|合一下|关了|清(?!楚|单|晰)|移除|去掉|去除|干掉|清理|清掉|清空|清除|消掉|整理|消除|变(?!慢|快|化|了)|做成|转成|合到|复制|拷贝|卸载|发布|发版|上线|打包|设置|设成|停掉|停止|启动|跑通|弄绿|提速|简化|精简|纠正|订正|重新组织|画|\brm\b|\bmv\b|remove|delete|rename|install|create|write|change|revert|merge|rebase|publish|deploy|build|release|实现|重构|重写|拆|抽(?:成|出|到)|挪|移到|移动|升级|升到|升一|降级|更新|bump|优化|解决|处理|弄好|搞定|落地|接入|迁移|替换|换|切到|回滚|调整|调(?:一下|成|到|大|小|高|低)|重命名|安装|装|搭|建(?!议)|用上|启用|禁用|打开|关掉|关闭|重启|部署|推送|push|配置|格式化|统一|翻译|写|注释|标出|标记|保存|存到|存成|记到|记下|导出|放(?:进|到|在)|草稿|生成|创建|新建|提交|合并|补|文档|docs\/|\.md\b|\.txt\b|PR|commit|fix|add|implement|refactor|update/i;
 
 /** Whether the work asks only for an answer: words that ask, and none that change anything. */
 export function answerOnly(task: string): boolean { return ASKING.test(task) && !CHANGING.test(task); }
@@ -317,10 +317,12 @@ export function workMode(input: { words: string; text: string; deliverable?: str
     // Everything else the user said, before it and after it, is read the same way: an ask for it, a "no", a condition or a question
     // anywhere there ("开个分支，直接改", "要复审！直接改", "如果只是改文案，直接改") and it is not read as one. So two pieces of work
     // in one message, one with the branch and one without, both get the branch: the user says the "no" again on its own.
-    const elsewhere = [...before, ...prior.split(CLAUSES), ...rest.split(CLAUSES)].map(clause => clause.trim()).filter(clause => clause && !SETTLED.test(clause));
+    // A lone "算了" may stand before it ("不用了，直接改"); after it, it may take it back ("直接改。算了").
+    const trimmed = (text: string): string[] => text.split(CLAUSES).map(clause => clause.trim()).filter(Boolean);
+    const elsewhere = [...[...before, ...trimmed(prior)].filter(clause => !SETTLED.test(clause)), ...trimmed(rest)];
     if (!QUESTION.test(input.words) && !after.length && mine.some(clause => OPT_OUT.test(clause))
       && mine.every((clause, index) => OPT_OUT.test(clause) || (SETTLED.test(clause) && mine.slice(index + 1).some(next => OPT_OUT.test(next))))
-      && !elsewhere.some(clause => negated(clause) || OPT_IN.test(clause) || TURNS.test(clause) || BEFORE.test(clause)))
+      && !elsewhere.some(clause => negated(clause) || OPT_IN.test(clause) || TURNS.test(clause) || BEFORE.test(clause) || SETTLED.test(clause)))
       return { job: false, answer: false, insisted: false, why: '你说这次不用（「' + said + '」），直接在项目目录里做，不核对' };
     if (!QUESTION.test(sentence) && !mine.some(clause => OPT_OUT.test(clause)) && mine.some(clause => ASK_FOR.test(clause))) return job(own, true);
   }
