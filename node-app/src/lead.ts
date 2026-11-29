@@ -237,12 +237,12 @@ export interface WorkMode { readonly job: boolean; readonly answer: boolean; rea
 
 const OBJECT = '(?:做完为止|标准|复审|核对|分支|流程|review)';
 /** What may stand between a "no" and what it is about: a closed list, so a "no" to something else is never read as one. */
-const FILLER = '(?:用|要|必|需要|想|着|再|走|搞|开|建|新建|新|列|做|另|单独|帮我|给我|麻烦|一遍|一个|个|了|「|」|\\s)*';
+const FILLER = '(?:用|要|必|需要|想|着|再|走|搞|开|建|新建|新(?=分支)|列|做|另|单独|帮我|给我|麻烦|一遍|一个|个|了|「|」|\\s)*';
 /** Saying "don't": never a bare "不", which also asks ("要不直接改吧", "为什么不直接改"). */
 const DONT = '(?:千万|一定|绝对)?(?:不要|不能|不许|不准|不用|不必|别|勿)';
 const DIRECT = '直接(?:改|在主目录|在项目里)';
 /** What may come before a "no" or an ask in its clause: a closed list ("这次", "这个", "小改", an item named "B"); any other words before it and it is not read as one. */
-const SUBJECT = '(?:这次|这回|这一次|此次|本次|这件事?|这个|这里|这种|这些|这点小事|小改|小事|[A-Z0-9]{1,3}\\s?)?';
+const SUBJECT = '(?:这次|这回|这一次|此次|本次|这件事?|这个|这里|这种|这些|这点小事|小改|小事|(?!NO)[A-Z0-9]{1,3}\\s?)?';
 /** The user holding on to the branch and review, a clause that is nothing but: "别直接改", "不能跳过复审", "不管怎样都要复审", "没复审不能合". */
 const INSIST = new RegExp('^' + SUBJECT + '(?:' + [DONT + DIRECT + '(?:改|做)?', DONT + '(?:跳过|省掉?|省略|忘了?|忘记|漏了?|漏掉|少了?)' + FILLER + OBJECT,
   '(?:不管|无论)[^，。,.;；!！?？\\n]*?都(?:要|得)' + FILLER + OBJECT, '没(?:有)?' + OBJECT + '(?:就)?不(?:能|许|准)(?:合并?|上线|提交|发布)?'].join('|') + ')(?:了|啊|吧)?$');
@@ -265,24 +265,27 @@ const OPT_IN = /做完为止|复审|核对|标准|分支|review/;
 /** What, anywhere after a "no", may take it back or put a condition on it. */
 const TURNS = /开玩笑|说笑|骗你|逗你|除非|但是|不过|可是|还是|要是|如果|万一|才怪/;
 const NEGATION = /[不别没勿无免甭禁莫]/;
+/** Words with a "no" character in them that say no "no" ("错别字", "别的"). */
+const NOT_A_NO = /错别字|别的|别人|别处|特别|区别|分别|级别|类别|识别/g;
+const negated = (clause: string): boolean => NEGATION.test(clause.replace(NOT_A_NO, '')) || /\b(?:no|not|nope|don'?t|never)\b/i.test(clause);
 const QUESTION = /[?？吗]/;
 const CLAUSES = /[，。,.;；!！?？:：\n]/;
 const SENTENCES = /[。！!；;\n]/;
 const ASKING = /调研|研究|查(?:一下|查|看)|看看|分析|解释|为什么|是什么|怎么回事|对比|比较|评估|估(?:一下|算)|总结|梳理|列出|告诉我|有没有|能不能|是否|[?？]/;
-const CHANGING = /改|修|加|添|新增|删|移除|去掉|去除|干掉|清理|清掉|清空|清除|消掉|整理|消除|变(?!慢|快|化|了)|做成|转成|合到|复制|拷贝|卸载|发布|发版|上线|打包|设置|设成|停掉|停止|启动|跑通|弄绿|提速|简化|精简|纠正|订正|重新组织|画|\brm\b|\bmv\b|remove|delete|rename|install|create|write|change|revert|merge|rebase|publish|deploy|build|release|实现|重构|重写|拆|抽(?:成|出|到)|挪|移到|移动|升级|升到|升一|降级|更新|bump|优化|解决|处理|弄好|搞定|落地|接入|迁移|替换|换|切到|回滚|调整|调(?:一下|成|到|大|小|高|低)|重命名|安装|装|搭|建(?!议)|用上|启用|禁用|打开|关掉|关闭|重启|部署|推送|push|配置|格式化|统一|翻译|写|注释|标出|标记|保存|存到|存成|记到|记下|导出|放(?:进|到|在)|草稿|生成|创建|新建|提交|合并|补|文档|docs\/|\.md\b|\.txt\b|PR|commit|fix|add|implement|refactor|update/i;
+const CHANGING = /改|修|加|添|新增|删|升|降|回退|恢复|实施|MR|合一下|关了|清(?!楚|单|晰)|移除|去掉|去除|干掉|清理|清掉|清空|清除|消掉|整理|消除|变(?!慢|快|化|了)|做成|转成|合到|复制|拷贝|卸载|发布|发版|上线|打包|设置|设成|停掉|停止|启动|跑通|弄绿|提速|简化|精简|纠正|订正|重新组织|画|\brm\b|\bmv\b|remove|delete|rename|install|create|write|change|revert|merge|rebase|publish|deploy|build|release|实现|重构|重写|拆|抽(?:成|出|到)|挪|移到|移动|升级|升到|升一|降级|更新|bump|优化|解决|处理|弄好|搞定|落地|接入|迁移|替换|换|切到|回滚|调整|调(?:一下|成|到|大|小|高|低)|重命名|安装|装|搭|建(?!议)|用上|启用|禁用|打开|关掉|关闭|重启|部署|推送|push|配置|格式化|统一|翻译|写|注释|标出|标记|保存|存到|存成|记到|记下|导出|放(?:进|到|在)|草稿|生成|创建|新建|提交|合并|补|文档|docs\/|\.md\b|\.txt\b|PR|commit|fix|add|implement|refactor|update/i;
 
 /** Whether the work asks only for an answer: words that ask, and none that change anything. */
 export function answerOnly(task: string): boolean { return ASKING.test(task) && !CHANGING.test(task); }
 
-/** The sentence of `words` that `said` stands in, cut into its clauses: those before `said`, those it covers and those after; and all of `words` after it. */
-function around(words: string, said: string): { sentence: string; before: string[]; mine: string[]; after: string[]; rest: string } {
+/** The sentence of `words` that `said` stands in, cut into its clauses: those before `said`, those it covers and those after; the sentences before it; and all of `words` after it. */
+function around(words: string, said: string): { sentence: string; before: string[]; mine: string[]; after: string[]; prior: string; rest: string } {
   const at = words.indexOf(said);
   let start = at;
   while (start > 0 && !SENTENCES.test(words[start - 1] as string)) start -= 1;
   let end = at + said.length;
   while (end < words.length && !SENTENCES.test(words[end] as string)) end += 1;
   const sentence = words.slice(start, end);
-  const parts = { sentence, before: [] as string[], mine: [] as string[], after: [] as string[], rest: words.slice(at + said.length) };
+  const parts = { sentence, before: [] as string[], mine: [] as string[], after: [] as string[], prior: words.slice(0, start), rest: words.slice(at + said.length) };
   let from = 0;
   for (const piece of sentence.split(CLAUSES)) {
     const to = from + piece.length;
@@ -307,12 +310,16 @@ export function workMode(input: { words: string; text: string; deliverable?: str
   // Found once: said twice ("首页别直接改，文案直接改"), there is no telling which one it is.
   const found = said && input.words.includes(said) && input.words.indexOf(said) === input.words.lastIndexOf(said) ? around(input.words, said) : undefined;
   if (found) {
-    const { sentence, before, mine, after, rest } = found;
+    const { sentence, before, mine, after, prior, rest } = found;
     if (!QUESTION.test(sentence) && mine.some(clause => INSIST.test(clause))) return job(own, true);
     // Its clauses all a "no" in a known form; nothing else after it in the sentence, nor anything later that could take it back.
-    if (!QUESTION.test(sentence) && !after.length && !before.some(clause => BEFORE.test(clause)) && mine.some(clause => OPT_OUT.test(clause))
+    // Everything else the user said, before it and after it, is read the same way: an ask for it, a "no", a condition or a question
+    // anywhere there ("开个分支，直接改", "要复审！直接改", "如果只是改文案，直接改") and it is not read as one. So two pieces of work
+    // in one message, one with the branch and one without, both get the branch: the user says the "no" again on its own.
+    const elsewhere = [...before, ...prior.split(CLAUSES), ...rest.split(CLAUSES)].map(clause => clause.trim()).filter(clause => clause && !SETTLED.test(clause));
+    if (!QUESTION.test(input.words) && !after.length && mine.some(clause => OPT_OUT.test(clause))
       && mine.every((clause, index) => OPT_OUT.test(clause) || (SETTLED.test(clause) && mine.slice(index + 1).some(next => OPT_OUT.test(next))))
-      && !rest.split(CLAUSES).some(clause => NEGATION.test(clause) || OPT_IN.test(clause) || TURNS.test(clause)) && !QUESTION.test(rest))
+      && !elsewhere.some(clause => negated(clause) || OPT_IN.test(clause) || TURNS.test(clause) || BEFORE.test(clause)))
       return { job: false, answer: false, insisted: false, why: '你说这次不用（「' + said + '」），直接在项目目录里做，不核对' };
     if (!QUESTION.test(sentence) && !mine.some(clause => OPT_OUT.test(clause)) && mine.some(clause => ASK_FOR.test(clause))) return job(own, true);
   }
