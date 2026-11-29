@@ -155,7 +155,9 @@ const TSC: Options = {
 // (A part that starts with `.` and has a wildcard, like `.?` or `.*`, may match `..`.)
 // No brackets either: a tool that expands patterns itself reads `[.][.]` as `..`.
 // An absolute path is inside only under the container's project root, /workspace.
-const local = (word: string): boolean => (!/^[/@~]/.test(word) || /^\/workspace(\/|$)/.test(word)) && !/[{}[\]]/.test(word)
+// Plain characters only: some tools decode what they are given (dart reads `%2E%2E/x` and `file:///x` as URIs), so no `%`
+// and no `:` but pytest's and cargo's `::`.
+const local = (word: string): boolean => (!/^[/@~]/.test(word) || /^\/workspace(\/|$)/.test(word)) && /^[\w./*?+=,@-]*$/.test(word.replaceAll('::', ''))
   && word.split('/').every(part => part === '...' || (!part.includes('..') && !/^\.[^/]*[*?[]/.test(part)));
 /** A file or directory given to a test tool that runs it (`test/a.test.mjs`, `./pkg/...`), not a word it could take as one of its commands (`init`). */
 const pathish = (word: string): boolean => local(word) && /[/.]/.test(word);
@@ -448,6 +450,8 @@ function read(command: string): { why: string } | { simples: { words: Read[]; re
     if (char === ' ' || char === '\t') { end(); index += 1; continue; }
     // A comment hides what follows from the shell but not from this reading: refused.
     if (char === '#' && word === undefined) return why('用了注释（#），检查的和执行的会不一样');
+    // A newline after `|`, `&&` or `||` goes on with the same command, as in bash.
+    if (char === '\n' && word === undefined && joins.length && ['|', '&&', '||'].includes(joins.at(-1) as string) && !simples.at(-1)?.words.length && !simples.at(-1)?.redirects.length) { index += 1; continue; }
     if (char === '\n' || char === ';') { next(';'); index += 1; continue; }
     if (char === '|') { next(after === '|' ? '||' : '|'); index += after === '|' ? 2 : 1; continue; }
     if (char === '&') {
