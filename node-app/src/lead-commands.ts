@@ -27,7 +27,7 @@ const ASSIGNABLE = new Set(['CI', 'NODE_ENV', 'FORCE_COLOR', 'NO_COLOR', 'TZ', '
 /** Commands that only read or print whatever their arguments are: no option of theirs writes a file or runs anything. */
 const READERS = new Set([
   'cat', 'head', 'tail', 'ls', 'wc', 'stat', 'du', 'df', 'pwd', 'echo', 'diff', 'cmp', 'comm', 'nl', 'cut', 'tr',
-  'basename', 'dirname', 'realpath', 'readlink', 'which', 'true', 'false', 'test', '[', 'sleep', 'uptime', 'free', 'ps', 'pgrep',
+  'basename', 'dirname', 'realpath', 'readlink', 'which', 'true', 'false', 'test', '[', 'sleep', 'uptime', 'free', 'pgrep',
   'id', 'whoami', 'uname', 'nproc', 'lsof', 'jq', 'grep', 'egrep', 'fgrep', 'column', 'fold', 'expand', 'md5sum', 'sha1sum',
   'sha256sum', 'cksum', 'od', 'hexdump', 'strings', 'tac', 'rev', 'seq', 'netstat',
 ]);
@@ -178,6 +178,8 @@ function only(tool: string, args: readonly string[], allowed: Options, plain: (w
     }
     const name = arg.split('=')[0] as string;
     if (!(name in allowed)) return tool + ' 的选项 ' + name + ' 不在白名单里（跑测试只放行筛选、输出详略这类选项）';
+    // A short switch given `=…`: older argparse reads `-q=cFILE` as `-q -c FILE`.
+    if (!allowed[name] && !name.startsWith('--') && arg.includes('=')) return tool + ' 的 ' + name + ' 是开关，不能带 =';
     if (allowed[name] && !arg.includes('=')) {
       // Some parsers (jest's) do not take a word starting with `-` as the value: it would be read as an option.
       const value = args[index + 1];
@@ -328,6 +330,9 @@ function simple(words: readonly Word[]): string {
     case 'rg': return has(args, '--pre', '--pre-glob', '--hostname-bin') ? 'rg --pre / --hostname-bin 会运行别的程序' : '';
     // Only into a folder of the project: tests run from elsewhere would run what is not the project's.
     case 'cd': return args.length === 1 && !rest[0]?.wild && local(args[0] as string) && !(args[0] as string).startsWith('-') ? '' : 'cd 只能进项目里的子目录（相对路径，或 /workspace 下面）';
+    // `ps e` (BSD style, no dash) prints each process's environment: secrets.
+    // (A BSD flag word is letters only, and not the value of the option before it, as `user` in `ps -u user`.)
+    case 'ps': return args.some((arg, at) => /^[a-zA-Z]+$/.test(arg) && arg.includes('e') && !args[at - 1]?.startsWith('-')) || has(args, '--environment') ? 'ps e 会打出进程的环境变量（可能有密钥）' : '';
     case 'ss': return has(args, '-K', '--kill', '-D', '--diag') ? 'ss -K 会关掉连接，-D 会写文件' : '';
     case 'top': return args.some(arg => /^-[a-zA-Z\d]*b/.test(arg)) ? '' : 'top 只放行 -b（批处理）';
     case 'find': {
