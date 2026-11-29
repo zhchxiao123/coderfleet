@@ -77,6 +77,20 @@ const RUN = {
   ],
 };
 
+test('what started a run on a job, and the sidebar dot of a job, are said without naming 做完为止', async () => {
+  const process = load(async () => ({ ...RUN, trigger: { type: 'job', key: 'j:c1', conversationId: 'c1', conversation: '修登录页样式', projectId: 'app', text: '' } }));
+  const page = mount(process({ id: 'd1', type: 'did', run: 'r1' }));
+  page.children[0].one('lead-why-toggle').click();
+  await settle();
+  const event = page.children[0].all('lead-st')[0].textContent;
+  assert.match(event, /收到一件活停下了/);
+  assert.doesNotMatch(event, /做完为止/);
+  const CF = { h, icon: name => h('svg.icon-' + name), relative: iso => iso };
+  runInNewContext(readFileSync(new URL('../ui/js/job.js', import.meta.url), 'utf8'), { window: { CF }, document });
+  assert.equal(CF.job.dot('working').attributes.title, '独立分支 · 在做');
+  assert.equal(CF.job.dot('review').attributes.title, '独立分支 · 待验收');
+});
+
 test('a thread line written before runs were kept gets no 怎么判断的', () => {
   const process = load(() => { throw new Error('not read'); });
   for (const item of [{ id: 'd0', type: 'did', action: 'approve' }, { id: 'n0', type: 'note', text: '以前' }, { id: 'u0', type: 'user', text: 'hi' }])

@@ -75,6 +75,8 @@ const MAX_UPLOAD = 500 * 1024 * 1024;
 const TOO_LARGE = '附件不能超过 500 MB';
 /** The most attachments one message carries. */
 const MAX_ATTACHMENTS = 20;
+/** What the first turn of work 领航 opened for an answer only is told before the task. */
+const ANSWER_NOTE = '这次只要结论或说明，不要修改项目里的文件。做下去发现必须改文件才能回答，就停下，说清楚要改什么、为什么。\n\n';
 // <16 hex>-<name> (or the older <16 hex>.<ext>); only characters the Python service also accepts.
 const UPLOAD_NAME = '[a-f0-9]{16}[-.][\\p{L}\\p{N}_.-]{0,120}';
 const UPLOAD_PATH = new RegExp('^/workspace/\\.coderfleet-uploads/' + UPLOAD_NAME + '$', 'u');
@@ -580,7 +582,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const authorSession = (conversation: Conversation, turns: readonly Turn[]): string =>
     conversation.nativeSessionId || turns.findLast(turn => turn.sessionId && turn.role !== 'review')?.sessionId || '';
   /** Starts a new turn in a conversation that has none running. */
-  const startTurn = async (conversation: Conversation, input: Omit<FollowUp, 'id' | 'createdAt'>, by: { checkRound?: number; role?: 'review-feedback' | 'accept'; jobStart?: boolean } = {}): Promise<Turn> => {
+  const startTurn = async (conversation: Conversation, input: Omit<FollowUp, 'id' | 'createdAt'>, by: { checkRound?: number; role?: 'review-feedback' | 'accept'; jobStart?: boolean; answer?: boolean } = {}): Promise<Turn> => {
     const system = Boolean(by.checkRound || by.role);
     const target = conversationProject(conversation);
     try { await assertContainer(config.dockerPath, target); }
@@ -620,7 +622,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       // The user speaking starts the count of rounds again.
       jobs.patch(conversation.id, ['working', 'waiting', 'review'], { state: 'working', phase: undefined, reason: undefined, error: undefined, mergeError: undefined, ...(by.role === 'accept' ? { accepting: true } : {}), ...(system ? {} : { round: 0, review: undefined }) });
     }
-    await runner.launch(turn, job ? { cwd: job.directory, preamble: by.jobStart ? preamble(job, turns.length > 0) : '' } : moved ? { preamble: moved } : {});
+    await runner.launch(turn, job ? { cwd: job.directory, preamble: by.jobStart ? preamble(job, turns.length > 0) : '' } : by.answer ? { preamble: ANSWER_NOTE } : moved ? { preamble: moved } : {});
     return turn;
   };
 
@@ -686,7 +688,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    * A message to a conversation: a new turn when nothing runs; into the running turn when its agent
    * takes messages mid-turn (Claude); otherwise queued as the next turn.
    */
-  const sendMessage = async (conversation: Conversation, input: { prompt: string; model: string; images: string[]; auto: boolean; job: boolean }):
+  const sendMessage = async (conversation: Conversation, input: { prompt: string; model: string; images: string[]; auto: boolean; job: boolean; answer?: boolean }):
   Promise<{ delivered: 'turn' | 'message'; turn: Record<string, unknown> } | { delivered: 'queued'; followUp: FollowUp }> => {
     const { prompt, model, images } = input;
     // Writing in an archived conversation brings it back to the list.
@@ -702,7 +704,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (running) throw new HttpError(409, '等这一轮结束，再开「做完为止」');
       return { delivered: 'turn', turn: publicTurn(await startJob(conversation, message_)) };
     }
-    if (!running) return { delivered: 'turn', turn: publicTurn(await startTurn(conversation, message_)) };
+    if (!running) return { delivered: 'turn', turn: publicTurn(await startTurn(conversation, message_, input.answer ? { answer: true } : {})) };
     // A reviewer's turn takes no messages: what the user says waits for the author.
     if (running.role !== 'review' && running.controlReady && running.capabilities?.includes('message') && !running.cancelRequested) {
       try {
@@ -820,15 +822,17 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       id: item.name, defaultAccount: defaultAccount(item)?.name ?? '',
       accounts: item.accounts.filter(chatAccount).map(account => ({ name: account.name, type: account.type, used: usedMost(account) })),
     })).filter(item => item.accounts.length),
-    start: async (projectId, account, words, attachments = []) => {
+    start: async (projectId, account, words, attachments, mode) => {
       const target = chatProject(projectId, account);
       if (!target) throw new LeadError('项目里没有这个账号，或它不支持对话');
-      const job = (await jobs.support(target)).supported;
+      const support = mode.job ? await jobs.support(target) : { supported: false, reason: '' };
+      if (mode.insisted && !support.supported) throw new LeadError('你要的独立分支和核对在这个项目用不了：' + support.reason);
+      const job = support.supported;
       const images = handOver(target.name, attachments);
       const conversation = newConversation(target, words.split('\n')[0] ?? '');
       try {
-        const sent = await sendMessage(conversation, { prompt: words, model: '', images, auto: false, job });
-        return { conversationId: conversation.id, turnId: sent.delivered === 'queued' ? '' : text(sent.turn.id), job };
+        const sent = await sendMessage(conversation, { prompt: words, model: '', images, auto: false, job, answer: !job && mode.answer });
+        return { conversationId: conversation.id, turnId: sent.delivered === 'queued' ? '' : text(sent.turn.id), job, reason: support.reason };
       } catch (error) {
         // Nothing started: the empty conversation is not left behind.
         store.deleteConversation(conversation.id);

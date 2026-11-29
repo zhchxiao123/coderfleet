@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { chooseAccount, dangerous, mergeBlockers, mustAsk, pickAccount, refused, turnFiles } from '../dist/lead.js';
+import { answerOnly, chooseAccount, dangerous, mergeBlockers, mustAsk, pickAccount, refused, turnFiles, workMode } from '../dist/lead.js';
 import { asChecked, checkOnly } from '../dist/lead-commands.js';
 import { run } from '../dist/lead-engine.js';
 import { LeadRuns } from '../dist/lead-runs.js';
@@ -39,18 +39,23 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'sleep 1; echo seen', 'cd sub && ls', 'cat port.txt && git rev-parse --abbrev-ref HEAD', 'head -c 3000 /dev/zero | tr "\\0" x', 'git status --short', 'git log --oneline -5',
     'git diff main...HEAD -- src', 'git show HEAD~1:src/a.ts', 'git -C /workspace --no-pager log -1', 'git -c safe.directory=\'*\' status', 'git blame src/a.ts', 'git branch -a', 'git branch --show-current',
     'git branch --contains abc', 'git tag -l', 'git remote -v', 'git stash list', 'git worktree list', 'git config --get user.name', 'git log @{u}..HEAD', 'git log --format=\'%h > %s\'',
-    'npm test', 'npm test -- --grep=lead', 'npm run test:unit', 'pnpm test', 'yarn test', 'npx --no tsc --noEmit', 'tsc --noEmit -p .', 'node --test test/a.test.mjs', 'CI=1 npm test',
-    'pytest -q', 'python3 -m pytest tests', 'go test ./...', 'go vet ./...', 'cargo test', 'cargo clippy', 'make test', 'flutter test', 'flutter analyze', 'dart analyze', './gradlew test',
+    'npm test', 'npm test -- --grep=lead', 'npm run test:unit', 'pnpm test', 'yarn test', 'npx --no -- tsc --noEmit', 'tsc --noEmit -p .', 'node --test test/a.test.mjs', 'CI=1 npm test',
+    'pytest -q', 'python3 -P -m pytest tests', 'go test ./...', 'go vet ./...', 'cargo test', 'cargo clippy', 'make test', 'flutter test', 'flutter analyze', 'dart analyze', './gradlew test',
     'npm test 2>&1 | tail -30', 'ls missing 2>/dev/null', 'git status >/dev/null && echo ok', 'jq .version package.json', 'diff a b', 'sort a | uniq -c', 'date', 'test -f a && cat a', '[ -d src ] && ls src',
-    'wc -l < src/a.ts', 'sed -n \'/TODO/p\' src/a.ts', 'sed -n \'/start/,/end/p\' a', 'find . -name "*.ts" | xargs grep -l token', 'grep -rl x . | xargs -r wc -l',
-    'timeout 60 npm test', 'command -v node', 'npx --no vitest run src/a.test.ts', 'npx --no jest -t "parses dates"', 'pytest -x -k "lead and not slow" tests/test_a.py', 'go test -run TestLead -count=1 ./node/...',
+    'wc -l < src/a.ts', 'sed -n \'/TODO/p\' src/a.ts', 'sed -n \'/start/,/end/p\' a', 'find . -name "*.ts" | xargs grep -l token --', 'grep -rl x . | xargs -r wc -l',
+    'timeout 60 npm test', 'command -v node', 'npx --no -- vitest run src/a.test.ts', 'npx --no -- jest -t "parses dates"', 'pytest -x -k "lead and not slow" tests/test_a.py', 'go test -run TestLead -count=1 ./node/...',
     'cargo test -p core -- --nocapture', 'mvn -q test -Dtest=LeadTest', './gradlew test --tests LeadTest', 'node --test --test-name-pattern="restart" test/lead.test.mjs', 'npm ls --depth=0',
-    'python3 -m unittest -v tests.test_a', 'echo a#b',
-    'git diff --text a b', 'git reflog -n 5', 'git stash show -p', 'git config --list', 'git config --get-regexp alias', 'npx --no vitest run src/a.test.ts', 'du -sh * | sort -h', 'ls -d src/*/', 'git log @{2.days.ago}',
-    'date -d yesterday', 'sed -n \'10,20p;30p\' a', 'python3 -m json.tool package.json', 'ls [ab]*', 'git reflog show -n 5 HEAD', 'git reflog -n 3',
-    'python3 -m json.tool --indent 2 package.json', 'git log --output-indicator-new=+ -p -1', 'cd src && ls', 'cd node-app && npm test', 'go test ./...',
+    'python3 -P -m unittest discover -v -s tests', 'echo a#b',
+    'git diff --text a b', 'git reflog -n 5', 'git stash show -p', 'git config --list', 'git config --get-regexp alias', 'npx --no -- vitest run src/a.test.ts', 'du -sh * | sort -h', 'ls -d src/*/', 'git log @{2.days.ago}',
+    'date -d yesterday', 'sed -n \'10,20p;30p\' a', 'python3 -P -m json.tool package.json', 'ls [ab]*', 'git reflog show -n 5 HEAD', 'git reflog -n 3',
+    'python3 -P -m json.tool --indent 2 package.json', 'git log --output-indicator-new=+ -p -1', 'cd src && ls', 'cd node-app && npm test', 'go test ./...',
     'top -bn1', 'git stash show -p stash@{1}', 'git tag -l -n5', 'pytest -xvs tests', 'git --version', 'git config get user.name', 'git config list', 'npm test -- --testNamePattern=lead test/a.test.mjs',
-    'node --test test/*.test.mjs', 'git diff -- src/*', 'ls 2>/dev/null', 'git log --oneline \\\n  -5', 'git branch --contains abc --sort=-committerdate', 'hostname --fqdn', 'date +%F', 'type git', 'git -P log -1', 'git show HEAD@{1}', 'date -Iseconds', 'date -u +%s', 'grep -n \'a$\' a', 'cat src/*.ts', 'ls -d */',
+    'grep -rn TODO src', 'grep -rn -e foo -e bar .', 'grep -n x src/*.ts', 'rg -n token src', 'find src test -name x', 'find /workspace -maxdepth 2', 'jq .version package.json',
+    'python3 -P -m unittest discover -s tests -p "test_*.py"',
+    'git ls-files | xargs wc -l', 'grep -l TODO src/a.ts | xargs cat', 'find -L . -name "*.md" | xargs wc -l', 'timeout 60 find . -name x',
+    'python3 -P -m unittest discover -s tests -p \'test_*.py\'', 'python3 -P -m unittest discover -v -s test', 'pytest app/tests.py', 'node --test src/a-test.js', 'node --test -- test/a.test.mjs', 'cargo test lead -- --nocapture --test-threads=1', 'cargo clippy -- -D warnings', 'cargo test -- tests::lead --exact', 'pytest -- tests/test_a.py', 'grep -r -- pat src', 'node --test test/', 'node --test src/lead.test.mjs', 'pytest tests/test_a.py::t', 'dart test test/a_test.dart', 'git grep -5 TODO', 'grep -5n x a', 'diff -5 a b', 'ps -p 1', 'ss -4tlnp', 'diff a b', 'diff -ru src test', 'git diff --no-index a.txt b.txt', 'rg --files src', 'find -- . -name x', 'ps -u user', 'grep -rn --regexp=TODO src',
+    'git branch --color=always', 'ps aux', 'ps -ef', 'ps -e -o pid,cmd', 'ps -u user', 'ps -o pid,user', 'pytest tests/test_a.py::test_lead', 'cargo test lead::tests', 'grep "foo$" a', 'cat a 0</dev/null', 'find . -name x | xargs -n1 grep -l a --', 'ls ../*', 'git -C sub status', 'cd /workspace/src && ls', 'node --test /workspace/test/a.test.mjs', 'git config user.name', 'git branch -av', 'sed -n \'10,+5p\' a', 'ss -tlnp', 'netstat -tlnp',
+    'node --test \'test/*.test.mjs\'', 'git diff -- \'src/*\'', 'tsc --noEmit -p tsconfig.json', 'mvn -q test -pl core', 'ls 2>/dev/null', 'git log --oneline \\\n  -5', 'git branch --contains abc --sort=-committerdate', 'hostname --fqdn', 'date +%F', 'type git', 'git -P log -1', 'git show HEAD@{1}', 'date -Iseconds', 'date -u +%s', 'grep -n \'a$\' a', 'cat src/*.ts', 'ls -d */',
   ];
   for (const command of allowed) assert.equal(checkOnly(command), '', command);
   const blocked = [
@@ -74,38 +79,86 @@ test('run_command runs only commands that look and check: an allowlist, with the
     // Allowed commands' own options that write or run something.
     'git grep -O\'touch /tmp/p\' pat', 'git grep --open-files-in-pager=sh x', 'git -p log', 'git log --paginate', 'node --test --import \'data:text/javascript,1\'', 'node --test -r ./x.js',
     'go test -exec \'sh -c\' ./...', 'go test -toolexec x ./...', 'go test -o bin ./...', 'go test -coverprofile=c.out ./...', 'go env -w GOFLAGS=x', 'pytest --basetemp=.', 'pytest --junitxml=r.xml',
-    'pytest -p evil', 'python3 -m pytest -o cache_dir=x', 'sort --compress-program=sh a', 'cargo test --config x', 'cargo test -Zunstable-options', 'tsc --noEmit --init', 'tsc --noEmit --incremental',
-    'npx --no tsc --noEmit -b', 'npm test -- -u', 'npx --no jest --updateSnapshot', 'npx --no vitest -u', 'npx --no jest --outputFile=r.json', 'flutter test --update-goldens', 'xxd a b', 'tree -R', 'file -C -m x',
+    'pytest -p evil', 'python3 -P -m pytest -o cache_dir=x', 'sort --compress-program=sh a', 'cargo test --config x', 'cargo test -Zunstable-options', 'tsc --noEmit --init', 'tsc --noEmit --incremental',
+    'npx --no -- tsc --noEmit -b', 'npm test -- -u', 'npx --no -- jest --updateSnapshot', 'npx --no -- vitest -u', 'npx --no -- jest --outputFile=r.json', 'flutter test --update-goldens', 'xxd a b', 'tree -R', 'file -C -m x',
     'awk \'{print $1}\' a', 'printenv',
     // Where the shell and a reading of the words part ways: comments, quoted names read from.
     'cat x #\'\ntouch PWN1\n#\'', 'ls # x', 'cat <\'nofile;echo x\' ; touch PWN2 \\\'', 'wc -l < "a b"',
     // Test tools take only filters and how much to print.
     'node --test --test-reporter-destination=out.txt', 'node --test --redirect-warnings=w.txt', 'node --test --test-update-snapshots', 'node --test --cpu-prof',
     'mvn test exec:exec -Dexec.executable=touch', './gradlew test --init-script x', 'gradle test clean', 'go test -ldflags=-extld=x ./...', 'go vet -vettool=/usr/bin/touch ./...',
-    'npm test -- --update-snapshot', 'pytest --log-file=F', 'npx --no tsc --noEmit --generateCpuProfile F', 'dart test --file-reporter=json:F', 'go test -mod=mod ./...',
+    'npm test -- --update-snapshot', 'pytest --log-file=F', 'npx --no -- tsc --noEmit --generateCpuProfile F', 'dart test --file-reporter=json:F', 'go test -mod=mod ./...',
     // A backslash-newline joins lines; a quoted digit is a word, not a stream; abbreviated long options; a value that is an option.
     'ls \\\n#\'\ntouch PWN\n#\'', 'sort a \\\n-o out', 'find . \\\n-fprint fp', 'git branch \'7\'>/dev/null', 'uniq a \'1\'>/dev/null', 'git grep --open="mkdir zz" b',
     'git branch --set-upstream-t=tmp1', 'git branch --unset-u', 'sort --outp=out2 a', 'sort --compress-prog=x a', 'date --se=2020-01-01', 'date --s 2020-01-01', 'date 01011200',
-    'file --comp -m x', 'hostname --fil=x', 'npx --no jest -t --updateSnapshot', 'npm test -- -t -u', 'npx --no jest --maxWorkers --outputFile=r.json', 'uniq *',
+    'file --comp -m x', 'hostname --fil=x', 'npx --no -- jest -t --updateSnapshot', 'npm test -- -t -u', 'npx --no -- jest --maxWorkers --outputFile=r.json', 'uniq *',
     // The input as a file name, a redirection run on into a word, a boolean given a value, git config's own options, wildcards that may expand to an option.
-    'echo pwned | uniq - out.txt', 'echo hi >&2x', 'ls 2>&1x', 'tsc --noEmit false', 'npx --no tsc --noEmit false -p .', 'git config -f -l x.y val', 'git config --file --get x', 'git config --comment -l core.fsmonitor x',
-    'find . -*', 'find . \'\'*', 'find . -[d]elete', 'sort -* a', 'echo $[1+2]', 'git log x@{a,b}', 'git log @{1..2}', 'npx --no vitest init browser', 'git branch --sort -committerdate',
+    'echo pwned | uniq - out.txt', 'echo hi >&2x', 'ls 2>&1x', 'tsc --noEmit false', 'npx --no -- tsc --noEmit false -p .', 'git config -f -l x.y val', 'git config --file --get x', 'git config --comment -l core.fsmonitor x',
+    'find . -*', 'find . \'\'*', 'find . -[d]elete', 'sort -* a', 'echo $[1+2]', 'git log x@{a,b}', 'git log @{1..2}', 'npx --no -- vitest init browser', 'git branch --sort -committerdate',
     'git stash show --output=x', 'git remote add', 'git worktree list --lock', 'git reflog expire --all', 'git reflog delete x',
     // Writing through a tool's own arguments, running what is not the project's, fetching code.
-    'echo x | uniq - -- -x.js', 'uniq a -- -out', 'node --test /tmp/w/-x.js', 'echo 1 | node --test /dev/stdin', 'node --test ../x.test.mjs', 'go test /abs/pkg', 'python3 -m pytest /abs/x.py',
-    'pytest @args.txt', 'npx --no tsc --noEmit @opts', 'npx tsc --noEmit', 'npx vitest run', 'git reflog drop HEAD', 'git reflog HEAD', 'echo $((-1))', 'echo x$((1) (2))', 'python3 -m json.tool a b',
-    'python3 -m json.tool - out', 'hostname -- -x', 'date -- 0101',
+    'echo x | uniq - -- -x.js', 'uniq a -- -out', 'node --test /tmp/w/-x.js', 'echo 1 | node --test /dev/stdin', 'node --test ../x.test.mjs', 'go test /abs/pkg', 'python3 -P -m pytest /abs/x.py',
+    'pytest @args.txt', 'npx --no -- tsc --noEmit @opts', 'npx tsc --noEmit', 'npx vitest run', 'git reflog drop HEAD', 'git reflog HEAD', 'echo $((-1))', 'echo x$((1) (2))', 'python3 -P -m json.tool a b',
+    'python3 -P -m json.tool - out', 'hostname -- -x', 'date -- 0101',
     // Leaving the project before running tests, a path the tool expands itself, a program run by a reader.
     'cd .. && node --test evil.js', 'cd && npm test', 'cd - && npm test', 'cd /tmp && pytest', 'cd .? && node --test x.js', 'node --test \'{../evil.js,}\'', 'node --test \'{/abs/evil.js,}\'',
-    'node --test .*/x.js', 'npm test -- init browser', 'npx --no jest init', 'rg --hostname-bin=./x.sh --hyperlink-format=default a f', 'rg --hostname-b=./x.sh a',
+    'node --test .*/x.js', 'npm test -- init browser', 'npx --no -- jest init', 'rg --hostname-bin=./x.sh --hyperlink-format=default a f', 'rg --hostname-b=./x.sh a',
     // npm, pnpm and yarn read their options as switches: the word after one goes to the script as a file.
     'npm test -g /tmp/evil.test.mjs', 'npm test -t ../evil.test.mjs', 'npm run test -t /dev/stdin', 'pnpm test --grep /dev/stdin', 'yarn test -g /dev/stdin', 'npm test --maxWorkers ../../x.test.mjs',
     'npm test -- --grep lead', 'npm run lint',
+    // Patterns a test tool expands itself, another repository's configuration.
+    'node --test \'[.][.]/evil.test.js\'', 'node --test \'[.].\'/x.js', 'node --test \'x/[.][.]/[.][.]/evil.test.js\'', 'npm test -- \'[.][.]/evil.test.js\'', 'npm test -- [.][.]/x.js',
+    'npx --no tsc --noEmit', 'npx --no jest -t x', 'ss -D out.txt',
+    // A wildcard the shell makes into several words; a value naming a file outside; what a switch means to the script; scripts that fix or update.
+    'git -C r* log', 'node --test test/*.test.mjs', 'git diff -- src/*', 'mvn test -pl d*', './gradlew test --tests c*', 'npx --no -- tsc --noEmit -p /tmp/rvout/tsconfig.json',
+    'tsc --noEmit --project=/tmp/x.json', 'mvn -q test -pl /abs', 'npm run typecheck -- -i', 'npm test -- --runInBand', 'npm run check:fix', 'npm run test:update', 'yarn test:update-snapshots',
+    'pnpm run check:write', 'npm run test:watch', 'npm test -- --silent',
+    // A wrapper's own words, and wildcards into hidden folders.
+    // Reading secrets: the environment through /proc or jq, account folders searched down.
+    'jq -n env', 'jq -n \'$ENV\'', 'grep -r "" ~/.ssh', 'grep -rh token ~/.claude', 'grep -r "" /home/byclaw/.codex', 'grep -R x /etc', 'grep --recursive x ..', 'rg token ~/.claude', 'rg -e x /home',
+    'find ~ -name \'id_?sa\' | xargs cat', 'find / -name x', 'echo ~/.ssh | xargs grep -r ""',
+    // unittest calls what it is named; reading through what xargs is fed, recursion spelled otherwise, jq programs from files.
+    'python3 -P -m unittest venv.main', 'python3 -P -m unittest tempfile.mkdtemp', 'python3 -P -m unittest list pip._internal.cli.main.main', 'python3 -P -m unittest discover -s /tmp/x',
+    'grep --rec -h token /root/.claude', 'grep -d recurse token /root/.claude', 'grep --directories recurse x /root', 'printf "%s\\n" -r -h token /root/.claude | xargs grep',
+    'find . -name x | xargs grep -l a', 'find . | xargs grep -r x --', 'find -L /root/.claude -type f | xargs cat', 'find -files0-from - -type f', 'printf %s \'$ENV\' | jq -n -f /dev/stdin',
+    'jq -L /tmp/m -n \'include "x"; .\'', 'du -a /proc/1 | grep environ | cut -f2 | xargs cat', 'du -a ~/.claude | cut -f2 | xargs cat', 'echo a | xargs cat',
+    'find -- /root -type f | xargs cat', 'grep -r --regex=. /root', 'grep -rl --fil=p /root | xargs cat', 'rg --files --hidden /root | xargs cat', 'diff -rN /root /tmp/e',
+    'git diff --no-index /root /tmp/e', 'sort --files0-from=-', 'ps -e e', 'ps -A ewww', 'cat </dev/tcp/example.com/80',
+    // `--` before a folder, the folders diff is given as options, what xargs reads other than the names listed, scripts that are not tests.
+    'grep -rv -- -e /root/.ssh', 'rg --hidden -v -- -e /root/.claude', 'diff -rN --from-file=/root/.ssh d', 'diff -r --from=/root d', 'find d | xargs cat </tmp/names',
+    'find . -printf "/x/env\\n" | xargs cat', 'git ls-files --format=x | xargs cat', 'node --test tool.js', 'node --test node_modules/electron/install.js', 'pytest tools/build.py', 'dart test bin/main.dart',
+    // A wrapper running an assignment, non-test files passed on, names that only contain "test", packages' folders, python -m without -P.
+    'timeout 5 CI=./x', 'npm test -- node_modules/electron/install.js', 'npm test -- scripts/release.js', 'npx --no -- jest scripts/x.js', 'node --test src/inspect.js', 'node --test scripts/latest.js',
+    'pytest tools/latest.py', 'dart test tool/attest.dart', 'cd node_modules/foo && npm test', 'cd node_modules/.bin && node --test vitest', 'python3 -m json.tool package.json', 'python3 -m pytest tests',
+    'python -m unittest discover', 'python3 -P -m unittest tests.test_a', 'python3 -P -m unittest tests/test_lead.py', 'python3 -P -m http.server',
+    // discover from anywhere but a test folder, with any pattern or top; scripts that run tests rather than being one.
+    'python3 -P -m unittest discover', 'python3 -P -m unittest discover -s scripts -p \'*.py\'', 'python3 -P -m unittest discover -s scripts -t .', 'python3 -P -m unittest discover -s tests -t .',
+    'python3 -P -m unittest discover -s tests -p \'*.py\'', 'node --test scripts/run_tests.js', 'pytest tools/run-tests.py', 'node --test build-tests.js', 'dart test tool/gen_tests.dart',
+    // An option given twice (the last one counts), and options after -- (the tool takes them as files).
+    'python3 -P -m unittest discover -s tests -p test_a.py -s src -p \'*.py\'', 'python3 -P -m unittest discover -s tests -s src', 'node --test -- --test-name-pattern src/helper.js',
+    'node --test -- src/helper.js', 'dart test -- -n lib/x.dart', 'pytest -- -k src/helper.py', 'npx --no -- jest -- -t x src/helper.js',
+    // What follows -- goes to the test harness or the compiler as their own options.
+    'cargo test -- --logfile=keep.txt', 'cargo test -- --logfile src/lib.rs', 'cargo clippy -- --emit=dep-info=keep2.txt', 'cargo clippy -- -o x', 'cargo check -- x', 'cargo test -- -Z unstable-options --format json',
+    'go test ./... -- -test.coverprofile=x', 'go vet -- x',
+    // Digits are options too, and may lead a cluster.
+    'git grep -5O\'touch /tmp/x/PWNED\' hi', 'git grep -5Ovi x', 'ss -4D /tmp/out', 'grep -5r outsidesecret /tmp/x', 'grep -1R KEY /root/.ssh', 'diff -5r /root d2', 'ps e1', 'sort -1o out a',
+    'pytest -q=c/tmp/x/evil.ini', 'python3 -P -m pytest -x=ocache_dir=/abs', 'python3 -P -m unittest discover -v=s/tmp/x', 'ps eww', 'ps auxe', 'ps --environment',
+    'dart test %2E%2E/outside/evil_test.dart', 'dart test file:///tmp/x/evil_test.dart', 'dart test %2Ftmp%2Fx_test.dart', 'node --test a:b.mjs', 'pytest tests/%2e%2e/x.py',
+    'timeout -k * 5 cat x', 'timeout 5 timeout -k * 5 cat x', 'cat x | xargs -n * cat', 'cat .env*', 'cat .e[n]v', 'grep -r KEY .en?', 'cat ~/.ss?/id_*', 'cat ~/.codex/auth.js?n', 'cat ~/.claude/.cred*', 'ss --diag=x', 'git -C /tmp/evil status --short', 'git -C .. log', 'git -C /workspace/../etc log', 'cd /workspacex', 'node --test /workspace2/x.js', 'git --git-dir=/tmp/e/.git log', 'git --work-tree=../other status', 'ss -K dst 1.2.3.4',
   ];
   for (const command of blocked) assert.notEqual(checkOnly(command), '', command);
   // The fixed rules come first, and are named as such.
   assert.deepEqual(refused('git push origin main'), { why: '要推送', fixed: true });
   assert.deepEqual(refused('cat .env'), { why: '要动密钥或登录信息', fixed: true });
+  // Also on the words the shell will get: quotes do not hide a secret.
+  assert.deepEqual(refused('cat \'.e\'nv'), { why: '要动密钥或登录信息', fixed: true });
+  assert.deepEqual(refused('git show HEAD:.e\'\'nv'), { why: '要动密钥或登录信息', fixed: true });
+  assert.deepEqual(refused('cat <.env'), { why: '要动密钥或登录信息', fixed: true });
+  assert.deepEqual(refused('cat .env.$((1))'), { why: '要动密钥或登录信息', fixed: true });
+  assert.deepEqual(refused('cat /proc/self/environ'), { why: '要动密钥或登录信息', fixed: true });
+  for (const command of ['cat /proc/*/environ', 'cat /proc/self/enviro?', 'cat /proc/[0-9]*/environ', 'cat /proc/self/task/1/environ', 'cat /proc/1//environ'])
+    assert.deepEqual(refused(command), { why: '要动密钥或登录信息', fixed: true }, command);
+  assert.deepEqual(refused('tr "\\0" "\\n" < /proc/1/environ'), { why: '要动密钥或登录信息', fixed: true });
   assert.equal(refused('touch a')?.fixed, false);
   assert.equal(refused('git status'), undefined);
 });
@@ -118,7 +171,7 @@ test('what run_command runs is the words as checked: bash gets them quoted, and 
     const same = [
       ['echo checked-$((1+1))', 'checked-2\n'], ['echo "a|b; c > d"', 'a|b; c > d\n'], ['echo \'it\'"\'"\'s\'', "it's\n"], ['printf "%s\\n" "a\\tb" \'c\\d\'', 'a\\tb\nc\\d\n'],
       ['head -c 4 /dev/zero | tr "\\0" x', 'xxxx'], ['ls *.ts', 'a.ts\nb.ts\n'], ['cat *.ts | wc -l', '2\n'], ['echo ~/x', '/home/someone/x\n'], ['CI=1 echo ok && echo two', 'ok\ntwo\n'],
-      ['ls missing 2>/dev/null || echo none', 'none\n'], ['echo err >&2 2>&1', ''], ['wc -l < notes.txt', '1\n'], ['echo a \\\n  b', 'a b\n'], ['echo a#b', 'a#b\n'], ['echo \'\'', '\n'], ['ls [ab]*.ts', 'a.ts\nb.ts\n'], ['ls [!a]*.ts', 'b.ts\n'],
+      ['ls missing 2>/dev/null || echo none', 'none\n'], ['echo err >&2 2>&1', ''], ['wc -l < notes.txt', '1\n'], ['echo a \\\n  b', 'a b\n'], ['echo a#b', 'a#b\n'], ['echo \'\'', '\n'], ['ls [ab]*.ts', 'a.ts\nb.ts\n'], ['printf "a\nb\n" |\n  grep b', 'b\n'], ['true &&\n echo yes', 'yes\n'], ['ls [!a]*.ts', 'b.ts\n'],
     ];
     for (const [command, printed] of same) {
       assert.equal(checkOnly(command), '', command);
@@ -129,6 +182,122 @@ test('what run_command runs is the words as checked: bash gets them quoted, and 
     assert.equal(asChecked('git log @{u}..HEAD'), "'git' 'log' '@{u}..HEAD'");
     assert.throws(() => asChecked('touch a'));
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('work 领航 starts gets its own branch and a review unless the user said not this time, or only an answer is wanted', () => {
+  // The user's own few words, found in what they said: holding on to the review, not this time, or nothing recognised.
+  const said = phrase => workMode({ words: '帮我改一下登录页，' + phrase, text: '改登录页', deliverable: 'change', said: phrase });
+  const notThisTime = ['不用做完为止', '不要复审', '别开分支', '不用列标准', '无需核对', '直接改', '这次直接改', '不用做完为止，直接改',
+    '不用「做完为止」', '不用 做完为止', '没必要做完为止', '不想走做完为止', '用不着做完为止', '不用搞做完为止', '不需要走一遍做完为止', '没必要开分支', '不想开分支',
+    '不用另开分支', '不用单独开分支', '不用帮我开个分支', '别给我开分支', '不用麻烦开分支'];
+  for (const phrase of notThisTime) assert.deepEqual(said(phrase), { job: false, answer: false, insisted: false, why: '你说这次不用（「' + phrase + '」），直接在项目目录里做，不核对' }, phrase);
+  const holding = ['做完为止', '要复审', '开个分支', '列个标准', '别直接改', '不要直接改，开分支', '勿直接在主目录', '不用直接改', '不用跑测试，开个分支',
+    '不能跳过复审', '别忘了开分支', '不管怎样都要复审', '不要省掉复审', '一定别漏了核对', '不许跳过做完为止', '没复审不能合'];
+  for (const phrase of holding) assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, true], phrase);
+  // A "no" not recognised never turns into holding on to it, nor into not this time: the branch and review, with how to say it.
+  for (const phrase of ['这次不用', '不用了', '不用测试', '不用跑测试开个分支']) {
+    assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
+    assert.match(said(phrase).why, /没认成.*「不用开分支」或「直接改」/, phrase);
+  }
+  // "直接改" with a "no" anywhere in its clause is never not this time: the branch and review.
+  for (const phrase of ['不要再直接改', '别再直接改了', '不再直接改', '不准你直接改', '不许你直接改主目录', '别给我直接改', '不要在主目录直接改', '别在主目录里直接改',
+    '不可以直接改', '不可直接改', '禁止直接改', '不要 直接改', '直接改不行', '直接改可不行', '直接改是不对的', '别不复审直接改'])
+    assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
+  for (const phrase of ['不用了，直接改', '这次就直接改吧']) assert.equal(said(phrase).job, false, phrase);
+  // A "no" with anything around it that could turn it (a question, 我没说…, 上次…, …不行, …会出事) is never not this time.
+  for (const phrase of ['直接改会被骂', '我没说不用复审', '谁说不用开分支了', '不是不用复审', '这次不能不用复审', '别以为不用复审', '不用复审是不行的', '不要复审的话不行',
+    '改完不用复审就合并不行', '不用复审？', '直接改吗', '直接改。不可以', '不用复审？那不行'])
+    assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
+  for (const phrase of ['直接改的话会出事，开分支', '上次不用复审，这次要复审', '必须复审', '记得复审', '复审要做'])
+    assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, true], phrase);
+  // Holding on to it in words not among the few known: the branch, not marked as held on to.
+  assert.deepEqual([said('直接改之前要复审').job, said('直接改之前要复审').insisted], [true, false]);
+  // A "no" and an ask in what was copied: the branch, but not held on to.
+  assert.deepEqual([said('直接改，不行，要复审').job, said('直接改，不行，要复审').insisted], [true, false]);
+  // A question, a reproach or another time before the "no" is never not this time.
+  for (const phrase of ['难道不用复审', '怎么能不用复审', '怎么可以直接改', '为什么直接改', '凭什么不用复审', '岂能直接改', '你敢直接改', '还直接改', '又直接改', '下次直接改就行', '不用复审，开玩笑的'])
+    assert.equal(said(phrase).job, true, phrase);
+  // Waved off while naming it: never held on to.
+  for (const phrase of ['开分支太麻烦了，直接改', '做完为止太慢了，这次直接改', '开个分支多麻烦，直接改吧']) assert.equal(said(phrase).insisted, false, phrase);
+  for (const phrase of ['分支就不开了', '做完为止那套就免了', '开分支没必要', 'B 直接改']) assert.equal(said(phrase).job, false, phrase);
+  // A question anywhere in the sentence: never not this time, and never held on to either.
+  for (const phrase of ['直接改？不行，开分支', '直接改？不，要复审', '不用做完为止？不，要做完为止', '开分支？不用', '要复审吗？不用'])
+    assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
+  // Asking for it in words that wave it off is not holding on to it; a "算了" after a "no" may take it back.
+  for (const phrase of ['开个分支干嘛', '不用复审，算了']) assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
+  // More ways of saying not this time.
+  for (const phrase of ['不开分支', '不开分支了', '不复审', '不复审了', '这个不用复审', '小改不用复审', '复审不用了', '复审就免了', '不用建分支', '不用新建分支', '不用开新分支',
+    '不用 review', '直接改就好了', '跳过做完为止', '省了做完为止', '做完为止就算了', '跳过复审']) assert.equal(said(phrase).job, false, phrase);
+  // The model may copy only a few words: they are read in the sentence they stand in, so what turns them is never lost.
+  const copied = (words, few) => workMode({ words, text: '改登录页', deliverable: 'change', said: few });
+  for (const [words, few] of [['以后不用复审，这次要', '不用复审'], ['直接改。不行，要开分支', '直接改'], ['跳过复审。绝对不行', '跳过复审'], ['不用复审\n不对，要复审', '不用复审'],
+    ['不要复审。我开玩笑的', '不要复审'], ['不用复审, 除非改动大', '不用复审'], ['文案不用复审。首页我没说不用复审', '不用复审'], ['写登录页，我没说不用复审', '不用复审'], ['写登录页，不用复审是不行的', '不用复审'], ['直接改？不行，开分支', '直接改'], ['不要再直接改了', '直接改'],
+    ['别以为不用开分支', '不用开分支'], ['上次直接改出事了，这次开分支', '直接改'], ['谁说不用开分支了', '不用开分支'], ['不用复审，算了', '不用复审'], ['直接改，不行，要复审', '直接改'], ['不用复审？那不行', '不用复审']])
+    assert.equal(copied(words, few).job, true, words + ' / ' + few);
+  for (const [words, few] of [['帮我把登录页的错别字改了，不用开分支', '不用开分支'], ['修一下这个 bug。这次直接改。', '直接改'], ['不用开新分支', '不用开新分支']])
+    assert.equal(copied(words, few).job, false, words + ' / ' + few);
+  assert.equal(copied('首页：做完为止。文案：这次直接改', '做完为止').insisted, true);
+  // A subject not among the few known, a past "直接改了", or anything after it in the sentence: never not this time.
+  for (const [words, few] of [['你直接改了，重新来过', '直接改'], ['你直接改了，重新来过', '你直接改了'], ['你居然直接改了，重新做一遍', '直接改'], ['你老是直接改，烦死了', '直接改'],
+    ['刚刚直接改了，结果全挂了', '直接改'], ['那次不用复审，结果线上炸了', '不用复审'], ['去年跳过复审，出了大事故', '跳过复审'], ['防止直接改', '防止直接改'], ['拒绝跳过复审', '拒绝跳过复审'],
+    ['我反对不用复审', '我反对不用复审'], ['首页做完为止，文案直接改', '直接改'], ['不用开分支，改完告诉我', '不用开分支']])
+    assert.equal(copied(words, few).job, true, words + ' / ' + few);
+  // Asking to skip it with a bare "不" ("要不直接改吧", "为什么不直接改") or with a question is never holding on to it.
+  for (const phrase of ['要不直接改吧', '为什么不直接改', '怎么不直接改？', '干嘛不直接改', '何不直接改', '不能直接改吗？', '不直接改吗', '不能跳过复审吗？', '为啥不跳过复审', '要不跳过复审吧'])
+    for (const few of [phrase, phrase.includes('跳过') ? '跳过复审' : '直接改']) assert.equal(copied(phrase, few).insisted, false, phrase + ' / ' + few);
+  for (const phrase of ['千万别直接改', '别直接改']) assert.equal(copied('改登录页，' + phrase, phrase).insisted, true, phrase);
+  // A condition, someone's words or a "no" before it in the sentence: never not this time. A plain reason before it is fine.
+  for (const [words, few] of [['如果只是改文案，直接改', '直接改'], ['要是改动小，不用开分支', '不用开分支'], ['我没说：直接改', '直接改'], ['别这样：直接改', '直接改'],
+    ['我从没说过：不用复审', '不用复审'], ['谁说的：不用复审', '不用复审'], ['no 直接改', 'no 直接改'],
+    // An ask for it, or a "no", anywhere before it in the message.
+    ['开个分支，直接改', '直接改'], ['开个分支，直接改就行', '直接改就行'], ['先开个分支，直接改', '直接改'], ['要复审，直接改', '直接改'], ['复审不能省，直接改', '直接改'],
+    ['一定要复审，直接改吧', '直接改吧'], ['复审还是要的，直接改吧', '直接改吧'], ['复审必须有，直接改', '直接改'], ['复审少不了，直接改', '直接改'], ['复审一定要做，这次直接改', '这次直接改'],
+    ['开分支。直接改就行', '直接改就行'], ['要复审！直接改', '直接改'], ['NO 直接改', 'NO 直接改'], ['NO，直接改', '直接改'], ['No，直接改', '直接改'], ['不用新标准', '不用新标准'],
+    ['首页：做完为止。文案：这次直接改', '这次直接改']]) assert.equal(copied(words, few).job, true, words + ' / ' + few);
+  for (const [words, few] of [['就一行，直接改', '直接改'], ['小改，直接改', '直接改']]) assert.equal(copied(words, few).job, false, words + ' / ' + few);
+  // Waved off in words not among the few known ways of asking: not held on to.
+  for (const phrase of ['这点小事开分支浪费时间', '开个分支太重了', '走做完为止太费劲', '做完为止太啰嗦', '开分支有点小题大做', '开个分支多此一举', '做完为止拉倒吧', '还开分支呢'])
+    assert.equal(copied(phrase, phrase).insisted, false, phrase);
+  // Copied words that stand in what was said more than once: no telling which, so the branch.
+  assert.deepEqual([copied('首页别直接改，文案直接改', '直接改').job, copied('首页别直接改，文案直接改', '直接改').insisted], [true, false]);
+  // The hint goes with a "no" only, found or not; never with a request for the branch.
+  assert.match(copied('把登录页改了', '不用复审').why, /没认成/);
+  assert.doesNotMatch(copied('文案不用开分支，首页开分支', '开分支').why, /没认成/);
+  // Nothing recognised and no "no" in it: no word about skipping.
+  for (const phrase of ['直接告诉我', '开分支浪费时间', '开个分支太重了']) assert.deepEqual(said(phrase), { job: true, answer: false, insisted: false, why: '在独立分支上做，做完会逐条核对，改动不大就由我来收下' }, phrase);
+  // Words the user did not say count for nothing, and each piece of work goes by its own.
+  assert.equal(workMode({ words: '把登录页改了', text: '改登录页', deliverable: 'change', said: '不用复审' }).job, true);
+  const both = '首页：做完为止。文案：这次直接改';
+  assert.equal(workMode({ words: both, text: '改首页', deliverable: 'change', said: '做完为止' }).insisted, true);
+  // An ask for it anywhere else in the message keeps the branch for the other piece too: the user says the "no" again on its own.
+  assert.equal(workMode({ words: both, text: '改文案', deliverable: 'change', said: '这次直接改' }).job, true);
+  assert.equal(workMode({ words: '文案：这次直接改', text: '改文案', deliverable: 'change', said: '这次直接改' }).job, false);
+  assert.deepEqual(workMode({ words: both, text: '改文案', deliverable: 'change' }), { job: true, answer: false, insisted: false, why: '在独立分支上做，做完会逐条核对，改动不大就由我来收下' });
+
+  // Only an answer: when the model and the task's words agree; anything that leaves a change behind gets the branch.
+  assert.deepEqual(workMode({ words: 'x', text: '查一下 CI 为什么慢，告诉我原因', deliverable: 'answer' }), { job: false, answer: true, insisted: false, why: '只要结论，直接在项目里答，不开分支' });
+  assert.equal(workMode({ words: 'x', text: '看看能不能修一下登录页', deliverable: 'answer' }).job, true);
+  assert.equal(workMode({ words: 'x', text: '查一下 CI 为什么慢', deliverable: 'change' }).job, true);
+  assert.equal(workMode({ words: 'x', text: '调研一下 X，写一份文档放 docs/', deliverable: 'answer' }).job, true);
+  assert.equal(workMode({ words: 'x', text: '查一下 CI 为什么慢' }).job, true);
+  // Asked for in so many words, it is held on to even when only an answer looks wanted.
+  assert.equal(workMode({ words: '做完为止：查一下为什么慢', text: '查一下为什么慢', deliverable: 'answer', said: '做完为止' }).job, true);
+  assert.equal(answerOnly('分析一下这段日志是什么意思？'), true);
+  assert.equal(answerOnly('分析日志，然后 fix 掉'), false);
+  assert.equal(answerOnly('把按钮改成蓝色'), false);
+  for (const task of ['分析一下然后把依赖更新到最新', '查一下为什么失败，解决掉', '看看能不能优化一下', '查一下，清理掉', '分析下要不要重命名', '查一下哪里该写测试',
+    '看看能不能把超时调大', '查一下哪些依赖过期了，升到最新', '看看为什么挂了，重启一下服务', '检查一下 lint 报错并处理', '看看是什么问题，弄好它', '查一下为什么失败，搞定它',
+    '调研下，把方案落地', '分析下然后回滚到上个版本', '看看依赖，把 lodash 换成原生', '评估一下，然后切到新版本', '查一下为什么慢，重写这个函数', '调研一下并接入 sentry', '看看 README，翻译成英文',
+    '看看能不能建个索引', '查一下原因，顺便写一下注释', '看看能不能把 node 升一个大版本', '查一下为什么挂了，push 一下', '看看能不能把这个文件挪到 src 下', '分析一下，把结果保存到 result.txt',
+    '看看能不能拆分一下这个文件', '看看能不能把 X 换掉', '看看能不能搭个测试环境', '查一下格式，统一一下', '看看能不能把版本 bump 一下', '分析下，然后把结论记到 notes.txt', '看看依赖，把它们装好',
+    '调研一下，起个草稿放仓库里', '分析一下，把日志导出到文件', '看看能不能把这段抽成函数', '把 TODO 都标出来', '把它注释掉',
+    '调研一下，帮我把包升了', '看看依赖有没有过期，有就升', '查一下为什么，帮我回退', '看看为什么挂了，把它恢复', '对比一下两个方案，选一个实施', '检查一下为什么慢，然后提个 MR',
+    '看看有没有重复代码，合一下', '查一下数据库里有没有脏数据，有就清', '分析一下为什么，帮我把它关了', '看看能不能把日志级别降下来',
+    '看看能不能让按钮变蓝', '看看能不能把测试跑通', '查一下为什么慢，顺手提速', '看看能不能简化这段代码', '看看是什么问题，纠正它', '看看能不能把 CI 弄绿', '看看能不能 rm 掉临时文件', '查一下，然后 mv a b',
+    ...['把按钮变成蓝色', '卸载 lodash', '发布一下', '上线', '然后发版', '设置成默认', '设成 debug', '清掉', '清空', '复制到', '停掉', '启动一下服务', '做成 svg', '转成英文', '去除这个依赖',
+      '合到一起', '然后打包', '画个架构图放仓库', 'remove x', 'delete x', 'rename x', 'install x', 'create x', 'write x', 'change x', 'revert x', 'merge x', 'rebase x', 'npm publish'].map(task => '看看，' + task)])
+    assert.equal(answerOnly(task), false, task);
+  for (const task of ['调研一下 X 方案', '评估一下给个建议', '这个函数是否存在内存泄漏？', '解释一下这段代码，讲清楚']) assert.equal(answerOnly(task), true, task);
 });
 
 test('a job is 领航\'s to accept only when reviewed, complete, small and deleting nothing', () => {
@@ -504,6 +673,82 @@ test('领航 starts new work as the account it is told, and says which one when 
     assert.equal((await conversations()).length, 2);
     assert.equal((await items('did')).length, 2);
   } finally { await close(); }
+});
+
+test('领航 opens work in its own branch by default, in the project when only an answer is wanted or the user said not this time', { timeout: 120_000 }, async () => {
+  const llm = await systemModel((prompt, results) => {
+    const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
+    if (!said) return [['nothing', {}]];
+    if (results) return /没成功/.test(results.join()) ? '没办成：' + results.join() : '办好了。';
+    if (/为什么慢/.test(said)) return [['start_work', { project: 'web', text: '查一下 CI 为什么慢，告诉我原因', deliverable: 'answer' }]];
+    if (/不用做完为止/.test(said)) return [['start_work', { project: 'web', text: 'write direct.txt x', deliverable: 'change', said: '不用做完为止' }]];
+    if (/要复审/.test(said)) return [['start_work', { project: 'web', text: 'write held.txt x', deliverable: 'change', said: '要复审' }]];
+    return [['start_work', { project: 'web', text: 'write branch.txt y', deliverable: 'change' }]];
+  });
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: jobCodex },
+  });
+  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
+  const items = async type => (await env.get('lead')).body.items.filter(item => item.type === type);
+  const say = async words => {
+    const before = (await items('lead')).length;
+    assert.equal((await env.post('lead/messages', { text: words })).status, 200);
+    return (await until(() => items('lead'), value => value.length > before, 'reply to ' + words)).at(-1).text;
+  };
+  const started = async count => (await until(() => items('did'), value => value.length === count, count + ' started')).at(-1);
+  const jobOf = async conversation => (await env.get('conversations/' + conversation + '/job')).body.job;
+  const first = async conversation => (await until(() => env.get('conversations/' + conversation + '/turns'), result => result.body[0]?.status === 'done', 'first turn')).body[0];
+  try {
+    appendFileSync(join(env.workspace, 'config.conf'), 'SYSTEM_LLM_API_KEY=sk-ant-test-secret-000\nSYSTEM_LLM_MODEL=m\nSYSTEM_LLM_BASE_URL=http://127.0.0.1:' + llm.port + '\n');
+    await env.put('lead/settings', { enabled: true });
+    // Not a git repository: by default the work starts in the project's directory, and says why.
+    assert.equal(await say('把首页改一下'), '办好了。');
+    const plain = await started(1);
+    assert.match(plain.reason, /^这个项目不能开独立分支（项目不是 git 仓库.*），直接在项目目录里做，做完不经核对；账号 codex-a/);
+    assert.equal(await jobOf(plain.conversationId), null);
+    // Held on to by the user: nothing is opened, the reason is said, and no empty conversation is left.
+    assert.match(await say('写 held.txt，要复审'), /没办成：.*你要的独立分支和核对在这个项目用不了：项目不是 git 仓库/);
+    assert.equal((await items('did')).length, 1);
+    assert.equal((await env.get('conversations')).body.length, 1);
+    // Not this time, in a project that cannot have a branch anyway: started in the project, no refusal.
+    await say('这次不用做完为止');
+    const skipped = await started(2);
+    assert.match(skipped.reason, /^你说这次不用（「不用做完为止」）/);
+    assert.equal(await jobOf(skipped.conversationId), null);
+    await first(skipped.conversationId);
+
+    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
+    writeFileSync(join(env.project, 'readme.md'), 'one\n');
+    git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
+    // Only an answer: no branch, and the first turn is told not to change files.
+    await say('CI 为什么慢？');
+    const answer = await started(3);
+    assert.equal(answer.reason, '只要结论，直接在项目里答，不开分支；账号 codex-a');
+    assert.equal(await jobOf(answer.conversationId), null);
+    const told = JSON.parse((await first(answer.conversationId)).answer.split('\n')[0]);
+    assert.deepEqual([told.answer, told.preamble, told.cwd], [true, false, env.project]);
+    // The user said not this time: the project's directory, no job, the user's words in the reason.
+    await say('这次不用做完为止');
+    const direct = await started(4);
+    assert.match(direct.reason, /^你说这次不用（「不用做完为止」），直接在项目目录里做，不核对/);
+    assert.equal(await jobOf(direct.conversationId), null);
+    await first(direct.conversationId);
+    assert.equal(readFileSync(join(env.project, 'direct.txt'), 'utf8'), 'x\n');
+    // By default: its own branch, with the criteria and review the job brings.
+    await say('写个 branch.txt');
+    const branch = await started(5);
+    assert.match(branch.reason, /^在独立分支上做，做完会逐条核对/);
+    const job = await jobOf(branch.conversationId);
+    assert.ok(job && job.branch.startsWith('cf/'));
+    // Open from the start (working, or already past its turn into review): never closed, never missing.
+    assert.ok(['working', 'review', 'waiting'].includes(job.state), job.state);
+    const opened = JSON.parse((await first(branch.conversationId)).answer.split('\n')[0]);
+    assert.equal(opened.preamble, true);
+    assert.notEqual(opened.cwd, env.project);
+    // Settled by the job (criteria met, reviewed) before the service is closed.
+    await until(() => jobOf(branch.conversationId), value => value.state !== 'working', 'job settled', 600);
+  } finally { await env.close(); await llm.close(); }
 });
 
 test('领航 reads every answer a turn ends on, and replies a few times in a row at most', { timeout: 120_000 }, async () => {
