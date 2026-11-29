@@ -283,7 +283,7 @@
   }
 
   /**
-   * The icon rail at the far left (like Codex): 对话, 定时, 项目, 账号 and 通用 at the top, the
+   * The icon rail at the far left (like Codex): 领航, 对话, 定时, 项目, 账号 and 通用 at the top, the
    * backend at the bottom. The sidebar next to it always lists conversations.
    */
   function renderRail() {
@@ -302,8 +302,16 @@
         { label: '通过 SSH 添加后端…', icon: 'plus', run: async () => { const result = await CF.addSshBackend(); if (result?.id) await CF.app.loadProfiles(result.id); } },
       ]));
     if (!connected) backendButton.append(h('span.dot.failed'));
+    // 领航's number is what it asks the user, waits in the conversations it follows included;
+    // other waiting conversations are listed under 等你回.
+    const lead = CF.state.lead;
+    const leadButton = lead ? item('spark', !lead.enabled ? '领航：还没开始' : lead.waiting ? '领航：' + lead.waiting + ' 件等你回' : '领航：都在它手里',
+      view.name === 'lead', () => CF.app.go({ name: 'lead' })) : null;
+    leadButton?.classList.add('lead');
+    if (lead?.waiting) leadButton.append(h('span.rail-count', lead.waiting > 99 ? '99+' : String(lead.waiting)));
     rail.replaceChildren(
-      item('home', '对话', ['chat', 'lead'].includes(view.name), () => { if (!['chat', 'lead'].includes(view.name)) CF.app.closeSettings(); }),
+      leadButton,
+      item('home', '对话', view.name === 'chat', () => { if (view.name !== 'chat') CF.app.closeSettings(); }),
       item('clock', '定时', view.name === 'schedules', () => CF.app.go({ name: 'schedules' })),
       item('folder', '项目', view.name === 'projects', () => CF.app.go({ name: 'projects' })),
       item('user', '账号', view.name === 'accounts', () => CF.app.go({ name: 'accounts' })),
@@ -314,7 +322,7 @@
   }
 
   /**
-   * The sidebar: search and new conversation in one row, 领航, the project line, then one
+   * The sidebar: search and new conversation in one row, the project line, then one
    * timeline where every conversation appears once (CF.sidebar).
    */
   function renderSidebar() {
@@ -322,14 +330,6 @@
     const { view } = CF.state;
     renderWinbar();
     renderRail();
-    // 领航's number is what it asks the user, waits in the conversations it follows included;
-    // other waiting conversations are listed under 等你回.
-    const lead = CF.state.lead;
-    const leadRow = lead ? h('button.lead-row' + (view.name === 'lead' ? '.selected' : ''), {
-      title: !lead.enabled ? '领航还没开始' : lead.waiting ? '领航有 ' + lead.waiting + ' 件等你回' : '领航：都在它手里',
-      on: { click: () => CF.app.go({ name: 'lead' }) },
-    }, h('span.mark', CF.icon('spark', 12)), h('span.name', '领航'),
-      lead.waiting ? h('span.count', String(lead.waiting)) : h('small', !lead.enabled ? '还没开始' : '都在它手里')) : null;
     // New chat opens straight away in the project the list is narrowed to, else the current or last-used one;
     // the project is switched from the chip in the composer.
     const newChat = h('button.new-chat', { title: '新对话', 'aria-label': '新对话', on: { click: () => {
@@ -346,7 +346,6 @@
       h('div.sidebar-top',
         h('label.search', CF.icon('search', 14), search, h('span.kbd', CF.transport?.platform === 'darwin' ? '⌘K' : 'Ctrl K')),
         newChat),
-      leadRow,
       CF.state.connected ? CF.sidebar.scope() : null,
       h('div.sidebar-scroll',
         conversationsHost),
