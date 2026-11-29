@@ -1,0 +1,319 @@
+# 领航（lead）现状架构
+
+> 2026-11-28，按分支 `main`（597acc3）的代码核实。只描述现在的实现；设计稿见 `docs/plans/lead-agent-design.md`，两者不一致的地方列在文末「和设计稿的出入」。
+> 浏览器直接看图：[`lead-architecture.html`](lead-architecture.html)（内嵌 SVG，不联网也能开）。
+
+## 结论
+
+- **领航是后端进程里的一个对象**（`node-app/src/lead.ts` 的 `class Lead`），不是单独的服务，也不是容器里的 agent。它用**系统模型**（`config.conf` 的 `SYSTEM_LLM_*`，不占池子里的账号）在后端进程里跑 pi 的 agent 循环（`lead-engine.ts`，pi SDK 打包在 `dist/vendor/pi`，pi 自带的文件/命令工具全部去掉）。
+- **它怎么知道对话停下了：轮询。** 后端主循环每秒调一次 `lead.scan()`（`server.ts` 里的 250 ms 定时器，`titlesTicked` 那一段），从回合记录里找新的 `permission`（等批准/等回答）、新结束的回合、「做完为止」活的状态变化；不是推送，`runner.onFinish` 没有通知领航。
+- **事件一件一件处理**（`queue` + `pump()`，同时只有一个模型运行）。每件事是一次模型运行：先过代码里写死的规则（`mustAsk` / `dangerous` / `mergeBlockers` / 每小时 120 次 / 连续代回 3 次），过了才让模型判断；模型要么调用动作工具，要么 `ask_user` 出一张卡片。
+- **它只做决定不干活**：所有动作都走 App 和手机请求用的同一组函数（`LeadHost`，在 `server.ts` 里实现）——批准/回答走 `answerPermission → runner.decide`，回话走 `sendMessage`，收下走 `acceptJob`，开新活走 `newConversation + sendMessage({job})`。代码、提交、合并都是原对话自己的 agent 做。
+- **`run_command` 在后端所在那台机器的 Docker 里执行**：`docker exec <该对话账号的项目容器> bash -c 'cd <活的工作目录或 /workspace> && …'`（`server.ts` 的 `exec` → `docker.ts shellText`，120 s 超时）。后端是本机的就在本机 Docker，后端装在远程 SSH 主机上就在那台主机的 Docker；**不在用户自己的机器上跑**，也不经过机器助手（helper）。
+- **合并是两段判定**：复审（独立、只读的复审回合，`jobs.ts reviewPrompt` / `server.ts review → settleReview`）给出「通过」后，活进入 `review` 状态；领航再用 `mergeBlockers`（复审通过、标准全勾、≤10 个文件、≤400 行、不删文件）把关，全满足才让模型决定 `accept_job`；收下 = 给原对话发 `acceptPrompt` 让它自己 `git merge`，之后 `jobs.finish` 用 git 确认已合并才关掉活、删工作目录。
+- **「睡觉期间」没有单独的策略。** 代码里没有按时间段或「用户在不在」区分的逻辑（设计稿 §7 第 2 条明确是「只看开关，不看你在不在看」）。用户不在时起作用的只有这些通用的闸：开关（默认关）、每个对话的 领航在跟/我自己来、固定规则一律交给用户、每小时 120 次模型运行上限、同一对话连续代回 3 次后必须交给用户、单次运行 10 分钟上限。拿不准的事就是一张卡片，一直等用户回来。
+- **桌面和手机看同一份状态**：都长轮询 `GET lead/changes`（etag，最多等 20–25 s）。差别：手机不能开关领航（`PUT lead/settings` 不在 `DEVICE_ROUTES` 里），也看不到「怎么判断的」运行时间线（`lead/runs` 不对手机开放）。
+
+## 1. 进程与机器边界
+
+| 边界 | 里面是什么 | 怎么跨过去 |
+|---|---|---|
+| **桌面 App 渲染进程**（Electron BrowserWindow） | `node-app/ui/js/*.js`，领航页是 `ui/js/lead.js` | `preload.cjs` 的 `coderFleet.request` → IPC `backends:request` |
+| **桌面 App 主进程**（`node-app/src/desktop.ts`） | 后端连接配置、系统通知（`notifications.ts`） | 带主 token 的 HTTP 请求到后端；远程后端经 SSH 端口转发（`remote.ts`） |
+| **手机 App**（`mobile/`，Flutter） | 领航页 `mobile/lib/src/ui/lead_screen.dart` | 设备 token 直连后端 HTTP（局域网 / Tailscale / 反向隧道），只能走 `DEVICE_ROUTES` 里的路由（`server.ts:157`） |
+| **后端进程** `serve`（Node，`server.ts`；本机时由 App 以分离进程启动，`local-backend.ts`；也可装在远程主机） | HTTP 路由、回合调度 `TaskRunner`、`Jobs`、**`Lead` 对象和它的 pi 引擎**、主循环定时器 | 对容器：`docker exec`（`docker.ts`）+ 绑定挂载的项目目录里的文件（`.coderfleet-tasks/`）；对系统模型：HTTPS（可选经 `SYSTEM_LLM_PROXY`） |
+| **项目容器**（每个 项目×账号类型 一个，`compose.ts` 的 `container_name: <type>-<project>`，项目目录挂到 `/workspace`） | 各 AI 的 worker（`claude-worker.js`、`codex-worker.js`、`acp-worker.js`…，`tasks.ts WORKERS`），活的 git worktree `/workspace/.coderfleet-work/<id>`；领航的 `run_command` 也在这里执行 | 由后端 `docker exec` 分离启动；事件写回 `.coderfleet-tasks/<turn>.log`，审批/插话从 `<turn>.control` 邮箱读（`control.ts`） |
+| **系统模型 API**（Anthropic / OpenAI 兼容） | 领航的「脑子」 | 后端进程直接发请求；不经过任何账号容器 |
+| 机器助手（`helper/`，宿主机上单独的程序） | 容器里的 agent 要在宿主机上跑命令时的确认卡片 | 领航**不碰**：凡是 `HELPER_CARD` 开头的审批一律交给用户（`mustAsk`） |
+
+## 2. 分层
+
+### L1 界面层
+
+| 端 | 文件 | 职责 |
+|---|---|---|
+| 桌面 | `node-app/ui/js/lead.js` | 领航页：顶部「正在跟的对话」面板（`view().watching`，按项目分组、项目筛选 chip、折叠 ▾/▸，折叠状态存 `localStorage['cf.leadWatchFolded']`；在跑的行有「停下」→ `POST turns/<turn>/cancel`；只是提醒的行有「我知道了」→ `POST lead/dismiss`）；线程（`did` 一行淡字、`ask` 卡片、`seen`、`note`、用户/领航的话）；卡片按钮 → `POST lead/asks/<id>`；撤回 → `POST lead/undo/<id>`；每条由运行写下的行下折叠「怎么判断的」→ `GET lead/runs/<run>` 画内联时间线（文字/工具调用/被固定规则拦下的命令、耗时）；输入框 → `POST lead/messages`，运行中空输入时按钮变「停止」→ `POST lead/stop {run}`；开关 → `PUT lead/settings`；`CF.lead.watch()` 长轮询 `lead/changes`。卡片节点在重绘之间复用（`cards` Map），不丢正在选的选项。 |
+| 桌面 | `ui/js/app.js`、`ui/js/chat.js` | 侧栏「领航」一行和等你数（`lead.waiting`）；对话页「领航在跟/我自己来」按钮 → `PUT conversations/<id>/lead`；回合里标出「领航批准」「领航 替你回」（来自 `turn.lead` = `Lead.marks()`）。 |
+| 手机 | `mobile/lib/src/ui/lead_screen.dart`、`state.dart`（长轮询）、`backend.dart`（`leadChanges/leadSay/leadAnswer/leadDismiss/leadStop/leadUndo`） | 同样的面板（含「停下」）、线程、卡片、附件；运行中空输入时发送键变「停止」；开关只读；没有「怎么判断的」时间线（线程里的 `did` 只显示依据 `evidence`）。 |
+
+### L2 领航服务 / 会话中枢（后端进程内）
+
+| 文件 | 职责 |
+|---|---|
+| `node-app/src/lead.ts` `class Lead` | 状态（开关、规矩、manual、handled、dismissed）、线程、事件感知 `scan()`、队列 `pump()`、三种对话事件的处理 `handlePermission / handleFinished / handleJob`、用户的话 `handleUser`、固定规则与限额、卡片回答 `answerAsk`、撤回 `undo`、给界面的 `view()`/`marks()`/`asking()`/`reminders()` |
+| `node-app/src/lead-engine.ts` `run()` | 一次模型运行：pi `createAgentSession`，只注册调用方给的工具，内存会话、无 AGENTS.md/skills；流式文字、重试 2 次、上下文压缩；`limitMs` 超时与 `signal`（停止）都用 `session.abort()` |
+| `node-app/src/lead-runs.ts` `LeadRuns` | 每次运行一行 JSONL（触发、模型文字、工具调用输入/截断输出/耗时/是否被拦、结果），保留 30 天、50 MB |
+| `node-app/src/server.ts`（`new Lead(..., LeadHost)` 和 `lead/*` 路由） | 把领航接到后端其它部分：`LeadHost` 的 13 个函数（llm · conversations · turns · liveTurns · job · changes · answer · send · accept · stop · exec · projects · start）；HTTP 路由；`conversationList` 里对「领航在跟」的对话改写 `attention`（停下的事先给领航，出了卡片才算等用户）；每秒 `lead.scan()` |
+
+### L3 工具执行层
+
+模型能调的工具按运行种类不同（`lead.ts` 里 `LOOK` / `ASK` / `decide()` / `handleUser()`）：
+
+| 工具 | 何时有 | 实际执行 |
+|---|---|---|
+| `read_conversation` | 都有 | `Lead.lookAt` → `host.turns()`：最近 6 轮的提示、工具、回答 |
+| `job_status` | 都有 | `host.job()` + `host.changes()`（`jobs.changes`，容器里 `git diff`） |
+| `run_command` | 都有（对话事件限当前对话；用户的话要写 `conversation`） | 先 `dangerous(command)`（删除/git clean/reset --hard/push/tag/publish/deploy/sudo/curl\|sh/密钥路径），命中不跑、让模型 `ask_user`；否则 `host.exec` → `docker exec` 项目容器，工作目录 = 活的 worktree 或 `/workspace`，120 s；输出给模型 ≤8000 字、存证据 ≤1500 字。**「只查不改」只靠提示词和这张黑名单，不是只读挂载。** |
+| `ask_user` | 都有 | 结束运行 → 出 `ask` 卡片（问题 + 倾向 + 证据） |
+| `approve` | 审批事件 | `host.answer` → `answerPermission` → `runner.decide` → 写 `.control` 邮箱 `approval-<id>` |
+| `answer_question` | 选择题事件 | 同上，`answer-<id>` |
+| `reply` | 回合结束 / 活等定标准 / 活待收下但还不能收 | `host.send` → `sendMessage`（新回合、插进正在跑的 Claude 回合，或排进 follow-ups） |
+| `nothing` | 回合结束 | 写一行 `seen` |
+| `accept_job` | 活待收下且过了 `mergeBlockers` | `host.accept` → `acceptJob` → 起 `role:'accept'` 回合发 `acceptPrompt` |
+| `answer_card` / `send` / `stop` / `start_work` / `add_rule` / `remove_rule` / `follow` | 只在用户对领航说话时 | `answerAsk` / `host.send` / `host.stop`（`runner.cancel`）/ `chooseAccount` + `host.start`（`newConversation` + `sendMessage({job: 支持做完为止})`）/ 改 `state.json` / `setFollow` |
+
+线程里「我做了什么」（`did`）都是**动作成功之后由代码写的**，不是模型写的。
+
+### L4 各 AI 对话运行时
+
+- `node-app/src/tasks.ts` `TaskRunner`：把 worker 包拷进项目的 `.coderfleet-tasks/`，`docker exec` 分离启动 `node <type>-worker.js --spec <turn>.sdk.json`；读 `<turn>.log` 的事件更新回合（`coderfleet_permission_pending` → `turn.permission`，这就是领航扫到的「等批准」）；`decide/message/cancel` 走 `.control` 邮箱。
+- `node-app/src/jobs.ts` `Jobs` + `server.ts` 的 `settleJob/review/settleReview/settleAccept`：「做完为止」状态机 `working → (review | waiting) → accepted | discarded`，标准块解析、复审回合（Claude 在作者会话里起子 agent，其它引擎用新会话，`readOnly: true`）、复审最多 3 轮、收下后用 git 确认合并。
+- 容器内 worker：`claude-worker.ts`、`codex-worker.ts`、`opencode-worker.ts`、`pi-worker.ts`、`hermes-worker.ts`、`acp-worker.ts`（antigravity/kimi/grok）。
+
+### L5 存储
+
+| 位置 | 内容 | 写法 |
+|---|---|---|
+| `<stateDirectory>/lead/thread.jsonl`（默认 `.coderfleet-node/`） | 线程：`user/lead/note/did/ask/seen/resolved/undone`，带 `run` | 只追加，0600；启动时整份读回内存索引（`open`、`mine`、`approved`、`sent`、`started`、`touched`） |
+| `<stateDirectory>/lead/state.json` | `enabled`、`since`、`rules`、`manual`、`handled`（最多 5000）、`dismissed` | `atomicJSON`，一次同步读-改-写（`update()`） |
+| `<stateDirectory>/lead/runs/<UTC 日>.jsonl` | 每次模型运行的步骤 | 只追加，30 天 / 50 MB |
+| `<stateDirectory>/lead/uploads/` | 用户给领航的文件 | 交给对话时复制到该项目的 `.coderfleet-uploads/` |
+| `<stateDirectory>/lead/engine/` | pi 的（空）凭据文件 `auth.json` | key 只在内存 |
+| `<stateDirectory>/jobs.json`、`follow-ups.json` | 「做完为止」的活、排队消息 | 同上 |
+| `<workspace>/conversations/<id>.json`、`tasks/<id>.json`、`tasks/<id>.log` | 对话和回合记录（领航读它们） | `store.ts` |
+| 项目目录 `.coderfleet-tasks/<turn>.*` | worker 事件日志、退出文件、控制邮箱 | 容器和后端共享（绑定挂载） |
+
+**只在内存里的**：事件队列、当前运行（`busy`/`draft`/`step`/`recording`）、每小时运行计数 `runs`。后端重启后队列没了，两类事件结局不同：
+
+- **对话事件**（`p:` 等批准、`t:` 回合结束、`j:` 活的状态变化）能找回：下一次 `scan()` 会按 `handled` 重新找出还没处理的；它们只在 `pump` 的 `finally` 里（处理完之后）才记进 `handled`，所以重启时正在跑的那次不会续跑，而是从头再处理一遍。
+- **用户对领航说的话**（`u:<线程行 id>`）找不回：`say()` 只把它写进线程并放进内存队列（`lead.ts:532`），`pump` 不把它记进 `handled`（`lead.ts:659` 的 `event.type !== 'user'`），`scan()` 也不找这类事件，启动时 `index()` 不会重新排队。重启时还在排队或正在处理的那句话会留在线程里，但永远不会被处理，也没有任何提示。
+
+## 3. 关键链路
+
+### ① 对话停下 → 领航感知 → 卡片 → 用户批准/回答 → 回传
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant W as 容器里的 worker
+  participant TR as TaskRunner (tasks.ts)
+  participant L as Lead.scan/pump (lead.ts)
+  participant E as lead-engine.run (pi + 系统模型)
+  participant UI as 桌面 lead.js / 手机 lead_screen
+  W->>TR: <turn>.log: coderfleet_permission_pending
+  TR->>TR: turn.permission = {id,title,details,allow}
+  Note over L: 每秒 server.ts 定时器 → lead.scan()
+  L->>L: key p:<turn>:<perm> 不在 handled/queue → 入队
+  L->>L: pump → handlePermission
+  alt mustAsk 命中（删除/推送/密钥/机器助手…）或没有「批准」选项
+    L->>L: 直接写 ask 卡片（kind approval/question）
+  else 交给模型
+    L->>E: material(规矩+所有对话状态+线程近 30 条) + 事件
+    E-->>L: read_conversation / job_status / run_command …（查证）
+    alt 模型 approve / answer_question
+      L->>TR: host.answer → answerPermission → runner.decide
+      TR->>W: <turn>.control 邮箱 approval-<id>
+      L->>L: 写 did（可撤回 = 停掉这一轮）
+    else 模型 ask_user / 出错 / 超时 / 被停止
+      L->>L: 写 ask 卡片（倾向 + 证据）
+    end
+  end
+  UI->>L: GET lead/changes?since=etag（长轮询）
+  L-->>UI: view(): watching 行「等你 · 要你批一个操作」+ 卡片
+  UI->>L: POST lead/asks/<id> {answer: 批准|拒绝|我去看 / answers}
+  L->>TR: host.answer → runner.decide → .control 邮箱
+  TR->>W: 回合继续
+  L->>L: 写 resolved(by user)；若用户已在对话里直接回了 → resolved(by elsewhere)
+```
+
+回合结束（`finished`，key `t:<turn>`）和活的状态变化（`job`，key `j:<对话>:<活>:<state>:<reason>:<末回合>`）走同一条路：失败的回合直接出「让它重试 / 我去看」卡片；正常结束的由模型判断回答里有没有留事给用户（`nothing` / `reply` / `ask_user`），连续代回 3 次后不再给 `reply`。用户的回答（非批准类）经 `host.send` 作为一条消息发回该对话。
+
+### ② 用户一句话 → `start_work` 开新对话 / `send` 转达
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant UI as 桌面 / 手机
+  participant S as server.ts 路由
+  participant L as Lead.handleUser
+  participant E as lead-engine.run
+  participant SV as sendMessage / newConversation / startJob
+  participant TR as TaskRunner → 容器 worker
+  UI->>S: POST lead/uploads（可选附件）→ /lead/uploads/<hex>-<name>
+  UI->>S: POST lead/messages {text, attachments}
+  S->>L: say(): 写 user 行，入队 u:<id>，pump
+  L->>E: material + 项目与账号用量 + 附件（图片给模型看，文本读内容）+ 用户的话（live：draft 流式给界面）
+  alt start_work {project, account?, text}
+    L->>L: chooseAccount：指定的，或默认账号；默认账号 ≥90% 换用得最少的
+    L->>SV: host.start → chatProject + jobs.support → newConversation → handOver 附件 → sendMessage({job: 支持就做完为止})
+    SV->>TR: startJob（建 worktree + 分支）/ startTurn → runner.launch
+    L->>L: 写 did(start)，该回合记为领航开的
+  else send {conversation, text}
+    L->>SV: host.send → sendMessage
+    SV->>TR: 没在跑 → 新回合；在跑且支持插话 → runner.message(.control)；否则排进 follow-ups
+  else answer_card / stop / add_rule / remove_rule / follow
+    L->>L: answerAsk / runner.cancel / 改 state.json / setFollow
+  end
+  E-->>L: 最后的话
+  L->>L: 写 lead 行（"好了。" 或模型的回答 / ask 的问题）
+  UI->>S: GET lead/changes → 新线程
+```
+
+用户的话是唯一能开新活、改规矩、对任意对话动手的运行；对话事件的运行只能对那一个对话动手。
+
+### ③ `run_command` 查证 → 判断 → 复审 accept → 合并
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant A as 作者回合（容器里 agent，worktree）
+  participant J as settleJob / review / settleReview (server.ts) + Jobs
+  participant R as 复审回合（只读，同一容器）
+  participant L as Lead.handleJob
+  participant E as lead-engine.run
+  participant D as docker exec 项目容器
+  A->>J: 回合结束，最新的「标准」块全部勾上 [x]
+  J->>R: review(): 起 role=review 回合（readOnly，Claude 用子 agent）
+  R->>J: 结论：通过 / 要改
+  alt 要改（<3 轮）
+    J->>A: reviewFeedback 起 review-feedback 回合
+  else 通过
+    J->>J: job.state = review, job.review.verdict = pass
+  end
+  Note over L: scan 看到 conversation.job = review → 入队 job 事件
+  L->>J: host.changes（容器里 git diff 统计）
+  L->>L: mergeBlockers：复审通过？标准全做到？≤10 文件 ≤400 行？没删文件？
+  alt 有任何一条不满足
+    L->>L: 卡片「可以合并吗？」[收下并合并 / 我去看]，交给用户
+  else 全满足
+    L->>E: 活的标题、标准、改动清单、工作目录
+    E->>L: run_command "git diff …" / "npm test"
+    L->>L: dangerous(command) 黑名单
+    L->>D: shellText(container, job.directory, command, 120s)
+    D-->>L: 输出（≤8000 给模型，≤1500 记为证据）
+    alt accept_job
+      L->>J: host.accept → acceptJob → startTurn(role=accept, acceptPrompt)
+      J->>A: 「把改动合并回去」：提交到分支，在目标分支的检出目录里 git merge，不推送
+      A->>J: 回合结束 → settleAccept → jobs.finish
+      J->>J: git status 干净且分支 tip 被别的本地分支包含 → accepted，删 worktree 和分支；否则 waiting(merge)
+    else reply（还不能收）
+      L->>A: host.send 让它接着改
+    else ask_user
+      L->>L: 卡片交给用户
+    end
+  end
+```
+
+用户在卡片上点「收下并合并」走的是同一个 `acceptJob`。合并本身永远是原对话的 agent 在容器里做，领航和后端只发指令、事后用 git 核对。
+
+## 4. 完整架构图
+
+```mermaid
+flowchart TB
+  classDef ui fill:#eef4ff,stroke:#4a6fa5,color:#123
+  classDef svc fill:#fff6e6,stroke:#c08a2b,color:#321
+  classDef tool fill:#f3efff,stroke:#7a5cc2,color:#213
+  classDef rt fill:#eaf7ee,stroke:#3c8f5a,color:#132
+  classDef store fill:#f4f4f4,stroke:#777,color:#222
+  classDef ext fill:#ffecec,stroke:#c0504d,color:#311
+
+  subgraph L1["L1 界面层"]
+    direction LR
+    subgraph DESK["桌面 App（Electron，两个进程）"]
+      LJS["渲染进程 ui/js/lead.js<br/>正在跟的对话面板（折叠 cf.leadWatchFolded / 项目筛选 / 停下 / 我知道了）<br/>线程 · 卡片 · 撤回 · 怎么判断的时间线 · 停止"]
+      CHAT["ui/js/chat.js · app.js<br/>领航在跟/我自己来 · 领航批准标记 · 侧栏等你数"]
+      MAIN["主进程 desktop.ts<br/>backends:request IPC · notifications.ts"]
+    end
+    subgraph PHONE["手机 App（Flutter）"]
+      MLS["lead_screen.dart · state.dart 长轮询 · backend.dart<br/>面板 · 线程 · 卡片 · 停止（无开关、无运行时间线）"]
+    end
+  end
+
+  subgraph BE["后端进程 serve（server.ts）— 本机分离进程或远程 SSH 主机"]
+    direction TB
+    subgraph L2["L2 领航服务 / 会话中枢"]
+      ROUTES["HTTP 路由 lead/*<br/>GET lead · lead/changes(etag 长轮询) · lead/runs<br/>POST messages · asks/:id · stop · dismiss · undo/:id · uploads<br/>PUT lead/settings（仅主 token）· conversations/:id/lead"]
+      TICK["主循环定时器 250ms<br/>每 1s lead.scan()"]
+      LEAD["Lead（lead.ts）<br/>scan → queue → pump（一次一件）<br/>handlePermission · handleFinished · handleJob · handleUser<br/>固定规则 mustAsk/dangerous/mergeBlockers<br/>限额 120 次/时 · 连续代回 3 次 · 单次 10 分钟"]
+      ENGINE["lead-engine.ts run()<br/>pi agent 循环（无内置工具、内存会话、压缩、重试）"]
+      HOST["LeadHost（server.ts 实现）<br/>answer · send · accept · stop · exec · start · changes · job · turns"]
+    end
+    subgraph L3["L3 工具执行层"]
+      LOOKT["看：read_conversation · job_status"]
+      RUNC["查证：run_command<br/>dangerous() 黑名单 → docker exec"]
+      ACTT["动作：approve · answer_question · reply · nothing · accept_job<br/>仅用户发话：answer_card · send · stop · start_work · add_rule · remove_rule · follow"]
+      ASKT["ask_user → 卡片"]
+    end
+    subgraph L4H["L4 对话运行时（后端侧）"]
+      SEND["sendMessage · startTurn · newConversation · startJob · acceptJob · answerPermission"]
+      RUNNER["TaskRunner（tasks.ts）<br/>launch · tick 读事件 · decide/message/cancel"]
+      JOBS["Jobs（jobs.ts）+ settleJob/review/settleReview/settleAccept<br/>做完为止状态机 · 复审 · git 确认合并"]
+    end
+  end
+
+  subgraph DOCKER["同一台机器的 Docker：项目容器 &lt;type&gt;-&lt;project&gt;（/workspace = 项目目录）"]
+    WORKER["L4 容器内 worker<br/>claude · codex · opencode · pi · hermes · acp"]
+    WT["做完为止 worktree<br/>/workspace/.coderfleet-work/&lt;id&gt;"]
+    SHELL["bash -c 'cd 目录 && 命令'（run_command，120s）"]
+    CTRL[".coderfleet-tasks/&lt;turn&gt;.log / .control 邮箱"]
+  end
+
+  subgraph L5["L5 存储（后端 stateDirectory 与 workspace）"]
+    THREAD["lead/thread.jsonl（只追加）"]
+    STATE["lead/state.json（同步读改写）<br/>enabled · since · rules · manual · handled · dismissed"]
+    RUNS["lead/runs/日期.jsonl（30 天 / 50MB）"]
+    UPL["lead/uploads/ → 项目 .coderfleet-uploads/"]
+    REC["conversations/*.json · tasks/*.json|.log<br/>jobs.json · follow-ups.json"]
+  end
+
+  LLM["系统模型 API<br/>SYSTEM_LLM_*（可选 SYSTEM_LLM_PROXY）"]
+  HELPER["机器助手 helper（宿主机）<br/>领航不碰：卡片一律交给用户"]
+
+  LJS -- "IPC" --> MAIN
+  CHAT -- "IPC" --> MAIN
+  MAIN == "HTTP 主 token（远程经 SSH 转发）" ==> ROUTES
+  MLS == "HTTP 设备 token（DEVICE_ROUTES）" ==> ROUTES
+  ROUTES --> LEAD
+  TICK --> LEAD
+  LEAD <--> ENGINE
+  ENGINE <== "HTTPS" ==> LLM
+  ENGINE --> LOOKT & RUNC & ACTT & ASKT
+  LOOKT --> HOST
+  RUNC --> HOST
+  ACTT --> HOST
+  ASKT --> THREAD
+  HOST --> SEND
+  HOST -- "exec" --> SHELL
+  SEND --> RUNNER
+  SEND --> JOBS
+  JOBS --> RUNNER
+  RUNNER == "docker exec 分离启动" ==> WORKER
+  RUNNER <--> CTRL
+  WORKER <--> CTRL
+  WORKER --> WT
+  SHELL --> WT
+  JOBS -- "git（docker exec）" --> WT
+  LEAD --> THREAD & STATE & RUNS
+  ROUTES --> UPL
+  RUNNER --> REC
+  JOBS --> REC
+  LEAD -. "读回合 / 活状态" .-> REC
+  WORKER -. "要在宿主机跑命令" .-> HELPER
+
+  class LJS,CHAT,MAIN,MLS ui
+  class ROUTES,TICK,LEAD,ENGINE,HOST svc
+  class LOOKT,RUNC,ACTT,ASKT tool
+  class SEND,RUNNER,JOBS,WORKER,WT,SHELL,CTRL rt
+  class THREAD,STATE,RUNS,UPL,REC store
+  class LLM,HELPER ext
+```
+
+## 5. 和设计稿的出入、值得注意的点
+
+1. **感知方式**：设计稿说「回合结束在 `runner.onFinish` 里加一行通知领航」；实际 `onFinish` 不通知领航，三类事件全靠每秒 `scan()` 轮询（`server.ts` 主循环）。延迟最多约 1 s，代价是每秒读一遍对话列表。
+2. **`run_command` 的「只查不改」不是强制的**：容器里是普通 `bash -c`，有写权限；拦截只有 `dangerous()` 正则黑名单和系统提示词。比如 `sed -i`、`git commit`、`npm install` 都不在黑名单里。
+3. **`run_command` 跑在后端那台机器**：后端在远程主机时，命令在远程主机的项目容器里执行；和那个对话的 agent 看到的环境一致，账号/容器/代理隔离不变。
+4. **系统模型的请求从后端进程直接发出**，不经过账号容器的 relay；要走代理得配 `SYSTEM_LLM_PROXY`。
+5. **手机端能力是桌面的子集**：没有开关（`PUT lead/settings` 不在 `DEVICE_ROUTES`），没有「怎么判断的」运行时间线（`lead/runs` 不对手机开放，`node-app/README.md` 也写了 "neither is open to the phone yet"）。
+6. **重启会悄悄丢掉用户对领航说的话**：排队中或正在处理的用户消息不持久化进度，重启后不会再处理、也不提示（见 L5 存储末尾）。对话事件不受影响。
+7. **没有「睡觉期间」专门的策略**（见结论）。如果要做，比较自然的挂点是 `Lead.decide()` 之前那一道闸（现在是 `budget()`）和 `REPLY_STREAK`。
