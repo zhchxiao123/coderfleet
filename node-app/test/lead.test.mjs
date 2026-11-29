@@ -155,8 +155,10 @@ test('work 领航 starts gets its own branch and a review unless the user said n
   for (const phrase of ['直接改会被骂', '我没说不用复审', '谁说不用开分支了', '不是不用复审', '这次不能不用复审', '别以为不用复审', '不用复审是不行的', '不要复审的话不行',
     '改完不用复审就合并不行', '不用复审？', '直接改吗', '直接改。不可以', '不用复审？那不行'])
     assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
-  for (const phrase of ['直接改的话会出事，开分支', '直接改之前要复审', '上次不用复审，这次要复审'])
+  for (const phrase of ['直接改的话会出事，开分支', '上次不用复审，这次要复审', '必须复审', '记得复审', '复审要做'])
     assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, true], phrase);
+  // Holding on to it in words not among the few known: the branch, not marked as held on to.
+  assert.deepEqual([said('直接改之前要复审').job, said('直接改之前要复审').insisted], [true, false]);
   // A "no" and an ask in what was copied: the branch, but not held on to.
   assert.deepEqual([said('直接改，不行，要复审').job, said('直接改，不行，要复审').insisted], [true, false]);
   // A question, a reproach or another time before the "no" is never not this time.
@@ -179,21 +181,29 @@ test('work 领航 starts gets its own branch and a review unless the user said n
     ['不要复审。我开玩笑的', '不要复审'], ['不用复审, 除非改动大', '不用复审'], ['文案不用复审。首页我没说不用复审', '不用复审'], ['写登录页，我没说不用复审', '不用复审'], ['写登录页，不用复审是不行的', '不用复审'], ['直接改？不行，开分支', '直接改'], ['不要再直接改了', '直接改'],
     ['别以为不用开分支', '不用开分支'], ['上次直接改出事了，这次开分支', '直接改'], ['谁说不用开分支了', '不用开分支'], ['不用复审，算了', '不用复审'], ['直接改，不行，要复审', '直接改'], ['不用复审？那不行', '不用复审']])
     assert.equal(copied(words, few).job, true, words + ' / ' + few);
-  for (const [words, few] of [['帮我把登录页的错别字改了，不用开分支', '不用开分支'], ['首页做完为止，文案直接改', '直接改'], ['修一下这个 bug。这次直接改。', '直接改']])
+  for (const [words, few] of [['帮我把登录页的错别字改了，不用开分支', '不用开分支'], ['首页：做完为止。文案：这次直接改', '这次直接改'], ['修一下这个 bug。这次直接改。', '直接改']])
     assert.equal(copied(words, few).job, false, words + ' / ' + few);
-  assert.equal(copied('首页做完为止，文案直接改', '做完为止').insisted, true);
+  assert.equal(copied('首页：做完为止。文案：这次直接改', '做完为止').insisted, true);
+  // A subject not among the few known, a past "直接改了", or anything after it in the sentence: never not this time.
+  for (const [words, few] of [['你直接改了，重新来过', '直接改'], ['你直接改了，重新来过', '你直接改了'], ['你居然直接改了，重新做一遍', '直接改'], ['你老是直接改，烦死了', '直接改'],
+    ['刚刚直接改了，结果全挂了', '直接改'], ['那次不用复审，结果线上炸了', '不用复审'], ['去年跳过复审，出了大事故', '跳过复审'], ['防止直接改', '防止直接改'], ['拒绝跳过复审', '拒绝跳过复审'],
+    ['我反对不用复审', '我反对不用复审'], ['首页做完为止，文案直接改', '直接改'], ['不用开分支，改完告诉我', '不用开分支']])
+    assert.equal(copied(words, few).job, true, words + ' / ' + few);
+  // Waved off in words not among the few known ways of asking: not held on to.
+  for (const phrase of ['这点小事开分支浪费时间', '开个分支太重了', '走做完为止太费劲', '做完为止太啰嗦', '开分支有点小题大做', '开个分支多此一举', '做完为止拉倒吧', '还开分支呢'])
+    assert.equal(copied(phrase, phrase).insisted, false, phrase);
   // Copied words that stand in what was said more than once: no telling which, so the branch.
   assert.deepEqual([copied('首页别直接改，文案直接改', '直接改').job, copied('首页别直接改，文案直接改', '直接改').insisted], [true, false]);
   // The hint goes with a "no" only, found or not; never with a request for the branch.
   assert.match(copied('把登录页改了', '不用复审').why, /没认成/);
   assert.doesNotMatch(copied('文案不用开分支，首页开分支', '开分支').why, /没认成/);
   // Nothing recognised and no "no" in it: no word about skipping.
-  for (const phrase of ['直接告诉我', '必须复审', '记得复审']) assert.deepEqual(said(phrase), { job: true, answer: false, insisted: false, why: '在独立分支上做，做完会逐条核对，改动不大就由我来收下' }, phrase);
+  for (const phrase of ['直接告诉我', '开分支浪费时间', '开个分支太重了']) assert.deepEqual(said(phrase), { job: true, answer: false, insisted: false, why: '在独立分支上做，做完会逐条核对，改动不大就由我来收下' }, phrase);
   // Words the user did not say count for nothing, and each piece of work goes by its own.
   assert.equal(workMode({ words: '把登录页改了', text: '改登录页', deliverable: 'change', said: '不用复审' }).job, true);
-  const both = '首页做完为止，文案直接改';
+  const both = '首页：做完为止。文案：这次直接改';
   assert.equal(workMode({ words: both, text: '改首页', deliverable: 'change', said: '做完为止' }).insisted, true);
-  assert.equal(workMode({ words: both, text: '改文案', deliverable: 'change', said: '直接改' }).job, false);
+  assert.equal(workMode({ words: both, text: '改文案', deliverable: 'change', said: '这次直接改' }).job, false);
   assert.deepEqual(workMode({ words: both, text: '改文案', deliverable: 'change' }), { job: true, answer: false, insisted: false, why: '在独立分支上做，做完会逐条核对，改动不大就由我来收下' });
 
   // Only an answer: when the model and the task's words agree; anything that leaves a change behind gets the branch.
@@ -213,6 +223,7 @@ test('work 领航 starts gets its own branch and a review unless the user said n
     '看看能不能建个索引', '查一下原因，顺便写一下注释', '看看能不能把 node 升一个大版本', '查一下为什么挂了，push 一下', '看看能不能把这个文件挪到 src 下', '分析一下，把结果保存到 result.txt',
     '看看能不能拆分一下这个文件', '看看能不能把 X 换掉', '看看能不能搭个测试环境', '查一下格式，统一一下', '看看能不能把版本 bump 一下', '分析下，然后把结论记到 notes.txt', '看看依赖，把它们装好',
     '调研一下，起个草稿放仓库里', '分析一下，把日志导出到文件', '看看能不能把这段抽成函数', '把 TODO 都标出来', '把它注释掉',
+    '看看能不能让按钮变蓝', '看看能不能把测试跑通', '查一下为什么慢，顺手提速', '看看能不能简化这段代码', '看看是什么问题，纠正它', '看看能不能把 CI 弄绿', '看看能不能 rm 掉临时文件', '查一下，然后 mv a b',
     ...['把按钮变成蓝色', '卸载 lodash', '发布一下', '上线', '然后发版', '设置成默认', '设成 debug', '清掉', '清空', '复制到', '停掉', '启动一下服务', '做成 svg', '转成英文', '去除这个依赖',
       '合到一起', '然后打包', '画个架构图放仓库', 'remove x', 'delete x', 'rename x', 'install x', 'create x', 'write x', 'change x', 'revert x', 'merge x', 'rebase x', 'npm publish'].map(task => '看看，' + task)])
     assert.equal(answerOnly(task), false, task);
@@ -621,7 +632,7 @@ test('领航 opens work in its own branch by default, in the project when only a
     assert.equal((await items('did')).length, 1);
     assert.equal((await env.get('conversations')).body.length, 1);
     // Not this time, in a project that cannot have a branch anyway: started in the project, no refusal.
-    await say('这次不用做完为止，直接写');
+    await say('这次不用做完为止');
     const skipped = await started(2);
     assert.match(skipped.reason, /^你说这次不用（「不用做完为止」）/);
     assert.equal(await jobOf(skipped.conversationId), null);
@@ -638,7 +649,7 @@ test('领航 opens work in its own branch by default, in the project when only a
     const told = JSON.parse((await first(answer.conversationId)).answer.split('\n')[0]);
     assert.deepEqual([told.answer, told.preamble, told.cwd], [true, false, env.project]);
     // The user said not this time: the project's directory, no job, the user's words in the reason.
-    await say('这次不用做完为止，直接写');
+    await say('这次不用做完为止');
     const direct = await started(4);
     assert.match(direct.reason, /^你说这次不用（「不用做完为止」），直接在项目目录里做，不核对/);
     assert.equal(await jobOf(direct.conversationId), null);

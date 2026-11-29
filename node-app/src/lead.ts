@@ -243,31 +243,30 @@ const DIRECT = '直接(?:改|在主目录|在项目里)';
 /** The user holding on to the branch and review: "别直接改", "不能跳过复审", "不管怎样都要复审", "没复审不能合". */
 const INSIST = new RegExp([NOT + DIRECT, NOT + '(?:跳过|省掉?|省略|忘了?|忘记|漏了?|漏掉|少了?)' + FILLER + OBJECT,
   '(?:不管|无论)[^，。,.;；!！?？\\n]*?都(?:要|得)' + FILLER + OBJECT, '没(?:有)?' + OBJECT + '(?:就)?不(?:能|许|准)'].join('|'));
-/**
- * What may come before a "no" in its clause: a few characters naming what it is about ("文案", "这个", "小改", "B"). None of those that
- * turn a "no" into a question, a reproach, someone else's words or another time (难道/怎么/为什么/凭什么/岂/敢/还/又/谁说/以为/下次/以后/上次/如果…).
- */
-const SUBJECT = '[^不别没勿无免甭禁莫?？，。,.;；!！难怎为凭岂敢还又再谁说以觉认如要假万上下之前后将曾已]{0,6}?';
+/** What may come before a "no" or an ask in its clause: a closed list ("这次", "这个", "小改", an item named "B"); any other words before it and it is not read as one. */
+const SUBJECT = '(?:这次|这回|这一次|此次|本次|这件事?|这个|这里|这种|这些|这点小事|小改|小事|[A-Za-z0-9]{1,3}\\s?)?';
 /**
  * Not this time: a clause that is nothing but a "no" said in one of a few ways and what it is about ("不用开分支", "复审就免了"), or
- * "直接改", after at most a short subject and with at most "吧/了/就好" after it. Anything more (我没说…, 上次…, …不行, …会出事) is not one.
+ * "直接改" (not "直接改了": that is about what was done), after at most a subject from a closed list and with at most "吧/就好" after it.
  */
-const OPT_OUT = new RegExp('^' + SUBJECT + '(?:就|先)?(?:(?:不用|不要|不必|不需要|无需|免|别|没必要|用不着|甭|不想|跳过|省掉|省了|省去|不(?=开|建|复审|核对|走|列|做完为止|review))' + FILLER + OBJECT
-  + '|(?:开|走|做)?' + OBJECT + '(?:那套|这套)?(?:就|也)?(?:免了|不用了|不要了|不必了|省了|算了|不开了|不走了|不做了|没必要)'
-  + '|直接(?:改|在主目录(?:里)?(?:改|做)?|在项目里(?:改|做)?))」?(?:就(?:好|行|可以)了?|即可|吧|了)?$');
+const OPT_OUT = new RegExp('^' + SUBJECT + '(?:就|先)?(?:(?:(?:不用|不要|不必|不需要|无需|免|别|没必要|用不着|甭|不想|跳过|省掉|省了|省去|不(?=开|建|复审|核对|走|列|做完为止|review))' + FILLER + OBJECT
+  + '|(?:开|走|做)?' + OBJECT + '(?:那套|这套)?(?:就|也)?(?:免了|不用了|不要了|不必了|省了|算了|不开了|不走了|不做了|没必要))」?(?:就(?:好|行|可以)了?|即可|吧|了)?'
+  + '|直接(?:改|在主目录(?:里)?(?:改|做)?|在项目里(?:改|做)?)(?:就(?:好|行|可以)了?|即可|吧)?)$');
 /** What may stand before such a clause on its own: "不用了，直接改". */
 const SETTLED = /^(?:不用了|算了|好了|行了)$/;
-const OPT_IN = /做完为止|要复审|要核对|列(?:个)?标准|开(?:个|一个)?分支/;
-/** Asking for it in words that wave it off: "跳过做完为止", "做完为止就算了", "开个分支干嘛", "开分支太麻烦了". */
-const DISMISS = /跳过|省|算了|干嘛|何必|免|不用了|麻烦|太慢|太久|多余|没必要|费事|折腾/;
+/** Asking for it: a clause that is nothing but one of a few ways of saying so ("要复审", "开个分支", "必须复审", "复审要做"). */
+const ASK_FOR = new RegExp('^' + SUBJECT + '(?:要|得|必须|一定要|务必|记得|还是)?(?:做完为止|走做完为止|复审|核对|做复审|列(?:个)?标准|开(?:个|一个)?分支)(?:吧|一下|啊)?$|^'
+  + SUBJECT + '(?:复审|核对|分支|标准)(?:要|得|必须)(?:做|走|开|有|列)?(?:吧|啊)?$');
+/** An ask for it anywhere in a clause, for telling whether something said later turns a "no". */
+const OPT_IN = /做完为止|复审|核对|标准|分支|review/;
 /** What, anywhere after a "no", may take it back or put a condition on it. */
 const TURNS = /开玩笑|说笑|骗你|逗你|除非|但是|不过|可是|还是|要是|如果|万一|才怪/;
 const NEGATION = /[不别没勿无免甭禁莫]/;
 const QUESTION = /[?？吗]/;
-const CLAUSES = /[，。,.;；!！?？\n]/;
+const CLAUSES = /[，。,.;；!！?？:：\n]/;
 const SENTENCES = /[。！!；;\n]/;
 const ASKING = /调研|研究|查(?:一下|查|看)|看看|分析|解释|为什么|是什么|怎么回事|对比|比较|评估|估(?:一下|算)|总结|梳理|列出|告诉我|有没有|能不能|是否|[?？]/;
-const CHANGING = /改|修|加|添|新增|删|移除|去掉|去除|干掉|清理|清掉|清空|清除|整理|消除|变成|做成|转成|合到|复制|拷贝|卸载|发布|发版|上线|打包|设置|设成|停掉|停止|启动|画|remove|delete|rename|install|create|write|change|revert|merge|rebase|publish|deploy|build|release|实现|重构|重写|拆|抽(?:成|出|到)|挪|移到|移动|升级|升到|升一|降级|更新|bump|优化|解决|处理|弄好|搞定|落地|接入|迁移|替换|换|切到|回滚|调整|调(?:一下|成|到|大|小|高|低)|重命名|安装|装|搭|建(?!议)|用上|启用|禁用|打开|关掉|关闭|重启|部署|推送|push|配置|格式化|统一|翻译|写|注释|标出|标记|保存|存到|存成|记到|记下|导出|放(?:进|到|在)|草稿|生成|创建|新建|提交|合并|补|文档|docs\/|\.md\b|\.txt\b|PR|commit|fix|add|implement|refactor|update/i;
+const CHANGING = /改|修|加|添|新增|删|移除|去掉|去除|干掉|清理|清掉|清空|清除|消掉|整理|消除|变(?!慢|快|化|了)|做成|转成|合到|复制|拷贝|卸载|发布|发版|上线|打包|设置|设成|停掉|停止|启动|跑通|弄绿|提速|简化|精简|纠正|订正|重新组织|画|\brm\b|\bmv\b|remove|delete|rename|install|create|write|change|revert|merge|rebase|publish|deploy|build|release|实现|重构|重写|拆|抽(?:成|出|到)|挪|移到|移动|升级|升到|升一|降级|更新|bump|优化|解决|处理|弄好|搞定|落地|接入|迁移|替换|换|切到|回滚|调整|调(?:一下|成|到|大|小|高|低)|重命名|安装|装|搭|建(?!议)|用上|启用|禁用|打开|关掉|关闭|重启|部署|推送|push|配置|格式化|统一|翻译|写|注释|标出|标记|保存|存到|存成|记到|记下|导出|放(?:进|到|在)|草稿|生成|创建|新建|提交|合并|补|文档|docs\/|\.md\b|\.txt\b|PR|commit|fix|add|implement|refactor|update/i;
 
 /** Whether the work asks only for an answer: words that ask, and none that change anything. */
 export function answerOnly(task: string): boolean { return ASKING.test(task) && !CHANGING.test(task); }
@@ -293,11 +292,10 @@ function around(words: string, said: string): { sentence: string; mine: string[]
 
 /**
  * Whether work 领航 starts goes in its own branch with criteria and a review. The user's own words decide first, through `said`
- * (the words of theirs about how this piece of work is done, copied by the model, which must be found in `words`), read in the
- * sentence they stand in: holding on to it; then "not this time", only when the clauses they cover are nothing but a "no" in one of
- * a few forms and nothing in the sentence could turn it (a question, a "no" or an ask elsewhere, a "算了" after); then asking for it
- * in a clause with no "no" and nothing waving it off. Then only an answer is wanted when the model and the words of the task agree
- * on it. Everything else gets the branch and review.
+ * (the words of theirs about how this piece of work is done, copied by the model, found once in `words`), read in the sentence
+ * they stand in: holding on to it; then "not this time", only when the clauses they cover are nothing but a "no" in one of a few
+ * closed forms and nothing after it could turn it; then asking for it, in a clause that is nothing but one of a few ways of saying
+ * so. Then only an answer is wanted when the model and the words of the task agree on it. Everything else gets the branch and review.
  */
 export function workMode(input: { words: string; text: string; deliverable?: string; said?: string }): WorkMode {
   const said = (input.said ?? '').trim();
@@ -308,15 +306,12 @@ export function workMode(input: { words: string; text: string; deliverable?: str
   if (found) {
     const { sentence, mine, after, rest } = found;
     if (INSIST.test(said) || mine.some(clause => INSIST.test(clause))) return job(own, true);
-    const turns = (clause: string): boolean => NEGATION.test(clause) || OPT_IN.test(clause);
-    // What comes before it in the sentence is what the work is ("把错别字改了，不用开分支"); what could turn it sits in its own clauses or after them.
-    if (!QUESTION.test(sentence) && mine.some(clause => OPT_OUT.test(clause))
+    // Its clauses all a "no" in a known form; nothing else after it in the sentence, nor anything later that could take it back.
+    if (!QUESTION.test(sentence) && !after.length && mine.some(clause => OPT_OUT.test(clause))
       && mine.every((clause, index) => OPT_OUT.test(clause) || (SETTLED.test(clause) && mine.slice(index + 1).some(next => OPT_OUT.test(next))))
-      && after.every(clause => !turns(clause) && !SETTLED.test(clause) && !DISMISS.test(clause))
-      // Nor anything later in what the user said that could take it back ("直接改。不行，要开分支", "不要复审。我开玩笑的").
-      && !rest.split(CLAUSES).some(clause => turns(clause) || TURNS.test(clause) || QUESTION.test(clause)) && !QUESTION.test(rest))
+      && !rest.split(CLAUSES).some(clause => NEGATION.test(clause) || OPT_IN.test(clause) || TURNS.test(clause)) && !QUESTION.test(rest))
       return { job: false, answer: false, insisted: false, why: '你说这次不用（「' + said + '」），直接在项目目录里做，不核对' };
-    if (!QUESTION.test(sentence) && !mine.some(clause => OPT_OUT.test(clause)) && mine.some(clause => OPT_IN.test(clause) && !NEGATION.test(clause) && !DISMISS.test(clause))) return job(own, true);
+    if (!QUESTION.test(sentence) && !mine.some(clause => OPT_OUT.test(clause)) && mine.some(clause => ASK_FOR.test(clause))) return job(own, true);
   }
   if (input.deliverable === 'answer' && answerOnly(input.text)) return { job: false, answer: true, insisted: false, why: '只要结论，直接在项目里答，不开分支' };
   // A "no" not recognised: said how to skip it. Anything else not recognised goes without a word about it.
