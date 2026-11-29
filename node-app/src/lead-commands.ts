@@ -30,7 +30,7 @@ const READERS = new Set([
   'cat', 'head', 'tail', 'ls', 'wc', 'stat', 'du', 'df', 'pwd', 'echo', 'diff', 'cmp', 'comm', 'nl', 'cut', 'tr',
   'basename', 'dirname', 'realpath', 'readlink', 'which', 'true', 'false', 'test', '[', 'sleep', 'uptime', 'free', 'ps', 'pgrep',
   'id', 'whoami', 'uname', 'nproc', 'lsof', 'jq', 'grep', 'egrep', 'fgrep', 'column', 'fold', 'expand', 'md5sum', 'sha1sum',
-  'sha256sum', 'cksum', 'od', 'hexdump', 'strings', 'tac', 'rev', 'seq',
+  'sha256sum', 'cksum', 'od', 'hexdump', 'strings', 'tac', 'rev', 'seq', 'netstat',
 ]);
 
 const positional = (args: readonly string[]): string[] => args.filter(arg => !arg.startsWith('-'));
@@ -60,12 +60,17 @@ function git(args: readonly string[]): string {
   // Options before the subcommand: where to look, and nothing that runs anything.
   while (index < args.length && args[index]?.startsWith('-')) {
     const arg = args[index] as string;
-    if (arg === '-C') index += 2;
+    // Only this project's repository: another's configuration (core.fsmonitor…) would run what is not the project's.
+    if (arg === '-C' || arg.startsWith('--git-dir=') || arg.startsWith('--work-tree=')) {
+      const where = arg === '-C' ? args[index + 1] ?? '' : arg.slice(arg.indexOf('=') + 1);
+      if (!local(where) || where.startsWith('-')) return 'git ' + arg.split('=')[0] + ' 只能指向项目里的目录（相对路径，或 /workspace 下面）';
+      index += arg === '-C' ? 2 : 1;
+    }
     else if (arg === '-c') {
       const value = args[index + 1] ?? '';
       if (!/^(safe\.directory|color\.[\w.]+|core\.quotepath)=/.test(value)) return 'git -c 只放行 safe.directory、color.*、core.quotepath';
       index += 2;
-    } else if (arg === '--no-pager' || arg === '-P' || arg.startsWith('--git-dir=') || arg.startsWith('--work-tree=')) index += 1;
+    } else if (arg === '--no-pager' || arg === '-P') index += 1;
     else return 'git 的选项 ' + arg + ' 不在白名单里';
   }
   const sub = args[index] ?? '';
@@ -79,14 +84,17 @@ function git(args: readonly string[]): string {
     // Listing branches and tags: only these options, and names only as patterns of --list.
     case 'branch': case 'tag': {
       const listed = has(rest, '--list') || rest.includes('-l');
-      return only('git ' + sub, rest.map(arg => /^-n\d+$/.test(arg) ? '-n' : arg), sub === 'branch' ? GIT_BRANCH : GIT_TAG, () => listed);
+      // `-n5` is `-n`, and switches written together (`-av`) are each of them.
+      const options = rest.flatMap(arg => /^-n\d+$/.test(arg) ? ['-n'] : /^-[arvl]{2,}$/.test(arg) && arg !== '-vv' ? [...arg.slice(1)].map(letter => '-' + letter) : [arg]);
+      return only('git ' + sub, options, sub === 'branch' ? GIT_BRANCH : GIT_TAG, () => listed);
     }
     case 'remote': return listing(list => !list.length || (list.length === 1 && list[0] === '-v') || (list.length === 2 && (list[0] === 'show' || list[0] === 'get-url') && !list[1]?.startsWith('-')), '查看远端（-v、show、get-url）');
     case 'stash': return listing(list => (list.length === 1 && list[0] === 'list') || (list[0] === 'show' && !only('git stash show', list.slice(1), { '-p': false, '--stat': false, '--name-only': false }, word => !word.startsWith('-'))), 'stash list / show');
     case 'worktree': return listing(list => list[0] === 'list' && list.slice(1).every(arg => arg === '--porcelain' || arg === '-v'), 'worktree list');
     // Reading the configuration: exactly `--list` / `-l`, or `--get`, `--get-all`, `--get-regexp` and one name.
     // (`list` and `get NAME` are how newer git writes the same.)
-    case 'config': return listing(list => (list.length === 1 && ['--list', '-l', 'list'].includes(list[0] as string))
+    // (`git config NAME` alone also reads it.)
+    case 'config': return listing(list => (list.length === 1 && (['--list', '-l', 'list'].includes(list[0] as string) || /^[\w-]+(\.[\w-]+)+$/.test(list[0] as string)))
       || (list.length === 2 && ['--get', '--get-all', '--get-regexp', 'get'].includes(list[0] as string) && !list[1]?.startsWith('-')), '读配置（--list，或 --get 名字）');
     case 'submodule': return listing(list => list[0] === 'status' && list.slice(1).every(arg => arg === '--recursive'), 'submodule status');
     // Only `git reflog [options]` or `git reflog show [options] [ref]`: any other first word may be one of its commands (drop, expire…).
@@ -147,7 +155,9 @@ const TSC: Options = {
  * (`/dev/stdin` would be run as a test), `~`, `..`, nor `@file` (tsc and pytest read options from it).
  */
 // (A part that starts with `.` and has a wildcard, like `.?` or `.*`, may match `..`.)
-const local = (word: string): boolean => !/^[/@~]/.test(word) && !/[{}]/.test(word)
+// No brackets either: a tool that expands patterns itself reads `[.][.]` as `..`.
+// An absolute path is inside only under the container's project root, /workspace.
+const local = (word: string): boolean => (!/^[/@~]/.test(word) || /^\/workspace(\/|$)/.test(word)) && !/[{}[\]]/.test(word)
   && word.split('/').every(part => part === '...' || (!part.includes('..') && !/^\.[^/]*[*?[]/.test(part)));
 /** A file or directory given to a test tool that runs it (`test/a.test.mjs`, `./pkg/...`), not a word it could take as one of its commands (`init`). */
 const pathish = (word: string): boolean => local(word) && /[/.]/.test(word);
@@ -302,7 +312,8 @@ function simple(words: readonly Word[]): string {
     case 'file': return has(args, '-C', '--compile') ? 'file -C 会写文件' : '';
     case 'rg': return has(args, '--pre', '--pre-glob', '--hostname-bin') ? 'rg --pre / --hostname-bin 会运行别的程序' : '';
     // Only into a folder of the project: tests run from elsewhere would run what is not the project's.
-    case 'cd': return args.length === 1 && !rest[0]?.wild && local(args[0] as string) && !(args[0] as string).startsWith('-') ? '' : 'cd 只能进项目里的子目录（相对路径）';
+    case 'cd': return args.length === 1 && !rest[0]?.wild && local(args[0] as string) && !(args[0] as string).startsWith('-') ? '' : 'cd 只能进项目里的子目录（相对路径，或 /workspace 下面）';
+    case 'ss': return has(args, '-K', '--kill') ? 'ss -K 会关掉连接' : '';
     case 'top': return args.some(arg => /^-[a-zA-Z\d]*b/.test(arg)) ? '' : 'top 只放行 -b（批处理）';
     case 'find': {
       const bad = args.find(arg => ['-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fprintf', '-fls'].includes(arg));
@@ -315,7 +326,7 @@ function simple(words: readonly Word[]): string {
       // Only printing lines, by number or by pattern: `sed -n '10,40p' file`, `sed -n '/TODO/p' file`. Anything else could write (-i, w, e).
       const address = '(\\d+|\\$|/[^/\\\\]*/)';
       const script = positional(args)[0] ?? '';
-      const print = address + '(,' + address + ')?p';
+      const print = address + '(,(' + address + '|\\+\\d+))?p';
       return args.filter(arg => arg.startsWith('-')).every(arg => arg === '-n') && args.includes('-n') && new RegExp('^' + print + '(;' + print + ')*$').test(script)
         ? '' : 'sed 只放行 sed -n \'起,止p\' 或 sed -n \'/模式/p\' 按行打印';
     }
