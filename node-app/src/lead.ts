@@ -323,7 +323,7 @@ export function workMode(input: { words: string; text: string; deliverable?: str
     const elsewhere = [...before, ...trimmed(prior)].filter(clause => !SETTLED.test(clause));
     if (!QUESTION.test(input.words) && !after.length && !trimmed(rest).length && mine.some(clause => OPT_OUT.test(clause))
       && mine.every((clause, index) => OPT_OUT.test(clause) || (SETTLED.test(clause) && mine.slice(index + 1).some(next => OPT_OUT.test(next))))
-      && !elsewhere.some(clause => negated(clause) || OPT_IN.test(clause) || TURNS.test(clause) || BEFORE.test(clause) || SETTLED.test(clause)))
+      && !elsewhere.some(clause => negated(clause) || OPT_IN.test(clause) || TURNS.test(clause) || BEFORE.test(clause)))
       return { job: false, answer: false, insisted: false, why: '你说这次不用（「' + said + '」），直接在项目目录里做，不核对' };
     if (!QUESTION.test(sentence) && !mine.some(clause => OPT_OUT.test(clause)) && mine.some(clause => ASK_FOR.test(clause))) return job(own, true);
   }
