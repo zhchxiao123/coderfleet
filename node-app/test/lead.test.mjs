@@ -254,7 +254,13 @@ test('work 领航 starts gets its own branch and a review unless the user said n
     ['一定要复审，直接改吧', '直接改吧'], ['复审还是要的，直接改吧', '直接改吧'], ['复审必须有，直接改', '直接改'], ['复审少不了，直接改', '直接改'], ['复审一定要做，这次直接改', '这次直接改'],
     ['开分支。直接改就行', '直接改就行'], ['要复审！直接改', '直接改'], ['NO 直接改', 'NO 直接改'], ['NO，直接改', '直接改'], ['No，直接改', '直接改'], ['不用新标准', '不用新标准'],
     ['首页：做完为止。文案：这次直接改', '这次直接改']]) assert.equal(copied(words, few).job, true, words + ' / ' + few);
-  for (const [words, few] of [['就一行，直接改', '直接改'], ['小改，直接改', '直接改']]) assert.equal(copied(words, few).job, false, words + ' / ' + few);
+  for (const [words, few] of [['就一行，直接改', '直接改'], ['小改，直接改', '直接改'], ['不用了，直接改', '直接改'], ['算了，直接改', '直接改']]) assert.equal(copied(words, few).job, false, words + ' / ' + few);
+  // A "算了" after it, in its sentence or a later one, may take it back.
+  // Nothing may follow it: whatever does may take it back ("算啦", "等等", "我再想想"), so the branch, even after a harmless "谢谢".
+  for (const [words, few] of [['这次直接改。算了，你看着办', '这次直接改'], ['直接改。算了', '直接改'], ['不用复审。算了', '不用复审'], ['直接改。嗯算了', '直接改'], ['不用开分支。好了', '不用开分支'],
+    ['直接改。算啦', '直接改'], ['直接改。罢了', '直接改'], ['直接改。收回', '直接改'], ['直接改。撤回', '直接改'], ['直接改。等等', '直接改'], ['直接改。等一下', '直接改'],
+    ['直接改。我再想想', '直接改'], ['直接改。谢谢', '直接改'], ['不用复审。改完告诉我', '不用复审']])
+    assert.equal(copied(words, few).job, true, words + ' / ' + few);
   // Waved off in words not among the few known ways of asking: not held on to.
   for (const phrase of ['这点小事开分支浪费时间', '开个分支太重了', '走做完为止太费劲', '做完为止太啰嗦', '开分支有点小题大做', '开个分支多此一举', '做完为止拉倒吧', '还开分支呢'])
     assert.equal(copied(phrase, phrase).insisted, false, phrase);
@@ -293,11 +299,16 @@ test('work 领航 starts gets its own branch and a review unless the user said n
     '调研一下，起个草稿放仓库里', '分析一下，把日志导出到文件', '看看能不能把这段抽成函数', '把 TODO 都标出来', '把它注释掉',
     '调研一下，帮我把包升了', '看看依赖有没有过期，有就升', '查一下为什么，帮我回退', '看看为什么挂了，把它恢复', '对比一下两个方案，选一个实施', '检查一下为什么慢，然后提个 MR',
     '看看有没有重复代码，合一下', '查一下数据库里有没有脏数据，有就清', '分析一下为什么，帮我把它关了', '看看能不能把日志级别降下来',
+    '看看能不能做个深色模式', '调研一下，把这个功能做出来', '看看能不能把这个 TODO 做了', '看看，把这个页面重做', '看看，支持 Windows', '看看，引入 eslint', '看看，开启 gzip',
+    '看看，适配 iPad', '看看，兼容 node 18', '看看，把这个功能去了', '看看，把超时延长', '看看，搞个缓存', '看看，把 X 下线', '看看，把类型标注上', '看看，把测试覆盖率提上去',
+    '看看，把它跑起来', '看看，把 any 消灭掉', '看看，瘦身一下',
+    ...['看看能不能弄个深色模式', '整个缓存', '搞一下', '弄一个', '把 TODO 搞了', '把依赖干了', '把 X 撤掉', '拿掉', '砍掉', '废弃', '隐藏', '屏蔽', '把版本锁定', '接上 Sentry', '打通',
+      '对接一下', '迁过去', '移植到 Rust', '缩短超时', '提高性能', '扩容'].map(task => '看看，' + task),
     '看看能不能让按钮变蓝', '看看能不能把测试跑通', '查一下为什么慢，顺手提速', '看看能不能简化这段代码', '看看是什么问题，纠正它', '看看能不能把 CI 弄绿', '看看能不能 rm 掉临时文件', '查一下，然后 mv a b',
     ...['把按钮变成蓝色', '卸载 lodash', '发布一下', '上线', '然后发版', '设置成默认', '设成 debug', '清掉', '清空', '复制到', '停掉', '启动一下服务', '做成 svg', '转成英文', '去除这个依赖',
       '合到一起', '然后打包', '画个架构图放仓库', 'remove x', 'delete x', 'rename x', 'install x', 'create x', 'write x', 'change x', 'revert x', 'merge x', 'rebase x', 'npm publish'].map(task => '看看，' + task)])
     assert.equal(answerOnly(task), false, task);
-  for (const task of ['调研一下 X 方案', '评估一下给个建议', '这个函数是否存在内存泄漏？', '解释一下这段代码，讲清楚']) assert.equal(answerOnly(task), true, task);
+  for (const task of ['调研一下 X 方案', '评估一下给个建议', '这个函数是否存在内存泄漏？', '解释一下这段代码，讲清楚', '分析一下怎么做比较好']) assert.equal(answerOnly(task), true, task);
 });
 
 test('a job is 领航\'s to accept only when reviewed, complete, small and deleting nothing', () => {
