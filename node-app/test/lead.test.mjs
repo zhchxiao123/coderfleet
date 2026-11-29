@@ -45,7 +45,8 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'wc -l < src/a.ts', 'sed -n \'/TODO/p\' src/a.ts', 'sed -n \'/start/,/end/p\' a', 'find . -name "*.ts" | xargs grep -l token', 'grep -rl x . | xargs -r wc -l',
     'timeout 60 npm test', 'command -v node', 'npx vitest run src/a.test.ts', 'npx jest -t "parses dates"', 'pytest -x -k "lead and not slow" tests/test_a.py', 'go test -run TestLead -count=1 ./node/...',
     'cargo test -p core -- --nocapture', 'mvn -q test -Dtest=LeadTest', './gradlew test --tests LeadTest', 'node --test --test-name-pattern="restart" test/lead.test.mjs', 'npm ls --depth=0',
-    'python3 -m unittest -v tests.test_a', 'echo a#b', 'type git', 'git -P log -1', 'git show HEAD@{1}', 'date -Iseconds', 'date -u +%s', 'grep -n \'a$\' a', 'cat src/*.ts', 'ls -d */',
+    'python3 -m unittest -v tests.test_a', 'echo a#b',
+    'node --test test/*.test.mjs', 'git diff -- src/*', 'ls 2>/dev/null', 'git log --oneline \\\n  -5', 'git branch --contains abc --sort=-committerdate', 'hostname --fqdn', 'date +%F', 'type git', 'git -P log -1', 'git show HEAD@{1}', 'date -Iseconds', 'date -u +%s', 'grep -n \'a$\' a', 'cat src/*.ts', 'ls -d */',
   ];
   for (const command of allowed) assert.equal(checkOnly(command), '', command);
   const blocked = [
@@ -64,8 +65,8 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'ls; touch a', 'cat a && cp a b', 'cat a || rm a', 'grep x a | xargs rm', 'date -s 2020-01-01', 'hostname evil', 'echo "unclosed',
     // What the shell rewrites before running: the words checked would not be the words run.
     'find . {-delete,}', 'git log {--output=/tmp/x,} -1', 'sort {-o,/tmp/x} a', 'sed -n 1p {-i,} f', 'find . $\'-delete\'', 'sort $\'-o\' /tmp/x a', 'git log $\'--output=/tmp/x\'',
-    'TZ=--output=/tmp/x; git log $TZ -1', 'TZ=-delete; find . $TZ', 'echo ${X:=-delete}; find . $X', 'printf -v X %s -delete; find . $X', 'find . "$X"', 'git log $@', 'find . *', 'git diff -- src/*',
-    'sort a?', 'wc -l < $F', 'cat a | xargs -I{} rm {}', 'find . | xargs sh -c ls', 'timeout 5 touch a', 'timeout npm test',
+    'TZ=--output=/tmp/x; git log $TZ -1', 'TZ=-delete; find . $TZ', 'echo ${X:=-delete}; find . $X', 'printf -v X %s -delete; find . $X', 'find . "$X"', 'git log $@', 'find . *',
+    'sort ?a', 'wc -l < $F', 'cat a | xargs -I{} rm {}', 'find . | xargs sh -c ls', 'timeout 5 touch a', 'timeout npm test',
     // Allowed commands' own options that write or run something.
     'git grep -O\'touch /tmp/p\' pat', 'git grep --open-files-in-pager=sh x', 'git -p log', 'git log --paginate', 'node --test --import \'data:text/javascript,1\'', 'node --test -r ./x.js',
     'go test -exec \'sh -c\' ./...', 'go test -toolexec x ./...', 'go test -o bin ./...', 'go test -coverprofile=c.out ./...', 'go env -w GOFLAGS=x', 'pytest --basetemp=.', 'pytest --junitxml=r.xml',
@@ -78,6 +79,10 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'node --test --test-reporter-destination=out.txt', 'node --test --redirect-warnings=w.txt', 'node --test --test-update-snapshots', 'node --test --cpu-prof',
     'mvn test exec:exec -Dexec.executable=touch', './gradlew test --init-script x', 'gradle test clean', 'go test -ldflags=-extld=x ./...', 'go vet -vettool=/usr/bin/touch ./...',
     'npm test -- --update-snapshot', 'pytest --log-file=F', 'npx tsc --noEmit --generateCpuProfile F', 'dart test --file-reporter=json:F', 'go test -mod=mod ./...',
+    // A backslash-newline joins lines; a quoted digit is a word, not a stream; abbreviated long options; a value that is an option.
+    'ls \\\n#\'\ntouch PWN\n#\'', 'sort a \\\n-o out', 'find . \\\n-fprint fp', 'git branch \'7\'>/dev/null', 'uniq a \'1\'>/dev/null', 'git grep --open="mkdir zz" b',
+    'git branch --set-upstream-t=tmp1', 'git branch --unset-u', 'sort --outp=out2 a', 'sort --compress-prog=x a', 'date --se=2020-01-01', 'date --s 2020-01-01', 'date 01011200',
+    'file --comp -m x', 'hostname --fil=x', 'npx jest -t --updateSnapshot', 'npm test -- -t -u', 'npx jest --maxWorkers --outputFile=r.json', 'npm test -- --grep', 'uniq *',
   ];
   for (const command of blocked) assert.notEqual(checkOnly(command), '', command);
   // The fixed rules come first, and are named as such.
