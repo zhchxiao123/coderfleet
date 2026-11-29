@@ -5,27 +5,40 @@
 // (`dangerous` in lead.ts) still come first, as a second guard.
 //
 // The command is split as a shell would at the top level: `;`, newlines, `&&`, `||` and `|` join
-// simple commands, each of which must be allowed. Refused outright: command substitution, process
-// substitution, subshells and groups, running in the background, here-documents, and output
-// redirections other than to /dev/null or between streams.
+// simple commands, each of which must be allowed. What the shell would rewrite before running is
+// refused, since the words checked would not be the words run: variables, `$'…'`, brace
+// expansion, command and process substitution (only `$((digits))` and git's `@{…}` pass). So are
+// subshells and groups, background jobs, here-documents, and output redirections other than to
+// /dev/null or between streams. Unquoted wildcards are let through only to commands that have no
+// option that writes or runs anything (a file named `-delete` must not become an option).
+//
+// Running tests runs the project's own code: that is what checking it means, and a test that writes
+// files (a build, a snapshot) writes them. What is refused is what turns a check into a change on
+// purpose: updating snapshots, writing reports, loading code from the command line.
+
+/** One word of a command: its text after quote removal, and whether an unquoted wildcard is in it. */
+interface Word { readonly text: string; readonly glob: boolean }
 
 /** Variables a command may be given in front of it. */
 const ASSIGNABLE = new Set(['CI', 'NODE_ENV', 'FORCE_COLOR', 'NO_COLOR', 'TZ', 'LANG', 'LC_ALL', 'TERM', 'COLUMNS']);
 
-/** Commands that only read or print, whatever their arguments (those that can write are below, with rules). */
+/** Commands that only read or print whatever their arguments are: no option of theirs writes a file or runs anything. */
 const READERS = new Set([
-  'cat', 'head', 'tail', 'ls', 'wc', 'stat', 'du', 'df', 'pwd', 'echo', 'printf', 'diff', 'cmp', 'comm', 'nl', 'cut', 'tr',
+  'cat', 'head', 'tail', 'ls', 'wc', 'stat', 'du', 'df', 'pwd', 'echo', 'diff', 'cmp', 'comm', 'nl', 'cut', 'tr',
   'basename', 'dirname', 'realpath', 'readlink', 'which', 'true', 'false', 'test', '[', 'sleep', 'uptime', 'free', 'ps', 'pgrep',
   'id', 'whoami', 'uname', 'nproc', 'lsof', 'jq', 'grep', 'egrep', 'fgrep', 'column', 'fold', 'expand', 'md5sum', 'sha1sum',
-  'sha256sum', 'cksum', 'od', 'hexdump', 'strings', 'tac', 'rev', 'seq', 'cd', 'pytest',
+  'sha256sum', 'cksum', 'od', 'hexdump', 'strings', 'tac', 'rev', 'seq', 'cd',
 ]);
 
-const options = (args: readonly string[]): string[] => args.filter(arg => arg.startsWith('-'));
 const positional = (args: readonly string[]): string[] => args.filter(arg => !arg.startsWith('-'));
-const has = (args: readonly string[], ...flags: string[]): boolean => args.some(arg => flags.some(flag => arg === flag || arg.startsWith(flag + '=')));
-/** A short-option cluster (`-ni`) or long option naming `letter` / `long`. */
-const flag = (args: readonly string[], letter: string, long: string): boolean =>
-  args.some(arg => (/^-[A-Za-z]+$/.test(arg) && arg.includes(letter)) || arg === '--' + long || arg.startsWith('--' + long + '='));
+/** `--name`, `--name=…`, or a short option `-x` alone, glued to its value (`-xvalue`) or in a cluster (`-ax`). */
+const has = (args: readonly string[], ...names: string[]): boolean => args.some(arg => names.some(name => {
+  if (name.startsWith('--')) return arg === name || arg.startsWith(name + '=');
+  if (arg === name) return true;
+  return /^-[A-Za-z]/.test(arg) && !arg.startsWith('--') && arg.slice(1).includes(name.slice(1));
+}));
+/** Options that update, report into files or load code, refused for every test runner. */
+const TEST_WRITES = /^(-u|--update\w*|--output-?[fF]ile.*|--watch\w*|--write.*|--update-goldens|--require|--import|--loader|--experimental-loader|-r|--eval|-e|--print|-p)(=.*)?$/;
 
 const GIT_READ = new Set(['status', 'log', 'diff', 'show', 'blame', 'rev-parse', 'ls-files', 'ls-tree', 'grep', 'describe', 'shortlog', 'cat-file',
   'merge-base', 'rev-list', 'name-rev', 'count-objects', 'whatchanged', 'check-ignore', 'show-ref', 'for-each-ref', 'diff-tree', 'diff-index', 'diff-files']);
@@ -40,12 +53,13 @@ function git(args: readonly string[]): string {
       const value = args[index + 1] ?? '';
       if (!/^(safe\.directory|color\.[\w.]+|core\.quotepath)=/.test(value)) return 'git -c 只放行 safe.directory、color.*、core.quotepath';
       index += 2;
-    } else if (arg === '--no-pager' || arg.startsWith('--git-dir=') || arg.startsWith('--work-tree=')) index += 1;
+    } else if (arg === '--no-pager' || arg === '-P' || arg.startsWith('--git-dir=') || arg.startsWith('--work-tree=')) index += 1;
     else return 'git 的选项 ' + arg + ' 不在白名单里';
   }
   const sub = args[index] ?? '';
   const rest = args.slice(index + 1);
-  if (has(rest, '--output', '--ext-diff', '--textconv') || rest.some(arg => arg.startsWith('--output'))) return 'git ' + sub + ' 不能写文件或调外部程序';
+  if (rest.some(arg => /^--(output|ext-diff|textconv|open-files-in-pager|paginate|exec)/.test(arg)) || (sub === 'grep' && has(rest, '-O')))
+    return 'git ' + sub + ' 的这个选项会写文件或调外部程序';
   if (GIT_READ.has(sub)) return '';
   const listing = (allowed: (args: readonly string[]) => boolean, what: string): string => allowed(rest) ? '' : 'git ' + sub + ' 只放行 ' + what;
   switch (sub) {
@@ -55,31 +69,57 @@ function git(args: readonly string[]): string {
     case 'remote': return listing(list => !list.length || (list.length === 1 && list[0] === '-v') || list[0] === 'show' || list[0] === 'get-url', '查看远端');
     case 'stash': return listing(list => list[0] === 'list' || list[0] === 'show', 'stash list / show');
     case 'worktree': return listing(list => list[0] === 'list', 'worktree list');
-    case 'config': return listing(list => list.some(arg => arg.startsWith('--get') || arg === '--list' || arg === '-l'), '读配置（--get / --list）');
+    case 'config': return listing(list => list.some(arg => arg.startsWith('--get') || arg === '--list' || arg === '-l') && !list.some(arg => /^--(add|unset|replace|rename|remove|edit)/.test(arg) || arg === '-e'), '读配置（--get / --list）');
     case 'submodule': return listing(list => list[0] === 'status', 'submodule status');
     case 'reflog': return listing(list => !list.length || list[0] === 'show' || list[0]?.startsWith('-') === true, '查看 reflog');
     default: return 'git ' + (sub || '') + ' 不是只读的 git 命令';
   }
 }
 
-/** Running a project's tests (or a type check without output): what each tool may be asked. */
+function tsc(args: readonly string[]): string {
+  const bad = args.find(arg => /^(--init|-b|--build|--incremental|-i|--tsBuildInfoFile|--generateTrace|--watch|-w|--outFile|--outDir|--declarationDir)(=.*)?$/.test(arg));
+  if (bad) return 'tsc 的 ' + bad + ' 会写文件';
+  return args.includes('--noEmit') ? '' : 'tsc 只放行 --noEmit';
+}
+
+/** `args`: pytest's (undefined when python is not running pytest or unittest); `version`: only asked its version. */
+function pytest(name: string, args: readonly string[] | undefined, version: boolean): string {
+  if (version) return '';
+  if (!args) return name + ' 只放行 -m pytest / -m unittest';
+  const bad = args.find(arg => /^(--basetemp|--junit-?xml|--result-?log|-p|-o|-c|--override-ini|--pastebin|--debug|--confcutdir|--rootdir|--cache-clear|--snapshot-update|--update-snapshots)(=.*)?$/.test(arg) || /^-[pco]./.test(arg));
+  return bad ? name + ' 的 ' + bad + ' 会写文件、加载插件或改配置' : '';
+}
+
+/** Running a project's tests (or a type check without output): what each tool may be asked; undefined for what is not a test tool. */
 function tests(name: string, args: readonly string[]): string | undefined {
   const first = args[0] ?? '';
   const ok = (allowed: boolean, what: string): string => allowed ? '' : name + ' 只放行 ' + what;
+  const writes = args.find(arg => TEST_WRITES.test(arg));
+  const guarded = (why: string): string => writes ? name + ' 的 ' + writes + ' 会改文件、写报告或加载命令行里的代码' : why;
   switch (name) {
     case 'npm': case 'pnpm': case 'yarn': {
       const script = first === 'run' || first === 'run-script' ? args[1] ?? '' : first;
-      return ok(['test', 't', 'ls', 'list', '-v', '--version'].includes(first) || ((first === 'run' || first === 'run-script') && /^(test|check|typecheck)(:[\w:-]+)?$/.test(script))
-        || (name === 'yarn' && /^(test|check|typecheck)(:[\w:-]+)?$/.test(first)), '跑测试（test、run test*、run check / typecheck）和 ls');
+      const named = /^(test|check|typecheck)(:[\w:-]+)?$/.test(script);
+      return guarded(ok(['test', 't', 'ls', 'list', '-v', '--version'].includes(first) || ((first === 'run' || first === 'run-script') && named) || (name === 'yarn' && named),
+        '跑测试（test、run test*、run check / typecheck）和 ls'));
     }
-    case 'npx': return ok((first === 'tsc' && args.includes('--noEmit')) || first === 'vitest' || first === 'jest', 'tsc --noEmit、vitest、jest');
-    case 'tsc': return ok(args.includes('--noEmit'), '--noEmit');
-    case 'node': return ok(first === '--test' || first === '-v' || first === '--version', '--test 和 --version');
-    case 'python': case 'python3': return ok((first === '-m' && ['pytest', 'unittest'].includes(args[1] ?? '')) || first === '--version' || first === '-V', '-m pytest / -m unittest');
-    case 'go': return ok(['test', 'vet', 'version', 'list', 'env'].includes(first), 'test、vet、version、list、env');
-    case 'cargo': return ok((['test', 'check', 'clippy', 'tree', 'metadata', '--version'].includes(first)) && !args.includes('--fix'), 'test、check、clippy（不带 --fix）、tree');
-    case 'make': return ok(positional(args).length > 0 && positional(args).every(target => ['test', 'tests', 'check'].includes(target)) && options(args).every(arg => arg === '-k' || arg === '-s'), 'test / check');
-    case 'flutter': case 'dart': return ok(['test', 'analyze', '--version'].includes(first), 'test、analyze');
+    case 'npx': return first === 'tsc' ? tsc(args.slice(1)) : guarded(ok(first === 'vitest' || first === 'jest', 'tsc --noEmit、vitest、jest'));
+    case 'tsc': return tsc(args);
+    case 'node': return guarded(ok(first === '--test' || first === '-v' || first === '--version', '--test 和 --version'));
+    case 'python': case 'python3': return pytest(name, first === '-m' && ['pytest', 'unittest'].includes(args[1] ?? '') ? args.slice(2) : undefined, first === '--version' || first === '-V');
+    case 'pytest': return pytest(name, args, false);
+    case 'go': {
+      const bad = args.find(arg => /^-{1,2}(exec|toolexec|o|c|outputdir|\w*profile|trace|overlay|modfile|pgo)(=.*)?$/.test(arg));
+      if (bad) return 'go 的 ' + bad + ' 会写文件或运行别的程序';
+      return ok(['test', 'vet', 'version', 'list', 'env'].includes(first) && !(first === 'env' && (args.includes('-w') || args.includes('-u'))), 'test、vet、version、list、env');
+    }
+    case 'cargo': {
+      const bad = args.find(arg => /^(--fix|--config|-Z.*|--target-dir|--out-dir|--artifact-dir)(=.*)?$/.test(arg));
+      if (bad) return 'cargo 的 ' + bad + ' 会改文件或换配置';
+      return ok(['test', 'check', 'clippy', 'tree', 'metadata', '--version'].includes(first), 'test、check、clippy、tree');
+    }
+    case 'make': return ok(positional(args).length > 0 && positional(args).every(target => ['test', 'tests', 'check'].includes(target)) && args.every(arg => !arg.startsWith('-') || arg === '-k' || arg === '-s'), 'test / check');
+    case 'flutter': case 'dart': return guarded(ok(['test', 'analyze', '--version'].includes(first), 'test、analyze'));
     case 'mvn': return ok(first === 'test' || first === '-v' || first === '--version', 'test');
     case 'gradle': case './gradlew': return ok(first === 'test' || first === 'check', 'test、check');
     default: return undefined;
@@ -87,35 +127,62 @@ function tests(name: string, args: readonly string[]): string | undefined {
 }
 
 /** Why one simple command is not allowed; '' when it is. */
-function simple(words: readonly string[]): string {
+function simple(words: readonly Word[]): string {
   let index = 0;
-  for (; index < words.length && /^[A-Za-z_]\w*=/.test(words[index] as string); index += 1) {
-    const name = (words[index] as string).split('=')[0] as string;
+  for (; index < words.length && /^[A-Za-z_]\w*=/.test(words[index]?.text as string); index += 1) {
+    const name = (words[index]?.text as string).split('=')[0] as string;
     if (!ASSIGNABLE.has(name)) return '命令前设了变量 ' + name;
   }
-  const name = words[index];
-  if (name === undefined) return '';
-  const args = words.slice(index + 1);
-  if (name.includes('$')) return '命令名不能是变量';
+  const head = words[index];
+  if (head === undefined) return '';
+  const name = head.text;
+  const rest = words.slice(index + 1);
+  const args = rest.map(word => word.text);
+  if (head.glob) return '命令名里有通配符';
   if (READERS.has(name)) return '';
+  // Wrappers: the command they run is checked in their place.
+  if (name === 'timeout') {
+    let at = 0;
+    while (at < args.length && (args[at] as string).startsWith('-')) at += ['-s', '-k', '--signal', '--kill-after'].includes(args[at] as string) ? 2 : 1;
+    if (!/^\d+(\.\d+)?[smhd]?$/.test(args[at] ?? '')) return 'timeout 后面要先写时长';
+    return simple(rest.slice(at + 1));
+  }
+  if (name === 'xargs') {
+    let at = 0;
+    while (at < args.length && (args[at] as string).startsWith('-')) {
+      const arg = args[at] as string;
+      if (['-0', '-r', '--null', '--no-run-if-empty'].includes(arg)) at += 1;
+      else if (['-n', '-L', '-P'].includes(arg) && /^\d+$/.test(args[at + 1] ?? '')) at += 2;
+      else return 'xargs 的选项 ' + arg + ' 不在白名单里';
+    }
+    const target = args[at] ?? '';
+    // What it is given comes from the input, any name at all: only commands no argument can make write.
+    return READERS.has(target) && target !== 'cd' ? '' : 'xargs 只放行接读文件的命令（grep、cat、wc…）';
+  }
+  if (rest.some(word => word.glob)) return name + ' 的参数里有不加引号的通配符：展开出来的文件名可能变成选项；加上引号交给命令自己匹配（比如 git 的路径），或换只读的命令';
   switch (name) {
-    case 'date': return flag(args, 's', 'set') ? 'date -s 会改系统时间' : '';
-    case 'hostname': return positional(args).length ? 'hostname 带参数会改主机名' : '';
-    case 'tree': return args.some(arg => arg === '-o' || /^-[A-Za-z]*o/.test(arg)) ? 'tree -o 会写文件' : '';
-    case 'file': return flag(args, 'C', 'compile') ? 'file -C 会写文件' : '';
+    case 'command': return args[0] === '-v' || args[0] === '-V' ? '' : 'command 只放行 -v（查命令在不在）';
+    case 'type': return '';
+    case 'printf': return has(args, '-v') ? 'printf -v 会设变量' : '';
+    // `-s` alone, after flags that take no value (`-us`), or `--set`; not `-Iseconds`.
+    case 'date': return args.some(arg => /^-[uR]*s/.test(arg) || arg.startsWith('--set')) ? 'date -s 会改系统时间' : '';
+    case 'hostname': return positional(args).length || has(args, '-F', '-b', '--file', '--boot') ? 'hostname 带参数会改主机名' : '';
+    case 'tree': return has(args, '-o', '-R') ? 'tree -o / -R 会写文件' : '';
+    case 'file': return has(args, '-C', '--compile') ? 'file -C 会写文件' : '';
     case 'rg': return has(args, '--pre', '--pre-glob') ? 'rg --pre 会运行别的程序' : '';
+    case 'top': return args.includes('-b') ? '' : 'top 只放行 -b（批处理）';
     case 'find': {
       const bad = args.find(arg => ['-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fprintf', '-fls'].includes(arg));
       return bad ? 'find ' + bad + ' 会改文件或运行别的命令' : '';
     }
-    case 'sort': return has(args, '-o', '--output') || args.some(arg => /^-[A-Za-z]*o/.test(arg)) ? 'sort -o 会写文件' : '';
+    case 'sort': return has(args, '-o', '--output', '--compress-program') ? 'sort -o / --compress-program 会写文件或运行别的程序' : '';
     case 'uniq': return positional(args).length > 1 ? 'uniq 的第二个文件是输出，会被写' : '';
-    case 'xxd': return flag(args, 'r', 'revert') ? 'xxd -r 会写文件' : '';
-    case 'top': return args.includes('-b') ? '' : 'top 只放行 -b（批处理）';
     case 'sed': {
-      // Only printing lines by number: `sed -n '10,40p' file`. Anything else could write (-i, w, e).
+      // Only printing lines, by number or by pattern: `sed -n '10,40p' file`, `sed -n '/TODO/p' file`. Anything else could write (-i, w, e).
+      const address = '(\\d+|\\$|/[^/\\\\]*/)';
       const script = positional(args)[0] ?? '';
-      return options(args).every(arg => arg === '-n') && args.includes('-n') && /^(\d+|\$)(,(\d+|\$))?p$/.test(script) ? '' : 'sed 只放行 sed -n \'起,止p\' 按行打印';
+      return args.filter(arg => arg.startsWith('-')).every(arg => arg === '-n') && args.includes('-n') && new RegExp('^' + address + '(,' + address + ')?p$').test(script)
+        ? '' : 'sed 只放行 sed -n \'起,止p\' 或 sed -n \'/模式/p\' 按行打印';
     }
     case 'git': return git(args);
     default: return tests(name, args) ?? name + ' 不在查证命令的白名单里';
@@ -127,15 +194,26 @@ function simple(words: readonly string[]): string {
  * A word's quotes are removed the way the shell removes them, so `grep "a|b"` is one pattern.
  */
 export function checkOnly(command: string): string {
-  const segments: string[][] = [[]];
+  const segments: Word[][] = [[]];
   let word: string | undefined;
-  const end = (): void => { if (word !== undefined) (segments.at(-1) as string[]).push(word); word = undefined; };
+  let glob = false;
+  /** Inside git's `@{…}` (`@{u}`, `HEAD@{1}`): a brace there is not brace expansion. */
+  let reference = false;
+  const end = (): void => { if (word !== undefined) (segments.at(-1) as Word[]).push({ text: word, glob }); word = undefined; glob = false; };
   const next = (): void => { end(); segments.push([]); };
   const add = (value: string): void => { word = (word ?? '') + value; };
-  /** `$((…))` (arithmetic) is let through when it is only numbers and operators. */
+  /** `$((…))` (arithmetic) is let through when it is only numbers and operators; the index after it, or -1. */
   const arithmetic = (at: number): number => {
     const close = command.indexOf('))', at + 3);
     return close > 0 && /^[\d\s+\-*/%()]*$/.test(command.slice(at + 3, close)) ? close + 2 : -1;
+  };
+  /** At a `$`: the index after the arithmetic it starts, -2 for a literal `$`, or why it cannot be let through. */
+  const dollar = (at: number): number | string => {
+    const after = command[at + 1] ?? '';
+    if (after === '(') return command[at + 2] === '(' && arithmetic(at) > 0 ? arithmetic(at) : '用了命令替换';
+    if (after === '\'' || after === '"') return '用了 $\'…\' 写法，检查的和执行的会不一样';
+    if (/[\w{@*#?$!-]/.test(after)) return '参数里用了变量，检查的和执行的会不一样';
+    return -2;
   };
   let index = 0;
   while (index < command.length) {
@@ -154,10 +232,11 @@ export function checkOnly(command: string): string {
         if (inner === undefined) return '引号没有配对';
         if (inner === '"') break;
         if (inner === '\\') { add(command[at + 1] ?? ''); at += 2; continue; }
-        if (inner === '`' || (inner === '$' && command[at + 1] === '(')) {
-          const skip = inner === '$' && command[at + 2] === '(' ? arithmetic(at) : -1;
-          if (skip < 0) return '用了命令替换';
-          add(command.slice(at, skip)); at = skip; continue;
+        if (inner === '`') return '用了命令替换';
+        if (inner === '$') {
+          const skip = dollar(at);
+          if (typeof skip === 'string') return skip;
+          if (skip > 0) { add(command.slice(at, skip)); at = skip; continue; }
         }
         add(inner); at += 1;
       }
@@ -165,10 +244,11 @@ export function checkOnly(command: string): string {
     }
     if (char === '\\') { add(after); index += 2; continue; }
     if (char === '`') return '用了命令替换';
-    if (char === '$' && after === '(') {
-      const skip = command[index + 2] === '(' ? arithmetic(index) : -1;
-      if (skip < 0) return '用了命令替换';
-      add(command.slice(index, skip)); index = skip; continue;
+    if (char === '$') {
+      const skip = dollar(index);
+      if (typeof skip === 'string') return skip;
+      if (skip > 0) { add(command.slice(index, skip)); index = skip; continue; }
+      add(char); index += 1; continue;
     }
     if (char === ' ' || char === '\t') { end(); index += 1; continue; }
     if (char === '\n' || char === ';') { next(); index += 1; continue; }
@@ -178,19 +258,25 @@ export function checkOnly(command: string): string {
       if (after === '>') { index += 1; continue; }
       return '要放到后台运行';
     }
-    if (char === '(' || char === ')' || char === '{' || char === '}') {
-      // A brace in a word (`{a,b}`, `@{u}`) is not a group.
-      if ((char === '{' || char === '}') && word !== undefined) { add(char); index += 1; continue; }
-      if (char === '{' && after !== ' ' && after !== '\n') { add(char); index += 1; continue; }
-      return '用了子 shell 或命令分组';
+    if (char === '{') {
+      if (command[index - 1] === '@' && word !== undefined) { reference = true; add(char); index += 1; continue; }
+      return '用了花括号展开或命令分组，检查的和执行的会不一样';
     }
+    if (char === '}') {
+      if (reference) { reference = false; add(char); index += 1; continue; }
+      return '用了花括号展开或命令分组，检查的和执行的会不一样';
+    }
+    if (char === '(' || char === ')') return '用了子 shell 或命令分组';
+    if (char === '*' || char === '?' || (char === '[' && (word !== undefined || (after !== ' ' && after !== '')))) glob = true;
     if (char === '<') {
       if (after === '<') return '用了 here-document';
       if (after === '(') return '用了进程替换';
-      // `< file`: input read from a file.
+      // `< file`: input read from a file. Its name is a literal.
       end(); index += 1;
       while (command[index] === ' ') index += 1;
+      const start = index;
       while (index < command.length && !/[\s;|&<>]/.test(command[index] as string)) index += 1;
+      if (/[$`{*?[]/.test(command.slice(start, index))) return '读入的文件名要写成普通路径';
       continue;
     }
     if (char === '>') {

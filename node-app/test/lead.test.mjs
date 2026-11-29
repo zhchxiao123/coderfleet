@@ -42,7 +42,8 @@ test('run_command runs only commands that look and check: an allowlist, with the
     'npm test', 'npm test -- --grep lead', 'npm run test:unit', 'pnpm test', 'yarn test', 'npx tsc --noEmit', 'tsc --noEmit -p .', 'node --test test/a.test.mjs', 'CI=1 npm test',
     'pytest -q', 'python3 -m pytest tests', 'go test ./...', 'go vet ./...', 'cargo test', 'cargo clippy', 'make test', 'flutter test', 'flutter analyze', 'dart analyze', './gradlew test',
     'npm test 2>&1 | tail -30', 'ls missing 2>/dev/null', 'git status >/dev/null && echo ok', 'jq .version package.json', 'diff a b', 'sort a | uniq -c', 'date', 'test -f a && cat a', '[ -d src ] && ls src',
-    'wc -l < src/a.ts',
+    'wc -l < src/a.ts', 'sed -n \'/TODO/p\' src/a.ts', 'sed -n \'/start/,/end/p\' a', 'find . -name "*.ts" | xargs grep -l token', 'grep -rl x . | xargs -r wc -l',
+    'timeout 60 npm test', 'command -v node', 'type git', 'git -P log -1', 'git show HEAD@{1}', 'date -Iseconds', 'date -u +%s', 'grep -n \'a$\' a', 'cat src/*.ts', 'ls -d */',
   ];
   for (const command of allowed) assert.equal(checkOnly(command), '', command);
   const blocked = [
@@ -59,6 +60,16 @@ test('run_command runs only commands that look and check: an allowlist, with the
     // What hides a command, or leaves it running.
     'echo $(rm a)', 'echo "$(rm a)"', 'echo `rm a`', 'cat <(ls)', '(ls)', '{ ls; }', 'ls &', 'sleep 100 & echo', 'cat <<EOF\nx\nEOF', '$X a', 'PATH=/tmp ls', 'LD_PRELOAD=x ls',
     'ls; touch a', 'cat a && cp a b', 'cat a || rm a', 'grep x a | xargs rm', 'date -s 2020-01-01', 'hostname evil', 'echo "unclosed',
+    // What the shell rewrites before running: the words checked would not be the words run.
+    'find . {-delete,}', 'git log {--output=/tmp/x,} -1', 'sort {-o,/tmp/x} a', 'sed -n 1p {-i,} f', 'find . $\'-delete\'', 'sort $\'-o\' /tmp/x a', 'git log $\'--output=/tmp/x\'',
+    'TZ=--output=/tmp/x; git log $TZ -1', 'TZ=-delete; find . $TZ', 'echo ${X:=-delete}; find . $X', 'printf -v X %s -delete; find . $X', 'find . "$X"', 'git log $@', 'find . *', 'git diff -- src/*',
+    'sort a?', 'wc -l < $F', 'cat a | xargs -I{} rm {}', 'find . | xargs sh -c ls', 'timeout 5 touch a', 'timeout npm test',
+    // Allowed commands' own options that write or run something.
+    'git grep -O\'touch /tmp/p\' pat', 'git grep --open-files-in-pager=sh x', 'git -p log', 'git log --paginate', 'node --test --import \'data:text/javascript,1\'', 'node --test -r ./x.js',
+    'go test -exec \'sh -c\' ./...', 'go test -toolexec x ./...', 'go test -o bin ./...', 'go test -coverprofile=c.out ./...', 'go env -w GOFLAGS=x', 'pytest --basetemp=.', 'pytest --junitxml=r.xml',
+    'pytest -p evil', 'python3 -m pytest -o cache_dir=x', 'sort --compress-program=sh a', 'cargo test --config x', 'cargo test -Zunstable-options', 'tsc --noEmit --init', 'tsc --noEmit --incremental',
+    'npx tsc --noEmit -b', 'npm test -- -u', 'npx jest --updateSnapshot', 'npx vitest -u', 'npx jest --outputFile=r.json', 'flutter test --update-goldens', 'xxd a b', 'tree -R', 'file -C -m x',
+    'awk \'{print $1}\' a', 'printenv',
   ];
   for (const command of blocked) assert.notEqual(checkOnly(command), '', command);
   // The fixed rules come first, and are named as such.
