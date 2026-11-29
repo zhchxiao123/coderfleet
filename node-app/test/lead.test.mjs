@@ -672,6 +672,67 @@ test('停止 ends the run going on for good, and what was queued comes next', { 
   } finally { await close(); }
 });
 
+test('what the user said to 领航 outlives a restart: waiting words are answered, words cut off mid-run are not run twice and the thread says so', { timeout: 120_000 }, async () => {
+  const slow = '这一句很长，一段一段慢慢到，用来在中途被停下。'.repeat(8);
+  const { llm, env, items, close } = await setup(prompt => {
+    const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
+    return said.startsWith('第一句') ? slow : said.startsWith('第二句') ? '第二句收到了。' : '收到。';
+  }, { pace: 100 });
+  const directory = join(env.root, 'state', 'lead');
+  const pending = () => JSON.parse(readFileSync(join(directory, 'state.json'), 'utf8')).pending;
+  try {
+    // While a run is on the first words and the second wait, both are kept: the first as begun.
+    await env.post('lead/messages', { text: '第一句' });
+    const writing = await until(() => env.get('lead'), value => value.body.draft, 'the first words');
+    await env.post('lead/messages', { text: '第二句' });
+    const [first, second] = await items('user');
+    assert.deepEqual(pending(), [{ id: first.id, started: true }, { id: second.id }]);
+    // Once answered (here: stopped, then the second answered), nothing is left.
+    await env.post('lead/stop', { run: writing.body.run });
+    await until(() => items('lead'), value => value.length === 1, 'the second answered');
+    await until(async () => pending(), value => value.length === 0, 'nothing pending');
+
+    // A backend that went down mid-run: the third words were begun, the fourth were waiting.
+    const line = (id, text) => JSON.stringify({ id, at: new Date().toISOString(), type: 'user', text }) + '\n';
+    appendFileSync(join(directory, 'thread.jsonl'), line('third', '第三句') + line('fourth', '第四句'));
+    const state = JSON.parse(readFileSync(join(directory, 'state.json'), 'utf8'));
+    writeFileSync(join(directory, 'state.json'), JSON.stringify({ ...state, pending: [{ id: 'third', started: true }, { id: 'fourth' }, { id: 'gone' }] }));
+    const asked = llm.requests.length;
+    await env.restart();
+    const [, cut] = await until(() => items('note'), value => value.length === 2, 'the cut-off words named');
+    assert.match(cut.text, /后端重启时你这句话我还没处理完（「第三句」）/);
+    const answered = await until(() => items('lead'), value => value.length === 2, 'the waiting words answered');
+    assert.equal(answered[1].text, '收到。');
+    await until(async () => pending(), value => value.length === 0, 'nothing pending after the restart');
+    const after = llm.requests.slice(asked).map(request => request.prompt.split('## 用户刚对你说\n')[1] ?? '');
+    assert.equal(after.filter(said => said.startsWith('第四句')).length, 1);
+    assert.equal(after.filter(said => said.startsWith('第三句')).length, 0);
+
+    // A thread from before words were kept (no `pending`) replays nothing.
+    const { pending: _left, ...older } = JSON.parse(readFileSync(join(directory, 'state.json'), 'utf8'));
+    writeFileSync(join(directory, 'state.json'), JSON.stringify(older));
+    const calls = llm.requests.length;
+    await env.restart();
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    assert.equal(llm.requests.length, calls);
+    assert.equal((await items('note')).length, 2);
+  } finally { await close(); }
+});
+
+test('switching 领航 off drops what conversations wait with, not what the user said to it', { timeout: 120_000 }, async () => {
+  const slow = '这一句很长，一段一段慢慢到，用来在中途被停下。'.repeat(4);
+  const { env, items, close } = await setup(prompt => /用户刚对你说\n第二句/.test(prompt) ? '第二句收到了。' : slow, { pace: 100 });
+  try {
+    await env.put('lead/settings', { enabled: true });
+    await env.post('lead/messages', { text: '第一句' });
+    await until(() => env.get('lead'), value => value.body.draft, 'the first words');
+    await env.post('lead/messages', { text: '第二句' });
+    await env.put('lead/settings', { enabled: false });
+    const said = await until(() => items('lead'), value => value.some(item => item.text === '第二句收到了。'), 'the second answered');
+    assert.ok(said.length >= 1);
+  } finally { await close(); }
+});
+
 test('停止 while 领航 is looking into a project: the look is its last step', { timeout: 120_000 }, async () => {
   const { llm, env, talk, items, close } = await setup((prompt, results) => results ? '看完了。'
     : [['run_command', { conversation: /- (\w+) 【app】/.exec(prompt)[1], command: 'sleep 2; echo seen' }]]);

@@ -10,7 +10,7 @@
 //
 // In the backend's state directory:
 // lead/thread.jsonl  the thread, one item a line, only appended to
-// lead/state.json    switch, rules, conversations the user keeps, handled events
+// lead/state.json    switch, rules, conversations the user keeps, handled events, the user's words not yet answered
 // lead/runs/         each run of the model, step by step (lead-runs.ts); what a run wrote to the thread names it in `run`
 // lead/uploads/      files the user gave it (`/lead/uploads/<16 hex>-<name>`); a conversation they are handed to gets copies
 import { randomUUID } from 'node:crypto';
@@ -92,6 +92,12 @@ interface State {
   handled: string[];
   /** 我知道了: per conversation, the reminder the user waved off (`reminder`); a newer one shows again. */
   dismissed: Record<string, string>;
+  /**
+   * The user's words (their thread line) not answered yet, oldest first; `started`: a run on them began. Kept so a
+   * restart neither loses them nor carries out twice what a run had already done: waiting ones are taken up again,
+   * a started one is said to be cut off.
+   */
+  pending: { id: string; started?: true }[];
 }
 
 export interface LeadConversation {
@@ -322,6 +328,23 @@ export class Lead {
       // A line cut off by a crash is skipped; the lines after it are whole.
       try { this.index(JSON.parse(line) as LeadItem); } catch { /* skipped */ }
     }
+    this.resume();
+  }
+
+  /** After a restart: the user's words that were waiting are queued again; those a run had begun on are not run twice, the thread says they were cut off. */
+  private resume(): void {
+    const pending = this.read().pending;
+    if (!pending.length) return;
+    const cut: string[] = [];
+    for (const entry of pending) {
+      const item = this.items.find(line => line.id === entry.id);
+      if (item?.type !== 'user') continue;
+      if (entry.started) cut.push(clip(item.text || '（只发了附件）', 60));
+      else this.queue.push({ key: 'u:' + item.id, type: 'user', text: item.text, attachments: item.attachments ?? [] });
+    }
+    const queued = new Set(this.queue.map(event => event.key.slice(2)));
+    this.update(state => { state.pending = state.pending.filter(entry => queued.has(entry.id)); });
+    for (const words of cut) this.append({ ...this.stamp(), type: 'note', text: '后端重启时你这句话我还没处理完（「' + words + '」），已经做了的看上面；要接着办，再说一次' });
   }
 
   // ── Files ────────────────────────────────────────────
@@ -335,6 +358,7 @@ export class Lead {
       rules: Array.isArray(raw.rules) ? entries(raw.rules).map(item => ({ id: text(item.id), text: text(item.text), ...(item.fixed === true ? { fixed: true } : {}) })).filter(item => item.id && item.text) : [...DEFAULT_RULES],
       manual: list(raw.manual), handled: list(raw.handled),
       dismissed: Object.fromEntries(Object.entries(record(raw.dismissed)).filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
+      pending: entries(raw.pending).flatMap(item => typeof item.id === 'string' && item.id ? [{ id: item.id, ...(item.started === true ? { started: true as const } : {}) }] : []),
     };
   }
 
@@ -511,7 +535,8 @@ export class Lead {
       if (enabled && !state.enabled) state.since = new Date().toISOString();
       state.enabled = enabled;
     });
-    if (!enabled) { this.queue.length = 0; for (const ask of [...this.open.values()]) this.resolve(ask, '', 'elsewhere'); }
+    // Stopped, it handles no conversation's events; what the user said to it is still answered.
+    if (!enabled) { this.queue.splice(0, this.queue.length, ...this.queue.filter(event => event.type === 'user')); for (const ask of [...this.open.values()]) this.resolve(ask, '', 'elsewhere'); }
   }
 
   /** 领航在跟 / 我自己来, per conversation. */
@@ -529,6 +554,7 @@ export class Lead {
     if ((!words && !attachments.length) || words.length > 20_000) throw new LeadError('写点什么再发');
     if (!configured(this.host.llm())) throw new LeadError('先在 设置 里填系统模型，领航用它来判断');
     const item = this.append({ ...this.stamp(), type: 'user', text: words, ...(attachments.length ? { attachments: [...attachments] } : {}) });
+    this.update(state => { state.pending.push({ id: item.id }); });
     this.queue.push({ key: 'u:' + item.id, type: 'user', text: words, attachments });
     void this.pump();
     return item;
@@ -620,7 +646,8 @@ export class Lead {
   public scan(): void {
     for (const ask of [...this.open.values()]) if (!this.waiting(ask)) this.resolve(ask, '', 'elsewhere');
     for (const ask of [...this.mine.values()]) if (!this.waiting(ask)) this.mine.delete(ask.id);
-    if (!this.on()) return;
+    // Stopped: no conversation's events are looked for, but the user's words still queued (after a restart) are answered.
+    if (!this.on()) { void this.pump(); return; }
     const state = this.read();
     const seen = new Set([...state.handled, ...this.queue.map(event => event.key), ...(this.busy ? [this.busy.key] : [])]);
     const manual = new Set(state.manual);
@@ -651,12 +678,15 @@ export class Lead {
       if (!event) return;
       this.busy = event;
       this.halt = new AbortController();
+      const words = event.type === 'user' ? event.key.slice(2) : '';
+      if (words) this.update(state => { for (const entry of state.pending) if (entry.id === words) entry.started = true; });
       try { await this.handle(event); }
       catch (error) {
         console.error('Lead event not handled:', event.key, message(error));
         this.append({ ...this.stamp(), type: 'note', text: '这件事我没处理成：' + message(error) });
       } finally {
         if (event.type !== 'user') this.handled(event.key);
+        else this.update(state => { state.pending = state.pending.filter(entry => entry.id !== words); });
         this.keep();
         this.busy = undefined; this.halt = undefined; this.draft = ''; this.step = '';
       }

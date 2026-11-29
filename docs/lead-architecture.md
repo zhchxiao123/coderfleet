@@ -75,7 +75,7 @@
 | 位置 | 内容 | 写法 |
 |---|---|---|
 | `<stateDirectory>/lead/thread.jsonl`（默认 `.coderfleet-node/`） | 线程：`user/lead/note/did/ask/seen/resolved/undone`，带 `run` | 只追加，0600；启动时整份读回内存索引（`open`、`mine`、`approved`、`sent`、`started`、`touched`） |
-| `<stateDirectory>/lead/state.json` | `enabled`、`since`、`rules`、`manual`、`handled`（最多 5000）、`dismissed` | `atomicJSON`，一次同步读-改-写（`update()`） |
+| `<stateDirectory>/lead/state.json` | `enabled`、`since`、`rules`、`manual`、`handled`（最多 5000）、`dismissed`、`pending`（还没答完的用户的话） | `atomicJSON`，一次同步读-改-写（`update()`） |
 | `<stateDirectory>/lead/runs/<UTC 日>.jsonl` | 每次模型运行的步骤 | 只追加，30 天 / 50 MB |
 | `<stateDirectory>/lead/uploads/` | 用户给领航的文件 | 交给对话时复制到该项目的 `.coderfleet-uploads/` |
 | `<stateDirectory>/lead/engine/` | pi 的（空）凭据文件 `auth.json` | key 只在内存 |
@@ -83,10 +83,10 @@
 | `<workspace>/conversations/<id>.json`、`tasks/<id>.json`、`tasks/<id>.log` | 对话和回合记录（领航读它们） | `store.ts` |
 | 项目目录 `.coderfleet-tasks/<turn>.*` | worker 事件日志、退出文件、控制邮箱 | 容器和后端共享（绑定挂载） |
 
-**只在内存里的**：事件队列、当前运行（`busy`/`draft`/`step`/`recording`）、每小时运行计数 `runs`。后端重启后队列没了，两类事件结局不同：
+**只在内存里的**：事件队列（用户的话另记在 `pending`）、当前运行（`busy`/`draft`/`step`/`recording`）、每小时运行计数 `runs`。后端重启后队列没了，两类事件结局不同：
 
 - **对话事件**（`p:` 等批准、`t:` 回合结束、`j:` 活的状态变化）能找回：下一次 `scan()` 会按 `handled` 重新找出还没处理的；它们只在 `pump` 的 `finally` 里（处理完之后）才记进 `handled`，所以重启时正在跑的那次不会续跑，而是从头再处理一遍。
-- **用户对领航说的话**（`u:<线程行 id>`）找不回：`say()` 只把它写进线程并放进内存队列（`lead.ts:532`），`pump` 不把它记进 `handled`（`lead.ts:659` 的 `event.type !== 'user'`），`scan()` 也不找这类事件，启动时 `index()` 不会重新排队。重启时还在排队或正在处理的那句话会留在线程里，但永远不会被处理，也没有任何提示。
+- **用户对领航说的话**（`u:<线程行 id>`）：`say()` 写线程的同时把它记进 `state.json` 的 `pending`；`pump` 开始处理时标上 `started`，处理完（答了、出错、被停止）才删掉。重启时构造函数里的 `resume()` 把还没开始的重新排队、照常回答；已经开始的不重跑（避免重复开对话、重复转达），线程里写一行「后端重启时你这句话我还没处理完…要接着办，再说一次」。升级前的 `state.json` 没有 `pending`，不会重放旧消息。（2026-11-28 修；之前这类话重启后会悄悄丢掉。）
 
 ## 3. 关键链路
 
@@ -177,8 +177,8 @@ sequenceDiagram
   R->>J: 结论：通过 / 要改
   alt 要改（<3 轮）
     J->>A: reviewFeedback 起 review-feedback 回合
-  else 通过
-    J->>J: job.state = review, job.review.verdict = pass
+  else 结论不是「要改」（通过 / 不明 / 复审失败）
+    J->>J: job.state = review, job.review.verdict = pass | unclear | failed（后两种之后被 mergeBlockers 拦下，交给用户）
   end
   Note over L: scan 看到 conversation.job = review → 入队 job 事件
   L->>J: host.changes（容器里 git diff 统计）
@@ -260,7 +260,7 @@ flowchart TB
 
   subgraph L5["L5 存储（后端 stateDirectory 与 workspace）"]
     THREAD["lead/thread.jsonl（只追加）"]
-    STATE["lead/state.json（同步读改写）<br/>enabled · since · rules · manual · handled · dismissed"]
+    STATE["lead/state.json（同步读改写）<br/>enabled · since · rules · manual · handled · dismissed · pending"]
     RUNS["lead/runs/日期.jsonl（30 天 / 50MB）"]
     UPL["lead/uploads/ → 项目 .coderfleet-uploads/"]
     REC["conversations/*.json · tasks/*.json|.log<br/>jobs.json · follow-ups.json"]
@@ -315,5 +315,5 @@ flowchart TB
 3. **`run_command` 跑在后端那台机器**：后端在远程主机时，命令在远程主机的项目容器里执行；和那个对话的 agent 看到的环境一致，账号/容器/代理隔离不变。
 4. **系统模型的请求从后端进程直接发出**，不经过账号容器的 relay；要走代理得配 `SYSTEM_LLM_PROXY`。
 5. **手机端能力是桌面的子集**：没有开关（`PUT lead/settings` 不在 `DEVICE_ROUTES`），没有「怎么判断的」运行时间线（`lead/runs` 不对手机开放，`node-app/README.md` 也写了 "neither is open to the phone yet"）。
-6. **重启会悄悄丢掉用户对领航说的话**：排队中或正在处理的用户消息不持久化进度，重启后不会再处理、也不提示（见 L5 存储末尾）。对话事件不受影响。
+6. **用户对领航说的话重启后不再丢（2026-11-28 已修）**：原先只在内存队列里，重启后既不处理也不提示；现在记在 `state.json` 的 `pending`，见 L5 存储末尾。同时，关掉领航开关只清掉对话事件，已排队的用户的话照常回答（原先也会被一起清掉）。
 7. **没有「睡觉期间」专门的策略**（见结论）。如果要做，比较自然的挂点是 `Lead.decide()` 之前那一道闸（现在是 `budget()`）和 `REPLY_STREAK`。
