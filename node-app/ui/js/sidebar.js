@@ -73,7 +73,6 @@
     const chosen = list.find(item => item.id === current);
     const node = h('button.scope', {
       title: (chosen ? chosen.name + (CF.pins.has(chosen.id) ? ' · 已置顶' : '') : '全部项目') + ' · ' + count(current) + ' 个对话（点击按项目看）', 'aria-haspopup': 'menu',
-      dataset: { project: current },
       on: {
         click: () => CF.menu(node, [
           { label: '全部项目', icon: 'layers', trail: String(count('')), checked: !current, run: () => setProject('') },

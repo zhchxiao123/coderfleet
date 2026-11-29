@@ -230,16 +230,17 @@
     grip.setPointerCapture(event.pointerId);
     appNode.classList.add('resizing');
     const left = sidebar.getBoundingClientRect().left;
-    const drag = move => applyWidth(CF.sidebar.width.set(move.clientX - left, window.innerWidth));
+    let dragged = null;
+    const drag = move => applyWidth(dragged = CF.sidebar.width.clamp(move.clientX - left, window.innerWidth));
+    // Losing the capture ends the drag however it ended (released, cancelled, taken away); the width is remembered once, then.
     const done = () => {
       appNode.classList.remove('resizing');
       grip.removeEventListener('pointermove', drag);
-      grip.removeEventListener('pointerup', done);
-      grip.removeEventListener('pointercancel', done);
+      grip.removeEventListener('lostpointercapture', done);
+      if (dragged !== null) CF.sidebar.width.set(dragged, window.innerWidth);
     };
     grip.addEventListener('pointermove', drag);
-    grip.addEventListener('pointerup', done);
-    grip.addEventListener('pointercancel', done);
+    grip.addEventListener('lostpointercapture', done);
   });
   grip.addEventListener('dblclick', () => applyWidth(CF.sidebar.width.reset()));
   appNode.append(grip);
