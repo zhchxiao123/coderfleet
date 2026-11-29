@@ -26,7 +26,7 @@ const ASSIGNABLE = new Set(['CI', 'NODE_ENV', 'FORCE_COLOR', 'NO_COLOR', 'TZ', '
 
 /** Commands that only read or print whatever their arguments are: no option of theirs writes a file or runs anything. */
 const READERS = new Set([
-  'cat', 'head', 'tail', 'ls', 'wc', 'stat', 'du', 'df', 'pwd', 'echo', 'diff', 'cmp', 'comm', 'nl', 'cut', 'tr',
+  'cat', 'head', 'tail', 'ls', 'wc', 'stat', 'du', 'df', 'pwd', 'echo', 'cmp', 'comm', 'nl', 'cut', 'tr',
   'basename', 'dirname', 'realpath', 'readlink', 'which', 'true', 'false', 'test', '[', 'sleep', 'uptime', 'free', 'pgrep',
   'id', 'whoami', 'uname', 'nproc', 'lsof', 'column', 'fold', 'expand', 'md5sum', 'sha1sum',
   'sha256sum', 'cksum', 'od', 'hexdump', 'strings', 'tac', 'rev', 'seq', 'netstat',
@@ -77,6 +77,8 @@ function git(args: readonly string[]): string {
   if (has(rest, '--output', '--ext-diff', '--textconv', '--open-files-in-pager', '--paginate', '--exec')
     || (sub === 'grep' && has(rest, '-O')))
     return 'git ' + sub + ' 的这个选项会写文件或调外部程序';
+  // `git diff --no-index A B` compares any two folders, reading all of them: only the project's.
+  if (sub === 'diff' && has(rest, '--no-index') && !positional(rest).every(local)) return 'git diff --no-index 只能比项目里的目录';
   if (GIT_READ.has(sub)) return '';
   const listing = (allowed: (args: readonly string[]) => boolean, what: string): string => allowed(rest) ? '' : 'git ' + sub + ' 只放行 ' + what;
   switch (sub) {
@@ -205,7 +207,8 @@ function tsc(args: readonly string[]): string {
  */
 function searched(args: readonly string[], takes: string): string[] {
   const folders: string[] = [];
-  let pattern = args.some(arg => /^-[a-zA-Z]*[ef]/.test(arg) && !arg.startsWith('--') || /^--(regexp|file)\b/.test(arg));
+  // No pattern word when it is given by -e/-f (or --regexp/--file, abbreviated too), nor for `rg --files`.
+  let pattern = args.some(arg => /^-[a-zA-Z]*[ef]/.test(arg) && !arg.startsWith('--')) || has(args, '--regexp', '--file', '--files');
   for (let at = 0; at < args.length; at += 1) {
     const arg = args[at] as string;
     if (arg.startsWith('-') && arg.length > 1) {
@@ -377,14 +380,17 @@ function simple(words: readonly Word[]): string {
     case 'cd': return args.length === 1 && !rest[0]?.wild && local(args[0] as string) && !(args[0] as string).startsWith('-') ? '' : 'cd 只能进项目里的子目录（相对路径，或 /workspace 下面）';
     // `ps e` (BSD style, no dash) prints each process's environment: secrets.
     // (A BSD flag word is letters only, and not the value of the option before it, as `user` in `ps -u user`.)
-    case 'ps': return args.some((arg, at) => /^[a-zA-Z]+$/.test(arg) && arg.includes('e') && !args[at - 1]?.startsWith('-')) || has(args, '--environment') ? 'ps e 会打出进程的环境变量（可能有密钥）' : '';
+    // (After an option that takes a value, a word is that value: `user` in `ps -u user`. `-e` and `-A` take none.)
+    case 'ps': return args.some((arg, at) => /^[a-zA-Z]+$/.test(arg) && arg.includes('e') && !/^-([oOpuUgGtCqs]|-(pid|ppid|user|format|sort|group|tty))$/.test(args[at - 1] ?? '')) || has(args, '--environment') ? 'ps e 会打出进程的环境变量（可能有密钥）' : '';
+    // Comparing folders down reads all of them: only the project's.
+    case 'diff': return (args.some(arg => /^-[a-zA-Z]*r/.test(arg) && !arg.startsWith('--')) || has(args, '--recursive')) && !positional(args).every(local) ? 'diff -r 只能比项目里的目录' : '';
     case 'ss': return has(args, '-K', '--kill', '-D', '--diag') ? 'ss -K 会关掉连接，-D 会写文件' : '';
     case 'top': return args.some(arg => /^-[a-zA-Z\d]*b/.test(arg)) ? '' : 'top 只放行 -b（批处理）';
     case 'find': {
       // The folders before the expression are searched down: only the project's (see grep -r).
       // Options before the starting points: -H, -L, -P, -D what, -Olevel.
       let first = 0;
-      while (/^-([HLP]|D|O\d*)$/.test(args[first] ?? '')) first += args[first] === '-D' ? 2 : 1;
+      while (/^-([HLP]|D|O\d*|-)$/.test(args[first] ?? '')) first += args[first] === '-D' ? 2 : 1;
       const end = args.findIndex((arg, at) => at >= first && /^[-(!]/.test(arg));
       const roots = args.slice(first, end < 0 ? args.length : end);
       if (!roots.every(local)) return 'find 往下找的目录只能在项目里（往下找再交给读命令，会读到里面的密钥）';
@@ -392,7 +398,8 @@ function simple(words: readonly Word[]): string {
       const bad = args.find(arg => ['-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fprintf', '-fls'].includes(arg));
       return bad ? 'find ' + bad + ' 会改文件或运行别的命令' : '';
     }
-    case 'sort': return has(args, '-o', '--output', '--compress-program') ? 'sort -o / --compress-program 会写文件或运行别的程序' : '';
+    // --files0-from reads the names of what it sorts from its input, as xargs would: unseen.
+    case 'sort': return has(args, '-o', '--output', '--compress-program', '--files0-from') ? 'sort -o / --compress-program / --files0-from 会写文件、运行别的程序或读看不到的文件' : '';
     // A second file (`-` for the input counts) is where it writes.
     case 'uniq': return args.includes('--') || args.filter(arg => arg === '-' || !arg.startsWith('-')).length > 1 || rest.some(word => word.wild) ? 'uniq 的第二个文件是输出，会被写' : '';
     case 'sed': {
@@ -555,6 +562,8 @@ function read(command: string): { why: string } | { simples: { words: Read[]; re
       while (index < command.length && !/[\s;|&<>]/.test(command[index] as string)) index += 1;
       const name = command.slice(start, index);
       if (!/^[\w./@:+,=~-]+$/.test(name) || name.startsWith('~')) return why('读入的文件名要写成普通路径（不带引号和特殊字符）');
+      // bash opens a connection for these.
+      if (/^\/dev\/(tcp|udp)\//.test(name)) return why('不能从 /dev/tcp、/dev/udp 读（会连网络）');
       (simples.at(-1) as { redirects: string[] }).redirects.push(fd + '<' + quote(name));
       (simples.at(-1) as { inputs: string[] }).inputs.push(name);
       continue;
