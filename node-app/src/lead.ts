@@ -243,39 +243,44 @@ const DIRECT = '直接(?:改|在主目录|在项目里)';
 /** The user holding on to the branch and review: "别直接改", "不能跳过复审", "不管怎样都要复审", "没复审不能合". */
 const INSIST = new RegExp([NOT + DIRECT, NOT + '(?:跳过|省掉?|省略|忘了?|忘记|漏了?|漏掉|少了?)' + FILLER + OBJECT,
   '(?:不管|无论)[^，。,.;；!！?？\\n]*?都(?:要|得)' + FILLER + OBJECT, '没(?:有)?' + OBJECT + '(?:就)?不(?:能|许|准)'].join('|'));
-/** What may come before a "no" in its clause: a few characters naming what it is about ("文案", "这个", "小改"), with no "no", no question, nothing that turns it. */
-const SUBJECT = '(?:(?!说|以为|觉得|认为|谁|上次|之前|以前|如果|要是|假如|万一)[^不别没勿无免甭禁莫?？，。,.;；!！\\s]){0,6}?';
+/**
+ * What may come before a "no" in its clause: a few characters naming what it is about ("文案", "这个", "小改", "B"). None of those that
+ * turn a "no" into a question, a reproach, someone else's words or another time (难道/怎么/为什么/凭什么/岂/敢/还/又/谁说/以为/下次/以后/上次/如果…).
+ */
+const SUBJECT = '[^不别没勿无免甭禁莫?？，。,.;；!！难怎为凭岂敢还又再谁说以觉认如要假万上下之前后将曾已]{0,6}?';
 /**
  * Not this time: a clause that is nothing but a "no" said in one of a few ways and what it is about ("不用开分支", "复审就免了"), or
  * "直接改", after at most a short subject and with at most "吧/了/就好" after it. Anything more (我没说…, 上次…, …不行, …会出事) is not one.
  */
 const OPT_OUT = new RegExp('^' + SUBJECT + '(?:就|先)?(?:(?:不用|不要|不必|不需要|无需|免|别|没必要|用不着|甭|不想|跳过|省掉|省了|省去|不(?=开|建|复审|核对|走|列|做完为止|review))' + FILLER + OBJECT
-  + '|' + OBJECT + '(?:就|也)?(?:免了|不用了|不要了|不必了|省了|算了)'
+  + '|(?:开|走|做)?' + OBJECT + '(?:那套|这套)?(?:就|也)?(?:免了|不用了|不要了|不必了|省了|算了|不开了|不走了|不做了|没必要)'
   + '|直接(?:改|在主目录(?:里)?(?:改|做)?|在项目里(?:改|做)?))」?(?:就(?:好|行|可以)了?|即可|吧|了)?$');
 /** What may stand before such a clause on its own: "不用了，直接改". */
 const SETTLED = /^(?:不用了|算了|好了|行了)$/;
 const OPT_IN = /做完为止|要复审|要核对|列(?:个)?标准|开(?:个|一个)?分支/;
-/** Asking for it in words that wave it off: "跳过做完为止", "做完为止就算了", "开个分支干嘛". */
-const DISMISS = /跳过|省|算了|干嘛|何必|免|不用了/;
+/** Asking for it in words that wave it off: "跳过做完为止", "做完为止就算了", "开个分支干嘛", "开分支太麻烦了". */
+const DISMISS = /跳过|省|算了|干嘛|何必|免|不用了|麻烦|太慢|太久|多余|没必要|费事|折腾/;
+/** What, anywhere after a "no", may take it back or put a condition on it. */
+const TURNS = /开玩笑|说笑|骗你|逗你|除非|但是|不过|可是|还是|要是|如果|万一|才怪/;
 const NEGATION = /[不别没勿无免甭禁莫]/;
 const QUESTION = /[?？吗]/;
 const CLAUSES = /[，。,.;；!！?？\n]/;
 const SENTENCES = /[。！!；;\n]/;
 const ASKING = /调研|研究|查(?:一下|查|看)|看看|分析|解释|为什么|是什么|怎么回事|对比|比较|评估|估(?:一下|算)|总结|梳理|列出|告诉我|有没有|能不能|是否|[?？]/;
-const CHANGING = /改|修|加|添|新增|删|移除|去掉|干掉|清理|整理|消除|实现|重构|重写|拆|抽(?:成|出|到)|挪|移到|移动|升级|升到|升一|降级|更新|bump|优化|解决|处理|弄好|搞定|落地|接入|迁移|替换|换|切到|回滚|调整|调(?:一下|成|到|大|小|高|低)|重命名|安装|装|搭|建(?!议)|用上|启用|禁用|打开|关掉|关闭|重启|部署|推送|push|配置|格式化|统一|翻译|写|注释|标出|标记|保存|存到|存成|记到|记下|导出|放(?:进|到|在)|草稿|生成|创建|新建|提交|合并|补|文档|docs\/|\.md\b|\.txt\b|PR|commit|fix|add|implement|refactor|update/i;
+const CHANGING = /改|修|加|添|新增|删|移除|去掉|去除|干掉|清理|清掉|清空|清除|整理|消除|变成|做成|转成|合到|复制|拷贝|卸载|发布|发版|上线|打包|设置|设成|停掉|停止|启动|画|remove|delete|rename|install|create|write|change|revert|merge|rebase|publish|deploy|build|release|实现|重构|重写|拆|抽(?:成|出|到)|挪|移到|移动|升级|升到|升一|降级|更新|bump|优化|解决|处理|弄好|搞定|落地|接入|迁移|替换|换|切到|回滚|调整|调(?:一下|成|到|大|小|高|低)|重命名|安装|装|搭|建(?!议)|用上|启用|禁用|打开|关掉|关闭|重启|部署|推送|push|配置|格式化|统一|翻译|写|注释|标出|标记|保存|存到|存成|记到|记下|导出|放(?:进|到|在)|草稿|生成|创建|新建|提交|合并|补|文档|docs\/|\.md\b|\.txt\b|PR|commit|fix|add|implement|refactor|update/i;
 
 /** Whether the work asks only for an answer: words that ask, and none that change anything. */
 export function answerOnly(task: string): boolean { return ASKING.test(task) && !CHANGING.test(task); }
 
-/** The sentence of `words` that `said` stands in, cut into its clauses: those `said` covers, and those after them. */
-function around(words: string, said: string): { sentence: string; mine: string[]; after: string[] } {
+/** The sentence of `words` that `said` stands in, cut into its clauses: those `said` covers, and those after them; and all of `words` after it. */
+function around(words: string, said: string): { sentence: string; mine: string[]; after: string[]; rest: string } {
   const at = words.indexOf(said);
   let start = at;
   while (start > 0 && !SENTENCES.test(words[start - 1] as string)) start -= 1;
   let end = at + said.length;
   while (end < words.length && !SENTENCES.test(words[end] as string)) end += 1;
   const sentence = words.slice(start, end);
-  const parts = { sentence, mine: [] as string[], after: [] as string[] };
+  const parts = { sentence, mine: [] as string[], after: [] as string[], rest: words.slice(at + said.length) };
   let from = 0;
   for (const piece of sentence.split(CLAUSES)) {
     const to = from + piece.length;
@@ -298,21 +303,24 @@ export function workMode(input: { words: string; text: string; deliverable?: str
   const said = (input.said ?? '').trim();
   const job = (why: string, insisted = false): WorkMode => ({ job: true, answer: false, insisted, why });
   const own = '在独立分支上做，做完会逐条核对，改动不大就由我来收下';
-  const found = said && input.words.includes(said) ? around(input.words, said) : undefined;
+  // Found once: said twice ("首页别直接改，文案直接改"), there is no telling which one it is.
+  const found = said && input.words.includes(said) && input.words.indexOf(said) === input.words.lastIndexOf(said) ? around(input.words, said) : undefined;
   if (found) {
-    const { sentence, mine, after } = found;
+    const { sentence, mine, after, rest } = found;
     if (INSIST.test(said) || mine.some(clause => INSIST.test(clause))) return job(own, true);
     const turns = (clause: string): boolean => NEGATION.test(clause) || OPT_IN.test(clause);
     // What comes before it in the sentence is what the work is ("把错别字改了，不用开分支"); what could turn it sits in its own clauses or after them.
     if (!QUESTION.test(sentence) && mine.some(clause => OPT_OUT.test(clause))
       && mine.every((clause, index) => OPT_OUT.test(clause) || (SETTLED.test(clause) && mine.slice(index + 1).some(next => OPT_OUT.test(next))))
-      && after.every(clause => !turns(clause) && !SETTLED.test(clause) && !DISMISS.test(clause)))
+      && after.every(clause => !turns(clause) && !SETTLED.test(clause) && !DISMISS.test(clause))
+      // Nor anything later in what the user said that could take it back ("直接改。不行，要开分支", "不要复审。我开玩笑的").
+      && !rest.split(CLAUSES).some(clause => turns(clause) || TURNS.test(clause) || QUESTION.test(clause)) && !QUESTION.test(rest))
       return { job: false, answer: false, insisted: false, why: '你说这次不用（「' + said + '」），直接在项目目录里做，不核对' };
-    if (!QUESTION.test(sentence) && mine.some(clause => OPT_IN.test(clause) && !NEGATION.test(clause) && !DISMISS.test(clause))) return job(own, true);
+    if (!QUESTION.test(sentence) && !mine.some(clause => OPT_OUT.test(clause)) && mine.some(clause => OPT_IN.test(clause) && !NEGATION.test(clause) && !DISMISS.test(clause))) return job(own, true);
   }
   if (input.deliverable === 'answer' && answerOnly(input.text)) return { job: false, answer: true, insisted: false, why: '只要结论，直接在项目里答，不开分支' };
   // A "no" not recognised: said how to skip it. Anything else not recognised goes without a word about it.
-  return job(found && NEGATION.test(found.mine.join('') || said) ? '你说的「' + said + '」我没认成『这次不用』，照常开了独立分支；要跳过就说「不用开分支」或「直接改」' : own);
+  return job(NEGATION.test(said) ? '你说的「' + said + '」我没认成『这次不用』，照常开了独立分支；要跳过就说「不用开分支」或「直接改」' : own);
 }
 
 /** The account new work starts as: the project's usual one, or its least used when that one is nearly full. */
