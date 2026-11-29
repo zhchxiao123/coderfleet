@@ -193,32 +193,39 @@
    * A composer's attachments: picked, pasted or dropped files, uploaded right away; any file up to
    * 500 MB, an image up to 20 MB also gets a preview. `upload(name, file)` saves one and answers its
    * `{ path }`; `projectId` is where the preview is fetched from later (null for 领航); `alive()` is
-   * false once the composer is gone; `onChange()` follows every change.
+   * false once the composer is gone; `onChange()` follows every change. `kept` (optional, `{}` to
+   * start) holds the files outside the composer: a composer built again with the same object shows
+   * them again, and an upload still going on finishes into whichever composer holds them now.
    */
-  CF.attachments = ({ upload, projectId, alive = () => true, onChange = () => {} }) => {
+  CF.attachments = ({ upload, projectId, alive = () => true, onChange = () => {}, kept = {} }) => {
     const row = h('div.attach-row', { hidden: true });
     const input = h('input', { type: 'file', multiple: true, hidden: true });
-    let items = [];
+    kept.items ??= [];
     const render = () => {
+      const { items } = kept;
       row.hidden = !items.length;
       row.replaceChildren(...items.map(item => h('div.attach' + (item.path ? '' : '.uploading') + (item.image ? '' : '.file'), { title: item.name },
         item.image ? h('img', { src: item.url, alt: item.name }) : CF.fileChip(item.name, item.size),
         item.path ? null : h('span.spinner'),
-        h('button.remove', { title: '移除', on: { click: () => { items = items.filter(other => other !== item); render(); } } }, CF.icon('x', 11)))));
+        h('button.remove', { title: '移除', on: { click: () => { kept.items = kept.items.filter(other => other !== item); render(); } } }, CF.icon('x', 11)))));
       onChange();
     };
+    // The composer holding the files now; a file read or uploaded after it was built again lands there.
+    kept.alive = alive;
+    kept.render = render;
+    const shown = () => { if (kept.alive()) kept.render(); };
     const add = files => {
       for (const file of files) {
         if (!file.size) { CF.toast((file.name || '这个文件') + ' 是空的'); continue; }
         if (file.size > 500 * 1024 * 1024) { CF.toast(file.name + ' 超过 500 MB'); continue; }
-        if (items.length >= 20) { CF.toast('一次最多 20 个附件'); break; }
+        if (kept.items.length >= 20) { CF.toast('一次最多 20 个附件'); break; }
         const image = IMAGES.includes(file.type) && file.size <= 20 * 1024 * 1024;
         const name = file.name || (image ? 'image.' + file.type.split('/')[1].replace('jpeg', 'jpg') : 'file');
         const item = { name, size: file.size, image, url: '', path: '' };
-        items.push(item);
+        kept.items.push(item);
         const preview = !image ? Promise.resolve('') : new Promise(resolve => {
           const reader = new FileReader();
-          reader.onload = () => { item.url = String(reader.result); if (alive()) render(); resolve(item.url); };
+          reader.onload = () => { item.url = String(reader.result); shown(); resolve(item.url); };
           reader.onerror = () => resolve('');
           reader.readAsDataURL(file);
         });
@@ -230,10 +237,10 @@
             const url = await preview;
             if (url) CF.seedUpload(projectId, saved.path, url);
           } catch (error) {
-            items = items.filter(other => other !== item);
+            kept.items = kept.items.filter(other => other !== item);
             CF.fail(error);
           }
-          if (alive()) render();
+          shown();
         })();
       }
       render();
@@ -242,10 +249,13 @@
     return {
       row, input, add,
       pick: () => input.click(),
-      count: () => items.length,
-      uploading: () => items.some(item => !item.path),
-      paths: () => items.map(item => item.path),
-      clear: () => { items = []; render(); },
+      count: () => kept.items.length,
+      uploading: () => kept.items.some(item => !item.path),
+      paths: () => kept.items.map(item => item.path),
+      /** Removes every file, or only those with the given paths (the ones just sent). */
+      clear: paths => { kept.items = paths ? kept.items.filter(item => !paths.includes(item.path)) : []; kept.render(); },
+      /** Shows the files `kept` already holds (call once the composer around it is built). */
+      render,
       /** For the text box: pasted files are attached instead of typed. */
       paste: event => {
         const files = [...(event.clipboardData?.files || [])];
