@@ -504,7 +504,7 @@ process.stdin.on('end', () => {
     else if (prompt.includes('还没有做到') || verb === 'stall') criteria = block('- [x] 开了头 —— 有文件了', '- [ ] 没做到');
     else if (verb === 'ask') criteria = block('- [?] 用哪个端口 —— 8080 还是 8765？');
     else if (verb === 'write') { writeFileSync(join(cwd, file), rest.join(' ') + '\\n'); criteria = block('- [x] 写好了 —— ' + file + ' 里是 ' + rest.join(' ')); }
-    text = JSON.stringify({ cwd, sandbox, resumed, preamble: prompt.includes('独立的工作目录'), continued: prompt.includes('从现在起'), ...(prompt.includes('已经删除') ? { moved: true } : {}) }) + '\\n' + criteria;
+    text = JSON.stringify({ cwd, sandbox, resumed, preamble: prompt.includes('独立的工作目录'), continued: prompt.includes('从现在起'), ...(prompt.includes('已经删除') ? { moved: true } : {}), ...(prompt.includes('不要修改项目里的文件') ? { answer: true } : {}) }) + '\\n' + criteria;
   }
   send({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text } });
   send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });

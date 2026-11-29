@@ -78,7 +78,7 @@
   const outputs = new Set();
   // Each line's newest 怎么判断的 node: what a finished read redraws (the thread may have been redrawn meanwhile).
   const whyNodes = new Map();
-  const TRIGGERS = { permission: '等批准', finished: '这一轮结束了', job: '「做完为止」的活', user: '你说' };
+  const TRIGGERS = { permission: '等批准', finished: '这一轮结束了', job: '一件活停下了', user: '你说' };
   const OUTCOMES = { acted: '自己定了', ask: '交给你了', seen: '看过，没事', none: '回了你', error: '没处理成' };
   const LOOKS = { run_command: '查', read_conversation: '读对话', job_status: '看活' };
   const named = id => CF.findConversation(id)?.name || id || '';

@@ -8,7 +8,7 @@
 - **领航是后端进程里的一个对象**（`node-app/src/lead.ts` 的 `class Lead`），不是单独的服务，也不是容器里的 agent。它用**系统模型**（`config.conf` 的 `SYSTEM_LLM_*`，不占池子里的账号）在后端进程里跑 pi 的 agent 循环（`lead-engine.ts`，pi SDK 打包在 `dist/vendor/pi`，pi 自带的文件/命令工具全部去掉）。
 - **它怎么知道对话停下了：轮询。** 后端主循环每秒调一次 `lead.scan()`（`server.ts` 里的 250 ms 定时器，`titlesTicked` 那一段），从回合记录里找新的 `permission`（等批准/等回答）、新结束的回合、「做完为止」活的状态变化；不是推送，`runner.onFinish` 没有通知领航。
 - **事件一件一件处理**（`queue` + `pump()`，同时只有一个模型运行）。每件事是一次模型运行：先过代码里写死的规则（`mustAsk` / `dangerous` / `mergeBlockers` / 每小时 120 次 / 连续代回 3 次），过了才让模型判断；模型要么调用动作工具，要么 `ask_user` 出一张卡片。
-- **它只做决定不干活**：所有动作都走 App 和手机请求用的同一组函数（`LeadHost`，在 `server.ts` 里实现）——批准/回答走 `answerPermission → runner.decide`，回话走 `sendMessage`，收下走 `acceptJob`，开新活走 `newConversation + sendMessage({job})`。代码、提交、合并都是原对话自己的 agent 做。
+- **它只做决定不干活**：所有动作都走 App 和手机请求用的同一组函数（`LeadHost`，在 `server.ts` 里实现）——批准/回答走 `answerPermission → runner.decide`，回话走 `sendMessage`，收下走 `acceptJob`，开新活走 `workMode`（lead.ts，定带不带独立分支和复审）+ `newConversation + sendMessage({job, answer})`。代码、提交、合并都是原对话自己的 agent 做。
 - **`run_command` 在后端所在那台机器的 Docker 里执行**：`docker exec <该对话账号的项目容器> bash -c 'cd <活的工作目录或 /workspace> && …'`（`server.ts` 的 `exec` → `docker.ts shellText`，120 s 超时）。后端是本机的就在本机 Docker，后端装在远程 SSH 主机上就在那台主机的 Docker；**不在用户自己的机器上跑**，也不经过机器助手（helper）。能跑什么由代码定：先过固定规则，再过查证命令白名单（`lead-commands.ts`），不在名单里的不进容器。
 - **合并是两段判定**：复审（独立、只读的复审回合，`jobs.ts reviewPrompt` / `server.ts review → settleReview`）给出「通过」后，活进入 `review` 状态；领航再用 `mergeBlockers`（复审通过、标准全勾、≤10 个文件、≤400 行、不删文件）把关，全满足才让模型决定 `accept_job`；收下 = 给原对话发 `acceptPrompt` 让它自己 `git merge`，之后 `jobs.finish` 用 git 确认已合并才关掉活、删工作目录。
 - **「睡觉期间」没有单独的策略。** 代码里没有按时间段或「用户在不在」区分的逻辑（设计稿 §7 第 2 条明确是「只看开关，不看你在不在看」）。用户不在时起作用的只有这些通用的闸：开关（默认关）、每个对话的 领航在跟/我自己来、固定规则一律交给用户、每小时 120 次模型运行上限、同一对话连续代回 3 次后必须交给用户、单次运行 10 分钟上限。拿不准的事就是一张卡片，一直等用户回来。
@@ -60,7 +60,7 @@
 | `reply` | 回合结束 / 活等定标准 / 活待收下但还不能收 | `host.send` → `sendMessage`（新回合、插进正在跑的 Claude 回合，或排进 follow-ups） |
 | `nothing` | 回合结束 | 写一行 `seen` |
 | `accept_job` | 活待收下且过了 `mergeBlockers` | `host.accept` → `acceptJob` → 起 `role:'accept'` 回合发 `acceptPrompt` |
-| `answer_card` / `send` / `stop` / `start_work` / `add_rule` / `remove_rule` / `follow` | 只在用户对领航说话时 | `answerAsk` / `host.send` / `host.stop`（`runner.cancel`）/ `chooseAccount` + `host.start`（`newConversation` + `sendMessage({job: 支持做完为止})`）/ 改 `state.json` / `setFollow` |
+| `answer_card` / `send` / `stop` / `start_work` / `add_rule` / `remove_rule` / `follow` | 只在用户对领航说话时 | `answerAsk` / `host.send` / `host.stop`（`runner.cancel`）/ `chooseAccount` + `workMode` + `host.start`（`newConversation` + `sendMessage({job: workMode 要带且项目支持, answer: 只要结论})`）/ 改 `state.json` / `setFollow` |
 
 线程里「我做了什么」（`did`）都是**动作成功之后由代码写的**，不是模型写的。
 
@@ -145,7 +145,8 @@ sequenceDiagram
   L->>E: material + 项目与账号用量 + 附件（图片给模型看，文本读内容）+ 用户的话（live：draft 流式给界面）
   alt start_work {project, account?, text}
     L->>L: chooseAccount：指定的，或默认账号；默认账号 ≥90% 换用得最少的
-    L->>SV: host.start → chatProject + jobs.support → newConversation → handOver 附件 → sendMessage({job: 支持就做完为止})
+    L->>L: workMode(用户原话, 任务, deliverable, said) → 带 / 只要结论 / 用户说不用
+    L->>SV: host.start(mode) → chatProject + jobs.support（要带时；用户坚持而不支持就拒绝）→ newConversation → handOver 附件 → sendMessage({job, answer})
     SV->>TR: startJob（建 worktree + 分支）/ startTurn → runner.launch
     L->>L: 写 did(start)，该回合记为领航开的
   else send {conversation, text}

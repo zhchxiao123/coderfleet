@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { chooseAccount, dangerous, mergeBlockers, mustAsk, pickAccount, refused } from '../dist/lead.js';
+import { answerOnly, chooseAccount, dangerous, mergeBlockers, mustAsk, pickAccount, refused, workMode } from '../dist/lead.js';
 import { asChecked, checkOnly } from '../dist/lead-commands.js';
 import { run } from '../dist/lead-engine.js';
 import { LeadRuns } from '../dist/lead-runs.js';
@@ -144,6 +144,122 @@ test('what run_command runs is the words as checked: bash gets them quoted, and 
     assert.equal(asChecked('git log @{u}..HEAD'), "'git' 'log' '@{u}..HEAD'");
     assert.throws(() => asChecked('touch a'));
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('work 领航 starts gets its own branch and a review unless the user said not this time, or only an answer is wanted', () => {
+  // The user's own few words, found in what they said: holding on to the review, not this time, or nothing recognised.
+  const said = phrase => workMode({ words: '帮我改一下登录页，' + phrase, text: '改登录页', deliverable: 'change', said: phrase });
+  const notThisTime = ['不用做完为止', '不要复审', '别开分支', '不用列标准', '无需核对', '直接改', '这次直接改', '不用做完为止，直接改',
+    '不用「做完为止」', '不用 做完为止', '没必要做完为止', '不想走做完为止', '用不着做完为止', '不用搞做完为止', '不需要走一遍做完为止', '没必要开分支', '不想开分支',
+    '不用另开分支', '不用单独开分支', '不用帮我开个分支', '别给我开分支', '不用麻烦开分支'];
+  for (const phrase of notThisTime) assert.deepEqual(said(phrase), { job: false, answer: false, insisted: false, why: '你说这次不用（「' + phrase + '」），直接在项目目录里做，不核对' }, phrase);
+  const holding = ['做完为止', '要复审', '开个分支', '列个标准', '别直接改', '不要直接改，开分支', '勿直接在主目录', '不用直接改', '不用跑测试，开个分支',
+    '不能跳过复审', '别忘了开分支', '不管怎样都要复审', '不要省掉复审', '一定别漏了核对', '不许跳过做完为止', '没复审不能合'];
+  for (const phrase of holding) assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, true], phrase);
+  // A "no" not recognised never turns into holding on to it, nor into not this time: the branch and review, with how to say it.
+  for (const phrase of ['这次不用', '不用了', '不用测试', '不用跑测试开个分支']) {
+    assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
+    assert.match(said(phrase).why, /没认成.*「不用开分支」或「直接改」/, phrase);
+  }
+  // "直接改" with a "no" anywhere in its clause is never not this time: the branch and review.
+  for (const phrase of ['不要再直接改', '别再直接改了', '不再直接改', '不准你直接改', '不许你直接改主目录', '别给我直接改', '不要在主目录直接改', '别在主目录里直接改',
+    '不可以直接改', '不可直接改', '禁止直接改', '不要 直接改', '直接改不行', '直接改可不行', '直接改是不对的', '别不复审直接改'])
+    assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
+  for (const phrase of ['不用了，直接改', '这次就直接改吧']) assert.equal(said(phrase).job, false, phrase);
+  // A "no" with anything around it that could turn it (a question, 我没说…, 上次…, …不行, …会出事) is never not this time.
+  for (const phrase of ['直接改会被骂', '我没说不用复审', '谁说不用开分支了', '不是不用复审', '这次不能不用复审', '别以为不用复审', '不用复审是不行的', '不要复审的话不行',
+    '改完不用复审就合并不行', '不用复审？', '直接改吗', '直接改。不可以', '不用复审？那不行'])
+    assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
+  for (const phrase of ['直接改的话会出事，开分支', '上次不用复审，这次要复审', '必须复审', '记得复审', '复审要做'])
+    assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, true], phrase);
+  // Holding on to it in words not among the few known: the branch, not marked as held on to.
+  assert.deepEqual([said('直接改之前要复审').job, said('直接改之前要复审').insisted], [true, false]);
+  // A "no" and an ask in what was copied: the branch, but not held on to.
+  assert.deepEqual([said('直接改，不行，要复审').job, said('直接改，不行，要复审').insisted], [true, false]);
+  // A question, a reproach or another time before the "no" is never not this time.
+  for (const phrase of ['难道不用复审', '怎么能不用复审', '怎么可以直接改', '为什么直接改', '凭什么不用复审', '岂能直接改', '你敢直接改', '还直接改', '又直接改', '下次直接改就行', '不用复审，开玩笑的'])
+    assert.equal(said(phrase).job, true, phrase);
+  // Waved off while naming it: never held on to.
+  for (const phrase of ['开分支太麻烦了，直接改', '做完为止太慢了，这次直接改', '开个分支多麻烦，直接改吧']) assert.equal(said(phrase).insisted, false, phrase);
+  for (const phrase of ['分支就不开了', '做完为止那套就免了', '开分支没必要', 'B 直接改']) assert.equal(said(phrase).job, false, phrase);
+  // A question anywhere in the sentence: never not this time, and never held on to either.
+  for (const phrase of ['直接改？不行，开分支', '直接改？不，要复审', '不用做完为止？不，要做完为止', '开分支？不用', '要复审吗？不用'])
+    assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
+  // Asking for it in words that wave it off is not holding on to it; a "算了" after a "no" may take it back.
+  for (const phrase of ['开个分支干嘛', '不用复审，算了']) assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
+  // More ways of saying not this time.
+  for (const phrase of ['不开分支', '不开分支了', '不复审', '不复审了', '这个不用复审', '小改不用复审', '复审不用了', '复审就免了', '不用建分支', '不用新建分支', '不用开新分支',
+    '不用 review', '直接改就好了', '跳过做完为止', '省了做完为止', '做完为止就算了', '跳过复审']) assert.equal(said(phrase).job, false, phrase);
+  // The model may copy only a few words: they are read in the sentence they stand in, so what turns them is never lost.
+  const copied = (words, few) => workMode({ words, text: '改登录页', deliverable: 'change', said: few });
+  for (const [words, few] of [['以后不用复审，这次要', '不用复审'], ['直接改。不行，要开分支', '直接改'], ['跳过复审。绝对不行', '跳过复审'], ['不用复审\n不对，要复审', '不用复审'],
+    ['不要复审。我开玩笑的', '不要复审'], ['不用复审, 除非改动大', '不用复审'], ['文案不用复审。首页我没说不用复审', '不用复审'], ['写登录页，我没说不用复审', '不用复审'], ['写登录页，不用复审是不行的', '不用复审'], ['直接改？不行，开分支', '直接改'], ['不要再直接改了', '直接改'],
+    ['别以为不用开分支', '不用开分支'], ['上次直接改出事了，这次开分支', '直接改'], ['谁说不用开分支了', '不用开分支'], ['不用复审，算了', '不用复审'], ['直接改，不行，要复审', '直接改'], ['不用复审？那不行', '不用复审']])
+    assert.equal(copied(words, few).job, true, words + ' / ' + few);
+  for (const [words, few] of [['帮我把登录页的错别字改了，不用开分支', '不用开分支'], ['修一下这个 bug。这次直接改。', '直接改'], ['不用开新分支', '不用开新分支']])
+    assert.equal(copied(words, few).job, false, words + ' / ' + few);
+  assert.equal(copied('首页：做完为止。文案：这次直接改', '做完为止').insisted, true);
+  // A subject not among the few known, a past "直接改了", or anything after it in the sentence: never not this time.
+  for (const [words, few] of [['你直接改了，重新来过', '直接改'], ['你直接改了，重新来过', '你直接改了'], ['你居然直接改了，重新做一遍', '直接改'], ['你老是直接改，烦死了', '直接改'],
+    ['刚刚直接改了，结果全挂了', '直接改'], ['那次不用复审，结果线上炸了', '不用复审'], ['去年跳过复审，出了大事故', '跳过复审'], ['防止直接改', '防止直接改'], ['拒绝跳过复审', '拒绝跳过复审'],
+    ['我反对不用复审', '我反对不用复审'], ['首页做完为止，文案直接改', '直接改'], ['不用开分支，改完告诉我', '不用开分支']])
+    assert.equal(copied(words, few).job, true, words + ' / ' + few);
+  // Asking to skip it with a bare "不" ("要不直接改吧", "为什么不直接改") or with a question is never holding on to it.
+  for (const phrase of ['要不直接改吧', '为什么不直接改', '怎么不直接改？', '干嘛不直接改', '何不直接改', '不能直接改吗？', '不直接改吗', '不能跳过复审吗？', '为啥不跳过复审', '要不跳过复审吧'])
+    for (const few of [phrase, phrase.includes('跳过') ? '跳过复审' : '直接改']) assert.equal(copied(phrase, few).insisted, false, phrase + ' / ' + few);
+  for (const phrase of ['千万别直接改', '别直接改']) assert.equal(copied('改登录页，' + phrase, phrase).insisted, true, phrase);
+  // A condition, someone's words or a "no" before it in the sentence: never not this time. A plain reason before it is fine.
+  for (const [words, few] of [['如果只是改文案，直接改', '直接改'], ['要是改动小，不用开分支', '不用开分支'], ['我没说：直接改', '直接改'], ['别这样：直接改', '直接改'],
+    ['我从没说过：不用复审', '不用复审'], ['谁说的：不用复审', '不用复审'], ['no 直接改', 'no 直接改'],
+    // An ask for it, or a "no", anywhere before it in the message.
+    ['开个分支，直接改', '直接改'], ['开个分支，直接改就行', '直接改就行'], ['先开个分支，直接改', '直接改'], ['要复审，直接改', '直接改'], ['复审不能省，直接改', '直接改'],
+    ['一定要复审，直接改吧', '直接改吧'], ['复审还是要的，直接改吧', '直接改吧'], ['复审必须有，直接改', '直接改'], ['复审少不了，直接改', '直接改'], ['复审一定要做，这次直接改', '这次直接改'],
+    ['开分支。直接改就行', '直接改就行'], ['要复审！直接改', '直接改'], ['NO 直接改', 'NO 直接改'], ['NO，直接改', '直接改'], ['No，直接改', '直接改'], ['不用新标准', '不用新标准'],
+    ['首页：做完为止。文案：这次直接改', '这次直接改']]) assert.equal(copied(words, few).job, true, words + ' / ' + few);
+  for (const [words, few] of [['就一行，直接改', '直接改'], ['小改，直接改', '直接改']]) assert.equal(copied(words, few).job, false, words + ' / ' + few);
+  // Waved off in words not among the few known ways of asking: not held on to.
+  for (const phrase of ['这点小事开分支浪费时间', '开个分支太重了', '走做完为止太费劲', '做完为止太啰嗦', '开分支有点小题大做', '开个分支多此一举', '做完为止拉倒吧', '还开分支呢'])
+    assert.equal(copied(phrase, phrase).insisted, false, phrase);
+  // Copied words that stand in what was said more than once: no telling which, so the branch.
+  assert.deepEqual([copied('首页别直接改，文案直接改', '直接改').job, copied('首页别直接改，文案直接改', '直接改').insisted], [true, false]);
+  // The hint goes with a "no" only, found or not; never with a request for the branch.
+  assert.match(copied('把登录页改了', '不用复审').why, /没认成/);
+  assert.doesNotMatch(copied('文案不用开分支，首页开分支', '开分支').why, /没认成/);
+  // Nothing recognised and no "no" in it: no word about skipping.
+  for (const phrase of ['直接告诉我', '开分支浪费时间', '开个分支太重了']) assert.deepEqual(said(phrase), { job: true, answer: false, insisted: false, why: '在独立分支上做，做完会逐条核对，改动不大就由我来收下' }, phrase);
+  // Words the user did not say count for nothing, and each piece of work goes by its own.
+  assert.equal(workMode({ words: '把登录页改了', text: '改登录页', deliverable: 'change', said: '不用复审' }).job, true);
+  const both = '首页：做完为止。文案：这次直接改';
+  assert.equal(workMode({ words: both, text: '改首页', deliverable: 'change', said: '做完为止' }).insisted, true);
+  // An ask for it anywhere else in the message keeps the branch for the other piece too: the user says the "no" again on its own.
+  assert.equal(workMode({ words: both, text: '改文案', deliverable: 'change', said: '这次直接改' }).job, true);
+  assert.equal(workMode({ words: '文案：这次直接改', text: '改文案', deliverable: 'change', said: '这次直接改' }).job, false);
+  assert.deepEqual(workMode({ words: both, text: '改文案', deliverable: 'change' }), { job: true, answer: false, insisted: false, why: '在独立分支上做，做完会逐条核对，改动不大就由我来收下' });
+
+  // Only an answer: when the model and the task's words agree; anything that leaves a change behind gets the branch.
+  assert.deepEqual(workMode({ words: 'x', text: '查一下 CI 为什么慢，告诉我原因', deliverable: 'answer' }), { job: false, answer: true, insisted: false, why: '只要结论，直接在项目里答，不开分支' });
+  assert.equal(workMode({ words: 'x', text: '看看能不能修一下登录页', deliverable: 'answer' }).job, true);
+  assert.equal(workMode({ words: 'x', text: '查一下 CI 为什么慢', deliverable: 'change' }).job, true);
+  assert.equal(workMode({ words: 'x', text: '调研一下 X，写一份文档放 docs/', deliverable: 'answer' }).job, true);
+  assert.equal(workMode({ words: 'x', text: '查一下 CI 为什么慢' }).job, true);
+  // Asked for in so many words, it is held on to even when only an answer looks wanted.
+  assert.equal(workMode({ words: '做完为止：查一下为什么慢', text: '查一下为什么慢', deliverable: 'answer', said: '做完为止' }).job, true);
+  assert.equal(answerOnly('分析一下这段日志是什么意思？'), true);
+  assert.equal(answerOnly('分析日志，然后 fix 掉'), false);
+  assert.equal(answerOnly('把按钮改成蓝色'), false);
+  for (const task of ['分析一下然后把依赖更新到最新', '查一下为什么失败，解决掉', '看看能不能优化一下', '查一下，清理掉', '分析下要不要重命名', '查一下哪里该写测试',
+    '看看能不能把超时调大', '查一下哪些依赖过期了，升到最新', '看看为什么挂了，重启一下服务', '检查一下 lint 报错并处理', '看看是什么问题，弄好它', '查一下为什么失败，搞定它',
+    '调研下，把方案落地', '分析下然后回滚到上个版本', '看看依赖，把 lodash 换成原生', '评估一下，然后切到新版本', '查一下为什么慢，重写这个函数', '调研一下并接入 sentry', '看看 README，翻译成英文',
+    '看看能不能建个索引', '查一下原因，顺便写一下注释', '看看能不能把 node 升一个大版本', '查一下为什么挂了，push 一下', '看看能不能把这个文件挪到 src 下', '分析一下，把结果保存到 result.txt',
+    '看看能不能拆分一下这个文件', '看看能不能把 X 换掉', '看看能不能搭个测试环境', '查一下格式，统一一下', '看看能不能把版本 bump 一下', '分析下，然后把结论记到 notes.txt', '看看依赖，把它们装好',
+    '调研一下，起个草稿放仓库里', '分析一下，把日志导出到文件', '看看能不能把这段抽成函数', '把 TODO 都标出来', '把它注释掉',
+    '调研一下，帮我把包升了', '看看依赖有没有过期，有就升', '查一下为什么，帮我回退', '看看为什么挂了，把它恢复', '对比一下两个方案，选一个实施', '检查一下为什么慢，然后提个 MR',
+    '看看有没有重复代码，合一下', '查一下数据库里有没有脏数据，有就清', '分析一下为什么，帮我把它关了', '看看能不能把日志级别降下来',
+    '看看能不能让按钮变蓝', '看看能不能把测试跑通', '查一下为什么慢，顺手提速', '看看能不能简化这段代码', '看看是什么问题，纠正它', '看看能不能把 CI 弄绿', '看看能不能 rm 掉临时文件', '查一下，然后 mv a b',
+    ...['把按钮变成蓝色', '卸载 lodash', '发布一下', '上线', '然后发版', '设置成默认', '设成 debug', '清掉', '清空', '复制到', '停掉', '启动一下服务', '做成 svg', '转成英文', '去除这个依赖',
+      '合到一起', '然后打包', '画个架构图放仓库', 'remove x', 'delete x', 'rename x', 'install x', 'create x', 'write x', 'change x', 'revert x', 'merge x', 'rebase x', 'npm publish'].map(task => '看看，' + task)])
+    assert.equal(answerOnly(task), false, task);
+  for (const task of ['调研一下 X 方案', '评估一下给个建议', '这个函数是否存在内存泄漏？', '解释一下这段代码，讲清楚']) assert.equal(answerOnly(task), true, task);
 });
 
 test('a job is 领航\'s to accept only when reviewed, complete, small and deleting nothing', () => {
@@ -509,6 +625,82 @@ test('领航 starts new work as the account it is told, and says which one when 
     assert.equal((await conversations()).length, 2);
     assert.equal((await items('did')).length, 2);
   } finally { await close(); }
+});
+
+test('领航 opens work in its own branch by default, in the project when only an answer is wanted or the user said not this time', { timeout: 120_000 }, async () => {
+  const llm = await systemModel((prompt, results) => {
+    const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
+    if (!said) return [['nothing', {}]];
+    if (results) return /没成功/.test(results.join()) ? '没办成：' + results.join() : '办好了。';
+    if (/为什么慢/.test(said)) return [['start_work', { project: 'web', text: '查一下 CI 为什么慢，告诉我原因', deliverable: 'answer' }]];
+    if (/不用做完为止/.test(said)) return [['start_work', { project: 'web', text: 'write direct.txt x', deliverable: 'change', said: '不用做完为止' }]];
+    if (/要复审/.test(said)) return [['start_work', { project: 'web', text: 'write held.txt x', deliverable: 'change', said: '要复审' }]];
+    return [['start_work', { project: 'web', text: 'write branch.txt y', deliverable: 'change' }]];
+  });
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: jobCodex },
+  });
+  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
+  const items = async type => (await env.get('lead')).body.items.filter(item => item.type === type);
+  const say = async words => {
+    const before = (await items('lead')).length;
+    assert.equal((await env.post('lead/messages', { text: words })).status, 200);
+    return (await until(() => items('lead'), value => value.length > before, 'reply to ' + words)).at(-1).text;
+  };
+  const started = async count => (await until(() => items('did'), value => value.length === count, count + ' started')).at(-1);
+  const jobOf = async conversation => (await env.get('conversations/' + conversation + '/job')).body.job;
+  const first = async conversation => (await until(() => env.get('conversations/' + conversation + '/turns'), result => result.body[0]?.status === 'done', 'first turn')).body[0];
+  try {
+    appendFileSync(join(env.workspace, 'config.conf'), 'SYSTEM_LLM_API_KEY=sk-ant-test-secret-000\nSYSTEM_LLM_MODEL=m\nSYSTEM_LLM_BASE_URL=http://127.0.0.1:' + llm.port + '\n');
+    await env.put('lead/settings', { enabled: true });
+    // Not a git repository: by default the work starts in the project's directory, and says why.
+    assert.equal(await say('把首页改一下'), '办好了。');
+    const plain = await started(1);
+    assert.match(plain.reason, /^这个项目不能开独立分支（项目不是 git 仓库.*），直接在项目目录里做，做完不经核对；账号 codex-a/);
+    assert.equal(await jobOf(plain.conversationId), null);
+    // Held on to by the user: nothing is opened, the reason is said, and no empty conversation is left.
+    assert.match(await say('写 held.txt，要复审'), /没办成：.*你要的独立分支和核对在这个项目用不了：项目不是 git 仓库/);
+    assert.equal((await items('did')).length, 1);
+    assert.equal((await env.get('conversations')).body.length, 1);
+    // Not this time, in a project that cannot have a branch anyway: started in the project, no refusal.
+    await say('这次不用做完为止');
+    const skipped = await started(2);
+    assert.match(skipped.reason, /^你说这次不用（「不用做完为止」）/);
+    assert.equal(await jobOf(skipped.conversationId), null);
+    await first(skipped.conversationId);
+
+    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
+    writeFileSync(join(env.project, 'readme.md'), 'one\n');
+    git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
+    // Only an answer: no branch, and the first turn is told not to change files.
+    await say('CI 为什么慢？');
+    const answer = await started(3);
+    assert.equal(answer.reason, '只要结论，直接在项目里答，不开分支；账号 codex-a');
+    assert.equal(await jobOf(answer.conversationId), null);
+    const told = JSON.parse((await first(answer.conversationId)).answer.split('\n')[0]);
+    assert.deepEqual([told.answer, told.preamble, told.cwd], [true, false, env.project]);
+    // The user said not this time: the project's directory, no job, the user's words in the reason.
+    await say('这次不用做完为止');
+    const direct = await started(4);
+    assert.match(direct.reason, /^你说这次不用（「不用做完为止」），直接在项目目录里做，不核对/);
+    assert.equal(await jobOf(direct.conversationId), null);
+    await first(direct.conversationId);
+    assert.equal(readFileSync(join(env.project, 'direct.txt'), 'utf8'), 'x\n');
+    // By default: its own branch, with the criteria and review the job brings.
+    await say('写个 branch.txt');
+    const branch = await started(5);
+    assert.match(branch.reason, /^在独立分支上做，做完会逐条核对/);
+    const job = await jobOf(branch.conversationId);
+    assert.ok(job && job.branch.startsWith('cf/'));
+    // Open from the start (working, or already past its turn into review): never closed, never missing.
+    assert.ok(['working', 'review', 'waiting'].includes(job.state), job.state);
+    const opened = JSON.parse((await first(branch.conversationId)).answer.split('\n')[0]);
+    assert.equal(opened.preamble, true);
+    assert.notEqual(opened.cwd, env.project);
+    // Settled by the job (criteria met, reviewed) before the service is closed.
+    await until(() => jobOf(branch.conversationId), value => value.state !== 'working', 'job settled', 600);
+  } finally { await env.close(); await llm.close(); }
 });
 
 test('领航 reads every answer a turn ends on, and replies a few times in a row at most', { timeout: 120_000 }, async () => {
