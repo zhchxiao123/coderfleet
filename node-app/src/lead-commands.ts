@@ -281,12 +281,17 @@ function simple(words: readonly Word[]): string {
   const rest = words.slice(index + 1);
   const args = rest.map(word => word.text);
   if (head.wild) return '命令名里有通配符';
+  // A wildcard into a hidden folder or the home directory may match a secret (`.env*`, `~/.ss?/id_*`), which the fixed rules cannot see.
+  if (rest.some(word => word.wild && (word.text.startsWith('~') || word.text.split('/').some(part => part.startsWith('.') && part !== '.' && part !== '..'))))
+    return '带通配符的路径不能进隐藏目录或 ~（可能读到密钥文件）；写出具体文件名';
   if (READERS.has(name)) return '';
   // Wrappers: the command they run is checked in their place.
   if (name === 'timeout') {
     let at = 0;
     while (at < args.length && (args[at] as string).startsWith('-')) at += ['-s', '-k', '--signal', '--kill-after'].includes(args[at] as string) ? 2 : 1;
     if (!/^\d+(\.\d+)?[smhd]?$/.test(args[at] ?? '')) return 'timeout 后面要先写时长';
+    // Its own words are not checked as a command: a wildcard there could expand into one.
+    if (rest.slice(0, at + 1).some(word => word.wild)) return 'timeout 自己的参数里不能有通配符';
     return simple(rest.slice(at + 1));
   }
   if (name === 'xargs') {
@@ -295,9 +300,11 @@ function simple(words: readonly Word[]): string {
       const arg = args[at] as string;
       if (['-0', '-r', '--null', '--no-run-if-empty'].includes(arg)) at += 1;
       else if (['-n', '-L', '-P'].includes(arg) && /^\d+$/.test(args[at + 1] ?? '')) at += 2;
+      else if (/^-[nLP]\d+$/.test(arg)) at += 1;
       else return 'xargs 的选项 ' + arg + ' 不在白名单里';
     }
     const target = args[at] ?? '';
+    if (rest.slice(0, at + 1).some(word => word.wild)) return 'xargs 自己的参数里不能有通配符';
     // What it is given comes from the input, any name at all: only commands no argument can make write.
     return READERS.has(target) && target !== 'cd' ? '' : 'xargs 只放行接读文件的命令（grep、cat、wc…）';
   }
@@ -353,8 +360,8 @@ interface Read extends Word { readonly shell: string }
  * The command read the way bash reads it, or why it cannot be let through. `joins[i]` is what comes
  * before `simples[i + 1]` (`;`, `&&`, `||` or `|`).
  */
-function read(command: string): { why: string } | { simples: { words: Read[]; redirects: string[] }[]; joins: string[] } {
-  const simples: { words: Read[]; redirects: string[] }[] = [{ words: [], redirects: [] }];
+function read(command: string): { why: string } | { simples: { words: Read[]; redirects: string[]; inputs: string[] }[]; joins: string[] } {
+  const simples: { words: Read[]; redirects: string[]; inputs: string[] }[] = [{ words: [], redirects: [], inputs: [] }];
   const joins: string[] = [];
   let word: string | undefined;
   /** The word as the shell will get it: quoted text, with the raw pieces between. */
@@ -375,7 +382,7 @@ function read(command: string): { why: string } | { simples: { words: Read[]; re
     }
     word = undefined; shell = ''; literal = ''; wild = false; quoted = false;
   };
-  const next = (join: string): void => { end(); joins.push(join); simples.push({ words: [], redirects: [] }); };
+  const next = (join: string): void => { end(); joins.push(join); simples.push({ words: [], redirects: [], inputs: [] }); };
   const add = (value: string): void => { word = (word ?? '') + value; literal += value; };
   /** A piece the shell is to see as it is (already checked). */
   const raw = (value: string): void => { word = (word ?? '') + value; flush(); shell += value; };
@@ -475,14 +482,17 @@ function read(command: string): { why: string } | { simples: { words: Read[]; re
     if (char === '<') {
       if (after === '<') return why('用了 here-document');
       if (after === '(') return why('用了进程替换');
-      // `< file`: input read from a file. Its name is a literal.
+      // `< file`: input read from a file. Its name is a literal. A lone unquoted digit before it is a stream (`0<`).
+      let fd = '';
+      if (word !== undefined && !quoted && /^\d$/.test(word)) { fd = word; word = undefined; shell = ''; literal = ''; }
       end(); index += 1;
       while (command[index] === ' ') index += 1;
       const start = index;
       while (index < command.length && !/[\s;|&<>]/.test(command[index] as string)) index += 1;
       const name = command.slice(start, index);
       if (!/^[\w./@:+,=~-]+$/.test(name) || name.startsWith('~')) return why('读入的文件名要写成普通路径（不带引号和特殊字符）');
-      (simples.at(-1) as { redirects: string[] }).redirects.push('<' + quote(name));
+      (simples.at(-1) as { redirects: string[] }).redirects.push(fd + '<' + quote(name));
+      (simples.at(-1) as { inputs: string[] }).inputs.push(name);
       continue;
     }
     if (char === '>') {
@@ -516,7 +526,8 @@ function read(command: string): { why: string } | { simples: { words: Read[]; re
 /** The words of `command` as the shell will get them, one line per simple command ('' when it cannot be read): what the fixed rules also look at, quotes undone. */
 export function readWords(command: string): string {
   const reading = read(command);
-  return 'why' in reading ? '' : reading.simples.map(({ words }) => words.map(item => item.text).join(' ')).join('\n');
+  // Files read with `<` are among them: `cat <.env` reads a secret too.
+  return 'why' in reading ? '' : reading.simples.map(({ words, inputs }) => [...words.map(item => item.text), ...inputs].join(' ')).join('\n');
 }
 
 /**
