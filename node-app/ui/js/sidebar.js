@@ -118,17 +118,15 @@
   }
 
   /**
-   * One conversation: its title alone on the first line (it may wrap onto a second), then where it runs
-   * (the project only when the list is not one project's) with its time or state at the end.
-   * A state that is only a dot stays beside the title.
+   * One conversation: its title on one line, cut when it does not fit, with its time or state at the end;
+   * under it the project and account it runs on.
    */
-  function row(item, showProject) {
+  function row(item) {
     const { view } = CF.state;
     const projectName = CF.state.projects.find(entry => entry.id === item.projectId)?.name || item.projectId;
     const account = CF.conversationAccount(item);
-    const where = [showProject ? projectName : '', account, item.schedule || ''].filter(Boolean).join(' · ');
+    const where = [projectName, account, item.schedule || ''].filter(Boolean).join(' · ');
     const state = meta(item);
-    const dot = state.classList.contains('dot');
     // ⋯ on hover (and right-click): rename, archive, delete.
     const more = h('span.conv-actions', { role: 'button', tabIndex: 0, title: '更多', 'aria-label': '对话操作',
       on: { click: event => { event.stopPropagation(); CF.menu(more, CF.conversationMenu(item)); } } }, CF.icon('more', 14));
@@ -140,8 +138,8 @@
       },
     }, h('span.conv-line',
       item.schedule ? h('span.clock-mark', { title: '定时开的：' + item.schedule }, CF.icon('clock', 12)) : null,
-      h('span.title', item.name), dot ? state : null),
-    h('span.sub-line', h('span.sub', where), dot ? null : state, more));
+      h('span.title', item.name), state, more),
+    h('span.sub-line', where));
     return node;
   }
 
@@ -155,7 +153,8 @@
         if (key === 'archived' && closed) void CF.app.refreshArchived();
         CF.app.rerender();
       } },
-    }, h('span.chev', CF.icon('down', 11)), h('span.name', label), items ? h('span.count', String(items.length)) : null);
+    }, key === 'waiting' || key === 'running' ? h('span.pip') : null, h('span.name', label),
+      items ? h('span.count', String(items.length)) : null, h('span.chev', CF.icon('down', 11)));
     return h('section.conv-section', { dataset: { section: key } }, head, closed ? null : render());
   }
 
@@ -169,7 +168,7 @@
     const visible = conversations.filter(item => projects.some(entry => entry.id === item.projectId)
       && (!current || item.projectId === current) && matches(item));
     const closed = filter ? new Set() : folded();
-    const draw = item => row(item, !current);
+    const draw = item => row(item);
     const parts = sections(visible).filter(part => part.items.length).map(part => section(part.key, part.label, part.items, () => {
       const cut = part.key === 'older' && !filter && !olderAll && part.items.length > OLDER_SHOWN;
       return h('div.conv-rows', (cut ? part.items.slice(0, OLDER_SHOWN) : part.items).map(draw),

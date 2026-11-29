@@ -109,6 +109,8 @@ test('every conversation of an active project is listed exactly once, in timelin
   assert.deepEqual([...listed].sort(), ['job', 'lead-wait', 'old', 'run', 'sched', 'today', 'wait', 'week', 'yesterday']);
   assert.deepEqual(list.all('conv-section').map(item => item.dataset.section), ['waiting', 'running', 'today', 'yesterday', 'week', 'older', 'archived']);
   assert.deepEqual(list.all('conv-section-head').map(item => item.one('name').textContent), ['等你回', '在跑', '今天', '昨天', '这周', '更早', '已归档']);
+  // Only the two groups in progress carry a colour pip.
+  assert.deepEqual(list.all('conv-section-head').filter(item => item.one('pip')).map(item => item.one('name').textContent), ['等你回', '在跑']);
 });
 
 test('等你回 holds only what waits for the user directly; what 领航 follows stays under 在跑', () => {
@@ -130,32 +132,30 @@ test('sections() puts each conversation in the first section that takes it', () 
   ]);
 });
 
-test('a row has its title on a line of its own, then where it runs with the time at the end', () => {
+test('a row has its title and time on one line, then the project and account it runs on', () => {
   const { sidebar, calls } = load();
   const list = sidebar.list();
   const row = list.all('conv-row').find(item => item.dataset.id === 'today');
   assert.ok(row.classList.contains('selected'));
-  // Nothing but the title (and a clock or a state dot) shares the title's line.
-  assert.equal(row.one('conv-line').textContent, '对话 today');
-  assert.equal(row.one('conv-line').one('meta'), undefined);
-  assert.equal(row.one('sub-line').one('meta').textContent, 'd0');
-  assert.equal(row.one('sub').textContent, 'dsh-cubesandbox-verify · Claude');
+  assert.equal(row.one('title').textContent, '对话 today');
+  assert.equal(row.one('conv-line').one('meta').textContent, 'd0');
+  assert.equal(row.one('sub-line').textContent, 'dsh-cubesandbox-verify · Claude');
   const scheduled = list.all('conv-row').find(item => item.dataset.id === 'sched');
   assert.ok(scheduled.one('conv-line').one('clock-mark'));
-  assert.equal(scheduled.one('sub').textContent, 'dsh-cubesandbox-verify · Claude · 每天 09:00');
-  assert.ok(row.one('sub-line').one('conv-actions'), '⋯ for rename, archive, delete');
+  assert.equal(scheduled.one('sub-line').textContent, 'dsh-cubesandbox-verify · Claude · 每天 09:00');
+  assert.ok(row.one('conv-line').one('conv-actions'), '⋯ for rename, archive, delete');
   row.click();
   assert.deepEqual(plain(calls.go), [{ name: 'chat', conversationId: 'today', projectId: 'dsh' }]);
 });
 
-test('在跟 goes to the second line; a state that is only a dot stays beside the title', () => {
+test('a state takes the place of the time at the end of the title line', () => {
   const { sidebar } = load({ conversations: [conv('followed', 'aiw', 0, { status: 'running', lead: true }), conv('busy', 'aiw', 0, { status: 'running' }), conv('wait', 'aiw', 0, { attention: true })] });
   const rows = Object.fromEntries(sidebar.list().all('conv-row').map(item => [item.dataset.id, item]));
-  assert.equal(rows.followed.one('conv-line').textContent, '对话 followed');
-  assert.equal(rows.followed.one('sub-line').one('lead-tag').textContent, '在跟');
+  assert.equal(rows.followed.one('title').textContent, '对话 followed');
+  assert.equal(rows.followed.one('conv-line').one('lead-tag').textContent, '在跟');
+  assert.equal(rows.followed.one('meta'), undefined);
   for (const id of ['busy', 'wait']) {
     assert.ok(rows[id].one('conv-line').one('dot'));
-    assert.equal(rows[id].one('sub-line').one('dot'), undefined);
     assert.equal(rows[id].one('meta'), undefined, 'a state takes the place of the time');
   }
 });
@@ -174,7 +174,7 @@ test('the project line says 全部项目 until one is chosen, and lists every pr
   ]);
 });
 
-test('choosing a project narrows the list to it, names it on the project line and leaves its name off the rows', () => {
+test('choosing a project narrows the list to it, names it on the project line and keeps project and account on every row', () => {
   const { sidebar, storage, calls } = load({ pins: ['aiw'] });
   sidebar.scope().click();
   const menu = calls.menus.at(-1);
@@ -190,15 +190,10 @@ test('choosing a project narrows the list to it, names it on the project line an
   const list = sidebar.list();
   assert.deepEqual([...ids(list)].sort(), ['lead-wait', 'old', 'sched', 'today']);
   const row = list.all('conv-row').find(item => item.dataset.id === 'today');
-  assert.equal(row.one('sub').textContent, 'Claude');
+  assert.equal(row.one('sub-line').textContent, 'dsh-cubesandbox-verify · Claude');
   // 全部项目 in the menu takes the narrowing off.
   calls.menus.at(-1).find(item => item.label === '全部项目').run();
   assert.equal(sidebar.project(), '');
-  // With nothing to say where it runs, the second line still carries the time.
-  const { sidebar: other } = load({ storage: { 'cf.sidebar.project:b1': '"aiw"' } });
-  const bare = other.list().all('conv-row').find(item => item.dataset.id === 'yesterday');
-  assert.equal(bare.one('sub').textContent, '');
-  assert.equal(bare.one('sub-line').one('meta').textContent, 'd1');
 });
 
 test('a chosen project that is gone or stopped is cleared once the projects are known, and the user is told', () => {

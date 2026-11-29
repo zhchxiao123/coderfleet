@@ -1292,30 +1292,32 @@ input[type=time], input[type=number] {
 /* The name comes first and the count has what is left: where 个对话 does not fit it wraps out of sight and the number stays. */
 .scope .count { flex: 1 1 0; min-width: 2ch; display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: 3px; height: 16px; overflow: hidden; color: var(--text-3); font-size: 11.5px; line-height: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sidebar-scroll { padding: 0 8px 12px; }
-.conv-section-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 4px; width: 100%; height: 28px; margin-top: 4px; padding: 0 8px; border: 0; background: var(--sidebar); color: var(--text-3); font-size: 12px; font-weight: 600; text-align: left; }
-.conv-section-head .chev { display: grid; opacity: 0; margin-left: -2px; transition: transform 0.15s, opacity 0.12s; }
+/* A section head is a small grey label in line with the titles; 等你回 and 在跑 carry a colour pip. */
+.conv-section-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 6px; width: 100%; height: 22px; margin-top: 12px; padding: 0 10px; border: 0; background: var(--sidebar); color: var(--text-3); font-size: 11px; font-weight: 500; letter-spacing: 0.02em; text-align: left; }
+.conv-section:first-child .conv-section-head { margin-top: 2px; }
+.conv-section-head .pip { flex: none; width: 5px; height: 5px; border-radius: 50%; }
+.conv-section-head.waiting .pip { background: var(--amber); }
+.conv-section-head.running .pip { background: var(--accent); }
+.conv-section-head .chev { display: grid; opacity: 0; margin-left: auto; transition: transform 0.15s, opacity 0.12s; }
 .conv-section-head:hover .chev, .conv-section-head:focus-visible .chev, .conv-section-head.folded .chev { opacity: 1; }
 .conv-section-head.folded .chev { transform: rotate(-90deg); }
-.conv-section-head .count { margin-left: auto; font-weight: 500; font-variant-numeric: tabular-nums; }
-.conv-section-head.waiting { color: var(--amber); }
-.conv-section-head.running { color: var(--accent); }
-.conv-row { display: grid; gap: 2px; width: 100%; min-width: 0; padding: 6px 8px 7px 10px; border: 0; border-radius: 9px; background: none; text-align: left; color: var(--text); transition: background 0.12s; }
+.conv-section-head .count { font-weight: 400; opacity: 0.8; font-variant-numeric: tabular-nums; }
+.conv-row { display: grid; gap: 1px; width: 100%; min-width: 0; padding: 5px 8px 6px 10px; border: 0; border-radius: 9px; background: none; text-align: left; color: var(--text); transition: background 0.12s; }
 .conv-row.single { height: 32px; align-content: center; padding-top: 0; padding-bottom: 0; }
 .conv-row:hover { background: var(--hover); }
 .conv-row.selected { background: var(--active); }
 .conv-row.selected .title { font-weight: 600; }
-/* The title has its line to itself and may take a second; time and state sit at the end of the line under it. */
-.conv-line { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
-.conv-line .title { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; text-wrap: pretty; font-size: 13px; line-height: 18px; }
-.conv-row.single .conv-line { align-items: center; }
-.conv-row.single .title { display: block; text-overflow: ellipsis; white-space: nowrap; }
-.conv-line .dot { flex: none; margin-top: 6px; }
-.conv-line .clock-mark { display: grid; flex: none; height: 18px; align-content: center; color: var(--text-3); margin-right: -2px; }
+/* The title takes one line and is cut when it does not fit, with the time or state at its end; project and account sit under it. */
+.conv-line { display: flex; align-items: center; gap: 8px; min-width: 0; height: 18px; }
+.conv-line .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 18px; }
+.conv-section[data-section="waiting"] .title, .conv-section[data-section="running"] .title { font-weight: 560; }
+.conv-line .dot { flex: none; }
+.conv-line .clock-mark { display: grid; flex: none; height: 18px; align-content: center; color: var(--text-3); margin-right: -3px; }
 .conv-row .meta { flex: none; color: var(--text-3); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.sub-line { display: flex; align-items: center; gap: 6px; min-width: 0; height: 16px; font-size: 11.5px; color: var(--text-3); }
-.sub-line .sub { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sub-line .lead-tag { margin-left: 0; }
-.sub-line .conv-actions { height: 18px; }
-.conv-row:hover .sub-line > .meta, .conv-row:focus-visible .sub-line > .meta, .conv-row:hover .sub-line > .lead-tag, .conv-row:focus-visible .sub-line > .lead-tag { display: none; }
+.conv-line .lead-tag { margin-left: 0; }
+.conv-line .conv-actions { height: 18px; }
+.conv-row:hover .conv-line > .meta, .conv-row:focus-visible .conv-line > .meta, .conv-row:hover .conv-line > .lead-tag, .conv-row:focus-visible .conv-line > .lead-tag { display: none; }
+.sub-line { height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 16px; color: var(--text-3); }
+.conv-section[data-section="waiting"] .sub-line, .conv-section[data-section="running"] .sub-line { color: var(--text-2); }
 .conv-more { display: block; width: 100%; padding: 5px 10px; border: 0; border-radius: 8px; background: none; text-align: left; font-size: 12px; color: var(--text-3); }
 .conv-more:hover { color: var(--text); background: var(--hover); }
