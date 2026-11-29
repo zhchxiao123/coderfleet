@@ -19,6 +19,8 @@
 
 /** One word of a command: its text after quote removal, and whether an unquoted wildcard is in it. */
 interface Word { readonly text: string; readonly glob: boolean }
+// `glob`: the word starts with an unquoted wildcard, so what it expands to may start with `-`.
+// (`src/*.ts` cannot become an option; `*` can, when a file is named `-delete`.)
 
 /** Variables a command may be given in front of it. */
 const ASSIGNABLE = new Set(['CI', 'NODE_ENV', 'FORCE_COLOR', 'NO_COLOR', 'TZ', 'LANG', 'LC_ALL', 'TERM', 'COLUMNS']);
@@ -32,9 +34,17 @@ const READERS = new Set([
 ]);
 
 const positional = (args: readonly string[]): string[] => args.filter(arg => !arg.startsWith('-'));
-/** `--name`, `--name=…`, or a short option `-x` alone, glued to its value (`-xvalue`) or in a cluster (`-ax`). */
+/**
+ * A long option written whole or abbreviated (`--outp` is `--output` to getopt and to git), with or without `=value`.
+ * Every abbreviation counts, down to one letter, whatever else it could stand for.
+ */
+const long = (arg: string, name: string): boolean => {
+  const written = arg.split('=')[0] as string;
+  return written.startsWith('--') && written.length >= 3 && name.startsWith(written);
+};
+/** `--name` (or an abbreviation of it), or a short option `-x` alone, glued to its value (`-xvalue`) or in a cluster (`-ax`). */
 const has = (args: readonly string[], ...names: string[]): boolean => args.some(arg => names.some(name => {
-  if (name.startsWith('--')) return arg === name || arg.startsWith(name + '=');
+  if (name.startsWith('--')) return long(arg, name);
   if (arg === name) return true;
   return /^-[A-Za-z]/.test(arg) && !arg.startsWith('--') && arg.slice(1).includes(name.slice(1));
 }));
@@ -56,7 +66,8 @@ function git(args: readonly string[]): string {
   }
   const sub = args[index] ?? '';
   const rest = args.slice(index + 1);
-  if (rest.some(arg => /^--(output|ext-diff|textconv|open-files-in-pager|paginate|exec)/.test(arg)) || (sub === 'grep' && has(rest, '-O')))
+  if (rest.some(arg => /^--(output|ext-diff|textconv|open-files-in-pager|paginate|exec)/.test(arg)) || has(rest, '--output', '--ext-diff', '--textconv', '--open-files-in-pager', '--paginate', '--exec')
+    || (sub === 'grep' && has(rest, '-O')))
     return 'git ' + sub + ' 的这个选项会写文件或调外部程序';
   if (GIT_READ.has(sub)) return '';
   const listing = (allowed: (args: readonly string[]) => boolean, what: string): string => allowed(rest) ? '' : 'git ' + sub + ' 只放行 ' + what;
@@ -124,7 +135,12 @@ function only(tool: string, args: readonly string[], allowed: Options, plain: (w
     }
     const name = arg.split('=')[0] as string;
     if (!(name in allowed)) return tool + ' 的选项 ' + name + ' 不在白名单里（跑测试只放行筛选、输出详略这类选项）';
-    if (allowed[name] && !arg.includes('=')) index += 1;
+    if (allowed[name] && !arg.includes('=')) {
+      // Some parsers (jest's) do not take a word starting with `-` as the value: it would be read as an option.
+      const value = args[index + 1];
+      if (value === undefined || value.startsWith('-')) return tool + ' 的 ' + name + ' 后面要跟值';
+      index += 1;
+    }
   }
   return '';
 }
@@ -226,7 +242,8 @@ function simple(words: readonly Word[]): string {
     case 'type': return '';
     case 'printf': return has(args, '-v') ? 'printf -v 会设变量' : '';
     // `-s` alone, after flags that take no value (`-us`), or `--set`; not `-Iseconds`.
-    case 'date': return args.some(arg => /^-[uR]*s/.test(arg) || arg.startsWith('--set')) ? 'date -s 会改系统时间' : '';
+    // Also `date MMDDhhmm`: a word that is not a format (`+%s`) sets the clock.
+    case 'date': return args.some(arg => /^-[uR]*s/.test(arg)) || has(args, '--set') || positional(args).some(arg => !arg.startsWith('+')) ? 'date -s 或带日期参数会改系统时间' : '';
     case 'hostname': return positional(args).length || has(args, '-F', '-b', '--file', '--boot') ? 'hostname 带参数会改主机名' : '';
     case 'tree': return has(args, '-o', '-R') ? 'tree -o / -R 会写文件' : '';
     case 'file': return has(args, '-C', '--compile') ? 'file -C 会写文件' : '';
@@ -237,7 +254,7 @@ function simple(words: readonly Word[]): string {
       return bad ? 'find ' + bad + ' 会改文件或运行别的命令' : '';
     }
     case 'sort': return has(args, '-o', '--output', '--compress-program') ? 'sort -o / --compress-program 会写文件或运行别的程序' : '';
-    case 'uniq': return positional(args).length > 1 ? 'uniq 的第二个文件是输出，会被写' : '';
+    case 'uniq': return positional(args).length > 1 || rest.some(word => word.glob) ? 'uniq 的第二个文件是输出，会被写' : '';
     case 'sed': {
       // Only printing lines, by number or by pattern: `sed -n '10,40p' file`, `sed -n '/TODO/p' file`. Anything else could write (-i, w, e).
       const address = '(\\d+|\\$|/[^/\\\\]*/)';
@@ -258,9 +275,11 @@ export function checkOnly(command: string): string {
   const segments: Word[][] = [[]];
   let word: string | undefined;
   let glob = false;
+  /** Whether the word so far has a quote or an escape in it: then a lone digit before `>` is a word, not a file descriptor. */
+  let quoted = false;
   /** Inside git's `@{…}` (`@{u}`, `HEAD@{1}`): a brace there is not brace expansion. */
   let reference = false;
-  const end = (): void => { if (word !== undefined) (segments.at(-1) as Word[]).push({ text: word, glob }); word = undefined; glob = false; };
+  const end = (): void => { if (word !== undefined) (segments.at(-1) as Word[]).push({ text: word, glob }); word = undefined; glob = false; quoted = false; };
   const next = (): void => { end(); segments.push([]); };
   const add = (value: string): void => { word = (word ?? '') + value; };
   /** `$((…))` (arithmetic) is let through when it is only numbers and operators; the index after it, or -1. */
@@ -283,16 +302,17 @@ export function checkOnly(command: string): string {
     if (char === '\'') {
       const close = command.indexOf('\'', index + 1);
       if (close < 0) return '引号没有配对';
-      add(command.slice(index + 1, close)); index = close + 1; continue;
+      quoted = true; add(command.slice(index + 1, close)); index = close + 1; continue;
     }
     if (char === '"') {
       let at = index + 1;
-      add('');
+      quoted = true; add('');
       for (;;) {
         const inner = command[at];
         if (inner === undefined) return '引号没有配对';
         if (inner === '"') break;
-        if (inner === '\\') { add(command[at + 1] ?? ''); at += 2; continue; }
+        // A backslash before a newline joins the lines (both go); before anything else it is kept or escapes it.
+        if (inner === '\\') { if (command[at + 1] !== '\n') add(command[at + 1] ?? ''); at += 2; continue; }
         if (inner === '`') return '用了命令替换';
         if (inner === '$') {
           const skip = dollar(at);
@@ -303,7 +323,9 @@ export function checkOnly(command: string): string {
       }
       index = at + 1; continue;
     }
-    if (char === '\\') { add(after); index += 2; continue; }
+    // Backslash and newline: the line goes on, as if neither were there.
+    if (char === '\\' && after === '\n') { index += 2; continue; }
+    if (char === '\\') { quoted = true; add(after); index += 2; continue; }
     if (char === '`') return '用了命令替换';
     if (char === '$') {
       const skip = dollar(index);
@@ -330,7 +352,7 @@ export function checkOnly(command: string): string {
       return '用了花括号展开或命令分组，检查的和执行的会不一样';
     }
     if (char === '(' || char === ')') return '用了子 shell 或命令分组';
-    if (char === '*' || char === '?' || (char === '[' && (word !== undefined || (after !== ' ' && after !== '')))) glob = true;
+    if (word === undefined && (char === '*' || char === '?' || (char === '[' && after !== ' ' && after !== ''))) glob = true;
     if (char === '<') {
       if (after === '<') return '用了 here-document';
       if (after === '(') return '用了进程替换';
@@ -344,7 +366,7 @@ export function checkOnly(command: string): string {
     }
     if (char === '>') {
       // Only between streams (`2>&1`, `>&2`) or into /dev/null; the fd number before it is not a word.
-      if (word !== undefined && /^\d$/.test(word)) word = undefined;
+      if (word !== undefined && !quoted && /^\d$/.test(word)) word = undefined;
       end();
       if (after === '(') return '用了进程替换';
       if (after === '>') return '会追加写文件（>>）';
