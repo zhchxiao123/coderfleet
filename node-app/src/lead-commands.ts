@@ -180,7 +180,11 @@ const testish = (word: string): boolean => local(word) && !word.split('/').inclu
 function only(tool: string, args: readonly string[], allowed: Options, plain: (word: string) => boolean = local): string {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index] as string;
-    if (arg === '--') continue;
+    // After `--` the tool takes every word as a file or name, even one that starts with `-`: each is checked as one.
+    if (arg === '--') {
+      const odd = args.slice(index + 1).find(word => !plain(word));
+      return odd === undefined ? '' : tool + ' 不能带 ' + odd + (local(odd) ? '（要跑的文件只能是项目里的测试文件或测试目录）' : '（只能是项目里的相对路径或名字）');
+    }
     if (!arg.startsWith('-')) {
       // tsc and others read `--noEmit false` as the option's value.
       if ((arg === 'true' || arg === 'false') && args[index - 1]?.startsWith('-')) return tool + ' 的选项后面不能跟 ' + arg;
@@ -247,6 +251,8 @@ function python(name: string, args: readonly string[]): string {
     // (-s, required), no other top (-t), and a pattern that names tests.
     if (own[0] !== 'discover') return 'unittest 只放行 discover（python3 -P -m unittest discover -s tests）';
     const options = own.slice(1);
+    // Each at most once: argparse keeps the last one, so a second -s would go unchecked.
+    if (options.filter(arg => arg === '-s').length > 1 || options.filter(arg => arg === '-p').length > 1) return 'unittest discover 的 -s、-p 只能各写一次';
     const value = (flag: string): string | undefined => options[options.indexOf(flag) + 1];
     if (!options.includes('-s') || !testish(value('-s') ?? '') || !/(^|\/)(tests?|__tests__)(\/|$)/.test(value('-s') ?? '')) return 'unittest discover 要写 -s 测试目录（tests、test）';
     if (options.includes('-p') && !/^(test[*_\w-]*|\*_test)\.py$/.test(value('-p') ?? '')) return 'unittest discover 的 -p 只能是测试文件名的模式（test*.py、*_test.py）';
