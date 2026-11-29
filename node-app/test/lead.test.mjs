@@ -155,8 +155,24 @@ test('work 领航 starts gets its own branch and a review unless the user said n
   for (const phrase of ['直接改会被骂', '我没说不用复审', '谁说不用开分支了', '不是不用复审', '这次不能不用复审', '别以为不用复审', '不用复审是不行的', '不要复审的话不行',
     '改完不用复审就合并不行', '不用复审？', '直接改吗', '直接改。不可以', '不用复审？那不行'])
     assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
-  for (const phrase of ['直接改？不行，开分支', '直接改，不行，要复审', '直接改？不，要复审', '直接改的话会出事，开分支', '直接改之前要复审', '上次不用复审，这次要复审', '不用做完为止？不，要做完为止'])
+  for (const phrase of ['直接改，不行，要复审', '直接改的话会出事，开分支', '直接改之前要复审', '上次不用复审，这次要复审'])
     assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, true], phrase);
+  // A question anywhere in the sentence: never not this time, and never held on to either.
+  for (const phrase of ['直接改？不行，开分支', '直接改？不，要复审', '不用做完为止？不，要做完为止', '开分支？不用', '要复审吗？不用'])
+    assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
+  // Asking for it in words that wave it off is not holding on to it; a "算了" after a "no" may take it back.
+  for (const phrase of ['开个分支干嘛', '不用复审，算了']) assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
+  // More ways of saying not this time.
+  for (const phrase of ['不开分支', '不开分支了', '不复审', '不复审了', '这个不用复审', '小改不用复审', '复审不用了', '复审就免了', '不用建分支', '不用新建分支', '不用开新分支',
+    '不用 review', '直接改就好了', '跳过做完为止', '省了做完为止', '做完为止就算了', '跳过复审']) assert.equal(said(phrase).job, false, phrase);
+  // The model may copy only a few words: they are read in the sentence they stand in, so what turns them is never lost.
+  const copied = (words, few) => workMode({ words, text: '改登录页', deliverable: 'change', said: few });
+  for (const [words, few] of [['写登录页，我没说不用复审', '不用复审'], ['写登录页，不用复审是不行的', '不用复审'], ['直接改？不行，开分支', '直接改'], ['不要再直接改了', '直接改'],
+    ['别以为不用开分支', '不用开分支'], ['上次直接改出事了，这次开分支', '直接改'], ['谁说不用开分支了', '不用开分支'], ['不用复审，算了', '不用复审'], ['直接改，不行，要复审', '直接改'], ['不用复审？那不行', '不用复审']])
+    assert.equal(copied(words, few).job, true, words + ' / ' + few);
+  for (const [words, few] of [['帮我把登录页的错别字改了，不用开分支', '不用开分支'], ['首页做完为止，文案直接改', '直接改'], ['修一下这个 bug。这次直接改。', '直接改']])
+    assert.equal(copied(words, few).job, false, words + ' / ' + few);
+  assert.equal(copied('首页做完为止，文案直接改', '做完为止').insisted, true);
   // Nothing recognised and no "no" in it: no word about skipping.
   for (const phrase of ['直接告诉我', '必须复审', '记得复审']) assert.deepEqual(said(phrase), { job: true, answer: false, insisted: false, why: '在独立分支上做，做完会逐条核对，改动不大就由我来收下' }, phrase);
   // Words the user did not say count for nothing, and each piece of work goes by its own.
@@ -179,9 +195,12 @@ test('work 领航 starts gets its own branch and a review unless the user said n
   assert.equal(answerOnly('把按钮改成蓝色'), false);
   for (const task of ['分析一下然后把依赖更新到最新', '查一下为什么失败，解决掉', '看看能不能优化一下', '查一下，清理掉', '分析下要不要重命名', '查一下哪里该写测试',
     '看看能不能把超时调大', '查一下哪些依赖过期了，升到最新', '看看为什么挂了，重启一下服务', '检查一下 lint 报错并处理', '看看是什么问题，弄好它', '查一下为什么失败，搞定它',
-    '调研下，把方案落地', '分析下然后回滚到上个版本', '看看依赖，把 lodash 换成原生', '评估一下，然后切到新版本', '查一下为什么慢，重写这个函数', '调研一下并接入 sentry', '看看 README，翻译成英文'])
+    '调研下，把方案落地', '分析下然后回滚到上个版本', '看看依赖，把 lodash 换成原生', '评估一下，然后切到新版本', '查一下为什么慢，重写这个函数', '调研一下并接入 sentry', '看看 README，翻译成英文',
+    '看看能不能建个索引', '查一下原因，顺便写一下注释', '看看能不能把 node 升一个大版本', '查一下为什么挂了，push 一下', '看看能不能把这个文件挪到 src 下', '分析一下，把结果保存到 result.txt',
+    '看看能不能拆分一下这个文件', '看看能不能把 X 换掉', '看看能不能搭个测试环境', '查一下格式，统一一下', '看看能不能把版本 bump 一下', '分析下，然后把结论记到 notes.txt', '看看依赖，把它们装好',
+    '调研一下，起个草稿放仓库里', '分析一下，把日志导出到文件', '看看能不能把这段抽成函数', '把 TODO 都标出来', '把它注释掉'])
     assert.equal(answerOnly(task), false, task);
-  assert.equal(answerOnly('调研一下 X 方案'), true);
+  for (const task of ['调研一下 X 方案', '评估一下给个建议', '这个函数是否存在内存泄漏？']) assert.equal(answerOnly(task), true, task);
 });
 
 test('a job is 领航\'s to accept only when reviewed, complete, small and deleting nothing', () => {
