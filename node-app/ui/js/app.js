@@ -7,7 +7,6 @@
   const rail = document.getElementById('rail');
   const sidebar = document.getElementById('sidebar');
   const main = document.getElementById('main');
-  const expanded = new Set();
   if (CF.transport?.platform) document.body.classList.add('platform-' + CF.transport.platform);
 
   const remember = view => {
@@ -189,9 +188,9 @@
   }
 
   let filter = '';
-  const collapsed = new Set();
-  const search = h('input', { placeholder: '搜索对话…', spellcheck: false, 'aria-label': '搜索对话', on: { input: () => { filter = search.value.trim().toLowerCase(); renderConversations(); } } });
+  const search = h('input', { placeholder: '搜索对话、项目…', spellcheck: false, 'aria-label': '搜索对话', on: { input: () => { filter = search.value.trim().toLowerCase(); renderConversations(); } } });
   const conversationsHost = h('div');
+  const renderConversations = () => conversationsHost.replaceChildren(CF.sidebar.list(filter));
   // Background operations (image builds, container starts): a progress row above the backend row.
   const activityHost = h('div.activity-host');
   const renderActivity = () => {
@@ -233,143 +232,6 @@
     if (event.key === 'Escape' && !['chat', 'lead'].includes(CF.state.view.name) && !document.querySelector('dialog[open], .menu')
       && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) CF.app.closeSettings();
   });
-
-  function conversationMeta(item) {
-    if (item.attention) return h('span.dot.waiting', { title: '等你确认' });
-    // A job (做完为止) shows its own state: blue working, amber waiting for you, green ready to review.
-    const jobDot = item.job && CF.job.dot(item.job);
-    if (jobDot) return jobDot;
-    // Followed and at work: what it stops on goes to 领航 first.
-    if (item.lead && ['starting', 'running'].includes(item.status)) return h('span.lead-tag.live', { title: '领航在跟' }, CF.icon('spark', 11), '在跟');
-    if (item.status === 'queued') return h('span.dot', { title: '在原服务里排队' });
-    if (['starting', 'running'].includes(item.status)) return h('span.dot.busy', { title: '进行中' });
-    if (item.status === 'failed') return h('span.dot.failed', { title: '失败' });
-    return h('span.meta', { title: CF.fullTime(item.updatedAt) }, CF.shortTime(item.updatedAt));
-  }
-
-  const DAY = 86_400_000;
-  /** Projects the user opened or folded by hand (the defaults depend on pinning and age). */
-  const opened = new Set();
-
-  function conversationButton(item, extra = '', sub = null) {
-    const { view } = CF.state;
-    // ⋯ on hover (and right-click): rename, archive, delete.
-    const more = h('span.conv-actions', { role: 'button', tabIndex: 0, title: '更多', 'aria-label': '对话操作',
-      on: { click: event => { event.stopPropagation(); CF.menu(more, CF.conversationMenu(item)); } } }, CF.icon('more', 14));
-    const node = h('button.conv-item' + extra + (view.name === 'chat' && view.conversationId === item.id ? '.selected' : ''), {
-      title: [item.name, CF.conversationAccount(item), CF.fullTime(item.updatedAt)].filter(Boolean).join(' · '), on: {
-        click: () => CF.app.go({ name: 'chat', conversationId: item.id, projectId: item.projectId }),
-        contextmenu: event => { event.preventDefault(); CF.menu(node, CF.conversationMenu(item)); },
-      },
-    }, item.schedule ? h('span.clock-mark', { title: '定时开的：' + item.schedule }, CF.icon('clock', 13)) : null,
-      sub ? h('span.lines', h('span.title', item.name), h('span.sub', sub)) : h('span.title', item.name), conversationMeta(item), more);
-    return node;
-  }
-
-  /**
-   * The sidebar (A+B): 进行中 and 最近 (today and yesterday, at most 5) follow
-   * time; below, projects: pinned ones open, ones used in the last 30 days one
-   * row each (open on click), older ones folded into 更早的项目. Search shows all.
-   */
-  function renderConversations() {
-    const { view, projects, conversations, connected } = CF.state;
-    const chatProjects = CF.pins.sort(projects.filter(item => item.chat && item.active));
-    const visible = conversations.filter(item => chatProjects.some(project => project.id === item.projectId));
-    // Outside its project's group a conversation says where it runs: the project and, when that has several accounts, which.
-    const place = item => [projects.find(project => project.id === item.projectId)?.name || item.projectId, CF.conversationAccount(item)].filter(Boolean).join(' · ');
-    const lastUsed = new Map();
-    for (const item of visible) {
-      const time = Date.parse(item.updatedAt) || 0;
-      if (time > (lastUsed.get(item.projectId) ?? 0)) lastUsed.set(item.projectId, time);
-    }
-    const selectedProject = view.name === 'chat' ? view.projectId : '';
-
-    const group = (project, kind) => {
-      const all = conversations.filter(item => item.projectId === project.id);
-      const items = filter ? all.filter(item => item.name.toLowerCase().includes(filter)) : all;
-      if (filter && !items.length) return null;
-      const pinned = CF.pins.has(project.id);
-      const openByDefault = pinned || project.id === selectedProject;
-      const folded = !filter && (collapsed.has(project.id) || (!openByDefault && !opened.has(project.id)));
-      const showAll = expanded.has(project.id) || Boolean(filter);
-      const shown = showAll ? items : items.slice(0, 6);
-      const add = h('button.icon-btn.add', { title: '在 ' + project.name + ' 新建对话', on: { click: event => { event.stopPropagation(); CF.app.go({ name: 'chat', projectId: project.id }); } } }, CF.icon('plus', 14));
-      const menuItems = () => [
-        { label: pinned ? '取消置顶' : '置顶项目', icon: 'pin', run: () => CF.togglePin(project.id) },
-        { label: '新对话', icon: 'compose', run: () => CF.app.go({ name: 'chat', projectId: project.id }) },
-        { label: '查看项目', icon: 'folder', run: () => CF.app.go({ name: 'projects' }) },
-      ];
-      const more = h('button.icon-btn.add.group-more', { title: '更多', on: { click: event => { event.stopPropagation(); CF.menu(more, menuItems()); } } }, CF.icon('more', 14));
-      const used = lastUsed.get(project.id);
-      const head = h('div.project-group-head' + (pinned ? '.pinned' : ''), {
-        role: 'button', tabIndex: 0, 'aria-expanded': String(!folded),
-        title: project.name + ' · ' + project.typeLabel + ' · ' + CF.stateText(project.state) + (pinned ? ' · 已置顶' : '') + (used ? ' · 最近使用 ' + CF.fullTime(new Date(used).toISOString()) : ''),
-        on: {
-          click: () => {
-            if (folded) { collapsed.delete(project.id); opened.add(project.id); } else { collapsed.add(project.id); opened.delete(project.id); }
-            renderConversations();
-          },
-          contextmenu: event => { event.preventDefault(); CF.menu(head, menuItems()); },
-        },
-      }, h('span.chev', CF.icon('down', 12)), h('span.name', project.name),
-        pinned ? h('span.pin-mark', { title: '已置顶' }, CF.icon('pin', 11)) : null,
-        project.state === 'running' ? null : h('span.dot', { title: CF.stateText(project.state) }),
-        folded && used ? h('span.count', CF.shortTime(new Date(used).toISOString())) : null, more, add);
-      const newItem = view.name === 'chat' && !view.conversationId && view.projectId === project.id
-        ? h('button.conv-item.selected', h('span.title', '新对话')) : null;
-      return h('div.project-group' + (folded ? '.collapsed' : '') + (kind === 'older' ? '.older' : ''), head, folded ? null : h('div.conv-list',
-        newItem,
-        shown.map(item => conversationButton(item)),
-        !items.length && !newItem ? h('button.conv-more', { on: { click: () => CF.app.go({ name: 'chat', projectId: project.id }) } }, '开始第一个对话') : null,
-        items.length > 6 && !filter ? h('button.conv-more', { on: { click: () => { showAll ? expanded.delete(project.id) : expanded.add(project.id); renderConversations(); } } }, showAll ? '收起' : '全部 ' + items.length + ' 个对话') : null));
-    };
-
-    const section = (key, label, body, count, foldedByDefault = false) => {
-      const stored = localStorage.getItem('cf.folded.' + key);
-      const folded = stored === null ? foldedByDefault : stored === '1';
-      return h('div.recent-group' + (folded ? '.collapsed' : ''),
-        h('div.project-group-head.recent-head', {
-          role: 'button', tabIndex: 0, 'aria-expanded': String(!folded),
-          on: { click: () => {
-            localStorage.setItem('cf.folded.' + key, folded ? '0' : '1');
-            if (key === 'archived' && folded) void CF.app.refreshArchived();
-            renderConversations();
-          } },
-        }, h('span.chev', CF.icon('down', 12)), h('span.name', label), count !== undefined ? h('span.count', String(count)) : null),
-        folded ? null : body());
-    };
-
-    let top = [];
-    if (!filter) {
-      const active = visible.filter(item => item.attention || ['starting', 'running'].includes(item.status));
-      const since = new Date(); since.setHours(0, 0, 0, 0);
-      const yesterday = since.getTime() - DAY;
-      const recent = visible.filter(item => !active.includes(item) && (Date.parse(item.updatedAt) || 0) >= yesterday).slice(0, 5);
-      if (active.length) top.push(section('active', '进行中', () => h('div.conv-list', active.map(item => conversationButton(item, '.recent', place(item))))));
-      if (recent.length) top.push(section('recent', '最近', () => h('div.conv-list', recent.map(item => conversationButton(item, '.recent', place(item))))));
-    }
-
-    const cutoff = Date.now() - 30 * DAY;
-    const isOlder = project => !filter && !CF.pins.has(project.id) && project.id !== selectedProject && (lastUsed.get(project.id) ?? 0) < cutoff;
-    const current = chatProjects.filter(project => !isOlder(project))
-      .sort((a, b) => Number(CF.pins.has(b.id)) - Number(CF.pins.has(a.id)) || (lastUsed.get(b.id) ?? 0) - (lastUsed.get(a.id) ?? 0));
-    const older = chatProjects.filter(isOlder).sort((a, b) => (lastUsed.get(b.id) ?? 0) - (lastUsed.get(a.id) ?? 0));
-    const groups = current.map(project => group(project, 'current')).filter(Boolean);
-    const olderGroup = older.length
-      ? section('older', '更早的项目', () => h('div.older-projects', older.map(project => group(project, 'older'))), older.length, true) : null;
-
-    // 已归档: folded at the bottom; loaded when opened.
-    const archivedOpen = localStorage.getItem('cf.folded.archived') === '0';
-    const archived = CF.state.archived.filter(item => !filter || item.name.toLowerCase().includes(filter));
-    const archivedGroup = archivedOpen || filter
-      ? (archived.length || !filter ? section('archived', '已归档', () => h('div.conv-list', archived.length
-        ? archived.map(item => conversationButton(item, '.recent', place(item)))
-        : h('div.sidebar-empty.small', '没有归档的对话。')), archived.length || undefined, true) : null)
-      : section('archived', '已归档', () => null, undefined, true);
-    conversationsHost.replaceChildren(groups.length || olderGroup
-      ? h('div', top, groups.length && top.length ? h('div.sidebar-label', '项目') : null, groups, olderGroup, archivedGroup)
-      : h('div.sidebar-empty', filter ? '没有匹配的对话。' : connected ? '添加 Claude、Codex 或 Antigravity 项目后，在这里开始对话。' : '连接后端后显示对话。'));
-  }
 
   /**
    * The strip across the top of the window (like Codex): the macOS window buttons sit at its
@@ -425,34 +287,30 @@
     );
   }
 
+  /**
+   * The sidebar: search and new conversation in one row, 领航, the project chips, then one
+   * timeline where every conversation appears once (CF.sidebar).
+   */
   function renderSidebar() {
     if (!CF.state.backendId) return;
-    const { view, conversations } = CF.state;
+    const { view } = CF.state;
     renderWinbar();
     renderRail();
-    // What waits in a conversation 领航 follows is counted on 领航's row.
-    const waiting = conversations.filter(item => item.attention && !item.lead);
+    // 领航's number is what it asks the user, waits in the conversations it follows included;
+    // other waiting conversations are listed under 等你回.
     const lead = CF.state.lead;
-    const leadRow = lead ? h('button.lead-row' + (view.name === 'lead' ? '.selected' : ''), { on: { click: () => CF.app.go({ name: 'lead' }) } },
-      h('span.mark', CF.icon('spark', 15)),
-      h('span.lines', h('strong', '领航'), h('small', !lead.enabled ? '还没开始' : lead.waiting ? lead.waiting + ' 件等你回' : '都在它手里')),
-      lead.waiting ? h('span.count', String(lead.waiting)) : null) : null;
-    const attention = waiting.length ? h('button.attention-row', {
-      title: waiting.map(item => item.name).join('\n'),
-      on: { click: () => {
-        // Cycle through waiting conversations.
-        const index = waiting.findIndex(item => item.id === view.conversationId);
-        const next = waiting[(index + 1) % waiting.length];
-        CF.app.go({ name: 'chat', conversationId: next.id, projectId: next.projectId });
-      } },
-    }, h('span.dot.waiting'), h('strong', waiting.length + ' 个等你确认'), h('span.name', waiting[0].name), CF.icon('chevron', 12)) : null;
-    // New chat opens straight away in the current or last-used project;
+    const leadRow = lead ? h('button.lead-row' + (view.name === 'lead' ? '.selected' : ''), {
+      title: !lead.enabled ? '领航还没开始' : lead.waiting ? '领航有 ' + lead.waiting + ' 件等你回' : '领航：都在它手里',
+      on: { click: () => CF.app.go({ name: 'lead' }) },
+    }, h('span.mark', CF.icon('spark', 12)), h('span.name', '领航'),
+      lead.waiting ? h('span.count', String(lead.waiting)) : h('small', !lead.enabled ? '还没开始' : '都在它手里')) : null;
+    // New chat opens straight away in the chosen chip's project, else the current or last-used one;
     // the project is switched from the chip in the composer.
-    const newChat = h('button.new-chat', { title: '新对话', on: { click: () => {
-      const target = CF.chat.defaultProject(view.projectId);
+    const newChat = h('button.new-chat', { title: '新对话', 'aria-label': '新对话', on: { click: () => {
+      const target = CF.chat.defaultProject(CF.sidebar.project() || view.projectId);
       if (!target) { CF.app.go({ name: 'projects' }); CF.toast('先新建一个项目'); return; }
       CF.app.go({ name: 'chat', projectId: target.id });
-    } } }, CF.icon('compose', 15), h('span.label', '新对话'));
+    } } }, CF.icon('compose', 15));
     renderConversations();
     // Re-rendering must not interrupt typing in the search field.
     const typing = document.activeElement === search ? [search.selectionStart, search.selectionEnd] : null;
@@ -460,11 +318,10 @@
     const scrollTop = sidebar.querySelector('.sidebar-scroll')?.scrollTop ?? 0;
     sidebar.replaceChildren(
       h('div.sidebar-top',
-        h('div.workspace-head', CF.brandMark(), h('div.names', h('strong', 'CoderFleet'))),
-        newChat,
-        h('label.search', CF.icon('search', 14), search, h('span.kbd', CF.transport?.platform === 'darwin' ? '⌘K' : 'Ctrl K'))),
+        h('label.search', CF.icon('search', 14), search, h('span.kbd', CF.transport?.platform === 'darwin' ? '⌘K' : 'Ctrl K')),
+        newChat),
       leadRow,
-      attention,
+      CF.state.connected ? CF.sidebar.chips() : null,
       h('div.sidebar-scroll',
         conversationsHost),
       h('div.sidebar-foot', activityHost),

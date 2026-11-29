@@ -653,13 +653,19 @@
       time: String(Number(parts.hour) % 24).padStart(2, '0') + ':' + parts.minute,
     };
   };
+  const calendarDays = (then, now) => Math.round((Date.UTC(now.year, now.month - 1, now.day) - Date.UTC(then.year, then.month - 1, then.day)) / 86400000);
+  /** Calendar days from a moment to today in the chosen time zone: 0 today, 1 yesterday; Infinity for no time. */
+  CF.daysAgo = iso => {
+    const date = new Date(iso);
+    return Number.isFinite(date.getTime()) ? calendarDays(zoned(date), zoned(new Date())) : Infinity;
+  };
   /** Compact time for lists, like mainstream chat apps: 14:32 · 昨天 · 周一 · 11月3日 · 2025/11/3. */
   CF.shortTime = iso => {
     const date = new Date(iso);
     if (!Number.isFinite(date.getTime())) return '';
     const then = zoned(date);
     const now = zoned(new Date());
-    const days = Math.round((Date.UTC(now.year, now.month - 1, now.day) - Date.UTC(then.year, then.month - 1, then.day)) / 86400000);
+    const days = calendarDays(then, now);
     if (days <= 0) return then.time;
     if (days === 1) return '昨天';
     if (days < 7) return '周' + '日一二三四五六'[then.weekday];
