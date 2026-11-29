@@ -1315,8 +1315,16 @@ input[type=time], input[type=number] {
 .lead-watch-host:empty { display: none; }
 .lead-watch { max-width: calc(var(--chat-width) + 64px); width: 100%; margin: 0 auto; padding: 14px 32px 6px; box-sizing: border-box; }
 .lead-watch .box { border-radius: 14px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
-.lead-watch .head { display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 14px; font-size: 13px; }
-.lead-watch .title { border: 0; padding: 0; background: none; color: var(--text); font-weight: 600; }
+.lead-watch .head { display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 14px; font-size: 13px; cursor: pointer; transition: background-color .12s; }
+.lead-watch .head:hover { background: var(--hover); }
+.lead-watch .title { display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 0; background: none; color: var(--text); font-weight: 600; cursor: pointer; transition: color .12s; }
+.lead-watch .title .chev { width: 10px; color: var(--text-3); font-size: 12px; transition: color .12s; }
+.lead-watch .head:hover .title { color: var(--accent); }
+.lead-watch .head:hover .chev { color: var(--accent); }
+.lead-watch .filters { cursor: default; }
+/* Folded, the head is all that shows: a thin accent bar on its left says there is a list behind it. */
+.lead-watch.folded .head { box-shadow: inset 3px 0 0 var(--accent); background: var(--surface-2); }
+.lead-watch.folded .head:hover { background: linear-gradient(var(--hover), var(--hover)), var(--surface-2); }
 .lead-watch .sum { color: var(--text-2); white-space: nowrap; }
 .lead-watch .filters { margin-left: auto; display: flex; gap: 4px; min-width: 0; overflow-x: auto; }
 .lead-filter { display: inline-flex; align-items: center; gap: 6px; flex: none; border: 0; border-radius: 999px; padding: 4px 10px; background: none; color: var(--text-2); font-size: 12.5px; }

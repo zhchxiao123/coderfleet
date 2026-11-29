@@ -199,3 +199,41 @@ test('停下 is on the followed conversations whose turn is going on: it cancels
   assert.equal(stopping.textContent, '正在停下…');
   assert.equal(stopping.attributes.disabled, 'true');
 });
+
+test('正在跟的对话 folds from its whole head, says so with ▾/▸ and aria-expanded, and remembers it across reloads', () => {
+  const stored = new Map();
+  const localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, String(value)) };
+  const fresh = () => {
+    const CF = { h, relative: () => '刚刚', state: { conversations: [{ projectId: 'app' }, { projectId: 'web' }] } };
+    runInNewContext(readFileSync(new URL('../ui/js/lead.js', import.meta.url), 'utf8'), { window: { CF }, document, localStorage });
+    return () => CF.lead.watchPanel({ enabled: true, waiting: 1, rest: 0, items: [], watching: [
+      { id: 'a', name: 'a', projectId: 'app', account: 'claude-a', status: 'running', note: '在跑', at: '' },
+      { id: 'b', name: 'b', projectId: 'web', account: 'claude-b', status: 'waiting', note: '等你', at: '' }] });
+  };
+  const press = (panel, target) => { for (const handler of panel.one('head').listeners.click) handler({ target }); };
+  let panel = fresh()();
+  // Never folded before: open, pointing down.
+  assert.equal(panel.classList.contains('folded'), false);
+  assert.equal(panel.one('title').attributes['aria-expanded'], 'true');
+  assert.equal(panel.one('chev').textContent, '▾');
+  assert.ok(panel.one('rows'));
+  // A project chip in the head narrows the list; it does not fold it.
+  press(panel, { closest: selector => selector === '.filters' ? {} : null });
+  assert.equal(stored.get('cf.leadWatchFolded'), undefined);
+  // Anywhere else on the head folds it; the count stays.
+  let draw = fresh();
+  press(draw(), { closest: () => null });
+  panel = draw();
+  assert.equal(stored.get('cf.leadWatchFolded'), '1');
+  assert.equal(panel.classList.contains('folded'), true);
+  assert.equal(panel.one('title').attributes['aria-expanded'], 'false');
+  assert.equal(panel.one('chev').textContent, '▸');
+  assert.equal(panel.one('rows'), undefined);
+  assert.equal(panel.one('sum').textContent, '1 个在跑 · 1 件等你');
+  // After a reload it is still folded; opening it again is kept too.
+  draw = fresh();
+  assert.equal(draw().classList.contains('folded'), true);
+  press(draw(), { closest: () => null });
+  assert.equal(stored.get('cf.leadWatchFolded'), '0');
+  assert.equal(fresh()().classList.contains('folded'), false);
+});
