@@ -61,15 +61,45 @@ ${scripts.map(src => `<script src="${src}" defer></script>`).join('\n')}
 /** Runs in the page. */
 function check() {
   const violations = [];
-  // Each one also says where it came from (which element, inside what, with what code), so a failure
-  // seen only on another Chromium can be traced from its log.
+  // Each one also says where it came from (which element, inside what), so a failure seen only on
+  // another Chromium can be traced from its log. Names only: no markup or text of the page.
   const where = node => {
     if (!(node instanceof Element)) return node === document ? 'document' : String(node);
     const path = [];
     for (let el = node; el && path.length < 5; el = el.parentElement) path.push(el.localName + (el.id ? '#' + el.id : '') + (el.classList.length ? '.' + [...el.classList].join('.') : ''));
-    return path.join(' < ') + (node.isConnected ? '' : ' (detached)') + ' ' + node.outerHTML.slice(0, 300);
+    return path.join(' < ') + (node.isConnected ? '' : ' (detached)');
   };
-  document.addEventListener('securitypolicyviolation', event => violations.push([event.blockedURI, event.violatedDirective, event.sample, where(event.target)].filter(Boolean).join(' | ')));
+  document.addEventListener('securitypolicyviolation', event => violations.push([event.blockedURI, event.violatedDirective, where(event.target)].filter(Boolean).join(' | ')));
+
+  // Every write of markup carrying an inline event handler (on…=), or of an on… attribute, into this
+  // page's DOM: how it was written, onto what, and from which source lines. Only to trace a violation
+  // when one shows up (CI's Chromium has one this machine's does not); nothing of the value is kept.
+  const writes = new Map();
+  const HANDLER = /<[^>]*[\s/"']on[a-z]+\s*=/i;
+  const frames = () => (new Error().stack ?? '').split('\n').slice(4, 10)
+    .map(line => /at (?:(\S+) \()?(?:.*\/)?([^/\s]+?):(\d+):(\d+)\)?$/.exec(line.trim()))
+    .filter(Boolean).map(([, name, file, row, column]) => (name ? name + '@' : '') + file + ':' + row + ':' + column);
+  const record = (how, target) => {
+    const into = target instanceof Node ? (target.nodeName.toLowerCase() + (target.ownerDocument === document || target === document ? (target.isConnected ? '' : ' (detached)') : ' (other document)')) : '';
+    const key = [how, into, frames().join(' < ')].join(' | ');
+    writes.set(key, (writes.get(key) ?? 0) + 1);
+  };
+  const wrapSetter = (proto, property) => {
+    const own = Object.getOwnPropertyDescriptor(proto, property);
+    Object.defineProperty(proto, property, { ...own, set(value) { if (typeof value === 'string' && HANDLER.test(value)) record(property, this); own.set.call(this, value); } });
+  };
+  wrapSetter(Element.prototype, 'innerHTML');
+  wrapSetter(Element.prototype, 'outerHTML');
+  const wrap = (proto, method, test) => {
+    const own = proto[method];
+    proto[method] = function (...args) { if (test(...args)) record(method, this); return own.apply(this, args); };
+  };
+  wrap(Element.prototype, 'insertAdjacentHTML', (where, value) => HANDLER.test(String(value)));
+  wrap(Range.prototype, 'createContextualFragment', value => HANDLER.test(String(value)));
+  wrap(Element.prototype, 'setAttribute', name => /^on/i.test(String(name)));
+  wrap(Element.prototype, 'setAttributeNS', (space, name) => /^(\w+:)?on/i.test(String(name)));
+  wrap(DOMParser.prototype, 'parseFromString', value => HANDLER.test(String(value)));
+  wrap(Document.prototype, 'write', (...values) => values.some(value => HANDLER.test(String(value))));
   const errors = [];
   addEventListener('error', event => errors.push(String(event.message)));
   const out = document.getElementById('out');
@@ -133,6 +163,7 @@ function check() {
 
     result.pwned = window.pwned ?? null;
     result.violations = violations;
+    result.writes = [...writes].map(([key, count]) => key + (count > 1 ? ' ×' + count : ''));
     result.errors = errors;
     result.resources = performance.getEntriesByType('resource').map(entry => entry.name).filter(name => !name.startsWith('file:'));
     document.getElementById('result').textContent = JSON.stringify(result);
@@ -174,7 +205,7 @@ test('Mermaid and formulas in a real Chromium: drawn, strict, falling back to so
     // HTML in labels shows as text, not as elements.
     assert.match(result.hostile[5].text, /<a href=/);
     assert.deepEqual(result.resources, []);
-    assert.deepEqual(result.violations, []);
+    assert.deepEqual(result.violations, [], 'writes of inline handlers seen:\n' + result.writes.join('\n'));
 
     // A diagram with a syntax error is shown as its source; the rest of the message is untouched.
     assert.deepEqual(result.broken.diagrams.map(d => [d.drawn, d.failed]), [[false, true]]);
