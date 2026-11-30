@@ -793,10 +793,14 @@ class _Flow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    List<Widget> end(String name, Color? colour) => [
-          if (colour != null) Padding(padding: const EdgeInsets.only(right: 5), child: _Dot(colour: colour)),
-          Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text2, fontSize: 12.5, fontWeight: FontWeight.w600))),
-        ];
+    // Only a conversation's end (the one with a dot) gives way, its name cut with …; 领航 and 你 keep their width.
+    List<Widget> end(String name, Color? colour) {
+      final label = Text(name, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text2, fontSize: 12.5, fontWeight: FontWeight.w600));
+      return [
+        if (colour != null) Padding(padding: const EdgeInsets.only(right: 5), child: _Dot(colour: colour)),
+        colour != null ? Flexible(child: label) : label,
+      ];
+    }
     return Semantics(label: '$from $arrow $to', excludeSemantics: true, child: Row(mainAxisSize: MainAxisSize.min, children: [
       ...end(from, fromColour),
       Padding(padding: const EdgeInsets.symmetric(horizontal: 5), child: Text(arrow, style: TextStyle(color: palette.text3, fontSize: 12.5))),

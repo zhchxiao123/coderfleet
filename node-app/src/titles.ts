@@ -26,6 +26,14 @@ const SYSTEM_PROMPT = 'Generate a short, stable conversation title from the prov
 
 const TRIVIAL = new Set(['', 'hi', 'hello', '你好', '好的', '可以', 'ok', 'okay', '继续', '继续吧', '开始', '开始吧', '下一步', '请查看附件图片', '请查看图片', '测试']);
 
+/**
+ * A new conversation's name until its real title is written: the start of its first message on one line, short enough for a
+ * list row. The one rule for every way a conversation is opened (the chat box, 领航's start_work).
+ */
+export function fallbackTitle(prompt: string): string {
+  return (prompt || '图片').replace(/\s+/g, ' ').trim().slice(0, 40) || '图片';
+}
+
 /** Whether a message says what the work is about (not a greeting or "continue"). */
 export function meaningful(value: string): boolean {
   // Python's \W is Unicode-aware; JavaScript's is ASCII-only, so match letters and digits explicitly.

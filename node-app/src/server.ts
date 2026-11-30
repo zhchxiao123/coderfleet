@@ -22,7 +22,7 @@ import { Lead, LeadError, LEAD_UPLOADS, leadUploads } from './lead.js';
 import { Lifecycle } from './lifecycle.js';
 import { label as ruleLabel, nextAfter, parseRule, ScheduleError, Schedules, type Run, type Schedule } from './schedules.js';
 import { ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
-import { Titles } from './titles.js';
+import { fallbackTitle, Titles } from './titles.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
@@ -618,8 +618,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     store.createTurn(turn, target.path);
     titles.observe(turn);
     if (turns.length === 0 && conversation.name === '新对话') {
-      const title = (input.text || '图片').replace(/\s+/g, ' ').slice(0, 40);
-      store.saveConversation({ ...conversation, name: title });
+      store.saveConversation({ ...conversation, name: fallbackTitle(input.text) });
     }
     if (job) {
       // The user speaking starts the count of rounds again.
@@ -841,7 +840,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (mode.insisted && !support.supported) throw new LeadError('你要的独立分支和核对在这个项目用不了：' + support.reason);
       const job = support.supported;
       const images = handOver(target.name, attachments);
-      const conversation = newConversation(target, words.split('\n')[0] ?? '');
+      // Named as any new conversation is until its title is written, not with the whole task (it is the first message, whole).
+      const conversation = newConversation(target, fallbackTitle(words));
       try {
         const sent = await sendMessage(conversation, { prompt: words, model: '', images, auto: false, job, answer: !job && mode.answer });
         return { conversationId: conversation.id, turnId: sent.delivered === 'queued' ? '' : text(sent.turn.id), job, reason: support.reason };

@@ -737,6 +737,33 @@ test('everything on 领航\'s side says whose words go to whom; what the user sa
   assert.deepEqual(flows([{ ...did('d1'), action: 'answer', undo: 'x' }]), ['免密登录⇄领航']);
 });
 
+test('a 领航 → conversation line keeps 领航 on one line and lets the conversation\'s name give way; the task, its files and 打开对话 stay', () => {
+  const { CF } = loadThread();
+  const task = '结合随附《CoderFleet Agent Run Event System》设计，核对仓库实际实现，交一份完整、可落地的实施方案。只读仓库、只交结论和方案（可直接在回复里交付），不改文件/业务代码。';
+  // A line from before the fix: the whole task kept as the conversation's name.
+  const line = { ...base, id: 'd9', type: 'did', action: 'start', conversation: task, said: task, attachments: ['lead/uploads/a.md'], reason: '只要方案', undo: 'stop' };
+  const page = mount(h('div', CF.lead.thread([line])));
+  const [from, to] = page.one('lead-flow').all('end');
+  // 领航 never gives way (its end does not shrink); the conversation's end does, its name cut with … and whole on hover.
+  assert.equal(from.textContent, '领航');
+  assert.equal(from.classList.contains('conv'), false);
+  assert.equal(to.classList.contains('conv'), true);
+  assert.equal(to.one('name').textContent, task);
+  assert.match(to.one('lead-ref').attributes.title, /^结合随附/);
+  // What it did still says the task (clipped), the files it handed over and where to open it.
+  const what = page.one('what').textContent;
+  assert.match(what, /^开了这个新对话：结合随附/);
+  assert.match(what, /…（带了 1 个附件）$/);
+  assert.ok(page.all('lead-link').some(node => node.textContent === '打开对话'));
+  // The stylesheet: 领航's end keeps its width on one line; only the conversation's end shrinks, and its name ellipsizes.
+  const css = readFileSync(new URL('../ui/theme.css', import.meta.url), 'utf8');
+  const rule = selector => css.split('\n').find(text => text.startsWith(selector + ' {')) ?? '';
+  assert.match(rule('.lead-flow .end'), /flex: none;.*white-space: nowrap/);
+  assert.match(rule('.lead-flow .end.conv'), /flex: 0 1 auto; min-width: 0/);
+  assert.match(rule('.lead-flow .lead-ref'), /min-width: 0; max-width: 100%/);
+  assert.match(rule('.lead-ref .name'), /text-overflow: ellipsis; white-space: nowrap/);
+});
+
 test('a card waved off with 我知道了 does not count in 等你 N, and its bar still opens it to be answered', async () => {
   const { sent, visit } = waitingPage([approval, { ...failed, dismissed: true }]);
   const shown = visit();

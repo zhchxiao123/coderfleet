@@ -687,6 +687,35 @@ test('领航 starts new work as the account it is told, and says which one when 
   } finally { await close(); }
 });
 
+test('a conversation 领航 opens is named short until its title is written, and its lines say the name it has now', { timeout: 120_000 }, async () => {
+  // The task as 领航 hands it over: long, several lines; it is the conversation's first message whole, never its name.
+  const task = '结合随附《CoderFleet Agent Run Event System》设计，核对仓库实际实现，交一份完整、可落地的实施方案。只读仓库、只交结论和方案（可直接在回复里交付），不改文件/业务代码。'.repeat(2)
+    + '\n\n第二段：先列出现在已经有的部分，再列缺的。';
+  const { env, items, close } = await setup((prompt, results) => results ? '办好了。' : [['start_work', { project: 'app', text: task, deliverable: 'answer' }]]);
+  try {
+    await env.put('lead/settings', { enabled: true });
+    assert.equal((await env.post('lead/messages', { text: '开一个对话做方案' })).status, 200);
+    const [started] = await until(() => items('did'), value => value.length === 1, 'the start line');
+    assert.equal(started.action, 'start');
+    // Before the real title: a short fallback, one line, from the start of the task; the task itself stays whole in the line.
+    const conversation = (await env.get('conversations')).body.find(item => item.id === started.conversationId);
+    assert.ok(conversation.name.length <= 40, conversation.name);
+    assert.doesNotMatch(conversation.name, /\n/);
+    assert.ok(task.replace(/\s+/g, ' ').startsWith(conversation.name), conversation.name);
+    assert.equal(started.conversation, conversation.name);
+    assert.equal(started.said, task);
+    // The first message went over whole.
+    const turns = (await env.get('conversations/' + started.conversationId + '/turns')).body;
+    assert.equal((turns.turns ?? turns)[0].prompt, task);
+
+    // Once the conversation has its title, the line names it so (the name kept with the line was the fallback).
+    assert.equal((await env.put('conversations/' + started.conversationId, { name: 'Run Event System 落地方案' })).status, 200);
+    const [renamed] = await items('did');
+    assert.equal(renamed.conversation, 'Run Event System 落地方案');
+    assert.equal(renamed.said, task);
+  } finally { await close(); }
+});
+
 test('领航 opens work in its own branch by default, in the project when only an answer is wanted or the user said not this time', { timeout: 120_000 }, async () => {
   const llm = await systemModel((prompt, results) => {
     const said = prompt.split('## 用户刚对你说\n')[1] ?? '';

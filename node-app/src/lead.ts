@@ -26,6 +26,7 @@ import { atomicJSON, active, entries, message, questionsFrom, record, text, type
 import { asChecked, checkOnly, readWords } from './lead-commands.js';
 import { run, StoppedError, type Image, type ToolCall, type ToolSpec } from './lead-engine.js';
 import { LeadRuns, type LeadRun, type RunOutcome, type RunStep, type RunTrigger } from './lead-runs.js';
+import { fallbackTitle } from './titles.js';
 import { configured, type SystemLLMConfig } from './translate.js';
 
 /** How a file given to 领航 is referred to: this, then its name in the uploads directory. */
@@ -653,7 +654,15 @@ export class Lead {
   public view(): Record<string, unknown> {
     const state = this.read();
     const resolved = new Map(this.items.flatMap(item => item.type === 'resolved' ? [[item.ask, item] as const] : []));
-    const shown = this.items.filter(item => item.type !== 'resolved' && item.type !== 'undone').slice(-THREAD_SHOWN).map(item =>
+    // A line names its conversation as it is called now: the name kept with the line is the one it had then (a new
+    // conversation's is only the start of its task until its title is written). Gone from the list: the name it had.
+    const names = new Map(this.host.conversations().map(item => [item.id, item.name] as const));
+    const named = (item: LeadItem): LeadItem => {
+      if (!('conversation' in item) || !item.conversationId) return item;
+      const now = names.get(item.conversationId);
+      return now && now !== item.conversation ? { ...item, conversation: now } as LeadItem : item;
+    };
+    const shown = this.items.filter(item => item.type !== 'resolved' && item.type !== 'undone').slice(-THREAD_SHOWN).map(named).map(item =>
       item.type === 'ask' ? { ...item, resolved: resolved.get(item.id) ?? null, ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}) }
         : item.type === 'did' ? { ...item, undone: this.undone.has(item.id), undo: this.undoable(item) } : item);
     const llm = this.host.llm();
@@ -1354,7 +1363,7 @@ export class Lead {
           let started: Awaited<ReturnType<LeadHost['start']>>;
           try { started = await this.host.start(project.id, account, words_, sent, mode); }
           catch (error) { throw new LeadError('用账号 ' + account + ' 开对话没成功：' + message(error)); }
-          const opened = this.host.conversations().find(item => item.id === started.conversationId) ?? { id: started.conversationId, projectId: project.id, name: clip(words_, 40), status: '', attention: false, job: '', account };
+          const opened = this.host.conversations().find(item => item.id === started.conversationId) ?? { id: started.conversationId, projectId: project.id, name: fallbackTitle(words_), status: '', attention: false, job: '', account };
           const why = mode.job && !started.job ? '这个项目不能开独立分支（' + started.reason + '），直接在项目目录里做，做完不经核对' : mode.why;
           this.did(opened, { action: 'start', turnId: started.turnId, asked: '', said: words_, ...(sent.length ? { attachments: sent } : {}), reason: [why, '账号 ' + account, note].filter(Boolean).join('；'), evidence: [], undo: 'stop' });
           return true;

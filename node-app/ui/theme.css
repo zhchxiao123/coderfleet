@@ -1167,12 +1167,16 @@ input[type=time], input[type=number] {
 .lead-more code::before { content: '$ '; color: var(--text-3); }
 .lead-more pre { margin: 2px 0 6px; font: 12px/1.5 var(--mono); color: var(--text-3); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; }
 .lead-pd { display: inline-block; width: 8px; height: 8px; border-radius: 3px; flex: none; }
-.lead-ref { display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 1px 8px; border-radius: 6px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); font-size: 13px; font-weight: 560; vertical-align: 1px; }
+.lead-ref { display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 1px 8px; border-radius: 6px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); font-size: 13px; font-weight: 560; vertical-align: 1px; max-width: 100%; }
 .lead-ref:hover { background: var(--hover); }
 .lead-note { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin: -5px 0; color: var(--text-3); font-size: 12.5px; }
 .lead-flow { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; font-size: 12.5px; color: var(--text-3); line-height: 18px; }
-.lead-flow .end { display: inline-flex; align-items: center; min-width: 0; font-weight: 560; color: var(--text-2); }
-.lead-flow .lead-ref { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-flow .end { display: inline-flex; align-items: center; flex: none; white-space: nowrap; font-weight: 560; color: var(--text-2); }
+.lead-flow .arr { flex: none; }
+/* Only a conversation's end shrinks: its name is cut with …, never the 领航 / 你 beside it. */
+.lead-flow .end.conv { flex: 0 1 auto; min-width: 0; }
+.lead-flow .lead-ref { min-width: 0; max-width: 100%; }
+.lead-ref .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-flow + .assistant, .lead-flow + .lead-said, .lead-flow + .lead-quiet { margin-top: -4px; }
 .lead-note .what { color: var(--text-2); overflow-wrap: anywhere; min-width: 0; }
 .lead-note .what b { font-weight: 560; }

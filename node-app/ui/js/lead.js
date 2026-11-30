@@ -65,7 +65,8 @@
     node.style.background = COLOURS[Math.max(0, ids.indexOf(projectId)) % COLOURS.length];
     return node;
   };
-  const ref = (item, name) => h('button.lead-ref', { title: item.projectId, on: { click: () => openConversation(item) } }, dot(item.projectId), name);
+  // The name cut short with … when the row is narrow; whole on hover.
+  const ref = (item, name) => h('button.lead-ref', { title: name ? name + ' · ' + item.projectId : item.projectId, on: { click: () => openConversation(item) } }, dot(item.projectId), h('span.name', name));
   /** 领航's own words: a conversation it names opens on a click. */
   const words = text => {
     const node = h('div.assistant', CF.markdown(text));
@@ -79,7 +80,9 @@
   // Whose words go to whom, on everything on 领航's side: 会话 → 领航, 领航 → 会话, 领航 → 你 (⇄: it asked and 领航 answered).
   // It comes from the line's type, never from its words; what the user says has none (it is all said to 领航).
   const LEAD = '领航', YOU = '你';
-  const flow = (from, to, arrow = '→') => h('div.lead-flow', h('span.end', from), h('span.arr', arrow), h('span.end', to));
+  // 领航 and 你 keep their width on one line; a conversation's end gives way (its name is cut short).
+  const end = who => h(typeof who === 'string' ? 'span.end' : 'span.end.conv', who);
+  const flow = (from, to, arrow = '→') => h('div.lead-flow', end(from), h('span.arr', arrow), end(to));
   /** A settled line's flow: `both` it asked and 领航 answered, `out` 领航 told it, `in` it reported. */
   const flowOf = (item, way) => way === 'out' ? flow(LEAD, ref(item, item.conversation)) : flow(ref(item, item.conversation), LEAD, way === 'both' ? '⇄' : '→');
   // What 领航 did, without the conversation's name (the flow above names it), and which way the words went.

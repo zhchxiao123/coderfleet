@@ -10,6 +10,7 @@ import 'package:coderfleet_mobile/src/ui/theme.dart';
 import 'package:coderfleet_mobile/src/ui/turn_view.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_backend.dart';
@@ -17,8 +18,8 @@ import 'test_app.dart';
 
 /// The app with 领航 seeded, on its page; a tall screen so the whole thread is laid out.
 /// [prepare] changes the seeded state before the app first reads it.
-Future<(FakeBackend, Map<String, Map<String, dynamic>>)> openLead(WidgetTester tester, {void Function(FakeBackend, Map<String, Map<String, dynamic>>)? prepare}) async {
-  tester.view.physicalSize = const Size(1000, 3200);
+Future<(FakeBackend, Map<String, Map<String, dynamic>>)> openLead(WidgetTester tester, {void Function(FakeBackend, Map<String, Map<String, dynamic>>)? prepare, double width = 1000}) async {
+  tester.view.physicalSize = Size(width, 3200);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final backend = FakeBackend();
@@ -313,6 +314,33 @@ void main() {
     expect(posts(backend, 'lead/undo/d1'), hasLength(1));
     expect(find.text('已撤回'), findsOneWidget);
     expect(find.text('撤回'), findsNothing);
+    await teardown(tester);
+  });
+
+  testWidgets('a conversation 领航 opened with a long name: 领航 stays on one line, the name is cut short, nothing overflows on a narrow phone', (tester) async {
+    const task = '结合随附《CoderFleet Agent Run Event System》设计，核对仓库实际实现，交一份完整、可落地的实施方案。只读仓库、只交结论和方案（可直接在回复里交付），不改文件/业务代码。';
+    await openLead(tester, width: 360, prepare: (backend, named) {
+      final login = named['login']!;
+      // A line from before short names: the whole task kept as the conversation's name.
+      backend.leadItems.add({'id': 'd9', 'type': 'did', 'action': 'start', 'conversationId': login['id'], 'conversation': task, 'projectId': login['projectId'], 'turnId': 't9',
+        'at': DateTime.now().toUtc().toIso8601String(), 'asked': '', 'said': task, 'reason': '只要方案', 'undo': '', 'undone': false,
+        'evidence': <Map<String, dynamic>>[], 'attachments': ['/lead/uploads/00000000000ca1b2-run-events.md']});
+    });
+    final row = find.byKey(const ValueKey('d9'));
+    await tester.scrollUntilVisible(row, 200, scrollable: find.byType(Scrollable).first);
+    // 领航 keeps its width on one line; the conversation's name gives way and is cut with ….
+    final lead = tester.renderObject<RenderParagraph>(find.descendant(of: row, matching: find.text('领航')));
+    expect(lead.didExceedMaxLines, isFalse);
+    expect(lead.size.width, greaterThanOrEqualTo(lead.getMaxIntrinsicWidth(double.infinity) - 0.5));
+    final name = tester.renderObject<RenderParagraph>(find.descendant(of: row, matching: find.text(task)));
+    expect(name.didExceedMaxLines, isTrue);
+    expect(tester.getRect(find.descendant(of: row, matching: find.text(task))).right, lessThanOrEqualTo(360));
+    // The task (clipped), the files it handed over and the way into the conversation stay.
+    expect(find.descendant(of: row, matching: find.textContaining('开了这个新对话：结合随附')), findsOneWidget);
+    expect(find.descendant(of: row, matching: find.textContaining('（带了 1 个附件）')), findsOneWidget);
+    expect(find.descendant(of: row, matching: find.text('打开对话')), findsOneWidget);
+    // No RenderFlex overflowed while laying it out.
+    expect(tester.takeException(), isNull);
     await teardown(tester);
   });
 
