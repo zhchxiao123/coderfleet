@@ -617,10 +617,12 @@
         while (quiet(items[index + 1])) list.push(items[++index]);
         nodes.push(lifted(settled(list)));
       } else {
-        // A line and its 怎么判断的 are one message: lifted together (a card and a reply hold theirs already).
+        // A line and its 怎么判断的 are one message, lifted together (a card and a reply hold theirs already).
+        // Any line that is not 领航's or the user's message goes in a row, with its 怎么判断的 or alone: the row is what the lift is drawn on.
         const node = itemNode(item);
         const why = item.type === 'ask' || item.type === 'lead' ? null : process(item);
-        nodes.push(lifted(why && node ? h('div.lead-row', node, why) : node ?? why));
+        const own = node?.classList.contains('lead-msg') || node?.classList.contains('user-msg');
+        nodes.push(own ? lifted(node) : node || why ? lifted(h('div.lead-row', node, why)) : null);
       }
     }
     return nodes.flat();

@@ -750,14 +750,19 @@ test('every message of the thread is lifted alike under the pointer, each one as
     did('d2', 'stop'),
     seen('s1'), seen('s2'),
     { ...base, id: 'n1', type: 'note', text: '这一轮结束了', run: 'r3' },
+    // Written outside any run (the backend restarting): no 怎么判断的, still a message of its own.
+    { ...base, id: 'n2', type: 'note', text: '后端重启过' },
   ])).filter(Boolean);
-  assert.deepEqual(nodes.map(kinds), ['user', 'reply', 'card', 'card', 'card', 'row(note+why)', 'did', 'settled', 'row(turn+why)', 'user']);
-  // The one did without a run stands alone (nothing to keep with it): a lead-note lifted by itself.
-  assert.equal(nodes[6].classList.contains('lead-note'), true);
+  assert.deepEqual(nodes.map(kinds), ['user', 'reply', 'card', 'card', 'card', 'row(note+why)', 'row(note)', 'settled', 'row(turn+why)', 'row(turn)', 'user']);
+  // A did without a run has no 怎么判断的, and is still in a row of its own.
+  assert.equal(nodes[6].children.length, 1);
   // The user's answer to a card is theirs, in its time (last here: nothing came after it).
   assert.equal(nodes.at(-1).one('lead-reply-to') !== undefined, true);
-  // Every one of them, the user's included, is lifted the same way; nothing else in the thread is.
-  assert.deepEqual(nodes.map(node => node.classList.contains('lift')), nodes.map(() => true));
+  // Every one of them, the user's included, is lifted, and by a rule theme.css really has under the pointer (a class alone shows nothing).
+  const css = readFileSync(new URL('../ui/theme.css', import.meta.url), 'utf8');
+  const hovered = [...css.matchAll(/\.([a-z-]+)\.lift:hover/g)].map(([, name]) => name);
+  assert.deepEqual([...new Set(hovered)].sort(), ['lead-msg', 'lead-row', 'user-msg']);
+  assert.deepEqual(nodes.map(node => node.classList.contains('lift') && hovered.some(name => node.classList.contains(name))), nodes.map(() => true));
   // A reply holds its 怎么判断的, so the lift takes it in.
   assert.ok(nodes[1].one('lead-why-toggle'));
 });
