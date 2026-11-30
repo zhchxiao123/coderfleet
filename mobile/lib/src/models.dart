@@ -220,13 +220,16 @@ class LeadEvidence {
   final String command, output;
 }
 
-/// How a card closed: `by` is `user` (answered in 领航's thread) or `elsewhere`.
+/// How a card closed: `by` is `user` (the user answered the card), `lead` (领航 passed on what the user told it), or `elsewhere`.
 class LeadResolved {
   LeadResolved({required this.answer, required this.by, this.at});
   final String answer, by;
   /// When it closed (null on what was written before that was kept): the answer shows there in the thread.
   final DateTime? at;
   bool get byUser => by == 'user';
+  bool get byLead => by == 'lead';
+  /// Who answered, as the card says it ('' when it was dealt with in the conversation itself).
+  String get answeredBy => byUser ? '你说：' : byLead ? '领航转过去：' : '';
 }
 
 /// One entry of 领航's thread: `user` / `lead` / `note` (text), `did` (what it settled),

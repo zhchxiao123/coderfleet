@@ -37,6 +37,8 @@ export interface Rule { readonly id: string; readonly text: string; /** Also enf
 
 export type AskKind = 'approval' | 'question' | 'finished' | 'job' | 'failed';
 /** A question on a card: a conversation's own (AskUserQuestion), or one of several things 领航 hands over at once, with its view (`lean`). */
+/** Who answered a card in 领航's thread: the user on the card, or 领航 passing on what the user said to it. */
+export type Answerer = 'user' | 'lead';
 export type LeadQuestion = Question & { readonly lean?: string };
 /** `run`: the run of the model that wrote it (lead-runs.ts); not on lines written before runs were kept, nor on what no run wrote. */
 interface Base { readonly id: string; readonly at: string; readonly run?: string }
@@ -86,8 +88,12 @@ export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readon
   | Did | Ask
   /** A finished turn 领航 read and found nothing in for the user. */
   | (Base & { readonly type: 'seen'; readonly conversationId: string; readonly conversation: string; readonly projectId: string; readonly turnId: string; readonly files?: readonly string[] })
-  /** `by`: the user in 领航's thread, or `elsewhere` (answered in the conversation itself, or no longer waiting). */
-  | (Base & { readonly type: 'resolved'; readonly ask: string; readonly answer: string; readonly by: 'user' | 'elsewhere' })
+  /**
+   * `by`: who gave the answer the conversation got. `user`: the user, on the card itself; `lead`: 领航, passing on what the user
+   * said to it (answer_card); `elsewhere`: answered in the conversation itself, or no longer waiting. Lines written before `lead`
+   * was kept say `user` for both.
+   */
+  | (Base & { readonly type: 'resolved'; readonly ask: string; readonly answer: string; readonly by: Answerer | 'elsewhere' })
   | (Base & { readonly type: 'undone'; readonly did: string });
 
 interface State {
@@ -553,7 +559,7 @@ export class Lead {
     if (item.type === 'ask') this.open.set(item.id, item);
     else if (item.type === 'resolved') {
       const ask = this.open.get(item.ask);
-      if (ask && item.by === 'user' && item.answer === MINE) this.mine.set(ask.id, ask);
+      if (ask && item.by !== 'elsewhere' && item.answer === MINE) this.mine.set(ask.id, ask);
       this.open.delete(item.ask);
     }
     else if (item.type === 'undone') this.undone.add(item.did);
@@ -758,12 +764,12 @@ export class Lead {
     return true;
   }
 
-  /** The user's answer to a card goes to the conversation that was waiting. */
-  public async answerAsk(id: string, input: { answer?: string; answers?: Record<string, string>; attachments?: readonly string[] }): Promise<void> {
+  /** An answer to a card goes to the conversation that was waiting; `by` says whose it is (the user's on the card, or 领航's passing on theirs). */
+  public async answerAsk(id: string, input: { answer?: string; answers?: Record<string, string>; attachments?: readonly string[] }, by: Answerer = 'user'): Promise<void> {
     const ask = this.open.get(id);
     if (!ask) throw new LeadError('这张卡片已经处理过了');
     const answer = (input.answer ?? '').trim();
-    if (answer === MINE) { this.resolve(ask, MINE, 'user'); return; }
+    if (answer === MINE) { this.resolve(ask, MINE, by); return; }
     try {
       if (ask.kind === 'approval') {
         if (answer !== ALLOW && answer !== DENY) throw new LeadError('这张卡片只能选「' + ALLOW + '」「' + DENY + '」或「' + MINE + '」');
@@ -773,14 +779,14 @@ export class Lead {
         const answers = input.answers && Object.keys(input.answers).length ? input.answers : answer && first ? { [first]: answer } : undefined;
         if (!answers) throw new LeadError('先选一个答案');
         await this.host.answer(ask.turnId, { id: ask.permissionId as string, answers });
-        this.resolve(ask, Object.values(answers).join('；'), 'user');
+        this.resolve(ask, Object.values(answers).join('；'), by);
         return;
       } else if (ask.questions?.length && input.answers && Object.keys(input.answers).length) {
         // Several things handed over at once, each picked: they go to the conversation as the user's one message.
         const picked = ask.questions.map(item => [item.question, text(input.answers?.[item.question]).trim()] as const);
         if (picked.some(([, value]) => !value)) throw new LeadError('每一件都选好再提交');
         await this.host.send(ask.conversationId, picked.map(([question, value]) => question + '：' + value).join('\n'), input.attachments);
-        this.resolve(ask, picked.map(([, value]) => value).join('；'), 'user');
+        this.resolve(ask, picked.map(([, value]) => value).join('；'), by);
         return;
       } else if (!answer) throw new LeadError('写点什么再发');
       else if (ask.kind === 'job' && answer === ACCEPT) await this.host.accept(ask.conversationId);
@@ -791,7 +797,7 @@ export class Lead {
       if (!this.waiting(ask)) { this.resolve(ask, '', 'elsewhere'); return; }
       throw new LeadError(message(error));
     }
-    if (this.open.has(ask.id)) this.resolve(ask, answer, 'user');
+    if (this.open.has(ask.id)) this.resolve(ask, answer, by);
   }
 
   /** One run of the model, step by step; undefined when it is not kept (any more). */
@@ -893,7 +899,7 @@ export class Lead {
 
   // ── Handling one event ───────────────────────────────
 
-  private resolve(ask: Ask, answer: string, by: 'user' | 'elsewhere'): void {
+  private resolve(ask: Ask, answer: string, by: Answerer | 'elsewhere'): void {
     if (this.open.has(ask.id)) this.append({ ...this.stamp(), type: 'resolved', ask: ask.id, answer, by });
   }
 
@@ -1091,7 +1097,7 @@ export class Lead {
         : item.type === 'did' ? '你做了【' + item.conversation + '】' + item.action + '：' + clip(item.said, 200) + (item.attachments?.length ? '（带了附件 ' + item.attachments.join('、') + '）' : '')
           : item.type === 'ask' ? '你问用户【' + item.conversation + '】（卡片 ' + item.id + (this.open.has(item.id) ? '，还没回' : '') + '）：' + clip(item.asked, 300)
             : item.type === 'seen' ? '你看过【' + item.conversation + '】这一轮的回答：没有留事情给用户'
-            : item.type === 'resolved' ? '用户回了卡片 ' + item.ask + '：' + (item.by === 'user' ? clip(item.answer, 200) : '已在对话里处理') : '');
+            : item.type === 'resolved' ? (item.by === 'lead' ? '你按用户的话回了卡片 ' + item.ask + '：' + clip(item.answer, 200) : '用户回了卡片 ' + item.ask + '：' + (item.by === 'user' ? clip(item.answer, 200) : '已在对话里处理')) : '');
     return [
       '## 用户的规矩', ...state.rules.map(rule => '- (' + rule.id + ') ' + rule.text + (rule.fixed ? '【固定】' : '')),
       '', '## 所有对话现在的状态', ...(conversations.length ? conversations.map(item =>
@@ -1340,7 +1346,7 @@ export class Lead {
     try {
       outcome = await this.loop(prompt, tools, undefined, evidence, async call => {
         const input = call.input;
-        if (call.name === 'answer_card') { await this.answerAsk(text(input.card), { answer: text(input.answer), attachments: handed(input.attachments) }); return true; }
+        if (call.name === 'answer_card') { await this.answerAsk(text(input.card), { answer: text(input.answer), attachments: handed(input.attachments) }, 'lead'); return true; }
         if (call.name === 'send') {
           const target = named(text(input.conversation));
           await this.host.send(target.id, text(input.text).trim(), handed(input.attachments));

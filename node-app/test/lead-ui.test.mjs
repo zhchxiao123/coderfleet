@@ -482,6 +482,33 @@ test('a card\'s answer stands where it was given in time: after what came betwee
   assert.deepEqual(order([{ ...card, resolved: { at: at('30'), answer: '', by: 'elsewhere' } }]), []);
 });
 
+test('an answer 领航 passed on to a conversation is 领航\'s, on its side (领航 → 会话); one the user gave on the card stays theirs, on the right', () => {
+  const { CF } = loadThread();
+  const at = minute => '2026-11-28T10:' + minute + ':00.000Z';
+  const relayed = '用户确认现状可以，这项任务到此结束。';
+  const said = { ...base, id: 'u1', type: 'user', at: at('10'), text: 'ok，那现在这样子就可以了，结束吧' };
+  const card = { ...asks.merged, id: 'a9', at: at('00'), resolved: { at: at('11'), answer: relayed, by: 'lead' } };
+  const page = mount(h('div', CF.lead.thread([card, said])));
+  const [, mine, passed] = page.children[0].children;
+  // The user's own words: a bubble on the right, and the only one.
+  assert.equal(mine.classList.contains('user-msg'), true);
+  assert.deepEqual(page.all('bubble').map(bubble => bubble.textContent), [said.text]);
+  // What 领航 passed on: a message of 领航's, its flow 领航 → the conversation, under which card, its words as they went.
+  assert.equal(passed.classList.contains('user-msg'), false);
+  assert.equal(passed.classList.contains('lead-msg'), true);
+  assert.equal(passed.one('lead-flow').textContent, '领航→' + card.conversation);
+  assert.equal(passed.one('lead-reply-to').textContent, '回复 侧边栏改版：做完了（12 个文件，+708 −0），可以合并吗？');
+  assert.equal(passed.one('lead-relayed').textContent, relayed);
+  // The card's bar and drawer say who answered.
+  assert.match(page.all('lead-bar')[0].textContent, /已处理 · 领航转过去：用户确认现状可以/);
+  assert.doesNotMatch(page.all('lead-bar')[0].textContent, /你说/);
+  // It goes by `by`, never by the words: the same words answered on the card by the user are theirs.
+  const own = mount(h('div', CF.lead.thread([{ ...card, resolved: { ...card.resolved, by: 'user' } }])));
+  assert.equal(own.children[0].children[1].classList.contains('user-msg'), true);
+  assert.deepEqual(own.all('bubble').map(bubble => bubble.textContent), [relayed]);
+  assert.match(own.one('lead-bar').textContent, /已处理 · 你说：/);
+});
+
 test('等你\'s panel shows a card in one shape: each part when the card has it, the answers the card gives, and 我去看 never leading', async () => {
   const { CF, calls } = loadThread();
   const card = item => mount(h('div', CF.lead.waitingCard(item)));
@@ -738,7 +765,7 @@ test('everything on 领航\'s side says whose words go to whom; what the user sa
   assert.deepEqual(flows([{ ...did('d1'), action: 'answer', undo: 'x' }]), ['免密登录⇄领航']);
 });
 
-test('every message of the thread is lifted alike under the pointer, each one as a single block with its 怎么判断的', () => {
+test('every message on 领航\'s side is lifted alike under the pointer, each one as a single block with its 怎么判断的; the user\'s own are not', () => {
   const { CF } = loadThread();
   CF.isImageUpload = path => path.endsWith('.png');
   CF.uploadThumb = () => h('div.thumb');
@@ -764,11 +791,12 @@ test('every message of the thread is lifted alike under the pointer, each one as
   assert.equal(nodes[1].one('bubble'), undefined);
   // The user's answer to a card is theirs, in its time (last here: nothing came after it).
   assert.equal(nodes.at(-1).one('lead-reply-to') !== undefined, true);
-  // Every one of them, the user's included, is lifted, and by a rule theme.css really has under the pointer (a class alone shows nothing).
+  // Every one on 领航's side is lifted, and by a rule theme.css really has under the pointer (a class alone shows nothing); the user's own stay put.
   const css = readFileSync(new URL('../ui/theme.css', import.meta.url), 'utf8');
   const hovered = [...css.matchAll(/\.([a-z-]+)\.lift:hover/g)].map(([, name]) => name);
-  assert.deepEqual([...new Set(hovered)].sort(), ['lead-msg', 'lead-row', 'user-msg']);
-  assert.deepEqual(nodes.map(node => node.classList.contains('lift') && hovered.some(name => node.classList.contains(name))), nodes.map(() => true));
+  assert.deepEqual([...new Set(hovered)].sort(), ['lead-msg', 'lead-row']);
+  assert.deepEqual(nodes.map(node => node.classList.contains('lift') && hovered.some(name => node.classList.contains(name))), nodes.map(node => !node.classList.contains('user-msg')));
+  assert.deepEqual(nodes.filter(node => node.classList.contains('user-msg')).map(node => node.classList.contains('lift')), [false, false, false]);
   // A reply holds its 怎么判断的, so the lift takes it in.
   assert.ok(nodes[2].one('lead-why-toggle'));
 });
@@ -810,7 +838,7 @@ test('the lift only raises (shadow, background), on a pointer device only, and g
   const rules = [...css.matchAll(/([^{}]*\.lift[^{}]*)\{([^{}]*)\}/g)].map(([, selector, body]) => [selector.trim(), body.trim()]);
   assert.equal(rules.length, 2);
   // All of them inside @media (hover: hover): a touch screen gets no new hover or tap.
-  const media = css.slice(css.indexOf('@media (hover: hover) {'), css.indexOf('}\n', css.indexOf('.user-msg.lift:hover')) + 2);
+  const media = css.slice(css.indexOf('@media (hover: hover) {'), css.indexOf('}\n', css.indexOf('.lead-row.lift:hover')) + 2);
   for (const [selector] of rules) assert.ok(media.includes(selector), selector + ' outside @media (hover: hover)');
   // Under the pointer: nothing but shadow and background change (no transform, size, margin or padding).
   for (const [selector, body] of rules.filter(([selector]) => selector.includes(':hover'))) {
@@ -822,7 +850,9 @@ test('the lift only raises (shadow, background), on a pointer device only, and g
   for (const [selector] of rules.filter(([selector]) => selector.includes(':hover'))) {
     for (const one of selector.split(',')) assert.match(one.trim(), /^\.[a-z-]+\.lift:hover$/, one);
   }
-  const [, rest] = rules.find(([selector]) => selector === '.lead-msg.lift, .lead-row.lift, .user-msg.lift');
+  const [, rest] = rules.find(([selector]) => selector === '.lead-msg.lift, .lead-row.lift');
+  // The user's own messages never lift.
+  assert.doesNotMatch(css, /\.user-msg\.lift/);
   assert.match(rest, /margin: -8px -12px; padding: 8px 12px;/);
   // The old reply-only shadow is gone: one rule for every message.
   assert.doesNotMatch(css, /\.lead-msg\.reply/);

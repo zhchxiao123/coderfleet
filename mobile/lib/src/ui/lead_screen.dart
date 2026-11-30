@@ -414,17 +414,29 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     };
   }
 
-  /// The user's answer to a card, where it was given in time: theirs, under a line that says which card.
-  Widget _answered(LeadItem ask) => Column(key: ValueKey('answer:${ask.id}'), crossAxisAlignment: CrossAxisAlignment.end, children: [
-        // A tap goes back to the card it answers.
-        Tooltip(message: '跳到那句问话', child: InkWell(onTap: () => _jumpToAsk(ask.id), borderRadius: BorderRadius.circular(6),
+  /// A card's answer where it was given in time, under a line that says which card. Whose it is comes from its `by`, never from its words:
+  /// the user's own is theirs, on the right; what 领航 passed on to the conversation from what the user told it is 领航's, 领航 → 会话.
+  Widget _answered(LeadItem ask) {
+    final resolved = ask.resolved!;
+    // A tap goes back to the card it answers.
+    final replyTo = Tooltip(message: '跳到那句问话', child: InkWell(onTap: () => _jumpToAsk(ask.id), borderRadius: BorderRadius.circular(6),
           child: Padding(padding: const EdgeInsets.only(top: 4, bottom: 3), child: Row(mainAxisSize: MainAxisSize.min, children: [
             Text('回复 ', style: TextStyle(color: context.palette.text3, fontSize: 12)),
             _Dot(colour: _colour(ask.projectId)), const SizedBox(width: 5),
             Flexible(child: Text('${ask.conversation}：${_clip(_saidOf(ask), 40)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: context.palette.text3, fontSize: 12))),
-          ])))),
-        UserMessage(text: ask.resolved!.answer, images: const [], cache: images),
-      ]);
+          ]))));
+    if (resolved.byLead) {
+      return _LeadMark(key: ValueKey('answer:${ask.id}'), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _Flow(from: _lead, to: ask.conversation, toColour: _colour(ask.projectId)),
+        replyTo,
+        _Relayed(text: resolved.answer),
+      ]));
+    }
+    return Column(key: ValueKey('answer:${ask.id}'), crossAxisAlignment: CrossAxisAlignment.end, children: [
+      replyTo,
+      UserMessage(text: resolved.answer, images: const [], cache: images),
+    ]);
+  }
 
   /// The thread's rows: a line that leaves nothing to the user and cannot be taken back is folded with the ones next to it into a sentence.
   List<Widget> _thread(List<LeadItem> shown) {
@@ -432,7 +444,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     final items = <(LeadItem, bool)>[for (final item in shown) (item, false)];
     for (final item in shown) {
       final resolved = item.type == 'ask' ? item.resolved : null;
-      if (resolved == null || !resolved.byUser || resolved.answer.isEmpty) continue;
+      if (resolved == null || resolved.answeredBy.isEmpty || resolved.answer.isEmpty) continue;
       var index = items.indexWhere((entry) => !entry.$2 && entry.$1.id == item.id) + 1;
       while (index < items.length && resolved.at != null && items[index].$1.at != null && !items[index].$1.at!.isAfter(resolved.at!)) {
         index++;
@@ -1000,7 +1012,7 @@ class _AskCardState extends State<_AskCard> {
         if (evidence) _Evidence(list: item.evidence),
       ],
       if (item.resolved != null)
-        Padding(padding: const EdgeInsets.only(top: 8), child: Text(item.resolved!.byUser ? '你说：${item.resolved!.answer}' : '已经在对话里处理了',
+        Padding(padding: const EdgeInsets.only(top: 8), child: Text(item.resolved!.answeredBy.isNotEmpty ? '${item.resolved!.answeredBy}${item.resolved!.answer}' : '已经在对话里处理了',
             style: TextStyle(color: palette.text3, fontSize: 13, fontWeight: FontWeight.w500))),
       if (widget.onJump != null)
         Align(alignment: Alignment.centerLeft, child: TextButton(
@@ -1089,6 +1101,21 @@ class _PanelRow extends StatelessWidget {
 }
 
 /// 领航's mark beside what it says: its words, the lines it settled, what it hands to the user.
+/// What 领航 passed on to a conversation, in its words as they went: on 领航's side, not a bubble of the user's.
+class _Relayed extends StatelessWidget {
+  const _Relayed({required this.text});
+  final String text;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Container(
+      margin: const EdgeInsets.only(top: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(12)),
+      child: SelectableText(text, style: TextStyle(color: palette.text, fontSize: 14.5, height: 1.55)));
+  }
+}
+
 class _LeadMark extends StatelessWidget {
   const _LeadMark({super.key, required this.child});
   final Widget child;
@@ -1122,7 +1149,7 @@ class _AskLine extends StatelessWidget {
     final palette = context.palette, resolved = item.resolved;
     final why = _old(item) ? '' : item.why;
     final state = resolved != null
-        ? (resolved.byUser ? '已处理 · 你说：${resolved.answer}' : '已经在对话里处理了')
+        ? (resolved.answeredBy.isNotEmpty ? '已处理 · ${resolved.answeredBy}${resolved.answer}' : '已经在对话里处理了')
         : [_kinds[item.kind] ?? '等你', if (item.questions.isNotEmpty) '${item.questions.length} 件待定', if (item.evidence.isNotEmpty) '我查了 ${item.evidence.length} 处', '点开处理'].join(' · ');
     final mark = resolved != null ? palette.text3 : item.kind == 'failed' ? palette.red : palette.amber;
     final bar = Material(color: palette.surface, borderRadius: BorderRadius.circular(12), elevation: 0.6, shadowColor: Colors.black26, child: InkWell(
