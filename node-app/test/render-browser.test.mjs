@@ -80,9 +80,17 @@ function check() {
   const note = (kind, ...fields) => timeline.push(['#' + (timeline.length + 1), '+' + Math.round(performance.now() - started) + 'ms', kind, ...fields,
     // Mermaid takes renders one at a time in the order asked: the one being drawn is the oldest unfinished.
     active.size ? 'while drawing ' + [...active][0] + (active.size > 1 ? ' (' + (active.size - 1) + ' queued)' : '') : 'no render running'].join(' | '));
+  // Some Chromium builds (158 on CI; not 159) report a script-src-attr violation, on the document, for
+  // markup with an inline handler merely parsed in an inert DOMParser document, as Mermaid's sanitizer
+  // does with a label: nothing runs, nothing reaches the page. The page first asks its own browser
+  // (calibration) and keeps what each violation was, so the test can set apart that one kind, and
+  // only while the sole writes of handler markup were such inert parses.
+  const calibration = [];
+  let calibrating = false;
   document.addEventListener('securitypolicyviolation', event => {
-    violations.push([event.blockedURI, event.violatedDirective, where(event.target)].filter(Boolean).join(' | '));
-    note('violation', event.violatedDirective, where(event.target));
+    const seen = { text: [event.blockedURI, event.violatedDirective, where(event.target)].filter(Boolean).join(' | '), directive: event.violatedDirective, onDocument: event.target === document };
+    (calibrating ? calibration : violations).push(seen);
+    note(calibrating ? 'violation (calibration)' : 'violation', event.violatedDirective, where(event.target));
   });
   // Test case ids: the n-th ```mermaid block of each CASES entry.
   const ids = new Map();
@@ -110,9 +118,14 @@ function check() {
   const frames = () => (new Error().stack ?? '').split('\n').slice(4, 10)
     .map(line => /at (?:(\S+) \()?(?:.*\/)?([^/\s]+?):(\d+):(\d+)\)?$/.exec(line.trim()))
     .filter(Boolean).map(([, name, file, row, column]) => (name ? name + '@' : '') + file + ':' + row + ':' + column);
+  let inertParses = 0;
+  const liveHandlerWrites = [];
   const record = (how, target) => {
     const into = target instanceof Node ? (target.nodeName.toLowerCase() + (target.ownerDocument === document || target === document ? (target.isConnected ? '' : ' (detached)') : ' (other document)')) : '-';
-    note('write', how, into, frames().join(' < '));
+    note(calibrating ? 'write (calibration)' : 'write', how, into, frames().join(' < '));
+    if (calibrating) return;
+    if (target instanceof DOMParser) inertParses += 1;
+    else liveHandlerWrites.push(how + ' | ' + into);
   };
   const wrapSetter = (proto, property) => {
     const own = Object.getOwnPropertyDescriptor(proto, property);
@@ -147,6 +160,13 @@ function check() {
   });
   (async () => {
     const result = {};
+    // Calibration: does this browser report a violation for an inert parse of a handler alone?
+    calibrating = true;
+    new DOMParser().parseFromString('<img onerror="window.calibrated=1">', 'text/html');
+    await new Promise(resolve => setTimeout(resolve, 300));
+    calibrating = false;
+    result.inertParseReports = calibration.some(item => item.directive === 'script-src-attr' && item.onDocument);
+    result.calibrationRan = window.calibrated ?? null;
     const sequence = message(CASES.SEQUENCE_REPLY);
     const flow = message(CASES.FLOWCHART);
     const hostile = message(CASES.HOSTILE);
@@ -193,6 +213,8 @@ function check() {
 
     result.pwned = window.pwned ?? null;
     result.violations = violations;
+    result.inertParses = inertParses;
+    result.liveHandlerWrites = liveHandlerWrites;
     result.timeline = timeline.slice(-300);
     result.errors = errors;
     result.resources = performance.getEntriesByType('resource').map(entry => entry.name).filter(name => !name.startsWith('file:'));
@@ -234,7 +256,7 @@ function sourceProbe() {
   })().catch(error => { document.getElementById('result').textContent = JSON.stringify({ crash: String(error) }); });
 }
 
-test('Mermaid and formulas in a real Chromium: drawn, strict, falling back to source, not widening a narrow message', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, () => {
+test('Mermaid and formulas in a real Chromium: drawn, strict, falling back to source, not widening a narrow message', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, t => {
   const dir = mkdtempSync(join(tmpdir(), 'cf-render-'));
   try {
     const dom = execFileSync(binary, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--window-size=900,2000',
@@ -269,7 +291,16 @@ test('Mermaid and formulas in a real Chromium: drawn, strict, falling back to so
     // HTML in labels shows as text, not as elements.
     assert.match(result.hostile[5].text, /<a href=/);
     assert.deepEqual(result.resources, []);
-    assert.deepEqual(result.violations, [], 'timeline (renders by case id, writes of inline handlers, violations):\n' + result.timeline.join('\n'));
+    // No violation, except (in a browser that reports it, see calibration) script-src-attr on the document
+    // from Mermaid's sanitizer parsing a handler in an inert document: no more of those than such parses,
+    // and only when nothing wrote handler markup anywhere else.
+    const story = 'timeline (renders by case id, writes of inline handlers, violations):\n' + result.timeline.join('\n');
+    assert.equal(result.calibrationRan, null);
+    assert.deepEqual(result.liveHandlerWrites, [], story);
+    const excused = result.inertParseReports ? result.violations.filter(item => item.directive === 'script-src-attr' && item.onDocument) : [];
+    assert.deepEqual(result.violations.filter(item => !excused.includes(item)).map(item => item.text), [], story);
+    assert.ok(excused.length <= result.inertParses, story);
+    t.diagnostic('this Chromium reports inert parses: ' + result.inertParseReports + '; set apart: ' + excused.length + ' of ' + result.inertParses + ' inert parses with a handler');
 
     // A diagram with a syntax error is shown as its source; the rest of the message is untouched.
     assert.deepEqual(result.broken.diagrams.map(d => [d.drawn, d.failed]), [[false, true]]);
