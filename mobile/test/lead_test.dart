@@ -104,7 +104,7 @@ void main() {
     expect(find.descendant(of: passed, matching: find.text('领航')), findsOneWidget);
     expect(find.descendant(of: passed, matching: find.text('→')), findsOneWidget);
     expect(find.descendant(of: passed, matching: find.text(relayed)), findsOneWidget);
-    expect(find.descendant(of: passed, matching: find.textContaining('问题 led')), findsOneWidget);
+    expect(find.descendant(of: passed, matching: find.text('回复 · 补文档')), findsOneWidget);
     expect(find.descendant(of: find.byKey(const ValueKey('led')), matching: find.text('已处理 · 领航转过去：$relayed')), findsOneWidget);
     // The user's: a bubble of theirs, on the right.
     expect(find.descendant(of: own, matching: find.byType(UserMessage)), findsOneWidget);
@@ -115,6 +115,57 @@ void main() {
     expect(passedText.left, lessThan(width / 4));
     expect(passedText.right, lessThan(width - 40));
     expect(ownBubble.right, greaterThan(width - 40));
+    await teardown(tester);
+  });
+
+  testWidgets('on a narrow screen a passed-on answer says which card at its foot, inside its bubble: one line, a long title cut short; a tap goes back to the card', (tester) async {
+    const relayed = '用户确认 TestFlight 0.3.0 (469) 真机验收没问题。只记录验收结果，不做手动分发。';
+    const title = 'CoderFleet iOS TestFlight 只读核查：[CoderFleet iOS] 0.3.0 (469) 真机验收与分发前的最后一轮检查';
+    await openLead(tester, width: 320, prepare: (backend, named) {
+      final docs = named['docs']!;
+      backend.leadItems
+        ..clear()
+        ..add({'id': 'led', 'type': 'ask', 'kind': 'finished', 'conversationId': docs['id'], 'conversation': title,
+          'projectId': 'coderfleet', 'turnId': 'tled', 'at': '2026-11-28T10:00:00.000Z', 'asked': '真机验收怎么样？', 'quote': '', 'why': '', 'lean': '', 'options': ['我去看'], 'free': true,
+          'evidence': <Map<String, dynamic>>[], 'resolved': {'answer': relayed, 'by': 'lead', 'at': '2026-11-28T10:02:00.000Z'}})
+        // Rows between the card and its answer, so on a short screen going back to the card has to scroll.
+        ..addAll([for (var index = 0; index < 8; index++) {'id': 'n$index', 'at': '2026-11-28T10:01:00.000Z', 'type': 'user', 'text': '第 $index 句\n\n\n'}])
+        ..add({'id': 'u1', 'type': 'user', 'text': '真机确认没问题了', 'at': '2026-11-28T10:01:30.000Z'});
+    });
+    final passed = find.byKey(const ValueKey('answer:led'));
+    final footer = find.descendant(of: passed, matching: find.text('回复 · $title'));
+    expect(footer, findsOneWidget);
+    // Nothing of the card's above the bubble any more: the line between the user's words and 领航's bubble is gone.
+    expect(find.descendant(of: passed, matching: find.textContaining('真机验收怎么样')), findsNothing);
+    expect(find.descendant(of: passed, matching: find.byType(UserMessage)), findsNothing);
+    final words = tester.getRect(find.descendant(of: passed, matching: find.text(relayed)));
+    final line = tester.getRect(footer);
+    final bubble = tester.getRect(find.ancestor(of: find.text(relayed), matching: find.byWidgetPredicate((widget) => widget is Container && widget.decoration is BoxDecoration)).first);
+    final user = tester.getRect(find.ancestor(of: find.text('真机确认没问题了'), matching: find.byType(UserMessage)));
+    // Under the words, inside the bubble, below the user's message that comes before it.
+    expect(line.top, greaterThanOrEqualTo(words.bottom));
+    expect(line.left, greaterThanOrEqualTo(bubble.left));
+    expect(line.right, lessThanOrEqualTo(bubble.right));
+    expect(line.bottom, lessThanOrEqualTo(bubble.bottom));
+    expect(bubble.top, greaterThan(user.bottom));
+    expect(bubble.right, lessThanOrEqualTo(320));
+    // One quiet line, cut short.
+    final text = tester.widget<Text>(footer);
+    expect(text.maxLines, 1);
+    expect(text.overflow, TextOverflow.ellipsis);
+    expect(text.style!.fontSize, lessThan(14.5));
+    expect(line.height, lessThan(20));
+    final paragraph = tester.renderObject<RenderParagraph>(footer);
+    expect(paragraph.didExceedMaxLines, isTrue);
+    expect(tester.takeException(), isNull);
+    // On a short screen the answer is the newest row and its card is out of sight; a tap on the line goes back to the card.
+    tester.view.physicalSize = const Size(320, 640);
+    await settle(tester, 2);
+    expect(find.byKey(const ValueKey('led')), findsNothing);
+    expect(footer.hitTestable(), findsOneWidget);
+    await tester.tap(footer);
+    await settle(tester, 40);
+    expect(find.byKey(const ValueKey('led')).hitTestable(), findsOneWidget);
     await teardown(tester);
   });
 

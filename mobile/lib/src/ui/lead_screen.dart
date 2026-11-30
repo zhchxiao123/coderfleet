@@ -418,20 +418,20 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   /// the user's own is theirs, on the right; what 领航 passed on to the conversation from what the user told it is 领航's, 领航 → 会话.
   Widget _answered(LeadItem ask) {
     final resolved = ask.resolved!;
-    // A tap goes back to the card it answers.
+    if (resolved.byLead) {
+      // Which card it answers is said inside the bubble, under its words: a line above it would read as the row above's.
+      return _LeadMark(key: ValueKey('answer:${ask.id}'), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _Flow(from: _lead, to: ask.conversation, toColour: _colour(ask.projectId)),
+        _Relayed(text: resolved.answer, conversation: ask.conversation, onReplyTo: () => _jumpToAsk(ask.id)),
+      ]));
+    }
+    // Over the user's own bubble, on their side. A tap goes back to the card it answers.
     final replyTo = Tooltip(message: '跳到那句问话', child: InkWell(onTap: () => _jumpToAsk(ask.id), borderRadius: BorderRadius.circular(6),
           child: Padding(padding: const EdgeInsets.only(top: 4, bottom: 3), child: Row(mainAxisSize: MainAxisSize.min, children: [
             Text('回复 ', style: TextStyle(color: context.palette.text3, fontSize: 12)),
             _Dot(colour: _colour(ask.projectId)), const SizedBox(width: 5),
             Flexible(child: Text('${ask.conversation}：${_clip(_saidOf(ask), 40)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: context.palette.text3, fontSize: 12))),
           ]))));
-    if (resolved.byLead) {
-      return _LeadMark(key: ValueKey('answer:${ask.id}'), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _Flow(from: _lead, to: ask.conversation, toColour: _colour(ask.projectId)),
-        replyTo,
-        _Relayed(text: resolved.answer),
-      ]));
-    }
     return Column(key: ValueKey('answer:${ask.id}'), crossAxisAlignment: CrossAxisAlignment.end, children: [
       replyTo,
       UserMessage(text: resolved.answer, images: const [], cache: images),
@@ -1133,17 +1133,26 @@ class _PanelRow extends StatelessWidget {
 
 /// 领航's mark beside what it says: its words, the lines it settled, what it hands to the user.
 /// What 领航 passed on to a conversation, in its words as they went: on 领航's side, not a bubble of the user's.
+/// At its foot, one quiet line says which conversation's card it answers (回复 · 标题); a tap goes back to the card.
 class _Relayed extends StatelessWidget {
-  const _Relayed({required this.text});
+  const _Relayed({required this.text, required this.conversation, required this.onReplyTo});
   final String text;
+  final String conversation;
+  final VoidCallback onReplyTo;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
     return Container(
       margin: const EdgeInsets.only(top: 4),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      padding: const EdgeInsets.fromLTRB(12, 7, 12, 3),
       decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(12)),
-      child: SelectableText(text, style: TextStyle(color: palette.text, fontSize: 14.5, height: 1.55)));
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SelectableText(text, style: TextStyle(color: palette.text, fontSize: 14.5, height: 1.55)),
+        Tooltip(message: '跳到那句问话', child: InkWell(key: const ValueKey('replyTo'), onTap: onReplyTo, borderRadius: BorderRadius.circular(6),
+            child: Padding(padding: const EdgeInsets.only(top: 3, bottom: 4),
+                child: Text('回复 · $conversation', maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: palette.text3, fontSize: 12))))),
+      ]));
   }
 }
 
