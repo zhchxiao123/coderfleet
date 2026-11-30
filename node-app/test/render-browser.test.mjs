@@ -42,11 +42,11 @@ const HOSTILE = [
 const BROKEN = '前一段正文。\n\n```mermaid\nflowchart LR\n    A --> \n    B[[[ --> C\n```\n\n后一段正文，$x^2$ 照常。';
 const PLAIN = '```js\nconst price = "$5 and $x$";\n```\n\n行内 `$y$`，公式 $m = \\min(a, b)$，块\n$$M \\le 3m + 1$$';
 
-/** The page: the App's scripts in order, then the check below, which leaves its findings in <pre id="result">. */
-function page(dir) {
+/** The page: the App's scripts in order, then the check below (or [script]), which leaves its findings in <pre id="result">. */
+function page(dir, script = check) {
   const csp = /<meta http-equiv="Content-Security-Policy"[^>]*>/.exec(readFileSync(join(ui, 'index.html'), 'utf8'))[0];
   writeFileSync(join(dir, 'cases.js'), `window.CASES = ${JSON.stringify({ SEQUENCE_REPLY, FLOWCHART, WIDE, HOSTILE, BROKEN, PLAIN })};`);
-  writeFileSync(join(dir, 'check.js'), `(${check})();`);
+  writeFileSync(join(dir, 'check.js'), `(${script})();`);
   const scripts = ['vendor/katex/katex.min.js', 'js/core.js', 'js/markdown.js', 'js/diagram.js', 'js/stream.js'];
   writeFileSync(join(dir, 'page.html'), `<!DOCTYPE html><html><head><meta charset="utf-8">${csp}
 <base href="${pathToFileURL(ui).href}">
@@ -200,6 +200,40 @@ function check() {
   })().catch(error => { document.getElementById('result').textContent = JSON.stringify({ crash: String(error?.stack ?? error) }); });
 }
 
+/**
+ * Runs in the page, for the diagnostic test below: one step at a time, each followed by a pause, so a
+ * CSP violation can be put down to the step it came in. Steps: parsing in an inert DOMParser document
+ * (as Mermaid's sanitizer does) without and with an inline handler, then the App drawing HOSTILE-2
+ * (the flowchart whose label has one) and HOSTILE-6 (a sequence diagram with one) on their own.
+ * Only step names and what was blocked are kept, never the page's content.
+ */
+function sourceProbe() {
+  let step = 'before the first step';
+  const steps = [];
+  const where = node => node instanceof Element ? node.localName + (node.isConnected ? '' : ' (detached)') : node === document ? 'document' : String(node);
+  document.addEventListener('securitypolicyviolation', event => steps.find(item => item.name === step)?.violations.push(event.violatedDirective + ' | ' + where(event.target)));
+  const blocks = [...window.CASES.HOSTILE.matchAll(/```mermaid\n[\s\S]*?```/g)].map(match => match[0]);
+  const pause = () => new Promise(resolve => setTimeout(resolve, 600));
+  const settled = async () => { for (let i = 0; i < 600 && document.querySelector('.diagram.pending'); i += 1) await new Promise(resolve => setTimeout(resolve, 50)); };
+  const draw = async block => { document.getElementById('out').append(CF.h('div.assistant', CF.markdown(block))); await settled(); };
+  const run = async (name, action) => {
+    step = name;
+    const item = { name, violations: [] };
+    steps.push(item);
+    try { await action(); } catch (error) { item.error = String(error?.message ?? error).split('\n')[0]; }
+    await pause();
+  };
+  (async () => {
+    await run('parse without a handler', () => new DOMParser().parseFromString('<p>一</p>', 'text/html'));
+    await run('parse <img onerror> without src', () => new DOMParser().parseFromString('<img onerror="window.pwned=11">', 'text/html'));
+    await run('parse <img src onerror>, as in HOSTILE-2', () => new DOMParser().parseFromString('<img src=x onerror=window.pwned=12>', 'text/html'));
+    await run('App draws HOSTILE-2 alone', () => draw(blocks[1]));
+    await run('App draws HOSTILE-6 alone', () => draw(blocks[5]));
+    step = 'after the last step';
+    document.getElementById('result').textContent = JSON.stringify({ steps, pwned: window.pwned ?? null });
+  })().catch(error => { document.getElementById('result').textContent = JSON.stringify({ crash: String(error) }); });
+}
+
 test('Mermaid and formulas in a real Chromium: drawn, strict, falling back to source, not widening a narrow message', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'cf-render-'));
   try {
@@ -265,4 +299,22 @@ test('Mermaid and formulas in a real Chromium: drawn, strict, falling back to so
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// Not a check: it only reports, step by step, which of the probe's steps a CSP violation came in on
+// (see sourceProbe), to find where #153's one on CI's Chromium comes from. It fails only if the page
+// left no result.
+test('diagnostic: which step a CSP violation comes in on (inert parse, or the App drawing a hostile diagram)', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cf-render-probe-'));
+  try {
+    const dom = execFileSync(binary, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--window-size=900,2000',
+      '--virtual-time-budget=60000', '--dump-dom', pathToFileURL(page(dir, sourceProbe)).href], { encoding: 'utf8', timeout: 110000, stdio: ['ignore', 'pipe', 'ignore'] });
+    const json = /<pre id="result">([\s\S]*?)<\/pre>/.exec(dom)?.[1];
+    assert.ok(json, 'the page left no result');
+    const result = JSON.parse(json.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+    assert.equal(result.crash, undefined, result.crash);
+    t.diagnostic('csp-probe: Chromium ' + execFileSync(binary, ['--version'], { encoding: 'utf8' }).trim());
+    for (const item of result.steps) t.diagnostic('csp-probe: ' + item.name + ' → ' + (item.violations.length ? item.violations.join('; ') : 'no violation') + (item.error ? ' (step error: ' + item.error + ')' : ''));
+    t.diagnostic('csp-probe: handler ran: ' + (result.pwned !== null));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
