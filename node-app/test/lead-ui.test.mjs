@@ -737,6 +737,18 @@ test('everything on 领航\'s side says whose words go to whom; what the user sa
   assert.deepEqual(flows([{ ...did('d1'), action: 'answer', undo: 'x' }]), ['免密登录⇄领航']);
 });
 
+test('a reply of 领航 holds its 怎么判断的 and is the only line lifted by the hover shadow', () => {
+  const { CF } = loadThread();
+  const nodes = CF.lead.thread([{ id: 'l1', type: 'lead', text: '都停着', run: 'r1', at: '2026-11-30T01:00:05Z' }]).filter(Boolean);
+  assert.equal(nodes.length, 1);
+  assert.equal(nodes[0].classList.contains('lead-msg'), true);
+  assert.ok(nodes[0].one('lead-why-toggle'));
+  // Only a reply is lifted under the pointer: a card (it has its own raised bar) and the settled lines are not.
+  assert.equal(nodes[0].classList.contains('reply'), true);
+  const others = CF.lead.thread([{ ...asks.merged, id: 'f1', resolved: null }, seen('s1')]).filter(Boolean);
+  assert.equal(others.map(node => [node.classList.contains('lead-msg'), node.classList.contains('reply')].join()).join(' | '), 'true,false | true,false');
+});
+
 test('a 领航 → conversation line keeps 领航 on one line and lets the conversation\'s name give way; the task, its files and 打开对话 stay', () => {
   const { CF } = loadThread();
   const task = '结合随附《CoderFleet Agent Run Event System》设计，核对仓库实际实现，交一份完整、可落地的实施方案。只读仓库、只交结论和方案（可直接在回复里交付），不改文件/业务代码。';
