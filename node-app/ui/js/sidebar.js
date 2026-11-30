@@ -147,6 +147,36 @@
     return node;
   }
 
+  // Folding slides the rows' height and turns the chevron together. Only the part the sidebar can show moves:
+  // a long section opens to the sidebar's height and the rest is simply there, so 75 rows open as fast as 5.
+  const FOLD_MS = 260;
+  const FOLD_EASE = 'cubic-bezier(0.3, 0.7, 0.2, 1)';
+  const still = () => typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reach = rows => Math.min(rows.scrollHeight, rows.closest('.sidebar-scroll')?.clientHeight || rows.scrollHeight);
+  const slide = (rows, chev, opening) => {
+    const full = reach(rows);
+    const open = { height: full + 'px', opacity: 1 }, shut = { height: '0px', opacity: 0 };
+    rows.style.overflow = 'hidden';
+    const run = rows.animate(opening ? [shut, open] : [open, shut], { duration: FOLD_MS, easing: FOLD_EASE, fill: opening ? 'none' : 'forwards' });
+    chev?.animate([{ transform: opening ? 'rotate(-90deg)' : 'none' }, { transform: opening ? 'none' : 'rotate(-90deg)' }],
+      { duration: FOLD_MS, easing: FOLD_EASE, fill: 'forwards' });
+    return run.finished.catch(() => {}).finally(() => { rows.style.overflow = ''; });
+  };
+  /** Closes the section under `head` with the slide, then calls `done` (which redraws it closed). */
+  const fold = (head, done) => {
+    const rows = head.nextElementSibling;
+    if (!rows?.animate || still()) return done();
+    head.querySelector('.chev').style.opacity = '1';
+    void slide(rows, head.querySelector('.chev'), false).then(done);
+  };
+  /** After the redraw that opened section `key`, slides its rows in. */
+  const unfold = key => {
+    if (still()) return;
+    const part = document.querySelector('.conv-section[data-section="' + key + '"]');
+    const rows = part?.querySelector('.conv-rows');
+    if (rows?.animate) void slide(rows, part.querySelector('.chev'), true);
+  };
+
   function section(key, label, items, render, closed) {
     const head = h('button.conv-section-head.' + key + (closed ? '.folded' : ''), {
       'aria-expanded': String(!closed),
@@ -155,7 +185,7 @@
         set.has(key) ? set.delete(key) : set.add(key);
         write(FOLDED_KEY, [...set]);
         if (key === 'archived' && closed) void CF.app.refreshArchived();
-        CF.app.rerender();
+        if (closed) { CF.app.rerender(); unfold(key); } else fold(head, () => CF.app.rerender());
       } },
     }, key === 'waiting' || key === 'running' ? h('span.pip') : null, h('span.name', label),
       items ? h('span.count', String(items.length)) : null, h('span.chev', CF.icon('down', 11)));
