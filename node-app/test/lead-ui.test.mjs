@@ -761,7 +761,10 @@ test('a 领航 → conversation line keeps 领航 on one line and lets the conve
   assert.match(rule('.lead-flow .end'), /flex: none;.*white-space: nowrap/);
   assert.match(rule('.lead-flow .end.conv'), /flex: 0 1 auto; min-width: 0/);
   assert.match(rule('.lead-flow .lead-ref'), /min-width: 0; max-width: 100%/);
-  assert.match(rule('.lead-ref .name'), /text-overflow: ellipsis; white-space: nowrap/);
+  assert.match(rule('.lead-flow .lead-ref .name, .lead-panel-card .head .lead-ref .name'), /text-overflow: ellipsis; white-space: nowrap/);
+  // Elsewhere a long name wraps: no rule makes every name one line (the drawer's ✕ stays in its row, a name in 领航's words is not cut).
+  assert.equal(css.split('\n').some(text => /^\.lead-ref \.name\b/.test(text)), false);
+  assert.match(rule('.lead-drawer .tags .lead-ref'), /min-width: 0/);
 });
 
 test('a card waved off with 我知道了 does not count in 等你 N, and its bar still opens it to be answered', async () => {
