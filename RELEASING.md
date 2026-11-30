@@ -12,7 +12,7 @@ scripts/release.sh 0.2.1
 
 它会依次：
 
-1. 把 `node-app/package.json`、`node-app/package-lock.json` 和 `mobile/pubspec.yaml` 的版本号改成 `0.2.1`；
+1. 把 `node-app/package.json`、`node-app/package-lock.json` 和 `mobile/pubspec.yaml` 的版本号改成 `0.2.1`；`pubspec.yaml` 的构建号（`+` 后面）写成发版提交在 `main` 上的提交数（见下面「不跟着一起走的版本号」）；
 2. 提交 `chore: release App 0.2.1`，打标签 `app-v0.2.1`；
 3. 确认后推送 `main` 和标签（加 `--yes` 不再询问）。
 
@@ -57,6 +57,7 @@ scripts/release.sh 0.2.1
 
 - **机器助手**（`node-app/helper/package.json`）有自己的版本号。它变了，用户那边才会出现「升级到 …」；只在机器助手本身有改动时才升。
 - **`v0.1.x` 标签**是已经停止维护的 Python 版，App 的标签一律以 `app-v` 开头。
+- **iOS 构建号**（`mobile/pubspec.yaml` 里 `+` 后面的数字）：App Store Connect 不收已经用过的构建号，所以 `release.sh` 写入发版提交的提交数（`git rev-list --count`），它沿 `main` 只增不减；比现有的小时脚本会停下。同一个版本要再传一次 TestFlight 时，上传前用 `--build-number` 给一个更大的数。Android 的构建号由 CI 给（运行编号），不用这个数。
 
 ## 发完检查
 

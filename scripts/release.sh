@@ -21,15 +21,20 @@ git rev-parse -q --verify "refs/tags/$tag" >/dev/null && fail "tag $tag already 
 current=$(node -p "require('./node-app/package.json').version")
 [ "$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -1)" = "$version" ] && [ "$current" != "$version" ] \
   || fail "$version is not higher than the current $current"
+# iOS build number: App Store Connect refuses a build number it already has, so it
+# is the number of commits up to the release commit made below, which only grows
+# along main. CI gives each Android build its own (github.run_number).
+build=$(( $(git rev-list --count HEAD) + 1 ))
+previous=$(sed -n 's/^version: *[^+]*+\([0-9]*\).*/\1/p' mobile/pubspec.yaml)
+[ "$build" -gt "${previous:-0}" ] || fail "build number $build is not higher than the current ${previous:-0}"
 
 (cd node-app && npm version "$version" --no-git-tag-version --allow-same-version >/dev/null)
-# The build number only has to exist; CI gives each Android build its own.
-sed -i.bak "s/^version: .*/version: $version+1/" mobile/pubspec.yaml && rm mobile/pubspec.yaml.bak
+sed -i.bak "s/^version: .*/version: $version+$build/" mobile/pubspec.yaml && rm mobile/pubspec.yaml.bak
 
 git add node-app/package.json node-app/package-lock.json mobile/pubspec.yaml
 git commit -q -m "chore: release App $version"
 git tag "$tag"
-echo "Committed and tagged $tag ($current → $version)."
+echo "Committed and tagged $tag ($current → $version, build $build)."
 
 if [ "$yes" != --yes ]; then
   read -r -p "Push main and $tag now? CI will publish the release. [y/N] " answer
