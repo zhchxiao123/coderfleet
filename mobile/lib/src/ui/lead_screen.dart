@@ -419,7 +419,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   Widget _answered(LeadItem ask) {
     final resolved = ask.resolved!;
     if (resolved.byLead) {
-      // Which card it answers is said inside the bubble, under its words: a line above it would read as the row above's.
+      // Which card it answers is said right under the bubble, outside it: a line above it would read as the row above's.
       return _LeadMark(key: ValueKey('answer:${ask.id}'), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         _Flow(from: _lead, to: ask.conversation, toColour: _colour(ask.projectId)),
         _Relayed(text: resolved.answer, conversation: ask.conversation, onReplyTo: () => _jumpToAsk(ask.id)),
@@ -1133,7 +1133,8 @@ class _PanelRow extends StatelessWidget {
 
 /// 领航's mark beside what it says: its words, the lines it settled, what it hands to the user.
 /// What 领航 passed on to a conversation, in its words as they went: on 领航's side, not a bubble of the user's.
-/// At its foot, one quiet line says which conversation's card it answers (回复 · 标题); a tap goes back to the card.
+/// Right under the bubble, outside it and touching its bottom edge, one quiet line says which conversation's card it
+/// answers (回复 · 标题); a tap goes back to the card. Inside the bubble are only the words that went.
 class _Relayed extends StatelessWidget {
   const _Relayed({required this.text, required this.conversation, required this.onReplyTo});
   final String text;
@@ -1142,17 +1143,18 @@ class _Relayed extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return Container(
-      margin: const EdgeInsets.only(top: 4),
-      padding: const EdgeInsets.fromLTRB(12, 7, 12, 3),
-      decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(12)),
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        SelectableText(text, style: TextStyle(color: palette.text, fontSize: 14.5, height: 1.55)),
-        Tooltip(message: '跳到那句问话', child: InkWell(key: const ValueKey('replyTo'), onTap: onReplyTo, borderRadius: BorderRadius.circular(6),
-            child: Padding(padding: const EdgeInsets.only(top: 3, bottom: 4),
-                child: Text('回复 · $conversation', maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: palette.text3, fontSize: 12))))),
-      ]));
+    return Padding(padding: const EdgeInsets.only(top: 4), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Container(
+        key: const ValueKey('relayed'),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(12)),
+        child: SelectableText(text, style: TextStyle(color: palette.text, fontSize: 14.5, height: 1.55))),
+      // Indented like the words above it, so it reads as this bubble's and not the next row's.
+      Tooltip(message: '跳到那句问话', child: InkWell(key: const ValueKey('replyTo'), onTap: onReplyTo, borderRadius: BorderRadius.circular(6),
+          child: Padding(padding: const EdgeInsets.fromLTRB(12, 2, 12, 2),
+              child: Text('回复 · $conversation', maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: palette.text3, fontSize: 12))))),
+    ]));
   }
 }
 

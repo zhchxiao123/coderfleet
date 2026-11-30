@@ -105,6 +105,10 @@ void main() {
     expect(find.descendant(of: passed, matching: find.text('→')), findsOneWidget);
     expect(find.descendant(of: passed, matching: find.text(relayed)), findsOneWidget);
     expect(find.descendant(of: passed, matching: find.text('回复 · 补文档')), findsOneWidget);
+    // Under 领航's bubble, outside it: not inside, not above.
+    final relayedBubble = find.descendant(of: passed, matching: find.byKey(const ValueKey('relayed')));
+    expect(find.descendant(of: relayedBubble, matching: find.text('回复 · 补文档')), findsNothing);
+    expect(tester.getRect(find.text('回复 · 补文档')).top, greaterThanOrEqualTo(tester.getRect(relayedBubble).bottom));
     expect(find.descendant(of: find.byKey(const ValueKey('led')), matching: find.text('已处理 · 领航转过去：$relayed')), findsOneWidget);
     // The user's: a bubble of theirs, on the right.
     expect(find.descendant(of: own, matching: find.byType(UserMessage)), findsOneWidget);
@@ -118,7 +122,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('on a narrow screen a passed-on answer says which card at its foot, inside its bubble: one line, a long title cut short; a tap goes back to the card', (tester) async {
+  testWidgets('on a narrow screen a passed-on answer says which card right under its bubble, outside it: one line, a long title cut short; a tap goes back to the card', (tester) async {
     const relayed = '用户确认 TestFlight 0.3.0 (469) 真机验收没问题。只记录验收结果，不做手动分发。';
     const title = 'CoderFleet iOS TestFlight 只读核查：[CoderFleet iOS] 0.3.0 (469) 真机验收与分发前的最后一轮检查';
     await openLead(tester, width: 320, prepare: (backend, named) {
@@ -140,13 +144,18 @@ void main() {
     expect(find.descendant(of: passed, matching: find.byType(UserMessage)), findsNothing);
     final words = tester.getRect(find.descendant(of: passed, matching: find.text(relayed)));
     final line = tester.getRect(footer);
-    final bubble = tester.getRect(find.ancestor(of: find.text(relayed), matching: find.byWidgetPredicate((widget) => widget is Container && widget.decoration is BoxDecoration)).first);
+    final bubble = tester.getRect(find.descendant(of: passed, matching: find.byKey(const ValueKey('relayed'))));
     final user = tester.getRect(find.ancestor(of: find.text('真机确认没问题了'), matching: find.byType(UserMessage)));
-    // Under the words, inside the bubble, below the user's message that comes before it.
-    expect(line.top, greaterThanOrEqualTo(words.bottom));
+    // The bubble holds only the words; the line is not inside it.
+    expect(find.descendant(of: find.byKey(const ValueKey('relayed')), matching: find.text(relayed)), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('relayed')), matching: find.text('回复 · $title')), findsNothing);
+    expect(words.bottom, lessThanOrEqualTo(bubble.bottom));
+    // Outside the bubble, below its bottom edge and close to it, starting within the bubble's span: the bubble's own line.
+    expect(line.top, greaterThanOrEqualTo(bubble.bottom));
+    expect(line.top - bubble.bottom, lessThanOrEqualTo(4));
     expect(line.left, greaterThanOrEqualTo(bubble.left));
-    expect(line.right, lessThanOrEqualTo(bubble.right));
-    expect(line.bottom, lessThanOrEqualTo(bubble.bottom));
+    expect(line.left, lessThan(bubble.right));
+    expect(line.right, lessThanOrEqualTo(320));
     expect(bubble.top, greaterThan(user.bottom));
     expect(bubble.right, lessThanOrEqualTo(320));
     // One quiet line, cut short.
