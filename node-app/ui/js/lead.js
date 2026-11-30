@@ -10,9 +10,12 @@
   let host = null;
   let parts = null;
   let shown = '';
-  // What waits for the user stays the same node across redraws: options being picked, a quote left open.
-  const cards = new Map();
+  // Lines whose 依据 is open. What waits for the user keeps across redraws: the card open in the drawer ('' for none),
+  // the options picked on a card's questions (ask id → question → labels), and runs of settled lines unfolded (by their first line).
   const opened = new Set();
+  let drawer = '';
+  const picks = new Map();
+  const groups = new Set();
   let watching = 0;
   // What the user typed and attached and has not sent yet, per backend: the page is built again on every visit.
   const drafts = new Map();
@@ -195,58 +198,157 @@
   }
 
   const LEADS = { approval: '要做一个操作，等批准：', question: '问你：', finished: '停下来等你：' };
-  /** Something 领航 hands to the user: said as a message, answered by a tap or by a sentence in the box below. */
-  function askNode(item) {
-    // Written before the answer was kept apart from the question.
-    const old = item.kind === 'finished' && item.quote === undefined;
-    const quote = old ? item.asked : item.quote || '';
-    const body = [
-      h('p', ref(item, item.conversation), ' ', (LEADS[item.kind] || '') + (old ? item.why : item.asked)),
-      !old && item.why ? h('p.mine', item.why) : null,
-      item.lean ? h('p.mine', item.lean) : null,
-      quote ? h('details', h('summary', '它的原话'), h('div.quote', CF.markdown(quote))) : null,
-      turnFiles(item),
-      item.evidence.length && !item.run ? h('details', h('summary', '我看了项目里 ' + item.evidence.length + ' 处'), h('dl.lead-more', evidence(item.evidence))) : null,
-    ];
-    if (item.resolved) {
-      return h('div.lead-say.closed', { dataset: { project: item.projectId } }, body,
-        h('p.answered', item.resolved.by === 'user' ? '你说：' + item.resolved.answer : '已经在对话里处理了'));
-    }
-    const kept = cards.get(item.id);
-    if (kept) return kept;
-    const answer = (button, input) => CF.busy(button, async () => { await CF.api('POST', 'lead/asks/' + item.id, input); await CF.lead.refresh(); });
-    let controls;
-    if (item.questions?.length) {
-      const answers = new Map();
-      const submit = h('button.btn.primary.small', { disabled: true, on: { click: () => answer(submit, { answers: Object.fromEntries(answers) }) } }, '提交回答');
-      controls = [item.questions.map(question => {
-        const picked = new Set();
-        const buttons = question.options.map(option => h('button.option', { title: option.description || '', dataset: { label: option.label }, on: { click: () => {
-          if (!question.multiSelect) picked.clear();
-          picked.has(option.label) ? picked.delete(option.label) : picked.add(option.label);
-          for (const button of buttons) button.classList.toggle('on', picked.has(button.dataset.label));
-          if (picked.size) answers.set(question.question, [...picked].join(', ')); else answers.delete(question.question);
-          submit.disabled = answers.size !== item.questions.length;
-        } } }, option.label));
-        return h('div.question', h('p', question.question), h('div.options', buttons));
-      }), h('div.quick', submit)];
-    } else {
-      controls = h('div.quick',
-        // Its own view is carried out by telling it so, like any other sentence to it.
-        item.free && item.lean ? h('button.option', { on: { click: event => CF.busy(event.currentTarget, () => CF.lead.say('「' + item.conversation + '」这件按你说的办')) } }, '按你说的办') : null,
-        item.options.map(option => { const button = h('button.option', { on: { click: () => answer(button, { answer: option }) } }, option); return button; }));
-    }
-    const node = h('div.lead-say', { dataset: { project: item.projectId } }, body, controls);
-    cards.set(item.id, node);
-    return node;
+  const KINDS = { approval: '要你批准', question: '要你回答', finished: '要你定', job: '要你定合并', failed: '这一轮失败了' };
+  const MARKS = { approval: '⌘', question: '?', finished: '?', job: '⇡', failed: '!' };
+  const MINE = '我去看';
+  /** A line said in a bubble: what a card's words read as without markdown, one line. */
+  const plain = text => String(text ?? '').replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim();
+  /** 领航 says something: its mark on the left, what it says on the right. */
+  const leadMsg = (...body) => h('div.lead-msg', h('span.lead-av', CF.icon('spark', 14)), h('div.lead-body', body));
+  // Written before the answer was kept apart from the question: `why` held what waits, `asked` the conversation's words.
+  const legacy = item => item.kind === 'finished' && item.quote === undefined;
+  const askedOf = item => legacy(item) ? item.why : item.asked;
+  const quoteOf = item => legacy(item) ? item.asked : item.quote || '';
+  const whyOf = item => legacy(item) ? '' : item.why;
+  /** Every question has 领航's view: its first option is the one it would pick. */
+  const leaning = item => item.questions?.length > 0 && item.type === 'ask' && item.kind !== 'question' && item.questions.every(question => question.lean);
+
+  const answer = (button, item, input) => CF.busy(button, async () => {
+    await CF.api('POST', 'lead/asks/' + item.id, input);
+    if (drawer === item.id) closeDrawer();
+    await CF.lead.refresh();
+  });
+  const chosen = item => { if (!picks.has(item.id)) picks.set(item.id, new Map()); return picks.get(item.id); };
+  const pickedAnswers = item => Object.fromEntries([...chosen(item)].filter(([, labels]) => labels.size).map(([question, labels]) => [question, [...labels].join(', ')]));
+
+  /** A card's questions, to pick from: a click redraws the drawer from `picks`, so a redraw of the page keeps them. */
+  function questionList(item) {
+    const picked = chosen(item);
+    return h('div.lead-questions', item.questions.map(question => {
+      const labels = picked.get(question.question) ?? new Set();
+      return h('div.question',
+        question.header ? h('small.lead-q-head', question.header) : null,
+        h('p', question.question),
+        question.lean ? h('div.lead-q-lean', h('b', '我倾向'), ' ', question.lean) : null,
+        // Answered already: what was asked stays to read, nothing to pick any more.
+        h('div.options', question.options.map((option, index) => h('button.option' + (labels.has(option.label) ? '.on' : ''), {
+          title: option.description || '', disabled: Boolean(item.resolved) || null, on: { click: () => {
+            const next = new Set(question.multiSelect ? labels : []);
+            labels.has(option.label) ? next.delete(option.label) : next.add(option.label);
+            picked.set(question.question, next);
+            renderDrawer();
+          } } }, option.label, question.lean && index === 0 ? h('span.lead-q-mine', '建议') : null))),
+        question.options.some(option => option.description) ? h('ul.lead-q-notes', question.options.filter(option => option.description).map(option => h('li', h('b', option.label), '：', option.description))) : null);
+    }));
   }
+
+  /** What the user can do about a card: in the bubble (`full` false) the quick ones, in the drawer all of them. */
+  function controls(item, full) {
+    const options = item.options.filter(option => option !== MINE);
+    const mine = item.options.includes(MINE) ? h('button.btn.ghost.small', { on: { click: event => answer(event.currentTarget, item, { answer: MINE }) } }, MINE) : null;
+    const asOptions = list => list.map((option, index) => h('button.btn.small' + (index === 0 ? '.primary' : ''), { on: { click: event => answer(event.currentTarget, item, { answer: option }) } }, option));
+    // Its own view is carried out by telling it so, like any other sentence to it; with questions, by picking what it leans to.
+    const follow = leaning(item)
+      ? h('button.btn.small', { on: { click: event => answer(event.currentTarget, item, { answers: Object.fromEntries(item.questions.map(question => [question.question, question.options[0].label])) }) } }, '都按你说的办')
+      : item.free && item.lean && !item.questions?.length ? h('button.btn.small', { on: { click: event => CF.busy(event.currentTarget, () => CF.lead.say('「' + item.conversation + '」这件按你说的办')) } }, '按你说的办') : null;
+    const questions = item.questions ?? [];
+    if (!questions.length) return h('div.lead-actions', follow, asOptions(options), mine);
+    // One question with one answer is picked right where it is asked.
+    if (!full && questions.length === 1 && !questions[0].multiSelect) {
+      const [question] = questions;
+      return h('div.lead-actions', question.options.map(option => h('button.btn.small', { title: option.description || '', on: { click: event => answer(event.currentTarget, item, { answers: { [question.question]: option.label } }) } }, option.label)), follow, mine);
+    }
+    if (!full) return h('div.lead-actions', h('button.btn.small.primary', { on: { click: () => openDrawer(item.id) } }, '逐件定（' + questions.length + ' 件）'), follow, asOptions(options), mine);
+    const answers = pickedAnswers(item);
+    const ready = Object.keys(answers).length === questions.length;
+    return h('div.lead-actions', mine, asOptions(options), follow,
+      h('button.btn.small.primary', { disabled: !ready || null, on: { click: event => answer(event.currentTarget, item, { answers: pickedAnswers(item) }) } }, '提交' + (questions.length > 1 ? '（' + Object.keys(answers).length + '/' + questions.length + '）' : '')));
+  }
+
+  /** The bar under a card's line: whose it is and where it stands; it opens the whole card. */
+  function bar(item) {
+    const resolved = item.resolved;
+    const state = resolved ? (resolved.by === 'user' ? '已处理 · 你说：' + resolved.answer : '已经在对话里处理了')
+      : [KINDS[item.kind], item.questions?.length ? item.questions.length + ' 件待定' : '', item.evidence?.length ? '我查了 ' + item.evidence.length + ' 处' : '', '点开看全文'].filter(Boolean).join(' · ');
+    return h('button.lead-bar' + (resolved ? '.done' : ''), { 'aria-haspopup': 'dialog', on: { click: () => openDrawer(item.id) } },
+      h('span.mark' + (resolved ? '.done' : item.kind === 'failed' ? '.bad' : '.wait'), resolved ? '✓' : MARKS[item.kind] || '?'),
+      h('span.lines', h('b', dot(item.projectId), h('span.name', item.conversation)), h('small', state)), h('span.go', '›'));
+  }
+
+  /** Something 领航 hands to the user: a line in its words, the bar that opens it whole, and what can be answered right there. */
+  function askNode(item) {
+    const resolved = item.resolved;
+    const why = whyOf(item);
+    return [
+      leadMsg(
+        h('p.lead-said', ref(item, item.conversation), ' ', (LEADS[item.kind] || '') + clip(plain(askedOf(item)), 140)),
+        why && !resolved ? h('p.lead-reason', clip(plain(why), 140)) : null,
+        turnFiles(item),
+        bar(item),
+        resolved ? null : controls(item, false)),
+      // The user's answer reads as theirs.
+      resolved?.by === 'user' && resolved.answer ? h('div.user-msg', h('div.bubble', resolved.answer)) : null,
+    ];
+  }
+
+  /** The card open in the drawer, whole: what waits, why, 领航's view, the questions, the conversation's words, how 领航 got there. */
+  function drawerBody(item) {
+    const resolved = item.resolved;
+    const why = whyOf(item);
+    const quote = quoteOf(item);
+    const section = (title, ...body) => h('section', h('h4', title), body);
+    return [
+      h('div.dh',
+        h('div.tags', h('span.lead-tag-k' + (resolved ? '.done' : '.wait'), resolved ? '已处理' : KINDS[item.kind] || '等你'), ref(item, item.conversation),
+          h('button.btn.ghost.small.x', { title: '关上（Esc）', 'aria-label': '关上', on: { click: closeDrawer } }, '✕')),
+        h('div.headline', (LEADS[item.kind] || ''), words(askedOf(item)))),
+      h('div.db',
+        why ? section(resolved ? '当时为什么问你' : '为什么问你', h('p', why)) : null,
+        item.lean ? section('我的倾向', h('p', item.lean)) : null,
+        item.questions?.length ? section(resolved ? '当时要你定的' : '要你定的', questionList(item)) : null,
+        quote ? section('它的原话', h('div.quote', CF.markdown(quote))) : null,
+        item.evidence?.length && !item.run ? section('我看了项目里 ' + item.evidence.length + ' 处', h('dl.lead-more', evidence(item.evidence))) : null,
+        process(item)),
+      h('div.df', resolved ? h('span.answered', resolved.by === 'user' ? '你说：' + resolved.answer : '已经在对话里处理了') : controls(item, true)),
+    ];
+  }
+  function openDrawer(id) { drawer = id; renderDrawer(); }
+  function closeDrawer() { drawer = ''; renderDrawer(); }
+  function renderDrawer() {
+    if (!parts?.drawer) return;
+    const item = drawer ? view()?.items.find(entry => entry.id === drawer && entry.type === 'ask') : undefined;
+    if (!item) drawer = '';
+    // Redrawn on every pick and every change of the thread: the same card stays where it was scrolled to.
+    const scrolled = item && parts.drawer.dataset.ask === item.id ? parts.drawer.querySelector('.db')?.scrollTop ?? 0 : 0;
+    parts.mask.hidden = !item;
+    parts.drawer.hidden = !item;
+    parts.drawer.dataset.ask = item?.id ?? '';
+    parts.drawer.replaceChildren(...(item ? drawerBody(item) : []));
+    if (!item) return;
+    const body = parts.drawer.querySelector('.db');
+    if (body) body.scrollTop = scrolled;
+    // The button pressed went with the redraw: focus stays in the drawer, so Esc still closes it.
+    if (!parts.drawer.contains(document.activeElement)) parts.drawer.focus({ preventScroll: true });
+  }
+
+  /** Lines 领航 settled by itself, in a row: one is said as it is; more are one sentence, unfolded on a click. */
+  function settled(list) {
+    if (list.length === 1) return leadMsg(itemNode(list[0]), process(list[0]));
+    const key = list[0].id;
+    const open = groups.has(key);
+    return leadMsg(h('p.lead-quiet', '这期间我自己办了 ' + list.length + ' 件，没有要你管的。',
+      h('button.lead-link', { 'aria-expanded': String(open), on: { click: () => { open ? groups.delete(key) : groups.add(key); render(true); } } }, open ? '收起' : '看是哪几件')),
+      open ? list.map(item => [itemNode(item), process(item)]) : null);
+  }
+  /** A line that leaves nothing to the user: nothing can be taken back any more, and nothing was (what was taken back stays in sight). */
+  const quiet = item => Boolean(item) && (item.type === 'seen' || item.type === 'did' && !item.undo && !item.undone);
 
   /** Files the user gave 领航, as in a conversation: thumbnails for images, a chip for the rest. */
   const attachmentList = paths => paths?.length ? h('div.user-images', paths.map(path => CF.isImageUpload(path) ? CF.uploadThumb(null, path) : CF.fileChip(CF.uploadName(path), CF.uploadSize(path)))) : null;
 
   function itemNode(item) {
     if (item.type === 'user') return h('div.user-msg', attachmentList(item.attachments), item.text ? h('div.bubble', item.text) : null);
-    if (item.type === 'lead') return words(item.text);
+    if (item.type === 'lead') return leadMsg(words(item.text));
     if (item.type === 'note') return h('div.turn-note', item.text);
     if (item.type === 'did') return didRow(item);
     if (item.type === 'seen') return note(item, ['「', item.conversation, '」做完了，我看过，没有留事情给你'], turnFiles(item));
@@ -331,19 +433,20 @@
     parts.updateSend();
     const text = JSON.stringify(state);
     if (!force && text === shown) return;
+    renderDrawer();
     shown = text;
     const { transcript, inner, notice, textarea, watch } = parts;
     watch.replaceChildren(watchPanel(state) ?? '');
     const atEnd = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80;
-    for (const id of cards.keys()) if (!state.items.some(item => item.id === id && !item.resolved)) cards.delete(id);
+    for (const id of picks.keys()) if (!state.items.some(item => item.id === id && !item.resolved)) picks.delete(id);
     // A run still going on is read again once the thread has moved on.
     for (const [id, run] of runs) if (run.live) runs.delete(id);
     inner.replaceChildren(
       state.items.length ? null : h('div.lead-hello', h('span.glyph', CF.icon('spark', 22)), h('h2', '领航'),
         h('p', state.enabled ? '现在没有要你定的事。哪个对话停下来等你，我先看；我定不了的，会在这里跟你说。'
           : '你同时开着好几个对话的时候，它替你盯着：能定的小事它定，拿不准的、删除推送这类要紧的，它拿来问你。它自己不改代码。')),
-      ...state.items.filter(item => !only || !item.projectId || item.projectId === only).flatMap(item => [itemNode(item), process(item)]),
-      state.draft ? words(state.draft) : null,
+      ...thread(state.items.filter(item => !only || !item.projectId || item.projectId === only)),
+      state.draft ? leadMsg(words(state.draft)) : null,
       state.working !== null && !state.draft ? h('div.running-status', h('span.orb'),
         h('span.shimmer', state.step ? '领航' + state.step + '…' : '领航在看' + (state.working ? '「' + state.working + '」' : '') + '…')) : null);
     if (atEnd) transcript.scrollTop = transcript.scrollHeight;
@@ -360,11 +463,29 @@
     textarea.disabled = !state.configured;
   }
 
+  /** The thread's nodes: cards whole (how 领航 got there is in the drawer), lines 领航 settled by itself in runs, the rest with how they came about. */
+  function thread(items) {
+    const nodes = [];
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index];
+      if (quiet(item)) {
+        const list = [item];
+        while (quiet(items[index + 1])) list.push(items[++index]);
+        nodes.push(settled(list));
+      } else nodes.push(itemNode(item), item.type === 'ask' ? null : process(item));
+    }
+    return nodes.flat();
+  }
+
   CF.lead = {
     /** What goes under a thread line: how its run went (null for a line without one). */
     process,
     /** The list of followed conversations above the thread (null when 领航 is off). */
     watchPanel,
+    /** The thread's nodes for these lines, as the page shows them. */
+    thread,
+    /** A card whole, as the drawer shows it. */
+    card: drawerBody,
 
     mount(container) {
       const inner = h('div.transcript-inner');
@@ -437,12 +558,14 @@
         else if (event.key === 'Escape' && view()?.run && !textarea.value) { event.preventDefault(); void stop(); }
       });
       sendButton.addEventListener('click', () => void (sendButton.classList.contains('stop') ? stop() : send()));
-      host = h('div.chat.lead-chat', watch, transcript,
+      const mask = h('div.lead-mask', { hidden: true, on: { click: () => closeDrawer() } });
+      const drawerNode = h('aside.lead-drawer', { hidden: true, role: 'dialog', 'aria-label': '卡片全文', tabindex: '-1' });
+      host = h('div.chat.lead-chat', { on: { keydown: event => { if (event.key === 'Escape' && drawer) { event.stopPropagation(); closeDrawer(); } } } }, watch, transcript,
         h('div.composer-wrap', notice, h('div.composer', { on: attach.drop }, attach.row, textarea, attach.input,
-          h('div.composer-bar', attachButton, HINTS.map(hint => h('button.lead-chip', { on: { click: () => void send(hint) } }, hint)), hint, sendButton))));
-      parts = { transcript, inner, notice, textarea, watch, updateSend, draft, autosize };
+          h('div.composer-bar', attachButton, HINTS.map(hint => h('button.lead-chip', { on: { click: () => void send(hint) } }, hint)), hint, sendButton))), mask, drawerNode);
+      parts = { transcript, inner, notice, textarea, watch, updateSend, draft, autosize, mask, drawer: drawerNode };
       container.replaceChildren(h('div.chat-row', host));
-      shown = ''; cards.clear();
+      shown = ''; drawer = '';
       render(true);
       transcript.scrollTop = transcript.scrollHeight;
       void CF.lead.refresh();

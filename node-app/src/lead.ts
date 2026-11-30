@@ -22,7 +22,7 @@ import { join } from 'node:path';
 import { sentFiles, sentPath } from './files.js';
 import { type Changes, type Criterion, type Job } from './jobs.js';
 import { HELPER_CARD } from './helper-host.js';
-import { atomicJSON, active, entries, message, record, text, type Permission, type Question, type Turn } from './state.js';
+import { atomicJSON, active, entries, message, questionsFrom, record, text, type Permission, type Question, type Turn } from './state.js';
 import { asChecked, checkOnly, readWords } from './lead-commands.js';
 import { run, StoppedError, type Image, type ToolCall, type ToolSpec } from './lead-engine.js';
 import { LeadRuns, type LeadRun, type RunOutcome, type RunStep, type RunTrigger } from './lead-runs.js';
@@ -35,6 +35,8 @@ export const leadUploads = (stateDirectory: string): string => join(stateDirecto
 export interface Rule { readonly id: string; readonly text: string; /** Also enforced in code: cannot be removed. */ readonly fixed?: boolean }
 
 export type AskKind = 'approval' | 'question' | 'finished' | 'job' | 'failed';
+/** A question on a card: a conversation's own (AskUserQuestion), or one of several things 领航 hands over at once, with its view (`lean`). */
+export type LeadQuestion = Question & { readonly lean?: string };
 /** `run`: the run of the model that wrote it (lead-runs.ts); not on lines written before runs were kept, nor on what no run wrote. */
 interface Base { readonly id: string; readonly at: string; readonly run?: string }
 /** One command 领航 ran in the project to check something, and what it printed. */
@@ -72,7 +74,7 @@ export interface Ask extends Base {
   /** What 领航 would do, when it has a view. */
   readonly lean: string;
   readonly options: readonly string[];
-  readonly questions?: readonly Question[];
+  readonly questions?: readonly LeadQuestion[];
   /** The answer may be any text (it goes to the conversation as a message). */
   readonly free: boolean;
   readonly evidence: readonly Evidence[];
@@ -419,7 +421,7 @@ type Event = { readonly key: string; readonly type: 'permission'; readonly turnI
 
 /** What a run settled on. `none`: nothing to do (an event run), or the model simply answered (a user run). */
 type Outcome = { readonly kind: 'none'; readonly text: string } | { readonly kind: 'acted' }
-  | { readonly kind: 'ask'; readonly question: string; readonly lean: string; readonly options: string[] };
+  | { readonly kind: 'ask'; readonly question: string; readonly lean: string; readonly options: string[]; readonly questions: LeadQuestion[] };
 
 const SYSTEM = [
   '你是「领航」，CoderFleet 里替用户对接所有对话的主 Agent。用户同时开着很多 AI 编程对话，每个对话会停下来等用户：批准一个操作、回答一个问题、问能不能合并。你站在用户和这些对话之间。',
@@ -447,7 +449,19 @@ const LOOK: readonly ToolSpec[] = [
 ];
 const ASK = tool('ask_user', '拿不准，或用户的规矩没覆盖到：把这件事交给用户。', {
   question: { ...str, description: '要用户定什么，一两句话' }, lean: { ...str, description: '你的倾向和理由；没有就留空' },
+  questions: { type: 'array', description: '要用户定的不止一件、每件都能在几个选项里挑时，拆成几道题，用户逐题点选；只有一件事就不填。', items: { type: 'object', properties: {
+    question: { ...str, description: '这一件要用户定什么，一句话' }, header: { ...str, description: '这件事的几个字的名字，如「220 磁盘清理」' },
+    options: { type: 'array', description: '两三个选项，你倾向的放第一个', items: { type: 'object', properties: { label: { ...str, description: '选项，几个字' }, description: { ...str, description: '选了会怎样，一句话' } }, required: ['label'] } },
+    multiSelect: { type: 'boolean', description: '能不能多选' }, lean: { ...str, description: '这一件你的倾向和理由' },
+  }, required: ['question', 'options'] } },
 }, ['question']);
+/** A card's questions, when ask_user split what it hands over into some. */
+const asking = (questions: readonly LeadQuestion[]): { questions?: readonly LeadQuestion[] } => questions.length ? { questions } : {};
+/** The questions ask_user wrote: each with something to ask and options to pick from; the rest is dropped. */
+const askedQuestions = (value: unknown): LeadQuestion[] => questionsFrom(value).map((question, index) => {
+  const lean = text(entries(value)[index]?.lean).trim();
+  return { ...question, options: question.options.filter(option => option.label.trim()), ...(lean ? { lean } : {}) };
+}).filter(question => question.question.trim() && question.options.length);
 const reason = { reason: { ...str, description: '一句话理由' } };
 
 export class Lead {
@@ -744,6 +758,13 @@ export class Lead {
         await this.host.answer(ask.turnId, { id: ask.permissionId as string, answers });
         this.resolve(ask, Object.values(answers).join('；'), 'user');
         return;
+      } else if (ask.questions?.length && input.answers && Object.keys(input.answers).length) {
+        // Several things handed over at once, each picked: they go to the conversation as the user's one message.
+        const picked = ask.questions.map(item => [item.question, text(input.answers?.[item.question]).trim()] as const);
+        if (picked.some(([, value]) => !value)) throw new LeadError('每一件都选好再提交');
+        await this.host.send(ask.conversationId, picked.map(([question, value]) => question + '：' + value).join('\n'), input.attachments);
+        this.resolve(ask, picked.map(([, value]) => value).join('；'), 'user');
+        return;
       } else if (!answer) throw new LeadError('写点什么再发');
       else if (ask.kind === 'job' && answer === ACCEPT) await this.host.accept(ask.conversationId);
       else await this.host.send(ask.conversationId, ask.kind === 'failed' && answer === RETRY ? '继续' : answer, input.attachments);
@@ -948,9 +969,9 @@ export class Lead {
     // After a few replies in a row with no word from the user, what still waits is theirs.
     const over = this.streak(conversation.id) >= REPLY_STREAK;
     // The card says what waits in 领航's words when it has them; the answer itself goes along as the quote.
-    const card = (why: string, lean = '', evidence: readonly Evidence[] = [], question = ''): void => this.ask(conversation, { ...base, kind: 'finished',
+    const card = (why: string, lean = '', evidence: readonly Evidence[] = [], question = '', questions: readonly LeadQuestion[] = []): void => this.ask(conversation, { ...base, kind: 'finished',
       asked: question || '这一轮结束了，它的回答里有事等你', quote: tail(turn.answer.trim(), 2000),
-      why: over ? '这个对话里我已经连续回了 ' + REPLY_STREAK + ' 次，你还没出现过，这次你来' : question ? '' : why, lean, evidence, options: [MINE], free: true });
+      why: over ? '这个对话里我已经连续回了 ' + REPLY_STREAK + ' 次，你还没出现过，这次你来' : question ? '' : why, lean, evidence, options: [MINE], ...asking(questions), free: true });
     const evidence: Evidence[] = [];
     await this.decide(event, conversation, '对话「' + conversation.name + '」（ID ' + conversation.id + '）的这一轮结束了。看它的回答是不是留了事情等用户：提了问题、给了几个方案让选、说「要的话我就做」、要用户确认或拍板才能往下走。问号有没有不重要。'
       + (over ? '\n这个对话你已经连续回了 ' + REPLY_STREAK + ' 次，这次不能再替用户回：它在等，就 ask_user。' : '')
@@ -996,7 +1017,7 @@ export class Lead {
     }
     if (job.state === 'waiting') {
       const asked = criteria.filter(item => item.state === 'ask').map(item => item.text + (item.note ? ' —— ' + item.note : '')).join('\n') || tail(last.answer.trim(), 600);
-      const card = (why: string, lean = '', evidence: readonly Evidence[] = []): void => this.ask(conversation, { ...base, asked, why, lean, evidence, options: [MINE] });
+      const card = (why: string, lean = '', evidence: readonly Evidence[] = [], _question = '', questions: readonly LeadQuestion[] = []): void => this.ask(conversation, { ...base, asked, why, lean, evidence, options: [MINE], ...asking(questions) });
       if (this.streak(conversation.id) >= REPLY_STREAK) { card('这个对话里我已经连续回了 ' + REPLY_STREAK + ' 次，你还没出现过，这次你来'); return; }
       const evidence: Evidence[] = [];
       await this.decide(event, conversation, '对话「' + conversation.name + '」（ID ' + conversation.id + '）里那件在独立分支上做的活「' + job.title + '」停下来，有标准要用户定：\n' + list, [
@@ -1016,7 +1037,7 @@ export class Lead {
     catch (error) { this.ask(conversation, { ...base, asked: '「' + job.title + '」做完了，等收下', why: '我没能看到它改了什么：' + clip(message(error), 200), lean: '', options: [ACCEPT, MINE], evidence: [] }); return; }
     const size = changes.files.length + ' 个文件，+' + changes.added + ' −' + changes.removed;
     const asked = '「' + job.title + '」做完了（' + size + '），可以合并吗？';
-    const card = (why: string, lean = '', evidence: readonly Evidence[] = []): void => this.ask(conversation, { ...base, asked, why, lean, evidence, options: [ACCEPT, MINE] });
+    const card = (why: string, lean = '', evidence: readonly Evidence[] = [], _question = '', questions: readonly LeadQuestion[] = []): void => this.ask(conversation, { ...base, asked, why, lean, evidence, options: [ACCEPT, MINE], ...asking(questions) });
     const blockers = mergeBlockers(job, criteria, changes);
     if (blockers.length) { card(blockers.join('；') + '，这次合不合由你定'); return; }
     const evidence: Evidence[] = [];
@@ -1135,7 +1156,7 @@ export class Lead {
     const recording = this.record();
     const perform = async (call: ToolCall): Promise<{ output: string; end?: boolean }> => {
       if (call.name === 'ask_user') {
-        asked = { kind: 'ask', question: text(call.input.question), lean: text(call.input.lean), options: [] };
+        asked = { kind: 'ask', question: text(call.input.question), lean: text(call.input.lean), options: [], questions: askedQuestions(call.input.questions) };
         return { output: '交给用户了', end: true };
       }
       try {
@@ -1221,7 +1242,7 @@ export class Lead {
 
   /** One run for an event of a followed conversation: it acts with one of `actions`, or the user gets a card. */
   private async decide(event: Event, conversation: LeadConversation, material: string, actions: readonly ToolSpec[], evidence: Evidence[],
-    act: (call: ToolCall) => Promise<boolean>, card: (why: string, lean?: string, evidence?: readonly Evidence[], question?: string) => void, gone: () => boolean): Promise<void> {
+    act: (call: ToolCall) => Promise<boolean>, card: (why: string, lean?: string, evidence?: readonly Evidence[], question?: string, questions?: readonly LeadQuestion[]) => void, gone: () => boolean): Promise<void> {
     if (!this.budget()) { card('这一小时我已经处理了 ' + RUNS_PER_HOUR + ' 件，超过上限了，这件你来'); return; }
     const look = tool('run_command', '在这个对话的项目容器里跑一条命令来查证（看文件、看 diff、跑测试）。只查不改：只放行读文件、只读 git、跑测试、看进程和磁盘的命令，别的不会执行。', { command: { ...str, description: 'bash 命令' } });
     let outcome: Outcome;
@@ -1235,7 +1256,7 @@ export class Lead {
     }
     if (outcome.kind === 'acted' || gone()) return;
     // `question` is what the model wants settled: a card that quotes the conversation shows it as what waits.
-    if (outcome.kind === 'ask') card(outcome.question || '这件我拿不准', outcome.lean, evidence, outcome.question);
+    if (outcome.kind === 'ask') card(outcome.question || '这件我拿不准', outcome.lean, evidence, outcome.question, outcome.questions);
     else card('这件我拿不准', outcome.text, evidence);
   }
 
@@ -1352,7 +1373,8 @@ export class Lead {
       this.append({ ...this.stamp(), type: 'note', text: error instanceof StoppedError ? '你让我停下了，这一轮到此为止' : '我没处理成：' + clip(message(error), 300) });
       return;
     }
-    const said = outcome.kind === 'ask' ? [outcome.question, outcome.lean].filter(Boolean).join('\n') : outcome.kind === 'none' ? outcome.text : '好了。';
+    const said = outcome.kind === 'ask' ? [outcome.question, outcome.lean, ...outcome.questions.map(item => '- ' + item.question + '（' + item.options.map(option => option.label).join(' / ') + '）' + (item.lean ? '：' + item.lean : ''))].filter(Boolean).join('\n')
+      : outcome.kind === 'none' ? outcome.text : '好了。';
     this.append({ ...this.stamp(), type: 'lead', text: said || '好了。' });
   }
 }

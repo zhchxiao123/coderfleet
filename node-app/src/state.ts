@@ -115,6 +115,13 @@ export type Block = { kind: 'text'; text: string } | { kind: 'tool'; id: string 
 
 export interface QuestionOption { readonly label: string; readonly description: string }
 export interface Question { readonly question: string; readonly header: string; readonly multiSelect: boolean; readonly options: readonly QuestionOption[] }
+/** Questions as an agent or a model wrote them (AskUserQuestion's shape). */
+export function questionsFrom(value: unknown): Question[] {
+  return entries(value).map(item => ({
+    question: text(item.question), header: text(item.header), multiSelect: item.multiSelect === true,
+    options: entries(item.options).map(option => ({ label: text(option.label), description: text(option.description) })),
+  }));
+}
 
 /** A pending tool approval, or a native question when `questions` is set. */
 export interface Permission {

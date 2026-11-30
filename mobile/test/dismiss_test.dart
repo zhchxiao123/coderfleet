@@ -87,7 +87,7 @@ void main() {
     expect(find.text('其余 5 个对话停着，有动静我会接。'), findsOneWidget);
     expect(find.textContaining('4 件等你'), findsWidgets);
     // The card itself stays in the thread, still answerable.
-    expect(find.text('这一轮失败了：quota exceeded'), findsOneWidget);
+    expect(find.textContaining('这一轮失败了：quota exceeded', findRichText: true), findsOneWidget);
     expect(find.text('让它重试'), findsOneWidget);
     await teardown(tester);
   });

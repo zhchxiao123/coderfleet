@@ -12,7 +12,7 @@ import { accountType } from './accounts.js';
 import { type WorkspaceProject } from './conf.js';
 import { ControlMailbox, type CommandKind } from './control.js';
 import { assertContainer, containerPath, execDetached, execText, quote, signalGroup, workerAlive } from './docker.js';
-import { entries, message, record, text, type RecordValue, type ToolStatus, type Turn } from './state.js';
+import { entries, message, questionsFrom, record, text, type RecordValue, type ToolStatus, type Turn } from './state.js';
 import type { WorkspaceStore } from './store.js';
 
 export const PERMISSION_TIMEOUT_SECONDS = 600;
@@ -173,10 +173,7 @@ export function applyEvent(turn: Turn, event: RecordValue): boolean {
       case 'coderfleet_question_pending':
         turn.permission = {
           id: text(event.tool_call_id), title: '需要你回答', details: '', allow: true, toolId: text(event.tool_call_id),
-          questions: entries(event.questions).map(item => ({
-            question: text(item.question), header: text(item.header), multiSelect: item.multiSelect === true,
-            options: entries(item.options).map(option => ({ label: text(option.label), description: text(option.description) })),
-          })),
+          questions: questionsFrom(event.questions),
         };
         return true;
       case 'coderfleet_control_ready':
