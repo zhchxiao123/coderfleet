@@ -18,7 +18,7 @@ class Element extends Node {
     super();
     this.tag = tag; this.children = []; this.attributes = {}; this.dataset = {}; this.style = {}; this.listeners = {};
     const classes = new Set();
-    this.classList = { add: name => classes.add(name), contains: name => classes.has(name), toggle: (name, on) => (on ?? !classes.has(name)) ? classes.add(name) : classes.delete(name) };
+    this.classList = { add: (...names) => names.forEach(name => classes.add(name)), contains: name => classes.has(name), toggle: (name, on) => (on ?? !classes.has(name)) ? classes.add(name) : classes.delete(name) };
   }
   append(...nodes) {
     for (const node of nodes) {
@@ -737,16 +737,80 @@ test('everything on 领航\'s side says whose words go to whom; what the user sa
   assert.deepEqual(flows([{ ...did('d1'), action: 'answer', undo: 'x' }]), ['免密登录⇄领航']);
 });
 
-test('a reply of 领航 holds its 怎么判断的 and is the only line lifted by the hover shadow', () => {
+test('every message of the thread is lifted alike under the pointer, each one as a single block with its 怎么判断的', () => {
   const { CF } = loadThread();
-  const nodes = CF.lead.thread([{ id: 'l1', type: 'lead', text: '都停着', run: 'r1', at: '2026-11-30T01:00:05Z' }]).filter(Boolean);
-  assert.equal(nodes.length, 1);
-  assert.equal(nodes[0].classList.contains('lead-msg'), true);
-  assert.ok(nodes[0].one('lead-why-toggle'));
-  // Only a reply is lifted under the pointer: a card (it has its own raised bar) and the settled lines are not.
-  assert.equal(nodes[0].classList.contains('reply'), true);
-  const others = CF.lead.thread([{ ...asks.merged, id: 'f1', resolved: null }, seen('s1')]).filter(Boolean);
-  assert.equal(others.map(node => [node.classList.contains('lead-msg'), node.classList.contains('reply')].join()).join(' | '), 'true,false | true,false');
+  const kinds = node => node.classList.contains('lead-row') ? 'row(' + node.children.map(child => child.classList.contains('lead-why') ? 'why' : child.classList.contains('lead-note') ? 'note' : child.classList.contains('turn-note') ? 'turn' : '?').join('+') + ')'
+    : node.classList.contains('lead-note') ? 'did' : node.classList.contains('user-msg') ? 'user' : node.dataset.ask ? 'card' : node.classList.contains('lead-msg') ? (node.one('lead-quiet') ? 'settled' : node.one('lead-note') ? 'settled1' : 'reply') : '?';
+  const nodes = Array.from(CF.lead.thread([
+    { ...base, id: 'u1', type: 'user', text: '帮我看看' },
+    { ...base, id: 'l1', type: 'lead', text: '都停着', run: 'r1' },
+    approval, failed,
+    asks.merged,
+    { ...did('d1', 'stop'), run: 'r2' },
+    did('d2', 'stop'),
+    seen('s1'), seen('s2'),
+    { ...base, id: 'n1', type: 'note', text: '这一轮结束了', run: 'r3' },
+  ])).filter(Boolean);
+  assert.deepEqual(nodes.map(kinds), ['user', 'reply', 'card', 'card', 'card', 'row(note+why)', 'did', 'settled', 'row(turn+why)', 'user']);
+  // The one did without a run stands alone (nothing to keep with it): a lead-note lifted by itself.
+  assert.equal(nodes[6].classList.contains('lead-note'), true);
+  // The user's answer to a card is theirs, in its time (last here: nothing came after it).
+  assert.equal(nodes.at(-1).one('lead-reply-to') !== undefined, true);
+  // Every one of them, the user's included, is lifted the same way; nothing else in the thread is.
+  assert.deepEqual(nodes.map(node => node.classList.contains('lift')), nodes.map(() => true));
+  // A reply holds its 怎么判断的, so the lift takes it in.
+  assert.ok(nodes[1].one('lead-why-toggle'));
+});
+
+test('a card that waits is marked so without the pointer (red when a turn failed); one dealt with reads fainter', () => {
+  const { CF } = loadThread();
+  const marks = node => ['waits', 'bad', 'done'].filter(name => node.classList.contains(name)).join('+') || '-';
+  const nodes = Array.from(CF.lead.thread([approval, failed, asks.merged])).filter(node => node?.dataset?.ask);
+  assert.deepEqual(nodes.map(marks), ['waits', 'waits+bad', 'done']);
+});
+
+test('lifting a line keeps its buttons working: 怎么判断的 unfolds in place, 撤回 and the card bar still act', async () => {
+  const { CF, calls } = loadThread();
+  CF.get = async () => RUN;
+  const page = mount(h('div', CF.lead.thread([{ ...did('d1', 'stop'), run: 'r1' }, approval])));
+  const row = page.one('lead-row');
+  row.one('lead-why-toggle').click();
+  assert.equal(row.one('lead-why-toggle').classList.contains('open'), true);
+  await settle();
+  assert.ok(row.one('lead-tl'));
+  const undo = row.one('lead-note').all('lead-link').find(link => link.textContent === '撤回');
+  undo.click();
+  await settle();
+  assert.deepEqual(calls.slice(0, 2), [['POST', 'lead/undo/d1', null], ['refresh lead']]);
+});
+
+test('the reply being written is lifted like the rest', () => {
+  const { visit, state } = waitingPage([]);
+  state.draft = '在写';
+  state.working = '';
+  const shown = visit();
+  const writing = shown.container.all('lead-msg').at(-1);
+  assert.equal(writing.textContent.includes('在写'), true);
+  assert.equal(writing.classList.contains('lift'), true);
+});
+
+test('the lift only raises (shadow, background), on a pointer device only, and gives back the room it pads so nothing moves', () => {
+  const css = readFileSync(new URL('../ui/theme.css', import.meta.url), 'utf8');
+  const rules = [...css.matchAll(/([^{}]*\.lift[^{}]*)\{([^{}]*)\}/g)].map(([, selector, body]) => [selector.trim(), body.trim()]);
+  assert.ok(rules.length >= 4);
+  // All of them inside @media (hover: hover): a touch screen gets no new hover or tap.
+  const media = css.slice(css.indexOf('@media (hover: hover) {'), css.indexOf('}\n', css.indexOf('.user-msg.lift:hover > .bubble')) + 2);
+  for (const [selector] of rules) assert.ok(media.includes(selector), selector + ' outside @media (hover: hover)');
+  // Under the pointer: nothing but shadow and background change (no transform, size, margin or padding).
+  for (const [selector, body] of rules.filter(([selector]) => selector.includes(':hover'))) {
+    const props = body.split(';').map(part => part.split(':')[0].trim()).filter(Boolean);
+    assert.deepEqual(props.filter(prop => !['background', 'box-shadow'].includes(prop)), [], selector);
+  }
+  // At rest: the padding the block gets is taken back by its margin.
+  const [, rest] = rules.find(([selector]) => selector === '.lead-msg.lift, .lead-row.lift');
+  assert.match(rest, /margin: -8px -12px; padding: 8px 12px;/);
+  // The old reply-only shadow is gone: one rule for every message.
+  assert.doesNotMatch(css, /\.lead-msg\.reply/);
 });
 
 test('a 领航 → conversation line keeps 领航 on one line and lets the conversation\'s name give way; the task, its files and 打开对话 stay', () => {
