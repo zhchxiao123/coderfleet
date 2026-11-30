@@ -739,10 +739,14 @@ test('everything on 领航\'s side says whose words go to whom; what the user sa
 
 test('every message of the thread is lifted alike under the pointer, each one as a single block with its 怎么判断的', () => {
   const { CF } = loadThread();
+  CF.isImageUpload = path => path.endsWith('.png');
+  CF.uploadThumb = () => h('div.thumb');
   const kinds = node => node.classList.contains('lead-row') ? 'row(' + node.children.map(child => child.classList.contains('lead-why') ? 'why' : child.classList.contains('lead-note') ? 'note' : child.classList.contains('turn-note') ? 'turn' : '?').join('+') + ')'
     : node.classList.contains('lead-note') ? 'did' : node.classList.contains('user-msg') ? 'user' : node.dataset.ask ? 'card' : node.classList.contains('lead-msg') ? (node.one('lead-quiet') ? 'settled' : node.one('lead-note') ? 'settled1' : 'reply') : '?';
   const nodes = Array.from(CF.lead.thread([
     { ...base, id: 'u1', type: 'user', text: '帮我看看' },
+    // Only files, no words: no bubble, and still a message that lifts whole.
+    { ...base, id: 'u2', type: 'user', text: '', attachments: ['lead/uploads/shot.png'] },
     { ...base, id: 'l1', type: 'lead', text: '都停着', run: 'r1' },
     approval, failed,
     asks.merged,
@@ -753,9 +757,10 @@ test('every message of the thread is lifted alike under the pointer, each one as
     // Written outside any run (the backend restarting): no 怎么判断的, still a message of its own.
     { ...base, id: 'n2', type: 'note', text: '后端重启过' },
   ])).filter(Boolean);
-  assert.deepEqual(nodes.map(kinds), ['user', 'reply', 'card', 'card', 'card', 'row(note+why)', 'row(note)', 'settled', 'row(turn+why)', 'row(turn)', 'user']);
+  assert.deepEqual(nodes.map(kinds), ['user', 'user', 'reply', 'card', 'card', 'card', 'row(note+why)', 'row(note)', 'settled', 'row(turn+why)', 'row(turn)', 'user']);
   // A did without a run has no 怎么判断的, and is still in a row of its own.
-  assert.equal(nodes[6].children.length, 1);
+  assert.equal(nodes[7].children.length, 1);
+  assert.equal(nodes[1].one('bubble'), undefined);
   // The user's answer to a card is theirs, in its time (last here: nothing came after it).
   assert.equal(nodes.at(-1).one('lead-reply-to') !== undefined, true);
   // Every one of them, the user's included, is lifted, and by a rule theme.css really has under the pointer (a class alone shows nothing).
@@ -764,7 +769,7 @@ test('every message of the thread is lifted alike under the pointer, each one as
   assert.deepEqual([...new Set(hovered)].sort(), ['lead-msg', 'lead-row', 'user-msg']);
   assert.deepEqual(nodes.map(node => node.classList.contains('lift') && hovered.some(name => node.classList.contains(name))), nodes.map(() => true));
   // A reply holds its 怎么判断的, so the lift takes it in.
-  assert.ok(nodes[1].one('lead-why-toggle'));
+  assert.ok(nodes[2].one('lead-why-toggle'));
 });
 
 test('a card that waits is marked so without the pointer (red when a turn failed); one dealt with reads fainter', () => {
@@ -802,9 +807,9 @@ test('the reply being written is lifted like the rest', () => {
 test('the lift only raises (shadow, background), on a pointer device only, and gives back the room it pads so nothing moves', () => {
   const css = readFileSync(new URL('../ui/theme.css', import.meta.url), 'utf8');
   const rules = [...css.matchAll(/([^{}]*\.lift[^{}]*)\{([^{}]*)\}/g)].map(([, selector, body]) => [selector.trim(), body.trim()]);
-  assert.ok(rules.length >= 4);
+  assert.equal(rules.length, 2);
   // All of them inside @media (hover: hover): a touch screen gets no new hover or tap.
-  const media = css.slice(css.indexOf('@media (hover: hover) {'), css.indexOf('}\n', css.indexOf('.user-msg.lift:hover > .bubble')) + 2);
+  const media = css.slice(css.indexOf('@media (hover: hover) {'), css.indexOf('}\n', css.indexOf('.user-msg.lift:hover')) + 2);
   for (const [selector] of rules) assert.ok(media.includes(selector), selector + ' outside @media (hover: hover)');
   // Under the pointer: nothing but shadow and background change (no transform, size, margin or padding).
   for (const [selector, body] of rules.filter(([selector]) => selector.includes(':hover'))) {
@@ -812,7 +817,11 @@ test('the lift only raises (shadow, background), on a pointer device only, and g
     assert.deepEqual(props.filter(prop => !['background', 'box-shadow'].includes(prop)), [], selector);
   }
   // At rest: the padding the block gets is taken back by its margin.
-  const [, rest] = rules.find(([selector]) => selector === '.lead-msg.lift, .lead-row.lift');
+  // The hover is drawn on the message itself, never on a part of it: a message without a bubble (only files) lifts too.
+  for (const [selector] of rules.filter(([selector]) => selector.includes(':hover'))) {
+    for (const one of selector.split(',')) assert.match(one.trim(), /^\.[a-z-]+\.lift:hover$/, one);
+  }
+  const [, rest] = rules.find(([selector]) => selector === '.lead-msg.lift, .lead-row.lift, .user-msg.lift');
   assert.match(rest, /margin: -8px -12px; padding: 8px 12px;/);
   // The old reply-only shadow is gone: one rule for every message.
   assert.doesNotMatch(css, /\.lead-msg\.reply/);
