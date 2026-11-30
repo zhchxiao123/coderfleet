@@ -61,7 +61,15 @@ ${scripts.map(src => `<script src="${src}" defer></script>`).join('\n')}
 /** Runs in the page. */
 function check() {
   const violations = [];
-  document.addEventListener('securitypolicyviolation', event => violations.push(event.blockedURI + ' ' + event.violatedDirective));
+  // Each one also says where it came from (which element, inside what, with what code), so a failure
+  // seen only on another Chromium can be traced from its log.
+  const where = node => {
+    if (!(node instanceof Element)) return node === document ? 'document' : String(node);
+    const path = [];
+    for (let el = node; el && path.length < 5; el = el.parentElement) path.push(el.localName + (el.id ? '#' + el.id : '') + (el.classList.length ? '.' + [...el.classList].join('.') : ''));
+    return path.join(' < ') + (node.isConnected ? '' : ' (detached)') + ' ' + node.outerHTML.slice(0, 300);
+  };
+  document.addEventListener('securitypolicyviolation', event => violations.push([event.blockedURI, event.violatedDirective, event.sample, where(event.target)].filter(Boolean).join(' | ')));
   const errors = [];
   addEventListener('error', event => errors.push(String(event.message)));
   const out = document.getElementById('out');

@@ -604,9 +604,10 @@ test('我知道了 waves off a failed turn once: it rests with the others until 
     assert.deepEqual(view.watching.map(item => item.id), [approval]);
     assert.equal((await conversations()).find(item => item.id === failed).attention, false);
 
-    // It fails again: a new reminder, shown again.
+    // It fails again: a new reminder, shown again. The reminder is there as soon as the turn fails; it
+    // waits again once 领航's next scan (every second) has posted its card.
     await env.post('conversations/' + failed + '/turns', { prompt: 'fail' });
-    const again = await until(() => lead(), value => value.watching.some(item => item.id === failed && item.reminder && item.reminder !== card.key), 'failed again');
+    const again = await until(() => lead(), value => value.watching.some(item => item.id === failed && item.status === 'waiting' && item.reminder && item.reminder !== card.key), 'failed again');
     assert.equal(again.waiting, 2);
     assert.equal((await conversations()).find(item => item.id === failed).attention, true);
     // Waved off again, then a new message that runs: its next failure shows once more.

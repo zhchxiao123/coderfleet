@@ -323,7 +323,11 @@ test('a job is checked on its own account and container, even with others on the
       ['review-feedback', 'codex-a', 'web', 'done'], ['review', 'codex-a', 'web', 'done']]);
     // No other container was started or used for it.
     assert.deepEqual(JSON.parse(readFileSync(join(env.root, 'containers.json'), 'utf8')), { 'codex-web': 'running', 'codex-web-review': 'exited', 'codex-web-same': 'exited' });
-    assert.equal(readFileSync(join(env.root, 'docker.log'), 'utf8').split('\n').filter(line => /codex-web-(review|same)/.test(line)).length, 0);
+    // Only looked at: the usage poll, two seconds after start, inspects codex-b's own container to ask
+    // its quota; a slow machine reaches that before this line. Nothing else may touch them.
+    const others = readFileSync(join(env.root, 'docker.log'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))
+      .filter(call => call.some(arg => /codex-web-(review|same)(?![\w-])/.test(arg)));
+    assert.deepEqual(others.filter(call => call[0] !== 'inspect'), []);
     assert.doesNotMatch(turns[1].prompt, /子 agent/);
     assert.match(turns[1].prompt, /^请核对[\s\S]*只读[\s\S]*- \[x\] 写好了 —— state.txt 里是 bad[\s\S]*write state.txt bad$/);
     assert.match(turns[1].answer, /^danger-full-access [\s\S]*结论：要改$/);
