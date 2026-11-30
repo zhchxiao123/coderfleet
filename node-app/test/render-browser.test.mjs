@@ -69,20 +69,50 @@ function check() {
     for (let el = node; el && path.length < 5; el = el.parentElement) path.push(el.localName + (el.id ? '#' + el.id : '') + (el.classList.length ? '.' + [...el.classList].join('.') : ''));
     return path.join(' < ') + (node.isConnected ? '' : ' (detached)');
   };
-  document.addEventListener('securitypolicyviolation', event => violations.push([event.blockedURI, event.violatedDirective, where(event.target)].filter(Boolean).join(' | ')));
 
-  // Every write of markup carrying an inline event handler (on…=), or of an on… attribute, into this
-  // page's DOM: how it was written, onto what, and from which source lines. Only to trace a violation
-  // when one shows up (CI's Chromium has one this machine's does not); nothing of the value is kept.
-  const writes = new Map();
+  // A timeline, in order, of what is needed to tie a violation to its cause when one shows up (CI's
+  // Chromium has one this machine's does not): each Mermaid render (by test case id, e.g. HOSTILE-1),
+  // each write of markup carrying an inline event handler (on…=) or of an on… attribute (how, into
+  // what, from which source lines), and each CSP violation. Nothing of the page's content is kept.
+  const timeline = [];
+  const started = performance.now();
+  const active = new Set();
+  const note = (kind, ...fields) => timeline.push(['#' + (timeline.length + 1), '+' + Math.round(performance.now() - started) + 'ms', kind, ...fields,
+    // Mermaid takes renders one at a time in the order asked: the one being drawn is the oldest unfinished.
+    active.size ? 'while drawing ' + [...active][0] + (active.size > 1 ? ' (' + (active.size - 1) + ' queued)' : '') : 'no render running'].join(' | '));
+  document.addEventListener('securitypolicyviolation', event => {
+    violations.push([event.blockedURI, event.violatedDirective, where(event.target)].filter(Boolean).join(' | '));
+    note('violation', event.violatedDirective, where(event.target));
+  });
+  // Test case ids: the n-th ```mermaid block of each CASES entry.
+  const ids = new Map();
+  for (const [name, text] of Object.entries(window.CASES)) {
+    [...text.matchAll(/```mermaid\n([\s\S]*?)```/g)].forEach((match, index) => ids.set(match[1].trim(), name + '-' + (index + 1)));
+  }
+  const idOf = source => ids.get(String(source).trim()) ?? 'unlisted';
+  // Mermaid arrives later (diagram.js loads it with the first diagram): its render is followed as it is set.
+  let mermaidHeld;
+  Object.defineProperty(window, 'mermaid', { configurable: true, get: () => mermaidHeld, set(value) {
+    mermaidHeld = value;
+    const render = value?.render;
+    if (typeof render !== 'function' || render.followed) return;
+    const followed = async function (renderId, source, ...rest) {
+      const id = idOf(source);
+      active.add(id); note('render start', id);
+      try { const result = await render.call(this, renderId, source, ...rest); note('render end', id, 'drawn'); return result; }
+      catch (error) { note('render end', id, 'refused'); throw error; }
+      finally { active.delete(id); }
+    };
+    followed.followed = true;
+    value.render = followed;
+  } });
   const HANDLER = /<[^>]*[\s/"']on[a-z]+\s*=/i;
   const frames = () => (new Error().stack ?? '').split('\n').slice(4, 10)
     .map(line => /at (?:(\S+) \()?(?:.*\/)?([^/\s]+?):(\d+):(\d+)\)?$/.exec(line.trim()))
     .filter(Boolean).map(([, name, file, row, column]) => (name ? name + '@' : '') + file + ':' + row + ':' + column);
   const record = (how, target) => {
-    const into = target instanceof Node ? (target.nodeName.toLowerCase() + (target.ownerDocument === document || target === document ? (target.isConnected ? '' : ' (detached)') : ' (other document)')) : '';
-    const key = [how, into, frames().join(' < ')].join(' | ');
-    writes.set(key, (writes.get(key) ?? 0) + 1);
+    const into = target instanceof Node ? (target.nodeName.toLowerCase() + (target.ownerDocument === document || target === document ? (target.isConnected ? '' : ' (detached)') : ' (other document)')) : '-';
+    note('write', how, into, frames().join(' < '));
   };
   const wrapSetter = (proto, property) => {
     const own = Object.getOwnPropertyDescriptor(proto, property);
@@ -163,7 +193,7 @@ function check() {
 
     result.pwned = window.pwned ?? null;
     result.violations = violations;
-    result.writes = [...writes].map(([key, count]) => key + (count > 1 ? ' ×' + count : ''));
+    result.timeline = timeline.slice(-300);
     result.errors = errors;
     result.resources = performance.getEntriesByType('resource').map(entry => entry.name).filter(name => !name.startsWith('file:'));
     document.getElementById('result').textContent = JSON.stringify(result);
@@ -205,7 +235,7 @@ test('Mermaid and formulas in a real Chromium: drawn, strict, falling back to so
     // HTML in labels shows as text, not as elements.
     assert.match(result.hostile[5].text, /<a href=/);
     assert.deepEqual(result.resources, []);
-    assert.deepEqual(result.violations, [], 'writes of inline handlers seen:\n' + result.writes.join('\n'));
+    assert.deepEqual(result.violations, [], 'timeline (renders by case id, writes of inline handlers, violations):\n' + result.timeline.join('\n'));
 
     // A diagram with a syntax error is shown as its source; the rest of the message is untouched.
     assert.deepEqual(result.broken.diagrams.map(d => [d.drawn, d.failed]), [[false, true]]);
