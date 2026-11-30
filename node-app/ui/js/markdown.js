@@ -4,20 +4,100 @@
 (() => {
   const { h } = window.CF;
 
-  function inline(text) {
-    const nodes = [];
-    const pattern = /(`+)([\s\S]*?)\1|\*\*([^*]+)\*\*|__([^_]+)__|\*([^*\s][^*]*)\*|_([^_\s][^_]*)_|\[([^\]]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
-    let last = 0;
-    for (const match of text.matchAll(pattern)) {
-      if (match.index > last) nodes.push(text.slice(last, match.index));
-      if (match[1]) nodes.push(h('code', match[2]));
-      else if (match[3] || match[4]) nodes.push(h('strong', inline(match[3] || match[4])));
-      else if (match[5] || match[6]) nodes.push(h('em', inline(match[5] || match[6])));
-      else if (match[7]) nodes.push(link(match[8], inline(match[7])));
-      else if (match[9]) nodes.push(link(match[9], match[9]));
-      last = match.index + match[0].length;
+  // TeX math, as models write it: $…$ and \(…\) in a line, $$…$$ and \[…\] for a formula of its own.
+  // An inline $…$ starts and ends next to its text and is not followed by a digit (pandoc's rule),
+  // so prices like "$5 and $10" or "$100和$200" stay text; \$ is a plain dollar sign.
+  // A formula in a line holds no backtick, so a $ in the text never pairs with one inside later `code`.
+  const MATH = /(\\\$)|\$\$([^$`]*[^\s$`][^$`]*)\$\$|\\\[([^`]+?)\\\]|\\\(([^`]+?)\\\)|\$(?=[^\s$`])((?:\\[^`]|[^$\\`])*?[^\s\\`])\$(?!\d)/.source;
+  const BLOCK_MATH = /^\s*(\$\$|\\\[)(.*)$/;
+  /** Drawn formulas by source: a reply being written is drawn again many times over. */
+  const drawnMath = new Map();
+
+  /**
+   * A formula, drawn by KaTeX (ui/vendor) into DOM nodes with its `trust` off, so it cannot
+   * add links, classes or markup of its own. TeX that KaTeX cannot read, or no KaTeX at all,
+   * shows as it was written.
+   */
+  function math(tex, display, source) {
+    const key = (display ? 'D' : 'I') + tex;
+    let node = drawnMath.get(key);
+    if (node === undefined) {
+      node = null;
+      if (window.katex) {
+        const drawn = h(display ? 'span.math.display' : 'span.math');
+        try {
+          window.katex.render(tex, drawn, { displayMode: display, throwOnError: true, trust: false, strict: 'ignore', maxSize: 20, maxExpand: 500 });
+          node = drawn;
+        } catch { /* not TeX after all */ }
+      }
+      if (drawnMath.size >= 500) drawnMath.clear();
+      drawnMath.set(key, node);
     }
-    if (last < text.length) nodes.push(text.slice(last));
+    return node ? node.cloneNode(true) : source;
+  }
+
+  /** A formula on lines of its own: $$ or \[ at the start, its end at the end of that or a later line, no blank line between. */
+  function mathBlock(lines, index) {
+    const open = BLOCK_MATH.exec(lines[index]);
+    if (!open) return null;
+    const close = open[1] === '$$' ? '$$' : '\\]';
+    const body = [];
+    for (let at = index; at < lines.length; at += 1) {
+      const text = at === index ? open[2] : lines[at];
+      if (at > index && !text.trim()) return null;
+      const end = text.indexOf(close);
+      if (end < 0) { body.push(text); continue; }
+      // More text after it on the line: the paragraph's own inline formulas.
+      if (text.slice(end + close.length).trim()) return null;
+      body.push(text.slice(0, end));
+      const tex = body.join('\n').trim();
+      return tex ? { tex, source: lines.slice(index, at + 1).join('\n'), end: at + 1 } : null;
+    }
+    // Not closed (yet, while a reply is being written): the lines stay text.
+    return null;
+  }
+
+  // Code and formulas are taken out of a line first, so bold, italics and links cannot split one,
+  // only wrap it whole. As in CommonMark, an _ or __ inside a word (my_var, dp_table) is not emphasis,
+  // and a * after a space does not close one.
+  const CODE_OR_MATH = new RegExp('(`+)([\\s\\S]*?)\\1|' + MATH, 'g');
+  const FORMAT = /\*\*([^*]+)\*\*|(?<![A-Za-z0-9_])__([^_]+)__(?![A-Za-z0-9_])|\*([^*\s][^*]*?)(?<!\s)\*|(?<![A-Za-z0-9_])_([^_\s][^_]*)_(?![A-Za-z0-9_])|\[([^\]]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
+  const SLOT = /(\d+)/g;
+
+  function inline(text) {
+    const slots = [];
+    const marked = text.replace(CODE_OR_MATH, (whole, ticks, code, dollar, displayDollar, displayBracket, inlineParen, inlineDollar) => {
+      const display = displayDollar ?? displayBracket, tex = display ?? inlineParen ?? inlineDollar;
+      slots.push({ whole, node: ticks ? () => h('code', code) : dollar ? () => '$' : () => math(tex.trim(), display !== undefined, whole) });
+      return '' + (slots.length - 1) + '';
+    });
+    return format(marked, slots);
+  }
+
+  /** Bold, italics and links over a line whose code and formulas are slots. */
+  function format(text, slots) {
+    const nodes = [];
+    // A link's address, and a bare URL, are the text as written.
+    const written = part => part.replace(SLOT, (mark, index) => slots[index]?.whole ?? mark);
+    const put = part => {
+      let last = 0;
+      for (const slot of part.matchAll(SLOT)) {
+        if (slot.index > last) nodes.push(part.slice(last, slot.index));
+        nodes.push(slots[slot[1]] ? slots[slot[1]].node() : slot[0]);
+        last = slot.index + slot[0].length;
+      }
+      if (last < part.length) nodes.push(part.slice(last));
+    };
+    let last = 0;
+    for (const match of text.matchAll(FORMAT)) {
+      if (match.index > last) put(text.slice(last, match.index));
+      last = match.index + match[0].length;
+      if (match[1] || match[2]) nodes.push(h('strong', format(match[1] || match[2], slots)));
+      else if (match[3] || match[4]) nodes.push(h('em', format(match[3] || match[4], slots)));
+      else if (match[5]) nodes.push(link(written(match[6]), format(match[5], slots)));
+      else if (match[7]) nodes.push(link(written(match[7]), written(match[7])));
+    }
+    if (last < text.length) put(text.slice(last));
     return nodes;
   }
 
@@ -47,13 +127,19 @@
         const body = [];
         index += 1;
         while (index < lines.length && !lines[index].trim().startsWith(fence[1])) body.push(lines[index++]);
+        const closed = index < lines.length;
         index += 1;
         // A job's criteria (see job.js) read as a checklist, not as code.
         if (/^\s*```\s*(标准|做完的标准)\s*$/.test(line) && window.CF.job) { root.append(window.CF.job.criteriaBlock(body.join('\n'))); continue; }
-        root.append(h('pre', h('code', { dataset: { lang: fence[2] || '' } }, body.join('\n'))));
+        const code = h('pre', h('code', { dataset: { lang: fence[2] || '' } }, body.join('\n')));
+        // A Mermaid diagram is drawn once its block is closed; while it is still being written it is code.
+        if (closed && /^mermaid$/i.test(fence[2]) && body.join('').trim() && window.CF.diagram) root.append(window.CF.diagram(body.join('\n'), code));
+        else root.append(code);
         continue;
       }
       if (!line.trim()) { index += 1; continue; }
+      const formula = mathBlock(lines, index);
+      if (formula) { root.append(math(formula.tex, true, h('p', formula.source))); index = formula.end; continue; }
       const heading = /^(#{1,6})\s+(.*)$/.exec(line);
       if (heading) { root.append(h('h' + Math.min(heading[1].length + 0, 3), inline(heading[2]))); index += 1; continue; }
       if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { root.append(h('hr')); index += 1; continue; }
@@ -86,7 +172,7 @@
         continue;
       }
       const paragraph = [];
-      while (index < lines.length && lines[index].trim() && !/^(#{1,6}\s|\s*```|\s*~~~|\s*>|\s*([-*+]|\d+[.)])\s+)/.test(lines[index])) paragraph.push(lines[index++]);
+      while (index < lines.length && lines[index].trim() && !/^(#{1,6}\s|\s*```|\s*~~~|\s*>|\s*([-*+]|\d+[.)])\s+)/.test(lines[index]) && !(paragraph.length && mathBlock(lines, index))) paragraph.push(lines[index++]);
       if (!paragraph.length) paragraph.push(lines[index++]);
       const nodes = [];
       paragraph.forEach((text, position) => { if (position) nodes.push(h('br')); nodes.push(...inline(text)); });

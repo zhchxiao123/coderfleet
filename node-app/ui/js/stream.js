@@ -76,7 +76,8 @@
     for (const node of texts) {
       const start = offset, end = offset + node.data.length;
       offset = end;
-      if (end <= from) continue;
+      // A formula or a diagram is drawn whole: its pieces are laid out by KaTeX or Mermaid and are not text to wrap.
+      if (end <= from || node.parentElement?.closest('.math, .diagram')) continue;
       const parts = [];
       let cursor = start;
       for (const batch of batches) {
