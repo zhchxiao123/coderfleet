@@ -251,8 +251,8 @@
   const plain = text => String(text ?? '').replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim();
   /** 领航 says something: its mark on the left, what it says on the right. */
   const leadMsg = (...body) => h('div.lead-msg', h('span.lead-av', CF.icon('spark', 14)), h('div.lead-body', body));
-  /** 领航's own reply to the user (also while it is written): the one kind of line the pointer lifts with a shadow. */
-  const replyMsg = (...body) => { const node = leadMsg(...body); node.classList.add('reply'); return node; };
+  /** A message of the thread, lifted as one block under the pointer on the desktop (theme.css `.lift`): every kind gets the same, nothing else changes. */
+  const lifted = node => { node?.classList.add('lift'); return node; };
   // Written before the answer was kept apart from the question: `why` held what waits, `asked` the conversation's words.
   const legacy = item => item.kind === 'finished' && item.quote === undefined;
   const askedOf = item => legacy(item) ? item.why : item.asked;
@@ -342,6 +342,8 @@
       turnFiles(item),
       bar(item));
     node.dataset.ask = item.id;
+    // What still waits stands out even without the pointer; what was dealt with reads fainter.
+    node.classList.add(...(resolved ? ['done'] : item.kind === 'failed' ? ['waits', 'bad'] : ['waits']));
     return node;
   }
   /** The user's answer to a card, where it was given in time: theirs, under a line that says which card. */
@@ -483,7 +485,7 @@
   function itemNode(item) {
     if (item.type === 'user') return h('div.user-msg', attachmentList(item.attachments), item.text ? h('div.bubble', item.text) : null);
     // How it got there goes inside the reply, under its head and before its words, so the reply's hover shadow takes it in.
-    if (item.type === 'lead') return replyMsg(flow(LEAD, YOU), process(item), words(item.text));
+    if (item.type === 'lead') return leadMsg(flow(LEAD, YOU), process(item), words(item.text));
     if (item.type === 'note') return h('div.turn-note', item.text);
     if (item.type === 'did') return didRow(item);
     if (item.type === 'seen') return note(item, ['in', '做完了，我看过，没有留事情给你'], turnFiles(item));
@@ -604,7 +606,7 @@
         h('p', state.enabled ? '现在没有要你定的事。哪个对话停下来等你，我先看；我定不了的，会在这里跟你说。'
           : '你同时开着好几个对话的时候，它替你盯着：能定的小事它定，拿不准的、删除推送这类要紧的，它拿来问你。它自己不改代码。')),
       ...thread(state.items.filter(item => !only || !item.projectId || item.projectId === only)),
-      state.draft ? replyMsg(flow(LEAD, YOU), words(state.draft)) : null,
+      state.draft ? lifted(leadMsg(flow(LEAD, YOU), words(state.draft))) : null,
       state.working !== null && !state.draft ? h('div.running-status', h('span.orb'),
         h('span.shimmer', state.step ? '领航' + state.step + '…' : '领航在看' + (state.working ? '「' + state.working + '」' : '') + '…')) : null);
     if (atEnd) transcript.scrollTop = transcript.scrollHeight;
@@ -638,8 +640,15 @@
       if (quiet(item)) {
         const list = [item];
         while (quiet(items[index + 1])) list.push(items[++index]);
-        nodes.push(settled(list));
-      } else nodes.push(itemNode(item), holdsWhy(item) ? null : process(item));
+        nodes.push(lifted(settled(list)));
+      } else {
+        // A line and its 怎么判断的 are one message, lifted together (a card and a reply hold theirs already).
+        // Any line that is not 领航's or the user's message goes in a row, with its 怎么判断的 or alone: the row is what the lift is drawn on.
+        const node = itemNode(item);
+        const why = holdsWhy(item) ? null : process(item);
+        const own = node?.classList.contains('lead-msg') || node?.classList.contains('user-msg');
+        nodes.push(own ? lifted(node) : node || why ? lifted(h('div.lead-row', node, why)) : null);
+      }
     }
     return nodes.flat();
   }

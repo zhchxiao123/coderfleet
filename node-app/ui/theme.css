@@ -1234,11 +1234,14 @@ input[type=time], input[type=number] {
 .lead-st .more:hover { color: var(--accent); }
 .lead-st pre { margin: 4px 0 2px; padding: 8px 10px; border-radius: 8px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); font: 11.5px/1.5 var(--mono); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
 .lead-msg { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; align-items: start; }
-/* Where one of 领航's replies starts and ends: a shadow under the pointer (padding taken back by the margin, so nothing moves).
-   Only replies: a card already has its own raised bar, and the settled lines stay quiet. */
+/* A line and its 怎么判断的, kept together as one message (laid out as the thread lays them out). */
+.lead-row { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+/* Every message of the thread lifts the same way under a pointer: where it starts and ends, raised with a shadow.
+   No move and no new size: the padding is taken back by the margin. The user's message lifts whole too (its files, the card it answers, the bubble).
+   Only where there is a pointer to hover with: a touch screen gets nothing new. */
 @media (hover: hover) {
-  .lead-msg.reply { margin: -8px -12px; padding: 8px 12px; border-radius: 14px; transition: box-shadow .15s, background .15s; }
-  .lead-msg.reply:hover { background: var(--surface); box-shadow: var(--shadow-float); }
+  .lead-msg.lift, .lead-row.lift, .user-msg.lift { margin: -8px -12px; padding: 8px 12px; border-radius: 14px; transition: box-shadow .15s, background .15s; }
+  .lead-msg.lift:hover, .lead-row.lift:hover, .user-msg.lift:hover { background: var(--surface); box-shadow: var(--shadow-float); }
 }
 .lead-av { width: 26px; height: 26px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; margin-top: 1px; }
 .lead-body { min-width: 0; display: grid; gap: 8px; justify-items: start; }
@@ -1282,6 +1285,14 @@ input[type=time], input[type=number] {
 .lead-bar b .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-bar small { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-bar.done small { color: var(--text-2); }
+/* A card that waits stands out without a pointer: a stripe in its colour on the bar. One dealt with reads fainter. */
+.lead-msg.waits .lead-bar { box-shadow: var(--shadow-card), inset 3px 0 0 var(--amber); }
+.lead-msg.waits.bad .lead-bar { box-shadow: var(--shadow-card), inset 3px 0 0 var(--red); }
+.lead-msg.waits .lead-bar:hover { box-shadow: var(--shadow-float), inset 3px 0 0 var(--amber); }
+.lead-msg.waits.bad .lead-bar:hover { box-shadow: var(--shadow-float), inset 3px 0 0 var(--red); }
+.lead-msg.done .lead-said, .lead-msg.done .lead-flow { color: var(--text-3); }
+.lead-msg.done .lead-bar { background: var(--surface-2); box-shadow: none; }
+.lead-msg.done .lead-bar:hover { box-shadow: var(--shadow-card); }
 .lead-bar .go { color: var(--text-3); }
 .lead-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 /* The card whole, on the right of the page. */
