@@ -1,6 +1,6 @@
 // Translation of assistant replies, ported from coderfleet/server/system_llm.py,
-// translate.py and translation_cache.py. Calls go to the system LLM configured in
-// config.conf (SYSTEM_LLM_*), never to a pooled account. Replies are split at
+// translate.py and translation_cache.py. Calls go to the model chosen for translation
+// (models.conf), never to a pooled account. Replies are split at
 // Markdown boundaries, code stays as is, a part cut off by the length limit is
 // retried in smaller pieces, and only a complete translation is cached. The cache
 // is the Python service's translations/<sha256(target\0text)[:32]>.json, shared.
@@ -11,24 +11,26 @@ import { request as httpsRequest } from 'node:https';
 import { connect as tlsConnect } from 'node:tls';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { loadConfig } from './conf.js';
+import { MODEL_USE_LABELS, modelFor, type ModelUse } from './conf.js';
 import { atomicJSON, record, text } from './state.js';
 
 export class SystemLLMError extends Error {}
 export class OutputLimitError extends SystemLLMError {}
 class IncompleteTranslation extends SystemLLMError {}
 
-export interface SystemLLMConfig { provider: string; apiKey: string; model: string; baseUrl: string; proxy: string }
+/** A model as one use takes it; `problem` says why it cannot be called ('' when it can). */
+export interface SystemLLMConfig { name: string; provider: string; apiKey: string; model: string; baseUrl: string; proxy: string; problem: string }
 
-export function systemLLM(workspace: string): SystemLLMConfig {
-  const config = loadConfig(workspace);
-  return {
-    provider: (text(config.SYSTEM_LLM_PROVIDER) || 'anthropic').trim().toLowerCase(), apiKey: text(config.SYSTEM_LLM_API_KEY).trim(),
-    model: text(config.SYSTEM_LLM_MODEL).trim(), baseUrl: text(config.SYSTEM_LLM_BASE_URL).trim().replace(/\/+$/, ''), proxy: text(config.SYSTEM_LLM_PROXY).trim(),
-  };
+/** The model `use` takes (models.conf, the name config.conf gives for it). */
+export function systemLLM(workspace: string, use: ModelUse): SystemLLMConfig {
+  const { model, missing } = modelFor(workspace, use);
+  const problem = missing ? MODEL_USE_LABELS[use] + '选的模型「' + missing + '」已经删了，到 设置 → 模型 里换一个'
+    : !model ? '还没有模型：到 设置 → 模型 里添加'
+      : !model.apiKey ? '模型「' + model.name + '」还没填 API Key' : '';
+  return { name: model?.name ?? '', provider: model?.provider ?? 'anthropic', apiKey: model?.apiKey ?? '', model: model?.model ?? '', baseUrl: model?.baseUrl ?? '', proxy: model?.proxy ?? '', problem };
 }
 
-export const configured = (llm: SystemLLMConfig): boolean => Boolean(llm.apiKey && llm.model);
+export const configured = (llm: SystemLLMConfig): boolean => Boolean(!llm.problem && llm.apiKey && llm.model);
 
 /** Sends one request, through `proxy` (an HTTP proxy, CONNECT for HTTPS) when given; answers once the response's head is in. */
 function open(proxy: string, url: string, method: string, headers: Record<string, string>, payload: Buffer | undefined, idle: number, signal?: AbortSignal): Promise<IncomingMessage> {
@@ -53,7 +55,7 @@ function open(proxy: string, url: string, method: string, headers: Record<string
     const tunnel = httpRequest({ host: via.hostname, port: Number(via.port) || 80, method: 'CONNECT', path: base.host + ':' + base.port, timeout: 30_000 });
     tunnel.on('connect', (response, socket) => {
       if (response.statusCode !== 200) { socket.destroy(); fail(new SystemLLMError('代理拒绝连接: ' + response.statusCode)); return; }
-      send({ ...base, createConnection: () => tlsConnect({ socket, servername: base.host }), agent: false });
+      send({ ...base, createConnection: () => tlsConnect({ socket, servername: base.host }) });
     });
     tunnel.on('timeout', () => tunnel.destroy(new SystemLLMError('连接代理超时')));
     tunnel.on('error', fail);
@@ -61,7 +63,7 @@ function open(proxy: string, url: string, method: string, headers: Record<string
   });
 }
 
-/** POSTs JSON, through SYSTEM_LLM_PROXY when set. */
+/** POSTs JSON, through the model's proxy when set. */
 async function post(llm: SystemLLMConfig, url: string, headers: Record<string, string>, body: unknown): Promise<Record<string, unknown>> {
   const response = await open(llm.proxy, url, 'POST', headers, Buffer.from(JSON.stringify(body)), 60_000);
   const chunks: Buffer[] = [];
@@ -73,7 +75,7 @@ async function post(llm: SystemLLMConfig, url: string, headers: Record<string, s
 }
 
 /**
- * `fetch` through SYSTEM_LLM_PROXY, for a caller that reads the answer as it streams. The proxy
+ * `fetch` through a model's proxy, for a caller that reads the answer as it streams. The proxy
  * is this request's alone: nothing of the process (its environment, its other requests) changes.
  */
 export function proxyFetch(proxy: string): typeof fetch {
@@ -92,7 +94,7 @@ export function proxyFetch(proxy: string): typeof fetch {
 
 /** One stateless completion (SystemLLM.complete). */
 export async function complete(llm: SystemLLMConfig, content: string, system: string, maxTokens: number): Promise<string> {
-  if (!configured(llm)) throw new SystemLLMError('系统 LLM 未配置（缺少 SYSTEM_LLM_API_KEY 或 SYSTEM_LLM_MODEL）');
+  if (!configured(llm)) throw new SystemLLMError(llm.problem || '模型没有配好');
   const messages = [{ role: 'user', content }];
   if (llm.provider === 'anthropic') {
     const data = await post(llm, (llm.baseUrl || 'https://api.anthropic.com') + '/v1/messages',
@@ -106,9 +108,14 @@ export async function complete(llm: SystemLLMConfig, content: string, system: st
     return (Array.isArray(data.content) ? data.content : []).map(block => record(block)).filter(block => block.type === 'text').map(block => text(block.text)).join('').trim();
   }
   if (llm.provider === 'openai') {
-    const data = await post(llm, (llm.baseUrl || 'https://api.openai.com/v1') + '/chat/completions',
+    const send = (limit: Record<string, number>): Promise<Record<string, unknown>> => post(llm, (llm.baseUrl || 'https://api.openai.com/v1') + '/chat/completions',
       { Authorization: 'Bearer ' + llm.apiKey, 'content-type': 'application/json' },
-      { model: llm.model, max_tokens: maxTokens, messages: [...(system ? [{ role: 'system', content: system }] : []), ...messages] });
+      { model: llm.model, ...limit, messages: [...(system ? [{ role: 'system', content: system }] : []), ...messages] });
+    // OpenAI's current models take only max_completion_tokens; some compatible services know only max_tokens.
+    const data = await send({ max_completion_tokens: maxTokens }).catch((error: unknown) => {
+      if (error instanceof SystemLLMError && /^上游返回 400:/.test(error.message) && error.message.includes('max_completion_tokens')) return send({ max_tokens: maxTokens });
+      throw error;
+    });
     const choice = record((Array.isArray(data.choices) ? data.choices : [])[0]);
     if (!Object.keys(choice).length) throw new SystemLLMError('上游未返回 choices');
     const reason = choice.finish_reason;
@@ -119,7 +126,7 @@ export async function complete(llm: SystemLLMConfig, content: string, system: st
     if ((reason === undefined || reason === null) && output >= maxTokens) throw new OutputLimitError('模型输出达到长度上限，未确认完成');
     return text(record(choice.message).content).trim();
   }
-  throw new SystemLLMError('未知的 SYSTEM_LLM_PROVIDER: ' + llm.provider);
+  throw new SystemLLMError('未知的接口类型: ' + llm.provider);
 }
 
 const SYSTEM_PROMPT = (target: string): string => 'You are a translation engine. Translate the user\'s message into ' + target + '. '

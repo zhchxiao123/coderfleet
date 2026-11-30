@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { meaningful, redact, validateTitle } from '../dist/titles.js';
@@ -38,7 +38,7 @@ test('a new conversation is named once by the system model; a manual name is nev
     containers: { 'claude-app': 'running' }, bins: { claude: fakeClaude },
   });
   try {
-    appendFileSync(join(env.workspace, 'config.conf'), 'SYSTEM_LLM_API_KEY=sk-ant-test-secret-000\nSYSTEM_LLM_MODEL=m\nSYSTEM_LLM_BASE_URL=http://127.0.0.1:' + llm.address().port + '\n');
+    writeFileSync(join(env.workspace, 'models.conf'), 'NAME=m  MODEL=m  API_KEY=sk-ant-test-secret-000  BASE_URL=http://127.0.0.1:' + llm.address().port + '\n');
     const conversation = (await env.post('conversations', { projectId: 'app' })).body.id;
     await env.post('conversations/' + conversation + '/turns', { prompt: '设计数据库迁移 api_key=abcdefghijklmnop' });
     await until(() => lastTurn(env, conversation), value => value.status === 'done', 'turn');

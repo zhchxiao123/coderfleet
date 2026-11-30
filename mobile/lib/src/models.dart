@@ -292,19 +292,23 @@ class LeadRule {
 /// 领航's state as GET lead and GET lead/changes return it.
 class LeadView {
   LeadView({
-    required this.configured, required this.enabled, this.model = '', this.rules = const [], this.waiting = 0, this.items = const [],
+    required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.rules = const [], this.waiting = 0, this.items = const [],
     this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.run,
   });
   factory LeadView.fromJson(Map<String, dynamic> json) => LeadView(
-        configured: json['configured'] == true, enabled: json['enabled'] == true, model: _text(json['model']),
+        configured: json['configured'] == true, enabled: json['enabled'] == true, model: _text(json['model']), problem: _text(json['problem']),
+        names: (json['names'] is List ? json['names'] as List : const []).whereType<String>().toList(), chosen: _text(json['chosen']),
         rules: _maps(json['rules']).map((item) => LeadRule(_text(item['text']), fixed: item['fixed'] == true)).toList(),
         waiting: json['waiting'] is int ? json['waiting'] as int : 0, items: _maps(json['items']).map(LeadItem.fromJson).toList(),
         watching: _maps(json['watching']).map(LeadWatch.fromJson).toList(), rest: json['rest'] is int ? json['rest'] as int : 0,
         working: json['working'] is String ? json['working'] as String : null, draft: _text(json['draft']), step: _text(json['step']),
         run: json['run'] is String && (json['run'] as String).isNotEmpty ? json['run'] as String : null);
-  /// `configured`: the backend has a system model for 领航 to judge with.
+  /// `configured`: 领航's model can be called; `problem` says why not.
   final bool configured, enabled;
-  final String model;
+  final String model, problem;
+  /// The models 领航 may be given (managed on the computer), and the one picked ('' = the first).
+  final List<String> names;
+  final String chosen;
   final List<LeadRule> rules;
   /// Cards the user has not answered yet.
   final int waiting;

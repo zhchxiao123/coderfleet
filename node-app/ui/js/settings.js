@@ -30,6 +30,80 @@
     CF.activity.refresh();
   }
 
+  const MODEL_USES = [['lead', '领航'], ['translate', '翻译'], ['titles', '对话标题']];
+  const MODEL_FIELDS = [
+    ['name', '名称', '在列表里认它用'], ['provider', '接口类型', 'OpenAI 兼容接口也选 openai'], ['model', '模型', '例如 claude-haiku-4-5'],
+    ['apiKey', 'API Key', '只存在工作区的 models.conf'], ['baseUrl', 'Base URL（可选）', '私有网关或兼容接口的地址'], ['proxy', '出站代理（可选）', '例如 http://127.0.0.1:10808'],
+  ];
+
+  /** The models card: a list, one form for adding or changing one, and which model each use takes. */
+  function modelsCard() {
+    const body = h('div');
+    const add = h('button.btn.small', { on: { click: () => edit(null) } }, '添加模型');
+    let view = null;
+    // While the form is open the list is not redrawn under it.
+    let editing = false;
+    const draw = next => {
+      view = next;
+      if (editing) return;
+      const { models, uses } = view;
+      const picks = MODEL_USES.map(([use, label]) => {
+        const { chosen, missing } = uses[use];
+        const select = h('select', { disabled: !models.length || null, on: { change: async () => {
+          const next = await CF.busy(select, () => CF.api('PUT', 'model-uses', { [use]: select.value }));
+          // Refused: the list shows what is stored again.
+          if (!next) { draw(view); return; }
+          draw(next);
+          if (use === 'translate') CF.chat.translationChanged();
+          CF.toast(label + '改用 ' + (select.value || models[0]?.name));
+        } } },
+          h('option', { value: '', selected: !chosen }, models.length ? '默认（' + models[0].name + '）' : '还没有模型'),
+          models.map(model => h('option', { value: model.name, selected: chosen === model.name }, model.name)),
+          missing ? h('option', { value: chosen, selected: true, disabled: true }, chosen + '（已删除）') : null);
+        return h('label.field', h('span', label, missing ? h('span.hint', ' 选的模型已删除，换一个') : null), select);
+      });
+      body.replaceChildren(
+        models.length ? h('ul.list', models.map(model => h('li.row',
+          h('div.row-lead', h('div.row-main',
+            h('div.row-title', h('span.name', model.name)),
+            h('div.row-sub', h('span.path', [model.provider, model.model, model.proxy ? '经代理' : ''].filter(Boolean).join(' · '))))),
+          h('div.row-actions',
+            h('button.btn.small', { on: { click: () => edit(model) } }, '编辑'),
+            h('button.btn.ghost.small', { on: { click: event => remove(model, event.currentTarget) } }, '删除'))))) : null,
+        h('div.card-body', h('div', { style: 'display:grid;grid-template-columns:repeat(3,1fr);gap:0 18px' }, picks)));
+    };
+    const remove = async (model, button) => {
+      if (!await CF.confirm('删除模型 ' + model.name + '？', '会从 models.conf 里移除，连同它的 API Key。', { danger: true, label: '删除' })) return;
+      const next = await CF.busy(button, () => CF.api('DELETE', 'models/' + encodeURIComponent(model.name)));
+      if (next) draw(next);
+    };
+    const edit = model => {
+      editing = true;
+      const inputs = Object.fromEntries(MODEL_FIELDS.map(([key]) => [key, key === 'provider'
+        ? h('select', ['anthropic', 'openai'].map(value => h('option', { value, selected: (model?.provider ?? 'anthropic') === value }, value)))
+        : h('input', { value: model?.[key] ?? '', spellcheck: false, type: key === 'apiKey' ? 'password' : 'text', autocomplete: 'off' })]));
+      const close = () => { editing = false; add.disabled = false; draw(view); };
+      const save = h('button.btn.primary.small', { on: { click: () => CF.busy(save, async () => {
+        const values = Object.fromEntries(Object.entries(inputs).map(([key, input]) => [key, input.value.trim()]));
+        const next = model ? await CF.api('PUT', 'models/' + encodeURIComponent(model.name), values) : await CF.api('POST', 'models', values);
+        CF.chat.translationChanged();
+        view = next;
+        close();
+        CF.toast(model ? '已保存' : '已添加 ' + values.name);
+      }) } }, model ? '保存' : '添加');
+      add.disabled = true;
+      body.replaceChildren(h('div.card-body',
+        h('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:0 18px' }, MODEL_FIELDS.map(([key, label, hint]) =>
+          h('label.field', h('span', label, hint ? h('span.hint', ' ' + hint) : null), inputs[key]))),
+        h('div.btn-row', save, h('button.btn.ghost.small', { on: { click: close } }, '取消'))));
+      inputs.name.focus();
+    };
+    void CF.get('models').then(draw).catch(CF.fail);
+    return h('div.card',
+      h('div.card-head', h('div', h('h2', '模型'), h('p', '领航、翻译和对话标题调用的模型，不占项目账号的额度。')), add),
+      body);
+  }
+
   async function init(button) {
     await CF.busy(button, async () => {
       await CF.api('POST', 'workspace/init');
@@ -159,31 +233,8 @@
       let values;
       if (overview.initialized) { try { values = await CF.get('settings'); } catch (error) { CF.fail(error); } }
 
-      // Translation & titles
-      if (values) {
-        const LLM = {
-          SYSTEM_LLM_PROVIDER: ['接口类型', 'anthropic 或 openai（OpenAI 兼容接口也选 openai）'],
-          SYSTEM_LLM_MODEL: ['模型', '例如 claude-haiku-4-5'],
-          SYSTEM_LLM_API_KEY: ['API Key', '只保存在工作区的 config.conf，不会再显示'],
-          SYSTEM_LLM_BASE_URL: ['Base URL（可选）', '私有网关或兼容接口的地址'],
-          SYSTEM_LLM_PROXY: ['出站代理（可选）', '例如 http://127.0.0.1:10808'],
-        };
-        const llmInputs = {};
-        const llmFields = Object.entries(LLM).map(([key, [label, hint]]) => {
-          llmInputs[key] = key === 'SYSTEM_LLM_PROVIDER'
-            ? h('select', ['anthropic', 'openai'].map(value => h('option', { value, selected: values[key] === value }, value)))
-            : h('input', { value: values[key] ?? '', spellcheck: false, type: key === 'SYSTEM_LLM_API_KEY' ? 'password' : 'text', autocomplete: 'off' });
-          return h('label.field', h('span', label, hint ? h('span.hint', ' ' + hint) : null), llmInputs[key]);
-        });
-        const saveLlm = h('button.btn.primary.small', { on: { click: () => CF.busy(saveLlm, async () => {
-          await CF.api('PUT', 'settings', Object.fromEntries(Object.entries(llmInputs).map(([key, input]) => [key, input.value.trim()])));
-          CF.chat.translationChanged();
-          CF.toast('已保存：新对话会自动起标题，回答下面会出现「翻译」');
-        }) } }, '保存');
-        page.append(h('div.card',
-          h('div.card-head', h('div', h('h2', '翻译与命名'), h('p', '用来把回答翻译成中文、给对话自动起标题。用这里配置的模型，不占用项目账号的额度；和原服务共用同一份设置。')), saveLlm),
-          h('div.card-body', h('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:0 18px' }, llmFields))));
-      }
+      // Models: what 领航, translation and titles call, and which one each takes.
+      if (overview.initialized) page.append(modelsCard());
 
       // Machine helper: managed by the backend on its own machine.
       page.append(CF.helperCard());

@@ -3,7 +3,7 @@
 // turn), it either settles it under the user's rules or asks the user in its own thread; the user's answer goes back to the conversation. It decides and never does the work:
 // whatever has to change is said to the conversation that owns it.
 //
-// Each handling is one run of the system model (SYSTEM_LLM_*, never a pooled account) on
+// Each handling is one run of the model chosen for 领航 (models.conf, never a pooled account) on
 // lead-engine.ts, over fixed material: the role, the rules, every conversation's state, the thread's latest
 // lines and the event. Events are handled one at a time. What the thread says was done is
 // written by this code after the action succeeded, never by the model.
@@ -124,6 +124,8 @@ export interface LeadProject {
 /** What 领航 reaches the rest of the backend through: the same functions the App's and the phone's requests call. */
 export interface LeadHost {
   llm(): SystemLLMConfig;
+  /** The models one may pick for 领航, and the one picked ('' = the first). */
+  models(): { names: string[]; chosen: string };
   conversations(): LeadConversation[];
   turns(conversationId: string): Turn[];
   liveTurns(): Turn[];
@@ -656,7 +658,7 @@ export class Lead {
         : item.type === 'did' ? { ...item, undone: this.undone.has(item.id), undo: this.undoable(item) } : item);
     const llm = this.host.llm();
     return {
-      configured: configured(llm), model: llm.model, enabled: state.enabled, rules: state.rules, manual: state.manual,
+      configured: configured(llm), model: llm.model, problem: llm.problem, ...this.host.models(), enabled: state.enabled, rules: state.rules, manual: state.manual,
       waiting: [...this.open.values()].filter(ask => state.dismissed[ask.conversationId] !== ask.key).length, items: shown, ...this.watched(state),
       // What it is looking at right now ('' when idle).
       working: this.busy ? (this.busy.type === 'user' ? '你的话' : this.conversationOf(this.busy)?.name ?? '') : null,
@@ -703,8 +705,14 @@ export class Lead {
     return { ...(this.started.has(turnId) ? { prompt: true as const } : {}), ...(tools ? { tools: [...tools] } : {}), ...(messages ? { messages: [...messages] } : {}) };
   }
 
+  /** Refuses what needs the model while 领航's model cannot be called, saying why. */
+  private usable(): void {
+    const llm = this.host.llm();
+    if (!configured(llm)) throw new LeadError(llm.problem || '领航的模型没有配好');
+  }
+
   public setEnabled(enabled: boolean): void {
-    if (enabled && !configured(this.host.llm())) throw new LeadError('先在 设置 里填系统模型，领航用它来判断');
+    if (enabled) this.usable();
     this.update(state => {
       if (enabled && !state.enabled) state.since = new Date().toISOString();
       state.enabled = enabled;
@@ -726,7 +734,7 @@ export class Lead {
   public say(input: string, attachments: readonly string[] = []): LeadItem {
     const words = input.trim();
     if ((!words && !attachments.length) || words.length > 20_000) throw new LeadError('写点什么再发');
-    if (!configured(this.host.llm())) throw new LeadError('先在 设置 里填系统模型，领航用它来判断');
+    this.usable();
     const item = this.append({ ...this.stamp(), type: 'user', text: words, ...(attachments.length ? { attachments: [...attachments] } : {}) });
     this.update(state => { state.pending.push({ id: item.id }); });
     this.queue.push({ key: 'u:' + item.id, type: 'user', text: words, attachments });

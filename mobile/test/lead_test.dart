@@ -323,6 +323,28 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('领航\'s model is picked on the phone from the ones the computer keeps', (tester) async {
+    final backend = FakeBackend()..lead = {'configured': true, 'enabled': true, 'names': ['gpt', 'haiku'], 'chosen': '', 'rules': [], 'watching': [], 'rest': 0, 'working': null, 'draft': '', 'step': ''};
+    await pumpApp(tester, backend);
+    await tester.tap(find.byTooltip('领航'));
+    await settle(tester);
+    // None picked: the first one.
+    expect(find.text('gpt'), findsOneWidget);
+    await tester.tap(find.byTooltip('领航用哪个模型判断'));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(CheckedPopupMenuItem<String>, 'haiku'));
+    await settle(tester);
+    expect(backend.requests.where((request) => request['path'] == 'lead/model').single['body'], {'model': 'haiku'});
+    expect(find.text('haiku'), findsOneWidget);
+    // A model removed on the computer is named as such, never shown as another.
+    backend.lead = {...backend.lead!, 'chosen': 'old', 'configured': false, 'problem': '领航选的模型「old」已经删了，到 设置 → 模型 里换一个'};
+    backend.changed();
+    await settle(tester);
+    expect(find.text('old（已删除）'), findsOneWidget);
+    expect(find.textContaining('「old」已经删了', findRichText: true), findsOneWidget);
+    await teardown(tester);
+  });
+
   testWidgets('a backend from before 领航 says so', (tester) async {
     final backend = FakeBackend()..seedDemo();
     await pumpApp(tester, backend);
@@ -339,7 +361,7 @@ void main() {
     await settle(tester);
     expect(find.text('还没开始'), findsOneWidget);
     expect(find.text('已停'), findsOneWidget);
-    expect(find.textContaining('领航要用系统模型来判断', findRichText: true), findsOneWidget);
+    expect(find.textContaining('领航要用模型来判断', findRichText: true), findsOneWidget);
     expect(find.text('正在跟的对话'), findsNothing);
     backend.lead = {...backend.lead!, 'configured': true};
     backend.changed();

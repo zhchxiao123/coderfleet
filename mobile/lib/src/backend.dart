@@ -253,6 +253,9 @@ class BackendClient {
   /// 停止 for 领航's own [run] (as the view named it): ended, not carried on. Already over: nothing happens.
   Future<void> leadStop(String run) => _call('POST', 'lead/stop', body: {'run': run});
 
+  /// Which model 领航 judges with: one of [LeadView.names], '' for the first.
+  Future<void> leadModel(String name) => _call('PUT', 'lead/model', body: {'model': name});
+
   /// Takes back what 领航 settled (stops the turn it started or let go on).
   Future<void> leadUndo(String didId) => _call('POST', 'lead/undo/$didId');
 

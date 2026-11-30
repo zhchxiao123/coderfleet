@@ -375,40 +375,147 @@ export const SETTINGS: Readonly<Record<string, string>> = {
   BUILD_PLATFORM: 'linux/amd64', IMAGE_NAME: 'coderfleet', IMAGE_TAG: 'latest',
   // Where 下载镜像 takes the published image from; a registry mirror can replace it.
   IMAGE_SOURCE: 'ghcr.io/zhchxiao123/coderfleet-worker',
-  // The system LLM for translation (settings_schema.py), never a pooled account.
-  SYSTEM_LLM_PROVIDER: 'anthropic', SYSTEM_LLM_API_KEY: '', SYSTEM_LLM_MODEL: '', SYSTEM_LLM_BASE_URL: '', SYSTEM_LLM_PROXY: '',
 };
-/** Settings whose value is never sent back; the client sees this placeholder when one is set. */
-export const SECRET_SETTINGS: ReadonlySet<string> = new Set(['SYSTEM_LLM_API_KEY']);
+/** A secret the client sees in place of a stored one; sent back unchanged, the stored value stays. */
 export const SECRET_PLACEHOLDER = '••••••••';
 
 export function readSettings(workspace: string): Record<string, string> {
   const config = loadConfig(workspace);
-  return Object.fromEntries(Object.entries(SETTINGS).map(([key, fallback]) => [key,
-    SECRET_SETTINGS.has(key) ? (config[key] ? SECRET_PLACEHOLDER : '') : config[key] || fallback]));
+  return Object.fromEntries(Object.entries(SETTINGS).map(([key, fallback]) => [key, config[key] || fallback]));
 }
 
-/** Updates config.conf in place, keeping comments and other keys. */
+/** Sets (or, with undefined, removes) config.conf keys in one read-modify-write, keeping comments and other keys. */
+function writeConfig(workspace: string, values: Record<string, string | undefined>): void {
+  const path = join(workspace, 'config.conf');
+  const remaining = { ...values };
+  const lines = (existsSync(path) ? readFileSync(path, 'utf8') : '').split('\n').flatMap(line => {
+    const match = /^\s*([A-Z_][A-Z0-9_]*)=/.exec(line);
+    const key = match?.[1];
+    if (!key || !(key in remaining)) return [line];
+    const value = remaining[key];
+    delete remaining[key];
+    return value === undefined ? [] : [key + '=' + value];
+  });
+  while (lines.length && lines.at(-1) === '') lines.pop();
+  for (const [key, value] of Object.entries(remaining)) if (value !== undefined) lines.push(key + '=' + value);
+  writeText(path, lines.join('\n') + '\n');
+}
+
 export function writeSettings(workspace: string, values: Record<string, string>): void {
-  // An unchanged secret comes back as its placeholder: keep the stored value.
-  values = Object.fromEntries(Object.entries(values).filter(([key, value]) => !(SECRET_SETTINGS.has(key) && value === SECRET_PLACEHOLDER)));
   for (const [key, value] of Object.entries(values)) {
     if (!(key in SETTINGS)) throw new WorkspaceError('不支持的设置 ' + key);
     if (!/^[^\s#]*$/.test(value)) throw new WorkspaceError(key + ' 不能包含空白或 #');
   }
-  const path = join(workspace, 'config.conf');
-  const remaining = { ...values };
-  const lines = (existsSync(path) ? readFileSync(path, 'utf8') : '').split('\n').map(line => {
-    const match = /^\s*([A-Z_][A-Z0-9_]*)=/.exec(line);
-    const key = match?.[1];
-    if (!key || !(key in remaining)) return line;
-    const value = remaining[key] as string;
-    delete remaining[key];
-    return key + '=' + value;
-  });
-  while (lines.length && lines.at(-1) === '') lines.pop();
-  for (const [key, value] of Object.entries(remaining)) lines.push(key + '=' + value);
-  writeText(path, lines.join('\n') + '\n');
+  writeConfig(workspace, values);
+}
+
+// The models the App itself calls (领航, translation, titles), never a pooled account: models.conf,
+// one line each. Which one each use takes is a name in config.conf; none named, the first.
+export interface SystemModel { name: string; provider: string; model: string; apiKey: string; baseUrl: string; proxy: string }
+export type ModelUse = 'lead' | 'translate' | 'titles';
+export const MODEL_USES: Readonly<Record<ModelUse, string>> = { lead: 'LEAD_MODEL', translate: 'TRANSLATE_MODEL', titles: 'TITLE_MODEL' };
+const MODEL_FIELDS = { name: 'NAME', provider: 'PROVIDER', model: 'MODEL', baseUrl: 'BASE_URL', proxy: 'PROXY', apiKey: 'API_KEY' } as const;
+const modelsPath = (workspace: string): string => join(workspace, 'models.conf');
+// The old single system model (SYSTEM_LLM_*), moved into models.conf on first use.
+const LEGACY = { provider: 'SYSTEM_LLM_PROVIDER', model: 'SYSTEM_LLM_MODEL', apiKey: 'SYSTEM_LLM_API_KEY', baseUrl: 'SYSTEM_LLM_BASE_URL', proxy: 'SYSTEM_LLM_PROXY' } as const;
+
+function toModel(record: ConfRecord): SystemModel {
+  return {
+    name: record.NAME ?? '', provider: (record.PROVIDER || 'anthropic').toLowerCase(), model: record.MODEL ?? '', apiKey: record.API_KEY ?? '',
+    baseUrl: (record.BASE_URL ?? '').replace(/\/+$/, ''), proxy: record.PROXY ?? '',
+  };
+}
+
+function writeModels(workspace: string, models: readonly SystemModel[]): void {
+  const lines = models.map(model => confLine(Object.fromEntries(Object.entries(MODEL_FIELDS).flatMap(([field, key]) => {
+    const value = model[field as keyof SystemModel];
+    return value || field === 'name' ? [[key, value]] : [];
+  }))));
+  // It holds API keys: readable by the owner only.
+  writeText(modelsPath(workspace), lines.join('\n') + (lines.length ? '\n' : ''), 0o600);
+}
+
+/** Moves SYSTEM_LLM_* of an older workspace into models.conf as its first model; nothing to do when there is a models.conf. */
+export function migrateSystemModel(workspace: string): void {
+  if (existsSync(modelsPath(workspace))) return;
+  const config = loadConfig(workspace);
+  if (!Object.values(LEGACY).some(key => key in config)) return;
+  const model = (config[LEGACY.model] ?? '').trim();
+  if (model || config[LEGACY.apiKey]) {
+    writeModels(workspace, [{
+      name: model.replace(/[^\w.-]/g, '-').slice(0, 40) || 'default', provider: (config[LEGACY.provider] || 'anthropic').trim().toLowerCase(), model,
+      apiKey: (config[LEGACY.apiKey] ?? '').trim(), baseUrl: (config[LEGACY.baseUrl] ?? '').trim().replace(/\/+$/, ''), proxy: (config[LEGACY.proxy] ?? '').trim(),
+    }]);
+  }
+  writeConfig(workspace, Object.fromEntries(Object.values(LEGACY).map(key => [key, undefined])));
+}
+
+export function readModels(workspace: string): SystemModel[] {
+  return parseConf(modelsPath(workspace)).map(toModel).filter(model => model.name);
+}
+
+/** The model a use takes: the one named for it, else the first; `missing` names a model that is no longer there. */
+export function modelFor(workspace: string, use: ModelUse): { model?: SystemModel; chosen: string; missing?: string } {
+  const chosen = (loadConfig(workspace)[MODEL_USES[use]] ?? '').trim();
+  const models = readModels(workspace);
+  if (!chosen) return { model: models[0], chosen };
+  const model = models.find(item => item.name === chosen);
+  return model ? { model, chosen } : { chosen, missing: chosen };
+}
+
+const MODEL_NAME = /^[\w.-]{1,40}$/;
+const PROVIDERS = new Set(['anthropic', 'openai']);
+
+function checkModel(model: SystemModel): void {
+  if (!MODEL_NAME.test(model.name)) throw new WorkspaceError('名称只能用字母、数字、.、_、-，不超过 40 个字');
+  if (!PROVIDERS.has(model.provider)) throw new WorkspaceError('接口类型只能是 anthropic 或 openai');
+  if (!model.model) throw new WorkspaceError('要填模型');
+  for (const [field, label] of [['model', '模型'], ['apiKey', 'API Key'], ['baseUrl', 'Base URL'], ['proxy', '出站代理']] as const) {
+    if (!/^[^\s#]*$/.test(model[field])) throw new WorkspaceError(label + '不能包含空白或 #');
+  }
+  for (const [field, label] of [['baseUrl', 'Base URL'], ['proxy', '出站代理']] as const) {
+    if (model[field] && !/^https?:\/\/[^/]/.test(model[field])) throw new WorkspaceError(label + '要以 http:// 或 https:// 开头');
+  }
+}
+
+/**
+ * Adds a model (`previous` empty) or changes the one named `previous`; a renamed model keeps the uses that
+ * named it. An API key left as SECRET_PLACEHOLDER keeps the stored one.
+ */
+export function saveModel(workspace: string, previous: string, input: SystemModel): SystemModel {
+  const models = readModels(workspace);
+  const index = previous ? models.findIndex(item => item.name === previous) : -1;
+  if (previous && index < 0) throw new WorkspaceError('没有这个模型：' + previous);
+  const model = { ...input, apiKey: input.apiKey === SECRET_PLACEHOLDER ? models[index]?.apiKey ?? '' : input.apiKey };
+  checkModel(model);
+  if (!model.apiKey) throw new WorkspaceError('要填 API Key');
+  if (models.some((item, at) => at !== index && item.name === model.name)) throw new WorkspaceError('已经有叫这个名字的模型');
+  if (index < 0) models.push(model); else models[index] = model;
+  writeModels(workspace, models);
+  if (previous && previous !== model.name) {
+    const config = loadConfig(workspace);
+    writeConfig(workspace, Object.fromEntries(Object.values(MODEL_USES).filter(key => config[key] === previous).map(key => [key, model.name])));
+  }
+  return model;
+}
+
+/** Removes a model; refused while a use names it, so no use is left pointing at nothing. */
+export function removeModel(workspace: string, name: string): void {
+  const models = readModels(workspace);
+  if (!models.some(item => item.name === name)) throw new WorkspaceError('没有这个模型：' + name);
+  const config = loadConfig(workspace);
+  const users = (Object.entries(MODEL_USES) as [ModelUse, string][]).filter(([, key]) => config[key] === name).map(([use]) => MODEL_USE_LABELS[use]);
+  if (users.length) throw new WorkspaceError(users.join('、') + '正在用它，先给它们换一个');
+  writeModels(workspace, models.filter(item => item.name !== name));
+}
+
+export const MODEL_USE_LABELS: Readonly<Record<ModelUse, string>> = { lead: '领航', translate: '翻译', titles: '对话标题' };
+
+/** Names the model a use takes ('' = the first one). */
+export function setModelUse(workspace: string, use: ModelUse, name: string): void {
+  if (!(use in MODEL_USES)) throw new WorkspaceError('不支持的用途 ' + use);
+  if (name && !readModels(workspace).some(item => item.name === name)) throw new WorkspaceError('没有这个模型：' + name);
+  writeConfig(workspace, { [MODEL_USES[use]]: name || undefined });
 }
 
 /**

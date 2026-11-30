@@ -410,6 +410,23 @@
       h('ul.lead-rules', state.rules.map(rule => h('li', rule.text, rule.fixed ? h('em', '固定，改不了') : null))));
   }
 
+  /** Which model 领航 judges with: picked here or on the phone; the models themselves are kept in settings. */
+  function modelButton(state) {
+    const names = state.names ?? [];
+    if (!names.length) return null;
+    const current = state.chosen || names[0];
+    const gone = state.chosen && !names.includes(state.chosen);
+    const pick = name => CF.busy(button, async () => {
+      CF.state.lead = await CF.api('PUT', 'lead/model', { model: name });
+      render(true);
+    });
+    const button = h('button.btn.ghost.small', { title: '领航用哪个模型判断', on: { click: () => CF.menu(button, [
+      ...names.map(name => ({ label: name, checked: name === current && !gone, run: () => pick(name) })),
+      '-', { label: '管理模型…', icon: 'sliders', run: () => CF.app.go({ name: 'settings' }) },
+    ]) } }, CF.icon('spark', 13), gone ? current + '（已删除）' : current);
+    return button;
+  }
+
   function renderBar() {
     const state = view();
     const followed = (state.watching ?? []).length + (state.rest ?? 0);
@@ -425,6 +442,7 @@
       h('div.meta', state.enabled ? '在替你跟 ' + followed + ' 个对话' + (state.waiting ? ' · ' + state.waiting + ' 件等你' : ' · 没有要你管的') : '还没开始',
         h('span.lead-pill', '只做决定，不干活')),
       h('div.spacer'),
+      modelButton(state),
       h('button.btn.ghost.small', { on: { click: rulesSheet } }, '规矩'),
       h('span.lead-switch', state.enabled ? '在跟' : '已停', toggle)));
   }
@@ -455,8 +473,8 @@
         h('span.shimmer', state.step ? '领航' + state.step + '…' : '领航在看' + (state.working ? '「' + state.working + '」' : '') + '…')) : null);
     if (atEnd) transcript.scrollTop = transcript.scrollHeight;
     notice.replaceChildren(!state.configured
-      ? h('div.banner', h('span.banner-icon', CF.icon('spark', 16)), h('div.text', h('strong', '领航要用系统模型来判断'), h('span', '先在 通用 里填好系统模型。')),
-        h('button.btn.small', { on: { click: () => CF.app.go({ name: 'settings' }) } }, '去填'))
+      ? h('div.banner', h('span.banner-icon', CF.icon('spark', 16)), h('div.text', h('strong', '领航要用模型来判断'), h('span', state.problem || '先在 通用 → 模型 里添加一个。')),
+        h('button.btn.small', { on: { click: () => CF.app.go({ name: 'settings' }) } }, '去设置'))
       : !state.enabled ? h('div.banner', h('span.banner-icon', CF.icon('spark', 16)),
         h('div.text', h('strong', '领航还没开始'), h('span', '开始以后，对话里的批准和问题先到它这里；每个对话右上角可以改成「我自己来」。')),
         h('button.btn.primary.small', { on: { click: event => CF.busy(event.currentTarget, async () => {

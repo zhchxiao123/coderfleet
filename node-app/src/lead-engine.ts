@@ -81,6 +81,16 @@ const APIS: Record<string, { api: string; baseUrl: string }> = {
   anthropic: { api: 'anthropic-messages', baseUrl: 'https://api.anthropic.com' },
   openai: { api: 'openai-completions', baseUrl: 'https://api.openai.com/v1' },
 };
+/**
+ * The pi API an OpenAI model is called through. OpenAI's own endpoint takes the Responses API: its newer models
+ * refuse function tools on Chat Completions (they reason, and will not be told not to). Other services that speak
+ * OpenAI's protocol mostly have Chat Completions only.
+ */
+export function openaiApi(baseUrl: string): string {
+  let host = 'api.openai.com';
+  try { if (baseUrl) host = new URL(baseUrl).hostname; } catch { /* not a URL: as given, Chat Completions */ host = ''; }
+  return host === 'api.openai.com' ? 'openai-responses' : 'openai-completions';
+}
 /** For a model pi's catalog does not know: small enough for any current model, so a long run is compacted in time. */
 const CONTEXT_WINDOW = 100_000;
 /** A decision is short; this also fits every model's output limit. */
@@ -92,22 +102,22 @@ const written = (message: PiMessage): string => (Array.isArray(message.content) 
 /** Runs the model until it stops calling tools (its last words are the answer) or a call ends the run. */
 export async function run(options: RunOptions): Promise<{ text: string; ended: boolean }> {
   const { llm } = options;
-  if (!configured(llm)) throw new EngineError('系统 LLM 未配置（缺少 SYSTEM_LLM_API_KEY 或 SYSTEM_LLM_MODEL）');
+  if (!configured(llm)) throw new EngineError(llm.problem || '领航的模型没有配好');
   const provider = APIS[llm.provider];
-  if (!provider) throw new EngineError('未知的 SYSTEM_LLM_PROVIDER: ' + llm.provider);
+  if (!provider) throw new EngineError('未知的接口类型: ' + llm.provider);
   const sdk = await pi();
   mkdirSync(options.directory, { recursive: true });
   const runtime = await sdk.ModelRuntime.create({ authPath: join(options.directory, 'auth.json'), modelsPath: null });
   const known = runtime.getModels().find(item => item.id === llm.model);
   runtime.registerProvider(PROVIDER, {
-    name: 'CoderFleet system model', baseUrl: llm.baseUrl || provider.baseUrl, apiKey: PROVIDER, api: provider.api,
+    name: 'CoderFleet system model', baseUrl: llm.baseUrl || provider.baseUrl, apiKey: PROVIDER, api: llm.provider === 'openai' ? openaiApi(llm.baseUrl) : provider.api,
     models: [{ type: 'chat', id: llm.model, name: llm.model, reasoning: false, input: options.images?.length || options.toolImages && known?.input?.includes('image') ? ['text', 'image'] : ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow: known?.contextWindow ?? CONTEXT_WINDOW, maxTokens: Math.min(known?.maxTokens ?? MAX_OUTPUT, MAX_OUTPUT) }],
   });
   // Set as a value, not as configuration: pi reads `$NAME` and `!command` in a configured key.
   await runtime.setRuntimeApiKey(PROVIDER, llm.apiKey);
   if (llm.proxy) {
-    // Every request of this run (compaction's too) goes through SYSTEM_LLM_PROXY, and only these.
+    // Every request of this run (compaction's too) goes through the model's proxy, and only these.
     const fetch = proxyFetch(llm.proxy);
     for (const name of ['streamSimple', 'completeSimple'] as const) {
       const original = runtime[name].bind(runtime);

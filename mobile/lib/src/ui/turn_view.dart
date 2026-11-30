@@ -174,8 +174,8 @@ class _TurnViewState extends State<TurnView> {
 /// A translation failure in plain words; the provider's text only when nothing better fits.
 String translateError(String raw) {
   final status = int.tryParse(RegExp(r'上游返回 (\d{3})').firstMatch(raw)?.group(1) ?? '') ?? 0;
-  if (status == 401 || status == 403) return 'API Key 无效或没有权限，请在电脑上检查 设置 → 翻译与命名';
-  if (status == 404) return '找不到这个模型或接口地址，请在电脑上检查 设置 → 翻译与命名';
+  if (status == 401 || status == 403) return 'API Key 无效或没有权限，请在电脑上检查 设置 → 模型';
+  if (status == 404) return '找不到这个模型或接口地址，请在电脑上检查 设置 → 模型';
   if (status == 429) return '模型的调用次数或额度用完了，稍后再试';
   if (status >= 500) return '模型服务暂时出错（$status），稍后再试';
   if (raw.contains('超时')) return '连接模型超时，检查网络或出站代理';

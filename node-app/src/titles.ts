@@ -165,7 +165,7 @@ export class Titles {
   }
 
   private async summarize(context: string): Promise<string> {
-    const llm = systemLLM(this.workspace);
+    const llm = systemLLM(this.workspace, 'titles');
     const input = context.length > 8000 ? context.slice(0, 4000) + '\n[中间材料省略]\n' + context.slice(-4000) : context;
     for (const budget of [256, 1024]) {
       try { return validateTitle(await complete(llm, input, SYSTEM_PROMPT, budget)); }
@@ -222,7 +222,7 @@ export class Titles {
     const name = conversation.name;
     const context = this.context(id, state, conversation.projectId);
     if (!context) { this.update(id, revision, name, title => { title.status = 'waiting_context'; }); this.pending.delete(id); return; }
-    if (!configured(systemLLM(this.workspace))) {
+    if (!configured(systemLLM(this.workspace, 'titles'))) {
       this.update(id, revision, name, title => Object.assign(title, { status: 'retryable_error', error: 'not_configured', retry_at: new Date(Date.now() + 30_000).toISOString() }));
       return;
     }

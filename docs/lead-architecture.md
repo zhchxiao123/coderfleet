@@ -5,7 +5,7 @@
 
 ## 结论
 
-- **领航是后端进程里的一个对象**（`node-app/src/lead.ts` 的 `class Lead`），不是单独的服务，也不是容器里的 agent。它用**系统模型**（`config.conf` 的 `SYSTEM_LLM_*`，不占池子里的账号）在后端进程里跑 pi 的 agent 循环（`lead-engine.ts`，pi SDK 打包在 `dist/vendor/pi`，pi 自带的文件/命令工具全部去掉）。
+- **领航是后端进程里的一个对象**（`node-app/src/lead.ts` 的 `class Lead`），不是单独的服务，也不是容器里的 agent。它用**给领航选的模型**（`models.conf` 里的一个，`config.conf` 的 `LEAD_MODEL` 指名，没指名用第一个；不占池子里的账号）在后端进程里跑 pi 的 agent 循环（`lead-engine.ts`，pi SDK 打包在 `dist/vendor/pi`，pi 自带的文件/命令工具全部去掉）。
 - **它怎么知道对话停下了：轮询。** 后端主循环每秒调一次 `lead.scan()`（`server.ts` 里的 250 ms 定时器，`titlesTicked` 那一段），从回合记录里找新的 `permission`（等批准/等回答）、新结束的回合、「做完为止」活的状态变化；不是推送，`runner.onFinish` 没有通知领航。
 - **事件一件一件处理**（`queue` + `pump()`，同时只有一个模型运行）。每件事是一次模型运行：先过代码里写死的规则（`mustAsk` / `dangerous` / `mergeBlockers` / 每小时 120 次 / 连续代回 3 次），过了才让模型判断；模型要么调用动作工具，要么 `ask_user` 出一张卡片。
 - **它只做决定不干活**：所有动作都走 App 和手机请求用的同一组函数（`LeadHost`，在 `server.ts` 里实现）——批准/回答走 `answerPermission → runner.decide`，回话走 `sendMessage`，收下走 `acceptJob`，开新活走 `workMode`（lead.ts，定带不带独立分支和复审）+ `newConversation + sendMessage({job, answer})`。代码、提交、合并都是原对话自己的 agent 做。
@@ -269,7 +269,7 @@ flowchart TB
     REC["conversations/*.json · tasks/*.json|.log<br/>jobs.json · follow-ups.json"]
   end
 
-  LLM["系统模型 API<br/>SYSTEM_LLM_*（可选 SYSTEM_LLM_PROXY）"]
+  LLM["领航的模型 API<br/>models.conf · LEAD_MODEL（可带出站代理）"]
   HELPER["机器助手 helper（宿主机）<br/>领航不碰：卡片一律交给用户"]
 
   LJS -- "IPC" --> MAIN
@@ -316,7 +316,7 @@ flowchart TB
 1. **感知方式**：设计稿说「回合结束在 `runner.onFinish` 里加一行通知领航」；实际 `onFinish` 不通知领航，三类事件全靠每秒 `scan()` 轮询（`server.ts` 主循环）。延迟最多约 1 s，代价是每秒读一遍对话列表。
 2. **`run_command` 的「只查不改」现在由白名单在代码里守住（2026-11-29）**：原先只有 `dangerous()` 黑名单加提示词，`sed -i`、`git commit`、`npm install` 都能跑；现在只放行查证类命令（见 L3）。仍然要知道的：跑测试本身是执行项目代码，测试脚本若写文件（构建产物、快照）会写进工作目录；白名单管的是领航「发出的命令」，管不到测试代码内部做什么。
 3. **`run_command` 跑在后端那台机器**：后端在远程主机时，命令在远程主机的项目容器里执行；和那个对话的 agent 看到的环境一致，账号/容器/代理隔离不变。
-4. **系统模型的请求从后端进程直接发出**，不经过账号容器的 relay；要走代理得配 `SYSTEM_LLM_PROXY`。
-5. **手机端能力是桌面的子集**：没有开关（`PUT lead/settings` 不在 `DEVICE_ROUTES`），没有「怎么判断的」运行时间线（`lead/runs` 不对手机开放，`node-app/README.md` 也写了 "neither is open to the phone yet"）。
+4. **系统模型的请求从后端进程直接发出**，不经过账号容器的 relay；要走代理得给那个模型填出站代理。OpenAI 官方接口走 Responses API，其他兼容接口走 Chat Completions（`lead-engine.ts` 的 `openaiApi`）。
+5. **手机端能力是桌面的子集**：没有开关（`PUT lead/settings` 不在 `DEVICE_ROUTES`），但能换领航用的模型（`PUT lead/model`），没有「怎么判断的」运行时间线（`lead/runs` 不对手机开放，`node-app/README.md` 也写了 "neither is open to the phone yet"）。
 6. **用户对领航说的话重启后不再丢（2026-11-28 已修）**：原先只在内存队列里，重启后既不处理也不提示；现在记在 `state.json` 的 `pending`，见 L5 存储末尾。同时，关掉领航开关只清掉对话事件，已排队的用户的话照常回答（原先也会被一起清掉）。
 7. **没有「睡觉期间」专门的策略**（见结论）。如果要做，比较自然的挂点是 `Lead.decide()` 之前那一道闸（现在是 `budget()`）和 `REPLY_STREAK`。

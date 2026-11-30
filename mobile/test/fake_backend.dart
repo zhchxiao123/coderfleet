@@ -273,6 +273,13 @@ class FakeBackend {
         }
         _touch();
         return _json({'accepted': true});
+      // Which model 领航 takes; like the backend, only one of the names it lists.
+      case ('PUT', ['lead', 'model']) when lead != null:
+        final name = body['model'] as String? ?? '';
+        if (name.isNotEmpty && !(lead!['names'] as List? ?? const []).contains(name)) return _json({'error': '没有这个模型：$name'}, 400);
+        lead!['chosen'] = name;
+        _touch();
+        return _json(lead!);
       // 停止 for the run the view named: it ends, and 领航 is idle again.
       case ('POST', ['lead', 'stop']) when lead != null:
         final run = body['run'];

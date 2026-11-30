@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { answerOnly, chooseAccount, dangerous, mergeBlockers, mustAsk, pickAccount, refused, turnFiles, workMode } from '../dist/lead.js';
 import { asChecked, checkOnly } from '../dist/lead-commands.js';
-import { run } from '../dist/lead-engine.js';
+import { openaiApi, run } from '../dist/lead-engine.js';
 import { LeadRuns } from '../dist/lead-runs.js';
 import { deviceAllowed } from '../dist/server.js';
 import { environment, lastTurn, systemModel, until } from './helpers.mjs';
@@ -349,11 +349,12 @@ test('new work goes to the project\'s usual account unless it is nearly used up'
   assert.throws(() => chooseAccount(project(['a', 40], ['b', 5]), 'c'), /没有能对话的账号 c，可选：a、b/);
 });
 
-test('a phone may read and answer 领航, not switch it on or off', () => {
+test('a phone may read and answer 领航 and pick its model, not switch it on or off or manage models', () => {
   for (const [method, path] of [['GET', 'lead'], ['GET', 'lead/changes'], ['POST', 'lead/messages'], ['POST', 'lead/stop'], ['POST', 'lead/uploads'], ['GET', 'lead/uploads/0123456789abcdef-a.png'],
-    ['POST', 'lead/asks/abc123'], ['POST', 'lead/undo/abc123'], ['POST', 'lead/dismiss'], ['PUT', 'conversations/abc/lead']])
+    ['POST', 'lead/asks/abc123'], ['POST', 'lead/undo/abc123'], ['POST', 'lead/dismiss'], ['PUT', 'conversations/abc/lead'], ['PUT', 'lead/model']])
     assert.equal(deviceAllowed(method, path), true, method + ' ' + path);
   assert.equal(deviceAllowed('PUT', 'lead/settings'), false);
+  for (const [method, path] of [['GET', 'models'], ['POST', 'models'], ['PUT', 'models/a'], ['DELETE', 'models/a'], ['PUT', 'model-uses']]) assert.equal(deviceAllowed(method, path), false, method + ' ' + path);
 });
 
 // A turn that ends is read by the model; `finished`: the test's script answers that too, otherwise nothing was left to the user.
@@ -363,7 +364,7 @@ const setup = async (script, { finished = false, accounts = 'NAME=claude-a TYPE=
     accounts, projects,
     containers: { 'claude-app': 'running' }, bins: { claude: fakeClaude },
   });
-  appendFileSync(join(env.workspace, 'config.conf'), 'SYSTEM_LLM_API_KEY=sk-ant-test-secret-000\nSYSTEM_LLM_MODEL=m\nSYSTEM_LLM_BASE_URL=http://127.0.0.1:' + llm.port + '\n');
+  writeFileSync(join(env.workspace, 'models.conf'), 'NAME=m  MODEL=m  API_KEY=sk-ant-test-secret-000  BASE_URL=http://127.0.0.1:' + llm.port + '\n');
   const talk = async prompt => {
     const conversation = (await env.post('conversations', { projectId: 'app', name: prompt })).body.id;
     await env.post('conversations/' + conversation + '/turns', { prompt });
@@ -604,7 +605,7 @@ test('我知道了 on a job: done and waiting to be accepted, or failed, but not
   const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
   const lead = async () => (await env.get('lead')).body;
   try {
-    appendFileSync(join(env.workspace, 'config.conf'), 'SYSTEM_LLM_API_KEY=sk-ant-test-secret-000\nSYSTEM_LLM_MODEL=m\nSYSTEM_LLM_BASE_URL=http://127.0.0.1:' + llm.port + '\n');
+    writeFileSync(join(env.workspace, 'models.conf'), 'NAME=m  MODEL=m  API_KEY=sk-ant-test-secret-000  BASE_URL=http://127.0.0.1:' + llm.port + '\n');
     git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
     writeFileSync(join(env.project, 'readme.md'), 'one\n');
     git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
@@ -711,7 +712,7 @@ test('领航 opens work in its own branch by default, in the project when only a
   const jobOf = async conversation => (await env.get('conversations/' + conversation + '/job')).body.job;
   const first = async conversation => (await until(() => env.get('conversations/' + conversation + '/turns'), result => result.body[0]?.status === 'done', 'first turn')).body[0];
   try {
-    appendFileSync(join(env.workspace, 'config.conf'), 'SYSTEM_LLM_API_KEY=sk-ant-test-secret-000\nSYSTEM_LLM_MODEL=m\nSYSTEM_LLM_BASE_URL=http://127.0.0.1:' + llm.port + '\n');
+    writeFileSync(join(env.workspace, 'models.conf'), 'NAME=m  MODEL=m  API_KEY=sk-ant-test-secret-000  BASE_URL=http://127.0.0.1:' + llm.port + '\n');
     await env.put('lead/settings', { enabled: true });
     // Not a git repository: by default the work starts in the project's directory, and says why.
     assert.equal(await say('把首页改一下'), '办好了。');
@@ -1338,7 +1339,7 @@ test('停止 while 领航 settles what a job (做完为止) stopped to ask: the 
   const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
   const items = async type => (await env.get('lead')).body.items.filter(item => item.type === type);
   try {
-    appendFileSync(join(env.workspace, 'config.conf'), 'SYSTEM_LLM_API_KEY=sk-ant-test-secret-000\nSYSTEM_LLM_MODEL=m\nSYSTEM_LLM_BASE_URL=http://127.0.0.1:' + llm.port + '\n');
+    writeFileSync(join(env.workspace, 'models.conf'), 'NAME=m  MODEL=m  API_KEY=sk-ant-test-secret-000  BASE_URL=http://127.0.0.1:' + llm.port + '\n');
     git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
     writeFileSync(join(env.project, 'readme.md'), 'one\n');
     git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
@@ -1367,7 +1368,7 @@ test('a tool\'s images reach a model the catalog says takes images; any other mo
   const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
   const llm = await systemModel((prompt, results) => results ? '看过了' : [['peek', { what: 'a' }]]);
   const ask = model => run({
-    llm: { provider: 'anthropic', apiKey: 'sk-test', model, proxy: '', baseUrl: 'http://127.0.0.1:' + llm.port }, directory, system: '你只做决定', prompt: '看一下', limitMs: 30_000, toolImages: true,
+    llm: { name: 'm', problem: '', provider: 'anthropic', apiKey: 'sk-test', model, proxy: '', baseUrl: 'http://127.0.0.1:' + llm.port }, directory, system: '你只做决定', prompt: '看一下', limitMs: 30_000, toolImages: true,
     tools: [{ name: 'peek', description: 'look', parameters: { type: 'object', properties: { what: { type: 'string' } }, required: ['what'] } }],
     call: async () => ({ output: '一张图', images: [{ data: PNG, mimeType: 'image/png' }] }),
   });
@@ -1386,7 +1387,7 @@ test('a tool\'s images reach a model the catalog says takes images; any other mo
   }
 });
 
-test('the model is reached through SYSTEM_LLM_PROXY, an OpenAI-style one too, and a failed request is tried again', { timeout: 60_000 }, async () => {
+test('the model is reached through the model proxy, an OpenAI-style one too, and a failed request is tried again', { timeout: 60_000 }, async () => {
   const directory = mkdtempSync(join(tmpdir(), 'cf-engine-'));
   let failures = 1;
   const llm = await systemModel((prompt, results) => {
@@ -1418,7 +1419,7 @@ test('the model is reached through SYSTEM_LLM_PROXY, an OpenAI-style one too, an
   });
   await new Promise(resolve => openai.listen(0, '127.0.0.1', resolve));
   const ask = config => run({
-    llm: { apiKey: 'sk-$HOME-!literal', model: 'm', proxy: '', ...config }, directory, system: '你只做决定', prompt: '看一下', limitMs: 30_000,
+    llm: { name: 'm', problem: '', apiKey: 'sk-$HOME-!literal', model: 'm', proxy: '', ...config }, directory, system: '你只做决定', prompt: '看一下', limitMs: 30_000,
     tools: [{ name: 'peek', description: 'look', parameters: { type: 'object', properties: { what: { type: 'string' } }, required: ['what'] } }],
     call: async call => ({ output: 'saw ' + call.input.what }),
   });
@@ -1436,7 +1437,10 @@ test('the model is reached through SYSTEM_LLM_PROXY, an OpenAI-style one too, an
     // Without the setting nothing goes through the proxy, and the process is left as it was.
     assert.equal(through.length, 3);
     assert.equal(JSON.stringify(process.env), environmentBefore);
-    await assert.rejects(ask({ provider: 'other', baseUrl: '' }), /SYSTEM_LLM_PROVIDER/);
+    await assert.rejects(ask({ provider: 'other', baseUrl: '' }), /未知的接口类型/);
+    // OpenAI itself is called through the Responses API (its newer models take tools nowhere else); other services through Chat Completions.
+    assert.deepEqual(['', 'https://api.openai.com/v1', 'https://gateway.example/v1', 'http://127.0.0.1:1', 'not a url'].map(openaiApi),
+      ['openai-responses', 'openai-responses', 'openai-completions', 'openai-completions', 'openai-completions']);
   } finally {
     await llm.close();
     for (const server of [proxy, openai]) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
@@ -1458,7 +1462,7 @@ test('领航 settles a job: answers what it asks, and accepts it once reviewed',
   });
   const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
   try {
-    appendFileSync(join(env.workspace, 'config.conf'), 'SYSTEM_LLM_API_KEY=sk-ant-test-secret-000\nSYSTEM_LLM_MODEL=m\nSYSTEM_LLM_BASE_URL=http://127.0.0.1:' + llm.port + '\n');
+    writeFileSync(join(env.workspace, 'models.conf'), 'NAME=m  MODEL=m  API_KEY=sk-ant-test-secret-000  BASE_URL=http://127.0.0.1:' + llm.port + '\n');
     git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
     writeFileSync(join(env.project, 'readme.md'), 'one\n');
     git('add', 'readme.md'); git('commit', '-q', '-m', 'first');

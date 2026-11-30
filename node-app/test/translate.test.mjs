@@ -21,6 +21,12 @@ function fakeLLM(log) {
         // Code and URLs stay as they are; hex placeholders survive upper-casing.
         const upper = content.replace(/(`+)[\s\S]*?\1|https?:\/\/\S+/g, match => '\0' + Buffer.from(match).toString('hex') + '\0')
           .toUpperCase().replace(/\0([^\0]*)\0/g, (_, value) => Buffer.from(value.toLowerCase(), 'hex').toString());
+        // An OpenAI-compatible service that knows only max_tokens.
+        if (request.url === '/old/chat/completions' && 'max_completion_tokens' in body) {
+          response.writeHead(400, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ error: { message: "Unrecognized request argument supplied: max_completion_tokens" } }));
+          return;
+        }
         response.writeHead(200, { 'content-type': 'application/json' });
         if (request.url === '/v1/messages') {
           // The first call for "LONG" content stops at the length limit.
@@ -51,11 +57,13 @@ test('translation keeps code, splits long replies, retries cut-off parts and goe
     });
     upstream.pipe(response.socket);
   });
+  // An HTTPS target is asked for with CONNECT; this proxy notes it and goes no further.
+  proxy.on('connect', (request, socket) => { proxied.push('CONNECT ' + request.url); socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n'); });
   await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
   try {
-    writeFileSync(join(dir, 'config.conf'), 'SYSTEM_LLM_API_KEY=k1\nSYSTEM_LLM_MODEL=m1\nSYSTEM_LLM_BASE_URL=' + base + '\n');
-    const config = systemLLM(dir);
-    assert.deepEqual(config, { provider: 'anthropic', apiKey: 'k1', model: 'm1', baseUrl: base, proxy: '' });
+    writeFileSync(join(dir, 'models.conf'), 'NAME=one  MODEL=m1  API_KEY=k1  BASE_URL=' + base + '\n');
+    const config = systemLLM(dir, 'translate');
+    assert.deepEqual(config, { name: 'one', provider: 'anthropic', apiKey: 'k1', model: 'm1', baseUrl: base, proxy: '', problem: '' });
 
     const reply = 'Hello `code()` world.\n\n```js\nconst x = 1;\n```\n\n- item one\n- item two\n';
     assert.equal(await translateText(config, reply), 'HELLO `code()` WORLD.\n\n```js\nconst x = 1;\n```\n\n- ITEM ONE\n- ITEM TWO\n');
@@ -70,12 +78,23 @@ test('translation keeps code, splits long replies, retries cut-off parts and goe
     assert.equal(result, long.toUpperCase());
     assert.ok(log.length >= 3 && log.some(item => item.limited), 'split and retried');
 
-    // OpenAI-compatible endpoint through SYSTEM_LLM_PROXY.
-    writeFileSync(join(dir, 'config.conf'), 'SYSTEM_LLM_PROVIDER=openai\nSYSTEM_LLM_API_KEY=k2\nSYSTEM_LLM_MODEL=m2\nSYSTEM_LLM_BASE_URL=' + base + '/v1\nSYSTEM_LLM_PROXY=http://127.0.0.1:' + proxy.address().port + '\n');
-    assert.equal(await complete(systemLLM(dir), 'hi', 'sys', 100), 'HI');
+    // OpenAI-compatible endpoint through the model's proxy.
+    writeFileSync(join(dir, 'models.conf'), 'NAME=two  PROVIDER=openai  MODEL=m2  API_KEY=k2  BASE_URL=' + base + '/v1  PROXY=http://127.0.0.1:' + proxy.address().port + '\n');
+    assert.equal(await complete(systemLLM(dir, 'translate'), 'hi', 'sys', 100), 'HI');
     assert.deepEqual(proxied, [base + '/v1/chat/completions']);
     assert.equal(log.at(-1).headers.authorization, 'Bearer k2');
     assert.deepEqual(log.at(-1).body.messages.map(item => item.role), ['system', 'user']);
+    assert.equal(log.at(-1).body.max_completion_tokens, 100);
+
+    // A service that rejects max_completion_tokens is asked again with max_tokens.
+    log.length = 0;
+    assert.equal(await complete({ ...systemLLM(dir, 'translate'), proxy: '', baseUrl: base + '/old' }, 'hi', '', 100), 'HI');
+    assert.deepEqual(log.map(item => [item.body.max_completion_tokens, item.body.max_tokens]), [[100, undefined], [undefined, 100]]);
+
+    // An HTTPS endpoint is reached through the proxy's CONNECT tunnel, never directly.
+    proxied.length = 0;
+    await assert.rejects(complete({ ...systemLLM(dir, 'translate'), baseUrl: 'https://llm.invalid/v1' }, 'hi', '', 100), /代理拒绝连接: 502/);
+    assert.deepEqual(proxied, ['CONNECT llm.invalid:443']);
 
     // The cache file is the Python service's: translations/<sha256(target\0text)[:32]>.json, version 2.
     const cache = new TranslationCache(join(dir, 'translations'));

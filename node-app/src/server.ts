@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { gzip } from 'node:zlib';
 import { ACCOUNT_TYPES, accountType } from './accounts.js';
 import {
-  addAccount, addProject, envKeys, initWorkspace, readSettings, readWorkspace, removeAccount, setProjectActive, updateEnv, writeSettings, WorkspaceError, type Account, type WorkspaceProject, projectAs, setProjectAccounts, readProjectEnv, writeProjectEnv, projectHelperAccess, projectMountSpecs, setProjectHelper, setProjectMounts, defaultProjectImage, projectImage, readProjectDockerfile, setProjectImage, writeProjectDockerfile,
+  addAccount, addProject, envKeys, migrateSystemModel, modelFor, readModels, removeModel, saveModel, setModelUse, MODEL_USES, SECRET_PLACEHOLDER, type ModelUse, initWorkspace, readSettings, readWorkspace, removeAccount, setProjectActive, updateEnv, writeSettings, WorkspaceError, type Account, type WorkspaceProject, projectAs, setProjectAccounts, readProjectEnv, writeProjectEnv, projectHelperAccess, projectMountSpecs, setProjectHelper, setProjectMounts, defaultProjectImage, projectImage, readProjectDockerfile, setProjectImage, writeProjectDockerfile,
 } from './conf.js';
 import { projectMounts } from './compose.js';
 import { assertContainer, codexModels, containerPath, models, shellText } from './docker.js';
@@ -164,8 +164,9 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['POST', /^(projects\/[\w.-]+|lead)\/uploads$/], ['GET', /^(projects\/[\w.-]+|lead)\/uploads\/[^/]+$/],
   ['GET', /^turns\/[\w-]+\/tools\/.+$/], ['GET', /^turns\/[\w-]+\/files$/], ['POST', /^turns\/[\w-]+\/(permission|cancel)$/],
   ['GET', /^system-llm$/], ['POST', /^translate$/],
-  // 领航: its thread, the user's words and answers to it, and who keeps a conversation. Its switch stays on the computer.
+  // 领航: its thread, the user's words and answers to it, and who keeps a conversation. Its switch stays on the computer; its model is picked on either.
   ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(messages|stop|dismiss|asks\/[\w-]+|undo\/[\w-]+)$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
+  ['PUT', /^lead\/model$/],
 ];
 export function deviceAllowed(method: string, path: string): boolean {
   return DEVICE_ROUTES.some(([allowed, pattern]) => allowed === method && pattern.test(path));
@@ -409,6 +410,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const extraAddresses = new ExtraAddresses(config.stateDirectory);
   /** Per-turn hashes of snapshots recently sent, so a change feed returns only changed turns. */
   const sentSnapshots = new Map<string, Map<string, string>>();
+  // An older workspace's single system model becomes the first of its models.
+  migrateSystemModel(workspace);
   const translations = new TranslationCache(join(workspace, 'translations'));
   // Automatic conversation titles with the system LLM, as the Python service names them.
   const titles = new Titles(store, workspace);
@@ -772,8 +775,17 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return '/workspace/.coderfleet-uploads/' + file;
     });
   };
+  const modelsView = (): Record<string, unknown> => ({
+    models: readModels(workspace).map(({ apiKey, ...model }) => ({ ...model, apiKey: apiKey ? SECRET_PLACEHOLDER : '' })),
+    uses: Object.fromEntries((Object.keys(MODEL_USES) as ModelUse[]).map(use => { const { chosen, missing } = modelFor(workspace, use); return [use, { chosen, missing: Boolean(missing) }]; })),
+  });
+  const modelInput = (input: Record<string, unknown>) => ({
+    name: text(input.name).trim(), provider: text(input.provider).trim().toLowerCase() || 'anthropic', model: text(input.model).trim(),
+    apiKey: text(input.apiKey).trim(), baseUrl: text(input.baseUrl).trim().replace(/\/+$/, ''), proxy: text(input.proxy).trim(),
+  });
   const lead: Lead = new Lead(config.stateDirectory, {
-    llm: () => systemLLM(workspace),
+    llm: () => systemLLM(workspace, 'lead'),
+    models: () => ({ names: readModels(workspace).map(item => item.name), chosen: modelFor(workspace, 'lead').chosen }),
     conversations: () => {
       const latest = new Map<string, { id: string; finishedAt: string }>();
       return conversationList(false, latest, true).map(item => ({ id: item.id, projectId: item.projectId, name: item.name, status: item.status, attention: item.attention, job: item.job, account: item.account, last: latest.get(item.id) }));
@@ -948,10 +960,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         operations: lifecycle.recent(),
       };
     }],
-    // Translation through the system LLM (SYSTEM_LLM_* in config.conf), cached like the Python service.
+    // Translation through the model chosen for it (models.conf), cached like the Python service.
     ['GET', /^system-llm$/, async () => {
-      const llm = systemLLM(workspace);
-      return { configured: configured(llm), provider: llm.provider, model: llm.model };
+      const llm = systemLLM(workspace, 'translate');
+      return { configured: configured(llm), provider: llm.provider, model: llm.model, problem: llm.problem };
     }],
     ['POST', /^translate$/, async request => {
       const input = await body(request, 2_000_000);
@@ -961,8 +973,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (!source.trim()) return { translated: '', cached: false };
       const cached = translations.get(source, target);
       if (cached !== undefined) return { translated: cached, cached: true };
-      const llm = systemLLM(workspace);
-      if (!configured(llm)) throw new HttpError(503, '还没有配置翻译用的模型：在 设置 → 翻译 里填写');
+      const llm = systemLLM(workspace, 'translate');
+      if (!configured(llm)) throw new HttpError(503, llm.problem);
       let translated: string;
       try { translated = await translateText(llm, source, target); }
       catch (error) { throw new HttpError(error instanceof SystemLLMError ? 502 : 500, message(error)); }
@@ -975,6 +987,17 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const input = await body(request);
       writeSettings(workspace, Object.fromEntries(Object.entries(input).map(([key, value]) => [key, text(value).trim()])));
       return readSettings(workspace);
+    }],
+    // The models the App calls itself (领航, translation, titles), and which one each use takes. API keys never go back out.
+    ['GET', /^models$/, async () => modelsView()],
+    ['POST', /^models$/, async request => { saveModel(workspace, '', modelInput(await body(request))); return modelsView(); }],
+    ['PUT', /^models\/([\w.-]+)$/, async (request, [name]) => { saveModel(workspace, name as string, modelInput(await body(request))); return modelsView(); }],
+    ['DELETE', /^models\/([\w.-]+)$/, async (_request, [name]) => { removeModel(workspace, name as string); return modelsView(); }],
+    // { lead?, translate?, titles? }: a model's name, '' for the first one.
+    ['PUT', /^model-uses$/, async request => {
+      const input = await body(request);
+      for (const use of Object.keys(MODEL_USES) as ModelUse[]) if (use in input) setModelUse(workspace, use, text(input[use]).trim());
+      return modelsView();
     }],
     ['POST', /^image\/build$/, async () => lifecycle.build()],
     ['POST', /^image\/pull$/, async () => lifecycle.pull()],
@@ -1313,7 +1336,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     ['POST', /^conversations\/([\w-]+)\/title$/, async (_request, [id]) => {
       const conversation = store.conversation(identifier(id));
       if (!conversation) throw new HttpError(404, 'Conversation not found');
-      if (!configured(systemLLM(workspace))) throw new HttpError(503, '还没有配置命名用的模型：在 设置 → 翻译与命名 里填写');
+      const llm = systemLLM(workspace, 'titles');
+      if (!configured(llm)) throw new HttpError(503, llm.problem);
       try { titles.request(conversation.id); } catch (error) { throw new HttpError(409, message(error)); }
       titles.tick();
       return { queued: true };
@@ -1491,6 +1515,12 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       lead.setEnabled(input.enabled);
       return lead.view();
     })],
+    // { model }: which model 领航 judges with ('' = the first one); the App and the phone both pick it.
+    ['PUT', /^lead\/model$/, async request => {
+      const input = await body(request);
+      setModelUse(workspace, 'lead', text(input.model).trim());
+      return lead.view();
+    }],
     ['PUT', /^conversations\/([\w-]+)\/lead$/, async (request, [id]) => {
       const conversation = store.conversation(identifier(id));
       if (!conversation) throw new HttpError(404, 'Conversation not found');

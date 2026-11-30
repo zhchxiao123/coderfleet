@@ -183,6 +183,22 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         ));
       });
 
+  /// Which model 领航 judges with; the models themselves are added and changed on the computer.
+  Widget _modelMenu(Palette palette, LeadView view) {
+    final current = view.chosen.isEmpty ? view.names.first : view.chosen;
+    final gone = !view.names.contains(current);
+    return PopupMenuButton<String>(
+      tooltip: '领航用哪个模型判断',
+      onSelected: (name) => act(() => widget.client.leadModel(name)),
+      itemBuilder: (_) => [for (final name in view.names) CheckedPopupMenuItem(value: name, checked: name == current, child: Text(name))],
+      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Row(mainAxisSize: MainAxisSize.min, children: [
+        ConstrainedBox(constraints: const BoxConstraints(maxWidth: 110),
+            child: Text(gone ? '$current（已删除）' : current, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text2, fontSize: 13))),
+        Icon(Icons.arrow_drop_down, size: 18, color: palette.text3),
+      ])),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
@@ -199,6 +215,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           ]),
           actions: [
             if (view != null) ...[
+              if (view.names.isNotEmpty) _modelMenu(palette, view),
               TextButton(onPressed: () => _rules(view), style: TextButton.styleFrom(minimumSize: const Size(0, 36), padding: const EdgeInsets.symmetric(horizontal: 8)), child: Text('规矩', style: TextStyle(color: palette.text2))),
               // Read only: starting and stopping 领航 is done on the computer.
               Tooltip(message: '在电脑上的领航页开关', child: Container(
@@ -423,7 +440,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
 
   Widget _composer(Palette palette, LeadView view) {
     final notice = !view.configured
-        ? ('领航要用系统模型来判断', '先在电脑上的 设置 → 通用 里填好系统模型。')
+        ? ('领航要用模型来判断', view.problem.isNotEmpty ? view.problem : '先在电脑上的 设置 → 通用 → 模型 里添加一个。')
         : !view.enabled
             ? ('领航还没开始', '在电脑上的领航页打开它：之后对话里的批准和问题先到它这里。')
             : null;
