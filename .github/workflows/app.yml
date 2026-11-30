@@ -170,6 +170,10 @@ jobs:
 
       - run: flutter pub get
       - run: flutter analyze
+      # Layout tests measure Chinese text with the fonts test/test_app.dart loads (Noto CJK on Linux);
+      # without them the glyphs fall back and widths differ.
+      - name: Install CJK fonts for the layout tests
+        run: sudo apt-get update -q && sudo apt-get install -y -q fonts-noto-cjk
       - run: flutter test
 
       - name: Build APK
