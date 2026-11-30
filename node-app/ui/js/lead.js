@@ -83,6 +83,8 @@
   // 领航 and 你 keep their width on one line; a conversation's end gives way (its name is cut short).
   const end = who => h(typeof who === 'string' ? 'span.end' : 'span.end.conv', who);
   const flow = (from, to, arrow = '→') => h('div.lead-flow', end(from), h('span.arr', arrow), end(to));
+  /** Who answered a card, as its bar and drawer say it ('' when it was dealt with in the conversation itself). */
+  const answeredBy = resolved => resolved?.by === 'user' ? '你说：' : resolved?.by === 'lead' ? '领航转过去：' : '';
   /** A settled line's flow: `both` it asked and 领航 answered, `out` 领航 told it, `in` it reported. */
   const flowOf = (item, way) => way === 'out' ? flow(LEAD, ref(item, item.conversation)) : flow(ref(item, item.conversation), LEAD, way === 'both' ? '⇄' : '→');
   // What 领航 did, without the conversation's name (the flow above names it), and which way the words went.
@@ -322,7 +324,7 @@
   /** The bar under a card's line: whose it is and where it stands; it opens the whole card. */
   function bar(item) {
     const resolved = item.resolved;
-    const state = resolved ? (resolved.by === 'user' ? '已处理 · 你说：' + resolved.answer : '已经在对话里处理了')
+    const state = resolved ? (answeredBy(resolved) ? '已处理 · ' + answeredBy(resolved) + resolved.answer : '已经在对话里处理了')
       : [KINDS[item.kind], item.questions?.length ? item.questions.length + ' 件待定' : '', item.evidence?.length ? '我查了 ' + item.evidence.length + ' 处' : '', '点开处理'].filter(Boolean).join(' · ');
     return h('button.lead-bar' + (resolved ? '.done' : ''), { 'aria-haspopup': 'dialog', on: { click: () => resolved ? openDrawer(item.id) : openPanel(item.id) } },
       h('span.mark' + (resolved ? '.done' : item.kind === 'failed' ? '.bad' : '.wait'), resolved ? '✓' : MARKS[item.kind] || '?'),
@@ -346,10 +348,14 @@
     node.classList.add(...(resolved ? ['done'] : item.kind === 'failed' ? ['waits', 'bad'] : ['waits']));
     return node;
   }
-  /** The user's answer to a card, where it was given in time: theirs, under a line that says which card. */
-  const answeredNode = item => h('div.user-msg',
-    h('button.lead-reply-to', { title: '跳到那句问话', on: { click: () => jumpToAsk(item.ask.id) } }, '回复 ', dot(item.ask.projectId), h('span.name', item.ask.conversation + '：' + clip(plain(saidOf(item.ask)), 40))),
-    h('div.bubble', item.ask.resolved.answer));
+  /** A card's answer where it was given in time, under a line that says which card. Whose it is comes from its `by`, never from its words:
+   * the user's own (`user`) is theirs, on the right; what 领航 passed on to the conversation from what the user told it (`lead`) is 领航's, 领航 → 会话. */
+  function answeredNode(item) {
+    const ask = item.ask;
+    const replyTo = h('button.lead-reply-to', { title: '跳到那句问话', on: { click: () => jumpToAsk(ask.id) } }, '回复 ', dot(ask.projectId), h('span.name', ask.conversation + '：' + clip(plain(saidOf(ask)), 40)));
+    if (ask.resolved.by === 'lead') return leadMsg(flow(LEAD, ref(ask, ask.conversation)), replyTo, h('div.lead-relayed', ask.resolved.answer));
+    return h('div.user-msg', replyTo, h('div.bubble', ask.resolved.answer));
+  }
   /** Scrolls the thread to a card and marks it for a moment (showing every project first if the page is narrowed to another). */
   function jumpToAsk(id) {
     const find = () => parts?.inner?.children ? [...parts.inner.children].find(node => node.dataset?.ask === id) : undefined;
@@ -442,7 +448,7 @@
         quote ? section('它的原话', h('div.quote', CF.markdown(quote))) : null,
         item.evidence?.length && !item.run ? section('我看了项目里 ' + item.evidence.length + ' 处', h('dl.lead-more', evidence(item.evidence))) : null,
         process(item)),
-      h('div.df', resolved ? h('span.answered', resolved.by === 'user' ? '你说：' + resolved.answer : '已经在对话里处理了') : controls(item, true)),
+      h('div.df', resolved ? h('span.answered', answeredBy(resolved) ? answeredBy(resolved) + resolved.answer : '已经在对话里处理了') : controls(item, true)),
     ];
   }
   function openDrawer(id) { drawer = id; renderDrawer(); }
@@ -629,7 +635,7 @@
     const items = [...shownItems];
     for (const item of shownItems) {
       const resolved = item.type === 'ask' ? item.resolved : null;
-      if (resolved?.by !== 'user' || !resolved.answer) continue;
+      if (!answeredBy(resolved) || !resolved.answer) continue;
       let index = items.indexOf(item) + 1;
       while (index < items.length && items[index].at <= resolved.at) index += 1;
       items.splice(index, 0, { type: 'answered', id: 'answer:' + item.id, at: resolved.at, ask: item });
@@ -644,10 +650,10 @@
       } else {
         // A line and its 怎么判断的 are one message, lifted together (a card and a reply hold theirs already).
         // Any line that is not 领航's or the user's message goes in a row, with its 怎么判断的 or alone: the row is what the lift is drawn on.
+        // The user's own message stays as it is under the pointer: only what is on 领航's side lifts.
         const node = itemNode(item);
         const why = holdsWhy(item) ? null : process(item);
-        const own = node?.classList.contains('lead-msg') || node?.classList.contains('user-msg');
-        nodes.push(own ? lifted(node) : node || why ? lifted(h('div.lead-row', node, why)) : null);
+        nodes.push(node?.classList.contains('user-msg') ? node : node?.classList.contains('lead-msg') ? lifted(node) : node || why ? lifted(h('div.lead-row', node, why)) : null);
       }
     }
     return nodes.flat();

@@ -489,6 +489,36 @@ test('what 领航 cannot settle becomes a card, and the user\'s answer goes back
   } finally { await close(); }
 });
 
+test('an answer 领航 passes on from what the user told it is recorded as 领航\'s, not as the user\'s own', { timeout: 120_000 }, async () => {
+  const { llm, env, talk, items, close } = await setup((prompt, results) => {
+    const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
+    if (/选择题/.test(event(prompt))) return [['ask_user', { question: '它问选 A 还是 B', lean: '我倾向 A' }]];
+    if (/就选 B/.test(said)) return results ? '已回复：选 B。' : [['answer_card', { card: /卡片 (\w+)，还没回/.exec(prompt)[1], answer: 'B', attachments: [] }]];
+    return '好的。';
+  });
+  try {
+    await env.put('lead/settings', { enabled: true });
+    const conversation = await talk('ask');
+    const [ask] = await until(() => items('ask'), value => value.length === 1, 'card');
+    // The user tells 领航, not the card; 领航 passes it on to the conversation.
+    assert.equal((await env.post('lead/messages', { text: '就选 B 吧' })).status, 200);
+    const turn = await until(() => lastTurn(env, conversation), value => value.status === 'done', 'answered turn');
+    assert.equal(turn.answer, 'answer:{"Pick one?":"B"}');
+    const [answered] = await until(() => items('ask'), value => value[0].resolved, 'card closed');
+    assert.equal(answered.id, ask.id);
+    assert.deepEqual([answered.resolved.by, answered.resolved.answer], ['lead', 'B']);
+    // What the user themselves said stays theirs, once.
+    assert.deepEqual((await items('user')).map(item => item.text), ['就选 B 吧']);
+    // 领航's next run reads it back as its own doing, not as the user's answer.
+    const before = llm.requests.length;
+    assert.equal((await env.post('lead/messages', { text: '现在呢' })).status, 200);
+    await until(() => items('lead'), value => value.length === 2, 'second reply');
+    const prompt = JSON.stringify(llm.requests.slice(before));
+    assert.match(prompt, new RegExp('你按用户的话回了卡片 ' + ask.id + '：B'));
+    assert.doesNotMatch(prompt, new RegExp('用户回了卡片 ' + ask.id));
+  } finally { await close(); }
+});
+
 test('我去看 on an approval card: the card closes, nothing reaches the conversation, and the approval waits for the user', { timeout: 120_000 }, async () => {
   const { llm, env, talk, items, close } = await setup(prompt => /这一轮结束了/.test(event(prompt)) ? [['nothing', {}]] : '说不好');
   try {

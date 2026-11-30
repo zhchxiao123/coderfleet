@@ -82,6 +82,42 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('an answer 领航 passed on to a conversation is 领航\'s (领航 → 会话, on the left); one the user gave on the card stays theirs, on the right', (tester) async {
+    const relayed = '用户确认现状可以，这项任务到此结束。';
+    await openLead(tester, prepare: (backend, named) {
+      final docs = named['docs']!;
+      Map<String, dynamic> ask(String id, String by) => {'id': id, 'type': 'ask', 'kind': 'finished', 'conversationId': docs['id'], 'conversation': docs['name'],
+        'projectId': 'coderfleet', 'turnId': 't$id', 'at': '2026-11-28T10:00:00.000Z', 'asked': '问题 $id', 'quote': '', 'why': '', 'lean': '', 'options': ['我去看'], 'free': true,
+        'evidence': <Map<String, dynamic>>[], 'resolved': {'answer': relayed, 'by': by, 'at': '2026-11-28T10:02:00.000Z'}};
+      backend.leadItems
+        ..clear()
+        ..add(ask('mine', 'user'))
+        ..add({'id': 'u1', 'type': 'user', 'text': 'ok，那现在这样子就可以了，结束吧', 'at': '2026-11-28T10:01:00.000Z'})
+        ..add(ask('led', 'lead'));
+    });
+    // Same words both times: whose they are comes from `by`, never from the words.
+    final passed = find.byKey(const ValueKey('answer:led')), own = find.byKey(const ValueKey('answer:mine'));
+    expect(passed, findsOneWidget);
+    expect(own, findsOneWidget);
+    // 领航's: its flow 领航 → the conversation, its words, no bubble of the user's, on the left.
+    expect(find.descendant(of: passed, matching: find.byType(UserMessage)), findsNothing);
+    expect(find.descendant(of: passed, matching: find.text('领航')), findsOneWidget);
+    expect(find.descendant(of: passed, matching: find.text('→')), findsOneWidget);
+    expect(find.descendant(of: passed, matching: find.text(relayed)), findsOneWidget);
+    expect(find.descendant(of: passed, matching: find.textContaining('问题 led')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('led')), matching: find.text('已处理 · 领航转过去：$relayed')), findsOneWidget);
+    // The user's: a bubble of theirs, on the right.
+    expect(find.descendant(of: own, matching: find.byType(UserMessage)), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('mine')), matching: find.text('已处理 · 你说：$relayed')), findsOneWidget);
+    final width = tester.getSize(find.byType(LeadScreen)).width;
+    final passedText = tester.getRect(find.descendant(of: passed, matching: find.text(relayed)));
+    final ownBubble = tester.getRect(find.descendant(of: own, matching: find.byType(UserMessage)));
+    expect(passedText.left, lessThan(width / 4));
+    expect(passedText.right, lessThan(width - 40));
+    expect(ownBubble.right, greaterThan(width - 40));
+    await teardown(tester);
+  });
+
   testWidgets('等你 N opens what waits in a sheet, one card unfolded; each is answered with the words the backend takes and the next unfolds', (tester) async {
     final (backend, _) = await openLead(tester);
     await tester.tap(find.text('等你 4'));
