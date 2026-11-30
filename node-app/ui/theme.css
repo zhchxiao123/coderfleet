@@ -1225,6 +1225,12 @@ input[type=time], input[type=number] {
 .lead-st .more:hover { color: var(--accent); }
 .lead-st pre { margin: 4px 0 2px; padding: 8px 10px; border-radius: 8px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); font: 11.5px/1.5 var(--mono); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
 .lead-msg { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; align-items: start; }
+/* Where one of 领航's replies starts and ends: a shadow under the pointer (padding taken back by the margin, so nothing moves).
+   Only replies: a card already has its own raised bar, and the settled lines stay quiet. */
+@media (hover: hover) {
+  .lead-msg.reply { margin: -8px -12px; padding: 8px 12px; border-radius: 14px; transition: box-shadow .15s, background .15s; }
+  .lead-msg.reply:hover { background: var(--surface); box-shadow: var(--shadow-float); }
+}
 .lead-av { width: 26px; height: 26px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; margin-top: 1px; }
 .lead-body { min-width: 0; display: grid; gap: 8px; justify-items: start; }
 .lead-body > * { max-width: 100%; }
