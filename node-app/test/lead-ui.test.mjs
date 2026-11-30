@@ -99,7 +99,7 @@ test('a thread line written before runs were kept gets no 怎么判断的', () =
     assert.equal(process(item), null, item.type);
 });
 
-test('怎么判断的 is folded until opened, then shows the run: event, looks with outputs folded, the blocked command, the action and its reason', async () => {
+test('怎么判断的 is folded until opened, then shows only what can be checked: event, looks with outputs folded, the blocked command, the action and its reason — not what the model wrote to itself', async () => {
   const asked = [];
   const process = load(async path => { asked.push(path); return RUN; });
   const page = mount(process({ id: 'd1', type: 'did', run: 'r1' }));
@@ -114,24 +114,25 @@ test('怎么判断的 is folded until opened, then shows the run: event, looks w
   why = page.children[0];
   assert.deepEqual(asked, ['lead/runs/r1']);
   const steps = why.all('lead-st');
-  assert.deepEqual(steps.map(step => ['event', 'look', 'think', 'blocked', 'action'].find(kind => step.classList.contains(kind))), ['event', 'look', 'think', 'look', 'blocked', 'action']);
+  assert.deepEqual(steps.map(step => ['event', 'look', 'think', 'blocked', 'action'].find(kind => step.classList.contains(kind))), ['event', 'look', 'look', 'blocked', 'action']);
   assert.match(steps[0].textContent, /收到等批准：Bash：npm test -- auth/);
   assert.match(steps[1].textContent, /读对话「修登录页样式」/);
-  assert.match(steps[2].textContent, /只是跑测试/);
-  assert.match(steps[3].textContent, /查cat package\.json/);
-  assert.match(steps[4].textContent, /没跑：要删除文件/);
-  assert.match(steps[5].textContent, /批准/);
-  assert.equal(steps[5].one('reason').textContent, '只是跑测试，符合规矩 r1');
+  assert.match(steps[2].textContent, /查cat package\.json/);
+  assert.match(steps[3].textContent, /没跑：要删除文件/);
+  assert.match(steps[4].textContent, /批准/);
+  assert.equal(steps[4].one('reason').textContent, '只是跑测试，符合规矩 r1');
+  // What the model wrote to itself is not shown (its reason for the action is, as the action keeps it).
+  assert.doesNotMatch(why.textContent, /看一眼 test 脚本/);
   // Its last words are the line above: left out.
   assert.doesNotMatch(why.textContent, /批了。/);
-  assert.match(why.one('foot').textContent, /共 6 步 · 21 秒 · 自己定了/);
+  assert.match(why.one('foot').textContent, /共 5 步 · 21 秒 · 自己定了/);
   assert.match(why.one('lead-why-toggle').textContent, /查了 2 处 · 21 秒/);
 
   // Outputs are folded to their first line until asked for; a clipped one says so.
-  assert.equal(steps[3].all('more')[0].textContent, '看输出');
-  assert.equal(steps[3].one('sum').textContent, '→ "test": "vitest run"');
-  steps[3].one('more').click();
-  const opened = why.all('lead-st')[3];
+  assert.equal(steps[2].all('more')[0].textContent, '看输出');
+  assert.equal(steps[2].one('sum').textContent, '→ "test": "vitest run"');
+  steps[2].one('more').click();
+  const opened = why.all('lead-st')[2];
   assert.equal(opened.one('more').textContent, '收起输出');
   const pre = opened.children.find(child => child.tag === 'pre');
   assert.match(pre.textContent, /^"test": "vitest run"\n…（太长，只留了前 20 字，原文 5000 字）$/);
@@ -176,7 +177,7 @@ test('a run no longer kept says so in a line, and what the line keeps itself is 
   page.children[0].one('lead-why-toggle').click();
   page.children[0].one('lead-why-toggle').click();
   await settle();
-  assert.equal(page.children[0].all('lead-st').length, 6);
+  assert.equal(page.children[0].all('lead-st').length, 5);
 });
 
 test('what a run kept clipped is shown whole when the line itself keeps it whole', async () => {
@@ -827,34 +828,89 @@ test('the lift only raises (shadow, background), on a pointer device only, and g
   assert.doesNotMatch(css, /\.lead-msg\.reply/);
 });
 
-test('a 领航 → conversation line keeps 领航 on one line and lets the conversation\'s name give way; the task, its files and 打开对话 stay', () => {
+test('a new conversation 领航 opened is a receipt without its avatar: a faint icon, 已开新对话, the name to click on the next line (one line, cut on a narrow window); the task, its files, 打开对话 and 撤回 stay', () => {
   const { CF } = loadThread();
+  const opened = [];
+  CF.findConversation = id => (opened.push(id), undefined);
+  CF.toast = () => {};
   const task = '结合随附《CoderFleet Agent Run Event System》设计，核对仓库实际实现，交一份完整、可落地的实施方案。只读仓库、只交结论和方案（可直接在回复里交付），不改文件/业务代码。';
   // A line from before the fix: the whole task kept as the conversation's name.
-  const line = { ...base, id: 'd9', type: 'did', action: 'start', conversation: task, said: task, attachments: ['lead/uploads/a.md'], reason: '只要方案', undo: 'stop' };
-  const page = mount(h('div', CF.lead.thread([line])));
-  const [from, to] = page.one('lead-flow').all('end');
-  // 领航 never gives way (its end does not shrink); the conversation's end does, its name cut with … and whole on hover.
-  assert.equal(from.textContent, '领航');
-  assert.equal(from.classList.contains('conv'), false);
-  assert.equal(to.classList.contains('conv'), true);
-  assert.equal(to.one('name').textContent, task);
-  assert.match(to.one('lead-ref').attributes.title, /^结合随附/);
-  // What it did still says the task (clipped), the files it handed over and where to open it.
-  const what = page.one('what').textContent;
-  assert.match(what, /^开了这个新对话：结合随附/);
-  assert.match(what, /…（带了 1 个附件）$/);
-  assert.ok(page.all('lead-link').some(node => node.textContent === '打开对话'));
-  // The stylesheet: 领航's end keeps its width on one line; only the conversation's end shrinks, and its name ellipsizes.
+  const line = { ...base, id: 'd9', type: 'did', action: 'start', conversation: task, said: task, attachments: ['lead/uploads/a.md'], reason: '只要方案', undo: 'stop', run: 'r9' };
+  const nodes = CF.lead.thread([line]).filter(Boolean);
+  // One message: the receipt holds its one 怎么判断的 (nothing is put under it); whatever the thread wraps a message in for the hover lift.
+  assert.equal(nodes.length, 1);
+  const page = mount(h('div', nodes));
+  const receipt = page.one('lead-receipt');
+  assert.equal(page.all('lead-why').length, 1);
+  assert.equal(receipt.all('lead-av').length, 0);
+  assert.equal(receipt.all('lead-flow').length, 0);
+  assert.equal(receipt.one('lead-receipt-ic').attributes['aria-hidden'], 'true');
+  const body = receipt.one('lead-receipt-body').children;
+  assert.deepEqual(body.map(node => ['t1', 't2', 'lead-why', 'what', 'links'].find(name => node.classList.contains(name))), ['t1', 't2', 'lead-why', 'what', 'links']);
+  assert.equal(body[0].textContent, '已开新对话');
+  // The name is a button that opens the conversation (a keyboard reaches it like any button); whole on hover.
+  const name = body[1].one('lead-ref');
+  assert.equal(name.tag, 'button');
+  assert.equal(name.one('name').textContent, task);
+  assert.match(name.attributes.title, /^结合随附/);
+  name.click();
+  assert.deepEqual(opened, ['c1']);
+  // 怎么判断的 folded, under the head and before the task.
+  assert.equal(body[2].one('lead-why-toggle').attributes['aria-expanded'], 'false');
+  assert.match(body[3].textContent, /^交代的事：结合随附.*…（带了 1 个附件）$/);
+  assert.deepEqual(body[4].all('lead-link').map(node => node.textContent), ['打开对话', '撤回']);
+  // Once its turn is over (nothing to take back) it is still a receipt of its own, not folded among what 领航 settled.
+  const later = [...CF.lead.thread([seen('s1'), { ...line, undo: '' }, did('d1')]).filter(Boolean)];
+  const has = (node, name) => node.classList.contains(name) || Boolean(node.one(name));
+  assert.deepEqual(later.map(node => has(node, 'lead-receipt') ? 'receipt' : has(node, 'lead-quiet') ? 'group' : 'msg'), ['msg', 'receipt', 'msg']);
+  // Without a run its 依据 opens in place; taken back, it says so.
+  const old = mount(h('div', CF.lead.thread([{ ...line, run: undefined, attachments: [], undone: true, undo: '' }])));
+  assert.match(old.one('t1').textContent, /已开新对话已撤回/);
+  old.all('lead-link')[0].click();
+  assert.match(old.one('lead-more').textContent, /依据只要方案/);
+  // The stylesheet: on a narrow window the name stays one line, cut with …; the head does not wrap.
   const css = readFileSync(new URL('../ui/theme.css', import.meta.url), 'utf8');
   const rule = selector => css.split('\n').find(text => text.startsWith(selector + ' {')) ?? '';
-  assert.match(rule('.lead-flow .end'), /flex: none;.*white-space: nowrap/);
-  assert.match(rule('.lead-flow .end.conv'), /flex: 0 1 auto; min-width: 0/);
-  assert.match(rule('.lead-flow .lead-ref'), /min-width: 0; max-width: 100%/);
-  assert.match(rule('.lead-flow .lead-ref .name, .lead-panel-card .head .lead-ref .name'), /text-overflow: ellipsis; white-space: nowrap/);
+  assert.match(rule('.lead-receipt .t2 .lead-ref .name'), /min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap/);
+  assert.match(rule('.lead-receipt .t2 .lead-ref'), /min-width: 0/);
+  assert.match(rule('.lead-receipt-body'), /min-width: 0/);
+  assert.match(rule('.lead-receipt .t1'), /white-space: nowrap/);
   // Elsewhere a long name wraps: no rule makes every name one line (the drawer's ✕ stays in its row, a name in 领航's words is not cut).
   assert.equal(css.split('\n').some(text => /^\.lead-ref \.name\b/.test(text)), false);
+  assert.match(rule('.lead-flow .lead-ref .name, .lead-panel-card .head .lead-ref .name'), /text-overflow: ellipsis; white-space: nowrap/);
   assert.match(rule('.lead-drawer .tags .lead-ref'), /min-width: 0/);
+});
+
+test('a reply of 领航 keeps its avatar and has 怎么判断的 under its head, before its words, folded', () => {
+  const { CF } = loadThread();
+  const [reply] = CF.lead.thread([{ id: 'l1', type: 'lead', text: '都停着', run: 'r1', at: '2026-11-30T01:00:05Z' }]).filter(Boolean);
+  assert.ok(reply.one('lead-av'));
+  const body = reply.one('lead-body').children;
+  assert.deepEqual(body.map(node => ['lead-flow', 'lead-why', 'assistant'].find(name => node.classList.contains(name))), ['lead-flow', 'lead-why', 'assistant']);
+  const toggle = body[1].one('lead-why-toggle');
+  assert.equal(toggle.tag, 'button');
+  assert.equal(toggle.attributes['aria-expanded'], 'false');
+  assert.equal(body[1].one('lead-process'), undefined);
+});
+
+test('a card that waits says so in words (⚑ 待你确认, or ! 失败了 for a failed turn) beside its bar; one dealt with or waved off has no tag and keeps its bar', () => {
+  const { CF } = loadThread();
+  const tags = items => [...CF.lead.thread(items).filter(Boolean).map(node => node.one('lead-wait-tag')?.textContent ?? '')];
+  const waiting = { ...asks.merged, id: 'w1', resolved: null };
+  assert.deepEqual(tags([waiting]), ['⚑ 待你确认']);
+  const [failedNode] = CF.lead.thread([{ ...waiting, id: 'w2', kind: 'failed', asked: 'apt-get 超时' }]).filter(Boolean);
+  assert.equal(failedNode.one('lead-wait-tag').textContent, '! 失败了，等你看');
+  assert.equal(failedNode.one('lead-wait-tag').classList.contains('bad'), true);
+  assert.deepEqual(tags([{ ...waiting, id: 'w3', dismissed: true }]), ['']);
+  assert.deepEqual(tags([asks.merged]).filter(Boolean), []);
+  // Its operation is still the bar: it opens the card, and says what to do.
+  const [node] = CF.lead.thread([waiting]).filter(Boolean);
+  const bar = node.one('lead-bar');
+  assert.equal(bar.tag, 'button');
+  assert.match(bar.textContent, /点开处理/);
+  // The tag comes right under the head, before what is said.
+  const body = node.one('lead-body').children;
+  assert.deepEqual(body.slice(0, 3).map(child => ['lead-flow', 'lead-wait-tag', 'lead-said'].find(name => child.classList.contains(name))), ['lead-flow', 'lead-wait-tag', 'lead-said']);
 });
 
 test('a card waved off with 我知道了 does not count in 等你 N, and its bar still opens it to be answered', async () => {

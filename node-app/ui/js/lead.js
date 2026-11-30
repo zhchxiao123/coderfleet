@@ -151,7 +151,6 @@
   /** One step: what the model wrote, a look (its output folded), a command the fixed rules kept, or an action and its reason. */
   function stepRow(run, step, index, item) {
     const line = (what, extra = null) => h('div.line', h('div.what', what, extra), h('span.when', { title: step.ms ? '用了 ' + secs(step.ms) : '' }, offset(step.at)));
-    if (step.kind === 'text') return h('li.lead-st.think', h('span.ic', '…'), line(step.text));
     let input = step.input || {};
     if (step.blocked) return h('li.lead-st.blocked', h('span.ic', '✕'), line([h('code', input.command || ''), ' ', h('span.no', '没跑：' + step.blocked)]));
     if (LOOKS[step.name]) {
@@ -172,12 +171,14 @@
       input.reason || input.lean ? h('div.reason', input.reason || input.lean) : null);
   }
 
+  /** What a run did that can be checked: not what its model wrote to itself (a step of text), only what it read, ran and did, and why. */
+  const checkable = run => run.steps.filter(step => step.kind !== 'text');
   /** A run's steps, from the event it was for. Its last words are left out: the line above says them. */
   function timeline(run, item) {
     const trigger = run.trigger || {};
     return h('ol.lead-tl',
       h('li.lead-st.event', h('span.ic', '↓'), h('div.line', h('div.what', h('span.k', '收到'), (TRIGGERS[trigger.type] || '一件事') + (trigger.text ? '：' : ''), h('span.said', trigger.text || '')), h('span.when', '0s'))),
-      run.steps.map((step, index) => step.final ? null : stepRow(run, step, index, item)),
+      run.steps.map((step, index) => step.final || step.kind === 'text' ? null : stepRow(run, step, index, item)),
       run.outcome === 'error' ? h('li.lead-st.action.error', h('span.ic', '!'), h('div.line', h('div.what', '没处理成：' + (run.error || '')), h('span.when', offset(run.ms)))) : null);
   }
 
@@ -207,11 +208,30 @@
       // Without the run, what the line keeps itself is still shown.
       : run.gone || run.failed ? [h('div.lead-process.quiet', run.gone ? '过程记录已清理' : '过程记录暂时取不到，收起再点开试试'), stored(item)]
       : h('div.lead-process', timeline(run, item), attachmentList(item.attachments),
-        h('div.foot', run.live ? '还在处理…' : '共 ' + (run.steps.filter(step => !step.final).length + 1) + ' 步 · ' + secs(run.ms) + ' · ' + (OUTCOMES[run.outcome] || run.outcome)))].flat());
+        h('div.foot', run.live ? '还在处理…' : '共 ' + (checkable(run).length + 1) + ' 步 · ' + secs(run.ms) + ' · ' + (OUTCOMES[run.outcome] || run.outcome)))].flat());
+    return node;
+  }
+
+  /** 领航 opened a conversation: a receipt, not 领航 speaking (no avatar). What it is, the conversation to open, how 领航 got there, what it was handed. */
+  function startRow(item) {
+    const open = opened.has(item.id);
+    const node = h('div.lead-receipt' + (item.undone ? '.undone' : ''), { dataset: { project: item.projectId } },
+      h('span.lead-receipt-ic', { 'aria-hidden': 'true' }, CF.icon('compose', 14)),
+      h('div.lead-receipt-body',
+        h('div.t1', h('b', '已开新对话'), item.undone ? h('span.lead-tag', '已撤回') : null),
+        h('div.t2', ref(item, item.conversation)),
+        process(item),
+        h('div.what', '交代的事：' + clip(item.said ?? '', 80) + (item.attachments?.length ? '（带了 ' + item.attachments.length + ' 个附件）' : '')),
+        h('div.links',
+          item.run ? null : link(open ? '收起' : '依据', () => { open ? opened.delete(item.id) : opened.add(item.id); node.replaceWith(startRow(item)); }),
+          link('打开对话', () => openConversation(item)),
+          item.undo ? link('撤回', async () => { await CF.api('POST', 'lead/undo/' + item.id); await CF.lead.refresh(); }) : null),
+        open && !item.run ? stored(item) : null));
     return node;
   }
 
   function didRow(item) {
+    if (item.action === 'start') return startRow(item);
     const open = opened.has(item.id);
     const node = note(item, (DID[item.action] || (entry => ['in', entry.action]))(item), [
       item.undone ? h('span.lead-tag', '已撤回') : null,
@@ -315,6 +335,8 @@
     const why = whyOf(item);
     const node = leadMsg(
       flow(ref(item, item.conversation), LEAD),
+      // What waits says so in words, not only by colour; once dealt with, the bar's ✓ 已处理 says it.
+      !resolved && !item.dismissed ? h('span.lead-wait-tag' + (item.kind === 'failed' ? '.bad' : ''), item.kind === 'failed' ? '! 失败了，等你看' : '⚑ 待你确认') : null,
       h('p.lead-said', (LEADS[item.kind] || '') + clip(plain(saidOf(item)), 140)),
       why && !resolved ? h('p.lead-reason', clip(plain(why), 140)) : null,
       turnFiles(item),
@@ -452,15 +474,18 @@
       open ? list.map(item => [itemNode(item), process(item)]) : null);
   }
   /** A line that leaves nothing to the user: nothing can be taken back any more, and nothing was (what was taken back stays in sight). */
-  const quiet = item => Boolean(item) && (item.type === 'seen' || item.type === 'did' && !item.undo && !item.undone);
+  // A new conversation is a receipt of its own, never folded among them.
+  const quiet = item => Boolean(item) && (item.type === 'seen' || item.type === 'did' && item.action !== 'start' && !item.undo && !item.undone);
+  /** A line that shows its own 怎么判断的 inside it (a card in the drawer); the thread puts the others' under them. */
+  const holdsWhy = item => item.type === 'ask' || item.type === 'lead' || item.type === 'did' && item.action === 'start';
 
   /** Files the user gave 领航, as in a conversation: thumbnails for images, a chip for the rest. */
   const attachmentList = paths => paths?.length ? h('div.user-images', paths.map(path => CF.isImageUpload(path) ? CF.uploadThumb(null, path) : CF.fileChip(CF.uploadName(path), CF.uploadSize(path)))) : null;
 
   function itemNode(item) {
     if (item.type === 'user') return h('div.user-msg', attachmentList(item.attachments), item.text ? h('div.bubble', item.text) : null);
-    // How it got there goes inside the reply, so the reply's hover shadow takes it in.
-    if (item.type === 'lead') return leadMsg(flow(LEAD, YOU), words(item.text), process(item));
+    // How it got there goes inside the reply, under its head and before its words, so the reply's hover shadow takes it in.
+    if (item.type === 'lead') return leadMsg(flow(LEAD, YOU), process(item), words(item.text));
     if (item.type === 'note') return h('div.turn-note', item.text);
     if (item.type === 'did') return didRow(item);
     if (item.type === 'seen') return note(item, ['in', '做完了，我看过，没有留事情给你'], turnFiles(item));
@@ -620,7 +645,7 @@
         // A line and its 怎么判断的 are one message, lifted together (a card and a reply hold theirs already).
         // Any line that is not 领航's or the user's message goes in a row, with its 怎么判断的 or alone: the row is what the lift is drawn on.
         const node = itemNode(item);
-        const why = item.type === 'ask' || item.type === 'lead' ? null : process(item);
+        const why = holdsWhy(item) ? null : process(item);
         const own = node?.classList.contains('lead-msg') || node?.classList.contains('user-msg');
         nodes.push(own ? lifted(node) : node || why ? lifted(h('div.lead-row', node, why)) : null);
       }
