@@ -34,6 +34,18 @@ mkdirSync(ui, { recursive: true });
 cpSync(join(root, 'node_modules', '@xterm', 'xterm', 'lib', 'xterm.js'), join(ui, 'xterm.js'));
 cpSync(join(root, 'node_modules', '@xterm', 'xterm', 'css', 'xterm.css'), join(ui, 'xterm.css'));
 
+// KaTeX draws the formulas in answers (ui/js/markdown.js); its stylesheet finds the fonts in fonts/ next to it.
+const katex = join(root, 'node_modules', 'katex', 'dist');
+mkdirSync(join(ui, 'katex'), { recursive: true });
+for (const name of ['katex.min.js', 'katex.min.css']) cpSync(join(katex, name), join(ui, 'katex', name));
+cpSync(join(katex, 'fonts'), join(ui, 'katex', 'fonts'), { recursive: true, filter: source => !/\.(woff|ttf)$/.test(source) });
+cpSync(join(root, 'node_modules', 'katex', 'LICENSE'), join(ui, 'katex', 'LICENSE'));
+
+// Mermaid draws ```mermaid blocks in answers (ui/js/diagram.js loads it when one first appears).
+mkdirSync(join(ui, 'mermaid'), { recursive: true });
+cpSync(join(root, 'node_modules', 'mermaid', 'dist', 'mermaid.min.js'), join(ui, 'mermaid', 'mermaid.min.js'));
+cpSync(join(root, 'node_modules', 'mermaid', 'LICENSE'), join(ui, 'mermaid', 'LICENSE'));
+
 // A hash of the compiled backend: the App replaces a local backend of another build.
 {
   const { createHash } = await import('node:crypto');

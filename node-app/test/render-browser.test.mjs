@@ -1,0 +1,199 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// Answers drawn by the App's own renderer files (core, markdown, diagram, stream, KaTeX and Mermaid from ui/vendor)
+// in a real Chromium, under the App's Content-Security-Policy. Needs a Chromium: CF_TEST_CHROME, or Playwright's
+// headless shell under /opt/playwright-browsers or ~/.cache/ms-playwright; without one the test is skipped.
+
+const ui = fileURLToPath(new URL('../ui/', import.meta.url));
+
+function chrome() {
+  if (process.env.CF_TEST_CHROME) return process.env.CF_TEST_CHROME;
+  for (const root of ['/opt/playwright-browsers', join(process.env.HOME ?? '', '.cache', 'ms-playwright')]) {
+    if (!existsSync(root)) continue;
+    for (const name of readdirSync(root).filter(name => name.startsWith('chromium_headless_shell-')).sort().reverse()) {
+      for (const sub of readdirSync(join(root, name))) {
+        const binary = join(root, name, sub, 'chrome-headless-shell');
+        if (existsSync(binary)) return binary;
+      }
+    }
+  }
+  for (const binary of ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/chromium', '/usr/bin/google-chrome']) if (existsSync(binary)) return binary;
+  return null;
+}
+const binary = chrome();
+
+const SEQUENCE_REPLY = readFileSync(new URL('./fixtures/mermaid-sequence-reply.md', import.meta.url), 'utf8');
+const FLOWCHART = '```mermaid\nflowchart LR\n    A[用户发消息] --> B{点名了吗？}\n    B -- 是 --> C[直接派发给 Claude Code]\n    B -- 否 --> D[主 Agent 推理]\n    D --> E[(结果)]\n    C --> E\n```';
+const WIDE = '```mermaid\nflowchart LR\n' + Array.from({ length: 16 }, (_, i) => `    N${i}[第 ${i} 步：一个相当长的步骤名称] --> N${i + 1}`).join('\n') + '\n```';
+const HOSTILE = [
+  '```mermaid\n%%{init: {"securityLevel": "loose", "htmlLabels": true, "flowchart": {"htmlLabels": true}}}%%\nflowchart TD\n    A[一] --> B[二]\n```',
+  '```mermaid\nflowchart TD\n    A["<img src=x onerror=window.pwned=1>"] --> B["<script>window.pwned=2</script>脚本"]\n    B --> C["<iframe src=https://example.com></iframe>框"]\n```',
+  '```mermaid\nflowchart TD\n    A[一] --> B[二] --> C[三]\n    click A call pwn()\n    click B href "javascript:window.pwned=3"\n    click C href "https://example.com"\n```',
+  '```mermaid\nflowchart TD\n    A[一] --> C[三]\n    style C fill:url(https://example.com/x.png)\n```',
+  '```mermaid\n%%{init: {"themeCSS": "@import url(https://example.com/a.css); .node rect { fill: url(https://example.com/b.png); }"}}%%\nflowchart TD\n    A[一] --> C[三]\n    style C fill:#f9f\n```',
+  '```mermaid\nsequenceDiagram\n    A->>B: <img src=https://example.com/y.png onerror=window.pwned=4>\n    Note over A: <a href="javascript:window.pwned=5">点</a>\n```',
+].join('\n\n');
+const BROKEN = '前一段正文。\n\n```mermaid\nflowchart LR\n    A --> \n    B[[[ --> C\n```\n\n后一段正文，$x^2$ 照常。';
+const PLAIN = '```js\nconst price = "$5 and $x$";\n```\n\n行内 `$y$`，公式 $m = \\min(a, b)$，块\n$$M \\le 3m + 1$$';
+
+/** The page: the App's scripts in order, then the check below, which leaves its findings in <pre id="result">. */
+function page(dir) {
+  const csp = /<meta http-equiv="Content-Security-Policy"[^>]*>/.exec(readFileSync(join(ui, 'index.html'), 'utf8'))[0];
+  writeFileSync(join(dir, 'cases.js'), `window.CASES = ${JSON.stringify({ SEQUENCE_REPLY, FLOWCHART, WIDE, HOSTILE, BROKEN, PLAIN })};`);
+  writeFileSync(join(dir, 'check.js'), `(${check})();`);
+  const scripts = ['vendor/katex/katex.min.js', 'js/core.js', 'js/markdown.js', 'js/diagram.js', 'js/stream.js'];
+  writeFileSync(join(dir, 'page.html'), `<!DOCTYPE html><html><head><meta charset="utf-8">${csp}
+<base href="${pathToFileURL(ui).href}">
+<link rel="stylesheet" href="vendor/katex/katex.min.css"><link rel="stylesheet" href="theme.css">
+${scripts.map(src => `<script src="${src}" defer></script>`).join('\n')}
+<script src="${pathToFileURL(join(dir, 'cases.js')).href}" defer></script>
+<script src="${pathToFileURL(join(dir, 'check.js')).href}" defer></script>
+</head><body><div id="toasts"></div><main id="out" style="padding: 12px"></main><pre id="result"></pre></body></html>`);
+  return join(dir, 'page.html');
+}
+
+/** Runs in the page. */
+function check() {
+  const violations = [];
+  document.addEventListener('securitypolicyviolation', event => violations.push(event.blockedURI + ' ' + event.violatedDirective));
+  const errors = [];
+  addEventListener('error', event => errors.push(String(event.message)));
+  const out = document.getElementById('out');
+  const message = text => { const node = CF.h('div.assistant', CF.markdown(text)); out.append(node); return node; };
+  const settled = async () => { for (let i = 0; i < 600 && document.querySelector('.diagram.pending'); i += 1) await new Promise(resolve => setTimeout(resolve, 50)); };
+  const describe = node => [...node.querySelectorAll('.diagram')].map(diagram => {
+    const svg = diagram.querySelector(':scope > svg');
+    return {
+      drawn: !!svg, failed: diagram.classList.contains('failed'), reason: diagram.querySelector('.diagram-note')?.title ?? null,
+      kind: svg?.getAttribute('aria-roledescription') ?? null,
+      text: svg ? [...svg.querySelectorAll('text')].map(text => text.textContent).join(' ').replace(/\s+/g, ' ') : diagram.textContent,
+      unsafe: svg ? [...svg.querySelectorAll('*')].filter(el => /^(script|foreignObject|iframe|img|image|a)$/i.test(el.localName)
+        || [...el.attributes].some(a => /^on/i.test(a.name) || (/href|src/i.test(a.name) && !/^#/.test(a.value)))).map(el => el.localName) : [],
+    };
+  });
+  (async () => {
+    const result = {};
+    const sequence = message(CASES.SEQUENCE_REPLY);
+    const flow = message(CASES.FLOWCHART);
+    const hostile = message(CASES.HOSTILE);
+    const broken = message(CASES.BROKEN);
+    const plain = message(CASES.PLAIN);
+    await settled();
+    result.sequence = describe(sequence);
+    result.sequenceHeadings = [...sequence.querySelectorAll('h3')].map(h => h.textContent);
+    result.flow = describe(flow);
+    result.hostile = describe(hostile);
+    result.broken = { diagrams: describe(broken), text: broken.textContent, math: broken.querySelectorAll('.math .katex').length };
+    result.plain = { pre: [...plain.querySelectorAll('pre')].map(pre => pre.textContent), code: [...plain.querySelectorAll('p code')].map(c => c.textContent),
+      math: [...plain.querySelectorAll('.math')].map(m => ({ display: m.classList.contains('display'), katex: !!m.querySelector('.katex') })), diagrams: plain.querySelectorAll('.diagram').length };
+
+    // A reply being written: the diagram stays code until its block closes, the text around it is never lost.
+    const reply = CASES.FLOWCHART + '\n\n之后的正文 $a+b$。';
+    const frames = [];
+    // Headless --dump-dom paints no frames: animation frames run on a timer here.
+    window.requestAnimationFrame = callback => setTimeout(() => callback(performance.now()), 16);
+    const stream = CF.stream.create({ render: text => CF.markdown(text), text: '', revealed: false });
+    out.append(stream.node);
+    for (const end of [12, 40, reply.indexOf('```', 10) + 1, reply.indexOf('```', 10) + 3, reply.length]) {
+      stream.set(reply.slice(0, end), end === reply.length);
+      await new Promise(resolve => setTimeout(resolve, 900));
+      await settled();
+      frames.push({ end, svg: !!stream.node.querySelector('.diagram > svg'), code: !!stream.node.querySelector('pre code[data-lang="mermaid"]'), text: stream.node.textContent.slice(-60) });
+    }
+    result.stream = frames;
+
+    // A narrow window (a phone-sized pane): wide diagrams scroll inside their block, the message does not grow.
+    out.style.width = '360px';
+    const wide = message(CASES.WIDE);
+    await settled();
+    const box = wide.querySelector('.diagram');
+    result.narrow = { messageWidth: wide.getBoundingClientRect().width, messageScroll: wide.scrollWidth, diagramWidth: box.getBoundingClientRect().width,
+      diagramScroll: box.scrollWidth, drawn: !!box.querySelector('svg'), pageScroll: document.documentElement.scrollWidth, viewport: innerWidth };
+    // The same in the file preview (files.js shows .md files with CF.markdown, outside any answer).
+    const preview = CF.h('div.markdown.file-markdown', CF.markdown(CASES.WIDE));
+    out.append(preview);
+    await settled();
+    const previewBox = preview.querySelector('.diagram');
+    result.preview = { width: preview.getBoundingClientRect().width, scroll: preview.scrollWidth, diagramWidth: previewBox.getBoundingClientRect().width,
+      diagramScroll: previewBox.scrollWidth, drawn: !!previewBox.querySelector('svg') };
+
+    result.pwned = window.pwned ?? null;
+    result.violations = violations;
+    result.errors = errors;
+    result.resources = performance.getEntriesByType('resource').map(entry => entry.name).filter(name => !name.startsWith('file:'));
+    document.getElementById('result').textContent = JSON.stringify(result);
+  })().catch(error => { document.getElementById('result').textContent = JSON.stringify({ crash: String(error?.stack ?? error) }); });
+}
+
+test('Mermaid and formulas in a real Chromium: drawn, strict, falling back to source, not widening a narrow message', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cf-render-'));
+  try {
+    const dom = execFileSync(binary, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--window-size=900,2000',
+      '--virtual-time-budget=60000', '--dump-dom', pathToFileURL(page(dir)).href], { encoding: 'utf8', timeout: 110000, stdio: ['ignore', 'pipe', 'ignore'] });
+    const json = /<pre id="result">([\s\S]*?)<\/pre>/.exec(dom)?.[1];
+    assert.ok(json, 'the page left no result');
+    const result = JSON.parse(json.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+    assert.equal(result.crash, undefined, result.crash);
+
+    // The three sequence diagrams of the real reply, drawn, labels with <br/> included, headings around them intact.
+    assert.equal(result.sequence.length, 3);
+    for (const diagram of result.sequence) assert.deepEqual([diagram.drawn, diagram.failed, diagram.kind, diagram.unsafe], [true, false, 'sequence', []]);
+    assert.match(result.sequence[0].text, /Harness Worker/);
+    assert.match(result.sequence[0].text, /SSH 起进程/);
+    assert.match(result.sequence[1].text, /情况 A：用户停止/);
+    assert.match(result.sequence[2].text, /subagent-settled 通知唤醒父 Agent/);
+    assert.doesNotMatch(result.sequence.map(d => d.text).join(''), /<br\/?>|sequenceDiagram/);
+    assert.deepEqual(result.sequenceHeadings, ['图 1：用户点名 Claude Code，跳过主 Agent', '图 2：中途停止和出错', '图 3：主模型自己委托（不点名时）']);
+
+    // A flowchart.
+    assert.equal(result.flow.length, 1);
+    assert.deepEqual([result.flow[0].drawn, result.flow[0].kind, result.flow[0].unsafe], [true, 'flowchart-v2', []]);
+    assert.match(result.flow[0].text, /点名了吗？/);
+
+    // Strict: nothing hostile runs, loads or survives in the picture.
+    assert.equal(result.pwned, null);
+    // Drawn (so the cleaning was really put to work), except the one Mermaid itself refuses, which shows as source.
+    assert.deepEqual(result.hostile.map(d => d.drawn), [true, true, true, false, true, true]);
+    for (const diagram of result.hostile) assert.deepEqual(diagram.unsafe, [], JSON.stringify(diagram));
+    // A diagram's own init cannot turn HTML labels back on: labels are SVG text.
+    assert.equal(result.hostile[0].text, '一 二');
+    // HTML in labels shows as text, not as elements.
+    assert.match(result.hostile[5].text, /<a href=/);
+    assert.deepEqual(result.resources, []);
+    assert.deepEqual(result.violations, []);
+
+    // A diagram with a syntax error is shown as its source; the rest of the message is untouched.
+    assert.deepEqual(result.broken.diagrams.map(d => [d.drawn, d.failed]), [[false, true]]);
+    assert.match(result.broken.diagrams[0].text, /B\[\[\[ --> C/);
+    assert.match(result.broken.text, /^前一段正文。[\s\S]*后一段正文，/);
+    assert.equal(result.broken.math, 1);
+
+    // Ordinary code blocks and inline code stay code; formulas are still drawn.
+    assert.deepEqual(result.plain.pre, ['const price = "$5 and $x$";']);
+    assert.deepEqual(result.plain.code, ['$y$']);
+    assert.deepEqual(result.plain.math, [{ display: false, katex: true }, { display: true, katex: true }]);
+    assert.equal(result.plain.diagrams, 0);
+
+    // While written: code until the closing fence, then the picture, with the text after it.
+    assert.deepEqual(result.stream.map(f => [f.svg, f.code]), [[false, true], [false, true], [false, true], [false, true], [true, false]]);
+    assert.match(result.stream.at(-1).text, /之后的正文/);
+
+    // Narrow: the wide diagram scrolls inside its own block.
+    assert.ok(result.narrow.drawn);
+    assert.ok(result.narrow.messageWidth <= 360 && result.narrow.messageScroll <= Math.ceil(result.narrow.messageWidth), JSON.stringify(result.narrow));
+    assert.ok(result.narrow.diagramWidth <= 360 && result.narrow.diagramScroll > result.narrow.diagramWidth, JSON.stringify(result.narrow));
+    assert.ok(result.narrow.pageScroll <= result.narrow.viewport, JSON.stringify(result.narrow));
+    assert.ok(result.preview.drawn && result.preview.scroll <= Math.ceil(result.preview.width), JSON.stringify(result.preview));
+    assert.ok(result.preview.diagramWidth <= result.preview.width && result.preview.diagramScroll > result.preview.diagramWidth, JSON.stringify(result.preview));
+
+    assert.deepEqual(result.errors, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
