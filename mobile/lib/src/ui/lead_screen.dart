@@ -7,6 +7,7 @@
 // sheet, one shape for every card; an answer typed goes through the one box below,
 // which says which card it answers. Its switch stays on the computer: the phone
 // shows whether it runs, nothing more.
+import 'dart:async';
 import 'dart:math';
 
 // flutter_markdown_plus builds on this library; one Material keeps one theme.
@@ -70,6 +71,10 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   /// 等你 N's sheet: the card unfolded in it, and where that one stood (the next one unfolds there once it is answered).
   String _panelItem = '';
   int _panelIndex = 0;
+  /// Each card's row in the thread, to scroll to it; and the one marked for a moment after a jump.
+  final _askKeys = <String, GlobalKey>{};
+  String _flash = '';
+  Timer? _flashTimer;
   /// The project the page is narrowed to ('' for all).
   String only = '';
   /// 停下 asked for these turns of followed conversations, until the backend says so itself.
@@ -101,6 +106,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     lead.dispose();
+    _flashTimer?.cancel();
     input.dispose();
     inputFocus.dispose();
     attachments.dispose();
@@ -181,6 +187,37 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     final item = view?.items.where((entry) => entry.id == _replyTo && entry.open && entry.free).firstOrNull;
     if (item == null && view != null) _replyTo = '';
     return item;
+  }
+
+  /// Scrolls the thread to a card and marks it for a moment (showing every project first if the page is narrowed to another).
+  /// The list builds only the rows near what is in sight, so it is walked a screen at a time until the card's row exists.
+  Future<void> _jumpToAsk(String id) async {
+    if (only.isNotEmpty) setState(() => only = '');
+    BuildContext? found() => _askKeys[id]?.currentContext;
+    await WidgetsBinding.instance.endOfFrame;
+    // Towards the older rows from where the page stands, then once more from the newest.
+    for (var pass = 0; pass < 2 && found() == null; pass++) {
+      if (!mounted || !scroller.hasClients) return;
+      if (pass == 1) {
+        scroller.jumpTo(0);
+        await WidgetsBinding.instance.endOfFrame;
+      }
+      while (mounted && scroller.hasClients && found() == null) {
+        final position = scroller.position;
+        if (position.pixels >= position.maxScrollExtent) break;
+        scroller.jumpTo(min(position.maxScrollExtent, position.pixels + position.viewportDimension * 0.9));
+        await WidgetsBinding.instance.endOfFrame;
+      }
+    }
+    final row = found();
+    if (row == null || !row.mounted) return;
+    await Scrollable.ensureVisible(row, alignment: 0.5, duration: const Duration(milliseconds: 200));
+    if (!mounted) return;
+    setState(() => _flash = id);
+    _flashTimer?.cancel();
+    _flashTimer = Timer(const Duration(milliseconds: 1400), () {
+      if (mounted) setState(() => _flash = '');
+    });
   }
 
   /// Sends what the box holds to the card it answers, as written; one answer per card, the next words are 领航's again.
@@ -307,6 +344,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     // What was part way through on a card no longer waiting goes with it (the controller itself is left to the sheet that may still show it).
     final waiting = {for (final item in view.items) if (item.open) item.id};
     _picks.removeWhere((id, _) => !waiting.contains(id));
+    final asks = {for (final item in view.items) if (item.type == 'ask') item.id};
+    _askKeys.removeWhere((id, _) => !asks.contains(id));
     final status = view.draft.isNotEmpty
         ? '领航正在输入…'
         : view.working == null
@@ -369,18 +408,21 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           onUndo: () => act(() => widget.client.leadUndo(item.id))),
       'seen' => _NoteLine(key: key, item: item, colour: _colour(item.projectId), way: 'in', words: '做完了，我看过，没有留事情给你'),
       // While it waits its bar opens 等你's sheet at it; once answered, the card whole.
-      'ask' => _AskLine(key: key, item: item, flow: _flowIn(item), colour: _colour(item.projectId), onOpen: () => item.open ? _openPanel(item.id) : _openCard(item.id)),
+      'ask' => KeyedSubtree(key: key, child: _AskLine(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, flow: _flowIn(item), colour: _colour(item.projectId),
+          flash: _flash == item.id, onOpen: () => item.open ? _openPanel(item.id) : _openCard(item.id))),
       _ => SizedBox.shrink(key: key),
     };
   }
 
   /// The user's answer to a card, where it was given in time: theirs, under a line that says which card.
   Widget _answered(LeadItem ask) => Column(key: ValueKey('answer:${ask.id}'), crossAxisAlignment: CrossAxisAlignment.end, children: [
-        Padding(padding: const EdgeInsets.only(top: 4, bottom: 3), child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Text('回复 ', style: TextStyle(color: context.palette.text3, fontSize: 12)),
-          _Dot(colour: _colour(ask.projectId)), const SizedBox(width: 5),
-          Flexible(child: Text('${ask.conversation}：${_clip(_saidOf(ask), 40)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: context.palette.text3, fontSize: 12))),
-        ])),
+        // A tap goes back to the card it answers.
+        Tooltip(message: '跳到那句问话', child: InkWell(onTap: () => _jumpToAsk(ask.id), borderRadius: BorderRadius.circular(6),
+          child: Padding(padding: const EdgeInsets.only(top: 4, bottom: 3), child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Text('回复 ', style: TextStyle(color: context.palette.text3, fontSize: 12)),
+            _Dot(colour: _colour(ask.projectId)), const SizedBox(width: 5),
+            Flexible(child: Text('${ask.conversation}：${_clip(_saidOf(ask), 40)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: context.palette.text3, fontSize: 12))),
+          ])))),
         UserMessage(text: ask.resolved!.answer, images: const [], cache: images),
       ]);
 
@@ -485,7 +527,11 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                       Navigator.of(sheet).pop();
                       await say('「${item.conversation}」这件按你说的办');
                     },
-                    onType: item.free ? () => _startReply(item, sheet) : null)
+                    onType: item.free ? () => _startReply(item, sheet) : null,
+                    onJump: () {
+                      Navigator.of(sheet).pop();
+                      _jumpToAsk(item.id);
+                    })
               else
                 _PanelRow(key: ValueKey('row:${item.id}'), item: item, colour: _colour(item.projectId), onTap: () => redraw(() => _panelItem = item.id)),
           ]);
@@ -884,7 +930,7 @@ Map<String, String> _leanAnswers(LeadItem item) => {for (final question in item.
 /// A card whole, in a sheet. One shape for every kind: each part shows when the card has it, and the answers are the ones the card gives;
 /// an answer typed goes through the page's one box ([onType]). What is picked belongs to the page ([picked]): it stays when the sheet closes.
 class _AskCard extends StatefulWidget {
-  const _AskCard({super.key, required this.item, required this.colour, required this.picked, required this.onOpen, required this.onAnswer, required this.onAgree, this.onType});
+  const _AskCard({super.key, required this.item, required this.colour, required this.picked, required this.onOpen, required this.onAnswer, required this.onAgree, this.onType, this.onJump});
   final LeadItem item;
   final Color colour;
   final Map<String, Set<String>> picked;
@@ -893,6 +939,8 @@ class _AskCard extends StatefulWidget {
   final Future<void> Function() onAgree;
   /// 打字回它 (null on a card that takes no words of the user's own).
   final VoidCallback? onType;
+  /// 跳到对话里那一句 (null where the card is not shown from the thread's waiting list).
+  final VoidCallback? onJump;
   @override
   State<_AskCard> createState() => _AskCardState();
 }
@@ -950,6 +998,11 @@ class _AskCardState extends State<_AskCard> {
       if (item.resolved != null)
         Padding(padding: const EdgeInsets.only(top: 8), child: Text(item.resolved!.byUser ? '你说：${item.resolved!.answer}' : '已经在对话里处理了',
             style: TextStyle(color: palette.text3, fontSize: 13, fontWeight: FontWeight.w500))),
+      if (widget.onJump != null)
+        Align(alignment: Alignment.centerLeft, child: TextButton(
+          onPressed: widget.onJump,
+          style: TextButton.styleFrom(foregroundColor: palette.text3, padding: const EdgeInsets.symmetric(horizontal: 4), minimumSize: const Size(0, 30), visualDensity: VisualDensity.compact),
+          child: const Text('跳到对话里那一句', style: TextStyle(fontSize: 13)))),
     ]);
     final actions = <Widget>[];
     if (item.open) {
@@ -1050,8 +1103,10 @@ class _LeadMark extends StatelessWidget {
 /// Something 领航 hands to the user, in the thread: whose words they are, a line in 领航's words, and the bar that opens it
 /// (in 等你's sheet while it waits, whole once answered). Nothing is answered here; the user's answer is a row of its own.
 class _AskLine extends StatelessWidget {
-  const _AskLine({super.key, required this.item, required this.flow, required this.colour, required this.onOpen});
+  const _AskLine({super.key, required this.item, required this.flow, required this.colour, required this.onOpen, this.flash = false});
   final LeadItem item;
+  /// Just jumped to: marked for a moment.
+  final bool flash;
   final _Flow flow;
   final Color colour;
   final VoidCallback onOpen;
@@ -1082,12 +1137,14 @@ class _AskLine extends StatelessWidget {
         Icon(Icons.chevron_right, size: 18, color: palette.text3),
       ])),
     ));
-    return _LeadMark(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    return AnimatedContainer(duration: const Duration(milliseconds: 250),
+        decoration: BoxDecoration(color: flash ? palette.amber.withValues(alpha: 0.14) : Colors.transparent, borderRadius: BorderRadius.circular(12)),
+        child: _LeadMark(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       flow,
       Text((_leads[item.kind] ?? '') + _clip(_saidOf(item), 140), style: TextStyle(color: palette.text, fontSize: 14.5, height: 1.5)),
       if (why.isNotEmpty && resolved == null) Padding(padding: const EdgeInsets.only(top: 2), child: Text(_clip(why, 140), style: TextStyle(color: palette.amber, fontSize: 13, height: 1.45))),
       const SizedBox(height: 8),
       bar,
-    ]));
+    ])));
   }
 }

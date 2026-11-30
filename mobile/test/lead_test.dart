@@ -158,6 +158,39 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('跳到那句问话: from an answer, and from a card in 等你, the thread scrolls to the card even when its row is not built yet', (tester) async {
+    // A short screen and a long thread: the card is far above what is in sight.
+    final (_, _) = await openLead(tester, prepare: (backend, named) {
+      final docs = named['docs']!;
+      Map<String, dynamic> ask(String id, Map<String, dynamic>? resolved) => {'id': id, 'type': 'ask', 'kind': 'finished', 'conversationId': docs['id'], 'conversation': docs['name'],
+        'projectId': 'coderfleet', 'turnId': 't$id', 'at': '2026-11-28T10:00:00.000Z', 'asked': '问题 $id', 'quote': '', 'why': '', 'lean': '', 'options': ['我去看'], 'free': true,
+        'evidence': <Map<String, dynamic>>[], 'resolved': resolved};
+      backend.leadItems
+        ..clear()
+        ..add(ask('old', {'answer': '行', 'by': 'user', 'at': '2026-11-29T10:00:00.000Z'}))
+        ..add(ask('wait', null))
+        ..addAll([for (var index = 0; index < 30; index++) {'id': 'u$index', 'at': '2026-11-28T11:00:00.000Z', 'type': 'user', 'text': '第 $index 句\n\n\n'}]);
+    });
+    tester.view.physicalSize = const Size(400, 800);
+    await settle(tester, 2);
+    expect(find.byKey(const ValueKey('old')), findsNothing);
+    // The answer was given after everything else: it is the newest row, and its line goes back to the card.
+    await tester.tap(find.byTooltip('跳到那句问话'));
+    await settle(tester, 40);
+    expect(find.byKey(const ValueKey('old')).hitTestable(), findsOneWidget);
+    // Back at the newest; from the waiting card in 等你's sheet.
+    await tester.drag(find.byType(ListView).last, const Offset(0, -20000));
+    await settle(tester, 2);
+    expect(find.byKey(const ValueKey('wait')), findsNothing);
+    await tester.tap(find.text('等你 1'));
+    await settle(tester);
+    await tester.tap(find.text('跳到对话里那一句'));
+    await settle(tester, 40);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.byKey(const ValueKey('wait')).hitTestable(), findsOneWidget);
+    await teardown(tester);
+  });
+
   testWidgets('several things 领航 handed over as questions keep the card\'s own answers, and go back as picks', (tester) async {
     final (backend, _) = await openLead(tester, prepare: (backend, named) {
       final docs = named['docs']!;
