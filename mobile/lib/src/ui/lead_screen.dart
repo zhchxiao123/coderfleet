@@ -740,6 +740,9 @@ class _Working extends StatelessWidget {
 }
 
 /// One followed conversation: where it stands, and since when.
+/// The title takes the row's width first, up to two lines; under it a faint line carries the rest of the state
+/// (the half after 「 · 」), the time and the account. On the right only the short state word and one button
+/// (停下 or 我知道了), so neither pushes the title (docs/prototype/watch-row, 建议版).
 class _WatchRow extends StatelessWidget {
   const _WatchRow({required this.item, required this.onTap, this.onDismiss, this.onStop, this.stopping = false});
   final LeadWatch item;
@@ -753,24 +756,52 @@ class _WatchRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final colour = item.status == 'waiting' ? palette.amber : item.status == 'failed' ? palette.red : palette.accent;
+    final (head, detail) = watchNote(item.note, stopping: stopping);
+    final meta = [
+      if (detail.isNotEmpty) TextSpan(text: detail, style: TextStyle(color: colour)),
+      if (item.at != null) TextSpan(text: relativeTime(item.at!)),
+      if (item.account.isNotEmpty) TextSpan(text: item.account),
+    ];
+    // The short word stays whole up to four characters (正在停下), at any text size; longer ones are cut.
+    final noteWidth = MediaQuery.textScalerOf(context).scale(12.5) * 4.4;
     return InkWell(onTap: onTap, child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-      child: Row(children: [
-        SizedBox(width: 14, child: Center(child: item.status == 'running'
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // Lead mark and right side are 28 high; the title's first line (20) sits centred on them.
+        SizedBox(width: 14, height: 28, child: Center(child: item.status == 'running'
             ? SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.4, color: colour))
             : Container(width: 7, height: 7, decoration: BoxDecoration(color: colour, shape: BoxShape.circle)))),
         const SizedBox(width: 6),
-        Expanded(child: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontSize: 14))),
-        if (item.account.isNotEmpty) Padding(padding: const EdgeInsets.only(left: 6), child: Text(item.account, style: TextStyle(color: palette.text3, fontSize: 12))),
-        const SizedBox(width: 8),
-        ConstrainedBox(constraints: const BoxConstraints(maxWidth: 140), child: Text(item.note, maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: colour, fontSize: 12.5, fontWeight: FontWeight.w500))),
-        if (item.at != null) Padding(padding: const EdgeInsets.only(left: 6), child: Text(relativeTime(item.at!), style: TextStyle(color: palette.text3, fontSize: 12))),
-        if (onDismiss != null) DismissButton(onPressed: onDismiss!),
-        if (onStop != null) _RowButton(label: stopping ? '正在停下…' : '停下', onPressed: stopping ? null : onStop),
+        Expanded(child: Padding(padding: const EdgeInsets.only(top: 4), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(item.name, key: const ValueKey('watch-title'), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontSize: 14, height: 20 / 14)),
+          if (meta.isNotEmpty)
+            Padding(padding: const EdgeInsets.only(top: 2), child: Text.rich(
+                TextSpan(children: [for (final (i, span) in meta.indexed) ...[if (i > 0) const TextSpan(text: ' · '), span]]),
+                key: const ValueKey('watch-meta'), maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: palette.text3, fontSize: 12, height: 16 / 12))),
+        ]))),
+        const SizedBox(width: 6),
+        SizedBox(height: 28, child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (head.isNotEmpty)
+            ConstrainedBox(constraints: BoxConstraints(maxWidth: noteWidth), child: Text(head, key: const ValueKey('watch-state'), maxLines: 1, softWrap: false,
+                overflow: TextOverflow.ellipsis, style: TextStyle(color: colour, fontSize: 12.5, fontWeight: FontWeight.w500))),
+          if (onDismiss != null) DismissButton(onPressed: onDismiss!),
+          // While it stops the state word says 正在停下; no second, greyed button.
+          if (onStop != null && !stopping) _RowButton(label: '停下', onPressed: onStop),
+        ])),
       ]),
     ));
   }
+}
+
+/// A followed conversation's state as the row shows it: the short word on the right, the rest for the faint line.
+/// The backend writes `在跑 · 我批了它要做的操作`, `等你 · 要你批一个操作`, `正在停下`, `失败了`; once 停下 was asked
+/// the word is 正在停下 even before the backend says so.
+@visibleForTesting
+(String, String) watchNote(String note, {bool stopping = false}) {
+  final cut = note.indexOf(' · ');
+  final head = cut < 0 ? note : note.substring(0, cut), detail = cut < 0 ? '' : note.substring(cut + 3);
+  return (stopping ? '正在停下' : head, detail);
 }
 
 /// 我知道了: one tap, no confirmation; what it waves off comes back when something newer happens (the home list and 领航's list both use it).

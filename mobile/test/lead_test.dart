@@ -430,12 +430,84 @@ void main() {
     await settle(tester);
     expect(posts(backend, 'turns/$turnId/cancel'), hasLength(1));
     expect(backend.requests.where((item) => item['path'] == 'lead/stop'), isEmpty);
-    // The row follows: asked to stop, not pressed again.
+    // The row follows: asked to stop, it says 正在停下 and has nothing more to press.
     expect(find.text('正在停下'), findsOneWidget);
-    final stopping = find.widgetWithText(OutlinedButton, '正在停下…');
-    expect(stopping, findsOneWidget);
-    expect(tester.widget<OutlinedButton>(stopping).onPressed, isNull);
+    expect(find.widgetWithText(OutlinedButton, '停下'), findsNothing);
+    expect(find.textContaining('正在停下…'), findsNothing);
     await teardown(tester);
+  });
+
+  group('a followed conversation\'s row: the title first, up to two lines; the account under it; the state and its button beside it', () {
+    const longTitle = 'CoderFleet 手机端领航对话页标题被账号名挤掉的问题排查与静态原型对照（含窄屏长标题验证）';
+    const longAccount = 'a-really-long-account-name-for-testing-example-org';
+    Finder rowOf(String name) => find.ancestor(of: find.text(name).first, matching: find.byType(InkWell)).first;
+    Finder inRow(String name, Finder what) => find.descendant(of: rowOf(name), matching: what);
+    String metaOf(WidgetTester tester, String name) => tester.widget<Text>(inRow(name, find.byKey(const ValueKey('watch-meta')))).textSpan!.toPlainText();
+
+    testWidgets('on a 320-wide screen a long title keeps the width: two lines, …, the long account below it, 在跑 and 停下 to its right', (tester) async {
+      await openLead(tester, width: 320, prepare: (backend, named) {
+        final turnId = backend.addTurn(named['login']!['id'] as String, {'prompt': '改登录页', 'status': 'running'})['id'] as String;
+        final row = (backend.lead!['watching'] as List).cast<Map<String, dynamic>>().firstWhere((item) => item['id'] == named['login']!['id']);
+        row..['name'] = longTitle..['account'] = longAccount..['note'] = '在跑 · 我批了它要做的操作'..['turn'] = turnId;
+      });
+      expect(tester.takeException(), isNull);
+      final title = inRow(longTitle, find.byKey(const ValueKey('watch-title')));
+      final titleBox = tester.getRect(title);
+      final paragraph = tester.renderObject<RenderParagraph>(find.descendant(of: title, matching: find.byType(RichText)));
+      // Two full lines, cut only after them; the account no longer takes the title's line.
+      expect(paragraph.didExceedMaxLines, isTrue);
+      expect(titleBox.height, closeTo(40, 1));
+      expect(titleBox.width, greaterThan(150), reason: 'the title keeps most of a 320 row, not a few characters');
+      expect(find.text(longAccount), findsNothing, reason: 'the account is not a widget of its own beside the title');
+      expect(metaOf(tester, longTitle), '我批了它要做的操作 · $longAccount');
+      final meta = tester.getRect(inRow(longTitle, find.byKey(const ValueKey('watch-meta'))));
+      expect(meta.top, greaterThanOrEqualTo(titleBox.bottom));
+      // The state word is only the short half; it and 停下 sit right of the title, beside its first line.
+      final state = tester.getRect(inRow(longTitle, find.byKey(const ValueKey('watch-state'))));
+      final stop = tester.getRect(inRow(longTitle, find.widgetWithText(OutlinedButton, '停下')));
+      expect(tester.widget<Text>(inRow(longTitle, find.byKey(const ValueKey('watch-state')))).data, '在跑');
+      expect(state.left, greaterThan(titleBox.right));
+      expect(stop.left, greaterThanOrEqualTo(state.right));
+      expect(stop.right, lessThanOrEqualTo(320));
+      expect(state.center.dy, closeTo(titleBox.top + 10, 2));
+      await teardown(tester);
+    });
+
+    testWidgets('each state: 等你 with 我知道了, 正在停下 without a button, 失败了; the rest of the state and the time go under the title', (tester) async {
+      await openLead(tester, width: 320, prepare: (backend, named) {
+        final rows = (backend.lead!['watching'] as List).cast<Map<String, dynamic>>();
+        Map<String, dynamic> row(String key) => rows.firstWhere((item) => item['id'] == named[key]!['id']);
+        row('port')..['note'] = '等你 · 要你批一个操作'..['reminder'] = 't:port';
+        row('login')..['note'] = '正在停下'..['stopping'] = true..['turn'] = 't-login'..['account'] = '';
+        row('docs')['account'] = '';
+      });
+      expect(tester.takeException(), isNull);
+      String state(String name) => tester.widget<Text>(inRow(name, find.byKey(const ValueKey('watch-state')))).data!;
+      // Waiting: the short word, 我知道了, and under the title what it waits for, when, and on which account.
+      expect(state('端口读环境变量'), '等你');
+      expect(inRow('端口读环境变量', find.widgetWithText(OutlinedButton, '我知道了')), findsOneWidget);
+      expect(metaOf(tester, '端口读环境变量'), matches(RegExp(r'^要你批一个操作 · .+ · claude-1$')));
+      // Stopping: the word says so; neither 停下 nor a greyed second button; with nothing else to say there is no faint line.
+      expect(state('修登录页'), '正在停下');
+      expect(inRow('修登录页', find.byType(OutlinedButton)), findsNothing);
+      expect(inRow('修登录页', find.byKey(const ValueKey('watch-meta'))), findsNothing);
+      // Failed: its word and its time.
+      expect(state('补文档'), '失败了');
+      expect(inRow('补文档', find.byType(OutlinedButton)), findsNothing);
+      expect(inRow('补文档', find.byKey(const ValueKey('watch-meta'))), findsOneWidget);
+      // A short title stays one line high.
+      expect(tester.getRect(inRow('补文档', find.byKey(const ValueKey('watch-title')))).height, closeTo(20, 1));
+      await teardown(tester);
+    });
+
+    test('the state splits at 「 · 」; once 停下 was asked the word is 正在停下', () {
+      expect(watchNote('在跑'), ('在跑', ''));
+      expect(watchNote('在跑 · 我批了它要做的操作'), ('在跑', '我批了它要做的操作'));
+      expect(watchNote('等你 · 有问题要你答'), ('等你', '有问题要你答'));
+      expect(watchNote('失败了'), ('失败了', ''));
+      expect(watchNote('在跑 · 我批了它要做的操作', stopping: true), ('正在停下', '我批了它要做的操作'));
+      expect(watchNote(''), ('', ''));
+    });
   });
 
   testWidgets('停止 for 领航\'s own run: only while it runs and nothing is typed; it names the run, and the page does not stay on 正在回复', (tester) async {
