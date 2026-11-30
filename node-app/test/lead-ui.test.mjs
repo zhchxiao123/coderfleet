@@ -479,6 +479,19 @@ test('方案 C: a card is a line, a bar that says where it stands, and the quick
   assert.deepEqual(calls.at(-2), ['POST', 'lead/asks/a3', { answers: { 'Pick one?': 'B' } }]);
 });
 
+test('方案 C: a job\'s card says what happened, not the words the job was given; the drawer keeps them whole', () => {
+  const { CF } = loadThread();
+  const task = '做一件事：分析「领航」（lead）功能现在的完整架构，**只交分析和图**';
+  const job = (id, asked) => ({ ...asks.merged, id, asked, resolved: null });
+  const said = item => mount(h('div', CF.lead.thread([item]))).one('lead-said').textContent;
+  assert.equal(said(job('j1', '「' + task + '」做完了（2 个文件，+556 −0），可以合并吗？')), '侧边栏改版 做完了（2 个文件，+556 −0），可以合并吗？');
+  assert.equal(said(job('j2', '「' + task + '」停下了，等你定怎么往下走')), '侧边栏改版 停下了，等你定怎么往下走');
+  assert.equal(said(job('j3', '「' + task + '」做完了，等收下')), '侧边栏改版 做完了，等收下');
+  // What a job stopped to ask is said as it is.
+  assert.equal(said(job('j4', '数据库要不要换成 SQLite')), '侧边栏改版 数据库要不要换成 SQLite');
+  assert.match(mount(h('div', CF.lead.card(job('j1', '「' + task + '」做完了（2 个文件，+556 −0），可以合并吗？')))).one('headline').textContent, /做一件事：分析「领航」/);
+});
+
 test('方案 C: the settled lines unfold on a click, each with what it did', () => {
   const { CF } = loadThread();
   const page = mount(h('div', CF.lead.thread([seen('s1'), did('d1')])));

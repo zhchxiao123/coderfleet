@@ -155,7 +155,7 @@ void main() {
         ..addAll([
           {'id': 's1', 'type': 'seen', ...about(docs)},
           {'id': 'd1', 'type': 'did', 'action': 'reply', ...about(login), 'asked': '', 'said': '走跳板', 'reason': '规矩', 'undo': '', 'undone': false, 'evidence': <Map<String, dynamic>>[]},
-          {'id': 'a7', 'type': 'ask', 'kind': 'job', ...about(docs), 'asked': '做完了（2 个文件，+556 −0），可以合并吗？', 'why': '改了 556 行，超过 400 行，这次合不合由你定', 'lean': '',
+          {'id': 'a7', 'type': 'ask', 'kind': 'job', ...about(docs), 'asked': '「交代的原话：分析「领航」（lead）」做完了（2 个文件，+556 −0），可以合并吗？', 'why': '改了 556 行，超过 400 行，这次合不合由你定', 'lean': '',
             'options': ['收下并合并', '我去看'], 'free': true, 'evidence': <Map<String, dynamic>>[], 'resolved': null,
             'questions': [
               {'question': '合进 main 吗？', 'header': '合并', 'multiSelect': false, 'lean': '文档而已', 'options': [{'label': '合', 'description': ''}, {'label': '先不合', 'description': ''}]},
@@ -172,6 +172,9 @@ void main() {
     expect(find.text('收起'), findsOneWidget);
 
     expect(find.text('改了 556 行，超过 400 行，这次合不合由你定'), findsOneWidget);
+    // A job's line says what happened, not the words the job was given.
+    expect(find.textContaining('「补文档」做完了（2 个文件，+556 −0），可以合并吗？', findRichText: true), findsOneWidget);
+    expect(find.textContaining('交代的原话', findRichText: true), findsNothing);
     await tester.tap(find.widgetWithText(OutlinedButton, '都按你说的办'));
     await settle(tester);
     expect(posts(backend, 'lead/asks/a7').single['body'], {'answers': {'合进 main 吗？': '合', '原型要吗？': '不要'}});

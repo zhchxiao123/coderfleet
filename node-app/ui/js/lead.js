@@ -210,6 +210,10 @@
   const askedOf = item => legacy(item) ? item.why : item.asked;
   const quoteOf = item => legacy(item) ? item.asked : item.quote || '';
   const whyOf = item => legacy(item) ? '' : item.why;
+  // A job's card names the job by the words it was given (lead.ts: '「' + job.title + '」做完了…'); the bubble already names the conversation, so it says only what happened.
+  const JOB_SAID = /」(做完了（[^（）]*），可以合并吗？|停下了，等你定怎么往下走|做完了，等收下)$/;
+  /** What a card says in its bubble: a job's without the words it was given (the drawer keeps them whole). */
+  const saidOf = item => { const asked = String(askedOf(item) ?? ''); const said = item.kind === 'job' && asked.startsWith('「') ? JOB_SAID.exec(asked) : null; return said ? said[1] : asked; };
   /** Every question has 领航's view: its first option is the one it would pick. */
   const leaning = item => item.questions?.length > 0 && item.type === 'ask' && item.kind !== 'question' && item.questions.every(question => question.lean);
 
@@ -281,7 +285,7 @@
     const why = whyOf(item);
     return [
       leadMsg(
-        h('p.lead-said', ref(item, item.conversation), ' ', (LEADS[item.kind] || '') + clip(plain(askedOf(item)), 140)),
+        h('p.lead-said', ref(item, item.conversation), ' ', (LEADS[item.kind] || '') + clip(plain(saidOf(item)), 140)),
         why && !resolved ? h('p.lead-reason', clip(plain(why), 140)) : null,
         turnFiles(item),
         bar(item),

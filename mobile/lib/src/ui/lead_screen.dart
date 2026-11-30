@@ -861,6 +861,7 @@ class _AskLine extends StatefulWidget {
 class _AskLineState extends State<_AskLine> {
   bool busy = false;
 
+  static final _jobSaid = RegExp(r'」(做完了（[^（）]*），可以合并吗？|停下了，等你定怎么往下走|做完了，等收下)$');
   static const _leads = {'approval': '要做一个操作，等批准：', 'question': '问你：', 'finished': '停下来等你：'};
   static const _kinds = {'approval': '要你批准', 'question': '要你回答', 'finished': '要你定', 'job': '要你定合并', 'failed': '这一轮失败了'};
   static const _marks = {'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.help_outline, 'job': Icons.call_merge, 'failed': Icons.error_outline};
@@ -876,7 +877,11 @@ class _AskLineState extends State<_AskLine> {
     final palette = context.palette, item = widget.item, resolved = item.resolved;
     // Written before the answer was kept apart from the question: `why` held what waits.
     final old = item.kind == 'finished' && item.quote == null;
-    final asked = (old ? item.why : item.asked).replaceAll('**', '').replaceAll('`', '').replaceAll(RegExp(r'\s+'), ' ').trim();
+    final words = old ? item.why : item.asked;
+    // A job's card names the job by the words it was given (lead.ts: '「' + job.title + '」做完了…'); the line already names the conversation,
+    // so it says only what happened (the sheet keeps them whole).
+    final job = item.kind == 'job' && words.startsWith('「') ? _jobSaid.firstMatch(words) : null;
+    final asked = (job?.group(1) ?? words).replaceAll('**', '').replaceAll('`', '').replaceAll(RegExp(r'\s+'), ' ').trim();
     final why = old ? '' : item.why;
     final state = resolved != null
         ? (resolved.byUser ? '已处理 · 你说：${resolved.answer}' : '已经在对话里处理了')
