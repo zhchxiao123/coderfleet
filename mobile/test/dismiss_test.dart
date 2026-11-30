@@ -88,6 +88,10 @@ void main() {
     expect(find.textContaining('4 件等你'), findsWidgets);
     // The card itself stays in the thread, still answerable.
     expect(find.textContaining('这一轮失败了：quota exceeded', findRichText: true), findsOneWidget);
+    // It no longer counts in 等你 N, and its bar still opens it to be answered.
+    expect(find.text('等你 4'), findsOneWidget);
+    await tester.tap(find.text('这一轮失败了 · 点开处理'));
+    await settle(tester);
     expect(find.text('让它重试'), findsOneWidget);
     await teardown(tester);
   });

@@ -68,12 +68,14 @@ void main() {
       await tester.tap(find.byTooltip('领航'));
       await settle(tester);
       await screenshot(tester, '$out/$name-8-lead.png');
-      // A card whole, in the sheet its bar opens.
-      await tester.tap(find.text('要你定 · 点开看全文'));
+      // 等你 N's sheet: the card its bar opens unfolded, the others a line each.
+      await tester.tap(find.text('要你定 · 点开处理'));
       await settle(tester, 3);
       await screenshot(tester, '$out/$name-10-lead-card.png');
-      await tester.tapAt(const Offset(200, 60));
+      // 打字回它: the one box answers that card.
+      await tester.tap(find.text('打字回它'));
       await settle(tester, 3);
+      await screenshot(tester, '$out/$name-11-lead-replying.png');
       await tester.drag(find.byType(ListView).last, const Offset(0, 1400));
       await settle(tester, 2);
       await screenshot(tester, '$out/$name-9-lead-earlier.png');

@@ -244,8 +244,8 @@ class BackendClient {
       _call('POST', 'lead/messages', body: {'text': text, if (attachments.isNotEmpty) 'attachments': attachments});
 
   /// Answers a card: [answer] is one of its options or free text; [answers] holds a question card's picks (question → labels).
-  Future<void> leadAnswer(String askId, {String? answer, Map<String, String>? answers}) =>
-      _call('POST', 'lead/asks/$askId', body: {'answer': ?answer, 'answers': ?answers});
+  Future<void> leadAnswer(String askId, {String? answer, Map<String, String>? answers, List<String> attachments = const []}) =>
+      _call('POST', 'lead/asks/$askId', body: {'answer': ?answer, 'answers': ?answers, if (attachments.isNotEmpty) 'attachments': attachments});
 
   /// 我知道了: [reminder] (a failed turn, a job done) leaves what waits, until something newer happens in the conversation.
   Future<void> leadDismiss(String conversationId, String reminder) => _call('POST', 'lead/dismiss', body: {'conversation': conversationId, 'reminder': reminder});

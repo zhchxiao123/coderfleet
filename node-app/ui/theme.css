@@ -1170,8 +1170,10 @@ input[type=time], input[type=number] {
 .lead-ref { display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 1px 8px; border-radius: 6px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); font-size: 13px; font-weight: 560; vertical-align: 1px; }
 .lead-ref:hover { background: var(--hover); }
 .lead-note { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin: -5px 0; color: var(--text-3); font-size: 12.5px; }
-.lead-note .lead-pd { align-self: center; }
-.lead-note .project::after { content: ' ·'; }
+.lead-flow { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; font-size: 12.5px; color: var(--text-3); line-height: 18px; }
+.lead-flow .end { display: inline-flex; align-items: center; min-width: 0; font-weight: 560; color: var(--text-2); }
+.lead-flow .lead-ref { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-flow + .assistant, .lead-flow + .lead-said, .lead-flow + .lead-quiet { margin-top: -4px; }
 .lead-note .what { color: var(--text-2); overflow-wrap: anywhere; min-width: 0; }
 .lead-note .what b { font-weight: 560; }
 .lead-note.undone .what { text-decoration: line-through; color: var(--text-3); }
@@ -1273,6 +1275,64 @@ input[type=time], input[type=number] {
 .lead-q-lean b { color: var(--accent); font-weight: 600; font-size: 12px; }
 .lead-q-mine { margin-left: 6px; font-size: 11px; opacity: .7; }
 .lead-q-notes { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--text-3); }
+/* 等你 N: the bar's button, and its panel under it. One card unfolded, the others a line each. */
+.lead-wait { border: 0; height: 26px; padding: 0 11px; border-radius: 999px; background: var(--amber-soft); color: var(--amber); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.lead-wait::before { content: '●'; font-size: 8px; vertical-align: 2px; margin-right: 6px; }
+.lead-wait.zero { background: var(--fill); color: var(--text-3); font-weight: 500; }
+.lead-wait.zero::before { content: none; }
+.lead-panel-mask { position: absolute; inset: 0; z-index: 18; }
+.lead-panel-mask[hidden], .lead-panel[hidden] { display: none; }
+.lead-panel { position: absolute; top: 6px; right: 16px; z-index: 19; width: min(440px, calc(100% - 32px)); max-height: calc(100% - 20px); display: flex; flex-direction: column; border-radius: 14px; background: var(--surface); box-shadow: var(--shadow-float); overflow: hidden; }
+.lead-panel:focus { outline: none; }
+.lead-panel .list { overflow-y: auto; min-height: 0; padding: 6px; display: grid; gap: 2px; grid-template-columns: minmax(0, 1fr); }
+.lead-panel-empty { padding: 22px; text-align: center; color: var(--text-3); font-size: 13px; }
+.lead-panel-row { display: flex; align-items: center; gap: 7px; min-width: 0; width: 100%; border: 0; background: none; text-align: left; padding: 8px 9px; border-radius: 10px; font-size: 12.5px; color: var(--text); }
+.lead-panel-row:hover { background: var(--hover); }
+.lead-panel-row .q { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-panel-row .q b { font-weight: 600; }
+.lead-panel-row .kind, .lead-panel-card .head .kind { flex: none; font-size: 11px; color: var(--text-3); background: var(--fill); border-radius: 5px; padding: 0 5px; white-space: nowrap; }
+.lead-panel-row .when, .lead-panel-card .head .when { flex: none; font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
+.lead-panel-card { border-radius: 12px; background: var(--surface-2); min-width: 0; }
+.lead-panel-card .body { padding: 10px 11px 8px; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.lead-panel-card .head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.lead-panel-card .head .lead-ref { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--surface); }
+.lead-panel-card .head .when { margin-left: auto; }
+.lead-panel-card .headline { font-size: 14.5px; font-weight: 600; line-height: 1.55; overflow-wrap: anywhere; }
+.lead-panel-card .headline .assistant { font-size: 14px; font-weight: 500; line-height: 1.6; }
+.lead-panel-card .headline .assistant, .lead-panel-card .headline .assistant > p:first-child { display: inline; }
+.lead-panel-card .why { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.lead-panel-card .why b { color: var(--text); font-weight: 600; }
+.lead-panel-card .lead-questions { gap: 10px; }
+.lead-panel-card .lead-questions p { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+.lead-panel-card .option { background: var(--surface); }
+.lead-panel-card .option.on { background: var(--accent); }
+.lead-panel-card .quote { padding: 2px 10px; border-left: 2px solid var(--line-strong); color: var(--text-2); font-size: 12.5px; line-height: 1.6; max-height: 220px; overflow: auto; overflow-wrap: anywhere; }
+.lead-panel-card .lead-more { margin: 0; background: var(--surface); }
+.lead-panel-card .lead-why { margin-top: 0; }
+.lead-panel-fold { justify-self: start; border: 0; background: none; padding: 0; display: inline-flex; align-items: center; gap: 5px; color: var(--text-3); font-size: 12.5px; }
+.lead-panel-fold:hover { color: var(--accent); }
+.lead-panel-fold .chev { display: inline-block; font-size: 11px; transition: transform .15s; }
+.lead-panel-fold.open .chev { transform: rotate(90deg); }
+/* The answers stay in reach however long the card is. */
+.lead-panel-card .foot { position: sticky; bottom: -6px; z-index: 1; display: grid; gap: 7px; padding: 8px 11px 10px; border-top: 1px solid var(--line); border-radius: 0 0 12px 12px; background: var(--surface-2); }
+.lead-panel-card .foot .jump { justify-self: start; }
+.lead-panel-card .foot .btn:not(.primary):not(.ghost) { background: var(--surface); }
+/* Answering a card from the box: the box says which, until the answer is sent or let go. */
+.composer.replying { box-shadow: 0 0 0 1.5px var(--amber), var(--shadow-float); }
+.lead-replying { display: flex; align-items: center; gap: 6px; min-width: 0; margin: -2px 0 8px -6px; }
+.lead-replying[hidden] { display: none; }
+.lead-replying .to { display: flex; align-items: center; gap: 6px; min-width: 0; border: 0; border-radius: 9px; padding: 3px 9px; background: var(--amber-soft); color: var(--amber); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-replying .to b { font-weight: 600; }
+.lead-replying .to .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.lead-replying .x { flex: none; border: 0; background: none; width: 22px; height: 22px; border-radius: 6px; color: var(--text-3); font-size: 12px; }
+.lead-replying .x:hover { background: var(--hover); color: var(--text); }
+.send.reply { width: auto; padding: 0 13px; border-radius: 17px; font-size: 12.5px; font-weight: 600; }
+/* The user's answer to a card, said under which card it answers. */
+.lead-reply-to { display: flex; align-items: center; gap: 5px; max-width: min(560px, 85%); border: 0; background: none; padding: 0; color: var(--text-3); font-size: 12px; }
+.lead-reply-to:hover { color: var(--accent); }
+.lead-reply-to .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-flash { animation: lead-flash 1.4s; border-radius: 12px; }
+@keyframes lead-flash { 0%, 40% { background: var(--amber-soft); } }
 .lead-watch-host:empty { display: none; }
 .lead-watch { max-width: calc(var(--chat-width) + 64px); width: 100%; margin: 0 auto; padding: 14px 32px 6px; box-sizing: border-box; }
 .lead-watch .box { border-radius: 14px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }

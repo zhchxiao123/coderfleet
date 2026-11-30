@@ -237,7 +237,8 @@ class FakeBackend {
         // Like the backend: an approval takes only its two words, a question needs its picks.
         if (ask['kind'] == 'approval' && answer != '批准' && answer != '拒绝') return _json({'error': '这张卡片只能选「批准」或「拒绝」'}, 409);
         if (ask['kind'] == 'question' && (answers == null || answers.isEmpty)) return _json({'error': '先选一个答案'}, 409);
-        ask['resolved'] = {'answer': answers == null ? answer : answers.values.join('；'), 'by': 'user'};
+        if (ask['kind'] != 'approval' && answers == null && answer.trim().isEmpty) return _json({'error': '写点什么再发'}, 409);
+        ask['resolved'] = {'answer': answers == null ? answer : answers.values.join('；'), 'by': 'user', 'at': DateTime.now().toUtc().toIso8601String()};
         _touch();
         return _json({'accepted': true});
       case ('POST', ['lead', 'dismiss']):

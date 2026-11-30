@@ -222,8 +222,10 @@ class LeadEvidence {
 
 /// How a card closed: `by` is `user` (answered in 领航's thread) or `elsewhere`.
 class LeadResolved {
-  LeadResolved({required this.answer, required this.by});
+  LeadResolved({required this.answer, required this.by, this.at});
   final String answer, by;
+  /// When it closed (null on what was written before that was kept): the answer shows there in the thread.
+  final DateTime? at;
   bool get byUser => by == 'user';
 }
 
@@ -234,7 +236,7 @@ class LeadItem {
     required this.id, required this.type, this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false,
     this.kind = '', this.quote, this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
-    this.attachments = const [], this.dismissed = false,
+    this.attachments = const [], this.dismissed = false, this.at,
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
         id: _text(json['id']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
@@ -244,8 +246,8 @@ class LeadItem {
         undo: _text(json['undo']), undone: json['undone'] == true, kind: _text(json['kind']), quote: json['quote'] is String ? json['quote'] as String : null,
         why: _text(json['why']), lean: _text(json['lean']), options: _strings(json['options']),
         questions: _maps(json['questions']).map(Question.fromJson).toList(), free: json['free'] == true,
-        resolved: json['resolved'] is Map ? LeadResolved(answer: _text(_map(json['resolved'])['answer']), by: _text(_map(json['resolved'])['by'])) : null,
-        attachments: _strings(json['attachments']), dismissed: json['dismissed'] == true);
+        resolved: json['resolved'] is Map ? LeadResolved(answer: _text(_map(json['resolved'])['answer']), by: _text(_map(json['resolved'])['by']), at: DateTime.tryParse(_text(_map(json['resolved'])['at']))) : null,
+        attachments: _strings(json['attachments']), dismissed: json['dismissed'] == true, at: DateTime.tryParse(_text(json['at'])));
   final String id, type, text, conversationId, conversation, projectId;
   /// `did`: approve / answer / reply / accept / stop / start, and whether it can still be taken back (`undo` = 'stop').
   final String action, asked, said, reason, undo;
@@ -264,7 +266,11 @@ class LeadItem {
   final bool dismissed;
   /// `user`: the files sent with the words (paths under /lead/uploads/); `did`: the ones it handed over to the conversation.
   final List<String> attachments;
+  /// When the line was written.
+  final DateTime? at;
   bool get canUndo => undo.isNotEmpty && !undone;
+  /// `ask`: it waits for the user now (what 等你 N counts and lists).
+  bool get waiting => open && !dismissed;
   bool get open => type == 'ask' && resolved == null;
 }
 

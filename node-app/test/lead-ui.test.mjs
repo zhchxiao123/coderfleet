@@ -155,7 +155,7 @@ test('a run no longer kept says so in a line, and what the line keeps itself is 
   assert.equal(gone.children[0].all('lead-st').length, 0);
   // The did's own 依据 from the thread: asked, looks, said, reason.
   const kept = gone.children[0].one('lead-more').textContent;
-  for (const part of ['它问', '选 A 还是 B', 'grep supertest package.json', '"supertest": "^7"', '我回', '用 B', '依据', '你说过别占端口']) assert.ok(kept.includes(part), part);
+  for (const part of [' → 领航', '选 A 还是 B', 'grep supertest package.json', '"supertest": "^7"', '领航 → ', '用 B', '依据', '你说过别占端口']) assert.ok(kept.includes(part), part);
   // An ask keeps its looks; a line keeping nothing gets only the sentence.
   const ask = mount(process({ id: 'a2', type: 'ask', run: 'gone', evidence: [{ command: 'git status', output: 'clean' }] }));
   ask.children[0].one('lead-why-toggle').click();
@@ -447,7 +447,7 @@ const asks = {
 const seen = id => ({ ...base, id, type: 'seen', conversation: '172 巡检' });
 const did = (id, undo = '') => ({ ...base, id, type: 'did', action: 'reply', conversation: '免密登录', asked: '改 authorized_keys 吗', said: '走跳板', reason: '规矩', undo });
 
-test('方案 C: a card is a line, a bar that says where it stands, and the quick answers; an answered one shows the user\'s answer as theirs', async () => {
+test('方案 C: a card is a line and a bar that says where it stands, without buttons; an answered one shows the user\'s answer as theirs, under which card', async () => {
   const { CF, calls } = loadThread();
   const nodes = CF.lead.thread([seen('s1'), did('d1'), asks.three, asks.merged, did('d2', 'stop')]);
   const page = mount(h('div', nodes));
@@ -455,28 +455,75 @@ test('方案 C: a card is a line, a bar that says where it stands, and the quick
   assert.match(page.one('lead-quiet').textContent, /这期间我自己办了 2 件，没有要你管的。看是哪几件/);
   assert.equal(page.all('lead-note').length, 1);
   assert.match(page.all('lead-note')[0].textContent, /撤回/);
-  // The card waiting: its line without markdown, a bar with what waits, and the quick answers.
+  // The card waiting: its line without markdown and a bar with what waits. It is answered in 等你's panel, not here.
   const [waiting, answered] = page.all('lead-bar');
   assert.match(page.one('lead-said').textContent, /停下来等你：172 的巡检回来了，两件要你定/);
-  assert.match(waiting.textContent, /172 巡检要你定 · 2 件待定 · 点开看全文/);
-  const actions = page.all('lead-actions');
-  assert.equal(actions.length, 1);
-  assert.deepEqual(actions[0].all('btn').map(button => button.textContent), ['逐件定（2 件）', '都按你说的办', '我去看']);
-  // 都按你说的办 picks what 领航 leans to on every question.
-  actions[0].all('btn')[1].click();
-  await settle();
-  assert.deepEqual(calls[0], ['POST', 'lead/asks/a1', { answers: { '220 的磁盘删哪一批？': '先删明确没用的', '钉钉 401 谁去查？': '开对话加日志' } }]);
-  // The answered card: the bar says so, its why is no longer said, and the user's answer is a bubble of theirs.
+  assert.match(waiting.textContent, /172 巡检要你定 · 2 件待定 · 点开处理/);
+  assert.equal(page.all('lead-actions').length, 0);
+  assert.deepEqual(calls, []);
+  // The answered card: the bar says so, its why is no longer said, and the user's answer is a bubble of theirs that names the card.
   assert.equal(answered.classList.contains('done'), true);
   assert.match(answered.textContent, /已处理 · 你说：收下并合并/);
   assert.equal(page.all('lead-reason').length, 0);
   assert.deepEqual(page.all('bubble').map(bubble => bubble.textContent), ['收下并合并']);
-  // A question with one answer is answered right in the line.
-  const single = mount(h('div', CF.lead.thread([asks.one])));
-  assert.deepEqual(single.one('lead-actions').all('btn').map(button => button.textContent), ['A', 'B']);
-  single.one('lead-actions').all('btn')[1].click();
+  assert.equal(page.one('lead-reply-to').textContent, '回复 侧边栏改版：做完了（12 个文件，+708 −0），可以合并吗？');
+});
+
+test('a card\'s answer stands where it was given in time: after what came between, right under the card when its time was not kept', () => {
+  const { CF } = loadThread();
+  const at = minute => '2026-11-28T10:' + minute + ':00.000Z';
+  const card = { ...asks.merged, at: at('00'), resolved: { at: at('30'), answer: '收下并合并', by: 'user' } };
+  const said = (id, minute, text) => ({ id, type: 'user', at: at(minute), text });
+  const order = items => mount(h('div', CF.lead.thread(items))).all('bubble').map(bubble => bubble.textContent);
+  assert.deepEqual(order([card, said('u1', '10', '中间说的'), said('u2', '40', '后来说的')]), ['中间说的', '收下并合并', '后来说的']);
+  assert.deepEqual(order([{ ...card, resolved: { answer: '收下并合并', by: 'user' } }, said('u1', '10', '中间说的')]), ['收下并合并', '中间说的']);
+  // Answered in the conversation itself: nothing of the user's to show.
+  assert.deepEqual(order([{ ...card, resolved: { at: at('30'), answer: '', by: 'elsewhere' } }]), []);
+});
+
+test('等你\'s panel shows a card in one shape: each part when the card has it, the answers the card gives, and 我去看 never leading', async () => {
+  const { CF, calls } = loadThread();
+  const card = item => mount(h('div', CF.lead.waitingCard(item)));
+  const labels = node => node.one('lead-actions').all('btn').map(button => button.textContent);
+  const leading = node => node.one('lead-actions').all('btn').filter(button => button.classList.contains('primary')).map(button => button.textContent);
+  // An approval: what it asks and why, two answers and 我去看; nothing to type, no questions, no words of its own.
+  const approval = card({ ...base, id: 'p1', type: 'ask', kind: 'approval', conversation: '手机端侧边栏', key: 'k', asked: 'Bash：npm install', why: '规矩里没写装依赖', lean: '', options: ['批准', '拒绝', '我去看'], free: false, resolved: null });
+  assert.match(approval.one('headline').textContent, /要做一个操作，等批准：Bash：npm install/);
+  assert.match(approval.one('why').textContent, /为什么问你：规矩里没写装依赖/);
+  assert.deepEqual(labels(approval), ['批准', '拒绝', '我去看']);
+  assert.deepEqual(leading(approval), ['批准']);
+  assert.equal(approval.all('lead-questions').length + approval.all('lead-panel-fold').length + approval.all('type').length, 0);
+  assert.match(approval.one('head').textContent, /手机端侧边栏要你批准刚刚/);
+  approval.one('lead-actions').all('btn')[1].click();
   await settle();
-  assert.deepEqual(calls.at(-2), ['POST', 'lead/asks/a3', { answers: { 'Pick one?': 'B' } }]);
+  assert.deepEqual(calls[0], ['POST', 'lead/asks/p1', { answer: '拒绝' }]);
+  // A failed turn: its two answers, and words can be typed.
+  const failed = card({ ...base, id: 'f1', type: 'ask', kind: 'failed', conversation: 'Dockerfile', key: 'k', asked: '这一轮失败了：apt-get 超时', why: '失败的回合由你定怎么办', lean: '', options: ['重试', '我去看'], free: true, resolved: null });
+  assert.deepEqual(labels(failed), ['重试', '打字回它', '我去看']);
+  assert.deepEqual(leading(failed), ['重试']);
+  // A job done that also asks two things: the questions lead (every one picked before they go), 收下并合并 stays an answer of its own.
+  const both = { ...asks.three, id: 'j9', kind: 'job', options: ['收下并合并', '我去看'], lean: '' };
+  let mixed = card(both);
+  assert.deepEqual(labels(mixed), ['提交回答（0/2）', '收下并合并', '都按你说的办', '打字回它', '我去看']);
+  assert.deepEqual(leading(mixed), ['提交回答（0/2）']);
+  assert.equal(mixed.one('lead-actions').all('btn')[0].attributes.disabled, 'true');
+  assert.equal(mixed.all('question').length, 2);
+  mixed.all('question')[0].all('option')[1].click();
+  mixed.all('question')[1].all('option')[0].click();
+  mixed = card(both);
+  assert.deepEqual(labels(mixed)[0], '提交回答（2/2）');
+  mixed.one('lead-actions').all('btn')[0].click();
+  await settle();
+  assert.deepEqual(calls.at(-2), ['POST', 'lead/asks/j9', { answers: { '220 的磁盘删哪一批？': '先都别动', '钉钉 401 谁去查？': '开对话加日志' } }]);
+  // One question: said as 就这样回它. No options given, none made up.
+  const one = card(asks.one);
+  assert.deepEqual(labels(one), ['就这样回它', '打字回它']);
+  // 领航's view and the conversation's words: the view is said, the words wait folded.
+  const leaned = card({ ...asks.merged, id: 'l1', resolved: null, lean: '只有文档，收下', quote: '都写好了' });
+  assert.match(leaned.all('why')[1].textContent, /我的倾向：只有文档，收下/);
+  assert.equal(leaned.one('lead-panel-fold').textContent, '›它的原话');
+  assert.equal(leaned.all('quote').length, 0);
+  assert.deepEqual(labels(leaned), ['收下并合并', '按你说的办', '打字回它', '我去看']);
 });
 
 test('方案 C: a job\'s card says what happened, not the words the job was given; the drawer keeps them whole', () => {
@@ -484,11 +531,11 @@ test('方案 C: a job\'s card says what happened, not the words the job was give
   const task = '做一件事：分析「领航」（lead）功能现在的完整架构，**只交分析和图**';
   const job = (id, asked) => ({ ...asks.merged, id, asked, resolved: null });
   const said = item => mount(h('div', CF.lead.thread([item]))).one('lead-said').textContent;
-  assert.equal(said(job('j1', '「' + task + '」做完了（2 个文件，+556 −0），可以合并吗？')), '侧边栏改版 做完了（2 个文件，+556 −0），可以合并吗？');
-  assert.equal(said(job('j2', '「' + task + '」停下了，等你定怎么往下走')), '侧边栏改版 停下了，等你定怎么往下走');
-  assert.equal(said(job('j3', '「' + task + '」做完了，等收下')), '侧边栏改版 做完了，等收下');
+  assert.equal(said(job('j1', '「' + task + '」做完了（2 个文件，+556 −0），可以合并吗？')), '做完了（2 个文件，+556 −0），可以合并吗？');
+  assert.equal(said(job('j2', '「' + task + '」停下了，等你定怎么往下走')), '停下了，等你定怎么往下走');
+  assert.equal(said(job('j3', '「' + task + '」做完了，等收下')), '做完了，等收下');
   // What a job stopped to ask is said as it is.
-  assert.equal(said(job('j4', '数据库要不要换成 SQLite')), '侧边栏改版 数据库要不要换成 SQLite');
+  assert.equal(said(job('j4', '数据库要不要换成 SQLite')), '数据库要不要换成 SQLite');
   assert.match(mount(h('div', CF.lead.card(job('j1', '「' + task + '」做完了（2 个文件，+556 −0），可以合并吗？')))).one('headline').textContent, /做一件事：分析「领航」/);
 });
 
@@ -498,7 +545,9 @@ test('方案 C: the settled lines unfold on a click, each with what it did', () 
   page.one('lead-quiet').one('lead-link').click();
   const open = mount(h('div', CF.lead.thread([seen('s1'), did('d1')])));
   assert.equal(open.one('lead-quiet').one('lead-link').textContent, '收起');
-  assert.deepEqual(open.all('lead-note').map(row => row.one('what').textContent), ['「172 巡检」做完了，我看过，没有留事情给你', '我回了「免密登录」：走跳板']);
+  assert.deepEqual(open.all('lead-note').map(row => row.one('what').textContent), ['做完了，我看过，没有留事情给你', '我回它：走跳板']);
+  // Each says which way the words went: it reported to 领航, 领航 told it.
+  assert.deepEqual(open.all('lead-note').map(row => row.one('lead-flow').textContent), ['172 巡检→领航', '领航→免密登录']);
   // One settled line alone is said as it is.
   assert.equal(mount(h('div', CF.lead.thread([seen('s9')]))).all('lead-quiet').length, 0);
   // What was taken back stays in sight, between the folded runs.
@@ -536,4 +585,170 @@ test('方案 C: the card whole in the drawer: picks on its questions survive a r
   const done = mount(h('div', CF.lead.card(asks.merged)));
   assert.equal(done.one('df').textContent, '你说：收下并合并');
   assert.match(done.textContent, /当时为什么问你改了 12 个文件/);
+});
+
+// The whole page with cards that wait: 等你 N in the bar, its panel, and the box answering a card.
+const waitingPage = items => {
+  const made = page();
+  const { CF } = made;
+  const state = CF.state.lead;
+  state.items = items;
+  CF.state.conversations = [{ projectId: 'app' }];
+  CF.relative = () => '刚刚';
+  CF.markdown = text => CF.h('div', text);
+  CF.busy = async (button, action) => action();
+  let bar = null;
+  CF.app.setBar = node => { bar = node; };
+  // The backend's part: an answered card no longer waits.
+  const sent = [];
+  CF.api = async (method, path, body) => {
+    sent.push(JSON.parse(JSON.stringify([method, path, body])));
+    const item = state.items.find(entry => 'lead/asks/' + entry.id === path);
+    if (item) state.items = state.items.map(entry => entry === item ? { ...item, resolved: { at: '2026-11-28T11:00:00.000Z', answer: body.answer ?? Object.values(body.answers).join('；'), by: 'user' } } : entry);
+    else if (path === 'lead/messages') state.items = [...state.items, { id: 'u' + sent.length, type: 'user', at: '2026-11-28T11:00:00.000Z', text: body.text }];
+    return {};
+  };
+  const visit = () => {
+    const shown = made.visit();
+    const panel = shown.container.one('lead-panel');
+    return { ...shown, panel, wait: () => bar.one('lead-wait'), composer: shown.container.one('composer'), replying: shown.container.one('lead-replying'),
+      cards: () => panel.one('list').children.map(node => (node.classList.contains('lead-panel-card') ? 'card ' : 'row ') + (node.dataset.ask ?? node.one('q').textContent)) };
+  };
+  return { CF, state, sent, visit };
+};
+const approval = { ...base, id: 'p1', type: 'ask', kind: 'approval', conversation: '手机端侧边栏', key: 'kp', asked: 'Bash：npm install', why: '规矩里没写装依赖', lean: '', options: ['批准', '拒绝', '我去看'], free: false, resolved: null };
+const failed = { ...base, id: 'f1', type: 'ask', kind: 'failed', conversation: 'Dockerfile', key: 'kf', asked: '这一轮失败了：apt-get 超时', why: '', lean: '', options: ['重试', '我去看'], free: true, resolved: null };
+
+test('等你 N counts what waits and opens its panel: one card unfolded, the rest a line each; an answered card leaves it and the next one unfolds', async () => {
+  const { sent, visit } = waitingPage([approval, { ...asks.merged, id: 'done' }, asks.three, { ...failed, dismissed: true }]);
+  const shown = visit();
+  // What was answered or waved off does not wait.
+  assert.equal(shown.wait().textContent, '等你 2');
+  assert.notEqual(shown.wait().disabled, true);
+  assert.equal(shown.panel.hidden, true);
+  shown.wait().click();
+  assert.equal(shown.panel.hidden, false);
+  assert.deepEqual(shown.cards(), ['card p1', 'row 172 巡检：172 的巡检回来了，两件要你定']);
+  assert.match(shown.panel.one('lead-panel-row').textContent, /要你定刚刚$/);
+  // Another one unfolds on a click; only one at a time.
+  shown.panel.one('lead-panel-row').click();
+  assert.deepEqual(shown.cards(), ['row 手机端侧边栏：Bash：npm install', 'card a1']);
+  shown.panel.one('lead-panel-row').click();
+  // Answered in the panel: it is gone, the count is one less, and the one that waits still is unfolded.
+  shown.panel.one('lead-actions').all('btn')[0].click();
+  await settle();
+  assert.deepEqual(sent, [['POST', 'lead/asks/p1', { answer: '批准' }]]);
+  assert.equal(shown.wait().textContent, '等你 1');
+  assert.equal(shown.panel.hidden, false);
+  assert.deepEqual(shown.cards(), ['card a1']);
+  // Esc closes it; a waiting card's bar in the thread opens it on that card.
+  shown.container.one('lead-chat').fire('keydown', { key: 'Escape', stopPropagation() {} });
+  assert.equal(shown.panel.hidden, true);
+  shown.container.all('lead-bar').find(bar => !bar.classList.contains('done')).click();
+  assert.equal(shown.panel.hidden, false);
+  assert.deepEqual(shown.cards(), ['card a1']);
+  // A click outside closes it too.
+  shown.container.one('lead-panel-mask').click();
+  assert.equal(shown.panel.hidden, true);
+  // Nothing waits: the button says so and opens nothing.
+  const none = waitingPage([{ ...asks.merged, id: 'done' }]).visit();
+  assert.equal(none.wait().textContent, '没有等你的');
+  assert.equal(none.wait().disabled, true);
+});
+
+test('打字回它 turns the box to that card: it says which, sends the words to the card, and is 领航\'s again after one answer', async () => {
+  const { sent, visit } = waitingPage([asks.three, failed]);
+  let shown = visit();
+  const PLACEHOLDER = shown.textarea.attributes.placeholder;
+  shown.wait().click();
+  shown.panel.one('type').click();
+  // The panel closes; the box is outlined, says which card above itself, in its hint and on its button.
+  assert.equal(shown.panel.hidden, true);
+  assert.equal(shown.composer.classList.contains('replying'), true);
+  assert.equal(shown.replying.hidden, false);
+  assert.equal(shown.replying.textContent, '回复 172 巡检：172 的巡检回来了，两件要你定✕');
+  assert.equal(shown.textarea.attributes.placeholder, '回复「172 巡检」…');
+  assert.equal(shown.send.textContent, '回它');
+  // An answer needs words.
+  assert.equal(shown.send.disabled, true);
+  shown.type('先都别动，我周一看');
+  assert.equal(shown.send.disabled, false);
+  // Left and come back to: still answering that card, the words as typed.
+  shown = visit();
+  assert.equal(shown.composer.classList.contains('replying'), true);
+  assert.equal(shown.textarea.value, '先都别动，我周一看');
+  assert.equal(shown.send.textContent, '回它');
+  // A hint chip is always 领航's.
+  shown.container.all('lead-chip')[0].click();
+  await settle();
+  assert.deepEqual(sent, [['POST', 'lead/messages', { text: '现在都在忙什么' }]]);
+  assert.equal(shown.composer.classList.contains('replying'), true);
+  // Sent: to the card, once; the box is empty and 领航's again, and the answer stands in the thread under which card it answers.
+  shown.textarea.fire('keydown', { key: 'Enter' });
+  await settle();
+  assert.deepEqual(sent.at(-1), ['POST', 'lead/asks/a1', { answer: '先都别动，我周一看' }]);
+  assert.equal(shown.composer.classList.contains('replying'), false);
+  assert.equal(shown.replying.hidden, true);
+  assert.equal(shown.textarea.attributes.placeholder, PLACEHOLDER);
+  assert.equal(shown.textarea.value, '');
+  assert.equal(shown.wait().textContent, '等你 1');
+  assert.deepEqual(shown.container.all('bubble').map(bubble => bubble.textContent), ['现在都在忙什么', '先都别动，我周一看']);
+  assert.match(shown.container.one('lead-reply-to').textContent, /^回复 172 巡检：/);
+  shown.type('接着说别的');
+  shown.textarea.fire('keydown', { key: 'Enter' });
+  await settle();
+  assert.deepEqual(sent.at(-1), ['POST', 'lead/messages', { text: '接着说别的' }]);
+});
+
+test('the box lets a card go: on ✕, and by itself once the card no longer waits; what was typed stays', async () => {
+  const { CF, state, sent, visit } = waitingPage([asks.three, failed]);
+  const shown = visit();
+  const reply = id => { shown.wait().click(); for (const row of shown.panel.all('lead-panel-row')) if (row.textContent.includes(id)) row.click(); shown.panel.one('type').click(); };
+  reply('Dockerfile');
+  assert.equal(shown.replying.textContent, '回复 Dockerfile：这一轮失败了：apt-get 超时✕');
+  shown.type('换个镜像源再试');
+  // ✕: 领航's box again, the words kept; they go to 领航.
+  shown.replying.one('x').click();
+  assert.equal(shown.composer.classList.contains('replying'), false);
+  assert.equal(shown.textarea.value, '换个镜像源再试');
+  // Answering it again, and meanwhile it was answered in the conversation itself: the box is 领航's by itself.
+  reply('Dockerfile');
+  assert.equal(shown.composer.classList.contains('replying'), true);
+  state.items = state.items.map(item => item.id === 'f1' ? { ...item, resolved: { at: base.at, answer: '', by: 'elsewhere' } } : item);
+  await CF.lead.refresh();
+  assert.equal(shown.composer.classList.contains('replying'), false);
+  assert.equal(shown.textarea.value, '换个镜像源再试');
+  shown.textarea.fire('keydown', { key: 'Enter' });
+  await settle();
+  assert.deepEqual(sent, [['POST', 'lead/messages', { text: '换个镜像源再试' }]]);
+  // A card that takes no words (an approval) offers none to type.
+  const fixed = waitingPage([approval]).visit();
+  fixed.wait().click();
+  assert.equal(fixed.panel.all('type').length, 0);
+});
+
+test('everything on 领航\'s side says whose words go to whom; what the user says does not', () => {
+  const { CF } = loadThread();
+  const flows = items => mount(h('div', CF.lead.thread(items))).all('lead-flow').map(node => node.textContent);
+  // 领航's own words are to the user; a card is the conversation's words to 领航.
+  assert.deepEqual(flows([{ id: 'u1', type: 'user', text: '现在都在忙什么', at: '2026-11-30T01:00:00Z' }, { id: 'l1', type: 'lead', text: '都停着', at: '2026-11-30T01:00:05Z' }]), ['领航→你']);
+  assert.deepEqual(flows([{ ...asks.merged, id: 'f1', resolved: null }]), [asks.merged.conversation + '→领航']);
+  // It asked and 领航 answered: both ways.
+  assert.deepEqual(flows([{ ...did('d1'), action: 'answer', undo: 'x' }]), ['免密登录⇄领航']);
+});
+
+test('a card waved off with 我知道了 does not count in 等你 N, and its bar still opens it to be answered', async () => {
+  const { sent, visit } = waitingPage([approval, { ...failed, dismissed: true }]);
+  const shown = visit();
+  assert.equal(shown.wait().textContent, '等你 1');
+  shown.container.all('lead-bar')[1].click();
+  assert.deepEqual(shown.cards(), ['row 手机端侧边栏：Bash：npm install', 'card f1']);
+  // Its words go through the box like any other card's.
+  shown.panel.one('type').click();
+  assert.equal(shown.replying.hidden, false);
+  shown.panel.hidden || assert.fail('the panel closes for typing');
+  // Opened from the button, only what waits is listed.
+  shown.wait().click();
+  assert.deepEqual(shown.cards(), ['card p1']);
+  assert.deepEqual(sent, []);
 });
