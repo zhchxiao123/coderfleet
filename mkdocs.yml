@@ -44,6 +44,7 @@ exclude_docs: |
   reports/
   research/
   assets/coderfleet-icon-concept/
+  prototype/
 
 nav:
   - 首页: index.md
