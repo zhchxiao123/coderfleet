@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>领航 · 正在跟的对话：行布局对照（静态原型）</title>
+<style>
+  :root {
+    --bg: #12141a; --surface: #1b1e26; --line: #2c303b; --fill: #262a34;
+    --text: #e9ebf0; --text2: #b4b8c3; --text3: #7d8290;
+    --accent: #6c8cff; --amber: #e0a23a; --red: #f06a6a; --blue: #3d7bff; --violet: #a35cff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0b0c10; color: var(--text); padding: 24px;
+    font-family: -apple-system, "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", "Helvetica Neue", sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  .lede { color: var(--text2); font-size: 14px; margin: 0 0 20px; max-width: 900px; line-height: 1.6; }
+  .scenario { margin-bottom: 36px; }
+  .scenario h2 { font-size: 15px; margin: 0 0 4px; }
+  .scenario .what { color: var(--text3); font-size: 13px; margin: 0 0 12px; }
+  .pair { display: flex; gap: 28px; flex-wrap: wrap; align-items: flex-start; }
+  .col > .tag { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+  .col > .tag.old { color: #ff7a7a; } .col > .tag.new { color: #6fd38a; }
+  .phone { background: var(--bg); border-radius: 26px; padding: 10px 0 14px; border: 1px solid #2a2d36; overflow: hidden; }
+  .phone .size { color: var(--text3); font-size: 11px; text-align: center; margin-bottom: 6px; }
+  /* 「正在跟的对话」卡片 —— 尺寸照 lead_screen.dart 的 _watch / _WatchRow */
+  .card { overflow: hidden; margin: 4px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding-bottom: 8px; }
+  .card-head { display: flex; align-items: center; padding: 10px 8px 10px 12px; gap: 8px; }
+  .card-head b { font-size: 14px; font-weight: 600; white-space: nowrap; }
+  .card-head .sum { flex: 1; min-width: 0; color: var(--text3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card-head .chev { color: var(--text3); font-size: 14px; }
+  .chips { display: flex; gap: 6px; padding: 0 10px 6px; overflow: hidden; }
+  .chip { flex: none; font-size: 12.5px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); color: var(--text2); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .chip.on { background: var(--fill); color: var(--text); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
+  .group { display: flex; align-items: center; gap: 6px; padding: 6px 12px 2px; font-size: 12.5px; color: var(--text2); font-weight: 600; }
+  .group span { color: var(--text3); font-weight: 400; font-size: 12px; }
+  .rest { padding: 6px 12px 0; color: var(--text3); font-size: 12px; }
+  .spin { width: 10px; height: 10px; border-radius: 50%; border: 1.4px solid var(--accent); border-right-color: transparent; flex: none; }
+  .lead { width: 14px; display: flex; justify-content: center; flex: none; }
+  .btn { flex: none; font-size: 12.5px; color: var(--text2); border: 1px solid var(--line); border-radius: 14px; height: 28px; padding: 0 10px; display: inline-flex; align-items: center; white-space: nowrap; background: none; }
+
+  /* 现版：一行；标题 Expanded、账号不让位 —— 标题被挤成 CoderFl… */
+  .row-old { display: flex; align-items: center; padding: 7px 12px; }
+  .row-old .title { flex: 1; min-width: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-left: 6px; }
+  .row-old .account { flex: none; color: var(--text3); font-size: 12px; margin-left: 6px; white-space: nowrap; }
+  .row-old .note { flex: none; max-width: 140px; margin-left: 8px; font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-old .time { flex: none; margin-left: 6px; color: var(--text3); font-size: 12px; white-space: nowrap; }
+  .row-old .btn { margin-left: 6px; }
+
+  /* 建议版：左边标题（最多两行）+ 次要行（账号 · 时间）；右边状态和「停下」固定宽度，不进标题的地盘 */
+  .row-new { display: flex; align-items: flex-start; padding: 8px 12px; gap: 6px; }
+  .row-new .lead { height: 20px; align-items: center; }
+  .row-new .main { flex: 1; min-width: 0; }
+  .row-new .title { font-size: 14px; line-height: 20px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; word-break: break-word; }
+  .row-new .meta { margin-top: 2px; color: var(--text3); font-size: 12px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-new .side { flex: none; display: flex; align-items: center; gap: 6px; height: 28px; margin-top: -4px; }
+  .row-new .note { font-size: 12.5px; font-weight: 500; white-space: nowrap; max-width: 4.2em; overflow: hidden; text-overflow: ellipsis; }
+
+  .notes { max-width: 900px; color: var(--text2); font-size: 13px; line-height: 1.7; border-top: 1px solid #2a2d36; padding-top: 14px; }
+  .notes code { background: #1f222b; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<h1>领航 · 「正在跟的对话」行布局对照</h1>
+<p class="lede">静态原型，只看样子。左列「现版」照着手机端 <code>_WatchRow</code> 的现有排法（一行：标题 · 账号 · 状态（最宽 140）· 时间 · 按钮，账号不让位）；
+右列「建议版」：标题先拿宽度、最多两行；账号挪到标题下面的次要行；右侧只留短状态词和按钮，状态后半句、时间、账号都进次要行，不挤标题。状态文字取自后端真实会发的内容。账号名为示例，非真实账号。</p>
+
+<div id="scenarios"></div>
+
+<div class="notes">
+  <b>建议版的规则</b><br>
+  1. 标题占左侧全部剩余宽度，最多两行，再长才用 …；<br>
+  2. 右侧只放短状态词（在跑 / 等你 / 正在停下 / 失败了，最宽四个字）和一个按钮（「停下」或「我知道了」），宽度有上限，顶端对齐标题第一行；停的过程中状态已写「正在停下」，不再另放按钮；<br>
+  3. 后端状态里「 · 」后面的半句（如「要你批一个操作」「我批了它要做的操作」）、时间、账号，一起放到标题下方一行小灰字，太长就在这一行里 …，不和标题抢宽度；<br>
+  4. 这一行全空时不出现，行高和现在一样。<br>
+  <b>还剩的取舍</b>：320 宽配「我知道了」时，标题左侧约 140 pt，短标题也会折到第二行；状态后半句在窄屏会被 … 截掉，完整内容点进对话看。
+</div>
+
+<script>
+const ACCOUNT = 'someone123456-example-me';
+// note 用后端 node-app/src/lead.ts 真实会发的文字：WAITS（等你 · …）、'在跑 · ' + TOUCHED、'正在停下'、'失败了'；
+// at 只有等你 / 失败的行有（在跑的行后端发空串）。
+const SCENARIOS = [
+  { id: 'shot', title: '场景一：截图场景（iPhone 宽 390）', what: '和截图一样：一个在跑的对话，状态就是「在跑」，账号名较长。',
+    width: 390, rows: [{ name: 'CoderFleet iOS TestFlight 只读核查', account: ACCOUNT, status: 'running', note: '在跑' }] },
+  { id: 'real', title: '场景二：真实的长状态（宽 390）', what: '后端真实会发的状态：「在跑 · 我批了它要做的操作」「等你 · 要你批一个操作」带时间、「正在停下」、「失败了」。',
+    width: 390, rows: [
+      { name: 'CoderFleet iOS TestFlight 只读核查', account: ACCOUNT, status: 'running', note: '在跑 · 我批了它要做的操作' },
+      { name: '发布前核对 RELEASING.md 里的步骤', account: ACCOUNT, status: 'waiting', note: '等你 · 要你批一个操作', at: '5 分钟前' },
+      { name: '修 Android 打包签名', account: ACCOUNT, status: 'running', note: '正在停下', stopping: true },
+      { name: '整理 docs/ 里过时的截图', account: ACCOUNT, status: 'failed', note: '失败了', at: '昨天' },
+    ] },
+  { id: 'narrow', title: '场景三：窄屏长标题 + 长状态（宽 320，iPhone SE 一代 / 小屏安卓）', what: '标题很长、账号更长，状态也用后端的长文字。',
+    width: 320, rows: [
+      { name: 'CoderFleet 手机端领航对话页标题被账号名挤掉的问题排查与静态原型对照（含窄屏长标题验证）', account: 'a-really-long-account-name-for-testing-example-org', status: 'running', note: '在跑 · 我批了它要做的操作' },
+      { name: '发布前核对 RELEASING.md 里的步骤', account: ACCOUNT, status: 'waiting', note: '等你 · 有问题要你答', at: '14:05' },
+    ] },
+];
+const esc = s => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+const colour = r => r.status === 'waiting' ? 'var(--amber)' : r.status === 'failed' ? 'var(--red)' : 'var(--accent)';
+const lead = r => r.status === 'running' ? '<span class="lead"><span class="spin"></span></span>'
+  : `<span class="lead"><span class="dot" style="width:7px;height:7px;background:${colour(r)}"></span></span>`;
+// 现版的按钮：在跑的行「停下」（停的过程中「正在停下…」）；等你 / 失败的行「我知道了」。
+const oldBtn = r => r.status === 'running' ? `<span class="btn">${r.stopping ? '正在停下…' : '停下'}</span>` : '<span class="btn">我知道了</span>';
+const rowOld = r => `<div class="row-old" data-row>${lead(r)}<span class="title">${esc(r.name)}</span><span class="account">${esc(r.account)}</span>`
+  + `<span class="note" style="color:${colour(r)}">${esc(r.note)}</span>${r.at ? `<span class="time">${r.at}</span>` : ''}${oldBtn(r)}</div>`;
+// 建议版：状态只留「 · 」前面的短词（在跑 / 等你 / 正在停下 / 失败了），后半句和时间、账号一起进次要行；
+// 停的过程中状态已经写着「正在停下」，按钮不再重复。
+const head = r => r.note.split(' · ')[0], detail = r => r.note.split(' · ').slice(1).join(' · ');
+const newBtn = r => r.status === 'running' ? (r.stopping ? '' : '<span class="btn">停下</span>') : '<span class="btn">我知道了</span>';
+const rowNew = r => {
+  const meta = [detail(r) && `<span style="color:${colour(r)}">${esc(detail(r))}</span>`, r.at, r.account && esc(r.account)].filter(Boolean).join(' · ');
+  return `<div class="row-new" data-row>${lead(r)}<div class="main"><div class="title">${esc(r.name)}</div>${meta ? `<div class="meta">${meta}</div>` : ''}</div>`
+    + `<div class="side"><span class="note" style="color:${colour(r)}">${esc(head(r))}</span>${newBtn(r)}</div></div>`;
+};
+function card(s, row) {
+  const running = s.rows.filter(r => r.status === 'running').length, waiting = s.rows.filter(r => r.status === 'waiting').length;
+  const sum = [running ? `${running} 个在跑` : '', waiting ? `${waiting} 件等你` : '没有要你管的'].filter(Boolean).join(' · ');
+  return `<div class="phone" style="width:${s.width}px"><div class="size">${s.width} pt</div><div class="card">
+    <div class="card-head"><b>正在跟的对话</b><span class="sum">${sum}</span><span class="chev">︿</span></div>
+    <div class="chips"><span class="chip on">✓ 全部</span><span class="chip"><span class="dot" style="background:var(--blue)"></span>ai-workspace</span><span class="chip"><span class="dot" style="background:var(--violet)"></span>antigravity-test</span></div>
+    <div class="group"><span class="dot" style="background:var(--blue)"></span>ai-workspace <span>${s.rows.length} 个对话</span></div>
+    ${s.rows.map(row).join('')}
+    <div class="rest">其余 984 个对话停着，有动静我会接。</div></div></div>`;
+}
+document.getElementById('scenarios').innerHTML = SCENARIOS.map(s => `<section class="scenario" id="${s.id}"><h2>${s.title}</h2><p class="what">${s.what}</p>
+  <div class="pair"><div class="col" data-version="old"><div class="tag old">现版</div>${card(s, rowOld)}</div>
+  <div class="col" data-version="new"><div class="tag new">建议版</div>${card(s, rowNew)}</div></div></section>`).join('');
+</script>
+</body>
+</html>
