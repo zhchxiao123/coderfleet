@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROTOTYPE · 领航运行记录（气泡 / 简短记录 / 回放 / 回执）</title>
+<!--
+  PROTOTYPE — throwaway, not loaded by the App. Question: how should a 领航 run show up across the
+  desktop and the phone once every run is recorded event by event? Three structurally different
+  answers on one page, switched with ?variant=A|B|C (or ← →):
+    A  线程就地展开 — the brief record unfolds under the bubble, full steps and replay inline
+    B  桌面抽屉 + 回放 — the thread stays clean; one strip per run opens a right drawer with a player
+    C  手机底部弹层 — phone frame; tap the strip, a bottom sheet holds the brief record and replay
+  All three read the same mock events through the same pure reducer (fold), as the plan's §5 wants.
+  Replay only moves a cursor over recorded events: no model, no host, no buttons that act.
+-->
+<style>
+:root {
+  color-scheme: light dark;
+  --canvas: #fff; --surface: #fff; --surface-2: #f6f7f9; --hover: rgba(38,49,72,.06);
+  --line: rgba(20,28,45,.08); --line-strong: rgba(20,28,45,.14);
+  --text: #141820; --text-2: #4f5666; --text-3: #8a91a0; --ink: #141820; --ink-text: #fff;
+  --accent: #4a63e7; --accent-soft: rgba(74,99,231,.1);
+  --green: #1f9d55; --green-soft: rgba(31,157,85,.12); --amber: #d97706; --amber-soft: rgba(217,119,6,.12);
+  --red: #e5484d; --red-soft: rgba(229,72,77,.09);
+  --shadow: 0 0 0 .5px rgba(20,28,45,.07), 0 8px 30px rgba(20,28,45,.12);
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --canvas: #0f1115; --surface: #1c1f26; --surface-2: #22252d; --hover: rgba(220,228,245,.06);
+  --line: rgba(220,228,245,.08); --line-strong: rgba(220,228,245,.15);
+  --text: #eceef3; --text-2: #a7adba; --text-3: #6f7686; --ink: #eceef3; --ink-text: #111318;
+  --accent: #8da0ff; --accent-soft: rgba(141,160,255,.14);
+  --green: #4cc38a; --green-soft: rgba(76,195,138,.14); --amber: #f0a43a; --amber-soft: rgba(240,164,58,.14);
+  --red: #ff6b6f; --red-soft: rgba(255,107,111,.12); } }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font: 14px/1.55 var(--font); color: var(--text); background: var(--canvas); }
+button { font: inherit; color: inherit; cursor: pointer; background: none; border: 0; }
+#app { height: 100%; }
+
+/* shared bits */
+.thread { max-width: 720px; margin: 0 auto; padding: 24px 20px 120px; display: flex; flex-direction: column; gap: 14px; }
+.me { align-self: flex-end; max-width: 75%; background: var(--surface-2); border-radius: 14px; padding: 8px 12px; }
+.me .meta { font-size: 11.5px; color: var(--text-3); margin-top: 2px; text-align: right; }
+.lead { align-self: flex-start; max-width: 88%; }
+.lead .who { font-size: 12px; color: var(--text-3); margin-bottom: 2px; }
+.lead .say { font-size: 14.5px; }
+.ref { color: var(--accent); background: var(--accent-soft); border-radius: 5px; padding: 0 5px; font-size: 13px; }
+.strip { display: inline-flex; gap: 8px; align-items: center; margin-top: 6px; padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: 999px; font-size: 12.5px; color: var(--text-2); }
+.strip:hover { background: var(--hover); }
+.tag { font-size: 11.5px; padding: 0 6px; border-radius: 5px; }
+.tag.ok { color: var(--green); background: var(--green-soft); }
+.tag.unknown { color: var(--amber); background: var(--amber-soft); }
+.tag.err { color: var(--red); background: var(--red-soft); }
+.card { border-left: 3px solid var(--amber); background: var(--surface-2); border-radius: 8px; padding: 10px 12px; margin-top: 6px; }
+.card .why { color: var(--amber); font-size: 13px; }
+.card .btns { display: flex; gap: 8px; margin-top: 8px; }
+.btn { border: 1px solid var(--line-strong); border-radius: 8px; padding: 4px 12px; font-size: 13px; }
+.btn.primary { background: var(--ink); color: var(--ink-text); border-color: var(--ink); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.brief { list-style: none; margin: 8px 0 0; padding: 8px 12px; border-left: 2px solid var(--line-strong); font-size: 13px; color: var(--text-2); }
+.brief li { display: flex; gap: 8px; }
+.brief li .t { color: var(--text-3); font-family: var(--mono); font-size: 11.5px; min-width: 38px; }
+.steps { list-style: none; margin: 8px 0 0; padding: 0; font-size: 12.5px; }
+.steps li { display: grid; grid-template-columns: 46px 1fr; gap: 8px; padding: 3px 0; border-bottom: 1px dashed var(--line); }
+.steps li.future { opacity: .25; }
+.steps .t { color: var(--text-3); font-family: var(--mono); font-size: 11.5px; }
+.steps code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 0 4px; border-radius: 4px; }
+.player { display: flex; gap: 6px; align-items: center; margin-top: 8px; font-size: 12px; color: var(--text-2); flex-wrap: wrap; }
+.player .ro { color: var(--text-3); }
+.banner { background: var(--amber-soft); color: var(--text); border-radius: 8px; padding: 8px 12px; font-size: 13px; display: flex; gap: 8px; align-items: center; }
+.queued { font-size: 12px; color: var(--text-3); margin-top: 2px; text-align: right; }
+.link { color: var(--accent); font-size: 12.5px; }
+.note { font-size: 12.5px; color: var(--text-3); text-align: center; }
+
+/* B */
+.b-wrap { display: grid; grid-template-columns: 1fr 0; height: 100%; transition: grid-template-columns .2s; }
+.b-wrap.open { grid-template-columns: 1fr 420px; }
+.b-main { overflow: auto; }
+.drawer { border-left: 1px solid var(--line-strong); background: var(--surface); overflow: auto; padding: 18px; }
+.drawer h3 { margin: 0 0 4px; font-size: 15px; }
+.runs { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 10px; }
+.runs .row { display: flex; gap: 10px; font-size: 12.5px; padding: 4px 0; color: var(--text-2); }
+
+/* C */
+.phone { width: 390px; height: 780px; margin: 24px auto; border: 10px solid #222; border-radius: 44px; position: relative; overflow: hidden; background: var(--canvas); }
+.phone .thread { padding: 18px 14px 90px; max-width: none; height: 100%; overflow: auto; }
+.phone .top { font-weight: 600; text-align: center; padding: 10px; border-bottom: 1px solid var(--line); }
+.sheet { position: absolute; left: 0; right: 0; bottom: 0; background: var(--surface); border-radius: 18px 18px 0 0; box-shadow: var(--shadow); padding: 10px 16px 24px; max-height: 70%; overflow: auto; transform: translateY(100%); transition: transform .2s; }
+.sheet.open { transform: none; }
+.sheet .grip { width: 36px; height: 4px; border-radius: 2px; background: var(--line-strong); margin: 0 auto 10px; }
+
+/* switcher */
+.switch { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; align-items: center; background: #111; color: #fff; border-radius: 999px; padding: 6px 14px; font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.35); z-index: 9; }
+.switch button { color: #fff; font-size: 16px; padding: 0 4px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+// ── mock: what the store would hold (already redacted) ─────────────────────
+const RUNS = {
+  r1: { id: 'r1', trigger: { kind: 'user', itemId: 'u1' }, status: 'completed', outcome: 'acted', integrity: 'complete', events: [
+    { seq: 1, at: 0, type: 'run.started' },
+    { seq: 2, at: 400, type: 'tool.started', callId: 'c1', name: 'read_conversation', input: '对话 a3f2' },
+    { seq: 3, at: 900, type: 'tool.finished', callId: 'c1', status: 'success', output: '6 轮 · 用户 3 / AI 3 · 4.1k 字（原文不入库）' },
+    { seq: 4, at: 1500, type: 'tool.started', callId: 'c2', name: 'run_command', input: 'npm test' },
+    { seq: 5, at: 9800, type: 'tool.finished', callId: 'c2', status: 'success', output: '退出 0 · 212 行（只存摘要）' },
+    { seq: 6, at: 10100, type: 'action.prepared', actionId: 'a1', kind: 'send', target: '「登录页」' },
+    { seq: 7, at: 10600, type: 'action.settled', actionId: 'a1', status: 'succeeded', receipt: '新一轮 turn ab12' },
+    { seq: 8, at: 11800, type: 'assistant.message', text: '测试都过了，我让「登录页」接着把错误提示补上。' },
+    { seq: 9, at: 11900, type: 'run.finished', status: 'completed', outcome: 'acted' } ] },
+  r2: { id: 'r2', trigger: { kind: 'user', itemId: 'u2' }, status: 'needs_review', outcome: 'acted', integrity: 'partial', events: [
+    { seq: 1, at: 0, type: 'run.started' },
+    { seq: 2, at: 700, type: 'action.prepared', actionId: 'a2', kind: 'start_work', target: '项目 web · 账号 claude-2' },
+    { seq: 3, at: 2300, type: 'run.recovered', previous: 'running', strategy: '后端重启：只核对，不重做' },
+    { seq: 4, at: 2300, type: 'action.settled', actionId: 'a2', status: 'unknown', receipt: '只建了对话 9c1e，首条消息没有记录' },
+    { seq: 5, at: 2300, type: 'run.finished', status: 'needs_review', outcome: 'acted' } ] },
+  r3: { id: 'r3', trigger: { kind: 'permission', conv: '支付回调' }, status: 'completed', outcome: 'ask', integrity: 'complete', events: [
+    { seq: 1, at: 0, type: 'run.started' },
+    { seq: 2, at: 10, type: 'policy.checked', rule: 'fixed', verdict: 'ask', reason: '要推送（git push），固定规矩：一定问你' },
+    { seq: 3, at: 20, type: 'thread.appended', item: 'ask' },
+    { seq: 4, at: 20, type: 'run.finished', status: 'completed', outcome: 'ask' } ] },
+  r4: { id: 'r4', trigger: { kind: 'finished', conv: '文档整理' }, status: 'skipped', outcome: 'skipped', integrity: 'complete', events: [
+    { seq: 1, at: 0, type: 'policy.checked', rule: 'manual', verdict: 'skip', reason: '这个对话你选了「我自己来」' },
+    { seq: 2, at: 0, type: 'run.finished', status: 'skipped', outcome: 'skipped' } ] },
+};
+// The thread: bubbles only; a run is linked by system ids (item.run, trigger.itemId), never by text.
+const THREAD = [
+  { type: 'user', id: 'u1', text: '看看登录页那个对话测试过没，过了就让它把错误提示补上' },
+  { type: 'lead', run: 'r1', text: '测试都过了，我让 <span class="ref">登录页</span> 接着把错误提示补上。' },
+  { type: 'user', id: 'u2', text: '再开一个活：给 web 加暗色模式', queuedBehind: null },
+  { type: 'user', id: 'u3', text: '对了，暗色模式先只做设置页', queuedBehind: 'r2' },
+  { type: 'lead', run: 'r2', text: '开新活的时候后端重启了，我没法确认它开好没有。' },
+  { type: 'lead', run: 'r3', text: '<span class="ref">支付回调</span> 要推送到远端，这件你来定。',
+    ask: { why: '要推送（git push）：固定规矩，一定问你', options: ['批准', '拒绝', '我去看'] } },
+];
+
+// ── the shared pure reducer: events → what a run looks like at `upto` ──────
+function fold(run, upto = Infinity) {
+  const s = { looks: 0, actions: [], said: '', recovered: '', policy: '', status: 'running', ms: 0 };
+  for (const e of run.events) {
+    if (e.seq > upto) break;
+    s.ms = e.at;
+    if (e.type === 'tool.finished') s.looks += 1;
+    if (e.type === 'action.prepared') s.actions.push({ id: e.actionId, kind: e.kind, target: e.target, status: 'prepared' });
+    if (e.type === 'action.settled') Object.assign(s.actions.find(a => a.id === e.actionId), { status: e.status, receipt: e.receipt });
+    if (e.type === 'assistant.message') s.said = e.text;
+    if (e.type === 'run.recovered') s.recovered = e.strategy;
+    if (e.type === 'policy.checked') s.policy = e.reason;
+    if (e.type === 'run.finished') s.status = e.status;
+  }
+  return s;
+}
+const KIND = { send: '发给对话', start_work: '开新活', accept: '收下合并', approve: '批准' };
+const TAG = { succeeded: ['ok', '已办'], unknown: ['unknown', '结果不确定'], failed: ['err', '没办成'], prepared: ['unknown', '进行中'] };
+const secs = ms => (ms / 1000).toFixed(1) + ' 秒';
+/** At most 5 lines, from the fold. */
+function briefLines(run) {
+  const s = fold(run), out = [];
+  out.push(['0s', run.trigger.kind === 'user' ? '收到你的话' : '收到：' + (run.trigger.conv ?? '')]);
+  if (s.policy) out.push(['', '规矩：' + s.policy]);
+  if (s.looks) out.push(['', '查了 ' + s.looks + ' 处']);
+  for (const a of s.actions) out.push(['', KIND[a.kind] + ' ' + a.target + ' → ' + TAG[a.status][1] + (a.receipt ? '（' + a.receipt + '）' : '')]);
+  out.push([secs(s.ms), { completed: '结束', needs_review: '要你看一眼', skipped: '没处理（' + (s.policy || '') + '）' }[s.status] ?? s.status]);
+  return out.slice(0, 5);
+}
+function stepText(e) {
+  const text = { 'run.started': () => '开始', 'tool.started': () => '查：<code>' + e.name + '</code> ' + (e.input ?? ''), 'tool.finished': () => '↳ ' + e.output,
+    'action.prepared': () => '准备' + KIND[e.kind] + '：' + e.target, 'action.settled': () => '↳ ' + TAG[e.status][1] + '：' + (e.receipt ?? ''),
+    'assistant.message': () => '说：' + e.text, 'policy.checked': () => '规矩：' + e.reason, 'thread.appended': () => '写进线程（' + e.item + '）',
+    'run.recovered': () => '重启后：' + e.strategy, 'run.finished': () => '结束：' + e.status }[e.type];
+  return text ? text() : '未知步骤（' + e.type + '）';
+}
+
+// ── replay: a cursor over recorded events; nothing is executed ─────────────
+const replay = { run: null, upto: Infinity, speed: 1, timer: null };
+function play(runId, speed = 1) {
+  stop(); const run = RUNS[runId]; replay.run = runId; replay.speed = speed; replay.upto = 0;
+  const tick = () => {
+    replay.upto += 1; render();
+    const now = run.events.find(e => e.seq === replay.upto), next = run.events.find(e => e.seq === replay.upto + 1);
+    if (next) replay.timer = setTimeout(tick, Math.min(1500, (next.at - now.at) / speed) + 120); else replay.timer = null;
+  };
+  tick();
+}
+function stop() { clearTimeout(replay.timer); replay.timer = null; }
+function step(runId, d) { stop(); replay.run = runId; const max = RUNS[runId].events.length; replay.upto = Math.max(1, Math.min(max, (replay.upto === Infinity ? max : replay.upto) + d)); render(); }
+function live(runId) { stop(); replay.run = null; replay.upto = Infinity; render(); }
+const upto = id => replay.run === id ? replay.upto : Infinity;
+
+function stepsHTML(run) {
+  const u = upto(run.id);
+  return '<ol class="steps">' + run.events.map(e => `<li class="${e.seq > u ? 'future' : ''}"><span class="t">+${(e.at / 1000).toFixed(1)}s</span><span>${stepText(e)}</span></li>`).join('') + '</ol>';
+}
+function playerHTML(run) {
+  const on = replay.run === run.id;
+  return `<div class="player">
+    <button class="btn" onclick="play('${run.id}',1)">▶ 回放</button><button class="btn" onclick="play('${run.id}',2)">2x</button>
+    <button class="btn" onclick="stop();render()">暂停</button><button class="btn" onclick="step('${run.id}',-1)">‹</button><button class="btn" onclick="step('${run.id}',1)">›</button>
+    ${on ? `<button class="btn" onclick="live('${run.id}')">回到当前</button><span class="ro">回放中 · 只读：不请求模型、不调对话、不重跑命令（第 ${Math.min(replay.upto, run.events.length)}/${run.events.length} 步）</span>` : ''}
+    ${run.integrity !== 'complete' ? '<span class="tag unknown">记录不完整</span>' : ''}</div>`;
+}
+function briefHTML(run) { return '<ul class="brief">' + briefLines(run).map(([t, x]) => `<li><span class="t">${t}</span><span>${x}</span></li>`).join('') + '</ul>'; }
+function stripText(run) {
+  const s = fold(run); const u = s.actions.find(a => a.status === 'unknown');
+  return `怎么判断的 · ${secs(s.ms)}${s.looks ? ' · 查了 ' + s.looks + ' 处' : ''} ${u ? '<span class="tag unknown">1 件结果不确定</span>' : ''}`;
+}
+function unknownCard(run) {
+  // Follows the replay cursor: before the action settled, there is no card yet.
+  const a = fold(run, upto(run.id)).actions.find(x => x.status === 'unknown');
+  if (!a) return '';
+  // An unknown action is the only kind of non-question that keeps a card: the user must decide; nothing redoes it by itself.
+  return `<div class="card"><div class="why">${KIND[a.kind]}：${a.receipt}。我不会自己再开一次。</div>
+    <div class="btns"><button class="btn primary" ${replay.run ? 'disabled' : ''}>去看对话 9c1e</button><button class="btn" ${replay.run ? 'disabled' : ''}>重开一次</button><button class="btn" ${replay.run ? 'disabled' : ''}>不用了</button></div></div>`;
+}
+function askCard(item) {
+  return `<div class="card"><div class="why">${item.ask.why}</div><div class="btns">${item.ask.options.map((o, i) => `<button class="btn ${i ? '' : 'primary'}" ${replay.run ? 'disabled' : ''}>${o}</button>`).join('')}</div></div>`;
+}
+function userBubble(item) {
+  const q = item.queuedBehind ? `<div class="queued">这句会在上一件之后处理（排在 ${item.queuedBehind} 后面）</div>` : '';
+  return `<div class="me">${item.text}</div>${q}`;
+}
+
+// ── A: inline ──────────────────────────────────────────────────────────────
+const openA = new Set(['r2']), fullA = new Set();
+function A() {
+  return `<div class="thread"><div class="note">A · 线程就地展开：点「怎么判断的」在气泡下展开 5 行，再点「全部步骤」看时间线和回放</div>` + THREAD.map(item => {
+    if (item.type === 'user') return userBubble(item);
+    const run = RUNS[item.run]; const open = openA.has(run.id);
+    return `<div class="lead"><div class="who">领航</div><div class="say">${item.text}</div>
+      ${item.ask ? askCard(item) : ''}${unknownCard(run)}
+      <button class="strip" onclick="openA.has('${run.id}')?openA.delete('${run.id}'):openA.add('${run.id}');render()">${open ? '▾' : '›'} ${stripText(run)}</button>
+      ${open ? briefHTML(run) + `<button class="link" onclick="fullA.has('${run.id}')?fullA.delete('${run.id}'):fullA.add('${run.id}');render()">${fullA.has(run.id) ? '收起步骤' : '全部步骤'}</button>` : ''}
+      ${open && fullA.has(run.id) ? stepsHTML(run) + playerHTML(run) : ''}</div>`;
+  }).join('') + `<div class="note">r4（「我自己来」的对话，没处理）不进线程</div></div>`;
+}
+
+// ── B: drawer ──────────────────────────────────────────────────────────────
+let drawerB = 'r2';
+function B() {
+  const run = drawerB && RUNS[drawerB];
+  const unknowns = Object.values(RUNS).filter(r => fold(r).actions.some(a => a.status === 'unknown')).length;
+  return `<div class="b-wrap ${run ? 'open' : ''}"><div class="b-main"><div class="thread">
+    <div class="note">B · 桌面抽屉：线程只留气泡和一条摘要；点摘要条从右边拉出完整记录和回放；结果不确定的汇总在顶上</div>
+    ${unknowns ? `<div class="banner">⚠ 有 ${unknowns} 件结果不确定，要你看一眼 <button class="link" onclick="drawerB='r2';render()">看</button></div>` : ''}
+    ${THREAD.map(item => item.type === 'user' ? userBubble(item) : `<div class="lead"><div class="who">领航</div><div class="say">${item.text}</div>
+      ${item.ask ? askCard(item) : ''}<button class="strip" onclick="drawerB='${item.run}';render()">› ${stripText(RUNS[item.run])}</button></div>`).join('')}
+  </div></div>
+  ${run ? `<aside class="drawer"><button class="link" style="float:right" onclick="drawerB=null;live();">关闭</button>
+    <h3>${run.trigger.kind === 'user' ? '你的话 ' + run.trigger.itemId : run.trigger.conv}</h3>
+    <div style="font-size:12px;color:var(--text-3)">run ${run.id} · ${run.status} · ${run.integrity}</div>
+    ${briefHTML(run)}${unknownCard(run)}${stepsHTML(run)}${playerHTML(run)}
+    <div class="runs"><b style="font-size:12.5px">所有运行（含没进线程的）</b>
+      ${Object.values(RUNS).map(r => `<div class="row"><button class="link" onclick="drawerB='${r.id}';live()">${r.id}</button><span>${r.trigger.kind}</span><span>${r.status}</span><span>${secs(fold(r).ms)}</span></div>`).join('')}</div>
+  </aside>` : '<div></div>'}</div>`;
+}
+
+// ── C: phone bottom sheet ──────────────────────────────────────────────────
+let sheetC = 'r2', fullC = false; // kept in state, so a re-render during replay does not fold the steps
+function C() {
+  const run = sheetC && RUNS[sheetC];
+  return `<div class="note" style="padding-top:12px">C · 手机：线程只有气泡 + 摘要条；点摘要条出底部弹层（简短记录 → 全部步骤 → 回放）</div>
+  <div class="phone"><div class="top">领航</div><div class="thread">
+    ${THREAD.map(item => item.type === 'user' ? userBubble(item) : `<div class="lead"><div class="say">${item.text}</div>
+      ${item.ask ? askCard(item) : ''}${fold(RUNS[item.run]).actions.some(a => a.status === 'unknown') ? '<span class="tag unknown">结果不确定 · 点开看</span><br>' : ''}<button class="strip" onclick="sheetC='${item.run}';live('${item.run}')">› ${stripText(RUNS[item.run])}</button></div>`).join('')}
+  </div>
+  <div class="sheet ${run ? 'open' : ''}">${run ? `<div class="grip"></div><button class="link" style="float:right" onclick="sheetC=null;live()">关闭</button>
+    <b>怎么判断的</b>${briefHTML(run)}${unknownCard(run)}
+    <button class="link" onclick="fullC=!fullC;render()">${fullC ? '▾ 收起步骤' : '▸ 全部步骤'}</button>${fullC ? stepsHTML(run) + playerHTML(run) : ''}` : ''}</div></div>`;
+}
+
+// ── switcher ───────────────────────────────────────────────────────────────
+const VARIANTS = { A: ['线程就地展开', A], B: ['桌面抽屉 + 回放', B], C: ['手机底部弹层', C] };
+const keys = Object.keys(VARIANTS);
+function current() { const v = new URLSearchParams(location.search).get('variant'); return VARIANTS[v] ? v : 'A'; }
+function go(d) { stop(); replay.run = null; replay.upto = Infinity; const i = (keys.indexOf(current()) + d + keys.length) % keys.length; history.replaceState(null, '', '?variant=' + keys[i]); render(); }
+function render() {
+  const v = current();
+  document.getElementById('app').innerHTML = VARIANTS[v][1]() +
+    `<div class="switch"><button onclick="go(-1)">‹</button><span>${v} — ${VARIANTS[v][0]}</span><button onclick="go(1)">›</button></div>`;
+}
+addEventListener('keydown', e => { if (/INPUT|TEXTAREA/.test(document.activeElement.tagName)) return; if (e.key === 'ArrowLeft') go(-1); if (e.key === 'ArrowRight') go(1); });
+render();
+</script>
+</body>
+</html>
