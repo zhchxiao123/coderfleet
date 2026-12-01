@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { deviceAllowed } from '../dist/server.js';
 import { briefFor, CHANNEL, checklist, dispatchOfPrompt, projectSummary, readReports, setBox, TaskBoard, tickMatching, writeChannel } from '../dist/taskboard.js';
 import { environment, lastTurn, until } from './helpers.mjs';
-import { fakeCodex, jobCodex } from './fakes.mjs';
+import { fakeClaude, fakeCodex, jobCodex } from './fakes.mjs';
 
 const run = promisify(execFile);
 const withBoard = async fn => {
@@ -256,13 +256,14 @@ test('a dispatch in its own branch: worked and reviewed as 做完为止 was, rep
   } finally { await env.close(); }
 });
 
-test('a dispatch over HTTP: 进行中 only once its work runs; a new conversation runs in auto mode, a given one keeps its own', { timeout: 120_000 }, async () => {
+test('a dispatch over HTTP: 进行中 only once its work runs; a new Claude conversation runs in auto mode, others and a given one keep theirs', { timeout: 120_000 }, async () => {
   const env = await environment({
-    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
-    containers: { 'codex-web': 'running' }, bins: { codex: fakeCodex },
+    accounts: 'NAME=codex-a TYPE=codex\nNAME=claude-a TYPE=claude\n',
+    projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\nNAME=app ACCOUNT=claude-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running', 'claude-app': 'running' }, bins: { codex: fakeCodex, claude: fakeClaude },
   });
   const containers = join(env.root, 'containers.json');
-  const setContainer = state => writeFileSync(containers, JSON.stringify({ 'codex-web': state }));
+  const setContainer = state => writeFileSync(containers, JSON.stringify({ 'codex-web': state, 'claude-app': 'running' }));
   const account = { kind: 'account', project: 'web', account: 'codex-a' };
   try {
     // The container is down: nothing starts, the task stays 待开始 and keeps no dispatch.
@@ -274,13 +275,21 @@ test('a dispatch over HTTP: 进行中 only once its work runs; a new conversatio
     assert.deepEqual([task.status, task.dispatches.length], ['todo', 0]);
     setContainer('running');
 
-    // Started in a new conversation: 进行中 right away, and the turn runs in auto mode.
+    // Started in a new conversation: 进行中 right away. Codex keeps its mode (its auto mode would not hold the fixed rules).
     const sent = await env.post('taskboard/' + id + '/dispatch', { target: account, brief: '跑一下' });
     assert.equal(sent.status, 200);
     assert.equal(sent.body.status, 'doing');
     const fresh = sent.body.dispatches[0].conversationId;
     const first = await until(() => lastTurn(env, fresh), turn => turn?.prompt, 'the dispatched turn');
-    assert.equal(first.auto, true, 'a conversation opened by a dispatch runs in auto mode');
+    assert.equal(first.auto, false, 'only an account whose auto mode keeps the fixed rules gets it unasked');
+
+    // A new Claude conversation runs in auto mode (claude-fixed-rules.test.mjs: it still asks before what the fixed rules name).
+    const claudeTask = (await env.post('taskboard', { title: '派给 Claude', project: 'app' })).body.id;
+    const toClaude = await env.post('taskboard/' + claudeTask + '/dispatch', { target: { kind: 'account', project: 'app', account: 'claude-a' }, brief: 'hello' });
+    assert.equal(toClaude.status, 200, JSON.stringify(toClaude.body));
+    assert.equal(toClaude.body.status, 'doing');
+    const claudeTurn = await until(() => lastTurn(env, toClaude.body.dispatches[0].conversationId), turn => turn?.prompt, 'the Claude turn');
+    assert.equal(claudeTurn.auto, true, 'a Claude conversation opened by a dispatch runs in auto mode');
 
     // Handed to a conversation the user keeps without auto mode: it stays so. While its turn
     // runs the brief waits (codex takes no message mid-turn), and so does the status.

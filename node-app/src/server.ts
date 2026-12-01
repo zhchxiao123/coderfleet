@@ -29,7 +29,7 @@ import { configured, SystemLLMError, systemLLM, TranslationCache, translateText 
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
 import { active, identifier, message, readConfig, record, text, type Conversation, type Turn } from './state.js';
 import { WorkspaceStore } from './store.js';
-import { chatSupported, claudeModels, TaskRunner, type ModelChoice } from './tasks.js';
+import { AUTO_KEEPS_FIXED_RULES, chatSupported, claudeModels, TaskRunner, type ModelChoice } from './tasks.js';
 import { Terminals } from './terminal.js';
 import { NoContainerError, UsageTracker, usageSupported } from './usage.js';
 import { BUILD_ID, VERSION } from './version.js';
@@ -963,9 +963,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     try {
       writeChannel(project(conversation.projectId).path, saved, dispatch);
       const last = turnsOf(conversation.id).findLast(turn => !turn.checkRound && !turn.role);
-      // A conversation opened for the dispatch runs in auto mode (its tools run without asking for each one;
-      // the machine helper still asks for itself); a conversation handed the work keeps its own last choice.
-      const auto = options.auto ?? (fresh || last?.auto === true);
+      // A conversation opened for the dispatch runs in auto mode when its account's auto mode still asks before what
+      // the fixed rules name (Claude; the machine helper asks for itself); a conversation handed the work keeps its own last choice.
+      const auto = options.auto ?? (fresh ? AUTO_KEEPS_FIXED_RULES.has(conversation.type ?? '') : last?.auto === true);
       const sent = await sendMessage(conversation, { prompt: briefFor(saved, dispatch, containerPath('').replace(/\/$/, '')), model: last?.requestedModel ?? '', images: options.images ?? [], auto, job: branch, answer: !branch && options.answer === true });
       turnId = sent.delivered === 'queued' ? '' : text(sent.turn.id);
       // Taken into the running turn: started now. A new turn was marked by startTurn; a queued one is marked when it starts.

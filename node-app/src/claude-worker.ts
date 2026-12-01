@@ -1,7 +1,7 @@
 // Runs one Claude Code turn inside the project's persistent container with the
 // TypeScript Claude Agent SDK. Follows coderfleet_claude_sdk_worker.py:
-// acceptEdits by default (bypassPermissions in auto mode), images as content
-// blocks, messages sent mid-turn go into the same session, tool approvals and native questions through the
+// acceptEdits by default (bypassPermissions in auto mode; what the fixed rules name is asked in every mode),
+// images as content blocks, messages sent mid-turn go into the same session, tool approvals and native questions through the
 // control mailbox, native interrupt, resume by session ID. SDK messages are
 // written to stdout unchanged; CoderFleet events are `system` lines.
 import { execFileSync } from 'node:child_process';
@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Command } from './control.js';
+import { fixedRule } from './fixed-rules.js';
 import { attachments, emit, errorMessage, list, object, openMailbox, pumpCommands, runMain, str, system, writeState, type BaseSpec, type Json } from './worker-kit.js';
 
 export interface ClaudeSpec extends BaseSpec {
@@ -139,6 +140,25 @@ export async function runClaude(spec: ClaudeSpec): Promise<number> {
     return next;
   };
 
+  // 固定规矩 (fixed-rules.ts): a call that deletes, pushes, publishes or touches a secret waits for a person in every
+  // permission mode. A PreToolUse hook, because auto mode (bypassPermissions) never consults canUseTool, and even
+  // outside it the CLI reads files without asking. The machine helper's tools are left to the helper's own rules.
+  // Whatever goes wrong here denies the call: a hook that fails lets the call through.
+  const fixedGate = async (input: Json, toolUseId: string | undefined, options: { signal: AbortSignal }): Promise<Json> => {
+    const deny = (reason: string): Json => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } });
+    try {
+      const toolName = str(input.tool_name);
+      if (helper && toolName.startsWith('mcp__' + MACHINE + '__')) return {};
+      const toolInput = object(input.tool_input);
+      const why = fixedRule(toolInput);
+      if (!why) return {};
+      const decision = await ask(toolName, toolInput, str(input.tool_use_id) || toolUseId || randomUUID(), options.signal);
+      return decision.behavior === 'allow'
+        ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: why + '：用户批准了' } }
+        : deny(why + '：' + decision.message);
+    } catch (error) { return deny('没能等到确认：' + errorMessage(error)); }
+  };
+
   const handle = async (command: Command): Promise<void> => {
     const payload = command.payload;
     if (command.kind === 'ping') mailbox.acknowledge(command.id, { connected: true });
@@ -230,6 +250,8 @@ export async function runClaude(spec: ClaudeSpec): Promise<number> {
         canUseTool: (toolName: string, toolInput: Json, context: Json) => helper && toolName.startsWith('mcp__' + MACHINE + '__')
           ? Promise.resolve<PermissionResult>({ behavior: 'allow', updatedInput: toolInput })
           : ask(toolName, toolInput, str(context.toolUseID) || randomUUID(), context.signal as AbortSignal | undefined),
+        // Longer than an approval may wait (ask() gives up at permission_timeout and denies), so the hook never times out.
+        hooks: { PreToolUse: [{ hooks: [fixedGate], timeout: spec.permission_timeout + 120 }] },
         stderr: (data: string) => process.stderr.write(data),
       },
     });
