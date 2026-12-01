@@ -23,6 +23,7 @@ import { Lifecycle } from './lifecycle.js';
 import { label as ruleLabel, nextAfter, parseRule, ScheduleError, Schedules, type Run, type Schedule } from './schedules.js';
 import { ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
+import { applyLine, briefFor, checklist, readReports, snapshot, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, type Target, type Task, type TaskStatus } from './taskboard.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
@@ -167,6 +168,9 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   // 领航: its thread, the user's words and answers to it, and who keeps a conversation. Its switch stays on the computer; its model is picked on either.
   ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(messages|stop|dismiss|asks\/[\w-]+|undo\/[\w-]+)$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
   ['PUT', /^lead\/model$/],
+  // 任务: the whole task board, as on the computer.
+  ['GET', /^taskboard(\/[a-f0-9]{12})?$/], ['POST', /^taskboard(\/[a-f0-9]{12}\/(check|dispatch|dispatches\/[a-f0-9]{12}\/recall))?$/],
+  ['PUT', /^taskboard\/[a-f0-9]{12}$/], ['DELETE', /^taskboard\/[a-f0-9]{12}$/],
 ];
 export function deviceAllowed(method: string, path: string): boolean {
   return DEVICE_ROUTES.some(([allowed, pattern]) => allowed === method && pattern.test(path));
@@ -304,6 +308,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const followUps = new FollowUps(config.stateDirectory);
   const jobs = new Jobs(config.stateDirectory, config.dockerPath);
   const schedules = new Schedules(config.stateDirectory);
+  const taskboard = new TaskBoard(config.stateDirectory);
   schedules.recover();
   /** The conversation list (desktop and phone change feed). `latest`, when given, receives each conversation's newest turn. */
   const conversationList = (archived = false, latest?: Map<string, { id: string; finishedAt: string }>, own = false) => {
@@ -783,6 +788,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     apiKey: text(input.apiKey).trim(), baseUrl: text(input.baseUrl).trim().replace(/\/+$/, ''), proxy: text(input.proxy).trim(),
   });
   const lead: Lead = new Lead(config.stateDirectory, {
+    tasks: taskboard,
     llm: () => systemLLM(workspace, 'lead'),
     models: () => ({ names: readModels(workspace).map(item => item.name), chosen: modelFor(workspace, 'lead').chosen }),
     conversations: () => {
@@ -852,6 +858,95 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       }
     },
   });
+
+  // 任务: the task board. The App, the phone and 领航 all go through `taskboard`; a status is only ever what the user picks.
+  const taskCall = <T>(run: () => T): T => {
+    try { return run(); } catch (error) {
+      if (error instanceof TaskError) throw new HttpError(409, error.message);
+      throw error;
+    }
+  };
+  const taskOf = (id: string | undefined): Task => {
+    const task = taskboard.get(text(id));
+    if (!task) throw new HttpError(404, '没有这个任务');
+    return task;
+  };
+  /** A task for the App and the phone: the checklist counted, report offsets left out. */
+  const taskView = (task: Task): Record<string, unknown> => ({
+    ...task, checked: (({ done, all }) => ({ done, all }))(checklist(task.standard)),
+    dispatches: task.dispatches.map(({ read: _read, ...item }) => item),
+  });
+  /** Whom a task can be handed to: 领航 (when it is on), an account of a project, or a conversation. */
+  const dispatchTargets = (): Record<string, unknown> => ({
+    lead: lead.on(),
+    projects: readWorkspace(workspace).projects.map(item => ({ id: item.name, accounts: item.accounts.filter(chatAccount).map(entry => entry.name) })).filter(item => item.accounts.length),
+    conversations: conversationList(false, new Map(), true).slice(0, 50).map(item => ({ id: item.id, name: item.name, projectId: item.projectId })),
+  });
+  const parseTarget = (value: unknown): Target => {
+    const raw = record(value);
+    if (raw.kind === 'lead') return { kind: 'lead' };
+    if (raw.kind === 'account') return { kind: 'account', project: text(raw.project), account: text(raw.account) };
+    if (raw.kind === 'conversation') return { kind: 'conversation', conversationId: identifier(raw.conversationId) };
+    throw new HttpError(400, '选一个派给谁');
+  };
+  /** 派发: recorded first, then started; when it cannot start, the record is taken out again and the reason goes back. */
+  const dispatchTask = async (id: string, target: Target, brief: string): Promise<Task> => {
+    const task = taskOf(id);
+    if (target.kind === 'lead') {
+      if (!lead.on()) throw new HttpError(409, '领航还没开始，先在领航页打开它');
+      const { task: saved, dispatch } = taskCall(() => taskboard.dispatch(task.id, target, '领航', brief));
+      try {
+        await leadCall(async () => lead.say('（任务面板派给你的活）任务 ' + saved.id + '「' + saved.title + '」\n\n' + dispatch.brief
+          + '\n\n用 read_task 看目标和验收标准；做的过程中用 report_progress 汇报进展，用 check_standard 勾验收标准，做完用 hand_back 交回结果。任务的状态由我来改。'));
+      } catch (error) { taskboard.undispatch(task.id, dispatch.id, message(error)); throw error; }
+      return taskOf(task.id);
+    }
+    let conversation: Conversation;
+    let fresh = false;
+    if (target.kind === 'account') {
+      const where = chatProject(target.project, target.account);
+      if (!where) throw new HttpError(404, '项目里没有这个账号，或它不支持对话');
+      conversation = newConversation(where, fallbackTitle(task.title));
+      fresh = true;
+    } else {
+      const found = store.conversation(target.conversationId);
+      if (!found) throw new HttpError(404, '这个对话已经不在了');
+      conversation = found;
+    }
+    const name = target.kind === 'account' ? target.account : conversation.name;
+    const { task: saved, dispatch } = taskCall(() => taskboard.dispatch(task.id, target, name, brief, conversation.projectId));
+    try {
+      writeChannel(project(conversation.projectId).path, saved, dispatch);
+      const last = turnsOf(conversation.id).findLast(turn => !turn.checkRound && !turn.role);
+      await sendMessage(conversation, { prompt: briefFor(saved, dispatch), model: last?.requestedModel ?? '', images: [], auto: last?.auto === true, job: false });
+    } catch (error) {
+      taskboard.undispatch(task.id, dispatch.id, message(error));
+      if (fresh && !turnsOf(conversation.id).length) store.deleteConversation(conversation.id);
+      throw error;
+    }
+    return taskboard.attach(task.id, dispatch.id, conversation.id, conversation.projectId);
+  };
+  /** Executors in containers write reports into their project; new complete lines are applied to their dispatch. */
+  const syncTaskReports = (): void => {
+    for (const task of taskboard.list()) for (const dispatch of task.dispatches) {
+      if (dispatch.state !== 'running' || !dispatch.project || !dispatch.conversationId) continue;
+      let path: string;
+      try { path = project(dispatch.project).path; } catch { continue; }
+      const { lines, next } = readReports(path, dispatch.id, dispatch.read ?? 0);
+      for (const line of lines) {
+        try { applyLine(taskboard, task.id, taskboard.get(task.id)?.dispatches.find(item => item.id === dispatch.id) ?? dispatch, line); }
+        catch (error) { console.error('Task report not applied:', task.id, dispatch.id, message(error)); }
+      }
+      if (next !== (dispatch.read ?? 0)) taskboard.markRead(task.id, dispatch.id, next);
+    }
+  };
+  // What an executor reads with `show` follows the task as it changes.
+  taskboard.onChange = changed => {
+    for (const dispatch of changed.dispatches) {
+      if (dispatch.state !== 'running' || !dispatch.project) continue;
+      try { writeFileSync(join(project(dispatch.project).path, CHANNEL, dispatch.id + '.md'), snapshot(changed, dispatch)); } catch { /* the project is gone */ }
+    }
+  };
 
   // 定时
   /** Whether the item's latest run is still going: starting, a turn running or queued, or its job working. */
@@ -1477,6 +1572,39 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       });
       return result ?? { etag: since, unchanged: true };
     }],
+    // 任务
+    ['GET', /^taskboard$/, async () => ({ tasks: taskboard.list().map(taskView), targets: dispatchTargets() })],
+    // { title, project?, goal?, standard? }
+    ['POST', /^taskboard$/, async request => {
+      const input = await body(request);
+      return taskView(taskCall(() => taskboard.create({ title: text(input.title), project: text(input.project), goal: text(input.goal), ...(typeof input.standard === 'string' ? { standard: input.standard } : {}) })));
+    }],
+    ['GET', /^taskboard\/([a-f0-9]{12})$/, async (_request, [id]) => taskView(taskOf(id))],
+    // One of { title } { goal } { standard } { project } { status } at a time.
+    ['PUT', /^taskboard\/([a-f0-9]{12})$/, async (request, [id]) => {
+      const input = await body(request);
+      const task = taskOf(id);
+      return taskView(taskCall(() => {
+        if (typeof input.title === 'string') return taskboard.setTitle(task.id, input.title);
+        if (typeof input.goal === 'string') return taskboard.setText(task.id, 'goal', input.goal);
+        if (typeof input.standard === 'string') return taskboard.setText(task.id, 'standard', input.standard);
+        if (typeof input.project === 'string') return taskboard.setProject(task.id, input.project);
+        if (STATUSES.includes(input.status as TaskStatus)) return taskboard.setStatus(task.id, input.status as TaskStatus);
+        throw new HttpError(400, '没有要改的');
+      }));
+    }],
+    // { index (0-based), done }: a checklist line of 验收标准.
+    ['POST', /^taskboard\/([a-f0-9]{12})\/check$/, async (request, [id]) => {
+      const input = await body(request);
+      return taskView(taskCall(() => taskboard.check(taskOf(id).id, Number(input.index), input.done !== false)));
+    }],
+    // { target: { kind: 'lead' } | { kind: 'account', project, account } | { kind: 'conversation', conversationId }, brief }
+    ['POST', /^taskboard\/([a-f0-9]{12})\/dispatch$/, async (request, [id]) => {
+      const input = await body(request);
+      return taskView(await dispatchTask(taskOf(id).id, parseTarget(input.target), text(input.brief)));
+    }],
+    ['POST', /^taskboard\/([a-f0-9]{12})\/dispatches\/([a-f0-9]{12})\/recall$/, async (_request, [id, dispatch]) => taskView(taskCall(() => taskboard.recall(taskOf(id).id, dispatch as string)))],
+    ['DELETE', /^taskboard\/([a-f0-9]{12})$/, async (_request, [id]) => { taskCall(() => taskboard.remove(taskOf(id).id)); return { deleted: true }; }],
     ['POST', /^lead\/messages$/, async request => leadCall(async () => {
       const input = await body(request);
       return { item: lead.say(text(input.text), leadAttachments(input.attachments)) };
@@ -1556,7 +1684,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         const match = pattern.exec(path);
         if (!match || method !== request.method) continue;
         const result = await handler(request, match.slice(1), url);
-        reply(request, response, request.method === 'POST' && /^(accounts|projects|conversations|schedules)$/.test(path) ? 201 : 200, result);
+        reply(request, response, request.method === 'POST' && /^(accounts|projects|conversations|schedules|taskboard)$/.test(path) ? 201 : 200, result);
         return;
       }
       throw new HttpError(404, 'Unknown API endpoint');
@@ -1578,7 +1706,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const timer = setInterval(() => {
     for (const turn of store.liveTurns()) if (active(turn)) void runner.tick(turn);
     void drainFollowUps();
-    if (Date.now() - jobsSettled > 2_000) { jobsSettled = Date.now(); settleJobs(); }
+    if (Date.now() - jobsSettled > 2_000) {
+      jobsSettled = Date.now(); settleJobs();
+      try { syncTaskReports(); } catch (error) { console.error('Task reports not read:', message(error)); }
+    }
     if (Date.now() - schedulesTicked > 5_000) {
       schedulesTicked = Date.now();
       try { tickSchedules(); } catch (error) { console.error('Schedules not checked:', message(error)); }
