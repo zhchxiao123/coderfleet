@@ -733,4 +733,113 @@ void main() {
     feed.dispose();
     await teardown(tester);
   });
+
+  /// A phone of [width]×[height] points, with the bars a notched phone has.
+  void phone(WidgetTester tester, double width, double height, {double top = 47, double bottom = 34}) {
+    tester.view.physicalSize = Size(width * 3, height * 3);
+    tester.view.devicePixelRatio = 3;
+    tester.view.padding = FakeViewPadding(top: top * 3, bottom: bottom * 3);
+    tester.view.viewPadding = FakeViewPadding(top: top * 3, bottom: bottom * 3);
+    addTearDown(tester.view.reset);
+  }
+
+  /// The keyboard comes up [height] points high (0: it goes away); the bottom bar is under it meanwhile.
+  Future<void> keyboard(WidgetTester tester, double height, {double top = 47, double bottom = 34}) async {
+    tester.view.viewInsets = FakeViewPadding(bottom: height * 3);
+    tester.view.padding = FakeViewPadding(top: top * 3, bottom: height > 0 ? 0 : bottom * 3);
+    await settle(tester, 3);
+  }
+
+  testWidgets('with the keyboard up the followed list folds to its line and the box with its button stays whole above it; it comes back as it was', (tester) async {
+    phone(tester, 390, 844);
+    final backend = FakeBackend();
+    backend.seedLead();
+    (backend.lead!['watching'] as List).addAll(<Map<String, dynamic>>[
+      for (var index = 0; index < 6; index++)
+        {'id': 'x$index', 'name': '另一个等你的对话 $index', 'projectId': 'p$index', 'account': 'claude-1', 'status': 'waiting', 'note': '有事要你定', 'at': ''},
+    ]);
+    await pumpApp(tester, backend);
+    await tester.tap(find.byTooltip('领航'));
+    await settle(tester);
+    expect(find.text('等你批准'), findsOneWidget);
+
+    // A Chinese keyboard with its candidates on a 390×844 iPhone: 336 points.
+    await tester.enterText(find.byType(TextField), '是不是代码bug。核实一下');
+    await keyboard(tester, 336);
+    expect(tester.takeException(), isNull);
+    expect(find.text('正在跟的对话'), findsOneWidget);
+    expect(find.textContaining('件等你'), findsOneWidget);
+    expect(find.text('等你批准'), findsNothing);
+    expect(tester.getRect(find.byTooltip('发送')).bottom, lessThanOrEqualTo(844 - 336));
+    expect(find.byTooltip('发送').hitTestable(), findsOneWidget);
+    // Room is left for the newest line of the thread.
+    expect(tester.getRect(find.byType(TextField)).top - tester.getRect(find.text('正在跟的对话')).bottom, greaterThan(100));
+
+    // The keyboard goes (Android's back key keeps the focus): the list is back, unfolded as it was.
+    await keyboard(tester, 0);
+    expect(find.text('等你批准'), findsOneWidget);
+
+    // Folded by the user, it stays folded after the keyboard.
+    await tester.tap(find.text('正在跟的对话'));
+    await settle(tester, 2);
+    expect(find.text('等你批准'), findsNothing);
+    await keyboard(tester, 336);
+    await keyboard(tester, 0);
+    expect(find.text('等你批准'), findsNothing);
+    await tester.tap(find.text('正在跟的对话'));
+    await settle(tester, 2);
+    expect(find.text('等你批准'), findsOneWidget);
+
+    // A tap on the folded line while typing puts the keyboard away and shows the list.
+    await tester.showKeyboard(find.byType(TextField));
+    await keyboard(tester, 336);
+    expect(find.text('等你批准'), findsNothing);
+    await tester.tap(find.text('正在跟的对话'));
+    await tester.pump();
+    expect(tester.testTextInput.isVisible, isFalse);
+    await keyboard(tester, 0);
+    expect(find.text('等你批准'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await teardown(tester);
+  });
+
+  testWidgets('on a small phone with the keyboard up, long words, files and the card being answered fit: the text scrolls inside and 回它 stays above the keyboard', (tester) async {
+    await loadFonts();
+    // iPhone SE: 375×667, no notch; a Chinese keyboard with candidates is about 260 points.
+    phone(tester, 375, 667, top: 20, bottom: 0);
+    final backend = FakeBackend()..seedLead();
+    final client = BackendClient(Profile(id: 'p1', name: '本机', token: backend.token, addresses: [profile.address]), client: backend.client);
+    final feed = ConversationFeed(client);
+    final png = base64Decode(tinyPng);
+    Future<List<PickedFile>> source(BuildContext context, AttachFrom from) async => [pickedBytes('截图.png', Uint8List.fromList(png))];
+    await tester.pumpWidget(MaterialApp(theme: buildTheme(Brightness.light, fontFamily: 'Roboto', fontFamilyFallback: const ['NotoCJK']),
+        home: LeadScreen(client: client, feed: feed, wait: const Duration(milliseconds: 300), attachmentSource: source)));
+    await settle(tester);
+    // The card that takes any words is answered in the box.
+    await tester.tap(find.text('等你 4'));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('row:a4')));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(TextButton, '打字回它'));
+    await settle(tester);
+    await tester.tap(find.byTooltip('添加附件'));
+    await settle(tester, 2);
+    await tester.tap(find.text('从相册选择'));
+    await settle(tester, 3);
+    await tester.enterText(find.byType(TextField), [for (var line = 1; line <= 10; line++) '第 $line 行'].join('\n'));
+    await keyboard(tester, 260, top: 20, bottom: 0);
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(AttachmentRow), findsOneWidget);
+    final answer = tester.getRect(find.text('回它'));
+    expect(answer.bottom, lessThanOrEqualTo(667 - 260));
+    expect(find.text('回它').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('添加附件').hitTestable(), findsOneWidget);
+    // The text is cut to what fits and scrolls inside the box.
+    final field = tester.getRect(find.byType(TextField));
+    expect(field.height, lessThan(6 * 20));
+    expect(field.height, greaterThanOrEqualTo(32));
+    feed.dispose();
+    await teardown(tester);
+  });
 }

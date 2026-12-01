@@ -360,17 +360,20 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       if (view.draft.isNotEmpty) Answer(key: const ValueKey('draft'), text: view.draft, onConversation: openConversation),
       if (status != null) _Working(key: const ValueKey('working'), text: status),
     ].reversed.toList();
-    return Column(children: [
+    // While the keyboard is up, the followed list is its one line, so the box with its button stays whole above the keyboard;
+    // it comes back as it was only once the keyboard is gone (not when the box loses focus: the keyboard is still going down then).
+    final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
+    return LayoutBuilder(builder: (_, box) => Column(children: [
       if (lead.error != null)
         Container(width: double.infinity, color: palette.amber.withValues(alpha: 0.12), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             child: Text('连接中断，正在重连…', style: TextStyle(color: palette.amber, fontSize: 13))),
-      if (view.enabled && view.configured) _watch(palette, view, projects),
+      if (view.enabled && view.configured) _watch(palette, view, projects, typing: typing),
       Expanded(child: Align(alignment: Alignment.topCenter, child: ListView(
         controller: scroller, reverse: true, shrinkWrap: true, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), children: rows,
       ))),
-      _composer(palette, view),
-    ]);
+      _composer(palette, view, room: box.maxHeight),
+    ]));
   }
 
   Widget _centered(Palette palette, String title, String text) => Center(child: Padding(padding: const EdgeInsets.all(32), child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -567,7 +570,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       }));
 
   /// The conversations 领航 follows, by project; a project chip narrows the page to it.
-  Widget _watch(Palette palette, LeadView view, List<String> projects) {
+  Widget _watch(Palette palette, LeadView view, List<String> projects, {bool typing = false}) {
     final list = view.watching;
     final groups = {for (final item in list) item.projectId}.toList();
     final running = list.where((item) => item.status == 'running').length;
@@ -581,21 +584,26 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       ));
     }
     final sum = [if (running > 0) '$running 个在跑', view.waiting > 0 ? '${view.waiting} 件等你' : '没有要你管的'].join(' · ');
+    final open = !folded && !typing;
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
       decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(14), border: Border.all(color: palette.line)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         InkWell(
           borderRadius: BorderRadius.circular(14),
-          onTap: () => setState(() => folded = !folded),
+          // Folded for the keyboard, a tap puts the keyboard away and the list shows once it is gone.
+          onTap: typing ? () => setState(() {
+            inputFocus.unfocus();
+            folded = false;
+          }) : () => setState(() => folded = !folded),
           child: Padding(padding: const EdgeInsets.fromLTRB(12, 10, 8, 10), child: Row(children: [
             Text('正在跟的对话', style: TextStyle(fontWeight: FontWeight.w600, color: palette.text, fontSize: 14)),
             const SizedBox(width: 8),
             Expanded(child: Text(sum, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text3, fontSize: 12.5))),
-            Icon(folded ? Icons.expand_more : Icons.expand_less, size: 20, color: palette.text3),
+            Icon(open ? Icons.expand_less : Icons.expand_more, size: 20, color: palette.text3),
           ])),
         ),
-        if (!folded) ...[
+        if (open) ...[
           if (projects.length > 1)
             SizedBox(height: 40, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 10), children: [
               chip('', '全部'), for (final projectId in projects) chip(projectId, projectId),
@@ -624,7 +632,9 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _composer(Palette palette, LeadView view) {
+  /// [room] is the page's height under the bar; on a short screen with the keyboard up the box's text gets at most part of it
+  /// and scrolls inside, so the row with the button is never pushed under the keyboard.
+  Widget _composer(Palette palette, LeadView view, {required double room}) {
     final notice = !view.configured
         ? ('领航要用模型来判断', view.problem.isNotEmpty ? view.problem : '先在电脑上的 设置 → 通用 → 模型 里添加一个。')
         : !view.enabled
@@ -669,14 +679,14 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                   constraints: const BoxConstraints(minWidth: 30, minHeight: 30), padding: EdgeInsets.zero, onPressed: () => setState(() => _replyTo = '')),
             ]),
           if (!attachments.isEmpty) AttachmentRow(attachments: attachments),
-          TextField(
+          ConstrainedBox(constraints: BoxConstraints(maxHeight: max(32, room * 0.4 - (attachments.isEmpty ? 0 : 68) - (target == null ? 0 : 30))), child: TextField(
             controller: input, focusNode: inputFocus, minLines: 1, maxLines: 6, enabled: view.configured, textInputAction: TextInputAction.newline,
             decoration: InputDecoration(
               hintText: target == null ? '直接说就行：交代一件事，或者一句话回它问你的几件事…' : '回复「${target.conversation}」…',
               border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, disabledBorder: InputBorder.none,
               filled: false, contentPadding: EdgeInsets.symmetric(vertical: 6),
             ),
-          ),
+          )),
           Row(children: [
             IconButton(icon: Icon(Icons.attach_file, color: palette.text2), tooltip: '添加附件', visualDensity: VisualDensity.compact,
                 onPressed: view.configured ? () => showAttachMenu(context, (from) => attachments.add(context, from, widget.attachmentSource)) : null),
