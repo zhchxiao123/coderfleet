@@ -538,8 +538,17 @@ test('an answer says which card right under its bubble, outside it, in the messa
   for (const page of [own, led]) assert.equal(page.one('lead-reply-to').listeners.click?.length, 1);
   // The stylesheet holds each line tight under its bubble and on one line.
   const css = readFileSync(new URL('../ui/theme.css', import.meta.url), 'utf8');
-  assert.match(css, /\.user-msg > \.bubble \+ \.lead-reply-to \{[^}]*margin: -4px/);
-  assert.match(css, /\.lead-msg \.lead-relayed \+ \.lead-reply-to \{[^}]*margin-top: 2px/);
+  // What lies between bubble and line is the container's gap (the last rule for it wins) plus the line's own top margin: at most 4px.
+  const px = (selector, property) => {
+    const rules = [...css.matchAll(new RegExp('(?:^|\\n)' + selector.replace(/[.+>]/g, '\\$&') + ' \\{([^}]*)\\}', 'g'))];
+    const values = rules.map(rule => rule[1].match(new RegExp('(?:^|[;\\s])' + property + ':\\s*(-?[\\d.]+)px'))?.[1]).filter(Boolean);
+    assert.ok(values.length, selector + ' sets ' + property);
+    return Number(values.at(-1));
+  };
+  const userGap = px('.user-msg', 'gap') + px('.user-msg > .bubble + .lead-reply-to', 'margin');
+  const leadGap = px('.lead-body', 'gap') + px('.lead-msg .lead-relayed + .lead-reply-to', 'margin-top');
+  for (const gap of [userGap, leadGap]) assert.ok(gap >= 0 && gap <= 4, 'the line sits 0–4px under its bubble, not ' + gap + 'px');
+  assert.equal(userGap, leadGap);
   assert.match(css, /\.lead-reply-to \{[^}]*white-space: nowrap/);
 });
 

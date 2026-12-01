@@ -1385,7 +1385,8 @@ input[type=time], input[type=number] {
 .lead-reply-to .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .user-msg > .bubble + .lead-reply-to { margin: -4px 15px 0; }
 /* What 领航 passed on to a conversation from what the user told it: 领航's, on its side, under the card it answers (not a bubble of the user's). */
-.lead-msg .lead-relayed + .lead-reply-to { margin-top: 2px; padding-left: 16px; max-width: 100%; }
+/* .lead-body's 8px gap less 6px: 2px under the bubble, as the user's own answer's line. */
+.lead-msg .lead-relayed + .lead-reply-to { margin-top: -6px; padding-left: 16px; max-width: 100%; }
 .lead-relayed { margin-top: 6px; padding: 8px 13px; border-left: 3px solid var(--line); background: var(--fill); border-radius: 4px 12px 12px 4px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; font-size: 14.5px; }
 .lead-flash { animation: lead-flash 1.4s; border-radius: 12px; }
 @keyframes lead-flash { 0%, 40% { background: var(--amber-soft); } }
