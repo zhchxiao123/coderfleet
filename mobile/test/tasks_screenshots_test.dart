@@ -1,0 +1,50 @@
+// Renders 任务's screens at iPhone size into $TASK_SHOTS; skipped when it is not set.
+import 'dart:io';
+
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'fake_backend.dart';
+import 'test_app.dart';
+
+final out = Platform.environment['TASK_SHOTS'];
+
+void main() {
+  for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+    final name = mode.name;
+    testWidgets('task screens ($name)', skip: out == null, (tester) async {
+      tester.view.physicalSize = const Size(1170, 2532);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final backend = FakeBackend()..seedTasks();
+      await pumpApp(tester, backend, mode: mode);
+      await screenshot(tester, '$out/$name-0-home.png');
+      await tester.tap(find.byTooltip('任务'));
+      await settle(tester, 4);
+      await screenshot(tester, '$out/$name-1-list.png');
+      await tester.tap(find.text('修复双端消息时间'));
+      await settle(tester, 4);
+      await screenshot(tester, '$out/$name-2-detail.png');
+      await tester.drag(find.byType(ListView).last, const Offset(0, -700));
+      await settle(tester, 2);
+      await screenshot(tester, '$out/$name-3-detail-lower.png');
+      await tester.tap(find.widgetWithText(TextButton, '派发'));
+      await settle(tester, 4);
+      await screenshot(tester, '$out/$name-4-dispatch.png');
+      await tester.tap(find.text('取消'));
+      await settle(tester, 4);
+      await tester.drag(find.byType(ListView).last, const Offset(0, 700));
+      await settle(tester, 2);
+      await tester.tap(find.text('等你决定'));
+      await settle(tester, 4);
+      await screenshot(tester, '$out/$name-5-status.png');
+      await tester.tapAt(const Offset(200, 100));
+      await settle(tester, 4);
+      await tester.tap(find.widgetWithText(TextButton, '编辑').last);
+      await settle(tester, 4);
+      await screenshot(tester, '$out/$name-6-edit-standard.png');
+      await teardown(tester);
+    });
+  }
+}

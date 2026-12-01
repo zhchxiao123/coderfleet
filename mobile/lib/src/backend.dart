@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import 'models.dart';
+import 'taskboard.dart';
 
 class BackendError implements Exception {
   BackendError(this.message, {this.status = 0});
@@ -258,6 +259,29 @@ class BackendClient {
 
   /// Takes back what 领航 settled (stops the turn it started or let go on).
   Future<void> leadUndo(String didId) => _call('POST', 'lead/undo/$didId');
+
+  /// 任务: every task (newest-updated first) and whom one can be handed to.
+  Future<TaskBoard> taskBoard() async => TaskBoard.fromJson(asMap(await _call('GET', 'taskboard')));
+
+  Future<Task> createTask(String title, {String project = ''}) async =>
+      Task.fromJson(asMap(await _call('POST', 'taskboard', body: {'title': title, if (project.isNotEmpty) 'project': project})));
+
+  Future<Task> task(String id) async => Task.fromJson(asMap(await _call('GET', 'taskboard/$id')));
+
+  /// Changes one of `title`, `goal`, `standard`, `project`, `status` (a [TaskStatus] name).
+  Future<Task> updateTask(String id, String field, String value) async => Task.fromJson(asMap(await _call('PUT', 'taskboard/$id', body: {field: value})));
+
+  /// Ticks (or unticks) checklist line [index] (0-based, among the checklist lines) of 验收标准.
+  Future<Task> checkTask(String id, int index, {required bool done}) async =>
+      Task.fromJson(asMap(await _call('POST', 'taskboard/$id/check', body: {'index': index, 'done': done})));
+
+  Future<Task> dispatchTask(String id, DispatchTarget target, String brief) async =>
+      Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatch', body: {'target': target.toJson(), 'brief': brief})));
+
+  Future<Task> recallDispatch(String id, String dispatchId) async => Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatches/$dispatchId/recall')));
+
+  /// Only a dropped task can be deleted.
+  Future<void> deleteTask(String id) => _call('DELETE', 'taskboard/$id');
 
   void close() => _http.close();
 }

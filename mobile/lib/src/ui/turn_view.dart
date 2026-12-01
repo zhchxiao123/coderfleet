@@ -379,16 +379,20 @@ class Thumb extends StatelessWidget {
 }
 
 class Answer extends StatelessWidget {
-  const Answer({super.key, required this.text, this.onConversation});
+  const Answer({super.key, required this.text, this.onConversation, this.style, this.gap = 8});
   final String text;
+  /// Changes to the body text (size, colour), for smaller Markdown such as a task's.
+  final TextStyle? style;
+  /// Space below the text.
+  final double gap;
   /// Opens a conversation the text names with a `conv:<id>` link (领航's words); without it such links stay inert.
   final void Function(String conversationId)? onConversation;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final base = TextStyle(fontSize: 15.5, height: 1.65, color: palette.text);
+    final base = TextStyle(fontSize: 15.5, height: 1.65, color: palette.text).merge(style);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: EdgeInsets.only(bottom: gap),
       child: MarkdownBody(
         data: text, selectable: true,
         styleSheet: MarkdownStyleSheet(

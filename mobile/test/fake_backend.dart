@@ -35,6 +35,11 @@ class FakeBackend {
   final leadItems = <Map<String, dynamic>>[];
   /// Conversations whose reminder was waved off (POST lead/dismiss).
   final dismissed = <String>[];
+  /// 任务 (GET taskboard): null is a backend from before it (404).
+  List<Map<String, dynamic>>? tasks;
+  Map<String, dynamic> taskTargets = {'lead': true, 'projects': <Map<String, dynamic>>[], 'conversations': <Map<String, dynamic>>[]};
+  /// Set: the next dispatch cannot start and answers 409 with this reason.
+  String? dispatchRefusal;
 
   String _id() => (++_ids).toRadixString(16).padLeft(12, '0');
   void _touch() => _version++;
@@ -255,6 +260,54 @@ class FakeBackend {
         }
         _touch();
         return _json({'accepted': true});
+      case ('GET', ['taskboard']) when tasks != null:
+        return _json({'tasks': [for (final task in _sortedTasks()) _taskView(task)], 'targets': taskTargets});
+      case ('POST', ['taskboard']) when tasks != null:
+        final title = '${body['title'] ?? ''}'.trim();
+        if (title.isEmpty) return _json({'error': '写个主题'}, 400);
+        return _json(_taskView(addTask(title, project: '${body['project'] ?? ''}')), 201);
+      case ('GET', ['taskboard', final id]) when tasks != null:
+        final task = _task(id);
+        return task == null ? _json({'error': '没有这个任务'}, 404) : _json(_taskView(task));
+      case ('PUT', ['taskboard', final id]) when tasks != null:
+        final task = _task(id);
+        if (task == null) return _json({'error': '没有这个任务'}, 404);
+        final field = body.keys.single;
+        task[field] = body[field];
+        _logTask(task, '改了$field');
+        return _json(_taskView(task));
+      case ('POST', ['taskboard', final id, 'check']) when tasks != null:
+        final task = _task(id)!;
+        final lines = (task['standard'] as String).split('\n');
+        var seen = -1;
+        for (var at = 0; at < lines.length; at++) {
+          if (_box.hasMatch(lines[at]) && ++seen == body['index']) lines[at] = lines[at].replaceFirstMapped(_box, (match) => '${match[1]}${body['done'] == true ? '[x]' : '[ ]'}');
+        }
+        task['standard'] = lines.join('\n');
+        _logTask(task, '勾了一条');
+        return _json(_taskView(task));
+      case ('POST', ['taskboard', final id, 'dispatch']) when tasks != null:
+        final refusal = dispatchRefusal;
+        if (refusal != null) {
+          dispatchRefusal = null;
+          return _json({'error': refusal}, 409);
+        }
+        final task = _task(id)!, target = (body['target'] as Map).cast<String, dynamic>();
+        final name = switch (target['kind']) { 'lead' => '领航', 'account' => '${target['account']}', _ => '会话' };
+        (task['dispatches'] as List).add({'id': _id(), 'target': target, 'name': name, 'brief': body['brief'], 'state': 'running', 'at': DateTime.now().toUtc().toIso8601String()});
+        _logTask(task, '派给 $name');
+        return _json(_taskView(task));
+      case ('POST', ['taskboard', final id, 'dispatches', final dispatch, 'recall']) when tasks != null:
+        final task = _task(id)!;
+        (task['dispatches'] as List).cast<Map<String, dynamic>>().firstWhere((item) => item['id'] == dispatch)
+          ..['state'] = 'recalled'..['back'] = DateTime.now().toUtc().toIso8601String();
+        _logTask(task, '收回了');
+        return _json(_taskView(task));
+      case ('DELETE', ['taskboard', final id]) when tasks != null:
+        final task = _task(id);
+        if (task?['status'] != 'dropped') return _json({'error': '只有已放弃的任务能删除'}, 409);
+        tasks!.remove(task);
+        return _json({'deleted': true});
       case ('POST', ['lead', 'dismiss']):
         // Like the backend: only the reminder shown (a failed turn, a job done) is waved off; it goes back with the others at rest.
         final id = body['conversation'], reminder = '${body['reminder'] ?? ''}';
@@ -306,6 +359,81 @@ class FakeBackend {
     }
     return _json({'error': 'Unknown API endpoint'}, 404);
   });
+
+  static final _box = RegExp(r'^(\s*[-*+]\s+)\[( |x|X)\]');
+  Map<String, dynamic>? _task(String id) => tasks!.where((item) => item['id'] == id).firstOrNull;
+  List<Map<String, dynamic>> _sortedTasks() => [...tasks!]..sort((a, b) => (b['updatedAt'] as String).compareTo(a['updatedAt'] as String));
+  /// Like the backend's view: the task with its checklist counted.
+  Map<String, dynamic> _taskView(Map<String, dynamic> task) {
+    final boxes = (task['standard'] as String).split('\n').map(_box.firstMatch).whereType<RegExpMatch>().toList();
+    return {...task, 'checked': {'done': boxes.where((match) => match[2] != ' ').length, 'all': boxes.length}};
+  }
+  void _logTask(Map<String, dynamic> task, String what, {String by = '你'}) {
+    final at = DateTime.now().toUtc().toIso8601String();
+    task['updatedAt'] = at;
+    (task['log'] as List).add({'at': at, 'by': by, 'what': what});
+  }
+
+  /// A task as the backend keeps it; [at] is when it was last changed.
+  Map<String, dynamic> addTask(String title, {String project = '', String status = 'todo', String goal = '', String standard = '- [ ] 相关测试都跑过\n- [ ] 桌面端、手机端都看过',
+      List<Map<String, dynamic>> dispatches = const [], List<Map<String, dynamic>> progress = const [], DateTime? at, String? source}) {
+    final time = (at ?? DateTime.now()).toUtc().toIso8601String();
+    final task = <String, dynamic>{'id': _id(), 'title': title, 'project': project, 'status': status, 'goal': goal, 'standard': standard,
+      'dispatches': [...dispatches], 'progress': [...progress], 'source': ?source, 'createdAt': time, 'updatedAt': time,
+      'log': [{'at': time, 'by': source == 'lead' ? '领航' : '你', 'what': '建了任务'}]};
+    (tasks ??= []).insert(0, task);
+    return task;
+  }
+
+  /// The board from the approved prototype: one or more tasks in every status, dispatches, reports.
+  void seedTasks() {
+    final now = DateTime.now();
+    String ago(Duration duration) => now.subtract(duration).toUtc().toIso8601String();
+    tasks = [];
+    taskTargets = {
+      'lead': true,
+      'projects': [{'id': 'coderfleet', 'accounts': ['claude-work', 'codex-2']}, {'id': 'reminis-app', 'accounts': ['claude-2']}],
+      'conversations': [{'id': 'c8', 'name': '给启动流程补上集成测试', 'projectId': 'coderfleet'}],
+    };
+    addTask('写周报模板', at: now.subtract(const Duration(minutes: 20)), standard: '');
+    addTask('发布流程写进 RELEASING.md', project: 'coderfleet', status: 'done', goal: '新人照着能发一版。', standard: '- [x] 写清 `release.sh` 做了什么\n- [x] 我读过一遍',
+        at: now.subtract(const Duration(days: 4)));
+    addTask('试用 Hermes 账号', status: 'dropped', standard: '', at: now.subtract(const Duration(days: 3)));
+    addTask('领航卡片引用位置统一', project: 'coderfleet', status: 'doing', goal: '「回复…」引用在两端都紧贴所属气泡下方。', standard: '- [x] 桌面端引用紧贴气泡\n- [ ] 手机端同样位置',
+        at: now.subtract(const Duration(days: 4)),
+        dispatches: [{'id': 'd51', 'target': {'kind': 'account', 'project': 'coderfleet', 'account': 'claude-work'}, 'name': 'claude-work', 'brief': '两端引用位置统一。', 'state': 'running', 'at': ago(const Duration(days: 6))}],
+        progress: [{'at': ago(const Duration(days: 4)), 'by': 'claude-work', 'text': '桌面端好了，手机端在补 widget 测试'}]);
+    addTask('整理账号额度看板', project: 'coderfleet', status: 'doing', source: 'lead', goal: '一眼看出每个账号这周还剩多少额度。\n\n1. 每个账号一行\n2. 5 小时和本周两个数并排\n3. 低于 10% 标红',
+        standard: '- [x] 列出所有账号\n- [ ] 显示 5 小时和本周额度\n- [ ] 额度低于 10% 标红', at: now.subtract(const Duration(hours: 3)),
+        dispatches: [{'id': 'd61', 'target': {'kind': 'account', 'project': 'reminis-app', 'account': 'claude-2'}, 'name': 'claude-2', 'brief': '照目标做一个账号额度看板。', 'state': 'running', 'at': ago(const Duration(days: 1))}],
+        progress: [{'at': ago(const Duration(hours: 3)), 'by': 'claude-2', 'text': '列表出来了，在排版'}]);
+    addTask('iOS 推送证书过期', project: 'reminis-app', status: 'stuck', goal: '手机端重新能收到推送。', standard: '- [ ] 换上新证书\n- [ ] 测试推送能到手机',
+        at: now.subtract(const Duration(days: 1)),
+        dispatches: [{'id': 'd41', 'target': {'kind': 'account', 'project': 'coderfleet', 'account': 'claude-work'}, 'name': 'claude-work', 'brief': '查清推送为什么收不到。', 'state': 'running', 'at': ago(const Duration(days: 1))}],
+        progress: [{'at': ago(const Duration(days: 1)), 'by': 'claude-work', 'text': '容器里拿不到 Apple 开发者账号，要我在 Mac 上导出新的 `.p8` 放到 `~/certs/`'}]);
+    addTask('Android 构建在 CI 上超时', project: 'coderfleet', status: 'stuck', goal: '`app.yml` 的 Android 任务 30 分钟内跑完并产出 apk。', standard: '- [x] 找到超时的那一步\n- [ ] 加上 gradle 缓存，30 分钟内跑完',
+        at: now.subtract(const Duration(hours: 5)),
+        dispatches: [{'id': 'd31', 'target': {'kind': 'lead'}, 'name': '领航', 'brief': '查清 Android 构建为什么超时并修好。额度别超过本周 10%。', 'state': 'running', 'at': ago(const Duration(hours: 8))}],
+        progress: [{'at': ago(const Duration(hours: 5)), 'by': '领航', 'text': '执行的账号 codex-1 本周额度用完了，停在加缓存这一步'}]);
+    addTask('设置页加代理开关', project: 'coderfleet', status: 'decide', goal: '在「通用」里能一键关掉某个账号的代理，改完立刻生效。\n\n> 要我定：关代理时要不要**强制重启容器**？重启会打断正在跑的对话。',
+        standard: '- [x] 开关写进 `accounts.conf`\n- [ ] 关掉后容器改走默认网络\n- [ ] 重启提示写清楚', at: now.subtract(const Duration(hours: 1)),
+        dispatches: [{'id': 'd21', 'target': {'kind': 'account', 'project': 'coderfleet', 'account': 'claude-work'}, 'name': 'claude-work', 'brief': '在通用页给每个账号加 PROXY 开关。', 'state': 'returned',
+          'result': '开关做好了；关代理要不要强制重启，等你定。', 'at': ago(const Duration(days: 2)), 'back': ago(const Duration(hours: 1))}],
+        progress: [{'at': ago(const Duration(hours: 1)), 'by': 'claude-work', 'text': '开关做好了。卡在一个决定上：关代理要不要**强制重启容器**？'}]);
+    addTask('修复双端消息时间', project: 'coderfleet', status: 'decide', at: now.subtract(const Duration(minutes: 10)),
+        goal: '桌面端和手机端的消息都显示**发送时的本地时间**；不是今天的消息带上日期。\n\n- 不做：不改消息的存储格式，不动旧消息\n- 投入：一天以内，本周额度 10%',
+        standard: '- [x] 桌面端按本地时区显示，跨天带日期\n- [x] 手机端按本地时区显示，跨天带日期\n- [x] 两端看同一条消息，时间一致\n- [x] `npm test`、`flutter test` 都通过\n- [ ] 我在手机上翻到昨天的消息看过',
+        dispatches: [
+          {'id': 'd11', 'target': {'kind': 'account', 'project': 'coderfleet', 'account': 'claude-work'}, 'name': 'claude-work', 'brief': '桌面端消息时间改成**发送时刻**，按本地时区，跨天带日期。',
+            'state': 'returned', 'result': '改好了，补了 4 条测试，全过。', 'at': ago(const Duration(days: 1, hours: 3)), 'back': ago(const Duration(days: 1))},
+          {'id': 'd12', 'target': {'kind': 'account', 'project': 'coderfleet', 'account': 'codex-2'}, 'name': 'codex-2', 'brief': '手机端照桌面端的规则改，见 `chat.js` 里的 `formatTime`。',
+            'state': 'returned', 'result': '改好了，`flutter test` 全过。', 'at': ago(const Duration(hours: 20)), 'back': ago(const Duration(minutes: 30))},
+        ],
+        progress: [
+          {'at': ago(const Duration(hours: 18)), 'by': 'claude-work', 'text': '桌面端做完，手机端在做'},
+          {'at': ago(const Duration(minutes: 30)), 'by': 'codex-2', 'text': '手机端改完了，`flutter test` 全过。两端都好了，**等你在手机上看一眼**'},
+        ]);
+  }
 
   /// What the user went to look at (我去看) was dealt with in the conversation itself: it no longer waits, and is at rest.
   void settleThere(String conversationId) {
