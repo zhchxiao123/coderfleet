@@ -88,8 +88,9 @@ void main() {
     expect(find.textContaining('4 件等你'), findsWidgets);
     // The card itself stays in the thread, still answerable.
     expect(find.textContaining('这一轮失败了：quota exceeded', findRichText: true), findsOneWidget);
-    // It no longer counts in 等你 N, and its bar still opens it to be answered.
-    expect(find.text('等你 4'), findsOneWidget);
+    // It no longer counts in 等你 N, and its bar still opens it to be answered. 等你 N counts conversations:
+    // 补文档 still waits on its other card, so 端口读环境变量, 修登录页 and 补文档 are three, as before.
+    expect(find.text('等你 3'), findsOneWidget);
     await tester.tap(find.text('这一轮失败了 · 点开处理'));
     await settle(tester);
     expect(find.text('让它重试'), findsOneWidget);

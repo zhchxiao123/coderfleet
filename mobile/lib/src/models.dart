@@ -289,6 +289,8 @@ class LeadWatch {
   /// 停下 was asked and the turn is not over yet.
   final bool stopping;
   final DateTime? at;
+  /// The list marks it 等你: a card of its own still waits, or the user said 我去看 and it still waits there.
+  bool get waiting => status == 'waiting';
 }
 
 class LeadRule {
@@ -330,6 +332,15 @@ class LeadView {
   final String draft, step;
   /// The run going on, for 停止 to name (null when idle).
   final String? run;
+
+  /// The conversations that wait for the user, each once: what 等你 N counts (the rows the list marks 等你, and the
+  /// conversation of each card that waits, which the backend marks so too). [waiting] stays the count of cards.
+  Set<String> get waitingConversations => {
+        for (final item in items)
+          if (item.waiting) item.conversationId.isEmpty ? 'ask:${item.id}' : item.conversationId,
+        for (final row in watching)
+          if (row.waiting) row.id,
+      };
 }
 
 List<T> parseList<T>(Object? value, T Function(Map<String, dynamic>) parse) => _maps(value).map(parse).toList();

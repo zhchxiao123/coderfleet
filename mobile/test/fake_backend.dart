@@ -239,6 +239,20 @@ class FakeBackend {
         if (ask['kind'] == 'question' && (answers == null || answers.isEmpty)) return _json({'error': '先选一个答案'}, 409);
         if (ask['kind'] != 'approval' && answers == null && answer.trim().isEmpty) return _json({'error': '写点什么再发'}, 409);
         ask['resolved'] = {'answer': answers == null ? answer : answers.values.join('；'), 'by': 'user', 'at': DateTime.now().toUtc().toIso8601String()};
+        // Like the backend's list: a conversation waits while a card of its own does, or once the user said 我去看
+        // (until it is dealt with there, see [settleThere]); answered otherwise, it goes on.
+        final rows = (lead!['watching'] as List).cast<Map<String, dynamic>>();
+        final row = rows.where((item) => item['id'] == ask['conversationId']).firstOrNull;
+        if (answer == '我去看') {
+          if (row == null) {
+            rows.insert(0, {'id': ask['conversationId'], 'name': ask['conversation'], 'projectId': ask['projectId'], 'account': '', 'status': 'waiting', 'note': '等你 · 有事要你定', 'at': ask['at']});
+          } else {
+            row..['status'] = 'waiting'..['note'] = '等你 · 有事要你定';
+          }
+        } else if (row != null && row['status'] == 'waiting' &&
+            !leadItems.any((item) => item['type'] == 'ask' && item['resolved'] == null && item['conversationId'] == ask['conversationId'])) {
+          row..['status'] = 'running'..['note'] = '在跑'..['at'] = '';
+        }
         _touch();
         return _json({'accepted': true});
       case ('POST', ['lead', 'dismiss']):
@@ -292,6 +306,16 @@ class FakeBackend {
     }
     return _json({'error': 'Unknown API endpoint'}, 404);
   });
+
+  /// What the user went to look at (我去看) was dealt with in the conversation itself: it no longer waits, and is at rest.
+  void settleThere(String conversationId) {
+    final rows = (lead!['watching'] as List).cast<Map<String, dynamic>>();
+    if (rows.any((item) => item['id'] == conversationId)) {
+      rows.removeWhere((item) => item['id'] == conversationId);
+      lead!['rest'] = (lead!['rest'] as int? ?? 0) + 1;
+    }
+    _touch();
+  }
 
   /// 领航 on, following two projects: its thread holds the user's words, its answers, what it settled and one card of each kind.
   /// Returns the conversations it names, by a short key.
