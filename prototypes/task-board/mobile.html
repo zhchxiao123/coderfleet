@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>原型 · 任务（手机端）</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+/* Phone palette from mobile/lib/src/ui/theme.dart. */
+:root { --canvas: #F2F3F6; --surface: #fff; --text: #151A24; --text-2: #4A5263; --text-3: #8A91A0; --ink: #151A24; --amber: #C97A0A; --red: #D64545; }
+body { background: #dfe2e8; display: flex; flex-direction: column; min-height: 100vh; }
+.stage { flex: 1; display: grid; place-items: center; padding: 20px; }
+.phone { width: 390px; height: 844px; border-radius: 46px; background: var(--canvas); box-shadow: 0 0 0 10px #111, 0 30px 80px rgba(0,0,0,.3); overflow: hidden; position: relative; display: flex; flex-direction: column; }
+.status { height: 44px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 28px; font-size: 14px; font-weight: 600; }
+/* On a real phone-sized screen the frame goes away. */
+@media (max-width: 500px) { body { background: var(--canvas); } .stage { padding: 0; display: flex; } .phone { width: 100%; height: auto; min-height: calc(100vh - 31px); border-radius: 0; box-shadow: none; flex: 1; } .status { display: none; } }
+.screen { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.bar { flex: none; height: 56px; display: flex; align-items: center; gap: 2px; padding: 0 6px; background: var(--canvas); }
+.bar .title { flex: 1; min-width: 0; padding: 0 8px; }
+.bar .title b { display: block; font-size: 18px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar .title small { display: block; color: var(--text-3); font-size: 12.5px; margin-top: -2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib { position: relative; width: 44px; height: 44px; border-radius: 22px; display: grid; place-items: center; color: var(--text); flex: none; }
+.ib:active { background: var(--hover); }
+.badge { position: absolute; top: 5px; right: 4px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--amber); color: #fff; font-size: 11px; font-weight: 700; line-height: 17px; text-align: center; }
+.scroll { flex: 1; overflow-y: auto; padding: 0 0 28px; }
+.banner { display: flex; align-items: center; gap: 12px; margin: 6px 12px 4px; padding: 12px 14px; border-radius: 14px; background: var(--surface); width: calc(100% - 24px); box-shadow: var(--shadow-card); }
+.banner .ai { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, #6b8bff, #3d4fd6); flex: none; }
+.banner b { display: block; font-size: 14.5px; }
+.banner small { color: var(--text-3); font-size: 12.5px; }
+.sec { padding: 18px 16px 6px; font-size: 12.5px; font-weight: 600; color: var(--text-3); }
+.sec.decide { color: var(--amber); } .sec.stuck { color: var(--red); }
+.row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 16px; }
+.row + .row { border-top: 1px solid var(--line); }
+.row:active { background: var(--hover); }
+.row .tchip { font-size: 12.5px; color: var(--accent); }
+.row .tchip.none { color: var(--text-3); }
+.tcard { display: block; width: calc(100% - 24px); margin: 0 12px 8px; padding: 12px 14px; border-radius: 14px; background: var(--surface); box-shadow: var(--shadow-card); }
+.tcard .l1 { display: flex; align-items: center; gap: 8px; }
+.tcard .tt { flex: 1; min-width: 0; font-weight: 650; font-size: 15px; }
+.tcard .prog { color: var(--text-3); font-size: 12.5px; }
+.tcard .next { margin-top: 6px; }
+.tcard.done { background: transparent; box-shadow: none; padding: 8px 14px; }
+.tcard.done .tt { font-weight: 500; color: var(--text-2); }
+.pad { padding: 0 16px; }
+.nextbox { margin: 8px 12px 10px; padding: 14px; border-radius: 16px; background: var(--surface); box-shadow: var(--shadow-card); }
+.nextbox.decide { box-shadow: 0 0 0 1px rgba(201,122,10,.4), var(--shadow-card); }
+.nextbox.stuck { box-shadow: 0 0 0 1px rgba(214,69,69,.4), var(--shadow-card); }
+.nextbox .k { font-size: 12.5px; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
+.nextbox .v { font-size: 16px; font-weight: 650; margin: 4px 0 0; }
+.nextbox .reason { color: var(--red); font-size: 13px; margin-top: 4px; }
+.nextbox .acts { display: flex; gap: 8px; margin-top: 12px; }
+.nextbox .acts .btn { flex: 1; height: 44px; border-radius: 12px; }
+.box { margin: 0 12px 12px; padding: 12px 14px; border-radius: 16px; background: var(--surface); box-shadow: var(--shadow-card); }
+.box h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 13px; color: var(--text-3); font-weight: 600; }
+.box h3 .sp { flex: 1; }
+.box .card-row, .box .conv-link { padding: 10px 4px; }
+.notice { margin: 0 12px 12px; }
+.strip { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.strip .taskchip { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; color: var(--accent); font-weight: 600; font-size: 13.5px; }
+.strip .taskchip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.strip .lbl { flex: 1; color: var(--text-3); font-size: 13px; }
+.conv-body { padding: 14px 16px 10px; }
+.msg.user { background: rgba(38,49,72,.08); }
+.icard .card-actions .btn { height: 40px; border-radius: 12px; padding: 0 18px; }
+.composer { flex: none; margin: 0 10px 12px; padding: 14px 16px; border-radius: 22px; background: var(--surface); box-shadow: var(--shadow-card); color: var(--text-3); }
+.sheet-back { position: absolute; inset: 0; background: rgba(0,0,0,.32); z-index: 30; display: flex; align-items: flex-end; }
+@media (max-width: 500px) { .sheet-back { position: fixed; } }
+.sheet { width: 100%; max-height: 86%; overflow-y: auto; background: var(--canvas); border-radius: 22px 22px 0 0; padding: 8px 16px 26px; }
+.sheet .grab { width: 36px; height: 5px; border-radius: 3px; background: var(--line-strong); margin: 0 auto 10px; }
+.sheet h2 { margin: 0 0 4px; font-size: 17px; }
+.sheet .hint { color: var(--text-3); font-size: 13px; margin: 0 0 12px; }
+.sheet .pick { background: var(--surface); margin-bottom: 6px; border-radius: 12px; padding: 12px; }
+.sheet .foot { display: flex; gap: 8px; margin-top: 12px; }
+.sheet .foot .btn { flex: 1; height: 46px; border-radius: 12px; }
+.sheet .menu-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 6px; font-size: 15px; }
+.sheet .menu-item + .menu-item { border-top: 1px solid var(--line); }
+.toast { bottom: 100px; }
+</style>
+</head>
+<body>
+<div class="proto-bar"><b>原型</b> 假数据 · 手机端
+  <span class="sp"></span>
+  <button data-act="tick">快进一步 ▸</button>
+  <button data-act="reset">重置</button>
+</div>
+<div class="stage"><div class="phone" id="phone">
+  <div class="status"><span>17:52</span><span>●●● 5G</span></div>
+  <div class="screen" id="screen"></div>
+  <div id="layer"></div>
+</div></div>
+<script src="shared.js"></script>
+<script>
+const { esc, icon } = TB;
+const $ = sel => document.querySelector(sel);
+let sheet = null;
+
+const route = () => { const [name, a, b] = location.hash.replace(/^#/, '').split('/'); return { name: name || 'home', a, b }; };
+const stack = []; // pages opened in this tab, for 返回
+const go = hash => { sheet = null; if (location.hash === '#' + hash) { render(); return; } stack.push(location.hash.replace(/^#/, '') || 'home'); location.hash = hash; };
+// Back: the page you came from; opened directly, the logical parent (task → 任务, the rest → 对话).
+const back = () => { sheet = null; const prev = stack.pop() || (route().name === 'task' ? 'tasks' : 'home'); location.hash = prev; };
+
+const bar = (left, title, sub, actions = '') => `<div class="bar">${left}<div class="title"><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div>${actions}</div>`;
+const backBtn = `<button class="ib" data-act="back" aria-label="返回">${icon('back', 22)}</button>`;
+
+function render() {
+  const r = route();
+  const g = TB.grouped(), waiting = g[0].items.length, stuck = g[1].items.length;
+  let html = '';
+  if (r.name === 'home') {
+    html = bar('', 'CoderFleet ▾', '', `<button class="ib">${icon('search', 21)}</button>
+      <button class="ib" data-go="tasks" aria-label="任务">${icon('tasks', 22)}${waiting ? `<span class="badge">${waiting}</span>` : ''}</button>
+      <button class="ib" data-go="x" aria-label="领航">${icon('spark', 21)}</button><button class="ib" data-go="x" aria-label="新对话">${icon('compose', 20)}</button>`)
+      + `<div class="scroll"><button class="banner" data-go="tasks"><span class="ai">${icon('tasks', 17)}</span><span style="flex:1"><b>任务：${waiting} 件等你决定</b><small>${stuck} 件卡住了 · 点开看下一步、谁来做</small></span>${icon('chevron', 16)}</button>
+      <div class="sec">对话</div>
+      ${TB.state.convs.map(c => { const t = TB.taskOfConv(c.id), w = c.cards.some(k => k.state === 'waiting');
+        return `<button class="row" data-go="conv/${c.id}"><span class="card-main"><span class="card-title" style="font-size:15px;font-weight:550">${esc(c.title)}</span>
+          <span class="tchip${t ? '' : ' none'}">${t ? '任务 · ' + esc(t.title) : 'coderfleet · 没在任务里'}</span></span>
+          ${w ? '<span class="pill decide">等你确认</span>' : `<span class="run ${c.run}"></span>`}</button>`; }).join('')}</div>`;
+  } else if (r.name === 'tasks') {
+    html = bar(backBtn, '任务', waiting + ' 件等你决定 · ' + stuck + ' 件卡住了', `<button class="ib" data-act="new-task-pick" aria-label="从对话建任务">${icon('plus', 22)}</button>`)
+      + `<div class="scroll">${g.map(sec => !sec.items.length && (sec.key === 'done' || sec.key === 'doing') ? '' : `<div class="sec ${sec.key}">${sec.label} ${sec.items.length}</div>
+        ${sec.items.length ? sec.items.map(({ t, s }) => { const p = TB.progress(t); return `<button class="tcard ${s.group}" data-go="task/${t.id}">
+          <div class="l1"><span class="tt">${esc(t.title)}</span><span class="prog">${p.done}/${p.all}</span></div>
+          ${s.group === 'done' ? '' : `<div class="next"><span class="what">${s.group === 'stuck' ? '<span style="color:var(--red)">' + esc(s.reason) + '</span> → ' : ''}${esc(s.next)}</span>${TB.whoChip(s.who)}</div>`}</button>`; }).join('')
+          : `<div class="empty pad">没有${sec.key === 'stuck' ? '卡住的' : '等你决定的'}任务</div>`}`).join('')}</div>`;
+  } else if (r.name === 'task' && TB.task(r.a)) {
+    const t = TB.task(r.a), s = TB.status(t), p = TB.progress(t), note = TB.stoppedNote(t);
+    let acts = '';
+    if (s.group === 'decide' && s.card) acts = `<button class="btn ink" data-go="conv/${s.conv}/${s.card}">去${TB.CARD_KIND[TB.conv(s.conv).cards.find(k => k.id === s.card).kind]}卡片 ${icon('chevron', 14)}</button>`;
+    else if (s.group === 'decide' && s.accept) acts = `<button class="btn" data-act="reject" data-task="${t.id}" data-crit="${s.accept}">有问题</button><button class="btn ink" data-act="accept" data-task="${t.id}" data-crit="${s.accept}">${icon('check', 15)} 看过了，没问题</button>`;
+    else if (s.conv || s.group === 'stuck') acts = `<button class="btn" data-go="conv/${s.conv || t.convIds[0]}">看对话 ${icon('chevron', 14)}</button>`;
+    html = bar(backBtn, t.title, t.project + ' · ' + t.convIds.length + ' 个对话')
+      + `<div class="scroll"><div class="pad" style="padding-top:2px">${TB.statePill(s)}</div>
+      <div class="nextbox ${s.group}"><div class="k">下一步 · 谁来做 ${TB.whoChip(s.who)}</div><div class="v">${esc(s.next)}</div>
+        ${s.group === 'stuck' ? `<div class="reason">卡在：${esc(s.reason)}${s.when ? ' · ' + esc(s.when) : ''}</div>` : ''}
+        ${s.device === 'mobile' ? '<div class="crit-note" style="margin-top:4px">就在这台手机上看就行。</div>' : ''}
+        ${s.group === 'done' ? '<div class="crit-note">每条标准都做到了，两端都验收过。</div>' : ''}
+        ${acts ? `<div class="acts">${acts}</div>` : ''}</div>
+      ${note ? `<div class="notice warn">${icon('alert', 15)}<span>${esc(note)}</span></div>` : ''}
+      <div class="box"><h3>目标</h3><div>${esc(t.goal)}</div></div>
+      <div class="box"><h3>完成标准 ${p.done}/${p.all}</h3>${TB.criteriaHtml(t)}</div>
+      <div class="box"><h3>对话 ${t.convIds.length}<span class="sp"></span><button class="btn sm ghost" data-act="link-conv" data-task="${t.id}">${icon('link', 13)} 关联对话</button></h3>${TB.convRowsHtml(t)}</div>
+      <div class="box"><h3>审批 · 复审 · 合并</h3>${TB.cardRowsHtml(t)}</div></div>`;
+  } else if (r.name === 'conv' && TB.conv(r.a)) {
+    const c = TB.conv(r.a), t = TB.taskOfConv(c.id);
+    html = bar(backBtn, c.title, c.project + ' · ' + c.account + ' · ' + TB.RUN[c.run], `<button class="ib" data-act="conv-menu" data-conv="${c.id}" aria-label="更多">${icon('more', 22)}</button>`)
+      + (t ? `<div class="strip"><button class="taskchip" data-go="task/${t.id}">${icon('tasks', 15)}<span>任务：${esc(t.title)}</span>${icon('chevron', 13)}</button>${TB.statePill(TB.status(t))}</div>`
+           : `<div class="strip"><span class="lbl">没在任务里</span><button class="btn sm" data-act="link-task" data-conv="${c.id}">关联到任务</button><button class="btn sm ink" data-act="create" data-conv="${c.id}">建任务</button></div>`)
+      + `<div class="scroll"><div class="conv-body">${TB.convBodyHtml(c, r.b)}</div></div><div class="composer">给 coderfleet 发消息（原型里不能发）</div>`;
+  } else html = bar(backBtn, '原型里没做这一页', '') + '<div class="scroll"><div class="notice">点返回。</div></div>';
+  $('#screen').innerHTML = html;
+  if (r.name === 'conv' && r.b) { const el = document.getElementById('card-' + r.a + '-' + r.b); el && el.scrollIntoView({ block: 'center' }); }
+  renderLayer();
+}
+
+function renderLayer() {
+  if (!sheet) { $('#layer').innerHTML = ''; return; }
+  let body = '';
+  if (sheet.kind === 'menu') {
+    const t = TB.taskOfConv(sheet.conv);
+    body = t ? `<button class="menu-item" data-go="task/${t.id}">${icon('tasks', 18)} 打开任务「${esc(t.title)}」</button><button class="menu-item" data-act="link-task" data-conv="${sheet.conv}">${icon('link', 18)} 换到别的任务…</button><button class="menu-item" data-act="unlink" data-conv="${sheet.conv}">${icon('x', 18)} 从任务里移出</button>`
+             : `<button class="menu-item" data-act="create" data-conv="${sheet.conv}">${icon('plus', 18)} 从这个对话建任务</button><button class="menu-item" data-act="link-task" data-conv="${sheet.conv}">${icon('link', 18)} 关联到已有任务…</button>`;
+  } else if (sheet.kind === 'create') {
+    const c = TB.conv(sheet.conv);
+    body = `<h2>从这个对话建任务</h2><p class="hint">已按「${esc(c.title)}」填好，改一改就行。</p>
+      <label class="field"><span>任务</span><input id="f-title" value="${esc(c.title)}"></label>
+      <label class="field"><span>目标（做成什么样）</span><textarea id="f-goal" rows="2">${esc(c.msgs[0][1])}</textarea></label>
+      <label class="field"><span>完成标准（一行一条${c.standard ? '，取自对话里的「做完的标准」' : ''}）</span><textarea id="f-crit" rows="4" placeholder="比如：npm test 通过">${esc((c.standard || []).join('\n'))}</textarea></label>
+      <div class="field"><span>要你亲自验收的端（都验收了才算完成）</span><div class="checks"><label><input type="checkbox" id="f-desk" checked> 桌面端</label><label><input type="checkbox" id="f-mob"> 手机端</label></div></div>
+      <div class="foot"><button class="btn" data-act="close">取消</button><button class="btn ink" data-act="create-save">建任务</button></div>`;
+  } else if (sheet.kind === 'link-task') {
+    const cur = TB.taskOfConv(sheet.conv);
+    body = `<h2>关联到已有任务</h2><p class="hint">「${esc(TB.conv(sheet.conv).title)}」和它的卡片会列进所选任务。</p>
+      ${TB.state.tasks.map(t => ({ t, s: TB.status(t) })).filter(x => x.s.group !== 'done').map(({ t, s }) => `<button class="pick" data-act="link-save" data-conv="${sheet.conv}" data-task="${t.id}"${cur && cur.id === t.id ? ' disabled style="opacity:.5"' : ''}>
+        <span class="card-main"><span class="card-title">${esc(t.title)}</span><span class="card-sub">下一步：${esc(s.next)}</span></span>${TB.statePill(s)}</button>`).join('')}`;
+  } else if (sheet.kind === 'link-conv') {
+    const t = TB.task(sheet.task);
+    const list = TB.state.convs.filter(c => !t.convIds.includes(c.id)).sort((a, b) => !!TB.taskOfConv(a.id) - !!TB.taskOfConv(b.id));
+    body = `<h2>关联对话</h2><p class="hint">到「${esc(t.title)}」。没在任务里的排前面；已在别的任务里的会移过来。</p>
+      ${list.map(c => { const o = TB.taskOfConv(c.id); return `<button class="pick" data-act="link-save" data-conv="${c.id}" data-task="${t.id}"><span class="run ${c.run}"></span><span class="card-main"><span class="card-title">${esc(c.title)}</span><span class="card-sub">${esc(c.account)} · ${TB.RUN[c.run]}${o ? ' · 在「' + esc(o.title) + '」里' : ' · 没在任务里'}</span></span></button>`; }).join('')}`;
+  } else if (sheet.kind === 'new-task-pick') {
+    body = `<h2>从对话建任务</h2><p class="hint">选一个还没在任务里的对话：</p>
+      ${TB.state.convs.filter(c => !TB.taskOfConv(c.id)).map(c => `<button class="pick" data-act="create" data-conv="${c.id}"><span class="run ${c.run}"></span><span class="card-main"><span class="card-title">${esc(c.title)}</span><span class="card-sub">${esc(c.account)} · ${TB.RUN[c.run]}</span></span>${icon('chevron', 14)}</button>`).join('') || '<div class="empty">所有对话都在任务里了。</div>'}`;
+  } else if (sheet.kind === 'reject') {
+    body = `<h2>验收没过</h2><p class="hint">说一下哪里不对。领航会转给做这件事的对话，改好后再请你验收。</p>
+      <label class="field"><span>哪里不对</span><textarea id="f-why" rows="3">跨年的消息年份显示错了</textarea></label>
+      <div class="foot"><button class="btn" data-act="close">取消</button><button class="btn ink" data-act="reject-save" data-task="${sheet.task}" data-crit="${sheet.crit}">打回去</button></div>`;
+  }
+  $('#layer').innerHTML = `<div class="sheet-back" data-act="close-back"><div class="sheet" role="dialog"><div class="grab"></div>${body}</div></div>`;
+}
+
+let toastTimer;
+function toast(text) { clearTimeout(toastTimer); let el = $('.toast'); if (!el) { el = document.createElement('div'); el.className = 'toast'; document.body.append(el); } el.textContent = text; toastTimer = setTimeout(() => el.remove(), 2200); }
+
+document.addEventListener('click', event => {
+  const el = event.target.closest('[data-go],[data-act]');
+  if (!el) return;
+  if (el.dataset.go) { if (el.dataset.go === 'x') { toast('原型里只做了「任务」和「对话」'); return; } go(el.dataset.go); return; }
+  const { act } = el.dataset, d = el.dataset;
+  if (act === 'back') back();
+  else if (act === 'close' || (act === 'close-back' && event.target === el)) { sheet = null; renderLayer(); }
+  else if (act === 'tick') { TB.actions.tick(); toast('快进：各账号做完了接下来的一步'); }
+  else if (act === 'reset') { TB.actions.reset(); sheet = null; stack.length = 0; go('home'); }
+  else if (act === 'card') { TB.actions.card(d.conv, d.card, d.choice); const t = TB.taskOfConv(d.conv); toast(t ? '已记下，任务的下一步跟着变了' : '已记下'); }
+  else if (act === 'accept') { TB.actions.acceptance(d.task, d.crit, true); toast('验收记下了'); }
+  else if (act === 'reject') { sheet = { kind: 'reject', task: d.task, crit: d.crit }; renderLayer(); }
+  else if (act === 'reject-save') { TB.actions.acceptance(d.task, d.crit, false, $('#f-why').value.trim()); sheet = null; toast('打回了，领航转给了 codex-2'); }
+  else if (act === 'create') { sheet = { kind: 'create', conv: d.conv }; renderLayer(); }
+  else if (act === 'create-save') {
+    const title = $('#f-title').value.trim(); if (!title) { toast('任务名不能空着'); return; }
+    const criteria = $('#f-crit').value.split('\n').map(s => s.replace(/^\d+[.、]\s*/, '').trim()).filter(Boolean);
+    const accept = [$('#f-desk').checked && 'desktop', $('#f-mob').checked && 'mobile'].filter(Boolean);
+    const id = TB.actions.create(sheet.conv, { title, goal: $('#f-goal').value.trim(), criteria, accept });
+    go('task/' + id); toast('建好了');
+  }
+  else if (act === 'link-task') { sheet = { kind: 'link-task', conv: d.conv }; renderLayer(); }
+  else if (act === 'link-conv') { sheet = { kind: 'link-conv', task: d.task }; renderLayer(); }
+  else if (act === 'new-task-pick') { sheet = { kind: 'new-task-pick' }; renderLayer(); }
+  else if (act === 'link-save') { TB.actions.link(d.conv, d.task); sheet = null; toast('关联到「' + TB.task(d.task).title + '」'); }
+  else if (act === 'conv-menu') { sheet = { kind: 'menu', conv: d.conv }; renderLayer(); }
+  else if (act === 'unlink') { const t = TB.taskOfConv(d.conv); TB.actions.unlink(d.conv, t.id); sheet = null; toast('移出了「' + t.title + '」'); }
+});
+window.addEventListener('hashchange', () => { sheet = null; render(); });
+TB.on(render);
+render();
+</script>
+</body>
+</html>

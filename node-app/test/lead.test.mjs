@@ -1642,3 +1642,37 @@ test('kept runs: days past keeping are deleted, then the oldest while all of the
     assert.deepEqual(runs.list().runs.map(item => [item.id, item.steps]), [['a', 1]]);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
+
+test('领航 creates a task the user asks for, and reports on one handed to it without touching the status', { timeout: 120_000 }, async () => {
+  const { env, items, close } = await setup((prompt, results) => {
+    const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
+    if (results) return /没做成/.test(results.join()) ? '没办成：' + results.join() : '办好了。';
+    if (/帮我建个任务/.test(said)) return [['create_task', { title: '设置页加搜索', goal: '顶上加一个搜索框', standard: '- [ ] 输入就能定位\n- [ ] 清空恢复' }]];
+    const id = /任务 ([a-f0-9]{12})/.exec(said)?.[1];
+    if (id && /任务面板派给你的活/.test(said)) return [['report_progress', { task: id, text: '在看设置页的结构' }], ['check_standard', { task: id, item: 2 }], ['hand_back', { task: id, text: '**做完了**' }]];
+    return '嗯。';
+  });
+  const say = async text => {
+    const before = (await items('lead')).length;
+    assert.equal((await env.post('lead/messages', { text })).status, 200);
+    return (await until(() => items('lead'), value => value.length > before, 'reply to ' + text)).at(-1).text;
+  };
+  try {
+    await env.put('lead/settings', { enabled: true });
+    assert.equal(await say('帮我建个任务：设置页加搜索'), '办好了。');
+    const [task] = (await env.get('taskboard')).body.tasks;
+    assert.equal(task.title, '设置页加搜索');
+    assert.equal(task.source, 'lead');
+    assert.deepEqual(task.log.map(item => item.by), ['领航']);
+    assert.deepEqual(task.checked, { done: 0, all: 2 });
+    assert.equal((await env.get('taskboard')).body.targets.lead, true);
+
+    // Handed to 领航 from the board: it reports, ticks and hands back through its tools; the status stays the user's.
+    assert.equal((await env.post('taskboard/' + task.id + '/dispatch', { target: { kind: 'lead' }, brief: '你来做' })).status, 200);
+    const back = await until(async () => (await env.get('taskboard/' + task.id)).body, value => value.dispatches[0]?.state === 'returned', 'handed back', 400);
+    assert.deepEqual(back.progress.map(item => [item.by, item.text]), [['领航', '在看设置页的结构']]);
+    assert.deepEqual(back.checked, { done: 1, all: 2 });
+    assert.equal(back.dispatches[0].result, '**做完了**');
+    assert.equal(back.status, 'todo');
+  } finally { await close(); }
+});

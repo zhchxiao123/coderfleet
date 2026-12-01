@@ -1,0 +1,739 @@
+// 任务: the list (groups by status, a project filter, a field that creates a task)
+// and one task's page (主题, 状态, 项目, 目标, 验收标准 with boxes to tick, 派发, 进展, 记录).
+// Every edit goes through a bottom sheet that owns what is typed, so a refresh
+// of the board never takes it away. The rules live in ../taskboard.dart.
+import 'dart:async';
+
+// flutter_markdown_plus builds on this library; one Material keeps one theme.
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+
+import '../backend.dart';
+import '../taskboard.dart';
+import 'theme.dart';
+import 'turn_view.dart' show Answer, shortTime;
+
+/// The board as last read, shared by the list and the task pages.
+class TaskBoardFeed extends ChangeNotifier {
+  TaskBoardFeed(this.client);
+  final BackendClient client;
+  TaskBoard? board;
+  String? error;
+  bool _disposed = false;
+  /// Bumped by every change applied here: a read started before it is stale.
+  int _version = 0;
+
+  Future<void> refresh() async {
+    final started = _version;
+    try {
+      final next = await client.taskBoard();
+      if (started != _version) return;
+      board = next;
+      error = null;
+    } on BackendError catch (failure) {
+      error = failure.message;
+    }
+    _notify();
+  }
+
+  /// Runs a change; the task it answers with takes its old one's place. Returns the backend's reason when it failed.
+  Future<String?> change(Future<Task> Function() call) async {
+    try {
+      final task = await call();
+      _version += 1;
+      board = board?.put(task);
+      _notify();
+      return null;
+    } on BackendError catch (failure) {
+      return failure.message;
+    }
+  }
+
+  void removed(String id) {
+    _version += 1;
+    board = board?.without(id);
+    _notify();
+  }
+
+  void _notify() { if (!_disposed) notifyListeners(); }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
+
+void _snack(BuildContext context, String text, {SnackBarAction? action}) {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  messenger?..hideCurrentSnackBar()..showSnackBar(SnackBar(content: Text(text), action: action));
+}
+
+TextStyle _small(BuildContext context) => TextStyle(color: context.palette.text3, fontSize: 12.5);
+
+/// A status as a coloured pill.
+class StatusPill extends StatelessWidget {
+  const StatusPill(this.status, {super.key});
+  final TaskStatus status;
+  @override
+  Widget build(BuildContext context) {
+    final color = statusColor(context, status);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.13), borderRadius: BorderRadius.circular(20)),
+      child: Text(status.label, style: TextStyle(color: color, fontSize: 13, fontWeight: FontWeight.w600)),
+    );
+  }
+}
+
+Color statusColor(BuildContext context, TaskStatus status) {
+  final palette = context.palette;
+  return switch (status) {
+    TaskStatus.decide => palette.amber,
+    TaskStatus.stuck => palette.red,
+    TaskStatus.doing => palette.accent,
+    TaskStatus.done => palette.green,
+    TaskStatus.todo => palette.text2,
+    TaskStatus.dropped => palette.text3,
+  };
+}
+
+/// The list of tasks.
+class TasksScreen extends StatefulWidget {
+  const TasksScreen({super.key, required this.client, this.every = const Duration(seconds: 15)});
+  final BackendClient client;
+  /// How often the board is read again while the list (or a task opened from it) is on screen.
+  final Duration every;
+  @override
+  State<TasksScreen> createState() => _TasksScreenState();
+}
+
+class _TasksScreenState extends State<TasksScreen> {
+  late final feed = TaskBoardFeed(widget.client);
+  final title = TextEditingController();
+  final unfolded = <TaskStatus>{};
+  String project = '';
+  Timer? _timer;
+  bool _creating = false;
+
+  @override
+  void initState() {
+    super.initState();
+    feed.refresh();
+    _timer = Timer.periodic(widget.every, (_) => feed.refresh());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    feed.dispose();
+    title.dispose();
+    super.dispose();
+  }
+
+  Future<void> _create(String value) async {
+    final text = value.trim();
+    if (text.isEmpty || _creating) return;
+    _creating = true;
+    String? id;
+    final failure = await feed.change(() async {
+      final task = await widget.client.createTask(text, project: project);
+      id = task.id;
+      return task;
+    });
+    _creating = false;
+    if (!mounted) return;
+    if (failure != null) return _snack(context, failure);
+    title.clear();
+    FocusScope.of(context).unfocus();
+    _open(id!);
+  }
+
+  void _open(String id) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TaskScreen(feed: feed, id: id)));
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return ListenableBuilder(listenable: feed, builder: (context, _) {
+      final board = feed.board;
+      return Scaffold(
+        appBar: AppBar(
+          title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('任务'),
+            if (board != null) Text('${board.deciding} 件等你决定 · ${board.count(TaskStatus.stuck)} 件卡住了', style: _small(context)),
+          ]),
+        ),
+        body: Column(children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
+            child: TextField(
+              controller: title, textInputAction: TextInputAction.done, onSubmitted: _create,
+              decoration: InputDecoration(
+                hintText: '新任务：写个主题，回车建好', prefixIcon: Icon(Icons.add, color: palette.text3),
+                contentPadding: const EdgeInsets.symmetric(vertical: 13),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+              ),
+            ),
+          ),
+          if (board != null && board.projects.isNotEmpty)
+            SizedBox(height: 40, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), children: [
+              for (final (value, label) in [('', '全部'), for (final name in board.projects) (name, name)])
+                Padding(padding: const EdgeInsets.only(right: 8), child: Center(child: _Chip(label: label, on: project == value, onTap: () => setState(() => project = value)))),
+            ])),
+          Expanded(child: board == null
+              ? Center(child: feed.error == null
+                  ? const CircularProgressIndicator.adaptive()
+                  : Text(feed.error!, textAlign: TextAlign.center, style: TextStyle(color: palette.text2)))
+              : RefreshIndicator.adaptive(onRefresh: feed.refresh, child: ListView(
+                  key: const PageStorageKey('tasks'),
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.only(bottom: 24),
+                  children: [
+                    if (feed.error != null)
+                      Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 0), child: Text('连接中断，正在重连…', style: TextStyle(color: palette.amber, fontSize: 13))),
+                    for (final group in board.groups(project: project)) ..._group(group.status, group.tasks),
+                  ],
+                ))),
+        ]),
+      );
+    });
+  }
+
+  List<Widget> _group(TaskStatus status, List<Task> tasks) {
+    final palette = context.palette;
+    final color = status == TaskStatus.decide ? palette.amber : status == TaskStatus.stuck ? palette.red : palette.text3;
+    final heading = TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: color);
+    if (status.closed) {
+      if (tasks.isEmpty) return const [];
+      final open = unfolded.contains(status);
+      return [
+        InkWell(
+          onTap: () => setState(() => open ? unfolded.remove(status) : unfolded.add(status)),
+          child: Padding(padding: const EdgeInsets.fromLTRB(14, 16, 16, 6), child: Row(children: [
+            Icon(open ? Icons.expand_more : Icons.chevron_right, size: 18, color: color),
+            const SizedBox(width: 2),
+            Text('${status.label} ${tasks.length}', style: heading),
+          ])),
+        ),
+        if (open) for (final task in tasks) _TaskCard(task: task, onTap: () => _open(task.id)),
+      ];
+    }
+    if (tasks.isEmpty && (status == TaskStatus.doing || status == TaskStatus.todo)) return const [];
+    return [
+      Padding(padding: const EdgeInsets.fromLTRB(16, 16, 16, 6), child: Text('${status.label} ${tasks.length}', style: heading)),
+      if (tasks.isEmpty) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 4), child: Text('没有${status.label}的任务', style: _small(context))),
+      for (final task in tasks) _TaskCard(task: task, onTap: () => _open(task.id)),
+    ];
+  }
+}
+
+class _Chip extends StatelessWidget {
+  const _Chip({required this.label, required this.on, required this.onTap, this.more = false});
+  final String label;
+  /// Opens a menu: a small arrow after the label.
+  final bool on, more;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Material(
+      color: on ? palette.ink : palette.surface,
+      shape: StadiumBorder(side: BorderSide(color: on ? palette.ink : palette.line)),
+      child: InkWell(customBorder: const StadiumBorder(), onTap: onTap, child: Padding(
+        padding: EdgeInsets.fromLTRB(14, 6, more ? 8 : 14, 6),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text(label, style: TextStyle(fontSize: 14, color: on ? palette.inkText : palette.text2)),
+          if (more) Icon(Icons.arrow_drop_down, size: 18, color: palette.text3),
+        ]),
+      )),
+    );
+  }
+}
+
+/// 派给 X, on a card.
+class _DispatchTag extends StatelessWidget {
+  const _DispatchTag(this.name);
+  final String name;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(color: palette.accent.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(6)),
+      child: Text('派给 $name', style: TextStyle(color: palette.accent, fontSize: 12.5)),
+    );
+  }
+}
+
+class _TaskCard extends StatelessWidget {
+  const _TaskCard({required this.task, required this.onTap});
+  final Task task;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette, closed = task.status.closed;
+    final report = task.lastReport, running = task.running;
+    return Padding(
+      key: ValueKey(task.id),
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      child: Material(
+        color: closed ? Colors.transparent : palette.surface,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14), onTap: onTap,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 14, vertical: closed ? 8 : 12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Expanded(child: Text(task.title, maxLines: 2, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 15, fontWeight: closed ? FontWeight.w500 : FontWeight.w600, color: closed ? palette.text3 : palette.text))),
+                if (task.all > 0) Padding(padding: const EdgeInsets.only(left: 8), child: Text('${task.done}/${task.all}', style: _small(context))),
+              ]),
+              if (!closed)
+                Padding(padding: const EdgeInsets.only(top: 5), child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  Expanded(child: Text(report == null ? '还没有进展' : firstLine(report.text), maxLines: 2, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13.5, height: 1.45, color: report == null ? palette.text3 : palette.text2))),
+                  if (running != null) Padding(padding: const EdgeInsets.only(left: 8), child: _DispatchTag(running.name)),
+                ])),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One task.
+class TaskScreen extends StatefulWidget {
+  const TaskScreen({super.key, required this.feed, required this.id});
+  final TaskBoardFeed feed;
+  final String id;
+  @override
+  State<TaskScreen> createState() => _TaskScreenState();
+}
+
+class _TaskScreenState extends State<TaskScreen> {
+  TaskBoardFeed get feed => widget.feed;
+  BackendClient get client => feed.client;
+  /// What was in the dispatch sheet when sending it failed, for 再改改.
+  ({DispatchTarget? target, String brief})? _draft;
+
+  Future<void> _run(Future<Task> Function() call) async {
+    final failure = await feed.change(call);
+    if (failure != null && mounted) _snack(context, failure);
+  }
+
+  Future<T?> _sheet<T>(WidgetBuilder builder) => showModalBottomSheet<T>(context: context, isScrollControlled: true, useSafeArea: true, builder: builder);
+
+  Future<void> _editText(Task task, String field) async {
+    final (label, value, hint, note) = switch (field) {
+      'title' => ('主题', task.title, '一行', ''),
+      'goal' => ('目标', task.goal, '随便写，支持 Markdown', 'Markdown，格式随意'),
+      _ => ('验收标准', task.standard, '写 - [ ] 就是一条能勾的标准', '写成「- [ ] 某件事」就能勾；别的随便写'),
+    };
+    final saved = await _sheet<String>((_) => TextSheet(title: label, initial: value, hint: hint, note: note, multiline: field != 'title'));
+    if (saved == null || saved == value || !mounted) return;
+    if (field == 'title' && saved.trim().isEmpty) return _snack(context, '主题不能空着');
+    await _run(() => client.updateTask(task.id, field, saved));
+  }
+
+  Future<void> _status(Task task) async {
+    final picked = await _sheet<Object>((sheet) => _Options(title: '状态', children: [
+          for (final status in TaskStatus.order)
+            _Option(on: task.status == status, onTap: () => Navigator.pop(sheet, status), child: Align(alignment: Alignment.centerLeft, child: StatusPill(status))),
+          if (task.status == TaskStatus.dropped)
+            _Option(on: false, onTap: () => Navigator.pop(sheet, 'delete'), child: Row(children: [
+              Icon(Icons.delete_outline, size: 18, color: sheet.palette.red),
+              const SizedBox(width: 8),
+              Text('删除任务…', style: TextStyle(color: sheet.palette.red, fontSize: 15)),
+            ])),
+        ]));
+    if (!mounted) return;
+    if (picked is TaskStatus && picked != task.status) return _run(() => client.updateTask(task.id, 'status', picked.name));
+    if (picked == 'delete') await _delete(task);
+  }
+
+  Future<void> _delete(Task task) async {
+    final sure = await showDialog<bool>(context: context, builder: (dialog) => AlertDialog(
+          title: Text('删除「${task.title}」？'),
+          content: const Text('删除后找不回来，记录也一起删掉。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('取消')),
+            TextButton(onPressed: () => Navigator.pop(dialog, true), child: Text('删除', style: TextStyle(color: dialog.palette.red))),
+          ],
+        ));
+    if (sure != true) return;
+    try {
+      await client.deleteTask(task.id);
+    } on BackendError catch (failure) {
+      if (mounted) _snack(context, failure.message);
+      return;
+    }
+    feed.removed(task.id);
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    _snack(context, '删掉了');
+  }
+
+  Future<void> _project(Task task) async {
+    final projects = feed.board?.projects ?? const <String>[];
+    final picked = await _sheet<String>((sheet) => _Options(title: '项目', children: [
+          for (final (value, label) in [for (final name in projects) (name, name), ('', '没有项目')])
+            _Option(on: task.project == value, onTap: () => Navigator.pop(sheet, value), child: Text(label, style: TextStyle(fontSize: 15, color: sheet.palette.text))),
+        ]));
+    if (picked != null && picked != task.project) await _run(() => client.updateTask(task.id, 'project', picked));
+  }
+
+  Future<void> _dispatch(Task task) async {
+    final targets = feed.board?.targets.all ?? const [];
+    final draft = _draft;
+    _draft = null;
+    final sent = await _sheet<({DispatchTarget target, String brief})>((_) => DispatchSheet(
+          targets: targets,
+          target: draft?.target,
+          brief: draft?.brief ?? '**${task.title}**${task.goal.trim().isEmpty ? '' : '\n\n${task.goal}'}',
+        ));
+    if (sent == null || !mounted) return;
+    final failure = await feed.change(() => client.dispatchTask(task.id, sent.target, sent.brief));
+    if (!mounted) return;
+    if (failure == null) {
+      final label = targets.where((item) => item.target == sent.target).firstOrNull?.label ?? '';
+      return _snack(context, '派给 $label，负责人还是你');
+    }
+    _draft = (target: sent.target, brief: sent.brief);
+    _snack(context, failure, action: SnackBarAction(label: '再改改', onPressed: () {
+      final now = feed.board?.task(widget.id);
+      if (now != null && mounted) _dispatch(now);
+    }));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return ListenableBuilder(listenable: feed, builder: (context, _) {
+      final task = feed.board?.task(widget.id);
+      return Scaffold(
+        appBar: AppBar(title: const Text('任务')),
+        body: task == null
+            ? Center(child: Text(feed.board == null ? '' : '这个任务已经不在了', style: TextStyle(color: palette.text3)))
+            : RefreshIndicator.adaptive(onRefresh: feed.refresh, child: ListView(
+                key: const PageStorageKey('task'),
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.only(bottom: 32),
+                children: _body(task),
+              )),
+      );
+    });
+  }
+
+  List<Widget> _body(Task task) {
+    final palette = context.palette, small = _small(context);
+    final soft = TextStyle(fontSize: 14, height: 1.6, color: palette.text);
+    return [
+      Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 10), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('主题', style: small),
+        InkWell(
+          onTap: () => _editText(task, 'title'),
+          child: Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Text(task.title,
+              style: TextStyle(fontSize: 22, height: 1.3, fontWeight: FontWeight.w700, color: palette.text))),
+        ),
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          InkWell(onTap: () => _status(task), borderRadius: BorderRadius.circular(20), child: Row(mainAxisSize: MainAxisSize.min, children: [
+            StatusPill(task.status), Icon(Icons.arrow_drop_down, size: 18, color: palette.text3),
+          ])),
+          _Chip(label: task.project.isEmpty ? '没有项目' : task.project, on: false, more: true, onTap: () => _project(task)),
+          if (task.fromLead) Text('在领航里建的', style: small.copyWith(color: palette.accent)),
+          if (task.all > 0) Row(mainAxisSize: MainAxisSize.min, children: [
+            SizedBox(width: 80, child: ClipRRect(borderRadius: BorderRadius.circular(3), child: LinearProgressIndicator(
+                value: task.done / task.all, minHeight: 5, color: palette.green, backgroundColor: palette.fill))),
+            const SizedBox(width: 8),
+            Text('${task.done}/${task.all}', style: small),
+          ]),
+        ]),
+      ])),
+      _Heading('目标', action: _EditButton(onTap: () => _editText(task, 'goal'))),
+      _Box(child: task.goal.trim().isEmpty ? _Empty('还没写。点「编辑」随便写。') : Answer(text: task.goal, style: soft, gap: 0)),
+      _Heading('验收标准${task.all > 0 ? ' ${task.done}/${task.all}' : ''}', action: _EditButton(onTap: () => _editText(task, 'standard'))),
+      _Box(child: task.standard.trim().isEmpty
+          ? _Empty('还没写。点「编辑」随便写。')
+          : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              for (final part in standardParts(task.standard))
+                part.index < 0
+                    ? Answer(text: part.markdown, style: soft, gap: 4)
+                    : _CheckRow(key: ValueKey('check:${part.index}'), done: part.done, text: part.text,
+                        onTap: () => _run(() => client.checkTask(task.id, part.index, done: !part.done))),
+            ])),
+      _Heading('派发', action: _EditButton(icon: Icons.send_outlined, label: '派发', onTap: () => _dispatch(task))),
+      _Box(child: task.dispatches.isEmpty
+          ? _Empty('还没派给任何人。不派也能自己用。')
+          : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              for (final (index, dispatch) in task.dispatches.reversed.indexed) ...[
+                if (index > 0) Divider(height: 20, color: palette.line),
+                _DispatchRow(dispatch: dispatch, onRecall: () => _run(() => client.recallDispatch(task.id, dispatch.id))),
+              ],
+            ])),
+      const _Heading('进展'),
+      _Box(child: task.progress.isEmpty
+          ? _Empty(task.dispatches.isEmpty ? '派出去以后，执行者会在这里汇报进展' : '执行者还没汇报。')
+          : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              for (final (index, report) in task.progress.reversed.indexed) ...[
+                if (index > 0) Divider(height: 16, color: palette.line),
+                Text('${shortTime(report.at)}  ${report.by}', style: small),
+                const SizedBox(height: 2),
+                Answer(text: report.text, style: soft, gap: 0),
+              ],
+            ])),
+      const _Heading('记录'),
+      _Box(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (final entry in task.log.reversed)
+          Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Text.rich(TextSpan(children: [
+            TextSpan(text: '${shortTime(entry.at)}  ', style: small),
+            TextSpan(text: '${entry.by}  ', style: small.copyWith(color: palette.text2, fontWeight: FontWeight.w600)),
+            TextSpan(text: entry.text, style: TextStyle(fontSize: 13.5, color: palette.text2)),
+          ]))),
+      ])),
+    ];
+  }
+}
+
+class _Heading extends StatelessWidget {
+  const _Heading(this.title, {this.action});
+  final String title;
+  final Widget? action;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: EdgeInsets.fromLTRB(18, 14, 12, action == null ? 6 : 2),
+        child: Row(children: [
+          Expanded(child: Text(title, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.palette.text3))),
+          ?action,
+        ]),
+      );
+}
+
+class _EditButton extends StatelessWidget {
+  const _EditButton({required this.onTap, this.icon = Icons.edit_outlined, this.label = '编辑'});
+  final VoidCallback onTap;
+  final IconData icon;
+  final String label;
+  @override
+  Widget build(BuildContext context) => TextButton.icon(
+        onPressed: onTap, icon: Icon(icon, size: 15), label: Text(label),
+        style: TextButton.styleFrom(foregroundColor: context.palette.text, visualDensity: VisualDensity.compact,
+            textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(fontSize: 14, fontWeight: FontWeight.w600)),
+      );
+}
+
+class _Box extends StatelessWidget {
+  const _Box({required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+        decoration: BoxDecoration(color: context.palette.surface, borderRadius: BorderRadius.circular(16)),
+        child: child,
+      );
+}
+
+class _Empty extends StatelessWidget {
+  const _Empty(this.text);
+  final String text;
+  @override
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text(text, style: TextStyle(color: context.palette.text3, fontSize: 14)));
+}
+
+/// A checklist line of 验收标准: the round box ticks it without opening the editor.
+class _CheckRow extends StatelessWidget {
+  const _CheckRow({super.key, required this.done, required this.text, required this.onTap});
+  final bool done;
+  final String text;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Semantics(
+        checked: done, button: true, label: done ? '取消勾选' : '勾选',
+        child: InkResponse(onTap: onTap, radius: 20, child: Padding(
+          padding: const EdgeInsets.fromLTRB(0, 6, 10, 6),
+          child: Icon(done ? Icons.check_circle : Icons.radio_button_unchecked, size: 24, color: done ? palette.green : palette.text3),
+        )),
+      ),
+      Expanded(child: Padding(padding: const EdgeInsets.only(top: 6), child: Answer(text: text.isEmpty ? ' ' : text, gap: 4,
+          style: TextStyle(fontSize: 15, height: 1.5, color: done ? palette.text3 : palette.text, decoration: done ? TextDecoration.lineThrough : null)))),
+    ]);
+  }
+}
+
+class _DispatchRow extends StatelessWidget {
+  const _DispatchRow({required this.dispatch, required this.onRecall});
+  final TaskDispatch dispatch;
+  final VoidCallback onRecall;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette, small = _small(context);
+    final soft = TextStyle(fontSize: 14, height: 1.6, color: palette.text);
+    final color = switch (dispatch.state) { DispatchState.running => palette.accent, DispatchState.returned => palette.green, DispatchState.recalled => palette.text3 };
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+        Expanded(child: Text.rich(TextSpan(children: [
+          TextSpan(text: dispatch.name, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: palette.text)),
+          TextSpan(text: '  ${dispatch.target.kind}', style: small),
+        ]), maxLines: 1, overflow: TextOverflow.ellipsis)),
+        Text(dispatch.state.label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: color)),
+      ]),
+      const SizedBox(height: 2),
+      Text('${shortTime(dispatch.at)} 派出${dispatch.back == null ? '' : ' · ${shortTime(dispatch.back!)} ${dispatch.state.label}'}', style: small),
+      const SizedBox(height: 4),
+      Answer(text: dispatch.brief, style: soft, gap: 0),
+      if (dispatch.result.isNotEmpty)
+        Container(
+          margin: const EdgeInsets.only(top: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(color: palette.green.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10)),
+          child: Answer(text: dispatch.result, style: soft, gap: 0),
+        ),
+      if (dispatch.running)
+        Align(alignment: Alignment.centerLeft, child: Padding(padding: const EdgeInsets.only(top: 6), child: OutlinedButton(
+          onPressed: onRecall,
+          style: OutlinedButton.styleFrom(minimumSize: const Size(0, 34), padding: const EdgeInsets.symmetric(horizontal: 14)),
+          child: const Text('收回'),
+        ))),
+    ]);
+  }
+}
+
+/// A sheet of choices; the current one is ticked.
+class _Options extends StatelessWidget {
+  const _Options({required this.title, required this.children});
+  final String title;
+  final List<Widget> children;
+  @override
+  Widget build(BuildContext context) => SafeArea(child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(padding: const EdgeInsets.only(bottom: 6), child: Text(title, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600))),
+          for (final (index, child) in children.indexed) ...[if (index > 0) const Divider(), child],
+        ]),
+      ));
+}
+
+class _Option extends StatelessWidget {
+  const _Option({required this.on, required this.onTap, required this.child});
+  final bool on;
+  final VoidCallback onTap;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => InkWell(onTap: onTap, child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
+        child: Row(children: [Expanded(child: child), if (on) Icon(Icons.check, size: 20, color: context.palette.accent)]),
+      ));
+}
+
+/// Edits one text: pops with what was typed (保存) or nothing (取消).
+class TextSheet extends StatefulWidget {
+  const TextSheet({super.key, required this.title, required this.initial, this.hint = '', this.note = '', this.multiline = true});
+  final String title, initial, hint, note;
+  final bool multiline;
+  @override
+  State<TextSheet> createState() => _TextSheetState();
+}
+
+class _TextSheetState extends State<TextSheet> {
+  late final text = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _SheetBody(title: widget.title, action: ('保存', () => Navigator.pop(context, text.text)), children: [
+        TextField(
+          controller: text, autofocus: true, minLines: widget.multiline ? 6 : 1, maxLines: widget.multiline ? 12 : 1,
+          keyboardType: widget.multiline ? TextInputType.multiline : TextInputType.text,
+          textInputAction: widget.multiline ? TextInputAction.newline : TextInputAction.done,
+          onSubmitted: widget.multiline ? null : (value) => Navigator.pop(context, value),
+          style: const TextStyle(fontSize: 15, height: 1.5),
+          decoration: InputDecoration(hintText: widget.hint, contentPadding: const EdgeInsets.all(12)),
+        ),
+        if (widget.note.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(widget.note, style: _small(context))),
+      ]);
+}
+
+/// 派发: whom to, and the brief. Pops with both, or nothing.
+class DispatchSheet extends StatefulWidget {
+  const DispatchSheet({super.key, required this.targets, required this.brief, this.target});
+  final List<({DispatchTarget target, String label})> targets;
+  final String brief;
+  final DispatchTarget? target;
+  @override
+  State<DispatchSheet> createState() => _DispatchSheetState();
+}
+
+class _DispatchSheetState extends State<DispatchSheet> {
+  late final brief = TextEditingController(text: widget.brief);
+  late DispatchTarget? target = widget.targets.any((item) => item.target == widget.target) ? widget.target : widget.targets.firstOrNull?.target;
+
+  @override
+  void dispose() {
+    brief.dispose();
+    super.dispose();
+  }
+
+  void _send() {
+    if (target == null) return;
+    if (brief.text.trim().isEmpty) return showMessage(context, '写几句交代');
+    Navigator.pop(context, (target: target!, brief: brief.text));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return _SheetBody(title: '派发', action: ('派出去', target == null ? null : _send), children: [
+      Text('派给谁都行，负责人仍然是你。对方会拿到这几个工具：读任务、写进展、勾验收标准、交回结果；交回结果后，状态还是由你来改。',
+          style: TextStyle(color: palette.text2, fontSize: 14, height: 1.5)),
+      const SizedBox(height: 12),
+      if (widget.targets.isEmpty)
+        Text('现在没有能派的执行者：领航没开，也没有能对话的账号。', style: TextStyle(color: palette.text3, fontSize: 14))
+      else
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final item in widget.targets) _Chip(label: item.label, on: item.target == target, onTap: () => setState(() => target = item.target)),
+        ]),
+      const SizedBox(height: 12),
+      TextField(
+        controller: brief, minLines: 4, maxLines: 10, keyboardType: TextInputType.multiline,
+        style: const TextStyle(fontSize: 14.5, height: 1.5),
+        decoration: const InputDecoration(hintText: '交代：随便写，支持 Markdown', contentPadding: EdgeInsets.all(12)),
+      ),
+    ]);
+  }
+}
+
+/// A sheet's title, its content, then 取消 and the action.
+class _SheetBody extends StatelessWidget {
+  const _SheetBody({required this.title, required this.children, required this.action});
+  final String title;
+  final List<Widget> children;
+  final (String, VoidCallback?) action;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+        child: SafeArea(child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(title, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600))),
+            ...children,
+            const SizedBox(height: 14),
+            Row(children: [
+              Expanded(child: OutlinedButton(onPressed: () => Navigator.pop(context), child: const Text('取消'))),
+              const SizedBox(width: 8),
+              Expanded(child: FilledButton(onPressed: action.$2, child: Text(action.$1))),
+            ]),
+          ]),
+        )),
+      );
+}

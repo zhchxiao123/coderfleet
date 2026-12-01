@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { promisify } from 'node:util';
+import { deviceAllowed } from '../dist/server.js';
+import { briefFor, CHANNEL, checklist, readReports, setBox, TaskBoard, writeChannel } from '../dist/taskboard.js';
+import { environment, lastTurn, until } from './helpers.mjs';
+import { fakeCodex } from './fakes.mjs';
+
+const run = promisify(execFile);
+const withBoard = async fn => {
+  const dir = mkdtempSync(join(tmpdir(), 'taskboard-'));
+  try { return await fn(new TaskBoard(dir), dir); } finally { rmSync(dir, { recursive: true, force: true }); }
+};
+
+test('验收标准 is free Markdown; its `- [ ]` lines are the checklist', () => {
+  const standard = '先说明一句\n\n- [x] 桌面端\n- [ ] 手机端\n  * [X] 嵌套的也算\n- 普通列表不算\n```\n- [ ] 代码里的也按行算\n```';
+  assert.deepEqual(checklist(standard).items.map(item => [item.text, item.done]), [['桌面端', true], ['手机端', false], ['嵌套的也算', true], ['代码里的也按行算', false]]);
+  assert.deepEqual([checklist(standard).done, checklist(standard).all], [2, 4]);
+  assert.equal(setBox('- [ ] a\n- [ ] b', 1, true), '- [ ] a\n- [x] b');
+  assert.equal(setBox('- [x] a', 0, false), '- [ ] a');
+  assert.equal(setBox('- [ ] a', 3, true), undefined);
+});
+
+test('a task: created alone, edited, ticked; the status changes only when picked', () => withBoard(board => {
+  const task = board.create({ title: '  修复双端消息时间 ', project: 'coderfleet' });
+  assert.equal(task.title, '修复双端消息时间');
+  assert.equal(task.status, 'todo');
+  assert.match(task.standard, /- \[ \] 相关测试都跑过/);
+  assert.deepEqual(task.log.map(item => [item.by, item.what]), [['你', '建了任务']]);
+  assert.throws(() => board.create({ title: ' ' }), /主题要写/);
+
+  board.setText(task.id, 'goal', '## 目标\n**发送时的本地时间**\n\n');
+  board.setText(task.id, 'standard', '- [ ] 桌面端\n- [ ] 手机端');
+  board.check(task.id, 1, true);
+  let now = board.get(task.id);
+  assert.equal(now.goal, '## 目标\n**发送时的本地时间**');
+  assert.equal(now.standard, '- [ ] 桌面端\n- [x] 手机端');
+  assert.equal(now.status, 'todo', 'ticking never sets a status');
+  assert.throws(() => board.check(task.id, 5, true), /没有第 6 条/);
+
+  // Nothing changed: no 记录 line.
+  const lines = now.log.length;
+  board.setTitle(task.id, '修复双端消息时间');
+  assert.equal(board.get(task.id).log.length, lines);
+
+  board.setStatus(task.id, 'done');
+  assert.equal(board.get(task.id).status, 'done', 'done although a box is open: the user decides');
+  assert.throws(() => board.remove(task.id), /已放弃/);
+  board.setStatus(task.id, 'dropped');
+  board.remove(task.id);
+  assert.equal(board.get(task.id), undefined);
+  assert.throws(() => board.setTitle('zzzzzzzzzzzz', 'x'), /没有这个任务/);
+}));
+
+test('a dispatch: reports and the hand-back are signed by the executor and never move the status', () => withBoard(board => {
+  const task = board.create({ title: 'README 截图' });
+  const { dispatch } = board.dispatch(task.id, { kind: 'account', project: 'web', account: 'codex-a' }, 'codex-a', '截两张图', 'web');
+  board.report(task.id, dispatch.id, '桌面端截好了');
+  board.check(task.id, 0, true, 'codex-a');
+  board.handBack(task.id, dispatch.id, '都换好了');
+  const now = board.get(task.id);
+  assert.equal(now.status, 'todo');
+  assert.deepEqual(now.progress.map(item => [item.by, item.text]), [['codex-a', '桌面端截好了']]);
+  assert.deepEqual(now.dispatches.map(item => [item.state, item.result]), [['returned', '都换好了']]);
+  assert.deepEqual(now.log.slice(1).map(item => item.by), ['你', 'codex-a', 'codex-a', 'codex-a']);
+  assert.throws(() => board.report(task.id, dispatch.id, '还有'), /已经结束/);
+
+  // Dropping a task takes back what is still being worked on.
+  const second = board.dispatch(task.id, { kind: 'lead' }, '领航', '再看一遍').dispatch;
+  board.setStatus(task.id, 'dropped');
+  assert.equal(board.get(task.id).dispatches.find(item => item.id === second.id).state, 'recalled');
+  assert.throws(() => board.dispatch(task.id, { kind: 'lead' }, '领航', 'x'), /已放弃/);
+}));
+
+test('the file channel: the script appends, the backend reads complete lines once', async () => withBoard(async (board, dir) => {
+  const task = board.create({ title: '换图标', standard: '- [ ] 亮色\n- [ ] 暗色' });
+  const { task: saved, dispatch } = board.dispatch(task.id, { kind: 'account', project: 'web', account: 'codex-a' }, 'codex-a', '换图标', 'web');
+  writeChannel(dir, saved, dispatch);
+  assert.match(briefFor(saved, dispatch), new RegExp('node ' + CHANNEL + '/cf-task.mjs ' + dispatch.id + ' progress'));
+  const script = join(dir, CHANNEL, 'cf-task.mjs');
+  assert.match((await run(process.execPath, [script, dispatch.id, 'show'])).stdout, /# 换图标[\s\S]*- \[ \] 暗色[\s\S]*## 交代/);
+  await run(process.execPath, [script, dispatch.id, 'progress', '亮色', '做完了']);
+  await run(process.execPath, [script, dispatch.id, 'check', '1']);
+  await assert.rejects(run(process.execPath, [script, dispatch.id, 'check', 'x']));
+  await assert.rejects(run(process.execPath, [script, '../etc', 'show']));
+  const first = readReports(dir, dispatch.id, 0);
+  assert.deepEqual(first.lines, [{ kind: 'progress', text: '亮色 做完了' }, { kind: 'check', item: 1 }]);
+  assert.deepEqual(readReports(dir, dispatch.id, first.next).lines, [], 'read once');
+  assert.equal(readFileSync(join(dir, CHANNEL, dispatch.id + '.jsonl'), 'utf8').split('\n').length, 3);
+}));
+
+test('the phone may use the whole task board', () => {
+  for (const [method, path] of [['GET', 'taskboard'], ['POST', 'taskboard'], ['GET', 'taskboard/0123456789ab'], ['PUT', 'taskboard/0123456789ab'],
+    ['POST', 'taskboard/0123456789ab/check'], ['POST', 'taskboard/0123456789ab/dispatch'], ['POST', 'taskboard/0123456789ab/dispatches/0123456789ab/recall'],
+    ['DELETE', 'taskboard/0123456789ab']]) assert.ok(deviceAllowed(method, path), method + ' ' + path);
+  assert.ok(!deviceAllowed('POST', 'taskboard/0123456789ab/other'));
+});
+
+test('the task board over HTTP: create, edit, dispatch to an account, reports come back from the container', { timeout: 120_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: fakeCodex },
+  });
+  try {
+    const empty = (await env.get('taskboard')).body;
+    assert.deepEqual(empty.tasks, []);
+    assert.deepEqual(empty.targets.projects, [{ id: 'web', accounts: ['codex-a'] }]);
+    assert.equal(empty.targets.lead, false);
+    assert.equal((await env.post('taskboard', { title: '' })).status, 409);
+    const created = await env.post('taskboard', { title: '整理 README 截图', project: 'web' });
+    assert.equal(created.status, 201);
+    const id = created.body.id;
+    assert.deepEqual(created.body.checked, { done: 0, all: 2 });
+    assert.equal((await env.put('taskboard/' + id, { goal: 'README 截图换成**新界面**' })).body.goal, 'README 截图换成**新界面**');
+    assert.equal((await env.put('taskboard/' + id, { standard: '- [ ] 桌面端\n- [ ] 手机端' })).status, 200);
+    assert.deepEqual((await env.post('taskboard/' + id + '/check', { index: 0, done: true })).body.checked, { done: 1, all: 2 });
+    assert.equal((await env.put('taskboard/' + id, { status: 'nope' })).status, 400);
+    assert.equal((await env.put('taskboard/' + id, { status: 'doing' })).body.status, 'doing');
+
+    // 领航 is off: a dispatch to it is refused and nothing is recorded.
+    assert.equal((await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'lead' }, brief: 'x' })).status, 409);
+    assert.equal((await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'nobody' }, brief: 'x' })).status, 404);
+    assert.equal((await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief: ' ' })).status, 409);
+    assert.equal((await env.get('taskboard/' + id)).body.dispatches.length, 0);
+
+    const sent = await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief: '把两张截图换掉' });
+    assert.equal(sent.status, 200);
+    const dispatch = sent.body.dispatches[0];
+    assert.equal(dispatch.state, 'running');
+    assert.equal(dispatch.name, 'codex-a');
+    assert.ok(dispatch.conversationId);
+    assert.equal(sent.body.status, 'doing', 'a dispatch does not move the status');
+    const first = await until(() => lastTurn(env, dispatch.conversationId), turn => turn?.prompt, 'the dispatched turn');
+    assert.match(first.prompt, /把两张截图换掉[\s\S]*cf-task\.mjs [a-f0-9]{12} progress/);
+
+    // The executor in the container runs the script; the backend picks it up.
+    const script = join(env.project, CHANNEL, 'cf-task.mjs');
+    await run(process.execPath, [script, dispatch.id, 'progress', '桌面端截好了']);
+    await run(process.execPath, [script, dispatch.id, 'check', '2']);
+    await run(process.execPath, [script, dispatch.id, 'done', '两张都换好了']);
+    const done = await until(async () => (await env.get('taskboard/' + id)).body, task => task.dispatches[0].state === 'returned', 'reports applied', 300);
+    assert.deepEqual(done.progress.map(item => [item.by, item.text]), [['codex-a', '桌面端截好了']]);
+    assert.deepEqual(done.checked, { done: 2, all: 2 });
+    assert.equal(done.dispatches[0].result, '两张都换好了');
+    assert.equal(done.status, 'doing', 'reports and the hand-back leave the status alone');
+    assert.equal(done.dispatches[0].read, undefined, 'offsets stay in the backend');
+
+    // A second dispatch recalled; then dropped and deleted.
+    const again = await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'conversation', conversationId: dispatch.conversationId }, brief: '再核对一遍' });
+    const second = again.body.dispatches[1];
+    assert.equal(second.conversationId, dispatch.conversationId);
+    assert.equal((await env.post('taskboard/' + id + '/dispatches/' + second.id + '/recall')).body.dispatches[1].state, 'recalled');
+    assert.equal((await env.del('taskboard/' + id)).status, 409);
+    await env.put('taskboard/' + id, { status: 'dropped' });
+    assert.equal((await env.del('taskboard/' + id)).status, 200);
+    assert.equal((await env.get('taskboard/' + id)).status, 404);
+    assert.equal((await env.get('taskboard/xyz')).status, 404);
+  } finally { await env.close(); }
+});

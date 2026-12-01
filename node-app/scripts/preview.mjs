@@ -121,6 +121,36 @@ await say('coderfleet', ['请帮我梳理一下服务启动流程', '请修改�
   await env.put('schedules/' + off.id, { enabled: false });
 }
 await say('coderfleet', ['请运行检查并修复'], 'claude-work');
+// 任务: a few tasks in different states. Reports and hand-backs come from executors, so the board
+// on disk is written directly for them, as an executor's tool would.
+{
+  const { TaskBoard } = await import('../dist/taskboard.js');
+  const board = new TaskBoard(join(env.root, 'state'));
+  const make = (input, status) => { const task = board.create(input); if (status) board.setStatus(task.id, status); return task; };
+  const account = (project, name) => ({ kind: 'account', project, account: name });
+  const time = make({ title: '修复双端消息时间', project: 'coderfleet',
+    goal: '桌面端和手机端的消息都显示**发送时的本地时间**；不是今天的消息带上日期。\n\n- 不做：不改消息的存储格式，不动旧消息\n- 投入：一天以内',
+    standard: '- [x] 桌面端按本地时区显示，跨天带日期\n- [x] 手机端按本地时区显示，跨天带日期\n- [x] 两端看同一条消息，时间一致\n- [x] `npm test`、`flutter test` 都通过\n- [ ] 我在手机上翻到昨天的消息看过' });
+  const first = board.dispatch(time.id, account('coderfleet', 'claude-work'), 'claude-work', '桌面端消息时间改成**发送时刻**，按本地时区，跨天带日期。').dispatch;
+  board.report(time.id, first.id, '桌面端做完，手机端在做');
+  board.handBack(time.id, first.id, '改好了，补了 4 条测试，全过。');
+  const second = board.dispatch(time.id, account('coderfleet', 'codex-team'), 'codex-team', '手机端照桌面端的规则改，见 `chat.js` 里的 `formatTime`。').dispatch;
+  board.report(time.id, second.id, '手机端改完了，`flutter test` 全过。两端都好了，**等你在手机上看一眼**');
+  board.handBack(time.id, second.id, '改好了，`flutter test` 全过。');
+  make({ title: '设置页加代理开关', project: 'coderfleet', goal: '在「通用」里能一键关掉代理。' }, 'decide');
+  const ci = make({ title: 'Android 构建在 CI 上超时', project: 'reminis-app', goal: '构建在 20 分钟内跑完。', standard: '- [x] 找到慢在哪一步\n- [ ] CI 上跑通' }, 'stuck');
+  const ciRun = board.dispatch(ci.id, account('reminis-app', 'codex-team'), 'codex-team', '查清 CI 上 Android 构建为什么超时。').dispatch;
+  board.report(ci.id, ciRun.id, '执行的账号本周额度用完了，Gradle 缓存也没命中');
+  const quota = make({ title: '整理账号额度看板', project: 'coderfleet', by: '领航', goal: '一眼看出每个账号这周还剩多少额度。\n\n1. 每个账号一行\n2. 5 小时和本周两个数并排\n3. 低于 10% 标红',
+    standard: '- [x] 列出所有账号\n- [ ] 显示 5 小时和本周额度\n- [ ] 额度低于 10% 标红' }, 'doing');
+  const quotaRun = board.dispatch(quota.id, account('coderfleet', 'claude-work'), 'claude-work', '照目标做一个账号额度看板。').dispatch;
+  board.report(quota.id, quotaRun.id, '列表出来了，在排版');
+  make({ title: '写周报模板' });
+  make({ title: '发布流程写进 RELEASING.md', project: 'coderfleet', standard: '- [x] 写清 `release.sh` 做了什么\n- [x] 我读过一遍' }, 'done');
+  make({ title: '试用 Hermes 账号', standard: '' }, 'dropped');
+  // The latest change: it opens first.
+  board.setStatus(time.id, 'decide');
+}
 
 if (lead) {
   // One approval for it to settle: it looks first, then lets it through.

@@ -1,0 +1,259 @@
+// 任务: parsing, the list's groups, the home badge, creating, ticking, dispatching, and a refresh that keeps what is typed.
+import 'package:coderfleet_mobile/src/taskboard.dart';
+import 'package:coderfleet_mobile/src/ui/tasks_screen.dart';
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'fake_backend.dart';
+import 'test_app.dart';
+
+List<Map<String, dynamic>> calls(FakeBackend backend, String method, String path) =>
+    backend.requests.where((item) => item['method'] == method && item['path'] == path).toList();
+
+/// The app with the prototype's board, on the task list; a tall screen so a whole task is laid out.
+Future<FakeBackend> openTasks(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1000, 3200);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final backend = FakeBackend()..seedTasks();
+  await pumpApp(tester, backend);
+  await tester.tap(find.byTooltip('任务'));
+  await settle(tester);
+  return backend;
+}
+
+Future<Map<String, dynamic>> openTask(WidgetTester tester, FakeBackend backend, String title) async {
+  await tester.tap(find.text(title));
+  await settle(tester, 4);
+  return backend.tasks!.firstWhere((item) => item['title'] == title);
+}
+
+void main() {
+  test('a task and the board parse from the backend', () {
+    final board = TaskBoard.fromJson({
+      'tasks': [
+        {'id': 'aaaaaaaaaaaa', 'title': '修时间', 'project': 'coderfleet', 'status': 'decide', 'goal': 'g', 'standard': '- [x] a\n- [ ] b', 'checked': {'done': 1, 'all': 2},
+          'dispatches': [
+            {'id': 'd1', 'target': {'kind': 'account', 'project': 'coderfleet', 'account': 'codex-2'}, 'name': 'codex-2', 'brief': 'b', 'state': 'returned', 'at': '2026-11-30T08:00:00Z',
+              'back': '2026-11-30T09:00:00Z', 'result': '好了'},
+            {'id': 'd2', 'target': {'kind': 'lead'}, 'name': '领航', 'brief': 'c', 'state': 'running', 'at': '2026-11-30T10:00:00Z'},
+          ],
+          'progress': [{'at': '2026-11-30T09:00:00Z', 'by': 'codex-2', 'text': '**做完了**\n细节'}], 'source': 'lead',
+          'createdAt': '2026-11-30T07:00:00Z', 'updatedAt': '2026-11-30T10:00:00Z', 'log': [{'at': '2026-11-30T07:00:00Z', 'by': '领航', 'what': '建了任务'}]},
+        {'id': 'bbbbbbbbbbbb', 'title': 'x', 'status': 'nonsense'},
+      ],
+      'targets': {'lead': true, 'projects': [{'id': 'coderfleet', 'accounts': ['claude-1', 'codex-2']}], 'conversations': [{'id': 'c1', 'name': '补测试', 'projectId': 'coderfleet'}]},
+    });
+    final task = board.tasks.first;
+    expect((task.status, task.done, task.all, task.fromLead, task.project), (TaskStatus.decide, 1, 2, true, 'coderfleet'));
+    expect(task.dispatches.first.target, const AccountTarget('coderfleet', 'codex-2'));
+    expect(task.dispatches.first.state, DispatchState.returned);
+    expect(task.dispatches.first.back, DateTime.utc(2026, 11, 30, 9));
+    expect(task.running?.name, '领航');
+    expect(firstLine(task.lastReport!.text), '做完了');
+    expect(task.log.single.text, '建了任务');
+    // Something unknown is read leniently.
+    expect((board.tasks.last.status, board.tasks.last.all, board.tasks.last.dispatches.length), (TaskStatus.todo, 0, 0));
+    expect(board.deciding, 1);
+    expect(board.targets.all.map((item) => item.label), ['领航', 'coderfleet · claude-1', 'coderfleet · codex-2', '会话：补测试']);
+    expect(board.targets.all.last.target.toJson(), {'kind': 'conversation', 'conversationId': 'c1'});
+  });
+
+  test('groups follow 等你决定, 卡住了, 进行中, 待开始, then 已完成 and 已放弃; newest first; filtered by project', () {
+    Map<String, dynamic> task(String id, String status, String at, [String project = '']) => {'id': id, 'title': id, 'status': status, 'project': project, 'updatedAt': at};
+    final board = TaskBoard.fromJson({'tasks': [
+      task('a', 'todo', '2026-11-30T01:00:00Z'), task('b', 'dropped', '2026-11-30T02:00:00Z'), task('c', 'decide', '2026-11-30T03:00:00Z', 'p'),
+      task('d', 'decide', '2026-11-30T04:00:00Z'), task('e', 'doing', '2026-11-30T05:00:00Z', 'p'), task('f', 'stuck', '2026-11-30T06:00:00Z'), task('g', 'done', '2026-11-30T07:00:00Z'),
+    ]});
+    expect(board.groups().map((group) => group.status), TaskStatus.order);
+    expect(TaskStatus.order, [TaskStatus.decide, TaskStatus.stuck, TaskStatus.doing, TaskStatus.todo, TaskStatus.done, TaskStatus.dropped]);
+    expect(board.groups().map((group) => group.tasks.map((item) => item.id).join()), ['dc', 'f', 'e', 'a', 'g', 'b']);
+    expect(board.groups(project: 'p').map((group) => group.tasks.map((item) => item.id).join()), ['c', '', 'e', '', '', '']);
+    expect(board.projects, ['p']);
+  });
+
+  test('验收标准 splits into Markdown and checklist lines numbered like the backend', () {
+    final parts = standardParts('说明\n\n- [x] 一\n  * [ ] 二\n- 不是\n+ [X] 三');
+    expect([for (final part in parts) part.index], [-1, 0, 1, -1, 2]);
+    expect([for (final part in parts) part.done], [false, true, false, false, true]);
+    expect(parts[2].text, '二');
+    expect(parts[3].markdown, '- 不是');
+    expect(firstLine('\n## 30 分钟\nx'), '30 分钟');
+  });
+
+  testWidgets('home shows how many tasks wait for a decision; no board, no badge', (tester) async {
+    final backend = FakeBackend()..seedTasks();
+    await pumpApp(tester, backend);
+    expect(find.descendant(of: find.byTooltip('任务'), matching: find.text('2')), findsOneWidget);
+    await teardown(tester);
+
+    // A backend from before 任务 answers 404: the button stays, without a number.
+    await pumpApp(tester, FakeBackend());
+    expect(find.byTooltip('任务'), findsOneWidget);
+    expect(find.descendant(of: find.byTooltip('任务'), matching: find.byType(Text)), findsNothing);
+    await teardown(tester);
+  });
+
+  testWidgets('the list: counts, groups in order, closed ones folded, filter by project', (tester) async {
+    await openTasks(tester);
+    expect(find.text('2 件等你决定 · 2 件卡住了'), findsOneWidget);
+    double top(String text) => tester.getTopLeft(find.text(text)).dy;
+    expect(top('等你决定 2'), lessThan(top('卡住了 2')));
+    expect(top('卡住了 2'), lessThan(top('进行中 2')));
+    expect(top('进行中 2'), lessThan(top('待开始 1')));
+    expect(top('待开始 1'), lessThan(top('已完成 1')));
+    expect(top('已完成 1'), lessThan(top('已放弃 1')));
+    // Newest-updated first within a group.
+    expect(top('修复双端消息时间'), lessThan(top('设置页加代理开关')));
+    // A card: progress, the latest report's first line as plain text, who it is with.
+    expect(find.text('4/5'), findsOneWidget);
+    expect(find.text('手机端改完了，flutter test 全过。两端都好了，等你在手机上看一眼'), findsOneWidget);
+    expect(find.text('派给 领航'), findsOneWidget);
+    expect(find.text('还没有进展'), findsOneWidget);
+
+    expect(find.text('发布流程写进 RELEASING.md'), findsNothing);
+    await tester.tap(find.text('已完成 1'));
+    await tester.pump();
+    expect(find.text('发布流程写进 RELEASING.md'), findsOneWidget);
+
+    await tester.tap(find.text('reminis-app'));
+    await tester.pump();
+    expect(find.text('iOS 推送证书过期'), findsOneWidget);
+    expect(find.text('修复双端消息时间'), findsNothing);
+    expect(find.text('没有等你决定的任务'), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('a title and enter creates a task, clears the field and opens it', (tester) async {
+    final backend = await openTasks(tester);
+    await tester.tap(find.text('coderfleet'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), '设置页加搜索');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await settle(tester, 4);
+    expect(calls(backend, 'POST', 'taskboard').single['body'], {'title': '设置页加搜索', 'project': 'coderfleet'});
+    // The task's page: its title, 待开始, the default checklist.
+    Finder page(String text) => find.descendant(of: find.byType(TaskScreen), matching: find.text(text));
+    expect(page('主题'), findsOneWidget);
+    expect(page('设置页加搜索'), findsOneWidget);
+    expect(page('待开始'), findsOneWidget);
+    expect(page('0/2'), findsOneWidget);
+    await tester.pageBack();
+    await settle(tester, 4);
+    expect(find.byType(TaskScreen), findsNothing);
+    expect(find.text('设置页加搜索'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '');
+    await teardown(tester);
+  });
+
+  testWidgets('a task: 领航-made tag, ticking a box sends its index without opening the editor, status sheet', (tester) async {
+    final backend = await openTasks(tester);
+    final task = await openTask(tester, backend, '修复双端消息时间');
+    expect(find.text('4/5'), findsOneWidget);
+    expect(find.text('验收标准 4/5'), findsOneWidget);
+    // Newest dispatch first; returned ones show their result.
+    expect(tester.getTopLeft(find.text('codex-2  账号', findRichText: true)).dy, lessThan(tester.getTopLeft(find.text('claude-work  账号', findRichText: true)).dy));
+    expect(find.text('交回了'), findsNWidgets(2));
+    expect(find.text('收回'), findsNothing);
+
+    await tester.tap(find.byIcon(Icons.radio_button_unchecked));
+    await settle(tester, 3);
+    expect(calls(backend, 'POST', 'taskboard/${task['id']}/check').single['body'], {'index': 4, 'done': true});
+    expect(find.text('验收标准 5/5'), findsOneWidget);
+    expect(find.text('保存'), findsNothing);
+    // And back.
+    await tester.tap(find.byIcon(Icons.check_circle).first);
+    await settle(tester, 3);
+    expect(calls(backend, 'POST', 'taskboard/${task['id']}/check').last['body'], {'index': 0, 'done': false});
+
+    await tester.tap(find.text('等你决定'));
+    await settle(tester, 2);
+    for (final label in ['待开始', '进行中', '卡住了', '已完成', '已放弃']) { expect(find.text(label), findsOneWidget); }
+    expect(find.text('删除任务…'), findsNothing);
+    await tester.tap(find.text('已放弃'));
+    await settle(tester, 3);
+    expect(calls(backend, 'PUT', 'taskboard/${task['id']}').single['body'], {'status': 'dropped'});
+    await tester.tap(find.text('已放弃'));
+    await settle(tester, 2);
+    await tester.tap(find.text('删除任务…'));
+    await settle(tester, 2);
+    await tester.tap(find.text('删除'));
+    await settle(tester, 3);
+    expect(calls(backend, 'DELETE', 'taskboard/${task['id']}'), hasLength(1));
+    expect(find.text('等你决定 1'), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('派发 posts the target and the brief; a refusal comes back as a SnackBar; 收回', (tester) async {
+    final backend = await openTasks(tester);
+    final task = await openTask(tester, backend, '设置页加代理开关');
+    final path = 'taskboard/${task['id']}/dispatch';
+    backend.dispatchRefusal = '领航还没开始，先在领航页打开它';
+    await tester.tap(find.widgetWithText(TextButton, '派发'));
+    await settle(tester, 2);
+    expect(find.textContaining('读任务、写进展、勾验收标准、交回结果'), findsOneWidget);
+    for (final label in ['领航', 'coderfleet · claude-work', 'coderfleet · codex-2', 'reminis-app · claude-2', '会话：给启动流程补上集成测试']) { expect(find.text(label), findsOneWidget); }
+    final brief = tester.widget<TextField>(find.byType(TextField)).controller!.text;
+    expect(brief, '**设置页加代理开关**\n\n${task['goal']}');
+    await tester.tap(find.text('派出去'));
+    await settle(tester, 3);
+    expect(calls(backend, 'POST', path).single['body'], {'target': {'kind': 'lead'}, 'brief': brief});
+    expect(find.widgetWithText(SnackBar, '领航还没开始，先在领航页打开它'), findsOneWidget);
+
+    // 再改改 brings back what was written.
+    await tester.tap(find.text('再改改'));
+    await settle(tester, 2);
+    await tester.tap(find.text('coderfleet · codex-2'));
+    await tester.enterText(find.byType(TextField), '只看开关的部分');
+    await tester.tap(find.text('派出去'));
+    await settle(tester, 3);
+    expect(calls(backend, 'POST', path).last['body'], {'target': {'kind': 'account', 'project': 'coderfleet', 'account': 'codex-2'}, 'brief': '只看开关的部分'});
+    expect(find.text('在做'), findsOneWidget);
+
+    await tester.tap(find.text('收回'));
+    await settle(tester, 3);
+    final dispatch = (backend.tasks!.firstWhere((item) => item['id'] == task['id'])['dispatches'] as List).last as Map;
+    expect(calls(backend, 'POST', 'taskboard/${task['id']}/dispatches/${dispatch['id']}/recall'), hasLength(1));
+    expect(find.text('收回了'), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('a refresh while a sheet is open keeps what is typed in it', (tester) async {
+    final backend = await openTasks(tester);
+    final task = await openTask(tester, backend, '写周报模板');
+    await tester.tap(find.widgetWithText(TextButton, '编辑').first);
+    await settle(tester, 2);
+    await tester.enterText(find.byType(TextField), '每周五写，三段：做了什么');
+    // Elsewhere the task changed; the periodic read brings it in.
+    task['title'] = '写周报模板（改过）';
+    final reads = calls(backend, 'GET', 'taskboard').length;
+    await tester.pump(const Duration(seconds: 16));
+    await settle(tester, 3);
+    expect(calls(backend, 'GET', 'taskboard').length, greaterThan(reads));
+    expect(find.text('写周报模板（改过）'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '每周五写，三段：做了什么');
+    await tester.tap(find.text('保存'));
+    await settle(tester, 3);
+    expect(calls(backend, 'PUT', 'taskboard/${task['id']}').single['body'], {'goal': '每周五写，三段：做了什么'});
+    expect(find.text('每周五写，三段：做了什么'), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('a refresh keeps where the list was scrolled to', (tester) async {
+    final backend = await openTasks(tester);
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pump();
+    await tester.drag(find.text('设置页加代理开关'), const Offset(0, -300));
+    await settle(tester, 2);
+    final list = find.byKey(const PageStorageKey('tasks'));
+    final before = tester.state<ScrollableState>(find.descendant(of: list, matching: find.byType(Scrollable)).first).position.pixels;
+    expect(before, greaterThan(100));
+    final reads = calls(backend, 'GET', 'taskboard').length;
+    await tester.pump(const Duration(seconds: 16));
+    await settle(tester, 3);
+    expect(calls(backend, 'GET', 'taskboard').length, greaterThan(reads));
+    expect(tester.state<ScrollableState>(find.descendant(of: list, matching: find.byType(Scrollable)).first).position.pixels, before);
+    await teardown(tester);
+  });
+}

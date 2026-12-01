@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>原型 · 任务模块（桌面端）</title>
+<link rel="stylesheet" href="style.css">
+<style>
+body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; background: var(--chrome); }
+.app { flex: 1; min-height: 0; display: grid; grid-template-columns: 52px 1fr; grid-template-rows: 44px 1fr; }
+.winbar { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; padding: 0 14px 0 70px; }
+.winbar .t { font-weight: 650; } .winbar .sp { flex: 1; }
+.wb-btn { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--text-3); }
+.wb-btn:hover { background: var(--hover); color: var(--text); }
+.rail { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0 10px; }
+.rail-btn { position: relative; width: 36px; height: 36px; border-radius: 10px; color: var(--text-3); display: grid; place-items: center; }
+.rail-btn:hover { background: var(--hover); color: var(--text); }
+.rail-btn.on { background: color-mix(in srgb, var(--chrome) 90%, var(--text)); color: var(--text); }
+.rail-btn.lead { color: var(--accent); }
+.rail-count { position: absolute; top: 1px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--amber); color: #fff; font-size: 10.5px; font-weight: 650; line-height: 16px; text-align: center; box-shadow: 0 0 0 2px var(--chrome); }
+.rail-space { flex: 1; }
+.sheet { display: grid; grid-template-columns: 320px 1fr; background: var(--canvas); border-top-left-radius: 14px; box-shadow: 0 0 0 .5px var(--line-strong); min-height: 0; overflow: hidden; }
+.side { background: var(--sidebar); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.side-top { padding: 12px 12px 8px; display: flex; flex-direction: column; gap: 8px; }
+.side-top h2 { margin: 0; font-size: 15px; }
+.new { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; border-radius: 10px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text-3); }
+.new:focus-within { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft); }
+.new input { flex: 1; border: 0; outline: none; background: none; min-width: 0; }
+.side-scroll { flex: 1; overflow-y: auto; padding: 0 8px 16px; }
+.side .sec { padding: 14px 8px 4px; }
+.trow { display: block; width: 100%; padding: 9px 10px; border-radius: 10px; }
+.trow:hover { background: var(--hover); }
+.trow.sel { background: var(--surface); box-shadow: 0 0 0 1px var(--line-strong), 0 1px 2px rgba(20,28,45,.05); }
+.trow .l1 { display: flex; align-items: center; gap: 8px; }
+.trow .tt { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trow .l2 { display: flex; align-items: center; gap: 8px; margin-top: 3px; font-size: 12.5px; color: var(--text-2); }
+.trow .l2 .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trow.done .tt, .trow.dropped .tt { font-weight: 500; color: var(--text-3); }
+.main { min-width: 0; min-height: 0; overflow-y: auto; }
+.page { max-width: 1040px; margin: 0 auto; padding: 22px 32px 60px; }
+.head { display: flex; align-items: center; gap: 12px; }
+.title-input { flex: 1; min-width: 0; font-size: 22px; font-weight: 650; letter-spacing: -.01em; border: 0; border-radius: 8px; padding: 2px 6px; margin-left: -6px; background: none; }
+.title-input:hover { background: var(--hover); }
+.title-input:focus { outline: none; background: var(--surface); box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft); }
+.status-btn { display: inline-flex; align-items: center; gap: 2px; }
+.meta { display: flex; align-items: center; gap: 10px; color: var(--text-3); font-size: 12.5px; margin: 6px 0 18px; flex-wrap: wrap; }
+.meta .link { color: var(--text-2); border-radius: 6px; padding: 1px 6px; box-shadow: inset 0 0 0 1px var(--line-strong); }
+.meta .bar-prog { width: 120px; }
+.grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 18px; }
+.box { background: var(--surface); border-radius: 14px; box-shadow: var(--shadow-card); padding: 12px 14px; margin-bottom: 18px; }
+.box h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 13px; color: var(--text-3); font-weight: 600; }
+.box h3 .sp { flex: 1; }
+.modal-back { position: fixed; inset: 0; background: rgba(20,28,45,.28); display: grid; place-items: center; z-index: 40; }
+.modal { width: min(540px, calc(100vw - 40px)); max-height: calc(100vh - 80px); overflow: auto; background: var(--canvas); border-radius: 16px; box-shadow: var(--shadow-lg); padding: 18px 20px; }
+.modal h2 { margin: 0 0 6px; font-size: 17px; }
+.modal p { color: var(--text-2); margin: 0 0 12px; }
+.modal .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.menu-back { position: fixed; inset: 0; z-index: 44; }
+.menu { position: fixed; z-index: 45; min-width: 190px; background: var(--canvas); border-radius: 12px; box-shadow: var(--shadow-float); padding: 5px; }
+.menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border-radius: 8px; }
+.menu button:hover { background: var(--hover); }
+.menu .on::after { content: '✓'; margin-left: auto; color: var(--accent); }
+.menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+.blank { height: 100%; display: grid; place-items: center; color: var(--text-3); }
+@media (max-width: 1100px) { .sheet { grid-template-columns: 280px 1fr; } .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="proto-bar"><b>原型</b> 独立任务模块 · 假数据，不连后端 · 桌面端<span class="sp"></span><button data-act="lead-create" title="模拟你在领航里说「帮我建个任务」">模拟：在领航里建任务 ▸</button><button data-act="reset">重置演示</button><a href="index.html">试用说明</a></div>
+<div class="app">
+  <header class="winbar" id="winbar"></header>
+  <nav class="rail" id="rail" aria-label="主导航"></nav>
+  <div class="sheet"><aside class="side" id="side"></aside><main class="main" id="main"></main></div>
+</div>
+<div id="layer"></div>
+<script src="shared.js"></script>
+<script>
+const { esc, icon, md } = TM;
+const $ = sel => document.querySelector(sel);
+let project = '';
+const unfolded = new Set();
+let layer = null;              // a dialog or a menu
+const open = new Set();        // Markdown parts being edited: 'goal' | 'standard'
+
+const selected = () => location.hash.replace(/^#/, '').split('/')[1] || '';
+const go = id => { open.clear(); location.hash = 'task/' + id; };
+
+function render() { renderChrome(); renderSide(); renderMain(); renderLayer(); }
+
+function renderChrome() {
+  const t = TM.task(selected()), n = TM.waitingCount();
+  $('#winbar').innerHTML = `<button class="wb-btn" title="后退" onclick="history.back()">${icon('back', 16)}</button><span class="sp"></span><span class="t">${t ? esc(t.title) : '任务'}</span><span class="sp"></span>`;
+  const b = (ic, label, on, extra = '') => `<button class="rail-btn${on ? ' on' : ''}${extra}" title="${label}" aria-label="${label}" ${on ? '' : 'data-act="other"'}>${icon(ic, 18)}${on && n ? `<span class="rail-count">${n}</span>` : ''}</button>`;
+  $('#rail').innerHTML = b('spark', '领航', false, ' lead') + b('home', '对话', false) + b('tasks', '任务：' + n + ' 件等你决定', true) + b('clock', '定时', false) + b('folder', '项目', false) + b('user', '账号', false) + b('sliders', '通用', false) + '<span class="rail-space"></span>' + b('device', '这台电脑', false);
+}
+
+function renderSide() {
+  const row = t => { const p = TM.progress(t), closed = t.status === 'done' || t.status === 'dropped', last = TM.lastProgress(t);
+    return `<button class="trow ${t.status}${t.id === selected() ? ' sel' : ''}" data-open="${t.id}">
+      <div class="l1"><span class="tt">${esc(t.title)}</span>${p.all ? `<span class="prog">${p.done}/${p.all}</span>` : ''}</div>
+      ${closed ? '' : `<div class="l2"><span class="what">${last ? esc(TM.plain(last.text)) : '<span style="color:var(--text-3)">还没有进展</span>'}</span>${TM.dispatchTag(t)}</div>`}</button>`; };
+  TM.redraw($('#side'), `<div class="side-top"><h2>任务</h2>
+      <label class="new">${icon('plus', 15)}<input id="new-title" data-keep="new-title" placeholder="新任务：写个主题，回车建好"></label>
+      <div class="chips"><button class="chip${!project ? ' on' : ''}" data-project="">全部</button>${TM.PROJECTS.map(p => `<button class="chip${project === p ? ' on' : ''}" data-project="${p}">${p}</button>`).join('')}</div></div>
+    <div class="side-scroll">${TM.grouped(project).map(g => {
+      if (g.folded) { const o = unfolded.has(g.key); return !g.items.length ? '' : `<button class="sec ${g.key}" data-fold="${g.key}">${icon(o ? 'down' : 'chevron', 12)} ${g.label} <span class="n">${g.items.length}</span></button>${o ? g.items.map(row).join('') : ''}`; }
+      if (!g.items.length && (g.key === 'doing' || g.key === 'todo')) return '';
+      return `<div class="sec ${g.key}">${g.label} <span class="n">${g.items.length}</span></div>${g.items.length ? g.items.map(row).join('') : `<div class="empty" style="padding:2px 10px">没有${g.label}的任务</div>`}`;
+    }).join('')}</div>`);
+}
+
+/** A Markdown part: rendered, or (when open) a plain textarea with 保存 / 取消. */
+function part(t, field, title, extra = '') {
+  const editing = open.has(field);
+  const body = editing
+    ? `<textarea class="editor" data-keep="ed-${field}" placeholder="随便写，支持 Markdown：标题、列表、- [ ] 勾选、**粗体**、\`代码\`、链接">${esc(t[field])}</textarea>
+       <div class="ed-foot"><span class="hint-line">Markdown，格式随意 · ⌘/Ctrl+Enter 保存</span><button class="btn sm" data-act="ed-cancel" data-f="${field}">取消</button><button class="btn sm ink" data-act="ed-save" data-f="${field}">保存</button></div>`
+    : (t[field].trim() ? `<div class="md">${md(t[field], field === 'standard')}</div>` : `<div class="md-empty">还没写。点「编辑」随便写。</div>`);
+  return `<div class="box" id="sec-${field}"><h3>${title}${extra}<span class="sp"></span>${editing ? '' : `<button class="btn sm ghost" data-act="ed-open" data-f="${field}">${icon('edit', 13)} 编辑</button>`}</h3>${body}</div>`;
+}
+
+function renderMain() {
+  const t = TM.task(selected());
+  if (!t) { TM.redraw($('#main'), '<div class="blank">选一个任务，或者在左边写个主题新建一个</div>'); return; }
+  const p = TM.progress(t);
+  TM.redraw($('#main'), `<div class="page">
+    <div class="hint-line">主题</div>
+    <div class="head"><input class="title-input" data-keep="title-${t.id}" value="${esc(t.title)}" aria-label="主题">
+      <button class="status-btn" data-act="status-menu" title="改状态">${TM.pill(t.status)}<span style="color:var(--text-3)">${icon('down', 13)}</span></button></div>
+    <div class="meta"><button class="link" data-act="project-menu">${t.project ? esc(t.project) : '没有项目'} ▾</button>
+      <span>建于 ${TM.when(t.created)} · 更新于 ${TM.when(t.updated)}</span>${TM.sourceTag(t)}
+      ${p.all ? `<span class="bar-prog"><i style="width:${p.done / p.all * 100}%"></i></span><span>验收 ${p.done}/${p.all}</span>` : ''}</div>
+    <div class="grid"><div>
+      ${part(t, 'goal', '目标')}
+      ${part(t, 'standard', '验收标准', p.all ? ` <span style="font-weight:500">${p.done}/${p.all}</span>` : '')}
+    </div><div>
+      <div class="box" id="sec-dispatch"><h3>派发<span class="sp"></span><button class="btn sm" data-act="dispatch">${icon('send', 13)} 派发</button></h3>${TM.dispatchList(t)}</div>
+      <div class="box" id="sec-progress"><h3>进展<span class="sp"></span><span style="font-weight:400;font-size:12px">执行者在做的过程中汇报</span></h3>${TM.progressList(t)}</div>
+      <div class="box" id="sec-log"><h3>记录 <span class="sp"></span><span style="font-weight:400;font-size:12px">自动记下，不能改</span></h3>${TM.logList(t)}</div>
+    </div></div></div>`);
+}
+
+function renderLayer() {
+  const L = $('#layer'); const t = TM.task(selected());
+  if (!layer || !t) { L.innerHTML = ''; return; }
+  const menu = items => `<div class="menu-back" data-act="close"></div><div class="menu" style="left:${layer.x}px;top:${layer.y}px">${items}</div>`;
+  if (layer.kind === 'status') { L.innerHTML = menu(TM.ORDER.map(s => `<button class="${t.status === s ? 'on' : ''}" data-act="set-status" data-s="${s}">${TM.pill(s)}</button>`).join('') + (t.status === 'dropped' ? `<hr><button data-act="remove" style="color:var(--red)">${icon('trash', 14)} 删除任务…</button>` : '')); return; }
+  if (layer.kind === 'project') { L.innerHTML = menu(TM.PROJECTS.map(p => `<button class="${t.project === p ? 'on' : ''}" data-act="set-project" data-p="${p}">${p}</button>`).join('') + `<hr><button class="${!t.project ? 'on' : ''}" data-act="set-project" data-p="">没有项目</button>`); return; }
+  if (L.querySelector('.modal')) return; // an open dialog keeps what is typed in it
+  let body = '';
+  if (layer.kind === 'dispatch') {
+    const brief = '**' + t.title + '**' + (t.goal.trim() ? '\n\n' + t.goal : '');
+    body = `<h2>派发</h2><p>派给谁都行，负责人仍然是你。对方会拿到这几个工具：${TM.TOOLS.join('、')}；交回结果后，状态还是由你来改。</p>
+      <div class="seg" data-seg="to" style="margin-bottom:12px">${TM.TARGETS.map((x, i) => `<button type="button" class="${i ? '' : 'on'}" data-v="${x.id}">${x.kind === '会话' ? '会话：' : ''}${esc(x.name)}</button>`).join('')}</div>
+      <textarea class="editor" id="f-brief" placeholder="交代：随便写，支持 Markdown">${esc(brief)}</textarea>
+      <div class="foot"><button class="btn" data-act="close">取消</button><button class="btn ink" data-act="dispatch-ok">派出去</button></div>`;
+  } else if (layer.kind === 'sim-progress') {
+    body = `<h2>模拟汇报进展（原型用）</h2><p>真实产品里，执行者用「写进展」工具汇报，署它的名字。不会改状态。</p><textarea class="editor" style="min-height:70px" id="f-text">做了一半：桌面端好了，在改手机端。</textarea>
+      <div class="foot"><button class="btn" data-act="close">取消</button><button class="btn ink" data-act="sim-progress-ok">汇报</button></div>`;
+  } else if (layer.kind === 'return') {
+    body = `<h2>模拟交回（原型用）</h2><p>真实产品里，这是执行者做完交回来的结果。交回不会改状态。</p><textarea class="editor" style="min-height:70px" id="f-text">做完了，等你看。</textarea>
+      <div class="foot"><button class="btn" data-act="close">取消</button><button class="btn ink" data-act="return-ok">交回</button></div>`;
+  } else if (layer.kind === 'remove') {
+    body = `<h2>删除「${esc(t.title)}」？</h2><p>删除后找不回来，记录也一起删掉。</p><div class="foot"><button class="btn" data-act="close">取消</button><button class="btn danger" data-act="remove-yes">删除</button></div>`;
+  }
+  L.innerHTML = `<div class="modal-back" data-act="close-back"><div class="modal" role="dialog">${body}</div></div>`;
+}
+const openMenu = (kind, el) => { const r = el.getBoundingClientRect(); layer = { kind, x: Math.min(r.left, innerWidth - 220), y: r.bottom + 6 }; $('#layer').innerHTML = ''; renderLayer(); };
+const openDialog = (kind, extra = {}) => { layer = { kind, ...extra }; $('#layer').innerHTML = ''; renderLayer(); };
+const closeLayer = () => { layer = null; renderLayer(); };
+
+let toastTimer;
+function toast(text) { clearTimeout(toastTimer); let el = $('.toast'); if (!el) { el = document.createElement('div'); el.className = 'toast'; document.body.append(el); } el.textContent = text; toastTimer = setTimeout(() => el.remove(), 2000); }
+
+function saveEditor(f) { const el = $(`[data-keep="ed-${f}"]`); open.delete(f); if (!TM.actions.setText(selected(), f, el.value)) renderMain(); }
+
+document.addEventListener('change', e => {
+  const el = e.target;
+  if (el.classList.contains('title-input')) { if (!TM.actions.setTitle(selected(), el.value) && !el.value.trim()) { toast('主题不能空着'); el.value = TM.task(selected()).title; } }
+});
+document.addEventListener('keydown', e => {
+  const el = e.target;
+  if (e.key === 'Enter' && el.id === 'new-title') { const title = el.value; if (!title.trim()) return; el.value = ''; go(TM.actions.create(title, project)); toast('建好了，状态是「待开始」'); }
+  else if (e.key === 'Enter' && el.classList.contains('title-input')) el.blur();
+  else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && el.dataset.keep?.startsWith('ed-')) saveEditor(el.dataset.keep.slice(3));
+  else if (e.key === 'Escape' && layer) closeLayer();
+});
+document.addEventListener('click', e => {
+  const s = e.target.closest('[data-seg] button'); if (s) { s.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === s)); return; }
+  const el = e.target.closest('[data-open],[data-act],[data-project],[data-fold],[data-box]');
+  if (!el) return;
+  const id = selected(), d = el.dataset, A = TM.actions;
+  if (d.open) { go(d.open); return; }
+  if (d.box !== undefined) { A.toggleBox(id, Number(d.box)); return; }
+  if (d.project !== undefined) { project = d.project; renderSide(); return; }
+  if (d.fold) { unfolded.has(d.fold) ? unfolded.delete(d.fold) : unfolded.add(d.fold); renderSide(); return; }
+  switch (d.act) {
+    case 'close': closeLayer(); break;
+    case 'close-back': if (e.target === el) closeLayer(); break;
+    case 'other': toast('原型里只做了「任务」这一页'); break;
+    case 'lead-create': go(A.demoLeadCreate()); toast('领航建好了任务（模拟）'); break;
+    case 'reset': layer = null; project = ''; unfolded.clear(); open.clear(); A.reset(); location.hash = 'task/t1'; break;
+    case 'status-menu': openMenu('status', el); break;
+    case 'project-menu': openMenu('project', el); break;
+    case 'set-status': layer = null; A.setStatus(id, d.s); renderLayer(); break;
+    case 'set-project': layer = null; A.setProject(id, d.p); renderLayer(); break;
+    case 'ed-open': open.add(d.f); renderMain(); $(`[data-keep="ed-${d.f}"]`).focus(); break;
+    case 'ed-cancel': open.delete(d.f); renderMain(); break;
+    case 'ed-save': saveEditor(d.f); break;
+    case 'dispatch': openDialog('dispatch'); break;
+    case 'dispatch-ok': { const to = $('.modal [data-seg="to"] .on').dataset.v, brief = $('#f-brief').value; if (!brief.trim()) { toast('写几句交代'); return; } layer = null; A.dispatch(id, to, brief); toast('派给 ' + TM.target(to).name + '，负责人还是你'); break; }
+    case 'sim-return': openDialog('return', { d: d.d }); break;
+    case 'sim-progress': openDialog('sim-progress', { d: d.d }); break;
+    case 'sim-progress-ok': { const v = $('#f-text').value, did = layer.d; layer = null; A.simulateProgress(id, did, v); toast('执行者汇报了进展'); break; }
+    case 'return-ok': { const v = $('#f-text').value, did = layer.d; layer = null; A.simulateReturn(id, did, v); toast('交回了。状态没变，由你来改'); break; }
+    case 'recall': A.recall(id, d.d); toast('收回了'); break;
+    case 'remove': openDialog('remove'); break;
+    case 'remove-yes': { layer = null; A.remove(id); const next = TM.grouped('').flatMap(g => g.items)[0]; location.hash = next ? 'task/' + next.id : ''; toast('删掉了'); break; }
+  }
+});
+window.addEventListener('hashchange', () => { layer = null; render(); });
+TM.on(render);
+if (!selected()) { const first = TM.grouped('').flatMap(g => g.items)[0]; if (first) location.hash = 'task/' + first.id; }
+render();
+</script>
+</body>
+</html>

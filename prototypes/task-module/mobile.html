@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>原型 · 任务模块（手机端）</title>
+<link rel="stylesheet" href="style.css">
+<style>
+/* Phone palette from mobile/lib/src/ui/theme.dart. */
+:root { --canvas: #F2F3F6; --surface: #fff; --text: #151A24; --text-2: #4A5263; --text-3: #8A91A0; --ink: #151A24; --amber: #C97A0A; --red: #D64545; }
+body { background: #dfe2e8; display: flex; flex-direction: column; min-height: 100vh; }
+.stage { flex: 1; display: grid; place-items: center; padding: 20px; }
+.phone { width: 390px; height: 844px; border-radius: 46px; background: var(--canvas); box-shadow: 0 0 0 10px #111, 0 30px 80px rgba(0,0,0,.3); overflow: hidden; position: relative; display: flex; flex-direction: column; }
+.status { height: 44px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 28px; font-size: 14px; font-weight: 600; }
+@media (max-width: 500px) { body { background: var(--canvas); } .stage { padding: 0; display: flex; } .phone { width: 100%; height: calc(100vh - 31px); border-radius: 0; box-shadow: none; flex: 1; } .status { display: none; } }
+.screen { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.bar { flex: none; height: 56px; display: flex; align-items: center; gap: 2px; padding: 0 6px; }
+.bar .title { flex: 1; min-width: 0; padding: 0 8px; }
+.bar .title b { display: block; font-size: 18px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar .title small { display: block; color: var(--text-3); font-size: 12.5px; margin-top: -2px; }
+.ib { position: relative; width: 44px; height: 44px; border-radius: 22px; display: grid; place-items: center; flex: none; }
+.ib:active { background: var(--hover); }
+.badge { position: absolute; top: 5px; right: 4px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--amber); color: #fff; font-size: 11px; font-weight: 700; line-height: 17px; text-align: center; }
+.scroll { flex: 1; overflow-y: auto; padding-bottom: 24px; }
+.new { display: flex; align-items: center; gap: 10px; margin: 2px 12px 8px; height: 46px; padding: 0 14px; border-radius: 14px; background: var(--surface); box-shadow: var(--shadow-card); color: var(--text-3); }
+.new input { flex: 1; min-width: 0; border: 0; outline: none; background: none; font-size: 15px; }
+.chips { padding: 0 12px 4px; flex-wrap: nowrap; overflow-x: auto; }
+.screen .sec { padding: 16px 16px 6px; }
+.tcard { display: block; width: calc(100% - 24px); margin: 0 12px 8px; padding: 12px 14px; border-radius: 14px; background: var(--surface); box-shadow: var(--shadow-card); }
+.tcard .l1 { display: flex; align-items: center; gap: 8px; }
+.tcard .tt { flex: 1; min-width: 0; font-weight: 650; font-size: 15px; }
+.tcard .l2 { display: flex; align-items: center; gap: 8px; margin-top: 5px; font-size: 13.5px; color: var(--text-2); }
+.tcard .l2 .what { flex: 1; min-width: 0; }
+.tcard .l2 .what.red { color: var(--red); }
+.tcard.done, .tcard.dropped { background: transparent; box-shadow: none; padding: 8px 14px; }
+.tcard.done .tt, .tcard.dropped .tt { font-weight: 500; color: var(--text-3); }
+.stub { margin: 12px; padding: 14px; border-radius: 14px; background: var(--surface); color: var(--text-3); font-size: 13.5px; line-height: 1.7; }
+.row-list { margin: 0 12px 12px; border-radius: 16px; background: var(--surface); box-shadow: var(--shadow-card); overflow: hidden; }
+.frow { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 14px; min-height: 52px; }
+.frow + .frow { border-top: 1px solid var(--line); }
+.frow .k { width: 64px; flex: none; color: var(--text-3); font-size: 13px; }
+.frow .v { flex: 1; min-width: 0; font-size: 15px; }
+.frow .v.ph { color: var(--text-3); }
+.frow .v.red { color: var(--red); }
+.frow .go { color: var(--text-3); }
+.head { padding: 2px 16px 10px; }
+.head .tt { font-size: 22px; font-weight: 700; line-height: 1.3; }
+.head .meta { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--text-3); font-size: 12.5px; flex-wrap: wrap; }
+.head .bar-prog { width: 90px; }
+.box { margin: 0 12px 12px; padding: 10px 14px; border-radius: 16px; background: var(--surface); box-shadow: var(--shadow-card); }
+.box h3 { margin: 2px 0 4px; font-size: 13px; color: var(--text-3); font-weight: 600; }
+.crit { padding: 10px 0; }
+.crit .ctext { flex: 1; min-width: 0; font-size: 15px; }
+.box-check { width: 24px; height: 24px; }
+.add { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 0 4px; color: var(--accent); font-size: 14.5px; border-top: 1px solid var(--line); }
+.notice { margin: 0 12px 12px; }
+.actionbar { flex: none; display: flex; gap: 8px; padding: 10px 12px 14px; background: var(--canvas); border-top: 1px solid var(--line); }
+.actionbar .btn { flex: 1; height: 46px; border-radius: 12px; font-size: 15px; }
+.sheet-back { position: absolute; inset: 0; background: rgba(0,0,0,.32); z-index: 30; display: flex; align-items: flex-end; }
+@media (max-width: 500px) { .sheet-back { position: fixed; } }
+.sheet { width: 100%; max-height: 88%; overflow-y: auto; background: var(--canvas); border-radius: 22px 22px 0 0; padding: 8px 16px 22px; }
+.sheet .grab { width: 36px; height: 5px; border-radius: 3px; background: var(--line-strong); margin: 0 auto 10px; }
+.sheet h2 { margin: 0 0 6px; font-size: 17px; }
+.sheet p { color: var(--text-2); margin: 0 0 12px; font-size: 14px; }
+.sheet .field-input { font-size: 16px; padding: 11px 12px; border-radius: 12px; }
+.sheet .foot { display: flex; gap: 8px; margin-top: 14px; }
+.sheet .foot .btn { flex: 1; height: 46px; border-radius: 12px; }
+.opt { display: flex; align-items: center; gap: 10px; width: 100%; padding: 13px 6px; font-size: 15px; }
+.opt + .opt { border-top: 1px solid var(--line); }
+.opt.on::after { content: '✓'; margin-left: auto; color: var(--accent); font-weight: 700; }
+.toast { bottom: 110px; }
+.tcard .l3 { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
+.sec-h { display: flex; align-items: center; gap: 8px; justify-content: space-between; padding: 14px 18px 6px; font-size: 13px; font-weight: 650; color: var(--text-3); }
+.head .owner { font-size: 12.5px; }
+.crit .na-btn { margin-left: auto; }
+.sheet .seg button { height: 36px; font-size: 14px; }
+.head .meta button { display: inline-flex; align-items: center; color: var(--text-3); }
+.sheet .editor { min-height: 0; font-size: 14px; }
+.proto-bar { white-space: nowrap; }
+</style>
+</head>
+<body>
+<div class="proto-bar"><b>原型</b><span class="sp"></span><button data-act="lead-create" title="模拟你在领航里说「帮我建个任务」">模拟领航建任务 ▸</button><button data-act="reset">重置</button></div>
+<div class="stage"><div class="phone">
+  <div class="status"><span>17:52</span><span>●●● 5G</span></div>
+  <div class="screen" id="screen"></div>
+  <div id="layer"></div>
+</div></div>
+<script src="shared.js"></script>
+<script>
+const { esc, icon, md } = TM;
+const $ = sel => document.querySelector(sel);
+let project = '';
+const unfolded = new Set();
+let sheet = null;
+const stack = [];
+
+const route = () => { const [name, id] = location.hash.replace(/^#/, '').split('/'); return { name: name || 'tasks', id }; };
+const go = hash => { sheet = null; stack.push(location.hash.replace(/^#/, '') || 'tasks'); location.hash = hash; };
+const back = () => { sheet = null; location.hash = stack.pop() || (route().name === 'task' ? 'tasks' : 'home'); };
+
+function render() {
+  const r = route(), n = TM.waitingCount();
+  let html = '';
+  if (r.name === 'home') {
+    html = `<div class="bar"><div class="title"><b>CoderFleet ▾</b></div><button class="ib">${icon('search', 21)}</button>
+        <button class="ib" data-go="tasks" aria-label="任务">${icon('tasks', 22)}${n ? `<span class="badge">${n}</span>` : ''}</button>
+        <button class="ib">${icon('spark', 21)}</button><button class="ib">${icon('compose', 20)}</button></div>
+      <div class="scroll"><div class="stub">这里是现有的对话列表，原样不变。<br>任务模块只在顶栏多了一个「任务」图标（角标 = 等你决定的件数），点它进入。</div></div>`;
+  } else if (r.name === 'task' && TM.task(r.id)) {
+    html = detail(TM.task(r.id));
+  } else {
+    const card = t => { const p = TM.progress(t), closed = t.status === 'done' || t.status === 'dropped', last = TM.lastProgress(t);
+      return `<button class="tcard ${t.status}" data-go="task/${t.id}"><div class="l1"><span class="tt">${esc(t.title)}</span>${p.all ? `<span class="prog">${p.done}/${p.all}</span>` : ''}</div>
+        ${closed ? '' : `<div class="l2"><span class="what">${last ? esc(TM.plain(last.text)) : '<span style="color:var(--text-3)">还没有进展</span>'}</span>${TM.dispatchTag(t)}</div>`}</button>`; };
+    html = `<div class="bar"><button class="ib" data-act="back" aria-label="返回">${icon('back', 22)}</button><div class="title"><b>任务</b><small>${n} 件等你决定 · ${TM.state.tasks.filter(t => t.status === 'stuck').length} 件卡住了</small></div></div>
+      <label class="new">${icon('plus', 18)}<input id="new-title" data-keep="new-title" placeholder="新任务：写个主题，回车建好" enterkeyhint="done"></label>
+      <div class="chips"><button class="chip${!project ? ' on' : ''}" data-project="">全部</button>${TM.PROJECTS.map(p => `<button class="chip${project === p ? ' on' : ''}" data-project="${p}">${p}</button>`).join('')}</div>
+      <div class="scroll">${TM.grouped(project).map(g => {
+        if (g.folded) { const o = unfolded.has(g.key); return !g.items.length ? '' : `<button class="sec ${g.key}" data-fold="${g.key}">${icon(o ? 'down' : 'chevron', 12)} ${g.label} ${g.items.length}</button>${o ? g.items.map(card).join('') : ''}`; }
+        if (!g.items.length && (g.key === 'doing' || g.key === 'todo')) return '';
+        return `<div class="sec ${g.key}">${g.label} ${g.items.length}</div>${g.items.length ? g.items.map(card).join('') : `<div class="empty" style="padding:0 16px">没有${g.label}的任务</div>`}`;
+      }).join('')}</div>`;
+  }
+  TM.redraw($('#screen'), html);
+  renderSheet();
+}
+
+function detail(t) {
+  const p = TM.progress(t);
+  const head = (title, btn = '') => `<div class="sec-h"><span>${title}</span>${btn}</div>`;
+  const edit = f => `<button class="btn sm ghost" data-act="edit" data-f="${f}">${icon('edit', 13)} 编辑</button>`;
+  const mdBox = (f, sec) => `<div class="box" id="sec-${sec}">${t[f].trim() ? `<div class="md">${md(t[f], f === 'standard')}</div>` : '<div class="md-empty">还没写。点「编辑」随便写。</div>'}</div>`;
+  return `<div class="bar"><button class="ib" data-act="back" aria-label="返回">${icon('back', 22)}</button><div class="title"><b>任务</b></div></div>
+    <div class="scroll">
+      <div class="head"><div class="hint-line">主题</div><button class="tt" data-act="edit-title" style="text-align:left">${esc(t.title)}</button>
+        <div class="meta"><button data-act="status">${TM.pill(t.status)} ▾</button><button class="chip" data-act="project" style="height:22px">${t.project ? esc(t.project) : '没有项目'} ▾</button>${TM.sourceTag(t)}${p.all ? `<span class="bar-prog"><i style="width:${p.done / p.all * 100}%"></i></span><span>${p.done}/${p.all}</span>` : ''}</div></div>
+      ${head('目标', edit('goal'))}${mdBox('goal', 'goal')}
+      ${head('验收标准' + (p.all ? ' ' + p.done + '/' + p.all : ''), edit('standard'))}${mdBox('standard', 'standard')}
+      ${head('派发', `<button class="btn sm" data-act="dispatch">${icon('send', 13)} 派发</button>`)}<div class="box" id="sec-dispatch">${TM.dispatchList(t)}</div>
+      ${head('进展', '<span class="hint-line">执行者在做的过程中汇报</span>')}<div class="box" id="sec-progress">${TM.progressList(t)}</div>
+      ${head('记录')}<div class="box">${TM.logList(t)}</div>
+    </div>`;
+}
+
+/* ── Bottom sheets: every edit on the phone goes through one ── */
+function renderSheet() {
+  const L = $('#layer'); const t = TM.task(route().id);
+  if (!sheet || !t) { L.innerHTML = ''; return; }
+  if (L.querySelector(`.sheet[data-kind="${sheet.kind}"]`) && sheet.kind !== 'status') return; // keep what is typed in an open sheet
+  const foot = (label, act = 'save') => `<div class="foot"><button class="btn" data-act="close">取消</button><button class="btn ink" data-act="${act}">${label}</button></div>`;
+  const area = (value, ph, rows = 7) => `<textarea class="editor" id="f-text" rows="${rows}" placeholder="${ph}">${esc(value)}</textarea>`;
+  let body = '';
+  switch (sheet.kind) {
+    case 'title': body = `<h2>主题</h2><input class="field-input" id="f-text" value="${esc(t.title)}">${foot('保存')}`; break;
+    case 'goal': body = `<h2>目标</h2>${area(t.goal, '随便写，支持 Markdown')}<p class="hint-line" style="margin-top:6px">Markdown，格式随意</p>${foot('保存')}`; break;
+    case 'standard': body = `<h2>验收标准</h2>${area(t.standard, '写 - [ ] 就是一条能勾的标准')}<p class="hint-line" style="margin-top:6px">写成 <code>- [ ] 某件事</code> 就能勾；别的随便写</p>${foot('保存')}`; break;
+    case 'dispatch': body = `<h2>派发</h2><p>派给谁都行，负责人仍然是你。对方会拿到这几个工具：${TM.TOOLS.join('、')}；交回结果后，状态还是由你来改。</p>
+      <div class="seg" data-seg="to" style="margin-bottom:12px">${TM.TARGETS.map((x, i) => `<button type="button" class="${i ? '' : 'on'}" data-v="${x.id}">${x.kind === '会话' ? '会话：' : ''}${esc(x.name)}</button>`).join('')}</div>
+      ${area('**' + t.title + '**' + (t.goal.trim() ? '\n\n' + t.goal : ''), '交代：随便写，支持 Markdown', 5)}${foot('派出去')}`; break;
+    case 'sim-progress': body = `<h2>模拟汇报进展（原型用）</h2><p>真实产品里，执行者用「写进展」工具汇报，署它的名字。不会改状态。</p>${area('做了一半：桌面端好了，在改手机端。', '', 3)}${foot('汇报')}`; break;
+    case 'return': body = `<h2>模拟交回（原型用）</h2><p>真实产品里，这是执行者做完交回来的结果。交回不会改状态。</p>${area('做完了，等你看。', '', 3)}${foot('交回')}`; break;
+    case 'status': body = '<h2>状态</h2>' + TM.ORDER.map(s => `<button class="opt${t.status === s ? ' on' : ''}" data-act="set-status" data-s="${s}">${TM.pill(s)}</button>`).join('')
+      + (t.status === 'dropped' ? `<button class="opt" data-act="remove" style="color:var(--red)">${icon('trash', 16)} 删除任务…</button>` : ''); break;
+    case 'project': body = '<h2>项目</h2>' + [...TM.PROJECTS.map(p => [p, p]), ['', '没有项目']].map(([v, l]) => `<button class="opt${t.project === v ? ' on' : ''}" data-act="set-project" data-p="${v}">${l}</button>`).join(''); break;
+    case 'remove': body = `<h2>删除「${esc(t.title)}」？</h2><p>删除后找不回来，记录也一起删掉。</p><div class="foot"><button class="btn" data-act="close">取消</button><button class="btn danger" data-act="remove-yes">删除</button></div>`; break;
+  }
+  L.innerHTML = `<div class="sheet-back" data-act="close-back"><div class="sheet" data-kind="${sheet.kind}" role="dialog"><div class="grab"></div>${body}</div></div>`;
+}
+const open = (kind, extra = {}) => { sheet = { kind, ...extra }; $('#layer').innerHTML = ''; renderSheet(); const f = $('#f-text'); if (f && kind !== 'dispatch' && kind !== 'return' && kind !== 'sim-progress') { f.focus(); f.setSelectionRange?.(f.value.length, f.value.length); } };
+const close = () => { sheet = null; renderSheet(); };
+
+let toastTimer;
+function toast(text) { clearTimeout(toastTimer); let el = $('.toast'); if (!el) { el = document.createElement('div'); el.className = 'toast'; document.body.append(el); } el.textContent = text; toastTimer = setTimeout(() => el.remove(), 2000); }
+
+function save() {
+  const id = route().id, A = TM.actions, v = $('#f-text').value, kind = sheet.kind;
+  if (kind === 'title' && !v.trim()) { toast('主题不能空着'); return; }
+  if ((kind === 'dispatch' || kind === 'sim-progress') && !v.trim()) { toast(kind === 'dispatch' ? '写几句交代' : '写一句进展'); return; }
+  const to = kind === 'dispatch' ? $('.sheet [data-seg="to"] .on').dataset.v : null, did = sheet.d;
+  sheet = null;
+  if (kind === 'title') A.setTitle(id, v);
+  else if (kind === 'goal' || kind === 'standard') A.setText(id, kind, v);
+  else if (kind === 'dispatch') { A.dispatch(id, to, v); toast('派给 ' + TM.target(to).name + '，负责人还是你'); }
+  else if (kind === 'sim-progress') { A.simulateProgress(id, did, v); toast('执行者汇报了进展'); }
+  else if (kind === 'return') { A.simulateReturn(id, did, v); toast('交回了。状态没变，由你来改'); }
+  render();
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  if (e.target.id === 'new-title') { const title = e.target.value; if (!title.trim()) return; e.target.value = ''; e.target.blur(); go('task/' + TM.actions.create(title, project)); toast('建好了，状态是「待开始」'); }
+  else if (e.target.id === 'f-text' && e.target.tagName === 'INPUT') save();
+});
+document.addEventListener('click', e => {
+  const s = e.target.closest('[data-seg] button'); if (s) { s.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === s)); return; }
+  const el = e.target.closest('[data-go],[data-act],[data-project],[data-fold],[data-box]');
+  if (!el) return;
+  const d = el.dataset, id = route().id, A = TM.actions;
+  if (d.go) { go(d.go); return; }
+  if (d.box !== undefined) { A.toggleBox(id, Number(d.box)); return; }
+  if (d.project !== undefined && !d.act) { project = d.project; render(); return; }
+  if (d.fold) { unfolded.has(d.fold) ? unfolded.delete(d.fold) : unfolded.add(d.fold); render(); return; }
+  switch (d.act) {
+    case 'back': back(); break;
+    case 'lead-create': go('task/' + A.demoLeadCreate()); toast('领航建好了任务（模拟）'); break;
+    case 'reset': sheet = null; project = ''; unfolded.clear(); stack.length = 0; A.reset(); location.hash = 'tasks'; break;
+    case 'close': close(); break;
+    case 'close-back': if (e.target === el) close(); break;
+    case 'save': save(); break;
+    case 'edit-title': open('title'); break;
+    case 'edit': open(d.f); break;
+    case 'status': open('status'); break;
+    case 'project': open('project'); break;
+    case 'dispatch': open('dispatch'); break;
+    case 'sim-return': open('return', { d: d.d }); break;
+    case 'sim-progress': open('sim-progress', { d: d.d }); break;
+    case 'recall': A.recall(id, d.d); toast('收回了'); break;
+    case 'set-status': sheet = null; A.setStatus(id, d.s); break;
+    case 'set-project': sheet = null; A.setProject(id, d.p); break;
+    case 'remove': open('remove'); break;
+    case 'remove-yes': sheet = null; A.remove(id); stack.length = 0; location.hash = 'tasks'; toast('删掉了'); break;
+  }
+});
+window.addEventListener('hashchange', () => { sheet = null; render(); });
+TM.on(render);
+render();
+</script>
+</body>
+</html>
