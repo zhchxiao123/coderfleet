@@ -1188,6 +1188,11 @@ input[type=time], input[type=number] {
 /* One line, cut with …, only where the row is one line (the flow, a panel card's head); elsewhere (领航's words, the drawer) the name wraps. */
 .lead-flow .lead-ref .name, .lead-panel-card .head .lead-ref .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-flow + .assistant, .lead-flow + .lead-said, .lead-flow + .lead-quiet { margin-top: -4px; }
+/* A message's time (lead.js `stamp`): last on its head, never cut or wrapped; on the user's side a line above the bubble, as .user-label. */
+.lead-time { flex: none; font-size: 11.5px; font-weight: 400; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lead-flow .lead-time { margin-left: 3px; }
+.lead-receipt .t1 .lead-time { margin-left: 2px; }
+.user-msg > .lead-time { margin-bottom: -2px; }
 .lead-note .what { color: var(--text-2); overflow-wrap: anywhere; min-width: 0; }
 .lead-note .what b { font-weight: 560; }
 .lead-note.undone .what { text-decoration: line-through; color: var(--text-3); }
@@ -1380,7 +1385,7 @@ input[type=time], input[type=number] {
 .lead-replying .x:hover { background: var(--hover); color: var(--text); }
 .send.reply { width: auto; padding: 0 13px; border-radius: 17px; font-size: 12.5px; font-weight: 600; }
 /* An answer to a card says which card it answers on a line right under its bubble, outside it, one line however narrow. */
-.lead-reply-to { display: flex; align-items: center; gap: 5px; max-width: min(560px, 85%); border: 0; background: none; padding: 0; color: var(--text-3); font-size: 12px; white-space: nowrap; }
+.lead-reply-to { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: min(560px, 85%); border: 0; background: none; padding: 0; color: var(--text-3); font-size: 12px; white-space: nowrap; }
 .lead-reply-to:hover { color: var(--accent); }
 .lead-reply-to .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .user-msg > .bubble + .lead-reply-to { margin: -4px 15px 0; }
