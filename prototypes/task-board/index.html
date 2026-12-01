@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>原型 · CoderFleet 任务</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+body { background: var(--sidebar); }
+.wrap { max-width: 1500px; margin: 0 auto; padding: 20px 24px 40px; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+.lead { color: var(--text-2); margin: 0 0 14px; }
+.cols { display: grid; grid-template-columns: 1fr 430px; gap: 18px; align-items: start; }
+.frame { background: #fff; border-radius: 14px; box-shadow: var(--shadow-float); overflow: hidden; }
+.frame .cap { display: flex; gap: 8px; align-items: center; padding: 8px 12px; font-size: 12.5px; color: var(--text-3); border-bottom: 1px solid var(--line); }
+.frame .cap a { color: var(--accent); margin-left: auto; }
+iframe { display: block; width: 100%; border: 0; }
+ol { padding-left: 20px; margin: 6px 0; } li { margin: 4px 0; }
+.try { background: #fff; border-radius: 14px; box-shadow: var(--shadow-card); padding: 14px 18px; margin-bottom: 18px; }
+.try h2 { font-size: 15px; margin: 0 0 4px; }
+.try .n { color: var(--text-3); font-size: 12.5px; }
+@media (max-width: 1100px) { .cols { grid-template-columns: 1fr; } .desk { display: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>CoderFleet · 任务（可点击原型）</h1>
+  <p class="lead">一个任务 = 目标 + 完成标准 + 关联的多个对话。列表先露出「等你决定」「卡住了」，每条写清下一步做什么、谁来做。全是假数据，不连后端；两边共用一份状态，在一边点了，另一边跟着变。</p>
+  <div class="try">
+    <h2>试用路径（约 3 分钟）</h2>
+    <ol>
+      <li><b>一眼看清</b>：任务列表最上面是「等你决定 2」「卡住了 2」，每条右边是谁来做（黑底 = 你，蓝 = 领航，灰 = 账号）。</li>
+      <li><b>修复双端消息时间</b>：打开它。3 个对话里 2 个已停，但上方写着「任务没完成」——还差合并、核对和手机端验收。</li>
+      <li><b>跳回卡片</b>：点「去合并卡片」→ 回到对话「手机端消息时间时区」里那张合并卡片（会闪一下）→ 点「合并」。左边/手机上的任务下一步立刻变成 claude-2 核对。</li>
+      <li><b>快进一步</b>（顶上黄条）：claude-2 核对完 → 下一步变成「你在手机端验收」。在手机上点「看过了，没问题」→ 任务进「已完成」。也可以点「有问题」打回，看它回到进行中。</li>
+      <li><b>从对话建任务</b>：对话里点「给启动流程补上集成测试」→「建任务」，完成标准已从对话里的「做完的标准」填好。</li>
+      <li><b>关联到已有任务</b>：打开「看看昨天的提交有没有问题」→「关联到任务」→ 选「修复双端消息时间」（它发现了跨年 bug）。</li>
+    </ol>
+    <div class="n">想从头再来，点黄条上的「重置」。单独打开：<a href="desktop.html">desktop.html</a>（宽屏）· <a href="mobile.html">mobile.html</a>（手机或窄窗口）。</div>
+  </div>
+  <div class="cols">
+    <div class="frame desk"><div class="cap">桌面端<a href="desktop.html" target="_blank">单独打开 ↗</a></div><iframe src="desktop.html#task/t1" style="height:860px"></iframe></div>
+    <div class="frame"><div class="cap">手机端<a href="mobile.html" target="_blank">单独打开 ↗</a></div><iframe src="mobile.html#home" style="height:930px"></iframe></div>
+  </div>
+</div>
+</body>
+</html>
