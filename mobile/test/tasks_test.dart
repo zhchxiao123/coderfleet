@@ -372,12 +372,37 @@ void main() {
     expect(calls(backend, 'POST', path).last['body'], {'target': {'kind': 'account', 'project': 'coderfleet', 'account': 'codex-2'}, 'brief': '只看开关的部分', 'branch': false});
     expect(find.text('独立分支'), findsNothing);
     expect(find.text('在做'), findsOneWidget);
+    // A status the user picked (等你决定) stays when the work starts.
+    expect(find.descendant(of: find.byType(TaskScreen), matching: find.text('等你决定')), findsOneWidget);
 
     await tester.tap(find.text('收回'));
     await settle(tester, 3);
     final dispatch = (backend.tasks!.firstWhere((item) => item['id'] == task['id'])['dispatches'] as List).last as Map;
     expect(calls(backend, 'POST', 'taskboard/${task['id']}/dispatches/${dispatch['id']}/recall'), hasLength(1));
     expect(find.text('收回了'), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('a task still 待开始 shows 进行中 once a dispatch has started it; a refused one leaves it 待开始', (tester) async {
+    final backend = await openTasks(tester);
+    await openTask(tester, backend, '写周报模板');
+    Finder page(String text) => find.descendant(of: find.byType(TaskScreen), matching: find.text(text));
+    expect(page('待开始'), findsOneWidget);
+    backend.dispatchRefusal = '这个对话已经不在了';
+    await tester.tap(find.widgetWithText(TextButton, '派发'));
+    await settle(tester, 2);
+    expect(find.textContaining('待开始的任务会变成「进行中」'), findsOneWidget);
+    await tester.tap(find.text('coderfleet · codex-2'));
+    await tester.pump();
+    await tester.tap(find.text('派出去'));
+    await settle(tester, 3);
+    expect(page('待开始'), findsOneWidget, reason: 'not sent, not started');
+    await tester.tap(find.text('再改改'));
+    await settle(tester, 2);
+    await tester.tap(find.text('派出去'));
+    await settle(tester, 3);
+    expect(page('进行中'), findsOneWidget);
+    expect(page('待开始'), findsNothing);
     await teardown(tester);
   });
 

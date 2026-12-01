@@ -547,7 +547,7 @@
     const box = h('div.tb-who-list' + (choices.length > 8 ? '.fixed' : ''), { role: 'listbox', 'aria-label': '派给谁' });
     const brief = h('textarea.tb-editor.tb-brief', { rows: 8, spellcheck: false, placeholder: '交代：随便写，支持 Markdown' });
     brief.value = '**' + task.title + '**' + (task.goal.trim() ? '\n\n' + task.goal : '');
-    const sheet = CF.sheet({ title: '派发', subtitle: '派给谁都行，负责人仍然是你。对方会拿到这几个工具：读任务、写进展、勾验收标准、交回结果；交回结果后，状态还是由你来改。' }, () => [
+    const sheet = CF.sheet({ title: '派发', subtitle: '派给谁都行，负责人仍然是你。对方会拿到这几个工具：读任务、写进展、勾验收标准、交回结果。对方开始做了，待开始的任务会变成「进行中」；交回结果后，状态还是由你来改。' }, () => [
       choices.length ? h('div.field', h('span', '派给'), h('div.tb-who', h('label.tb-who-search', CF.icon('search', 13), search), box))
         : h('p.tb-note', '没有能派的：先建个项目，给它加上账号。'),
       choices.length ? branchField : null,

@@ -23,7 +23,7 @@ import { Lifecycle } from './lifecycle.js';
 import { label as ruleLabel, nextAfter, parseRule, ScheduleError, Schedules, type Run, type Schedule } from './schedules.js';
 import { ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
-import { applyLine, briefFor, checklist, projectSummary, readReports, snapshot, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
+import { applyLine, briefFor, dispatchOfPrompt, checklist, projectSummary, readReports, snapshot, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
@@ -638,7 +638,18 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       jobs.patch(conversation.id, ['working', 'waiting', 'review'], { state: 'working', phase: undefined, reason: undefined, error: undefined, mergeError: undefined, ...(by.role === 'accept' ? { accepting: true } : {}), ...(system ? {} : { round: 0, review: undefined }) });
     }
     await runner.launch(turn, job ? { cwd: job.directory, preamble: by.jobStart ? preamble(job, turns.length > 0) : '' } : by.answer ? { preamble: ANSWER_NOTE } : moved ? { preamble: moved } : {});
+    // A task's brief now runs (also one that waited as a follow-up): its task, if still 待开始, is 进行中.
+    dispatchStarted(dispatchOfPrompt(turn.prompt));
     return turn;
+  };
+
+  /** The work of dispatch `dispatchId` has started in its conversation: see TaskBoard.started. */
+  const dispatchStarted = (dispatchId: string): void => {
+    if (!dispatchId) return;
+    const task = taskboard.list().find(item => item.dispatches.some(entry => entry.id === dispatchId));
+    if (!task) return;
+    try { taskboard.started(task.id, dispatchId); }
+    catch (error) { console.error('Task not marked started:', task.id, dispatchId, message(error)); }
   };
 
   /** Starts the next follow-up of conversations whose turn has ended. */
@@ -858,7 +869,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const images = handOver(target.name, attachments);
       const task = taskboard.create({ title: fallbackTitle(words), project: projectId, goal: words, standard: '', by: '领航' });
       try {
-        const { dispatch, turnId, branchReason } = await dispatchTask(task.id, { kind: 'account', project: projectId, account }, words, { branch: mode.job, by: '领航', answer: mode.answer, images });
+        // Not in auto mode: 领航 answers this conversation's approvals itself, held to the fixed rules (a branch still runs in auto).
+        const { dispatch, turnId, branchReason } = await dispatchTask(task.id, { kind: 'account', project: projectId, account }, words, { branch: mode.job, by: '领航', answer: mode.answer, images, auto: false });
         return { conversationId: dispatch.conversationId ?? '', turnId, job: dispatch.branch === true, reason: branchReason ?? '' };
       } catch (error) {
         // Nothing started: the task is not left behind either.
@@ -868,7 +880,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     },
   });
 
-  // 任务: the task board. The App, the phone and 领航 all go through `taskboard`; a status is only ever what the user picks.
+  // 任务: the task board. The App, the phone and 领航 all go through `taskboard`; a status is what the user picks,
+  // except that a task still 待开始 turns 进行中 once a dispatch of it has started (dispatchStarted).
   const taskCall = <T>(run: () => T): T => {
     try { return run(); } catch (error) {
       if (error instanceof TaskError) throw new HttpError(409, error.message);
@@ -950,8 +963,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     try {
       writeChannel(project(conversation.projectId).path, saved, dispatch);
       const last = turnsOf(conversation.id).findLast(turn => !turn.checkRound && !turn.role);
-      const sent = await sendMessage(conversation, { prompt: briefFor(saved, dispatch, containerPath('').replace(/\/$/, '')), model: last?.requestedModel ?? '', images: options.images ?? [], auto: options.auto ?? last?.auto === true, job: branch, answer: !branch && options.answer === true });
+      // A conversation opened for the dispatch runs in auto mode (its tools run without asking for each one;
+      // the machine helper still asks for itself); a conversation handed the work keeps its own last choice.
+      const auto = options.auto ?? (fresh || last?.auto === true);
+      const sent = await sendMessage(conversation, { prompt: briefFor(saved, dispatch, containerPath('').replace(/\/$/, '')), model: last?.requestedModel ?? '', images: options.images ?? [], auto, job: branch, answer: !branch && options.answer === true });
       turnId = sent.delivered === 'queued' ? '' : text(sent.turn.id);
+      // Taken into the running turn: started now. A new turn was marked by startTurn; a queued one is marked when it starts.
+      if (sent.delivered === 'message') dispatchStarted(dispatch.id);
     } catch (error) {
       taskboard.undispatch(task.id, dispatch.id, message(error));
       if (fresh && !turnsOf(conversation.id).length) store.deleteConversation(conversation.id);

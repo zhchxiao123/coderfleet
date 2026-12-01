@@ -304,6 +304,9 @@ class FakeBackend {
           if (branch) 'branch': true,
           if (branch) 'job': {'state': 'working', 'phase': '', 'review': '', 'reason': '', 'accepting': false, 'branch': 'cf/task-$id'}});
         _logTask(task, '派给 $name${branch ? '（在独立分支上做）' : ''}');
+        // Like the backend: work started in a conversation turns a task still 待开始 into 进行中 (here every account
+        // or conversation dispatch starts at once; 领航 is told, which is not a start).
+        if (target['kind'] != 'lead' && task['status'] == 'todo') task['status'] = 'doing';
         return _json(_taskView(task));
       case ('POST', ['taskboard', final id, 'dispatches', final dispatch, 'recall']) when tasks != null:
         final task = _task(id)!;
