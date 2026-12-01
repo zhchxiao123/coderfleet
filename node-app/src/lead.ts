@@ -8,6 +8,9 @@
 // lines and the event. Events are handled one at a time. What the thread says was done is
 // written by this code after the action succeeded, never by the model.
 //
+// Before anything reaches a conversation an intent is written; after a restart, one whose end was not written is handed to
+// the user as a recheck card and its conversation paused, never judged or done again (`carry`, `handOver`, `paused`).
+//
 // In the backend's state directory:
 // lead/thread.jsonl  the thread, one item a line, only appended to
 // lead/state.json    switch, rules, conversations the user keeps, handled events, the user's words not yet answered
@@ -36,7 +39,8 @@ export const leadUploads = (stateDirectory: string): string => join(stateDirecto
 
 export interface Rule { readonly id: string; readonly text: string; /** Also enforced in code: cannot be removed. */ readonly fixed?: boolean }
 
-export type AskKind = 'approval' | 'question' | 'finished' | 'job' | 'failed';
+/** `recheck`: 领航 did not get to know whether something it set out to do happened (a restart, or no receipt); only the user closes it. */
+export type AskKind = 'approval' | 'question' | 'finished' | 'job' | 'failed' | 'recheck';
 /** A question on a card: a conversation's own (AskUserQuestion), or one of several things 领航 hands over at once, with its view (`lean`). */
 /** Who answered a card in 领航's thread: the user on the card, or 领航 passing on what the user said to it. */
 export type Answerer = 'user' | 'lead';
@@ -47,7 +51,8 @@ interface Base { readonly id: string; readonly at: string; readonly run?: string
 export interface Evidence { readonly command: string; readonly output: string }
 export interface Did extends Base {
   readonly type: 'did';
-  readonly action: 'approve' | 'answer' | 'reply' | 'accept' | 'stop' | 'start';
+  /** `send`: words the user had 领航 pass on; the conversation shows them as the user's. */
+  readonly action: 'approve' | 'answer' | 'reply' | 'accept' | 'stop' | 'start' | 'send';
   readonly conversationId: string; readonly conversation: string; readonly projectId: string;
   readonly turnId: string;
   /** The tool call an approval let through. */
@@ -60,6 +65,29 @@ export interface Did extends Base {
   readonly attachments?: readonly string[];
   /** Whether it can still be taken back: `stop` ends the turn it started or let go on. */
   readonly undo: '' | 'stop';
+  /** The intent it carries out (`Intent.key`); not on lines written before intents were kept. */
+  readonly intent?: string;
+}
+/** What an intent is about, in the words its recheck card uses. */
+export type IntentAction = 'approve' | 'answer' | 'reply' | 'accept' | 'send' | 'stop' | 'start' | 'card';
+/**
+ * Written before 领航 does anything that reaches a conversation, so that after a restart nothing is done twice and nothing done goes
+ * unrecorded: an intent without its `did` (or, for a card, a `resolved` of that card), `failed` or recheck card is handed to the user.
+ * It carries what the card shows, so handing it over needs nothing from the host.
+ */
+export interface Intent extends Base {
+  readonly type: 'intent';
+  /** `<event key>#<action>#<n>` or `u:<the user's line>#<action>#<n>`: n counts the intents before it with that start. */
+  readonly key: string;
+  readonly action: IntentAction;
+  /** The event or the user's line (`u:<id>`) it came from. */
+  readonly origin: string;
+  readonly conversationId: string; readonly conversation: string; readonly projectId: string;
+  readonly turnId: string;
+  /** The card answered (`card`). */
+  readonly card?: string;
+  /** What was to be said or decided. */
+  readonly said: string;
 }
 export interface Ask extends Base {
   readonly type: 'ask';
@@ -84,9 +112,13 @@ export interface Ask extends Base {
   readonly evidence: readonly Evidence[];
   /** The files of the turn it is about (`turnFiles`), relative to the project. */
   readonly files?: readonly string[];
+  /** A recheck card: the intent it hands over. */
+  readonly intent?: string;
 }
 export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readonly text: string; readonly conversationId?: string; readonly conversation?: string; readonly attachments?: readonly string[] })
-  | Did | Ask
+  | Did | Ask | Intent
+  /** An intent that plainly did not happen (`failed`), or whose outcome is not known (`unsettled`: delivered, not confirmed). */
+  | (Base & { readonly type: 'failed' | 'unsettled'; readonly key: string; readonly error: string })
   /** A finished turn 领航 read and found nothing in for the user. */
   | (Base & { readonly type: 'seen'; readonly conversationId: string; readonly conversation: string; readonly projectId: string; readonly turnId: string; readonly files?: readonly string[] })
   /**
@@ -160,6 +192,8 @@ export interface LeadHost {
 }
 
 export class LeadError extends Error {}
+/** An action whose outcome is not known: its intent is handed to the user, and the run that tried it ends without another word. */
+class UnsettledError extends Error {}
 
 export const ALLOW = '批准';
 export const DENY = '拒绝';
@@ -188,7 +222,28 @@ const TEXT_READ = 40_000;
 const THREAD_SHOWN = 200;
 /** Conversations listed as being followed: every one that waits or runs, then the latest that stopped. */
 const WATCHED_SHOWN = 12;
-const WAITS: Record<AskKind, string> = { approval: '等你 · 要你批一个操作', question: '等你 · 有问题要你答', finished: '等你 · 有事要你定', job: '等你 · 一件活要你定', failed: '等你 · 这一轮失败了' };
+const WAITS: Record<AskKind, string> = { approval: '等你 · 要你批一个操作', question: '等你 · 有问题要你答', finished: '等你 · 有事要你定', job: '等你 · 一件活要你定', failed: '等你 · 这一轮失败了', recheck: '等你 · 有件事要你看一眼' };
+/** Thread lines kept only to find intents after a restart: never shown, never in the model's material. */
+const BOOKKEEPING: ReadonlySet<LeadItem['type']> = new Set(['intent', 'failed', 'unsettled']);
+/**
+ * Errors after which an action may or may not have happened: an approval or answer delivered to the worker but not confirmed (tasks.ts),
+ * the machine helper not answering (helper-host.ts). Recognised by their words; were they to change, they count as plain failures, as before.
+ */
+const UNSETTLED = [/delivered but not confirmed yet/, /机器助手没有在运行/];
+const unsettled = (error: unknown): boolean => !(error instanceof LeadError) && UNSETTLED.some(pattern => pattern.test(message(error)));
+/** What the model is told when its action's outcome is not known: the run ends there. */
+const UNSETTLED_SAID = '已提交，但没收到确认，不知道办成没有；已经交给用户去看，不要重做';
+/** What a recheck card says 领航 set out to do. */
+const INTENT_WORDS: Record<IntentAction, (intent: Pick<Intent, 'said' | 'conversation' | 'projectId'>) => string> = {
+  approve: intent => '批准它要做的操作「' + intent.said + '」',
+  answer: intent => '回答它的问题「' + intent.said + '」',
+  reply: intent => '回它「' + intent.said + '」',
+  accept: () => '收下这件活、让它合并',
+  send: intent => '给「' + intent.conversation + '」发「' + intent.said + '」',
+  stop: intent => '让「' + intent.conversation + '」正在跑的这一轮停下',
+  start: intent => '在项目 ' + intent.projectId + ' 里开新对话做「' + intent.said + '」',
+  card: intent => '按你的话回「' + intent.conversation + '」的卡片：「' + intent.said + '」',
+};
 /** Thread items a run names as its own. */
 const RUN_ITEMS: ReadonlySet<LeadItem['type']> = new Set(['did', 'ask', 'seen', 'lead', 'note']);
 /** How much of a run's steps is kept: each input value, each output, each stretch of the model's words. */
@@ -432,7 +487,7 @@ type Event = { readonly key: string; readonly type: 'permission'; readonly turnI
   | { readonly key: string; readonly type: 'user'; readonly text: string; readonly attachments: readonly string[] };
 
 /** What a run settled on. `none`: nothing to do (an event run), or the model simply answered (a user run). */
-type Outcome = { readonly kind: 'none'; readonly text: string } | { readonly kind: 'acted' }
+type Outcome = { readonly kind: 'none'; readonly text: string } | { readonly kind: 'acted' } | { readonly kind: 'unsettled' }
   | { readonly kind: 'ask'; readonly question: string; readonly lean: string; readonly options: string[]; readonly questions: LeadQuestion[] };
 
 const SYSTEM = [
@@ -501,6 +556,12 @@ export class Lead {
   private readonly approved = new Map<string, Set<string>>();
   private readonly sent = new Map<string, Set<string>>();
   private readonly undone = new Set<string>();
+  /** Intents by key; how many there are per `<origin>#<action>`; the keys whose end is written (did, failed, recheck card, a card's answer). */
+  private readonly intents = new Map<string, Intent>();
+  private readonly intentCount = new Map<string, number>();
+  private readonly settled = new Set<string>();
+  /** Card intents not settled yet, by the card they answer: that card's `resolved` settles them. */
+  private readonly answering = new Map<string, string[]>();
   /** The last thing 领航 did about a turn: a `Did`'s action, or `seen`. */
   private readonly touched = new Map<string, string>();
   private readonly queue: Event[] = [];
@@ -527,23 +588,74 @@ export class Lead {
       // A line cut off by a crash is skipped; the lines after it are whole.
       try { this.index(JSON.parse(line) as LeadItem); } catch { /* skipped */ }
     }
-    this.resume();
+    // What the last process set out to do and never recorded the end of. Nothing runs yet, and the host is not asked anything:
+    // the backend that holds this Lead is still being built (server.ts), so all a card shows comes from the intent itself.
+    const orphans = [...this.intents.values()].filter(intent => !this.settled.has(intent.key));
+    this.resume(orphans);
+    for (const intent of orphans) this.handOver(intent, true);
   }
 
-  /** After a restart: the user's words that were waiting are queued again; those a run had begun on are not run twice, the thread says they were cut off. */
-  private resume(): void {
+  /**
+   * After a restart: the user's words that were waiting are queued again; those a run had begun on are not run twice, the thread says
+   * they were cut off, and what that run set out to do and did not record (`orphans` of theirs) follows as cards to look at.
+   */
+  private resume(orphans: readonly Intent[]): void {
     const pending = this.read().pending;
     if (!pending.length) return;
-    const cut: string[] = [];
+    const cut: { id: string; words: string }[] = [];
     for (const entry of pending) {
       const item = this.items.find(line => line.id === entry.id);
       if (item?.type !== 'user') continue;
-      if (entry.started) cut.push(clip(item.text || '（只发了附件）', 60));
+      if (entry.started) cut.push({ id: item.id, words: clip(item.text || '（只发了附件）', 60) });
       else this.queue.push({ key: 'u:' + item.id, type: 'user', text: item.text, attachments: item.attachments ?? [] });
     }
     const queued = new Set(this.queue.map(event => event.key.slice(2)));
     this.update(state => { state.pending = state.pending.filter(entry => queued.has(entry.id)); });
-    for (const words of cut) this.append({ ...this.stamp(), type: 'note', text: '后端重启时你这句话我还没处理完（「' + words + '」），已经做了的看上面；要接着办，再说一次' });
+    for (const { id, words } of cut) {
+      const left = orphans.filter(intent => intent.origin === 'u:' + id);
+      this.append({ ...this.stamp(), type: 'note', text: '后端重启时你这句话我还没处理完（「' + words + '」），' + (left.length ? '我当时要做的动作见下面的卡片，看过再定要不要接着办' : '已经做了的看上面；要接着办，再说一次') });
+      for (const intent of left) this.handOver(intent, true);
+    }
+  }
+
+  /**
+   * An intent whose outcome is not known goes to the user as a recheck card, its conversation paused until they close it (`paused`).
+   * An event's intent first marks the event handled, so it is never decided again. Both writes may be repeated: a card is written once.
+   */
+  private handOver(intent: Intent, restart: boolean): void {
+    if (this.items.some(item => item.type === 'ask' && item.kind === 'recheck' && item.intent === intent.key)) return;
+    if (!intent.origin.startsWith('u:')) this.handled(intent.origin);
+    const what = INTENT_WORDS[intent.action]({ ...intent, said: clip(intent.said, 200) });
+    this.append({ ...this.stamp(), type: 'ask', kind: 'recheck', key: 'r:' + intent.key, intent: intent.key,
+      // No conversation yet (one was being opened): named by its project, which both Apps show as they show any name.
+      conversationId: intent.conversationId, conversation: intent.conversation || '项目 ' + intent.projectId, projectId: intent.projectId, turnId: intent.turnId,
+      asked: '我' + (restart ? '重启前' : '刚才') + '要做的这件：' + what + '，没能确认办成没有，' + (intent.conversationId ? '请到这个对话里看一眼' : '请到对话列表里看一眼'),
+      why: restart ? '后端重启时，这件还没记下结果' : '提交了，但没收到确认', lean: '', options: [MINE], free: false, evidence: [] });
+  }
+
+  /** Whether the conversation waits for the user to look at a recheck card: until then 领航 decides nothing there. */
+  private paused(conversationId: string): boolean {
+    return Boolean(conversationId) && [...this.open.values()].some(ask => ask.kind === 'recheck' && ask.conversationId === conversationId);
+  }
+
+  /**
+   * Does `act` (what reaches a conversation) under an intent written first. It ends with the `did` `act` writes (`key` on it), a `failed`
+   * line when it plainly did not happen, or, when its outcome is not known, an `unsettled` line and a recheck card at once.
+   */
+  private async carry<T>(origin: string, action: IntentAction, target: Pick<Intent, 'conversationId' | 'conversation' | 'projectId' | 'turnId' | 'said'> & { card?: string }, act: (key: string) => Promise<T>): Promise<T> {
+    const prefix = origin + '#' + action;
+    const key = prefix + '#' + ((this.intentCount.get(prefix) ?? 0) + 1);
+    const intent = this.append({ ...this.stamp(), type: 'intent', key, action, origin, ...target });
+    try { return await act(key); }
+    catch (error) {
+      if (unsettled(error)) {
+        this.append({ ...this.stamp(), type: 'unsettled', key, error: clip(message(error), 300) });
+        this.handOver(intent, false);
+        throw new UnsettledError(UNSETTLED_SAID);
+      }
+      this.append({ ...this.stamp(), type: 'failed', key, error: clip(message(error), 300) });
+      throw error;
+    }
   }
 
   // ── Files ────────────────────────────────────────────
@@ -572,15 +684,31 @@ export class Lead {
 
   private index(item: LeadItem): void {
     this.items.push(item);
-    if (item.type === 'ask') this.open.set(item.id, item);
+    if (item.type === 'ask') {
+      this.open.set(item.id, item);
+      if (item.kind === 'recheck' && item.intent) this.settled.add(item.intent);
+    }
     else if (item.type === 'resolved') {
       const ask = this.open.get(item.ask);
-      if (ask && item.by !== 'elsewhere' && item.answer === MINE) this.mine.set(ask.id, ask);
+      // A recheck card closed with 我去看 is done with: nothing about it waits any more.
+      if (ask && ask.kind !== 'recheck' && item.by !== 'elsewhere' && item.answer === MINE) this.mine.set(ask.id, ask);
       this.open.delete(item.ask);
+      for (const key of this.answering.get(item.ask) ?? []) this.settled.add(key);
+      this.answering.delete(item.ask);
     }
+    else if (item.type === 'intent') {
+      this.intents.set(item.key, item);
+      const prefix = item.key.slice(0, item.key.lastIndexOf('#'));
+      this.intentCount.set(prefix, (this.intentCount.get(prefix) ?? 0) + 1);
+      if (item.card) this.answering.set(item.card, [...this.answering.get(item.card) ?? [], item.key]);
+    }
+    else if (item.type === 'failed') this.settled.add(item.key);
     else if (item.type === 'undone') this.undone.add(item.did);
     else if (item.type === 'seen') this.touched.set(item.turnId, 'seen');
     else if (item.type === 'did') {
+      if (item.intent) this.settled.add(item.intent);
+      // What the user had passed on stays theirs: neither the turn's note in the list, nor 领航's turn, nor its message.
+      if (item.action === 'send') return;
       if (item.turnId) this.touched.set(item.turnId, item.action);
       if (item.action === 'approve' && item.toolId) this.approved.set(item.turnId, (this.approved.get(item.turnId) ?? new Set()).add(item.toolId));
       else if (item.action === 'reply' && item.toolId === 'message') this.sent.set(item.turnId, (this.sent.get(item.turnId) ?? new Set()).add(item.said));
@@ -633,6 +761,8 @@ export class Lead {
   public reminders(): Map<string, string> {
     const { dismissed } = this.read();
     return new Map(this.handedOver().flatMap(ask => {
+      // A paused conversation has a card to look at first: nothing there is only a reminder.
+      if (this.paused(ask.conversationId)) return [];
       const reminder = this.reminder(ask);
       return reminder && dismissed[ask.conversationId] !== reminder ? [[ask.conversationId, reminder] as const] : [];
     }));
@@ -661,6 +791,7 @@ export class Lead {
   public dismiss(conversationId: string, reminder: string): void {
     const conversation = this.host.conversations().find(item => item.id === conversationId);
     if (!conversation) throw new LeadError('这个对话已经不在了');
+    if (this.paused(conversationId)) throw new LeadError('这个对话有件事要你先看一眼，先处理那张「要你看一眼」的卡片');
     const state = this.read();
     const ask = this.handedOver().find(item => item.conversationId === conversationId);
     const current = this.reminder(ask, conversation, state.since);
@@ -684,7 +815,7 @@ export class Lead {
       const now = names.get(item.conversationId);
       return now && now !== item.conversation ? { ...item, conversation: now } as LeadItem : item;
     };
-    const shown = this.items.filter(item => item.type !== 'resolved' && item.type !== 'undone').slice(-THREAD_SHOWN).map(named).map(item =>
+    const shown = this.items.filter(item => item.type !== 'resolved' && item.type !== 'undone' && !BOOKKEEPING.has(item.type)).slice(-THREAD_SHOWN).map(named).map(item =>
       item.type === 'ask' ? { ...item, resolved: resolved.get(item.id) ?? null, ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}) }
         : item.type === 'did' ? { ...item, undone: this.undone.has(item.id), undo: this.undoable(item) } : item);
     const llm = this.host.llm();
@@ -704,7 +835,9 @@ export class Lead {
   private watched(state: State): { watching: Record<string, unknown>[]; rest: number } {
     if (!state.enabled || !configured(this.host.llm())) return { watching: [], rest: 0 };
     const manual = new Set(state.manual);
-    const asks = new Map(this.handedOver().map(ask => [ask.conversationId, ask] as const));
+    // A conversation's row stands for its latest card, unless a recheck card waits there: that one stays shown until it is looked at.
+    const asks = new Map<string, Ask>();
+    for (const ask of this.handedOver()) if (asks.get(ask.conversationId)?.kind !== 'recheck') asks.set(ask.conversationId, ask);
     const followed = this.host.conversations().filter(item => !manual.has(item.id));
     const liveTurns = this.host.liveTurns().filter(active);
     const rows = followed.flatMap(item => {
@@ -749,7 +882,8 @@ export class Lead {
       state.enabled = enabled;
     });
     // Stopped, it handles no conversation's events; what the user said to it is still answered.
-    if (!enabled) { this.queue.splice(0, this.queue.length, ...this.queue.filter(event => event.type === 'user')); for (const ask of [...this.open.values()]) this.resolve(ask, '', 'elsewhere'); }
+    // A recheck card stays: only the user closes it, also when 领航 is stopped.
+    if (!enabled) { this.queue.splice(0, this.queue.length, ...this.queue.filter(event => event.type === 'user')); for (const ask of [...this.open.values()]) if (ask.kind !== 'recheck') this.resolve(ask, '', 'elsewhere'); }
   }
 
   /** 领航在跟 / 我自己来, per conversation. */
@@ -758,7 +892,7 @@ export class Lead {
       state.manual = state.manual.filter(id => id !== conversationId);
       if (!follow) state.manual.push(conversationId);
     });
-    if (!follow) for (const ask of [...this.open.values()]) if (ask.conversationId === conversationId) this.resolve(ask, '', 'elsewhere');
+    if (!follow) for (const ask of [...this.open.values()]) if (ask.conversationId === conversationId && ask.kind !== 'recheck') this.resolve(ask, '', 'elsewhere');
   }
 
   /** The user said something to 领航, maybe with files (`attachments`: uploads to it, already checked). */
@@ -785,6 +919,8 @@ export class Lead {
     const ask = this.open.get(id);
     if (!ask) throw new LeadError('这张卡片已经处理过了');
     const answer = (input.answer ?? '').trim();
+    // A recheck card is the user's to look at: 领航 cannot close it for them, and it takes nothing but 我去看.
+    if (ask.kind === 'recheck' && (by !== 'user' || answer !== MINE)) throw new LeadError('这张卡片要你自己去对话里看一眼，再点「' + MINE + '」');
     if (answer === MINE) { this.resolve(ask, MINE, by); return; }
     try {
       if (ask.kind === 'approval') {
@@ -809,6 +945,8 @@ export class Lead {
       else await this.host.send(ask.conversationId, ask.kind === 'failed' && answer === RETRY ? '继续' : answer, input.attachments);
     } catch (error) {
       if (error instanceof LeadError) throw error;
+      // 领航 passing on the user's answer, and whether it got there is not known: its intent goes to the user (`carry`), however things look now.
+      if (by === 'lead' && unsettled(error)) throw error;
       // Answered in the conversation meanwhile: the first answer stands, the card closes.
       if (!this.waiting(ask)) { this.resolve(ask, '', 'elsewhere'); return; }
       throw new LeadError(message(error));
@@ -854,6 +992,8 @@ export class Lead {
 
   /** Whether what a card asks about still waits for an answer. */
   private waiting(ask: Ask): boolean {
+    // Waits until the user looks: nothing in the conversation answers it.
+    if (ask.kind === 'recheck') return true;
     if (ask.kind === 'approval' || ask.kind === 'question') return this.host.liveTurns().some(turn => turn.id === ask.turnId && active(turn) && turn.permission?.id === ask.permissionId);
     const turns = this.host.turns(ask.conversationId);
     if (turns.at(-1)?.id !== ask.turnId) return false;
@@ -947,7 +1087,7 @@ export class Lead {
   }
 
   private async handle(event: Event): Promise<void> {
-    if (event.type === 'user') { await this.handleUser(event.text, event.attachments); return; }
+    if (event.type === 'user') { await this.handleUser(event.text, event.attachments, event.key); return; }
     const conversation = this.conversationOf(event);
     if (!conversation || !this.following(conversation.id)) return;
     if (event.type === 'permission') await this.handlePermission(event, conversation);
@@ -977,17 +1117,23 @@ export class Lead {
       ? tool('answer_question', '替用户回答这道选择题。只有用户的规矩或前面说过的话能确定答案时才用。', {
         answers: { type: 'object', description: '问题原文 → 选中的选项文字', additionalProperties: str }, ...reason })
       : tool('approve', '批准这个操作。', reason);
+    const target = { conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, turnId: turn.id };
     await this.decide(event, conversation, material, [act], evidence, async call => {
       if (call.name === 'approve') {
-        await this.host.answer(turn.id, { id: permission.id, decision: 'allow' });
-        this.did(conversation, { action: 'approve', turnId: turn.id, ...(permission.toolId ? { toolId: permission.toolId } : {}), asked, said: ALLOW, reason: text(call.input.reason), evidence, undo: 'stop' });
+        await this.carry(event.key, 'approve', { ...target, said: asked }, async key => {
+          await this.host.answer(turn.id, { id: permission.id, decision: 'allow' });
+          this.did(conversation, { action: 'approve', turnId: turn.id, ...(permission.toolId ? { toolId: permission.toolId } : {}), asked, said: ALLOW, reason: text(call.input.reason), evidence, undo: 'stop', intent: key });
+        });
         return true;
       }
       if (call.name !== 'answer_question') return false;
       const answers = Object.fromEntries(Object.entries(record(call.input.answers)).map(([key, value]) => [key, text(value)]).filter(([, value]) => value));
       if (!Object.keys(answers).length) throw new LeadError('answers 里要有每道题选中的选项');
-      await this.host.answer(turn.id, { id: permission.id, answers });
-      this.did(conversation, { action: 'answer', turnId: turn.id, asked, said: Object.values(answers).join('；'), reason: text(call.input.reason), evidence, undo: 'stop' });
+      const said = Object.values(answers).join('；');
+      await this.carry(event.key, 'answer', { ...target, said }, async key => {
+        await this.host.answer(turn.id, { id: permission.id, answers });
+        this.did(conversation, { action: 'answer', turnId: turn.id, asked, said, reason: text(call.input.reason), evidence, undo: 'stop', intent: key });
+      });
       return true;
     }, card, () => !this.host.liveTurns().some(item => item.id === turn.id && item.permission?.id === permission.id));
   }
@@ -1025,17 +1171,19 @@ export class Lead {
       if (call.name !== 'reply') return false;
       const words = text(call.input.text).trim();
       if (!words) throw new LeadError('text 不能为空');
-      await this.reply(conversation, asked, words, text(call.input.reason), evidence);
+      await this.reply(event.key, conversation, turn.id, asked, words, text(call.input.reason), evidence);
       return true;
     }, card, () => this.host.turns(conversation.id).at(-1)?.id !== turn.id);
   }
 
-  /** Sends 领航's words to a conversation and records them as its own. */
-  private async reply(conversation: LeadConversation, asked: string, words: string, why: string, evidence: readonly Evidence[]): Promise<void> {
-    const before = new Set(this.host.turns(conversation.id).map(turn => turn.id));
-    const turnId = await this.host.send(conversation.id, words);
-    // Into a running turn it shows as a message of that turn; a new turn is 领航's as a whole.
-    this.did(conversation, { action: 'reply', turnId, ...(turnId && before.has(turnId) ? { toolId: 'message' } : {}), asked, said: words, reason: why, evidence, undo: turnId && !before.has(turnId) ? 'stop' : '' });
+  /** Sends 领航's words to a conversation (for the event `origin`, about the turn `about`) and records them as its own. */
+  private async reply(origin: string, conversation: LeadConversation, about: string, asked: string, words: string, why: string, evidence: readonly Evidence[]): Promise<void> {
+    await this.carry(origin, 'reply', { conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, turnId: about, said: words }, async key => {
+      const before = new Set(this.host.turns(conversation.id).map(turn => turn.id));
+      const turnId = await this.host.send(conversation.id, words);
+      // Into a running turn it shows as a message of that turn; a new turn is 领航's as a whole.
+      this.did(conversation, { action: 'reply', turnId, ...(turnId && before.has(turnId) ? { toolId: 'message' } : {}), asked, said: words, reason: why, evidence, undo: turnId && !before.has(turnId) ? 'stop' : '', intent: key });
+    });
   }
 
   private async handleJob(event: Event & { type: 'job' }, conversation: LeadConversation): Promise<void> {
@@ -1065,7 +1213,7 @@ export class Lead {
         if (call.name !== 'reply') return false;
         const words = text(call.input.text).trim();
         if (!words) throw new LeadError('text 不能为空');
-        await this.reply(conversation, asked, words, text(call.input.reason), evidence);
+        await this.reply(event.key, conversation, last.id, asked, words, text(call.input.reason), evidence);
         return true;
       }, card, () => this.host.turns(conversation.id).at(-1)?.id !== last.id);
       return;
@@ -1090,14 +1238,16 @@ export class Lead {
       tool('reply', '还不能收：回一句话让它接着改。', { text: { ...str, description: '发给那个对话的话' }, ...reason }),
     ], evidence, async call => {
       if (call.name === 'accept_job') {
-        const turnId = await this.host.accept(conversation.id);
-        this.did(conversation, { action: 'accept', turnId, asked, said: ACCEPT, reason: text(call.input.reason), evidence, undo: 'stop' });
+        await this.carry(event.key, 'accept', { conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, turnId: last.id, said: job.title }, async key => {
+          const turnId = await this.host.accept(conversation.id);
+          this.did(conversation, { action: 'accept', turnId, asked, said: ACCEPT, reason: text(call.input.reason), evidence, undo: 'stop', intent: key });
+        });
         return true;
       }
       if (call.name !== 'reply') return false;
       const words = text(call.input.text).trim();
       if (!words) throw new LeadError('text 不能为空');
-      await this.reply(conversation, asked, words, text(call.input.reason), evidence);
+      await this.reply(event.key, conversation, last.id, asked, words, text(call.input.reason), evidence);
       return true;
     }, card, () => this.host.turns(conversation.id).at(-1)?.id !== last.id);
   }
@@ -1108,7 +1258,7 @@ export class Lead {
     const state = this.read();
     const conversations = this.host.conversations().slice(0, 60);
     const status = (item: LeadConversation): string => item.attention ? '等批准或回答' : item.status === 'running' || item.status === 'starting' ? '在做' : item.status === 'done' ? '停下了' : item.status === 'failed' ? '失败了' : item.status || '还没开始';
-    const recent = this.items.filter(item => item.type !== 'undone').slice(-30).map(item =>
+    const recent = this.items.filter(item => item.type !== 'undone' && !BOOKKEEPING.has(item.type)).slice(-30).map(item =>
       item.type === 'user' ? '用户：' + clip(item.text, 500) + (item.attachments?.length ? '（附件：' + item.attachments.join('、') + '）' : '') : item.type === 'lead' ? '你：' + clip(item.text, 500) : item.type === 'note' ? '（' + clip(item.text, 200) + '）'
         : item.type === 'did' ? '你做了【' + item.conversation + '】' + item.action + '：' + clip(item.said, 200) + (item.attachments?.length ? '（带了附件 ' + item.attachments.join('、') + '）' : '')
           : item.type === 'ask' ? '你问用户【' + item.conversation + '】（卡片 ' + item.id + (this.open.has(item.id) ? '，还没回' : '') + '）：' + clip(item.asked, 300)
@@ -1204,6 +1354,7 @@ export class Lead {
   private async loop(prompt: string, tools: readonly ToolSpec[], only: string | undefined, evidence: Evidence[], act: (call: ToolCall) => Promise<boolean>, stopOnAction: boolean, live: boolean, images: readonly Image[] = []): Promise<Outcome> {
     let acted = false;
     let asked: Outcome | undefined;
+    let open = false;
     const recording = this.record();
     const perform = async (call: ToolCall): Promise<{ output: string; end?: boolean }> => {
       if (call.name === 'ask_user') {
@@ -1218,6 +1369,8 @@ export class Lead {
         recording.acted = true;
         return { output: '做了', end: stopOnAction };
       } catch (error) {
+        // Delivered and not confirmed: the user has a card about it already, and nothing more is tried in this run.
+        if (error instanceof UnsettledError) { open = true; recording.acted = true; return { output: error.message, end: true }; }
         // What the action could not do is the model's to react to (or to hand to the user).
         return { output: '没做成：' + message(error) };
       } finally { this.step = ''; }
@@ -1250,7 +1403,7 @@ export class Lead {
       throw error;
     }
     // A run that goes on after acting (the user's own) ends on what the model says about it.
-    const outcome: Outcome = asked ?? (result.ended || acted && !result.text ? { kind: 'acted' } : { kind: 'none', text: result.text });
+    const outcome: Outcome = open ? { kind: 'unsettled' } : asked ?? (result.ended || acted && !result.text ? { kind: 'acted' } : { kind: 'none', text: result.text });
     recording.result = outcome.kind;
     return outcome;
   }
@@ -1294,6 +1447,8 @@ export class Lead {
   /** One run for an event of a followed conversation: it acts with one of `actions`, or the user gets a card. */
   private async decide(event: Event, conversation: LeadConversation, material: string, actions: readonly ToolSpec[], evidence: Evidence[],
     act: (call: ToolCall) => Promise<boolean>, card: (why: string, lean?: string, evidence?: readonly Evidence[], question?: string, questions?: readonly LeadQuestion[]) => void, gone: () => boolean): Promise<void> {
+    // Paused: something 领航 set out to do there waits for the user to look at; until then everything there is theirs, no model asked.
+    if (this.paused(conversation.id)) { card('这个对话有件事要你先看一眼（「要你看一眼」那张卡片），看过之前这里的事都交给你'); return; }
     if (!this.budget()) { card('这一小时我已经处理了 ' + RUNS_PER_HOUR + ' 件，超过上限了，这件你来'); return; }
     const look = tool('run_command', '在这个对话的项目容器里跑一条命令来查证（看文件、看 diff、跑测试）。只查不改：只放行读文件、只读 git、跑测试、看进程和磁盘的命令，别的不会执行。', { command: { ...str, description: 'bash 命令' } });
     let outcome: Outcome;
@@ -1305,7 +1460,7 @@ export class Lead {
       if (!gone()) card(error instanceof StoppedError ? '你让我停下了，这件你来' : '我没处理成（' + clip(message(error), 200) + '），这件你来', '', evidence);
       return;
     }
-    if (outcome.kind === 'acted' || gone()) return;
+    if (outcome.kind === 'acted' || outcome.kind === 'unsettled' || gone()) return;
     // `question` is what the model wants settled: a card that quotes the conversation shows it as what waits.
     if (outcome.kind === 'ask') card(outcome.question || '这件我拿不准', outcome.lean, evidence, outcome.question, outcome.questions);
     else card('这件我拿不准', outcome.text, evidence);
@@ -1347,7 +1502,7 @@ export class Lead {
   }
 
   /** The user's own message: the only run that may open work, change the rules, or act on any conversation. */
-  private async handleUser(words: string, attachments: readonly string[] = []): Promise<void> {
+  private async handleUser(words: string, attachments: readonly string[] = [], origin = 'u:'): Promise<void> {
     if (!this.budget()) { this.append({ ...this.stamp(), type: 'note', text: '这一小时我已经处理了 ' + RUNS_PER_HOUR + ' 件，超过上限了，过一会儿再说' }); return; }
     const conversation = { conversation: { ...str, description: '对话 ID' } };
     const projects = this.host.projects();
@@ -1356,6 +1511,9 @@ export class Lead {
       if (!found) throw new LeadError('没有这个对话：' + id);
       return found;
     };
+    // A paused conversation is the user's until they have looked at its recheck card: 领航 does nothing there, also when told to.
+    const free = (id: string): void => { if (this.paused(id)) throw new LeadError('这个对话有件事要你先看一眼（「要你看一眼」那张卡片），你看过之前我不动它'); };
+    const where = (target: LeadConversation): Pick<Intent, 'conversationId' | 'conversation' | 'projectId'> => ({ conversationId: target.id, conversation: target.name, projectId: target.projectId });
     // Files go along with what is handed to a conversation: those of this message unless the model names others (or none).
     const carry = { attachments: { type: 'array', items: str, description: '一起交给那个对话的附件：用户发给你的 ' + LEAD_UPLOADS + '… 路径。不写就带上用户这句话的全部附件；一个都不带写 []' } };
     const given = new Set(this.items.flatMap(item => item.type === 'user' ? item.attachments ?? [] : []));
@@ -1393,16 +1551,39 @@ export class Lead {
     try {
       outcome = await this.loop(prompt, tools, undefined, evidence, async call => {
         const input = call.input;
-        if (call.name === 'answer_card') { await this.answerAsk(text(input.card), { answer: text(input.answer), attachments: handed(input.attachments) }, 'lead'); return true; }
+        if (call.name === 'answer_card') {
+          const card = this.open.get(text(input.card));
+          const answer = text(input.answer);
+          // 我去看 sends nothing; a card already answered is refused as it was.
+          if (!card || answer.trim() === MINE) { await this.answerAsk(text(input.card), { answer, attachments: handed(input.attachments) }, 'lead'); return true; }
+          if (card.kind === 'recheck') throw new LeadError('这张卡片要用户自己去对话里看一眼，再点「' + MINE + '」');
+          free(card.conversationId);
+          await this.carry(origin, 'card', { conversationId: card.conversationId, conversation: card.conversation, projectId: card.projectId, turnId: card.turnId, card: card.id, said: answer },
+            () => this.answerAsk(card.id, { answer, attachments: handed(input.attachments) }, 'lead'));
+          return true;
+        }
         if (call.name === 'send') {
           const target = named(text(input.conversation));
-          await this.host.send(target.id, text(input.text).trim(), handed(input.attachments));
+          free(target.id);
+          const said = text(input.text).trim();
+          const sent = handed(input.attachments);
+          await this.carry(origin, 'send', { ...where(target), turnId: '', said }, async key => {
+            const before = new Set(this.host.turns(target.id).map(turn => turn.id));
+            const turnId = await this.host.send(target.id, said, sent);
+            // Recorded so the thread shows it was passed on; the conversation keeps it as the user's (index()).
+            this.did(target, { action: 'send', turnId, ...(turnId && before.has(turnId) ? { toolId: 'message' } : {}), asked: '', said, ...(sent.length ? { attachments: sent } : {}), reason: '', evidence: [], undo: '', intent: key });
+          });
           return true;
         }
         if (call.name === 'stop') {
-          const running = this.host.turns(named(text(input.conversation)).id).find(active);
+          const target = named(text(input.conversation));
+          free(target.id);
+          const running = this.host.turns(target.id).find(active);
           if (!running) throw new LeadError('它现在没有在跑');
-          await this.host.stop(running.id);
+          await this.carry(origin, 'stop', { ...where(target), turnId: running.id, said: '停下' }, async key => {
+            await this.host.stop(running.id);
+            this.did(target, { action: 'stop', turnId: running.id, asked: '', said: '停下', reason: '', evidence: [], undo: '', intent: key });
+          });
           return true;
         }
         if (call.name === 'start_work') {
@@ -1413,12 +1594,15 @@ export class Lead {
           const { account, note } = chooseAccount(project, text(input.account).trim());
           const sent = handed(input.attachments);
           const mode = workMode({ words, text: words_, deliverable: text(input.deliverable), said: text(input.said) });
-          let started: Awaited<ReturnType<LeadHost['start']>>;
-          try { started = await this.host.start(project.id, account, words_, sent, mode); }
-          catch (error) { throw new LeadError('用账号 ' + account + ' 开对话没成功：' + message(error)); }
-          const opened = this.host.conversations().find(item => item.id === started.conversationId) ?? { id: started.conversationId, projectId: project.id, name: fallbackTitle(words_), status: '', attention: false, job: '', account };
-          const why = mode.job && !started.job ? '这个项目不能开独立分支（' + started.reason + '），直接在项目目录里做，做完不经核对' : mode.why;
-          this.did(opened, { action: 'start', turnId: started.turnId, asked: '', said: words_, ...(sent.length ? { attachments: sent } : {}), reason: [why, '账号 ' + account, note].filter(Boolean).join('；'), evidence: [], undo: 'stop' });
+          // No conversation yet: the card names the project.
+          await this.carry(origin, 'start', { conversationId: '', conversation: '', projectId: project.id, turnId: '', said: words_ }, async key => {
+            let started: Awaited<ReturnType<LeadHost['start']>>;
+            try { started = await this.host.start(project.id, account, words_, sent, mode); }
+            catch (error) { throw new LeadError('用账号 ' + account + ' 开对话没成功：' + message(error)); }
+            const opened = this.host.conversations().find(item => item.id === started.conversationId) ?? { id: started.conversationId, projectId: project.id, name: fallbackTitle(words_), status: '', attention: false, job: '', account };
+            const why = mode.job && !started.job ? '这个项目不能开独立分支（' + started.reason + '），直接在项目目录里做，做完不经核对' : mode.why;
+            this.did(opened, { action: 'start', turnId: started.turnId, asked: '', said: words_, ...(sent.length ? { attachments: sent } : {}), reason: [why, '账号 ' + account, note].filter(Boolean).join('；'), evidence: [], undo: 'stop', intent: key });
+          });
           return true;
         }
         if (call.name === 'add_rule') {
@@ -1436,7 +1620,7 @@ export class Lead {
           });
           return true;
         }
-        if (call.name === 'follow') { this.setFollow(named(text(input.conversation)).id, input.follow === true); return true; }
+        if (call.name === 'follow') { const target = named(text(input.conversation)); free(target.id); this.setFollow(target.id, input.follow === true); return true; }
         if (this.host.tasks && TASK_ACTIONS.has(call.name)) { this.taskAct(this.host.tasks, call.name, input); return true; }
         return false;
       }, false, true, seen?.images);
@@ -1445,7 +1629,7 @@ export class Lead {
       return;
     }
     const said = outcome.kind === 'ask' ? [outcome.question, outcome.lean, ...outcome.questions.map(item => '- ' + item.question + '（' + item.options.map(option => option.label).join(' / ') + '）' + (item.lean ? '：' + item.lean : ''))].filter(Boolean).join('\n')
-      : outcome.kind === 'none' ? outcome.text : '好了。';
+      : outcome.kind === 'none' ? outcome.text : outcome.kind === 'unsettled' ? '这件我提交了，但没收到确认，不知道办成没有，交给你看一眼（上面那张「要你看一眼」的卡片）。' : '好了。';
     this.append({ ...this.stamp(), type: 'lead', text: said || '好了。' });
   }
 }
