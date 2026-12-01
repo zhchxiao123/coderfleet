@@ -30,6 +30,8 @@ sealed class DispatchTarget {
   Map<String, dynamic> toJson();
   /// 领航, 账号 or 会话: what kind of executor it is.
   String get kind;
+  /// Can work in its own branch (在独立分支上做): an account or a conversation; 领航 picks its own way.
+  bool get branchable => this is! LeadTarget;
 }
 
 class LeadTarget extends DispatchTarget {
@@ -77,18 +79,73 @@ enum DispatchState {
   static DispatchState parse(String value) => values.firstWhere((item) => item.name == value, orElse: () => running);
 }
 
+/// The branch work of a dispatch (在独立分支上做; what 做完为止 was): worked in its own git branch,
+/// reviewed by another account, merged only when the user takes it (收下).
+class DispatchJob {
+  DispatchJob({required this.state, this.phase = '', this.review = '', this.reason = '', this.accepting = false, this.branch = ''});
+  factory DispatchJob.fromJson(Map<String, dynamic> json) => DispatchJob(
+        state: _text(json['state']), phase: _text(json['phase']), review: _text(json['review']), reason: _text(json['reason']),
+        accepting: json['accepting'] == true, branch: _text(json['branch']));
+  /// 'working', 'waiting', 'review', 'accepted' or 'discarded'.
+  final String state;
+  /// 'reviewing' while another account looks it over.
+  final String phase;
+  /// The review's verdict: 'pass', 'changes', 'unclear', 'failed' or ''.
+  final String review, reason, branch;
+  /// Being merged now.
+  final bool accepting;
+
+  /// Not yet taken or thrown away: its branch still holds the work.
+  bool get open => state == 'working' || state == 'waiting' || state == 'review';
+  /// 收下 and 丢弃 are offered.
+  bool get settleable => (state == 'review' || state == 'waiting') && !accepting;
+
+  /// One line on where it stands; '' once it is closed (the dispatch's result says how it ended).
+  String get label {
+    if (accepting) return '正在合并';
+    if (phase == 'reviewing') return '复审中';
+    return switch (state) {
+      'working' => '在分支里做',
+      'waiting' => '停下来等你',
+      'review' => review == 'pass' ? '复审通过，等你收下' : '做完了，等你看',
+      _ => '',
+    };
+  }
+}
+
+/// What a branch changed (GET `…/dispatches/<id>/changes`).
+class BranchChanges {
+  BranchChanges({required this.files, required this.added, required this.removed});
+  factory BranchChanges.fromJson(Map<String, dynamic> json) => BranchChanges(
+        files: parseList(json['files'], (item) => (path: _text(item['path']), added: _int(item['added']), removed: _int(item['removed']), status: _text(item['status']))),
+        added: _int(json['added']), removed: _int(json['removed']));
+  /// `status` is 'added', 'modified' or 'deleted'.
+  final List<({String path, int added, int removed, String status})> files;
+  final int added, removed;
+
+  /// 改了 N 个文件 +a −b
+  String get summary => '改了 ${files.length} 个文件 +$added −$removed';
+}
+
 class TaskDispatch {
-  TaskDispatch({required this.id, required this.target, required this.name, required this.brief, required this.state, required this.at, this.back, this.result = '', this.conversationId = ''});
+  TaskDispatch({required this.id, required this.target, required this.name, required this.brief, required this.state, required this.at, this.back, this.result = '', this.conversationId = '',
+      this.branch = false, this.branchNote = '', this.job});
   factory TaskDispatch.fromJson(Map<String, dynamic> json) => TaskDispatch(
         id: _text(json['id']), target: DispatchTarget.fromJson(asMap(json['target'])), name: _text(json['name']), brief: _text(json['brief']),
         state: DispatchState.parse(_text(json['state'])), at: _time(json['at']), back: json['back'] == null ? null : _time(json['back']),
-        result: _text(json['result']), conversationId: _text(json['conversationId']));
+        result: _text(json['result']), conversationId: _text(json['conversationId']),
+        branch: json['branch'] == true, branchNote: _text(json['branchNote']), job: json['job'] is Map ? DispatchJob.fromJson(asMap(json['job'])) : null);
   final String id, name, brief, result, conversationId;
   final DispatchTarget target;
   final DispatchState state;
   final DateTime at;
   /// When it was handed back or recalled.
   final DateTime? back;
+  /// Asked to work in its own branch (独立分支).
+  final bool branch;
+  /// Why the branch wanted was not opened (the work then ran in the project directory).
+  final String branchNote;
+  final DispatchJob? job;
   bool get running => state == DispatchState.running;
 }
 
@@ -101,7 +158,7 @@ class TaskNote {
 
 class Task {
   Task({required this.id, required this.title, required this.project, required this.status, required this.goal, required this.standard,
-      required this.done, required this.all, required this.dispatches, required this.progress, required this.log, required this.updatedAt, this.fromLead = false});
+      required this.done, required this.all, required this.dispatches, required this.progress, required this.log, required this.updatedAt, this.fromLead = false, this.fromSchedule = false, this.scheduleId = ''});
   factory Task.fromJson(Map<String, dynamic> json) {
     final checked = asMap(json['checked']);
     return Task(
@@ -110,7 +167,7 @@ class Task {
       dispatches: parseList(json['dispatches'], TaskDispatch.fromJson),
       progress: parseList(json['progress'], (item) => TaskNote(at: _time(item['at']), by: _text(item['by']), text: _text(item['text']))),
       log: parseList(json['log'], (item) => TaskNote(at: _time(item['at']), by: _text(item['by']), text: _text(item['what']))),
-      updatedAt: _time(json['updatedAt']), fromLead: json['source'] == 'lead',
+      updatedAt: _time(json['updatedAt']), fromLead: json['source'] == 'lead', fromSchedule: json['source'] == 'schedule', scheduleId: _text(json['scheduleId']),
     );
   }
   final String id, title, project, goal, standard;
@@ -123,6 +180,9 @@ class Task {
   final DateTime updatedAt;
   /// 领航 created it (在领航里建的).
   final bool fromLead;
+  /// A run of a 定时 item created it (定时跑的); [scheduleId] names the item.
+  final bool fromSchedule;
+  final String scheduleId;
 
   /// The latest dispatch still at work, for 「派给 X」.
   TaskDispatch? get running => dispatches.reversed.where((item) => item.running).firstOrNull;
@@ -162,10 +222,19 @@ class TaskBoard {
   /// Projects to filter by: those tasks can be dispatched in, then any other a task names.
   List<String> get projects => {for (final project in targets.projects) project.id, for (final task in tasks) if (task.project.isNotEmpty) task.project}.toList();
 
-  /// The list's groups, in [TaskStatus.order]; each newest-updated first. [project] '' is 全部.
-  List<({TaskStatus status, List<Task> tasks})> groups({String project = ''}) {
+  /// The list's groups: 等你决定, 卡住了, 进行中, 待开始, then 定时跑的 (the tasks 定时 runs made that do not need the user), 已完成, 已放弃.
+  /// Each newest-updated first. [project] '' is 全部.
+  List<TaskGroup> groups({String project = ''}) {
     final shown = tasks.where((item) => project.isEmpty || item.project == project).toList()..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    return [for (final status in TaskStatus.order) (status: status, tasks: shown.where((item) => item.status == status).toList())];
+    // A 定时 run's task sits in 定时跑的 unless it needs the user (等你决定, 卡住了): then it is listed with the others.
+    bool inRuns(Task item) => item.fromSchedule && item.status != TaskStatus.decide && item.status != TaskStatus.stuck;
+    final byStatus = shown.where((item) => !inRuns(item)).toList();
+    TaskGroup of(TaskStatus status) => TaskGroup(status: status, tasks: byStatus.where((item) => item.status == status).toList());
+    return [
+      for (final status in TaskStatus.order) if (!status.closed) of(status),
+      TaskGroup(status: null, tasks: shown.where(inRuns).toList()),
+      for (final status in TaskStatus.order) if (status.closed) of(status),
+    ];
   }
 
   Task? task(String id) => tasks.where((item) => item.id == id).firstOrNull;
@@ -177,6 +246,16 @@ class TaskBoard {
   }
 
   TaskBoard without(String id) => TaskBoard(tasks: tasks.where((item) => item.id != id).toList(), targets: targets);
+}
+
+/// A group of the task list: a status, or 定时跑的 ([status] null).
+class TaskGroup {
+  const TaskGroup({required this.status, required this.tasks});
+  final TaskStatus? status;
+  final List<Task> tasks;
+  String get label => status?.label ?? '定时跑的';
+  /// Folded until opened: 定时跑的, 已完成, 已放弃.
+  bool get folded => status == null || status!.closed;
 }
 
 /// A checklist line of 验收标准; the same rule as the backend's (taskboard.ts BOX).

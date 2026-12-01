@@ -44,6 +44,35 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, '编辑').last);
       await settle(tester, 4);
       await screenshot(tester, '$out/$name-6-edit-standard.png');
+      await tester.tap(find.text('取消'));
+      await settle(tester, 4);
+      await tester.pageBack();
+      await settle(tester, 4);
+      // 定时跑的, unfolded.
+      await tester.drag(find.byType(ListView).last, const Offset(0, -700));
+      await settle(tester, 2);
+      await tester.tap(find.text('定时跑的 2'));
+      await settle(tester, 4);
+      await tester.drag(find.byType(ListView).last, const Offset(0, -500));
+      await settle(tester, 4);
+      await screenshot(tester, '$out/$name-7-list-scheduled.png');
+      await tester.drag(find.byType(ListView).last, const Offset(0, 1400));
+      await settle(tester, 2);
+      // A branch dispatch waiting for 收下, its files unfolded.
+      await tester.tap(find.text('领航卡片引用位置统一'));
+      await settle(tester, 4);
+      await tester.scrollUntilVisible(find.text('改了 3 个文件 +81 −15'), 200, scrollable: find.byType(Scrollable).last);
+      await tester.tap(find.text('改了 3 个文件 +81 −15'));
+      await settle(tester, 2);
+      await tester.drag(find.byType(ListView).last, const Offset(0, -150));
+      await settle(tester, 2);
+      await screenshot(tester, '$out/$name-8-branch-dispatch.png');
+      // The dispatch sheet with an account picked: the branch switch.
+      await tester.tap(find.widgetWithText(TextButton, '派发'));
+      await settle(tester, 4);
+      await tester.tap(find.text('coderfleet · codex-2'));
+      await settle(tester, 2);
+      await screenshot(tester, '$out/$name-9-dispatch-branch.png');
       await teardown(tester);
     });
   }

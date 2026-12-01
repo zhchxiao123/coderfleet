@@ -571,7 +571,6 @@
           if (item.account !== accountName()) {
             pickedAccount = item.account;
             await loadModels(projectId, item.account, modelSelect);
-            loadJobSupport();
           }
           modelSelect.value = item.model;
           pickedModel = item.model;
@@ -592,14 +591,12 @@
       // Files: picked, pasted or dropped; uploaded into the project right away.
       const attach = CF.attachments({ projectId, upload: (name, file) => CF.transport.upload(CF.state.backendId, projectId, name, file),
         alive: () => session === current, onChange: () => updateComposer() });
-      // One "+" holds the attachment and the two switches, so the bar stays short. A switch that is
-      // on shows in the bar as a chip; a click there turns it off.
-      const attachButton = h('button.composer-icon', { title: '附件、自动模式、做完为止', 'aria-label': '附件、自动模式、做完为止', on: { click: () => CF.menu(attachButton, [
+      // One "+" holds the attachment and the auto switch, so the bar stays short. The switch, when
+      // on, shows in the bar as a chip; a click there turns it off.
+      const attachButton = h('button.composer-icon', { title: '附件、自动模式', 'aria-label': '附件、自动模式', on: { click: () => CF.menu(attachButton, [
         { icon: 'clip', label: '添加附件', hint: '图片、PDF 或任意文件，也可以粘贴或拖进来', run: attach.pick },
-        autoOffered() || jobOffered ? '-' : null,
+        autoOffered() ? '-' : null,
         autoOffered() ? { icon: 'bolt', label: '自动模式', hint: '工具直接执行，不再逐个确认', checked: autoOn(), run: toggleAuto } : null,
-        jobOffered ? { icon: 'check', label: '做完为止', checked: jobWanted,
-          hint: jobSupport.supported ? '在独立分支上做到为止，再由你收下或丢弃' : '用不了' + (jobSupport.reason ? '：' + jobSupport.reason : ''), run: toggleJob } : null,
       ], { alignStart: true }) } }, CF.icon('plus', 16));
       // Auto mode: tools run without asking (Python `auto`), remembered per project.
       const autoKey = 'cf.auto:' + CF.state.backendId + ':' + projectId;
@@ -631,44 +628,13 @@
       const setAuto = on => { autoButton.setAttribute('aria-pressed', String(on)); autoButton.classList.toggle('on', on); renderSwitches(); };
       let savedAuto = '';
       try { savedAuto = localStorage.getItem(autoKey) || ''; } catch { /* storage unavailable */ }
-      // 做完为止: a message can start a job, in a new conversation or one already going. From
-      // then on the work happens in its own branch and directory until its changes are accepted
-      // or discarded (see job.js); after that the conversation goes on, and can start another.
-      let jobWanted = false;
+      // A conversation that already has an open job (see job.js) sends its messages to it: the auto
+      // switch is not offered then. New branch work starts from the task board's 派发.
       const jobIsOpen = () => Boolean(current.job) && !CF.job.closed(current.job);
-      const setJobWanted = on => {
-        jobWanted = on;
-        jobToggle.setAttribute('aria-pressed', String(on));
-        jobToggle.classList.toggle('on', on);
-        renderSwitches();
-      };
-      // While a job is open its messages go to it: neither switch is offered then.
-      let jobOffered = !['working', 'waiting', 'review'].includes(conversation?.job);
-      let jobSupport = { supported: false, reason: '' };
-      const autoOffered = () => jobOffered && !jobWanted;
-      const toggleJob = () => {
-        if (!jobWanted && !jobSupport.supported) { CF.toast('做完为止用不了' + (jobSupport.reason ? '：' + jobSupport.reason : ''), { error: true }); return; }
-        setJobWanted(!jobWanted);
-        if (jobWanted) CF.toast('做完为止已开：它先列出做完的标准，在独立分支上做到为止，再由你收下或丢弃');
-      };
-      const jobToggle = h('button.auto-toggle.job-toggle', {
-        title: '做完为止已开：它先列出做完的标准，在独立的分支和目录里做，逐条做到并经过核对后，由你收下（合并）或丢弃。有 PRD 或 issue 就把文件路径告诉它。点一下关闭。',
-        on: { click: toggleJob },
-      }, CF.icon('check', 13), h('span', '做完为止'), CF.icon('x', 11));
-      const renderSwitches = () => {
-        autoButton.hidden = !(autoOffered() && autoOn());
-        jobToggle.hidden = !(jobOffered && jobWanted);
-      };
+      let jobOpen = ['working', 'waiting', 'review'].includes(conversation?.job);
+      const autoOffered = () => !jobOpen;
+      const renderSwitches = () => { autoButton.hidden = !(autoOffered() && autoOn()); };
       setAuto(Boolean(savedAuto));
-      const loadJobSupport = () => {
-        if (!projectId) return;
-        const asked = accountName();
-        CF.get('projects/' + encodeURIComponent(projectId) + '/job-support' + (several() ? '?account=' + encodeURIComponent(asked) : '')).then(support => {
-          if (asked !== accountName()) return;
-          jobSupport = { supported: Boolean(support.supported), reason: support.reason || '' };
-          if (!jobSupport.supported && jobWanted) setJobWanted(false);
-        }).catch(() => { jobSupport = { supported: false, reason: '' }; if (jobWanted) setJobWanted(false); });
-      };
       const followHost = h('div.follow-ups');
       // Only a new conversation can still change its project.
       const chip = conversation ? null : projectChip(projectId);
@@ -679,7 +645,6 @@
         etag: '', round: 0, jobAt: 0, streams: new Map(), written: new Set() };
       if (projectId) { try { localStorage.setItem(lastKey(), projectId); } catch { /* storage unavailable */ } }
       const current = session;
-      loadJobSupport();
       textarea.value = drafts.get(key) || '';
 
       const autosize = () => { textarea.style.height = 'auto'; textarea.style.height = Math.min(textarea.scrollHeight, 240) + 'px'; };
@@ -1020,9 +985,7 @@
             chip?.remove();
           }
           const result = await CF.api('POST', 'conversations/' + current.conversationId + '/turns',
-            { prompt, images, model: modelSelect.value, auto: autoOn(),
-              ...(jobWanted ? { job: true } : {}) });
-          if (jobWanted) { jobOffered = false; setJobWanted(false); }
+            { prompt, images, model: modelSelect.value, auto: autoOn() });
           try { localStorage.setItem(modelKey(), modelSelect.value); } catch { /* storage unavailable */ }
           if (result?.delivered === 'queued') CF.toast('已排队，这一轮结束后自动发出');
           textarea.value = '';
@@ -1076,8 +1039,8 @@
             const first = !current.job && job;
             current.job = job;
             jobButton.hidden = !job;
-            // While a job is open its messages go to it; once closed, the next can start here.
-            jobOffered = !jobIsOpen();
+            // While a job is open its messages go to it.
+            jobOpen = jobIsOpen();
             renderSwitches();
             renderHeader();
             renderJobLines();
@@ -1104,7 +1067,7 @@
       chatRow.append(
         (chatColumn.append(rail, current.conversationId ? transcript : welcome,
           h('div.composer-wrap', toEnd, notice, followHost, h('div.composer', { on: attach.drop }, attach.row, textarea, attach.input,
-            h('div.composer-bar', attachButton, chip, accountChip, modelSelect, autoButton, jobToggle, hint, sendButton)))), chatColumn),
+            h('div.composer-bar', attachButton, chip, accountChip, modelSelect, autoButton, hint, sendButton)))), chatColumn),
       );
       let filesOpen = false;
       try { filesOpen = localStorage.getItem('cf.filesOpen') === '1'; } catch { /* storage unavailable */ }

@@ -110,6 +110,16 @@ await say('coderfleet', ['请帮我梳理一下服务启动流程', '请修改�
   writeFileSync(join(work, 'src', 'port.ts'), 'export function port(): number {\n  const value = Number(process.env.PORT);\n  return Number.isInteger(value) && value > 0 ? value : 8765;\n}\n');
   writeFileSync(join(work, 'src', 'server.ts'), "import { port } from './port.js';\n\nexport async function serve(configPath: string) {\n  const config = readConfig(configPath);\n  return listen(port(), config.host);\n}\n");
   writeFileSync(join(work, 'README.md'), '# coderfleet\n\n把多个 AI 编程账号放进各自的容器里，一起用它们的额度。\n\n- `src/server.ts`：后端入口\n- `docs/`：说明文档\n- 端口：环境变量 `PORT`，默认 8765\n');
+  // 任务 派发 in its own branch: done, reviewed, waiting for the user to take it in.
+  const task = (await env.post('taskboard', { title: '日志按天切分', project: 'reminis-app', goal: '日志文件每天一个，保留 14 天。',
+    standard: '- [ ] 每天零点换新文件\n- [ ] 超过 14 天的自动删掉\n- [ ] 测试都通过' })).body;
+  const sent = await env.post('taskboard/' + task.id + '/dispatch', { target: { kind: 'account', project: 'reminis-app', account: 'codex-team' }, brief: '**日志按天切分**\n\n日志文件每天一个，保留 14 天。', branch: true });
+  if (sent.status !== 200) throw new Error('dispatch: ' + sent.body.error);
+  const dispatched = sent.body.dispatches[sent.body.dispatches.length - 1];
+  const branchJob = (await until(() => env.get('conversations/' + dispatched.conversationId + '/job'), value => value.body.job?.state === 'review', 'branch job')).body.job;
+  const branchWork = join(env.project, '.coderfleet-work', branchJob.id);
+  writeFileSync(join(branchWork, 'src', 'log.ts'), "export function logFile(day: Date): string {\n  return 'logs/' + day.toISOString().slice(0, 10) + '.log';\n}\n\nexport const KEEP_DAYS = 14;\n");
+  writeFileSync(join(branchWork, 'src', 'server.ts'), "import { logFile } from './log.js';\n\nexport async function serve(configPath: string) {\n  const config = readConfig(configPath);\n  openLog(logFile(new Date()));\n  return listen(config.port, config.host);\n}\n");
 }
 // 定时: one that has run (its conversation carries the clock), a weekly job, and one turned off.
 {

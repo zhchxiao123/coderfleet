@@ -100,8 +100,10 @@ Color statusColor(BuildContext context, TaskStatus status) {
 
 /// The list of tasks.
 class TasksScreen extends StatefulWidget {
-  const TasksScreen({super.key, required this.client, this.every = const Duration(seconds: 15)});
+  const TasksScreen({super.key, required this.client, this.every = const Duration(seconds: 15), this.openConversation});
   final BackendClient client;
+  /// Opens a conversation by its ID (from a dispatch's 打开对话); none: the button is not shown.
+  final void Function(String id)? openConversation;
   /// How often the board is read again while the list (or a task opened from it) is on screen.
   final Duration every;
   @override
@@ -111,7 +113,8 @@ class TasksScreen extends StatefulWidget {
 class _TasksScreenState extends State<TasksScreen> {
   late final feed = TaskBoardFeed(widget.client);
   final title = TextEditingController();
-  final unfolded = <TaskStatus>{};
+  /// Folded groups the user opened, by label.
+  final unfolded = <String>{};
   String project = '';
   Timer? _timer;
   bool _creating = false;
@@ -149,7 +152,7 @@ class _TasksScreenState extends State<TasksScreen> {
     _open(id!);
   }
 
-  void _open(String id) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TaskScreen(feed: feed, id: id)));
+  void _open(String id) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TaskScreen(feed: feed, id: id, openConversation: widget.openConversation)));
 
   @override
   Widget build(BuildContext context) {
@@ -192,7 +195,7 @@ class _TasksScreenState extends State<TasksScreen> {
                   children: [
                     if (feed.error != null)
                       Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 0), child: Text('连接中断，正在重连…', style: TextStyle(color: palette.amber, fontSize: 13))),
-                    for (final group in board.groups(project: project)) ..._group(group.status, group.tasks),
+                    for (final group in board.groups(project: project)) ..._group(group),
                   ],
                 ))),
         ]),
@@ -200,29 +203,30 @@ class _TasksScreenState extends State<TasksScreen> {
     });
   }
 
-  List<Widget> _group(TaskStatus status, List<Task> tasks) {
-    final palette = context.palette;
+  List<Widget> _group(TaskGroup group) {
+    final palette = context.palette, status = group.status, tasks = group.tasks;
     final color = status == TaskStatus.decide ? palette.amber : status == TaskStatus.stuck ? palette.red : palette.text3;
     final heading = TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: color);
-    if (status.closed) {
+    if (group.folded) {
       if (tasks.isEmpty) return const [];
-      final open = unfolded.contains(status);
+      final open = unfolded.contains(group.label);
       return [
         InkWell(
-          onTap: () => setState(() => open ? unfolded.remove(status) : unfolded.add(status)),
+          onTap: () => setState(() => open ? unfolded.remove(group.label) : unfolded.add(group.label)),
           child: Padding(padding: const EdgeInsets.fromLTRB(14, 16, 16, 6), child: Row(children: [
             Icon(open ? Icons.expand_more : Icons.chevron_right, size: 18, color: color),
             const SizedBox(width: 2),
-            Text('${status.label} ${tasks.length}', style: heading),
+            Text('${group.label} ${tasks.length}', style: heading),
           ])),
         ),
-        if (open) for (final task in tasks) _TaskCard(task: task, onTap: () => _open(task.id)),
+        // 定时跑的 holds every status: each card says its own.
+        if (open) for (final task in tasks) _TaskCard(task: task, showStatus: status == null, onTap: () => _open(task.id)),
       ];
     }
     if (tasks.isEmpty && (status == TaskStatus.doing || status == TaskStatus.todo)) return const [];
     return [
-      Padding(padding: const EdgeInsets.fromLTRB(16, 16, 16, 6), child: Text('${status.label} ${tasks.length}', style: heading)),
-      if (tasks.isEmpty) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 4), child: Text('没有${status.label}的任务', style: _small(context))),
+      Padding(padding: const EdgeInsets.fromLTRB(16, 16, 16, 6), child: Text('${group.label} ${tasks.length}', style: heading)),
+      if (tasks.isEmpty) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 4), child: Text('没有${group.label}的任务', style: _small(context))),
       for (final task in tasks) _TaskCard(task: task, onTap: () => _open(task.id)),
     ];
   }
@@ -267,9 +271,11 @@ class _DispatchTag extends StatelessWidget {
 }
 
 class _TaskCard extends StatelessWidget {
-  const _TaskCard({required this.task, required this.onTap});
+  const _TaskCard({required this.task, required this.onTap, this.showStatus = false});
   final Task task;
   final VoidCallback onTap;
+  /// Its status after the title (in 定时跑的, which mixes them).
+  final bool showStatus;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette, closed = task.status.closed;
@@ -289,6 +295,8 @@ class _TaskCard extends StatelessWidget {
                 Expanded(child: Text(task.title, maxLines: 2, overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 15, fontWeight: closed ? FontWeight.w500 : FontWeight.w600, color: closed ? palette.text3 : palette.text))),
                 if (task.all > 0) Padding(padding: const EdgeInsets.only(left: 8), child: Text('${task.done}/${task.all}', style: _small(context))),
+                if (showStatus) Padding(padding: const EdgeInsets.only(left: 8), child: Text(task.status.label,
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: statusColor(context, task.status)))),
               ]),
               if (!closed)
                 Padding(padding: const EdgeInsets.only(top: 5), child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
@@ -306,9 +314,10 @@ class _TaskCard extends StatelessWidget {
 
 /// One task.
 class TaskScreen extends StatefulWidget {
-  const TaskScreen({super.key, required this.feed, required this.id});
+  const TaskScreen({super.key, required this.feed, required this.id, this.openConversation});
   final TaskBoardFeed feed;
   final String id;
+  final void Function(String id)? openConversation;
   @override
   State<TaskScreen> createState() => _TaskScreenState();
 }
@@ -317,7 +326,13 @@ class _TaskScreenState extends State<TaskScreen> {
   TaskBoardFeed get feed => widget.feed;
   BackendClient get client => feed.client;
   /// What was in the dispatch sheet when sending it failed, for 再改改.
-  ({DispatchTarget? target, String brief})? _draft;
+  ({DispatchTarget? target, String brief, bool branch})? _draft;
+  /// What each branch dispatch changed, read when its job was in [_changes]'s `state`; kept across refreshes.
+  final _changes = <String, ({String state, BranchChanges? changes})>{};
+  /// Dispatches whose file list is unfolded.
+  final _filesShown = <String>{};
+  /// Dispatches with a 收下 or 丢弃 on its way.
+  final _settling = <String>{};
 
   Future<void> _run(Future<Task> Function() call) async {
     final failure = await feed.change(call);
@@ -389,23 +404,56 @@ class _TaskScreenState extends State<TaskScreen> {
     final targets = feed.board?.targets.all ?? const [];
     final draft = _draft;
     _draft = null;
-    final sent = await _sheet<({DispatchTarget target, String brief})>((_) => DispatchSheet(
+    final sent = await _sheet<({DispatchTarget target, String brief, bool branch})>((_) => DispatchSheet(
           targets: targets,
           target: draft?.target,
+          branch: draft?.branch ?? true,
           brief: draft?.brief ?? '**${task.title}**${task.goal.trim().isEmpty ? '' : '\n\n${task.goal}'}',
         ));
     if (sent == null || !mounted) return;
-    final failure = await feed.change(() => client.dispatchTask(task.id, sent.target, sent.brief));
+    final failure = await feed.change(() => client.dispatchTask(task.id, sent.target, sent.brief, branch: sent.branch && sent.target.branchable));
     if (!mounted) return;
     if (failure == null) {
       final label = targets.where((item) => item.target == sent.target).firstOrNull?.label ?? '';
       return _snack(context, '派给 $label，负责人还是你');
     }
-    _draft = (target: sent.target, brief: sent.brief);
+    _draft = sent;
     _snack(context, failure, action: SnackBarAction(label: '再改改', onPressed: () {
       final now = feed.board?.task(widget.id);
       if (now != null && mounted) _dispatch(now);
     }));
+  }
+
+  /// Reads what an open branch dispatch changed: once per state its job reaches.
+  void _readChanges(Task task) {
+    for (final dispatch in task.dispatches) {
+      final job = dispatch.job;
+      if (job == null || !job.open || _changes[dispatch.id]?.state == job.state) continue;
+      _changes[dispatch.id] = (state: job.state, changes: _changes[dispatch.id]?.changes);
+      client.dispatchChanges(task.id, dispatch.id).then((changes) {
+        if (mounted && _changes[dispatch.id]?.state == job.state) setState(() => _changes[dispatch.id] = (state: job.state, changes: changes));
+      }, onError: (Object _) {
+        // Read again with the next refresh.
+        if (mounted && _changes[dispatch.id]?.state == job.state) _changes[dispatch.id] = (state: '', changes: _changes[dispatch.id]?.changes);
+      });
+    }
+  }
+
+  /// 收下 (merge the branch back) or 丢弃 (after asking: the branch is deleted).
+  Future<void> _settle(Task task, TaskDispatch dispatch, {required bool accept}) async {
+    if (!accept) {
+      final sure = await showDialog<bool>(context: context, builder: (dialog) => AlertDialog(
+            content: const Text('丢掉这次改动？分支会删掉，找不回来。'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('取消')),
+              TextButton(onPressed: () => Navigator.pop(dialog, true), child: Text('丢弃', style: TextStyle(color: dialog.palette.red))),
+            ],
+          ));
+      if (sure != true || !mounted) return;
+    }
+    setState(() => _settling.add(dispatch.id));
+    await _run(() => accept ? client.acceptDispatch(task.id, dispatch.id) : client.discardDispatch(task.id, dispatch.id));
+    if (mounted) setState(() => _settling.remove(dispatch.id));
   }
 
   @override
@@ -413,6 +461,7 @@ class _TaskScreenState extends State<TaskScreen> {
     final palette = context.palette;
     return ListenableBuilder(listenable: feed, builder: (context, _) {
       final task = feed.board?.task(widget.id);
+      if (task != null) _readChanges(task);
       return Scaffold(
         appBar: AppBar(title: const Text('任务')),
         body: task == null
@@ -445,6 +494,7 @@ class _TaskScreenState extends State<TaskScreen> {
           ])),
           _Chip(label: task.project.isEmpty ? '没有项目' : task.project, on: false, more: true, onTap: () => _project(task)),
           if (task.fromLead) Text('在领航里建的', style: small.copyWith(color: palette.accent)),
+          if (task.fromSchedule) Text('定时跑的', style: small.copyWith(color: palette.accent)),
           if (task.all > 0) Row(mainAxisSize: MainAxisSize.min, children: [
             SizedBox(width: 80, child: ClipRRect(borderRadius: BorderRadius.circular(3), child: LinearProgressIndicator(
                 value: task.done / task.all, minHeight: 5, color: palette.green, backgroundColor: palette.fill))),
@@ -471,7 +521,14 @@ class _TaskScreenState extends State<TaskScreen> {
           : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               for (final (index, dispatch) in task.dispatches.reversed.indexed) ...[
                 if (index > 0) Divider(height: 20, color: palette.line),
-                _DispatchRow(dispatch: dispatch, onRecall: () => _run(() => client.recallDispatch(task.id, dispatch.id))),
+                _DispatchRow(
+                  dispatch: dispatch, changes: _changes[dispatch.id]?.changes, filesShown: _filesShown.contains(dispatch.id), busy: _settling.contains(dispatch.id),
+                  onFiles: () => setState(() => _filesShown.contains(dispatch.id) ? _filesShown.remove(dispatch.id) : _filesShown.add(dispatch.id)),
+                  onRecall: () => _run(() => client.recallDispatch(task.id, dispatch.id)),
+                  onOpen: widget.openConversation == null || dispatch.conversationId.isEmpty ? null : () => widget.openConversation!(dispatch.conversationId),
+                  onAccept: () => _settle(task, dispatch, accept: true),
+                  onDiscard: () => _settle(task, dispatch, accept: false),
+                ),
               ],
             ])),
       const _Heading('进展'),
@@ -568,24 +625,57 @@ class _CheckRow extends StatelessWidget {
 }
 
 class _DispatchRow extends StatelessWidget {
-  const _DispatchRow({required this.dispatch, required this.onRecall});
+  const _DispatchRow({required this.dispatch, required this.onRecall, this.changes, this.filesShown = false, this.busy = false, this.onFiles, this.onAccept, this.onDiscard, this.onOpen});
+  final VoidCallback? onOpen;
   final TaskDispatch dispatch;
   final VoidCallback onRecall;
+  /// What its branch changed, once read.
+  final BranchChanges? changes;
+  final bool filesShown, busy;
+  final VoidCallback? onFiles, onAccept, onDiscard;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette, small = _small(context);
     final soft = TextStyle(fontSize: 14, height: 1.6, color: palette.text);
     final color = switch (dispatch.state) { DispatchState.running => palette.accent, DispatchState.returned => palette.green, DispatchState.recalled => palette.text3 };
+    final job = dispatch.job, changes = this.changes;
+    final open = job != null && job.open;
+    final settleable = job != null && job.settleable && !busy;
+    final buttonStyle = OutlinedButton.styleFrom(minimumSize: const Size(0, 34), padding: const EdgeInsets.symmetric(horizontal: 14));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
-        Expanded(child: Text.rich(TextSpan(children: [
+      Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+        Flexible(child: Text.rich(TextSpan(children: [
           TextSpan(text: dispatch.name, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: palette.text)),
           TextSpan(text: '  ${dispatch.target.kind}', style: small),
         ]), maxLines: 1, overflow: TextOverflow.ellipsis)),
+        if (dispatch.branch) Padding(padding: const EdgeInsets.only(left: 8), child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+          decoration: BoxDecoration(color: palette.accent.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(6)),
+          child: Text('独立分支', style: TextStyle(color: palette.accent, fontSize: 12)),
+        )),
+        const Spacer(),
         Text(dispatch.state.label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: color)),
       ]),
       const SizedBox(height: 2),
       Text('${shortTime(dispatch.at)} 派出${dispatch.back == null ? '' : ' · ${shortTime(dispatch.back!)} ${dispatch.state.label}'}', style: small),
+      if (job != null && job.label.isNotEmpty)
+        Padding(padding: const EdgeInsets.only(top: 4), child: Text(job.label, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600,
+            color: job.settleable ? palette.amber : palette.accent))),
+      if (dispatch.branchNote.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(dispatch.branchNote, style: small)),
+      if (open && changes != null) ...[
+        InkWell(
+          onTap: changes.files.isEmpty ? null : onFiles,
+          child: Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(children: [
+            Text(changes.files.isEmpty ? '还没改文件' : changes.summary, style: TextStyle(fontSize: 13.5, color: palette.text2)),
+            if (changes.files.isNotEmpty) Icon(filesShown ? Icons.expand_less : Icons.expand_more, size: 18, color: palette.text3),
+          ])),
+        ),
+        if (filesShown) ...[
+          for (final file in changes.files.take(40)) _FileLine(file: file),
+          if (changes.files.length > 40) Text('还有 ${changes.files.length - 40} 个文件', style: small),
+          const SizedBox(height: 6),
+        ],
+      ],
       const SizedBox(height: 4),
       Answer(text: dispatch.brief, style: soft, gap: 0),
       if (dispatch.result.isNotEmpty)
@@ -595,13 +685,33 @@ class _DispatchRow extends StatelessWidget {
           decoration: BoxDecoration(color: palette.green.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10)),
           child: Answer(text: dispatch.result, style: soft, gap: 0),
         ),
-      if (dispatch.running)
-        Align(alignment: Alignment.centerLeft, child: Padding(padding: const EdgeInsets.only(top: 6), child: OutlinedButton(
-          onPressed: onRecall,
-          style: OutlinedButton.styleFrom(minimumSize: const Size(0, 34), padding: const EdgeInsets.symmetric(horizontal: 14)),
-          child: const Text('收回'),
-        ))),
+      if (settleable || dispatch.running || onOpen != null)
+        Padding(padding: const EdgeInsets.only(top: 6), child: Wrap(spacing: 8, runSpacing: 6, children: [
+          if (settleable) ...[
+            FilledButton(onPressed: onAccept, style: FilledButton.styleFrom(minimumSize: const Size(0, 34), padding: const EdgeInsets.symmetric(horizontal: 14)), child: const Text('收下（合并）')),
+            OutlinedButton(onPressed: onDiscard, style: buttonStyle, child: Text('丢弃', style: TextStyle(color: palette.red))),
+          ],
+          if (dispatch.running) OutlinedButton(onPressed: onRecall, style: buttonStyle, child: const Text('收回')),
+          if (onOpen != null) TextButton(onPressed: onOpen, style: buttonStyle, child: const Text('打开对话')),
+        ])),
     ]);
+  }
+}
+
+/// One file a branch changed: its path, 新/删, +added −removed.
+class _FileLine extends StatelessWidget {
+  const _FileLine({required this.file});
+  final ({String path, int added, int removed, String status}) file;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette, gone = file.status == 'deleted';
+    return Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Row(children: [
+      Expanded(child: Text(file.path, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: gone ? palette.text3 : palette.text2,
+          decoration: gone ? TextDecoration.lineThrough : null, fontFamilyFallback: const ['monospace']))),
+      if (file.status == 'added' || gone) Padding(padding: const EdgeInsets.only(left: 6), child: Text(gone ? '删' : '新', style: _small(context))),
+      Padding(padding: const EdgeInsets.only(left: 6), child: Text('+${file.added}', style: TextStyle(fontSize: 12.5, color: palette.green))),
+      Padding(padding: const EdgeInsets.only(left: 4), child: Text('−${file.removed}', style: TextStyle(fontSize: 12.5, color: palette.red))),
+    ]));
   }
 }
 
@@ -666,10 +776,12 @@ class _TextSheetState extends State<TextSheet> {
 
 /// 派发: whom to, and the brief. Pops with both, or nothing.
 class DispatchSheet extends StatefulWidget {
-  const DispatchSheet({super.key, required this.targets, required this.brief, this.target});
+  const DispatchSheet({super.key, required this.targets, required this.brief, this.target, this.branch = true});
   final List<({DispatchTarget target, String label})> targets;
   final String brief;
   final DispatchTarget? target;
+  /// 在独立分支上做, as it starts.
+  final bool branch;
   @override
   State<DispatchSheet> createState() => _DispatchSheetState();
 }
@@ -677,6 +789,8 @@ class DispatchSheet extends StatefulWidget {
 class _DispatchSheetState extends State<DispatchSheet> {
   late final brief = TextEditingController(text: widget.brief);
   late DispatchTarget? target = widget.targets.any((item) => item.target == widget.target) ? widget.target : widget.targets.firstOrNull?.target;
+  late bool branch = widget.branch;
+  bool get _branchable => target?.branchable ?? false;
 
   @override
   void dispose() {
@@ -687,7 +801,8 @@ class _DispatchSheetState extends State<DispatchSheet> {
   void _send() {
     if (target == null) return;
     if (brief.text.trim().isEmpty) return showMessage(context, '写几句交代');
-    Navigator.pop(context, (target: target!, brief: brief.text));
+    // The switch as left, so 再改改 brings it back; [DispatchTarget.branchable] decides what is posted.
+    Navigator.pop(context, (target: target!, brief: brief.text, branch: branch));
   }
 
   @override
@@ -703,6 +818,13 @@ class _DispatchSheetState extends State<DispatchSheet> {
         Wrap(spacing: 8, runSpacing: 8, children: [
           for (final item in widget.targets) _Chip(label: item.label, on: item.target == target, onTap: () => setState(() => target = item.target)),
         ]),
+      if (_branchable)
+        Padding(padding: const EdgeInsets.only(top: 8), child: SwitchListTile.adaptive(
+          value: branch, onChanged: (value) => setState(() => branch = value),
+          contentPadding: EdgeInsets.zero, dense: true,
+          title: Text('在独立分支上做', style: TextStyle(fontSize: 15, color: palette.text)),
+          subtitle: Text('改代码的活用：做完自动换个账号复审，你收下才合并', style: TextStyle(fontSize: 13, color: palette.text3)),
+        )),
       const SizedBox(height: 12),
       TextField(
         controller: brief, minLines: 4, maxLines: 10, keyboardType: TextInputType.multiline,

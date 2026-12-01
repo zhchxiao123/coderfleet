@@ -1,8 +1,9 @@
 'use strict';
 // 任务 page: a task board, the list on the left and one task on the right.
 // A task is 主题 + 状态 + 项目 and four parts: 目标 and 验收标准 (free Markdown, the `- [ ]` lines of
-// 验收标准 tick), 派发 (handing it to 领航, an account or a conversation) and 进展 (what executors report),
-// plus the automatic 记录. The status only changes when the user picks one.
+// 验收标准 tick), 派发 (handing it to 领航, an account or a conversation, optionally to work in its own
+// branch until the user takes it in) and 进展 (what executors report), plus the automatic 记录. The status
+// only changes when the user picks one. Tasks a 定时 run created are kept in a group of their own.
 // The page polls the backend; a redraw never touches what is being typed: the new-task input, the
 // title and the open editors are kept as nodes of their own and are never taken out of the page.
 (() => {
@@ -14,6 +15,11 @@
   const FOLDED = new Set(['done', 'dropped']);
   const STATE = { running: '在做', returned: '交回了', recalled: '收回了' };
   const KIND = { lead: '领航', account: '账号', conversation: '会话' };
+  /** The folded group of tasks a 定时 run created, after 待开始. */
+  const SCHEDULED = 'schedule';
+  const scheduled = task => task.source === 'schedule';
+  /** A 定时 run's task sits in 定时跑的 unless it needs the user (等你决定, 卡住了): then it is listed with the others. */
+  const inRuns = task => scheduled(task) && task.status !== 'decide' && task.status !== 'stuck';
   // The backend's rule (src/taskboard.ts): every such line is a checklist item, counted in order.
   const BOX = /^(\s*[-*+]\s+)\[( |x|X)\]/;
 
@@ -31,6 +37,9 @@
   let project = '';
   let listScroll = 0;
   const unfolded = new Set();
+  /** Branch work: what each dispatch changed, fetched again when its job's state changes; and whose file list is open. */
+  const changes = new Map();
+  const openFiles = new Set();
   /** Open editors: { taskId, goal?: { node, textarea }, standard?: … }, kept across redraws and remounts. */
   let editors = { taskId: '' };
 
@@ -107,7 +116,7 @@
     if (!host?.isConnected) return;
     // Opened from the rail: the first open task in list order becomes the page's own.
     if (board && !CF.state.view.taskId) {
-      const first = ORDER.filter(status => !FOLDED.has(status)).flatMap(status => tasks().filter(task => task.status === status))[0];
+      const first = ORDER.filter(status => !FOLDED.has(status)).flatMap(status => tasks().filter(task => task.status === status && !inRuns(task)))[0];
       if (first) CF.state.view.taskId = first.id;
     }
     renderList();
@@ -129,7 +138,8 @@
     return h('button.tb-row.' + task.status + (task.id === CF.state.view.taskId ? '.sel' : ''), {
       dataset: { id: task.id }, on: { click: () => { if (task.id !== CF.state.view.taskId) CF.app.go({ name: 'tasks', taskId: task.id }); } },
     },
-    h('span.tb-row-l1', h('span.tb-row-title', task.title), all ? h('span.tb-prog', done + '/' + all) : null),
+    h('span.tb-row-l1', h('span.tb-row-title', task.title), all ? h('span.tb-prog', done + '/' + all) : null,
+      inRuns(task) ? h('span.tb-row-st.' + task.status, STATUS[task.status]) : null),
     h('span.tb-row-l2',
       last ? h('span.tb-row-what', plain(last.text)) : h('span.tb-row-what.none', '还没有进展'),
       doing ? h('span.tb-disp', '派给 ' + doing.name) : null));
@@ -145,14 +155,18 @@
     }
     const shown = tasks().filter(task => !project || task.project === project);
     const top = list.scrollTop;
-    const groups = ORDER.map(status => {
-      const items = shown.filter(task => task.status === status);
-      if (FOLDED.has(status)) {
-        if (!items.length) return null;
-        const open = unfolded.has(status);
-        return [h('button.tb-sec.fold.' + status, { 'aria-expanded': String(open), on: { click: () => { if (open) unfolded.delete(status); else unfolded.add(status); renderList(); } } },
-          h('span.chev' + (open ? '.open' : ''), CF.icon('chevron', 12)), STATUS[status], h('span.n', String(items.length))), open ? items.map(row) : null];
-      }
+    const own = shown.filter(task => !inRuns(task));
+    const fold = (key, label, items) => {
+      if (!items.length) return null;
+      const open = unfolded.has(key);
+      return [h('button.tb-sec.fold.' + key, { 'aria-expanded': String(open), on: { click: () => { if (open) unfolded.delete(key); else unfolded.add(key); renderList(); } } },
+        h('span.chev' + (open ? '.open' : ''), CF.icon('chevron', 12)), label, h('span.n', String(items.length))), open ? items.map(row) : null];
+    };
+    const runs = shown.filter(inRuns).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    const groups = [...ORDER.slice(0, ORDER.indexOf('todo') + 1), SCHEDULED, ...ORDER.slice(ORDER.indexOf('todo') + 1)].map(status => {
+      if (status === SCHEDULED) return fold(SCHEDULED, '定时跑的', runs);
+      const items = own.filter(task => task.status === status);
+      if (FOLDED.has(status)) return fold(status, STATUS[status], items);
       if (!items.length && (status === 'doing' || status === 'todo' || !shown.length)) return null;
       return [h('div.tb-sec.' + status, STATUS[status], h('span.n', String(items.length))),
         items.length ? items.map(row) : h('div.tb-none', '没有' + STATUS[status] + '的任务')];
@@ -225,19 +239,72 @@
     return nodes.length ? nodes : [h('div.tb-blank', '还没写。点「编辑」随便写。')];
   }
 
+  /** Branch work still open (not yet taken in or thrown away). */
+  const openJob = item => (item.job && item.job.state !== 'accepted' && item.job.state !== 'discarded' ? item.job : null);
+  const jobLine = job => job.accepting ? '正在合并' : job.phase === 'reviewing' ? '复审中' : job.state === 'waiting' ? '停下来等你'
+    : job.state === 'review' ? (job.review === 'pass' ? '复审通过，等你收下' : '做完了，等你看') : '在分支里做';
+
+  /** What a dispatch's branch work changed: fetched once per state of its job, then a redraw shows it. */
+  function changesOf(task, item, job) {
+    const key = [job.state, job.phase, job.review, job.accepting].join('|');
+    const known = changes.get(item.id);
+    if (known?.key === key) return known.data;
+    const entry = { key, data: known?.data ?? null };
+    changes.set(item.id, entry);
+    CF.get('taskboard/' + task.id + '/dispatches/' + item.id + '/changes')
+      .then(data => { entry.data = data; }, () => undefined)
+      .finally(() => { if (changes.get(item.id) === entry && entry.data && detail?.id === task.id) fill(); });
+    return entry.data;
+  }
+
   function dispatchList(task) {
     if (!task.dispatches.length) return [h('div.tb-blank', '还没派给任何人。不派也能自己用。')];
     return [...task.dispatches].reverse().map(item => {
+      const path = 'taskboard/' + task.id + '/dispatches/' + item.id;
+      const job = openJob(item);
       const recall = item.state === 'running' ? h('button.btn.small', { on: { click: () => act(recall, async () => {
-        await CF.api('POST', 'taskboard/' + task.id + '/dispatches/' + item.id + '/recall');
+        await CF.api('POST', path + '/recall');
         CF.toast('收回了');
       }) } }, '收回') : null;
-      return h('div.tb-drow',
-        h('div.tb-drow-l1', h('span.tb-drow-name', item.name), h('span.tb-drow-kind', KIND[item.target?.kind] || ''), h('span.tb-drow-state.' + item.state, STATE[item.state] || item.state)),
+      const data = job ? changesOf(task, item, job) : null;
+      const files = data?.files ?? [];
+      const listOpen = openFiles.has(item.id);
+      const summary = data ? h('button.tb-changes', { 'aria-expanded': String(listOpen), disabled: !files.length || null, on: { click: () => {
+        if (listOpen) openFiles.delete(item.id); else openFiles.add(item.id);
+        fill();
+      } } }, files.length ? '改了 ' + files.length + ' 个文件' : '还没有改动', files.length ? [' ', h('span.add', '+' + data.added), ' ', h('span.del', '−' + data.removed)] : null,
+      files.length ? h('span.chev' + (listOpen ? '.open' : ''), CF.icon('chevron', 11)) : null) : null;
+      const fileList = data && listOpen && files.length ? h('div.job-files.tb-files',
+        files.slice(0, 40).map(file => h('div.job-file', { title: file.path },
+          h('span.path' + (file.status === 'deleted' ? '.gone' : ''), file.path),
+          file.status === 'added' ? h('span.tag', '新') : file.status === 'deleted' ? h('span.tag', '删') : null,
+          h('span.add', '+' + file.added), h('span.del', '−' + file.removed))),
+        files.length > 40 ? h('div.job-more', '还有 ' + (files.length - 40) + ' 个文件') : null) : null;
+      const deciding = job && (job.state === 'review' || job.state === 'waiting') && !job.accepting;
+      const accept = deciding ? h('button.btn.primary.small', { on: { click: () => act(accept, async () => {
+        await CF.api('POST', path + '/accept');
+        CF.toast('让它合并了，合并好就算收下');
+      }) } }, '收下（合并）') : null;
+      const discard = deciding ? h('button.btn.small.danger-text', { on: { click: async () => {
+        if (!await CF.confirm('丢掉这次改动？', '分支会删掉，找不回来。', { danger: true, label: '丢弃' })) return;
+        await act(discard, async () => {
+          await CF.api('POST', path + '/discard');
+          CF.toast('丢掉了');
+        });
+      } } }, '丢弃') : null;
+      const projectId = item.project || CF.findConversation?.(item.conversationId)?.projectId || '';
+      const open = item.conversationId ? h('button.btn.ghost.small', { on: { click: () => CF.app.go({ name: 'chat', conversationId: item.conversationId, projectId }) } }, '打开对话') : null;
+      const buttons = [accept, discard, recall, open].filter(Boolean);
+      return h('div.tb-drow' + (item.branch ? '.branch' : ''), { dataset: { id: item.id } },
+        h('div.tb-drow-l1', h('span.tb-drow-name', item.name), h('span.tb-drow-kind', KIND[item.target?.kind] || ''),
+          item.branch ? h('span.tb-drow-tag', '独立分支') : null, h('span.tb-drow-state.' + item.state, STATE[item.state] || item.state)),
         h('div.tb-drow-time', when(item.at) + ' 派出' + (item.back ? ' · ' + when(item.back) + ' ' + STATE[item.state] : '')),
+        job ? h('div.tb-drow-job.' + (job.accepting ? 'accepting' : job.phase === 'reviewing' ? 'reviewing' : job.state) + (job.review === 'pass' ? '.pass' : ''), h('span.dot'), jobLine(job), summary) : null,
+        fileList,
+        item.branchNote ? h('div.tb-drow-note', item.branchNote) : null,
         markdown(item.brief),
         item.result ? h('div.tb-result', markdown(item.result)) : null,
-        recall ? h('div.tb-drow-acts', recall) : null);
+        buttons.length ? h('div.tb-drow-acts', buttons) : null);
     });
   }
 
@@ -301,6 +368,7 @@
     detail.meta.replaceChildren(projectButton,
       h('span', { title: '建于 ' + CF.fullTime(task.createdAt) + '，更新于 ' + CF.fullTime(task.updatedAt) }, '建于 ' + when(task.createdAt) + ' · 更新于 ' + when(task.updatedAt)),
       task.source === 'lead' ? h('span.tb-src', '在领航里建的') : null,
+      scheduled(task) ? h('span.tb-src', '定时跑的') : null,
       all ? h('span.tb-bar', h('i', { style: 'width:' + Math.round(done / all * 100) + '%' })) : null,
       all ? h('span', '验收 ' + done + '/' + all) : null);
     if (editors.taskId !== task.id) editors = { taskId: task.id };
@@ -370,6 +438,10 @@
     ];
     let chosen = choices.find(choice => choice.project && choice.project === task.project) || choices[0] || null;
     const conversations = targets.conversations ?? [];
+    // Work in its own branch: for an account or a conversation, not for 领航. On unless unticked.
+    const branch = h('input', { type: 'checkbox', checked: true });
+    const branchField = h('label.check.tb-branch', branch, h('span', '在独立分支上做', h('span.hint', ' 改代码的活用：做完自动换个账号复审，你收下才合并')));
+    const showBranch = () => { branchField.hidden = !chosen || chosen.target.kind === 'lead'; };
     const select = conversations.length ? h('select.tb-conv', { 'aria-label': '派给已有的会话' },
       h('option', { value: '' }, '或者派给已有的会话…'),
       conversations.map(item => h('option', { value: item.id }, (item.name || '未命名对话') + (item.projectId ? ' · ' + item.projectId : '')))) : null;
@@ -377,16 +449,20 @@
       chosen = choice;
       for (const button of seg.children) button.classList.toggle('on', button === event.currentTarget);
       if (select) select.value = '';
+      showBranch();
     } } }, choice.label)));
     select?.addEventListener('change', () => {
       const item = conversations.find(entry => entry.id === select.value);
       chosen = item ? { label: item.name || '会话', target: { kind: 'conversation', conversationId: item.id } } : choices[0] || null;
       for (const [at, button] of [...seg.children].entries()) button.classList.toggle('on', !item && choices[at] === chosen);
+      showBranch();
     });
+    showBranch();
     const brief = h('textarea.tb-editor.tb-brief', { rows: 8, spellcheck: false, placeholder: '交代：随便写，支持 Markdown' });
     brief.value = '**' + task.title + '**' + (task.goal.trim() ? '\n\n' + task.goal : '');
     const sheet = CF.sheet({ title: '派发', subtitle: '派给谁都行，负责人仍然是你。对方会拿到这几个工具：读任务、写进展、勾验收标准、交回结果；交回结果后，状态还是由你来改。' }, () => [
       choices.length || select ? h('div.field', h('span', '派给'), choices.length ? seg : null, select) : h('p.tb-note', '没有能派的：先建个项目，给它加上账号。'),
+      choices.length || select ? branchField : null,
       h('label.field', h('span', '交代'), brief),
     ]);
     const send = h('button.btn.primary', { disabled: !chosen || null, on: { click: () => {
@@ -394,7 +470,7 @@
       if (!brief.value.trim()) { CF.toast('写几句交代'); return; }
       const label = chosen.name || chosen.label;
       void CF.busy(send, async () => {
-        await CF.api('POST', 'taskboard/' + task.id + '/dispatch', { target: chosen.target, brief: brief.value });
+        await CF.api('POST', 'taskboard/' + task.id + '/dispatch', { target: chosen.target, brief: brief.value, branch: chosen.target.kind !== 'lead' && branch.checked });
         sheet.close();
         CF.toast('派给 ' + label + '，负责人还是你');
         await refresh(true);

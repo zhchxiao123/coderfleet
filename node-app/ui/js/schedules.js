@@ -130,8 +130,8 @@
       h('label.field', h('span', '要做的事'), prompt),
       h('div.field', h('span', '什么时候'), kinds),
       dayField, timeField, hoursField,
-      h('label.check', job, h('span', '做完为止', h('span.hint', ' 每次在自己的分支上做到标准都达成，再等你收下'), jobHint)),
-      h('p.sheet-note', '时间按后端那台电脑的时钟。不勾「做完为止」时，它用工具不会停下来问你。'),
+      h('label.check', job, h('span', '在独立分支上做', h('span.hint', ' 每次跑都建一个任务，在自己的分支上做，做完复审，等你收下'), jobHint)),
+      h('p.sheet-note', '时间按后端那台电脑的时钟。不勾「在独立分支上做」时，它用工具不会停下来问你。'),
     ]);
     layout(); support(); void preview();
     const save = h('button.btn.primary', { on: { click: () => CF.busy(save, async () => {
@@ -178,7 +178,7 @@
     ]) } }, CF.icon('more', 16));
     return h('div.schedule-row' + (item.enabled ? '' : '.off'),
       h('div.what', h('strong', { title: item.prompt }, item.prompt),
-        h('small', projectName(item.projectId), item.job ? h('span.tag', '做完为止') : null)),
+        h('small', projectName(item.projectId), item.job ? h('span.tag', '独立分支') : null)),
       h('div.when', h('strong', item.label), h('small', item.enabled ? '下次 ' + when(item.nextAt) : '已关')),
       h('div.last', item.last ? runLine(item.last) : h('span.run-text', '还没有跑过')),
       toggle, more);
