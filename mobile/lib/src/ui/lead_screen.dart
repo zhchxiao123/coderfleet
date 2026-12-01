@@ -32,7 +32,7 @@ String _clip(String text, int size) => text.length > size ? '${text.substring(0,
 
 const _lead = '领航', _you = '你';
 const _leads = {'approval': '要做一个操作，等批准：', 'question': '问你：', 'finished': '停下来等你：'};
-const _kinds = {'approval': '要你批准', 'question': '要你回答', 'finished': '要你定', 'job': '要你定合并', 'failed': '这一轮失败了'};
+const _kinds = {'approval': '要你批准', 'question': '要你回答', 'finished': '要你定', 'job': '要你定合并', 'failed': '这一轮失败了', 'recheck': '要你看一眼'};
 final _jobSaid = RegExp(r'」(做完了（[^（）]*），可以合并吗？|停下了，等你定怎么往下走|做完了，等收下)$');
 /// Written before the answer was kept apart from the question: `why` held what waits, `asked` the conversation's words.
 bool _old(LeadItem item) => item.kind == 'finished' && item.quote == null;
@@ -123,6 +123,10 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
 
   /// Opens a conversation 领航 names: from the list when it is there, otherwise from what 领航 knows of it.
   void openConversation(String id) {
+    if (id.isEmpty) {
+      showMessage(context, '这件没有对应的对话，到对话列表里看一眼');
+      return;
+    }
     final view = lead.view;
     var conversation = widget.feed.conversations.where((item) => item.id == id).firstOrNull;
     if (conversation == null) {
@@ -502,7 +506,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     final last = !(lead.view?.items.any((entry) => entry.open && entry.id != item.id && (!entry.dismissed || entry.id == _panelItem)) ?? false);
     // Only the sheet itself closes: swiped away while the answer was on its way, nothing does.
     if ((last || answer == leadMine) && sheet.mounted && (ModalRoute.of(sheet)?.isCurrent ?? false)) Navigator.of(sheet).pop();
-    if (answer == leadMine) openConversation(item.conversationId);
+    // A recheck card about a conversation that was being opened has none to open: 我去看 only closes it.
+    if (answer == leadMine && item.conversationId.isNotEmpty) openConversation(item.conversationId);
     return done;
   }
 
@@ -934,6 +939,7 @@ class _DidRowState extends State<_DidRow> {
         'reply' => ('out', '我回它：${_clip(item.said, 80)}'),
         'accept' => ('both', '我收下了，让它合并'),
         'stop' => ('out', '我让它停下了'),
+        'send' => ('out', '我替你转了：${_clip(item.said, 80)}${item.attachments.isEmpty ? '' : '（带了 ${item.attachments.length} 个附件）'}'),
         'start' => ('out', '开了这个新对话：${_clip(item.said, 80)}${item.attachments.isEmpty ? '' : '（带了 ${item.attachments.length} 个附件）'}'),
         _ => ('in', item.action),
       };

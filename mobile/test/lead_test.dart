@@ -349,6 +349,32 @@ void main() {
       await teardown(tester);
     });
 
+    testWidgets('a recheck card is 要你看一眼; one about a conversation that was being opened names its project and 我去看 opens nothing; words passed on say so', (tester) async {
+      final (backend, named) = await openLead(tester, prepare: (backend, named) {
+        backend.leadItems
+          ..clear()
+          ..addAll([
+            {...card('r1', named['port']!, kind: 'recheck'), 'conversationId': '', 'conversation': '项目 coderfleet', 'turnId': '', 'free': false,
+              'asked': '我重启前要做的这件：在项目 coderfleet 里开新对话做「看文案」，没能确认办成没有，请到对话列表里看一眼', 'why': '后端重启时，这件还没记下结果'},
+            {'id': 'd9', 'type': 'did', 'action': 'send', 'conversationId': named['port']!['id'], 'conversation': named['port']!['name'], 'projectId': 'coderfleet', 'turnId': 't9',
+              'at': '2026-11-28T10:01:00.000Z', 'asked': '', 'said': '先别动迁移', 'reason': '', 'evidence': <Map<String, dynamic>>[], 'undo': '', 'undone': false},
+          ]);
+      });
+      expect(find.textContaining('我替你转了：先别动迁移', findRichText: true), findsOneWidget);
+      expect(find.textContaining('项目 coderfleet', findRichText: true), findsWidgets);
+      await tester.tap(find.text('要你看一眼 · 点开处理'));
+      await settle(tester);
+      await tester.tap(find.widgetWithText(TextButton, '我去看'));
+      await settle(tester);
+      expect(posts(backend, 'lead/asks/r1').single['body'], {'answer': '我去看'});
+      // No conversation to open: the page stays, and nothing says one is gone.
+      expect(find.text('给 coderfleet 发消息'), findsNothing);
+      expect(find.text('这个对话已经不在了'), findsNothing);
+      expect(find.text('这件没有对应的对话，到对话列表里看一眼'), findsNothing);
+      expect(find.text('正在跟的对话'), findsOneWidget);
+      await teardown(tester);
+    });
+
     testWidgets('one conversation with two cards waiting counts once; answered, it no longer counts', (tester) async {
       final (backend, named) = await openLead(tester, prepare: (backend, named) {
         backend.leadItems

@@ -1097,3 +1097,21 @@ test('a message\'s time reads as the phone App stamps messages, in the time zone
   // The one-line 回复… under a passed-on answer may shrink too: otherwise it widens 领航's message past a narrow window and the time with it.
   assert.match(css, /\n\.lead-reply-to \{[^}]*min-width: 0;/);
 });
+
+test('a recheck card is 要你看一眼; one about a conversation that was being opened names its project, not a link; words passed on are said so', () => {
+  const { CF, calls } = loadThread();
+  const recheck = { ...base, id: 'r1', type: 'ask', kind: 'recheck', key: 'r:u:x#start#1', intent: 'u:x#start#1', conversationId: '', conversation: '项目 app', turnId: '',
+    asked: '我重启前要做的这件：在项目 app 里开新对话做「看文案」，没能确认办成没有，请到对话列表里看一眼', why: '后端重启时，这件还没记下结果', lean: '', options: ['我去看'], free: false, resolved: null };
+  const sent = { ...base, id: 'd9', type: 'did', action: 'send', conversation: '支付回调', asked: '', said: '先别动迁移', reason: '', undo: '' };
+  const page = mount(h('div', CF.lead.thread([recheck, sent])));
+  assert.deepEqual(page.all('lead-bar').map(bar => bar.textContent), ['!项目 app要你看一眼 · 点开处理›']);
+  const [project, conversation] = page.all('lead-ref');
+  // No conversation to open: the project, as a plain name that nothing happens on.
+  assert.equal(project.tag, 'span');
+  assert.equal(project.classList.contains('none'), true);
+  assert.equal(project.textContent, '项目 app');
+  assert.deepEqual(project.listeners, {});
+  assert.equal(conversation.tag, 'button');
+  assert.match(page.textContent, /领航→支付回调10:00我替你转了：先别动迁移/);
+  assert.deepEqual(calls, []);
+});

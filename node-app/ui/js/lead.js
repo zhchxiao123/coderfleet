@@ -66,7 +66,10 @@
     return node;
   };
   // The name cut short with … when the row is narrow; whole on hover.
-  const ref = (item, name) => h('button.lead-ref', { title: name ? name + ' · ' + item.projectId : item.projectId, on: { click: () => openConversation(item) } }, dot(item.projectId), h('span.name', name));
+  // No conversation (a recheck card about one that was being opened): the project, not a link that leads nowhere.
+  const ref = (item, name) => item.conversationId
+    ? h('button.lead-ref', { title: name ? name + ' · ' + item.projectId : item.projectId, on: { click: () => openConversation(item) } }, dot(item.projectId), h('span.name', name))
+    : h('span.lead-ref.none', { title: item.projectId }, dot(item.projectId), h('span.name', name || '项目 ' + item.projectId));
   /** 领航's own words: a conversation it names opens on a click. */
   const words = text => {
     const node = h('div.assistant', CF.markdown(text));
@@ -97,6 +100,7 @@
     reply: item => ['out', '我回它：' + clip(item.said, 80)],
     accept: () => ['both', '我收下了，让它合并'],
     stop: () => ['out', '我让它停下了'],
+    send: item => ['out', '我替你转了：' + clip(item.said, 80) + (item.attachments?.length ? '（带了 ' + item.attachments.length + ' 个附件）' : '')],
     start: item => ['out', '开了这个新对话：' + clip(item.said, 80) + (item.attachments?.length ? '（带了 ' + item.attachments.length + ' 个附件）' : '')],
   };
   /** The files of the turn a line is about (what the user attached there, what its AI sent): cards from that conversation's project. */
@@ -249,8 +253,8 @@
   }
 
   const LEADS = { approval: '要做一个操作，等批准：', question: '问你：', finished: '停下来等你：' };
-  const KINDS = { approval: '要你批准', question: '要你回答', finished: '要你定', job: '要你定合并', failed: '这一轮失败了' };
-  const MARKS = { approval: '⌘', question: '?', finished: '?', job: '⇡', failed: '!' };
+  const KINDS = { approval: '要你批准', question: '要你回答', finished: '要你定', job: '要你定合并', failed: '这一轮失败了', recheck: '要你看一眼' };
+  const MARKS = { approval: '⌘', question: '?', finished: '?', job: '⇡', failed: '!', recheck: '!' };
   const MINE = '我去看';
   /** A line said in a bubble: what a card's words read as without markdown, one line. */
   const plain = text => String(text ?? '').replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim();
