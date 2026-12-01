@@ -177,9 +177,6 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     if (sent && scroller.hasClients) scroller.jumpTo(0);
   }
 
-  /// What waits for the user now, oldest first: what 等你 N counts and its sheet lists.
-  List<LeadItem> _waiting(LeadView? view) => [...?view?.items.where((item) => item.waiting)];
-
   /// The card the box answers, while it still waits and takes words; once it does not, the box is 领航's again.
   LeadItem? _replyTarget(LeadView? view) {
     if (_replyTo.isEmpty) return null;
@@ -302,7 +299,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           ]),
           actions: [
             if (view != null) ...[
-              _waitButton(palette, _waiting(view).length),
+              _waitButton(palette, view.waitingConversations.length),
               if (view.names.isNotEmpty) _modelMenu(palette, view),
               TextButton(onPressed: () => _rules(view), style: TextButton.styleFrom(minimumSize: const Size(0, 36), padding: const EdgeInsets.symmetric(horizontal: 8)), child: Text('规矩', style: TextStyle(color: palette.text2))),
               // Read only: starting and stopping 领航 is done on the computer.
@@ -323,7 +320,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     });
   }
 
-  /// 等你 N: how many cards wait; it opens them in a sheet. Nothing waits: it says so and does nothing.
+  /// 等你 N: how many conversations wait for the user (as the list below marks them); it opens what waits in a sheet. Nothing waits: it says so and does nothing.
   Widget _waitButton(Palette palette, int count) => Padding(padding: const EdgeInsets.only(right: 2), child: Material(
         color: count > 0 ? palette.amber.withValues(alpha: 0.14) : Colors.transparent, borderRadius: BorderRadius.circular(14),
         child: InkWell(
@@ -524,9 +521,12 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           // The card unfolded was answered: the one that took its place unfolds.
           if (!list.any((item) => item.id == _panelItem)) _panelItem = list.isEmpty ? '' : list[min(_panelIndex, list.length - 1)].id;
           _panelIndex = max(0, list.indexWhere((item) => item.id == _panelItem));
+          // Conversations 等你 N counts without a card here (the user said 我去看 and it still waits there): a row each, to open it.
+          final there = [...?lead.view?.watching.where((row) => row.waiting && !list.any((item) => item.conversationId == row.id))];
           return _sheet(sheet, (context) => [
-            Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 6), child: Text(list.isEmpty ? '没有等你的事了' : '等你 ${list.length}',
-                style: TextStyle(color: list.isEmpty ? palette.text3 : palette.text, fontWeight: FontWeight.w600, fontSize: 15))),
+            if (list.isNotEmpty || there.isEmpty)
+              Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 6), child: Text(list.isEmpty ? '没有等你的事了' : '等你 ${list.length}',
+                  style: TextStyle(color: list.isEmpty ? palette.text3 : palette.text, fontWeight: FontWeight.w600, fontSize: 15))),
             for (final item in list)
               if (item.id == _panelItem)
                 _AskCard(key: ValueKey('card:${item.id}'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(item.id, () => {}),
@@ -546,6 +546,15 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                     })
               else
                 _PanelRow(key: ValueKey('row:${item.id}'), item: item, colour: _colour(item.projectId), onTap: () => redraw(() => _panelItem = item.id)),
+            if (there.isNotEmpty) ...[
+              Padding(padding: const EdgeInsets.fromLTRB(4, 12, 4, 2), child: Text('在原对话里等你 ${there.length}',
+                  style: TextStyle(color: palette.text2, fontWeight: FontWeight.w600, fontSize: 13.5))),
+              for (final row in there)
+                _WatchRow(key: ValueKey('there:${row.id}'), item: row, onTap: () {
+                  Navigator.of(sheet).pop();
+                  openConversation(row.id);
+                }),
+            ],
           ]);
         })));
   }
@@ -744,7 +753,7 @@ class _Working extends StatelessWidget {
 /// (the half after 「 · 」), the time and the account. On the right only the short state word and one button
 /// (停下 or 我知道了), so neither pushes the title (docs/prototype/watch-row, 建议版).
 class _WatchRow extends StatelessWidget {
-  const _WatchRow({required this.item, required this.onTap, this.onDismiss, this.onStop, this.stopping = false});
+  const _WatchRow({super.key, required this.item, required this.onTap, this.onDismiss, this.onStop, this.stopping = false});
   final LeadWatch item;
   final VoidCallback onTap;
   /// 我知道了, on what only tells the user something.
@@ -755,7 +764,7 @@ class _WatchRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final colour = item.status == 'waiting' ? palette.amber : item.status == 'failed' ? palette.red : palette.accent;
+    final colour = item.waiting ? palette.amber : item.status == 'failed' ? palette.red : palette.accent;
     final (head, detail) = watchNote(item.note, stopping: stopping);
     final meta = [
       if (detail.isNotEmpty) TextSpan(text: detail, style: TextStyle(color: colour)),
