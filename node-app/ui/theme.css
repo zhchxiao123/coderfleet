@@ -1513,11 +1513,25 @@ input[type=time], input[type=number] {
 .tb-new { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; border-radius: 10px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text-3); }
 .tb-new:focus-within { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft); }
 .tb-new input.tb-new-input { flex: 1; min-width: 0; height: 34px; padding: 0; border: 0; background: none; box-shadow: none; }
-.tb-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.tb-chips:empty { display: none; }
-.tb-chip { height: 26px; padding: 0 10px; border: 0; border-radius: 999px; font-size: 12.5px; color: var(--text-2); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); white-space: nowrap; }
-.tb-chip:hover { color: var(--text); }
-.tb-chip.on { background: var(--ink); color: var(--ink-text); box-shadow: none; }
+/* The filter: one line in the title row, however many projects there are. */
+.tb-side-head { display: flex; align-items: center; gap: 10px; min-width: 0; height: 28px; }
+.tb-side-head h2 { flex: none; }
+.tb-filter-box { display: flex; align-items: center; min-width: 0; max-width: 210px; margin-left: auto; height: 26px; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--line-strong); background: var(--surface); }
+.tb-filter-box.on { box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }
+.tb-filter { display: inline-flex; align-items: center; gap: 3px; min-width: 0; height: 26px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--text-2); font-size: 12.5px; white-space: nowrap; }
+.tb-filter:hover { color: var(--text); }
+.tb-filter-box.on .tb-filter { color: var(--accent); }
+.tb-filter-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tb-filter svg { flex: none; }
+.tb-filter-x { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-right: 2px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--accent); }
+.tb-filter-x:hover { background: var(--hover); }
+.tb-filter-x[hidden] { display: none; }
+.tb-filter + .tb-filter-x { margin-left: -6px; }
+.tb-moved { margin: 4px 12px 0; padding: 6px 10px; border-radius: 8px; background: var(--amber-soft); color: var(--amber); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-moved[hidden] { display: none; }
+.menu.picker.tb-pick .picker-item .dot { display: none; }
+.menu.picker.tb-pick .picker-item .hint { font-variant-numeric: tabular-nums; }
+.picker-title { flex: none; padding: 6px 10px 8px; font-size: 12.5px; font-weight: 600; color: var(--text-3); }
 .tb-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 16px; }
 .tb-sec { display: flex; align-items: center; gap: 6px; width: 100%; padding: 14px 8px 4px; border: 0; background: none; font-size: 12.5px; font-weight: 600; color: var(--text-3); text-align: left; }
 .tb-sec.decide { color: var(--amber); }
@@ -1619,9 +1633,17 @@ textarea.tb-editor { width: 100%; min-height: 140px; font-family: var(--mono); f
 .tb-by { flex: none; font-weight: 600; color: var(--text); }
 .tb-line-text { flex: 1; min-width: 0; }
 .tb-line .tb-md { font-size: 13px; line-height: 1.55; color: var(--text); }
-.tb-targets { display: flex; flex-wrap: wrap; gap: 6px; }
-.tb-targets button { height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); font-size: 13px; }
-.tb-targets button:hover { background: var(--surface-2); }
-.tb-targets button.on { background: var(--ink); color: var(--ink-text); box-shadow: none; }
-select.tb-conv { margin-top: 2px; }
+/* 派给: a search over one list, about eight rows tall; the rest scrolls inside. */
+.tb-who { border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line-strong); background: var(--surface); padding: 6px; }
+.tb-who-search { display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 10px; margin-bottom: 4px; border-radius: 8px; background: var(--fill); color: var(--text-3); }
+.tb-who-search input.tb-who-input { flex: 1; min-width: 0; height: 30px; padding: 0; border: 0; background: none; box-shadow: none; font-size: 13px; }
+.tb-who-list { max-height: 256px; overflow-y: auto; overscroll-behavior: contain; }
+.tb-who-list.fixed { height: 256px; }
+.tb-who-row { display: flex; align-items: center; gap: 9px; width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: 7px; background: none; text-align: left; font-size: 13px; color: var(--text); }
+.tb-who-row:hover { background: var(--hover); }
+.tb-who-row.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.tb-who-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-who-row .hint { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: 12px; font-weight: 400; }
+.tb-who-row svg { flex: none; }
+.tb-who-empty { padding: 14px 10px; color: var(--text-3); font-size: 12.5px; }
 textarea.tb-brief { min-height: 160px; }

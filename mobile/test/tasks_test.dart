@@ -23,6 +23,24 @@ Future<FakeBackend> openTasks(WidgetTester tester) async {
   return backend;
 }
 
+final briefField = find.byKey(const ValueKey('dispatch-brief'));
+final searchField = find.byKey(const ValueKey('sheet-search'));
+final filterPill = find.byKey(const ValueKey('task-filter'));
+
+/// Opens the list's filter sheet and picks [label].
+Future<void> pickFilter(WidgetTester tester, String label) async {
+  await tester.tap(filterPill);
+  await settle(tester, 2);
+  await tester.tap(find.descendant(of: find.byKey(const ValueKey('project-sheet')), matching: find.text(label)));
+  await settle(tester, 2);
+}
+
+/// Labels of a sheet's rows, in order.
+List<String> rowLabels(WidgetTester tester, Finder list) => [
+      for (final row in tester.widgetList<Text>(find.descendant(of: list, matching: find.byType(Text))))
+        if (row.data != null && int.tryParse(row.data!) == null) row.data!,
+    ];
+
 Future<Map<String, dynamic>> openTask(WidgetTester tester, FakeBackend backend, String title) async {
   await tester.tap(find.text(title));
   await settle(tester, 4);
@@ -44,6 +62,7 @@ void main() {
         {'id': 'bbbbbbbbbbbb', 'title': 'x', 'status': 'nonsense'},
       ],
       'targets': {'lead': true, 'projects': [{'id': 'coderfleet', 'accounts': ['claude-1', 'codex-2']}], 'conversations': [{'id': 'c1', 'name': '补测试', 'projectId': 'coderfleet'}]},
+      'projects': [{'id': 'coderfleet', 'tasks': 1}, {'id': 'agy-lab', 'tasks': 0}], 'noProject': 1,
     });
     final task = board.tasks.first;
     expect((task.status, task.done, task.all, task.fromLead, task.project), (TaskStatus.decide, 1, 2, true, 'coderfleet'));
@@ -56,8 +75,11 @@ void main() {
     // Something unknown is read leniently.
     expect((board.tasks.last.status, board.tasks.last.all, board.tasks.last.dispatches.length), (TaskStatus.todo, 0, 0));
     expect(board.deciding, 1);
-    expect(board.targets.all.map((item) => item.label), ['领航', 'coderfleet · claude-1', 'coderfleet · codex-2', '会话：补测试']);
-    expect(board.targets.all.last.target.toJson(), {'kind': 'conversation', 'conversationId': 'c1'});
+    expect(board.targets.forTask('').map((item) => item.label), ['领航', 'coderfleet · claude-1', 'coderfleet · codex-2', '会话：补测试']);
+    expect(board.targets.forTask('').last.target.toJson(), {'kind': 'conversation', 'conversationId': 'c1'});
+    // The filter's list as the backend counted and ordered it.
+    expect(board.projects, [(id: 'coderfleet', tasks: 1), (id: 'agy-lab', tasks: 0)]);
+    expect(board.noProject, 1);
   });
 
   test('groups follow 等你决定, 卡住了, 进行中, 待开始, then 已完成 and 已放弃; newest first; filtered by project', () {
@@ -69,8 +91,17 @@ void main() {
     expect(board.groups().map((group) => group.status), TaskStatus.order);
     expect(TaskStatus.order, [TaskStatus.decide, TaskStatus.stuck, TaskStatus.doing, TaskStatus.todo, TaskStatus.done, TaskStatus.dropped]);
     expect(board.groups().map((group) => group.tasks.map((item) => item.id).join()), ['dc', 'f', 'e', 'a', 'g', 'b']);
-    expect(board.groups(project: 'p').map((group) => group.tasks.map((item) => item.id).join()), ['c', '', 'e', '', '', '']);
-    expect(board.projects, ['p']);
+    expect(board.groups(filter: const TaskFilter.project('p')).map((group) => group.tasks.map((item) => item.id).join()), ['c', '', 'e', '', '', '']);
+    expect(board.groups(filter: TaskFilter.none).map((group) => group.tasks.map((item) => item.id).join()), ['d', 'f', '', 'a', 'g', 'b']);
+    expect(const TaskFilter.project(''), TaskFilter.none);
+    expect([TaskFilter.all.label, TaskFilter.none.label, const TaskFilter.project('p').label], ['全部任务', '无项目', '项目：p']);
+  });
+
+  test('dispatch targets: 领航, the task\'s own project\'s accounts, the other projects\', then conversations; a search is a case-insensitive substring', () {
+    final targets = TaskTargets.fromJson({'lead': true, 'projects': [{'id': 'a', 'accounts': ['a1']}, {'id': 'b', 'accounts': ['b1', 'b2']}], 'conversations': [{'id': 'c', 'name': '补测试'}]});
+    expect(targets.forTask('b').map((item) => item.label), ['领航', 'b · b1', 'b · b2', 'a · a1', '会话：补测试']);
+    expect(TaskTargets.fromJson({'projects': [{'id': 'a', 'accounts': ['a1']}]}).forTask('').map((item) => item.label), ['a · a1']);
+    expect([matchesSearch('ByClaw-docs', ' by'), matchesSearch('hobby', 'BY'), matchesSearch('x', 'by'), matchesSearch('x', '')], [true, true, false, true]);
   });
 
   test('验收标准 splits into Markdown and checklist lines numbered like the backend', () {
@@ -117,8 +148,8 @@ void main() {
     await tester.pump();
     expect(find.text('发布流程写进 RELEASING.md'), findsOneWidget);
 
-    await tester.tap(find.text('reminis-app'));
-    await tester.pump();
+    await pickFilter(tester, 'reminis-app');
+    expect(find.text('项目：reminis-app'), findsOneWidget);
     expect(find.text('iOS 推送证书过期'), findsOneWidget);
     expect(find.text('修复双端消息时间'), findsNothing);
     expect(find.text('没有等你决定的任务'), findsOneWidget);
@@ -127,8 +158,7 @@ void main() {
 
   testWidgets('a title and enter creates a task, clears the field and opens it', (tester) async {
     final backend = await openTasks(tester);
-    await tester.tap(find.text('coderfleet'));
-    await tester.pump();
+    await pickFilter(tester, 'coderfleet');
     await tester.enterText(find.byType(TextField), '设置页加搜索');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await settle(tester, 4);
@@ -194,7 +224,7 @@ void main() {
     await settle(tester, 2);
     expect(find.textContaining('读任务、写进展、勾验收标准、交回结果'), findsOneWidget);
     for (final label in ['领航', 'coderfleet · claude-work', 'coderfleet · codex-2', 'reminis-app · claude-2', '会话：给启动流程补上集成测试']) { expect(find.text(label), findsOneWidget); }
-    final brief = tester.widget<TextField>(find.byType(TextField)).controller!.text;
+    final brief = tester.widget<TextField>(briefField).controller!.text;
     expect(brief, '**设置页加代理开关**\n\n${task['goal']}');
     await tester.tap(find.text('派出去'));
     await settle(tester, 3);
@@ -205,7 +235,7 @@ void main() {
     await tester.tap(find.text('再改改'));
     await settle(tester, 2);
     await tester.tap(find.text('coderfleet · codex-2'));
-    await tester.enterText(find.byType(TextField), '只看开关的部分');
+    await tester.enterText(briefField, '只看开关的部分');
     await tester.tap(find.text('派出去'));
     await settle(tester, 3);
     expect(calls(backend, 'POST', path).last['body'], {'target': {'kind': 'account', 'project': 'coderfleet', 'account': 'codex-2'}, 'brief': '只看开关的部分'});
@@ -255,5 +285,156 @@ void main() {
     expect(calls(backend, 'GET', 'taskboard').length, greaterThan(reads));
     expect(tester.state<ScrollableState>(find.descendant(of: list, matching: find.byType(Scrollable)).first).position.pixels, before);
     await teardown(tester);
+  });
+
+  group('60 projects', () {
+    /// The list at iPhone size, on a workspace of 60 projects.
+    Future<FakeBackend> openMany(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final backend = FakeBackend()..seedManyProjects();
+      await pumpApp(tester, backend);
+      await tester.tap(find.byTooltip('任务'));
+      await settle(tester);
+      return backend;
+    }
+    final sheet = find.byKey(const ValueKey('project-sheet'));
+    Finder inSheet(String text) => find.descendant(of: sheet, matching: find.text(text));
+
+    testWidgets('the filter is one line and the first task shows on the first screen', (tester) async {
+      await openMany(tester);
+      expect(find.text('全部任务'), findsOneWidget);
+      expect(tester.getSize(filterPill).height, lessThan(40));
+      expect(find.text('agy-lab'), findsNothing);
+      expect(tester.getBottomLeft(find.text('修复双端消息时间')).dy, lessThan(400));
+      await teardown(tester);
+    });
+
+    testWidgets('the filter sheet: order and counts as the backend gave them, 其他项目 folded, search, pick, 无项目, ✕, reopening resets', (tester) async {
+      final backend = await openMany(tester);
+      await tester.tap(filterPill);
+      await settle(tester, 2);
+      expect(find.text('筛选任务'), findsOneWidget);
+      final texts = [for (final text in tester.widgetList<Text>(find.descendant(of: sheet, matching: find.byType(Text)))) text.data];
+      expect(texts, ['全部任务', '13', '无项目', '2', 'coderfleet', '6', 'byclaw-harness', '2', 'deepseek-harness', '1', 'littlewhen', '1', 'reminis-app', '1', '其他项目（55）']);
+      expect(find.byIcon(Icons.check), findsOneWidget);
+      await tester.tap(inSheet('其他项目（55）'));
+      await settle(tester, 2);
+      expect(rowLabels(tester, sheet).sublist(7, 10), ['其他项目（55）', 'a-very-long-project-name-for-the-internal-quarterly-reporting-dashboard', 'agy-lab']);
+
+      // A search matches every project, flat, in the backend's order.
+      await tester.enterText(searchField, 'by');
+      await settle(tester, 2);
+      expect(rowLabels(tester, sheet), ['byclaw-harness', 'by-framework-java', 'by-framework-ts', 'byai-service', 'ByClaw-docs', 'hobby-site']);
+      // A refresh keeps what is typed and what it narrowed to.
+      final reads = calls(backend, 'GET', 'taskboard').length;
+      await tester.pump(const Duration(seconds: 16));
+      await settle(tester, 3);
+      expect(calls(backend, 'GET', 'taskboard').length, greaterThan(reads));
+      expect(tester.widget<TextField>(searchField).controller!.text, 'by');
+      expect(rowLabels(tester, sheet), hasLength(6));
+      await tester.enterText(searchField, 'zzz');
+      await settle(tester, 2);
+      expect(find.text('没有匹配的项目'), findsOneWidget);
+      await tester.enterText(searchField, 'BYCLAW-H');
+      await settle(tester, 2);
+      await tester.tap(inSheet('byclaw-harness'));
+      await settle(tester, 2);
+      expect(sheet, findsNothing);
+      expect(find.text('项目：byclaw-harness'), findsOneWidget);
+      expect(find.text('harness 冷启动超时'), findsOneWidget);
+      expect(find.text('修复双端消息时间'), findsNothing);
+
+      await pickFilter(tester, '无项目');
+      expect(find.text('无项目'), findsOneWidget);
+      expect(find.text('写周报模板'), findsOneWidget);
+      expect(find.text('已放弃 1'), findsOneWidget);
+      expect(find.text('修复双端消息时间'), findsNothing);
+
+      await tester.tap(find.byTooltip('清除筛选'));
+      await settle(tester, 2);
+      expect(find.text('全部任务'), findsOneWidget);
+      expect(find.text('修复双端消息时间'), findsOneWidget);
+
+      // The filter lives only while the list is open.
+      await pickFilter(tester, 'littlewhen');
+      expect(find.text('项目：littlewhen'), findsOneWidget);
+      await tester.pageBack();
+      await settle(tester, 3);
+      await tester.tap(find.byTooltip('任务'));
+      await settle(tester);
+      expect(find.text('全部任务'), findsOneWidget);
+      expect(find.text('修复双端消息时间'), findsOneWidget);
+      await teardown(tester);
+    });
+
+    testWidgets('放到哪个项目 sends the project, keeps the filter, and the list says where the task went', (tester) async {
+      final backend = await openMany(tester);
+      await pickFilter(tester, 'coderfleet');
+      final task = await openTask(tester, backend, '设置页加代理开关');
+      await tester.tap(find.text('coderfleet'));
+      await settle(tester, 2);
+      expect(find.text('放到哪个项目'), findsOneWidget);
+      expect(find.text('全部任务'), findsNothing);
+      expect(rowLabels(tester, sheet).take(7), ['无项目', 'coderfleet', 'byclaw-harness', 'deepseek-harness', 'littlewhen', 'reminis-app',
+        'a-very-long-project-name-for-the-internal-quarterly-reporting-dashboard']);
+      expect(find.descendant(of: find.byKey(const ValueKey('pick:coderfleet')), matching: find.byIcon(Icons.check)), findsOneWidget);
+      await tester.enterText(searchField, 'LAB');
+      await settle(tester, 2);
+      expect(rowLabels(tester, sheet), ['agy-lab']);
+      await tester.tap(inSheet('agy-lab'));
+      await settle(tester, 3);
+      expect(calls(backend, 'PUT', 'taskboard/${task['id']}').single['body'], {'project': 'agy-lab'});
+      // The task's page stays, in its new project.
+      expect(find.text('设置页加代理开关'), findsOneWidget);
+      expect(find.text('agy-lab'), findsOneWidget);
+      await tester.pageBack();
+      await settle(tester, 3);
+      expect(find.text('项目：coderfleet'), findsOneWidget);
+      expect(find.text('已移到 agy-lab，当前筛选里看不到它'), findsOneWidget);
+      expect(find.text('设置页加代理开关'), findsNothing);
+      // Another filter takes the hint away.
+      await tester.tap(find.byTooltip('清除筛选'));
+      await settle(tester, 2);
+      expect(find.textContaining('已移到'), findsNothing);
+      await teardown(tester);
+    });
+
+    testWidgets('派发 lists the task\'s own project\'s accounts right after 领航, narrows by a search a refresh keeps, and posts the pick', (tester) async {
+      final backend = await openMany(tester);
+      await pickFilter(tester, 'littlewhen');
+      final task = await openTask(tester, backend, '墨水屏字形刷机验证');
+      await tester.tap(find.widgetWithText(TextButton, '派发'));
+      await settle(tester, 2);
+      final list = find.byKey(const ValueKey('dispatch-targets'));
+      expect(rowLabels(tester, list).take(4), ['领航', 'littlewhen · claude-1', 'coderfleet · claude-work', 'coderfleet · codex-2']);
+      expect(find.descendant(of: find.byKey(const ValueKey('target:领航')), matching: find.byIcon(Icons.check)), findsOneWidget);
+      // The brief and the buttons are on screen without scrolling past the targets.
+      expect(tester.getBottomLeft(briefField).dy, lessThan(844));
+      expect(tester.getBottomLeft(find.text('派出去')).dy, lessThan(844));
+      final brief = tester.widget<TextField>(briefField).controller!.text;
+
+      await tester.enterText(searchField, 'Reminis');
+      await settle(tester, 2);
+      expect(rowLabels(tester, list), ['reminis-app · claude-2']);
+      await tester.tap(find.text('reminis-app · claude-2'));
+      await settle(tester, 2);
+      final reads = calls(backend, 'GET', 'taskboard').length;
+      await tester.pump(const Duration(seconds: 16));
+      await settle(tester, 3);
+      expect(calls(backend, 'GET', 'taskboard').length, greaterThan(reads));
+      expect(tester.widget<TextField>(searchField).controller!.text, 'Reminis');
+      expect(find.descendant(of: find.byKey(const ValueKey('target:reminis-app · claude-2')), matching: find.byIcon(Icons.check)), findsOneWidget);
+      // A search that hides the pick still says whom it goes to.
+      await tester.enterText(searchField, 'tool-0');
+      await settle(tester, 2);
+      expect(find.text('派给：reminis-app · claude-2'), findsOneWidget);
+      await tester.tap(find.text('派出去'));
+      await settle(tester, 3);
+      expect(calls(backend, 'POST', 'taskboard/${task['id']}/dispatch').single['body'],
+          {'target': {'kind': 'account', 'project': 'reminis-app', 'account': 'claude-2'}, 'brief': brief});
+      await teardown(tester);
+    });
   });
 }

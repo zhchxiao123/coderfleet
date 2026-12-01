@@ -23,7 +23,7 @@ import { Lifecycle } from './lifecycle.js';
 import { label as ruleLabel, nextAfter, parseRule, ScheduleError, Schedules, type Run, type Schedule } from './schedules.js';
 import { ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
-import { applyLine, briefFor, checklist, readReports, snapshot, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, type Target, type Task, type TaskStatus } from './taskboard.js';
+import { applyLine, briefFor, checklist, projectSummary, readReports, snapshot, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, type Target, type Task, type TaskStatus } from './taskboard.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
@@ -1576,7 +1576,12 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return result ?? { etag: since, unchanged: true };
     }],
     // 任务
-    ['GET', /^taskboard$/, async () => ({ tasks: taskboard.list().map(taskView), targets: dispatchTargets() })],
+    // `projects` / `noProject`: the project filter, counted and ordered once here for both Apps.
+    ['GET', /^taskboard$/, async () => {
+      const tasks = taskboard.list();
+      const { projects, none } = projectSummary(tasks, readWorkspace(workspace).projects.map(item => item.name));
+      return { tasks: tasks.map(taskView), targets: dispatchTargets(), projects, noProject: none };
+    }],
     // { title, project?, goal?, standard? }
     ['POST', /^taskboard$/, async request => {
       const input = await body(request);

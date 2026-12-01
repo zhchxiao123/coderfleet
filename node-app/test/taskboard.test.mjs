@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { deviceAllowed } from '../dist/server.js';
-import { briefFor, CHANNEL, checklist, readReports, setBox, TaskBoard, writeChannel } from '../dist/taskboard.js';
+import { briefFor, CHANNEL, checklist, projectSummary, readReports, setBox, TaskBoard, writeChannel } from '../dist/taskboard.js';
 import { environment, lastTurn, until } from './helpers.mjs';
 import { fakeCodex } from './fakes.mjs';
 
@@ -93,6 +93,14 @@ test('the file channel: the script appends, the backend reads complete lines onc
   assert.equal(readFileSync(join(dir, CHANNEL, dispatch.id + '.jsonl'), 'utf8').split('\n').length, 3);
 }));
 
+test('the project filter: projects with tasks first by count, the rest by name, and the tasks without one', () => {
+  const tasks = [{ project: 'web' }, { project: 'api' }, { project: 'web' }, { project: '' }, { project: 'gone' }];
+  assert.deepEqual(projectSummary(tasks, ['zeta', 'api', 'web', 'alpha']), {
+    projects: [{ id: 'web', tasks: 2 }, { id: 'api', tasks: 1 }, { id: 'gone', tasks: 1 }, { id: 'alpha', tasks: 0 }, { id: 'zeta', tasks: 0 }], none: 1,
+  });
+  assert.deepEqual(projectSummary([], []), { projects: [], none: 0 });
+});
+
 test('the phone may use the whole task board', () => {
   for (const [method, path] of [['GET', 'taskboard'], ['POST', 'taskboard'], ['GET', 'taskboard/0123456789ab'], ['PUT', 'taskboard/0123456789ab'],
     ['POST', 'taskboard/0123456789ab/check'], ['POST', 'taskboard/0123456789ab/dispatch'], ['POST', 'taskboard/0123456789ab/dispatches/0123456789ab/recall'],
@@ -109,12 +117,15 @@ test('the task board over HTTP: create, edit, dispatch to an account, reports co
     const empty = (await env.get('taskboard')).body;
     assert.deepEqual(empty.tasks, []);
     assert.deepEqual(empty.targets.projects, [{ id: 'web', accounts: ['codex-a'] }]);
+    assert.deepEqual([empty.projects, empty.noProject], [[{ id: 'web', tasks: 0 }], 0]);
     assert.equal(empty.targets.lead, false);
     assert.equal((await env.post('taskboard', { title: '' })).status, 409);
     const created = await env.post('taskboard', { title: '整理 README 截图', project: 'web' });
     assert.equal(created.status, 201);
     const id = created.body.id;
     assert.deepEqual(created.body.checked, { done: 0, all: 2 });
+    await env.post('taskboard', { title: '没项目的' });
+    assert.deepEqual(((({ projects, noProject }) => [projects, noProject])((await env.get('taskboard')).body)), [[{ id: 'web', tasks: 1 }], 1]);
     assert.equal((await env.put('taskboard/' + id, { goal: 'README 截图换成**新界面**' })).body.goal, 'README 截图换成**新界面**');
     assert.equal((await env.put('taskboard/' + id, { standard: '- [ ] 桌面端\n- [ ] 手机端' })).status, 200);
     assert.deepEqual((await env.post('taskboard/' + id + '/check', { index: 0, done: true })).body.checked, { done: 1, all: 2 });

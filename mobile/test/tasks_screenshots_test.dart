@@ -47,4 +47,47 @@ void main() {
       await teardown(tester);
     });
   }
+
+  // A workspace of 60 projects: the one-line filter, its sheet, 放到哪个项目, 派发.
+  for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+    final name = mode.name;
+    testWidgets('task screens with 60 projects ($name)', skip: out == null, (tester) async {
+      tester.view.physicalSize = const Size(1170, 2532);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final backend = FakeBackend()..seedManyProjects();
+      await pumpApp(tester, backend, mode: mode);
+      await tester.tap(find.byTooltip('任务'));
+      await settle(tester, 4);
+      await screenshot(tester, '$out/$name-many-1-list.png');
+      await tester.tap(find.byKey(const ValueKey('task-filter')));
+      await settle(tester, 4);
+      await screenshot(tester, '$out/$name-many-2-filter.png');
+      await tester.tap(find.text('其他项目（55）'));
+      await settle(tester, 2);
+      await screenshot(tester, '$out/$name-many-3-filter-others.png');
+      await tester.enterText(find.byKey(const ValueKey('sheet-search')), 'by');
+      await settle(tester, 2);
+      await screenshot(tester, '$out/$name-many-4-filter-search.png');
+      await tester.tap(find.descendant(of: find.byKey(const ValueKey('project-sheet')), matching: find.text('byclaw-harness')));
+      await settle(tester, 4);
+      await screenshot(tester, '$out/$name-many-5-list-filtered.png');
+      await tester.tap(find.text('harness 冷启动超时'));
+      await settle(tester, 4);
+      await tester.tap(find.text('byclaw-harness'));
+      await settle(tester, 4);
+      await screenshot(tester, '$out/$name-many-6-move.png');
+      await tester.tap(find.descendant(of: find.byKey(const ValueKey('project-sheet')), matching: find.text('littlewhen')));
+      await settle(tester, 4);
+      await tester.tap(find.widgetWithText(TextButton, '派发'));
+      await settle(tester, 4);
+      await screenshot(tester, '$out/$name-many-7-dispatch.png');
+      await tester.tap(find.text('取消'));
+      await settle(tester, 4);
+      await tester.pageBack();
+      await settle(tester, 4);
+      await screenshot(tester, '$out/$name-many-8-list-hint.png');
+      await teardown(tester);
+    });
+  }
 }

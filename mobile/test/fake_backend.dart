@@ -262,7 +262,7 @@ class FakeBackend {
         _touch();
         return _json({'accepted': true});
       case ('GET', ['taskboard']) when tasks != null:
-        return _json({'tasks': [for (final task in _sortedTasks()) _taskView(task)], 'targets': taskTargets});
+        return _json({'tasks': [for (final task in _sortedTasks()) _taskView(task)], 'targets': taskTargets, ..._projectSummary()});
       case ('POST', ['taskboard']) when tasks != null:
         final title = '${body['title'] ?? ''}'.trim();
         if (title.isEmpty) return _json({'error': '写个主题'}, 400);
@@ -364,6 +364,29 @@ class FakeBackend {
   static final _box = RegExp(r'^(\s*[-*+]\s+)\[( |x|X)\]');
   Map<String, dynamic>? _task(String id) => tasks!.where((item) => item['id'] == id).firstOrNull;
   List<Map<String, dynamic>> _sortedTasks() => [...tasks!]..sort((a, b) => (b['updatedAt'] as String).compareTo(a['updatedAt'] as String));
+  /// Like the backend's projectSummary (taskboard.ts), for test data: the workspace's projects and any a task names,
+  /// those with tasks first (most first, then by name), then the rest by name; and how many tasks have no project.
+  Map<String, dynamic> _projectSummary() {
+    final counts = {for (final project in projects) project['name'] as String: 0};
+    var none = 0;
+    for (final task in tasks!) {
+      final project = task['project'] as String;
+      if (project.isEmpty) {
+        none++;
+      } else {
+        counts[project] = (counts[project] ?? 0) + 1;
+      }
+    }
+    final list = counts.entries.toList()
+      ..sort((a, b) {
+        final busy = (b.value > 0 ? 1 : 0) - (a.value > 0 ? 1 : 0);
+        if (busy != 0) return busy;
+        if (a.value != b.value) return b.value - a.value;
+        return a.key.toLowerCase().compareTo(b.key.toLowerCase());
+      });
+    return {'projects': [for (final entry in list) {'id': entry.key, 'tasks': entry.value}], 'noProject': none};
+  }
+
   /// Like the backend's view: the task with its checklist counted.
   Map<String, dynamic> _taskView(Map<String, dynamic> task) {
     final boxes = (task['standard'] as String).split('\n').map(_box.firstMatch).whereType<RegExpMatch>().toList();
@@ -434,6 +457,29 @@ class FakeBackend {
           {'at': ago(const Duration(hours: 18)), 'by': 'claude-work', 'text': '桌面端做完，手机端在做'},
           {'at': ago(const Duration(minutes: 30)), 'by': 'codex-2', 'text': '手机端改完了，`flutter test` 全过。两端都好了，**等你在手机上看一眼**'},
         ]);
+  }
+
+  /// [seedTasks] in a workspace of 60 projects with long and short names: 5 of them have tasks
+  /// (coderfleet 6, byclaw-harness 2, then deepseek-harness, littlewhen, reminis-app 1 each), 2 tasks have none;
+  /// every project has an account to dispatch to.
+  void seedManyProjects() {
+    seedTasks();
+    final now = DateTime.now();
+    const named = ['byclaw-harness', 'deepseek-harness', 'littlewhen', 'ByClaw-docs', 'byai-service', 'hobby-site', 'x', 'ui', 'api', 'ops',
+      'a-very-long-project-name-for-the-internal-quarterly-reporting-dashboard', 'family-photos-archive-2019-to-2026-with-the-old-nas-backup',
+      'muse', 'rea', 'eink', 'bengyixia', 'dsh-devflow-plugins', 'by-framework-java', 'by-framework-ts', 'opensandbox'];
+    final names = [...named, for (var index = 1; projects.length + named.length + index - 1 < 60; index++) index % 6 == 0 ? 'experiment-$index-with-a-rather-long-descriptive-name' : 'tool-${index.toString().padLeft(2, '0')}'];
+    for (final name in names) {
+      projects.add({'id': name, 'name': name, 'type': 'claude', 'typeLabel': 'Claude Code', 'state': 'running', 'chat': true, 'active': true});
+    }
+    taskTargets['projects'] = [
+      for (final project in projects)
+        {'id': project['id'], 'accounts': project['id'] == 'coderfleet' ? ['claude-work', 'codex-2'] : project['id'] == 'reminis-app' ? ['claude-2'] : ['claude-1']},
+    ];
+    addTask('harness 冷启动超时', project: 'byclaw-harness', status: 'stuck', at: now.subtract(const Duration(hours: 2)));
+    addTask('harness 日志瘦身', project: 'byclaw-harness', at: now.subtract(const Duration(days: 2)));
+    addTask('DSH 插话合入', project: 'deepseek-harness', status: 'doing', at: now.subtract(const Duration(days: 1, hours: 2)));
+    addTask('墨水屏字形刷机验证', project: 'littlewhen', at: now.subtract(const Duration(days: 2, hours: 3)));
   }
 
   /// What the user went to look at (我去看) was dealt with in the conversation itself: it no longer waits, and is at rest.

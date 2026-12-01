@@ -23,12 +23,22 @@
   let asking = 0;
   let host = null;
   let side = null;
-  let chips = null;
   let list = null;
+  /** One line over the list: set when the selected task was moved out of the filter. */
+  let note = null;
   let detailHost = null;
   /** The selected task's page: built once per task, then filled in place. */
   let detail = null;
-  let project = '';
+  /**
+   * The list's filter, in memory only: null = 全部任务, { project: '' } = 无项目, { project: name }.
+   * Every opening of the page starts at 全部任务; moving between tasks on the page keeps it.
+   */
+  let filter = null;
+  /** Set right before the page navigates to itself (a row, a new task): that remount keeps the filter. */
+  let staying = false;
+  /** 放到哪个项目 moved the selected task out of the filter: { id, text } for the line over the list. */
+  let moved = null;
+  let filterPop = null;
   let listScroll = 0;
   const unfolded = new Set();
   /** Open editors: { taskId, goal?: { node, textarea }, standard?: … }, kept across redraws and remounts. */
@@ -41,11 +51,11 @@
     const title = newInput.value.trim();
     if (!title) return;
     void CF.busy(newInput, async () => {
-      const task = await CF.api('POST', 'taskboard', project ? { title, project } : { title });
+      const task = await CF.api('POST', 'taskboard', filter?.project ? { title, project: filter.project } : { title });
       newInput.value = '';
       CF.toast('建好了，状态是「待开始」');
       await refresh(true);
-      CF.app.go({ name: 'tasks', taskId: task.id });
+      goTask(task.id);
       newInput.focus();
     });
   });
@@ -67,7 +77,11 @@
   const tasks = () => board?.tasks ?? [];
   const find = id => tasks().find(task => task.id === id);
   const running = task => [...task.dispatches].reverse().find(item => item.state === 'running');
-  const projects = () => [...new Set([...(board?.targets.projects ?? []).map(item => item.id), ...tasks().map(task => task.project).filter(Boolean)])];
+  /** The backend's project list (ordered, counted: projects with tasks first) and the count of tasks without one. */
+  const summary = () => ({ projects: board?.projects ?? [], none: board?.noProject ?? 0 });
+  const inFilter = task => !filter || (task.project || '') === filter.project;
+  /** Opens a task (or the page's first one) from within the page; the filter stays. */
+  const goTask = taskId => { staying = true; moved = null; CF.app.go(taskId ? { name: 'tasks', taskId } : { name: 'tasks' }); };
   const markdown = text => h('div.tb-md', CF.markdown(String(text)));
   const pill = status => h('span.tb-pill.' + status, STATUS[status]);
 
@@ -127,7 +141,7 @@
     const doing = running(task);
     const { done, all } = task.checked;
     return h('button.tb-row.' + task.status + (task.id === CF.state.view.taskId ? '.sel' : ''), {
-      dataset: { id: task.id }, on: { click: () => { if (task.id !== CF.state.view.taskId) CF.app.go({ name: 'tasks', taskId: task.id }); } },
+      dataset: { id: task.id }, on: { click: () => { if (task.id !== CF.state.view.taskId) goTask(task.id); } },
     },
     h('span.tb-row-l1', h('span.tb-row-title', task.title), all ? h('span.tb-prog', done + '/' + all) : null),
     h('span.tb-row-l2',
@@ -135,15 +149,59 @@
       doing ? h('span.tb-disp', '派给 ' + doing.name) : null));
   }
 
+  /** The filter control in the title row: one line, the current filter; ✕ goes back to 全部任务. */
+  const filterButton = h('button.tb-filter', { 'aria-haspopup': 'listbox', on: { click: () => filterPicker() } });
+  const filterClear = h('button.tb-filter-x', { title: '看全部任务', 'aria-label': '看全部任务', on: { click: () => setFilter(null) } }, CF.icon('x', 11));
+  const filterBox = h('div.tb-filter-box', filterButton, filterClear);
+
+  function setFilter(value) {
+    filter = value;
+    moved = null;
+    filterPop?.close();
+    renderList();
+  }
+
+  function renderFilter() {
+    const label = !filter ? '全部任务' : filter.project ? '项目：' + filter.project : '无项目';
+    filterButton.title = filter?.project ? label : '只看一个项目的任务';
+    filterButton.replaceChildren(h('span.tb-filter-text', label), filter?.project ? null : CF.icon('down', 11));
+    filterClear.hidden = !filter?.project;
+    filterBox.classList.toggle('on', Boolean(filter));
+  }
+
+  /** 全部任务, 无项目, the projects with tasks, then the rest folded; a search looks through every project. */
+  function filterPicker() {
+    if (filterPop?.node.isConnected) { filterPop.close(); filterPop = null; return; }
+    const { projects: all, none } = summary();
+    const busy = all.filter(item => item.tasks > 0);
+    const rest = all.filter(item => !item.tasks);
+    const row = item => ({ id: 'project:' + item.id, label: item.id, hint: item.tasks ? String(item.tasks) : '', selected: filter?.project === item.id, value: { project: item.id } });
+    let open = rest.some(item => filter?.project === item.id);
+    filterPop = CF.picker(filterButton, {
+      className: '.tb-pick', placeholder: '搜索项目', empty: '没有匹配的项目',
+      items: query => query ? all.filter(item => item.id.toLowerCase().includes(query)).map(row) : [
+        { id: 'all', label: '全部任务', hint: String(tasks().length), selected: !filter, value: null },
+        { id: 'none', label: '无项目', hint: String(none), selected: filter?.project === '', value: { project: '' } },
+        ...busy.map(row),
+        ...(rest.length ? [{ id: 'rest', label: '其他项目（' + rest.length + '）', hint: open ? '收起' : '展开', keep: true, fold: true }] : []),
+        ...(open ? rest.map(row) : []),
+      ],
+      onPick: item => { if (item.fold) open = !open; else setFilter(item.value); },
+    });
+  }
+
   function renderList() {
-    const names = projects();
-    chips.replaceChildren(...(names.length ? [h('button.tb-chip' + (!project ? '.on' : ''), { on: { click: () => { project = ''; renderList(); } } }, '全部'),
-      ...names.map(name => h('button.tb-chip' + (project === name ? '.on' : ''), { on: { click: () => { project = name; renderList(); } } }, name))] : []));
+    renderFilter();
     if (board === null) {
+      note.hidden = true;
       list.replaceChildren(failed ? h('div.tb-empty', '读不到任务：' + failed) : h('div.tb-empty', h('span.spinner')));
       return;
     }
-    const shown = tasks().filter(task => !project || task.project === project);
+    const away = moved && moved.id === CF.state.view.taskId && find(moved.id) && !inFilter(find(moved.id));
+    if (!away) moved = null;
+    note.hidden = !away;
+    note.textContent = away ? moved.text : '';
+    const shown = tasks().filter(inFilter);
     const top = list.scrollTop;
     const groups = ORDER.map(status => {
       const items = shown.filter(task => task.status === status);
@@ -157,7 +215,8 @@
       return [h('div.tb-sec.' + status, STATUS[status], h('span.n', String(items.length))),
         items.length ? items.map(row) : h('div.tb-none', '没有' + STATUS[status] + '的任务')];
     });
-    list.replaceChildren(...(shown.length ? groups.flat(Infinity).filter(Boolean) : [h('div.tb-empty', project ? '这个项目还没有任务' : '还没有任务。在上面写个主题，回车就建好了。')]));
+    list.replaceChildren(...(shown.length ? groups.flat(Infinity).filter(Boolean)
+      : [h('div.tb-empty', !filter ? '还没有任务。在上面写个主题，回车就建好了。' : filter.project ? '这个项目还没有任务' : '每个任务都有项目')]));
     list.scrollTop = top;
   }
 
@@ -297,7 +356,7 @@
     if (document.activeElement !== detail.title) detail.title.value = task.title;
     detail.status.replaceChildren(pill(task.status), CF.icon('down', 13));
     const { done, all } = task.checked;
-    const projectButton = h('button.tb-project', { title: '改项目', on: { click: () => projectMenu(projectButton) } }, task.project || '没有项目', CF.icon('down', 11));
+    const projectButton = h('button.tb-project', { title: '放到哪个项目', on: { click: () => projectPicker(projectButton) } }, task.project || '无项目', CF.icon('down', 11));
     detail.meta.replaceChildren(projectButton,
       h('span', { title: '建于 ' + CF.fullTime(task.createdAt) + '，更新于 ' + CF.fullTime(task.updatedAt) }, '建于 ' + when(task.createdAt) + ' · 更新于 ' + when(task.updatedAt)),
       task.source === 'lead' ? h('span.tb-src', '在领航里建的') : null,
@@ -342,15 +401,26 @@
     ]);
   }
 
-  function projectMenu(anchor) {
+  /** 放到哪个项目: 无项目, then every project in the backend's order. Never changes the list's filter. */
+  function projectPicker(anchor) {
     const task = detail && find(detail.id);
     if (!task) return;
-    const pick = name => () => { if (name !== task.project) void act(null, () => CF.api('PUT', 'taskboard/' + task.id, { project: name })); };
-    CF.menu(anchor, [
-      ...projects().map(name => ({ label: name, checked: task.project === name, run: pick(name) })),
-      '-',
-      { label: '没有项目', checked: !task.project, run: pick('') },
-    ], { alignStart: true });
+    const current = task.project || '';
+    const none = { id: '', label: '无项目', selected: !current };
+    const rows = summary().projects.map(item => ({ id: item.id, label: item.id, hint: item.tasks ? String(item.tasks) : '', selected: item.id === current }));
+    CF.picker(anchor, {
+      title: '放到哪个项目', className: '.tb-pick', placeholder: '搜索项目', empty: '没有匹配的项目',
+      items: query => query ? [...('无项目'.includes(query) ? [none] : []), ...rows.filter(item => item.id.toLowerCase().includes(query))] : [none, ...rows],
+      onPick: item => {
+        if (item.id === current) return;
+        void act(null, () => CF.api('PUT', 'taskboard/' + task.id, { project: item.id })).then(() => {
+          const after = find(task.id);
+          if (!after || (after.project || '') !== item.id || inFilter(after) || CF.state.view.taskId !== task.id) return;
+          moved = { id: task.id, text: '已移到 ' + (item.id || '无项目') + '，当前筛选里看不到它' };
+          renderList();
+        });
+      },
+    });
   }
 
   async function remove(task) {
@@ -358,38 +428,36 @@
     try { await CF.api('DELETE', 'taskboard/' + task.id); } catch (error) { CF.fail(error); return; }
     CF.toast('删掉了');
     await refresh(true);
-    CF.app.go({ name: 'tasks' });
+    goTask('');
   }
 
-  /** 派发: pick who does it and write what to tell them. */
+  /**
+   * 派发: pick who does it and write what to tell them. Who: one searchable list, 领航 first, then the accounts of
+   * the task's own project, the other projects' accounts, then existing conversations; one row is chosen.
+   */
   function dispatchSheet(task) {
     const targets = board?.targets ?? { lead: false, projects: [], conversations: [] };
+    const accounts = item => item.accounts.map(account => ({ label: item.id + ' · ' + account, name: account, target: { kind: 'account', project: item.id, account } }));
     const choices = [
       ...(targets.lead ? [{ label: '领航', target: { kind: 'lead' } }] : []),
-      ...targets.projects.flatMap(item => item.accounts.map(account => ({ label: item.id + ' · ' + account, name: account, project: item.id, target: { kind: 'account', project: item.id, account } }))),
+      ...targets.projects.filter(item => task.project && item.id === task.project).flatMap(accounts),
+      ...targets.projects.filter(item => !task.project || item.id !== task.project).flatMap(accounts),
+      ...(targets.conversations ?? []).map(item => ({ label: '会话：' + (item.name || '未命名对话'), hint: item.projectId || '', name: item.name || '会话',
+        target: { kind: 'conversation', conversationId: item.id } })),
     ];
-    let chosen = choices.find(choice => choice.project && choice.project === task.project) || choices[0] || null;
-    const conversations = targets.conversations ?? [];
-    const select = conversations.length ? h('select.tb-conv', { 'aria-label': '派给已有的会话' },
-      h('option', { value: '' }, '或者派给已有的会话…'),
-      conversations.map(item => h('option', { value: item.id }, (item.name || '未命名对话') + (item.projectId ? ' · ' + item.projectId : '')))) : null;
-    const seg = h('div.tb-targets', choices.map(choice => h('button' + (choice === chosen ? '.on' : ''), { type: 'button', on: { click: event => {
-      chosen = choice;
-      for (const button of seg.children) button.classList.toggle('on', button === event.currentTarget);
-      if (select) select.value = '';
-    } } }, choice.label)));
-    select?.addEventListener('change', () => {
-      const item = conversations.find(entry => entry.id === select.value);
-      chosen = item ? { label: item.name || '会话', target: { kind: 'conversation', conversationId: item.id } } : choices[0] || null;
-      for (const [at, button] of [...seg.children].entries()) button.classList.toggle('on', !item && choices[at] === chosen);
-    });
+    let chosen = choices[0] || null;
+    let shown = choices;
+    const search = h('input.tb-who-input', { placeholder: '搜索项目、账号或会话', 'aria-label': '搜索派给谁', spellcheck: false });
+    // A long list keeps its height while searching, so the dialog does not jump.
+    const box = h('div.tb-who-list' + (choices.length > 8 ? '.fixed' : ''), { role: 'listbox', 'aria-label': '派给谁' });
     const brief = h('textarea.tb-editor.tb-brief', { rows: 8, spellcheck: false, placeholder: '交代：随便写，支持 Markdown' });
     brief.value = '**' + task.title + '**' + (task.goal.trim() ? '\n\n' + task.goal : '');
     const sheet = CF.sheet({ title: '派发', subtitle: '派给谁都行，负责人仍然是你。对方会拿到这几个工具：读任务、写进展、勾验收标准、交回结果；交回结果后，状态还是由你来改。' }, () => [
-      choices.length || select ? h('div.field', h('span', '派给'), choices.length ? seg : null, select) : h('p.tb-note', '没有能派的：先建个项目，给它加上账号。'),
+      choices.length ? h('div.field', h('span', '派给'), h('div.tb-who', h('label.tb-who-search', CF.icon('search', 13), search), box))
+        : h('p.tb-note', '没有能派的：先建个项目，给它加上账号。'),
       h('label.field', h('span', '交代'), brief),
     ]);
-    const send = h('button.btn.primary', { disabled: !chosen || null, on: { click: () => {
+    const send = h('button.btn.primary', { on: { click: () => {
       if (!chosen) { CF.toast('选一个派给谁'); return; }
       if (!brief.value.trim()) { CF.toast('写几句交代'); return; }
       const label = chosen.name || chosen.label;
@@ -400,6 +468,26 @@
         await refresh(true);
       });
     } } }, '派出去');
+    const draw = () => {
+      const query = search.value.trim().toLowerCase();
+      shown = choices.filter(choice => !query || (choice.label + ' ' + (choice.hint || '')).toLowerCase().includes(query));
+      if (!shown.includes(chosen)) chosen = shown[0] || null;
+      send.disabled = !chosen;
+      box.replaceChildren(...(shown.length ? shown.map(choice => h('button.tb-who-row' + (choice === chosen ? '.on' : ''), {
+        type: 'button', role: 'option', 'aria-selected': String(choice === chosen), on: { click: () => { chosen = choice; draw(); } },
+      }, h('span.name', choice.label), choice.hint ? h('span.hint', choice.hint) : null, choice === chosen ? CF.icon('check', 13) : null)) : [h('div.tb-who-empty', '没有匹配的')]));
+      box.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+    };
+    search.addEventListener('input', draw);
+    search.addEventListener('keydown', event => {
+      if (event.isComposing) return;
+      const at = shown.indexOf(chosen);
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        if (shown.length) { chosen = shown[Math.max(0, Math.min(shown.length - 1, at + (event.key === 'ArrowDown' ? 1 : -1)))]; draw(); }
+      } else if (event.key === 'Enter') { event.preventDefault(); brief.focus(); }
+    });
+    draw();
     sheet.foot(h('button.btn', { on: { click: () => sheet.close() } }, '取消'), send);
     brief.addEventListener('keydown', event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing) { event.preventDefault(); send.click(); } });
   }
@@ -409,10 +497,15 @@
     refresh,
     mount(container) {
       if (editors.taskId !== CF.state.view.taskId) editors = { taskId: '' };
-      chips = h('div.tb-chips');
+      // Opened afresh (not a task picked on the page): 全部任务.
+      if (!staying) { filter = null; moved = null; listScroll = 0; }
+      staying = false;
+      filterPop?.close();
+      filterPop = null;
       list = h('div.tb-list');
       list.addEventListener('scroll', () => { listScroll = list.scrollTop; });
-      side = h('aside.tb-side', h('div.tb-side-top', h('h2', '任务'), h('label.tb-new', CF.icon('plus', 14), newInput), chips), list);
+      note = h('div.tb-moved', { role: 'status', hidden: true });
+      side = h('aside.tb-side', h('div.tb-side-top', h('div.tb-side-head', h('h2', '任务'), filterBox), h('label.tb-new', CF.icon('plus', 14), newInput)), note, list);
       detailHost = h('div.tb-main');
       host = h('div.tb', side, detailHost);
       detail = null;

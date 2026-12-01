@@ -310,19 +310,28 @@
    * anchor when there is more room there. Arrow keys move, Enter picks, Esc closes.
    * items: [{ id, label, hint?, dot?, selected?, muted?, group? }]. Items that follow each other with the
    * same `group.id` sit under one heading: { id, type, label, hint } (an account: type badge and a note).
+   * `items` may instead be a function of the typed query (trimmed, lower case) answering the rows to show;
+   * the caller then does the matching. An item with `keep` runs `onPick` and stays open, redrawn (a row
+   * that unfolds more rows). `title`: a heading over the search; `className`: extra classes ('.a.b').
+   * Answers { close, node }.
    */
-  CF.picker = (anchor, { items, placeholder = '搜索…', empty = '没有匹配项', footer, onPick }) => {
+  CF.picker = (anchor, { items, title, className = '', placeholder = '搜索…', empty = '没有匹配项', footer, onPick }) => {
     openMenu?.remove();
     const input = h('input', { placeholder, 'aria-label': placeholder });
     const list = h('div.picker-list', { role: 'listbox' });
-    const pop = h('div.menu.picker', h('label.picker-search', CF.icon('search', 13), input), list, footer ? h('div.picker-foot', footer) : null);
+    const pop = h('div.menu.picker' + className, title ? h('div.picker-title', title) : null,
+      h('label.picker-search', CF.icon('search', 13), input), list, footer ? h('div.picker-foot', footer) : null);
+    const rows = query => typeof items === 'function' ? items(query)
+      : items.filter(item => !query || (item.label + ' ' + (item.hint || '') + ' ' + (item.group ? item.group.label + ' ' + (item.group.hint || '') : '')).toLowerCase().includes(query));
     let shown = [];
     let index = 0;
     const close = () => { pop.remove(); document.removeEventListener('mousedown', outside, true); if (openMenu === pop) openMenu = null; };
-    const pick = item => { close(); onPick(item); };
+    const pick = item => {
+      if (item.keep) { onPick(item); draw(); input.focus(); return; }
+      close(); onPick(item);
+    };
     const draw = () => {
-      const query = input.value.trim().toLowerCase();
-      shown = items.filter(item => !query || (item.label + ' ' + (item.hint || '') + ' ' + (item.group ? item.group.label + ' ' + (item.group.hint || '') : '')).toLowerCase().includes(query));
+      shown = rows(input.value.trim().toLowerCase());
       index = Math.max(0, Math.min(index, shown.length - 1));
       list.replaceChildren(...(shown.length ? shown.flatMap((item, position) => [
         item.group && item.group.id !== shown[position - 1]?.group?.id
@@ -340,10 +349,11 @@
       if (event.key === 'ArrowDown') { index = Math.min(index + 1, shown.length - 1); draw(); event.preventDefault(); }
       else if (event.key === 'ArrowUp') { index = Math.max(index - 1, 0); draw(); event.preventDefault(); }
       else if (event.key === 'Enter' && shown[index]) { pick(shown[index]); event.preventDefault(); }
-      else if (event.key === 'Escape') { close(); anchor.focus?.(); }
+      // Only the picker closes: the page's own Escape (leaving 设置 and the like) must not see it.
+      else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); anchor.focus?.(); }
     });
     const outside = event => { if (!pop.contains(event.target) && !anchor.contains(event.target)) close(); };
-    index = Math.max(0, items.findIndex(item => item.selected));
+    index = Math.max(0, rows('').findIndex(item => item.selected));
     draw();
     document.body.append(pop);
     const rect = anchor.getBoundingClientRect();
@@ -355,7 +365,7 @@
     openMenu = pop;
     setTimeout(() => document.addEventListener('mousedown', outside, true), 0);
     input.focus();
-    return { close };
+    return { close, node: pop };
   };
 
   /**
