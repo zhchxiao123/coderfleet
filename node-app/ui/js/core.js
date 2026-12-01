@@ -683,6 +683,19 @@
     if (then.year === now.year) return then.month + '月' + then.day + '日';
     return then.year + '/' + then.month + '/' + then.day;
   };
+  /**
+   * A message's own time, as the phone App stamps messages (mobile turn_view.dart `shortTime`): today 14:05, this year
+   * 11月3日 14:05, older 2025年11月3日; '' for no time or one that cannot be read (nothing is made up).
+   */
+  CF.stampTime = iso => {
+    const date = new Date(iso);
+    if (!iso || !Number.isFinite(date.getTime())) return '';
+    const then = zoned(date);
+    const now = zoned(new Date());
+    if (calendarDays(then, now) === 0) return then.time;
+    if (then.year === now.year) return then.month + '月' + then.day + '日 ' + then.time;
+    return then.year + '年' + then.month + '月' + then.day + '日';
+  };
   /** Full time for tooltips and message stamps. */
   CF.fullTime = iso => {
     const date = new Date(iso);

@@ -393,17 +393,21 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         ]),
       );
 
-  _Flow _flowIn(LeadItem item, {bool both = false}) => _Flow(from: item.conversation, fromColour: _colour(item.projectId), to: _lead, arrow: both ? '⇄' : '→');
+  _Flow _flowIn(LeadItem item, {bool both = false}) => _Flow(from: item.conversation, fromColour: _colour(item.projectId), to: _lead, arrow: both ? '⇄' : '→', time: item.at);
 
   Widget _item(LeadItem item) {
     final key = ValueKey(item.id);
     return switch (item.type) {
-      'user' => Padding(key: key, padding: const EdgeInsets.only(top: 4), child: UserMessage(text: item.text, images: item.attachments, cache: images)),
+      // The user's time is a line above the bubble, on their side (as a conversation's 插话 label).
+      'user' => Padding(key: key, padding: const EdgeInsets.only(top: 4), child: UserMessage(text: item.text, images: item.attachments, cache: images, label: _stamp(item.at))),
       'lead' => _LeadMark(key: key, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const _Flow(from: _lead, to: _you),
+          _Flow(from: _lead, to: _you, time: item.at),
           Answer(text: item.text, onConversation: openConversation),
         ])),
-      'note' => Padding(key: key, padding: const EdgeInsets.symmetric(vertical: 6), child: Center(child: Text(item.text, textAlign: TextAlign.center, style: TextStyle(color: context.palette.text3, fontSize: 12.5)))),
+      'note' => Padding(key: key, padding: const EdgeInsets.symmetric(vertical: 6), child: Center(child: Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, children: [
+          Text(item.text, textAlign: TextAlign.center, style: TextStyle(color: context.palette.text3, fontSize: 12.5)),
+          if (_stamp(item.at) case final time?) _Time(time),
+        ]))),
       'did' => _DidRow(key: key, item: item, images: images, colour: _colour(item.projectId), onOpen: () => openConversation(item.conversationId),
           onUndo: () => act(() => widget.client.leadUndo(item.id))),
       'seen' => _NoteLine(key: key, item: item, colour: _colour(item.projectId), way: 'in', words: '做完了，我看过，没有留事情给你'),
@@ -421,7 +425,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     if (resolved.byLead) {
       // Which card it answers is said right under the bubble, outside it: a line above it would read as the row above's.
       return _LeadMark(key: ValueKey('answer:${ask.id}'), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _Flow(from: _lead, to: ask.conversation, toColour: _colour(ask.projectId)),
+        _Flow(from: _lead, to: ask.conversation, toColour: _colour(ask.projectId), time: resolved.at),
         _Relayed(text: resolved.answer, conversation: ask.conversation, onReplyTo: () => _jumpToAsk(ask.id)),
       ]));
     }
@@ -433,7 +437,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
             _Dot(colour: _colour(ask.projectId)), const SizedBox(width: 5),
             Flexible(child: Text('${ask.conversation}：${_clip(_saidOf(ask), 40)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: context.palette.text3, fontSize: 12))),
           ]))));
-    return KeyedSubtree(key: ValueKey('answer:${ask.id}'), child: UserMessage(text: resolved.answer, images: const [], cache: images, footer: replyTo));
+    // Its time above the bubble, so the line under it stays right under it.
+    return KeyedSubtree(key: ValueKey('answer:${ask.id}'), child: UserMessage(text: resolved.answer, images: const [], cache: images, label: _stamp(resolved.at), footer: replyTo));
   }
 
   /// The thread's rows: a line that leaves nothing to the user and cannot be taken back is folded with the ones next to it into a sentence.
@@ -472,7 +477,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       }
       final open = _groups.contains(item.id);
       rows.add(_LeadMark(key: ValueKey('g:${item.id}'), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const _Flow(from: _lead, to: _you),
+        // The run's time is its newest line's; each line unfolded says its own.
+        _Flow(from: _lead, to: _you, time: run.last.at),
         Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
           Padding(padding: const EdgeInsets.only(top: 4), child: Text('这期间我自己办了 ${run.length} 件，没有要你管的。', style: TextStyle(color: context.palette.text2, fontSize: 13.5))),
           TextButton(
@@ -843,13 +849,27 @@ class _RowButton extends StatelessWidget {
       child: Text(label)));
 }
 
+/// A message's time as messages are stamped (turn_view.dart [shortTime], the desktop's CF.stampTime); null without one (nothing is made up).
+String? _stamp(DateTime? time) => time == null ? null : shortTime(time);
+
+/// A message's time where it stands on its own: as small and faint as [UserMessage]'s label above the user's bubble.
+class _Time extends StatelessWidget {
+  const _Time(this.text);
+  final String text;
+  @override
+  Widget build(BuildContext context) => Text(text, key: const ValueKey('leadTime'), maxLines: 1, softWrap: false,
+      style: TextStyle(color: context.palette.text3, fontSize: 11.5, fontFeatures: const [FontFeature.tabularFigures()]));
+}
+
 /// Whose words go to whom, on everything on 领航's side: 会话 → 领航, 领航 → 会话, 领航 → 你 (⇄: it asked and 领航 answered).
 /// It comes from the line's type, never from its words; what the user says has none (it is all said to 领航).
 class _Flow extends StatelessWidget {
-  const _Flow({required this.from, required this.to, this.arrow = '→', this.fromColour, this.toColour});
+  const _Flow({required this.from, required this.to, this.arrow = '→', this.fromColour, this.toColour, this.time});
   final String from, to, arrow;
   /// A conversation's end carries its project's dot.
   final Color? fromColour, toColour;
+  /// The time of the message it heads, said last on it (none for a line without a time it kept).
+  final DateTime? time;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
@@ -861,11 +881,15 @@ class _Flow extends StatelessWidget {
         colour != null ? Flexible(child: label) : label,
       ];
     }
-    return Semantics(label: '$from $arrow $to', excludeSemantics: true, child: Row(mainAxisSize: MainAxisSize.min, children: [
+    final flow = Semantics(label: '$from $arrow $to', excludeSemantics: true, child: Row(mainAxisSize: MainAxisSize.min, children: [
       ...end(from, fromColour),
       Padding(padding: const EdgeInsets.symmetric(horizontal: 5), child: Text(arrow, style: TextStyle(color: palette.text3, fontSize: 12.5))),
       ...end(to, toColour),
     ]));
+    final stamp = _stamp(time);
+    if (stamp == null) return flow;
+    // The time keeps its width: the conversation's name gives way first.
+    return Row(mainAxisSize: MainAxisSize.min, children: [Flexible(child: flow), Padding(padding: const EdgeInsets.only(left: 8), child: _Time(stamp))]);
   }
 }
 
@@ -881,7 +905,8 @@ class _NoteLine extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     return Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      way == 'out' ? _Flow(from: _lead, to: item.conversation, toColour: colour) : _Flow(from: item.conversation, fromColour: colour, to: _lead, arrow: way == 'both' ? '⇄' : '→'),
+      way == 'out' ? _Flow(from: _lead, to: item.conversation, toColour: colour, time: item.at)
+          : _Flow(from: item.conversation, fromColour: colour, to: _lead, arrow: way == 'both' ? '⇄' : '→', time: item.at),
       Text(words, style: TextStyle(color: palette.text3, fontSize: 13, height: 1.45, decoration: undone ? TextDecoration.lineThrough : null)),
     ]));
   }

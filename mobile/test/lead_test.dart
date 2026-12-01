@@ -1001,4 +1001,100 @@ void main() {
     feed.dispose();
     await teardown(tester);
   });
+
+  testWidgets('every message of the thread says its own time: on 领航\'s side last on its head, the user\'s above the bubble (回复… stays right under it); none made up for a line without one', (tester) async {
+    String at(int minute) => '2026-11-28T10:${minute.toString().padLeft(2, '0')}:00.000Z';
+    String stamp(int minute) => shortTime(DateTime.parse(at(minute)));
+    await openLead(tester, prepare: (backend, named) {
+      final docs = named['docs']!, login = named['login']!;
+      Map<String, dynamic> about(Map<String, dynamic> conversation, int minute) =>
+          {'conversationId': conversation['id'], 'conversation': conversation['name'], 'projectId': 'coderfleet', 'turnId': 't', 'at': at(minute)};
+      final none = <Map<String, dynamic>>[];
+      backend.leadItems
+        ..clear()
+        ..addAll([
+          {'id': 'u1', 'type': 'user', 'text': '现在都在忙什么', 'at': at(1)},
+          {'id': 'l1', 'type': 'lead', 'text': '都停着', 'at': at(2)},
+          {'id': 'a1', 'type': 'ask', 'kind': 'approval', ...about(docs, 3), 'asked': '要执行 git push', 'quote': '', 'why': '推送一律问你', 'lean': '',
+            'options': ['批准', '拒绝'], 'free': false, 'evidence': none, 'resolved': null},
+          {'id': 'd1', 'type': 'did', 'action': 'approve', ...about(login, 4), 'asked': 'npm test', 'said': '', 'reason': '只是跑测试', 'undo': 'stop', 'undone': false, 'evidence': none},
+          {'id': 'n1', 'type': 'note', 'text': '这一轮结束了', 'at': at(5)},
+          {'id': 'a2', 'type': 'ask', 'kind': 'approval', ...about(docs, 6), 'asked': '要删除 dist/', 'quote': '', 'why': '删除一律问你', 'lean': '',
+            'options': ['批准', '拒绝'], 'free': false, 'evidence': none, 'resolved': {'answer': '拒绝', 'by': 'user', 'at': at(7)}},
+          {'id': 'a3', 'type': 'ask', 'kind': 'finished', ...about(docs, 8), 'asked': '验收怎么样？', 'quote': '', 'why': '', 'lean': '',
+            'options': ['我去看'], 'free': true, 'evidence': none, 'resolved': {'answer': '用户说验收没问题', 'by': 'lead', 'at': at(9)}},
+          // Two settled lines in a row: one sentence, at the newest one's time.
+          {'id': 's1', 'type': 'seen', ...about(docs, 10)},
+          {'id': 'd2', 'type': 'did', 'action': 'reply', ...about(login, 11), 'asked': '', 'said': '走跳板', 'reason': '规矩', 'undo': '', 'undone': false, 'evidence': none},
+          // Kept no time (written before it was, an answer without its own), or one that cannot be read: no time said.
+          {'id': 'u2', 'type': 'user', 'text': '旧的一句'},
+          {'id': 'l2', 'type': 'lead', 'text': '旧的回答', 'at': 'not a time'},
+          {'id': 'n2', 'type': 'note', 'text': '旧提示', 'at': ''},
+          {'id': 'a4', 'type': 'ask', 'kind': 'approval', 'conversationId': docs['id'], 'conversation': docs['name'], 'projectId': 'coderfleet', 'turnId': 't',
+            'asked': '要删除 build/', 'quote': '', 'why': '', 'lean': '', 'options': ['批准', '拒绝'], 'free': false, 'evidence': none, 'resolved': {'answer': '批准', 'by': 'user'}},
+        ]);
+    });
+    Finder inRow(String key, Finder finder) => find.descendant(of: find.byKey(ValueKey(key)), matching: finder);
+    Rect rect(Finder finder) => tester.getRect(finder);
+    // 领航's side: the time is the last thing on the head, on the head's line, to the right of whose words go to whom.
+    for (final (key, minute, arrowTo) in [('l1', 2, '你'), ('a1', 3, '领航'), ('d1', 4, '领航'), ('answer:a3', 9, '补文档'), ('g:s1', 11, '你')]) {
+      final time = inRow(key, find.text(stamp(minute)));
+      expect(time, findsOneWidget, reason: key);
+      final head = inRow(key, find.text(arrowTo)).first;
+      expect(rect(time).left, greaterThan(rect(head).right), reason: key);
+      expect((rect(time).center.dy - rect(head).center.dy).abs(), lessThan(4), reason: key);
+    }
+    // A note of 领航's own: its time beside its words.
+    expect(inRow('n1', find.text(stamp(5))), findsOneWidget);
+    // The user's words: the time on a line above the bubble, on their side.
+    final user = inRow('u1', find.text(stamp(1)));
+    expect(user, findsOneWidget);
+    expect(rect(user).bottom, lessThanOrEqualTo(rect(find.text('现在都在忙什么').last).top));
+    expect(rect(user).right, greaterThan(900));
+    // The user's answer to a card: the time above the bubble, the 回复… line still right under the bubble.
+    final answer = inRow('answer:a2', find.text(stamp(7)));
+    final words = inRow('answer:a2', find.text('拒绝'));
+    final replyTo = inRow('answer:a2', find.byKey(const ValueKey('replyTo')));
+    expect(answer, findsOneWidget);
+    expect(rect(answer).bottom, lessThanOrEqualTo(rect(words).top));
+    expect(rect(replyTo).top, greaterThan(rect(words).bottom));
+    expect(rect(replyTo).top - rect(words).bottom, lessThanOrEqualTo(9 + 4));
+    // 领航's passed-on answer: the 回复… line still the last thing, under its bubble.
+    expect(rect(inRow('answer:a3', find.byKey(const ValueKey('replyTo')))).top, greaterThanOrEqualTo(rect(inRow('answer:a3', find.byKey(const ValueKey('relayed')))).bottom));
+    // Without a time kept, none is shown.
+    for (final key in ['u2', 'l2', 'n2', 'answer:a4']) {
+      expect(inRow(key, find.byKey(const ValueKey('leadTime'))), findsNothing, reason: key);
+      expect(inRow(key, find.textContaining(RegExp(r'\d\d:\d\d|\d+月\d+日'))), findsNothing, reason: key);
+    }
+    expect(tester.takeException(), isNull);
+    await teardown(tester);
+  });
+
+  testWidgets('on a 320-wide phone a message\'s time stays whole on its head: a long conversation name gives way, nothing overflows', (tester) async {
+    const title = 'CoderFleet iOS TestFlight 只读核查：[CoderFleet iOS] 0.3.0 (469) 真机验收与分发前的最后一轮检查';
+    const at = '2025-11-28T10:00:00.000Z';
+    await openLead(tester, width: 320, prepare: (backend, named) {
+      final docs = named['docs']!;
+      backend.leadItems
+        ..clear()
+        ..add({'id': 'a1', 'type': 'ask', 'kind': 'finished', 'conversationId': docs['id'], 'conversation': title, 'projectId': 'coderfleet', 'turnId': 't',
+          'at': at, 'asked': '真机验收怎么样？', 'quote': '', 'why': '', 'lean': '', 'options': ['我去看'], 'free': true,
+          'evidence': <Map<String, dynamic>>[], 'resolved': {'answer': '用户说验收没问题', 'by': 'lead', 'at': at}});
+    });
+    // The longest form (an older year), on the card's head and on the passed-on answer's.
+    final stamp = shortTime(DateTime.parse(at));
+    expect(stamp, contains('年'));
+    for (final key in ['a1', 'answer:a1']) {
+      final time = find.descendant(of: find.byKey(ValueKey(key)), matching: find.text(stamp));
+      expect(time, findsOneWidget, reason: key);
+      expect(tester.renderObject<RenderParagraph>(time).didExceedMaxLines, isFalse, reason: key);
+      expect(tester.getRect(time).right, lessThanOrEqualTo(320), reason: key);
+      // The name on the same head is the one cut short.
+      final name = find.descendant(of: find.byKey(ValueKey(key)), matching: find.text(title)).first;
+      expect(tester.renderObject<RenderParagraph>(name).didExceedMaxLines, isTrue, reason: key);
+      expect(tester.getRect(name).right, lessThanOrEqualTo(tester.getRect(time).left), reason: key);
+    }
+    expect(tester.takeException(), isNull);
+    await teardown(tester);
+  });
 }

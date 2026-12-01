@@ -65,6 +65,8 @@ const load = get => {
 /** A line put on a connected page, as the thread holds it. */
 const mount = node => { const page = h('div'); page.connected = true; page.append(node); return page; };
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+/** A head's words without the message's time at its end (`lead-time`, checked on its own). */
+const flowText = node => node.children.filter(child => !child.classList?.contains('lead-time')).map(child => child.textContent).join('');
 
 const RUN = {
   id: 'r1', startedAt: '2026-11-27T10:02:00.000Z', endedAt: '2026-11-27T10:02:21.400Z', ms: 21400, outcome: 'acted', items: ['d1'],
@@ -438,7 +440,9 @@ test('the lines about a conversation\'s turn show its files as cards from that c
 // 方案 C: what 领航 hands over is a line, a bar that opens it whole, and the quick answers; what it settled itself folds into a sentence.
 const loadThread = () => {
   const calls = [];
+  // A message's time as its UTC clock, '' when there is none (core.js's CF.stampTime, in the chosen zone, is tested on its own).
   const CF = { h, errorText: error => String(error?.message ?? error), relative: () => '刚刚', icon: () => h('i'), markdown: text => h('div', text),
+    stampTime: iso => /T(\d\d:\d\d)/.exec(iso ?? '')?.[1] ?? '', fullTime: iso => 'full ' + iso,
     findConversation: () => undefined, state: { conversations: [{ projectId: 'app' }] } };
   runInNewContext(readFileSync(new URL('../ui/js/lead.js', import.meta.url), 'utf8'), { window: { CF }, document });
   CF.api = async (method, path, body) => { calls.push(JSON.parse(JSON.stringify([method, path, body]))); return {}; };
@@ -510,7 +514,7 @@ test('an answer 领航 passed on to a conversation is 领航\'s, on its side (�
   // What 领航 passed on: a message of 领航's, its flow 领航 → the conversation, under which card, its words as they went.
   assert.equal(passed.classList.contains('user-msg'), false);
   assert.equal(passed.classList.contains('lead-msg'), true);
-  assert.equal(passed.one('lead-flow').textContent, '领航→' + card.conversation);
+  assert.equal(flowText(passed.one('lead-flow')), '领航→' + card.conversation);
   assert.equal(passed.one('lead-reply-to').textContent, '回复 侧边栏改版：做完了（12 个文件，+708 −0），可以合并吗？');
   assert.equal(passed.one('lead-relayed').textContent, relayed);
   // The card's bar and drawer say who answered.
@@ -529,17 +533,18 @@ test('an answer says which card right under its bubble, outside it, in the messa
   const line = '回复 侧边栏改版：做完了（12 个文件，+708 −0），可以合并吗？';
   const card = { ...asks.merged, id: 'a9', at: at('00'), resolved: { at: at('11'), answer: '不推，直接上传；允许本次操作', by: 'user' } };
   const said = { ...base, id: 'u1', type: 'user', at: at('20'), text: '普通的一句话' };
-  const classes = node => node.children.map(child => child.classList ? [...['bubble', 'lead-reply-to', 'lead-relayed', 'lead-flow'].filter(name => child.classList.contains(name))][0] : 'text');
-  // The user's own answer: one message of theirs, the bubble first and the line right after it, both in it.
+  const classes = node => node.children.map(child => child.classList ? [...['bubble', 'lead-reply-to', 'lead-relayed', 'lead-flow', 'lead-time'].filter(name => child.classList.contains(name))][0] : 'text');
+  // The user's own answer: one message of theirs, its time above, then the bubble and the line right after it, all in it.
   const own = mount(h('div', CF.lead.thread([card, said])));
   const [, mine, plain] = own.children[0].children;
   assert.equal(mine.classList.contains('user-msg'), true);
-  assert.deepEqual(classes(mine), ['bubble', 'lead-reply-to']);
-  assert.equal(mine.children[0].textContent, '不推，直接上传；允许本次操作');
-  assert.equal(mine.children[1].textContent, line);
-  // An ordinary message of the user's is only its bubble.
+  assert.deepEqual(classes(mine), ['lead-time', 'bubble', 'lead-reply-to']);
+  assert.equal(mine.children[0].textContent, '10:11');
+  assert.equal(mine.children[1].textContent, '不推，直接上传；允许本次操作');
+  assert.equal(mine.children[2].textContent, line);
+  // An ordinary message of the user's is its time and its bubble.
   assert.equal(plain.classList.contains('user-msg'), true);
-  assert.deepEqual(classes(plain), ['bubble']);
+  assert.deepEqual(classes(plain), ['lead-time', 'bubble']);
   assert.equal(plain.all('lead-reply-to').length, 0);
   // 领航's passed-on answer: in 领航's message, after its flow and its words, the line last.
   const led = mount(h('div', CF.lead.thread([{ ...card, resolved: { ...card.resolved, by: 'lead' } }])));
@@ -632,7 +637,7 @@ test('方案 C: the settled lines unfold on a click, each with what it did', () 
   assert.equal(open.one('lead-quiet').one('lead-link').textContent, '收起');
   assert.deepEqual(open.all('lead-note').map(row => row.one('what').textContent), ['做完了，我看过，没有留事情给你', '我回它：走跳板']);
   // Each says which way the words went: it reported to 领航, 领航 told it.
-  assert.deepEqual(open.all('lead-note').map(row => row.one('lead-flow').textContent), ['172 巡检→领航', '领航→免密登录']);
+  assert.deepEqual(open.all('lead-note').map(row => flowText(row.one('lead-flow'))), ['172 巡检→领航', '领航→免密登录']);
   // One settled line alone is said as it is.
   assert.equal(mount(h('div', CF.lead.thread([seen('s9')]))).all('lead-quiet').length, 0);
   // What was taken back stays in sight, between the folded runs.
@@ -814,7 +819,7 @@ test('the box lets a card go: on ✕, and by itself once the card no longer wait
 
 test('everything on 领航\'s side says whose words go to whom; what the user says does not', () => {
   const { CF } = loadThread();
-  const flows = items => mount(h('div', CF.lead.thread(items))).all('lead-flow').map(node => node.textContent);
+  const flows = items => mount(h('div', CF.lead.thread(items))).all('lead-flow').map(flowText);
   // 领航's own words are to the user; a card is the conversation's words to 领航.
   assert.deepEqual(flows([{ id: 'u1', type: 'user', text: '现在都在忙什么', at: '2026-11-30T01:00:00Z' }, { id: 'l1', type: 'lead', text: '都停着', at: '2026-11-30T01:00:05Z' }]), ['领航→你']);
   assert.deepEqual(flows([{ ...asks.merged, id: 'f1', resolved: null }]), [asks.merged.conversation + '→领航']);
@@ -934,7 +939,7 @@ test('a new conversation 领航 opened is a receipt without its avatar: a faint 
   assert.equal(receipt.one('lead-receipt-ic').attributes['aria-hidden'], 'true');
   const body = receipt.one('lead-receipt-body').children;
   assert.deepEqual(body.map(node => ['t1', 't2', 'lead-why', 'what', 'links'].find(name => node.classList.contains(name))), ['t1', 't2', 'lead-why', 'what', 'links']);
-  assert.equal(body[0].textContent, '已开新对话');
+  assert.equal(flowText(body[0]), '已开新对话');
   // The name is a button that opens the conversation (a keyboard reaches it like any button); whole on hover.
   const name = body[1].one('lead-ref');
   assert.equal(name.tag, 'button');
@@ -1014,4 +1019,81 @@ test('a card waved off with 我知道了 does not count in 等你 N, and its bar
   shown.wait().click();
   assert.deepEqual(shown.cards(), ['card p1']);
   assert.deepEqual(sent, []);
+});
+
+test('every message of the thread says its own time: on 领航\'s side last on its head, the user\'s above the bubble (the 回复… line stays right under it); a line without a time it kept says none', () => {
+  const { CF } = loadThread();
+  const at = minute => '2026-11-28T10:' + minute + ':00.000Z';
+  const time = node => node.all('lead-time').map(stamp => stamp.textContent);
+  const one = item => mount(h('div', CF.lead.thread([item])));
+  // The user's words: the time first, on their side, then the bubble.
+  const user = one({ id: 'u1', type: 'user', text: '现在都在忙什么', at: at('01') }).one('user-msg');
+  assert.deepEqual(time(user), ['10:01']);
+  assert.equal(user.children[0].classList.contains('lead-time'), true);
+  assert.equal(user.children[0].classList.contains('user-label'), true);
+  assert.equal(user.children[0].attributes.title, 'full ' + at('01'));
+  // 领航's reply, a card, a settled line, a line 领航 did that can be taken back: last on the flow, the head.
+  const reply = one({ id: 'l1', type: 'lead', text: '都停着', at: at('02') });
+  assert.equal(reply.one('lead-flow').children.at(-1).textContent, '10:02');
+  const card = one({ ...asks.merged, id: 'a5', at: at('03'), resolved: null });
+  assert.equal(card.one('lead-flow').children.at(-1).textContent, '10:03');
+  assert.deepEqual(time(one({ ...seen('s1'), at: at('04') })), ['10:04']);
+  assert.deepEqual(time(one({ ...did('d1', 'stop'), at: at('05') })), ['10:05']);
+  // A new conversation's receipt: on its first line; a note of 领航's own: after its words.
+  const receipt = one({ ...did('d2', 'stop'), action: 'start', said: '做一件事', at: at('06') });
+  assert.equal(receipt.one('t1').children.at(-1).textContent, '10:06');
+  assert.deepEqual(one({ id: 'n1', type: 'note', text: '这一轮结束了', at: at('07') }).one('turn-note').children.map(child => child.textContent), ['这一轮结束了', '10:07']);
+  // Settled lines folded into a sentence: the newest one's time; unfolded, each its own.
+  const folded = mount(h('div', CF.lead.thread([{ ...seen('s2'), at: at('08') }, { ...did('d3'), at: at('09') }])));
+  assert.deepEqual(time(folded), ['10:09']);
+  // An answered card: the user's answer at the time it was given, above its bubble, the 回复… line still right under the bubble;
+  // what 领航 passed on, at its time, on its head.
+  const answered = { ...asks.merged, id: 'a6', at: at('10'), resolved: { at: at('11'), answer: '收下并合并', by: 'user' } };
+  const mine = mount(h('div', CF.lead.thread([answered]))).one('user-msg');
+  assert.deepEqual(mine.children.map(child => ['lead-time', 'bubble', 'lead-reply-to'].find(name => child.classList.contains(name))), ['lead-time', 'bubble', 'lead-reply-to']);
+  assert.equal(mine.children[0].textContent, '10:11');
+  const relayed = mount(h('div', CF.lead.thread([{ ...answered, resolved: { ...answered.resolved, by: 'lead' } }])));
+  assert.deepEqual(relayed.all('lead-msg').map(node => node.one('lead-flow').children.at(-1).textContent), ['10:10', '10:11']);
+  assert.equal(relayed.one('lead-relayed').parent.children.at(-1).classList.contains('lead-reply-to'), true);
+  // No time kept (an answer from before it was, an old line), or one that cannot be read: nothing is made up.
+  const none = mount(h('div', CF.lead.thread([
+    { id: 'u2', type: 'user', text: '旧的一句' }, { id: 'l2', type: 'lead', text: '旧的回答', at: '' }, { id: 'n2', type: 'note', text: '旧提示', at: 'not a time' },
+    { ...answered, id: 'a7', at: undefined, resolved: { answer: '收下并合并', by: 'user' } },
+    { ...answered, id: 'a8', at: undefined, resolved: { answer: '转过去的话', by: 'lead' } }])));
+  assert.deepEqual(time(none), []);
+  assert.equal(none.all('bubble').length, 2);
+  assert.equal(none.all('lead-relayed').length, 1);
+});
+
+test('a message\'s time reads as the phone App stamps messages, in the time zone the App is set to; it is never cut or wrapped', () => {
+  const load = (zone, now) => {
+    const NOW = Date.parse(now);
+    class FixedDate extends Date { constructor(...args) { super(...(args.length ? args : [NOW])); } static now() { return NOW; } }
+    const window = { coderFleet: {} };
+    const fake = { createElement: () => ({ style: {}, classList: { add() {} }, setAttribute() {}, append() {}, addEventListener() {} }), createTextNode: () => ({}) };
+    runInNewContext(readFileSync(new URL('../ui/js/core.js', import.meta.url), 'utf8'),
+      { window, document: fake, Element: Object, Node: Object, navigator: {}, setTimeout, clearTimeout, Intl, Date: FixedDate,
+        localStorage: { getItem: key => key === 'cf.timeZone' ? zone : null, setItem() {}, removeItem() {} } });
+    return window.CF;
+  };
+  // 2026-11-30 09:30 in Shanghai.
+  const CF = load('Asia/Shanghai', '2026-11-30T01:30:00Z');
+  assert.equal(CF.stampTime('2026-11-30T01:05:00Z'), '09:05');
+  // Yesterday in Shanghai even though the same UTC day: the date and the clock.
+  assert.equal(CF.stampTime('2026-11-29T15:59:00Z'), '11月29日 23:59');
+  assert.equal(CF.stampTime('2026-11-29T16:00:00Z'), '00:00');
+  assert.equal(CF.stampTime('2026-01-03T04:00:00Z'), '1月3日 12:00');
+  assert.equal(CF.stampTime('2025-11-03T04:00:00Z'), '2025年11月3日');
+  assert.equal(CF.fullTime('2026-11-29T15:59:00Z'), '2026/11/29 23:59');
+  for (const missing of [undefined, null, '', 'not a time']) assert.equal(CF.stampTime(missing), '');
+  // Another zone the App is set to: the same moment, its own clock and day.
+  const la = load('America/Los_Angeles', '2026-11-30T01:30:00Z');
+  assert.equal(la.stampTime('2026-11-30T01:05:00Z'), '17:05');
+  assert.equal(la.stampTime('2026-11-29T15:59:00Z'), '07:59');
+  // The stylesheet keeps it whole: the conversation's name gives way on a narrow window.
+  const css = readFileSync(new URL('../ui/theme.css', import.meta.url), 'utf8');
+  assert.match(css, /\n\.lead-time \{[^}]*flex: none;[^}]*white-space: nowrap/);
+  assert.match(css, /\n\.lead-flow \.end\.conv \{[^}]*flex: 0 1 auto; min-width: 0/);
+  // The one-line 回复… under a passed-on answer may shrink too: otherwise it widens 领航's message past a narrow window and the time with it.
+  assert.match(css, /\n\.lead-reply-to \{[^}]*min-width: 0;/);
 });

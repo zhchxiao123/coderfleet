@@ -82,11 +82,14 @@
   const LEAD = '领航', YOU = '你';
   // 领航 and 你 keep their width on one line; a conversation's end gives way (its name is cut short).
   const end = who => h(typeof who === 'string' ? 'span.end' : 'span.end.conv', who);
-  const flow = (from, to, arrow = '→') => h('div.lead-flow', end(from), h('span.arr', arrow), end(to));
+  /** A message's own time, at the end of its head (14:05; the whole time on hover); nothing for a line without a time it kept. */
+  const stamp = at => { const text = at ? CF.stampTime(at) : ''; return text ? h('span.lead-time', { title: CF.fullTime(at) }, text) : null; };
+  // `at`: the time of the message the flow heads, said at its end (the conversation's name gives way first).
+  const flow = (from, to, arrow = '→', at = '') => h('div.lead-flow', end(from), h('span.arr', arrow), end(to), stamp(at));
   /** Who answered a card, as its bar and drawer say it ('' when it was dealt with in the conversation itself). */
   const answeredBy = resolved => resolved?.by === 'user' ? '你说：' : resolved?.by === 'lead' ? '领航转过去：' : '';
   /** A settled line's flow: `both` it asked and 领航 answered, `out` 领航 told it, `in` it reported. */
-  const flowOf = (item, way) => way === 'out' ? flow(LEAD, ref(item, item.conversation)) : flow(ref(item, item.conversation), LEAD, way === 'both' ? '⇄' : '→');
+  const flowOf = (item, way) => way === 'out' ? flow(LEAD, ref(item, item.conversation), '→', item.at) : flow(ref(item, item.conversation), LEAD, way === 'both' ? '⇄' : '→', item.at);
   // What 领航 did, without the conversation's name (the flow above names it), and which way the words went.
   const DID = {
     approve: item => ['both', '要做的操作我批了：' + clip(item.asked, 80)],
@@ -220,7 +223,7 @@
     const node = h('div.lead-receipt' + (item.undone ? '.undone' : ''), { dataset: { project: item.projectId } },
       h('span.lead-receipt-ic', { 'aria-hidden': 'true' }, CF.icon('compose', 14)),
       h('div.lead-receipt-body',
-        h('div.t1', h('b', '已开新对话'), item.undone ? h('span.lead-tag', '已撤回') : null),
+        h('div.t1', h('b', '已开新对话'), item.undone ? h('span.lead-tag', '已撤回') : null, stamp(item.at)),
         h('div.t2', ref(item, item.conversation)),
         process(item),
         h('div.what', '交代的事：' + clip(item.said ?? '', 80) + (item.attachments?.length ? '（带了 ' + item.attachments.length + ' 个附件）' : '')),
@@ -336,7 +339,7 @@
     const resolved = item.resolved;
     const why = whyOf(item);
     const node = leadMsg(
-      flow(ref(item, item.conversation), LEAD),
+      flow(ref(item, item.conversation), LEAD, '→', item.at),
       // What waits says so in words, not only by colour; once dealt with, the bar's ✓ 已处理 says it.
       !resolved && !item.dismissed ? h('span.lead-wait-tag' + (item.kind === 'failed' ? '.bad' : ''), item.kind === 'failed' ? '! 失败了，等你看' : '⚑ 待你确认') : null,
       h('p.lead-said', (LEADS[item.kind] || '') + clip(plain(saidOf(item)), 140)),
@@ -354,8 +357,9 @@
   function answeredNode(item) {
     const ask = item.ask;
     const replyTo = h('button.lead-reply-to', { title: '跳到那句问话', on: { click: () => jumpToAsk(ask.id) } }, '回复 ', dot(ask.projectId), h('span.name', ask.conversation + '：' + clip(plain(saidOf(ask)), 40)));
-    if (ask.resolved.by === 'lead') return leadMsg(flow(LEAD, ref(ask, ask.conversation)), h('div.lead-relayed', ask.resolved.answer), replyTo);
-    return h('div.user-msg', h('div.bubble', ask.resolved.answer), replyTo);
+    if (ask.resolved.by === 'lead') return leadMsg(flow(LEAD, ref(ask, ask.conversation), '→', ask.resolved.at), h('div.lead-relayed', ask.resolved.answer), replyTo);
+    // The user's time goes above the bubble, so the line under it stays right under it.
+    return h('div.user-msg', userTime(ask.resolved.at), h('div.bubble', ask.resolved.answer), replyTo);
   }
   /** Scrolls the thread to a card and marks it for a moment (showing every project first if the page is narrowed to another). */
   function jumpToAsk(id) {
@@ -476,7 +480,8 @@
     if (list.length === 1) return leadMsg(itemNode(list[0]), process(list[0]));
     const key = list[0].id;
     const open = groups.has(key);
-    return leadMsg(flow(LEAD, YOU), h('p.lead-quiet', '这期间我自己办了 ' + list.length + ' 件，没有要你管的。',
+    // The run's time is its newest line's; each line unfolded says its own.
+    return leadMsg(flow(LEAD, YOU, '→', list.at(-1).at), h('p.lead-quiet', '这期间我自己办了 ' + list.length + ' 件，没有要你管的。',
       h('button.lead-link', { 'aria-expanded': String(open), on: { click: () => { open ? groups.delete(key) : groups.add(key); render(true); } } }, open ? '收起' : '看是哪几件')),
       open ? list.map(item => [itemNode(item), process(item)]) : null);
   }
@@ -486,14 +491,16 @@
   /** A line that shows its own 怎么判断的 inside it (a card in the drawer); the thread puts the others' under them. */
   const holdsWhy = item => item.type === 'ask' || item.type === 'lead' || item.type === 'did' && item.action === 'start';
 
+  /** The time of a message of the user's: a small line above it, on their side (as a conversation's 插话 label). */
+  const userTime = at => { const node = stamp(at); node?.classList.add('user-label'); return node; };
   /** Files the user gave 领航, as in a conversation: thumbnails for images, a chip for the rest. */
   const attachmentList = paths => paths?.length ? h('div.user-images', paths.map(path => CF.isImageUpload(path) ? CF.uploadThumb(null, path) : CF.fileChip(CF.uploadName(path), CF.uploadSize(path)))) : null;
 
   function itemNode(item) {
-    if (item.type === 'user') return h('div.user-msg', attachmentList(item.attachments), item.text ? h('div.bubble', item.text) : null);
+    if (item.type === 'user') return h('div.user-msg', userTime(item.at), attachmentList(item.attachments), item.text ? h('div.bubble', item.text) : null);
     // How it got there goes inside the reply, under its head and before its words, so the reply's hover shadow takes it in.
-    if (item.type === 'lead') return leadMsg(flow(LEAD, YOU), process(item), words(item.text));
-    if (item.type === 'note') return h('div.turn-note', item.text);
+    if (item.type === 'lead') return leadMsg(flow(LEAD, YOU, '→', item.at), process(item), words(item.text));
+    if (item.type === 'note') return h('div.turn-note', item.text, stamp(item.at));
     if (item.type === 'did') return didRow(item);
     if (item.type === 'seen') return note(item, ['in', '做完了，我看过，没有留事情给你'], turnFiles(item));
     if (item.type === 'ask') return askNode(item);
