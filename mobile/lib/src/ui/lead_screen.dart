@@ -425,17 +425,15 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         _Relayed(text: resolved.answer, conversation: ask.conversation, onReplyTo: () => _jumpToAsk(ask.id)),
       ]));
     }
-    // Over the user's own bubble, on their side. A tap goes back to the card it answers.
-    final replyTo = Tooltip(message: '跳到那句问话', child: InkWell(onTap: () => _jumpToAsk(ask.id), borderRadius: BorderRadius.circular(6),
-          child: Padding(padding: const EdgeInsets.only(top: 4, bottom: 3), child: Row(mainAxisSize: MainAxisSize.min, children: [
+    // Right under the user's own bubble, outside it, on their side, as 领航's passed-on answers do: a line above it would read as the row above's.
+    // A tap goes back to the card it answers.
+    final replyTo = Tooltip(message: '跳到那句问话', child: InkWell(key: const ValueKey('replyTo'), onTap: () => _jumpToAsk(ask.id), borderRadius: BorderRadius.circular(6),
+          child: Padding(padding: const EdgeInsets.fromLTRB(14, 2, 14, 2), child: Row(mainAxisSize: MainAxisSize.min, children: [
             Text('回复 ', style: TextStyle(color: context.palette.text3, fontSize: 12)),
             _Dot(colour: _colour(ask.projectId)), const SizedBox(width: 5),
             Flexible(child: Text('${ask.conversation}：${_clip(_saidOf(ask), 40)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: context.palette.text3, fontSize: 12))),
           ]))));
-    return Column(key: ValueKey('answer:${ask.id}'), crossAxisAlignment: CrossAxisAlignment.end, children: [
-      replyTo,
-      UserMessage(text: resolved.answer, images: const [], cache: images),
-    ]);
+    return KeyedSubtree(key: ValueKey('answer:${ask.id}'), child: UserMessage(text: resolved.answer, images: const [], cache: images, footer: replyTo));
   }
 
   /// The thread's rows: a line that leaves nothing to the user and cannot be taken back is folded with the ones next to it into a sentence.

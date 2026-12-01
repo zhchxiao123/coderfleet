@@ -509,6 +509,40 @@ test('an answer 领航 passed on to a conversation is 领航\'s, on its side (�
   assert.match(own.one('lead-bar').textContent, /已处理 · 你说：/);
 });
 
+test('an answer says which card right under its bubble, outside it, in the message it belongs to: the user\'s on the right, 领航\'s passed-on one on its side; an ordinary message has no such line', () => {
+  const { CF } = loadThread();
+  const at = minute => '2026-11-28T10:' + minute + ':00.000Z';
+  const line = '回复 侧边栏改版：做完了（12 个文件，+708 −0），可以合并吗？';
+  const card = { ...asks.merged, id: 'a9', at: at('00'), resolved: { at: at('11'), answer: '不推，直接上传；允许本次操作', by: 'user' } };
+  const said = { ...base, id: 'u1', type: 'user', at: at('20'), text: '普通的一句话' };
+  const classes = node => node.children.map(child => child.classList ? [...['bubble', 'lead-reply-to', 'lead-relayed', 'lead-flow'].filter(name => child.classList.contains(name))][0] : 'text');
+  // The user's own answer: one message of theirs, the bubble first and the line right after it, both in it.
+  const own = mount(h('div', CF.lead.thread([card, said])));
+  const [, mine, plain] = own.children[0].children;
+  assert.equal(mine.classList.contains('user-msg'), true);
+  assert.deepEqual(classes(mine), ['bubble', 'lead-reply-to']);
+  assert.equal(mine.children[0].textContent, '不推，直接上传；允许本次操作');
+  assert.equal(mine.children[1].textContent, line);
+  // An ordinary message of the user's is only its bubble.
+  assert.equal(plain.classList.contains('user-msg'), true);
+  assert.deepEqual(classes(plain), ['bubble']);
+  assert.equal(plain.all('lead-reply-to').length, 0);
+  // 领航's passed-on answer: in 领航's message, after its flow and its words, the line last.
+  const led = mount(h('div', CF.lead.thread([{ ...card, resolved: { ...card.resolved, by: 'lead' } }])));
+  const passed = led.children[0].children[1];
+  assert.equal(passed.classList.contains('lead-msg'), true);
+  assert.deepEqual(classes(passed.one('lead-body')), ['lead-flow', 'lead-relayed', 'lead-reply-to']);
+  assert.equal(passed.one('lead-reply-to').textContent, line);
+  assert.equal(led.all('user-msg').length, 0);
+  // Both lines still go back to the card.
+  for (const page of [own, led]) assert.equal(page.one('lead-reply-to').listeners.click?.length, 1);
+  // The stylesheet holds each line tight under its bubble and on one line.
+  const css = readFileSync(new URL('../ui/theme.css', import.meta.url), 'utf8');
+  assert.match(css, /\.user-msg > \.bubble \+ \.lead-reply-to \{[^}]*margin: -4px/);
+  assert.match(css, /\.lead-msg \.lead-relayed \+ \.lead-reply-to \{[^}]*margin-top: 2px/);
+  assert.match(css, /\.lead-reply-to \{[^}]*white-space: nowrap/);
+});
+
 test('等你\'s panel shows a card in one shape: each part when the card has it, the answers the card gives, and 我去看 never leading', async () => {
   const { CF, calls } = loadThread();
   const card = item => mount(h('div', CF.lead.waitingCard(item)));

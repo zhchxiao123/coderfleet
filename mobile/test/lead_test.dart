@@ -123,6 +123,48 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('the user\'s own answer says which card right under its bubble, outside it, on the right, in their message; an ordinary message has no such line', (tester) async {
+    const answer = '不推，直接上传；允许本次操作';
+    await openLead(tester, prepare: (backend, named) {
+      final docs = named['docs']!;
+      backend.leadItems
+        ..clear()
+        ..add({'id': 'mine', 'type': 'ask', 'kind': 'approval', 'conversationId': docs['id'], 'conversation': docs['name'],
+          'projectId': 'coderfleet', 'turnId': 'tmine', 'at': '2026-11-28T10:00:00.000Z', 'asked': '要不要先推 main', 'quote': '', 'why': '', 'lean': '', 'options': ['批准', '拒绝'], 'free': true,
+          'evidence': <Map<String, dynamic>>[], 'resolved': {'answer': answer, 'by': 'user', 'at': '2026-11-28T10:02:00.000Z'}})
+        ..add({'id': 'u1', 'type': 'user', 'text': '普通的一句话', 'at': '2026-11-28T10:03:00.000Z'});
+    });
+    final own = find.byKey(const ValueKey('answer:mine'));
+    final message = find.descendant(of: own, matching: find.byType(UserMessage));
+    final words = find.descendant(of: own, matching: find.text(answer));
+    final line = find.descendant(of: own, matching: find.byKey(const ValueKey('replyTo')));
+    // One message of the user's: their words and the line both in it, the line naming the card.
+    expect(message, findsOneWidget);
+    expect(line, findsOneWidget);
+    expect(find.descendant(of: message, matching: find.byKey(const ValueKey('replyTo'))), findsOneWidget);
+    expect(find.descendant(of: line, matching: find.text('补文档：要不要先推 main')), findsOneWidget);
+    // Below the bubble's bottom edge and close to it, not above it; on the right like the bubble.
+    final bubble = tester.getRect(find.ancestor(of: words, matching: find.byType(Container)).first);
+    final under = tester.getRect(line);
+    expect(under.top, greaterThanOrEqualTo(bubble.bottom));
+    expect(under.top - bubble.bottom, lessThanOrEqualTo(4));
+    expect(under.right, greaterThan(bubble.left));
+    expect(under.right, lessThanOrEqualTo(bubble.right));
+    final width = tester.getSize(find.byType(LeadScreen)).width;
+    expect(bubble.right, greaterThan(width - 40));
+    // An ordinary message of the user's has no such line.
+    final plain = find.byKey(const ValueKey('u1'));
+    expect(find.descendant(of: plain, matching: find.byType(UserMessage)), findsOneWidget);
+    expect(find.descendant(of: plain, matching: find.byKey(const ValueKey('replyTo'))), findsNothing);
+    expect(find.descendant(of: plain, matching: find.textContaining('回复')), findsNothing);
+    // A tap on the line goes back to the card.
+    await tester.tap(line);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byKey(const ValueKey('mine')), findsOneWidget);
+    await teardown(tester);
+  });
+
   testWidgets('on a narrow screen a passed-on answer says which card right under its bubble, outside it: one line, a long title cut short; a tap goes back to the card', (tester) async {
     const relayed = '用户确认 TestFlight 0.3.0 (469) 真机验收没问题。只记录验收结果，不做手动分发。';
     const title = 'CoderFleet iOS TestFlight 只读核查：[CoderFleet iOS] 0.3.0 (469) 真机验收与分发前的最后一轮检查';

@@ -348,13 +348,14 @@
     node.classList.add(...(resolved ? ['done'] : item.kind === 'failed' ? ['waits', 'bad'] : ['waits']));
     return node;
   }
-  /** A card's answer where it was given in time, under a line that says which card. Whose it is comes from its `by`, never from its words:
-   * the user's own (`user`) is theirs, on the right; what 领航 passed on to the conversation from what the user told it (`lead`) is 领航's, 领航 → 会话. */
+  /** A card's answer where it was given in time, with a line right under its bubble, outside it, that says which card (a line above it would
+   * read as the row above's). Whose it is comes from its `by`, never from its words: the user's own (`user`) is theirs, on the right; what 领航
+   * passed on to the conversation from what the user told it (`lead`) is 领航's, 领航 → 会话. */
   function answeredNode(item) {
     const ask = item.ask;
     const replyTo = h('button.lead-reply-to', { title: '跳到那句问话', on: { click: () => jumpToAsk(ask.id) } }, '回复 ', dot(ask.projectId), h('span.name', ask.conversation + '：' + clip(plain(saidOf(ask)), 40)));
-    if (ask.resolved.by === 'lead') return leadMsg(flow(LEAD, ref(ask, ask.conversation)), replyTo, h('div.lead-relayed', ask.resolved.answer));
-    return h('div.user-msg', replyTo, h('div.bubble', ask.resolved.answer));
+    if (ask.resolved.by === 'lead') return leadMsg(flow(LEAD, ref(ask, ask.conversation)), h('div.lead-relayed', ask.resolved.answer), replyTo);
+    return h('div.user-msg', h('div.bubble', ask.resolved.answer), replyTo);
   }
   /** Scrolls the thread to a card and marks it for a moment (showing every project first if the page is narrowed to another). */
   function jumpToAsk(id) {

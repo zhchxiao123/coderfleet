@@ -1379,12 +1379,13 @@ input[type=time], input[type=number] {
 .lead-replying .x { flex: none; border: 0; background: none; width: 22px; height: 22px; border-radius: 6px; color: var(--text-3); font-size: 12px; }
 .lead-replying .x:hover { background: var(--hover); color: var(--text); }
 .send.reply { width: auto; padding: 0 13px; border-radius: 17px; font-size: 12.5px; font-weight: 600; }
-/* The user's answer to a card, said under which card it answers. */
-.lead-reply-to { display: flex; align-items: center; gap: 5px; max-width: min(560px, 85%); border: 0; background: none; padding: 0; color: var(--text-3); font-size: 12px; }
+/* An answer to a card says which card it answers on a line right under its bubble, outside it, one line however narrow. */
+.lead-reply-to { display: flex; align-items: center; gap: 5px; max-width: min(560px, 85%); border: 0; background: none; padding: 0; color: var(--text-3); font-size: 12px; white-space: nowrap; }
 .lead-reply-to:hover { color: var(--accent); }
-.lead-reply-to .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-reply-to .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-msg > .bubble + .lead-reply-to { margin: -4px 15px 0; }
 /* What 领航 passed on to a conversation from what the user told it: 领航's, on its side, under the card it answers (not a bubble of the user's). */
-.lead-msg .lead-reply-to { margin-top: 2px; }
+.lead-msg .lead-relayed + .lead-reply-to { margin-top: 2px; padding-left: 16px; max-width: 100%; }
 .lead-relayed { margin-top: 6px; padding: 8px 13px; border-left: 3px solid var(--line); background: var(--fill); border-radius: 4px 12px 12px 4px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; font-size: 14.5px; }
 .lead-flash { animation: lead-flash 1.4s; border-radius: 12px; }
 @keyframes lead-flash { 0%, 40% { background: var(--amber-soft); } }

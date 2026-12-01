@@ -315,11 +315,13 @@ class FileChip extends StatelessWidget {
 String humanSize(int size) => size < 1024 ? '$size B' : size < 1048576 ? '${(size / 1024).toStringAsFixed(size < 10240 ? 1 : 0)} KB' : '${(size / 1048576).toStringAsFixed(1)} MB';
 
 class UserMessage extends StatelessWidget {
-  const UserMessage({super.key, required this.text, required this.images, required this.cache, this.label});
+  const UserMessage({super.key, required this.text, required this.images, required this.cache, this.label, this.footer});
   final String text;
   final List<String> images;
   final UploadCache cache;
   final String? label;
+  /// A line of this message's own right under its bubble, outside it (which card an answer answers); none on an ordinary message.
+  final Widget? footer;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
@@ -342,6 +344,7 @@ class UserMessage extends StatelessWidget {
               child: SelectableText(text, style: TextStyle(fontSize: 15.5, height: 1.5, color: palette.text)),
             ),
           ),
+        ?footer,
       ]),
     );
   }
