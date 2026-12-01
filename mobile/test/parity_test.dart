@@ -94,6 +94,76 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets("a sub-agent's review shows its verdict at its call in its own turn, opens its whole reply, and system turns are lines", (tester) async {
+    tester.view.physicalSize = const Size(1000, 4800);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
+    final backend = FakeBackend();
+    final job = backend.conversation('coderfleet', '调研报告复审');
+    const changes = '我逐条核对了。结论：要改。\n\n```标准\n- [ ] 第四节 —— 行号偏一行\n```\n\n**具体问题**\n\n1. 第四节第 3 条和代码不符。\n\n结论：要改';
+    Map<String, dynamic> agent(String id, String detail, [String? verdict, String summary = '', String report = '']) => {
+          'id': id, 'title': 'Agent', 'status': 'completed', 'detail': detail, 'hasDetail': true,
+          'input': {'prompt': '内部复审要求'}, 'output': '[Subagent hand-back] … agentId: a1',
+          if (verdict != null) 'review': {'verdict': verdict, 'summary': summary}, if (verdict != null) 'report': report,
+        };
+    Map<String, dynamic> bash(String id) => {'id': id, 'title': 'Bash', 'status': 'completed', 'detail': 'ls', 'hasDetail': true};
+    // The author's own turn: two commands, a look-around Agent and a review that wants changes (folded into one row of 4).
+    backend.addTurn(job['id'] as String, {
+      'prompt': '把报告交给独立复审', 'status': 'done',
+      'tools': [bash('b1'), bash('b2'), agent('look', '看看目录'), {'id': 'look-1', 'title': 'Read', 'status': 'completed', 'detail': 'a', 'parent': 'look'},
+        agent('s1', '第一次复审', 'changes', '我逐条核对了。结论：要改。 具体问题 1. 第四节第 3 条和代码不符。 结论：要改', changes)],
+      'blocks': [{'kind': 'tool', 'id': 'b1'}, {'kind': 'tool', 'id': 'b2'}, {'kind': 'tool', 'id': 'look'}, {'kind': 'tool', 'id': 's1'}, {'kind': 'text', 'text': '复审说要改，我再改。'}],
+      'answer': '复审说要改，我再改。',
+    });
+    // Sent back with criteria unmet (round 1): its prompt is the service's.
+    backend.addTurn(job['id'] as String, {
+      'prompt': '你停下了，但这些标准还没有做到（第 1 轮，最多 3 轮）：', 'status': 'done', 'auto': true, 'checkRound': 1,
+      'tools': [agent('s2', '第二次复审', 'pass', '结论：通过', '```标准\n- [x] 第四节 —— 改好了\n```\n\n结论：通过')],
+      'blocks': [{'kind': 'tool', 'id': 's2'}, {'kind': 'text', 'text': '改好了。'}], 'answer': '改好了。',
+    });
+    // The job's own review.
+    backend.addTurn(job['id'] as String, {
+      'prompt': '请核对你在这个目录里做的改动（内部复审要求）', 'status': 'done', 'auto': true, 'role': 'review', 'account': 'claude-a',
+      'tools': [agent('s3', '独立复审', 'pass', '都核过了。 结论：通过', '都核过了。\n\n结论：通过')],
+      'blocks': [{'kind': 'tool', 'id': 's3'}, {'kind': 'text', 'text': '结论：通过'}], 'answer': '结论：通过',
+    });
+    await pumpApp(tester, backend);
+    Future<void> check() async {
+      expect(find.text('复审结论'), findsNWidgets(3));
+      expect(find.text('要改'), findsOneWidget);
+      expect(find.text('通过'), findsNWidgets(2));
+      expect(find.text('我逐条核对了。结论：要改。 具体问题 1. 第四节第 3 条和代码不符。 结论：要改'), findsOneWidget);
+      // The service's turns are lines, not the user's words; their prompts are not shown.
+      expect(find.textContaining('第 1 轮：有标准没做到，已经让它接着做', findRichText: true), findsOneWidget);
+      expect(find.textContaining('换 claude-a 的一个新会话逐条核对标准', findRichText: true), findsOneWidget);
+      expect(find.textContaining('你停下了', findRichText: true), findsNothing);
+      expect(find.textContaining('内部复审要求', findRichText: true), findsNothing);
+    }
+    await openChat(tester, '调研报告复审');
+    await check();
+    // The review in the folded row of four opens its whole reply, as the reviewer wrote it.
+    expect(find.text('使用了 4 个工具'), findsOneWidget);
+    await tester.tap(find.text('要改'));
+    await settle(tester, 4);
+    final sheet = find.byType(ReviewSheet);
+    Finder inSheet(String text) => find.descendant(of: sheet, matching: find.textContaining(text, findRichText: true));
+    expect(inSheet('复审回复'), findsOneWidget);
+    expect(inSheet('第一次复审'), findsOneWidget);
+    expect(inSheet('第四节第 3 条和代码不符'), findsWidgets);
+    expect(inSheet('行号偏一行'), findsWidgets);
+    expect(inSheet('都核过了'), findsNothing);
+    expect(find.textContaining('Subagent hand-back', findRichText: true), findsNothing);
+    expect(find.textContaining('agentId', findRichText: true), findsNothing);
+    await tester.tapAt(const Offset(10, 10));
+    await settle(tester, 4);
+    // Back out and in again: the same three, once each.
+    await tester.pageBack();
+    await settle(tester);
+    await openChat(tester, '调研报告复审');
+    await check();
+    await teardown(tester);
+  });
+
   testWidgets('a finished answer has its time, copy, translate and fork', (tester) async {
     final backend = FakeBackend()..seedDemo();
     await pumpApp(tester, backend);

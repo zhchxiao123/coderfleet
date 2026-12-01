@@ -69,11 +69,27 @@ enum ToolStatus { running, waiting, completed, failed, denied, interrupted, unkn
 
 ToolStatus _toolStatus(String value) => ToolStatus.values.firstWhere((item) => item.name == value, orElse: () => ToolStatus.running);
 
+/// What a sub-agent's review at an Agent call concluded: `passed` or changes wanted, and its reply as one short line.
+class ToolReview {
+  ToolReview({required this.passed, required this.summary});
+  /// Null unless the backend found a verdict line in the reply: nothing is shown that the reviewer did not write.
+  static ToolReview? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final verdict = value['verdict'];
+    if (verdict != 'pass' && verdict != 'changes') return null;
+    return ToolReview(passed: verdict == 'pass', summary: value['summary'] is String ? value['summary'] as String : '');
+  }
+  final bool passed;
+  final String summary;
+}
+
 class Tool {
-  Tool({required this.id, required this.title, required this.status, required this.detail, required this.hasDetail, this.parent = '', this.outputUnreported = false});
+  Tool({required this.id, required this.title, required this.status, required this.detail, required this.hasDetail, this.parent = '', this.outputUnreported = false, this.review});
   factory Tool.fromJson(Map<String, dynamic> json) => Tool(
         id: _text(json['id']), title: _text(json['title']), status: _toolStatus(_text(json['status'])), detail: _text(json['detail']), hasDetail: json['hasDetail'] == true,
-        parent: _text(json['parent']), outputUnreported: json['outputUnreported'] == true);
+        parent: _text(json['parent']), outputUnreported: json['outputUnreported'] == true, review: ToolReview.fromJson(json['review']));
+  /// A sub-agent's review: its verdict here, its whole reply in [ToolDetail.report].
+  final ToolReview? review;
   /// `parent`: the Agent call this step ran inside (empty for the turn's own steps).
   final String id, title, detail, parent;
   final ToolStatus status;
@@ -83,12 +99,15 @@ class Tool {
 }
 
 class ToolDetail {
-  ToolDetail({required this.input, required this.output, this.images = const []});
+  ToolDetail({required this.input, required this.output, this.images = const [], this.report = ''});
   factory ToolDetail.fromJson(Map<String, dynamic> json) => ToolDetail(
         input: _map(json['input']), output: json['output'] is String ? json['output'] as String : (json['output'] == null ? '' : json['output'].toString()),
-        images: _maps(json['images']).map((item) => _text(item['data'])).where((data) => data.isNotEmpty).toList());
+        images: _maps(json['images']).map((item) => _text(item['data'])).where((data) => data.isNotEmpty).toList(),
+        report: _text(_map(json['review'])['report']));
   final Map<String, dynamic> input;
   final String output;
+  /// A sub-agent's review: the reply it wrote, without the CLI's frame; '' for any other call.
+  final String report;
   /// Images the tool returned (e.g. Read of a picture), base64.
   final List<String> images;
 }
@@ -143,6 +162,7 @@ class Turn {
     required this.id, required this.prompt, required this.images, required this.status, required this.answer, required this.tools,
     required this.blocks, required this.permission, required this.error, required this.capabilities, required this.controlReady,
     required this.inherited, required this.auto, this.type = '', this.sessionId = '', this.conversationId = '', this.requestedModel = '', this.stopping = false, this.createdAt, this.finishedAt,
+    this.checkRound = 0, this.role = '', this.account = '',
   });
   factory Turn.fromJson(Map<String, dynamic> json) {
     final tools = _maps(json['tools']).map(Tool.fromJson).toList();
@@ -162,6 +182,7 @@ class Turn {
       error: _text(json['error']), capabilities: _strings(json['capabilities']), controlReady: json['controlReady'] == true,
       inherited: json['inherited'] == true, auto: json['auto'] == true, type: _text(json['type']), sessionId: _text(json['sessionId']),
       conversationId: _text(json['conversationId']), requestedModel: _text(json['requestedModel']), stopping: json['stopping'] == true, createdAt: DateTime.tryParse(_text(json['createdAt'])), finishedAt: DateTime.tryParse(_text(json['finishedAt'])),
+      checkRound: json['checkRound'] is int ? json['checkRound'] as int : 0, role: _text(json['role']), account: _text(json['account']),
     );
   }
   /// `requestedModel`: the model chosen when the message was sent ('' = the account's default).
@@ -174,6 +195,11 @@ class Turn {
   final bool controlReady, inherited, auto;
   /// Cancel was asked for and the agent has not stopped yet.
   final bool stopping;
+  /// A turn the service started itself for a job (做完为止): `checkRound` > 0 sent it back with criteria
+  /// still unmet, `role` is `review`, `review-feedback` or `accept`. Its prompt is the service's, not the user's.
+  final int checkRound;
+  final String role, account;
+  bool get bySystem => checkRound > 0 || role.isNotEmpty;
   bool get active => status == 'starting' || status == 'running';
   bool get takesMessages => controlReady && capabilities.contains('message');
   Tool? tool(String id) => tools.where((tool) => tool.id == id).firstOrNull;

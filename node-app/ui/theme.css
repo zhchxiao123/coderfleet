@@ -929,6 +929,17 @@ img.qr { width: 240px; height: 240px; image-rendering: pixelated; border-radius:
 .children-toggle .label { color: var(--text-3) !important; font-weight: 500 !important; }
 .children-toggle[aria-expanded="true"] .chev, .children-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 
+/* A sub-agent's review at its Agent call */
+.review-result { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; margin: 2px 0 6px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--fill); color: var(--text-2); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.review-result:hover { border-color: var(--line-strong); }
+.review-result b { color: var(--text); font-weight: 600; white-space: nowrap; }
+.review-result .verdict { padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.review-result.pass .verdict { color: var(--green); background: var(--green-soft); }
+.review-result.changes .verdict { color: var(--amber); background: var(--amber-soft); }
+.review-result .summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); }
+.review-result .more { margin-left: auto; color: var(--text-3); font-size: 12px; white-space: nowrap; }
+.review-result svg { color: var(--text-3); flex: none; }
+
 /* ── Project files beside a conversation ───────────────── */
 .chat-row { flex: 1; display: flex; min-height: 0; min-width: 0; }
 .chat-row > .chat { flex: 1; min-width: 0; }

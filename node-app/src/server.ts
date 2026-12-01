@@ -15,7 +15,7 @@ import { projectMounts } from './compose.js';
 import { assertContainer, codexModels, containerPath, models, shellText } from './docker.js';
 import { Devices, FailedAuth, type Device } from './devices.js';
 import { FollowUps, type FollowUp } from './follow-ups.js';
-import { acceptPrompt, CHECK_ROUNDS, closedNote, criteria, JobError, Jobs, open as jobOpen, preamble, reviewFeedback, reviewPrompt, reviewVerdict, unmetFeedback, type Job } from './jobs.js';
+import { acceptPrompt, CHECK_ROUNDS, closedNote, criteria, JobError, Jobs, open as jobOpen, preamble, reviewFeedback, reviewPrompt, reviewVerdict, subagentReview, unmetFeedback, type Job } from './jobs.js';
 import { ForkError, forkOf, transcript } from './fork.js';
 import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './helper-host.js';
 import { Lead, LeadError, LEAD_UPLOADS, leadUploads } from './lead.js';
@@ -1441,7 +1441,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const turn = store.turn(identifier(id));
       const tool = turn?.tools.find(item => item.id === decodeURIComponent(toolId as string));
       if (!tool) throw new HttpError(404, '找不到这次工具调用');
-      return { id: tool.id, title: tool.title, status: tool.status, input: tool.input ?? {}, output: tool.output ?? '', images: toolImages(turn?.id as string, tool.id) };
+      // A sub-agent's review also comes as the report it wrote, without the CLI's frame around it.
+      const review = subagentReview(tool);
+      return { id: tool.id, title: tool.title, status: tool.status, input: tool.input ?? {}, output: tool.output ?? '', images: toolImages(turn?.id as string, tool.id),
+        ...(review ? { review } : {}) };
     }],
     // A file the answer offered with a CF_SEND marker; a phone reaches no other project file.
     ['GET', /^turns\/([\w-]+)\/files$/, async (_request, [id], url) => {
@@ -1635,6 +1638,10 @@ function publicTurn(turn: Turn): Record<string, unknown> {
     // A message sent mid-turn shows at the end until the agent's next message starts.
     blocks: [...(turn.blocks ?? []), ...(heldMessages ?? [])],
     ...(turn.cancelRequested && active(turn) ? { stopping: true } : {}),
-    tools: turn.tools.map(({ input, output, ...tool }) => ({ ...tool, hasDetail: Boolean(output) || Object.keys(record(input)).length > 0 })),
+    // A sub-agent's review shows its verdict at the call; its report is fetched with the call's detail.
+    tools: turn.tools.map(({ input, output, ...tool }) => {
+      const review = subagentReview({ ...tool, output });
+      return { ...tool, hasDetail: Boolean(output) || Object.keys(record(input)).length > 0, ...(review ? { review: { verdict: review.verdict, summary: previewLine(review.report) } } : {}) };
+    }),
   };
 }

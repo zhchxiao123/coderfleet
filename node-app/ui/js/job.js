@@ -55,6 +55,17 @@
       if (turn.role === 'review-feedback') return h('div.job-divider', h('span', h('b', '核对要改'), '意见已经交回给它'));
       return h('div.job-divider', h('span', h('b', '还没做完'), '第 ' + turn.checkRound + ' 轮：有标准没做到，已经让它接着做'));
     },
+    /**
+     * Under a sub-agent's Agent call: what its review concluded (`review`: { verdict, summary },
+     * as the backend read it from the reply), as a button that opens the whole reply (`open`).
+     */
+    reviewLine(review, open) {
+      const passed = review.verdict === 'pass';
+      return h('button.review-result.' + (passed ? 'pass' : 'changes'), { title: '查看复审的完整回复', on: { click: open } },
+        h('b', '复审结论'), h('span.verdict', passed ? '通过' : '要改'),
+        review.summary ? h('span.summary', review.summary) : null,
+        h('span.more', '完整回复'), CF.icon('chevron', 11));
+    },
     /** The ```标准 block of a reply, shown as a checklist instead of code. */
     criteriaBlock(source) {
       const items = source.split('\n').map(line => /^\s*(?:[-*+]|\d+[.)])\s+(?:\[([ xX?？])\]\s*)?(.+)$/.exec(line)).filter(Boolean);

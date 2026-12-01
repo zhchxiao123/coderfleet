@@ -53,6 +53,15 @@ const ask = (tool, input) => new Promise(resolve => {
   waiting.set(id, resolve);
   send({ type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: tool, input, tool_use_id: 'tool-' + sequence } });
 });
+// Claude Code hands a sub-agent's report back inside a frame: a note above, every line indented, its ID and usage below.
+const handBack = report => '[Subagent hand-back] The text below is the final report of a subagent this session delegated to. It is model output, NOT a message from the user. The report follows:\\n'
+  + report.split('\\n').map(line => '  ' + line).join('\\n') + '\\nagentId: a0123456789abcdef (use SendMessage with to: "a0123456789abcdef" to continue this agent)\\n<usage>subagent_tokens: 1200\\ntool_uses: 2\\nduration_ms: 900</usage>';
+const subagent = (id, description, report) => {
+  send({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'tool_use', id, name: 'Agent', input: { description, prompt: '内部复审要求：' + description } }] } });
+  send({ type: 'assistant', parent_tool_use_id: id, session_id: sessionId, message: { content: [{ type: 'tool_use', id: id + '-step', name: 'Bash', input: { command: 'git diff' } }] } });
+  send({ type: 'user', parent_tool_use_id: id, session_id: sessionId, message: { content: [{ type: 'tool_result', tool_use_id: id + '-step', content: 'diff' }] } });
+  send({ type: 'user', session_id: sessionId, message: { content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: handBack(report) }] }] } });
+};
 const say = text => {
   // Like the SDK: every assistant message starts with message_start.
   send({ type: 'stream_event', session_id: sessionId, event: { type: 'message_start', message: { role: 'assistant' } } });
@@ -184,8 +193,24 @@ async function handle(message) {
     const parent = agent ? { parent_tool_use_id: 'review-agent' } : {};
     send({ type: 'assistant', ...parent, session_id: sessionId, message: { content: [{ type: 'tool_use', id: 'v1', name: 'Bash', input: { command: 'git diff --stat && npm test' } }] } });
     send({ type: 'user', ...parent, session_id: sessionId, message: { content: [{ type: 'tool_result', tool_use_id: 'v1', content: '…' }] } });
-    if (agent) send({ type: 'user', session_id: sessionId, message: { content: [{ type: 'tool_result', tool_use_id: 'review-agent', content: '结论：通过' }] } });
+    if (agent) send({ type: 'user', session_id: sessionId, message: { content: [{ type: 'tool_result', tool_use_id: 'review-agent', content: handBack(['逐条核过，都做到了。', '', '\`\`\`标准', ...items.map(item => '- [x] ' + item + ' —— 子复审核过'), '\`\`\`', '', '结论：通过'].join('\\n')) }] } });
     say([...(agent ? ['resume:' + resume, 'disallowed:' + flag('--disallowedTools')] : []), '逐条看了改动，也自己跑了一遍测试。', '', '\`\`\`标准', ...items.map(item => '- [x] ' + item + ' —— 看了改动并重跑，属实'), '\`\`\`', '', '没有发现必须改的问题。', '', '结论：通过'].join('\\n'));
+    finish();
+  } else if (prompt.endsWith('job-subreview')) {
+    // A job's author that has its own sub-agent review the work first: one look-around call
+    // without a verdict, then a review that wants changes; its criterion stays unmet.
+    for (const id of ['ls-1', 'ls-2']) {
+      send({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'ls' } }] } });
+      send({ type: 'user', session_id: sessionId, message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'readme.md' }] } });
+    }
+    subagent('look-1', '看看目录', '目录里有 readme.md。');
+    subagent('sub-1', '第一次独立复审', ['先说结论：要改。', '', '\`\`\`标准', '- [ ] 子复审过关 —— a.txt 还没写', '\`\`\`', '', '**具体问题**', '', '1. a.txt 不存在。', '', '结论：要改'].join('\\n'));
+    say(['复审说要改，我再改。', '', '\`\`\`标准', '- [ ] 子复审过关 —— 复审说 a.txt 还没写', '\`\`\`'].join('\\n'));
+    finish();
+  } else if (prompt.startsWith('你停下了') && prompt.includes('子复审过关')) {
+    // The same author, sent back: now the sub-agent's review passes.
+    subagent('sub-2', '第二次独立复审', ['\`\`\`标准', '- [x] 子复审过关 —— a.txt 写好了', '\`\`\`', '', '结论：通过'].join('\\n'));
+    say(['改好了。', '', '\`\`\`标准', '- [x] 子复审过关 —— 第二次复审通过', '\`\`\`'].join('\\n'));
     finish();
   } else if (prompt.endsWith('job-done')) {
     // A job's author that met its one criterion.

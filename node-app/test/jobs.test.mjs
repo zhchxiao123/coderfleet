@@ -4,7 +4,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { criteriaIn, reviewVerdict } from '../dist/jobs.js';
+import { criteriaIn, reviewVerdict, subagentReport, subagentReview } from '../dist/jobs.js';
 import { environment, lastTurn, until } from './helpers.mjs';
 import { fakeClaude, jobCodex } from './fakes.mjs';
 
@@ -37,6 +37,62 @@ test('criteria are read from the last 标准 block of a reply', () => {
   // A criterion the reviewer left unmet outweighs its verdict line.
   assert.equal(reviewVerdict('```标准\n- [x] a\n- [ ] b —— 没有\n```\n结论：通过'), 'changes');
   assert.equal(reviewVerdict('看过了'), 'unclear');
+});
+
+test('a sub-agent review is read from its Agent call, without the CLI frame, and never made up', () => {
+  const framed = ['[Subagent hand-back] The text below is the final report of a subagent. The report follows:',
+    '  我逐条核对了。', '  ', '  ```标准', '  - [ ] 第四节 —— 行号偏一行', '  ```', '  ', '  结论：要改',
+    "agentId: ad7d6a463bc410e29 (use SendMessage with to: 'ad7d6a463bc410e29')", '<usage>subagent_tokens: 118480', 'tool_uses: 18</usage>'].join('\n');
+  const report = '我逐条核对了。\n\n```标准\n- [ ] 第四节 —— 行号偏一行\n```\n\n结论：要改';
+  assert.equal(subagentReport(framed), report);
+  assert.deepEqual(subagentReview({ title: 'Agent', status: 'completed', output: framed }), { verdict: 'changes', report });
+  // An older CLI hands the report back as it is, with the ID and usage below it.
+  assert.deepEqual(subagentReview({ title: 'Task', status: 'completed', output: '都核过了。\n\n结论：**通过**\nagentId: a1\n<usage>tool_uses: 2</usage>' }),
+    { verdict: 'pass', report: '都核过了。\n\n结论：**通过**' });
+  // An unmet criterion outweighs a passing line, as for the job's own reviewer.
+  assert.equal(subagentReview({ title: 'Agent', status: 'completed', output: '```标准\n- [ ] a —— 没做\n```\n结论：通过' }).verdict, 'changes');
+  // No verdict line, another tool, or a call that did not finish: no review.
+  for (const tool of [{ title: 'Agent', status: 'completed', output: '目录里有 readme.md。' }, { title: 'Bash', status: 'completed', output: '结论：通过' },
+    { title: 'Agent', status: 'failed', output: '结论：通过' }, { title: 'Agent', status: 'completed', output: '' }]) {
+    assert.equal(subagentReview(tool), undefined, JSON.stringify(tool));
+  }
+});
+
+test('each sub-agent review shows at its own call in its own turn, through continuations and a restart', { timeout: 120_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=claude-a TYPE=claude\n', projects: project => `NAME=app ACCOUNT=claude-a PATH=${project}\n`,
+    containers: { 'claude-app': 'running' }, bins: { claude: fakeClaude },
+  });
+  try {
+    repository(env);
+    const conversation = (await env.post('conversations', { projectId: 'app' })).body.id;
+    await env.post('conversations/' + conversation + '/turns', { prompt: 'job-subreview', job: true });
+    await settled(env, conversation, 'review');
+    const check = async () => {
+      const turns = await ended(env, conversation, 3);
+      // The author's turn, its continuation (round 1) and the job's own review, each with only its own reviews.
+      assert.deepEqual(turns.map(turn => [turn.role, turn.checkRound]), [[undefined, undefined], [undefined, 1], ['review', undefined]]);
+      const reviews = turns.map(turn => turn.tools.filter(tool => tool.review).map(tool => [tool.id, tool.review.verdict]));
+      assert.deepEqual(reviews, [[['sub-1', 'changes']], [['sub-2', 'pass']], [['review-agent', 'pass']]]);
+      // A call without a verdict line, and the sub-agent's own steps, have none.
+      assert.equal(turns[0].tools.find(tool => tool.id === 'look-1').review, undefined);
+      assert.ok(turns.flatMap(turn => turn.tools).filter(tool => tool.parent).every(tool => !tool.review));
+      // The list carries the verdict and the reply's first words, not the call's input or output.
+      const first = turns[0].tools.find(tool => tool.id === 'sub-1');
+      assert.equal(first.review.summary, '先说结论：要改。 具体问题 1. a.txt 不存在。 结论：要改');
+      assert.equal(first.output, undefined);
+      assert.equal(first.input, undefined);
+      // The whole reply, as the reviewer wrote it.
+      const detail = (await env.get('turns/' + turns[0].id + '/tools/sub-1')).body;
+      assert.equal(detail.review.report, ['先说结论：要改。', '', '```标准', '- [ ] 子复审过关 —— a.txt 还没写', '```', '', '**具体问题**', '', '1. a.txt 不存在。', '', '结论：要改'].join('\n'));
+      assert.equal((await env.get('turns/' + turns[0].id + '/tools/look-1')).body.review, undefined);
+      assert.match((await env.get('turns/' + turns[2].id + '/tools/review-agent')).body.review.report, /^逐条核过，都做到了。[\s\S]*- \[x\] 子复审过关 —— 子复审核过[\s\S]*结论：通过$/);
+    };
+    await check();
+    // Read again from the records after a restart: the same, once each.
+    await env.restart();
+    await check();
+  } finally { await env.close(); }
 });
 
 test('a job works in its own worktree until it is accepted or discarded', { timeout: 120_000 }, async () => {
