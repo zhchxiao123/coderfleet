@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { type WorkspaceProject } from './conf.js';
 import { assertContainer, containerPath, quote } from './docker.js';
-import { atomicJSON, record, text } from './state.js';
+import { atomicJSON, record, text, type Tool } from './state.js';
 
 const run = promisify(execFile);
 const WORK = '.coderfleet-work';
@@ -193,6 +193,38 @@ export function reviewVerdict(answer: string): 'pass' | 'changes' | 'unclear' {
   const found = [...answer.matchAll(/结论\s*[:：]\s*[`*]*\s*(通过|要改)/g)].at(-1)?.[1];
   if (criteriaIn(answer)?.some(item => item.state !== 'done')) return 'changes';
   return found === '通过' ? 'pass' : found === '要改' ? 'changes' : 'unclear';
+}
+
+const VERDICT_LINE = /结论\s*[:：]\s*[`*]*\s*(通过|要改)/;
+const HAND_BACK = '[Subagent hand-back]';
+
+/**
+ * What a sub-agent handed back, without the frame the CLI puts around it: Claude's hand-back
+ * note above it, the indentation of every line, and the `agentId: …` / `<usage>` lines below it.
+ */
+export function subagentReport(output: string): string {
+  let lines = output.replace(/\r\n/g, '\n').split('\n');
+  if (lines[0]?.startsWith(HAND_BACK)) {
+    // The report is the indented lines under the note; the first line at column zero ends it.
+    const end = lines.findIndex((line, index) => index > 0 && line.trim() !== '' && !line.startsWith('  '));
+    lines = lines.slice(1, end < 0 ? undefined : end).map(line => line.replace(/^ {2}/, ''));
+  } else {
+    lines = output.replace(/\n*<usage>[\s\S]*?<\/usage>\s*$/, '').replace(/\n*agentId: [^\n]*\s*$/, '').split('\n');
+  }
+  return lines.join('\n').trim();
+}
+
+/**
+ * A sub-agent's review shown at its Agent (Task) call: a call that finished and whose report
+ * ends with a verdict line. Any other call, and a report without that line, has none: what the
+ * timeline shows is only what the reviewer wrote. The verdict is read as the job reads a review.
+ */
+export function subagentReview(tool: Pick<Tool, 'title' | 'status' | 'output'>): { verdict: 'pass' | 'changes'; report: string } | undefined {
+  if (!/^(?:agent|task)$/i.test(tool.title) || tool.status !== 'completed' || !tool.output) return undefined;
+  const report = subagentReport(tool.output);
+  if (!VERDICT_LINE.test(report)) return undefined;
+  const verdict = reviewVerdict(report);
+  return verdict === 'unclear' ? undefined : { verdict, report };
 }
 
 /** What the author is told when the reviewer asked for changes. */

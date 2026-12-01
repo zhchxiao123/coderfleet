@@ -93,6 +93,20 @@ test('what started a run on a job, and the sidebar dot of a job, are said withou
   assert.equal(CF.job.dot('review').attributes.title, '独立分支 · 待验收');
 });
 
+test('a sub-agent review says its verdict and the reply\'s first words, and opens the whole reply on a click', () => {
+  const CF = { h, icon: name => h('svg.icon-' + name), relative: iso => iso };
+  runInNewContext(readFileSync(new URL('../ui/js/job.js', import.meta.url), 'utf8'), { window: { CF }, document });
+  let opened = 0;
+  const changes = CF.job.reviewLine({ verdict: 'changes', summary: '标准 1 和方案对不上 结论：要改' }, () => { opened += 1; });
+  assert.ok(changes.classList.contains('changes'));
+  assert.equal(changes.textContent, '复审结论要改标准 1 和方案对不上 结论：要改完整回复');
+  changes.click();
+  assert.equal(opened, 1);
+  const pass = CF.job.reviewLine({ verdict: 'pass', summary: '' }, () => {});
+  assert.ok(pass.classList.contains('pass'));
+  assert.equal(pass.textContent, '复审结论通过完整回复');
+});
+
 test('a thread line written before runs were kept gets no 怎么判断的', () => {
   const process = load(() => { throw new Error('not read'); });
   for (const item of [{ id: 'd0', type: 'did', action: 'approve' }, { id: 'n0', type: 'note', text: '以前' }, { id: 'u0', type: 'user', text: 'hi' }])

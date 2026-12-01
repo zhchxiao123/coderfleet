@@ -86,13 +86,29 @@
     };
     const cached = toolDetails.get(key);
     if (cached && cached.status === tool.status) show(cached.data);
-    else {
-      CF.api('GET', 'turns/' + turn.id + '/tools/' + encodeURIComponent(tool.id)).then(data => {
-        toolDetails.set(key, { status: tool.status, data });
-        show(data);
-      }).catch(error => panel.replaceChildren(h('div.section', h('div.empty-note', '读取失败：' + (error?.message || error)))));
-    }
+    else toolDetail(turn, tool).then(show).catch(error => panel.replaceChildren(h('div.section', h('div.empty-note', '读取失败：' + (error?.message || error)))));
     return panel;
+  }
+
+  /** A tool call's detail, fetched once per state of the call. */
+  async function toolDetail(turn, tool) {
+    const key = turn.id + ':' + tool.id;
+    const cached = toolDetails.get(key);
+    if (cached && cached.status === tool.status) return cached.data;
+    const data = await CF.api('GET', 'turns/' + turn.id + '/tools/' + encodeURIComponent(tool.id));
+    toolDetails.set(key, { status: tool.status, data });
+    return data;
+  }
+
+  /** A sub-agent's review at its Agent call: the verdict line, and its whole reply in a sheet. */
+  function reviewResult(turn, tool) {
+    return CF.job.reviewLine(tool.review, () => CF.sheet({ title: '复审回复', subtitle: tool.detail || undefined, wide: true }, () => {
+      const holder = h('div.review-report', h('div.empty-note', '正在读取…'));
+      toolDetail(turn, tool).then(data => holder.replaceChildren(data.review?.report
+        ? answerContent(turn.projectId, data.review.report) : h('div.empty-note', '这次复审的回复没有记录下来。')))
+        .catch(error => holder.replaceChildren(h('div.empty-note', '读取失败：' + (error?.message || error))));
+      return holder;
+    }));
   }
 
   function toolRow(turn, tool) {
@@ -114,6 +130,7 @@
       h('span.chev', CF.icon('chevron', 11)));
     node.append(row);
     if (open) node.append(toolPanel(turn, tool));
+    if (tool.review) node.append(reviewResult(turn, tool));
     // An Agent call's own steps, indented under it: the latest few while it runs, folded once it is done.
     const children = turn.tools.filter(item => item.parent === tool.id);
     if (children.length) {
@@ -151,6 +168,8 @@
       h('span.chev', CF.icon('chevron', 11)));
     flow.append(summary);
     if (open) flow.append(h('div.flow-children', tools.map(tool => toolRow(turn, tool))));
+    // A review stays in sight while its call is folded into the summary.
+    else flow.append(...tools.filter(tool => tool.review).map(tool => reviewResult(turn, tool)));
     return flow;
   }
 
