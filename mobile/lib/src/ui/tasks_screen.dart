@@ -518,6 +518,9 @@ class _TaskScreenState extends State<TaskScreen> {
             Text('${task.done}/${task.all}', style: small),
           ]),
         ]),
+        const SizedBox(height: 6),
+        // As on the desktop: when it was created and last changed.
+        Text('建于 ${shortTime(task.createdAt)} · 更新于 ${shortTime(task.updatedAt)}', style: small),
       ])),
       _Heading('目标', action: _EditButton(onTap: () => _editText(task, 'goal'))),
       _Box(child: task.goal.trim().isEmpty ? _Empty('还没写。点「编辑」随便写。') : Answer(text: task.goal, style: soft, gap: 0)),

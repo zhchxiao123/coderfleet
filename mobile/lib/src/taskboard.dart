@@ -101,7 +101,7 @@ class TaskNote {
 
 class Task {
   Task({required this.id, required this.title, required this.project, required this.status, required this.goal, required this.standard,
-      required this.done, required this.all, required this.dispatches, required this.progress, required this.log, required this.updatedAt, this.fromLead = false});
+      required this.done, required this.all, required this.dispatches, required this.progress, required this.log, required this.createdAt, required this.updatedAt, this.fromLead = false});
   factory Task.fromJson(Map<String, dynamic> json) {
     final checked = asMap(json['checked']);
     return Task(
@@ -110,7 +110,7 @@ class Task {
       dispatches: parseList(json['dispatches'], TaskDispatch.fromJson),
       progress: parseList(json['progress'], (item) => TaskNote(at: _time(item['at']), by: _text(item['by']), text: _text(item['text']))),
       log: parseList(json['log'], (item) => TaskNote(at: _time(item['at']), by: _text(item['by']), text: _text(item['what']))),
-      updatedAt: _time(json['updatedAt']), fromLead: json['source'] == 'lead',
+      createdAt: _time(json['createdAt']), updatedAt: _time(json['updatedAt']), fromLead: json['source'] == 'lead',
     );
   }
   final String id, title, project, goal, standard;
@@ -120,7 +120,7 @@ class Task {
   /// Oldest first, as the backend keeps them.
   final List<TaskDispatch> dispatches;
   final List<TaskNote> progress, log;
-  final DateTime updatedAt;
+  final DateTime createdAt, updatedAt;
   /// 领航 created it (在领航里建的).
   final bool fromLead;
 

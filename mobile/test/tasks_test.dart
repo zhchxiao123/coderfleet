@@ -80,6 +80,7 @@ void main() {
     // The filter's list as the backend counted and ordered it.
     expect(board.projects, [(id: 'coderfleet', tasks: 1), (id: 'agy-lab', tasks: 0)]);
     expect(board.noProject, 1);
+    expect(board.tasks.first.createdAt, DateTime.utc(2026, 11, 30, 7));
   });
 
   test('groups follow 等你决定, 卡住了, 进行中, 待开始, then 已完成 and 已放弃; newest first; filtered by project', () {
@@ -182,6 +183,8 @@ void main() {
     final task = await openTask(tester, backend, '修复双端消息时间');
     expect(find.text('4/5'), findsOneWidget);
     expect(find.text('验收标准 4/5'), findsOneWidget);
+    // When it was created and last changed, as on the desktop.
+    expect(find.textContaining(RegExp(r'^建于 .+ · 更新于 .+$')), findsOneWidget);
     // Newest dispatch first; returned ones show their result.
     expect(tester.getTopLeft(find.text('codex-2  账号', findRichText: true)).dy, lessThan(tester.getTopLeft(find.text('claude-work  账号', findRichText: true)).dy));
     expect(find.text('交回了'), findsNWidgets(2));
