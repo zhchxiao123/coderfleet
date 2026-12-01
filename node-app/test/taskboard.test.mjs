@@ -6,9 +6,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { deviceAllowed } from '../dist/server.js';
-import { briefFor, CHANNEL, checklist, projectSummary, readReports, setBox, TaskBoard, tickMatching, writeChannel } from '../dist/taskboard.js';
+import { briefFor, CHANNEL, checklist, dispatchOfPrompt, projectSummary, readReports, setBox, TaskBoard, tickMatching, writeChannel } from '../dist/taskboard.js';
 import { environment, lastTurn, until } from './helpers.mjs';
-import { fakeCodex, jobCodex } from './fakes.mjs';
+import { fakeClaude, fakeCodex, jobCodex } from './fakes.mjs';
 
 const run = promisify(execFile);
 const withBoard = async fn => {
@@ -74,6 +74,35 @@ test('a dispatch: reports and the hand-back are signed by the executor and never
   board.setStatus(task.id, 'dropped');
   assert.equal(board.get(task.id).dispatches.find(item => item.id === second.id).state, 'recalled');
   assert.throws(() => board.dispatch(task.id, { kind: 'lead' }, '领航', 'x'), /已放弃/);
+}));
+
+test('a dispatch that has started turns a task still 待开始 into 进行中, and nothing else', () => withBoard(board => {
+  const task = board.create({ title: '换截图' });
+  const { dispatch } = board.dispatch(task.id, { kind: 'account', project: 'web', account: 'codex-a' }, 'codex-a', '截两张图', { project: 'web' });
+  assert.equal(board.get(task.id).status, 'todo', 'recorded is not started');
+  assert.equal(dispatchOfPrompt(briefFor(board.get(task.id), dispatch)), dispatch.id, 'the brief names its dispatch');
+  assert.equal(dispatchOfPrompt('随便说一句'), '');
+  const started = board.started(task.id, dispatch.id);
+  assert.equal(started.status, 'doing');
+  assert.deepEqual(started.log.at(-1).by, 'codex-a');
+  assert.match(started.log.at(-1).what, /进行中/);
+  // Once: a second start writes nothing.
+  assert.equal(board.started(task.id, dispatch.id).log.length, started.log.length);
+
+  // A status the user picked stays.
+  const decided = board.create({ title: '等你决定的' });
+  board.setStatus(decided.id, 'decide');
+  const other = board.dispatch(decided.id, { kind: 'lead' }, '领航', '看看').dispatch;
+  assert.equal(board.started(decided.id, other.id).status, 'decide');
+
+  // A dispatch already recalled, or one that is gone, starts nothing.
+  const quiet = board.create({ title: '收回了的' });
+  const recalled = board.dispatch(quiet.id, { kind: 'lead' }, '领航', '看看').dispatch;
+  board.recall(quiet.id, recalled.id);
+  assert.equal(board.started(quiet.id, recalled.id).status, 'todo');
+  const undone = board.dispatch(quiet.id, { kind: 'lead' }, '领航', '再看').dispatch;
+  board.undispatch(quiet.id, undone.id, '没起来');
+  assert.equal(board.started(quiet.id, undone.id).status, 'todo');
 }));
 
 test('the file channel: the script appends, the backend reads complete lines once', async () => withBoard(async (board, dir) => {
@@ -205,7 +234,7 @@ test('a dispatch in its own branch: worked and reviewed as 做完为止 was, rep
     assert.equal(reviewed.dispatches[1].job.review, 'pass');
     assert.equal(reviewed.standard, '- [x] 写好了\n- [ ] 别的');
     assert.ok(reviewed.progress.some(item => item.by === 'codex-a' && /复审通过/.test(item.text)), 'signed by the reviewer\'s account');
-    assert.equal(reviewed.status, 'todo', 'the status stays the user\'s');
+    assert.equal(reviewed.status, 'doing', 'started work made it 进行中; the review leaves it there, the rest is the user\'s');
     assert.equal(existsSync(join(env.project, 'hello.txt')), false, 'nothing in the project before it is accepted');
     const changes = (await env.get('taskboard/' + id + '/dispatches/' + dispatch.id + '/changes')).body;
     assert.deepEqual(changes.files.map(file => file.path), ['hello.txt']);
@@ -215,7 +244,7 @@ test('a dispatch in its own branch: worked and reviewed as 做完为止 was, rep
     const accepted = await until(() => task(id), value => value.dispatches[1].state === 'returned', 'accepted', 400);
     assert.equal(accepted.dispatches[1].result, '已收下：改动合并回去了');
     assert.equal(readFileSync(join(env.project, 'hello.txt'), 'utf8'), 'hi\n');
-    assert.equal(accepted.status, 'todo');
+    assert.equal(accepted.status, 'doing', 'accepting does not move the status either');
 
     // A second one, discarded from the task.
     const again = (await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief: 'write other.txt x', branch: true })).body.dispatches[2];
@@ -224,5 +253,58 @@ test('a dispatch in its own branch: worked and reviewed as 做完为止 was, rep
     const discarded = await until(() => task(id), value => value.dispatches[2].state === 'recalled', 'discarded', 400);
     assert.equal(discarded.dispatches[2].result, '改动已丢弃，分支删掉了');
     assert.equal(existsSync(join(env.project, 'other.txt')), false);
+  } finally { await env.close(); }
+});
+
+test('a dispatch over HTTP: 进行中 only once its work runs; a new Claude conversation runs in auto mode, others and a given one keep theirs', { timeout: 120_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\nNAME=claude-a TYPE=claude\n',
+    projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\nNAME=app ACCOUNT=claude-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running', 'claude-app': 'running' }, bins: { codex: fakeCodex, claude: fakeClaude },
+  });
+  const containers = join(env.root, 'containers.json');
+  const setContainer = state => writeFileSync(containers, JSON.stringify({ 'codex-web': state, 'claude-app': 'running' }));
+  const account = { kind: 'account', project: 'web', account: 'codex-a' };
+  try {
+    // The container is down: nothing starts, the task stays 待开始 and keeps no dispatch.
+    const id = (await env.post('taskboard', { title: '派发实测', project: 'web' })).body.id;
+    setContainer('exited');
+    const failed = await env.post('taskboard/' + id + '/dispatch', { target: account, brief: '跑一下' });
+    assert.notEqual(failed.status, 200);
+    let task = (await env.get('taskboard/' + id)).body;
+    assert.deepEqual([task.status, task.dispatches.length], ['todo', 0]);
+    setContainer('running');
+
+    // Started in a new conversation: 进行中 right away. Codex keeps its mode (its auto mode would not hold the fixed rules).
+    const sent = await env.post('taskboard/' + id + '/dispatch', { target: account, brief: '跑一下' });
+    assert.equal(sent.status, 200);
+    assert.equal(sent.body.status, 'doing');
+    const fresh = sent.body.dispatches[0].conversationId;
+    const first = await until(() => lastTurn(env, fresh), turn => turn?.prompt, 'the dispatched turn');
+    assert.equal(first.auto, false, 'only an account whose auto mode keeps the fixed rules gets it unasked');
+
+    // A new Claude conversation runs in auto mode (claude-fixed-rules.test.mjs: it still asks before what the fixed rules name).
+    const claudeTask = (await env.post('taskboard', { title: '派给 Claude', project: 'app' })).body.id;
+    const toClaude = await env.post('taskboard/' + claudeTask + '/dispatch', { target: { kind: 'account', project: 'app', account: 'claude-a' }, brief: 'hello' });
+    assert.equal(toClaude.status, 200, JSON.stringify(toClaude.body));
+    assert.equal(toClaude.body.status, 'doing');
+    const claudeTurn = await until(() => lastTurn(env, toClaude.body.dispatches[0].conversationId), turn => turn?.prompt, 'the Claude turn');
+    assert.equal(claudeTurn.auto, true, 'a Claude conversation opened by a dispatch runs in auto mode');
+
+    // Handed to a conversation the user keeps without auto mode: it stays so. While its turn
+    // runs the brief waits (codex takes no message mid-turn), and so does the status.
+    const own = (await env.post('conversations', { projectId: 'web' })).body.id;
+    await env.post('conversations/' + own + '/turns', { prompt: 'slow', auto: false });
+    const slow = await until(() => lastTurn(env, own), turn => turn?.answer === 'working', 'slow');
+    assert.equal(slow.auto, false);
+    const waiting = (await env.post('taskboard', { title: '排队的', project: 'web' })).body.id;
+    const queued = await env.post('taskboard/' + waiting + '/dispatch', { target: { kind: 'conversation', conversationId: own }, brief: '轮到再做' });
+    assert.equal(queued.status, 200);
+    assert.equal(queued.body.status, 'todo', 'queued behind a running turn is not started');
+    await env.post('turns/' + slow.id + '/cancel');
+    const next = await until(() => lastTurn(env, own), turn => turn?.id !== slow.id && /轮到再做/.test(turn?.prompt ?? ''), 'the queued brief started', 400);
+    assert.equal(next.auto, false, 'a given conversation keeps its own mode');
+    task = await until(async () => (await env.get('taskboard/' + waiting)).body, value => value.status === 'doing', 'started when it ran', 300);
+    assert.equal(task.status, 'doing');
   } finally { await env.close(); }
 });

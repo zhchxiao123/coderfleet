@@ -2,7 +2,7 @@
 // run tests, look at processes and disks). Its rule is that run_command changes nothing; a list of
 // what is forbidden cannot keep that (sed -i, git commit, npm install, a redirect…), so this is a
 // list of what is allowed, and anything it cannot read for sure is refused. The fixed rules
-// (`dangerous` in lead.ts) still come first, as a second guard.
+// (`dangerous` in fixed-rules.ts) still come first, as a second guard.
 //
 // The command is split as a shell would at the top level: `;`, newlines, `&&`, `||` and `|` join
 // simple commands, each of which must be allowed. What the shell would rewrite before running is

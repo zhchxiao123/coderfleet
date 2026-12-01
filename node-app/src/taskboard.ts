@@ -2,8 +2,9 @@
 // A task is 主题 + 状态 + 项目 and four free-form parts: 目标 and 验收标准 (Markdown, whatever
 // the user writes; `- [ ]` lines of 验收标准 are its checklist), 派发 (handing it to 领航, an
 // account or a conversation) and 进展 (what an executor reports while it works). 记录 is kept
-// by itself. The status changes only when someone picks it: a dispatch, a report or a hand-back
-// never sets it. Design: docs/plans/task-module-design.md.
+// by itself. The status changes when someone picks it, with one exception: a task still 待开始 turns
+// 进行中 once work handed out for it has actually started in a conversation (started()). A report or
+// a hand-back never sets it. Design: docs/plans/task-module-design.md.
 //
 // One file per task in the backend's own state directory (taskboard/<id>.json), never in the
 // workspace's tasks/ (the conversation turns of the Python format live there).
@@ -269,6 +270,20 @@ export class TaskBoard {
     return this.update(id, '你', '派发的活在对话里开始了', task => { Object.assign(this.dispatchOf(task, dispatchId), { conversationId, project }); });
   }
 
+  /**
+   * The work of a running dispatch has actually started in its conversation (a turn launched, or the brief
+   * taken into the running turn): a task still 待开始 becomes 进行中. Any other status is the user's and stays.
+   */
+  public started(id: string, dispatchId: string): Task {
+    const current = this.get(id);
+    const item = current?.dispatches.find(entry => entry.id === dispatchId);
+    if (!current || !item || item.state !== 'running' || current.status !== 'todo') return current as Task;
+    return this.update(id, item.name, '开始做了，状态改成「' + STATUS_LABEL.doing + '」', task => {
+      if (task.status !== 'todo' || this.dispatchOf(task, dispatchId).state !== 'running') return false;
+      task.status = 'doing';
+    });
+  }
+
   /** A dispatch that could not start is taken out again, nothing left behind. */
   public undispatch(id: string, dispatchId: string, why: string): Task {
     return this.update(id, '你', '没派出去：' + short(why), task => { task.dispatches = task.dispatches.filter(item => item.id !== dispatchId); });
@@ -422,6 +437,11 @@ export function briefFor(task: Task, dispatch: Dispatch, root = '/workspace'): s
     '- 勾一条验收标准（第几条，从 1 数）：`' + run + ' check 2`',
     '- 做完交回结果：`' + run + ' done "结果"`',
     '任务的状态由用户来改，你不用管。'].join('\n');
+}
+
+/** The dispatch a turn's prompt was written for (its brief names `cf-task.mjs <dispatch>`); '' when none. */
+export function dispatchOfPrompt(prompt: string): string {
+  return /\/cf-task\.mjs ([a-f0-9]{12}) /.exec(prompt)?.[1] ?? '';
 }
 
 /** Writes the script and a dispatch's snapshot into the project directory (host path). */

@@ -102,7 +102,8 @@ function backend({ many = false, times = false } = {}) {
     ['POST', /^taskboard$/, body => { const item = count(task('aaaaaaaaaa' + ++seq, body.title, 'todo', { standard: '- [ ] 相关测试都跑过', updatedAt: new Date().toISOString() })); board.tasks.unshift(item); return item; }],
     ['PUT', /^taskboard\/(\w+)$/, (body, id) => count(Object.assign(find(id), body))],
     ['POST', /^taskboard\/(\w+)\/check$/, (body, id) => find(id)],
-    ['POST', /^taskboard\/(\w+)\/dispatch$/, (body, id) => find(id)],
+    // Like the backend: work started in a conversation turns a task still 待开始 into 进行中 (领航 being told is not a start).
+    ['POST', /^taskboard\/(\w+)\/dispatch$/, (body, id) => { const item = find(id); if (body.target.kind !== 'lead' && item.status === 'todo') item.status = 'doing'; return item; }],
     ['GET', /^taskboard\/(\w+)\/dispatches\/(\w+)\/changes$/, () => ({ files: [
       { path: 'src/port.ts', added: 4, removed: 0, status: 'added' }, { path: 'src/server.ts', added: 2, removed: 1, status: 'modified' }, { path: 'README.md', added: 1, removed: 0, status: 'modified' }], added: 7, removed: 1 })],
     ['POST', /^taskboard\/(\w+)\/dispatches\/(\w+)\/accept$/, (body, id, dispatch) => {
@@ -282,7 +283,21 @@ function check() {
     result.discarded = look('dddddddddd22');
     result.discardedResult = drow('dddddddddd22').querySelector('.tb-result')?.textContent;
 
-    // 打开对话 goes to the conversation doing it.
+    // A task still 待开始 shows 进行中 once a dispatch started it; the sheet says so.
+    $$('.tb-row').find(node => node.dataset.id === 'aaaaaaaaaa11').click();
+    await until(() => $('.tb-title')?.value === '新的一件事', 'todo task open');
+    result.startedBefore = $('.tb-head .tb-status')?.textContent;
+    $$('.tb-card.dispatches .btn').find(node => node.textContent.includes('派发')).click();
+    const startSheet = await until(() => $('dialog.sheet[open]'), 'dialog for the todo task');
+    result.startedSheet = startSheet.querySelector('.sheet-sub').textContent;
+    [...startSheet.querySelectorAll('.tb-who-row')].find(node => node.textContent === 'p · a').click();
+    [...startSheet.querySelectorAll('.sheet-foot .btn')].find(node => node.textContent === '派出去').click();
+    await until(() => !$('dialog.sheet[open]') && $('.tb-head .tb-status')?.textContent.includes('进行中'), 'started');
+    result.startedAfter = $('.tb-head .tb-status')?.textContent;
+    $$('.tb-row').find(node => node.dataset.id === 'aaaaaaaaaa20').click();
+    await until(() => drow('dddddddddd21'), 'back to the branch task');
+
+        // 打开对话 goes to the conversation doing it.
     [...drow('dddddddddd21').querySelectorAll('.btn')].find(node => node.textContent === '打开对话').click();
     result.opened = { name: window.CF.state.view.name, conversationId: window.CF.state.view.conversationId, projectId: window.CF.state.view.projectId };
   })().catch(error => { result.crash = String(error && error.stack || error); })
@@ -541,6 +556,9 @@ test('任务 page in a real Chromium: rail count, groups, create, edit, tick, di
     assert.equal(result.branchForLead, false);
     assert.equal(result.branchBack, true);
     assert.deepEqual(result.dispatch, { method: 'POST', path: 'taskboard/aaaaaaaaaa01/dispatch', body: { target: { kind: 'account', project: 'p', account: 'b' }, brief: '交代：**改**', branch: true } });
+    assert.match(result.startedBefore, /待开始/);
+    assert.match(result.startedSheet, /待开始的任务会变成「进行中」/);
+    assert.match(result.startedAfter, /进行中/);
 
     assert.deepEqual(result.create, { method: 'POST', path: 'taskboard', body: { title: '新的一件事' } });
     assert.equal(result.inputAfter, '');

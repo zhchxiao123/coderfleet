@@ -1018,7 +1018,7 @@ class _DispatchSheetState extends State<DispatchSheet> {
     final shown = widget.targets.where((item) => matchesSearch(item.label, query.text)).toList();
     final picked = widget.targets.where((item) => item.target == target).firstOrNull;
     return _SheetBody(title: '派发', action: ('派出去', target == null ? null : _send), children: [
-      Text('派给谁都行，负责人仍然是你。对方会拿到这几个工具：读任务、写进展、勾验收标准、交回结果；交回结果后，状态还是由你来改。',
+      Text('派给谁都行，负责人仍然是你。对方会拿到这几个工具：读任务、写进展、勾验收标准、交回结果。对方开始做了，待开始的任务会变成「进行中」；交回结果后，状态还是由你来改。',
           style: TextStyle(color: palette.text2, fontSize: 14, height: 1.5)),
       const SizedBox(height: 12),
       if (widget.targets.isEmpty)

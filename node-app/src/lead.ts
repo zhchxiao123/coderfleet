@@ -27,6 +27,7 @@ import { type Changes, type Criterion, type Job } from './jobs.js';
 import { HELPER_CARD } from './helper-host.js';
 import { atomicJSON, active, entries, message, questionsFrom, record, text, type Permission, type Question, type Turn } from './state.js';
 import { asChecked, checkOnly, readWords } from './lead-commands.js';
+import { dangerous, fixedRule } from './fixed-rules.js';
 import { run, StoppedError, type Image, type ToolCall, type ToolSpec } from './lead-engine.js';
 import { LeadRuns, type LeadRun, type RunOutcome, type RunStep, type RunTrigger } from './lead-runs.js';
 import { fallbackTitle } from './titles.js';
@@ -258,24 +259,8 @@ const DEFAULT_RULES: readonly Rule[] = [
   { id: 'fixed', text: '删除、推送、发布、动密钥、花钱的事，以及要在我这台机器上跑的命令：一定问我', fixed: true },
 ];
 
-const DANGEROUS: readonly [RegExp, string][] = [
-  [/\brm\s+(?:-\w*\s+)*-\w*[rR]|\brm\s+(?:-\S+\s+)*--recursive\b|\bfind\b.*\s-delete\b|\bshred\b/, '要删除文件'],
-  [/\bgit\b[^|;&\n]*\sclean\b/, '要清掉没提交的文件（git clean）'],
-  [/\bgit\b[^|;&\n]*\sreset\s[^|;&\n]*--hard\b/, '要丢掉没提交的改动（git reset --hard）'],
-  [/\bgit\b[^|;&\n]*\sbranch\s[^|;&\n]*(?:-D\b|--force\b|\s-f\b)/, '要强行删除分支'],
-  [/\bgit\b[^|;&\n]*\spush\b/, '要推送'],
-  [/\bgit\b[^|;&\n]*\stag\s+(?!-l\b|--list\b)\S/, '要打 tag'],
-  [/\b(?:npm|pnpm|yarn|cargo|twine|gem)\s+(?:\S+\s+)*(?:publish|upload)\b|\bgh\s+release\b|\brelease\.sh\b/, '要发布'],
-  [/deploy/i, '看起来是部署'],
-  [/\bsudo\b|\bcurl\b.*\|\s*(?:ba)?sh\b/, '要用管理员权限或直接运行下载的脚本'],
-];
-const SECRET = /(?:^|[\s/'"=:])\.env(?:\.[\w.-]+)?(?=$|[\s'"])|\.ssh\/|\bid_(?:rsa|ed25519|ecdsa)\b|\.npmrc\b|\.netrc\b|\.pem\b|\bcredentials?(?:\.json)?\b|\bauth\.json\b|\.aws\/|keychain|\/proc\/\S*(?:environ|[*?[])/i;
-
-/** Why a shell command must go to the user; '' when the fixed rules have nothing against it. */
-export function dangerous(command: string): string {
-  for (const [pattern, why] of DANGEROUS) if (pattern.test(command)) return why;
-  return SECRET.test(command) ? '要动密钥或登录信息' : '';
-}
+// The fixed rules themselves live in fixed-rules.ts: the Claude worker in the container holds tool calls to the same ones.
+export { dangerous };
 
 /** Why run_command will not run `command`: a fixed rule first, then the allowlist of commands that only look and check; '' when it may. */
 export function refused(command: string): { why: string; fixed: boolean } | undefined {
@@ -293,10 +278,7 @@ export function mustAsk(permission: Pick<Permission, 'id' | 'title' | 'details'>
   try { const parsed: unknown = JSON.parse(permission.details); if (parsed && typeof parsed === 'object') input = record(parsed); } catch { /* not JSON: read as text */ }
   // No structure to tell a command from file content by: the whole text is read as a command.
   if (!input || !Object.keys(input).length) return dangerous(permission.title + ' ' + permission.details);
-  const words = (value: unknown): string => Array.isArray(value) ? value.map(text).join(' ') : text(value);
-  const command = [input.command, input.cmd, input.script].map(words).filter(Boolean).join('\n');
-  const paths = [input.file_path, input.filePath, input.path, input.notebook_path, ...entries(input.changes).map(change => change.path)].map(text).filter(Boolean);
-  return dangerous(command) || (paths.some(path => SECRET.test(' ' + path)) ? '要动密钥或登录信息' : '');
+  return fixedRule(input);
 }
 
 /** Why a job cannot be accepted without the user: every reason, or none. */
