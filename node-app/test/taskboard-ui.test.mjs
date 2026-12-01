@@ -378,6 +378,24 @@ function checkTimes() {
       lineHeight: Math.round(box(line).height), order: box(title).right <= box(time).left + 1 && box(time).right <= box(prog).left + 1, inside: box(prog).right <= box(row).right + 1,
       rowWidth: Math.round(box(row).width),
     };
+    // The detail of that task: the whole title shows (it wraps when the window is narrow), and the status stays beside it.
+    const head = $('.tb-head'), field = $('.tb-head .tb-title'), status = $('.tb-head .tb-status'), meta = $('.tb-meta'), page = $('.tb-page');
+    result.detail = {
+      whole: field.scrollHeight <= field.clientHeight + 1 && field.value === window.BOARD.tasks[0].title,
+      lines: Math.round(box(field).height / parseFloat(getComputedStyle(field).lineHeight)),
+      // Beside the title when there is room, under it when the detail is narrow; never on top of it or cut off.
+      beside: box(status).right <= box(page).right + 1 && (box(field).right <= box(status).left + 1 || box(field).bottom <= box(status).top + 1),
+      under: box(field).bottom <= box(status).top + 1,
+      wide: Math.round(box(field).width / box(head).width * 100),
+      above: box(head).bottom <= box(meta).top + 1,
+    };
+    // Enter saves; a pasted line break becomes a space, never a second line.
+    field.focus();
+    field.value = '第一行\n第二行';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await until(() => window.CALLS.some(call => call.method === 'PUT'), 'title saved');
+    result.saved = window.CALLS.find(call => call.method === 'PUT');
   })().catch(error => { result.crash = String(error && error.stack || error); })
     .finally(() => { document.getElementById('result').textContent = JSON.stringify(result); });
 }
@@ -522,7 +540,7 @@ test('任务 page with 60 projects: a one-line filter with a searchable popover,
     body: { target: { kind: 'account', project: 'by-framework-python-trellis', account: 'codex-b' }, brief: '交代' } });
 });
 
-test('任务 list rows show 「建于」 from createdAt; a long title gives way at 900 and 1440 wide', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, () => {
+test('任务 list rows show 「建于」 from createdAt; a long title gives way in the list and wraps whole in the detail, at 900 and 1440 wide', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, () => {
   for (const size of ['900,700', '1440,900']) {
     const result = drive(checkTimes, { times: true }, size);
     const [today, thisYear, earlier] = result.expected;
@@ -530,5 +548,10 @@ test('任务 list rows show 「建于」 from createdAt; a long title gives way 
     assert.match(result.tooltip, /^建于 \d{4}\/\d{1,2}\/\d{1,2} \d{2}:\d{2}/, size);
     assert.deepEqual({ ...result.layout, lineHeight: result.layout.lineHeight <= 24, rowWidth: undefined },
       { titleCut: true, timeWhole: true, progWhole: true, lineHeight: true, order: true, inside: true, rowWidth: undefined }, size + ' ' + JSON.stringify(result.layout));
+    assert.deepEqual({ ...result.detail, lines: undefined, under: undefined, wide: undefined }, { whole: true, lines: undefined, under: undefined, wide: undefined, beside: true, above: true }, size + ' ' + JSON.stringify(result.detail));
+    // At 900 wide the detail is narrow: the status goes under the title, which takes the whole line and wraps rather than being cut off.
+    if (size.startsWith('900')) assert.ok(result.detail.under && result.detail.wide >= 85 && result.detail.lines >= 2, JSON.stringify(result.detail));
+    else assert.ok(!result.detail.under, JSON.stringify(result.detail));
+    assert.deepEqual(result.saved.body, { title: '第一行 第二行' }, size);
   }
 });

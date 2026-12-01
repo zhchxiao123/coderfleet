@@ -321,11 +321,20 @@
 
   const logList = task => [...task.log].reverse().map(item => h('div.tb-line', h('span.tb-time', { title: CF.fullTime(item.at) }, when(item.at)), h('span.tb-by', item.by), h('span.tb-line-text', item.what)));
 
+  /** The detail's title as tall as its wrapped text. */
+  const fitTitle = node => { node.style.height = 'auto'; node.style.height = node.scrollHeight + 'px'; };
+
   /** The selected task's page, built once; fill() puts the task in it. */
   function build(task) {
     const id = task.id;
-    const title = h('input.tb-title', { 'aria-label': '主题', spellcheck: false, maxLength: 200 });
+    // A title that wraps and grows with its text, so a narrow window shows all of it; still one line of text (Enter saves).
+    const title = h('textarea.tb-title', { 'aria-label': '主题', spellcheck: false, maxLength: 200, rows: 1 });
     title.value = task.title;
+    title.addEventListener('input', () => {
+      if (/[\r\n]/.test(title.value)) { const at = title.selectionStart; title.value = title.value.replace(/\r?\n/g, ' '); title.setSelectionRange(at, at); }
+      fitTitle(title);
+    });
+    new ResizeObserver(() => fitTitle(title)).observe(title);
     const commit = async () => {
       const current = find(id);
       if (!current) return;
@@ -368,6 +377,7 @@
     const task = detail && find(detail.id);
     if (!task) return;
     if (document.activeElement !== detail.title) detail.title.value = task.title;
+    fitTitle(detail.title);
     detail.status.replaceChildren(pill(task.status), CF.icon('down', 13));
     const { done, all } = task.checked;
     const projectButton = h('button.tb-project', { title: '放到哪个项目', on: { click: () => projectPicker(projectButton) } }, task.project || '无项目', CF.icon('down', 11));

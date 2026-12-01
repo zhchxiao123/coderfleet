@@ -126,6 +126,32 @@ void main() {
     });
   }
 
+  testWidgets('a long title shows whole in the detail at 320 wide: it wraps, the status goes under it, nothing overflows', (tester) async {
+    tester.view.physicalSize = const Size(320, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final backend = FakeBackend();
+    const long = '写周报模板，顺便把每周要汇报的几件事整理成固定的几段，标题写长一点看详情里能不能完整显示';
+    backend.addTask(long, status: 'decide');
+    await pumpApp(tester, backend);
+    await tester.tap(find.byTooltip('任务'));
+    await settle(tester);
+    await tester.tap(find.textContaining('写周报模板'));
+    await settle(tester, 4);
+    // The list card cuts it short; the detail shows all of it, over several lines.
+    final title = find.text(long);
+    expect(title, findsOneWidget);
+    final paragraph = tester.renderObject<RenderParagraph>(find.descendant(of: title, matching: find.byType(RichText)));
+    expect(paragraph.didExceedMaxLines, isFalse);
+    expect(tester.getSize(title).height, greaterThan(22 * 1.3 * 1.5));
+    // The status sits under the title, inside the screen.
+    final status = find.text('等你决定').last;
+    expect(tester.getTopLeft(status).dy, greaterThanOrEqualTo(tester.getBottomLeft(title).dy));
+    expect(tester.getTopRight(title).dx, lessThanOrEqualTo(320));
+    expect(tester.takeException(), isNull);
+    await teardown(tester);
+  });
+
   test('groups follow 等你决定, 卡住了, 进行中, 待开始, then 已完成 and 已放弃; newest first; filtered by project', () {
     Map<String, dynamic> task(String id, String status, String at, [String project = '']) => {'id': id, 'title': id, 'status': status, 'project': project, 'updatedAt': at};
     final board = TaskBoard.fromJson({'tasks': [

@@ -1556,12 +1556,16 @@ input[type=time], input[type=number] {
 .tb-empty { padding: 24px 12px; color: var(--text-3); font-size: 13px; text-align: center; }
 .tb-main { min-width: 0; min-height: 0; overflow-y: auto; container-type: inline-size; }
 .tb-blank-page { height: 100%; display: grid; place-items: center; padding: 24px; color: var(--text-3); }
-.tb-page { max-width: 1040px; margin: 0 auto; padding: 22px 32px 60px; }
+.tb-page { max-width: 1040px; margin: 0 auto; padding: 22px 32px 60px; container-type: inline-size; }
 .tb-label { font-size: 12.5px; color: var(--text-3); }
-.tb-head { display: flex; align-items: center; gap: 12px; }
-input.tb-title { flex: 1; min-width: 0; height: auto; padding: 2px 6px; margin-left: -6px; border: 0; border-radius: 8px; background: none; box-shadow: none; font-size: 22px; font-weight: 650; letter-spacing: -0.01em; }
-input.tb-title:hover { background: var(--hover); }
-input.tb-title:focus { background: var(--surface); box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft); }
+.tb-head { display: flex; align-items: flex-start; gap: 12px; }
+textarea.tb-title { flex: 1; min-width: 0; height: auto; min-height: 0; padding: 2px 6px; margin-left: -6px; border: 0; border-radius: 8px; background: none; box-shadow: none; resize: none; overflow: hidden;
+  font: inherit; font-size: 22px; line-height: 1.35; font-weight: 650; letter-spacing: -0.01em; white-space: pre-wrap; overflow-wrap: anywhere; }
+textarea.tb-title:hover { background: var(--hover); }
+textarea.tb-title:focus { background: var(--surface); box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft); }
+.tb-head .tb-status { margin-top: 4px; }
+/* A narrow detail: the title takes the whole line and the status goes under it. */
+@container (max-width: 560px) { .tb-head { flex-direction: column; gap: 6px; } .tb-head .tb-title { flex: none; align-self: stretch; width: calc(100% + 6px); } .tb-head .tb-status { margin: 0 0 0 -4px; } }
 .tb-status { display: inline-flex; align-items: center; gap: 2px; flex: none; padding: 2px; border: 0; border-radius: 999px; background: none; color: var(--text-3); }
 .tb-status:hover { background: var(--hover); }
 .tb-pill { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
