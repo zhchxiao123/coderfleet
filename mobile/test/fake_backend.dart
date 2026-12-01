@@ -40,6 +40,10 @@ class FakeBackend {
   Map<String, dynamic> taskTargets = {'lead': true, 'projects': <Map<String, dynamic>>[], 'conversations': <Map<String, dynamic>>[]};
   /// Set: the next dispatch cannot start and answers 409 with this reason.
   String? dispatchRefusal;
+  /// Set: the next 收下 or 丢弃 cannot be done and answers 409 with this reason.
+  String? settleRefusal;
+  /// What each branch dispatch changed (GET …/changes), by dispatch id; a default for others.
+  final branchChanges = <String, Map<String, dynamic>>{};
 
   String _id() => (++_ids).toRadixString(16).padLeft(12, '0');
   void _touch() => _version++;
@@ -295,14 +299,35 @@ class FakeBackend {
         }
         final task = _task(id)!, target = (body['target'] as Map).cast<String, dynamic>();
         final name = switch (target['kind']) { 'lead' => '领航', 'account' => '${target['account']}', _ => '会话' };
-        (task['dispatches'] as List).add({'id': _id(), 'target': target, 'name': name, 'brief': body['brief'], 'state': 'running', 'at': DateTime.now().toUtc().toIso8601String()});
-        _logTask(task, '派给 $name');
+        final branch = body['branch'] == true && target['kind'] != 'lead';
+        (task['dispatches'] as List).add({'id': _id(), 'target': target, 'name': name, 'brief': body['brief'], 'state': 'running', 'at': DateTime.now().toUtc().toIso8601String(),
+          if (branch) 'branch': true,
+          if (branch) 'job': {'state': 'working', 'phase': '', 'review': '', 'reason': '', 'accepting': false, 'branch': 'cf/task-$id'}});
+        _logTask(task, '派给 $name${branch ? '（在独立分支上做）' : ''}');
         return _json(_taskView(task));
       case ('POST', ['taskboard', final id, 'dispatches', final dispatch, 'recall']) when tasks != null:
         final task = _task(id)!;
         (task['dispatches'] as List).cast<Map<String, dynamic>>().firstWhere((item) => item['id'] == dispatch)
           ..['state'] = 'recalled'..['back'] = DateTime.now().toUtc().toIso8601String();
         _logTask(task, '收回了');
+        return _json(_taskView(task));
+      case ('GET', ['taskboard', _, 'dispatches', final dispatch, 'changes']) when tasks != null:
+        return _json(branchChanges[dispatch] ?? {'files': [{'path': 'lib/a.dart', 'added': 3, 'removed': 1, 'status': 'modified'}], 'added': 3, 'removed': 1});
+      case ('POST', ['taskboard', final id, 'dispatches', final dispatch, final action]) when tasks != null && (action == 'accept' || action == 'discard'):
+        final refusal = settleRefusal;
+        if (refusal != null) {
+          settleRefusal = null;
+          return _json({'error': refusal}, 409);
+        }
+        final task = _task(id)!;
+        final item = (task['dispatches'] as List).cast<Map<String, dynamic>>().firstWhere((item) => item['id'] == dispatch);
+        final accept = action == 'accept';
+        item
+          ..['state'] = accept ? 'returned' : 'recalled'
+          ..['result'] = accept ? '已收下：改动合并回去了' : '改动已丢弃，分支删掉了'
+          ..['back'] = DateTime.now().toUtc().toIso8601String();
+        (item['job'] as Map)['state'] = accept ? 'accepted' : 'discarded';
+        _logTask(task, accept ? '收下了' : '丢弃了');
         return _json(_taskView(task));
       case ('DELETE', ['taskboard', final id]) when tasks != null:
         final task = _task(id);
@@ -404,7 +429,7 @@ class FakeBackend {
     final time = (at ?? DateTime.now()).toUtc().toIso8601String();
     final task = <String, dynamic>{'id': _id(), 'title': title, 'project': project, 'status': status, 'goal': goal, 'standard': standard,
       'dispatches': [...dispatches], 'progress': [...progress], 'source': ?source, 'createdAt': time, 'updatedAt': time,
-      'log': [{'at': time, 'by': source == 'lead' ? '领航' : '你', 'what': '建了任务'}]};
+      'log': [{'at': time, 'by': source == 'lead' ? '领航' : source == 'schedule' ? '定时' : '你', 'what': '建了任务'}]};
     (tasks ??= []).insert(0, task);
     return task;
   }
@@ -425,8 +450,18 @@ class FakeBackend {
     addTask('试用 Hermes 账号', status: 'dropped', standard: '', at: now.subtract(const Duration(days: 3)));
     addTask('领航卡片引用位置统一', project: 'coderfleet', status: 'doing', goal: '「回复…」引用在两端都紧贴所属气泡下方。', standard: '- [x] 桌面端引用紧贴气泡\n- [ ] 手机端同样位置',
         at: now.subtract(const Duration(days: 4)),
-        dispatches: [{'id': 'd51', 'target': {'kind': 'account', 'project': 'coderfleet', 'account': 'claude-work'}, 'name': 'claude-work', 'brief': '两端引用位置统一。', 'state': 'running', 'at': ago(const Duration(days: 6))}],
+        dispatches: [{'id': 'd51', 'target': {'kind': 'account', 'project': 'coderfleet', 'account': 'claude-work'}, 'name': 'claude-work', 'brief': '两端引用位置统一。', 'state': 'running', 'at': ago(const Duration(days: 6)),
+          'branch': true, 'job': {'state': 'review', 'phase': '', 'review': 'pass', 'reason': '', 'accepting': false, 'branch': 'cf/quote-place'}}],
         progress: [{'at': ago(const Duration(days: 4)), 'by': 'claude-work', 'text': '桌面端好了，手机端在补 widget 测试'}]);
+    branchChanges['d51'] = {'files': [
+      {'path': 'node-app/ui/js/lead.js', 'added': 18, 'removed': 6, 'status': 'modified'},
+      {'path': 'mobile/lib/src/ui/lead_screen.dart', 'added': 22, 'removed': 9, 'status': 'modified'},
+      {'path': 'mobile/test/lead_quote_test.dart', 'added': 41, 'removed': 0, 'status': 'added'},
+    ], 'added': 81, 'removed': 15};
+    addTask('每日检查依赖更新 · 11月30日', project: 'coderfleet', status: 'done', source: 'schedule', goal: '看看依赖有没有安全更新。', standard: '',
+        at: now.subtract(const Duration(days: 1, hours: 2)));
+    addTask('每日检查依赖更新 · 12月1日', project: 'coderfleet', source: 'schedule', goal: '看看依赖有没有安全更新。', standard: '',
+        at: now.subtract(const Duration(hours: 2)));
     addTask('整理账号额度看板', project: 'coderfleet', status: 'doing', source: 'lead', goal: '一眼看出每个账号这周还剩多少额度。\n\n1. 每个账号一行\n2. 5 小时和本周两个数并排\n3. 低于 10% 标红',
         standard: '- [x] 列出所有账号\n- [ ] 显示 5 小时和本周额度\n- [ ] 额度低于 10% 标红', at: now.subtract(const Duration(hours: 3)),
         dispatches: [{'id': 'd61', 'target': {'kind': 'account', 'project': 'reminis-app', 'account': 'claude-2'}, 'name': 'claude-2', 'brief': '照目标做一个账号额度看板。', 'state': 'running', 'at': ago(const Duration(days: 1))}],

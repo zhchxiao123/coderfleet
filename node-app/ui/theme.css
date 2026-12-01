@@ -1002,8 +1002,7 @@ img.qr { width: 240px; height: 240px; image-rendering: pixelated; border-radius:
 .usage-pill.amber { color: var(--amber); background: var(--amber-soft); box-shadow: none; }
 .usage-pill.red { color: var(--red); background: var(--red-soft); box-shadow: none; }
 
-/* 做完为止: the composer switch, the card over the top-right corner, the lines in the transcript. */
-.auto-toggle.job-toggle.on { background: var(--accent-soft); color: var(--accent); }
+/* Branch work (a job): the composer switch, the card over the top-right corner, the lines in the transcript. */
 .auto-toggle:disabled { opacity: 0.45; cursor: default; }
 .auto-toggle[hidden] { display: none; }
 .auto-toggle svg:last-child { opacity: 0.6; }
@@ -1632,7 +1631,28 @@ textarea.tb-editor { width: 100%; min-height: 140px; font-family: var(--mono); f
 .tb-drow-time { margin: 1px 0 4px; font-size: 12.5px; color: var(--text-3); }
 .tb-drow .tb-md { font-size: 13px; line-height: 1.55; }
 .tb-result { margin-top: 6px; padding: 6px 10px; border-radius: 8px; background: var(--green-soft); color: var(--green); }
-.tb-drow-acts { display: flex; gap: 6px; margin-top: 6px; }
+.tb-drow-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.tb-drow-tag { flex: none; font-size: 11px; font-weight: 550; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 0 7px; }
+.tb-drow-job { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 2px 0 6px; font-size: 12.5px; font-weight: 600; color: var(--accent); }
+.tb-drow-job .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+.tb-drow-job.waiting, .tb-drow-job.review { color: var(--amber); }
+.tb-drow-job.review.pass { color: var(--green); }
+.tb-changes { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; padding: 1px 8px; border: 0; border-radius: 999px; background: var(--surface-2); font-size: 12px; font-weight: 500; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.tb-changes:not(:disabled):hover { background: var(--hover); color: var(--text); }
+.tb-changes .add { color: var(--green); }
+.tb-changes .del { color: var(--red); }
+.tb-changes .chev { display: grid; transition: transform 0.15s; opacity: 0.6; }
+.tb-changes .chev.open { transform: rotate(90deg); }
+.tb-files { margin: 0 0 8px; padding: 6px 8px; border-radius: 8px; background: var(--surface-2); }
+.tb-files .add { color: var(--green); }
+.tb-files .del { color: var(--red); }
+.tb-files .job-more { font-size: 11.5px; color: var(--text-3); }
+.tb-drow-note { margin: 0 0 6px; font-size: 12px; color: var(--text-3); }
+.tb-branch { margin: -4px 0 16px; }
+.tb-branch .hint { font-size: 12px; color: var(--text-3); }
+.tb-row-st { flex: none; font-size: 11px; color: var(--text-3); }
+.tb-row-st.decide { color: var(--amber); }
+.tb-row-st.stuck { color: var(--red); }
 .tb-line { display: flex; gap: 10px; padding: 6px 0; font-size: 13px; color: var(--text-2); }
 .tb-line + .tb-line { border-top: 1px solid var(--line); }
 .tb-time { flex: none; width: 82px; color: var(--text-3); font-variant-numeric: tabular-nums; }

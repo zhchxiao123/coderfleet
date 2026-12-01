@@ -275,8 +275,18 @@ class BackendClient {
   Future<Task> checkTask(String id, int index, {required bool done}) async =>
       Task.fromJson(asMap(await _call('POST', 'taskboard/$id/check', body: {'index': index, 'done': done})));
 
-  Future<Task> dispatchTask(String id, DispatchTarget target, String brief) async =>
-      Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatch', body: {'target': target.toJson(), 'brief': brief})));
+  /// [branch]: work in its own git branch (在独立分支上做), reviewed by another account, merged only on 收下.
+  Future<Task> dispatchTask(String id, DispatchTarget target, String brief, {bool branch = false}) async =>
+      Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatch', body: {'target': target.toJson(), 'brief': brief, 'branch': branch})));
+
+  /// What a branch dispatch changed so far.
+  Future<BranchChanges> dispatchChanges(String id, String dispatchId) async => BranchChanges.fromJson(asMap(await _call('GET', 'taskboard/$id/dispatches/$dispatchId/changes')));
+
+  /// 收下: merges a branch dispatch's work back. 409 when it cannot be taken now.
+  Future<Task> acceptDispatch(String id, String dispatchId) async => Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatches/$dispatchId/accept', timeout: const Duration(minutes: 2))));
+
+  /// 丢弃: throws a branch dispatch's work away and deletes its branch.
+  Future<Task> discardDispatch(String id, String dispatchId) async => Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatches/$dispatchId/discard')));
 
   Future<Task> recallDispatch(String id, String dispatchId) async => Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatches/$dispatchId/recall')));
 

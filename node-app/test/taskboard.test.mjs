@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFile, execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { deviceAllowed } from '../dist/server.js';
-import { briefFor, CHANNEL, checklist, projectSummary, readReports, setBox, TaskBoard, writeChannel } from '../dist/taskboard.js';
+import { briefFor, CHANNEL, checklist, projectSummary, readReports, setBox, TaskBoard, tickMatching, writeChannel } from '../dist/taskboard.js';
 import { environment, lastTurn, until } from './helpers.mjs';
-import { fakeCodex } from './fakes.mjs';
+import { fakeCodex, jobCodex } from './fakes.mjs';
 
 const run = promisify(execFile);
 const withBoard = async fn => {
@@ -80,7 +80,8 @@ test('the file channel: the script appends, the backend reads complete lines onc
   const task = board.create({ title: '换图标', standard: '- [ ] 亮色\n- [ ] 暗色' });
   const { task: saved, dispatch } = board.dispatch(task.id, { kind: 'account', project: 'web', account: 'codex-a' }, 'codex-a', '换图标', 'web');
   writeChannel(dir, saved, dispatch);
-  assert.match(briefFor(saved, dispatch), new RegExp('node ' + CHANNEL + '/cf-task.mjs ' + dispatch.id + ' progress'));
+  assert.match(briefFor(saved, dispatch), new RegExp('node /workspace/' + CHANNEL + '/cf-task.mjs ' + dispatch.id + ' progress'));
+  assert.match(briefFor(saved, dispatch), /任务的验收标准（做完要逐条做到）：\n- \[ \] 亮色\n- \[ \] 暗色/);
   const script = join(dir, CHANNEL, 'cf-task.mjs');
   assert.match((await run(process.execPath, [script, dispatch.id, 'show'])).stdout, /# 换图标[\s\S]*- \[ \] 暗色[\s\S]*## 交代/);
   await run(process.execPath, [script, dispatch.id, 'progress', '亮色', '做完了']);
@@ -170,5 +171,58 @@ test('the task board over HTTP: create, edit, dispatch to an account, reports co
     assert.equal((await env.del('taskboard/' + id)).status, 200);
     assert.equal((await env.get('taskboard/' + id)).status, 404);
     assert.equal((await env.get('taskboard/xyz')).status, 404);
+  } finally { await env.close(); }
+});
+
+test('a reviewed item ticks the task by its text, Markdown marks and spacing aside', () => {
+  assert.equal(tickMatching('- [ ] `npm test` 通过\n- [ ] 手机端\n- [x] 早就好了', ['npm test  通过', '早就好了']), '- [x] `npm test` 通过\n- [ ] 手机端\n- [x] 早就好了');
+});
+
+test('a dispatch in its own branch: worked and reviewed as 做完为止 was, reported on the task, accepted from the task', { timeout: 120_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: jobCodex },
+  });
+  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
+  const task = async id => (await env.get('taskboard/' + id)).body;
+  try {
+    const id = (await env.post('taskboard', { title: '加问候', project: 'web', standard: '- [ ] 写好了\n- [ ] 别的' })).body.id;
+    // Not a git repository: the work still goes out, in the project's directory, and the dispatch says why.
+    const plain = (await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief: 'write plain.txt x', branch: true })).body.dispatches[0];
+    assert.equal(plain.branch, undefined);
+    assert.match(plain.branchNote, /不能开独立分支（项目不是 git 仓库.*），直接在项目目录里做/);
+    assert.equal(plain.job, undefined);
+    await env.post('taskboard/' + id + '/dispatches/' + plain.id + '/recall');
+
+    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
+    writeFileSync(join(env.project, 'readme.md'), 'one\n'); git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
+    const sent = await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief: 'write hello.txt hi', branch: true });
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
+    const dispatch = sent.body.dispatches[1];
+    assert.equal(dispatch.branch, true);
+    // Worked in the branch, reviewed by a fresh look; the review's confirmed items tick the task, signed by the reviewer.
+    const reviewed = await until(() => task(id), value => value.dispatches[1].job?.state === 'review' && value.progress.some(item => /复审通过/.test(item.text)), 'reviewed', 400);
+    assert.equal(reviewed.dispatches[1].job.review, 'pass');
+    assert.equal(reviewed.standard, '- [x] 写好了\n- [ ] 别的');
+    assert.ok(reviewed.progress.some(item => item.by === 'codex-a' && /复审通过/.test(item.text)), 'signed by the reviewer\'s account');
+    assert.equal(reviewed.status, 'todo', 'the status stays the user\'s');
+    assert.equal(existsSync(join(env.project, 'hello.txt')), false, 'nothing in the project before it is accepted');
+    const changes = (await env.get('taskboard/' + id + '/dispatches/' + dispatch.id + '/changes')).body;
+    assert.deepEqual(changes.files.map(file => file.path), ['hello.txt']);
+    // 收下 from the task: merged, and the dispatch ends handed back.
+    assert.equal((await env.post('taskboard/' + id + '/dispatches/' + plain.id + '/accept')).status, 409);
+    assert.equal((await env.post('taskboard/' + id + '/dispatches/' + dispatch.id + '/accept')).status, 200);
+    const accepted = await until(() => task(id), value => value.dispatches[1].state === 'returned', 'accepted', 400);
+    assert.equal(accepted.dispatches[1].result, '已收下：改动合并回去了');
+    assert.equal(readFileSync(join(env.project, 'hello.txt'), 'utf8'), 'hi\n');
+    assert.equal(accepted.status, 'todo');
+
+    // A second one, discarded from the task.
+    const again = (await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief: 'write other.txt x', branch: true })).body.dispatches[2];
+    await until(() => task(id), value => value.dispatches[2].job?.state === 'review', 'second reviewed', 400);
+    assert.equal((await env.post('taskboard/' + id + '/dispatches/' + again.id + '/discard')).status, 200);
+    const discarded = await until(() => task(id), value => value.dispatches[2].state === 'recalled', 'discarded', 400);
+    assert.equal(discarded.dispatches[2].result, '改动已丢弃，分支删掉了');
+    assert.equal(existsSync(join(env.project, 'other.txt')), false);
   } finally { await env.close(); }
 });

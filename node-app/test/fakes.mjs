@@ -296,7 +296,7 @@ process.stdin.on('end', async () => {
   const resume = args.includes('resume') ? args[args.indexOf('resume') + 1] : '';
   send({ type: 'thread.started', thread_id: resume || 'thread-1' });
   send({ type: 'turn.started' });
-  if (prompt === 'slow') {
+  if (prompt.split('\\n')[0] === 'slow') {
     send({ type: 'item.completed', item: { id: 'm0', type: 'agent_message', text: 'working' } });
     process.on('SIGINT', () => process.exit(130));
     setInterval(() => undefined, 1000);
@@ -517,7 +517,9 @@ process.stdin.on('end', () => {
   const reviewing = prompt.startsWith('请核对');
   send({ type: 'thread.started', thread_id: reviewing ? 'review-thread' : resumed || 'author-thread' });
   send({ type: 'turn.started' });
-  const [verb, file, ...rest] = prompt.split('\\n').at(-1).split(' ');
+  // A task board's dispatch ends with its checklist and how to report back: the work is the last line naming one.
+  const lines = prompt.split('\\n\\n---\\n这是任务面板')[0].split('\\n');
+  const [verb, file, ...rest] = (lines.findLast(line => /^(write|stall|ask|fail|slow|merge)( |$)/.test(line)) ?? lines.at(-1)).split(' ');
   let text;
   if (reviewing) {
     const state = join(cwd, 'state.txt');

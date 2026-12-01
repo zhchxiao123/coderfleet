@@ -23,7 +23,7 @@ import { Lifecycle } from './lifecycle.js';
 import { label as ruleLabel, nextAfter, parseRule, ScheduleError, Schedules, type Run, type Schedule } from './schedules.js';
 import { ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
-import { applyLine, briefFor, checklist, projectSummary, readReports, snapshot, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, type Target, type Task, type TaskStatus } from './taskboard.js';
+import { applyLine, briefFor, checklist, projectSummary, readReports, snapshot, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
@@ -169,7 +169,7 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(messages|stop|dismiss|asks\/[\w-]+|undo\/[\w-]+)$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
   ['PUT', /^lead\/model$/],
   // 任务: the whole task board, as on the computer.
-  ['GET', /^taskboard(\/[a-f0-9]{12})?$/], ['POST', /^taskboard(\/[a-f0-9]{12}\/(check|dispatch|dispatches\/[a-f0-9]{12}\/recall))?$/],
+  ['GET', /^taskboard(\/[a-f0-9]{12}(\/dispatches\/[a-f0-9]{12}\/changes)?)?$/], ['POST', /^taskboard(\/[a-f0-9]{12}\/(check|dispatch|dispatches\/[a-f0-9]{12}\/(recall|accept|discard)))?$/],
   ['PUT', /^taskboard\/[a-f0-9]{12}$/], ['DELETE', /^taskboard\/[a-f0-9]{12}$/],
 ];
 export function deviceAllowed(method: string, path: string): boolean {
@@ -523,6 +523,14 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       jobs.patch(id, ['working'], { state: 'waiting', phase: undefined, reason: 'failed', error: message(error) });
     } finally { reviewing.delete(id); }
   };
+  /** 丢弃: the branch and its directory are removed; the conversation goes on in the project. */
+  const discardJob = async (conversationId: string): Promise<Job> => {
+    const { job, target } = jobOf(conversationId);
+    closable(job, '丢弃');
+    try { await assertContainer(config.dockerPath, target); }
+    catch (error) { throw new HttpError(409, message(error)); }
+    return jobCall(() => jobs.discard(target, job));
+  };
   /** The agent was asked to merge: merged → the job is closed; not yet → the user reads why in the conversation. */
   const settleAccept = async (job: Job): Promise<void> => {
     const id = job.conversationId;
@@ -839,22 +847,23 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       id: item.name, defaultAccount: defaultAccount(item)?.name ?? '',
       accounts: item.accounts.filter(chatAccount).map(account => ({ name: account.name, type: account.type, used: usedMost(account) })),
     })).filter(item => item.accounts.length),
+    // 领航 opens work as a task of its own, handed to the account: in a branch (what 做完为止 was) when the work leaves changes.
     start: async (projectId, account, words, attachments, mode) => {
       const target = chatProject(projectId, account);
       if (!target) throw new LeadError('项目里没有这个账号，或它不支持对话');
-      const support = mode.job ? await jobs.support(target) : { supported: false, reason: '' };
-      if (mode.insisted && !support.supported) throw new LeadError('你要的独立分支和核对在这个项目用不了：' + support.reason);
-      const job = support.supported;
+      if (mode.insisted && mode.job) {
+        const support = await jobs.support(target);
+        if (!support.supported) throw new LeadError('你要的独立分支和核对在这个项目用不了：' + support.reason);
+      }
       const images = handOver(target.name, attachments);
-      // Named as any new conversation is until its title is written, not with the whole task (it is the first message, whole).
-      const conversation = newConversation(target, fallbackTitle(words));
+      const task = taskboard.create({ title: fallbackTitle(words), project: projectId, goal: words, standard: '', by: '领航' });
       try {
-        const sent = await sendMessage(conversation, { prompt: words, model: '', images, auto: false, job, answer: !job && mode.answer });
-        return { conversationId: conversation.id, turnId: sent.delivered === 'queued' ? '' : text(sent.turn.id), job, reason: support.reason };
+        const { dispatch, turnId, branchReason } = await dispatchTask(task.id, { kind: 'account', project: projectId, account }, words, { branch: mode.job, by: '领航', answer: mode.answer, images });
+        return { conversationId: dispatch.conversationId ?? '', turnId, job: dispatch.branch === true, reason: branchReason ?? '' };
       } catch (error) {
-        // Nothing started: the empty conversation is not left behind.
-        store.deleteConversation(conversation.id);
-        throw error;
+        // Nothing started: the task is not left behind either.
+        taskCall(() => { taskboard.setStatus(task.id, 'dropped'); taskboard.remove(task.id); });
+        throw error instanceof HttpError ? new LeadError(error.message) : error;
       }
     },
   });
@@ -874,7 +883,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   /** A task for the App and the phone: the checklist counted, report offsets left out. */
   const taskView = (task: Task): Record<string, unknown> => ({
     ...task, checked: (({ done, all }) => ({ done, all }))(checklist(task.standard)),
-    dispatches: task.dispatches.map(({ read: _read, ...item }) => item),
+    dispatches: task.dispatches.map(({ read: _read, seen: _seen, ...item }) => {
+      const job = dispatchJob(item as Dispatch);
+      return job ? { ...item, job: { state: job.state, phase: job.phase ?? '', review: job.review?.verdict ?? '', reason: job.reason ?? '', accepting: job.accepting === true, branch: job.branch } } : item;
+    }),
   });
   /** Whom a task can be handed to: 领航 (when it is on), an account of a project, or a conversation. */
   const dispatchTargets = (): Record<string, unknown> => ({
@@ -889,17 +901,23 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (raw.kind === 'conversation') return { kind: 'conversation', conversationId: identifier(raw.conversationId) };
     throw new HttpError(400, '选一个派给谁');
   };
-  /** 派发: recorded first, then started; when it cannot start, the record is taken out again and the reason goes back. */
-  const dispatchTask = async (id: string, target: Target, brief: string): Promise<Task> => {
+  /**
+   * 派发: recorded first, then started; when it cannot start, the record is taken out again and the reason goes back.
+   * `branch` (account or conversation): the work goes to its own git branch and runs until its criteria are met,
+   * then another look reviews it, and the user accepts (merge) or discards it — the machinery 做完为止 was.
+   * A project that cannot have a branch gets the work in its directory, and the dispatch says why.
+   */
+  const dispatchTask = async (id: string, target: Target, brief: string, options: { branch?: boolean; by?: string; answer?: boolean; auto?: boolean; images?: string[] } = {}): Promise<{ task: Task; dispatch: Dispatch; turnId: string; branchReason?: string }> => {
     const task = taskOf(id);
+    const by = options.by ?? '你';
     if (target.kind === 'lead') {
       if (!lead.on()) throw new HttpError(409, '领航还没开始，先在领航页打开它');
-      const { task: saved, dispatch } = taskCall(() => taskboard.dispatch(task.id, target, '领航', brief));
+      const { task: saved, dispatch } = taskCall(() => taskboard.dispatch(task.id, target, '领航', brief, { by }));
       try {
         await leadCall(async () => lead.say('（任务面板派给你的活）任务 ' + saved.id + '「' + saved.title + '」\n\n' + dispatch.brief
           + '\n\n用 read_task 看目标和验收标准；做的过程中用 report_progress 汇报进展，用 check_standard 勾验收标准，做完用 hand_back 交回结果。任务的状态由我来改。'));
       } catch (error) { taskboard.undispatch(task.id, dispatch.id, message(error)); throw error; }
-      return taskOf(task.id);
+      return { task: taskOf(task.id), dispatch, turnId: '' };
     }
     let conversation: Conversation;
     let fresh = false;
@@ -913,23 +931,83 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (!found) throw new HttpError(404, '这个对话已经不在了');
       conversation = found;
     }
+    let branch = false;
+    let branchNote = '';
+    let branchReason = '';
+    if (options.branch) {
+      const open = jobs.get(conversation.id);
+      if (open && jobOpen(open)) branchNote = '这个对话已经在一个独立分支上做着别的活，直接接着在那里做';
+      else if (turnsOf(conversation.id).some(active)) branchNote = '这个对话正在跑，没法开独立分支，直接在项目目录里做';
+      else {
+        const support = await jobs.support(conversationProject(conversation)).catch(error => ({ supported: false, reason: message(error) }));
+        if (support.supported) branch = true;
+        else { branchReason = support.reason; branchNote = '这个项目不能开独立分支（' + support.reason + '），直接在项目目录里做'; }
+      }
+    }
     const name = target.kind === 'account' ? target.account : conversation.name;
-    const { task: saved, dispatch } = taskCall(() => taskboard.dispatch(task.id, target, name, brief, conversation.projectId));
+    const { task: saved, dispatch } = taskCall(() => taskboard.dispatch(task.id, target, name, brief, { project: conversation.projectId, branch, branchNote, by }));
+    let turnId = '';
     try {
       writeChannel(project(conversation.projectId).path, saved, dispatch);
       const last = turnsOf(conversation.id).findLast(turn => !turn.checkRound && !turn.role);
-      await sendMessage(conversation, { prompt: briefFor(saved, dispatch), model: last?.requestedModel ?? '', images: [], auto: last?.auto === true, job: false });
+      const sent = await sendMessage(conversation, { prompt: briefFor(saved, dispatch, containerPath('').replace(/\/$/, '')), model: last?.requestedModel ?? '', images: options.images ?? [], auto: options.auto ?? last?.auto === true, job: branch, answer: !branch && options.answer === true });
+      turnId = sent.delivered === 'queued' ? '' : text(sent.turn.id);
     } catch (error) {
       taskboard.undispatch(task.id, dispatch.id, message(error));
       if (fresh && !turnsOf(conversation.id).length) store.deleteConversation(conversation.id);
       throw error;
     }
-    return taskboard.attach(task.id, dispatch.id, conversation.id, conversation.projectId);
+    const attached = taskboard.attach(task.id, dispatch.id, conversation.id, conversation.projectId);
+    return { task: attached, dispatch: attached.dispatches.find(item => item.id === dispatch.id) ?? dispatch, turnId, branchReason: branchReason || branchNote };
+  };
+  /** The branch work of a dispatch: its job, if the job is the one this dispatch opened (not an older one of the conversation). */
+  const dispatchJob = (dispatch: Dispatch): Job | undefined => {
+    if (!dispatch.branch || !dispatch.conversationId) return undefined;
+    const job = jobs.get(dispatch.conversationId);
+    return job && job.createdAt >= dispatch.at.slice(0, 19) ? job : undefined;
+  };
+  const WAIT_REASON: Record<string, string> = {
+    question: '停下来要你定一件事，去对话里看看', failed: '出错停下了', stopped: '被停下了', checks: '自动接着做了几轮，标准还是没全做到，停下来等你',
+    review: '复审几轮都没过，停下来等你', merge: '让它合并，还没能确认合并好了，去对话里看看',
+  };
+  /** Turns a job's state into a report on its task, once per change; accepted / discarded ends the dispatch. */
+  const syncBranchWork = (task: Task, dispatch: Dispatch): void => {
+    const job = dispatchJob(dispatch);
+    if (!job) return;
+    const seen = [job.state, job.phase ?? '', job.round ?? 0, job.review?.at ?? '', job.reason ?? '', job.accepting ? 'a' : ''].join('|');
+    if (seen === dispatch.seen) return;
+    const author = dispatch.name;
+    const reviewer = job.review?.account || author;
+    let event: Parameters<TaskBoard['branchEvent']>[2];
+    if (job.state === 'accepted') event = { seen, by: author, report: '', end: { state: 'returned', result: '已收下：改动合并回去了' } };
+    else if (job.state === 'discarded') event = { seen, by: author, report: '', end: { state: 'recalled', result: '改动已丢弃，分支删掉了' } };
+    else if (job.state === 'review' && job.review?.verdict === 'pass') {
+      event = { seen, by: reviewer, report: '复审通过：验收标准逐条核对过了。等你收下（合并）或丢弃。',
+        ticks: criteria(jobTurns(job)).filter(item => item.state === 'done').map(item => item.text) };
+    } else if (job.state === 'review') event = { seen, by: author, report: '做完了，复审' + (job.review?.verdict === 'failed' ? '没能进行' : '没给出结论') + '，等你看过再收下或丢弃。' };
+    else if (job.state === 'waiting') event = { seen, by: author, report: (WAIT_REASON[job.reason ?? ''] ?? '停下来等你') + (job.error ? '：' + job.error.slice(0, 300) : '') };
+    else if (job.phase === 'reviewing') event = { seen, by: author, report: '说做完了，正在换个账号复审。' };
+    else if (job.accepting) event = { seen, by: author, report: '你收下了，正在合并。' };
+    else if (job.review?.verdict === 'changes' && (job.round ?? 0) > 0) event = { seen, by: reviewer, report: '复审：还要改，已经发回去接着改（第 ' + job.round + ' 轮）。' };
+    else if ((job.round ?? 0) > 0) event = { seen, by: author, report: '标准还没全做到，自动让它接着做（第 ' + job.round + ' 轮）。' };
+    else event = { seen, by: author, report: '' };
+    try { taskboard.branchEvent(task.id, dispatch.id, event); }
+    catch (error) { console.error('Branch work not reported:', task.id, dispatch.id, message(error)); }
+  };
+  /** The dispatch of a task whose branch work the user acts on. */
+  const branchOf = (taskId: string | undefined, dispatchId: string | undefined): { task: Task; dispatch: Dispatch; job: Job } => {
+    const task = taskOf(taskId);
+    const dispatch = task.dispatches.find(item => item.id === dispatchId);
+    if (!dispatch) throw new HttpError(404, '没有这次派发');
+    const job = dispatchJob(dispatch);
+    if (!job) throw new HttpError(409, '这次派发没有在独立分支上做');
+    return { task, dispatch, job };
   };
   /** Executors in containers write reports into their project; new complete lines are applied to their dispatch. */
   const syncTaskReports = (): void => {
     for (const task of taskboard.list()) for (const dispatch of task.dispatches) {
       if (dispatch.state !== 'running' || !dispatch.project || !dispatch.conversationId) continue;
+      syncBranchWork(task, dispatch);
       let path: string;
       try { path = project(dispatch.project).path; } catch { continue; }
       const { lines, next } = readReports(path, dispatch.id, dispatch.read ?? 0);
@@ -975,9 +1053,18 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const target = chatProject(item.projectId);
       if (!target) throw new Error('项目不存在或不支持对话');
       await containerFor(target);
-      conversation = newConversation(target, '');
-      const input = { text: item.prompt, images: [], auto: true, model: '' };
-      if (item.job) await startJob(conversation, input); else await startTurn(conversation, input);
+      // A run asked to work in a branch does not run without one.
+      if (item.job) {
+        const support = await jobs.support(target);
+        if (!support.supported) throw new Error('这个项目开不了独立分支：' + support.reason);
+      }
+      // Each run is a task of its own (grouped as 定时 on the board), handed to the project's account.
+      const task = taskboard.create({ title: fallbackTitle(item.prompt), project: target.name, goal: item.prompt, standard: '', by: '定时', scheduleId: item.id });
+      try {
+        const { dispatch } = await dispatchTask(task.id, { kind: 'account', project: target.name, account: target.account.name }, item.prompt, { branch: item.job, by: '定时', auto: true });
+        conversation = store.conversation(dispatch.conversationId ?? '');
+      } catch (error) { taskCall(() => { taskboard.setStatus(task.id, 'dropped'); taskboard.remove(task.id); }); throw error; }
+      if (!conversation) throw new Error('对话没有开起来');
       schedules.finish(id, at, { result: 'started', conversationId: conversation.id });
     } catch (error) {
       // A turn that exists shows what went wrong in its conversation; before that, nothing is left behind.
@@ -1481,12 +1568,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }],
     ['POST', /^conversations\/([\w-]+)\/job\/(accept|discard)$/, async (_request, [id, action]) => {
       if (action === 'accept') { await acceptJob(id as string); return { job: jobs.get(identifier(id)) }; }
-      const { job, target } = jobOf(id as string);
-      closable(job, '丢弃');
-
-      try { await assertContainer(config.dockerPath, target); }
-      catch (error) { throw new HttpError(409, message(error)); }
-      return { job: await jobCall(() => jobs.discard(target, job)) };
+      return { job: await discardJob(id as string) };
     }],
     // 定时: things started by the clock, each run in a new conversation (main token only).
     ['GET', /^schedules$/, async () => schedules.list().map(item => scheduleView(item))],
@@ -1609,9 +1691,20 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // { target: { kind: 'lead' } | { kind: 'account', project, account } | { kind: 'conversation', conversationId }, brief }
     ['POST', /^taskboard\/([a-f0-9]{12})\/dispatch$/, async (request, [id]) => {
       const input = await body(request);
-      return taskView(await dispatchTask(taskOf(id).id, parseTarget(input.target), text(input.brief)));
+      return taskView((await dispatchTask(taskOf(id).id, parseTarget(input.target), text(input.brief), { branch: input.branch === true })).task);
     }],
     ['POST', /^taskboard\/([a-f0-9]{12})\/dispatches\/([a-f0-9]{12})\/recall$/, async (_request, [id, dispatch]) => taskView(taskCall(() => taskboard.recall(taskOf(id).id, dispatch as string)))],
+    // The branch work of a dispatch: what it changed, and its two endings (as 做完为止's 收下 / 丢弃 were).
+    ['GET', /^taskboard\/([a-f0-9]{12})\/dispatches\/([a-f0-9]{12})\/changes$/, async (_request, [id, dispatch]) => {
+      const { job } = branchOf(id, dispatch);
+      return jobCall(() => jobs.changes(project(job.projectId), job));
+    }],
+    ['POST', /^taskboard\/([a-f0-9]{12})\/dispatches\/([a-f0-9]{12})\/(accept|discard)$/, async (_request, [id, dispatch, action]) => {
+      const { task, job } = branchOf(id, dispatch);
+      if (action === 'accept') await acceptJob(job.conversationId); else await discardJob(job.conversationId);
+      syncTaskReports();
+      return taskView(taskOf(task.id));
+    }],
     ['DELETE', /^taskboard\/([a-f0-9]{12})$/, async (_request, [id]) => { taskCall(() => taskboard.remove(taskOf(id).id)); return { deleted: true }; }],
     ['POST', /^lead\/messages$/, async request => leadCall(async () => {
       const input = await body(request);

@@ -93,7 +93,17 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   void _tasks() {
     final client = widget.state.client;
     if (client == null) return;
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => TasksScreen(client: client))).then((_) { if (mounted) _refreshTasks(); });
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => TasksScreen(client: client, openConversation: _openById))).then((_) { if (mounted) _refreshTasks(); });
+  }
+
+  /// A dispatch's 打开对话: the conversation as the list knows it; one it does not show is said so.
+  void _openById(String id) {
+    final conversation = feed?.conversations.where((item) => item.id == id).firstOrNull;
+    if (conversation == null) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('这个对话不在列表里了')));
+      return;
+    }
+    _open(conversation: conversation);
   }
 
   @override

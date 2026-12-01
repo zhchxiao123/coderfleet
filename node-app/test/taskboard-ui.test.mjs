@@ -49,6 +49,17 @@ function backend({ many = false, times = false } = {}) {
       task('aaaaaaaaaa05', '写周报模板', 'todo'),
       task('aaaaaaaaaa06', '发布流程', 'done', { project: 'q' }),
       task('aaaaaaaaaa07', '试用账号', 'dropped'),
+      // Branch work: reviewed and passed (with its changes), stopped waiting, and one that could not have a branch.
+      task('aaaaaaaaaa20', '端口读环境变量', 'doing', { dispatches: [
+        { id: 'dddddddddd22', target: { kind: 'account', project: 'p', account: 'b' }, name: 'b', brief: '先试一下', state: 'running', at: at(50), branch: true, conversationId: 'c22', project: 'p',
+          job: { state: 'waiting', phase: '', review: '', reason: 'question', accepting: false, branch: 'cf/job-22' } },
+        { id: 'dddddddddd23', target: { kind: 'account', project: 'p', account: 'a' }, name: 'a', brief: '在目录里做', state: 'running', at: at(45), branchNote: '这个项目不能开独立分支（不是 git 仓库），直接在项目目录里做' },
+        { id: 'dddddddddd21', target: { kind: 'account', project: 'p', account: 'a' }, name: 'a', brief: '改端口', state: 'running', at: at(40), branch: true, conversationId: 'c21', project: 'p',
+          job: { state: 'review', phase: '', review: 'pass', reason: '', accepting: false, branch: 'cf/job-21' } },
+      ] }),
+      // Two 定时 runs: their own folded group, newest first.
+      task('aaaaaaaaaa30', '看看昨天的提交', 'todo', { source: 'schedule', scheduleId: 's1', createdAt: at(300) }),
+      task('aaaaaaaaaa31', '看看昨天的提交', 'stuck', { source: 'schedule', scheduleId: 's1', createdAt: at(20) }),
     ].map(count),
     targets: { lead: true, projects: [{ id: 'p', accounts: ['a', 'b'] }], conversations: [{ id: 'c1', name: '会话一', projectId: 'p' }] },
   };
@@ -92,6 +103,19 @@ function backend({ many = false, times = false } = {}) {
     ['PUT', /^taskboard\/(\w+)$/, (body, id) => count(Object.assign(find(id), body))],
     ['POST', /^taskboard\/(\w+)\/check$/, (body, id) => find(id)],
     ['POST', /^taskboard\/(\w+)\/dispatch$/, (body, id) => find(id)],
+    ['GET', /^taskboard\/(\w+)\/dispatches\/(\w+)\/changes$/, () => ({ files: [
+      { path: 'src/port.ts', added: 4, removed: 0, status: 'added' }, { path: 'src/server.ts', added: 2, removed: 1, status: 'modified' }, { path: 'README.md', added: 1, removed: 0, status: 'modified' }], added: 7, removed: 1 })],
+    ['POST', /^taskboard\/(\w+)\/dispatches\/(\w+)\/accept$/, (body, id, dispatch) => {
+      const item = find(id).dispatches.find(entry => entry.id === dispatch);
+      item.job = { ...item.job, accepting: true };
+      return find(id);
+    }],
+    ['POST', /^taskboard\/(\w+)\/dispatches\/(\w+)\/discard$/, (body, id, dispatch) => {
+      const item = find(id).dispatches.find(entry => entry.id === dispatch);
+      Object.assign(item, { state: 'recalled', result: '改动已丢弃，分支删掉了', back: new Date().toISOString() });
+      item.job = { ...item.job, state: 'discarded' };
+      return find(id);
+    }],
   ];
   window.coderFleet = {
     platform: 'linux',
@@ -102,7 +126,7 @@ function backend({ many = false, times = false } = {}) {
       if (method !== 'GET' || short.startsWith('taskboard')) calls.push({ method, path: short, body });
       for (const [verb, pattern, run] of routes) {
         const match = verb === method && pattern.exec(short);
-        if (match) return structuredClone(run(body ?? {}, match[1]));
+        if (match) return structuredClone(run(body ?? {}, match[1], match[2]));
       }
       throw new Error('没有这个接口：' + method + ' ' + short);
     },
@@ -131,7 +155,7 @@ function check() {
     result.firstSelected = $('.tb-row.sel')?.dataset.id;
     result.rowLine = $('.tb-row.sel .tb-row-l2')?.textContent;
     result.rowProgress = $('.tb-row.sel .tb-prog')?.textContent;
-    $$('.tb-sec.fold')[0].click();
+    $$('.tb-sec.fold').find(node => node.textContent.startsWith('已完成')).click();
     result.unfolded = $$('.tb-row').map(node => node.dataset.id);
 
     // Ticking the second checklist line (the text line between does not count).
@@ -156,7 +180,13 @@ function check() {
     result.chosen = sheet.querySelector('.tb-who-row.on')?.textContent;
     result.brief = sheet.querySelector('textarea').value;
     result.sheetText = sheet.querySelector('.sheet-sub').textContent;
+    const branchBox = sheet.querySelector('.tb-branch');
+    const branchShown = () => Boolean(branchBox && !branchBox.hidden && branchBox.offsetParent);
+    // 领航 is chosen first: no branch for it.
+    result.branchForLead = branchShown();
     [...sheet.querySelectorAll('.tb-who-row')][2].click();
+    result.branchBack = branchShown();
+    result.branchDialog = [branchBox?.textContent, branchBox?.querySelector('input').checked, branchShown()];
     sheet.querySelector('textarea').value = '交代：**改**';
     [...sheet.querySelectorAll('.sheet-foot .btn')].find(node => node.textContent === '派出去').click();
     await until(() => writes().length === 3 && !$('dialog.sheet[open]'), 'dispatch');
@@ -208,6 +238,53 @@ function check() {
     again.close();
 
     result.writes = writes().length;
+
+    // 定时跑的: a folded group of its own after 待开始, newest first; the detail says where it came from.
+    result.groupsNow = $$('.tb-sec').map(node => node.textContent);
+    $$('.tb-sec.fold').find(node => node.textContent.startsWith('定时跑的')).click();
+    const runRows = $$('.tb-row').filter(node => node.dataset.id === 'aaaaaaaaaa30');
+    result.stuckRun = $$('.tb-row').find(node => node.dataset.id === 'aaaaaaaaaa31')?.querySelector('.tb-row-st')?.textContent ?? 'no status word';
+    result.runs = runRows.map(node => [node.dataset.id, node.querySelector('.tb-row-st')?.textContent]);
+    $$('.tb-row').find(node => node.dataset.id === 'aaaaaaaaaa31').click();
+    await until(() => window.CF.state.view.taskId === 'aaaaaaaaaa31' && $('.tb-title')?.value === '看看昨天的提交', 'scheduled task');
+    result.runTag = $$('.tb-meta .tb-src').map(node => node.textContent);
+
+    // Branch work in 派发: tag, status line, the changes (fetched once per job state), 收下 and 丢弃.
+    $$('.tb-row').find(node => node.dataset.id === 'aaaaaaaaaa20').click();
+    await until(() => $('.tb-drow[data-id="dddddddddd21"] .tb-changes'), 'branch changes');
+    const drow = id => $('.tb-drow[data-id="' + id + '"]');
+    const look = id => ({ tag: drow(id).querySelector('.tb-drow-tag')?.textContent ?? null, line: drow(id).querySelector('.tb-drow-job')?.textContent ?? null,
+      changes: drow(id).querySelector('.tb-changes')?.textContent ?? null, note: drow(id).querySelector('.tb-drow-note')?.textContent ?? null,
+      buttons: [...drow(id).querySelectorAll('.tb-drow-acts .btn')].map(node => node.textContent) });
+    result.passed = look('dddddddddd21');
+    result.waiting = look('dddddddddd22');
+    result.noted = look('dddddddddd23');
+    const fetched = () => window.CALLS.filter(call => call.path.endsWith('/changes')).map(call => call.path);
+    await until(() => fetched().length === 2, 'two changes fetched');
+    drow('dddddddddd21').querySelector('.tb-changes').click();
+    result.files = [...drow('dddddddddd21').querySelectorAll('.job-file .path')].map(node => node.textContent);
+    await window.CF.taskboard.refresh(true);
+    result.filesKept = drow('dddddddddd21').querySelectorAll('.job-file').length;
+    result.fetchedOnce = fetched();
+    const before = writes().length;
+    [...drow('dddddddddd21').querySelectorAll('.btn')].find(node => node.textContent === '收下（合并）').click();
+    await until(() => writes().length === before + 1 && drow('dddddddddd21')?.querySelector('.tb-drow-job')?.textContent.startsWith('正在合并'), 'accept');
+    result.accept = writes()[before];
+    result.accepting = look('dddddddddd21');
+    await until(() => fetched().length === 3, 'changes fetched again after the state changed');
+    [...drow('dddddddddd22').querySelectorAll('.btn')].find(node => node.textContent === '丢弃').click();
+    const confirm = await until(() => $('dialog.sheet[open]'), 'confirm');
+    result.confirm = confirm.textContent;
+    result.discardEarly = writes().length - before;
+    [...confirm.querySelectorAll('.sheet-foot .btn')].find(node => node.textContent === '丢弃').click();
+    await until(() => writes().length === before + 2 && drow('dddddddddd22')?.querySelector('.tb-drow-state')?.textContent === '收回了', 'discard');
+    result.discard = writes()[before + 1];
+    result.discarded = look('dddddddddd22');
+    result.discardedResult = drow('dddddddddd22').querySelector('.tb-result')?.textContent;
+
+    // 打开对话 goes to the conversation doing it.
+    [...drow('dddddddddd21').querySelectorAll('.btn')].find(node => node.textContent === '打开对话').click();
+    result.opened = { name: window.CF.state.view.name, conversationId: window.CF.state.view.conversationId, projectId: window.CF.state.view.projectId };
   })().catch(error => { result.crash = String(error && error.stack || error); })
     .finally(() => { document.getElementById('result').textContent = JSON.stringify(result); });
 }
@@ -443,7 +520,8 @@ test('任务 page in a real Chromium: rail count, groups, create, edit, tick, di
     assert.deepEqual(result.active, ['任务：2 件等你决定']);
 
     // The list: open groups in order, done and dropped folded; the first task opens; a row's report line is plain text.
-    assert.deepEqual(result.groups, ['等你决定2', '卡住了1', '进行中1', '待开始1', '已完成1', '已放弃1']);
+    // A 定时 run that is stuck needs the user: listed under 卡住了, not folded away in 定时跑的.
+    assert.deepEqual(result.groups, ['等你决定2', '卡住了2', '进行中2', '待开始1', '定时跑的1', '已完成1', '已放弃1']);
     assert.equal(result.firstSelected, 'aaaaaaaaaa01');
     assert.equal(result.rowLine, '手机端改完了派给 a');
     assert.equal(result.rowProgress, '1/2');
@@ -459,7 +537,10 @@ test('任务 page in a real Chromium: rail count, groups, create, edit, tick, di
     assert.equal(result.brief, '**修复双端消息时间**\n\n## 新目标\n- 一条');
     assert.match(result.sheetText, /读任务、写进展、勾验收标准、交回结果/);
     assert.match(result.sheetText, /状态还是由你来改/);
-    assert.deepEqual(result.dispatch, { method: 'POST', path: 'taskboard/aaaaaaaaaa01/dispatch', body: { target: { kind: 'account', project: 'p', account: 'b' }, brief: '交代：**改**' } });
+    assert.deepEqual(result.branchDialog, ['在独立分支上做 改代码的活用：做完自动换个账号复审，你收下才合并', true, true]);
+    assert.equal(result.branchForLead, false);
+    assert.equal(result.branchBack, true);
+    assert.deepEqual(result.dispatch, { method: 'POST', path: 'taskboard/aaaaaaaaaa01/dispatch', body: { target: { kind: 'account', project: 'p', account: 'b' }, brief: '交代：**改**', branch: true } });
 
     assert.deepEqual(result.create, { method: 'POST', path: 'taskboard', body: { title: '新的一件事' } });
     assert.equal(result.inputAfter, '');
@@ -474,6 +555,27 @@ test('任务 page in a real Chromium: rail count, groups, create, edit, tick, di
     assert.deepEqual(result.dialogKept, [true, '写到一半的交代', true, '3']);
     // Nothing was written by the refreshes or the Escape.
     assert.equal(result.writes, 4);
+
+    assert.deepEqual(result.groupsNow, ['等你决定3', '卡住了2', '进行中2', '待开始2', '定时跑的1', '已完成1', '已放弃1']);
+    assert.deepEqual(result.runs, [['aaaaaaaaaa30', '待开始']]);
+    assert.equal(result.stuckRun, 'no status word', 'under 卡住了 the group already says it');
+    assert.deepEqual(result.runTag, ['定时跑的']);
+
+    assert.deepEqual(result.passed, { tag: '独立分支', line: '复审通过，等你收下改了 3 个文件 +7 −1', changes: '改了 3 个文件 +7 −1', note: null, buttons: ['收下（合并）', '丢弃', '收回', '打开对话'] });
+    assert.deepEqual(result.waiting, { tag: '独立分支', line: '停下来等你改了 3 个文件 +7 −1', changes: '改了 3 个文件 +7 −1', note: null, buttons: ['收下（合并）', '丢弃', '收回', '打开对话'] });
+    assert.deepEqual(result.noted, { tag: null, line: null, changes: null, note: '这个项目不能开独立分支（不是 git 仓库），直接在项目目录里做', buttons: ['收回'] });
+    assert.deepEqual(result.files, ['src/port.ts', 'src/server.ts', 'README.md']);
+    assert.equal(result.filesKept, 3);
+    assert.deepEqual(result.fetchedOnce, ['taskboard/aaaaaaaaaa20/dispatches/dddddddddd21/changes', 'taskboard/aaaaaaaaaa20/dispatches/dddddddddd22/changes']);
+    assert.deepEqual(result.accept, { method: 'POST', path: 'taskboard/aaaaaaaaaa20/dispatches/dddddddddd21/accept' });
+    assert.equal(result.accepting.line, '正在合并改了 3 个文件 +7 −1');
+    assert.deepEqual(result.accepting.buttons, ['收回', '打开对话']);
+    assert.equal(result.confirm.includes('丢掉这次改动？') && result.confirm.includes('分支会删掉，找不回来。'), true);
+    assert.equal(result.discardEarly, 1, 'nothing is discarded before the confirmation');
+    assert.deepEqual(result.discard, { method: 'POST', path: 'taskboard/aaaaaaaaaa20/dispatches/dddddddddd22/discard' });
+    assert.deepEqual(result.discarded, { tag: '独立分支', line: null, changes: null, note: null, buttons: ['打开对话'] });
+    assert.equal(result.discardedResult, '改动已丢弃，分支删掉了');
+    assert.deepEqual(result.opened, { name: 'chat', conversationId: 'c21', projectId: 'p' });
   }
 });
 
@@ -537,14 +639,17 @@ test('任务 page with 60 projects: a one-line filter with a searchable popover,
   assert.equal(result.whoKey, 'by-framework-python-trellis · codex-b');
   assert.deepEqual(result.whoConversations, ['会话：会话一', '会话：未命名对话']);
   assert.deepEqual(result.dispatch, { method: 'POST', path: 'taskboard/aaaaaaaaaa02/dispatch',
-    body: { target: { kind: 'account', project: 'by-framework-python-trellis', account: 'codex-b' }, brief: '交代' } });
+    body: { target: { kind: 'account', project: 'by-framework-python-trellis', account: 'codex-b' }, brief: '交代', branch: true } });
 });
 
 test('任务 list rows show 「建于」 from createdAt; a long title gives way in the list and wraps whole in the detail, at 900 and 1440 wide', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, () => {
   for (const size of ['900,700', '1440,900']) {
     const result = drive(checkTimes, { times: true }, size);
     const [today, thisYear, earlier] = result.expected;
-    assert.deepEqual(result.labels, { aaaaaaaaaa01: today, aaaaaaaaaa02: thisYear, aaaaaaaaaa03: earlier, aaaaaaaaaa04: today, aaaaaaaaaa05: thisYear }, size);
+    // The five tasks whose times the fixture set (other rows, such as scheduled runs, are not about this).
+    const shown = Object.fromEntries(['aaaaaaaaaa01', 'aaaaaaaaaa02', 'aaaaaaaaaa03', 'aaaaaaaaaa04', 'aaaaaaaaaa05'].map(id => [id, result.labels[id]]));
+    assert.deepEqual(shown, { aaaaaaaaaa01: today, aaaaaaaaaa02: thisYear, aaaaaaaaaa03: earlier, aaaaaaaaaa04: today, aaaaaaaaaa05: thisYear }, size);
+    assert.ok(Object.values(result.labels).every(label => /^建于 /.test(label)), size + ' every row has 建于: ' + JSON.stringify(result.labels));
     assert.match(result.tooltip, /^建于 \d{4}\/\d{1,2}\/\d{1,2} \d{2}:\d{2}/, size);
     assert.deepEqual({ ...result.layout, lineHeight: result.layout.lineHeight <= 24, rowWidth: undefined },
       { titleCut: true, timeWhole: true, progWhole: true, lineHeight: true, order: true, inside: true, rowWidth: undefined }, size + ' ' + JSON.stringify(result.layout));

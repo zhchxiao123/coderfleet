@@ -45,6 +45,12 @@ export interface Dispatch {
   readonly result?: string;
   /** Bytes of the report file already applied. */
   readonly read?: number;
+  /** Worked in its own git branch: no change until reviewed and accepted (what 做完为止 was). */
+  readonly branch?: boolean;
+  /** Why a branch was wanted but not opened. */
+  readonly branchNote?: string;
+  /** The branch work as last turned into a report (server's signature), so each change is reported once. */
+  readonly seen?: string;
 }
 export interface Report { readonly at: string; readonly by: string; readonly text: string }
 export interface LogEntry { readonly at: string; readonly by: string; readonly what: string }
@@ -57,8 +63,10 @@ export interface Task {
   readonly standard: string;
   readonly dispatches: readonly Dispatch[];
   readonly progress: readonly Report[];
-  /** 'lead' when 领航 created it (the user asked there). */
-  readonly source?: 'lead';
+  /** 'lead': 领航 created it (the user asked there); 'schedule': a run of a 定时 item created it. */
+  readonly source?: 'lead' | 'schedule';
+  /** The 定时 item whose run created it. */
+  readonly scheduleId?: string;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly log: readonly LogEntry[];
@@ -96,6 +104,17 @@ export function setBox(standard: string, index: number, done: boolean): string |
   return undefined;
 }
 
+const plainText = (value: string): string => value.replace(/[`*_~]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+/** The standard with every open checklist item whose text is one of `texts` ticked (compared without Markdown marks and spacing). */
+export function tickMatching(standard: string, texts: readonly string[]): string {
+  const wanted = new Set(texts.map(plainText));
+  return standard.split('\n').map(line => {
+    const match = BOX.exec(line);
+    if (!match || /\[[xX]\]/.test(match[0])) return line;
+    return wanted.has(plainText(line.replace(BOX, ''))) ? line.replace(BOX, (_, head: string) => head + '[x]') : line;
+  }).join('\n');
+}
+
 function parseTarget(value: unknown): Target | undefined {
   const raw = record(value);
   if (raw.kind === 'lead') return { kind: 'lead' };
@@ -116,10 +135,11 @@ function parseTask(raw: Record<string, unknown>): Task | undefined {
       return [{ id: text(item.id), target, name: text(item.name), brief: text(item.brief), state, at: text(item.at),
         ...(text(item.conversationId) ? { conversationId: text(item.conversationId) } : {}), ...(text(item.project) ? { project: text(item.project) } : {}),
         ...(text(item.back) ? { back: text(item.back) } : {}), ...(text(item.result) ? { result: text(item.result) } : {}),
-        ...(Number.isInteger(item.read) ? { read: item.read as number } : {}) }];
+        ...(Number.isInteger(item.read) ? { read: item.read as number } : {}), ...(item.branch === true ? { branch: true } : {}),
+        ...(text(item.branchNote) ? { branchNote: text(item.branchNote) } : {}), ...(text(item.seen) ? { seen: text(item.seen) } : {}) }];
     }),
     progress: entries(raw.progress).map(item => ({ at: text(item.at), by: text(item.by), text: text(item.text) })),
-    ...(raw.source === 'lead' ? { source: 'lead' as const } : {}),
+    ...(raw.source === 'lead' || raw.source === 'schedule' ? { source: raw.source } : {}), ...(text(raw.scheduleId) ? { scheduleId: text(raw.scheduleId) } : {}),
     createdAt: text(raw.createdAt), updatedAt: text(raw.updatedAt),
     log: entries(raw.log).map(item => ({ at: text(item.at), by: text(item.by), what: text(item.what) })),
   };
@@ -173,7 +193,7 @@ export class TaskBoard {
     return found as Mutable<Dispatch>;
   }
 
-  public create(input: { title: string; project?: string; goal?: string; standard?: string; by?: '你' | '领航' }): Task {
+  public create(input: { title: string; project?: string; goal?: string; standard?: string; by?: '你' | '领航' | '定时'; scheduleId?: string }): Task {
     const title = input.title.trim();
     if (!title || title.length > MAX_TITLE) throw new TaskError('主题要写，且不超过 ' + MAX_TITLE + ' 字');
     const at = this.now().toISOString();
@@ -181,8 +201,8 @@ export class TaskBoard {
     const task: Task = {
       id: newId(), title, project: (input.project ?? '').trim(), status: 'todo',
       goal: (input.goal ?? '').slice(0, MAX_TEXT), standard: (input.standard ?? DEFAULT_STANDARD).slice(0, MAX_TEXT),
-      dispatches: [], progress: [], ...(by === '领航' ? { source: 'lead' as const } : {}),
-      createdAt: at, updatedAt: at, log: [{ at, by, what: by === '领航' ? '建了任务（你在领航里让它建的）' : '建了任务' }],
+      dispatches: [], progress: [], ...(by === '领航' ? { source: 'lead' as const } : by === '定时' ? { source: 'schedule' as const, ...(input.scheduleId ? { scheduleId: input.scheduleId } : {}) } : {}),
+      createdAt: at, updatedAt: at, log: [{ at, by, what: by === '领航' ? '建了任务（你在领航里让它建的）' : by === '定时' ? '定时跑了一次，建了这个任务' : '建了任务' }],
     };
     atomicJSON(this.path(task.id), task, true);
     this.onChange(task);
@@ -231,11 +251,13 @@ export class TaskBoard {
   }
 
   /** Records a hand-over; the caller then starts the work (and fills in the conversation with attach()). */
-  public dispatch(id: string, target: Target, name: string, brief: string, project?: string): { task: Task; dispatch: Dispatch } {
+  public dispatch(id: string, target: Target, name: string, brief: string, options: { project?: string; branch?: boolean; branchNote?: string; by?: string } = {}): { task: Task; dispatch: Dispatch } {
     const words = brief.trim();
     if (!words || words.length > MAX_TEXT) throw new TaskError('写几句交代');
-    const dispatch: Dispatch = { id: newId(), target, name, brief: words, state: 'running', at: this.now().toISOString(), ...(project ? { project } : {}) };
-    const task = this.update(id, '你', '派给 ' + name, task => {
+    const { project, branch, branchNote, by = '你' } = options;
+    const dispatch: Dispatch = { id: newId(), target, name, brief: words, state: 'running', at: this.now().toISOString(), ...(project ? { project } : {}),
+      ...(branch ? { branch: true } : {}), ...(branchNote ? { branchNote } : {}) };
+    const task = this.update(id, by, '派给 ' + name + (branch ? '（在独立分支上做）' : branchNote ? '（' + branchNote + '）' : ''), task => {
       if (task.status === 'dropped') throw new TaskError('任务已放弃，先改回别的状态再派');
       task.dispatches.push(dispatch);
     });
@@ -282,6 +304,37 @@ export class TaskBoard {
       const item = this.dispatchOf(task, dispatchId);
       if (item.state !== 'running') throw new TaskError('这次派发已经结束了');
       Object.assign(item, { state: 'returned', back: this.now().toISOString(), result: body });
+    });
+  }
+
+  /**
+   * What the branch work of a dispatch became (the server reads the job): one report signed by `by`, the checklist
+   * items the reviewer confirmed ticked (matched by their text), and an end when it was accepted or discarded.
+   * `seen` marks it reported. The status stays the user's.
+   */
+  public branchEvent(id: string, dispatchId: string, event: { seen: string; by: string; report: string; ticks?: readonly string[]; end?: { state: 'returned' | 'recalled'; result: string } }): Task {
+    // Nothing to say (the work just started): only remembered, no 记录 line.
+    if (!event.report && !event.end && !event.ticks?.length) {
+      const current = this.get(id);
+      const item = current?.dispatches.find(entry => entry.id === dispatchId);
+      if (!current || !item || item.seen === event.seen) return current as Task;
+      const draft = structuredClone(current) as Draft;
+      (draft.dispatches.find(entry => entry.id === dispatchId) as Mutable<Dispatch>).seen = event.seen;
+      atomicJSON(this.path(id), draft);
+      return draft;
+    }
+    return this.update(id, event.by, (event.end ? (event.end.state === 'returned' ? '交回：' : '结束：') : '汇报进展：') + short(event.end?.result ?? event.report), task => {
+      const item = this.dispatchOf(task, dispatchId);
+      if (item.state !== 'running' || item.seen === event.seen) return false;
+      item.seen = event.seen;
+      const at = this.now().toISOString();
+      if (event.report) task.progress = [...task.progress, { at, by: event.by, text: event.report.slice(0, MAX_REPORT) }].slice(-MAX_PROGRESS);
+      if (event.ticks?.length) {
+        // A task without a checklist takes the one the work was held to, as confirmed.
+        task.standard = checklist(task.standard).all ? tickMatching(task.standard, event.ticks)
+          : [task.standard.trim(), event.ticks.map(item => '- [x] ' + item).join('\n')].filter(Boolean).join('\n\n');
+      }
+      if (event.end) Object.assign(item, { state: event.end.state, back: at, result: event.end.result });
     });
   }
 
@@ -357,9 +410,13 @@ export function snapshot(task: Task, dispatch: Dispatch): string {
 }
 
 /** The text sent to a conversation: the brief, then how to report back through the script. */
-export function briefFor(task: Task, dispatch: Dispatch): string {
-  const run = 'node ' + CHANNEL + '/cf-task.mjs ' + dispatch.id;
-  return [dispatch.brief, '', '---', '这是任务面板派来的活（任务「' + task.title + '」）。做的过程中请用这几条命令跟任务面板说：',
+export function briefFor(task: Task, dispatch: Dispatch, root = '/workspace'): string {
+  // Absolute: work in a branch runs in its own directory, the channel stays in the project's.
+  const run = 'node ' + root + '/' + CHANNEL + '/cf-task.mjs ' + dispatch.id;
+  const boxes = checklist(task.standard).items;
+  return [dispatch.brief, '',
+    ...(boxes.length ? ['任务的验收标准（' + (dispatch.branch ? '就用这几条作为做完的标准' : '做完要逐条做到') + '）：', ...boxes.map(item => '- [' + (item.done ? 'x' : ' ') + '] ' + item.text), ''] : []),
+    '---', '这是任务面板派来的活（任务「' + task.title + '」）。做的过程中请用这几条命令跟任务面板说：',
     '- 看任务全文（目标、验收标准）：`' + run + ' show`',
     '- 汇报进展（做到哪了、卡在哪）：`' + run + ' progress "进展"`',
     '- 勾一条验收标准（第几条，从 1 数）：`' + run + ' check 2`',

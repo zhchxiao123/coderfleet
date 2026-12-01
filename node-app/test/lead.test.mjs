@@ -374,6 +374,8 @@ const setup = async (script, { finished = false, accounts = 'NAME=claude-a TYPE=
   return { llm, env, talk, items, close: async () => { await env.close(); await llm.close(); } };
 };
 const event = prompt => prompt.split('## 现在要你处理的事\n')[1] ?? '';
+/** What 领航 asked a conversation for: the first message without the task board's footer. */
+const asked = prompt => prompt.split('\n\n---\n')[0];
 
 test('领航 approves what the rules allow after looking, and records it', { timeout: 120_000 }, async () => {
   const { llm, env, talk, items, close } = await setup((prompt, results) => {
@@ -737,7 +739,9 @@ test('a conversation 领航 opens is named short until its title is written, and
     assert.equal(started.said, task);
     // The first message went over whole.
     const turns = (await env.get('conversations/' + started.conversationId + '/turns')).body;
-    assert.equal((turns.turns ?? turns)[0].prompt, task);
+    // Handed over as a task: the words whole, then how to report to the task board.
+    assert.equal(asked((turns.turns ?? turns)[0].prompt), task);
+    assert.match((turns.turns ?? turns)[0].prompt, /cf-task\.mjs [a-f0-9]{12} progress/);
 
     // Once the conversation has its title, the line names it so (the name kept with the line was the fallback).
     assert.equal((await env.put('conversations/' + started.conversationId, { name: 'Run Event System 落地方案' })).status, 200);
@@ -946,7 +950,7 @@ test('the user talks to 领航: rules, new work, and who keeps a conversation', 
     assert.equal(did.action, 'start');
     assert.match(did.reason, /账号 claude-a/);
     const opened = (await env.get('conversations/' + did.conversationId + '/turns')).body;
-    assert.equal(opened[0].prompt, 'long');
+    assert.equal(asked(opened[0].prompt), 'long');
     assert.equal(opened[0].lead.prompt, true);
     assert.match(await say('去别的项目开'), /没有这个项目/);
     assert.equal((await env.get('conversations')).body.length, 1);
@@ -1055,7 +1059,7 @@ test('files given to 领航 are checked, read by the model, and go along with wh
     const [did] = await items('did');
     assert.deepEqual(did.attachments, paths);
     const opened = (await env.get('conversations/' + did.conversationId + '/turns')).body[0];
-    assert.equal(opened.prompt, 'hello');
+    assert.equal(asked(opened.prompt), 'hello');
     assert.deepEqual(opened.images, paths.map(path => '/workspace/.coderfleet-uploads/' + path.split('/').pop()));
     for (const path of paths) assert.ok(readFileSync(inProject(path)).equals(readFileSync(join(uploads, path.split('/').pop()))), path);
     // The conversation previews the picture like any file the user added there.
