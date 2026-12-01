@@ -932,7 +932,8 @@ void main() {
         home: LeadScreen(client: client, feed: feed, wait: const Duration(milliseconds: 300), attachmentSource: source)));
     await settle(tester);
     // The card that takes any words is answered in the box.
-    await tester.tap(find.text('等你 4'));
+    // (等你 N counts conversations: the seed's four cards are on three.)
+    await tester.tap(find.text('等你 3'));
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('row:a4')));
     await settle(tester);
