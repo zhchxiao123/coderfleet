@@ -358,6 +358,24 @@ export class TaskBoard {
   }
 }
 
+/**
+ * The project filter's list, the one rule both Apps show: projects that have tasks first (most tasks first,
+ * then by name), then the rest by name, each with its count; `none` counts the tasks without a project.
+ * `names`: the workspace's projects; a project only a task still names is listed too.
+ */
+export function projectSummary(tasks: readonly Pick<Task, 'project'>[], names: readonly string[]): { projects: { id: string; tasks: number }[]; none: number } {
+  const counts = new Map<string, number>(names.map(name => [name, 0]));
+  let none = 0;
+  for (const task of tasks) {
+    if (!task.project) { none += 1; continue; }
+    counts.set(task.project, (counts.get(task.project) ?? 0) + 1);
+  }
+  const byName = (left: string, right: string): number => left.localeCompare(right, 'zh-Hans-CN', { sensitivity: 'base' });
+  const projects = [...counts].map(([id, count]) => ({ id, tasks: count }))
+    .sort((left, right) => (right.tasks > 0 ? 1 : 0) - (left.tasks > 0 ? 1 : 0) || right.tasks - left.tasks || byName(left.id, right.id));
+  return { projects, none };
+}
+
 /* ── The file channel executors in a container use ───────────────────────── */
 
 /** Inside a project: where the snapshots, report files and the script live. */

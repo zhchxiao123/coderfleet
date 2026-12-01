@@ -1,4 +1,4 @@
-// 任务: the list (groups by status, a project filter, a field that creates a task)
+// 任务: the list (groups by status, a one-line project filter, a field that creates a task)
 // and one task's page (主题, 状态, 项目, 目标, 验收标准 with boxes to tick, 派发, 进展, 记录).
 // Every edit goes through a bottom sheet that owns what is typed, so a refresh
 // of the board never takes it away. The rules live in ../taskboard.dart.
@@ -113,9 +113,12 @@ class TasksScreen extends StatefulWidget {
 class _TasksScreenState extends State<TasksScreen> {
   late final feed = TaskBoardFeed(widget.client);
   final title = TextEditingController();
-  /// Folded groups the user opened, by label.
+  /// Folded groups the user opened, by label (定时跑的 has no status).
   final unfolded = <String>{};
-  String project = '';
+  /// In memory only: the list opens on 全部任务 every time.
+  TaskFilter filter = TaskFilter.all;
+  /// 已移到…: a task opened from here went to a project the filter hides.
+  String? _hint;
   Timer? _timer;
   bool _creating = false;
 
@@ -140,7 +143,7 @@ class _TasksScreenState extends State<TasksScreen> {
     _creating = true;
     String? id;
     final failure = await feed.change(() async {
-      final task = await widget.client.createTask(text, project: project);
+      final task = await widget.client.createTask(text, project: filter.project ?? '');
       id = task.id;
       return task;
     });
@@ -152,7 +155,25 @@ class _TasksScreenState extends State<TasksScreen> {
     _open(id!);
   }
 
-  void _open(String id) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TaskScreen(feed: feed, id: id, openConversation: widget.openConversation)));
+  Future<void> _open(String id) async {
+    setState(() => _hint = null);
+    var moved = false;
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => TaskScreen(feed: feed, id: id, onMoved: () => moved = true, openConversation: widget.openConversation)));
+    final task = feed.board?.task(id);
+    if (!mounted || !moved || task == null || filter.matches(task)) return;
+    setState(() => _hint = '已移到 ${projectName(task.project)}，当前筛选里看不到它');
+  }
+
+  void _filter(TaskFilter value) => setState(() {
+        filter = value;
+        _hint = null;
+      });
+
+  Future<void> _pickFilter() async {
+    final picked = await showModalBottomSheet<TaskFilter>(context: context, isScrollControlled: true, useSafeArea: true,
+        builder: (_) => ProjectSheet(feed: feed, current: filter));
+    if (picked != null && mounted) _filter(picked);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -179,10 +200,9 @@ class _TasksScreenState extends State<TasksScreen> {
               ),
             ),
           ),
-          if (board != null && board.projects.isNotEmpty)
-            SizedBox(height: 40, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), children: [
-              for (final (value, label) in [('', '全部'), for (final name in board.projects) (name, name)])
-                Padding(padding: const EdgeInsets.only(right: 8), child: Center(child: _Chip(label: label, on: project == value, onTap: () => setState(() => project = value)))),
+          if (board != null)
+            Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 2), child: Row(children: [
+              Flexible(child: _FilterPill(filter: filter, onTap: _pickFilter, onClear: () => _filter(TaskFilter.all))),
             ])),
           Expanded(child: board == null
               ? Center(child: feed.error == null
@@ -195,7 +215,10 @@ class _TasksScreenState extends State<TasksScreen> {
                   children: [
                     if (feed.error != null)
                       Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 0), child: Text('连接中断，正在重连…', style: TextStyle(color: palette.amber, fontSize: 13))),
-                    for (final group in board.groups(project: project)) ..._group(group),
+                    if (_hint != null)
+                      Padding(padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                          child: Text(_hint!, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text2, fontSize: 13))),
+                    for (final group in board.groups(filter: filter)) ..._group(group),
                   ],
                 ))),
         ]),
@@ -232,6 +255,40 @@ class _TasksScreenState extends State<TasksScreen> {
   }
 }
 
+/// The list's filter in one line: 全部任务 ▾, 无项目 ▾ or 项目：name, with ✕ to go back to 全部任务.
+class _FilterPill extends StatelessWidget {
+  const _FilterPill({required this.filter, required this.onTap, required this.onClear});
+  final TaskFilter filter;
+  final VoidCallback onTap, onClear;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette, all = filter == TaskFilter.all;
+    return Material(
+      color: all ? palette.surface : palette.accent.withValues(alpha: 0.1),
+      shape: StadiumBorder(side: BorderSide(color: all ? palette.line : palette.accent.withValues(alpha: 0.35))),
+      child: InkWell(
+        key: const ValueKey('task-filter'),
+        customBorder: const StadiumBorder(), onTap: onTap,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(12, 0, all ? 6 : 2, 0),
+          child: SizedBox(height: 32, child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.filter_list, size: 16, color: all ? palette.text3 : palette.accent),
+            const SizedBox(width: 6),
+            Flexible(child: Text(filter.label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13.5, color: all ? palette.text2 : palette.accent, fontWeight: all ? FontWeight.w400 : FontWeight.w600))),
+            if (filter.project == null || filter.project!.isEmpty) Icon(Icons.arrow_drop_down, size: 18, color: all ? palette.text3 : palette.accent),
+            if (!all)
+              IconButton(
+                tooltip: '清除筛选', onPressed: onClear, icon: Icon(Icons.close, size: 15, color: palette.accent),
+                visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+              ),
+          ])),
+        ),
+      ),
+    );
+  }
+}
+
 class _Chip extends StatelessWidget {
   const _Chip({required this.label, required this.on, required this.onTap, this.more = false});
   final String label;
@@ -247,7 +304,7 @@ class _Chip extends StatelessWidget {
       child: InkWell(customBorder: const StadiumBorder(), onTap: onTap, child: Padding(
         padding: EdgeInsets.fromLTRB(14, 6, more ? 8 : 14, 6),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Text(label, style: TextStyle(fontSize: 14, color: on ? palette.inkText : palette.text2)),
+          Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, color: on ? palette.inkText : palette.text2))),
           if (more) Icon(Icons.arrow_drop_down, size: 18, color: palette.text3),
         ]),
       )),
@@ -314,9 +371,12 @@ class _TaskCard extends StatelessWidget {
 
 /// One task.
 class TaskScreen extends StatefulWidget {
-  const TaskScreen({super.key, required this.feed, required this.id, this.openConversation});
+  const TaskScreen({super.key, required this.feed, required this.id, this.onMoved, this.openConversation});
   final TaskBoardFeed feed;
   final String id;
+  /// The task was put in another project here.
+  final VoidCallback? onMoved;
+  /// Opens a conversation by its ID (a dispatch's 打开对话).
   final void Function(String id)? openConversation;
   @override
   State<TaskScreen> createState() => _TaskScreenState();
@@ -391,17 +451,23 @@ class _TaskScreenState extends State<TaskScreen> {
     _snack(context, '删掉了');
   }
 
+  /// 放到哪个项目: never changes the list's filter.
   Future<void> _project(Task task) async {
-    final projects = feed.board?.projects ?? const <String>[];
-    final picked = await _sheet<String>((sheet) => _Options(title: '项目', children: [
-          for (final (value, label) in [for (final name in projects) (name, name), ('', '没有项目')])
-            _Option(on: task.project == value, onTap: () => Navigator.pop(sheet, value), child: Text(label, style: TextStyle(fontSize: 15, color: sheet.palette.text))),
-        ]));
-    if (picked != null && picked != task.project) await _run(() => client.updateTask(task.id, 'project', picked));
+    final picked = await _sheet<TaskFilter>((_) => ProjectSheet(feed: feed, current: TaskFilter.project(task.project), move: true));
+    final project = picked?.project;
+    if (project == null || project == task.project || !mounted) return;
+    final failure = await feed.change(() => client.updateTask(task.id, 'project', project));
+    if (failure != null) {
+      if (mounted) _snack(context, failure);
+      return;
+    }
+    widget.onMoved?.call();
+    // The filter's counts are the backend's: read them again.
+    unawaited(feed.refresh());
   }
 
   Future<void> _dispatch(Task task) async {
-    final targets = feed.board?.targets.all ?? const [];
+    final targets = feed.board?.targets.forTask(task.project) ?? const [];
     final draft = _draft;
     _draft = null;
     final sent = await _sheet<({DispatchTarget target, String brief, bool branch})>((_) => DispatchSheet(
@@ -492,7 +558,8 @@ class _TaskScreenState extends State<TaskScreen> {
           InkWell(onTap: () => _status(task), borderRadius: BorderRadius.circular(20), child: Row(mainAxisSize: MainAxisSize.min, children: [
             StatusPill(task.status), Icon(Icons.arrow_drop_down, size: 18, color: palette.text3),
           ])),
-          _Chip(label: task.project.isEmpty ? '没有项目' : task.project, on: false, more: true, onTap: () => _project(task)),
+          ConstrainedBox(constraints: const BoxConstraints(maxWidth: 240),
+              child: _Chip(label: projectName(task.project), on: false, more: true, onTap: () => _project(task))),
           if (task.fromLead) Text('在领航里建的', style: small.copyWith(color: palette.accent)),
           if (task.fromSchedule) Text('定时跑的', style: small.copyWith(color: palette.accent)),
           if (task.all > 0) Row(mainAxisSize: MainAxisSize.min, children: [
@@ -502,6 +569,9 @@ class _TaskScreenState extends State<TaskScreen> {
             Text('${task.done}/${task.all}', style: small),
           ]),
         ]),
+        const SizedBox(height: 6),
+        // As on the desktop: when it was created and last changed.
+        Text('建于 ${shortTime(task.createdAt)} · 更新于 ${shortTime(task.updatedAt)}', style: small),
       ])),
       _Heading('目标', action: _EditButton(onTap: () => _editText(task, 'goal'))),
       _Box(child: task.goal.trim().isEmpty ? _Empty('还没写。点「编辑」随便写。') : Answer(text: task.goal, style: soft, gap: 0)),
@@ -774,7 +844,134 @@ class _TextSheetState extends State<TextSheet> {
       ]);
 }
 
+/// A search box at the top of a sheet.
+class _SearchField extends StatelessWidget {
+  const _SearchField({required this.controller, required this.hint});
+  final TextEditingController controller;
+  final String hint;
+  @override
+  Widget build(BuildContext context) => TextField(
+        key: const ValueKey('sheet-search'), controller: controller, textInputAction: TextInputAction.search,
+        decoration: InputDecoration(
+          hintText: hint, prefixIcon: const Icon(Icons.search, size: 20), isDense: true, contentPadding: const EdgeInsets.symmetric(vertical: 11),
+          suffixIcon: controller.text.isEmpty ? null : IconButton(tooltip: '清空', icon: const Icon(Icons.close, size: 18), onPressed: controller.clear),
+        ),
+      );
+}
+
+/// One row of a picking sheet: a label, an optional count, a tick on the current one.
+class _PickRow extends StatelessWidget {
+  const _PickRow({super.key, required this.label, required this.on, required this.onTap, this.count, this.muted = false, this.leading});
+  final String label;
+  final bool on, muted;
+  final int? count;
+  final Widget? leading;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return InkWell(onTap: onTap, child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 11),
+      child: Row(children: [
+        ?leading,
+        Expanded(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 15, color: muted ? palette.text2 : palette.text, fontWeight: on ? FontWeight.w600 : FontWeight.w400))),
+        if (count != null) Padding(padding: const EdgeInsets.only(left: 8), child: Text('$count', style: _small(context))),
+        SizedBox(width: 28, child: on ? Icon(Icons.check, size: 20, color: palette.accent) : null),
+      ]),
+    ));
+  }
+}
+
+/// Picks a project from the backend's list, in its order and with its counts.
+/// The list's filter (全部任务, 无项目, projects with tasks, then 其他项目 folded), or with [move]
+/// 放到哪个项目 (无项目, then every project). Pops with the pick. A search matches every project.
+/// What is typed and what is unfolded live here, so a refresh of the board keeps them.
+class ProjectSheet extends StatefulWidget {
+  const ProjectSheet({super.key, required this.feed, required this.current, this.move = false});
+  final TaskBoardFeed feed;
+  final TaskFilter current;
+  final bool move;
+  @override
+  State<ProjectSheet> createState() => _ProjectSheetState();
+}
+
+class _ProjectSheetState extends State<ProjectSheet> {
+  final query = TextEditingController();
+  /// 其他项目 unfolded; at first when the current pick is one of them.
+  late bool others = widget.feed.board?.projects.any((item) => item.tasks == 0 && item.id == widget.current.project) ?? false;
+
+  @override
+  void initState() {
+    super.initState();
+    query.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    query.dispose();
+    super.dispose();
+  }
+
+  Widget _row(String label, TaskFilter value, {int? count, bool muted = false}) => _PickRow(
+        key: ValueKey('pick:${value.project ?? '*'}'), label: label, count: count, muted: muted,
+        on: widget.current == value, onTap: () => Navigator.pop(context, value));
+
+  List<Widget> _rows(TaskBoard board) {
+    final typed = query.text.trim();
+    final palette = context.palette;
+    Widget project(({String id, int tasks}) item) => _row(item.id, TaskFilter.project(item.id), count: item.tasks > 0 ? item.tasks : null);
+    if (typed.isNotEmpty) {
+      final found = board.projects.where((item) => matchesSearch(item.id, typed)).toList();
+      if (found.isEmpty) return [Padding(padding: const EdgeInsets.all(24), child: Center(child: Text('没有匹配的项目', style: TextStyle(color: palette.text3))))];
+      return [for (final item in found) project(item)];
+    }
+    final busy = board.projects.where((item) => item.tasks > 0), rest = board.projects.where((item) => item.tasks == 0).toList();
+    return [
+      if (!widget.move) _row('全部任务', TaskFilter.all, count: board.tasks.length),
+      _row('无项目', TaskFilter.none, count: board.noProject, muted: true),
+      for (final item in busy) project(item),
+      if (widget.move)
+        for (final item in rest) project(item)
+      else if (rest.isNotEmpty) ...[
+        _PickRow(
+          key: const ValueKey('pick:others'), label: '其他项目（${rest.length}）', on: false, muted: true,
+          leading: Padding(padding: const EdgeInsets.only(right: 6), child: Icon(others ? Icons.expand_more : Icons.chevron_right, size: 20, color: palette.text3)),
+          onTap: () => setState(() => others = !others),
+        ),
+        if (others) for (final item in rest) project(item),
+      ],
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final inset = MediaQuery.of(context).viewInsets.bottom;
+    return Padding(
+      padding: EdgeInsets.only(bottom: inset),
+      child: LayoutBuilder(builder: (context, box) {
+        final height = (box.maxHeight * 0.85).clamp(0.0, box.maxHeight).toDouble();
+        return SizedBox(height: height, child: SafeArea(top: false, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text(widget.move ? '放到哪个项目' : '筛选任务',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600))),
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: _SearchField(controller: query, hint: '搜索项目')),
+          const SizedBox(height: 4),
+          Expanded(child: ListenableBuilder(listenable: widget.feed, builder: (context, _) {
+            final board = widget.feed.board;
+            if (board == null) return const SizedBox.shrink();
+            return ListView(
+              key: const ValueKey('project-sheet'), keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 12), children: _rows(board),
+            );
+          })),
+        ])));
+      }),
+    );
+  }
+}
+
 /// 派发: whom to, and the brief. Pops with both, or nothing.
+/// [targets] come in the order to show them (TaskTargets.forTask); a search narrows them.
 class DispatchSheet extends StatefulWidget {
   const DispatchSheet({super.key, required this.targets, required this.brief, this.target, this.branch = true});
   final List<({DispatchTarget target, String label})> targets;
@@ -788,13 +985,21 @@ class DispatchSheet extends StatefulWidget {
 
 class _DispatchSheetState extends State<DispatchSheet> {
   late final brief = TextEditingController(text: widget.brief);
+  final query = TextEditingController();
   late DispatchTarget? target = widget.targets.any((item) => item.target == widget.target) ? widget.target : widget.targets.firstOrNull?.target;
   late bool branch = widget.branch;
   bool get _branchable => target?.branchable ?? false;
 
   @override
+  void initState() {
+    super.initState();
+    query.addListener(() => setState(() {}));
+  }
+
+  @override
   void dispose() {
     brief.dispose();
+    query.dispose();
     super.dispose();
   }
 
@@ -808,16 +1013,30 @@ class _DispatchSheetState extends State<DispatchSheet> {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final shown = widget.targets.where((item) => matchesSearch(item.label, query.text)).toList();
+    final picked = widget.targets.where((item) => item.target == target).firstOrNull;
     return _SheetBody(title: '派发', action: ('派出去', target == null ? null : _send), children: [
       Text('派给谁都行，负责人仍然是你。对方会拿到这几个工具：读任务、写进展、勾验收标准、交回结果；交回结果后，状态还是由你来改。',
           style: TextStyle(color: palette.text2, fontSize: 14, height: 1.5)),
       const SizedBox(height: 12),
       if (widget.targets.isEmpty)
         Text('现在没有能派的执行者：领航没开，也没有能对话的账号。', style: TextStyle(color: palette.text3, fontSize: 14))
-      else
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final item in widget.targets) _Chip(label: item.label, on: item.target == target, onTap: () => setState(() => target = item.target)),
-        ]),
+      else ...[
+        _SearchField(controller: query, hint: '搜索项目、账号或会话'),
+        const SizedBox(height: 4),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 232),
+          child: shown.isEmpty
+              ? Padding(padding: const EdgeInsets.all(16), child: Center(child: Text('没有匹配的执行者', style: TextStyle(color: palette.text3))))
+              : ListView(key: const ValueKey('dispatch-targets'), shrinkWrap: true, padding: EdgeInsets.zero, children: [
+                  for (final item in shown)
+                    _PickRow(key: ValueKey('target:${item.label}'), label: item.label, on: item.target == target, onTap: () => setState(() => target = item.target)),
+                ]),
+        ),
+        // The search hides the one picked: still say whom it goes to.
+        if (picked != null && !shown.contains(picked))
+          Padding(padding: const EdgeInsets.only(top: 4), child: Text('派给：${picked.label}', maxLines: 1, overflow: TextOverflow.ellipsis, style: _small(context))),
+      ],
       if (_branchable)
         Padding(padding: const EdgeInsets.only(top: 8), child: SwitchListTile.adaptive(
           value: branch, onChanged: (value) => setState(() => branch = value),
@@ -827,6 +1046,7 @@ class _DispatchSheetState extends State<DispatchSheet> {
         )),
       const SizedBox(height: 12),
       TextField(
+        key: const ValueKey('dispatch-brief'),
         controller: brief, minLines: 4, maxLines: 10, keyboardType: TextInputType.multiline,
         style: const TextStyle(fontSize: 14.5, height: 1.5),
         decoration: const InputDecoration(hintText: '交代：随便写，支持 Markdown', contentPadding: EdgeInsets.all(12)),

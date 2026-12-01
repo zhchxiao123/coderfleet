@@ -28,15 +28,18 @@ function chrome() {
 }
 const binary = chrome();
 
-/** Runs in the page before the App: a backend with a few tasks, answering through the App's transport. */
-function backend() {
+/**
+ * Runs in the page before the App: a backend with a few tasks, answering through the App's transport.
+ * `many`: 60 projects instead, 5 of them with tasks, and 2 tasks without a project.
+ */
+function backend({ many = false } = {}) {
   try { localStorage.clear(); } catch { /* file pages may have none */ }
   const at = minutes => new Date(Date.now() - minutes * 60000).toISOString();
   const task = (id, title, status, extra = {}) => ({ id, title, project: 'p', status, goal: '', standard: '', checked: { done: 0, all: 0 },
     dispatches: [], progress: [], createdAt: at(100), updatedAt: at(Number(id.slice(-2))), log: [{ at: at(100), by: '你', what: '建了任务' }], ...extra });
   const BOX = /^(\s*[-*+]\s+)\[( |x|X)\]/;
   const count = item => { const lines = item.standard.split('\n').filter(line => BOX.test(line)); item.checked = { done: lines.filter(line => !line.match(BOX)[2].includes(' ')).length, all: lines.length }; return item; };
-  const board = window.BOARD = {
+  const board = window.BOARD = many ? manyBoard() : {
     tasks: [
       task('aaaaaaaaaa01', '修复双端消息时间', 'decide', { standard: '- [x] 桌面端\n说明一句\n- [ ] 手机端', progress: [{ at: at(9), by: 'codex-2', text: '**手机端**改完了\n第二行' }],
         dispatches: [{ id: 'dddddddddd01', target: { kind: 'account', project: 'p', account: 'a' }, name: 'a', brief: '先改手机端', state: 'running', at: at(30) }] }),
@@ -60,13 +63,34 @@ function backend() {
     ].map(count),
     targets: { lead: true, projects: [{ id: 'p', accounts: ['a', 'b'] }], conversations: [{ id: 'c1', name: '会话一', projectId: 'p' }] },
   };
+  function manyBoard() {
+    const busy = ['pi', 'by-framework-python-trellis', 'codex-zhchxiao123-explore', 'reminis', 'zeta-app'];
+    const stems = ['byclaw-harness', 'dsh-devflow-plugins', 'app', 'by-framework-java', 'x', 'littlewhen-mobile-ios-share-extension', 'deepseek', 'muse', 'ops', 'k'];
+    const rest = Array.from({ length: 55 }, (_, at) => stems[at % stems.length] + '-' + (at + 1)).sort();
+    const titles = ['修复双端消息时间', '设置页加代理开关', 'Android 构建超时', '整理额度看板', '写周报模板', '接入新账号', '发布流程', '文档补全', '清理旧分支', '首页加载慢', '升级依赖'];
+    const projects = ['pi', 'pi', 'pi', 'by-framework-python-trellis', 'by-framework-python-trellis', 'codex-zhchxiao123-explore', 'codex-zhchxiao123-explore', 'reminis', 'zeta-app', '', ''];
+    const statuses = ['decide', 'doing', 'todo', 'decide', 'stuck', 'doing', 'todo', 'todo', 'doing', 'todo', 'decide'];
+    // The backend's order, as it answers it: deliberately not by name.
+    window.ORDER = [...busy, ...rest];
+    window.TARGETS = [...window.ORDER].sort();
+    return {
+      tasks: titles.map((title, at) => task('aaaaaaaaaa' + String(at + 1).padStart(2, '0'), title, statuses[at], { project: projects[at] })),
+      targets: { lead: true, projects: window.TARGETS.map(id => ({ id, accounts: ['claude-a', 'codex-b'] })),
+        conversations: [{ id: 'c1', name: '会话一', projectId: 'pi' }, { id: 'c2', name: '', projectId: 'reminis' }] },
+    };
+  }
+  // The project filter's list: GET answers it the way the backend does (the order fixed by the fixture).
+  const summarize = () => {
+    const order = window.ORDER ?? [...new Set(['p', 'q', ...board.tasks.map(item => item.project).filter(Boolean)])];
+    return { projects: order.map(id => ({ id, tasks: board.tasks.filter(item => item.project === id).length })), noProject: board.tasks.filter(item => !item.project).length };
+  };
   const calls = window.CALLS = [];
   let seq = 10;
   const find = id => board.tasks.find(item => item.id === id);
   const routes = [
     ['GET', /^overview$/, () => ({ initialized: true, python: { installed: true } })],
     ['GET', /^(projects|accounts|conversations)(\?.*)?$/, () => []],
-    ['GET', /^taskboard$/, () => board],
+    ['GET', /^taskboard$/, () => ({ ...board, ...summarize() })],
     ['POST', /^taskboard$/, body => { const item = count(task('aaaaaaaaaa' + ++seq, body.title, 'todo', { standard: '- [ ] 相关测试都跑过', updatedAt: new Date().toISOString() })); board.tasks.unshift(item); return item; }],
     ['PUT', /^taskboard\/(\w+)$/, (body, id) => count(Object.assign(find(id), body))],
     ['POST', /^taskboard\/(\w+)\/check$/, (body, id) => find(id)],
@@ -144,17 +168,17 @@ function check() {
     // 派发: the dialog, a target, the brief.
     $$('.tb-card.dispatches .btn').find(node => node.textContent.includes('派发')).click();
     const sheet = await until(() => $('dialog.sheet[open]'), 'dialog');
-    result.targets = [...sheet.querySelectorAll('.tb-targets button')].map(node => node.textContent);
-    result.conversations = [...sheet.querySelectorAll('select option')].map(node => node.textContent);
+    result.targets = [...sheet.querySelectorAll('.tb-who-row')].map(node => node.textContent);
+    result.chosen = sheet.querySelector('.tb-who-row.on')?.textContent;
     result.brief = sheet.querySelector('textarea').value;
     result.sheetText = sheet.querySelector('.sheet-sub').textContent;
     const branchBox = sheet.querySelector('.tb-branch');
     const branchShown = () => Boolean(branchBox && !branchBox.hidden && branchBox.offsetParent);
-    result.branchDialog = [branchBox?.textContent, branchBox?.querySelector('input').checked, branchShown()];
-    [...sheet.querySelectorAll('.tb-targets button')][0].click();
+    // 领航 is chosen first: no branch for it.
     result.branchForLead = branchShown();
-    [...sheet.querySelectorAll('.tb-targets button')][2].click();
+    [...sheet.querySelectorAll('.tb-who-row')][2].click();
     result.branchBack = branchShown();
+    result.branchDialog = [branchBox?.textContent, branchBox?.querySelector('input').checked, branchShown()];
     sheet.querySelector('textarea').value = '交代：**改**';
     [...sheet.querySelectorAll('.sheet-foot .btn')].find(node => node.textContent === '派出去').click();
     await until(() => writes().length === 3 && !$('dialog.sheet[open]'), 'dispatch');
@@ -257,12 +281,154 @@ function check() {
     .finally(() => { document.getElementById('result').textContent = JSON.stringify(result); });
 }
 
-function page(dir) {
+/** With 60 projects: the filter stays one line, its popover, the detail's 放到哪个项目, and the dispatch list. */
+function checkMany() {
+  const result = {};
+  const $ = selector => document.querySelector(selector);
+  const $$ = selector => [...document.querySelectorAll(selector)];
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const until = async (test, what) => { for (let i = 0; i < 200; i++) { const value = test(); if (value) return value; await sleep(20); } throw new Error('等不到：' + what); };
+  const writes = () => window.CALLS.filter(call => call.method !== 'GET');
+  const key = (node, name, extra = {}) => node.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, ...extra }));
+  const type = (node, text) => { node.focus(); node.value = text; node.dispatchEvent(new Event('input', { bubbles: true })); };
+  const box = selector => { const rect = $(selector).getBoundingClientRect(); return { top: Math.round(rect.top), height: Math.round(rect.height), bottom: Math.round(rect.bottom) }; };
+  const pop = () => $('.menu.picker.tb-pick');
+  const items = () => [...pop().querySelectorAll('.picker-item')].map(node => [node.querySelector('.name').textContent, node.querySelector('.hint')?.textContent ?? '', node.querySelector('svg') ? '✓' : '']);
+  const label = () => $('.tb-filter').textContent;
+  const rows = () => $$('.tb-row').map(node => node.dataset.id);
+  const pickRow = name => [...pop().querySelectorAll('.picker-item')].find(node => node.querySelector('.name').textContent === name).click();
+  (async () => {
+    const button = await until(() => $$('.rail-btn').find(node => node.getAttribute('aria-label')?.startsWith('任务')), 'rail');
+    button.click();
+    await until(() => $('.tb-page') && $$('.tb-row').length, 'page');
+    const side = box('.tb-side');
+    result.layout = { head: box('.tb-side-head').height, filter: box('.tb-filter-box').height, firstRow: box('.tb-row').top - side.top,
+      visible: $$('.tb-row').filter(node => node.getBoundingClientRect().bottom <= Math.min(window.innerHeight, $('.tb-list').getBoundingClientRect().bottom)).length };
+    result.label = label();
+    if (window.innerWidth < 1200) return;
+
+    // The popover: 全部任务, 无项目, the projects with tasks in the backend's order, the rest folded.
+    $('.tb-filter').click();
+    await until(pop, 'popover');
+    result.focused = document.activeElement === pop().querySelector('input');
+    result.items = items();
+    pickRow('其他项目（55）');
+    result.unfoldedCount = items().length;
+    result.stillOpen = Boolean(pop()) && document.activeElement === pop().querySelector('input');
+    const input = pop().querySelector('input');
+    type(input, 'BY');
+    result.search = items().map(item => item[0]);
+    type(input, 'zzzz');
+    result.noMatch = pop().querySelector('.picker-empty')?.textContent;
+
+    // Refreshes while it is open with a search typed: text, focus and the popover stay.
+    type(input, 'fram');
+    window.BOARD.tasks[0].progress.push({ at: new Date().toISOString(), by: 'codex-2', text: '新进展' });
+    await window.CF.taskboard.refresh();
+    await window.CF.taskboard.refresh(true);
+    result.refreshKept = [pop() === input.closest('.menu'), document.activeElement === input, input.value, items().length];
+
+    // Picking a project filters the list; a long name stays on one line, in full in the tooltip.
+    type(input, '');
+    pickRow('codex-zhchxiao123-explore');
+    await until(() => !pop(), 'closed');
+    result.longLabel = [label(), $('.tb-filter').title, box('.tb-filter-box').height, box('.tb-side-head').height, rows()];
+    $('.tb-filter').click();
+    await until(pop, 'popover again');
+    result.checkedRow = items().find(item => item[2])?.[0];
+    pickRow('pi');
+    result.pi = [label(), rows(), Boolean($('.tb-filter-x:not([hidden])'))];
+    // A task picked on the page keeps the filter.
+    $$('.tb-row')[1].click();
+    await until(() => window.CF.state.view.taskId === 'aaaaaaaaaa02', 'second task');
+    result.keptOnRow = label();
+    // ✕: back to 全部任务.
+    $('.tb-filter-x').click();
+    result.cleared = [label(), rows().length, Boolean($('.tb-filter-x:not([hidden])'))];
+
+    // Keyboard: ↓ then Enter picks 无项目; Esc closes; a click outside closes.
+    $('.tb-filter').click();
+    await until(pop, 'popover by keys');
+    const keys = pop().querySelector('input');
+    key(keys, 'ArrowDown');
+    key(keys, 'Enter');
+    await until(() => !pop(), 'picked by keys');
+    result.none = [label(), rows()];
+    $('.tb-filter').click();
+    await until(pop, 'popover to escape');
+    // The App's own Escape leaves the page (to the last chat); here it must not run.
+    const leave = window.CF.app.closeSettings;
+    let left = false;
+    window.CF.app.closeSettings = () => { left = true; };
+    key(pop().querySelector('input'), 'Escape');
+    await sleep(30);
+    window.CF.app.closeSettings = leave;
+    result.escaped = [!pop(), left, document.activeElement === $('.tb-filter')];
+    $('.tb-filter').click();
+    await until(pop, 'popover to click away');
+    await sleep(30);
+    document.querySelector('.tb-list').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    result.clickedAway = !pop();
+
+    // Opening the page again starts at 全部任务.
+    window.CF.app.go({ name: 'projects' });
+    await until(() => !$('.tb'), 'left');
+    $$('.rail-btn').find(node => node.getAttribute('aria-label')?.startsWith('任务')).click();
+    await until(() => $('.tb-page'), 'back');
+    result.reopened = label();
+
+    // 放到哪个项目: its own picker; the filter does not change; a note when the task leaves the filter.
+    $('.tb-filter').click();
+    await until(pop, 'popover for pi');
+    pickRow('pi');
+    $$('.tb-row')[0].click();
+    await until(() => window.CF.state.view.taskId === 'aaaaaaaaaa01' && $('.tb-project'), 'pi task');
+    $('.tb-project').click();
+    await until(pop, 'project picker');
+    result.placeTitle = pop().querySelector('.picker-title')?.textContent;
+    result.placeItems = items();
+    type(pop().querySelector('input'), 'remi');
+    result.placeSearch = items().map(item => item[0]);
+    pickRow('reminis');
+    await until(() => writes().length === 1 && !$('.tb-moved[hidden]'), 'moved');
+    result.place = writes()[0];
+    result.afterPlace = [label(), $('.tb-title').value, window.CF.state.view.taskId, $('.tb-moved').textContent, rows()];
+    $$('.tb-row')[0].click();
+    await until(() => window.CF.state.view.taskId !== 'aaaaaaaaaa01', 'other task');
+    result.noteGone = Boolean($('.tb-moved[hidden]'));
+
+    // 派发 with 60 projects: bounded, the task's own project right after 领航, a search, the right body.
+    $('.tb-filter-x').click();
+    $$('.tb-card.dispatches .btn').find(node => node.textContent.includes('派发')).click();
+    const sheet = await until(() => $('dialog.sheet[open]'), 'dialog');
+    const names = () => [...sheet.querySelectorAll('.tb-who-row .name')].map(node => node.textContent);
+    result.who = names();
+    result.whoChosen = sheet.querySelector('.tb-who-row.on .name')?.textContent;
+    result.sheetHeight = Math.round(sheet.getBoundingClientRect().height);
+    result.whoHeight = Math.round(sheet.querySelector('.tb-who-list').getBoundingClientRect().height);
+    const search = sheet.querySelector('.tb-who-input');
+    type(search, 'trellis');
+    result.whoSearch = [names(), sheet.querySelector('.tb-who-row.on .name')?.textContent];
+    key(search, 'ArrowDown');
+    result.whoKey = sheet.querySelector('.tb-who-row.on .name')?.textContent;
+    type(search, '会话');
+    result.whoConversations = names();
+    type(search, 'trellis');
+    [...sheet.querySelectorAll('.tb-who-row')][1].click();
+    sheet.querySelector('textarea').value = '交代';
+    [...sheet.querySelectorAll('.sheet-foot .btn')].find(node => node.textContent === '派出去').click();
+    await until(() => writes().length === 2 && !$('dialog.sheet[open]'), 'dispatch');
+    result.dispatch = writes()[1];
+  })().catch(error => { result.crash = String(error && error.stack || error); })
+    .finally(() => { document.getElementById('result').textContent = JSON.stringify(result); });
+}
+
+function page(dir, run = check, options = {}) {
   const index = readFileSync(join(ui, 'index.html'), 'utf8');
   const csp = /<meta http-equiv="Content-Security-Policy"[^>]*>/.exec(index)[0];
   const scripts = [...index.matchAll(/<script src="([^"]+)" defer><\/script>/g)].map(match => match[1]);
-  writeFileSync(join(dir, 'backend.js'), `(${backend})();`);
-  writeFileSync(join(dir, 'check.js'), `(${check})();`);
+  writeFileSync(join(dir, 'backend.js'), `(${backend})(${JSON.stringify(options)});`);
+  writeFileSync(join(dir, 'check.js'), `(${run})();`);
   writeFileSync(join(dir, 'page.html'), `<!DOCTYPE html><html><head><meta charset="utf-8">${csp}
 <base href="${pathToFileURL(ui).href}">
 <link rel="stylesheet" href="theme.css">
@@ -274,15 +440,23 @@ ${scripts.map(src => `<script src="${src}" defer></script>`).join('\n')}
   return join(dir, 'page.html');
 }
 
-test('任务 page in a real Chromium: rail count, groups, create, edit, tick, dispatch, and refreshes that keep what is typed', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, () => {
+/** Loads the App with the fake backend in a headless Chromium of the given size; answers what `run` left. */
+function drive(run, options, size = '1440,900') {
   const dir = mkdtempSync(join(tmpdir(), 'cf-taskboard-'));
   try {
-    const dom = execFileSync(binary, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--window-size=1440,900',
-      '--virtual-time-budget=30000', '--dump-dom', pathToFileURL(page(dir)).href], { encoding: 'utf8', timeout: 110000, stdio: ['ignore', 'pipe', 'ignore'] });
+    const dom = execFileSync(binary, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--window-size=' + size,
+      '--virtual-time-budget=30000', '--dump-dom', pathToFileURL(page(dir, run, options)).href], { encoding: 'utf8', timeout: 110000, stdio: ['ignore', 'pipe', 'ignore'] });
     const json = /<pre id="result">([\s\S]*?)<\/pre>/.exec(dom)?.[1];
     assert.ok(json, 'the page left no result');
     const result = JSON.parse(json.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
     assert.equal(result.crash, undefined, result.crash);
+    return result;
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test('任务 page in a real Chromium: rail count, groups, create, edit, tick, dispatch, and refreshes that keep what is typed', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, () => {
+  {
+    const result = drive(check, {});
 
     // The rail: 任务 right after 对话, counting the two tasks waiting for a decision.
     const labels = result.rail.map(label => label.split(/[：（]/)[0]);
@@ -304,8 +478,8 @@ test('任务 page in a real Chromium: rail count, groups, create, edit, tick, di
     assert.deepEqual(result.goal, { method: 'PUT', path: 'taskboard/aaaaaaaaaa01', body: { goal: '## 新目标\n- 一条' } });
     assert.match(result.goalShown, /<h2>新目标<\/h2><ul><li>一条<\/li><\/ul>/);
 
-    assert.deepEqual(result.targets, ['领航', 'p · a', 'p · b']);
-    assert.deepEqual(result.conversations, ['或者派给已有的会话…', '会话一 · p']);
+    assert.deepEqual(result.targets, ['领航', 'p · a', 'p · b', '会话：会话一p']);
+    assert.equal(result.chosen, '领航');
     assert.equal(result.brief, '**修复双端消息时间**\n\n## 新目标\n- 一条');
     assert.match(result.sheetText, /读任务、写进展、勾验收标准、交回结果/);
     assert.match(result.sheetText, /状态还是由你来改/);
@@ -348,5 +522,68 @@ test('任务 page in a real Chromium: rail count, groups, create, edit, tick, di
     assert.deepEqual(result.discarded, { tag: '独立分支', line: null, changes: null, note: null, buttons: ['打开对话'] });
     assert.equal(result.discardedResult, '改动已丢弃，分支删掉了');
     assert.deepEqual(result.opened, { name: 'chat', conversationId: 'c21', projectId: 'p' });
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+test('任务 page with 60 projects: a one-line filter with a searchable popover, 放到哪个项目, and a bounded dispatch list', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 240000 }, () => {
+  const busy = [['pi', '3'], ['by-framework-python-trellis', '2'], ['codex-zhchxiao123-explore', '2'], ['reminis', '1'], ['zeta-app', '1']];
+  const stems = ['byclaw-harness', 'dsh-devflow-plugins', 'app', 'by-framework-java', 'x', 'littlewhen-mobile-ios-share-extension', 'deepseek', 'muse', 'ops', 'k'];
+  const rest = Array.from({ length: 55 }, (_, at) => stems[at % stems.length] + '-' + (at + 1)).sort();
+  const all = [...busy.map(item => item[0]), ...rest];
+
+  // At 1100 wide the filter is still one line.
+  const narrow = drive(checkMany, { many: true }, '1100,800');
+  assert.ok(narrow.layout.head <= 40 && narrow.layout.filter <= 40, JSON.stringify(narrow.layout));
+  assert.equal(narrow.label, '全部任务');
+
+  const result = drive(checkMany, { many: true });
+  // One line on top; the tasks start right under it, and at least six show without scrolling.
+  assert.ok(result.layout.head <= 40 && result.layout.filter <= 40, JSON.stringify(result.layout));
+  assert.ok(result.layout.firstRow <= 200, JSON.stringify(result.layout));
+  assert.ok(result.layout.visible >= 6, JSON.stringify(result.layout));
+  assert.equal(result.label, '全部任务');
+
+  assert.equal(result.focused, true);
+  assert.deepEqual(result.items, [['全部任务', '11', '✓'], ['无项目', '2', ''], ...busy.map(([name, count]) => [name, count, '']), ['其他项目（55）', '展开', '']]);
+  assert.equal(result.unfoldedCount, 2 + 5 + 1 + 55);
+  assert.equal(result.stillOpen, true);
+  assert.deepEqual(result.search, all.filter(name => name.includes('by')));
+  assert.ok(result.search.length >= 3 && result.search.includes('by-framework-python-trellis'));
+  assert.equal(result.noMatch, '没有匹配的项目');
+  assert.deepEqual(result.refreshKept, [true, true, 'fram', all.filter(name => name.includes('fram')).length]);
+
+  assert.deepEqual(result.longLabel, ['项目：codex-zhchxiao123-explore', '项目：codex-zhchxiao123-explore', result.longLabel[2], result.longLabel[3], ['aaaaaaaaaa06', 'aaaaaaaaaa07']]);
+  assert.ok(result.longLabel[2] <= 40 && result.longLabel[3] <= 40, JSON.stringify(result.longLabel));
+  assert.equal(result.checkedRow, 'codex-zhchxiao123-explore');
+  assert.deepEqual(result.pi, ['项目：pi', ['aaaaaaaaaa01', 'aaaaaaaaaa02', 'aaaaaaaaaa03'], true]);
+  assert.equal(result.keptOnRow, '项目：pi');
+  assert.deepEqual(result.cleared, ['全部任务', 11, false]);
+  assert.deepEqual(result.none, ['无项目', ['aaaaaaaaaa11', 'aaaaaaaaaa10']]);
+  // Esc closes the popover alone: the page stays, focus goes back to the control.
+  assert.deepEqual(result.escaped, [true, false, true]);
+  assert.equal(result.clickedAway, true);
+  assert.equal(result.reopened, '全部任务');
+
+  assert.equal(result.placeTitle, '放到哪个项目');
+  assert.deepEqual(result.placeItems.map(item => item[0]), ['无项目', ...all]);
+  assert.deepEqual(result.placeItems.filter(item => item[2]).map(item => item[0]), ['pi']);
+  assert.deepEqual(result.placeSearch, ['reminis']);
+  assert.deepEqual(result.place, { method: 'PUT', path: 'taskboard/aaaaaaaaaa01', body: { project: 'reminis' } });
+  assert.deepEqual(result.afterPlace, ['项目：pi', '修复双端消息时间', 'aaaaaaaaaa01', '已移到 reminis，当前筛选里看不到它', ['aaaaaaaaaa02', 'aaaaaaaaaa03']]);
+  assert.equal(result.noteGone, true);
+
+  // The selected task is in pi: its accounts come right after 领航, then the others in the backend's order, the conversations last.
+  const others = [...all].sort().filter(name => name !== 'pi');
+  assert.deepEqual(result.who.slice(0, 3), ['领航', 'pi · claude-a', 'pi · codex-b']);
+  assert.deepEqual(result.who.slice(3, 5), [others[0] + ' · claude-a', others[0] + ' · codex-b']);
+  assert.deepEqual(result.who.slice(-2), ['会话：会话一', '会话：未命名对话']);
+  assert.equal(result.who.length, 1 + 120 + 2);
+  assert.equal(result.whoChosen, '领航');
+  assert.ok(result.whoHeight <= 270, 'the list scrolls inside: ' + result.whoHeight);
+  assert.ok(result.sheetHeight <= 760, 'the dialog stays bounded: ' + result.sheetHeight);
+  assert.deepEqual(result.whoSearch, [['by-framework-python-trellis · claude-a', 'by-framework-python-trellis · codex-b'], 'by-framework-python-trellis · claude-a']);
+  assert.equal(result.whoKey, 'by-framework-python-trellis · codex-b');
+  assert.deepEqual(result.whoConversations, ['会话：会话一', '会话：未命名对话']);
+  assert.deepEqual(result.dispatch, { method: 'POST', path: 'taskboard/aaaaaaaaaa02/dispatch',
+    body: { target: { kind: 'account', project: 'by-framework-python-trellis', account: 'codex-b' }, brief: '交代', branch: true } });
 });

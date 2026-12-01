@@ -158,7 +158,7 @@ class TaskNote {
 
 class Task {
   Task({required this.id, required this.title, required this.project, required this.status, required this.goal, required this.standard,
-      required this.done, required this.all, required this.dispatches, required this.progress, required this.log, required this.updatedAt, this.fromLead = false, this.fromSchedule = false, this.scheduleId = ''});
+      required this.done, required this.all, required this.dispatches, required this.progress, required this.log, required this.createdAt, required this.updatedAt, this.fromLead = false, this.fromSchedule = false, this.scheduleId = ''});
   factory Task.fromJson(Map<String, dynamic> json) {
     final checked = asMap(json['checked']);
     return Task(
@@ -167,7 +167,7 @@ class Task {
       dispatches: parseList(json['dispatches'], TaskDispatch.fromJson),
       progress: parseList(json['progress'], (item) => TaskNote(at: _time(item['at']), by: _text(item['by']), text: _text(item['text']))),
       log: parseList(json['log'], (item) => TaskNote(at: _time(item['at']), by: _text(item['by']), text: _text(item['what']))),
-      updatedAt: _time(json['updatedAt']), fromLead: json['source'] == 'lead', fromSchedule: json['source'] == 'schedule', scheduleId: _text(json['scheduleId']),
+      createdAt: _time(json['createdAt']), updatedAt: _time(json['updatedAt']), fromLead: json['source'] == 'lead', fromSchedule: json['source'] == 'schedule', scheduleId: _text(json['scheduleId']),
     );
   }
   final String id, title, project, goal, standard;
@@ -177,7 +177,7 @@ class Task {
   /// Oldest first, as the backend keeps them.
   final List<TaskDispatch> dispatches;
   final List<TaskNote> progress, log;
-  final DateTime updatedAt;
+  final DateTime createdAt, updatedAt;
   /// 领航 created it (在领航里建的).
   final bool fromLead;
   /// A run of a 定时 item created it (定时跑的); [scheduleId] names the item.
@@ -200,32 +200,61 @@ class TaskTargets {
   final List<({String id, List<String> accounts})> projects;
   final List<({String id, String name, String projectId})> conversations;
 
-  /// Every target, in the order the dispatch sheet lists them, with its label.
-  List<({DispatchTarget target, String label})> get all => [
+  /// Every target, in the order the dispatch sheet lists them for a task in [project], with its label:
+  /// 领航, the accounts of the task's own project, the other projects' accounts, then conversations.
+  List<({DispatchTarget target, String label})> forTask(String project) => [
         if (lead) (target: const LeadTarget(), label: '领航'),
-        for (final project in projects)
-          for (final account in project.accounts) (target: AccountTarget(project.id, account), label: '${project.id} · $account'),
+        for (final item in [...projects.where((item) => item.id == project), ...projects.where((item) => item.id != project)])
+          for (final account in item.accounts) (target: AccountTarget(item.id, account), label: '${item.id} · $account'),
         for (final conversation in conversations) (target: ConversationTarget(conversation.id), label: '会话：${conversation.name}'),
       ];
 }
 
+/// What the task list shows: every task ([all]), those without a project ([none]), or one project's.
+class TaskFilter {
+  const TaskFilter._(this.project);
+  static const all = TaskFilter._(null);
+  static const none = TaskFilter._('');
+  /// The tasks of [id]; '' is [none].
+  const TaskFilter.project(String id) : project = id;
+  /// null: every task.
+  final String? project;
+  bool matches(Task task) => project == null || task.project == project;
+  /// The list's pill: 全部任务, 无项目 or 项目：name.
+  String get label => switch (project) { null => '全部任务', '' => '无项目', final name => '项目：$name' };
+  @override
+  bool operator ==(Object other) => other is TaskFilter && other.project == project;
+  @override
+  int get hashCode => project.hashCode;
+}
+
+/// A project as the user reads it: '' is 无项目.
+String projectName(String project) => project.isEmpty ? '无项目' : project;
+
+/// Whether a search box's [query] picks [text]: a case-insensitive substring; an empty query picks everything.
+bool matchesSearch(String text, String query) => text.toLowerCase().contains(query.trim().toLowerCase());
+
 class TaskBoard {
-  TaskBoard({required this.tasks, required this.targets});
-  factory TaskBoard.fromJson(Map<String, dynamic> json) => TaskBoard(tasks: parseList(json['tasks'], Task.fromJson), targets: TaskTargets.fromJson(asMap(json['targets'])));
+  TaskBoard({required this.tasks, required this.targets, this.projects = const [], this.noProject = 0});
+  factory TaskBoard.fromJson(Map<String, dynamic> json) => TaskBoard(
+        tasks: parseList(json['tasks'], Task.fromJson), targets: TaskTargets.fromJson(asMap(json['targets'])),
+        projects: parseList(json['projects'], (item) => (id: _text(item['id']), tasks: _int(item['tasks']))), noProject: _int(json['noProject']));
   final List<Task> tasks;
   final TaskTargets targets;
+  /// The project filter's list as the backend counted and ordered it (projects with tasks first, most first, then the rest by name).
+  /// The App shows it as given; a change made here is counted at the next read.
+  final List<({String id, int tasks})> projects;
+  /// Tasks without a project, as the backend counted them.
+  final int noProject;
 
   /// The home badge: how many wait for the user to decide.
   int get deciding => count(TaskStatus.decide);
   int count(TaskStatus status) => tasks.where((item) => item.status == status).length;
 
-  /// Projects to filter by: those tasks can be dispatched in, then any other a task names.
-  List<String> get projects => {for (final project in targets.projects) project.id, for (final task in tasks) if (task.project.isNotEmpty) task.project}.toList();
-
   /// The list's groups: 等你决定, 卡住了, 进行中, 待开始, then 定时跑的 (the tasks 定时 runs made that do not need the user), 已完成, 已放弃.
-  /// Each newest-updated first. [project] '' is 全部.
-  List<TaskGroup> groups({String project = ''}) {
-    final shown = tasks.where((item) => project.isEmpty || item.project == project).toList()..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+  /// Each newest-updated first; [filter] narrows them to a project (or to none).
+  List<TaskGroup> groups({TaskFilter filter = TaskFilter.all}) {
+    final shown = tasks.where(filter.matches).toList()..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     // A 定时 run's task sits in 定时跑的 unless it needs the user (等你决定, 卡住了): then it is listed with the others.
     bool inRuns(Task item) => item.fromSchedule && item.status != TaskStatus.decide && item.status != TaskStatus.stuck;
     final byStatus = shown.where((item) => !inRuns(item)).toList();
@@ -242,10 +271,12 @@ class TaskBoard {
   /// The board with [task] put in place of its old self (or first, when new).
   TaskBoard put(Task task) {
     final index = tasks.indexWhere((item) => item.id == task.id);
-    return TaskBoard(tasks: index < 0 ? [task, ...tasks] : ([...tasks]..[index] = task), targets: targets);
+    return _with(index < 0 ? [task, ...tasks] : ([...tasks]..[index] = task));
   }
 
-  TaskBoard without(String id) => TaskBoard(tasks: tasks.where((item) => item.id != id).toList(), targets: targets);
+  TaskBoard without(String id) => _with(tasks.where((item) => item.id != id).toList());
+
+  TaskBoard _with(List<Task> tasks) => TaskBoard(tasks: tasks, targets: targets, projects: projects, noProject: noProject);
 }
 
 /// A group of the task list: a status, or 定时跑的 ([status] null).

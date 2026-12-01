@@ -1,8 +1,9 @@
 // Development preview: runs a backend against a fake Docker with sample
 // accounts, projects and conversations, and serves the renderer in a normal
 // browser with an HTTP transport in place of Electron's preload.
-//   node scripts/preview.mjs [port] [--lead]
+//   node scripts/preview.mjs [port] [--lead] [--many]
 // --lead: 领航 is started, with a scripted stand-in for the system model.
+// --many: about 60 projects (stopped), a few of them with tasks, for the 任务 page's project filter.
 import { readFile } from 'node:fs/promises';
 import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -15,7 +16,7 @@ import { environment, lastTurn, systemModel, until } from '../test/helpers.mjs';
 const ui = fileURLToPath(new URL('../ui/', import.meta.url));
 
 /** Starts the demo backend and UI server; resolves to { url, close }. */
-export async function startPreview(port = 5173, { lead = false } = {}) {
+export async function startPreview(port = 5173, { lead = false, many = false } = {}) {
 const env = await environment({
   bins: { agy: fakeAgy, claude: fakeClaude, codex: fakeCodex },
   containers: {},
@@ -41,6 +42,14 @@ for (const [name, accounts, start] of [['coderfleet', ['claude-work', 'codex-tea
   if (result.body.operation) started.push(result.body.operation.id);
 }
 for (const id of started) await until(() => env.get('operations/' + id), value => value.body.status !== 'running', 'start');
+if (many) {
+  const stems = ['codex-zhchxiao123-explore', 'by-framework-python-trellis', 'pi', 'byclaw-harness', 'dsh-devflow-plugins', 'by-framework-java', 'littlewhen-mobile-ios-share-extension', 'deepseek-harness', 'muse', 'ops'];
+  for (let at = 0; at < 57; at++) {
+    const name = at < stems.length ? stems[at] : stems[at % stems.length] + '-' + at;
+    const result = await env.post('projects', { name, accounts: [at % 2 ? 'codex-team' : 'claude-work'], path: env.project, start: false });
+    if (result.status >= 300) throw new Error(name + ': ' + result.body.error);
+  }
+}
 // The fake Docker is asked whether an added account's directory is in the container.
 {
   const { readFileSync, writeFileSync } = await import('node:fs');
@@ -158,6 +167,12 @@ await say('coderfleet', ['请运行检查并修复'], 'claude-work');
   make({ title: '写周报模板' });
   make({ title: '发布流程写进 RELEASING.md', project: 'coderfleet', standard: '- [x] 写清 `release.sh` 做了什么\n- [x] 我读过一遍' }, 'done');
   make({ title: '试用 Hermes 账号', standard: '' }, 'dropped');
+  if (many) {
+    make({ title: '把探索分支的结论写进文档', project: 'codex-zhchxiao123-explore', goal: '三条结论，各一段。' }, 'doing');
+    make({ title: 'trellis 接口改成异步', project: 'by-framework-python-trellis' }, 'decide');
+    make({ title: 'pi 的构建脚本', project: 'pi' });
+    make({ title: '问一下发布时间' });
+  }
   // The latest change: it opens first.
   board.setStatus(time.id, 'decide');
 }
@@ -235,7 +250,7 @@ return {
 }
 
 if (process.argv[1] && import.meta.url === new URL('file://' + process.argv[1]).href) {
-  const preview = await startPreview(Number(process.argv.slice(2).find(value => /^\d+$/.test(value)) || 5173), { lead: process.argv.includes('--lead') });
+  const preview = await startPreview(Number(process.argv.slice(2).find(value => /^\d+$/.test(value)) || 5173), { lead: process.argv.includes('--lead'), many: process.argv.includes('--many') });
   console.log('Preview on ' + preview.url);
   process.on('SIGINT', async () => { await preview.close(); process.exit(0); });
   await sleep(2 ** 31 - 1);
