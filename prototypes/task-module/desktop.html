@@ -28,7 +28,6 @@ body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; b
 .new input { flex: 1; border: 0; outline: none; background: none; min-width: 0; }
 .side-scroll { flex: 1; overflow-y: auto; padding: 0 8px 16px; }
 .side .sec { padding: 14px 8px 4px; }
-.side .sec.fold { cursor: pointer; }
 .trow { display: block; width: 100%; padding: 9px 10px; border-radius: 10px; }
 .trow:hover { background: var(--hover); }
 .trow.sel { background: var(--surface); box-shadow: 0 0 0 1px var(--line-strong), 0 1px 2px rgba(20,28,45,.05); }
@@ -36,7 +35,6 @@ body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; b
 .trow .tt { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trow .l2 { display: flex; align-items: center; gap: 8px; margin-top: 3px; font-size: 12.5px; color: var(--text-2); }
 .trow .l2 .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.trow .l2 .what.red { color: var(--red); }
 .trow.done .tt, .trow.dropped .tt { font-weight: 500; color: var(--text-3); }
 .main { min-width: 0; min-height: 0; overflow-y: auto; }
 .page { max-width: 1040px; margin: 0 auto; padding: 22px 32px 60px; }
@@ -45,33 +43,15 @@ body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; b
 .title-input:hover { background: var(--hover); }
 .title-input:focus { outline: none; background: var(--surface); box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft); }
 .status-btn { display: inline-flex; align-items: center; gap: 2px; }
-.meta { display: flex; align-items: center; gap: 10px; color: var(--text-3); font-size: 12.5px; margin-top: 6px; flex-wrap: wrap; }
+.meta { display: flex; align-items: center; gap: 10px; color: var(--text-3); font-size: 12.5px; margin: 6px 0 18px; flex-wrap: wrap; }
 .meta .link { color: var(--text-2); border-radius: 6px; padding: 1px 6px; box-shadow: inset 0 0 0 1px var(--line-strong); }
 .meta .bar-prog { width: 120px; }
-.nextbox { margin: 16px 0 12px; padding: 14px 16px; border-radius: 14px; background: var(--surface); box-shadow: var(--shadow-card); display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; align-items: center; }
-.nextbox.decide { box-shadow: 0 0 0 1px rgba(217,119,6,.35), var(--shadow-card); }
-.nextbox.stuck { box-shadow: 0 0 0 1px rgba(229,72,77,.35), var(--shadow-card); }
-.nextbox .k { font-size: 12px; color: var(--text-3); }
-.nextbox .who-btn { display: inline-flex; align-items: center; gap: 4px; }
-.plain { width: 100%; border: 0; border-radius: 8px; padding: 4px 6px; margin-left: -6px; background: none; font-size: 15px; font-weight: 600; }
-.plain:hover { background: var(--hover); }
-.plain:focus { outline: none; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--accent); }
-.plain.red { color: var(--red); font-size: 13.5px; font-weight: 500; }
-.acts { display: flex; gap: 8px; justify-content: flex-end; margin-bottom: 14px; }
 .grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 18px; }
 .box { background: var(--surface); border-radius: 14px; box-shadow: var(--shadow-card); padding: 12px 14px; margin-bottom: 18px; }
-.box h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 13px; color: var(--text-3); font-weight: 600; }
+.box h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 13px; color: var(--text-3); font-weight: 600; }
 .box h3 .sp { flex: 1; }
-.box textarea.plain { font-size: 14px; font-weight: 400; resize: vertical; min-height: 60px; }
-.crit .ctext { flex: 1; min-width: 0; font-size: 14px; font-weight: 400; }
-.crit .tools { display: flex; gap: 2px; opacity: 0; }
-.crit:hover .tools, .crit:focus-within .tools { opacity: 1; }
-.tool { width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; color: var(--text-3); }
-.tool:hover { background: var(--hover); color: var(--text); }
-.add-crit { display: flex; align-items: center; gap: 10px; padding-top: 6px; color: var(--text-3); }
-.add-crit input { flex: 1; border: 0; outline: none; background: none; padding: 4px 0; }
 .modal-back { position: fixed; inset: 0; background: rgba(20,28,45,.28); display: grid; place-items: center; z-index: 40; }
-.modal { width: min(440px, calc(100vw - 40px)); background: var(--canvas); border-radius: 16px; box-shadow: var(--shadow-lg); padding: 18px 20px; }
+.modal { width: min(540px, calc(100vw - 40px)); max-height: calc(100vh - 80px); overflow: auto; background: var(--canvas); border-radius: 16px; box-shadow: var(--shadow-lg); padding: 18px 20px; }
 .modal h2 { margin: 0 0 6px; font-size: 17px; }
 .modal p { color: var(--text-2); margin: 0 0 12px; }
 .modal .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
@@ -86,7 +66,7 @@ body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; b
 </style>
 </head>
 <body>
-<div class="proto-bar"><b>原型</b> 独立任务模块 · 假数据，不连后端 · 桌面端<span class="sp"></span><button data-act="reset">重置演示</button><a href="index.html">试用说明</a></div>
+<div class="proto-bar"><b>原型</b> 独立任务模块 · 假数据，不连后端 · 桌面端<span class="sp"></span><button data-act="lead-create" title="模拟你在领航里说「帮我建个任务」">模拟：在领航里建任务 ▸</button><button data-act="reset">重置演示</button><a href="index.html">试用说明</a></div>
 <div class="app">
   <header class="winbar" id="winbar"></header>
   <nav class="rail" id="rail" aria-label="主导航"></nav>
@@ -95,157 +75,148 @@ body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; b
 <div id="layer"></div>
 <script src="shared.js"></script>
 <script>
-const { esc, icon } = TM;
+const { esc, icon, md } = TM;
 const $ = sel => document.querySelector(sel);
-let project = '';           // list filter
-const unfolded = new Set(); // folded groups the user opened
-let layer = null;           // { kind, ... } for a modal or a menu
-let pending = false;        // a render waits until the field being edited loses focus
+let project = '';
+const unfolded = new Set();
+let layer = null;              // a dialog or a menu
+const open = new Set();        // Markdown parts being edited: 'goal' | 'standard'
 
 const selected = () => location.hash.replace(/^#/, '').split('/')[1] || '';
-const go = id => { location.hash = 'task/' + id; };
-const editing = () => document.activeElement && document.activeElement.matches('[data-edit]');
+const go = id => { open.clear(); location.hash = 'task/' + id; };
 
-/** Re-render without throwing away what is being typed: while a field has focus, wait for it to lose focus. */
-function render() {
-  if (editing()) { pending = true; renderSide(); return; }
-  pending = false;
-  renderChrome(); renderSide(); renderMain(); renderLayer();
-}
-document.addEventListener('focusout', () => setTimeout(() => { if (pending && !editing()) render(); }, 0));
+function render() { renderChrome(); renderSide(); renderMain(); renderLayer(); }
 
 function renderChrome() {
-  const t = TM.task(selected());
+  const t = TM.task(selected()), n = TM.waitingCount();
   $('#winbar').innerHTML = `<button class="wb-btn" title="后退" onclick="history.back()">${icon('back', 16)}</button><span class="sp"></span><span class="t">${t ? esc(t.title) : '任务'}</span><span class="sp"></span>`;
-  const n = TM.waitingCount();
   const b = (ic, label, on, extra = '') => `<button class="rail-btn${on ? ' on' : ''}${extra}" title="${label}" aria-label="${label}" ${on ? '' : 'data-act="other"'}>${icon(ic, 18)}${on && n ? `<span class="rail-count">${n}</span>` : ''}</button>`;
   $('#rail').innerHTML = b('spark', '领航', false, ' lead') + b('home', '对话', false) + b('tasks', '任务：' + n + ' 件等你决定', true) + b('clock', '定时', false) + b('folder', '项目', false) + b('user', '账号', false) + b('sliders', '通用', false) + '<span class="rail-space"></span>' + b('device', '这台电脑', false);
 }
 
 function renderSide() {
-  const keep = $('#new-title');
-  const draft = keep ? keep.value : '', hadFocus = keep && document.activeElement === keep;
-  const groups = TM.grouped(project);
-  const row = t => { const p = TM.progress(t);
-    const line = t.status === 'stuck' ? `<span class="what red">卡在：${esc(t.stuck)}</span>` : `<span class="what">${t.next ? esc(t.next) : '<span style="color:var(--text-3)">还没写下一步</span>'}</span>`;
+  const row = t => { const p = TM.progress(t), closed = t.status === 'done' || t.status === 'dropped', last = TM.lastProgress(t);
     return `<button class="trow ${t.status}${t.id === selected() ? ' sel' : ''}" data-open="${t.id}">
       <div class="l1"><span class="tt">${esc(t.title)}</span>${p.all ? `<span class="prog">${p.done}/${p.all}</span>` : ''}</div>
-      ${t.status === 'done' || t.status === 'dropped' ? '' : `<div class="l2">${line}${TM.staleTag(t)}${TM.whoChip(t.who)}</div>`}</button>`; };
-  $('#side').innerHTML = `<div class="side-top"><h2>任务</h2>
-      <label class="new">${icon('plus', 15)}<input id="new-title" placeholder="新任务：写个标题，回车建好" value="${esc(draft)}"></label>
+      ${closed ? '' : `<div class="l2"><span class="what">${last ? esc(TM.plain(last.text)) : '<span style="color:var(--text-3)">还没有进展</span>'}</span>${TM.dispatchTag(t)}</div>`}</button>`; };
+  TM.redraw($('#side'), `<div class="side-top"><h2>任务</h2>
+      <label class="new">${icon('plus', 15)}<input id="new-title" data-keep="new-title" placeholder="新任务：写个主题，回车建好"></label>
       <div class="chips"><button class="chip${!project ? ' on' : ''}" data-project="">全部</button>${TM.PROJECTS.map(p => `<button class="chip${project === p ? ' on' : ''}" data-project="${p}">${p}</button>`).join('')}</div></div>
-    <div class="side-scroll">${groups.map(g => {
-      if (g.folded) { const open = unfolded.has(g.key); return !g.items.length ? '' : `<button class="sec fold ${g.key}" data-fold="${g.key}">${icon(open ? 'down' : 'chevron', 12)} ${g.label} <span class="n">${g.items.length}</span></button>${open ? g.items.map(row).join('') : ''}`; }
+    <div class="side-scroll">${TM.grouped(project).map(g => {
+      if (g.folded) { const o = unfolded.has(g.key); return !g.items.length ? '' : `<button class="sec ${g.key}" data-fold="${g.key}">${icon(o ? 'down' : 'chevron', 12)} ${g.label} <span class="n">${g.items.length}</span></button>${o ? g.items.map(row).join('') : ''}`; }
       if (!g.items.length && (g.key === 'doing' || g.key === 'todo')) return '';
       return `<div class="sec ${g.key}">${g.label} <span class="n">${g.items.length}</span></div>${g.items.length ? g.items.map(row).join('') : `<div class="empty" style="padding:2px 10px">没有${g.label}的任务</div>`}`;
-    }).join('')}</div>`;
-  if (hadFocus) { const el = $('#new-title'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+    }).join('')}</div>`);
+}
+
+/** A Markdown part: rendered, or (when open) a plain textarea with 保存 / 取消. */
+function part(t, field, title, extra = '') {
+  const editing = open.has(field);
+  const body = editing
+    ? `<textarea class="editor" data-keep="ed-${field}" placeholder="随便写，支持 Markdown：标题、列表、- [ ] 勾选、**粗体**、\`代码\`、链接">${esc(t[field])}</textarea>
+       <div class="ed-foot"><span class="hint-line">Markdown，格式随意 · ⌘/Ctrl+Enter 保存</span><button class="btn sm" data-act="ed-cancel" data-f="${field}">取消</button><button class="btn sm ink" data-act="ed-save" data-f="${field}">保存</button></div>`
+    : (t[field].trim() ? `<div class="md">${md(t[field], field === 'standard')}</div>` : `<div class="md-empty">还没写。点「编辑」随便写。</div>`);
+  return `<div class="box" id="sec-${field}"><h3>${title}${extra}<span class="sp"></span>${editing ? '' : `<button class="btn sm ghost" data-act="ed-open" data-f="${field}">${icon('edit', 13)} 编辑</button>`}</h3>${body}</div>`;
 }
 
 function renderMain() {
   const t = TM.task(selected());
-  if (!t) { $('#main').innerHTML = '<div class="blank">选一个任务，或者在左边写个标题新建一个</div>'; return; }
-  const p = TM.progress(t), open = TM.OPEN.includes(t.status);
-  $('#main').innerHTML = `<div class="page">
-    <div class="head"><input class="title-input" data-edit="title" value="${esc(t.title)}" aria-label="标题">
-      <button class="status-btn" data-act="status-menu" ${open ? '' : 'disabled'} title="改状态">${TM.pill(t.status)}${open ? `<span style="color:var(--text-3)">${icon('down', 13)}</span>` : ''}</button></div>
+  if (!t) { TM.redraw($('#main'), '<div class="blank">选一个任务，或者在左边写个主题新建一个</div>'); return; }
+  const p = TM.progress(t);
+  TM.redraw($('#main'), `<div class="page">
+    <div class="hint-line">主题</div>
+    <div class="head"><input class="title-input" data-keep="title-${t.id}" value="${esc(t.title)}" aria-label="主题">
+      <button class="status-btn" data-act="status-menu" title="改状态">${TM.pill(t.status)}<span style="color:var(--text-3)">${icon('down', 13)}</span></button></div>
     <div class="meta"><button class="link" data-act="project-menu">${t.project ? esc(t.project) : '没有项目'} ▾</button>
-      <span>建于 ${TM.when(t.created)} · 更新于 ${TM.when(t.updated)}</span>
-      ${p.all ? `<span class="bar-prog"><i style="width:${p.done / p.all * 100}%"></i></span><span>完成标准 ${p.done}/${p.all}</span>` : ''}${TM.staleTag(t)}</div>
-    ${t.status === 'done' ? `<div class="notice done" style="margin-top:14px">${icon('check', 15)}<span>已完成。需要接着做就「重新打开」。</span></div>` : ''}
-    ${t.status === 'dropped' ? `<div class="notice" style="margin-top:14px">已放弃。可以「重新打开」，或者删掉它。</div>` : ''}
-    ${open ? `<div class="nextbox ${t.status}">
-      <div><div class="k">下一步</div><input class="plain" data-edit="next" placeholder="接下来做什么？" value="${esc(t.next)}"></div>
-      <div><div class="k">谁来做</div><button class="who-btn" data-act="who-menu">${TM.whoChip(t.who)}<span style="color:var(--text-3)">${icon('down', 13)}</span></button></div>
-      ${t.status === 'stuck' ? `<div style="grid-column:1/-1"><div class="k">卡在哪（必填）</div><input class="plain red" data-edit="stuck" value="${esc(t.stuck)}"></div>` : ''}
-    </div>` : ''}
-    <div class="acts">${open ? `<button class="btn ghost" data-act="drop">放弃</button><button class="btn ink" data-act="complete">${icon('check', 14)} 完成</button>`
-      : `${t.status === 'dropped' ? `<button class="btn danger" data-act="remove">${icon('trash', 14)} 删除</button>` : ''}<button class="btn" data-act="reopen">重新打开</button>`}</div>
+      <span>建于 ${TM.when(t.created)} · 更新于 ${TM.when(t.updated)}</span>${TM.sourceTag(t)}
+      ${p.all ? `<span class="bar-prog"><i style="width:${p.done / p.all * 100}%"></i></span><span>验收 ${p.done}/${p.all}</span>` : ''}</div>
     <div class="grid"><div>
-      <div class="box"><h3>目标</h3><textarea class="plain" data-edit="goal" rows="2" placeholder="做成什么样？">${esc(t.goal)}</textarea></div>
-      <div class="box"><h3>完成标准 <span style="font-weight:500">${p.done}/${p.all}</span></h3>
-        ${t.criteria.map((k, i) => `<div class="crit${k.done ? ' done' : ''}"><button class="box-check${k.done ? ' on' : ''}" data-act="toggle" data-k="${k.id}" aria-label="${k.done ? '取消勾选' : '勾选'}">${k.done ? icon('check', 12) : ''}</button>
-          <input class="plain ctext" data-edit="crit" data-k="${k.id}" value="${esc(k.text)}">
-          <span class="tools"><button class="tool" data-act="up" data-k="${k.id}" title="上移" ${i ? '' : 'disabled'}>${icon('up', 13)}</button><button class="tool" data-act="down" data-k="${k.id}" title="下移" ${i < t.criteria.length - 1 ? '' : 'disabled'}>${icon('down', 13)}</button><button class="tool" data-act="del-crit" data-k="${k.id}" title="删除">${icon('x', 13)}</button></span></div>`).join('') || '<div class="empty">还没有完成标准。可以不写；写了就能看进度。</div>'}
-        <label class="add-crit">${icon('plus', 15)}<input id="add-crit" placeholder="加一条标准，回车"></label></div>
+      ${part(t, 'goal', '目标')}
+      ${part(t, 'standard', '验收标准', p.all ? ` <span style="font-weight:500">${p.done}/${p.all}</span>` : '')}
     </div><div>
-      <div class="box"><h3>记录 <span class="sp"></span><span style="font-weight:400;font-size:12px">只追加，不能改</span></h3>
-        <ul class="log">${[...t.log].reverse().map(e => `<li><span class="t">${TM.when(e.at)}</span><span class="by">${esc(e.by)}</span><span>${esc(e.what)}</span></li>`).join('')}</ul></div>
-    </div></div></div>`;
+      <div class="box" id="sec-dispatch"><h3>派发<span class="sp"></span><button class="btn sm" data-act="dispatch">${icon('send', 13)} 派发</button></h3>${TM.dispatchList(t)}</div>
+      <div class="box" id="sec-progress"><h3>进展<span class="sp"></span><span style="font-weight:400;font-size:12px">执行者在做的过程中汇报</span></h3>${TM.progressList(t)}</div>
+      <div class="box" id="sec-log"><h3>记录 <span class="sp"></span><span style="font-weight:400;font-size:12px">自动记下，不能改</span></h3>${TM.logList(t)}</div>
+    </div></div></div>`);
 }
 
-/* ── Menus and dialogs ─────────────────────────────────────── */
 function renderLayer() {
   const L = $('#layer'); const t = TM.task(selected());
   if (!layer || !t) { L.innerHTML = ''; return; }
   const menu = items => `<div class="menu-back" data-act="close"></div><div class="menu" style="left:${layer.x}px;top:${layer.y}px">${items}</div>`;
-  if (layer.kind === 'status') L.innerHTML = menu(TM.OPEN.map(s => `<button class="${t.status === s ? 'on' : ''}" data-act="set-status" data-s="${s}">${TM.pill(s)}</button>`).join('') + '<hr><button data-act="complete">完成…</button><button data-act="drop">放弃</button>');
-  else if (layer.kind === 'who') L.innerHTML = menu(TM.PEOPLE.map(w => `<button class="${t.who === w ? 'on' : ''}" data-act="set-who" data-w="${w}">${TM.whoChip(w)}</button>`).join('') + '<hr><button data-act="who-custom">自己填…</button><button data-act="set-who" data-w="">清空</button>');
-  else if (layer.kind === 'project') L.innerHTML = menu(TM.PROJECTS.map(p => `<button class="${t.project === p ? 'on' : ''}" data-act="set-project" data-p="${p}">${p}</button>`).join('') + `<hr><button class="${!t.project ? 'on' : ''}" data-act="set-project" data-p="">没有项目</button>`);
-  else {
-    let body = '';
-    if (layer.kind === 'stuck') body = `<h2>卡在哪？</h2><p>写一句卡住的原因，列表里会直接显示。</p><input class="field-input" id="f-text" placeholder="比如：等别人给权限"><div class="foot"><button class="btn" data-act="close">取消</button><button class="btn ink" data-act="stuck-save">标成卡住了</button></div>`;
-    if (layer.kind === 'who-custom') body = `<h2>谁来做</h2><input class="field-input" id="f-text" placeholder="名字"><div class="foot"><button class="btn" data-act="close">取消</button><button class="btn ink" data-act="who-save">好</button></div>`;
-    if (layer.kind === 'complete') body = `<h2>还有 ${layer.open} 条标准没勾</h2><p>仍然把「${esc(t.title)}」标成完成吗？没勾的标准会原样留着。</p><div class="foot"><button class="btn" data-act="close">再看看</button><button class="btn ink" data-act="complete-yes">仍然完成</button></div>`;
-    if (layer.kind === 'remove') body = `<h2>删除「${esc(t.title)}」？</h2><p>删除后找不回来，记录也一起删掉。</p><div class="foot"><button class="btn" data-act="close">取消</button><button class="btn danger" data-act="remove-yes">删除</button></div>`;
-    L.innerHTML = `<div class="modal-back" data-act="close-back"><div class="modal" role="dialog">${body}</div></div>`;
-    const f = $('#f-text'); if (f) f.focus();
+  if (layer.kind === 'status') { L.innerHTML = menu(TM.ORDER.map(s => `<button class="${t.status === s ? 'on' : ''}" data-act="set-status" data-s="${s}">${TM.pill(s)}</button>`).join('') + (t.status === 'dropped' ? `<hr><button data-act="remove" style="color:var(--red)">${icon('trash', 14)} 删除任务…</button>` : '')); return; }
+  if (layer.kind === 'project') { L.innerHTML = menu(TM.PROJECTS.map(p => `<button class="${t.project === p ? 'on' : ''}" data-act="set-project" data-p="${p}">${p}</button>`).join('') + `<hr><button class="${!t.project ? 'on' : ''}" data-act="set-project" data-p="">没有项目</button>`); return; }
+  if (L.querySelector('.modal')) return; // an open dialog keeps what is typed in it
+  let body = '';
+  if (layer.kind === 'dispatch') {
+    const brief = '**' + t.title + '**' + (t.goal.trim() ? '\n\n' + t.goal : '');
+    body = `<h2>派发</h2><p>派给谁都行，负责人仍然是你。对方会拿到这几个工具：${TM.TOOLS.join('、')}；交回结果后，状态还是由你来改。</p>
+      <div class="seg" data-seg="to" style="margin-bottom:12px">${TM.TARGETS.map((x, i) => `<button type="button" class="${i ? '' : 'on'}" data-v="${x.id}">${x.kind === '会话' ? '会话：' : ''}${esc(x.name)}</button>`).join('')}</div>
+      <textarea class="editor" id="f-brief" placeholder="交代：随便写，支持 Markdown">${esc(brief)}</textarea>
+      <div class="foot"><button class="btn" data-act="close">取消</button><button class="btn ink" data-act="dispatch-ok">派出去</button></div>`;
+  } else if (layer.kind === 'sim-progress') {
+    body = `<h2>模拟汇报进展（原型用）</h2><p>真实产品里，执行者用「写进展」工具汇报，署它的名字。不会改状态。</p><textarea class="editor" style="min-height:70px" id="f-text">做了一半：桌面端好了，在改手机端。</textarea>
+      <div class="foot"><button class="btn" data-act="close">取消</button><button class="btn ink" data-act="sim-progress-ok">汇报</button></div>`;
+  } else if (layer.kind === 'return') {
+    body = `<h2>模拟交回（原型用）</h2><p>真实产品里，这是执行者做完交回来的结果。交回不会改状态。</p><textarea class="editor" style="min-height:70px" id="f-text">做完了，等你看。</textarea>
+      <div class="foot"><button class="btn" data-act="close">取消</button><button class="btn ink" data-act="return-ok">交回</button></div>`;
+  } else if (layer.kind === 'remove') {
+    body = `<h2>删除「${esc(t.title)}」？</h2><p>删除后找不回来，记录也一起删掉。</p><div class="foot"><button class="btn" data-act="close">取消</button><button class="btn danger" data-act="remove-yes">删除</button></div>`;
   }
+  L.innerHTML = `<div class="modal-back" data-act="close-back"><div class="modal" role="dialog">${body}</div></div>`;
 }
-const openMenu = (kind, el) => { const r = el.getBoundingClientRect(); layer = { kind, x: Math.min(r.left, innerWidth - 220), y: r.bottom + 6 }; renderLayer(); };
+const openMenu = (kind, el) => { const r = el.getBoundingClientRect(); layer = { kind, x: Math.min(r.left, innerWidth - 220), y: r.bottom + 6 }; $('#layer').innerHTML = ''; renderLayer(); };
+const openDialog = (kind, extra = {}) => { layer = { kind, ...extra }; $('#layer').innerHTML = ''; renderLayer(); };
+const closeLayer = () => { layer = null; renderLayer(); };
 
 let toastTimer;
 function toast(text) { clearTimeout(toastTimer); let el = $('.toast'); if (!el) { el = document.createElement('div'); el.className = 'toast'; document.body.append(el); } el.textContent = text; toastTimer = setTimeout(() => el.remove(), 2000); }
 
-/* ── Events ────────────────────────────────────────────────── */
-// Inline fields save when they lose focus (or Enter in one-line fields); an empty title or stuck reason is refused.
+function saveEditor(f) { const el = $(`[data-keep="ed-${f}"]`); open.delete(f); if (!TM.actions.setText(selected(), f, el.value)) renderMain(); }
+
 document.addEventListener('change', e => {
-  const el = e.target, id = selected();
-  if (!el.matches('[data-edit]')) return;
-  const f = el.dataset.edit;
-  let ok;
-  if (f === 'crit') ok = TM.actions.editCrit(id, el.dataset.k, el.value);
-  else ok = TM.actions.setText(id, f, el.value);
-  if (!ok && (f === 'title' || f === 'stuck' || f === 'crit') && !el.value.trim()) { toast(f === 'title' ? '标题不能空着' : f === 'stuck' ? '卡住了要写原因' : '标准不能空着'); el.value = f === 'crit' ? TM.task(id).criteria.find(k => k.id === el.dataset.k).text : TM.task(id)[f]; }
+  const el = e.target;
+  if (el.classList.contains('title-input')) { if (!TM.actions.setTitle(selected(), el.value) && !el.value.trim()) { toast('主题不能空着'); el.value = TM.task(selected()).title; } }
 });
 document.addEventListener('keydown', e => {
   const el = e.target;
-  if (e.key === 'Enter' && el.id === 'new-title') { const title = el.value; if (!title.trim()) return; el.value = ''; const id = TM.actions.create(title, project); go(id); toast('建好了，状态是「待开始」'); }
-  else if (e.key === 'Enter' && el.id === 'add-crit') { if (TM.actions.addCrit(selected(), el.value)) { el.value = ''; renderMain(); $('#add-crit').focus(); } }
-  else if (e.key === 'Enter' && el.matches('input[data-edit]')) el.blur();
-  else if (e.key === 'Enter' && el.id === 'f-text') document.querySelector('.modal .btn.ink')?.click();
-  else if (e.key === 'Escape' && layer) { layer = null; renderLayer(); }
+  if (e.key === 'Enter' && el.id === 'new-title') { const title = el.value; if (!title.trim()) return; el.value = ''; go(TM.actions.create(title, project)); toast('建好了，状态是「待开始」'); }
+  else if (e.key === 'Enter' && el.classList.contains('title-input')) el.blur();
+  else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && el.dataset.keep?.startsWith('ed-')) saveEditor(el.dataset.keep.slice(3));
+  else if (e.key === 'Escape' && layer) closeLayer();
 });
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-open],[data-act],[data-project],[data-fold]');
+  const s = e.target.closest('[data-seg] button'); if (s) { s.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === s)); return; }
+  const el = e.target.closest('[data-open],[data-act],[data-project],[data-fold],[data-box]');
   if (!el) return;
   const id = selected(), d = el.dataset, A = TM.actions;
   if (d.open) { go(d.open); return; }
+  if (d.box !== undefined) { A.toggleBox(id, Number(d.box)); return; }
   if (d.project !== undefined) { project = d.project; renderSide(); return; }
   if (d.fold) { unfolded.has(d.fold) ? unfolded.delete(d.fold) : unfolded.add(d.fold); renderSide(); return; }
-  const act = d.act;
-  if (act === 'close' || (act === 'close-back' && e.target === el)) { layer = null; renderLayer(); }
-  else if (act === 'other') toast('原型里只做了「任务」这一页');
-  else if (act === 'reset') { A.reset(); layer = null; project = ''; unfolded.clear(); location.hash = 'task/t1'; }
-  else if (act === 'status-menu') openMenu('status', el);
-  else if (act === 'who-menu') openMenu('who', el);
-  else if (act === 'project-menu') openMenu('project', el);
-  else if (act === 'set-status') { if (d.s === 'stuck') { layer = { kind: 'stuck' }; renderLayer(); } else { layer = null; A.setStatus(id, d.s); } }
-  else if (act === 'stuck-save') { const v = $('#f-text').value.trim(); if (!v) { toast('卡住了要写原因'); return; } layer = null; A.setStatus(id, 'stuck', v); }
-  else if (act === 'set-who') { layer = null; A.setWho(id, d.w); renderLayer(); }
-  else if (act === 'who-custom') { layer = { kind: 'who-custom' }; renderLayer(); }
-  else if (act === 'who-save') { const v = $('#f-text').value.trim(); if (!v) return; layer = null; A.setWho(id, v); }
-  else if (act === 'set-project') { layer = null; A.setProject(id, d.p); renderLayer(); }
-  else if (act === 'toggle') A.toggleCrit(id, d.k);
-  else if (act === 'up') A.moveCrit(id, d.k, -1);
-  else if (act === 'down') A.moveCrit(id, d.k, 1);
-  else if (act === 'del-crit') A.removeCrit(id, d.k);
-  else if (act === 'complete') { const n = A.openCriteria(id); if (n) { layer = { kind: 'complete', open: n }; renderLayer(); } else { layer = null; A.complete(id); toast('完成了'); } }
-  else if (act === 'complete-yes') { layer = null; A.complete(id); toast('完成了'); }
-  else if (act === 'reopen') { A.reopen(id); toast('重新打开了，状态是「进行中」'); }
-  else if (act === 'drop') { layer = null; A.drop(id); toast('放弃了，可以重新打开'); }
-  else if (act === 'remove') { layer = { kind: 'remove' }; renderLayer(); }
-  else if (act === 'remove-yes') { layer = null; A.remove(id); const next = TM.grouped('').flatMap(g => g.items)[0]; location.hash = next ? 'task/' + next.id : ''; toast('删掉了'); }
+  switch (d.act) {
+    case 'close': closeLayer(); break;
+    case 'close-back': if (e.target === el) closeLayer(); break;
+    case 'other': toast('原型里只做了「任务」这一页'); break;
+    case 'lead-create': go(A.demoLeadCreate()); toast('领航建好了任务（模拟）'); break;
+    case 'reset': layer = null; project = ''; unfolded.clear(); open.clear(); A.reset(); location.hash = 'task/t1'; break;
+    case 'status-menu': openMenu('status', el); break;
+    case 'project-menu': openMenu('project', el); break;
+    case 'set-status': layer = null; A.setStatus(id, d.s); renderLayer(); break;
+    case 'set-project': layer = null; A.setProject(id, d.p); renderLayer(); break;
+    case 'ed-open': open.add(d.f); renderMain(); $(`[data-keep="ed-${d.f}"]`).focus(); break;
+    case 'ed-cancel': open.delete(d.f); renderMain(); break;
+    case 'ed-save': saveEditor(d.f); break;
+    case 'dispatch': openDialog('dispatch'); break;
+    case 'dispatch-ok': { const to = $('.modal [data-seg="to"] .on').dataset.v, brief = $('#f-brief').value; if (!brief.trim()) { toast('写几句交代'); return; } layer = null; A.dispatch(id, to, brief); toast('派给 ' + TM.target(to).name + '，负责人还是你'); break; }
+    case 'sim-return': openDialog('return', { d: d.d }); break;
+    case 'sim-progress': openDialog('sim-progress', { d: d.d }); break;
+    case 'sim-progress-ok': { const v = $('#f-text').value, did = layer.d; layer = null; A.simulateProgress(id, did, v); toast('执行者汇报了进展'); break; }
+    case 'return-ok': { const v = $('#f-text').value, did = layer.d; layer = null; A.simulateReturn(id, did, v); toast('交回了。状态没变，由你来改'); break; }
+    case 'recall': A.recall(id, d.d); toast('收回了'); break;
+    case 'remove': openDialog('remove'); break;
+    case 'remove-yes': { layer = null; A.remove(id); const next = TM.grouped('').flatMap(g => g.items)[0]; location.hash = next ? 'task/' + next.id : ''; toast('删掉了'); break; }
+  }
 });
 window.addEventListener('hashchange', () => { layer = null; render(); });
 TM.on(render);

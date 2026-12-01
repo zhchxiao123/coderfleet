@@ -69,10 +69,18 @@ body { background: #dfe2e8; display: flex; flex-direction: column; min-height: 1
 .opt + .opt { border-top: 1px solid var(--line); }
 .opt.on::after { content: '✓'; margin-left: auto; color: var(--accent); font-weight: 700; }
 .toast { bottom: 110px; }
+.tcard .l3 { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
+.sec-h { display: flex; align-items: center; gap: 8px; justify-content: space-between; padding: 14px 18px 6px; font-size: 13px; font-weight: 650; color: var(--text-3); }
+.head .owner { font-size: 12.5px; }
+.crit .na-btn { margin-left: auto; }
+.sheet .seg button { height: 36px; font-size: 14px; }
+.head .meta button { display: inline-flex; align-items: center; color: var(--text-3); }
+.sheet .editor { min-height: 0; font-size: 14px; }
+.proto-bar { white-space: nowrap; }
 </style>
 </head>
 <body>
-<div class="proto-bar"><b>原型</b> 独立任务模块 · 手机端<span class="sp"></span><button data-act="reset">重置</button></div>
+<div class="proto-bar"><b>原型</b><span class="sp"></span><button data-act="lead-create" title="模拟你在领航里说「帮我建个任务」">模拟领航建任务 ▸</button><button data-act="reset">重置</button></div>
 <div class="stage"><div class="phone">
   <div class="status"><span>17:52</span><span>●●● 5G</span></div>
   <div class="screen" id="screen"></div>
@@ -80,7 +88,7 @@ body { background: #dfe2e8; display: flex; flex-direction: column; min-height: 1
 </div></div>
 <script src="shared.js"></script>
 <script>
-const { esc, icon } = TM;
+const { esc, icon, md } = TM;
 const $ = sel => document.querySelector(sel);
 let project = '';
 const unfolded = new Set();
@@ -90,13 +98,8 @@ const stack = [];
 const route = () => { const [name, id] = location.hash.replace(/^#/, '').split('/'); return { name: name || 'tasks', id }; };
 const go = hash => { sheet = null; stack.push(location.hash.replace(/^#/, '') || 'tasks'); location.hash = hash; };
 const back = () => { sheet = null; location.hash = stack.pop() || (route().name === 'task' ? 'tasks' : 'home'); };
-const typing = () => document.activeElement && document.activeElement.matches('input, textarea');
 
-/** While something is being typed (new-task box or a sheet field), a state change from elsewhere must not wipe it. */
-let pending = false;
-function render(remote) {
-  if (remote && typing()) { pending = true; return; }
-  pending = false;
+function render() {
   const r = route(), n = TM.waitingCount();
   let html = '';
   if (r.name === 'home') {
@@ -107,135 +110,114 @@ function render(remote) {
   } else if (r.name === 'task' && TM.task(r.id)) {
     html = detail(TM.task(r.id));
   } else {
-    const groups = TM.grouped(project);
-    const card = t => { const p = TM.progress(t);
-      const line = t.status === 'stuck' ? `<span class="what red">卡在：${esc(t.stuck)}</span>` : `<span class="what">${t.next ? esc(t.next) : '<span style="color:var(--text-3)">还没写下一步</span>'}</span>`;
+    const card = t => { const p = TM.progress(t), closed = t.status === 'done' || t.status === 'dropped', last = TM.lastProgress(t);
       return `<button class="tcard ${t.status}" data-go="task/${t.id}"><div class="l1"><span class="tt">${esc(t.title)}</span>${p.all ? `<span class="prog">${p.done}/${p.all}</span>` : ''}</div>
-        ${t.status === 'done' || t.status === 'dropped' ? '' : `<div class="l2">${line}${TM.staleTag(t)}${TM.whoChip(t.who)}</div>`}</button>`; };
-    const keep = $('#new-title'); const draft = keep ? keep.value : '';
+        ${closed ? '' : `<div class="l2"><span class="what">${last ? esc(TM.plain(last.text)) : '<span style="color:var(--text-3)">还没有进展</span>'}</span>${TM.dispatchTag(t)}</div>`}</button>`; };
     html = `<div class="bar"><button class="ib" data-act="back" aria-label="返回">${icon('back', 22)}</button><div class="title"><b>任务</b><small>${n} 件等你决定 · ${TM.state.tasks.filter(t => t.status === 'stuck').length} 件卡住了</small></div></div>
-      <label class="new">${icon('plus', 18)}<input id="new-title" placeholder="新任务：写个标题，回车建好" enterkeyhint="done" value="${esc(draft)}"></label>
+      <label class="new">${icon('plus', 18)}<input id="new-title" data-keep="new-title" placeholder="新任务：写个主题，回车建好" enterkeyhint="done"></label>
       <div class="chips"><button class="chip${!project ? ' on' : ''}" data-project="">全部</button>${TM.PROJECTS.map(p => `<button class="chip${project === p ? ' on' : ''}" data-project="${p}">${p}</button>`).join('')}</div>
-      <div class="scroll">${groups.map(g => {
-        if (g.folded) { const open = unfolded.has(g.key); return !g.items.length ? '' : `<button class="sec ${g.key}" data-fold="${g.key}">${icon(open ? 'down' : 'chevron', 12)} ${g.label} ${g.items.length}</button>${open ? g.items.map(card).join('') : ''}`; }
+      <div class="scroll">${TM.grouped(project).map(g => {
+        if (g.folded) { const o = unfolded.has(g.key); return !g.items.length ? '' : `<button class="sec ${g.key}" data-fold="${g.key}">${icon(o ? 'down' : 'chevron', 12)} ${g.label} ${g.items.length}</button>${o ? g.items.map(card).join('') : ''}`; }
         if (!g.items.length && (g.key === 'doing' || g.key === 'todo')) return '';
         return `<div class="sec ${g.key}">${g.label} ${g.items.length}</div>${g.items.length ? g.items.map(card).join('') : `<div class="empty" style="padding:0 16px">没有${g.label}的任务</div>`}`;
       }).join('')}</div>`;
   }
-  $('#screen').innerHTML = html;
+  TM.redraw($('#screen'), html);
   renderSheet();
 }
-document.addEventListener('focusout', () => setTimeout(() => { if (pending && !typing()) render(); }, 0));
 
 function detail(t) {
-  const p = TM.progress(t), open = TM.OPEN.includes(t.status);
-  const frow = (k, v, act, cls = '') => `<button class="frow" data-act="${act}"><span class="k">${k}</span><span class="v ${v ? cls : 'ph'}">${v || '未填'}</span><span class="go">${icon('chevron', 14)}</span></button>`;
+  const p = TM.progress(t);
+  const head = (title, btn = '') => `<div class="sec-h"><span>${title}</span>${btn}</div>`;
+  const edit = f => `<button class="btn sm ghost" data-act="edit" data-f="${f}">${icon('edit', 13)} 编辑</button>`;
+  const mdBox = (f, sec) => `<div class="box" id="sec-${sec}">${t[f].trim() ? `<div class="md">${md(t[f], f === 'standard')}</div>` : '<div class="md-empty">还没写。点「编辑」随便写。</div>'}</div>`;
   return `<div class="bar"><button class="ib" data-act="back" aria-label="返回">${icon('back', 22)}</button><div class="title"><b>任务</b></div></div>
     <div class="scroll">
-      <div class="head"><button class="tt" data-act="edit-title" style="text-align:left">${esc(t.title)}</button>
-        <div class="meta">${TM.pill(t.status)}${p.all ? `<span class="bar-prog"><i style="width:${p.done / p.all * 100}%"></i></span><span>${p.done}/${p.all}</span>` : ''}${TM.staleTag(t)}<span>更新于 ${TM.when(t.updated)}</span></div></div>
-      ${t.status === 'done' ? `<div class="notice done">${icon('check', 15)}<span>已完成。需要接着做就「重新打开」。</span></div>` : ''}
-      ${t.status === 'dropped' ? '<div class="notice">已放弃。可以「重新打开」，或者删掉它。</div>' : ''}
-      <div class="row-list">
-        ${open ? frow('状态', TM.STATUS[t.status], 'edit-status') : ''}
-        ${open ? frow('下一步', esc(t.next), 'edit-next') : ''}
-        ${open ? `<button class="frow" data-act="edit-who"><span class="k">谁来做</span><span class="v">${TM.whoChip(t.who)}</span><span class="go">${icon('chevron', 14)}</span></button>` : ''}
-        ${t.status === 'stuck' ? frow('卡在', esc(t.stuck), 'edit-stuck', 'red') : ''}
-        ${frow('项目', esc(t.project), 'edit-project')}
-        ${frow('目标', esc(t.goal), 'edit-goal')}
-      </div>
-      <div class="box"><h3>完成标准 ${p.done}/${p.all}</h3>
-        ${t.criteria.map(k => `<div class="crit${k.done ? ' done' : ''}"><button class="box-check${k.done ? ' on' : ''}" data-act="toggle" data-k="${k.id}" aria-label="${k.done ? '取消勾选' : '勾选'}">${k.done ? icon('check', 13) : ''}</button><button class="ctext" data-act="edit-crit" data-k="${k.id}" style="text-align:left">${esc(k.text)}</button></div>`).join('') || '<div class="empty">还没有完成标准。可以不写；写了就能看进度。</div>'}
-        <button class="add" data-act="add-crit">${icon('plus', 16)} 加一条标准</button></div>
-      <div class="box"><h3>记录</h3><ul class="log">${[...t.log].reverse().map(e => `<li><span class="t" style="width:74px">${TM.when(e.at)}</span><span class="by">${esc(e.by)}</span><span>${esc(e.what)}</span></li>`).join('')}</ul></div>
-    </div>
-    <div class="actionbar">${open ? `<button class="btn" data-act="drop">放弃</button><button class="btn ink" data-act="complete">${icon('check', 15)} 完成</button>`
-      : `${t.status === 'dropped' ? `<button class="btn danger" data-act="remove">${icon('trash', 15)} 删除</button>` : ''}<button class="btn" data-act="reopen">重新打开</button>`}</div>`;
+      <div class="head"><div class="hint-line">主题</div><button class="tt" data-act="edit-title" style="text-align:left">${esc(t.title)}</button>
+        <div class="meta"><button data-act="status">${TM.pill(t.status)} ▾</button><button class="chip" data-act="project" style="height:22px">${t.project ? esc(t.project) : '没有项目'} ▾</button>${TM.sourceTag(t)}${p.all ? `<span class="bar-prog"><i style="width:${p.done / p.all * 100}%"></i></span><span>${p.done}/${p.all}</span>` : ''}</div></div>
+      ${head('目标', edit('goal'))}${mdBox('goal', 'goal')}
+      ${head('验收标准' + (p.all ? ' ' + p.done + '/' + p.all : ''), edit('standard'))}${mdBox('standard', 'standard')}
+      ${head('派发', `<button class="btn sm" data-act="dispatch">${icon('send', 13)} 派发</button>`)}<div class="box" id="sec-dispatch">${TM.dispatchList(t)}</div>
+      ${head('进展', '<span class="hint-line">执行者在做的过程中汇报</span>')}<div class="box" id="sec-progress">${TM.progressList(t)}</div>
+      ${head('记录')}<div class="box">${TM.logList(t)}</div>
+    </div>`;
 }
 
 /* ── Bottom sheets: every edit on the phone goes through one ── */
 function renderSheet() {
   const L = $('#layer'); const t = TM.task(route().id);
-  if (!sheet || (!t && sheet.kind !== 'none')) { L.innerHTML = ''; return; }
-  const text = (title, value, ph, multi, hint = '') => `<h2>${title}</h2>${hint ? `<p>${hint}</p>` : ''}${multi ? `<textarea class="field-input" id="f-text" rows="3" placeholder="${ph}">${esc(value)}</textarea>` : `<input class="field-input" id="f-text" placeholder="${ph}" value="${esc(value)}">`}
-    <div class="foot"><button class="btn" data-act="close">取消</button><button class="btn ink" data-act="save">保存</button></div>`;
-  const opts = (list, cur, act, key) => list.map(([v, label]) => `<button class="opt${cur === v ? ' on' : ''}" data-act="${act}" data-${key}="${v}">${label}</button>`).join('');
+  if (!sheet || !t) { L.innerHTML = ''; return; }
+  if (L.querySelector(`.sheet[data-kind="${sheet.kind}"]`) && sheet.kind !== 'status') return; // keep what is typed in an open sheet
+  const foot = (label, act = 'save') => `<div class="foot"><button class="btn" data-act="close">取消</button><button class="btn ink" data-act="${act}">${label}</button></div>`;
+  const area = (value, ph, rows = 7) => `<textarea class="editor" id="f-text" rows="${rows}" placeholder="${ph}">${esc(value)}</textarea>`;
   let body = '';
-  const k = sheet.k && t.criteria.find(x => x.id === sheet.k);
   switch (sheet.kind) {
-    case 'title': body = text('标题', t.title, '标题'); break;
-    case 'next': body = text('下一步', t.next, '接下来做什么？'); break;
-    case 'goal': body = text('目标', t.goal, '做成什么样？', true); break;
-    case 'stuck': body = text('卡在哪？', t.stuck, '比如：等别人给权限', false, '写一句卡住的原因，列表里会直接显示。'); break;
-    case 'add-crit': body = text('加一条标准', '', '比如：npm test 通过'); break;
-    case 'crit': { const i = t.criteria.indexOf(k);
-      body = text('改这条标准', k.text, '标准') + `<div class="foot"><button class="btn" data-act="up" ${i ? '' : 'disabled'}>上移</button><button class="btn" data-act="down" ${i < t.criteria.length - 1 ? '' : 'disabled'}>下移</button><button class="btn danger" data-act="del-crit">删除</button></div>`; break; }
-    case 'status': body = '<h2>状态</h2>' + opts(TM.OPEN.map(s => [s, TM.pill(s)]), t.status, 'set-status', 's') + '<p style="margin:10px 0 0;font-size:12.5px;color:var(--text-3)">完成和放弃用下面的按钮。</p>'; break;
-    case 'who': body = '<h2>谁来做</h2>' + opts(TM.PEOPLE.map(w => [w, TM.whoChip(w)]), t.who, 'set-who', 'w') + `<button class="opt" data-act="who-custom">自己填…</button><button class="opt" data-act="set-who" data-w="">清空</button>`; break;
-    case 'who-custom': body = text('谁来做', '', '名字'); break;
-    case 'project': body = '<h2>项目</h2>' + opts([...TM.PROJECTS.map(p => [p, p]), ['', '没有项目']], t.project, 'set-project', 'p'); break;
-    case 'complete': body = `<h2>还有 ${sheet.open} 条标准没勾</h2><p>仍然把「${esc(t.title)}」标成完成吗？没勾的标准会原样留着。</p><div class="foot"><button class="btn" data-act="close">再看看</button><button class="btn ink" data-act="complete-yes">仍然完成</button></div>`; break;
+    case 'title': body = `<h2>主题</h2><input class="field-input" id="f-text" value="${esc(t.title)}">${foot('保存')}`; break;
+    case 'goal': body = `<h2>目标</h2>${area(t.goal, '随便写，支持 Markdown')}<p class="hint-line" style="margin-top:6px">Markdown，格式随意</p>${foot('保存')}`; break;
+    case 'standard': body = `<h2>验收标准</h2>${area(t.standard, '写 - [ ] 就是一条能勾的标准')}<p class="hint-line" style="margin-top:6px">写成 <code>- [ ] 某件事</code> 就能勾；别的随便写</p>${foot('保存')}`; break;
+    case 'dispatch': body = `<h2>派发</h2><p>派给谁都行，负责人仍然是你。对方会拿到这几个工具：${TM.TOOLS.join('、')}；交回结果后，状态还是由你来改。</p>
+      <div class="seg" data-seg="to" style="margin-bottom:12px">${TM.TARGETS.map((x, i) => `<button type="button" class="${i ? '' : 'on'}" data-v="${x.id}">${x.kind === '会话' ? '会话：' : ''}${esc(x.name)}</button>`).join('')}</div>
+      ${area('**' + t.title + '**' + (t.goal.trim() ? '\n\n' + t.goal : ''), '交代：随便写，支持 Markdown', 5)}${foot('派出去')}`; break;
+    case 'sim-progress': body = `<h2>模拟汇报进展（原型用）</h2><p>真实产品里，执行者用「写进展」工具汇报，署它的名字。不会改状态。</p>${area('做了一半：桌面端好了，在改手机端。', '', 3)}${foot('汇报')}`; break;
+    case 'return': body = `<h2>模拟交回（原型用）</h2><p>真实产品里，这是执行者做完交回来的结果。交回不会改状态。</p>${area('做完了，等你看。', '', 3)}${foot('交回')}`; break;
+    case 'status': body = '<h2>状态</h2>' + TM.ORDER.map(s => `<button class="opt${t.status === s ? ' on' : ''}" data-act="set-status" data-s="${s}">${TM.pill(s)}</button>`).join('')
+      + (t.status === 'dropped' ? `<button class="opt" data-act="remove" style="color:var(--red)">${icon('trash', 16)} 删除任务…</button>` : ''); break;
+    case 'project': body = '<h2>项目</h2>' + [...TM.PROJECTS.map(p => [p, p]), ['', '没有项目']].map(([v, l]) => `<button class="opt${t.project === v ? ' on' : ''}" data-act="set-project" data-p="${v}">${l}</button>`).join(''); break;
     case 'remove': body = `<h2>删除「${esc(t.title)}」？</h2><p>删除后找不回来，记录也一起删掉。</p><div class="foot"><button class="btn" data-act="close">取消</button><button class="btn danger" data-act="remove-yes">删除</button></div>`; break;
   }
-  L.innerHTML = `<div class="sheet-back" data-act="close-back"><div class="sheet" role="dialog"><div class="grab"></div>${body}</div></div>`;
+  L.innerHTML = `<div class="sheet-back" data-act="close-back"><div class="sheet" data-kind="${sheet.kind}" role="dialog"><div class="grab"></div>${body}</div></div>`;
 }
-const open = (kind, extra = {}) => { sheet = { kind, ...extra }; renderSheet(); const f = $('#f-text'); if (f) { f.focus(); f.setSelectionRange?.(f.value.length, f.value.length); } };
+const open = (kind, extra = {}) => { sheet = { kind, ...extra }; $('#layer').innerHTML = ''; renderSheet(); const f = $('#f-text'); if (f && kind !== 'dispatch' && kind !== 'return' && kind !== 'sim-progress') { f.focus(); f.setSelectionRange?.(f.value.length, f.value.length); } };
+const close = () => { sheet = null; renderSheet(); };
 
 let toastTimer;
 function toast(text) { clearTimeout(toastTimer); let el = $('.toast'); if (!el) { el = document.createElement('div'); el.className = 'toast'; document.body.append(el); } el.textContent = text; toastTimer = setTimeout(() => el.remove(), 2000); }
 
 function save() {
-  const id = route().id, v = $('#f-text').value, A = TM.actions, kind = sheet.kind;
-  const need = { title: '标题不能空着', stuck: '卡住了要写原因', 'add-crit': '标准不能空着', crit: '标准不能空着', 'who-custom': '写个名字' };
-  if (need[kind] && !v.trim()) { toast(need[kind]); return; }
-  const k = sheet.k; sheet = null;
-  if (kind === 'title' || kind === 'next' || kind === 'goal') A.setText(id, kind, v);
-  else if (kind === 'stuck') TM.task(id).status === 'stuck' ? A.setText(id, 'stuck', v) : A.setStatus(id, 'stuck', v);
-  else if (kind === 'add-crit') A.addCrit(id, v);
-  else if (kind === 'crit') A.editCrit(id, k, v);
-  else if (kind === 'who-custom') A.setWho(id, v.trim());
+  const id = route().id, A = TM.actions, v = $('#f-text').value, kind = sheet.kind;
+  if (kind === 'title' && !v.trim()) { toast('主题不能空着'); return; }
+  if ((kind === 'dispatch' || kind === 'sim-progress') && !v.trim()) { toast(kind === 'dispatch' ? '写几句交代' : '写一句进展'); return; }
+  const to = kind === 'dispatch' ? $('.sheet [data-seg="to"] .on').dataset.v : null, did = sheet.d;
+  sheet = null;
+  if (kind === 'title') A.setTitle(id, v);
+  else if (kind === 'goal' || kind === 'standard') A.setText(id, kind, v);
+  else if (kind === 'dispatch') { A.dispatch(id, to, v); toast('派给 ' + TM.target(to).name + '，负责人还是你'); }
+  else if (kind === 'sim-progress') { A.simulateProgress(id, did, v); toast('执行者汇报了进展'); }
+  else if (kind === 'return') { A.simulateReturn(id, did, v); toast('交回了。状态没变，由你来改'); }
   render();
 }
 
 document.addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
-  if (e.target.id === 'new-title') { const title = e.target.value; if (!title.trim()) return; e.target.value = ''; e.target.blur(); const id = TM.actions.create(title, project); go('task/' + id); toast('建好了，状态是「待开始」'); }
+  if (e.target.id === 'new-title') { const title = e.target.value; if (!title.trim()) return; e.target.value = ''; e.target.blur(); go('task/' + TM.actions.create(title, project)); toast('建好了，状态是「待开始」'); }
   else if (e.target.id === 'f-text' && e.target.tagName === 'INPUT') save();
 });
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-go],[data-act],[data-project],[data-fold]');
+  const s = e.target.closest('[data-seg] button'); if (s) { s.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === s)); return; }
+  const el = e.target.closest('[data-go],[data-act],[data-project],[data-fold],[data-box]');
   if (!el) return;
   const d = el.dataset, id = route().id, A = TM.actions;
   if (d.go) { go(d.go); return; }
-  if (d.project !== undefined) { project = d.project; render(); return; }
+  if (d.box !== undefined) { A.toggleBox(id, Number(d.box)); return; }
+  if (d.project !== undefined && !d.act) { project = d.project; render(); return; }
   if (d.fold) { unfolded.has(d.fold) ? unfolded.delete(d.fold) : unfolded.add(d.fold); render(); return; }
   switch (d.act) {
     case 'back': back(); break;
-    case 'reset': A.reset(); sheet = null; project = ''; unfolded.clear(); stack.length = 0; location.hash = 'tasks'; break;
-    case 'close': sheet = null; renderSheet(); break;
-    case 'close-back': if (e.target === el) { sheet = null; renderSheet(); } break;
+    case 'lead-create': go('task/' + A.demoLeadCreate()); toast('领航建好了任务（模拟）'); break;
+    case 'reset': sheet = null; project = ''; unfolded.clear(); stack.length = 0; A.reset(); location.hash = 'tasks'; break;
+    case 'close': close(); break;
+    case 'close-back': if (e.target === el) close(); break;
     case 'save': save(); break;
     case 'edit-title': open('title'); break;
-    case 'edit-next': open('next'); break;
-    case 'edit-goal': open('goal'); break;
-    case 'edit-stuck': open('stuck'); break;
-    case 'edit-status': open('status'); break;
-    case 'edit-who': open('who'); break;
-    case 'edit-project': open('project'); break;
-    case 'add-crit': open('add-crit'); break;
-    case 'edit-crit': open('crit', { k: d.k }); break;
-    case 'who-custom': open('who-custom'); break;
-    case 'set-status': if (d.s === 'stuck') open('stuck'); else { sheet = null; A.setStatus(id, d.s); } break;
-    case 'set-who': sheet = null; A.setWho(id, d.w); renderSheet(); break;
-    case 'set-project': sheet = null; A.setProject(id, d.p); renderSheet(); break;
-    case 'toggle': A.toggleCrit(id, d.k); break;
-    case 'up': A.moveCrit(id, sheet.k, -1); break;
-    case 'down': A.moveCrit(id, sheet.k, 1); break;
-    case 'del-crit': { const k = sheet.k; sheet = null; A.removeCrit(id, k); break; }
-    case 'complete': { const n = A.openCriteria(id); if (n) open('complete', { open: n }); else { A.complete(id); toast('完成了'); } break; }
-    case 'complete-yes': sheet = null; A.complete(id); toast('完成了'); break;
-    case 'reopen': A.reopen(id); toast('重新打开了，状态是「进行中」'); break;
-    case 'drop': A.drop(id); toast('放弃了，可以重新打开'); break;
+    case 'edit': open(d.f); break;
+    case 'status': open('status'); break;
+    case 'project': open('project'); break;
+    case 'dispatch': open('dispatch'); break;
+    case 'sim-return': open('return', { d: d.d }); break;
+    case 'sim-progress': open('sim-progress', { d: d.d }); break;
+    case 'recall': A.recall(id, d.d); toast('收回了'); break;
+    case 'set-status': sheet = null; A.setStatus(id, d.s); break;
+    case 'set-project': sheet = null; A.setProject(id, d.p); break;
     case 'remove': open('remove'); break;
     case 'remove-yes': sheet = null; A.remove(id); stack.length = 0; location.hash = 'tasks'; toast('删掉了'); break;
   }
