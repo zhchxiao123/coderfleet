@@ -345,6 +345,8 @@ class _TaskCard extends StatelessWidget {
               Row(children: [
                 Expanded(child: Text(task.title, maxLines: 2, overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 15, fontWeight: closed ? FontWeight.w500 : FontWeight.w600, color: closed ? palette.text3 : palette.text))),
+                Padding(padding: const EdgeInsets.only(left: 8), child: Text(createdLabel(task.createdAt), maxLines: 1, softWrap: false,
+                    style: _small(context).copyWith(fontSize: 12, fontFeatures: const [FontFeature.tabularFigures()]))),
                 if (task.all > 0) Padding(padding: const EdgeInsets.only(left: 8), child: Text('${task.done}/${task.all}', style: _small(context))),
               ]),
               if (!closed)

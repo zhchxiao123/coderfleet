@@ -237,3 +237,13 @@ String firstLine(String markdown) {
   final line = markdown.split('\n').firstWhere((item) => item.trim().isNotEmpty, orElse: () => '');
   return line.replaceFirst(RegExp(r'^\s*(#{1,6}\s+|>\s?|[-*+]\s+(\[[ xX]\]\s*)?|\d+[.)]\s+)'), '').replaceAll(RegExp(r'[`*]'), '').trim();
 }
+
+/// 「建于」 on a list card, the same rule as the desktop's: today the time, this year the month and day,
+/// earlier the year too. Always the task's createdAt, never when it last changed.
+String createdLabel(DateTime createdAt, {DateTime? now}) {
+  final at = createdAt.toLocal(), today = (now ?? DateTime.now()).toLocal();
+  String two(int value) => value.toString().padLeft(2, '0');
+  if (at.year == today.year && at.month == today.month && at.day == today.day) return '建于 ${two(at.hour)}:${two(at.minute)}';
+  if (at.year == today.year) return '建于 ${at.month}月${at.day}日';
+  return '建于 ${at.year}年${at.month}月${at.day}日';
+}

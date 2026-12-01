@@ -135,7 +135,14 @@ await say('coderfleet', ['请运行检查并修复'], 'claude-work');
 {
   const { TaskBoard } = await import('../dist/taskboard.js');
   const board = new TaskBoard(join(env.root, 'state'));
-  const make = (input, status) => { const task = board.create(input); if (status) board.setStatus(task.id, status); return task; };
+  // Created at other times too, so the list's 「建于」 shows its three forms (today, this year, earlier years).
+  const year = new Date().getFullYear();
+  const on = when => new TaskBoard(join(env.root, 'state'), () => when);
+  const make = (input, status, created) => {
+    const task = (created ? on(created) : board).create(input);
+    if (status) (created ? on(created) : board).setStatus(task.id, status);
+    return task;
+  };
   const account = (project, name) => ({ kind: 'account', project, account: name });
   const time = make({ title: '修复双端消息时间', project: 'coderfleet',
     goal: '桌面端和手机端的消息都显示**发送时的本地时间**；不是今天的消息带上日期。\n\n- 不做：不改消息的存储格式，不动旧消息\n- 投入：一天以内',
@@ -146,7 +153,7 @@ await say('coderfleet', ['请运行检查并修复'], 'claude-work');
   const second = board.dispatch(time.id, account('coderfleet', 'codex-team'), 'codex-team', '手机端照桌面端的规则改，见 `chat.js` 里的 `formatTime`。').dispatch;
   board.report(time.id, second.id, '手机端改完了，`flutter test` 全过。两端都好了，**等你在手机上看一眼**');
   board.handBack(time.id, second.id, '改好了，`flutter test` 全过。');
-  make({ title: '设置页加代理开关', project: 'coderfleet', goal: '在「通用」里能一键关掉代理。' }, 'decide');
+  make({ title: '设置页加代理开关', project: 'coderfleet', goal: '在「通用」里能一键关掉代理。' }, 'decide', new Date(year, 0, 1, 10, 0));
   const ci = make({ title: 'Android 构建在 CI 上超时', project: 'reminis-app', goal: '构建在 20 分钟内跑完。', standard: '- [x] 找到慢在哪一步\n- [ ] CI 上跑通' }, 'stuck');
   const ciRun = board.dispatch(ci.id, account('reminis-app', 'codex-team'), 'codex-team', '查清 CI 上 Android 构建为什么超时。').dispatch;
   board.report(ci.id, ciRun.id, '执行的账号本周额度用完了，Gradle 缓存也没命中');
@@ -154,9 +161,9 @@ await say('coderfleet', ['请运行检查并修复'], 'claude-work');
     standard: '- [x] 列出所有账号\n- [ ] 显示 5 小时和本周额度\n- [ ] 额度低于 10% 标红' }, 'doing');
   const quotaRun = board.dispatch(quota.id, account('coderfleet', 'claude-work'), 'claude-work', '照目标做一个账号额度看板。').dispatch;
   board.report(quota.id, quotaRun.id, '列表出来了，在排版');
-  make({ title: '写周报模板' });
-  make({ title: '发布流程写进 RELEASING.md', project: 'coderfleet', standard: '- [x] 写清 `release.sh` 做了什么\n- [x] 我读过一遍' }, 'done');
-  make({ title: '试用 Hermes 账号', standard: '' }, 'dropped');
+  make({ title: '写周报模板，顺便把每周要汇报的几件事整理成固定的几段，标题写长一点看列表怎么截断' }, undefined, new Date(year, 0, 1, 10, 0));
+  make({ title: '发布流程写进 RELEASING.md', project: 'coderfleet', standard: '- [x] 写清 `release.sh` 做了什么\n- [x] 我读过一遍' }, 'done', new Date(year - 1, 5, 1, 10, 0));
+  make({ title: '试用 Hermes 账号', standard: '' }, 'dropped', new Date(year - 1, 5, 1, 10, 0));
   if (many) {
     make({ title: '把探索分支的结论写进文档', project: 'codex-zhchxiao123-explore', goal: '三条结论，各一段。' }, 'doing');
     make({ title: 'trellis 接口改成异步', project: 'by-framework-python-trellis' }, 'decide');

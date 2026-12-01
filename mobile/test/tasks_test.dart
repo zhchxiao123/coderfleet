@@ -3,6 +3,7 @@ import 'package:coderfleet_mobile/src/taskboard.dart';
 import 'package:coderfleet_mobile/src/ui/tasks_screen.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_backend.dart';
@@ -82,6 +83,48 @@ void main() {
     expect(board.noProject, 1);
     expect(board.tasks.first.createdAt, DateTime.utc(2026, 11, 30, 7));
   });
+
+  test('「建于」 on a list card: today the time, this year month and day, earlier the year too', () {
+    final now = DateTime(2026, 12, 1, 15, 30);
+    expect(createdLabel(DateTime(2026, 12, 1, 9, 5), now: now), '建于 09:05');
+    expect(createdLabel(DateTime(2026, 11, 30, 23, 59), now: now), '建于 11月30日');
+    expect(createdLabel(DateTime(2025, 6, 1, 10), now: now), '建于 2025年6月1日');
+  });
+
+  for (final width in [320.0, 390.0]) {
+    testWidgets('the list shows 「建于」 from createdAt, not when it last changed; a long title gives way at $width wide', (tester) async {
+      tester.view.physicalSize = Size(width, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final now = DateTime.now();
+      final backend = FakeBackend();
+      final long = backend.addTask('这是一个特别特别长的任务主题，用来看列表里的建于时间和进度会不会被挤掉或者换行' * 2, status: 'decide', at: now.subtract(const Duration(minutes: 1)));
+      final earlier = backend.addTask('去年建的', status: 'decide', at: DateTime(now.year - 1, 6, 1, 10));
+      // Changed just now: the card must still say when it was created.
+      for (final item in [long, earlier]) {
+        item['updatedAt'] = now.toUtc().toIso8601String();
+      }
+      await pumpApp(tester, backend);
+      await tester.tap(find.byTooltip('任务'));
+      await settle(tester);
+      String two(int value) => value.toString().padLeft(2, '0');
+      final created = DateTime.parse(long['createdAt'] as String).toLocal();
+      final today = find.text('建于 ${two(created.hour)}:${two(created.minute)}');
+      expect(today, findsOneWidget);
+      expect(find.text('建于 ${now.year - 1}年6月1日'), findsOneWidget);
+      // The time and the count stay whole on the title's line, inside the card; the title is the one cut short.
+      final title = find.textContaining('这是一个特别特别长');
+      final count = find.descendant(of: find.ancestor(of: today, matching: find.byType(Row)).first, matching: find.text('0/2'));
+      expect(count, findsOneWidget);
+      expect(tester.getTopRight(title).dx, lessThanOrEqualTo(tester.getTopLeft(today).dx));
+      expect(tester.getTopRight(today).dx, lessThanOrEqualTo(tester.getTopLeft(count).dx));
+      expect(tester.getTopRight(count).dx, lessThanOrEqualTo(width));
+      expect((tester.getSize(today).height - tester.getSize(count).height).abs(), lessThan(2));
+      expect(tester.renderObject<RenderParagraph>(find.descendant(of: title, matching: find.byType(RichText))).didExceedMaxLines, isTrue);
+      expect(tester.takeException(), isNull);
+      await teardown(tester);
+    });
+  }
 
   test('groups follow 等你决定, 卡住了, 进行中, 待开始, then 已完成 and 已放弃; newest first; filtered by project', () {
     Map<String, dynamic> task(String id, String status, String at, [String project = '']) => {'id': id, 'title': id, 'status': status, 'project': project, 'updatedAt': at};

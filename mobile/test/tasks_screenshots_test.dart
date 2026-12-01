@@ -48,6 +48,28 @@ void main() {
     });
   }
 
+  // The list's 「建于」 at 320 and 390 wide: created today, this year and last year, one long title.
+  for (final width in [320, 390]) {
+    testWidgets('task list with 建于 at $width wide', skip: out == null, (tester) async {
+      tester.view.physicalSize = Size(width * 3.0, 2532);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final now = DateTime.now();
+      final backend = FakeBackend()..seedTasks();
+      backend.addTask('这是一个特别特别长的任务主题，用来看列表里的建于时间和进度会不会被挤掉或者换行，再长一点', status: 'decide', at: now.subtract(const Duration(minutes: 1)));
+      backend.addTask('今年一月一日建的任务', status: 'decide', at: DateTime(now.year, 1, 1, 10));
+      backend.addTask('去年建的任务', status: 'decide', at: DateTime(now.year - 1, 6, 1, 10));
+      for (final item in backend.tasks!) {
+        item['updatedAt'] = now.toUtc().toIso8601String();
+      }
+      await pumpApp(tester, backend);
+      await tester.tap(find.byTooltip('任务'));
+      await settle(tester, 4);
+      await screenshot(tester, '$out/created-$width.png');
+      await teardown(tester);
+    });
+  }
+
   // A workspace of 60 projects: the one-line filter, its sheet, 放到哪个项目, 派发.
   for (final mode in [ThemeMode.light, ThemeMode.dark]) {
     final name = mode.name;

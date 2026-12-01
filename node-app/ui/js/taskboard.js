@@ -136,6 +136,18 @@
 
   /* ── The list ─────────────────────────────────────────────── */
 
+  /**
+   * 「建于」 on a list row, the same rule as the phone's createdLabel: today the time, this year the
+   * month and day, earlier the year too. Always the task's createdAt, never when it last changed.
+   */
+  const createdLabel = (iso, now = new Date()) => {
+    const at = new Date(iso);
+    if (Number.isNaN(at.getTime())) return '';
+    if (at.toDateString() === now.toDateString()) return '建于 ' + two(at.getHours()) + ':' + two(at.getMinutes());
+    if (at.getFullYear() === now.getFullYear()) return '建于 ' + (at.getMonth() + 1) + '月' + at.getDate() + '日';
+    return '建于 ' + at.getFullYear() + '年' + (at.getMonth() + 1) + '月' + at.getDate() + '日';
+  };
+
   function row(task) {
     const last = task.progress[task.progress.length - 1];
     const doing = running(task);
@@ -143,7 +155,9 @@
     return h('button.tb-row.' + task.status + (task.id === CF.state.view.taskId ? '.sel' : ''), {
       dataset: { id: task.id }, on: { click: () => { if (task.id !== CF.state.view.taskId) goTask(task.id); } },
     },
-    h('span.tb-row-l1', h('span.tb-row-title', task.title), all ? h('span.tb-prog', done + '/' + all) : null),
+    h('span.tb-row-l1', h('span.tb-row-title', task.title),
+      h('span.tb-row-time', { title: '建于 ' + CF.fullTime(task.createdAt) }, createdLabel(task.createdAt)),
+      all ? h('span.tb-prog', done + '/' + all) : null),
     h('span.tb-row-l2',
       last ? h('span.tb-row-what', plain(last.text)) : h('span.tb-row-what.none', '还没有进展'),
       doing ? h('span.tb-disp', '派给 ' + doing.name) : null));

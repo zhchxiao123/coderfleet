@@ -32,7 +32,7 @@ const binary = chrome();
  * Runs in the page before the App: a backend with a few tasks, answering through the App's transport.
  * `many`: 60 projects instead, 5 of them with tasks, and 2 tasks without a project.
  */
-function backend({ many = false } = {}) {
+function backend({ many = false, times = false } = {}) {
   try { localStorage.clear(); } catch { /* file pages may have none */ }
   const at = minutes => new Date(Date.now() - minutes * 60000).toISOString();
   const task = (id, title, status, extra = {}) => ({ id, title, project: 'p', status, goal: '', standard: '', checked: { done: 0, all: 0 },
@@ -52,6 +52,14 @@ function backend({ many = false } = {}) {
     ].map(count),
     targets: { lead: true, projects: [{ id: 'p', accounts: ['a', 'b'] }], conversations: [{ id: 'c1', name: '会话一', projectId: 'p' }] },
   };
+  if (times) {
+    // 「建于」 comes from createdAt: every task was changed just now, so updatedAt would read as today's time on all of them.
+    const now = new Date();
+    const stamps = [new Date(now.getTime() - 60000), new Date(now.getFullYear(), 0, 1, 10, 0), new Date(now.getFullYear() - 1, 5, 1, 10, 0)];
+    board.tasks.forEach((item, index) => { item.createdAt = stamps[index % 3].toISOString(); item.updatedAt = now.toISOString(); });
+    board.tasks[0].title = '这是一个特别特别长的任务主题，用来看列表里的建于时间和进度会不会被挤掉或者换行，'.repeat(2);
+    window.STAMPS = stamps.map(item => item.toISOString());
+  }
   function manyBoard() {
     const busy = ['pi', 'by-framework-python-trellis', 'codex-zhchxiao123-explore', 'reminis', 'zeta-app'];
     const stems = ['byclaw-harness', 'dsh-devflow-plugins', 'app', 'by-framework-java', 'x', 'littlewhen-mobile-ios-share-extension', 'deepseek', 'muse', 'ops', 'k'];
@@ -346,6 +354,34 @@ function checkMany() {
     .finally(() => { document.getElementById('result').textContent = JSON.stringify(result); });
 }
 
+/** The list's 「建于」: labels from createdAt, and a long title that gives way while the time and the count stay whole on one line. */
+function checkTimes() {
+  const result = {};
+  const $ = selector => document.querySelector(selector);
+  const $$ = selector => [...document.querySelectorAll(selector)];
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const until = async (test, what) => { for (let i = 0; i < 200; i++) { const value = test(); if (value) return value; await sleep(20); } throw new Error('等不到：' + what); };
+  (async () => {
+    const button = await until(() => $$('.rail-btn').find(node => node.getAttribute('aria-label')?.startsWith('任务')), 'rail');
+    button.click();
+    await until(() => $('.tb-row .tb-row-time'), 'rows with times');
+    const pad = value => String(value).padStart(2, '0');
+    const today = new Date(window.STAMPS[0]);
+    result.expected = ['建于 ' + pad(today.getHours()) + ':' + pad(today.getMinutes()), '建于 1月1日', '建于 ' + (new Date().getFullYear() - 1) + '年6月1日'];
+    result.labels = Object.fromEntries($$('.tb-row').map(node => [node.dataset.id, node.querySelector('.tb-row-time')?.textContent]));
+    result.tooltip = $('.tb-row[data-id="aaaaaaaaaa01"] .tb-row-time')?.title ?? '';
+    const row = $('.tb-row[data-id="aaaaaaaaaa01"]');
+    const box = node => node.getBoundingClientRect();
+    const title = row.querySelector('.tb-row-title'), time = row.querySelector('.tb-row-time'), prog = row.querySelector('.tb-prog'), line = row.querySelector('.tb-row-l1');
+    result.layout = {
+      titleCut: title.scrollWidth > title.clientWidth, timeWhole: time.scrollWidth <= time.clientWidth + 1, progWhole: prog.scrollWidth <= prog.clientWidth + 1,
+      lineHeight: Math.round(box(line).height), order: box(title).right <= box(time).left + 1 && box(time).right <= box(prog).left + 1, inside: box(prog).right <= box(row).right + 1,
+      rowWidth: Math.round(box(row).width),
+    };
+  })().catch(error => { result.crash = String(error && error.stack || error); })
+    .finally(() => { document.getElementById('result').textContent = JSON.stringify(result); });
+}
+
 function page(dir, run = check, options = {}) {
   const index = readFileSync(join(ui, 'index.html'), 'utf8');
   const csp = /<meta http-equiv="Content-Security-Policy"[^>]*>/.exec(index)[0];
@@ -484,4 +520,15 @@ test('任务 page with 60 projects: a one-line filter with a searchable popover,
   assert.deepEqual(result.whoConversations, ['会话：会话一', '会话：未命名对话']);
   assert.deepEqual(result.dispatch, { method: 'POST', path: 'taskboard/aaaaaaaaaa02/dispatch',
     body: { target: { kind: 'account', project: 'by-framework-python-trellis', account: 'codex-b' }, brief: '交代' } });
+});
+
+test('任务 list rows show 「建于」 from createdAt; a long title gives way at 900 and 1440 wide', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, () => {
+  for (const size of ['900,700', '1440,900']) {
+    const result = drive(checkTimes, { times: true }, size);
+    const [today, thisYear, earlier] = result.expected;
+    assert.deepEqual(result.labels, { aaaaaaaaaa01: today, aaaaaaaaaa02: thisYear, aaaaaaaaaa03: earlier, aaaaaaaaaa04: today, aaaaaaaaaa05: thisYear }, size);
+    assert.match(result.tooltip, /^建于 \d{4}\/\d{1,2}\/\d{1,2} \d{2}:\d{2}/, size);
+    assert.deepEqual({ ...result.layout, lineHeight: result.layout.lineHeight <= 24, rowWidth: undefined },
+      { titleCut: true, timeWhole: true, progWhole: true, lineHeight: true, order: true, inside: true, rowWidth: undefined }, size + ' ' + JSON.stringify(result.layout));
+  }
 });
