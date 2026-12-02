@@ -973,10 +973,11 @@ test('a new conversation 领航 opened is a receipt without its avatar: a faint 
   assert.match(rule('.lead-drawer .tags .lead-ref'), /min-width: 0/);
 });
 
-test('a reply of 领航 keeps its avatar and has 怎么判断的 under its head, before its words, folded', () => {
+test('a reply of 领航 has no avatar and 怎么判断的 under its head, before its words, folded', () => {
   const { CF } = loadThread();
   const [reply] = CF.lead.thread([{ id: 'l1', type: 'lead', text: '都停着', run: 'r1', at: '2026-11-30T01:00:05Z' }]).filter(Boolean);
-  assert.ok(reply.one('lead-av'));
+  assert.equal(reply.all('lead-av').length, 0);
+  assert.equal(reply.children.length, 1);
   const body = reply.one('lead-body').children;
   assert.deepEqual(body.map(node => ['lead-flow', 'lead-why', 'assistant'].find(name => node.classList.contains(name))), ['lead-flow', 'lead-why', 'assistant']);
   const toggle = body[1].one('lead-why-toggle');
@@ -1114,4 +1115,39 @@ test('a recheck card is 要你看一眼; one about a conversation that was being
   assert.equal(conversation.tag, 'button');
   assert.match(page.textContent, /领航→支付回调10:00我替你转了：先别动迁移/);
   assert.deepEqual(calls, []);
+});
+
+test('no message of 领航\'s thread has an avatar or a slot for one: every kind on its side starts at the same edge, the user\'s stay on the right', () => {
+  const { CF } = loadThread();
+  const at = minute => '2026-11-28T10:' + minute + ':00.000Z';
+  const items = [
+    { id: 'l1', type: 'lead', text: '都停着', at: at('01') },
+    { ...asks.merged, id: 'a1', at: at('02'), resolved: null },
+    { ...asks.merged, id: 'a2', at: at('03'), resolved: { at: at('04'), answer: '合吧', by: 'lead' } },
+    { ...base, id: 'u1', type: 'user', at: at('05'), text: '好' },
+    { ...asks.merged, id: 'a3', at: at('06'), resolved: { at: at('07'), answer: '我自己答', by: 'user' } },
+    did('d1', 'stop'), seen('s1'), did('d2'), seen('s2'),
+    { ...base, id: 'd9', type: 'did', action: 'start', conversation: '新对话', said: '做这件', at: at('09'), undo: 'stop' },
+  ];
+  const page = mount(h('div', CF.lead.thread(items)));
+  const rows = page.children[0].children;
+  assert.equal(page.all('lead-av').length, 0);
+  // Each message on 领航's side holds one column: its body, nothing beside it.
+  const leads = page.all('lead-msg');
+  assert.ok(leads.length >= 4);
+  for (const node of leads) assert.deepEqual(node.children.map(child => child.classList.contains('lead-body')), [true]);
+  // The receipt's faint icon leads its first line, not a column of its own.
+  const receipt = page.one('lead-receipt');
+  assert.deepEqual(receipt.children.map(child => child.classList.contains('lead-receipt-body')), [true]);
+  assert.equal(receipt.one('t1').children[0].classList.contains('lead-receipt-ic'), true);
+  // The user's words are still bubbles of theirs, and the card's state marks are still there.
+  assert.deepEqual(rows.filter(node => node.classList.contains('user-msg')).map(node => node.one('bubble').textContent), ['好', '我自己答']);
+  assert.ok(page.all('mark').length >= 3);
+  // The stylesheet: one column, no avatar's width or gap in front, on 领航's messages and the receipt alike.
+  const css = readFileSync(new URL('../ui/theme.css', import.meta.url), 'utf8');
+  const rule = selector => css.split('\n').find(text => text.startsWith(selector + ' {')) ?? '';
+  assert.match(rule('.lead-msg'), /grid-template-columns: minmax\(0, 1fr\);/);
+  assert.match(rule('.lead-receipt'), /grid-template-columns: minmax\(0, 1fr\);/);
+  assert.doesNotMatch(rule('.lead-msg') + rule('.lead-receipt'), /26px|gap:/);
+  assert.equal(/\.lead-av\b/.test(css), false);
 });
