@@ -38,7 +38,7 @@ test('a brief that only repeats the goal is marked: the goal itself, or the titl
   assert.equal(briefIsGoal(' ', '**标题**'), false);
 });
 
-test('a task: created alone, edited, ticked; the status changes only when picked', () => withBoard(board => {
+test('a task: created alone, edited, ticked; ticking or editing never moves the status', () => withBoard(board => {
   const task = board.create({ title: '  修复双端消息时间 ', project: 'coderfleet' });
   assert.equal(task.title, '修复双端消息时间');
   assert.equal(task.status, 'todo');
@@ -60,33 +60,34 @@ test('a task: created alone, edited, ticked; the status changes only when picked
   board.setTitle(task.id, '修复双端消息时间');
   assert.equal(board.get(task.id).log.length, lines);
 
+  assert.throws(() => board.remove(task.id), /先把状态改成「结束」再删除/);
   board.setStatus(task.id, 'done');
-  assert.equal(board.get(task.id).status, 'done', 'done although a box is open: the user decides');
-  assert.throws(() => board.remove(task.id), /已放弃/);
-  board.setStatus(task.id, 'dropped');
+  assert.equal(board.get(task.id).status, 'done', '结束 although a box is open: the user decides');
   board.remove(task.id);
   assert.equal(board.get(task.id), undefined);
   assert.throws(() => board.setTitle('zzzzzzzzzzzz', 'x'), /没有这个任务/);
 }));
 
-test('a dispatch: reports and the hand-back are signed by the executor and never move the status', () => withBoard(board => {
+test('a dispatch: reports are signed by the executor; a hand-back of started work ends the task once nothing else runs', () => withBoard(board => {
   const task = board.create({ title: 'README 截图' });
   const { dispatch } = board.dispatch(task.id, { kind: 'account', project: 'web', account: 'codex-a' }, 'codex-a', '截两张图', 'web');
+  board.started(task.id, dispatch.id);
   board.report(task.id, dispatch.id, '桌面端截好了');
   board.check(task.id, 0, true, 'codex-a');
+  assert.equal(board.get(task.id).status, 'doing', 'reports and ticks leave it 进行中');
   board.handBack(task.id, dispatch.id, '都换好了');
   const now = board.get(task.id);
-  assert.equal(now.status, 'todo');
+  assert.equal(now.status, 'done', 'handed back, nothing else running: 结束');
   assert.deepEqual(now.progress.map(item => [item.by, item.text]), [['codex-a', '桌面端截好了']]);
   assert.deepEqual(now.dispatches.map(item => [item.state, item.result]), [['returned', '都换好了']]);
-  assert.deepEqual(now.log.slice(1).map(item => item.by), ['你', 'codex-a', 'codex-a', 'codex-a']);
+  assert.deepEqual(now.log.slice(1).map(item => item.by), ['你', 'codex-a', 'codex-a', 'codex-a', 'codex-a']);
   assert.throws(() => board.report(task.id, dispatch.id, '还有'), /已经结束/);
 
-  // Dropping a task takes back what is still being worked on.
+  // Handed out again, started: 进行中 again. Ending it by hand takes back what is still being worked on.
   const second = board.dispatch(task.id, { kind: 'lead' }, '领航', '再看一遍').dispatch;
-  board.setStatus(task.id, 'dropped');
+  assert.equal(board.started(task.id, second.id).status, 'doing');
+  board.setStatus(task.id, 'done');
   assert.equal(board.get(task.id).dispatches.find(item => item.id === second.id).state, 'recalled');
-  assert.throws(() => board.dispatch(task.id, { kind: 'lead' }, '领航', 'x'), /已放弃/);
 }));
 
 test('a dispatch that has started turns a task still 待开始 into 进行中, and nothing else', () => withBoard(board => {
@@ -102,11 +103,12 @@ test('a dispatch that has started turns a task still 待开始 into 进行中, a
   // Once: a second start writes nothing.
   assert.equal(board.started(task.id, dispatch.id).log.length, started.log.length);
 
-  // A status the user picked stays.
-  const decided = board.create({ title: '等你决定的' });
-  board.setStatus(decided.id, 'decide');
-  const other = board.dispatch(decided.id, { kind: 'lead' }, '领航', '看看').dispatch;
-  assert.equal(board.started(decided.id, other.id).status, 'decide');
+  // Already 进行中: nothing to write.
+  const going = board.create({ title: '进行中的' });
+  board.setStatus(going.id, 'doing');
+  const other = board.dispatch(going.id, { kind: 'lead' }, '领航', '看看').dispatch;
+  const lines = board.get(going.id).log.length;
+  assert.equal(board.started(going.id, other.id).log.length, lines);
 
   // A dispatch already recalled, or one that is gone, starts nothing.
   const quiet = board.create({ title: '收回了的' });
@@ -201,7 +203,7 @@ test('the task board over HTTP: create, edit, dispatch to an account, reports co
     assert.deepEqual(done.progress.map(item => [item.by, item.text]), [['codex-a', '桌面端截好了']]);
     assert.deepEqual(done.checked, { done: 2, all: 2 });
     assert.equal(done.dispatches[0].result, '两张都换好了');
-    assert.equal(done.status, 'doing', 'reports and the hand-back leave the status alone');
+    assert.equal(done.status, 'done', 'handed back with nothing else running: 结束');
     assert.equal(done.dispatches[0].read, undefined, 'offsets stay in the backend');
 
     // A second dispatch recalled; then dropped and deleted.
@@ -276,7 +278,7 @@ test('a dispatch in its own branch: worked and reviewed as 做完为止 was, rep
     const accepted = await until(() => task(id), value => value.dispatches[1].state === 'returned', 'accepted', 400);
     assert.equal(accepted.dispatches[1].result, '已收下：改动合并回去了');
     assert.equal(readFileSync(join(env.project, 'hello.txt'), 'utf8'), 'hi\n');
-    assert.equal(accepted.status, 'doing', 'accepting does not move the status either');
+    assert.equal(accepted.status, 'done', 'accepted (merged) with nothing else running: 结束');
 
     // A second one, discarded from the task.
     const again = (await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief: 'write other.txt x', branch: true })).body.dispatches[2];
@@ -379,5 +381,104 @@ test('task-held branch work: the reviewer unticks what is not met and sends it b
     const listed = await until(() => task(empty), value => value.dispatches[0].job?.state === 'review', 'reviewed', 600);
     assert.equal(listed.standard, '- [x] 写好了');
     assert.ok(listed.log.some(item => item.what === '写了 1 条验收标准' && item.by === 'codex-a'));
+  } finally { await env.close(); }
+});
+
+test('结束 only when the work is really wrapped up; a stop, an approval, a review or a merge not decided does not end it', () => withBoard(board => {
+  const account = { kind: 'account', project: 'web', account: 'codex-a' };
+  // Nothing handed back: a recall leaves 进行中 (the user decides).
+  const taken = board.create({ title: '收回' });
+  const one = board.dispatch(taken.id, account, 'codex-a', '做', { project: 'web' }).dispatch;
+  board.started(taken.id, one.id);
+  board.recall(taken.id, one.id);
+  assert.equal(board.get(taken.id).status, 'doing');
+
+  // Two at once: the first handed back while the second still runs stays 进行中; the second handed back ends it.
+  const two = board.create({ title: '两个' });
+  const a = board.dispatch(two.id, account, 'codex-a', 'a', { project: 'web' }).dispatch;
+  const b = board.dispatch(two.id, { kind: 'lead' }, '领航', 'b').dispatch;
+  board.started(two.id, a.id);
+  board.handBack(two.id, a.id, 'a 好了');
+  assert.equal(board.get(two.id).status, 'doing');
+  board.handBack(two.id, b.id, 'b 好了');
+  assert.equal(board.get(two.id).status, 'done');
+  assert.match(board.get(two.id).log.at(-1).what, /交回：b 好了/);
+
+  // Branch work handed back keeps going (review, merge undecided) until accepted or discarded.
+  const branch = board.create({ title: '分支' });
+  const work = board.dispatch(branch.id, account, 'codex-a', '调研', { project: 'web', branch: true }).dispatch;
+  board.started(branch.id, work.id);
+  board.handBack(branch.id, work.id, '调研完成');
+  let now = board.get(branch.id);
+  assert.deepEqual([now.status, now.dispatches[0].state, now.dispatches[0].result], ['doing', 'running', '调研完成']);
+  assert.ok(now.dispatches[0].handedBack);
+  board.branchEvent(branch.id, work.id, { seen: 'review', by: 'codex-a', report: '等你收下' });
+  assert.equal(board.get(branch.id).status, 'doing', 'waiting for the merge decision is not an end');
+  // Ended without a merge after it was handed back: the result stays, the task ends.
+  board.branchEvent(branch.id, work.id, { seen: 'discarded', by: 'codex-a', report: '', end: { state: 'recalled', result: '改动已丢弃，分支删掉了' } });
+  now = board.get(branch.id);
+  assert.deepEqual([now.status, now.dispatches[0].state], ['done', 'returned']);
+  assert.equal(now.dispatches[0].result, '调研完成\n\n没有合并：改动已丢弃，分支删掉了');
+
+  // Discarded with nothing handed back: taken back, not an end.
+  const thrown = board.create({ title: '丢了' });
+  const gone = board.dispatch(thrown.id, account, 'codex-a', '试', { project: 'web', branch: true }).dispatch;
+  board.started(thrown.id, gone.id);
+  board.branchEvent(thrown.id, gone.id, { seen: 'discarded', by: 'codex-a', report: '', end: { state: 'recalled', result: '改动已丢弃，分支删掉了' } });
+  assert.deepEqual([board.get(thrown.id).status, board.get(thrown.id).dispatches[0].state], ['doing', 'recalled']);
+
+  // Accepted (merged): an end.
+  const merged = board.create({ title: '合并' });
+  const kept = board.dispatch(merged.id, account, 'codex-a', '改', { project: 'web', branch: true }).dispatch;
+  board.started(merged.id, kept.id);
+  board.branchEvent(merged.id, kept.id, { seen: 'accepted', by: 'codex-a', report: '', end: { state: 'returned', result: '已收下：改动合并回去了' } });
+  assert.equal(board.get(merged.id).status, 'done');
+}));
+
+test('older tasks: statuses read as the three, and work wrapped up before this rule ends unless the user picked the status since', () => withBoard((board, dir) => {
+  const path = id => join(dir, 'taskboard', id + '.json');
+  const write = task => writeFileSync(path(task.id), JSON.stringify(task));
+  const at = minutes => new Date(Date.UTC(2026, 10, 30, 9, minutes)).toISOString();
+  const base = (id, status, extra = {}) => ({ id, title: id, project: '', status, goal: '', standard: '', dispatches: [], progress: [], createdAt: at(0), updatedAt: at(0), log: [], ...extra });
+  const returned = { id: 'dddddddddd01', target: { kind: 'lead' }, name: '领航', brief: 'x', state: 'returned', at: at(1), back: at(5), result: '好了' };
+  write(base('aaaaaaaaaa01', 'decide'));
+  write(base('aaaaaaaaaa02', 'stuck'));
+  write(base('aaaaaaaaaa03', 'dropped'));
+  write(base('aaaaaaaaaa04', 'doing', { dispatches: [returned] }));
+  // Handed back, but the user put it back to 进行中 after that: theirs.
+  write(base('aaaaaaaaaa05', 'doing', { dispatches: [returned], log: [{ at: at(9), by: '你', what: '状态改成「进行中」' }] }));
+  // Still running: never ended.
+  write(base('aaaaaaaaaa06', 'doing', { dispatches: [{ ...returned, state: 'running', back: undefined }] }));
+  assert.deepEqual(['aaaaaaaaaa01', 'aaaaaaaaaa02', 'aaaaaaaaaa03'].map(id => board.get(id).status), ['doing', 'doing', 'done']);
+  assert.equal(JSON.parse(readFileSync(path('aaaaaaaaaa01'), 'utf8')).status, 'decide', 'not rewritten until it changes');
+  assert.deepEqual(['aaaaaaaaaa04', 'aaaaaaaaaa05', 'aaaaaaaaaa06'].map(id => board.settleLeftOver(id)), [true, false, false]);
+  assert.equal(board.get('aaaaaaaaaa04').status, 'done');
+  assert.match(board.get('aaaaaaaaaa04').log.at(-1).what, /已经交回、没有在做的了，状态改成「结束」/);
+  assert.equal(board.settleLeftOver('aaaaaaaaaa04'), false, 'once');
+}));
+
+test('the screenshot case: branch work hands its report back, stays followed while the merge is undecided, and 丢弃 ends the task with the report kept', { timeout: 180_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: jobCodex },
+  });
+  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
+  const task = async id => (await env.get('taskboard/' + id)).body;
+  try {
+    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
+    writeFileSync(join(env.project, 'readme.md'), 'one\n'); git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
+    const id = (await env.post('taskboard', { title: '只读调研 Orca', project: 'web', standard: '- [ ] 结论写清' })).body.id;
+    await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief: 'report', branch: true });
+    const waiting = await until(() => task(id), value => value.dispatches[0].job?.state === 'review', 'reviewed', 600);
+    // Handed back, but the branch is still open (the merge is undecided): 进行中, the dispatch still followed, its report kept.
+    assert.equal(waiting.status, 'doing');
+    assert.equal(waiting.dispatches[0].state, 'running');
+    assert.equal(waiting.dispatches[0].result, '调研完成（只读，未改代码）');
+    assert.ok(waiting.progress.some(item => /复审通过/.test(item.text)), 'the review after the hand-back still reached the task');
+    // 丢弃, no merge: the task ends; the report stays.
+    assert.equal((await env.post('taskboard/' + id + '/dispatches/' + waiting.dispatches[0].id + '/discard')).status, 200);
+    const ended = await until(() => task(id), value => value.status === 'done', 'ended', 400);
+    assert.equal(ended.dispatches[0].state, 'returned');
+    assert.match(ended.dispatches[0].result, /^调研完成（只读，未改代码）\n\n没有合并：改动已丢弃/);
   } finally { await env.close(); }
 });

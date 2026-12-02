@@ -2,9 +2,13 @@
 // A task is 主题 + 状态 + 项目 and four free-form parts: 目标 and 验收标准 (Markdown, whatever
 // the user writes; `- [ ]` lines of 验收标准 are its checklist), 派发 (handing it to 领航, an
 // account or a conversation) and 进展 (what an executor reports while it works). 记录 is kept
-// by itself. The status changes when someone picks it, with one exception: a task still 待开始 turns
-// 进行中 once work handed out for it has actually started in a conversation (started()). A report or
-// a hand-back never sets it. Design: docs/plans/task-module-design.md.
+// by itself. There are three statuses: 待开始, 进行中, 结束. Someone picks one, or the work moves it: a task
+// turns 进行中 once work handed out for it has actually started in a conversation (started()), and 结束 once
+// that work is really wrapped up (settle()): nothing handed out still runs and the last of it came back with a
+// result — read-only work handed back, branch work accepted, or ended without a merge after it was handed back.
+// A turn that stopped, an approval waiting, a review not passed or a merge not yet decided never ends a task;
+// what waits for the user is said in the conversations (and by 领航), not by a status here.
+// Design: docs/plans/task-module-design.md.
 //
 // One file per task in the backend's own state directory (taskboard/<id>.json), never in the
 // workspace's tasks/ (the conversation turns of the Python format live there).
@@ -20,9 +24,17 @@ import { atomicJSON, entries, record, text } from './state.js';
 
 export class TaskError extends Error {}
 
-export type TaskStatus = 'todo' | 'doing' | 'decide' | 'stuck' | 'done' | 'dropped';
-export const STATUSES: readonly TaskStatus[] = ['decide', 'stuck', 'doing', 'todo', 'done', 'dropped'];
-export const STATUS_LABEL: Record<TaskStatus, string> = { todo: '待开始', doing: '进行中', decide: '等你决定', stuck: '卡住了', done: '已完成', dropped: '已放弃' };
+export type TaskStatus = 'todo' | 'doing' | 'done';
+export const STATUSES: readonly TaskStatus[] = ['todo', 'doing', 'done'];
+export const STATUS_LABEL: Record<TaskStatus, string> = { todo: '待开始', doing: '进行中', done: '结束' };
+/**
+ * A status as saved or asked for, older names included: 等你决定 / 卡住了 were 进行中 with something waiting
+ * (said in the conversations now), 已完成 / 已放弃 were ends. Read this way; the file is rewritten on its next change.
+ */
+export function statusOf(value: unknown): TaskStatus | undefined {
+  const raw = text(value);
+  return raw === 'decide' || raw === 'stuck' ? 'doing' : raw === 'dropped' ? 'done' : (STATUSES as readonly string[]).includes(raw) ? raw as TaskStatus : undefined;
+}
 
 /** Who a task is handed to. */
 export type Target =
@@ -54,6 +66,8 @@ export interface Dispatch {
   readonly seen?: string;
   /** When the executor last stopped to ask the user something (`cf-task … ask`). */
   readonly asked?: string;
+  /** Branch work handed its result back (kept in `result`) while the branch was still open: it ends when accepted or discarded. */
+  readonly handedBack?: string;
 }
 export interface Report { readonly at: string; readonly by: string; readonly text: string }
 export interface LogEntry { readonly at: string; readonly by: string; readonly what: string }
@@ -141,8 +155,8 @@ function parseTarget(value: unknown): Target | undefined {
 }
 
 function parseTask(raw: Record<string, unknown>): Task | undefined {
-  const status = text(raw.status) as TaskStatus;
-  if (!text(raw.id) || !STATUSES.includes(status)) return undefined;
+  const status = statusOf(raw.status);
+  if (!text(raw.id) || !status) return undefined;
   return {
     id: text(raw.id), title: text(raw.title), project: text(raw.project), status, goal: text(raw.goal), standard: text(raw.standard),
     dispatches: entries(raw.dispatches).flatMap((item): Dispatch[] => {
@@ -154,7 +168,7 @@ function parseTask(raw: Record<string, unknown>): Task | undefined {
         ...(text(item.back) ? { back: text(item.back) } : {}), ...(text(item.result) ? { result: text(item.result) } : {}),
         ...(Number.isInteger(item.read) ? { read: item.read as number } : {}), ...(item.branch === true ? { branch: true } : {}),
         ...(text(item.branchNote) ? { branchNote: text(item.branchNote) } : {}), ...(text(item.seen) ? { seen: text(item.seen) } : {}),
-        ...(text(item.asked) ? { asked: text(item.asked) } : {}) }];
+        ...(text(item.asked) ? { asked: text(item.asked) } : {}), ...(text(item.handedBack) ? { handedBack: text(item.handedBack) } : {}) }];
     }),
     progress: entries(raw.progress).map(item => ({ at: text(item.at), by: text(item.by), text: text(item.text) })),
     ...(raw.source === 'lead' || raw.source === 'schedule' ? { source: raw.source } : {}), ...(text(raw.scheduleId) ? { scheduleId: text(raw.scheduleId) } : {}),
@@ -245,14 +259,43 @@ export class TaskBoard {
     return this.update(id, '你', name ? '项目改成 ' + name : '去掉了项目', task => { if (task.project === name) return false; task.project = name; });
   }
 
-  /** Only what someone picks. Dropping also takes back what is still being worked on. */
+  /** What the user picks. Ending a task also takes back what is still being worked on. */
   public setStatus(id: string, status: TaskStatus): Task {
     if (!STATUSES.includes(status)) throw new TaskError('不认识的状态');
     return this.update(id, '你', '状态改成「' + STATUS_LABEL[status] + '」', task => {
       if (task.status === status) return false;
       task.status = status;
-      if (status === 'dropped') for (const item of task.dispatches) if (item.state === 'running') Object.assign(item, { state: 'recalled', back: this.now().toISOString() });
+      if (status === 'done') for (const item of task.dispatches) if (item.state === 'running') Object.assign(item, { state: 'recalled', back: this.now().toISOString() });
     });
+  }
+
+  /**
+   * 进行中 → 结束 when the work is really wrapped up: no dispatch still runs and the one that ended last came back
+   * with a result (state `returned`). Taken back without one (`recalled`), or nothing handed out: the user decides.
+   * Called inside the change that ended a dispatch, so it is part of the same read-modify-write.
+   */
+  private static settle(task: Draft): boolean {
+    if (task.status !== 'doing' || !task.dispatches.length || task.dispatches.some(item => item.state === 'running')) return false;
+    const last = [...task.dispatches].sort((left, right) => (left.back ?? left.at).localeCompare(right.back ?? right.at)).at(-1);
+    if (last?.state !== 'returned') return false;
+    task.status = 'done';
+    return true;
+  }
+
+  /**
+   * Older tasks: one still 进行中 although its work was wrapped up (handed back, nothing running) — as before this rule,
+   * when a hand-back left the status alone — ends now, unless the user picked its status after that hand-back (then it
+   * is theirs). Nothing else is touched. Returns whether it ended.
+   */
+  public settleLeftOver(id: string): boolean {
+    const current = this.get(id);
+    if (!current || current.status !== 'doing') return false;
+    const draft = structuredClone(current) as Draft;
+    const back = draft.dispatches.filter(item => item.state === 'returned').map(item => item.back ?? '').sort().at(-1) ?? '';
+    const picked = draft.log.filter(item => item.by === '你' && item.what.startsWith('状态改成')).map(item => item.at).sort().at(-1) ?? '';
+    if (!back || picked > back || !TaskBoard.settle(draft)) return false;
+    this.update(id, '任务面板', '派出去的活已经交回、没有在做的了，状态改成「' + STATUS_LABEL.done + '」', task => TaskBoard.settle(task));
+    return true;
   }
 
   /** Ticks or unticks checklist item `index` of 验收标准; `by` is 你 or the executor that ticked it. */
@@ -276,7 +319,6 @@ export class TaskBoard {
     const dispatch: Dispatch = { id: newId(), target, name, brief: words, state: 'running', at: this.now().toISOString(), ...(project ? { project } : {}),
       ...(branch ? { branch: true } : {}), ...(branchNote ? { branchNote } : {}) };
     const task = this.update(id, by, '派给 ' + name + (branch ? '（在独立分支上做）' : branchNote ? '（' + branchNote + '）' : ''), task => {
-      if (task.status === 'dropped') throw new TaskError('任务已放弃，先改回别的状态再派');
       task.dispatches.push(dispatch);
     });
     return { task, dispatch };
@@ -289,14 +331,14 @@ export class TaskBoard {
 
   /**
    * The work of a running dispatch has actually started in its conversation (a turn launched, or the brief
-   * taken into the running turn): a task still 待开始 becomes 进行中. Any other status is the user's and stays.
+   * taken into the running turn): a task 待开始, or 结束 and handed out again, becomes 进行中.
    */
   public started(id: string, dispatchId: string): Task {
     const current = this.get(id);
     const item = current?.dispatches.find(entry => entry.id === dispatchId);
-    if (!current || !item || item.state !== 'running' || current.status !== 'todo') return current as Task;
+    if (!current || !item || item.state !== 'running' || current.status === 'doing') return current as Task;
     return this.update(id, item.name, '开始做了，状态改成「' + STATUS_LABEL.doing + '」', task => {
-      if (task.status !== 'todo' || this.dispatchOf(task, dispatchId).state !== 'running') return false;
+      if (task.status === 'doing' || this.dispatchOf(task, dispatchId).state !== 'running') return false;
       task.status = 'doing';
     });
   }
@@ -311,6 +353,7 @@ export class TaskBoard {
       const item = this.dispatchOf(task, dispatchId);
       if (item.state !== 'running') throw new TaskError('这次派发已经结束了');
       Object.assign(item, { state: 'recalled', back: this.now().toISOString() });
+      TaskBoard.settle(task);
     });
   }
 
@@ -327,7 +370,10 @@ export class TaskBoard {
     });
   }
 
-  /** The executor hands its result back; the dispatch ends, the status stays. */
+  /**
+   * The executor hands its result back. Work in a project's directory (or 领航's) ends with it, and the task ends when
+   * nothing else runs (settle). Branch work keeps the result and goes on until the branch is accepted or discarded.
+   */
   public handBack(id: string, dispatchId: string, words: string): Task {
     const body = words.trim().slice(0, MAX_REPORT) || '做完了。';
     const current = this.get(id);
@@ -335,7 +381,20 @@ export class TaskBoard {
     return this.update(id, name || '执行者', '交回：' + short(body), task => {
       const item = this.dispatchOf(task, dispatchId);
       if (item.state !== 'running') throw new TaskError('这次派发已经结束了');
-      Object.assign(item, { state: 'returned', back: this.now().toISOString(), result: body });
+      const at = this.now().toISOString();
+      if (item.branch) { Object.assign(item, { result: body, handedBack: at }); return; }
+      Object.assign(item, { state: 'returned', back: at, result: body });
+      TaskBoard.settle(task);
+    });
+  }
+
+  /** Branch work handed back before this rule ended its dispatch while the branch stayed open: tracked again until accepted or discarded. */
+  public resume(id: string, dispatchId: string): Task {
+    return this.update(id, '任务面板', '交回的活还在分支上，接着跟到收下或丢弃', task => {
+      const item = this.dispatchOf(task, dispatchId);
+      if (item.state !== 'returned' || !item.branch) return false;
+      Object.assign(item, { state: 'running', handedBack: item.back ?? this.now().toISOString() });
+      delete item.back;
     });
   }
 
@@ -366,7 +425,13 @@ export class TaskBoard {
         task.standard = checklist(task.standard).all ? tickMatching(task.standard, event.ticks)
           : [task.standard.trim(), event.ticks.map(item => '- [x] ' + item).join('\n')].filter(Boolean).join('\n\n');
       }
-      if (event.end) Object.assign(item, { state: event.end.state, back: at, result: event.end.result });
+      if (event.end) {
+        // Handed back before: the result stays, and a discard is an end without a merge, not a recall.
+        const kept = item.handedBack && item.result ? item.result : '';
+        const state = kept ? 'returned' : event.end.state;
+        Object.assign(item, { state, back: at, result: kept ? kept + '\n\n' + (event.end.state === 'returned' ? event.end.result : '没有合并：' + event.end.result) : event.end.result });
+        TaskBoard.settle(task);
+      }
     });
   }
 
@@ -426,11 +491,11 @@ export class TaskBoard {
     atomicJSON(this.path(id), draft);
   }
 
-  /** Only a dropped task can be deleted. */
+  /** Only a task that ended can be deleted. */
   public remove(id: string): void {
     const task = this.get(id);
     if (!task) throw new TaskError('没有这个任务');
-    if (task.status !== 'dropped') throw new TaskError('先把状态改成「已放弃」再删除');
+    if (task.status !== 'done') throw new TaskError('先把状态改成「' + STATUS_LABEL.done + '」再删除');
     unlinkSync(this.path(id));
   }
 }
@@ -501,7 +566,7 @@ export function briefFor(task: Task, dispatch: Dispatch, root = '/workspace'): s
     '- 汇报进展（做到哪了、卡在哪）：`' + run + ' progress "进展"`',
     '- 勾一条验收标准（第几条，从 1 数）：`' + run + ' check 2`',
     '- 做完交回结果：`' + run + ' done "结果"`',
-    '任务的状态由用户来改，你不用管。'].join('\n');
+    '任务的状态由任务面板管，你不用管。'].join('\n');
 }
 
 /** The dispatch a turn's prompt was written for (its brief names `cf-task.mjs <dispatch>`); '' when none. */

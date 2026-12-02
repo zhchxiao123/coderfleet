@@ -1677,6 +1677,6 @@ test('领航 creates a task the user asks for, and reports on one handed to it w
     assert.deepEqual(back.progress.map(item => [item.by, item.text]), [['领航', '在看设置页的结构']]);
     assert.deepEqual(back.checked, { done: 1, all: 2 });
     assert.equal(back.dispatches[0].result, '**做完了**');
-    assert.equal(back.status, 'todo');
+    assert.equal(back.status, 'done', 'started in 领航\'s thread, handed back with nothing else running: 结束');
   } finally { await close(); }
 });

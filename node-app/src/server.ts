@@ -24,7 +24,7 @@ import { planProject, type CreateMode, type ProjectPlan } from './project-create
 import { label as ruleLabel, nextAfter, parseRule, ScheduleError, Schedules, type Run, type Schedule } from './schedules.js';
 import { ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
-import { applyLine, briefFor, briefIsGoal, reviewItems, taskJobGuide, taskReviewFeedback, taskUnmet, dispatchOfPrompt, checklist, projectSummary, readReports, snapshot, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
+import { applyLine, briefFor, briefIsGoal, reviewItems, taskJobGuide, taskReviewFeedback, taskUnmet, dispatchOfPrompt, checklist, projectSummary, readReports, snapshot, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task } from './taskboard.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
@@ -932,7 +932,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         return { conversationId: dispatch.conversationId ?? '', turnId, job: dispatch.branch === true, reason: branchReason ?? '' };
       } catch (error) {
         // Nothing started: the task is not left behind either.
-        taskCall(() => { taskboard.setStatus(task.id, 'dropped'); taskboard.remove(task.id); });
+        taskCall(() => { taskboard.setStatus(task.id, 'done'); taskboard.remove(task.id); });
         throw error instanceof HttpError ? new LeadError(error.message) : error;
       }
     },
@@ -987,8 +987,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const { task: saved, dispatch } = taskCall(() => taskboard.dispatch(task.id, target, '领航', brief, { by }));
       try {
         await leadCall(async () => lead.say('（任务面板派给你的活）任务 ' + saved.id + '「' + saved.title + '」\n\n' + dispatch.brief
-          + '\n\n用 read_task 看目标和验收标准；做的过程中用 report_progress 汇报进展，用 check_standard 勾验收标准，做完用 hand_back 交回结果。任务的状态由我来改。'));
+          + '\n\n用 read_task 看目标和验收标准；做的过程中用 report_progress 汇报进展，用 check_standard 勾验收标准，做完用 hand_back 交回结果；交回后没有别的活在做，任务就结束。'));
       } catch (error) { taskboard.undispatch(task.id, dispatch.id, message(error)); throw error; }
+      // In 领航's thread now: its work has started.
+      taskCall(() => taskboard.started(task.id, dispatch.id));
       return { task: taskOf(task.id), dispatch, turnId: '' };
     }
     let conversation: Conversation;
@@ -1084,6 +1086,15 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   };
   /** Executors in containers write reports into their project; new complete lines are applied to their dispatch. */
   const syncTaskReports = (): void => {
+    for (const task of taskboard.list()) {
+      // Before tasks ended by themselves: branch work handed back while its branch stayed open is followed again,
+      // and a task left 进行中 after its work was handed back ends (unless the user picked its status since).
+      for (const dispatch of task.dispatches) {
+        const job = dispatch.state === 'returned' && dispatch.branch ? dispatchJob(dispatch) : undefined;
+        if (job && jobOpen(job)) taskCall(() => taskboard.resume(task.id, dispatch.id));
+      }
+      if (task.status === 'doing') taskCall(() => taskboard.settleLeftOver(task.id));
+    }
     for (const task of taskboard.list()) for (const dispatch of task.dispatches) {
       if (dispatch.state !== 'running' || !dispatch.project || !dispatch.conversationId) continue;
       syncBranchWork(task, dispatch);
@@ -1142,7 +1153,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       try {
         const { dispatch } = await dispatchTask(task.id, { kind: 'account', project: target.name, account: target.account.name }, item.prompt, { branch: item.job, by: '定时', auto: true });
         conversation = store.conversation(dispatch.conversationId ?? '');
-      } catch (error) { taskCall(() => { taskboard.setStatus(task.id, 'dropped'); taskboard.remove(task.id); }); throw error; }
+      } catch (error) { taskCall(() => { taskboard.setStatus(task.id, 'done'); taskboard.remove(task.id); }); throw error; }
       if (!conversation) throw new Error('对话没有开起来');
       schedules.finish(id, at, { result: 'started', conversationId: conversation.id });
     } catch (error) {
@@ -1760,7 +1771,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         if (typeof input.goal === 'string') return taskboard.setText(task.id, 'goal', input.goal);
         if (typeof input.standard === 'string') return taskboard.setText(task.id, 'standard', input.standard);
         if (typeof input.project === 'string') return taskboard.setProject(task.id, input.project);
-        if (STATUSES.includes(input.status as TaskStatus)) return taskboard.setStatus(task.id, input.status as TaskStatus);
+        // Older Apps may still send 等你决定 / 卡住了 / 已完成 / 已放弃: read as 进行中 / 结束.
+        const status = statusOf(input.status);
+        if (status) return taskboard.setStatus(task.id, status);
         throw new HttpError(400, '没有要改的');
       }));
     }],

@@ -539,6 +539,8 @@ process.stdin.on('end', () => {
       if (prompt.includes('任务还没有验收标准')) { cf('criteria', '写好了'); items.push(1); }
       if (prompt.includes('按任务的验收标准核对了你的改动')) writeFileSync(join(cwd, 'state.txt'), 'good\\n');
       else if (verb === 'write') writeFileSync(join(cwd, file), rest.join(' ') + '\\n');
+      // A read-only look: hands its report back through cf-task, then ticks.
+      if (verb === 'report') { writeFileSync(join(cwd, 'notes.md'), 'notes\\n'); cf('done', '调研完成（只读，未改代码）'); }
       if (verb === 'ask' && !prompt.includes('还没有勾上')) cf('ask', '用哪个端口？8080 还是 8765');
       else for (const n of verb === 'stall' && !prompt.includes('还没有勾上') ? items.slice(0, 1) : [...new Set(items)]) cf('check', String(n));
       text = JSON.stringify({ cwd, sandbox, preamble: prompt.includes('独立的工作目录'), held: prompt.includes('只有这一份') }) + '\\n做好了。';

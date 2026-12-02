@@ -528,7 +528,7 @@ const TASK_TOOLS = [
     standard: { ...str, description: '验收标准（Markdown，每条一行「- [ ] …」）；不写就用默认的两条' }, project: { ...str, description: '项目名，可不填' } }, ['title']),
   tool('report_progress', '派给你的任务：汇报进展（做到哪了、卡在哪）。不改任务状态。', { task: { ...str, description: '任务 ID' }, text: { ...str, description: '进展，Markdown' } }, ['task', 'text']),
   tool('check_standard', '派给你的任务：勾上（或取消）一条验收标准。', { task: { ...str, description: '任务 ID' }, item: { type: 'integer', description: '第几条，从 1 数' }, done: { type: 'boolean', description: '勾上 true，取消 false' } }, ['task', 'item']),
-  tool('hand_back', '派给你的任务做完了：交回结果。不改任务状态，状态由用户来改。', { task: { ...str, description: '任务 ID' }, text: { ...str, description: '结果，Markdown' } }, ['task', 'text']),
+  tool('hand_back', '派给你的任务做完了：交回结果。交回后没有别的活在做，任务就结束。', { task: { ...str, description: '任务 ID' }, text: { ...str, description: '结果，Markdown' } }, ['task', 'text']),
 ];
 const TASK_ACTIONS = new Set(['create_task', 'report_progress', 'check_standard', 'hand_back']);
 
@@ -1351,7 +1351,7 @@ export class Lead {
     // An event's run looks only at its own conversation: what it says back there cannot carry another project's words or files.
     if (only && named && named !== only && ['read_conversation', 'read_file', 'job_status'].includes(call.name)) return '这件事只能看这个对话自己的（ID ' + only + '）';
     const id = only ?? named;
-    if (call.name === 'list_tasks' && this.host.tasks) return this.host.tasks.list().filter(task => task.status !== 'dropped').map(task => {
+    if (call.name === 'list_tasks' && this.host.tasks) return this.host.tasks.list().map(task => {
       const { done, all } = checklist(task.standard);
       const mine = task.dispatches.find(item => item.target.kind === 'lead' && item.state === 'running');
       return '- ' + task.id + '「' + task.title + '」' + STATUS_LABEL[task.status] + (all ? '，验收 ' + done + '/' + all : '') + (mine ? '，派给了你' : '');
