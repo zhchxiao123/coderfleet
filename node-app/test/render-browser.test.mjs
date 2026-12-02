@@ -373,7 +373,7 @@ function previewProbe() {
   const leaving = CF.files.htmlFrame('<meta http-equiv="refresh" content="0;url=' + at('refresh') + '"><p>bye</p>');
   document.getElementById('out').append(frame, leaving);
   const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-  setTimeout(() => {
+  setTimeout(() => { try {
     // Right-click: on a message with part of it selected, on it with nothing selected, in a text box (the system's menu), on an image.
     const rightClick = target => {
       const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 });
@@ -382,7 +382,7 @@ function previewProbe() {
       document.querySelector('.menu')?.remove();
       return menu;
     };
-    const message = CF.h('div.user-msg', CF.userBubbleText('整条的话：第二句'));
+    const message = CF.h('div.user-msg', CF.userWords('整条的话：第二句', null));
     const box = CF.h('textarea', '草稿');
     document.getElementById('out').append(message, box);
     const words = message.querySelector('.bubble').firstChild;
@@ -392,24 +392,39 @@ function previewProbe() {
     const menus = { selected: rightClick(message.querySelector('.bubble')), selection: String(getSelection()) };
     getSelection().removeAllRanges();
     Object.assign(menus, { whole: rightClick(message.querySelector('.bubble')), box: rightClick(box), page: rightClick(document.getElementById('result')) });
-    // The image viewer: zoom in twice, 还原 back to fitting.
-    const sheet = CF.viewImage(png, { name: 'a.png' });
-    const img = sheet.dialog.querySelector('img.preview-full');
-    const buttons = [...sheet.dialog.querySelectorAll('.zoom-tools button')];
-    const level = () => sheet.dialog.querySelector('.zoom-level').textContent;
+    // The image viewer: over the whole window; zoom in twice, 还原 back to fitting; the wheel zooms at the pointer.
+    const viewer = CF.viewImage(png, { name: 'a.png' });
+    const frameBox = viewer.dialog.getBoundingClientRect();
+    const img = viewer.dialog.querySelector('img.lightbox-image');
+    const buttons = [...viewer.dialog.querySelectorAll('.zoom-tools button')];
+    const level = () => viewer.dialog.querySelector('.zoom-level').textContent;
     const shown = [level()];
     buttons.find(button => button.textContent === '+').click(); buttons.find(button => button.textContent === '+').click();
     shown.push(level(), img.style.transform);
     buttons.find(button => button.textContent === '还原').click();
     shown.push(level(), img.style.transform);
-    const foot = [...sheet.dialog.querySelectorAll('.sheet-foot > .btn')].map(button => button.textContent);
-    menus.image = rightClick(img);
+    viewer.dialog.querySelector('.lightbox-stage').dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: innerWidth / 2 + 100, clientY: innerHeight / 2, bubbles: true, cancelable: true }));
+    const wheel = img.style.transform;
+    const foot = [...viewer.dialog.querySelectorAll('.lightbox-actions > .btn')].map(button => button.textContent);
+    // What is on top at a point: the given element (or something in it), not the viewer under it.
+    const onTop = node => { const rect = node.getBoundingClientRect(); return node.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)); };
+    // The right-click menu on the image and a notice (as after 复制图片) show above the viewer.
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 });
+    img.dispatchEvent(event);
+    const menu = document.querySelector('.menu');
+    menus.image = [...menu.querySelectorAll('button')].map(button => button.querySelector('.menu-text').firstChild.textContent);
+    const layers = { menu: onTop(menu) };
+    menu.remove();
+    CF.toast('已复制图片');
+    layers.toast = onTop(viewer.dialog.querySelector('.toast'));
+    const window_ = { covers: Math.round(frameBox.width) === innerWidth && Math.round(frameBox.height) === innerHeight, wheel, layers };
+    viewer.close();
     document.getElementById('result').textContent = JSON.stringify({
       sandbox: frame.getAttribute('sandbox'), policy: /^<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(frame.srcdoc)?.[1] ?? null,
       // A frame that drew its document holds the inner frame it has (window.length is readable across origins); one sent away would not.
-      drawn: frame.contentWindow?.length ?? -1, pwned: window.pwned ?? null, violations, viewer: { shown, foot }, menus,
+      drawn: frame.contentWindow?.length ?? -1, pwned: window.pwned ?? null, violations, viewer: { shown, foot, ...window_ }, menus,
     });
-  }, 3000);
+  } catch (error) { document.getElementById('result').textContent = JSON.stringify({ crash: String(error?.stack ?? error) }); } }, 3000);
 }
 
 test('in a real Chromium: an HTML file\'s preview runs nothing, loads nothing and stays put; the image viewer zooms and 还原s; the right-click menu copies', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, async () => {
@@ -425,6 +440,7 @@ test('in a real Chromium: an HTML file\'s preview runs nothing, loads nothing an
     const json = /<pre id="result">([\s\S]*?)<\/pre>/.exec(dom)?.[1];
     assert.ok(json, 'the page left no result');
     const result = JSON.parse(json.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+    assert.equal(result.crash, undefined, result.crash);
     // Isolated: no allowance at all, and a policy of its own that loads nothing.
     assert.equal(result.sandbox, '');
     assert.equal(result.policy, "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:");
@@ -437,6 +453,11 @@ test('in a real Chromium: an HTML file\'s preview runs nothing, loads nothing an
     // The viewer: 100% → zoomed → 还原 back to 100% and in place; copy and save offered.
     assert.deepEqual(result.viewer.shown, ['100%', '156%', 'translate(0px, 0px) scale(1.5625)', '100%', 'translate(0px, 0px) scale(1)']);
     assert.deepEqual(result.viewer.foot, ['复制图片', '保存']);
+    // Over the whole App window, not a box in a sheet; the wheel zooms at the pointer (100px right of the middle: the image moves left).
+    assert.equal(result.viewer.covers, true);
+    assert.equal(result.viewer.wheel, 'translate(-15px, 0px) scale(1.15)');
+    // Its right-click menu and a notice are on top of it, not hidden under it.
+    assert.deepEqual(result.viewer.layers, { menu: true, toast: true });
     // The right-click menu: copy what is selected or the whole message; an image itself; a text box and the rest of the page keep the system's.
     assert.deepEqual(result.menus, { selected: ['复制', '复制整条消息'], selection: '整条的话', whole: ['复制整条消息'], box: 'system', image: ['复制图片', '保存图片'], page: 'system' });
   } finally {
