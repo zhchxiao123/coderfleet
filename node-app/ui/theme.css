@@ -1690,3 +1690,32 @@ textarea.tb-editor { width: 100%; min-height: 140px; font-family: var(--mono); f
 .tb-who-row svg { flex: none; }
 .tb-who-empty { padding: 14px 10px; color: var(--text-3); font-size: 12.5px; }
 textarea.tb-brief { min-height: 160px; }
+
+/* Copying a whole message (CF.copyButton): the user's beside their bubble on the left, faint until the pointer is on the message;
+   a 领航 reply's after its time, as under a conversation's answer (.turn-actions). */
+.user-msg .bubble { position: relative; }
+.bubble > .msg-copy { position: absolute; right: calc(100% + 6px); bottom: 3px; width: 26px; height: 26px; display: grid; place-items: center; border: 0; border-radius: 7px; background: none; color: var(--text-3); opacity: 0.45; transition: opacity 0.15s; }
+.user-msg:hover .msg-copy, .msg-copy:focus-visible { opacity: 1; }
+.bubble > .msg-copy:hover { background: var(--hover); color: var(--text); }
+.msg-time > .reply-copy { width: 22px; height: 22px; margin-left: 4px; vertical-align: middle; opacity: 0.55; }
+.msg-time > .reply-copy:hover, .assistant > .reply-copy:hover { opacity: 1; }
+.assistant > .reply-copy { width: 22px; height: 22px; opacity: 0.55; }
+
+/* A file given with a message opens like a sent file's card. */
+button.file-chip.openable { border: 0; cursor: pointer; font: inherit; color: inherit; }
+button.file-chip.openable:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
+
+/* The image viewer (CF.viewImage): zoomed, the image moves inside its stage; 还原 fits it again. */
+.image-viewer { display: grid; }
+.image-stage { overflow: hidden; display: grid; place-items: center; min-height: 200px; max-height: calc(100vh - 220px); border-radius: 10px; background: var(--fill); touch-action: none; }
+.image-stage img.preview-full { transform-origin: center; transition: transform 0.08s; user-select: none; }
+.image-stage.zoomed { cursor: grab; }
+.image-stage.zoomed:active { cursor: grabbing; }
+.zoom-tools { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; }
+.zoom-level { min-width: 44px; text-align: center; font-size: 12.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.file-image { display: block; margin: 0 auto; cursor: zoom-in; }
+
+/* An HTML file: its source, or (预览) drawn in a frame that runs nothing (files.js htmlFrame). */
+.html-tabs { margin-bottom: 10px; }
+.html-pane { display: grid; }
+.html-frame { width: 100%; height: 64vh; border: 0; border-radius: 10px; background: #fff; box-shadow: inset 0 0 0 1px var(--line); }

@@ -17,6 +17,7 @@ class Element extends Node {
     this.classList = { add: (...names) => names.forEach(name => classes.add(name)), remove: name => classes.delete(name), contains: name => classes.has(name), toggle: (name, on) => (on ?? !classes.has(name)) ? classes.add(name) : classes.delete(name) };
   }
   append(...nodes) { for (const node of nodes) { if (node === null || node === undefined) continue; node.parent = this; this.children.push(node); } }
+  replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
   setAttribute(key, value) { this.attributes[key] = String(value); }
   addEventListener(type, handler) { (this.listeners[type] ??= []).push(handler); }
   get textContent() { return this.children.map(child => child.textContent).join(''); }
@@ -25,12 +26,12 @@ class Element extends Node {
 const document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), createTextNode: text => new Text(text) };
 
 /** The App's own core.js and chat.js, with the clock at `now` and the time zone set to `zone`. */
-function load(zone = 'Asia/Shanghai', now = '2026-12-01T06:00:00Z') {
+function load(zone = 'Asia/Shanghai', now = '2026-12-01T06:00:00Z', navigator = {}) {
   const NOW = Date.parse(now);
   class FixedDate extends Date { constructor(...args) { super(...(args.length ? args : [NOW])); } static now() { return NOW; } }
   const window = { coderFleet: {} };
   const context = {
-    window, document, Element, Node, navigator: {}, setTimeout, clearTimeout, Intl, Date: FixedDate,
+    window, document, Element, Node, navigator, setTimeout, clearTimeout, Intl, Date: FixedDate,
     localStorage: { getItem: key => key === 'cf.timeZone' ? zone : null, setItem() {}, removeItem() {} },
   };
   runInNewContext(readFileSync(new URL('../ui/js/core.js', import.meta.url), 'utf8'), context);
@@ -115,4 +116,30 @@ test('a message with files says its time under them: under the bubble when it ha
   // The answer's own time stays where it was: first in the row under the answer, on the left.
   assert.equal(node.all('turn-actions')[0].children[0].classList.contains('turn-time'), true);
   assert.doesNotMatch(css, /\n\.turn-actions \{[^}]*justify-content/);
+});
+
+test('every message can be copied whole from a button: the user\'s beside their bubble, the answer under it; a file given with a message opens', async () => {
+  const copied = [];
+  const CF = load(undefined, undefined, { clipboard: { writeText: async text => { copied.push(text); } } });
+  CF.uploadThumb = (_, path) => CF.h('div.thumb', path);
+  const opened = [];
+  CF.files = { previewUpload: (projectId, path) => opened.push([projectId, path]) };
+  const node = CF.chat.turnNode(turn({
+    prompt: '把登录页改一下\n第二行', images: ['/workspace/.coderfleet-uploads/0123456789abcdef-notes.pdf'],
+    blocks: [{ kind: 'text', text: '先看一下' }, { kind: 'user', text: '中途补一句', at: '2026-12-01T01:06:00.000Z' }, { kind: 'text', text: '改完了' }],
+  }));
+  const click = button => Promise.all(button.listeners.click.map(handler => handler({ currentTarget: button, stopPropagation() {} })));
+  const [prompt, interjection] = node.all('user-msg');
+  // The user's words: a copy button in each bubble (it adds no words to it), copying them whole.
+  assert.equal(prompt.all('bubble')[0].textContent, '把登录页改一下\n第二行');
+  await click(prompt.all('msg-copy')[0]);
+  await click(interjection.all('msg-copy')[0]);
+  // The answer's: under it, all its words.
+  await click(node.all('turn-actions')[0].all('turn-action')[0]);
+  assert.deepEqual(copied, ['把登录页改一下\n第二行', '中途补一句', '先看一下\n\n改完了']);
+  // A file that is not an image is a button that shows the file (and saves it from there).
+  const [chip] = prompt.all('openable');
+  assert.equal(chip.tag, 'button');
+  await click(chip);
+  assert.deepEqual(opened, [['app', '/workspace/.coderfleet-uploads/0123456789abcdef-notes.pdf']]);
 });

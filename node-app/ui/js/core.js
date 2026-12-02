@@ -158,15 +158,15 @@
     }), 0);
   };
 
+  /** Where an upload is read: files given to 领航 are kept by the backend, not in a project. `?preview=1` reads what the file panel shows of it. */
+  CF.uploadRoute = (projectId, path) => (String(path).startsWith('/lead/uploads/') ? 'lead/uploads/' : 'projects/' + encodeURIComponent(projectId) + '/uploads/')
+    + encodeURIComponent(String(path).split('/').pop());
   /** Project uploads as data URLs, fetched once each (the backend sends them as base64). */
   const uploadCache = new Map();
   CF.uploadUrl = (projectId, path) => {
     const key = projectId + ':' + path;
     if (!uploadCache.has(key)) {
-      const file = String(path).split('/').pop();
-      // Files given to 领航 are kept by the backend, not in a project.
-      const route = String(path).startsWith('/lead/uploads/') ? 'lead/uploads/' : 'projects/' + encodeURIComponent(projectId) + '/uploads/';
-      uploadCache.set(key, CF.get(route + encodeURIComponent(file))
+      uploadCache.set(key, CF.get(CF.uploadRoute(projectId, path))
         .then(image => 'data:' + image.mime + ';base64,' + image.data)
         .catch(error => { uploadCache.delete(key); throw error; }));
     }
@@ -271,17 +271,137 @@
     };
   };
 
-  /** A thumbnail of a project upload; clicking opens it full size. */
+  /** A thumbnail of a project upload; clicking opens it full size. One that cannot be read says so when clicked, and is read again. */
   CF.uploadThumb = (projectId, path, extra) => {
     const img = h('img', { alt: '', loading: 'lazy' });
+    const load = () => CF.uploadUrl(projectId, path).then(url => { img.src = url; node.classList.remove('broken'); node.title = '查看图片'; return url; });
     const node = h('button.thumb', { title: '查看图片', on: { click: async () => {
-      const url = await CF.uploadUrl(projectId, path);
-      const sheet = CF.sheet({ title: '图片', wide: true }, () => h('img.preview-full', { src: url, alt: '' }));
-      sheet.foot();
+      try { CF.viewImage(await load(), { name: CF.uploadName(path) }); }
+      catch (error) { CF.toast('这张图片读不出来：' + CF.errorText(error), { error: true }); }
     } } }, img, extra);
-    CF.uploadUrl(projectId, path).then(url => { img.src = url; }).catch(() => node.classList.add('broken'));
+    load().catch(() => { node.classList.add('broken'); node.title = '图片读不出来，点一下再试'; });
     return node;
   };
+
+  /** A file given with a message (not an image): clicking shows it as the file panel does, and saves it from there. */
+  CF.uploadChip = (projectId, path) => {
+    const chip = CF.fileChip(CF.uploadName(path), CF.uploadSize(path));
+    return h('button.file-chip.openable', { title: '预览或下载 ' + CF.uploadName(path), on: { click: () => CF.files.previewUpload(projectId, path) } }, ...chip.children);
+  };
+  /** A message's files: images as thumbnails, others as chips that open. */
+  CF.uploadList = (projectId, paths) => paths.map(path => CF.isImageUpload(path) ? CF.uploadThumb(projectId, path) : CF.uploadChip(projectId, path));
+
+  // ── Copying ──
+  /** Puts `text` on the clipboard and says so. */
+  CF.copyText = async text => {
+    try { await navigator.clipboard.writeText(text); CF.toast('已复制'); }
+    catch (error) { CF.toast('复制失败：' + CF.errorText(error), { error: true }); }
+  };
+  /** A small button that copies a whole message (`text`: its words now, as shown); it turns into a tick for a moment. */
+  CF.copyButton = (text, className = '.turn-action') => {
+    const button = h('button' + className, { title: '复制', 'aria-label': '复制', on: { click: async event => {
+      event.stopPropagation();
+      try { await navigator.clipboard.writeText(typeof text === 'function' ? text() : text); }
+      catch (error) { CF.toast('复制失败：' + CF.errorText(error), { error: true }); return; }
+      button.replaceChildren(CF.icon('check', 13));
+      setTimeout(() => button.replaceChildren(CF.icon('copy', 13)), 1200);
+    } } }, CF.icon('copy', 13));
+    return button;
+  };
+  /** The user's words in their bubble, with the button that copies them whole (beside it, on the left) and the same on a right-click. */
+  CF.userBubbleText = text => CF.wholeText(h('div.bubble', text, CF.copyButton(text, '.msg-copy')), text);
+  /** The words of a whole message, for its right-click menu: `text` as shown (a function when it changes, as a translation does). */
+  const wholeTexts = new WeakMap();
+  CF.wholeText = (node, text) => { wholeTexts.set(node, text); return node; };
+  const wholeTextOf = target => {
+    for (let node = target; node; node = node.parentElement) {
+      if (wholeTexts.has(node)) { const text = wholeTexts.get(node); return typeof text === 'function' ? text() : text; }
+    }
+    return '';
+  };
+
+  /** Copies an image itself (not its address), as PNG (any image the page can draw): through the desktop shell, else the web clipboard. */
+  CF.copyImage = async url => {
+    try {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      const canvas = h('canvas', { width: image.naturalWidth, height: image.naturalHeight });
+      canvas.getContext('2d').drawImage(image, 0, 0);
+      if (window.coderFleet?.copyImage) await window.coderFleet.copyImage(canvas.toDataURL('image/png'));
+      else await navigator.clipboard.write([new ClipboardItem({ 'image/png': await new Promise(resolve => canvas.toBlob(resolve, 'image/png')) })]);
+      CF.toast('已复制图片');
+    } catch (error) { CF.toast('图片复制失败：' + CF.errorText(error), { error: true }); }
+  };
+  /** Saves a data URL as a file named `name`. */
+  CF.saveDataUrl = (url, name) => {
+    const link = h('a', { href: url, download: name || 'image' });
+    document.body.append(link);
+    link.click();
+    link.remove();
+  };
+  const imageName = (url, name) => name || 'image.' + ((/^data:image\/([\w+]+)/.exec(url)?.[1] || 'png').replace('jpeg', 'jpg').replace('svg+xml', 'svg'));
+
+  /**
+   * An image full size (any image of a message, a tool's or a file's): zoom with the buttons, the wheel or a double click, drag
+   * to move a zoomed one, 还原 back to fitting the window; copy the image itself or save it.
+   */
+  CF.viewImage = (url, { title = '图片', subtitle, name } = {}) => {
+    const img = h('img.preview-full', { src: url, alt: '', draggable: 'false' });
+    const stage = h('div.image-stage', img);
+    const level = h('span.zoom-level', '100%');
+    let scale = 1, x = 0, y = 0;
+    const draw = () => {
+      img.style.transform = 'translate(' + x + 'px, ' + y + 'px) scale(' + scale + ')';
+      level.textContent = Math.round(scale * 100) + '%';
+      stage.classList.toggle('zoomed', scale > 1);
+    };
+    const zoom = to => { scale = Math.min(8, Math.max(0.25, to)); if (scale <= 1) { x = 0; y = 0; } draw(); };
+    const reset = () => { scale = 1; x = 0; y = 0; draw(); };
+    stage.addEventListener('wheel', event => { event.preventDefault(); zoom(scale * (event.deltaY < 0 ? 1.15 : 1 / 1.15)); }, { passive: false });
+    stage.addEventListener('dblclick', () => (scale === 1 ? zoom(2) : reset()));
+    stage.addEventListener('pointerdown', event => {
+      if (scale <= 1) return;
+      const start = { px: event.clientX, py: event.clientY, x, y };
+      stage.setPointerCapture?.(event.pointerId);
+      const move = moved => { x = start.x + moved.clientX - start.px; y = start.y + moved.clientY - start.py; draw(); };
+      const up = () => { stage.removeEventListener('pointermove', move); stage.removeEventListener('pointerup', up); };
+      stage.addEventListener('pointermove', move);
+      stage.addEventListener('pointerup', up);
+    });
+    const tools = h('div.zoom-tools',
+      h('button.btn.small', { title: '缩小', 'aria-label': '缩小', on: { click: () => zoom(scale / 1.25) } }, '−'), level,
+      h('button.btn.small', { title: '放大', 'aria-label': '放大', on: { click: () => zoom(scale * 1.25) } }, '+'),
+      h('button.btn.small', { title: '还原到适合窗口', on: { click: reset } }, '还原'));
+    const sheet = CF.sheet({ title, subtitle, wide: true }, () => h('div.image-viewer', stage));
+    sheet.foot(tools,
+      h('button.btn', { on: { click: () => CF.copyImage(url) } }, CF.icon('copy', 13), '复制图片'),
+      h('button.btn', { on: { click: () => CF.saveDataUrl(url, imageName(url, name)) } }, CF.icon('download', 13), '保存'));
+    draw();
+    return sheet;
+  };
+
+  // ── Right-click in a conversation or 领航: copy what is selected, the whole message, or an image itself. A text box keeps the
+  // system's own menu (the desktop shell gives it cut, copy and paste). ──
+  CF.contextMenu = event => {
+    const target = event.target;
+    if (!target?.closest || target.closest('input, textarea, [contenteditable=""], [contenteditable="true"]')) return false;
+    const selected = String(window.getSelection?.() ?? '');
+    const whole = wholeTextOf(target);
+    const image = target.tagName === 'IMG' && /^data:image\//.test(target.src) ? target.src : '';
+    const items = [
+      selected.trim() ? { icon: 'copy', label: '复制', hint: '选中的文字', run: () => CF.copyText(selected) } : null,
+      whole ? { icon: 'copy', label: '复制整条消息', run: () => CF.copyText(whole) } : null,
+      image ? { icon: 'image', label: '复制图片', run: () => CF.copyImage(image) } : null,
+      image ? { icon: 'download', label: '保存图片', run: () => CF.saveDataUrl(image, imageName(image)) } : null,
+    ].filter(Boolean);
+    if (!items.length) return false;
+    event.preventDefault();
+    const point = { getBoundingClientRect: () => ({ left: event.clientX, right: event.clientX, top: event.clientY, bottom: event.clientY, width: 0, height: 0 }) };
+    CF.menu(point, items, { alignStart: true });
+    return true;
+  };
+  document.addEventListener?.('contextmenu', CF.contextMenu);
 
   /**
    * Warning shown while the original Python service runs on the same workspace:

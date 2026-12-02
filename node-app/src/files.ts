@@ -94,9 +94,9 @@ export function sentFiles(answer: string): string[] {
     .map(match => sentPath(match[1] as string));
 }
 
-/** A file an answer offered, whole, for the phone to save: only what `sentFiles` names. */
-export function sentFile(root: string, answer: string, raw: string): { name: string; size: number; data: string } {
+/** A file an answer offered, for the phone to save whole or (`preview`) to show as the file panel does: only what `sentFiles` names. */
+export function sentFile(root: string, answer: string, raw: string, preview = false): Preview | { name: string; size: number; data: string } {
   const path = sentPath(raw);
   if (!path || !sentFiles(answer).includes(path)) throw new FileAccessError(404, '这轮回答没有发送这个文件');
-  return rawFile(root, path);
+  return preview ? previewFile(root, path) : rawFile(root, path);
 }

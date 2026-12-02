@@ -41,6 +41,10 @@ test('a paired phone gets a chat-only token that can be revoked', { timeout: 120
     assert.deepEqual([file.name, Buffer.from(file.data, 'base64').toString()], ['report.txt', 'done']);
     assert.equal((await env.as(phone, 'GET', 'turns/' + sent.id + '/files?path=' + encodeURIComponent('/workspace/out/report.txt'))).status, 200);
     assert.equal((await env.as(phone, 'GET', 'turns/' + sent.id + '/files?path=notes.txt')).status, 404, 'a marker quoted in code offers nothing');
+    // ...and shown before it is saved, as the App's file panel shows it; still only what the answer offered.
+    const shown = (await env.as(phone, 'GET', 'turns/' + sent.id + '/files?preview=1&path=' + encodeURIComponent('out/report.txt'))).body;
+    assert.deepEqual([shown.kind, shown.content, shown.truncated], ['text', 'done', false]);
+    assert.equal((await env.as(phone, 'GET', 'turns/' + sent.id + '/files?preview=1&path=notes.txt')).status, 404);
     assert.equal((await env.as(phone, 'GET', 'turns/' + sent.id + '/files?path=')).status, 404);
     assert.equal((await env.as(phone, 'GET', 'projects/app/files/raw?path=notes.txt')).status, 403);
     // ...but not manage the computer.

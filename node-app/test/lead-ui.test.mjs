@@ -446,6 +446,11 @@ const loadThread = () => {
     findConversation: () => undefined, state: { conversations: [{ projectId: 'app' }] } };
   // A message's own time under it, drawn as core.js draws it (CF.messageTime), from the clock above.
   CF.messageTime = iso => { const text = CF.stampTime(iso); return text ? h('span.msg-time', { title: CF.fullTime(iso) }, text) : null; };
+  // Copying and a message's files, drawn as core.js draws them (the button holds only an icon, so it adds no words).
+  CF.copyButton = (text, className = '.turn-action') => h('button' + className, { title: '复制' }, CF.icon('copy'));
+  CF.wholeText = node => node;
+  CF.userBubbleText = text => h('div.bubble', text, CF.copyButton(text, '.msg-copy'));
+  CF.uploadList = (projectId, paths) => paths.map(path => CF.isImageUpload(path) ? CF.uploadThumb(projectId, path) : CF.fileChip(CF.uploadName(path), CF.uploadSize(path)));
   runInNewContext(readFileSync(new URL('../ui/js/lead.js', import.meta.url), 'utf8'), { window: { CF }, document });
   CF.api = async (method, path, body) => { calls.push(JSON.parse(JSON.stringify([method, path, body]))); return {}; };
   CF.busy = async (button, action) => action();
