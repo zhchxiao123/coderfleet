@@ -434,7 +434,9 @@
     const ask = item.ask;
     const replyTo = h('button.lead-reply-to', { title: '跳到那句问话', on: { click: () => jumpToAsk(ask.id) } }, '回复 ', dot(ask.projectId), h('span.name', ask.conversation + '：' + clip(cleanAsked(ask), 40)));
     if (ask.resolved.by === 'lead') return leadMsg(flow(LEAD, ref(ask, ask.conversation), '→', ask.resolved.at), h('div.lead-relayed', ask.resolved.answer), replyTo);
-    return h('div.user-msg', CF.userBubbleText(ask.resolved.answer), h('div.lead-reply-line', replyTo, CF.messageTime(ask.resolved.at)));
+    // The user's time ends that line (as under any message of theirs), so the line stays right under the bubble; the name gives way first.
+    const time = CF.messageTime(ask.resolved.at);
+    return h('div.user-msg', CF.userWords(ask.resolved.answer, time), h('div.lead-reply-line', replyTo, time));
   }
 
   /** Scrolls the thread to a card and marks it for a moment (clearing active project/conversation filters if hidden). */
@@ -640,7 +642,7 @@
   /** A 领航 → 你 reply: words (whole-copyable), optional subordinated action attachments, copy button, and folded 怎么判断的. */
   function leadReplyNode(item, attachments = []) {
     const said = CF.wholeText(words(item.text), item.text);
-    const copy = CF.copyButton(item.text, '.turn-action.reply-copy');
+    const copy = CF.copyButton(item.text, '.turn-action.msg-copy');
     const attachedNodes = attachments.map(entry => entry.type === 'answered' ? relayedAttach(entry) : startAttach(entry));
     return leadMsg(
       flow(LEAD, YOU, '→', item.at),
@@ -651,7 +653,10 @@
 
   function itemNode(item) {
     // The user's words, and when they were sent on a line under them, on their side (as in a conversation).
-    if (item.type === 'user') return h('div.user-msg', attachmentList(item.attachments), item.text ? CF.userBubbleText(item.text) : null, CF.messageTime(item.at));
+    if (item.type === 'user') {
+      const time = CF.messageTime(item.at);
+      return h('div.user-msg', attachmentList(item.attachments), item.text ? CF.userWords(item.text, time) : null, time);
+    }
     if (item.type === 'lead') return leadReplyNode(item);
     if (item.type === 'note') return h('div.turn-note', item.text, stamp(item.at));
     if (item.type === 'did') return didRow(item);

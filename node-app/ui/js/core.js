@@ -112,7 +112,11 @@
   CF.toast = (text, { error = false, action, timeout = 3800 } = {}) => {
     const node = h('div.toast' + (error ? '.error' : ''), { role: 'status' }, h('span', text));
     if (action) node.append(h('button', { on: { click: () => { action.run(); node.remove(); } } }, action.label));
-    document.getElementById('toasts').append(node);
+    // Over an open sheet or the image viewer, the notice goes inside it: anything outside a modal dialog is covered by it.
+    const layer = CF.layer();
+    const host = layer === document.body ? document.getElementById('toasts')
+      : layer.querySelector(':scope > .toasts') || layer.appendChild(h('div.toasts', { 'aria-live': 'polite' }));
+    host.append(node);
     setTimeout(() => node.remove(), timeout);
   };
   CF.fail = error => CF.toast(CF.errorText(error), { error: true, timeout: 6000 });
@@ -126,6 +130,8 @@
   };
 
   let openMenu;
+  /** Where a menu goes: into the open modal dialog on top (a sheet, the image viewer), which covers everything else; else the page. */
+  CF.layer = () => [...(document.querySelectorAll?.('dialog[open]') ?? [])].filter(dialog => dialog.matches(':modal')).at(-1) || document.body;
   /**
    * A popup menu next to `anchor`, never covering it: below when it fits, else above.
    * Items: { label, icon?, hint?, checked?, danger?, run } or '-'.
@@ -143,7 +149,7 @@
         item.trail ? h('span.menu-trail', item.trail) : null,
         item.checked ? h('span.menu-check', CF.icon('check', 14)) : null));
     }
-    document.body.append(menu);
+    CF.layer().append(menu);
     const rect = anchor.getBoundingClientRect();
     if (options.matchWidth) menu.style.width = rect.width + 'px';
     const width = menu.offsetWidth;
@@ -308,8 +314,15 @@
     } } }, CF.icon('copy', 13));
     return button;
   };
-  /** The user's words in their bubble, with the button that copies them whole (beside it, on the left) and the same on a right-click. */
-  CF.userBubbleText = text => CF.wholeText(h('div.bubble', text, CF.copyButton(text, '.msg-copy')), text);
+  /**
+   * The user's words in their bubble (a right-click copies them whole). The button that copies them goes right of the message's time
+   * (`time`, CF.messageTime's line under it), as under an answer; a message without a time keeps it beside the bubble.
+   */
+  CF.userWords = (text, time) => {
+    const copy = CF.copyButton(text, '.turn-action.msg-copy');
+    if (time) time.append(copy);
+    return CF.wholeText(h('div.bubble', text, time ? null : copy), text);
+  };
   /** The words of a whole message, for its right-click menu: `text` as shown (a function when it changes, as a translation does). */
   const wholeTexts = new WeakMap();
   CF.wholeText = (node, text) => { wholeTexts.set(node, text); return node; };
@@ -343,12 +356,13 @@
   const imageName = (url, name) => name || 'image.' + ((/^data:image\/([\w+]+)/.exec(url)?.[1] || 'png').replace('jpeg', 'jpg').replace('svg+xml', 'svg'));
 
   /**
-   * An image full size (any image of a message, a tool's or a file's): zoom with the buttons, the wheel or a double click, drag
-   * to move a zoomed one, 还原 back to fitting the window; copy the image itself or save it.
+   * An image full size (any image of a message, a tool's or a file's), over the whole App window: zoom with the buttons, the wheel
+   * (at the pointer) or a double click, drag to move a zoomed one, 还原 back to fitting the window; copy the image itself or save it.
+   * Esc, ✕ or a click beside the image closes it.
    */
-  CF.viewImage = (url, { title = '图片', subtitle, name } = {}) => {
-    const img = h('img.preview-full', { src: url, alt: '', draggable: 'false' });
-    const stage = h('div.image-stage', img);
+  CF.viewImage = (url, { title = '图片', name } = {}) => {
+    const img = h('img.lightbox-image', { src: url, alt: title, draggable: 'false' });
+    const stage = h('div.lightbox-stage', img);
     const level = h('span.zoom-level', '100%');
     let scale = 1, x = 0, y = 0;
     const draw = () => {
@@ -356,29 +370,47 @@
       level.textContent = Math.round(scale * 100) + '%';
       stage.classList.toggle('zoomed', scale > 1);
     };
-    const zoom = to => { scale = Math.min(8, Math.max(0.25, to)); if (scale <= 1) { x = 0; y = 0; } draw(); };
+    // Zooms to `to`, keeping the point (px, py) of the window where it is (the window's middle when none is given).
+    const zoom = (to, px = innerWidth / 2, py = innerHeight / 2) => {
+      const next = Math.min(8, Math.max(0.25, to));
+      const box = stage.getBoundingClientRect();
+      const cx = px - (box.left + box.width / 2), cy = py - (box.top + box.height / 2);
+      x = cx - (cx - x) * (next / scale); y = cy - (cy - y) * (next / scale);
+      scale = next;
+      if (scale <= 1) { x = 0; y = 0; }
+      draw();
+    };
     const reset = () => { scale = 1; x = 0; y = 0; draw(); };
-    stage.addEventListener('wheel', event => { event.preventDefault(); zoom(scale * (event.deltaY < 0 ? 1.15 : 1 / 1.15)); }, { passive: false });
-    stage.addEventListener('dblclick', () => (scale === 1 ? zoom(2) : reset()));
+    stage.addEventListener('wheel', event => { event.preventDefault(); zoom(scale * (event.deltaY < 0 ? 1.15 : 1 / 1.15), event.clientX, event.clientY); }, { passive: false });
+    stage.addEventListener('dblclick', event => (scale === 1 ? zoom(2, event.clientX, event.clientY) : reset()));
+    let moved = false;
     stage.addEventListener('pointerdown', event => {
-      if (scale <= 1) return;
+      moved = false;
+      if (scale <= 1 || event.button !== 0) return;
       const start = { px: event.clientX, py: event.clientY, x, y };
       stage.setPointerCapture?.(event.pointerId);
-      const move = moved => { x = start.x + moved.clientX - start.px; y = start.y + moved.clientY - start.py; draw(); };
+      const move = at => { moved = true; x = start.x + at.clientX - start.px; y = start.y + at.clientY - start.py; draw(); };
       const up = () => { stage.removeEventListener('pointermove', move); stage.removeEventListener('pointerup', up); };
       stage.addEventListener('pointermove', move);
       stage.addEventListener('pointerup', up);
     });
-    const tools = h('div.zoom-tools',
-      h('button.btn.small', { title: '缩小', 'aria-label': '缩小', on: { click: () => zoom(scale / 1.25) } }, '−'), level,
-      h('button.btn.small', { title: '放大', 'aria-label': '放大', on: { click: () => zoom(scale * 1.25) } }, '+'),
-      h('button.btn.small', { title: '还原到适合窗口', on: { click: reset } }, '还原'));
-    const sheet = CF.sheet({ title, subtitle, wide: true }, () => h('div.image-viewer', stage));
-    sheet.foot(tools,
-      h('button.btn', { on: { click: () => CF.copyImage(url) } }, CF.icon('copy', 13), '复制图片'),
-      h('button.btn', { on: { click: () => CF.saveDataUrl(url, imageName(url, name)) } }, CF.icon('download', 13), '保存'));
+    const dialog = h('dialog.lightbox', { 'aria-label': title });
+    const close = () => dialog.close();
+    // A click beside the image (not the end of a drag) closes it, as in a photo viewer.
+    stage.addEventListener('click', event => { if (event.target === stage && !moved) close(); });
+    const button = (label, run, hint) => h('button.btn.small', { title: hint || label, 'aria-label': hint || label, on: { click: run } }, label);
+    const tools = h('div.zoom-tools', button('−', () => zoom(scale / 1.25), '缩小'), level, button('+', () => zoom(scale * 1.25), '放大'), button('还原', reset, '还原到适合窗口'));
+    dialog.append(stage, h('div.lightbox-bar',
+      h('span.lightbox-title', name || title), tools,
+      h('div.lightbox-actions',
+        h('button.btn.small', { on: { click: () => CF.copyImage(url) } }, CF.icon('copy', 13), '复制图片'),
+        h('button.btn.small', { on: { click: () => CF.saveDataUrl(url, imageName(url, name)) } }, CF.icon('download', 13), '保存'),
+        h('button.icon-btn.lightbox-close', { title: '关闭', 'aria-label': '关闭', on: { click: close } }, CF.icon('x', 16)))));
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
     draw();
-    return sheet;
+    return { dialog, close };
   };
 
   // ── Right-click in a conversation or 领航: copy what is selected, the whole message, or an image itself. A text box keeps the

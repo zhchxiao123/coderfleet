@@ -452,7 +452,7 @@ const loadThread = () => {
   // Copying and a message's files, drawn as core.js draws them (the button holds only an icon, so it adds no words).
   CF.copyButton = (text, className = '.turn-action') => h('button' + className, { title: '复制' }, CF.icon('copy'));
   CF.wholeText = node => node;
-  CF.userBubbleText = text => h('div.bubble', text, CF.copyButton(text, '.msg-copy'));
+  CF.userWords = (text, time) => { const copy = CF.copyButton(text, '.turn-action.msg-copy'); if (time) time.append(copy); return h('div.bubble', text, time ? null : copy); };
   CF.uploadList = (projectId, paths) => paths.map(path => CF.isImageUpload(path) ? CF.uploadThumb(projectId, path) : CF.fileChip(CF.uploadName(path), CF.uploadSize(path)));
   runInNewContext(readFileSync(new URL('../ui/js/lead.js', import.meta.url), 'utf8'), { window: { CF }, document });
   CF.api = async (method, path, body) => { calls.push(JSON.parse(JSON.stringify([method, path, body]))); return {}; };
@@ -968,7 +968,7 @@ test('a reply of 领航 has no avatar, puts its time in the flow head, and keeps
   const toggle = body[2].one('lead-why-toggle');
   assert.equal(toggle.tag, 'button');
   assert.equal(toggle.attributes['aria-expanded'], 'false');
-  assert.ok(body[2].one('reply-copy'));
+  assert.ok(body[2].one('msg-copy'));
 });
 
 test('a card that waits says so in words (⚑ 要你定合并, or ! 失败了，等你看); one dealt with or waved off has no wait tag', () => {
