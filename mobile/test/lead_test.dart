@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:coderfleet_mobile/src/backend.dart';
+import 'package:coderfleet_mobile/src/models.dart';
 import 'package:coderfleet_mobile/src/state.dart';
 import 'package:coderfleet_mobile/src/ui/attachments.dart';
 import 'package:coderfleet_mobile/src/ui/lead_screen.dart';
@@ -55,10 +56,14 @@ void main() {
     expect(find.textContaining('要做的操作我批了：npm test', findRichText: true), findsOneWidget);
     expect(find.textContaining('做完了，我看过，没有留事情给你', findRichText: true), findsOneWidget);
     // What 领航 hands over is a line in its words and a bar that says where it stands; nothing is answered in the thread.
-    expect(find.text('要做一个操作，等批准：要执行 git push origin main'), findsOneWidget);
-    expect(find.text('推送一律问你'), findsOneWidget);
-    expect(find.text('问你：端口默认用多少？'), findsOneWidget);
-    expect(find.text('要你批准 · 点开处理'), findsOneWidget);
+    // It stands above the box (the dock), not in the thread: a line each for the first two, the rest behind 还有 N 件.
+    expect(find.text('等你定 4 件'), findsOneWidget);
+    expect(find.text('其余的我都办了'), findsOneWidget);
+    expect(find.byKey(const ValueKey('dock:a1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('dock:a2')), findsOneWidget);
+    expect(find.text('还有 2 件'), findsOneWidget);
+    expect(find.textContaining('点开处理'), findsNothing);
+    expect(find.byKey(const ValueKey('a1')), findsNothing);
     expect(find.byType(FilledButton), findsNothing);
     expect(find.byType(OutlinedButton), findsNothing);
     // Everything on 领航's side says whose words go to whom: its own words to the user, a card from its conversation to 领航,
@@ -67,23 +72,20 @@ void main() {
     expect(within('l1', '领航'), findsOneWidget);
     expect(within('l1', '→'), findsOneWidget);
     expect(within('l1', '你'), findsOneWidget);
-    expect(within('a1', '领航'), findsOneWidget);
-    expect(within('a1', '端口读环境变量'), findsNWidgets(2));
+    expect(within('a5', '领航'), findsOneWidget);
     expect(within('d1', '⇄'), findsOneWidget);
     expect(within('d2', '→'), findsOneWidget);
     expect(within('u1', '→'), findsNothing);
-    // An answered card: the bar says how it closed and why it was asked is not said again; the user's answer is a row of theirs that says which card.
+    // An answered card: the bar says how it closed (the user's answer on it, with no row of its own) and why it was asked is not said again.
     expect(find.descendant(of: find.byKey(const ValueKey('a5')), matching: find.text('已处理 · 你说：拒绝')), findsOneWidget);
-    final answer = find.byKey(const ValueKey('answer:a5'));
-    expect(find.descendant(of: answer, matching: find.byType(UserMessage)), findsOneWidget);
-    expect(find.descendant(of: answer, matching: find.text('端口读环境变量：要删除 dist/')), findsOneWidget);
+    expect(find.byKey(const ValueKey('answer:a5')), findsNothing);
     expect(find.text('删除一律问你'), findsNothing);
     // What 领航 is looking at right now.
     expect(find.text('领航在读对话「修登录页」…'), findsOneWidget);
     await teardown(tester);
   });
 
-  testWidgets('an answer 领航 passed on to a conversation is 领航\'s (领航 → 会话, on the left); one the user gave on the card stays theirs, on the right', (tester) async {
+  testWidgets('an answer 领航 passed on to a conversation is 领航\'s (领航 → 会话, on the left); one the user gave on the card is said on the card\'s line as theirs', (tester) async {
     const relayed = '用户确认现状可以，这项任务到此结束。';
     await openLead(tester, prepare: (backend, named) {
       final docs = named['docs']!;
@@ -97,9 +99,9 @@ void main() {
         ..add(ask('led', 'lead'));
     });
     // Same words both times: whose they are comes from `by`, never from the words.
-    final passed = find.byKey(const ValueKey('answer:led')), own = find.byKey(const ValueKey('answer:mine'));
+    final passed = find.byKey(const ValueKey('answer:led'));
     expect(passed, findsOneWidget);
-    expect(own, findsOneWidget);
+    expect(find.byKey(const ValueKey('answer:mine')), findsNothing);
     // 领航's: its flow 领航 → the conversation, its words, no bubble of the user's, on the left.
     expect(find.descendant(of: passed, matching: find.byType(UserMessage)), findsNothing);
     expect(find.descendant(of: passed, matching: find.text('领航')), findsOneWidget);
@@ -111,19 +113,16 @@ void main() {
     expect(find.descendant(of: relayedBubble, matching: find.text('回复 · 补文档')), findsNothing);
     expect(tester.getRect(find.text('回复 · 补文档')).top, greaterThanOrEqualTo(tester.getRect(relayedBubble).bottom));
     expect(find.descendant(of: find.byKey(const ValueKey('led')), matching: find.text('已处理 · 领航转过去：$relayed')), findsOneWidget);
-    // The user's: a bubble of theirs, on the right.
-    expect(find.descendant(of: own, matching: find.byType(UserMessage)), findsOneWidget);
+    // The user's: said on the card's line, with no bubble of its own.
     expect(find.descendant(of: find.byKey(const ValueKey('mine')), matching: find.text('已处理 · 你说：$relayed')), findsOneWidget);
     final width = tester.getSize(find.byType(LeadScreen)).width;
     final passedText = tester.getRect(find.descendant(of: passed, matching: find.text(relayed)));
-    final ownBubble = tester.getRect(find.descendant(of: own, matching: find.byType(UserMessage)));
     expect(passedText.left, lessThan(width / 4));
     expect(passedText.right, lessThan(width - 40));
-    expect(ownBubble.right, greaterThan(width - 40));
     await teardown(tester);
   });
 
-  testWidgets('the user\'s own answer says which card right under its bubble, outside it, on the right, in their message; an ordinary message has no such line', (tester) async {
+  testWidgets('the user\'s own answer is said on the card\'s line only: no bubble and no 回复… line of its own; an ordinary message has no such line either', (tester) async {
     const answer = '不推，直接上传；允许本次操作';
     await openLead(tester, prepare: (backend, named) {
       final docs = named['docs']!;
@@ -134,33 +133,12 @@ void main() {
           'evidence': <Map<String, dynamic>>[], 'resolved': {'answer': answer, 'by': 'user', 'at': '2026-11-28T10:02:00.000Z'}})
         ..add({'id': 'u1', 'type': 'user', 'text': '普通的一句话', 'at': '2026-11-28T10:03:00.000Z'});
     });
-    final own = find.byKey(const ValueKey('answer:mine'));
-    final message = find.descendant(of: own, matching: find.byType(UserMessage));
-    final words = find.descendant(of: own, matching: find.text(answer));
-    final line = find.descendant(of: own, matching: find.byKey(const ValueKey('replyTo')));
-    // One message of the user's: their words and the line both in it, the line naming the card.
-    expect(message, findsOneWidget);
-    expect(line, findsOneWidget);
-    expect(find.descendant(of: message, matching: find.byKey(const ValueKey('replyTo'))), findsOneWidget);
-    expect(find.descendant(of: line, matching: find.text('补文档：要不要先推 main')), findsOneWidget);
-    // Below the bubble's bottom edge and close to it, not above it; on the right like the bubble.
-    final bubble = tester.getRect(find.ancestor(of: words, matching: find.byType(Container)).first);
-    final under = tester.getRect(line);
-    expect(under.top, greaterThanOrEqualTo(bubble.bottom));
-    expect(under.top - bubble.bottom, lessThanOrEqualTo(4));
-    expect(under.right, greaterThan(bubble.left));
-    expect(under.right, lessThanOrEqualTo(bubble.right));
-    final width = tester.getSize(find.byType(LeadScreen)).width;
-    expect(bubble.right, greaterThan(width - 40));
-    // An ordinary message of the user's has no such line.
+    expect(find.byKey(const ValueKey('answer:mine')), findsNothing);
+    expect(find.descendant(of: find.byKey(const ValueKey('mine')), matching: find.text('已处理 · 你说：$answer')), findsOneWidget);
+    expect(find.text(answer), findsNothing);
     final plain = find.byKey(const ValueKey('u1'));
     expect(find.descendant(of: plain, matching: find.byType(UserMessage)), findsOneWidget);
-    expect(find.descendant(of: plain, matching: find.byKey(const ValueKey('replyTo'))), findsNothing);
-    expect(find.descendant(of: plain, matching: find.textContaining('回复')), findsNothing);
-    // A tap on the line goes back to the card.
-    await tester.tap(line);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byKey(const ValueKey('replyTo')), findsNothing);
     expect(find.byKey(const ValueKey('mine')), findsOneWidget);
     await teardown(tester);
   });
@@ -251,7 +229,7 @@ void main() {
     expect(find.text('等你 1'), findsWidgets);
 
     // A card that takes any text: 领航's view is there; 打字回它 closes the sheet and the one box answers this card.
-    expect(find.textContaining('我的倾向：我倾向 docs/', findRichText: true), findsOneWidget);
+    expect(find.textContaining('我的建议：我倾向 docs/', findRichText: true), findsOneWidget);
     await tester.tap(find.widgetWithText(TextButton, '打字回它'));
     await settle(tester);
     expect(find.byType(BottomSheet), findsNothing);
@@ -272,9 +250,8 @@ void main() {
     expect(find.widgetWithText(TextField, '直接说就行：交代一件事，或者一句话回它问你的几件事…'), findsOneWidget);
     expect(find.text('回它'), findsNothing);
     expect(find.text('没有等你的'), findsOneWidget);
-    // The answer is a row of the user's, after what was there when it was given (the list runs upwards from its end: the newest is first).
-    final rows = tester.widgetList<UserMessage>(find.byType(UserMessage)).map((row) => row.text).toList();
-    expect(rows.first, '写到 docs/lead.md');
+    // The answer is said on the card's line: no row of the user's is added for it.
+    expect(tester.widgetList<UserMessage>(find.byType(UserMessage)).map((row) => row.text), isNot(contains('写到 docs/lead.md')));
     await teardown(tester);
   });
 
@@ -362,7 +339,7 @@ void main() {
       });
       expect(find.textContaining('我替你转了：先别动迁移', findRichText: true), findsOneWidget);
       expect(find.textContaining('项目 coderfleet', findRichText: true), findsWidgets);
-      await tester.tap(find.text('要你看一眼 · 点开处理'));
+      await tester.tap(find.byKey(const ValueKey('dock:r1')));
       await settle(tester);
       await tester.tap(find.widgetWithText(TextButton, '我去看'));
       await settle(tester);
@@ -383,7 +360,7 @@ void main() {
             'asked': '要建一个项目，你点「创建」才会建：\n- 项目名：fresh\n- 怎么建：新建空的 Git 仓库\n- 不建远程仓库，不推送', 'why': '建项目会在后端机器上建目录、改项目列表、启动容器，要你本人确认',
             'options': ['创建', '取消']});
       });
-      await tester.tap(find.text('确认建项目 · 点开处理'));
+      await tester.tap(find.byKey(const ValueKey('dock:p1')));
       await settle(tester);
       expect(find.textContaining('不建远程仓库，不推送'), findsWidgets);
       // The name opens nothing: no conversation yet.
@@ -440,8 +417,10 @@ void main() {
 
   testWidgets('a reply to a card can be let go: the box talks to 领航 again', (tester) async {
     final (backend, _) = await openLead(tester);
-    // From the card's bar in the thread: the sheet opens at that card.
-    await tester.tap(find.text('要你定 · 点开处理'));
+    // From the dock above the box: 还有 N 件 opens the sheet, and the card's line there unfolds it.
+    await tester.tap(find.byKey(const ValueKey('dockMore')));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('row:a4')));
     await settle(tester);
     expect(find.byKey(const ValueKey('card:a4')), findsOneWidget);
     expect(find.byKey(const ValueKey('row:a1')), findsOneWidget);
@@ -458,7 +437,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('跳到那句问话: from an answer, and from a card in 等你, the thread scrolls to the card even when its row is not built yet', (tester) async {
+  testWidgets('跳到那句问话: from an answer 领航 passed on, the thread scrolls to the card even when its row is not built yet; a card that waits has no line to jump to', (tester) async {
     // A short screen and a long thread: the card is far above what is in sight.
     final (_, _) = await openLead(tester, prepare: (backend, named) {
       final docs = named['docs']!;
@@ -467,7 +446,7 @@ void main() {
         'evidence': <Map<String, dynamic>>[], 'resolved': resolved};
       backend.leadItems
         ..clear()
-        ..add(ask('old', {'answer': '行', 'by': 'user', 'at': '2026-11-29T10:00:00.000Z'}))
+        ..add(ask('old', {'answer': '行', 'by': 'lead', 'at': '2026-11-29T10:00:00.000Z'}))
         ..add(ask('wait', null))
         ..addAll([for (var index = 0; index < 30; index++) {'id': 'u$index', 'at': '2026-11-28T11:00:00.000Z', 'type': 'user', 'text': '第 $index 句\n\n\n'}]);
     });
@@ -478,17 +457,14 @@ void main() {
     await tester.tap(find.byTooltip('跳到那句问话'));
     await settle(tester, 40);
     expect(find.byKey(const ValueKey('old')).hitTestable(), findsOneWidget);
-    // Back at the newest; from the waiting card in 等你's sheet.
-    await tester.drag(find.byType(ListView).last, const Offset(0, -20000));
-    await settle(tester, 2);
+    // A card that waits has no line in the thread to jump to: it stands above the box, and its sheet offers no jump.
     expect(find.byKey(const ValueKey('wait')), findsNothing);
-    // Its card, and 端口读环境变量, which the list still marks 等你 without one.
-    await tester.tap(find.text('等你 2'));
+    await tester.tap(find.byKey(const ValueKey('dock:wait')));
     await settle(tester);
-    await tester.tap(find.text('跳到对话里那一句'));
-    await settle(tester, 40);
-    expect(find.byType(BottomSheet), findsNothing);
-    expect(find.byKey(const ValueKey('wait')).hitTestable(), findsOneWidget);
+    expect(find.byKey(const ValueKey('card:wait')), findsOneWidget);
+    expect(find.text('跳到对话里那一句'), findsNothing);
+    await tester.tapAt(const Offset(10, 10));
+    await settle(tester);
     await teardown(tester);
   });
 
@@ -505,13 +481,15 @@ void main() {
           ],
           'evidence': <Map<String, dynamic>>[], 'resolved': null});
     });
-    await tester.tap(find.text('要你定 · 2 件待定 · 点开处理'));
+    await tester.tap(find.byKey(const ValueKey('dock:a6')));
     await settle(tester);
     // The card's own answer is kept; no 都按你说的办 while one question has no view.
     expect(find.widgetWithText(TextButton, '我去看'), findsOneWidget);
     expect(find.widgetWithText(OutlinedButton, '都按你说的办'), findsNothing);
+    // The option 领航 leans to (the first, where it has a view on that question) is marked so, as on the desktop.
+    expect(find.descendant(of: find.byType(ChoiceChip), matching: find.text('建议')), findsOneWidget);
     expect(find.text('磁盘'), findsOneWidget);
-    expect(find.textContaining('我倾向  分两批', findRichText: true), findsOneWidget);
+    expect(find.textContaining('我的建议  分两批', findRichText: true), findsOneWidget);
     expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, '提交回答（0/2）')).onPressed, isNull);
     await tester.tap(find.widgetWithText(ChoiceChip, '先别动'));
     await tester.pump();
@@ -552,7 +530,7 @@ void main() {
             ]},
         ]);
     });
-    expect(find.text('这期间我自己办了 2 件，没有要你管的。'), findsOneWidget);
+    expect(find.textContaining('替你办了 2 件：答了 1 个提问，确认 1 件做完', findRichText: true), findsOneWidget);
     expect(find.text('做完了，我看过，没有留事情给你'), findsNothing);
     await tester.tap(find.text('看是哪几件'));
     await tester.pump();
@@ -560,9 +538,8 @@ void main() {
     expect(find.text('我回它：走跳板'), findsOneWidget);
     expect(find.text('收起'), findsOneWidget);
 
-    expect(find.text('改了 556 行，超过 400 行，这次合不合由你定'), findsOneWidget);
-    // A job's line says what happened, not the words the job was given (the flow above names the conversation).
-    expect(find.text('做完了（2 个文件，+556 −0），可以合并吗？'), findsOneWidget);
+    // A job's line (in the dock) says what happened, not the words the job was given (the line already names the conversation).
+    expect(find.textContaining('做完了（2 个文件，+556 −0），可以合并吗？', findRichText: true), findsOneWidget);
     expect(find.textContaining('交代的原话', findRichText: true), findsNothing);
     // Its card, and 端口读环境变量, which the list still marks 等你 without one.
     await tester.tap(find.text('等你 2'));
@@ -573,7 +550,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('按建议办 tells 领航 the specific lean, as a sentence from the user', (tester) async {
+  testWidgets('按建议办 answers the card itself with 领航\'s view; the next card that waits stays in the sheet', (tester) async {
     final (backend, _) = await openLead(tester);
     await tester.tap(find.text('等你 3'));
     await settle(tester);
@@ -582,22 +559,26 @@ void main() {
     await tester.pump();
     await tester.tap(find.widgetWithText(OutlinedButton, '按建议办'));
     await settle(tester);
-    expect(posts(backend, 'lead/messages').single['body'], {'text': '「补文档」这件按你的建议办：我倾向 docs/'});
-    expect(find.byType(BottomSheet), findsNothing);
+    // The card itself is answered with 领航's view; nothing is said to 领航 for it.
+    expect(posts(backend, 'lead/asks/a4').single['body'], {'follow': true});
+    expect(posts(backend, 'lead/messages'), isEmpty);
+    // Others still wait: the sheet stays, one fewer in it.
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.text('等你 2'), findsWidgets);
     await teardown(tester);
   });
 
   testWidgets('card summaries strip raw [name](conv:id) markdown links and redundant self-name', (tester) async {
     await openLead(tester, prepare: (backend, named) {
       final docs = named['docs']!;
-      backend.leadItems.add({
+      (backend.leadItems..clear()).add({
         'id': 'am1', 'type': 'ask', 'kind': 'finished', 'conversationId': docs['id'], 'conversation': docs['name'], 'projectId': 'coderfleet', 'turnId': 't-docs',
         'asked': '[${docs['name']}](conv:${docs['id']}) 已交只读结论，问是否按 [Orca 调研](conv:c-2) 方案开工？',
         'quote': '原话', 'why': '', 'lean': '', 'options': ['我去看'], 'free': true, 'evidence': <Map<String, dynamic>>[], 'resolved': null,
       });
     });
     expect(find.textContaining('conv:'), findsNothing);
-    expect(find.textContaining('已交只读结论，问是否按 Orca 调研 方案开工？'), findsOneWidget);
+    expect(find.textContaining('已交只读结论，问是否按 Orca 调研 方案开工？', findRichText: true), findsOneWidget);
     await teardown(tester);
   });
 
@@ -683,7 +664,9 @@ void main() {
     await settle(tester);
 
     // The conversation a card is about: from the card whole, which closes on the way.
-    await tester.tap(find.text('要你定 · 点开处理'));
+    await tester.tap(find.byKey(const ValueKey('dockMore')));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('row:a4')));
     await settle(tester);
     await tester.tap(find.text('「补文档」'));
     await settle(tester);
@@ -1098,14 +1081,16 @@ void main() {
     });
     Finder inRow(String key, Finder finder) => find.descendant(of: find.byKey(ValueKey(key)), matching: finder);
     Rect rect(Finder finder) => tester.getRect(finder);
-    // What happened (a card, a line 领航 did, a passed-on answer, settled lines): the time is the last thing on the head, on its line.
-    for (final (key, minute, arrowTo) in [('a1', 3, '领航'), ('d1', 4, '领航'), ('answer:a3', 9, '补文档'), ('g:s1', 11, '你')]) {
+    // What happened (a card answered, a line 领航 did, a passed-on answer): the time is the last thing on the head, on its line.
+    for (final (key, minute, arrowTo) in [('a2', 6, '领航'), ('d1', 4, '领航'), ('answer:a3', 9, '补文档')]) {
       final time = inRow(key, find.text(stamp(minute)));
       expect(time, findsOneWidget, reason: key);
       final head = inRow(key, find.text(arrowTo)).first;
       expect(rect(time).left, greaterThan(rect(head).right), reason: key);
       expect((rect(time).center.dy - rect(head).center.dy).abs(), lessThan(4), reason: key);
     }
+    // A run of settled lines folded into one: from its first line's time to its last's.
+    expect(inRow('g:s1', find.text('${stamp(10)} – ${stamp(11)}')), findsOneWidget);
     // A note of 领航's own: its time beside its words.
     expect(inRow('n1', find.text(stamp(5))), findsOneWidget);
     // 领航's reply: its time under its words, on its side (left, where the words begin); its head has none.
@@ -1122,20 +1107,12 @@ void main() {
     final userWords = rect(inRow('u1', find.text('现在都在忙什么')));
     expect(rect(user).top, greaterThanOrEqualTo(userWords.bottom));
     expect(rect(user).right, greaterThan(900));
-    // The user's answer to a card: the 回复… line right under the bubble, the time at that line's end (to its right, on its line).
-    final answer = inRow('answer:a2', find.text(stamp(7)));
-    final words = inRow('answer:a2', find.text('拒绝'));
-    final replyTo = inRow('answer:a2', find.byKey(const ValueKey('replyTo')));
-    expect(answer, findsOneWidget);
-    expect(rect(replyTo).top, greaterThan(rect(words).bottom));
-    expect(rect(replyTo).top - rect(words).bottom, lessThanOrEqualTo(9 + 4));
-    expect(rect(answer).left, greaterThanOrEqualTo(rect(replyTo).right));
-    expect((rect(answer).center.dy - rect(replyTo).center.dy).abs(), lessThan(4));
-    expect(rect(answer).right, greaterThan(900));
+    // The user's answer to a card is on the card's line: no row of its own, so no second time.
+    expect(find.byKey(const ValueKey('answer:a2')), findsNothing);
     // 领航's passed-on answer: the 回复… line still the last thing, under its bubble.
     expect(rect(inRow('answer:a3', find.byKey(const ValueKey('replyTo')))).top, greaterThanOrEqualTo(rect(inRow('answer:a3', find.byKey(const ValueKey('relayed')))).bottom));
     // Without a time kept, none is shown.
-    for (final key in ['u2', 'l2', 'n2', 'answer:a4']) {
+    for (final key in ['u2', 'l2', 'n2', 'a4']) {
       expect(inRow(key, find.byKey(const ValueKey('leadTime'))), findsNothing, reason: key);
       expect(inRow(key, find.byKey(const ValueKey('messageTime'))), findsNothing, reason: key);
       expect(inRow(key, find.textContaining(RegExp(r'\d\d:\d\d|\d+月\d+日'))), findsNothing, reason: key);
@@ -1172,7 +1149,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('on a 320-wide phone the user\'s answer keeps its time whole at the end of its 回复… line (the name gives way); files alone say their time under them', (tester) async {
+  testWidgets('on a 320-wide phone the user\'s answer stays on its card\'s line, cut short there and overflowing nothing; files alone say their time under them', (tester) async {
     const title = 'CoderFleet iOS TestFlight 只读核查：[CoderFleet iOS] 0.3.0 (469) 真机验收与分发前的最后一轮检查';
     const at = '2025-11-28T10:00:00.000Z';
     await openLead(tester, width: 320, prepare: (backend, named) {
@@ -1186,14 +1163,10 @@ void main() {
     });
     final stamp = shortTime(DateTime.parse(at));
     expect(stamp, contains('年'));
-    final time = find.descendant(of: find.byKey(const ValueKey('answer:a1')), matching: find.byKey(const ValueKey('messageTime')));
-    expect(tester.widget<Text>(time).data, stamp);
-    expect(tester.renderObject<RenderParagraph>(time).didExceedMaxLines, isFalse);
-    expect(tester.getRect(time).right, lessThanOrEqualTo(320));
-    final line = find.byKey(const ValueKey('replyTo'));
-    expect(tester.getRect(time).left, greaterThanOrEqualTo(tester.getRect(line).right));
-    final name = find.descendant(of: line, matching: find.textContaining(title));
-    expect(tester.renderObject<RenderParagraph>(name).didExceedMaxLines, isTrue);
+    expect(find.byKey(const ValueKey('answer:a1')), findsNothing);
+    final said = find.descendant(of: find.byKey(const ValueKey('a1')), matching: find.text('已处理 · 你说：验收没问题'));
+    expect(said, findsOneWidget);
+    expect(tester.getRect(said).right, lessThanOrEqualTo(320));
     // Files without words: the time under them, on the right.
     final files = find.byKey(const ValueKey('u1'));
     final chip = tester.getRect(find.descendant(of: files, matching: find.byType(FileChip)));
@@ -1215,12 +1188,12 @@ void main() {
       });
       // 领航's mark is gone everywhere in the thread; the cards' own state marks stay.
       expect(find.byIcon(Icons.auto_awesome), findsNothing);
-      expect(find.byIcon(Icons.shield_outlined), findsWidgets);
-      // Where each row's flow (whose words to whom) starts: a reply of 领航's (l1), a card (a1), what it passed on (answer:led),
+      expect(find.byIcon(Icons.check), findsWidgets);
+      // Where each row's flow (whose words to whom) starts: a reply of 领航's (l1), a card answered (a5), what it passed on (answer:led),
       // a line it settled that can be taken back (d1, never had an avatar) and one folded on its own (m:d2, had one).
       double flowLeft(Key row) => tester.getRect(find.descendant(of: find.byKey(row),
           matching: find.byWidgetPredicate((widget) => widget is Semantics && RegExp(r' [→⇄] ').hasMatch(widget.properties.label ?? ''))).first).left;
-      final lefts = {for (final row in ['l1', 'a1', 'answer:led', 'd1', 'm:d2']) row: flowLeft(ValueKey(row))};
+      final lefts = {for (final row in ['l1', 'a5', 'answer:led', 'd1', 'm:d2']) row: flowLeft(ValueKey(row))};
       expect(lefts.values.toSet().length, 1, reason: '$width: $lefts');
       expect(lefts['l1'], lessThan(24));
       // The words, the passed-on bubble and the card's bar start at that edge too.
@@ -1232,5 +1205,216 @@ void main() {
       expect(tester.takeException(), isNull);
       await teardown(tester);
     }
+  });
+  testWidgets('an approval card with 领航\'s words and a rule: its words lead and the request waits folded, its view is marked on the answer it means, and the rule goes with 批准 only when ticked', (tester) async {
+    const rule = 'coderfleet 项目里装开发依赖，直接批';
+    final (backend, _) = await openLead(tester, prepare: (backend, named) {
+      final port = named['port']!;
+      Map<String, dynamic> approval(String id) => {'id': id, 'type': 'ask', 'kind': 'approval', 'conversationId': port['id'], 'conversation': port['name'], 'projectId': 'coderfleet',
+        'turnId': 't$id', 'at': '2026-11-28T10:00:00.000Z', 'asked': 'Bash：npm install $id', 'title': '要给项目装依赖 $id', 'quote': '', 'why': '规矩里没写装依赖',
+        'lean': '批准，只装开发依赖', 'rule': rule, 'options': ['批准', '拒绝', '我去看'], 'free': false, 'evidence': <Map<String, dynamic>>[], 'resolved': null};
+      backend.leadItems
+        ..clear()
+        ..addAll([approval('p7'), approval('p8')]);
+    });
+    // In the dock, each line says the card in 领航's words.
+    expect(find.text('等你定 2 件'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('dock:p7')), matching: find.textContaining('要给项目装依赖 p7', findRichText: true)), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('dock:p7')));
+    await settle(tester);
+    final card = find.byKey(const ValueKey('card:p7'));
+    Finder inCard(Finder finder) => find.descendant(of: card, matching: finder);
+    expect(inCard(find.text('要给项目装依赖 p7')), findsOneWidget);
+    expect(inCard(find.textContaining('我的建议：批准，只装开发依赖', findRichText: true)), findsOneWidget);
+    expect(inCard(find.textContaining('为什么问你：规矩里没写装依赖', findRichText: true)), findsOneWidget);
+    // What the conversation itself wanted to do waits folded.
+    expect(find.text('Bash：npm install p7'), findsNothing);
+    await tester.tap(inCard(find.text('它原本要做的')));
+    await tester.pump();
+    expect(find.text('Bash：npm install p7'), findsOneWidget);
+    // Its view is one of the answers: that one says so, and there is no second button for it.
+    expect(inCard(find.descendant(of: find.byType(FilledButton), matching: find.text('建议'))), findsOneWidget);
+    expect(inCard(find.text('按建议办')), findsNothing);
+    // The rule is shown whole. Ticked, it still does not go with another answer.
+    expect(inCard(find.textContaining('批准时记成规矩，这类以后直接批：$rule', findRichText: true)), findsOneWidget);
+    expect(inCard(find.byIcon(Icons.check_box_outline_blank)), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('ruleTick')));
+    await tester.pump();
+    expect(inCard(find.byIcon(Icons.check_box)), findsOneWidget);
+    await tester.tap(inCard(find.widgetWithText(OutlinedButton, '拒绝')));
+    await settle(tester);
+    expect(posts(backend, 'lead/asks/p7').single['body'], {'answer': '拒绝'});
+    // The next card unfolds, its own tick not set: approved so, nothing is recorded; the rules are as they were.
+    final rules = (backend.lead!['rules'] as List).length;
+    expect(find.byKey(const ValueKey('card:p8')), findsOneWidget);
+    expect(find.byIcon(Icons.check_box), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('ruleTick')));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, '批准'));
+    await settle(tester);
+    expect(posts(backend, 'lead/asks/p8').single['body'], {'answer': '批准', 'rule': true});
+    expect((backend.lead!['rules'] as List).length, rules + 1);
+    // Nothing waits any more: the sheet is gone, the dock says so, and the thread notes the rule.
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.textContaining('没有要你定的了。'), findsOneWidget);
+    expect(find.text('记下了一条规矩：$rule'), findsOneWidget);
+    expect(find.text('已处理 · 你说：批准'), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('今天替你办了 N 件 · 交给你 M 件 counts today\'s only and opens the day\'s ledger: the counts, what was done, the latest few and the rules', (tester) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    await openLead(tester, prepare: (backend, named) {
+      final docs = named['docs']!, login = named['login']!;
+      Map<String, dynamic> about(Map<String, dynamic> conversation, [String? at]) =>
+          {'conversationId': conversation['id'], 'conversation': conversation['name'], 'projectId': conversation['projectId'], 'turnId': 't', 'at': at ?? now};
+      Map<String, dynamic> did(String id, String action, {String? at, String reason = ''}) =>
+          {'id': id, 'type': 'did', 'action': action, ...about(login, at), 'asked': 'Bash：ls', 'said': '走跳板', 'reason': reason, 'undo': '', 'undone': false, 'evidence': <Map<String, dynamic>>[]};
+      Map<String, dynamic> ask(String id, Map<String, dynamic>? resolved) => {'id': id, 'type': 'ask', 'kind': 'finished', ...about(docs), 'asked': '问题 $id', 'quote': '', 'why': '', 'lean': '',
+        'options': ['我去看'], 'free': true, 'evidence': <Map<String, dynamic>>[], 'resolved': resolved};
+      backend.leadItems
+        ..clear()
+        ..addAll([
+          {'id': 's1', 'type': 'seen', ...about(docs)}, did('d1', 'approve', reason: '只读'), did('d2', 'reply'),
+          // Neither counts: a conversation it opened, a line from another day, a card answered in the conversation itself.
+          did('d3', 'start'), did('d4', 'reply', at: '2026-01-01T00:00:00.000Z'), ask('e1', {'answer': '', 'by': 'elsewhere', 'at': now}),
+          ask('w1', null), ask('w2', {'answer': '行', 'by': 'user', 'at': now}),
+        ]);
+    });
+    expect(find.text('今天替你办了 3 件 · 交给你 2 件'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('ledger')));
+    await settle(tester);
+    expect(find.text('今天的账'), findsOneWidget);
+    final numbers = find.byKey(const ValueKey('ledgerNumbers'));
+    for (final (value, label) in [('3', '替你办了'), ('2', '交给你定'), ('1', '还在等你')]) {
+      final box = find.ancestor(of: find.descendant(of: numbers, matching: find.text(label)), matching: find.byType(Column)).first;
+      expect(find.descendant(of: box, matching: find.text(value)), findsOneWidget, reason: label);
+    }
+    for (final line in ['· 批了 1 个操作', '· 答了 1 个提问', '· 确认 1 件做完', '批的操作里：只读 1']) {
+      expect(find.text(line), findsOneWidget, reason: line);
+    }
+    // The latest first, each opening its conversation; the rules as 规矩 lists them.
+    expect(find.byKey(const ValueKey('ledger:d2')), findsOneWidget);
+    expect(find.byKey(const ValueKey('ledger:d1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('ledger:s1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('ledger:d3')), findsNothing);
+    expect(find.text('它照着办的规矩'), findsOneWidget);
+    expect(find.textContaining('删除、推送这类要紧的操作一律问你', findRichText: true), findsOneWidget);
+    expect(find.text('想加规矩、改规矩或去掉一条，直接跟它说。'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('ledger:d1')));
+    await settle(tester);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text('给 reminis-app 发消息'), findsOneWidget);
+    await teardown(tester);
+  });
+
+  test('a run of settled lines is said in the desktop\'s words: how many of each kind, in that order', () {
+    LeadItem item(String type, [String action = '', Map<String, dynamic>? resolved]) =>
+        LeadItem.fromJson({'id': '$type$action', 'type': type, 'action': action, 'resolved': resolved});
+    expect(leadTally([item('did', 'approve'), item('did', 'approve'), item('did', 'answer'), item('did', 'reply'), item('did', 'send'), item('seen'), item('did', 'accept'), item('did', 'stop'),
+      item('ask', '', {'answer': '', 'by': 'elsewhere'}), item('did', 'start')]), '批了 2 个操作，答了 3 个提问，确认 2 件做完，叫停 1 次，1 条提醒已在各自对话里处理');
+    expect(leadTally([item('seen')]), '确认 1 件做完');
+    expect(leadTally(const []), '');
+  });
+  testWidgets('the ledger and the dock give way while the box is in use, and on a short page the dock is its one line', (tester) async {
+    await openLead(tester);
+    final ledger = find.byKey(const ValueKey('ledger')), dock = find.byKey(const ValueKey('dock'));
+    expect(ledger, findsOneWidget);
+    expect(dock, findsOneWidget);
+    // Something typed: both are gone, and come back when the box is empty again.
+    await tester.enterText(find.byType(TextField), '先别动');
+    await tester.pump();
+    expect(ledger, findsNothing);
+    expect(dock, findsNothing);
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pump();
+    expect(ledger, findsOneWidget);
+    expect(dock, findsOneWidget);
+    // A short page: the dock is the one line that says how many wait, and opens them.
+    expect(find.byKey(const ValueKey('dock:a1')), findsOneWidget);
+    tester.view.physicalSize = const Size(375, 600);
+    await settle(tester, 2);
+    expect(find.text('等你定 4 件'), findsOneWidget);
+    expect(find.byKey(const ValueKey('dock:a1')), findsNothing);
+    expect(find.byKey(const ValueKey('dockMore')), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byKey(const ValueKey('dockHead')));
+    await settle(tester);
+    expect(find.byKey(const ValueKey('card:a1')), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('what folds into 替你办了 N 件 is what the desktop folds: never a conversation 领航 opened, and cards dealt with in their own conversations are said after, not counted', (tester) async {
+    await openLead(tester, prepare: (backend, named) {
+      final docs = named['docs']!, login = named['login']!;
+      var minute = 0;
+      Map<String, dynamic> about(Map<String, dynamic> conversation) => {'conversationId': conversation['id'], 'conversation': conversation['name'], 'projectId': conversation['projectId'],
+        'turnId': 't', 'at': '2026-11-28T10:${(minute++).toString().padLeft(2, '0')}:00.000Z'};
+      Map<String, dynamic> did(String id, String action) =>
+          {'id': id, 'type': 'did', 'action': action, ...about(login), 'asked': 'Bash：ls', 'said': '走跳板', 'reason': '', 'undo': '', 'undone': false, 'evidence': <Map<String, dynamic>>[]};
+      Map<String, dynamic> elsewhere(String id) => {'id': id, 'type': 'ask', 'kind': 'finished', ...about(docs), 'asked': '问题 $id', 'quote': '', 'why': '', 'lean': '',
+        'options': ['我去看'], 'free': true, 'evidence': <Map<String, dynamic>>[], 'resolved': {'answer': '', 'by': 'elsewhere', 'at': '2026-11-28T10:30:00.000Z'}};
+      backend.leadItems
+        ..clear()
+        ..addAll([
+          did('d1', 'approve'), {'id': 's1', 'type': 'seen', ...about(docs)},
+          // A conversation it opened, its turn over: a receipt of its own between the runs, as on the desktop.
+          did('d9', 'start'),
+          elsewhere('e1'), did('d2', 'reply'), elsewhere('e2'), {'id': 's2', 'type': 'seen', ...about(docs)},
+        ]);
+    });
+    expect(find.descendant(of: find.byKey(const ValueKey('g:d1')), matching: find.textContaining('替你办了 2 件：批了 1 个操作，确认 1 件做完', findRichText: true)), findsOneWidget);
+    expect(find.textContaining('开了这个新对话：走跳板', findRichText: true), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('g:e1')), matching: find.textContaining('替你办了 2 件：答了 1 个提问，确认 1 件做完，2 条提醒已在各自对话里处理', findRichText: true)), findsOneWidget);
+    // Folded: the cards dealt with elsewhere are not rows of their own until the run is unfolded.
+    expect(find.byKey(const ValueKey('e1')), findsNothing);
+    await tester.tap(find.descendant(of: find.byKey(const ValueKey('g:e1')), matching: find.text('看是哪几件')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('e1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('e2')), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('a card that gives an answer of its own has no 按建议办, whatever 领航\'s view says', (tester) async {
+    await openLead(tester, prepare: (backend, named) {
+      final docs = named['docs']!;
+      backend.leadItems
+        ..clear()
+        ..add({'id': 'j1', 'type': 'ask', 'kind': 'job', 'conversationId': docs['id'], 'conversation': docs['name'], 'projectId': 'coderfleet', 'turnId': 't', 'at': '2026-11-28T10:00:00.000Z',
+          'asked': '做完了（2 个文件，+12 −0），可以合并吗？', 'quote': '', 'why': '', 'lean': '只有文档，收下', 'options': ['收下并合并', '我去看'], 'free': true,
+          'evidence': <Map<String, dynamic>>[], 'resolved': null});
+    });
+    await tester.tap(find.byKey(const ValueKey('dock:j1')));
+    await settle(tester);
+    expect(find.textContaining('我的建议：只有文档，收下', findRichText: true), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, '收下并合并'), findsOneWidget);
+    expect(find.text('按建议办'), findsNothing);
+    await teardown(tester);
+  });
+  testWidgets('a card still open while 领航 is stopped stays in the dock; stopped with nothing open, the dock says nothing', (tester) async {
+    final (backend, _) = await openLead(tester, prepare: (backend, named) {
+      final docs = named['docs']!;
+      backend.lead!['enabled'] = false;
+      backend.leadItems
+        ..clear()
+        ..add({'id': 'r1', 'type': 'ask', 'kind': 'recheck', 'conversationId': docs['id'], 'conversation': docs['name'], 'projectId': 'coderfleet', 'turnId': 't', 'at': '2026-11-28T10:00:00.000Z',
+          'asked': '我重启前要做的这件没能确认办成没有', 'title': '重启前那件要你看一眼', 'quote': '', 'why': '后端重启时，这件还没记下结果', 'lean': '', 'options': ['我去看'], 'free': false,
+          'evidence': <Map<String, dynamic>>[], 'resolved': null});
+    });
+    expect(find.text('等你定 1 件'), findsOneWidget);
+    expect(find.text('其余的我都办了'), findsNothing);
+    expect(find.descendant(of: find.byKey(const ValueKey('dock:r1')), matching: find.textContaining('重启前那件要你看一眼', findRichText: true)), findsOneWidget);
+    expect(find.byKey(const ValueKey('ledger')), findsNothing);
+    // Answered: nothing is open, and stopped 领航 does not say that nothing waits.
+    await tester.tap(find.byKey(const ValueKey('dock:r1')));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(TextButton, '我去看'));
+    await settle(tester);
+    expect(posts(backend, 'lead/asks/r1').single['body'], {'answer': '我去看'});
+    await tester.pageBack();
+    await settle(tester);
+    expect(find.textContaining('等你定'), findsNothing);
+    expect(find.textContaining('没有要你定的了'), findsNothing);
+    await teardown(tester);
   });
 }

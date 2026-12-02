@@ -258,9 +258,11 @@ class BackendClient {
   Future<void> leadSay(String text, {List<String> attachments = const []}) =>
       _call('POST', 'lead/messages', body: {'text': text, if (attachments.isNotEmpty) 'attachments': attachments});
 
-  /// Answers a card: [answer] is one of its options or free text; [answers] holds a question card's picks (question → labels).
-  Future<void> leadAnswer(String askId, {String? answer, Map<String, String>? answers, List<String> attachments = const []}) =>
-      _call('POST', 'lead/asks/$askId', body: {'answer': ?answer, 'answers': ?answers, if (attachments.isNotEmpty) 'attachments': attachments});
+  /// Answers a card: [answer] is one of its options or free text; [answers] holds a question card's picks (question → labels);
+  /// [follow]: 按建议办, the backend sends 领航's own view on the card as the answer. [rule]: with 批准 on an approval card,
+  /// the rule the card shows is recorded (这类以后直接批).
+  Future<void> leadAnswer(String askId, {String? answer, Map<String, String>? answers, bool follow = false, bool rule = false, List<String> attachments = const []}) =>
+      _call('POST', 'lead/asks/$askId', body: {'answer': ?answer, 'answers': ?answers, if (follow) 'follow': true, if (rule) 'rule': true, if (attachments.isNotEmpty) 'attachments': attachments});
 
   /// 我知道了: [reminder] (a failed turn, a job done) leaves what waits, until something newer happens in the conversation.
   Future<void> leadDismiss(String conversationId, String reminder) => _call('POST', 'lead/dismiss', body: {'conversation': conversationId, 'reminder': reminder});
