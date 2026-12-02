@@ -563,6 +563,11 @@
       drawerIndex = Math.max(0, list.findIndex(item => item.id === drawer));
       for (const key of panelFolds) if (!list.some(item => key.startsWith(item.id + ':'))) panelFolds.delete(key);
       const current = list.find(item => item.id === drawer);
+      const sameMode = parts.drawer.dataset.mode === 'pending';
+      const sameCard = sameMode && parts.drawer.dataset.ask === (current?.id ?? '');
+      const bodyScroll = sameCard ? parts.drawer.querySelector?.('.db')?.scrollTop ?? 0 : 0;
+      const queueScroll = sameMode ? parts.drawer.querySelector?.('.lead-drawer-queue')?.scrollTop ?? 0 : 0;
+      const quoteScroll = sameCard ? parts.drawer.querySelector?.('.quote')?.scrollTop ?? 0 : 0;
       parts.mask.hidden = false;
       parts.drawer.hidden = false;
       parts.drawer.dataset.mode = 'pending';
@@ -575,19 +580,26 @@
           list.length > 1 ? h('div.lead-drawer-queue', list.map(item => drawerQueueRow(item, item.id === current?.id))) : null),
         h('div.db.pending-db', current ? panelCard(current) : h('div.lead-panel-empty', '没有等你的事了')));
       if (!parts.drawer.contains?.(document.activeElement)) parts.drawer.focus?.({ preventScroll: true });
+      const body = parts.drawer.querySelector?.('.db');
+      if (body) body.scrollTop = bodyScroll;
+      const queue = parts.drawer.querySelector?.('.lead-drawer-queue');
+      if (queue) queue.scrollTop = queueScroll;
+      const quote = parts.drawer.querySelector?.('.quote');
+      if (quote) quote.scrollTop = quoteScroll;
       return;
     }
     const item = drawer ? view()?.items.find(entry => entry.id === drawer && entry.type === 'ask') : undefined;
     if (!item) { drawerMode = ''; drawer = ''; renderDrawer(); return; }
-    const scrolled = parts.drawer.dataset.ask === item.id ? parts.drawer.querySelector?.('.db')?.scrollTop ?? 0 : 0;
+    const sameHistory = parts.drawer.dataset.mode === 'history' && parts.drawer.dataset.ask === item.id;
+    const scrolled = sameHistory ? parts.drawer.querySelector?.('.db')?.scrollTop ?? 0 : 0;
     parts.mask.hidden = false;
     parts.drawer.hidden = false;
     parts.drawer.dataset.mode = 'history';
     parts.drawer.dataset.ask = item.id;
     parts.drawer.replaceChildren(...drawerBody(item));
+    if (!parts.drawer.contains?.(document.activeElement)) parts.drawer.focus?.({ preventScroll: true });
     const body = parts.drawer.querySelector?.('.db');
     if (body) body.scrollTop = scrolled;
-    if (!parts.drawer.contains?.(document.activeElement)) parts.drawer.focus?.({ preventScroll: true });
   }
 
   // ── Folding: settled lines + consecutive resolved-elsewhere cards ────────────

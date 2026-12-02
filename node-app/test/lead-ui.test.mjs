@@ -285,6 +285,7 @@ class Field extends Element {
   focus() { this.focused = true; }
   setSelectionRange(start, end) { this.selection = [start, end]; }
   fire(type, event = {}) { for (const handler of this.listeners[type] ?? []) handler({ preventDefault() {}, currentTarget: this, ...event }); }
+  querySelector(selector) { return selector.startsWith('.') ? this.one(selector.slice(1)) ?? null : null; }
   find(tag) { return this.children.flatMap(child => child instanceof Field ? [...(child.tag === tag ? [child] : []), ...child.find(tag)] : []); }
 }
 const page = () => {
@@ -1228,4 +1229,33 @@ test('v2: single-conversation filter (只看它) narrows the thread within the s
   shown.container.one('lead-filter-banner').one('btn').click();
   assert.equal(shown.container.all('lead-pending-card').length, 2);
   assert.equal(shown.container.all('lead-filter-banner').length, 0);
+});
+
+test('v2: picking options in the pending drawer preserves scroll position instead of jumping back to top', () => {
+  const { CF, visit } = waitingPage([
+    { ...asks.three, id: 'm1', conversation: '多题审批', quote: '原话内容' },
+    { ...approval, id: 'm2', conversation: '另一审批' },
+  ]);
+  const shown = visit();
+  shown.wait().click();
+  const drawer = shown.drawer;
+  assert.equal(drawer.hidden, false);
+  // User scrolls down to a later question and scrolls the queue slightly.
+  drawer.querySelector('.db').scrollTop = 260;
+  drawer.querySelector('.lead-drawer-queue').scrollTop = 42;
+  // Picking an option redraws the drawer but keeps both scroll positions intact.
+  drawer.all('question')[1].all('option')[0].click();
+  assert.equal(drawer.querySelector('.db').scrollTop, 260);
+  assert.equal(drawer.querySelector('.lead-drawer-queue').scrollTop, 42);
+  assert.equal(drawer.all('question')[1].all('option')[0].classList.contains('on'), true);
+  // Toggling 它的原话 or a background refresh on the same card also preserves scroll.
+  drawer.one('lead-panel-fold').click();
+  assert.equal(drawer.querySelector('.db').scrollTop, 260);
+  CF.lead.sync?.();
+  assert.equal(drawer.querySelector('.db').scrollTop, 260);
+  // Switching to another pending card resets card body scroll to top while keeping queue scroll.
+  drawer.all('lead-dq-row')[1].click();
+  assert.equal(drawer.dataset.ask, 'm2');
+  assert.equal(drawer.querySelector('.db').scrollTop, 0);
+  assert.equal(drawer.querySelector('.lead-drawer-queue').scrollTop, 42);
 });
