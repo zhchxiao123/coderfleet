@@ -1,5 +1,7 @@
 // Shapes of the CoderFleet Node backend's chat API (node-app/src/server.ts).
 // Parsing is lenient: unknown or missing fields fall back to empty values.
+import 'dart:convert';
+import 'dart:typed_data';
 
 Map<String, dynamic> _map(Object? value) => value is Map ? value.cast<String, dynamic>() : const {};
 List<Map<String, dynamic>> _maps(Object? value) => value is List ? value.whereType<Map>().map((item) => item.cast<String, dynamic>()).toList() : const [];
@@ -227,6 +229,20 @@ class Turn {
 }
 
 /// Project uploads: images get a preview, other files show as a chip.
+/// What the backend shows of a file before it is saved (files.ts previewFile): `text` (the first 512 KB, [truncated] when there is
+/// more), `image` (its bytes and type) or `binary` (only its name and size).
+class FilePreview {
+  const FilePreview({required this.kind, this.name = '', this.size = 0, this.content = '', this.truncated = false, this.mime = '', this.bytes});
+  factory FilePreview.fromJson(Map<String, dynamic> json) => FilePreview(
+        kind: _text(json['kind']), name: _text(json['name']), size: json['size'] is int ? json['size'] as int : 0, content: _text(json['content']),
+        truncated: json['truncated'] == true, mime: _text(json['mime']),
+        bytes: json['data'] is String ? base64Decode(json['data'] as String) : null);
+  final String kind, name, content, mime;
+  final int size;
+  final bool truncated;
+  final Uint8List? bytes;
+}
+
 bool isImageUpload(String path) => RegExp(r'\.(png|jpe?g|webp|gif)$', caseSensitive: false).hasMatch(path);
 String uploadName(String path) => path.split('/').last.replaceFirst(RegExp(r'^[a-f0-9]{16}[-.]'), '');
 
@@ -283,7 +299,7 @@ class LeadItem {
     required this.id, required this.type, this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false,
     this.kind = '', this.quote, this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
-    this.attachments = const [], this.dismissed = false, this.at, this.task, this.by = '',
+    this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.at, this.task, this.by = '',
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
         id: _text(json['id']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
@@ -294,7 +310,8 @@ class LeadItem {
         why: _text(json['why']), lean: _text(json['lean']), options: _strings(json['options']),
         questions: _maps(json['questions']).map(Question.fromJson).toList(), free: json['free'] == true,
         resolved: json['resolved'] is Map ? LeadResolved(answer: _text(_map(json['resolved'])['answer']), by: _text(_map(json['resolved'])['by']), at: DateTime.tryParse(_text(_map(json['resolved'])['at']))) : null,
-        attachments: _strings(json['attachments']), dismissed: json['dismissed'] == true, at: DateTime.tryParse(_text(json['at'])), by: _text(json['by']),
+        attachments: _strings(json['attachments']), files: _strings(json['files']), turnId: _text(json['turnId']),
+        dismissed: json['dismissed'] == true, at: DateTime.tryParse(_text(json['at'])), by: _text(json['by']),
         // `delivered`: the task whose dispatch came back is named by its id and title.
         task: json['type'] == 'delivered' ? TurnTask.fromJson({'id': json['taskId'], 'title': json['task']}) : TurnTask.fromJson(json['task']));
   final String id, type, text, conversationId, conversation, projectId;
@@ -319,6 +336,9 @@ class LeadItem {
   final bool dismissed;
   /// `user`: the files sent with the words (paths under /lead/uploads/); `did`: the ones it handed over to the conversation.
   final List<String> attachments;
+  /// The files of the turn a line is about (what the user attached there, what its AI sent), relative to [projectId]'s project; [turnId] is that turn.
+  final List<String> files;
+  final String turnId;
   /// When the line was written.
   final DateTime? at;
   bool get canUndo => undo.isNotEmpty && !undone;

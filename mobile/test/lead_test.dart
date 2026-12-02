@@ -573,17 +573,31 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('按你说的办 tells 领航 so, as a sentence from the user', (tester) async {
+  testWidgets('按建议办 tells 领航 the specific lean, as a sentence from the user', (tester) async {
     final (backend, _) = await openLead(tester);
     await tester.tap(find.text('等你 3'));
     await settle(tester);
     // A folded line unfolds on a tap.
     await tester.tap(find.byKey(const ValueKey('row:a4')));
     await tester.pump();
-    await tester.tap(find.widgetWithText(OutlinedButton, '按你说的办'));
+    await tester.tap(find.widgetWithText(OutlinedButton, '按建议办'));
     await settle(tester);
-    expect(posts(backend, 'lead/messages').single['body'], {'text': '「补文档」这件按你说的办'});
+    expect(posts(backend, 'lead/messages').single['body'], {'text': '「补文档」这件按你的建议办：我倾向 docs/'});
     expect(find.byType(BottomSheet), findsNothing);
+    await teardown(tester);
+  });
+
+  testWidgets('card summaries strip raw [name](conv:id) markdown links and redundant self-name', (tester) async {
+    await openLead(tester, prepare: (backend, named) {
+      final docs = named['docs']!;
+      backend.leadItems.add({
+        'id': 'am1', 'type': 'ask', 'kind': 'finished', 'conversationId': docs['id'], 'conversation': docs['name'], 'projectId': 'coderfleet', 'turnId': 't-docs',
+        'asked': '[${docs['name']}](conv:${docs['id']}) 已交只读结论，问是否按 [Orca 调研](conv:c-2) 方案开工？',
+        'quote': '原话', 'why': '', 'lean': '', 'options': ['我去看'], 'free': true, 'evidence': <Map<String, dynamic>>[], 'resolved': null,
+      });
+    });
+    expect(find.textContaining('conv:'), findsNothing);
+    expect(find.textContaining('已交只读结论，问是否按 Orca 调研 方案开工？'), findsOneWidget);
     await teardown(tester);
   });
 

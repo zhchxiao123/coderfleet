@@ -1029,7 +1029,7 @@ test('files given to 领航 are checked, read by the model, and go along with wh
     for (const path of paths) assert.ok(existsSync(join(uploads, path.split('/').pop())), path);
     assert.ok(!existsSync(join(env.project, '.coderfleet-uploads')));
     const preview = await env.get('lead/uploads/' + encodeURIComponent(picture.body.path.split('/').pop()));
-    assert.deepEqual(preview.body, { mime: 'image/png', data: PNG.toString('base64') });
+    assert.deepEqual(preview.body, { name: picture.body.path.split('/').pop(), size: PNG.length, mime: 'image/png', data: PNG.toString('base64') });
 
     // The same checks as a conversation's message: at most 20, uploads to 领航 only, still there.
     const refused = async (attachments, error) => {

@@ -26,5 +26,7 @@ contextBridge.exposeInMainWorld('coderFleet', {
   testNotification: () => ipcRenderer.invoke('notifications:test'),
   /** A clicked system notification: { backendId, conversationId, projectId }. */
   onOpenConversation: callback => ipcRenderer.on('notifications:open', (_event, target) => callback(target)),
+  /** Copies an image (a PNG data: URL) to the clipboard as an image. */
+  copyImage: url => ipcRenderer.invoke('clipboard:image', url),
   platform: process.platform,
 });

@@ -207,6 +207,20 @@ class BackendClient {
     return base64Decode(data['data'] as String? ?? '');
   }
 
+  /// A file given with a message (any type, up to 50 MB), whole: to save on the phone. [projectId] null: one given to 领航.
+  Future<({String name, Uint8List bytes})> uploadFile(String? projectId, String path) async {
+    final data = asMap(await _call('GET', '${_uploads(projectId)}/${path.split('/').last}', timeout: const Duration(seconds: 300)));
+    return (name: uploadName(path), bytes: base64Decode(data['data'] as String? ?? ''));
+  }
+
+  /// What the App's file panel shows of a file given with a message: text (the first 512 KB), an image, or that it is binary.
+  Future<FilePreview> uploadPreview(String? projectId, String path) async =>
+      FilePreview.fromJson(asMap(await _call('GET', '${_uploads(projectId)}/${path.split('/').last}?preview=1', timeout: const Duration(seconds: 120))));
+
+  /// What the App's file panel shows of a file the answer of [turnId] offered.
+  Future<FilePreview> sentFilePreview(String turnId, String path) async => FilePreview.fromJson(
+      asMap(await _call('GET', 'turns/$turnId/files?preview=1&path=${Uri.encodeQueryComponent(path)}', timeout: const Duration(seconds: 120))));
+
   /// A file the answer of [turnId] offered with a CF_SEND marker (up to 50 MB), to save on the phone.
   Future<({String name, Uint8List bytes})> sentFile(String turnId, String path) async {
     final data = asMap(await _call('GET', 'turns/$turnId/files?path=${Uri.encodeQueryComponent(path)}', timeout: const Duration(seconds: 300)));

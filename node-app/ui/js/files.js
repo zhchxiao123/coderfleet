@@ -16,8 +16,8 @@
   /** Remembers the folder per project while the App runs. */
   const folders = new Map();
 
-  async function save(projectId, path) {
-    const file = await CF.get(query(projectId, '/raw', path));
+  /** Saves a file read whole ({ name, data: base64 }) on this computer. */
+  function saveFile(file) {
     const bytes = Uint8Array.from(atob(file.data), char => char.charCodeAt(0));
     const url = URL.createObjectURL(new Blob([bytes]));
     const link = h('a', { href: url, download: file.name });
@@ -26,26 +26,72 @@
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }
+  async function save(projectId, path) { saveFile(await CF.get(query(projectId, '/raw', path))); }
 
-  function preview(projectId, entry) {
+  const HTML = /\.html?$/i;
+  /**
+   * What an HTML file draws, in a frame that runs nothing: `sandbox` with no allowances (no scripts, forms, popups or leaving the
+   * frame, and an origin of its own), and a policy at its top that loads nothing from anywhere (images and fonts only from data:).
+   * The App's own policy keeps the frame from going to any address, and the desktop shell stops a frame that tries.
+   */
+  const FRAME_POLICY = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:";
+  const htmlFrame = content => h('iframe.html-frame', { sandbox: '', referrerpolicy: 'no-referrer', title: 'HTML 预览（不运行脚本）',
+    srcdoc: '<meta http-equiv="Content-Security-Policy" content="' + FRAME_POLICY + '">' + content });
+
+  /**
+   * A file shown as the file panel shows it: an image (in the image viewer), text, Markdown drawn, or HTML as its source with a switch
+   * to see it drawn safely (htmlFrame); a binary file only named. `load()` answers the backend's preview, `read()` the whole file to
+   * save; `path` (a project file) adds 复制路径.
+   */
+  function show({ name, subtitle, load, read, path }) {
     const body = h('div.file-preview', h('div.empty-note', '正在读取…'));
-    const sheet = CF.sheet({ title: entry.name, subtitle: entry.path + (entry.size != null ? ' · ' + size(entry.size) : ''), wide: true }, () => body);
-    const saveButton = h('button.btn', { on: { click: () => CF.busy(saveButton, () => save(projectId, entry.path)) } }, '保存到本机');
-    const copyButton = h('button.btn', { on: { click: async () => {
-      await navigator.clipboard.writeText('/workspace/' + entry.path);
+    const sheet = CF.sheet({ title: name, subtitle, wide: true }, () => body);
+    const saveButton = h('button.btn', { on: { click: () => CF.busy(saveButton, async () => saveFile(await read())) } }, CF.icon('download', 13), '下载');
+    const copyButton = path ? h('button.btn', { on: { click: async () => {
+      await navigator.clipboard.writeText('/workspace/' + path);
       CF.toast('已复制路径，可以粘贴到消息里');
-    } } }, '复制路径');
+    } } }, '复制路径') : null;
     sheet.foot(copyButton, saveButton);
-    CF.get(query(projectId, '/preview', entry.path)).then(result => {
-      if (result.kind === 'image') body.replaceChildren(h('img.preview-full', { src: 'data:' + result.mime + ';base64,' + result.data, alt: '' }));
-      else if (result.kind === 'binary') body.replaceChildren(h('div.empty-note', '这是二进制文件，不能预览。可以保存到本机后打开。'));
-      else {
-        const markdown = /\.(md|markdown)$/i.test(entry.name);
+    load().then(result => {
+      if (result.kind === 'image') {
+        const url = 'data:' + result.mime + ';base64,' + result.data;
+        body.replaceChildren(h('button.tool-image.file-image', { title: '查看大图', on: { click: () => CF.viewImage(url, { title: name, name }) } }, h('img.preview-full', { src: url, alt: '' })));
+      } else if (result.kind === 'binary') body.replaceChildren(h('div.empty-note', '这个文件不能在这里预览，可以下载到本机后打开。'));
+      else if (HTML.test(name)) {
+        const source = h('pre.file-text', result.content);
+        const pane = h('div.html-pane', source);
+        const tabs = h('div.segmented.html-tabs');
+        const pick = drawn => {
+          for (const button of tabs.children) button.classList.toggle('on', button.dataset.drawn === String(drawn));
+          pane.replaceChildren(drawn ? htmlFrame(result.content) : source);
+        };
+        tabs.append(
+          h('button', { type: 'button', dataset: { drawn: 'false' }, on: { click: () => pick(false) } }, '源码'),
+          result.truncated ? null : h('button', { type: 'button', dataset: { drawn: 'true' }, title: '在隔离的框里显示，不运行脚本，不加载网络资源', on: { click: () => pick(true) } }, '预览'));
+        body.replaceChildren(tabs, pane,
+          h('div.empty-note', result.truncated ? '只显示了前 512 KB 的源码；文件太大，不预览，可以下载后用浏览器打开。' : '预览不运行脚本、不加载网络资源，看起来可能和浏览器里不一样；要看完整效果，下载后用浏览器打开。'));
+        pick(false);
+      } else {
+        const markdown = /\.(md|markdown)$/i.test(name);
         body.replaceChildren(
           markdown ? h('div.markdown.file-markdown', CF.markdown(result.content)) : h('pre.file-text', result.content),
           result.truncated ? h('div.empty-note', '只显示了前 512 KB。') : null);
       }
-    }).catch(error => body.replaceChildren(h('div.empty-note', '读取失败：' + CF.errorText(error))));
+    }).catch(error => body.replaceChildren(h('div.empty-note', '读取失败：' + CF.errorText(error) + '。可以试试下载。')));
+    return sheet;
+  }
+
+  function preview(projectId, entry) {
+    return show({ name: entry.name, subtitle: entry.path + (entry.size != null ? ' · ' + size(entry.size) : ''), path: entry.path,
+      load: () => CF.get(query(projectId, '/preview', entry.path)), read: () => CF.get(query(projectId, '/raw', entry.path)) });
+  }
+
+  /** A file given with a message (to a conversation, or to 领航 when `projectId` is null). */
+  function previewUpload(projectId, path) {
+    const route = CF.uploadRoute(projectId, path);
+    const known = CF.uploadSize(path);
+    return show({ name: CF.uploadName(path), subtitle: '随消息发送的附件' + (known != null ? ' · ' + size(known) : ''),
+      load: () => CF.get(route + '?preview=1'), read: () => CF.get(route) });
   }
 
   /** The panel for `projectId`; `onClose` hides it. */
@@ -113,5 +159,5 @@
       h('span.send-meta', h('strong', name), h('small', path)), saveButton);
   }
 
-  CF.files = { panel, preview, save, card };
+  CF.files = { panel, preview, previewUpload, save, card, htmlFrame };
 })();

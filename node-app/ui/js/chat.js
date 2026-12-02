@@ -75,7 +75,7 @@
       // Images the tool returned (e.g. Read of a picture); clicking opens one full size.
       const images = (data.images || []).map(image => {
         const url = 'data:' + image.mime + ';base64,' + image.data;
-        return h('button.tool-image', { title: '查看大图', on: { click: () => CF.sheet({ title: tool.title + ' · 图片', wide: true }, () => h('img.preview-full', { src: url, alt: '' })) } },
+        return h('button.tool-image', { title: '查看大图', on: { click: () => CF.viewImage(url, { title: tool.title + ' · 图片' }) } },
           h('img', { src: url, alt: '' }));
       });
       panel.replaceChildren(
@@ -287,6 +287,8 @@
         : h('div.assistant', { dataset: { block: String(index) } }, answerContent(turn.projectId, block.text, { task: turn.task })));
     });
     flush();
+    // A right-click on the answer's words offers all of them (as the copy button under it does); the user's messages have their own.
+    for (const node of nodes) if (node?.classList?.contains('assistant')) CF.wholeText(node, () => shownText(turn));
     if (streams) {
       for (const [key, stream] of streams) if (key.startsWith(turn.id + ':') && !kept.has(key)) { stream.stop(); streams.delete(key); }
       if (live) current.written.add(turn.id);
@@ -342,12 +344,19 @@
    * it kept, or one that cannot be read, has no such line.
    */
   function userBubble(projectId, text, images, label, at) {
+    const time = CF.messageTime(at);
     return h('div.user-msg',
       label ? h('div.user-label', label) : null,
-      images?.length ? h('div.user-images', images.map(path => CF.isImageUpload(path) ? CF.uploadThumb(projectId, path) : CF.fileChip(CF.uploadName(path), CF.uploadSize(path)))) : null,
-      text ? h('div.bubble', text) : null,
-      CF.messageTime(at));
+      images?.length ? h('div.user-images', CF.uploadList(projectId, images)) : null,
+      text ? CF.userWords(text, time) : null,
+      time);
   }
+
+  /** The words of a finished answer as shown: a block shown translated is copied translated (as on the phone). */
+  const shownText = turn => textBlocks(turn).map(([index, value]) => {
+    const state = translations.get(turn.id + ':' + index);
+    return state?.showing && state.text !== undefined ? state.text : value;
+  }).join('\n\n');
 
   /** Text blocks of a turn as [index, text]; translation works block by block. */
   const textBlocks = turn => (turn.blocks?.length ? turn.blocks : turn.answer ? [{ kind: 'text', text: turn.answer }] : [])
@@ -395,7 +404,7 @@
   /** Time and actions under a finished answer: copy, translate, fork (Claude). */
   function turnActions(turn) {
     if (isActive(turn) || turn.status === 'queued' || writing(turn)) return null;
-    const text = textBlocks(turn).map(([, value]) => value).join('\n\n');
+    const text = shownText(turn);
     const translated = textBlocks(turn).some(([index]) => translations.get(turn.id + ':' + index)?.showing);
     const time = turn.finishedAt || turn.createdAt;
     const action = (icon, label, run, extra = '') => {
@@ -404,11 +413,7 @@
     };
     return h('div.turn-actions',
       h('span.turn-time', { title: CF.fullTime(time) }, CF.shortTime(time)),
-      text ? action('copy', '复制', async button => {
-        await navigator.clipboard.writeText(text);
-        button.replaceChildren(CF.icon('check', 13));
-        setTimeout(() => button.replaceChildren(CF.icon('copy', 13)), 1200);
-      }) : null,
+      text ? CF.copyButton(text) : null,
       text && translateReady.get(CF.state.backendId)
         ? (translating.get(turn.id)?.total
           ? h('span.turn-action.busy', { title: '正在翻译' }, h('span.spinner'), '翻译中…')

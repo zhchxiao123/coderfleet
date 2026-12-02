@@ -6,16 +6,18 @@ import 'dart:convert';
 // flutter_markdown_plus builds on this library; one Material keeps one theme.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../backend.dart';
 import '../models.dart';
+import 'file_view.dart';
 import 'streaming_answer.dart';
 import 'tasks_screen.dart' show TaskPage;
 import 'theme.dart';
+
+export 'file_view.dart' show saveSentFile, shareFile;
 
 /// Fetches uploaded images once per path: a project's for the conversation view, 领航's when [projectId] is null.
 class UploadCache {
@@ -23,7 +25,11 @@ class UploadCache {
   final BackendClient client;
   final String? projectId;
   final Map<String, Future<Uint8List>> _cache = {};
-  Future<Uint8List> load(String path) => _cache.putIfAbsent(path, () => client.image(projectId, path).then(Uint8List.fromList));
+  /// One that could not be read is not kept: it is read again next time.
+  Future<Uint8List> load(String path) => _cache.putIfAbsent(path, () => client.image(projectId, path).then(Uint8List.fromList).catchError((Object error) {
+        _cache.remove(path);
+        throw error;
+      }));
   void seed(String path, Uint8List bytes) => _cache[path] = Future.value(bytes);
 }
 
@@ -49,6 +55,7 @@ class _TurnViewState extends State<TurnView> {
 
   Turn get turn => widget.turn;
   List<String> get texts => [for (final block in turn.blocks) if (block is TextBlock && block.text.trim().isNotEmpty) block.text];
+  String get shown => (showing ? texts.map((item) => translations[item] ?? item) : texts).join('\n\n');
 
   Future<void> _translate() async {
     if (showing) { setState(() => showing = false); return; }
@@ -93,6 +100,8 @@ class _TurnViewState extends State<TurnView> {
     }
 
     if (progress != null || translateFailure != null) children.add(_translationStatus(palette));
+    // The answer's words as shown, all of them: what 复制 under it and 复制整条 on a long press copy.
+    final shown = this.shown;
     for (final (index, block) in turn.blocks.indexed) {
       switch (block) {
         case ToolBlock(:final id):
@@ -105,18 +114,18 @@ class _TurnViewState extends State<TurnView> {
             final live = turn.active && index == turn.blocks.length - 1;
             // Held to a task: its criteria blocks give way to one line to the task (never two in a row).
             final runs = criteriaParts(showing ? translations[text] ?? text : text, task: turn.task);
-            for (final (run, (text: shown, :criteria)) in runs.indexed) {
+            for (final (run, (text: runText, :criteria)) in runs.indexed) {
               if (criteria) {
                 if (children.lastOrNull is! TaskLink) children.add(TaskLink(key: ValueKey('task-$index-$run'), task: turn.task!, client: widget.client));
                 continue;
               }
               final lastRun = run == runs.length - 1;
-              final parts = answerParts(shown, live: live && lastRun);
+              final parts = answerParts(runText, live: live && lastRun);
               for (final (part, (text: piece, :file)) in parts.indexed) {
                 final at = run == 0 ? '$part' : 'c$run-$part';
                 children.add(file.isNotEmpty
                     ? SentFile(key: ValueKey('file-$index-$at'), path: file, turnId: turn.id, client: widget.client)
-                    : StreamingAnswer(key: ValueKey(run == 0 && part == 0 ? 'answer-$index' : 'answer-$index-$at'), text: piece, live: live && lastRun && part == parts.length - 1));
+                    : WholeMessage(text: shown, child: StreamingAnswer(key: ValueKey(run == 0 && part == 0 ? 'answer-$index' : 'answer-$index-$at'), text: piece, live: live && lastRun && part == parts.length - 1)));
               }
             }
           }
@@ -165,7 +174,7 @@ class _TurnViewState extends State<TurnView> {
 
   /// Time and actions under a finished answer: copy, translate, fork (Claude).
   Widget _actions(Palette palette) {
-    final text = texts.join('\n\n');
+    final text = shown;
     final time = turn.finishedAt ?? turn.createdAt;
     Widget action(IconData icon, String label, VoidCallback? onTap, {bool on = false}) => IconButton(
           icon: Icon(icon, size: 17, color: on ? palette.accent : palette.text3), tooltip: label, onPressed: onTap,
@@ -173,7 +182,7 @@ class _TurnViewState extends State<TurnView> {
     return Padding(padding: const EdgeInsets.only(top: 2), child: Row(children: [
       if (time != null) Padding(padding: const EdgeInsets.only(right: 4), child: Text(shortTime(time), style: TextStyle(color: palette.text3, fontSize: 12))),
       if (text.isNotEmpty) action(Icons.copy_rounded, '复制', () async {
-        await Clipboard.setData(ClipboardData(text: showing ? texts.map((item) => translations[item] ?? item).join('\n\n') : text));
+        await Clipboard.setData(ClipboardData(text: text));
         if (mounted) showMessage(context, '已复制');
       }),
       if (text.isNotEmpty && widget.canTranslate) action(Icons.translate, showing ? '显示原文' : '翻译成中文', progress == null ? _translate : null, on: showing),
@@ -320,11 +329,7 @@ class TaskLink extends StatelessWidget {
   }
 }
 
-/// Saves a downloaded file where the user chooses; false when they cancelled. Tests replace it.
-Future<bool> Function(String name, Uint8List bytes) saveSentFile =
-    (name, bytes) async => await FilePicker.saveFile(fileName: name, bytes: bytes) != null;
-
-/// A file the agent sent in its answer: its name and path, and a button that saves it on the phone.
+/// A file the agent sent in its answer: its name and path, a tap that shows it (as the App's file panel does), and a button that saves it.
 class SentFile extends StatefulWidget {
   const SentFile({super.key, required this.path, required this.turnId, required this.client});
   final String path, turnId;
@@ -360,6 +365,8 @@ class _SentFileState extends State<SentFile> {
         alignment: Alignment.centerLeft,
         child: FileChip(
           name: widget.path.split('/').last, detail: widget.path, maxWidth: 320,
+          onTap: () => openFile(context, name: widget.path.split('/').last,
+              load: () => widget.client.sentFilePreview(widget.turnId, widget.path), read: () => widget.client.sentFile(widget.turnId, widget.path)),
           trailing: IconButton(
             tooltip: '下载', onPressed: busy ? null : _save, visualDensity: VisualDensity.compact,
             icon: busy
@@ -374,8 +381,10 @@ class _SentFileState extends State<SentFile> {
 
 /// A non-image attachment: an icon with the extension, the name and the size (or [detail]); [trailing] is its action.
 class FileChip extends StatelessWidget {
-  const FileChip({super.key, required this.name, this.size, this.detail, this.trailing, this.height = 52, this.maxWidth = 240});
+  const FileChip({super.key, required this.name, this.size, this.detail, this.trailing, this.onTap, this.height = 52, this.maxWidth = 240});
   final String name;
+  /// Opens the file (a preview to save it from); none on a file still being written.
+  final VoidCallback? onTap;
   final int? size;
   final String? detail;
   final Widget? trailing;
@@ -384,7 +393,7 @@ class FileChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final extension = RegExp(r'\.([A-Za-z0-9]{1,6})$').firstMatch(name)?.group(1)?.toUpperCase() ?? '';
-    return Container(
+    final chip = Container(
       height: height, constraints: BoxConstraints(maxWidth: maxWidth), padding: EdgeInsets.only(left: 10, right: trailing == null ? 10 : 2),
       decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(12), border: Border.all(color: palette.line)),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -400,6 +409,7 @@ class FileChip extends StatelessWidget {
         if (trailing != null) Padding(padding: const EdgeInsets.only(left: 4), child: trailing),
       ]),
     );
+    return onTap == null ? chip : Semantics(button: true, label: '预览 $name', child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap, child: chip));
   }
 }
 
@@ -427,44 +437,80 @@ class UserMessage extends StatelessWidget {
         if (images.isNotEmpty)
           Padding(padding: const EdgeInsets.only(bottom: 6), child: Wrap(alignment: WrapAlignment.end, spacing: 6, runSpacing: 6, children: [
             for (final path in images)
-              isImageUpload(path) ? Thumb(path: path, cache: cache, size: images.where(isImageUpload).length == 1 ? 180 : 96) : FileChip(name: uploadName(path)),
+              isImageUpload(path)
+                  ? Thumb(path: path, cache: cache, size: images.where(isImageUpload).length == 1 ? 180 : 96)
+                  : FileChip(name: uploadName(path), onTap: () => openUpload(context, cache.client, cache.projectId, path)),
           ])),
+        // The words; a long press selects some and offers 复制整条 too. The button that copies them whole goes right of the time under
+        // them (as under an answer); a message without a time has it beside the bubble, on its left.
         if (text.isNotEmpty)
-          ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: width),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-              decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(18)),
-              child: SelectableText(text, style: TextStyle(fontSize: 15.5, height: 1.5, color: palette.text)),
+          Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+            if (time == null) CopyButton(text: text),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: width),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(18)),
+                child: SelectableText(text, style: TextStyle(fontSize: 15.5, height: 1.5, color: palette.text),
+                    contextMenuBuilder: (context, state) => copyMenu(context, state, text)),
+              ),
             ),
-          ),
+          ]),
         if (footer != null)
           // The time at the line's end: the line gives way (its name is cut), the time never.
           Row(mainAxisSize: MainAxisSize.min, children: [
             Flexible(child: footer!),
-            if (time != null) Padding(padding: const EdgeInsets.only(right: 14), child: MessageTime(time!)),
+            if (time != null) Padding(padding: EdgeInsets.only(right: text.isEmpty ? 14 : 4), child: MessageTime(time!)),
+            if (time != null && text.isNotEmpty) Padding(padding: const EdgeInsets.only(right: 6), child: CopyButton(text: text, inLine: true)),
           ])
         else if (time != null)
-          Padding(padding: const EdgeInsets.only(top: 3, right: 6), child: MessageTime(time!)),
+          Padding(padding: const EdgeInsets.only(top: 3, right: 6), child: Row(mainAxisSize: MainAxisSize.min, children: [
+            MessageTime(time!),
+            if (text.isNotEmpty) Padding(padding: const EdgeInsets.only(left: 2), child: CopyButton(text: text, inLine: true)),
+          ])),
       ]),
     );
   }
 }
 
-class Thumb extends StatelessWidget {
+/// An uploaded image: tap for full screen. One that cannot be read shows a broken image; a tap says so and reads it again.
+class Thumb extends StatefulWidget {
   const Thumb({super.key, required this.path, required this.cache, this.size = 96});
   final String path;
   final UploadCache cache;
   final double size;
   @override
+  State<Thumb> createState() => _ThumbState();
+}
+
+class _ThumbState extends State<Thumb> {
+  late Future<Uint8List> image = _load();
+
+  /// The image read now; a failure is shown by the FutureBuilder, also when it comes before the next frame listens.
+  Future<Uint8List> _load() => widget.cache.load(widget.path)..ignore();
+
+  @override
+  void didUpdateWidget(Thumb old) {
+    super.didUpdateWidget(old);
+    if (old.path != widget.path || old.cache != widget.cache) image = _load();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final size = widget.size;
     return FutureBuilder<Uint8List>(
-      future: cache.load(path),
+      future: image,
       builder: (context, snapshot) => GestureDetector(
-        onTap: snapshot.hasData ? () => Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => Scaffold(
-              backgroundColor: Colors.black, appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white),
-              body: Center(child: InteractiveViewer(child: Image.memory(snapshot.data!)))))) : null,
+        onTap: snapshot.hasData
+            ? () => openImage(context, snapshot.data!, name: uploadName(widget.path))
+            : snapshot.hasError
+                ? () {
+                    final error = snapshot.error;
+                    showMessage(context, '这张图片读不出来${error is BackendError ? '：${error.message}' : ''}，正在重试');
+                    setState(() { image = _load(); });
+                  }
+                : null,
         child: ClipRRect(
           borderRadius: BorderRadius.circular(12),
           child: Container(
@@ -492,10 +538,16 @@ class Answer extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final base = TextStyle(fontSize: 15.5, height: 1.65, color: palette.text).merge(style);
+    // The menu is built in the overlay, outside this message: what it copies whole is read here.
+    final whole = WholeMessage.of(context);
     return Padding(
       padding: EdgeInsets.only(bottom: gap),
       child: MarkdownBody(
         data: text, selectable: true,
+        // A long press on the words: the system's menu, plus 复制整条 inside a whole message (WholeMessage).
+        contextMenuBuilder: (menuContext, state) => copyMenu(menuContext, state, whole),
+        // An image the words point to is not fetched (as on the desktop): it shows as a link to open in the browser.
+        imageBuilder: (uri, title, alt) => _ImageLink(uri: uri, label: (alt ?? '').trim().isNotEmpty ? alt!.trim() : (title ?? '').trim().isNotEmpty ? title!.trim() : '图片'),
         styleSheet: MarkdownStyleSheet(
           p: base, listBullet: base, a: base.copyWith(color: palette.accent),
           h1: base.copyWith(fontSize: 21, fontWeight: FontWeight.w700), h2: base.copyWith(fontSize: 18.5, fontWeight: FontWeight.w700),
@@ -518,6 +570,25 @@ class Answer extends StatelessWidget {
         },
         builders: {'pre': _CodeBlock(palette)},
       ),
+    );
+  }
+}
+
+/// An image of an answer's Markdown, not fetched: its words as a link that opens a web address in the browser.
+class _ImageLink extends StatelessWidget {
+  const _ImageLink({required this.uri, required this.label});
+  final Uri uri;
+  final String label;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final web = uri.isScheme('http') || uri.isScheme('https');
+    return GestureDetector(
+      onTap: web ? () => launchUrl(uri, mode: LaunchMode.externalApplication).ignore() : null,
+      child: Text.rich(TextSpan(children: [
+        WidgetSpan(alignment: PlaceholderAlignment.middle, child: Icon(Icons.image_outlined, size: 15, color: web ? palette.accent : palette.text3)),
+        TextSpan(text: ' $label', style: TextStyle(color: web ? palette.accent : palette.text3)),
+      ])),
     );
   }
 }
@@ -840,9 +911,7 @@ class _ToolImage extends StatelessWidget {
   final Uint8List bytes;
   @override
   Widget build(BuildContext context) => GestureDetector(
-        onTap: () => Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => Scaffold(
-              backgroundColor: Colors.black, appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white),
-              body: Center(child: InteractiveViewer(child: Image.memory(bytes)))))),
+        onTap: () => openImage(context, bytes),
         child: Align(alignment: Alignment.centerLeft, child: ClipRRect(borderRadius: BorderRadius.circular(10),
             child: ConstrainedBox(constraints: const BoxConstraints(maxHeight: 260), child: Image.memory(bytes, fit: BoxFit.contain)))),
       );

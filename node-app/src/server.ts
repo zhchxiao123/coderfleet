@@ -24,8 +24,8 @@ import { planProject, type CreateMode, type ProjectPlan } from './project-create
 import { label as ruleLabel, nextAfter, parseRule, ScheduleError, Schedules, type Run, type Schedule } from './schedules.js';
 import { ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
-import { applyLine, briefFor, briefIsGoal, reviewItems, taskJobGuide, taskReviewFeedback, taskUnmet, dispatchOfPrompt, checklist, lineWords, projectSummary, readReports, snapshot, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task } from './taskboard.js';
-import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile } from './files.js';
+import { applyLine, briefFor, briefIsGoal, reviewItems, taskJobGuide, taskReviewFeedback, taskUnmet, dispatchOfPrompt, checklist, lineWords, projectSummary, readReports, snapshot, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
+import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile, type Preview } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
 import { active, identifier, message, readConfig, record, text, type Conversation, type Turn } from './state.js';
@@ -124,14 +124,18 @@ async function saveUpload(request: IncomingMessage, url: URL, directory: string)
   return { file, name: text(input.name).slice(0, 200), size };
 }
 
-/** An uploaded image of `directory` for its preview, by its URL-encoded name. */
-function readUpload(directory: string, encoded: string): { mime: string; data: string } {
+/**
+ * An uploaded file of `directory`, by its URL-encoded name: the whole file (up to 50 MB, as the file panel's raw read) with its
+ * image type when it is one, or with `?preview=1` what the file panel shows of it (text, image or binary). Any type: a PDF or an
+ * HTML file given with a message is opened again from the message, on the desktop and on a phone.
+ */
+function readUpload(directory: string, encoded: string, url: URL): Preview | { name: string; size: number; mime: string; data: string } {
   let file = '';
   try { file = decodeURIComponent(encoded); } catch { throw new HttpError(400, '无效的文件名'); }
   if (!/^[a-f0-9]{16}[-.][\p{L}\p{N}_.-]*$/u.test(file)) throw new HttpError(400, '无效的文件名');
-  const path = join(directory, file);
-  if (!existsSync(path) || statSync(path).size > 20 * 1024 * 1024) throw new HttpError(404, '图片不存在');
-  return { mime: UPLOAD_TYPES[file.split('.').pop()?.toLowerCase() as string] as string, data: readFileSync(path).toString('base64') };
+  if (!existsSync(join(directory, file))) throw new HttpError(404, '文件不存在');
+  if (url.searchParams.get('preview') === '1') return fileCall(() => previewFile(directory, file));
+  return { ...fileCall(() => rawFile(directory, file)), mime: UPLOAD_TYPES[file.split('.').pop()?.toLowerCase() as string] ?? '' };
 }
 
 /** Validated upload references of a message: at most 20, each matching `pattern` and still a file of `directory`. */
@@ -1795,8 +1799,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return { path: '/workspace/.coderfleet-uploads/' + file, ...saved };
     }],
     // `<16 hex>-<name>.png` (this service) or `<16 hex>.png` (the Python service).
-    ['GET', /^projects\/([\w.-]+)\/uploads\/([a-f0-9]{16}(?:[-%][^/]*)?\.(?:png|jpe?g|webp|gif))$/i, async (_request, [name, encoded]) =>
-      readUpload(join(project(name as string).path, '.coderfleet-uploads'), encoded as string)],
+    ['GET', /^projects\/([\w.-]+)\/uploads\/([a-f0-9]{16}(?:[-.%][^/]*)?)$/i, async (_request, [name, encoded], url) =>
+      readUpload(join(project(name as string).path, '.coderfleet-uploads'), encoded as string, url)],
     ['GET', /^turns\/([\w-]+)\/tools\/(.+)$/, async (_request, [id, toolId]) => {
       const turn = store.turn(identifier(id));
       const tool = turn?.tools.find(item => item.id === decodeURIComponent(toolId as string));
@@ -1811,7 +1815,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const turn = store.turn(identifier(id));
       if (!turn) throw new HttpError(404, '找不到这一轮');
       const answer = [turn.answer, ...(turn.blocks ?? []).map(block => block.kind === 'text' ? block.text : '')].join('\n');
-      return fileCall(() => sentFile(project(turn.projectId).path, answer, url.searchParams.get('path') ?? ''));
+      return fileCall(() => sentFile(project(turn.projectId).path, answer, url.searchParams.get('path') ?? '', url.searchParams.get('preview') === '1'));
     }],
     ['POST', /^turns\/([\w-]+)\/(permission|cancel)$/, async (request, [id, action]) => {
       const turn = store.turn(identifier(id));
@@ -1908,7 +1912,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const { file, ...saved } = await saveUpload(request, url, leadUploads(config.stateDirectory));
       return { path: LEAD_UPLOADS + file, ...saved };
     }],
-    ['GET', /^lead\/uploads\/([a-f0-9]{16}(?:[-%][^/]*)?\.(?:png|jpe?g|webp|gif))$/i, async (_request, [encoded]) => readUpload(leadUploads(config.stateDirectory), encoded as string)],
+    ['GET', /^lead\/uploads\/([a-f0-9]{16}(?:[-.%][^/]*)?)$/i, async (_request, [encoded], url) => readUpload(leadUploads(config.stateDirectory), encoded as string, url)],
     ['POST', /^lead\/asks\/([\w-]+)$/, async (request, [id]) => leadCall(async () => {
       const input = await body(request);
       await lead.answerAsk(identifier(id), { answer: text(input.answer), answers: Object.fromEntries(Object.entries(record(input.answers)).map(([question, value]) => [question, text(value)])), attachments: leadAttachments(input.attachments) });

@@ -18,6 +18,7 @@ import '../backend.dart';
 import '../models.dart';
 import '../state.dart';
 import 'attachments.dart';
+import 'file_view.dart';
 import 'chat_screen.dart';
 import 'theme.dart';
 import 'tasks_screen.dart' show TaskPage;
@@ -38,12 +39,23 @@ final _jobSaid = RegExp(r'」(做完了（[^（）]*），可以合并吗？|停
 /// Written before the answer was kept apart from the question: `why` held what waits, `asked` the conversation's words.
 bool _old(LeadItem item) => item.kind == 'finished' && item.quote == null;
 String _askedOf(LeadItem item) => _old(item) ? item.why : item.asked;
+String _plain(String text) => text.replaceAllMapped(RegExp(r'\[([^\]]+)\]\([^)]+\)'), (m) => m[1]!).replaceAll('**', '').replaceAll('`', '').replaceAll(RegExp(r'\s+'), ' ').trim();
 /// What a card says in one line. A job's card names the job by the words it was given (lead.ts: '「' + job.title + '」做完了…');
 /// the line already names the conversation, so it says only what happened (the card whole keeps them).
 String _saidOf(LeadItem item) {
-  final words = _askedOf(item);
+  var words = _askedOf(item);
   final job = item.kind == 'job' && words.startsWith('「') ? _jobSaid.firstMatch(words) : null;
-  return (job?.group(1) ?? words).replaceAll('**', '').replaceAll('`', '').replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (job != null) return _plain(job.group(1)!);
+  if (item.conversationId.isNotEmpty) {
+    final stripped = words.replaceFirst(RegExp(r'^\s*\[[^\]]+\]\(conv:' + RegExp.escape(item.conversationId) + r'\)[\s：:，,·—-]*'), '').trim();
+    if (stripped.isNotEmpty) words = stripped;
+  }
+  final text = _plain(words);
+  final name = item.conversation.trim();
+  if (name.isEmpty) return text;
+  final bare = text.startsWith('「$name」') ? text.substring(name.length + 2) : text.startsWith(name) ? text.substring(name.length) : '';
+  final trimmed = bare.replaceFirst(RegExp(r'^[\s：:，,·—-]+'), '').trim();
+  return trimmed.isNotEmpty ? trimmed : text;
 }
 
 class LeadScreen extends StatefulWidget {
@@ -400,6 +412,9 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         ]),
       );
 
+  /// The files of the turn a line is about (what the user attached there, what its AI sent), as on the desktop; none without any.
+  Widget? _turnFiles(LeadItem item) => item.files.isEmpty || item.projectId.isEmpty ? null : _TurnFiles(item: item, client: widget.client);
+
   /// A project to create is 领航's own question to the user; every other card comes from a conversation.
   _Flow _flowIn(LeadItem item, {bool both = false}) => item.kind == 'project'
       ? _Flow(from: _lead, to: _you, time: item.at)
@@ -413,8 +428,12 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       // A reply's time is under its words, on its side (as under a conversation's answer); its head says only whose words go to whom.
       'lead' => _LeadMark(key: key, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const _Flow(from: _lead, to: _you),
-          Answer(text: item.text, onConversation: openConversation),
-          if (item.at case final at?) Align(alignment: Alignment.centerLeft, child: MessageTime(at)),
+          WholeMessage(text: item.text, child: Answer(text: item.text, onConversation: openConversation)),
+          // Its time, then the button that copies its words whole (as under a conversation's answer).
+          Row(children: [
+            if (item.at case final at?) MessageTime(at),
+            CopyButton(text: item.text, tooltip: '复制', inLine: true),
+          ]),
         ])),
       'note' => Padding(key: key, padding: const EdgeInsets.symmetric(vertical: 6), child: Center(child: Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, children: [
           Text(item.text, textAlign: TextAlign.center, style: TextStyle(color: context.palette.text3, fontSize: 12.5)),
@@ -422,10 +441,10 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         ]))),
       'did' => _DidRow(key: key, item: item, images: images, colour: _colour(item.projectId), onOpen: () => openConversation(item.conversationId),
           onUndo: () => act(() => widget.client.leadUndo(item.id))),
-      'seen' => _NoteLine(key: key, item: item, colour: _colour(item.projectId), way: 'in', words: '做完了，我看过，没有留事情给你'),
+      'seen' => _NoteLine(key: key, item: item, colour: _colour(item.projectId), way: 'in', words: '做完了，我看过，没有留事情给你', files: _turnFiles(item)),
       'delivered' when item.task != null => _Delivered(key: key, item: item, client: widget.client),
       // While it waits its bar opens 等你's sheet at it; once answered, the card whole.
-      'ask' => KeyedSubtree(key: key, child: _AskLine(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, flow: _flowIn(item), colour: _colour(item.projectId),
+      'ask' => KeyedSubtree(key: key, child: _AskLine(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, flow: _flowIn(item), colour: _colour(item.projectId), files: _turnFiles(item),
           flash: _flash == item.id, onOpen: () => item.open ? _openPanel(item.id) : _openCard(item.id))),
       _ => SizedBox.shrink(key: key),
     };
@@ -550,7 +569,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                   style: TextStyle(color: list.isEmpty ? palette.text3 : palette.text, fontWeight: FontWeight.w600, fontSize: 15))),
             for (final item in list)
               if (item.id == _panelItem)
-                _AskCard(client: widget.client, key: ValueKey('card:${item.id}'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(item.id, () => {}),
+                _AskCard(client: widget.client, key: ValueKey('card:${item.id}'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(item.id, () => {}), files: _turnFiles(item),
                     onOpen: () {
                       Navigator.of(sheet).pop();
                       openConversation(item.conversationId);
@@ -558,7 +577,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                     onAnswer: ({String? answer, Map<String, String>? answers}) => _answerCard(item, answer: answer, answers: answers, sheet: sheet),
                     onAgree: () async {
                       Navigator.of(sheet).pop();
-                      await say('「${item.conversation}」这件按你说的办');
+                      await say('「${item.conversation}」这件按你的建议办：${_clip(_plain(item.lean), 120)}');
                     },
                     onType: item.free ? () => _startReply(item, sheet) : null,
                     onJump: () {
@@ -586,7 +605,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         final item = lead.view?.items.where((entry) => entry.id == id).firstOrNull;
         if (item == null) return SizedBox(height: 160, child: Center(child: Text('这张卡片已经不在了', style: TextStyle(color: context.palette.text3))));
         return _sheet(sheet, (context) => [
-          _AskCard(client: widget.client, key: ValueKey('card:$id'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(id, () => {}),
+          _AskCard(client: widget.client, key: ValueKey('card:$id'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(id, () => {}), files: _turnFiles(item),
               onOpen: () {
                 Navigator.of(sheet).pop();
                 openConversation(item.conversationId);
@@ -910,8 +929,9 @@ class _Flow extends StatelessWidget {
 /// A line about a conversation, faint: which way the words went ([way]: `in` it reported, `out` 领航 told it, `both` it asked and 领航 answered),
 /// then what happened, without the conversation's name (the flow names it).
 class _NoteLine extends StatelessWidget {
-  const _NoteLine({super.key, required this.item, required this.colour, required this.way, required this.words, this.undone = false});
+  const _NoteLine({super.key, required this.item, required this.colour, required this.way, required this.words, this.undone = false, this.files});
   final LeadItem item;
+  final Widget? files;
   final Color colour;
   final String way, words;
   final bool undone;
@@ -922,6 +942,7 @@ class _NoteLine extends StatelessWidget {
       way == 'out' ? _Flow(from: _lead, to: item.conversation, toColour: colour, time: item.at)
           : _Flow(from: item.conversation, fromColour: colour, to: _lead, arrow: way == 'both' ? '⇄' : '→', time: item.at),
       Text(words, style: TextStyle(color: palette.text3, fontSize: 13, height: 1.45, decoration: undone ? TextDecoration.lineThrough : null)),
+      if (files != null) Padding(padding: const EdgeInsets.only(top: 6), child: files),
     ]));
   }
 }
@@ -995,14 +1016,17 @@ class _DidRowState extends State<_DidRow> {
   }
 }
 
-/// Files 领航 handed over: images open full screen, other files show their name.
+/// Files 领航 handed over: images open full screen, other files open as a preview to save them from.
 class _Files extends StatelessWidget {
   const _Files({required this.paths, required this.images});
   final List<String> paths;
   final UploadCache images;
   @override
   Widget build(BuildContext context) => Wrap(spacing: 6, runSpacing: 6, children: [
-        for (final path in paths) isImageUpload(path) ? Thumb(path: path, cache: images, size: 72) : FileChip(name: uploadName(path), height: 44),
+        for (final path in paths)
+          isImageUpload(path)
+              ? Thumb(path: path, cache: images, size: 72)
+              : FileChip(name: uploadName(path), height: 44, onTap: () => openUpload(context, images.client, images.projectId, path)),
       ]);
 }
 
@@ -1034,10 +1058,12 @@ Map<String, String> _leanAnswers(LeadItem item) => {for (final question in item.
 /// A card whole, in a sheet. One shape for every kind: each part shows when the card has it, and the answers are the ones the card gives;
 /// an answer typed goes through the page's one box ([onType]). What is picked belongs to the page ([picked]): it stays when the sheet closes.
 class _AskCard extends StatefulWidget {
-  const _AskCard({super.key, required this.item, required this.colour, required this.picked, required this.onOpen, required this.onAnswer, required this.onAgree, this.onType, this.onJump, this.client});
+  const _AskCard({super.key, required this.item, required this.colour, required this.picked, required this.onOpen, required this.onAnswer, required this.onAgree, this.onType, this.onJump, this.files, this.client});
   /// For the way to a task from a quote of task-held work.
   final BackendClient? client;
   final LeadItem item;
+  /// The files of the turn it is about.
+  final Widget? files;
   final Color colour;
   final Map<String, Set<String>> picked;
   final VoidCallback onOpen;
@@ -1092,6 +1118,7 @@ class _AskCardState extends State<_AskCard> {
       )),
       const SizedBox(height: 4),
       SelectableText(_askedOf(item), style: text),
+      if (widget.files case final files?) Padding(padding: const EdgeInsets.only(top: 8), child: files),
       if (why.isNotEmpty) mine(item.open ? '为什么问你' : '当时为什么问你', why),
       if (item.lean.isNotEmpty) mine('我的倾向', item.lean),
       if (item.open && item.questions.isNotEmpty) ..._questions(palette),
@@ -1131,7 +1158,7 @@ class _AskCardState extends State<_AskCard> {
           index == 0 && count == 0 ? FilledButton(onPressed: busy ? null : () => _answer(answer: option), child: Text(option)) : plain(option, () => _answer(answer: option)),
         // 领航's own view carried out: by picking what it leans to, or by telling it so, like any other sentence to it.
         if (_leaning(item)) plain('都按你说的办', () => _answer(answers: _leanAnswers(item)))
-        else if (item.free && item.lean.isNotEmpty && count == 0) plain('按你说的办', widget.onAgree),
+        else if (item.free && item.lean.isNotEmpty && count == 0) plain('按建议办', widget.onAgree),
         if (widget.onType != null) TextButton(onPressed: busy ? null : widget.onType, child: const Text('打字回它')),
         if (item.options.contains(leadMine)) TextButton(onPressed: busy ? null : () => _answer(answer: leadMine), child: const Text(leadMine)),
       ]);
@@ -1236,8 +1263,10 @@ class _LeadMark extends StatelessWidget {
 /// Something 领航 hands to the user, in the thread: whose words they are, a line in 领航's words, and the bar that opens it
 /// (in 等你's sheet while it waits, whole once answered). Nothing is answered here; the user's answer is a row of its own.
 class _AskLine extends StatelessWidget {
-  const _AskLine({super.key, required this.item, required this.flow, required this.colour, required this.onOpen, this.flash = false});
+  const _AskLine({super.key, required this.item, required this.flow, required this.colour, required this.onOpen, this.flash = false, this.files});
   final LeadItem item;
+  /// The files of the turn it is about.
+  final Widget? files;
   /// Just jumped to: marked for a moment.
   final bool flash;
   final _Flow flow;
@@ -1276,6 +1305,7 @@ class _AskLine extends StatelessWidget {
       flow,
       Text((_leads[item.kind] ?? '') + _clip(_saidOf(item), 140), style: TextStyle(color: palette.text, fontSize: 14.5, height: 1.5)),
       if (why.isNotEmpty && resolved == null) Padding(padding: const EdgeInsets.only(top: 2), child: Text(_clip(why, 140), style: TextStyle(color: palette.amber, fontSize: 13, height: 1.45))),
+      if (files != null) Padding(padding: const EdgeInsets.only(top: 6), child: files),
       const SizedBox(height: 8),
       bar,
     ])));
@@ -1322,4 +1352,21 @@ class _Delivered extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The files of the turn a line of 领航's is about, from that conversation's project: what the user attached there (its uploads) and
+/// what its AI sent (CF_SEND). Each opens as a preview to save it from, as a sent file does in the conversation.
+class _TurnFiles extends StatelessWidget {
+  const _TurnFiles({required this.item, required this.client});
+  final LeadItem item;
+  final BackendClient client;
+  @override
+  Widget build(BuildContext context) => Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final path in item.files)
+          FileChip(name: path.startsWith('.coderfleet-uploads/') ? uploadName(path) : path.split('/').last, detail: path.startsWith('.coderfleet-uploads/') ? '附件' : path,
+              height: 44, maxWidth: 300,
+              onTap: () => path.startsWith('.coderfleet-uploads/')
+                  ? openUpload(context, client, item.projectId, path)
+                  : openFile(context, name: path.split('/').last, load: () => client.sentFilePreview(item.turnId, path), read: () => client.sentFile(item.turnId, path))),
+      ]);
 }

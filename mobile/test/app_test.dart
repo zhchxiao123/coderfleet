@@ -8,7 +8,7 @@ import 'package:coderfleet_mobile/src/ui/turn_view.dart';
 import 'fake_backend.dart';
 import 'test_app.dart';
 
-/// The user's message holding [text]: (its label above it, its time under it), '' for none. A time there is is checked to sit under the
+/// The user's message holding [text]: (its label above it, its time under it), '' for none. A time there is (with the copy button right of it) is checked to sit under the
 /// bubble, outside it, on the right; a message without one has no line for it.
 (String, String) sentLine(WidgetTester tester, String text) {
   final message = find.ancestor(of: find.text(text), matching: find.byType(UserMessage)).first;
@@ -22,8 +22,15 @@ import 'test_app.dart';
   final under = tester.getRect(time);
   expect(under.top, greaterThanOrEqualTo(bubble.bottom), reason: text);
   expect(under.top - bubble.bottom, lessThanOrEqualTo(6), reason: text);
-  expect(under.right, greaterThan(bubble.right - 12), reason: text);
-  expect(under.right, lessThanOrEqualTo(bubble.right), reason: text);
+  // The line under it ends where the bubble ends: the time, then right of it the button that copies the message.
+  final copy = find.descendant(of: message, matching: find.byTooltip('复制这条消息'));
+  final end = copy.evaluate().isEmpty ? under : tester.getRect(copy);
+  if (copy.evaluate().isNotEmpty) {
+    expect(end.left, greaterThanOrEqualTo(under.right), reason: text);
+    expect((end.center.dy - under.center.dy).abs(), lessThan(3), reason: text);
+  }
+  expect(end.right, greaterThan(bubble.right - 12), reason: text);
+  expect(end.right, lessThanOrEqualTo(bubble.right), reason: text);
   return (label, tester.widget<Text>(time).data!);
 }
 
