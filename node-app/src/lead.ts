@@ -32,7 +32,7 @@ import { run, StoppedError, type Image, type ToolCall, type ToolSpec } from './l
 import { LeadRuns, type LeadRun, type RunOutcome, type RunStep, type RunTrigger } from './lead-runs.js';
 import { describePlan, type CreateProjectInput, type ProjectPlan } from './project-create.js';
 import { fallbackTitle } from './titles.js';
-import { checklist, snapshot, STATUS_LABEL, type TaskBoard } from './taskboard.js';
+import { checklist, snapshot, STATUS_LABEL, type Dispatch, type Task, type TaskBoard } from './taskboard.js';
 import { configured, type SystemLLMConfig } from './translate.js';
 
 /** How a file given to 领航 is referred to: this, then its name in the uploads directory. */
@@ -133,7 +133,9 @@ export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readon
    * was kept say `user` for both.
    */
   | (Base & { readonly type: 'resolved'; readonly ask: string; readonly answer: string; readonly by: Answerer | 'elsewhere' })
-  | (Base & { readonly type: 'undone'; readonly did: string });
+  | (Base & { readonly type: 'undone'; readonly did: string })
+  /** A task's dispatch came back with its result (a read-only report, or branch work delivered or accepted): the start of it, and the way to the task. */
+  | (Base & { readonly type: 'delivered'; readonly taskId: string; readonly task: string; readonly by: string; readonly text: string });
 
 interface State {
   /** Off until the user starts it: nothing is approved on their behalf before that. */
@@ -245,6 +247,8 @@ const THREAD_SHOWN = 200;
 const WATCHED_SHOWN = 12;
 const WAITS: Record<AskKind, string> = { approval: '等你 · 要你批一个操作', question: '等你 · 有问题要你答', finished: '等你 · 有事要你定', job: '等你 · 一件活要你定', failed: '等你 · 这一轮失败了', recheck: '等你 · 有件事要你看一眼', project: '等你 · 确认建项目' };
 /** Thread lines kept only to find intents after a restart: never shown, never in the model's material. */
+/** How much of a handed-back result the thread line keeps; the task holds all of it. */
+const DELIVERED_SHOWN = 600;
 const BOOKKEEPING: ReadonlySet<LeadItem['type']> = new Set(['intent', 'failed', 'unsettled']);
 /**
  * Errors after which an action may or may not have happened: an approval or answer delivered to the worker but not confirmed (tasks.ts),
@@ -904,6 +908,11 @@ export class Lead {
   }
 
   /** The user said something to 领航, maybe with files (`attachments`: uploads to it, already checked). */
+  /** Says in the thread that a task's dispatch came back with its result: a summary, and the task to open for the rest. */
+  public delivered(task: Task, dispatch: Dispatch): LeadItem {
+    return this.append({ ...this.stamp(), type: 'delivered', taskId: task.id, task: task.title, by: dispatch.name, text: clip(dispatch.result ?? '', DELIVERED_SHOWN) }, false);
+  }
+
   public say(input: string, attachments: readonly string[] = []): LeadItem {
     const words = input.trim();
     if ((!words && !attachments.length) || words.length > 20_000) throw new LeadError('写点什么再发');
@@ -1276,7 +1285,8 @@ export class Lead {
     try { changes = await this.host.changes(conversation.id); }
     catch (error) { this.ask(conversation, { ...base, asked: '「' + job.title + '」做完了，等收下', why: '我没能看到它改了什么：' + clip(message(error), 200), lean: '', options: [ACCEPT, MINE], evidence: [] }); return; }
     const size = changes.files.length + ' 个文件，+' + changes.added + ' −' + changes.removed;
-    const asked = '「' + job.title + '」做完了（' + size + '），可以合并吗？';
+    // Nothing changed: there is no merge to ask about, only whether to close its branch.
+    const asked = changes.files.length ? '「' + job.title + '」做完了（' + size + '），可以合并吗？' : '「' + job.title + '」做完了，没有改动，收下只会关掉分支，可以吗？';
     const card = (why: string, lean = '', evidence: readonly Evidence[] = [], _question = '', questions: readonly LeadQuestion[] = []): void => this.ask(conversation, { ...base, asked, why, lean, evidence, options: [ACCEPT, MINE], ...asking(questions) });
     const blockers = mergeBlockers(job, criteria, changes);
     if (blockers.length) { card(blockers.join('；') + '，这次合不合由你定'); return; }
@@ -1316,6 +1326,7 @@ export class Lead {
         : item.type === 'did' ? '你做了【' + item.conversation + '】' + item.action + '：' + clip(item.said, 200) + (item.attachments?.length ? '（带了附件 ' + item.attachments.join('、') + '）' : '')
           : item.type === 'ask' ? '你问用户【' + item.conversation + '】（卡片 ' + item.id + (this.open.has(item.id) ? '，还没回' : '') + '）：' + clip(item.asked, 300)
             : item.type === 'seen' ? '你看过【' + item.conversation + '】这一轮的回答：没有留事情给用户'
+            : item.type === 'delivered' ? '任务「' + item.task + '」（ID ' + item.taskId + '）' + item.by + ' 交回了：' + clip(item.text, 200)
             : item.type === 'resolved' ? (item.by === 'lead' ? '你按用户的话回了卡片 ' + item.ask + '：' + clip(item.answer, 200) : '用户回了卡片 ' + item.ask + '：' + (item.by === 'user' ? clip(item.answer, 200) : '已在对话里处理')) : '');
     return [
       '## 用户的规矩', ...state.rules.map(rule => '- (' + rule.id + ') ' + rule.text + (rule.fixed ? '【固定】' : '')),

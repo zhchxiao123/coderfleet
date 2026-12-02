@@ -51,24 +51,29 @@ function backend() {
   const turns = {
     ctask: [turn('t1', 'ctask', held, { task: TASK }), turn('t2', 'ctask', ['逐条核对过了。', '', '```核对', '- [x] 第 1 条 —— 属实', '- [x] 第 2 条 —— 属实', '```', '', '结论：通过'].join('\n'), { task: TASK, role: 'review' })],
     cold: [turn('t3', 'cold', older)],
+    cdone: [turn('t4', 'cdone', '看过了，不用改。', { task: TASK })],
   };
   const job = (id, conversationId, extra) => ({ id, conversationId, project: 'p', state: 'review', branch: 'cf/job-' + id, baseBranch: 'main', createdAt: at(40), updatedAt: at(20), review: { verdict: 'pass', account: 'b', at: at(20) }, ...extra });
   const jobs = {
     ctask: job('j1', 'ctask', { criteria: [{ text: '每天零点换新文件', state: 'done', note: '' }, { text: '超过 14 天的自动删掉', state: 'done', note: '' }, { text: '测试都通过', state: 'open', note: '' }], task: TASK }),
+    cdone: job('j3', 'cdone', { state: 'accepted', delivered: '看过了，不用改。', mergedInto: '', closedAt: at(10), criteria: [], task: TASK }),
     cold: job('j2', 'cold', { criteria: [{ text: '端口从环境变量 PORT 读取', state: 'done', note: '新增 src/port.ts' }, { text: 'README 写明怎么改端口', state: 'open', note: '' }] }),
   };
   const board = { tasks: [{ id: TASK.id, title: TASK.title, project: 'p', status: 'doing', goal: '', standard: '- [x] 每天零点换新文件\n- [x] 超过 14 天的自动删掉\n- [ ] 测试都通过',
     checked: { done: 2, all: 3 }, dispatches: [], progress: [], createdAt: at(100), updatedAt: at(10), log: [] }], targets: { lead: true, projects: [{ id: 'p', accounts: ['a'] }], conversations: [] }, projects: [{ id: 'p', tasks: 1 }], noProject: 0 };
+  const lead = { enabled: false, configured: false, rules: [], manual: [], waiting: 0, working: null, draft: '', step: null, run: null,
+    items: [{ id: 'd1', at: at(3), type: 'delivered', taskId: TASK.id, task: TASK.title, by: 'codex-b', text: '**结论**：日志切分不用改代码。\n\n- 现有轮转已经按天' }] };
   const routes = [
     ['GET', /^overview$/, () => ({ initialized: true, python: { installed: true } })],
     ['GET', /^projects$/, () => [{ id: 'p', name: 'coderfleet', chat: true, active: true, accounts: [{ name: 'a', type: 'codex', typeLabel: 'Codex' }] }]],
     ['GET', /^accounts$/, () => [{ name: 'a', type: 'codex', typeLabel: 'Codex' }]],
-    ['GET', /^conversations(\?archived=1)?$/, (_body, archived) => archived ? [] : [conversation('ctask', '日志按天切分'), conversation('cold', '端口读环境变量')]],
+    ['GET', /^conversations(\?archived=1)?$/, (_body, archived) => archived ? [] : [conversation('ctask', '日志按天切分'), conversation('cold', '端口读环境变量'), { ...conversation('cdone', '只读看看'), job: 'accepted' }]],
     ['GET', /^conversations\/(\w+)\/changes/, (_body, id) => ({ full: true, turns: turns[id], order: turns[id].map(item => item.id), followUps: [], etag: 'e1' })],
     ['GET', /^conversations\/(\w+)\/job$/, (_body, id) => ({ job: jobs[id], earlier: [] })],
     ['GET', /^conversations\/(\w+)\/job\/changes$/, () => ({ files: [{ path: 'src/log.ts', added: 6, removed: 0, status: 'added' }], added: 6, removed: 0 })],
     ['GET', /^taskboard$/, () => board],
-    ['GET', /^lead$/, () => ({ enabled: false, items: [], messages: [], working: null })],
+    ['GET', /^lead$/, () => lead],
+    ['GET', /^lead\/changes\?since=&/, () => ({ ...lead, etag: 'l1' })],
     ['GET', /^lead\/changes/, () => new Promise(() => {})],
     ['GET', /^projects\/p\/models/, () => []],
     ['GET', /^system-llm$/, () => ({ configured: false })],
@@ -138,6 +143,23 @@ function check() {
       cardList: card().querySelectorAll('.criterion').length,
       cardTask: card().querySelectorAll('.job-task-line, .task-open').length,
     };
+
+    // Work that changed nothing: its end says the result went to the task, with the way there; no merge is offered.
+    window.CF.app.go({ name: 'chat', projectId: 'p', conversationId: 'cdone' });
+    await until(() => $$('.job-divider').some(node => /已交回/.test(node.textContent)), 'delivered work');
+    const end = $$('.job-divider').find(node => /已交回/.test(node.textContent));
+    result.delivered = { end: end.textContent, buttons: [...document.querySelectorAll('.job-actions .btn')].map(node => node.textContent.trim()) };
+    end.querySelector('.task-open').click();
+    await until(() => window.CF.state.view.name === 'tasks' && $('.tb-title'), 'tasks from the delivered line');
+    result.fromDelivered = window.CF.state.view;
+
+    // 领航: a hand-back is a line with the start of the result and the way to the task.
+    window.CF.app.go({ name: 'lead' });
+    await until(() => $('.lead-delivered'), 'the hand-back in 领航');
+    result.lead = { head: $('.lead-delivered-head').textContent, body: $('.lead-delivered-body').textContent, strong: $('.lead-delivered-body strong')?.textContent };
+    $('.lead-delivered .task-open').click();
+    await until(() => window.CF.state.view.name === 'tasks' && $('.tb-title'), 'tasks from 领航');
+    result.fromLead = window.CF.state.view;
   })().catch(error => { result.crash = String(error?.stack || error); }).finally(() => { document.getElementById('result').textContent = JSON.stringify(result); });
 }
 
@@ -198,5 +220,14 @@ test('branch work held to a task: criteria blocks become one line to the task, t
   assert.equal(result.old.lines, 0);
   assert.equal(result.old.cardLabel, '做完的标准1 / 2');
   assert.equal(result.old.cardList, 2);
+
+  // Changed nothing: handed to the task, no 收下 / 丢弃 left; 领航 says it with the way to the task.
+  assert.match(result.delivered.end, /^已交回没有改动，不用合并：结果交回了任务「日志按天切分」，分支和工作目录已删除打开任务$/);
+  assert.deepEqual(result.delivered.buttons, []);
+  assert.deepEqual(result.fromDelivered, { name: 'tasks', taskId: 'aaaaaaaaaa01' });
+  assert.match(result.lead.head, /^任务「日志按天切分」codex-b 交回了/);
+  assert.equal(result.lead.strong, '结论');
+  assert.match(result.lead.body, /现有轮转已经按天/);
+  assert.deepEqual(result.fromLead, { name: 'tasks', taskId: 'aaaaaaaaaa01' });
   assert.equal(result.old.cardTask, 0);
 });

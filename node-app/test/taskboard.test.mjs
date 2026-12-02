@@ -486,6 +486,9 @@ test('结束 only when the work is really wrapped up; a stop, an approval, a rev
   assert.equal(board.get(taken.id).status, 'doing');
 
   // Two at once: the first handed back while the second still runs stays 进行中; the second handed back ends it.
+  // Each hand-back that ends a dispatch is announced once (领航 says it); branch work only when it ends, not at its hand-back.
+  const announced = [];
+  board.onReturned = (task, dispatch) => announced.push(task.title + '/' + dispatch.name + '/' + dispatch.result);
   const two = board.create({ title: '两个' });
   const a = board.dispatch(two.id, account, 'codex-a', 'a', { project: 'web' }).dispatch;
   const b = board.dispatch(two.id, { kind: 'lead' }, '领航', 'b').dispatch;
@@ -495,6 +498,8 @@ test('结束 only when the work is really wrapped up; a stop, an approval, a rev
   board.handBack(two.id, b.id, 'b 好了');
   assert.equal(board.get(two.id).status, 'done');
   assert.match(board.get(two.id).log.at(-1).what, /交回：b 好了/);
+  assert.deepEqual(announced, ['两个/codex-a/a 好了', '两个/领航/b 好了']);
+  announced.length = 0;
 
   // Branch work handed back keeps going (review, merge undecided) until accepted or discarded.
   const branch = board.create({ title: '分支' });
@@ -511,6 +516,8 @@ test('结束 only when the work is really wrapped up; a stop, an approval, a rev
   now = board.get(branch.id);
   assert.deepEqual([now.status, now.dispatches[0].state], ['done', 'returned']);
   assert.equal(now.dispatches[0].result, '调研完成\n\n没有合并：改动已丢弃，分支删掉了');
+  assert.deepEqual(announced, ['分支/codex-a/调研完成\n\n没有合并：改动已丢弃，分支删掉了'], 'announced when it ended, once');
+  board.onReturned = () => {};
 
   // Discarded with nothing handed back: taken back, not an end.
   const thrown = board.create({ title: '丢了' });
@@ -597,5 +604,53 @@ test('task-held branch work whose dispatch ended stops for the user instead of c
     const turns = (await env.get('conversations/' + conversation + '/turns')).body;
     assert.ok(!turns.some(turn => turn.checkRound), 'not sent back to tick a checklist it cannot reach');
     assert.equal((await task(id)).status, 'done');
+  } finally { await env.close(); }
+});
+
+test('branch work that changed nothing hands its report to the task instead of asking for a merge, and 领航 says so', { timeout: 180_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: jobCodex },
+  });
+  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
+  const task = async id => (await env.get('taskboard/' + id)).body;
+  const send = async (title, brief) => {
+    const id = (await env.post('taskboard', { title, project: 'web', standard: '- [ ] 结论写清' })).body.id;
+    const dispatch = (await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief, branch: true })).body.dispatches[0];
+    assert.equal(dispatch.branch, true);
+    return { id, dispatch };
+  };
+  try {
+    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
+    writeFileSync(join(env.project, 'readme.md'), 'one\n'); git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
+
+    // Handed its report back through cf-task: reviewed, then the report is the result, the empty branch goes, the task ends.
+    const looked = await send('只读调研 A', 'look');
+    const ended = await until(() => task(looked.id), value => value.status === 'done', 'delivered and ended', 600);
+    assert.equal(ended.dispatches[0].state, 'returned');
+    assert.equal(ended.dispatches[0].result, '只读调研：没发现问题\n\n没有改动，不用合并：分支已删掉');
+    assert.ok(ended.progress.some(item => /复审通过/.test(item.text)), 'reviewed against the task\'s checklist first');
+    assert.equal(ended.standard, '- [x] 结论写清');
+    const job = (await env.get('conversations/' + looked.dispatch.conversationId + '/job')).body;
+    assert.deepEqual([job.job.state, job.job.delivered, job.job.mergedInto], ['accepted', '只读调研：没发现问题', ''], 'closed: nothing left to accept or discard');
+    assert.equal(git('branch', '--list', 'cf/*'), '', 'no empty branch left to merge');
+    assert.equal(git('status', '--porcelain'), '', 'nothing written into the project');
+
+    // Said only in its answer (no cf-task done): that answer is the result.
+    const quiet = await send('只读调研 B', 'quiet');
+    const said = await until(() => task(quiet.id), value => value.status === 'done', 'delivered from the answer', 600);
+    assert.match(said.dispatches[0].result, /做好了。\n\n没有改动，不用合并：分支已删掉$/);
+
+    // Nothing changed and nothing said: not marked delivered; it waits for the user, the task stays 进行中.
+    const mute = await send('只读调研 C', 'mute');
+    const waiting = await until(() => env.get('conversations/' + mute.dispatch.conversationId + '/job').then(value => value.body.job), value => value?.state === 'waiting', 'waits', 600);
+    assert.equal(waiting.reason, 'noresult');
+    const open = await task(mute.id);
+    assert.deepEqual([open.status, open.dispatches[0].state, open.dispatches[0].result], ['doing', 'running', undefined]);
+
+    // 领航's thread: one line per hand-back, with the task to open; none for the one that came back with nothing.
+    const lines = (await env.get('lead')).body.items.filter(item => item.type === 'delivered');
+    assert.deepEqual(lines.map(item => [item.taskId, item.task, item.by]), [[looked.id, '只读调研 A', 'codex-a'], [quiet.id, '只读调研 B', 'codex-a']]);
+    assert.match(lines[0].text, /^只读调研：没发现问题/);
   } finally { await env.close(); }
 });

@@ -1692,5 +1692,12 @@ textarea.tb-brief { min-height: 160px; }
 .task-criteria-link { display: flex; align-items: center; gap: 6px; margin: 8px 0; color: var(--text-2); font-size: 13px; }
 .task-criteria-link > svg { color: var(--text-3); flex: none; }
 .task-criteria-link > span { min-width: 0; overflow-wrap: anywhere; }
+.lead-delivered { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.lead-delivered-head { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 13px; min-width: 0; }
+.lead-delivered-head > svg { color: var(--text-3); flex: none; }
+.lead-delivered-head > b { color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-delivered-head > .lead-time { margin-left: auto; }
+.lead-delivered-body { max-height: 12em; overflow: hidden; font-size: 13.5px; overflow-wrap: anywhere; }
+.lead-delivered > .task-open { justify-self: start; }
 .job-task-line { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; color: var(--text-2); }
 .job-task-line > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }

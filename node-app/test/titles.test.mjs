@@ -71,3 +71,39 @@ test('a new conversation is named once by the system model; a manual name is nev
     assert.equal(meaningful('设计数据库迁移'), true);
   } finally { await env.close(); llm.close(); }
 });
+
+test('a task titled with the start of its goal takes its conversation\'s summarized title; a title the user wrote stays', { timeout: 120_000 }, async () => {
+  const llm = createServer((request, response) => {
+    let raw = '';
+    request.on('data', chunk => { raw += chunk; });
+    request.on('end', () => {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'Orca 框架借鉴调研' }] }));
+    });
+  });
+  await new Promise(resolve => llm.listen(0, '127.0.0.1', resolve));
+  const env = await environment({
+    accounts: 'NAME=claude-a TYPE=claude\n', projects: project => `NAME=app ACCOUNT=claude-a PATH=${project}\n`,
+    containers: { 'claude-app': 'running' }, bins: { claude: fakeClaude },
+  });
+  try {
+    writeFileSync(join(env.workspace, 'models.conf'), 'NAME=m  MODEL=m  API_KEY=sk-ant-test-secret-000  BASE_URL=http://127.0.0.1:' + llm.address().port + '\n');
+    const goal = '调研一下 Orca 这个多智能体框架有哪些设计可以借鉴到我们的任务派发和领航里，只读，不要改代码，最后给结论';
+    const placeholder = goal.replace(/\s+/g, ' ').trim().slice(0, 40);
+    const send = async title => {
+      const id = (await env.post('taskboard', { title, project: 'app', goal, standard: '' })).body.id;
+      const dispatched = (await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'app', account: 'claude-a' }, brief: goal })).body;
+      return { id, conversation: dispatched.dispatches[0].conversationId };
+    };
+    // As 领航 and schedules open them: the goal's start is the title.
+    const opened = await send(placeholder);
+    await until(async () => (await env.get('conversations')).body.find(item => item.id === opened.conversation), value => value?.name === 'Orca 框架借鉴调研', 'conversation named');
+    const retitled = await until(async () => (await env.get('taskboard/' + opened.id)).body, value => value.title === 'Orca 框架借鉴调研', 'task retitled');
+    assert.match(retitled.log.at(-1).what, /^主题按对话的总结改为：Orca 框架借鉴调研/);
+    // Written by the user: kept.
+    const own = await send('我起的主题');
+    await until(async () => (await env.get('conversations')).body.find(item => item.id === own.conversation), value => value?.name === 'Orca 框架借鉴调研', 'second conversation named');
+    await new Promise(resolve => setTimeout(resolve, 500));
+    assert.equal((await env.get('taskboard/' + own.id)).body.title, '我起的主题');
+  } finally { await env.close(); llm.close(); }
+});

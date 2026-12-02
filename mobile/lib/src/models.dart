@@ -283,7 +283,7 @@ class LeadItem {
     required this.id, required this.type, this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false,
     this.kind = '', this.quote, this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
-    this.attachments = const [], this.dismissed = false, this.at, this.task,
+    this.attachments = const [], this.dismissed = false, this.at, this.task, this.by = '',
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
         id: _text(json['id']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
@@ -294,7 +294,9 @@ class LeadItem {
         why: _text(json['why']), lean: _text(json['lean']), options: _strings(json['options']),
         questions: _maps(json['questions']).map(Question.fromJson).toList(), free: json['free'] == true,
         resolved: json['resolved'] is Map ? LeadResolved(answer: _text(_map(json['resolved'])['answer']), by: _text(_map(json['resolved'])['by']), at: DateTime.tryParse(_text(_map(json['resolved'])['at']))) : null,
-        attachments: _strings(json['attachments']), dismissed: json['dismissed'] == true, at: DateTime.tryParse(_text(json['at'])), task: TurnTask.fromJson(json['task']));
+        attachments: _strings(json['attachments']), dismissed: json['dismissed'] == true, at: DateTime.tryParse(_text(json['at'])), by: _text(json['by']),
+        // `delivered`: the task whose dispatch came back is named by its id and title.
+        task: json['type'] == 'delivered' ? TurnTask.fromJson({'id': json['taskId'], 'title': json['task']}) : TurnTask.fromJson(json['task']));
   final String id, type, text, conversationId, conversation, projectId;
   /// `did`: approve / answer / reply / accept / stop / start, and whether it can still be taken back (`undo` = 'stop').
   final String action, asked, said, reason, undo;
@@ -305,7 +307,9 @@ class LeadItem {
   final String kind, why, lean;
   final String? quote;
   /// The task the quoted turn's branch work is held to: its criteria blocks are not shown, the way to the task is.
+  /// `delivered`: the task whose dispatch came back with its result (`text`: the start of it), handed back by `by`.
   final TurnTask? task;
+  final String by;
   final List<String> options;
   final List<Question> questions;
   /// The answer may be any text (it goes to the conversation as a message).

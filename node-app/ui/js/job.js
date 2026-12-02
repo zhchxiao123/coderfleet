@@ -86,6 +86,7 @@
         return h('div.job-divider', h('span', h('b', '已开工'), '在独立分支 ' + job.branch + ' 上做，不动 ' + target(job)
           + (job.dirtyAtStart ? '；主目录里没提交的改动没有带进去' : '')));
       }
+      if (job.state === 'accepted' && job.delivered != null) return h('div.job-divider', h('span', h('b', '已交回'), '没有改动，不用合并：结果交回了任务' + (job.task ? '「' + job.task.title + '」' : '') + '，分支和工作目录已删除'), job.task ? openTask(job.task) : null);
       if (job.state === 'accepted') return h('div.job-divider', h('span', h('b', '已收下'), (job.mergedInto ? '合并进了 ' + job.mergedInto : '没有要合并的改动') + '，分支和工作目录已删除；对话可以接着聊'));
       if (job.state === 'discarded') return h('div.job-divider', h('span', h('b', '已丢弃'), '分支和工作目录已删除；对话可以接着聊'));
       return null;
@@ -181,10 +182,10 @@
             h('button.icon-btn.job-close', { title: '收起', on: { click: () => controller.toggle(false) } }, CF.icon('x', 12))),
           CF.findConversation(conversationId)?.schedule ? h('div.job-hint.job-origin', CF.icon('clock', 12), '定时开的：' + CF.findConversation(conversationId).schedule) : null,
           job.state === 'waiting' ? h('div.job-ask',
-            h('strong', job.reason === 'stopped' ? '你把它停下了' : job.reason === 'question' ? '有事要你来定' : job.reason === 'checks' ? '改了 ' + (job.round || 3) + ' 轮，还有标准没做到' : job.reason === 'review' ? '改了 ' + (job.round || 3) + ' 轮，核对还是认为要改' : job.reason === 'merge' ? '收下了，还没有合并' : job.reason === 'unheld' ? '任务那边已经不跟这件事了' : '这一轮出错了'),
+            h('strong', job.reason === 'stopped' ? '你把它停下了' : job.reason === 'question' ? '有事要你来定' : job.reason === 'checks' ? '改了 ' + (job.round || 3) + ' 轮，还有标准没做到' : job.reason === 'review' ? '改了 ' + (job.round || 3) + ' 轮，核对还是认为要改' : job.reason === 'merge' ? '收下了，还没有合并' : job.reason === 'unheld' ? '任务那边已经不跟这件事了' : job.reason === 'noresult' ? '没有改动，也没交回结果' : '这一轮出错了'),
             job.error ? h('p', job.error) : null,
             job.reason === 'merge' && job.mergeError ? h('p', job.mergeError) : null,
-            h('span', job.reason === 'merge' ? '它在对话里说了原因。回它一句（比如合并到哪个分支），它就接着合并。' : job.reason === 'question' ? (job.task ? '它问的写在任务的进展里。在对话里回它一句，它就接着做。' : '看下面标 ? 的那条，在对话里回它一句，它就接着做。') : job.reason === 'checks' ? (job.task ? '告诉它该怎么办，或者到任务里改一下验收标准；也可以照现在的样子收下。' : '告诉它该怎么办，或者改一下标准；也可以照现在的样子收下。') : job.reason === 'review' ? '核对意见在对话里。告诉它该怎么办；也可以照现在的样子收下。' : job.reason === 'unheld' ? '它的那次派发已经结束（或任务删了），验收标准不再往任务上记。照现在的样子收下或丢弃；还要接着做，就回任务里重新派发。' : '在下面回一句话，它就接着做。')) : null,
+            h('span', job.reason === 'merge' ? '它在对话里说了原因。回它一句（比如合并到哪个分支），它就接着合并。' : job.reason === 'question' ? (job.task ? '它问的写在任务的进展里。在对话里回它一句，它就接着做。' : '看下面标 ? 的那条，在对话里回它一句，它就接着做。') : job.reason === 'checks' ? (job.task ? '告诉它该怎么办，或者到任务里改一下验收标准；也可以照现在的样子收下。' : '告诉它该怎么办，或者改一下标准；也可以照现在的样子收下。') : job.reason === 'review' ? '核对意见在对话里。告诉它该怎么办；也可以照现在的样子收下。' : job.reason === 'noresult' ? '复审通过了，但它什么也没改、也没把结论交回任务。在对话里让它把结论交回任务，或者丢弃。' : job.reason === 'unheld' ? '它的那次派发已经结束（或任务删了），验收标准不再往任务上记。照现在的样子收下或丢弃；还要接着做，就回任务里重新派发。' : '在下面回一句话，它就接着做。')) : null,
           criteriaNode,
           h('button.job-row', { disabled: !count, 'aria-expanded': String(showFiles), on: { click: () => { showFiles = !showFiles; render(); } } },
             CF.icon('file', 14), closed(job) ? (job.state === 'accepted' ? '合并的变更' : '变更') : '变更',

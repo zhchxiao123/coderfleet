@@ -74,7 +74,8 @@ export interface Job {
    * Why it waits: `failed`, `stopped` (the turn's error comes with it); `question`: a criterion
    * needs the user's decision; `checks` / `review`: criteria still unmet, or the reviewer still
    * wanting changes, after CHECK_ROUNDS rounds; `merge`: accepted, but the agent's turn ended
-   * with the branch not merged (it asked where to, or could not).
+   * with the branch not merged (it asked where to, or could not); `noresult`: task-held work passed its review without
+   * changing anything and without a result to hand back; `unheld`: the task no longer follows it.
    */
   readonly reason?: string;
   readonly error?: string;
@@ -93,6 +94,8 @@ export interface Job {
    * author and checked there by the reviewer), not a ```标准 block of the conversation. Absent on older jobs.
    */
   readonly task?: { readonly id: string; readonly dispatch: string; readonly title: string };
+  /** Task-held work that changed nothing: its report, handed to the task instead of a merge (`deliver`). */
+  readonly delivered?: string;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly closedAt?: string;
@@ -478,6 +481,20 @@ export class Jobs {
     return this.patch(job.conversationId, ['working'], {
       state: 'accepted', phase: undefined, accepting: undefined, merged, mergeError: undefined, reason: undefined, error: undefined, closedAt: new Date().toISOString(),
       mergedInto: holders.includes(job.baseBranch) ? job.baseBranch : holders.slice(0, 3).join('、'),
+    }) as Job;
+  }
+
+  /**
+   * Work that changed nothing (an investigation, a review) has nothing to merge: its branch is removed and the job closed
+   * with its report, which goes to its task (the server reads `delivered`). Refused when anything changed after all.
+   */
+  public async deliver(project: WorkspaceProject, job: Job, report: string): Promise<Job> {
+    if (!report.trim()) throw new JobError('没有要交回的结果');
+    if ((await this.changes(project, job)).files.length) throw new JobError('分支里有改动，要收下或丢弃');
+    await this.remove(project, job);
+    return this.patch(job.conversationId, ['working'], {
+      state: 'accepted', phase: undefined, accepting: undefined, merged: { files: [], added: 0, removed: 0 }, mergedInto: '', mergeError: undefined,
+      reason: undefined, error: undefined, delivered: report.trim(), closedAt: new Date().toISOString(),
     }) as Job;
   }
 

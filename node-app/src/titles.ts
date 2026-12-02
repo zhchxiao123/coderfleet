@@ -91,6 +91,8 @@ type Title = RecordValue & { source?: string; status?: string; revision?: number
 
 export class Titles {
   private readonly pending = new Set<string>();
+  /** Called once a conversation got its summarized title (a task opened with its goal's start as a title takes it too). */
+  public onTitled: (conversationId: string, title: string) => void = () => {};
   private readonly jobs = new Set<string>();
   private recovered = false;
 
@@ -245,11 +247,14 @@ export class Titles {
       if (!(error instanceof SystemLLMError)) console.error('Title generation failed:', id, error instanceof Error ? error.message : error);
       return;
     }
-    this.update(id, revision, name, (title, raw) => {
+    const named = this.update(id, revision, name, (title, raw) => {
       title.error = ''; title.retry_at = '';
       title.status = candidate ? 'ready' : 'waiting_context';
       if (candidate) { raw.name = candidate; title.source = 'auto'; }
     });
     this.pending.delete(id);
+    if (named && candidate) {
+      try { this.onTitled(id, candidate); } catch (error) { console.error('Title not passed on:', id, error instanceof Error ? error.message : error); }
+    }
   }
 }

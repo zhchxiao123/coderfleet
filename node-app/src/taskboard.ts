@@ -187,6 +187,8 @@ export class TaskBoard {
   private readonly directory: string;
   /** Called after every change (the server refreshes the snapshots executors read). */
   public onChange: (task: Task) => void = () => {};
+  /** Called once when a dispatch comes back with its result (handed back, or its branch work delivered or accepted): 领航 says so. */
+  public onReturned: (task: Task, dispatch: Dispatch) => void = () => {};
 
   public constructor(stateDirectory: string, private readonly now: () => Date = () => new Date()) {
     this.directory = join(stateDirectory, 'taskboard');
@@ -219,6 +221,10 @@ export class TaskBoard {
     draft.log = [...draft.log, { at, by, what }].slice(-MAX_LOG);
     atomicJSON(this.path(id), draft);
     this.onChange(draft);
+    for (const item of draft.dispatches) {
+      if (item.state !== 'returned' || !item.result || current.dispatches.find(entry => entry.id === item.id)?.state === 'returned') continue;
+      try { this.onReturned(draft, item); } catch (error) { console.error('Hand-back not announced:', id, item.id, error instanceof Error ? error.message : String(error)); }
+    }
     return draft;
   }
 
@@ -248,6 +254,18 @@ export class TaskBoard {
     const title = value.trim();
     if (!title || title.length > MAX_TITLE) throw new TaskError('主题要写，且不超过 ' + MAX_TITLE + ' 字');
     return this.update(id, '你', '改了主题：' + short(title), task => { if (task.title === title) return false; task.title = title; });
+  }
+
+  /**
+   * A task opened with the start of its goal as its title (by 领航 or a schedule) takes the summarized title of the
+   * conversation it was first dispatched to; only while its title is still that placeholder, so one the user wrote stays.
+   */
+  public retitle(id: string, placeholder: string, title: string): Task {
+    const next = title.trim().slice(0, MAX_TITLE);
+    return this.update(id, '任务面板', '主题按对话的总结改为：' + short(next), task => {
+      if (!next || task.title !== placeholder || task.title === next) return false;
+      task.title = next;
+    });
   }
 
   /** 目标 or 验收标准: saved as written (trailing blanks dropped). */
@@ -451,7 +469,7 @@ export class TaskBoard {
         // Handed back before: the result stays, and a discard is an end without a merge, not a recall.
         const kept = item.handedBack && item.result ? item.result : '';
         const state = kept ? 'returned' : event.end.state;
-        Object.assign(item, { state, back: at, result: kept ? kept + '\n\n' + (event.end.state === 'returned' ? event.end.result : '没有合并：' + event.end.result) : event.end.result });
+        Object.assign(item, { state, back: at, result: (kept ? kept + '\n\n' + (event.end.state === 'returned' ? event.end.result : '没有合并：' + event.end.result) : event.end.result).slice(0, MAX_REPORT) });
         TaskBoard.settle(task);
       }
     });

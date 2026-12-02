@@ -453,6 +453,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     return task && dispatch?.state === 'running' ? { task, dispatch } : undefined;
   };
   const channelRoot = (): string => containerPath('').replace(/\/$/, '');
+  /** What the author last said when its turn ended, for work that changed nothing and handed nothing back ('' when it said nothing). */
+  const authorReport = (job: Job): string => jobTurns(job).findLast(turn => turn.role !== 'review' && turn.status === 'done')?.answer?.trim() ?? '';
   const settleJob = (turn: Turn): void => {
     const id = turn.conversationId;
     const job = jobs.get(id);
@@ -546,6 +548,20 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const found = lines.slice(0, all).map((item, index) => ({ index: Number(/第\s*(\d+)\s*条/.exec(item.text)?.[1] ?? index + 1) - 1, done: item.state === 'done', note: item.note }));
       try { taskboard.reviewResult(held.task.id, held.dispatch.id, turn.account ?? '复审', verdict, found); }
       catch (error) { console.error('Review not reported to the task:', held.task.id, message(error)); }
+    }
+    // Task-held work that passed and changed nothing: no merge to ask for; its report goes to the task, or it waits for one.
+    if (held && verdict === 'pass') {
+      reviewing.add(id);
+      try {
+        const target = project(job.projectId);
+        if (!(await jobs.changes(target, job)).files.length) {
+          const report = (held.dispatch.handedBack && held.dispatch.result) || authorReport(job);
+          if (report) await jobs.deliver(target, job, report);
+          else jobs.patch(id, ['working'], { state: 'waiting', phase: undefined, review: review(verdict), reason: 'noresult', error: undefined });
+          return;
+        }
+      } catch (error) { console.error('Unchanged work not delivered:', id, message(error)); }
+      finally { reviewing.delete(id); }
     }
     if (verdict !== 'changes') {
       jobs.patch(id, ['working'], { state: 'review', phase: undefined, review: review(verdict), reason: undefined, error: undefined });
@@ -939,6 +955,22 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       }
     },
   });
+  // A task 领航 or a schedule opened is titled with the start of its goal until the conversation it opened is summarized; then it takes that title.
+  titles.onTitled = (conversationId, title) => {
+    for (const task of taskboard.list()) {
+      if (task.dispatches[0]?.conversationId !== conversationId || task.title !== fallbackTitle(task.goal)) continue;
+      try { taskboard.retitle(task.id, fallbackTitle(task.goal), title); } catch (error) { console.error('Task not retitled:', task.id, message(error)); }
+    }
+  };
+  // Tasks opened before this rule whose conversation was summarized already: titled once at start.
+  for (const task of taskboard.list()) {
+    const conversationId = task.dispatches[0]?.conversationId;
+    if (!conversationId || task.title !== fallbackTitle(task.goal) || store.conversationTitle(conversationId).source !== 'auto') continue;
+    const name = store.conversation(conversationId)?.name ?? '';
+    try { taskboard.retitle(task.id, task.title, name); } catch (error) { console.error('Task not retitled:', task.id, message(error)); }
+  }
+  // A dispatch to an account or a conversation came back with its result: 领航's thread says so (领航's own hand-backs are its own words).
+  taskboard.onReturned = (task, dispatch) => { if (dispatch.target.kind !== 'lead') lead.delivered(task, dispatch); };
 
   // 任务: the task board. The App, the phone and 领航 all go through `taskboard`; a status is what the user picks,
   // except that a task still 待开始 turns 进行中 once a dispatch of it has started (dispatchStarted).
@@ -1051,8 +1083,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (job.task) return job.task.dispatch === dispatch.id ? job : undefined;
     return !dispatch.back || job.createdAt <= dispatch.back ? job : undefined;
   };
+  /** How work that changed nothing ends: said after its report on the task. */
+  const UNCHANGED = '没有改动，不用合并：分支已删掉';
   const WAIT_REASON: Record<string, string> = {
-    question: '停下来要你定一件事，去对话里看看', unheld: '这次派发已经结束，分支里的活停下来等你收下或丢弃', failed: '出错停下了', stopped: '被停下了', checks: '自动接着做了几轮，标准还是没全做到，停下来等你',
+    question: '停下来要你定一件事，去对话里看看', noresult: '复审通过了，但没有改动，也没交回结果，停下来等你', unheld: '这次派发已经结束，分支里的活停下来等你收下或丢弃', failed: '出错停下了', stopped: '被停下了', checks: '自动接着做了几轮，标准还是没全做到，停下来等你',
     review: '复审几轮都没过，停下来等你', merge: '让它合并，还没能确认合并好了，去对话里看看',
   };
   /** Turns a job's state into a report on its task, once per change; accepted / discarded ends the dispatch. */
@@ -1064,7 +1098,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const author = dispatch.name;
     const reviewer = job.review?.account || author;
     let event: Parameters<TaskBoard['branchEvent']>[2];
-    if (job.state === 'accepted') event = { seen, by: author, report: '', end: { state: 'returned', result: '已收下：改动合并回去了' } };
+    if (job.state === 'accepted' && job.delivered !== undefined) {
+      event = { seen, by: author, report: '', end: { state: 'returned', result: (dispatch.handedBack && dispatch.result ? '' : job.delivered + '\n\n') + UNCHANGED } };
+    } else if (job.state === 'accepted') event = { seen, by: author, report: '', end: { state: 'returned', result: '已收下：改动合并回去了' } };
     else if (job.state === 'discarded') event = { seen, by: author, report: '', end: { state: 'recalled', result: '改动已丢弃，分支删掉了' } };
     else if (job.state === 'review' && job.review?.verdict === 'pass') {
       // Task-held work: the reviewer's ticks and report went to the task when its turn ended (reviewResult).

@@ -20,6 +20,7 @@ import '../state.dart';
 import 'attachments.dart';
 import 'chat_screen.dart';
 import 'theme.dart';
+import 'tasks_screen.dart' show TaskPage;
 import 'turn_view.dart';
 
 /// Answers a card's server checks by these exact words (node-app/src/lead.ts).
@@ -422,6 +423,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       'did' => _DidRow(key: key, item: item, images: images, colour: _colour(item.projectId), onOpen: () => openConversation(item.conversationId),
           onUndo: () => act(() => widget.client.leadUndo(item.id))),
       'seen' => _NoteLine(key: key, item: item, colour: _colour(item.projectId), way: 'in', words: '做完了，我看过，没有留事情给你'),
+      'delivered' when item.task != null => _Delivered(key: key, item: item, client: widget.client),
       // While it waits its bar opens 等你's sheet at it; once answered, the card whole.
       'ask' => KeyedSubtree(key: key, child: _AskLine(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, flow: _flowIn(item), colour: _colour(item.projectId),
           flash: _flash == item.id, onOpen: () => item.open ? _openPanel(item.id) : _openCard(item.id))),
@@ -1277,5 +1279,45 @@ class _AskLine extends StatelessWidget {
       const SizedBox(height: 8),
       bar,
     ])));
+  }
+}
+
+/// A task's dispatch came back with its result: the start of it here, the task (all of the result, its checklist, its record) one tap away.
+class _Delivered extends StatelessWidget {
+  const _Delivered({super.key, required this.item, required this.client});
+  final LeadItem item;
+  final BackendClient client;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final task = item.task!;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Material(
+        color: palette.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: palette.line)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const ValueKey('deliveredTask'),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TaskPage(client: client, id: task.id))),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Icon(Icons.task_alt, size: 16, color: palette.text3),
+                const SizedBox(width: 6),
+                Flexible(child: Text('任务「${task.title}」', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontWeight: FontWeight.w600, fontSize: 13.5))),
+                const SizedBox(width: 6),
+                Text('${item.by.isEmpty ? '执行者' : item.by} 交回了', style: TextStyle(color: palette.text2, fontSize: 13)),
+              ]),
+              const SizedBox(height: 6),
+              ConstrainedBox(constraints: const BoxConstraints(maxHeight: 180), child: ClipRect(child: Answer(text: item.text, gap: 0))),
+              const SizedBox(height: 6),
+              Text('打开任务看全部', style: TextStyle(color: palette.accent, fontWeight: FontWeight.w600, fontSize: 13.5)),
+            ]),
+          ),
+        ),
+      ),
+    );
   }
 }
