@@ -49,6 +49,10 @@ if (command === 'rm') { for (const name of args.filter(value => !value.startsWit
 if (command === 'compose') {
   const services = args.slice(3).filter(value => !value.startsWith('-'));
   const action = args[2];
+  // FAKE_COMPOSE_FAIL: containers do not come up (no image yet, say).
+  if (process.env.FAKE_COMPOSE_FAIL && action === 'up') { console.error('no such image'); process.exit(1); }
+  // FAKE_COMPOSE_MS: compose takes this long (an operation still running when the next request comes).
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.FAKE_COMPOSE_MS || 0));
   // Without services, compose acts on every container of the file.
   for (const service of services.length || action !== 'stop' ? services : Object.keys(containers)) {
     const name = service.replace('-project-', '-');
@@ -80,13 +84,21 @@ for (; index < args.length; index += 1) {
   const value = args[index];
   if (value === '-d') detached = true;
   else if (value === '-i' || value === '-it') continue;
-  else if (value === '--workdir') index += 1;
+  else if (value === '--workdir' || value === '--user' || value === '-u') index += 1;
   else if (value === '--env' || value === '-e') { const [k, ...v] = args[++index].split('='); env[k] = v.join('='); }
   else if (value === '--env-file') for (const line of readFileSync(args[++index], 'utf8').split('\\n').filter(Boolean)) { const [k, ...v] = line.split('='); env[k] = v.join('='); }
   else break;
 }
 if (containers[args[index]] !== 'running') { console.error('container is not running'); process.exit(1); }
-const argv = args.slice(index + 1).map(value => value.replaceAll('/workspace', project));
+// A container's /workspace is the directory docker-compose.yml mounts there; FAKE_PROJECT for one it does not name.
+const mounted = (() => {
+  try {
+    const compose = JSON.parse(readFileSync(state + '/workspace/docker-compose.yml', 'utf8').replace(/^#.*\\n/, ''));
+    const service = Object.values(compose.services).find(item => item.container_name === args[index]);
+    return service?.volumes?.find(volume => volume.endsWith(':/workspace'))?.slice(0, -':/workspace'.length);
+  } catch { return undefined; }
+})() ?? project;
+const argv = args.slice(index + 1).map(value => value.replaceAll('/workspace', mounted));
 if (detached) {
   // The task specification holds container paths; map them like the argv.
   const spec = /--spec '([^']+)'/.exec(argv.join(' '))?.[1];
@@ -94,7 +106,7 @@ if (detached) {
   spawn(argv[0], argv.slice(1), { env, cwd: project, detached: true, stdio: 'ignore' }).unref();
   process.exit(0);
 }
-const child = spawn(argv[0], argv.slice(1), { env, cwd: project, stdio: 'inherit' });
+const child = spawn(argv[0], argv.slice(1), { env, cwd: mounted, stdio: 'inherit' });
 child.once('exit', code => process.exit(code ?? 1));
 `;
 

@@ -4,17 +4,18 @@
 // operations whose output the desktop client polls.
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { imageName, writeCompose } from './compose.js';
-import { defaultProjectImage, loadConfig, projectDockerfilePath, projectImage, readWorkspace, removeProject, setProjectImage, SETTINGS, truthy, WorkspaceError, writeSettings, type WorkspaceProject } from './conf.js';
+import type { ProjectPlan } from './project-create.js';
+import { addProject, defaultProjectImage, loadConfig, projectDockerfilePath, projectImage, readWorkspace, removeProject, setProjectImage, SETTINGS, truthy, WorkspaceError, writeSettings, type WorkspaceProject } from './conf.js';
 import { VERSION } from './version.js';
 
 const run = promisify(execFile);
 const MAX_OUTPUT = 2 * 1024 * 1024;
 
-export type OperationKind = 'build' | 'pull' | 'start' | 'stop' | 'restart' | 'remove';
+export type OperationKind = 'build' | 'pull' | 'create' | 'start' | 'stop' | 'restart' | 'remove';
 export type OperationStatus = 'running' | 'succeeded' | 'failed';
 export interface Operation {
   readonly id: string;
@@ -30,7 +31,7 @@ export interface Operation {
 /** Target of the operations on every container at once; never a project name (those are ASCII). */
 export const ALL_CONTAINERS = '全部容器';
 
-const LABELS: Readonly<Record<OperationKind, string>> = { build: '构建镜像', pull: '下载镜像', start: '启动', stop: '停止', restart: '重启', remove: '删除' };
+const LABELS: Readonly<Record<OperationKind, string>> = { build: '构建镜像', pull: '下载镜像', create: '创建', start: '启动', stop: '停止', restart: '重启', remove: '删除' };
 
 /** What the App shows for a background operation without its full log. */
 export interface OperationSummary {
@@ -123,7 +124,7 @@ export class Lifecycle {
 
   private compose(): string[] { return ['compose', '-f', join(this.workspace, 'docker-compose.yml')]; }
 
-  private start(kind: OperationKind, target: string, steps: (log: (text: string) => void, exec: (args: string[]) => Promise<void>) => Promise<void>): Operation {
+  private start(kind: OperationKind, target: string, steps: (log: (text: string) => void, exec: (args: string[]) => Promise<void>, output: () => string) => Promise<void>): Operation {
     const key = kind === 'build' || kind === 'pull' ? 'image' : target === ALL_CONTAINERS ? 'all' : 'project:' + target;
     // One project's operation and one on all containers would run `docker compose` on the same services.
     const clash = key === 'all' ? [...this.busy.keys()].find(item => item.startsWith('project:')) : key === 'image' ? undefined : 'all';
@@ -148,7 +149,7 @@ export class Lifecycle {
       child.once('error', reject);
       child.once('close', code => code === 0 ? resolve() : reject(new Error('docker ' + args[0] + ' 退出码 ' + code)));
     });
-    void steps(log, exec).then(
+    void steps(log, exec, () => operation.output).then(
       () => { operation.status = 'succeeded'; },
       error => { operation.status = 'failed'; operation.error = error instanceof Error ? error.message : String(error); log('\n' + operation.error + '\n'); },
     ).finally(() => {
@@ -230,6 +231,64 @@ export class Lifecycle {
     return this.start('start', name, async (_log, exec) => {
       await this.writeCompose();
       await exec([...this.compose(), 'up', '-d', ...this.services(project)]);
+    });
+  }
+
+  /**
+   * Carries out a checked plan (project-create.ts): the directory, the line in projects.conf, the container, and git
+   * in it. A step that fails takes back what this operation made: the container, the line, a directory it made,
+   * and what it put into an empty one. A directory that was there with files in it is never touched.
+   */
+  public createProject(plan: ProjectPlan): Operation | undefined {
+    // A directory already there is added (and started when asked) as 新建项目 always did it: a container that does not start
+    // leaves the project listed, to be started again from the Projects page; nothing here is ever taken back.
+    if (plan.mode === 'existing') {
+      addProject(this.workspace, { name: plan.name, accounts: plan.accounts, path: plan.path });
+      if (!plan.start) return undefined;
+      // A start refused on the spot (another container operation running) leaves nothing behind: the line comes out again, so
+      // the same request (or 领航's card, still open) can simply be tried again later.
+      try { return this.startProject(plan.name); }
+      catch (error) { removeProject(this.workspace, plan.name); throw error; }
+    }
+    return this.start('create', plan.name, async (log, exec, output) => {
+      let added = false;
+      try {
+        if (plan.makeDirectory) mkdirSync(plan.path, { recursive: true });
+        addProject(this.workspace, { name: plan.name, accounts: plan.accounts, path: plan.path });
+        added = true;
+        log('已加入项目列表：' + plan.name + ' → ' + plan.path + '\n');
+        const project = this.project(plan.name);
+        await this.writeCompose();
+        await exec([...this.compose(), 'up', '-d', ...this.services(project)]);
+        // As the backend's own user, so the files are the owner's as in any directory they add. HOME is an empty place and the
+        // system config is not read: none of the container's git settings or helpers apply, and with no prompt nothing waits for
+        // a password (only public repositories).
+        const user = process.getuid && process.getgid ? ['--user', process.getuid() + ':' + process.getgid()] : [];
+        const git = (...args: string[]) => exec(['exec', ...user, '-e', 'HOME=/tmp', '-e', 'GIT_TERMINAL_PROMPT=0', '-e', 'GIT_CONFIG_NOSYSTEM=1', project.container,
+          'git', '-c', 'safe.directory=*', ...args]);
+        // A transfer that stalls (the relay gone, say) gives up instead of holding the project's operations for good.
+        if (plan.mode === 'clone') await git('-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=60', 'clone', '--', plan.url, '/workspace');
+        if (plan.mode === 'init') {
+          await git('init', '-b', 'main', '/workspace');
+          if (plan.commit) await git('-C', '/workspace', '-c', 'user.name=CoderFleet', '-c', 'user.email=coderfleet@localhost', 'commit', '--allow-empty', '-m', '初始提交');
+        }
+        log('\n项目 ' + plan.name + ' 建好了；没有建远程仓库，也没有推送\n');
+      } catch (error) {
+        // What git (or Docker) said last is the reason the App and 领航 show, not just an exit code.
+        const said = output().split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('$ docker')).at(-1) ?? '';
+        log('\n没建成，撤回这次做的改动\n');
+        if (added) {
+          const container = readWorkspace(this.workspace).projects.find(item => item.name === plan.name)?.container;
+          try { if (container && (await this.containers()).has(container)) await exec(['rm', '--force', container]); } catch (cleanup) { log('删除容器失败：' + String(cleanup) + '\n'); }
+          try { removeProject(this.workspace, plan.name); } catch { /* already gone */ }
+          try { if (readWorkspace(this.workspace).projects.some(item => item.active && item.account.runtime === 'container')) await this.writeCompose(); } catch { /* the next start writes it */ }
+        }
+        // Made here: taken away (only the directory itself: a parent made on the way may hold another one by now). Empty before:
+        // emptied again (a clone or init that stopped half way). planProject made sure it is no other project's.
+        if (plan.makeDirectory) rmSync(plan.path, { recursive: true, force: true });
+        else if (existsSync(plan.path)) for (const entry of readdirSync(plan.path)) rmSync(join(plan.path, entry), { recursive: true, force: true });
+        throw new Error((plan.mode === 'clone' ? '克隆没成功' : '建仓库没成功') + (said ? '：' + said : '') + '（' + (error instanceof Error ? error.message : String(error)) + '）');
+      }
     });
   }
 

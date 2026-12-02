@@ -375,6 +375,8 @@ export const SETTINGS: Readonly<Record<string, string>> = {
   BUILD_PLATFORM: 'linux/amd64', IMAGE_NAME: 'coderfleet', IMAGE_TAG: 'latest',
   // Where 下载镜像 takes the published image from; a registry mirror can replace it.
   IMAGE_SOURCE: 'ghcr.io/zhchxiao123/coderfleet-worker',
+  // Where a project created from scratch or cloned gets its directory (<root>/<project>), on the backend's machine.
+  PROJECTS_ROOT: '~/coderfleet-projects',
 };
 /** A secret the client sees in place of a stored one; sent back unchanged, the stored value stays. */
 export const SECRET_PLACEHOLDER = '••••••••';
