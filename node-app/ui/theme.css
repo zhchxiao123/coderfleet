@@ -716,6 +716,9 @@ button.flow-row.tool-toggle { cursor: default; }
 /* Images in messages */
 .user-msg { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .user-label { font-size: 11.5px; color: var(--text-3); }
+/* A message's own time (CF.messageTime): a line under it, outside any bubble; the user's on the right (.user-msg), a reply's on the left. */
+.msg-time { display: block; font-size: 11.5px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.user-msg > .msg-time { margin: -2px 6px 0; }
 .user-images { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: min(560px, 85%); }
 .thumb { width: 120px; height: 120px; padding: 0; border: 0; border-radius: 12px; overflow: hidden; background: var(--fill); flex: none; }
 .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -1199,11 +1202,12 @@ input[type=time], input[type=number] {
 /* One line, cut with …, only where the row is one line (the flow, a panel card's head); elsewhere (领航's words, the drawer) the name wraps. */
 .lead-flow .lead-ref .name, .lead-panel-card .head .lead-ref .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-flow + .assistant, .lead-flow + .lead-said, .lead-flow + .lead-quiet { margin-top: -4px; }
-/* A message's time (lead.js `stamp`): last on its head, never cut or wrapped; on the user's side a line above the bubble, as .user-label. */
+/* An event's time (lead.js `stamp`): last on its head, never cut or wrapped. Messages (the user's, 领航's replies) say theirs under them: .msg-time. */
 .lead-time { flex: none; font-size: 11.5px; font-weight: 400; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .lead-flow .lead-time { margin-left: 3px; }
 .lead-receipt .t1 .lead-time { margin-left: 2px; }
-.user-msg > .lead-time { margin-bottom: -2px; }
+/* 领航's reply: its time under its words, on its side, as close as the user's under their bubble. */
+.lead-body > .msg-time { margin-top: -4px; }
 .lead-note .what { color: var(--text-2); overflow-wrap: anywhere; min-width: 0; }
 .lead-note .what b { font-weight: 560; }
 .lead-note.undone .what { text-decoration: line-through; color: var(--text-3); }
@@ -1399,7 +1403,11 @@ input[type=time], input[type=number] {
 .lead-reply-to { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: min(560px, 85%); border: 0; background: none; padding: 0; color: var(--text-3); font-size: 12px; white-space: nowrap; }
 .lead-reply-to:hover { color: var(--accent); }
 .lead-reply-to .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.user-msg > .bubble + .lead-reply-to { margin: -4px 15px 0; }
+/* The user's answer: the 回复… line right under the bubble, its time at the end; the name gives way, the time never. */
+.lead-reply-line { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; max-width: min(560px, 85%); }
+.lead-reply-line > .msg-time { flex: none; }
+.lead-reply-line > .lead-reply-to { max-width: 100%; }
+.user-msg > .bubble + .lead-reply-line { margin: -4px 15px 0; }
 /* What 领航 passed on to a conversation from what the user told it: 领航's, on its side, under the card it answers (not a bubble of the user's). */
 /* .lead-body's 8px gap less 6px: 2px under the bubble, as the user's own answer's line. */
 .lead-msg .lead-relayed + .lead-reply-to { margin-top: -6px; padding-left: 16px; max-width: 100%; }

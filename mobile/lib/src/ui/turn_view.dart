@@ -83,7 +83,7 @@ class _TurnViewState extends State<TurnView> {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final children = <Widget>[turn.bySystem ? SystemLine(turn: turn) : UserMessage(text: turn.prompt, images: turn.images, cache: widget.images, label: sentLabel(null, turn.sentAt ?? turn.createdAt))];
+    final children = <Widget>[turn.bySystem ? SystemLine(turn: turn) : UserMessage(text: turn.prompt, images: turn.images, cache: widget.images, time: turn.sentAt ?? turn.createdAt)];
     final group = <Tool>[];
     void flush() {
       if (group.isEmpty) return;
@@ -111,7 +111,7 @@ class _TurnViewState extends State<TurnView> {
           }
         case UserBlock(:final text, images: final paths, :final at):
           flush();
-          children.add(UserMessage(text: text, images: paths, cache: widget.images, label: sentLabel('插话', at)));
+          children.add(UserMessage(text: text, images: paths, cache: widget.images, label: '插话', time: at));
       }
     }
     flush();
@@ -192,11 +192,14 @@ String shortTime(DateTime time, {DateTime? now}) {
   return '${local.year}年${local.month}月${local.day}日';
 }
 
-/// The line above a message of the user's: its label (插话) and when it was sent, as [shortTime] stamps it;
-/// a message without a time says only its label (nothing is made up), and null when there is neither.
-String? sentLabel(String? label, DateTime? time, {DateTime? now}) {
-  final parts = [?label, if (time != null) shortTime(time, now: now)];
-  return parts.isEmpty ? null : parts.join(' · ');
+/// A message's own time, on a line under it, outside any bubble: the user's on their side (in [UserMessage]), a reply's on its side.
+/// As [shortTime] stamps it, never cut or wrapped; the desktop's CF.messageTime. A message without a time has none (nothing is made up).
+class MessageTime extends StatelessWidget {
+  const MessageTime(this.time, {super.key});
+  final DateTime time;
+  @override
+  Widget build(BuildContext context) => Text(shortTime(time), key: const ValueKey('messageTime'), maxLines: 1, softWrap: false,
+      style: TextStyle(color: context.palette.text3, fontSize: 11.5, fontFeatures: const [FontFeature.tabularFigures()]));
 }
 
 final _sendMarker = RegExp(r'<!--\s*CF_SEND:\s*([^>]+?)\s*-->');
@@ -322,11 +325,14 @@ class FileChip extends StatelessWidget {
 String humanSize(int size) => size < 1024 ? '$size B' : size < 1048576 ? '${(size / 1024).toStringAsFixed(size < 10240 ? 1 : 0)} KB' : '${(size / 1048576).toStringAsFixed(1)} MB';
 
 class UserMessage extends StatelessWidget {
-  const UserMessage({super.key, required this.text, required this.images, required this.cache, this.label, this.footer});
+  const UserMessage({super.key, required this.text, required this.images, required this.cache, this.label, this.time, this.footer});
   final String text;
   final List<String> images;
   final UploadCache cache;
+  /// The line above the message: what it is (插话); none on an ordinary message.
   final String? label;
+  /// When it was sent: on a line under it, on the right (at the end of [footer] when it has one); none without a time.
+  final DateTime? time;
   /// A line of this message's own right under its bubble, outside it (which card an answer answers); none on an ordinary message.
   final Widget? footer;
   @override
@@ -351,7 +357,14 @@ class UserMessage extends StatelessWidget {
               child: SelectableText(text, style: TextStyle(fontSize: 15.5, height: 1.5, color: palette.text)),
             ),
           ),
-        ?footer,
+        if (footer != null)
+          // The time at the line's end: the line gives way (its name is cut), the time never.
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            Flexible(child: footer!),
+            if (time != null) Padding(padding: const EdgeInsets.only(right: 14), child: MessageTime(time!)),
+          ])
+        else if (time != null)
+          Padding(padding: const EdgeInsets.only(top: 3, right: 6), child: MessageTime(time!)),
       ]),
     );
   }

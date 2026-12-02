@@ -363,8 +363,8 @@
     const ask = item.ask;
     const replyTo = h('button.lead-reply-to', { title: '跳到那句问话', on: { click: () => jumpToAsk(ask.id) } }, '回复 ', dot(ask.projectId), h('span.name', ask.conversation + '：' + clip(plain(saidOf(ask)), 40)));
     if (ask.resolved.by === 'lead') return leadMsg(flow(LEAD, ref(ask, ask.conversation), '→', ask.resolved.at), h('div.lead-relayed', ask.resolved.answer), replyTo);
-    // The user's time goes above the bubble, so the line under it stays right under it.
-    return h('div.user-msg', userTime(ask.resolved.at), h('div.bubble', ask.resolved.answer), replyTo);
+    // The user's time ends that line (as under any message of theirs), so the line stays right under the bubble; the name gives way first.
+    return h('div.user-msg', h('div.bubble', ask.resolved.answer), h('div.lead-reply-line', replyTo, CF.messageTime(ask.resolved.at)));
   }
   /** Scrolls the thread to a card and marks it for a moment (showing every project first if the page is narrowed to another). */
   function jumpToAsk(id) {
@@ -496,15 +496,15 @@
   /** A line that shows its own 怎么判断的 inside it (a card in the drawer); the thread puts the others' under them. */
   const holdsWhy = item => item.type === 'ask' || item.type === 'lead' || item.type === 'did' && item.action === 'start';
 
-  /** The time of a message of the user's: a small line above it, on their side (as a conversation's 插话 label). */
-  const userTime = at => { const node = stamp(at); node?.classList.add('user-label'); return node; };
   /** Files the user gave 领航, as in a conversation: thumbnails for images, a chip for the rest. */
   const attachmentList = paths => paths?.length ? h('div.user-images', paths.map(path => CF.isImageUpload(path) ? CF.uploadThumb(null, path) : CF.fileChip(CF.uploadName(path), CF.uploadSize(path)))) : null;
 
   function itemNode(item) {
-    if (item.type === 'user') return h('div.user-msg', userTime(item.at), attachmentList(item.attachments), item.text ? h('div.bubble', item.text) : null);
+    // The user's words, and when they were sent on a line under them, on their side (as in a conversation).
+    if (item.type === 'user') return h('div.user-msg', attachmentList(item.attachments), item.text ? h('div.bubble', item.text) : null, CF.messageTime(item.at));
     // How it got there goes inside the reply, under its head and before its words, so the reply's hover shadow takes it in.
-    if (item.type === 'lead') return leadMsg(flow(LEAD, YOU, '→', item.at), process(item), words(item.text));
+    // Its time is a reply's: on a line under its words, on its side (as under a conversation's answer), not on its head.
+    if (item.type === 'lead') return leadMsg(flow(LEAD, YOU), process(item), words(item.text), CF.messageTime(item.at));
     if (item.type === 'note') return h('div.turn-note', item.text, stamp(item.at));
     if (item.type === 'did') return didRow(item);
     if (item.type === 'seen') return note(item, ['in', '做完了，我看过，没有留事情给你'], turnFiles(item));

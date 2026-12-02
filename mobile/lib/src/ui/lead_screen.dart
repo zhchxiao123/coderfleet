@@ -407,11 +407,13 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   Widget _item(LeadItem item) {
     final key = ValueKey(item.id);
     return switch (item.type) {
-      // The user's time is a line above the bubble, on their side (as a conversation's 插话 label).
-      'user' => Padding(key: key, padding: const EdgeInsets.only(top: 4), child: UserMessage(text: item.text, images: item.attachments, cache: images, label: _stamp(item.at))),
+      // The user's time is a line under the bubble, on their side (as in a conversation).
+      'user' => Padding(key: key, padding: const EdgeInsets.only(top: 4), child: UserMessage(text: item.text, images: item.attachments, cache: images, time: item.at)),
+      // A reply's time is under its words, on its side (as under a conversation's answer); its head says only whose words go to whom.
       'lead' => _LeadMark(key: key, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _Flow(from: _lead, to: _you, time: item.at),
+          const _Flow(from: _lead, to: _you),
           Answer(text: item.text, onConversation: openConversation),
+          if (item.at case final at?) Align(alignment: Alignment.centerLeft, child: MessageTime(at)),
         ])),
       'note' => Padding(key: key, padding: const EdgeInsets.symmetric(vertical: 6), child: Center(child: Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, children: [
           Text(item.text, textAlign: TextAlign.center, style: TextStyle(color: context.palette.text3, fontSize: 12.5)),
@@ -446,8 +448,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
             _Dot(colour: _colour(ask.projectId)), const SizedBox(width: 5),
             Flexible(child: Text('${ask.conversation}：${_clip(_saidOf(ask), 40)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: context.palette.text3, fontSize: 12))),
           ]))));
-    // Its time above the bubble, so the line under it stays right under it.
-    return KeyedSubtree(key: ValueKey('answer:${ask.id}'), child: UserMessage(text: resolved.answer, images: const [], cache: images, label: _stamp(resolved.at), footer: replyTo));
+    // Its time at that line's end, so the line stays right under the bubble.
+    return KeyedSubtree(key: ValueKey('answer:${ask.id}'), child: UserMessage(text: resolved.answer, images: const [], cache: images, time: resolved.at, footer: replyTo));
   }
 
   /// The thread's rows: a line that leaves nothing to the user and cannot be taken back is folded with the ones next to it into a sentence.

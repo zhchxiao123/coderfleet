@@ -336,17 +336,16 @@
   }
 
   /**
-   * A user message: its images above the text, like mainstream chat apps. The line above it says its label (插话, 领航 替你回)
-   * and when it was sent (`at`, as 领航's thread stamps messages: CF.stampTime, the whole time on hover); a message without
-   * a time it kept, or one that cannot be read, shows none.
+   * A user message: its images above the text, like mainstream chat apps. The line above it says its label (插话, 领航 替你回);
+   * when it was sent (`at`) goes on a line under it, on the right, as in 领航's thread (CF.messageTime); a message without a time
+   * it kept, or one that cannot be read, has no such line.
    */
   function userBubble(projectId, text, images, label, at) {
-    const time = at ? CF.stampTime(at) : '';
-    const head = [label, time].filter(Boolean).join(' · ');
     return h('div.user-msg',
-      head ? h('div.user-label', time ? { title: CF.fullTime(at) } : null, head) : null,
+      label ? h('div.user-label', label) : null,
       images?.length ? h('div.user-images', images.map(path => CF.isImageUpload(path) ? CF.uploadThumb(projectId, path) : CF.fileChip(CF.uploadName(path), CF.uploadSize(path)))) : null,
-      text ? h('div.bubble', text) : null);
+      text ? h('div.bubble', text) : null,
+      CF.messageTime(at));
   }
 
   /** Text blocks of a turn as [index, text]; translation works block by block. */
