@@ -82,6 +82,7 @@ async function jobCommand(verb: string | undefined, args: string[]): Promise<voi
     } else console.log('做完的标准：还没有列出');
     if (job.reason === 'question') console.log('有标准要你来定（上面标 ? 的）');
     else if (job.reason === 'checks') console.log('改了几轮，还有标准没做到');
+    else if (job.reason === 'unheld') console.log('它的任务派发已经结束，验收标准不再往任务上记：收下或丢弃');
     if (job.phase === 'reviewing') console.log('审查中…');
     else if (job.review) console.log('审查：' + ({ pass: '通过', changes: '要改', unclear: '没给出结论', failed: '没跑成' }[job.review.verdict] ?? job.review.verdict) + (job.review.error ? '，' + job.review.error : ''));
     if (job.reason === 'merge') console.log('收下了，还没有合并：它在对话里说了原因，回它一句它就接着合并');

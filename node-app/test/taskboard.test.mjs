@@ -63,6 +63,11 @@ test('a task: created alone, edited, ticked; ticking or editing never moves the 
   assert.throws(() => board.remove(task.id), /先把状态改成「结束」再删除/);
   board.setStatus(task.id, 'done');
   assert.equal(board.get(task.id).status, 'done', '结束 although a box is open: the user decides');
+  // Sent out again while 结束, waiting in a queue: still 结束 until it starts, but not deleted from under it.
+  const queued = board.dispatch(task.id, { kind: 'account', project: 'web', account: 'codex-a' }, 'codex-a', '再看一遍', 'web').dispatch;
+  assert.equal(board.get(task.id).status, 'done');
+  assert.throws(() => board.remove(task.id), /还有派发在做/);
+  board.recall(task.id, queued.id);
   board.remove(task.id);
   assert.equal(board.get(task.id), undefined);
   assert.throws(() => board.setTitle('zzzzzzzzzzzz', 'x'), /没有这个任务/);
@@ -358,6 +363,14 @@ test('a dispatch in its own branch: worked and reviewed as 做完为止 was, rep
     assert.equal(accepted.dispatches[1].result, '已收下：改动合并回去了');
     assert.equal(readFileSync(join(env.project, 'hello.txt'), 'utf8'), 'hi\n');
     assert.equal(accepted.status, 'done', 'accepted (merged) with nothing else running: 结束');
+    // Work the user opens later in the same conversation is not this dispatch's: the ended task is left alone.
+    assert.equal((await env.post('conversations/' + dispatch.conversationId + '/turns', { prompt: 'write later.txt x', job: true })).status, 200);
+    await until(() => env.get('conversations/' + dispatch.conversationId + '/job').then(value => value.body.job), value => value?.state === 'review', 'the unrelated work reviewed', 600);
+    await new Promise(resolve => setTimeout(resolve, 2500));
+    const untouched = await task(id);
+    assert.deepEqual([untouched.status, untouched.dispatches[1].state, untouched.standard, untouched.progress.length, untouched.log.length],
+      ['done', 'returned', accepted.standard, accepted.progress.length, accepted.log.length], 'not picked up again');
+    assert.equal((await env.post('conversations/' + dispatch.conversationId + '/job/discard')).status, 200);
 
     // A second one, discarded from the task.
     const again = (await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief: 'write other.txt x', branch: true })).body.dispatches[2];
@@ -559,5 +572,30 @@ test('the screenshot case: branch work hands its report back, stays followed whi
     const ended = await until(() => task(id), value => value.status === 'done', 'ended', 400);
     assert.equal(ended.dispatches[0].state, 'returned');
     assert.match(ended.dispatches[0].result, /^调研完成（只读，未改代码）\n\n没有合并：改动已丢弃/);
+  } finally { await env.close(); }
+});
+
+test('task-held branch work whose dispatch ended stops for the user instead of chasing a checklist it can no longer tick', { timeout: 120_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: jobCodex },
+  });
+  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
+  const task = async id => (await env.get('taskboard/' + id)).body;
+  try {
+    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
+    writeFileSync(join(env.project, 'readme.md'), 'one\n'); git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
+    const id = (await env.post('taskboard', { title: '加问候', project: 'web', standard: '- [ ] 写好了' })).body.id;
+    await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief: 'write hello.txt hi', branch: true });
+    const reviewed = await until(() => task(id), value => value.dispatches[0].job?.state === 'review', 'reviewed', 600);
+    const conversation = reviewed.dispatches[0].conversationId;
+    // The user ends the task (its dispatch is recalled), then asks the branch for more.
+    assert.equal((await env.put('taskboard/' + id, { status: 'done' })).body.dispatches[0].state, 'recalled');
+    assert.equal((await env.post('conversations/' + conversation + '/turns', { prompt: 'write more.txt z' })).status, 200);
+    const job = await until(() => env.get('conversations/' + conversation + '/job').then(value => value.body.job), value => value?.state === 'waiting', 'stopped for the user', 600);
+    assert.equal(job.reason, 'unheld');
+    const turns = (await env.get('conversations/' + conversation + '/turns')).body;
+    assert.ok(!turns.some(turn => turn.checkRound), 'not sent back to tick a checklist it cannot reach');
+    assert.equal((await task(id)).status, 'done');
   } finally { await env.close(); }
 });

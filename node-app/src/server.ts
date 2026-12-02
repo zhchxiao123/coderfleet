@@ -446,11 +446,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const task = taskboard.get(job.task.id);
     return task ? checklist(task.standard).items.map(item => ({ text: item.text, state: item.done ? 'done' as const : 'open' as const, note: '' })) : [];
   };
-  /** The task and dispatch task-held work reports to; undefined when the task is gone. */
+  /** The task and dispatch task-held work reports to; undefined once the task is gone or that dispatch has ended (recalled, task ended). */
   const heldBy = (job: Job): { task: Task; dispatch: Dispatch } | undefined => {
     const task = job.task && taskboard.get(job.task.id);
     const dispatch = task && task.dispatches.find(item => item.id === job.task?.dispatch);
-    return task && dispatch ? { task, dispatch } : undefined;
+    return task && dispatch?.state === 'running' ? { task, dispatch } : undefined;
   };
   const channelRoot = (): string => containerPath('').replace(/\/$/, '');
   const settleJob = (turn: Turn): void => {
@@ -470,6 +470,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // Task-held work: what its author ticked or asked through cf-task counts first.
     if (job.task) { try { syncTaskReports(); } catch (error) { console.error('Task reports not read:', message(error)); } }
     const held = job.task ? heldBy(job) : undefined;
+    // Its task no longer follows this work: its checklist cannot be ticked any more, so nothing is sent back; the user decides.
+    if (job.task && !held) { jobs.patch(id, ['working'], { state: 'waiting', reason: 'unheld', error: undefined }); return; }
     const items = jobCriteria(job);
     if (held?.dispatch.asked && held.dispatch.asked >= turn.createdAt) { jobs.patch(id, ['working'], { state: 'waiting', reason: 'question', error: undefined }); return; }
     if (items.some(item => item.state === 'ask')) { jobs.patch(id, ['working'], { state: 'waiting', reason: 'question', error: undefined }); return; }
@@ -1044,10 +1046,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const dispatchJob = (dispatch: Dispatch): Job | undefined => {
     if (!dispatch.branch || !dispatch.conversationId) return undefined;
     const job = jobs.get(dispatch.conversationId);
-    return job && job.createdAt >= dispatch.at.slice(0, 19) ? job : undefined;
+    if (!job || job.createdAt < dispatch.at.slice(0, 19)) return undefined;
+    // Work opened for a dispatch names it; one without a task is only an older dispatch's if it was opened before that dispatch ended.
+    if (job.task) return job.task.dispatch === dispatch.id ? job : undefined;
+    return !dispatch.back || job.createdAt <= dispatch.back ? job : undefined;
   };
   const WAIT_REASON: Record<string, string> = {
-    question: '停下来要你定一件事，去对话里看看', failed: '出错停下了', stopped: '被停下了', checks: '自动接着做了几轮，标准还是没全做到，停下来等你',
+    question: '停下来要你定一件事，去对话里看看', unheld: '这次派发已经结束，分支里的活停下来等你收下或丢弃', failed: '出错停下了', stopped: '被停下了', checks: '自动接着做了几轮，标准还是没全做到，停下来等你',
     review: '复审几轮都没过，停下来等你', merge: '让它合并，还没能确认合并好了，去对话里看看',
   };
   /** Turns a job's state into a report on its task, once per change; accepted / discarded ends the dispatch. */

@@ -513,11 +513,12 @@ export class TaskBoard {
     atomicJSON(this.path(id), draft);
   }
 
-  /** Only a task that ended can be deleted. */
+  /** Only a task that ended, with nothing dispatched still running (a re-dispatch waiting in a queue included), can be deleted. */
   public remove(id: string): void {
     const task = this.get(id);
     if (!task) throw new TaskError('没有这个任务');
     if (task.status !== 'done') throw new TaskError('先把状态改成「' + STATUS_LABEL.done + '」再删除');
+    if (task.dispatches.some(item => item.state === 'running')) throw new TaskError('还有派发在做（可能还在排队），先收回再删除');
     unlinkSync(this.path(id));
   }
 }
