@@ -159,12 +159,23 @@ class UserBlock extends Block {
   final DateTime? at;
 }
 
+/// The task whose 验收标准 a turn's branch work is held to (GET …/turns `task`): the criteria live on that task only.
+class TurnTask {
+  TurnTask({required this.id, required this.title});
+  /// Null when absent (older turns, ordinary ones) or without an id.
+  static TurnTask? fromJson(Object? value) {
+    if (value is! Map || value['id'] is! String || (value['id'] as String).isEmpty) return null;
+    return TurnTask(id: value['id'] as String, title: value['title'] is String ? value['title'] as String : '');
+  }
+  final String id, title;
+}
+
 class Turn {
   Turn({
     required this.id, required this.prompt, required this.images, required this.status, required this.answer, required this.tools,
     required this.blocks, required this.permission, required this.error, required this.capabilities, required this.controlReady,
     required this.inherited, required this.auto, this.type = '', this.sessionId = '', this.conversationId = '', this.requestedModel = '', this.stopping = false, this.createdAt, this.sentAt, this.finishedAt,
-    this.checkRound = 0, this.role = '', this.account = '',
+    this.checkRound = 0, this.role = '', this.account = '', this.task,
   });
   factory Turn.fromJson(Map<String, dynamic> json) {
     final tools = _maps(json['tools']).map(Tool.fromJson).toList();
@@ -185,6 +196,7 @@ class Turn {
       inherited: json['inherited'] == true, auto: json['auto'] == true, type: _text(json['type']), sessionId: _text(json['sessionId']),
       conversationId: _text(json['conversationId']), requestedModel: _text(json['requestedModel']), stopping: json['stopping'] == true, createdAt: DateTime.tryParse(_text(json['createdAt'])), sentAt: DateTime.tryParse(_text(json['sentAt'])), finishedAt: DateTime.tryParse(_text(json['finishedAt'])),
       checkRound: json['checkRound'] is int ? json['checkRound'] as int : 0, role: _text(json['role']), account: _text(json['account']),
+      task: TurnTask.fromJson(json['task']),
     );
   }
   /// `requestedModel`: the model chosen when the message was sent ('' = the account's default).
@@ -203,6 +215,8 @@ class Turn {
   /// still unmet, `role` is `review`, `review-feedback` or `accept`. Its prompt is the service's, not the user's.
   final int checkRound;
   final String role, account;
+  /// Branch work held to a task: its criteria are that task's 验收标准, so criteria blocks in the answer are not shown (null: as before).
+  final TurnTask? task;
   bool get bySystem => checkRound > 0 || role.isNotEmpty;
   bool get active => status == 'starting' || status == 'running';
   bool get takesMessages => controlReady && capabilities.contains('message');
@@ -269,7 +283,7 @@ class LeadItem {
     required this.id, required this.type, this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false,
     this.kind = '', this.quote, this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
-    this.attachments = const [], this.dismissed = false, this.at,
+    this.attachments = const [], this.dismissed = false, this.at, this.task,
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
         id: _text(json['id']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
@@ -280,7 +294,7 @@ class LeadItem {
         why: _text(json['why']), lean: _text(json['lean']), options: _strings(json['options']),
         questions: _maps(json['questions']).map(Question.fromJson).toList(), free: json['free'] == true,
         resolved: json['resolved'] is Map ? LeadResolved(answer: _text(_map(json['resolved'])['answer']), by: _text(_map(json['resolved'])['by']), at: DateTime.tryParse(_text(_map(json['resolved'])['at']))) : null,
-        attachments: _strings(json['attachments']), dismissed: json['dismissed'] == true, at: DateTime.tryParse(_text(json['at'])));
+        attachments: _strings(json['attachments']), dismissed: json['dismissed'] == true, at: DateTime.tryParse(_text(json['at'])), task: TurnTask.fromJson(json['task']));
   final String id, type, text, conversationId, conversation, projectId;
   /// `did`: approve / answer / reply / accept / stop / start, and whether it can still be taken back (`undo` = 'stop').
   final String action, asked, said, reason, undo;
@@ -290,6 +304,8 @@ class LeadItem {
   /// the conversation's own words were kept apart from the question.
   final String kind, why, lean;
   final String? quote;
+  /// The task the quoted turn's branch work is held to: its criteria blocks are not shown, the way to the task is.
+  final TurnTask? task;
   final List<String> options;
   final List<Question> questions;
   /// The answer may be any text (it goes to the conversation as a message).

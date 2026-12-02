@@ -371,6 +371,38 @@ class _TaskCard extends StatelessWidget {
   }
 }
 
+/// One task opened from outside the list (a conversation's 打开任务): it reads the board itself, as [TasksScreen] does.
+class TaskPage extends StatefulWidget {
+  const TaskPage({super.key, required this.client, required this.id, this.every = const Duration(seconds: 15)});
+  final BackendClient client;
+  final String id;
+  final Duration every;
+  @override
+  State<TaskPage> createState() => _TaskPageState();
+}
+
+class _TaskPageState extends State<TaskPage> {
+  late final feed = TaskBoardFeed(widget.client);
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    feed.refresh();
+    _timer = Timer.periodic(widget.every, (_) => feed.refresh());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    feed.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TaskScreen(feed: feed, id: widget.id);
+}
+
 /// One task.
 class TaskScreen extends StatefulWidget {
   const TaskScreen({super.key, required this.feed, required this.id, this.onMoved, this.openConversation});
@@ -533,7 +565,7 @@ class _TaskScreenState extends State<TaskScreen> {
       return Scaffold(
         appBar: AppBar(title: const Text('任务')),
         body: task == null
-            ? Center(child: Text(feed.board == null ? '' : '这个任务已经不在了', style: TextStyle(color: palette.text3)))
+            ? Center(child: Text(feed.board != null ? '这个任务已经不在了' : feed.error ?? '', style: TextStyle(color: palette.text3)))
             : RefreshIndicator.adaptive(onRefresh: feed.refresh, child: ListView(
                 key: const PageStorageKey('task'),
                 physics: const AlwaysScrollableScrollPhysics(),

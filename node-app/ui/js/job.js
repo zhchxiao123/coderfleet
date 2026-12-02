@@ -35,6 +35,8 @@
     h('span.mark', { 'aria-label': item.state === 'done' ? '做到了' : item.state === 'ask' ? '要你定' : '还没做到' }, MARKS[item.state]),
     h('div', h('span', item.text), item.note ? h('small', item.note) : null));
 
+  const openTask = task => h('button.task-open', { on: { click: () => CF.app.go({ name: 'tasks', taskId: task.id }) } }, '打开任务');
+
   CF.job = {
     closed,
     /** What the top bar's button shows: the state and how much changed. */
@@ -70,6 +72,13 @@
     criteriaBlock(source) {
       const items = source.split('\n').map(line => /^\s*(?:[-*+]|\d+[.)])\s+(?:\[([ xX?？])\]\s*)?(.+)$/.exec(line)).filter(Boolean);
       return h('div.criteria-block', h('div.criteria-title', '做完的标准'), items.map(item => criterion(parse(item[1], item[2]))));
+    },
+    /**
+     * In place of a criteria block in a reply of task-held work (`task`: { id, title }): the list is
+     * kept on the task, so the reply only points there.
+     */
+    taskLine(task) {
+      return h('div.task-criteria-link', CF.icon('check', 13), h('span', '验收标准在任务「' + task.title + '」里'), openTask(task));
     },
     /** One line for the transcript: where the work happens, or how it ended. */
     line(job, end) {
@@ -153,7 +162,11 @@
           changes.files.length > 40 ? h('div.job-more', '还有 ' + (changes.files.length - 40) + ' 个文件') : null) : null;
         const items = job.criteria || [];
         const met = items.filter(item => item.state === 'done').length;
-        const criteriaNode = items.length
+        // Task-held work: the criteria are the task's 验收标准, shown and ticked there only.
+        const criteriaNode = job.task
+          ? h('div.job-criteria.job-task', h('div.job-label', '验收标准', items.length ? h('span.v', met + ' / ' + items.length) : null),
+            h('div.job-task-line', h('span', '在任务「' + job.task.title + '」里'), openTask(job.task)))
+          : items.length
           ? h('div.job-criteria', h('div.job-label', '做完的标准', h('span.v', met + ' / ' + items.length)), items.map(criterion))
           : closed(job) ? null : h('div.job-criteria', h('div.job-label', '做完的标准'), h('div.job-hint', job.state === 'working' ? '它正在定…' : '它没有列出来'));
         const review = job.review;
@@ -171,7 +184,7 @@
             h('strong', job.reason === 'stopped' ? '你把它停下了' : job.reason === 'question' ? '有事要你来定' : job.reason === 'checks' ? '改了 ' + (job.round || 3) + ' 轮，还有标准没做到' : job.reason === 'review' ? '改了 ' + (job.round || 3) + ' 轮，核对还是认为要改' : job.reason === 'merge' ? '收下了，还没有合并' : '这一轮出错了'),
             job.error ? h('p', job.error) : null,
             job.reason === 'merge' && job.mergeError ? h('p', job.mergeError) : null,
-            h('span', job.reason === 'merge' ? '它在对话里说了原因。回它一句（比如合并到哪个分支），它就接着合并。' : job.reason === 'question' ? '看下面标 ? 的那条，在对话里回它一句，它就接着做。' : job.reason === 'checks' ? '告诉它该怎么办，或者改一下标准；也可以照现在的样子收下。' : job.reason === 'review' ? '核对意见在对话里。告诉它该怎么办；也可以照现在的样子收下。' : '在下面回一句话，它就接着做。')) : null,
+            h('span', job.reason === 'merge' ? '它在对话里说了原因。回它一句（比如合并到哪个分支），它就接着合并。' : job.reason === 'question' ? (job.task ? '它问的写在任务的进展里。在对话里回它一句，它就接着做。' : '看下面标 ? 的那条，在对话里回它一句，它就接着做。') : job.reason === 'checks' ? (job.task ? '告诉它该怎么办，或者到任务里改一下验收标准；也可以照现在的样子收下。' : '告诉它该怎么办，或者改一下标准；也可以照现在的样子收下。') : job.reason === 'review' ? '核对意见在对话里。告诉它该怎么办；也可以照现在的样子收下。' : '在下面回一句话，它就接着做。')) : null,
           criteriaNode,
           h('button.job-row', { disabled: !count, 'aria-expanded': String(showFiles), on: { click: () => { showFiles = !showFiles; render(); } } },
             CF.icon('file', 14), closed(job) ? (job.state === 'accepted' ? '合并的变更' : '变更') : '变更',
@@ -179,7 +192,7 @@
             count ? h('span.chev', CF.icon('chevron', 11)) : null),
           files,
           reviewRow,
-          job.state === 'review' ? [h('div.job-hint', '想再改或加标准，直接在下面说。收下后由它把改动合并回去，拿不准合并到哪会先问你。'), h('div.job-actions', accept, discard)] : null,
+          job.state === 'review' ? [h('div.job-hint', job.task ? '想再改，直接在下面说；要加标准，到任务里加。收下后由它把改动合并回去，拿不准合并到哪会先问你。' : '想再改或加标准，直接在下面说。收下后由它把改动合并回去，拿不准合并到哪会先问你。'), h('div.job-actions', accept, discard)] : null,
           job.state === 'waiting' ? h('div.job-actions', count && job.reason !== 'merge' ? accept : null, discard) : null,
         ].flat().filter(Boolean));
       };

@@ -141,4 +141,31 @@ void main() {
       await teardown(tester);
     });
   }
+
+  // Branch work held to a task: a line to the task where its criteria block was; an older job's conversation as before.
+  for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+    final name = mode.name;
+    testWidgets('task-held conversation ($name)', skip: out == null, (tester) async {
+      tester.view.physicalSize = const Size(390 * 3, 844 * 3);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final backend = FakeBackend()..seedDemo()..seedTasks();
+      backend.seedTaskHeldWork();
+      await pumpApp(tester, backend, mode: mode);
+      await tester.tap(find.text('导出按钮支持 CSV'));
+      await settle(tester);
+      await screenshot(tester, '$out/$name-held-1-conversation.png');
+      await tester.tap(find.byKey(const ValueKey('taskLink')).last);
+      await settle(tester, 4);
+      await screenshot(tester, '$out/$name-held-2-task.png');
+      await tester.pageBack();
+      await settle(tester, 4);
+      await tester.pageBack();
+      await settle(tester, 4);
+      await tester.tap(find.text('旧的做完为止'));
+      await settle(tester);
+      await screenshot(tester, '$out/$name-held-3-old-conversation.png');
+      await teardown(tester);
+    });
+  }
 }

@@ -195,6 +195,8 @@ export interface LeadHost {
   start(projectId: string, account: string, text: string, attachments: readonly string[], mode: Pick<WorkMode, 'job' | 'answer' | 'insisted'>): Promise<{ conversationId: string; turnId: string; job: boolean; reason: string }>;
   /** 任务: the user's task board. 领航 creates tasks there, and reports on the ones handed to it; it never sets a status. */
   readonly tasks?: TaskBoard;
+  /** The task a turn's branch work is held to: a card quoting it then shows the way to the task, not a criteria block. */
+  readonly taskOfTurn?: (turnId: string) => { id: string; title: string } | undefined;
   /**
    * Creating a project (project-create.ts), the same as the App's 新建项目: `accounts` a new one may be built on, `plan` checks
    * and changes nothing, `create` creates (what it made is taken back when a clone or init fails).
@@ -821,7 +823,8 @@ export class Lead {
       return now && now !== item.conversation ? { ...item, conversation: now } as LeadItem : item;
     };
     const shown = this.items.filter(item => item.type !== 'resolved' && item.type !== 'undone' && !BOOKKEEPING.has(item.type)).slice(-THREAD_SHOWN).map(named).map(item =>
-      item.type === 'ask' ? { ...item, resolved: resolved.get(item.id) ?? null, ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}) }
+      item.type === 'ask' ? { ...item, resolved: resolved.get(item.id) ?? null, ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}),
+        ...(((task) => task ? { task } : {})(item.quote ? this.host.taskOfTurn?.(item.turnId) : undefined)) }
         : item.type === 'did' ? { ...item, undone: this.undone.has(item.id), undo: this.undoable(item) } : item);
     const llm = this.host.llm();
     return {

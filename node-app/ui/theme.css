@@ -1681,3 +1681,12 @@ textarea.tb-editor { width: 100%; min-height: 140px; font-family: var(--mono); f
 .tb-who-row svg { flex: none; }
 .tb-who-empty { padding: 14px 10px; color: var(--text-3); font-size: 12.5px; }
 textarea.tb-brief { min-height: 160px; }
+
+/* Task-held work: the criteria are the task's 验收标准; a reply's criteria block and the job card point there. */
+.task-open { flex: none; background: none; border: 0; padding: 0; color: var(--accent); font: inherit; font-size: 12.5px; cursor: pointer; }
+.task-open:hover { text-decoration: underline; }
+.task-criteria-link { display: flex; align-items: center; gap: 6px; margin: 8px 0; color: var(--text-2); font-size: 13px; }
+.task-criteria-link > svg { color: var(--text-3); flex: none; }
+.task-criteria-link > span { min-width: 0; overflow-wrap: anywhere; }
+.job-task-line { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; color: var(--text-2); }
+.job-task-line > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }

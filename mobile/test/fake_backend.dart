@@ -627,4 +627,25 @@ class FakeBackend {
     addTurn(style['id'] as String, {'prompt': '修一下登录页的样式', 'answer': '已调整登录页的间距和按钮颜色。', 'blocks': [{'kind': 'text', 'text': '已调整登录页的间距和按钮颜色。'}]});
     conversations.sort((a, b) => (b['updatedAt'] as String).compareTo(a['updatedAt'] as String));
   }
+
+  /// Branch work held to a task (its turns carry `task`), and an older job's conversation that wrote its own ```标准 block.
+  ({String task, String held, String old}) seedTaskHeldWork() {
+    final now = DateTime.now();
+    String ago(int minutes) => now.subtract(Duration(minutes: minutes)).toUtc().toIso8601String();
+    final task = addTask('导出按钮支持 CSV', project: 'coderfleet', status: 'doing', goal: '列表页能一键导出 CSV。',
+        standard: '- [x] 导出的文件能用 Excel 打开\n- [x] 中文不乱码\n- [ ] 手机端也能导出', at: now.subtract(const Duration(minutes: 30)));
+    final ref = {'id': task['id'], 'title': task['title']};
+    final held = conversation('coderfleet', '导出按钮支持 CSV', updatedAt: now.subtract(const Duration(minutes: 2)));
+    const author = '加好了导出按钮，CSV 用 UTF-8 BOM，Excel 打开中文正常。\n\n```标准\n- [x] 导出的文件能用 Excel 打开\n- [x] 中文不乱码\n- [ ] 手机端也能导出\n```\n\n改动在 `src/export.ts`：\n\n```ts\nexport const BOM = "\\uFEFF";\n```';
+    addTurn(held['id'] as String, {'prompt': '列表页加一个导出 CSV 的按钮', 'answer': author, 'blocks': [{'kind': 'text', 'text': author}],
+      'createdAt': ago(20), 'finishedAt': ago(12), 'task': ref, 'account': 'claude-work'});
+    const review = '看了改动，也自己导出了一份。\n\n```核对\n- [x] 第 1 条 —— 用 LibreOffice 打开正常\n- [x] 第 2 条 —— 文件头有 BOM\n- [ ] 第 3 条 —— 手机端没有入口\n```\n\n结论：要改';
+    addTurn(held['id'] as String, {'prompt': '', 'role': 'review', 'account': 'codex-2', 'answer': review, 'blocks': [{'kind': 'text', 'text': review}],
+      'createdAt': ago(10), 'finishedAt': ago(3), 'task': ref});
+    final old = conversation('coderfleet', '旧的做完为止', updatedAt: now.subtract(const Duration(days: 2)));
+    const before = '做完了。\n\n```标准\n- [x] 测试都过了\n- [x] README 写了\n```';
+    addTurn(old['id'] as String, {'prompt': '把 README 补齐', 'answer': before, 'blocks': [{'kind': 'text', 'text': before}],
+      'createdAt': ago(2900), 'finishedAt': ago(2890)});
+    return (task: task['id'] as String, held: held['id'] as String, old: old['id'] as String);
+  }
 }

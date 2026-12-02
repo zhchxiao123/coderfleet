@@ -116,7 +116,12 @@
       h('tbody', body.map(row => h('tr', cells(row).map(cell => h('td', inline(cell)))))));
   }
 
-  window.CF.markdown = source => {
+  /**
+   * Answer Markdown as DOM. `options.task` ({ id, title }) is the task the reply's branch work is held to:
+   * its criteria live on that task, so the reply's ```标准 / ```做完的标准 / ```核对 blocks become one
+   * line that opens it instead of a second copy of the list.
+   */
+  window.CF.markdown = (source, options = {}) => {
     const root = document.createDocumentFragment();
     const lines = source.replace(/\r\n?/g, '\n').split('\n');
     let index = 0;
@@ -129,7 +134,11 @@
         while (index < lines.length && !lines[index].trim().startsWith(fence[1])) body.push(lines[index++]);
         const closed = index < lines.length;
         index += 1;
-        // A job's criteria (see job.js) read as a checklist, not as code.
+        // A job's criteria (see job.js) read as a checklist, not as code; for task-held work, a way to the task.
+        if (options.task && /^\s*```\s*(标准|做完的标准|核对)\s*$/.test(line) && window.CF.job) {
+          if (!root.lastChild?.classList?.contains('task-criteria-link')) root.append(window.CF.job.taskLine(options.task));
+          continue;
+        }
         if (/^\s*```\s*(标准|做完的标准)\s*$/.test(line) && window.CF.job) { root.append(window.CF.job.criteriaBlock(body.join('\n'))); continue; }
         const code = h('pre', h('code', { dataset: { lang: fence[2] || '' } }, body.join('\n')));
         // A Mermaid diagram is drawn once its block is closed; while it is still being written it is code.
@@ -152,7 +161,7 @@
       if (/^\s*>/.test(line)) {
         const quote = [];
         while (index < lines.length && /^\s*>/.test(lines[index])) quote.push(lines[index++].replace(/^\s*>\s?/, ''));
-        root.append(h('blockquote', window.CF.markdown(quote.join('\n'))));
+        root.append(h('blockquote', window.CF.markdown(quote.join('\n'), options)));
         continue;
       }
       const item = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line);

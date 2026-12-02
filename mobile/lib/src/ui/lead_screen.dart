@@ -548,7 +548,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                   style: TextStyle(color: list.isEmpty ? palette.text3 : palette.text, fontWeight: FontWeight.w600, fontSize: 15))),
             for (final item in list)
               if (item.id == _panelItem)
-                _AskCard(key: ValueKey('card:${item.id}'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(item.id, () => {}),
+                _AskCard(client: widget.client, key: ValueKey('card:${item.id}'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(item.id, () => {}),
                     onOpen: () {
                       Navigator.of(sheet).pop();
                       openConversation(item.conversationId);
@@ -584,7 +584,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         final item = lead.view?.items.where((entry) => entry.id == id).firstOrNull;
         if (item == null) return SizedBox(height: 160, child: Center(child: Text('这张卡片已经不在了', style: TextStyle(color: context.palette.text3))));
         return _sheet(sheet, (context) => [
-          _AskCard(key: ValueKey('card:$id'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(id, () => {}),
+          _AskCard(client: widget.client, key: ValueKey('card:$id'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(id, () => {}),
               onOpen: () {
                 Navigator.of(sheet).pop();
                 openConversation(item.conversationId);
@@ -1032,7 +1032,9 @@ Map<String, String> _leanAnswers(LeadItem item) => {for (final question in item.
 /// A card whole, in a sheet. One shape for every kind: each part shows when the card has it, and the answers are the ones the card gives;
 /// an answer typed goes through the page's one box ([onType]). What is picked belongs to the page ([picked]): it stays when the sheet closes.
 class _AskCard extends StatefulWidget {
-  const _AskCard({super.key, required this.item, required this.colour, required this.picked, required this.onOpen, required this.onAnswer, required this.onAgree, this.onType, this.onJump});
+  const _AskCard({super.key, required this.item, required this.colour, required this.picked, required this.onOpen, required this.onAnswer, required this.onAgree, this.onType, this.onJump, this.client});
+  /// For the way to a task from a quote of task-held work.
+  final BackendClient? client;
   final LeadItem item;
   final Color colour;
   final Map<String, Set<String>> picked;
@@ -1093,7 +1095,12 @@ class _AskCardState extends State<_AskCard> {
       if (item.open && item.questions.isNotEmpty) ..._questions(palette),
       if (original.isNotEmpty) ...[
         toggle('它的原话', quote, () => setState(() => quote = !quote)),
-        if (quote) Answer(text: original),
+        if (quote)
+          if (widget.item.task == null || widget.client == null) Answer(text: original)
+          else Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (final (:text, :criteria) in criteriaParts(original, task: widget.item.task))
+              criteria ? TaskLink(task: widget.item.task!, client: widget.client!) : Answer(text: text),
+          ]),
       ],
       if (item.evidence.isNotEmpty) ...[
         toggle('我看了项目里 ${item.evidence.length} 处', evidence, () => setState(() => evidence = !evidence)),
