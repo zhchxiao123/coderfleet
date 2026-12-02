@@ -63,6 +63,12 @@ class FakeBackend {
   String? dispatchRefusal;
   /// Set: the next 收下 or 丢弃 cannot be done and answers 409 with this reason.
   String? settleRefusal;
+  /// The 打法 the board offers, as the backend sends them.
+  final playbooks = <Map<String, dynamic>>[
+    {'id': 'bug', 'name': '修 bug', 'when': '东西坏了、报错、变慢', 'branch': true, 'review': true, 'says': '在独立分支上做，做完有另一个 AI 核对，你收下才合并'},
+    {'id': 'feature', 'name': '做功能', 'when': '新做或改一个行为', 'branch': true, 'review': true, 'says': '在独立分支上做，做完有另一个 AI 核对，你收下才合并'},
+    {'id': 'investigate', 'name': '只查不改', 'when': '只要结论，不改文件', 'branch': false, 'review': false, 'says': '直接在项目目录里做，做完交回结果'},
+  ];
   /// What each branch dispatch changed (GET …/changes), by dispatch id; a default for others.
   final branchChanges = <String, Map<String, dynamic>>{};
 
@@ -308,7 +314,7 @@ class FakeBackend {
         _touch();
         return _json({'accepted': true});
       case ('GET', ['taskboard']) when tasks != null:
-        return _json({'tasks': [for (final task in _sortedTasks()) _taskView(task)], 'targets': taskTargets, ..._projectSummary()});
+        return _json({'tasks': [for (final task in _sortedTasks()) _taskView(task)], 'targets': taskTargets, 'playbooks': playbooks, ..._projectSummary()});
       case ('POST', ['taskboard']) when tasks != null:
         final title = '${body['title'] ?? ''}'.trim();
         if (title.isEmpty) return _json({'error': '写个主题'}, 400);
@@ -341,11 +347,13 @@ class FakeBackend {
         }
         final task = _task(id)!, target = (body['target'] as Map).cast<String, dynamic>();
         final name = switch (target['kind']) { 'lead' => '领航', 'account' => '${target['account']}', _ => '会话' };
-        final branch = body['branch'] == true && target['kind'] != 'lead';
+        final playbook = playbooks.where((item) => item['id'] == body['playbook']).firstOrNull;
+        final branch = playbook?['branch'] == true && target['kind'] != 'lead';
         (task['dispatches'] as List).add({'id': _id(), 'target': target, 'name': name, 'brief': body['brief'], 'state': 'running', 'at': DateTime.now().toUtc().toIso8601String(),
+          if (playbook != null) 'playbook': {'id': playbook['id'], 'name': playbook['name']},
           if (branch) 'branch': true,
           if (branch) 'job': {'state': 'working', 'phase': '', 'review': '', 'reason': '', 'accepting': false, 'branch': 'cf/task-$id'}});
-        _logTask(task, '派给 $name${branch ? '（在独立分支上做）' : ''}');
+        _logTask(task, '派给 $name${playbook != null ? '，打法「${playbook['name']}」' : ''}${branch ? '（在独立分支上做）' : ''}');
         // Like the backend: work that starts turns the task 进行中 (here every dispatch starts at once).
         task['status'] = 'doing';
         return _json(_taskView(task));

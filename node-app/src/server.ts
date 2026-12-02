@@ -24,7 +24,8 @@ import { planProject, type CreateMode, type ProjectPlan } from './project-create
 import { label as ruleLabel, nextAfter, parseRule, ScheduleError, Schedules, type Run, type Schedule } from './schedules.js';
 import { ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
-import { applyLine, briefFor, briefIsGoal, reviewItems, taskJobGuide, taskReviewFeedback, taskUnmet, dispatchOfPrompt, checklist, lineWords, projectSummary, readReports, snapshot, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
+import { playbooks, playbookSays, playbookSource } from './playbooks.js';
+import { applyLine, briefFor, briefIsGoal, reviewItems, taskReviewFeedback, dispatchOfPrompt, checklist, lineWords, projectSummary, readReports, snapshot, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile, type Preview } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
@@ -460,6 +461,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     return task && dispatch?.state === 'running' ? { task, dispatch } : undefined;
   };
   const channelRoot = (): string => containerPath('').replace(/\/$/, '');
+  /** What the first turn of task-held branch work is told after the facts of its directory. */
+  const TASK_HELD = '做完的标准是任务的验收标准，它在任务面板上维护，只有这一份：不要在回复里另写一份标准。怎么做、怎么交回，照下面交代末尾说的那份规矩。';
+  /** Where the 打法 files come from now (the workspace's own, else the App's), and the ones a dispatch can pick. */
+  const skillSource = (): string => playbookSource(workspace, template);
+  const playbookList = (): Record<string, unknown>[] => playbooks(skillSource()).map(item => ({ ...item, says: playbookSays(item) }));
   /** What the author last said when its turn ended, for work that changed nothing and handed nothing back ('' when it said nothing). */
   const authorReport = (job: Job): string => jobTurns(job).findLast(turn => turn.role !== 'review' && turn.status === 'done')?.answer?.trim() ?? '';
   const settleJob = (turn: Turn): void => {
@@ -481,8 +487,15 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const held = job.task ? heldBy(job) : undefined;
     // Its task no longer follows this work: its checklist cannot be ticked any more, so nothing is sent back; the user decides.
     if (job.task && !held) { jobs.patch(id, ['working'], { state: 'waiting', reason: 'unheld', error: undefined }); return; }
+    if (held) {
+      // Task-held work is not sent back for unticked items: how far to go before stopping is its 打法's to say. It asked → the
+      // user; its 打法 wants an independent check → the reviewer; otherwise it is the user's to look at.
+      if (held.dispatch.asked && held.dispatch.asked >= turn.createdAt) { jobs.patch(id, ['working'], { state: 'waiting', reason: 'question', error: undefined }); return; }
+      if (job.task?.review !== false) { void review(job); return; }
+      jobs.patch(id, ['working'], { state: 'review', phase: undefined, reason: undefined, error: undefined });
+      return;
+    }
     const items = jobCriteria(job);
-    if (held?.dispatch.asked && held.dispatch.asked >= turn.createdAt) { jobs.patch(id, ['working'], { state: 'waiting', reason: 'question', error: undefined }); return; }
     if (items.some(item => item.state === 'ask')) { jobs.patch(id, ['working'], { state: 'waiting', reason: 'question', error: undefined }); return; }
     if (items.length && items.every(item => item.state === 'done')) { void review(job); return; }
     const round = (job.round ?? 0) + 1;
@@ -493,7 +506,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     void (async () => {
       try {
         const conversation = store.conversation(id);
-        const told = held ? taskUnmet(held.task, held.dispatch, round, CHECK_ROUNDS, channelRoot()) : unmetFeedback(items, round);
+        const told = unmetFeedback(items, round);
         if (conversation) await startTurn(conversation, { text: told, images: [], model: turn.requestedModel, auto: true }, { checkRound: round });
       } catch (error) {
         jobs.patch(id, ['working'], { state: 'waiting', reason: 'failed', error: message(error) });
@@ -711,7 +724,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }
     // Only after a message of the user's own does the agent guess their next one (not after the service's check and review rounds).
     const suggestions = !system;
-    await runner.launch(turn, job ? { cwd: job.directory, preamble: by.jobStart ? preamble(job, turns.length > 0, (held => held ? taskJobGuide(held.task, held.dispatch, channelRoot()) : '')(heldBy(job))) : '', suggestions } : slash ? { suggestions } : by.answer ? { preamble: ANSWER_NOTE, suggestions } : moved ? { preamble: moved, suggestions } : { suggestions });
+    await runner.launch(turn, job ? { cwd: job.directory, preamble: by.jobStart ? preamble(job, turns.length > 0, job.task ? TASK_HELD : '') : '', suggestions } : slash ? { suggestions } : by.answer ? { preamble: ANSWER_NOTE, suggestions } : moved ? { preamble: moved, suggestions } : { suggestions });
     // A task's brief now runs (also one that waited as a follow-up): its task, if still 待开始, is 进行中.
     dispatchStarted(dispatchOfPrompt(turn.prompt));
     return turn;
@@ -1041,8 +1054,14 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    * then another look reviews it, and the user accepts (merge) or discards it — the machinery 做完为止 was.
    * A project that cannot have a branch gets the work in its directory, and the dispatch says why.
    */
-  const dispatchTask = async (id: string, target: Target, brief: string, options: { branch?: boolean; by?: string; answer?: boolean; auto?: boolean; images?: string[] } = {}): Promise<{ task: Task; dispatch: Dispatch; turnId: string; branchReason?: string }> => {
+  const dispatchTask = async (id: string, target: Target, brief: string, options: { branch?: boolean; playbook?: string; by?: string; answer?: boolean; auto?: boolean; images?: string[] } = {}): Promise<{ task: Task; dispatch: Dispatch; turnId: string; branchReason?: string }> => {
     const task = taskOf(id);
+    // The 打法 decides whether the work gets a branch and an independent check; without one (领航's and 定时's own choice of
+    // branch, an older App) the caller says whether it wants a branch, and branch work is checked.
+    const source = skillSource();
+    const playbook = options.playbook ? playbooks(source).find(item => item.id === options.playbook) : undefined;
+    if (options.playbook && !playbook) throw new HttpError(400, '没有这种打法：' + options.playbook);
+    const wantsBranch = playbook ? playbook.branch : options.branch === true;
     const by = options.by ?? '你';
     if (target.kind === 'lead') {
       if (!lead.on()) throw new HttpError(409, '领航还没开始，先在领航页打开它');
@@ -1070,7 +1089,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     let branch = false;
     let branchNote = '';
     let branchReason = '';
-    if (options.branch) {
+    if (wantsBranch) {
       const open = jobs.get(conversation.id);
       if (open && jobOpen(open)) branchNote = '这个对话已经在一个独立分支上做着别的活，直接接着在那里做';
       else if (turnsOf(conversation.id).some(active)) branchNote = '这个对话正在跑，没法开独立分支，直接在项目目录里做';
@@ -1081,16 +1100,16 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       }
     }
     const name = target.kind === 'account' ? target.account : conversation.name;
-    const { task: saved, dispatch } = taskCall(() => taskboard.dispatch(task.id, target, name, brief, { project: conversation.projectId, branch, branchNote, by }));
+    const { task: saved, dispatch } = taskCall(() => taskboard.dispatch(task.id, target, name, brief, { project: conversation.projectId, branch, branchNote, by, ...(playbook ? { playbook: { id: playbook.id, name: playbook.name } } : {}) }));
     let turnId = '';
     try {
-      writeChannel(project(conversation.projectId).path, saved, dispatch);
+      writeChannel(project(conversation.projectId).path, saved, dispatch, source);
       const last = turnsOf(conversation.id).findLast(turn => !turn.checkRound && !turn.role);
       // A conversation opened for the dispatch runs in auto mode when its account's auto mode still asks before what
       // the fixed rules name (Claude; the machine helper asks for itself); a conversation handed the work keeps its own last choice.
       const auto = options.auto ?? (fresh ? AUTO_KEEPS_FIXED_RULES.has(conversation.type ?? '') : last?.auto === true);
       const sent = await sendMessage(conversation, { prompt: briefFor(saved, dispatch, containerPath('').replace(/\/$/, '')), model: last?.requestedModel ?? '', images: options.images ?? [], auto, job: branch, answer: !branch && options.answer === true,
-        ...(branch ? { task: { id: saved.id, dispatch: dispatch.id, title: saved.title } } : {}) });
+        ...(branch ? { task: { id: saved.id, dispatch: dispatch.id, title: saved.title, ...(playbook && !playbook.review ? { review: false } : {}) } } : {}) });
       turnId = sent.delivered === 'queued' ? '' : text(sent.turn.id);
       // Taken into the running turn: started now. A new turn was marked by startTurn; a queued one is marked when it starts.
       if (sent.delivered === 'message') dispatchStarted(dispatch.id);
@@ -1876,7 +1895,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     ['GET', /^taskboard$/, async () => {
       const tasks = taskboard.list();
       const { projects, none } = projectSummary(tasks, readWorkspace(workspace).projects.map(item => item.name));
-      return { tasks: tasks.map(taskView), targets: dispatchTargets(), projects, noProject: none };
+      return { tasks: tasks.map(taskView), targets: dispatchTargets(), playbooks: playbookList(), projects, noProject: none };
     }],
     // { title, project?, goal?, standard? }
     ['POST', /^taskboard$/, async request => {
@@ -1906,10 +1925,12 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const input = await body(request);
       return taskView(taskCall(() => taskboard.check(taskOf(id).id, Number(input.index), input.done !== false)));
     }],
-    // { target: { kind: 'lead' } | { kind: 'account', project, account } | { kind: 'conversation', conversationId }, brief }
+    // The 打法 a dispatch can pick, and what each means for the work (its own branch, an independent check).
+    ['GET', /^taskboard\/playbooks$/, async () => ({ playbooks: playbookList() })],
+    // { target: { kind: 'lead' } | { kind: 'account', project, account } | { kind: 'conversation', conversationId }, brief, playbook? }
     ['POST', /^taskboard\/([a-f0-9]{12})\/dispatch$/, async (request, [id]) => {
       const input = await body(request);
-      return taskView((await dispatchTask(taskOf(id).id, parseTarget(input.target), text(input.brief), { branch: input.branch === true })).task);
+      return taskView((await dispatchTask(taskOf(id).id, parseTarget(input.target), text(input.brief), { branch: input.branch === true, ...(text(input.playbook) ? { playbook: text(input.playbook) } : {}) })).task);
     }],
     ['POST', /^taskboard\/([a-f0-9]{12})\/dispatches\/([a-f0-9]{12})\/recall$/, async (_request, [id, dispatch]) => {
       const task = taskOf(id);

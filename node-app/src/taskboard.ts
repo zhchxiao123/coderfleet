@@ -20,6 +20,7 @@
 import { randomBytes } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { installPlaybooks, SKILL_DIRECTORY } from './playbooks.js';
 import { atomicJSON, entries, record, text } from './state.js';
 
 export class TaskError extends Error {}
@@ -60,6 +61,8 @@ export interface Dispatch {
   readonly read?: number;
   /** Worked in its own git branch: no change until reviewed and accepted (what 做完为止 was). */
   readonly branch?: boolean;
+  /** The 打法 it was handed with (playbooks.ts): its file's name and the name shown. None: the executor picks by the kind of work. */
+  readonly playbook?: { readonly id: string; readonly name: string };
   /** Why a branch was wanted but not opened. */
   readonly branchNote?: string;
   /** The branch work as last turned into a report (server's signature), so each change is reported once. */
@@ -169,6 +172,7 @@ function parseTask(raw: Record<string, unknown>): Task | undefined {
         ...(text(item.conversationId) ? { conversationId: text(item.conversationId) } : {}), ...(text(item.project) ? { project: text(item.project) } : {}),
         ...(text(item.back) ? { back: text(item.back) } : {}), ...(text(item.result) ? { result: text(item.result) } : {}),
         ...(Number.isInteger(item.read) ? { read: item.read as number } : {}), ...(item.branch === true ? { branch: true } : {}),
+        ...(text(record(item.playbook).id) ? { playbook: { id: text(record(item.playbook).id), name: text(record(item.playbook).name) || text(record(item.playbook).id) } } : {}),
         ...(text(item.branchNote) ? { branchNote: text(item.branchNote) } : {}), ...(text(item.seen) ? { seen: text(item.seen) } : {}),
         ...(text(item.asked) ? { asked: text(item.asked) } : {}), ...(text(item.handedBack) ? { handedBack: text(item.handedBack) } : {}),
         ...(text(item.stopping) ? { stopping: text(item.stopping) } : {}) }];
@@ -333,13 +337,13 @@ export class TaskBoard {
   }
 
   /** Records a hand-over; the caller then starts the work (and fills in the conversation with attach()). */
-  public dispatch(id: string, target: Target, name: string, brief: string, options: { project?: string; branch?: boolean; branchNote?: string; by?: string } = {}): { task: Task; dispatch: Dispatch } {
+  public dispatch(id: string, target: Target, name: string, brief: string, options: { project?: string; branch?: boolean; branchNote?: string; by?: string; playbook?: Dispatch['playbook'] } = {}): { task: Task; dispatch: Dispatch } {
     const words = brief.trim();
     if (!words || words.length > MAX_TEXT) throw new TaskError('写几句交代');
-    const { project, branch, branchNote, by = '你' } = options;
+    const { project, branch, branchNote, by = '你', playbook } = options;
     const dispatch: Dispatch = { id: newId(), target, name, brief: words, state: 'running', at: this.now().toISOString(), ...(project ? { project } : {}),
-      ...(branch ? { branch: true } : {}), ...(branchNote ? { branchNote } : {}) };
-    const task = this.update(id, by, '派给 ' + name + (branch ? '（在独立分支上做）' : branchNote ? '（' + branchNote + '）' : ''), task => {
+      ...(branch ? { branch: true } : {}), ...(playbook ? { playbook } : {}), ...(branchNote ? { branchNote } : {}) };
+    const task = this.update(id, by, '派给 ' + name + (playbook ? '，打法「' + playbook.name + '」' : '') + (branch ? '（在独立分支上做）' : branchNote ? '（' + branchNote + '）' : ''), task => {
       task.dispatches.push(dispatch);
     });
     return { task, dispatch };
@@ -596,18 +600,26 @@ export function snapshot(task: Task, dispatch: Dispatch): string {
     '## 目标', '', task.goal || '（没写）', '', '## 验收标准', '', task.standard || '（没写）', '', '## 交代', '', dispatch.brief, ''].join('\n');
 }
 
-/** The text sent to a conversation: the brief, then how to report back through the script. */
+/** Where the 打法 files are for an executor (container path). */
+export const skillPath = (root = '/workspace'): string => root + '/' + CHANNEL + '/' + SKILL_DIRECTORY;
+
+/**
+ * The text sent to a conversation: the brief, then where the 打法 files are (playbooks.ts: they say how to hold
+ * itself to the task's 验收标准, when to stop and ask, how to check itself and hand back) and the commands it talks
+ * to the task board with. How the work is done is said in those files, not here.
+ */
 export function briefFor(task: Task, dispatch: Dispatch, root = '/workspace'): string {
   // Absolute: work in a branch runs in its own directory, the channel stays in the project's.
   const run = 'node ' + root + '/' + CHANNEL + '/cf-task.mjs ' + dispatch.id;
-  const boxes = checklist(task.standard).items;
+  const skill = skillPath(root);
   return [dispatch.brief, '',
-    // Branch work is held to the task's checklist by the job itself (taskJobGuide): not listed here a second time.
-    ...(boxes.length && !dispatch.branch ? ['任务的验收标准（做完要逐条做到）：', ...boxes.map(item => '- [' + (item.done ? 'x' : ' ') + '] ' + item.text), ''] : []),
-    '---', '这是任务面板派来的活（任务「' + task.title + '」）。做的过程中请用这几条命令跟任务面板说：',
+    '---', '这是任务面板派来的活（任务「' + task.title + '」）。动手之前先读 ' + skill + '/SKILL.md，照它做'
+      + (dispatch.playbook ? '；这件活的打法是 ' + skill + '/playbooks/' + dispatch.playbook.id + '.md（' + dispatch.playbook.name + '）。' : '。'),
+    '跟任务面板说话的命令（用法在那份规矩里）：',
     '- 看任务全文（目标、验收标准）：`' + run + ' show`',
-    '- 汇报进展（做到哪了、卡在哪）：`' + run + ' progress "进展"`',
+    '- 汇报进展：`' + run + ' progress "进展"`',
     '- 勾一条验收标准（第几条，从 1 数）：`' + run + ' check 2`',
+    '- 要我定一件事：`' + run + ' ask "要定什么"`',
     '- 做完交回结果：`' + run + ' done "结果"`',
     '任务的状态由任务面板管，你不用管。'].join('\n');
 }
@@ -618,9 +630,10 @@ export function dispatchOfPrompt(prompt: string): string {
 }
 
 /** Writes the script and a dispatch's snapshot into the project directory (host path). */
-export function writeChannel(projectPath: string, task: Task, dispatch: Dispatch): void {
+export function writeChannel(projectPath: string, task: Task, dispatch: Dispatch, playbookSource = ''): void {
   const directory = join(projectPath, CHANNEL);
   mkdirSync(directory, { recursive: true });
+  if (playbookSource) installPlaybooks(playbookSource, directory);
   const script = join(directory, 'cf-task.mjs');
   if (!existsSync(script) || readFileSync(script, 'utf8') !== CHANNEL_SCRIPT) writeFileSync(script, CHANNEL_SCRIPT, { mode: 0o755 });
   writeFileSync(join(directory, dispatch.id + '.md'), snapshot(task, dispatch));
@@ -677,33 +690,6 @@ export function applyLine(board: TaskBoard, taskId: string, dispatch: Dispatch, 
 
 const command = (dispatch: Pick<Dispatch, 'id'>, root: string): string => 'node ' + root + '/' + CHANNEL + '/cf-task.mjs ' + dispatch.id;
 const numbered = (task: Task): string[] => checklist(task.standard).items.map((item, at) => (at + 1) + '. ' + (item.done ? '[已勾] ' : '') + item.text);
-
-/** What branch work is told about its criteria in place of writing a ```标准 block: the task's checklist, and how to tick it there. */
-export function taskJobGuide(task: Task, dispatch: Pick<Dispatch, 'id'>, root = '/workspace'): string {
-  const run = command(dispatch, root);
-  const items = numbered(task);
-  return [
-    '这件事做完的标准就是任务「' + task.title + '」的验收标准，它在任务面板上维护，只有这一份：不要在回复里另写一份「做完的标准」代码块。',
-    ...(items.length ? ['', ...items, ''] : ['', '任务还没有验收标准：动手之前先定几条能逐条验证的结果，用 `' + run + ' criteria "第一条" "第二条"` 写到任务上，然后直接开工。', '']),
-    '- 做到一条就用 `' + run + ' check 序号` 勾上（序号从 1 数）；做的过程中可以用 `' + run + ' progress "进展"` 汇报。',
-    '- 必须由我来定、你定不了的，用 `' + run + ' ask "要我定什么"` 说清楚后停下。',
-    '- 没勾完的不要停，接着做；停下之前确认每条都勾上了，最后在回复里说明每条的证据（跑了什么、结果怎样）、你定了什么、哪些没有验证。',
-    '- 你停下之后，会有另一个 AI 只读地逐条核对这些标准，所以证据要经得起查。不要为了通过而删改测试或标准。',
-  ].join('\n');
-}
-
-/** What branch work is told when it stopped with items of the task's checklist unticked (or none written). */
-export function taskUnmet(task: Task, dispatch: Pick<Dispatch, 'id'>, round: number, rounds: number, root = '/workspace'): string {
-  const run = command(dispatch, root);
-  const open = checklist(task.standard).items.map((item, at) => ({ ...item, at })).filter(item => !item.done);
-  if (!checklist(task.standard).all) {
-    return ['你停下了，但任务「' + task.title + '」还没有验收标准（第 ' + round + ' 轮，最多 ' + rounds + ' 轮）。',
-      '先用 `' + run + ' criteria "第一条" "第二条"` 写到任务上，做到一条勾一条（`' + run + ' check 序号`）。必须由我来定的，用 `' + run + ' ask "要我定什么"`。'].join('\n');
-  }
-  return ['你停下了，但任务「' + task.title + '」的这些验收标准还没有勾上（第 ' + round + ' 轮，最多 ' + rounds + ' 轮）：', '',
-    ...open.map(item => (item.at + 1) + '. ' + item.text), '',
-    '接着做，做到一条就用 `' + run + ' check 序号` 勾上；不用在回复里写标准代码块。确实必须由我来定的，用 `' + run + ' ask "要我定什么"`。'].join('\n');
-}
 
 /** The task's checklist for the reviewer, numbered, each as the author left it (ticked or not). */
 export function reviewItems(task: Task): string {

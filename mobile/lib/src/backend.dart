@@ -299,9 +299,9 @@ class BackendClient {
   Future<Task> checkTask(String id, int index, {required bool done}) async =>
       Task.fromJson(asMap(await _call('POST', 'taskboard/$id/check', body: {'index': index, 'done': done})));
 
-  /// [branch]: work in its own git branch (在独立分支上做), reviewed by another account, merged only on 收下.
-  Future<Task> dispatchTask(String id, DispatchTarget target, String brief, {bool branch = false}) async =>
-      Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatch', body: {'target': target.toJson(), 'brief': brief, 'branch': branch})));
+  /// [playbook]: the 打法 picked (its id); it decides whether the work gets its own git branch and an independent check.
+  Future<Task> dispatchTask(String id, DispatchTarget target, String brief, {String playbook = ''}) async =>
+      Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatch', body: {'target': target.toJson(), 'brief': brief, if (playbook.isNotEmpty) 'playbook': playbook})));
 
   /// What a branch dispatch changed so far.
   Future<BranchChanges> dispatchChanges(String id, String dispatchId) async => BranchChanges.fromJson(asMap(await _call('GET', 'taskboard/$id/dispatches/$dispatchId/changes')));

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { installPlaybooks, playbookOf, playbooks, playbookSource } from '../dist/playbooks.js';
 import { deviceAllowed } from '../dist/server.js';
 import { briefFor, briefIsGoal, CHANNEL, checklist, dispatchOfPrompt, projectSummary, readReports, setBox, TaskBoard, tickMatching, writeChannel } from '../dist/taskboard.js';
 import { environment, lastTurn, until } from './helpers.mjs';
@@ -130,7 +132,10 @@ test('the file channel: the script appends, the backend reads complete lines onc
   const { task: saved, dispatch } = board.dispatch(task.id, { kind: 'account', project: 'web', account: 'codex-a' }, 'codex-a', '换图标', 'web');
   writeChannel(dir, saved, dispatch);
   assert.match(briefFor(saved, dispatch), new RegExp('node /workspace/' + CHANNEL + '/cf-task.mjs ' + dispatch.id + ' progress'));
-  assert.match(briefFor(saved, dispatch), /任务的验收标准（做完要逐条做到）：\n- \[ \] 亮色\n- \[ \] 暗色/);
+  // How the work is done is not in the brief: it points at the 打法 files, and the checklist is read from the task (show).
+  assert.match(briefFor(saved, dispatch), /^换图标\n\n---\n这是任务面板派来的活（任务「换图标」）。动手之前先读 \/workspace\/\.coderfleet-tasks\/taskboard\/skill\/SKILL\.md，照它做。\n/);
+  assert.doesNotMatch(briefFor(saved, dispatch), /亮色/);
+  assert.match(briefFor(saved, { ...dispatch, playbook: { id: 'bug', name: '修 bug' } }), /照它做；这件活的打法是 \/workspace\/\.coderfleet-tasks\/taskboard\/skill\/playbooks\/bug\.md（修 bug）。/);
   const script = join(dir, CHANNEL, 'cf-task.mjs');
   assert.match((await run(process.execPath, [script, dispatch.id, 'show'])).stdout, /# 换图标[\s\S]*- \[ \] 暗色[\s\S]*## 交代/);
   await run(process.execPath, [script, dispatch.id, 'progress', '亮色', '做完了']);
@@ -662,5 +667,91 @@ test('branch work that changed nothing hands its report to the task instead of a
     const lines = (await env.get('lead')).body.items.filter(item => item.type === 'delivered');
     assert.deepEqual(lines.map(item => [item.taskId, item.task, item.by]), [[looked.id, '只读调研 A', 'codex-a'], [quiet.id, '只读调研 B', 'codex-a']]);
     assert.match(lines[0].text, /^只读调研：没发现问题/);
+  } finally { await env.close(); }
+});
+
+test('打法 files: a header names a playbook and says branch and review; the workspace\'s own directory replaces the App\'s whole', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'playbooks-'));
+  try {
+    const shipped = fileURLToPath(new URL('../template/', import.meta.url));
+    const source = playbookSource(join(dir, 'workspace'), shipped);
+    assert.equal(source, join(shipped, 'playbooks'));
+    assert.deepEqual(playbooks(source), [
+      { id: 'bug', name: '修 bug', when: '东西坏了、报错、变慢', branch: true, review: true },
+      { id: 'feature', name: '做功能', when: '新做或改一个行为', branch: true, review: true },
+      { id: 'investigate', name: '只查不改', when: '只要结论，不改文件', branch: false, review: false },
+    ], 'the reviewer\'s own file has no header and is not offered');
+    assert.equal(playbookOf('x', '# no header'), undefined);
+    assert.equal(playbookOf('x', '---\nwhen: 没名字\n---\n'), undefined);
+    // An independent check reads the branch's changes: without a branch there is none.
+    assert.deepEqual(playbookOf('x', '---\nname: 文档\nreview: yes\n---\n正文'), { id: 'x', name: '文档', when: '', branch: false, review: false });
+    assert.deepEqual(playbookOf('x', '---\nname: 小改\nbranch: yes\nreview: no\n---\n'), { id: 'x', name: '小改', when: '', branch: true, review: false });
+    const own = join(dir, 'workspace', 'playbooks');
+    mkdirSync(join(own, 'playbooks'), { recursive: true });
+    writeFileSync(join(own, 'playbooks', 'small.md'), '---\nname: 小改\nbranch: yes\nreview: no\n---\n');
+    assert.equal(playbookSource(join(dir, 'workspace'), shipped), join(shipped, 'playbooks'), 'not without its own SKILL.md');
+    writeFileSync(join(own, 'SKILL.md'), '# 我的规矩\n');
+    assert.equal(playbookSource(join(dir, 'workspace'), shipped), own);
+    assert.deepEqual(playbooks(own).map(item => item.id), ['small']);
+    installPlaybooks(own, join(dir, 'channel'));
+    assert.equal(readFileSync(join(dir, 'channel', 'skill', 'SKILL.md'), 'utf8'), '# 我的规矩\n');
+    assert.ok(existsSync(join(dir, 'channel', 'skill', 'playbooks', 'small.md')));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a dispatch picks a 打法: it decides the branch and the independent check, its files are in the project, and unticked items are not chased', { timeout: 180_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: jobCodex },
+  });
+  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
+  const task = async id => (await env.get('taskboard/' + id)).body;
+  const send = (id, brief, playbook) => env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief, playbook });
+  try {
+    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
+    writeFileSync(join(env.project, 'readme.md'), 'one\n'); git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
+    assert.deepEqual((await env.get('taskboard/playbooks')).body.playbooks.map(item => [item.id, item.name, item.branch, item.review]),
+      [['bug', '修 bug', true, true], ['feature', '做功能', true, true], ['investigate', '只查不改', false, false]]);
+    assert.deepEqual((await env.get('taskboard')).body.playbooks.map(item => item.says), ['在独立分支上做，做完有另一个 AI 核对，你收下才合并', '在独立分支上做，做完有另一个 AI 核对，你收下才合并', '直接在项目目录里做，做完交回结果']);
+
+    const id = (await env.post('taskboard', { title: '看看', project: 'web', standard: '- [ ] 结论写清' })).body.id;
+    const unknown = await send(id, 'look', 'nope');
+    assert.equal(unknown.status, 400);
+    assert.match(unknown.body.error, /没有这种打法：nope/);
+    assert.equal((await task(id)).dispatches.length, 0);
+
+    // 只查不改: in the project's directory, no branch, no check; the brief names the playbook's file, which is there to read.
+    const looked = (await send(id, 'look', 'investigate')).body.dispatches[0];
+    assert.deepEqual([looked.playbook, looked.branch, looked.job], [{ id: 'investigate', name: '只查不改' }, undefined, undefined]);
+    assert.ok((await task(id)).log.some(item => item.what === '派给 codex-a，打法「只查不改」'));
+    const turn = (await env.get('conversations/' + looked.conversationId + '/turns')).body[0];
+    assert.match(turn.prompt, /^look\n\n---\n[^\n]*先读 \/workspace\/\.coderfleet-tasks\/taskboard\/skill\/SKILL\.md，照它做；这件活的打法是 \/workspace\/\.coderfleet-tasks\/taskboard\/skill\/playbooks\/investigate\.md（只查不改）。/);
+    const skill = join(env.project, CHANNEL, 'skill');
+    assert.match(readFileSync(join(skill, 'SKILL.md'), 'utf8'), /^---\nname: coderfleet-task\n/);
+    for (const name of ['bug', 'feature', 'investigate', 'review']) assert.ok(existsSync(join(skill, 'playbooks', name + '.md')), name);
+
+    // 做功能: its own branch. It stops with one of two items unticked: nothing is sent back to it, the reviewer looks next.
+    const made = (await env.post('taskboard', { title: '两条', project: 'web', standard: '- [ ] 写好了\n- [ ] 别的' })).body.id;
+    const branch = (await send(made, 'stall half.txt x', 'feature')).body.dispatches[0];
+    assert.equal(branch.branch, true);
+    // (The fake changes nothing for `stall`: once the reviewer has passed it, its answer is handed to the task and the task ends.)
+    const reviewed = await until(() => task(made), value => value.status === 'done', 'reviewed', 600);
+    const turns = (await env.get('conversations/' + branch.conversationId + '/turns')).body;
+    assert.deepEqual(turns.map(item => item.role ?? 'author'), ['author', 'review']);
+    assert.ok(turns.every(item => !item.checkRound), 'no round of “接着做”');
+    assert.ok(!reviewed.progress.some(item => /自动让它接着做/.test(item.text)));
+
+    // The workspace's own playbook asks for a branch and no check: the work stops for the user with no reviewer's turn.
+    const own = join(env.workspace, 'playbooks');
+    mkdirSync(join(own, 'playbooks'), { recursive: true });
+    writeFileSync(join(own, 'SKILL.md'), '# 我的规矩\n');
+    writeFileSync(join(own, 'playbooks', 'small.md'), '---\nname: 小改\nbranch: yes\nreview: no\n---\n');
+    assert.deepEqual((await env.get('taskboard/playbooks')).body.playbooks.map(item => item.id), ['small']);
+    const small = (await env.post('taskboard', { title: '小改', project: 'web', standard: '- [ ] 写好了' })).body.id;
+    const unchecked = (await send(small, 'write small.txt x', 'small')).body.dispatches[0];
+    const stopped = await until(() => task(small), value => value.dispatches[0].job?.state === 'review', 'stopped for the user', 600);
+    assert.equal(stopped.dispatches[0].job.review, '');
+    assert.deepEqual((await env.get('conversations/' + unchecked.conversationId + '/turns')).body.map(item => item.role ?? 'author'), ['author']);
+    assert.equal(readFileSync(join(skill, 'SKILL.md'), 'utf8'), '# 我的规矩\n', 'the project has the files as they are now');
   } finally { await env.close(); }
 });

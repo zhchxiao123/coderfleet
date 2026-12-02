@@ -555,7 +555,7 @@ process.stdin.on('end', () => {
   const [verb, file, ...rest] = (lines.findLast(line => /^(write|stall|ask|fail|slow|merge)( |$)/.test(line)) ?? lines.at(-1)).split(' ');
   let text;
   // Work held to a task's checklist: it is ticked on the task through cf-task, and no criteria block is written.
-  const held = /只有这一份|还没有勾上|按任务的验收标准核对|任务还没有验收标准/.test(prompt);
+  const held = /只有这一份|按任务的验收标准核对/.test(prompt);
   const tool = held ? /node (\\S+cf-task\\.mjs) ([a-f0-9]{12}) check/.exec(prompt) : null;
   const listed = [...prompt.matchAll(/^(\\d+)\\. /gm)].map(match => Number(match[1]));
   // A reviewer's report quoted back to the author names its items as 第 N 条.
@@ -569,7 +569,12 @@ process.stdin.on('end', () => {
   } else if (!reviewing && tool) {
     if (prompt.startsWith('我收下') || verb === 'merge') text = merge();
     else {
-      if (prompt.includes('任务还没有验收标准')) { cf('criteria', '写好了'); items.push(1); }
+      // The checklist is not in the prompt: the 打法 files say to read the task (\`show\`), and to write a list when it has none.
+      if (!items.length) {
+        const boxes = cf('show').split('\\n').filter(line => /^\\s*[-*+]\\s+\\[[ xX]\\]/.test(line)).length;
+        if (boxes) items.push(...Array.from({ length: boxes }, (_, at) => at + 1));
+        else { cf('criteria', '写好了'); items.push(1); }
+      }
       if (prompt.includes('按任务的验收标准核对了你的改动')) writeFileSync(join(cwd, 'state.txt'), 'good\\n');
       else if (verb === 'write') writeFileSync(join(cwd, file), rest.join(' ') + '\\n');
       // A read-only look: hands its report back through cf-task, then ticks.

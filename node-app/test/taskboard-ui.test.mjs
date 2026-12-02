@@ -67,6 +67,7 @@ function backend({ many = false, times = false } = {}) {
       task('aaaaaaaaaa31', '看看昨天的提交', 'doing', { source: 'schedule', scheduleId: 's1', createdAt: at(20) }),
     ].map(count),
     targets: { lead: true, projects: [{ id: 'p', accounts: ['a', 'b'] }], conversations: [{ id: 'c1', name: '会话一', projectId: 'p' }] },
+    playbooks: [{ id: 'bug', name: '修 bug', when: '东西坏了', branch: true, review: true, says: '在独立分支上做，做完有另一个 AI 核对，你收下才合并' }, { id: 'feature', name: '做功能', when: '新做或改', branch: true, review: true }, { id: 'investigate', name: '只查不改', when: '只要结论', branch: false, review: false, says: '直接在项目目录里做，做完交回结果' }],
   };
   if (times) {
     // 「建于」 comes from createdAt: every task was changed just now, so updatedAt would read as today's time on all of them.
@@ -88,6 +89,7 @@ function backend({ many = false, times = false } = {}) {
     window.TARGETS = [...window.ORDER].sort();
     return {
       tasks: titles.map((title, at) => task('aaaaaaaaaa' + String(at + 1).padStart(2, '0'), title, statuses[at], { project: projects[at] })),
+      playbooks: [{ id: 'bug', name: '修 bug', when: '东西坏了', branch: true, review: true, says: '在独立分支上做，做完有另一个 AI 核对，你收下才合并' }, { id: 'feature', name: '做功能', when: '新做或改', branch: true, review: true }, { id: 'investigate', name: '只查不改', when: '只要结论', branch: false, review: false, says: '直接在项目目录里做，做完交回结果' }],
       targets: { lead: true, projects: window.TARGETS.map(id => ({ id, accounts: ['claude-a', 'codex-b'] })),
         conversations: [{ id: 'c1', name: '会话一', projectId: 'pi' }, { id: 'c2', name: '', projectId: 'reminis' }] },
     };
@@ -201,7 +203,12 @@ function check() {
     result.branchForLead = branchShown();
     [...sheet.querySelectorAll('.tb-who-row')][2].click();
     result.branchBack = branchShown();
-    result.branchDialog = [branchBox?.textContent, branchBox?.querySelector('input').checked, branchShown()];
+    // The first 打法 that works in a branch is picked; the line under says what it means. Another is picked by a click.
+    const books = () => [...branchBox.querySelectorAll('.tb-book')].map(node => node.textContent + (node.classList.contains('on') ? '*' : ''));
+    result.branchDialog = [books(), branchBox.querySelector('.tb-book-hint').textContent, branchShown()];
+    branchBox.querySelector('[data-playbook=investigate]').click();
+    result.bookPicked = [books(), branchBox.querySelector('.tb-book-hint').textContent];
+    branchBox.querySelector('[data-playbook=feature]').click();
     sheet.querySelector('textarea').value = '交代：**改**';
     [...sheet.querySelectorAll('.sheet-foot .btn')].find(node => node.textContent === '派出去').click();
     await until(() => writes().length === 3 && !$('dialog.sheet[open]'), 'dispatch');
@@ -663,10 +670,11 @@ test('任务 page in a real Chromium: rail without a count, groups, status menu 
     assert.equal(result.brief, '**修复双端消息时间**\n\n## 新目标\n- 一条');
     assert.match(result.sheetText, /读任务、写进展、勾验收标准、交回结果/);
     assert.match(result.sheetText, /派出去的都交回了，就变成「结束」/);
-    assert.deepEqual(result.branchDialog, ['在独立分支上做 改代码的活用：做完自动再审一遍，你收下才合并', true, true]);
+    assert.deepEqual(result.branchDialog, [['修 bug*', '做功能', '只查不改'], '在独立分支上做，做完有另一个 AI 核对，你收下才合并', true]);
+    assert.deepEqual(result.bookPicked, [['修 bug', '做功能', '只查不改*'], '直接在项目目录里做，做完交回结果']);
     assert.equal(result.branchForLead, false);
     assert.equal(result.branchBack, true);
-    assert.deepEqual(result.dispatch, { method: 'POST', path: 'taskboard/aaaaaaaaaa01/dispatch', body: { target: { kind: 'account', project: 'p', account: 'b' }, brief: '交代：**改**', branch: true } });
+    assert.deepEqual(result.dispatch, { method: 'POST', path: 'taskboard/aaaaaaaaaa01/dispatch', body: { target: { kind: 'account', project: 'p', account: 'b' }, brief: '交代：**改**', playbook: 'feature' } });
     assert.match(result.startedBefore, /待开始/);
     assert.match(result.startedSheet, /任务会变成「进行中」/);
     assert.match(result.startedAfter, /进行中/);
@@ -783,7 +791,7 @@ test('任务 page with 60 projects: a one-line filter with a searchable popover,
   assert.equal(result.whoKey, 'by-framework-python-trellis · codex-b');
   assert.deepEqual(result.whoConversations, ['会话：会话一', '会话：未命名对话']);
   assert.deepEqual(result.dispatch, { method: 'POST', path: 'taskboard/aaaaaaaaaa02/dispatch',
-    body: { target: { kind: 'account', project: 'by-framework-python-trellis', account: 'codex-b' }, brief: '交代', branch: true } });
+    body: { target: { kind: 'account', project: 'by-framework-python-trellis', account: 'codex-b' }, brief: '交代', playbook: 'bug' } });
 });
 
 test('任务 list rows show 「建于」 from createdAt; a long title gives way in the list and wraps whole in the detail, at 900 and 1440 wide', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, () => {

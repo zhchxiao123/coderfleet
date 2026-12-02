@@ -376,7 +376,7 @@
       const times = when(item.at) + ' 派出' + (item.back ? ' · ' + when(item.back) + ' ' + STATE[item.state] : handed ? ' · ' + when(handed) + ' 交回' : '');
       return h('div.tb-drow' + (item.branch ? '.branch' : ''), { dataset: { id: item.id } },
         h('div.tb-drow-l1', h('span.tb-drow-name', { title: item.name }, item.name), h('span.tb-drow-state.' + item.state, STATE[item.state] || item.state)),
-        h('div.tb-drow-time', h('span.tb-drow-kind', KIND[item.target?.kind] || ''), item.branch ? h('span.tb-drow-tag', '独立分支') : null, h('span', times)),
+        h('div.tb-drow-time', h('span.tb-drow-kind', KIND[item.target?.kind] || ''), item.playbook ? h('span.tb-drow-tag', item.playbook.name) : item.branch ? h('span.tb-drow-tag', '独立分支') : null, h('span', times)),
         // Handed back while the branch is open: one line says both (交回了 · where the branch stands).
         handed && !job ? h('div.tb-drow-handed', '交回了，等你收下或丢弃') : null,
         job ? h('div.tb-drow-job.' + (job.accepting ? 'accepting' : job.phase === 'reviewing' ? 'reviewing' : job.state) + (job.review === 'pass' ? '.pass' : ''), h('span.dot'), (handed ? '交回了 · ' : '') + jobLine(job), summary) : null,
@@ -558,9 +558,20 @@
     ];
     let chosen = choices[0] || null;
     let shown = choices;
-    // Work in its own branch: for an account or a conversation, not for 领航. On unless unticked.
-    const branch = h('input', { type: 'checkbox', checked: true });
-    const branchField = h('label.check.tb-branch', branch, h('span', '在独立分支上做', h('span.hint', ' 改代码的活用：做完自动再审一遍，你收下才合并')));
+    // 打法: how the work is done, for an account or a conversation (领航 picks its own way). It decides whether the work gets
+    // its own branch and an independent check; the line under it says which, in the user's words.
+    const books = board?.playbooks ?? [];
+    let book = books.find(item => item.branch) || books[0] || null;
+    const bookHint = h('span.hint.tb-book-hint');
+    const bookRow = h('div.tb-books', { role: 'radiogroup', 'aria-label': '打法' });
+    const drawBooks = () => {
+      bookRow.replaceChildren(...books.map(item => h('button.tb-book' + (item === book ? '.on' : ''), {
+        type: 'button', role: 'radio', 'aria-checked': String(item === book), title: item.when, dataset: { playbook: item.id }, on: { click: () => { book = item; drawBooks(); } },
+      }, item.name)));
+      bookHint.textContent = book?.says ?? '';
+    };
+    drawBooks();
+    const branchField = h('div.field.tb-branch', h('span', '打法'), bookRow, bookHint);
     const search = h('input.tb-who-input', { placeholder: '搜索项目、账号或会话', 'aria-label': '搜索派给谁', spellcheck: false });
     // A long list keeps its height while searching, so the dialog does not jump.
     const box = h('div.tb-who-list' + (choices.length > 8 ? '.fixed' : ''), { role: 'listbox', 'aria-label': '派给谁' });
@@ -569,7 +580,7 @@
     const sheet = CF.sheet({ title: '派发', subtitle: '派给谁都行，负责人仍然是你。对方会拿到这几个工具：读任务、写进展、勾验收标准、交回结果。对方开始做了，任务会变成「进行中」；派出去的都交回了，就变成「结束」。' }, () => [
       choices.length ? h('div.field', h('span', '派给'), h('div.tb-who', h('label.tb-who-search', CF.icon('search', 13), search), box))
         : h('p.tb-note', '没有能派的：先建个项目，给它加上账号。'),
-      choices.length ? branchField : null,
+      choices.length && books.length ? branchField : null,
       h('label.field', h('span', '交代'), brief),
     ]);
     const send = h('button.btn.primary', { on: { click: () => {
@@ -577,7 +588,7 @@
       if (!brief.value.trim()) { CF.toast('写几句交代'); return; }
       const label = chosen.name || chosen.label;
       void CF.busy(send, async () => {
-        await CF.api('POST', 'taskboard/' + task.id + '/dispatch', { target: chosen.target, brief: brief.value, branch: chosen.target.kind !== 'lead' && branch.checked });
+        await CF.api('POST', 'taskboard/' + task.id + '/dispatch', { target: chosen.target, brief: brief.value, ...(chosen.target.kind !== 'lead' && book ? { playbook: book.id } : {}) });
         sheet.close();
         CF.toast('派给 ' + label + '，负责人还是你');
         await refresh(true);

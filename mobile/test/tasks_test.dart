@@ -453,9 +453,9 @@ void main() {
     expect(brief, '**设置页加代理开关**\n\n${task['goal']}');
     await tester.tap(find.text('派出去'));
     await settle(tester, 3);
-    // 领航 picks its own way: no branch switch, branch false.
-    expect(find.text('在独立分支上做'), findsNothing);
-    expect(calls(backend, 'POST', path).single['body'], {'target': {'kind': 'lead'}, 'brief': brief, 'branch': false});
+    // 领航 picks its own way: no 打法 to choose, none posted.
+    expect(find.text('打法'), findsNothing);
+    expect(calls(backend, 'POST', path).single['body'], {'target': {'kind': 'lead'}, 'brief': brief});
     expect(find.widgetWithText(SnackBar, '领航还没开始，先在领航页打开它'), findsOneWidget);
 
     // 再改改 brings back what was written.
@@ -463,16 +463,21 @@ void main() {
     await settle(tester, 2);
     await tester.tap(find.text('coderfleet · codex-2'));
     await tester.pump();
-    // An account: the switch shows, off for this one.
-    expect(find.text('在独立分支上做'), findsOneWidget);
-    expect(find.text('改代码的活用：做完自动再审一遍，你收下才合并'), findsOneWidget);
-    await tester.tap(find.text('在独立分支上做'));
+    // An account: the 打法 show, the first that works in a branch picked, with what it means; another is picked by a tap.
+    expect(find.text('打法'), findsOneWidget);
+    expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('playbook:bug'))).selected, isTrue);
+    expect(find.text('在独立分支上做，做完有另一个 AI 核对，你收下才合并'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('playbook:investigate')));
+    await tester.tap(find.byKey(const ValueKey('playbook:investigate')));
     await tester.pump();
+    expect(find.text('直接在项目目录里做，做完交回结果'), findsOneWidget);
     await tester.enterText(briefField, '只看开关的部分');
     await tester.tap(find.text('派出去'));
     await settle(tester, 3);
-    expect(calls(backend, 'POST', path).last['body'], {'target': {'kind': 'account', 'project': 'coderfleet', 'account': 'codex-2'}, 'brief': '只看开关的部分', 'branch': false});
+    expect(calls(backend, 'POST', path).last['body'], {'target': {'kind': 'account', 'project': 'coderfleet', 'account': 'codex-2'}, 'brief': '只看开关的部分', 'playbook': 'investigate'});
     expect(find.text('独立分支'), findsNothing);
+    // The dispatch says the 打法 it was handed with.
+    expect(find.text('只查不改'), findsOneWidget);
     expect(find.text('在做'), findsOneWidget);
     expect(find.descendant(of: find.byType(TaskScreen), matching: find.text('进行中')), findsOneWidget);
 
@@ -606,22 +611,24 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('派发 to an account or a conversation: 在独立分支上做 on by default and posted', (tester) async {
+  testWidgets('派发 to an account or a conversation: a 打法 that works in a branch is picked by default and posted', (tester) async {
     final backend = await openTasks(tester);
     final task = await openTask(tester, backend, '写周报模板');
     await tester.tap(find.widgetWithText(TextButton, '派发'));
     await settle(tester, 2);
-    expect(find.text('在独立分支上做'), findsNothing);
+    expect(find.text('打法'), findsNothing);
+    bool picked() => tester.widget<ChoiceChip>(find.byKey(const ValueKey('playbook:bug'))).selected;
     await tester.tap(find.text('会话：给启动流程补上集成测试'));
     await tester.pump();
-    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    expect(picked(), isTrue);
     await tester.tap(find.text('coderfleet · claude-work'));
     await tester.pump();
-    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    expect(picked(), isTrue);
     await tester.tap(find.text('派出去'));
     await settle(tester, 3);
-    expect(calls(backend, 'POST', 'taskboard/${task['id']}/dispatch').single['body']['branch'], true);
-    expect(find.text('独立分支'), findsOneWidget);
+    expect(calls(backend, 'POST', 'taskboard/${task['id']}/dispatch').single['body']['playbook'], 'bug');
+    // The dispatch is tagged with its 打法 in place of 独立分支.
+    expect(find.text('修 bug'), findsOneWidget);
     expect(find.text('在分支里做'), findsOneWidget);
     expect(find.text('改了 1 个文件 +3 −1'), findsOneWidget);
     await teardown(tester);
@@ -837,7 +844,7 @@ void main() {
       await tester.tap(find.text('派出去'));
       await settle(tester, 3);
       expect(calls(backend, 'POST', 'taskboard/${task['id']}/dispatch').single['body'],
-          {'target': {'kind': 'account', 'project': 'reminis-app', 'account': 'claude-2'}, 'brief': brief, 'branch': true});
+          {'target': {'kind': 'account', 'project': 'reminis-app', 'account': 'claude-2'}, 'brief': brief, 'playbook': 'bug'});
       await teardown(tester);
     });
   });

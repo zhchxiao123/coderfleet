@@ -93,7 +93,7 @@ export interface Job {
    * Branch work a task dispatched: its criteria are that task's 验收标准 (kept on the task board, ticked there by the
    * author and checked there by the reviewer), not a ```标准 block of the conversation. Absent on older jobs.
    */
-  readonly task?: { readonly id: string; readonly dispatch: string; readonly title: string };
+  readonly task?: { readonly id: string; readonly dispatch: string; readonly title: string; /** `false`: its 打法 asks for no independent check, the work goes straight to the user. */ readonly review?: boolean };
   /** Task-held work that changed nothing: its report, handed to the task instead of a merge (`deliver`). */
   readonly delivered?: string;
   readonly createdAt: string;
@@ -116,7 +116,7 @@ export function preamble(job: Job, continued = false, guide = ''): string {
     '- 这个目录是新建的，依赖还没有装；要跑测试就先自己装。',
     '- 能自己决定的不要问我，直接决定，最后说明你定了什么、哪些没有验证。',
     '',
-    // Task-held work: the task's checklist is the criteria (taskboard.ts taskJobGuide), nothing to write here.
+    // Task-held work: the task's checklist is the criteria and the 打法 files say how to work (the brief points at them), nothing to write here.
     ...(guide ? [guide, '', '要做的事：', ''] : []),
   ].join('\n') + (guide ? '' : [
     '',

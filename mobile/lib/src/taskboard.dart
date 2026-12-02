@@ -36,7 +36,7 @@ sealed class DispatchTarget {
   Map<String, dynamic> toJson();
   /// 领航, 账号 or 会话: what kind of executor it is.
   String get kind;
-  /// Can work in its own branch (在独立分支上做): an account or a conversation; 领航 picks its own way.
+  /// Takes a 打法: an account or a conversation; 领航 picks its own way.
   bool get branchable => this is! LeadTarget;
 }
 
@@ -133,16 +133,29 @@ class BranchChanges {
   String get summary => '改了 ${files.length} 个文件 +$added −$removed';
 }
 
+/// A 打法 a dispatch can pick (GET `taskboard`): how the work is done. [says]: what picking it means for the work
+/// (its own branch, an independent check), in the backend's words; both Apps show that line under the choice.
+class Playbook {
+  Playbook({required this.id, required this.name, this.when = '', this.branch = false, this.review = false, this.says = ''});
+  factory Playbook.fromJson(Map<String, dynamic> json) => Playbook(id: _text(json['id']), name: _text(json['name']), when: _text(json['when']),
+      branch: json['branch'] == true, review: json['review'] == true, says: _text(json['says']));
+  final String id, name, when, says;
+  final bool branch, review;
+}
+
 class TaskDispatch {
   TaskDispatch({required this.id, required this.target, required this.name, required this.brief, required this.state, required this.at, this.back, this.result = '', this.conversationId = '',
-      this.branch = false, this.branchNote = '', this.job, this.briefIsGoal = false, this.handedBack});
+      this.branch = false, this.branchNote = '', this.job, this.briefIsGoal = false, this.handedBack, this.playbook = ''});
   factory TaskDispatch.fromJson(Map<String, dynamic> json) => TaskDispatch(
         id: _text(json['id']), target: DispatchTarget.fromJson(asMap(json['target'])), name: _text(json['name']), brief: _text(json['brief']),
         state: DispatchState.parse(_text(json['state'])), at: _time(json['at']), back: json['back'] == null ? null : _time(json['back']),
         result: _text(json['result']), conversationId: _text(json['conversationId']),
         branch: json['branch'] == true, branchNote: _text(json['branchNote']), job: json['job'] is Map ? DispatchJob.fromJson(asMap(json['job'])) : null, briefIsGoal: json['briefIsGoal'] == true,
-        handedBack: _text(json['handedBack']).isEmpty ? null : _time(json['handedBack']));
+        handedBack: _text(json['handedBack']).isEmpty ? null : _time(json['handedBack']),
+        playbook: json['playbook'] is Map ? _text(asMap(json['playbook'])['name']) : '');
   final String id, name, brief, result, conversationId;
+  /// The name of the 打法 it was handed with; '' when none was picked.
+  final String playbook;
   final DispatchTarget target;
   final DispatchState state;
   final DateTime at;
@@ -249,12 +262,14 @@ String projectName(String project) => project.isEmpty ? '无项目' : project;
 bool matchesSearch(String text, String query) => text.toLowerCase().contains(query.trim().toLowerCase());
 
 class TaskBoard {
-  TaskBoard({required this.tasks, required this.targets, this.projects = const [], this.noProject = 0});
+  TaskBoard({required this.tasks, required this.targets, this.playbooks = const [], this.projects = const [], this.noProject = 0});
   factory TaskBoard.fromJson(Map<String, dynamic> json) => TaskBoard(
-        tasks: parseList(json['tasks'], Task.fromJson), targets: TaskTargets.fromJson(asMap(json['targets'])),
+        tasks: parseList(json['tasks'], Task.fromJson), targets: TaskTargets.fromJson(asMap(json['targets'])), playbooks: parseList(json['playbooks'], Playbook.fromJson),
         projects: parseList(json['projects'], (item) => (id: _text(item['id']), tasks: _int(item['tasks']))), noProject: _int(json['noProject']));
   final List<Task> tasks;
   final TaskTargets targets;
+  /// The 打法 a dispatch to an account or a conversation picks from, in the backend's order.
+  final List<Playbook> playbooks;
   /// The project filter's list as the backend counted and ordered it (projects with tasks first, most first, then the rest by name).
   /// The App shows it as given; a change made here is counted at the next read.
   final List<({String id, int tasks})> projects;

@@ -424,7 +424,7 @@ class _TaskScreenState extends State<TaskScreen> {
   TaskBoardFeed get feed => widget.feed;
   BackendClient get client => feed.client;
   /// What was in the dispatch sheet when sending it failed, for 再改改.
-  ({DispatchTarget? target, String brief, bool branch})? _draft;
+  ({DispatchTarget? target, String brief, String playbook})? _draft;
   /// What each branch dispatch changed, read when its job was in [_changes]'s `state`; kept across refreshes.
   final _changes = <String, ({String state, BranchChanges? changes})>{};
   /// Dispatches whose file list is unfolded.
@@ -509,14 +509,15 @@ class _TaskScreenState extends State<TaskScreen> {
     final targets = feed.board?.targets.forTask(task.project) ?? const [];
     final draft = _draft;
     _draft = null;
-    final sent = await _sheet<({DispatchTarget target, String brief, bool branch})>((_) => DispatchSheet(
+    final sent = await _sheet<({DispatchTarget target, String brief, String playbook})>((_) => DispatchSheet(
           targets: targets,
+          playbooks: feed.board?.playbooks ?? const [],
           target: draft?.target,
-          branch: draft?.branch ?? true,
+          playbook: draft?.playbook,
           brief: draft?.brief ?? '**${task.title}**${task.goal.trim().isEmpty ? '' : '\n\n${task.goal}'}',
         ));
     if (sent == null || !mounted) return;
-    final failure = await feed.change(() => client.dispatchTask(task.id, sent.target, sent.brief, branch: sent.branch && sent.target.branchable));
+    final failure = await feed.change(() => client.dispatchTask(task.id, sent.target, sent.brief, playbook: sent.target.branchable ? sent.playbook : ''));
     if (!mounted) return;
     if (failure == null) {
       final label = targets.where((item) => item.target == sent.target).firstOrNull?.label ?? '';
@@ -820,10 +821,10 @@ class _DispatchRow extends StatelessWidget {
           TextSpan(text: dispatch.name, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: palette.text)),
           TextSpan(text: '  ${dispatch.target.kind}', style: small),
         ]), maxLines: 1, overflow: TextOverflow.ellipsis)),
-        if (dispatch.branch) Padding(padding: const EdgeInsets.only(left: 8), child: Container(
+        if (dispatch.branch || dispatch.playbook.isNotEmpty) Padding(padding: const EdgeInsets.only(left: 8), child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
           decoration: BoxDecoration(color: palette.accent.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(6)),
-          child: Text('独立分支', style: TextStyle(color: palette.accent, fontSize: 12)),
+          child: Text(dispatch.playbook.isNotEmpty ? dispatch.playbook : '独立分支', style: TextStyle(color: palette.accent, fontSize: 12)),
         )),
         ])),
         const SizedBox(width: 8),
@@ -1080,12 +1081,13 @@ class _ProjectSheetState extends State<ProjectSheet> {
 /// 派发: whom to, and the brief. Pops with both, or nothing.
 /// [targets] come in the order to show them (TaskTargets.forTask); a search narrows them.
 class DispatchSheet extends StatefulWidget {
-  const DispatchSheet({super.key, required this.targets, required this.brief, this.target, this.branch = true});
+  const DispatchSheet({super.key, required this.targets, required this.brief, this.target, this.playbooks = const [], this.playbook});
   final List<({DispatchTarget target, String label})> targets;
   final String brief;
   final DispatchTarget? target;
-  /// 在独立分支上做, as it starts.
-  final bool branch;
+  /// The 打法 to pick from, and the one picked as it starts (its id; null: the first that works in a branch).
+  final List<Playbook> playbooks;
+  final String? playbook;
   @override
   State<DispatchSheet> createState() => _DispatchSheetState();
 }
@@ -1094,8 +1096,9 @@ class _DispatchSheetState extends State<DispatchSheet> {
   late final brief = TextEditingController(text: widget.brief);
   final query = TextEditingController();
   late DispatchTarget? target = widget.targets.any((item) => item.target == widget.target) ? widget.target : widget.targets.firstOrNull?.target;
-  late bool branch = widget.branch;
-  bool get _branchable => target?.branchable ?? false;
+  late Playbook? playbook = widget.playbooks.where((item) => item.id == widget.playbook).firstOrNull
+      ?? widget.playbooks.where((item) => item.branch).firstOrNull ?? widget.playbooks.firstOrNull;
+  bool get _branchable => (target?.branchable ?? false) && widget.playbooks.isNotEmpty;
 
   @override
   void initState() {
@@ -1113,8 +1116,8 @@ class _DispatchSheetState extends State<DispatchSheet> {
   void _send() {
     if (target == null) return;
     if (brief.text.trim().isEmpty) return showMessage(context, '写几句交代');
-    // The switch as left, so 再改改 brings it back; [DispatchTarget.branchable] decides what is posted.
-    Navigator.pop(context, (target: target!, brief: brief.text, branch: branch));
+    // The 打法 as left, so 再改改 brings it back; [DispatchTarget.branchable] decides whether it is posted.
+    Navigator.pop(context, (target: target!, brief: brief.text, playbook: playbook?.id ?? ''));
   }
 
   @override
@@ -1145,12 +1148,19 @@ class _DispatchSheetState extends State<DispatchSheet> {
           Padding(padding: const EdgeInsets.only(top: 4), child: Text('派给：${picked.label}', maxLines: 1, overflow: TextOverflow.ellipsis, style: _small(context))),
       ],
       if (_branchable)
-        Padding(padding: const EdgeInsets.only(top: 8), child: SwitchListTile.adaptive(
-          value: branch, onChanged: (value) => setState(() => branch = value),
-          contentPadding: EdgeInsets.zero, dense: true,
-          title: Text('在独立分支上做', style: TextStyle(fontSize: 15, color: palette.text)),
-          subtitle: Text('改代码的活用：做完自动再审一遍，你收下才合并', style: TextStyle(fontSize: 13, color: palette.text3)),
-        )),
+        Padding(padding: const EdgeInsets.only(top: 12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('打法', style: TextStyle(fontSize: 13, color: palette.text3)),
+          const SizedBox(height: 6),
+          Wrap(spacing: 8, runSpacing: 6, children: [
+            for (final item in widget.playbooks)
+              ChoiceChip(
+                key: ValueKey('playbook:${item.id}'), label: Text(item.name), selected: item.id == playbook?.id, showCheckmark: false,
+                onSelected: (_) => setState(() => playbook = item),
+              ),
+          ]),
+          if ((playbook?.says ?? '').isNotEmpty)
+            Padding(padding: const EdgeInsets.only(top: 6), child: Text(playbook!.says, style: TextStyle(fontSize: 13, color: palette.text3))),
+        ])),
       const SizedBox(height: 12),
       TextField(
         key: const ValueKey('dispatch-brief'),
