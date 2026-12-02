@@ -26,6 +26,23 @@ class FakeBackend {
   final turns = <String, List<Map<String, dynamic>>>{};
   final followUps = <String, List<Map<String, dynamic>>>{};
   final uploads = <String, String>{};
+  /// What a sent file (CF_SEND) holds, by its path as the answer names it; any other reads as "file".
+  final sentFiles = <String, List<int>>{};
+
+  /// What the backend's preview says of a file (files.ts previewFile): an image, text, or binary.
+  static Map<String, dynamic> _preview(String name, List<int> bytes) {
+    if (RegExp(r'\.(png|jpe?g|gif|webp)$', caseSensitive: false).hasMatch(name)) return {'kind': 'image', 'name': name, 'size': bytes.length, 'mime': 'image/png', 'data': base64Encode(bytes)};
+    if (bytes.take(1024).contains(0)) return {'kind': 'binary', 'name': name, 'size': bytes.length};
+    return {'kind': 'text', 'name': name, 'size': bytes.length, 'content': utf8.decode(bytes, allowMalformed: true), 'truncated': false};
+  }
+
+  /// An upload read back, whole or (`preview`) as previewed; a missing one as the backend refuses it.
+  http.Response _upload(String file, String? data, bool preview) {
+    if (data == null) return _json({'error': '文件不存在'}, 404);
+    final bytes = base64Decode(data);
+    if (preview) return _json(_preview(file, bytes));
+    return _json({'name': file, 'size': bytes.length, 'mime': RegExp(r'\.(png|jpe?g|gif|webp)$', caseSensitive: false).hasMatch(file) ? 'image/png' : '', 'data': data});
+  }
   /// Whether a translation model is configured (GET system-llm).
   bool translation = true;
   /// Turn ID → remaining polls before it finishes.
@@ -189,14 +206,14 @@ class FakeBackend {
         return _json({'path': path});
       case ('GET', ['lead', 'uploads', final file]) when lead != null:
         final data = uploads.entries.where((entry) => entry.key.startsWith('/lead/uploads/') && entry.key.endsWith(Uri.decodeComponent(file))).firstOrNull?.value;
-        return data == null ? _json({'error': '图片不存在'}, 404) : _json({'mime': 'image/png', 'data': data});
+        return _upload(Uri.decodeComponent(file), data, request.url.queryParameters['preview'] == '1');
       case ('POST', ['projects', _, 'uploads']):
         final path = '/workspace/.coderfleet-uploads/${_id()}a1b2-${request.url.queryParameters['name']}';
         uploads[path] = base64Encode(request.bodyBytes);
         return _json({'path': path});
       case ('GET', ['projects', _, 'uploads', final file]):
-        final data = uploads.entries.where((entry) => entry.key.endsWith(file)).firstOrNull?.value;
-        return data == null ? _json({'error': '图片不存在'}, 404) : _json({'mime': 'image/png', 'data': data});
+        final data = uploads.entries.where((entry) => entry.key.endsWith(Uri.decodeComponent(file))).firstOrNull?.value;
+        return _upload(Uri.decodeComponent(file), data, request.url.queryParameters['preview'] == '1');
       case ('GET', ['turns', final turnId, 'tools', final toolId]):
         final turn = turns.values.expand((list) => list).firstWhere((item) => item['id'] == turnId);
         final tool = (turn['tools'] as List).cast<Map<String, dynamic>>().firstWhere((item) => item['id'] == Uri.decodeComponent(toolId));
@@ -204,7 +221,9 @@ class FakeBackend {
           if (tool['review'] != null) 'review': {'verdict': (tool['review'] as Map)['verdict'], 'report': tool['report'] ?? ''}});
       case ('GET', ['turns', _, 'files']):
         final path = request.url.queryParameters['path'] ?? '';
-        return _json({'name': path.split('/').last, 'size': 4, 'data': base64Encode(utf8.encode('file'))});
+        final bytes = sentFiles[path] ?? utf8.encode('file');
+        if (request.url.queryParameters['preview'] == '1') return _json(_preview(path.split('/').last, bytes));
+        return _json({'name': path.split('/').last, 'size': bytes.length, 'data': base64Encode(bytes)});
       case ('GET', ['system-llm']):
         return _json({'configured': translation, 'provider': 'openai', 'model': 'demo'});
       case ('POST', ['translate']):

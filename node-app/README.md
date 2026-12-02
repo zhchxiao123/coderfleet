@@ -24,6 +24,7 @@ CoderFleet runs several AI coding accounts (Claude Code, Codex, Antigravity and 
   | Hermes | `hermes chat -q --format stream-json` (no TypeScript SDK); plain text on CLIs without that flag |
 
 - **Notifications.** The App's main process long-polls the connected backend's conversation list (`src/notifications.ts`) and shows a system notification when a conversation waits for an approval or an answer, finishes, or fails, unless the App window has focus. Clicking one opens that conversation.
+- **Messages and files.** In a conversation and in 领航 alike, every message has a copy button, and a right-click (`ui/js/core.js` `CF.contextMenu`) offers 复制 (the selection), 复制整条消息 and, on an image, 复制图片 (the image itself, through the main process) and 保存图片; text boxes keep the system's cut/copy/paste menu. Images open in a viewer that zooms and 还原s. A file given with a message is read back by its upload name, any type up to 50 MB (`GET projects/<id>/uploads/<file>`, `lead/uploads/<file>`, `?preview=1` for what the file panel shows); a phone previews a file an answer sent with `turns/<id>/files?preview=1`. An HTML file shows as its source; 预览 draws it in an `iframe` with an empty `sandbox` and a policy that loads nothing (`ui/js/files.js` `htmlFrame`), and the main process stops any frame from navigating (`test/render-browser.test.mjs` checks this in a real Chromium).
 - **Terminals.** Login and project shells run inside containers through `script`, so the host needs no native terminal module. The App shows them with xterm.js.
 
 ## 领航 (lead agent)

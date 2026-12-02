@@ -64,3 +64,41 @@ test('an attachment is the request body, written to disk as it arrives, up to 50
     assert.deepEqual(readdirSync(directory).map(name => name.replace(/^[a-f0-9]{16}-/, '')).sort(), ['old.txt', 'scan.pdf', 'small.pdf', '录屏_1.mov']);
   } finally { await env.close(); }
 });
+
+test('a file given with a message is read back by its upload name, whatever its type: whole up to 50 MB, or as the file panel previews it', async () => {
+  const env = await environment({ accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n` });
+  try {
+    const html = '<!doctype html><script>alert(1)</script><p>报告</p>';
+    const page = (await env.upload('web', '报告.html', Buffer.from(html))).body;
+    const name = encodeURIComponent(page.path.split('/').pop());
+    const whole = (await env.get('projects/web/uploads/' + name)).body;
+    assert.deepEqual([whole.name, whole.size, Buffer.from(whole.data, 'base64').toString(), whole.mime], [page.path.split('/').pop(), Buffer.byteLength(html), html, '']);
+    // The preview is the file panel's: text as it is (nothing is rendered by the backend), a binary file only named.
+    const shown = (await env.get('projects/web/uploads/' + name + '?preview=1')).body;
+    assert.deepEqual([shown.kind, shown.content], ['text', html]);
+    const pdf = (await env.upload('web', 'scan.pdf', Buffer.from([0x25, 0x50, 0x44, 0x46, 0, 1]))).body;
+    assert.equal((await env.get('projects/web/uploads/' + pdf.path.split('/').pop() + '?preview=1')).body.kind, 'binary');
+    // An image still comes with its type (the thumbnails' read).
+    const png = (await env.upload('web', 'a.png', Buffer.from('89504e470d0a1a0a', 'hex'))).body;
+    assert.equal((await env.get('projects/web/uploads/' + png.path.split('/').pop())).body.mime, 'image/png');
+
+    // Over 50 MB it is refused with the reason; a missing one or a name that is not an upload's is refused too.
+    const directory = join(env.project, '.coderfleet-uploads');
+    writeFileSync(join(directory, '0123456789abcdef-big.bin'), Buffer.alloc(50 * 1024 * 1024 + 1));
+    const big = await env.get('projects/web/uploads/0123456789abcdef-big.bin');
+    assert.deepEqual([big.status, big.body.error], [413, '文件超过 50 MB，请在项目目录里直接打开']);
+    assert.equal((await env.get('projects/web/uploads/0123456789abcdef-gone.txt')).status, 404);
+    assert.equal((await env.get('projects/web/uploads/' + encodeURIComponent('0123456789abcdef-../../secret.txt'))).status, 400);
+    assert.equal((await env.get('projects/web/uploads/README.md')).status, 404, 'not an upload name: no such route');
+    // A link inside the uploads that leaves them is not followed.
+    writeFileSync(join(env.root, 'secret.txt'), 'outside');
+    symlinkSync(join(env.root, 'secret.txt'), join(directory, '0123456789abcdef-leak.txt'));
+    assert.equal((await env.get('projects/web/uploads/0123456789abcdef-leak.txt')).status, 403);
+    assert.equal((await env.get('projects/web/uploads/0123456789abcdef-leak.txt?preview=1')).status, 403);
+
+    // 领航's own uploads read the same way.
+    const notes = (await env.upload(null, 'notes.txt', Buffer.from('给领航的'))).body;
+    const lead = (await env.get('lead/uploads/' + encodeURIComponent(notes.path.split('/').pop()) + '?preview=1')).body;
+    assert.deepEqual([lead.kind, lead.content], ['text', '给领航的']);
+  } finally { await env.close(); }
+});

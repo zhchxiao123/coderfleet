@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, Notification, safeStorage, shell, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, shell, type IpcMainInvokeEvent } from 'electron';
 import { findBundle, freePort, install, probe, Tunnel, validateTarget, type SshTarget } from './remote.js';
 import { atomicJSON, LOCAL_HOSTS, localUrl, message, readConfig, record, text } from './state.js';
 import { BUILD_ID, VERSION } from './version.js';
@@ -423,6 +423,13 @@ function register(): void {
     const result = await dialog.showOpenDialog(current, { title: '选择项目目录', properties: ['openDirectory', 'createDirectory'] });
     return result.canceled ? null : result.filePaths[0] ?? null;
   });
+  // An image of a message copied as an image (not as its address): the renderer sends it as a PNG data URL.
+  ipcMain.handle('clipboard:image', async (event, url: unknown) => {
+    guard(event);
+    const png = typeof url === 'string' ? /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(url)?.[1] : undefined;
+    if (!png) throw new Error('这张图片复制不了');
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([Buffer.from(png, 'base64')], { type: 'image/png' }) })]);
+  });
   ipcMain.handle('backends:setupLocal', event => {
     guard(event);
     return setupLocal();
@@ -444,6 +451,19 @@ async function createWindow(): Promise<void> {
   };
   mainWindow.webContents.setWindowOpenHandler(({ url }) => { openInBrowser(url); return { action: 'deny' }; });
   mainWindow.webContents.on('will-navigate', (event, url) => { event.preventDefault(); openInBrowser(url); });
+  // A frame inside the page (an HTML file's preview) shows only what it was given: it never goes to another address.
+  mainWindow.webContents.on('will-frame-navigate', event => {
+    if (!event.isMainFrame && !/^about:(srcdoc|blank)$/.test(event.url)) event.preventDefault();
+  });
+  // Right-click: a conversation's messages have the App's own menu (core.js CF.contextMenu); a text box gets cut, copy and paste,
+  // and selected text elsewhere gets copy.
+  mainWindow.webContents.on('context-menu', (_event, params) => {
+    const items: Electron.MenuItemConstructorOptions[] = params.isEditable
+      ? [{ role: 'cut', label: '剪切', enabled: params.editFlags.canCut }, { role: 'copy', label: '复制', enabled: params.editFlags.canCopy },
+        { role: 'paste', label: '粘贴', enabled: params.editFlags.canPaste }, { type: 'separator' }, { role: 'selectAll', label: '全选' }]
+      : params.selectionText.trim() ? [{ role: 'copy', label: '复制' }] : [];
+    if (items.length && mainWindow) Menu.buildFromTemplate(items).popup({ window: mainWindow });
+  });
   mainWindow.once('closed', () => { mainWindow = undefined; });
   await mainWindow.loadFile(uiPath);
 }

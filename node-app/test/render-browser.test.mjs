@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import { promisify } from 'node:util';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -43,11 +45,11 @@ const BROKEN = '前一段正文。\n\n```mermaid\nflowchart LR\n    A --> \n    
 const PLAIN = '```js\nconst price = "$5 and $x$";\n```\n\n行内 `$y$`，公式 $m = \\min(a, b)$，块\n$$M \\le 3m + 1$$';
 
 /** The page: the App's scripts in order, then the check below (or [script]), which leaves its findings in <pre id="result">. */
-function page(dir, script = check) {
+function page(dir, script = check, extra = []) {
   const csp = /<meta http-equiv="Content-Security-Policy"[^>]*>/.exec(readFileSync(join(ui, 'index.html'), 'utf8'))[0];
   writeFileSync(join(dir, 'cases.js'), `window.CASES = ${JSON.stringify({ SEQUENCE_REPLY, FLOWCHART, WIDE, HOSTILE, BROKEN, PLAIN })};`);
   writeFileSync(join(dir, 'check.js'), `(${script})();`);
-  const scripts = ['vendor/katex/katex.min.js', 'js/core.js', 'js/markdown.js', 'js/diagram.js', 'js/stream.js'];
+  const scripts = ['vendor/katex/katex.min.js', 'js/core.js', 'js/markdown.js', 'js/diagram.js', 'js/stream.js', ...extra];
   writeFileSync(join(dir, 'page.html'), `<!DOCTYPE html><html><head><meta charset="utf-8">${csp}
 <base href="${pathToFileURL(ui).href}">
 <link rel="stylesheet" href="vendor/katex/katex.min.css"><link rel="stylesheet" href="theme.css">
@@ -348,4 +350,97 @@ test('diagnostic: which step a CSP violation comes in on (inert parse, or the Ap
     for (const item of result.steps) t.diagnostic('csp-probe: ' + item.name + ' → ' + (item.violations.length ? item.violations.join('; ') : 'no violation') + (item.error ? ' (step error: ' + item.error + ')' : ''));
     t.diagnostic('csp-probe: handler ran: ' + (result.pwned !== null));
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+/**
+ * Runs in the page: an HTML file's preview (files.js htmlFrame) and the image viewer (core.js CF.viewImage), under the App's policy.
+ * The HTML tries everything it may not do, each aimed at the test's own server (`window.CASES.PORT`): run a script, load an image,
+ * a style sheet and a font, and send its frame to another address. Findings go to <pre id="result">.
+ */
+function previewProbe() {
+  const violations = [];
+  document.addEventListener('securitypolicyviolation', event => violations.push(event.violatedDirective + ' | ' + event.blockedURI));
+  window.addEventListener('message', event => { window.pwned = String(event.data); });
+  const port = window.CASES.PORT;
+  const at = path => 'http://127.0.0.1:' + port + '/' + path;
+  const html = '<!doctype html><html><head><link rel="stylesheet" href="' + at('style.css') + '">'
+    + '<style>@font-face { font-family: x; src: url(' + at('font.woff') + '); } body { font-family: x; background: url(' + at('bg.png') + '); }</style></head><body><h1>报告</h1>'
+    + '<script>parent.postMessage("script ran", "*"); fetch("' + at('fetch') + '");</script>'
+    + '<img src="' + at('img.png') + '" onerror="parent.postMessage(\'handler ran\', \'*\')">'
+    + '<iframe srcdoc="<p>inner</p>"></iframe><form action="' + at('form') + '"><button>go</button></form></body></html>';
+  const frame = CF.files.htmlFrame(html);
+  // A page that only sends its frame elsewhere (apart: once it has gone, nothing else of it could be seen trying).
+  const leaving = CF.files.htmlFrame('<meta http-equiv="refresh" content="0;url=' + at('refresh') + '"><p>bye</p>');
+  document.getElementById('out').append(frame, leaving);
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  setTimeout(() => {
+    // Right-click: on a message with part of it selected, on it with nothing selected, in a text box (the system's menu), on an image.
+    const rightClick = target => {
+      const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 });
+      target.dispatchEvent(event);
+      const menu = event.defaultPrevented ? [...document.querySelectorAll('.menu button')].map(button => button.querySelector('.menu-text').firstChild.textContent) : 'system';
+      document.querySelector('.menu')?.remove();
+      return menu;
+    };
+    const message = CF.h('div.user-msg', CF.userBubbleText('整条的话：第二句'));
+    const box = CF.h('textarea', '草稿');
+    document.getElementById('out').append(message, box);
+    const words = message.querySelector('.bubble').firstChild;
+    const range = document.createRange();
+    range.setStart(words, 0); range.setEnd(words, 4);
+    getSelection().removeAllRanges(); getSelection().addRange(range);
+    const menus = { selected: rightClick(message.querySelector('.bubble')), selection: String(getSelection()) };
+    getSelection().removeAllRanges();
+    Object.assign(menus, { whole: rightClick(message.querySelector('.bubble')), box: rightClick(box), page: rightClick(document.getElementById('result')) });
+    // The image viewer: zoom in twice, 还原 back to fitting.
+    const sheet = CF.viewImage(png, { name: 'a.png' });
+    const img = sheet.dialog.querySelector('img.preview-full');
+    const buttons = [...sheet.dialog.querySelectorAll('.zoom-tools button')];
+    const level = () => sheet.dialog.querySelector('.zoom-level').textContent;
+    const shown = [level()];
+    buttons.find(button => button.textContent === '+').click(); buttons.find(button => button.textContent === '+').click();
+    shown.push(level(), img.style.transform);
+    buttons.find(button => button.textContent === '还原').click();
+    shown.push(level(), img.style.transform);
+    const foot = [...sheet.dialog.querySelectorAll('.sheet-foot > .btn')].map(button => button.textContent);
+    menus.image = rightClick(img);
+    document.getElementById('result').textContent = JSON.stringify({
+      sandbox: frame.getAttribute('sandbox'), policy: /^<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(frame.srcdoc)?.[1] ?? null,
+      // A frame that drew its document holds the inner frame it has (window.length is readable across origins); one sent away would not.
+      drawn: frame.contentWindow?.length ?? -1, pwned: window.pwned ?? null, violations, viewer: { shown, foot }, menus,
+    });
+  }, 3000);
+}
+
+test('in a real Chromium: an HTML file\'s preview runs nothing, loads nothing and stays put; the image viewer zooms and 还原s; the right-click menu copies', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, async () => {
+  const hits = [];
+  const server = createServer((request, response) => { hits.push(request.url); response.end('x'); });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const dir = mkdtempSync(join(tmpdir(), 'cf-render-html-'));
+  try {
+    writeFileSync(join(dir, 'port.js'), `window.CASES = { PORT: ${server.address().port} };`);
+    const file = page(dir, previewProbe, ['js/files.js', pathToFileURL(join(dir, 'port.js')).href]);
+    const { stdout: dom } = await promisify(execFile)(binary, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--window-size=900,1200',
+      '--virtual-time-budget=20000', '--dump-dom', pathToFileURL(file).href], { encoding: 'utf8', timeout: 110000 });
+    const json = /<pre id="result">([\s\S]*?)<\/pre>/.exec(dom)?.[1];
+    assert.ok(json, 'the page left no result');
+    const result = JSON.parse(json.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+    // Isolated: no allowance at all, and a policy of its own that loads nothing.
+    assert.equal(result.sandbox, '');
+    assert.equal(result.policy, "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:");
+    // Drawn, and nothing of it ran, loaded or went anywhere: the server heard nothing.
+    assert.equal(result.pwned, null);
+    assert.deepEqual(hits, []);
+    assert.equal(result.drawn, 1, JSON.stringify(result));
+    // At most the App's own policy refusing the frame's way out (the refresh, also stopped by the sandbox itself); nothing else of it was refused.
+    assert.ok(result.violations.every(item => /^frame-src \| http:\/\/127\.0\.0\.1:\d+\/refresh$/.test(item)), JSON.stringify(result.violations));
+    // The viewer: 100% → zoomed → 还原 back to 100% and in place; copy and save offered.
+    assert.deepEqual(result.viewer.shown, ['100%', '156%', 'translate(0px, 0px) scale(1.5625)', '100%', 'translate(0px, 0px) scale(1)']);
+    assert.deepEqual(result.viewer.foot, ['复制图片', '保存']);
+    // The right-click menu: copy what is selected or the whole message; an image itself; a text box and the rest of the page keep the system's.
+    assert.deepEqual(result.menus, { selected: ['复制', '复制整条消息'], selection: '整条的话', whole: ['复制整条消息'], box: 'system', image: ['复制图片', '保存图片'], page: 'system' });
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
