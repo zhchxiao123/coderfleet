@@ -360,11 +360,11 @@ class UserMessage extends StatelessWidget {
                   ? Thumb(path: path, cache: cache, size: images.where(isImageUpload).length == 1 ? 180 : 96)
                   : FileChip(name: uploadName(path), onTap: () => openUpload(context, cache.client, cache.projectId, path)),
           ])),
-        // The words, with the button that copies them whole beside the bubble (on its left, as on the desktop); a long press on them
-        // selects some and offers 复制整条 too.
+        // The words; a long press selects some and offers 复制整条 too. The button that copies them whole goes right of the time under
+        // them (as under an answer); a message without a time has it beside the bubble, on its left.
         if (text.isNotEmpty)
           Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
-            CopyButton(text: text),
+            if (time == null) CopyButton(text: text),
             ConstrainedBox(
               constraints: BoxConstraints(maxWidth: width),
               child: Container(
@@ -379,10 +379,14 @@ class UserMessage extends StatelessWidget {
           // The time at the line's end: the line gives way (its name is cut), the time never.
           Row(mainAxisSize: MainAxisSize.min, children: [
             Flexible(child: footer!),
-            if (time != null) Padding(padding: const EdgeInsets.only(right: 14), child: MessageTime(time!)),
+            if (time != null) Padding(padding: EdgeInsets.only(right: text.isEmpty ? 14 : 4), child: MessageTime(time!)),
+            if (time != null && text.isNotEmpty) Padding(padding: const EdgeInsets.only(right: 6), child: CopyButton(text: text, inLine: true)),
           ])
         else if (time != null)
-          Padding(padding: const EdgeInsets.only(top: 3, right: 6), child: MessageTime(time!)),
+          Padding(padding: const EdgeInsets.only(top: 3, right: 6), child: Row(mainAxisSize: MainAxisSize.min, children: [
+            MessageTime(time!),
+            if (text.isNotEmpty) Padding(padding: const EdgeInsets.only(left: 2), child: CopyButton(text: text, inLine: true)),
+          ])),
       ]),
     );
   }

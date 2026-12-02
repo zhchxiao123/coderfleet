@@ -449,7 +449,7 @@ const loadThread = () => {
   // Copying and a message's files, drawn as core.js draws them (the button holds only an icon, so it adds no words).
   CF.copyButton = (text, className = '.turn-action') => h('button' + className, { title: '复制' }, CF.icon('copy'));
   CF.wholeText = node => node;
-  CF.userBubbleText = text => h('div.bubble', text, CF.copyButton(text, '.msg-copy'));
+  CF.userWords = (text, time) => { const copy = CF.copyButton(text, '.turn-action.msg-copy'); if (time) time.append(copy); return h('div.bubble', text, time ? null : copy); };
   CF.uploadList = (projectId, paths) => paths.map(path => CF.isImageUpload(path) ? CF.uploadThumb(projectId, path) : CF.fileChip(CF.uploadName(path), CF.uploadSize(path)));
   runInNewContext(readFileSync(new URL('../ui/js/lead.js', import.meta.url), 'utf8'), { window: { CF }, document });
   CF.api = async (method, path, body) => { calls.push(JSON.parse(JSON.stringify([method, path, body]))); return {}; };

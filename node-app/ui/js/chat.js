@@ -343,11 +343,12 @@
    * it kept, or one that cannot be read, has no such line.
    */
   function userBubble(projectId, text, images, label, at) {
+    const time = CF.messageTime(at);
     return h('div.user-msg',
       label ? h('div.user-label', label) : null,
       images?.length ? h('div.user-images', CF.uploadList(projectId, images)) : null,
-      text ? CF.userBubbleText(text) : null,
-      CF.messageTime(at));
+      text ? CF.userWords(text, time) : null,
+      time);
   }
 
   /** The words of a finished answer as shown: a block shown translated is copied translated (as on the phone). */

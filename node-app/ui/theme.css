@@ -1691,28 +1691,36 @@ textarea.tb-editor { width: 100%; min-height: 140px; font-family: var(--mono); f
 .tb-who-empty { padding: 14px 10px; color: var(--text-3); font-size: 12.5px; }
 textarea.tb-brief { min-height: 160px; }
 
-/* Copying a whole message (CF.copyButton): the user's beside their bubble on the left, faint until the pointer is on the message;
-   a 领航 reply's after its time, as under a conversation's answer (.turn-actions). */
+/* Copying a whole message (CF.copyButton): right of the message's time, for the user's words as for 领航's reply and a conversation's
+   answer (.turn-actions); a message without a time has it beside its bubble, on the left. Faint until the pointer is on the message. */
+.msg-time:has(> .msg-copy) { display: flex; align-items: center; gap: 2px; }
+.msg-time > .msg-copy { width: 22px; height: 22px; opacity: 0.55; }
+.user-msg:hover .msg-copy, .lead-msg:hover .msg-copy, .msg-copy:hover, .msg-copy:focus-visible { opacity: 1; }
 .user-msg .bubble { position: relative; }
-.bubble > .msg-copy { position: absolute; right: calc(100% + 6px); bottom: 3px; width: 26px; height: 26px; display: grid; place-items: center; border: 0; border-radius: 7px; background: none; color: var(--text-3); opacity: 0.45; transition: opacity 0.15s; }
-.user-msg:hover .msg-copy, .msg-copy:focus-visible { opacity: 1; }
-.bubble > .msg-copy:hover { background: var(--hover); color: var(--text); }
-.msg-time > .reply-copy { width: 22px; height: 22px; margin-left: 4px; vertical-align: middle; opacity: 0.55; }
-.msg-time > .reply-copy:hover, .assistant > .reply-copy:hover { opacity: 1; }
-.assistant > .reply-copy { width: 22px; height: 22px; opacity: 0.55; }
+.bubble > .msg-copy { position: absolute; right: calc(100% + 6px); bottom: 3px; width: 26px; height: 26px; opacity: 0.45; }
+.assistant > .msg-copy { width: 22px; height: 22px; opacity: 0.55; }
 
 /* A file given with a message opens like a sent file's card. */
 button.file-chip.openable { border: 0; cursor: pointer; font: inherit; color: inherit; }
 button.file-chip.openable:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
 
-/* The image viewer (CF.viewImage): zoomed, the image moves inside its stage; 还原 fits it again. */
-.image-viewer { display: grid; }
-.image-stage { overflow: hidden; display: grid; place-items: center; min-height: 200px; max-height: calc(100vh - 220px); border-radius: 10px; background: var(--fill); touch-action: none; }
-.image-stage img.preview-full { transform-origin: center; transition: transform 0.08s; user-select: none; }
-.image-stage.zoomed { cursor: grab; }
-.image-stage.zoomed:active { cursor: grabbing; }
-.zoom-tools { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; }
-.zoom-level { min-width: 44px; text-align: center; font-size: 12.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+/* The image viewer (CF.viewImage): over the whole App window; zoomed, the image moves anywhere in it; 还原 fits it again. */
+dialog.lightbox { width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: rgba(8, 10, 14, 0.92); color: #fff; overflow: hidden; }
+dialog.lightbox::backdrop { background: transparent; }
+.lightbox-stage { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; touch-action: none; }
+.lightbox-image { max-width: calc(100vw - 48px); max-height: calc(100vh - 104px); transform-origin: center; transition: transform 0.08s; user-select: none; border-radius: 4px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); }
+.lightbox-stage.zoomed { cursor: grab; }
+.lightbox-stage.zoomed:active { cursor: grabbing; }
+.lightbox-bar { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 12px; padding: 12px 16px; background: linear-gradient(rgba(8, 10, 14, 0.75), rgba(8, 10, 14, 0)); pointer-events: none; }
+.lightbox-bar > * { pointer-events: auto; }
+.lightbox-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; opacity: 0.85; }
+.lightbox-actions { display: inline-flex; align-items: center; gap: 6px; }
+.lightbox .btn { background: rgba(255, 255, 255, 0.12); color: #fff; border-color: transparent; box-shadow: none; }
+.lightbox .btn:hover { background: rgba(255, 255, 255, 0.22); }
+.lightbox .icon-btn { color: #fff; }
+.lightbox .icon-btn:hover { background: rgba(255, 255, 255, 0.18); }
+.zoom-tools { display: inline-flex; align-items: center; gap: 6px; }
+.zoom-level { min-width: 44px; text-align: center; font-size: 12.5px; color: rgba(255, 255, 255, 0.8); font-variant-numeric: tabular-nums; }
 .file-image { display: block; margin: 0 auto; cursor: zoom-in; }
 
 /* An HTML file: its source, or (预览) drawn in a frame that runs nothing (files.js htmlFrame). */
