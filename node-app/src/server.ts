@@ -29,8 +29,9 @@ import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFi
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
 import { active, identifier, message, readConfig, record, text, type Conversation, type Turn } from './state.js';
+import { offered, SLASH_TYPES, SlashCommands, slashName, slashRefusal } from './slash.js';
 import { WorkspaceStore } from './store.js';
-import { AUTO_KEEPS_FIXED_RULES, chatSupported, claudeModels, TaskRunner, type ModelChoice } from './tasks.js';
+import { AUTO_KEEPS_FIXED_RULES, chatSupported, claudeModels, EFFORTS, TaskRunner, type ModelChoice } from './tasks.js';
 import { Terminals } from './terminal.js';
 import { NoContainerError, UsageTracker, usageSupported } from './usage.js';
 import { BUILD_ID, VERSION } from './version.js';
@@ -163,7 +164,7 @@ type Handler = (request: IncomingMessage, params: string[], url: URL) => Promise
  * backend's main token, which stays on the computer.
  */
 const DEVICE_ROUTES: readonly [string, RegExp][] = [
-  ['GET', /^health$/], ['GET', /^device$/], ['GET', /^projects$/], ['GET', /^projects\/[\w.-]+\/models$/],
+  ['GET', /^health$/], ['GET', /^device$/], ['GET', /^projects$/], ['GET', /^projects\/[\w.-]+\/(models|commands)$/],
   ['GET', /^conversations$/], ['GET', /^conversations\/changes$/], ['POST', /^conversations$/], ['PUT', /^conversations\/[\w-]+$/],
   ['GET', /^conversations\/[\w-]+\/(turns|changes|follow-ups)$/], ['POST', /^conversations\/[\w-]+\/(turns|fork)$/],
   ['DELETE', /^conversations\/[\w-]+\/follow-ups\/[\w-]+$/],
@@ -311,6 +312,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   };
   const turnsOf = (conversationId: string): Turn[] => store.turns(conversationId);
   const followUps = new FollowUps(config.stateDirectory);
+  const slashCommands = new SlashCommands(config.stateDirectory);
+  runner.onCommands = (turn, commands) => { if (turn.account) slashCommands.save(turn.account, turn.projectId, commands); };
   const jobs = new Jobs(config.stateDirectory, config.dockerPath);
   const schedules = new Schedules(config.stateDirectory);
   const taskboard = new TaskBoard(config.stateDirectory);
@@ -615,7 +618,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // after that tells the agent so.
     const last = jobs.get(conversation.id);
     const job = last && jobOpen(last) ? last : undefined;
-    const moved = last && !job && !turns.some(turn => turn.createdAt > (last.closedAt ?? '')) ? closedNote(last) : '';
+    // A slash command takes no text before it (slash.ts), so the note waits for the first message that is not one.
+    const slash = SLASH_TYPES.has(target.account.type) && Boolean(slashName(input.text));
+    const moved = last && !job && !turns.some(turn => turn.createdAt > (last.closedAt ?? '') && !slashName(turn.prompt)) ? closedNote(last) : '';
     if (turns.some(active)) throw new HttpError(409, 'A turn in this conversation is still active');
     if (turns.some(turn => turn.status === 'queued')) throw new HttpError(409, '这个对话还有原服务排队中的任务');
     let resume = authorSession(conversation, turns);
@@ -630,7 +635,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const turn: Turn = {
       id: randomUUID().replaceAll('-', '').slice(0, 12), origin: 'node', conversationId: conversation.id, projectId: conversation.projectId,
       account: target.account.name, type: target.account.type, prompt: input.text, images: input.images, auto: input.auto || Boolean(job),
-      requestedModel: input.model || (fork && !conversation.nativeSessionId ? fork.model : ''), createdAt: new Date().toISOString(), resumeId: resume,
+      requestedModel: input.model || (fork && !conversation.nativeSessionId ? fork.model : ''), ...(input.effort ? { requestedEffort: input.effort } : {}), createdAt: new Date().toISOString(), resumeId: resume,
       status: 'starting', answer: '', tools: [], blocks: [], ...(forkAt ? { forkAt } : {}),
       // A message that waited in the queue keeps when it was sent; the turn's own time is when it started.
       ...(input.sentAt && Number.isFinite(Date.parse(input.sentAt)) ? { sentAt: input.sentAt } : {}), ...(by.checkRound ? { checkRound: by.checkRound } : {}), ...(by.role ? { role: by.role } : {}),
@@ -644,7 +649,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       // The user speaking starts the count of rounds again.
       jobs.patch(conversation.id, ['working', 'waiting', 'review'], { state: 'working', phase: undefined, reason: undefined, error: undefined, mergeError: undefined, ...(by.role === 'accept' ? { accepting: true } : {}), ...(system ? {} : { round: 0, review: undefined }) });
     }
-    await runner.launch(turn, job ? { cwd: job.directory, preamble: by.jobStart ? preamble(job, turns.length > 0) : '' } : by.answer ? { preamble: ANSWER_NOTE } : moved ? { preamble: moved } : {});
+    // Only after a message of the user's own does the agent guess their next one (not after the service's check and review rounds).
+    const suggestions = !system;
+    await runner.launch(turn, job ? { cwd: job.directory, preamble: by.jobStart ? preamble(job, turns.length > 0) : '', suggestions } : slash ? { suggestions } : by.answer ? { preamble: ANSWER_NOTE, suggestions } : moved ? { preamble: moved, suggestions } : { suggestions });
     // A task's brief now runs (also one that waited as a follow-up): its task, if still 待开始, is 进行中.
     dispatchStarted(dispatchOfPrompt(turn.prompt));
     return turn;
@@ -721,25 +728,37 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    * A message to a conversation: a new turn when nothing runs; into the running turn when its agent
    * takes messages mid-turn (Claude); otherwise queued as the next turn.
    */
-  const sendMessage = async (conversation: Conversation, input: { prompt: string; model: string; images: string[]; auto: boolean; job: boolean; answer?: boolean }):
+  const sendMessage = async (conversation: Conversation, input: { prompt: string; model: string; effort?: string; images: string[]; auto: boolean; job: boolean; answer?: boolean }):
   Promise<{ delivered: 'turn' | 'message'; turn: Record<string, unknown> } | { delivered: 'queued'; followUp: FollowUp }> => {
     const { prompt, model, images } = input;
     // Writing in an archived conversation brings it back to the list.
     if (conversation.archived && (prompt || images.length)) store.setArchived(conversation.id, false);
     if ((!prompt && !images.length) || prompt.length > 60_000 || model.length > 180) throw new HttpError(400, 'Invalid prompt or model');
-    const message_ = { text: prompt, images, auto: input.auto, model };
+    // 思考强度: one of Claude Code's levels, for an account whose agent takes one. Anything else is refused, never dropped.
+    const effort = input.effort ?? '';
+    if (effort && !EFFORTS.some(level => level.id === effort)) throw new HttpError(400, 'Invalid effort');
+    if (effort && conversationProject(conversation).account.type !== 'claude') throw new HttpError(400, '这个账号不能选思考强度');
+    const message_ = { text: prompt, images, auto: input.auto, model, ...(effort ? { effort } : {}) };
     const running = turnsOf(conversation.id).find(active);
     // { job: true }: 做完为止. This message opens a worktree and branch for the conversation,
     // new or already going (its agent session is resumed there), also after an earlier job of
     // it was closed. While a job is open the message just goes to it.
     const last = jobs.get(conversation.id);
-    if (input.job && !(last && jobOpen(last))) {
+    const jobStart = input.job && !(last && jobOpen(last));
+    // Claude Code's slash commands: refused here, for every sender, when Claude Code would not run it as one.
+    const slash = SLASH_TYPES.has(conversationProject(conversation).account.type) && Boolean(slashName(prompt));
+    if (slash) {
+      const refusal = slashRefusal(prompt, { images: images.length, jobStart });
+      if (refusal) throw new HttpError(400, refusal);
+    }
+    if (jobStart) {
       if (running) throw new HttpError(409, '等这一轮结束，再开「做完为止」');
       return { delivered: 'turn', turn: publicTurn(await startJob(conversation, message_)) };
     }
     if (!running) return { delivered: 'turn', turn: publicTurn(await startTurn(conversation, message_, input.answer ? { answer: true } : {})) };
     // A reviewer's turn takes no messages: what the user says waits for the author.
-    if (running.role !== 'review' && running.controlReady && running.capabilities?.includes('message') && !running.cancelRequested) {
+    // A slash command is never put into a running answer: it waits and runs as a turn of its own.
+    if (!slash && running.role !== 'review' && running.controlReady && running.capabilities?.includes('message') && !running.cancelRequested) {
       try {
         await runner.message(running, { text: prompt, images });
         titles.observeMessage(running, prompt, randomUUID());
@@ -1431,6 +1450,14 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return { terminalId: await terminals.shell(project(name as string).name, cols, rows) };
     }],
     // ?account=: the models of that account of the project (default: the one new conversations start with).
+    // The slash commands a composer offers for one of the project's accounts (`account` empty: the one
+    // new conversations start with): what that account's last turn in the project reported. Empty for
+    // agents without slash commands, and before the account's first turn there.
+    ['GET', /^projects\/([\w.-]+)\/commands$/, async (_request, [name], url) => {
+      const target = chatProject(name as string, url.searchParams.get('account') ?? undefined);
+      if (!target) throw new HttpError(404, '项目不支持对话');
+      return SLASH_TYPES.has(target.account.type) ? offered(slashCommands.list(target.account.name, target.name)) : [];
+    }],
     ['GET', /^projects\/([\w-]+)\/models$/, async (_request, [name], url) => {
       const target = chatProject(name as string, url.searchParams.get('account') ?? undefined);
       if (!target) throw new HttpError(404, '项目不支持对话');
@@ -1637,7 +1664,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const conversation = store.conversation(identifier(id));
       if (!conversation) throw new HttpError(404, 'Conversation not found');
       const input = await body(request);
-      return sendMessage(conversation, { prompt: text(input.prompt).trim(), model: text(input.model).trim(), images: uploads(conversation.projectId, input.images), auto: input.auto === true, job: input.job === true });
+      return sendMessage(conversation, { prompt: text(input.prompt).trim(), model: text(input.model).trim(), effort: text(input.effort).trim(), images: uploads(conversation.projectId, input.images), auto: input.auto === true, job: input.job === true });
     }],
     // 做完为止: the job of a conversation, what it changed, and its two endings (accept: the agent is asked to merge).
     ['GET', /^jobs$/, async () => jobs.list().map(job => ({ ...job, conversation: store.conversation(job.conversationId)?.name ?? '' }))],

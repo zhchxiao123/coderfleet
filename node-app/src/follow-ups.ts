@@ -14,6 +14,8 @@ export interface FollowUp {
   readonly images: string[];
   readonly auto: boolean;
   readonly model: string;
+  /** 思考强度 the message was sent with ('' or absent: the model's default). */
+  readonly effort?: string;
   readonly createdAt: string;
 }
 
@@ -32,7 +34,7 @@ export class FollowUps {
       const raw = record(JSON.parse(readFileSync(this.path, 'utf8')));
       return Object.fromEntries(Object.entries(raw).map(([conversation, items]) => [conversation, entries(items).map(item => ({
         id: text(item.id), text: text(item.text), images: Array.isArray(item.images) ? item.images.filter((value): value is string => typeof value === 'string') : [],
-        auto: item.auto === true, model: text(item.model), createdAt: text(item.createdAt),
+        auto: item.auto === true, model: text(item.model), ...(text(item.effort) ? { effort: text(item.effort) } : {}), createdAt: text(item.createdAt),
       }))]));
     } catch { return {}; }
   }

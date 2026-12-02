@@ -182,6 +182,85 @@ void main() {
     expect(Turn.fromJson({'id': 't', 'sentAt': 'nope'}).sentAt, isNull);
   });
 
+  testWidgets('typing / lists the slash commands the backend offers; a tap writes the name, sending sends it as typed', (tester) async {
+    final backend = FakeBackend()..seedDemo();
+    backend.commands.addAll([
+      {'name': 'compact', 'description': 'Free up context', 'argumentHint': '[instructions]'},
+      {'name': 'context', 'description': 'Show context usage', 'argumentHint': ''},
+      {'name': 'code-review', 'description': 'Review the diff', 'argumentHint': ''},
+    ]);
+    await pumpApp(tester, backend);
+    await tester.tap(find.byTooltip('新对话'));
+    await settle(tester, 3);
+    await tester.tap(find.text('coderfleet').last);
+    await settle(tester, 3);
+    expect(find.byKey(const ValueKey('slashCommands')), findsNothing);
+
+    await tester.enterText(find.byType(TextField), '/');
+    await settle(tester, 2);
+    expect(find.text('/compact [instructions]'), findsOneWidget);
+    expect(find.text('/code-review'), findsOneWidget);
+    // Names starting with what is typed come first; the rest drop out.
+    await tester.enterText(find.byType(TextField), '/cont');
+    await tester.pump();
+    expect(find.text('/context'), findsOneWidget);
+    expect(find.text('/compact [instructions]'), findsNothing);
+    await tester.tap(find.text('/context'));
+    await tester.pump();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '/context ');
+    // With the name written out the list is gone; ordinary text never opens it.
+    expect(find.byKey(const ValueKey('slashCommands')), findsNothing);
+    await tester.enterText(find.byType(TextField), 'see /context');
+    await tester.pump();
+    expect(find.byKey(const ValueKey('slashCommands')), findsNothing);
+
+    await tester.enterText(find.byType(TextField), '/context');
+    await tester.pump();
+    await tester.tap(find.byTooltip('发送'));
+    await settle(tester, 2);
+    final sent = backend.requests.where((item) => item['method'] == 'POST' && item['path'].toString().endsWith('/turns')).map((item) => item['body']['prompt']).toList();
+    expect(sent, ['/context']);
+    await teardown(tester);
+  });
+
+  testWidgets('思考强度 is offered for a model that lists levels and sent with the message; the next-message guess fills the box on a tap', (tester) async {
+    final backend = FakeBackend()..seedDemo();
+    backend.suggestion = 'run the tests';
+    await pumpApp(tester, backend);
+    await tester.tap(find.byTooltip('新对话'));
+    await settle(tester, 3);
+    await tester.tap(find.text('coderfleet').last);
+    await settle(tester, 3);
+    // The default model here lists no levels: nothing to pick.
+    expect(find.byTooltip('思考强度'), findsNothing);
+    await tester.tap(find.text('默认模型'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Opus').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('思考强度'));
+    await tester.pumpAndSettle();
+    expect(find.text('思考：默认'), findsOneWidget);
+    await tester.tap(find.text('思考：高'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'hello');
+    await tester.pump();
+    await tester.tap(find.byTooltip('发送'));
+    await settle(tester, 2);
+    final body = backend.requests.lastWhere((item) => item['method'] == 'POST' && item['path'].toString().endsWith('/turns'))['body'] as Map;
+    expect([body['model'], body['effort']], ['opus', 'high']);
+    // While the answer runs there is no guess; once it is done the guess sits above the box.
+    expect(find.byKey(const ValueKey('suggestion')), findsNothing);
+    await settle(tester, 10);
+    expect(find.text('echo:hello'), findsOneWidget);
+    expect(find.text('run the tests'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('suggestion')));
+    await tester.pump();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'run the tests');
+    expect(find.byKey(const ValueKey('suggestion')), findsNothing);
+    await teardown(tester);
+  });
+
   testWidgets('a project with several accounts asks which one the new conversation is with', (tester) async {
     final backend = FakeBackend()..seedDemo();
     backend.projects.first.addAll({'defaultAccount': 'claude-work', 'accounts': [

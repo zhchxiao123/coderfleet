@@ -44,9 +44,23 @@ class Project {
   String label(String? accountName) => account(accounts.length > 1 ? accountName : null)?.typeLabel ?? typeLabel;
 }
 
-class ModelOption {
-  ModelOption(this.id, this.label);
+/// A slash command of the conversation's agent (Claude Code), as the backend lists it.
+class SlashCommand {
+  SlashCommand(this.name, this.description, this.argumentHint);
+  final String name, description, argumentHint;
+}
+
+/// A 思考强度 level, named by the backend.
+class EffortLevel {
+  EffortLevel(this.id, this.label);
   final String id, label;
+}
+
+class ModelOption {
+  ModelOption(this.id, this.label, {this.efforts = const []});
+  final String id, label;
+  /// The 思考强度 levels this model takes, lowest first (empty: it has none).
+  final List<EffortLevel> efforts;
 }
 
 class Conversation {
@@ -165,7 +179,7 @@ class Turn {
   Turn({
     required this.id, required this.prompt, required this.images, required this.status, required this.answer, required this.tools,
     required this.blocks, required this.permission, required this.error, required this.capabilities, required this.controlReady,
-    required this.inherited, required this.auto, this.type = '', this.sessionId = '', this.conversationId = '', this.requestedModel = '', this.stopping = false, this.createdAt, this.sentAt, this.finishedAt,
+    required this.inherited, required this.auto, this.type = '', this.sessionId = '', this.conversationId = '', this.requestedModel = '', this.requestedEffort = '', this.suggestion = '', this.stopping = false, this.createdAt, this.sentAt, this.finishedAt,
     this.checkRound = 0, this.role = '', this.account = '',
   });
   factory Turn.fromJson(Map<String, dynamic> json) {
@@ -185,12 +199,13 @@ class Turn {
       tools: tools, blocks: blocks, permission: json['permission'] is Map ? Permission.fromJson(_map(json['permission'])) : null,
       error: _text(json['error']), capabilities: _strings(json['capabilities']), controlReady: json['controlReady'] == true,
       inherited: json['inherited'] == true, auto: json['auto'] == true, type: _text(json['type']), sessionId: _text(json['sessionId']),
-      conversationId: _text(json['conversationId']), requestedModel: _text(json['requestedModel']), stopping: json['stopping'] == true, createdAt: DateTime.tryParse(_text(json['createdAt'])), sentAt: DateTime.tryParse(_text(json['sentAt'])), finishedAt: DateTime.tryParse(_text(json['finishedAt'])),
+      conversationId: _text(json['conversationId']), requestedModel: _text(json['requestedModel']), requestedEffort: _text(json['requestedEffort']), suggestion: _text(json['suggestion']), stopping: json['stopping'] == true, createdAt: DateTime.tryParse(_text(json['createdAt'])), sentAt: DateTime.tryParse(_text(json['sentAt'])), finishedAt: DateTime.tryParse(_text(json['finishedAt'])),
       checkRound: json['checkRound'] is int ? json['checkRound'] as int : 0, role: _text(json['role']), account: _text(json['account']),
     );
   }
   /// `requestedModel`: the model chosen when the message was sent ('' = the account's default).
-  final String id, prompt, status, answer, error, type, sessionId, conversationId, requestedModel;
+  /// `requestedEffort`: the 思考强度 chosen with it ('' = the model's default). `suggestion`: the agent's guess at the user's next message ('' = none).
+  final String id, prompt, status, answer, error, type, sessionId, conversationId, requestedModel, requestedEffort, suggestion;
   final DateTime? createdAt, finishedAt;
   /// When the user sent its message, when it waited in the queue before the turn started (else [createdAt] is that time).
   final DateTime? sentAt;

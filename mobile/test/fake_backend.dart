@@ -17,6 +17,10 @@ class FakeBackend {
   final List<Uri> queries = [];
   int _version = 0, _ids = 0;
 
+  /// The agent's guess at the next message, given with every turn that finishes ('' = none).
+  String suggestion = '';
+  /// Slash commands the backend lists for every project's account.
+  final commands = <Map<String, dynamic>>[];
   final projects = <Map<String, dynamic>>[
     {'id': 'coderfleet', 'name': 'coderfleet', 'type': 'claude', 'typeLabel': 'Claude Code', 'state': 'running', 'chat': true, 'active': true},
     {'id': 'reminis-app', 'name': 'reminis-app', 'type': 'codex', 'typeLabel': 'Codex CLI', 'state': 'running', 'chat': true, 'active': true},
@@ -102,6 +106,7 @@ class FakeBackend {
       pending.remove(entry.key);
       final answer = 'echo:${turn['prompt']}';
       turn..['status'] = 'done'..['answer'] = answer..['blocks'] = [{'kind': 'text', 'text': answer}]..['controlReady'] = false;
+      if (suggestion.isNotEmpty) turn['suggestion'] = suggestion;
       final conversation = conversations.firstWhere((item) => turns[item['id']]!.contains(turn));
       conversation['status'] = 'done';
       final queued = followUps[conversation['id']] ?? [];
@@ -150,7 +155,10 @@ class FakeBackend {
       case ('GET', ['projects']):
         return _json(projects);
       case ('GET', ['projects', final id, 'models']):
-        return _json(id == 'coderfleet' ? [{'id': 'opus', 'label': 'Opus'}, {'id': 'sonnet', 'label': 'Sonnet'}] : []);
+        // Opus takes 思考强度 levels; Sonnet (here) takes none.
+        return _json(id == 'coderfleet' ? [{'id': 'opus', 'label': 'Opus', 'efforts': [{'id': 'low', 'label': '低'}, {'id': 'high', 'label': '高'}]}, {'id': 'sonnet', 'label': 'Sonnet'}] : []);
+      case ('GET', ['projects', _, 'commands']):
+        return _json(commands);
       case ('GET', ['conversations', 'changes']):
         _advance();
         final limit = int.tryParse(request.url.queryParameters['limit'] ?? '') ?? conversations.length, q = request.url.queryParameters['q'] ?? '';
@@ -183,6 +191,7 @@ class FakeBackend {
         final running = turns[id]!.where((turn) => turn['status'] == 'running').firstOrNull;
         if (running == null) {
           final turn = _start(id, prompt, images, body['model'] as String? ?? '');
+          if (body['effort'] != null) turn['requestedEffort'] = body['effort'];
           final summary = conversations.firstWhere((item) => item['id'] == id);
           if (summary['name'] == '新对话') summary['name'] = prompt;
           return _json({'delivered': 'turn', 'turn': turn});

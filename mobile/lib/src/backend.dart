@@ -139,7 +139,14 @@ class BackendClient {
   Future<List<Project>> projects() async => parseList(await _call('GET', 'projects'), Project.fromJson);
 
   Future<List<ModelOption>> models(String projectId, {String? account}) async =>
-      parseList(await _call('GET', 'projects/${Uri.encodeComponent(projectId)}/models${account == null ? '' : '?account=${Uri.encodeQueryComponent(account)}'}'), (item) => ModelOption(item['id'] as String? ?? '', item['label'] as String? ?? ''));
+      parseList(await _call('GET', 'projects/${Uri.encodeComponent(projectId)}/models${account == null ? '' : '?account=${Uri.encodeQueryComponent(account)}'}'), (item) => ModelOption(item['id'] as String? ?? '', item['label'] as String? ?? '',
+          efforts: parseList(item['efforts'] ?? const [], (level) => EffortLevel(level['id'] as String? ?? '', level['label'] as String? ?? ''))));
+
+  /// The slash commands the composer offers for one of the project's accounts; the backend decides what is listed
+  /// (nothing for agents without slash commands, and nothing before the account's first turn in the project).
+  Future<List<SlashCommand>> commands(String projectId, {String? account}) async =>
+      parseList(await _call('GET', 'projects/${Uri.encodeComponent(projectId)}/commands${account == null ? '' : '?account=${Uri.encodeQueryComponent(account)}'}'),
+          (item) => SlashCommand(item['name'] as String? ?? '', item['description'] as String? ?? '', item['argumentHint'] as String? ?? ''));
 
   /// Long poll of the conversation list: returns null when nothing changed within [wait].
   /// Only the [limit] most recent conversations (matching [query], when given) come back; `total` counts all of them.
@@ -169,8 +176,9 @@ class BackendClient {
 
   Future<void> rename(String conversationId, String name) => _call('PUT', 'conversations/$conversationId', body: {'name': name});
 
-  Future<Delivery> send(String conversationId, {required String prompt, List<String> images = const [], String model = '', bool auto = false}) async {
-    final data = asMap(await _call('POST', 'conversations/$conversationId/turns', body: {'prompt': prompt, 'images': images, 'model': model, 'auto': auto}));
+  /// [effort]: the 思考强度 picked ('' = the model's default; only for a model that lists levels).
+  Future<Delivery> send(String conversationId, {required String prompt, List<String> images = const [], String model = '', String effort = '', bool auto = false}) async {
+    final data = asMap(await _call('POST', 'conversations/$conversationId/turns', body: {'prompt': prompt, 'images': images, 'model': model, if (effort.isNotEmpty) 'effort': effort, 'auto': auto}));
     return Delivery.values.firstWhere((item) => item.name == data['delivered'], orElse: () => Delivery.turn);
   }
 

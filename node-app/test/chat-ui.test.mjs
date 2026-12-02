@@ -143,3 +143,15 @@ test('every message can be copied whole from a button: the user\'s beside their 
   await click(chip);
   assert.deepEqual(opened, [['app', '/workspace/.coderfleet-uploads/0123456789abcdef-notes.pdf']]);
 });
+
+test('the slash command list: names starting with what is typed come first, then names containing it', () => {
+  const CF = load();
+  const list = ['code-review', 'compact', 'context', 'security-review', 'usage'].map(name => ({ name, description: '', argumentHint: '' }));
+  // (Copied into this realm's array: the list comes out of the App's own context.)
+  const names = token => Array.from(CF.chat.slashMatches(list, token), item => item.name);
+  assert.deepEqual(names(''), ['code-review', 'compact', 'context', 'security-review', 'usage']);
+  assert.deepEqual(names('co'), ['code-review', 'compact', 'context']);
+  assert.deepEqual(names('Re'), ['code-review', 'security-review']);
+  assert.deepEqual(names('con'), ['context']);
+  assert.deepEqual(names('zzz'), []);
+});

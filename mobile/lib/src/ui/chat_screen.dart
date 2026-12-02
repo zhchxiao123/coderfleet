@@ -68,11 +68,45 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool auto = false, sending = false, translatable = false;
   List<ModelOption> models = [];
   String model = '';
+  /// 思考强度 for the next message ('' = the model's default); offered when the picked model lists levels.
+  String effort = '';
+  bool effortPicked = false;
+  List<EffortLevel> get efforts => models.where((item) => item.id == model).firstOrNull?.efforts ?? const [];
+  String get sentEffort => efforts.any((item) => item.id == effort) ? effort : '';
+  /// Slash commands of this conversation's account in the project, as last fetched.
+  List<SlashCommand> commands = [];
+  bool slashOpen = false;
 
   String get autoKey => '${widget.client.profile.id}:${widget.projectId}';
   Project? get project => widget.feed.project(widget.projectId);
   /// The account this conversation uses, where the project holds several (null: the project's only one).
   String? get account => (project?.accounts.length ?? 0) > 1 ? widget.conversation?.account ?? widget.account : null;
+  String? get listAccount => account == null || account!.isEmpty ? null : account;
+
+  /// The start of a command name being typed: the box holds nothing but `/` and it (and no attachment, which a command cannot carry).
+  String? get slashToken => attachments.isEmpty ? RegExp(r'^/([\w:.-]*)$').firstMatch(input.text)?.group(1) : null;
+
+  /// The commands to offer for what is typed: names starting with it first, then names containing it.
+  List<SlashCommand> get slashMatches {
+    final token = slashToken?.toLowerCase();
+    if (token == null) return const [];
+    final starts = commands.where((item) => item.name.toLowerCase().startsWith(token)).toList();
+    return [...starts, ...commands.where((item) => !item.name.toLowerCase().startsWith(token) && item.name.toLowerCase().contains(token))].take(50).toList();
+  }
+
+  void _slashChanged() {
+    final open = slashToken != null;
+    // Asked for again each time the list opens: a turn may have reported new commands since.
+    if (open && !slashOpen) {
+      widget.client.commands(widget.projectId, account: listAccount).then((list) { if (mounted) setState(() => commands = list); }).catchError((_) {});
+    }
+    slashOpen = open;
+  }
+
+  void _pickSlash(SlashCommand item) {
+    final text = '/${item.name} ';
+    input.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+  }
 
   @override
   void initState() {
@@ -81,11 +115,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     conversationId = widget.conversation?.id;
     title = widget.conversation?.name ?? '新对话';
     if (conversationId != null) _follow(conversationId!);
-    input.addListener(() => setState(() {}));
+    input.addListener(() => setState(_slashChanged));
     scroller.addListener(() => away.value = scroller.hasClients && scroller.offset > 240);
     autos.get(autoKey).then((value) { if (mounted) setState(() => auto = value); });
     widget.client.canTranslate().then((value) { if (mounted) setState(() => translatable = value); }).catchError((_) {});
-    widget.client.models(widget.projectId, account: account == null || account!.isEmpty ? null : account).then((list) { if (mounted) setState(() => models = list); }).catchError((_) {});
+    widget.client.models(widget.projectId, account: listAccount).then((list) { if (mounted) setState(() => models = list); }).catchError((_) {});
   }
 
   void _follow(String id) {
@@ -97,8 +131,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool modelPicked = false;
   void _followModel() {
     final own = chat?.turns.where((turn) => !turn.inherited).toList() ?? const <Turn>[];
-    if (modelPicked || own.isEmpty || own.last.requestedModel == model) return;
-    setState(() => model = own.last.requestedModel);
+    if (own.isEmpty) return;
+    // 思考强度 stays with the conversation the same way.
+    final nextModel = modelPicked ? model : own.last.requestedModel, nextEffort = effortPicked ? effort : own.last.requestedEffort;
+    if (nextModel == model && nextEffort == effort) return;
+    setState(() { model = nextModel; effort = nextEffort; });
   }
 
   @override
@@ -132,7 +169,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         id = conversationId = created.id;
         _follow(id);
       }
-      final delivery = await widget.client.send(id, prompt: text, images: attachments.paths, model: model, auto: auto);
+      final delivery = await widget.client.send(id, prompt: text, images: attachments.paths, model: model, effort: sentEffort, auto: auto);
       input.clear();
       attachments.clear();
       // Only a new conversation takes its title from the first message (like the backend, 40 characters).
@@ -255,12 +292,27 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             }),
           ]),
         ),
+      // The agent's guess at the next message (after the conversation's last turn): a tap writes it into the box.
+      if (running == null && followUps.isEmpty && input.text.isEmpty && attachments.isEmpty && (chat?.turns.lastOrNull?.suggestion ?? '').isNotEmpty)
+        Align(alignment: Alignment.centerLeft, child: Padding(padding: const EdgeInsets.only(bottom: 6), child: Semantics(button: true, label: '填入建议', child: GestureDetector(
+          key: const ValueKey('suggestion'),
+          onTap: () { final text = chat!.turns.last.suggestion; input.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length)); },
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: palette.line)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.auto_awesome, size: 14, color: palette.text3), const SizedBox(width: 6),
+              Flexible(child: Text(chat!.turns.last.suggestion, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text2, fontSize: 13.5))),
+            ]),
+          ),
+        )))),
       Container(
         padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
         decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(22),
             boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.07), blurRadius: 20, offset: const Offset(0, 4))]),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (!attachments.isEmpty) AttachmentRow(attachments: attachments),
+          if (slashMatches.isNotEmpty) _slashList(palette, slashMatches),
           TextField(
             controller: input, minLines: 1, maxLines: 6, textInputAction: TextInputAction.newline,
             decoration: InputDecoration(
@@ -292,6 +344,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 child: _chipBody(palette, Icons.tune, model.isEmpty ? '默认模型' : (models.where((item) => item.id == model).firstOrNull?.label ?? model), false),
               ),
             ],
+            if (efforts.isNotEmpty) ...[
+              const SizedBox(width: 6),
+              PopupMenuButton<String>(
+                tooltip: '思考强度', initialValue: sentEffort, onSelected: (value) => setState(() { effort = value; effortPicked = true; }), enabled: running == null,
+                itemBuilder: (_) => [const PopupMenuItem(value: '', child: Text('思考：默认')), for (final item in efforts) PopupMenuItem(value: item.id, child: Text('思考：${item.label}'))],
+                child: _chipBody(palette, Icons.psychology_outlined, sentEffort.isEmpty ? '思考' : efforts.firstWhere((item) => item.id == sentEffort).label, false),
+              ),
+            ],
             const Spacer(),
             // One button: with something typed it sends (into the running turn or queued), otherwise it stops the turn.
             if (running != null && input.text.trim().isEmpty && attachments.isEmpty)
@@ -303,6 +363,25 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       ),
     ])));
   }
+
+  /// The commands matching what is typed, above the text field; a tap writes the name into the box.
+  Widget _slashList(Palette palette, List<SlashCommand> items) => ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 216),
+        child: ListView.builder(
+          key: const ValueKey('slashCommands'), shrinkWrap: true, padding: const EdgeInsets.only(bottom: 4), itemCount: items.length,
+          itemBuilder: (context, index) {
+            final item = items[index];
+            return InkWell(
+              borderRadius: BorderRadius.circular(8), onTap: () => _pickSlash(item),
+              child: Padding(padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('/${item.name}${item.argumentHint.isEmpty ? '' : ' ${item.argumentHint}'}', maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontFamily: 'monospace', fontSize: 13.5, color: palette.text)),
+                if (item.description.isNotEmpty) Text(item.description, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: palette.text3)),
+              ])),
+            );
+          },
+        ),
+      );
 
   Widget _iconButton(Palette palette, IconData icon, String tooltip, VoidCallback onTap) =>
       IconButton(icon: Icon(icon, color: palette.text2), tooltip: tooltip, onPressed: onTap, visualDensity: VisualDensity.compact);

@@ -69,7 +69,12 @@ const say = text => {
   send({ type: 'assistant', session_id: sessionId, uuid: text === 'fork-source' ? 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' : crypto.randomUUID(),
     message: { role: 'assistant', content: [{ type: 'text', text }] } });
 };
-const finish = (subtype = 'success', result = 'ok') => send({ type: 'result', subtype, is_error: subtype !== 'success', result, session_id: sessionId });
+// Asked for in the initialize request (promptSuggestions): a guess at the user's next message, after the result; none on a session's first turn.
+let suggesting = false;
+const finish = (subtype = 'success', result = 'ok') => {
+  send({ type: 'result', subtype, is_error: subtype !== 'success', result, session_id: sessionId });
+  if (suggesting && resume && subtype === 'success') send({ type: 'prompt_suggestion', suggestion: 'run the tests', uuid: crypto.randomUUID(), session_id: sessionId });
+};
 let interrupt;
 // Newer CLIs fold messages sent mid-turn into the running turn and report each
 // message's progress as command_lifecycle events; no run of their own follows.
@@ -99,18 +104,31 @@ const DEMO = [
   '整理好的说明在这里：',
   '<!-- CF_SEND: README.md -->',
 ].join('\\n');
+// The slash commands of the account, as the initialize answer lists them (one twice, as plugins do; one bound to the terminal; one internal).
+const SLASH = [
+  { name: 'compact', description: 'Free up context by summarizing the conversation so far', argumentHint: '[instructions]' },
+  { name: 'context', description: 'Show context usage', argumentHint: '' },
+  { name: 'clear', description: 'Start a new conversation', argumentHint: '' },
+  { name: 'model', description: 'Switch model', argumentHint: '[name]' },
+  { name: 'doctor', description: 'Diagnose the installation', argumentHint: '' },
+  { name: '__internal', description: 'Not for people', argumentHint: '' },
+  { name: 'code-review', description: 'Review the diff\\n  for bugs', argumentHint: '' },
+  { name: 'code-review', description: 'An older copy', argumentHint: '' },
+];
 createInterface({ input: process.stdin }).on('line', line => void handle(JSON.parse(line)));
 async function handle(message) {
   if (message.type === 'control_request') {
-    // The initialize answer lists the account's models, as \`/model\` shows them.
+    // The initialize answer lists the account's models, as \`/model\` shows them (Haiku takes no effort level).
+    const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+    if (message.request.subtype === 'initialize') suggesting = message.request.promptSuggestions === true;
     const models = [
-      { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', description: 'Opus 5.5 · Best for everyday, complex tasks' },
-      { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', description: 'For complex work' },
-      { value: 'claude-fable-5-2', resolvedModel: 'claude-fable-5-2', displayName: 'Fable 5.2', description: 'For your toughest challenges' },
+      { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', description: 'Opus 5.5 · Best for everyday, complex tasks', supportsEffort: true, supportedEffortLevels: LEVELS },
+      { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', description: 'For complex work', supportsEffort: true, supportedEffortLevels: LEVELS },
+      { value: 'claude-fable-5-2', resolvedModel: 'claude-fable-5-2', displayName: 'Fable 5.2', description: 'For your toughest challenges', supportsEffort: true, supportedEffortLevels: ['low', 'high'] },
       { value: 'haiku', resolvedModel: 'claude-haiku-5-5', displayName: 'Haiku 5.5', description: 'Fastest for quick answers' },
     ];
     send({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id,
-      response: message.request.subtype === 'initialize' ? { models } : {} } });
+      response: message.request.subtype === 'initialize' ? { models, commands: SLASH } : {} } });
     if (message.request.subtype === 'interrupt') interrupt?.();
     return;
   }
@@ -119,7 +137,22 @@ async function handle(message) {
   const prompt = message.message.content;
   if (folding) { lifecycle(message.uuid, 'queued'); folding.push(message); return; }
   if (prompt === 'forkme' && !resume) sessionId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-  send({ type: 'system', subtype: 'init', session_id: sessionId, model });
+  send({ type: 'system', subtype: 'init', session_id: sessionId, model, slash_commands: SLASH.map(item => item.name), terminal_slash_commands: ['doctor'] });
+  // Slash commands, as Claude Code runs them: only from a message that is nothing but text starting with one.
+  if (prompt === '/context') {
+    // What a command prints is one whole message, never streamed.
+    send({ type: 'assistant', session_id: sessionId, uuid: crypto.randomUUID(), parent_tool_use_id: null, local_command_source: '<local-command-stdout>## Context Usage</local-command-stdout>',
+      message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: '## Context Usage\\n\\n**Tokens:** 29.1k / 1m (3%)' }] } });
+    send({ type: 'result', subtype: 'success', is_error: false, num_turns: 0, session_id: sessionId });
+    return;
+  }
+  if (typeof prompt === 'string' && prompt.startsWith('/compact')) {
+    send({ type: 'system', subtype: 'status', status: 'compacting', session_id: sessionId });
+    send({ type: 'system', subtype: 'compact_boundary', session_id: sessionId, compact_metadata: { trigger: 'manual', pre_tokens: 31409, post_tokens: 8126 } });
+    send({ type: 'user', session_id: sessionId, message: { role: 'user', content: 'This session is being continued from a previous conversation.' } });
+    send({ type: 'result', subtype: 'success', is_error: false, num_turns: 0, session_id: sessionId });
+    return;
+  }
   const mode = argv.find(value => value.startsWith('--permission-mode='))?.slice(18) ?? (argv.includes('--permission-mode') ? argv[argv.indexOf('--permission-mode') + 1] : '');
   if (Array.isArray(prompt)) {
     // Text plus base64 image blocks.
@@ -272,7 +305,7 @@ async function handle(message) {
     await new Promise(resolve => { interrupt = resolve; });
     finish('error_during_execution', '');
   } else {
-    say('echo:' + prompt + ':' + model + (resume ? ':resumed=' + resume : '') + (forked ? ':forked=' + forked + '@' + flag('--resume-session-at') : ''));
+    say('echo:' + prompt + ':' + model + (flag('--effort') ? ':effort=' + flag('--effort') : '') + (resume ? ':resumed=' + resume : '') + (forked ? ':forked=' + forked + '@' + flag('--resume-session-at') : ''));
     finish();
   }
 }
