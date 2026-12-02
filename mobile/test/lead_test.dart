@@ -1190,4 +1190,33 @@ void main() {
     expect(tester.takeException(), isNull);
     await teardown(tester);
   });
+
+  testWidgets('no message of 领航\'s thread has an avatar or a slot for one: its replies, what it passed on, cards and settled lines start at one edge; the user\'s stay on the right', (tester) async {
+    for (final width in [1000.0, 320.0]) {
+      await openLead(tester, width: width, prepare: (backend, named) {
+        final docs = named['docs']!;
+        backend.leadItems.add({'id': 'led', 'type': 'ask', 'kind': 'finished', 'conversationId': docs['id'], 'conversation': docs['name'],
+          'projectId': 'coderfleet', 'turnId': 'tled', 'at': '2026-11-28T10:00:00.000Z', 'asked': '真机验收怎么样？', 'quote': '', 'why': '', 'lean': '', 'options': ['我去看'], 'free': true,
+          'evidence': <Map<String, dynamic>>[], 'resolved': {'answer': '用户说真机没问题', 'by': 'lead', 'at': '2026-11-28T10:02:00.000Z'}});
+      });
+      // 领航's mark is gone everywhere in the thread; the cards' own state marks stay.
+      expect(find.byIcon(Icons.auto_awesome), findsNothing);
+      expect(find.byIcon(Icons.shield_outlined), findsWidgets);
+      // Where each row's flow (whose words to whom) starts: a reply of 领航's (l1), a card (a1), what it passed on (answer:led),
+      // a line it settled that can be taken back (d1, never had an avatar) and one folded on its own (m:d2, had one).
+      double flowLeft(Key row) => tester.getRect(find.descendant(of: find.byKey(row),
+          matching: find.byWidgetPredicate((widget) => widget is Semantics && RegExp(r' [→⇄] ').hasMatch(widget.properties.label ?? ''))).first).left;
+      final lefts = {for (final row in ['l1', 'a1', 'answer:led', 'd1', 'm:d2']) row: flowLeft(ValueKey(row))};
+      expect(lefts.values.toSet().length, 1, reason: '$width: $lefts');
+      expect(lefts['l1'], lessThan(24));
+      // The words, the passed-on bubble and the card's bar start at that edge too.
+      expect(tester.getRect(find.byKey(const ValueKey('relayed'))).left, lefts['l1']);
+      expect(tester.getRect(find.descendant(of: find.byKey(const ValueKey('l1')), matching: find.byType(Answer))).left, lefts['l1']);
+      // The user's own words stay on the right.
+      final screen = tester.getSize(find.byType(LeadScreen)).width;
+      expect(tester.getRect(find.ancestor(of: find.text('现在都在忙什么').first, matching: find.byType(UserMessage)).first).right, greaterThan(screen - 40));
+      expect(tester.takeException(), isNull);
+      await teardown(tester);
+    }
+  });
 }

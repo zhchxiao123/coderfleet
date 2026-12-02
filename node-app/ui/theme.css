@@ -1253,7 +1253,8 @@ input[type=time], input[type=number] {
 .lead-st .more { border: 0; background: none; padding: 0; margin-left: 6px; color: var(--text-3); font-size: 11.5px; white-space: nowrap; }
 .lead-st .more:hover { color: var(--accent); }
 .lead-st pre { margin: 4px 0 2px; padding: 8px 10px; border-radius: 8px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); font: 11.5px/1.5 var(--mono); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
-.lead-msg { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; align-items: start; }
+/* No avatar and no slot for one: every message on 领航's side (its replies, what it passed on, what came from a conversation) starts at the same edge. */
+.lead-msg { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
 /* A line and its 怎么判断的, kept together as one message (laid out as the thread lays them out). */
 .lead-row { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
 /* Every message on 领航's side lifts the same way under a pointer: where it starts and ends, raised with a shadow.
@@ -1263,7 +1264,6 @@ input[type=time], input[type=number] {
   .lead-msg.lift, .lead-row.lift { margin: -8px -12px; padding: 8px 12px; border-radius: 14px; transition: box-shadow .15s, background .15s; }
   .lead-msg.lift:hover, .lead-row.lift:hover { background: var(--surface); box-shadow: var(--shadow-float); }
 }
-.lead-av { width: 26px; height: 26px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; margin-top: 1px; }
 .lead-body { min-width: 0; display: grid; gap: 8px; justify-items: start; }
 .lead-body > * { max-width: 100%; }
 .lead-body > .assistant, .lead-body > .lead-why, .lead-body > .lead-note { justify-self: stretch; }
@@ -1272,9 +1272,9 @@ input[type=time], input[type=number] {
 .lead-said { margin: 0; line-height: 1.7; font-size: 14.5px; overflow-wrap: anywhere; }
 .lead-wait-tag { display: inline-flex; align-items: center; gap: 4px; margin-top: -2px; padding: 2px 9px 2px 7px; border-radius: 6px; background: var(--amber); color: var(--surface); font-size: 12.5px; font-weight: 700; line-height: 18px; }
 .lead-wait-tag.bad { background: var(--red); }
-/* 领航 opened a conversation: a receipt beside the thread's marks (a faint icon where 领航's avatar would be), not 领航 speaking. */
-.lead-receipt { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; align-items: start; color: var(--text-3); font-size: 12.5px; }
-.lead-receipt-ic { width: 26px; height: 18px; display: grid; place-items: center; color: var(--text-3); }
+/* 领航 opened a conversation: a receipt, not 领航 speaking; its faint icon leads its first line, so it starts at the same edge as every other message. */
+.lead-receipt { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; color: var(--text-3); font-size: 12.5px; }
+.lead-receipt-ic { width: 14px; height: 18px; display: grid; place-items: center; flex: none; color: var(--text-3); }
 .lead-receipt-body { min-width: 0; display: grid; gap: 6px; justify-items: start; }
 .lead-receipt-body > * { max-width: 100%; }
 .lead-receipt .t1 { display: flex; align-items: center; gap: 6px; line-height: 18px; white-space: nowrap; }

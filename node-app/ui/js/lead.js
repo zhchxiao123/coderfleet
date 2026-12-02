@@ -221,13 +221,12 @@
     return node;
   }
 
-  /** 领航 opened a conversation: a receipt, not 领航 speaking (no avatar). What it is, the conversation to open, how 领航 got there, what it was handed. */
+  /** 领航 opened a conversation: a receipt, not 领航 speaking. What it is (its faint icon on that line, not in a column of its own), the conversation to open, how 领航 got there, what it was handed. */
   function startRow(item) {
     const open = opened.has(item.id);
     const node = h('div.lead-receipt' + (item.undone ? '.undone' : ''), { dataset: { project: item.projectId } },
-      h('span.lead-receipt-ic', { 'aria-hidden': 'true' }, CF.icon('compose', 14)),
       h('div.lead-receipt-body',
-        h('div.t1', h('b', '已开新对话'), item.undone ? h('span.lead-tag', '已撤回') : null, stamp(item.at)),
+        h('div.t1', h('span.lead-receipt-ic', { 'aria-hidden': 'true' }, CF.icon('compose', 14)), h('b', '已开新对话'), item.undone ? h('span.lead-tag', '已撤回') : null, stamp(item.at)),
         h('div.t2', ref(item, item.conversation)),
         process(item),
         h('div.what', '交代的事：' + clip(item.said ?? '', 80) + (item.attachments?.length ? '（带了 ' + item.attachments.length + ' 个附件）' : '')),
@@ -258,8 +257,8 @@
   const MINE = '我去看';
   /** A line said in a bubble: what a card's words read as without markdown, one line. */
   const plain = text => String(text ?? '').replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim();
-  /** 领航 says something: its mark on the left, what it says on the right. */
-  const leadMsg = (...body) => h('div.lead-msg', h('span.lead-av', CF.icon('spark', 14)), h('div.lead-body', body));
+  /** 领航 says something: no avatar and no slot for one, so every message on its side starts at the same edge (its flow says whose words they are). */
+  const leadMsg = (...body) => h('div.lead-msg', h('div.lead-body', body));
   /** A message of the thread, lifted as one block under the pointer on the desktop (theme.css `.lift`): every kind gets the same, nothing else changes. */
   const lifted = node => { node?.classList.add('lift'); return node; };
   // Written before the answer was kept apart from the question: `why` held what waits, `asked` the conversation's words.

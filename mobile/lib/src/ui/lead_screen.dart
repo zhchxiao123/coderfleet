@@ -1215,19 +1215,13 @@ class _Relayed extends StatelessWidget {
   }
 }
 
+/// A message on 领航's side of the thread: no avatar and no slot for one, so 领航's replies, what it passed on and what came from a conversation
+/// all start at the same edge as the lines that never had one (its flow says whose words they are).
 class _LeadMark extends StatelessWidget {
   const _LeadMark({super.key, required this.child});
   final Widget child;
   @override
-  Widget build(BuildContext context) {
-    final palette = context.palette;
-    return Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Container(width: 24, height: 24, margin: const EdgeInsets.only(top: 2, right: 8),
-          decoration: BoxDecoration(color: palette.accent.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(7)),
-          child: Icon(Icons.auto_awesome, size: 13, color: palette.accent)),
-      Expanded(child: child),
-    ]));
-  }
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: child);
 }
 
 /// Something 领航 hands to the user, in the thread: whose words they are, a line in 领航's words, and the bar that opens it
