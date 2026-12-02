@@ -167,10 +167,29 @@ export function releaseHeld(turn: Turn): void {
   delete turn.heldMessages;
 }
 
+/** Adds a paragraph of its own to the turn's answer. */
+function say(turn: Turn, paragraph: string): boolean {
+  if (turn.answer.length >= MAX_ANSWER) return false;
+  turn.answer = (turn.answer + (turn.answer ? '\n\n' : '') + paragraph).slice(0, MAX_ANSWER);
+  (turn.blocks ??= []).push({ kind: 'text', text: paragraph });
+  turn.messageStarted = true;
+  return true;
+}
+
 /** Applies one worker event to the turn record. Returns true when the record changed. */
 export function applyEvent(turn: Turn, event: RecordValue): boolean {
   const type = event.type;
   if (type === 'system') {
+    // /compact answers with nothing but this: say it in the answer, so every client shows it.
+    // (Claude Code's own event, so it carries no task ID. Compaction it starts by itself stays unsaid, as before.)
+    if (event.subtype === 'compact_boundary') {
+      const numbers = record(event.compact_metadata);
+      if (numbers.trigger !== 'manual') return false;
+      const tokens = (value: unknown): string => typeof value === 'number' && value >= 0 ? (value >= 1000 ? (value / 1000).toFixed(1) + 'k' : String(value)) : '';
+      const before = tokens(numbers.pre_tokens);
+      const after = tokens(numbers.post_tokens);
+      return say(turn, '> 已压缩上下文' + (before && after ? '：' + before + ' → ' + after + ' tokens' : '。'));
+    }
     // Converted history events (Python logs) carry no task ID.
     if (event.task_id !== turn.id && event.history !== true) return false;
     switch (event.subtype) {
@@ -229,10 +248,7 @@ export function applyEvent(turn: Turn, event: RecordValue): boolean {
       case 'coderfleet_background_stopped': {
         // Said in the answer itself, so every client shows it without a field of its own.
         const names = Array.isArray(event.tasks) ? event.tasks.filter((item): item is string => typeof item === 'string' && item !== '') : [];
-        const note = '> 这一轮结束时还有后台命令没跑完，已经停掉' + (names.length ? '：' + names.join('、') : '。');
-        turn.answer = (turn.answer + (turn.answer ? '\n\n' : '') + note).slice(0, MAX_ANSWER);
-        (turn.blocks ??= []).push({ kind: 'text', text: note });
-        return true;
+        return say(turn, '> 这一轮结束时还有后台命令没跑完，已经停掉' + (names.length ? '：' + names.join('、') : '。'));
       }
       default: return false;
     }
@@ -262,6 +278,13 @@ export function applyEvent(turn: Turn, event: RecordValue): boolean {
   }
   if (type === 'assistant' || type === 'user') {
     let changed = false;
+    // What a slash command printed (/context, /usage): Claude Code hands it over as one whole
+    // message that was never streamed, so it is the answer text here.
+    if (type === 'assistant' && !parent && text(event.local_command_source)) {
+      const printed = (Array.isArray(record(event.message).content) ? record(event.message).content as unknown[] : [])
+        .map(block => record(block).type === 'text' ? text(record(block).text) : '').filter(Boolean).join('\n\n');
+      if (printed) changed = say(turn, printed);
+    }
     for (const block of Array.isArray(record(event.message).content) ? record(event.message).content as unknown[] : []) {
       const item = record(block);
       if (item.type === 'tool_use' && text(item.id) && !turn.tools.some(tool => tool.id === item.id)) {
@@ -295,6 +318,8 @@ export class TaskRunner {
   private readonly busy = new Set<string>();
   /** Called once a turn has settled (done, failed or cancelled). */
   public onFinish?: (turn: Turn) => void;
+  /** Called with the slash commands a turn's agent reported (slash.ts). */
+  public onCommands?: (turn: Turn, commands: unknown) => void;
   /** Extra environment for one turn's worker (the machine helper's connection); it is not saved anywhere. */
   public taskEnv?: (project: WorkspaceProject, turn: Turn) => Promise<Record<string, string>>;
 
@@ -394,8 +419,13 @@ export class TaskRunner {
       const session = turn.sessionId;
       for (const line of buffer.subarray(0, end).toString('utf8').split('\n')) {
         if (!line.trim()) continue;
-        try { applyEvent(turn, record(JSON.parse(line))); }
-        catch { /* a non-JSON line in the log is diagnostic output */ }
+        let event: RecordValue;
+        try { event = record(JSON.parse(line)); }
+        catch { continue; /* a non-JSON line in the log is diagnostic output */ }
+        applyEvent(turn, event);
+        if (event.type === 'system' && event.subtype === 'coderfleet_commands' && event.task_id === turn.id) {
+          try { this.onCommands?.(turn, event.commands); } catch (error) { console.error('Slash commands not recorded:', turn.id, message(error)); }
+        }
       }
       // Mirror into the workspace's tasks/<id>.log, as the Python service does for SDK workers.
       this.store.appendLog(turn.id, buffer.subarray(0, end + 1));

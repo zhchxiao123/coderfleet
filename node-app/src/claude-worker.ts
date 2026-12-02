@@ -20,7 +20,7 @@ export interface ClaudeSpec extends BaseSpec {
 
 type Decision = { decision: 'allow' | 'deny'; answers?: Record<string, string>; message?: string };
 type PermissionResult = { behavior: 'allow'; updatedInput: Json } | { behavior: 'deny'; message: string };
-interface Query extends AsyncIterable<Json> { interrupt(): Promise<unknown>; close(): void }
+interface Query extends AsyncIterable<Json> { interrupt(): Promise<unknown>; close(): void; supportedCommands(): Promise<Json[]> }
 type QueryFunction = (input: { prompt: AsyncIterable<Json>; options: Json }) => Query;
 
 /** The Python service's --append-system-prompt: files for the user are marked, and the App shows a card to save them. */
@@ -260,6 +260,7 @@ export async function runClaude(spec: ClaudeSpec): Promise<number> {
     pump = pumpCommands(spec, mailbox, handle);
     let result: Json | undefined;
     let announced = false;
+    let listed = false;
     let settle: ReturnType<typeof setTimeout> | undefined;
     // Commands and agents still running in the background (background_tasks_changed replaces the list).
     let background: string[] = [];
@@ -295,6 +296,17 @@ export async function runClaude(spec: ClaudeSpec): Promise<number> {
         announced = true;
         system(spec, 'coderfleet_session', { session_id: sessionId });
         system(spec, 'coderfleet_control_ready', { capabilities: ['approval', 'answer', 'interrupt', 'message'], permission_mode: permissionMode });
+      }
+      // The slash commands this account has in this project, for the composer's list (slash.ts).
+      // Without the ones Claude Code marks as bound to its own terminal.
+      // Once per turn: a later init (after /compact) no longer says which ones are the terminal's.
+      if (message.type === 'system' && message.subtype === 'init' && !listed) {
+        listed = true;
+        const terminal = new Set(Array.isArray(message.terminal_slash_commands) ? message.terminal_slash_commands.map(str) : []);
+        void query?.supportedCommands().then(commands => {
+          system(spec, 'coderfleet_commands', { commands: commands.filter(command => !terminal.has(str(command.name)))
+            .map(command => ({ name: str(command.name), description: str(command.description).slice(0, 300), argumentHint: str(command.argumentHint) })) });
+        }).catch(() => undefined);
       }
       process.stdout.write(JSON.stringify(message) + '\n');
       if (message.type === 'result') {

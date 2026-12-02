@@ -17,6 +17,8 @@ class FakeBackend {
   final List<Uri> queries = [];
   int _version = 0, _ids = 0;
 
+  /// Slash commands the backend lists for every project's account.
+  final commands = <Map<String, dynamic>>[];
   final projects = <Map<String, dynamic>>[
     {'id': 'coderfleet', 'name': 'coderfleet', 'type': 'claude', 'typeLabel': 'Claude Code', 'state': 'running', 'chat': true, 'active': true},
     {'id': 'reminis-app', 'name': 'reminis-app', 'type': 'codex', 'typeLabel': 'Codex CLI', 'state': 'running', 'chat': true, 'active': true},
@@ -151,6 +153,8 @@ class FakeBackend {
         return _json(projects);
       case ('GET', ['projects', final id, 'models']):
         return _json(id == 'coderfleet' ? [{'id': 'opus', 'label': 'Opus'}, {'id': 'sonnet', 'label': 'Sonnet'}] : []);
+      case ('GET', ['projects', _, 'commands']):
+        return _json(commands);
       case ('GET', ['conversations', 'changes']):
         _advance();
         final limit = int.tryParse(request.url.queryParameters['limit'] ?? '') ?? conversations.length, q = request.url.queryParameters['q'] ?? '';

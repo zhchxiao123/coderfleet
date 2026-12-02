@@ -44,6 +44,12 @@ class Project {
   String label(String? accountName) => account(accounts.length > 1 ? accountName : null)?.typeLabel ?? typeLabel;
 }
 
+/// A slash command of the conversation's agent (Claude Code), as the backend lists it.
+class SlashCommand {
+  SlashCommand(this.name, this.description, this.argumentHint);
+  final String name, description, argumentHint;
+}
+
 class ModelOption {
   ModelOption(this.id, this.label);
   final String id, label;

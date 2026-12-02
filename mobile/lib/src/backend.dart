@@ -141,6 +141,12 @@ class BackendClient {
   Future<List<ModelOption>> models(String projectId, {String? account}) async =>
       parseList(await _call('GET', 'projects/${Uri.encodeComponent(projectId)}/models${account == null ? '' : '?account=${Uri.encodeQueryComponent(account)}'}'), (item) => ModelOption(item['id'] as String? ?? '', item['label'] as String? ?? ''));
 
+  /// The slash commands the composer offers for one of the project's accounts; the backend decides what is listed
+  /// (nothing for agents without slash commands, and nothing before the account's first turn in the project).
+  Future<List<SlashCommand>> commands(String projectId, {String? account}) async =>
+      parseList(await _call('GET', 'projects/${Uri.encodeComponent(projectId)}/commands${account == null ? '' : '?account=${Uri.encodeQueryComponent(account)}'}'),
+          (item) => SlashCommand(item['name'] as String? ?? '', item['description'] as String? ?? '', item['argumentHint'] as String? ?? ''));
+
   /// Long poll of the conversation list: returns null when nothing changed within [wait].
   /// Only the [limit] most recent conversations (matching [query], when given) come back; `total` counts all of them.
   Future<({String etag, List<Conversation> conversations, int total})?> conversationChanges(String since,

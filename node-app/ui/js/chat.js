@@ -5,6 +5,8 @@
   const { h } = CF;
   const drafts = new Map();
   const models = new Map();
+  /** Slash commands by project and account, as last fetched (the backend's list: `projects/<id>/commands`). */
+  const commands = new Map();
   let session = null; // the mounted conversation view
 
   const STATUS = { starting: '正在启动', running: '正在处理' };
@@ -515,9 +517,17 @@
     return chip;
   }
 
+  /** The commands to offer for the start of a name typed after `/`: names starting with it first, then names containing it. */
+  function slashMatches(list, token) {
+    const needle = token.toLowerCase();
+    const starts = list.filter(item => item.name.toLowerCase().startsWith(needle));
+    return [...starts, ...list.filter(item => !starts.includes(item) && item.name.toLowerCase().includes(needle))].slice(0, 50);
+  }
+
   CF.chat = {
     /** One turn as the conversation draws it (for tests; the view draws it itself). */
     turnNode,
+    slashMatches,
 
     /** Draws every turn again (after a display setting such as the time zone changed). */
     redraw() { if (session) for (const turn of session.turns) session.rerender?.(turn.id); },
@@ -662,7 +672,8 @@
 
       const autosize = () => { textarea.style.height = 'auto'; textarea.style.height = Math.min(textarea.scrollHeight, 240) + 'px'; };
       const activeTurn = () => current.turns.find(isActive);
-      const canInject = turn => Boolean(turn?.controlReady && turn.capabilities?.includes('message') && !turn.stopping);
+      // A slash command is never put into a running answer (the backend queues it as a turn of its own).
+      const canInject = turn => Boolean(turn?.controlReady && turn.capabilities?.includes('message') && !turn.stopping) && !/^\/[\w][\w:.-]*(\s|$)/.test(textarea.value.trim());
       const updateComposer = () => {
         const running = activeTurn();
         const info = project();
@@ -1013,8 +1024,67 @@
         finally { current.sending = false; updateComposer(); }
       };
 
-      textarea.addEventListener('input', () => { autosize(); updateComposer(); });
+      // Slash commands: while the box holds nothing but `/` and the start of a name, the commands this
+      // account has in the project are listed above it. The backend decides what is on the list (none
+      // for agents without slash commands, and none before the account's first turn in the project).
+      const slashMenu = h('div.slash-menu', { hidden: true, role: 'listbox', 'aria-label': '斜杠命令' });
+      let slashItems = [];
+      let slashAt = 0;
+      let slashOpen = false;
+      const slashToken = () => (projectId && !attach.count() ? /^\/([\w:.-]*)$/.exec(textarea.value)?.[1] : undefined);
+      const slashKey = () => projectId + '\0' + listAccount();
+      const closeSlash = () => { slashItems = []; slashMenu.hidden = true; };
+      const pickSlash = item => {
+        textarea.value = '/' + item.name + ' ';
+        closeSlash();
+        autosize();
+        updateComposer();
+        textarea.focus();
+      };
+      const renderSlash = () => {
+        const token = slashToken();
+        if (token === undefined) { closeSlash(); return; }
+        slashItems = slashMatches(commands.get(slashKey()) || [], token);
+        slashAt = Math.max(0, Math.min(slashAt, slashItems.length - 1));
+        slashMenu.hidden = !slashItems.length;
+        slashMenu.replaceChildren(...slashItems.map((item, index) => h('button' + (index === slashAt ? '.on' : ''),
+          // mousedown, and kept from taking the focus: the box stays focused and the list open until the pick.
+          { type: 'button', role: 'option', 'aria-selected': String(index === slashAt), on: { mousedown: event => { event.preventDefault(); pickSlash(item); } } },
+          h('span.slash-name', '/' + item.name + (item.argumentHint ? ' ' + item.argumentHint : '')), h('span.slash-desc', item.description))));
+        slashMenu.querySelector('.on')?.scrollIntoView?.({ block: 'nearest' });
+      };
+      const loadSlash = async () => {
+        const key = slashKey();
+        const named = listAccount();
+        try { commands.set(key, await CF.get('projects/' + projectId + '/commands' + (named ? '?account=' + encodeURIComponent(named) : ''))); }
+        catch { return; }
+        if (session === current && slashOpen) renderSlash();
+      };
+      const updateSlash = () => {
+        const open = slashToken() !== undefined;
+        // Asked for again each time the list opens: a turn may have reported new commands since.
+        if (open && !slashOpen) void loadSlash();
+        slashOpen = open;
+        slashAt = 0;
+        renderSlash();
+      };
+      textarea.addEventListener('blur', closeSlash);
+
+      textarea.addEventListener('input', () => { autosize(); updateComposer(); updateSlash(); });
       textarea.addEventListener('keydown', event => {
+        if (!slashMenu.hidden && !event.isComposing && event.keyCode !== 229) {
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            slashAt = (slashAt + (event.key === 'ArrowDown' ? 1 : slashItems.length - 1)) % slashItems.length;
+            renderSlash();
+            return;
+          }
+          if (event.key === 'Escape') { event.preventDefault(); closeSlash(); return; }
+          // Enter on a name typed out in full sends it; otherwise Enter and Tab complete the name.
+          const chosen = slashItems[slashAt];
+          if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey && chosen.name !== slashToken())) { event.preventDefault(); pickSlash(chosen); return; }
+          if (event.key === 'Enter' && !event.shiftKey) closeSlash();
+        }
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); void send(); }
         else if (event.key === 'Escape' && activeTurn() && !textarea.value) { event.preventDefault(); void stop(); }
       });
@@ -1079,7 +1149,7 @@
       container.replaceChildren(chatRow);
       chatRow.append(
         (chatColumn.append(rail, current.conversationId ? transcript : welcome,
-          h('div.composer-wrap', toEnd, notice, followHost, h('div.composer', { on: attach.drop }, attach.row, textarea, attach.input,
+          h('div.composer-wrap', toEnd, notice, followHost, h('div.composer', { on: attach.drop }, slashMenu, attach.row, textarea, attach.input,
             h('div.composer-bar', attachButton, chip, accountChip, modelSelect, autoButton, hint, sendButton)))), chatColumn),
       );
       let filesOpen = false;

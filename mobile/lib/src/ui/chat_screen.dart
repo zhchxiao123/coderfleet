@@ -68,11 +68,40 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool auto = false, sending = false, translatable = false;
   List<ModelOption> models = [];
   String model = '';
+  /// Slash commands of this conversation's account in the project, as last fetched.
+  List<SlashCommand> commands = [];
+  bool slashOpen = false;
 
   String get autoKey => '${widget.client.profile.id}:${widget.projectId}';
   Project? get project => widget.feed.project(widget.projectId);
   /// The account this conversation uses, where the project holds several (null: the project's only one).
   String? get account => (project?.accounts.length ?? 0) > 1 ? widget.conversation?.account ?? widget.account : null;
+  String? get listAccount => account == null || account!.isEmpty ? null : account;
+
+  /// The start of a command name being typed: the box holds nothing but `/` and it (and no attachment, which a command cannot carry).
+  String? get slashToken => attachments.isEmpty ? RegExp(r'^/([\w:.-]*)$').firstMatch(input.text)?.group(1) : null;
+
+  /// The commands to offer for what is typed: names starting with it first, then names containing it.
+  List<SlashCommand> get slashMatches {
+    final token = slashToken?.toLowerCase();
+    if (token == null) return const [];
+    final starts = commands.where((item) => item.name.toLowerCase().startsWith(token)).toList();
+    return [...starts, ...commands.where((item) => !item.name.toLowerCase().startsWith(token) && item.name.toLowerCase().contains(token))].take(50).toList();
+  }
+
+  void _slashChanged() {
+    final open = slashToken != null;
+    // Asked for again each time the list opens: a turn may have reported new commands since.
+    if (open && !slashOpen) {
+      widget.client.commands(widget.projectId, account: listAccount).then((list) { if (mounted) setState(() => commands = list); }).catchError((_) {});
+    }
+    slashOpen = open;
+  }
+
+  void _pickSlash(SlashCommand item) {
+    final text = '/${item.name} ';
+    input.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+  }
 
   @override
   void initState() {
@@ -81,11 +110,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     conversationId = widget.conversation?.id;
     title = widget.conversation?.name ?? '新对话';
     if (conversationId != null) _follow(conversationId!);
-    input.addListener(() => setState(() {}));
+    input.addListener(() => setState(_slashChanged));
     scroller.addListener(() => away.value = scroller.hasClients && scroller.offset > 240);
     autos.get(autoKey).then((value) { if (mounted) setState(() => auto = value); });
     widget.client.canTranslate().then((value) { if (mounted) setState(() => translatable = value); }).catchError((_) {});
-    widget.client.models(widget.projectId, account: account == null || account!.isEmpty ? null : account).then((list) { if (mounted) setState(() => models = list); }).catchError((_) {});
+    widget.client.models(widget.projectId, account: listAccount).then((list) { if (mounted) setState(() => models = list); }).catchError((_) {});
   }
 
   void _follow(String id) {
@@ -261,6 +290,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.07), blurRadius: 20, offset: const Offset(0, 4))]),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (!attachments.isEmpty) AttachmentRow(attachments: attachments),
+          if (slashMatches.isNotEmpty) _slashList(palette, slashMatches),
           TextField(
             controller: input, minLines: 1, maxLines: 6, textInputAction: TextInputAction.newline,
             decoration: InputDecoration(
@@ -303,6 +333,25 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       ),
     ])));
   }
+
+  /// The commands matching what is typed, above the text field; a tap writes the name into the box.
+  Widget _slashList(Palette palette, List<SlashCommand> items) => ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 216),
+        child: ListView.builder(
+          key: const ValueKey('slashCommands'), shrinkWrap: true, padding: const EdgeInsets.only(bottom: 4), itemCount: items.length,
+          itemBuilder: (context, index) {
+            final item = items[index];
+            return InkWell(
+              borderRadius: BorderRadius.circular(8), onTap: () => _pickSlash(item),
+              child: Padding(padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('/${item.name}${item.argumentHint.isEmpty ? '' : ' ${item.argumentHint}'}', maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontFamily: 'monospace', fontSize: 13.5, color: palette.text)),
+                if (item.description.isNotEmpty) Text(item.description, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: palette.text3)),
+              ])),
+            );
+          },
+        ),
+      );
 
   Widget _iconButton(Palette palette, IconData icon, String tooltip, VoidCallback onTap) =>
       IconButton(icon: Icon(icon, color: palette.text2), tooltip: tooltip, onPressed: onTap, visualDensity: VisualDensity.compact);
