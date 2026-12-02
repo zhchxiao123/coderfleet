@@ -717,6 +717,16 @@ button.flow-row.tool-toggle { cursor: default; }
 .attach:hover .remove, .attach .remove:focus-visible { opacity: 1; }
 .follow-ups { max-width: var(--chat-width); margin: 0 auto; display: grid; gap: 6px; }
 .follow-ups:not(:empty) { margin-bottom: 8px; }
+/* The agent's guess at the next message, above the box. */
+.suggest-host { max-width: var(--chat-width); margin: 0 auto; }
+.suggest-host:not(:empty) { margin-bottom: 8px; }
+.suggestion {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 30px; padding: 0 12px; border: 0; border-radius: 999px;
+  background: var(--surface); box-shadow: var(--shadow-card); color: var(--text-2); font-size: 13px;
+}
+.suggestion:hover { color: var(--text); }
+.suggestion span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suggestion svg { flex: none; color: var(--text-3); }
 .follow-up {
   display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 6px 6px 10px; border-radius: 10px;
   background: var(--surface); box-shadow: var(--shadow-card); font-size: 13px;

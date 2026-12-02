@@ -564,6 +564,10 @@
       const notice = h('div.chat-notice');
       const textarea = h('textarea', { rows: 1, placeholder: '描述你想做的事', 'aria-label': '消息' });
       const modelSelect = h('select', { 'aria-label': '模型', hidden: true });
+      // 思考强度: offered when the picked model takes levels (the backend lists them with each model).
+      const effortSelect = h('select.effort-select', { 'aria-label': '思考强度', title: '思考强度：想得越深越慢，也越费额度', hidden: true });
+      // What the agent guessed the user says next, after the conversation's last turn; a click (or Tab in the empty box) writes it into the box.
+      const suggestHost = h('div.suggest-host');
       // A project with several accounts: a conversation keeps the account it began with. A new one starts
       // with the account the project used last, until another is picked in the chip (which then stands
       // in for the model list: each account with its models).
@@ -639,6 +643,45 @@
       const modelKey = () => 'cf.model:' + CF.state.backendId + ':' + projectId + (several() ? ':' + accountName() : '');
       let pickedModel = null;
       modelSelect.addEventListener('change', () => { pickedModel = modelSelect.value; renderHeader(); });
+      // 思考强度 stays with the conversation like the model: a choice made here, else what its latest message
+      // used, else (a new conversation) what was last used in this project.
+      const effortKey = () => 'cf.effort:' + CF.state.backendId + ':' + projectId + (several() ? ':' + accountName() : '');
+      let pickedEffort = null;
+      let effortDrawn = '';
+      effortSelect.addEventListener('change', () => { pickedEffort = effortSelect.value; });
+      const renderEffort = () => {
+        const efforts = (models.get(projectId + '\0' + listAccount()) || []).find(item => item.id === modelSelect.value)?.efforts || [];
+        effortSelect.hidden = !efforts.length || Boolean(current.readOnly);
+        if (effortSelect.hidden) return;
+        let wanted = pickedEffort;
+        if (wanted === null && current.conversationId) {
+          const own = current.turns.filter(turn => !turn.inherited);
+          wanted = own.length ? own[own.length - 1].requestedEffort ?? '' : null;
+        }
+        if (wanted === null) { try { wanted = localStorage.getItem(effortKey()); } catch { /* storage unavailable */ } }
+        // Drawn again only when the levels or the level to show changed: an open list is left alone.
+        const value = efforts.some(item => item.id === wanted) ? wanted : '';
+        const drawn = efforts.map(item => item.id).join(',') + '|' + value;
+        if (drawn === effortDrawn) return;
+        effortDrawn = drawn;
+        effortSelect.replaceChildren(h('option', { value: '' }, '思考：默认'), ...efforts.map(item => h('option', { value: item.id }, '思考：' + item.label)));
+        effortSelect.value = value;
+      };
+      const effort = () => (effortSelect.hidden ? '' : effortSelect.value);
+      const renderSuggestion = () => {
+        const last = current.turns.at(-1);
+        const text = !activeTurn() && !current.followUps.length && !current.readOnly && !textarea.value && !attach.count() ? last?.suggestion || '' : '';
+        current.suggestion = text;
+        suggestHost.replaceChildren(text ? h('button.suggestion', { title: '点一下填进输入框（Tab）', on: { click: () => takeSuggestion() } }, CF.icon('spark', 12), h('span', text)) : null);
+      };
+      const takeSuggestion = () => {
+        if (!current.suggestion) return false;
+        textarea.value = current.suggestion;
+        autosize();
+        updateComposer();
+        textarea.focus();
+        return true;
+      };
       const applyModel = () => {
         let wanted = pickedModel;
         if (wanted === null && current.conversationId) {
@@ -693,6 +736,8 @@
           : current.job?.state === 'review' && !running ? '发消息就是让它再改 · Enter 发送'
           : '';
         modelSelect.disabled = Boolean(running);
+        effortSelect.disabled = Boolean(running);
+        renderSuggestion();
         accountChip.disabled = Boolean(running);
       };
       const renderHeader = () => {
@@ -720,6 +765,7 @@
         current.readOnly = Boolean(record && info && (record.account === undefined ? record.type && record.type !== info.type : !record.account && record.type));
         textarea.disabled = current.readOnly;
         renderAccountChip();
+        renderEffort();
         if (current.readOnly) {
           notice.replaceChildren(h('div.banner', h('span.banner-icon', CF.icon('chat', 16)),
             h('div.text', h('strong', '这段对话只能查看'), h('span', '它用的 ' + record.type + ' 账号已经不在这个项目里。'))));
@@ -968,6 +1014,7 @@
           if (Date.now() - current.jobAt >= JOB_EVERY) { current.jobAt = Date.now(); await current.jobCard?.refresh(); }
           if (!latest()) return;
           applyModel();
+          renderEffort();
           renderTurns();
           renderFollowUps();
           const running = activeTurn();
@@ -1009,8 +1056,8 @@
             chip?.remove();
           }
           const result = await CF.api('POST', 'conversations/' + current.conversationId + '/turns',
-            { prompt, images, model: modelSelect.value, auto: autoOn() });
-          try { localStorage.setItem(modelKey(), modelSelect.value); } catch { /* storage unavailable */ }
+            { prompt, images, model: modelSelect.value, ...(effort() ? { effort: effort() } : {}), auto: autoOn() });
+          try { localStorage.setItem(modelKey(), modelSelect.value); if (!effortSelect.hidden) localStorage.setItem(effortKey(), effortSelect.value); } catch { /* storage unavailable */ }
           if (result?.delivered === 'queued') CF.toast('已排队，这一轮结束后自动发出');
           textarea.value = '';
           attach.clear();
@@ -1085,6 +1132,7 @@
           if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey && chosen.name !== slashToken())) { event.preventDefault(); pickSlash(chosen); return; }
           if (event.key === 'Enter' && !event.shiftKey) closeSlash();
         }
+        if (event.key === 'Tab' && !event.shiftKey && !textarea.value && takeSuggestion()) { event.preventDefault(); return; }
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); void send(); }
         else if (event.key === 'Escape' && activeTurn() && !textarea.value) { event.preventDefault(); void stop(); }
       });
@@ -1149,8 +1197,8 @@
       container.replaceChildren(chatRow);
       chatRow.append(
         (chatColumn.append(rail, current.conversationId ? transcript : welcome,
-          h('div.composer-wrap', toEnd, notice, followHost, h('div.composer', { on: attach.drop }, slashMenu, attach.row, textarea, attach.input,
-            h('div.composer-bar', attachButton, chip, accountChip, modelSelect, autoButton, hint, sendButton)))), chatColumn),
+          h('div.composer-wrap', toEnd, notice, followHost, suggestHost, h('div.composer', { on: attach.drop }, slashMenu, attach.row, textarea, attach.input,
+            h('div.composer-bar', attachButton, chip, accountChip, modelSelect, effortSelect, autoButton, hint, sendButton)))), chatColumn),
       );
       let filesOpen = false;
       try { filesOpen = localStorage.getItem('cf.filesOpen') === '1'; } catch { /* storage unavailable */ }

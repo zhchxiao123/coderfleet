@@ -69,7 +69,12 @@ const say = text => {
   send({ type: 'assistant', session_id: sessionId, uuid: text === 'fork-source' ? 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' : crypto.randomUUID(),
     message: { role: 'assistant', content: [{ type: 'text', text }] } });
 };
-const finish = (subtype = 'success', result = 'ok') => send({ type: 'result', subtype, is_error: subtype !== 'success', result, session_id: sessionId });
+// Asked for in the initialize request (promptSuggestions): a guess at the user's next message, after the result; none on a session's first turn.
+let suggesting = false;
+const finish = (subtype = 'success', result = 'ok') => {
+  send({ type: 'result', subtype, is_error: subtype !== 'success', result, session_id: sessionId });
+  if (suggesting && resume && subtype === 'success') send({ type: 'prompt_suggestion', suggestion: 'run the tests', uuid: crypto.randomUUID(), session_id: sessionId });
+};
 let interrupt;
 // Newer CLIs fold messages sent mid-turn into the running turn and report each
 // message's progress as command_lifecycle events; no run of their own follows.
@@ -113,11 +118,13 @@ const SLASH = [
 createInterface({ input: process.stdin }).on('line', line => void handle(JSON.parse(line)));
 async function handle(message) {
   if (message.type === 'control_request') {
-    // The initialize answer lists the account's models, as \`/model\` shows them.
+    // The initialize answer lists the account's models, as \`/model\` shows them (Haiku takes no effort level).
+    const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+    if (message.request.subtype === 'initialize') suggesting = message.request.promptSuggestions === true;
     const models = [
-      { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', description: 'Opus 5.5 · Best for everyday, complex tasks' },
-      { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', description: 'For complex work' },
-      { value: 'claude-fable-5-2', resolvedModel: 'claude-fable-5-2', displayName: 'Fable 5.2', description: 'For your toughest challenges' },
+      { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', description: 'Opus 5.5 · Best for everyday, complex tasks', supportsEffort: true, supportedEffortLevels: LEVELS },
+      { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', description: 'For complex work', supportsEffort: true, supportedEffortLevels: LEVELS },
+      { value: 'claude-fable-5-2', resolvedModel: 'claude-fable-5-2', displayName: 'Fable 5.2', description: 'For your toughest challenges', supportsEffort: true, supportedEffortLevels: ['low', 'high'] },
       { value: 'haiku', resolvedModel: 'claude-haiku-5-5', displayName: 'Haiku 5.5', description: 'Fastest for quick answers' },
     ];
     send({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id,
@@ -298,7 +305,7 @@ async function handle(message) {
     await new Promise(resolve => { interrupt = resolve; });
     finish('error_during_execution', '');
   } else {
-    say('echo:' + prompt + ':' + model + (resume ? ':resumed=' + resume : '') + (forked ? ':forked=' + forked + '@' + flag('--resume-session-at') : ''));
+    say('echo:' + prompt + ':' + model + (flag('--effort') ? ':effort=' + flag('--effort') : '') + (resume ? ':resumed=' + resume : '') + (forked ? ':forked=' + forked + '@' + flag('--resume-session-at') : ''));
     finish();
   }
 }

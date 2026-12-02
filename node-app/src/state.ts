@@ -157,6 +157,10 @@ export interface Turn {
   /** Sent by the service too: `review` is the reviewer checking the job's changes against its criteria (read-only, on the conversation's own project and account: Claude in the author's session through a sub-agent, the other engines in a fresh session); `review-feedback` hands its findings to the author. */
   readonly role?: 'review' | 'review-feedback' | 'accept';
   readonly requestedModel: string;
+  /** 思考强度 picked for this turn (tasks.ts EFFORTS); none: the model's own default. */
+  readonly requestedEffort?: string;
+  /** What the user may want to say next, as the agent guessed after this turn (Claude Code's prompt suggestion). */
+  suggestion?: string;
   readonly createdAt: string;
   /** When the user sent its message, set when it waited in the queue (a follow-up) before the turn started; otherwise `createdAt` is that time. */
   readonly sentAt?: string;

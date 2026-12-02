@@ -87,3 +87,43 @@ test('Claude Code slash commands: listed for the composer, run as typed, refused
     assert.equal(folded.answer, 'working\n\n folded:');
   } finally { await env.close(); }
 });
+
+test('思考强度 and the next-message suggestion: the levels come with the model list, the pick reaches Claude Code, the guess comes back with the turn', { timeout: 120_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=claude-a TYPE=claude\nNAME=codex-a TYPE=codex\n', projects: project => `NAME=app ACCOUNT=claude-a PATH=${project}\nNAME=other ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'claude-app': 'running', 'codex-other': 'running' }, bins: { claude: fakeClaude },
+  });
+  try {
+    // Each model says which levels it takes, lowest first, named the same for every client; a model without levels offers none.
+    const models = (await env.get('projects/app/models')).body;
+    const all = [{ id: 'low', label: '低' }, { id: 'medium', label: '中' }, { id: 'high', label: '高' }, { id: 'xhigh', label: '更高' }, { id: 'max', label: '最高' }];
+    assert.deepEqual(models.map(item => [item.id, item.efforts]), [['', all], ['opus', all], ['claude-fable-5-2', [all[0], all[2]]], ['haiku', undefined]]);
+
+    const conversation = (await env.post('conversations', { projectId: 'app' })).body.id;
+    await env.post('conversations/' + conversation + '/turns', { prompt: 'hello', model: 'opus', effort: 'high' });
+    let turn = await until(() => lastTurn(env, conversation), value => value.status === 'done', 'first turn');
+    assert.equal(turn.answer, 'echo:hello:opus:effort=high');
+    assert.equal(turn.requestedEffort, 'high');
+    // Claude Code guesses nothing after a session's first turn.
+    assert.equal(turn.suggestion, undefined);
+
+    // Without a pick the model's own default applies; the guess at the next message comes with the turn and survives a restart.
+    await env.post('conversations/' + conversation + '/turns', { prompt: 'again' });
+    turn = await until(() => lastTurn(env, conversation), value => value.status === 'done', 'second turn');
+    assert.equal(turn.answer, 'echo:again::resumed=claude-session-1');
+    assert.equal(turn.requestedEffort, undefined);
+    assert.equal(turn.suggestion, 'run the tests');
+    await env.restart();
+    turn = await lastTurn(env, conversation);
+    assert.deepEqual([turn.suggestion, turn.answer], ['run the tests', 'echo:again::resumed=claude-session-1']);
+    const first = (await env.get('conversations/' + conversation + '/turns')).body.find(item => item.prompt === 'hello');
+    assert.equal(first.requestedEffort, 'high');
+
+    // A level that does not exist, or one for an agent that takes none, is refused.
+    assert.equal((await env.post('conversations/' + conversation + '/turns', { prompt: 'x', effort: 'extreme' })).status, 400);
+    const other = (await env.post('conversations', { projectId: 'other' })).body.id;
+    const refused = await env.post('conversations/' + other + '/turns', { prompt: 'x', effort: 'high' });
+    assert.equal(refused.status, 400);
+    assert.match(refused.body.error, /思考强度/);
+  } finally { await env.close(); }
+});

@@ -31,7 +31,7 @@ import { findPythonService, stopPythonTask, type PythonService } from './python-
 import { active, identifier, message, readConfig, record, text, type Conversation, type Turn } from './state.js';
 import { offered, SLASH_TYPES, SlashCommands, slashName, slashRefusal } from './slash.js';
 import { WorkspaceStore } from './store.js';
-import { AUTO_KEEPS_FIXED_RULES, chatSupported, claudeModels, TaskRunner, type ModelChoice } from './tasks.js';
+import { AUTO_KEEPS_FIXED_RULES, chatSupported, claudeModels, EFFORTS, TaskRunner, type ModelChoice } from './tasks.js';
 import { Terminals } from './terminal.js';
 import { NoContainerError, UsageTracker, usageSupported } from './usage.js';
 import { BUILD_ID, VERSION } from './version.js';
@@ -635,7 +635,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const turn: Turn = {
       id: randomUUID().replaceAll('-', '').slice(0, 12), origin: 'node', conversationId: conversation.id, projectId: conversation.projectId,
       account: target.account.name, type: target.account.type, prompt: input.text, images: input.images, auto: input.auto || Boolean(job),
-      requestedModel: input.model || (fork && !conversation.nativeSessionId ? fork.model : ''), createdAt: new Date().toISOString(), resumeId: resume,
+      requestedModel: input.model || (fork && !conversation.nativeSessionId ? fork.model : ''), ...(input.effort ? { requestedEffort: input.effort } : {}), createdAt: new Date().toISOString(), resumeId: resume,
       status: 'starting', answer: '', tools: [], blocks: [], ...(forkAt ? { forkAt } : {}),
       // A message that waited in the queue keeps when it was sent; the turn's own time is when it started.
       ...(input.sentAt && Number.isFinite(Date.parse(input.sentAt)) ? { sentAt: input.sentAt } : {}), ...(by.checkRound ? { checkRound: by.checkRound } : {}), ...(by.role ? { role: by.role } : {}),
@@ -649,7 +649,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       // The user speaking starts the count of rounds again.
       jobs.patch(conversation.id, ['working', 'waiting', 'review'], { state: 'working', phase: undefined, reason: undefined, error: undefined, mergeError: undefined, ...(by.role === 'accept' ? { accepting: true } : {}), ...(system ? {} : { round: 0, review: undefined }) });
     }
-    await runner.launch(turn, job ? { cwd: job.directory, preamble: by.jobStart ? preamble(job, turns.length > 0) : '' } : slash ? {} : by.answer ? { preamble: ANSWER_NOTE } : moved ? { preamble: moved } : {});
+    // Only after a message of the user's own does the agent guess their next one (not after the service's check and review rounds).
+    const suggestions = !system;
+    await runner.launch(turn, job ? { cwd: job.directory, preamble: by.jobStart ? preamble(job, turns.length > 0) : '', suggestions } : slash ? { suggestions } : by.answer ? { preamble: ANSWER_NOTE, suggestions } : moved ? { preamble: moved, suggestions } : { suggestions });
     // A task's brief now runs (also one that waited as a follow-up): its task, if still 待开始, is 进行中.
     dispatchStarted(dispatchOfPrompt(turn.prompt));
     return turn;
@@ -726,13 +728,17 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    * A message to a conversation: a new turn when nothing runs; into the running turn when its agent
    * takes messages mid-turn (Claude); otherwise queued as the next turn.
    */
-  const sendMessage = async (conversation: Conversation, input: { prompt: string; model: string; images: string[]; auto: boolean; job: boolean; answer?: boolean }):
+  const sendMessage = async (conversation: Conversation, input: { prompt: string; model: string; effort?: string; images: string[]; auto: boolean; job: boolean; answer?: boolean }):
   Promise<{ delivered: 'turn' | 'message'; turn: Record<string, unknown> } | { delivered: 'queued'; followUp: FollowUp }> => {
     const { prompt, model, images } = input;
     // Writing in an archived conversation brings it back to the list.
     if (conversation.archived && (prompt || images.length)) store.setArchived(conversation.id, false);
     if ((!prompt && !images.length) || prompt.length > 60_000 || model.length > 180) throw new HttpError(400, 'Invalid prompt or model');
-    const message_ = { text: prompt, images, auto: input.auto, model };
+    // 思考强度: one of Claude Code's levels, for an account whose agent takes one. Anything else is refused, never dropped.
+    const effort = input.effort ?? '';
+    if (effort && !EFFORTS.some(level => level.id === effort)) throw new HttpError(400, 'Invalid effort');
+    if (effort && conversationProject(conversation).account.type !== 'claude') throw new HttpError(400, '这个账号不能选思考强度');
+    const message_ = { text: prompt, images, auto: input.auto, model, ...(effort ? { effort } : {}) };
     const running = turnsOf(conversation.id).find(active);
     // { job: true }: 做完为止. This message opens a worktree and branch for the conversation,
     // new or already going (its agent session is resumed there), also after an earlier job of
@@ -1658,7 +1664,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const conversation = store.conversation(identifier(id));
       if (!conversation) throw new HttpError(404, 'Conversation not found');
       const input = await body(request);
-      return sendMessage(conversation, { prompt: text(input.prompt).trim(), model: text(input.model).trim(), images: uploads(conversation.projectId, input.images), auto: input.auto === true, job: input.job === true });
+      return sendMessage(conversation, { prompt: text(input.prompt).trim(), model: text(input.model).trim(), effort: text(input.effort).trim(), images: uploads(conversation.projectId, input.images), auto: input.auto === true, job: input.job === true });
     }],
     // 做完为止: the job of a conversation, what it changed, and its two endings (accept: the agent is asked to merge).
     ['GET', /^jobs$/, async () => jobs.list().map(job => ({ ...job, conversation: store.conversation(job.conversationId)?.name ?? '' }))],

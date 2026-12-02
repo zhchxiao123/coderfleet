@@ -68,6 +68,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool auto = false, sending = false, translatable = false;
   List<ModelOption> models = [];
   String model = '';
+  /// 思考强度 for the next message ('' = the model's default); offered when the picked model lists levels.
+  String effort = '';
+  bool effortPicked = false;
+  List<EffortLevel> get efforts => models.where((item) => item.id == model).firstOrNull?.efforts ?? const [];
+  String get sentEffort => efforts.any((item) => item.id == effort) ? effort : '';
   /// Slash commands of this conversation's account in the project, as last fetched.
   List<SlashCommand> commands = [];
   bool slashOpen = false;
@@ -126,8 +131,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool modelPicked = false;
   void _followModel() {
     final own = chat?.turns.where((turn) => !turn.inherited).toList() ?? const <Turn>[];
-    if (modelPicked || own.isEmpty || own.last.requestedModel == model) return;
-    setState(() => model = own.last.requestedModel);
+    if (own.isEmpty) return;
+    // 思考强度 stays with the conversation the same way.
+    final nextModel = modelPicked ? model : own.last.requestedModel, nextEffort = effortPicked ? effort : own.last.requestedEffort;
+    if (nextModel == model && nextEffort == effort) return;
+    setState(() { model = nextModel; effort = nextEffort; });
   }
 
   @override
@@ -161,7 +169,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         id = conversationId = created.id;
         _follow(id);
       }
-      final delivery = await widget.client.send(id, prompt: text, images: attachments.paths, model: model, auto: auto);
+      final delivery = await widget.client.send(id, prompt: text, images: attachments.paths, model: model, effort: sentEffort, auto: auto);
       input.clear();
       attachments.clear();
       // Only a new conversation takes its title from the first message (like the backend, 40 characters).
@@ -284,6 +292,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             }),
           ]),
         ),
+      // The agent's guess at the next message (after the conversation's last turn): a tap writes it into the box.
+      if (running == null && followUps.isEmpty && input.text.isEmpty && attachments.isEmpty && (chat?.turns.lastOrNull?.suggestion ?? '').isNotEmpty)
+        Align(alignment: Alignment.centerLeft, child: Padding(padding: const EdgeInsets.only(bottom: 6), child: Semantics(button: true, label: '填入建议', child: GestureDetector(
+          key: const ValueKey('suggestion'),
+          onTap: () { final text = chat!.turns.last.suggestion; input.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length)); },
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: palette.line)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.auto_awesome, size: 14, color: palette.text3), const SizedBox(width: 6),
+              Flexible(child: Text(chat!.turns.last.suggestion, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text2, fontSize: 13.5))),
+            ]),
+          ),
+        )))),
       Container(
         padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
         decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(22),
@@ -320,6 +342,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 initialValue: model, onSelected: (value) => setState(() { model = value; modelPicked = true; }), enabled: running == null,
                 itemBuilder: (_) => [const PopupMenuItem(value: '', child: Text('默认模型')), for (final item in models) PopupMenuItem(value: item.id, child: Text(item.label))],
                 child: _chipBody(palette, Icons.tune, model.isEmpty ? '默认模型' : (models.where((item) => item.id == model).firstOrNull?.label ?? model), false),
+              ),
+            ],
+            if (efforts.isNotEmpty) ...[
+              const SizedBox(width: 6),
+              PopupMenuButton<String>(
+                tooltip: '思考强度', initialValue: sentEffort, onSelected: (value) => setState(() { effort = value; effortPicked = true; }), enabled: running == null,
+                itemBuilder: (_) => [const PopupMenuItem(value: '', child: Text('思考：默认')), for (final item in efforts) PopupMenuItem(value: item.id, child: Text('思考：${item.label}'))],
+                child: _chipBody(palette, Icons.psychology_outlined, sentEffort.isEmpty ? '思考' : efforts.firstWhere((item) => item.id == sentEffort).label, false),
               ),
             ],
             const Spacer(),

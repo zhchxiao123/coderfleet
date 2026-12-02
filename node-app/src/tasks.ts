@@ -93,7 +93,13 @@ function writeShared(path: string, bytes: Buffer | string): void {
 
 export function hostTaskDirectory(project: WorkspaceProject): string { return join(project.path, TASKS); }
 
-export interface ModelChoice { readonly id: string; readonly label: string; readonly title?: string }
+/** 思考强度 (Claude Code's effort levels), lowest first, with the names every client shows. */
+export const EFFORTS: readonly { readonly id: string; readonly label: string }[] = [
+  { id: 'low', label: '低' }, { id: 'medium', label: '中' }, { id: 'high', label: '高' }, { id: 'xhigh', label: '更高' }, { id: 'max', label: '最高' },
+];
+
+/** `efforts`: the 思考强度 levels the model takes (absent: it has none, and the composer offers no choice). */
+export interface ModelChoice { readonly id: string; readonly label: string; readonly title?: string; readonly efforts?: readonly { readonly id: string; readonly label: string }[] }
 
 /**
  * The models a Claude project's account may use, as Claude Code lists them
@@ -114,10 +120,13 @@ export async function claudeModels(dockerPath: string, project: WorkspaceProject
   return rows.flatMap(row => {
     const id = text(row.value);
     if (!id) return [];
-    if (id !== 'default') return [{ id, label: text(row.displayName) || id, title: text(row.description) }];
+    const levels = Array.isArray(row.efforts) ? row.efforts : [];
+    const efforts = EFFORTS.filter(level => levels.includes(level.id));
+    const extra = efforts.length ? { efforts } : {};
+    if (id !== 'default') return [{ id, label: text(row.displayName) || id, title: text(row.description), ...extra }];
     const resolved = text(row.resolvedModel);
     const name = text(rows.find(other => other !== row && text(other.resolvedModel) === resolved)?.displayName) || resolved;
-    return [{ id: '', label: name ? '默认（' + name + '）' : '默认模型', title: text(row.description) }];
+    return [{ id: '', label: name ? '默认（' + name + '）' : '默认模型', title: text(row.description), ...extra }];
   });
 }
 
@@ -307,6 +316,13 @@ export function applyEvent(turn: Turn, event: RecordValue): boolean {
     }
     return changed;
   }
+  // Claude Code's guess at the user's next message, after the turn's result (its own event: no task ID).
+  if (type === 'prompt_suggestion') {
+    const suggestion = text(event.suggestion).trim().slice(0, 300);
+    if (!suggestion || suggestion === turn.suggestion) return false;
+    turn.suggestion = suggestion;
+    return true;
+  }
   if (type === 'error') { turn.error = text(event.message) || 'Antigravity failed'; return true; }
   return false;
 }
@@ -344,8 +360,8 @@ export class TaskRunner {
     return new ControlMailbox(this.paths(project, turn).control, turn.id, turn.controlToken);
   }
 
-  /** `run.cwd`: where the agent works (default: the project root); `run.preamble`: text put before the prompt, not shown as the user's. */
-  public async launch(turn: Turn, run: { cwd?: string; preamble?: string; readOnly?: boolean } = {}): Promise<void> {
+  /** `run.cwd`: where the agent works (default: the project root); `run.preamble`: text put before the prompt, not shown as the user's; `run.suggestions`: the agent may guess the user's next message after the turn (Claude). */
+  public async launch(turn: Turn, run: { cwd?: string; preamble?: string; readOnly?: boolean; suggestions?: boolean } = {}): Promise<void> {
     // The turn's own account, never another of the project's: its sign-in and quota are what the turn was started for.
     const project = turn.account ? this.project(turn.projectId, turn.account) : undefined;
     try {
@@ -363,7 +379,7 @@ export class TaskRunner {
       writeShared(paths.spec, JSON.stringify({
         task_id: turn.id, cwd: run.cwd || containerPath('').replace(/\/$/, ''), prompt: (run.preamble ?? '') + turn.prompt, images: turn.images ?? [], auto: turn.auto === true, session_id: turn.resumeId, ...(run.readOnly ? { read_only: true } : {}),
         ...(turn.forkAt ? { fork_session_id: turn.forkAt.sessionId, resume_session_at: turn.forkAt.messageId } : {}),
-        model: turn.requestedModel, env_auth: project.account.auth === 'env',
+        model: turn.requestedModel, ...(turn.requestedEffort ? { effort: turn.requestedEffort } : {}), ...(run.suggestions ? { suggestions: true } : {}), env_auth: project.account.auth === 'env',
         state_path: inside(turn.id + '.sdk-state.json'), control_module: inside(bundleName + '/control.js'),
         control_directory: inside(turn.id + '.control'), control_token: turn.controlToken,
         permission_timeout: PERMISSION_TIMEOUT_SECONDS, sdk_directory: inside(bundleName + '/claude-agent-sdk'),

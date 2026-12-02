@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-interface ModelInfo { value: string; resolvedModel?: string; displayName: string; description: string }
+interface ModelInfo { value: string; resolvedModel?: string; displayName: string; description: string; supportedEffortLevels?: string[] }
 interface Query { supportedModels(): Promise<ModelInfo[]>; close(): void }
 type QueryFunction = (input: { prompt: AsyncIterable<never>; options: Record<string, unknown> }) => Query;
 
@@ -27,6 +27,8 @@ try {
   const models = await query.supportedModels();
   process.stdout.write(JSON.stringify((models ?? []).map(model => ({
     value: model.value, resolvedModel: model.resolvedModel ?? '', displayName: model.displayName, description: model.description,
+    // 思考强度: the levels this model takes (none for models without them).
+    efforts: model.supportedEffortLevels ?? [],
   }))) + '\n');
 } finally {
   query.close();

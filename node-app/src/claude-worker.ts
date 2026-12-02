@@ -14,6 +14,8 @@ import { attachments, emit, errorMessage, list, object, openMailbox, pumpCommand
 
 export interface ClaudeSpec extends BaseSpec {
   sdk_directory: string; permission_mode?: string;
+  /** 思考强度 for this turn; `suggestions`: Claude Code guesses the user's next message after the result. */
+  effort?: string; suggestions?: boolean;
   /** A fork's first turn: resume session_id at resume_session_at as the new session fork_session_id. */
   fork_session_id?: string; resume_session_at?: string;
 }
@@ -238,7 +240,7 @@ export async function runClaude(spec: ClaudeSpec): Promise<number> {
     query = sdk.query({
       prompt: input(),
       options: {
-        cwd: spec.cwd, pathToClaudeCodeExecutable: path, model: spec.model || undefined, resume: spec.session_id || undefined,
+        cwd: spec.cwd, pathToClaudeCodeExecutable: path, model: spec.model || undefined, ...(spec.effort ? { effort: spec.effort } : {}), ...(spec.suggestions ? { promptSuggestions: true } : {}), resume: spec.session_id || undefined,
         ...(spec.fork_session_id && spec.session_id && spec.resume_session_at
           ? { forkSession: true, sessionId: spec.fork_session_id, resumeSessionAt: spec.resume_session_at } : {}),
         permissionMode, ...(spec.auto ? { allowDangerouslySkipPermissions: true } : {}),
