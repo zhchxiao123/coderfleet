@@ -21,11 +21,14 @@ test('the fixed rules send deleting, pushing, publishing and secrets to the user
     assert.equal(dangerous(command), '', command);
   const card = (details, id = 'p1', title = 'Bash') => mustAsk({ id, title, details: JSON.stringify(details) });
   assert.equal(card({ command: 'npm test' }), '');
-  assert.notEqual(card({ command: 'git push' }), '');
+  assert.notEqual(card({ command: 'git push origin main' }), '');
+  // An approval card is held to what is serious (claude-fixed-rules.test.mjs); run_command's wide reading above is not.
+  assert.equal(card({ command: 'git push origin feat/x' }), '');
+  assert.equal(card({ command: 'rm -rf build' }), '');
   // What a file says is not a command: only its path counts.
   assert.equal(card({ file_path: '/workspace/docs/git.md', content: 'run git push, then rm -rf build' }, 'p1', 'Write'), '');
   assert.notEqual(card({ file_path: '/workspace/.env.local', content: 'A=1' }, 'p1', 'Write'), '');
-  assert.notEqual(card({ changes: [{ path: 'src/a.ts' }, { path: '/home/u/.ssh/config' }] }, 'p1', 'Patch'), '');
+  assert.notEqual(card({ changes: [{ path: 'src/a.ts' }, { path: '/home/u/.ssh/id_ed25519' }] }, 'p1', 'Patch'), '');
   // The machine helper's card is always the user's.
   assert.notEqual(card({ command: 'ls' }, 'helper-1'), '');
   // No structure to read: the whole text is judged.
