@@ -312,10 +312,8 @@
       view.name === 'lead', () => CF.app.go({ name: 'lead' })) : null;
     leadButton?.classList.add('lead');
     if (lead?.waiting) leadButton.append(h('span.rail-count', lead.waiting > 99 ? '99+' : String(lead.waiting)));
-    // 任务's number is how many tasks wait for the user to decide.
-    const deciding = CF.taskboard.waiting();
-    const tasksButton = item('tasks', deciding ? '任务：' + deciding + ' 件等你决定' : '任务', view.name === 'tasks', () => { if (view.name !== 'tasks') CF.app.go({ name: 'tasks' }); });
-    if (deciding) tasksButton.append(h('span.rail-count', deciding > 99 ? '99+' : String(deciding)));
+    // 任务 has no count: what waits for the user is shown in the conversations and by 领航.
+    const tasksButton = item('tasks', '任务', view.name === 'tasks', () => { if (view.name !== 'tasks') CF.app.go({ name: 'tasks' }); });
     rail.replaceChildren(
       leadButton,
       item('home', '对话', view.name === 'chat', () => { if (view.name !== 'chat') CF.app.closeSettings(); }),

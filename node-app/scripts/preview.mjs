@@ -22,6 +22,8 @@ const env = await environment({
   containers: {},
 });
 await env.post('workspace/init');
+/** The branch dispatch of 「日志按天切分」 (made with the 做完为止 demo), handed back in the 任务 block. */
+let branchHanded = null;
 // A few project files for the 文件 panel.
 {
   const { mkdirSync, writeFileSync } = await import('node:fs');
@@ -128,6 +130,7 @@ await say('coderfleet', ['请帮我梳理一下服务启动流程', '请修改�
   const dispatched = sent.body.dispatches[sent.body.dispatches.length - 1];
   const branchJob = (await until(() => env.get('conversations/' + dispatched.conversationId + '/job'), value => ['review', 'waiting'].includes(value.body.job?.state), 'branch job')).body.job;
   for (const index of [0, 1]) await env.post('taskboard/' + task.id + '/check', { index, done: true });
+  branchHanded = { task: task.id, dispatch: dispatched.id };
   const branchWork = join(env.project, '.coderfleet-work', branchJob.id);
   writeFileSync(join(branchWork, 'src', 'log.ts'), "export function logFile(day: Date): string {\n  return 'logs/' + day.toISOString().slice(0, 10) + '.log';\n}\n\nexport const KEEP_DAYS = 14;\n");
   writeFileSync(join(branchWork, 'src', 'server.ts'), "import { logFile } from './log.js';\n\nexport async function serve(configPath: string) {\n  const config = readConfig(configPath);\n  openLog(logFile(new Date()));\n  return listen(config.port, config.host);\n}\n");
@@ -165,8 +168,8 @@ await say('coderfleet', ['请运行检查并修复'], 'claude-work');
   const second = board.dispatch(time.id, account('coderfleet', 'codex-team'), 'codex-team', '手机端照桌面端的规则改，见 `chat.js` 里的 `formatTime`。').dispatch;
   board.report(time.id, second.id, '手机端改完了，`flutter test` 全过。两端都好了，**等你在手机上看一眼**');
   board.handBack(time.id, second.id, '改好了，`flutter test` 全过。');
-  make({ title: '设置页加代理开关', project: 'coderfleet', goal: '在「通用」里能一键关掉代理。' }, 'decide', new Date(year, 0, 1, 10, 0));
-  const ci = make({ title: 'Android 构建在 CI 上超时', project: 'reminis-app', goal: '构建在 20 分钟内跑完。', standard: '- [x] 找到慢在哪一步\n- [ ] CI 上跑通' }, 'stuck');
+  make({ title: '设置页加代理开关', project: 'coderfleet', goal: '在「通用」里能一键关掉代理。' }, 'doing', new Date(year, 0, 1, 10, 0));
+  const ci = make({ title: 'Android 构建在 CI 上超时', project: 'reminis-app', goal: '构建在 20 分钟内跑完。', standard: '- [x] 找到慢在哪一步\n- [ ] CI 上跑通' }, 'doing');
   const ciRun = board.dispatch(ci.id, account('reminis-app', 'codex-team'), 'codex-team', '查清 CI 上 Android 构建为什么超时。').dispatch;
   board.report(ci.id, ciRun.id, '执行的账号本周额度用完了，Gradle 缓存也没命中');
   const quota = make({ title: '整理账号额度看板', project: 'coderfleet', by: '领航', goal: '一眼看出每个账号这周还剩多少额度。\n\n1. 每个账号一行\n2. 5 小时和本周两个数并排\n3. 低于 10% 标红',
@@ -175,15 +178,17 @@ await say('coderfleet', ['请运行检查并修复'], 'claude-work');
   board.report(quota.id, quotaRun.id, '列表出来了，在排版');
   make({ title: '写周报模板，顺便把每周要汇报的几件事整理成固定的几段，标题写长一点看列表怎么截断' }, undefined, new Date(year, 0, 1, 10, 0));
   make({ title: '发布流程写进 RELEASING.md', project: 'coderfleet', standard: '- [x] 写清 `release.sh` 做了什么\n- [x] 我读过一遍' }, 'done', new Date(year - 1, 5, 1, 10, 0));
-  make({ title: '试用 Hermes 账号', standard: '' }, 'dropped', new Date(year - 1, 5, 1, 10, 0));
+  make({ title: '试用 Hermes 账号', standard: '' }, 'done', new Date(year - 1, 5, 1, 10, 0));
   if (many) {
     make({ title: '把探索分支的结论写进文档', project: 'codex-zhchxiao123-explore', goal: '三条结论，各一段。' }, 'doing');
-    make({ title: 'trellis 接口改成异步', project: 'by-framework-python-trellis' }, 'decide');
+    make({ title: 'trellis 接口改成异步', project: 'by-framework-python-trellis' }, 'doing');
     make({ title: 'pi 的构建脚本', project: 'pi' });
     make({ title: '问一下发布时间' });
   }
+  // Branch work that handed its result back while its branch is still open: it waits to be taken in or thrown away.
+  if (branchHanded) board.handBack(branchHanded.task, branchHanded.dispatch, '按天切好了：`src/log.ts` 每天一个文件，保留 14 天；测试都过了。');
   // The latest change: it opens first.
-  board.setStatus(time.id, 'decide');
+  board.setStatus(time.id, 'doing');
 }
 
 if (lead) {

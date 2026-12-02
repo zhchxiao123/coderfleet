@@ -89,12 +89,9 @@ class StatusPill extends StatelessWidget {
 Color statusColor(BuildContext context, TaskStatus status) {
   final palette = context.palette;
   return switch (status) {
-    TaskStatus.decide => palette.amber,
-    TaskStatus.stuck => palette.red,
     TaskStatus.doing => palette.accent,
     TaskStatus.done => palette.green,
     TaskStatus.todo => palette.text2,
-    TaskStatus.dropped => palette.text3,
   };
 }
 
@@ -184,7 +181,7 @@ class _TasksScreenState extends State<TasksScreen> {
         appBar: AppBar(
           title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('任务'),
-            if (board != null) Text('${board.deciding} 件等你决定 · ${board.count(TaskStatus.stuck)} 件卡住了', style: _small(context)),
+            if (board != null) Text('${board.count(TaskStatus.doing)} 件进行中', style: _small(context)),
           ]),
         ),
         body: Column(children: [
@@ -218,7 +215,7 @@ class _TasksScreenState extends State<TasksScreen> {
                     if (_hint != null)
                       Padding(padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
                           child: Text(_hint!, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text2, fontSize: 13))),
-                    for (final group in board.groups(filter: filter)) ..._group(group),
+                    ..._groups(board),
                   ],
                 ))),
         ]),
@@ -226,18 +223,27 @@ class _TasksScreenState extends State<TasksScreen> {
     });
   }
 
+  /// 进行中, 待开始, then folded: 定时跑的 and 结束. A group with nothing in it is left out.
+  List<Widget> _groups(TaskBoard board) {
+    final groups = board.groups(filter: filter);
+    if (groups.every((group) => group.tasks.isEmpty)) {
+      final empty = switch (filter.project) { null => '还没有任务。在上面写个主题，回车就建好了。', '' => '每个任务都有项目', _ => '这个项目还没有任务' };
+      return [Padding(padding: const EdgeInsets.fromLTRB(16, 24, 16, 0), child: Text(empty, textAlign: TextAlign.center, style: TextStyle(color: context.palette.text3, fontSize: 14)))];
+    }
+    return [for (final group in groups) ..._group(group)];
+  }
+
   List<Widget> _group(TaskGroup group) {
     final palette = context.palette, status = group.status, tasks = group.tasks;
-    final color = status == TaskStatus.decide ? palette.amber : status == TaskStatus.stuck ? palette.red : palette.text3;
-    final heading = TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: color);
+    final heading = TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: palette.text3);
+    if (tasks.isEmpty) return const [];
     if (group.folded) {
-      if (tasks.isEmpty) return const [];
       final open = unfolded.contains(group.label);
       return [
         InkWell(
           onTap: () => setState(() => open ? unfolded.remove(group.label) : unfolded.add(group.label)),
           child: Padding(padding: const EdgeInsets.fromLTRB(14, 16, 16, 6), child: Row(children: [
-            Icon(open ? Icons.expand_more : Icons.chevron_right, size: 18, color: color),
+            Icon(open ? Icons.expand_more : Icons.chevron_right, size: 18, color: palette.text3),
             const SizedBox(width: 2),
             Text('${group.label} ${tasks.length}', style: heading),
           ])),
@@ -246,10 +252,8 @@ class _TasksScreenState extends State<TasksScreen> {
         if (open) for (final task in tasks) _TaskCard(task: task, showStatus: status == null, onTap: () => _open(task.id)),
       ];
     }
-    if (tasks.isEmpty && (status == TaskStatus.doing || status == TaskStatus.todo)) return const [];
     return [
       Padding(padding: const EdgeInsets.fromLTRB(16, 16, 16, 6), child: Text('${group.label} ${tasks.length}', style: heading)),
-      if (tasks.isEmpty) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 4), child: Text('没有${group.label}的任务', style: _small(context))),
       for (final task in tasks) _TaskCard(task: task, onTap: () => _open(task.id)),
     ];
   }
@@ -449,9 +453,10 @@ class _TaskScreenState extends State<TaskScreen> {
 
   Future<void> _status(Task task) async {
     final picked = await _sheet<Object>((sheet) => _Options(title: '状态', children: [
-          for (final status in TaskStatus.order)
+          for (final status in TaskStatus.values)
             _Option(on: task.status == status, onTap: () => Navigator.pop(sheet, status), child: Align(alignment: Alignment.centerLeft, child: StatusPill(status))),
-          if (task.status == TaskStatus.dropped)
+          // Only a task that ended can be deleted.
+          if (task.status.closed)
             _Option(on: false, onTap: () => Navigator.pop(sheet, 'delete'), child: Row(children: [
               Icon(Icons.delete_outline, size: 18, color: sheet.palette.red),
               const SizedBox(width: 8),
@@ -804,6 +809,7 @@ class _DispatchRow extends StatelessWidget {
     final soft = TextStyle(fontSize: 14, height: 1.6, color: palette.text);
     final color = switch (dispatch.state) { DispatchState.running => palette.accent, DispatchState.returned => palette.green, DispatchState.recalled => palette.text3 };
     final job = dispatch.job, changes = this.changes;
+    final handed = dispatch.waitingToSettle ? dispatch.handedBack : null;
     final open = job != null && job.open;
     final settleable = job != null && job.settleable && !busy;
     final buttonStyle = OutlinedButton.styleFrom(minimumSize: const Size(0, 34), padding: const EdgeInsets.symmetric(horizontal: 14));
@@ -824,9 +830,13 @@ class _DispatchRow extends StatelessWidget {
         Text(dispatch.state.label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: color)),
       ]),
       const SizedBox(height: 2),
-      Text('${shortTime(dispatch.at)} 派出${dispatch.back == null ? '' : ' · ${shortTime(dispatch.back!)} ${dispatch.state.label}'}', style: small),
+      Text('${shortTime(dispatch.at)} 派出${dispatch.back != null ? ' · ${shortTime(dispatch.back!)} ${dispatch.state.label}' : handed != null ? ' · ${shortTime(handed)} 交回' : ''}', style: small),
+      // Branch work handed back while its branch is still open: its result is below, the branch waits for 收下 or 丢弃.
+      // One line says both when the branch is open: 交回了 · where it stands (the desktop's rule).
+      if (handed != null && (job == null || job.label.isEmpty))
+        Padding(padding: const EdgeInsets.only(top: 4), child: Text('交回了，等你收下或丢弃', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: palette.amber))),
       if (job != null && job.label.isNotEmpty)
-        Padding(padding: const EdgeInsets.only(top: 4), child: Text(job.label, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600,
+        Padding(padding: const EdgeInsets.only(top: 4), child: Text('${handed != null ? '交回了 · ' : ''}${job.label}', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600,
             color: job.settleable ? palette.amber : palette.accent))),
       if (dispatch.branchNote.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(dispatch.branchNote, style: small)),
       if (open && changes != null) ...[
@@ -1113,7 +1123,7 @@ class _DispatchSheetState extends State<DispatchSheet> {
     final shown = widget.targets.where((item) => matchesSearch(item.label, query.text)).toList();
     final picked = widget.targets.where((item) => item.target == target).firstOrNull;
     return _SheetBody(title: '派发', action: ('派出去', target == null ? null : _send), children: [
-      Text('派给谁都行，负责人仍然是你。对方会拿到这几个工具：读任务、写进展、勾验收标准、交回结果。对方开始做了，待开始的任务会变成「进行中」；交回结果后，状态还是由你来改。',
+      Text('派给谁都行，负责人仍然是你。对方会拿到这几个工具：读任务、写进展、勾验收标准、交回结果。对方开始做了，任务会变成「进行中」；派出去的都交回了，就变成「结束」。',
           style: TextStyle(color: palette.text2, fontSize: 14, height: 1.5)),
       const SizedBox(height: 12),
       if (widget.targets.isEmpty)

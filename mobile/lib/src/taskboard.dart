@@ -1,22 +1,28 @@
 // 任务: the shapes of the backend's task board (node-app/src/taskboard.ts, GET /v1/taskboard)
-// and the rules the phone shows them by — groups, counts, the checklist lines of 验收标准.
-// Kept in one place so the home badge, the list and the detail agree.
+// and the rules the phone shows them by — statuses, groups, counts, the checklist lines of 验收标准.
+// Kept in one place so the list and the detail agree.
 import 'models.dart';
 
 String _text(Object? value) => value is String ? value : '';
 int _int(Object? value) => value is num ? value.round() : 0;
 DateTime _time(Object? value) => DateTime.tryParse(_text(value)) ?? DateTime.fromMillisecondsSinceEpoch(0);
 
+/// The backend's three statuses (STATUS_LABEL in taskboard.ts), in the status menu's order. The work moves them by
+/// itself (a dispatch that starts: 进行中; everything handed out came back: 结束); the user can pick any of them.
 enum TaskStatus {
-  todo('待开始'), doing('进行中'), decide('等你决定'), stuck('卡住了'), done('已完成'), dropped('已放弃');
+  todo('待开始'), doing('进行中'), done('结束');
   const TaskStatus(this.label);
   final String label;
 
-  /// The order of the status menu and of the list's groups.
-  static const order = [decide, stuck, doing, todo, done, dropped];
-  /// Folded at the end of the list.
-  bool get closed => this == done || this == dropped;
-  static TaskStatus parse(String value) => values.firstWhere((item) => item.name == value, orElse: () => todo);
+  /// Folded at the end of the list; the only status a task can be deleted in.
+  bool get closed => this == done;
+  /// Older names read the backend's way: 等你决定 / 卡住了 were 进行中 with something waiting, 已放弃 an end.
+  /// Anything else unknown is 待开始.
+  static TaskStatus parse(String value) => switch (value) {
+        'doing' || 'decide' || 'stuck' => doing,
+        'done' || 'dropped' => done,
+        _ => todo,
+      };
 }
 
 /// Whom a task is handed to. `toJson` is the body's `target`.
@@ -129,12 +135,13 @@ class BranchChanges {
 
 class TaskDispatch {
   TaskDispatch({required this.id, required this.target, required this.name, required this.brief, required this.state, required this.at, this.back, this.result = '', this.conversationId = '',
-      this.branch = false, this.branchNote = '', this.job, this.briefIsGoal = false});
+      this.branch = false, this.branchNote = '', this.job, this.briefIsGoal = false, this.handedBack});
   factory TaskDispatch.fromJson(Map<String, dynamic> json) => TaskDispatch(
         id: _text(json['id']), target: DispatchTarget.fromJson(asMap(json['target'])), name: _text(json['name']), brief: _text(json['brief']),
         state: DispatchState.parse(_text(json['state'])), at: _time(json['at']), back: json['back'] == null ? null : _time(json['back']),
         result: _text(json['result']), conversationId: _text(json['conversationId']),
-        branch: json['branch'] == true, branchNote: _text(json['branchNote']), job: json['job'] is Map ? DispatchJob.fromJson(asMap(json['job'])) : null, briefIsGoal: json['briefIsGoal'] == true);
+        branch: json['branch'] == true, branchNote: _text(json['branchNote']), job: json['job'] is Map ? DispatchJob.fromJson(asMap(json['job'])) : null, briefIsGoal: json['briefIsGoal'] == true,
+        handedBack: _text(json['handedBack']).isEmpty ? null : _time(json['handedBack']));
   final String id, name, brief, result, conversationId;
   final DispatchTarget target;
   final DispatchState state;
@@ -148,7 +155,12 @@ class TaskDispatch {
   final DispatchJob? job;
   /// The brief only says the goal again (the backend decides it, for both Apps): one line instead of the goal twice.
   final bool briefIsGoal;
+  /// Branch work that handed its result back while its branch is still open: it stays running, its result kept,
+  /// until it is taken in (收下) or thrown away (丢弃).
+  final DateTime? handedBack;
   bool get running => state == DispatchState.running;
+  /// Handed back, waiting for 收下 or 丢弃.
+  bool get waitingToSettle => running && handedBack != null;
 }
 
 /// A progress report (进展) by an executor, or a log line (记录): when, by whom, what.
@@ -249,23 +261,15 @@ class TaskBoard {
   /// Tasks without a project, as the backend counted them.
   final int noProject;
 
-  /// The home badge: how many wait for the user to decide.
-  int get deciding => count(TaskStatus.decide);
   int count(TaskStatus status) => tasks.where((item) => item.status == status).length;
 
-  /// The list's groups: 等你决定, 卡住了, 进行中, 待开始, then 定时跑的 (the tasks 定时 runs made that do not need the user), 已完成, 已放弃.
+  /// The list's groups: 进行中, 待开始, 定时跑的 (every task a 定时 run made, whatever its status), then 结束.
   /// Each newest-updated first; [filter] narrows them to a project (or to none).
   List<TaskGroup> groups({TaskFilter filter = TaskFilter.all}) {
     final shown = tasks.where(filter.matches).toList()..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    // A 定时 run's task sits in 定时跑的 unless it needs the user (等你决定, 卡住了): then it is listed with the others.
-    bool inRuns(Task item) => item.fromSchedule && item.status != TaskStatus.decide && item.status != TaskStatus.stuck;
-    final byStatus = shown.where((item) => !inRuns(item)).toList();
-    TaskGroup of(TaskStatus status) => TaskGroup(status: status, tasks: byStatus.where((item) => item.status == status).toList());
-    return [
-      for (final status in TaskStatus.order) if (!status.closed) of(status),
-      TaskGroup(status: null, tasks: shown.where(inRuns).toList()),
-      for (final status in TaskStatus.order) if (status.closed) of(status),
-    ];
+    final own = shown.where((item) => !item.fromSchedule).toList();
+    TaskGroup of(TaskStatus status) => TaskGroup(status: status, tasks: own.where((item) => item.status == status).toList());
+    return [of(TaskStatus.doing), of(TaskStatus.todo), TaskGroup(status: null, tasks: shown.where((item) => item.fromSchedule).toList()..sort((a, b) => b.createdAt.compareTo(a.createdAt))), of(TaskStatus.done)];
   }
 
   Task? task(String id) => tasks.where((item) => item.id == id).firstOrNull;
@@ -287,7 +291,7 @@ class TaskGroup {
   final TaskStatus? status;
   final List<Task> tasks;
   String get label => status?.label ?? '定时跑的';
-  /// Folded until opened: 定时跑的, 已完成, 已放弃.
+  /// Folded until opened: 定时跑的 and 结束.
   bool get folded => status == null || status!.closed;
 }
 
