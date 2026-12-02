@@ -263,7 +263,7 @@
     blocks.forEach((block, index) => {
       if (block.kind === 'tool') { const tool = byId.get(block.id); if (tool) group.push(tool); return; }
       flush();
-      if (block.kind === 'user') { nodes.push(userBubble(turn.projectId, block.text, block.images, turn.lead?.messages?.includes(block.text) ? '领航 替你回' : '插话')); return; }
+      if (block.kind === 'user') { nodes.push(userBubble(turn.projectId, block.text, block.images, turn.lead?.messages?.includes(block.text) ? '领航 替你回' : '插话', block.at)); return; }
       if (!block.text.trim()) return;
       const key = turn.id + ':' + index;
       let stream = streams?.get(key);
@@ -335,10 +335,16 @@
     return h('div', parts);
   }
 
-  /** A user message: its images above the text, like mainstream chat apps. */
-  function userBubble(projectId, text, images, label) {
+  /**
+   * A user message: its images above the text, like mainstream chat apps. The line above it says its label (插话, 领航 替你回)
+   * and when it was sent (`at`, as 领航's thread stamps messages: CF.stampTime, the whole time on hover); a message without
+   * a time it kept, or one that cannot be read, shows none.
+   */
+  function userBubble(projectId, text, images, label, at) {
+    const time = at ? CF.stampTime(at) : '';
+    const head = [label, time].filter(Boolean).join(' · ');
     return h('div.user-msg',
-      label ? h('div.user-label', label) : null,
+      head ? h('div.user-label', time ? { title: CF.fullTime(at) } : null, head) : null,
       images?.length ? h('div.user-images', images.map(path => CF.isImageUpload(path) ? CF.uploadThumb(projectId, path) : CF.fileChip(CF.uploadName(path), CF.uploadSize(path)))) : null,
       text ? h('div.bubble', text) : null);
   }
@@ -442,7 +448,7 @@
 
   function turnNode(turn) {
     const node = h('div.turn' + (turn.inherited ? '.inherited' : ''),
-      turn.checkRound || turn.role ? CF.job.systemLine(turn) : userBubble(turn.projectId, turn.prompt, turn.images, turn.lead?.prompt ? '领航 替你回' : null),
+      turn.checkRound || turn.role ? CF.job.systemLine(turn) : userBubble(turn.projectId, turn.prompt, turn.images, turn.lead?.prompt ? '领航 替你回' : null, turn.sentAt || turn.createdAt),
       translationStatus(turn),
       body(turn),
       turnActions(turn),
@@ -506,6 +512,9 @@
   }
 
   CF.chat = {
+    /** One turn as the conversation draws it (for tests; the view draws it itself). */
+    turnNode,
+
     /** Draws every turn again (after a display setting such as the time zone changed). */
     redraw() { if (session) for (const turn of session.turns) session.rerender?.(turn.id); },
 

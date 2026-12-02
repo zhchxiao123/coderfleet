@@ -110,8 +110,8 @@ export interface Tool {
   readonly parent?: string;
 }
 
-/** `user`: a message sent while the turn was running (Claude takes it into the same run). */
-export type Block = { kind: 'text'; text: string } | { kind: 'tool'; id: string } | { kind: 'user'; text: string; images?: string[] };
+/** `user`: a message sent while the turn was running (Claude takes it into the same run); `at` is when it was taken (none in older logs). */
+export type Block = { kind: 'text'; text: string } | { kind: 'tool'; id: string } | { kind: 'user'; text: string; images?: string[]; at?: string };
 
 export interface QuestionOption { readonly label: string; readonly description: string }
 export interface Question { readonly question: string; readonly header: string; readonly multiSelect: boolean; readonly options: readonly QuestionOption[] }
@@ -158,6 +158,8 @@ export interface Turn {
   readonly role?: 'review' | 'review-feedback' | 'accept';
   readonly requestedModel: string;
   readonly createdAt: string;
+  /** When the user sent its message, set when it waited in the queue (a follow-up) before the turn started; otherwise `createdAt` is that time. */
+  readonly sentAt?: string;
   readonly resumeId: string;
   status: Status;
   sessionId?: string;

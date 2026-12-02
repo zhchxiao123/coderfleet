@@ -152,16 +152,18 @@ class ToolBlock extends Block {
 }
 
 class UserBlock extends Block {
-  UserBlock(this.text, this.images);
+  UserBlock(this.text, this.images, {this.at});
   final String text;
   final List<String> images;
+  /// When the agent took it (none in older records, or when it cannot be read).
+  final DateTime? at;
 }
 
 class Turn {
   Turn({
     required this.id, required this.prompt, required this.images, required this.status, required this.answer, required this.tools,
     required this.blocks, required this.permission, required this.error, required this.capabilities, required this.controlReady,
-    required this.inherited, required this.auto, this.type = '', this.sessionId = '', this.conversationId = '', this.requestedModel = '', this.stopping = false, this.createdAt, this.finishedAt,
+    required this.inherited, required this.auto, this.type = '', this.sessionId = '', this.conversationId = '', this.requestedModel = '', this.stopping = false, this.createdAt, this.sentAt, this.finishedAt,
     this.checkRound = 0, this.role = '', this.account = '',
   });
   factory Turn.fromJson(Map<String, dynamic> json) {
@@ -172,7 +174,7 @@ class Turn {
         ? raw.map<Block?>((item) => switch (_text(item['kind'])) {
               'text' => TextBlock(_text(item['text'])),
               'tool' => ToolBlock(_text(item['id'])),
-              'user' => UserBlock(_text(item['text']), _strings(item['images'])),
+              'user' => UserBlock(_text(item['text']), _strings(item['images']), at: DateTime.tryParse(_text(item['at']))),
               _ => null,
             }).whereType<Block>().toList()
         : <Block>[...tools.where((tool) => tool.parent.isEmpty).map((tool) => ToolBlock(tool.id)), if (answer.isNotEmpty) TextBlock(answer)];
@@ -181,13 +183,15 @@ class Turn {
       tools: tools, blocks: blocks, permission: json['permission'] is Map ? Permission.fromJson(_map(json['permission'])) : null,
       error: _text(json['error']), capabilities: _strings(json['capabilities']), controlReady: json['controlReady'] == true,
       inherited: json['inherited'] == true, auto: json['auto'] == true, type: _text(json['type']), sessionId: _text(json['sessionId']),
-      conversationId: _text(json['conversationId']), requestedModel: _text(json['requestedModel']), stopping: json['stopping'] == true, createdAt: DateTime.tryParse(_text(json['createdAt'])), finishedAt: DateTime.tryParse(_text(json['finishedAt'])),
+      conversationId: _text(json['conversationId']), requestedModel: _text(json['requestedModel']), stopping: json['stopping'] == true, createdAt: DateTime.tryParse(_text(json['createdAt'])), sentAt: DateTime.tryParse(_text(json['sentAt'])), finishedAt: DateTime.tryParse(_text(json['finishedAt'])),
       checkRound: json['checkRound'] is int ? json['checkRound'] as int : 0, role: _text(json['role']), account: _text(json['account']),
     );
   }
   /// `requestedModel`: the model chosen when the message was sent ('' = the account's default).
   final String id, prompt, status, answer, error, type, sessionId, conversationId, requestedModel;
   final DateTime? createdAt, finishedAt;
+  /// When the user sent its message, when it waited in the queue before the turn started (else [createdAt] is that time).
+  final DateTime? sentAt;
   final List<String> images, capabilities;
   final List<Tool> tools;
   final List<Block> blocks;

@@ -96,12 +96,22 @@ test('Claude turns run through the TypeScript Agent SDK inside the container', {
     // A message sent while the turn runs goes into the same run.
     await env.post('conversations/' + conversation + '/turns', { prompt: 'long' });
     turn = await until(() => lastTurn(env, conversation), value => value.answer === 'working' && value.capabilities?.includes('message'), 'long turn');
+    const before = Date.now();
     const sent = (await env.post('conversations/' + conversation + '/turns', { prompt: 'also this' })).body;
     assert.equal(sent.delivered, 'message');
     turn = await until(() => lastTurn(env, conversation), value => value.status === 'done', 'interjected turn', 400);
     assert.match(turn.answer, /echo:also this/);
     assert.match(turn.answer, /long-done/);
-    assert.deepEqual(turn.blocks.filter(block => block.kind === 'user'), [{ kind: 'user', text: 'also this' }]);
+    // It keeps when the agent took it (the worker's time, in the log), for the App to say when it was sent.
+    const said = turn.blocks.filter(block => block.kind === 'user');
+    assert.deepEqual(said.map(({ at, ...block }) => block), [{ kind: 'user', text: 'also this' }]);
+    assert.ok(Date.parse(said[0].at) >= before - 1000 && Date.parse(said[0].at) <= Date.now(), said[0].at);
+    assert.ok(Date.parse(turn.createdAt) <= Date.parse(said[0].at), turn.createdAt);
+    // Read again from the workspace (a restarted service): the same times, none made up.
+    await env.restart();
+    const reread = await lastTurn(env, conversation);
+    assert.equal(reread.createdAt, turn.createdAt);
+    assert.deepEqual(reread.blocks.filter(block => block.kind === 'user'), said);
     // The interjection sits where the agent's next message begins; messages never run together.
     const kinds = turn.blocks.map(block => block.kind === 'text' ? 'text:' + block.text.trim() : block.kind);
     assert.ok(kinds.indexOf('user') < kinds.findIndex(kind => kind.startsWith('text:echo:also this')), kinds.join(' | '));

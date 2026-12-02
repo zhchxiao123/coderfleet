@@ -100,3 +100,13 @@ test('an ACP tool reports its text, and says so when the agent passed no result 
   applyEvent(value, result('e', false));
   assert.equal(value.tools[1].outputUnreported, undefined);
 });
+
+test('a message taken mid-turn keeps the time its event carries, and none when the event has none or an unreadable one', () => {
+  const value = turn();
+  applyEvent(value, system('coderfleet_message_accepted', { text: 'a', images: [], at: '2026-12-01T01:06:00.000Z' }));
+  applyEvent(value, system('coderfleet_message_accepted', { text: 'b', images: [] }));
+  applyEvent(value, system('coderfleet_message_accepted', { text: 'c', images: [], at: 'not a time' }));
+  assert.deepEqual(value.heldMessages, [
+    { kind: 'user', text: 'a', at: '2026-12-01T01:06:00.000Z' }, { kind: 'user', text: 'b' }, { kind: 'user', text: 'c' },
+  ]);
+});

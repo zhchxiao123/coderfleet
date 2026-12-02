@@ -191,7 +191,9 @@ export function applyEvent(turn: Turn, event: RecordValue): boolean {
         // A message sent while the turn ran; the agent takes it into this run.
         const images = Array.isArray(event.images) ? event.images.filter((item): item is string => typeof item === 'string') : [];
         // The model reads it when its next message starts; until then the current one may still stream.
-        (turn.heldMessages ??= []).push({ kind: 'user', text: text(event.text), ...(images.length ? { images } : {}) });
+        // Its time is the worker's, kept in the log, so reading the log again gives the same one; none in older logs.
+        const at = text(event.at);
+        (turn.heldMessages ??= []).push({ kind: 'user', text: text(event.text), ...(images.length ? { images } : {}), ...(at && Number.isFinite(Date.parse(at)) ? { at } : {}) });
         return true;
       }
       case 'coderfleet_permission_pending': {

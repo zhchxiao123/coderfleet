@@ -49,6 +49,11 @@ test('Codex turns run with codex exec in the container', { timeout: 120_000 }, a
     turn = await until(() => lastTurn(env, conversation), value => value.prompt === 'next one' && value.status === 'done', 'follow-up turn');
     assert.match(turn.answer, /^echo:next one:/);
     assert.deepEqual((await env.get('conversations/' + conversation + '/follow-ups')).body, []);
+    // It says when the user sent it (while the slow turn ran), not when its own turn started; read again, the same.
+    assert.equal(turn.sentAt, pending[0].createdAt);
+    assert.ok(turn.sentAt < turn.createdAt, turn.sentAt + ' / ' + turn.createdAt);
+    await env.restart();
+    assert.deepEqual(await lastTurn(env, conversation).then(value => [value.sentAt, value.createdAt]), [turn.sentAt, turn.createdAt]);
     // A queued message can be withdrawn before it is sent.
     await env.post('conversations/' + conversation + '/turns', { prompt: 'slow' });
     turn = await until(() => lastTurn(env, conversation), value => value.prompt === 'slow' && value.controlReady && value.status === 'running', 'second slow turn');

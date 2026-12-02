@@ -193,7 +193,7 @@ export async function runClaude(spec: ClaudeSpec): Promise<number> {
       const uuid = randomUUID();
       open.add(uuid);
       send(content, uuid);
-      system(spec, 'coderfleet_message_accepted', { request_id: command.id, text, images });
+      system(spec, 'coderfleet_message_accepted', { request_id: command.id, text, images, at: new Date().toISOString() });
       mailbox.acknowledge(command.id, { queued_in_sdk: true });
     } else mailbox.acknowledge(command.id, undefined, 'Command is unavailable for this Claude turn');
   };

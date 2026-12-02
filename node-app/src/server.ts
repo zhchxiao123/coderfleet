@@ -598,7 +598,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const authorSession = (conversation: Conversation, turns: readonly Turn[]): string =>
     conversation.nativeSessionId || turns.findLast(turn => turn.sessionId && turn.role !== 'review')?.sessionId || '';
   /** Starts a new turn in a conversation that has none running. */
-  const startTurn = async (conversation: Conversation, input: Omit<FollowUp, 'id' | 'createdAt'>, by: { checkRound?: number; role?: 'review-feedback' | 'accept'; jobStart?: boolean; answer?: boolean } = {}): Promise<Turn> => {
+  const startTurn = async (conversation: Conversation, input: Omit<FollowUp, 'id' | 'createdAt'> & { sentAt?: string }, by: { checkRound?: number; role?: 'review-feedback' | 'accept'; jobStart?: boolean; answer?: boolean } = {}): Promise<Turn> => {
     const system = Boolean(by.checkRound || by.role);
     const target = conversationProject(conversation);
     try { await assertContainer(config.dockerPath, target); }
@@ -626,7 +626,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       id: randomUUID().replaceAll('-', '').slice(0, 12), origin: 'node', conversationId: conversation.id, projectId: conversation.projectId,
       account: target.account.name, type: target.account.type, prompt: input.text, images: input.images, auto: input.auto || Boolean(job),
       requestedModel: input.model || (fork && !conversation.nativeSessionId ? fork.model : ''), createdAt: new Date().toISOString(), resumeId: resume,
-      status: 'starting', answer: '', tools: [], blocks: [], ...(forkAt ? { forkAt } : {}), ...(by.checkRound ? { checkRound: by.checkRound } : {}), ...(by.role ? { role: by.role } : {}),
+      status: 'starting', answer: '', tools: [], blocks: [], ...(forkAt ? { forkAt } : {}),
+      // A message that waited in the queue keeps when it was sent; the turn's own time is when it started.
+      ...(input.sentAt && Number.isFinite(Date.parse(input.sentAt)) ? { sentAt: input.sentAt } : {}), ...(by.checkRound ? { checkRound: by.checkRound } : {}), ...(by.role ? { role: by.role } : {}),
     };
     store.createTurn(turn, target.path);
     titles.observe(turn);
@@ -666,7 +668,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         const next = followUps.list(conversationId)[0];
         if (!next || Date.now() - (retryAt.get(next.id) ?? 0) < 30_000) continue;
         // Removed only once its turn exists, so a stopped container never loses it.
-        try { await startTurn(conversation, next); followUps.remove(conversationId, next.id); retryAt.delete(next.id); }
+        try { await startTurn(conversation, { ...next, sentAt: next.createdAt }); followUps.remove(conversationId, next.id); retryAt.delete(next.id); }
         catch (error) { retryAt.set(next.id, Date.now()); console.error('Follow-up not started:', conversationId, message(error)); }
       }
     } finally { draining = false; }

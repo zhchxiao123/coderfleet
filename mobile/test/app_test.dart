@@ -2,8 +2,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:coderfleet_mobile/src/models.dart';
+import 'package:coderfleet_mobile/src/ui/turn_view.dart';
+
 import 'fake_backend.dart';
 import 'test_app.dart';
+
+/// The line above the user's bubble holding [text] (its label and sent time), null when it has none.
+String? sentLine(WidgetTester tester, String text) =>
+    tester.widget<UserMessage>(find.ancestor(of: find.text(text), matching: find.byType(UserMessage)).first).label;
 
 void main() {
   testWidgets('without a backend the app asks to pair', (tester) async {
@@ -78,12 +85,68 @@ void main() {
     await tester.pump();
     await tester.tap(find.byTooltip('发送'));
     await settle(tester, 2);
-    expect(find.text('插话'), findsOneWidget);
+    // Each message the user sent says when: the prompt by its turn's time, the interjection by its own (as the backend sends them).
+    final turn = backend.turns.values.expand((list) => list).firstWhere((item) => item['prompt'] == 'hello');
+    final block = (turn['blocks'] as List).cast<Map<String, dynamic>>().firstWhere((item) => item['kind'] == 'user');
+    expect(sentLine(tester, 'hello'), shortTime(DateTime.parse(turn['createdAt'] as String)));
+    expect(sentLine(tester, 'also this'), '插话 · ${shortTime(DateTime.parse(block['at'] as String))}');
     await settle(tester, 10);
     expect(find.text('echo:hello'), findsOneWidget);
     final sent = backend.requests.where((item) => item['method'] == 'POST' && item['path'].toString().endsWith('/turns')).map((item) => item['body']['prompt']).toList();
     expect(sent, ['hello', 'also this']);
     await teardown(tester);
+  });
+
+  testWidgets('messages read back from the history say when they were sent; ones without a readable time say none', (tester) async {
+    final backend = FakeBackend()..seedDemo();
+    final sent = DateTime.now().subtract(const Duration(minutes: 30)).toUtc(), answered = sent.add(const Duration(minutes: 2));
+    final chat = backend.conversation('coderfleet', '看发送时间');
+    backend.addTurn(chat['id'] as String, {'prompt': '有时间的消息', 'createdAt': sent.toIso8601String(), 'finishedAt': answered.toIso8601String(), 'blocks': [
+      {'kind': 'text', 'text': '先看一下'},
+      {'kind': 'user', 'text': '中途补一句', 'images': <String>[], 'at': sent.add(const Duration(minutes: 1)).toIso8601String()},
+      {'kind': 'text', 'text': '好的，改完了'},
+    ]});
+    // One that waited in the queue while another ran: when it was sent, not when its turn started.
+    final queued = sent.add(const Duration(minutes: 3));
+    backend.addTurn(chat['id'] as String, {'prompt': '排队的消息', 'sentAt': queued.toIso8601String(), 'createdAt': queued.add(const Duration(minutes: 17)).toIso8601String()});
+    // Written before times were kept, or with one that cannot be read: nothing is made up.
+    backend.addTurn(chat['id'] as String, {'prompt': '旧消息', 'createdAt': 'not a time', 'blocks': [
+      {'kind': 'user', 'text': '旧插话', 'images': <String>[]},
+      {'kind': 'user', 'text': '坏时间插话', 'images': <String>[], 'at': 'yesterday-ish'},
+      {'kind': 'text', 'text': '旧回答'},
+    ]});
+    for (var visit = 0; visit < 2; visit++) {
+      // Opened, then opened again (the app started afresh): the same times come back from the backend.
+      await pumpApp(tester, backend);
+      await tester.tap(find.text('看发送时间'));
+      await settle(tester);
+      expect(sentLine(tester, '有时间的消息'), shortTime(sent));
+      expect(sentLine(tester, '中途补一句'), '插话 · ${shortTime(sent.add(const Duration(minutes: 1)))}');
+      expect(sentLine(tester, '排队的消息'), shortTime(queued));
+      expect(sentLine(tester, '旧消息'), isNull);
+      expect(sentLine(tester, '旧插话'), '插话');
+      expect(sentLine(tester, '坏时间插话'), '插话');
+      // The answer's own time under it stays.
+      expect(find.text(shortTime(answered)), findsOneWidget);
+      await teardown(tester);
+    }
+  });
+
+  test('the sent-time line: label and time as messages are stamped, nothing made up', () {
+    final now = DateTime(2026, 12, 1, 18);
+    expect(sentLabel(null, DateTime(2026, 12, 1, 9, 5), now: now), '09:05');
+    expect(sentLabel('插话', DateTime(2026, 11, 3, 14, 5), now: now), '插话 · 11月3日 14:05');
+    expect(sentLabel(null, DateTime(2025, 11, 3, 14, 5), now: now), '2025年11月3日');
+    expect(sentLabel('插话', null, now: now), '插话');
+    expect(sentLabel(null, null, now: now), isNull);
+    final turn = Turn.fromJson({'id': 't', 'createdAt': '2026-12-01T01:05:00Z', 'blocks': [
+      {'kind': 'user', 'text': 'a', 'at': '2026-12-01T01:06:00Z'}, {'kind': 'user', 'text': 'b'}, {'kind': 'user', 'text': 'c', 'at': 'nope'},
+    ]});
+    expect(turn.createdAt, DateTime.utc(2026, 12, 1, 1, 5));
+    expect(turn.blocks.whereType<UserBlock>().map((block) => block.at).toList(), [DateTime.utc(2026, 12, 1, 1, 6), null, null]);
+    expect(Turn.fromJson({'id': 't'}).createdAt, isNull);
+    expect(Turn.fromJson({'id': 't', 'sentAt': '2026-12-01T01:00:00Z'}).sentAt, DateTime.utc(2026, 12, 1, 1));
+    expect(Turn.fromJson({'id': 't', 'sentAt': 'nope'}).sentAt, isNull);
   });
 
   testWidgets('a project with several accounts asks which one the new conversation is with', (tester) async {

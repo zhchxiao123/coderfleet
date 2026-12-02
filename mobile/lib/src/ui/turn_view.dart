@@ -83,7 +83,7 @@ class _TurnViewState extends State<TurnView> {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final children = <Widget>[turn.bySystem ? SystemLine(turn: turn) : UserMessage(text: turn.prompt, images: turn.images, cache: widget.images)];
+    final children = <Widget>[turn.bySystem ? SystemLine(turn: turn) : UserMessage(text: turn.prompt, images: turn.images, cache: widget.images, label: sentLabel(null, turn.sentAt ?? turn.createdAt))];
     final group = <Tool>[];
     void flush() {
       if (group.isEmpty) return;
@@ -109,9 +109,9 @@ class _TurnViewState extends State<TurnView> {
                   : StreamingAnswer(key: ValueKey(part == 0 ? 'answer-$index' : 'answer-$index-$part'), text: piece, live: live && part == parts.length - 1));
             }
           }
-        case UserBlock(:final text, images: final paths):
+        case UserBlock(:final text, images: final paths, :final at):
           flush();
-          children.add(UserMessage(text: text, images: paths, cache: widget.images, label: '插话'));
+          children.add(UserMessage(text: text, images: paths, cache: widget.images, label: sentLabel('插话', at)));
       }
     }
     flush();
@@ -190,6 +190,13 @@ String shortTime(DateTime time, {DateTime? now}) {
   if (local.year == today.year && local.month == today.month && local.day == today.day) return clock;
   if (local.year == today.year) return '${local.month}月${local.day}日 $clock';
   return '${local.year}年${local.month}月${local.day}日';
+}
+
+/// The line above a message of the user's: its label (插话) and when it was sent, as [shortTime] stamps it;
+/// a message without a time says only its label (nothing is made up), and null when there is neither.
+String? sentLabel(String? label, DateTime? time, {DateTime? now}) {
+  final parts = [?label, if (time != null) shortTime(time, now: now)];
+  return parts.isEmpty ? null : parts.join(' · ');
 }
 
 final _sendMarker = RegExp(r'<!--\s*CF_SEND:\s*([^>]+?)\s*-->');

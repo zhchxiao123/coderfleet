@@ -90,14 +90,16 @@ class FakeBackend {
       final queued = followUps[conversation['id']] ?? [];
       if (queued.isNotEmpty) {
         final next = queued.removeAt(0);
-        _start(conversation['id'] as String, next['text'] as String, (next['images'] as List).cast<String>());
+        _start(conversation['id'] as String, next['text'] as String, (next['images'] as List).cast<String>(), '', next['createdAt'] as String?);
       }
       _touch();
     }
   }
 
-  Map<String, dynamic> _start(String conversationId, String prompt, List<String> images, [String model = '']) {
+  Map<String, dynamic> _start(String conversationId, String prompt, List<String> images, [String model = '', String? sentAt]) {
+    // Like the backend: a turn keeps when it was sent.
     final turn = addTurn(conversationId, {'prompt': prompt, 'images': images, 'requestedModel': model, 'status': 'running', 'controlReady': true,
+      'createdAt': DateTime.now().toUtc().toIso8601String(), 'sentAt': ?sentAt,
       'capabilities': projects.first['id'] == conversations.firstWhere((item) => item['id'] == conversationId)['projectId'] ? ['approval', 'interrupt', 'message'] : ['interrupt']});
     pending[turn['id'] as String] = 12;
     return turn;
@@ -169,11 +171,11 @@ class FakeBackend {
           return _json({'delivered': 'turn', 'turn': turn});
         }
         if ((running['capabilities'] as List).contains('message')) {
-          (running['blocks'] as List).add({'kind': 'user', 'text': prompt, 'images': images});
+          (running['blocks'] as List).add({'kind': 'user', 'text': prompt, 'images': images, 'at': DateTime.now().toUtc().toIso8601String()});
           _touch();
           return _json({'delivered': 'message'});
         }
-        final item = {'id': _id(), 'text': prompt, 'images': images};
+        final item = {'id': _id(), 'text': prompt, 'images': images, 'createdAt': DateTime.now().toUtc().toIso8601String()};
         (followUps[id] ??= []).add(item);
         _touch();
         return _json({'delivered': 'queued', 'followUp': item});
