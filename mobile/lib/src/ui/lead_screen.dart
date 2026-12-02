@@ -1309,6 +1309,8 @@ class _Delivered extends StatelessWidget {
                 Flexible(child: Text('任务「${task.title}」', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontWeight: FontWeight.w600, fontSize: 13.5))),
                 const SizedBox(width: 6),
                 Text('${item.by.isEmpty ? '执行者' : item.by} 交回了', style: TextStyle(color: palette.text2, fontSize: 13)),
+                const Spacer(),
+                if (_stamp(item.at) case final time?) _Time(time),
               ]),
               const SizedBox(height: 6),
               ConstrainedBox(constraints: const BoxConstraints(maxHeight: 180), child: ClipRect(child: Answer(text: item.text, gap: 0))),

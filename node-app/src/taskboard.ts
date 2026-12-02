@@ -469,7 +469,9 @@ export class TaskBoard {
         // Handed back before: the result stays, and a discard is an end without a merge, not a recall.
         const kept = item.handedBack && item.result ? item.result : '';
         const state = kept ? 'returned' : event.end.state;
-        Object.assign(item, { state, back: at, result: (kept ? kept + '\n\n' + (event.end.state === 'returned' ? event.end.result : '没有合并：' + event.end.result) : event.end.result).slice(0, MAX_REPORT) });
+        // How it ended is never cut off the result: the kept part gives way.
+        const ending = kept ? '\n\n' + (event.end.state === 'returned' ? event.end.result : '没有合并：' + event.end.result) : '';
+        Object.assign(item, { state, back: at, result: kept ? kept.slice(0, MAX_REPORT - ending.length) + ending : event.end.result.slice(0, MAX_REPORT) });
         TaskBoard.settle(task);
       }
     });

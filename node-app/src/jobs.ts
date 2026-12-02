@@ -101,6 +101,9 @@ export interface Job {
   readonly closedAt?: string;
 }
 
+/** How much of a delivered report a job keeps; the task's result (at most 4000 characters) also says how it ended. */
+const DELIVERED_KEPT = 3_800;
+
 export function open(job: Job): boolean { return job.state !== 'accepted' && job.state !== 'discarded'; }
 
 /** What the first turn of a job is told before the user's own words. `continued`: the conversation was already going when the job started. */
@@ -488,13 +491,14 @@ export class Jobs {
    * Work that changed nothing (an investigation, a review) has nothing to merge: its branch is removed and the job closed
    * with its report, which goes to its task (the server reads `delivered`). Refused when anything changed after all.
    */
-  public async deliver(project: WorkspaceProject, job: Job, report: string): Promise<Job> {
+  public async deliver(project: WorkspaceProject, job: Job, report: string, review: Review): Promise<Job> {
     if (!report.trim()) throw new JobError('没有要交回的结果');
+    const kept = report.trim();
     if ((await this.changes(project, job)).files.length) throw new JobError('分支里有改动，要收下或丢弃');
     await this.remove(project, job);
     return this.patch(job.conversationId, ['working'], {
       state: 'accepted', phase: undefined, accepting: undefined, merged: { files: [], added: 0, removed: 0 }, mergedInto: '', mergeError: undefined,
-      reason: undefined, error: undefined, delivered: report.trim(), closedAt: new Date().toISOString(),
+      review, reason: undefined, error: undefined, delivered: kept.length > DELIVERED_KEPT ? kept.slice(0, DELIVERED_KEPT) + '…' : kept, closedAt: new Date().toISOString(),
     }) as Job;
   }
 

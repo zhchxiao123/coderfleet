@@ -829,6 +829,8 @@ export class Lead {
     const shown = this.items.filter(item => item.type !== 'resolved' && item.type !== 'undone' && !BOOKKEEPING.has(item.type)).slice(-THREAD_SHOWN).map(named).map(item =>
       item.type === 'ask' ? { ...item, resolved: resolved.get(item.id) ?? null, ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}),
         ...(((task) => task ? { task } : {})(item.quote ? this.host.taskOfTurn?.(item.turnId) : undefined)) }
+        // A hand-back names its task as it is called now (a placeholder title may have been replaced by the summarized one).
+        : item.type === 'delivered' ? { ...item, task: this.host.tasks?.get(item.taskId)?.title ?? item.task }
         : item.type === 'did' ? { ...item, undone: this.undone.has(item.id), undo: this.undoable(item) } : item);
     const llm = this.host.llm();
     return {
@@ -1087,7 +1089,9 @@ export class Lead {
       if (!last?.finishedAt || last.finishedAt <= state.since) continue;
       const current = conversation.job === 'review' || conversation.job === 'waiting' ? this.host.job(conversation.id) : undefined;
       if (current) add({ key: this.jobKey(conversation.id, current.job, last.id), type: 'job', conversationId: conversation.id }, conversation.id);
-      // A job's turns are settled by the job; only a conversation without one is read for a question.
+      // A job's turns are settled by the job; only a conversation without one is read for a question. Work closed right after its
+      // review (handed to its task because it changed nothing) ends on the reviewer's turn, which asks nothing of the user.
+      else if (conversation.job === 'accepted' && !seen.has('t:' + last.id) && this.host.turns(conversation.id).at(-1)?.role === 'review') { seen.add('t:' + last.id); this.handled('t:' + last.id); }
       else if (!conversation.job || conversation.job === 'accepted' || conversation.job === 'discarded') add({ key: 't:' + last.id, type: 'finished', conversationId: conversation.id, turnId: last.id }, conversation.id);
     }
     void this.pump();
@@ -1260,7 +1264,8 @@ export class Lead {
     const base = { key: event.key, turnId: last.id, kind: 'job' as const, free: true };
     if (job.state === 'waiting' && job.reason !== 'question') {
       const why = job.reason === 'failed' ? '这件活的回合失败了' + (job.error ? '：' + clip(job.error, 300) : '') : job.reason === 'merge' ? '收下了但没合进去：' + (job.mergeError ?? '')
-        : job.reason === 'review' ? '复审了 3 轮还是要改' : '查了 3 轮，完成标准还没全做到';
+        : job.reason === 'review' ? '复审了 3 轮还是要改' : job.reason === 'noresult' ? '复审通过了，但它什么都没改，也没把结论交回任务'
+          : job.reason === 'unheld' ? '它的任务派发已经结束（或任务删了），验收标准不再往任务上记，等你收下或丢弃' : '查了 3 轮，完成标准还没全做到';
       this.ask(conversation, { ...base, asked: '「' + job.title + '」停下了，等你定怎么往下走', why, lean: '', options: [MINE], evidence: [] });
       return;
     }

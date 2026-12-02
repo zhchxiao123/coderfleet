@@ -502,6 +502,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    * theirs is a fresh session that resumes nothing. When it cannot start, the job goes to the user.
    */
   const reviewing = new Set<string>();
+  /** Task-held work being handed to its task because it changed nothing: its worktree is about to be removed. */
+  const delivering = new Set<string>();
   const review = async (job: Job): Promise<void> => {
     const id = job.conversationId;
     const toUser = (review?: Job['review']): void => {
@@ -550,18 +552,20 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       catch (error) { console.error('Review not reported to the task:', held.task.id, message(error)); }
     }
     // Task-held work that passed and changed nothing: no merge to ask for; its report goes to the task, or it waits for one.
+    // While it is looked at and removed, a message to it is refused (sendMessage): it would run in a directory about to go.
     if (held && verdict === 'pass') {
       reviewing.add(id);
+      delivering.add(id);
       try {
         const target = project(job.projectId);
-        if (!(await jobs.changes(target, job)).files.length) {
+        if (!(await jobs.changes(target, job)).files.length && !turnsOf(id).some(active) && !followUps.list(id).length) {
           const report = (held.dispatch.handedBack && held.dispatch.result) || authorReport(job);
-          if (report) await jobs.deliver(target, job, report);
+          if (report) await jobs.deliver(target, job, report, review(verdict));
           else jobs.patch(id, ['working'], { state: 'waiting', phase: undefined, review: review(verdict), reason: 'noresult', error: undefined });
           return;
         }
       } catch (error) { console.error('Unchanged work not delivered:', id, message(error)); }
-      finally { reviewing.delete(id); }
+      finally { reviewing.delete(id); delivering.delete(id); }
     }
     if (verdict !== 'changes') {
       jobs.patch(id, ['working'], { state: 'review', phase: undefined, review: review(verdict), reason: undefined, error: undefined });
@@ -785,6 +789,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // new or already going (its agent session is resumed there), also after an earlier job of
     // it was closed. While a job is open the message just goes to it.
     const last = jobs.get(conversation.id);
+    if (delivering.has(conversation.id)) throw new HttpError(409, '它没有改动，正在把结论交回任务，几秒后再发');
     if (input.job && !(last && jobOpen(last))) {
       if (running) throw new HttpError(409, '等这一轮结束，再开「做完为止」');
       return { delivered: 'turn', turn: publicTurn(await startJob(conversation, message_, input.task)) };
@@ -958,14 +963,14 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   // A task 领航 or a schedule opened is titled with the start of its goal until the conversation it opened is summarized; then it takes that title.
   titles.onTitled = (conversationId, title) => {
     for (const task of taskboard.list()) {
-      if (task.dispatches[0]?.conversationId !== conversationId || task.title !== fallbackTitle(task.goal)) continue;
+      if (!task.source || task.dispatches[0]?.conversationId !== conversationId || task.title !== fallbackTitle(task.goal)) continue;
       try { taskboard.retitle(task.id, fallbackTitle(task.goal), title); } catch (error) { console.error('Task not retitled:', task.id, message(error)); }
     }
   };
   // Tasks opened before this rule whose conversation was summarized already: titled once at start.
   for (const task of taskboard.list()) {
     const conversationId = task.dispatches[0]?.conversationId;
-    if (!conversationId || task.title !== fallbackTitle(task.goal) || store.conversationTitle(conversationId).source !== 'auto') continue;
+    if (!task.source || !conversationId || task.title !== fallbackTitle(task.goal) || store.conversationTitle(conversationId).source !== 'auto') continue;
     const name = store.conversation(conversationId)?.name ?? '';
     try { taskboard.retitle(task.id, task.title, name); } catch (error) { console.error('Task not retitled:', task.id, message(error)); }
   }

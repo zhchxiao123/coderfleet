@@ -517,6 +517,15 @@ test('结束 only when the work is really wrapped up; a stop, an approval, a rev
   assert.deepEqual([now.status, now.dispatches[0].state], ['done', 'returned']);
   assert.equal(now.dispatches[0].result, '调研完成\n\n没有合并：改动已丢弃，分支删掉了');
   assert.deepEqual(announced, ['分支/codex-a/调研完成\n\n没有合并：改动已丢弃，分支删掉了'], 'announced when it ended, once');
+  // A long result gives way to how it ended, which is never cut off.
+  const long = board.create({ title: '长' });
+  const big = board.dispatch(long.id, account, 'codex-a', '调研', { project: 'web', branch: true }).dispatch;
+  board.started(long.id, big.id);
+  board.handBack(long.id, big.id, '字'.repeat(5000));
+  board.branchEvent(long.id, big.id, { seen: 'done', by: 'codex-a', report: '', end: { state: 'returned', result: '没有改动，不用合并：分支已删掉' } });
+  const result = board.get(long.id).dispatches[0].result;
+  assert.equal(result.length, 4000);
+  assert.match(result, /^字+\n\n没有改动，不用合并：分支已删掉$/);
   board.onReturned = () => {};
 
   // Discarded with nothing handed back: taken back, not an end.
@@ -633,6 +642,7 @@ test('branch work that changed nothing hands its report to the task instead of a
     assert.equal(ended.standard, '- [x] 结论写清');
     const job = (await env.get('conversations/' + looked.dispatch.conversationId + '/job')).body;
     assert.deepEqual([job.job.state, job.job.delivered, job.job.mergedInto], ['accepted', '只读调研：没发现问题', ''], 'closed: nothing left to accept or discard');
+    assert.equal(job.job.review.verdict, 'pass', 'the review that let it go is the one kept');
     assert.equal(git('branch', '--list', 'cf/*'), '', 'no empty branch left to merge');
     assert.equal(git('status', '--porcelain'), '', 'nothing written into the project');
 
