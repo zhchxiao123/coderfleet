@@ -494,6 +494,45 @@ test('what 领航 cannot settle becomes a card, and the user\'s answer goes back
   } finally { await close(); }
 });
 
+test('a card keeps 领航\'s plain words and its rule; 这类以后直接批 records the rule only with the approval; 按建议办 sends 领航\'s view as the user\'s answer', { timeout: 120_000 }, async () => {
+  const { env, talk, items, close } = await setup(prompt => /这一轮结束了/.test(event(prompt))
+    ? [['ask_user', { question: '要不要把结论整理成评审意见', lean: '先不整理，现在没人等着看', title: '审查做完了，问要不要整理成评审意见', rule: '不是批准的事，不该留' }]]
+    : [['ask_user', { question: '要装依赖，规矩里没写', lean: '批准，只装开发依赖', title: '要给项目装依赖', rule: 'app 项目里装开发依赖，直接批' }]], { finished: true });
+  try {
+    await env.put('lead/settings', { enabled: true });
+    const conversation = await talk('tool');
+    const [card] = await until(() => items('ask'), value => value.length === 1, 'approval card');
+    assert.equal(card.kind, 'approval');
+    assert.equal(card.title, '要给项目装依赖');
+    assert.equal(card.rule, 'app 项目里装开发依赖，直接批');
+    assert.match(card.asked, /Bash：ls/);
+    const rules = async () => (await env.get('lead')).body.rules.map(rule => rule.text);
+    const before = await rules();
+    // The rule goes along with the approval only, and an approval has no view to follow in its place.
+    assert.equal((await env.post('lead/asks/' + card.id, { answer: '拒绝', rule: true })).status, 409);
+    assert.equal((await env.post('lead/asks/' + card.id, { follow: true })).status, 409);
+    assert.deepEqual(await rules(), before);
+    assert.deepEqual((await env.post('lead/asks/' + card.id, { answer: '批准', rule: true })).body, { accepted: true });
+    assert.equal((await until(() => lastTurn(env, conversation), value => value.status === 'done', 'approved turn')).answer, 'ran');
+    assert.deepEqual(await rules(), [...before, 'app 项目里装开发依赖，直接批']);
+    assert.deepEqual((await items('note')).map(note => note.text), ['记下了一条规矩：app 项目里装开发依赖，直接批']);
+    assert.deepEqual((await items('ask'))[0].resolved.answer, '批准');
+    // The turn that ended leaves something to the user: a card in 领航's words, with no rule (nothing to approve).
+    const [, finished] = await until(() => items('ask'), value => value.length === 2, 'finished card');
+    assert.equal(finished.kind, 'finished');
+    assert.equal(finished.title, '审查做完了，问要不要整理成评审意见');
+    assert.equal(finished.rule, undefined);
+    assert.equal((await env.post('lead/asks/' + finished.id, { answer: '我去看', rule: true })).status, 409);
+    // 按建议办: the conversation is told 领航's view as the user's answer, and the card says so.
+    const approved = (await lastTurn(env, conversation)).id;
+    assert.deepEqual((await env.post('lead/asks/' + finished.id, { follow: true })).body, { accepted: true });
+    const next = await until(() => lastTurn(env, conversation), value => value.id !== approved, 'the follow turn');
+    assert.equal(next.prompt, '按这个建议办：先不整理，现在没人等着看');
+    const settled = (await items('ask'))[1].resolved;
+    assert.deepEqual([settled.by, settled.answer], ['user', '按这个建议办：先不整理，现在没人等着看']);
+  } finally { await close(); }
+});
+
 test('an answer 领航 passes on from what the user told it is recorded as 领航\'s, not as the user\'s own', { timeout: 120_000 }, async () => {
   const { llm, env, talk, items, close } = await setup((prompt, results) => {
     const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
@@ -651,6 +690,11 @@ test('我知道了 on a job: done and waiting to be accepted, or failed, but not
     const view = await until(() => lead(), value => value.items.some(item => item.type === 'ask' && item.conversationId === done && /做完了/.test(item.asked)), 'done job card', 600);
     const card = view.items.find(item => item.type === 'ask' && item.conversationId === done && /做完了/.test(item.asked));
     assert.equal(card.kind, 'job');
+    // 按建议办 is not for a card that gives an answer of its own, even one that takes words and has a view: sent as words, the view
+    // would close the card without merging anything.
+    assert.deepEqual([card.free, card.lean, card.options], [true, '这次你来收', ['收下并合并', '我去看']]);
+    assert.equal((await env.post('lead/asks/' + card.id, { follow: true })).status, 409);
+    assert.equal((await lead()).items.find(item => item.id === card.id).resolved, null);
     assert.equal(view.watching.find(item => item.id === done).reminder, card.key);
     // Its question to the user before (the criteria to settle) was answered by 领航; nothing else waits.
     await env.post('lead/dismiss', { conversation: done, reminder: card.key });

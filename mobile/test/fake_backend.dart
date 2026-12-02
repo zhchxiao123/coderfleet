@@ -264,12 +264,24 @@ class FakeBackend {
       case ('POST', ['lead', 'asks', final id]) when lead != null:
         final ask = leadItems.where((item) => item['id'] == id && item['type'] == 'ask').firstOrNull;
         if (ask == null || ask['resolved'] != null) return _json({'error': '这张卡片已经处理过了'}, 409);
-        final answer = body['answer'] as String? ?? '', answers = (body['answers'] as Map?)?.cast<String, String>();
+        // Like the backend: 按建议办 (`follow`) sends 领航's view on the card as the answer.
+        final answer = body['follow'] == true ? '按这个建议办：${ask['lean']}' : body['answer'] as String? ?? '', answers = (body['answers'] as Map?)?.cast<String, String>();
+        // Like the backend: 按建议办 only on a card that takes words, has a view, and gives no answer of its own but 我去看.
+        if (body['follow'] == true && (ask['free'] != true || (ask['lean'] as String? ?? '').isEmpty || (ask['options'] as List? ?? const []).any((option) => option != '我去看'))) {
+          return _json({'error': '这张卡片没有可以直接照办的建议'}, 409);
+        }
         // Like the backend: an approval takes only its two words, a question needs its picks.
         if (ask['kind'] == 'approval' && answer != '批准' && answer != '拒绝') return _json({'error': '这张卡片只能选「批准」或「拒绝」'}, 409);
         if (ask['kind'] == 'question' && (answers == null || answers.isEmpty)) return _json({'error': '先选一个答案'}, 409);
         if (ask['kind'] != 'approval' && answers == null && answer.trim().isEmpty) return _json({'error': '写点什么再发'}, 409);
+        // Like the backend: the rule is recorded only with 批准 on an approval card that has one, and a note says so.
+        final rule = body['rule'] == true ? ask['rule'] as String? ?? '' : '';
+        if (body['rule'] == true && (ask['kind'] != 'approval' || answer != '批准' || rule.isEmpty)) return _json({'error': '只有批准这个操作的时候，才能把它记成以后直接批的规矩'}, 409);
         ask['resolved'] = {'answer': answers == null ? answer : answers.values.join('；'), 'by': 'user', 'at': DateTime.now().toUtc().toIso8601String()};
+        if (rule.isNotEmpty) {
+          (lead!['rules'] as List).add({'id': _id(), 'text': rule});
+          leadItems.add({'id': _id(), 'at': DateTime.now().toUtc().toIso8601String(), 'type': 'note', 'text': '记下了一条规矩：$rule'});
+        }
         // Like the backend's list: a conversation waits while a card of its own does, or once the user said 我去看
         // (until it is dealt with there, see [settleThere]); answered otherwise, it goes on.
         final rows = (lead!['watching'] as List).cast<Map<String, dynamic>>();

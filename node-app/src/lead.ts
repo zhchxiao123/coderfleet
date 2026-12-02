@@ -39,6 +39,8 @@ import { configured, type SystemLLMConfig } from './translate.js';
 export const LEAD_UPLOADS = '/lead/uploads/';
 export const leadUploads = (stateDirectory: string): string => join(stateDirectory, 'lead', 'uploads');
 
+/** How long a rule may be. */
+const RULE_MAX = 500;
 export interface Rule { readonly id: string; readonly text: string; /** Also enforced in code: cannot be removed. */ readonly fixed?: boolean }
 
 /** `recheck`: 领航 did not get to know whether something it set out to do happened (a restart, or no receipt); only the user closes it. */
@@ -102,6 +104,10 @@ export interface Ask extends Base {
   readonly permissionId?: string;
   /** What waits for the user, in a line or two. */
   readonly asked: string;
+  /** The same in 领航's plain words (no command, no path), when it wrote them: what the card says first. */
+  readonly title?: string;
+  /** An approval card: the rule 领航 would go by from now on if the user says so with the approval (`answerAsk`'s `rule`). */
+  readonly rule?: string;
   /** The conversation's own words it comes from, when `asked` is 领航's reading of them. */
   readonly quote?: string;
   /** Why the user is asked: the fixed rule that applied, or what 领航 was unsure about. */
@@ -217,6 +223,8 @@ export const ACCEPT = '收下并合并';
 export const RETRY = '让它重试';
 /** Closes the card without anything being sent: the user goes to the conversation. */
 export const MINE = '我去看';
+/** What the conversation is told when the user takes 领航's view on a card as their answer (按建议办), before that view. */
+export const FOLLOW = '按这个建议办：';
 /** A project card's answers. */
 export const CREATE = '创建';
 export const CANCEL = '取消';
@@ -496,7 +504,14 @@ type Event = { readonly key: string; readonly type: 'permission'; readonly turnI
 
 /** What a run settled on. `none`: nothing to do (an event run), or the model simply answered (a user run). */
 type Outcome = { readonly kind: 'none'; readonly text: string } | { readonly kind: 'acted' } | { readonly kind: 'unsettled' }
-  | { readonly kind: 'ask'; readonly question: string; readonly lean: string; readonly options: string[]; readonly questions: LeadQuestion[] };
+  | { readonly kind: 'ask'; readonly question: string; readonly lean: string; readonly options: string[]; readonly questions: LeadQuestion[]; readonly title: string; readonly rule: string };
+/** What ask_user wrote about a card besides the question: kept on it when there (`Ask.title`, `Ask.rule`). */
+type CardWords = { readonly title?: string; readonly rule?: string };
+const cardWords = (words: CardWords, withRule: boolean): CardWords => {
+  const title = clip((words.title ?? '').trim(), 200);
+  const rule = withRule ? (words.rule ?? '').trim() : '';
+  return { ...(title ? { title } : {}), ...(rule && rule.length <= RULE_MAX ? { rule } : {}) };
+};
 
 const SYSTEM = [
   '你是「领航」，CoderFleet 里替用户对接所有对话的主 Agent。用户同时开着很多 AI 编程对话，每个对话会停下来等用户：批准一个操作、回答一个问题、问能不能合并。你站在用户和这些对话之间。',
@@ -537,6 +552,8 @@ const TASK_ACTIONS = new Set(['create_task', 'report_progress', 'check_standard'
 
 const ASK = tool('ask_user', '拿不准，或用户的规矩没覆盖到：把这件事交给用户。', {
   question: { ...str, description: '要用户定什么，一两句话' }, lean: { ...str, description: '你的倾向和理由；没有就留空' },
+  title: { ...str, description: '这件事本身是什么：一句人话，不带命令、路径和代码，没看过这个对话的人也能懂。如「要把新版本部署到测试集群」' },
+  rule: { ...str, description: '只在等批准的操作上填：用户要是说「这类以后你直接批」，该记下的那条规矩，一句话，范围写窄写具体（哪个项目、哪类操作、什么范围内）。拿不准范围就留空' },
   questions: { type: 'array', description: '要用户定的不止一件、每件都能在几个选项里挑时，拆成几道题，用户逐题点选；只有一件事就不填。', items: { type: 'object', properties: {
     question: { ...str, description: '这一件要用户定什么，一句话' }, header: { ...str, description: '这件事的几个字的名字，如「220 磁盘清理」' },
     options: { type: 'array', description: '两三个选项，你倾向的放第一个', items: { type: 'object', properties: { label: { ...str, description: '选项，几个字' }, description: { ...str, description: '选了会怎样，一句话' } }, required: ['label'] } },
@@ -925,10 +942,18 @@ export class Lead {
   }
 
   /** An answer to a card goes to the conversation that was waiting; `by` says whose it is (the user's on the card, or 领航's passing on theirs). */
-  public async answerAsk(id: string, input: { answer?: string; answers?: Record<string, string>; attachments?: readonly string[] }, by: Answerer = 'user'): Promise<void> {
+  public async answerAsk(id: string, input: { answer?: string; answers?: Record<string, string>; attachments?: readonly string[]; follow?: boolean; rule?: boolean }, by: Answerer = 'user'): Promise<void> {
     const ask = this.open.get(id);
     if (!ask) throw new LeadError('这张卡片已经处理过了');
-    const answer = (input.answer ?? '').trim();
+    // 按建议办: 领航's view goes to the conversation as the user's answer, said as such.
+    const follow = Boolean(input.follow);
+    // Only where words are what the conversation waits for: a card that gives answers of its own (批准, 收下并合并, 让它重试…) is
+    // answered with one of them, and its view sent as a message would close the card without doing what it says.
+    if (follow && (by !== 'user' || !ask.free || !ask.lean.trim() || ask.questions?.length || ask.kind === 'question' || ask.options.some(option => option !== MINE))) throw new LeadError('这张卡片没有可以直接照办的建议');
+    const answer = follow ? FOLLOW + ask.lean.trim() : (input.answer ?? '').trim();
+    // 这类以后你直接批: only the user, only with the approval itself, only the rule the card shows.
+    const rule = input.rule ? ask.rule ?? '' : '';
+    if (input.rule && (by !== 'user' || ask.kind !== 'approval' || answer !== ALLOW || !rule)) throw new LeadError('只有批准这个操作的时候，才能把它记成以后直接批的规矩');
     // A recheck card is the user's to look at: 领航 cannot close it for them, and it takes nothing but 我去看.
     if (ask.kind === 'recheck' && (by !== 'user' || answer !== MINE)) throw new LeadError('这张卡片要你自己去对话里看一眼，再点「' + MINE + '」');
     if (ask.kind === 'project') { this.answerProject(ask, answer, by); return; }
@@ -962,7 +987,12 @@ export class Lead {
       if (!this.waiting(ask)) { this.resolve(ask, '', 'elsewhere'); return; }
       throw new LeadError(message(error));
     }
-    if (this.open.has(ask.id)) this.resolve(ask, answer, by);
+    if (!this.open.has(ask.id)) return;
+    this.resolve(ask, answer, by);
+    if (rule) {
+      this.update(state => { state.rules.push({ id: 'r' + short().slice(0, 6), text: rule }); });
+      this.append({ ...this.stamp(), type: 'note', text: '记下了一条规矩：' + rule }, false);
+    }
   }
 
   /**
@@ -1157,8 +1187,8 @@ export class Lead {
     const helper = permission.id.startsWith(HELPER_CARD);
     const question = Boolean(permission.questions) && !helper;
     const asked = question ? (permission.questions ?? []).map(item => item.question).join('\n') : helper ? clip(permission.questions?.[0]?.question ?? permission.title, 400) : approvalLine(permission);
-    const card = (why: string, lean = '', evidence: readonly Evidence[] = []): void => this.ask(conversation, {
-      kind: question || helper ? 'question' : 'approval', key: event.key, turnId: turn.id, permissionId: permission.id, asked, why, lean, evidence, free: question,
+    const card = (why: string, lean = '', evidence: readonly Evidence[] = [], _question = '', _questions: readonly LeadQuestion[] = [], words: CardWords = {}): void => this.ask(conversation, {
+      kind: question || helper ? 'question' : 'approval', key: event.key, turnId: turn.id, permissionId: permission.id, asked, ...cardWords(words, !question && !helper), why, lean, evidence, free: question,
       options: question || helper ? [] : [ALLOW, DENY, MINE], ...(permission.questions ? { questions: permission.questions } : {}),
     });
     const fixed = mustAsk(permission) || (!question && !permission.allow ? '这个操作没有「批准」这个选项' : '');
@@ -1209,8 +1239,8 @@ export class Lead {
     // After a few replies in a row with no word from the user, what still waits is theirs.
     const over = this.streak(conversation.id) >= REPLY_STREAK;
     // The card says what waits in 领航's words when it has them; the answer itself goes along as the quote.
-    const card = (why: string, lean = '', evidence: readonly Evidence[] = [], question = '', questions: readonly LeadQuestion[] = []): void => this.ask(conversation, { ...base, kind: 'finished',
-      asked: question || '这一轮结束了，它的回答里有事等你', quote: tail(turn.answer.trim(), 2000),
+    const card = (why: string, lean = '', evidence: readonly Evidence[] = [], question = '', questions: readonly LeadQuestion[] = [], words: CardWords = {}): void => this.ask(conversation, { ...base, kind: 'finished',
+      asked: question || '这一轮结束了，它的回答里有事等你', ...cardWords(words, false), quote: tail(turn.answer.trim(), 2000),
       why: over ? '这个对话里我已经连续回了 ' + REPLY_STREAK + ' 次，你还没出现过，这次你来' : question ? '' : why, lean, evidence, options: [MINE], ...asking(questions), free: true });
     const evidence: Evidence[] = [];
     await this.decide(event, conversation, '对话「' + conversation.name + '」（ID ' + conversation.id + '）的这一轮结束了。看它的回答是不是留了事情等用户：提了问题、给了几个方案让选、说「要的话我就做」、要用户确认或拍板才能往下走。问号有没有不重要。'
@@ -1259,7 +1289,7 @@ export class Lead {
     }
     if (job.state === 'waiting') {
       const asked = criteria.filter(item => item.state === 'ask').map(item => item.text + (item.note ? ' —— ' + item.note : '')).join('\n') || tail(last.answer.trim(), 600);
-      const card = (why: string, lean = '', evidence: readonly Evidence[] = [], _question = '', questions: readonly LeadQuestion[] = []): void => this.ask(conversation, { ...base, asked, why, lean, evidence, options: [MINE], ...asking(questions) });
+      const card = (why: string, lean = '', evidence: readonly Evidence[] = [], _question = '', questions: readonly LeadQuestion[] = [], words: CardWords = {}): void => this.ask(conversation, { ...base, asked, ...cardWords(words, false), why, lean, evidence, options: [MINE], ...asking(questions) });
       if (this.streak(conversation.id) >= REPLY_STREAK) { card('这个对话里我已经连续回了 ' + REPLY_STREAK + ' 次，你还没出现过，这次你来'); return; }
       const evidence: Evidence[] = [];
       await this.decide(event, conversation, '对话「' + conversation.name + '」（ID ' + conversation.id + '）里那件在独立分支上做的活「' + job.title + '」停下来，有标准要用户定：\n' + list, [
@@ -1279,7 +1309,7 @@ export class Lead {
     catch (error) { this.ask(conversation, { ...base, asked: '「' + job.title + '」做完了，等收下', why: '我没能看到它改了什么：' + clip(message(error), 200), lean: '', options: [ACCEPT, MINE], evidence: [] }); return; }
     const size = changes.files.length + ' 个文件，+' + changes.added + ' −' + changes.removed;
     const asked = '「' + job.title + '」做完了（' + size + '），可以合并吗？';
-    const card = (why: string, lean = '', evidence: readonly Evidence[] = [], _question = '', questions: readonly LeadQuestion[] = []): void => this.ask(conversation, { ...base, asked, why, lean, evidence, options: [ACCEPT, MINE], ...asking(questions) });
+    const card = (why: string, lean = '', evidence: readonly Evidence[] = [], _question = '', questions: readonly LeadQuestion[] = [], words: CardWords = {}): void => this.ask(conversation, { ...base, asked, ...cardWords(words, false), why, lean, evidence, options: [ACCEPT, MINE], ...asking(questions) });
     const blockers = mergeBlockers(job, criteria, changes);
     if (blockers.length) { card(blockers.join('；') + '，这次合不合由你定'); return; }
     const evidence: Evidence[] = [];
@@ -1413,7 +1443,7 @@ export class Lead {
     const recording = this.record();
     const perform = async (call: ToolCall): Promise<{ output: string; end?: boolean }> => {
       if (call.name === 'ask_user') {
-        asked = { kind: 'ask', question: text(call.input.question), lean: text(call.input.lean), options: [], questions: askedQuestions(call.input.questions) };
+        asked = { kind: 'ask', question: text(call.input.question), lean: text(call.input.lean), options: [], questions: askedQuestions(call.input.questions), title: text(call.input.title), rule: text(call.input.rule) };
         return { output: '交给用户了', end: true };
       }
       try {
@@ -1501,7 +1531,7 @@ export class Lead {
 
   /** One run for an event of a followed conversation: it acts with one of `actions`, or the user gets a card. */
   private async decide(event: Event, conversation: LeadConversation, material: string, actions: readonly ToolSpec[], evidence: Evidence[],
-    act: (call: ToolCall) => Promise<boolean>, card: (why: string, lean?: string, evidence?: readonly Evidence[], question?: string, questions?: readonly LeadQuestion[]) => void, gone: () => boolean): Promise<void> {
+    act: (call: ToolCall) => Promise<boolean>, card: (why: string, lean?: string, evidence?: readonly Evidence[], question?: string, questions?: readonly LeadQuestion[], words?: CardWords) => void, gone: () => boolean): Promise<void> {
     // Paused: something 领航 set out to do there waits for the user to look at; until then everything there is theirs, no model asked.
     if (this.paused(conversation.id)) { card('这个对话有件事要你先看一眼（「要你看一眼」那张卡片），看过之前这里的事都交给你'); return; }
     if (!this.budget()) { card('这一小时我已经处理了 ' + RUNS_PER_HOUR + ' 件，超过上限了，这件你来'); return; }
@@ -1517,7 +1547,7 @@ export class Lead {
     }
     if (outcome.kind === 'acted' || outcome.kind === 'unsettled' || gone()) return;
     // `question` is what the model wants settled: a card that quotes the conversation shows it as what waits.
-    if (outcome.kind === 'ask') card(outcome.question || '这件我拿不准', outcome.lean, evidence, outcome.question, outcome.questions);
+    if (outcome.kind === 'ask') card(outcome.question || '这件我拿不准', outcome.lean, evidence, outcome.question, outcome.questions, outcome);
     else card('这件我拿不准', outcome.text, evidence);
   }
 
@@ -1684,7 +1714,7 @@ export class Lead {
         }
         if (call.name === 'add_rule') {
           const rule = text(input.text).trim();
-          if (!rule || rule.length > 500) throw new LeadError('规矩要有内容，且不超过 500 字');
+          if (!rule || rule.length > RULE_MAX) throw new LeadError('规矩要有内容，且不超过 ' + RULE_MAX + ' 字');
           this.update(state => { state.rules.push({ id: 'r' + short().slice(0, 6), text: rule }); });
           return true;
         }

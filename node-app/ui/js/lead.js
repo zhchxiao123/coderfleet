@@ -1,8 +1,10 @@
 'use strict';
 // 领航: one chat between the user and every conversation it follows. Above it, the conversations
 // being followed, by project (with per-conversation filtering); in it, what 领航 settled or closed
-// elsewhere (compact single-line rows, consecutive runs folded), what waits for the user (clear
-// static cards with inline actions and a unified right drawer), and what the user tells it.
+// elsewhere (consecutive runs folded into one line that says how many), what the user decided (one
+// row each) and what the user tells it. What waits for the user is not in the thread: it stays
+// above the box (the dock), one card open at a time, with a unified right drawer for the whole of it.
+// The bar says how much 领航 settled today against how much it handed over (the ledger).
 (() => {
   const CF = window.CF;
   const { h } = CF;
@@ -20,6 +22,9 @@
   let drawer = '';
   let drawerIndex = 0;
   const panelFolds = new Set();
+  // The card open in the dock, and the cards whose 以后这类直接批 is ticked.
+  let dockFocus = '';
+  const ruleChecked = new Set();
   let watching = 0;
   // What the user typed and attached and has not sent yet, per backend: the page is built again on every visit.
   const drafts = new Map();
@@ -259,7 +264,7 @@
       h('div.lead-attach-head',
         h('span.lead-attach-tag', '已转达给'),
         ref(ask, ask.conversation),
-        h('span.lead-attach-ref', '· 回复：' + clip(cleanAsked(ask), 40))),
+        h('span.lead-attach-ref', '· 回复：' + clip(summaryOf(ask), 40))),
       h('div.lead-attach-text' + (open ? '.expanded' : ''), answerText),
       h('div.lead-attach-foot',
         long ? link(open ? '收起全文' : '展开转达原文', () => { open ? expandedRelays.delete(item.id) : expandedRelays.add(item.id); node.replaceWith(relayedAttach(item)); }) : null,
@@ -312,6 +317,8 @@
     const trimmed = bare.replace(/^[\s：:，,·—-]+/, '').trim();
     return trimmed || text;
   };
+  /** A card in one line, wherever it is named (a row, a queue line, a 回复… line): 领航's plain words when it wrote them, else what was asked. */
+  const summaryOf = item => item.title ? plain(item.title) : cleanAsked(item);
   /** Every question has 领航's view: its first option is the one it would pick. */
   const leaning = item => item.questions?.length > 0 && item.type === 'ask' && item.kind !== 'question' && item.questions.every(question => question.lean);
 
@@ -332,7 +339,7 @@
       return h('div.question',
         question.header ? h('small.lead-q-head', question.header) : null,
         h('p', question.question),
-        question.lean ? h('div.lead-q-lean', h('b', '我倾向'), ' ', question.lean) : null,
+        question.lean ? h('div.lead-q-lean', h('b', '我的建议'), ' ', question.lean) : null,
         h('div.options', question.options.map((option, index) => h('button.option' + (labels.has(option.label) ? '.on' : ''), {
           title: option.description || '', disabled: Boolean(item.resolved) || null, on: { click: () => {
             const next = new Set(question.multiSelect ? labels : []);
@@ -344,20 +351,44 @@
     }));
   }
 
-  /** 领航's own view carried out: explicit recommendation sent so 领航 does not ask a second time; with questions, picks what it leans to. */
+  // ── The parts of a waiting card that the dock and the drawer show alike ──
+  /** The answers a card gives (all but 我去看). */
+  const givenOptions = item => item.options.filter(option => option !== MINE);
+  /** 领航's view means this answer: it starts with its words. */
+  const leansTo = (item, option) => { const lean = plain(item.lean ?? ''); return Boolean(lean) && lean.startsWith(option); };
+  /**
+   * One of the card's given answers, as a button: marked 建议 when it is what 领航's view means. On an approval the first one (批准)
+   * takes the ticked rule along; no other answer does, as the backend takes it.
+   */
+  const optionButton = (item, option, index, primary) => h('button.btn.small' + (primary ? '.primary' : ''), { on: { click: event => answer(event.currentTarget, item,
+    { answer: option, ...(item.kind === 'approval' && index === 0 && item.rule && ruleChecked.has(item.id) ? { rule: true } : {}) }) } },
+  option, leansTo(item, option) ? h('span.lead-q-mine', '建议') : null);
+  /** 这类以后直接批, on an approval that waits and has a rule: the rule whole, with a tick kept across redraws (`ruleChecked`). */
+  const ruleTick = item => item.rule && item.kind === 'approval' && !item.resolved ? h('label.lead-dock-rule',
+    h('input', { type: 'checkbox', checked: ruleChecked.has(item.id) || null, on: { change: event => {
+      event.target.checked ? ruleChecked.add(item.id) : ruleChecked.delete(item.id);
+      // The same card may show in the dock and in the drawer at once: both say the same.
+      renderDock(); renderDrawer();
+    } } }),
+    h('span', h('b', '批准时记成规矩，这类以后直接批：'), item.rule)) : null;
+  /**
+   * 领航's own view carried out. With questions it leans on: its first option of each, picked. Otherwise 按建议办 (`follow`: the backend
+   * sends its view to the conversation as the user's answer), only on a card that gives no answer of its own but 我去看: where it
+   * does, the view is one of those (marked 建议) or is carried out by one, and words sent to the conversation would do neither.
+   */
   const followButton = item => leaning(item)
     ? h('button.btn.small', { on: { click: event => answer(event.currentTarget, item, { answers: Object.fromEntries(item.questions.map(question => [question.question, question.options[0].label])) }) } }, '都按你说的办')
-    : item.free && item.lean && !item.questions?.length
+    : item.free && item.lean && !item.questions?.length && !givenOptions(item).length
       ? h('button.btn.small', {
         title: '按领航建议执行：' + plain(item.lean),
-        on: { click: event => CF.busy(event.currentTarget, () => CF.lead.say('「' + item.conversation + '」这件按你的建议办：' + clip(plain(item.lean), 120))) },
+        on: { click: event => answer(event.currentTarget, item, { follow: true }) },
       }, '按建议办') : null;
 
   /** What the user can do about a card in the drawer (full) or inline on a pending card (!full). */
   function controls(item, full) {
-    const options = item.options.filter(option => option !== MINE);
+    const options = givenOptions(item);
     const mine = item.options.includes(MINE) ? h('button.btn.ghost.small', { on: { click: event => answer(event.currentTarget, item, { answer: MINE }) } }, MINE) : null;
-    const asOptions = list => list.map((option, index) => h('button.btn.small' + (index === 0 ? '.primary' : ''), { on: { click: event => answer(event.currentTarget, item, { answer: option }) } }, option));
+    const asOptions = list => list.map((option, index) => optionButton(item, option, index, index === 0));
     const follow = followButton(item);
     const questions = item.questions ?? [];
     if (!questions.length) return h('div.lead-actions', follow, asOptions(options), mine);
@@ -380,7 +411,7 @@
       h('span.chk', '✓'),
       dot(item.projectId),
       h('span.r-conv', { title: item.conversation }, item.conversation),
-      h('span.r-sum', cleanAsked(item)),
+      h('span.r-sum', summaryOf(item)),
       h('span.r-how', { title: how }, how),
       stamp(item.at));
     button.dataset.ask = item.id;
@@ -391,35 +422,40 @@
     return wrap;
   }
 
-  /** Clear static pending card in the thread: amber/red accent, lean preview, inline quick actions + detail drawer. */
+  /**
+   * A card that waits, in the dock (or, waved off with 我知道了, in the thread): what it is in plain words (领航's `title`, else what
+   * was asked), 领航's view, why the user is asked, what can be done about it, and what the conversation itself wanted, folded.
+   */
   function pendingAskNode(item) {
     const why = whyOf(item);
     const questions = item.questions ?? [];
-    const options = item.options.filter(option => option !== MINE);
+    const options = givenOptions(item);
+    const lean = plain(item.lean ?? '');
+    const quick = !questions.length
+      ? options.map((option, index) => optionButton(item, option, index, index === 0))
+      : questions.length === 1 && !questions[0].multiSelect
+        ? questions[0].options.map((option, index) => h('button.btn.small' + (index === 0 ? '.primary' : ''), { title: option.description || '', on: { click: event => answer(event.currentTarget, item, { answers: { [questions[0].question]: option.label } }) } }, option.label, questions[0].lean && index === 0 ? h('span.lead-q-mine', '建议') : null))
+        : [];
     const follow = followButton(item);
-    const details = h('button.btn.' + (questions.length > 1 ? 'primary' : 'soft') + '.small', { 'aria-haspopup': 'dialog', on: { click: () => openPending(item.id) } },
-      questions.length > 1 ? '逐件定（' + questions.length + ' 件）' : '看详情');
+    if (follow && !quick.length && questions.length <= 1) follow.classList.add('primary');
+    const details = h('button.btn.' + (questions.length > 1 ? 'primary' : 'soft') + '.small', { 'aria-haspopup': 'dialog', on: { click: () => openPending(item.id) } }, questions.length > 1 ? '逐件定（' + questions.length + ' 件）' : '看详情');
     const typeBtn = item.free ? h('button.btn.ghost.small.type', { on: { click: () => startReply(item) } }, '打字回它') : null;
     const mine = item.options.includes(MINE) ? h('button.btn.ghost.small', { on: { click: event => answer(event.currentTarget, item, { answer: MINE }) } }, MINE) : null;
-    const quickOptions = !questions.length
-      ? options.map((option, index) => h('button.btn.small' + (index === 0 ? '.primary' : ''), { on: { click: event => answer(event.currentTarget, item, { answer: option }) } }, option))
-      : questions.length === 1 && !questions[0].multiSelect
-        ? questions[0].options.map((option, index) => h('button.btn.small' + (index === 0 ? '.primary' : ''), { title: option.description || '', on: { click: event => answer(event.currentTarget, item, { answers: { [questions[0].question]: option.label } }) } }, option.label))
-        : [];
-    // Highlight followButton as primary when there are no explicit fixed options leading.
-    if (follow && !quickOptions.length && questions.length <= 1) follow.classList.add('primary');
-
-    const head = h('div.lead-pending-head',
-      !item.dismissed ? h('span.lead-wait-tag' + (item.kind === 'failed' ? '.bad' : ''), item.kind === 'failed' ? '! 失败了，等你看' : '⚑ ' + (KINDS[item.kind] || '待你确认')) : h('span.lead-tag-k.done', '已收起'),
-      item.kind === 'project' ? h('span.end', '新项目') : ref(item, item.conversation),
-      stamp(item.at));
+    const rule = ruleTick(item);
+    const rawKey = item.id + ':raw';
+    const rawOpen = panelFolds.has(rawKey);
     const card = h('div.lead-pending-card' + (item.kind === 'failed' ? '.bad' : '') + (item.dismissed ? '.dismissed' : ''),
-      head,
-      h('p.lead-said', (LEADS[item.kind] || '') + clip(cleanAsked(item), 180)),
-      item.lean ? h('div.lead-pending-lean', h('b', '我的倾向'), h('span', clip(plain(item.lean), 160))) : null,
-      why ? h('p.lead-reason', clip(plain(why), 160)) : null,
+      h('div.lead-pending-head',
+        !item.dismissed ? h('span.lead-wait-tag' + (item.kind === 'failed' ? '.bad' : ''), item.kind === 'failed' ? '! 失败了，等你看' : '⚑ ' + (KINDS[item.kind] || '待你确认')) : h('span.lead-tag-k.done', '已收起'),
+        item.kind === 'project' ? h('span.end', '新项目') : ref(item, item.conversation), stamp(item.at)),
+      h('p.lead-said', item.title || (LEADS[item.kind] || '') + clip(cleanAsked(item), 180)),
+      item.lean ? h('div.lead-pending-lean', h('b', '我的建议'), h('span', clip(lean, 160))) : null,
+      why ? h('p.lead-reason', (item.lean ? '为什么问你：' : '') + clip(plain(why), 160)) : null,
       turnFiles(item),
-      h('div.lead-actions', quickOptions, follow, details, typeBtn, mine));
+      rule,
+      h('div.lead-actions', quick, follow, details, typeBtn, mine),
+      item.title ? [h('button.lead-panel-fold' + (rawOpen ? '.open' : ''), { 'aria-expanded': String(rawOpen), on: { click: () => { rawOpen ? panelFolds.delete(rawKey) : panelFolds.add(rawKey); card.replaceWith(pendingAskNode(item)); } } }, h('span.chev', '›'), '它原本要做的'),
+        rawOpen ? h('pre.lead-dock-raw', String(askedOf(item) ?? '')) : null] : null);
     card.dataset.ask = item.id;
     return card;
   }
@@ -429,14 +465,11 @@
     return item.resolved ? resolvedRow(item) : pendingAskNode(item);
   }
 
-  /** A card's answer where it was given in time, with a clean reply-to reference line. */
+  /** An answer 领航 passed on to a card's conversation, where it was given in time, naming the card. (The user's own answer is on the card's row.) */
   function answeredNode(item) {
     const ask = item.ask;
-    const replyTo = h('button.lead-reply-to', { title: '跳到那句问话', on: { click: () => jumpToAsk(ask.id) } }, '回复 ', dot(ask.projectId), h('span.name', ask.conversation + '：' + clip(cleanAsked(ask), 40)));
-    if (ask.resolved.by === 'lead') return leadMsg(flow(LEAD, ref(ask, ask.conversation), '→', ask.resolved.at), h('div.lead-relayed', ask.resolved.answer), replyTo);
-    // The user's time ends that line (as under any message of theirs), so the line stays right under the bubble; the name gives way first.
-    const time = CF.messageTime(ask.resolved.at);
-    return h('div.user-msg', CF.userWords(ask.resolved.answer, time), h('div.lead-reply-line', replyTo, time));
+    const replyTo = h('button.lead-reply-to', { title: '跳到那句问话', on: { click: () => jumpToAsk(ask.id) } }, '回复 ', dot(ask.projectId), h('span.name', ask.conversation + '：' + clip(summaryOf(ask), 40)));
+    return leadMsg(flow(LEAD, ref(ask, ask.conversation), '→', ask.resolved.at), h('div.lead-relayed', ask.resolved.answer), replyTo);
   }
 
   /** Scrolls the thread to a card and marks it for a moment (clearing active project/conversation filters if hidden). */
@@ -470,6 +503,7 @@
   // ── Unified Right Drawer (Pending Queue + History Detail) ────────────────────
   function openPending(id = '') { drawerMode = 'pending'; drawer = id; renderDrawer(); renderBar(); }
   function openDrawer(id) { drawerMode = 'history'; drawer = id; renderDrawer(); renderBar(); }
+  function openLedger() { drawerMode = 'ledger'; drawer = ''; renderDrawer(); renderBar(); }
   function closeDrawer() { drawerMode = ''; drawer = ''; renderDrawer(); renderBar(); }
 
   /** Typing an answer happens in the one box: it answers this card until sent or let go. */
@@ -481,7 +515,7 @@
   }
 
   const drawerQueueRow = (item, active) => h('button.lead-dq-row' + (active ? '.on' : ''), { on: { click: () => openPending(item.id) } },
-    dot(item.projectId), h('span.q', h('b', item.conversation), '：' + clip(cleanAsked(item), 60)), h('span.kind', KINDS[item.kind] || '等你'), h('span.when', item.at ? CF.relative(item.at) : ''));
+    dot(item.projectId), h('span.q', h('b', item.conversation), '：' + clip(summaryOf(item), 60)), h('span.kind', KINDS[item.kind] || '等你'), h('span.when', item.at ? CF.relative(item.at) : ''));
 
   /** A part of a card kept folded until asked for. */
   function panelFold(item, key, title, body) {
@@ -500,15 +534,18 @@
     const ready = Object.keys(picked).length === questions.length;
     const submit = questions.length ? h('button.btn.small.primary', { disabled: !ready || null, on: { click: event => answer(event.currentTarget, item, { answers: pickedAnswers(item) }) } },
       questions.length > 1 ? '提交回答（' + Object.keys(picked).length + '/' + questions.length + '）' : '就这样回它') : null;
-    const given = item.options.filter(option => option !== MINE).map((option, index) => h('button.btn.small' + (index === 0 && !submit ? '.primary' : ''), { on: { click: event => answer(event.currentTarget, item, { answer: option }) } }, option));
+    const given = givenOptions(item).map((option, index) => optionButton(item, option, index, index === 0 && !submit));
     const card = h('div.lead-panel-card',
       h('div.body',
         h('div.head', ref(item, item.conversation), h('span.kind', KINDS[item.kind] || '等你'), h('span.when', item.at ? CF.relative(item.at) : '')),
-        h('div.headline', (LEADS[item.kind] || ''), words(askedOf(item))),
+        // 领航's plain words lead when it wrote them; what the conversation itself wanted waits folded (它原本要做的), as on the dock's card.
+        item.title ? h('div.headline', item.title) : h('div.headline', (LEADS[item.kind] || ''), words(askedOf(item))),
         turnFiles(item),
         why ? h('p.why', h('b', '为什么问你'), '：' + why) : null,
-        item.lean ? h('p.why', h('b', '我的倾向'), '：' + item.lean) : null,
+        item.lean ? h('p.why', h('b', '我的建议'), '：' + item.lean) : null,
+        ruleTick(item),
         questions.length ? questionList(item, renderDrawer) : null,
+        item.title ? panelFold(item, 'raw', '它原本要做的', () => h('div.quote', words(askedOf(item)))) : null,
         quote ? panelFold(item, 'quote', '它的原话', () => h('div.quote', CF.markdown(quote))) : null,
         item.evidence?.length && !item.run ? panelFold(item, 'evidence', '我看了项目里 ' + item.evidence.length + ' 处', () => h('dl.lead-more', evidence(item.evidence))) : null,
         process(item)),
@@ -516,7 +553,8 @@
         h('div.lead-actions', submit, given, followButton(item),
           item.free ? h('button.btn.ghost.small.type', { on: { click: () => startReply(item) } }, '打字回它') : null,
           item.options.includes(MINE) ? h('button.btn.ghost.small', { on: { click: event => answer(event.currentTarget, item, { answer: MINE }) } }, MINE) : null),
-        h('button.lead-link.jump', { on: { click: () => { closeDrawer(); jumpToAsk(item.id); } } }, '跳到对话里那一句')));
+        // Only a card waved off still has a line in the thread to jump to; one that waits stands in the dock.
+        item.dismissed ? h('button.lead-link.jump', { on: { click: () => { closeDrawer(); jumpToAsk(item.id); } } }, '跳到对话里那一句') : null));
     card.dataset.ask = item.id;
     return card;
   }
@@ -535,10 +573,12 @@
           ref(item, item.conversation),
           resolved && pendingCount ? h('button.lead-wait.mini', { on: { click: () => openPending() } }, '还有 ' + pendingCount + ' 条等你') : null,
           h('button.btn.ghost.small.x', { title: '关上（Esc）', 'aria-label': '关上', on: { click: closeDrawer } }, '✕')),
-        h('div.headline', (LEADS[item.kind] || ''), words(askedOf(item)))),
+        item.title ? h('div.headline', item.title) : h('div.headline', (LEADS[item.kind] || ''), words(askedOf(item)))),
       h('div.db',
+        item.title ? section('它原本要做的', h('div.quote', words(askedOf(item)))) : null,
         why ? section(resolved ? '当时为什么问你' : '为什么问你', h('p', why)) : null,
-        item.lean ? section('我的倾向', h('p', item.lean)) : null,
+        item.lean ? section('我的建议', h('p', item.lean)) : null,
+        ruleTick(item),
         item.questions?.length ? section(resolved ? '当时要你定的' : '要你定的', questionList(item)) : null,
         quote ? section('它的原话', h('div.quote', CF.markdown(quote))) : null,
         item.evidence?.length && !item.run ? section('我看了项目里 ' + item.evidence.length + ' 处', h('dl.lead-more', evidence(item.evidence))) : null,
@@ -555,6 +595,14 @@
       parts.drawer.dataset.ask = '';
       parts.drawer.dataset.mode = '';
       parts.drawer.replaceChildren();
+      return;
+    }
+    if (drawerMode === 'ledger') {
+      parts.mask.hidden = false;
+      parts.drawer.hidden = false;
+      parts.drawer.dataset.mode = 'ledger';
+      parts.drawer.dataset.ask = '';
+      parts.drawer.replaceChildren(...ledgerBody(view()));
       return;
     }
     if (drawerMode === 'pending') {
@@ -627,24 +675,79 @@
     const lastTime = list.at(-1).at ? CF.stampTime(list.at(-1).at) : '';
     const timeText = firstTime && lastTime && firstTime !== lastTime ? firstTime + ' – ' + lastTime : (lastTime || firstTime);
 
-    // Pure quiet run (seen + non-undoable did): keep familiar concise wording.
-    if (!elsewhereCount) {
-      return leadMsg(flow(LEAD, YOU, '→', list.at(-1).at), h('p.lead-quiet', '这期间我自己办了 ' + list.length + ' 件，没有要你管的。',
-        h('button.lead-link', { 'aria-expanded': String(open), on: { click: () => { open ? groups.delete(key) : groups.add(key); render(true); } } }, open ? '收起' : '看是哪几件')),
-        open ? h('div.lead-folded-body', list.map(foldedItemNode)) : null);
-    }
-    const summary = [
-      elsewhereCount ? elsewhereCount + ' 条提醒已在各自对话里处理' : '',
-      didCount ? didCount + ' 件领航已办' : '',
-      seenCount ? seenCount + ' 轮已读无待办' : '',
-    ].filter(Boolean).join('，');
+    const toggle = () => { open ? groups.delete(key) : groups.add(key); render(true); };
+    const handled = list.length - elsewhereCount;
+    const sum = tally(list);
     return h('div.lead-folded',
-      h('button.lead-folded-head', { 'aria-expanded': String(open), on: { click: () => { open ? groups.delete(key) : groups.add(key); render(true); } } },
+      h('button.lead-folded-head', { 'aria-expanded': String(open), on: { click: toggle } },
         h('span.line-dot'),
-        h('span.lead-folded-text', '期间有 ' + summary),
-        h('span.lead-folded-action', open ? '收起' : '展开明细'),
+        h('span.lead-folded-text', handled ? ['替你办了 ', h('b', handled + ' 件'), sum ? '：' + sum : ''] : '期间有 ' + sum),
+        h('span.lead-folded-action', open ? '收起' : '看是哪几件'),
         timeText ? h('span.lead-time', timeText) : null),
       open ? h('div.lead-folded-body', list.map(foldedItemNode)) : null);
+  }
+
+  /** What a run of settled lines came to, in the user's words. */
+  function tally(list) {
+    const count = test => list.filter(test).length;
+    const approved = count(item => item.type === 'did' && item.action === 'approve');
+    const answered = count(item => item.type === 'did' && ['answer', 'reply', 'send'].includes(item.action));
+    const closed = count(item => item.type === 'seen' || item.type === 'did' && item.action === 'accept');
+    const stopped = count(item => item.type === 'did' && item.action === 'stop');
+    const elsewhere = count(resolvedElsewhere);
+    return [approved ? '批了 ' + approved + ' 个操作' : '', answered ? '答了 ' + answered + ' 个提问' : '', closed ? '确认 ' + closed + ' 件做完' : '',
+      stopped ? '叫停 ' + stopped + ' 次' : '', elsewhere ? elsewhere + ' 条提醒已在各自对话里处理' : ''].filter(Boolean).join('，');
+  }
+
+  // ── The dock: what waits for the user, above the box, one card open at a time ──
+  // ── The dock: what waits for the user, above the box, one card open at a time ──
+  function renderDock() {
+    if (!parts?.dock) return;
+    const state = view();
+    if (!state) { parts.dock.replaceChildren(); return; }
+    // Narrowed to a project or one conversation, the dock is too.
+    const list = filterItems(waitingAsks(state), state);
+    // Stopped, 领航 follows nothing and has nothing to say here; a card still open (要你看一眼, 确认建项目) stays in the dock all the same.
+    if (!list.length && !state.enabled) { parts.dock.replaceChildren(); return; }
+    if (!list.length) {
+      const running = (state.watching ?? []).filter(item => item.status === 'running').length;
+      parts.dock.replaceChildren(h('div.lead-dock-quiet', h('span.ok', '✓'), '没有要你定的了。' + (running ? running + ' 个对话在跑，' : '') + '有事我叫你。'));
+      return;
+    }
+    if (!list.some(item => item.id === dockFocus)) dockFocus = list[0].id;
+    const current = list.find(item => item.id === dockFocus);
+    parts.dock.replaceChildren(
+      h('div.lead-dock-head', h('b', '等你定 ' + list.length + ' 件'), state.enabled ? h('span', '其余的我都办了') : null),
+      pendingAskNode(current),
+      list.length > 1 ? h('div.lead-dock-rest', list.filter(item => item !== current).map(item => h('button.lead-dq-row', { title: '先定这件', on: { click: () => { dockFocus = item.id; renderDock(); } } },
+        dot(item.projectId), h('span.q', h('b', item.conversation), '：' + clip(summaryOf(item), 60)), h('span.kind', KINDS[item.kind] || '等你'), h('span.when', item.at ? CF.stampTime(item.at) : '')))) : null);
+  }
+
+  // ── The ledger: what 领航 settled today against what it handed over ──────────
+  function ledger(state) {
+    const today = (state.items ?? []).filter(item => item.at && CF.daysAgo(item.at) <= 0);
+    const done = today.filter(item => item.type === 'seen' || item.type === 'did' && item.action !== 'start' && !item.undone);
+    const asked = today.filter(item => item.type === 'ask' && item.resolved?.by !== 'elsewhere');
+    return { done, asked, waiting: waitingAsks(state).length };
+  }
+  function ledgerBody(state) {
+    const { done, asked, waiting } = ledger(state);
+    const section = (title, ...body) => h('section', h('h4', title), body);
+    const num = (value, label) => h('div', h('b', String(value)), h('span', label));
+    const reasons = new Map();
+    for (const item of done) if (item.type === 'did' && item.action === 'approve') reasons.set(item.reason || '别的', (reasons.get(item.reason || '别的') ?? 0) + 1);
+    const recent = done.slice(-5).reverse();
+    return [
+      h('div.dh', h('div.tags', h('span.lead-drawer-title', '今天的账'), h('button.btn.ghost.small.x', { title: '关上（Esc）', 'aria-label': '关上', on: { click: closeDrawer } }, '✕'))),
+      h('div.db',
+        h('div.lead-ledger-nums', num(done.length, '替你办了'), num(asked.length, '交给你定'), num(waiting, '还在等你')),
+        section('替你办了的', h('ul.lead-rules', tally(done).split('，').filter(Boolean).map(line => h('li', line)),
+          reasons.size ? h('li.sub', '批的操作里：' + [...reasons].map(([reason, count]) => reason + ' ' + count).join(' · ')) : null)),
+        recent.length ? section('最近几件', h('div.lead-ledger-list', recent.map(item => h('button.lead-dq-row', { title: '打开对话', on: { click: () => openConversation(item) } },
+          dot(item.projectId), h('span.q', h('b', item.conversation), '：' + (item.type === 'seen' ? '做完了，我看过，没有留事情给你' : (DID[item.action] || (entry => ['in', entry.action]))(item)[1])), h('span.when', CF.stampTime(item.at)))))) : null,
+        section('它照着办的规矩', h('ul.lead-rules', state.rules.map(rule => h('li', rule.text, rule.fixed ? h('em', '固定，改不了') : null))))),
+      h('div.df', h('span.answered', '想加规矩、改规矩或去掉一条，直接跟它说。')),
+    ];
   }
 
   /** A line that shows its own 怎么判断的 inside it (a card in the drawer); the thread puts the others' under them. */
@@ -786,6 +889,8 @@
       h('div.spacer'),
       h('button.lead-wait' + (waits ? '' : '.zero'), { disabled: !waits || null, 'aria-haspopup': 'dialog', 'aria-expanded': String(drawerMode === 'pending'), title: waits ? '看等你的事' : '',
         on: { click: () => (drawerMode === 'pending' ? closeDrawer() : openPending()) } }, waits ? '等你 ' + waits : '没有等你的'),
+      state.enabled ? h('button.lead-ledger', { 'aria-haspopup': 'dialog', 'aria-expanded': String(drawerMode === 'ledger'), title: '看今天的账',
+        on: { click: () => (drawerMode === 'ledger' ? closeDrawer() : openLedger()) } }, '今天替你办了 ', h('b', String(ledger(state).done.length)), ' 件 · 交给你 ', h('b', String(ledger(state).asked.length)), ' 件') : null,
       modelButton(state),
       h('button.btn.ghost.small', { on: { click: rulesSheet } }, '规矩'),
       h('span.lead-switch', state.enabled ? '在跟' : '已停', toggle)));
@@ -813,6 +918,7 @@
     const text = JSON.stringify(state);
     if (!force && text === shown) return;
     renderDrawer();
+    renderDock();
     shown = text;
     const { transcript, inner, notice, textarea, watch } = parts;
     watch.replaceChildren(watchPanel(state) ?? '');
@@ -828,7 +934,8 @@
       state.items.length ? null : h('div.lead-hello', h('span.glyph', CF.icon('spark', 22)), h('h2', '领航'),
         h('p', state.enabled ? '现在没有要你定的事。哪个对话停下来等你，我先看；我定不了的，会在这里跟你说。'
           : '你同时开着好几个对话的时候，它替你盯着：能定的小事它定，拿不准的、删除推送这类要紧的，它拿来问你。它自己不改代码。')),
-      ...thread(filtered),
+      // What waits is in the dock, not in the thread.
+      ...thread(filtered.filter(item => !(item.type === 'ask' && !item.resolved && !item.dismissed))),
       state.draft ? leadMsg(flow(LEAD, YOU), words(state.draft)) : null,
       state.working !== null && !state.draft ? h('div.running-status', h('span.orb'),
         h('span.shimmer', state.step ? '领航' + state.step + '…' : '领航在看' + (state.working ? '「' + state.working + '」' : '') + '…')) : null);
@@ -848,11 +955,12 @@
 
   /** The thread's nodes: pending cards, compact/folded resolved & quiet runs, single-run grouped lead replies, and user bubbles. */
   function thread(shownItems) {
-    // A card's answer is a line of its own at the time it was given (right under the card when that time was not kept).
+    // An answer 领航 passed on is a line of its own at the time it was given (right under the card when that time was not kept);
+    // the user's own answer is said on the card's row, not a second time.
     const items = [...shownItems];
     for (const item of shownItems) {
       const resolved = item.type === 'ask' ? item.resolved : null;
-      if (!answeredBy(resolved) || !resolved.answer) continue;
+      if (!answeredBy(resolved) || !resolved.answer || resolved.by === 'user') continue;
       let index = items.indexOf(item) + 1;
       while (index < items.length && items[index].at <= resolved.at) index += 1;
       items.splice(index, 0, { type: 'answered', id: 'answer:' + item.id, at: resolved.at, ask: item });
@@ -898,12 +1006,17 @@
     card: drawerBody,
     /** A card that waits, unfolded inside the unified drawer. */
     waitingCard: panelCard,
+    /** A card that waits, as the dock shows it. */
+    pendingCard: pendingAskNode,
+    /** What a run of settled lines came to, in a few words. */
+    tally,
 
     mount(container) {
       const inner = h('div.transcript-inner');
       const transcript = h('div.transcript', inner);
       const notice = h('div.chat-notice');
       const watch = h('div.lead-watch-host');
+      const dock = h('div.lead-dock');
       const PLACEHOLDER = '直接说就行：交代一件事，或者一句话回它问你的几件事…';
       const textarea = h('textarea', { rows: 1, placeholder: PLACEHOLDER, 'aria-label': '给领航的话' });
       const sendButton = h('button.send', { title: '发送', disabled: true }, CF.icon('send', 16));
@@ -926,7 +1039,7 @@
           composer.classList.toggle('replying', Boolean(target));
           replyRow.hidden = !target;
           replyRow.replaceChildren(...(target ? [
-            h('button.to', { title: '看这件事', on: { click: () => openPending(target.id) } }, '回复 ', dot(target.projectId), h('span.name', h('b', target.conversation), '：' + clip(cleanAsked(target), 60))),
+            h('button.to', { title: '看这件事', on: { click: () => openPending(target.id) } }, '回复 ', dot(target.projectId), h('span.name', h('b', target.conversation), '：' + clip(summaryOf(target), 60))),
             h('button.x', { title: '不回这件了，照常跟领航说', 'aria-label': '不回这件了', on: { click: () => { draft.reply = ''; updateSend(); textarea.focus(); } } }, '✕')] : []));
           textarea.setAttribute('placeholder', target ? '回复「' + target.conversation + '」…' : PLACEHOLDER);
         }
@@ -991,8 +1104,8 @@
         if (event.key !== 'Escape' || !drawerMode) return;
         event.stopPropagation();
         closeDrawer();
-      } } }, watch, transcript, h('div.composer-wrap', notice, composer), mask, drawerNode);
-      parts = { transcript, inner, notice, textarea, watch, updateSend, draft, autosize, mask, drawer: drawerNode };
+      } } }, watch, transcript, h('div.composer-wrap', dock, notice, composer), mask, drawerNode);
+      parts = { transcript, inner, notice, textarea, watch, dock, updateSend, draft, autosize, mask, drawer: drawerNode };
       container.replaceChildren(h('div.chat-row', host));
       shown = ''; drawerMode = ''; drawer = ''; onlyConv = '';
       render(true);

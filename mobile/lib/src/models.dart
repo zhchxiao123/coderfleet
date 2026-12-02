@@ -284,7 +284,7 @@ class LeadItem {
   LeadItem({
     required this.id, required this.type, this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false,
-    this.kind = '', this.quote, this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
+    this.kind = '', this.title = '', this.rule = '', this.quote, this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
     this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.at,
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
@@ -292,7 +292,7 @@ class LeadItem {
         conversation: _text(json['conversation']), projectId: _text(json['projectId']), action: _text(json['action']), asked: _text(json['asked']),
         said: _text(json['said']), reason: _text(json['reason']),
         evidence: _maps(json['evidence']).map((item) => LeadEvidence(_text(item['command']), _text(item['output']))).toList(),
-        undo: _text(json['undo']), undone: json['undone'] == true, kind: _text(json['kind']), quote: json['quote'] is String ? json['quote'] as String : null,
+        undo: _text(json['undo']), undone: json['undone'] == true, kind: _text(json['kind']), title: _text(json['title']), rule: _text(json['rule']), quote: json['quote'] is String ? json['quote'] as String : null,
         why: _text(json['why']), lean: _text(json['lean']), options: _strings(json['options']),
         questions: _maps(json['questions']).map(Question.fromJson).toList(), free: json['free'] == true,
         resolved: json['resolved'] is Map ? LeadResolved(answer: _text(_map(json['resolved'])['answer']), by: _text(_map(json['resolved'])['by']), at: DateTime.tryParse(_text(_map(json['resolved'])['at']))) : null,
@@ -305,7 +305,9 @@ class LeadItem {
   final bool undone;
   /// `ask`: approval / question / finished / job / failed. `quote` is null on cards written before
   /// the conversation's own words were kept apart from the question.
-  final String kind, why, lean;
+  /// `title`: what waits in 领航's plain words (no command, no path), when it wrote them; '' otherwise.
+  /// `rule`: on an approval, the rule 领航 would go by from now on if the user says so with 批准; '' otherwise.
+  final String kind, title, rule, why, lean;
   final String? quote;
   final List<String> options;
   final List<Question> questions;
