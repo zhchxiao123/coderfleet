@@ -29,8 +29,10 @@ class Element extends Node {
     }
   }
   setAttribute(key, value) { this.attributes[key] = String(value); }
-  // No conversation links in what these tests render.
-  querySelectorAll() { return []; }
+  querySelectorAll(selector) {
+    if (selector !== '[data-conv]') return [];
+    return this.children.flatMap(child => child instanceof Element ? [...(child.dataset.conv ? [child] : []), ...child.querySelectorAll(selector)] : []);
+  }
   addEventListener(type, handler) { (this.listeners[type] ??= []).push(handler); }
   click() { for (const handler of this.listeners.click ?? []) handler({ currentTarget: this }); }
   get textContent() { return this.children.map(child => child.textContent).join(''); }
@@ -218,12 +220,13 @@ test('停下 is on the followed conversations whose turn is going on: it cancels
   const panel = CF.lead.watchPanel({ enabled: true, waiting: 1, rest: 0, items: [], watching: [
     row('waits', 'waiting'), row('runs', 'running', { turn: 't1' }), row('failed', 'failed', { reminder: 'k' }), row('quiet', 'running') ] });
   const rowOf = name => panel.all('item').find(item => item.one('name').textContent === name).parent;
-  // Only the running row with a turn has it; what waits or failed does not.
+  // Only the running row with a turn has 停下; every row has 只看它; only failed reminder has 我知道了.
   assert.deepEqual(panel.all('lead-stop').map(button => button.textContent), ['停下']);
   assert.equal(rowOf('runs').one('lead-stop').textContent, '停下');
-  assert.equal(rowOf('waits').classList.contains('lead-watch-row'), false);
-  assert.equal(rowOf('failed').one('lead-ack').textContent, '我知道了');
-  assert.equal(rowOf('quiet').classList.contains('lead-watch-row'), false);
+  assert.equal(rowOf('waits').all('lead-stop').length, 0);
+  assert.equal(rowOf('waits').one('lead-only-btn').textContent, '只看它');
+  assert.deepEqual(rowOf('failed').all('lead-ack').map(button => button.textContent), ['只看它', '我知道了']);
+  assert.equal(rowOf('quiet').all('lead-stop').length, 0);
   rowOf('runs').one('lead-stop').click();
   await settle();
   assert.deepEqual(calls, [['POST', 'turns/t1/cancel', undefined], ['refresh conversations'], ['refresh lead']]);
@@ -473,7 +476,7 @@ const asks = {
 const seen = id => ({ ...base, id, type: 'seen', conversation: '172 巡检' });
 const did = (id, undo = '') => ({ ...base, id, type: 'did', action: 'reply', conversation: '免密登录', asked: '改 authorized_keys 吗', said: '走跳板', reason: '规矩', undo });
 
-test('方案 C: a card is a line and a bar that says where it stands, without buttons; an answered one shows the user\'s answer as theirs, under which card', async () => {
+test('v2: a waiting card is a clear pending card with inline actions; a resolved card collapses to a compact row and the user\'s answer names it', async () => {
   const { CF, calls } = loadThread();
   const nodes = CF.lead.thread([seen('s1'), did('d1'), asks.three, asks.merged, did('d2', 'stop')]);
   const page = mount(h('div', nodes));
@@ -481,15 +484,15 @@ test('方案 C: a card is a line and a bar that says where it stands, without bu
   assert.match(page.one('lead-quiet').textContent, /这期间我自己办了 2 件，没有要你管的。看是哪几件/);
   assert.equal(page.all('lead-note').length, 1);
   assert.match(page.all('lead-note')[0].textContent, /撤回/);
-  // The card waiting: its line without markdown and a bar with what waits. It is answered in 等你's panel, not here.
-  const [waiting, answered] = page.all('lead-bar');
-  assert.match(page.one('lead-said').textContent, /停下来等你：172 的巡检回来了，两件要你定/);
-  assert.match(waiting.textContent, /172 巡检要你定 · 2 件待定 · 点开处理/);
-  assert.equal(page.all('lead-actions').length, 0);
+  // The waiting card: clear pending card without markdown, with inline quick actions (逐件定 / 都按你说的办 / 打字回它 / 我去看).
+  const waiting = page.one('lead-pending-card');
+  assert.match(waiting.one('lead-said').textContent, /停下来等你：172 的巡检回来了，两件要你定/);
+  assert.match(waiting.one('lead-actions').textContent, /逐件定（2 件）/);
   assert.deepEqual(calls, []);
-  // The answered card: the bar says so, its why is no longer said, and the user's answer is a bubble of theirs that names the card.
-  assert.equal(answered.classList.contains('done'), true);
-  assert.match(answered.textContent, /已处理 · 你说：收下并合并/);
+  // The resolved card: compact single-line button, no reason line, and the user's answer is a bubble of theirs that names the card.
+  const answered = page.one('lead-resolved-row');
+  assert.match(answered.textContent, /侧边栏改版/);
+  assert.match(answered.textContent, /你说：收下并合并/);
   assert.equal(page.all('lead-reason').length, 0);
   assert.deepEqual(page.all('bubble').map(bubble => bubble.textContent), ['收下并合并']);
   assert.equal(page.one('lead-reply-to').textContent, '回复 侧边栏改版：做完了（12 个文件，+708 −0），可以合并吗？');
@@ -524,14 +527,14 @@ test('an answer 领航 passed on to a conversation is 领航\'s, on its side (�
   assert.equal(flowText(passed.one('lead-flow')), '领航→' + card.conversation);
   assert.equal(passed.one('lead-reply-to').textContent, '回复 侧边栏改版：做完了（12 个文件，+708 −0），可以合并吗？');
   assert.equal(passed.one('lead-relayed').textContent, relayed);
-  // The card's bar and drawer say who answered.
-  assert.match(page.all('lead-bar')[0].textContent, /已处理 · 领航转过去：用户确认现状可以/);
-  assert.doesNotMatch(page.all('lead-bar')[0].textContent, /你说/);
+  // The card's compact row and drawer say who answered.
+  assert.match(page.one('lead-resolved-row').textContent, /领航转过去：用户确认现状可以/);
+  assert.doesNotMatch(page.one('lead-resolved-row').textContent, /你说/);
   // It goes by `by`, never by the words: the same words answered on the card by the user are theirs.
   const own = mount(h('div', CF.lead.thread([{ ...card, resolved: { ...card.resolved, by: 'user' } }])));
   assert.equal(own.children[0].children[1].classList.contains('user-msg'), true);
   assert.deepEqual(own.all('bubble').map(bubble => bubble.textContent), [relayed]);
-  assert.match(own.one('lead-bar').textContent, /已处理 · 你说：/);
+  assert.match(own.one('lead-resolved-row').textContent, /你说：/);
 });
 
 test('an answer says which card right under its bubble, outside it, in the message it belongs to: the user\'s on the right, 领航\'s passed-on one on its side; an ordinary message has no such line', () => {
@@ -624,7 +627,10 @@ test('等你\'s panel shows a card in one shape: each part when the card has it,
   assert.match(leaned.all('why')[1].textContent, /我的倾向：只有文档，收下/);
   assert.equal(leaned.one('lead-panel-fold').textContent, '›它的原话');
   assert.equal(leaned.all('quote').length, 0);
-  assert.deepEqual(labels(leaned), ['收下并合并', '按你说的办', '打字回它', '我去看']);
+  assert.deepEqual(labels(leaned), ['收下并合并', '按建议办', '打字回它', '我去看']);
+  leaned.one('lead-actions').all('btn')[1].click();
+  await settle();
+  assert.deepEqual(calls.at(-1), ['say', '「侧边栏改版」这件按你的建议办：只有文档，收下']);
 });
 
 test('方案 C: a job\'s card says what happened, not the words the job was given; the drawer keeps them whole', () => {
@@ -711,46 +717,59 @@ const waitingPage = items => {
   };
   const visit = () => {
     const shown = made.visit();
-    const panel = shown.container.one('lead-panel');
-    return { ...shown, panel, wait: () => bar.one('lead-wait'), composer: shown.container.one('composer'), replying: shown.container.one('lead-replying'),
-      cards: () => panel.one('list').children.map(node => (node.classList.contains('lead-panel-card') ? 'card ' : 'row ') + (node.dataset.ask ?? node.one('q').textContent)) };
+    const drawer = shown.container.one('lead-drawer');
+    return { ...shown, drawer, wait: () => bar.one('lead-wait'), composer: shown.container.one('composer'), replying: shown.container.one('lead-replying'),
+      queueRows: () => drawer.all('lead-dq-row'),
+      activeCard: () => drawer.one('lead-panel-card') };
   };
   return { CF, state, sent, visit };
 };
 const approval = { ...base, id: 'p1', type: 'ask', kind: 'approval', conversation: '手机端侧边栏', key: 'kp', asked: 'Bash：npm install', why: '规矩里没写装依赖', lean: '', options: ['批准', '拒绝', '我去看'], free: false, resolved: null };
 const failed = { ...base, id: 'f1', type: 'ask', kind: 'failed', conversation: 'Dockerfile', key: 'kf', asked: '这一轮失败了：apt-get 超时', why: '', lean: '', options: ['重试', '我去看'], free: true, resolved: null };
 
-test('等你 N counts what waits and opens its panel: one card unfolded, the rest a line each; an answered card leaves it and the next one unfolds', async () => {
+test('等你 N counts what waits and opens the unified right drawer in pending mode; answered card advances to the next', async () => {
   const { sent, visit } = waitingPage([approval, { ...asks.merged, id: 'done' }, asks.three, { ...failed, dismissed: true }]);
   const shown = visit();
-  // What was answered or waved off does not wait.
   assert.equal(shown.wait().textContent, '等你 2');
   assert.notEqual(shown.wait().disabled, true);
-  assert.equal(shown.panel.hidden, true);
+  assert.equal(shown.drawer.hidden, true);
   shown.wait().click();
-  assert.equal(shown.panel.hidden, false);
-  assert.deepEqual(shown.cards(), ['card p1', 'row 172 巡检：172 的巡检回来了，两件要你定']);
-  assert.match(shown.panel.one('lead-panel-row').textContent, /要你定刚刚$/);
+  assert.equal(shown.drawer.hidden, false);
+  assert.equal(shown.drawer.dataset.mode, 'pending');
+  assert.equal(shown.activeCard().dataset.ask, 'p1');
+  assert.equal(shown.queueRows().length, 2);
+  assert.match(shown.queueRows()[1].textContent, /172 巡检.*要你定刚刚$/);
   // Another one unfolds on a click; only one at a time.
-  shown.panel.one('lead-panel-row').click();
-  assert.deepEqual(shown.cards(), ['row 手机端侧边栏：Bash：npm install', 'card a1']);
-  shown.panel.one('lead-panel-row').click();
-  // Answered in the panel: it is gone, the count is one less, and the one that waits still is unfolded.
-  shown.panel.one('lead-actions').all('btn')[0].click();
+  shown.queueRows()[1].click();
+  assert.equal(shown.activeCard().dataset.ask, 'a1');
+  shown.queueRows()[0].click();
+  assert.equal(shown.activeCard().dataset.ask, 'p1');
+  // Answered in the drawer: it is gone, count drops, and the next waiting card unfolds automatically.
+  shown.activeCard().one('lead-actions').all('btn')[0].click();
   await settle();
   assert.deepEqual(sent, [['POST', 'lead/asks/p1', { answer: '批准' }]]);
   assert.equal(shown.wait().textContent, '等你 1');
-  assert.equal(shown.panel.hidden, false);
-  assert.deepEqual(shown.cards(), ['card a1']);
-  // Esc closes it; a waiting card's bar in the thread opens it on that card.
+  assert.equal(shown.drawer.hidden, false);
+  assert.equal(shown.activeCard().dataset.ask, 'a1');
+  assert.equal(shown.queueRows().length, 0);
+  // Esc closes it; clicking a pending card's detail button opens the same unified drawer at that card.
   shown.container.one('lead-chat').fire('keydown', { key: 'Escape', stopPropagation() {} });
-  assert.equal(shown.panel.hidden, true);
-  shown.container.all('lead-bar').find(bar => !bar.classList.contains('done')).click();
-  assert.equal(shown.panel.hidden, false);
-  assert.deepEqual(shown.cards(), ['card a1']);
-  // A click outside closes it too.
-  shown.container.one('lead-panel-mask').click();
-  assert.equal(shown.panel.hidden, true);
+  assert.equal(shown.drawer.hidden, true);
+  shown.container.one('lead-pending-card').all('btn').find(btn => /逐件定|看详情/.test(btn.textContent)).click();
+  assert.equal(shown.drawer.hidden, false);
+  assert.equal(shown.drawer.dataset.mode, 'pending');
+  assert.equal(shown.activeCard().dataset.ask, 'a1');
+  // Clicking a resolved row opens the same drawer in history mode with a shortcut back to pending.
+  shown.container.all('lead-resolved-row').find(row => row.dataset.ask === 'done').click();
+  assert.equal(shown.drawer.dataset.mode, 'history');
+  assert.equal(shown.drawer.dataset.ask, 'done');
+  const backToPending = shown.drawer.one('lead-wait');
+  assert.equal(backToPending.textContent, '还有 1 条等你');
+  backToPending.click();
+  assert.equal(shown.drawer.dataset.mode, 'pending');
+  // A click on the mask closes it too.
+  shown.container.one('lead-mask').click();
+  assert.equal(shown.drawer.hidden, true);
   // Nothing waits: the button says so and opens nothing.
   const none = waitingPage([{ ...asks.merged, id: 'done' }]).visit();
   assert.equal(none.wait().textContent, '没有等你的');
@@ -762,9 +781,9 @@ test('打字回它 turns the box to that card: it says which, sends the words to
   let shown = visit();
   const PLACEHOLDER = shown.textarea.attributes.placeholder;
   shown.wait().click();
-  shown.panel.one('type').click();
-  // The panel closes; the box is outlined, says which card above itself, in its hint and on its button.
-  assert.equal(shown.panel.hidden, true);
+  shown.drawer.one('type').click();
+  // The drawer closes; the box is outlined, says which card above itself, in its hint and on its button.
+  assert.equal(shown.drawer.hidden, true);
   assert.equal(shown.composer.classList.contains('replying'), true);
   assert.equal(shown.replying.hidden, false);
   assert.equal(shown.replying.textContent, '回复 172 巡检：172 的巡检回来了，两件要你定✕');
@@ -804,7 +823,7 @@ test('打字回它 turns the box to that card: it says which, sends the words to
 test('the box lets a card go: on ✕, and by itself once the card no longer waits; what was typed stays', async () => {
   const { CF, state, sent, visit } = waitingPage([asks.three, failed]);
   const shown = visit();
-  const reply = id => { shown.wait().click(); for (const row of shown.panel.all('lead-panel-row')) if (row.textContent.includes(id)) row.click(); shown.panel.one('type').click(); };
+  const reply = id => { shown.wait().click(); for (const row of shown.queueRows()) if (row.textContent.includes(id)) row.click(); shown.drawer.one('type').click(); };
   reply('Dockerfile');
   assert.equal(shown.replying.textContent, '回复 Dockerfile：这一轮失败了：apt-get 超时✕');
   shown.type('换个镜像源再试');
@@ -825,110 +844,64 @@ test('the box lets a card go: on ✕, and by itself once the card no longer wait
   // A card that takes no words (an approval) offers none to type.
   const fixed = waitingPage([approval]).visit();
   fixed.wait().click();
-  assert.equal(fixed.panel.all('type').length, 0);
+  assert.equal(fixed.drawer.all('type').length, 0);
 });
 
 test('everything on 领航\'s side says whose words go to whom; what the user says does not', () => {
   const { CF } = loadThread();
   const flows = items => mount(h('div', CF.lead.thread(items))).all('lead-flow').map(flowText);
-  // 领航's own words are to the user; a card is the conversation's words to 领航.
+  // 领航's own words are to the user; a non-card event names its direction.
   assert.deepEqual(flows([{ id: 'u1', type: 'user', text: '现在都在忙什么', at: '2026-11-30T01:00:00Z' }, { id: 'l1', type: 'lead', text: '都停着', at: '2026-11-30T01:00:05Z' }]), ['领航→你']);
-  assert.deepEqual(flows([{ ...asks.merged, id: 'f1', resolved: null }]), [asks.merged.conversation + '→领航']);
-  // It asked and 领航 answered: both ways.
   assert.deepEqual(flows([{ ...did('d1'), action: 'answer', undo: 'x' }]), ['免密登录⇄领航']);
 });
 
-test('every message on 领航\'s side is lifted alike under the pointer, each one as a single block with its 怎么判断的; the user\'s own are not', () => {
-  const { CF } = loadThread();
+test('no message-level .lift hover shadow exists in DOM or theme.css; buttons inside rows keep working', async () => {
+  const { CF, calls } = loadThread();
   CF.isImageUpload = path => path.endsWith('.png');
   CF.uploadThumb = () => h('div.thumb');
-  const kinds = node => node.classList.contains('lead-row') ? 'row(' + node.children.map(child => child.classList.contains('lead-why') ? 'why' : child.classList.contains('lead-note') ? 'note' : child.classList.contains('turn-note') ? 'turn' : '?').join('+') + ')'
-    : node.classList.contains('lead-note') ? 'did' : node.classList.contains('user-msg') ? 'user' : node.dataset.ask ? 'card' : node.classList.contains('lead-msg') ? (node.one('lead-quiet') ? 'settled' : node.one('lead-note') ? 'settled1' : 'reply') : '?';
+  CF.get = async () => RUN;
   const nodes = Array.from(CF.lead.thread([
     { ...base, id: 'u1', type: 'user', text: '帮我看看' },
-    // Only files, no words: no bubble, and still a message that lifts whole.
     { ...base, id: 'u2', type: 'user', text: '', attachments: ['lead/uploads/shot.png'] },
     { ...base, id: 'l1', type: 'lead', text: '都停着', run: 'r1' },
-    approval, failed,
-    asks.merged,
+    approval, failed, asks.merged,
     { ...did('d1', 'stop'), run: 'r2' },
     did('d2', 'stop'),
     seen('s1'), seen('s2'),
     { ...base, id: 'n1', type: 'note', text: '这一轮结束了', run: 'r3' },
-    // Written outside any run (the backend restarting): no 怎么判断的, still a message of its own.
     { ...base, id: 'n2', type: 'note', text: '后端重启过' },
   ])).filter(Boolean);
-  assert.deepEqual(nodes.map(kinds), ['user', 'user', 'reply', 'card', 'card', 'card', 'row(note+why)', 'row(note)', 'settled', 'row(turn+why)', 'row(turn)', 'user']);
-  // A did without a run has no 怎么判断的, and is still in a row of its own.
-  assert.equal(nodes[7].children.length, 1);
-  assert.equal(nodes[1].one('bubble'), undefined);
-  // The user's answer to a card is theirs, in its time (last here: nothing came after it).
-  assert.equal(nodes.at(-1).one('lead-reply-to') !== undefined, true);
-  // Every one on 领航's side is lifted, and by a rule theme.css really has under the pointer (a class alone shows nothing); the user's own stay put.
+  assert.equal(nodes.some(node => node.classList?.contains('lift')), false);
   const css = readFileSync(new URL('../ui/theme.css', import.meta.url), 'utf8');
-  const hovered = [...css.matchAll(/\.([a-z-]+)\.lift:hover/g)].map(([, name]) => name);
-  assert.deepEqual([...new Set(hovered)].sort(), ['lead-msg', 'lead-row']);
-  assert.deepEqual(nodes.map(node => node.classList.contains('lift') && hovered.some(name => node.classList.contains(name))), nodes.map(node => !node.classList.contains('user-msg')));
-  assert.deepEqual(nodes.filter(node => node.classList.contains('user-msg')).map(node => node.classList.contains('lift')), [false, false, false]);
-  // A reply holds its 怎么判断的, so the lift takes it in.
-  assert.ok(nodes[2].one('lead-why-toggle'));
-});
-
-test('a card that waits is marked so without the pointer (red when a turn failed); one dealt with reads fainter', () => {
-  const { CF } = loadThread();
-  const marks = node => ['waits', 'bad', 'done'].filter(name => node.classList.contains(name)).join('+') || '-';
-  const nodes = Array.from(CF.lead.thread([approval, failed, asks.merged])).filter(node => node?.dataset?.ask);
-  assert.deepEqual(nodes.map(marks), ['waits', 'waits+bad', 'done']);
-});
-
-test('lifting a line keeps its buttons working: 怎么判断的 unfolds in place, 撤回 and the card bar still act', async () => {
-  const { CF, calls } = loadThread();
-  CF.get = async () => RUN;
+  assert.doesNotMatch(css, /\.lift\b/);
+  assert.doesNotMatch(css, /\.lead-panel\s*\{/);
+  // Writing draft has no lift either.
+  const { visit, state } = waitingPage([]);
+  state.draft = '在写';
+  state.working = '';
+  const writing = visit().container.all('lead-msg').at(-1);
+  assert.equal(writing.textContent.includes('在写'), true);
+  assert.equal(writing.classList.contains('lift'), false);
+  // Buttons inside .lead-row still act.
   const page = mount(h('div', CF.lead.thread([{ ...did('d1', 'stop'), run: 'r1' }, approval])));
   const row = page.one('lead-row');
   row.one('lead-why-toggle').click();
   assert.equal(row.one('lead-why-toggle').classList.contains('open'), true);
   await settle();
   assert.ok(row.one('lead-tl'));
-  const undo = row.one('lead-note').all('lead-link').find(link => link.textContent === '撤回');
-  undo.click();
+  row.one('lead-note').all('lead-link').find(link => link.textContent === '撤回').click();
   await settle();
   assert.deepEqual(calls.slice(0, 2), [['POST', 'lead/undo/d1', null], ['refresh lead']]);
 });
 
-test('the reply being written is lifted like the rest', () => {
-  const { visit, state } = waitingPage([]);
-  state.draft = '在写';
-  state.working = '';
-  const shown = visit();
-  const writing = shown.container.all('lead-msg').at(-1);
-  assert.equal(writing.textContent.includes('在写'), true);
-  assert.equal(writing.classList.contains('lift'), true);
-});
-
-test('the lift only raises (shadow, background), on a pointer device only, and gives back the room it pads so nothing moves', () => {
-  const css = readFileSync(new URL('../ui/theme.css', import.meta.url), 'utf8');
-  const rules = [...css.matchAll(/([^{}]*\.lift[^{}]*)\{([^{}]*)\}/g)].map(([, selector, body]) => [selector.trim(), body.trim()]);
-  assert.equal(rules.length, 2);
-  // All of them inside @media (hover: hover): a touch screen gets no new hover or tap.
-  const media = css.slice(css.indexOf('@media (hover: hover) {'), css.indexOf('}\n', css.indexOf('.lead-row.lift:hover')) + 2);
-  for (const [selector] of rules) assert.ok(media.includes(selector), selector + ' outside @media (hover: hover)');
-  // Under the pointer: nothing but shadow and background change (no transform, size, margin or padding).
-  for (const [selector, body] of rules.filter(([selector]) => selector.includes(':hover'))) {
-    const props = body.split(';').map(part => part.split(':')[0].trim()).filter(Boolean);
-    assert.deepEqual(props.filter(prop => !['background', 'box-shadow'].includes(prop)), [], selector);
-  }
-  // At rest: the padding the block gets is taken back by its margin.
-  // The hover is drawn on the message itself, never on a part of it: a message without a bubble (only files) lifts too.
-  for (const [selector] of rules.filter(([selector]) => selector.includes(':hover'))) {
-    for (const one of selector.split(',')) assert.match(one.trim(), /^\.[a-z-]+\.lift:hover$/, one);
-  }
-  const [, rest] = rules.find(([selector]) => selector === '.lead-msg.lift, .lead-row.lift');
-  // The user's own messages never lift.
-  assert.doesNotMatch(css, /\.user-msg\.lift/);
-  assert.match(rest, /margin: -8px -12px; padding: 8px 12px;/);
-  // The old reply-only shadow is gone: one rule for every message.
-  assert.doesNotMatch(css, /\.lead-msg\.reply/);
+test('a card that waits is marked statically (red when failed); a resolved card becomes a compact row', () => {
+  const { CF } = loadThread();
+  const page = mount(h('div', CF.lead.thread([approval, failed, asks.merged])));
+  const pending = page.all('lead-pending-card');
+  assert.equal(pending.length, 2);
+  assert.equal(pending[0].classList.contains('bad'), false);
+  assert.equal(pending[1].classList.contains('bad'), true);
+  assert.equal(page.all('lead-resolved-row').length, 1);
 });
 
 test('a new conversation 领航 opened is a receipt without its avatar: a faint icon, 已开新对话, the name to click on the next line (one line, cut on a narrow window); the task, its files, 打开对话 and 撤回 stay', () => {
@@ -980,122 +953,102 @@ test('a new conversation 领航 opened is a receipt without its avatar: a faint 
   assert.match(rule('.lead-receipt .t1'), /white-space: nowrap/);
   // Elsewhere a long name wraps: no rule makes every name one line (the drawer's ✕ stays in its row, a name in 领航's words is not cut).
   assert.equal(css.split('\n').some(text => /^\.lead-ref \.name\b/.test(text)), false);
-  assert.match(rule('.lead-flow .lead-ref .name, .lead-panel-card .head .lead-ref .name'), /text-overflow: ellipsis; white-space: nowrap/);
+  assert.match(rule('.lead-flow .lead-ref .name, .lead-panel-card .head .lead-ref .name, .lead-pending-head .lead-ref .name'), /text-overflow: ellipsis; white-space: nowrap/);
   assert.match(rule('.lead-drawer .tags .lead-ref'), /min-width: 0/);
 });
 
-test('a reply of 领航 has no avatar and 怎么判断的 under its head, before its words, folded', () => {
+test('a reply of 领航 has no avatar, puts its time in the flow head, and keeps 怎么判断的 + copy button in its footer', () => {
   const { CF } = loadThread();
   const [reply] = CF.lead.thread([{ id: 'l1', type: 'lead', text: '都停着', run: 'r1', at: '2026-11-30T01:00:05Z' }]).filter(Boolean);
   assert.equal(reply.all('lead-av').length, 0);
   assert.equal(reply.children.length, 1);
   const body = reply.one('lead-body').children;
-  assert.deepEqual(body.map(node => ['lead-flow', 'lead-why', 'assistant', 'msg-time'].find(name => node.classList.contains(name))), ['lead-flow', 'lead-why', 'assistant', 'msg-time']);
-  const toggle = body[1].one('lead-why-toggle');
+  assert.deepEqual(body.map(node => ['lead-flow', 'assistant', 'lead-reply-foot'].find(name => node.classList.contains(name))), ['lead-flow', 'assistant', 'lead-reply-foot']);
+  assert.equal(body[0].one('lead-time').textContent, '01:00');
+  const toggle = body[2].one('lead-why-toggle');
   assert.equal(toggle.tag, 'button');
   assert.equal(toggle.attributes['aria-expanded'], 'false');
-  assert.equal(body[1].one('lead-process'), undefined);
+  assert.ok(body[2].one('reply-copy'));
 });
 
-test('a card that waits says so in words (⚑ 待你确认, or ! 失败了 for a failed turn) beside its bar; one dealt with or waved off has no tag and keeps its bar', () => {
+test('a card that waits says so in words (⚑ 要你定合并, or ! 失败了，等你看); one dealt with or waved off has no wait tag', () => {
   const { CF } = loadThread();
   const tags = items => [...CF.lead.thread(items).filter(Boolean).map(node => node.one('lead-wait-tag')?.textContent ?? '')];
   const waiting = { ...asks.merged, id: 'w1', resolved: null };
-  assert.deepEqual(tags([waiting]), ['⚑ 待你确认']);
+  assert.deepEqual(tags([waiting]), ['⚑ 要你定合并']);
   const [failedNode] = CF.lead.thread([{ ...waiting, id: 'w2', kind: 'failed', asked: 'apt-get 超时' }]).filter(Boolean);
   assert.equal(failedNode.one('lead-wait-tag').textContent, '! 失败了，等你看');
   assert.equal(failedNode.one('lead-wait-tag').classList.contains('bad'), true);
   assert.deepEqual(tags([{ ...waiting, id: 'w3', dismissed: true }]), ['']);
   assert.deepEqual(tags([asks.merged]).filter(Boolean), []);
-  // Its operation is still the bar: it opens the card, and says what to do.
+  // Inline actions on the pending card include its primary action and 看详情.
   const [node] = CF.lead.thread([waiting]).filter(Boolean);
-  const bar = node.one('lead-bar');
-  assert.equal(bar.tag, 'button');
-  assert.match(bar.textContent, /点开处理/);
-  // The tag comes right under the head, before what is said.
-  const body = node.one('lead-body').children;
-  assert.deepEqual(body.slice(0, 3).map(child => ['lead-flow', 'lead-wait-tag', 'lead-said'].find(name => child.classList.contains(name))), ['lead-flow', 'lead-wait-tag', 'lead-said']);
+  assert.ok(node.classList.contains('lead-pending-card'));
+  assert.match(node.one('lead-actions').textContent, /收下并合并.*看详情/);
 });
 
-test('a card waved off with 我知道了 does not count in 等你 N, and its bar still opens it to be answered', async () => {
+test('a card waved off with 我知道了 does not count in 等你 N, and its detail button still opens it to be answered', async () => {
   const { sent, visit } = waitingPage([approval, { ...failed, dismissed: true }]);
   const shown = visit();
   assert.equal(shown.wait().textContent, '等你 1');
-  shown.container.all('lead-bar')[1].click();
-  assert.deepEqual(shown.cards(), ['row 手机端侧边栏：Bash：npm install', 'card f1']);
+  shown.container.all('lead-pending-card')[1].all('btn').find(btn => btn.textContent === '看详情').click();
+  assert.equal(shown.drawer.hidden, false);
+  assert.equal(shown.activeCard().dataset.ask, 'f1');
   // Its words go through the box like any other card's.
-  shown.panel.one('type').click();
+  shown.drawer.one('type').click();
   assert.equal(shown.replying.hidden, false);
-  shown.panel.hidden || assert.fail('the panel closes for typing');
-  // Opened from the button, only what waits is listed.
+  assert.equal(shown.drawer.hidden, true);
+  // Opened from the topbar button, only what waits is listed.
   shown.wait().click();
-  assert.deepEqual(shown.cards(), ['card p1']);
+  assert.equal(shown.activeCard().dataset.ask, 'p1');
+  assert.equal(shown.queueRows().length, 0);
   assert.deepEqual(sent, []);
 });
 
-test('every message of the thread says its own time: the user\'s under the bubble on the right, 领航\'s reply under its words on the left, an event last on its head; a line without a time it kept says none', () => {
+test('every message of the thread says its own time: left-side messages at the right of their head, user messages under their bubble; none made up', () => {
   const { CF } = loadThread();
   const at = minute => '2026-11-28T10:' + minute + ':00.000Z';
   const time = node => node.all('lead-time').map(stamp => stamp.textContent);
   const said = node => node.all('msg-time').map(stamp => stamp.textContent);
   const one = item => mount(h('div', CF.lead.thread([item])));
-  // The user's words: the bubble, then the time on a line under it (the message lines up on the right), the whole time on hover.
   const user = one({ id: 'u1', type: 'user', text: '现在都在忙什么', at: at('01') }).one('user-msg');
   assert.deepEqual(said(user), ['10:01']);
   assert.deepEqual(time(user), []);
   assert.equal(user.children[0].classList.contains('bubble'), true);
   assert.equal(user.children.at(-1).classList.contains('msg-time'), true);
   assert.equal(user.children.at(-1).attributes.title, 'full ' + at('01'));
-  // With files and words: files, bubble, time; files alone: the time under the files.
   const files = ['.coderfleet-uploads/0123456789abcdef-a.pdf'];
   CF.isImageUpload = () => false; CF.fileChip = name => h('span.chip', name); CF.uploadName = path => path; CF.uploadSize = () => 0;
   const both = one({ id: 'u3', type: 'user', text: '看这个', attachments: files, at: at('12') }).one('user-msg');
   assert.deepEqual(both.children.map(child => ['user-images', 'bubble', 'msg-time'].find(name => child.classList.contains(name))), ['user-images', 'bubble', 'msg-time']);
   const only = one({ id: 'u4', type: 'user', text: '', attachments: files, at: at('13') }).one('user-msg');
-  assert.deepEqual(only.children.map(child => ['user-images', 'bubble', 'msg-time'].find(name => child.classList.contains(name))), ['user-images', 'msg-time']);
+  assert.deepEqual(only.children.map(child => ['user-images', 'msg-time'].find(name => child.classList.contains(name))), ['user-images', 'msg-time']);
   assert.deepEqual(said(only), ['10:13']);
-  // 领航's reply: a reply's time, last in it, under its words (on its side); its head says only whose words go to whom.
+  // 领航's reply: unified time at the right end of its flow head.
   const reply = one({ id: 'l1', type: 'lead', text: '都停着', at: at('02') });
-  assert.deepEqual(time(reply), []);
-  const body = reply.one('lead-body').children;
-  assert.equal(body.at(-1).classList.contains('msg-time'), true);
-  assert.equal(body.at(-1).textContent, '10:02');
-  assert.equal(body.at(-2).textContent, '都停着');
-  // What happened (a card, a settled line, a line 领航 did that can be taken back): last on the flow, the head, as before.
+  assert.deepEqual(time(reply), ['10:02']);
+  assert.deepEqual(said(reply), []);
   const card = one({ ...asks.merged, id: 'a5', at: at('03'), resolved: null });
-  assert.equal(card.one('lead-flow').children.at(-1).textContent, '10:03');
-  assert.deepEqual(said(card), []);
+  assert.equal(card.one('lead-pending-head').children.at(-1).textContent, '10:03');
   assert.deepEqual(time(one({ ...seen('s1'), at: at('04') })), ['10:04']);
   assert.deepEqual(time(one({ ...did('d1', 'stop'), at: at('05') })), ['10:05']);
-  // A new conversation's receipt: on its first line; a note of 领航's own: after its words.
   const receipt = one({ ...did('d2', 'stop'), action: 'start', said: '做一件事', at: at('06') });
   assert.equal(receipt.one('t1').children.at(-1).textContent, '10:06');
   assert.deepEqual(one({ id: 'n1', type: 'note', text: '这一轮结束了', at: at('07') }).one('turn-note').children.map(child => child.textContent), ['这一轮结束了', '10:07']);
-  // Settled lines folded into a sentence: the newest one's time; unfolded, each its own.
   const folded = mount(h('div', CF.lead.thread([{ ...seen('s2'), at: at('08') }, { ...did('d3'), at: at('09') }])));
   assert.deepEqual(time(folded), ['10:09']);
-  // An answered card: the user's answer, the 回复… line right under its bubble, the time it was given at that line's end;
-  // what 领航 passed on, at its time, on its head (an event).
   const answered = { ...asks.merged, id: 'a6', at: at('10'), resolved: { at: at('11'), answer: '收下并合并', by: 'user' } };
   const mine = mount(h('div', CF.lead.thread([answered]))).one('user-msg');
   assert.deepEqual(mine.children.map(child => ['bubble', 'lead-reply-line'].find(name => child.classList.contains(name))), ['bubble', 'lead-reply-line']);
-  assert.deepEqual(mine.children[1].children.map(child => ['lead-reply-to', 'msg-time'].find(name => child.classList.contains(name))), ['lead-reply-to', 'msg-time']);
   assert.deepEqual(said(mine), ['10:11']);
   const relayed = mount(h('div', CF.lead.thread([{ ...answered, resolved: { ...answered.resolved, by: 'lead' } }])));
-  assert.deepEqual(relayed.all('lead-msg').map(node => node.one('lead-flow').children.at(-1).textContent), ['10:10', '10:11']);
-  assert.equal(relayed.one('lead-relayed').parent.children.at(-1).classList.contains('lead-reply-to'), true);
-  // No time kept (an answer from before it was, an old line), or one that cannot be read: nothing is made up, no line is left for it.
+  assert.deepEqual(time(relayed), ['10:10', '10:11']);
   const none = mount(h('div', CF.lead.thread([
     { id: 'u2', type: 'user', text: '旧的一句' }, { id: 'l2', type: 'lead', text: '旧的回答', at: '' }, { id: 'n2', type: 'note', text: '旧提示', at: 'not a time' },
     { ...answered, id: 'a7', at: undefined, resolved: { answer: '收下并合并', by: 'user' } },
     { ...answered, id: 'a8', at: undefined, resolved: { answer: '转过去的话', by: 'lead' } }])));
   assert.deepEqual(time(none), []);
   assert.deepEqual(said(none), []);
-  assert.equal(none.all('bubble').length, 2);
-  assert.equal(none.all('lead-relayed').length, 1);
-  const [old] = none.all('user-msg');
-  assert.equal(old.children.length, 1);
-  assert.equal(none.all('lead-body')[0].children.at(-1).textContent, '旧的回答');
 });
 
 test('a message\'s time reads as the phone App stamps messages, in the time zone the App is set to; it is never cut or wrapped', () => {
@@ -1137,7 +1090,7 @@ test('a recheck card is 要你看一眼; one about a conversation that was being
     asked: '我重启前要做的这件：在项目 app 里开新对话做「看文案」，没能确认办成没有，请到对话列表里看一眼', why: '后端重启时，这件还没记下结果', lean: '', options: ['我去看'], free: false, resolved: null };
   const sent = { ...base, id: 'd9', type: 'did', action: 'send', conversation: '支付回调', asked: '', said: '先别动迁移', reason: '', undo: '' };
   const page = mount(h('div', CF.lead.thread([recheck, sent])));
-  assert.deepEqual(page.all('lead-bar').map(bar => bar.textContent), ['!项目 app要你看一眼 · 点开处理›']);
+  assert.equal(page.one('lead-pending-card').one('lead-wait-tag').textContent, '⚑ 要你看一眼');
   const [project, conversation] = page.all('lead-ref');
   // No conversation to open: the project, as a plain name that nothing happens on.
   assert.equal(project.tag, 'span');
@@ -1164,22 +1117,102 @@ test('no message of 领航\'s thread has an avatar or a slot for one: every kind
   const page = mount(h('div', CF.lead.thread(items)));
   const rows = page.children[0].children;
   assert.equal(page.all('lead-av').length, 0);
-  // Each message on 领航's side holds one column: its body, nothing beside it.
   const leads = page.all('lead-msg');
-  assert.ok(leads.length >= 4);
+  assert.ok(leads.length >= 3);
   for (const node of leads) assert.deepEqual(node.children.map(child => child.classList.contains('lead-body')), [true]);
-  // The receipt's faint icon leads its first line, not a column of its own.
   const receipt = page.one('lead-receipt');
   assert.deepEqual(receipt.children.map(child => child.classList.contains('lead-receipt-body')), [true]);
   assert.equal(receipt.one('t1').children[0].classList.contains('lead-receipt-ic'), true);
-  // The user's words are still bubbles of theirs, and the card's state marks are still there.
   assert.deepEqual(rows.filter(node => node.classList.contains('user-msg')).map(node => node.one('bubble').textContent), ['好', '我自己答']);
-  assert.ok(page.all('mark').length >= 3);
-  // The stylesheet: one column, no avatar's width or gap in front, on 领航's messages and the receipt alike.
   const css = readFileSync(new URL('../ui/theme.css', import.meta.url), 'utf8');
   const rule = selector => css.split('\n').find(text => text.startsWith(selector + ' {')) ?? '';
   assert.match(rule('.lead-msg'), /grid-template-columns: minmax\(0, 1fr\);/);
   assert.match(rule('.lead-receipt'), /grid-template-columns: minmax\(0, 1fr\);/);
   assert.doesNotMatch(rule('.lead-msg') + rule('.lead-receipt'), /26px|gap:/);
   assert.equal(/\.lead-av\b/.test(css), false);
+});
+
+test('v2: card summaries and reply-to lines strip [name](conv:id) markdown and self-name; words() renders real conversation name', () => {
+  const { CF } = loadThread();
+  CF.findConversation = id => id === 'c-real' ? { id: 'c-real', projectId: 'app', name: '调研 Orca 多智能体框架' } : undefined;
+  CF.markdown = text => {
+    const span = h('span', 'Orca 简称');
+    span.dataset.conv = 'c-real';
+    const box = h('div', text.includes('conv:c-real') ? ['已通知 ', span, ' 先不开工'] : text);
+    span.replaceWith = next => { const at = box.children.indexOf(span); if (at >= 0) { box.children[at] = next; next.parent = box; } };
+    box.querySelectorAll = sel => sel === '[data-conv]' && text.includes('conv:c-real') ? [span] : [];
+    return box;
+  };
+  const card = {
+    ...base, id: 'am1', type: 'ask', kind: 'finished', conversationId: 'c-real', conversation: '调研 Orca 多智能体框架',
+    asked: '[Orca 简称](conv:c-real) 已交方案，问要不要开工？参考 [另一会话](conv:c-other)',
+    quote: '原话', why: '', lean: '', options: ['我去看'], free: true, resolved: { at: base.at, answer: '先不开工', by: 'user' },
+  };
+  const reply = { id: 'lm1', type: 'lead', at: base.at, text: '已通知 [Orca 简称](conv:c-real) 先不开工' };
+  const page = mount(h('div', CF.lead.thread([card, reply])));
+  assert.doesNotMatch(page.textContent, /conv:/);
+  assert.equal(page.one('lead-resolved-row').one('r-sum').textContent, '已交方案，问要不要开工？参考 另一会话');
+  assert.equal(page.one('lead-reply-to').textContent, '回复 调研 Orca 多智能体框架：已交方案，问要不要开工？参考 另一会话');
+  // In lead's reply words, the pill uses the real conversation name instead of the model's nickname.
+  assert.equal(page.one('assistant').one('lead-ref').one('name').textContent, '调研 Orca 多智能体框架');
+});
+
+test('v2: consecutive resolved-elsewhere cards (and mixed quiet items) fold into one strip and unfold into compact rows', () => {
+  const { CF } = loadThread();
+  const at = minute => '2026-11-28T10:' + minute + ':00.000Z';
+  const elsewhere = (id, minute, asked) => ({
+    ...base, id, type: 'ask', kind: 'finished', at: at(minute), conversation: '分析领航',
+    asked, quote: '', why: '', lean: '', options: ['我去看'], free: true, resolved: { at: at(minute), answer: '', by: 'elsewhere' },
+  });
+  const items = [elsewhere('e1', '53', '结论一'), elsewhere('e2', '55', '结论二'), { ...seen('s1'), at: at('56') }];
+  const collapsed = mount(h('div', CF.lead.thread(items)));
+  assert.equal(collapsed.all('lead-folded').length, 1);
+  assert.match(collapsed.one('lead-folded-head').textContent, /期间有 2 条提醒已在各自对话里处理，1 轮已读无待办.*展开明细.*10:53 – 10:56/);
+  assert.equal(collapsed.all('lead-resolved-row').length, 0);
+  // Click to expand.
+  collapsed.one('lead-folded-head').click();
+  const expanded = mount(h('div', CF.lead.thread(items)));
+  assert.equal(expanded.all('lead-resolved-row').length, 2);
+  assert.match(expanded.one('lead-folded-head').textContent, /收起/);
+});
+
+test('v2: single-run grouping attaches relayed answers and newly opened conversations inside the 领航 → 你 reply block', () => {
+  const { CF } = loadThread();
+  const at = sec => '2026-11-28T10:18:' + sec + '.000Z';
+  const card = { ...asks.merged, id: 'g1', at: at('00'), resolved: { at: at('05'), answer: '先不开工，保持仓库不变。', by: 'lead' } };
+  const reply1 = { id: 'l1', type: 'lead', at: at('06'), text: '已通知先不开工。', run: 'r1' };
+  const start = { ...base, id: 'd9', type: 'did', action: 'start', at: at('20'), conversation: '方案复审', said: '只读复审方案', undo: 'stop', run: 'r2' };
+  const reply2 = { id: 'l2', type: 'lead', at: at('21'), text: '已派给 Claude 复审。', run: 'r2' };
+  const page = mount(h('div', CF.lead.thread([card, reply1, start, reply2])));
+  // Only two lead-msg blocks (reply1 with relayed attachment + reply2 with start attachment), no standalone lead-relayed or lead-receipt!
+  assert.equal(page.all('lead-msg').length, 2);
+  assert.equal(page.all('lead-relayed').length, 0);
+  assert.equal(page.all('lead-receipt').length, 0);
+  const [r1, r2] = page.all('lead-msg');
+  assert.match(r1.one('lead-attach').textContent, /已转达给.*先不开工，保持仓库不变/);
+  assert.match(r2.one('lead-attach').textContent, /已开新对话.*方案复审.*只读复审方案/);
+});
+
+test('v2: single-conversation filter (只看它) narrows the thread within the same project and restores on 恢复看全部', () => {
+  const { CF, state, visit } = waitingPage([
+    { ...approval, id: 'p1', conversationId: 'c1', conversation: '对话甲' },
+    { ...failed, id: 'f1', conversationId: 'c2', conversation: '对话乙' },
+  ]);
+  state.watching = [
+    { id: 'c1', name: '对话甲', projectId: 'app', account: 'a', status: 'waiting', note: '等你', at: '' },
+    { id: 'c2', name: '对话乙', projectId: 'app', account: 'a', status: 'running', note: '在跑', at: '' },
+  ];
+  const shown = visit();
+  assert.equal(shown.container.all('lead-pending-card').length, 2);
+  // Click 只看它 on 对话甲.
+  const onlyButtons = shown.container.all('lead-only-btn');
+  assert.equal(onlyButtons.length, 2);
+  onlyButtons[0].click();
+  assert.equal(shown.container.all('lead-pending-card').length, 1);
+  assert.equal(shown.container.one('lead-pending-card').dataset.ask, 'p1');
+  assert.match(shown.container.one('lead-filter-banner').textContent, /正在只看「对话甲」的来往/);
+  // Click 恢复看全部.
+  shown.container.one('lead-filter-banner').one('btn').click();
+  assert.equal(shown.container.all('lead-pending-card').length, 2);
+  assert.equal(shown.container.all('lead-filter-banner').length, 0);
 });

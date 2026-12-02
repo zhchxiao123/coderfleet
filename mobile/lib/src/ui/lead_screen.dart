@@ -38,12 +38,23 @@ final _jobSaid = RegExp(r'」(做完了（[^（）]*），可以合并吗？|停
 /// Written before the answer was kept apart from the question: `why` held what waits, `asked` the conversation's words.
 bool _old(LeadItem item) => item.kind == 'finished' && item.quote == null;
 String _askedOf(LeadItem item) => _old(item) ? item.why : item.asked;
+String _plain(String text) => text.replaceAllMapped(RegExp(r'\[([^\]]+)\]\([^)]+\)'), (m) => m[1]!).replaceAll('**', '').replaceAll('`', '').replaceAll(RegExp(r'\s+'), ' ').trim();
 /// What a card says in one line. A job's card names the job by the words it was given (lead.ts: '「' + job.title + '」做完了…');
 /// the line already names the conversation, so it says only what happened (the card whole keeps them).
 String _saidOf(LeadItem item) {
-  final words = _askedOf(item);
+  var words = _askedOf(item);
   final job = item.kind == 'job' && words.startsWith('「') ? _jobSaid.firstMatch(words) : null;
-  return (job?.group(1) ?? words).replaceAll('**', '').replaceAll('`', '').replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (job != null) return _plain(job.group(1)!);
+  if (item.conversationId.isNotEmpty) {
+    final stripped = words.replaceFirst(RegExp(r'^\s*\[[^\]]+\]\(conv:' + RegExp.escape(item.conversationId) + r'\)[\s：:，,·—-]*'), '').trim();
+    if (stripped.isNotEmpty) words = stripped;
+  }
+  final text = _plain(words);
+  final name = item.conversation.trim();
+  if (name.isEmpty) return text;
+  final bare = text.startsWith('「$name」') ? text.substring(name.length + 2) : text.startsWith(name) ? text.substring(name.length) : '';
+  final trimmed = bare.replaceFirst(RegExp(r'^[\s：:，,·—-]+'), '').trim();
+  return trimmed.isNotEmpty ? trimmed : text;
 }
 
 class LeadScreen extends StatefulWidget {
@@ -564,7 +575,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                     onAnswer: ({String? answer, Map<String, String>? answers}) => _answerCard(item, answer: answer, answers: answers, sheet: sheet),
                     onAgree: () async {
                       Navigator.of(sheet).pop();
-                      await say('「${item.conversation}」这件按你说的办');
+                      await say('「${item.conversation}」这件按你的建议办：${_clip(_plain(item.lean), 120)}');
                     },
                     onType: item.free ? () => _startReply(item, sheet) : null,
                     onJump: () {
@@ -1138,7 +1149,7 @@ class _AskCardState extends State<_AskCard> {
           index == 0 && count == 0 ? FilledButton(onPressed: busy ? null : () => _answer(answer: option), child: Text(option)) : plain(option, () => _answer(answer: option)),
         // 领航's own view carried out: by picking what it leans to, or by telling it so, like any other sentence to it.
         if (_leaning(item)) plain('都按你说的办', () => _answer(answers: _leanAnswers(item)))
-        else if (item.free && item.lean.isNotEmpty && count == 0) plain('按你说的办', widget.onAgree),
+        else if (item.free && item.lean.isNotEmpty && count == 0) plain('按建议办', widget.onAgree),
         if (widget.onType != null) TextButton(onPressed: busy ? null : widget.onType, child: const Text('打字回它')),
         if (item.options.contains(leadMine)) TextButton(onPressed: busy ? null : () => _answer(answer: leadMine), child: const Text(leadMine)),
       ]);
