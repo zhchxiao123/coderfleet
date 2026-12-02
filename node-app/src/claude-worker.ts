@@ -140,8 +140,8 @@ export async function runClaude(spec: ClaudeSpec): Promise<number> {
     return next;
   };
 
-  // 固定规矩 (fixed-rules.ts): a call that deletes, pushes, publishes or touches a secret waits for a person in every
-  // permission mode. A PreToolUse hook, because auto mode (bypassPermissions) never consults canUseTool, and even
+  // 固定规矩 (fixed-rules.ts): a call that deletes a whole tree that matters, force-pushes or pushes to the main branch,
+  // publishes, deploys or touches a real secret waits for a person in every permission mode. A PreToolUse hook, because auto mode (bypassPermissions) never consults canUseTool, and even
   // outside it the CLI reads files without asking. The machine helper's tools are left to the helper's own rules.
   // Whatever goes wrong here denies the call: a hook that fails lets the call through.
   const fixedGate = async (input: Json, toolUseId: string | undefined, options: { signal: AbortSignal }): Promise<Json> => {
@@ -150,7 +150,7 @@ export async function runClaude(spec: ClaudeSpec): Promise<number> {
       const toolName = str(input.tool_name);
       if (helper && toolName.startsWith('mcp__' + MACHINE + '__')) return {};
       const toolInput = object(input.tool_input);
-      const why = fixedRule(toolInput);
+      const why = fixedRule(toolInput, spec.cwd);
       if (!why) return {};
       const decision = await ask(toolName, toolInput, str(input.tool_use_id) || toolUseId || randomUUID(), options.signal);
       return decision.behavior === 'allow'

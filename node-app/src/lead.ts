@@ -27,7 +27,7 @@ import { type Changes, type Criterion, type Job } from './jobs.js';
 import { HELPER_CARD } from './helper-host.js';
 import { atomicJSON, active, entries, message, questionsFrom, record, text, type Permission, type Question, type Turn } from './state.js';
 import { asChecked, checkOnly, readWords } from './lead-commands.js';
-import { dangerous, fixedRule } from './fixed-rules.js';
+import { dangerous, fixedRule, serious } from './fixed-rules.js';
 import { run, StoppedError, type Image, type ToolCall, type ToolSpec } from './lead-engine.js';
 import { LeadRuns, type LeadRun, type RunOutcome, type RunStep, type RunTrigger } from './lead-runs.js';
 import { describePlan, type CreateProjectInput, type ProjectPlan } from './project-create.js';
@@ -274,10 +274,15 @@ const STEP_OUTPUT = 2000;
 const STEP_TEXT = 1000;
 const TOUCHED: Record<string, string> = { approve: '我批了它要做的操作', answer: '它问的我答了', reply: '我回了它', accept: '我收下了', start: '我开的', stop: '', seen: '我看过，没有留事情给你' };
 
+/**
+ * What the fixed rule says, in the words fixed-rules.ts keeps it to (`serious`): routine deletes and pushes of a
+ * working branch are not in it. Not the user's to edit, so a workspace that stored an older wording gets this one.
+ */
+const FIXED_RULE_TEXT = '删掉整个项目或项目外的目录、强推或直接推主分支、推 tag、发布、部署、动密钥、花钱的事，以及要在我这台机器上跑的命令：一定问我；清理构建产物、推自己的工作分支这类日常操作不用问';
 const DEFAULT_RULES: readonly Rule[] = [
   { id: 'r1', text: '读文件、改文件、跑测试：直接批' },
   { id: 'r2', text: '合并：复审通过、标准全部完成、改动不大（最多 ' + MERGE_LIMITS.files + ' 个文件、' + MERGE_LIMITS.lines + ' 行、不删文件）的，你来定' },
-  { id: 'fixed', text: '删除、推送、发布、动密钥、花钱的事，以及要在我这台机器上跑的命令：一定问我', fixed: true },
+  { id: 'fixed', text: FIXED_RULE_TEXT, fixed: true },
 ];
 
 // The fixed rules themselves live in fixed-rules.ts: the Claude worker in the container holds tool calls to the same ones.
@@ -298,7 +303,7 @@ export function mustAsk(permission: Pick<Permission, 'id' | 'title' | 'details'>
   let input: Record<string, unknown> | undefined;
   try { const parsed: unknown = JSON.parse(permission.details); if (parsed && typeof parsed === 'object') input = record(parsed); } catch { /* not JSON: read as text */ }
   // No structure to tell a command from file content by: the whole text is read as a command.
-  if (!input || !Object.keys(input).length) return dangerous(permission.title + ' ' + permission.details);
+  if (!input || !Object.keys(input).length) return serious(permission.details || permission.title);
   return fixedRule(input);
 }
 
@@ -669,7 +674,7 @@ export class Lead {
     const list = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
     return {
       enabled: raw.enabled === true, since: text(raw.since),
-      rules: Array.isArray(raw.rules) ? entries(raw.rules).map(item => ({ id: text(item.id), text: text(item.text), ...(item.fixed === true ? { fixed: true } : {}) })).filter(item => item.id && item.text) : [...DEFAULT_RULES],
+      rules: Array.isArray(raw.rules) ? entries(raw.rules).map(item => ({ id: text(item.id), text: item.fixed === true && text(item.id) === 'fixed' ? FIXED_RULE_TEXT : text(item.text), ...(item.fixed === true ? { fixed: true } : {}) })).filter(item => item.id && item.text) : [...DEFAULT_RULES],
       manual: list(raw.manual), handled: list(raw.handled),
       dismissed: Object.fromEntries(Object.entries(record(raw.dismissed)).filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
       pending: entries(raw.pending).flatMap(item => typeof item.id === 'string' && item.id ? [{ id: item.id, ...(item.started === true ? { started: true as const } : {}) }] : []),
