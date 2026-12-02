@@ -19,7 +19,8 @@ import { acceptPrompt, CHECK_ROUNDS, closedNote, criteria, JobError, Jobs, open 
 import { ForkError, forkOf, transcript } from './fork.js';
 import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './helper-host.js';
 import { Lead, LeadError, LEAD_UPLOADS, leadUploads } from './lead.js';
-import { Lifecycle } from './lifecycle.js';
+import { Lifecycle, type Operation } from './lifecycle.js';
+import { planProject, type CreateMode, type ProjectPlan } from './project-create.js';
 import { label as ruleLabel, nextAfter, parseRule, ScheduleError, Schedules, type Run, type Schedule } from './schedules.js';
 import { ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
@@ -810,6 +811,22 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   });
   const lead: Lead = new Lead(config.stateDirectory, {
     tasks: taskboard,
+    // The App's 新建项目, the same checks and steps; 领航 only proposes, the user's tap on its card creates.
+    projectCreation: {
+      accounts: () => readWorkspace(workspace).accounts.filter(chatAccount).map(item => ({ name: item.name, type: item.type, proxy: item.proxy })),
+      plan: input => planProject(workspace, input),
+      // Starts at once (what refuses to start throws here, before anything is made); the promise is the outcome. A directory
+      // already there whose container did not start is listed all the same: that is a warning, not a failure.
+      create: (plan: ProjectPlan) => {
+        const operation: Operation | undefined = lifecycle.createProject(plan);
+        return (async () => {
+          while (operation?.status === 'running') await new Promise(done => setTimeout(done, 300));
+          if (operation?.status !== 'failed') return '';
+          if (plan.mode === 'existing') return '容器没启动起来（' + (operation.error ?? '') + '），到「项目」页再启动';
+          throw new Error(operation.error ?? '没建成');
+        })();
+      },
+    },
     llm: () => systemLLM(workspace, 'lead'),
     models: () => ({ names: readModels(workspace).map(item => item.name), chosen: modelFor(workspace, 'lead').chosen }),
     conversations: () => {
@@ -1272,11 +1289,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }],
     ['POST', /^projects$/, async request => {
       const input = await body(request);
-      const name = text(input.name).trim();
       // `accounts`: the first names the container. `account` alone is the older form of the same request.
       const accounts = Array.isArray(input.accounts) ? input.accounts.map(item => text(item)) : [text(input.account)];
-      addProject(workspace, { name, accounts, path: text(input.path) });
-      return input.start === false ? { name } : { name, operation: lifecycle.startProject(name) };
+      // `mode`: existing (default) | clone (`url`) | init (`commit`); project-create.ts checks it all before anything changes.
+      const plan = planProject(workspace, { name: text(input.name), accounts, mode: (text(input.mode) || 'existing') as CreateMode, path: text(input.path), url: text(input.url),
+        commit: input.commit === true, start: input.start !== false });
+      const operation = lifecycle.createProject(plan);
+      return operation ? { name: plan.name, operation } : { name: plan.name };
     }],
     ['DELETE', /^projects\/([\w-]+)$/, async (_request, [name]) => {
       if (store.liveTurns().some(turn => turn.projectId === name && active(turn))) throw new HttpError(409, '项目里还有正在运行的对话');

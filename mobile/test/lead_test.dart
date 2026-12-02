@@ -375,6 +375,28 @@ void main() {
       await teardown(tester);
     });
 
+    testWidgets('a project 领航 proposes is 确认建项目: the plan on the card, no conversation to open, and 创建 or 取消 as the backend takes them', (tester) async {
+      final (backend, named) = await openLead(tester, prepare: (backend, named) {
+        backend.leadItems
+          ..clear()
+          ..add({...card('p1', named['port']!, kind: 'project'), 'conversationId': '', 'conversation': '新项目 fresh', 'projectId': 'fresh', 'turnId': '', 'free': false,
+            'asked': '要建一个项目，你点「创建」才会建：\n- 项目名：fresh\n- 怎么建：新建空的 Git 仓库\n- 不建远程仓库，不推送', 'why': '建项目会在后端机器上建目录、改项目列表、启动容器，要你本人确认',
+            'options': ['创建', '取消']});
+      });
+      await tester.tap(find.text('确认建项目 · 点开处理'));
+      await settle(tester);
+      expect(find.textContaining('不建远程仓库，不推送'), findsWidgets);
+      // The name opens nothing: no conversation yet.
+      await tester.tap(find.text('「新项目 fresh」').last);
+      await settle(tester);
+      expect(find.text('这件没有对应的对话，到对话列表里看一眼'), findsNothing);
+      expect(find.widgetWithText(TextButton, '打字回它'), findsNothing);
+      await tester.tap(find.widgetWithText(FilledButton, '创建'));
+      await settle(tester);
+      expect(posts(backend, 'lead/asks/p1').single['body'], {'answer': '创建'});
+      await teardown(tester);
+    });
+
     testWidgets('one conversation with two cards waiting counts once; answered, it no longer counts', (tester) async {
       final (backend, named) = await openLead(tester, prepare: (backend, named) {
         backend.leadItems

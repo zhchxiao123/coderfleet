@@ -252,9 +252,9 @@
     return node;
   }
 
-  const LEADS = { approval: '要做一个操作，等批准：', question: '问你：', finished: '停下来等你：' };
-  const KINDS = { approval: '要你批准', question: '要你回答', finished: '要你定', job: '要你定合并', failed: '这一轮失败了', recheck: '要你看一眼' };
-  const MARKS = { approval: '⌘', question: '?', finished: '?', job: '⇡', failed: '!', recheck: '!' };
+  const LEADS = { approval: '要做一个操作，等批准：', question: '问你：', finished: '停下来等你：', project: '' };
+  const KINDS = { approval: '要你批准', question: '要你回答', finished: '要你定', job: '要你定合并', failed: '这一轮失败了', recheck: '要你看一眼', project: '确认建项目' };
+  const MARKS = { approval: '⌘', question: '?', finished: '?', job: '⇡', failed: '!', recheck: '!', project: '+' };
   const MINE = '我去看';
   /** A line said in a bubble: what a card's words read as without markdown, one line. */
   const plain = text => String(text ?? '').replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim();
@@ -343,7 +343,8 @@
     const resolved = item.resolved;
     const why = whyOf(item);
     const node = leadMsg(
-      flow(ref(item, item.conversation), LEAD, '→', item.at),
+      // A project to create is 领航's own question to the user; every other card comes from a conversation.
+      item.kind === 'project' ? flow(LEAD, YOU, '→', item.at) : flow(ref(item, item.conversation), LEAD, '→', item.at),
       // What waits says so in words, not only by colour; once dealt with, the bar's ✓ 已处理 says it.
       !resolved && !item.dismissed ? h('span.lead-wait-tag' + (item.kind === 'failed' ? '.bad' : ''), item.kind === 'failed' ? '! 失败了，等你看' : '⚑ 待你确认') : null,
       h('p.lead-said', (LEADS[item.kind] || '') + clip(plain(saidOf(item)), 140)),

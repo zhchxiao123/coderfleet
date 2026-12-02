@@ -32,7 +32,7 @@ String _clip(String text, int size) => text.length > size ? '${text.substring(0,
 
 const _lead = '领航', _you = '你';
 const _leads = {'approval': '要做一个操作，等批准：', 'question': '问你：', 'finished': '停下来等你：'};
-const _kinds = {'approval': '要你批准', 'question': '要你回答', 'finished': '要你定', 'job': '要你定合并', 'failed': '这一轮失败了', 'recheck': '要你看一眼'};
+const _kinds = {'approval': '要你批准', 'question': '要你回答', 'finished': '要你定', 'job': '要你定合并', 'failed': '这一轮失败了', 'recheck': '要你看一眼', 'project': '确认建项目'};
 final _jobSaid = RegExp(r'」(做完了（[^（）]*），可以合并吗？|停下了，等你定怎么往下走|做完了，等收下)$');
 /// Written before the answer was kept apart from the question: `why` held what waits, `asked` the conversation's words.
 bool _old(LeadItem item) => item.kind == 'finished' && item.quote == null;
@@ -114,7 +114,9 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  List<String> _projects(LeadView view) => {...view.watching.map((item) => item.projectId), ...view.items.map((item) => item.projectId)}.where((id) => id.isNotEmpty).toList()..sort();
+  // A project card names one not made yet (or never made): no chip for it.
+  List<String> _projects(LeadView view) => {...view.watching.map((item) => item.projectId), ...view.items.where((item) => item.kind != 'project').map((item) => item.projectId)}
+      .where((id) => id.isNotEmpty).toList()..sort();
 
   Color _colour(String projectId) {
     final ids = lead.view == null ? const <String>[] : _projects(lead.view!);
@@ -397,7 +399,10 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         ]),
       );
 
-  _Flow _flowIn(LeadItem item, {bool both = false}) => _Flow(from: item.conversation, fromColour: _colour(item.projectId), to: _lead, arrow: both ? '⇄' : '→', time: item.at);
+  /// A project to create is 领航's own question to the user; every other card comes from a conversation.
+  _Flow _flowIn(LeadItem item, {bool both = false}) => item.kind == 'project'
+      ? _Flow(from: _lead, to: _you, time: item.at)
+      : _Flow(from: item.conversation, fromColour: _colour(item.projectId), to: _lead, arrow: both ? '⇄' : '→', time: item.at);
 
   Widget _item(LeadItem item) {
     final key = ValueKey(item.id);
@@ -1050,8 +1055,8 @@ class _AskCardState extends State<_AskCard> {
     if (mounted) setState(() => busy = false);
   }
 
-  static const _titles = {'approval': '要做一个操作，等你批准', 'question': '问你', 'finished': '停下来等你', 'job': '一件活等你定', 'failed': '这一轮失败了'};
-  static const _icons = {'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.chat_bubble_outline, 'job': Icons.task_alt, 'failed': Icons.error_outline};
+  static const _titles = {'approval': '要做一个操作，等你批准', 'question': '问你', 'finished': '停下来等你', 'job': '一件活等你定', 'failed': '这一轮失败了', 'project': '确认建项目'};
+  static const _icons = {'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.chat_bubble_outline, 'job': Icons.task_alt, 'failed': Icons.error_outline, 'project': Icons.create_new_folder_outlined};
 
   @override
   Widget build(BuildContext context) {
@@ -1069,12 +1074,14 @@ class _AskCardState extends State<_AskCard> {
           TextSpan(text: body),
         ]), style: TextStyle(color: palette.text2, fontSize: 13.5, height: 1.5)));
     final body = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      // A card about no conversation (a project to create, or one being opened) names it without a way into one.
       Align(alignment: Alignment.centerLeft, child: InkWell(
-        onTap: widget.onOpen, borderRadius: BorderRadius.circular(8),
+        onTap: item.conversationId.isEmpty ? null : widget.onOpen, borderRadius: BorderRadius.circular(8),
         child: Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Row(mainAxisSize: MainAxisSize.min, children: [
           _Dot(colour: widget.colour), const SizedBox(width: 6),
-          Flexible(child: Text('「${item.conversation}」', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.accent, fontWeight: FontWeight.w600, fontSize: 14))),
-          Icon(Icons.chevron_right, size: 16, color: palette.accent),
+          Flexible(child: Text('「${item.conversation}」', maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: item.conversationId.isEmpty ? palette.text : palette.accent, fontWeight: FontWeight.w600, fontSize: 14))),
+          if (item.conversationId.isNotEmpty) Icon(Icons.chevron_right, size: 16, color: palette.accent),
         ])),
       )),
       const SizedBox(height: 4),
@@ -1232,7 +1239,7 @@ class _AskLine extends StatelessWidget {
   final Color colour;
   final VoidCallback onOpen;
 
-  static const _marks = {'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.help_outline, 'job': Icons.call_merge, 'failed': Icons.error_outline};
+  static const _marks = {'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.help_outline, 'job': Icons.call_merge, 'failed': Icons.error_outline, 'project': Icons.create_new_folder_outlined};
 
   @override
   Widget build(BuildContext context) {

@@ -87,32 +87,70 @@
         CF.toast('先添加一个账号', { action: { label: '去添加', run: () => { CF.app.go({ name: 'accounts' }); CF.accounts.create(); } } });
         return;
       }
+      // Three ways, one request (project-create.ts on the backend checks them all before anything changes):
+      // a directory already there, a public HTTPS repository cloned, or an empty Git repository from scratch.
+      let mode = 'existing';
+      const local = CF.app.isLocal();
+      const backend = CF.state.profiles.find(item => item.id === CF.state.backendId)?.name || '后端';
+      const slug = text => text.replace(/[?#].*$/, '').replace(/\.git\/?$/i, '').split(/[\\/]/).filter(Boolean).pop()?.replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() ?? '';
       const name = h('input', { placeholder: '例如 my-app', autofocus: true, spellcheck: false });
+      let named = false;
+      name.addEventListener('input', () => { named = Boolean(name.value); });
       const chosen = [accounts[0].name];
-      const path = h('input', { placeholder: '/Users/you/code/my-app', spellcheck: false });
+      const path = h('input', { spellcheck: false });
+      const url = h('input', { placeholder: 'https://github.com/owner/repo.git', spellcheck: false });
+      url.addEventListener('input', () => { if (!named) { name.value = slug(url.value.trim()); render(); } });
       const start = h('input', { type: 'checkbox', checked: true });
-      const pick = CF.transport.pickDirectory && CF.app.isLocal() ? h('button.btn', { type: 'button', on: { click: async () => {
+      const commit = h('input', { type: 'checkbox' });
+      // Where a cloned or new project goes unless a directory is given: 新项目放在哪 in 设置.
+      let root = '~/coderfleet-projects';
+      void CF.get('settings').then(settings => { if (settings.PROJECTS_ROOT) { root = settings.PROJECTS_ROOT; render(); } }).catch(() => undefined);
+      const pick = CF.transport.pickDirectory && local ? h('button.btn', { type: 'button', on: { click: async () => {
         const chosen = await CF.transport.pickDirectory();
         if (chosen) {
           path.value = chosen;
-          if (!name.value) name.value = chosen.split(/[\\/]/).filter(Boolean).pop().replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase();
+          if (!name.value) name.value = slug(chosen);
         }
       } } }, '选择…') : null;
+      const modes = [['existing', '已有目录'], ['clone', '克隆仓库'], ['init', '新建空仓库']];
+      const tabs = h('div.segmented', modes.map(([value, label]) => h('button' + (value === mode ? '.on' : ''), { type: 'button', on: { click: () => { mode = value; render(); } } }, label)));
+      const urlField = h('label.field', h('span', '仓库地址', h('span.hint', ' 只支持公开的 https:// 地址')), url);
+      const pathHint = h('span.hint');
+      const pathField = h('div.field', h('span', '项目目录', pathHint), h('div.input-row', path, pick));
+      const where = h('div.hint');
+      const startCheck = h('label.check', start, '创建后立即启动容器');
+      const commitCheck = h('label.check', commit, '顺便建一个空的初始提交（这样马上能开独立分支）');
+      const render = () => {
+        for (const [index, button] of [...tabs.children].entries()) button.classList.toggle('on', modes[index][0] === mode);
+        urlField.hidden = mode !== 'clone';
+        startCheck.hidden = mode !== 'existing';
+        commitCheck.hidden = mode !== 'init';
+        pathHint.textContent = mode === 'existing' ? '' : ' 可不填：放在 ' + root + '/<项目名>';
+        path.placeholder = mode === 'existing' ? (local ? '/Users/you/code/my-app' : '/home/you/code/my-app') : root + '/' + (name.value.trim() || '<项目名>');
+        where.textContent = [local ? '' : '目录都在「' + backend + '」那台机器上，不是这台电脑。',
+          mode === 'existing' ? '' : '只在那台机器上建仓库：不建远程仓库，不推送。'].filter(Boolean).join('');
+        where.hidden = !where.textContent;
+      };
+      name.addEventListener('input', render);
+      render();
       const sheet = CF.sheet({ title: '新建项目', subtitle: '项目目录会挂载到账号容器的 /workspace。' }, () => [
+        h('div.field', h('span', '怎么建'), tabs),
+        urlField,
         h('label.field', h('span', '项目名', h('span.hint', ' 字母、数字和连字符')), name),
         h('div.field', h('span', '账号', accounts.length > 1 ? h('span.hint', ' 可以选几个不同类型的，对话时再挑') : null), CF.projects.accountChoice(accounts, chosen)),
-        h('div.field', h('span', '项目目录'), h('div.input-row', path, pick)),
-        h('label.check', start, '创建后立即启动容器'),
+        pathField,
+        startCheck, commitCheck, where,
       ]);
       const save = h('button.btn.primary', { on: { click: () => CF.busy(save, async () => {
         sheet.error('');
         try {
-          const result = await CF.api('POST', 'projects', { name: name.value.trim(), accounts: chosen, path: path.value.trim(), start: start.checked });
+          const result = await CF.api('POST', 'projects', { name: name.value.trim(), accounts: chosen, mode, path: path.value.trim(),
+            ...(mode === 'clone' ? { url: url.value.trim() } : {}), ...(mode === 'init' ? { commit: commit.checked } : {}), start: mode !== 'existing' || start.checked });
           sheet.close();
           const note = CF.projects.agyNote(chosen, chosen);
           if (note) CF.toast(note);
           await CF.app.refreshProjects();
-          if (result.operation) void track(result.name, '启动', result.operation);
+          if (result.operation) void track(result.name, mode === 'existing' ? '启动' : '创建', result.operation);
         } catch (error) { sheet.error(error); }
       }) } }, '创建');
       sheet.foot(h('button.btn', { on: { click: () => sheet.close() } }, '取消'), save);

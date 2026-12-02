@@ -12,6 +12,7 @@
     IMAGE_NAME: ['镜像名', ''],
     IMAGE_TAG: ['镜像标签', ''],
     IMAGE_SOURCE: ['镜像下载地址', '下载慢时可以换成镜像站的地址'],
+    PROJECTS_ROOT: ['新项目放在哪', '新建空仓库或克隆的项目放在这个目录下（后端所在的机器上）'],
   };
 
   /** Starts a build, or shows the running one: the build continues in the background either way. */
