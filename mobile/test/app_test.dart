@@ -8,9 +8,24 @@ import 'package:coderfleet_mobile/src/ui/turn_view.dart';
 import 'fake_backend.dart';
 import 'test_app.dart';
 
-/// The line above the user's bubble holding [text] (its label and sent time), null when it has none.
-String? sentLine(WidgetTester tester, String text) =>
-    tester.widget<UserMessage>(find.ancestor(of: find.text(text), matching: find.byType(UserMessage)).first).label;
+/// The user's message holding [text]: (its label above it, its time under it), '' for none. A time there is is checked to sit under the
+/// bubble, outside it, on the right; a message without one has no line for it.
+(String, String) sentLine(WidgetTester tester, String text) {
+  final message = find.ancestor(of: find.text(text), matching: find.byType(UserMessage)).first;
+  final label = tester.widget<UserMessage>(message).label ?? '';
+  final time = find.descendant(of: message, matching: find.byKey(const ValueKey('messageTime')));
+  if (time.evaluate().isEmpty) {
+    expect(tester.widget<UserMessage>(message).time, isNull, reason: text);
+    return (label, '');
+  }
+  final bubble = tester.getRect(find.ancestor(of: find.text(text).first, matching: find.byType(Container)).first);
+  final under = tester.getRect(time);
+  expect(under.top, greaterThanOrEqualTo(bubble.bottom), reason: text);
+  expect(under.top - bubble.bottom, lessThanOrEqualTo(6), reason: text);
+  expect(under.right, greaterThan(bubble.right - 12), reason: text);
+  expect(under.right, lessThanOrEqualTo(bubble.right), reason: text);
+  return (label, tester.widget<Text>(time).data!);
+}
 
 void main() {
   testWidgets('without a backend the app asks to pair', (tester) async {
@@ -88,8 +103,8 @@ void main() {
     // Each message the user sent says when: the prompt by its turn's time, the interjection by its own (as the backend sends them).
     final turn = backend.turns.values.expand((list) => list).firstWhere((item) => item['prompt'] == 'hello');
     final block = (turn['blocks'] as List).cast<Map<String, dynamic>>().firstWhere((item) => item['kind'] == 'user');
-    expect(sentLine(tester, 'hello'), shortTime(DateTime.parse(turn['createdAt'] as String)));
-    expect(sentLine(tester, 'also this'), '插话 · ${shortTime(DateTime.parse(block['at'] as String))}');
+    expect(sentLine(tester, 'hello'), ('', shortTime(DateTime.parse(turn['createdAt'] as String))));
+    expect(sentLine(tester, 'also this'), ('插话', shortTime(DateTime.parse(block['at'] as String))));
     await settle(tester, 10);
     expect(find.text('echo:hello'), findsOneWidget);
     final sent = backend.requests.where((item) => item['method'] == 'POST' && item['path'].toString().endsWith('/turns')).map((item) => item['body']['prompt']).toList();
@@ -104,6 +119,8 @@ void main() {
     backend.addTurn(chat['id'] as String, {'prompt': '有时间的消息', 'createdAt': sent.toIso8601String(), 'finishedAt': answered.toIso8601String(), 'blocks': [
       {'kind': 'text', 'text': '先看一下'},
       {'kind': 'user', 'text': '中途补一句', 'images': <String>[], 'at': sent.add(const Duration(minutes: 1)).toIso8601String()},
+      // Files without words: the time under the files.
+      {'kind': 'user', 'text': '', 'images': ['/uploads/0123456789abcdef-notes.pdf'], 'at': sent.add(const Duration(minutes: 1)).toIso8601String()},
       {'kind': 'text', 'text': '好的，改完了'},
     ]});
     // One that waited in the queue while another ran: when it was sent, not when its turn started.
@@ -120,25 +137,34 @@ void main() {
       await pumpApp(tester, backend);
       await tester.tap(find.text('看发送时间'));
       await settle(tester);
-      expect(sentLine(tester, '有时间的消息'), shortTime(sent));
-      expect(sentLine(tester, '中途补一句'), '插话 · ${shortTime(sent.add(const Duration(minutes: 1)))}');
-      expect(sentLine(tester, '排队的消息'), shortTime(queued));
-      expect(sentLine(tester, '旧消息'), isNull);
-      expect(sentLine(tester, '旧插话'), '插话');
-      expect(sentLine(tester, '坏时间插话'), '插话');
-      // The answer's own time under it stays.
-      expect(find.text(shortTime(answered)), findsOneWidget);
+      expect(sentLine(tester, '有时间的消息'), ('', shortTime(sent)));
+      expect(sentLine(tester, '中途补一句'), ('插话', shortTime(sent.add(const Duration(minutes: 1)))));
+      expect(sentLine(tester, '排队的消息'), ('', shortTime(queued)));
+      expect(sentLine(tester, '旧消息'), ('', ''));
+      expect(sentLine(tester, '旧插话'), ('插话', ''));
+      expect(sentLine(tester, '坏时间插话'), ('插话', ''));
+      // Files alone: the time under them, outside them, on the right.
+      final files = find.ancestor(of: find.byType(FileChip), matching: find.byType(UserMessage)).first;
+      expect(tester.widget<UserMessage>(files).label, '插话');
+      final fileTime = find.descendant(of: files, matching: find.byKey(const ValueKey('messageTime')));
+      expect(tester.widget<Text>(fileTime).data, shortTime(sent.add(const Duration(minutes: 1))));
+      final chip = tester.getRect(find.byType(FileChip).first);
+      expect(tester.getRect(fileTime).top, greaterThanOrEqualTo(chip.bottom));
+      expect(tester.getRect(fileTime).right, greaterThan(chip.right - 12));
+      // The answer's own time stays where it was: under the answer, on the left.
+      final answerTime = find.text(shortTime(answered));
+      expect(answerTime, findsOneWidget);
+      expect(tester.getRect(answerTime).top, greaterThan(tester.getRect(find.textContaining('好的，改完了').first).bottom));
+      expect(tester.getRect(answerTime).left, lessThan(tester.getSize(find.byType(Scaffold).first).width / 3));
       await teardown(tester);
     }
   });
 
-  test('the sent-time line: label and time as messages are stamped, nothing made up', () {
+  test('a message\'s time is stamped as messages are, and read only from what the backend kept (nothing made up)', () {
     final now = DateTime(2026, 12, 1, 18);
-    expect(sentLabel(null, DateTime(2026, 12, 1, 9, 5), now: now), '09:05');
-    expect(sentLabel('插话', DateTime(2026, 11, 3, 14, 5), now: now), '插话 · 11月3日 14:05');
-    expect(sentLabel(null, DateTime(2025, 11, 3, 14, 5), now: now), '2025年11月3日');
-    expect(sentLabel('插话', null, now: now), '插话');
-    expect(sentLabel(null, null, now: now), isNull);
+    expect(shortTime(DateTime(2026, 12, 1, 9, 5), now: now), '09:05');
+    expect(shortTime(DateTime(2026, 11, 3, 14, 5), now: now), '11月3日 14:05');
+    expect(shortTime(DateTime(2025, 11, 3, 14, 5), now: now), '2025年11月3日');
     final turn = Turn.fromJson({'id': 't', 'createdAt': '2026-12-01T01:05:00Z', 'blocks': [
       {'kind': 'user', 'text': 'a', 'at': '2026-12-01T01:06:00Z'}, {'kind': 'user', 'text': 'b'}, {'kind': 'user', 'text': 'c', 'at': 'nope'},
     ]});

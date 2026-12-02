@@ -707,6 +707,14 @@
     if (then.year === now.year) return then.month + '月' + then.day + '日 ' + then.time;
     return then.year + '年' + then.month + '月' + then.day + '日';
   };
+  /**
+   * A message's own time, on a line under it (outside a bubble): the user's on their side, a reply's on its side. CF.stampTime, the
+   * whole time on hover; null for no time or one that cannot be read, so nothing is made up and no empty line is left.
+   */
+  CF.messageTime = iso => {
+    const text = CF.stampTime(iso);
+    return text ? h('span.msg-time', { title: CF.fullTime(iso) }, text) : null;
+  };
   /** Full time for tooltips and message stamps. */
   CF.fullTime = iso => {
     const date = new Date(iso);

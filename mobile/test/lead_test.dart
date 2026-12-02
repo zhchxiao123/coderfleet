@@ -1050,7 +1050,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('every message of the thread says its own time: on 领航\'s side last on its head, the user\'s above the bubble (回复… stays right under it); none made up for a line without one', (tester) async {
+  testWidgets('every message of the thread says its own time: the user\'s under the bubble on the right, 领航\'s reply under its words on the left, an event last on its head; none made up for a line without one', (tester) async {
     String at(int minute) => '2026-11-28T10:${minute.toString().padLeft(2, '0')}:00.000Z';
     String stamp(int minute) => shortTime(DateTime.parse(at(minute)));
     await openLead(tester, prepare: (backend, named) {
@@ -1084,8 +1084,8 @@ void main() {
     });
     Finder inRow(String key, Finder finder) => find.descendant(of: find.byKey(ValueKey(key)), matching: finder);
     Rect rect(Finder finder) => tester.getRect(finder);
-    // 领航's side: the time is the last thing on the head, on the head's line, to the right of whose words go to whom.
-    for (final (key, minute, arrowTo) in [('l1', 2, '你'), ('a1', 3, '领航'), ('d1', 4, '领航'), ('answer:a3', 9, '补文档'), ('g:s1', 11, '你')]) {
+    // What happened (a card, a line 领航 did, a passed-on answer, settled lines): the time is the last thing on the head, on its line.
+    for (final (key, minute, arrowTo) in [('a1', 3, '领航'), ('d1', 4, '领航'), ('answer:a3', 9, '补文档'), ('g:s1', 11, '你')]) {
       final time = inRow(key, find.text(stamp(minute)));
       expect(time, findsOneWidget, reason: key);
       final head = inRow(key, find.text(arrowTo)).first;
@@ -1094,24 +1094,36 @@ void main() {
     }
     // A note of 领航's own: its time beside its words.
     expect(inRow('n1', find.text(stamp(5))), findsOneWidget);
-    // The user's words: the time on a line above the bubble, on their side.
+    // 领航's reply: its time under its words, on its side (left, where the words begin); its head has none.
+    final reply = inRow('l1', find.byKey(const ValueKey('messageTime')));
+    expect(tester.widget<Text>(reply).data, stamp(2));
+    final replyWords = rect(inRow('l1', find.textContaining('都停着')).first);
+    expect(rect(reply).top, greaterThanOrEqualTo(replyWords.bottom));
+    expect(rect(reply).top - replyWords.bottom, lessThanOrEqualTo(12));
+    expect((rect(reply).left - replyWords.left).abs(), lessThan(2));
+    expect(rect(reply).top, greaterThan(rect(inRow('l1', find.text('你')).first).bottom));
+    // The user's words: the time on a line under the bubble, on their side.
     final user = inRow('u1', find.text(stamp(1)));
     expect(user, findsOneWidget);
-    expect(rect(user).bottom, lessThanOrEqualTo(rect(find.text('现在都在忙什么').last).top));
+    final userWords = rect(inRow('u1', find.text('现在都在忙什么')));
+    expect(rect(user).top, greaterThanOrEqualTo(userWords.bottom));
     expect(rect(user).right, greaterThan(900));
-    // The user's answer to a card: the time above the bubble, the 回复… line still right under the bubble.
+    // The user's answer to a card: the 回复… line right under the bubble, the time at that line's end (to its right, on its line).
     final answer = inRow('answer:a2', find.text(stamp(7)));
     final words = inRow('answer:a2', find.text('拒绝'));
     final replyTo = inRow('answer:a2', find.byKey(const ValueKey('replyTo')));
     expect(answer, findsOneWidget);
-    expect(rect(answer).bottom, lessThanOrEqualTo(rect(words).top));
     expect(rect(replyTo).top, greaterThan(rect(words).bottom));
     expect(rect(replyTo).top - rect(words).bottom, lessThanOrEqualTo(9 + 4));
+    expect(rect(answer).left, greaterThanOrEqualTo(rect(replyTo).right));
+    expect((rect(answer).center.dy - rect(replyTo).center.dy).abs(), lessThan(4));
+    expect(rect(answer).right, greaterThan(900));
     // 领航's passed-on answer: the 回复… line still the last thing, under its bubble.
     expect(rect(inRow('answer:a3', find.byKey(const ValueKey('replyTo')))).top, greaterThanOrEqualTo(rect(inRow('answer:a3', find.byKey(const ValueKey('relayed')))).bottom));
     // Without a time kept, none is shown.
     for (final key in ['u2', 'l2', 'n2', 'answer:a4']) {
       expect(inRow(key, find.byKey(const ValueKey('leadTime'))), findsNothing, reason: key);
+      expect(inRow(key, find.byKey(const ValueKey('messageTime'))), findsNothing, reason: key);
       expect(inRow(key, find.textContaining(RegExp(r'\d\d:\d\d|\d+月\d+日'))), findsNothing, reason: key);
     }
     expect(tester.takeException(), isNull);
@@ -1142,6 +1154,39 @@ void main() {
       expect(tester.renderObject<RenderParagraph>(name).didExceedMaxLines, isTrue, reason: key);
       expect(tester.getRect(name).right, lessThanOrEqualTo(tester.getRect(time).left), reason: key);
     }
+    expect(tester.takeException(), isNull);
+    await teardown(tester);
+  });
+
+  testWidgets('on a 320-wide phone the user\'s answer keeps its time whole at the end of its 回复… line (the name gives way); files alone say their time under them', (tester) async {
+    const title = 'CoderFleet iOS TestFlight 只读核查：[CoderFleet iOS] 0.3.0 (469) 真机验收与分发前的最后一轮检查';
+    const at = '2025-11-28T10:00:00.000Z';
+    await openLead(tester, width: 320, prepare: (backend, named) {
+      final docs = named['docs']!;
+      backend.leadItems
+        ..clear()
+        ..add({'id': 'a1', 'type': 'ask', 'kind': 'finished', 'conversationId': docs['id'], 'conversation': title, 'projectId': 'coderfleet', 'turnId': 't',
+          'at': at, 'asked': '真机验收怎么样？', 'quote': '', 'why': '', 'lean': '', 'options': ['我去看'], 'free': true,
+          'evidence': <Map<String, dynamic>>[], 'resolved': {'answer': '验收没问题', 'by': 'user', 'at': at}})
+        ..add({'id': 'u1', 'type': 'user', 'text': '', 'at': at, 'attachments': ['/lead/uploads/00000000000ca1b2-日志.txt']});
+    });
+    final stamp = shortTime(DateTime.parse(at));
+    expect(stamp, contains('年'));
+    final time = find.descendant(of: find.byKey(const ValueKey('answer:a1')), matching: find.byKey(const ValueKey('messageTime')));
+    expect(tester.widget<Text>(time).data, stamp);
+    expect(tester.renderObject<RenderParagraph>(time).didExceedMaxLines, isFalse);
+    expect(tester.getRect(time).right, lessThanOrEqualTo(320));
+    final line = find.byKey(const ValueKey('replyTo'));
+    expect(tester.getRect(time).left, greaterThanOrEqualTo(tester.getRect(line).right));
+    final name = find.descendant(of: line, matching: find.textContaining(title));
+    expect(tester.renderObject<RenderParagraph>(name).didExceedMaxLines, isTrue);
+    // Files without words: the time under them, on the right.
+    final files = find.byKey(const ValueKey('u1'));
+    final chip = tester.getRect(find.descendant(of: files, matching: find.byType(FileChip)));
+    final fileTime = find.descendant(of: files, matching: find.byKey(const ValueKey('messageTime')));
+    expect(tester.widget<Text>(fileTime).data, stamp);
+    expect(tester.getRect(fileTime).top, greaterThanOrEqualTo(chip.bottom));
+    expect(tester.getRect(fileTime).right, greaterThan(chip.right - 12));
     expect(tester.takeException(), isNull);
     await teardown(tester);
   });

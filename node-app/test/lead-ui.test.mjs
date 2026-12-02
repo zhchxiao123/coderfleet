@@ -444,6 +444,8 @@ const loadThread = () => {
   const CF = { h, errorText: error => String(error?.message ?? error), relative: () => '刚刚', icon: () => h('i'), markdown: text => h('div', text),
     stampTime: iso => /T(\d\d:\d\d)/.exec(iso ?? '')?.[1] ?? '', fullTime: iso => 'full ' + iso,
     findConversation: () => undefined, state: { conversations: [{ projectId: 'app' }] } };
+  // A message's own time under it, drawn as core.js draws it (CF.messageTime), from the clock above.
+  CF.messageTime = iso => { const text = CF.stampTime(iso); return text ? h('span.msg-time', { title: CF.fullTime(iso) }, text) : null; };
   runInNewContext(readFileSync(new URL('../ui/js/lead.js', import.meta.url), 'utf8'), { window: { CF }, document });
   CF.api = async (method, path, body) => { calls.push(JSON.parse(JSON.stringify([method, path, body]))); return {}; };
   CF.busy = async (button, action) => action();
@@ -533,18 +535,19 @@ test('an answer says which card right under its bubble, outside it, in the messa
   const line = '回复 侧边栏改版：做完了（12 个文件，+708 −0），可以合并吗？';
   const card = { ...asks.merged, id: 'a9', at: at('00'), resolved: { at: at('11'), answer: '不推，直接上传；允许本次操作', by: 'user' } };
   const said = { ...base, id: 'u1', type: 'user', at: at('20'), text: '普通的一句话' };
-  const classes = node => node.children.map(child => child.classList ? [...['bubble', 'lead-reply-to', 'lead-relayed', 'lead-flow', 'lead-time'].filter(name => child.classList.contains(name))][0] : 'text');
-  // The user's own answer: one message of theirs, its time above, then the bubble and the line right after it, all in it.
+  const classes = node => node.children.map(child => child.classList ? [...['bubble', 'lead-reply-line', 'lead-reply-to', 'lead-relayed', 'lead-flow', 'lead-time', 'msg-time'].filter(name => child.classList.contains(name))][0] : 'text');
+  // The user's own answer: one message of theirs, the bubble and the line right after it (its time at the line's end), all in it.
   const own = mount(h('div', CF.lead.thread([card, said])));
   const [, mine, plain] = own.children[0].children;
   assert.equal(mine.classList.contains('user-msg'), true);
-  assert.deepEqual(classes(mine), ['lead-time', 'bubble', 'lead-reply-to']);
-  assert.equal(mine.children[0].textContent, '10:11');
-  assert.equal(mine.children[1].textContent, '不推，直接上传；允许本次操作');
-  assert.equal(mine.children[2].textContent, line);
-  // An ordinary message of the user's is its time and its bubble.
+  assert.deepEqual(classes(mine), ['bubble', 'lead-reply-line']);
+  assert.equal(mine.children[0].textContent, '不推，直接上传；允许本次操作');
+  assert.deepEqual(classes(mine.children[1]), ['lead-reply-to', 'msg-time']);
+  assert.equal(mine.one('lead-reply-to').textContent, line);
+  assert.equal(mine.one('msg-time').textContent, '10:11');
+  // An ordinary message of the user's is its bubble and its time under it.
   assert.equal(plain.classList.contains('user-msg'), true);
-  assert.deepEqual(classes(plain), ['lead-time', 'bubble']);
+  assert.deepEqual(classes(plain), ['bubble', 'msg-time']);
   assert.equal(plain.all('lead-reply-to').length, 0);
   // 领航's passed-on answer: in 领航's message, after its flow and its words, the line last.
   const led = mount(h('div', CF.lead.thread([{ ...card, resolved: { ...card.resolved, by: 'lead' } }])));
@@ -564,11 +567,14 @@ test('an answer says which card right under its bubble, outside it, in the messa
     assert.ok(values.length, selector + ' sets ' + property);
     return Number(values.at(-1));
   };
-  const userGap = px('.user-msg', 'gap') + px('.user-msg > .bubble + .lead-reply-to', 'margin');
+  const userGap = px('.user-msg', 'gap') + px('.user-msg > .bubble + .lead-reply-line', 'margin');
   const leadGap = px('.lead-body', 'gap') + px('.lead-msg .lead-relayed + .lead-reply-to', 'margin-top');
   for (const gap of [userGap, leadGap]) assert.ok(gap >= 0 && gap <= 4, 'the line sits 0–4px under its bubble, not ' + gap + 'px');
   assert.equal(userGap, leadGap);
   assert.match(css, /\.lead-reply-to \{[^}]*white-space: nowrap/);
+  // On the user's line the name gives way, the time at its end never does.
+  assert.match(css, /\n\.lead-reply-line \{[^}]*display: flex;[^}]*min-width: 0/);
+  assert.match(css, /\n\.lead-reply-line > \.msg-time \{ flex: none; \}/);
 });
 
 test('等你\'s panel shows a card in one shape: each part when the card has it, the answers the card gives, and 我去看 never leading', async () => {
@@ -979,7 +985,7 @@ test('a reply of 领航 has no avatar and 怎么判断的 under its head, before
   assert.equal(reply.all('lead-av').length, 0);
   assert.equal(reply.children.length, 1);
   const body = reply.one('lead-body').children;
-  assert.deepEqual(body.map(node => ['lead-flow', 'lead-why', 'assistant'].find(name => node.classList.contains(name))), ['lead-flow', 'lead-why', 'assistant']);
+  assert.deepEqual(body.map(node => ['lead-flow', 'lead-why', 'assistant', 'msg-time'].find(name => node.classList.contains(name))), ['lead-flow', 'lead-why', 'assistant', 'msg-time']);
   const toggle = body[1].one('lead-why-toggle');
   assert.equal(toggle.tag, 'button');
   assert.equal(toggle.attributes['aria-expanded'], 'false');
@@ -1022,22 +1028,38 @@ test('a card waved off with 我知道了 does not count in 等你 N, and its bar
   assert.deepEqual(sent, []);
 });
 
-test('every message of the thread says its own time: on 领航\'s side last on its head, the user\'s above the bubble (the 回复… line stays right under it); a line without a time it kept says none', () => {
+test('every message of the thread says its own time: the user\'s under the bubble on the right, 领航\'s reply under its words on the left, an event last on its head; a line without a time it kept says none', () => {
   const { CF } = loadThread();
   const at = minute => '2026-11-28T10:' + minute + ':00.000Z';
   const time = node => node.all('lead-time').map(stamp => stamp.textContent);
+  const said = node => node.all('msg-time').map(stamp => stamp.textContent);
   const one = item => mount(h('div', CF.lead.thread([item])));
-  // The user's words: the time first, on their side, then the bubble.
+  // The user's words: the bubble, then the time on a line under it (the message lines up on the right), the whole time on hover.
   const user = one({ id: 'u1', type: 'user', text: '现在都在忙什么', at: at('01') }).one('user-msg');
-  assert.deepEqual(time(user), ['10:01']);
-  assert.equal(user.children[0].classList.contains('lead-time'), true);
-  assert.equal(user.children[0].classList.contains('user-label'), true);
-  assert.equal(user.children[0].attributes.title, 'full ' + at('01'));
-  // 领航's reply, a card, a settled line, a line 领航 did that can be taken back: last on the flow, the head.
+  assert.deepEqual(said(user), ['10:01']);
+  assert.deepEqual(time(user), []);
+  assert.equal(user.children[0].classList.contains('bubble'), true);
+  assert.equal(user.children.at(-1).classList.contains('msg-time'), true);
+  assert.equal(user.children.at(-1).attributes.title, 'full ' + at('01'));
+  // With files and words: files, bubble, time; files alone: the time under the files.
+  const files = ['.coderfleet-uploads/0123456789abcdef-a.pdf'];
+  CF.isImageUpload = () => false; CF.fileChip = name => h('span.chip', name); CF.uploadName = path => path; CF.uploadSize = () => 0;
+  const both = one({ id: 'u3', type: 'user', text: '看这个', attachments: files, at: at('12') }).one('user-msg');
+  assert.deepEqual(both.children.map(child => ['user-images', 'bubble', 'msg-time'].find(name => child.classList.contains(name))), ['user-images', 'bubble', 'msg-time']);
+  const only = one({ id: 'u4', type: 'user', text: '', attachments: files, at: at('13') }).one('user-msg');
+  assert.deepEqual(only.children.map(child => ['user-images', 'bubble', 'msg-time'].find(name => child.classList.contains(name))), ['user-images', 'msg-time']);
+  assert.deepEqual(said(only), ['10:13']);
+  // 领航's reply: a reply's time, last in it, under its words (on its side); its head says only whose words go to whom.
   const reply = one({ id: 'l1', type: 'lead', text: '都停着', at: at('02') });
-  assert.equal(reply.one('lead-flow').children.at(-1).textContent, '10:02');
+  assert.deepEqual(time(reply), []);
+  const body = reply.one('lead-body').children;
+  assert.equal(body.at(-1).classList.contains('msg-time'), true);
+  assert.equal(body.at(-1).textContent, '10:02');
+  assert.equal(body.at(-2).textContent, '都停着');
+  // What happened (a card, a settled line, a line 领航 did that can be taken back): last on the flow, the head, as before.
   const card = one({ ...asks.merged, id: 'a5', at: at('03'), resolved: null });
   assert.equal(card.one('lead-flow').children.at(-1).textContent, '10:03');
+  assert.deepEqual(said(card), []);
   assert.deepEqual(time(one({ ...seen('s1'), at: at('04') })), ['10:04']);
   assert.deepEqual(time(one({ ...did('d1', 'stop'), at: at('05') })), ['10:05']);
   // A new conversation's receipt: on its first line; a note of 领航's own: after its words.
@@ -1047,23 +1069,28 @@ test('every message of the thread says its own time: on 领航\'s side last on i
   // Settled lines folded into a sentence: the newest one's time; unfolded, each its own.
   const folded = mount(h('div', CF.lead.thread([{ ...seen('s2'), at: at('08') }, { ...did('d3'), at: at('09') }])));
   assert.deepEqual(time(folded), ['10:09']);
-  // An answered card: the user's answer at the time it was given, above its bubble, the 回复… line still right under the bubble;
-  // what 领航 passed on, at its time, on its head.
+  // An answered card: the user's answer, the 回复… line right under its bubble, the time it was given at that line's end;
+  // what 领航 passed on, at its time, on its head (an event).
   const answered = { ...asks.merged, id: 'a6', at: at('10'), resolved: { at: at('11'), answer: '收下并合并', by: 'user' } };
   const mine = mount(h('div', CF.lead.thread([answered]))).one('user-msg');
-  assert.deepEqual(mine.children.map(child => ['lead-time', 'bubble', 'lead-reply-to'].find(name => child.classList.contains(name))), ['lead-time', 'bubble', 'lead-reply-to']);
-  assert.equal(mine.children[0].textContent, '10:11');
+  assert.deepEqual(mine.children.map(child => ['bubble', 'lead-reply-line'].find(name => child.classList.contains(name))), ['bubble', 'lead-reply-line']);
+  assert.deepEqual(mine.children[1].children.map(child => ['lead-reply-to', 'msg-time'].find(name => child.classList.contains(name))), ['lead-reply-to', 'msg-time']);
+  assert.deepEqual(said(mine), ['10:11']);
   const relayed = mount(h('div', CF.lead.thread([{ ...answered, resolved: { ...answered.resolved, by: 'lead' } }])));
   assert.deepEqual(relayed.all('lead-msg').map(node => node.one('lead-flow').children.at(-1).textContent), ['10:10', '10:11']);
   assert.equal(relayed.one('lead-relayed').parent.children.at(-1).classList.contains('lead-reply-to'), true);
-  // No time kept (an answer from before it was, an old line), or one that cannot be read: nothing is made up.
+  // No time kept (an answer from before it was, an old line), or one that cannot be read: nothing is made up, no line is left for it.
   const none = mount(h('div', CF.lead.thread([
     { id: 'u2', type: 'user', text: '旧的一句' }, { id: 'l2', type: 'lead', text: '旧的回答', at: '' }, { id: 'n2', type: 'note', text: '旧提示', at: 'not a time' },
     { ...answered, id: 'a7', at: undefined, resolved: { answer: '收下并合并', by: 'user' } },
     { ...answered, id: 'a8', at: undefined, resolved: { answer: '转过去的话', by: 'lead' } }])));
   assert.deepEqual(time(none), []);
+  assert.deepEqual(said(none), []);
   assert.equal(none.all('bubble').length, 2);
   assert.equal(none.all('lead-relayed').length, 1);
+  const [old] = none.all('user-msg');
+  assert.equal(old.children.length, 1);
+  assert.equal(none.all('lead-body')[0].children.at(-1).textContent, '旧的回答');
 });
 
 test('a message\'s time reads as the phone App stamps messages, in the time zone the App is set to; it is never cut or wrapped', () => {

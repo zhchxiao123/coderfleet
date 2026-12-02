@@ -41,10 +41,20 @@ function load(zone = 'Asia/Shanghai', now = '2026-12-01T06:00:00Z') {
 }
 
 const turn = fields => ({ id: 't1', conversationId: 'c1', projectId: 'app', prompt: '把登录页改一下', images: [], status: 'done', answer: '', tools: [], blocks: [], ...fields });
-/** The lines above the user's bubbles of a drawn turn: [their words, their hover title]. */
+/**
+ * Each user message of a drawn turn as [label above it, time under it, the time's hover title] ('' for none). The time is the message's
+ * last part, after its bubble (and images): under it, outside it.
+ */
 const sentLines = node => node.all('user-msg').map(message => {
   const label = message.all('user-label')[0];
-  return label ? [label.textContent, label.title] : null;
+  const times = message.all('msg-time');
+  assert.ok(times.length <= 1);
+  if (times.length) {
+    assert.equal(message.children.at(-1), times[0], 'the time comes last, under the bubble');
+    assert.ok(message.children.some(child => child.classList.contains('bubble') || child.classList.contains('user-images')));
+  }
+  if (label) assert.equal(message.children[0], label, 'the label stays above');
+  return [label?.textContent ?? '', times[0]?.textContent ?? '', times[0]?.title ?? ''];
 });
 
 test('an ordinary conversation says when the user sent each message: the prompt by its turn, an interjection by its own time', () => {
@@ -59,16 +69,16 @@ test('an ordinary conversation says when the user sent each message: the prompt 
     ],
   }));
   // Shanghai: today 09:05; the interjection the day before (another calendar day there).
-  assert.deepEqual(sentLines(node), [['09:05', '2026/12/1 09:05'], ['插话 · 11月29日 23:59', '2026/11/29 23:59']]);
+  assert.deepEqual(sentLines(node), [['', '09:05', '2026/12/1 09:05'], ['插话', '11月29日 23:59', '2026/11/29 23:59']]);
   // The answer's own time under it stays as it was (the list format, CF.shortTime).
   const time = node.all('turn-time')[0];
   assert.equal(time.textContent, '09:20');
   assert.equal(time.title, '2026/12/1 09:20');
   // A message that waited in the queue says when it was sent, not when its turn started.
-  assert.deepEqual(sentLines(CF.chat.turnNode(turn({ sentAt: '2026-12-01T02:00:00.000Z', createdAt: '2026-12-01T02:40:00.000Z' }))), [['10:00', '2026/12/1 10:00']]);
+  assert.deepEqual(sentLines(CF.chat.turnNode(turn({ sentAt: '2026-12-01T02:00:00.000Z', createdAt: '2026-12-01T02:40:00.000Z' }))), [['', '10:00', '2026/12/1 10:00']]);
   // Another zone the App is set to: the same moment by its own clock (still 11月30日 there).
   const la = load('America/Los_Angeles');
-  assert.deepEqual(sentLines(la.chat.turnNode(turn({ createdAt: '2026-12-01T01:05:00.000Z' }))), [['17:05', '2026/11/30 17:05']]);
+  assert.deepEqual(sentLines(la.chat.turnNode(turn({ createdAt: '2026-12-01T01:05:00.000Z' }))), [['', '17:05', '2026/11/30 17:05']]);
 });
 
 test('a message without a time it kept, or one that cannot be read, says none; its label stays', () => {
@@ -76,9 +86,33 @@ test('a message without a time it kept, or one that cannot be read, says none; i
   const node = CF.chat.turnNode(turn({
     blocks: [{ kind: 'user', text: '旧插话' }, { kind: 'user', text: '坏时间', at: 'yesterday-ish' }, { kind: 'text', text: '旧回答' }],
   }));
-  assert.deepEqual(sentLines(node), [null, ['插话', ''], ['插话', '']]);
-  assert.deepEqual(sentLines(CF.chat.turnNode(turn({ createdAt: 'not a time' }))), [null]);
+  assert.deepEqual(sentLines(node), [['', '', ''], ['插话', '', ''], ['插话', '', '']]);
+  assert.deepEqual(sentLines(CF.chat.turnNode(turn({ createdAt: 'not a time' }))), [['', '', '']]);
+  // No line is left for a time that is not there: the message is its bubble alone.
+  assert.equal(CF.chat.turnNode(turn({ createdAt: 'not a time' })).all('user-msg')[0].children.length, 1);
   // A message 领航 sent for the user keeps saying so, with its time.
   const lead = CF.chat.turnNode(turn({ createdAt: '2026-12-01T01:05:00.000Z', lead: { prompt: true } }));
-  assert.deepEqual(sentLines(lead), [['领航 替你回 · 09:05', '2026/12/1 09:05']]);
+  assert.deepEqual(sentLines(lead), [['领航 替你回', '09:05', '2026/12/1 09:05']]);
+});
+
+test('a message with files says its time under them: under the bubble when it has words, under the files when it has none; on the right', () => {
+  const CF = load();
+  // The thumbnail's own drawing is not what this is about.
+  CF.uploadThumb = (_, path) => CF.h('div.thumb', path);
+  const order = message => message.children.map(child => ['user-label', 'user-images', 'bubble', 'msg-time'].find(name => child.classList.contains(name)));
+  const node = CF.chat.turnNode(turn({
+    createdAt: '2026-12-01T01:05:00.000Z', images: ['/uploads/0123456789abcdef-shot.png', '/uploads/0123456789abcdef-notes.pdf'],
+    blocks: [{ kind: 'user', text: '', images: ['/uploads/0123456789abcdef-more.png'], at: '2026-12-01T01:06:00.000Z' }, { kind: 'text', text: '收到' }],
+  }));
+  const [prompt, files] = node.all('user-msg');
+  assert.deepEqual(order(prompt), ['user-images', 'bubble', 'msg-time']);
+  assert.deepEqual(order(files), ['user-label', 'user-images', 'msg-time']);
+  assert.deepEqual(sentLines(node), [['', '09:05', '2026/12/1 09:05'], ['插话', '09:06', '2026/12/1 09:06']]);
+  // The stylesheet: a user message lines up on the right, and its time is a line of its own that is never wrapped.
+  const css = readFileSync(new URL('../ui/theme.css', import.meta.url), 'utf8');
+  assert.match(css, /\n\.user-msg \{[^}]*flex-direction: column;[^}]*align-items: flex-end/);
+  assert.match(css, /\n\.msg-time \{[^}]*display: block;[^}]*white-space: nowrap/);
+  // The answer's own time stays where it was: first in the row under the answer, on the left.
+  assert.equal(node.all('turn-actions')[0].children[0].classList.contains('turn-time'), true);
+  assert.doesNotMatch(css, /\n\.turn-actions \{[^}]*justify-content/);
 });
