@@ -223,6 +223,85 @@ test('the task board over HTTP: create, edit, dispatch to an account, reports co
   } finally { await env.close(); }
 });
 
+test('a recall says whether its turn stopped, once; reports that were not taken are said on the task', () => withBoard((board, dir) => {
+  const task = board.create({ title: '换截图' });
+  const { dispatch } = board.dispatch(task.id, { kind: 'account', project: 'web', account: 'codex-a' }, 'codex-a', '截两张图', { project: 'web' });
+  const recalled = board.recall(task.id, dispatch.id, 'turn00000001');
+  assert.equal(recalled.dispatches[0].stopping, 'turn00000001');
+  assert.match(recalled.log.at(-1).what, /^收回了派出去的活，正在让它停下$/);
+  const settled = board.stopSettled(task.id, dispatch.id, true);
+  assert.equal(settled.dispatches[0].stopping, undefined);
+  assert.deepEqual([settled.log.at(-1).by, settled.log.at(-1).what], ['codex-a', '已经停下了']);
+  assert.equal(board.stopSettled(task.id, dispatch.id, true).log.length, settled.log.length, 'said once');
+  // Read back from its file, the mark is still there until it is settled.
+  const other = board.dispatch(task.id, { kind: 'account', project: 'web', account: 'codex-a' }, 'codex-a', '再截', { project: 'web' }).dispatch;
+  board.recall(task.id, other.id, 'turn00000002');
+  assert.equal(new TaskBoard(dir).get(task.id).dispatches[1].stopping, 'turn00000002');
+  assert.match(board.stopSettled(task.id, other.id, false).log.at(-1).what, /没能确认停下/);
+  // Nothing to stop (领航, or no turn running): the plain line, no mark.
+  const lead = board.dispatch(task.id, { kind: 'lead' }, '领航', '看看').dispatch;
+  const plain = board.recall(task.id, lead.id);
+  assert.equal(plain.dispatches[2].stopping, undefined);
+  assert.equal(plain.log.at(-1).what, '收回了派出去的活');
+
+  const before = board.get(task.id);
+  const said = board.unapplied(task.id, dispatch.id, 2, '进展：迟到了', '这次派发已经结束了');
+  assert.deepEqual([said.log.at(-1).by, said.log.at(-1).what], ['codex-a', '有 2 条回报没有采用（这次派发已经结束了）：进展：迟到了']);
+  assert.deepEqual([said.progress, said.standard, said.dispatches], [before.progress, before.standard, before.dispatches], 'nothing but the 记录 line');
+}));
+
+test('recalling a dispatch stops the turn started for it, not one that ran before; late reports are said, once', { timeout: 120_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: fakeCodex },
+  });
+  const task = async id => (await env.get('taskboard/' + id)).body;
+  const whats = value => value.log.map(item => item.what);
+  try {
+    const id = (await env.post('taskboard', { title: '慢活', project: 'web' })).body.id;
+    const account = { kind: 'account', project: 'web', account: 'codex-a' };
+    const dispatch = (await env.post('taskboard/' + id + '/dispatch', { target: account, brief: 'slow' })).body.dispatches[0];
+    let turn = await until(() => lastTurn(env, dispatch.conversationId), value => value?.answer === 'working' && value.controlReady, 'the dispatched turn runs');
+    const recalled = (await env.post('taskboard/' + id + '/dispatches/' + dispatch.id + '/recall')).body;
+    assert.equal(recalled.dispatches[0].state, 'recalled');
+    assert.equal(recalled.dispatches[0].stopping, undefined, 'the mark stays in the backend');
+    assert.equal(whats(recalled).at(-1), '收回了派出去的活，正在让它停下');
+    turn = await until(() => lastTurn(env, dispatch.conversationId), value => value.status === 'cancelled', 'the recalled turn stops');
+    const settled = await until(() => task(id), value => whats(value).includes('已经停下了'), 'the task says it stopped', 300);
+    assert.equal(whats(settled).filter(what => what === '已经停下了').length, 1);
+
+    // The executor writes on after the recall: nothing changes, the task says so once.
+    const script = join(env.project, CHANNEL, 'cf-task.mjs');
+    await run(process.execPath, [script, dispatch.id, 'progress', '迟到了']);
+    await run(process.execPath, [script, dispatch.id, 'done', '其实做完了']);
+    const late = await until(() => task(id), value => whats(value).some(what => /没有采用/.test(what)), 'late reports said', 300);
+    assert.ok(whats(late).includes('有 2 条回报没有采用（这次派发已经结束了）：进展：迟到了'), JSON.stringify(whats(late)));
+    assert.deepEqual([late.progress, late.dispatches[0].state, late.dispatches[0].result], [[], 'recalled', undefined]);
+    await new Promise(resolve => setTimeout(resolve, 4_500));
+    assert.equal(whats(await task(id)).filter(what => /没有采用/.test(what)).length, 1, 'read once');
+
+    // A turn of the user's own was running before the dispatch: the brief waits behind it. The recall withdraws the brief and leaves the turn.
+    await env.post('conversations/' + dispatch.conversationId + '/turns', { prompt: 'slow' });
+    const own = await until(() => lastTurn(env, dispatch.conversationId), value => value.status === 'running' && value.controlReady && value.id !== turn.id, 'the user\'s own turn');
+    const queued = (await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'conversation', conversationId: dispatch.conversationId }, brief: 'slow' })).body.dispatches[1];
+    assert.equal((await env.get('conversations/' + dispatch.conversationId + '/follow-ups')).body.length, 1);
+    const back = (await env.post('taskboard/' + id + '/dispatches/' + queued.id + '/recall')).body;
+    assert.equal(whats(back).at(-1), '收回了派出去的活');
+    assert.deepEqual((await env.get('conversations/' + dispatch.conversationId + '/follow-ups')).body, [], 'the queued brief is withdrawn');
+    await new Promise(resolve => setTimeout(resolve, 1_000));
+    assert.deepEqual((({ id: turnId, status }) => [turnId, status])(await lastTurn(env, dispatch.conversationId)), [own.id, 'running'], 'the earlier turn runs on');
+    await env.post('turns/' + own.id + '/cancel');
+    await until(() => lastTurn(env, dispatch.conversationId), value => value.status === 'cancelled', 'own turn stopped');
+
+    // Dropping the task takes the same way.
+    const third = (await env.post('taskboard/' + id + '/dispatch', { target: account, brief: 'slow' })).body.dispatches[2];
+    await until(() => lastTurn(env, third.conversationId), value => value?.answer === 'working' && value.controlReady, 'third turn runs');
+    const dropped = (await env.put('taskboard/' + id, { status: 'dropped' })).body;
+    assert.deepEqual([dropped.status, dropped.dispatches[2].state], ['dropped', 'recalled']);
+    await until(() => lastTurn(env, third.conversationId), value => value.status === 'cancelled', 'dropped work stops');
+  } finally { await env.close(); }
+});
+
 test('a reviewed item ticks the task by its text, Markdown marks and spacing aside', () => {
   assert.equal(tickMatching('- [ ] `npm test` 通过\n- [ ] 手机端\n- [x] 早就好了', ['npm test  通过', '早就好了']), '- [x] `npm test` 通过\n- [ ] 手机端\n- [x] 早就好了');
 });

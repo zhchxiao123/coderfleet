@@ -1107,7 +1107,7 @@ class _DispatchSheetState extends State<DispatchSheet> {
           value: branch, onChanged: (value) => setState(() => branch = value),
           contentPadding: EdgeInsets.zero, dense: true,
           title: Text('在独立分支上做', style: TextStyle(fontSize: 15, color: palette.text)),
-          subtitle: Text('改代码的活用：做完自动换个账号复审，你收下才合并', style: TextStyle(fontSize: 13, color: palette.text3)),
+          subtitle: Text('改代码的活用：做完自动再审一遍，你收下才合并', style: TextStyle(fontSize: 13, color: palette.text3)),
         )),
       const SizedBox(height: 12),
       TextField(
