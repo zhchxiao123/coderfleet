@@ -663,7 +663,7 @@ test('任务 page in a real Chromium: rail without a count, groups, status menu 
     assert.equal(result.brief, '**修复双端消息时间**\n\n## 新目标\n- 一条');
     assert.match(result.sheetText, /读任务、写进展、勾验收标准、交回结果/);
     assert.match(result.sheetText, /派出去的都交回了，就变成「结束」/);
-    assert.deepEqual(result.branchDialog, ['在独立分支上做 改代码的活用：做完自动换个账号复审，你收下才合并', true, true]);
+    assert.deepEqual(result.branchDialog, ['在独立分支上做 改代码的活用：做完自动再审一遍，你收下才合并', true, true]);
     assert.equal(result.branchForLead, false);
     assert.equal(result.branchBack, true);
     assert.deepEqual(result.dispatch, { method: 'POST', path: 'taskboard/aaaaaaaaaa01/dispatch', body: { target: { kind: 'account', project: 'p', account: 'b' }, brief: '交代：**改**', branch: true } });

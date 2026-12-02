@@ -24,7 +24,7 @@ import { planProject, type CreateMode, type ProjectPlan } from './project-create
 import { label as ruleLabel, nextAfter, parseRule, ScheduleError, Schedules, type Run, type Schedule } from './schedules.js';
 import { ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
-import { applyLine, briefFor, briefIsGoal, reviewItems, taskJobGuide, taskReviewFeedback, taskUnmet, dispatchOfPrompt, checklist, projectSummary, readReports, snapshot, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task } from './taskboard.js';
+import { applyLine, briefFor, briefIsGoal, reviewItems, taskJobGuide, taskReviewFeedback, taskUnmet, dispatchOfPrompt, checklist, lineWords, projectSummary, readReports, snapshot, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task } from './taskboard.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
@@ -954,7 +954,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   /** A task for the App and the phone: the checklist counted, report offsets left out, each brief marked when it only repeats the goal. */
   const taskView = (task: Task): Record<string, unknown> => ({
     ...task, checked: (({ done, all }) => ({ done, all }))(checklist(task.standard)),
-    dispatches: task.dispatches.map(({ read: _read, seen: _seen, ...fields }) => {
+    dispatches: task.dispatches.map(({ read: _read, seen: _seen, stopping: _stopping, ...fields }) => {
       const item = { ...fields, briefIsGoal: briefIsGoal(task.goal, fields.brief) };
       const job = dispatchJob(item as Dispatch);
       return job ? { ...item, job: { state: job.state, phase: job.phase ?? '', review: job.review?.verdict ?? '', reason: job.reason ?? '', accepting: job.accepting === true, branch: job.branch } } : item;
@@ -1067,7 +1067,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         ticks: criteria(jobTurns(job)).filter(item => item.state === 'done').map(item => item.text) };
     } else if (job.state === 'review') event = { seen, by: author, report: '做完了，复审' + (job.review?.verdict === 'failed' ? '没能进行' : '没给出结论') + '，等你看过再收下或丢弃。' };
     else if (job.state === 'waiting') event = { seen, by: author, report: (WAIT_REASON[job.reason ?? ''] ?? '停下来等你') + (job.error ? '：' + job.error.slice(0, 300) : '') };
-    else if (job.phase === 'reviewing') event = { seen, by: author, report: '说做完了，正在换个账号复审。' };
+    else if (job.phase === 'reviewing') event = { seen, by: author, report: '说做完了，正在复审。' };
     else if (job.accepting) event = { seen, by: author, report: '你收下了，正在合并。' };
     else if (job.review?.verdict === 'changes' && (job.round ?? 0) > 0) event = { seen, by: reviewer, report: job.task ? '' : '复审：还要改，已经发回去接着改（第 ' + job.round + ' 轮）。' };
     else if ((job.round ?? 0) > 0) event = { seen, by: author, report: '标准还没全做到，自动让它接着做（第 ' + job.round + ' 轮）。' };
@@ -1084,6 +1084,43 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (!job) throw new HttpError(409, '这次派发没有在独立分支上做');
     return { task, dispatch, job };
   };
+  /**
+   * Takes a running dispatch back and stops its work: the brief still queued in its conversation is withdrawn, and the turn
+   * started for it (since the dispatch; one that ran before is the user's own) is asked to stop. Whether the turn did stop is
+   * said later (settleRecall). 领航 is never stopped for it: its one thread carries other work too.
+   */
+  const recallDispatch = async (task: Task, dispatch: Dispatch): Promise<Task> => {
+    let stopping = '';
+    if (dispatch.state === 'running' && dispatch.target.kind !== 'lead' && dispatch.conversationId) {
+      const id = dispatch.conversationId;
+      for (const item of followUps.list(id)) if (dispatchOfPrompt(item.text) === dispatch.id) followUps.remove(id, item.id);
+      const turn = turnsOf(id).find(item => active(item) && item.origin === 'node' && item.createdAt >= dispatch.at);
+      if (turn) {
+        stopping = turn.id;
+        // The request is saved before anything can fail; the timer keeps delivering it.
+        try { await runner.cancel(turn); } catch (error) { console.error('Recalled turn not stopped yet:', turn.id, message(error)); }
+      }
+    }
+    return taskCall(() => taskboard.recall(task.id, dispatch.id, stopping));
+  };
+  /** How long a recalled turn is given to stop before the task says it could not be confirmed (interrupt → TERM → KILL takes 40 s). */
+  const RECALL_STOP_WAIT = 60_000;
+  /** Reports are still read this long after a dispatch ended, to say that they came too late. */
+  const LATE_REPORTS = 24 * 3_600_000;
+  const settleRecall = (task: Task, dispatch: Dispatch): void => {
+    if (!dispatch.stopping) return;
+    const turn = store.turn(dispatch.stopping);
+    const stopped = !turn || !active(turn);
+    if (!stopped && Date.now() - Date.parse(dispatch.back ?? '') < RECALL_STOP_WAIT) return;
+    try { taskboard.stopSettled(task.id, dispatch.id, stopped); }
+    catch (error) { console.error('Recall not settled:', task.id, dispatch.id, message(error)); }
+  };
+  /** Reports that were not taken are said on the task, once for a batch, instead of only in the backend's log. */
+  const sayUnapplied = (task: Task, dispatch: Dispatch, lines: readonly string[], why: string): void => {
+    if (!lines.length) return;
+    try { taskboard.unapplied(task.id, dispatch.id, lines.length, lines[0] as string, why); }
+    catch (error) { console.error('Task reports not applied:', task.id, dispatch.id, why, message(error)); }
+  };
   /** Executors in containers write reports into their project; new complete lines are applied to their dispatch. */
   const syncTaskReports = (): void => {
     for (const task of taskboard.list()) {
@@ -1096,15 +1133,23 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (task.status === 'doing') taskCall(() => taskboard.settleLeftOver(task.id));
     }
     for (const task of taskboard.list()) for (const dispatch of task.dispatches) {
-      if (dispatch.state !== 'running' || !dispatch.project || !dispatch.conversationId) continue;
-      syncBranchWork(task, dispatch);
+      if (dispatch.state !== 'running') settleRecall(task, dispatch);
+      if (!dispatch.project || !dispatch.conversationId) continue;
+      const ended = dispatch.state !== 'running';
+      if (ended && !(Date.now() - Date.parse(dispatch.back ?? '') < LATE_REPORTS)) continue;
+      if (!ended) syncBranchWork(task, dispatch);
       let path: string;
       try { path = project(dispatch.project).path; } catch { continue; }
       const { lines, next } = readReports(path, dispatch.id, dispatch.read ?? 0);
+      // What an executor writes after its dispatch ended (handed back, recalled, accepted) changes nothing.
+      const refused = new Map<string, string[]>();
+      const refuse = (why: string, line: (typeof lines)[number]): void => { refused.set(why, [...(refused.get(why) ?? []), lineWords(line)]); };
       for (const line of lines) {
+        if (ended) { refuse('这次派发已经结束了', line); continue; }
         try { applyLine(taskboard, task.id, taskboard.get(task.id)?.dispatches.find(item => item.id === dispatch.id) ?? dispatch, line); }
-        catch (error) { console.error('Task report not applied:', task.id, dispatch.id, message(error)); }
+        catch (error) { refuse(message(error), line); }
       }
+      for (const [why, words] of refused) sayUnapplied(task, dispatch, words, why);
       if (next !== (dispatch.read ?? 0)) taskboard.markRead(task.id, dispatch.id, next);
     }
   };
@@ -1766,6 +1811,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     ['PUT', /^taskboard\/([a-f0-9]{12})$/, async (request, [id]) => {
       const input = await body(request);
       const task = taskOf(id);
+      // Ending a task (结束, or an older App's 已放弃 / 已完成) takes back what is still being worked on, and stops it.
+      if (statusOf(input.status) === 'done') for (const dispatch of task.dispatches) if (dispatch.state === 'running') await recallDispatch(task, dispatch);
       return taskView(taskCall(() => {
         if (typeof input.title === 'string') return taskboard.setTitle(task.id, input.title);
         if (typeof input.goal === 'string') return taskboard.setText(task.id, 'goal', input.goal);
@@ -1787,7 +1834,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const input = await body(request);
       return taskView((await dispatchTask(taskOf(id).id, parseTarget(input.target), text(input.brief), { branch: input.branch === true })).task);
     }],
-    ['POST', /^taskboard\/([a-f0-9]{12})\/dispatches\/([a-f0-9]{12})\/recall$/, async (_request, [id, dispatch]) => taskView(taskCall(() => taskboard.recall(taskOf(id).id, dispatch as string)))],
+    ['POST', /^taskboard\/([a-f0-9]{12})\/dispatches\/([a-f0-9]{12})\/recall$/, async (_request, [id, dispatch]) => {
+      const task = taskOf(id);
+      const item = task.dispatches.find(entry => entry.id === dispatch);
+      return taskView(item ? await recallDispatch(task, item) : taskCall(() => taskboard.recall(task.id, dispatch as string)));
+    }],
     // The branch work of a dispatch: what it changed, and its two endings (as 做完为止's 收下 / 丢弃 were).
     ['GET', /^taskboard\/([a-f0-9]{12})\/dispatches\/([a-f0-9]{12})\/changes$/, async (_request, [id, dispatch]) => {
       const { job } = branchOf(id, dispatch);

@@ -465,7 +465,7 @@ void main() {
     await tester.pump();
     // An account: the switch shows, off for this one.
     expect(find.text('在独立分支上做'), findsOneWidget);
-    expect(find.text('改代码的活用：做完自动换个账号复审，你收下才合并'), findsOneWidget);
+    expect(find.text('改代码的活用：做完自动再审一遍，你收下才合并'), findsOneWidget);
     await tester.tap(find.text('在独立分支上做'));
     await tester.pump();
     await tester.enterText(briefField, '只看开关的部分');

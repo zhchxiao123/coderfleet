@@ -560,7 +560,7 @@
     let shown = choices;
     // Work in its own branch: for an account or a conversation, not for 领航. On unless unticked.
     const branch = h('input', { type: 'checkbox', checked: true });
-    const branchField = h('label.check.tb-branch', branch, h('span', '在独立分支上做', h('span.hint', ' 改代码的活用：做完自动换个账号复审，你收下才合并')));
+    const branchField = h('label.check.tb-branch', branch, h('span', '在独立分支上做', h('span.hint', ' 改代码的活用：做完自动再审一遍，你收下才合并')));
     const search = h('input.tb-who-input', { placeholder: '搜索项目、账号或会话', 'aria-label': '搜索派给谁', spellcheck: false });
     // A long list keeps its height while searching, so the dialog does not jump.
     const box = h('div.tb-who-list' + (choices.length > 8 ? '.fixed' : ''), { role: 'listbox', 'aria-label': '派给谁' });
