@@ -1417,4 +1417,25 @@ void main() {
     expect(find.textContaining('没有要你定的了'), findsNothing);
     await teardown(tester);
   });
+
+  testWidgets('a task handed back shows in 领航 as the start of its result and opens the task', (tester) async {
+    await openLead(tester, prepare: (backend, _) {
+      final task = backend.addTask('只读调研 Orca', status: 'done', goal: '看看 Orca 能借鉴什么。', standard: '- [x] 结论写清');
+      backend.leadItems.add({'id': 'dv1', 'type': 'delivered', 'at': DateTime.now().toUtc().toIso8601String(), 'taskId': task['id'], 'task': '只读调研 Orca', 'by': 'codex-2',
+        'text': '**结论**：不用改代码。\n\n没有改动，不用合并：分支已删掉'});
+    });
+    expect(find.text('任务「只读调研 Orca」'), findsOneWidget);
+    expect(find.text('codex-2 交回了'), findsOneWidget);
+    expect(find.textContaining('不用改代码', findRichText: true), findsOneWidget);
+    expect(find.text('打开任务看全部'), findsOneWidget);
+    // Nothing to merge is offered for it.
+    expect(find.textContaining('合并吗', findRichText: true), findsNothing);
+    await tester.ensureVisible(find.byKey(const ValueKey('deliveredTask')));
+    await tester.tap(find.byKey(const ValueKey('deliveredTask')));
+    await settle(tester);
+    expect(find.text('任务'), findsWidgets);
+    expect(find.text('看看 Orca 能借鉴什么。'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await teardown(tester);
+  });
 }

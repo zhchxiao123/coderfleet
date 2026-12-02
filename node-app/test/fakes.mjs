@@ -554,7 +554,33 @@ process.stdin.on('end', () => {
   const lines = prompt.split('\\n\\n---\\n这是任务面板')[0].split('\\n');
   const [verb, file, ...rest] = (lines.findLast(line => /^(write|stall|ask|fail|slow|merge)( |$)/.test(line)) ?? lines.at(-1)).split(' ');
   let text;
-  if (reviewing) {
+  // Work held to a task's checklist: it is ticked on the task through cf-task, and no criteria block is written.
+  const held = /只有这一份|还没有勾上|按任务的验收标准核对|任务还没有验收标准/.test(prompt);
+  const tool = held ? /node (\\S+cf-task\\.mjs) ([a-f0-9]{12}) check/.exec(prompt) : null;
+  const listed = [...prompt.matchAll(/^(\\d+)\\. /gm)].map(match => Number(match[1]));
+  // A reviewer's report quoted back to the author names its items as 第 N 条.
+  const items = listed.length ? listed : [...prompt.matchAll(/第 (\\d+) 条/g)].map(match => Number(match[1]));
+  const cf = (...words) => execFileSync(process.execPath, [tool[1], tool[2], ...words], { encoding: 'utf8' });
+  if (reviewing && prompt.includes('\`\`\`核对')) {
+    const state = join(cwd, 'state.txt');
+    const bad = existsSync(state) && !readFileSync(state, 'utf8').includes('good');
+    const report = ['\`\`\`核对', ...items.map(n => bad && n === 1 ? '- [ ] 第 1 条 —— state.txt 第 1 行应该是 good' : '- [x] 第 ' + n + ' 条 —— 看过了'), '\`\`\`'].join('\\n');
+    text = sandbox + '\\n' + report + '\\n结论：' + (bad ? '要改' : '通过');
+  } else if (!reviewing && tool) {
+    if (prompt.startsWith('我收下') || verb === 'merge') text = merge();
+    else {
+      if (prompt.includes('任务还没有验收标准')) { cf('criteria', '写好了'); items.push(1); }
+      if (prompt.includes('按任务的验收标准核对了你的改动')) writeFileSync(join(cwd, 'state.txt'), 'good\\n');
+      else if (verb === 'write') writeFileSync(join(cwd, file), rest.join(' ') + '\\n');
+      // A read-only look: hands its report back through cf-task, then ticks.
+      if (verb === 'report') { writeFileSync(join(cwd, 'notes.md'), 'notes\\n'); cf('done', '调研完成（只读，未改代码）'); }
+      // Read-only and nothing written: \`look\` hands a report back, \`quiet\` only says it in its answer, \`mute\` says nothing at all.
+      if (verb === 'look') cf('done', '只读调研：没发现问题');
+      if (verb === 'ask' && !prompt.includes('还没有勾上')) cf('ask', '用哪个端口？8080 还是 8765');
+      else for (const n of verb === 'stall' && !prompt.includes('还没有勾上') ? items.slice(0, 1) : [...new Set(items)]) cf('check', String(n));
+      text = verb === 'mute' ? '' : JSON.stringify({ cwd, sandbox, preamble: prompt.includes('独立的工作目录'), held: prompt.includes('只有这一份') }) + '\\n做好了。';
+    }
+  } else if (reviewing) {
     const state = join(cwd, 'state.txt');
     const bad = existsSync(state) && !readFileSync(state, 'utf8').includes('good');
     text = sandbox + ' ' + (resumed ? 'resumed=' + resumed + ' ' : '') + (bad ? block('- [ ] 写好了 —— state.txt 第 1 行应该是 good') + '\\n结论：要改' : block('- [x] 写好了 —— 看过了') + '\\n结论：通过');

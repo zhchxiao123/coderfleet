@@ -33,7 +33,7 @@ const [mode, rawPath] = argv;
 const configPath = resolve(flagged || (mode === 'job' || mode === 'schedule' || mode === 'helper' || mode === 'containers' || mode === 'image' ? '' : rawPath) || join(home, 'config.json'));
 
 const JOB_STATES: Readonly<Record<string, string>> = { working: '在做', waiting: '等你', review: '待验收', accepted: '已收下', discarded: '已丢弃' };
-interface JobView { conversationId: string; projectId: string; title: string; branch: string; state: string; error?: string; mergeError?: string; mergedInto?: string; createdAt: string;
+interface JobView { conversationId: string; projectId: string; title: string; branch: string; state: string; error?: string; mergeError?: string; mergedInto?: string; delivered?: string; createdAt: string;
   phase?: string; reason?: string; criteria?: { text: string; state: string; note: string }[];
   review?: { account: string; verdict: string; error?: string } }
 
@@ -82,11 +82,13 @@ async function jobCommand(verb: string | undefined, args: string[]): Promise<voi
     } else console.log('做完的标准：还没有列出');
     if (job.reason === 'question') console.log('有标准要你来定（上面标 ? 的）');
     else if (job.reason === 'checks') console.log('改了几轮，还有标准没做到');
+    else if (job.reason === 'noresult') console.log('复审通过了，但没有改动、也没交回结果：让它把结论交回任务，或丢弃');
+    else if (job.reason === 'unheld') console.log('它的任务派发已经结束，验收标准不再往任务上记：收下或丢弃');
     if (job.phase === 'reviewing') console.log('审查中…');
     else if (job.review) console.log('审查：' + ({ pass: '通过', changes: '要改', unclear: '没给出结论', failed: '没跑成' }[job.review.verdict] ?? job.review.verdict) + (job.review.error ? '，' + job.review.error : ''));
     if (job.reason === 'merge') console.log('收下了，还没有合并：它在对话里说了原因，回它一句它就接着合并');
     if (job.mergeError) console.log(job.mergeError);
-    if (job.state === 'accepted') console.log(job.mergedInto ? '合并进了 ' + job.mergedInto : '没有要合并的改动');
+    if (job.state === 'accepted') console.log(job.delivered != null ? '没有改动，结果交回了任务' : job.mergedInto ? '合并进了 ' + job.mergedInto : '没有要合并的改动');
     const changes = await call<{ files: { path: string; added: number; removed: number }[]; added: number; removed: number }>('GET', 'conversations/' + args[0] + '/job/changes');
     console.log('变更 ' + changes.files.length + ' 个文件  +' + changes.added + ' -' + changes.removed);
     for (const file of changes.files) console.log('  +' + file.added + ' -' + file.removed + '  ' + file.path);

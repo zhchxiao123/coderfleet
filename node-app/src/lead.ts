@@ -32,7 +32,7 @@ import { run, StoppedError, type Image, type ToolCall, type ToolSpec } from './l
 import { LeadRuns, type LeadRun, type RunOutcome, type RunStep, type RunTrigger } from './lead-runs.js';
 import { describePlan, type CreateProjectInput, type ProjectPlan } from './project-create.js';
 import { fallbackTitle } from './titles.js';
-import { checklist, snapshot, STATUS_LABEL, type TaskBoard } from './taskboard.js';
+import { checklist, snapshot, STATUS_LABEL, type Dispatch, type Task, type TaskBoard } from './taskboard.js';
 import { configured, type SystemLLMConfig } from './translate.js';
 
 /** How a file given to 领航 is referred to: this, then its name in the uploads directory. */
@@ -139,7 +139,9 @@ export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readon
    * was kept say `user` for both.
    */
   | (Base & { readonly type: 'resolved'; readonly ask: string; readonly answer: string; readonly by: Answerer | 'elsewhere' })
-  | (Base & { readonly type: 'undone'; readonly did: string });
+  | (Base & { readonly type: 'undone'; readonly did: string })
+  /** A task's dispatch came back with its result (a read-only report, or branch work delivered or accepted): the start of it, and the way to the task. */
+  | (Base & { readonly type: 'delivered'; readonly taskId: string; readonly task: string; readonly by: string; readonly text: string });
 
 interface State {
   /** Off until the user starts it: nothing is approved on their behalf before that. */
@@ -201,6 +203,8 @@ export interface LeadHost {
   start(projectId: string, account: string, text: string, attachments: readonly string[], mode: Pick<WorkMode, 'job' | 'answer' | 'insisted'>): Promise<{ conversationId: string; turnId: string; job: boolean; reason: string }>;
   /** 任务: the user's task board. 领航 creates tasks there, and reports on the ones handed to it; it never sets a status. */
   readonly tasks?: TaskBoard;
+  /** The task a turn's branch work is held to: a card quoting it then shows the way to the task, not a criteria block. */
+  readonly taskOfTurn?: (turnId: string) => { id: string; title: string } | undefined;
   /**
    * Creating a project (project-create.ts), the same as the App's 新建项目: `accounts` a new one may be built on, `plan` checks
    * and changes nothing, `create` creates (what it made is taken back when a clone or init fails).
@@ -251,6 +255,8 @@ const THREAD_SHOWN = 200;
 const WATCHED_SHOWN = 12;
 const WAITS: Record<AskKind, string> = { approval: '等你 · 要你批一个操作', question: '等你 · 有问题要你答', finished: '等你 · 有事要你定', job: '等你 · 一件活要你定', failed: '等你 · 这一轮失败了', recheck: '等你 · 有件事要你看一眼', project: '等你 · 确认建项目' };
 /** Thread lines kept only to find intents after a restart: never shown, never in the model's material. */
+/** How much of a handed-back result the thread line keeps; the task holds all of it. */
+const DELIVERED_SHOWN = 600;
 const BOOKKEEPING: ReadonlySet<LeadItem['type']> = new Set(['intent', 'failed', 'unsettled']);
 /**
  * Errors after which an action may or may not have happened: an approval or answer delivered to the worker but not confirmed (tasks.ts),
@@ -546,7 +552,7 @@ const TASK_TOOLS = [
     standard: { ...str, description: '验收标准（Markdown，每条一行「- [ ] …」）；不写就用默认的两条' }, project: { ...str, description: '项目名，可不填' } }, ['title']),
   tool('report_progress', '派给你的任务：汇报进展（做到哪了、卡在哪）。不改任务状态。', { task: { ...str, description: '任务 ID' }, text: { ...str, description: '进展，Markdown' } }, ['task', 'text']),
   tool('check_standard', '派给你的任务：勾上（或取消）一条验收标准。', { task: { ...str, description: '任务 ID' }, item: { type: 'integer', description: '第几条，从 1 数' }, done: { type: 'boolean', description: '勾上 true，取消 false' } }, ['task', 'item']),
-  tool('hand_back', '派给你的任务做完了：交回结果。不改任务状态，状态由用户来改。', { task: { ...str, description: '任务 ID' }, text: { ...str, description: '结果，Markdown' } }, ['task', 'text']),
+  tool('hand_back', '派给你的任务做完了：交回结果。交回后没有别的活在做，任务就结束。', { task: { ...str, description: '任务 ID' }, text: { ...str, description: '结果，Markdown' } }, ['task', 'text']),
 ];
 const TASK_ACTIONS = new Set(['create_task', 'report_progress', 'check_standard', 'hand_back']);
 
@@ -843,7 +849,10 @@ export class Lead {
       return now && now !== item.conversation ? { ...item, conversation: now } as LeadItem : item;
     };
     const shown = this.items.filter(item => item.type !== 'resolved' && item.type !== 'undone' && !BOOKKEEPING.has(item.type)).slice(-THREAD_SHOWN).map(named).map(item =>
-      item.type === 'ask' ? { ...item, resolved: resolved.get(item.id) ?? null, ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}) }
+      item.type === 'ask' ? { ...item, resolved: resolved.get(item.id) ?? null, ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}),
+        ...(((task) => task ? { task } : {})(item.quote ? this.host.taskOfTurn?.(item.turnId) : undefined)) }
+        // A hand-back names its task as it is called now (a placeholder title may have been replaced by the summarized one).
+        : item.type === 'delivered' ? { ...item, task: this.host.tasks?.get(item.taskId)?.title ?? item.task }
         : item.type === 'did' ? { ...item, undone: this.undone.has(item.id), undo: this.undoable(item) } : item);
     const llm = this.host.llm();
     return {
@@ -923,6 +932,11 @@ export class Lead {
   }
 
   /** The user said something to 领航, maybe with files (`attachments`: uploads to it, already checked). */
+  /** Says in the thread that a task's dispatch came back with its result: a summary, and the task to open for the rest. */
+  public delivered(task: Task, dispatch: Dispatch): LeadItem {
+    return this.append({ ...this.stamp(), type: 'delivered', taskId: task.id, task: task.title, by: dispatch.name, text: clip(dispatch.result ?? '', DELIVERED_SHOWN) }, false);
+  }
+
   public say(input: string, attachments: readonly string[] = []): LeadItem {
     const words = input.trim();
     if ((!words && !attachments.length) || words.length > 20_000) throw new LeadError('写点什么再发');
@@ -1110,7 +1124,9 @@ export class Lead {
       if (!last?.finishedAt || last.finishedAt <= state.since) continue;
       const current = conversation.job === 'review' || conversation.job === 'waiting' ? this.host.job(conversation.id) : undefined;
       if (current) add({ key: this.jobKey(conversation.id, current.job, last.id), type: 'job', conversationId: conversation.id }, conversation.id);
-      // A job's turns are settled by the job; only a conversation without one is read for a question.
+      // A job's turns are settled by the job; only a conversation without one is read for a question. Work closed right after its
+      // review (handed to its task because it changed nothing) ends on the reviewer's turn, which asks nothing of the user.
+      else if (conversation.job === 'accepted' && !seen.has('t:' + last.id) && this.host.turns(conversation.id).at(-1)?.role === 'review') { seen.add('t:' + last.id); this.handled('t:' + last.id); }
       else if (!conversation.job || conversation.job === 'accepted' || conversation.job === 'discarded') add({ key: 't:' + last.id, type: 'finished', conversationId: conversation.id, turnId: last.id }, conversation.id);
     }
     void this.pump();
@@ -1283,7 +1299,8 @@ export class Lead {
     const base = { key: event.key, turnId: last.id, kind: 'job' as const, free: true };
     if (job.state === 'waiting' && job.reason !== 'question') {
       const why = job.reason === 'failed' ? '这件活的回合失败了' + (job.error ? '：' + clip(job.error, 300) : '') : job.reason === 'merge' ? '收下了但没合进去：' + (job.mergeError ?? '')
-        : job.reason === 'review' ? '复审了 3 轮还是要改' : '查了 3 轮，完成标准还没全做到';
+        : job.reason === 'review' ? '复审了 3 轮还是要改' : job.reason === 'noresult' ? '复审通过了，但它什么都没改，也没把结论交回任务'
+          : job.reason === 'unheld' ? '它的任务派发已经结束（或任务删了），验收标准不再往任务上记，等你收下或丢弃' : '查了 3 轮，完成标准还没全做到';
       this.ask(conversation, { ...base, asked: '「' + job.title + '」停下了，等你定怎么往下走', why, lean: '', options: [MINE], evidence: [] });
       return;
     }
@@ -1308,7 +1325,8 @@ export class Lead {
     try { changes = await this.host.changes(conversation.id); }
     catch (error) { this.ask(conversation, { ...base, asked: '「' + job.title + '」做完了，等收下', why: '我没能看到它改了什么：' + clip(message(error), 200), lean: '', options: [ACCEPT, MINE], evidence: [] }); return; }
     const size = changes.files.length + ' 个文件，+' + changes.added + ' −' + changes.removed;
-    const asked = '「' + job.title + '」做完了（' + size + '），可以合并吗？';
+    // Nothing changed: there is no merge to ask about, only whether to close its branch.
+    const asked = changes.files.length ? '「' + job.title + '」做完了（' + size + '），可以合并吗？' : '「' + job.title + '」做完了，没有改动，收下只会关掉分支，可以吗？';
     const card = (why: string, lean = '', evidence: readonly Evidence[] = [], _question = '', questions: readonly LeadQuestion[] = [], words: CardWords = {}): void => this.ask(conversation, { ...base, asked, ...cardWords(words, false), why, lean, evidence, options: [ACCEPT, MINE], ...asking(questions) });
     const blockers = mergeBlockers(job, criteria, changes);
     if (blockers.length) { card(blockers.join('；') + '，这次合不合由你定'); return; }
@@ -1348,6 +1366,7 @@ export class Lead {
         : item.type === 'did' ? '你做了【' + item.conversation + '】' + item.action + '：' + clip(item.said, 200) + (item.attachments?.length ? '（带了附件 ' + item.attachments.join('、') + '）' : '')
           : item.type === 'ask' ? '你问用户【' + item.conversation + '】（卡片 ' + item.id + (this.open.has(item.id) ? '，还没回' : '') + '）：' + clip(item.asked, 300)
             : item.type === 'seen' ? '你看过【' + item.conversation + '】这一轮的回答：没有留事情给用户'
+            : item.type === 'delivered' ? '任务「' + item.task + '」（ID ' + item.taskId + '）' + item.by + ' 交回了：' + clip(item.text, 200)
             : item.type === 'resolved' ? (item.by === 'lead' ? '你按用户的话回了卡片 ' + item.ask + '：' + clip(item.answer, 200) : '用户回了卡片 ' + item.ask + '：' + (item.by === 'user' ? clip(item.answer, 200) : '已在对话里处理')) : '');
     return [
       '## 用户的规矩', ...state.rules.map(rule => '- (' + rule.id + ') ' + rule.text + (rule.fixed ? '【固定】' : '')),
@@ -1383,7 +1402,7 @@ export class Lead {
     // An event's run looks only at its own conversation: what it says back there cannot carry another project's words or files.
     if (only && named && named !== only && ['read_conversation', 'read_file', 'job_status'].includes(call.name)) return '这件事只能看这个对话自己的（ID ' + only + '）';
     const id = only ?? named;
-    if (call.name === 'list_tasks' && this.host.tasks) return this.host.tasks.list().filter(task => task.status !== 'dropped').map(task => {
+    if (call.name === 'list_tasks' && this.host.tasks) return this.host.tasks.list().map(task => {
       const { done, all } = checklist(task.standard);
       const mine = task.dispatches.find(item => item.target.kind === 'lead' && item.state === 'running');
       return '- ' + task.id + '「' + task.title + '」' + STATUS_LABEL[task.status] + (all ? '，验收 ' + done + '/' + all : '') + (mine ? '，派给了你' : '');

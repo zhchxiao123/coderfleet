@@ -314,7 +314,7 @@ class BackendClient {
 
   Future<Task> recallDispatch(String id, String dispatchId) async => Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatches/$dispatchId/recall')));
 
-  /// Only a dropped task can be deleted.
+  /// Only a task that ended (结束) can be deleted.
   Future<void> deleteTask(String id) => _call('DELETE', 'taskboard/$id');
 
   void close() => _http.close();
