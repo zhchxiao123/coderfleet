@@ -52,6 +52,8 @@ export interface Dispatch {
   readonly branchNote?: string;
   /** The branch work as last turned into a report (server's signature), so each change is reported once. */
   readonly seen?: string;
+  /** Recalled while this turn was still running: it was asked to stop, and whether it did is not known yet. */
+  readonly stopping?: string;
 }
 export interface Report { readonly at: string; readonly by: string; readonly text: string }
 export interface LogEntry { readonly at: string; readonly by: string; readonly what: string }
@@ -151,7 +153,8 @@ function parseTask(raw: Record<string, unknown>): Task | undefined {
         ...(text(item.conversationId) ? { conversationId: text(item.conversationId) } : {}), ...(text(item.project) ? { project: text(item.project) } : {}),
         ...(text(item.back) ? { back: text(item.back) } : {}), ...(text(item.result) ? { result: text(item.result) } : {}),
         ...(Number.isInteger(item.read) ? { read: item.read as number } : {}), ...(item.branch === true ? { branch: true } : {}),
-        ...(text(item.branchNote) ? { branchNote: text(item.branchNote) } : {}), ...(text(item.seen) ? { seen: text(item.seen) } : {}) }];
+        ...(text(item.branchNote) ? { branchNote: text(item.branchNote) } : {}), ...(text(item.seen) ? { seen: text(item.seen) } : {}),
+        ...(text(item.stopping) ? { stopping: text(item.stopping) } : {}) }];
     }),
     progress: entries(raw.progress).map(item => ({ at: text(item.at), by: text(item.by), text: text(item.text) })),
     ...(raw.source === 'lead' || raw.source === 'schedule' ? { source: raw.source } : {}), ...(text(raw.scheduleId) ? { scheduleId: text(raw.scheduleId) } : {}),
@@ -242,7 +245,7 @@ export class TaskBoard {
     return this.update(id, '你', name ? '项目改成 ' + name : '去掉了项目', task => { if (task.project === name) return false; task.project = name; });
   }
 
-  /** Only what someone picks. Dropping also takes back what is still being worked on. */
+  /** Only what someone picks. Dropping also takes back what is still being worked on (the server stops its turns first: recallDispatch). */
   public setStatus(id: string, status: TaskStatus): Task {
     if (!STATUSES.includes(status)) throw new TaskError('不认识的状态');
     return this.update(id, '你', '状态改成「' + STATUS_LABEL[status] + '」', task => {
@@ -303,12 +306,31 @@ export class TaskBoard {
     return this.update(id, '你', '没派出去：' + short(why), task => { task.dispatches = task.dispatches.filter(item => item.id !== dispatchId); });
   }
 
-  public recall(id: string, dispatchId: string): Task {
-    return this.update(id, '你', '收回了派出去的活', task => {
+  /** Takes a running dispatch back. `stopping`: the turn of it that was asked to stop; stopSettled says later whether it did. */
+  public recall(id: string, dispatchId: string, stopping = ''): Task {
+    return this.update(id, '你', '收回了派出去的活' + (stopping ? '，正在让它停下' : ''), task => {
       const item = this.dispatchOf(task, dispatchId);
       if (item.state !== 'running') throw new TaskError('这次派发已经结束了');
-      Object.assign(item, { state: 'recalled', back: this.now().toISOString() });
+      Object.assign(item, { state: 'recalled', back: this.now().toISOString(), ...(stopping ? { stopping } : {}) });
     });
+  }
+
+  /** The turn a recall asked to stop has ended (`stopped`), or is still running after the wait. Said once. */
+  public stopSettled(id: string, dispatchId: string, stopped: boolean): Task {
+    const current = this.get(id);
+    const name = current?.dispatches.find(item => item.id === dispatchId)?.name ?? '';
+    return this.update(id, name || '执行者', stopped ? '已经停下了' : '没能确认停下，去它的对话里看看', task => {
+      const item = this.dispatchOf(task, dispatchId);
+      if (!item.stopping) return false;
+      delete item.stopping;
+    });
+  }
+
+  /** Reports of an executor that were not taken (the dispatch had ended, no such item): one 记录 line for the batch. */
+  public unapplied(id: string, dispatchId: string, count: number, sample: string, why: string): Task {
+    const current = this.get(id);
+    const name = current?.dispatches.find(item => item.id === dispatchId)?.name ?? '';
+    return this.update(id, name || '执行者', '有 ' + count + ' 条回报没有采用（' + why + '）：' + short(sample), task => { this.dispatchOf(task, dispatchId); });
   }
 
   /** 进展 from an executor of a running dispatch, signed with its name. The status stays. */
@@ -492,6 +514,11 @@ export function readReports(projectPath: string, dispatchId: string, from: numbe
     return [];
   });
   return { lines, next: from + end + 1 };
+}
+
+/** A report line as the 记录 shows it. */
+export function lineWords(line: ChannelLine): string {
+  return line.kind === 'progress' ? '进展：' + line.text : line.kind === 'done' ? '交回：' + line.text : (line.kind === 'check' ? '勾' : '取消勾') + '第 ' + line.item + ' 条';
 }
 
 /** Applies one line from an executor's file to its dispatch. Errors (the dispatch ended, no such item) are reported to the caller. */
