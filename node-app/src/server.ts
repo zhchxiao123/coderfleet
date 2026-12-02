@@ -15,7 +15,7 @@ import { projectMounts } from './compose.js';
 import { assertContainer, codexModels, containerPath, models, shellText } from './docker.js';
 import { Devices, FailedAuth, type Device } from './devices.js';
 import { FollowUps, type FollowUp } from './follow-ups.js';
-import { acceptPrompt, CHECK_ROUNDS, closedNote, criteria, JobError, Jobs, open as jobOpen, preamble, reviewFeedback, reviewPrompt, reviewVerdict, subagentReview, unmetFeedback, type Job } from './jobs.js';
+import { acceptPrompt, CHECK_ROUNDS, closedNote, criteria, criteriaIn, JobError, Jobs, open as jobOpen, preamble, reviewFeedback, reviewPrompt, reviewVerdict, subagentReview, unmetFeedback, type Criterion, type Job } from './jobs.js';
 import { ForkError, forkOf, transcript } from './fork.js';
 import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './helper-host.js';
 import { Lead, LeadError, LEAD_UPLOADS, leadUploads } from './lead.js';
@@ -24,7 +24,7 @@ import { planProject, type CreateMode, type ProjectPlan } from './project-create
 import { label as ruleLabel, nextAfter, parseRule, ScheduleError, Schedules, type Run, type Schedule } from './schedules.js';
 import { ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
-import { applyLine, briefFor, dispatchOfPrompt, checklist, projectSummary, readReports, snapshot, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
+import { applyLine, briefFor, reviewItems, taskJobGuide, taskReviewFeedback, taskUnmet, dispatchOfPrompt, checklist, projectSummary, readReports, snapshot, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
@@ -387,8 +387,19 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (!turn) return [];
     // What 领航 did in the turn (started it, approved a tool, said something) is shown as its own.
     const marks = lead.marks(turn.id);
-    return [{ ...publicTurn(turn), ...(item.inherited ? { inherited: true } : {}), ...(marks ? { lead: marks } : {}) }];
+    const held = taskOfTurn(turn);
+    return [{ ...publicTurn(turn), ...(item.inherited ? { inherited: true } : {}), ...(marks ? { lead: marks } : {}), ...(held ? { task: held } : {}) }];
   });
+  /**
+   * The task a turn's branch work is held to (its criteria are that task's 验收标准): the Apps then show a way to the
+   * task where a ```标准 block would have been a second list. Turns of older jobs, and of none, have none.
+   */
+  const taskOfTurn = (turn: Pick<Turn, 'conversationId' | 'createdAt'>): { id: string; title: string } | undefined => {
+    const all = [jobs.get(turn.conversationId), ...jobs.earlier(turn.conversationId)];
+    const held = all.find(job => job?.task && turn.createdAt >= job.createdAt.slice(0, 19) && (!job.closedAt || turn.createdAt <= job.closedAt));
+    if (!held?.task) return undefined;
+    return { id: held.task.id, title: taskboard.get(held.task.id)?.title ?? held.task.title };
+  };
   const conversationTurns = (id: string): Record<string, unknown>[] => publicTurns(turnSequence(id));
   /** Polls `check` until it returns a value, `wait` ms pass (at most 30 s), or the client goes away. */
   const waitFor = async <T>(request: IncomingMessage, url: URL, check: () => T | undefined): Promise<T | undefined> => {
@@ -429,6 +440,19 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    */
   /** The turns of one job: a conversation can have had others before it, and goes on after it is closed. */
   const jobTurns = (job: Job): Turn[] => turnsOf(job.conversationId).filter(turn => turn.createdAt >= job.createdAt && (!job.closedAt || turn.createdAt <= job.closedAt));
+  /** A job's criteria: the task's 验收标准 for task-held work (ticked on the task), else the latest ```标准 block of its turns. */
+  const jobCriteria = (job: Job): Criterion[] => {
+    if (!job.task) return criteria(jobTurns(job));
+    const task = taskboard.get(job.task.id);
+    return task ? checklist(task.standard).items.map(item => ({ text: item.text, state: item.done ? 'done' as const : 'open' as const, note: '' })) : [];
+  };
+  /** The task and dispatch task-held work reports to; undefined when the task is gone. */
+  const heldBy = (job: Job): { task: Task; dispatch: Dispatch } | undefined => {
+    const task = job.task && taskboard.get(job.task.id);
+    const dispatch = task && task.dispatches.find(item => item.id === job.task?.dispatch);
+    return task && dispatch ? { task, dispatch } : undefined;
+  };
+  const channelRoot = (): string => containerPath('').replace(/\/$/, '');
   const settleJob = (turn: Turn): void => {
     const id = turn.conversationId;
     const job = jobs.get(id);
@@ -443,7 +467,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }
     if (turn.status !== 'done') return;
     if (job.accepting) { void settleAccept(job); return; }
-    const items = criteria(jobTurns(job));
+    // Task-held work: what its author ticked or asked through cf-task counts first.
+    if (job.task) { try { syncTaskReports(); } catch (error) { console.error('Task reports not read:', message(error)); } }
+    const held = job.task ? heldBy(job) : undefined;
+    const items = jobCriteria(job);
+    if (held?.dispatch.asked && held.dispatch.asked >= turn.createdAt) { jobs.patch(id, ['working'], { state: 'waiting', reason: 'question', error: undefined }); return; }
     if (items.some(item => item.state === 'ask')) { jobs.patch(id, ['working'], { state: 'waiting', reason: 'question', error: undefined }); return; }
     if (items.length && items.every(item => item.state === 'done')) { void review(job); return; }
     const round = (job.round ?? 0) + 1;
@@ -454,7 +482,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     void (async () => {
       try {
         const conversation = store.conversation(id);
-        if (conversation) await startTurn(conversation, { text: unmetFeedback(items, round), images: [], model: turn.requestedModel, auto: true }, { checkRound: round });
+        const told = held ? taskUnmet(held.task, held.dispatch, round, CHECK_ROUNDS, channelRoot()) : unmetFeedback(items, round);
+        if (conversation) await startTurn(conversation, { text: told, images: [], model: turn.requestedModel, auto: true }, { checkRound: round });
       } catch (error) {
         jobs.patch(id, ['working'], { state: 'waiting', reason: 'failed', error: message(error) });
       } finally { reviewing.delete(id); }
@@ -490,7 +519,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const subagent = target.account.type === 'claude';
       const turn: Turn = {
         id: turnId, origin: 'node', conversationId: id, projectId: target.name, account, type: target.account.type,
-        prompt: reviewPrompt(job, turns.find(item => !item.role && !item.checkRound && item.createdAt >= job.createdAt)?.prompt || job.title, criteria(jobTurns(job)), subagent), images: [], auto: true,
+        prompt: reviewPrompt(job, turns.find(item => !item.role && !item.checkRound && item.createdAt >= job.createdAt)?.prompt || job.title, jobCriteria(job), subagent, (held => held ? reviewItems(held.task) : '')(heldBy(job))), images: [], auto: true,
         requestedModel: '', createdAt: new Date().toISOString(), resumeId: subagent && authored ? authorSession(authored, turns) : '', status: 'starting', answer: '', tools: [], blocks: [], role: 'review',
       };
       store.createTurn(turn, target.path);
@@ -507,6 +536,15 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       ({ account: turn.account ?? '', verdict, turnId: turn.id, ...(verdict === 'failed' && turn.error ? { error: turn.error } : {}), at: new Date().toISOString() });
     if (reviewing.has(id)) return;
     const verdict = turn.status === 'done' ? reviewVerdict(turn.answer) : 'failed';
+    // Task-held work: the reviewer's lines go back to the task's own checklist, in order, with its verdict.
+    const held = job.task ? heldBy(job) : undefined;
+    if (held && verdict !== 'failed') {
+      const lines = criteriaIn(turn.answer) ?? [];
+      const all = checklist(held.task.standard).all;
+      const found = lines.slice(0, all).map((item, index) => ({ index: Number(/第\s*(\d+)\s*条/.exec(item.text)?.[1] ?? index + 1) - 1, done: item.state === 'done', note: item.note }));
+      try { taskboard.reviewResult(held.task.id, held.dispatch.id, turn.account ?? '复审', verdict, found); }
+      catch (error) { console.error('Review not reported to the task:', held.task.id, message(error)); }
+    }
     if (verdict !== 'changes') {
       jobs.patch(id, ['working'], { state: 'review', phase: undefined, review: review(verdict), reason: undefined, error: undefined });
       return;
@@ -519,7 +557,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const conversation = store.conversation(id);
       if (!conversation) return;
       const model = turnsOf(id).findLast(item => item.role !== 'review')?.requestedModel ?? '';
-      await startTurn(conversation, { text: reviewFeedback(turn.answer), images: [], model, auto: true }, { role: 'review-feedback' });
+      await startTurn(conversation, { text: held ? taskReviewFeedback(turn.answer, held.dispatch, channelRoot()) : reviewFeedback(turn.answer), images: [], model, auto: true }, { role: 'review-feedback' });
     } catch (error) {
       jobs.patch(id, ['working'], { state: 'waiting', phase: undefined, reason: 'failed', error: message(error) });
     } finally { reviewing.delete(id); }
@@ -640,7 +678,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       // The user speaking starts the count of rounds again.
       jobs.patch(conversation.id, ['working', 'waiting', 'review'], { state: 'working', phase: undefined, reason: undefined, error: undefined, mergeError: undefined, ...(by.role === 'accept' ? { accepting: true } : {}), ...(system ? {} : { round: 0, review: undefined }) });
     }
-    await runner.launch(turn, job ? { cwd: job.directory, preamble: by.jobStart ? preamble(job, turns.length > 0) : '' } : by.answer ? { preamble: ANSWER_NOTE } : moved ? { preamble: moved } : {});
+    await runner.launch(turn, job ? { cwd: job.directory, preamble: by.jobStart ? preamble(job, turns.length > 0, (held => held ? taskJobGuide(held.task, held.dispatch, channelRoot()) : '')(heldBy(job))) : '' } : by.answer ? { preamble: ANSWER_NOTE } : moved ? { preamble: moved } : {});
     // A task's brief now runs (also one that waited as a follow-up): its task, if still 待开始, is 进行中.
     dispatchStarted(dispatchOfPrompt(turn.prompt));
     return turn;
@@ -682,11 +720,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     return conversation;
   };
   /** 做完为止: opens a worktree and branch for the conversation and starts its first turn there. */
-  const startJob = async (conversation: Conversation, input: Omit<FollowUp, 'id' | 'createdAt'>): Promise<Turn> => {
+  const startJob = async (conversation: Conversation, input: Omit<FollowUp, 'id' | 'createdAt'>, task?: Job['task']): Promise<Turn> => {
     const target = conversationProject(conversation);
     const support = await jobs.support(target);
     if (!support.supported) throw new HttpError(409, '这个项目用不了「做完为止」：' + support.reason);
-    await jobCall(() => jobs.start(target, conversation.id, randomUUID().replaceAll('-', '').slice(0, 8), input.text || '图片'));
+    await jobCall(() => jobs.start(target, conversation.id, randomUUID().replaceAll('-', '').slice(0, 8), task?.title || input.text || '图片', task));
     try { return await startTurn(conversation, input, { jobStart: true }); }
     catch (error) {
       const job = jobs.get(conversation.id);
@@ -717,7 +755,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    * A message to a conversation: a new turn when nothing runs; into the running turn when its agent
    * takes messages mid-turn (Claude); otherwise queued as the next turn.
    */
-  const sendMessage = async (conversation: Conversation, input: { prompt: string; model: string; images: string[]; auto: boolean; job: boolean; answer?: boolean }):
+  const sendMessage = async (conversation: Conversation, input: { prompt: string; model: string; images: string[]; auto: boolean; job: boolean; answer?: boolean; task?: Job['task'] }):
   Promise<{ delivered: 'turn' | 'message'; turn: Record<string, unknown> } | { delivered: 'queued'; followUp: FollowUp }> => {
     const { prompt, model, images } = input;
     // Writing in an archived conversation brings it back to the list.
@@ -731,7 +769,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const last = jobs.get(conversation.id);
     if (input.job && !(last && jobOpen(last))) {
       if (running) throw new HttpError(409, '等这一轮结束，再开「做完为止」');
-      return { delivered: 'turn', turn: publicTurn(await startJob(conversation, message_)) };
+      return { delivered: 'turn', turn: publicTurn(await startJob(conversation, message_, input.task)) };
     }
     if (!running) return { delivered: 'turn', turn: publicTurn(await startTurn(conversation, message_, input.answer ? { answer: true } : {})) };
     // A reviewer's turn takes no messages: what the user says waits for the author.
@@ -835,7 +873,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     },
     turns: turnsOf,
     liveTurns: () => store.liveTurns(),
-    job: id => { const job = jobs.get(id); return job && jobOpen(job) ? { job, criteria: criteria(jobTurns(job)) } : undefined; },
+    job: id => { const job = jobs.get(id); return job && jobOpen(job) ? { job, criteria: jobCriteria(job) } : undefined; },
     changes: async id => { const { job, target } = jobOf(id); return jobs.changes(target, job); },
     answer: async (turnId, input) => {
       const turn = store.turn(turnId);
@@ -985,7 +1023,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       // A conversation opened for the dispatch runs in auto mode when its account's auto mode still asks before what
       // the fixed rules name (Claude; the machine helper asks for itself); a conversation handed the work keeps its own last choice.
       const auto = options.auto ?? (fresh ? AUTO_KEEPS_FIXED_RULES.has(conversation.type ?? '') : last?.auto === true);
-      const sent = await sendMessage(conversation, { prompt: briefFor(saved, dispatch, containerPath('').replace(/\/$/, '')), model: last?.requestedModel ?? '', images: options.images ?? [], auto, job: branch, answer: !branch && options.answer === true });
+      const sent = await sendMessage(conversation, { prompt: briefFor(saved, dispatch, containerPath('').replace(/\/$/, '')), model: last?.requestedModel ?? '', images: options.images ?? [], auto, job: branch, answer: !branch && options.answer === true,
+        ...(branch ? { task: { id: saved.id, dispatch: dispatch.id, title: saved.title } } : {}) });
       turnId = sent.delivered === 'queued' ? '' : text(sent.turn.id);
       // Taken into the running turn: started now. A new turn was marked by startTurn; a queued one is marked when it starts.
       if (sent.delivered === 'message') dispatchStarted(dispatch.id);
@@ -1019,13 +1058,14 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (job.state === 'accepted') event = { seen, by: author, report: '', end: { state: 'returned', result: '已收下：改动合并回去了' } };
     else if (job.state === 'discarded') event = { seen, by: author, report: '', end: { state: 'recalled', result: '改动已丢弃，分支删掉了' } };
     else if (job.state === 'review' && job.review?.verdict === 'pass') {
-      event = { seen, by: reviewer, report: '复审通过：验收标准逐条核对过了。等你收下（合并）或丢弃。',
+      // Task-held work: the reviewer's ticks and report went to the task when its turn ended (reviewResult).
+      event = job.task ? { seen, by: reviewer, report: '' } : { seen, by: reviewer, report: '复审通过：验收标准逐条核对过了。等你收下（合并）或丢弃。',
         ticks: criteria(jobTurns(job)).filter(item => item.state === 'done').map(item => item.text) };
     } else if (job.state === 'review') event = { seen, by: author, report: '做完了，复审' + (job.review?.verdict === 'failed' ? '没能进行' : '没给出结论') + '，等你看过再收下或丢弃。' };
     else if (job.state === 'waiting') event = { seen, by: author, report: (WAIT_REASON[job.reason ?? ''] ?? '停下来等你') + (job.error ? '：' + job.error.slice(0, 300) : '') };
     else if (job.phase === 'reviewing') event = { seen, by: author, report: '说做完了，正在换个账号复审。' };
     else if (job.accepting) event = { seen, by: author, report: '你收下了，正在合并。' };
-    else if (job.review?.verdict === 'changes' && (job.round ?? 0) > 0) event = { seen, by: reviewer, report: '复审：还要改，已经发回去接着改（第 ' + job.round + ' 轮）。' };
+    else if (job.review?.verdict === 'changes' && (job.round ?? 0) > 0) event = { seen, by: reviewer, report: job.task ? '' : '复审：还要改，已经发回去接着改（第 ' + job.round + ' 轮）。' };
     else if ((job.round ?? 0) > 0) event = { seen, by: author, report: '标准还没全做到，自动让它接着做（第 ' + job.round + ' 轮）。' };
     else event = { seen, by: author, report: '' };
     try { taskboard.branchEvent(task.id, dispatch.id, event); }
@@ -1599,7 +1639,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }],
     ['GET', /^conversations\/([\w-]+)\/job$/, async (_request, [id]) => {
       const job = jobs.get(identifier(id));
-      return { job: job ? { ...job, criteria: criteria(jobTurns(job)) } : null, earlier: jobs.earlier(identifier(id)) };
+      return { job: job ? { ...job, criteria: jobCriteria(job), ...(job.task ? { task: { id: job.task.id, title: taskboard.get(job.task.id)?.title ?? job.task.title } } : {}) } : null, earlier: jobs.earlier(identifier(id)) };
     }],
     ['GET', /^conversations\/([\w-]+)\/job\/changes$/, async (_request, [id]) => {
       const { job, target } = jobOf(id as string);

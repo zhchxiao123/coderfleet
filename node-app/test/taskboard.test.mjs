@@ -229,11 +229,23 @@ test('a dispatch in its own branch: worked and reviewed as 做完为止 was, rep
     assert.equal(sent.status, 200, JSON.stringify(sent.body));
     const dispatch = sent.body.dispatches[1];
     assert.equal(dispatch.branch, true);
-    // Worked in the branch, reviewed by a fresh look; the review's confirmed items tick the task, signed by the reviewer.
+    // Worked in the branch, held to the task's own checklist: the author ticks it on the task, a fresh look checks each
+    // item there; nothing of it is written into the conversation a second time.
     const reviewed = await until(() => task(id), value => value.dispatches[1].job?.state === 'review' && value.progress.some(item => /复审通过/.test(item.text)), 'reviewed', 400);
     assert.equal(reviewed.dispatches[1].job.review, 'pass');
-    assert.equal(reviewed.standard, '- [x] 写好了\n- [ ] 别的');
-    assert.ok(reviewed.progress.some(item => item.by === 'codex-a' && /复审通过/.test(item.text)), 'signed by the reviewer\'s account');
+    assert.equal(reviewed.standard, '- [x] 写好了\n- [x] 别的');
+    const review = reviewed.progress.find(item => /复审通过/.test(item.text));
+    assert.equal(review.by, 'codex-a', 'signed by the reviewer\'s account');
+    assert.match(review.text, /✓ 第 1 条「写好了」：看过了[\s\S]*✓ 第 2 条「别的」：看过了/);
+    assert.equal(reviewed.progress.filter(item => /复审通过/.test(item.text)).length, 1, 'reported once');
+    const turns = (await env.get('conversations/' + dispatch.conversationId + '/turns')).body;
+    assert.deepEqual(turns.map(turn => [turn.role ?? 'author', turn.task?.id, turn.task?.title]), [['author', id, '加问候'], ['review', id, '加问候']]);
+    assert.ok(turns.every(turn => !/```标准/.test(turn.answer)), 'no criteria block in the conversation');
+    assert.deepEqual(JSON.parse(turns[0].answer.split('\n')[0]).held, true, 'told the task\'s checklist is the only one');
+    assert.match(turns[1].prompt, /任务「加问候」的验收标准[\s\S]*1\. \[已勾\] 写好了\n2\. \[已勾\] 别的[\s\S]*```核对/);
+    const job = (await env.get('conversations/' + dispatch.conversationId + '/job')).body.job;
+    assert.deepEqual(job.task, { id, title: '加问候' });
+    assert.deepEqual(job.criteria.map(item => [item.text, item.state]), [['写好了', 'done'], ['别的', 'done']]);
     assert.equal(reviewed.status, 'doing', 'started work made it 进行中; the review leaves it there, the rest is the user\'s');
     assert.equal(existsSync(join(env.project, 'hello.txt')), false, 'nothing in the project before it is accepted');
     const changes = (await env.get('taskboard/' + id + '/dispatches/' + dispatch.id + '/changes')).body;
@@ -306,5 +318,46 @@ test('a dispatch over HTTP: 进行中 only once its work runs; a new Claude conv
     assert.equal(next.auto, false, 'a given conversation keeps its own mode');
     task = await until(async () => (await env.get('taskboard/' + waiting)).body, value => value.status === 'doing', 'started when it ran', 300);
     assert.equal(task.status, 'doing');
+  } finally { await env.close(); }
+});
+
+test('task-held branch work: the reviewer unticks what is not met and sends it back; asks go to the user; a task without a checklist gets one from its executor', { timeout: 180_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: jobCodex },
+  });
+  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
+  const task = async id => (await env.get('taskboard/' + id)).body;
+  const send = (id, brief) => env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief, branch: true });
+  try {
+    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
+    writeFileSync(join(env.project, 'readme.md'), 'one\n'); git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
+
+    // The reviewer finds item 1 unmet: it is unticked on the task, the author is told and ticks it again; the second look passes.
+    const bad = (await env.post('taskboard', { title: '状态文件', project: 'web', standard: '- [ ] 状态写对\n- [ ] 有测试' })).body.id;
+    await send(bad, 'write state.txt bad');
+    const fixed = await until(() => task(bad), value => value.dispatches[0].job?.state === 'review' && value.dispatches[0].job.review === 'pass', 'reviewed twice', 600);
+    const reviews = fixed.progress.filter(item => /^复审/.test(item.text));
+    assert.match(reviews[0].text, /^复审：还要改[\s\S]*✗ 第 1 条「状态写对」：state\.txt 第 1 行应该是 good/);
+    assert.match(reviews.at(-1).text, /^复审通过/);
+    assert.equal(fixed.standard, '- [x] 状态写对\n- [x] 有测试');
+    const turns = (await env.get('conversations/' + fixed.dispatches[0].conversationId + '/turns')).body;
+    const back = turns.find(turn => turn.role === 'review-feedback');
+    assert.match(back.prompt, /按任务的验收标准核对了你的改动[\s\S]*cf-task\.mjs [a-f0-9]{12} check 序号/);
+    assert.ok(turns.every(turn => !/```标准/.test(turn.answer) && turn.task?.id === bad));
+
+    // The author asks the user: the work waits, the question is on the task.
+    const asks = (await env.post('taskboard', { title: '端口', project: 'web', standard: '- [ ] 端口定好' })).body.id;
+    await send(asks, 'ask');
+    const waiting = await until(() => task(asks), value => value.dispatches[0].job?.state === 'waiting', 'waiting', 400);
+    assert.equal(waiting.dispatches[0].job.reason, 'question');
+    assert.ok(waiting.progress.some(item => item.text === '要你定：用哪个端口？8080 还是 8765' && item.by === 'codex-a'));
+
+    // No checklist yet: the executor writes one on the task (the only list), then ticks it.
+    const empty = (await env.post('taskboard', { title: '空的', project: 'web', standard: '' })).body.id;
+    await send(empty, 'write empty.txt x');
+    const listed = await until(() => task(empty), value => value.dispatches[0].job?.state === 'review', 'reviewed', 600);
+    assert.equal(listed.standard, '- [x] 写好了');
+    assert.ok(listed.log.some(item => item.what === '写了 1 条验收标准' && item.by === 'codex-a'));
   } finally { await env.close(); }
 });

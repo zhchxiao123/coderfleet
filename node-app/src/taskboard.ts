@@ -52,6 +52,8 @@ export interface Dispatch {
   readonly branchNote?: string;
   /** The branch work as last turned into a report (server's signature), so each change is reported once. */
   readonly seen?: string;
+  /** When the executor last stopped to ask the user something (`cf-task … ask`). */
+  readonly asked?: string;
 }
 export interface Report { readonly at: string; readonly by: string; readonly text: string }
 export interface LogEntry { readonly at: string; readonly by: string; readonly what: string }
@@ -137,7 +139,8 @@ function parseTask(raw: Record<string, unknown>): Task | undefined {
         ...(text(item.conversationId) ? { conversationId: text(item.conversationId) } : {}), ...(text(item.project) ? { project: text(item.project) } : {}),
         ...(text(item.back) ? { back: text(item.back) } : {}), ...(text(item.result) ? { result: text(item.result) } : {}),
         ...(Number.isInteger(item.read) ? { read: item.read as number } : {}), ...(item.branch === true ? { branch: true } : {}),
-        ...(text(item.branchNote) ? { branchNote: text(item.branchNote) } : {}), ...(text(item.seen) ? { seen: text(item.seen) } : {}) }];
+        ...(text(item.branchNote) ? { branchNote: text(item.branchNote) } : {}), ...(text(item.seen) ? { seen: text(item.seen) } : {}),
+        ...(text(item.asked) ? { asked: text(item.asked) } : {}) }];
     }),
     progress: entries(raw.progress).map(item => ({ at: text(item.at), by: text(item.by), text: text(item.text) })),
     ...(raw.source === 'lead' || raw.source === 'schedule' ? { source: raw.source } : {}), ...(text(raw.scheduleId) ? { scheduleId: text(raw.scheduleId) } : {}),
@@ -353,6 +356,51 @@ export class TaskBoard {
     });
   }
 
+  /** The executor stops to ask the user: a report signed by it, and the time, so the branch work waits for the user. */
+  public ask(id: string, dispatchId: string, words: string): Task {
+    const body = words.trim().slice(0, MAX_REPORT);
+    if (!body) throw new TaskError('要问什么没写');
+    const name = this.get(id)?.dispatches.find(item => item.id === dispatchId)?.name ?? '';
+    return this.update(id, name || '执行者', '要你定：' + short(body), task => {
+      const item = this.dispatchOf(task, dispatchId);
+      if (item.state !== 'running') throw new TaskError('这次派发已经结束了');
+      const at = this.now().toISOString();
+      item.asked = at;
+      task.progress = [...task.progress, { at, by: item.name, text: '要你定：' + body }].slice(-MAX_PROGRESS);
+    });
+  }
+
+  /** A task with no checklist yet gets one from its executor (the only list; never a second one). Refused once there is one. */
+  public setCriteria(id: string, dispatchId: string, lines: string): Task {
+    const items = lines.split(/\r?\n/).map(line => line.replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s*)?/, '').trim()).filter(Boolean);
+    if (!items.length) throw new TaskError('没写验收标准');
+    const name = this.get(id)?.dispatches.find(item => item.id === dispatchId)?.name ?? '';
+    return this.update(id, name || '执行者', '写了 ' + items.length + ' 条验收标准', task => {
+      const item = this.dispatchOf(task, dispatchId);
+      if (item.state !== 'running') throw new TaskError('这次派发已经结束了');
+      if (checklist(task.standard).all) throw new TaskError('任务已经有验收标准了，照着它做；要改请让用户在任务里改');
+      task.standard = [task.standard.trim(), items.map(text => '- [ ] ' + text).join('\n')].filter(Boolean).join('\n\n').slice(0, MAX_TEXT);
+    });
+  }
+
+  /**
+   * A review of branch work, against the task's own checklist: item `index` ticked or unticked as the reviewer found it,
+   * and one report with its verdict and each item's evidence, signed by the reviewer. The status stays the user's.
+   */
+  public reviewResult(id: string, dispatchId: string, by: string, verdict: 'pass' | 'changes' | 'unclear', items: readonly { index: number; done: boolean; note: string }[]): Task {
+    return this.update(id, by, '复审：' + (verdict === 'pass' ? '通过' : verdict === 'changes' ? '要改' : '没给出结论'), task => {
+      this.dispatchOf(task, dispatchId);
+      const boxes = checklist(task.standard).items;
+      for (const item of items) {
+        const next = boxes[item.index] ? setBox(task.standard, item.index, item.done) : undefined;
+        if (next !== undefined) task.standard = next;
+      }
+      const lines = items.filter(item => boxes[item.index]).map(item => '- ' + (item.done ? '✓' : '✗') + ' 第 ' + (item.index + 1) + ' 条「' + short((boxes[item.index] as { text: string }).text) + '」' + (item.note ? '：' + item.note.slice(0, 300) : ''));
+      const head = verdict === 'pass' ? '复审通过：验收标准逐条核对过了。' : verdict === 'changes' ? '复审：还要改，已经发回去接着改。' : '复审没给出结论。';
+      task.progress = [...task.progress, { at: this.now().toISOString(), by, text: [head, ...lines].join('\n').slice(0, MAX_REPORT) }].slice(-MAX_PROGRESS);
+    });
+  }
+
   /** How far a dispatch's report file has been applied. Not a change of the task, so no 记录 line. */
   public markRead(id: string, dispatchId: string, read: number): void {
     const current = this.get(id);
@@ -405,12 +453,14 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const [id, verb, ...rest] = process.argv.slice(2);
 const words = rest.join(' ');
-const usage = () => { console.error('用法: node cf-task.mjs <派发号> show | progress "进展" | check <第几条> | uncheck <第几条> | done "结果"'); process.exit(2); };
+const usage = () => { console.error('用法: node cf-task.mjs <派发号> show | progress "进展" | check <第几条> | uncheck <第几条> | ask "要用户定的事" | criteria "- [ ] 一条" "- [ ] 另一条" | done "结果"'); process.exit(2); };
 if (!/^[a-f0-9]{12}$/.test(id ?? '')) usage();
 if (verb === 'show') { process.stdout.write(readFileSync(join(here, id + '.md'), 'utf8')); process.exit(0); }
 let line;
 if (verb === 'progress' && words.trim()) line = { kind: 'progress', text: words };
 else if ((verb === 'check' || verb === 'uncheck') && /^[1-9][0-9]*$/.test(words.trim())) line = { kind: verb, item: Number(words.trim()) };
+else if (verb === 'ask' && words.trim()) line = { kind: 'ask', text: words };
+else if (verb === 'criteria' && rest.join('\\n').trim()) line = { kind: 'criteria', text: rest.join('\\n') };
 else if (verb === 'done') line = { kind: 'done', text: words };
 else usage();
 appendFileSync(join(here, id + '.jsonl'), JSON.stringify({ ...line, at: new Date().toISOString() }) + '\\n');
@@ -430,7 +480,8 @@ export function briefFor(task: Task, dispatch: Dispatch, root = '/workspace'): s
   const run = 'node ' + root + '/' + CHANNEL + '/cf-task.mjs ' + dispatch.id;
   const boxes = checklist(task.standard).items;
   return [dispatch.brief, '',
-    ...(boxes.length ? ['任务的验收标准（' + (dispatch.branch ? '就用这几条作为做完的标准' : '做完要逐条做到') + '）：', ...boxes.map(item => '- [' + (item.done ? 'x' : ' ') + '] ' + item.text), ''] : []),
+    // Branch work is held to the task's checklist by the job itself (taskJobGuide): not listed here a second time.
+    ...(boxes.length && !dispatch.branch ? ['任务的验收标准（做完要逐条做到）：', ...boxes.map(item => '- [' + (item.done ? 'x' : ' ') + '] ' + item.text), ''] : []),
     '---', '这是任务面板派来的活（任务「' + task.title + '」）。做的过程中请用这几条命令跟任务面板说：',
     '- 看任务全文（目标、验收标准）：`' + run + ' show`',
     '- 汇报进展（做到哪了、卡在哪）：`' + run + ' progress "进展"`',
@@ -456,6 +507,8 @@ export function writeChannel(projectPath: string, task: Task, dispatch: Dispatch
 export type ChannelLine =
   | { readonly kind: 'progress'; readonly text: string }
   | { readonly kind: 'done'; readonly text: string }
+  | { readonly kind: 'ask'; readonly text: string }
+  | { readonly kind: 'criteria'; readonly text: string }
   | { readonly kind: 'check' | 'uncheck'; readonly item: number };
 
 /** Complete new lines of a dispatch's report file after byte `from`; `next` is where to start next time. Bad lines are skipped. */
@@ -473,7 +526,7 @@ export function readReports(projectPath: string, dispatchId: string, from: numbe
   const lines = buffer.subarray(0, end).toString('utf8').split('\n').flatMap((raw): ChannelLine[] => {
     let value: Record<string, unknown>;
     try { value = record(JSON.parse(raw)); } catch { return []; }
-    if ((value.kind === 'progress' || value.kind === 'done') && typeof value.text === 'string') return [{ kind: value.kind, text: value.text }];
+    if ((value.kind === 'progress' || value.kind === 'done' || value.kind === 'ask' || value.kind === 'criteria') && typeof value.text === 'string') return [{ kind: value.kind, text: value.text }];
     if ((value.kind === 'check' || value.kind === 'uncheck') && Number.isInteger(value.item) && (value.item as number) > 0) return [{ kind: value.kind, item: value.item as number }];
     return [];
   });
@@ -484,8 +537,53 @@ export function readReports(projectPath: string, dispatchId: string, from: numbe
 export function applyLine(board: TaskBoard, taskId: string, dispatch: Dispatch, line: ChannelLine): void {
   if (line.kind === 'progress') board.report(taskId, dispatch.id, line.text);
   else if (line.kind === 'done') board.handBack(taskId, dispatch.id, line.text);
+  else if (line.kind === 'ask') board.ask(taskId, dispatch.id, line.text);
+  else if (line.kind === 'criteria') board.setCriteria(taskId, dispatch.id, line.text);
   else {
     if (dispatch.state !== 'running') throw new TaskError('这次派发已经结束了');
     board.check(taskId, line.item - 1, line.kind === 'check', dispatch.name);
   }
+}
+
+/* ── Branch work held to the task's own 验收标准 (what 做完为止's criteria block was) ── */
+
+const command = (dispatch: Pick<Dispatch, 'id'>, root: string): string => 'node ' + root + '/' + CHANNEL + '/cf-task.mjs ' + dispatch.id;
+const numbered = (task: Task): string[] => checklist(task.standard).items.map((item, at) => (at + 1) + '. ' + (item.done ? '[已勾] ' : '') + item.text);
+
+/** What branch work is told about its criteria in place of writing a ```标准 block: the task's checklist, and how to tick it there. */
+export function taskJobGuide(task: Task, dispatch: Pick<Dispatch, 'id'>, root = '/workspace'): string {
+  const run = command(dispatch, root);
+  const items = numbered(task);
+  return [
+    '这件事做完的标准就是任务「' + task.title + '」的验收标准，它在任务面板上维护，只有这一份：不要在回复里另写一份「做完的标准」代码块。',
+    ...(items.length ? ['', ...items, ''] : ['', '任务还没有验收标准：动手之前先定几条能逐条验证的结果，用 `' + run + ' criteria "第一条" "第二条"` 写到任务上，然后直接开工。', '']),
+    '- 做到一条就用 `' + run + ' check 序号` 勾上（序号从 1 数）；做的过程中可以用 `' + run + ' progress "进展"` 汇报。',
+    '- 必须由我来定、你定不了的，用 `' + run + ' ask "要我定什么"` 说清楚后停下。',
+    '- 没勾完的不要停，接着做；停下之前确认每条都勾上了，最后在回复里说明每条的证据（跑了什么、结果怎样）、你定了什么、哪些没有验证。',
+    '- 你停下之后，会有另一个 AI 只读地逐条核对这些标准，所以证据要经得起查。不要为了通过而删改测试或标准。',
+  ].join('\n');
+}
+
+/** What branch work is told when it stopped with items of the task's checklist unticked (or none written). */
+export function taskUnmet(task: Task, dispatch: Pick<Dispatch, 'id'>, round: number, rounds: number, root = '/workspace'): string {
+  const run = command(dispatch, root);
+  const open = checklist(task.standard).items.map((item, at) => ({ ...item, at })).filter(item => !item.done);
+  if (!checklist(task.standard).all) {
+    return ['你停下了，但任务「' + task.title + '」还没有验收标准（第 ' + round + ' 轮，最多 ' + rounds + ' 轮）。',
+      '先用 `' + run + ' criteria "第一条" "第二条"` 写到任务上，做到一条勾一条（`' + run + ' check 序号`）。必须由我来定的，用 `' + run + ' ask "要我定什么"`。'].join('\n');
+  }
+  return ['你停下了，但任务「' + task.title + '」的这些验收标准还没有勾上（第 ' + round + ' 轮，最多 ' + rounds + ' 轮）：', '',
+    ...open.map(item => (item.at + 1) + '. ' + item.text), '',
+    '接着做，做到一条就用 `' + run + ' check 序号` 勾上；不用在回复里写标准代码块。确实必须由我来定的，用 `' + run + ' ask "要我定什么"`。'].join('\n');
+}
+
+/** The task's checklist for the reviewer, numbered, each as the author left it (ticked or not). */
+export function reviewItems(task: Task): string {
+  return numbered(task).join('\n');
+}
+
+/** What the author is told when the reviewer of task-held work wants changes. */
+export function taskReviewFeedback(answer: string, dispatch: Pick<Dispatch, 'id'>, root = '/workspace'): string {
+  return ['一个独立的复审人按任务的验收标准核对了你的改动，认为要改；没做到的条目已经在任务上取消勾选。它的意见：', '', answer.trim(), '',
+    '逐条处理：确实是问题的就改掉，改好后用 `' + command(dispatch, root) + ' check 序号` 重新勾上；你认为不成立的，说明理由。不用在回复里写标准代码块。'].join('\n');
 }
