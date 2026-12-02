@@ -1192,7 +1192,7 @@ input[type=time], input[type=number] {
 .lead-ref { display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 1px 8px; border-radius: 6px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); font-size: 13px; font-weight: 560; vertical-align: 1px; max-width: 100%; }
 .lead-ref:hover { background: var(--hover); }
 .lead-ref.none, .lead-ref.none:hover { background: var(--surface-2); cursor: default; }
-.lead-note { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin: -5px 0; color: var(--text-3); font-size: 12.5px; }
+.lead-note { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 8px; margin: 0; color: var(--text-3); font-size: 12.5px; line-height: 1.5; }
 .lead-flow { display: flex; align-items: center; gap: 5px; width: 100%; min-width: 0; max-width: 100%; font-size: 12.5px; color: var(--text-3); line-height: 18px; }
 .lead-flow .end { display: inline-flex; align-items: center; flex: none; white-space: nowrap; font-weight: 560; color: var(--text-2); }
 .lead-flow .arr { flex: none; }
@@ -1209,12 +1209,12 @@ input[type=time], input[type=number] {
 .lead-note .what { color: var(--text-2); overflow-wrap: anywhere; min-width: 0; }
 .lead-note .what b { font-weight: 560; }
 .lead-note.undone .what { text-decoration: line-through; color: var(--text-3); }
-.lead-note .lead-link { margin-left: 4px; }
+.lead-note .lead-link { margin-left: 0; }
 .lead-note .lead-more { flex-basis: 100%; }
 .lead-files { display: flex; flex-wrap: wrap; gap: 0 10px; flex-basis: 100%; }
 .lead-files .send-card { margin: 6px 0; min-width: 0; flex: 0 1 320px; font-size: 13.5px; line-height: 1.4; }
 /* How a run went: folded under the line it wrote. */
-.lead-why { margin-top: -10px; font-size: 12.5px; }
+.lead-why { margin-top: 0; font-size: 12.5px; }
 .lead-why-toggle { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); border-radius: 6px; background: none; padding: 1px 8px 1px 6px; color: var(--text-3); font-size: 12px; }
 .lead-why-toggle:hover { color: var(--accent); }
 .lead-why-toggle .lead-why-stat { color: var(--text-3); }
@@ -1255,11 +1255,11 @@ input[type=time], input[type=number] {
 .lead-msg { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
 .lead-msg + .lead-msg { padding-top: 14px; border-top: 1px solid var(--line); }
 /* A line and its 怎么判断的, kept together as one message. */
-.lead-row { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.lead-row { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
 .lead-body { min-width: 0; display: grid; gap: 8px; justify-items: start; }
 .lead-body > * { max-width: 100%; }
-.lead-body > .lead-flow, .lead-body > .assistant, .lead-body > .lead-why, .lead-body > .lead-note, .lead-body > .lead-attach, .lead-body > .lead-reply-foot { justify-self: stretch; }
-.lead-body .lead-note { margin: 3px 0 0; }
+.lead-body > .lead-flow, .lead-body > .assistant, .lead-body > .lead-why, .lead-body > .lead-note, .lead-body > .lead-attach, .lead-body > .lead-reply-foot, .lead-body > .lead-folded-body { justify-self: stretch; }
+.lead-body .lead-note { margin: 0; }
 .lead-body .lead-why { margin-top: 0; }
 .lead-reply-foot { display: flex; align-items: center; gap: 8px; min-height: 24px; }
 .lead-reply-foot > .lead-why { margin-top: 0; }
@@ -1298,13 +1298,17 @@ input[type=time], input[type=number] {
 .lead-resolved-row .r-how { flex: none; font-size: 11.5px; color: var(--text-3); padding: 1px 6px; border-radius: 5px; background: var(--fill); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Folded strip for consecutive resolved-elsewhere cards (and mixed quiet items). */
 .lead-folded { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
-.lead-folded-head { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; padding: 6px 10px; border-radius: 9px; background: none; color: var(--text-3); font-size: 12.5px; text-align: left; transition: background .12s, color .12s; }
+.lead-folded-head { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; border: 0; padding: 6px 10px; border-radius: 9px; background: none; color: var(--text-3); font-size: 12.5px; text-align: left; transition: background .12s, color .12s; }
 .lead-folded-head:hover { background: var(--fill); color: var(--text-2); }
 .lead-folded-head .line-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--line-strong); flex: none; }
+.lead-folded-text { min-width: 0; }
 .lead-folded-action { color: var(--accent); font-weight: 560; flex: none; }
 .lead-folded-head .lead-time { margin-left: auto; }
-.lead-folded-body { padding-left: 14px; border-left: 1.5px solid var(--line); display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
-.lead-folded-item { display: grid; gap: 6px; }
+.lead-folded-body { margin-left: 12px; padding-left: 12px; border-left: 1.5px solid var(--line); display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+.lead-folded-item { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); padding: 8px 11px; border-radius: 10px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
+.lead-folded-item .lead-ref { background: var(--surface); }
+.lead-folded-item .lead-why-toggle { background: var(--surface); }
+.lead-folded-item .lead-process { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
 /* Single-conversation filter banner inside the thread. */
 .lead-filter-banner { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); font-size: 12.5px; }
 .lead-filter-banner button { margin-left: auto; background: var(--surface); color: var(--text-2); box-shadow: var(--shadow-card); }

@@ -609,7 +609,8 @@
     const key = list[0].id;
     const open = groups.has(key);
     const elsewhereCount = list.filter(resolvedElsewhere).length;
-    const quietCount = list.length - elsewhereCount;
+    const didCount = list.filter(item => item.type === 'did').length;
+    const seenCount = list.filter(item => item.type === 'seen').length;
     const firstTime = list[0].at ? CF.stampTime(list[0].at) : '';
     const lastTime = list.at(-1).at ? CF.stampTime(list.at(-1).at) : '';
     const timeText = firstTime && lastTime && firstTime !== lastTime ? firstTime + ' – ' + lastTime : (lastTime || firstTime);
@@ -618,11 +619,12 @@
     if (!elsewhereCount) {
       return leadMsg(flow(LEAD, YOU, '→', list.at(-1).at), h('p.lead-quiet', '这期间我自己办了 ' + list.length + ' 件，没有要你管的。',
         h('button.lead-link', { 'aria-expanded': String(open), on: { click: () => { open ? groups.delete(key) : groups.add(key); render(true); } } }, open ? '收起' : '看是哪几件')),
-        open ? list.map(item => [itemNode(item), process(item)]) : null);
+        open ? h('div.lead-folded-body', list.map(foldedItemNode)) : null);
     }
     const summary = [
       elsewhereCount ? elsewhereCount + ' 条提醒已在各自对话里处理' : '',
-      quietCount ? quietCount + ' 轮已读无待办' : '',
+      didCount ? didCount + ' 件领航已办' : '',
+      seenCount ? seenCount + ' 轮已读无待办' : '',
     ].filter(Boolean).join('，');
     return h('div.lead-folded',
       h('button.lead-folded-head', { 'aria-expanded': String(open), on: { click: () => { open ? groups.delete(key) : groups.add(key); render(true); } } },
