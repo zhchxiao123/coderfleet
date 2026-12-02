@@ -1164,16 +1164,29 @@ test('v2: consecutive resolved-elsewhere cards (and mixed quiet items) fold into
     ...base, id, type: 'ask', kind: 'finished', at: at(minute), conversation: '分析领航',
     asked, quote: '', why: '', lean: '', options: ['我去看'], free: true, resolved: { at: at(minute), answer: '', by: 'elsewhere' },
   });
-  const items = [elsewhere('e1', '53', '结论一'), elsewhere('e2', '55', '结论二'), { ...seen('s1'), at: at('56') }];
+  const items = [
+    elsewhere('e1', '53', '结论一'),
+    { ...did('d1'), at: at('54'), run: 'r-did' },
+    elsewhere('e2', '55', '结论二'),
+    { ...seen('s1'), at: at('56'), run: 'r-seen' },
+  ];
   const collapsed = mount(h('div', CF.lead.thread(items)));
   assert.equal(collapsed.all('lead-folded').length, 1);
-  assert.match(collapsed.one('lead-folded-head').textContent, /期间有 2 条提醒已在各自对话里处理，1 轮已读无待办.*展开明细.*10:53 – 10:56/);
+  assert.match(collapsed.one('lead-folded-head').textContent, /期间有 2 条提醒已在各自对话里处理，1 件领航已办，1 轮已读无待办.*展开明细.*10:53 – 10:56/);
   assert.equal(collapsed.all('lead-resolved-row').length, 0);
   // Click to expand.
   collapsed.one('lead-folded-head').click();
   const expanded = mount(h('div', CF.lead.thread(items)));
   assert.equal(expanded.all('lead-resolved-row').length, 2);
+  assert.equal(expanded.all('lead-folded-item').length, 2);
+  assert.equal(expanded.all('lead-why-toggle').length, 2);
   assert.match(expanded.one('lead-folded-head').textContent, /收起/);
+  // No negative vertical margins on .lead-note or .lead-why that would cause 怎么判断的 to overlap text inside folded or standalone rows.
+  const css = readFileSync(new URL('../ui/theme.css', import.meta.url), 'utf8');
+  const rule = selector => css.split('\n').find(text => text.startsWith(selector + ' {')) ?? '';
+  assert.doesNotMatch(rule('.lead-note'), /margin(?:-[a-z]+)?:\s*[^;]*-\d/);
+  assert.doesNotMatch(rule('.lead-why'), /margin(?:-[a-z]+)?:\s*[^;]*-\d/);
+  assert.match(rule('.lead-folded-item'), /border-radius: 10px;[^}]*background: var\(--surface-2\)/);
 });
 
 test('v2: single-run grouping attaches relayed answers and newly opened conversations inside the 领航 → 你 reply block', () => {
