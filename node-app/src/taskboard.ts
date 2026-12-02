@@ -89,6 +89,20 @@ const BOX = /^(\s*[-*+]\s+)\[( |x|X)\]/;
 const short = (value: string): string => { const one = value.replace(/\s+/g, ' ').trim(); return one.length > 30 ? one.slice(0, 30) + '…' : one; };
 const newId = (): string => randomBytes(6).toString('hex');
 
+/**
+ * Whether a dispatch's brief only says the task's goal again: the goal itself (as 领航 hands work over), or what
+ * the Apps fill in to start with, the title in bold and then the goal. Both Apps then show one line instead of
+ * the goal twice. Compared with runs of whitespace as one space; an empty goal is never repeated.
+ */
+export function briefIsGoal(goal: string, brief: string): boolean {
+  const flat = (value: string): string => value.replace(/\s+/g, ' ').trim();
+  const wanted = flat(goal);
+  if (!wanted) return false;
+  if (flat(brief) === wanted) return true;
+  const titled = /^\*\*[^\n]*\*\*[ \t]*\r?\n([\s\S]*)$/.exec(brief.trim());
+  return Boolean(titled) && flat(titled?.[1] ?? '') === wanted;
+}
+
 /** 验收标准's checklist: how many `- [x]` of all `- [ ]` / `- [x]` lines. */
 export function checklist(standard: string): { done: number; all: number; items: { text: string; done: boolean }[] } {
   const items = standard.split('\n').filter(line => BOX.test(line)).map(line => ({ text: line.replace(BOX, '').trim(), done: /\[[xX]\]/.test((line.match(BOX) as RegExpMatchArray)[0]) }));

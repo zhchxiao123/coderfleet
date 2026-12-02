@@ -24,7 +24,7 @@ import { planProject, type CreateMode, type ProjectPlan } from './project-create
 import { label as ruleLabel, nextAfter, parseRule, ScheduleError, Schedules, type Run, type Schedule } from './schedules.js';
 import { ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
-import { applyLine, briefFor, reviewItems, taskJobGuide, taskReviewFeedback, taskUnmet, dispatchOfPrompt, checklist, projectSummary, readReports, snapshot, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
+import { applyLine, briefFor, briefIsGoal, reviewItems, taskJobGuide, taskReviewFeedback, taskUnmet, dispatchOfPrompt, checklist, projectSummary, readReports, snapshot, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
@@ -951,10 +951,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (!task) throw new HttpError(404, '没有这个任务');
     return task;
   };
-  /** A task for the App and the phone: the checklist counted, report offsets left out. */
+  /** A task for the App and the phone: the checklist counted, report offsets left out, each brief marked when it only repeats the goal. */
   const taskView = (task: Task): Record<string, unknown> => ({
     ...task, checked: (({ done, all }) => ({ done, all }))(checklist(task.standard)),
-    dispatches: task.dispatches.map(({ read: _read, seen: _seen, ...item }) => {
+    dispatches: task.dispatches.map(({ read: _read, seen: _seen, ...fields }) => {
+      const item = { ...fields, briefIsGoal: briefIsGoal(task.goal, fields.brief) };
       const job = dispatchJob(item as Dispatch);
       return job ? { ...item, job: { state: job.state, phase: job.phase ?? '', review: job.review?.verdict ?? '', reason: job.reason ?? '', accepting: job.accepting === true, branch: job.branch } } : item;
     }),

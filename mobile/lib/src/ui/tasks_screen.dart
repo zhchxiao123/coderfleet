@@ -641,19 +641,18 @@ class _TaskScreenState extends State<TaskScreen> {
           : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               for (final (index, report) in task.progress.reversed.indexed) ...[
                 if (index > 0) Divider(height: 16, color: palette.line),
-                Text('${shortTime(report.at)}  ${report.by}', style: small),
+                _NoteHead(at: report.at, by: report.by),
                 const SizedBox(height: 2),
                 Answer(text: report.text, style: soft, gap: 0),
               ],
             ])),
       const _Heading('记录'),
       _Box(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        for (final entry in task.log.reversed)
-          Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Text.rich(TextSpan(children: [
-            TextSpan(text: '${shortTime(entry.at)}  ', style: small),
-            TextSpan(text: '${entry.by}  ', style: small.copyWith(color: palette.text2, fontWeight: FontWeight.w600)),
-            TextSpan(text: entry.text, style: TextStyle(fontSize: 13.5, color: palette.text2)),
-          ]))),
+        for (final (index, entry) in task.log.reversed.indexed) ...[
+          if (index > 0) Divider(height: 12, color: palette.line),
+          _NoteHead(at: entry.at, by: entry.by),
+          Text(entry.text, style: TextStyle(fontSize: 13.5, height: 1.45, color: palette.text2)),
+        ],
       ])),
     ];
   }
@@ -696,6 +695,68 @@ class _Box extends StatelessWidget {
         decoration: BoxDecoration(color: context.palette.surface, borderRadius: BorderRadius.circular(16)),
         child: child,
       );
+}
+
+/// When and by whom, on a line of its own above a report or a log line: a long name is cut, long-press shows it whole.
+class _NoteHead extends StatelessWidget {
+  const _NoteHead({required this.at, required this.by});
+  final DateTime at;
+  final String by;
+  @override
+  Widget build(BuildContext context) {
+    final small = _small(context);
+    return Row(children: [
+      Text('${shortTime(at)} · ', style: small.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+      Flexible(child: Tooltip(message: by, triggerMode: TooltipTriggerMode.longPress,
+          child: Text(by, maxLines: 1, overflow: TextOverflow.ellipsis, style: small.copyWith(color: context.palette.text2, fontWeight: FontWeight.w600)))),
+    ]);
+  }
+}
+
+/// A dispatch's brief: one line when it only says the goal again (看原文 shows it), else its first three lines and 展开全部.
+class _Brief extends StatefulWidget {
+  const _Brief({super.key, required this.dispatch});
+  final TaskDispatch dispatch;
+  @override
+  State<_Brief> createState() => _BriefState();
+}
+
+class _BriefState extends State<_Brief> {
+  bool open = false;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final soft = TextStyle(fontSize: 14, height: 1.6, color: palette.text);
+    final link = TextButton.styleFrom(minimumSize: const Size(0, 32), padding: const EdgeInsets.symmetric(horizontal: 4), tapTargetSize: MaterialTapTargetSize.shrinkWrap);
+    final dispatch = widget.dispatch;
+    if (dispatch.briefIsGoal) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(10, 2, 2, 2),
+          decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(8)),
+          child: Row(children: [
+            Expanded(child: Text('交代同目标', style: TextStyle(fontSize: 13.5, color: palette.text2))),
+            TextButton(onPressed: () => setState(() => open = !open), style: link, child: Text(open ? '收起' : '看原文')),
+          ]),
+        ),
+        if (open) Padding(padding: const EdgeInsets.only(top: 6), child: Answer(text: dispatch.brief, style: soft, gap: 0)),
+      ]);
+    }
+    return LayoutBuilder(builder: (context, box) {
+      // The brief as plain text, three lines of it, decides whether it is long; open, it shows as Markdown.
+      final preview = plainLines(dispatch.brief);
+      final painter = TextPainter(text: TextSpan(text: preview, style: soft), maxLines: 3, textDirection: TextDirection.ltr, textScaler: MediaQuery.textScalerOf(context))
+        ..layout(maxWidth: box.maxWidth);
+      final long = painter.didExceedMaxLines;
+      painter.dispose();
+      if (!long) return Answer(text: dispatch.brief, style: soft, gap: 0);
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (open) Answer(text: dispatch.brief, style: soft, gap: 0)
+        else Text(preview, maxLines: 3, overflow: TextOverflow.ellipsis, style: soft),
+        TextButton(onPressed: () => setState(() => open = !open), style: link, child: Text(open ? '收起' : '展开全部')),
+      ]);
+    });
+  }
 }
 
 class _Empty extends StatelessWidget {
@@ -747,8 +808,9 @@ class _DispatchRow extends StatelessWidget {
     final settleable = job != null && job.settleable && !busy;
     final buttonStyle = OutlinedButton.styleFrom(minimumSize: const Size(0, 34), padding: const EdgeInsets.symmetric(horizontal: 14));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      // The name takes what the state leaves; a long one is cut, never pushed to half the width.
       Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-        Flexible(child: Text.rich(TextSpan(children: [
+        Expanded(child: Row(children: [Flexible(child: Text.rich(TextSpan(children: [
           TextSpan(text: dispatch.name, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: palette.text)),
           TextSpan(text: '  ${dispatch.target.kind}', style: small),
         ]), maxLines: 1, overflow: TextOverflow.ellipsis)),
@@ -757,7 +819,8 @@ class _DispatchRow extends StatelessWidget {
           decoration: BoxDecoration(color: palette.accent.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(6)),
           child: Text('独立分支', style: TextStyle(color: palette.accent, fontSize: 12)),
         )),
-        const Spacer(),
+        ])),
+        const SizedBox(width: 8),
         Text(dispatch.state.label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: color)),
       ]),
       const SizedBox(height: 2),
@@ -781,7 +844,7 @@ class _DispatchRow extends StatelessWidget {
         ],
       ],
       const SizedBox(height: 4),
-      Answer(text: dispatch.brief, style: soft, gap: 0),
+      _Brief(key: ValueKey('brief:${dispatch.id}'), dispatch: dispatch),
       if (dispatch.result.isNotEmpty)
         Container(
           margin: const EdgeInsets.only(top: 6),

@@ -156,6 +156,76 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('进展 and 记录 at 320 wide: when · who above the text, a 53-character name cut and shown whole on long-press; a brief that repeats the goal is one line, a long one folds to three', (tester) async {
+    tester.view.physicalSize = const Size(320, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final backend = FakeBackend();
+    const name = 'claude-max-backup-account-zhchxiao123456-proton-me-02';
+    final now = DateTime.now();
+    String ago(int minutes) => now.subtract(Duration(minutes: minutes)).toUtc().toIso8601String();
+    const goal = '只读排查公开 Issues，按作者筛选，逐条给出编号、链接、状态和修法。';
+    final long = List.filled(8, '先改桌面再改手机，改完在五档宽度下截图，贴到交回结果里，不要改别的页面。').join('\n');
+    final task = backend.addTask('长账号', goal: goal, standard: '', dispatches: [
+      {'id': 'd1', 'target': {'kind': 'account', 'project': 'p', 'account': name}, 'name': name, 'brief': '**长账号**\n\n$goal', 'briefIsGoal': true, 'state': 'running', 'at': ago(30)},
+      {'id': 'd2', 'target': {'kind': 'lead'}, 'name': '领航', 'brief': long, 'state': 'running', 'at': ago(20)},
+    ], progress: [{'at': ago(10), 'by': name, 'text': '开始：查 **Issue**'}]);
+    (task['log'] as List).add({'at': ago(5), 'by': name, 'what': '汇报进展：开始：查 Issue'});
+    await pumpApp(tester, backend);
+    await tester.tap(find.byTooltip('任务'));
+    await settle(tester);
+    await tester.tap(find.text('长账号'));
+    await settle(tester, 4);
+
+    // The name: one line, cut, inside the screen, whole on long-press; the text under it gets the full width.
+    final heads = find.byWidgetPredicate((widget) => widget is Tooltip && widget.message == name);
+    expect(heads, findsNWidgets(2), reason: 'one in 进展, one in 记录');
+    for (final head in heads.evaluate()) {
+      final text = find.descendant(of: find.byWidget(head.widget), matching: find.text(name));
+      final paragraph = tester.renderObject<RenderParagraph>(find.descendant(of: text, matching: find.byType(RichText)));
+      expect(paragraph.didExceedMaxLines, isTrue);
+      expect(tester.getTopRight(text).dx, lessThanOrEqualTo(320));
+    }
+    final report = find.text('开始：查 Issue', findRichText: true).first;
+    final when = find.byWidget(heads.evaluate().first.widget);
+    final row = find.ancestor(of: when, matching: find.byType(Row)).first;
+    expect(tester.getTopLeft(report).dx, closeTo(tester.getTopLeft(row).dx, 1), reason: 'the text starts where the line above starts, not after the name');
+    expect(tester.getTopLeft(report).dy, greaterThanOrEqualTo(tester.getBottomLeft(row).dy - 1));
+    await tester.longPress(find.byWidget(heads.evaluate().first.widget));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text(name), findsWidgets);
+    await settle(tester, 2);
+
+    // In 派发 the state sits at the right edge and the name takes the rest of the line.
+    for (final state in find.text('在做').evaluate()) { expect(tester.getTopRight(find.byWidget(state.widget)).dx, greaterThan(270)); }
+    final header = find.textContaining(name, findRichText: true).first;
+    expect(tester.getSize(header).width, greaterThan(150));
+
+    // The brief that only repeats the goal: one line, 看原文 shows it.
+    expect(find.text('交代同目标'), findsOneWidget);
+    expect(find.textContaining('长账号', findRichText: true), findsWidgets);
+    await tester.tap(find.text('看原文'));
+    await settle(tester, 2);
+    expect(find.text('收起'), findsOneWidget);
+    // The long one: three lines, then all of it.
+    final folded = find.text(long);
+    expect(folded, findsOneWidget);
+    expect(tester.renderObject<RenderParagraph>(find.descendant(of: folded, matching: find.byType(RichText))).didExceedMaxLines, isTrue);
+    await tester.tap(find.text('展开全部'));
+    await settle(tester, 2);
+    expect(find.text('展开全部'), findsNothing);
+    expect(find.text(long), findsNothing, reason: 'open, it shows as Markdown');
+    expect(tester.takeException(), isNull);
+    await teardown(tester);
+  });
+
+  test('briefIsGoal parses; a brief as plain text keeps its lines', () {
+    final base = {'id': 'd1', 'target': {'kind': 'lead'}, 'name': '领航', 'brief': 'b', 'state': 'running', 'at': '2026-11-30T08:00:00Z'};
+    expect(TaskDispatch.fromJson({...base, 'briefIsGoal': true}).briefIsGoal, isTrue);
+    expect(TaskDispatch.fromJson(base).briefIsGoal, isFalse, reason: 'an older backend: shown as a brief of its own');
+    expect(plainLines('**改**桌面\n\n- [ ] 手机\n## 测试'), '改桌面\n手机\n测试');
+  });
+
   test('a branch dispatch, its job and what it changed parse; the job says where it stands', () {
     final dispatch = TaskDispatch.fromJson({'id': 'd1', 'target': {'kind': 'account', 'project': 'p', 'account': 'a'}, 'name': 'a', 'brief': 'b', 'state': 'running', 'at': '2026-11-30T08:00:00Z',
       'branch': true, 'branchNote': '项目不是 git 仓库，就在项目目录里做了',
@@ -379,7 +449,8 @@ void main() {
     await settle(tester, 3);
     final dispatch = (backend.tasks!.firstWhere((item) => item['id'] == task['id'])['dispatches'] as List).last as Map;
     expect(calls(backend, 'POST', 'taskboard/${task['id']}/dispatches/${dispatch['id']}/recall'), hasLength(1));
-    expect(find.text('收回了'), findsOneWidget);
+    // The dispatch's state, and the 记录 line saying so.
+    expect(find.text('收回了'), findsNWidgets(2));
     await teardown(tester);
   });
 
