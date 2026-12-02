@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { deviceAllowed } from '../dist/server.js';
-import { briefFor, CHANNEL, checklist, dispatchOfPrompt, projectSummary, readReports, setBox, TaskBoard, tickMatching, writeChannel } from '../dist/taskboard.js';
+import { briefFor, briefIsGoal, CHANNEL, checklist, dispatchOfPrompt, projectSummary, readReports, setBox, TaskBoard, tickMatching, writeChannel } from '../dist/taskboard.js';
 import { environment, lastTurn, until } from './helpers.mjs';
 import { fakeClaude, fakeCodex, jobCodex } from './fakes.mjs';
 
@@ -23,6 +23,19 @@ test('验收标准 is free Markdown; its `- [ ]` lines are the checklist', () =>
   assert.equal(setBox('- [ ] a\n- [ ] b', 1, true), '- [ ] a\n- [x] b');
   assert.equal(setBox('- [x] a', 0, false), '- [ ] a');
   assert.equal(setBox('- [ ] a', 3, true), undefined);
+});
+
+test('a brief that only repeats the goal is marked: the goal itself, or the title in bold and then the goal', () => {
+  const goal = '只读排查 Issues：\n\n- 按作者筛选\n- 给证据';
+  assert.equal(briefIsGoal(goal, goal), true, '领航 hands the goal over as it is');
+  assert.equal(briefIsGoal(goal, '  只读排查 Issues： - 按作者筛选\n\n- 给证据 '), true, 'whitespace does not count');
+  assert.equal(briefIsGoal(goal, '**只读排查 Issues**\n\n' + goal), true, 'what the Apps fill in');
+  assert.equal(briefIsGoal(goal, '**主题里有 * 号**\n' + goal), true);
+  assert.equal(briefIsGoal(goal, goal + '\n\n另外：先别提交'), false, 'something added');
+  assert.equal(briefIsGoal(goal, '**只读排查 Issues**\n\n只看昨天的'), false);
+  assert.equal(briefIsGoal(goal, '**只读排查 Issues**'), false);
+  assert.equal(briefIsGoal('', ''), false, 'no goal, nothing repeated');
+  assert.equal(briefIsGoal(' ', '**标题**'), false);
 });
 
 test('a task: created alone, edited, ticked; the status changes only when picked', () => withBoard(board => {
@@ -173,6 +186,7 @@ test('the task board over HTTP: create, edit, dispatch to an account, reports co
     const dispatch = sent.body.dispatches[0];
     assert.equal(dispatch.state, 'running');
     assert.equal(dispatch.name, 'codex-a');
+    assert.equal(dispatch.briefIsGoal, false);
     assert.ok(dispatch.conversationId);
     assert.equal(sent.body.status, 'doing', 'a dispatch does not move the status');
     const first = await until(() => lastTurn(env, dispatch.conversationId), turn => turn?.prompt, 'the dispatched turn');
@@ -194,6 +208,12 @@ test('the task board over HTTP: create, edit, dispatch to an account, reports co
     const again = await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'conversation', conversationId: dispatch.conversationId }, brief: '再核对一遍' });
     const second = again.body.dispatches[1];
     assert.equal(second.conversationId, dispatch.conversationId);
+    // A brief that only repeats the goal comes marked, worked out against the goal as it is now.
+    const goal = (await env.get('taskboard/' + id)).body.goal;
+    const repeated = await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'conversation', conversationId: dispatch.conversationId }, brief: '**README 截图**\n\n' + goal });
+    assert.equal(repeated.body.dispatches[2].briefIsGoal, true);
+    assert.equal((await env.put('taskboard/' + id, { goal: '只换一张' })).body.dispatches[2].briefIsGoal, false);
+    await env.post('taskboard/' + id + '/dispatches/' + repeated.body.dispatches[2].id + '/recall');
     assert.equal((await env.post('taskboard/' + id + '/dispatches/' + second.id + '/recall')).body.dispatches[1].state, 'recalled');
     assert.equal((await env.del('taskboard/' + id)).status, 409);
     await env.put('taskboard/' + id, { status: 'dropped' });

@@ -50,6 +50,8 @@
   /** Branch work: what each dispatch changed, fetched again when its job's state changes; and whose file list is open. */
   const changes = new Map();
   const openFiles = new Set();
+  /** Dispatches whose brief is shown (看交代), by id; kept across redraws. */
+  const openBriefs = new Set();
   /** Open editors: { taskId, goal?: { node, textarea }, standard?: … }, kept across redraws and remounts. */
   let editors = { taskId: '' };
 
@@ -367,26 +369,39 @@
       } } }, '丢弃') : null;
       const projectId = item.project || CF.findConversation?.(item.conversationId)?.projectId || '';
       const open = item.conversationId ? h('button.btn.ghost.small', { on: { click: () => CF.app.go({ name: 'chat', conversationId: item.conversationId, projectId }) } }, '打开对话') : null;
-      const buttons = [accept, discard, recall, open].filter(Boolean);
+      const briefOpen = openBriefs.has(item.id);
+      const look = h('button.btn.ghost.small', { 'aria-expanded': String(briefOpen), on: { click: () => {
+        if (briefOpen) openBriefs.delete(item.id); else openBriefs.add(item.id);
+        fill();
+      } } }, briefOpen ? '收起交代' : '看交代');
+      const buttons = [accept, discard, recall, look, open].filter(Boolean);
+      const times = when(item.at) + ' 派出' + (item.back ? ' · ' + when(item.back) + ' ' + STATE[item.state] : '');
       return h('div.tb-drow' + (item.branch ? '.branch' : ''), { dataset: { id: item.id } },
-        h('div.tb-drow-l1', h('span.tb-drow-name', item.name), h('span.tb-drow-kind', KIND[item.target?.kind] || ''),
-          item.branch ? h('span.tb-drow-tag', '独立分支') : null, h('span.tb-drow-state.' + item.state, STATE[item.state] || item.state)),
-        h('div.tb-drow-time', when(item.at) + ' 派出' + (item.back ? ' · ' + when(item.back) + ' ' + STATE[item.state] : '')),
+        h('div.tb-drow-l1', h('span.tb-drow-name', { title: item.name }, item.name), h('span.tb-drow-state.' + item.state, STATE[item.state] || item.state)),
+        h('div.tb-drow-time', h('span.tb-drow-kind', KIND[item.target?.kind] || ''), item.branch ? h('span.tb-drow-tag', '独立分支') : null, h('span', times)),
         job ? h('div.tb-drow-job.' + (job.accepting ? 'accepting' : job.phase === 'reviewing' ? 'reviewing' : job.state) + (job.review === 'pass' ? '.pass' : ''), h('span.dot'), jobLine(job), summary) : null,
         fileList,
         item.branchNote ? h('div.tb-drow-note', item.branchNote) : null,
-        markdown(item.brief),
-        item.result ? h('div.tb-result', markdown(item.result)) : null,
-        buttons.length ? h('div.tb-drow-acts', buttons) : null);
+        h('div.tb-drow-acts', buttons),
+        briefOpen ? h('div.tb-drow-brief', item.briefIsGoal ? h('div.tb-drow-same', '交代同目标') : markdown(item.brief)) : null);
     });
   }
 
+  /** When and by whom, on a line of its own above the text; a long name is cut, its whole name on hover. */
+  const lineHead = (at, by, extra) => h('div.tb-line-head', h('span.tb-time', { title: CF.fullTime(at) }, when(at)), h('span.tb-by', { title: by }, by), extra);
+
+  /** 进展: the executors' reports and the results handed back, newest first. */
   function progressList(task) {
-    if (!task.progress.length) return [h('div.tb-blank', task.dispatches.length ? '执行者还没汇报。' : '派出去以后，执行者会在这里汇报进展')];
-    return [...task.progress].reverse().map(item => h('div.tb-line', h('span.tb-time', { title: CF.fullTime(item.at) }, when(item.at)), h('span.tb-by', item.by), h('div.tb-line-text', markdown(item.text))));
+    const back = task.dispatches.filter(item => item.result && item.back).map(item => ({ at: item.back, by: item.name, result: item.result, id: item.id }));
+    const items = [...task.progress.map((item, index) => ({ ...item, index })), ...back]
+      .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0) || (b.index ?? -1) - (a.index ?? -1));
+    if (!items.length) return [h('div.tb-blank', task.dispatches.length ? '执行者还没汇报。' : '派出去以后，执行者会在这里汇报进展')];
+    return items.map(item => item.result
+      ? h('div.tb-line.back', { dataset: { dispatch: item.id } }, lineHead(item.at, item.by, h('span.tb-line-tag', '交回')), h('div.tb-result', markdown(item.result)))
+      : h('div.tb-line', lineHead(item.at, item.by), markdown(item.text)));
   }
 
-  const logList = task => [...task.log].reverse().map(item => h('div.tb-line', h('span.tb-time', { title: CF.fullTime(item.at) }, when(item.at)), h('span.tb-by', item.by), h('span.tb-line-text', item.what)));
+  const logList = task => [...task.log].reverse().map(item => h('div.tb-line.tb-rec', lineHead(item.at, item.by), h('div.tb-line-text', item.what)));
 
   /** The detail's title as tall as its wrapped text. */
   const fitTitle = node => { node.style.height = 'auto'; node.style.height = node.scrollHeight + 'px'; };
@@ -430,11 +445,12 @@
       h('div.tb-label', '主题'),
       h('div.tb-head', title, status),
       meta,
+      // What is read (目标, 验收标准, 进展) in the main column; who is on it and the 记录 in a narrow one beside it.
       h('div.tb-grid',
-        h('div.tb-col', goal.node, standard.node),
-        h('div.tb-col',
+        h('div.tb-col.tb-col-main', goal.node, standard.node,
+          card('progress', '进展', h('span.tb-note', '执行者汇报的和交回的'), progress)),
+        h('div.tb-col.tb-col-side',
           card('dispatches', '派发', send, dispatches),
-          card('progress', '进展', h('span.tb-note', '执行者在做的过程中汇报'), progress),
           card('records', '记录', h('span.tb-note', '自动记下，不能改'), log))));
     return { id, root, title, status, meta, goal, standard, dispatches, progress, log };
   }

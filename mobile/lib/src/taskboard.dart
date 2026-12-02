@@ -129,12 +129,12 @@ class BranchChanges {
 
 class TaskDispatch {
   TaskDispatch({required this.id, required this.target, required this.name, required this.brief, required this.state, required this.at, this.back, this.result = '', this.conversationId = '',
-      this.branch = false, this.branchNote = '', this.job});
+      this.branch = false, this.branchNote = '', this.job, this.briefIsGoal = false});
   factory TaskDispatch.fromJson(Map<String, dynamic> json) => TaskDispatch(
         id: _text(json['id']), target: DispatchTarget.fromJson(asMap(json['target'])), name: _text(json['name']), brief: _text(json['brief']),
         state: DispatchState.parse(_text(json['state'])), at: _time(json['at']), back: json['back'] == null ? null : _time(json['back']),
         result: _text(json['result']), conversationId: _text(json['conversationId']),
-        branch: json['branch'] == true, branchNote: _text(json['branchNote']), job: json['job'] is Map ? DispatchJob.fromJson(asMap(json['job'])) : null);
+        branch: json['branch'] == true, branchNote: _text(json['branchNote']), job: json['job'] is Map ? DispatchJob.fromJson(asMap(json['job'])) : null, briefIsGoal: json['briefIsGoal'] == true);
   final String id, name, brief, result, conversationId;
   final DispatchTarget target;
   final DispatchState state;
@@ -146,6 +146,8 @@ class TaskDispatch {
   /// Why the branch wanted was not opened (the work then ran in the project directory).
   final String branchNote;
   final DispatchJob? job;
+  /// The brief only says the goal again (the backend decides it, for both Apps): one line instead of the goal twice.
+  final bool briefIsGoal;
   bool get running => state == DispatchState.running;
 }
 
@@ -311,11 +313,14 @@ List<({String markdown, int index, bool done, String text})> standardParts(Strin
   return parts;
 }
 
+String _plainLine(String line) =>
+    line.replaceFirst(RegExp(r'^\s*(#{1,6}\s+|>\s?|[-*+]\s+(\[[ xX]\]\s*)?|\d+[.)]\s+)'), '').replaceAll(RegExp(r'[`*]'), '').trim();
+
 /// The first line of some Markdown as plain text, for a list row.
-String firstLine(String markdown) {
-  final line = markdown.split('\n').firstWhere((item) => item.trim().isNotEmpty, orElse: () => '');
-  return line.replaceFirst(RegExp(r'^\s*(#{1,6}\s+|>\s?|[-*+]\s+(\[[ xX]\]\s*)?|\d+[.)]\s+)'), '').replaceAll(RegExp(r'[`*]'), '').trim();
-}
+String firstLine(String markdown) => _plainLine(markdown.split('\n').firstWhere((item) => item.trim().isNotEmpty, orElse: () => ''));
+
+/// Some Markdown as plain text, its non-empty lines kept: the folded preview of a long brief.
+String plainLines(String markdown) => markdown.split('\n').map(_plainLine).where((line) => line.isNotEmpty).join('\n');
 
 /// 「建于」 on a list card, the same rule as the desktop's: today the time, this year the month and day,
 /// earlier the year too. Always the task's createdAt, never when it last changed.

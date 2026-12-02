@@ -281,7 +281,9 @@ function check() {
     await until(() => writes().length === before + 2 && drow('dddddddddd22')?.querySelector('.tb-drow-state')?.textContent === '收回了', 'discard');
     result.discard = writes()[before + 1];
     result.discarded = look('dddddddddd22');
-    result.discardedResult = drow('dddddddddd22').querySelector('.tb-result')?.textContent;
+    // What was handed back is read in 进展, marked 交回, not in the narrow 派发 column.
+    result.discardedResult = $('.tb-card.progress .tb-line.back[data-dispatch="dddddddddd22"] .tb-result')?.textContent;
+    result.discardedInRow = drow('dddddddddd22').querySelector('.tb-result');
 
     // A task still 待开始 shows 进行中 once a dispatch started it; the sheet says so.
     $$('.tb-row').find(node => node.dataset.id === 'aaaaaaaaaa11').click();
@@ -492,6 +494,68 @@ function checkTimes() {
     .finally(() => { document.getElementById('result').textContent = JSON.stringify(result); });
 }
 
+/**
+ * The detail's layout with long content: a 53-character account, a long goal, a brief that only repeats it and one
+ * that does not, results handed back. Measures the columns, the width the text of 进展 gets, and the brief toggle.
+ */
+function checkLayout() {
+  const result = {};
+  const $ = selector => document.querySelector(selector);
+  const $$ = selector => [...document.querySelectorAll(selector)];
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const until = async (test, what) => { for (let i = 0; i < 200; i++) { const value = test(); if (value) return value; await sleep(20); } throw new Error('等不到：' + what); };
+  const box = node => node.getBoundingClientRect();
+  (async () => {
+    const button = await until(() => $$('.rail-btn').find(node => node.getAttribute('aria-label')?.startsWith('任务')), 'rail');
+    const at = minutes => new Date(Date.now() - minutes * 60000).toISOString();
+    const name = 'claude-max-backup-account-zhchxiao123456-proton-me-02';
+    const goal = '只读排查 GitHub 仓库的公开 Issues，按作者筛选，逐条给出编号、链接、当前状态、是否已修、可修性、建议修法和优先级。'.repeat(6);
+    window.BOARD.tasks.unshift({ id: 'aaaaaaaaaa40', title: '很长的任务'.repeat(30), project: 'p', status: 'decide', goal, standard: '', checked: { done: 0, all: 0 },
+      createdAt: at(200), updatedAt: at(1), dispatches: [
+        { id: 'dddddddddd41', target: { kind: 'account', project: 'p', account: name }, name, brief: '**很长的任务**\n\n' + goal, briefIsGoal: true,
+          state: 'returned', at: at(120), back: at(30), result: '卡住：仓库匿名访问返回 404，需要你决定是否用现有登录只读查询。', branch: true },
+        { id: 'dddddddddd42', target: { kind: 'lead' }, name: '领航', brief: '只看**昨天**提交的那批', briefIsGoal: false, state: 'running', at: at(20) },
+      ],
+      progress: [{ at: at(60), by: name, text: '开始：查 beyonai/ByClaw 中 zhchxiao123 的 Issue，'.repeat(3) }, { at: at(10), by: name, text: '后来的一条' }],
+      log: [{ at: at(200), by: '你', what: '建了任务' }, { at: at(120), by: '你', what: '派给 ' + name + '（独立分支）' }] });
+    button.click();
+    await until(() => $('.tb-page'), 'page');
+    $$('.tb-row').find(node => node.dataset.id === 'aaaaaaaaaa40').click();
+    await until(() => $('.tb-drow[data-id="dddddddddd41"]'), 'the long task');
+    await sleep(100);
+    const main = $('.tb-main'), page = $('.tb-page');
+    const mainCol = box($('.tb-col-main')), sideCol = box($('.tb-col-side'));
+    const text = $('.tb-card.progress .tb-line:not(.back) .tb-md');
+    const by = $('.tb-card.progress .tb-by');
+    result.detail = Math.round(main.clientWidth);
+    result.twoColumns = Math.abs(mainCol.top - sideCol.top) < 2 && sideCol.left >= mainCol.right;
+    result.side = Math.round(sideCol.width);
+    result.sideUnder = sideCol.top >= box($('.tb-card.progress')).bottom - 1;
+    result.text = Math.round(box(text).width);
+    result.textShare = Math.round(box(text).width / box($('.tb-card.progress')).width * 100);
+    result.scrollsSideways = main.scrollWidth > main.clientWidth + 1 || page.scrollWidth > page.clientWidth + 1;
+    result.byInside = box(by).right <= box($('.tb-card.progress')).right + 1 && by.title === name;
+    result.byOneLine = Math.round(box(by).height) <= 20;
+    result.nameCut = (node => box(node).right <= box($('.tb-card.dispatches')).right + 1 && Math.round(box(node).height) <= 22 && node.title === name)($('.tb-drow[data-id="dddddddddd41"] .tb-drow-name'));
+    result.progress = $$('.tb-card.progress .tb-line').map(node => (node.classList.contains('back') ? '交回 ' : '') + node.querySelector('.tb-md').textContent.slice(0, 5));
+    // A 记录 line is two short lines: when · who, then what.
+    result.recordHeights = $$('.tb-card.records .tb-line').map(node => Math.round(box(node).height));
+    result.briefShown = $$('.tb-drow-brief').length;
+    const toggle = id => [...$('.tb-drow[data-id="' + id + '"]').querySelectorAll('.btn')].find(node => /交代/.test(node.textContent));
+    toggle('dddddddddd41').click();
+    await until(() => $('.tb-drow[data-id="dddddddddd41"] .tb-drow-brief'), 'brief 41');
+    toggle('dddddddddd42').click();
+    await until(() => $('.tb-drow[data-id="dddddddddd42"] .tb-drow-brief'), 'brief 42');
+    await window.CF.taskboard.refresh(true);
+    result.briefs = ['dddddddddd41', 'dddddddddd42'].map(id => $('.tb-drow[data-id="' + id + '"] .tb-drow-brief')?.textContent ?? null);
+    result.toggleLabel = toggle('dddddddddd41').textContent;
+    toggle('dddddddddd41').click();
+    await until(() => !$('.tb-drow[data-id="dddddddddd41"] .tb-drow-brief'), 'brief 41 closed');
+    result.closed = toggle('dddddddddd41').textContent;
+  })().catch(error => { result.crash = String(error && error.stack || error); })
+    .finally(() => { document.getElementById('result').textContent = JSON.stringify(result); });
+}
+
 function page(dir, run = check, options = {}) {
   const index = readFileSync(join(ui, 'index.html'), 'utf8');
   const csp = /<meta http-equiv="Content-Security-Policy"[^>]*>/.exec(index)[0];
@@ -579,20 +643,21 @@ test('任务 page in a real Chromium: rail count, groups, create, edit, tick, di
     assert.equal(result.stuckRun, 'no status word', 'under 卡住了 the group already says it');
     assert.deepEqual(result.runTag, ['定时跑的']);
 
-    assert.deepEqual(result.passed, { tag: '独立分支', line: '复审通过，等你收下改了 3 个文件 +7 −1', changes: '改了 3 个文件 +7 −1', note: null, buttons: ['收下（合并）', '丢弃', '收回', '打开对话'] });
-    assert.deepEqual(result.waiting, { tag: '独立分支', line: '停下来等你改了 3 个文件 +7 −1', changes: '改了 3 个文件 +7 −1', note: null, buttons: ['收下（合并）', '丢弃', '收回', '打开对话'] });
-    assert.deepEqual(result.noted, { tag: null, line: null, changes: null, note: '这个项目不能开独立分支（不是 git 仓库），直接在项目目录里做', buttons: ['收回'] });
+    assert.deepEqual(result.passed, { tag: '独立分支', line: '复审通过，等你收下改了 3 个文件 +7 −1', changes: '改了 3 个文件 +7 −1', note: null, buttons: ['收下（合并）', '丢弃', '收回', '看交代', '打开对话'] });
+    assert.deepEqual(result.waiting, { tag: '独立分支', line: '停下来等你改了 3 个文件 +7 −1', changes: '改了 3 个文件 +7 −1', note: null, buttons: ['收下（合并）', '丢弃', '收回', '看交代', '打开对话'] });
+    assert.deepEqual(result.noted, { tag: null, line: null, changes: null, note: '这个项目不能开独立分支（不是 git 仓库），直接在项目目录里做', buttons: ['收回', '看交代'] });
     assert.deepEqual(result.files, ['src/port.ts', 'src/server.ts', 'README.md']);
     assert.equal(result.filesKept, 3);
     assert.deepEqual(result.fetchedOnce, ['taskboard/aaaaaaaaaa20/dispatches/dddddddddd21/changes', 'taskboard/aaaaaaaaaa20/dispatches/dddddddddd22/changes']);
     assert.deepEqual(result.accept, { method: 'POST', path: 'taskboard/aaaaaaaaaa20/dispatches/dddddddddd21/accept' });
     assert.equal(result.accepting.line, '正在合并改了 3 个文件 +7 −1');
-    assert.deepEqual(result.accepting.buttons, ['收回', '打开对话']);
+    assert.deepEqual(result.accepting.buttons, ['收回', '看交代', '打开对话']);
     assert.equal(result.confirm.includes('丢掉这次改动？') && result.confirm.includes('分支会删掉，找不回来。'), true);
     assert.equal(result.discardEarly, 1, 'nothing is discarded before the confirmation');
     assert.deepEqual(result.discard, { method: 'POST', path: 'taskboard/aaaaaaaaaa20/dispatches/dddddddddd22/discard' });
-    assert.deepEqual(result.discarded, { tag: '独立分支', line: null, changes: null, note: null, buttons: ['打开对话'] });
+    assert.deepEqual(result.discarded, { tag: '独立分支', line: null, changes: null, note: null, buttons: ['看交代', '打开对话'] });
     assert.equal(result.discardedResult, '改动已丢弃，分支删掉了');
+    assert.equal(result.discardedInRow, null);
     assert.deepEqual(result.opened, { name: 'chat', conversationId: 'c21', projectId: 'p' });
   }
 });
@@ -676,5 +741,27 @@ test('任务 list rows show 「建于」 from createdAt; a long title gives way 
     if (size.startsWith('900')) assert.ok(result.detail.under && result.detail.wide >= 85 && result.detail.lines >= 2, JSON.stringify(result.detail));
     else assert.ok(!result.detail.under, JSON.stringify(result.detail));
     assert.deepEqual(result.saved.body, { title: '第一行 第二行' }, size);
+  }
+});
+
+test('任务 detail with a 53-character account and a long goal: main column + side column, 进展 text at full width, a brief that repeats the goal said in one line', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 240000 }, () => {
+  // Detail widths: about 1294, 840 (just above the switch to one column), 624 and 374.
+  for (const size of ['1920,1000', '1466,900', '1250,800', '1000,800']) {
+    const result = drive(checkLayout, {}, size);
+    const at = size + ' ' + JSON.stringify(result);
+    const wide = result.detail > 824;
+    assert.equal(result.twoColumns, wide, at);
+    if (wide) assert.ok(result.side >= 270 && result.side <= 290, at); else assert.ok(result.sideUnder, at);
+    // The text of a report takes the whole width of its card, never squeezed by the time and the name.
+    assert.ok(result.textShare >= 85 && (result.detail < 600 || result.text >= 300), at);
+    assert.equal(result.scrollsSideways, false, at);
+    assert.ok(result.byInside && result.byOneLine && result.nameCut, at);
+    // Newest first, the result handed back among the reports.
+    assert.deepEqual(result.progress, ['后来的一条', '交回 卡住：仓库', '开始：查 '], at);
+    assert.ok(result.recordHeights.length === 2 && result.recordHeights.every(height => height <= 120), at);
+    assert.equal(result.briefShown, 0, at);
+    assert.deepEqual(result.briefs, ['交代同目标', '只看昨天提交的那批'], at);
+    assert.equal(result.toggleLabel, '收起交代', at);
+    assert.equal(result.closed, '看交代', at);
   }
 });
