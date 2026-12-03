@@ -845,14 +845,17 @@ export class Lead {
    */
   public handed(): Map<string, string> {
     const { dismissed } = this.read();
-    // What waits is said in the card's own words when it has some (领航's plain title, else the start of what it asked):
-    // 「有事要你定」 alone does not tell which of several conversations is about what.
+    return new Map(this.handedOver().filter(ask => dismissed[ask.conversationId] !== ask.key).map(ask => [ask.conversationId, this.waitsFor(ask)] as const));
+  }
+
+  /**
+   * What a card waits for, in its own words when it has some (领航's plain title, else the start of what it asked):
+   * 「有事要你定」 alone does not tell which of several conversations is about what. One wording for every list that names it.
+   */
+  private waitsFor(ask: Ask): string {
     const plain = (value: string): string => value.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*`]/g, '').replace(/\s+/g, ' ').trim();
-    return new Map(this.handedOver().filter(ask => dismissed[ask.conversationId] !== ask.key).map(ask => {
-      const kind = WAITS[ask.kind].replace(/^等你 · /, '');
-      const words = plain(ask.title || (ask.kind === 'finished' || ask.kind === 'question' ? ask.asked : ''));
-      return [ask.conversationId, words ? clip(words, 40) : kind] as const;
-    }));
+    const words = plain(ask.title || (ask.kind === 'finished' || ask.kind === 'question' ? ask.asked : ''));
+    return words ? clip(words, 40) : WAITS[ask.kind].replace(/^等你 · /, '');
   }
 
   /**
@@ -947,7 +950,8 @@ export class Lead {
       const note = TOUCHED[this.touched.get(item.last?.id ?? '') ?? ''] ?? '';
       const row = (status: string, text: string, rank: number, extra: Record<string, unknown> = {}) => [{ rank, id: item.id, name: item.name, projectId: item.projectId, account: item.account, status, note: text, at: running ? '' : at,
         ...(reminder ? { reminder } : {}), ...extra }];
-      if (ask) return row('waiting', WAITS[ask.kind], 0);
+      // The same words the sidebar and the 等你 list say for it.
+      if (ask) return row('waiting', '等你 · ' + this.waitsFor(ask), 0);
       // 停下 ends the turn going on there (`turn`, for turns/<turn>/cancel); asked already, it says so until the turn is over.
       const live = running ? liveTurns.findLast(turn => turn.conversationId === item.id) : undefined;
       if (live?.cancelRequested) return row('running', '正在停下', 1, { turn: live.id, stopping: true });
