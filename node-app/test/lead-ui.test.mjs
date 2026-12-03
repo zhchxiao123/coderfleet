@@ -1072,6 +1072,11 @@ test('every message of the thread says its own time: left-side messages at the r
   assert.deepEqual(time(one({ ...did('d1', 'stop'), at: at('05') })), ['10:05']);
   const receipt = one({ ...did('d2', 'stop'), action: 'start', said: '做一件事', at: at('06') });
   assert.equal(receipt.one('t1').children.at(-1).textContent, '10:06');
+  // A task sent out: one line with the task, the kind of account and the 打法 (never the account's name), and the way to the task.
+  const sent = one({ ...did('d2', 'stop'), action: 'start', said: '任务「分析领航」', at: at('06'), sent: { taskId: 'aaaaaaaaaa01', task: '分析领航', type: 'codex', playbook: '只查不改' } });
+  assert.equal(sent.one('t1').children[1].textContent, '已派出');
+  assert.equal(sent.one('lead-sent').textContent, '任务「分析领航」→ codex · 只查不改');
+  assert.ok(sent.all('what').length === 0 && sent.one('links').textContent.includes('打开任务'));
   assert.deepEqual(one({ id: 'n1', type: 'note', text: '这一轮结束了', at: at('07') }).one('turn-note').children.map(child => child.textContent), ['这一轮结束了', '10:07']);
   const folded = mount(h('div', CF.lead.thread([{ ...seen('s2'), at: at('08') }, { ...did('d3'), at: at('09') }])));
   assert.deepEqual(time(folded), ['10:08 – 10:09']);

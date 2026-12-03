@@ -1,4 +1,5 @@
 // 任务: parsing, the three statuses, the list's groups, the home button without a count, creating, ticking, dispatching, and a refresh that keeps what is typed.
+import 'package:coderfleet_mobile/src/models.dart';
 import 'package:coderfleet_mobile/src/taskboard.dart';
 import 'package:coderfleet_mobile/src/ui/chat_screen.dart';
 import 'package:coderfleet_mobile/src/ui/tasks_screen.dart';
@@ -80,6 +81,11 @@ void main() {
       {'id': 'd8', 'target': {'kind': 'account', 'project': 'p', 'account': 'a'}, 'name': 'a', 'brief': 'b', 'state': 'running', 'at': '2026-11-30T08:00:00Z', 'branch': true, 'job': {'state': 'review', 'review': 'pass'}},
     ]});
     expect((told.turn, told.turnWho), ('等你', 'you'));
+    // 领航's line for a task it sent out: the task, the kind of account and the 打法; one without `sent` has none.
+    LeadItem did(Object? sent) => LeadItem.fromJson({'id': 'd1', 'type': 'did', 'action': 'start', 'sent': sent});
+    expect(did({'taskId': 't9', 'task': '分析领航', 'type': 'codex', 'playbook': '只查不改'}).sent, '任务「分析领航」→ codex · 只查不改');
+    expect(did({'taskId': 't9', 'task': '分析领航', 'type': 'claude', 'playbook': ''}).sent, '任务「分析领航」→ claude');
+    expect(did(null).sent, '');
     expect((told.dispatches[0].standing, told.dispatches[0].playbook), ('核对通过，等你收下', '修 bug'));
     expect(told.dispatches[1].standing, '复审通过，等你收下', reason: 'an older backend: the job\'s own words');
     expect(firstLine(task.lastReport!.text), '做完了');

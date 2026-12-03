@@ -221,17 +221,21 @@
     return node;
   }
 
+  /** A `start` that sent a task out says the task, the kind of account and the 打法 in one line, and opens the task. */
+  const sentLine = item => '任务「' + item.sent.task + '」' + (how => (how ? '→ ' + how : ''))([item.sent.type, item.sent.playbook].filter(Boolean).join(' · '));
+  const openSent = item => CF.app.go({ name: 'tasks', taskId: item.sent.taskId });
   /** 领航 opened a conversation: a receipt, not 领航 speaking. */
   function startRow(item) {
     const open = opened.has(item.id);
     const node = h('div.lead-receipt' + (item.undone ? '.undone' : ''), { dataset: { project: item.projectId } },
       h('div.lead-receipt-body',
-        h('div.t1', h('span.lead-receipt-ic', { 'aria-hidden': 'true' }, CF.icon('compose', 14)), h('b', '已开新对话'), item.undone ? h('span.lead-tag', '已撤回') : null, stamp(item.at)),
-        h('div.t2', ref(item, item.conversation)),
+        h('div.t1', h('span.lead-receipt-ic', { 'aria-hidden': 'true' }, CF.icon('compose', 14)), h('b', item.sent ? '已派出' : '已开新对话'), item.undone ? h('span.lead-tag', '已撤回') : null, stamp(item.at)),
+        item.sent ? h('div.t2.lead-sent', sentLine(item)) : h('div.t2', ref(item, item.conversation)),
         process(item),
-        h('div.what', '交代的事：' + clip(item.said ?? '', 80) + (item.attachments?.length ? '（带了 ' + item.attachments.length + ' 个附件）' : '')),
+        item.sent ? null : h('div.what', '交代的事：' + clip(item.said ?? '', 80) + (item.attachments?.length ? '（带了 ' + item.attachments.length + ' 个附件）' : '')),
         h('div.links',
           item.run ? null : link(open ? '收起' : '依据', () => { open ? opened.delete(item.id) : opened.add(item.id); node.replaceWith(startRow(item)); }),
+          item.sent ? link('打开任务', () => openSent(item)) : null,
           link('打开对话', () => openConversation(item)),
           item.undo ? link('撤回', async () => { await CF.api('POST', 'lead/undo/' + item.id); await CF.lead.refresh(); }) : null),
         open && !item.run ? stored(item) : null));
@@ -243,13 +247,14 @@
     const open = opened.has(item.id);
     const node = h('div.lead-attach.start' + (item.undone ? '.undone' : ''), { dataset: { project: item.projectId } },
       h('div.lead-attach-head',
-        h('span.lead-attach-tag', CF.icon('compose', 13), '已开新对话'),
-        ref(item, item.conversation),
+        h('span.lead-attach-tag', CF.icon('compose', 13), item.sent ? '已派出' : '已开新对话'),
+        item.sent ? h('span.lead-sent', sentLine(item)) : ref(item, item.conversation),
         item.undone ? h('span.lead-tag', '已撤回') : null),
-      h('div.lead-attach-text', clip(item.said ?? '', 140) + (item.attachments?.length ? '（带了 ' + item.attachments.length + ' 个附件）' : '')),
+      item.sent ? null : h('div.lead-attach-text', clip(item.said ?? '', 140) + (item.attachments?.length ? '（带了 ' + item.attachments.length + ' 个附件）' : '')),
       h('div.lead-attach-foot',
         item.run ? null : link(open ? '收起' : '依据', () => { open ? opened.delete(item.id) : opened.add(item.id); node.replaceWith(startAttach(item)); }),
-        link('打开对话', () => openConversation(item)),
+        item.sent ? link('打开任务', () => openSent(item)) : null,
+          link('打开对话', () => openConversation(item)),
         item.undo ? link('撤回', async () => { await CF.api('POST', 'lead/undo/' + item.id); await CF.lead.refresh(); }) : null),
       open && !item.run ? stored(item) : null);
     return node;

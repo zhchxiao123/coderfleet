@@ -1116,6 +1116,7 @@ class _DidRowState extends State<_DidRow> {
         'accept' => ('both', '我收下了，让它合并'),
         'stop' => ('out', '我让它停下了'),
         'send' => ('out', '我替你转了：${_clip(item.said, 80)}${item.attachments.isEmpty ? '' : '（带了 ${item.attachments.length} 个附件）'}'),
+        'start' when item.sent.isNotEmpty => ('out', '派出了${item.sent}'),
         'start' => ('out', '开了这个新对话：${_clip(item.said, 80)}${item.attachments.isEmpty ? '' : '（带了 ${item.attachments.length} 个附件）'}'),
         _ => ('in', item.action),
       };

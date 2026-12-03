@@ -68,6 +68,8 @@ export interface Did extends Base {
   readonly evidence: readonly Evidence[];
   /** Files of the user's it handed over with what it said. */
   readonly attachments?: readonly string[];
+  /** `start` that sent a task out: the task, the kind of account it went to (codex, claude…; never the account's name) and its 打法 ('' when none was picked). */
+  readonly sent?: { readonly taskId: string; readonly task: string; readonly type: string; readonly playbook: string };
   /** Whether it can still be taken back: `stop` ends the turn it started or let go on. */
   readonly undo: '' | 'stop';
   /** The intent it carries out (`Intent.key`); not on lines written before intents were kept. */
@@ -200,13 +202,13 @@ export interface LeadHost {
    * supports it, else in the project's directory (`answer`: told to answer, not change files). `insisted` and no support: nothing
    * is opened. `reason`: why a wanted job could not start.
    */
-  start(projectId: string, account: string, text: string, attachments: readonly string[], mode: Pick<WorkMode, 'job' | 'answer' | 'insisted'>): Promise<{ conversationId: string; turnId: string; job: boolean; reason: string }>;
+  start(projectId: string, account: string, text: string, attachments: readonly string[], mode: Pick<WorkMode, 'job' | 'answer' | 'insisted'>): Promise<{ conversationId: string; turnId: string; job: boolean; reason: string; taskId?: string; task?: string; type?: string }>;
   /**
    * Hands a task of the board on to an account of a project, with a 打法 (playbooks.ts): one given to 领航 to arrange
    * (让领航安排; its own dispatch ends there), or one the user asks it in its thread to send out. 领航 never does the work itself.
    * Returns the name the executor is shown by and the 打法's name.
    */
-  readonly assign?: (taskId: string, projectId: string, account: string, playbook: string, brief: string) => Promise<{ name: string; playbook: string; conversationId: string; turnId: string }>;
+  readonly assign?: (taskId: string, projectId: string, account: string, playbook: string, brief: string) => Promise<{ name: string; playbook: string; type: string; conversationId: string; turnId: string }>;
   /** The 打法 a task can be sent out with: id, name, the kind of work it is for, what it means for the work. */
   readonly playbooks?: () => { id: string; name: string; when: string; says: string }[];
   /** 任务: the user's task board. 领航 creates tasks there, and reports on the ones handed to it; it never sets a status. */
@@ -1735,7 +1737,8 @@ export class Lead {
             catch (error) { throw new LeadError('用账号 ' + account + ' 开对话没成功：' + message(error)); }
             const opened = this.host.conversations().find(item => item.id === started.conversationId) ?? { id: started.conversationId, projectId: project.id, name: fallbackTitle(words_), status: '', attention: false, job: '', account };
             const why = mode.job && !started.job ? '这个项目不能开独立分支（' + started.reason + '），直接在项目目录里做，做完不经核对' : mode.why;
-            this.did(opened, { action: 'start', turnId: started.turnId, asked: '', said: words_, ...(sent.length ? { attachments: sent } : {}), reason: [why, '账号 ' + account, note].filter(Boolean).join('；'), evidence: [], undo: 'stop', intent: key });
+            this.did(opened, { action: 'start', turnId: started.turnId, asked: '', said: words_, ...(sent.length ? { attachments: sent } : {}), reason: [why, '账号 ' + account, note].filter(Boolean).join('；'), evidence: [], undo: 'stop', intent: key,
+              ...(started.taskId ? { sent: { taskId: started.taskId, task: started.task ?? '', type: started.type ?? '', playbook: '' } } : {}) });
           });
           return true;
         }
@@ -1779,7 +1782,8 @@ export class Lead {
             try { sent = await this.host.assign!(task.id, project.id, account, text(input.playbook).trim(), brief); }
             catch (error) { throw new LeadError('没能派给 ' + account + '：' + message(error)); }
             const opened = this.host.conversations().find(item => item.id === sent.conversationId) ?? { id: sent.conversationId, projectId: project.id, name: fallbackTitle(task.title), status: '', attention: false, job: '', account };
-            this.did(opened, { action: 'start', turnId: sent.turnId, asked: '', said: '任务「' + task.title + '」', reason: ['打法「' + sent.playbook + '」', '账号 ' + account, note].filter(Boolean).join('；'), evidence: [], undo: 'stop', intent: key });
+            this.did(opened, { action: 'start', turnId: sent.turnId, asked: '', said: '任务「' + task.title + '」', reason: ['打法「' + sent.playbook + '」', '账号 ' + account, note].filter(Boolean).join('；'), evidence: [], undo: 'stop', intent: key,
+              sent: { taskId: task.id, task: task.title, type: sent.type, playbook: sent.playbook } });
           });
           return true;
         }

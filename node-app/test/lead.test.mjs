@@ -1737,6 +1737,8 @@ test('领航 creates a task the user asks for; one handed to it to arrange it ha
     const did = (await items('did')).at(-1);
     assert.deepEqual([did.action, did.said, did.conversationId], ['start', '任务「设置页加搜索」', out.dispatches[1].conversationId]);
     assert.match(did.reason, /打法「只查不改」；账号 claude-a/);
+    // What the thread shows of it: the task, the kind of account (not its name) and the 打法.
+    assert.deepEqual(did.sent, { taskId: task.id, task: '设置页加搜索', type: 'claude', playbook: '只查不改' });
     assert.ok(!(await items('delivered')).some(item => item.by === '领航'), 'its own hand-on is not announced as a result');
 
     // A 打法 that does not exist: nothing goes out, the task stays with 领航, and it says so.
