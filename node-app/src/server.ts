@@ -1816,7 +1816,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
           const etag = digest(found);
           return etag === since ? undefined : { etag, conversations: found };
         }
-        const ordered = [...found.filter(item => item.attention), ...found.filter(item => !item.attention)];
+        // 轮到谁 first, as the Apps section the list: what waits for the user, then what is at work, then the rest by time.
+        const ordered = [...found.filter(item => item.turn === 'you'), ...found.filter(item => item.turn === 'ai'), ...found.filter(item => !item.turn)];
         const conversations = (limit ? ordered.slice(0, limit) : ordered).map(item => ({ ...item, preview: preview(latest.get(item.id)) }));
         const etag = digest([conversations, found.length]);
         return etag === since ? undefined : { etag, conversations, total: found.length };

@@ -64,11 +64,12 @@ class ModelOption {
 }
 
 class Conversation {
-  Conversation({required this.id, required this.projectId, required this.name, required this.status, required this.attention, required this.updatedAt, required this.turns, this.preview = '', this.account, this.reminder = ''});
+  Conversation({required this.id, required this.projectId, required this.name, required this.status, required this.attention, required this.updatedAt, required this.turns, this.preview = '', this.account, this.reminder = '', this.turn, this.says = ''});
   factory Conversation.fromJson(Map<String, dynamic> json) => Conversation(
         id: _text(json['id']), projectId: _text(json['projectId']), name: _text(json['name']), status: _text(json['status']),
         attention: json['attention'] == true, updatedAt: DateTime.tryParse(_text(json['updatedAt'])) ?? DateTime.fromMillisecondsSinceEpoch(0),
-        turns: json['turns'] is int ? json['turns'] as int : 0, preview: _text(json['preview']), account: json['account'] as String?, reminder: _text(json['reminder']));
+        turns: json['turns'] is int ? json['turns'] as int : 0, preview: _text(json['preview']), account: json['account'] as String?, reminder: _text(json['reminder']),
+        turn: json['turn'] is String ? json['turn'] as String : null, says: _text(json['says']));
   /// `preview`: the line the latest answer ended on ('' while it runs or when there is none).
   final String id, projectId, name, status, preview;
   /// The project's account this conversation uses; '' when the project no longer holds it (null: the backend does not say).
@@ -79,6 +80,18 @@ class Conversation {
   final DateTime updatedAt;
   final int turns;
   bool get busy => status == 'starting' || status == 'running';
+  /// 轮到谁, as the backend says it for every place: `you` (the next move is the user's), `ai` (at work, or 领航 is dealing
+  /// with what it stopped on), '' (at rest); null from a backend that does not say. [says]: what it waits for, in a few words.
+  final String? turn;
+  final String says;
+  /// The next move is the user's: the amber dot and the 等你回 section, here as on the desktop.
+  bool get waits => turn == null ? attention : turn == 'you';
+  /// At work: the blue dot and the 在跑 section.
+  bool get working => turn == null ? !attention && busy : turn == 'ai';
+  /// The words beside the dot ('' at rest).
+  String get standing => waits
+      ? '等你：${says.isNotEmpty ? says : status == 'failed' ? '失败了' : '要你处理'}'
+      : working ? (says.isNotEmpty ? says : '进行中') : '';
 }
 
 enum ToolStatus { running, waiting, completed, failed, denied, interrupted, unknown }
@@ -393,7 +406,7 @@ class LeadRule {
 class LeadView {
   LeadView({
     required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.rules = const [], this.waiting = 0, this.items = const [],
-    this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.run,
+    this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.run, this.waitingList = const [],
   });
   factory LeadView.fromJson(Map<String, dynamic> json) => LeadView(
         configured: json['configured'] == true, enabled: json['enabled'] == true, model: _text(json['model']), problem: _text(json['problem']),
@@ -402,7 +415,8 @@ class LeadView {
         waiting: json['waiting'] is int ? json['waiting'] as int : 0, items: _maps(json['items']).map(LeadItem.fromJson).toList(),
         watching: _maps(json['watching']).map(LeadWatch.fromJson).toList(), rest: json['rest'] is int ? json['rest'] as int : 0,
         working: json['working'] is String ? json['working'] as String : null, draft: _text(json['draft']), step: _text(json['step']),
-        run: json['run'] is String && (json['run'] as String).isNotEmpty ? json['run'] as String : null);
+        run: json['run'] is String && (json['run'] as String).isNotEmpty ? json['run'] as String : null,
+        waitingList: _maps(json['waitingList']).map((item) => (id: _text(item['id']), name: _text(item['name']), projectId: _text(item['projectId']), says: _text(item['says']))).toList());
   /// `configured`: 领航's model can be called; `problem` says why not.
   final bool configured, enabled;
   final String model, problem;
@@ -429,7 +443,11 @@ class LeadView {
           if (item.waiting) item.conversationId.isEmpty ? 'ask:${item.id}' : item.conversationId,
         for (final row in watching)
           if (row.waiting) row.id,
+        for (final row in waitingList) row.id,
       };
+  /// Every conversation whose next move is the user's, as the backend counts them for the sidebar too (with what each
+  /// waits for); empty from a backend that does not say, where the cards and the rows above are all there is.
+  final List<({String id, String name, String projectId, String says})> waitingList;
 }
 
 List<T> parseList<T>(Object? value, T Function(Map<String, dynamic>) parse) => _maps(value).map(parse).toList();

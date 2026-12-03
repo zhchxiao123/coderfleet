@@ -48,9 +48,10 @@ void main() {
     expect(find.text('请帮我梳理一下服务启动流程'), findsOneWidget);
     expect(find.text('修一下登录页的样式'), findsOneWidget);
     // The one waiting for the user leads the list under its own heading; states are written out.
-    expect(find.text('等你处理'), findsOneWidget);
-    expect(find.text('等你确认'), findsOneWidget);
-    expect(find.text('失败'), findsOneWidget);
+    expect(find.text('等你回'), findsOneWidget);
+    expect(find.text('等你：要你处理'), findsOneWidget);
+    // A turn that failed with nothing waiting is not a state of its own: no red dot, no word.
+    expect(find.text('失败'), findsNothing);
     expect(find.text('今天'), findsOneWidget);
 
     await tester.tap(find.text('请帮我梳理一下服务启动流程'));
@@ -69,8 +70,32 @@ void main() {
   testWidgets('a failed turn waiting for the user reads as failed, not as an approval', (tester) async {
     final backend = FakeBackend()..conversation('coderfleet', '诊断网络链路', status: 'failed', attention: true);
     await pumpApp(tester, backend);
-    expect(find.text('失败了 · 等你定'), findsOneWidget);
-    expect(find.text('等你确认'), findsNothing);
+    expect(find.text('等你：失败了'), findsOneWidget);
+    expect(find.text('等你：要你处理'), findsNothing);
+    await teardown(tester);
+  });
+
+  testWidgets('轮到谁 as the backend says it: 等你回 and 在跑 sections, an amber or a blue dot with what it waits for, and nothing at rest whatever the raw fields say', (tester) async {
+    final now = DateTime.now();
+    final backend = FakeBackend();
+    Map<String, dynamic> add(String name, String turn, String says, int minutes, {String status = 'done', bool attention = false}) =>
+        backend.conversation('coderfleet', name, status: status, attention: attention, updatedAt: now.subtract(Duration(minutes: minutes)))..['turn'] = turn..['says'] = says;
+    // In the backend's order: what waits for the user, what is at work, the rest.
+    add('做完等收', 'you', '做完了，等你收下', 9);
+    add('领航交过来的', 'you', '是否推送主分支', 8);
+    add('在跑的', 'ai', '在做', 7, status: 'running');
+    add('领航在处理的', 'ai', '领航在处理', 6, status: 'running', attention: true);
+    add('歇着的', '', '', 5, status: 'failed', attention: true);
+    await pumpApp(tester, backend);
+    for (final label in ['等你回', '在跑', '今天', '等你：做完了，等你收下', '等你：是否推送主分支', '在做', '领航在处理']) {
+      expect(find.text(label), findsOneWidget, reason: label);
+    }
+    double top(String text) => tester.getTopLeft(find.text(text)).dy;
+    expect(top('等你回') < top('做完等收') && top('领航交过来的') < top('在跑') && top('在跑') < top('在跑的') && top('领航在处理的') < top('今天') && top('今天') < top('歇着的'), isTrue);
+    // At rest by the backend's word: no dot and no words, though it failed and its raw flag says it waits.
+    final resting = find.ancestor(of: find.text('歇着的'), matching: find.byType(InkWell)).first;
+    expect(find.descendant(of: resting, matching: find.textContaining('等你')), findsNothing);
+    expect(find.descendant(of: resting, matching: find.textContaining('失败')), findsNothing);
     await teardown(tester);
   });
 

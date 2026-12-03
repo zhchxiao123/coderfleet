@@ -171,8 +171,12 @@ class FakeBackend {
         final found = conversations.where((item) => '${item['name']} ${item['projectId']}'.toLowerCase().contains(q)).toList();
         final etag = 'v$_version-$limit-$q';
         if (request.url.queryParameters['since'] == etag) return _unchanged(request, etag);
-        // Like the backend: the ones waiting for the user first.
-        final ordered = [...found.where((item) => item['attention'] == true), ...found.where((item) => item['attention'] != true)];
+        // Like the backend: 轮到谁 first (what waits for the user, what is at work, the rest) when the conversations say it;
+        // else, as an older backend did, the ones flagged as waiting first.
+        final says = found.any((item) => item.containsKey('turn'));
+        final ordered = says
+            ? [for (final turn in ['you', 'ai', '']) ...found.where((item) => (item['turn'] ?? '') == turn)]
+            : [...found.where((item) => item['attention'] == true), ...found.where((item) => item['attention'] != true)];
         return _json({'etag': etag, 'conversations': ordered.take(limit).toList(), 'total': found.length});
       case ('POST', ['conversations']):
         return _json(conversation(body['projectId'] as String, '新对话', status: '')..addAll({'account': ?body['account']}), 201);

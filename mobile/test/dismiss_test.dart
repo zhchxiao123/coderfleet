@@ -1,4 +1,4 @@
-// 我知道了: a reminder that only tells the user something (a failed turn, a job done) leaves 等你处理 with one tap,
+// 我知道了: a reminder that only tells the user something (a failed turn, a job done) leaves 等你回 with one tap,
 // comes back when something newer happens there, and is never offered on what must be answered.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -20,7 +20,7 @@ void main() {
     backend.conversations.sort((a, b) => (b['updatedAt'] as String).compareTo(a['updatedAt'] as String));
     await pumpApp(tester, backend);
 
-    expect(find.text('等你处理'), findsOneWidget);
+    expect(find.text('等你回'), findsOneWidget);
     // The two reminders have it; the approval does not.
     expect(find.text('我知道了'), findsNWidgets(2));
     Finder row(String name) => find.ancestor(of: find.text(name), matching: find.byType(InkWell)).first;
@@ -29,7 +29,7 @@ void main() {
     expect(find.descendant(of: row('端口做完了'), matching: find.text('我知道了')), findsOneWidget);
     expect(top(tester, '跑挂了的对话'), lessThan(top(tester, '今天')));
 
-    // One tap, no confirmation: it leaves 等你处理 for 今天.
+    // One tap, no confirmation: it leaves 等你回 for 今天.
     await tester.tap(find.descendant(of: row('跑挂了的对话'), matching: find.text('我知道了')));
     await settle(tester);
     final sent = backend.requests.where((item) => item['method'] == 'POST' && item['path'] == 'lead/dismiss').single['body'];
@@ -40,7 +40,7 @@ void main() {
     expect(top(tester, '跑挂了的对话'), greaterThan(top(tester, '今天')));
     expect(top(tester, '要批准推送'), lessThan(top(tester, '今天')));
 
-    // It fails again: back in 等你处理, with the button again.
+    // It fails again: back in 等你回, with the button again.
     failed..['attention'] = true..['reminder'] = 't:2'..['updatedAt'] = DateTime.now().toUtc().toIso8601String();
     backend.changed();
     await settle(tester);

@@ -833,7 +833,14 @@ export class Lead {
    * took with 我去看 (theirs until that conversation moves on). 我知道了 only stops the reminders: it still waits.
    */
   public handed(): Map<string, string> {
-    return new Map(this.handedOver().map(ask => [ask.conversationId, WAITS[ask.kind].replace(/^等你 · /, '')] as const));
+    // What waits is said in the card's own words when it has some (领航's plain title, else the start of what it asked):
+    // 「有事要你定」 alone does not tell which of several conversations is about what.
+    const plain = (value: string): string => value.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*`]/g, '').replace(/\s+/g, ' ').trim();
+    return new Map(this.handedOver().map(ask => {
+      const kind = WAITS[ask.kind].replace(/^等你 · /, '');
+      const words = plain(ask.title || (ask.kind === 'finished' || ask.kind === 'question' ? ask.asked : ''));
+      return [ask.conversationId, words ? clip(words, 40) : kind] as const;
+    }));
   }
 
   /**
