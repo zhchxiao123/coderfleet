@@ -1628,6 +1628,12 @@ input[type=time], input[type=number] {
 .tb-row-time { flex: none; color: var(--text-3); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tb-turn { flex: none; font-size: 11.5px; border-radius: 5px; padding: 0 6px; color: var(--text-2); background: var(--fill); white-space: nowrap; }
 .tb-turn.you { color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); font-weight: 600; }
+.tb-turn.blocked { color: var(--text-3); background: none; box-shadow: inset 0 0 0 1px var(--line-strong); }
+.tb-wait.blocked { color: var(--amber); }
+.tb-kid { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 8px; border: 0; border-radius: 7px; background: none; text-align: left; font-size: 13px; color: var(--text); }
+.tb-kid:hover { background: var(--hover); }
+.tb-kid.done .tb-kid-title { color: var(--text-3); }
+.tb-kid-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tb-turn.check { color: var(--accent); background: var(--accent-soft); }
 .tb-disp { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--accent); background: var(--accent-soft); border-radius: 5px; padding: 0 6px; }
 .tb-empty { padding: 24px 12px; color: var(--text-3); font-size: 13px; text-align: center; }

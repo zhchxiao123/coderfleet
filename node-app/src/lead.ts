@@ -568,7 +568,8 @@ const TASK_TOOLS = [
   tool('read_task', '读一个任务：目标、验收标准、交代、最近的进展。', { task: { ...str, description: '任务 ID' } }),
   tool('create_task', '用户让你建任务时，在任务面板上建一个。目标、验收标准用 Markdown 写；验收标准一条一行，写成「- [ ] 某件事」。', {
     title: { ...str, description: '主题，一行' }, goal: { ...str, description: '目标：要做成什么样（Markdown）' },
-    standard: { ...str, description: '验收标准（Markdown，每条一行「- [ ] …」）；不写就用默认的两条' }, project: { ...str, description: '项目名，可不填' } }, ['title']),
+    standard: { ...str, description: '验收标准（Markdown，每条一行「- [ ] …」）；不写就用默认的两条' }, project: { ...str, description: '项目名，可不填' },
+    parent: { ...str, description: '它是哪个任务的一部分：那个任务的 ID；没有就不填' }, blocked_by: { type: 'array', items: str, description: '要等哪些任务结束才能开始：它们的 ID；没有就不填' } }, ['title']),
   tool('assign_task', '把任务面板上的一个任务派出去：交给你安排的任务，或用户让你派发的任务。挑一个项目里的账号和一种打法（见「打法」一节，按活的性质挑，不用问用户选哪个）；你自己不做这件活。项目对不上才用 ask_user 问用户。', {
     task: { ...str, description: '任务 ID' }, project: { ...str, description: '项目名，必须是列出的之一；任务自己写了项目就用它' }, account: { ...str, description: '项目里的账号名；不写就用项目默认' },
     playbook: { ...str, description: '打法的 ID，必须是「打法」一节列出的之一：按这件活的性质挑' }, brief: { ...str, description: '给执行者的交代；不写就用任务的主题和目标' } }, ['task', 'project', 'playbook']),
@@ -1430,7 +1431,8 @@ export class Lead {
     if (call.name === 'list_tasks' && this.host.tasks) return this.host.tasks.list().map(task => {
       const { done, all } = checklist(task.standard);
       const mine = task.dispatches.find(item => item.target.kind === 'lead' && item.state === 'running');
-      return '- ' + task.id + '「' + task.title + '」' + STATUS_LABEL[task.status] + (all ? '，验收 ' + done + '/' + all : '') + (mine ? '，派给了你' : '');
+      return '- ' + task.id + '「' + task.title + '」' + STATUS_LABEL[task.status] + (all ? '，验收 ' + done + '/' + all : '') + (mine ? '，派给了你' : '')
+        + (task.parent ? '，属于 ' + task.parent : '') + (task.blockedBy?.length ? '，要等 ' + task.blockedBy.join('、') + ' 结束' : '');
     }).join('\n') || '（还没有任务）';
     if (call.name === 'read_task' && this.host.tasks) {
       const task = this.host.tasks.get(text(call.input.task));
@@ -1615,7 +1617,8 @@ export class Lead {
   /** 任务 tools: create one the user asked for; hand back one it was asked to arrange and cannot. Never a status. (Arranging one: assign_task.) */
   private taskAct(board: TaskBoard, name: string, input: Record<string, unknown>): void {
     if (name === 'create_task') {
-      board.create({ title: text(input.title), project: text(input.project), goal: text(input.goal), ...(text(input.standard).trim() ? { standard: text(input.standard) } : {}), by: '领航' });
+      board.create({ title: text(input.title), project: text(input.project), goal: text(input.goal), ...(text(input.standard).trim() ? { standard: text(input.standard) } : {}), by: '领航',
+        ...(text(input.parent) ? { parent: text(input.parent) } : {}), ...(Array.isArray(input.blocked_by) && input.blocked_by.length ? { blockedBy: input.blocked_by.map(item => text(item)) } : {}) });
       return;
     }
     const task = board.get(text(input.task));

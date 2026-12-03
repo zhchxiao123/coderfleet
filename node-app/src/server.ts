@@ -26,7 +26,7 @@ import { ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink,
 import { fallbackTitle, Titles } from './titles.js';
 import { playbooks, playbookSays, playbookSource } from './playbooks.js';
 import { SKILL_TYPES, syncSkills } from './skills.js';
-import { applyLine, briefFor, briefIsGoal, reviewItems, taskReviewFeedback, dispatchOfPrompt, checklist, lineWords, projectSummary, readReports, snapshot, standOf, turnOf, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
+import { applyLine, briefFor, briefIsGoal, reviewItems, taskReviewFeedback, dispatchOfPrompt, checklist, lineWords, projectSummary, ensureChannel, readBoard, readReports, snapshot, standOf, turnOf, blockersOf, boardOrder, writeBoard, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile, type Preview } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
@@ -692,6 +692,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     try { await assertContainer(config.dockerPath, target); }
     catch (error) { throw new HttpError(409, message(error)); }
     bundledSkills(target);
+    try { ensureChannel(target.path); } catch (error) { console.error('Task channel not set up in', target.name + ':', message(error)); }
     // Re-read after the await: the check and the save below run without yielding.
     const turns = turnsOf(conversation.id);
     // A job's turns run in its worktree, without asking for each tool. Once it is closed the
@@ -1047,8 +1048,16 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     return task;
   };
   /** A task for the App and the phone: the checklist counted, report offsets left out, each brief marked when it only repeats the goal. */
-  const taskView = (task: Task): Record<string, unknown> => {
+  /** Every task by its id, for what a task's view says of the others (its parent, children and blockers). */
+  const taskIndex = (): Map<string, Task> => new Map(taskboard.list().map(item => [item.id, item] as const));
+  const taskView = (task: Task, all: ReadonlyMap<string, Task> = taskIndex()): Record<string, unknown> => {
     const leadOn = lead.on();
+    // A spec and its tickets, and what stands in a task's way: named here once for both Apps.
+    const parent = task.parent ? all.get(task.parent) : undefined;
+    const children = [...all.values()].filter(item => item.parent === task.id).sort(boardOrder)
+      .map(item => ({ id: item.id, title: item.title, status: item.status, blocked: blockersOf(item, all).length > 0, checked: (({ done, all: total }) => ({ done, all: total }))(checklist(item.standard)) }));
+    const links = { ...(parent ? { parentTitle: parent.title } : {}), ...(children.length ? { children } : {}),
+      ...(task.blockedBy?.length ? { blockers: task.blockedBy.flatMap(id => { const found = all.get(id); return found ? [{ id, title: found.title, status: found.status }] : []; }), blocked: blockersOf(task, all).length > 0 } : {}) };
     const dispatches = task.dispatches.map(({ read: _read, seen: _seen, stopping: _stopping, ...fields }) => {
       const item = { ...fields, briefIsGoal: briefIsGoal(task.goal, fields.brief) };
       const found = dispatchJob(item as Dispatch);
@@ -1058,7 +1067,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return { ...item, ...(job ? { job } : {}), ...(stand ? { stand } : {}) };
     });
     const turn = task.status === 'done' ? undefined : turnOf(dispatches.map(item => item.stand), leadOn);
-    return { ...task, checked: (({ done, all }) => ({ done, all }))(checklist(task.standard)), dispatches, ...(turn ? { turn } : {}) };
+    return { ...task, checked: (({ done, all: total }) => ({ done, all: total }))(checklist(task.standard)), dispatches, ...(turn ? { turn } : {}), ...links };
   };
   /** Whom a task can be handed to: 领航 (when it is on), an account of a project, or a conversation. */
   const dispatchTargets = (): Record<string, unknown> => ({
@@ -1079,8 +1088,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    * then another look reviews it, and the user accepts (merge) or discards it — the machinery 做完为止 was.
    * A project that cannot have a branch gets the work in its directory, and the dispatch says why.
    */
-  const dispatchTask = async (id: string, target: Target, brief: string, options: { branch?: boolean; playbook?: string; by?: string; answer?: boolean; auto?: boolean; images?: string[] } = {}): Promise<{ task: Task; dispatch: Dispatch; turnId: string; branchReason?: string }> => {
+  const dispatchTask = async (id: string, target: Target, brief: string, options: { branch?: boolean; playbook?: string; by?: string; answer?: boolean; auto?: boolean; images?: string[]; force?: boolean } = {}): Promise<{ task: Task; dispatch: Dispatch; turnId: string; branchReason?: string }> => {
     const task = taskOf(id);
+    // A spec is worked through its tickets; a ticket waits for what blocks it unless the user says to go ahead (`force`).
+    const index = taskIndex();
+    if ([...index.values()].some(item => item.parent === task.id)) throw new HttpError(409, '它下面有子任务：派它下面的任务，不派它自己');
+    const waits = blockersOf(task, index);
+    if (waits.length && !options.force) throw new HttpError(409, '它还被挡着，要等这些任务结束：' + waits.map(item => '「' + item.title + '」').join('、'));
     // The 打法 decides whether the work gets a branch and an independent check; without one (领航's and 定时's own choice of
     // branch, an older App) the caller says whether it wants a branch, and branch work is checked.
     const source = skillSource();
@@ -1237,7 +1251,26 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     catch (error) { console.error('Task reports not applied:', task.id, dispatch.id, why, message(error)); }
   };
   /** Executors in containers write reports into their project; new complete lines are applied to their dispatch. */
+  /**
+   * `board create` lines agents wrote in a project's task channel become tasks of that project, each once; what cannot
+   * be made (a number taken, a parent that is not there) is logged and skipped. Then the project's tasks are written
+   * back where `board list` / `board show` read them.
+   */
+  const syncBoards = (): void => {
+    let index = taskIndex();
+    for (const item of readWorkspace(workspace).projects) {
+      const from = taskboard.boardRead(item.name);
+      const { lines, next } = readBoard(item.path, from);
+      for (const line of lines) {
+        try { taskboard.create({ id: line.id, title: line.title, project: item.name, goal: line.goal, ...(line.standard === undefined ? {} : { standard: line.standard }), by: '对话', ...(line.parent ? { parent: line.parent } : {}), blockedBy: line.blockedBy }); }
+        catch (error) { console.error('Task not created from', item.name + ':', line.title, message(error)); }
+      }
+      if (next !== from) { taskboard.setBoardRead(item.name, next); index = taskIndex(); }
+      try { writeBoard(item.path, item.name, index); } catch (error) { console.error('Board not written into', item.name + ':', message(error)); }
+    }
+  };
   const syncTaskReports = (): void => {
+    syncBoards();
     for (const task of taskboard.list()) {
       // Before tasks ended by themselves: branch work handed back while its branch stayed open is followed again,
       // and a task left 进行中 after its work was handed back ends (unless the user picked its status since).
@@ -1922,12 +1955,14 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     ['GET', /^taskboard$/, async () => {
       const tasks = taskboard.list();
       const { projects, none } = projectSummary(tasks, readWorkspace(workspace).projects.map(item => item.name));
-      return { tasks: tasks.map(taskView), targets: dispatchTargets(), playbooks: playbookList(), projects, noProject: none };
+      const all = new Map(tasks.map(item => [item.id, item] as const));
+      return { tasks: tasks.map(item => taskView(item, all)), targets: dispatchTargets(), playbooks: playbookList(), projects, noProject: none };
     }],
     // { title, project?, goal?, standard? }
     ['POST', /^taskboard$/, async request => {
       const input = await body(request);
-      return taskView(taskCall(() => taskboard.create({ title: text(input.title), project: text(input.project), goal: text(input.goal), ...(typeof input.standard === 'string' ? { standard: input.standard } : {}) })));
+      return taskView(taskCall(() => taskboard.create({ title: text(input.title), project: text(input.project), goal: text(input.goal), ...(typeof input.standard === 'string' ? { standard: input.standard } : {}),
+        ...(text(input.parent) ? { parent: text(input.parent) } : {}), ...(Array.isArray(input.blockedBy) ? { blockedBy: input.blockedBy.map(text) } : {}) })));
     }],
     ['GET', /^taskboard\/([a-f0-9]{12})$/, async (_request, [id]) => taskView(taskOf(id))],
     // One of { title } { goal } { standard } { project } { status } at a time.
@@ -1941,6 +1976,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         if (typeof input.goal === 'string') return taskboard.setText(task.id, 'goal', input.goal);
         if (typeof input.standard === 'string') return taskboard.setText(task.id, 'standard', input.standard);
         if (typeof input.project === 'string') return taskboard.setProject(task.id, input.project);
+        // { parent: id | '' } and / or { blockedBy: ids }: what it is a part of, and what it waits for.
+        if (typeof input.parent === 'string' || Array.isArray(input.blockedBy)) return taskboard.setLinks(task.id, { ...(typeof input.parent === 'string' ? { parent: input.parent } : {}), ...(Array.isArray(input.blockedBy) ? { blockedBy: input.blockedBy.map(text) } : {}) });
         // Older Apps may still send 等你决定 / 卡住了 / 已完成 / 已放弃: read as 进行中 / 结束.
         const status = statusOf(input.status);
         if (status) return taskboard.setStatus(task.id, status);
@@ -1957,7 +1994,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // { target: { kind: 'lead' } | { kind: 'account', project, account } | { kind: 'conversation', conversationId }, brief, playbook? }
     ['POST', /^taskboard\/([a-f0-9]{12})\/dispatch$/, async (request, [id]) => {
       const input = await body(request);
-      return taskView((await dispatchTask(taskOf(id).id, parseTarget(input.target), text(input.brief), { branch: input.branch === true, ...(text(input.playbook) ? { playbook: text(input.playbook) } : {}) })).task);
+      return taskView((await dispatchTask(taskOf(id).id, parseTarget(input.target), text(input.brief), { branch: input.branch === true, force: input.force === true, ...(text(input.playbook) ? { playbook: text(input.playbook) } : {}) })).task);
     }],
     ['POST', /^taskboard\/([a-f0-9]{12})\/dispatches\/([a-f0-9]{12})\/recall$/, async (_request, [id, dispatch]) => {
       const task = taskOf(id);

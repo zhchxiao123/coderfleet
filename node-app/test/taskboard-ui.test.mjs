@@ -840,3 +840,67 @@ test('任务 detail with a 53-character account and a long goal: main column + s
     assert.equal(result.closed, '看交代', at);
   }
 });
+
+/** Runs in the page: a spec with two tickets, the second waiting for the first. */
+function checkLinks() {
+  const result = {};
+  const $ = selector => document.querySelector(selector);
+  const $$ = selector => [...document.querySelectorAll(selector)];
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const until = async (test, what) => { for (let i = 0; i < 200; i++) { const value = test(); if (value) return value; await sleep(20); } throw new Error('等不到：' + what); };
+  (async () => {
+    const button = await until(() => $$('.rail-btn').find(node => node.getAttribute('aria-label')?.startsWith('任务')), 'rail');
+    const at = minutes => new Date(Date.now() - minutes * 60000).toISOString();
+    const base = { project: 'p', goal: '', standard: '', checked: { done: 0, all: 0 }, dispatches: [], progress: [], log: [{ at: at(9), by: '你', what: '建了任务' }], createdAt: at(9), updatedAt: at(1) };
+    window.BOARD.tasks.unshift(
+      { ...base, id: 'aaaaaaaaaa50', title: '提速', status: 'doing', children: [
+        { id: 'aaaaaaaaaa51', title: '加缓存', status: 'done', blocked: false, checked: { done: 2, all: 2 } },
+        { id: 'aaaaaaaaaa52', title: '删旧路径', status: 'todo', blocked: true, checked: { done: 0, all: 1 } }] },
+      { ...base, id: 'aaaaaaaaaa51', title: '加缓存', status: 'done', parent: 'aaaaaaaaaa50', parentTitle: '提速' },
+      { ...base, id: 'aaaaaaaaaa53', title: '迁移调用方', status: 'todo' },
+      { ...base, id: 'aaaaaaaaaa52', title: '删旧路径', status: 'todo', parent: 'aaaaaaaaaa50', parentTitle: '提速', blocked: true,
+        blockers: [{ id: 'aaaaaaaaaa53', title: '迁移调用方', status: 'todo' }, { id: 'aaaaaaaaaa51', title: '加缓存', status: 'done' }] });
+    button.click();
+    await until(() => $('.tb-page'), 'page');
+    const row = id => $$('.tb-row').find(node => node.dataset.id === id);
+    row('aaaaaaaaaa50').click();
+    await until(() => $('.tb-card.children:not([hidden]) .tb-kid'), 'the spec');
+    result.kids = [$('.tb-card.children .tb-note').textContent, ...$$('.tb-kid').map(node => node.textContent)];
+    result.blockedRow = row('aaaaaaaaaa52').querySelector('.tb-turn.blocked')?.textContent;
+    // A ticket of it opens from the list of tickets; its meta says what it is part of and what it waits for.
+    $$('.tb-kid')[1].click();
+    await until(() => $('.tb-wait.blocked'), 'the ticket');
+    result.meta = [$('.tb-parent').textContent, $('.tb-wait').textContent, $('.tb-wait').title, $('.tb-card.children').hidden];
+    const writes = () => window.CALLS.filter(call => call.method !== 'GET');
+    // Picking a task it waits for a second time takes it off the list.
+    $('.tb-wait').click();
+    const item = label => $$('.picker-item').find(node => node.textContent.includes(label));
+    await until(() => item('迁移调用方') || item('加缓存'), 'picker');
+    result.picked = $$('.picker-item.selected').map(node => node.textContent);
+    item('加缓存').click();
+    await until(() => writes().length === 1, 'blockers saved');
+    // Dispatching it asks first, and goes with `force` once the user says so.
+    $('.tb-card.dispatches .btn').click();
+    const sheet = await until(() => $('dialog.sheet[open]'), 'dispatch sheet');
+    [...sheet.querySelectorAll('.tb-who-row')][1].click();
+    [...sheet.querySelectorAll('.sheet-foot .btn')].find(node => node.textContent === '派出去').click();
+    const ask = await until(() => $$('dialog.sheet[open]').find(node => node.textContent.includes('它还被挡着')), 'confirm');
+    result.ask = ask.querySelector('p').textContent;
+    [...ask.querySelectorAll('.btn')].find(node => node.textContent === '仍然派').click();
+    await until(() => writes().length === 2, 'dispatched');
+    result.writes = writes();
+  })().catch(error => { result.crash = String(error && error.stack || error); }).finally(() => {
+    document.getElementById('result').textContent = JSON.stringify(result);
+  });
+}
+
+test('任务 page: a spec lists its tickets, a ticket says what it is part of and what blocks it, both are picked from the tasks, and a blocked one is dispatched only after asking', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, () => {
+  const result = drive(checkLinks, {});
+  assert.deepEqual(result.kids, ['1 / 2 结束', '加缓存2/2结束', '删旧路径被挡着0/1待开始']);
+  assert.equal(result.blockedRow, '被挡着');
+  assert.deepEqual(result.meta, ['属于：提速', '被挡着：要等 迁移调用方', '迁移调用方、加缓存（已结束）', true]);
+  assert.equal(result.picked.length, 2);
+  assert.equal(result.ask, '要等这些任务结束：「迁移调用方」。现在就派？');
+  assert.deepEqual(result.writes.map(call => [call.method, call.path, call.body.blockedBy ?? call.body.parent ?? call.body.force]),
+    [['PUT', 'taskboard/aaaaaaaaaa52', ['aaaaaaaaaa53']], ['POST', 'taskboard/aaaaaaaaaa52/dispatch', true]]);
+});

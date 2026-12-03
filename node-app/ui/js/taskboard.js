@@ -169,6 +169,7 @@
       inRuns(task) ? h('span.tb-row-st.' + task.status, STATUS[task.status]) : null),
     h('span.tb-row-l2',
       last ? h('span.tb-row-what', plain(last.text)) : h('span.tb-row-what.none', '还没有进展'),
+      task.blocked ? h('span.tb-turn.blocked', { title: '要等别的任务结束' }, '被挡着') : null,
       turnChip(task),
       doing ? h('span.tb-disp', '派给 ' + doing.name) : null));
   }
@@ -443,6 +444,8 @@
     const dispatches = h('div.tb-card-body');
     const progress = h('div.tb-card-body');
     const log = h('div.tb-card-body');
+    // A spec's tickets: shown only when the task has some.
+    const children = h('section.tb-card.children', { hidden: true });
     const card = (cls, label, extra, body) => h('section.tb-card.' + cls, h('div.tb-card-head', h('h3', label), h('span.spacer'), extra), body);
     const root = h('div.tb-page',
       h('div.tb-label', '主题'),
@@ -450,12 +453,12 @@
       meta,
       // What is read (目标, 验收标准, 进展) in the main column; who is on it and the 记录 in a narrow one beside it.
       h('div.tb-grid',
-        h('div.tb-col.tb-col-main', goal.node, standard.node,
+        h('div.tb-col.tb-col-main', children, goal.node, standard.node,
           card('progress', '进展', h('span.tb-note', '执行者汇报的和交回的'), progress)),
         h('div.tb-col.tb-col-side',
           card('dispatches', '派发', send, dispatches),
           card('records', '记录', h('span.tb-note', '自动记下，不能改'), log))));
-    return { id, root, title, status, meta, goal, standard, dispatches, progress, log };
+    return { id, root, title, status, meta, children, goal, standard, dispatches, progress, log };
   }
 
   /** Puts the selected task into its page; the title being typed and the open editors stay as they are. */
@@ -467,7 +470,22 @@
     detail.status.replaceChildren(pill(task.status), CF.icon('down', 13));
     const { done, all } = task.checked;
     const projectButton = h('button.tb-project', { title: '放到哪个项目', on: { click: () => projectPicker(projectButton) } }, task.project || '无项目', CF.icon('down', 11));
-    detail.meta.replaceChildren(projectButton,
+    // What it is a part of, and what it waits for: each a button that opens its picker.
+    const parentButton = h('button.tb-project.tb-parent', { title: '它是哪个任务的一部分', on: { click: () => linkPicker(parentButton, 'parent') } },
+      task.parentTitle ? '属于：' + clipTitle(task.parentTitle) : '不属于别的任务', CF.icon('down', 11));
+    const waiting = (task.blockers || []).filter(item => item.status !== 'done');
+    const waitButton = h('button.tb-project.tb-wait' + (task.blocked ? '.blocked' : ''), { title: (task.blockers || []).map(item => item.title + (item.status === 'done' ? '（已结束）' : '')).join('、') || '它要等哪些任务结束才能开始',
+      on: { click: () => linkPicker(waitButton, 'blockedBy') } },
+      waiting.length ? '被挡着：要等 ' + waiting.map(item => clipTitle(item.title)).join('、') : (task.blockers || []).length ? '等的任务都结束了' : '不用等别的任务', CF.icon('down', 11));
+    const kids = task.children || [];
+    detail.children.hidden = !kids.length;
+    detail.children.replaceChildren(...(kids.length ? [
+      h('div.tb-card-head', h('h3', '它下面的任务'), h('span.spacer'), h('span.tb-note', kids.filter(item => item.status === 'done').length + ' / ' + kids.length + ' 结束')),
+      h('div.tb-card-body', kids.map(item => h('button.tb-kid.' + item.status, { dataset: { id: item.id }, on: { click: () => goTask(item.id) } },
+        h('span.tb-kid-title', item.title), item.blocked ? h('span.tb-turn.blocked', '被挡着') : null,
+        item.checked.all ? h('span.tb-prog', item.checked.done + '/' + item.checked.all) : null, h('span.tb-row-st.' + item.status, STATUS[item.status])))),
+    ] : []));
+    detail.meta.replaceChildren(projectButton, parentButton, waitButton,
       h('span', { title: '建于 ' + CF.fullTime(task.createdAt) + '，更新于 ' + CF.fullTime(task.updatedAt) }, '建于 ' + when(task.createdAt) + ' · 更新于 ' + when(task.updatedAt)),
       turnChip(task),
       task.source === 'lead' ? h('span.tb-src', '在领航里建的') : null,
@@ -515,6 +533,26 @@
   }
 
   /** 放到哪个项目: 无项目, then every project in the backend's order. Never changes the list's filter. */
+  const clipTitle = value => (value.length > 16 ? value.slice(0, 16) + '…' : value);
+  /** Picks the task's parent (one, or none) or toggles one of the tasks it waits for; the backend refuses what would go in a circle. */
+  function linkPicker(anchor, field) {
+    const task = detail && find(detail.id);
+    if (!task) return;
+    const waits = (task.blockers || []).map(item => item.id);
+    const others = tasks().filter(item => item.id !== task.id).map(item => ({ id: item.id, label: item.title, hint: item.project || '',
+      selected: field === 'parent' ? item.id === task.parent : waits.includes(item.id) }));
+    const none = { id: '', label: field === 'parent' ? '不属于别的任务' : '不用等别的任务', selected: field === 'parent' ? !task.parent : !waits.length };
+    CF.picker(anchor, {
+      title: field === 'parent' ? '它是哪个任务的一部分' : '要等哪些任务结束（点一下加上，再点去掉）', className: '.tb-pick', placeholder: '搜索任务', empty: '没有匹配的任务',
+      items: query => query ? others.filter(item => item.label.toLowerCase().includes(query)) : [none, ...others],
+      onPick: item => {
+        const body = field === 'parent' ? { parent: item.id }
+          : { blockedBy: !item.id ? [] : waits.includes(item.id) ? waits.filter(id => id !== item.id) : [...waits, item.id] };
+        void act(null, () => CF.api('PUT', 'taskboard/' + task.id, body));
+      },
+    });
+  }
+
   function projectPicker(anchor) {
     const task = detail && find(detail.id);
     if (!task) return;
@@ -590,7 +628,10 @@
       if (!brief.value.trim()) { CF.toast('写几句交代'); return; }
       const label = chosen.name || chosen.label;
       void CF.busy(send, async () => {
-        await CF.api('POST', 'taskboard/' + task.id + '/dispatch', { target: chosen.target, brief: brief.value, ...(chosen.target.kind !== 'lead' && book ? { playbook: book.id } : {}) });
+        // Still waiting for other tasks: it goes out only when the user says so here.
+        const waits = (task.blockers || []).filter(item => item.status !== 'done');
+        if (waits.length && !await CF.confirm('它还被挡着', '要等这些任务结束：' + waits.map(item => '「' + item.title + '」').join('、') + '。现在就派？', { label: '仍然派' })) return;
+        await CF.api('POST', 'taskboard/' + task.id + '/dispatch', { target: chosen.target, brief: brief.value, ...(waits.length ? { force: true } : {}), ...(chosen.target.kind !== 'lead' && book ? { playbook: book.id } : {}) });
         sheet.close();
         CF.toast('派给 ' + label + '，负责人还是你');
         await refresh(true);
