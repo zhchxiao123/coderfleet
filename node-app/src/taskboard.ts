@@ -145,7 +145,6 @@ export function blockersOf(task: Pick<Task, 'blockedBy'>, all: ReadonlyMap<strin
   return (task.blockedBy ?? []).flatMap(id => { const found = all.get(id); return found && found.status !== 'done' ? [{ id, title: found.title }] : []; });
 }
 
-/** What a new task's 验收标准 starts with: plain text, edited or deleted freely. */
 /**
  * Files given with a task's 目标 or 验收标准: uploaded first (`POST taskboard/uploads`, kept in the backend's state directory
  * as 领航's are, since a task may have no project), then named by path in the task. A dispatch copies them into the project's
@@ -158,12 +157,25 @@ export const FILE_FIELDS: readonly FileField[] = ['goalFiles', 'standardFiles'];
 export const MAX_TASK_FILES = 20;
 const TASK_FILE = /^\/taskboard\/uploads\/[a-f0-9]{16}[-.][\p{L}\p{N}_.-]{0,120}$/u;
 export const taskUploads = (stateDirectory: string): string => join(stateDirectory, 'taskboard', 'uploads');
+/** Where a project's uploads are, as its container sees them: files given with a message, or handed over from 领航 or a task. */
+export const PROJECT_UPLOADS = '/workspace/.coderfleet-uploads/';
 /** Where a task's file is once a dispatch copied it into a project (container path, the same name). */
-export const fileInProject = (path: string): string => '/workspace/.coderfleet-uploads/' + path.slice(TASK_UPLOADS.length);
+export const fileInProject = (path: string): string => PROJECT_UPLOADS + path.slice(TASK_UPLOADS.length);
+/**
+ * Hands a file kept by the backend (领航's or a task's, in `from`) to a project: copied into its uploads under the same name,
+ * once, so the conversation gets it as a file the user added there. Answers its container path.
+ */
+export function handFile(from: string, file: string, projectPath: string): string {
+  const into = join(projectPath, '.coderfleet-uploads');
+  mkdirSync(into, { recursive: true });
+  if (!existsSync(join(into, file))) copyFileSync(join(from, file), join(into, file));
+  return PROJECT_UPLOADS + file;
+}
 /** A task's files, 目标's first. */
 export const taskFiles = (task: Pick<Task, FileField>): string[] => [...(task.goalFiles ?? []), ...(task.standardFiles ?? [])];
 const fileName = (path: string): string => path.split('/').pop()?.replace(/^[a-f0-9]{16}[-.]/, '') ?? path;
 
+/** What a new task's 验收标准 starts with: plain text, edited or deleted freely. */
 export const DEFAULT_STANDARD = '- [ ] 相关测试都跑过\n- [ ] 桌面端、手机端都看过';
 const MAX_TEXT = 60_000;
 const MAX_TITLE = 200;
@@ -288,7 +300,8 @@ export class TaskBoard {
     const list = [...new Set(value)];
     if (list.length > MAX_TASK_FILES) throw new TaskError('一处最多 ' + MAX_TASK_FILES + ' 个附件');
     for (const item of list) {
-      if (typeof item !== 'string' || !TASK_FILE.test(item) || item.includes('..')) throw new TaskError('附件必须是任务面板上传的文件');
+      // No '/' after the prefix: a name with '..' in it (a..b.pdf) stays in the directory.
+      if (typeof item !== 'string' || !TASK_FILE.test(item)) throw new TaskError('附件必须是任务面板上传的文件');
       if (!existsSync(join(this.uploads, item.slice(TASK_UPLOADS.length)))) throw new TaskError('附件「' + fileName(item) + '」没有传上去（或已不在了），请重新添加');
     }
     return list as string[];
@@ -824,19 +837,13 @@ function fileLines(files: readonly string[] | undefined, where: (path: string) =
 }
 
 /**
- * Copies a task's files into a project's uploads (host path; the same names, so each is copied once) and answers where
- * the executor finds them. A file that is gone is left out; the task still names it and says so on the next save.
+ * Copies a task's files into a project's uploads (host path) and answers where the executor finds them. A file that is gone
+ * is refused by name, never left out quietly: the brief and `show` would name a path that is not there.
  */
 export function copyTaskFiles(projectPath: string, task: Task, uploads: string): string[] {
-  const into = join(projectPath, '.coderfleet-uploads');
-  return taskFiles(task).flatMap(path => {
-    const file = path.slice(TASK_UPLOADS.length);
-    try {
-      mkdirSync(into, { recursive: true });
-      if (!existsSync(join(into, file))) copyFileSync(join(uploads, file), join(into, file));
-      return [fileInProject(path)];
-    } catch { return []; }
-  });
+  const missing = taskFiles(task).filter(path => !existsSync(join(uploads, path.slice(TASK_UPLOADS.length))));
+  if (missing.length) throw new TaskError('附件已不在了：' + missing.map(fileName).join('、') + '。去掉或重新添加后再派');
+  return taskFiles(task).map(path => handFile(uploads, path.slice(TASK_UPLOADS.length), projectPath));
 }
 
 /** Where the 打法 files are for an executor (container path). */

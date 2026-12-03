@@ -1,6 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { randomBytes } from 'node:crypto';
-import { copyFileSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { join, relative } from 'node:path';
 import { Transform } from 'node:stream';
@@ -26,7 +26,7 @@ import { ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink,
 import { fallbackTitle, Titles } from './titles.js';
 import { playbooks, playbookSays, playbookSource } from './playbooks.js';
 import { SKILL_TYPES, syncSkills } from './skills.js';
-import { applyLine, briefFor, briefIsGoal, reviewItems, taskReviewFeedback, dispatchOfPrompt, checklist, lineWords, projectSummary, ensureChannel, readBoard, readReports, snapshot, standOf, turnOf, WHO_LABEL, copyTaskFiles, FILE_FIELDS, TASK_UPLOADS, blockersOf, boardOrder, writeBoard, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
+import { applyLine, briefFor, briefIsGoal, reviewItems, taskReviewFeedback, dispatchOfPrompt, checklist, lineWords, projectSummary, ensureChannel, readBoard, readReports, snapshot, standOf, turnOf, WHO_LABEL, copyTaskFiles, handFile, FILE_FIELDS, TASK_UPLOADS, blockersOf, boardOrder, writeBoard, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile, type Preview } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
@@ -900,13 +900,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    */
   const handOver = (projectId: string, attachments: readonly string[]): string[] => {
     const from = leadUploads(config.stateDirectory);
-    const into = join(project(projectId).path, '.coderfleet-uploads');
-    return attached(attachments, LEAD_UPLOAD_PATH, from, '在领航里').map(path => {
-      const file = path.slice(LEAD_UPLOADS.length);
-      mkdirSync(into, { recursive: true });
-      if (!existsSync(join(into, file))) copyFileSync(join(from, file), join(into, file));
-      return '/workspace/.coderfleet-uploads/' + file;
-    });
+    return attached(attachments, LEAD_UPLOAD_PATH, from, '在领航里').map(path => handFile(from, path.slice(LEAD_UPLOADS.length), project(projectId).path));
   };
   const modelsView = (): Record<string, unknown> => ({
     models: readModels(workspace).map(({ apiKey, ...model }) => ({ ...model, apiKey: apiKey ? SECRET_PLACEHOLDER : '' })),
@@ -1161,7 +1155,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     let turnId = '';
     try {
       // The files of 目标 and 验收标准 go with the brief, as files the user attached in that conversation.
-      const files = writeChannel(project(conversation.projectId).path, saved, dispatch, source, taskboard.uploads);
+      const files = taskCall(() => writeChannel(project(conversation.projectId).path, saved, dispatch, source, taskboard.uploads));
       const last = turnsOf(conversation.id).findLast(turn => !turn.checkRound && !turn.role);
       // A conversation opened for the dispatch runs in auto mode when its account's auto mode still asks before what
       // the fixed rules name (Claude; the machine helper asks for itself); a conversation handed the work keeps its own last choice.

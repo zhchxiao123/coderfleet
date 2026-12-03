@@ -244,6 +244,16 @@ test('files of a task over HTTP: uploaded, saved per part, refused when missing,
     for (const path of [spec.body.path, shot]) assert.ok(existsSync(join(env.project, '.coderfleet-uploads', path.split('/').pop())), path);
     const page = readFileSync(join(env.project, CHANNEL, dispatch.id + '.md'), 'utf8');
     assert.ok(page.includes('- ' + inProject(spec.body.path) + '（需求_说明.md）'), page);
+    // A name with two dots in it uploads and saves like any other.
+    const dotted = (await env.post('taskboard/uploads', { name: 'a..b.pdf', data: Buffer.from('%PDF').toString('base64') })).body.path;
+    assert.equal((await env.put('taskboard/' + id, { goalFiles: [spec.body.path, dotted] })).status, 200);
+    // A file gone from the backend since it was saved: the dispatch is refused by its name, nothing is sent or recorded.
+    rmSync(join(env.root, 'state', 'taskboard', 'uploads', dotted.split('/').pop()));
+    const refused = await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief: '再来' });
+    assert.equal(refused.status, 409);
+    assert.match(refused.body.error, /附件已不在了：a\.\.b\.pdf/);
+    assert.equal((await env.get('taskboard/' + id)).body.dispatches.length, 1);
+    await env.put('taskboard/' + id, { goalFiles: [spec.body.path] });
     // A file added while it runs is copied too, and `show` names it.
     const later = (await env.post('taskboard/uploads', { name: 'later.txt', data: Buffer.from('later').toString('base64') })).body.path;
     await env.put('taskboard/' + id, { standardFiles: [shot, later] });
