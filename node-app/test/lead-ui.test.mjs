@@ -1427,19 +1427,27 @@ test('v2: single-conversation filter (只看它) narrows the thread within the s
   ];
   const shown = visit();
   const shownRows = () => shown.container.all('lead-resolved-row').map(row => row.dataset.ask);
-  assert.deepEqual(shownRows(), ['done1', 'done2']);
+  // A card still waiting is a line in the thread too, where it came up: it says what waits, and opens its card in 等你.
+  assert.deepEqual(shownRows(), ['p1', 'f1', 'done1', 'done2']);
+  const waits = shown.container.all('lead-resolved-row').filter(row => row.classList.contains('waits'));
+  assert.deepEqual(waits.map(row => [row.dataset.ask, row.one('lead-wait-tag').textContent]), [['p1', '⚑ ' + waits[0].one('lead-wait-tag').textContent.slice(2)], ['f1', '! 失败了，等你看']]);
+  assert.equal(shown.container.all('lead-pending-card').length, 0, 'the card itself is not in the thread a second time');
+  waits[0].click();
+  assert.equal(shown.drawer.hidden, false);
+  assert.equal(shown.drawer.dataset.mode, 'pending');
+  shown.container.one('lead-mask').click();
   // Click 只看它 on 对话甲.
   const onlyButtons = shown.container.all('lead-only-btn');
   assert.equal(onlyButtons.length, 2);
   onlyButtons[0].click();
-  assert.deepEqual(shownRows(), ['done1']);
+  assert.deepEqual(shownRows(), ['p1', 'done1']);
   shown.wait().click();
   assert.equal(shown.queueRows().length, 2);
   shown.container.one('lead-mask').click();
   assert.match(shown.container.one('lead-filter-banner').textContent, /正在只看「对话甲」的来往/);
   // Click 恢复看全部.
   shown.container.one('lead-filter-banner').one('btn').click();
-  assert.deepEqual(shownRows(), ['done1', 'done2']);
+  assert.deepEqual(shownRows(), ['p1', 'f1', 'done1', 'done2']);
   assert.equal(shown.container.all('lead-filter-banner').length, 0);
 });
 

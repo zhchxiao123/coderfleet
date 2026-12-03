@@ -434,7 +434,9 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     final rows = <Widget>[
       if (view.items.isEmpty) _hello(palette, view),
       // Waiting cards are available from 等你 in the app bar.
-      ..._thread([...shown.where((item) => !_waits(item))]),
+      // A card still waiting is a line here where it came up (its card opens from that line, or from 等你), so the last line
+      // about a conversation is how it stands now.
+      ..._thread(shown),
       if (view.draft.isNotEmpty) Answer(key: const ValueKey('draft'), text: view.draft, onConversation: openConversation),
       if (status != null) _Working(key: const ValueKey('working'), text: status),
     ].reversed.toList();
@@ -520,7 +522,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           onUndo: () => act(() => widget.client.leadUndo(item.id))),
       'seen' => _quietLine(item, key),
       'delivered' when item.task != null => _Delivered(key: key, item: item, client: widget.client),
-      // Once settled: one flat row that opens the card whole. Waved off and still open: its line, whose bar opens 等你's sheet at it.
+      // Once settled: one flat row that opens the card whole. Still open (waved off or not): its line, whose bar opens 等你's sheet at it.
       'ask' when item.resolved != null => KeyedSubtree(key: key, child: _ResolvedRow(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, colour: _colour(item.projectId),
           chips: _sentChips(item), flash: _flash == item.id, onOpen: () => _openCard(item.id))),
       'ask' => KeyedSubtree(key: key, child: _AskLine(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, flow: _flowIn(item), colour: _colour(item.projectId), files: _turnFiles(item),
@@ -1634,7 +1636,7 @@ class _LeadMark extends StatelessWidget {
   Widget build(BuildContext context) => Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: child);
 }
 
-/// Something 领航 handed to the user that still waits, kept in the thread after it was waved off: whose words they are, a line in
+/// Something 领航 handed to the user that still waits (waved off or not), in the thread where it came up: whose words they are, a line in
 /// 领航's words, and the bar that opens it in 等你's sheet. Nothing is answered here. (Once settled it is a [_ResolvedRow].)
 class _AskLine extends StatelessWidget {
   const _AskLine({super.key, required this.item, required this.flow, required this.colour, required this.onOpen, this.flash = false, this.files});

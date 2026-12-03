@@ -1358,6 +1358,7 @@ input[type=time], input[type=number] {
 .lead-resolved-row .r-how i { flex: none; font-style: normal; font-size: 11.5px; line-height: 18px; padding: 0 6px; border-radius: 5px; background: var(--fill); color: var(--text-2); }
 .lead-resolved-row .r-how b { min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-resolved-row .lead-time { margin-left: auto; padding-left: 8px; }
+.lead-resolved-row.waits .r-sum { flex: 0 1 auto; max-width: none; min-width: 0; color: var(--text); }
 /* What 领航 settled or saw (`.one`: a line of its own) and a folded run of such lines: the same row, opened by a click anywhere on it. */
 .lead-folded { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
 .lead-folded.one { gap: 2px; }
