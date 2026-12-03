@@ -2,8 +2,7 @@
 // 领航: one chat between the user and every conversation it follows. Above it, the conversations
 // being followed, by project (with per-conversation filtering); in it, what 领航 settled or closed
 // elsewhere (consecutive runs folded into one line that says how many), what the user decided (one
-// row each) and what the user tells it. What waits for the user is not in the thread: it stays
-// above the box (the dock), one card open at a time, with a unified right drawer for the whole of it.
+// row each) and what the user tells it. Waiting cards open in the right drawer from 等你 in the bar.
 // The bar says how much 领航 settled today against how much it handed over (the ledger).
 (() => {
   const CF = window.CF;
@@ -22,8 +21,6 @@
   let drawer = '';
   let drawerIndex = 0;
   const panelFolds = new Set();
-  // The card open in the dock, and the cards whose 以后这类直接批 is ticked.
-  let dockFocus = '';
   const ruleChecked = new Set();
   let watching = 0;
   // What the user typed and attached and has not sent yet, per backend: the page is built again on every visit.
@@ -356,7 +353,7 @@
     }));
   }
 
-  // ── The parts of a waiting card that the dock and the drawer show alike ──
+  // ── Actions shared by inline cards and drawer cards ──
   /** The answers a card gives (all but 我去看). */
   const givenOptions = item => item.options.filter(option => option !== MINE);
   /** 领航's view means this answer: it starts with its words. */
@@ -372,8 +369,7 @@
   const ruleTick = item => item.rule && item.kind === 'approval' && !item.resolved ? h('label.lead-dock-rule',
     h('input', { type: 'checkbox', checked: ruleChecked.has(item.id) || null, on: { change: event => {
       event.target.checked ? ruleChecked.add(item.id) : ruleChecked.delete(item.id);
-      // The same card may show in the dock and in the drawer at once: both say the same.
-      renderDock(); renderDrawer();
+      renderDrawer();
     } } }),
     h('span', h('b', '批准时记成规矩，这类以后直接批：'), item.rule)) : null;
   /**
@@ -428,7 +424,7 @@
   }
 
   /**
-   * A card that waits, in the dock (or, waved off with 我知道了, in the thread): what it is in plain words (领航's `title`, else what
+   * An inline card, kept in the thread after 我知道了: what it is in plain words (领航's `title`, else what
    * was asked), 领航's view, why the user is asked, what can be done about it, and what the conversation itself wanted, folded.
    */
   function pendingAskNode(item) {
@@ -543,7 +539,7 @@
     const card = h('div.lead-panel-card',
       h('div.body',
         h('div.head', ref(item, item.conversation), h('span.kind', KINDS[item.kind] || '等你'), h('span.when', item.at ? CF.relative(item.at) : '')),
-        // 领航's plain words lead when it wrote them; what the conversation itself wanted waits folded (它原本要做的), as on the dock's card.
+        // 领航's plain words lead when it wrote them; what the conversation itself wanted waits folded (它原本要做的).
         item.title ? h('div.headline', item.title) : h('div.headline', (LEADS[item.kind] || ''), words(askedOf(item))),
         turnFiles(item),
         why ? h('p.why', h('b', '为什么问你'), '：' + why) : null,
@@ -558,7 +554,7 @@
         h('div.lead-actions', submit, given, followButton(item),
           item.free ? h('button.btn.ghost.small.type', { on: { click: () => startReply(item) } }, '打字回它') : null,
           item.options.includes(MINE) ? h('button.btn.ghost.small', { on: { click: event => answer(event.currentTarget, item, { answer: MINE }) } }, MINE) : null),
-        // Only a card waved off still has a line in the thread to jump to; one that waits stands in the dock.
+        // A card waved off still has a line in the thread to jump to.
         item.dismissed ? h('button.lead-link.jump', { on: { click: () => { closeDrawer(); jumpToAsk(item.id); } } }, '跳到对话里那一句') : null));
     card.dataset.ask = item.id;
     return card;
@@ -702,30 +698,6 @@
     const elsewhere = count(resolvedElsewhere);
     return [approved ? '批了 ' + approved + ' 个操作' : '', answered ? '答了 ' + answered + ' 个提问' : '', closed ? '确认 ' + closed + ' 件做完' : '',
       stopped ? '叫停 ' + stopped + ' 次' : '', elsewhere ? elsewhere + ' 条提醒已在各自对话里处理' : ''].filter(Boolean).join('，');
-  }
-
-  // ── The dock: what waits for the user, above the box, one card open at a time ──
-  // ── The dock: what waits for the user, above the box, one card open at a time ──
-  function renderDock() {
-    if (!parts?.dock) return;
-    const state = view();
-    if (!state) { parts.dock.replaceChildren(); return; }
-    // Narrowed to a project or one conversation, the dock is too.
-    const list = filterItems(waitingAsks(state), state);
-    // Stopped, 领航 follows nothing and has nothing to say here; a card still open (要你看一眼, 确认建项目) stays in the dock all the same.
-    if (!list.length && !state.enabled) { parts.dock.replaceChildren(); return; }
-    if (!list.length) {
-      const running = (state.watching ?? []).filter(item => item.status === 'running').length;
-      parts.dock.replaceChildren(h('div.lead-dock-quiet', h('span.ok', '✓'), '没有要你定的了。' + (running ? running + ' 个对话在跑，' : '') + '有事我叫你。'));
-      return;
-    }
-    if (!list.some(item => item.id === dockFocus)) dockFocus = list[0].id;
-    const current = list.find(item => item.id === dockFocus);
-    parts.dock.replaceChildren(
-      h('div.lead-dock-head', h('b', '等你定 ' + list.length + ' 件'), state.enabled ? h('span', '其余的我都办了') : null),
-      pendingAskNode(current),
-      list.length > 1 ? h('div.lead-dock-rest', list.filter(item => item !== current).map(item => h('button.lead-dq-row', { title: '先定这件', on: { click: () => { dockFocus = item.id; renderDock(); } } },
-        dot(item.projectId), h('span.q', h('b', item.conversation), '：' + clip(summaryOf(item), 60)), h('span.kind', KINDS[item.kind] || '等你'), h('span.when', item.at ? CF.stampTime(item.at) : '')))) : null);
   }
 
   // ── The ledger: what 领航 settled today against what it handed over ──────────
@@ -930,7 +902,6 @@
     const text = JSON.stringify(state);
     if (!force && text === shown) return;
     renderDrawer();
-    renderDock();
     shown = text;
     const { transcript, inner, notice, textarea, watch } = parts;
     watch.replaceChildren(watchPanel(state) ?? '');
@@ -946,7 +917,7 @@
       state.items.length ? null : h('div.lead-hello', h('span.glyph', CF.icon('spark', 22)), h('h2', '领航'),
         h('p', state.enabled ? '现在没有要你定的事。哪个对话停下来等你，我先看；我定不了的，会在这里跟你说。'
           : '你同时开着好几个对话的时候，它替你盯着：能定的小事它定，拿不准的、删除推送这类要紧的，它拿来问你。它自己不改代码。')),
-      // What waits is in the dock, not in the thread.
+      // Waiting cards are accessible from 等你 in the bar.
       ...thread(filtered.filter(item => !(item.type === 'ask' && !item.resolved && !item.dismissed))),
       state.draft ? leadMsg(flow(LEAD, YOU), words(state.draft)) : null,
       state.working !== null && !state.draft ? h('div.running-status', h('span.orb'),
@@ -1018,7 +989,7 @@
     card: drawerBody,
     /** A card that waits, unfolded inside the unified drawer. */
     waitingCard: panelCard,
-    /** A card that waits, as the dock shows it. */
+    /** An inline card, as shown in the thread. */
     pendingCard: pendingAskNode,
     /** What a run of settled lines came to, in a few words. */
     tally,
@@ -1028,7 +999,6 @@
       const transcript = h('div.transcript', inner);
       const notice = h('div.chat-notice');
       const watch = h('div.lead-watch-host');
-      const dock = h('div.lead-dock');
       const PLACEHOLDER = '直接说就行：交代一件事，或者一句话回它问你的几件事…';
       const textarea = h('textarea', { rows: 1, placeholder: PLACEHOLDER, 'aria-label': '给领航的话' });
       const sendButton = h('button.send', { title: '发送', disabled: true }, CF.icon('send', 16));
@@ -1116,8 +1086,8 @@
         if (event.key !== 'Escape' || !drawerMode) return;
         event.stopPropagation();
         closeDrawer();
-      } } }, watch, transcript, h('div.composer-wrap', dock, notice, composer), mask, drawerNode);
-      parts = { transcript, inner, notice, textarea, watch, dock, updateSend, draft, autosize, mask, drawer: drawerNode };
+      } } }, watch, transcript, h('div.composer-wrap', notice, composer), mask, drawerNode);
+      parts = { transcript, inner, notice, textarea, watch, updateSend, draft, autosize, mask, drawer: drawerNode };
       container.replaceChildren(h('div.chat-row', host));
       shown = ''; drawerMode = ''; drawer = ''; onlyConv = '';
       render(true);

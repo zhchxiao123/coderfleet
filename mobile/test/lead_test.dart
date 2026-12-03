@@ -35,6 +35,8 @@ Future<(FakeBackend, Map<String, Map<String, dynamic>>)> openLead(WidgetTester t
 List<Map<String, dynamic>> posts(FakeBackend backend, String path) =>
     backend.requests.where((item) => item['method'] == 'POST' && item['path'] == path).toList();
 
+final waitEntry = find.byKey(const ValueKey('leadWait'));
+
 void main() {
   testWidgets('the list opens 领航: the followed conversations by project, then the thread', (tester) async {
     await openLead(tester);
@@ -56,12 +58,10 @@ void main() {
     expect(find.textContaining('要做的操作我批了：npm test', findRichText: true), findsOneWidget);
     expect(find.textContaining('做完了，我看过，没有留事情给你', findRichText: true), findsOneWidget);
     // What 领航 hands over is a line in its words and a bar that says where it stands; nothing is answered in the thread.
-    // It stands above the box (the dock), not in the thread: a line each for the first two, the rest behind 还有 N 件.
-    expect(find.text('等你定 4 件'), findsOneWidget);
-    expect(find.text('其余的我都办了'), findsOneWidget);
-    expect(find.byKey(const ValueKey('dock:a1')), findsOneWidget);
-    expect(find.byKey(const ValueKey('dock:a2')), findsOneWidget);
-    expect(find.text('还有 2 件'), findsOneWidget);
+    // Waiting items occupy no space until the top entry opens the sheet.
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.byKey(const ValueKey('dock')), findsNothing);
+    expect(find.byKey(const ValueKey('card:a1')), findsNothing);
     expect(find.textContaining('点开处理'), findsNothing);
     expect(find.byKey(const ValueKey('a1')), findsNothing);
     expect(find.byType(FilledButton), findsNothing);
@@ -233,7 +233,8 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, '打字回它'));
     await settle(tester);
     expect(find.byType(BottomSheet), findsNothing);
-    expect(find.widgetWithText(TextField, '回复「补文档」…'), findsOneWidget);
+    final replyBox = find.widgetWithText(TextField, '回复「补文档」…');
+    expect(tester.widget<TextField>(replyBox).focusNode?.hasFocus, isTrue);
     expect(find.textContaining('补文档：文档写到 README 还是 docs/？', findRichText: true), findsOneWidget);
     // An answer needs words.
     await tester.tap(find.text('回它'));
@@ -338,9 +339,9 @@ void main() {
           ]);
       });
       expect(find.textContaining('我替你转了：先别动迁移', findRichText: true), findsOneWidget);
-      expect(find.textContaining('项目 coderfleet', findRichText: true), findsWidgets);
-      await tester.tap(find.byKey(const ValueKey('dock:r1')));
+      await tester.tap(waitEntry);
       await settle(tester);
+      expect(find.text('「项目 coderfleet」'), findsOneWidget);
       await tester.tap(find.widgetWithText(TextButton, '我去看'));
       await settle(tester);
       expect(posts(backend, 'lead/asks/r1').single['body'], {'answer': '我去看'});
@@ -360,7 +361,7 @@ void main() {
             'asked': '要建一个项目，你点「创建」才会建：\n- 项目名：fresh\n- 怎么建：新建空的 Git 仓库\n- 不建远程仓库，不推送', 'why': '建项目会在后端机器上建目录、改项目列表、启动容器，要你本人确认',
             'options': ['创建', '取消']});
       });
-      await tester.tap(find.byKey(const ValueKey('dock:p1')));
+      await tester.tap(waitEntry);
       await settle(tester);
       expect(find.textContaining('不建远程仓库，不推送'), findsWidgets);
       // The name opens nothing: no conversation yet.
@@ -417,8 +418,8 @@ void main() {
 
   testWidgets('a reply to a card can be let go: the box talks to 领航 again', (tester) async {
     final (backend, _) = await openLead(tester);
-    // From the dock above the box: 还有 N 件 opens the sheet, and the card's line there unfolds it.
-    await tester.tap(find.byKey(const ValueKey('dockMore')));
+    // The top entry opens the sheet, and the card's line there unfolds it.
+    await tester.tap(waitEntry);
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('row:a4')));
     await settle(tester);
@@ -457,9 +458,9 @@ void main() {
     await tester.tap(find.byTooltip('跳到那句问话'));
     await settle(tester, 40);
     expect(find.byKey(const ValueKey('old')).hitTestable(), findsOneWidget);
-    // A card that waits has no line in the thread to jump to: it stands above the box, and its sheet offers no jump.
+    // A card that waits has no line in the thread to jump to: its sheet offers no jump.
     expect(find.byKey(const ValueKey('wait')), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('dock:wait')));
+    await tester.tap(waitEntry);
     await settle(tester);
     expect(find.byKey(const ValueKey('card:wait')), findsOneWidget);
     expect(find.text('跳到对话里那一句'), findsNothing);
@@ -481,7 +482,7 @@ void main() {
           ],
           'evidence': <Map<String, dynamic>>[], 'resolved': null});
     });
-    await tester.tap(find.byKey(const ValueKey('dock:a6')));
+    await tester.tap(waitEntry);
     await settle(tester);
     // The card's own answer is kept; no 都按你说的办 while one question has no view.
     expect(find.widgetWithText(TextButton, '我去看'), findsOneWidget);
@@ -538,11 +539,16 @@ void main() {
     expect(find.text('我回它：走跳板'), findsOneWidget);
     expect(find.text('收起'), findsOneWidget);
 
-    // A job's line (in the dock) says what happened, not the words the job was given (the line already names the conversation).
+    // A typed reply names the job's result without repeating the original task.
+    await tester.tap(find.text('等你 2'));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(TextButton, '打字回它'));
+    await settle(tester);
     expect(find.textContaining('做完了（2 个文件，+556 −0），可以合并吗？', findRichText: true), findsOneWidget);
     expect(find.textContaining('交代的原话', findRichText: true), findsNothing);
-    // Its card, and 端口读环境变量, which the list still marks 等你 without one.
-    await tester.tap(find.text('等你 2'));
+    await tester.tap(find.byTooltip('不回这件了'));
+    await tester.pump();
+    await tester.tap(waitEntry);
     await settle(tester);
     await tester.tap(find.widgetWithText(OutlinedButton, '都按你说的办'));
     await settle(tester);
@@ -577,6 +583,10 @@ void main() {
         'quote': '原话', 'why': '', 'lean': '', 'options': ['我去看'], 'free': true, 'evidence': <Map<String, dynamic>>[], 'resolved': null,
       });
     });
+    await tester.tap(waitEntry);
+    await settle(tester);
+    await tester.tap(find.widgetWithText(TextButton, '打字回它'));
+    await settle(tester);
     expect(find.textContaining('conv:'), findsNothing);
     expect(find.textContaining('已交只读结论，问是否按 Orca 调研 方案开工？', findRichText: true), findsOneWidget);
     await teardown(tester);
@@ -664,7 +674,7 @@ void main() {
     await settle(tester);
 
     // The conversation a card is about: from the card whole, which closes on the way.
-    await tester.tap(find.byKey(const ValueKey('dockMore')));
+    await tester.tap(waitEntry);
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('row:a4')));
     await settle(tester);
@@ -1217,10 +1227,7 @@ void main() {
         ..clear()
         ..addAll([approval('p7'), approval('p8')]);
     });
-    // In the dock, each line says the card in 领航's words.
-    expect(find.text('等你定 2 件'), findsOneWidget);
-    expect(find.descendant(of: find.byKey(const ValueKey('dock:p7')), matching: find.textContaining('要给项目装依赖 p7', findRichText: true)), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('dock:p7')));
+    await tester.tap(waitEntry);
     await settle(tester);
     final card = find.byKey(const ValueKey('card:p7'));
     Finder inCard(Finder finder) => find.descendant(of: card, matching: finder);
@@ -1254,9 +1261,9 @@ void main() {
     await settle(tester);
     expect(posts(backend, 'lead/asks/p8').single['body'], {'answer': '批准', 'rule': true});
     expect((backend.lead!['rules'] as List).length, rules + 1);
-    // Nothing waits any more: the sheet is gone, the dock says so, and the thread notes the rule.
+    // Nothing waits any more: the sheet is gone, the top entry says so, and the thread notes the rule.
     expect(find.byType(BottomSheet), findsNothing);
-    expect(find.textContaining('没有要你定的了。'), findsOneWidget);
+    expect(find.text('没有等你的'), findsOneWidget);
     expect(find.text('记下了一条规矩：$rule'), findsOneWidget);
     expect(find.text('已处理 · 你说：批准'), findsOneWidget);
     await teardown(tester);
@@ -1316,31 +1323,26 @@ void main() {
     expect(leadTally([item('seen')]), '确认 1 件做完');
     expect(leadTally(const []), '');
   });
-  testWidgets('the ledger and the dock give way while the box is in use, and on a short page the dock is its one line', (tester) async {
+  testWidgets('waiting cards stay out of the composer area, including on a short screen and while drafting', (tester) async {
     await openLead(tester);
-    final ledger = find.byKey(const ValueKey('ledger')), dock = find.byKey(const ValueKey('dock'));
+    final ledger = find.byKey(const ValueKey('ledger'));
     expect(ledger, findsOneWidget);
-    expect(dock, findsOneWidget);
-    // Something typed: both are gone, and come back when the box is empty again.
     await tester.enterText(find.byType(TextField), '先别动');
     await tester.pump();
     expect(ledger, findsNothing);
-    expect(dock, findsNothing);
-    await tester.enterText(find.byType(TextField), '');
-    await tester.pump();
-    expect(ledger, findsOneWidget);
-    expect(dock, findsOneWidget);
-    // A short page: the dock is the one line that says how many wait, and opens them.
-    expect(find.byKey(const ValueKey('dock:a1')), findsOneWidget);
     tester.view.physicalSize = const Size(375, 600);
     await settle(tester, 2);
-    expect(find.text('等你定 4 件'), findsOneWidget);
-    expect(find.byKey(const ValueKey('dock:a1')), findsNothing);
-    expect(find.byKey(const ValueKey('dockMore')), findsNothing);
+    expect(waitEntry.hitTestable(), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.byKey(const ValueKey('dock')), findsNothing);
     expect(tester.takeException(), isNull);
-    await tester.tap(find.byKey(const ValueKey('dockHead')));
+    await tester.tap(waitEntry);
     await settle(tester);
     expect(find.byKey(const ValueKey('card:a1')), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await settle(tester);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller?.text, '先别动');
     await teardown(tester);
   });
 
@@ -1384,37 +1386,37 @@ void main() {
           'asked': '做完了（2 个文件，+12 −0），可以合并吗？', 'quote': '', 'why': '', 'lean': '只有文档，收下', 'options': ['收下并合并', '我去看'], 'free': true,
           'evidence': <Map<String, dynamic>>[], 'resolved': null});
     });
-    await tester.tap(find.byKey(const ValueKey('dock:j1')));
+    await tester.tap(waitEntry);
     await settle(tester);
     expect(find.textContaining('我的建议：只有文档，收下', findRichText: true), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '收下并合并'), findsOneWidget);
     expect(find.text('按建议办'), findsNothing);
     await teardown(tester);
   });
-  testWidgets('a card still open while 领航 is stopped stays in the dock; stopped with nothing open, the dock says nothing', (tester) async {
+  testWidgets('a card still open while 领航 is stopped is accessible from 等你', (tester) async {
     final (backend, _) = await openLead(tester, prepare: (backend, named) {
       final docs = named['docs']!;
       backend.lead!['enabled'] = false;
+      backend.lead!['watching'] = [];
       backend.leadItems
         ..clear()
         ..add({'id': 'r1', 'type': 'ask', 'kind': 'recheck', 'conversationId': docs['id'], 'conversation': docs['name'], 'projectId': 'coderfleet', 'turnId': 't', 'at': '2026-11-28T10:00:00.000Z',
           'asked': '我重启前要做的这件没能确认办成没有', 'title': '重启前那件要你看一眼', 'quote': '', 'why': '后端重启时，这件还没记下结果', 'lean': '', 'options': ['我去看'], 'free': false,
           'evidence': <Map<String, dynamic>>[], 'resolved': null});
     });
-    expect(find.text('等你定 1 件'), findsOneWidget);
-    expect(find.text('其余的我都办了'), findsNothing);
-    expect(find.descendant(of: find.byKey(const ValueKey('dock:r1')), matching: find.textContaining('重启前那件要你看一眼', findRichText: true)), findsOneWidget);
+    expect(waitEntry.hitTestable(), findsOneWidget);
     expect(find.byKey(const ValueKey('ledger')), findsNothing);
-    // Answered: nothing is open, and stopped 领航 does not say that nothing waits.
-    await tester.tap(find.byKey(const ValueKey('dock:r1')));
+    await tester.tap(waitEntry);
     await settle(tester);
+    expect(find.byKey(const ValueKey('card:r1')), findsOneWidget);
+    expect(find.text('重启前那件要你看一眼'), findsOneWidget);
     await tester.tap(find.widgetWithText(TextButton, '我去看'));
     await settle(tester);
     expect(posts(backend, 'lead/asks/r1').single['body'], {'answer': '我去看'});
     await tester.pageBack();
     await settle(tester);
-    expect(find.textContaining('等你定'), findsNothing);
-    expect(find.textContaining('没有要你定的了'), findsNothing);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.byKey(const ValueKey('card:r1')), findsNothing);
     await teardown(tester);
   });
 

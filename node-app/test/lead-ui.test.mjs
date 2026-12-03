@@ -421,6 +421,8 @@ test('a draft brought back while 领航 has no system model cannot be sent', () 
 
 test('the lines about a conversation\'s turn show its files as cards from that conversation\'s project', async () => {
   const { CF, visit } = page();
+  let bar;
+  CF.app.setBar = node => { bar = node; };
   const asked = [];
   CF.get = async path => { asked.push(path); return path === 'lead' ? CF.state.lead : { kind: 'text', content: 'report body', truncated: false }; };
   CF.sheet = options => { asked.push('sheet:' + options.title); return { foot: () => {} }; };
@@ -428,19 +430,21 @@ test('the lines about a conversation\'s turn show its files as cards from that c
   CF.state.lead = { ...CF.state.lead, items: [
     { id: 's1', type: 'seen', at: '', conversationId: 'c1', conversation: '写报告', projectId: 'web', turnId: 't1', files: ['out/report.txt', '.coderfleet-uploads/0123456789abcdef-shot.png'] },
     { id: 'a1', type: 'ask', at: '', kind: 'finished', conversationId: 'c2', conversation: '出图', projectId: 'app', turnId: 't2', asked: '选哪张', quote: '', why: '', lean: '', options: ['我去看'], free: true, evidence: [], files: ['out/a.png'] },
-    // The card waits in the dock, not between these two: a word of the user's keeps them from folding into one line.
+    // The card waits in the drawer, not between these two: a word of the user's keeps them from folding into one line.
     { id: 'u0', type: 'user', at: '', text: '嗯' },
     { id: 's2', type: 'seen', at: '', conversationId: 'c3', conversation: '没文件', projectId: 'app', turnId: 't3' },
   ] };
   const shown = visit();
-  const lines = shown.container.all('lead-files');
-  assert.equal(lines.length, 2);
+  const lines = shown.container.one('transcript').all('lead-files');
+  assert.equal(lines.length, 1);
   assert.deepEqual(lines[0].all('send-meta').map(meta => meta.textContent), ['report.txtout/report.txt', '0123456789abcdef-shot.png.coderfleet-uploads/0123456789abcdef-shot.png']);
-  assert.deepEqual(lines[1].all('send-meta').map(meta => meta.textContent), ['a.pngout/a.png']);
   // Opened from its own project, not 领航's.
   lines[0].one('send-card').click();
   await settle();
   assert.deepEqual(asked.filter(path => path !== 'lead'), ['sheet:report.txt', 'projects/web/files/preview?path=out%2Freport.txt']);
+  bar.one('lead-wait').click();
+  const drawerFiles = shown.container.one('lead-drawer').one('lead-files');
+  assert.deepEqual(drawerFiles.all('send-meta').map(meta => meta.textContent), ['a.pngout/a.png']);
 });
 
 // 方案 C: what 领航 hands over is a line, a bar that opens it whole, and the quick answers; what it settled itself folds into a sentence.
@@ -595,7 +599,7 @@ test('等你\'s panel shows a card in one shape: each part when the card has it,
   assert.deepEqual(leading(approval), ['批准']);
   assert.equal(approval.all('lead-questions').length + approval.all('lead-panel-fold').length + approval.all('type').length, 0);
   assert.match(approval.one('head').textContent, /手机端侧边栏要你批准刚刚/);
-  // It waits in the dock, not in the thread: nothing there to jump to. Waved off, its line is in the thread and the jump is back.
+  // It waits in the drawer, not in the thread: nothing there to jump to. Waved off, its line is in the thread and the jump is back.
   assert.equal(approval.all('jump').length, 0);
   assert.equal(card({ ...base, id: 'p2', type: 'ask', kind: 'approval', conversation: '手机端侧边栏', key: 'k', asked: 'Bash：npm install', why: '', lean: '', options: ['批准', '拒绝', '我去看'], free: false, resolved: null, dismissed: true }).one('jump').textContent, '跳到对话里那一句');
   approval.one('lead-actions').all('btn')[1].click();
@@ -635,8 +639,8 @@ test('等你\'s panel shows a card in one shape: each part when the card has it,
   words.one('lead-actions').all('btn')[0].click();
   await settle();
   assert.deepEqual(calls.slice(-2), [['POST', 'lead/asks/l1', { follow: true }], ['refresh lead']]);
-  // The drawer's card says what the dock's does: 领航's plain words lead and the request waits folded, its view is marked on the answer
-  // it means, and the rule is shown whole and goes with 批准 only when ticked (here or on the dock's card: one tick for both).
+  // The drawer's card shows the same details as the inline card: 领航's plain words lead and the request waits folded, its view is marked on the answer
+  // it means, and the rule is shown whole and goes with 批准 only when ticked (in the drawer or inline).
   const ruled = { ...base, id: 'p9', type: 'ask', kind: 'approval', conversation: '手机端侧边栏', key: 'k', asked: 'Bash：npm install', title: '要给项目装依赖', why: '规矩里没写装依赖',
     lean: '批准，只装开发依赖', rule: 'app 项目里装开发依赖，直接批', options: ['批准', '拒绝', '我去看'], free: false, resolved: null };
   let drawn = card(ruled);
@@ -762,14 +766,9 @@ test('等你 N counts what waits and opens the unified right drawer in pending m
   assert.equal(shown.wait().textContent, '等你 2');
   assert.notEqual(shown.wait().disabled, true);
   assert.equal(shown.drawer.hidden, true);
-  // What waits is above the box, not in the thread: the first card open, the other a line to click; a card waved off stays in the thread.
-  const dock = shown.container.one('lead-dock');
-  assert.equal(dock.one('lead-dock-head').textContent, '等你定 2 件其余的我都办了');
-  assert.deepEqual(dock.all('lead-pending-card').map(card => card.dataset.ask), ['p1']);
-  assert.equal(dock.all('lead-dq-row').length, 1);
-  assert.deepEqual(shown.container.one('transcript').all('lead-pending-card').map(card => card.dataset.ask), ['f1']);
-  dock.one('lead-dq-row').click();
-  assert.deepEqual(dock.all('lead-pending-card').map(card => card.dataset.ask), ['a1']);
+  // Waiting cards leave the composer and transcript free. A card waved off stays in the thread.
+  assert.equal(shown.container.all('lead-dock').length, 0);
+  assert.deepEqual(shown.container.all('lead-pending-card').map(card => card.dataset.ask), ['f1']);
   shown.wait().click();
   assert.equal(shown.drawer.hidden, false);
   assert.equal(shown.drawer.dataset.mode, 'pending');
@@ -789,12 +788,11 @@ test('等你 N counts what waits and opens the unified right drawer in pending m
   assert.equal(shown.drawer.hidden, false);
   assert.equal(shown.activeCard().dataset.ask, 'a1');
   assert.equal(shown.queueRows().length, 0);
-  // Esc closes it; clicking a pending card's detail button opens the same unified drawer at that card.
+  // Esc closes it; the toolbar opens it again at the remaining card.
   shown.container.one('lead-chat').fire('keydown', { key: 'Escape', stopPropagation() {} });
   assert.equal(shown.drawer.hidden, true);
-  shown.container.one('lead-dock').one('lead-pending-card').all('btn').find(btn => /逐件定|看详情/.test(btn.textContent)).click();
+  shown.wait().click();
   assert.equal(shown.drawer.hidden, false);
-  assert.equal(shown.drawer.dataset.mode, 'pending');
   assert.equal(shown.activeCard().dataset.ask, 'a1');
   // Clicking a resolved row opens the same drawer in history mode with a shortcut back to pending.
   shown.container.all('lead-resolved-row').find(row => row.dataset.ask === 'done').click();
@@ -811,7 +809,6 @@ test('等你 N counts what waits and opens the unified right drawer in pending m
   const none = waitingPage([{ ...asks.merged, id: 'done' }]).visit();
   assert.equal(none.wait().textContent, '没有等你的');
   assert.equal(none.wait().disabled, true);
-  assert.equal(none.container.one('lead-dock').one('lead-dock-quiet').textContent, '✓没有要你定的了。有事我叫你。');
 });
 
 test('打字回它 turns the box to that card: it says which, sends the words to the card, and is 领航\'s again after one answer', async () => {
@@ -1251,28 +1248,31 @@ test('v2: single-run grouping attaches relayed answers and newly opened conversa
 });
 
 test('v2: single-conversation filter (只看它) narrows the thread within the same project and restores on 恢复看全部', () => {
-  const { CF, state, visit } = waitingPage([
+  const { state, visit } = waitingPage([
     { ...approval, id: 'p1', conversationId: 'c1', conversation: '对话甲' },
     { ...failed, id: 'f1', conversationId: 'c2', conversation: '对话乙' },
+    { ...asks.merged, id: 'done1', conversationId: 'c1', conversation: '对话甲' },
+    { ...asks.merged, id: 'done2', conversationId: 'c2', conversation: '对话乙' },
   ]);
   state.watching = [
     { id: 'c1', name: '对话甲', projectId: 'app', account: 'a', status: 'waiting', note: '等你', at: '' },
     { id: 'c2', name: '对话乙', projectId: 'app', account: 'a', status: 'running', note: '在跑', at: '' },
   ];
   const shown = visit();
-  // Both wait in the dock: one open, the other a line.
-  const waitingShown = () => [shown.container.one('lead-dock').all('lead-pending-card').length, shown.container.one('lead-dock').all('lead-dq-row').length];
-  assert.deepEqual(waitingShown(), [1, 1]);
+  const shownRows = () => shown.container.all('lead-resolved-row').map(row => row.dataset.ask);
+  assert.deepEqual(shownRows(), ['done1', 'done2']);
   // Click 只看它 on 对话甲.
   const onlyButtons = shown.container.all('lead-only-btn');
   assert.equal(onlyButtons.length, 2);
   onlyButtons[0].click();
-  assert.deepEqual(waitingShown(), [1, 0]);
-  assert.equal(shown.container.one('lead-pending-card').dataset.ask, 'p1');
+  assert.deepEqual(shownRows(), ['done1']);
+  shown.wait().click();
+  assert.equal(shown.queueRows().length, 2);
+  shown.container.one('lead-mask').click();
   assert.match(shown.container.one('lead-filter-banner').textContent, /正在只看「对话甲」的来往/);
   // Click 恢复看全部.
   shown.container.one('lead-filter-banner').one('btn').click();
-  assert.deepEqual(waitingShown(), [1, 1]);
+  assert.deepEqual(shownRows(), ['done1', 'done2']);
   assert.equal(shown.container.all('lead-filter-banner').length, 0);
 });
 
@@ -1370,26 +1370,19 @@ test('the bar says how much 领航 settled today against what it handed over, an
   assert.equal(shown.drawer.hidden, true);
 });
 
-test('a card still open while 领航 is stopped stays in the dock; a card with 领航\'s words is named by them in every one-line place', async () => {
+test('a card still open while 领航 is stopped stays in the queue; a card with 领航\'s words is named by them in every one-line place', async () => {
   const titled = { ...asks.merged, id: 't1', kind: 'finished', conversation: '审查', asked: '审查做完了，原话很长', title: '要不要整理评审意见', options: ['我去看'], resolved: null };
   const { state, visit } = waitingPage([titled, approval]);
   // Stopped: 领航 says nothing of its own, but what is still open (a recheck or project card stays so) is not lost from the page.
   state.enabled = false;
   const shown = visit();
-  const dock = shown.container.one('lead-dock');
-  assert.equal(dock.one('lead-dock-head').textContent, '等你定 2 件');
-  assert.deepEqual(dock.all('lead-pending-card').map(card => card.dataset.ask), ['t1']);
+  assert.equal(shown.wait().textContent, '等你 2');
   assert.equal(shown.container.one('transcript').all('lead-pending-card').length, 0);
-  // The other card's line in the dock, the drawer's queue and the box's 回复… line all name a card by 领航's words.
-  assert.match(dock.one('lead-pending-card').one('lead-said').textContent, /^要不要整理评审意见$/);
   shown.wait().click();
   assert.match(shown.queueRows()[0].textContent, /^审查：要不要整理评审意见/);
   shown.drawer.one('type').click();
   assert.equal(shown.replying.textContent, '回复 审查：要不要整理评审意见✕');
-  dock.one('lead-dq-row').click();
-  assert.match(dock.one('lead-dq-row').textContent, /^审查：要不要整理评审意见/);
-  // Stopped with nothing open: the dock is empty (the line that nothing waits is 领航's to say, and it is not following).
   const idle = waitingPage([{ ...asks.merged, id: 'done' }]);
   idle.state.enabled = false;
-  assert.equal(idle.visit().container.one('lead-dock').children.length, 0);
+  assert.equal(idle.visit().wait().disabled, true);
 });

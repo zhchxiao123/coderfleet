@@ -59,7 +59,7 @@ String _saidOf(LeadItem item) {
   return trimmed.isNotEmpty ? trimmed : text;
 }
 
-/// A card that waits for the user (one waved off with 我知道了 no longer counts): it stands above the box, not in the thread.
+/// A card that waits for the user (one waved off with 我知道了 no longer counts): it is available in the pending sheet.
 bool _waits(LeadItem item) => item.open && !item.dismissed;
 
 /// What a run of settled lines came to, in a few words: the desktop's `tally` (ui/js/lead.js), the same counts in the same words.
@@ -376,7 +376,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   Widget _waitButton(Palette palette, int count) => Padding(padding: const EdgeInsets.only(right: 2), child: Material(
         color: count > 0 ? palette.amber.withValues(alpha: 0.14) : Colors.transparent, borderRadius: BorderRadius.circular(14),
         child: InkWell(
-          borderRadius: BorderRadius.circular(14), onTap: count > 0 ? () => _openPanel() : null,
+          key: const ValueKey('leadWait'), borderRadius: BorderRadius.circular(14), onTap: count > 0 ? () => _openPanel() : null,
           child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), child: Text(count > 0 ? '等你 $count' : '没有等你的',
               style: TextStyle(color: count > 0 ? palette.amber : palette.text3, fontSize: 12.5, fontWeight: count > 0 ? FontWeight.w700 : FontWeight.w400))),
         ),
@@ -406,7 +406,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     // Newest at the bottom: the list runs upwards from its end.
     final rows = <Widget>[
       if (view.items.isEmpty) _hello(palette, view),
-      // What waits is above the box (the dock), not in the thread.
+      // Waiting cards are available from 等你 in the app bar.
       ..._thread([...shown.where((item) => !_waits(item))]),
       if (view.draft.isNotEmpty) Answer(key: const ValueKey('draft'), text: view.draft, onConversation: openConversation),
       if (status != null) _Working(key: const ValueKey('working'), text: status),
@@ -414,7 +414,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     // While the keyboard is up, the followed list is its one line, so the box with its button stays whole above the keyboard;
     // it comes back as it was only once the keyboard is gone (not when the box loses focus: the keyboard is still going down then).
     final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
-    // The ledger and the dock give their room to the thread and the box whenever the box is in use: the keyboard up, a card being
+    // The ledger gives its room to the thread and the box whenever the box is in use: the keyboard up, a card being
     // answered in it, or something typed or attached (on a small phone the box alone can take most of the page).
     final calm = !typing && _replyTo.isEmpty && input.text.trim().isEmpty && attachments.isEmpty;
     return LayoutBuilder(builder: (_, box) => Column(children: [
@@ -427,9 +427,6 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         controller: scroller, reverse: true, shrinkWrap: true, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), children: rows,
       ))),
-      // On a short page (a small phone) the dock is its one line, so the thread keeps its room.
-      // Stopped, 领航 says nothing here; a card still open (要你看一眼, 确认建项目) stays in the dock all the same.
-      if (calm) _dock(palette, view, compact: box.maxHeight < 620),
       _composer(palette, view, room: box.maxHeight),
     ]));
   }
@@ -628,7 +625,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                     ruleTicked: _ruleTicks.contains(item.id),
                     onRule: (on) => redraw(() => on ? _ruleTicks.add(item.id) : _ruleTicks.remove(item.id)),
                     onType: item.free ? () => _startReply(item, sheet) : null,
-                    // Only a card waved off still has a line in the thread to jump to; one that waits stands above the box.
+                    // A card waved off still has a line in the thread to jump to.
                     onJump: item.dismissed ? () {
                       Navigator.of(sheet).pop();
                       _jumpToAsk(item.id);
@@ -663,36 +660,6 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
               onAgree: () async {}),
         ]);
       }));
-
-  /// The dock: what waits for the user, above the box, a line each (a tap opens it in 等你's sheet); the page narrowed to a project, the dock is too.
-  /// Nothing waits: it says so.
-  Widget _dock(Palette palette, LeadView view, {bool compact = false}) {
-    final most = compact ? 0 : 2;
-    final list = [...view.items.where((item) => _waits(item) && (only.isEmpty || item.projectId.isEmpty || item.projectId == only))];
-    if (list.isEmpty && !view.enabled) return const SizedBox.shrink();
-    if (list.isEmpty) {
-      final running = view.watching.where((row) => row.status == 'running').length;
-      return Padding(key: const ValueKey('dock'), padding: const EdgeInsets.fromLTRB(16, 4, 16, 2), child: Row(children: [
-        Text('✓', style: TextStyle(color: palette.green, fontWeight: FontWeight.w700)), const SizedBox(width: 8),
-        Expanded(child: Text('没有要你定的了。${running > 0 ? '$running 个对话在跑，' : ''}有事我叫你。', style: TextStyle(color: palette.text2, fontSize: 13))),
-      ]));
-    }
-    return Padding(key: const ValueKey('dock'), padding: const EdgeInsets.fromLTRB(12, 4, 12, 2), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-      // The head opens the sheet too: on a short page it is all there is of the dock.
-      InkWell(key: const ValueKey('dockHead'), borderRadius: BorderRadius.circular(8), onTap: () => _openPanel(), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3), child: Row(children: [
-        Text('等你定 ${list.length} 件', style: TextStyle(color: palette.amber, fontSize: 12.5, fontWeight: FontWeight.w700)), const SizedBox(width: 8),
-        Expanded(child: Text(view.enabled ? '其余的我都办了' : '', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text3, fontSize: 12.5))),
-        if (compact) Icon(Icons.chevron_right, size: 16, color: palette.text3),
-      ]))),
-      for (final item in list.take(most))
-        _PanelRow(key: ValueKey('dock:${item.id}'), item: item, colour: _colour(item.projectId), onTap: () => _openPanel(item.id)),
-      if (!compact && list.length > most)
-        Align(alignment: Alignment.centerLeft, child: TextButton(
-          key: const ValueKey('dockMore'), onPressed: () => _openPanel(),
-          style: TextButton.styleFrom(minimumSize: const Size(0, 28), padding: const EdgeInsets.symmetric(horizontal: 8), visualDensity: VisualDensity.compact, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-          child: Text('还有 ${list.length - most} 件', style: TextStyle(fontSize: 12.5, color: palette.text3)))),
-    ]));
-  }
 
   /// 今天替你办了 N 件 · 交给你 M 件: how much 领航 settled today against what it handed over; it opens the day's ledger.
   Widget _ledgerLine(Palette palette, LeadView view) {
@@ -1218,7 +1185,7 @@ class _AskCard extends StatefulWidget {
   final Future<void> Function() onAgree;
   /// 打字回它 (null on a card that takes no words of the user's own).
   final VoidCallback? onType;
-  /// 跳到对话里那一句 (null where the card has no line in the thread: one that waits stands above the box).
+  /// 跳到对话里那一句 (null where the card has no line in the thread).
   final VoidCallback? onJump;
   /// 这类以后直接批 on an approval card that has a rule: whether it is ticked, and ticking it (null where nothing can be answered).
   final bool ruleTicked;
@@ -1441,7 +1408,7 @@ class _LeadMark extends StatelessWidget {
 
 /// Something 领航 hands to the user, in the thread: whose words they are, a line in 领航's words, and the bar that opens it
 /// (in 等你's sheet while it waits, whole once answered). Nothing is answered here; the user's answer is said on its bar.
-/// Only a card waved off or answered has this line: one that waits stands above the box (the dock).
+/// A card waved off or answered keeps this line in the thread.
 class _AskLine extends StatelessWidget {
   const _AskLine({super.key, required this.item, required this.flow, required this.colour, required this.onOpen, this.flash = false, this.files});
   final LeadItem item;
