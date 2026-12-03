@@ -909,16 +909,17 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const lead: Lead = new Lead(config.stateDirectory, {
     tasks: taskboard,
     assign: async (taskId, projectId, account, playbook, brief) => {
+      // Given to 领航 to arrange: its own dispatch ends once the work is out. Asked for in its thread: there is none to end.
       const mine = taskOf(taskId).dispatches.find(item => item.target.kind === 'lead' && item.state === 'running');
-      if (!mine) throw new LeadError('这个任务没有交给你安排');
       try {
         const { dispatch, turnId } = await dispatchTask(taskId, { kind: 'account', project: projectId, account }, brief, { playbook, by: '领航', auto: false });
         // Its own part ends here, after the work is out (so the task does not read as ended in between).
         const name = dispatch.playbook?.name ?? playbook;
-        taskCall(() => taskboard.handBack(taskId, mine.id, '安排给 ' + dispatch.name + '，打法「' + name + '」'));
+        if (mine) taskCall(() => taskboard.handBack(taskId, mine.id, '安排给 ' + dispatch.name + '，打法「' + name + '」'));
         return { name: dispatch.name, playbook: name, conversationId: dispatch.conversationId ?? '', turnId };
       } catch (error) { throw error instanceof HttpError ? new LeadError(error.message) : error; }
     },
+    playbooks: () => playbookList().map(item => ({ id: text(item.id), name: text(item.name), when: text(item.when), says: text(item.says) })),
     taskOfTurn: turnId => { const turn = store.turn(turnId); return turn ? taskOfTurn(turn) : undefined; },
     // The App's 新建项目, the same checks and steps; 领航 only proposes, the user's tap on its card creates.
     projectCreation: {
@@ -1085,9 +1086,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       try {
         // 让领航安排: it picks the account and the 打法 and hands the task on (assign_task); it does not do the work.
         await leadCall(async () => lead.say('（任务面板交给你安排的活）任务 ' + saved.id + '「' + saved.title + '」' + (saved.project ? '，项目 ' + saved.project : '') + '\n\n' + dispatch.brief
-          + '\n\n这件活你自己不做：用 read_task 看目标和验收标准，挑一个项目里的账号和一种打法，用 assign_task 派出去。能用的打法：\n'
-          + playbookList().map(item => '- ' + item.id + '（' + item.name + '）：' + item.when + '。' + item.says).join('\n')
-          + '\n项目或打法拿不准就用 ask_user 问我；确实安排不了，用 hand_back 说明原因。'));
+          + '\n\n这件活你自己不做：用 read_task 看目标和验收标准，挑一个项目里的账号和一种打法（见「打法」一节），用 assign_task 派出去。'
+          + '项目拿不准就用 ask_user 问我；确实安排不了，用 hand_back 说明原因。'));
       } catch (error) { taskboard.undispatch(task.id, dispatch.id, message(error)); throw error; }
       // In 领航's thread now: its work has started.
       taskCall(() => taskboard.started(task.id, dispatch.id));

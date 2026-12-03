@@ -1696,9 +1696,13 @@ test('kept runs: days past keeping are deleted, then the oldest while all of the
 
 test('领航 creates a task the user asks for; one handed to it to arrange it hands on to an account with a 打法, and does none of the work itself', { timeout: 120_000 }, async () => {
   const told = [];
+  const prompts = [];
+  const night = { id: '' };
   const { env, items, close } = await setup((prompt, results) => {
     const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
+    prompts.push(prompt);
     if (results) return /没做成/.test(results.join()) ? '没办成：' + results.join() : '办好了。';
+    if (/把「夜间模式」派出去/.test(said)) return [['assign_task', { task: night.id, project: 'app', playbook: 'investigate' }]];
     if (/帮我建个任务/.test(said)) return [['create_task', { title: '设置页加搜索', goal: '顶上加一个搜索框', standard: '- [ ] 输入就能定位\n- [ ] 清空恢复' }]];
     const id = /任务 ([a-f0-9]{12})/.exec(said)?.[1];
     if (id && /任务面板交给你安排的活/.test(said)) { told.push(said); return [['assign_task', { task: id, project: 'app', playbook: /先查查/.test(said) ? 'nope' : 'investigate' }]]; }
@@ -1723,7 +1727,8 @@ test('领航 creates a task the user asks for; one handed to it to arrange it ha
     // 让领航安排: it is told the 打法 to pick from, hands the task to an account with one, and its own part ends there.
     assert.equal((await env.post('taskboard/' + task.id + '/dispatch', { target: { kind: 'lead' }, brief: '你来安排' })).status, 200);
     const out = await until(() => board(task.id), value => value.dispatches.length === 2 && value.dispatches[0].state === 'returned', 'handed on', 400);
-    assert.match(told[0], /这件活你自己不做[\s\S]*- bug（修 bug）[\s\S]*- investigate（只查不改）：只要结论，不改文件。直接在项目目录里做，做完交回结果/);
+    assert.match(told[0], /这件活你自己不做/);
+    assert.match(prompts[0], /## 打法\n[\s\S]*- bug（修 bug）[\s\S]*- investigate（只查不改）：只要结论，不改文件。直接在项目目录里做，做完交回结果/, 'every message of the user\'s comes with the 打法 to pick from');
     assert.equal(out.dispatches[0].result, '安排给 claude-a，打法「只查不改」');
     assert.deepEqual([out.dispatches[1].name, out.dispatches[1].playbook, out.dispatches[1].target], ['claude-a', { id: 'investigate', name: '只查不改' }, { kind: 'account', project: 'app', account: 'claude-a' }]);
     assert.notEqual(out.status, 'done', 'the work is out: the task goes on');
@@ -1743,5 +1748,11 @@ test('领航 creates a task the user asks for; one handed to it to arrange it ha
     const kept = await board(other);
     assert.deepEqual(kept.dispatches.map(item => [item.target.kind, item.state]), [['lead', 'running']]);
     assert.deepEqual(kept.turn, { who: 'check', says: '领航在安排', label: '领航在安排' });
+
+    // Asked in its own thread to send out a task of the board (never handed to it there): it picks the 打法 itself and sends it.
+    night.id = (await env.post('taskboard', { title: '夜间模式', project: 'app' })).body.id;
+    assert.equal(await say('把「夜间模式」派出去'), '办好了。');
+    const sent = await board(night.id);
+    assert.deepEqual(sent.dispatches.map(item => [item.target.kind, item.playbook?.id, item.state]), [['account', 'investigate', 'running']]);
   } finally { await close(); }
 });
