@@ -761,6 +761,36 @@ const waitingPage = items => {
 const approval = { ...base, id: 'p1', type: 'ask', kind: 'approval', conversation: '手机端侧边栏', key: 'kp', asked: 'Bash：npm install', why: '规矩里没写装依赖', lean: '', options: ['批准', '拒绝', '我去看'], free: false, resolved: null };
 const failed = { ...base, id: 'f1', type: 'ask', kind: 'failed', conversation: 'Dockerfile', key: 'kf', asked: '这一轮失败了：apt-get 超时', why: '', lean: '', options: ['重试', '我去看'], free: true, resolved: null };
 
+test('等你 N is the conversations waiting for the user, the sidebar\'s count: one taken with 我去看 has no card left and is listed to be opened', () => {
+  const { CF, state, visit } = waitingPage([approval]);
+  // The backend's count: the card's conversation, and two more with no card to answer here.
+  state.waiting = 3;
+  state.waitingList = [{ id: approval.conversationId, name: '手机端侧边栏', projectId: 'app', says: '要你批一个操作' },
+    { id: 'c-taken', name: '合并状态检查', projectId: 'app', says: '有事要你定' }, { id: 'c-job', name: '时间位置', projectId: 'web', says: '做完了，等你收下' }];
+  const went = [];
+  CF.app.go = view => went.push(view);
+  const shown = visit();
+  assert.equal(shown.wait().textContent, '等你 3');
+  shown.wait().click();
+  assert.equal(shown.activeCard().dataset.ask, 'p1');
+  const rest = shown.drawer.one('lead-waiting-rest');
+  assert.equal(rest.one('lead-waiting-head').textContent, '还在等你的对话');
+  assert.deepEqual(rest.all('lead-waiting-row').map(row => row.textContent), ['合并状态检查有事要你定', '时间位置做完了，等你收下']);
+  rest.all('lead-waiting-row')[1].click();
+  assert.deepEqual(JSON.parse(JSON.stringify(went)), [{ name: 'chat', projectId: 'web', conversationId: 'c-job' }]);
+  assert.equal(shown.drawer.hidden, true);
+  // No card at all, only conversations waiting: the button still opens the list of them.
+  state.items = [];
+  state.waiting = 2;
+  state.waitingList = state.waitingList.slice(1);
+  const bare = visit();
+  assert.equal(bare.wait().textContent, '等你 2');
+  bare.wait().click();
+  assert.equal(bare.drawer.one('lead-waiting-head').textContent, '这些对话在等你，点开去处理');
+  assert.equal(bare.drawer.all('lead-waiting-row').length, 2);
+  assert.equal(bare.drawer.all('lead-panel-empty').length, 0);
+});
+
 test('等你 N counts what waits and opens the unified right drawer in pending mode; answered card advances to the next', async () => {
   const { sent, visit } = waitingPage([approval, { ...asks.merged, id: 'done' }, asks.three, { ...failed, dismissed: true }]);
   const shown = visit();

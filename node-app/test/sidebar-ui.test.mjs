@@ -55,11 +55,12 @@ const PROJECTS = [
 /** A conversation updated `days` calendar days ago. */
 const conv = (id, projectId, days, extra = {}) => ({ id, name: '对话 ' + id, projectId, account: 'a', status: 'done', updatedAt: 'd' + days, ...extra });
 const CONVERSATIONS = [
-  conv('wait', 'aiw', 0, { attention: true }),
-  conv('lead-wait', 'dsh', 0, { attention: true, lead: true }),
-  conv('run', 'aiw', 0, { status: 'running' }),
-  conv('queued', 'reminis-gone', 0, { status: 'queued' }),
-  conv('job', 'harness', 2, { job: 'working' }),
+  // `turn` / `says`: 轮到谁, as the backend says it for every place.
+  conv('wait', 'aiw', 0, { attention: true, turn: 'you', says: '要你批准或回答' }),
+  conv('lead-wait', 'dsh', 0, { attention: true, lead: true, turn: 'you', says: '一件活要你定' }),
+  conv('run', 'aiw', 0, { status: 'running', turn: 'ai', says: '在做' }),
+  conv('queued', 'reminis-gone', 0, { status: 'queued', turn: 'ai', says: '在做' }),
+  conv('job', 'harness', 2, { job: 'working', turn: 'ai', says: '在做' }),
   conv('today', 'dsh', 0),
   conv('sched', 'dsh', 0, { schedule: '每天 09:00' }),
   conv('yesterday', 'aiw', 1),
@@ -113,11 +114,11 @@ test('every conversation of an active project is listed exactly once, in timelin
   assert.deepEqual(list.all('conv-section-head').filter(item => item.one('pip')).map(item => item.one('name').textContent), ['等你回', '在跑']);
 });
 
-test('等你回 holds only what waits for the user directly; what 领航 follows stays under 在跑', () => {
+test('等你回 holds everything whose next move is the user\'s, followed by 领航 or not; 在跑 holds what is at work', () => {
   const { sidebar } = load();
   const list = sidebar.list();
-  assert.deepEqual(sectionIds(list, 'waiting'), ['wait']);
-  assert.deepEqual(sectionIds(list, 'running'), ['lead-wait', 'run', 'job']);
+  assert.deepEqual(sectionIds(list, 'waiting'), ['wait', 'lead-wait']);
+  assert.deepEqual(sectionIds(list, 'running'), ['run', 'job']);
   assert.deepEqual(sectionIds(list, 'today'), ['today', 'sched']);
   assert.deepEqual(sectionIds(list, 'yesterday'), ['yesterday']);
   assert.deepEqual(sectionIds(list, 'week'), ['week']);
@@ -126,9 +127,11 @@ test('等你回 holds only what waits for the user directly; what 领航 follows
 
 test('sections() puts each conversation in the first section that takes it', () => {
   const { sidebar } = load();
-  const parts = sidebar.sections([conv('q', 'x', 9, { status: 'queued' }), conv('w', 'x', 9, { attention: true }), conv('n', 'x', 9)]);
+  const parts = sidebar.sections([conv('q', 'x', 9, { status: 'queued', turn: 'ai' }), conv('w', 'x', 9, { attention: true, turn: 'you' }), conv('n', 'x', 9),
+    // What the backend does not call anyone's move rests by its date, whatever its raw fields say.
+    conv('f', 'x', 9, { status: 'failed' }), conv('j', 'x', 9, { job: 'review' })]);
   assert.deepEqual(plain(parts.map(part => [part.key, part.items.map(item => item.id)])), [
-    ['waiting', ['w']], ['running', ['q']], ['today', []], ['yesterday', []], ['week', []], ['older', ['n']],
+    ['waiting', ['w']], ['running', ['q']], ['today', []], ['yesterday', []], ['week', []], ['older', ['n', 'f', 'j']],
   ]);
 });
 
@@ -148,16 +151,21 @@ test('a row has its title and time on one line, then the project and account it 
   assert.deepEqual(plain(calls.go), [{ name: 'chat', conversationId: 'today', projectId: 'dsh' }]);
 });
 
-test('a state takes the place of the time at the end of the title line', () => {
-  const { sidebar } = load({ conversations: [conv('followed', 'aiw', 0, { status: 'running', lead: true }), conv('busy', 'aiw', 0, { status: 'running' }), conv('wait', 'aiw', 0, { attention: true })] });
+test('two dots only take the place of the time: amber when the next move is the user\'s, blue when it is at work; what exactly is in the tooltip', () => {
+  const { sidebar } = load({ conversations: [
+    conv('followed', 'aiw', 0, { status: 'running', lead: true, turn: 'ai', says: '领航在处理' }), conv('busy', 'aiw', 0, { status: 'running', turn: 'ai', says: '在做' }),
+    conv('wait', 'aiw', 0, { attention: true, turn: 'you', says: '做完了，等你收下' }), conv('failed', 'aiw', 0, { status: 'failed', turn: 'you', says: '失败了' }),
+    conv('rest', 'aiw', 0, { status: 'failed', job: 'review', lead: true }),
+  ] });
   const rows = Object.fromEntries(sidebar.list().all('conv-row').map(item => [item.dataset.id, item]));
-  assert.equal(rows.followed.one('title').textContent, '对话 followed');
-  assert.equal(rows.followed.one('conv-line').one('lead-tag').textContent, '在跟');
-  assert.equal(rows.followed.one('meta'), undefined);
-  for (const id of ['busy', 'wait']) {
-    assert.ok(rows[id].one('conv-line').one('dot'));
-    assert.equal(rows[id].one('meta'), undefined, 'a state takes the place of the time');
-  }
+  const dot = id => { const node = rows[id].one('conv-line').one('dot'); return node ? [[...node.classes].filter(name => name !== 'dot').join(), node.attributes.title] : null; };
+  assert.deepEqual([dot('followed'), dot('busy')], [['busy', '领航在处理'], ['busy', '在做']]);
+  assert.deepEqual([dot('wait'), dot('failed')], [['waiting', '等你：做完了，等你收下'], ['waiting', '等你：失败了']]);
+  for (const id of ['followed', 'busy', 'wait', 'failed']) assert.equal(rows[id].one('meta'), undefined, 'a state takes the place of the time');
+  // No tag for 领航 following, no dot of a job's own, no red dot: at rest it shows its time.
+  assert.equal(rows.followed.one('conv-line').one('lead-tag'), undefined);
+  assert.equal(dot('rest'), null);
+  assert.equal(rows.rest.one('conv-line').one('meta').textContent, 'd0');
 });
 
 test('the project line says 全部项目 until one is chosen, and lists every project in full with its count, pinned first', () => {
