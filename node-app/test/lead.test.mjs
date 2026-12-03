@@ -994,6 +994,7 @@ test('the user talks to 领航: rules, new work, and who keeps a conversation', 
     assert.equal(did.action, 'start');
     assert.match(did.reason, /账号 claude-a/);
     const opened = (await env.get('conversations/' + did.conversationId + '/turns')).body;
+    assert.equal(opened.at(-1).auto, true, 'a new Claude conversation 领航 starts runs in auto mode: only what the fixed rules name still asks');
     assert.equal(asked(opened[0].prompt), 'long');
     assert.equal(opened[0].lead.prompt, true);
     assert.match(await say('去别的项目开'), /没有这个项目/);
@@ -1733,6 +1734,7 @@ test('领航 creates a task the user asks for; one handed to it to arrange it ha
     assert.deepEqual(out.checked, { done: 0, all: 2 });
     const did = (await items('did')).at(-1);
     assert.deepEqual([did.action, did.said, did.conversationId], ['start', '任务「设置页加搜索」', out.dispatches[1].conversationId]);
+    assert.equal((await lastTurn(env, did.conversationId)).auto, true, 'a new Claude conversation 领航 hands a task to runs in auto mode, like one the board opens');
     // The hand-over is the board's doing, not words of the user's: the thread shows neither it nor a reply, only 已派出.
     const thread = (await env.get('lead')).body.items;
     assert.ok(!thread.some(item => /任务面板交给你安排的活/.test(item.text ?? '')), 'the hand-over is not shown as a message of the user\'s');

@@ -922,7 +922,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const mine = taskOf(taskId).dispatches.find(item => item.target.kind === 'lead' && item.state === 'running');
       try {
         // To a conversation already on it (it goes on there), else to a new one of the account.
-        const { dispatch, turnId } = await dispatchTask(taskId, conversation ? { kind: 'conversation', conversationId: conversation } : { kind: 'account', project: projectId, account }, brief, { playbook, by: '领航', auto: false });
+        const { dispatch, turnId } = await dispatchTask(taskId, conversation ? { kind: 'conversation', conversationId: conversation } : { kind: 'account', project: projectId, account }, brief, { playbook, by: '领航' });
         // Its own part ends here, after the work is out (so the task does not read as ended in between).
         const name = dispatch.playbook?.name ?? playbook;
         if (mine) taskCall(() => taskboard.handBack(taskId, mine.id, '安排给 ' + dispatch.name + '，打法「' + name + '」'));
@@ -1008,8 +1008,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const images = handOver(target.name, attachments);
       const task = taskboard.create({ title: fallbackTitle(words), project: projectId, goal: words, standard: '', by: '领航' });
       try {
-        // Not in auto mode: 领航 answers this conversation's approvals itself, held to the fixed rules (a branch still runs in auto).
-        const { dispatch, turnId, branchReason } = await dispatchTask(task.id, { kind: 'account', project: projectId, account }, words, { ...(playbook ? { playbook } : { branch: mode.job }), by: '领航', answer: mode.answer, images, auto: false });
+        // The mode is dispatchTask's: auto for an account whose auto mode keeps the fixed rules (Claude), where only what they
+        // name still asks; for the others 领航 answers the conversation's approvals itself.
+        const { dispatch, turnId, branchReason } = await dispatchTask(task.id, { kind: 'account', project: projectId, account }, words, { ...(playbook ? { playbook } : { branch: mode.job }), by: '领航', answer: mode.answer, images });
         return { conversationId: dispatch.conversationId ?? '', turnId, job: dispatch.branch === true, reason: branchReason ?? '', taskId: task.id, task: task.title, type: target.account.type };
       } catch (error) {
         // Nothing started: the task is not left behind either.
