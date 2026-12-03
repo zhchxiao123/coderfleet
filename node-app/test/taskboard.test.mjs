@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { installPlaybooks, playbookOf, playbooks, playbookSource } from '../dist/playbooks.js';
 import { deviceAllowed } from '../dist/server.js';
-import { briefFor, briefIsGoal, CHANNEL, checklist, dispatchOfPrompt, projectSummary, readReports, setBox, TaskBoard, tickMatching, writeChannel } from '../dist/taskboard.js';
+import { briefFor, briefIsGoal, CHANNEL, checklist, dispatchOfPrompt, projectSummary, readReports, setBox, standOf, TaskBoard, tickMatching, turnOf, writeChannel } from '../dist/taskboard.js';
 import { environment, lastTurn, until } from './helpers.mjs';
 import { fakeClaude, fakeCodex, jobCodex } from './fakes.mjs';
 
@@ -38,7 +40,7 @@ test('a brief that only repeats the goal is marked: the goal itself, or the titl
   assert.equal(briefIsGoal(' ', '**标题**'), false);
 });
 
-test('a task: created alone, edited, ticked; the status changes only when picked', () => withBoard(board => {
+test('a task: created alone, edited, ticked; ticking or editing never moves the status', () => withBoard(board => {
   const task = board.create({ title: '  修复双端消息时间 ', project: 'coderfleet' });
   assert.equal(task.title, '修复双端消息时间');
   assert.equal(task.status, 'todo');
@@ -60,33 +62,39 @@ test('a task: created alone, edited, ticked; the status changes only when picked
   board.setTitle(task.id, '修复双端消息时间');
   assert.equal(board.get(task.id).log.length, lines);
 
+  assert.throws(() => board.remove(task.id), /先把状态改成「结束」再删除/);
   board.setStatus(task.id, 'done');
-  assert.equal(board.get(task.id).status, 'done', 'done although a box is open: the user decides');
-  assert.throws(() => board.remove(task.id), /已放弃/);
-  board.setStatus(task.id, 'dropped');
+  assert.equal(board.get(task.id).status, 'done', '结束 although a box is open: the user decides');
+  // Sent out again while 结束, waiting in a queue: still 结束 until it starts, but not deleted from under it.
+  const queued = board.dispatch(task.id, { kind: 'account', project: 'web', account: 'codex-a' }, 'codex-a', '再看一遍', 'web').dispatch;
+  assert.equal(board.get(task.id).status, 'done');
+  assert.throws(() => board.remove(task.id), /还有派发在做/);
+  board.recall(task.id, queued.id);
   board.remove(task.id);
   assert.equal(board.get(task.id), undefined);
   assert.throws(() => board.setTitle('zzzzzzzzzzzz', 'x'), /没有这个任务/);
 }));
 
-test('a dispatch: reports and the hand-back are signed by the executor and never move the status', () => withBoard(board => {
+test('a dispatch: reports are signed by the executor; a hand-back of started work ends the task once nothing else runs', () => withBoard(board => {
   const task = board.create({ title: 'README 截图' });
   const { dispatch } = board.dispatch(task.id, { kind: 'account', project: 'web', account: 'codex-a' }, 'codex-a', '截两张图', 'web');
+  board.started(task.id, dispatch.id);
   board.report(task.id, dispatch.id, '桌面端截好了');
   board.check(task.id, 0, true, 'codex-a');
+  assert.equal(board.get(task.id).status, 'doing', 'reports and ticks leave it 进行中');
   board.handBack(task.id, dispatch.id, '都换好了');
   const now = board.get(task.id);
-  assert.equal(now.status, 'todo');
+  assert.equal(now.status, 'done', 'handed back, nothing else running: 结束');
   assert.deepEqual(now.progress.map(item => [item.by, item.text]), [['codex-a', '桌面端截好了']]);
   assert.deepEqual(now.dispatches.map(item => [item.state, item.result]), [['returned', '都换好了']]);
-  assert.deepEqual(now.log.slice(1).map(item => item.by), ['你', 'codex-a', 'codex-a', 'codex-a']);
+  assert.deepEqual(now.log.slice(1).map(item => item.by), ['你', 'codex-a', 'codex-a', 'codex-a', 'codex-a']);
   assert.throws(() => board.report(task.id, dispatch.id, '还有'), /已经结束/);
 
-  // Dropping a task takes back what is still being worked on.
+  // Handed out again, started: 进行中 again. Ending it by hand takes back what is still being worked on.
   const second = board.dispatch(task.id, { kind: 'lead' }, '领航', '再看一遍').dispatch;
-  board.setStatus(task.id, 'dropped');
+  assert.equal(board.started(task.id, second.id).status, 'doing');
+  board.setStatus(task.id, 'done');
   assert.equal(board.get(task.id).dispatches.find(item => item.id === second.id).state, 'recalled');
-  assert.throws(() => board.dispatch(task.id, { kind: 'lead' }, '领航', 'x'), /已放弃/);
 }));
 
 test('a dispatch that has started turns a task still 待开始 into 进行中, and nothing else', () => withBoard(board => {
@@ -102,11 +110,12 @@ test('a dispatch that has started turns a task still 待开始 into 进行中, a
   // Once: a second start writes nothing.
   assert.equal(board.started(task.id, dispatch.id).log.length, started.log.length);
 
-  // A status the user picked stays.
-  const decided = board.create({ title: '等你决定的' });
-  board.setStatus(decided.id, 'decide');
-  const other = board.dispatch(decided.id, { kind: 'lead' }, '领航', '看看').dispatch;
-  assert.equal(board.started(decided.id, other.id).status, 'decide');
+  // Already 进行中: nothing to write.
+  const going = board.create({ title: '进行中的' });
+  board.setStatus(going.id, 'doing');
+  const other = board.dispatch(going.id, { kind: 'lead' }, '领航', '看看').dispatch;
+  const lines = board.get(going.id).log.length;
+  assert.equal(board.started(going.id, other.id).log.length, lines);
 
   // A dispatch already recalled, or one that is gone, starts nothing.
   const quiet = board.create({ title: '收回了的' });
@@ -123,7 +132,10 @@ test('the file channel: the script appends, the backend reads complete lines onc
   const { task: saved, dispatch } = board.dispatch(task.id, { kind: 'account', project: 'web', account: 'codex-a' }, 'codex-a', '换图标', 'web');
   writeChannel(dir, saved, dispatch);
   assert.match(briefFor(saved, dispatch), new RegExp('node /workspace/' + CHANNEL + '/cf-task.mjs ' + dispatch.id + ' progress'));
-  assert.match(briefFor(saved, dispatch), /任务的验收标准（做完要逐条做到）：\n- \[ \] 亮色\n- \[ \] 暗色/);
+  // How the work is done is not in the brief: it points at the 打法 files, and the checklist is read from the task (show).
+  assert.match(briefFor(saved, dispatch), /^换图标\n\n---\n这是任务面板派来的活（任务「换图标」）。动手之前先读 \/workspace\/\.coderfleet-tasks\/taskboard\/skill\/SKILL\.md，照它做。\n/);
+  assert.doesNotMatch(briefFor(saved, dispatch), /亮色/);
+  assert.match(briefFor(saved, { ...dispatch, playbook: { id: 'bug', name: '修 bug' } }), /照它做；这件活的打法是 \/workspace\/\.coderfleet-tasks\/taskboard\/skill\/playbooks\/bug\.md（修 bug）。/);
   const script = join(dir, CHANNEL, 'cf-task.mjs');
   assert.match((await run(process.execPath, [script, dispatch.id, 'show'])).stdout, /# 换图标[\s\S]*- \[ \] 暗色[\s\S]*## 交代/);
   await run(process.execPath, [script, dispatch.id, 'progress', '亮色', '做完了']);
@@ -201,7 +213,7 @@ test('the task board over HTTP: create, edit, dispatch to an account, reports co
     assert.deepEqual(done.progress.map(item => [item.by, item.text]), [['codex-a', '桌面端截好了']]);
     assert.deepEqual(done.checked, { done: 2, all: 2 });
     assert.equal(done.dispatches[0].result, '两张都换好了');
-    assert.equal(done.status, 'doing', 'reports and the hand-back leave the status alone');
+    assert.equal(done.status, 'done', 'handed back with nothing else running: 结束');
     assert.equal(done.dispatches[0].read, undefined, 'offsets stay in the backend');
 
     // A second dispatch recalled; then dropped and deleted.
@@ -297,7 +309,7 @@ test('recalling a dispatch stops the turn started for it, not one that ran befor
     const third = (await env.post('taskboard/' + id + '/dispatch', { target: account, brief: 'slow' })).body.dispatches[2];
     await until(() => lastTurn(env, third.conversationId), value => value?.answer === 'working' && value.controlReady, 'third turn runs');
     const dropped = (await env.put('taskboard/' + id, { status: 'dropped' })).body;
-    assert.deepEqual([dropped.status, dropped.dispatches[2].state], ['dropped', 'recalled']);
+    assert.deepEqual([dropped.status, dropped.dispatches[2].state], ['done', 'recalled'], 'an older App\'s 已放弃 is 结束 now');
     await until(() => lastTurn(env, third.conversationId), value => value.status === 'cancelled', 'dropped work stops');
   } finally { await env.close(); }
 });
@@ -328,11 +340,26 @@ test('a dispatch in its own branch: worked and reviewed as 做完为止 was, rep
     assert.equal(sent.status, 200, JSON.stringify(sent.body));
     const dispatch = sent.body.dispatches[1];
     assert.equal(dispatch.branch, true);
-    // Worked in the branch, reviewed by a fresh look; the review's confirmed items tick the task, signed by the reviewer.
+    // Worked in the branch, held to the task's own checklist: the author ticks it on the task, a fresh look checks each
+    // item there; nothing of it is written into the conversation a second time.
     const reviewed = await until(() => task(id), value => value.dispatches[1].job?.state === 'review' && value.progress.some(item => /复审通过/.test(item.text)), 'reviewed', 400);
+    // 轮到谁, said by the backend for the dispatch and for the task.
+    assert.deepEqual([reviewed.dispatches[1].stand, reviewed.turn], [{ who: 'you', says: '核对通过，等你收下' }, { who: 'you', says: '核对通过，等你收下', label: '等你' }]);
+    assert.equal(reviewed.dispatches[0].stand, undefined, 'none for a dispatch that has ended');
     assert.equal(reviewed.dispatches[1].job.review, 'pass');
-    assert.equal(reviewed.standard, '- [x] 写好了\n- [ ] 别的');
-    assert.ok(reviewed.progress.some(item => item.by === 'codex-a' && /复审通过/.test(item.text)), 'signed by the reviewer\'s account');
+    assert.equal(reviewed.standard, '- [x] 写好了\n- [x] 别的');
+    const review = reviewed.progress.find(item => /复审通过/.test(item.text));
+    assert.equal(review.by, 'codex-a', 'signed by the reviewer\'s account');
+    assert.match(review.text, /✓ 第 1 条「写好了」：看过了[\s\S]*✓ 第 2 条「别的」：看过了/);
+    assert.equal(reviewed.progress.filter(item => /复审通过/.test(item.text)).length, 1, 'reported once');
+    const turns = (await env.get('conversations/' + dispatch.conversationId + '/turns')).body;
+    assert.deepEqual(turns.map(turn => [turn.role ?? 'author', turn.task?.id, turn.task?.title]), [['author', id, '加问候'], ['review', id, '加问候']]);
+    assert.ok(turns.every(turn => !/```标准/.test(turn.answer)), 'no criteria block in the conversation');
+    assert.deepEqual(JSON.parse(turns[0].answer.split('\n')[0]).held, true, 'told the task\'s checklist is the only one');
+    assert.match(turns[1].prompt, /任务「加问候」的验收标准[\s\S]*1\. \[已勾\] 写好了\n2\. \[已勾\] 别的[\s\S]*```核对/);
+    const job = (await env.get('conversations/' + dispatch.conversationId + '/job')).body.job;
+    assert.deepEqual(job.task, { id, title: '加问候' });
+    assert.deepEqual(job.criteria.map(item => [item.text, item.state]), [['写好了', 'done'], ['别的', 'done']]);
     assert.equal(reviewed.status, 'doing', 'started work made it 进行中; the review leaves it there, the rest is the user\'s');
     assert.equal(existsSync(join(env.project, 'hello.txt')), false, 'nothing in the project before it is accepted');
     const changes = (await env.get('taskboard/' + id + '/dispatches/' + dispatch.id + '/changes')).body;
@@ -343,7 +370,15 @@ test('a dispatch in its own branch: worked and reviewed as 做完为止 was, rep
     const accepted = await until(() => task(id), value => value.dispatches[1].state === 'returned', 'accepted', 400);
     assert.equal(accepted.dispatches[1].result, '已收下：改动合并回去了');
     assert.equal(readFileSync(join(env.project, 'hello.txt'), 'utf8'), 'hi\n');
-    assert.equal(accepted.status, 'doing', 'accepting does not move the status either');
+    assert.equal(accepted.status, 'done', 'accepted (merged) with nothing else running: 结束');
+    // Work the user opens later in the same conversation is not this dispatch's: the ended task is left alone.
+    assert.equal((await env.post('conversations/' + dispatch.conversationId + '/turns', { prompt: 'write later.txt x', job: true })).status, 200);
+    await until(() => env.get('conversations/' + dispatch.conversationId + '/job').then(value => value.body.job), value => value?.state === 'review', 'the unrelated work reviewed', 600);
+    await new Promise(resolve => setTimeout(resolve, 2500));
+    const untouched = await task(id);
+    assert.deepEqual([untouched.status, untouched.dispatches[1].state, untouched.standard, untouched.progress.length, untouched.log.length],
+      ['done', 'returned', accepted.standard, accepted.progress.length, accepted.log.length], 'not picked up again');
+    assert.equal((await env.post('conversations/' + dispatch.conversationId + '/job/discard')).status, 200);
 
     // A second one, discarded from the task.
     const again = (await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief: 'write other.txt x', branch: true })).body.dispatches[2];
@@ -406,4 +441,341 @@ test('a dispatch over HTTP: 进行中 only once its work runs; a new Claude conv
     task = await until(async () => (await env.get('taskboard/' + waiting)).body, value => value.status === 'doing', 'started when it ran', 300);
     assert.equal(task.status, 'doing');
   } finally { await env.close(); }
+});
+
+test('task-held branch work: the reviewer unticks what is not met and sends it back; asks go to the user; a task without a checklist gets one from its executor', { timeout: 180_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: jobCodex },
+  });
+  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
+  const task = async id => (await env.get('taskboard/' + id)).body;
+  const send = (id, brief) => env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief, branch: true });
+  try {
+    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
+    writeFileSync(join(env.project, 'readme.md'), 'one\n'); git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
+
+    // The reviewer finds item 1 unmet: it is unticked on the task, the author is told and ticks it again; the second look passes.
+    const bad = (await env.post('taskboard', { title: '状态文件', project: 'web', standard: '- [ ] 状态写对\n- [ ] 有测试' })).body.id;
+    await send(bad, 'write state.txt bad');
+    const fixed = await until(() => task(bad), value => value.dispatches[0].job?.state === 'review' && value.dispatches[0].job.review === 'pass', 'reviewed twice', 600);
+    const reviews = fixed.progress.filter(item => /^复审/.test(item.text));
+    assert.match(reviews[0].text, /^复审：还要改[\s\S]*✗ 第 1 条「状态写对」：state\.txt 第 1 行应该是 good/);
+    assert.match(reviews.at(-1).text, /^复审通过/);
+    assert.equal(fixed.standard, '- [x] 状态写对\n- [x] 有测试');
+    const turns = (await env.get('conversations/' + fixed.dispatches[0].conversationId + '/turns')).body;
+    const back = turns.find(turn => turn.role === 'review-feedback');
+    assert.match(back.prompt, /按任务的验收标准核对了你的改动[\s\S]*cf-task\.mjs [a-f0-9]{12} check 序号/);
+    assert.ok(turns.every(turn => !/```标准/.test(turn.answer) && turn.task?.id === bad));
+
+    // The author asks the user: the work waits, the question is on the task.
+    const asks = (await env.post('taskboard', { title: '端口', project: 'web', standard: '- [ ] 端口定好' })).body.id;
+    await send(asks, 'ask');
+    const waiting = await until(() => task(asks), value => value.dispatches[0].job?.state === 'waiting', 'waiting', 400);
+    assert.equal(waiting.dispatches[0].job.reason, 'question');
+    assert.ok(waiting.progress.some(item => item.text === '要你定：用哪个端口？8080 还是 8765' && item.by === 'codex-a'));
+
+    // No checklist yet: the executor writes one on the task (the only list), then ticks it.
+    const empty = (await env.post('taskboard', { title: '空的', project: 'web', standard: '' })).body.id;
+    await send(empty, 'write empty.txt x');
+    const listed = await until(() => task(empty), value => value.dispatches[0].job?.state === 'review', 'reviewed', 600);
+    assert.equal(listed.standard, '- [x] 写好了');
+    assert.ok(listed.log.some(item => item.what === '写了 1 条验收标准' && item.by === 'codex-a'));
+  } finally { await env.close(); }
+});
+
+test('结束 only when the work is really wrapped up; a stop, an approval, a review or a merge not decided does not end it', () => withBoard(board => {
+  const account = { kind: 'account', project: 'web', account: 'codex-a' };
+  // Nothing handed back: a recall leaves 进行中 (the user decides).
+  const taken = board.create({ title: '收回' });
+  const one = board.dispatch(taken.id, account, 'codex-a', '做', { project: 'web' }).dispatch;
+  board.started(taken.id, one.id);
+  board.recall(taken.id, one.id);
+  assert.equal(board.get(taken.id).status, 'doing');
+
+  // Two at once: the first handed back while the second still runs stays 进行中; the second handed back ends it.
+  // Each hand-back that ends a dispatch is announced once (领航 says it); branch work only when it ends, not at its hand-back.
+  const announced = [];
+  board.onReturned = (task, dispatch) => announced.push(task.title + '/' + dispatch.name + '/' + dispatch.result);
+  const two = board.create({ title: '两个' });
+  const a = board.dispatch(two.id, account, 'codex-a', 'a', { project: 'web' }).dispatch;
+  const b = board.dispatch(two.id, { kind: 'lead' }, '领航', 'b').dispatch;
+  board.started(two.id, a.id);
+  board.handBack(two.id, a.id, 'a 好了');
+  assert.equal(board.get(two.id).status, 'doing');
+  board.handBack(two.id, b.id, 'b 好了');
+  assert.equal(board.get(two.id).status, 'done');
+  assert.match(board.get(two.id).log.at(-1).what, /交回：b 好了/);
+  assert.deepEqual(announced, ['两个/codex-a/a 好了', '两个/领航/b 好了']);
+  announced.length = 0;
+
+  // Branch work handed back keeps going (review, merge undecided) until accepted or discarded.
+  const branch = board.create({ title: '分支' });
+  const work = board.dispatch(branch.id, account, 'codex-a', '调研', { project: 'web', branch: true }).dispatch;
+  board.started(branch.id, work.id);
+  board.handBack(branch.id, work.id, '调研完成');
+  let now = board.get(branch.id);
+  assert.deepEqual([now.status, now.dispatches[0].state, now.dispatches[0].result], ['doing', 'running', '调研完成']);
+  assert.ok(now.dispatches[0].handedBack);
+  board.branchEvent(branch.id, work.id, { seen: 'review', by: 'codex-a', report: '等你收下' });
+  assert.equal(board.get(branch.id).status, 'doing', 'waiting for the merge decision is not an end');
+  // Ended without a merge after it was handed back: the result stays, the task ends.
+  board.branchEvent(branch.id, work.id, { seen: 'discarded', by: 'codex-a', report: '', end: { state: 'recalled', result: '改动已丢弃，分支删掉了' } });
+  now = board.get(branch.id);
+  assert.deepEqual([now.status, now.dispatches[0].state], ['done', 'returned']);
+  assert.equal(now.dispatches[0].result, '调研完成\n\n没有合并：改动已丢弃，分支删掉了');
+  assert.deepEqual(announced, ['分支/codex-a/调研完成\n\n没有合并：改动已丢弃，分支删掉了'], 'announced when it ended, once');
+  // A long result gives way to how it ended, which is never cut off.
+  const long = board.create({ title: '长' });
+  const big = board.dispatch(long.id, account, 'codex-a', '调研', { project: 'web', branch: true }).dispatch;
+  board.started(long.id, big.id);
+  board.handBack(long.id, big.id, '字'.repeat(5000));
+  board.branchEvent(long.id, big.id, { seen: 'done', by: 'codex-a', report: '', end: { state: 'returned', result: '没有改动，不用合并：分支已删掉' } });
+  const result = board.get(long.id).dispatches[0].result;
+  assert.equal(result.length, 4000);
+  assert.match(result, /^字+\n\n没有改动，不用合并：分支已删掉$/);
+  board.onReturned = () => {};
+
+  // Discarded with nothing handed back: taken back, not an end.
+  const thrown = board.create({ title: '丢了' });
+  const gone = board.dispatch(thrown.id, account, 'codex-a', '试', { project: 'web', branch: true }).dispatch;
+  board.started(thrown.id, gone.id);
+  board.branchEvent(thrown.id, gone.id, { seen: 'discarded', by: 'codex-a', report: '', end: { state: 'recalled', result: '改动已丢弃，分支删掉了' } });
+  assert.deepEqual([board.get(thrown.id).status, board.get(thrown.id).dispatches[0].state], ['doing', 'recalled']);
+
+  // Accepted (merged): an end.
+  const merged = board.create({ title: '合并' });
+  const kept = board.dispatch(merged.id, account, 'codex-a', '改', { project: 'web', branch: true }).dispatch;
+  board.started(merged.id, kept.id);
+  board.branchEvent(merged.id, kept.id, { seen: 'accepted', by: 'codex-a', report: '', end: { state: 'returned', result: '已收下：改动合并回去了' } });
+  assert.equal(board.get(merged.id).status, 'done');
+}));
+
+test('older tasks: statuses read as the three, and work wrapped up before this rule ends unless the user picked the status since', () => withBoard((board, dir) => {
+  const path = id => join(dir, 'taskboard', id + '.json');
+  const write = task => writeFileSync(path(task.id), JSON.stringify(task));
+  const at = minutes => new Date(Date.UTC(2026, 10, 30, 9, minutes)).toISOString();
+  const base = (id, status, extra = {}) => ({ id, title: id, project: '', status, goal: '', standard: '', dispatches: [], progress: [], createdAt: at(0), updatedAt: at(0), log: [], ...extra });
+  const returned = { id: 'dddddddddd01', target: { kind: 'lead' }, name: '领航', brief: 'x', state: 'returned', at: at(1), back: at(5), result: '好了' };
+  write(base('aaaaaaaaaa01', 'decide'));
+  write(base('aaaaaaaaaa02', 'stuck'));
+  write(base('aaaaaaaaaa03', 'dropped'));
+  write(base('aaaaaaaaaa04', 'doing', { dispatches: [returned] }));
+  // Handed back, but the user put it back to 进行中 after that: theirs.
+  write(base('aaaaaaaaaa05', 'doing', { dispatches: [returned], log: [{ at: at(9), by: '你', what: '状态改成「进行中」' }] }));
+  // Still running: never ended.
+  write(base('aaaaaaaaaa06', 'doing', { dispatches: [{ ...returned, state: 'running', back: undefined }] }));
+  assert.deepEqual(['aaaaaaaaaa01', 'aaaaaaaaaa02', 'aaaaaaaaaa03'].map(id => board.get(id).status), ['doing', 'doing', 'done']);
+  assert.equal(JSON.parse(readFileSync(path('aaaaaaaaaa01'), 'utf8')).status, 'decide', 'not rewritten until it changes');
+  assert.deepEqual(['aaaaaaaaaa04', 'aaaaaaaaaa05', 'aaaaaaaaaa06'].map(id => board.settleLeftOver(id)), [true, false, false]);
+  assert.equal(board.get('aaaaaaaaaa04').status, 'done');
+  assert.match(board.get('aaaaaaaaaa04').log.at(-1).what, /已经交回、没有在做的了，状态改成「结束」/);
+  assert.equal(board.settleLeftOver('aaaaaaaaaa04'), false, 'once');
+}));
+
+test('the screenshot case: branch work hands its report back, stays followed while the merge is undecided, and 丢弃 ends the task with the report kept', { timeout: 180_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: jobCodex },
+  });
+  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
+  const task = async id => (await env.get('taskboard/' + id)).body;
+  try {
+    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
+    writeFileSync(join(env.project, 'readme.md'), 'one\n'); git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
+    const id = (await env.post('taskboard', { title: '只读调研 Orca', project: 'web', standard: '- [ ] 结论写清' })).body.id;
+    await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief: 'report', branch: true });
+    const waiting = await until(() => task(id), value => value.dispatches[0].job?.state === 'review', 'reviewed', 600);
+    // Handed back, but the branch is still open (the merge is undecided): 进行中, the dispatch still followed, its report kept.
+    assert.equal(waiting.status, 'doing');
+    assert.equal(waiting.dispatches[0].state, 'running');
+    assert.equal(waiting.dispatches[0].result, '调研完成（只读，未改代码）');
+    assert.ok(waiting.progress.some(item => /复审通过/.test(item.text)), 'the review after the hand-back still reached the task');
+    // 丢弃, no merge: the task ends; the report stays.
+    assert.equal((await env.post('taskboard/' + id + '/dispatches/' + waiting.dispatches[0].id + '/discard')).status, 200);
+    const ended = await until(() => task(id), value => value.status === 'done', 'ended', 400);
+    assert.equal(ended.dispatches[0].state, 'returned');
+    assert.match(ended.dispatches[0].result, /^调研完成（只读，未改代码）\n\n没有合并：改动已丢弃/);
+  } finally { await env.close(); }
+});
+
+test('task-held branch work whose dispatch ended stops for the user instead of chasing a checklist it can no longer tick', { timeout: 120_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: jobCodex },
+  });
+  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
+  const task = async id => (await env.get('taskboard/' + id)).body;
+  try {
+    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
+    writeFileSync(join(env.project, 'readme.md'), 'one\n'); git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
+    const id = (await env.post('taskboard', { title: '加问候', project: 'web', standard: '- [ ] 写好了' })).body.id;
+    await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief: 'write hello.txt hi', branch: true });
+    const reviewed = await until(() => task(id), value => value.dispatches[0].job?.state === 'review', 'reviewed', 600);
+    const conversation = reviewed.dispatches[0].conversationId;
+    // The user ends the task (its dispatch is recalled), then asks the branch for more.
+    assert.equal((await env.put('taskboard/' + id, { status: 'done' })).body.dispatches[0].state, 'recalled');
+    assert.equal((await env.post('conversations/' + conversation + '/turns', { prompt: 'write more.txt z' })).status, 200);
+    const job = await until(() => env.get('conversations/' + conversation + '/job').then(value => value.body.job), value => value?.state === 'waiting', 'stopped for the user', 600);
+    assert.equal(job.reason, 'unheld');
+    const turns = (await env.get('conversations/' + conversation + '/turns')).body;
+    assert.ok(!turns.some(turn => turn.checkRound), 'not sent back to tick a checklist it cannot reach');
+    assert.equal((await task(id)).status, 'done');
+  } finally { await env.close(); }
+});
+
+test('branch work that changed nothing hands its report to the task instead of asking for a merge, and 领航 says so', { timeout: 180_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: jobCodex },
+  });
+  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
+  const task = async id => (await env.get('taskboard/' + id)).body;
+  const send = async (title, brief) => {
+    const id = (await env.post('taskboard', { title, project: 'web', standard: '- [ ] 结论写清' })).body.id;
+    const dispatch = (await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief, branch: true })).body.dispatches[0];
+    assert.equal(dispatch.branch, true);
+    return { id, dispatch };
+  };
+  try {
+    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
+    writeFileSync(join(env.project, 'readme.md'), 'one\n'); git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
+
+    // Handed its report back through cf-task: reviewed, then the report is the result, the empty branch goes, the task ends.
+    const looked = await send('只读调研 A', 'look');
+    const ended = await until(() => task(looked.id), value => value.status === 'done', 'delivered and ended', 600);
+    assert.equal(ended.dispatches[0].state, 'returned');
+    assert.equal(ended.dispatches[0].result, '只读调研：没发现问题\n\n没有改动，不用合并：分支已删掉');
+    assert.ok(ended.progress.some(item => /复审通过/.test(item.text)), 'reviewed against the task\'s checklist first');
+    assert.equal(ended.standard, '- [x] 结论写清');
+    const job = (await env.get('conversations/' + looked.dispatch.conversationId + '/job')).body;
+    assert.deepEqual([job.job.state, job.job.delivered, job.job.mergedInto], ['accepted', '只读调研：没发现问题', ''], 'closed: nothing left to accept or discard');
+    assert.equal(job.job.review.verdict, 'pass', 'the review that let it go is the one kept');
+    assert.equal(git('branch', '--list', 'cf/*'), '', 'no empty branch left to merge');
+    assert.equal(git('status', '--porcelain'), '', 'nothing written into the project');
+
+    // Said only in its answer (no cf-task done): that answer is the result.
+    const quiet = await send('只读调研 B', 'quiet');
+    const said = await until(() => task(quiet.id), value => value.status === 'done', 'delivered from the answer', 600);
+    assert.match(said.dispatches[0].result, /做好了。\n\n没有改动，不用合并：分支已删掉$/);
+
+    // Nothing changed and nothing said: not marked delivered; it waits for the user, the task stays 进行中.
+    const mute = await send('只读调研 C', 'mute');
+    const waiting = await until(() => env.get('conversations/' + mute.dispatch.conversationId + '/job').then(value => value.body.job), value => value?.state === 'waiting', 'waits', 600);
+    assert.equal(waiting.reason, 'noresult');
+    const open = await task(mute.id);
+    assert.deepEqual([open.status, open.dispatches[0].state, open.dispatches[0].result], ['doing', 'running', undefined]);
+
+    // 领航's thread: one line per hand-back, with the task to open; none for the one that came back with nothing.
+    const lines = (await env.get('lead')).body.items.filter(item => item.type === 'delivered');
+    assert.deepEqual(lines.map(item => [item.taskId, item.task, item.by]), [[looked.id, '只读调研 A', 'codex-a'], [quiet.id, '只读调研 B', 'codex-a']]);
+    assert.match(lines[0].text, /^只读调研：没发现问题/);
+  } finally { await env.close(); }
+});
+
+test('打法 files: a header names a playbook and says branch and review; the workspace\'s own directory replaces the App\'s whole', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'playbooks-'));
+  try {
+    const shipped = fileURLToPath(new URL('../template/', import.meta.url));
+    const source = playbookSource(join(dir, 'workspace'), shipped);
+    assert.equal(source, join(shipped, 'playbooks'));
+    assert.deepEqual(playbooks(source), [
+      { id: 'bug', name: '修 bug', when: '东西坏了、报错、变慢', branch: true, review: true },
+      { id: 'feature', name: '做功能', when: '新做或改一个行为', branch: true, review: true },
+      { id: 'investigate', name: '只查不改', when: '只要结论，不改文件', branch: false, review: false },
+    ], 'the reviewer\'s own file has no header and is not offered');
+    assert.equal(playbookOf('x', '# no header'), undefined);
+    assert.equal(playbookOf('x', '---\nwhen: 没名字\n---\n'), undefined);
+    // An independent check reads the branch's changes: without a branch there is none.
+    assert.deepEqual(playbookOf('x', '---\nname: 文档\nreview: yes\n---\n正文'), { id: 'x', name: '文档', when: '', branch: false, review: false });
+    assert.deepEqual(playbookOf('x', '---\nname: 小改\nbranch: yes\nreview: no\n---\n'), { id: 'x', name: '小改', when: '', branch: true, review: false });
+    const own = join(dir, 'workspace', 'playbooks');
+    mkdirSync(join(own, 'playbooks'), { recursive: true });
+    writeFileSync(join(own, 'playbooks', 'small.md'), '---\nname: 小改\nbranch: yes\nreview: no\n---\n');
+    assert.equal(playbookSource(join(dir, 'workspace'), shipped), join(shipped, 'playbooks'), 'not without its own SKILL.md');
+    writeFileSync(join(own, 'SKILL.md'), '# 我的规矩\n');
+    assert.equal(playbookSource(join(dir, 'workspace'), shipped), own);
+    assert.deepEqual(playbooks(own).map(item => item.id), ['small']);
+    installPlaybooks(own, join(dir, 'channel'));
+    assert.equal(readFileSync(join(dir, 'channel', 'skill', 'SKILL.md'), 'utf8'), '# 我的规矩\n');
+    assert.ok(existsSync(join(dir, 'channel', 'skill', 'playbooks', 'small.md')));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a dispatch picks a 打法: it decides the branch and the independent check, its files are in the project, and unticked items are not chased', { timeout: 180_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: jobCodex },
+  });
+  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
+  const task = async id => (await env.get('taskboard/' + id)).body;
+  const send = (id, brief, playbook) => env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief, playbook });
+  try {
+    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
+    writeFileSync(join(env.project, 'readme.md'), 'one\n'); git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
+    assert.deepEqual((await env.get('taskboard/playbooks')).body.playbooks.map(item => [item.id, item.name, item.branch, item.review]),
+      [['bug', '修 bug', true, true], ['feature', '做功能', true, true], ['investigate', '只查不改', false, false]]);
+    assert.deepEqual((await env.get('taskboard')).body.playbooks.map(item => item.says), ['在独立分支上做，做完有另一个 AI 核对，你收下才合并', '在独立分支上做，做完有另一个 AI 核对，你收下才合并', '直接在项目目录里做，做完交回结果']);
+
+    const id = (await env.post('taskboard', { title: '看看', project: 'web', standard: '- [ ] 结论写清' })).body.id;
+    const unknown = await send(id, 'look', 'nope');
+    assert.equal(unknown.status, 400);
+    assert.match(unknown.body.error, /没有这种打法：nope/);
+    assert.equal((await task(id)).dispatches.length, 0);
+
+    // 只查不改: in the project's directory, no branch, no check; the brief names the playbook's file, which is there to read.
+    const looked = (await send(id, 'look', 'investigate')).body.dispatches[0];
+    assert.deepEqual([looked.playbook, looked.branch, looked.job], [{ id: 'investigate', name: '只查不改' }, undefined, undefined]);
+    assert.ok((await task(id)).log.some(item => item.what === '派给 codex-a，打法「只查不改」'));
+    const turn = (await env.get('conversations/' + looked.conversationId + '/turns')).body[0];
+    assert.match(turn.prompt, /^look\n\n---\n[^\n]*先读 \/workspace\/\.coderfleet-tasks\/taskboard\/skill\/SKILL\.md，照它做；这件活的打法是 \/workspace\/\.coderfleet-tasks\/taskboard\/skill\/playbooks\/investigate\.md（只查不改）。/);
+    const skill = join(env.project, CHANNEL, 'skill');
+    assert.match(readFileSync(join(skill, 'SKILL.md'), 'utf8'), /^---\nname: coderfleet-task\n/);
+    for (const name of ['bug', 'feature', 'investigate', 'review']) assert.ok(existsSync(join(skill, 'playbooks', name + '.md')), name);
+
+    // 做功能: its own branch. It stops with one of two items unticked: nothing is sent back to it, the reviewer looks next.
+    const made = (await env.post('taskboard', { title: '两条', project: 'web', standard: '- [ ] 写好了\n- [ ] 别的' })).body.id;
+    const branch = (await send(made, 'stall half.txt x', 'feature')).body.dispatches[0];
+    assert.equal(branch.branch, true);
+    // (The fake changes nothing for `stall`: once the reviewer has passed it, its answer is handed to the task and the task ends.)
+    const reviewed = await until(() => task(made), value => value.status === 'done', 'reviewed', 600);
+    const turns = (await env.get('conversations/' + branch.conversationId + '/turns')).body;
+    assert.deepEqual(turns.map(item => item.role ?? 'author'), ['author', 'review']);
+    assert.ok(turns.every(item => !item.checkRound), 'no round of “接着做”');
+    assert.ok(!reviewed.progress.some(item => /自动让它接着做/.test(item.text)));
+
+    // The workspace's own playbook asks for a branch and no check: the work stops for the user with no reviewer's turn.
+    const own = join(env.workspace, 'playbooks');
+    mkdirSync(join(own, 'playbooks'), { recursive: true });
+    writeFileSync(join(own, 'SKILL.md'), '# 我的规矩\n');
+    writeFileSync(join(own, 'playbooks', 'small.md'), '---\nname: 小改\nbranch: yes\nreview: no\n---\n');
+    assert.deepEqual((await env.get('taskboard/playbooks')).body.playbooks.map(item => item.id), ['small']);
+    const small = (await env.post('taskboard', { title: '小改', project: 'web', standard: '- [ ] 写好了' })).body.id;
+    const unchecked = (await send(small, 'write small.txt x', 'small')).body.dispatches[0];
+    const stopped = await until(() => task(small), value => value.dispatches[0].job?.state === 'review', 'stopped for the user', 600);
+    assert.equal(stopped.dispatches[0].job.review, '');
+    assert.deepEqual((await env.get('conversations/' + unchecked.conversationId + '/turns')).body.map(item => item.role ?? 'author'), ['author']);
+    assert.equal(readFileSync(join(skill, 'SKILL.md'), 'utf8'), '# 我的规矩\n', 'the project has the files as they are now');
+  } finally { await env.close(); }
+});
+
+test('轮到谁: read from the task\'s own dispatches and their branch work; the user\'s move comes first, then the check, then the work', () => {
+  const account = { state: 'running', target: { kind: 'account', project: 'web', account: 'codex-a' } };
+  const stand = (job, dispatch = account, leadOn = true) => standOf(dispatch, job, leadOn);
+  assert.equal(stand(undefined, { ...account, state: 'returned' }), undefined);
+  assert.deepEqual(stand(undefined), { who: 'ai', says: '在做' });
+  assert.deepEqual(stand({ state: 'accepted' }), { who: 'ai', says: '在做' });
+  assert.deepEqual(stand({ state: 'working' }), { who: 'ai', says: '在分支里做' });
+  assert.deepEqual(stand({ state: 'working', accepting: true }), { who: 'ai', says: '正在合并' });
+  assert.deepEqual(stand({ state: 'working', phase: 'reviewing' }), { who: 'check', says: '领航在核对' });
+  assert.deepEqual(stand({ state: 'working', phase: 'reviewing' }, account, false), { who: 'check', says: '在核对' }, '领航 is off: not said to be its doing');
+  assert.deepEqual(stand({ state: 'waiting', reason: 'question' }), { who: 'you', says: '停下来要你定一件事' });
+  assert.deepEqual(stand({ state: 'waiting', reason: 'failed' }), { who: 'you', says: '停下来等你' });
+  assert.deepEqual(stand({ state: 'review', review: 'pass' }), { who: 'you', says: '核对通过，等你收下' });
+  assert.deepEqual(stand({ state: 'review', review: '' }), { who: 'you', says: '做完了，等你看' });
+  assert.deepEqual(stand(undefined, { state: 'running', target: { kind: 'lead' } }), { who: 'check', says: '领航在安排', label: '领航在安排' });
+  assert.equal(turnOf([undefined, undefined], true), undefined);
+  assert.deepEqual(turnOf([stand({ state: 'working' }), stand({ state: 'working', phase: 'reviewing' })], true), { who: 'check', says: '领航在核对', label: '领航在核对' });
+  assert.deepEqual(turnOf([stand({ state: 'working' }), stand({ state: 'review', review: 'pass' }), stand({ state: 'working', phase: 'reviewing' })], true), { who: 'you', says: '核对通过，等你收下', label: '等你' });
+  assert.deepEqual(turnOf([stand(undefined)], true), { who: 'ai', says: '在做', label: 'AI 在做' });
 });

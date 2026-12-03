@@ -546,7 +546,7 @@
         ruleTick(item),
         questions.length ? questionList(item, renderDrawer) : null,
         item.title ? panelFold(item, 'raw', '它原本要做的', () => h('div.quote', words(askedOf(item)))) : null,
-        quote ? panelFold(item, 'quote', '它的原话', () => h('div.quote', CF.markdown(quote))) : null,
+        quote ? panelFold(item, 'quote', '它的原话', () => h('div.quote', CF.markdown(quote, { task: item.task }))) : null,
         item.evidence?.length && !item.run ? panelFold(item, 'evidence', '我看了项目里 ' + item.evidence.length + ' 处', () => h('dl.lead-more', evidence(item.evidence))) : null,
         process(item)),
       h('div.foot',
@@ -580,7 +580,7 @@
         item.lean ? section('我的建议', h('p', item.lean)) : null,
         ruleTick(item),
         item.questions?.length ? section(resolved ? '当时要你定的' : '要你定的', questionList(item)) : null,
-        quote ? section('它的原话', h('div.quote', CF.markdown(quote))) : null,
+        quote ? section('它的原话', h('div.quote', CF.markdown(quote, { task: item.task }))) : null,
         item.evidence?.length && !item.run ? section('我看了项目里 ' + item.evidence.length + ' 处', h('dl.lead-more', evidence(item.evidence))) : null,
         process(item)),
       h('div.df', resolved ? h('span.answered', answeredBy(resolved) ? answeredBy(resolved) + resolved.answer : '已经在对话里处理了') : controls(item, true)),
@@ -778,6 +778,13 @@
     if (item.type === 'note') return h('div.turn-note', item.text, stamp(item.at));
     if (item.type === 'did') return didRow(item);
     if (item.type === 'seen') return note(item, ['in', '做完了，我看过，没有留事情给你'], turnFiles(item));
+    // A task's dispatch came back with its result: the start of it here, all of it (and the rest of the task) one click away.
+    if (item.type === 'delivered') {
+      return h('div.lead-delivered',
+        h('div.lead-delivered-head', CF.icon('check', 13), h('b', '任务「' + item.task + '」'), h('span', (item.by || '执行者') + ' 交回了'), stamp(item.at)),
+        h('div.lead-delivered-body', CF.markdown(item.text)),
+        h('button.task-open', { on: { click: () => CF.app.go({ name: 'tasks', taskId: item.taskId }) } }, '打开任务看全部'));
+    }
     if (item.type === 'ask') return askNode(item);
     if (item.type === 'answered') return answeredNode(item);
     return null;

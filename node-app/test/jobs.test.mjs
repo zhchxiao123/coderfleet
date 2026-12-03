@@ -251,7 +251,9 @@ test('a job works in its own worktree until it is accepted or discarded', { time
     assert.equal(await jobOf(env, going), null);
     await env.post('turns/' + slow.id + '/cancel');
     await ended(env, going, 2);
-    assert.equal((await cli('job', 'continue', going, 'write', 'b.txt', 'y', '--config', join(env.root, 'config.json'))).trim(), going);
+    // The command line no longer opens branch work in a conversation: that comes from dispatching a task.
+    await assert.rejects(cli('job', 'continue', going, 'write', 'b.txt', 'y', '--config', join(env.root, 'config.json')), /已经去掉：在独立分支上做的活从任务派发开/);
+    assert.equal((await env.post('conversations/' + going + '/turns', { prompt: 'write b.txt y', job: true })).status, 200);
     job = await settled(env, going, 'review');
     turns = await turnsOf(env, going);
     const goingWork = join(env.project, '.coderfleet-work', job.id);

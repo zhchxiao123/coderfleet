@@ -74,7 +74,8 @@ export interface Job {
    * Why it waits: `failed`, `stopped` (the turn's error comes with it); `question`: a criterion
    * needs the user's decision; `checks` / `review`: criteria still unmet, or the reviewer still
    * wanting changes, after CHECK_ROUNDS rounds; `merge`: accepted, but the agent's turn ended
-   * with the branch not merged (it asked where to, or could not).
+   * with the branch not merged (it asked where to, or could not); `noresult`: task-held work passed its review without
+   * changing anything and without a result to hand back; `unheld`: the task no longer follows it.
    */
   readonly reason?: string;
   readonly error?: string;
@@ -88,15 +89,25 @@ export interface Job {
   /** What was merged, kept after the worktree is gone, and the branch it went into ('' when there was nothing to merge into any). */
   readonly merged?: Changes;
   readonly mergedInto?: string;
+  /**
+   * Branch work a task dispatched: its criteria are that task's 验收标准 (kept on the task board, ticked there by the
+   * author and checked there by the reviewer), not a ```标准 block of the conversation. Absent on older jobs.
+   */
+  readonly task?: { readonly id: string; readonly dispatch: string; readonly title: string; /** `false`: its 打法 asks for no independent check, the work goes straight to the user. */ readonly review?: boolean };
+  /** Task-held work that changed nothing: its report, handed to the task instead of a merge (`deliver`). */
+  readonly delivered?: string;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly closedAt?: string;
 }
 
+/** How much of a delivered report a job keeps; the task's result (at most 4000 characters) also says how it ended. */
+const DELIVERED_KEPT = 3_800;
+
 export function open(job: Job): boolean { return job.state !== 'accepted' && job.state !== 'discarded'; }
 
 /** What the first turn of a job is told before the user's own words. `continued`: the conversation was already going when the job started. */
-export function preamble(job: Job, continued = false): string {
+export function preamble(job: Job, continued = false, guide = ''): string {
   return [
     (continued ? '从现在起，这件事换到一个独立的工作目录里做：' : '你在一个独立的工作目录里做这件事：') + job.directory + '（git 分支 ' + job.branch + '，从 ' + ROOT + ' 现在的提交分出来）。',
     ...(continued ? ['- 前面对话里说过的需求和定下的做法都算数。'] : []),
@@ -104,6 +115,10 @@ export function preamble(job: Job, continued = false): string {
     '- 只改这个目录里的文件；不要改 ' + ROOT + ' 下的其他位置，不要切换分支，不要合并或推送。',
     '- 这个目录是新建的，依赖还没有装；要跑测试就先自己装。',
     '- 能自己决定的不要问我，直接决定，最后说明你定了什么、哪些没有验证。',
+    '',
+    // Task-held work: the task's checklist is the criteria and the 打法 files say how to work (the brief points at them), nothing to write here.
+    ...(guide ? [guide, '', '要做的事：', ''] : []),
+  ].join('\n') + (guide ? '' : [
     '',
     '动手之前，先定下「做完的标准」：几条能逐条验证的话，说的是结果，不是步骤。',
     '- 我给了 PRD、issue 或别的需求文件，就从里面的验收标准来；没有就按我说的话（包括前面聊定的）定。项目自己的规矩（比如要求跑的测试）也算。',
@@ -114,11 +129,11 @@ export function preamble(job: Job, continued = false): string {
     '  必须由我来定、你定不了的写 `- [?] 标准 —— 要我定什么`；没做到的不要停，接着做。',
     '- 你停下之后，会有另一个 AI 只读地逐条核对，所以证据要经得起查。不要为了通过而删改测试或标准。',
     '', '要做的事：', '',
-  ].join('\n');
+  ].join('\n'));
 }
 
-const FENCE = /^[ \t]*```[ \t]*(?:标准|做完的标准)[ \t]*\n([\s\S]*?)^[ \t]*```[ \t]*$/gm;
-/** The criteria in one reply: its last ```标准 block; undefined when it has none. */
+const FENCE = /^[ \t]*```[ \t]*(?:标准|做完的标准|核对)[ \t]*\n([\s\S]*?)^[ \t]*```[ \t]*$/gm;
+/** The criteria in one reply: its last ```标准 block (```核对: a reviewer's report on a task's checklist); undefined when it has none. */
 export function criteriaIn(answer: string): Criterion[] | undefined {
   const body = [...answer.replace(/\r\n?/g, '\n').matchAll(FENCE)].at(-1)?.[1];
   if (body === undefined) return undefined;
@@ -165,8 +180,19 @@ export function unmetFeedback(items: readonly Criterion[], round: number): strin
  * In the foreground: once the turn's answer is in, the worker stops what is left in the
  * background after a short grace (claude-worker.ts BACKGROUND_GRACE), and a review takes longer.
  */
-export function reviewPrompt(job: Job, task: string, items: readonly Criterion[], subagent = false): string {
-  const review = [
+export function reviewPrompt(job: Job, task: string, items: readonly Criterion[], subagent = false, taskItems = ''): string {
+  const fence = taskItems ? '```核对' : '```标准';
+  const review = taskItems ? [
+    '请核对另一个 AI 在这个目录里做的改动：' + job.directory + '（git 分支 ' + job.branch + '）。',
+    '你是独立复审人，没有参与前面的实现：作者说的不算证据，改动自己看，测试自己跑。',
+    '- 全部改动是 `git diff ' + job.base + '`（包含还没提交的）；新建的文件用 `git status --short` 找。',
+    '- 只读：不要修改、创建或删除任何文件，不要提交。可以运行测试来验证。',
+    '- 下面是任务「' + (job.task?.title ?? job.title) + '」的验收标准（作者已勾的标着 [已勾]）。逐条核对：看改动，必要时自己跑一遍，不要只信作者的说法。',
+    '- 另外只找真问题：会出错的、漏掉的情况、和周围代码明显不一致的。不照顾作者的面子，也不为了显得严格而挑毛病；不挑风格，不提可有可无的建议。',
+    '- 按原来的顺序每条写一行，放进下面这样的代码块：确实做到的写 `- [x] 第 N 条 —— 你核对到的证据`，没做到的写 `- [ ] 第 N 条 —— 差在哪`。条数和顺序都不要变。',
+    '- 最后单独一行写结论：有标准没做到或有必须改的问题写 `结论：要改`，否则写 `结论：通过`。',
+    '', '验收标准：', taskItems, '', '```核对', '- [x] 第 1 条 —— 证据', '```', '', '它被要求做的事：', task,
+  ].join('\n') : [
     '请核对另一个 AI 在这个目录里做的改动：' + job.directory + '（git 分支 ' + job.branch + '）。',
     '你是独立复审人，没有参与前面的实现：作者说的不算证据，改动自己看，测试自己跑。',
     '- 全部改动是 `git diff ' + job.base + '`（包含还没提交的）；新建的文件用 `git status --short` 找。',
@@ -183,7 +209,7 @@ export function reviewPrompt(job: Job, task: string, items: readonly Criterion[]
     '- 用 Task 工具（有的版本叫 Agent）起一个子 agent，把两行 ---- 之间的要求原样交给它。它看不到前面的对话，由它做独立复审。',
     '- 子 agent 要在前台跑（`run_in_background: false`），等它回来再结束这一轮：这一轮一结束，留在后台的会被停掉。',
     '- 这一轮只读：你和子 agent 都不要修改、创建或删除文件，不要提交。',
-    '- 子 agent 回来后，把它的 ```标准 代码块和最后那行 `结论：…` 原样输出，不改它的结论，也不替自己辩解。',
+    '- 子 agent 回来后，把它的 ' + fence + ' 代码块和最后那行 `结论：…` 原样输出，不改它的结论，也不替自己辩解。',
     '----', review, '----',
   ].join('\n');
 }
@@ -373,13 +399,13 @@ export class Jobs {
   }
 
   /** Creates the record, then its worktree and branch from the project's HEAD. */
-  public async start(project: WorkspaceProject, conversationId: string, id: string, title: string): Promise<Job> {
+  public async start(project: WorkspaceProject, conversationId: string, id: string, title: string, task?: Job['task']): Promise<Job> {
     const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24).replace(/-+$/, '');
     const branch = 'cf/' + (slug ? slug + '-' + id.slice(0, 4) : id);
     const now = new Date().toISOString();
     const draft: Job = {
       id, conversationId, projectId: project.name, title: title.replace(/\s+/g, ' ').slice(0, 80), branch, directory: ROOT + '/' + WORK + '/' + id,
-      base: '', baseBranch: '', dirtyAtStart: false, state: 'working', createdAt: now, updatedAt: now,
+      base: '', baseBranch: '', dirtyAtStart: false, state: 'working', ...(task ? { task } : {}), createdAt: now, updatedAt: now,
     };
     this.update(all => {
       const last = all[conversationId];
@@ -458,6 +484,21 @@ export class Jobs {
     return this.patch(job.conversationId, ['working'], {
       state: 'accepted', phase: undefined, accepting: undefined, merged, mergeError: undefined, reason: undefined, error: undefined, closedAt: new Date().toISOString(),
       mergedInto: holders.includes(job.baseBranch) ? job.baseBranch : holders.slice(0, 3).join('、'),
+    }) as Job;
+  }
+
+  /**
+   * Work that changed nothing (an investigation, a review) has nothing to merge: its branch is removed and the job closed
+   * with its report, which goes to its task (the server reads `delivered`). Refused when anything changed after all.
+   */
+  public async deliver(project: WorkspaceProject, job: Job, report: string, review: Review): Promise<Job> {
+    if (!report.trim()) throw new JobError('没有要交回的结果');
+    const kept = report.trim();
+    if ((await this.changes(project, job)).files.length) throw new JobError('分支里有改动，要收下或丢弃');
+    await this.remove(project, job);
+    return this.patch(job.conversationId, ['working'], {
+      state: 'accepted', phase: undefined, accepting: undefined, merged: { files: [], added: 0, removed: 0 }, mergedInto: '', mergeError: undefined,
+      review, reason: undefined, error: undefined, delivered: kept.length > DELIVERED_KEPT ? kept.slice(0, DELIVERED_KEPT) + '…' : kept, closedAt: new Date().toISOString(),
     }) as Job;
   }
 

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { standOf, turnOf, WHO_LABEL } from '../dist/taskboard.js';
 
 // The 任务 page in a real Chromium: the whole App (index.html's scripts, under its Content-Security-Policy)
 // on a fake backend that records every call. Needs a Chromium: CF_TEST_CHROME, or Playwright's headless
@@ -41,14 +42,14 @@ function backend({ many = false, times = false } = {}) {
   const count = item => { const lines = item.standard.split('\n').filter(line => BOX.test(line)); item.checked = { done: lines.filter(line => !line.match(BOX)[2].includes(' ')).length, all: lines.length }; return item; };
   const board = window.BOARD = many ? manyBoard() : {
     tasks: [
-      task('aaaaaaaaaa01', '修复双端消息时间', 'decide', { standard: '- [x] 桌面端\n说明一句\n- [ ] 手机端', progress: [{ at: at(9), by: 'codex-2', text: '**手机端**改完了\n第二行' }],
+      task('aaaaaaaaaa01', '修复双端消息时间', 'doing', { standard: '- [x] 桌面端\n说明一句\n- [ ] 手机端', progress: [{ at: at(9), by: 'codex-2', text: '**手机端**改完了\n第二行' }],
         dispatches: [{ id: 'dddddddddd01', target: { kind: 'account', project: 'p', account: 'a' }, name: 'a', brief: '先改手机端', state: 'running', at: at(30) }] }),
-      task('aaaaaaaaaa02', '设置页加代理开关', 'decide'),
-      task('aaaaaaaaaa03', 'Android 构建超时', 'stuck'),
+      task('aaaaaaaaaa02', '设置页加代理开关', 'doing'),
+      task('aaaaaaaaaa03', 'Android 构建超时', 'doing'),
       task('aaaaaaaaaa04', '整理额度看板', 'doing'),
       task('aaaaaaaaaa05', '写周报模板', 'todo'),
       task('aaaaaaaaaa06', '发布流程', 'done', { project: 'q' }),
-      task('aaaaaaaaaa07', '试用账号', 'dropped'),
+      task('aaaaaaaaaa07', '试用账号', 'done'),
       // Branch work: reviewed and passed (with its changes), stopped waiting, and one that could not have a branch.
       task('aaaaaaaaaa20', '端口读环境变量', 'doing', { dispatches: [
         { id: 'dddddddddd22', target: { kind: 'account', project: 'p', account: 'b' }, name: 'b', brief: '先试一下', state: 'running', at: at(50), branch: true, conversationId: 'c22', project: 'p',
@@ -57,11 +58,17 @@ function backend({ many = false, times = false } = {}) {
         { id: 'dddddddddd21', target: { kind: 'account', project: 'p', account: 'a' }, name: 'a', brief: '改端口', state: 'running', at: at(40), branch: true, conversationId: 'c21', project: 'p',
           job: { state: 'review', phase: '', review: 'pass', reason: '', accepting: false, branch: 'cf/job-21' } },
       ] }),
-      // Two 定时 runs: their own folded group, newest first.
+      // Branch work that handed its result back while its branch is open: still running, waiting to be taken in or thrown away.
+      task('aaaaaaaaaa21', '日志按天切分', 'doing', { dispatches: [
+        { id: 'dddddddddd31', target: { kind: 'account', project: 'p', account: 'b' }, name: 'b', brief: '按天切', state: 'running', at: at(60), branch: true, conversationId: 'c31', project: 'p',
+          result: '按天切好了，测试都过了', handedBack: at(5), job: { state: 'review', phase: '', review: 'pass', reason: '', accepting: false, branch: 'cf/job-31' } },
+      ] }),
+      // Two 定时 runs: their own folded group, newest first, whatever their status.
       task('aaaaaaaaaa30', '看看昨天的提交', 'todo', { source: 'schedule', scheduleId: 's1', createdAt: at(300) }),
-      task('aaaaaaaaaa31', '看看昨天的提交', 'stuck', { source: 'schedule', scheduleId: 's1', createdAt: at(20) }),
+      task('aaaaaaaaaa31', '看看昨天的提交', 'doing', { source: 'schedule', scheduleId: 's1', createdAt: at(20) }),
     ].map(count),
     targets: { lead: true, projects: [{ id: 'p', accounts: ['a', 'b'] }], conversations: [{ id: 'c1', name: '会话一', projectId: 'p' }] },
+    playbooks: [{ id: 'bug', name: '修 bug', when: '东西坏了', branch: true, review: true, says: '在独立分支上做，做完有另一个 AI 核对，你收下才合并' }, { id: 'feature', name: '做功能', when: '新做或改', branch: true, review: true }, { id: 'investigate', name: '只查不改', when: '只要结论', branch: false, review: false, says: '直接在项目目录里做，做完交回结果' }],
   };
   if (times) {
     // 「建于」 comes from createdAt: every task was changed just now, so updatedAt would read as today's time on all of them.
@@ -77,12 +84,13 @@ function backend({ many = false, times = false } = {}) {
     const rest = Array.from({ length: 55 }, (_, at) => stems[at % stems.length] + '-' + (at + 1)).sort();
     const titles = ['修复双端消息时间', '设置页加代理开关', 'Android 构建超时', '整理额度看板', '写周报模板', '接入新账号', '发布流程', '文档补全', '清理旧分支', '首页加载慢', '升级依赖'];
     const projects = ['pi', 'pi', 'pi', 'by-framework-python-trellis', 'by-framework-python-trellis', 'codex-zhchxiao123-explore', 'codex-zhchxiao123-explore', 'reminis', 'zeta-app', '', ''];
-    const statuses = ['decide', 'doing', 'todo', 'decide', 'stuck', 'doing', 'todo', 'todo', 'doing', 'todo', 'decide'];
+    const statuses = ['doing', 'doing', 'todo', 'doing', 'doing', 'doing', 'todo', 'todo', 'doing', 'todo', 'doing'];
     // The backend's order, as it answers it: deliberately not by name.
     window.ORDER = [...busy, ...rest];
     window.TARGETS = [...window.ORDER].sort();
     return {
       tasks: titles.map((title, at) => task('aaaaaaaaaa' + String(at + 1).padStart(2, '0'), title, statuses[at], { project: projects[at] })),
+      playbooks: [{ id: 'bug', name: '修 bug', when: '东西坏了', branch: true, review: true, says: '在独立分支上做，做完有另一个 AI 核对，你收下才合并' }, { id: 'feature', name: '做功能', when: '新做或改', branch: true, review: true }, { id: 'investigate', name: '只查不改', when: '只要结论', branch: false, review: false, says: '直接在项目目录里做，做完交回结果' }],
       targets: { lead: true, projects: window.TARGETS.map(id => ({ id, accounts: ['claude-a', 'codex-b'] })),
         conversations: [{ id: 'c1', name: '会话一', projectId: 'pi' }, { id: 'c2', name: '', projectId: 'reminis' }] },
     };
@@ -98,9 +106,19 @@ function backend({ many = false, times = false } = {}) {
   const routes = [
     ['GET', /^overview$/, () => ({ initialized: true, python: { installed: true } })],
     ['GET', /^(projects|accounts|conversations)(\?.*)?$/, () => []],
-    ['GET', /^taskboard$/, () => ({ ...board, ...summarize() })],
+    ['GET', /^taskboard$/, () => ({ ...board, tasks: board.tasks.map(item => {
+      const dispatches = item.dispatches.map(entry => { const stand = standOf(entry, entry.job, true); return stand ? { ...entry, stand } : entry; });
+      const turn = item.status === 'done' ? undefined : turnOf(dispatches.map(entry => entry.stand), true);
+      return { ...item, dispatches, ...(turn ? { turn } : {}) };
+    }), ...summarize() })],
     ['POST', /^taskboard$/, body => { const item = count(task('aaaaaaaaaa' + ++seq, body.title, 'todo', { standard: '- [ ] 相关测试都跑过', updatedAt: new Date().toISOString() })); board.tasks.unshift(item); return item; }],
     ['PUT', /^taskboard\/(\w+)$/, (body, id) => count(Object.assign(find(id), body))],
+    // Like the backend: only a task that ended can be deleted.
+    ['DELETE', /^taskboard\/(\w+)$/, (body, id) => {
+      if (find(id).status !== 'done') throw new Error('先把状态改成「结束」');
+      board.tasks.splice(board.tasks.indexOf(find(id)), 1);
+      return { ok: true };
+    }],
     ['POST', /^taskboard\/(\w+)\/check$/, (body, id) => find(id)],
     // Like the backend: work started in a conversation turns a task still 待开始 into 进行中 (领航 being told is not a start).
     ['POST', /^taskboard\/(\w+)\/dispatch$/, (body, id) => { const item = find(id); if (body.target.kind !== 'lead' && item.status === 'todo') item.status = 'doing'; return item; }],
@@ -145,18 +163,21 @@ function check() {
   const key = (node, name, extra = {}) => node.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, ...extra }));
   const type = (node, text) => { node.focus(); node.value = text; node.dispatchEvent(new Event('input', { bubbles: true })); };
   (async () => {
-    // The rail: 任务 right after 对话, its count = tasks waiting for a decision.
-    const button = await until(() => $$('.rail-btn').find(node => node.getAttribute('aria-label')?.startsWith('任务') && node.querySelector('.rail-count')), 'rail with its count');
+    // The rail: 任务 right after 对话, without a count.
+    const button = await until(() => $$('.rail-btn').find(node => node.getAttribute('aria-label')?.startsWith('任务')), 'rail');
+    await window.CF.taskboard.refresh(true);
     result.rail = $$('.rail-btn').map(node => node.getAttribute('aria-label'));
-    result.count = button.querySelector('.rail-count')?.textContent;
+    result.count = button.querySelector('.rail-count')?.textContent ?? null;
     button.click();
     await until(() => $('.tb-page'), 'page');
     result.active = $$('.rail-btn.on').map(node => node.getAttribute('aria-label'));
     result.groups = $$('.tb-sec').map(node => node.textContent);
+    result.folded = $$('.tb-sec').map(node => node.getAttribute('aria-expanded'));
+    result.foldedRows = $$('.tb-row').map(node => node.dataset.id);
     result.firstSelected = $('.tb-row.sel')?.dataset.id;
     result.rowLine = $('.tb-row.sel .tb-row-l2')?.textContent;
     result.rowProgress = $('.tb-row.sel .tb-prog')?.textContent;
-    $$('.tb-sec.fold').find(node => node.textContent.startsWith('已完成')).click();
+    $$('.tb-sec.fold').find(node => node.textContent.startsWith('结束')).click();
     result.unfolded = $$('.tb-row').map(node => node.dataset.id);
 
     // Ticking the second checklist line (the text line between does not count).
@@ -187,7 +208,12 @@ function check() {
     result.branchForLead = branchShown();
     [...sheet.querySelectorAll('.tb-who-row')][2].click();
     result.branchBack = branchShown();
-    result.branchDialog = [branchBox?.textContent, branchBox?.querySelector('input').checked, branchShown()];
+    // The first 打法 that works in a branch is picked; the line under says what it means. Another is picked by a click.
+    const books = () => [...branchBox.querySelectorAll('.tb-book')].map(node => node.textContent + (node.classList.contains('on') ? '*' : ''));
+    result.branchDialog = [books(), branchBox.querySelector('.tb-book-hint').textContent, branchShown()];
+    branchBox.querySelector('[data-playbook=investigate]').click();
+    result.bookPicked = [books(), branchBox.querySelector('.tb-book-hint').textContent];
+    branchBox.querySelector('[data-playbook=feature]').click();
     sheet.querySelector('textarea').value = '交代：**改**';
     [...sheet.querySelectorAll('.sheet-foot .btn')].find(node => node.textContent === '派出去').click();
     await until(() => writes().length === 3 && !$('dialog.sheet[open]'), 'dispatch');
@@ -233,9 +259,9 @@ function check() {
     const again = await until(() => $('dialog.sheet[open]'), 'dialog again');
     const brief = again.querySelector('textarea');
     type(brief, '写到一半的交代');
-    window.BOARD.tasks.push({ ...window.BOARD.tasks[0], id: 'aaaaaaaaaa99', title: '又来一个', status: 'decide' });
+    window.BOARD.tasks.push({ ...window.BOARD.tasks[0], id: 'aaaaaaaaaa99', title: '又来一个', status: 'doing' });
     await window.CF.taskboard.refresh();
-    result.dialogKept = [document.activeElement === brief, brief.value, Boolean($('dialog.sheet[open]')), $('.rail-count')?.textContent];
+    result.dialogKept = [document.activeElement === brief, brief.value, Boolean($('dialog.sheet[open]')), $$('.rail-btn').find(node => node.getAttribute('aria-label')?.startsWith('任务'))?.querySelector('.rail-count') ?? null];
     again.close();
 
     result.writes = writes().length;
@@ -243,9 +269,9 @@ function check() {
     // 定时跑的: a folded group of its own after 待开始, newest first; the detail says where it came from.
     result.groupsNow = $$('.tb-sec').map(node => node.textContent);
     $$('.tb-sec.fold').find(node => node.textContent.startsWith('定时跑的')).click();
-    const runRows = $$('.tb-row').filter(node => node.dataset.id === 'aaaaaaaaaa30');
-    result.stuckRun = $$('.tb-row').find(node => node.dataset.id === 'aaaaaaaaaa31')?.querySelector('.tb-row-st')?.textContent ?? 'no status word';
+    const runRows = $$('.tb-row').filter(node => ['aaaaaaaaaa30', 'aaaaaaaaaa31'].includes(node.dataset.id));
     result.runs = runRows.map(node => [node.dataset.id, node.querySelector('.tb-row-st')?.textContent]);
+    result.plainRowWord = $('.tb-row[data-id="aaaaaaaaaa04"] .tb-row-st')?.textContent ?? null;
     $$('.tb-row').find(node => node.dataset.id === 'aaaaaaaaaa31').click();
     await until(() => window.CF.state.view.taskId === 'aaaaaaaaaa31' && $('.tb-title')?.value === '看看昨天的提交', 'scheduled task');
     result.runTag = $$('.tb-meta .tb-src').map(node => node.textContent);
@@ -296,6 +322,38 @@ function check() {
     [...startSheet.querySelectorAll('.sheet-foot .btn')].find(node => node.textContent === '派出去').click();
     await until(() => !$('dialog.sheet[open]') && $('.tb-head .tb-status')?.textContent.includes('进行中'), 'started');
     result.startedAfter = $('.tb-head .tb-status')?.textContent;
+
+    // The status menu: the three statuses; 删除任务… only for a task that ended.
+    const menuOf = async () => {
+      $('.tb-head .tb-status').click();
+      const menu = await until(() => $('.menu'), 'status menu');
+      return [...menu.querySelectorAll('button')].map(node => node.textContent + (node.classList.contains('checked') ? ' ✓' : ''));
+    };
+    result.menuDoing = await menuOf();
+    $('.menu').remove();
+    $$('.tb-row').find(node => node.dataset.id === 'aaaaaaaaaa05').click();
+    await until(() => $('.tb-title')?.value === '写周报模板', 'todo task');
+    result.menuTodo = await menuOf();
+    $('.menu').remove();
+    $$('.tb-row').find(node => node.dataset.id === 'aaaaaaaaaa07').click();
+    await until(() => $('.tb-title')?.value === '试用账号', 'ended task');
+    result.menuDone = await menuOf();
+    const beforeDelete = writes().length;
+    [...$('.menu').querySelectorAll('button')].find(node => node.textContent === '删除任务…').click();
+    const sure = await until(() => $('dialog.sheet[open]'), 'delete confirm');
+    result.deleteConfirm = sure.querySelector('.sheet-title, h2')?.textContent ?? sure.textContent;
+    [...sure.querySelectorAll('.sheet-foot .btn')].find(node => node.textContent === '删除').click();
+    await until(() => writes().length === beforeDelete + 1 && !$('.tb-row[data-id="aaaaaaaaaa07"]'), 'deleted');
+    result.deleted = writes()[beforeDelete];
+
+    // Branch work handed back with its branch still open: the result in 进展, a line saying it waits, its buttons.
+    $$('.tb-row').find(node => node.dataset.id === 'aaaaaaaaaa21').click();
+    await until(() => drow('dddddddddd31')?.querySelector('.tb-changes'), 'handed-back branch work');
+    result.handed = { ...look('dddddddddd31'), state: drow('dddddddddd31').querySelector('.tb-drow-state')?.textContent,
+      handed: drow('dddddddddd31').querySelector('.tb-drow-handed')?.textContent ?? null, time: drow('dddddddddd31').querySelector('.tb-drow-time').textContent,
+      result: $('.tb-card.progress .tb-line.back[data-dispatch="dddddddddd31"] .tb-result')?.textContent ?? null,
+      tag: $('.tb-card.progress .tb-line.back[data-dispatch="dddddddddd31"] .tb-line-tag')?.textContent ?? null };
+
     $$('.tb-row').find(node => node.dataset.id === 'aaaaaaaaaa20').click();
     await until(() => drow('dddddddddd21'), 'back to the branch task');
 
@@ -510,7 +568,7 @@ function checkLayout() {
     const at = minutes => new Date(Date.now() - minutes * 60000).toISOString();
     const name = 'claude-max-backup-account-zhchxiao123456-proton-me-02';
     const goal = '只读排查 GitHub 仓库的公开 Issues，按作者筛选，逐条给出编号、链接、当前状态、是否已修、可修性、建议修法和优先级。'.repeat(6);
-    window.BOARD.tasks.unshift({ id: 'aaaaaaaaaa40', title: '很长的任务'.repeat(30), project: 'p', status: 'decide', goal, standard: '', checked: { done: 0, all: 0 },
+    window.BOARD.tasks.unshift({ id: 'aaaaaaaaaa40', title: '很长的任务'.repeat(30), project: 'p', status: 'doing', goal, standard: '', checked: { done: 0, all: 0 },
       createdAt: at(200), updatedAt: at(1), dispatches: [
         { id: 'dddddddddd41', target: { kind: 'account', project: 'p', account: name }, name, brief: '**很长的任务**\n\n' + goal, briefIsGoal: true,
           state: 'returned', at: at(120), back: at(30), result: '卡住：仓库匿名访问返回 404，需要你决定是否用现有登录只读查询。', branch: true },
@@ -560,7 +618,8 @@ function page(dir, run = check, options = {}) {
   const index = readFileSync(join(ui, 'index.html'), 'utf8');
   const csp = /<meta http-equiv="Content-Security-Policy"[^>]*>/.exec(index)[0];
   const scripts = [...index.matchAll(/<script src="([^"]+)" defer><\/script>/g)].map(match => match[1]);
-  writeFileSync(join(dir, 'backend.js'), `(${backend})(${JSON.stringify(options)});`);
+  // 轮到谁 is worded by the backend: the fake uses the backend's own functions for it.
+  writeFileSync(join(dir, 'backend.js'), `const WHO_LABEL = ${WHO_LABEL};\n${standOf}\n${turnOf}\n(${backend})(${JSON.stringify(options)});`);
   writeFileSync(join(dir, 'check.js'), `(${run})();`);
   writeFileSync(join(dir, 'page.html'), `<!DOCTYPE html><html><head><meta charset="utf-8">${csp}
 <base href="${pathToFileURL(ui).href}">
@@ -587,41 +646,43 @@ function drive(run, options, size = '1440,900') {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-test('任务 page in a real Chromium: rail count, groups, create, edit, tick, dispatch, and refreshes that keep what is typed', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, () => {
+test('任务 page in a real Chromium: rail without a count, groups, status menu and delete, create, edit, tick, dispatch, and refreshes that keep what is typed', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, () => {
   {
     const result = drive(check, {});
 
-    // The rail: 任务 right after 对话, counting the two tasks waiting for a decision.
+    // The rail: 任务 right after 对话, its label alone, no count.
     const labels = result.rail.map(label => label.split(/[：（]/)[0]);
     assert.equal(labels[labels.indexOf('对话') + 1], '任务');
-    assert.equal(result.count, '2');
-    assert.equal(result.rail.find(label => label.startsWith('任务')), '任务：2 件等你决定');
-    assert.deepEqual(result.active, ['任务：2 件等你决定']);
+    assert.equal(result.count, null);
+    assert.ok(result.rail.includes('任务'), JSON.stringify(result.rail));
+    assert.deepEqual(result.active, ['任务']);
 
-    // The list: open groups in order, done and dropped folded; the first task opens; a row's report line is plain text.
-    // A 定时 run that is stuck needs the user: listed under 卡住了, not folded away in 定时跑的.
-    assert.deepEqual(result.groups, ['等你决定2', '卡住了2', '进行中2', '待开始1', '定时跑的1', '已完成1', '已放弃1']);
+    // The list: 进行中, 待开始, then 定时跑的 (every 定时 run, whatever its status) and 结束, those two folded.
+    assert.deepEqual(result.groups, ['进行中6', '待开始1', '定时跑的2', '结束2']);
+    assert.deepEqual(result.folded, [null, null, 'false', 'false']);
+    assert.deepEqual(result.foldedRows, ['aaaaaaaaaa01', 'aaaaaaaaaa02', 'aaaaaaaaaa03', 'aaaaaaaaaa04', 'aaaaaaaaaa20', 'aaaaaaaaaa21', 'aaaaaaaaaa05']);
     assert.equal(result.firstSelected, 'aaaaaaaaaa01');
-    assert.equal(result.rowLine, '手机端改完了派给 a');
+    assert.equal(result.rowLine, '手机端改完了AI 在做派给 a');
     assert.equal(result.rowProgress, '1/2');
-    assert.ok(result.unfolded.includes('aaaaaaaaaa06') && !result.unfolded.includes('aaaaaaaaaa07'), 'only 已完成 unfolded');
+    assert.ok(result.unfolded.includes('aaaaaaaaaa06') && result.unfolded.includes('aaaaaaaaaa07') && !result.unfolded.includes('aaaaaaaaaa30'), 'only 结束 unfolded');
 
     assert.deepEqual(result.check, { method: 'POST', path: 'taskboard/aaaaaaaaaa01/check', body: { index: 1, done: true } });
     assert.equal(result.editorFocused, true);
     assert.deepEqual(result.goal, { method: 'PUT', path: 'taskboard/aaaaaaaaaa01', body: { goal: '## 新目标\n- 一条' } });
     assert.match(result.goalShown, /<h2>新目标<\/h2><ul><li>一条<\/li><\/ul>/);
 
-    assert.deepEqual(result.targets, ['领航', 'p · a', 'p · b', '会话：会话一p']);
-    assert.equal(result.chosen, '领航');
+    assert.deepEqual(result.targets, ['让领航安排它挑账号和打法派出去', 'p · a', 'p · b', '会话：会话一p']);
+    assert.equal(result.chosen, '让领航安排它挑账号和打法派出去');
     assert.equal(result.brief, '**修复双端消息时间**\n\n## 新目标\n- 一条');
     assert.match(result.sheetText, /读任务、写进展、勾验收标准、交回结果/);
-    assert.match(result.sheetText, /状态还是由你来改/);
-    assert.deepEqual(result.branchDialog, ['在独立分支上做 改代码的活用：做完自动再审一遍，你收下才合并', true, true]);
+    assert.match(result.sheetText, /派出去的都交回了，就变成「结束」/);
+    assert.deepEqual(result.branchDialog, [['修 bug*', '做功能', '只查不改'], '在独立分支上做，做完有另一个 AI 核对，你收下才合并', true]);
+    assert.deepEqual(result.bookPicked, [['修 bug', '做功能', '只查不改*'], '直接在项目目录里做，做完交回结果']);
     assert.equal(result.branchForLead, false);
     assert.equal(result.branchBack, true);
-    assert.deepEqual(result.dispatch, { method: 'POST', path: 'taskboard/aaaaaaaaaa01/dispatch', body: { target: { kind: 'account', project: 'p', account: 'b' }, brief: '交代：**改**', branch: true } });
+    assert.deepEqual(result.dispatch, { method: 'POST', path: 'taskboard/aaaaaaaaaa01/dispatch', body: { target: { kind: 'account', project: 'p', account: 'b' }, brief: '交代：**改**', playbook: 'feature' } });
     assert.match(result.startedBefore, /待开始/);
-    assert.match(result.startedSheet, /待开始的任务会变成「进行中」/);
+    assert.match(result.startedSheet, /任务会变成「进行中」/);
     assert.match(result.startedAfter, /进行中/);
 
     assert.deepEqual(result.create, { method: 'POST', path: 'taskboard', body: { title: '新的一件事' } });
@@ -634,17 +695,17 @@ test('任务 page in a real Chromium: rail count, groups, create, edit, tick, di
     assert.deepEqual(result.editorKept, [true, '- [ ] 草稿', true, true]);
     assert.deepEqual(result.cancelled, [null, '别人改的']);
     assert.deepEqual(result.inputKept, [true, '没打完', true]);
-    assert.deepEqual(result.dialogKept, [true, '写到一半的交代', true, '3']);
+    assert.deepEqual(result.dialogKept, [true, '写到一半的交代', true, null]);
     // Nothing was written by the refreshes or the Escape.
     assert.equal(result.writes, 4);
 
-    assert.deepEqual(result.groupsNow, ['等你决定3', '卡住了2', '进行中2', '待开始2', '定时跑的1', '已完成1', '已放弃1']);
-    assert.deepEqual(result.runs, [['aaaaaaaaaa30', '待开始']]);
-    assert.equal(result.stuckRun, 'no status word', 'under 卡住了 the group already says it');
+    assert.deepEqual(result.groupsNow, ['进行中7', '待开始2', '定时跑的2', '结束2']);
+    assert.deepEqual(result.runs, [['aaaaaaaaaa31', '进行中'], ['aaaaaaaaaa30', '待开始']]);
+    assert.equal(result.plainRowWord, null, 'outside 定时跑的 the group already says it');
     assert.deepEqual(result.runTag, ['定时跑的']);
 
-    assert.deepEqual(result.passed, { tag: '独立分支', line: '复审通过，等你收下改了 3 个文件 +7 −1', changes: '改了 3 个文件 +7 −1', note: null, buttons: ['收下（合并）', '丢弃', '收回', '看交代', '打开对话'] });
-    assert.deepEqual(result.waiting, { tag: '独立分支', line: '停下来等你改了 3 个文件 +7 −1', changes: '改了 3 个文件 +7 −1', note: null, buttons: ['收下（合并）', '丢弃', '收回', '看交代', '打开对话'] });
+    assert.deepEqual(result.passed, { tag: '独立分支', line: '核对通过，等你收下改了 3 个文件 +7 −1', changes: '改了 3 个文件 +7 −1', note: null, buttons: ['收下（合并）', '丢弃', '收回', '看交代', '打开对话'] });
+    assert.deepEqual(result.waiting, { tag: '独立分支', line: '停下来要你定一件事改了 3 个文件 +7 −1', changes: '改了 3 个文件 +7 −1', note: null, buttons: ['收下（合并）', '丢弃', '收回', '看交代', '打开对话'] });
     assert.deepEqual(result.noted, { tag: null, line: null, changes: null, note: '这个项目不能开独立分支（不是 git 仓库），直接在项目目录里做', buttons: ['收回', '看交代'] });
     assert.deepEqual(result.files, ['src/port.ts', 'src/server.ts', 'README.md']);
     assert.equal(result.filesKept, 3);
@@ -658,6 +719,20 @@ test('任务 page in a real Chromium: rail count, groups, create, edit, tick, di
     assert.deepEqual(result.discarded, { tag: '独立分支', line: null, changes: null, note: null, buttons: ['看交代', '打开对话'] });
     assert.equal(result.discardedResult, '改动已丢弃，分支删掉了');
     assert.equal(result.discardedInRow, null);
+    // The status menu offers the three statuses; deleting only once the task ended.
+    assert.deepEqual(result.menuDoing, ['待开始', '进行中 ✓', '结束']);
+    assert.deepEqual(result.menuTodo, ['待开始 ✓', '进行中', '结束']);
+    assert.deepEqual(result.menuDone, ['待开始', '进行中', '结束 ✓', '删除任务…']);
+    assert.match(result.deleteConfirm, /删除「试用账号」？/);
+    assert.deepEqual(result.deleted, { method: 'DELETE', path: 'taskboard/aaaaaaaaaa07' });
+    // Handed back, branch still open: still 在做, the result in 进展, a line saying it waits, 收下 and 丢弃 still there.
+    assert.equal(result.handed.state, '在做');
+    assert.equal(result.handed.handed, null, 'one line says both');
+    assert.match(result.handed.time, /派出 · .* 交回$/);
+    assert.equal(result.handed.line, '交回了 · 核对通过，等你收下改了 3 个文件 +7 −1');
+    assert.deepEqual(result.handed.buttons, ['收下（合并）', '丢弃', '收回', '看交代', '打开对话']);
+    assert.equal(result.handed.result, '按天切好了，测试都过了');
+    assert.equal(result.handed.tag, '交回');
     assert.deepEqual(result.opened, { name: 'chat', conversationId: 'c21', projectId: 'p' });
   }
 });
@@ -711,18 +786,18 @@ test('任务 page with 60 projects: a one-line filter with a searchable popover,
 
   // The selected task is in pi: its accounts come right after 领航, then the others in the backend's order, the conversations last.
   const others = [...all].sort().filter(name => name !== 'pi');
-  assert.deepEqual(result.who.slice(0, 3), ['领航', 'pi · claude-a', 'pi · codex-b']);
+  assert.deepEqual(result.who.slice(0, 3), ['让领航安排', 'pi · claude-a', 'pi · codex-b']);
   assert.deepEqual(result.who.slice(3, 5), [others[0] + ' · claude-a', others[0] + ' · codex-b']);
   assert.deepEqual(result.who.slice(-2), ['会话：会话一', '会话：未命名对话']);
   assert.equal(result.who.length, 1 + 120 + 2);
-  assert.equal(result.whoChosen, '领航');
+  assert.equal(result.whoChosen, '让领航安排');
   assert.ok(result.whoHeight <= 270, 'the list scrolls inside: ' + result.whoHeight);
   assert.ok(result.sheetHeight <= 760, 'the dialog stays bounded: ' + result.sheetHeight);
   assert.deepEqual(result.whoSearch, [['by-framework-python-trellis · claude-a', 'by-framework-python-trellis · codex-b'], 'by-framework-python-trellis · claude-a']);
   assert.equal(result.whoKey, 'by-framework-python-trellis · codex-b');
   assert.deepEqual(result.whoConversations, ['会话：会话一', '会话：未命名对话']);
   assert.deepEqual(result.dispatch, { method: 'POST', path: 'taskboard/aaaaaaaaaa02/dispatch',
-    body: { target: { kind: 'account', project: 'by-framework-python-trellis', account: 'codex-b' }, brief: '交代', branch: true } });
+    body: { target: { kind: 'account', project: 'by-framework-python-trellis', account: 'codex-b' }, brief: '交代', playbook: 'bug' } });
 });
 
 test('任务 list rows show 「建于」 from createdAt; a long title gives way in the list and wraps whole in the detail, at 900 and 1440 wide', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, () => {

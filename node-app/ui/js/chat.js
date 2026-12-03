@@ -107,7 +107,7 @@
     return CF.job.reviewLine(tool.review, () => CF.sheet({ title: '复审回复', subtitle: tool.detail || undefined, wide: true }, () => {
       const holder = h('div.review-report', h('div.empty-note', '正在读取…'));
       toolDetail(turn, tool).then(data => holder.replaceChildren(data.review?.report
-        ? answerContent(turn.projectId, data.review.report) : h('div.empty-note', '这次复审的回复没有记录下来。')))
+        ? answerContent(turn.projectId, data.review.report, { task: turn.task }) : h('div.empty-note', '这次复审的回复没有记录下来。')))
         .catch(error => holder.replaceChildren(h('div.empty-note', '读取失败：' + (error?.message || error))));
       return holder;
     }));
@@ -271,7 +271,7 @@
       let stream = streams?.get(key);
       if (!stream && live && streams) {
         stream = CF.stream.create({
-          render: text => answerContent(turn.projectId, text), text: block.text, revealed: !current.written.has(turn.id),
+          render: text => answerContent(turn.projectId, text, { task: turn.task }), text: block.text, revealed: !current.written.has(turn.id),
           onDraw: () => current.keepUp?.(),
           onSettled: () => { const now = current.turns.find(item => item.id === turn.id); if (session === current && now && !isActive(now)) current.rerender(turn.id); },
         });
@@ -285,8 +285,8 @@
       }
       const state = translations.get(key);
       nodes.push(state?.showing && state.text !== undefined
-        ? h('div.assistant.translated', answerContent(turn.projectId, state.text))
-        : h('div.assistant', { dataset: { block: String(index) } }, answerContent(turn.projectId, block.text)));
+        ? h('div.assistant.translated', answerContent(turn.projectId, state.text, { task: turn.task }))
+        : h('div.assistant', { dataset: { block: String(index) } }, answerContent(turn.projectId, block.text, { task: turn.task })));
     });
     flush();
     // A right-click on the answer's words offers all of them (as the copy button under it does); the user's messages have their own.
@@ -318,11 +318,12 @@
 
   /**
    * Answer Markdown with the agent's file markers, <!-- CF_SEND: path --> (as in
-   * the Python Web UI), shown as file cards to open or save.
+   * the Python Web UI), shown as file cards to open or save. `options` go to CF.markdown
+   * (`task`: the task the turn's branch work is held to).
    */
   const SEND_MARKER = /<!--\s*CF_SEND:\s*([^>]+?)\s*-->/g;
-  function answerContent(projectId, text) {
-    if (!text.includes('CF_SEND')) return CF.markdown(text);
+  function answerContent(projectId, text, options = {}) {
+    if (!text.includes('CF_SEND')) return CF.markdown(text, options);
     // A marker quoted in code (`<!-- CF_SEND: … -->`) is text, not a file.
     const code = [...text.matchAll(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g)].map(match => [match.index, match.index + match[0].length]);
     const quoted = index => code.some(([start, end]) => index >= start && index < end);
@@ -331,11 +332,11 @@
     for (const match of text.matchAll(SEND_MARKER)) {
       if (quoted(match.index)) continue;
       const before = text.slice(last, match.index);
-      if (before.trim()) parts.push(CF.markdown(before));
+      if (before.trim()) parts.push(CF.markdown(before, options));
       parts.push(CF.files.card(projectId, match[1]));
       last = match.index + match[0].length;
     }
-    if (text.slice(last).trim()) parts.push(CF.markdown(text.slice(last)));
+    if (text.slice(last).trim()) parts.push(CF.markdown(text.slice(last), options));
     return h('div', parts);
   }
 
@@ -471,7 +472,7 @@
   /** Everything a turn's node depends on except how much text has arrived. */
   const shape = turn => [turn.status, turn.permission?.id || '', turn.error || '', JSON.stringify(turn.lead ?? ''), watched(turn) ? 1 : 0, (turn.blocks || []).length,
     textBlocks(turn).map(([index]) => translations.get(turn.id + ':' + index)?.showing ? 1 : 0).join(''), translateReady.get(CF.state.backendId) ? 1 : 0,
-    JSON.stringify(translating.get(turn.id) ?? null),
+    JSON.stringify(translating.get(turn.id) ?? null), turn.task ? turn.task.id + turn.task.title : '',
     turn.tools.map(tool => tool.id + tool.status + (tool.detail || '')).join(',')].join('|');
   const signature = turn => shape(turn) + '|' + turn.answer.length;
 

@@ -2,8 +2,8 @@
 // yesterday, earlier), each with its state and the line its latest answer ended
 // on, a page at a time (more as the list is scrolled to its end); pulling down
 // refreshes; search runs on the backend; a new conversation starts from a
-// project picker; 领航's thread and 任务 (with a badge for what waits on the
-// user) open from the top bar.
+// project picker; 领航's thread and 任务 open from the top bar (what waits on the
+// user is said in the conversations and by 领航, not by a count on 任务).
 import 'dart:async';
 
 // flutter_markdown_plus builds on this library; one Material keeps one theme.
@@ -37,9 +37,6 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   late final BackgroundWatch? _watch = widget.notifier == null ? null : BackgroundWatch(widget.notifier!);
   StreamSubscription<String>? _taps;
   String? _pendingOpen;
-  /// 任务's badge: how many tasks wait for the user to decide (0 when unknown).
-  int _deciding = 0;
-  DateTime _tasksRead = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
   void initState() {
@@ -63,37 +60,17 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     _typing?.cancel();
     searching = false;
     final client = widget.state.client;
-    feed = client == null ? null : (ConversationFeed(client, wait: widget.feedWait)..addListener(_openPending)..addListener(_tasksLater)..start());
-    _refreshTasks();
-  }
-
-  /// Reads the task board for the badge; a failure (or a backend without tasks) just hides it.
-  Future<void> _refreshTasks() async {
-    final client = widget.state.client;
-    if (client == null) return;
-    _tasksRead = DateTime.now();
-    var deciding = 0;
-    try {
-      deciding = (await client.taskBoard()).deciding;
-    } catch (_) {
-      deciding = 0;
-    }
-    if (mounted && client == widget.state.client && deciding != _deciding) setState(() => _deciding = deciding);
-  }
-
-  /// When the list changes, the badge is read again, at most every 20 seconds.
-  void _tasksLater() {
-    if (DateTime.now().difference(_tasksRead) > const Duration(seconds: 20)) _refreshTasks();
+    feed = client == null ? null : (ConversationFeed(client, wait: widget.feedWait)..addListener(_openPending)..start());
   }
 
   Future<void> _refresh() async {
-    await Future.wait([feed?.refresh() ?? Future<void>.value(), _refreshTasks()]);
+    await (feed?.refresh() ?? Future<void>.value());
   }
 
   void _tasks() {
     final client = widget.state.client;
     if (client == null) return;
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => TasksScreen(client: client, openConversation: _openById))).then((_) { if (mounted) _refreshTasks(); });
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => TasksScreen(client: client, openConversation: _openById)));
   }
 
   /// A dispatch's 打开对话: the conversation as the list knows it; one it does not show is said so.
@@ -111,7 +88,6 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     if (state == AppLifecycleState.resumed) {
       _watch?.stop();
       _chatOpen ? feed?.stop() : feed?.start();
-      _refreshTasks();
     } else if (state == AppLifecycleState.paused) {
       // In the background the list keeps polling (as long as the OS lets the app run) to notify.
       if (_watch == null) {
@@ -205,8 +181,6 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => LeadScreen(client: client, feed: current, wait: widget.feedWait))).then((_) {
       _chatOpen = false;
       if (mounted) feed?.start();
-      // 领航 may have created a task there.
-      if (mounted) _refreshTasks();
     });
   }
 
@@ -309,7 +283,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
           if (!searching)
             IconButton(
               tooltip: '任务', onPressed: _tasks,
-              icon: Badge(isLabelVisible: _deciding > 0, label: Text('$_deciding'), backgroundColor: palette.amber, textColor: Colors.white, child: const Icon(Icons.checklist_rounded)),
+              icon: const Icon(Icons.checklist_rounded),
             ),
           if (!searching) IconButton(icon: const Icon(Icons.explore_outlined), tooltip: '领航', onPressed: _lead),
           if (!searching) IconButton(icon: const Icon(Icons.edit_outlined), tooltip: '新对话', onPressed: _newChat),

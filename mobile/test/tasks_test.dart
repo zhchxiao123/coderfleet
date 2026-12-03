@@ -1,4 +1,4 @@
-// 任务: parsing, the list's groups, the home badge, creating, ticking, dispatching, and a refresh that keeps what is typed.
+// 任务: parsing, the three statuses, the list's groups, the home button without a count, creating, ticking, dispatching, and a refresh that keeps what is typed.
 import 'package:coderfleet_mobile/src/taskboard.dart';
 import 'package:coderfleet_mobile/src/ui/chat_screen.dart';
 import 'package:coderfleet_mobile/src/ui/tasks_screen.dart';
@@ -53,7 +53,7 @@ void main() {
   test('a task and the board parse from the backend', () {
     final board = TaskBoard.fromJson({
       'tasks': [
-        {'id': 'aaaaaaaaaaaa', 'title': '修时间', 'project': 'coderfleet', 'status': 'decide', 'goal': 'g', 'standard': '- [x] a\n- [ ] b', 'checked': {'done': 1, 'all': 2},
+        {'id': 'aaaaaaaaaaaa', 'title': '修时间', 'project': 'coderfleet', 'status': 'doing', 'goal': 'g', 'standard': '- [x] a\n- [ ] b', 'checked': {'done': 1, 'all': 2},
           'dispatches': [
             {'id': 'd1', 'target': {'kind': 'account', 'project': 'coderfleet', 'account': 'codex-2'}, 'name': 'codex-2', 'brief': 'b', 'state': 'returned', 'at': '2026-11-30T08:00:00Z',
               'back': '2026-11-30T09:00:00Z', 'result': '好了'},
@@ -67,17 +67,27 @@ void main() {
       'projects': [{'id': 'coderfleet', 'tasks': 1}, {'id': 'agy-lab', 'tasks': 0}], 'noProject': 1,
     });
     final task = board.tasks.first;
-    expect((task.status, task.done, task.all, task.fromLead, task.project), (TaskStatus.decide, 1, 2, true, 'coderfleet'));
+    expect((task.status, task.done, task.all, task.fromLead, task.project), (TaskStatus.doing, 1, 2, true, 'coderfleet'));
     expect(task.dispatches.first.target, const AccountTarget('coderfleet', 'codex-2'));
     expect(task.dispatches.first.state, DispatchState.returned);
     expect(task.dispatches.first.back, DateTime.utc(2026, 11, 30, 9));
     expect(task.running?.name, '领航');
+    // 轮到谁 comes from the backend; one that does not say it leaves both empty.
+    expect((task.turn, task.turnWho, task.dispatches.last.says), ('', '', ''));
+    final told = Task.fromJson({'id': 't9', 'title': 't', 'status': 'doing', 'turn': {'who': 'you', 'says': '核对通过，等你收下', 'label': '等你'}, 'dispatches': [
+      {'id': 'd9', 'target': {'kind': 'account', 'project': 'p', 'account': 'a'}, 'name': 'a', 'brief': 'b', 'state': 'running', 'at': '2026-11-30T08:00:00Z', 'branch': true,
+        'job': {'state': 'review', 'review': 'pass'}, 'stand': {'who': 'you', 'says': '核对通过，等你收下'}, 'playbook': {'id': 'bug', 'name': '修 bug'}},
+      {'id': 'd8', 'target': {'kind': 'account', 'project': 'p', 'account': 'a'}, 'name': 'a', 'brief': 'b', 'state': 'running', 'at': '2026-11-30T08:00:00Z', 'branch': true, 'job': {'state': 'review', 'review': 'pass'}},
+    ]});
+    expect((told.turn, told.turnWho), ('等你', 'you'));
+    expect((told.dispatches[0].standing, told.dispatches[0].playbook), ('核对通过，等你收下', '修 bug'));
+    expect(told.dispatches[1].standing, '复审通过，等你收下', reason: 'an older backend: the job\'s own words');
     expect(firstLine(task.lastReport!.text), '做完了');
     expect(task.log.single.text, '建了任务');
     // Something unknown is read leniently.
     expect((board.tasks.last.status, board.tasks.last.all, board.tasks.last.dispatches.length), (TaskStatus.todo, 0, 0));
-    expect(board.deciding, 1);
-    expect(board.targets.forTask('').map((item) => item.label), ['领航', 'coderfleet · claude-1', 'coderfleet · codex-2', '会话：补测试']);
+    expect(board.count(TaskStatus.doing), 1);
+    expect(board.targets.forTask('').map((item) => item.label), ['让领航安排', 'coderfleet · claude-1', 'coderfleet · codex-2', '会话：补测试']);
     expect(board.targets.forTask('').last.target.toJson(), {'kind': 'conversation', 'conversationId': 'c1'});
     // The filter's list as the backend counted and ordered it.
     expect(board.projects, [(id: 'coderfleet', tasks: 1), (id: 'agy-lab', tasks: 0)]);
@@ -86,6 +96,23 @@ void main() {
     expect((task.dispatches.first.branch, task.dispatches.first.branchNote, task.dispatches.first.job), (false, '', null));
     expect(task.fromSchedule, false);
     expect([for (final item in board.targets.forTask('')) item.target.branchable], [false, true, true, true]);
+  });
+
+  test('three statuses: 待开始, 进行中, 结束; older names read as the backend reads them', () {
+    expect(TaskStatus.values.map((item) => item.label), ['待开始', '进行中', '结束']);
+    TaskStatus parse(String value) => Task.fromJson({'id': 'x', 'title': 'x', 'status': value}).status;
+    expect([for (final value in ['todo', 'doing', 'done', 'decide', 'stuck', 'dropped', 'nonsense', '']) parse(value)],
+        [TaskStatus.todo, TaskStatus.doing, TaskStatus.done, TaskStatus.doing, TaskStatus.doing, TaskStatus.done, TaskStatus.todo, TaskStatus.todo]);
+    expect([for (final status in TaskStatus.values) status.closed], [false, false, true]);
+  });
+
+  test('branch work handed back while its branch is open: still running, its result kept, waiting for 收下 or 丢弃', () {
+    final base = {'id': 'd1', 'target': {'kind': 'account', 'project': 'p', 'account': 'a'}, 'name': 'a', 'brief': 'b', 'state': 'running', 'at': '2026-11-30T08:00:00Z', 'branch': true};
+    final handed = TaskDispatch.fromJson({...base, 'result': '做好了', 'handedBack': '2026-11-30T09:00:00Z'});
+    expect((handed.running, handed.result, handed.handedBack, handed.waitingToSettle), (true, '做好了', DateTime.utc(2026, 11, 30, 9), true));
+    expect((TaskDispatch.fromJson(base).handedBack, TaskDispatch.fromJson(base).waitingToSettle), (null, false));
+    // Once it ended, it no longer waits.
+    expect(TaskDispatch.fromJson({...base, 'state': 'returned', 'handedBack': '2026-11-30T09:00:00Z', 'back': '2026-11-30T10:00:00Z'}).waitingToSettle, false);
   });
 
   test('「建于」 on a list card: today the time, this year month and day, earlier the year too', () {
@@ -102,8 +129,8 @@ void main() {
       addTearDown(tester.view.reset);
       final now = DateTime.now();
       final backend = FakeBackend();
-      final long = backend.addTask('这是一个特别特别长的任务主题，用来看列表里的建于时间和进度会不会被挤掉或者换行' * 2, status: 'decide', at: now.subtract(const Duration(minutes: 1)));
-      final earlier = backend.addTask('去年建的', status: 'decide', at: DateTime(now.year - 1, 6, 1, 10));
+      final long = backend.addTask('这是一个特别特别长的任务主题，用来看列表里的建于时间和进度会不会被挤掉或者换行' * 2, status: 'doing', at: now.subtract(const Duration(minutes: 1)));
+      final earlier = backend.addTask('去年建的', status: 'doing', at: DateTime(now.year - 1, 6, 1, 10));
       // Changed just now: the card must still say when it was created.
       for (final item in [long, earlier]) {
         item['updatedAt'] = now.toUtc().toIso8601String();
@@ -136,7 +163,7 @@ void main() {
     addTearDown(tester.view.reset);
     final backend = FakeBackend();
     const long = '写周报模板，顺便把每周要汇报的几件事整理成固定的几段，标题写长一点看详情里能不能完整显示';
-    backend.addTask(long, status: 'decide');
+    backend.addTask(long, status: 'doing');
     await pumpApp(tester, backend);
     await tester.tap(find.byTooltip('任务'));
     await settle(tester);
@@ -149,7 +176,7 @@ void main() {
     expect(paragraph.didExceedMaxLines, isFalse);
     expect(tester.getSize(title).height, greaterThan(22 * 1.3 * 1.5));
     // The status sits under the title, inside the screen.
-    final status = find.text('等你决定').last;
+    final status = find.text('进行中').last;
     expect(tester.getTopLeft(status).dy, greaterThanOrEqualTo(tester.getBottomLeft(title).dy));
     expect(tester.getTopRight(title).dx, lessThanOrEqualTo(320));
     expect(tester.takeException(), isNull);
@@ -249,32 +276,30 @@ void main() {
     expect((scheduled.fromSchedule, scheduled.scheduleId), (true, 's1'));
   });
 
-  test('groups follow 等你决定, 卡住了, 进行中, 待开始, 定时跑的, then 已完成 and 已放弃; newest first; filtered by project', () {
+  test('groups follow 进行中, 待开始, 定时跑的, then 结束; newest first; filtered by project', () {
     Map<String, dynamic> task(String id, String status, String at, [String project = '', String source = '']) =>
         {'id': id, 'title': id, 'status': status, 'project': project, 'updatedAt': at, 'source': source};
     final board = TaskBoard.fromJson({'tasks': [
       task('a', 'todo', '2026-11-30T01:00:00Z'), task('b', 'dropped', '2026-11-30T02:00:00Z'), task('c', 'decide', '2026-11-30T03:00:00Z', 'p'),
-      task('d', 'decide', '2026-11-30T04:00:00Z'), task('e', 'doing', '2026-11-30T05:00:00Z', 'p'), task('f', 'stuck', '2026-11-30T06:00:00Z'), task('g', 'done', '2026-11-30T07:00:00Z'),
-      // 定时 runs: in 定时跑的 unless they need the user.
+      task('d', 'doing', '2026-11-30T04:00:00Z'), task('e', 'doing', '2026-11-30T05:00:00Z', 'p'), task('f', 'stuck', '2026-11-30T06:00:00Z'), task('g', 'done', '2026-11-30T07:00:00Z'),
+      // 定时 runs: all in 定时跑的, whatever their status.
       task('s', 'done', '2026-11-30T08:00:00Z', 'p', 'schedule'), task('t', 'todo', '2026-11-30T09:00:00Z', '', 'schedule'),
-      // One that needs the user is listed with the others, so the home badge and 等你决定 agree.
-      task('u', 'decide', '2026-11-30T10:00:00Z', '', 'schedule'),
+      task('u', 'doing', '2026-11-30T10:00:00Z', '', 'schedule'), task('v', 'decide', '2026-11-30T11:00:00Z', '', 'schedule'),
     ]});
-    expect(board.groups().map((group) => group.label), ['等你决定', '卡住了', '进行中', '待开始', '定时跑的', '已完成', '已放弃']);
-    expect(board.groups().map((group) => group.folded), [false, false, false, false, true, true, true]);
-    expect(TaskStatus.order, [TaskStatus.decide, TaskStatus.stuck, TaskStatus.doing, TaskStatus.todo, TaskStatus.done, TaskStatus.dropped]);
-    expect(board.deciding, 3);
+    expect(board.groups().map((group) => group.label), ['进行中', '待开始', '定时跑的', '结束']);
+    expect(board.groups().map((group) => group.folded), [false, false, true, true]);
+    expect(board.count(TaskStatus.doing), 6);
     expect((board.task('s')!.fromSchedule, board.task('s')!.fromLead, board.task('a')!.fromSchedule), (true, false, false));
-    expect(board.groups().map((group) => group.tasks.map((item) => item.id).join()), ['udc', 'f', 'e', 'a', 'ts', 'g', 'b']);
-    expect(board.groups(filter: const TaskFilter.project('p')).map((group) => group.tasks.map((item) => item.id).join()), ['c', '', 'e', '', 's', '', '']);
-    expect(board.groups(filter: TaskFilter.none).map((group) => group.tasks.map((item) => item.id).join()), ['ud', 'f', '', 'a', 't', 'g', 'b']);
+    expect(board.groups().map((group) => group.tasks.map((item) => item.id).join()), ['fedc', 'a', 'vuts', 'gb']);
+    expect(board.groups(filter: const TaskFilter.project('p')).map((group) => group.tasks.map((item) => item.id).join()), ['ec', '', 's', '']);
+    expect(board.groups(filter: TaskFilter.none).map((group) => group.tasks.map((item) => item.id).join()), ['fd', 'a', 'vut', 'gb']);
     expect(const TaskFilter.project(''), TaskFilter.none);
     expect([TaskFilter.all.label, TaskFilter.none.label, const TaskFilter.project('p').label], ['全部任务', '无项目', '项目：p']);
   });
 
   test('dispatch targets: 领航, the task\'s own project\'s accounts, the other projects\', then conversations; a search is a case-insensitive substring', () {
     final targets = TaskTargets.fromJson({'lead': true, 'projects': [{'id': 'a', 'accounts': ['a1']}, {'id': 'b', 'accounts': ['b1', 'b2']}], 'conversations': [{'id': 'c', 'name': '补测试'}]});
-    expect(targets.forTask('b').map((item) => item.label), ['领航', 'b · b1', 'b · b2', 'a · a1', '会话：补测试']);
+    expect(targets.forTask('b').map((item) => item.label), ['让领航安排', 'b · b1', 'b · b2', 'a · a1', '会话：补测试']);
     expect(TaskTargets.fromJson({'projects': [{'id': 'a', 'accounts': ['a1']}]}).forTask('').map((item) => item.label), ['a · a1']);
     expect([matchesSearch('ByClaw-docs', ' by'), matchesSearch('hobby', 'BY'), matchesSearch('x', 'by'), matchesSearch('x', '')], [true, true, false, true]);
   });
@@ -288,50 +313,50 @@ void main() {
     expect(firstLine('\n## 30 分钟\nx'), '30 分钟');
   });
 
-  testWidgets('home shows how many tasks wait for a decision; no board, no badge', (tester) async {
+  testWidgets('home: the 任务 button carries no count, and home does not read the board', (tester) async {
     final backend = FakeBackend()..seedTasks();
     await pumpApp(tester, backend);
-    expect(find.descendant(of: find.byTooltip('任务'), matching: find.text('2')), findsOneWidget);
-    await teardown(tester);
-
-    // A backend from before 任务 answers 404: the button stays, without a number.
-    await pumpApp(tester, FakeBackend());
     expect(find.byTooltip('任务'), findsOneWidget);
+    expect(find.descendant(of: find.byTooltip('任务'), matching: find.byType(Badge)), findsNothing);
     expect(find.descendant(of: find.byTooltip('任务'), matching: find.byType(Text)), findsNothing);
+    expect(calls(backend, 'GET', 'taskboard'), isEmpty);
     await teardown(tester);
   });
 
   testWidgets('the list: counts, groups in order, closed ones folded, filter by project', (tester) async {
     await openTasks(tester);
-    expect(find.text('2 件等你决定 · 2 件卡住了'), findsOneWidget);
+    expect(find.text('7 件进行中'), findsOneWidget);
+    for (final gone in ['等你决定', '卡住了', '已完成', '已放弃']) { expect(find.textContaining(gone), findsNothing); }
     double top(String text) => tester.getTopLeft(find.text(text)).dy;
-    expect(top('等你决定 2'), lessThan(top('卡住了 2')));
-    expect(top('卡住了 2'), lessThan(top('进行中 2')));
-    expect(top('进行中 2'), lessThan(top('待开始 1')));
-    expect(top('待开始 1'), lessThan(top('已完成 1')));
-    expect(top('已完成 1'), lessThan(top('已放弃 1')));
+    expect(top('进行中 7'), lessThan(top('待开始 1')));
+    expect(top('待开始 1'), lessThan(top('结束 2')));
     // Newest-updated first within a group.
     expect(top('修复双端消息时间'), lessThan(top('设置页加代理开关')));
+    expect(top('设置页加代理开关'), lessThan(top('iOS 推送证书过期')));
     // A card: progress, the latest report's first line as plain text, who it is with.
     expect(find.text('4/5'), findsOneWidget);
     expect(find.text('手机端改完了，flutter test 全过。两端都好了，等你在手机上看一眼'), findsOneWidget);
     expect(find.text('派给 领航'), findsOneWidget);
     expect(find.text('还没有进展'), findsOneWidget);
 
+    // 结束: folded at the end.
     expect(find.text('发布流程写进 RELEASING.md'), findsNothing);
-    await tester.tap(find.text('已完成 1'));
+    expect(find.text('试用 Hermes 账号'), findsNothing);
+    await tester.tap(find.text('结束 2'));
     await tester.pump();
     expect(find.text('发布流程写进 RELEASING.md'), findsOneWidget);
+    expect(find.text('试用 Hermes 账号'), findsOneWidget);
 
-    // 定时跑的: after 待开始, before 已完成, folded; newest first, each card with its status.
+    // 定时跑的: after 待开始, before 结束, folded; every status of a run in it, newest first, each card with its status.
     expect(top('待开始 1'), lessThan(top('定时跑的 2')));
-    expect(top('定时跑的 2'), lessThan(top('已完成 1')));
+    expect(top('定时跑的 2'), lessThan(top('结束 2')));
     expect(find.text('每日检查依赖更新 · 12月1日'), findsNothing);
     await tester.tap(find.text('定时跑的 2'));
     await tester.pump();
     expect(top('每日检查依赖更新 · 12月1日'), lessThan(top('每日检查依赖更新 · 11月30日')));
-    expect(top('每日检查依赖更新 · 11月30日'), lessThan(top('已完成 1')));
+    expect(top('每日检查依赖更新 · 11月30日'), lessThan(top('结束 2')));
     expect(find.descendant(of: find.ancestor(of: find.text('每日检查依赖更新 · 12月1日'), matching: find.byType(Row)).first, matching: find.text('待开始')), findsOneWidget);
+    expect(find.descendant(of: find.ancestor(of: find.text('每日检查依赖更新 · 11月30日'), matching: find.byType(Row)).first, matching: find.text('结束')), findsOneWidget);
     await tester.tap(find.text('每日检查依赖更新 · 12月1日'));
     await settle(tester, 4);
     expect(find.text('定时跑的'), findsOneWidget);
@@ -343,7 +368,16 @@ void main() {
     expect(find.text('项目：reminis-app'), findsOneWidget);
     expect(find.text('iOS 推送证书过期'), findsOneWidget);
     expect(find.text('修复双端消息时间'), findsNothing);
-    expect(find.text('没有等你决定的任务'), findsOneWidget);
+    expect(find.text('进行中 1'), findsOneWidget);
+    expect(find.text('待开始 1'), findsNothing, reason: 'a group with nothing in it is left out');
+    await teardown(tester);
+
+    // A board with nothing on it says how to start.
+    await pumpApp(tester, FakeBackend()..tasks = []);
+    await tester.tap(find.byTooltip('任务'));
+    await settle(tester);
+    expect(find.text('0 件进行中'), findsOneWidget);
+    expect(find.text('还没有任务。在上面写个主题，回车就建好了。'), findsOneWidget);
     await teardown(tester);
   });
 
@@ -368,7 +402,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('a task: 领航-made tag, ticking a box sends its index without opening the editor, status sheet', (tester) async {
+  testWidgets('a task: 领航-made tag, ticking a box sends its index without opening the editor, status sheet with three, delete only when 结束', (tester) async {
     final backend = await openTasks(tester);
     final task = await openTask(tester, backend, '修复双端消息时间');
     expect(find.text('4/5'), findsOneWidget);
@@ -390,21 +424,29 @@ void main() {
     await settle(tester, 3);
     expect(calls(backend, 'POST', 'taskboard/${task['id']}/check').last['body'], {'index': 0, 'done': false});
 
-    await tester.tap(find.text('等你决定'));
+    await tester.tap(find.descendant(of: find.byType(TaskScreen), matching: find.text('进行中')));
     await settle(tester, 2);
-    for (final label in ['待开始', '进行中', '卡住了', '已完成', '已放弃']) { expect(find.text(label), findsOneWidget); }
-    expect(find.text('删除任务…'), findsNothing);
-    await tester.tap(find.text('已放弃'));
+    final sheet = find.ancestor(of: find.text('状态'), matching: find.byType(SingleChildScrollView));
+    expect([for (final pill in tester.widgetList<StatusPill>(find.descendant(of: sheet, matching: find.byType(StatusPill)))) pill.status.label], ['待开始', '进行中', '结束']);
+    expect(find.text('删除任务…'), findsNothing, reason: 'only a task that ended can be deleted');
+    await tester.tap(find.descendant(of: sheet, matching: find.text('待开始')));
     await settle(tester, 3);
-    expect(calls(backend, 'PUT', 'taskboard/${task['id']}').single['body'], {'status': 'dropped'});
-    await tester.tap(find.text('已放弃'));
+    expect(calls(backend, 'PUT', 'taskboard/${task['id']}').single['body'], {'status': 'todo'});
+    await tester.tap(find.descendant(of: find.byType(TaskScreen), matching: find.text('待开始')));
+    await settle(tester, 2);
+    expect(find.text('删除任务…'), findsNothing);
+    await tester.tap(find.descendant(of: sheet, matching: find.text('结束')));
+    await settle(tester, 3);
+    expect(calls(backend, 'PUT', 'taskboard/${task['id']}').last['body'], {'status': 'done'});
+    await tester.tap(find.descendant(of: find.byType(TaskScreen), matching: find.text('结束')));
     await settle(tester, 2);
     await tester.tap(find.text('删除任务…'));
     await settle(tester, 2);
     await tester.tap(find.text('删除'));
     await settle(tester, 3);
     expect(calls(backend, 'DELETE', 'taskboard/${task['id']}'), hasLength(1));
-    expect(find.text('等你决定 1'), findsOneWidget);
+    expect(find.text('进行中 6'), findsOneWidget);
+    expect(find.text('结束 2'), findsOneWidget);
     await teardown(tester);
   });
 
@@ -416,14 +458,14 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, '派发'));
     await settle(tester, 2);
     expect(find.textContaining('读任务、写进展、勾验收标准、交回结果'), findsOneWidget);
-    for (final label in ['领航', 'coderfleet · claude-work', 'coderfleet · codex-2', 'reminis-app · claude-2', '会话：给启动流程补上集成测试']) { expect(find.text(label), findsOneWidget); }
+    for (final label in ['让领航安排', 'coderfleet · claude-work', 'coderfleet · codex-2', 'reminis-app · claude-2', '会话：给启动流程补上集成测试']) { expect(find.text(label), findsOneWidget); }
     final brief = tester.widget<TextField>(briefField).controller!.text;
     expect(brief, '**设置页加代理开关**\n\n${task['goal']}');
     await tester.tap(find.text('派出去'));
     await settle(tester, 3);
-    // 领航 picks its own way: no branch switch, branch false.
-    expect(find.text('在独立分支上做'), findsNothing);
-    expect(calls(backend, 'POST', path).single['body'], {'target': {'kind': 'lead'}, 'brief': brief, 'branch': false});
+    // 领航 picks its own way: no 打法 to choose, none posted.
+    expect(find.text('打法'), findsNothing);
+    expect(calls(backend, 'POST', path).single['body'], {'target': {'kind': 'lead'}, 'brief': brief});
     expect(find.widgetWithText(SnackBar, '领航还没开始，先在领航页打开它'), findsOneWidget);
 
     // 再改改 brings back what was written.
@@ -431,19 +473,23 @@ void main() {
     await settle(tester, 2);
     await tester.tap(find.text('coderfleet · codex-2'));
     await tester.pump();
-    // An account: the switch shows, off for this one.
-    expect(find.text('在独立分支上做'), findsOneWidget);
-    expect(find.text('改代码的活用：做完自动再审一遍，你收下才合并'), findsOneWidget);
-    await tester.tap(find.text('在独立分支上做'));
+    // An account: the 打法 show, the first that works in a branch picked, with what it means; another is picked by a tap.
+    expect(find.text('打法'), findsOneWidget);
+    expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('playbook:bug'))).selected, isTrue);
+    expect(find.text('在独立分支上做，做完有另一个 AI 核对，你收下才合并'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('playbook:investigate')));
+    await tester.tap(find.byKey(const ValueKey('playbook:investigate')));
     await tester.pump();
+    expect(find.text('直接在项目目录里做，做完交回结果'), findsOneWidget);
     await tester.enterText(briefField, '只看开关的部分');
     await tester.tap(find.text('派出去'));
     await settle(tester, 3);
-    expect(calls(backend, 'POST', path).last['body'], {'target': {'kind': 'account', 'project': 'coderfleet', 'account': 'codex-2'}, 'brief': '只看开关的部分', 'branch': false});
+    expect(calls(backend, 'POST', path).last['body'], {'target': {'kind': 'account', 'project': 'coderfleet', 'account': 'codex-2'}, 'brief': '只看开关的部分', 'playbook': 'investigate'});
     expect(find.text('独立分支'), findsNothing);
+    // The dispatch says the 打法 it was handed with.
+    expect(find.text('只查不改'), findsOneWidget);
     expect(find.text('在做'), findsOneWidget);
-    // A status the user picked (等你决定) stays when the work starts.
-    expect(find.descendant(of: find.byType(TaskScreen), matching: find.text('等你决定')), findsOneWidget);
+    expect(find.descendant(of: find.byType(TaskScreen), matching: find.text('进行中')), findsOneWidget);
 
     await tester.tap(find.text('收回'));
     await settle(tester, 3);
@@ -462,7 +508,7 @@ void main() {
     backend.dispatchRefusal = '这个对话已经不在了';
     await tester.tap(find.widgetWithText(TextButton, '派发'));
     await settle(tester, 2);
-    expect(find.textContaining('待开始的任务会变成「进行中」'), findsOneWidget);
+    expect(find.textContaining('任务会变成「进行中」；派出去的都交回了，就变成「结束」'), findsOneWidget);
     await tester.tap(find.text('coderfleet · codex-2'));
     await tester.pump();
     await tester.tap(find.text('派出去'));
@@ -482,7 +528,7 @@ void main() {
     final task = await openTask(tester, backend, '领航卡片引用位置统一');
     final base = 'taskboard/${task['id']}/dispatches/d51';
     expect(find.text('独立分支'), findsOneWidget);
-    expect(find.text('复审通过，等你收下'), findsOneWidget);
+    expect(find.text('核对通过，等你收下'), findsOneWidget);
     expect(calls(backend, 'GET', '$base/changes'), hasLength(1));
     expect(find.text('改了 3 个文件 +81 −15'), findsOneWidget);
     expect(find.text('mobile/test/lead_quote_test.dart'), findsNothing);
@@ -496,12 +542,14 @@ void main() {
     expect(calls(backend, 'GET', '$base/changes'), hasLength(1));
     // Back to work: the job's state changed, so they are read again.
     ((task['dispatches'] as List).single['job'] as Map)..['state'] = 'working'..['review'] = '';
+    (task['dispatches'] as List).single['stand'] = {'who': 'ai', 'says': '在分支里做'};
     await tester.pump(const Duration(seconds: 16));
     await settle(tester, 3);
     expect(find.text('在分支里做'), findsOneWidget);
     expect(find.text('收下（合并）'), findsNothing);
     expect(calls(backend, 'GET', '$base/changes'), hasLength(2));
     ((task['dispatches'] as List).single['job'] as Map)['state'] = 'waiting';
+    (task['dispatches'] as List).single['stand'] = {'who': 'you', 'says': '停下来等你'};
     await tester.pump(const Duration(seconds: 16));
     await settle(tester, 3);
     expect(find.text('停下来等你'), findsOneWidget);
@@ -549,22 +597,50 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('派发 to an account or a conversation: 在独立分支上做 on by default and posted', (tester) async {
+  testWidgets('branch work handed back: its result and one line 「交回了 · …」 with the branch status; 丢弃 ends the task with the result kept', (tester) async {
+    final backend = await openTasks(tester);
+    final task = await openTask(tester, backend, '对话列表显示未读数');
+    Finder page(String text) => find.descendant(of: find.byType(TaskScreen), matching: find.text(text));
+    expect(page('进行中'), findsOneWidget);
+    expect(page('在做'), findsOneWidget);
+    expect(page('交回了 · 核对通过，等你收下'), findsOneWidget);
+    expect(page('交回了，等你收下或丢弃'), findsNothing, reason: 'one line says both');
+    expect(find.textContaining(RegExp(r'派出 · .+ 交回$')), findsOneWidget);
+    expect(find.text('未读数做好了：每行右侧显示，点开对话清零。补了 3 条测试，全过。', findRichText: true), findsOneWidget);
+    expect(find.text('改了 2 个文件 +27 −5'), findsOneWidget);
+    for (final label in ['收下（合并）', '丢弃', '收回']) { expect(find.text(label), findsOneWidget); }
+
+    await tester.tap(find.text('丢弃'));
+    await settle(tester, 2);
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('丢弃')));
+    await settle(tester, 3);
+    expect(calls(backend, 'POST', 'taskboard/${task['id']}/dispatches/d71/discard'), hasLength(1));
+    expect(find.textContaining('交回了 ·'), findsNothing);
+    expect(find.textContaining('没有合并：改动已丢弃', findRichText: true), findsOneWidget);
+    expect(find.textContaining('未读数做好了', findRichText: true), findsOneWidget);
+    expect(page('结束'), findsOneWidget);
+    expect(find.text('收下（合并）'), findsNothing);
+    await teardown(tester);
+  });
+
+  testWidgets('派发 to an account or a conversation: a 打法 that works in a branch is picked by default and posted', (tester) async {
     final backend = await openTasks(tester);
     final task = await openTask(tester, backend, '写周报模板');
     await tester.tap(find.widgetWithText(TextButton, '派发'));
     await settle(tester, 2);
-    expect(find.text('在独立分支上做'), findsNothing);
+    expect(find.text('打法'), findsNothing);
+    bool picked() => tester.widget<ChoiceChip>(find.byKey(const ValueKey('playbook:bug'))).selected;
     await tester.tap(find.text('会话：给启动流程补上集成测试'));
     await tester.pump();
-    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    expect(picked(), isTrue);
     await tester.tap(find.text('coderfleet · claude-work'));
     await tester.pump();
-    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    expect(picked(), isTrue);
     await tester.tap(find.text('派出去'));
     await settle(tester, 3);
-    expect(calls(backend, 'POST', 'taskboard/${task['id']}/dispatch').single['body']['branch'], true);
-    expect(find.text('独立分支'), findsOneWidget);
+    expect(calls(backend, 'POST', 'taskboard/${task['id']}/dispatch').single['body']['playbook'], 'bug');
+    // The dispatch is tagged with its 打法 in place of 独立分支.
+    expect(find.text('修 bug'), findsOneWidget);
     expect(find.text('在分支里做'), findsOneWidget);
     expect(find.text('改了 1 个文件 +3 −1'), findsOneWidget);
     await teardown(tester);
@@ -664,7 +740,7 @@ void main() {
       expect(find.text('筛选任务'), findsOneWidget);
       final texts = [for (final text in tester.widgetList<Text>(find.descendant(of: sheet, matching: find.byType(Text)))) text.data];
       // 定时 runs count too (two of the seeded tasks are coderfleet's).
-      expect(texts, ['全部任务', '15', '无项目', '2', 'coderfleet', '8', 'byclaw-harness', '2', 'deepseek-harness', '1', 'littlewhen', '1', 'reminis-app', '1', '其他项目（55）']);
+      expect(texts, ['全部任务', '16', '无项目', '2', 'coderfleet', '9', 'byclaw-harness', '2', 'deepseek-harness', '1', 'littlewhen', '1', 'reminis-app', '1', '其他项目（55）']);
       expect(find.byIcon(Icons.check), findsOneWidget);
       await tester.tap(inSheet('其他项目（55）'));
       await settle(tester, 2);
@@ -696,7 +772,7 @@ void main() {
       await pickFilter(tester, '无项目');
       expect(find.text('无项目'), findsOneWidget);
       expect(find.text('写周报模板'), findsOneWidget);
-      expect(find.text('已放弃 1'), findsOneWidget);
+      expect(find.text('结束 1'), findsOneWidget);
       expect(find.text('修复双端消息时间'), findsNothing);
 
       await tester.tap(find.byTooltip('清除筛选'));
@@ -755,8 +831,8 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, '派发'));
       await settle(tester, 2);
       final list = find.byKey(const ValueKey('dispatch-targets'));
-      expect(rowLabels(tester, list).take(4), ['领航', 'littlewhen · claude-1', 'coderfleet · claude-work', 'coderfleet · codex-2']);
-      expect(find.descendant(of: find.byKey(const ValueKey('target:领航')), matching: find.byIcon(Icons.check)), findsOneWidget);
+      expect(rowLabels(tester, list).take(4), ['让领航安排', 'littlewhen · claude-1', 'coderfleet · claude-work', 'coderfleet · codex-2']);
+      expect(find.descendant(of: find.byKey(const ValueKey('target:让领航安排')), matching: find.byIcon(Icons.check)), findsOneWidget);
       // The brief and the buttons are on screen without scrolling past the targets.
       expect(tester.getBottomLeft(briefField).dy, lessThan(844));
       expect(tester.getBottomLeft(find.text('派出去')).dy, lessThan(844));
@@ -780,7 +856,7 @@ void main() {
       await tester.tap(find.text('派出去'));
       await settle(tester, 3);
       expect(calls(backend, 'POST', 'taskboard/${task['id']}/dispatch').single['body'],
-          {'target': {'kind': 'account', 'project': 'reminis-app', 'account': 'claude-2'}, 'brief': brief, 'branch': true});
+          {'target': {'kind': 'account', 'project': 'reminis-app', 'account': 'claude-2'}, 'brief': brief, 'playbook': 'bug'});
       await teardown(tester);
     });
   });

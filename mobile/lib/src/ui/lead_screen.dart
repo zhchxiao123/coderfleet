@@ -21,6 +21,7 @@ import 'attachments.dart';
 import 'file_view.dart';
 import 'chat_screen.dart';
 import 'theme.dart';
+import 'tasks_screen.dart' show TaskPage;
 import 'turn_view.dart';
 
 /// Answers a card's server checks by these exact words (node-app/src/lead.ts).
@@ -483,6 +484,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       'did' => _DidRow(key: key, item: item, images: images, colour: _colour(item.projectId), onOpen: () => openConversation(item.conversationId),
           onUndo: () => act(() => widget.client.leadUndo(item.id))),
       'seen' => _NoteLine(key: key, item: item, colour: _colour(item.projectId), way: 'in', words: '做完了，我看过，没有留事情给你', files: _turnFiles(item)),
+      'delivered' when item.task != null => _Delivered(key: key, item: item, client: widget.client),
       // While it waits its bar opens 等你's sheet at it; once answered, the card whole.
       'ask' => KeyedSubtree(key: key, child: _AskLine(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, flow: _flowIn(item), colour: _colour(item.projectId), files: _turnFiles(item),
           flash: _flash == item.id, onOpen: () => item.open ? _openPanel(item.id) : _openCard(item.id))),
@@ -613,7 +615,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                   style: TextStyle(color: list.isEmpty ? palette.text3 : palette.text, fontWeight: FontWeight.w600, fontSize: 15))),
             for (final item in list)
               if (item.id == _panelItem)
-                _AskCard(key: ValueKey('card:${item.id}'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(item.id, () => {}), files: _turnFiles(item),
+                _AskCard(client: widget.client, key: ValueKey('card:${item.id}'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(item.id, () => {}), files: _turnFiles(item),
                     onOpen: () {
                       Navigator.of(sheet).pop();
                       openConversation(item.conversationId);
@@ -652,7 +654,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         final item = lead.view?.items.where((entry) => entry.id == id).firstOrNull;
         if (item == null) return SizedBox(height: 160, child: Center(child: Text('这张卡片已经不在了', style: TextStyle(color: context.palette.text3))));
         return _sheet(sheet, (context) => [
-          _AskCard(key: ValueKey('card:$id'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(id, () => {}), files: _turnFiles(item),
+          _AskCard(client: widget.client, key: ValueKey('card:$id'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(id, () => {}), files: _turnFiles(item),
               onOpen: () {
                 Navigator.of(sheet).pop();
                 openConversation(item.conversationId);
@@ -1202,7 +1204,9 @@ Map<String, String> _leanAnswers(LeadItem item) => {for (final question in item.
 /// A card whole, in a sheet. One shape for every kind: each part shows when the card has it, and the answers are the ones the card gives;
 /// an answer typed goes through the page's one box ([onType]). What is picked belongs to the page ([picked]): it stays when the sheet closes.
 class _AskCard extends StatefulWidget {
-  const _AskCard({super.key, required this.item, required this.colour, required this.picked, required this.onOpen, required this.onAnswer, required this.onAgree, this.onType, this.onJump, this.files, this.ruleTicked = false, this.onRule});
+  const _AskCard({super.key, required this.item, required this.colour, required this.picked, required this.onOpen, required this.onAnswer, required this.onAgree, this.onType, this.onJump, this.files, this.ruleTicked = false, this.onRule, this.client});
+  /// For the way to a task from a quote of task-held work.
+  final BackendClient? client;
   final LeadItem item;
   /// The files of the turn it is about.
   final Widget? files;
@@ -1286,7 +1290,12 @@ class _AskCardState extends State<_AskCard> {
       ],
       if (original.isNotEmpty) ...[
         toggle('它的原话', quote, () => setState(() => quote = !quote)),
-        if (quote) Answer(text: original),
+        if (quote)
+          if (widget.item.task == null || widget.client == null) Answer(text: original)
+          else Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (final (:text, :criteria) in criteriaParts(original, task: widget.item.task))
+              criteria ? TaskLink(task: widget.item.task!, client: widget.client!) : Answer(text: text),
+          ]),
       ],
       if (item.evidence.isNotEmpty) ...[
         toggle('我看了项目里 ${item.evidence.length} 处', evidence, () => setState(() => evidence = !evidence)),
@@ -1480,6 +1489,48 @@ class _AskLine extends StatelessWidget {
       const SizedBox(height: 8),
       bar,
     ])));
+  }
+}
+
+/// A task's dispatch came back with its result: the start of it here, the task (all of the result, its checklist, its record) one tap away.
+class _Delivered extends StatelessWidget {
+  const _Delivered({super.key, required this.item, required this.client});
+  final LeadItem item;
+  final BackendClient client;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final task = item.task!;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Material(
+        color: palette.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: palette.line)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const ValueKey('deliveredTask'),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TaskPage(client: client, id: task.id))),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Icon(Icons.task_alt, size: 16, color: palette.text3),
+                const SizedBox(width: 6),
+                Flexible(child: Text('任务「${task.title}」', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontWeight: FontWeight.w600, fontSize: 13.5))),
+                const SizedBox(width: 6),
+                Text('${item.by.isEmpty ? '执行者' : item.by} 交回了', style: TextStyle(color: palette.text2, fontSize: 13)),
+                const Spacer(),
+                if (_stamp(item.at) case final time?) _Time(time),
+              ]),
+              const SizedBox(height: 6),
+              ConstrainedBox(constraints: const BoxConstraints(maxHeight: 180), child: ClipRect(child: Answer(text: item.text, gap: 0))),
+              const SizedBox(height: 6),
+              Text('打开任务看全部', style: TextStyle(color: palette.accent, fontWeight: FontWeight.w600, fontSize: 13.5)),
+            ]),
+          ),
+        ),
+      ),
+    );
   }
 }
 

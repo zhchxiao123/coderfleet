@@ -5,7 +5,7 @@
 //   status [config]  exit 0 when the configured service answers its health check
 //   version          print the backend version
 //   job list | show <conversation> | accept|discard <conversation> | start <project> <prompt>
-//                    做完为止 jobs of the running service (config: --config <path>)
+//                    branch work (what 做完为止 was) of the running service (config: --config <path>)
 //   schedule list | show <id> | add <project> <rule> <prompt> [--job] | edit <id> … | on|off|run|remove <id>
 //                    定时: things the service starts by itself (rule: daily HH:MM | weekly 1,3 HH:MM | every <hours>)
 //   containers list | start|stop|restart [project]
@@ -33,7 +33,7 @@ const [mode, rawPath] = argv;
 const configPath = resolve(flagged || (mode === 'job' || mode === 'schedule' || mode === 'helper' || mode === 'containers' || mode === 'image' ? '' : rawPath) || join(home, 'config.json'));
 
 const JOB_STATES: Readonly<Record<string, string>> = { working: '在做', waiting: '等你', review: '待验收', accepted: '已收下', discarded: '已丢弃' };
-interface JobView { conversationId: string; projectId: string; title: string; branch: string; state: string; error?: string; mergeError?: string; mergedInto?: string; createdAt: string;
+interface JobView { conversationId: string; projectId: string; title: string; branch: string; state: string; error?: string; mergeError?: string; mergedInto?: string; delivered?: string; createdAt: string;
   phase?: string; reason?: string; criteria?: { text: string; state: string; note: string }[];
   review?: { account: string; verdict: string; error?: string } }
 
@@ -68,7 +68,7 @@ function jobLine(job: JobView): string {
 async function jobCommand(verb: string | undefined, args: string[]): Promise<void> {
   if (verb === 'list') {
     const list = await call<JobView[]>('GET', 'jobs');
-    console.log(list.length ? list.map(jobLine).join('\n') : '没有「做完为止」的事');
+    console.log(list.length ? list.map(jobLine).join('\n') : '没有在独立分支上做的活');
   } else if (verb === 'show' && args[0]) {
     const { job, earlier } = await call<{ job: JobView | null; earlier?: JobView[] }>('GET', 'conversations/' + args[0] + '/job');
     if (!job) throw new Error('这个对话没有在做的事');
@@ -82,11 +82,13 @@ async function jobCommand(verb: string | undefined, args: string[]): Promise<voi
     } else console.log('做完的标准：还没有列出');
     if (job.reason === 'question') console.log('有标准要你来定（上面标 ? 的）');
     else if (job.reason === 'checks') console.log('改了几轮，还有标准没做到');
+    else if (job.reason === 'noresult') console.log('复审通过了，但没有改动、也没交回结果：让它把结论交回任务，或丢弃');
+    else if (job.reason === 'unheld') console.log('它的任务派发已经结束，验收标准不再往任务上记：收下或丢弃');
     if (job.phase === 'reviewing') console.log('审查中…');
     else if (job.review) console.log('审查：' + ({ pass: '通过', changes: '要改', unclear: '没给出结论', failed: '没跑成' }[job.review.verdict] ?? job.review.verdict) + (job.review.error ? '，' + job.review.error : ''));
     if (job.reason === 'merge') console.log('收下了，还没有合并：它在对话里说了原因，回它一句它就接着合并');
     if (job.mergeError) console.log(job.mergeError);
-    if (job.state === 'accepted') console.log(job.mergedInto ? '合并进了 ' + job.mergedInto : '没有要合并的改动');
+    if (job.state === 'accepted') console.log(job.delivered != null ? '没有改动，结果交回了任务' : job.mergedInto ? '合并进了 ' + job.mergedInto : '没有要合并的改动');
     const changes = await call<{ files: { path: string; added: number; removed: number }[]; added: number; removed: number }>('GET', 'conversations/' + args[0] + '/job/changes');
     console.log('变更 ' + changes.files.length + ' 个文件  +' + changes.added + ' -' + changes.removed);
     for (const file of changes.files) console.log('  +' + file.added + ' -' + file.removed + '  ' + file.path);
@@ -95,16 +97,10 @@ async function jobCommand(verb: string | undefined, args: string[]): Promise<voi
     console.log(jobLine(job));
     // Accepting hands the merge to the agent: where it goes, or what it asks, is in the conversation.
     if (verb === 'accept') console.log('已经让它合并：合并好就自动收下；它拿不准合并到哪会先问，用 job show ' + args[0] + ' 看结果');
-  } else if (verb === 'start' && args[0] && args[1]) {
-    const conversation = await call<{ id: string }>('POST', 'conversations', { projectId: args[0] });
-    try { await call('POST', 'conversations/' + conversation.id + '/turns', { prompt: args.slice(1).join(' '), job: true }); }
-    catch (error) { await call('DELETE', 'conversations/' + conversation.id).catch(() => undefined); throw error; }
-    console.log(conversation.id);
-  } else if (verb === 'continue' && args[0] && args[1]) {
-    // In a conversation already going: from this message on it is a job.
-    await call('POST', 'conversations/' + args[0] + '/turns', { prompt: args.slice(1).join(' '), job: true });
-    console.log(args[0]);
-  } else throw new Error('Usage: coderfleet-backend job list | show <conversation> | accept|discard <conversation> | start <project> <prompt> | continue <conversation> <prompt> [--config config.json]');
+  } else if (verb === 'start' || verb === 'continue') {
+    // An ordinary conversation is a plain chat: work in its own branch is only opened by dispatching a task with a 打法.
+    throw new Error('「job ' + verb + '」已经去掉：在独立分支上做的活从任务派发开（在 App 的任务页建任务，派发时选打法）。');
+  } else throw new Error('Usage: coderfleet-backend job list | show <conversation> | accept|discard <conversation> [--config config.json]');
 }
 
 interface RunView { at: string; result: string; conversationId?: string; note?: string; manual?: boolean; gone?: boolean; name?: string; status?: string; error?: string; job?: string }
@@ -116,7 +112,7 @@ const stamp = (iso: string): string => {
   return Number.isFinite(date.getTime()) ? two(date.getMonth() + 1) + '-' + two(date.getDate()) + ' ' + two(date.getHours()) + ':' + two(date.getMinutes()) : '';
 };
 function scheduleLine(item: ScheduleView): string {
-  return [item.id, item.enabled ? '开' : '关', item.projectId, item.label + (item.job ? ' · 做完为止' : ''), item.enabled ? '下次 ' + stamp(item.nextAt) : '已停用',
+  return [item.id, item.enabled ? '开' : '关', item.projectId, item.label + (item.job ? ' · 独立分支' : ''), item.enabled ? '下次 ' + stamp(item.nextAt) : '已停用',
     item.prompt.replace(/\s+/g, ' ').slice(0, 60)].join('  ');
 }
 /** What became of a run, in the words the App uses. */

@@ -1610,8 +1610,6 @@ input[type=time], input[type=number] {
 .picker-title { flex: none; padding: 6px 10px 8px; font-size: 12.5px; font-weight: 600; color: var(--text-3); }
 .tb-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 16px; }
 .tb-sec { display: flex; align-items: center; gap: 6px; width: 100%; padding: 14px 8px 4px; border: 0; background: none; font-size: 12.5px; font-weight: 600; color: var(--text-3); text-align: left; }
-.tb-sec.decide { color: var(--amber); }
-.tb-sec.stuck { color: var(--red); }
 .tb-sec .n { font-weight: 500; }
 .tb-sec.fold:hover { color: var(--text); }
 .tb-sec .chev { display: grid; transition: transform 0.15s; }
@@ -1622,12 +1620,15 @@ input[type=time], input[type=number] {
 .tb-row.sel { background: var(--surface); box-shadow: 0 0 0 1px var(--line-strong), 0 1px 2px rgba(20, 28, 45, 0.05); }
 .tb-row-l1, .tb-row-l2 { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .tb-row-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 13.5px; }
-.tb-row.done .tb-row-title, .tb-row.dropped .tb-row-title { font-weight: 500; color: var(--text-3); }
+.tb-row.done .tb-row-title { font-weight: 500; color: var(--text-3); }
 .tb-row-l2 { margin-top: 2px; font-size: 12.5px; color: var(--text-2); }
 .tb-row-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tb-row-what.none { color: var(--text-3); }
 .tb-prog { flex: none; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
 .tb-row-time { flex: none; color: var(--text-3); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tb-turn { flex: none; font-size: 11.5px; border-radius: 5px; padding: 0 6px; color: var(--text-2); background: var(--fill); white-space: nowrap; }
+.tb-turn.you { color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); font-weight: 600; }
+.tb-turn.check { color: var(--accent); background: var(--accent-soft); }
 .tb-disp { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--accent); background: var(--accent-soft); border-radius: 5px; padding: 0 6px; }
 .tb-empty { padding: 24px 12px; color: var(--text-3); font-size: 13px; text-align: center; }
 .tb-main { min-width: 0; min-height: 0; overflow-y: auto; container-type: inline-size; }
@@ -1645,12 +1646,9 @@ textarea.tb-title:focus { background: var(--surface); box-shadow: inset 0 0 0 1p
 .tb-status { display: inline-flex; align-items: center; gap: 2px; flex: none; padding: 2px; border: 0; border-radius: 999px; background: none; color: var(--text-3); }
 .tb-status:hover { background: var(--hover); }
 .tb-pill { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
-.tb-pill.decide { background: var(--amber-soft); color: var(--amber); }
-.tb-pill.stuck { background: var(--red-soft); color: var(--red); }
 .tb-pill.doing { background: var(--accent-soft); color: var(--accent); }
 .tb-pill.todo { background: var(--fill); color: var(--text-2); }
 .tb-pill.done { background: var(--green-soft); color: var(--green); }
-.tb-pill.dropped { background: var(--fill); color: var(--text-3); text-decoration: line-through; }
 .tb-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 6px 0 18px; font-size: 12.5px; color: var(--text-3); }
 .tb-project { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 6px; border: 0; border-radius: 6px; background: none; color: var(--text-2); font-size: 12.5px; box-shadow: inset 0 0 0 1px var(--line-strong); }
 .tb-project:hover { background: var(--hover); color: var(--text); }
@@ -1726,12 +1724,17 @@ textarea.tb-editor { width: 100%; min-height: 140px; font-family: var(--mono); f
 .tb-files .add { color: var(--green); }
 .tb-files .del { color: var(--red); }
 .tb-files .job-more { font-size: 11.5px; color: var(--text-3); }
+.tb-drow-handed { margin: 0 0 4px; font-size: 12.5px; font-weight: 600; color: var(--amber); }
 .tb-drow-note { margin: 0 0 6px; font-size: 12px; color: var(--text-3); }
 .tb-branch { margin: -4px 0 16px; }
 .tb-branch .hint { font-size: 12px; color: var(--text-3); }
+.tb-books { display: flex; flex-wrap: wrap; gap: 6px; }
+.tb-book { height: 28px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 14px; background: none; font-size: 12.5px; color: var(--text-2); }
+.tb-book:hover { background: var(--hover); }
+.tb-book.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.tb-book-hint { display: block; margin-top: 6px; }
 .tb-row-st { flex: none; font-size: 11px; color: var(--text-3); }
-.tb-row-st.decide { color: var(--amber); }
-.tb-row-st.stuck { color: var(--red); }
+.tb-row-st.doing { color: var(--accent); }
 /* 进展 and 记录: when · who on a line of their own, the text under it at the full width. */
 .tb-line { padding: 7px 0; font-size: 13px; color: var(--text-2); }
 .tb-line + .tb-line { border-top: 1px solid var(--line); }
@@ -1758,6 +1761,22 @@ textarea.tb-editor { width: 100%; min-height: 140px; font-family: var(--mono); f
 .tb-who-row svg { flex: none; }
 .tb-who-empty { padding: 14px 10px; color: var(--text-3); font-size: 12.5px; }
 textarea.tb-brief { min-height: 160px; }
+
+/* Task-held work: the criteria are the task's 验收标准; a reply's criteria block and the job card point there. */
+.task-open { flex: none; background: none; border: 0; padding: 0; color: var(--accent); font: inherit; font-size: 12.5px; cursor: pointer; }
+.task-open:hover { text-decoration: underline; }
+.task-criteria-link { display: flex; align-items: center; gap: 6px; margin: 8px 0; color: var(--text-2); font-size: 13px; }
+.task-criteria-link > svg { color: var(--text-3); flex: none; }
+.task-criteria-link > span { min-width: 0; overflow-wrap: anywhere; }
+.lead-delivered { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.lead-delivered-head { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 13px; min-width: 0; }
+.lead-delivered-head > svg { color: var(--text-3); flex: none; }
+.lead-delivered-head > b { color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-delivered-head > .lead-time { margin-left: auto; }
+.lead-delivered-body { max-height: 12em; overflow: hidden; font-size: 13.5px; overflow-wrap: anywhere; }
+.lead-delivered > .task-open { justify-self: start; }
+.job-task-line { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; color: var(--text-2); }
+.job-task-line > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
 /* Copying a whole message (CF.copyButton): right of the message's time, for the user's words as for 领航's reply and a conversation's
    answer (.turn-actions); a message without a time has it beside its bubble, on the left. Faint until the pointer is on the message. */
