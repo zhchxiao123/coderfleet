@@ -1057,7 +1057,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('every message of the thread says its own time: the user\'s under the bubble on the right, 领航\'s reply under its words on the left, an event last on its head; none made up for a line without one', (tester) async {
+  testWidgets('every message of the thread says its own time: the user\'s under the bubble on the right, 领航\'s reply under its words on the left, an event under its content at bottom-left; none made up for a line without one', (tester) async {
     String at(int minute) => '2026-11-28T10:${minute.toString().padLeft(2, '0')}:00.000Z';
     String stamp(int minute) => shortTime(DateTime.parse(at(minute)));
     await openLead(tester, prepare: (backend, named) {

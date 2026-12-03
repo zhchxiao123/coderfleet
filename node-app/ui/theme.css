@@ -1232,7 +1232,7 @@ input[type=time], input[type=number] {
 /* A line 领航 settled: its words, then its footer (time, what can be done with it, 怎么判断的) right under them. */
 .lead-did { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .lead-reply-foot .lead-link, .lead-reply-foot .lead-tag { margin-left: 0; }
-.lead-note .lead-more { flex-basis: 100%; }
+.lead-note .lead-more, .lead-reply-foot .lead-more { flex-basis: 100%; }
 .lead-files { display: flex; flex-wrap: wrap; gap: 0 10px; flex-basis: 100%; }
 .lead-files .send-card { margin: 6px 0; min-width: 0; flex: 0 1 320px; font-size: 13.5px; line-height: 1.4; }
 /* How a run went: folded under the line it wrote. */
