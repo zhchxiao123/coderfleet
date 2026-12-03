@@ -856,6 +856,10 @@ test('board commands: a conversation creates tasks that name each other, the bac
   assert.match(await cf('show', two), new RegExp('^# 删旧路径\\n\\n任务号：' + two + '\\n状态：待开始，验收标准 0/2\\n属于：' + spec + '「提速」\\n要等这些任务结束：' + one + '「加缓存」（待开始）\\n'));
   assert.match(await cf('show', spec), new RegExp('它下面的任务：' + one + '「加缓存」（待开始）、' + two + '「删旧路径」（待开始）[\\s\\S]*## 目标\\n\\n## Problem Statement'));
   assert.match(await cf('show', 'ffffffffffff'), /没有这个任务/);
+  // Projects that share the directory (one per account type): the board there lists the tasks of all of them.
+  writeBoard(project, ['web', 'other'], new Map(board.list().map(task => [task.id, task])));
+  const listed = await cf('list');
+  assert.ok(['「提速」待开始', '「删旧路径」待开始', '「别的项目的」待开始'].every(line => listed.includes(line)), listed);
   // A project without the channel gets nothing written into it.
   writeBoard(join(dir, 'untouched'), 'web', new Map());
   assert.ok(!existsSync(join(dir, 'untouched')));
@@ -935,7 +939,8 @@ test('自动往下做: tickets go out as they become free, each is merged into t
     // Checked and passed: merged into the integration branch without the user, and the task ends; then the second goes out.
     const first = await until(() => task(one), value => value.status === 'done', 'first ticket merged', 600);
     assert.deepEqual(first.dispatches.map(item => [item.target.kind, item.state]), [['lead', 'returned'], ['account', 'returned']]);
-    assert.match(first.dispatches[1].result, /已收下/);
+    assert.match(first.dispatches[1].result, /已收下：核对通过，合进了集成分支 cf\/spec-[a-f0-9]{12}$/);
+    assert.ok(!first.progress.some(item => /你收下了/.test(item.text)), 'the merge is not said to be the user\'s doing');
     assert.equal(git('show', 'cf/spec-' + spec + ':a.txt'), 'x');
     assert.throws(() => git('show', 'main:a.txt'), 'nothing reaches the project\'s own branch yet');
     await until(() => task(two), value => value.status === 'done', 'second ticket merged', 600);

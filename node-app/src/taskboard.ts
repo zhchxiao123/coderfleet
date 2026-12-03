@@ -795,11 +795,13 @@ function boardPage(task: Task, all: ReadonlyMap<string, Task>): string {
  * Writes a project's tasks where `board list` / `board show` read them (host path); only into a project that already
  * has the task channel, and only what changed.
  */
-export function writeBoard(projectPath: string, project: string, all: ReadonlyMap<string, Task>): void {
+export function writeBoard(projectPath: string, projects: string | readonly string[], all: ReadonlyMap<string, Task>): void {
   const directory = join(projectPath, CHANNEL);
   if (!existsSync(directory)) return;
   const put = (path: string, content: string): void => { if (!existsSync(path) || readFileSync(path, 'utf8') !== content) writeFileSync(path, content); };
-  const tasks = [...all.values()].filter(task => task.project === project).sort(boardOrder);
+  // Several projects may share one directory (one per account type): the board there is all of theirs.
+  const names = new Set(typeof projects === 'string' ? [projects] : projects);
+  const tasks = [...all.values()].filter(task => names.has(task.project)).sort(boardOrder);
   mkdirSync(join(directory, 'board'), { recursive: true });
   put(join(directory, 'board.md'), tasks.map(task => '- ' + task.id + '「' + task.title + '」' + STATUS_LABEL[task.status]
     + (task.parent ? '，属于 ' + task.parent : '') + (blockersOf(task, all).length ? '，被挡着：' + blockersOf(task, all).map(item => item.id).join('、') : '')).join('\n') + (tasks.length ? '\n' : ''));
