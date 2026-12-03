@@ -605,7 +605,7 @@ test('我去看 on an approval card: the card closes, nothing reaches the conver
   } finally { await close(); }
 });
 
-test('我知道了 stops the reminder of a failed turn, not its waiting: it still counts as the user\'s move; it never applies to an approval', { timeout: 120_000 }, async () => {
+test('我知道了 waves off a failed turn once: it rests with the others until the next run, and never applies to an approval', { timeout: 120_000 }, async () => {
   const { env, talk, items, close } = await setup(prompt => /这一轮结束了/.test(event(prompt)) ? [['nothing', {}]] : '说不好');
   const conversations = async () => (await env.get('conversations')).body;
   const lead = async () => (await env.get('lead')).body;
@@ -636,21 +636,21 @@ test('我知道了 stops the reminder of a failed turn, not its waiting: it stil
     assert.equal((await env.post('lead/dismiss', { conversation: failed, reminder: 't:other' })).status, 409);
 
     assert.deepEqual((await env.post('lead/dismiss', { conversation: failed, reminder: card.key })).body, { dismissed: true });
-    // Waved off: nothing more to wave off there, but it is still waiting, in every place that says so.
-    const waved = async () => {
-      const now = await lead();
-      const row = now.watching.find(item => item.id === failed);
-      const listed = (await conversations()).find(item => item.id === failed);
-      return [now.waiting, row.status, row.reminder, listed.attention, listed.reminder, listed.turn, listed.says];
-    };
-    assert.deepEqual(await waved(), [2, 'waiting', undefined, true, undefined, 'you', '这一轮失败了']);
+    view = await lead();
+    assert.deepEqual(view.watching.map(item => item.id), [approval]);
+    assert.equal(view.rest, 1);
+    assert.equal(view.waiting, 1);
     // The card itself stays in the thread as it was, still answerable.
     const kept = (await items('ask')).find(item => item.id === card.id);
     assert.deepEqual([kept.resolved, kept.dismissed], [null, true]);
-    assert.equal((await conversations()).find(item => item.id === approval).attention, true);
-    // Kept by the backend: a restart does not bring the reminder back.
+    const after = await conversations();
+    assert.deepEqual([after.find(item => item.id === failed).attention, after.find(item => item.id === failed).reminder], [false, undefined]);
+    assert.equal(after.find(item => item.id === approval).attention, true);
+    // Kept by the backend: a restart does not bring it back.
     await env.restart();
-    assert.deepEqual(await waved(), [2, 'waiting', undefined, true, undefined, 'you', '这一轮失败了']);
+    view = await lead();
+    assert.deepEqual(view.watching.map(item => item.id), [approval]);
+    assert.equal((await conversations()).find(item => item.id === failed).attention, false);
 
     // It fails again: a new reminder, shown again. The reminder is there as soon as the turn fails; it
     // waits again once 领航's next scan (every second) has posted its card.
@@ -660,15 +660,15 @@ test('我知道了 stops the reminder of a failed turn, not its waiting: it stil
     assert.equal((await conversations()).find(item => item.id === failed).attention, true);
     // Waved off again, then a new message that runs: its next failure shows once more.
     await env.post('lead/dismiss', { conversation: failed, reminder: again.watching.find(item => item.id === failed).reminder });
-    assert.equal((await lead()).watching.find(item => item.id === failed).reminder, undefined);
+    assert.equal((await lead()).watching.some(item => item.id === failed), false);
     await env.post('conversations/' + failed + '/turns', { prompt: 'hello' });
     await until(() => lastTurn(env, failed), value => value.status === 'done', 'new run');
     await env.post('conversations/' + failed + '/turns', { prompt: 'fail' });
-    await until(() => lead(), value => value.watching.some(item => item.id === failed && item.status === 'waiting' && item.reminder), 'reminded after a new run');
+    await until(() => lead(), value => value.watching.some(item => item.id === failed && item.status === 'waiting'), 'shown after a new run');
   } finally { await close(); }
 });
 
-test('我知道了 on a job stops its reminder only: done and waiting to be accepted, or failed, but not stopped with a question', { timeout: 120_000 }, async () => {
+test('我知道了 on a job: done and waiting to be accepted, or failed, but not stopped with a question', { timeout: 120_000 }, async () => {
   let settle = true;
   const llm = await systemModel(prompt => {
     const about = event(prompt);
@@ -701,10 +701,9 @@ test('我知道了 on a job stops its reminder only: done and waiting to be acce
     assert.equal((await lead()).items.find(item => item.id === card.id).resolved, null);
     assert.equal(view.watching.find(item => item.id === done).reminder, card.key);
     // Its question to the user before (the criteria to settle) was answered by 领航; nothing else waits.
-    // 我知道了: no more reminder there, but the work still waits to be accepted, and is counted so.
     await env.post('lead/dismiss', { conversation: done, reminder: card.key });
-    assert.deepEqual((({ status, reminder }) => [status, reminder])((await lead()).watching.find(item => item.id === done)), ['waiting', undefined]);
-    assert.deepEqual((({ attention, turn }) => [attention, turn])((await env.get('conversations')).body.find(item => item.id === done)), [true, 'you']);
+    assert.equal((await lead()).watching.some(item => item.id === done), false);
+    assert.equal((await env.get('conversations')).body.find(item => item.id === done).attention, false);
 
     const failed = (await env.post('conversations', { projectId: 'web', name: '失败' })).body.id;
     await env.post('conversations/' + failed + '/turns', { prompt: 'fail', job: true });
@@ -1781,4 +1780,29 @@ test('a handed-back result is said in the thread by its first paragraph, cut at 
   const said = deliveredSummary(long);
   assert.ok(said.length <= 200 && said.endsWith('。') && long.startsWith(said), said);
   assert.equal(deliveredSummary('字'.repeat(300)), '字'.repeat(200) + '…');
+});
+
+test('我去看 on something a conversation left for the user: it waits until the user says 我知道了 there, or the conversation moves on', { timeout: 120_000 }, async () => {
+  const { env, talk, items, close } = await setup(prompt => /这一轮结束了/.test(event(prompt)) ? [['ask_user', { question: '要不要把 #363 补到 D0.7.0？', title: '是否补上漏掉的 #363' }]] : '说不好', { finished: true });
+  const lead = async () => (await env.get('lead')).body;
+  const listed = async id => (await env.get('conversations')).body.find(item => item.id === id);
+  try {
+    await env.put('lead/settings', { enabled: true });
+    const conversation = await talk('hello');
+    const [card] = await until(() => items('ask'), value => value.length === 1, 'card');
+    assert.equal(card.kind, 'finished');
+    // Not answered yet: it has to be answered, there is nothing to wave off.
+    assert.equal((await lead()).watching.find(item => item.id === conversation).reminder, undefined);
+    await env.post('lead/asks/' + card.id, { answer: '我去看' });
+    // Taken: still the user's move, said in the card's own words, and now it can be waved off, wherever it is listed.
+    let view = await lead();
+    assert.deepEqual([view.waiting, view.waitingList.map(item => [item.id, item.says, item.reminder])], [1, [[conversation, '是否补上漏掉的 #363', card.key]]]);
+    assert.equal(view.watching.find(item => item.id === conversation).reminder, card.key);
+    assert.deepEqual((({ turn, says, reminder }) => [turn, says, reminder])(await listed(conversation)), ['you', '是否补上漏掉的 #363', card.key]);
+    // 我知道了: at rest everywhere, the same count in every place.
+    assert.deepEqual((await env.post('lead/dismiss', { conversation, reminder: card.key })).body, { dismissed: true });
+    view = await lead();
+    assert.deepEqual([view.waiting, view.waitingList, view.watching.some(item => item.id === conversation)], [0, [], false]);
+    assert.deepEqual((({ turn, attention, reminder }) => [turn, attention, reminder])(await listed(conversation)), ['', false, undefined]);
+  } finally { await close(); }
 });

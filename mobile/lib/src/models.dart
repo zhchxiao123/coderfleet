@@ -418,7 +418,7 @@ class LeadView {
         watching: _maps(json['watching']).map(LeadWatch.fromJson).toList(), rest: json['rest'] is int ? json['rest'] as int : 0,
         working: json['working'] is String ? json['working'] as String : null, draft: _text(json['draft']), step: _text(json['step']),
         run: json['run'] is String && (json['run'] as String).isNotEmpty ? json['run'] as String : null,
-        waitingList: _maps(json['waitingList']).map((item) => (id: _text(item['id']), name: _text(item['name']), projectId: _text(item['projectId']), says: _text(item['says']))).toList());
+        waitingList: _maps(json['waitingList']).map((item) => (id: _text(item['id']), name: _text(item['name']), projectId: _text(item['projectId']), says: _text(item['says']), reminder: _text(item['reminder']))).toList());
   /// `configured`: 领航's model can be called; `problem` says why not.
   final bool configured, enabled;
   final String model, problem;
@@ -449,7 +449,8 @@ class LeadView {
       };
   /// Every conversation whose next move is the user's, as the backend counts them for the sidebar too (with what each
   /// waits for); empty from a backend that does not say, where the cards and the rows above are all there is.
-  final List<({String id, String name, String projectId, String says})> waitingList;
+  /// `reminder`: it may be waved off with 我知道了 (named for [BackendClient.leadDismiss]); '' when it has to be dealt with.
+  final List<({String id, String name, String projectId, String says, String reminder})> waitingList;
 }
 
 List<T> parseList<T>(Object? value, T Function(Map<String, dynamic>) parse) => _maps(value).map(parse).toList();

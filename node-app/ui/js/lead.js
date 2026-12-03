@@ -639,7 +639,15 @@
           // Waiting with no card to answer here (taken with 我去看, or not followed): each opens its conversation.
           (rest => rest.length ? h('div.lead-waiting-rest', h('div.lead-waiting-head', current ? '还在等你的对话' : '这些对话在等你，点开去处理'),
             rest.map(item => h('button.lead-waiting-row', { dataset: { id: item.id }, on: { click: () => { closeDrawer(); CF.app.go({ name: 'chat', projectId: item.projectId, conversationId: item.id }); } } },
-              h('span.name', item.name || '未命名对话'), h('span.says', item.says))))
+              h('span.name', item.name || '未命名对话'), h('span.says', item.says),
+              // 我知道了, on what the user took and has nothing more to do about (or what only told them something): it rests.
+              item.reminder ? h('span.lead-waiting-done', { role: 'button', tabIndex: 0, title: '不用再等我了', on: { click: async event => {
+                // Inside the row's own button: the click must not also open the conversation.
+                event?.stopPropagation?.();
+                await CF.api('POST', 'lead/dismiss', { conversation: item.id, reminder: item.reminder });
+                await CF.lead.refresh();
+                void CF.app.refreshConversations?.();
+              } } }, '我知道了') : null)))
             : current ? null : h('div.lead-panel-empty', '没有等你的事了'))((view()?.waitingList ?? []).filter(item => !list.some(ask => ask.conversationId === item.id)))));
       if (!parts.drawer.contains?.(document.activeElement)) parts.drawer.focus?.({ preventScroll: true });
       const body = parts.drawer.querySelector?.('.db');

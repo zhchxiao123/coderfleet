@@ -1433,13 +1433,13 @@ void main() {
   });
 
   testWidgets('等你 N counts every conversation the backend says waits for the user, and lists the ones 领航 has no card or row for', (tester) async {
-    await openLead(tester, prepare: (backend, named) {
+    final (backend, named) = await openLead(tester, prepare: (backend, named) {
       backend.leadItems.clear();
       (backend.lead!['watching'] as List).clear();
       // The sidebar's own count: one the user stopped, one 领航 does not follow.
       backend.lead!['waitingList'] = [
         {'id': named['docs']!['id'], 'name': '别处停下的活', 'projectId': 'coderfleet', 'says': '你把它停下了'},
-        {'id': named['login']!['id'], 'name': '自己管的对话', 'projectId': 'coderfleet', 'says': '要你批准或回答'},
+        {'id': named['login']!['id'], 'name': '接手了的对话', 'projectId': 'coderfleet', 'says': '是否补上 #363', 'reminder': 'k-taken'},
       ];
     });
     expect(find.text('等你 2'), findsOneWidget);
@@ -1447,9 +1447,14 @@ void main() {
     await settle(tester);
     expect(find.text('在原对话里等你 2'), findsOneWidget);
     expect(find.text('没有等你的事了'), findsNothing);
-    for (final words in ['别处停下的活', '你把它停下了', '自己管的对话', '要你批准或回答']) {
+    for (final words in ['别处停下的活', '你把它停下了', '接手了的对话', '是否补上 #363']) {
       expect(find.text(words), findsOneWidget, reason: words);
     }
+    // 我知道了 only on the one that can be waved off; tapped, it asks the backend with that reminder.
+    expect(find.text('我知道了'), findsOneWidget);
+    await tester.tap(find.byKey(ValueKey('done:${named['login']!['id']}')));
+    await settle(tester);
+    expect(backend.requests.where((item) => item['path'] == 'lead/dismiss').last['body'], {'conversation': named['login']!['id'], 'reminder': 'k-taken'});
     expect(tester.takeException(), isNull);
     await teardown(tester);
   });

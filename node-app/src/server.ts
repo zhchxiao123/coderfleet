@@ -345,6 +345,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const jobStates = new Map(jobs.list().map(job => [job.conversationId, job.state]));
     const openJobs = new Map(jobs.list().filter(jobOpen).map(job => [job.conversationId, job]));
     const handed = lead.handed();
+    const waved = lead.waved();
     const leadOn = lead.on();
     const origins = schedules.origins();
     const projects = new Map(readWorkspace(workspace).projects.map(item => [item.name, item]));
@@ -367,7 +368,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         // Its branch work, said as its task says it (taskboard.ts jobStand).
         : stand ? [stand.who === 'you' ? 'you' : 'ai', stand.says]
         // A turn that failed is the user's to look at, for a day: older ones are history.
-        : status === 'failed' && Date.now() - time(summary?.updatedAt ?? '') < 24 * 3600_000 ? ['you', '失败了']
+        : status === 'failed' && !waved.has(item.id) && Date.now() - time(summary?.updatedAt ?? '') < 24 * 3600_000 ? ['you', '失败了']
         : ['', ''];
       return { id: item.id, projectId: item.projectId, name: item.name, createdAt: item.createdAt, type: item.type ?? '', turn, says,
         // The account its next turn runs as; '' when the project no longer holds one for it (it can only be read).
