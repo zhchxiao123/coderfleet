@@ -1427,12 +1427,18 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const id = last.conversationId as string;
     return turnsOf(id).some(turn => active(turn) || turn.status === 'queued') || followUps.list(id).length > 0 || jobs.get(id)?.state === 'working';
   };
-  /** A stopped container is started for the run; a run never waits more than three minutes for it. */
+  /**
+   * A stopped container is started for the run; a run never waits more than three minutes for it, not counting
+   * the first download of the relay's image (slow links take longer, and it is progressing, not stuck).
+   */
   const containerFor = async (target: WorkspaceProject): Promise<void> => {
     try { await assertContainer(config.dockerPath, target); return; } catch { /* started below */ }
     const operation = lifecycle.startProject(target.name);
-    const deadline = Date.now() + 180_000;
-    while (operation.status === 'running' && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 500));
+    let deadline = Date.now() + 180_000;
+    while (operation.status === 'running' && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      if (lifecycle.relayPulling()) deadline += 500;
+    }
     if (operation.status !== 'succeeded') throw new Error('容器没有启动起来' + (operation.error ? '：' + operation.error : ''));
     await assertContainer(config.dockerPath, target);
   };
@@ -1575,6 +1581,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }],
     ['POST', /^image\/build$/, async () => lifecycle.build()],
     ['POST', /^image\/pull$/, async () => lifecycle.pull()],
+    // The relay's (gost's) image on this backend's Docker host: 设置 → 高级 → Relay. Main token only (not in DEVICE_ROUTES).
+    ['GET', /^relay\/image$/, async () => lifecycle.relayImage()],
+    ['POST', /^relay\/image\/pull$/, async () => lifecycle.pullRelay()],
     // Background operations (image builds, container starts…) without their logs, newest first.
     ['GET', /^operations$/, async () => lifecycle.recent()],
     ['GET', /^operations\/([\w-]+)$/, async (_request, [id]) => {

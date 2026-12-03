@@ -114,6 +114,78 @@
     });
   }
 
+  /**
+   * Relay: the Goost (gost) image its containers run, on the backend's Docker host. Downloading it ahead is optional:
+   * the first start of a relay project downloads it too, and both are the same operation (`relay/image`).
+   */
+  function relayCard(profile) {
+    const where = profile?.kind === 'local' ? '这台电脑' : profile?.kind === 'ssh' ? 'SSH · ' + profile.host : '远端后端';
+    const imageValue = h('dd.mono', '—');
+    const stateValue = h('dd', '…');
+    const hostValue = h('dd', where);
+    const actions = h('div.btn-row');
+    let state = null;
+    let failure = '';
+    const log = operation => CF.operationLog(operation, '下载 Goost 镜像');
+    const download = button => void CF.busy(button, () => CF.api('POST', 'relay/image/pull')).then(operation => {
+      if (!operation) return;
+      CF.activity.refresh();
+      void load();
+    });
+    const line = (...parts) => h('span', { style: 'display:inline-flex;align-items:center;gap:6px' }, ...parts);
+    const draw = () => {
+      if (!CF.state.connected) {
+        stateValue.replaceChildren('未连接后端，连上后显示');
+        actions.replaceChildren();
+        return;
+      }
+      if (!state) { stateValue.replaceChildren(failure ? '读不到：' + failure : '…'); actions.replaceChildren(); return; }
+      imageValue.replaceChildren(state.image);
+      hostValue.replaceChildren(where + (state.host ? ' · ' + state.host : ''));
+      const live = state.operation;
+      const button = (label, run, primary) => h('button.btn.small' + (primary ? '.primary' : ''), { on: { click: event => run(event.currentTarget) } }, label);
+      const logButton = live ? button('日志', () => log(live)) : null;
+      if (!state.docker) {
+        stateValue.replaceChildren('连不上 Docker，看不到镜像');
+        actions.replaceChildren();
+      } else if (live?.status === 'running') {
+        stateValue.replaceChildren(line(h('span.spinner'), '下载中 · ' + CF.operationProgress(live)));
+        actions.replaceChildren(logButton);
+      } else if (state.exists) {
+        stateValue.replaceChildren('已下载' + (state.digest ? ' · ' + state.digest.slice(0, 19) : ''));
+        actions.replaceChildren(...(logButton ? [logButton] : []));
+      } else if (live?.status === 'failed') {
+        stateValue.replaceChildren(line(h('span.dot.failed'), '下载失败：' + (live.error || live.lastLine || '')));
+        actions.replaceChildren(logButton, button('重试', download, true));
+      } else {
+        stateValue.replaceChildren('还没有 · 第一次启动走 relay 的项目时会自动下载');
+        actions.replaceChildren(button([CF.icon('box', 13), '提前下载'], download, true));
+      }
+    };
+    // Read on its own, so a download a container start began shows here too; quicker while one runs. Stops with the page.
+    let timer = 0;
+    const load = async () => {
+      clearTimeout(timer);
+      if (!CF.state.connected) state = null;
+      else {
+        const before = state?.operation;
+        try { state = await CF.get('relay/image'); failure = ''; } catch (error) { state = null; failure = CF.errorText(error); }
+        // A download this page had not seen: the App's 后台任务 list follows it too (and reports when it ends).
+        if (state?.operation && (state.operation.id !== before?.id || state.operation.status !== before?.status)) CF.activity.refresh();
+      }
+      if (drawn && !card.isConnected) return;
+      draw();
+      drawn = true;
+      timer = setTimeout(load, state?.operation?.status === 'running' ? 1500 : 5000);
+    };
+    let drawn = false;
+    const card = h('div.card',
+      h('div.card-head', h('div', h('h2', 'Relay'), h('p', '走 relay 的容器经它出网。它的镜像在后端所在的机器上下载，不经过 relay。')), actions),
+      h('div.card-body', h('dl.kv', h('dt', 'Goost 镜像'), imageValue, h('dt', '状态'), stateValue, h('dt', '所在机器'), hostValue)));
+    void load();
+    return card;
+  }
+
   CF.settings = {
     initBanner: () => h('div.banner', h('span.banner-icon', CF.icon('folder', 16)), h('div.text', h('strong', '工作区还没有初始化'), h('span', '会在 ' + (CF.state.overview?.workspace || '') + ' 创建配置和镜像构建文件。')),
       h('button.btn.primary.small', { on: { click: event => init(event.currentTarget) } }, '初始化')),
@@ -293,6 +365,7 @@
           h('dt', '工作区'), h('dd.mono', overview.workspace),
           h('dt', 'Docker'), h('dd', overview.docker ? '已连接 · ' + overview.docker : '未连接'),
           h('dt', '镜像'), imageValue))));
+      advanced.append(relayCard(current));
 
       // Proxy & containers
       if (!values) return;
