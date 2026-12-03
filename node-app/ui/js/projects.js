@@ -407,7 +407,8 @@
         running ? { label: '全部停止', icon: 'stop', danger: true, run: () => all('stop', allButton) } : null,
       ]) } }, CF.icon('box', 13), '全部容器') : null;
       const active = CF.state.conversations.filter(item => ['starting', 'running'].includes(item.status)).length;
-      const waiting = CF.state.conversations.filter(item => item.attention).length;
+      // 等你: the one reading every place uses (`turn`, as the sidebar and 领航 count it).
+      const waiting = CF.state.conversations.filter(item => item.turn === 'you').length;
       const stat = (icon, tone, label, value, total, sub) => h('div.stat',
         h('div.stat-head', h('span.stat-icon' + (tone ? '.' + tone : ''), CF.icon(icon, 13)), label),
         h('div.stat-value', String(value), total === undefined ? null : h('small', '/ ' + total)), h('div.stat-sub', sub));

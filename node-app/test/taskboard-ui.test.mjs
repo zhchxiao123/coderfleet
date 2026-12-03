@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { standOf, turnOf, WHO_LABEL } from '../dist/taskboard.js';
+import { jobStand, standOf, turnOf, WHO_LABEL } from '../dist/taskboard.js';
 
 // The 任务 page in a real Chromium: the whole App (index.html's scripts, under its Content-Security-Policy)
 // on a fake backend that records every call. Needs a Chromium: CF_TEST_CHROME, or Playwright's headless
@@ -620,7 +620,7 @@ function page(dir, run = check, options = {}) {
   const csp = /<meta http-equiv="Content-Security-Policy"[^>]*>/.exec(index)[0];
   const scripts = [...index.matchAll(/<script src="([^"]+)" defer><\/script>/g)].map(match => match[1]);
   // 轮到谁 is worded by the backend: the fake uses the backend's own functions for it.
-  writeFileSync(join(dir, 'backend.js'), `const WHO_LABEL = ${WHO_LABEL};\n${standOf}\n${turnOf}\n(${backend})(${JSON.stringify(options)});`);
+  writeFileSync(join(dir, 'backend.js'), `const WHO_LABEL = ${WHO_LABEL};\n${jobStand}\n${standOf}\n${turnOf}\n(${backend})(${JSON.stringify(options)});`);
   writeFileSync(join(dir, 'check.js'), `(${run})();`);
   writeFileSync(join(dir, 'page.html'), `<!DOCTYPE html><html><head><meta charset="utf-8">${csp}
 <base href="${pathToFileURL(ui).href}">
