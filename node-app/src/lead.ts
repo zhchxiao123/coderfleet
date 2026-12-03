@@ -242,6 +242,14 @@ export const RETRY = '让它重试';
 export const MINE = '我去看';
 /** What the conversation is told when the user takes 领航's view on a card as their answer (按建议办), before that view. */
 export const FOLLOW = '按这个建议办：';
+/**
+ * A card's resolution as the Apps are shown it: the user taking 领航's view (按建议办) is `follow` with that view alone as the
+ * answer, so neither App has to know the words the conversation was told it with. (The thread keeps the answer as it was sent.)
+ */
+export function shownResolution<T extends { readonly by: string; readonly answer: string }>(resolved: T | undefined): (T & { readonly follow?: true }) | null {
+  if (!resolved) return null;
+  return resolved.by === 'user' && resolved.answer.startsWith(FOLLOW) ? { ...resolved, answer: resolved.answer.slice(FOLLOW.length), follow: true } : resolved;
+}
 /** A project card's answers. */
 export const CREATE = '创建';
 export const CANCEL = '取消';
@@ -889,7 +897,7 @@ export class Lead {
     };
     // (A task the board handed over is not a message of the user's: the line 已派出 that follows says it.)
     const shown = this.items.filter(item => item.type !== 'resolved' && item.type !== 'undone' && !BOOKKEEPING.has(item.type) && !(item.type === 'user' && item.from === 'board')).slice(-THREAD_SHOWN).map(named).map(item =>
-      item.type === 'ask' ? { ...item, resolved: resolved.get(item.id) ?? null, ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}),
+      item.type === 'ask' ? { ...item, resolved: shownResolution(resolved.get(item.id)), ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}),
         ...(((task) => task ? { task } : {})(item.quote ? this.host.taskOfTurn?.(item.turnId) : undefined)) }
         // A hand-back names its task as it is called now (a placeholder title may have been replaced by the summarized one).
         : item.type === 'delivered' ? { ...item, task: this.host.tasks?.get(item.taskId)?.title ?? item.task }

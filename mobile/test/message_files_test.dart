@@ -139,7 +139,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('in 领航: a reply is copied whole; the files of the turn a line is about show, and open as in the conversation', (tester) async {
+  testWidgets('in 领航: a reply is copied whole; of the turn a line is about, the file its AI sent shows under the row and what the user attached there once the row is opened, each opening as in the conversation', (tester) async {
     await loadFonts();
     tester.view.physicalSize = const Size(1000, 3200);
     tester.view.devicePixelRatio = 1;
@@ -167,16 +167,20 @@ void main() {
     await settle(tester, 2);
     expect(copied.last, '现在都在忙什么');
 
-    // The seen line's files: the user's attachment and the AI's file, each opening as a preview.
+    // The seen line's files: the AI's file is a small chip under the row and opens as a preview; the user's own attachment is not on the row.
     final seen = find.byKey(const ValueKey('s9'));
     await tester.ensureVisible(seen);
-    expect(find.descendant(of: seen, matching: find.text('说明.txt')), findsOneWidget);
+    expect(find.descendant(of: seen, matching: find.text('说明.txt')), findsNothing);
     await tester.tap(find.descendant(of: seen, matching: find.text('page.html')));
     await settle(tester, 3);
     expect(find.text(page), findsOneWidget);
     expect(backend.queries.where((url) => url.path.endsWith('turns/t9/files')).single.queryParameters, {'preview': '1', 'path': 'out/page.html'});
     await tester.pageBack();
     await settle(tester, 2);
+    // The row opened: what the user attached in that conversation, said to be theirs, opening as a preview too.
+    await tester.tap(find.byKey(const ValueKey('quiet:s9')));
+    await settle(tester, 2);
+    expect(find.descendant(of: seen, matching: find.text('你在那个对话里贴的')), findsOneWidget);
     await tester.tap(find.descendant(of: seen, matching: find.text('说明.txt')));
     await settle(tester, 6);
     expect(find.text('需求：改登录页'), findsOneWidget);

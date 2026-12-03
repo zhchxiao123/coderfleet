@@ -312,14 +312,25 @@ class LeadEvidence {
 
 /// How a card closed: `by` is `user` (the user answered the card), `lead` (领航 passed on what the user told it), or `elsewhere`.
 class LeadResolved {
-  LeadResolved({required this.answer, required this.by, this.at});
+  LeadResolved({required this.answer, required this.by, this.at, this.follow = false});
   final String answer, by;
+  /// The user took 领航's view (按建议办): the backend says so and gives that view alone as [answer].
+  final bool follow;
   /// When it closed (null on what was written before that was kept): the answer shows there in the thread.
   final DateTime? at;
   bool get byUser => by == 'user';
   bool get byLead => by == 'lead';
-  /// Who answered, as the card says it ('' when it was dealt with in the conversation itself).
-  String get answeredBy => byUser ? '你说：' : byLead ? '领航转过去：' : '';
+  /// Who settled the card, as its row and the card say it (the desktop's `decided`, ui/js/lead.js): one dealt with in its own conversation has no words.
+  String get who => byUser ? (follow ? '你按建议定了' : '你说') : byLead ? '领航转过去' : '已在对话里处理';
+}
+
+/// A `start` that sent a task out: the task (its id opens it), the kind of account and the 打法.
+class LeadSent {
+  LeadSent({required this.taskId, required this.task, this.type = '', this.playbook = ''});
+  static LeadSent? fromJson(Object? value) => value is Map ? LeadSent(taskId: _text(value['taskId']), task: _text(value['task']), type: _text(value['type']), playbook: _text(value['playbook'])) : null;
+  final String taskId, task, type, playbook;
+  /// The kind of account and the 打法, the ones it has.
+  List<String> get tags => [type, playbook].where((part) => part.isNotEmpty).toList();
 }
 
 /// One entry of 领航's thread: `user` / `lead` / `note` (text), `did` (what it settled),
@@ -327,7 +338,7 @@ class LeadResolved {
 class LeadItem {
   LeadItem({
     required this.id, required this.type, this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
-    this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false, this.sent = '',
+    this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false, this.sent,
     this.kind = '', this.title = '', this.rule = '', this.quote, this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
     this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.at, this.task, this.by = '',
   });
@@ -336,10 +347,10 @@ class LeadItem {
         conversation: _text(json['conversation']), projectId: _text(json['projectId']), action: _text(json['action']), asked: _text(json['asked']),
         said: _text(json['said']), reason: _text(json['reason']),
         evidence: _maps(json['evidence']).map((item) => LeadEvidence(_text(item['command']), _text(item['output']))).toList(),
-        undo: _text(json['undo']), undone: json['undone'] == true, sent: _sentLine(json['sent']), kind: _text(json['kind']), title: _text(json['title']), rule: _text(json['rule']), quote: json['quote'] is String ? json['quote'] as String : null,
+        undo: _text(json['undo']), undone: json['undone'] == true, sent: LeadSent.fromJson(json['sent']), kind: _text(json['kind']), title: _text(json['title']), rule: _text(json['rule']), quote: json['quote'] is String ? json['quote'] as String : null,
         why: _text(json['why']), lean: _text(json['lean']), options: _strings(json['options']),
         questions: _maps(json['questions']).map(Question.fromJson).toList(), free: json['free'] == true,
-        resolved: json['resolved'] is Map ? LeadResolved(answer: _text(_map(json['resolved'])['answer']), by: _text(_map(json['resolved'])['by']), at: DateTime.tryParse(_text(_map(json['resolved'])['at']))) : null,
+        resolved: json['resolved'] is Map ? LeadResolved(answer: _text(_map(json['resolved'])['answer']), by: _text(_map(json['resolved'])['by']), at: DateTime.tryParse(_text(_map(json['resolved'])['at'])), follow: _map(json['resolved'])['follow'] == true) : null,
         attachments: _strings(json['attachments']), files: _strings(json['files']), turnId: _text(json['turnId']),
         dismissed: json['dismissed'] == true, at: DateTime.tryParse(_text(json['at'])), by: _text(json['by']),
         // `delivered`: the task whose dispatch came back is named by its id and title.
@@ -349,8 +360,8 @@ class LeadItem {
   final String action, asked, said, reason, undo;
   final List<LeadEvidence> evidence;
   final bool undone;
-  /// A `start` that sent a task out, in one line: 任务「…」→ the kind of account · the 打法; '' otherwise.
-  final String sent;
+  /// A `start` that sent a task out: which task, to what kind of account, by which 打法; null otherwise.
+  final LeadSent? sent;
   /// `ask`: approval / question / finished / job / failed. `quote` is null on cards written before
   /// the conversation's own words were kept apart from the question.
   /// `title`: what waits in 领航's plain words (no command, no path), when it wrote them; '' otherwise.
@@ -455,8 +466,3 @@ class LeadView {
 List<T> parseList<T>(Object? value, T Function(Map<String, dynamic>) parse) => _maps(value).map(parse).toList();
 Map<String, dynamic> asMap(Object? value) => _map(value);
 
-String _sentLine(Object? value) {
-  if (value is! Map) return '';
-  final how = [_text(value['type']), _text(value['playbook'])].where((part) => part.isNotEmpty).join(' · ');
-  return '任务「${_text(value['task'])}」${how.isEmpty ? '' : '→ $how'}';
-}

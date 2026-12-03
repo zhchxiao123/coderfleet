@@ -529,7 +529,8 @@ test('a card keeps 领航\'s plain words and its rule; 这类以后直接批 rec
     const next = await until(() => lastTurn(env, conversation), value => value.id !== approved, 'the follow turn');
     assert.equal(next.prompt, '按这个建议办：先不整理，现在没人等着看');
     const settled = (await items('ask'))[1].resolved;
-    assert.deepEqual([settled.by, settled.answer], ['user', '按这个建议办：先不整理，现在没人等着看']);
+    // (The Apps are shown the view alone, marked `follow`: they say 你按建议定了 without knowing the words it was sent with.)
+    assert.deepEqual([settled.by, settled.answer, settled.follow], ['user', '先不整理，现在没人等着看', true]);
   } finally { await close(); }
 });
 

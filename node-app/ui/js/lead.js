@@ -1,8 +1,8 @@
 'use strict';
 // 领航: one chat between the user and every conversation it follows. Above it, the conversations
 // being followed, by project (with per-conversation filtering); in it, what 领航 settled or closed
-// elsewhere (consecutive runs folded into one line that says how many), what the user decided (one
-// row each) and what the user tells it. Waiting cards open in the right drawer from 等你 in the bar.
+// elsewhere (one line each; consecutive ones folded into a line that says how many), what the user decided (one
+// flat row each: which conversation, what was asked, what was decided) and what the user tells it. Waiting cards open in the right drawer from 等你 in the bar.
 // The bar says how much 领航 settled today against how much it handed over (the ledger).
 (() => {
   const CF = window.CF;
@@ -95,8 +95,14 @@
     return items.length ? h('div.lead-reply-foot', items) : null;
   };
   const flow = (from, to, arrow = '→') => h('div.lead-flow', end(from), h('span.arr', arrow), end(to));
-  /** Who answered a card, as its compact row and drawer say it ('' when it was dealt with in the conversation itself). */
-  const answeredBy = resolved => resolved?.by === 'user' ? '你说：' : resolved?.by === 'lead' ? '领航转过去：' : '';
+  /** Whether a card was answered on the card (by the user, or by 领航 passing on their words), not dealt with in the conversation itself. */
+  const answered = resolved => resolved?.by === 'user' || resolved?.by === 'lead';
+  /**
+   * Who settled a card and with what, as its row and the drawer say it: 你说, 你按建议定了 (按建议办: the backend marks it `follow` and
+   * gives 领航's view alone as the answer), 领航转过去; one dealt with in its own conversation has no words.
+   */
+  const decided = resolved => resolved?.by === 'user' ? [resolved.follow ? '你按建议定了' : '你说', resolved.answer ?? '']
+    : resolved?.by === 'lead' ? ['领航转过去', resolved.answer ?? ''] : ['已在对话里处理', ''];
   /** A settled line's flow: `both` it asked and 领航 answered, `out` 领航 told it, `in` it reported. */
   const flowOf = (item, way) => way === 'out' ? flow(LEAD, ref(item, item.conversation), '→') : flow(ref(item, item.conversation), LEAD, way === 'both' ? '⇄' : '→');
   // What 领航 did, without the conversation's name (the flow above names it), and which way the words went.
@@ -109,8 +115,20 @@
     send: item => ['out', '我替你转了：' + clip(item.said, 80) + (item.attachments?.length ? '（带了 ' + item.attachments.length + ' 个附件）' : '')],
     start: item => ['out', '开了这个新对话：' + clip(item.said, 80) + (item.attachments?.length ? '（带了 ' + item.attachments.length + ' 个附件）' : '')],
   };
-  /** The files of the turn a line is about (what the user attached there, what its AI sent): cards from that conversation's project. */
-  const turnFiles = item => item.files?.length ? h('div.lead-files', item.files.map(path => CF.files.card(item.projectId, path))) : null;
+  // The files of the turn a line is about are of two kinds: what its AI sent back (the thing to look at) and what the user
+  // attached there themselves (in the project's `.coderfleet-uploads`), which is not something handed over.
+  const attachedThere = path => /(^|\/)\.coderfleet-uploads\//.test(path);
+  const sentOf = item => (item.files ?? []).filter(path => !attachedThere(path));
+  const ownOf = item => (item.files ?? []).filter(attachedThere);
+  /** What the user attached in that conversation: small thumbnails / chips, said to be theirs. */
+  const ownFiles = item => ownOf(item).length ? h('div.lead-own-files', h('small', '你在那个对话里贴的'), h('div.user-images', CF.uploadList(item.projectId, ownOf(item)))) : null;
+  /** On a card that waits and in the drawer: what the AI sent as cards (to preview or save), then what the user attached there. */
+  const turnFiles = item => item.files?.length ? h('div.lead-turn-files', sentOf(item).length ? h('div.lead-files', sentOf(item).map(path => CF.files.card(item.projectId, path))) : null, ownFiles(item)) : null;
+  /** Under a one-line row: what the AI sent back, each a small chip that opens its preview (saving is in the preview). Nothing of what the user attached. */
+  const sentChips = item => sentOf(item).length ? h('div.lead-sent-files', sentOf(item).map(path => {
+    const name = path.split('/').pop() || path;
+    return h('button.lead-sent-chip', { title: '预览 ' + path, on: { click: () => CF.files.preview(item.projectId, { name, path, size: null }) } }, CF.icon(CF.isImageUpload(path) ? 'image' : 'file', 13), h('span', name));
+  })) : null;
   /** What 领航 settled by itself: one faint line. */
   function note(item, [way, said], extra = null) {
     return h('div.lead-note' + (item.undone ? '.undone' : ''), { dataset: { project: item.projectId } }, flowOf(item, way), h('span.what', said), extra);
@@ -225,40 +243,33 @@
   /** A `start` that sent a task out says the task, the kind of account and the 打法 in one line, and opens the task. */
   const sentLine = item => '任务「' + item.sent.task + '」' + (how => (how ? '→ ' + how : ''))([item.sent.type, item.sent.playbook].filter(Boolean).join(' · '));
   const openSent = item => CF.app.go({ name: 'tasks', taskId: item.sent.taskId });
-  /** 领航 opened a conversation: a receipt, not 领航 speaking. */
-  function startRow(item) {
-    const open = opened.has(item.id);
-    const node = h('div.lead-receipt' + (item.undone ? '.undone' : ''), { dataset: { project: item.projectId } },
-      h('div.lead-receipt-body',
-        h('div.t1', h('span.lead-receipt-ic', { 'aria-hidden': 'true' }, CF.icon('compose', 14)), h('b', item.sent ? '已派出' : '已开新对话'), item.undone ? h('span.lead-tag', '已撤回') : null),
-        item.sent ? h('div.t2.lead-sent', sentLine(item)) : h('div.t2', ref(item, item.conversation)),
-        item.sent ? null : h('div.what', '交代的事：' + clip(item.said ?? '', 80) + (item.attachments?.length ? '（带了 ' + item.attachments.length + ' 个附件）' : '')),
-        // Its time at bottom-left, on the same line as what can be done with it; 怎么判断的 after them.
-        leadFoot(item.at, h('div.links',
-          item.run ? null : link(open ? '收起' : '依据', () => { open ? opened.delete(item.id) : opened.add(item.id); node.replaceWith(startRow(item)); }),
-          item.sent ? link('打开任务', () => openSent(item)) : null,
-          link('打开对话', () => openConversation(item)),
-          item.undo ? link('撤回', async () => { await CF.api('POST', 'lead/undo/' + item.id); await CF.lead.refresh(); }) : null), process(item)),
-        open && !item.run ? stored(item) : null));
-    return node;
-  }
-
-  /** Subordinated action attachment shown inside a 领航 → 你 turn when both came from the same run. */
-  function startAttach(item) {
+  /**
+   * 领航 opened a conversation or sent a task out, in one line: what (a task's name opens the task, a conversation's opens it),
+   * the kind of account and the 打法 as two small tags, and at the end what can be done with it, 撤回 last and apart.
+   */
+  function startBlock(item, redraw) {
     const open = opened.has(item.id);
     const node = h('div.lead-attach.start' + (item.undone ? '.undone' : ''), { dataset: { project: item.projectId } },
-      h('div.lead-attach-head',
+      h('div.lead-start-line',
         h('span.lead-attach-tag', CF.icon('compose', 13), item.sent ? '已派出' : '已开新对话'),
-        item.sent ? h('span.lead-sent', sentLine(item)) : ref(item, item.conversation),
-        item.undone ? h('span.lead-tag', '已撤回') : null),
+        item.sent ? h('button.lead-start-title', { title: '打开任务：' + item.sent.task, on: { click: () => openSent(item) } }, item.sent.task) : ref(item, item.conversation),
+        item.sent ? [item.sent.type, item.sent.playbook].filter(Boolean).map(text => h('span.lead-start-chip', text)) : null,
+        item.undone ? h('span.lead-tag', '已撤回') : null,
+        h('span.lead-start-acts',
+          item.run ? null : link(open ? '收起' : '依据', () => { open ? opened.delete(item.id) : opened.add(item.id); node.replaceWith(startBlock(item, redraw)); }),
+          item.sent ? link('打开对话', () => openConversation(item)) : null,
+          item.undo ? h('button.lead-link.undo', { on: { click: event => CF.busy(event.currentTarget, async () => { await CF.api('POST', 'lead/undo/' + item.id); await CF.lead.refresh(); }) } }, '撤回') : null)),
       item.sent ? null : h('div.lead-attach-text', clip(item.said ?? '', 140) + (item.attachments?.length ? '（带了 ' + item.attachments.length + ' 个附件）' : '')),
-      h('div.lead-attach-foot',
-        item.run ? null : link(open ? '收起' : '依据', () => { open ? opened.delete(item.id) : opened.add(item.id); node.replaceWith(startAttach(item)); }),
-        item.sent ? link('打开任务', () => openSent(item)) : null,
-          link('打开对话', () => openConversation(item)),
-        item.undo ? link('撤回', async () => { await CF.api('POST', 'lead/undo/' + item.id); await CF.lead.refresh(); }) : null),
       open && !item.run ? stored(item) : null);
     return node;
+  }
+  /** On its own in the thread: the block, then its time and 怎么判断的 at bottom-left. */
+  function startRow(item) {
+    return h('div.lead-did', startBlock(item, startRow), leadFoot(item.at, process(item)));
+  }
+  /** Under a 领航 → 你 reply of the same run: the block alone (the reply's footer has the time). */
+  function startAttach(item) {
+    return startBlock(item, startAttach);
   }
 
   function relayedAttach(item) {
@@ -306,10 +317,10 @@
   const askedOf = item => legacy(item) ? item.why : item.asked;
   const quoteOf = item => legacy(item) ? item.asked : item.quote || '';
   const whyOf = item => legacy(item) ? '' : item.why;
-  // A job's card names the job by the words it was given (lead.ts: '「' + job.title + '」做完了…'); the card already names the conversation, so it says only what happened.
-  const JOB_SAID = /」(做完了（[^（）]*），可以合并吗？|停下了，等你定怎么往下走|做完了，等收下)$/;
+  // A job's card names the job by the words it was given, or its task (lead.ts: '「' + job.title + '」做完了…', '任务「' + title + '」做完了…'); the card already names the conversation, so it says only what happened.
+  const JOB_SAID = /」(做完了（[^（）]*），可以合并吗？|做完了，没有改动，收下只会关掉分支，可以吗？|停下了，等你定怎么往下走|做完了，等收下)$/;
   /** What a card says without the job's prompt prefix (the drawer keeps it whole). */
-  const saidOf = item => { const asked = String(askedOf(item) ?? ''); const said = item.kind === 'job' && asked.startsWith('「') ? JOB_SAID.exec(asked) : null; return said ? said[1] : asked; };
+  const saidOf = item => { const asked = String(askedOf(item) ?? ''); const said = item.kind === 'job' && /^(任务)?「/.test(asked) ? JOB_SAID.exec(asked) : null; return said ? said[1] : asked; };
   /** Clean single-line card summary: strips raw `[name](conv:id)` markdown and redundant leading self-name. */
   const cleanAsked = item => {
     let raw = String(saidOf(item) ?? '');
@@ -411,19 +422,21 @@
       h('button.btn.small.primary', { disabled: !ready || null, on: { click: event => answer(event.currentTarget, item, { answers: pickedAnswers(item) }) } }, '提交' + (questions.length > 1 ? '（' + Object.keys(answers).length + '/' + questions.length + '）' : '')));
   }
 
-  /** Compact single-line button for a resolved card: opens the unified right drawer in history mode. */
+  /**
+   * A resolved card as one flat row (opens the drawer in history mode): which conversation, what was asked (gives way first),
+   * who settled it and with what (keeps its room), when; what its AI sent back as small chips under it.
+   */
   function resolvedRow(item) {
-    const resolved = item.resolved;
-    const how = answeredBy(resolved) ? answeredBy(resolved) + clip(plain(resolved.answer), 36) : '已在对话里处理';
+    const [who, answer] = decided(item.resolved);
+    const said = plain(answer);
     const button = h('button.lead-resolved-row', { 'aria-haspopup': 'dialog', on: { click: () => openDrawer(item.id) } },
-      h('span.chk', '✓'),
       dot(item.projectId),
       h('span.r-conv', { title: item.conversation }, item.conversation),
       h('span.r-sum', summaryOf(item)),
-      h('span.r-how', { title: how }, how),
+      h('span.r-how', { title: said ? who + '：' + said : who }, h('i', who), said ? h('b', said) : null),
       stamp(item.at));
     button.dataset.ask = item.id;
-    const files = turnFiles(item);
+    const files = sentChips(item);
     if (!files) return button;
     const wrap = h('div.lead-resolved-wrap', button, files);
     wrap.dataset.ask = item.id;
@@ -592,7 +605,7 @@
         quote ? section('它的原话', h('div.quote', CF.markdown(quote, { task: item.task }))) : null,
         item.evidence?.length && !item.run ? section('我看了项目里 ' + item.evidence.length + ' 处', h('dl.lead-more', evidence(item.evidence))) : null,
         process(item)),
-      h('div.df', resolved ? h('span.answered', answeredBy(resolved) ? answeredBy(resolved) + resolved.answer : '已经在对话里处理了') : controls(item, true)),
+      h('div.df', resolved ? h('span.answered', answered(resolved) ? decided(resolved).join('：') : '已经在对话里处理了') : controls(item, true)),
     ];
   }
 
@@ -666,37 +679,59 @@
 
   // ── Folding: settled lines + consecutive resolved-elsewhere cards ────────────
   const quiet = item => Boolean(item) && (item.type === 'seen' || item.type === 'did' && item.action !== 'start' && !item.undo && !item.undone);
-  const resolvedElsewhere = item => Boolean(item) && item.type === 'ask' && item.resolved?.by === 'elsewhere' && !item.files?.length;
+  // A card dealt with in its own conversation folds whether or not its turn had files: the user saw them there, and the folded line says how many came back.
+  const resolvedElsewhere = item => Boolean(item) && item.type === 'ask' && item.resolved?.by === 'elsewhere';
   const foldable = item => quiet(item) || resolvedElsewhere(item);
+  const SEEN_SAID = '做完了，我看过，没有留事情给你';
+  /** What 领航 did or saw, in its words (the row names the conversation). */
+  const quietSaid = item => item.type === 'seen' ? SEEN_SAID : (DID[item.action] || (entry => ['in', entry.action]))(item)[1];
 
-  /** A compact line inside an expanded folded run. */
+  /**
+   * Something 领航 settled or saw, in one line (alone in the thread or inside an unfolded run): the conversation, what it did, when,
+   * and under it what the AI sent back. Opened: what the user attached there, the conversation, and 怎么判断的 (a line without a run: its 依据).
+   */
+  function quietLine(item) {
+    const key = 'one:' + item.id;
+    const open = groups.has(key);
+    const node = h('div.lead-folded.one', { dataset: { project: item.projectId } },
+      h('button.lead-folded-head', { 'aria-expanded': String(open), on: { click: () => { open ? groups.delete(key) : groups.add(key); node.replaceWith(quietLine(item)); } } },
+        dot(item.projectId),
+        h('span.q-conv', { title: item.conversation }, item.conversation),
+        h('span.lead-folded-text', quietSaid(item)),
+        h('span.chev', '›'),
+        stamp(item.at)),
+      sentChips(item),
+      open ? h('div.lead-folded-body',
+        ownFiles(item),
+        item.type === 'did' && !item.run ? stored(item) : null,
+        leadFoot(null, link('打开对话', () => openConversation(item)), process(item))) : null);
+    return node;
+  }
+
+  /** A line of a folded run, alone or unfolded: a card's row, or what 领航 settled. */
   function foldedItemNode(item) {
-    if (item.type === 'ask') return resolvedRow(item);
-    return h('div.lead-folded-item', itemNode(item), holdsWhy(item) ? null : leadFoot(item.at, process(item)));
+    return item.type === 'ask' ? resolvedRow(item) : quietLine(item);
   }
 
   function foldedGroup(list) {
-    if (list.length === 1) {
-      const onlyItem = list[0];
-      return onlyItem.type === 'ask' ? resolvedRow(onlyItem) : leadMsg(itemNode(onlyItem), holdsWhy(onlyItem) ? null : leadFoot(onlyItem.at, process(onlyItem)));
-    }
+    if (list.length === 1) return foldedItemNode(list[0]);
     const key = list[0].id;
     const open = groups.has(key);
-    const elsewhereCount = list.filter(resolvedElsewhere).length;
-    const didCount = list.filter(item => item.type === 'did').length;
-    const seenCount = list.filter(item => item.type === 'seen').length;
     const firstTime = list[0].at ? CF.stampTime(list[0].at) : '';
     const lastTime = list.at(-1).at ? CF.stampTime(list.at(-1).at) : '';
     const timeText = firstTime && lastTime && firstTime !== lastTime ? firstTime + ' – ' + lastTime : (lastTime || firstTime);
 
     const toggle = () => { open ? groups.delete(key) : groups.add(key); render(true); };
-    const handled = list.length - elsewhereCount;
+    const handled = list.length - list.filter(resolvedElsewhere).length;
     const sum = tally(list);
+    // How many files came back inside it (the same file sent in two turns is one).
+    const files = new Set(list.flatMap(item => sentOf(item).map(path => item.projectId + ':' + path))).size;
     return h('div.lead-folded',
       h('button.lead-folded-head', { 'aria-expanded': String(open), on: { click: toggle } },
         h('span.line-dot'),
         h('span.lead-folded-text', handled ? ['替你办了 ', h('b', handled + ' 件'), sum ? '：' + sum : ''] : '期间有 ' + sum),
-        h('span.lead-folded-action', open ? '收起' : '看是哪几件'),
+        files ? h('span.q-files', { title: '里面交回了 ' + files + ' 个文件' }, CF.icon('clip', 12), files + ' 个文件') : null,
+        h('span.chev', '›'),
         timeText ? h('span.lead-time', timeText) : null),
       open ? h('div.lead-folded-body', list.map(foldedItemNode)) : null);
   }
@@ -734,7 +769,7 @@
         section('替你办了的', h('ul.lead-rules', tally(done).split('，').filter(Boolean).map(line => h('li', line)),
           reasons.size ? h('li.sub', '批的操作里：' + [...reasons].map(([reason, count]) => reason + ' ' + count).join(' · ')) : null)),
         recent.length ? section('最近几件', h('div.lead-ledger-list', recent.map(item => h('button.lead-dq-row', { title: '打开对话', on: { click: () => openConversation(item) } },
-          dot(item.projectId), h('span.q', h('b', item.conversation), '：' + (item.type === 'seen' ? '做完了，我看过，没有留事情给你' : (DID[item.action] || (entry => ['in', entry.action]))(item)[1])), h('span.when', CF.stampTime(item.at)))))) : null,
+          dot(item.projectId), h('span.q', h('b', item.conversation), '：' + quietSaid(item)), h('span.when', CF.stampTime(item.at)))))) : null,
         section('它照着办的规矩', h('ul.lead-rules', state.rules.map(rule => h('li', rule.text, rule.fixed ? h('em', '固定，改不了') : null))))),
       h('div.df', h('span.answered', '想加规矩、改规矩或去掉一条，直接跟它说。')),
     ];
@@ -742,7 +777,7 @@
 
   /** A line that shows its own 怎么判断的 inside it (a card in the drawer); the thread puts the others' under them. */
   // Lines that put their own 怎么判断的 (and time) in their footer; the thread adds none under them.
-  const holdsWhy = item => item.type === 'ask' || item.type === 'lead' || item.type === 'did';
+  const holdsWhy = item => item.type === 'ask' || item.type === 'lead' || item.type === 'did' || item.type === 'seen';
 
   /** Files the user gave 领航, as in a conversation: thumbnails for images, a chip for the rest. */
   const attachmentList = paths => paths?.length ? h('div.user-images', CF.uploadList(null, paths)) : null;
@@ -768,7 +803,7 @@
     if (item.type === 'lead') return leadReplyNode(item);
     if (item.type === 'note') return h('div.turn-note', item.text, stamp(item.at));
     if (item.type === 'did') return didRow(item);
-    if (item.type === 'seen') return note(item, ['in', '做完了，我看过，没有留事情给你'], turnFiles(item));
+    if (item.type === 'seen') return quietLine(item);
     // A task's dispatch came back with its result: the start of it here, all of it (and the rest of the task) one click away.
     if (item.type === 'delivered') {
       return h('div.lead-delivered',
@@ -959,7 +994,7 @@
     const items = [...shownItems];
     for (const item of shownItems) {
       const resolved = item.type === 'ask' ? item.resolved : null;
-      if (!answeredBy(resolved) || !resolved.answer || resolved.by === 'user') continue;
+      if (!answered(resolved) || !resolved.answer || resolved.by === 'user') continue;
       let index = items.indexOf(item) + 1;
       while (index < items.length && items[index].at <= resolved.at) index += 1;
       items.splice(index, 0, { type: 'answered', id: 'answer:' + item.id, at: resolved.at, ask: item });
