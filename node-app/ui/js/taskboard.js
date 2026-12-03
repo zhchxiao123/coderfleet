@@ -273,17 +273,40 @@
       textarea.addEventListener('keydown', event => {
         if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing) { event.preventDefault(); saveEditor(field, save); }
       });
-      editors[field] = { textarea, node: h('div.tb-editing', textarea, h('div.tb-editor-foot', h('span.hint', 'Markdown，格式随意 · ' + (CF.transport?.platform === 'darwin' ? '⌘' : 'Ctrl+') + 'Enter 保存'), cancel, save)) };
+      // Its files: the saved ones to start with; picked, pasted or dropped ones upload at once (to the backend, as 领航's), and
+      // one that fails is taken out again with the reason, so it is never saved.
+      const kept = { items: (task[FILES[field]] ?? []).map(path => ({ name: CF.uploadName(path), size: CF.uploadSize(path), image: CF.isImageUpload(path), url: '', path })) };
+      const attach = CF.attachments({ projectId: null, kept, upload: (name, file) => CF.transport.uploadTaskFile(CF.state.backendId, name, file) });
+      for (const item of kept.items) if (item.image) CF.uploadUrl(null, item.path).then(url => { item.url = url; kept.render?.(); }, () => undefined);
+      textarea.addEventListener('paste', attach.paste);
+      const add = h('button.btn.ghost.small.tb-attach', { title: '图片、PDF 或任意文件，也可以粘贴或拖进来', on: { click: attach.pick } }, CF.icon('clip', 13), '添加附件');
+      const node = h('div.tb-editing', { on: attach.drop }, textarea, attach.row, attach.input,
+        h('div.tb-editor-foot', add, h('span.hint', 'Markdown，格式随意 · ' + (CF.transport?.platform === 'darwin' ? '⌘' : 'Ctrl+') + 'Enter 保存'), cancel, save));
+      editors[field] = { textarea, attach, node };
+      attach.render();
     }
     fill();
     editors[field].textarea.focus();
   }
 
+  /** The files of 目标 / 验收标准 (src/taskboard.ts FILE_FIELDS), by the part they belong to. */
+  const FILES = { goal: 'goalFiles', standard: 'standardFiles' };
+  /** A part's files under its text: images as thumbnails, others as chips that open (as a message's). */
+  const fileRow = paths => (paths?.length ? h('div.user-images.tb-attached', CF.uploadList(null, paths)) : null);
+
+  /**
+   * Saves an open editor: its files first when they changed (the backend refuses one that did not upload, so nothing
+   * reads as saved while a file is missing), then its text. The editor stays open when either fails.
+   */
   function saveEditor(field, button) {
     const editor = editors[field];
     const id = editors.taskId;
     if (!editor) return;
+    if (editor.attach.uploading()) { CF.toast('附件还在上传，传完再保存'); return; }
     void CF.busy(button, async () => {
+      const current = find(id);
+      const paths = editor.attach.paths();
+      if (JSON.stringify(current?.[FILES[field]] ?? []) !== JSON.stringify(paths)) await CF.api('PUT', 'taskboard/' + id, { [FILES[field]]: paths });
       await CF.api('PUT', 'taskboard/' + id, { [field]: editor.textarea.value });
       if (editors[field] === editor) delete editors[field];
       await refresh(true);
@@ -309,7 +332,7 @@
       nodes.push(h('div.tb-check' + (on ? '.on' : ''), box, h('span.tb-check-text', inline)));
     }
     flush();
-    return nodes.length ? nodes : [h('div.tb-blank', '还没写。点「编辑」随便写。')];
+    return nodes;
   }
 
   /** Branch work still open (not yet taken in or thrown away). */
@@ -498,12 +521,15 @@
       all ? h('span.tb-bar', h('i', { style: 'width:' + Math.round(done / all * 100) + '%' })) : null,
       all ? h('span', '验收 ' + done + '/' + all) : null);
     if (editors.taskId !== task.id) editors = { taskId: task.id };
-    for (const [field, view] of [['goal', () => task.goal.trim() ? [markdown(task.goal)] : [h('div.tb-blank', '还没写。点「编辑」随便写。')]], ['standard', () => standardView(task)]]) {
+    for (const [field, view] of [['goal', () => task.goal.trim() ? [markdown(task.goal)] : []], ['standard', () => standardView(task)]]) {
       const card = detail[field];
       const editor = editors[field];
       card.edit.hidden = Boolean(editor);
       if (editor) { if (editor.node.parentNode !== card.body) card.body.replaceChildren(editor.node); }
-      else card.body.replaceChildren(...view());
+      else {
+        const shown = [...view(), fileRow(task[FILES[field]])].filter(Boolean);
+        card.body.replaceChildren(...(shown.length ? shown : [h('div.tb-blank', '还没写。点「编辑」随便写，也可以加附件。')]));
+      }
     }
     detail.standard.count.textContent = all ? done + '/' + all : '';
     detail.dispatches.replaceChildren(...dispatchList(task));
