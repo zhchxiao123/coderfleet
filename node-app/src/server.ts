@@ -917,11 +917,12 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   });
   const lead: Lead = new Lead(config.stateDirectory, {
     tasks: taskboard,
-    assign: async (taskId, projectId, account, playbook, brief) => {
+    assign: async (taskId, projectId, account, playbook, brief, conversation) => {
       // Given to 领航 to arrange: its own dispatch ends once the work is out. Asked for in its thread: there is none to end.
       const mine = taskOf(taskId).dispatches.find(item => item.target.kind === 'lead' && item.state === 'running');
       try {
-        const { dispatch, turnId } = await dispatchTask(taskId, { kind: 'account', project: projectId, account }, brief, { playbook, by: '领航', auto: false });
+        // To a conversation already on it (it goes on there), else to a new one of the account.
+        const { dispatch, turnId } = await dispatchTask(taskId, conversation ? { kind: 'conversation', conversationId: conversation } : { kind: 'account', project: projectId, account }, brief, { playbook, by: '领航', auto: false });
         // Its own part ends here, after the work is out (so the task does not read as ended in between).
         const name = dispatch.playbook?.name ?? playbook;
         if (mine) taskCall(() => taskboard.handBack(taskId, mine.id, '安排给 ' + dispatch.name + '，打法「' + name + '」'));
@@ -1112,7 +1113,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         // 让领航安排: it picks the account and the 打法 and hands the task on (assign_task); it does not do the work.
         await leadCall(async () => lead.say('（任务面板交给你安排的活）任务 ' + saved.id + '「' + saved.title + '」' + (saved.project ? '，项目 ' + saved.project : '') + '\n\n' + dispatch.brief
           + '\n\n这件活你自己不做：用 read_task 看目标和验收标准，挑一个项目里的账号和一种打法（见「打法」一节），用 assign_task 派出去。'
-          + '项目拿不准就用 ask_user 问我；确实安排不了，用 hand_back 说明原因。'));
+          + '项目拿不准就用 ask_user 问我；确实安排不了，用 hand_back 说明原因。', [], 'board'));
       } catch (error) { taskboard.undispatch(task.id, dispatch.id, message(error)); throw error; }
       // In 领航's thread now: its work has started.
       taskCall(() => taskboard.started(task.id, dispatch.id));
@@ -1202,7 +1203,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     let event: Parameters<TaskBoard['branchEvent']>[2];
     if (job.state === 'accepted' && job.delivered !== undefined) {
       event = { seen, by: author, report: '', end: { state: 'returned', result: (dispatch.handedBack && dispatch.result ? '' : job.delivered + '\n\n') + UNCHANGED } };
-    } else if (job.state === 'accepted') event = { seen, by: author, report: '', end: { state: 'returned', result: '已收下：改动合并回去了' } };
+    } else if (job.state === 'accepted') event = { seen, by: author, report: '', end: { state: 'returned', result: job.task?.from ? '已收下：核对通过，合进了集成分支 ' + job.task.from.branch : '已收下：改动合并回去了' } };
     else if (job.state === 'discarded') event = { seen, by: author, report: '', end: { state: 'recalled', result: '改动已丢弃，分支删掉了' } };
     else if (job.state === 'review' && job.review?.verdict === 'pass') {
       // Task-held work: the reviewer's ticks and report went to the task when its turn ended (reviewResult).
@@ -1211,7 +1212,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     } else if (job.state === 'review') event = { seen, by: author, report: '做完了，复审' + (job.review?.verdict === 'failed' ? '没能进行' : '没给出结论') + '，等你看过再收下或丢弃。' };
     else if (job.state === 'waiting') event = { seen, by: author, report: (WAIT_REASON[job.reason ?? ''] ?? '停下来等你') + (job.error ? '：' + job.error.slice(0, 300) : '') };
     else if (job.phase === 'reviewing') event = { seen, by: author, report: '说做完了，正在复审。' };
-    else if (job.accepting) event = { seen, by: author, report: '你收下了，正在合并。' };
+    else if (job.accepting) event = { seen, by: author, report: job.task?.from ? '核对通过，正在合进集成分支 ' + job.task.from.branch + '。' : '你收下了，正在合并。' };
     else if (job.review?.verdict === 'changes' && (job.round ?? 0) > 0) event = { seen, by: reviewer, report: job.task ? '' : '复审：还要改，已经发回去接着改（第 ' + job.round + ' 轮）。' };
     else if ((job.round ?? 0) > 0) event = { seen, by: author, report: '标准还没全做到，自动让它接着做（第 ' + job.round + ' 轮）。' };
     else event = { seen, by: author, report: '' };
@@ -1272,7 +1273,12 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    */
   const syncBoards = (): void => {
     let index = taskIndex();
-    for (const item of readWorkspace(workspace).projects) {
+    // Projects that share a directory share its channel: its lines are read once (for the first of them, which the tasks
+    // made there go to) and the board written back is the tasks of all of them.
+    const byPath = new Map<string, WorkspaceProject[]>();
+    for (const item of readWorkspace(workspace).projects) byPath.set(item.path, [...(byPath.get(item.path) ?? []), item]);
+    for (const [item, ...others] of byPath.values()) {
+      if (!item) continue;
       const from = taskboard.boardRead(item.name);
       const { lines, next } = readBoard(item.path, from);
       for (const line of lines) {
@@ -1280,7 +1286,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         catch (error) { console.error('Task not created from', item.name + ':', line.title, message(error)); }
       }
       if (next !== from) { taskboard.setBoardRead(item.name, next); index = taskIndex(); }
-      try { writeBoard(item.path, item.name, index); } catch (error) { console.error('Board not written into', item.name + ':', message(error)); }
+      try { writeBoard(item.path, [item.name, ...others.map(other => other.name)], index); } catch (error) { console.error('Board not written into', item.name + ':', message(error)); }
     }
   };
   /** A spec with an integration branch, and the project it is in. */

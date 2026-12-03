@@ -129,7 +129,7 @@ export interface Ask extends Base {
   readonly project?: ProjectPlan;
 }
 /** `settles`: a note that ends an intent (a project created). */
-export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readonly text: string; readonly conversationId?: string; readonly conversation?: string; readonly attachments?: readonly string[]; readonly settles?: string })
+export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readonly text: string; /** `board`: not the user's words but the task board handing a task over to be arranged; kept for the run, not shown. */ readonly from?: 'board'; readonly conversationId?: string; readonly conversation?: string; readonly attachments?: readonly string[]; readonly settles?: string })
   | Did | Ask | Intent
   /** An intent that plainly did not happen (`failed`), or whose outcome is not known (`unsettled`: delivered, not confirmed). */
   | (Base & { readonly type: 'failed' | 'unsettled'; readonly key: string; readonly error: string })
@@ -208,7 +208,8 @@ export interface LeadHost {
    * (让领航安排; its own dispatch ends there), or one the user asks it in its thread to send out. 领航 never does the work itself.
    * Returns the name the executor is shown by and the 打法's name.
    */
-  readonly assign?: (taskId: string, projectId: string, account: string, playbook: string, brief: string) => Promise<{ name: string; playbook: string; type: string; conversationId: string; turnId: string }>;
+  readonly assign?: (taskId: string, projectId: string, account: string, playbook: string, brief: string, conversation?: string) => Promise<{ name: string; playbook: string; type: string; conversationId: string; turnId: string }>;
+  // (`conversation` in place of an account: the task goes to that conversation, which goes on with it.)
   /** The 打法 a task can be sent out with: id, name, the kind of work it is for, what it means for the work. */
   readonly playbooks?: () => { id: string; name: string; when: string; says: string }[];
   /** 任务: the user's task board. 领航 creates tasks there, and reports on the ones handed to it; it never sets a status. */
@@ -570,9 +571,9 @@ const TASK_TOOLS = [
     title: { ...str, description: '主题，一行' }, goal: { ...str, description: '目标：要做成什么样（Markdown）' },
     standard: { ...str, description: '验收标准（Markdown，每条一行「- [ ] …」）；不写就用默认的两条' }, project: { ...str, description: '项目名，可不填' },
     parent: { ...str, description: '它是哪个任务的一部分：那个任务的 ID；没有就不填' }, blocked_by: { type: 'array', items: str, description: '要等哪些任务结束才能开始：它们的 ID；没有就不填' } }, ['title']),
-  tool('assign_task', '把任务面板上的一个任务派出去：交给你安排的任务，或用户让你派发的任务。挑一个项目里的账号和一种打法（见「打法」一节，按活的性质挑，不用问用户选哪个）；你自己不做这件活。项目对不上才用 ask_user 问用户。', {
+  tool('assign_task', '把任务面板上的一个任务派出去：交给你安排的任务，或用户让你派发的任务。挑一个项目里的账号和一种打法（见「打法」一节，按活的性质挑，不用问用户选哪个）；你自己不做这件活。这件事已经有对话在做、用户要它接着做，就填 conversation 派回那个对话，不要另开。项目对不上才用 ask_user 问用户。', {
     task: { ...str, description: '任务 ID' }, project: { ...str, description: '项目名，必须是列出的之一；任务自己写了项目就用它' }, account: { ...str, description: '项目里的账号名；不写就用项目默认' },
-    playbook: { ...str, description: '打法的 ID，必须是「打法」一节列出的之一：按这件活的性质挑' }, brief: { ...str, description: '给执行者的交代；不写就用任务的主题和目标' } }, ['task', 'project', 'playbook']),
+    playbook: { ...str, description: '打法的 ID，必须是「打法」一节列出的之一：按这件活的性质挑' }, conversation: { ...str, description: '派回一个已有的对话接着做：它的 ID；新开对话就不填' }, brief: { ...str, description: '给执行者的交代；不写就用任务的主题和目标' } }, ['task', 'project', 'playbook']),
   tool('hand_back', '交给你安排的任务你安排不了（没有合适的项目、用户说不做了）：交回并说明原因。', { task: { ...str, description: '任务 ID' }, text: { ...str, description: '为什么没安排，Markdown' } }, ['task', 'text']),
 ];
 const TASK_ACTIONS = new Set(['create_task', 'hand_back']);
@@ -869,7 +870,8 @@ export class Lead {
       const now = names.get(item.conversationId);
       return now && now !== item.conversation ? { ...item, conversation: now } as LeadItem : item;
     };
-    const shown = this.items.filter(item => item.type !== 'resolved' && item.type !== 'undone' && !BOOKKEEPING.has(item.type)).slice(-THREAD_SHOWN).map(named).map(item =>
+    // (A task the board handed over is not a message of the user's: the line 已派出 that follows says it.)
+    const shown = this.items.filter(item => item.type !== 'resolved' && item.type !== 'undone' && !BOOKKEEPING.has(item.type) && !(item.type === 'user' && item.from === 'board')).slice(-THREAD_SHOWN).map(named).map(item =>
       item.type === 'ask' ? { ...item, resolved: resolved.get(item.id) ?? null, ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}),
         ...(((task) => task ? { task } : {})(item.quote ? this.host.taskOfTurn?.(item.turnId) : undefined)) }
         // A hand-back names its task as it is called now (a placeholder title may have been replaced by the summarized one).
@@ -880,7 +882,7 @@ export class Lead {
       configured: configured(llm), model: llm.model, problem: llm.problem, ...this.host.models(), enabled: state.enabled, rules: state.rules, manual: state.manual,
       waiting: [...this.open.values()].filter(ask => state.dismissed[ask.conversationId] !== ask.key).length, items: shown, ...this.watched(state),
       // What it is looking at right now ('' when idle).
-      working: this.busy ? (this.busy.type === 'user' ? '你的话' : this.conversationOf(this.busy)?.name ?? '') : null,
+      working: this.busy ? (this.busy.type === 'user' ? (this.items.some(item => item.id === this.busy?.key.slice(2) && item.type === 'user' && item.from === 'board') ? '安排一个任务' : '你的话') : this.conversationOf(this.busy)?.name ?? '') : null,
       // Its answer to the user as it is being written, and what it is looking at meanwhile.
       draft: this.draft, step: this.step,
       // Which run that is, for 停止 to name (null when idle).
@@ -958,11 +960,11 @@ export class Lead {
     return this.append({ ...this.stamp(), type: 'delivered', taskId: task.id, task: task.title, by: dispatch.name, text: deliveredSummary(dispatch.result ?? '') }, false);
   }
 
-  public say(input: string, attachments: readonly string[] = []): LeadItem {
+  public say(input: string, attachments: readonly string[] = [], from?: 'board'): LeadItem {
     const words = input.trim();
     if ((!words && !attachments.length) || words.length > 20_000) throw new LeadError('写点什么再发');
     this.usable();
-    const item = this.append({ ...this.stamp(), type: 'user', text: words, ...(attachments.length ? { attachments: [...attachments] } : {}) });
+    const item = this.append({ ...this.stamp(), type: 'user', text: words, ...(attachments.length ? { attachments: [...attachments] } : {}), ...(from ? { from } : {}) });
     this.update(state => { state.pending.push({ id: item.id }); });
     this.queue.push({ key: 'u:' + item.id, type: 'user', text: words, attachments });
     void this.pump();
@@ -1633,6 +1635,7 @@ export class Lead {
 
   /** The user's own message: the only run that may open work, change the rules, or act on any conversation. */
   private async handleUser(words: string, attachments: readonly string[] = [], origin = 'u:'): Promise<void> {
+    const itemsBefore = this.items.length;
     if (!this.budget()) { this.append({ ...this.stamp(), type: 'note', text: '这一小时我已经处理了 ' + RUNS_PER_HOUR + ' 件，超过上限了，过一会儿再说' }); return; }
     const conversation = { conversation: { ...str, description: '对话 ID' } };
     const projects = this.host.projects();
@@ -1661,7 +1664,7 @@ export class Lead {
       tool('run_command', '在某个对话的项目容器里跑一条命令来查证（看文件、看 diff、跑测试）。只查不改：只放行读文件、只读 git、跑测试、看进程和磁盘的命令，别的不会执行。', { ...conversation, command: { ...str, description: 'bash 命令' } }),
       tool('answer_card', '用户这句话是在回答一张还没回的卡片：把答案转回那个对话。批准类卡片的答案只能是「' + ALLOW + '」「' + DENY + '」或「' + MINE + '」（用户要自己去那个对话里处理：卡片关掉，什么都不发，那个请求留着等用户）；收下一件活是「' + ACCEPT + '」。', {
         card: { ...str, description: '卡片 ID' }, answer: { ...str, description: '答案；除上面几个固定说法外，原样转给那个对话' }, ...carry }, ['card', 'answer']),
-      tool('send', '替用户给某个对话发一句话。', { ...conversation, text: str, ...carry }, ['conversation', 'text']),
+      tool('send', '替用户给某个对话带一句话：回答它的问题、补一句说明。用户让开工、接着做、派发一件事时不要用它：那是一件任务，用 start_work（新开）或 assign_task（任务面板上已有的任务）。', { ...conversation, text: str, ...carry }, ['conversation', 'text']),
       tool('stop', '让某个对话正在跑的这一轮停下。', conversation),
       tool('start_work', '开一个新对话去做一件事。项目对不上就问用户，不要猜。', {
         project: { ...str, description: '项目名，必须是下面列出的之一' }, account: { ...str, description: '项目里的账号名；不写就用项目默认' },
@@ -1785,7 +1788,7 @@ export class Lead {
           const brief = text(input.brief).trim() || '**' + task.title + '**' + (task.goal.trim() ? '\n\n' + task.goal : '');
           await this.carry(origin, 'start', { conversationId: '', conversation: '', projectId: project.id, turnId: '', said: task.title }, async key => {
             let sent: Awaited<ReturnType<NonNullable<LeadHost['assign']>>>;
-            try { sent = await this.host.assign!(task.id, project.id, account, text(input.playbook).trim(), brief); }
+            try { sent = await this.host.assign!(task.id, project.id, account, text(input.playbook).trim(), brief, text(input.conversation).trim() || undefined); }
             catch (error) { throw new LeadError('没能派给 ' + account + '：' + message(error)); }
             const opened = this.host.conversations().find(item => item.id === sent.conversationId) ?? { id: sent.conversationId, projectId: project.id, name: fallbackTitle(task.title), status: '', attention: false, job: '', account };
             this.did(opened, { action: 'start', turnId: sent.turnId, asked: '', said: '任务「' + task.title + '」', reason: ['打法「' + sent.playbook + '」', '账号 ' + account, note].filter(Boolean).join('；'), evidence: [], undo: 'stop', intent: key,
@@ -1801,6 +1804,9 @@ export class Lead {
     }
     const said = outcome.kind === 'ask' ? [outcome.question, outcome.lean, ...outcome.questions.map(item => '- ' + item.question + '（' + item.options.map(option => option.label).join(' / ') + '）' + (item.lean ? '：' + item.lean : ''))].filter(Boolean).join('\n')
       : outcome.kind === 'none' ? outcome.text : outcome.kind === 'unsettled' ? '这件我提交了，但没收到确认，不知道办成没有，交给你看一眼（上面那张「要你看一眼」的卡片）。' : '好了。';
+    // A task the board handed over and 领航 sent out: the line 已派出 says it all. Its words are kept only when it did not (it asks, or says why not).
+    const fromBoard = this.items.find(item => item.id === origin.slice(2) && item.type === 'user' && item.from === 'board');
+    if (fromBoard && this.items.slice(itemsBefore).some(item => item.type === 'did' && item.action === 'start')) return;
     this.append({ ...this.stamp(), type: 'lead', text: said || '好了。' });
   }
 }

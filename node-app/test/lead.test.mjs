@@ -1702,7 +1702,7 @@ test('领航 creates a task the user asks for; one handed to it to arrange it ha
     const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
     prompts.push(prompt);
     if (results) return /没做成/.test(results.join()) ? '没办成：' + results.join() : '办好了。';
-    if (/把「夜间模式」派出去/.test(said)) return [['assign_task', { task: night.id, project: 'app', playbook: 'investigate' }]];
+    if (/把「夜间模式」派出去/.test(said)) return [['assign_task', { task: night.id, project: 'app', playbook: 'investigate', ...(night.conversation ? { conversation: night.conversation } : {}) }]];
     if (/帮我建个任务/.test(said)) return [['create_task', { title: '设置页加搜索', goal: '顶上加一个搜索框', standard: '- [ ] 输入就能定位\n- [ ] 清空恢复' }]];
     const id = /任务 ([a-f0-9]{12})/.exec(said)?.[1];
     if (id && /任务面板交给你安排的活/.test(said)) { told.push(said); return [['assign_task', { task: id, project: 'app', playbook: /先查查/.test(said) ? 'nope' : 'investigate' }]]; }
@@ -1736,6 +1736,10 @@ test('领航 creates a task the user asks for; one handed to it to arrange it ha
     assert.deepEqual(out.checked, { done: 0, all: 2 });
     const did = (await items('did')).at(-1);
     assert.deepEqual([did.action, did.said, did.conversationId], ['start', '任务「设置页加搜索」', out.dispatches[1].conversationId]);
+    // The hand-over is the board's doing, not words of the user's: the thread shows neither it nor a reply, only 已派出.
+    const thread = (await env.get('lead')).body.items;
+    assert.ok(!thread.some(item => /任务面板交给你安排的活/.test(item.text ?? '')), 'the hand-over is not shown as a message of the user\'s');
+    assert.deepEqual(thread.filter(item => item.type === 'lead').map(item => item.text), ['办好了。'], 'only the reply to what the user really said');
     assert.match(did.reason, /打法「只查不改」；账号 claude-a/);
     // What the thread shows of it: the task, the kind of account (not its name) and the 打法.
     assert.deepEqual(did.sent, { taskId: task.id, task: '设置页加搜索', type: 'claude', playbook: '只查不改' });
@@ -1756,6 +1760,13 @@ test('领航 creates a task the user asks for; one handed to it to arrange it ha
     assert.equal(await say('把「夜间模式」派出去'), '办好了。');
     const sent = await board(night.id);
     assert.deepEqual(sent.dispatches.map(item => [item.target.kind, item.playbook?.id, item.state]), [['account', 'investigate', 'running']]);
+
+    // A task for work a conversation is already on: handed to that conversation, not to a new one.
+    const going = out.dispatches[1].conversationId;
+    const more = (await env.post('taskboard', { title: '接着做', project: 'app' })).body.id;
+    night.id = more; night.conversation = going;
+    assert.equal(await say('把「夜间模式」派出去'), '办好了。');
+    assert.deepEqual((await board(more)).dispatches.map(item => [item.target, item.conversationId]), [[{ kind: 'conversation', conversationId: going }, going]]);
   } finally { await close(); }
 });
 
