@@ -342,22 +342,38 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       });
     }
     const jobStates = new Map(jobs.list().map(job => [job.conversationId, job.state]));
+    const openJobs = new Map(jobs.list().filter(jobOpen).map(job => [job.conversationId, job]));
+    const handed = lead.handed();
     const origins = schedules.origins();
     const projects = new Map(readWorkspace(workspace).projects.map(item => [item.name, item]));
     const followed = lead.follows();
-    const asked = lead.asking();
     const reminders = own ? new Map<string, string>() : lead.reminders();
     return store.conversations({ archived }).map(item => {
       const summary = summaries.get(item.id);
       const owner = projects.get(item.projectId);
-      return { id: item.id, projectId: item.projectId, name: item.name, createdAt: item.createdAt, type: item.type ?? '',
+      // 轮到谁, one reading for every place that shows a conversation: `you` (the next move is the user's), `ai` (it is
+      // working, or 领航 is dealing with what it stopped on), '' (at rest). `says`: what it waits for, in a few words.
+      const stopped = summary?.attention ?? false;
+      const status = summary?.status ?? '';
+      const job = openJobs.get(item.id);
+      const [turn, says]: ['you' | 'ai' | '', string] = own ? ['', '']
+        : handed.has(item.id) ? ['you', handed.get(item.id) as string]
+        : stopped && !followed(item.id) ? ['you', '要你批准或回答']
+        : stopped ? ['ai', '领航在处理']
+        : ['starting', 'running', 'queued'].includes(status) || job?.state === 'working' ? ['ai', '在做']
+        : job?.state === 'waiting' ? ['you', job.reason === 'question' ? '停下来要你定一件事' : job.reason === 'merge' ? '收下了，还没合并好' : job.reason === 'stopped' ? '你把它停下了' : '停下了']
+        : job?.state === 'review' ? ['you', '做完了，等你收下']
+        // A turn that failed is the user's to look at, for a day: older ones are history.
+        : status === 'failed' && Date.now() - time(summary?.updatedAt ?? '') < 24 * 3600_000 ? ['you', '失败了']
+        : ['', ''];
+      return { id: item.id, projectId: item.projectId, name: item.name, createdAt: item.createdAt, type: item.type ?? '', turn, says,
         // The account its next turn runs as; '' when the project no longer holds one for it (it can only be read).
         account: (owner && conversationAccount(owner, item)?.name) ?? '',
         forkedFrom: item.fork ? { conversationId: item.fork.source_conversation_id, turnId: item.fork.source_task_id } : null,
         updatedAt: summary?.updatedAt || item.updatedAt || item.createdAt, status: summary?.status ?? '', turns: summary?.turns ?? 0,
         // Waiting for the user. What stops in a conversation 领航 follows waits for 领航, until it hands it over as a card
         // (`own`: 领航's own reading, which sees every stop).
-        attention: !own && followed(item.id) ? asked.has(item.id) : summary?.attention ?? false,
+        attention: !own && followed(item.id) ? handed.has(item.id) : summary?.attention ?? false,
         // 我知道了: what it waits with only tells the user something (a failed turn, a job done); POST lead/dismiss with it waves it off.
         ...(followed(item.id) && reminders.has(item.id) ? { reminder: reminders.get(item.id) } : {}),
         // 做完为止: the state of the job this conversation works on ('' when it has none).
@@ -953,6 +969,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       } catch (error) { throw error instanceof HttpError ? new LeadError(error.message) : error; }
     },
     playbooks: () => playbookList().map(item => ({ id: text(item.id), name: text(item.name), when: text(item.when), says: text(item.says) })),
+    waitingForUser: () => conversationList().filter(item => item.turn === 'you').map(item => ({ id: item.id, name: item.name, projectId: item.projectId, says: item.says })),
     taskOfTurn: turnId => { const turn = store.turn(turnId); return turn ? taskOfTurn(turn) : undefined; },
     // The App's 新建项目, the same checks and steps; 领航 only proposes, the user's tap on its card creates.
     projectCreation: {

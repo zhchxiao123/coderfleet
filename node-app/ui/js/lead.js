@@ -635,7 +635,12 @@
             h('span.lead-drawer-title', list.length ? '等你的事（' + list.length + '）' : '等你的事'),
             h('button.btn.ghost.small.x', { title: '关上（Esc）', 'aria-label': '关上', on: { click: closeDrawer } }, '✕')),
           list.length > 1 ? h('div.lead-drawer-queue', list.map(item => drawerQueueRow(item, item.id === current?.id))) : null),
-        h('div.db.pending-db', current ? panelCard(current) : h('div.lead-panel-empty', '没有等你的事了')));
+        h('div.db.pending-db', current ? panelCard(current) : null,
+          // Waiting with no card to answer here (taken with 我去看, or not followed): each opens its conversation.
+          (rest => rest.length ? h('div.lead-waiting-rest', h('div.lead-waiting-head', current ? '还在等你的对话' : '这些对话在等你，点开去处理'),
+            rest.map(item => h('button.lead-waiting-row', { dataset: { id: item.id }, on: { click: () => { closeDrawer(); CF.app.go({ name: 'chat', projectId: item.projectId, conversationId: item.id }); } } },
+              h('span.name', item.name || '未命名对话'), h('span.says', item.says))))
+            : current ? null : h('div.lead-panel-empty', '没有等你的事了'))((view()?.waitingList ?? []).filter(item => !list.some(ask => ask.conversationId === item.id)))));
       if (!parts.drawer.contains?.(document.activeElement)) parts.drawer.focus?.({ preventScroll: true });
       const body = parts.drawer.querySelector?.('.db');
       if (body) body.scrollTop = bodyScroll;
@@ -874,7 +879,9 @@
         await CF.app.refreshConversations();
         render(true);
       }) } }, h('span.knob'));
-    const waits = waitingAsks(state).length;
+    // 等你 N: the conversations waiting for the user, the same count the sidebar shows (some may have no card left: taken with 我去看).
+    // (Never fewer than the cards open here: a count that lags behind a card just handed over would hide it.)
+    const waits = Math.max(state.waiting ?? 0, waitingAsks(state).length);
     CF.app.setBar(h('div.topbar',
       h('div.title', '领航'),
       h('div.meta', state.enabled ? '在替你跟 ' + followed + ' 个对话' : '还没开始',

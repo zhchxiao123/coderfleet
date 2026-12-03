@@ -346,6 +346,9 @@ test('a dispatch in its own branch: worked and reviewed as 做完为止 was, rep
     // 轮到谁, said by the backend for the dispatch and for the task.
     assert.deepEqual([reviewed.dispatches[1].stand, reviewed.turn], [{ who: 'you', says: '自查通过，等你收下' }, { who: 'you', says: '自查通过，等你收下', label: '等你' }]);
     assert.equal(reviewed.dispatches[0].stand, undefined, 'none for a dispatch that has ended');
+    // The conversation says the same in its own list: the user's move, and why. One reading for the sidebar and 领航's count.
+    const listed = (await env.get('conversations')).body.find(item => item.id === dispatch.conversationId);
+    assert.deepEqual([listed.turn, listed.says], ['you', '做完了，等你收下']);
     assert.equal(reviewed.dispatches[1].job.review, 'pass');
     assert.equal(reviewed.standard, '- [x] 写好了\n- [x] 别的');
     const review = reviewed.progress.filter(item => /^自查：/.test(item.text));

@@ -14,9 +14,10 @@
   const folded = () => new Set(read(FOLDED_KEY, ['archived']));
   let olderAll = false;
 
-  /** Waiting for the user, unless 领航 follows it: then 领航 asks first, and it stays under 在跑. */
-  const isWaiting = item => Boolean(item.attention) && !item.lead;
-  const isRunning = item => Boolean(item.attention) || ['starting', 'running', 'queued'].includes(item.status) || item.job === 'working';
+  // 轮到谁, as the backend says it for every place (`turn`): `you` waits for the user, `ai` is at work (or 领航 is
+  // dealing with what it stopped on). The sections and the dot both go by it, so they cannot disagree.
+  const isWaiting = item => item.turn === 'you';
+  const isRunning = item => item.turn === 'ai';
 
   /**
    * The timeline's sections, in order, each conversation in exactly one: the first that takes it.
@@ -105,15 +106,9 @@
   };
 
   function meta(item) {
-    if (item.attention) return h('span.dot.waiting', { title: '等你确认' });
-    // A job (做完为止) shows its own state: blue working, amber waiting for you, green ready to review.
-    const jobDot = item.job && CF.job.dot(item.job);
-    if (jobDot) return jobDot;
-    // Followed and at work: what it stops on goes to 领航 first.
-    if (item.lead && ['starting', 'running'].includes(item.status)) return h('span.lead-tag.live', { title: '领航在跟' }, CF.icon('spark', 11), '在跟');
-    if (item.status === 'queued') return h('span.dot', { title: '在原服务里排队' });
-    if (['starting', 'running'].includes(item.status)) return h('span.dot.busy', { title: '进行中' });
-    if (item.status === 'failed') return h('span.dot.failed', { title: '失败' });
+    // Two dots only: amber, the next move is the user's; blue, it is at work. What exactly is in the tooltip.
+    if (item.turn === 'you') return h('span.dot.waiting', { title: '等你：' + (item.says || '有事要你定') });
+    if (item.turn === 'ai') return h('span.dot.busy', { title: item.says || '在做' });
     return h('span.meta', { title: CF.fullTime(item.updatedAt) }, CF.shortTime(item.updatedAt));
   }
 

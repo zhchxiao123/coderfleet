@@ -212,6 +212,8 @@ export interface LeadHost {
   // (`conversation` in place of an account: the task goes to that conversation, which goes on with it.)
   /** The 打法 a task can be sent out with: id, name, the kind of work it is for, what it means for the work. */
   readonly playbooks?: () => { id: string; name: string; when: string; says: string }[];
+  /** Every conversation whose next move is the user's (the same reading the sidebar shows), with what it waits for. */
+  readonly waitingForUser?: () => { id: string; name: string; projectId: string; says: string }[];
   /** 任务: the user's task board. 领航 creates tasks there, and reports on the ones handed to it; it never sets a status. */
   readonly tasks?: TaskBoard;
   /** The task a turn's branch work is held to: a card quoting it then shows the way to the task, not a criteria block. */
@@ -827,6 +829,14 @@ export class Lead {
   private handedOver(): Ask[] { return [...this.open.values(), ...this.mine.values()]; }
 
   /**
+   * The conversations 领航 has handed to the user, each with what waits there: a card not answered yet, or one the user
+   * took with 我去看 (theirs until that conversation moves on). 我知道了 only stops the reminders: it still waits.
+   */
+  public handed(): Map<string, string> {
+    return new Map(this.handedOver().map(ask => [ask.conversationId, WAITS[ask.kind].replace(/^等你 · /, '')] as const));
+  }
+
+  /**
    * 我知道了 applies to what only tells the user something, read from the real state: a failed turn, a job done and waiting to be
    * accepted, or a job whose turn failed. Its key names that one event, so a new turn (a new run, a message, another failure) shows again.
    * '' for what must be answered (approvals, questions, what a conversation asks), and without a card for anything but a failed turn.
@@ -880,7 +890,10 @@ export class Lead {
     const llm = this.host.llm();
     return {
       configured: configured(llm), model: llm.model, problem: llm.problem, ...this.host.models(), enabled: state.enabled, rules: state.rules, manual: state.manual,
-      waiting: [...this.open.values()].filter(ask => state.dismissed[ask.conversationId] !== ask.key).length, items: shown, ...this.watched(state),
+      // 等你 N: the conversations waiting for the user, one count for this page's bar, its strip and the sidebar. `waitingList` names them.
+      // A card about no conversation (建项目) waits too: it is counted beside them.
+      ...((list => list ? { waiting: list.length + [...this.open.values()].filter(ask => !list.some(item => item.id === ask.conversationId)).length, waitingList: list }
+        : { waiting: [...this.open.values()].filter(ask => state.dismissed[ask.conversationId] !== ask.key).length })(this.host.waitingForUser?.())), items: shown, ...this.watched(state),
       // What it is looking at right now ('' when idle).
       working: this.busy ? (this.busy.type === 'user' ? (this.items.some(item => item.id === this.busy?.key.slice(2) && item.type === 'user' && item.from === 'board') ? '安排一个任务' : '你的话') : this.conversationOf(this.busy)?.name ?? '') : null,
       // Its answer to the user as it is being written, and what it is looking at meanwhile.
@@ -905,12 +918,11 @@ export class Lead {
       const at = item.last?.finishedAt ?? '';
       const failed = item.status === 'failed' && at > state.since;
       if (!ask && !running && !failed) return [];
-      // Waved off with 我知道了: at rest with the others, until something newer happens there.
+      // (我知道了 stops the reminder, not the row: what waits is still shown as waiting.)
       const reminder = running && !ask ? '' : this.reminder(ask, item, state.since);
-      if (reminder && state.dismissed[item.id] === reminder) return [];
       const note = TOUCHED[this.touched.get(item.last?.id ?? '') ?? ''] ?? '';
       const row = (status: string, text: string, rank: number, extra: Record<string, unknown> = {}) => [{ rank, id: item.id, name: item.name, projectId: item.projectId, account: item.account, status, note: text, at: running ? '' : at,
-        ...(reminder ? { reminder } : {}), ...extra }];
+        ...(reminder && state.dismissed[item.id] !== reminder ? { reminder } : {}), ...extra }];
       if (ask) return row('waiting', WAITS[ask.kind], 0);
       // 停下 ends the turn going on there (`turn`, for turns/<turn>/cancel); asked already, it says so until the turn is over.
       const live = running ? liveTurns.findLast(turn => turn.conversationId === item.id) : undefined;
