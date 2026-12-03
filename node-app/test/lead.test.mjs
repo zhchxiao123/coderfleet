@@ -901,7 +901,7 @@ test('领航 reads every answer a turn ends on, and replies a few times in a row
     assert.match(ask.quote, /第3次：要的话我就接着做/);
     // The list of followed conversations says this one waits for the user.
     const waiting = (await env.get('lead')).body;
-    assert.deepEqual(waiting.watching.map(item => [item.id, item.projectId, item.status, item.note]), [[conversation, 'app', 'waiting', '等你 · 有事要你定']]);
+    assert.deepEqual(waiting.watching.map(item => [item.id, item.projectId, item.status, item.note]), [[conversation, 'app', 'waiting', '等你 · 它还在等']], 'the row says what the card asks, as the sidebar does');
     assert.equal(waiting.rest, 0);
     const turns = (await env.get('conversations/' + conversation + '/turns')).body;
     assert.deepEqual(turns.map(turn => turn.prompt), ['要的话我就做', '第1次：要的话我就接着做', '第2次：要的话我就接着做', '第3次：要的话我就接着做']);
