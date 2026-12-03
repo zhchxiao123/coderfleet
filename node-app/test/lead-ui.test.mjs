@@ -362,10 +362,14 @@ test('领航 keeps the draft when sending fails, leaves it alone for a hint chip
   shown.textarea.fire('keydown', { key: 'Enter' });
   await settle(); await settle();
   assert.equal(shown.textarea.value, '还没说完');
-  // A hint says only its words.
+  // While words wait in the box the hints are put away; once it is empty a hint says only its words.
+  assert.deepEqual(shown.container.all('lead-chip').map(chip => chip.hidden), [true, true]);
+  shown.type('');
+  assert.deepEqual(shown.container.all('lead-chip').map(chip => chip.hidden), [false, false]);
   shown.container.one('lead-chip').click();
   await settle(); await settle();
   assert.deepEqual(sent.filter(call => call[1] === 'lead/messages').map(call => call[2].text), ['还没说完', '现在都在忙什么']);
+  shown.type('还没说完');
   shown.container.connected = false;
   shown = visit();
   assert.equal(shown.textarea.value, '还没说完');
@@ -914,11 +918,14 @@ test('打字回它 turns the box to that card: it says which, sends the words to
   assert.equal(shown.composer.classList.contains('replying'), true);
   assert.equal(shown.textarea.value, '先都别动，我周一看');
   assert.equal(shown.send.textContent, '回它');
-  // A hint chip is always 领航's.
+  // With words in the box the hints are put away; with it empty a hint chip is still 领航's, and the box still answers the card.
+  assert.equal(shown.container.all('lead-chip')[0].hidden, true);
+  shown.type('');
   shown.container.all('lead-chip')[0].click();
   await settle();
   assert.deepEqual(sent, [['POST', 'lead/messages', { text: '现在都在忙什么' }]]);
   assert.equal(shown.composer.classList.contains('replying'), true);
+  shown.type('先都别动，我周一看');
   // Sent: to the card, once; the box is empty and 领航's again, and the answer stands in the thread under which card it answers.
   shown.textarea.fire('keydown', { key: 'Enter' });
   await settle();

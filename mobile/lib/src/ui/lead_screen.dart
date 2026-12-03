@@ -30,6 +30,10 @@ import 'turn_view.dart';
 /// Answers a card's server checks by these exact words (node-app/src/lead.ts).
 const leadAllow = '批准', leadDeny = '拒绝', leadAccept = '收下并合并', leadRetry = '让它重试', leadMine = '我去看';
 const _hints = ['现在都在忙什么', '你现在能自己定什么'];
+
+/// The box's hint while it talks to 领航; short enough for one line on a 320-point phone (the desktop's lead.js says the same).
+@visibleForTesting
+const leadPlaceholder = '交代事情，或回它的问题';
 // Each project keeps one colour on this page, so a line is placed at a glance.
 const _colours = [Color(0xFF3B82F6), Color(0xFFA855F7), Color(0xFF14B8A6), Color(0xFFF97316), Color(0xFFEC4899), Color(0xFF84CC16), Color(0xFFEAB308), Color(0xFF64748B)];
 
@@ -877,7 +881,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     // While 领航 is on a run and nothing is typed, the button stops it (as on the desktop); typed words are sent after the run.
     if (_stoppingRun != null && _stoppingRun != view.run) _stoppingRun = null;
     final run = content ? null : view.run;
-    return SafeArea(top: false, child: Padding(padding: const EdgeInsets.fromLTRB(10, 4, 10, 8), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return SafeArea(top: false, bottom: false, child: Padding(padding: composerPadding(context), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (notice != null)
         Container(margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: palette.amber.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
@@ -885,51 +889,57 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
               TextSpan(text: '${notice.$1}  ', style: const TextStyle(fontWeight: FontWeight.w600)),
               TextSpan(text: notice.$2),
             ]), style: TextStyle(color: palette.amber, fontSize: 13, height: 1.45))),
+      // The hints sit over the box, on their own line, only while the box is empty: from the first word or file on, the box has the page's width.
+      if (!content)
+        SizedBox(height: 36, child: ListView(key: const ValueKey('leadHints'), scrollDirection: Axis.horizontal, padding: const EdgeInsets.only(bottom: 6), children: [
+          for (final hint in _hints)
+            Padding(padding: const EdgeInsets.only(right: 6), child: GestureDetector(
+              onTap: ready ? () => say(hint) : null,
+              child: Container(height: 30, padding: const EdgeInsets.symmetric(horizontal: 11), alignment: Alignment.center,
+                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(15), border: Border.all(color: palette.line)),
+                  child: Text(hint, style: TextStyle(fontSize: 13, color: ready ? palette.text2 : palette.text3))),
+            )),
+        ])),
       Container(
-        padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+        padding: const EdgeInsets.all(6),
         decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(22),
             border: Border.all(color: target == null ? Colors.transparent : palette.amber, width: 1.5),
-            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.07), blurRadius: 20, offset: const Offset(0, 4))]),
+            // Cast upwards: below the box is the bottom of the page, nothing to lift it from.
+            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.07), blurRadius: 14, offset: const Offset(0, -2))]),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (target != null)
-            Row(children: [
-              Expanded(child: InkWell(
-                onTap: () => _openPanel(target.id), borderRadius: BorderRadius.circular(8),
-                child: Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(children: [
-                  Text('回复 ', style: TextStyle(color: palette.amber, fontSize: 12.5, fontWeight: FontWeight.w600)),
-                  _Dot(colour: _colour(target.projectId)), const SizedBox(width: 5),
-                  Expanded(child: Text.rich(TextSpan(children: [
-                    TextSpan(text: target.conversation, style: TextStyle(fontWeight: FontWeight.w600, color: palette.text)),
-                    TextSpan(text: '：${_clip(_saidOf(target), 60)}'),
-                  ]), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text2, fontSize: 12.5))),
-                ])),
-              )),
-              IconButton(icon: Icon(Icons.close, size: 16, color: palette.text3), tooltip: '不回这件了', visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints(minWidth: 30, minHeight: 30), padding: EdgeInsets.zero, onPressed: () => setState(() => _replyTo = '')),
-            ]),
-          if (!attachments.isEmpty) AttachmentRow(attachments: attachments),
-          ConstrainedBox(constraints: BoxConstraints(maxHeight: max(32, room * 0.4 - (attachments.isEmpty ? 0 : 68) - (target == null ? 0 : 30))), child: TextField(
-            controller: input, focusNode: inputFocus, minLines: 1, maxLines: 6, enabled: view.configured, textInputAction: TextInputAction.newline,
-            decoration: InputDecoration(
-              hintText: target == null ? '直接说就行：交代一件事，或者一句话回它问你的几件事…' : '回复「${target.conversation}」…',
-              border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, disabledBorder: InputBorder.none,
-              filled: false, contentPadding: EdgeInsets.symmetric(vertical: 6),
-            ),
-          )),
-          Row(children: [
+          if (target != null || !attachments.isEmpty)
+            Padding(padding: const EdgeInsets.fromLTRB(6, 0, 0, 0), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (target != null)
+                Row(children: [
+                  Expanded(child: InkWell(
+                    onTap: () => _openPanel(target.id), borderRadius: BorderRadius.circular(8),
+                    child: Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(children: [
+                      Text('回复 ', style: TextStyle(color: palette.amber, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                      _Dot(colour: _colour(target.projectId)), const SizedBox(width: 5),
+                      Expanded(child: Text.rich(TextSpan(children: [
+                        TextSpan(text: target.conversation, style: TextStyle(fontWeight: FontWeight.w600, color: palette.text)),
+                        TextSpan(text: '：${_clip(_saidOf(target), 60)}'),
+                      ]), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text2, fontSize: 12.5))),
+                    ])),
+                  )),
+                  IconButton(icon: Icon(Icons.close, size: 16, color: palette.text3), tooltip: '不回这件了', visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(minWidth: 30, minHeight: 30), padding: EdgeInsets.zero, onPressed: () => setState(() => _replyTo = '')),
+                ]),
+              if (!attachments.isEmpty) AttachmentRow(attachments: attachments),
+            ])),
+          // One line: the clip, the words, the button. The words grow upwards; both buttons stay on the last line.
+          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
             IconButton(icon: Icon(Icons.attach_file, color: palette.text2), tooltip: '添加附件', visualDensity: VisualDensity.compact,
                 onPressed: view.configured ? () => showAttachMenu(context, (from) => attachments.add(context, from, widget.attachmentSource)) : null),
-            const SizedBox(width: 2),
-            Expanded(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
-              for (final hint in _hints)
-                Padding(padding: const EdgeInsets.only(right: 6), child: GestureDetector(
-                  onTap: ready ? () => say(hint) : null,
-                  child: Container(height: 30, padding: const EdgeInsets.symmetric(horizontal: 10), alignment: Alignment.center,
-                      decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(15)),
-                      child: Text(hint, style: TextStyle(fontSize: 13, color: palette.text2))),
-                )),
-            ]))),
-            const SizedBox(width: 6),
+            Expanded(child: ConstrainedBox(constraints: BoxConstraints(maxHeight: max(32, room * 0.4 - (attachments.isEmpty ? 0 : 68) - (target == null ? 0 : 30))), child: TextField(
+              controller: input, focusNode: inputFocus, minLines: 1, maxLines: 6, enabled: view.configured, textInputAction: TextInputAction.newline,
+              decoration: InputDecoration(
+                hintText: target == null ? leadPlaceholder : '回复「${target.conversation}」…', hintMaxLines: 1,
+                border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, disabledBorder: InputBorder.none,
+                filled: false, contentPadding: const EdgeInsets.symmetric(vertical: 8),
+              ),
+            ))),
+            const SizedBox(width: 4),
             if (run != null)
               Tooltip(message: _stoppingRun != null ? '正在停止…' : '停止', child: Material(
                 color: palette.ink.withValues(alpha: _stoppingRun != null ? 0.45 : 1), shape: const CircleBorder(),

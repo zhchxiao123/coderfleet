@@ -274,7 +274,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final ready = project?.running ?? true;
     final uploading = attachments.uploading;
     final canSend = !sending && ready && !uploading && (input.text.trim().isNotEmpty || !attachments.isEmpty);
-    return SafeArea(top: false, child: Padding(padding: const EdgeInsets.fromLTRB(10, 4, 10, 8), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return SafeArea(top: false, bottom: false, child: Padding(padding: composerPadding(context), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (!ready)
         Container(margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: palette.amber.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
@@ -453,4 +453,13 @@ class _EarlierState extends State<_Earlier> {
 
   @override
   Widget build(BuildContext context) => const Padding(padding: EdgeInsets.symmetric(vertical: 16), child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator.adaptive(strokeWidth: 2))));
+}
+
+/// Around a message box at the foot of a page (领航's and a conversation's): 10 at the sides, 4 above. Below it nothing is added
+/// on top of the system's safe area, so the box sits right over the home indicator without covering it; a phone with no safe
+/// area there keeps 6, and over the keyboard the box is 4 from its top edge.
+EdgeInsets composerPadding(BuildContext context) {
+  final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
+  final safe = MediaQuery.paddingOf(context).bottom;
+  return EdgeInsets.fromLTRB(10, 4, 10, keyboard ? 4 : safe > 0 ? safe : 6);
 }

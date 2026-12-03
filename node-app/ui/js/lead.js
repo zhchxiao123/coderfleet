@@ -1126,9 +1126,11 @@
       if (globalThis.ResizeObserver) new ResizeObserver(([entry]) => inner.classList.toggle('narrow', entry.contentRect.width <= 560)).observe(inner);
       const notice = h('div.chat-notice');
       const watch = h('div.lead-watch-host');
-      const PLACEHOLDER = '直接说就行：交代一件事，或者一句话回它问你的几件事…';
+      // The phone says the same (lead_screen.dart leadPlaceholder); short enough for one line on a 320-point phone.
+      const PLACEHOLDER = '交代事情，或回它的问题';
       const textarea = h('textarea', { rows: 1, placeholder: PLACEHOLDER, 'aria-label': '给领航的话' });
       const sendButton = h('button.send', { title: '发送', disabled: true }, CF.icon('send', 16));
+      const chips = HINTS.map(said => h('button.lead-chip', { on: { click: () => void send(said) } }, said));
       const hint = h('span.hint', 'Enter 发送');
       const replyRow = h('div.lead-replying', { hidden: true });
       let replying = null;
@@ -1142,6 +1144,8 @@
         if (sendButton.dataset.stopping && sendButton.dataset.stopping !== run) delete sendButton.dataset.stopping;
         const content = Boolean(textarea.value.trim()) || attach.count() > 0;
         const stopping = Boolean(run) && !content;
+        // The hints show only while the box is empty, as on the phone: from the first word or file on, the bar is the box's.
+        for (const chip of chips) chip.hidden = content;
         const target = replyTarget();
         if (replying !== (target?.id ?? '')) {
           replying = target?.id ?? '';
@@ -1206,7 +1210,7 @@
       });
       sendButton.addEventListener('click', () => void (sendButton.classList.contains('stop') ? stop() : send()));
       const composer = h('div.composer', { on: attach.drop }, replyRow, attach.row, textarea, attach.input,
-        h('div.composer-bar', attachButton, HINTS.map(hint => h('button.lead-chip', { on: { click: () => void send(hint) } }, hint)), hint, sendButton));
+        h('div.composer-bar', attachButton, chips, hint, sendButton));
       const mask = h('div.lead-mask', { hidden: true, on: { click: () => closeDrawer() } });
       const drawerNode = h('aside.lead-drawer', { hidden: true, role: 'dialog', 'aria-label': '卡片详情', tabindex: '-1' });
       host = h('div.chat.lead-chat', { on: { keydown: event => {

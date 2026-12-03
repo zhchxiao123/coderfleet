@@ -271,7 +271,7 @@ void main() {
     expect(posts(backend, 'lead/messages'), isEmpty);
     // One answer per card: the box is 领航's again, and nothing waits.
     expect(settled('你说', '写到 docs/lead.md'), findsOneWidget);
-    expect(find.widgetWithText(TextField, '直接说就行：交代一件事，或者一句话回它问你的几件事…'), findsOneWidget);
+    expect(find.widgetWithText(TextField, leadPlaceholder), findsOneWidget);
     expect(find.text('回它'), findsNothing);
     expect(find.text('没有等你的'), findsOneWidget);
     // The answer is said on the card's line: no row of the user's is added for it.
@@ -625,7 +625,7 @@ void main() {
 
   testWidgets('the box and the hints say something to 领航', (tester) async {
     final (backend, _) = await openLead(tester);
-    final box = find.widgetWithText(TextField, '直接说就行：交代一件事，或者一句话回它问你的几件事…');
+    final box = find.widgetWithText(TextField, leadPlaceholder);
     await tester.enterText(box, '先别合并 reminis');
     await tester.pump();
     await tester.tap(find.byTooltip('发送'));
@@ -822,7 +822,7 @@ void main() {
     expect(find.byTooltip('发送'), findsNothing);
     expect(find.text('领航在读对话「修登录页」…'), findsOneWidget);
     // Typed words are sent after the run: the button sends again.
-    final box = find.widgetWithText(TextField, '直接说就行：交代一件事，或者一句话回它问你的几件事…');
+    final box = find.widgetWithText(TextField, leadPlaceholder);
     await tester.enterText(box, '先别合并');
     await tester.pump();
     expect(find.byTooltip('停止'), findsNothing);
@@ -958,7 +958,7 @@ void main() {
     expect(uploads.last['bytes'], utf8.encode('error: 401'));
     expect(backend.requests.where((item) => item['path'].toString().startsWith('projects/')), isEmpty);
     // Files alone can be sent; here with words.
-    await tester.enterText(find.widgetWithText(TextField, '直接说就行：交代一件事，或者一句话回它问你的几件事…'), '看看这个报错');
+    await tester.enterText(find.widgetWithText(TextField, leadPlaceholder), '看看这个报错');
     await tester.pump();
     await tester.tap(find.byTooltip('发送'));
     await settle(tester);
@@ -970,14 +970,12 @@ void main() {
     expect(find.text('日志.txt'), findsOneWidget);
     expect(find.byTooltip('发送'), findsOneWidget);
 
-    // A hint says only its words, never the files waiting in the box.
+    // While files wait in the box the hints are put away (the box has the width), so a hint never goes out with them.
     await tester.tap(find.byTooltip('添加附件'));
     await settle(tester, 2);
     await tester.tap(find.text('选择文件'));
     await settle(tester, 3);
-    await tester.tap(find.text('你现在能自己定什么'));
-    await settle(tester);
-    expect(backend.requests.lastWhere((item) => item['path'] == 'lead/messages')['body'], {'text': '你现在能自己定什么'});
+    expect(find.text('你现在能自己定什么'), findsNothing);
     feed.dispose();
     await teardown(tester);
   });
@@ -997,6 +995,40 @@ void main() {
     tester.view.padding = FakeViewPadding(top: top * 3, bottom: height > 0 ? 0 : bottom * 3);
     await settle(tester, 3);
   }
+
+  testWidgets('the box is one line on a narrow phone: hints over it only while it is empty, the box right on the safe area and close over the keyboard', (tester) async {
+    phone(tester, 320, 568, top: 20, bottom: 34);
+    final backend = FakeBackend();
+    backend.seedLead();
+    await pumpApp(tester, backend);
+    await tester.tap(find.byTooltip('领航'));
+    await settle(tester);
+    final box = find.widgetWithText(TextField, leadPlaceholder);
+    expect(tester.takeException(), isNull);
+    // Empty: the hints are on their own line above the box, the hint is one line, the clip and the button sit beside the words.
+    final hints = find.byKey(const ValueKey('leadHints'));
+    expect(hints, findsOneWidget);
+    expect(tester.getRect(hints).bottom, lessThanOrEqualTo(tester.getRect(box).top));
+    expect(tester.getRect(box).height, lessThan(48));
+    expect((tester.getRect(find.byTooltip('添加附件')).center.dy - tester.getRect(find.byTooltip('发送')).center.dy).abs(), lessThan(4));
+    // Nothing between the box and the safe area: the box's foot (its 6 of padding under the button) is 34 from the screen's.
+    expect(tester.getRect(find.byTooltip('发送')).bottom, moreOrLessEquals(568 - 34 - 6 - 1.5, epsilon: 1));
+
+    // Typed: the hints go, the words get the box; cleared, they come back.
+    await tester.enterText(box, '帮我看看 api 那个对话');
+    await tester.pump();
+    expect(hints, findsNothing);
+    await tester.enterText(box, '');
+    await tester.pump();
+    expect(hints, findsOneWidget);
+
+    // Over the keyboard the box is 4 from its top edge.
+    await tester.enterText(box, '帮我看看');
+    await keyboard(tester, 260, top: 20, bottom: 34);
+    expect(tester.takeException(), isNull);
+    expect(tester.getRect(find.byTooltip('发送')).bottom, moreOrLessEquals(568 - 260 - 4 - 6 - 1.5, epsilon: 1));
+    await teardown(tester);
+  });
 
   testWidgets('with the keyboard up the followed list folds to its line and the box with its button stays whole above it; it comes back as it was', (tester) async {
     phone(tester, 390, 844);
