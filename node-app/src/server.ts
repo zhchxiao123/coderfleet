@@ -1234,7 +1234,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       event = job.task ? { seen, by: reviewer, report: '' } : { seen, by: reviewer, report: '复审通过：验收标准逐条核对过了。等你收下（合并）或丢弃。',
         ticks: criteria(jobTurns(job)).filter(item => item.state === 'done').map(item => item.text) };
     } else if (job.state === 'review') event = { seen, by: author, report: '做完了，复审' + (job.review?.verdict === 'failed' ? '没能进行' : '没给出结论') + '，等你看过再收下或丢弃。' };
-    else if (job.state === 'waiting') event = { seen, by: author, report: (WAIT_REASON[job.reason ?? ''] ?? '停下来等你') + (job.error ? '：' + job.error.slice(0, 300) : '') };
+    else if (job.state === 'waiting') event = { seen, by: author, report: (WAIT_REASON[job.reason ?? ''] ?? '停下来等你') + ((why => why ? '：' + why.slice(0, 300) : '')(job.reason === 'merge' ? job.mergeError ?? '' : job.error ?? '')) };
     else if (job.phase === 'reviewing') event = { seen, by: author, report: '说做完了，正在复审。' };
     else if (job.accepting) event = { seen, by: author, report: job.task?.from ? '核对通过，正在合进集成分支 ' + job.task.from.branch + '。' : '你收下了，正在合并。' };
     else if (job.review?.verdict === 'changes' && (job.round ?? 0) > 0) event = { seen, by: reviewer, report: job.task ? '' : '复审：还要改，已经发回去接着改（第 ' + job.round + ' 轮）。' };

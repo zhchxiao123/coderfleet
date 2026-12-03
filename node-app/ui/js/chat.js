@@ -1163,7 +1163,7 @@
       };
       // The job card over the top-right corner, and the button that brings it back once folded.
       const chatColumn = h('div.chat');
-      const jobButton = h('button.btn.ghost.small.job-button', { hidden: true, title: '这件事的进度', on: { click: () => current.jobCard?.toggle() } }, CF.icon('check', 14), '进度');
+      const jobButton = h('button.btn.ghost.small.job-button', { hidden: true, title: '这件事的进度', on: { click: () => (current.job?.task ? CF.app.go({ name: 'tasks', taskId: current.job.task.id }) : current.jobCard?.toggle()) } }, CF.icon('check', 14), '进度');
       const mountJob = () => {
         if (current.jobCard || !current.conversationId) return;
         current.jobCard = CF.job.mount(chatColumn, current.conversationId, {
@@ -1181,7 +1181,7 @@
           summary: (job, changes, open) => {
             jobButton.classList.toggle('on', open);
             jobButton.setAttribute('aria-expanded', String(open));
-            if (job) jobButton.replaceChildren(...CF.job.summary(job, changes).filter(Boolean));
+            if (job) { jobButton.replaceChildren(...CF.job.summary(job, changes).filter(Boolean)); jobButton.title = job.task ? '打开任务「' + job.task.title + '」：进度、改动和收下都在那里' : '这件事的进度'; }
           },
           say: async text => { textarea.value = text; updateComposer(); await send(); },
         });

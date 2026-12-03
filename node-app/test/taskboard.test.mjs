@@ -959,3 +959,9 @@ test('自动往下做: tickets go out as they become free, each is merged into t
     assert.match(landed.log.at(-2).what, /收下了：集成分支 cf\/spec-[a-f0-9]{12} 合并回 main 了/);
   } finally { await env.close(); await llm.close(); }
 });
+
+test('轮到谁 for work told to merge that stopped without it merged: the user\'s move, not a merge going on', () => {
+  const account = { state: 'running', target: { kind: 'account', project: 'web', account: 'codex-a' } };
+  assert.deepEqual(standOf(account, { state: 'waiting', reason: 'merge', accepting: true }, true), { who: 'you', says: '收下了，还没合并好，等你看' });
+  assert.deepEqual(standOf(account, { state: 'working', accepting: true }, true), { who: 'ai', says: '正在合并' });
+});
