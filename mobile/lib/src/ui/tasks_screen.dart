@@ -543,6 +543,18 @@ class _TaskScreenState extends State<TaskScreen> {
     unawaited(feed.refresh());
   }
 
+  Future<void> _dropIntegration(Task task) async {
+    final sure = await showDialog<bool>(context: context, builder: (dialog) => AlertDialog(
+          title: const Text('丢掉这份规格的全部改动？'),
+          content: Text('集成分支 ${task.integration} 会删掉，合进去的每张票的改动都找不回来。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('取消')),
+            TextButton(onPressed: () => Navigator.pop(dialog, true), child: Text('丢弃', style: TextStyle(color: dialog.palette.red))),
+          ],
+        ));
+    if (sure == true && mounted) await _run(() => client.discardIntegration(task.id));
+  }
+
   /// Picks the task's parent (one, or none), or toggles one of the tasks it waits for.
   Future<void> _links(Task task, {required bool parent}) async {
     final waits = [for (final item in task.blockers) item.id];
@@ -698,6 +710,23 @@ class _TaskScreenState extends State<TaskScreen> {
                 Padding(padding: const EdgeInsets.only(left: 8), child: StatusPill(child.status)),
               ])),
             ),
+          // 自动往下做: the backend picks the next free ticket, 领航 arranges it, a checked one is merged into the integration branch.
+          // (Its own Material: the card around it is a coloured box, which would hide the tile's ink.)
+          Material(type: MaterialType.transparency, child: SwitchListTile.adaptive(
+            key: const ValueKey('auto'), value: task.auto, contentPadding: EdgeInsets.zero, dense: true,
+            onChanged: (on) => _run(() => client.setTaskAuto(task.id, on: on)),
+            title: Text('自动往下做', style: TextStyle(fontSize: 15, color: palette.text)),
+            subtitle: Text('没被挡着的自动交给领航安排，核对通过先合进集成分支，全部做完你只收一次', style: small),
+          )),
+          if (task.integration.isNotEmpty) ...[
+            Text(task.landing ? '都做完了，等你收下' : '核对通过的任务先合到集成分支 ${task.integration}',
+                style: TextStyle(fontSize: 13.5, fontWeight: task.landing ? FontWeight.w600 : FontWeight.w400, color: task.landing ? palette.amber : palette.text2)),
+            if (task.landing) Padding(padding: const EdgeInsets.only(top: 6), child: Row(children: [
+              OutlinedButton(onPressed: () => _run(() => client.acceptIntegration(task.id)), child: const Text('收下（合并）')),
+              const SizedBox(width: 8),
+              TextButton(onPressed: () => _dropIntegration(task), child: Text('丢弃', style: TextStyle(color: palette.red))),
+            ])),
+          ],
         ])),
       ],
       _Heading('目标', action: _EditButton(onTap: () => _editText(task, 'goal'))),

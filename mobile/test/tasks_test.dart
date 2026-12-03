@@ -551,6 +551,32 @@ void main() {
     // Its parent lists it, and says it is still in the way of nothing or blocked.
     final view = Task.fromJson((await backend.taskJson(spec['id'] as String)));
     expect([for (final child in view.children) (child.title, child.blocked)], [('写周报模板', true)]);
+
+    // The spec's own page: 自动往下做, and once every task under it has ended, its integration branch to take in or throw away.
+    await tester.pageBack();
+    await settle(tester, 3);
+    await openTask(tester, backend, '设置页加代理开关');
+    final specPath = 'taskboard/${spec['id']}';
+    await tester.ensureVisible(find.byKey(const ValueKey('auto')));
+    expect(tester.widget<SwitchListTile>(find.byKey(const ValueKey('auto'))).value, isFalse);
+    await tester.tap(find.byKey(const ValueKey('auto')));
+    await settle(tester, 3);
+    expect(calls(backend, 'PUT', specPath).last['body'], {'auto': true});
+    expect(tester.widget<SwitchListTile>(find.byKey(const ValueKey('auto'))).value, isTrue);
+    spec['integration'] = {'project': 'coderfleet', 'branch': 'cf/spec-1', 'directory': '/w', 'base': 'abc', 'baseBranch': 'main'};
+    await tester.pump(const Duration(seconds: 16));
+    await settle(tester, 3);
+    expect(find.text('核对通过的任务先合到集成分支 cf/spec-1'), findsOneWidget);
+    expect(find.text('收下（合并）'), findsNothing);
+    task['status'] = 'done';
+    await tester.pump(const Duration(seconds: 16));
+    await settle(tester, 3);
+    expect(find.text('都做完了，等你收下'), findsOneWidget);
+    await tester.ensureVisible(find.text('收下（合并）'));
+    await tester.tap(find.text('收下（合并）'));
+    await settle(tester, 3);
+    expect(calls(backend, 'POST', '$specPath/integration/accept'), hasLength(1));
+    expect(find.text('都做完了，等你收下'), findsNothing);
     await teardown(tester);
   });
 

@@ -122,6 +122,7 @@ function backend({ many = false, times = false } = {}) {
     ['POST', /^taskboard\/(\w+)\/check$/, (body, id) => find(id)],
     // Like the backend: work started in a conversation turns a task still 待开始 into 进行中 (领航 being told is not a start).
     ['POST', /^taskboard\/(\w+)\/dispatch$/, (body, id) => { const item = find(id); if (body.target.kind !== 'lead' && item.status === 'todo') item.status = 'doing'; return item; }],
+    ['GET', /^taskboard\/(\w+)\/integration\/changes$/, () => ({ files: [{ path: 'a.ts', added: 5, removed: 2, status: 'modified' }], added: 5, removed: 2 })],
     ['GET', /^taskboard\/(\w+)\/dispatches\/(\w+)\/changes$/, () => ({ files: [
       { path: 'src/port.ts', added: 4, removed: 0, status: 'added' }, { path: 'src/server.ts', added: 2, removed: 1, status: 'modified' }, { path: 'README.md', added: 1, removed: 0, status: 'modified' }], added: 7, removed: 1 })],
     ['POST', /^taskboard\/(\w+)\/dispatches\/(\w+)\/accept$/, (body, id, dispatch) => {
@@ -853,7 +854,7 @@ function checkLinks() {
     const at = minutes => new Date(Date.now() - minutes * 60000).toISOString();
     const base = { project: 'p', goal: '', standard: '', checked: { done: 0, all: 0 }, dispatches: [], progress: [], log: [{ at: at(9), by: '你', what: '建了任务' }], createdAt: at(9), updatedAt: at(1) };
     window.BOARD.tasks.unshift(
-      { ...base, id: 'aaaaaaaaaa50', title: '提速', status: 'doing', children: [
+      { ...base, id: 'aaaaaaaaaa50', title: '提速', status: 'doing', auto: true, integration: { project: 'p', branch: 'cf/spec-aaaaaaaaaa50', directory: '/w', base: 'abc', baseBranch: 'main' }, children: [
         { id: 'aaaaaaaaaa51', title: '加缓存', status: 'done', blocked: false, checked: { done: 2, all: 2 } },
         { id: 'aaaaaaaaaa52', title: '删旧路径', status: 'todo', blocked: true, checked: { done: 0, all: 1 } }] },
       { ...base, id: 'aaaaaaaaaa51', title: '加缓存', status: 'done', parent: 'aaaaaaaaaa50', parentTitle: '提速' },
@@ -866,6 +867,12 @@ function checkLinks() {
     row('aaaaaaaaaa50').click();
     await until(() => $('.tb-card.children:not([hidden]) .tb-kid'), 'the spec');
     result.kids = [$('.tb-card.children .tb-note').textContent, ...$$('.tb-kid').map(node => node.textContent)];
+    // 自动往下做 is on; its integration branch is said, with nothing to take in while a ticket is still open.
+    await until(() => $('.tb-integration .tb-note'), 'integration changes');
+    result.auto = [$('.tb-auto input').checked, $('.tb-integration').textContent, $$('.tb-integration .btn').length];
+    $('.tb-auto input').click();
+    await until(() => window.CALLS.some(call => call.method === 'PUT'), 'auto saved');
+    result.autoSaved = window.CALLS.find(call => call.method === 'PUT').body;
     result.blockedRow = row('aaaaaaaaaa52').querySelector('.tb-turn.blocked')?.textContent;
     // A ticket of it opens from the list of tickets; its meta says what it is part of and what it waits for.
     $$('.tb-kid')[1].click();
@@ -878,7 +885,7 @@ function checkLinks() {
     await until(() => item('迁移调用方') || item('加缓存'), 'picker');
     result.picked = $$('.picker-item.selected').map(node => node.textContent);
     item('加缓存').click();
-    await until(() => writes().length === 1, 'blockers saved');
+    await until(() => writes().length === 2, 'blockers saved');
     // Dispatching it asks first, and goes with `force` once the user says so.
     $('.tb-card.dispatches .btn').click();
     const sheet = await until(() => $('dialog.sheet[open]'), 'dispatch sheet');
@@ -887,7 +894,7 @@ function checkLinks() {
     const ask = await until(() => $$('dialog.sheet[open]').find(node => node.textContent.includes('它还被挡着')), 'confirm');
     result.ask = ask.querySelector('p').textContent;
     [...ask.querySelectorAll('.btn')].find(node => node.textContent === '仍然派').click();
-    await until(() => writes().length === 2, 'dispatched');
+    await until(() => writes().length === 3, 'dispatched');
     result.writes = writes();
   })().catch(error => { result.crash = String(error && error.stack || error); }).finally(() => {
     document.getElementById('result').textContent = JSON.stringify(result);
@@ -898,9 +905,11 @@ test('任务 page: a spec lists its tickets, a ticket says what it is part of an
   const result = drive(checkLinks, {});
   assert.deepEqual(result.kids, ['1 / 2 结束', '加缓存2/2结束', '删旧路径被挡着0/1待开始']);
   assert.equal(result.blockedRow, '被挡着');
+  assert.deepEqual(result.auto, [true, '核对通过的任务先合到集成分支，全部做完你收一次cf/spec-aaaaaaaaaa50改了 1 个文件 +5 −2', 0]);
+  assert.deepEqual(result.autoSaved, { auto: false });
   assert.deepEqual(result.meta, ['属于：提速', '被挡着：要等 迁移调用方', '迁移调用方、加缓存（已结束）', true]);
   assert.equal(result.picked.length, 2);
   assert.equal(result.ask, '要等这些任务结束：「迁移调用方」。现在就派？');
   assert.deepEqual(result.writes.map(call => [call.method, call.path, call.body.blockedBy ?? call.body.parent ?? call.body.force]),
-    [['PUT', 'taskboard/aaaaaaaaaa52', ['aaaaaaaaaa53']], ['POST', 'taskboard/aaaaaaaaaa52/dispatch', true]]);
+    [['PUT', 'taskboard/aaaaaaaaaa50', undefined], ['PUT', 'taskboard/aaaaaaaaaa52', ['aaaaaaaaaa53']], ['POST', 'taskboard/aaaaaaaaaa52/dispatch', true]]);
 });

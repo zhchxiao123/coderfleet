@@ -191,7 +191,7 @@ class TaskNote {
 class Task {
   Task({required this.id, required this.title, required this.project, required this.status, required this.goal, required this.standard,
       required this.done, required this.all, required this.dispatches, required this.progress, required this.log, required this.createdAt, required this.updatedAt, this.fromLead = false, this.fromSchedule = false, this.scheduleId = '', this.turn = '', this.turnWho = '',
-      this.parent = '', this.parentTitle = '', this.blocked = false, this.blockers = const [], this.children = const []});
+      this.parent = '', this.parentTitle = '', this.blocked = false, this.blockers = const [], this.children = const [], this.auto = false, this.landing = false, this.integration = '', this.integrationBase = ''});
   factory Task.fromJson(Map<String, dynamic> json) {
     final checked = asMap(json['checked']);
     return Task(
@@ -203,6 +203,8 @@ class Task {
       createdAt: _time(json['createdAt']), updatedAt: _time(json['updatedAt']), fromLead: json['source'] == 'lead', fromSchedule: json['source'] == 'schedule', scheduleId: _text(json['scheduleId']),
       turn: json['turn'] is Map ? _text(asMap(json['turn'])['label']) : '', turnWho: json['turn'] is Map ? _text(asMap(json['turn'])['who']) : '',
       parent: _text(json['parent']), parentTitle: _text(json['parentTitle']), blocked: json['blocked'] == true,
+      auto: json['auto'] == true, landing: json['landing'] == true,
+      integration: json['integration'] is Map ? _text(asMap(json['integration'])['branch']) : '', integrationBase: json['integration'] is Map ? _text(asMap(json['integration'])['baseBranch']) : '',
       blockers: parseList(json['blockers'], (item) => (id: _text(item['id']), title: _text(item['title']), done: _text(item['status']) == 'done')),
       children: parseList(json['children'], (item) => (id: _text(item['id']), title: _text(item['title']), status: TaskStatus.parse(_text(item['status'])), blocked: item['blocked'] == true,
           done: _int(asMap(item['checked'])['done']), all: _int(asMap(item['checked'])['all']))),
@@ -230,6 +232,10 @@ class Task {
   final List<({String id, String title, bool done})> blockers;
   /// The tasks under it, in the backend's order.
   final List<({String id, String title, TaskStatus status, bool blocked, int done, int all})> children;
+  /// 自动往下做 is on (a task with tasks under it); [integration]: its integration branch ('' when none yet), cut from
+  /// [integrationBase]; [landing]: every task under it has ended and the branch waits to be taken in.
+  final bool auto, landing;
+  final String integration, integrationBase;
   /// The line that says what it waits for.
   String get waits {
     final open = blockers.where((item) => !item.done).map((item) => item.title).join('、');

@@ -317,6 +317,13 @@ class BackendClient {
   /// 丢弃: throws a branch dispatch's work away and deletes its branch.
   Future<Task> discardDispatch(String id, String dispatchId) async => Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatches/$dispatchId/discard')));
 
+  /// 自动往下做 of a task with tasks under it: on or off.
+  Future<Task> setTaskAuto(String id, {required bool on}) async => Task.fromJson(asMap(await _call('PUT', 'taskboard/$id', body: {'auto': on})));
+
+  /// A spec's integration branch: 收下 merges it back where it started (409 when it cannot now), 丢弃 throws all of it away.
+  Future<Task> acceptIntegration(String id) async => Task.fromJson(asMap(await _call('POST', 'taskboard/$id/integration/accept', timeout: const Duration(minutes: 2))));
+  Future<Task> discardIntegration(String id) async => Task.fromJson(asMap(await _call('POST', 'taskboard/$id/integration/discard')));
+
   Future<Task> recallDispatch(String id, String dispatchId) async => Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatches/$dispatchId/recall')));
 
   /// Only a task that ended (结束) can be deleted.

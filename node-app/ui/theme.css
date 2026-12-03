@@ -1630,6 +1630,11 @@ input[type=time], input[type=number] {
 .tb-turn.you { color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); font-weight: 600; }
 .tb-turn.blocked { color: var(--text-3); background: none; box-shadow: inset 0 0 0 1px var(--line-strong); }
 .tb-wait.blocked { color: var(--amber); }
+.tb-auto { font-size: 12.5px; color: var(--text-2); gap: 6px; }
+.tb-integration { margin-top: 8px; padding: 10px 8px 2px; border-top: 1px solid var(--line); font-size: 13px; color: var(--text-2); }
+.tb-integration.landing .tb-integration-line { color: var(--amber); font-weight: 600; }
+.tb-integration-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tb-integration code { font-size: 12px; font-weight: 400; color: var(--text-3); }
 .tb-kid { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 8px; border: 0; border-radius: 7px; background: none; text-align: left; font-size: 13px; color: var(--text); }
 .tb-kid:hover { background: var(--hover); }
 .tb-kid.done .tb-kid-title { color: var(--text-3); }

@@ -387,6 +387,12 @@ class FakeBackend {
         _settleTask(task);
         _logTask(task, accept ? '收下了' : '丢弃了');
         return _json(_taskView(task));
+      case ('POST', ['taskboard', final id, 'integration', final action]) when tasks != null && (action == 'accept' || action == 'discard'):
+        final task = _task(id)!;
+        task.remove('integration');
+        if (action == 'accept') task['status'] = 'done';
+        _logTask(task, action == 'accept' ? '收下了集成分支' : '丢弃了集成分支');
+        return _json(_taskView(task));
       case ('DELETE', ['taskboard', final id]) when tasks != null:
         final task = _task(id);
         if (task?['status'] != 'done') return _json({'error': '先把状态改成「结束」再删除'}, 409);
@@ -485,6 +491,7 @@ class FakeBackend {
     return {...task, 'checked': {'done': boxes.where((match) => match[2] != ' ').length, 'all': boxes.length},
       if (other(task['parent']) case final parent?) 'parentTitle': parent['title'],
       if (children.isNotEmpty) 'children': children,
+      if (task['integration'] != null && children.isNotEmpty && children.every((item) => item['status'] == 'done')) 'landing': true,
       if (blockers.isNotEmpty) ...{'blockers': blockers, 'blocked': blockers.any((item) => item['status'] != 'done')},
       if (waits != null && task['status'] != 'done') 'turn': {...waits, 'label': '等你'}};
   }

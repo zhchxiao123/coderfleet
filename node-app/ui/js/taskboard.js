@@ -480,10 +480,15 @@
     const kids = task.children || [];
     detail.children.hidden = !kids.length;
     detail.children.replaceChildren(...(kids.length ? [
-      h('div.tb-card-head', h('h3', '它下面的任务'), h('span.spacer'), h('span.tb-note', kids.filter(item => item.status === 'done').length + ' / ' + kids.length + ' 结束')),
+      h('div.tb-card-head', h('h3', '它下面的任务'), h('span.tb-note', kids.filter(item => item.status === 'done').length + ' / ' + kids.length + ' 结束'), h('span.spacer'),
+        // 自动往下做: the backend picks the next free ticket, 领航 arranges it, and a checked one is merged into the integration branch.
+        h('label.check.tb-auto', { title: '没被挡着的任务会自动交给领航安排，同时最多 2 张；核对通过后先合进这份规格的集成分支，全部做完你只收一次' },
+          h('input', { type: 'checkbox', checked: Boolean(task.auto), on: { change: event => { const on = event.currentTarget.checked; void act(null, () => CF.api('PUT', 'taskboard/' + task.id, { auto: on })); } } }),
+          h('span', '自动往下做'))),
       h('div.tb-card-body', kids.map(item => h('button.tb-kid.' + item.status, { dataset: { id: item.id }, on: { click: () => goTask(item.id) } },
         h('span.tb-kid-title', item.title), item.blocked ? h('span.tb-turn.blocked', '被挡着') : null,
         item.checked.all ? h('span.tb-prog', item.checked.done + '/' + item.checked.all) : null, h('span.tb-row-st.' + item.status, STATUS[item.status])))),
+      integrationRow(task),
     ] : []));
     detail.meta.replaceChildren(projectButton, parentButton, waitButton,
       h('span', { title: '建于 ' + CF.fullTime(task.createdAt) + '，更新于 ' + CF.fullTime(task.updatedAt) }, '建于 ' + when(task.createdAt) + ' · 更新于 ' + when(task.updatedAt)),
@@ -533,6 +538,30 @@
   }
 
   /** 放到哪个项目: 无项目, then every project in the backend's order. Never changes the list's filter. */
+  /** What each spec's integration branch holds, fetched once per change of the spec. */
+  const landed = new Map();
+  /** A spec's integration branch: where its checked tickets are merged; once all have ended, 收下 (merge it back) or 丢弃. */
+  function integrationRow(task) {
+    if (!task.integration) return null;
+    const key = task.id + '|' + task.updatedAt;
+    const known = landed.get(task.id);
+    if (known?.key !== key) {
+      landed.set(task.id, { key, changes: known?.changes ?? null });
+      CF.get('taskboard/' + task.id + '/integration/changes').then(changes => { if (landed.get(task.id)?.key === key) { landed.set(task.id, { key, changes }); renderDetail(); } }).catch(() => undefined);
+    }
+    const changes = landed.get(task.id)?.changes;
+    const summary = changes ? '改了 ' + changes.files.length + ' 个文件 +' + changes.added + ' −' + changes.removed : '';
+    const path = 'taskboard/' + task.id + '/integration/';
+    const accept = h('button.btn.primary.small', { on: { click: () => void act(accept, async () => { await CF.api('POST', path + 'accept'); CF.toast('收下了，合并回 ' + (task.integration.baseBranch || '原来的分支')); }) } }, '收下（合并）');
+    const discard = h('button.btn.small.danger-text', { on: { click: async () => {
+      if (!await CF.confirm('丢掉这份规格的全部改动？', '集成分支 ' + task.integration.branch + ' 会删掉，合进去的每张票的改动都找不回来。', { danger: true, label: '丢弃' })) return;
+      void act(discard, () => CF.api('POST', path + 'discard'));
+    } } }, '丢弃');
+    return h('div.tb-integration' + (task.landing ? '.landing' : ''),
+      h('div.tb-integration-line', task.landing ? '都做完了，等你收下' : '核对通过的任务先合到集成分支，全部做完你收一次', h('code', task.integration.branch), summary ? h('span.tb-note', summary) : null),
+      task.landing ? h('div.tb-drow-acts', accept, discard) : null);
+  }
+
   const clipTitle = value => (value.length > 16 ? value.slice(0, 16) + '…' : value);
   /** Picks the task's parent (one, or none) or toggles one of the tasks it waits for; the backend refuses what would go in a circle. */
   function linkPicker(anchor, field) {
