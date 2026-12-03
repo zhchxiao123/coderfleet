@@ -93,7 +93,9 @@ export interface Job {
    * Branch work a task dispatched: its criteria are that task's 验收标准 (kept on the task board, ticked there by the
    * author and checked there by the reviewer), not a ```标准 block of the conversation. Absent on older jobs.
    */
-  readonly task?: { readonly id: string; readonly dispatch: string; readonly title: string; /** `false`: its 打法 asks for no independent check, the work goes straight to the user. */ readonly review?: boolean };
+  readonly task?: { readonly id: string; readonly dispatch: string; readonly title: string; /** `false`: its 打法 asks for no independent check, the work goes straight to the user. */ readonly review?: boolean;
+    /** Its spec works on an integration branch: this work starts from that branch (checked out in `directory`) and is merged back into it, not into the project's own. */
+    readonly from?: { readonly branch: string; readonly directory: string } };
   /** Task-held work that changed nothing: its report, handed to the task instead of a merge (`deliver`). */
   readonly delivered?: string;
   readonly createdAt: string;
@@ -275,6 +277,7 @@ export function acceptPrompt(job: Job): string {
   return [
     '我收下这件事了，请把改动合并回去。前面「不要合并」的要求到此为止，其余照旧。',
     '- 先把工作目录 ' + job.directory + ' 里还没提交的改动提交到分支 ' + job.branch + '。',
+    ...(job.task?.from ? ['- 这件活属于一份规格，合并到规格的集成分支 ' + job.task.from.branch + '：它检出在 ' + job.task.from.directory + '，就在那个目录里合并，不要合并到别的分支。'] : []),
     '- 合并到哪个分支由你判断：这个分支是从 ' + ROOT + (job.baseBranch ? ' 的 ' + job.baseBranch + ' 分支' : '') + '（提交 ' + job.base.slice(0, 12) + '）分出来的，一般合并回那里；'
       + '但对话里我说过别的去处，或者这件事的改动实际做在别的分支上，就按实际来。拿不准就先问我，不要猜。',
     '- 用普通的 git merge（不要 squash、rebase 或 cherry-pick），在检出了目标分支的那个目录里合并；不要替我切换 ' + ROOT + ' 的分支，不要动别人没提交的改动，不要推送。',
@@ -420,8 +423,8 @@ export class Jobs {
       all[conversationId] = draft;
     });
     try {
-      const base = (await this.git(project, ROOT, 'rev-parse', 'HEAD')).trim();
-      const baseBranch = (await this.git(project, ROOT, 'rev-parse', '--abbrev-ref', 'HEAD')).trim();
+      const base = (await this.git(project, ROOT, 'rev-parse', task?.from ? 'refs/heads/' + task.from.branch : 'HEAD')).trim();
+      const baseBranch = task?.from ? task.from.branch : (await this.git(project, ROOT, 'rev-parse', '--abbrev-ref', 'HEAD')).trim();
       // The shared exclude file: work directories, uploads and task files never show as changes.
       const exclude = EXCLUDED.map(line => 'grep -qxF ' + quote(line) + ' "$f" 2>/dev/null || echo ' + quote(line) + ' >> "$f"').join('; ');
       await this.exec(project, ['bash', '-c', 'set -e; cd ' + quote(ROOT) + '; d=$(git -c safe.directory=\'*\' rev-parse --git-common-dir); mkdir -p "$d/info"; f="$d/info/exclude"; ' + exclude]);
@@ -473,6 +476,51 @@ export class Jobs {
    * is in another local branch, the worktree and branch are removed and the job is closed.
    * Otherwise it waits for the user, with what is still missing in `mergeError`.
    */
+  // ── A spec's integration branch: its tickets start from it and are merged into it; the user takes it in once ──
+
+  /** The branch and directory of a spec's integration branch (container paths). */
+  public static integrationOf(specId: string): { branch: string; directory: string } {
+    return { branch: 'cf/spec-' + specId, directory: ROOT + '/' + WORK + '/spec-' + specId };
+  }
+
+  /** Makes the integration branch from what the project has checked out now, in a directory of its own; a second call finds it there. */
+  public async integrate(project: WorkspaceProject, specId: string): Promise<{ branch: string; directory: string; base: string; baseBranch: string }> {
+    const { branch, directory } = Jobs.integrationOf(specId);
+    const base = (await this.git(project, ROOT, 'rev-parse', 'HEAD')).trim();
+    const baseBranch = (await this.git(project, ROOT, 'rev-parse', '--abbrev-ref', 'HEAD')).trim();
+    const there = await this.git(project, ROOT, 'rev-parse', '--verify', '--quiet', 'refs/heads/' + branch).then(() => true, () => false);
+    if (!there) await this.git(project, ROOT, 'worktree', 'add', '-b', branch, directory, base);
+    return { branch, directory, base, baseBranch: baseBranch === 'HEAD' ? '' : baseBranch };
+  }
+
+  /** What the integration branch holds beyond where it started. */
+  public async integrationChanges(project: WorkspaceProject, integration: { branch: string; base: string }): Promise<Changes> {
+    const lines = (await this.git(project, ROOT, '-c', 'core.quotepath=false', 'diff', '--no-renames', '--numstat', integration.base, 'refs/heads/' + integration.branch)).split('\n').filter(Boolean);
+    const files = lines.map(line => { const [added, removed, ...rest] = line.split('\t'); return { path: rest.join('\t'), added: Number(added) || 0, removed: Number(removed) || 0, status: 'modified' as const }; });
+    return { files, added: files.reduce((sum, file) => sum + file.added, 0), removed: files.reduce((sum, file) => sum + file.removed, 0) };
+  }
+
+  /**
+   * 收下 a spec: merges its integration branch into the branch it started from, in the project's own directory, which
+   * must have that branch checked out and nothing uncommitted. A merge that does not go through is undone and said.
+   */
+  public async landIntegration(project: WorkspaceProject, integration: { branch: string; directory: string; baseBranch: string }, title: string): Promise<void> {
+    const now = (await this.git(project, ROOT, 'rev-parse', '--abbrev-ref', 'HEAD')).trim();
+    if (integration.baseBranch && now !== integration.baseBranch) throw new JobError('项目目录现在在 ' + now + ' 分支上，这份规格是从 ' + integration.baseBranch + ' 分出来的：切回去再收下');
+    if ((await this.git(project, ROOT, 'status', '--porcelain', '--untracked-files=no')).trim()) throw new JobError('项目目录里有没提交的改动，先提交或收起来再收下');
+    try { await this.git(project, ROOT, 'merge', '--no-ff', '-m', '合并规格「' + title.slice(0, 60) + '」', integration.branch); }
+    catch (error) {
+      await this.git(project, ROOT, 'merge', '--abort').catch(() => undefined);
+      throw new JobError('合并没成功（可能有冲突），已经撤回：' + (error instanceof Error ? error.message : String(error)).split('\n').slice(-2).join(' '));
+    }
+    await this.dropIntegration(project, integration);
+  }
+
+  /** Removes the integration branch and its directory (after it was merged, or to throw the whole spec's work away). */
+  public async dropIntegration(project: WorkspaceProject, integration: { branch: string; directory: string }): Promise<void> {
+    await this.remove(project, { directory: integration.directory, branch: integration.branch } as Job);
+  }
+
   public async finish(project: WorkspaceProject, job: Job): Promise<Job> {
     const waiting = (mergeError: string): Job => this.patch(job.conversationId, ['working'], { state: 'waiting', phase: undefined, reason: 'merge', error: undefined, mergeError }) as Job;
     let tip = '';

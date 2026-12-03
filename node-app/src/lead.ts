@@ -1319,6 +1319,9 @@ export class Lead {
     const { job, criteria } = current;
     // Stopped by the user: they know.
     if (job.state === 'waiting' && job.reason === 'stopped') return;
+    // A ticket of a spec that goes on by itself: once its check has passed the task board merges it into the spec's
+    // integration branch; the user is asked once, for the whole spec, on the task.
+    if (job.task?.from && job.state === 'review' && job.review?.verdict === 'pass') return;
     const list = criteria.map(item => '- [' + (item.state === 'done' ? 'x' : item.state === 'ask' ? '?' : ' ') + '] ' + item.text + (item.note ? ' —— ' + item.note : '')).join('\n');
     const base = { key: event.key, turnId: last.id, kind: 'job' as const, free: true };
     // Work a task dispatched is called by its task: the card is about the task, and opens it.

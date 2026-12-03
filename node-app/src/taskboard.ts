@@ -91,6 +91,10 @@ export interface Task {
   readonly parent?: string;
   /** Tasks that must have ended before this one starts. */
   readonly blockedBy?: readonly string[];
+  /** 自动往下做 (a task with tasks under it): its tickets are handed to 领航 to arrange as they become free, and merged into `integration` once checked. */
+  readonly auto?: boolean;
+  /** Its integration branch, once a ticket of it has been given a branch: where it is and where it started from. */
+  readonly integration?: { readonly project: string; readonly branch: string; readonly directory: string; readonly base: string; readonly baseBranch: string };
   /** The 定时 item whose run created it. */
   readonly scheduleId?: string;
   readonly createdAt: string;
@@ -224,7 +228,8 @@ function parseTask(raw: Record<string, unknown>): Task | undefined {
     }),
     progress: entries(raw.progress).map(item => ({ at: text(item.at), by: text(item.by), text: text(item.text) })),
     ...(raw.source === 'lead' || raw.source === 'schedule' || raw.source === 'conversation' ? { source: raw.source } : {}),
-    ...(ID.test(text(raw.parent)) ? { parent: text(raw.parent) } : {}),
+    ...(ID.test(text(raw.parent)) ? { parent: text(raw.parent) } : {}), ...(raw.auto === true ? { auto: true } : {}),
+    ...((value => text(value.branch) ? { integration: { project: text(value.project), branch: text(value.branch), directory: text(value.directory), base: text(value.base), baseBranch: text(value.baseBranch) } } : {})(record(raw.integration))),
     ...((list => list.length ? { blockedBy: list } : {})((Array.isArray(raw.blockedBy) ? raw.blockedBy : []).map(text).filter(item => ID.test(item)))), ...(text(raw.scheduleId) ? { scheduleId: text(raw.scheduleId) } : {}),
     createdAt: text(raw.createdAt), updatedAt: text(raw.updatedAt),
     log: entries(raw.log).map(item => ({ at: text(item.at), by: text(item.by), what: text(item.what) })),
@@ -395,9 +400,22 @@ export class TaskBoard {
   }
 
   /** What the user picks. Ending a task also takes back what is still being worked on (the server stops its turns first: recallDispatch). */
-  public setStatus(id: string, status: TaskStatus): Task {
+  /** Switches 自动往下做 of a task on or off. */
+  public setAuto(id: string, on: boolean): Task {
+    return this.update(id, '你', on ? '打开了「自动往下做」' : '关掉了「自动往下做」', task => {
+      if (Boolean(task.auto) === on) return false;
+      if (on) task.auto = true; else delete task.auto;
+    });
+  }
+
+  /** Keeps (or with undefined, forgets) a spec's integration branch. */
+  public setIntegration(id: string, integration: Task['integration'], what: string): Task {
+    return this.update(id, '任务面板', what, task => { if (integration) task.integration = integration; else delete task.integration; });
+  }
+
+  public setStatus(id: string, status: TaskStatus, by = '你'): Task {
     if (!STATUSES.includes(status)) throw new TaskError('不认识的状态');
-    return this.update(id, '你', '状态改成「' + STATUS_LABEL[status] + '」', task => {
+    return this.update(id, by, '状态改成「' + STATUS_LABEL[status] + '」', task => {
       if (task.status === status) return false;
       task.status = status;
       if (status === 'done') for (const item of task.dispatches) if (item.state === 'running') Object.assign(item, { state: 'recalled', back: this.now().toISOString() });

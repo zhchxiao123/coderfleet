@@ -538,6 +538,9 @@ const merge = () => {
   const branch = git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD');
   git(cwd, 'add', '-A');
   if (git(cwd, 'status', '--porcelain')) git(cwd, 'commit', '-q', '-m', 'job');
+  // Told to merge into a spec's integration branch: in the directory that has it checked out, beside this one.
+  const spec = /集成分支 (cf.spec-[a-f0-9]{12})：它检出在/.exec(prompt)?.[1];
+  if (spec) { git(join(dirname(cwd), spec.slice(3)), 'merge', '-q', '--no-edit', branch); return '合并进了 ' + spec + '。'; }
   if (git(root, 'branch', '--list', 'side')) { git(root, 'fetch', '-q', '.', branch + ':side'); return '合并进了 side。'; }
   try { git(root, 'merge', '-q', '--no-edit', branch); return '合并进了 ' + git(root, 'rev-parse', '--abbrev-ref', 'HEAD') + '。'; }
   catch { git(root, 'merge', '--abort'); return '和那边现在的内容有冲突，没有合并。要合并到哪个分支？'; }

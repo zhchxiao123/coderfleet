@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import { installPlaybooks, playbookOf, playbooks, playbookSource } from '../dist/playbooks.js';
 import { deviceAllowed } from '../dist/server.js';
 import { blockersOf, briefFor, briefIsGoal, CHANNEL, checklist, ensureChannel, readBoard, writeBoard, dispatchOfPrompt, projectSummary, readReports, setBox, standOf, TaskBoard, tickMatching, turnOf, writeChannel } from '../dist/taskboard.js';
-import { environment, lastTurn, until } from './helpers.mjs';
+import { environment, lastTurn, systemModel, until } from './helpers.mjs';
 import { fakeClaude, fakeCodex, jobCodex } from './fakes.mjs';
 
 const run = promisify(execFile);
@@ -898,4 +898,63 @@ test('a spec and its tickets over HTTP: tasks made in a conversation show on the
     assert.equal((await env.get('taskboard/' + loose.id)).body.blocked, false);
     assert.deepEqual((await env.put('taskboard/' + loose.id, { parent: '', blockedBy: [] })).body.blockers, undefined);
   } finally { await env.close(); }
+});
+
+test('自动往下做: tickets go out as they become free, each is merged into the spec\'s integration branch once checked, and the user takes the spec in once', { timeout: 240_000 }, async () => {
+  const llm = await systemModel((prompt, results) => {
+    if (results) return '好。';
+    const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
+    const id = /任务 ([a-f0-9]{12})/.exec(said)?.[1];
+    if (id && /任务面板交给你安排的活/.test(said)) return [['assign_task', { task: id, project: 'web', playbook: 'feature' }]];
+    return [['nothing', {}]];
+  });
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: jobCodex },
+  });
+  writeFileSync(join(env.workspace, 'models.conf'), 'NAME=m  MODEL=m  API_KEY=sk-ant-test-secret-000  BASE_URL=http://127.0.0.1:' + llm.port + '\n');
+  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
+  const task = async id => (await env.get('taskboard/' + id)).body;
+  try {
+    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
+    writeFileSync(join(env.project, 'readme.md'), 'one\n'); git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
+    const spec = (await env.post('taskboard', { title: '提速', project: 'web', standard: '' })).body.id;
+    const one = (await env.post('taskboard', { title: '加缓存', project: 'web', goal: 'write a.txt x', standard: '- [ ] 写好了', parent: spec })).body.id;
+    const two = (await env.post('taskboard', { title: '删旧路径', project: 'web', goal: 'write b.txt y', standard: '- [ ] 写好了', parent: spec, blockedBy: [one] })).body.id;
+
+    // It needs tickets, and 领航 to arrange them.
+    assert.match((await env.put('taskboard/' + one, { auto: true })).body.error, /它下面还没有任务/);
+    assert.match((await env.put('taskboard/' + spec, { auto: true })).body.error, /先在领航页打开它/);
+    await env.put('lead/settings', { enabled: true });
+    assert.equal((await env.put('taskboard/' + spec, { auto: true })).body.auto, true);
+
+    // The first ticket goes out by itself (the second waits for it), from an integration branch made for the spec.
+    const started = await until(() => task(spec), value => value.integration && value.status === 'doing', 'integration branch', 300);
+    assert.deepEqual([started.integration.branch, started.integration.baseBranch, started.status], ['cf/spec-' + spec, 'main', 'doing']);
+    assert.equal((await task(two)).dispatches.length, 0);
+    // Checked and passed: merged into the integration branch without the user, and the task ends; then the second goes out.
+    const first = await until(() => task(one), value => value.status === 'done', 'first ticket merged', 600);
+    assert.deepEqual(first.dispatches.map(item => [item.target.kind, item.state]), [['lead', 'returned'], ['account', 'returned']]);
+    assert.match(first.dispatches[1].result, /已收下/);
+    assert.equal(git('show', 'cf/spec-' + spec + ':a.txt'), 'x');
+    assert.throws(() => git('show', 'main:a.txt'), 'nothing reaches the project\'s own branch yet');
+    await until(() => task(two), value => value.status === 'done', 'second ticket merged', 600);
+    assert.equal(git('show', 'cf/spec-' + spec + ':b.txt'), 'y');
+
+    // All tickets ended: the spec is the user's move, once. 领航 asked nothing about the two merges.
+    const ready = await task(spec);
+    assert.deepEqual([ready.landing, ready.turn], [true, { who: 'you', says: '都做完了，等你收下', label: '等你' }]);
+    assert.ok(!(await env.get('lead')).body.items.some(item => item.type === 'ask' && item.kind === 'job'), 'no merge card for a ticket');
+    const changes = (await env.get('taskboard/' + spec + '/integration/changes')).body;
+    assert.deepEqual([changes.files.map(file => file.path).sort(), changes.added], [['a.txt', 'b.txt'], 2]);
+
+    // 收下: refused while the project has uncommitted changes to tracked files; then merged where it started, and the branch goes.
+    writeFileSync(join(env.project, 'readme.md'), 'two\n');
+    assert.match((await env.post('taskboard/' + spec + '/integration/accept')).body.error, /有没提交的改动/);
+    git('checkout', '--', 'readme.md');
+    const landed = (await env.post('taskboard/' + spec + '/integration/accept')).body;
+    assert.deepEqual([landed.status, landed.integration, landed.landing, landed.turn], ['done', undefined, undefined, undefined]);
+    assert.deepEqual([git('show', 'main:a.txt'), git('show', 'main:b.txt'), git('branch', '--list', 'cf/spec-*')], ['x', 'y', '']);
+    assert.match(landed.log.at(-2).what, /收下了：集成分支 cf\/spec-[a-f0-9]{12} 合并回 main 了/);
+  } finally { await env.close(); await llm.close(); }
 });

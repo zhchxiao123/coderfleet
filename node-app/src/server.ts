@@ -26,7 +26,7 @@ import { ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink,
 import { fallbackTitle, Titles } from './titles.js';
 import { playbooks, playbookSays, playbookSource } from './playbooks.js';
 import { SKILL_TYPES, syncSkills } from './skills.js';
-import { applyLine, briefFor, briefIsGoal, reviewItems, taskReviewFeedback, dispatchOfPrompt, checklist, lineWords, projectSummary, ensureChannel, readBoard, readReports, snapshot, standOf, turnOf, blockersOf, boardOrder, writeBoard, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
+import { applyLine, briefFor, briefIsGoal, reviewItems, taskReviewFeedback, dispatchOfPrompt, checklist, lineWords, projectSummary, ensureChannel, readBoard, readReports, snapshot, standOf, turnOf, WHO_LABEL, blockersOf, boardOrder, writeBoard, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile, type Preview } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
@@ -177,7 +177,7 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(messages|stop|dismiss|asks\/[\w-]+|undo\/[\w-]+)$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
   ['PUT', /^lead\/model$/],
   // 任务: the whole task board, as on the computer.
-  ['GET', /^taskboard(\/[a-f0-9]{12}(\/dispatches\/[a-f0-9]{12}\/changes)?)?$/], ['POST', /^taskboard(\/[a-f0-9]{12}\/(check|dispatch|dispatches\/[a-f0-9]{12}\/(recall|accept|discard)))?$/],
+  ['GET', /^taskboard(\/[a-f0-9]{12}(\/dispatches\/[a-f0-9]{12}\/changes|\/integration\/changes)?)?$/], ['POST', /^taskboard(\/[a-f0-9]{12}\/(check|dispatch|dispatches\/[a-f0-9]{12}\/(recall|accept|discard)|integration\/(accept|discard)))?$/],
   ['PUT', /^taskboard\/[a-f0-9]{12}$/], ['DELETE', /^taskboard\/[a-f0-9]{12}$/],
 ];
 export function deviceAllowed(method: string, path: string): boolean {
@@ -1066,8 +1066,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const stand = standOf(item as Dispatch, job, leadOn);
       return { ...item, ...(job ? { job } : {}), ...(stand ? { stand } : {}) };
     });
-    const turn = task.status === 'done' ? undefined : turnOf(dispatches.map(item => item.stand), leadOn);
-    return { ...task, checked: (({ done, all: total }) => ({ done, all: total }))(checklist(task.standard)), dispatches, ...(turn ? { turn } : {}), ...links };
+    // A spec whose tickets have all ended and whose integration branch is not taken in yet: the user's move.
+    const landing = Boolean(task.integration) && children.length > 0 && children.every(item => item.status === 'done');
+    const turn = landing ? { who: 'you' as const, says: '都做完了，等你收下', label: WHO_LABEL('you', leadOn) }
+      : task.status === 'done' ? undefined : turnOf(dispatches.map(item => item.stand), leadOn);
+    return { ...task, checked: (({ done, all: total }) => ({ done, all: total }))(checklist(task.standard)), dispatches, ...(turn ? { turn } : {}), ...links, ...(landing ? { landing: true } : {}) };
   };
   /** Whom a task can be handed to: 领航 (when it is on), an account of a project, or a conversation. */
   const dispatchTargets = (): Record<string, unknown> => ({
@@ -1141,6 +1144,17 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       }
     }
     const name = target.kind === 'account' ? target.account : conversation.name;
+    // A ticket of a spec that is worked through by itself (自动往下做) starts from the spec's integration branch and is merged
+    // back into it; the branch is made when the first such ticket goes out.
+    let from: { branch: string; directory: string } | undefined;
+    const spec = task.parent ? index.get(task.parent) : undefined;
+    if (branch && spec?.auto) {
+      const where = conversationProject(conversation);
+      if (spec.integration && spec.integration.project !== where.name) throw new HttpError(409, '这份规格的集成分支在项目 ' + spec.integration.project + ' 里，它下面的任务不能派到别的项目');
+      const made = spec.integration ?? { project: where.name, ...(await jobCall(() => jobs.integrate(where, spec.id))) };
+      if (!spec.integration) taskCall(() => taskboard.setIntegration(spec.id, made, '开了集成分支 ' + made.branch + '：它下面的任务核对通过后先合到这里，最后由你收一次'));
+      from = { branch: made.branch, directory: made.directory };
+    }
     const { task: saved, dispatch } = taskCall(() => taskboard.dispatch(task.id, target, name, brief, { project: conversation.projectId, branch, branchNote, by, ...(playbook ? { playbook: { id: playbook.id, name: playbook.name } } : {}) }));
     let turnId = '';
     try {
@@ -1150,7 +1164,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       // the fixed rules name (Claude; the machine helper asks for itself); a conversation handed the work keeps its own last choice.
       const auto = options.auto ?? (fresh ? AUTO_KEEPS_FIXED_RULES.has(conversation.type ?? '') : last?.auto === true);
       const sent = await sendMessage(conversation, { prompt: briefFor(saved, dispatch, containerPath('').replace(/\/$/, '')), model: last?.requestedModel ?? '', images: options.images ?? [], auto, job: branch, answer: !branch && options.answer === true,
-        ...(branch ? { task: { id: saved.id, dispatch: dispatch.id, title: saved.title, ...(playbook && !playbook.review ? { review: false } : {}) } } : {}) });
+        ...(branch ? { task: { id: saved.id, dispatch: dispatch.id, title: saved.title, ...(playbook && !playbook.review ? { review: false } : {}), ...(from ? { from } : {}) } } : {}) });
       turnId = sent.delivered === 'queued' ? '' : text(sent.turn.id);
       // Taken into the running turn: started now. A new turn was marked by startTurn; a queued one is marked when it starts.
       if (sent.delivered === 'message') dispatchStarted(dispatch.id);
@@ -1268,6 +1282,46 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (next !== from) { taskboard.setBoardRead(item.name, next); index = taskIndex(); }
       try { writeBoard(item.path, item.name, index); } catch (error) { console.error('Board not written into', item.name + ':', message(error)); }
     }
+  };
+  /** A spec with an integration branch, and the project it is in. */
+  const integrationOf = (id: string | undefined): { task: Task; target: WorkspaceProject } => {
+    const task = taskOf(id);
+    if (!task.integration) throw new HttpError(409, '这个任务没有集成分支');
+    return { task, target: project(task.integration.project) };
+  };
+  /** How many tickets of one spec are worked on at a time when it goes on by itself. */
+  const AUTO_AT_ONCE = 2;
+  let advancing = false;
+  /**
+   * 自动往下做: code decides which ticket is next (待开始, nothing in its way, never handed out), 领航 only picks who does it
+   * and how (让领航安排). A ticket whose check passed is merged into the spec's integration branch without the user.
+   * A ticket that stopped for the user stays in the way of what waits for it, so nothing runs past it.
+   */
+  const advanceSpecs = async (): Promise<void> => {
+    if (advancing) return;
+    advancing = true;
+    try {
+      const index = taskIndex();
+      for (const spec of index.values()) {
+        if (!spec.auto || spec.status === 'done') continue;
+        const children = [...index.values()].filter(item => item.parent === spec.id).sort(boardOrder);
+        if (spec.status === 'todo' && children.some(item => item.dispatches.length)) taskCall(() => taskboard.setStatus(spec.id, 'doing', '任务面板'));
+        for (const child of children) for (const dispatch of child.dispatches) {
+          const job = dispatch.state === 'running' ? dispatchJob(dispatch) : undefined;
+          if (!job?.task?.from || job.state !== 'review' || job.review?.verdict !== 'pass' || job.accepting) continue;
+          try { await acceptJob(job.conversationId); }
+          catch (error) { console.error('Checked ticket not merged into its spec:', child.id, message(error)); }
+        }
+        if (!lead.on()) continue;
+        let running = children.filter(item => item.dispatches.some(entry => entry.state === 'running')).length;
+        for (const child of children) {
+          if (running >= AUTO_AT_ONCE) break;
+          if (child.status !== 'todo' || child.dispatches.length || blockersOf(child, index).length) continue;
+          try { await dispatchTask(child.id, { kind: 'lead' }, '**' + child.title + '**' + (child.goal.trim() ? '\n\n' + child.goal : ''), { by: '任务面板' }); running += 1; }
+          catch (error) { console.error('Ticket not handed to 领航:', child.id, message(error)); break; }
+        }
+      }
+    } finally { advancing = false; }
   };
   const syncTaskReports = (): void => {
     syncBoards();
@@ -1976,6 +2030,12 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         if (typeof input.goal === 'string') return taskboard.setText(task.id, 'goal', input.goal);
         if (typeof input.standard === 'string') return taskboard.setText(task.id, 'standard', input.standard);
         if (typeof input.project === 'string') return taskboard.setProject(task.id, input.project);
+        // { auto }: 自动往下做, for a task with tasks under it; 领航 arranges each, so it has to be on.
+        if (typeof input.auto === 'boolean') {
+          if (input.auto && ![...taskIndex().values()].some(item => item.parent === task.id)) throw new HttpError(409, '它下面还没有任务，没有可以往下做的');
+          if (input.auto && !lead.on()) throw new HttpError(409, '「自动往下做」要领航来安排每一张，先在领航页打开它');
+          return taskboard.setAuto(task.id, input.auto);
+        }
         // { parent: id | '' } and / or { blockedBy: ids }: what it is a part of, and what it waits for.
         if (typeof input.parent === 'string' || Array.isArray(input.blockedBy)) return taskboard.setLinks(task.id, { ...(typeof input.parent === 'string' ? { parent: input.parent } : {}), ...(Array.isArray(input.blockedBy) ? { blockedBy: input.blockedBy.map(text) } : {}) });
         // Older Apps may still send 等你决定 / 卡住了 / 已完成 / 已放弃: read as 进行中 / 结束.
@@ -2010,6 +2070,26 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const { task, job } = branchOf(id, dispatch);
       if (action === 'accept') await acceptJob(job.conversationId); else await discardJob(job.conversationId);
       syncTaskReports();
+      return taskView(taskOf(task.id));
+    }],
+    // A spec's integration branch: what it holds, and its two endings (收下 merges it where it started from; 丢弃 throws all of it away).
+    ['GET', /^taskboard\/([a-f0-9]{12})\/integration\/changes$/, async (_request, [id]) => {
+      const { task, target } = integrationOf(id);
+      return jobCall(() => jobs.integrationChanges(target, task.integration as NonNullable<Task['integration']>));
+    }],
+    ['POST', /^taskboard\/([a-f0-9]{12})\/integration\/(accept|discard)$/, async (_request, [id, action]) => {
+      const { task, target } = integrationOf(id);
+      const integration = task.integration as NonNullable<Task['integration']>;
+      const children = [...taskIndex().values()].filter(item => item.parent === task.id);
+      if (children.some(item => item.dispatches.some(entry => entry.state === 'running'))) throw new HttpError(409, '它下面还有任务在做，先等它们结束或收回');
+      if (action === 'accept') {
+        if (children.some(item => item.status !== 'done')) throw new HttpError(409, '它下面还有没结束的任务');
+        await jobCall(() => jobs.landIntegration(target, integration, task.title));
+        taskCall(() => { taskboard.setIntegration(task.id, undefined, '收下了：集成分支 ' + integration.branch + ' 合并回 ' + (integration.baseBranch || '原来的提交') + ' 了'); taskboard.setStatus(task.id, 'done', '任务面板'); });
+      } else {
+        await jobCall(() => jobs.dropIntegration(target, integration));
+        taskCall(() => taskboard.setIntegration(task.id, undefined, '丢弃了集成分支 ' + integration.branch + '，合进去的改动都没了'));
+      }
       return taskView(taskOf(task.id));
     }],
     ['DELETE', /^taskboard\/([a-f0-9]{12})$/, async (_request, [id]) => { taskCall(() => taskboard.remove(taskOf(id).id)); return { deleted: true }; }],
@@ -2117,6 +2197,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (Date.now() - jobsSettled > 2_000) {
       jobsSettled = Date.now(); settleJobs();
       try { syncTaskReports(); } catch (error) { console.error('Task reports not read:', message(error)); }
+      void advanceSpecs().catch(error => console.error('Specs not advanced:', message(error)));
     }
     if (Date.now() - schedulesTicked > 5_000) {
       schedulesTicked = Date.now();
