@@ -8,6 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, shell, type IpcMainInvokeEvent } from 'electron';
 import { findBundle, freePort, install, probe, Tunnel, validateTarget, type SshTarget } from './remote.js';
+import { parseConnectLink } from './mobile.js';
 import { atomicJSON, LOCAL_HOSTS, localUrl, message, readConfig, record, text } from './state.js';
 import { BUILD_ID, VERSION } from './version.js';
 import { ensureLocal } from './local-backend.js';
@@ -20,6 +21,8 @@ interface Profile {
   readonly url: string;
   readonly configPath?: string;
   readonly encryptedToken?: string;
+  /** Another computer's App, joined by its link: every address that computer gave, the one that last answered first. */
+  readonly urls?: readonly string[];
   /** SSH backends: the machine, the forwarded local port and the remote service port. */
   readonly ssh?: SshTarget;
   readonly localPort?: number;
@@ -39,6 +42,8 @@ const tunnels = new Map<string, Tunnel>();
 const jobs = new Map<string, Job>();
 const bundlesDirectory = fileURLToPath(new URL('../bundles/', import.meta.url));
 const SSH = process.platform === 'win32' ? 'ssh.exe' : 'ssh';
+/** Linked backends: the address that answered at the last connect (a laptop moves between the LAN and a tunnel). */
+const reachable = new Map<string, string>();
 let watching: { id: string; controller: AbortController } | undefined;
 // Electron drops a notification's click handler once the object is garbage-collected.
 const shown = new Set<Notification>();
@@ -54,7 +59,7 @@ function backendUrl(value: string): string {
 }
 
 function publicProfiles(): Record<string, unknown>[] {
-  return profiles.map(({ id, name, kind, url, ssh, version }) => ({ id, name, kind, url, host: ssh?.host, version }));
+  return profiles.map(({ id, name, kind, url, ssh, version, urls }) => ({ id, name, kind, url: reachable.get(id) ?? url, host: ssh?.host, version, linked: Boolean(urls) }));
 }
 
 function persist(): void {
@@ -96,7 +101,7 @@ async function credentials(profile: Profile): Promise<{ url: string; token: stri
     return { url: localUrl(config), token: config.token };
   }
   if (!profile.encryptedToken || !safeStorage.isEncryptionAvailable()) throw new Error('Backend credentials are unavailable');
-  return { url: profile.url, token: safeStorage.decryptString(Buffer.from(profile.encryptedToken, 'base64')) };
+  return { url: reachable.get(profile.id) ?? profile.url, token: safeStorage.decryptString(Buffer.from(profile.encryptedToken, 'base64')) };
 }
 
 async function api(profile: Profile, method: string, path: string, data?: unknown): Promise<unknown> {
@@ -190,15 +195,58 @@ async function connect(profile: Profile, restart = false): Promise<unknown> {
     } finally { requests.delete(profile.id); }
   }
   try {
+    if (profile.urls) await findReachable(profile);
     const health = await api(profile, 'GET', '/v1/health');
     if (record(health).service !== 'coderfleet-node' || record(health).version !== 1) throw new Error('这不是 CoderFleet 后端，或版本不兼容');
     return health;
   } catch (error) {
+    if (profile.urls && message(error) === 'Invalid backend token') throw new Error('「' + profile.name + '」那台电脑已经吊销了这台电脑的访问。请在那里重新生成连接链接，再在「通用」里粘贴。');
+    if (profile.urls && error instanceof TypeError) throw new Error('连不上「' + profile.name + '」：那台电脑没开 CoderFleet，或这里的网络到不了它（' + profile.urls.join('、') + '）。');
     if (profile.kind === 'ssh' && error instanceof TypeError) throw new Error('SSH 隧道已连通，但远端后端没有响应。可以在「通用」里重新安装。');
     if (message(error) === 'Invalid backend token') throw new Error('服务令牌不对。请在「通用」里移除这个连接后重新添加。');
     if (error instanceof TypeError) throw new Error('连不上 ' + profile.url + '：服务没有运行，或网络不通。');
     throw error;
   }
+}
+
+/** Which of a linked backend's addresses answers now, the last good one first. Any HTTP answer counts; the token is checked by the call that follows. */
+async function findReachable(profile: Profile): Promise<void> {
+  const last = reachable.get(profile.id);
+  const urls = [...new Set([...(last ? [last] : []), ...(profile.urls ?? [])])];
+  for (const url of urls) {
+    try {
+      await fetch(url + '/v1/health', { redirect: 'error', signal: AbortSignal.timeout(6_000) });
+      reachable.set(profile.id, url);
+      return;
+    } catch { /* the next address */ }
+  }
+  throw new TypeError('No address answered');
+}
+
+/**
+ * Joins another computer's CoderFleet with the link made there (设置 → 连接另一台电脑): the link's one-time code
+ * becomes this computer's own token, kept in the system keychain. The first address that answers is used.
+ */
+async function addLink(value: string): Promise<string> {
+  const link = parseConnectLink(value);
+  encryptToken('check');
+  let unreachable = 0;
+  for (const url of link.urls) {
+    let response: Response;
+    try {
+      response = await fetch(url + '/v1/pair', { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8_000), headers: { Authorization: 'Bearer ' + link.code } });
+    } catch { unreachable += 1; continue; }
+    const result = record(await response.json().catch(() => ({})));
+    const token = text(result.token);
+    if (!response.ok || !token) throw new Error(text(result.error) || '那台电脑没有接受这个链接（HTTP ' + response.status + '）');
+    const existing = profiles.find(profile => profile.urls?.some(item => link.urls.includes(item)));
+    const id = existing?.id ?? randomUUID();
+    profiles = [...profiles.filter(profile => profile.id !== id), { id, kind: 'remote', name: link.name, url, urls: link.urls, encryptedToken: encryptToken(token) }];
+    reachable.set(id, url);
+    persist();
+    return id;
+  }
+  throw new Error('链接里的 ' + unreachable + ' 个地址都连不上：确认那台电脑开着 CoderFleet，并且这台电脑和它在同一个网络（或它有公网地址）。链接没有被用掉，可以再试。');
 }
 
 /**
@@ -318,8 +366,13 @@ function register(): void {
     persist();
     return id;
   });
+  ipcMain.handle('backends:addLink', (event, link: unknown) => {
+    guard(event);
+    return addLink(text(link));
+  });
   ipcMain.handle('backends:remove', (event, id: unknown) => {
     guard(event);
+    reachable.delete(text(id));
     if (watching?.id === text(id)) unwatch();
     tunnels.get(text(id))?.stop();
     tunnels.delete(text(id));

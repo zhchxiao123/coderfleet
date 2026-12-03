@@ -957,6 +957,31 @@
     void poll();
   });
 
+  /** Joins another computer's CoderFleet: paste the link made there (通用 → 连接另一台电脑). Resolves to { id } or undefined. */
+  CF.addLinkBackend = () => new Promise(resolve => {
+    const link = h('textarea', { rows: 4, placeholder: 'coderfleet://connect?…', spellcheck: false, 'aria-label': '连接链接' });
+    let joined = false;
+    const sheet = CF.sheet({
+      title: '连接另一台电脑',
+      subtitle: '在装着 CoderFleet 的那台电脑上打开「通用 → 手机和其他电脑 → 连接另一台电脑」，把生成的链接粘贴到这里。',
+      onClose: () => { if (!joined) resolve(undefined); },
+    }, () => [
+      h('label.field', h('span', '连接链接'), link),
+      h('p', { style: 'margin:4px 0 0;color:var(--text-3);font-size:12.5px' }, '链接只能用一次，10 分钟内有效。连上以后，这里和坐在那台电脑前一样。'),
+    ]);
+    const submit = h('button.btn.primary', { on: { click: () => CF.busy(submit, async () => {
+      sheet.error('');
+      try {
+        const id = await CF.transport.addLink(link.value);
+        joined = true;
+        sheet.close();
+        resolve({ id });
+      } catch (error) { sheet.error(error); }
+    }) } }, '连接');
+    sheet.foot(h('button.btn', { on: { click: () => sheet.close() } }, '取消'), submit);
+    link.focus();
+  });
+
   /** Form for adding (or reinstalling) a remote Docker host over SSH. */
   CF.addSshBackend = () => new Promise(resolve => {
     const name = h('input', { placeholder: '例如 构建服务器', maxLength: 100 });

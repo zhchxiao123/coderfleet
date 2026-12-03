@@ -13,7 +13,7 @@ import {
 } from './conf.js';
 import { projectMounts } from './compose.js';
 import { assertContainer, codexModels, containerPath, models, shellText } from './docker.js';
-import { Devices, FailedAuth, type Device } from './devices.js';
+import { Devices, FailedAuth, type Device, type DeviceAccess } from './devices.js';
 import { FollowUps, type FollowUp } from './follow-ups.js';
 import { acceptPrompt, CHECK_ROUNDS, closedNote, criteria, criteriaIn, JobError, Jobs, open as jobOpen, preamble, reviewFeedback, reviewPrompt, reviewVerdict, subagentReview, unmetFeedback, type Criterion, type Job } from './jobs.js';
 import { ForkError, forkOf, transcript } from './fork.js';
@@ -22,7 +22,7 @@ import { Lead, LeadError, LEAD_UPLOADS, leadUploads } from './lead.js';
 import { Lifecycle, type Operation } from './lifecycle.js';
 import { planProject, type CreateMode, type ProjectPlan } from './project-create.js';
 import { label as ruleLabel, nextAfter, parseRule, ScheduleError, Schedules, type Run, type Schedule } from './schedules.js';
-import { ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
+import { connectLink, ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
 import { playbooks, playbookSays, playbookSource } from './playbooks.js';
 import { SKILL_TYPES, syncSkills } from './skills.js';
@@ -181,8 +181,13 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['GET', /^taskboard(\/[a-f0-9]{12}(\/dispatches\/[a-f0-9]{12}\/changes|\/integration\/changes)?)?$/], ['POST', /^taskboard(\/[a-f0-9]{12}\/(check|dispatch|dispatches\/[a-f0-9]{12}\/(recall|accept|discard)|integration\/(accept|discard)))?$/],
   ['PUT', /^taskboard\/[a-f0-9]{12}$/], ['DELETE', /^taskboard\/[a-f0-9]{12}$/],
 ];
-export function deviceAllowed(method: string, path: string): boolean {
-  return DEVICE_ROUTES.some(([allowed, pattern]) => allowed === method && pattern.test(path));
+/** Adding and revoking devices and the addresses they use: on the computer itself only, so a token that got out cannot make itself a successor. */
+const OWNER_ROUTES: readonly [string, RegExp][] = [['POST', /^devices$/], ['DELETE', /^devices\/[\w-]+$/], ['GET', /^mobile$/], ['PUT', /^mobile$/]];
+const matches = (routes: readonly [string, RegExp][], method: string, path: string): boolean => routes.some(([allowed, pattern]) => allowed === method && pattern.test(path));
+
+/** What a device token may call. Another computer's App (`full`): all but OWNER_ROUTES. A phone (`chat`): DEVICE_ROUTES. */
+export function deviceAllowed(method: string, path: string, access: DeviceAccess = 'chat'): boolean {
+  return access === 'full' ? !matches(OWNER_ROUTES, method, path) : matches(DEVICE_ROUTES, method, path);
 }
 
 const digest = (value: unknown): string => createHash('sha1').update(JSON.stringify(value)).digest('hex').slice(0, 16);
@@ -1792,8 +1797,15 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const input = await body(request);
       const addresses = await phoneAddresses();
       if (!addresses.length) throw new HttpError(409, '手机还没有可用的地址：打开“允许局域网访问”，或添加组网 / 公网地址');
+      const backendName = text(input.backendName).trim().slice(0, 60) || 'CoderFleet';
+      // Another computer's App: a link to paste there, good once and for a few minutes; the device appears when it is used.
+      if (input.access === 'full') {
+        const invite = devices.invite(text(input.name));
+        return { deviceId: invite.id, expiresAt: invite.expiresAt, link: connectLink(backendName, invite.code, addresses), addresses };
+      }
+      if (input.access !== undefined && input.access !== 'chat') throw new HttpError(400, 'Invalid access');
       const { device, token: deviceToken } = devices.create(text(input.name));
-      return { device, link: pairingLink(text(input.backendName).trim().slice(0, 60) || 'CoderFleet', deviceToken, addresses), addresses };
+      return { device, link: pairingLink(backendName, deviceToken, addresses), addresses };
     }],
     ['DELETE', /^devices\/([\w-]+)$/, async (_request, [id]) => {
       if (!devices.revoke(identifier(id))) throw new HttpError(404, '设备不存在');
@@ -2218,6 +2230,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         if (!device) {
           const wait = failedAuth.blocked(address);
           if (wait) { response.setHeader('Retry-After', String(wait)); throw new HttpError(429, '认证失败次数过多，请 ' + wait + ' 秒后再试'); }
+          // Another computer's App turning the code of its link into its own token: the one call that carries no token yet.
+          if (request.method === 'POST' && (request.url ?? '').split('?')[0] === '/v1/pair' && header.startsWith('Bearer ')) {
+            const paired = devices.redeem(header.slice(7));
+            if (paired) { failedAuth.clear(address); reply(request, response, 201, paired); return; }
+            failedAuth.record(address);
+            throw new HttpError(401, '连接链接已经用过或过期了，请在那台电脑上重新生成');
+          }
           failedAuth.record(address);
           throw new HttpError(401, 'Invalid backend token');
         }
@@ -2226,7 +2245,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const url = new URL(request.url ?? '/', 'http://localhost');
       if (!url.pathname.startsWith('/v1/')) throw new HttpError(404, 'Unknown API endpoint');
       const path = url.pathname.slice('/v1/'.length);
-      if (device && !deviceAllowed(request.method ?? '', path)) throw new HttpError(403, '手机只能使用聊天功能');
+      if (device && !deviceAllowed(request.method ?? '', path, device.access)) throw new HttpError(403, device.access === 'full' ? '设备的添加和吊销只能在那台电脑上操作' : '手机只能使用聊天功能');
       (request as AuthedRequest).device = device;
       for (const [method, pattern, handler] of routes) {
         const match = pattern.exec(path);

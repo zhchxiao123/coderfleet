@@ -148,10 +148,14 @@
         const result = await CF.addSshBackend();
         if (result?.id) await CF.app.loadProfiles(result.id);
       } } }, CF.icon('plus', 13), '通过 SSH 添加');
+      const addLink = h('button.btn.small', { on: { click: async () => {
+        const result = await CF.addLinkBackend();
+        if (result?.id) await CF.app.loadProfiles(result.id);
+      } } }, CF.icon('link', 13), '粘贴连接链接');
       const local = overview?.backend;
       const describe = profile => profile.kind === 'local'
         ? '这台电脑 · Node 后端' + (profile.id === backendId && local ? ' ' + local.build + ' · 端口 ' + local.port : '') + ' · 由 App 启动'
-        : profile.kind === 'ssh' ? 'SSH · ' + profile.host + (profile.version ? ' · 后端 ' + profile.version : '') : '服务地址 · ' + profile.url;
+        : profile.kind === 'ssh' ? 'SSH · ' + profile.host + (profile.version ? ' · 后端 ' + profile.version : '') : (profile.linked ? '另一台电脑 · ' : '服务地址 · ') + profile.url;
       const reinstall = async (profile, button) => {
         const jobId = await CF.busy(button, () => CF.transport.reinstallSsh(profile.id));
         if (!jobId) return;
@@ -159,7 +163,7 @@
         if (result?.id) await CF.app.loadProfiles(result.id);
       };
       page.append(h('div.card',
-        h('div.card-head', h('div', h('h2', '后端连接'), h('p', '这台电脑，或通过 SSH 管理的远程 Linux 机器。')), addSsh),
+        h('div.card-head', h('div', h('h2', '后端连接'), h('p', '这台电脑、通过 SSH 管理的远程 Linux 机器，或另一台电脑上的 CoderFleet。')), h('div.row-actions', addLink, addSsh)),
         h('ul.list', profiles.map(profile => h('li.row',
           h('div.row-lead',
             h('span.row-avatar', profile.kind === 'ssh' ? CF.icon('terminal', 16) : profile.kind === 'local' ? CF.icon('box', 16) : CF.icon('link', 16)),

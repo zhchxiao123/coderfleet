@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { deviceAllowed } from '../dist/server.js';
-import { interfaceAddresses, pairingLink, phoneUrl, privateHost } from '../dist/mobile.js';
+import { Devices } from '../dist/devices.js';
+import { connectLink, interfaceAddresses, pairingLink, parseConnectLink, phoneUrl, privateHost } from '../dist/mobile.js';
 import { environment, until } from './helpers.mjs';
 import { fakeClaude } from './fakes.mjs';
 
@@ -58,6 +60,72 @@ test('a paired phone gets a chat-only token that can be revoked', { timeout: 120
     assert.equal((await env.delete('devices/' + listed[0].id)).status, 200);
     assert.equal((await env.as(phone, 'GET', 'conversations')).status, 401);
   } finally { await env.close(); }
+});
+
+test('another computer joins with a one-time link and can do everything but manage devices', { timeout: 120_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=claude-a TYPE=claude\n', projects: project => `NAME=app ACCOUNT=claude-a PATH=${project}\n`,
+    containers: { 'claude-app': 'running' }, bins: { claude: fakeClaude },
+  });
+  const pair = code => env.as(code, 'POST', 'pair');
+  try {
+    await env.put('mobile', { addresses: [{ url: 'https://cf.example.com' }] });
+    assert.equal((await env.post('devices', { name: 'x', access: 'root' })).status, 400);
+    const invited = (await env.post('devices', { name: '笔记本', access: 'full', backendName: '台式机' })).body;
+    const link = parseConnectLink(invited.link);
+    assert.deepEqual([link.name, link.urls], ['台式机', ['https://cf.example.com']]);
+    assert.match(link.code, /^cfp_/);
+    assert.ok(!invited.link.includes('cfd_'), 'the link carries no lasting token');
+    // Nothing is paired until the link is used; the code itself opens nothing.
+    assert.deepEqual((await env.get('mobile')).body.devices, []);
+    assert.equal((await env.as(link.code, 'GET', 'conversations')).status, 401);
+    assert.equal((await pair('cfp_wrong')).status, 401);
+
+    const joined = await pair(link.code);
+    assert.equal(joined.status, 201);
+    const { token, device } = joined.body;
+    assert.match(token, /^cfd_/);
+    assert.deepEqual([device.id, device.name, device.access], [invited.deviceId, '笔记本', 'full']);
+    assert.equal((await pair(link.code)).status, 401, 'a link works once');
+
+    // As at the computer itself: accounts, settings, containers, terminals' routes, conversations...
+    for (const path of ['accounts', 'settings', 'projects', 'conversations', 'overview']) {
+      assert.equal((await env.as(token, 'GET', path)).status, 200, 'GET ' + path);
+    }
+    assert.equal((await env.as(token, 'GET', 'device')).body.access, 'full');
+    assert.equal((await env.as(token, 'POST', 'conversations', { projectId: 'app' })).status, 201);
+    // ...except adding and revoking devices, which stays on that computer.
+    for (const [method, path] of [['GET', 'mobile'], ['PUT', 'mobile'], ['POST', 'devices'], ['DELETE', 'devices/' + device.id]]) {
+      assert.equal((await env.as(token, method, path, {})).status, 403, method + ' ' + path);
+    }
+    const listed = (await env.get('mobile')).body.devices;
+    assert.deepEqual(listed.map(item => [item.name, item.access]), [['笔记本', 'full']]);
+    assert.equal((await env.delete('devices/' + device.id)).status, 200);
+    assert.equal((await env.as(token, 'GET', 'accounts')).status, 401);
+  } finally { await env.close(); }
+});
+
+test('a link for another computer expires, and a phone stays chat-only', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'coderfleet-devices-'));
+  try {
+    const devices = new Devices(root);
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    const invite = devices.invite('旧链接');
+    t.mock.timers.tick(10 * 60_000 + 1);
+    assert.equal(devices.redeem(invite.code), undefined);
+    assert.equal(devices.redeem(devices.invite('').code).device.name, '另一台电脑');
+    assert.equal(devices.create('iPhone').device.access, 'chat');
+    assert.deepEqual(devices.list().map(item => item.access), ['full', 'chat']);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('connect links: only CoderFleet\'s own, with addresses a phone could use', () => {
+  const link = connectLink('台式机', 'cfp_abc', [{ url: 'http://192.168.1.8:8877', kind: 'lan', label: '' }, { url: 'https://cf.example.com', kind: 'public', label: '' }]);
+  assert.deepEqual(parseConnectLink(' ' + link + '\n'), { name: '台式机', code: 'cfp_abc', urls: ['http://192.168.1.8:8877', 'https://cf.example.com'] });
+  assert.throws(() => parseConnectLink('coderfleet://connect?v=1&code=cfp_abc&url=http://cf.example.com'), /https/);
+  assert.throws(() => parseConnectLink('coderfleet://connect?v=1&code=cfp_abc'), /连接链接/);
+  assert.throws(() => parseConnectLink('https://cf.example.com'), /连接链接/);
+  assert.throws(() => parseConnectLink(pairingLink('本机', 'cfd_x', [{ url: 'https://cf.example.com', kind: 'public', label: '' }])), /手机/);
 });
 
 test('repeated wrong tokens are slowed down; the right token still works', async () => {

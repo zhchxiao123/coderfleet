@@ -944,6 +944,7 @@ ul.addresses, ol.pair-addresses { list-style: none; margin: 0; padding: 0; displ
 img.qr { width: 240px; height: 240px; image-rendering: pixelated; border-radius: 12px; background: #fff; padding: 6px; }
 .pair-hint { margin: 0; color: var(--text-3); font-size: 12.5px; text-align: center; }
 .pair ol.pair-addresses { width: 100%; }
+.pair textarea.pair-link { width: 100%; resize: none; font: 12px var(--mono); word-break: break-all; }
 .pair-token { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 6px 4px; font-size: 13px; }
 .pair-token span { color: var(--text-3); font-size: 12px; white-space: nowrap; }
 .pair-token code { flex: 1; min-width: 0; font: 12.5px var(--mono); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all; }

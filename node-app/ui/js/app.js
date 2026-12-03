@@ -186,6 +186,10 @@
           const result = await CF.addSshBackend();
           if (result?.id) await CF.app.loadProfiles(result.id);
         } } }, CF.icon('terminal', 15), '通过 SSH 连接远程机器'),
+        h('button.btn', { on: { click: async () => {
+          const result = await CF.addLinkBackend();
+          if (result?.id) await CF.app.loadProfiles(result.id);
+        } } }, CF.icon('link', 15), '连接另一台电脑上的 CoderFleet'),
         h('button.btn.ghost.small', { on: { click: () => { remote.hidden = !remote.hidden; } } }, '使用服务地址和令牌')),
       remote)));
   }
@@ -293,7 +297,7 @@
     const { view, profiles, backendId, projects, connected } = CF.state;
     const current = profiles.find(item => item.id === backendId);
     const running = projects.filter(item => item.state === 'running').length;
-    const kindText = profile => profile.kind === 'local' ? '这台电脑' : profile.kind === 'ssh' ? 'SSH · ' + profile.host : '远端';
+    const kindText = profile => profile.kind === 'local' ? '这台电脑' : profile.kind === 'ssh' ? 'SSH · ' + profile.host : profile.linked ? '另一台电脑' : '远端';
     const item = (icon, label, active, run) => h('button.rail-btn' + (active ? '.on' : ''), {
       title: label, 'aria-label': label, 'aria-current': active ? 'page' : null, on: { click: run },
     }, CF.icon(icon, 18));
@@ -303,6 +307,7 @@
           run: () => { if (profile.id !== backendId) void connect(profile.id); } })),
         '-',
         { label: '通过 SSH 添加后端…', icon: 'plus', run: async () => { const result = await CF.addSshBackend(); if (result?.id) await CF.app.loadProfiles(result.id); } },
+        { label: '连接另一台电脑…', icon: 'link', run: async () => { const result = await CF.addLinkBackend(); if (result?.id) await CF.app.loadProfiles(result.id); } },
       ]));
     if (!connected) backendButton.append(h('span.dot.failed'));
     // 领航's number is what it asks the user, waits in the conversations it follows included;

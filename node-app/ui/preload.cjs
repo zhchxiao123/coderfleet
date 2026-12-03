@@ -5,6 +5,8 @@ contextBridge.exposeInMainWorld('coderFleet', {
   list: () => ipcRenderer.invoke('backends:list'),
   addLocal: () => ipcRenderer.invoke('backends:addLocal'),
   addRemote: input => ipcRenderer.invoke('backends:addRemote', input),
+  /** Joins another computer's CoderFleet with the link made there; resolves to the new backend's id. */
+  addLink: link => ipcRenderer.invoke('backends:addLink', link),
   remove: id => ipcRenderer.invoke('backends:remove', id),
   connect: id => ipcRenderer.invoke('backends:connect', id),
   restartLocal: id => ipcRenderer.invoke('backends:restartLocal', id),
