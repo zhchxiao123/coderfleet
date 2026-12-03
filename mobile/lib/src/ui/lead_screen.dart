@@ -1495,7 +1495,7 @@ class _Delivered extends StatelessWidget {
               const SizedBox(height: 6),
               Row(children: [
                 if (_stamp(item.at) case final time?) Padding(padding: const EdgeInsets.only(right: 8), child: _Time(time)),
-                Text('打开任务看全部', style: TextStyle(color: palette.accent, fontWeight: FontWeight.w600, fontSize: 13.5)),
+                Flexible(child: Text('打开任务看全部', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.accent, fontWeight: FontWeight.w600, fontSize: 13.5))),
               ]),
             ]),
           ),

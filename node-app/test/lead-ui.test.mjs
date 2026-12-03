@@ -490,7 +490,7 @@ test('v2: a waiting card is a clear pending card with inline actions; a resolved
   // The two settled lines in a row are one sentence, folded; the one that can still be taken back stands alone with 撤回.
   assert.equal(page.one('lead-folded-head').textContent, '替你办了 2 件：答了 1 个提问，确认 1 件做完看是哪几件10:00');
   assert.equal(page.all('lead-note').length, 1);
-  assert.match(page.all('lead-note')[0].textContent, /撤回/);
+  assert.match(page.one('lead-did').textContent, /撤回/);
   // The waiting card: clear pending card without markdown, with inline quick actions (逐件定 / 都按你说的办 / 打字回它 / 我去看).
   const waiting = page.one('lead-pending-card');
   assert.match(waiting.one('lead-said').textContent, /停下来等你：172 的巡检回来了，两件要你定/);
@@ -694,7 +694,7 @@ test('方案 C: the settled lines unfold on a click, each with what it did', () 
   // What was taken back stays in sight, between the folded runs.
   const back = mount(h('div', CF.lead.thread([seen('s1'), { ...did('d1'), undone: true }, seen('s2')])));
   assert.equal(back.all('lead-folded').length, 0);
-  assert.match(back.all('lead-note')[1].textContent, /已撤回/);
+  assert.match(back.one('lead-did').one('lead-reply-foot').textContent, /已撤回/);
 });
 
 test('方案 C: the card whole in the drawer: picks on its questions survive a redraw, and submit sends them once every one is picked', async () => {
@@ -918,14 +918,14 @@ test('no message-level .lift hover shadow exists in DOM or theme.css; buttons in
   const writing = visit().container.all('lead-msg').at(-1);
   assert.equal(writing.textContent.includes('在写'), true);
   assert.equal(writing.classList.contains('lift'), false);
-  // Buttons inside .lead-row still act.
+  // Buttons inside a row still act.
   const page = mount(h('div', CF.lead.thread([{ ...did('d1', 'stop'), run: 'r1' }, approval])));
-  const row = page.one('lead-row');
+  const row = page.one('lead-did');
   row.one('lead-why-toggle').click();
   assert.equal(row.one('lead-why-toggle').classList.contains('open'), true);
   await settle();
   assert.ok(row.one('lead-tl'));
-  row.one('lead-note').all('lead-link').find(link => link.textContent === '撤回').click();
+  row.one('lead-reply-foot').all('lead-link').find(link => link.textContent === '撤回').click();
   await settle();
   assert.deepEqual(calls.slice(0, 2), [['POST', 'lead/undo/d1', null], ['refresh lead']]);
 });
@@ -1078,7 +1078,9 @@ test('every message of the thread says its own time: multi-line left-side messag
   assert.deepEqual(time(seenRow), ['10:04']);
   const didRow = one({ ...did('d1', 'stop'), at: at('05'), run: 'r-d1' });
   assert.equal(didRow.one('lead-flow').all('lead-time').length, 0);
-  assert.deepEqual(didRow.one('lead-reply-foot').children.map(node => ['lead-time', 'lead-why'].find(name => node.classList.contains(name))), ['lead-time', 'lead-why']);
+  // A did row's time leads its footer, on the same line as what can be done with it, then 怎么判断的.
+  assert.deepEqual(didRow.one('lead-reply-foot').children.map(node => ['lead-time', 'lead-link', 'lead-why'].find(name => node.classList.contains(name))), ['lead-time', 'lead-link', 'lead-link', 'lead-why']);
+  assert.deepEqual(didRow.one('lead-reply-foot').all('lead-link').map(node => node.textContent), ['打开对话', '撤回']);
   assert.deepEqual(time(didRow), ['10:05']);
   const receipt = one({ ...did('d2', 'stop'), action: 'start', said: '做一件事', at: at('06') });
   assert.equal(receipt.one('t1').all('lead-time').length, 0);
@@ -1160,7 +1162,7 @@ test('a recheck card is 要你看一眼; one about a conversation that was being
   assert.equal(project.textContent, '项目 app');
   assert.deepEqual(project.listeners, {});
   assert.equal(conversation.tag, 'button');
-  assert.match(page.textContent, /领航→支付回调我替你转了：先别动迁移依据打开对话10:00/);
+  assert.match(page.textContent, /领航→支付回调我替你转了：先别动迁移10:00依据打开对话/);
   assert.deepEqual(calls, []);
 });
 

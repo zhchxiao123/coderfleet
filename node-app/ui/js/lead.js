@@ -282,12 +282,15 @@
   function didRow(item) {
     if (item.action === 'start') return startRow(item);
     const open = opened.has(item.id);
-    const node = note(item, (DID[item.action] || (entry => ['in', entry.action]))(item), [
-      item.undone ? h('span.lead-tag', '已撤回') : null,
-      item.run ? null : link(open ? '收起' : '依据', () => { open ? opened.delete(item.id) : opened.add(item.id); node.replaceWith(didRow(item)); }),
-      link('打开对话', () => openConversation(item)),
-      item.undo ? link('撤回', async () => { await CF.api('POST', 'lead/undo/' + item.id); await CF.lead.refresh(); }) : null,
-      open && !item.run ? stored(item) : null]);
+    // What it did, then at bottom-left its time on the same line as what can be done with it and 怎么判断的 (as the phone's).
+    const node = h('div.lead-did',
+      note(item, (DID[item.action] || (entry => ['in', entry.action]))(item)),
+      leadFoot(item.at, [
+        item.undone ? h('span.lead-tag', '已撤回') : null,
+        item.run ? null : link(open ? '收起' : '依据', () => { open ? opened.delete(item.id) : opened.add(item.id); node.replaceWith(didRow(item)); }),
+        link('打开对话', () => openConversation(item)),
+        item.undo ? link('撤回', async () => { await CF.api('POST', 'lead/undo/' + item.id); await CF.lead.refresh(); }) : null], process(item)),
+      open && !item.run ? stored(item) : null);
     return node;
   }
 
@@ -664,13 +667,13 @@
   /** A compact line inside an expanded folded run. */
   function foldedItemNode(item) {
     if (item.type === 'ask') return resolvedRow(item);
-    return h('div.lead-folded-item', itemNode(item), leadFoot(item.at, process(item)));
+    return h('div.lead-folded-item', itemNode(item), holdsWhy(item) ? null : leadFoot(item.at, process(item)));
   }
 
   function foldedGroup(list) {
     if (list.length === 1) {
       const onlyItem = list[0];
-      return onlyItem.type === 'ask' ? resolvedRow(onlyItem) : leadMsg(itemNode(onlyItem), leadFoot(onlyItem.at, process(onlyItem)));
+      return onlyItem.type === 'ask' ? resolvedRow(onlyItem) : leadMsg(itemNode(onlyItem), holdsWhy(onlyItem) ? null : leadFoot(onlyItem.at, process(onlyItem)));
     }
     const key = list[0].id;
     const open = groups.has(key);
@@ -733,7 +736,8 @@
   }
 
   /** A line that shows its own 怎么判断的 inside it (a card in the drawer); the thread puts the others' under them. */
-  const holdsWhy = item => item.type === 'ask' || item.type === 'lead' || item.type === 'did' && item.action === 'start';
+  // Lines that put their own 怎么判断的 (and time) in their footer; the thread adds none under them.
+  const holdsWhy = item => item.type === 'ask' || item.type === 'lead' || item.type === 'did';
 
   /** Files the user gave 领航, as in a conversation: thumbnails for images, a chip for the rest. */
   const attachmentList = paths => paths?.length ? h('div.user-images', CF.uploadList(null, paths)) : null;
@@ -977,8 +981,8 @@
         }
       }
       const node = itemNode(item);
-      const foot = item.type === 'did' && item.action !== 'start' ? leadFoot(item.at, process(item)) : (holdsWhy(item) ? null : process(item));
-      nodes.push(foot ? h('div.lead-row', node, foot) : node);
+      const why = holdsWhy(item) ? null : process(item);
+      nodes.push(why ? h('div.lead-row', node, why) : node);
     }
     return nodes.flat();
   }

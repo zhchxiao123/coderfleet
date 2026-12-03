@@ -1229,6 +1229,9 @@ input[type=time], input[type=number] {
 .lead-note .what b { font-weight: 560; }
 .lead-note.undone .what { text-decoration: line-through; color: var(--text-3); }
 .lead-note .lead-link { margin-left: 0; }
+/* A line 领航 settled: its words, then its footer (time, what can be done with it, 怎么判断的) right under them. */
+.lead-did { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.lead-reply-foot .lead-link { margin-left: 0; }
 .lead-note .lead-more { flex-basis: 100%; }
 .lead-files { display: flex; flex-wrap: wrap; gap: 0 10px; flex-basis: 100%; }
 .lead-files .send-card { margin: 6px 0; min-width: 0; flex: 0 1 320px; font-size: 13.5px; line-height: 1.4; }
@@ -1277,7 +1280,7 @@ input[type=time], input[type=number] {
 .lead-row { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
 .lead-body { min-width: 0; display: grid; gap: 8px; justify-items: start; }
 .lead-body > * { max-width: 100%; }
-.lead-body > .lead-flow, .lead-body > .assistant, .lead-body > .lead-why, .lead-body > .lead-note, .lead-body > .lead-attach, .lead-body > .lead-reply-foot, .lead-body > .lead-folded-body { justify-self: stretch; }
+.lead-body > .lead-flow, .lead-body > .assistant, .lead-body > .lead-why, .lead-body > .lead-note, .lead-body > .lead-did, .lead-body > .lead-attach, .lead-body > .lead-reply-foot, .lead-body > .lead-folded-body { justify-self: stretch; }
 .lead-body .lead-note { margin: 0; }
 .lead-body .lead-why { margin-top: 0; }
 .lead-reply-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 22px; min-width: 0; }
@@ -1774,7 +1777,6 @@ textarea.tb-brief { min-height: 160px; }
 .lead-delivered-head > svg { color: var(--text-3); flex: none; }
 .lead-delivered-head > b { color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-delivered-body { max-height: 12em; overflow: hidden; font-size: 13.5px; overflow-wrap: anywhere; }
-.lead-delivered > .task-open { justify-self: start; }
 .job-task-line { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; color: var(--text-2); }
 .job-task-line > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
