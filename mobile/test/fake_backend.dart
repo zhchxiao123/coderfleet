@@ -1,5 +1,6 @@
 // An in-memory CoderFleet backend speaking the chat API (node-app/src/server.ts),
 // for widget tests and screenshots. Turns finish after a few change-feed polls.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -30,6 +31,8 @@ class FakeBackend {
   final turns = <String, List<Map<String, dynamic>>>{};
   final followUps = <String, List<Map<String, dynamic>>>{};
   final uploads = <String, String>{};
+  /// While set, an upload for a task waits for it (an upload still going on).
+  Completer<void>? taskUploadGate;
   /// What a sent file (CF_SEND) holds, by its path as the answer names it; any other reads as "file".
   final sentFiles = <String, List<int>>{};
 
@@ -222,6 +225,17 @@ class FakeBackend {
       case ('GET', ['lead', 'uploads', final file]) when lead != null:
         final data = uploads.entries.where((entry) => entry.key.startsWith('/lead/uploads/') && entry.key.endsWith(Uri.decodeComponent(file))).firstOrNull?.value;
         return _upload(Uri.decodeComponent(file), data, request.url.queryParameters['preview'] == '1');
+      // Files of a task's 目标 / 验收标准: one named bad* fails as a full disk would.
+      case ('POST', ['taskboard', 'uploads']) when tasks != null:
+        final name = request.url.queryParameters['name'] ?? '';
+        if (taskUploadGate case final gate?) await gate.future;
+        if (name.startsWith('bad')) return _json({'error': '磁盘满了'}, 500);
+        final path = '/taskboard/uploads/${_id()}a1b2-$name';
+        uploads[path] = base64Encode(request.bodyBytes);
+        return _json({'path': path, 'name': name, 'size': request.bodyBytes.length});
+      case ('GET', ['taskboard', 'uploads', final file]) when tasks != null:
+        final data = uploads.entries.where((entry) => entry.key.startsWith('/taskboard/uploads/') && entry.key.endsWith(Uri.decodeComponent(file))).firstOrNull?.value;
+        return _upload(Uri.decodeComponent(file), data, request.url.queryParameters['preview'] == '1');
       case ('POST', ['projects', _, 'uploads']):
         final path = '/workspace/.coderfleet-uploads/${_id()}a1b2-${request.url.queryParameters['name']}';
         uploads[path] = base64Encode(request.bodyBytes);
@@ -326,6 +340,11 @@ class FakeBackend {
         final task = _task(id);
         if (task == null) return _json({'error': '没有这个任务'}, 404);
         final field = body.keys.single;
+        // Like the backend: a file that did not upload is refused, and nothing is saved.
+        if (field.endsWith('Files')) {
+          final missing = (body[field] as List).where((path) => !uploads.containsKey(path)).firstOrNull;
+          if (missing != null) return _json({'error': '附件「${'$missing'.split('-').last}」没有传上去（或已不在了），请重新添加'}, 409);
+        }
         task[field] = body[field];
         _logTask(task, '改了$field');
         return _json(_taskView(task));

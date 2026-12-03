@@ -5,6 +5,7 @@ import 'models.dart';
 
 String _text(Object? value) => value is String ? value : '';
 int _int(Object? value) => value is num ? value.round() : 0;
+List<String> _paths(Object? value) => value is List ? [for (final item in value) if (item is String && item.startsWith(taskUploads)) item] : const [];
 DateTime _time(Object? value) => DateTime.tryParse(_text(value)) ?? DateTime.fromMillisecondsSinceEpoch(0);
 
 /// The backend's three statuses (STATUS_LABEL in taskboard.ts), in the status menu's order. The work moves them by
@@ -191,12 +192,12 @@ class TaskNote {
 class Task {
   Task({required this.id, required this.title, required this.project, required this.status, required this.goal, required this.standard,
       required this.done, required this.all, required this.dispatches, required this.progress, required this.log, required this.createdAt, required this.updatedAt, this.fromLead = false, this.fromSchedule = false, this.scheduleId = '', this.turn = '', this.turnWho = '',
-      this.parent = '', this.parentTitle = '', this.blocked = false, this.blockers = const [], this.children = const [], this.auto = false, this.landing = false, this.integration = '', this.integrationBase = ''});
+      this.parent = '', this.parentTitle = '', this.blocked = false, this.blockers = const [], this.children = const [], this.auto = false, this.landing = false, this.integration = '', this.integrationBase = '', this.goalFiles = const [], this.standardFiles = const []});
   factory Task.fromJson(Map<String, dynamic> json) {
     final checked = asMap(json['checked']);
     return Task(
       id: _text(json['id']), title: _text(json['title']), project: _text(json['project']), status: TaskStatus.parse(_text(json['status'])),
-      goal: _text(json['goal']), standard: _text(json['standard']), done: _int(checked['done']), all: _int(checked['all']),
+      goal: _text(json['goal']), standard: _text(json['standard']), goalFiles: _paths(json['goalFiles']), standardFiles: _paths(json['standardFiles']), done: _int(checked['done']), all: _int(checked['all']),
       dispatches: parseList(json['dispatches'], TaskDispatch.fromJson),
       progress: parseList(json['progress'], (item) => TaskNote(at: _time(item['at']), by: _text(item['by']), text: _text(item['text']))),
       log: parseList(json['log'], (item) => TaskNote(at: _time(item['at']), by: _text(item['by']), text: _text(item['what']))),
@@ -211,6 +212,8 @@ class Task {
     );
   }
   final String id, title, project, goal, standard;
+  /// Files given with 目标 / 验收标准: paths under [taskUploads], in the order added (none on an older task).
+  final List<String> goalFiles, standardFiles;
   final TaskStatus status;
   /// 验收标准's checklist: ticked and all `- [ ]` / `- [x]` lines (the backend counts them).
   final int done, all;

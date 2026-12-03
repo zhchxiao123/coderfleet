@@ -6,7 +6,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 // flutter_markdown_plus builds on this library; one Material keeps one theme.
 // ignore: deprecated_member_use
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Thumb;
 import 'package:image_picker/image_picker.dart';
 
 import '../models.dart';
@@ -52,9 +52,10 @@ const maxPreview = 20 * 1024 * 1024;
 const maxAttachments = 20;
 
 class Attachment {
-  Attachment(this.name, this.size, this.preview);
+  Attachment(this.name, this.size, this.preview, {this.path});
   final String name;
-  final int size;
+  /// Unknown (null) for a file saved before, which is only known by its path.
+  final int? size;
   final Uint8List? preview;
   /// Where the backend keeps it, once uploaded.
   String? path;
@@ -63,11 +64,13 @@ class Attachment {
 
 /// The attachments of the message being written. [upload] sends one file to where the message
 /// goes (a project, or 领航) and answers with its path; [cache] gets the bytes of an uploaded image.
+/// [saved]: files uploaded before (a task's 目标 or 验收标准 being edited), shown first and kept unless removed.
 class Attachments extends ChangeNotifier {
-  Attachments({required this.upload, this.cache});
+  Attachments({required this.upload, this.cache, List<String> saved = const []})
+      : items = [for (final path in saved) Attachment(uploadName(path), null, null, path: path)];
   final Future<String> Function(String name, Stream<List<int>> data, int size) upload;
   final UploadCache? cache;
-  final List<Attachment> items = [];
+  final List<Attachment> items;
   bool _disposed = false;
 
   bool get isEmpty => items.isEmpty;
@@ -133,7 +136,10 @@ class AttachmentRow extends StatelessWidget {
   Widget build(BuildContext context) => SizedBox(height: 68, child: ListView(scrollDirection: Axis.horizontal, children: [
         for (final item in attachments.items)
           Padding(padding: const EdgeInsets.only(right: 8, bottom: 8), child: Stack(children: [
-            item.image
+            // A picture saved before has no bytes here: read through the cache, as a message's.
+            !item.image && item.preview == null && item.path != null && isImageUpload(item.path!) && attachments.cache != null
+                ? Thumb(path: item.path!, cache: attachments.cache!, size: 60)
+                : item.image
                 ? ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.memory(item.preview!, width: 60, height: 60, fit: BoxFit.cover,
                     opacity: AlwaysStoppedAnimation(item.path == null ? 0.45 : 1)))
                 : Opacity(opacity: item.path == null ? 0.45 : 1, child: FileChip(name: item.name, size: item.size, height: 60, maxWidth: 200)),

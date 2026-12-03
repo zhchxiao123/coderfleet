@@ -1822,3 +1822,7 @@ dialog.lightbox::backdrop { background: transparent; }
 .html-tabs { margin-bottom: 10px; }
 .html-pane { display: grid; }
 .html-frame { width: 100%; height: 64vh; border: 0; border-radius: 10px; background: #fff; box-shadow: inset 0 0 0 1px var(--line); }
+/* A task part's files under its text (目标 / 验收标准), and the add button in its editor. */
+.tb-attached { justify-content: flex-start; max-width: none; margin-top: 10px; }
+.tb-editing .attach-row { padding: 8px 2px 0; }
+.tb-editor-foot .tb-attach { margin-right: 4px; }

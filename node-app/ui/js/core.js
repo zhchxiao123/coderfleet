@@ -164,9 +164,12 @@
     }), 0);
   };
 
-  /** Where an upload is read: files given to 领航 are kept by the backend, not in a project. `?preview=1` reads what the file panel shows of it. */
-  CF.uploadRoute = (projectId, path) => (String(path).startsWith('/lead/uploads/') ? 'lead/uploads/' : 'projects/' + encodeURIComponent(projectId) + '/uploads/')
-    + encodeURIComponent(String(path).split('/').pop());
+  /**
+   * Where an upload is read: files given to 领航, and those of a task's 目标 / 验收标准, are kept by the backend, not in a project.
+   * `?preview=1` reads what the file panel shows of it.
+   */
+  CF.uploadRoute = (projectId, path) => (String(path).startsWith('/lead/uploads/') ? 'lead/uploads/' : String(path).startsWith('/taskboard/uploads/') ? 'taskboard/uploads/'
+    : 'projects/' + encodeURIComponent(projectId) + '/uploads/') + encodeURIComponent(String(path).split('/').pop());
   /** Project uploads as data URLs, fetched once each (the backend sends them as base64). */
   const uploadCache = new Map();
   CF.uploadUrl = (projectId, path) => {

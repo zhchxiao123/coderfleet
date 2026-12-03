@@ -114,7 +114,7 @@ async function api(profile: Profile, method: string, path: string, data?: unknow
 /** The largest attachment (the backend's limit). */
 const MAX_UPLOAD = 500 * 1024 * 1024;
 
-/** Sends one attachment as the request body: from disk as a stream, or bytes the window read itself (pasted). `route`: `projects/<name>/uploads` or `lead/uploads`. */
+/** Sends one attachment as the request body: from disk as a stream, or bytes the window read itself (pasted). `route`: `projects/<name>/uploads`, `lead/uploads` or `taskboard/uploads`. */
 async function upload(profile: Profile, route: string, name: string, source: string | ArrayBuffer): Promise<unknown> {
   const size = typeof source === 'string' ? statSync(source).size : source.byteLength;
   if (size > MAX_UPLOAD) throw new Error('附件不能超过 500 MB');
@@ -365,8 +365,9 @@ function register(): void {
     guard(event);
     const raw = record(input);
     const source = raw.data instanceof ArrayBuffer ? raw.data : text(raw.path);
-    if (!source || (raw.lead !== true && !/^[\w.-]+$/.test(text(raw.projectId)))) throw new Error('Unsupported request');
-    return upload(findProfile(raw.id), raw.lead === true ? 'lead/uploads' : 'projects/' + encodeURIComponent(text(raw.projectId)) + '/uploads', text(raw.name), source);
+    if (!source || (raw.lead !== true && raw.taskboard !== true && !/^[\w.-]+$/.test(text(raw.projectId)))) throw new Error('Unsupported request');
+    const route = raw.taskboard === true ? 'taskboard/uploads' : raw.lead === true ? 'lead/uploads' : 'projects/' + encodeURIComponent(text(raw.projectId)) + '/uploads';
+    return upload(findProfile(raw.id), route, text(raw.name), source);
   });
   ipcMain.handle('remote:addSsh', (event, input: unknown) => {
     guard(event);

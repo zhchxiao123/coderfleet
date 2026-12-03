@@ -33,7 +33,7 @@ const binary = chrome();
  * Runs in the page before the App: a backend with a few tasks, answering through the App's transport.
  * `many`: 60 projects instead, 5 of them with tasks, and 2 tasks without a project.
  */
-function backend({ many = false, times = false } = {}) {
+function backend({ many = false, times = false, files = false } = {}) {
   try { localStorage.clear(); } catch { /* file pages may have none */ }
   const at = minutes => new Date(Date.now() - minutes * 60000).toISOString();
   const task = (id, title, status, extra = {}) => ({ id, title, project: 'p', status, goal: '', standard: '', checked: { done: 0, all: 0 },
@@ -70,6 +70,12 @@ function backend({ many = false, times = false } = {}) {
     targets: { lead: true, projects: [{ id: 'p', accounts: ['a', 'b'] }], conversations: [{ id: 'c1', name: '会话一', projectId: 'p' }] },
     playbooks: [{ id: 'bug', name: '修 bug', when: '东西坏了', branch: true, review: true, says: '在独立分支上做，交回前自查一遍，你收下才合并' }, { id: 'feature', name: '做功能', when: '新做或改', branch: true, review: true }, { id: 'investigate', name: '只查不改', when: '只要结论', branch: false, review: false, says: '直接在项目目录里做，做完交回结果' }],
   };
+  if (files) {
+    // 目标 with a document, 验收标准 with a picture; the uploads answer as the backend's do.
+    Object.assign(board.tasks[0], { goal: '照说明改', goalFiles: ['/taskboard/uploads/0123456789abcdef-spec.md'], standardFiles: ['/taskboard/uploads/1123456789abcdef-shot.png'] });
+    window.UPLOADS = [];
+    window.PENDING = [];
+  }
   if (times) {
     // 「建于」 comes from createdAt: every task was changed just now, so updatedAt would read as today's time on all of them.
     const now = new Date();
@@ -114,6 +120,10 @@ function backend({ many = false, times = false } = {}) {
     ['POST', /^taskboard$/, body => { const item = count(task('aaaaaaaaaa' + ++seq, body.title, 'todo', { standard: '- [ ] 相关测试都跑过', updatedAt: new Date().toISOString() })); board.tasks.unshift(item); return item; }],
     ['PUT', /^taskboard\/(\w+)$/, (body, id) => count(Object.assign(find(id), body))],
     // Like the backend: only a task that ended can be deleted.
+    // A 1×1 PNG for any picture, a line of text for any other file.
+    ['GET', /^taskboard\/uploads\/([^?]+)(\?preview=1)?$/, (body, file) => /\.png$/.test(decodeURIComponent(file))
+      ? { name: 'shot.png', size: 68, mime: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' }
+      : { kind: 'text', name: decodeURIComponent(file), size: 4, text: '# 说明' }],
     ['DELETE', /^taskboard\/(\w+)$/, (body, id) => {
       if (find(id).status !== 'done') throw new Error('先把状态改成「结束」');
       board.tasks.splice(board.tasks.indexOf(find(id)), 1);
@@ -141,6 +151,13 @@ function backend({ many = false, times = false } = {}) {
     platform: 'linux',
     list: async () => [{ id: 'local', name: '本机', kind: 'local' }],
     connect: async () => ({}),
+    // A file for 目标 / 验收标准: one named bad* fails, one named slow* waits until the check lets it go.
+    uploadTaskFile: async (_id, name, file) => {
+      window.UPLOADS.push(name);
+      if (name.startsWith('bad')) throw new Error('上传失败：网络断了');
+      if (name.startsWith('slow')) await new Promise(resolve => window.PENDING.push(resolve));
+      return { path: '/taskboard/uploads/' + String(2123456789 + window.UPLOADS.length).padStart(10, '0') + 'abcdef-' + name, name, size: file.size };
+    },
     request: async (_id, method, path, body) => {
       const short = path.replace(/^\/v1\//, '');
       if (method !== 'GET' || short.startsWith('taskboard')) calls.push({ method, path: short, body });
@@ -615,6 +632,75 @@ function checkLayout() {
     .finally(() => { document.getElementById('result').textContent = JSON.stringify(result); });
 }
 
+/** 目标 / 验收标准 files: shown under their part, added and removed in the editor, a failed or unfinished upload never saved. */
+function checkFiles() {
+  const result = {};
+  const $ = selector => document.querySelector(selector);
+  const $$ = selector => [...document.querySelectorAll(selector)];
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const until = async (test, what) => { for (let i = 0; i < 200; i++) { const value = test(); if (value) return value; await sleep(20); } throw new Error('等不到：' + what); };
+  const writes = () => window.CALLS.filter(call => call.method !== 'GET');
+  const paste = (node, names) => {
+    const data = new DataTransfer();
+    for (const name of names) data.items.add(new File(['内容 ' + name], name, { type: 'text/plain' }));
+    node.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  };
+  const chips = card => $$('.tb-card.' + card + ' .tb-attached > *').map(node => node.querySelector('img') ? 'img' : node.querySelector('.file-name')?.textContent);
+  (async () => {
+    const button = await until(() => [...document.querySelectorAll('.rail-btn')].find(node => node.getAttribute('aria-label')?.startsWith('任务')), 'rail');
+    await window.CF.taskboard.refresh(true);
+    button.click();
+    await until(() => $('.tb-card.standard .tb-attached img[src^="data:image/png"]'), 'the picture under 验收标准');
+    result.shown = { goal: chips('goal'), standard: chips('standard'), goalText: $('.tb-card.goal .tb-md')?.textContent, boxes: $$('.tb-card.standard .tb-box').length };
+    // A document opens in the file panel, read from the task board's uploads.
+    $('.tb-card.goal .tb-attached .file-chip').click();
+    await until(() => window.CALLS.some(call => call.path.startsWith('taskboard/uploads/0123456789abcdef-spec.md?preview=1')), 'preview read');
+    result.previewed = true;
+    document.querySelector('dialog[open]')?.close();
+    // Ticking still ticks the right line with files under it.
+    $$('.tb-card.standard .tb-box')[1].click();
+    await until(() => writes().length === 1, 'check');
+    result.check = writes()[0];
+
+    // Editing 目标: the saved file is there; it is removed, one is added, one fails, one is still uploading.
+    $('.tb-card.goal .tb-edit').click();
+    const editor = await until(() => $('.tb-card.goal textarea'), 'editor');
+    result.inEditor = $$('.tb-card.goal .attach-row .attach').map(node => node.title);
+    $('.tb-card.goal .attach-row .attach .remove').click();
+    paste(editor, ['new.txt', 'bad.txt']);
+    await until(() => $$('.tb-card.goal .attach-row .attach').length === 1 && !$('.tb-card.goal .attach.uploading'), 'uploads settled');
+    result.afterFailure = { items: $$('.tb-card.goal .attach-row .attach').map(node => node.title), toast: $$('.toast.error').map(node => node.textContent) };
+    paste(editor, ['slow.txt']);
+    await until(() => $('.tb-card.goal .attach.uploading'), 'slow upload');
+    $$('.tb-card.goal .tb-editor-foot .btn').find(node => node.textContent === '保存').click();
+    await sleep(100);
+    result.whileUploading = { writes: writes().length, toast: $$('.toast').map(node => node.textContent).at(-1), open: Boolean($('.tb-card.goal textarea')) };
+    window.PENDING.shift()();
+    await until(() => !$('.tb-card.goal .attach.uploading'), 'slow done');
+    // A refresh keeps the editor and its files.
+    await window.CF.taskboard.refresh(true);
+    result.kept = $$('.tb-card.goal .attach-row .attach').map(node => node.title);
+    $$('.tb-card.goal .tb-editor-foot .btn').find(node => node.textContent === '保存').click();
+    await until(() => !$('.tb-card.goal textarea'), 'saved');
+    result.saved = writes().slice(1);
+    result.after = chips('goal');
+
+    // 验收标准: every file removed; saved as an empty list, the checklist untouched.
+    $('.tb-card.standard .tb-edit').click();
+    await until(() => $('.tb-card.standard .attach-row .attach .remove'), 'standard editor');
+    $('.tb-card.standard .attach-row .attach .remove').click();
+    $$('.tb-card.standard .tb-editor-foot .btn').find(node => node.textContent === '保存').click();
+    await until(() => !$('.tb-card.standard textarea'), 'standard saved');
+    result.standardSaved = writes().slice(3);
+    result.standardAfter = { files: chips('standard'), boxes: $$('.tb-card.standard .tb-box').length };
+    // A task without files reads as before.
+    $$('.tb-row').find(node => node.dataset.id === 'aaaaaaaaaa02').click();
+    await until(() => $('.tb-page') && window.CF.state.view.taskId === 'aaaaaaaaaa02' && $('.tb-card.goal .tb-blank'), 'plain task');
+    result.plain = { attached: $$('.tb-attached').length, blank: $('.tb-card.goal .tb-blank').textContent };
+  })().catch(error => { result.crash = String(error && error.stack || error); })
+    .finally(() => { document.getElementById('result').textContent = JSON.stringify(result); });
+}
+
 function page(dir, run = check, options = {}) {
   const index = readFileSync(join(ui, 'index.html'), 'utf8');
   const csp = /<meta http-equiv="Content-Security-Policy"[^>]*>/.exec(index)[0];
@@ -912,4 +998,28 @@ test('任务 page: a spec lists its tickets, a ticket says what it is part of an
   assert.equal(result.ask, '要等这些任务结束：「迁移调用方」。现在就派？');
   assert.deepEqual(result.writes.map(call => [call.method, call.path, call.body.blockedBy ?? call.body.parent ?? call.body.force]),
     [['PUT', 'taskboard/aaaaaaaaaa50', undefined], ['PUT', 'taskboard/aaaaaaaaaa52', ['aaaaaaaaaa53']], ['POST', 'taskboard/aaaaaaaaaa52/dispatch', true]]);
+});
+
+test('任务 page: files of 目标 and 验收标准 show under their part, are added and removed in the editor, and a failed or unfinished upload is never saved', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, () => {
+  const result = drive(checkFiles, { files: true });
+  assert.deepEqual(result.shown, { goal: ['spec.md'], standard: ['img'], goalText: '照说明改', boxes: 2 });
+  assert.equal(result.previewed, true);
+  assert.deepEqual(result.check, { method: 'POST', path: 'taskboard/aaaaaaaaaa01/check', body: { index: 1, done: true } });
+  assert.deepEqual(result.inEditor, ['spec.md']);
+  // The failed one is gone again, with the reason; the editor holds only what uploaded.
+  assert.deepEqual(result.afterFailure.items, ['new.txt']);
+  assert.ok(result.afterFailure.toast.some(text => text.includes('上传失败')), JSON.stringify(result.afterFailure.toast));
+  assert.deepEqual(result.whileUploading, { writes: 1, toast: '附件还在上传，传完再保存', open: true });
+  assert.deepEqual(result.kept, ['new.txt', 'slow.txt']);
+  assert.deepEqual(result.saved, [
+    { method: 'PUT', path: 'taskboard/aaaaaaaaaa01', body: { goalFiles: ['/taskboard/uploads/2123456790abcdef-new.txt', '/taskboard/uploads/2123456792abcdef-slow.txt'] } },
+    { method: 'PUT', path: 'taskboard/aaaaaaaaaa01', body: { goal: '照说明改' } },
+  ]);
+  assert.deepEqual(result.after, ['new.txt', 'slow.txt']);
+  assert.deepEqual(result.standardSaved, [
+    { method: 'PUT', path: 'taskboard/aaaaaaaaaa01', body: { standardFiles: [] } },
+    { method: 'PUT', path: 'taskboard/aaaaaaaaaa01', body: { standard: '- [x] 桌面端\n说明一句\n- [ ] 手机端' } },
+  ]);
+  assert.deepEqual(result.standardAfter, { files: [], boxes: 2 });
+  assert.deepEqual(result.plain, { attached: 0, blank: '还没写。点「编辑」随便写，也可以加附件。' });
 });

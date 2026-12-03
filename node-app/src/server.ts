@@ -1,6 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { randomBytes } from 'node:crypto';
-import { copyFileSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { join, relative } from 'node:path';
 import { Transform } from 'node:stream';
@@ -26,7 +26,7 @@ import { ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink,
 import { fallbackTitle, Titles } from './titles.js';
 import { playbooks, playbookSays, playbookSource } from './playbooks.js';
 import { SKILL_TYPES, syncSkills } from './skills.js';
-import { applyLine, briefFor, briefIsGoal, reviewItems, taskReviewFeedback, dispatchOfPrompt, checklist, lineWords, projectSummary, ensureChannel, readBoard, readReports, snapshot, standOf, turnOf, WHO_LABEL, blockersOf, boardOrder, writeBoard, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
+import { applyLine, briefFor, briefIsGoal, reviewItems, taskReviewFeedback, dispatchOfPrompt, checklist, lineWords, projectSummary, ensureChannel, readBoard, readReports, snapshot, standOf, turnOf, WHO_LABEL, copyTaskFiles, handFile, FILE_FIELDS, TASK_UPLOADS, blockersOf, boardOrder, writeBoard, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile, type Preview } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
@@ -177,6 +177,7 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(messages|stop|dismiss|asks\/[\w-]+|undo\/[\w-]+)$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
   ['PUT', /^lead\/model$/],
   // 任务: the whole task board, as on the computer.
+  ['POST', /^taskboard\/uploads$/], ['GET', /^taskboard\/uploads\/[^/]+$/],
   ['GET', /^taskboard(\/[a-f0-9]{12}(\/dispatches\/[a-f0-9]{12}\/changes|\/integration\/changes)?)?$/], ['POST', /^taskboard(\/[a-f0-9]{12}\/(check|dispatch|dispatches\/[a-f0-9]{12}\/(recall|accept|discard)|integration\/(accept|discard)))?$/],
   ['PUT', /^taskboard\/[a-f0-9]{12}$/], ['DELETE', /^taskboard\/[a-f0-9]{12}$/],
 ];
@@ -938,13 +939,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    */
   const handOver = (projectId: string, attachments: readonly string[]): string[] => {
     const from = leadUploads(config.stateDirectory);
-    const into = join(project(projectId).path, '.coderfleet-uploads');
-    return attached(attachments, LEAD_UPLOAD_PATH, from, '在领航里').map(path => {
-      const file = path.slice(LEAD_UPLOADS.length);
-      mkdirSync(into, { recursive: true });
-      if (!existsSync(join(into, file))) copyFileSync(join(from, file), join(into, file));
-      return '/workspace/.coderfleet-uploads/' + file;
-    });
+    return attached(attachments, LEAD_UPLOAD_PATH, from, '在领航里').map(path => handFile(from, path.slice(LEAD_UPLOADS.length), project(projectId).path));
   };
   const modelsView = (): Record<string, unknown> => ({
     models: readModels(workspace).map(({ apiKey, ...model }) => ({ ...model, apiKey: apiKey ? SECRET_PLACEHOLDER : '' })),
@@ -1200,12 +1195,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const { task: saved, dispatch } = taskCall(() => taskboard.dispatch(task.id, target, name, brief, { project: conversation.projectId, branch, branchNote, by, ...(playbook ? { playbook: { id: playbook.id, name: playbook.name } } : {}) }));
     let turnId = '';
     try {
-      writeChannel(project(conversation.projectId).path, saved, dispatch, source);
+      // The files of 目标 and 验收标准 go with the brief, as files the user attached in that conversation.
+      const files = taskCall(() => writeChannel(project(conversation.projectId).path, saved, dispatch, source, taskboard.uploads));
       const last = turnsOf(conversation.id).findLast(turn => !turn.checkRound && !turn.role);
       // A conversation opened for the dispatch runs in auto mode when its account's auto mode still asks before what
       // the fixed rules name (Claude; the machine helper asks for itself); a conversation handed the work keeps its own last choice.
       const auto = options.auto ?? (fresh ? AUTO_KEEPS_FIXED_RULES.has(conversation.type ?? '') : last?.auto === true);
-      const sent = await sendMessage(conversation, { prompt: briefFor(saved, dispatch, containerPath('').replace(/\/$/, '')), model: last?.requestedModel ?? '', images: options.images ?? [], auto, job: branch, answer: !branch && options.answer === true,
+      const sent = await sendMessage(conversation, { prompt: briefFor(saved, dispatch, containerPath('').replace(/\/$/, '')), model: last?.requestedModel ?? '', images: [...new Set([...(options.images ?? []), ...files])], auto, job: branch, answer: !branch && options.answer === true,
         ...(branch ? { task: { id: saved.id, dispatch: dispatch.id, title: saved.title, ...(playbook && !playbook.review ? { review: false } : {}), ...(from ? { from } : {}) } } : {}) });
       turnId = sent.delivered === 'queued' ? '' : text(sent.turn.id);
       // Taken into the running turn: started now. A new turn was marked by startTurn; a queued one is marked when it starts.
@@ -1406,7 +1402,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   taskboard.onChange = changed => {
     for (const dispatch of changed.dispatches) {
       if (dispatch.state !== 'running' || !dispatch.project) continue;
-      try { writeFileSync(join(project(dispatch.project).path, CHANNEL, dispatch.id + '.md'), snapshot(changed, dispatch)); } catch { /* the project is gone */ }
+      // A file added since it was handed out is copied over too, so the paths `show` names are there.
+      try {
+        copyTaskFiles(project(dispatch.project).path, changed, taskboard.uploads);
+        writeFileSync(join(project(dispatch.project).path, CHANNEL, dispatch.id + '.md'), snapshot(changed, dispatch));
+      } catch { /* the project is gone */ }
     }
   };
 
@@ -2059,14 +2059,21 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const all = new Map(tasks.map(item => [item.id, item] as const));
       return { tasks: tasks.map(item => taskView(item, all)), targets: dispatchTargets(), playbooks: playbookList(), projects, noProject: none };
     }],
-    // { title, project?, goal?, standard? }
+    // { title, project?, goal?, standard?, goalFiles?, standardFiles? }
     ['POST', /^taskboard$/, async request => {
       const input = await body(request);
       return taskView(taskCall(() => taskboard.create({ title: text(input.title), project: text(input.project), goal: text(input.goal), ...(typeof input.standard === 'string' ? { standard: input.standard } : {}),
+        ...Object.fromEntries(FILE_FIELDS.filter(field => Array.isArray(input[field])).map(field => [field, input[field] as unknown[]])),
         ...(text(input.parent) ? { parent: text(input.parent) } : {}), ...(Array.isArray(input.blockedBy) ? { blockedBy: input.blockedBy.map(text) } : {}) })));
     }],
+    // Files for a task's 目标 / 验收标准: kept by the backend (a task may have no project) until a dispatch hands them over.
+    ['POST', /^taskboard\/uploads$/, async (request, _params, url) => {
+      const { file, ...saved } = await saveUpload(request, url, taskboard.uploads);
+      return { path: TASK_UPLOADS + file, ...saved };
+    }],
+    ['GET', /^taskboard\/uploads\/([a-f0-9]{16}(?:[-.%][^/]*)?)$/i, async (_request, [encoded], url) => readUpload(taskboard.uploads, encoded as string, url)],
     ['GET', /^taskboard\/([a-f0-9]{12})$/, async (_request, [id]) => taskView(taskOf(id))],
-    // One of { title } { goal } { standard } { project } { status } at a time.
+    // One of { title } { goal } { standard } { goalFiles } { standardFiles } { project } { status } at a time.
     ['PUT', /^taskboard\/([a-f0-9]{12})$/, async (request, [id]) => {
       const input = await body(request);
       const task = taskOf(id);
@@ -2076,6 +2083,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         if (typeof input.title === 'string') return taskboard.setTitle(task.id, input.title);
         if (typeof input.goal === 'string') return taskboard.setText(task.id, 'goal', input.goal);
         if (typeof input.standard === 'string') return taskboard.setText(task.id, 'standard', input.standard);
+        // { goalFiles } / { standardFiles }: the part's whole list of files, each uploaded first (POST taskboard/uploads).
+        for (const field of FILE_FIELDS) if (Array.isArray(input[field])) return taskboard.setFiles(task.id, field, input[field] as unknown[]);
         if (typeof input.project === 'string') return taskboard.setProject(task.id, input.project);
         // { auto }: 自动往下做, for a task with tasks under it; 领航 arranges each, so it has to be on.
         if (typeof input.auto === 'boolean') {
