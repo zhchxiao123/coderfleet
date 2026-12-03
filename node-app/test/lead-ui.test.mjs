@@ -1128,6 +1128,42 @@ test('a card waved off with 我知道了 does not count in 等你 N, and its det
   assert.deepEqual(sent, []);
 });
 
+test('a hand-back shows its first paragraph and unfolds in place to the whole result, read from its task; it stays unfolded across redraws', async () => {
+  const { CF } = loadThread();
+  const asked = [];
+  const went = [];
+  CF.app = { ...(CF.app ?? {}), go: view => went.push(view) };
+  CF.get = async path => { asked.push(path); return { dispatches: [
+    { name: 'codex-a', result: '早先那次的结果' }, { name: 'claude-b', result: '别人的' }, { name: 'codex-a', result: '结论：不用改。\n\n依据：server.ts:12\n\n没查清的：无' }, { name: 'codex-a' }] }; };
+  const item = { id: 'dv1', type: 'delivered', taskId: 't1', task: '分析领航', by: 'codex-a', text: '结论：不用改。', at: '2026-11-28T10:14:00.000Z' };
+  const page = mount(h('div', CF.lead.thread([item])));
+  const card = () => page.one('lead-delivered');
+  const toggle = () => card().one('lead-delivered-toggle');
+  // Folded: the summary, who handed it back only as a tooltip, two ways on.
+  assert.equal(card().one('lead-delivered-head').textContent, '任务「分析领航」交回了');
+  assert.equal(card().one('lead-delivered-head').attributes.title, 'codex-a 交回的');
+  assert.equal(card().one('lead-delivered-body').textContent, '结论：不用改。');
+  assert.deepEqual([toggle().textContent, toggle().attributes['aria-expanded']], ['展开看全部', 'false']);
+  // Unfolded: all of what that executor last handed back, fetched once.
+  toggle().click();
+  assert.match(card().one('lead-delivered-body').textContent, /正在取全部内容/);
+  await settle(); await settle();
+  assert.deepEqual(asked, ['taskboard/t1']);
+  assert.ok(card().classList.contains('open'));
+  assert.equal(card().one('lead-delivered-body').textContent, '结论：不用改。\n\n依据：server.ts:12\n\n没查清的：无');
+  assert.deepEqual([toggle().textContent, toggle().attributes['aria-expanded']], ['收起', 'true']);
+  // A redraw of the thread keeps it unfolded and does not fetch again; 收起 folds it.
+  const again = mount(h('div', CF.lead.thread([item])));
+  assert.ok(again.one('lead-delivered').classList.contains('open'));
+  assert.equal(asked.length, 1);
+  again.one('lead-delivered-toggle').click();
+  assert.equal(again.one('lead-delivered').classList.contains('open'), false);
+  assert.equal(again.one('lead-delivered-body').textContent, '结论：不用改。');
+  // 打开任务 still goes to the task.
+  again.one('lead-reply-foot').all('task-open').at(-1).click();
+  assert.deepEqual(JSON.parse(JSON.stringify(went)), [{ name: 'tasks', taskId: 't1' }]);
+});
+
 test('every message of the thread says its own time: multi-line left-side messages at their bottom-left footer, single-line strips at row end, user messages under their bubble; none made up', () => {
   const { CF } = loadThread();
   const at = minute => '2026-11-28T10:' + minute + ':00.000Z';
@@ -1173,7 +1209,7 @@ test('every message of the thread says its own time: multi-line left-side messag
   assert.equal(receipt.one('lead-reply-foot').children[0].textContent, '10:06');
   const delivered = one({ id: 'dv1', type: 'delivered', taskId: 't1', task: '分析领航', by: 'codex', text: '结论', at: at('14') });
   assert.equal(delivered.one('lead-delivered-head').all('lead-time').length, 0);
-  assert.deepEqual(delivered.one('lead-reply-foot').children.map(node => ['lead-time', 'task-open'].find(name => node.classList.contains(name))), ['lead-time', 'task-open']);
+  assert.deepEqual(delivered.one('lead-reply-foot').children.map(node => ['lead-time', 'lead-delivered-toggle', 'task-open'].find(name => node.classList.contains(name))), ['lead-time', 'lead-delivered-toggle', 'task-open']);
   assert.deepEqual(time(delivered), ['10:14']);
   // A task sent out: one line with the task, the kind of account and the 打法 (never the account's name), and the way to the task.
   const sent = one({ ...did('d2', 'stop'), action: 'start', said: '任务「分析领航」', at: at('06'), sent: { taskId: 'aaaaaaaaaa01', task: '分析领航', type: 'codex', playbook: '只查不改' } });

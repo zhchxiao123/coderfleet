@@ -263,6 +263,44 @@
       open && !item.run ? stored(item) : null);
     return node;
   }
+  // A hand-back unfolded in place (kept across redraws), and its whole result once fetched from its task.
+  const deliveredOpen = new Set();
+  const deliveredFull = new Map();
+  // The card of each hand-back as it stands on the page now: a redraw replaces it, and what was fetched meanwhile goes to the new one.
+  const deliveredNodes = new Map();
+  const deliveredSwap = item => { const shown = deliveredNodes.get(item.id); if (shown && (shown.parentNode ?? shown.parent)) shown.replaceWith(deliveredNode(item)); };
+  /**
+   * A task's dispatch came back with its result: the first paragraph of it here; 展开看全部 shows all of it in place
+   * (read from the task, which keeps it), 收起 folds it again, 打开任务 goes to the task itself.
+   */
+  function deliveredNode(item) {
+    const open = deliveredOpen.has(item.id);
+    const full = deliveredFull.get(item.id);
+    const toggle = () => {
+      if (open) deliveredOpen.delete(item.id);
+      else {
+        deliveredOpen.add(item.id);
+        if (full === undefined) {
+          deliveredFull.set(item.id, null);
+          CF.get('taskboard/' + item.taskId).then(task => {
+            // The result of the dispatch that handed back: the executor's own, the latest of them.
+            const back = (task.dispatches || []).filter(entry => entry.result);
+            return (back.filter(entry => entry.name === item.by).at(-1) || back.at(-1))?.result || item.text;
+          }).catch(() => item.text).then(text => { deliveredFull.set(item.id, text); deliveredSwap(item); });
+        }
+      }
+      deliveredSwap(item);
+    };
+    const node = h('div.lead-delivered' + (open ? '.open' : ''),
+      h('div.lead-delivered-head', { title: item.by ? item.by + ' 交回的' : '' }, CF.icon('check', 13), h('b', '任务「' + item.task + '」'), h('span', '交回了')),
+      h('div.lead-delivered-body', open && full ? CF.markdown(full) : CF.markdown(item.text), open && !full ? h('div.lead-delivered-loading', '正在取全部内容…') : null),
+      leadFoot(item.at,
+        h('button.lead-delivered-toggle', { 'aria-expanded': String(open), on: { click: toggle } }, open ? '收起' : '展开看全部'),
+        h('button.task-open', { on: { click: () => CF.app.go({ name: 'tasks', taskId: item.taskId }) } }, '打开任务')));
+    deliveredNodes.set(item.id, node);
+    return node;
+  }
+
   /** On its own in the thread: the block, then its time and 怎么判断的 at bottom-left. */
   function startRow(item) {
     return h('div.lead-did', startBlock(item, startRow), leadFoot(item.at, process(item)));
@@ -813,12 +851,7 @@
     if (item.type === 'did') return didRow(item);
     if (item.type === 'seen') return quietLine(item);
     // A task's dispatch came back with its result: the start of it here, all of it (and the rest of the task) one click away.
-    if (item.type === 'delivered') {
-      return h('div.lead-delivered',
-        h('div.lead-delivered-head', CF.icon('check', 13), h('b', '任务「' + item.task + '」'), h('span', (item.by || '执行者') + ' 交回了')),
-        h('div.lead-delivered-body', CF.markdown(item.text)),
-        leadFoot(item.at, h('button.task-open', { on: { click: () => CF.app.go({ name: 'tasks', taskId: item.taskId }) } }, '打开任务看全部')));
-    }
+    if (item.type === 'delivered') return deliveredNode(item);
     if (item.type === 'ask') return askNode(item);
     if (item.type === 'answered') return answeredNode(item);
     return null;

@@ -218,7 +218,7 @@ test('branch work held to a task: criteria blocks become one line to the task, t
   assert.match(result.delivered.end, /^已交回没有改动，不用合并：结果交回了任务「日志按天切分」，分支和工作目录已删除打开任务$/);
   assert.deepEqual(result.delivered.buttons, []);
   assert.deepEqual(result.fromDelivered, { name: 'tasks', taskId: 'aaaaaaaaaa01' });
-  assert.match(result.lead.head, /^任务「日志按天切分」codex-b 交回了/);
+  assert.equal(result.lead.head, '任务「日志按天切分」交回了', 'which account it was is not on the 领航 page');
   assert.equal(result.lead.strong, '结论');
   assert.match(result.lead.body, /现有轮转已经按天/);
   assert.deepEqual(result.fromLead, { name: 'tasks', taskId: 'aaaaaaaaaa01' });
