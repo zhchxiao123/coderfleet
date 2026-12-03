@@ -321,11 +321,11 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                               return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                                 if (first)
                                   Padding(padding: EdgeInsets.fromLTRB(16, index == 0 ? 8 : 20, 16, 4),
-                                      child: Text(section, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: item.attention ? palette.amber : palette.text3)))
+                                      child: Text(section, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: item.waits ? palette.amber : palette.text3)))
                                 else
                                   Padding(padding: const EdgeInsets.only(left: 16), child: Divider(color: palette.line)),
                                 _Row(conversation: item, project: _place(current.project(item.projectId), item), onTap: () => _open(conversation: item),
-                                    onDismiss: item.attention && item.reminder.isNotEmpty ? () => _dismiss(item) : null),
+                                    onDismiss: item.waits && item.reminder.isNotEmpty ? () => _dismiss(item) : null),
                               ]);
                             }))),
               ]);
@@ -353,9 +353,10 @@ class _MoreState extends State<_More> {
   Widget build(BuildContext context) => const Padding(padding: EdgeInsets.symmetric(vertical: 16), child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator.adaptive(strokeWidth: 2))));
 }
 
-/// The section a conversation is listed under: the ones waiting for the user first, the rest by day.
+/// The section a conversation is listed under, by 轮到谁 as on the desktop: what waits for the user, what is at work, the rest by day.
 String _section(Conversation conversation, DateTime now) {
-  if (conversation.attention) return '等你处理';
+  if (conversation.waits) return '等你回';
+  if (conversation.working) return '在跑';
   final local = conversation.updatedAt.toLocal(), today = DateTime(now.year, now.month, now.day);
   if (!local.isBefore(today)) return '今天';
   if (!local.isBefore(today.subtract(const Duration(days: 1)))) return '昨天';
@@ -373,16 +374,10 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    // A failed turn waits for the user too (retry or take over), but there is nothing to approve.
-    final (color, label) = conversation.attention && conversation.status == 'failed'
-        ? (palette.red, '失败了 · 等你定')
-        : conversation.attention
-        ? (palette.amber, '等你确认')
-        : conversation.busy
-            ? (palette.accent, '进行中')
-            : conversation.status == 'failed'
-                ? (palette.red, '失败')
-                : (null, '');
+    // Two dots only, as on the desktop: amber when the next move is the user's, blue when it is at work; the words say what.
+    final (Color? color, String label) = conversation.waits
+        ? (palette.amber, conversation.standing)
+        : conversation.working ? (palette.accent, conversation.standing) : (null, '');
     final small = TextStyle(color: palette.text3, fontSize: 12.5);
     return InkWell(onTap: onTap, child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),

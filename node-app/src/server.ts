@@ -26,7 +26,7 @@ import { ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink,
 import { fallbackTitle, Titles } from './titles.js';
 import { playbooks, playbookSays, playbookSource } from './playbooks.js';
 import { SKILL_TYPES, syncSkills } from './skills.js';
-import { applyLine, briefFor, briefIsGoal, reviewItems, taskReviewFeedback, dispatchOfPrompt, checklist, lineWords, projectSummary, ensureChannel, readBoard, readReports, snapshot, standOf, turnOf, WHO_LABEL, copyTaskFiles, handFile, FILE_FIELDS, TASK_UPLOADS, blockersOf, boardOrder, writeBoard, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
+import { applyLine, briefFor, briefIsGoal, reviewItems, taskReviewFeedback, dispatchOfPrompt, checklist, lineWords, projectSummary, ensureChannel, readBoard, readReports, snapshot, standOf, jobStand, turnOf, WHO_LABEL, copyTaskFiles, handFile, FILE_FIELDS, TASK_UPLOADS, blockersOf, boardOrder, writeBoard, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile, type Preview } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
@@ -345,6 +345,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const jobStates = new Map(jobs.list().map(job => [job.conversationId, job.state]));
     const openJobs = new Map(jobs.list().filter(jobOpen).map(job => [job.conversationId, job]));
     const handed = lead.handed();
+    const leadOn = lead.on();
     const origins = schedules.origins();
     const projects = new Map(readWorkspace(workspace).projects.map(item => [item.name, item]));
     const followed = lead.follows();
@@ -357,13 +358,14 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const stopped = summary?.attention ?? false;
       const status = summary?.status ?? '';
       const job = openJobs.get(item.id);
+      const stand = job ? jobStand({ state: job.state, phase: job.phase, review: job.review?.verdict, reason: job.reason, accepting: job.accepting }, leadOn) : undefined;
       const [turn, says]: ['you' | 'ai' | '', string] = own ? ['', '']
         : handed.has(item.id) ? ['you', handed.get(item.id) as string]
         : stopped && !followed(item.id) ? ['you', '要你批准或回答']
         : stopped ? ['ai', '领航在处理']
-        : ['starting', 'running', 'queued'].includes(status) || job?.state === 'working' ? ['ai', '在做']
-        : job?.state === 'waiting' ? ['you', job.reason === 'question' ? '停下来要你定一件事' : job.reason === 'merge' ? '收下了，还没合并好' : job.reason === 'stopped' ? '你把它停下了' : '停下了']
-        : job?.state === 'review' ? ['you', '做完了，等你收下']
+        : ['starting', 'running', 'queued'].includes(status) ? ['ai', '在做']
+        // Its branch work, said as its task says it (taskboard.ts jobStand).
+        : stand ? [stand.who === 'you' ? 'you' : 'ai', stand.says]
         // A turn that failed is the user's to look at, for a day: older ones are history.
         : status === 'failed' && Date.now() - time(summary?.updatedAt ?? '') < 24 * 3600_000 ? ['you', '失败了']
         : ['', ''];
@@ -1816,7 +1818,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
           const etag = digest(found);
           return etag === since ? undefined : { etag, conversations: found };
         }
-        const ordered = [...found.filter(item => item.attention), ...found.filter(item => !item.attention)];
+        // 轮到谁 first, as the Apps section the list: what waits for the user, then what is at work, then the rest by time.
+        const ordered = [...found.filter(item => item.turn === 'you'), ...found.filter(item => item.turn === 'ai'), ...found.filter(item => !item.turn)];
         const conversations = (limit ? ordered.slice(0, limit) : ordered).map(item => ({ ...item, preview: preview(latest.get(item.id)) }));
         const etag = digest([conversations, found.length]);
         return etag === since ? undefined : { etag, conversations, total: found.length };

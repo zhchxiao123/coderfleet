@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { installPlaybooks, playbookOf, playbooks, playbookSource } from '../dist/playbooks.js';
 import { deviceAllowed } from '../dist/server.js';
-import { blockersOf, briefFor, copyTaskFiles, snapshot, briefIsGoal, CHANNEL, checklist, ensureChannel, readBoard, writeBoard, dispatchOfPrompt, projectSummary, readReports, setBox, standOf, TaskBoard, tickMatching, turnOf, writeChannel } from '../dist/taskboard.js';
+import { blockersOf, briefFor, copyTaskFiles, snapshot, briefIsGoal, CHANNEL, checklist, ensureChannel, readBoard, writeBoard, dispatchOfPrompt, projectSummary, readReports, setBox, standOf, jobStand, TaskBoard, tickMatching, turnOf, writeChannel } from '../dist/taskboard.js';
 import { environment, lastTurn, systemModel, until } from './helpers.mjs';
 import { fakeClaude, fakeCodex, jobCodex } from './fakes.mjs';
 
@@ -447,7 +447,8 @@ test('a dispatch in its own branch: worked and reviewed as 做完为止 was, rep
     assert.equal(reviewed.dispatches[0].stand, undefined, 'none for a dispatch that has ended');
     // The conversation says the same in its own list: the user's move, and why. One reading for the sidebar and 领航's count.
     const listed = (await env.get('conversations')).body.find(item => item.id === dispatch.conversationId);
-    assert.deepEqual([listed.turn, listed.says], ['you', '做完了，等你收下']);
+    assert.deepEqual([listed.turn, listed.says], ['you', reviewed.dispatches[1].stand.says]);
+    assert.equal(listed.says, '自查通过，等你收下');
     assert.equal(reviewed.dispatches[1].job.review, 'pass');
     assert.equal(reviewed.standard, '- [x] 写好了\n- [x] 别的');
     const review = reviewed.progress.filter(item => /^自查：/.test(item.text));
@@ -1066,4 +1067,14 @@ test('轮到谁 for work told to merge that stopped without it merged: the user\
   const account = { state: 'running', target: { kind: 'account', project: 'web', account: 'codex-a' } };
   assert.deepEqual(standOf(account, { state: 'waiting', reason: 'merge', accepting: true }, true), { who: 'you', says: '收下了，还没合并好，等你看' });
   assert.deepEqual(standOf(account, { state: 'working', accepting: true }, true), { who: 'ai', says: '正在合并' });
+});
+
+test('branch work is worded once for its task and for its conversation: the same stand, also when the user stopped it', () => {
+  const account = { state: 'running', target: { kind: 'account', project: 'web', account: 'codex-a' } };
+  for (const job of [{ state: 'waiting', reason: 'stopped' }, { state: 'waiting', reason: 'merge', accepting: true }, { state: 'review', review: 'pass' }, { state: 'review' }, { state: 'working' }]) {
+    assert.deepEqual(standOf(account, job, true), jobStand(job, true));
+  }
+  assert.deepEqual(jobStand({ state: 'waiting', reason: 'stopped' }, true), { who: 'you', says: '你把它停下了' });
+  assert.equal(jobStand({ state: 'accepted' }, true), undefined);
+  assert.equal(jobStand(undefined, true), undefined);
 });

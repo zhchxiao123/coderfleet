@@ -606,8 +606,10 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           _panelIndex = max(0, list.indexWhere((item) => item.id == _panelItem));
           // Conversations 等你 N counts without a card here (the user said 我去看 and it still waits there): a row each, to open it.
           final there = [...?lead.view?.watching.where((row) => row.waiting && !list.any((item) => item.conversationId == row.id))];
+          // And the ones the backend counts that 领航 has no row for (a conversation it does not follow, work the user stopped).
+          final others = [...?lead.view?.waitingList.where((row) => !list.any((item) => item.conversationId == row.id) && !there.any((item) => item.id == row.id))];
           return _sheet(sheet, (context) => [
-            if (list.isNotEmpty || there.isEmpty)
+            if (list.isNotEmpty || (there.isEmpty && others.isEmpty))
               Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 6), child: Text(list.isEmpty ? '没有等你的事了' : '等你 ${list.length}',
                   style: TextStyle(color: list.isEmpty ? palette.text3 : palette.text, fontWeight: FontWeight.w600, fontSize: 15))),
             for (final item in list)
@@ -632,14 +634,27 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                     } : null)
               else
                 _PanelRow(key: ValueKey('row:${item.id}'), item: item, colour: _colour(item.projectId), onTap: () => redraw(() => _panelItem = item.id)),
-            if (there.isNotEmpty) ...[
-              Padding(padding: const EdgeInsets.fromLTRB(4, 12, 4, 2), child: Text('在原对话里等你 ${there.length}',
+            if (there.isNotEmpty || others.isNotEmpty) ...[
+              Padding(padding: const EdgeInsets.fromLTRB(4, 12, 4, 2), child: Text('在原对话里等你 ${there.length + others.length}',
                   style: TextStyle(color: palette.text2, fontWeight: FontWeight.w600, fontSize: 13.5))),
               for (final row in there)
                 _WatchRow(key: ValueKey('there:${row.id}'), item: row, onTap: () {
                   Navigator.of(sheet).pop();
                   openConversation(row.id);
                 }),
+              for (final row in others)
+                InkWell(
+                  key: ValueKey('there:${row.id}'),
+                  onTap: () {
+                    Navigator.of(sheet).pop();
+                    openConversation(row.id);
+                  },
+                  child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10), child: Row(children: [
+                    Expanded(child: Text(row.name.isEmpty ? '未命名对话' : row.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, color: palette.text))),
+                    const SizedBox(width: 10),
+                    Text(row.says, style: TextStyle(fontSize: 12.5, color: palette.amber)),
+                  ])),
+                ),
             ],
           ]);
         })));

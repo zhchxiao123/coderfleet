@@ -120,9 +120,16 @@ export function standOf(dispatch: Pick<Dispatch, 'state' | 'target'>, job: { sta
   if (dispatch.state !== 'running') return undefined;
   // 让领航安排: it is picking an account and a 打法; no executor has it yet.
   if (dispatch.target.kind === 'lead') return { who: 'check', says: '领航在安排', label: '领航在安排' };
-  if (!job || job.state === 'accepted' || job.state === 'discarded') return { who: 'ai', says: '在做' };
+  return jobStand(job, leadOn) ?? { who: 'ai', says: '在做' };
+}
+/**
+ * Where open branch work stands, in the words every place uses for it (a task's dispatch, its conversation in the list);
+ * undefined once it is closed, or when there is none.
+ */
+export function jobStand(job: { state: string; phase?: string; review?: string; reason?: string; accepting?: boolean } | undefined, leadOn: boolean): Stand | undefined {
+  if (!job || job.state === 'accepted' || job.state === 'discarded') return undefined;
   // Stopped for the user comes first: asked to merge and stopped without it merged is the user's move, not a merge going on.
-  if (job.state === 'waiting') return { who: 'you', says: job.reason === 'question' ? '停下来要你定一件事' : job.reason === 'merge' ? '收下了，还没合并好，等你看' : '停下来等你' };
+  if (job.state === 'waiting') return { who: 'you', says: job.reason === 'question' ? '停下来要你定一件事' : job.reason === 'merge' ? '收下了，还没合并好，等你看' : job.reason === 'stopped' ? '你把它停下了' : '停下来等你' };
   if (job.accepting) return { who: 'ai', says: '正在合并' };
   if (job.phase === 'reviewing') return { who: 'check', says: WHO_LABEL('check', leadOn) };
   if (job.state === 'review') return { who: 'you', says: job.review === 'pass' ? '自查通过，等你收下' : '做完了，等你看' };
