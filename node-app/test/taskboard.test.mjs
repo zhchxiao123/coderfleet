@@ -683,6 +683,7 @@ test('打法 files: a header names a playbook and says branch and review; the wo
       { id: 'bug', name: '修 bug', when: '东西坏了、报错、变慢', branch: true, review: true },
       { id: 'feature', name: '做功能', when: '新做或改一个行为', branch: true, review: true },
       { id: 'investigate', name: '只查不改', when: '只要结论，不改文件', branch: false, review: false },
+      { id: 'quick', name: '小改动', when: '一两处的小改动，用户说直接改、不用开分支', branch: false, review: false },
     ], 'the reviewer\'s own file has no header and is not offered');
     assert.equal(playbookOf('x', '# no header'), undefined);
     assert.equal(playbookOf('x', '---\nwhen: 没名字\n---\n'), undefined);
@@ -714,8 +715,8 @@ test('a dispatch picks a 打法: it decides the branch and the independent check
     git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
     writeFileSync(join(env.project, 'readme.md'), 'one\n'); git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
     assert.deepEqual((await env.get('taskboard/playbooks')).body.playbooks.map(item => [item.id, item.name, item.branch, item.review]),
-      [['bug', '修 bug', true, true], ['feature', '做功能', true, true], ['investigate', '只查不改', false, false]]);
-    assert.deepEqual((await env.get('taskboard')).body.playbooks.map(item => item.says), ['在独立分支上做，做完有另一个 AI 核对，你收下才合并', '在独立分支上做，做完有另一个 AI 核对，你收下才合并', '直接在项目目录里做，做完交回结果']);
+      [['bug', '修 bug', true, true], ['feature', '做功能', true, true], ['investigate', '只查不改', false, false], ['quick', '小改动', false, false]]);
+    assert.deepEqual((await env.get('taskboard')).body.playbooks.map(item => item.says), ['在独立分支上做，做完有另一个 AI 核对，你收下才合并', '在独立分支上做，做完有另一个 AI 核对，你收下才合并', '直接在项目目录里做，做完交回结果', '直接在项目目录里做，做完交回结果']);
 
     const id = (await env.post('taskboard', { title: '看看', project: 'web', standard: '- [ ] 结论写清' })).body.id;
     const unknown = await send(id, 'look', 'nope');
@@ -731,7 +732,7 @@ test('a dispatch picks a 打法: it decides the branch and the independent check
     assert.match(turn.prompt, /^look\n\n---\n[^\n]*先读 \/workspace\/\.coderfleet-tasks\/taskboard\/skill\/SKILL\.md，照它做；这件活的打法是 \/workspace\/\.coderfleet-tasks\/taskboard\/skill\/playbooks\/investigate\.md（只查不改）。/);
     const skill = join(env.project, CHANNEL, 'skill');
     assert.match(readFileSync(join(skill, 'SKILL.md'), 'utf8'), /^---\nname: coderfleet-task\n/);
-    for (const name of ['bug', 'feature', 'investigate', 'review']) assert.ok(existsSync(join(skill, 'playbooks', name + '.md')), name);
+    for (const name of ['bug', 'feature', 'investigate', 'quick', 'review']) assert.ok(existsSync(join(skill, 'playbooks', name + '.md')), name);
 
     // 做功能: its own branch. It stops with one of two items unticked: nothing is sent back to it, the reviewer looks next.
     const made = (await env.post('taskboard', { title: '两条', project: 'web', standard: '- [ ] 写好了\n- [ ] 别的' })).body.id;

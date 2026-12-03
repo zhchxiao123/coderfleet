@@ -25,6 +25,7 @@ description: CoderFleet 派给你的活怎么做到「做完为止」：以任�
 | 东西坏了、报错、变慢 | `playbooks/bug.md` |
 | 新做或改一个行为 | `playbooks/feature.md` |
 | 只要结论，不改文件 | `playbooks/investigate.md` |
+| 一两处的小改动，说了直接改 | `playbooks/quick.md` |
 
 ## 3. 做一步，验一步
 
