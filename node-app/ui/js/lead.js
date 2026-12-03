@@ -233,13 +233,13 @@
         h('div.t1', h('span.lead-receipt-ic', { 'aria-hidden': 'true' }, CF.icon('compose', 14)), h('b', item.sent ? '已派出' : '已开新对话'), item.undone ? h('span.lead-tag', '已撤回') : null),
         item.sent ? h('div.t2.lead-sent', sentLine(item)) : h('div.t2', ref(item, item.conversation)),
         item.sent ? null : h('div.what', '交代的事：' + clip(item.said ?? '', 80) + (item.attachments?.length ? '（带了 ' + item.attachments.length + ' 个附件）' : '')),
-        h('div.links',
+        // Its time at bottom-left, on the same line as what can be done with it; 怎么判断的 after them.
+        leadFoot(item.at, h('div.links',
           item.run ? null : link(open ? '收起' : '依据', () => { open ? opened.delete(item.id) : opened.add(item.id); node.replaceWith(startRow(item)); }),
           item.sent ? link('打开任务', () => openSent(item)) : null,
           link('打开对话', () => openConversation(item)),
-          item.undo ? link('撤回', async () => { await CF.api('POST', 'lead/undo/' + item.id); await CF.lead.refresh(); }) : null),
-        open && !item.run ? stored(item) : null,
-        leadFoot(item.at, process(item))));
+          item.undo ? link('撤回', async () => { await CF.api('POST', 'lead/undo/' + item.id); await CF.lead.refresh(); }) : null), process(item)),
+        open && !item.run ? stored(item) : null));
     return node;
   }
 

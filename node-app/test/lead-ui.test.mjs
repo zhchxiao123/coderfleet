@@ -958,7 +958,7 @@ test('a new conversation 领航 opened is a receipt without its avatar: a faint 
   assert.equal(receipt.all('lead-flow').length, 0);
   assert.equal(receipt.one('lead-receipt-ic').attributes['aria-hidden'], 'true');
   const body = receipt.one('lead-receipt-body').children;
-  assert.deepEqual(body.map(node => ['t1', 't2', 'what', 'links', 'lead-reply-foot'].find(name => node.classList.contains(name))), ['t1', 't2', 'what', 'links', 'lead-reply-foot']);
+  assert.deepEqual(body.map(node => ['t1', 't2', 'what', 'lead-reply-foot'].find(name => node.classList.contains(name))), ['t1', 't2', 'what', 'lead-reply-foot']);
   assert.equal(flowText(body[0]), '已开新对话');
   // The name is a button that opens the conversation (a keyboard reaches it like any button); whole on hover.
   const name = body[1].one('lead-ref');
@@ -968,10 +968,10 @@ test('a new conversation 领航 opened is a receipt without its avatar: a faint 
   name.click();
   assert.deepEqual(opened, ['c1']);
   assert.match(body[2].textContent, /^交代的事：结合随附.*…（带了 1 个附件）$/);
-  assert.deepEqual(body[3].all('lead-link').map(node => node.textContent), ['打开对话', '撤回']);
-  // Time and folded 怎么判断的 sit together on the bottom-left footer row.
-  assert.equal(body[4].children[0].classList.contains('lead-time'), true);
-  assert.equal(body[4].one('lead-why-toggle').attributes['aria-expanded'], 'false');
+  // Its time leads the bottom-left footer, on the same line as what can be done with it, then the folded 怎么判断的.
+  assert.deepEqual(body[3].children.map(node => ['lead-time', 'links', 'lead-why'].find(name => node.classList.contains(name))), ['lead-time', 'links', 'lead-why']);
+  assert.deepEqual(body[3].one('links').all('lead-link').map(node => node.textContent), ['打开对话', '撤回']);
+  assert.equal(body[3].one('lead-why-toggle').attributes['aria-expanded'], 'false');
   // Once its turn is over (nothing to take back) it is still a receipt of its own, not folded among what 领航 settled.
   const later = [...CF.lead.thread([seen('s1'), { ...line, undo: '' }, did('d1')]).filter(Boolean)];
   const has = (node, name) => node.classList.contains(name) || Boolean(node.one(name));
