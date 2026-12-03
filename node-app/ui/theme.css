@@ -1459,8 +1459,12 @@ input[type=time], input[type=number] {
 .lead-ledger-nums b { display: block; font-size: 22px; line-height: 1.25; }
 .lead-ledger-nums span { font-size: 12px; color: var(--text-3); }
 .lead-ledger-list { display: grid; gap: 2px; }
-.lead-rules li.sub { color: var(--text-3); font-size: 12.5px; }
-.lead-rules li.sub::before { content: none; }
+.lead-ledger-group { display: grid; gap: 2px; min-width: 0; }
+.lead-ledger-kind { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; border: 0; background: none; text-align: left; padding: 7px 6px; border-radius: 8px; font-size: 13.5px; color: var(--text); }
+.lead-ledger-kind:hover { background: var(--hover); }
+.lead-ledger-kind .chev { flex: none; width: 10px; color: var(--text-3); transition: transform 0.12s; }
+.lead-ledger-group.open > .lead-ledger-kind .chev { transform: rotate(90deg); }
+.lead-ledger-group .lead-ledger-list { padding-left: 12px; margin-bottom: 6px; }
 .lead-panel-fold { justify-self: start; border: 0; background: none; padding: 0; display: inline-flex; align-items: center; gap: 5px; color: var(--text-3); font-size: 12.5px; }
 .lead-panel-fold:hover { color: var(--accent); }
 .lead-panel-fold .chev { display: inline-block; font-size: 11px; transition: transform .15s; }
