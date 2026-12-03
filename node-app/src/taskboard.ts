@@ -18,7 +18,7 @@
 // appends a line to `.coderfleet-tasks/taskboard/<dispatch>.jsonl`; the backend reads new lines
 // (readReports) and applies them here. 领航 calls the same functions directly.
 import { randomBytes } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { installPlaybooks, SKILL_DIRECTORY } from './playbooks.js';
 import { atomicJSON, entries, record, text } from './state.js';
@@ -83,6 +83,9 @@ export interface Task {
   readonly status: TaskStatus;
   readonly goal: string;
   readonly standard: string;
+  /** Files given with 目标 / 验收标准: paths under TASK_UPLOADS, in the order added. Left out when there are none (older tasks have none). */
+  readonly goalFiles?: readonly string[];
+  readonly standardFiles?: readonly string[];
   readonly dispatches: readonly Dispatch[];
   readonly progress: readonly Report[];
   /** 'lead': 领航 created it (the user asked there); 'schedule': a run of a 定时 item created it. */
@@ -143,6 +146,24 @@ export function blockersOf(task: Pick<Task, 'blockedBy'>, all: ReadonlyMap<strin
 }
 
 /** What a new task's 验收标准 starts with: plain text, edited or deleted freely. */
+/**
+ * Files given with a task's 目标 or 验收标准: uploaded first (`POST taskboard/uploads`, kept in the backend's state directory
+ * as 领航's are, since a task may have no project), then named by path in the task. A dispatch copies them into the project's
+ * `.coderfleet-uploads` and sends them with the brief, as files the user attached there.
+ */
+export const TASK_UPLOADS = '/taskboard/uploads/';
+export type FileField = 'goalFiles' | 'standardFiles';
+export const FILE_FIELDS: readonly FileField[] = ['goalFiles', 'standardFiles'];
+/** The most files one part (目标 or 验收标准) holds: as many as one message carries. */
+export const MAX_TASK_FILES = 20;
+const TASK_FILE = /^\/taskboard\/uploads\/[a-f0-9]{16}[-.][\p{L}\p{N}_.-]{0,120}$/u;
+export const taskUploads = (stateDirectory: string): string => join(stateDirectory, 'taskboard', 'uploads');
+/** Where a task's file is once a dispatch copied it into a project (container path, the same name). */
+export const fileInProject = (path: string): string => '/workspace/.coderfleet-uploads/' + path.slice(TASK_UPLOADS.length);
+/** A task's files, 目标's first. */
+export const taskFiles = (task: Pick<Task, FileField>): string[] => [...(task.goalFiles ?? []), ...(task.standardFiles ?? [])];
+const fileName = (path: string): string => path.split('/').pop()?.replace(/^[a-f0-9]{16}[-.]/, '') ?? path;
+
 export const DEFAULT_STANDARD = '- [ ] 相关测试都跑过\n- [ ] 桌面端、手机端都看过';
 const MAX_TEXT = 60_000;
 const MAX_TITLE = 200;
@@ -226,6 +247,10 @@ function parseTask(raw: Record<string, unknown>): Task | undefined {
         ...(text(item.asked) ? { asked: text(item.asked) } : {}), ...(text(item.handedBack) ? { handedBack: text(item.handedBack) } : {}),
         ...(text(item.stopping) ? { stopping: text(item.stopping) } : {}) }];
     }),
+    ...Object.fromEntries(FILE_FIELDS.flatMap(field => {
+      const list = (Array.isArray(raw[field]) ? raw[field] as unknown[] : []).map(text).filter(item => TASK_FILE.test(item));
+      return list.length ? [[field, list]] : [];
+    })),
     progress: entries(raw.progress).map(item => ({ at: text(item.at), by: text(item.by), text: text(item.text) })),
     ...(raw.source === 'lead' || raw.source === 'schedule' || raw.source === 'conversation' ? { source: raw.source } : {}),
     ...(ID.test(text(raw.parent)) ? { parent: text(raw.parent) } : {}), ...(raw.auto === true ? { auto: true } : {}),
@@ -246,9 +271,27 @@ export class TaskBoard {
   /** Called once when a dispatch comes back with its result (handed back, or its branch work delivered or accepted): 领航 says so. */
   public onReturned: (task: Task, dispatch: Dispatch) => void = () => {};
 
+  /** Where the files of 目标 / 验收标准 are (host path). */
+  public readonly uploads: string;
+
   public constructor(stateDirectory: string, private readonly now: () => Date = () => new Date()) {
     this.directory = join(stateDirectory, 'taskboard');
+    this.uploads = taskUploads(stateDirectory);
     mkdirSync(this.directory, { recursive: true });
+  }
+
+  /**
+   * A part's files as they may be saved: at most MAX_TASK_FILES, each a path under TASK_UPLOADS that is still a file there.
+   * One that did not upload (or is gone) is refused, so a save never reads as done while a file is missing.
+   */
+  private files(value: readonly unknown[]): string[] {
+    const list = [...new Set(value)];
+    if (list.length > MAX_TASK_FILES) throw new TaskError('一处最多 ' + MAX_TASK_FILES + ' 个附件');
+    for (const item of list) {
+      if (typeof item !== 'string' || !TASK_FILE.test(item) || item.includes('..')) throw new TaskError('附件必须是任务面板上传的文件');
+      if (!existsSync(join(this.uploads, item.slice(TASK_UPLOADS.length)))) throw new TaskError('附件「' + fileName(item) + '」没有传上去（或已不在了），请重新添加');
+    }
+    return list as string[];
   }
 
   /** How far each project's `board.jsonl` has been applied (bytes), kept beside the tasks. */
@@ -304,16 +347,17 @@ export class TaskBoard {
    * `by` 对话: an agent in a conversation of the project created it through the task channel (`board create`); it brings
    * its own `id`, so tasks made in one go can name each other, and one already taken is refused.
    */
-  public create(input: { title: string; project?: string; goal?: string; standard?: string; by?: '你' | '领航' | '定时' | '对话'; scheduleId?: string; id?: string; parent?: string; blockedBy?: readonly string[] }): Task {
+  public create(input: { title: string; project?: string; goal?: string; standard?: string; goalFiles?: readonly unknown[]; standardFiles?: readonly unknown[]; by?: '你' | '领航' | '定时' | '对话'; scheduleId?: string; id?: string; parent?: string; blockedBy?: readonly string[] }): Task {
     const title = input.title.trim();
     if (!title || title.length > MAX_TITLE) throw new TaskError('主题要写，且不超过 ' + MAX_TITLE + ' 字');
     if (input.id !== undefined && (!ID.test(input.id) || this.get(input.id))) throw new TaskError('任务号 ' + input.id + ' 不能用（格式不对，或已经有这个任务）');
     const links = this.links(input.id ?? '', input.parent, input.blockedBy);
+    const files = Object.fromEntries(FILE_FIELDS.flatMap(field => { const list = this.files(input[field] ?? []); return list.length ? [[field, list]] : []; }));
     const at = this.now().toISOString();
     const by = input.by ?? '你';
     const task: Task = {
       id: input.id ?? newId(), title, project: (input.project ?? '').trim(), status: 'todo',
-      goal: (input.goal ?? '').slice(0, MAX_TEXT), standard: (input.standard ?? DEFAULT_STANDARD).slice(0, MAX_TEXT),
+      goal: (input.goal ?? '').slice(0, MAX_TEXT), standard: (input.standard ?? DEFAULT_STANDARD).slice(0, MAX_TEXT), ...files,
       dispatches: [], progress: [], ...links, ...(by === '对话' ? { source: 'conversation' as const } : by === '领航' ? { source: 'lead' as const } : by === '定时' ? { source: 'schedule' as const, ...(input.scheduleId ? { scheduleId: input.scheduleId } : {}) } : {}),
       createdAt: at, updatedAt: at, log: [{ at, by, what: by === '对话' ? '建了任务（项目里的一个对话建的）' : by === '领航' ? '建了任务（你在领航里让它建的）' : by === '定时' ? '定时跑了一次，建了这个任务' : '建了任务' }],
     };
@@ -392,6 +436,20 @@ export class TaskBoard {
     const body = value.replace(/\s+$/, '');
     if (body.length > MAX_TEXT) throw new TaskError('太长了，不超过 ' + MAX_TEXT + ' 字');
     return this.update(id, '你', '改了' + (field === 'goal' ? '目标' : '验收标准'), task => { if (task[field] === body) return false; task[field] = body; });
+  }
+
+  /** The files of 目标 (`goalFiles`) or 验收标准 (`standardFiles`), as a whole list: what is added and what is taken out. */
+  public setFiles(id: string, field: FileField, value: readonly unknown[], by = '你'): Task {
+    if (!FILE_FIELDS.includes(field)) throw new TaskError('不认识的附件位置');
+    const list = this.files(value);
+    const before = this.get(id)?.[field] ?? [];
+    const added = list.filter(item => !before.includes(item)).map(fileName);
+    const removed = before.filter(item => !list.includes(item)).map(fileName);
+    const what = (field === 'goalFiles' ? '目标' : '验收标准') + '的附件：' + [added.length ? '加了 ' + added.join('、') : '', removed.length ? '去掉了 ' + removed.join('、') : ''].filter(Boolean).join('；');
+    return this.update(id, by, what, task => {
+      if ((task[field] ?? []).join('\n') === list.join('\n')) return false;
+      if (list.length) task[field] = list; else delete task[field];
+    });
   }
 
   public setProject(id: string, project: string): Task {
@@ -674,6 +732,9 @@ export class TaskBoard {
     const others = this.list().filter(item => item.parent === id || item.blockedBy?.includes(id));
     if (others.some(item => item.parent === id)) throw new TaskError('它下面还有任务，先把它们删掉或挪走');
     unlinkSync(this.path(id));
+    // Its files go with it, unless another task names the same one.
+    const kept = new Set(this.list().flatMap(taskFiles));
+    for (const path of taskFiles(task)) if (!kept.has(path)) rmSync(join(this.uploads, path.slice(TASK_UPLOADS.length)), { force: true });
     // Nothing waits for a task that is gone.
     for (const other of others) this.setLinks(other.id, { blockedBy: (other.blockedBy ?? []).filter(item => item !== id) }, '任务面板');
   }
@@ -750,10 +811,32 @@ console.log('已记下，任务面板上能看到了。');
 `;
 
 /** What the executor reads with `show`: the task as it stands, for one dispatch. */
-export function snapshot(task: Task, dispatch: Dispatch): string {
+export function snapshot(task: Task, dispatch: Dispatch, where: (path: string) => string = fileInProject): string {
   const { done, all } = checklist(task.standard);
   return ['# ' + task.title, '', '状态：' + STATUS_LABEL[task.status] + (all ? '，验收标准 ' + done + '/' + all : ''), '',
-    '## 目标', '', task.goal || '（没写）', '', '## 验收标准', '', task.standard || '（没写）', '', '## 交代', '', dispatch.brief, ''].join('\n');
+    '## 目标', '', task.goal || '（没写）', ...fileLines(task.goalFiles, where), '', '## 验收标准', '', task.standard || '（没写）', ...fileLines(task.standardFiles, where),
+    '', '## 交代', '', dispatch.brief, ''].join('\n');
+}
+
+/** A part's files under its text: each where the reader finds it, with the name it was given. */
+function fileLines(files: readonly string[] | undefined, where: (path: string) => string): string[] {
+  return files?.length ? ['', '附件（随这一部分附上的文件，用到就读）：', ...files.map(path => '- ' + where(path) + '（' + fileName(path) + '）')] : [];
+}
+
+/**
+ * Copies a task's files into a project's uploads (host path; the same names, so each is copied once) and answers where
+ * the executor finds them. A file that is gone is left out; the task still names it and says so on the next save.
+ */
+export function copyTaskFiles(projectPath: string, task: Task, uploads: string): string[] {
+  const into = join(projectPath, '.coderfleet-uploads');
+  return taskFiles(task).flatMap(path => {
+    const file = path.slice(TASK_UPLOADS.length);
+    try {
+      mkdirSync(into, { recursive: true });
+      if (!existsSync(join(into, file))) copyFileSync(join(uploads, file), join(into, file));
+      return [fileInProject(path)];
+    } catch { return []; }
+  });
 }
 
 /** Where the 打法 files are for an executor (container path). */
@@ -859,10 +942,13 @@ export function ensureChannel(projectPath: string): string {
   return directory;
 }
 
-export function writeChannel(projectPath: string, task: Task, dispatch: Dispatch, playbookSource = ''): void {
+/** Answers the task's files as the executor finds them in the project (copied there with `uploads`, the board's directory). */
+export function writeChannel(projectPath: string, task: Task, dispatch: Dispatch, playbookSource = '', uploads = ''): string[] {
   const directory = ensureChannel(projectPath);
   if (playbookSource) installPlaybooks(playbookSource, directory);
+  const files = uploads ? copyTaskFiles(projectPath, task, uploads) : [];
   writeFileSync(join(directory, dispatch.id + '.md'), snapshot(task, dispatch));
+  return files;
 }
 
 export type ChannelLine =

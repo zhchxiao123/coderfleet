@@ -1443,7 +1443,8 @@ export class Lead {
       const task = this.host.tasks.get(text(call.input.task));
       if (!task) return '没有这个任务：' + text(call.input.task);
       const mine = task.dispatches.findLast(item => item.target.kind === 'lead');
-      return snapshot(task, mine ?? { id: '', target: { kind: 'lead' }, name: '', brief: '（没派给你）', state: 'running', at: '' })
+      // Its files are not for 领航 to read: a dispatch (assign_task) hands them to the conversation doing the work.
+      return snapshot(task, mine ?? { id: '', target: { kind: 'lead' }, name: '', brief: '（没派给你）', state: 'running', at: '' }, () => '派出去时随交代交给做事的对话')
         + '\n## 进展\n' + (task.progress.slice(-10).map(item => '- ' + item.by + '：' + item.text).join('\n') || '（还没有）');
     }
     if (call.name === 'read_conversation') return this.lookAt(id);

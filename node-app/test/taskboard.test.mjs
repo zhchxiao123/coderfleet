@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { installPlaybooks, playbookOf, playbooks, playbookSource } from '../dist/playbooks.js';
 import { deviceAllowed } from '../dist/server.js';
-import { blockersOf, briefFor, briefIsGoal, CHANNEL, checklist, ensureChannel, readBoard, writeBoard, dispatchOfPrompt, projectSummary, readReports, setBox, standOf, TaskBoard, tickMatching, turnOf, writeChannel } from '../dist/taskboard.js';
+import { blockersOf, briefFor, copyTaskFiles, snapshot, briefIsGoal, CHANNEL, checklist, ensureChannel, readBoard, writeBoard, dispatchOfPrompt, projectSummary, readReports, setBox, standOf, TaskBoard, tickMatching, turnOf, writeChannel } from '../dist/taskboard.js';
 import { environment, lastTurn, systemModel, until } from './helpers.mjs';
 import { fakeClaude, fakeCodex, jobCodex } from './fakes.mjs';
 
@@ -159,8 +159,97 @@ test('the project filter: projects with tasks first by count, the rest by name, 
 test('the phone may use the whole task board', () => {
   for (const [method, path] of [['GET', 'taskboard'], ['POST', 'taskboard'], ['GET', 'taskboard/0123456789ab'], ['PUT', 'taskboard/0123456789ab'],
     ['POST', 'taskboard/0123456789ab/check'], ['POST', 'taskboard/0123456789ab/dispatch'], ['POST', 'taskboard/0123456789ab/dispatches/0123456789ab/recall'],
-    ['DELETE', 'taskboard/0123456789ab']]) assert.ok(deviceAllowed(method, path), method + ' ' + path);
+    ['DELETE', 'taskboard/0123456789ab'], ['POST', 'taskboard/uploads'], ['GET', 'taskboard/uploads/0123456789abcdef-a.png']]) assert.ok(deviceAllowed(method, path), method + ' ' + path);
   assert.ok(!deviceAllowed('POST', 'taskboard/0123456789ab/other'));
+});
+
+test('files of 目标 and 验收标准: kept per part, only uploaded ones, logged; a task without any reads as before; deleting takes them along', () => withBoard((board, dir) => {
+  const uploads = join(dir, 'taskboard', 'uploads');
+  mkdirSync(uploads, { recursive: true });
+  const put = name => { writeFileSync(join(uploads, name), 'x ' + name); return '/taskboard/uploads/' + name; };
+  const spec = put('0123456789abcdef-spec.md');
+  const shot = put('1123456789abcdef-shot.png');
+  const old = board.create({ title: '没有附件的老任务', goal: '- [ ] 不是勾选', standard: '- [ ] a' });
+  assert.equal('goalFiles' in old || 'standardFiles' in old, false, 'nothing new on a task without files');
+  assert.throws(() => board.create({ title: 'x', goalFiles: ['/taskboard/uploads/2123456789abcdef-never.txt'] }), /没有传上去/);
+  assert.throws(() => board.create({ title: 'x', goalFiles: ['/lead/uploads/0123456789abcdef-spec.md'] }), /任务面板上传的文件/);
+  assert.equal(board.list().length, 1, 'a refused create leaves nothing');
+  const task = board.create({ title: '有附件', goalFiles: [spec], standardFiles: [shot] });
+  assert.deepEqual([board.get(task.id).goalFiles, board.get(task.id).standardFiles], [[spec], [shot]]);
+  // A file that did not upload: refused, and what was saved stays.
+  assert.throws(() => board.setFiles(task.id, 'standardFiles', [shot, '/taskboard/uploads/2123456789abcdef-lost.png']), /「lost\.png」没有传上去/);
+  assert.deepEqual(board.get(task.id).standardFiles, [shot]);
+  assert.throws(() => board.setFiles(task.id, 'goalFiles', Array.from({ length: 21 }, (_, i) => spec.replace('spec', 'spec' + i))), /最多 20 个/);
+  board.setFiles(task.id, 'goalFiles', [spec, shot]);
+  board.setFiles(task.id, 'standardFiles', []);
+  const now = board.get(task.id);
+  assert.deepEqual([now.goalFiles, now.standardFiles], [[spec, shot], undefined]);
+  assert.deepEqual(now.log.slice(-2).map(item => item.what), ['目标的附件：加了 shot.png', '验收标准的附件：去掉了 shot.png']);
+  const lines = now.log.length;
+  board.setFiles(task.id, 'goalFiles', [spec, shot]);
+  assert.equal(board.get(task.id).log.length, lines, 'the same list is no change');
+  // Text and ticking leave the files alone.
+  board.setText(task.id, 'standard', '- [ ] 截图对得上');
+  board.check(task.id, 0, true);
+  assert.deepEqual(board.get(task.id).goalFiles, [spec, shot]);
+  // What an executor reads: each part's files under its text, where it finds them in the project.
+  const page = snapshot(board.get(task.id), { id: 'd', target: { kind: 'lead' }, name: '', brief: 'b', state: 'running', at: '' });
+  assert.match(page, /## 目标\n\n（没写）\n\n附件（[^\n]*\n- \/workspace\/\.coderfleet-uploads\/0123456789abcdef-spec\.md（spec\.md）\n- \/workspace\/\.coderfleet-uploads\/1123456789abcdef-shot\.png（shot\.png）\n\n## 验收标准\n\n- \[x\] 截图对得上\n\n## 交代/);
+  const project = join(dir, 'project');
+  assert.deepEqual(copyTaskFiles(project, board.get(task.id), uploads), ['/workspace/.coderfleet-uploads/0123456789abcdef-spec.md', '/workspace/.coderfleet-uploads/1123456789abcdef-shot.png']);
+  assert.equal(readFileSync(join(project, '.coderfleet-uploads', '0123456789abcdef-spec.md'), 'utf8'), 'x 0123456789abcdef-spec.md');
+  // Deleted: its files go too, unless another task names one.
+  const other = board.create({ title: '也用 spec', standardFiles: [spec] });
+  board.setStatus(task.id, 'done');
+  board.remove(task.id);
+  assert.deepEqual([existsSync(join(uploads, '0123456789abcdef-spec.md')), existsSync(join(uploads, '1123456789abcdef-shot.png'))], [true, false]);
+  assert.deepEqual(board.get(other.id).standardFiles, [spec]);
+}));
+
+test('files of a task over HTTP: uploaded, saved per part, refused when missing, handed to the conversation a dispatch opens', { timeout: 120_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: fakeCodex },
+  });
+  try {
+    const spec = await env.post('taskboard/uploads', { name: '需求 说明.md', data: Buffer.from('# 需求\n只换一张').toString('base64') });
+    assert.match(spec.body.path, /^\/taskboard\/uploads\/[a-f0-9]{16}-需求_说明\.md$/);
+    const shot = (await env.post('taskboard/uploads', { name: 'shot.png', data: Buffer.from('png').toString('base64') })).body.path;
+    assert.equal((await env.post('taskboard/uploads', { name: 'empty.txt', data: '' })).status, 400, 'an empty file is no upload');
+    const read = await env.get('taskboard/uploads/' + encodeURIComponent(spec.body.path.split('/').pop()));
+    assert.equal(Buffer.from(read.body.data, 'base64').toString(), '# 需求\n只换一张');
+    assert.equal((await env.get('taskboard/uploads/' + encodeURIComponent(spec.body.path.split('/').pop()) + '?preview=1')).body.kind, 'text');
+
+    const created = await env.post('taskboard', { title: '换截图', project: 'web', goal: '照**说明**换', goalFiles: [spec.body.path] });
+    assert.equal(created.status, 201);
+    const id = created.body.id;
+    assert.deepEqual(created.body.goalFiles, [spec.body.path]);
+    assert.equal(created.body.standardFiles, undefined);
+    // Upload failed (never reached the backend): the save is refused, not taken as done.
+    const lost = await env.put('taskboard/' + id, { standardFiles: [shot, '/taskboard/uploads/0000000000000000-lost.png'] });
+    assert.equal(lost.status, 409);
+    assert.match(lost.body.error, /没有传上去/);
+    assert.equal((await env.put('taskboard/' + id, { standardFiles: [shot] })).body.standardFiles[0], shot);
+    // Reopened: each file with its own part; the text and the checklist as they were.
+    const again = (await env.get('taskboard/' + id)).body;
+    assert.deepEqual([again.goalFiles, again.standardFiles, again.goal, again.checked], [[spec.body.path], [shot], '照**说明**换', { done: 0, all: 2 }]);
+    assert.equal((await env.post('taskboard/' + id + '/check', { index: 1, done: true })).body.standardFiles[0], shot);
+
+    const sent = await env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief: '换截图' });
+    assert.equal(sent.status, 200);
+    const dispatch = sent.body.dispatches[0];
+    const inProject = path => '/workspace/.coderfleet-uploads/' + path.split('/').pop();
+    const first = await until(() => lastTurn(env, dispatch.conversationId), turn => turn?.prompt, 'the dispatched turn');
+    assert.deepEqual(first.images, [inProject(spec.body.path), inProject(shot)], 'the files go with the brief');
+    for (const path of [spec.body.path, shot]) assert.ok(existsSync(join(env.project, '.coderfleet-uploads', path.split('/').pop())), path);
+    const page = readFileSync(join(env.project, CHANNEL, dispatch.id + '.md'), 'utf8');
+    assert.ok(page.includes('- ' + inProject(spec.body.path) + '（需求_说明.md）'), page);
+    // A file added while it runs is copied too, and `show` names it.
+    const later = (await env.post('taskboard/uploads', { name: 'later.txt', data: Buffer.from('later').toString('base64') })).body.path;
+    await env.put('taskboard/' + id, { standardFiles: [shot, later] });
+    assert.ok(existsSync(join(env.project, '.coderfleet-uploads', later.split('/').pop())));
+    assert.ok(readFileSync(join(env.project, CHANNEL, dispatch.id + '.md'), 'utf8').includes(inProject(later)));
+  } finally { await env.close(); }
 });
 
 test('the task board over HTTP: create, edit, dispatch to an account, reports come back from the container', { timeout: 120_000 }, async () => {
