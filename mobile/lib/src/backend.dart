@@ -300,8 +300,13 @@ class BackendClient {
       Task.fromJson(asMap(await _call('POST', 'taskboard/$id/check', body: {'index': index, 'done': done})));
 
   /// [playbook]: the 打法 picked (its id); it decides whether the work gets its own git branch and an independent check.
-  Future<Task> dispatchTask(String id, DispatchTarget target, String brief, {String playbook = ''}) async =>
-      Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatch', body: {'target': target.toJson(), 'brief': brief, if (playbook.isNotEmpty) 'playbook': playbook})));
+  /// [force]: it still waits for other tasks, and the user said to send it out anyway.
+  Future<Task> dispatchTask(String id, DispatchTarget target, String brief, {String playbook = '', bool force = false}) async =>
+      Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatch', body: {'target': target.toJson(), 'brief': brief, if (playbook.isNotEmpty) 'playbook': playbook, if (force) 'force': true})));
+
+  /// Sets what a task is a part of ([parent]: an id, '' for none) or the tasks it waits for ([blockedBy]); the backend refuses a circle.
+  Future<Task> setTaskLinks(String id, {String? parent, List<String>? blockedBy}) async =>
+      Task.fromJson(asMap(await _call('PUT', 'taskboard/$id', body: {'parent': ?parent, 'blockedBy': ?blockedBy})));
 
   /// What a branch dispatch changed so far.
   Future<BranchChanges> dispatchChanges(String id, String dispatchId) async => BranchChanges.fromJson(asMap(await _call('GET', 'taskboard/$id/dispatches/$dispatchId/changes')));

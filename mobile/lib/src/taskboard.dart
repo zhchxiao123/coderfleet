@@ -190,7 +190,8 @@ class TaskNote {
 
 class Task {
   Task({required this.id, required this.title, required this.project, required this.status, required this.goal, required this.standard,
-      required this.done, required this.all, required this.dispatches, required this.progress, required this.log, required this.createdAt, required this.updatedAt, this.fromLead = false, this.fromSchedule = false, this.scheduleId = '', this.turn = '', this.turnWho = ''});
+      required this.done, required this.all, required this.dispatches, required this.progress, required this.log, required this.createdAt, required this.updatedAt, this.fromLead = false, this.fromSchedule = false, this.scheduleId = '', this.turn = '', this.turnWho = '',
+      this.parent = '', this.parentTitle = '', this.blocked = false, this.blockers = const [], this.children = const []});
   factory Task.fromJson(Map<String, dynamic> json) {
     final checked = asMap(json['checked']);
     return Task(
@@ -201,6 +202,10 @@ class Task {
       log: parseList(json['log'], (item) => TaskNote(at: _time(item['at']), by: _text(item['by']), text: _text(item['what']))),
       createdAt: _time(json['createdAt']), updatedAt: _time(json['updatedAt']), fromLead: json['source'] == 'lead', fromSchedule: json['source'] == 'schedule', scheduleId: _text(json['scheduleId']),
       turn: json['turn'] is Map ? _text(asMap(json['turn'])['label']) : '', turnWho: json['turn'] is Map ? _text(asMap(json['turn'])['who']) : '',
+      parent: _text(json['parent']), parentTitle: _text(json['parentTitle']), blocked: json['blocked'] == true,
+      blockers: parseList(json['blockers'], (item) => (id: _text(item['id']), title: _text(item['title']), done: _text(item['status']) == 'done')),
+      children: parseList(json['children'], (item) => (id: _text(item['id']), title: _text(item['title']), status: TaskStatus.parse(_text(item['status'])), blocked: item['blocked'] == true,
+          done: _int(asMap(item['checked'])['done']), all: _int(asMap(item['checked'])['all']))),
     );
   }
   final String id, title, project, goal, standard;
@@ -218,6 +223,18 @@ class Task {
   final String scheduleId;
   /// 轮到谁, as the backend says it: [turn] the chip's words (AI 在做 / 领航在核对 / 等你), [turnWho] `ai` | `check` | `you`; '' when nothing runs.
   final String turn, turnWho;
+  /// The task it is a part of (a spec and its tickets): its id and title; '' when none.
+  final String parent, parentTitle;
+  /// The tasks it waits for, and whether any of them has not ended yet ([blocked], as the backend says it).
+  final bool blocked;
+  final List<({String id, String title, bool done})> blockers;
+  /// The tasks under it, in the backend's order.
+  final List<({String id, String title, TaskStatus status, bool blocked, int done, int all})> children;
+  /// The line that says what it waits for.
+  String get waits {
+    final open = blockers.where((item) => !item.done).map((item) => item.title).join('、');
+    return open.isNotEmpty ? '被挡着：要等 $open' : blockers.isNotEmpty ? '等的任务都结束了' : '不用等别的任务';
+  }
 
   /// The latest dispatch still at work, for 「派给 X」.
   TaskDispatch? get running => dispatches.reversed.where((item) => item.running).firstOrNull;

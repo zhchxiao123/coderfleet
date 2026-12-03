@@ -18,6 +18,9 @@ void main() {
       tester.view.devicePixelRatio = 3;
       addTearDown(tester.view.reset);
       final backend = FakeBackend()..seedTasks();
+      // A spec with a ticket that waits for another task.
+      Map<String, dynamic> named(String title) => backend.tasks!.firstWhere((item) => item['title'] == title);
+      named('修复双端消息时间')..['parent'] = named('设置页加代理开关')['id']..['blockedBy'] = [named('整理账号额度看板')['id']];
       await pumpApp(tester, backend, mode: mode);
       await screenshot(tester, '$out/$name-0-home.png');
       await tester.tap(find.byTooltip('任务'));

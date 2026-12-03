@@ -294,7 +294,7 @@ class _FilterPill extends StatelessWidget {
 }
 
 class _Chip extends StatelessWidget {
-  const _Chip({required this.label, required this.on, required this.onTap, this.more = false});
+  const _Chip({super.key, required this.label, required this.on, required this.onTap, this.more = false});
   final String label;
   /// Opens a menu: a small arrow after the label.
   final bool on, more;
@@ -313,6 +313,25 @@ class _Chip extends StatelessWidget {
         ]),
       )),
     );
+  }
+}
+
+/// Picks one task from the board's (or [none]): the parent of a task, or one of the tasks it waits for.
+class TaskPickSheet extends StatelessWidget {
+  const TaskPickSheet({super.key, required this.title, required this.none, required this.tasks, required this.selected});
+  final String title, none;
+  final List<({String id, String title})> tasks;
+  final Set<String> selected;
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 8), child: Text(title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: context.palette.text))),
+      Flexible(child: ListView(shrinkWrap: true, padding: EdgeInsets.zero, children: [
+        _PickRow(key: const ValueKey('pick:'), label: none, on: selected.isEmpty, onTap: () => Navigator.pop(context, '')),
+        for (final task in tasks)
+          _PickRow(key: ValueKey('pick:${task.id}'), label: task.title, on: selected.contains(task.id), onTap: () => Navigator.pop(context, task.id)),
+      ])),
+    ]));
   }
 }
 
@@ -382,6 +401,7 @@ class _TaskCard extends StatelessWidget {
                 Padding(padding: const EdgeInsets.only(top: 5), child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
                   Expanded(child: Text(report == null ? '还没有进展' : firstLine(report.text), maxLines: 2, overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 13.5, height: 1.45, color: report == null ? palette.text3 : palette.text2))),
+                  if (task.blocked) Padding(padding: const EdgeInsets.only(left: 8), child: Text('被挡着', style: TextStyle(color: palette.text3, fontSize: 12.5))),
                   if (task.turn.isNotEmpty) Padding(padding: const EdgeInsets.only(left: 8), child: _TurnTag(task.turn, task.turnWho)),
                   if (running != null) Padding(padding: const EdgeInsets.only(left: 8), child: _DispatchTag(running.name)),
                 ])),
@@ -523,6 +543,22 @@ class _TaskScreenState extends State<TaskScreen> {
     unawaited(feed.refresh());
   }
 
+  /// Picks the task's parent (one, or none), or toggles one of the tasks it waits for.
+  Future<void> _links(Task task, {required bool parent}) async {
+    final waits = [for (final item in task.blockers) item.id];
+    final others = [for (final item in feed.board?.tasks ?? const <Task>[]) if (item.id != task.id) (id: item.id, title: item.title)];
+    final picked = await _sheet<String>((_) => TaskPickSheet(
+          title: parent ? '它是哪个任务的一部分' : '要等哪些任务结束（点一下加上，再点去掉）',
+          none: parent ? '不属于别的任务' : '不用等别的任务',
+          tasks: others, selected: parent ? {if (task.parent.isNotEmpty) task.parent} : waits.toSet(),
+        ));
+    if (picked == null || !mounted) return;
+    final failure = await feed.change(() => parent
+        ? client.setTaskLinks(task.id, parent: picked)
+        : client.setTaskLinks(task.id, blockedBy: picked.isEmpty ? [] : waits.contains(picked) ? (waits..remove(picked)) : [...waits, picked]));
+    if (failure != null && mounted) _snack(context, failure);
+  }
+
   Future<void> _dispatch(Task task) async {
     final targets = feed.board?.targets.forTask(task.project) ?? const [];
     final draft = _draft;
@@ -535,7 +571,19 @@ class _TaskScreenState extends State<TaskScreen> {
           brief: draft?.brief ?? '**${task.title}**${task.goal.trim().isEmpty ? '' : '\n\n${task.goal}'}',
         ));
     if (sent == null || !mounted) return;
-    final failure = await feed.change(() => client.dispatchTask(task.id, sent.target, sent.brief, playbook: sent.target.branchable ? sent.playbook : ''));
+    // Still waiting for other tasks: it goes out only when the user says so here.
+    if (task.blocked) {
+      final sure = await showDialog<bool>(context: context, builder: (dialog) => AlertDialog(
+            title: const Text('它还被挡着'),
+            content: Text('${task.waits.replaceFirst('被挡着：', '')}结束。现在就派？'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('取消')),
+              TextButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('仍然派')),
+            ],
+          ));
+      if (sure != true || !mounted) return;
+    }
+    final failure = await feed.change(() => client.dispatchTask(task.id, sent.target, sent.brief, playbook: sent.target.branchable ? sent.playbook : '', force: task.blocked));
     if (!mounted) return;
     if (failure == null) {
       final label = targets.where((item) => item.target == sent.target).firstOrNull?.label ?? '';
@@ -618,6 +666,10 @@ class _TaskScreenState extends State<TaskScreen> {
           ])),
           ConstrainedBox(constraints: const BoxConstraints(maxWidth: 240),
               child: _Chip(label: projectName(task.project), on: false, more: true, onTap: () => _project(task))),
+          ConstrainedBox(constraints: const BoxConstraints(maxWidth: 260),
+              child: _Chip(key: const ValueKey('parent'), label: task.parentTitle.isEmpty ? '不属于别的任务' : '属于：${task.parentTitle}', on: false, more: true, onTap: () => _links(task, parent: true))),
+          ConstrainedBox(constraints: const BoxConstraints(maxWidth: 300),
+              child: _Chip(key: const ValueKey('waits'), label: task.waits, on: false, more: true, onTap: () => _links(task, parent: false))),
           if (task.fromLead) Text('在领航里建的', style: small.copyWith(color: palette.accent)),
           if (task.fromSchedule) Text('定时跑的', style: small.copyWith(color: palette.accent)),
           if (task.all > 0) Row(mainAxisSize: MainAxisSize.min, children: [
@@ -631,6 +683,23 @@ class _TaskScreenState extends State<TaskScreen> {
         // As on the desktop: when it was created and last changed.
         Text('建于 ${shortTime(task.createdAt)} · 更新于 ${shortTime(task.updatedAt)}', style: small),
       ])),
+      if (task.children.isNotEmpty) ...[
+        _Heading('它下面的任务 ${task.children.where((item) => item.status == TaskStatus.done).length}/${task.children.length} 结束'),
+        _Box(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (final child in task.children)
+            InkWell(
+              key: ValueKey('child:${child.id}'),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TaskPage(client: client, id: child.id))),
+              child: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Row(children: [
+                Expanded(child: Text(child.title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 15, color: child.status == TaskStatus.done ? palette.text3 : palette.text))),
+                if (child.blocked) Padding(padding: const EdgeInsets.only(left: 8), child: Text('被挡着', style: small)),
+                if (child.all > 0) Padding(padding: const EdgeInsets.only(left: 8), child: Text('${child.done}/${child.all}', style: small)),
+                Padding(padding: const EdgeInsets.only(left: 8), child: StatusPill(child.status)),
+              ])),
+            ),
+        ])),
+      ],
       _Heading('目标', action: _EditButton(onTap: () => _editText(task, 'goal'))),
       _Box(child: task.goal.trim().isEmpty ? _Empty('还没写。点「编辑」随便写。') : Answer(text: task.goal, style: soft, gap: 0)),
       _Heading('验收标准${task.all > 0 ? ' ${task.done}/${task.all}' : ''}', action: _EditButton(onTap: () => _editText(task, 'standard'))),

@@ -506,6 +506,54 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('a task says what it is part of and what it waits for, both picked from the board; its parent lists it; a blocked one is dispatched only after asking', (tester) async {
+    final backend = await openTasks(tester);
+    final task = await openTask(tester, backend, '写周报模板');
+    final spec = backend.tasks!.firstWhere((item) => item['title'] == '设置页加代理开关');
+    final path = 'taskboard/${task['id']}';
+    expect(find.text('不属于别的任务'), findsOneWidget);
+    expect(find.text('不用等别的任务'), findsOneWidget);
+    // What it waits for: picked from the other tasks.
+    await tester.tap(find.byKey(const ValueKey('waits')));
+    await settle(tester, 2);
+    expect(find.text('要等哪些任务结束（点一下加上，再点去掉）'), findsOneWidget);
+    expect(find.byKey(ValueKey('pick:${task['id']}')), findsNothing, reason: 'not itself');
+    await tester.tap(find.byKey(ValueKey('pick:${spec['id']}')));
+    await settle(tester, 3);
+    expect(calls(backend, 'PUT', path).last['body'], {'blockedBy': [spec['id']]});
+    expect(find.text('被挡着：要等 设置页加代理开关'), findsOneWidget);
+    // What it is a part of.
+    await tester.tap(find.byKey(const ValueKey('parent')));
+    await settle(tester, 2);
+    await tester.tap(find.byKey(ValueKey('pick:${spec['id']}')));
+    await settle(tester, 3);
+    expect(calls(backend, 'PUT', path).last['body'], {'parent': spec['id']});
+    expect(find.text('属于：设置页加代理开关'), findsOneWidget);
+    // Dispatching it asks first; 取消 sends nothing, 仍然派 sends it with force.
+    Future<void> send() async {
+      await tester.tap(find.widgetWithText(TextButton, '派发'));
+      await settle(tester, 2);
+      await tester.tap(find.text('coderfleet · codex-2'));
+      await tester.pump();
+      await tester.tap(find.text('派出去'));
+      await settle(tester, 3);
+    }
+    await send();
+    expect(find.text('它还被挡着'), findsOneWidget);
+    expect(find.text('要等 设置页加代理开关结束。现在就派？'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await settle(tester, 2);
+    expect(calls(backend, 'POST', '$path/dispatch'), isEmpty);
+    await send();
+    await tester.tap(find.text('仍然派'));
+    await settle(tester, 3);
+    expect(calls(backend, 'POST', '$path/dispatch').single['body']['force'], true);
+    // Its parent lists it, and says it is still in the way of nothing or blocked.
+    final view = Task.fromJson((await backend.taskJson(spec['id'] as String)));
+    expect([for (final child in view.children) (child.title, child.blocked)], [('写周报模板', true)]);
+    await teardown(tester);
+  });
+
   testWidgets('a task still 待开始 shows 进行中 once a dispatch has started it; a refused one leaves it 待开始', (tester) async {
     final backend = await openTasks(tester);
     await openTask(tester, backend, '写周报模板');
