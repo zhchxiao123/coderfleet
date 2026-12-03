@@ -836,15 +836,19 @@ export class Lead {
   /** Open cards, and those closed with 我去看 whose subject still waits. */
   private handedOver(): Ask[] { return [...this.open.values(), ...this.mine.values()]; }
 
+  /** The conversations with something waved off with 我知道了 (until something newer happens there). */
+  public waved(): Set<string> { return new Set(Object.keys(this.read().dismissed)); }
+
   /**
    * The conversations 领航 has handed to the user, each with what waits there: a card not answered yet, or one the user
-   * took with 我去看 (theirs until that conversation moves on). 我知道了 only stops the reminders: it still waits.
+   * took with 我去看 (theirs until that conversation moves on). One waved off with 我知道了 is at rest: not handed any more.
    */
   public handed(): Map<string, string> {
+    const { dismissed } = this.read();
     // What waits is said in the card's own words when it has some (领航's plain title, else the start of what it asked):
     // 「有事要你定」 alone does not tell which of several conversations is about what.
     const plain = (value: string): string => value.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*`]/g, '').replace(/\s+/g, ' ').trim();
-    return new Map(this.handedOver().map(ask => {
+    return new Map(this.handedOver().filter(ask => dismissed[ask.conversationId] !== ask.key).map(ask => {
       const kind = WAITS[ask.kind].replace(/^等你 · /, '');
       const words = plain(ask.title || (ask.kind === 'finished' || ask.kind === 'question' ? ask.asked : ''));
       return [ask.conversationId, words ? clip(words, 40) : kind] as const;
@@ -862,6 +866,8 @@ export class Lead {
       return conversation && !conversation.attention && conversation.status === 'failed' && last?.finishedAt && last.finishedAt > since ? 't:' + last.id : '';
     }
     if (ask.kind === 'failed') return ask.key;
+    // Taken with 我去看 and nothing more to do there: the user may say so (the same 我知道了), or it would wait until that conversation's next turn.
+    if (ask.kind === 'finished' && this.mine.has(ask.id)) return ask.key;
     if (ask.kind !== 'job') return '';
     const job = this.host.job(ask.conversationId)?.job;
     return job && (job.state === 'review' || (job.state === 'waiting' && job.reason === 'failed')) ? ask.key : '';
@@ -907,8 +913,10 @@ export class Lead {
       configured: configured(llm), model: llm.model, problem: llm.problem, ...this.host.models(), enabled: state.enabled, rules: state.rules, manual: state.manual,
       // 等你 N: the conversations waiting for the user, one count for this page's bar, its strip and the sidebar. `waitingList` names them.
       // A card about no conversation (建项目) waits too: it is counted beside them.
-      ...((list => list ? { waiting: list.length + [...this.open.values()].filter(ask => !list.some(item => item.id === ask.conversationId)).length, waitingList: list }
-        : { waiting: [...this.open.values()].filter(ask => state.dismissed[ask.conversationId] !== ask.key).length })(this.host.waitingForUser?.())), items: shown, ...this.watched(state),
+      ...(((list, reminders) => list ? { waiting: list.length + [...this.open.values()].filter(ask => state.dismissed[ask.conversationId] !== ask.key && !list.some(item => item.id === ask.conversationId)).length,
+        // (`reminder`: it may be waved off with 我知道了, as its row and its conversation offer.)
+        waitingList: list.map(item => reminders.has(item.id) ? { ...item, reminder: reminders.get(item.id) } : item) }
+        : { waiting: [...this.open.values()].filter(ask => state.dismissed[ask.conversationId] !== ask.key).length })(this.host.waitingForUser?.(), this.reminders())), items: shown, ...this.watched(state),
       // What it is looking at right now ('' when idle).
       working: this.busy ? (this.busy.type === 'user' ? (this.items.some(item => item.id === this.busy?.key.slice(2) && item.type === 'user' && item.from === 'board') ? '安排一个任务' : '你的话') : this.conversationOf(this.busy)?.name ?? '') : null,
       // Its answer to the user as it is being written, and what it is looking at meanwhile.
@@ -933,11 +941,12 @@ export class Lead {
       const at = item.last?.finishedAt ?? '';
       const failed = item.status === 'failed' && at > state.since;
       if (!ask && !running && !failed) return [];
-      // (我知道了 stops the reminder, not the row: what waits is still shown as waiting.)
+      // Waved off with 我知道了: at rest with the others, until something newer happens there.
       const reminder = running && !ask ? '' : this.reminder(ask, item, state.since);
+      if (reminder && state.dismissed[item.id] === reminder) return [];
       const note = TOUCHED[this.touched.get(item.last?.id ?? '') ?? ''] ?? '';
       const row = (status: string, text: string, rank: number, extra: Record<string, unknown> = {}) => [{ rank, id: item.id, name: item.name, projectId: item.projectId, account: item.account, status, note: text, at: running ? '' : at,
-        ...(reminder && state.dismissed[item.id] !== reminder ? { reminder } : {}), ...extra }];
+        ...(reminder ? { reminder } : {}), ...extra }];
       if (ask) return row('waiting', WAITS[ask.kind], 0);
       // 停下 ends the turn going on there (`turn`, for turns/<turn>/cancel); asked already, it says so until the turn is over.
       const live = running ? liveTurns.findLast(turn => turn.conversationId === item.id) : undefined;

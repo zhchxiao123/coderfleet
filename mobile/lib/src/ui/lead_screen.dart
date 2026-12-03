@@ -686,10 +686,13 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
               Padding(padding: const EdgeInsets.fromLTRB(4, 12, 4, 2), child: Text('在原对话里等你 ${there.length + others.length}',
                   style: TextStyle(color: palette.text2, fontWeight: FontWeight.w600, fontSize: 13.5))),
               for (final row in there)
-                _WatchRow(key: ValueKey('there:${row.id}'), item: row, onTap: () {
-                  Navigator.of(sheet).pop();
-                  openConversation(row.id);
-                }),
+                _WatchRow(key: ValueKey('there:${row.id}'), item: row,
+                    // 我知道了, on one the user took and has nothing more to do about: it rests.
+                    onDismiss: row.reminder.isEmpty ? null : () => act(() => widget.client.leadDismiss(row.id, row.reminder)),
+                    onTap: () {
+                      Navigator.of(sheet).pop();
+                      openConversation(row.id);
+                    }),
               for (final row in others)
                 InkWell(
                   key: ValueKey('there:${row.id}'),
@@ -700,7 +703,9 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                   child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10), child: Row(children: [
                     Expanded(child: Text(row.name.isEmpty ? '未命名对话' : row.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, color: palette.text))),
                     const SizedBox(width: 10),
-                    Text(row.says, style: TextStyle(fontSize: 12.5, color: palette.amber)),
+                    Flexible(child: Text(row.says, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: palette.amber))),
+                    if (row.reminder.isNotEmpty)
+                      TextButton(key: ValueKey('done:${row.id}'), onPressed: () => act(() => widget.client.leadDismiss(row.id, row.reminder)), child: const Text('我知道了')),
                   ])),
                 ),
             ],
