@@ -475,6 +475,30 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const playbookList = (): Record<string, unknown>[] => playbooks(skillSource()).map(item => ({ ...item, says: playbookSays(item) }));
   /** What the author last said when its turn ended, for work that changed nothing and handed nothing back ('' when it said nothing). */
   const authorReport = (job: Job): string => jobTurns(job).findLast(turn => turn.role !== 'review' && turn.status === 'done')?.answer?.trim() ?? '';
+  /**
+   * Task-held branch work stopped by itself. No reviewer's turn follows: the check is the one its 打法 has it run in its own
+   * conversation, and it reads as passed (自查通过) when the executor reported it (`cf-task … reviewed`) since the work began.
+   * Work that changed nothing has nothing to merge: its report goes to the task and its empty branch is removed.
+   */
+  const settleHeld = async (job: Job, turn: Turn, held: { task: Task; dispatch: Dispatch }): Promise<void> => {
+    const id = job.conversationId;
+    if (reviewing.has(id)) return;
+    const checked = job.task?.review !== false && Boolean(held.dispatch.reviewed && held.dispatch.reviewed >= job.createdAt.slice(0, 19));
+    const record: NonNullable<Job['review']> = { account: turn.account ?? '', verdict: checked ? 'pass' : 'unclear', turnId: turn.id, at: new Date().toISOString() };
+    reviewing.add(id);
+    delivering.add(id);
+    try {
+      const target = project(job.projectId);
+      if (!(await jobs.changes(target, job)).files.length && !turnsOf(id).some(active) && !followUps.list(id).length) {
+        const report = (held.dispatch.handedBack && held.dispatch.result) || authorReport(job);
+        if (report) await jobs.deliver(target, job, report, record);
+        else jobs.patch(id, ['working'], { state: 'waiting', phase: undefined, reason: 'noresult', error: undefined });
+        return;
+      }
+    } catch (error) { console.error('Unchanged work not delivered:', id, message(error)); }
+    finally { reviewing.delete(id); delivering.delete(id); }
+    jobs.patch(id, ['working'], { state: 'review', phase: undefined, reason: undefined, error: undefined, ...(checked ? { review: record } : {}) });
+  };
   const settleJob = (turn: Turn): void => {
     const id = turn.conversationId;
     const job = jobs.get(id);
@@ -498,8 +522,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       // Task-held work is not sent back for unticked items: how far to go before stopping is its 打法's to say. It asked → the
       // user; its 打法 wants an independent check → the reviewer; otherwise it is the user's to look at.
       if (held.dispatch.asked && held.dispatch.asked >= turn.createdAt) { jobs.patch(id, ['working'], { state: 'waiting', reason: 'question', error: undefined }); return; }
-      if (job.task?.review !== false) { void review(job); return; }
-      jobs.patch(id, ['working'], { state: 'review', phase: undefined, reason: undefined, error: undefined });
+      void settleHeld(job, turn, held);
       return;
     }
     const items = jobCriteria(job);
@@ -922,7 +945,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const mine = taskOf(taskId).dispatches.find(item => item.target.kind === 'lead' && item.state === 'running');
       try {
         // To a conversation already on it (it goes on there), else to a new one of the account.
-        const { dispatch, turnId } = await dispatchTask(taskId, conversation ? { kind: 'conversation', conversationId: conversation } : { kind: 'account', project: projectId, account }, brief, { playbook, by: '领航', auto: false });
+        const { dispatch, turnId } = await dispatchTask(taskId, conversation ? { kind: 'conversation', conversationId: conversation } : { kind: 'account', project: projectId, account }, brief, { playbook, by: '领航' });
         // Its own part ends here, after the work is out (so the task does not read as ended in between).
         const name = dispatch.playbook?.name ?? playbook;
         if (mine) taskCall(() => taskboard.handBack(taskId, mine.id, '安排给 ' + dispatch.name + '，打法「' + name + '」'));
@@ -1008,8 +1031,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const images = handOver(target.name, attachments);
       const task = taskboard.create({ title: fallbackTitle(words), project: projectId, goal: words, standard: '', by: '领航' });
       try {
-        // Not in auto mode: 领航 answers this conversation's approvals itself, held to the fixed rules (a branch still runs in auto).
-        const { dispatch, turnId, branchReason } = await dispatchTask(task.id, { kind: 'account', project: projectId, account }, words, { ...(playbook ? { playbook } : { branch: mode.job }), by: '领航', answer: mode.answer, images, auto: false });
+        // The mode is dispatchTask's: auto for an account whose auto mode keeps the fixed rules (Claude), where only what they
+        // name still asks; for the others 领航 answers the conversation's approvals itself.
+        const { dispatch, turnId, branchReason } = await dispatchTask(task.id, { kind: 'account', project: projectId, account }, words, { ...(playbook ? { playbook } : { branch: mode.job }), by: '领航', answer: mode.answer, images });
         return { conversationId: dispatch.conversationId ?? '', turnId, job: dispatch.branch === true, reason: branchReason ?? '', taskId: task.id, task: task.title, type: target.account.type };
       } catch (error) {
         // Nothing started: the task is not left behind either.
@@ -1189,7 +1213,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   /** How work that changed nothing ends: said after its report on the task. */
   const UNCHANGED = '没有改动，不用合并：分支已删掉';
   const WAIT_REASON: Record<string, string> = {
-    question: '停下来要你定一件事，去对话里看看', noresult: '复审通过了，但没有改动，也没交回结果，停下来等你', unheld: '这次派发已经结束，分支里的活停下来等你收下或丢弃', failed: '出错停下了', stopped: '被停下了', checks: '自动接着做了几轮，标准还是没全做到，停下来等你',
+    question: '停下来要你定一件事，去对话里看看', noresult: '它没有改动，也没交回结果，停下来等你', unheld: '这次派发已经结束，分支里的活停下来等你收下或丢弃', failed: '出错停下了', stopped: '被停下了', checks: '自动接着做了几轮，标准还是没全做到，停下来等你',
     review: '复审几轮都没过，停下来等你', merge: '让它合并，还没能确认合并好了，去对话里看看',
   };
   /** Turns a job's state into a report on its task, once per change; accepted / discarded ends the dispatch. */

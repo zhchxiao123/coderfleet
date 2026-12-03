@@ -68,7 +68,7 @@ function backend({ many = false, times = false } = {}) {
       task('aaaaaaaaaa31', '看看昨天的提交', 'doing', { source: 'schedule', scheduleId: 's1', createdAt: at(20) }),
     ].map(count),
     targets: { lead: true, projects: [{ id: 'p', accounts: ['a', 'b'] }], conversations: [{ id: 'c1', name: '会话一', projectId: 'p' }] },
-    playbooks: [{ id: 'bug', name: '修 bug', when: '东西坏了', branch: true, review: true, says: '在独立分支上做，做完有另一个 AI 核对，你收下才合并' }, { id: 'feature', name: '做功能', when: '新做或改', branch: true, review: true }, { id: 'investigate', name: '只查不改', when: '只要结论', branch: false, review: false, says: '直接在项目目录里做，做完交回结果' }],
+    playbooks: [{ id: 'bug', name: '修 bug', when: '东西坏了', branch: true, review: true, says: '在独立分支上做，交回前自查一遍，你收下才合并' }, { id: 'feature', name: '做功能', when: '新做或改', branch: true, review: true }, { id: 'investigate', name: '只查不改', when: '只要结论', branch: false, review: false, says: '直接在项目目录里做，做完交回结果' }],
   };
   if (times) {
     // 「建于」 comes from createdAt: every task was changed just now, so updatedAt would read as today's time on all of them.
@@ -90,7 +90,7 @@ function backend({ many = false, times = false } = {}) {
     window.TARGETS = [...window.ORDER].sort();
     return {
       tasks: titles.map((title, at) => task('aaaaaaaaaa' + String(at + 1).padStart(2, '0'), title, statuses[at], { project: projects[at] })),
-      playbooks: [{ id: 'bug', name: '修 bug', when: '东西坏了', branch: true, review: true, says: '在独立分支上做，做完有另一个 AI 核对，你收下才合并' }, { id: 'feature', name: '做功能', when: '新做或改', branch: true, review: true }, { id: 'investigate', name: '只查不改', when: '只要结论', branch: false, review: false, says: '直接在项目目录里做，做完交回结果' }],
+      playbooks: [{ id: 'bug', name: '修 bug', when: '东西坏了', branch: true, review: true, says: '在独立分支上做，交回前自查一遍，你收下才合并' }, { id: 'feature', name: '做功能', when: '新做或改', branch: true, review: true }, { id: 'investigate', name: '只查不改', when: '只要结论', branch: false, review: false, says: '直接在项目目录里做，做完交回结果' }],
       targets: { lead: true, projects: window.TARGETS.map(id => ({ id, accounts: ['claude-a', 'codex-b'] })),
         conversations: [{ id: 'c1', name: '会话一', projectId: 'pi' }, { id: 'c2', name: '', projectId: 'reminis' }] },
     };
@@ -677,7 +677,7 @@ test('任务 page in a real Chromium: rail without a count, groups, status menu 
     assert.equal(result.brief, '**修复双端消息时间**\n\n## 新目标\n- 一条');
     assert.match(result.sheetText, /读任务、写进展、勾验收标准、交回结果/);
     assert.match(result.sheetText, /派出去的都交回了，就变成「结束」/);
-    assert.deepEqual(result.branchDialog, [['修 bug*', '做功能', '只查不改'], '在独立分支上做，做完有另一个 AI 核对，你收下才合并', true]);
+    assert.deepEqual(result.branchDialog, [['修 bug*', '做功能', '只查不改'], '在独立分支上做，交回前自查一遍，你收下才合并', true]);
     assert.deepEqual(result.bookPicked, [['修 bug', '做功能', '只查不改*'], '直接在项目目录里做，做完交回结果']);
     assert.equal(result.branchForLead, false);
     assert.equal(result.branchBack, true);
@@ -705,7 +705,7 @@ test('任务 page in a real Chromium: rail without a count, groups, status menu 
     assert.equal(result.plainRowWord, null, 'outside 定时跑的 the group already says it');
     assert.deepEqual(result.runTag, ['定时跑的']);
 
-    assert.deepEqual(result.passed, { tag: '独立分支', line: '核对通过，等你收下改了 3 个文件 +7 −1', changes: '改了 3 个文件 +7 −1', note: null, buttons: ['收下（合并）', '丢弃', '收回', '看交代', '打开对话'] });
+    assert.deepEqual(result.passed, { tag: '独立分支', line: '自查通过，等你收下改了 3 个文件 +7 −1', changes: '改了 3 个文件 +7 −1', note: null, buttons: ['收下（合并）', '丢弃', '收回', '看交代', '打开对话'] });
     assert.deepEqual(result.waiting, { tag: '独立分支', line: '停下来要你定一件事改了 3 个文件 +7 −1', changes: '改了 3 个文件 +7 −1', note: null, buttons: ['收下（合并）', '丢弃', '收回', '看交代', '打开对话'] });
     assert.deepEqual(result.noted, { tag: null, line: null, changes: null, note: '这个项目不能开独立分支（不是 git 仓库），直接在项目目录里做', buttons: ['收回', '看交代'] });
     assert.deepEqual(result.files, ['src/port.ts', 'src/server.ts', 'README.md']);
@@ -730,7 +730,7 @@ test('任务 page in a real Chromium: rail without a count, groups, status menu 
     assert.equal(result.handed.state, '在做');
     assert.equal(result.handed.handed, null, 'one line says both');
     assert.match(result.handed.time, /派出 · .* 交回$/);
-    assert.equal(result.handed.line, '交回了 · 核对通过，等你收下改了 3 个文件 +7 −1');
+    assert.equal(result.handed.line, '交回了 · 自查通过，等你收下改了 3 个文件 +7 −1');
     assert.deepEqual(result.handed.buttons, ['收下（合并）', '丢弃', '收回', '看交代', '打开对话']);
     assert.equal(result.handed.result, '按天切好了，测试都过了');
     assert.equal(result.handed.tag, '交回');

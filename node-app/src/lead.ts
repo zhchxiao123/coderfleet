@@ -343,7 +343,7 @@ export function mustAsk(permission: Pick<Permission, 'id' | 'title' | 'details'>
 /** Why a job cannot be accepted without the user: every reason, or none. */
 export function mergeBlockers(job: Pick<Job, 'review'>, criteria: readonly Criterion[], changes: Changes): string[] {
   const reasons: string[] = [];
-  if (job.review?.verdict !== 'pass') reasons.push(job.review ? '复审没有给出「通过」' : '没有复审');
+  if (job.review?.verdict !== 'pass') reasons.push(job.review ? '复审没有给出「通过」' : '没有自查或复审的记录');
   if (!criteria.length || criteria.some(item => item.state !== 'done')) reasons.push('完成标准没有全部做到');
   if (changes.files.length > MERGE_LIMITS.files) reasons.push('改了 ' + changes.files.length + ' 个文件，超过 ' + MERGE_LIMITS.files + ' 个');
   if (changes.added + changes.removed > MERGE_LIMITS.lines) reasons.push('改了 ' + (changes.added + changes.removed) + ' 行，超过 ' + MERGE_LIMITS.lines + ' 行');
@@ -1330,7 +1330,7 @@ export class Lead {
     const what = job.task ? '任务「' + (this.host.tasks?.get(job.task.id)?.title ?? job.task.title) + '」' : '「' + job.title + '」';
     if (job.state === 'waiting' && job.reason !== 'question') {
       const why = job.reason === 'failed' ? '这件活的回合失败了' + (job.error ? '：' + clip(job.error, 300) : '') : job.reason === 'merge' ? '收下了但没合进去：' + (job.mergeError ?? '')
-        : job.reason === 'review' ? '复审了 3 轮还是要改' : job.reason === 'noresult' ? '复审通过了，但它什么都没改，也没把结论交回任务'
+        : job.reason === 'review' ? '复审了 3 轮还是要改' : job.reason === 'noresult' ? '它什么都没改，也没把结论交回任务'
           : job.reason === 'unheld' ? '它的任务派发已经结束（或任务删了），验收标准不再往任务上记，等你收下或丢弃' : '查了 3 轮，完成标准还没全做到';
       this.ask(conversation, { ...base, asked: what + '停下了，等你定怎么往下走', why, lean: '', options: [MINE], evidence: [] });
       return;
@@ -1364,7 +1364,7 @@ export class Lead {
     const evidence: Evidence[] = [];
     await this.decide(event, conversation, [
       '对话「' + conversation.name + '」（ID ' + conversation.id + '）里' + (job.task ? '为' + what + '在独立分支上做的活' : '那件在独立分支上做的活「' + job.title + '」') + '做完了，等用户收下并合并。',
-      '独立核对（干净上下文、只读）结论：通过。验收标准：', list,
+      (job.task ? '它交回前按规矩自查过（它自己报的，没有别人复核），' : '独立核对（干净上下文、只读）结论：通过。') + '验收标准：', list,
       '改动：' + size, ...changes.files.map(file => '- ' + file.path + '（' + file.status + '，+' + file.added + ' −' + file.removed + '）'),
       '它的工作目录是 ' + job.directory + '，run_command 就在那里跑。',
     ].join('\n'), [
