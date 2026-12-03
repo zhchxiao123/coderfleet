@@ -67,6 +67,8 @@ export interface Dispatch {
   readonly branchNote?: string;
   /** The branch work as last turned into a report (server's signature), so each change is reported once. */
   readonly seen?: string;
+  /** When the executor last said it had checked its own work before handing back (`cf-task … reviewed`): what makes branch work read as 自查通过. */
+  readonly reviewed?: string;
   /** When the executor last stopped to ask the user something (`cf-task … ask`). */
   readonly asked?: string;
   /** Branch work handed its result back (kept in `result`) while the branch was still open: it ends when accepted or discarded. */
@@ -119,7 +121,7 @@ export function standOf(dispatch: Pick<Dispatch, 'state' | 'target'>, job: { sta
   if (job.accepting) return { who: 'ai', says: '正在合并' };
   if (job.phase === 'reviewing') return { who: 'check', says: WHO_LABEL('check', leadOn) };
   if (job.state === 'waiting') return { who: 'you', says: job.reason === 'question' ? '停下来要你定一件事' : '停下来等你' };
-  if (job.state === 'review') return { who: 'you', says: job.review === 'pass' ? '核对通过，等你收下' : '做完了，等你看' };
+  if (job.state === 'review') return { who: 'you', says: job.review === 'pass' ? '自查通过，等你收下' : '做完了，等你看' };
   return { who: 'ai', says: '在分支里做' };
 }
 /** A task's 轮到谁: the most pressing of its running dispatches (the user's move first, then the check, then the work). */
@@ -223,7 +225,7 @@ function parseTask(raw: Record<string, unknown>): Task | undefined {
         ...(Number.isInteger(item.read) ? { read: item.read as number } : {}), ...(item.branch === true ? { branch: true } : {}),
         ...(text(record(item.playbook).id) ? { playbook: { id: text(record(item.playbook).id), name: text(record(item.playbook).name) || text(record(item.playbook).id) } } : {}),
         ...(text(item.branchNote) ? { branchNote: text(item.branchNote) } : {}), ...(text(item.seen) ? { seen: text(item.seen) } : {}),
-        ...(text(item.asked) ? { asked: text(item.asked) } : {}), ...(text(item.handedBack) ? { handedBack: text(item.handedBack) } : {}),
+        ...(text(item.asked) ? { asked: text(item.asked) } : {}), ...(text(item.reviewed) ? { reviewed: text(item.reviewed) } : {}), ...(text(item.handedBack) ? { handedBack: text(item.handedBack) } : {}),
         ...(text(item.stopping) ? { stopping: text(item.stopping) } : {}) }];
     }),
     progress: entries(raw.progress).map(item => ({ at: text(item.at), by: text(item.by), text: text(item.text) })),
@@ -610,6 +612,23 @@ export class TaskBoard {
   }
 
   /** The executor stops to ask the user: a report signed by it, and the time, so the branch work waits for the user. */
+  /**
+   * The executor checked its own work the way its 打法 says (a review by agents that have not seen the conversation, the
+   * real problems fixed) and says what that found. Nothing here verifies it: it is the executor's own word, kept with its name.
+   */
+  public reviewed(id: string, dispatchId: string, words: string): Task {
+    const body = words.trim().slice(0, MAX_REPORT);
+    if (!body) throw new TaskError('自查发现了什么、改了什么没写');
+    const name = this.get(id)?.dispatches.find(item => item.id === dispatchId)?.name ?? '';
+    return this.update(id, name || '执行者', '自查：' + short(body), task => {
+      const item = this.dispatchOf(task, dispatchId);
+      if (item.state !== 'running') throw new TaskError('这次派发已经结束了');
+      const at = this.now().toISOString();
+      item.reviewed = at;
+      task.progress = [...task.progress, { at, by: item.name, text: '自查：' + body }].slice(-MAX_PROGRESS);
+    });
+  }
+
   public ask(id: string, dispatchId: string, words: string): Task {
     const body = words.trim().slice(0, MAX_REPORT);
     if (!body) throw new TaskError('要问什么没写');
@@ -735,13 +754,14 @@ if (process.argv[2] === 'board') {
 }
 const [id, verb, ...rest] = process.argv.slice(2);
 const words = rest.join(' ');
-const usage = () => { console.error('用法: node cf-task.mjs <派发号> show | progress "进展" | check <第几条> | uncheck <第几条> | ask "要用户定的事" | criteria "- [ ] 一条" "- [ ] 另一条" | done "结果"'); process.exit(2); };
+const usage = () => { console.error('用法: node cf-task.mjs <派发号> show | progress "进展" | check <第几条> | uncheck <第几条> | ask "要用户定的事" | reviewed "自查发现了什么、改了什么" | criteria "- [ ] 一条" "- [ ] 另一条" | done "结果"'); process.exit(2); };
 if (!/^[a-f0-9]{12}$/.test(id ?? '')) usage();
 if (verb === 'show') { process.stdout.write(readFileSync(join(here, id + '.md'), 'utf8')); process.exit(0); }
 let line;
 if (verb === 'progress' && words.trim()) line = { kind: 'progress', text: words };
 else if ((verb === 'check' || verb === 'uncheck') && /^[1-9][0-9]*$/.test(words.trim())) line = { kind: verb, item: Number(words.trim()) };
 else if (verb === 'ask' && words.trim()) line = { kind: 'ask', text: words };
+else if (verb === 'reviewed' && words.trim()) line = { kind: 'reviewed', text: words };
 else if (verb === 'criteria' && rest.join('\\n').trim()) line = { kind: 'criteria', text: rest.join('\\n') };
 else if (verb === 'done') line = { kind: 'done', text: words };
 else usage();
@@ -776,6 +796,7 @@ export function briefFor(task: Task, dispatch: Dispatch, root = '/workspace'): s
     '- 汇报进展：`' + run + ' progress "进展"`',
     '- 勾一条验收标准（第几条，从 1 数）：`' + run + ' check 2`',
     '- 要我定一件事：`' + run + ' ask "要定什么"`',
+    '- 自查完说一声（查出了什么、改了什么）：`' + run + ' reviewed "自查结果"`',
     '- 做完交回结果：`' + run + ' done "结果"`',
     '任务的状态由任务面板管，你不用管。'].join('\n');
 }
@@ -869,6 +890,7 @@ export type ChannelLine =
   | { readonly kind: 'progress'; readonly text: string }
   | { readonly kind: 'done'; readonly text: string }
   | { readonly kind: 'ask'; readonly text: string }
+  | { readonly kind: 'reviewed'; readonly text: string }
   | { readonly kind: 'criteria'; readonly text: string }
   | { readonly kind: 'check' | 'uncheck'; readonly item: number };
 
@@ -887,7 +909,7 @@ export function readReports(projectPath: string, dispatchId: string, from: numbe
   const lines = buffer.subarray(0, end).toString('utf8').split('\n').flatMap((raw): ChannelLine[] => {
     let value: Record<string, unknown>;
     try { value = record(JSON.parse(raw)); } catch { return []; }
-    if ((value.kind === 'progress' || value.kind === 'done' || value.kind === 'ask' || value.kind === 'criteria') && typeof value.text === 'string') return [{ kind: value.kind, text: value.text }];
+    if ((value.kind === 'progress' || value.kind === 'done' || value.kind === 'ask' || value.kind === 'reviewed' || value.kind === 'criteria') && typeof value.text === 'string') return [{ kind: value.kind, text: value.text }];
     if ((value.kind === 'check' || value.kind === 'uncheck') && Number.isInteger(value.item) && (value.item as number) > 0) return [{ kind: value.kind, item: value.item as number }];
     return [];
   });
@@ -896,7 +918,7 @@ export function readReports(projectPath: string, dispatchId: string, from: numbe
 
 /** A report line as the 记录 shows it. */
 export function lineWords(line: ChannelLine): string {
-  return line.kind === 'progress' ? '进展：' + line.text : line.kind === 'done' ? '交回：' + line.text : line.kind === 'ask' ? '要你定：' + line.text
+  return line.kind === 'progress' ? '进展：' + line.text : line.kind === 'done' ? '交回：' + line.text : line.kind === 'ask' ? '要你定：' + line.text : line.kind === 'reviewed' ? '自查：' + line.text
     : line.kind === 'criteria' ? '写验收标准：' + line.text.replace(/\n/g, '；') : (line.kind === 'check' ? '勾' : '取消勾') + '第 ' + line.item + ' 条';
 }
 
@@ -905,6 +927,7 @@ export function applyLine(board: TaskBoard, taskId: string, dispatch: Dispatch, 
   if (line.kind === 'progress') board.report(taskId, dispatch.id, line.text);
   else if (line.kind === 'done') board.handBack(taskId, dispatch.id, line.text);
   else if (line.kind === 'ask') board.ask(taskId, dispatch.id, line.text);
+  else if (line.kind === 'reviewed') board.reviewed(taskId, dispatch.id, line.text);
   else if (line.kind === 'criteria') board.setCriteria(taskId, dispatch.id, line.text);
   else {
     if (dispatch.state !== 'running') throw new TaskError('这次派发已经结束了');

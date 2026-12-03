@@ -555,7 +555,7 @@ process.stdin.on('end', () => {
   send({ type: 'turn.started' });
   // A task board's dispatch ends with its checklist and how to report back: the work is the last line naming one.
   const lines = prompt.split('\\n\\n---\\n这是任务面板')[0].split('\\n');
-  const [verb, file, ...rest] = (lines.findLast(line => /^(write|stall|ask|fail|slow|merge)( |$)/.test(line)) ?? lines.at(-1)).split(' ');
+  const [verb, file, ...rest] = (lines.findLast(line => /^(write|stall|unchecked|ask|fail|slow|merge)( |$)/.test(line)) ?? lines.at(-1)).split(' ');
   let text;
   // Work held to a task's checklist: it is ticked on the task through cf-task, and no criteria block is written.
   const held = /只有这一份|按任务的验收标准核对/.test(prompt);
@@ -586,6 +586,9 @@ process.stdin.on('end', () => {
       if (verb === 'look') cf('done', '只读调研：没发现问题');
       if (verb === 'ask' && !prompt.includes('还没有勾上')) cf('ask', '用哪个端口？8080 还是 8765');
       else for (const n of verb === 'stall' && !prompt.includes('还没有勾上') ? items.slice(0, 1) : [...new Set(items)]) cf('check', String(n));
+      // The 打法 has it check its own work and say so before handing back; stall and unchecked stop without having checked.
+      if (verb !== 'stall' && verb !== 'unchecked' && verb !== 'ask') cf('reviewed', '自查过了：没发现问题');
+      if (verb === 'unchecked') writeFileSync(join(cwd, file), rest.join(' ') + '\\n');
       text = verb === 'mute' ? '' : JSON.stringify({ cwd, sandbox, preamble: prompt.includes('独立的工作目录'), held: prompt.includes('只有这一份') }) + '\\n做好了。';
     }
   } else if (reviewing) {

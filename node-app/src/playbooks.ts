@@ -1,8 +1,9 @@
 // 打法: how a piece of dispatched work is carried to its end. Plain files, not backend code: one SKILL.md every
 // executor reads first (how to hold itself to the task's 验收标准, when to stop and ask, how to check itself before
 // handing back) and one playbook per kind of work. A playbook's header says the two things the backend has to know:
-// whether the work gets its own git branch (`branch`), and whether another AI checks it before it reaches the user
-// (`review`; it reads the branch's changes, so it only counts with `branch`).
+// whether the work gets its own git branch (`branch`), and whether it has to check itself before it reaches the user
+// (`review`: a review inside its own conversation, by agents that have not seen it, reported with `cf-task … reviewed`;
+// it reads the branch's changes, so it only counts with `branch`).
 //
 // The files shipped with the App are in template/playbooks; a workspace that has its own `playbooks/SKILL.md`
 // uses that directory whole instead. They are copied into the project beside the task channel at each dispatch,
@@ -63,5 +64,5 @@ export function installPlaybooks(source: string, channel: string): void {
 /** What picking a playbook means for the work, in the user's words: both Apps show this line under the choice. */
 export function playbookSays(playbook: Pick<Playbook, 'branch' | 'review'>): string {
   if (!playbook.branch) return '直接在项目目录里做，做完交回结果';
-  return playbook.review ? '在独立分支上做，做完有另一个 AI 核对，你收下才合并' : '在独立分支上做，做完等你看，你收下才合并';
+  return playbook.review ? '在独立分支上做，交回前自查一遍，你收下才合并' : '在独立分支上做，做完等你看，你收下才合并';
 }
