@@ -264,7 +264,15 @@ const WATCHED_SHOWN = 12;
 const WAITS: Record<AskKind, string> = { approval: '等你 · 要你批一个操作', question: '等你 · 有问题要你答', finished: '等你 · 有事要你定', job: '等你 · 一件活要你定', failed: '等你 · 这一轮失败了', recheck: '等你 · 有件事要你看一眼', project: '等你 · 确认建项目' };
 /** Thread lines kept only to find intents after a restart: never shown, never in the model's material. */
 /** How much of a handed-back result the thread line keeps; the task holds all of it. */
-const DELIVERED_SHOWN = 600;
+const DELIVERED_SHOWN = 200;
+/** What the thread says of a handed-back result: its first paragraph, cut short at a sentence when it is long. The task keeps all of it. */
+export function deliveredSummary(result: string): string {
+  const first = result.trim().split(/\n\s*\n/)[0]?.trim() ?? '';
+  if (first.length <= DELIVERED_SHOWN) return first;
+  const cut = first.slice(0, DELIVERED_SHOWN);
+  const end = Math.max(cut.lastIndexOf('。'), cut.lastIndexOf('；'), cut.lastIndexOf('. '));
+  return end > DELIVERED_SHOWN / 2 ? cut.slice(0, end + 1) : cut + '…';
+}
 const BOOKKEEPING: ReadonlySet<LeadItem['type']> = new Set(['intent', 'failed', 'unsettled']);
 /**
  * Errors after which an action may or may not have happened: an approval or answer delivered to the worker but not confirmed (tasks.ts),
@@ -944,7 +952,7 @@ export class Lead {
   /** The user said something to 领航, maybe with files (`attachments`: uploads to it, already checked). */
   /** Says in the thread that a task's dispatch came back with its result: a summary, and the task to open for the rest. */
   public delivered(task: Task, dispatch: Dispatch): LeadItem {
-    return this.append({ ...this.stamp(), type: 'delivered', taskId: task.id, task: task.title, by: dispatch.name, text: clip(dispatch.result ?? '', DELIVERED_SHOWN) }, false);
+    return this.append({ ...this.stamp(), type: 'delivered', taskId: task.id, task: task.title, by: dispatch.name, text: deliveredSummary(dispatch.result ?? '') }, false);
   }
 
   public say(input: string, attachments: readonly string[] = []): LeadItem {
@@ -1276,6 +1284,9 @@ export class Lead {
       tool('nothing', '它没有留事情给用户：只是汇报做完了，或客套的收尾。', {}),
     ], evidence, async call => {
       if (call.name === 'nothing') {
+        // The turn handed a task's result back: the thread already says so (delivered), not a second time as 做完了.
+        const handedBack = this.host.tasks?.list().some(task => task.dispatches.some(item => item.conversationId === conversation.id && item.state === 'returned' && Boolean(item.result) && (item.back ?? '') >= turn.createdAt));
+        if (handedBack) return true;
         this.append({ ...this.stamp(), type: 'seen', conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, turnId: turn.id, ...this.filesOf(conversation.id, turn.id) });
         return true;
       }

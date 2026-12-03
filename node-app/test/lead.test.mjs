@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { answerOnly, chooseAccount, dangerous, mergeBlockers, mustAsk, pickAccount, refused, turnFiles, workMode } from '../dist/lead.js';
+import { answerOnly, chooseAccount, dangerous, deliveredSummary, mergeBlockers, mustAsk, pickAccount, refused, turnFiles, workMode } from '../dist/lead.js';
 import { asChecked, checkOnly } from '../dist/lead-commands.js';
 import { openaiApi, run } from '../dist/lead-engine.js';
 import { LeadRuns } from '../dist/lead-runs.js';
@@ -1755,4 +1755,13 @@ test('领航 creates a task the user asks for; one handed to it to arrange it ha
     const sent = await board(night.id);
     assert.deepEqual(sent.dispatches.map(item => [item.target.kind, item.playbook?.id, item.state]), [['account', 'investigate', 'running']]);
   } finally { await close(); }
+});
+
+test('a handed-back result is said in the thread by its first paragraph, cut at a sentence when long', () => {
+  assert.equal(deliveredSummary('  结论：不用改。\n\n依据：server.ts:12\n\n没查清的：无'), '结论：不用改。');
+  assert.equal(deliveredSummary(''), '');
+  const long = '结论一' + '很长'.repeat(60) + '。' + '后面还有'.repeat(40) + '。';
+  const said = deliveredSummary(long);
+  assert.ok(said.length <= 200 && said.endsWith('。') && long.startsWith(said), said);
+  assert.equal(deliveredSummary('字'.repeat(300)), '字'.repeat(200) + '…');
 });
