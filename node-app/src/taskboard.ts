@@ -118,9 +118,10 @@ export function standOf(dispatch: Pick<Dispatch, 'state' | 'target'>, job: { sta
   // 让领航安排: it is picking an account and a 打法; no executor has it yet.
   if (dispatch.target.kind === 'lead') return { who: 'check', says: '领航在安排', label: '领航在安排' };
   if (!job || job.state === 'accepted' || job.state === 'discarded') return { who: 'ai', says: '在做' };
+  // Stopped for the user comes first: asked to merge and stopped without it merged is the user's move, not a merge going on.
+  if (job.state === 'waiting') return { who: 'you', says: job.reason === 'question' ? '停下来要你定一件事' : job.reason === 'merge' ? '收下了，还没合并好，等你看' : '停下来等你' };
   if (job.accepting) return { who: 'ai', says: '正在合并' };
   if (job.phase === 'reviewing') return { who: 'check', says: WHO_LABEL('check', leadOn) };
-  if (job.state === 'waiting') return { who: 'you', says: job.reason === 'question' ? '停下来要你定一件事' : '停下来等你' };
   if (job.state === 'review') return { who: 'you', says: job.review === 'pass' ? '自查通过，等你收下' : '做完了，等你看' };
   return { who: 'ai', says: '在分支里做' };
 }

@@ -109,7 +109,7 @@ function check() {
 
     // Task-held work: no checklist and no code for its criteria blocks; one line to the task per place, not twice in a row.
     window.CF.app.go({ name: 'chat', projectId: 'p', conversationId: 'ctask' });
-    await until(() => $$('.assistant').length === 2 && card()?.querySelector('.job-label'), 'task-held conversation');
+    await until(() => $$('.assistant').length === 2 && $('.job-button:not([hidden])'), 'task-held conversation');
     const answers = $$('.assistant');
     result.held = {
       lines: answers.map(node => [...node.querySelectorAll('.task-criteria-link')].map(line => line.textContent)),
@@ -117,15 +117,10 @@ function check() {
       code: transcript().querySelectorAll('pre').length,
       text: answers[0].textContent,
     };
-    result.heldCard = {
-      label: card().querySelector('.job-label')?.textContent,
-      line: card().querySelector('.job-task-line')?.textContent,
-      list: card().querySelectorAll('.criterion').length,
-      rest: [...card().querySelectorAll('.job-row, .job-actions .btn')].map(node => node.textContent.trim()),
-      decide: card().querySelector('.job-decide')?.textContent.trim(),
-    };
-    // 打开任务 from the card, back, then from the transcript: the 任务 page with that task.
-    card().querySelector('.task-open').click();
+    // No card for it in the conversation: the top bar's button says 任务 and goes to the task.
+    result.heldCard = { hidden: !card() || card().hidden, button: $('.job-button').textContent, title: $('.job-button').title };
+    // 打开任务 from the button, back, then from the transcript: the 任务 page with that task.
+    $('.job-button').click();
     await until(() => window.CF.state.view.name === 'tasks' && $('.tb-title'), 'tasks from the card');
     result.fromCard = [window.CF.state.view, $('.tb-title').value];
     window.CF.app.go({ name: 'chat', projectId: 'p', conversationId: 'ctask' });
@@ -205,13 +200,8 @@ test('branch work held to a task: criteria blocks become one line to the task, t
   assert.doesNotMatch(result.held.text, /src\/log\.ts|超过 14 天|第 1 条|测试都通过/);
   assert.match(result.held.text, /^改好了，日志每天零点换新文件。验收标准在任务「日志按天切分」里打开任务测试都跑过了。/);
 
-  // The card: the task's count and a way there instead of a list; the rest of the card stays.
-  assert.equal(result.heldCard.label, '验收标准2 / 3');
-  assert.equal(result.heldCard.line, '在任务「日志按天切分」里打开任务');
-  assert.equal(result.heldCard.list, 0);
-  // No 收下 / 丢弃 here: work a task dispatched is taken in or thrown away on its task.
-  assert.deepEqual(result.heldCard.rest, ['变更1 个文件 +6 −0', '核对通过']);
-  assert.equal(result.heldCard.decide, '收下还是丢弃，到任务里定打开任务');
+  // Nothing of the work's own state in the conversation: where it stands, what it changed and 收下 / 丢弃 are on its task.
+  assert.deepEqual(result.heldCard, { hidden: true, button: '任务', title: '打开任务「日志按天切分」：进度、改动和收下都在那里' });
 
   // 打开任务, from the card and from the transcript: the 任务 page with that task open.
   assert.deepEqual(result.fromCard, [{ name: 'tasks', taskId: 'aaaaaaaaaa01' }, '日志按天切分']);

@@ -41,6 +41,8 @@
     closed,
     /** What the top bar's button shows: the state and how much changed. */
     summary(job, changes) {
+      // Task-held work: one way to its task, no state of its own beside the task's.
+      if (job.task) return [CF.icon('check', 14), '任务'];
       const info = STATES[job.state] || STATES.working;
       return [info.dot ? h('span.dot.' + info.dot) : CF.icon('check', 14), job.phase === 'reviewing' ? '核对中' : job.state === 'working' && job.accepting ? '合并中' : info.label,
         changes?.files.length ? h('span.job-count', h('span.add', '+' + changes.added), ' ', h('span.del', '−' + changes.removed)) : null];
@@ -134,7 +136,9 @@
         const edge = column.getBoundingClientRect().right - parseFloat(style.paddingRight || '0');
         return host.getBoundingClientRect().right - edge >= 292 + 22;
       };
-      const shown = () => Boolean(job) && (fits() ? !hidden : peek);
+      // Work a task dispatched has no card here: where it stands, what it changed and 收下 / 丢弃 are on its task,
+      // and the top bar's button goes there. The card is only for older branch work that has no task.
+      const shown = () => Boolean(job) && !job.task && (fits() ? !hidden : peek);
       const outside = event => {
         if (!node.isConnected) { document.removeEventListener('mousedown', outside); window.removeEventListener('resize', resized); return; }
         if (!peek || node.contains(event.target) || event.target.closest?.('.job-button, dialog, .menu')) return;

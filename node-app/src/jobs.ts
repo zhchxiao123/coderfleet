@@ -276,7 +276,7 @@ export function reviewFeedback(answer: string): string {
 export function acceptPrompt(job: Job): string {
   return [
     '我收下这件事了，请把改动合并回去。前面「不要合并」的要求到此为止，其余照旧。',
-    '- 先把工作目录 ' + job.directory + ' 里还没提交的改动提交到分支 ' + job.branch + '。',
+    '- 先把工作目录 ' + job.directory + ' 里还没提交的改动提交到分支 ' + job.branch + '。不想要的临时文件（截图、日志）删掉或挪到工作目录外面：里面还留着没提交的东西，这件事就收不了尾。',
     ...(job.task?.from ? ['- 这件活属于一份规格，合并到规格的集成分支 ' + job.task.from.branch + '：它检出在 ' + job.task.from.directory + '，就在那个目录里合并，不要合并到别的分支。'] : []),
     '- 合并到哪个分支由你判断：这个分支是从 ' + ROOT + (job.baseBranch ? ' 的 ' + job.baseBranch + ' 分支' : '') + '（提交 ' + job.base.slice(0, 12) + '）分出来的，一般合并回那里；'
       + '但对话里我说过别的去处，或者这件事的改动实际做在别的分支上，就按实际来。拿不准就先问我，不要猜。',
@@ -526,7 +526,9 @@ export class Jobs {
     let tip = '';
     let holders: string[] = [];
     try {
-      if ((await this.git(project, job.directory, 'status', '--porcelain')).trim()) return waiting('工作目录里还有没提交的改动。');
+      // Named, so the agent and the user see what holds it (a folder of screenshots left on purpose looks the same as a file forgotten).
+      const left = (await this.git(project, job.directory, 'status', '--porcelain')).split('\n').map(line => line.trim()).filter(Boolean);
+      if (left.length) return waiting('工作目录里还有没提交的东西：' + left.slice(0, 5).map(line => line.replace(/^\?\?\s+/, '（没加进 git）').replace(/^[A-Z]+\s+/, '')).join('、') + (left.length > 5 ? ' 等 ' + left.length + ' 项' : '') + '。要的就提交并合并，不要的就删掉，然后再说一声。');
       tip = (await this.git(project, ROOT, 'rev-parse', '--verify', 'refs/heads/' + job.branch)).trim();
       holders = (await this.git(project, ROOT, 'for-each-ref', '--contains', tip, '--format=%(refname:short)', 'refs/heads'))
         .split('\n').map(line => line.trim()).filter(name => name && name !== job.branch);
