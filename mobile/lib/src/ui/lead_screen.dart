@@ -456,8 +456,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
 
   /// A project to create is 领航's own question to the user; every other card comes from a conversation.
   _Flow _flowIn(LeadItem item, {bool both = false}) => item.kind == 'project'
-      ? _Flow(from: _lead, to: _you, time: item.at)
-      : _Flow(from: item.conversation, fromColour: _colour(item.projectId), to: _lead, arrow: both ? '⇄' : '→', time: item.at);
+      ? const _Flow(from: _lead, to: _you)
+      : _Flow(from: item.conversation, fromColour: _colour(item.projectId), to: _lead, arrow: both ? '⇄' : '→');
 
   Widget _item(LeadItem item) {
     final key = ValueKey(item.id);
@@ -493,10 +493,10 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   /// (The user's own answer is said on the card's line, not a second time.)
   Widget _answered(LeadItem ask) {
     final resolved = ask.resolved!;
-    // Which card it answers is said right under the bubble, outside it: a line above it would read as the row above's.
+    // Which card it answers and its time sit right under the bubble, outside it: a line above it would read as the row above's.
     return _LeadMark(key: ValueKey('answer:${ask.id}'), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _Flow(from: _lead, to: ask.conversation, toColour: _colour(ask.projectId), time: resolved.at),
-      _Relayed(text: resolved.answer, conversation: ask.conversation, onReplyTo: () => _jumpToAsk(ask.id)),
+      _Flow(from: _lead, to: ask.conversation, toColour: _colour(ask.projectId)),
+      _Relayed(text: resolved.answer, conversation: ask.conversation, time: resolved.at, onReplyTo: () => _jumpToAsk(ask.id)),
     ]));
   }
 
@@ -1010,12 +1010,10 @@ class _Time extends StatelessWidget {
 /// Whose words go to whom, on everything on 领航's side: 会话 → 领航, 领航 → 会话, 领航 → 你 (⇄: it asked and 领航 answered).
 /// It comes from the line's type, never from its words; what the user says has none (it is all said to 领航).
 class _Flow extends StatelessWidget {
-  const _Flow({required this.from, required this.to, this.arrow = '→', this.fromColour, this.toColour, this.time});
+  const _Flow({required this.from, required this.to, this.arrow = '→', this.fromColour, this.toColour});
   final String from, to, arrow;
   /// A conversation's end carries its project's dot.
   final Color? fromColour, toColour;
-  /// The time of the message it heads, said last on it (none for a line without a time it kept).
-  final DateTime? time;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
@@ -1027,35 +1025,32 @@ class _Flow extends StatelessWidget {
         colour != null ? Flexible(child: label) : label,
       ];
     }
-    final flow = Semantics(label: '$from $arrow $to', excludeSemantics: true, child: Row(mainAxisSize: MainAxisSize.min, children: [
+    return Semantics(label: '$from $arrow $to', excludeSemantics: true, child: Row(mainAxisSize: MainAxisSize.min, children: [
       ...end(from, fromColour),
       Padding(padding: const EdgeInsets.symmetric(horizontal: 5), child: Text(arrow, style: TextStyle(color: palette.text3, fontSize: 12.5))),
       ...end(to, toColour),
     ]));
-    final stamp = _stamp(time);
-    if (stamp == null) return flow;
-    // The time keeps its width: the conversation's name gives way first.
-    return Row(mainAxisSize: MainAxisSize.min, children: [Flexible(child: flow), Padding(padding: const EdgeInsets.only(left: 8), child: _Time(stamp))]);
   }
 }
 
 /// A line about a conversation, faint: which way the words went ([way]: `in` it reported, `out` 领航 told it, `both` it asked and 领航 answered),
 /// then what happened, without the conversation's name (the flow names it).
 class _NoteLine extends StatelessWidget {
-  const _NoteLine({super.key, required this.item, required this.colour, required this.way, required this.words, this.undone = false, this.files});
+  const _NoteLine({super.key, required this.item, required this.colour, required this.way, required this.words, this.undone = false, this.files, this.showTime = true});
   final LeadItem item;
   final Widget? files;
   final Color colour;
   final String way, words;
-  final bool undone;
+  final bool undone, showTime;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
     return Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      way == 'out' ? _Flow(from: _lead, to: item.conversation, toColour: colour, time: item.at)
-          : _Flow(from: item.conversation, fromColour: colour, to: _lead, arrow: way == 'both' ? '⇄' : '→', time: item.at),
+      way == 'out' ? _Flow(from: _lead, to: item.conversation, toColour: colour)
+          : _Flow(from: item.conversation, fromColour: colour, to: _lead, arrow: way == 'both' ? '⇄' : '→'),
       Text(words, style: TextStyle(color: palette.text3, fontSize: 13, height: 1.45, decoration: undone ? TextDecoration.lineThrough : null)),
       if (files != null) Padding(padding: const EdgeInsets.only(top: 6), child: files),
+      if (showTime) if (_stamp(item.at) case final time?) Padding(padding: const EdgeInsets.only(top: 2), child: _Time(time)),
     ]));
   }
 }
@@ -1102,8 +1097,9 @@ class _DidRowState extends State<_DidRow> {
         ]));
     final small = TextStyle(color: palette.text2, fontSize: 13, height: 1.45);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      _NoteLine(item: item, colour: widget.colour, way: way, words: said, undone: item.undone),
-      Padding(padding: const EdgeInsets.only(left: 8), child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+      _NoteLine(item: item, colour: widget.colour, way: way, words: said, undone: item.undone, showTime: false),
+      Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+        if (_stamp(item.at) case final time?) Padding(padding: const EdgeInsets.only(right: 4), child: _Time(time)),
         if (item.undone) Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Text('已撤回', style: TextStyle(color: palette.text3, fontSize: 12))),
         link(open ? '收起' : '依据', () => setState(() => open = !open)),
         link('打开对话', widget.onOpen),
@@ -1113,7 +1109,7 @@ class _DidRowState extends State<_DidRow> {
             await widget.onUndo();
             if (mounted) setState(() => busy = false);
           }, colour: palette.red),
-      ])),
+      ]),
       if (open)
         Container(
           margin: const EdgeInsets.fromLTRB(14, 0, 0, 6), padding: const EdgeInsets.fromLTRB(10, 0, 0, 6),
@@ -1375,24 +1371,29 @@ class _PanelRow extends StatelessWidget {
 /// Right under the bubble, outside it and touching its bottom edge, one quiet line says which conversation's card it
 /// answers (回复 · 标题); a tap goes back to the card. Inside the bubble are only the words that went.
 class _Relayed extends StatelessWidget {
-  const _Relayed({required this.text, required this.conversation, required this.onReplyTo});
+  const _Relayed({required this.text, required this.conversation, required this.onReplyTo, this.time});
   final String text;
   final String conversation;
+  final DateTime? time;
   final VoidCallback onReplyTo;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final stamp = _stamp(time);
     return Padding(padding: const EdgeInsets.only(top: 4), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
       Container(
         key: const ValueKey('relayed'),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
         decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(12)),
         child: SelectableText(text, style: TextStyle(color: palette.text, fontSize: 14.5, height: 1.55))),
-      // Indented like the words above it, so it reads as this bubble's and not the next row's.
-      Tooltip(message: '跳到那句问话', child: InkWell(key: const ValueKey('replyTo'), onTap: onReplyTo, borderRadius: BorderRadius.circular(6),
-          child: Padding(padding: const EdgeInsets.fromLTRB(12, 2, 12, 2),
-              child: Text('回复 · $conversation', maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: palette.text3, fontSize: 12))))),
+      // Bottom-left under the bubble: its time first, then which card it answers (shrinking first when narrow).
+      Padding(padding: const EdgeInsets.only(top: 2), child: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (stamp != null) Padding(padding: const EdgeInsets.only(right: 4), child: _Time(stamp)),
+        Flexible(child: Tooltip(message: '跳到那句问话', child: InkWell(key: const ValueKey('replyTo'), onTap: onReplyTo, borderRadius: BorderRadius.circular(6),
+            child: Padding(padding: EdgeInsets.fromLTRB(stamp == null ? 12 : 4, 2, 8, 2),
+                child: Text('回复 · $conversation', maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: palette.text3, fontSize: 12)))))),
+      ])),
     ]));
   }
 }
@@ -1456,6 +1457,7 @@ class _AskLine extends StatelessWidget {
       if (files != null) Padding(padding: const EdgeInsets.only(top: 6), child: files),
       const SizedBox(height: 8),
       bar,
+      if (_stamp(item.at) case final time?) Padding(padding: const EdgeInsets.only(top: 4), child: _Time(time)),
     ])));
   }
 }
@@ -1487,13 +1489,14 @@ class _Delivered extends StatelessWidget {
                 Flexible(child: Text('任务「${task.title}」', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontWeight: FontWeight.w600, fontSize: 13.5))),
                 const SizedBox(width: 6),
                 Text('${item.by.isEmpty ? '执行者' : item.by} 交回了', style: TextStyle(color: palette.text2, fontSize: 13)),
-                const Spacer(),
-                if (_stamp(item.at) case final time?) _Time(time),
               ]),
               const SizedBox(height: 6),
               ConstrainedBox(constraints: const BoxConstraints(maxHeight: 180), child: ClipRect(child: Answer(text: item.text, gap: 0))),
               const SizedBox(height: 6),
-              Text('打开任务看全部', style: TextStyle(color: palette.accent, fontWeight: FontWeight.w600, fontSize: 13.5)),
+              Row(children: [
+                if (_stamp(item.at) case final time?) Padding(padding: const EdgeInsets.only(right: 8), child: _Time(time)),
+                Flexible(child: Text('打开任务看全部', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.accent, fontWeight: FontWeight.w600, fontSize: 13.5))),
+              ]),
             ]),
           ),
         ),

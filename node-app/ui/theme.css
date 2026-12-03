@@ -1223,15 +1223,16 @@ input[type=time], input[type=number] {
 /* One line, cut with …, only where the row is one line (the flow, a pending card's head); elsewhere (领航's words, the drawer) the name wraps. */
 .lead-flow .lead-ref .name, .lead-panel-card .head .lead-ref .name, .lead-pending-head .lead-ref .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-flow + .assistant, .lead-flow + .lead-said, .lead-flow + .lead-quiet { margin-top: -2px; }
-/* Every left-side message puts its time at the right end of its head, never cut or wrapped. */
+/* Multi-line left-side messages put their time at bottom-left (.lead-reply-foot); single-line compact rows keep theirs at row end. */
 .lead-time { flex: none; font-size: 11.5px; font-weight: 400; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.lead-flow .lead-time, .lead-pending-head .lead-time { margin-left: auto; }
-.lead-receipt .t1 .lead-time { margin-left: auto; }
 .lead-note .what { color: var(--text-2); overflow-wrap: anywhere; min-width: 0; }
 .lead-note .what b { font-weight: 560; }
 .lead-note.undone .what { text-decoration: line-through; color: var(--text-3); }
 .lead-note .lead-link { margin-left: 0; }
-.lead-note .lead-more { flex-basis: 100%; }
+/* A line 领航 settled: its words, then its footer (time, what can be done with it, 怎么判断的) right under them. */
+.lead-did { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.lead-reply-foot .lead-link, .lead-reply-foot .lead-tag { margin-left: 0; }
+.lead-note .lead-more, .lead-reply-foot .lead-more { flex-basis: 100%; }
 .lead-files { display: flex; flex-wrap: wrap; gap: 0 10px; flex-basis: 100%; }
 .lead-files .send-card { margin: 6px 0; min-width: 0; flex: 0 1 320px; font-size: 13.5px; line-height: 1.4; }
 /* How a run went: folded under the line it wrote. */
@@ -1279,11 +1280,13 @@ input[type=time], input[type=number] {
 .lead-row { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
 .lead-body { min-width: 0; display: grid; gap: 8px; justify-items: start; }
 .lead-body > * { max-width: 100%; }
-.lead-body > .lead-flow, .lead-body > .assistant, .lead-body > .lead-why, .lead-body > .lead-note, .lead-body > .lead-attach, .lead-body > .lead-reply-foot, .lead-body > .lead-folded-body { justify-self: stretch; }
+.lead-body > .lead-flow, .lead-body > .assistant, .lead-body > .lead-why, .lead-body > .lead-note, .lead-body > .lead-did, .lead-body > .lead-attach, .lead-body > .lead-reply-foot, .lead-body > .lead-folded-body { justify-self: stretch; }
 .lead-body .lead-note { margin: 0; }
 .lead-body .lead-why { margin-top: 0; }
-.lead-reply-foot { display: flex; align-items: center; gap: 8px; min-height: 24px; }
-.lead-reply-foot > .lead-why { margin-top: 0; }
+.lead-reply-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 22px; min-width: 0; }
+.lead-reply-foot > .lead-time + .msg-copy { margin-left: -4px; }
+.lead-reply-foot > .lead-why { display: contents; }
+.lead-reply-foot .lead-process { flex-basis: 100%; margin-top: 2px; }
 .lead-reply-foot > .msg-copy { width: 22px; height: 22px; opacity: 0.55; flex: none; }
 .lead-reply-foot > .msg-copy:hover { opacity: 1; }
 /* Subordinated action attachment inside a 领航 → 你 turn (relayed answer or newly opened conversation). */
@@ -1350,7 +1353,7 @@ input[type=time], input[type=number] {
 .lead-receipt .links { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .lead-receipt .links .lead-link { margin-left: 0; }
 .lead-receipt.undone .what { text-decoration: line-through; color: var(--text-3); }
-.lead-receipt .lead-more { justify-self: stretch; }
+.lead-receipt .lead-more, .lead-receipt-body > .lead-reply-foot { justify-self: stretch; }
 .lead-reason { margin: -2px 0 0; font-size: 12.5px; color: var(--amber); overflow-wrap: anywhere; }
 .lead-quiet { margin: 2px 0 0; font-size: 13px; color: var(--text-2); }
 .lead-quiet .lead-link { margin-left: 8px; }
@@ -1462,8 +1465,9 @@ input[type=time], input[type=number] {
 .lead-reply-to .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The user's answer: the 回复… line right under the bubble, its time at the end; the name gives way, the time never. */
 /* What 领航 passed on to a conversation from what the user told it: 领航's, on its side, under the card it answers (not a bubble of the user's). */
-/* .lead-body's 8px gap less 6px: 2px under the bubble, as the user's own answer's line. */
-.lead-msg .lead-relayed + .lead-reply-to { margin-top: -6px; padding-left: 16px; max-width: 100%; }
+/* .lead-body's 8px gap less 6px: 2px under the bubble, with its time at bottom-left and the 回复… line shrinking when narrow. */
+.lead-msg .lead-relayed + .lead-reply-foot { margin-top: -6px; min-height: 0; flex-wrap: nowrap; }
+.lead-reply-foot > .lead-reply-to { flex: 0 1 auto; max-width: 100%; }
 .lead-relayed { margin-top: 6px; padding: 8px 13px; border-left: 3px solid var(--line); background: var(--fill); border-radius: 4px 12px 12px 4px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; font-size: 14.5px; }
 .lead-flash { animation: lead-flash 1.4s; border-radius: 12px; }
 @keyframes lead-flash { 0%, 40% { background: var(--amber-soft); } }
@@ -1772,9 +1776,7 @@ textarea.tb-brief { min-height: 160px; }
 .lead-delivered-head { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 13px; min-width: 0; }
 .lead-delivered-head > svg { color: var(--text-3); flex: none; }
 .lead-delivered-head > b { color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lead-delivered-head > .lead-time { margin-left: auto; }
 .lead-delivered-body { max-height: 12em; overflow: hidden; font-size: 13.5px; overflow-wrap: anywhere; }
-.lead-delivered > .task-open { justify-self: start; }
 .job-task-line { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; color: var(--text-2); }
 .job-task-line > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
