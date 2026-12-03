@@ -1395,7 +1395,7 @@ input[type=time], input[type=number] {
 .lead-drawer .headline { font-size: 15px; font-weight: 600; line-height: 1.6; overflow-wrap: anywhere; }
 .lead-drawer .headline .assistant { font-size: 14.5px; font-weight: 400; margin-top: 4px; }
 .lead-drawer .db { overflow-y: auto; padding: 14px 18px; display: grid; gap: 16px; align-content: start; }
-.lead-drawer .db.pending-db { padding: 12px 14px; }
+.lead-drawer .db.pending-db { padding: 12px 14px; grid-template-columns: minmax(0, 1fr); overflow-x: hidden; }
 .lead-drawer section h4 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--text-3); }
 .lead-drawer section p { margin: 0; font-size: 13.5px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .lead-drawer .quote { padding: 4px 12px; border-left: 2px solid var(--line-strong); color: var(--text-2); font-size: 13px; line-height: 1.65; max-height: 320px; overflow: auto; }
@@ -1634,12 +1634,12 @@ input[type=time], input[type=number] {
 .tb-row-time { flex: none; color: var(--text-3); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tb-turn { flex: none; font-size: 11.5px; border-radius: 5px; padding: 0 6px; color: var(--text-2); background: var(--fill); white-space: nowrap; }
 .tb-turn.you { color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); font-weight: 600; }
-.lead-waiting-rest { margin-top: 14px; }
+.lead-waiting-rest { margin-top: 14px; min-width: 0; }
 .lead-waiting-head { font-size: 12px; color: var(--text-3); margin-bottom: 6px; }
-.lead-waiting-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 4px 8px; border: 0; border-radius: 7px; background: none; text-align: left; font-size: 13px; color: var(--text); }
+.lead-waiting-row { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; box-sizing: border-box; min-height: 34px; padding: 4px 8px; border: 0; border-radius: 7px; background: none; text-align: left; font-size: 13px; color: var(--text); }
 .lead-waiting-row:hover { background: var(--hover); }
-.lead-waiting-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lead-waiting-row .says { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--amber); font-size: 12px; }
+.lead-waiting-row .name { flex: 1 0 42%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-waiting-row .says { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--amber); font-size: 12px; }
 .lead-waiting-done { flex: none; padding: 2px 8px; border-radius: 6px; font-size: 12px; color: var(--text-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .lead-waiting-done:hover { background: var(--fill); }
 .tb-turn.blocked { color: var(--text-3); background: none; box-shadow: inset 0 0 0 1px var(--line-strong); }
