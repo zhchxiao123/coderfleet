@@ -1114,6 +1114,13 @@ img.qr { width: 240px; height: 240px; image-rendering: pixelated; border-radius:
 .win-activity .dot { position: absolute; top: 4px; right: 4px; }
 .win-tools { flex: none; display: flex; align-items: center; gap: 2px; padding-right: 12px; }
 .winbar .topbar { flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 22px; }
+/* A page's row never runs under the window's own buttons at the right. */
+.win-page { overflow: hidden; }
+/* 领航's row when it does not fit: the explaining words give way first, then the day's count; what can be pressed keeps its size. */
+.topbar.lead-bar > * { flex-shrink: 0; }
+.topbar.lead-bar > .spacer { flex-shrink: 1; min-width: 0; }
+.topbar.lead-bar > .meta { flex-shrink: 1000; min-width: 0; overflow: hidden; }
+.topbar.lead-bar > .lead-ledger { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .app.sidebar-hidden .winbar .topbar { padding-left: 8px; }
 .winbar .icon-btn { width: 30px; height: 28px; color: var(--text-2); -webkit-app-region: no-drag; }
 .winbar .icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }

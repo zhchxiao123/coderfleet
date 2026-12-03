@@ -958,7 +958,7 @@
     // 等你 N: the conversations waiting for the user, the same count the sidebar shows (some may have no card left: taken with 我去看).
     // (Never fewer than the cards open here: a count that lags behind a card just handed over would hide it.)
     const waits = Math.max(state.waiting ?? 0, waitingAsks(state).length);
-    CF.app.setBar(h('div.topbar',
+    CF.app.setBar(h('div.topbar.lead-bar',
       h('div.title', '领航'),
       h('div.meta', state.enabled ? '在替你跟 ' + followed + ' 个对话' : '还没开始',
         h('span.lead-pill', '只做决定，不干活')),
