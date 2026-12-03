@@ -586,8 +586,10 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 /* One centered column (~760px) shared by messages, notices and the composer.
    Nothing inside may widen it: long lines scroll inside their own box. */
 :root { --chat-width: 760px; }
-.transcript { overflow-x: hidden; }
-.transcript-inner { max-width: calc(var(--chat-width) + 64px); padding-left: 32px; padding-right: 32px; }
+/* The scrollbar's 10px is kept on both sides whether or not it shows, and taken out of the column's own padding, so the messages
+   stand on the same left and right edge as the composer (and 领航's 正在跟的对话) instead of 10px short on the right once they scroll. */
+.transcript { overflow-x: hidden; scrollbar-gutter: stable both-edges; }
+.transcript-inner { max-width: calc(var(--chat-width) + 44px); padding-left: 22px; padding-right: 22px; }
 .composer-wrap { padding-left: 32px; padding-right: 32px; }
 .composer, .chat-notice { max-width: var(--chat-width); }
 .turn { grid-template-columns: minmax(0, 1fr); }
@@ -1352,13 +1354,25 @@ input[type=time], input[type=number] {
 .lead-resolved-wrap { display: grid; gap: 2px; grid-template-columns: minmax(0, 1fr); }
 .lead-resolved-row { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; padding: 5px 10px; border-radius: 9px; background: none; color: var(--text-2); font-size: 13px; text-align: left; transition: background .12s; }
 .lead-resolved-row:hover { background: var(--fill); }
-.lead-resolved-row .r-conv { font-weight: 560; color: var(--text); flex: 0 0 auto; max-width: 32%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lead-resolved-row .r-sum { flex: 0 0 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); }
+.lead-resolved-row .r-conv { font-weight: 560; color: var(--text); flex: 0 1 auto; min-width: 0; max-width: 32%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-resolved-row .r-sum { flex: 0 4 auto; min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); }
 .lead-resolved-row .r-how { flex: 0 1 auto; min-width: 120px; display: inline-flex; align-items: center; gap: 6px; overflow: hidden; color: var(--text); }
 .lead-resolved-row .r-how i { flex: none; font-style: normal; font-size: 11.5px; line-height: 18px; padding: 0 6px; border-radius: 5px; background: var(--fill); color: var(--text-2); }
 .lead-resolved-row .r-how b { min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-resolved-row .lead-time { margin-left: auto; padding-left: 8px; }
 .lead-resolved-row.waits .r-sum { flex: 0 1 auto; max-width: none; min-width: 0; color: var(--text); }
+/* A narrow thread (a small window, or the sidebar and a side pane both open) has no room for all of that on one line: the row becomes
+   two (`.narrow`, set by lead.js from the thread's width), the conversation and the time above, what was asked and how it was settled below, so nothing is pushed out past the edge. */
+.lead-chat .transcript-inner.narrow .lead-resolved-row { display: grid; grid-template-columns: 8px fit-content(46%) minmax(0, 1fr) auto; align-items: center; gap: 1px 8px; }
+.lead-chat .transcript-inner.narrow .lead-resolved-row > :first-child { grid-area: 1 / 1; }
+.lead-chat .transcript-inner.narrow .lead-resolved-row .r-conv { grid-area: 1 / 2 / auto / 4; max-width: none; }
+.lead-chat .transcript-inner.narrow .lead-resolved-row .lead-time { grid-area: 1 / 4; margin-left: 0; padding-left: 0; }
+.lead-chat .transcript-inner.narrow .lead-resolved-row .r-sum { grid-area: 2 / 2; max-width: none; }
+.lead-chat .transcript-inner.narrow .lead-resolved-row .r-how { grid-area: 2 / 3 / auto / 5; min-width: 0; }
+.lead-chat .transcript-inner.narrow .lead-resolved-row.waits { grid-template-columns: 8px minmax(0, 1fr) auto auto; }
+.lead-chat .transcript-inner.narrow .lead-resolved-row.waits .r-conv { grid-area: 1 / 2; }
+.lead-chat .transcript-inner.narrow .lead-resolved-row.waits .lead-wait-tag { grid-area: 1 / 3; }
+.lead-chat .transcript-inner.narrow .lead-resolved-row.waits .r-sum { grid-area: 2 / 2 / auto / 5; }
 /* What 领航 settled or saw (`.one`: a line of its own) and a folded run of such lines: the same row, opened by a click anywhere on it. */
 .lead-folded { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
 .lead-folded.one { gap: 2px; }

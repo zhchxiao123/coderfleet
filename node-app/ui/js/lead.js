@@ -1121,6 +1121,9 @@
     mount(container) {
       const inner = h('div.transcript-inner');
       const transcript = h('div.transcript', inner);
+      // A narrow thread lays its one-line rows out as two (theme.css, `.narrow`). A class and not a container query: inside a query
+      // container Chromium draws every new row's hover transition once from the button's default grey, a flash on each redraw.
+      if (globalThis.ResizeObserver) new ResizeObserver(([entry]) => inner.classList.toggle('narrow', entry.contentRect.width <= 560)).observe(inner);
       const notice = h('div.chat-notice');
       const watch = h('div.lead-watch-host');
       const PLACEHOLDER = '直接说就行：交代一件事，或者一句话回它问你的几件事…';
