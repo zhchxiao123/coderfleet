@@ -1194,7 +1194,7 @@ input[type=time], input[type=number] {
 .lead-tag { display: inline-flex; align-items: center; gap: 3px; flex: none; font-size: 11.5px; color: var(--text-3); margin-left: 6px; }
 .lead-tag.live { color: var(--accent); }
 .lead-pill { padding: 1px 8px; border-radius: 7px; background: var(--accent-soft); color: var(--accent); font-weight: 600; font-size: 12px; }
-.lead-switch { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); }
+.lead-switch { display: inline-flex; align-items: center; gap: 8px; flex: none; font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
 .lead-chat .transcript-inner { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
 .lead-hello { text-align: center; padding: 12vh 0 0; color: var(--text-2); }
 .lead-hello .glyph { width: 48px; height: 48px; border-radius: 14px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; margin: 0 auto 12px; }
@@ -1222,7 +1222,7 @@ input[type=time], input[type=number] {
 .lead-flow .lead-ref { min-width: 0; max-width: 100%; }
 /* One line, cut with …, only where the row is one line (the flow, a pending card's head); elsewhere (领航's words, the drawer) the name wraps. */
 .lead-flow .lead-ref .name, .lead-panel-card .head .lead-ref .name, .lead-pending-head .lead-ref .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lead-flow + .assistant, .lead-flow + .lead-said, .lead-flow + .lead-quiet { margin-top: -2px; }
+.lead-flow + .assistant, .lead-flow + .lead-said { margin-top: -2px; }
 /* Multi-line left-side messages put their time at bottom-left (.lead-reply-foot); single-line compact rows keep theirs at row end. */
 .lead-time { flex: none; font-size: 11.5px; font-weight: 400; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .lead-note .what { color: var(--text-2); overflow-wrap: anywhere; min-width: 0; }
@@ -1235,9 +1235,20 @@ input[type=time], input[type=number] {
 .lead-note .lead-more, .lead-reply-foot .lead-more { flex-basis: 100%; }
 .lead-files { display: flex; flex-wrap: wrap; gap: 0 10px; flex-basis: 100%; }
 .lead-files .send-card { margin: 6px 0; min-width: 0; flex: 0 1 320px; font-size: 13.5px; line-height: 1.4; }
+/* A turn's files on a card: what its AI sent as cards, then what the user attached there, small and said to be theirs. */
+.lead-turn-files { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+.lead-own-files { display: grid; gap: 4px; justify-items: start; }
+.lead-own-files small { color: var(--text-3); font-size: 11.5px; }
+.lead-own-files .thumb { width: 96px; height: 64px; }
+/* Under a one-line row: what the AI sent back, a small chip each (opens its preview), starting under the conversation's name. */
+.lead-sent-files { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 10px 3px 26px; }
+.lead-sent-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 280px; border: 0; padding: 2px 9px 2px 7px; border-radius: 7px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); color: var(--text-2); font-size: 12.5px; line-height: 18px; }
+.lead-sent-chip:hover { box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text); }
+.lead-sent-chip svg { flex: none; color: var(--text-3); }
+.lead-sent-chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* How a run went: folded under the line it wrote. */
 .lead-why { margin-top: 0; font-size: 12.5px; }
-.lead-why-toggle { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); border-radius: 6px; background: none; padding: 1px 8px 1px 6px; color: var(--text-3); font-size: 12px; }
+.lead-why-toggle { display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 6px; background: none; padding: 1px 2px; color: var(--text-3); font-size: 12px; }
 .lead-why-toggle:hover { color: var(--accent); }
 .lead-why-toggle .lead-why-stat { color: var(--text-3); }
 .lead-why-toggle .chev { display: inline-block; font-size: 11px; transition: transform .15s; }
@@ -1291,7 +1302,19 @@ input[type=time], input[type=number] {
 .lead-reply-foot > .msg-copy:hover { opacity: 1; }
 /* Subordinated action attachment inside a 领航 → 你 turn (relayed answer or newly opened conversation). */
 .lead-attach { padding: 8px 12px; border-left: 2.5px solid var(--line-strong); background: var(--surface-2); border-radius: 2px 10px 10px 2px; display: grid; gap: 4px; font-size: 13px; }
-.lead-attach.start { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 40%, var(--surface-2)); }
+.lead-attach.start { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 40%, var(--surface-2)); padding: 7px 12px; }
+/* 已派出 / 已开新对话 in one line: the task's name (opens the task) cut with … when narrow, two small tags, and what can be done at the end, 撤回 last and apart. */
+.lead-start-line { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+.lead-start-title { flex: 0 1 auto; min-width: 0; border: 0; padding: 0; background: none; font: inherit; font-weight: 600; color: var(--text); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-start-title:hover { color: var(--accent); }
+.lead-start-chip { flex: none; font-size: 11.5px; line-height: 18px; padding: 0 7px; border-radius: 999px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); color: var(--text-2); }
+.lead-start-line .lead-ref { min-width: 0; }
+.lead-start-line .lead-ref .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-start-line .lead-tag { margin-left: 0; }
+.lead-start-acts { margin-left: auto; padding-left: 8px; display: inline-flex; align-items: center; gap: 12px; flex: none; }
+.lead-start-acts .lead-link { margin-left: 0; }
+.lead-start-acts .lead-link.undo { padding-left: 12px; border-left: 1px solid var(--line-strong); }
+.lead-start-acts .lead-link.undo:hover { color: var(--red); }
 .lead-attach.undone .lead-attach-text { text-decoration: line-through; color: var(--text-3); }
 .lead-attach-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; font-size: 12px; color: var(--text-2); }
 .lead-attach-tag { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: var(--text-2); flex: none; }
@@ -1312,51 +1335,41 @@ input[type=time], input[type=number] {
 .lead-pending-head .lead-ref { min-width: 0; }
 .lead-pending-lean { display: flex; align-items: baseline; gap: 7px; font-size: 13px; color: var(--text-2); background: var(--surface-2); padding: 6px 10px; border-radius: 8px; line-height: 1.5; }
 .lead-pending-lean b { color: var(--accent); font-weight: 600; flex: none; }
-/* Compact single-line button for a resolved card: genuinely clickable with calm background hover only. */
-.lead-resolved-wrap { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
-.lead-resolved-row { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; padding: 7px 11px; border-radius: 10px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); color: var(--text-2); font-size: 12.5px; text-align: left; transition: background .12s, box-shadow .12s; }
-.lead-resolved-row:hover { background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text); }
-.lead-resolved-row .chk { width: 18px; height: 18px; border-radius: 50%; background: var(--fill); color: var(--text-3); display: grid; place-items: center; font-size: 11px; flex: none; }
-.lead-resolved-row .r-conv { font-weight: 600; color: var(--text); flex: none; max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lead-resolved-row .r-sum { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
-.lead-resolved-row .r-how { flex: none; font-size: 11.5px; color: var(--text-3); padding: 1px 6px; border-radius: 5px; background: var(--fill); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Folded strip for consecutive resolved-elsewhere cards (and mixed quiet items). */
+/* One-line rows of what is over (a card the user settled, what 领航 settled or saw, a folded run): flat, no border and no fill, so 领航's
+   words and what was decided are what is seen first. Their dot and their time stand on the thread's own left and right edge: a row
+   reaches 10px past each (its padding), which is where its hover fill shows. Rows that follow one another stand close, as one log. */
+.lead-chat .transcript-inner > :is(.lead-resolved-row, .lead-resolved-wrap, .lead-folded) { margin-left: -10px; margin-right: -10px; }
+.lead-chat .transcript-inner > .lead-resolved-row { width: auto; }
+.lead-chat .transcript-inner > :is(.lead-resolved-row, .lead-resolved-wrap, .lead-folded) + :is(.lead-resolved-row, .lead-resolved-wrap, .lead-folded) { margin-top: -14px; }
+/* A resolved card: which conversation, what was asked (at most two fifths, cut first), who settled it and with what (keeps the rest), when. */
+.lead-resolved-wrap { display: grid; gap: 2px; grid-template-columns: minmax(0, 1fr); }
+.lead-resolved-row { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; padding: 5px 10px; border-radius: 9px; background: none; color: var(--text-2); font-size: 13px; text-align: left; transition: background .12s; }
+.lead-resolved-row:hover { background: var(--fill); }
+.lead-resolved-row .r-conv { font-weight: 560; color: var(--text); flex: 0 0 auto; max-width: 32%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-resolved-row .r-sum { flex: 0 0 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); }
+.lead-resolved-row .r-how { flex: 0 1 auto; min-width: 120px; display: inline-flex; align-items: center; gap: 6px; overflow: hidden; color: var(--text); }
+.lead-resolved-row .r-how i { flex: none; font-style: normal; font-size: 11.5px; line-height: 18px; padding: 0 6px; border-radius: 5px; background: var(--fill); color: var(--text-2); }
+.lead-resolved-row .r-how b { min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-resolved-row .lead-time { margin-left: auto; padding-left: 8px; }
+/* What 领航 settled or saw (`.one`: a line of its own) and a folded run of such lines: the same row, opened by a click anywhere on it. */
 .lead-folded { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
-.lead-folded-head { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; border: 0; padding: 6px 10px; border-radius: 9px; background: none; color: var(--text-3); font-size: 12.5px; text-align: left; transition: background .12s, color .12s; }
+.lead-folded.one { gap: 2px; }
+.lead-folded-head { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; border: 0; padding: 5px 10px; border-radius: 9px; background: none; color: var(--text-3); font-size: 13px; text-align: left; transition: background .12s, color .12s; }
 .lead-folded-head:hover { background: var(--fill); color: var(--text-2); }
-.lead-folded-head .line-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--line-strong); flex: none; }
-.lead-folded-text { min-width: 0; }
-.lead-folded-action { color: var(--accent); font-weight: 560; flex: none; }
+.lead-folded-head .line-dot { width: 8px; height: 8px; border-radius: 3px; background: var(--line-strong); flex: none; }
+.lead-folded-head .q-conv { flex: 0 0 auto; max-width: 32%; font-weight: 560; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-folded-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-folded-head .q-files { display: inline-flex; align-items: center; gap: 3px; flex: none; color: var(--text-3); font-size: 11.5px; }
+.lead-folded-head .chev { flex: none; color: var(--text-3); font-size: 12px; transition: transform .15s; }
+.lead-folded-head[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .lead-folded-head .lead-time { margin-left: auto; }
-.lead-folded-body { margin-left: 12px; padding-left: 12px; border-left: 1.5px solid var(--line); display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
-.lead-folded-item { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); padding: 8px 11px; border-radius: 10px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
-.lead-folded-item .lead-ref { background: var(--surface); }
-.lead-folded-item .lead-why-toggle { background: var(--surface); }
-.lead-folded-item .lead-process { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.lead-folded-body { margin-left: 13px; padding: 2px 0 4px 12px; border-left: 1.5px solid var(--line); display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); }
+.lead-folded.one > .lead-folded-body { gap: 6px; padding-left: 14px; margin-right: 10px; }
+.lead-folded-body .lead-files .send-card { margin: 2px 0; }
 /* Single-conversation filter banner inside the thread. */
 .lead-filter-banner { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); font-size: 12.5px; }
 .lead-filter-banner button { margin-left: auto; background: var(--surface); color: var(--text-2); box-shadow: var(--shadow-card); }
-/* 领航 opened a conversation: a receipt, not 领航 speaking; its faint icon leads its first line, so it starts at the same edge as every other message. */
-.lead-receipt { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; color: var(--text-3); font-size: 12.5px; }
-.lead-receipt-ic { width: 14px; height: 18px; display: grid; place-items: center; flex: none; color: var(--text-3); }
-.lead-receipt-body { min-width: 0; display: grid; gap: 6px; justify-items: start; }
-.lead-receipt-body > * { max-width: 100%; }
-.lead-receipt .t1 { display: flex; align-items: center; gap: 6px; width: 100%; line-height: 18px; white-space: nowrap; }
-.lead-receipt .t1 b { font-weight: 600; color: var(--text-2); }
-.lead-receipt .t1 .lead-tag { margin-left: 0; }
-.lead-receipt .t2 { display: flex; min-width: 0; margin-top: -2px; }
-.lead-receipt .t2 .lead-ref { min-width: 0; font-size: 13.5px; font-weight: 600; }
-/* A long name stays one line, cut with … (whole on hover), so a narrow window keeps the receipt's shape. */
-.lead-receipt .t2 .lead-ref .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lead-receipt .lead-why { margin-top: 0; }
-.lead-receipt .what { color: var(--text-2); line-height: 1.55; overflow-wrap: anywhere; }
-.lead-receipt .links { display: flex; flex-wrap: wrap; gap: 4px 14px; }
-.lead-receipt .links .lead-link { margin-left: 0; }
-.lead-receipt.undone .what { text-decoration: line-through; color: var(--text-3); }
-.lead-receipt .lead-more, .lead-receipt-body > .lead-reply-foot { justify-self: stretch; }
 .lead-reason { margin: -2px 0 0; font-size: 12.5px; color: var(--amber); overflow-wrap: anywhere; }
-.lead-quiet { margin: 2px 0 0; font-size: 13px; color: var(--text-2); }
-.lead-quiet .lead-link { margin-left: 8px; }
 .lead-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 /* Unified right drawer: handles both 等你 N pending queue and resolved card history details. */
 .lead-mask { position: absolute; inset: 0; z-index: 20; background: rgba(20, 28, 45, 0.14); }

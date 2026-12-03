@@ -81,11 +81,12 @@ void main() {
       {'id': 'd8', 'target': {'kind': 'account', 'project': 'p', 'account': 'a'}, 'name': 'a', 'brief': 'b', 'state': 'running', 'at': '2026-11-30T08:00:00Z', 'branch': true, 'job': {'state': 'review', 'review': 'pass'}},
     ]});
     expect((told.turn, told.turnWho), ('等你', 'you'));
-    // 领航's line for a task it sent out: the task, the kind of account and the 打法; one without `sent` has none.
+    // 领航's block for a task it sent out: the task (its id opens it), the kind of account and the 打法; one without `sent` has none.
     LeadItem did(Object? sent) => LeadItem.fromJson({'id': 'd1', 'type': 'did', 'action': 'start', 'sent': sent});
-    expect(did({'taskId': 't9', 'task': '分析领航', 'type': 'codex', 'playbook': '只查不改'}).sent, '任务「分析领航」→ codex · 只查不改');
-    expect(did({'taskId': 't9', 'task': '分析领航', 'type': 'claude', 'playbook': ''}).sent, '任务「分析领航」→ claude');
-    expect(did(null).sent, '');
+    final sent = did({'taskId': 't9', 'task': '分析领航', 'type': 'codex', 'playbook': '只查不改'}).sent!;
+    expect([sent.taskId, sent.task, ...sent.tags], ['t9', '分析领航', 'codex', '只查不改']);
+    expect(did({'taskId': 't9', 'task': '分析领航', 'type': 'claude', 'playbook': ''}).sent!.tags, ['claude']);
+    expect(did(null).sent, isNull);
     expect((told.dispatches[0].standing, told.dispatches[0].playbook), ('自查通过，等你收下', '修 bug'));
     expect(told.dispatches[1].standing, '复审通过，等你收下', reason: 'an older backend: the job\'s own words');
     expect(firstLine(task.lastReport!.text), '做完了');
