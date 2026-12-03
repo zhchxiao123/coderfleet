@@ -521,8 +521,25 @@
   }
 
   /** Something 领航 hands to the user: a clear pending card while waiting, or a compact single-line row once resolved. */
+  /** While the page's own thread is drawn: a card still waiting is one line there (its card is in 等你). */
+  let waitLines = false;
   function askNode(item) {
-    return item.resolved ? resolvedRow(item) : pendingAskNode(item);
+    return item.resolved ? resolvedRow(item) : waitLines && !item.dismissed ? waitingRow(item) : pendingAskNode(item);
+  }
+
+  /**
+   * A card still waiting, where it came up in the thread: one line saying what it asks, so the last line about a conversation
+   * is how it stands now. The card itself (the answers, the reasons) is the one 等你 opens; this line opens it there.
+   */
+  function waitingRow(item) {
+    const button = h('button.lead-resolved-row.waits', { 'aria-haspopup': 'dialog', title: '打开这张卡片', on: { click: () => openPending(item.id) } },
+      dot(item.projectId),
+      h('span.r-conv', { title: item.conversation }, item.kind === 'project' ? '新项目' : item.conversation),
+      h('span.r-sum', summaryOf(item)),
+      h('span.lead-wait-tag' + (item.kind === 'failed' ? '.bad' : ''), item.kind === 'failed' ? '! 失败了，等你看' : '⚑ ' + (KINDS[item.kind] || '待你确认')),
+      stamp(item.at));
+    button.dataset.ask = item.id;
+    return button;
   }
 
   /** An answer 领航 passed on to a card's conversation, where it was given in time, naming the card. (The user's own answer is on the card's row.) */
@@ -1022,8 +1039,8 @@
       state.items.length ? null : h('div.lead-hello', h('span.glyph', CF.icon('spark', 22)), h('h2', '领航'),
         h('p', state.enabled ? '现在没有要你定的事。哪个对话停下来等你，我先看；我定不了的，会在这里跟你说。'
           : '你同时开着好几个对话的时候，它替你盯着：能定的小事它定，拿不准的、删除推送这类要紧的，它拿来问你。它自己不改代码。')),
-      // Waiting cards are accessible from 等你 in the bar.
-      ...thread(filtered.filter(item => !(item.type === 'ask' && !item.resolved && !item.dismissed))),
+      // A waiting card is a line here where it came up; the card itself opens from that line or from 等你 in the bar.
+      ...pageThread(filtered),
       state.draft ? leadMsg(flow(LEAD, YOU), words(state.draft)) : null,
       state.working !== null && !state.draft ? h('div.running-status', h('span.orb'),
         h('span.shimmer', state.step ? '领航' + state.step + '…' : '领航在看' + (state.working ? '「' + state.working + '」' : '') + '…')) : null);
@@ -1042,6 +1059,8 @@
   }
 
   /** The thread's nodes: pending cards, compact/folded resolved & quiet runs, single-run grouped lead replies, and user bubbles. */
+  function pageThread(items) { waitLines = true; try { return thread(items); } finally { waitLines = false; } }
+
   function thread(shownItems) {
     // An answer 领航 passed on is a line of its own at the time it was given (right under the card when that time was not kept);
     // the user's own answer is said on the card's row, not a second time.

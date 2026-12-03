@@ -75,12 +75,13 @@ void main() {
     expect(find.textContaining('要做的操作我批了：npm test', findRichText: true), findsOneWidget);
     expect(find.textContaining('做完了，我看过，没有留事情给你', findRichText: true), findsOneWidget);
     // What 领航 hands over is a line in its words and a bar that says where it stands; nothing is answered in the thread.
-    // Waiting items occupy no space until the top entry opens the sheet.
+    // What still waits is such a line too, where it came up: the last line about a conversation is how it stands now.
+    // The card itself (its answers) opens from that line or from the top entry.
     expect(find.byType(BottomSheet), findsNothing);
     expect(find.byKey(const ValueKey('dock')), findsNothing);
     expect(find.byKey(const ValueKey('card:a1')), findsNothing);
-    expect(find.textContaining('点开处理'), findsNothing);
-    expect(find.byKey(const ValueKey('a1')), findsNothing);
+    expect(find.textContaining('点开处理'), findsWidgets);
+    expect(find.byKey(const ValueKey('a1')), findsOneWidget);
     expect(find.byType(FilledButton), findsNothing);
     expect(find.byType(OutlinedButton), findsNothing);
     // 领航's own words say whom they go to, and what it settled that can still be taken back says which way the words went (it asked,
@@ -480,8 +481,8 @@ void main() {
     await tester.tap(find.byTooltip('跳到那句问话'));
     await settle(tester, 40);
     expect(find.byKey(const ValueKey('old')).hitTestable(), findsOneWidget);
-    // A card that waits has no line in the thread to jump to: its sheet offers no jump.
-    expect(find.byKey(const ValueKey('wait')), findsNothing);
+    // A card that waits opens from its line in the thread: its sheet offers no jump back to it.
+    expect(find.byKey(const ValueKey('wait')), findsOneWidget);
     await tester.tap(waitEntry);
     await settle(tester);
     expect(find.byKey(const ValueKey('card:wait')), findsOneWidget);
@@ -570,7 +571,8 @@ void main() {
     await settle(tester);
     await tester.tap(find.widgetWithText(TextButton, '打字回它'));
     await settle(tester);
-    expect(find.textContaining('做完了（2 个文件，+556 −0），可以合并吗？', findRichText: true), findsOneWidget);
+    // On its line in the thread and over the box that now answers it.
+    expect(find.textContaining('做完了（2 个文件，+556 −0），可以合并吗？', findRichText: true), findsNWidgets(2));
     expect(find.textContaining('交代的原话', findRichText: true), findsNothing);
     await tester.tap(find.byTooltip('不回这件了'));
     await tester.pump();
@@ -617,7 +619,7 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, '打字回它'));
     await settle(tester);
     expect(find.textContaining('conv:'), findsNothing);
-    expect(find.textContaining('已交只读结论，问是否按 Orca 调研 方案开工？', findRichText: true), findsOneWidget);
+    expect(find.textContaining('已交只读结论，问是否按 Orca 调研 方案开工？', findRichText: true), findsNWidgets(2));
     await teardown(tester);
   });
 
@@ -1548,7 +1550,8 @@ void main() {
     await tester.tap(waitEntry);
     await settle(tester);
     expect(find.byKey(const ValueKey('card:r1')), findsOneWidget);
-    expect(find.text('重启前那件要你看一眼'), findsOneWidget);
+    // In the sheet, and on its line in the thread behind it.
+    expect(find.text('重启前那件要你看一眼'), findsNWidgets(2));
     await tester.tap(find.widgetWithText(TextButton, '我去看'));
     await settle(tester);
     expect(posts(backend, 'lead/asks/r1').single['body'], {'answer': '我去看'});
