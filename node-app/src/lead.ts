@@ -202,7 +202,7 @@ export interface LeadHost {
    * supports it, else in the project's directory (`answer`: told to answer, not change files). `insisted` and no support: nothing
    * is opened. `reason`: why a wanted job could not start.
    */
-  start(projectId: string, account: string, text: string, attachments: readonly string[], mode: Pick<WorkMode, 'job' | 'answer' | 'insisted'>): Promise<{ conversationId: string; turnId: string; job: boolean; reason: string; taskId?: string; task?: string; type?: string }>;
+  start(projectId: string, account: string, text: string, attachments: readonly string[], mode: Pick<WorkMode, 'job' | 'answer' | 'insisted'>, playbook?: string): Promise<{ conversationId: string; turnId: string; job: boolean; reason: string; taskId?: string; task?: string; type?: string }>;
   /**
    * Hands a task of the board on to an account of a project, with a 打法 (playbooks.ts): one given to 领航 to arrange
    * (让领航安排; its own dispatch ends there), or one the user asks it in its thread to send out. 领航 never does the work itself.
@@ -1639,6 +1639,7 @@ export class Lead {
     if (!this.budget()) { this.append({ ...this.stamp(), type: 'note', text: '这一小时我已经处理了 ' + RUNS_PER_HOUR + ' 件，超过上限了，过一会儿再说' }); return; }
     const conversation = { conversation: { ...str, description: '对话 ID' } };
     const projects = this.host.projects();
+    const books = this.host.tasks && this.host.playbooks ? this.host.playbooks() : [];
     const creation = this.host.projectCreation;
     const named = (id: string): LeadConversation => {
       const found = this.host.conversations().find(item => item.id === id);
@@ -1666,11 +1667,17 @@ export class Lead {
         card: { ...str, description: '卡片 ID' }, answer: { ...str, description: '答案；除上面几个固定说法外，原样转给那个对话' }, ...carry }, ['card', 'answer']),
       tool('send', '替用户给某个对话带一句话：回答它的问题、补一句说明。用户让开工、接着做、派发一件事时不要用它：那是一件任务，用 start_work（新开）或 assign_task（任务面板上已有的任务）。', { ...conversation, text: str, ...carry }, ['conversation', 'text']),
       tool('stop', '让某个对话正在跑的这一轮停下。', conversation),
-      tool('start_work', '开一个新对话去做一件事。项目对不上就问用户，不要猜。', {
+      // With 打法 to pick from, new work always goes out with one (it decides the branch and the check); the two fields
+      // after it are only how that was decided before there were any, for a backend without them.
+      ...(books.length ? [tool('start_work', '开一个新对话去做一件事：会在任务面板上建好任务，按你选的打法派出去。项目对不上就问用户，不要猜。', {
+        project: { ...str, description: '项目名，必须是下面列出的之一' }, account: { ...str, description: '项目里的账号名；不写就用项目默认' },
+        text: { ...str, description: '要做的事，写完整：这句话就是那个对话的第一条消息' },
+        playbook: { type: 'string', enum: books.map(item => item.id), description: '打法，每次都填，按这件活的性质从「打法」一节里挑；用户点名了就用用户说的' }, ...carry }, ['project', 'text', 'playbook'])]
+      : [tool('start_work', '开一个新对话去做一件事。项目对不上就问用户，不要猜。', {
         project: { ...str, description: '项目名，必须是下面列出的之一' }, account: { ...str, description: '项目里的账号名；不写就用项目默认' },
         text: { ...str, description: '要做的事，写完整：这句话就是那个对话的第一条消息' },
         deliverable: { type: 'string', enum: ['change', 'answer'], description: '每次都填：这件事做完会不会在仓库里留下要合并的改动。会（改代码、写文档、加文件）写 change；只要一个结论或说明、什么文件都不改写 answer。不填按 change' },
-        said: { ...str, description: '用户原话里说这件活要不要独立分支、复审的那句话，原样抄，前后的「我没说」「不行」「上次」之类一起抄上；用户没说就不填' }, ...carry }, ['project', 'text']),
+        said: { ...str, description: '用户原话里说这件活要不要独立分支、复审的那句话，原样抄，前后的「我没说」「不行」「上次」之类一起抄上；用户没说就不填' }, ...carry }, ['project', 'text'])]),
       ...(creation ? [tool('propose_project', '用户让你建项目时用：先检查，再出一张卡片等用户本人点「' + CREATE + '」，点之前什么都不会改。三种建法：existing 添加这台后端上已有的 Git 仓库目录（要写 path，必须是仓库根目录）；clone 克隆一个公开的 https:// 仓库（写 url）；init 从零新建一个空的 Git 仓库。clone 和 init 的目录不写就放在「新项目放在哪」下面、用项目名做目录名。都只在本机建，不建远程仓库、不推送。名字、账号、建法、地址拿不准就问用户，不要猜。', {
         mode: { type: 'string', enum: ['existing', 'clone', 'init'], description: '建法' },
         name: { ...str, description: '项目名：字母、数字和连字符' },
@@ -1738,16 +1745,18 @@ export class Lead {
           if (!words_) throw new LeadError('text 不能为空');
           const { account, note } = chooseAccount(project, text(input.account).trim());
           const sent = handed(input.attachments);
-          const mode = workMode({ words, text: words_, deliverable: text(input.deliverable), said: text(input.said) });
+          const book = books.find(item => item.id === text(input.playbook).trim());
+          if (books.length && !book) throw new LeadError('playbook 必填，从这几个里挑：' + books.map(item => item.id + '（' + item.name + '）').join('、'));
+          const mode = book ? { job: false, answer: false, insisted: false, why: '打法「' + book.name + '」' } : workMode({ words, text: words_, deliverable: text(input.deliverable), said: text(input.said) });
           // No conversation yet: the card names the project.
           await this.carry(origin, 'start', { conversationId: '', conversation: '', projectId: project.id, turnId: '', said: words_ }, async key => {
             let started: Awaited<ReturnType<LeadHost['start']>>;
-            try { started = await this.host.start(project.id, account, words_, sent, mode); }
+            try { started = await this.host.start(project.id, account, words_, sent, mode, book?.id); }
             catch (error) { throw new LeadError('用账号 ' + account + ' 开对话没成功：' + message(error)); }
             const opened = this.host.conversations().find(item => item.id === started.conversationId) ?? { id: started.conversationId, projectId: project.id, name: fallbackTitle(words_), status: '', attention: false, job: '', account };
-            const why = mode.job && !started.job ? '这个项目不能开独立分支（' + started.reason + '），直接在项目目录里做，做完不经核对' : mode.why;
+            const why = (book ? started.reason : mode.job && !started.job) ? [book ? mode.why : '', '这个项目不能开独立分支（' + started.reason + '），直接在项目目录里做，做完不经核对'].filter(Boolean).join('；') : mode.why;
             this.did(opened, { action: 'start', turnId: started.turnId, asked: '', said: words_, ...(sent.length ? { attachments: sent } : {}), reason: [why, '账号 ' + account, note].filter(Boolean).join('；'), evidence: [], undo: 'stop', intent: key,
-              ...(started.taskId ? { sent: { taskId: started.taskId, task: started.task ?? '', type: started.type ?? '', playbook: '' } } : {}) });
+              ...(started.taskId ? { sent: { taskId: started.taskId, task: started.task ?? '', type: started.type ?? '', playbook: book?.name ?? '' } } : {}) });
           });
           return true;
         }

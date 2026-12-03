@@ -998,7 +998,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       accounts: item.accounts.filter(chatAccount).map(account => ({ name: account.name, type: account.type, used: usedMost(account) })),
     })).filter(item => item.accounts.length),
     // 领航 opens work as a task of its own, handed to the account: in a branch (what 做完为止 was) when the work leaves changes.
-    start: async (projectId, account, words, attachments, mode) => {
+    start: async (projectId, account, words, attachments, mode, playbook) => {
       const target = chatProject(projectId, account);
       if (!target) throw new LeadError('项目里没有这个账号，或它不支持对话');
       if (mode.insisted && mode.job) {
@@ -1009,7 +1009,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const task = taskboard.create({ title: fallbackTitle(words), project: projectId, goal: words, standard: '', by: '领航' });
       try {
         // Not in auto mode: 领航 answers this conversation's approvals itself, held to the fixed rules (a branch still runs in auto).
-        const { dispatch, turnId, branchReason } = await dispatchTask(task.id, { kind: 'account', project: projectId, account }, words, { branch: mode.job, by: '领航', answer: mode.answer, images, auto: false });
+        const { dispatch, turnId, branchReason } = await dispatchTask(task.id, { kind: 'account', project: projectId, account }, words, { ...(playbook ? { playbook } : { branch: mode.job }), by: '领航', answer: mode.answer, images, auto: false });
         return { conversationId: dispatch.conversationId ?? '', turnId, job: dispatch.branch === true, reason: branchReason ?? '', taskId: task.id, task: task.title, type: target.account.type };
       } catch (error) {
         // Nothing started: the task is not left behind either.

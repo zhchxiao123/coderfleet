@@ -176,7 +176,7 @@ const ACTIONS = {
   start_work: {
     action: 'start', event: false, words: '在 app 里开个对话，看看首页文案有什么问题',
     setup() { return { c: undefined }; },
-    call: () => ['start_work', { project: 'app', text: '看看首页文案有什么问题', deliverable: 'answer' }],
+    call: () => ['start_work', { project: 'app', text: '看看首页文案有什么问题', playbook: 'investigate' }],
   },
   answer_card: {
     action: 'send', event: false, words: '回它：选 A',
