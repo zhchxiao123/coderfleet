@@ -1581,7 +1581,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }],
     ['POST', /^image\/build$/, async () => lifecycle.build()],
     ['POST', /^image\/pull$/, async () => lifecycle.pull()],
-    // The relay's (gost's) image on this backend's Docker host: 设置 → 高级 → Relay. Main token only (not in DEVICE_ROUTES).
+    // The relay's (gost's) image on this backend's Docker host: 设置 → 高级 → Relay. Not for a phone (not in DEVICE_ROUTES).
     ['GET', /^relay\/image$/, async () => lifecycle.relayImage()],
     ['POST', /^relay\/image\/pull$/, async () => lifecycle.pullRelay()],
     // Background operations (image builds, container starts…) without their logs, newest first.

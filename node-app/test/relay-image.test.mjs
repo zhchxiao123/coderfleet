@@ -87,4 +87,7 @@ test('the relay image (gost) is downloaded once, ahead of time or by the first s
 test('a phone cannot see or download the relay image; it is managed on the computer', () => {
   assert.equal(deviceAllowed('GET', 'relay/image'), false);
   assert.equal(deviceAllowed('POST', 'relay/image/pull'), false);
+  // Another computer's App (full access) manages it as this one does.
+  assert.equal(deviceAllowed('GET', 'relay/image', 'full'), true);
+  assert.equal(deviceAllowed('POST', 'relay/image/pull', 'full'), true);
 });
