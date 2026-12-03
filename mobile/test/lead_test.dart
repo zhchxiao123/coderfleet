@@ -1091,14 +1091,22 @@ void main() {
     });
     Finder inRow(String key, Finder finder) => find.descendant(of: find.byKey(ValueKey(key)), matching: finder);
     Rect rect(Finder finder) => tester.getRect(finder);
-    // What happened (a card answered, a line 领航 did, a passed-on answer): the time is the last thing on the head, on its line.
+    // Multi-line rows on 领航's side (a card answered, a line 领航 did, a passed-on answer): the time sits at bottom-left, aligned with the row's left edge.
+    final rowLeft = rect(inRow('l1', find.byKey(const ValueKey('messageTime')))).left;
     for (final (key, minute, arrowTo) in [('a2', 6, '领航'), ('d1', 4, '领航'), ('answer:a3', 9, '补文档')]) {
       final time = inRow(key, find.text(stamp(minute)));
       expect(time, findsOneWidget, reason: key);
       final head = inRow(key, find.text(arrowTo)).first;
-      expect(rect(time).left, greaterThan(rect(head).right), reason: key);
-      expect((rect(time).center.dy - rect(head).center.dy).abs(), lessThan(4), reason: key);
+      expect(rect(time).top, greaterThan(rect(head).bottom), reason: key);
+      expect((rect(time).left - rowLeft).abs(), lessThan(2), reason: key);
     }
+    // Plan A: d1 puts time left of 依据 on the same footer row; answer:a3 puts time left of 回复… under the bubble.
+    final basis = inRow('d1', find.text('依据'));
+    expect(rect(inRow('d1', find.text(stamp(4)))).right, lessThanOrEqualTo(rect(basis).left));
+    expect((rect(inRow('d1', find.text(stamp(4)))).center.dy - rect(basis).center.dy).abs(), lessThan(4));
+    final replyTo = inRow('answer:a3', find.byKey(const ValueKey('replyTo')));
+    expect(rect(inRow('answer:a3', find.text(stamp(9)))).right, lessThanOrEqualTo(rect(replyTo).left));
+    expect((rect(inRow('answer:a3', find.text(stamp(9)))).center.dy - rect(replyTo).center.dy).abs(), lessThan(4));
     // A run of settled lines folded into one: from its first line's time to its last's.
     expect(inRow('g:s1', find.text('${stamp(10)} – ${stamp(11)}')), findsOneWidget);
     // A note of 领航's own: its time beside its words.
@@ -1131,7 +1139,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('on a 320-wide phone a message\'s time stays whole on its head: a long conversation name gives way, nothing overflows', (tester) async {
+  testWidgets('on a 320-wide phone a message\'s time stays whole at bottom-left: a long conversation name gives way, nothing overflows', (tester) async {
     const title = 'CoderFleet iOS TestFlight 只读核查：[CoderFleet iOS] 0.3.0 (469) 真机验收与分发前的最后一轮检查';
     const at = '2025-11-28T10:00:00.000Z';
     await openLead(tester, width: 320, prepare: (backend, named) {
@@ -1142,7 +1150,7 @@ void main() {
           'at': at, 'asked': '真机验收怎么样？', 'quote': '', 'why': '', 'lean': '', 'options': ['我去看'], 'free': true,
           'evidence': <Map<String, dynamic>>[], 'resolved': {'answer': '用户说验收没问题', 'by': 'lead', 'at': at}});
     });
-    // The longest form (an older year), on the card's head and on the passed-on answer's.
+    // The longest form (an older year), at bottom-left of the card and of the passed-on answer.
     final stamp = shortTime(DateTime.parse(at));
     expect(stamp, contains('年'));
     for (final key in ['a1', 'answer:a1']) {
@@ -1150,11 +1158,15 @@ void main() {
       expect(time, findsOneWidget, reason: key);
       expect(tester.renderObject<RenderParagraph>(time).didExceedMaxLines, isFalse, reason: key);
       expect(tester.getRect(time).right, lessThanOrEqualTo(320), reason: key);
-      // The name on the same head is the one cut short.
+      // The long name on the head is cut short and never overflows; the time sits below the head.
       final name = find.descendant(of: find.byKey(ValueKey(key)), matching: find.text(title)).first;
       expect(tester.renderObject<RenderParagraph>(name).didExceedMaxLines, isTrue, reason: key);
-      expect(tester.getRect(name).right, lessThanOrEqualTo(tester.getRect(time).left), reason: key);
+      expect(tester.getRect(name).right, lessThanOrEqualTo(320), reason: key);
+      expect(tester.getRect(time).top, greaterThan(tester.getRect(name).bottom), reason: key);
     }
+    final replyTo = find.descendant(of: find.byKey(const ValueKey('answer:a1')), matching: find.byKey(const ValueKey('replyTo')));
+    expect(tester.getRect(find.descendant(of: find.byKey(const ValueKey('answer:a1')), matching: find.text(stamp))).right, lessThanOrEqualTo(tester.getRect(replyTo).left));
+    expect(tester.getRect(replyTo).right, lessThanOrEqualTo(320));
     expect(tester.takeException(), isNull);
     await teardown(tester);
   });

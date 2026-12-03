@@ -555,7 +555,7 @@ test('an answer 领航 passed on says which card right under its words, in 领�
   const line = '回复 侧边栏改版：做完了（12 个文件，+708 −0），可以合并吗？';
   const card = { ...asks.merged, id: 'a9', at: at('00'), resolved: { at: at('11'), answer: '不推，直接上传；允许本次操作', by: 'user' } };
   const said = { ...base, id: 'u1', type: 'user', at: at('20'), text: '普通的一句话' };
-  const classes = node => node.children.map(child => child.classList ? [...['bubble', 'lead-reply-to', 'lead-relayed', 'lead-flow', 'lead-time', 'msg-time'].filter(name => child.classList.contains(name))][0] : 'text');
+  const classes = node => node.children.map(child => child.classList ? [...['bubble', 'lead-reply-foot', 'lead-reply-to', 'lead-relayed', 'lead-flow', 'lead-time', 'msg-time'].filter(name => child.classList.contains(name))][0] : 'text');
   // The user's own answer is on the card's row; an ordinary message of theirs is its bubble and its time under it.
   const own = mount(h('div', CF.lead.thread([card, said])));
   const [row, plain] = own.children[0].children;
@@ -563,11 +563,12 @@ test('an answer 领航 passed on says which card right under its words, in 领�
   assert.equal(plain.classList.contains('user-msg'), true);
   assert.deepEqual(classes(plain), ['bubble', 'msg-time']);
   assert.equal(own.all('lead-reply-to').length, 0);
-  // 领航's passed-on answer: in 领航's message, after its flow and its words, the line last.
+  // 领航's passed-on answer: in 领航's message, after its flow and its words, its bottom-left footer holds time + 回复… line.
   const led = mount(h('div', CF.lead.thread([{ ...card, resolved: { ...card.resolved, by: 'lead' } }])));
   const passed = led.children[0].children[1];
   assert.equal(passed.classList.contains('lead-msg'), true);
-  assert.deepEqual(classes(passed.one('lead-body')), ['lead-flow', 'lead-relayed', 'lead-reply-to']);
+  assert.deepEqual(classes(passed.one('lead-body')), ['lead-flow', 'lead-relayed', 'lead-reply-foot']);
+  assert.deepEqual(classes(passed.one('lead-reply-foot')), ['lead-time', 'lead-reply-to']);
   assert.equal(passed.one('lead-reply-to').textContent, line);
   assert.equal(led.all('user-msg').length, 0);
   // The line still goes back to the card.
@@ -580,7 +581,7 @@ test('an answer 领航 passed on says which card right under its words, in 领�
     assert.ok(values.length, selector + ' sets ' + property);
     return Number(values.at(-1));
   };
-  const leadGap = px('.lead-body', 'gap') + px('.lead-msg .lead-relayed + .lead-reply-to', 'margin-top');
+  const leadGap = px('.lead-body', 'gap') + px('.lead-msg .lead-relayed + .lead-reply-foot', 'margin-top');
   assert.ok(leadGap >= 0 && leadGap <= 4, 'the line sits 0–4px under the words, not ' + leadGap + 'px');
   assert.match(css, /\.lead-reply-to \{[^}]*white-space: nowrap/);
   assert.doesNotMatch(css, /\.lead-reply-line\b/);
@@ -957,7 +958,7 @@ test('a new conversation 领航 opened is a receipt without its avatar: a faint 
   assert.equal(receipt.all('lead-flow').length, 0);
   assert.equal(receipt.one('lead-receipt-ic').attributes['aria-hidden'], 'true');
   const body = receipt.one('lead-receipt-body').children;
-  assert.deepEqual(body.map(node => ['t1', 't2', 'lead-why', 'what', 'links'].find(name => node.classList.contains(name))), ['t1', 't2', 'lead-why', 'what', 'links']);
+  assert.deepEqual(body.map(node => ['t1', 't2', 'what', 'links', 'lead-reply-foot'].find(name => node.classList.contains(name))), ['t1', 't2', 'what', 'links', 'lead-reply-foot']);
   assert.equal(flowText(body[0]), '已开新对话');
   // The name is a button that opens the conversation (a keyboard reaches it like any button); whole on hover.
   const name = body[1].one('lead-ref');
@@ -966,10 +967,11 @@ test('a new conversation 领航 opened is a receipt without its avatar: a faint 
   assert.match(name.attributes.title, /^结合随附/);
   name.click();
   assert.deepEqual(opened, ['c1']);
-  // 怎么判断的 folded, under the head and before the task.
-  assert.equal(body[2].one('lead-why-toggle').attributes['aria-expanded'], 'false');
-  assert.match(body[3].textContent, /^交代的事：结合随附.*…（带了 1 个附件）$/);
-  assert.deepEqual(body[4].all('lead-link').map(node => node.textContent), ['打开对话', '撤回']);
+  assert.match(body[2].textContent, /^交代的事：结合随附.*…（带了 1 个附件）$/);
+  assert.deepEqual(body[3].all('lead-link').map(node => node.textContent), ['打开对话', '撤回']);
+  // Time and folded 怎么判断的 sit together on the bottom-left footer row.
+  assert.equal(body[4].children[0].classList.contains('lead-time'), true);
+  assert.equal(body[4].one('lead-why-toggle').attributes['aria-expanded'], 'false');
   // Once its turn is over (nothing to take back) it is still a receipt of its own, not folded among what 领航 settled.
   const later = [...CF.lead.thread([seen('s1'), { ...line, undo: '' }, did('d1')]).filter(Boolean)];
   const has = (node, name) => node.classList.contains(name) || Boolean(node.one(name));
@@ -992,14 +994,16 @@ test('a new conversation 领航 opened is a receipt without its avatar: a faint 
   assert.match(rule('.lead-drawer .tags .lead-ref'), /min-width: 0/);
 });
 
-test('a reply of 领航 has no avatar, puts its time in the flow head, and keeps 怎么判断的 + copy button in its footer', () => {
+test('a reply of 领航 has no avatar, and puts time + copy button + 怎么判断的 in its bottom-left footer (as under a conversation answer)', () => {
   const { CF } = loadThread();
   const [reply] = CF.lead.thread([{ id: 'l1', type: 'lead', text: '都停着', run: 'r1', at: '2026-11-30T01:00:05Z' }]).filter(Boolean);
   assert.equal(reply.all('lead-av').length, 0);
   assert.equal(reply.children.length, 1);
   const body = reply.one('lead-body').children;
   assert.deepEqual(body.map(node => ['lead-flow', 'assistant', 'lead-reply-foot'].find(name => node.classList.contains(name))), ['lead-flow', 'assistant', 'lead-reply-foot']);
-  assert.equal(body[0].one('lead-time').textContent, '01:00');
+  assert.equal(body[0].all('lead-time').length, 0);
+  assert.deepEqual(body[2].children.map(node => ['lead-time', 'msg-copy', 'lead-why'].find(name => node.classList.contains(name))), ['lead-time', 'msg-copy', 'lead-why']);
+  assert.equal(body[2].one('lead-time').textContent, '01:00');
   const toggle = body[2].one('lead-why-toggle');
   assert.equal(toggle.tag, 'button');
   assert.equal(toggle.attributes['aria-expanded'], 'false');
@@ -1040,7 +1044,7 @@ test('a card waved off with 我知道了 does not count in 等你 N, and its det
   assert.deepEqual(sent, []);
 });
 
-test('every message of the thread says its own time: left-side messages at the right of their head, user messages under their bubble; none made up', () => {
+test('every message of the thread says its own time: multi-line left-side messages at their bottom-left footer, single-line strips at row end, user messages under their bubble; none made up', () => {
   const { CF } = loadThread();
   const at = minute => '2026-11-28T10:' + minute + ':00.000Z';
   const time = node => node.all('lead-time').map(stamp => stamp.textContent);
@@ -1059,16 +1063,30 @@ test('every message of the thread says its own time: left-side messages at the r
   const only = one({ id: 'u4', type: 'user', text: '', attachments: files, at: at('13') }).one('user-msg');
   assert.deepEqual(only.children.map(child => ['user-images', 'msg-time'].find(name => child.classList.contains(name))), ['user-images', 'msg-time']);
   assert.deepEqual(said(only), ['10:13']);
-  // 领航's reply: unified time at the right end of its flow head.
+  // 领航's reply: time at the start of its bottom-left footer, followed by copy.
   const reply = one({ id: 'l1', type: 'lead', text: '都停着', at: at('02') });
+  assert.equal(reply.one('lead-flow').all('lead-time').length, 0);
+  assert.equal(reply.one('lead-reply-foot').children[0].textContent, '10:02');
   assert.deepEqual(time(reply), ['10:02']);
   assert.deepEqual(said(reply), []);
   const card = one({ ...asks.merged, id: 'a5', at: at('03'), resolved: null });
-  assert.equal(card.one('lead-pending-head').children.at(-1).textContent, '10:03');
-  assert.deepEqual(time(one({ ...seen('s1'), at: at('04') })), ['10:04']);
-  assert.deepEqual(time(one({ ...did('d1', 'stop'), at: at('05') })), ['10:05']);
+  assert.equal(card.one('lead-pending-head').all('lead-time').length, 0);
+  assert.equal(card.one('lead-reply-foot').children[0].textContent, '10:03');
+  const seenRow = one({ ...seen('s1'), at: at('04'), run: 'r-s1' });
+  assert.equal(seenRow.one('lead-flow').all('lead-time').length, 0);
+  assert.deepEqual(seenRow.one('lead-reply-foot').children.map(node => ['lead-time', 'lead-why'].find(name => node.classList.contains(name))), ['lead-time', 'lead-why']);
+  assert.deepEqual(time(seenRow), ['10:04']);
+  const didRow = one({ ...did('d1', 'stop'), at: at('05'), run: 'r-d1' });
+  assert.equal(didRow.one('lead-flow').all('lead-time').length, 0);
+  assert.deepEqual(didRow.one('lead-reply-foot').children.map(node => ['lead-time', 'lead-why'].find(name => node.classList.contains(name))), ['lead-time', 'lead-why']);
+  assert.deepEqual(time(didRow), ['10:05']);
   const receipt = one({ ...did('d2', 'stop'), action: 'start', said: '做一件事', at: at('06') });
-  assert.equal(receipt.one('t1').children.at(-1).textContent, '10:06');
+  assert.equal(receipt.one('t1').all('lead-time').length, 0);
+  assert.equal(receipt.one('lead-reply-foot').children[0].textContent, '10:06');
+  const delivered = one({ id: 'dv1', type: 'delivered', taskId: 't1', task: '分析领航', by: 'codex', text: '结论', at: at('14') });
+  assert.equal(delivered.one('lead-delivered-head').all('lead-time').length, 0);
+  assert.deepEqual(delivered.one('lead-reply-foot').children.map(node => ['lead-time', 'task-open'].find(name => node.classList.contains(name))), ['lead-time', 'task-open']);
+  assert.deepEqual(time(delivered), ['10:14']);
   // A task sent out: one line with the task, the kind of account and the 打法 (never the account's name), and the way to the task.
   const sent = one({ ...did('d2', 'stop'), action: 'start', said: '任务「分析领航」', at: at('06'), sent: { taskId: 'aaaaaaaaaa01', task: '分析领航', type: 'codex', playbook: '只查不改' } });
   assert.equal(sent.one('t1').children[1].textContent, '已派出');
@@ -1078,11 +1096,14 @@ test('every message of the thread says its own time: left-side messages at the r
   const folded = mount(h('div', CF.lead.thread([{ ...seen('s2'), at: at('08') }, { ...did('d3'), at: at('09') }])));
   assert.deepEqual(time(folded), ['10:08 – 10:09']);
   const answered = { ...asks.merged, id: 'a6', at: at('10'), resolved: { at: at('11'), answer: '收下并合并', by: 'user' } };
-  // The user's own answer is on the card's row, under the card's time.
+  // Single-line resolved row keeps the card's time at row end.
   const mine = mount(h('div', CF.lead.thread([answered])));
   assert.equal(mine.all('user-msg').length, 0);
+  assert.equal(mine.one('lead-resolved-row').children.at(-1).textContent, '10:10');
   assert.deepEqual(time(mine), ['10:10']);
   const relayed = mount(h('div', CF.lead.thread([{ ...answered, resolved: { ...answered.resolved, by: 'lead' } }])));
+  assert.equal(relayed.one('lead-flow').all('lead-time').length, 0);
+  assert.equal(relayed.one('lead-reply-foot').children[0].textContent, '10:11');
   assert.deepEqual(time(relayed), ['10:10', '10:11']);
   const none = mount(h('div', CF.lead.thread([
     { id: 'u2', type: 'user', text: '旧的一句' }, { id: 'l2', type: 'lead', text: '旧的回答', at: '' }, { id: 'n2', type: 'note', text: '旧提示', at: 'not a time' },
@@ -1139,7 +1160,7 @@ test('a recheck card is 要你看一眼; one about a conversation that was being
   assert.equal(project.textContent, '项目 app');
   assert.deepEqual(project.listeners, {});
   assert.equal(conversation.tag, 'button');
-  assert.match(page.textContent, /领航→支付回调10:00我替你转了：先别动迁移/);
+  assert.match(page.textContent, /领航→支付回调我替你转了：先别动迁移依据打开对话10:00/);
   assert.deepEqual(calls, []);
 });
 
