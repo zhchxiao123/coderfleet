@@ -340,23 +340,21 @@ test('a dispatch in its own branch: worked and reviewed as 做完为止 was, rep
     assert.equal(sent.status, 200, JSON.stringify(sent.body));
     const dispatch = sent.body.dispatches[1];
     assert.equal(dispatch.branch, true);
-    // Worked in the branch, held to the task's own checklist: the author ticks it on the task, a fresh look checks each
-    // item there; nothing of it is written into the conversation a second time.
-    const reviewed = await until(() => task(id), value => value.dispatches[1].job?.state === 'review' && value.progress.some(item => /复审通过/.test(item.text)), 'reviewed', 400);
+    // Worked in the branch, held to the task's own checklist: the author ticks it on the task, checks its own work the
+    // way its 打法 says and reports that; no reviewer's turn follows, and nothing is written into the conversation twice.
+    const reviewed = await until(() => task(id), value => value.dispatches[1].job?.state === 'review', 'reviewed', 400);
     // 轮到谁, said by the backend for the dispatch and for the task.
-    assert.deepEqual([reviewed.dispatches[1].stand, reviewed.turn], [{ who: 'you', says: '核对通过，等你收下' }, { who: 'you', says: '核对通过，等你收下', label: '等你' }]);
+    assert.deepEqual([reviewed.dispatches[1].stand, reviewed.turn], [{ who: 'you', says: '自查通过，等你收下' }, { who: 'you', says: '自查通过，等你收下', label: '等你' }]);
     assert.equal(reviewed.dispatches[0].stand, undefined, 'none for a dispatch that has ended');
     assert.equal(reviewed.dispatches[1].job.review, 'pass');
     assert.equal(reviewed.standard, '- [x] 写好了\n- [x] 别的');
-    const review = reviewed.progress.find(item => /复审通过/.test(item.text));
-    assert.equal(review.by, 'codex-a', 'signed by the reviewer\'s account');
-    assert.match(review.text, /✓ 第 1 条「写好了」：看过了[\s\S]*✓ 第 2 条「别的」：看过了/);
-    assert.equal(reviewed.progress.filter(item => /复审通过/.test(item.text)).length, 1, 'reported once');
+    const review = reviewed.progress.filter(item => /^自查：/.test(item.text));
+    assert.deepEqual(review.map(item => [item.by, item.text]), [['codex-a', '自查：自查过了：没发现问题']], 'its own word, signed by it, said once');
+    assert.ok(!reviewed.progress.some(item => /复审/.test(item.text)));
     const turns = (await env.get('conversations/' + dispatch.conversationId + '/turns')).body;
-    assert.deepEqual(turns.map(turn => [turn.role ?? 'author', turn.task?.id, turn.task?.title]), [['author', id, '加问候'], ['review', id, '加问候']]);
+    assert.deepEqual(turns.map(turn => [turn.role ?? 'author', turn.task?.id, turn.task?.title]), [['author', id, '加问候']], 'no reviewer\'s turn');
     assert.ok(turns.every(turn => !/```标准/.test(turn.answer)), 'no criteria block in the conversation');
     assert.deepEqual(JSON.parse(turns[0].answer.split('\n')[0]).held, true, 'told the task\'s checklist is the only one');
-    assert.match(turns[1].prompt, /任务「加问候」的验收标准[\s\S]*1\. \[已勾\] 写好了\n2\. \[已勾\] 别的[\s\S]*```核对/);
     const job = (await env.get('conversations/' + dispatch.conversationId + '/job')).body.job;
     assert.deepEqual(job.task, { id, title: '加问候' });
     assert.deepEqual(job.criteria.map(item => [item.text, item.state]), [['写好了', 'done'], ['别的', 'done']]);
@@ -443,7 +441,7 @@ test('a dispatch over HTTP: 进行中 only once its work runs; a new Claude conv
   } finally { await env.close(); }
 });
 
-test('task-held branch work: the reviewer unticks what is not met and sends it back; asks go to the user; a task without a checklist gets one from its executor', { timeout: 180_000 }, async () => {
+test('task-held branch work: it reads as passed only once it reported its own check; asks go to the user; a task without a checklist gets one from its executor', { timeout: 180_000 }, async () => {
   const env = await environment({
     accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
     containers: { 'codex-web': 'running' }, bins: { codex: jobCodex },
@@ -455,18 +453,15 @@ test('task-held branch work: the reviewer unticks what is not met and sends it b
     git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
     writeFileSync(join(env.project, 'readme.md'), 'one\n'); git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
 
-    // The reviewer finds item 1 unmet: it is unticked on the task, the author is told and ticks it again; the second look passes.
-    const bad = (await env.post('taskboard', { title: '状态文件', project: 'web', standard: '- [ ] 状态写对\n- [ ] 有测试' })).body.id;
-    await send(bad, 'write state.txt bad');
-    const fixed = await until(() => task(bad), value => value.dispatches[0].job?.state === 'review' && value.dispatches[0].job.review === 'pass', 'reviewed twice', 600);
-    const reviews = fixed.progress.filter(item => /^复审/.test(item.text));
-    assert.match(reviews[0].text, /^复审：还要改[\s\S]*✗ 第 1 条「状态写对」：state\.txt 第 1 行应该是 good/);
-    assert.match(reviews.at(-1).text, /^复审通过/);
-    assert.equal(fixed.standard, '- [x] 状态写对\n- [x] 有测试');
-    const turns = (await env.get('conversations/' + fixed.dispatches[0].conversationId + '/turns')).body;
-    const back = turns.find(turn => turn.role === 'review-feedback');
-    assert.match(back.prompt, /按任务的验收标准核对了你的改动[\s\S]*cf-task\.mjs [a-f0-9]{12} check 序号/);
-    assert.ok(turns.every(turn => !/```标准/.test(turn.answer) && turn.task?.id === bad));
+    // It stopped without having checked its own work: it is the user's to look at, and does not read as passed
+    // (so neither 领航 nor a spec that goes on by itself takes it in). No reviewer's turn is started for it.
+    const bare = (await env.post('taskboard', { title: '没自查', project: 'web', standard: '- [ ] 写好了' })).body.id;
+    await send(bare, 'unchecked bare.txt x');
+    const stopped = await until(() => task(bare), value => value.dispatches[0].job?.state === 'review', 'stopped for the user', 600);
+    assert.deepEqual([stopped.dispatches[0].job.review, stopped.dispatches[0].stand, stopped.turn.label], ['', { who: 'you', says: '做完了，等你看' }, '等你']);
+    const turns = (await env.get('conversations/' + stopped.dispatches[0].conversationId + '/turns')).body;
+    assert.deepEqual(turns.map(turn => turn.role ?? 'author'), ['author']);
+    assert.ok(turns.every(turn => !/```标准/.test(turn.answer) && turn.task?.id === bare));
 
     // The author asks the user: the work waits, the question is on the task.
     const asks = (await env.post('taskboard', { title: '端口', project: 'web', standard: '- [ ] 端口定好' })).body.id;
@@ -590,7 +585,7 @@ test('the screenshot case: branch work hands its report back, stays followed whi
     assert.equal(waiting.status, 'doing');
     assert.equal(waiting.dispatches[0].state, 'running');
     assert.equal(waiting.dispatches[0].result, '调研完成（只读，未改代码）');
-    assert.ok(waiting.progress.some(item => /复审通过/.test(item.text)), 'the review after the hand-back still reached the task');
+    assert.ok(waiting.progress.some(item => /^自查：/.test(item.text)), 'its own check is on the task');
     // 丢弃, no merge: the task ends; the report stays.
     assert.equal((await env.post('taskboard/' + id + '/dispatches/' + waiting.dispatches[0].id + '/discard')).status, 200);
     const ended = await until(() => task(id), value => value.status === 'done', 'ended', 400);
@@ -646,11 +641,11 @@ test('branch work that changed nothing hands its report to the task instead of a
     const ended = await until(() => task(looked.id), value => value.status === 'done', 'delivered and ended', 600);
     assert.equal(ended.dispatches[0].state, 'returned');
     assert.equal(ended.dispatches[0].result, '只读调研：没发现问题\n\n没有改动，不用合并：分支已删掉');
-    assert.ok(ended.progress.some(item => /复审通过/.test(item.text)), 'reviewed against the task\'s checklist first');
+    assert.ok(ended.progress.some(item => /^自查：/.test(item.text)), 'it said it checked its own work first');
     assert.equal(ended.standard, '- [x] 结论写清');
     const job = (await env.get('conversations/' + looked.dispatch.conversationId + '/job')).body;
     assert.deepEqual([job.job.state, job.job.delivered, job.job.mergedInto], ['accepted', '只读调研：没发现问题', ''], 'closed: nothing left to accept or discard');
-    assert.equal(job.job.review.verdict, 'pass', 'the review that let it go is the one kept');
+    assert.equal(job.job.review.verdict, 'pass', 'its own check, as it reported it, is what is kept');
     assert.equal(git('branch', '--list', 'cf/*'), '', 'no empty branch left to merge');
     assert.equal(git('status', '--porcelain'), '', 'nothing written into the project');
 
@@ -716,7 +711,7 @@ test('a dispatch picks a 打法: it decides the branch and the independent check
     writeFileSync(join(env.project, 'readme.md'), 'one\n'); git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
     assert.deepEqual((await env.get('taskboard/playbooks')).body.playbooks.map(item => [item.id, item.name, item.branch, item.review]),
       [['bug', '修 bug', true, true], ['feature', '做功能', true, true], ['investigate', '只查不改', false, false], ['quick', '小改动', false, false]]);
-    assert.deepEqual((await env.get('taskboard')).body.playbooks.map(item => item.says), ['在独立分支上做，做完有另一个 AI 核对，你收下才合并', '在独立分支上做，做完有另一个 AI 核对，你收下才合并', '直接在项目目录里做，做完交回结果', '直接在项目目录里做，做完交回结果']);
+    assert.deepEqual((await env.get('taskboard')).body.playbooks.map(item => item.says), ['在独立分支上做，交回前自查一遍，你收下才合并', '在独立分支上做，交回前自查一遍，你收下才合并', '直接在项目目录里做，做完交回结果', '直接在项目目录里做，做完交回结果']);
 
     const id = (await env.post('taskboard', { title: '看看', project: 'web', standard: '- [ ] 结论写清' })).body.id;
     const unknown = await send(id, 'look', 'nope');
@@ -734,19 +729,19 @@ test('a dispatch picks a 打法: it decides the branch and the independent check
     assert.match(readFileSync(join(skill, 'SKILL.md'), 'utf8'), /^---\nname: coderfleet-task\n/);
     for (const name of ['bug', 'feature', 'investigate', 'quick', 'review']) assert.ok(existsSync(join(skill, 'playbooks', name + '.md')), name);
 
-    // 做功能: its own branch. It stops with one of two items unticked: nothing is sent back to it, the reviewer looks next.
+    // 做功能: its own branch. It stops with one of two items unticked: nothing is sent back to it, and no reviewer's turn follows.
     const made = (await env.post('taskboard', { title: '两条', project: 'web', standard: '- [ ] 写好了\n- [ ] 别的' })).body.id;
     const branch = (await send(made, 'stall half.txt x', 'feature')).body.dispatches[0];
     assert.equal(branch.branch, true);
-    // (The fake changes nothing for `stall`: once the reviewer has passed it, its answer is handed to the task and the task ends.)
+    // (The fake changes nothing for `stall`: with nothing to merge, its answer is handed to the task and the task ends.)
     const reviewed = await until(() => task(made), value => value.status === 'done', 'reviewed', 600);
     const turns = (await env.get('conversations/' + branch.conversationId + '/turns')).body;
-    assert.deepEqual(turns.map(item => item.role ?? 'author'), ['author', 'review']);
+    assert.deepEqual(turns.map(item => item.role ?? 'author'), ['author']);
     assert.ok(turns.every(item => !item.checkRound), 'no round of “接着做”');
-    // The skills shipped with the App are in the account's own directory before its turn runs; the reviewer may use one of its own, the format it ends on is ours.
+    // The skills shipped with the App are in the account's own directory before its turn runs; the brief says how to report its own check.
     const skills = join(env.workspace, 'accounts', 'codex-a', 'skills');
     assert.ok(existsSync(join(skills, 'tdd', 'SKILL.md')) && existsSync(join(skills, 'code-review', '.coderfleet')));
-    assert.match(turns[1].prompt, /你有做代码复审的 skill 就先用它查一遍[\s\S]*```核对/);
+    assert.match(turns[0].prompt, /自查完说一声（查出了什么、改了什么）：`node \S+cf-task\.mjs [a-f0-9]{12} reviewed "自查结果"`/);
     // Switched off: the next turn of the account takes them out again.
     assert.equal((await env.put('settings', { BUNDLED_SKILLS: 'off' })).status, 200);
     const off = (await env.post('taskboard', { title: '关掉以后', project: 'web', standard: '' })).body.id;
@@ -755,7 +750,7 @@ test('a dispatch picks a 打法: it decides the branch and the independent check
     await env.put('settings', { BUNDLED_SKILLS: 'on' });
     assert.ok(!reviewed.progress.some(item => /自动让它接着做/.test(item.text)));
 
-    // The workspace's own playbook asks for a branch and no check: the work stops for the user with no reviewer's turn.
+    // The workspace's own playbook asks for a branch and no check: whatever it reports, the work does not read as checked.
     const own = join(env.workspace, 'playbooks');
     mkdirSync(join(own, 'playbooks'), { recursive: true });
     writeFileSync(join(own, 'SKILL.md'), '# 我的规矩\n');
@@ -782,12 +777,12 @@ test('轮到谁: read from the task\'s own dispatches and their branch work; the
   assert.deepEqual(stand({ state: 'working', phase: 'reviewing' }, account, false), { who: 'check', says: '在核对' }, '领航 is off: not said to be its doing');
   assert.deepEqual(stand({ state: 'waiting', reason: 'question' }), { who: 'you', says: '停下来要你定一件事' });
   assert.deepEqual(stand({ state: 'waiting', reason: 'failed' }), { who: 'you', says: '停下来等你' });
-  assert.deepEqual(stand({ state: 'review', review: 'pass' }), { who: 'you', says: '核对通过，等你收下' });
+  assert.deepEqual(stand({ state: 'review', review: 'pass' }), { who: 'you', says: '自查通过，等你收下' });
   assert.deepEqual(stand({ state: 'review', review: '' }), { who: 'you', says: '做完了，等你看' });
   assert.deepEqual(stand(undefined, { state: 'running', target: { kind: 'lead' } }), { who: 'check', says: '领航在安排', label: '领航在安排' });
   assert.equal(turnOf([undefined, undefined], true), undefined);
   assert.deepEqual(turnOf([stand({ state: 'working' }), stand({ state: 'working', phase: 'reviewing' })], true), { who: 'check', says: '领航在核对', label: '领航在核对' });
-  assert.deepEqual(turnOf([stand({ state: 'working' }), stand({ state: 'review', review: 'pass' }), stand({ state: 'working', phase: 'reviewing' })], true), { who: 'you', says: '核对通过，等你收下', label: '等你' });
+  assert.deepEqual(turnOf([stand({ state: 'working' }), stand({ state: 'review', review: 'pass' }), stand({ state: 'working', phase: 'reviewing' })], true), { who: 'you', says: '自查通过，等你收下', label: '等你' });
   assert.deepEqual(turnOf([stand(undefined)], true), { who: 'ai', says: '在做', label: 'AI 在做' });
 });
 

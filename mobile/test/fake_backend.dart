@@ -65,8 +65,8 @@ class FakeBackend {
   String? settleRefusal;
   /// The 打法 the board offers, as the backend sends them.
   final playbooks = <Map<String, dynamic>>[
-    {'id': 'bug', 'name': '修 bug', 'when': '东西坏了、报错、变慢', 'branch': true, 'review': true, 'says': '在独立分支上做，做完有另一个 AI 核对，你收下才合并'},
-    {'id': 'feature', 'name': '做功能', 'when': '新做或改一个行为', 'branch': true, 'review': true, 'says': '在独立分支上做，做完有另一个 AI 核对，你收下才合并'},
+    {'id': 'bug', 'name': '修 bug', 'when': '东西坏了、报错、变慢', 'branch': true, 'review': true, 'says': '在独立分支上做，交回前自查一遍，你收下才合并'},
+    {'id': 'feature', 'name': '做功能', 'when': '新做或改一个行为', 'branch': true, 'review': true, 'says': '在独立分支上做，交回前自查一遍，你收下才合并'},
     {'id': 'investigate', 'name': '只查不改', 'when': '只要结论，不改文件', 'branch': false, 'review': false, 'says': '直接在项目目录里做，做完交回结果'},
   ];
   /// What each branch dispatch changed (GET …/changes), by dispatch id; a default for others.
@@ -539,7 +539,7 @@ class FakeBackend {
         at: now.subtract(const Duration(days: 4)),
         dispatches: [{'id': 'd51', 'target': {'kind': 'account', 'project': 'coderfleet', 'account': 'claude-work'}, 'name': 'claude-work', 'brief': '两端引用位置统一。', 'state': 'running', 'at': ago(const Duration(days: 6)),
           'branch': true, 'job': {'state': 'review', 'phase': '', 'review': 'pass', 'reason': '', 'accepting': false, 'branch': 'cf/quote-place'},
-          'stand': {'who': 'you', 'says': '核对通过，等你收下'}}],
+          'stand': {'who': 'you', 'says': '自查通过，等你收下'}}],
         progress: [{'at': ago(const Duration(days: 4)), 'by': 'claude-work', 'text': '桌面端好了，手机端在补 widget 测试'}]);
     branchChanges['d51'] = {'files': [
       {'path': 'node-app/ui/js/lead.js', 'added': 18, 'removed': 6, 'status': 'modified'},
@@ -572,7 +572,7 @@ class FakeBackend {
         dispatches: [{'id': 'd71', 'target': {'kind': 'account', 'project': 'coderfleet', 'account': 'codex-2'}, 'name': 'codex-2', 'brief': '对话列表加未读数，两端一致。',
           'state': 'running', 'at': ago(const Duration(hours: 2)), 'handedBack': ago(const Duration(minutes: 15)), 'result': '未读数做好了：每行右侧显示，点开对话清零。补了 3 条测试，全过。',
           'branch': true, 'job': {'state': 'review', 'phase': '', 'review': 'pass', 'reason': '', 'accepting': false, 'branch': 'cf/unread-count'},
-          'stand': {'who': 'you', 'says': '核对通过，等你收下'}}],
+          'stand': {'who': 'you', 'says': '自查通过，等你收下'}}],
         progress: [{'at': ago(const Duration(minutes: 40)), 'by': 'codex-2', 'text': '桌面端好了，手机端在补测试'}]);
     branchChanges['d71'] = {'files': [
       {'path': 'node-app/ui/js/conversations.js', 'added': 12, 'removed': 2, 'status': 'modified'},

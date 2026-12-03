@@ -75,9 +75,9 @@ void main() {
     expect(task.running?.name, '领航');
     // 轮到谁 comes from the backend; one that does not say it leaves both empty.
     expect((task.turn, task.turnWho, task.dispatches.last.says), ('', '', ''));
-    final told = Task.fromJson({'id': 't9', 'title': 't', 'status': 'doing', 'turn': {'who': 'you', 'says': '核对通过，等你收下', 'label': '等你'}, 'dispatches': [
+    final told = Task.fromJson({'id': 't9', 'title': 't', 'status': 'doing', 'turn': {'who': 'you', 'says': '自查通过，等你收下', 'label': '等你'}, 'dispatches': [
       {'id': 'd9', 'target': {'kind': 'account', 'project': 'p', 'account': 'a'}, 'name': 'a', 'brief': 'b', 'state': 'running', 'at': '2026-11-30T08:00:00Z', 'branch': true,
-        'job': {'state': 'review', 'review': 'pass'}, 'stand': {'who': 'you', 'says': '核对通过，等你收下'}, 'playbook': {'id': 'bug', 'name': '修 bug'}},
+        'job': {'state': 'review', 'review': 'pass'}, 'stand': {'who': 'you', 'says': '自查通过，等你收下'}, 'playbook': {'id': 'bug', 'name': '修 bug'}},
       {'id': 'd8', 'target': {'kind': 'account', 'project': 'p', 'account': 'a'}, 'name': 'a', 'brief': 'b', 'state': 'running', 'at': '2026-11-30T08:00:00Z', 'branch': true, 'job': {'state': 'review', 'review': 'pass'}},
     ]});
     expect((told.turn, told.turnWho), ('等你', 'you'));
@@ -86,7 +86,7 @@ void main() {
     expect(did({'taskId': 't9', 'task': '分析领航', 'type': 'codex', 'playbook': '只查不改'}).sent, '任务「分析领航」→ codex · 只查不改');
     expect(did({'taskId': 't9', 'task': '分析领航', 'type': 'claude', 'playbook': ''}).sent, '任务「分析领航」→ claude');
     expect(did(null).sent, '');
-    expect((told.dispatches[0].standing, told.dispatches[0].playbook), ('核对通过，等你收下', '修 bug'));
+    expect((told.dispatches[0].standing, told.dispatches[0].playbook), ('自查通过，等你收下', '修 bug'));
     expect(told.dispatches[1].standing, '复审通过，等你收下', reason: 'an older backend: the job\'s own words');
     expect(firstLine(task.lastReport!.text), '做完了');
     expect(task.log.single.text, '建了任务');
@@ -482,7 +482,7 @@ void main() {
     // An account: the 打法 show, the first that works in a branch picked, with what it means; another is picked by a tap.
     expect(find.text('打法'), findsOneWidget);
     expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('playbook:bug'))).selected, isTrue);
-    expect(find.text('在独立分支上做，做完有另一个 AI 核对，你收下才合并'), findsOneWidget);
+    expect(find.text('在独立分支上做，交回前自查一遍，你收下才合并'), findsOneWidget);
     await tester.ensureVisible(find.byKey(const ValueKey('playbook:investigate')));
     await tester.tap(find.byKey(const ValueKey('playbook:investigate')));
     await tester.pump();
@@ -608,7 +608,7 @@ void main() {
     final task = await openTask(tester, backend, '领航卡片引用位置统一');
     final base = 'taskboard/${task['id']}/dispatches/d51';
     expect(find.text('独立分支'), findsOneWidget);
-    expect(find.text('核对通过，等你收下'), findsOneWidget);
+    expect(find.text('自查通过，等你收下'), findsOneWidget);
     expect(calls(backend, 'GET', '$base/changes'), hasLength(1));
     expect(find.text('改了 3 个文件 +81 −15'), findsOneWidget);
     expect(find.text('mobile/test/lead_quote_test.dart'), findsNothing);
@@ -683,7 +683,7 @@ void main() {
     Finder page(String text) => find.descendant(of: find.byType(TaskScreen), matching: find.text(text));
     expect(page('进行中'), findsOneWidget);
     expect(page('在做'), findsOneWidget);
-    expect(page('交回了 · 核对通过，等你收下'), findsOneWidget);
+    expect(page('交回了 · 自查通过，等你收下'), findsOneWidget);
     expect(page('交回了，等你收下或丢弃'), findsNothing, reason: 'one line says both');
     expect(find.textContaining(RegExp(r'派出 · .+ 交回$')), findsOneWidget);
     expect(find.text('未读数做好了：每行右侧显示，点开对话清零。补了 3 条测试，全过。', findRichText: true), findsOneWidget);
