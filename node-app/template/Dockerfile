@@ -120,22 +120,19 @@ RUN python3 -m venv /opt/hermes-venv \
         mistralai \
     && ln -s /opt/hermes-venv/bin/hermes /usr/local/bin/hermes
 
-# ── Grok Build CLI (xAI) ─────────────────────────────────
-# install.sh 把真正的二进制下载到 ~/.grok/downloads/，然后在 ~/.grok/bin/ 建 symlink。
-# 新版安装器还会尝试把 grok/agent symlink 到 /usr/local/bin/；这里用临时 HOME
-# 执行安装，再复制 symlink 指向的实体二进制，避免最终镜像依赖 root 的 ~/.grok。
-# arm64 上如果 x.ai 尚未提供对应二进制，安装步骤会被跳过而不中断构建。
+# ── Grok Build CLI (xAI，2.x 统一版，原 Cursor CLI 并入) ──
+# 统一版安装器把二进制放在 $GROK_HOME/downloads/agent-host-<版本>-<平台>，
+# $GROK_HOME/bin/grok 是指向它的 symlink（agent、cursor-agent 也是同一个文件）。
+# 账号的 ~/.grok 运行时会被挂载覆盖，所以这里用临时 HOME 执行安装，只把实体
+# 二进制复制到 /usr/local/bin/grok；首次启动时它会把运行时解压到账号自己的 ~/.grok。
+# 该平台没有对应二进制时，安装步骤会被跳过而不中断构建。
 RUN set -eux; \
     grok_home="$(mktemp -d)"; \
-    curl -fsSL https://x.ai/cli/install.sh -o /tmp/grok-install.sh; \
-    if HOME="$grok_home" GROK_BIN_DIR="$grok_home/.grok/bin" bash /tmp/grok-install.sh; then \
+    curl -fsSL https://x.ai/cli/unified/install.sh -o /tmp/grok-install.sh; \
+    if HOME="$grok_home" GROK_HOME="$grok_home/.grok" bash /tmp/grok-install.sh; then \
         rm -f /usr/local/bin/grok /usr/local/bin/agent /usr/local/bin/grok-agent; \
         cp -L "$grok_home/.grok/bin/grok" /usr/local/bin/grok; \
         chmod 755 /usr/local/bin/grok; \
-        if [ -e "$grok_home/.grok/bin/agent" ]; then \
-            cp -L "$grok_home/.grok/bin/agent" /usr/local/bin/grok-agent; \
-            chmod 755 /usr/local/bin/grok-agent; \
-        fi; \
         GROK_HOME=/tmp/grok-home grok --version; \
         rm -rf /tmp/grok-home; \
     else \

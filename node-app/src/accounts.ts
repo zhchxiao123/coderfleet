@@ -39,8 +39,8 @@ export const ACCOUNT_TYPES: Readonly<Record<string, AccountType>> = {
     login: ['hermes', 'setup'], envAuth: true, envHint: '在环境变量里配置 ANTHROPIC_API_KEY 或 OPENAI_API_KEY。', chat: true,
   },
   grok: {
-    id: 'grok', label: 'Grok Build', authDir: '/home/byclaw/.grok', envVars: { GROK_HOME: '/home/byclaw/.grok', GROK_NO_AUTO_UPDATE: '1' },
-    login: ['grok', '--no-auto-update'], envAuth: true, envHint: '在环境变量里配置 XAI_API_KEY。', chat: true,
+    id: 'grok', label: 'Grok Build', authDir: '/home/byclaw/.grok', envVars: { GROK_HOME: '/home/byclaw/.grok', GROK_DISABLE_AUTOUPDATER: '1' },
+    login: ['grok', '--no-auto-update', 'login', '--device-auth'], envAuth: true, envHint: '在环境变量里配置 XAI_API_KEY。', chat: true,
   },
   kimi: {
     id: 'kimi', label: 'Kimi Code', authDir: '/home/byclaw/.kimi-code',
