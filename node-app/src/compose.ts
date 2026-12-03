@@ -16,6 +16,10 @@ export function imageName(config: ConfRecord): string {
   return (config.IMAGE_NAME || 'coderfleet') + ':' + (config.IMAGE_TAG || 'latest');
 }
 
+/** The relay's (gost's) image: what docker-compose.yml runs and what 设置 → 高级 → Relay downloads. */
+export const DEFAULT_RELAY_IMAGE = 'gogost/gost:3';
+export function relayImage(config: ConfRecord): string { return config.RELAY_IMAGE || DEFAULT_RELAY_IMAGE; }
+
 function containerTimezone(config: ConfRecord): string {
   const value = (config.CONTAINER_TIMEZONE ?? 'Asia/Shanghai').trim() || 'Asia/Shanghai';
   try { new Intl.DateTimeFormat('en', { timeZone: value }); }
@@ -157,7 +161,7 @@ export async function generateCompose(workspace: string, dockerPath = 'docker'):
   const relayPort = config.RELAY_LISTEN_PORT || '7890';
   const proxyHost = config.PROXY_HOST || 'host.docker.internal';
   const httpPort = config.PROXY_HTTP_PORT || '7890';
-  const relayImage = config.RELAY_IMAGE || 'gogost/gost:3';
+  const relayImageName = relayImage(config);
   const dnsPort = config.DNS_LISTEN_PORT || '53';
   const dnsUpstream = config.DNS_UPSTREAM || 'https://1.1.1.1/dns-query';
   const bridgePort = config.MCP_BRIDGE_RELAY_PORT || '8766';
@@ -299,7 +303,7 @@ export async function generateCompose(workspace: string, dockerPath = 'docker'):
       };
     }
     const relay: Json = {
-      image: relayImage, container_name: 'coderfleet-proxy-relay', restart: 'unless-stopped',
+      image: relayImageName, container_name: 'coderfleet-proxy-relay', restart: 'unless-stopped',
       networks: { intnet: { ipv4_address: relayIp }, extnet: {} }, extra_hosts: ['host.docker.internal:host-gateway'],
       healthcheck: { test: ['CMD', 'sh', '-c', 'nc -z localhost ' + relayPort], interval: '8s', timeout: '4s', retries: 5, start_period: '5s' },
     };

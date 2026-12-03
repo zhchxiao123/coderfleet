@@ -21,9 +21,17 @@ const file = state + '/containers.json';
 const containers = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
 const save = () => writeFileSync(file, JSON.stringify(containers));
 const project = process.env.FAKE_PROJECT;
+if (process.env.FAKE_DOCKER_DOWN) { console.error('Cannot connect to the Docker daemon'); process.exit(1); }
 if (command === 'version') { console.log(args.join(' ').includes('Arch') ? process.env.FAKE_ARCH || 'arm64' : '27.0.0'); process.exit(0); }
 if (command === 'ps') { for (const [name, value] of Object.entries(containers)) console.log(name + '\\t' + value + '\\t' + value); process.exit(0); }
-if (command === 'image') process.exit(process.env.FAKE_IMAGE === 'missing' ? 1 : 0);
+// FAKE_MISSING_IMAGES: images (comma-separated) Docker does not have until they are pulled ($FAKE_STATE/pulled.json).
+const pulled = () => existsSync(state + '/pulled.json') ? JSON.parse(readFileSync(state + '/pulled.json', 'utf8')) : [];
+if (command === 'image') {
+  const name = args.at(-1);
+  if (process.env.FAKE_IMAGE === 'missing' || ((process.env.FAKE_MISSING_IMAGES || '').split(',').includes(name) && !pulled().includes(name))) { console.error('No such image: ' + name); process.exit(1); }
+  if (args.join(' ').includes('RepoDigests')) console.log('sha256:1111\t["' + name.split(':')[0] + '@sha256:2222"]\t2026-11-30T08:00:00Z');
+  process.exit(0);
+}
 if (command === 'build') {
   console.log('building ' + args.join(' '));
   // FAKE_BUILD_STEPS: print BuildKit-style steps slowly (the UI preview shows progress).
@@ -42,6 +50,7 @@ if (command === 'pull') {
   for (const layer of ['aaaaaaaaaaaa', 'bbbbbbbbbbbb']) console.log(layer + ': Pull complete');
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.FAKE_PULL_MS || 0));
   console.log('cccccccccccc: Pull complete');
+  writeFileSync(state + '/pulled.json', JSON.stringify([...pulled(), args.at(-1)]));
   process.exit(0);
 }
 if (command === 'tag') process.exit(0);

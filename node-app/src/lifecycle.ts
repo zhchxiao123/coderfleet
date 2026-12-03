@@ -5,9 +5,10 @@
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { imageName, writeCompose } from './compose.js';
+import { imageName, relayImage, writeCompose, type ComposeResult } from './compose.js';
 import type { ProjectPlan } from './project-create.js';
 import { addProject, defaultProjectImage, loadConfig, projectDockerfilePath, projectImage, readWorkspace, removeProject, setProjectImage, SETTINGS, truthy, WorkspaceError, writeSettings, type WorkspaceProject } from './conf.js';
 import { VERSION } from './version.js';
@@ -15,7 +16,7 @@ import { VERSION } from './version.js';
 const run = promisify(execFile);
 const MAX_OUTPUT = 2 * 1024 * 1024;
 
-export type OperationKind = 'build' | 'pull' | 'create' | 'start' | 'stop' | 'restart' | 'remove';
+export type OperationKind = 'build' | 'pull' | 'relay-pull' | 'create' | 'start' | 'stop' | 'restart' | 'remove';
 export type OperationStatus = 'running' | 'succeeded' | 'failed';
 export interface Operation {
   readonly id: string;
@@ -31,7 +32,7 @@ export interface Operation {
 /** Target of the operations on every container at once; never a project name (those are ASCII). */
 export const ALL_CONTAINERS = '全部容器';
 
-const LABELS: Readonly<Record<OperationKind, string>> = { build: '构建镜像', pull: '下载镜像', create: '创建', start: '启动', stop: '停止', restart: '重启', remove: '删除' };
+const LABELS: Readonly<Record<OperationKind, string>> = { build: '构建镜像', pull: '下载镜像', 'relay-pull': '下载 Goost 镜像', create: '创建', start: '启动', stop: '停止', restart: '重启', remove: '删除' };
 
 /** What the App shows for a background operation without its full log. */
 export interface OperationSummary {
@@ -55,7 +56,7 @@ function pullLayers(output: string): OperationSummary['step'] {
 export function summarize(operation: Operation): OperationSummary {
   const tail = operation.output.slice(-8_000);
   let step: OperationSummary['step'];
-  if (operation.kind === 'pull') step = pullLayers(operation.output);
+  if (operation.kind === 'pull' || operation.kind === 'relay-pull') step = pullLayers(operation.output);
   else for (const match of tail.matchAll(/\[\s*(\d+)\/(\d+)\]/g)) step = { current: Number(match[1]), total: Number(match[2]) };
   const lastLine = tail.split('\n').map(line => line.trim()).filter(Boolean).at(-1)?.slice(0, 200) ?? '';
   const { output: _output, ...rest } = operation;
@@ -64,9 +65,28 @@ export function summarize(operation: Operation): OperationSummary {
 
 export interface ContainerState { readonly name: string; readonly state: string }
 
+/** The relay's image on the Docker host the backend uses (设置 → 高级 → Relay). */
+export interface RelayImageState {
+  /** The image docker-compose.yml runs (RELAY_IMAGE, else gogost/gost:3). */
+  readonly image: string;
+  /** The machine whose Docker holds it: the backend's own. */
+  readonly host: string;
+  /** Docker's server version; '' when Docker does not answer (then `exists` is unknown and false). */
+  readonly docker: string;
+  readonly exists: boolean;
+  /** What Docker says of the local copy, when there is one. */
+  readonly id?: string; readonly digest?: string; readonly created?: string;
+  /** The latest download of this image since the backend started, running or not. */
+  readonly operation?: OperationSummary;
+}
+
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
 export class Lifecycle {
   private readonly operations = new Map<string, Operation>();
   private readonly busy = new Map<string, string>();
+  /** The latest relay image download (manual or the one a container start waits for). */
+  private relayPullId = '';
 
   public constructor(private readonly workspace: string, private readonly dockerPath: string) {}
 
@@ -125,9 +145,10 @@ export class Lifecycle {
   private compose(): string[] { return ['compose', '-f', join(this.workspace, 'docker-compose.yml')]; }
 
   private start(kind: OperationKind, target: string, steps: (log: (text: string) => void, exec: (args: string[]) => Promise<void>, output: () => string) => Promise<void>): Operation {
-    const key = kind === 'build' || kind === 'pull' ? 'image' : target === ALL_CONTAINERS ? 'all' : 'project:' + target;
+    // The relay's image has a lock of its own: downloading it never waits for, or holds up, the workspace image.
+    const key = kind === 'relay-pull' ? 'relay-image' : kind === 'build' || kind === 'pull' ? 'image' : target === ALL_CONTAINERS ? 'all' : 'project:' + target;
     // One project's operation and one on all containers would run `docker compose` on the same services.
-    const clash = key === 'all' ? [...this.busy.keys()].find(item => item.startsWith('project:')) : key === 'image' ? undefined : 'all';
+    const clash = key === 'all' ? [...this.busy.keys()].find(item => item.startsWith('project:')) : key === 'image' || key === 'relay-image' ? undefined : 'all';
     const current = this.operations.get(this.busy.get(key) ?? '') ?? this.operations.get(this.busy.get(clash ?? '') ?? '');
     if (current) {
       // Asking again for what is already running returns it, so the App can show its progress.
@@ -162,6 +183,65 @@ export class Lifecycle {
   /** Regenerates docker-compose.yml; returns the number of container projects. */
   public async writeCompose(): Promise<number> {
     return (await writeCompose(this.workspace, this.dockerPath)).projects;
+  }
+
+  /** Where the relay's image stands on this Docker host. */
+  public async relayImage(): Promise<RelayImageState> {
+    const image = relayImage(loadConfig(this.workspace));
+    const latest = this.operations.get(this.relayPullId);
+    const operation = latest && latest.target === image ? summarize(latest) : undefined;
+    const base = { image, host: hostname(), ...(operation ? { operation } : {}) };
+    const docker = await this.dockerAvailable();
+    if (!docker) return { ...base, docker, exists: false };
+    try {
+      const { stdout } = await run(this.dockerPath, ['image', 'inspect', '--format', '{{.Id}}\t{{json .RepoDigests}}\t{{.Created}}', image], { timeout: 10_000 });
+      const [id = '', digests = '', created = ''] = stdout.trim().split('\t');
+      let digest = '';
+      try { digest = (JSON.parse(digests) as string[])[0]?.split('@')[1] ?? ''; } catch { /* no digest (a local build) */ }
+      return { ...base, docker, exists: true, ...(id ? { id } : {}), ...(digest ? { digest } : {}), ...(created ? { created } : {}) };
+    } catch { return { ...base, docker, exists: false }; }
+  }
+
+  /**
+   * Downloads the relay's image, or returns the download already running: the one
+   * 设置 → 高级 → Relay starts and the one a container start waits for are the same.
+   */
+  public pullRelay(): Operation {
+    const image = relayImage(loadConfig(this.workspace));
+    const operation = this.start('relay-pull', image, async (_log, exec, output) => {
+      // Docker's own network and registry settings: the relay cannot carry the download of its own image.
+      try { await exec(['pull', image]); }
+      catch (error) {
+        // What Docker said last (no such image, a registry not reached…) is the reason shown, not just an exit code.
+        const said = output().split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('$ docker')).at(-1) ?? '';
+        throw new Error(said || (error instanceof Error ? error.message : String(error)));
+      }
+    });
+    this.relayPullId = operation.id;
+    return operation;
+  }
+
+  /** Whether the relay's image is being downloaded now (a container start waiting for it is not stuck). */
+  public relayPulling(): boolean { return this.operations.get(this.relayPullId)?.status === 'running'; }
+
+  /**
+   * Writes docker-compose.yml and, when the services about to come up go through the relay and its image is
+   * not here yet, downloads it (or waits for the download already running) first, so `docker compose up` never
+   * pulls it on its own, out of sight.
+   */
+  private async prepare(log: (text: string) => void, services: readonly string[] | 'relay'): Promise<ComposeResult> {
+    const result = await writeCompose(this.workspace, this.dockerPath);
+    const compose = result.data.services as Record<string, { depends_on?: Record<string, unknown> }>;
+    const needed = Boolean(result.gost) && (services === 'relay' || services.some(name => compose[name]?.depends_on?.['proxy-relay']));
+    if (!needed) return result;
+    const image = relayImage(loadConfig(this.workspace));
+    if (await this.imageExists(image)) return result;
+    const download = this.pullRelay();
+    log('先下载 Goost 镜像 ' + image + '（设置 → 高级 → Relay 里能看进度）\n');
+    while (download.status === 'running') await sleep(300);
+    if (download.status === 'failed') throw new Error('Goost 镜像 ' + image + ' 没有下载成功：' + (download.error ?? ''));
+    log('Goost 镜像已下载\n');
+    return result;
   }
 
   public build(): Operation {
@@ -228,8 +308,8 @@ export class Lifecycle {
   public startProject(name: string): Operation {
     const project = this.project(name);
     if (!project.active) throw new WorkspaceError('项目已停用，请先启用');
-    return this.start('start', name, async (_log, exec) => {
-      await this.writeCompose();
+    return this.start('start', name, async (log, exec) => {
+      await this.prepare(log, this.services(project));
       await exec([...this.compose(), 'up', '-d', ...this.services(project)]);
     });
   }
@@ -258,7 +338,7 @@ export class Lifecycle {
         added = true;
         log('已加入项目列表：' + plan.name + ' → ' + plan.path + '\n');
         const project = this.project(plan.name);
-        await this.writeCompose();
+        await this.prepare(log, this.services(project));
         await exec([...this.compose(), 'up', '-d', ...this.services(project)]);
         // As the backend's own user, so the files are the owner's as in any directory they add. HOME is an empty place and the
         // system config is not read: none of the container's git settings or helpers apply, and with no prompt nothing waits for
@@ -301,8 +381,9 @@ export class Lifecycle {
 
   public restartProject(name: string): Operation {
     const project = this.project(name);
-    return this.start('restart', name, async (_log, exec) => {
-      await this.writeCompose();
+    return this.start('restart', name, async (log, exec) => {
+      // Before stopping, so the container is not down while the image downloads.
+      await this.prepare(log, this.services(project));
       await exec([...this.compose(), 'stop', ...this.services(project)]);
       await exec([...this.compose(), 'up', '-d', ...this.services(project)]);
     });
@@ -311,8 +392,8 @@ export class Lifecycle {
   /** Starts the containers of every enabled project (and, through them, the relay). */
   public startAll(): Operation {
     const services = this.activeServices();
-    return this.start('start', ALL_CONTAINERS, async (_log, exec) => {
-      await this.writeCompose();
+    return this.start('start', ALL_CONTAINERS, async (log, exec) => {
+      await this.prepare(log, services);
       await exec([...this.compose(), 'up', '-d', ...services]);
     });
   }
@@ -328,8 +409,8 @@ export class Lifecycle {
   /** Stops everything, then starts the enabled projects from a freshly written docker-compose.yml. */
   public restartAll(): Operation {
     const services = this.activeServices();
-    return this.start('restart', ALL_CONTAINERS, async (_log, exec) => {
-      await this.writeCompose();
+    return this.start('restart', ALL_CONTAINERS, async (log, exec) => {
+      await this.prepare(log, services);
       await exec([...this.compose(), 'stop']);
       await exec([...this.compose(), 'up', '-d', ...services]);
     });
@@ -341,8 +422,8 @@ export class Lifecycle {
    * their connections for a few seconds.
    */
   public restartRelay(): Operation {
-    return this.start('restart', 'proxy-relay', async (_log, exec) => {
-      if (!(await writeCompose(this.workspace, this.dockerPath)).gost) throw new WorkspaceError('没有走 relay 的项目，不需要转发');
+    return this.start('restart', 'proxy-relay', async (log, exec) => {
+      if (!(await this.prepare(log, 'relay')).gost) throw new WorkspaceError('没有走 relay 的项目，不需要转发');
       await exec([...this.compose(), 'up', '-d', '--force-recreate', '--no-deps', 'proxy-relay']);
     });
   }
