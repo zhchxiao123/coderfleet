@@ -506,6 +506,80 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('a task says what it is part of and what it waits for, both picked from the board; its parent lists it; a blocked one is dispatched only after asking', (tester) async {
+    final backend = await openTasks(tester);
+    final task = await openTask(tester, backend, '写周报模板');
+    final spec = backend.tasks!.firstWhere((item) => item['title'] == '设置页加代理开关');
+    final path = 'taskboard/${task['id']}';
+    expect(find.text('不属于别的任务'), findsOneWidget);
+    expect(find.text('不用等别的任务'), findsOneWidget);
+    // What it waits for: picked from the other tasks.
+    await tester.tap(find.byKey(const ValueKey('waits')));
+    await settle(tester, 2);
+    expect(find.text('要等哪些任务结束（点一下加上，再点去掉）'), findsOneWidget);
+    expect(find.byKey(ValueKey('pick:${task['id']}')), findsNothing, reason: 'not itself');
+    await tester.tap(find.byKey(ValueKey('pick:${spec['id']}')));
+    await settle(tester, 3);
+    expect(calls(backend, 'PUT', path).last['body'], {'blockedBy': [spec['id']]});
+    expect(find.text('被挡着：要等 设置页加代理开关'), findsOneWidget);
+    // What it is a part of.
+    await tester.tap(find.byKey(const ValueKey('parent')));
+    await settle(tester, 2);
+    await tester.tap(find.byKey(ValueKey('pick:${spec['id']}')));
+    await settle(tester, 3);
+    expect(calls(backend, 'PUT', path).last['body'], {'parent': spec['id']});
+    expect(find.text('属于：设置页加代理开关'), findsOneWidget);
+    // Dispatching it asks first; 取消 sends nothing, 仍然派 sends it with force.
+    Future<void> send() async {
+      await tester.tap(find.widgetWithText(TextButton, '派发'));
+      await settle(tester, 2);
+      await tester.tap(find.text('coderfleet · codex-2'));
+      await tester.pump();
+      await tester.tap(find.text('派出去'));
+      await settle(tester, 3);
+    }
+    await send();
+    expect(find.text('它还被挡着'), findsOneWidget);
+    expect(find.text('要等 设置页加代理开关结束。现在就派？'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await settle(tester, 2);
+    expect(calls(backend, 'POST', '$path/dispatch'), isEmpty);
+    await send();
+    await tester.tap(find.text('仍然派'));
+    await settle(tester, 3);
+    expect(calls(backend, 'POST', '$path/dispatch').single['body']['force'], true);
+    // Its parent lists it, and says it is still in the way of nothing or blocked.
+    final view = Task.fromJson((await backend.taskJson(spec['id'] as String)));
+    expect([for (final child in view.children) (child.title, child.blocked)], [('写周报模板', true)]);
+
+    // The spec's own page: 自动往下做, and once every task under it has ended, its integration branch to take in or throw away.
+    await tester.pageBack();
+    await settle(tester, 3);
+    await openTask(tester, backend, '设置页加代理开关');
+    final specPath = 'taskboard/${spec['id']}';
+    await tester.ensureVisible(find.byKey(const ValueKey('auto')));
+    expect(tester.widget<SwitchListTile>(find.byKey(const ValueKey('auto'))).value, isFalse);
+    await tester.tap(find.byKey(const ValueKey('auto')));
+    await settle(tester, 3);
+    expect(calls(backend, 'PUT', specPath).last['body'], {'auto': true});
+    expect(tester.widget<SwitchListTile>(find.byKey(const ValueKey('auto'))).value, isTrue);
+    spec['integration'] = {'project': 'coderfleet', 'branch': 'cf/spec-1', 'directory': '/w', 'base': 'abc', 'baseBranch': 'main'};
+    await tester.pump(const Duration(seconds: 16));
+    await settle(tester, 3);
+    expect(find.text('核对通过的任务先合到集成分支 cf/spec-1'), findsOneWidget);
+    expect(find.text('收下（合并）'), findsNothing);
+    task['status'] = 'done';
+    await tester.pump(const Duration(seconds: 16));
+    await settle(tester, 3);
+    expect(find.text('都做完了，等你收下'), findsOneWidget);
+    await tester.ensureVisible(find.text('收下（合并）'));
+    await tester.tap(find.text('收下（合并）'));
+    await settle(tester, 3);
+    expect(calls(backend, 'POST', '$specPath/integration/accept'), hasLength(1));
+    expect(find.text('都做完了，等你收下'), findsNothing);
+    await teardown(tester);
+  });
+
   testWidgets('a task still 待开始 shows 进行中 once a dispatch has started it; a refused one leaves it 待开始', (tester) async {
     final backend = await openTasks(tester);
     await openTask(tester, backend, '写周报模板');

@@ -387,6 +387,12 @@ class FakeBackend {
         _settleTask(task);
         _logTask(task, accept ? '收下了' : '丢弃了');
         return _json(_taskView(task));
+      case ('POST', ['taskboard', final id, 'integration', final action]) when tasks != null && (action == 'accept' || action == 'discard'):
+        final task = _task(id)!;
+        task.remove('integration');
+        if (action == 'accept') task['status'] = 'done';
+        _logTask(task, action == 'accept' ? '收下了集成分支' : '丢弃了集成分支');
+        return _json(_taskView(task));
       case ('DELETE', ['taskboard', final id]) when tasks != null:
         final task = _task(id);
         if (task?['status'] != 'done') return _json({'error': '先把状态改成「结束」再删除'}, 409);
@@ -471,11 +477,22 @@ class FakeBackend {
   }
 
   /// Like the backend's view: the task with its checklist counted.
+  /// A task as the backend would send it now.
+  Future<Map<String, dynamic>> taskJson(String id) async => _taskView(_task(id)!);
   Map<String, dynamic> _taskView(Map<String, dynamic> task) {
     final boxes = (task['standard'] as String).split('\n').map(_box.firstMatch).whereType<RegExpMatch>().toList();
     // 轮到谁 as the backend sends it: the task's is that of a dispatch waiting for the user (the seeded ones say `stand`).
     final waits = (task['dispatches'] as List).cast<Map<String, dynamic>>().map((item) => item['stand']).whereType<Map>().where((stand) => stand['who'] == 'you').firstOrNull;
+    // A spec and its tickets, and what a task waits for, named as the backend names them.
+    Map<String, dynamic>? other(Object? id) => tasks!.where((item) => item['id'] == id).firstOrNull;
+    final blockers = [for (final id in (task['blockedBy'] as List? ?? const [])) if (other(id) case final found?) {'id': id, 'title': found['title'], 'status': found['status']}];
+    final children = [for (final item in tasks!) if (item['parent'] == task['id']) {'id': item['id'], 'title': item['title'], 'status': item['status'],
+      'blocked': (item['blockedBy'] as List? ?? const []).any((id) => other(id)?['status'] != 'done' && other(id) != null), 'checked': {'done': 0, 'all': 0}}];
     return {...task, 'checked': {'done': boxes.where((match) => match[2] != ' ').length, 'all': boxes.length},
+      if (other(task['parent']) case final parent?) 'parentTitle': parent['title'],
+      if (children.isNotEmpty) 'children': children,
+      if (task['integration'] != null && children.isNotEmpty && children.every((item) => item['status'] == 'done')) 'landing': true,
+      if (blockers.isNotEmpty) ...{'blockers': blockers, 'blocked': blockers.any((item) => item['status'] != 'done')},
       if (waits != null && task['status'] != 'done') 'turn': {...waits, 'label': '等你'}};
   }
   /// Like the backend's settle: 进行中 → 结束 when nothing handed out still runs and the one that ended last came back with a result.

@@ -300,8 +300,13 @@ class BackendClient {
       Task.fromJson(asMap(await _call('POST', 'taskboard/$id/check', body: {'index': index, 'done': done})));
 
   /// [playbook]: the 打法 picked (its id); it decides whether the work gets its own git branch and an independent check.
-  Future<Task> dispatchTask(String id, DispatchTarget target, String brief, {String playbook = ''}) async =>
-      Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatch', body: {'target': target.toJson(), 'brief': brief, if (playbook.isNotEmpty) 'playbook': playbook})));
+  /// [force]: it still waits for other tasks, and the user said to send it out anyway.
+  Future<Task> dispatchTask(String id, DispatchTarget target, String brief, {String playbook = '', bool force = false}) async =>
+      Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatch', body: {'target': target.toJson(), 'brief': brief, if (playbook.isNotEmpty) 'playbook': playbook, if (force) 'force': true})));
+
+  /// Sets what a task is a part of ([parent]: an id, '' for none) or the tasks it waits for ([blockedBy]); the backend refuses a circle.
+  Future<Task> setTaskLinks(String id, {String? parent, List<String>? blockedBy}) async =>
+      Task.fromJson(asMap(await _call('PUT', 'taskboard/$id', body: {'parent': ?parent, 'blockedBy': ?blockedBy})));
 
   /// What a branch dispatch changed so far.
   Future<BranchChanges> dispatchChanges(String id, String dispatchId) async => BranchChanges.fromJson(asMap(await _call('GET', 'taskboard/$id/dispatches/$dispatchId/changes')));
@@ -311,6 +316,13 @@ class BackendClient {
 
   /// 丢弃: throws a branch dispatch's work away and deletes its branch.
   Future<Task> discardDispatch(String id, String dispatchId) async => Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatches/$dispatchId/discard')));
+
+  /// 自动往下做 of a task with tasks under it: on or off.
+  Future<Task> setTaskAuto(String id, {required bool on}) async => Task.fromJson(asMap(await _call('PUT', 'taskboard/$id', body: {'auto': on})));
+
+  /// A spec's integration branch: 收下 merges it back where it started (409 when it cannot now), 丢弃 throws all of it away.
+  Future<Task> acceptIntegration(String id) async => Task.fromJson(asMap(await _call('POST', 'taskboard/$id/integration/accept', timeout: const Duration(minutes: 2))));
+  Future<Task> discardIntegration(String id) async => Task.fromJson(asMap(await _call('POST', 'taskboard/$id/integration/discard')));
 
   Future<Task> recallDispatch(String id, String dispatchId) async => Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatches/$dispatchId/recall')));
 

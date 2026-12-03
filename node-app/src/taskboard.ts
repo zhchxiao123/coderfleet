@@ -86,7 +86,15 @@ export interface Task {
   readonly dispatches: readonly Dispatch[];
   readonly progress: readonly Report[];
   /** 'lead': 领航 created it (the user asked there); 'schedule': a run of a 定时 item created it. */
-  readonly source?: 'lead' | 'schedule';
+  readonly source?: 'lead' | 'schedule' | 'conversation';
+  /** The task it is a part of (a spec and its tickets): a task with children is not dispatched itself, its children are. */
+  readonly parent?: string;
+  /** Tasks that must have ended before this one starts. */
+  readonly blockedBy?: readonly string[];
+  /** 自动往下做 (a task with tasks under it): its tickets are handed to 领航 to arrange as they become free, and merged into `integration` once checked. */
+  readonly auto?: boolean;
+  /** Its integration branch, once a ticket of it has been given a branch: where it is and where it started from. */
+  readonly integration?: { readonly project: string; readonly branch: string; readonly directory: string; readonly base: string; readonly baseBranch: string };
   /** The 定时 item whose run created it. */
   readonly scheduleId?: string;
   readonly createdAt: string;
@@ -120,6 +128,20 @@ export function turnOf(stands: readonly (Stand | undefined)[], leadOn: boolean):
   return found ? { ...found, label: found.label ?? WHO_LABEL(found.who, leadOn) } : undefined;
 }
 
+/**
+ * The order tasks are listed in beside each other (a spec's tickets, a project's board): oldest first; made in the
+ * same instant (one run that published them), a spec before its tickets and a blocker before what it blocks.
+ */
+export function boardOrder(left: Pick<Task, 'id' | 'createdAt' | 'parent' | 'blockedBy'>, right: Pick<Task, 'id' | 'createdAt' | 'parent' | 'blockedBy'>): number {
+  return left.createdAt.localeCompare(right.createdAt) || Number(Boolean(left.parent)) - Number(Boolean(right.parent))
+    || (left.blockedBy?.length ?? 0) - (right.blockedBy?.length ?? 0) || left.id.localeCompare(right.id);
+}
+
+/** The tasks still in a task's way: its blockers that have not ended (one that is gone blocks nothing). */
+export function blockersOf(task: Pick<Task, 'blockedBy'>, all: ReadonlyMap<string, Pick<Task, 'id' | 'title' | 'status'>>): { id: string; title: string }[] {
+  return (task.blockedBy ?? []).flatMap(id => { const found = all.get(id); return found && found.status !== 'done' ? [{ id, title: found.title }] : []; });
+}
+
 /** What a new task's 验收标准 starts with: plain text, edited or deleted freely. */
 export const DEFAULT_STANDARD = '- [ ] 相关测试都跑过\n- [ ] 桌面端、手机端都看过';
 const MAX_TEXT = 60_000;
@@ -131,6 +153,7 @@ const MAX_REPORT = 4_000;
 const MAX_READ = 256 * 1024;
 const BOX = /^(\s*[-*+]\s+)\[( |x|X)\]/;
 
+const ID = /^[a-f0-9]{12}$/;
 const short = (value: string): string => { const one = value.replace(/\s+/g, ' ').trim(); return one.length > 30 ? one.slice(0, 30) + '…' : one; };
 const newId = (): string => randomBytes(6).toString('hex');
 
@@ -204,7 +227,10 @@ function parseTask(raw: Record<string, unknown>): Task | undefined {
         ...(text(item.stopping) ? { stopping: text(item.stopping) } : {}) }];
     }),
     progress: entries(raw.progress).map(item => ({ at: text(item.at), by: text(item.by), text: text(item.text) })),
-    ...(raw.source === 'lead' || raw.source === 'schedule' ? { source: raw.source } : {}), ...(text(raw.scheduleId) ? { scheduleId: text(raw.scheduleId) } : {}),
+    ...(raw.source === 'lead' || raw.source === 'schedule' || raw.source === 'conversation' ? { source: raw.source } : {}),
+    ...(ID.test(text(raw.parent)) ? { parent: text(raw.parent) } : {}), ...(raw.auto === true ? { auto: true } : {}),
+    ...((value => text(value.branch) ? { integration: { project: text(value.project), branch: text(value.branch), directory: text(value.directory), base: text(value.base), baseBranch: text(value.baseBranch) } } : {})(record(raw.integration))),
+    ...((list => list.length ? { blockedBy: list } : {})((Array.isArray(raw.blockedBy) ? raw.blockedBy : []).map(text).filter(item => ID.test(item)))), ...(text(raw.scheduleId) ? { scheduleId: text(raw.scheduleId) } : {}),
     createdAt: text(raw.createdAt), updatedAt: text(raw.updatedAt),
     log: entries(raw.log).map(item => ({ at: text(item.at), by: text(item.by), what: text(item.what) })),
   };
@@ -223,6 +249,16 @@ export class TaskBoard {
   public constructor(stateDirectory: string, private readonly now: () => Date = () => new Date()) {
     this.directory = join(stateDirectory, 'taskboard');
     mkdirSync(this.directory, { recursive: true });
+  }
+
+  /** How far each project's `board.jsonl` has been applied (bytes), kept beside the tasks. */
+  public boardRead(project: string): number {
+    try { return Number(record(JSON.parse(readFileSync(join(this.directory, 'board-read.json'), 'utf8')))[project]) || 0; } catch { return 0; }
+  }
+  public setBoardRead(project: string, read: number): void {
+    let all: Record<string, unknown> = {};
+    try { all = record(JSON.parse(readFileSync(join(this.directory, 'board-read.json'), 'utf8'))); } catch { /* first one */ }
+    atomicJSON(join(this.directory, 'board-read.json'), { ...all, [project]: read });
   }
 
   private path(id: string): string {
@@ -264,20 +300,73 @@ export class TaskBoard {
     return found as Mutable<Dispatch>;
   }
 
-  public create(input: { title: string; project?: string; goal?: string; standard?: string; by?: '你' | '领航' | '定时'; scheduleId?: string }): Task {
+  /**
+   * `by` 对话: an agent in a conversation of the project created it through the task channel (`board create`); it brings
+   * its own `id`, so tasks made in one go can name each other, and one already taken is refused.
+   */
+  public create(input: { title: string; project?: string; goal?: string; standard?: string; by?: '你' | '领航' | '定时' | '对话'; scheduleId?: string; id?: string; parent?: string; blockedBy?: readonly string[] }): Task {
     const title = input.title.trim();
     if (!title || title.length > MAX_TITLE) throw new TaskError('主题要写，且不超过 ' + MAX_TITLE + ' 字');
+    if (input.id !== undefined && (!ID.test(input.id) || this.get(input.id))) throw new TaskError('任务号 ' + input.id + ' 不能用（格式不对，或已经有这个任务）');
+    const links = this.links(input.id ?? '', input.parent, input.blockedBy);
     const at = this.now().toISOString();
     const by = input.by ?? '你';
     const task: Task = {
-      id: newId(), title, project: (input.project ?? '').trim(), status: 'todo',
+      id: input.id ?? newId(), title, project: (input.project ?? '').trim(), status: 'todo',
       goal: (input.goal ?? '').slice(0, MAX_TEXT), standard: (input.standard ?? DEFAULT_STANDARD).slice(0, MAX_TEXT),
-      dispatches: [], progress: [], ...(by === '领航' ? { source: 'lead' as const } : by === '定时' ? { source: 'schedule' as const, ...(input.scheduleId ? { scheduleId: input.scheduleId } : {}) } : {}),
-      createdAt: at, updatedAt: at, log: [{ at, by, what: by === '领航' ? '建了任务（你在领航里让它建的）' : by === '定时' ? '定时跑了一次，建了这个任务' : '建了任务' }],
+      dispatches: [], progress: [], ...links, ...(by === '对话' ? { source: 'conversation' as const } : by === '领航' ? { source: 'lead' as const } : by === '定时' ? { source: 'schedule' as const, ...(input.scheduleId ? { scheduleId: input.scheduleId } : {}) } : {}),
+      createdAt: at, updatedAt: at, log: [{ at, by, what: by === '对话' ? '建了任务（项目里的一个对话建的）' : by === '领航' ? '建了任务（你在领航里让它建的）' : by === '定时' ? '定时跑了一次，建了这个任务' : '建了任务' }],
     };
     atomicJSON(this.path(task.id), task, true);
     this.onChange(task);
     return task;
+  }
+
+  /**
+   * A task's parent and blockers as they may be saved: each must exist, none is the task itself, and nothing goes in a
+   * circle (a parent that is its own descendant, a blocker that this task blocks).
+   */
+  private links(id: string, parent: string | undefined, blockedBy: readonly string[] | undefined): { parent?: string; blockedBy?: string[] } {
+    const all = new Map(this.list().map(task => [task.id, task] as const));
+    const need = (other: string, what: string): Task => {
+      const found = other === id ? undefined : all.get(other);
+      if (!found) throw new TaskError(other === id ? '任务不能' + what + '自己' : '没有任务 ' + other);
+      return found;
+    };
+    const result: { parent?: string; blockedBy?: string[] } = {};
+    if (parent) {
+      for (let up: Task | undefined = need(parent, '是'), seen = 0; up; up = up.parent ? all.get(up.parent) : undefined) {
+        if (up.id === id || ++seen > all.size) throw new TaskError('父任务不能是它自己下面的任务');
+      }
+      result.parent = parent;
+    }
+    const blockers = [...new Set(blockedBy ?? [])];
+    for (const blocker of blockers) {
+      const queue = [need(blocker, '挡着')]; const seen = new Set<string>();
+      for (let at = queue.shift(); at; at = queue.shift()) {
+        if (at.id === id) throw new TaskError('这样会转圈：' + blocker + ' 自己也被这个任务挡着');
+        if (seen.has(at.id)) continue;
+        seen.add(at.id);
+        for (const next of at.blockedBy ?? []) { const found = all.get(next); if (found) queue.push(found); }
+      }
+    }
+    if (blockers.length) result.blockedBy = blockers;
+    return result;
+  }
+
+  /** Sets a task's parent ('' for none) and / or the tasks that block it (an empty list for none). */
+  public setLinks(id: string, input: { parent?: string; blockedBy?: readonly string[] }, by = '你'): Task {
+    const current = this.get(id);
+    if (!current) throw new TaskError('没有这个任务');
+    const links = this.links(id, input.parent === undefined ? current.parent : input.parent, input.blockedBy === undefined ? current.blockedBy : input.blockedBy);
+    const titles = (ids: readonly string[] = []): string => ids.map(item => '「' + short(this.get(item)?.title ?? item) + '」').join('、');
+    const what = [input.parent === undefined ? '' : links.parent ? '放到' + titles([links.parent]) + '下面' : '不再属于别的任务',
+      input.blockedBy === undefined ? '' : links.blockedBy ? '要等' + titles(links.blockedBy) + '结束' : '不用等别的任务'].filter(Boolean).join('；');
+    return this.update(id, by, what, task => {
+      if ((task.parent ?? '') === (links.parent ?? '') && (task.blockedBy ?? []).join() === (links.blockedBy ?? []).join()) return false;
+      if (links.parent) task.parent = links.parent; else delete task.parent;
+      if (links.blockedBy) task.blockedBy = links.blockedBy; else delete task.blockedBy;
+    });
   }
 
   public setTitle(id: string, value: string): Task {
@@ -311,9 +400,22 @@ export class TaskBoard {
   }
 
   /** What the user picks. Ending a task also takes back what is still being worked on (the server stops its turns first: recallDispatch). */
-  public setStatus(id: string, status: TaskStatus): Task {
+  /** Switches 自动往下做 of a task on or off. */
+  public setAuto(id: string, on: boolean): Task {
+    return this.update(id, '你', on ? '打开了「自动往下做」' : '关掉了「自动往下做」', task => {
+      if (Boolean(task.auto) === on) return false;
+      if (on) task.auto = true; else delete task.auto;
+    });
+  }
+
+  /** Keeps (or with undefined, forgets) a spec's integration branch. */
+  public setIntegration(id: string, integration: Task['integration'], what: string): Task {
+    return this.update(id, '任务面板', what, task => { if (integration) task.integration = integration; else delete task.integration; });
+  }
+
+  public setStatus(id: string, status: TaskStatus, by = '你'): Task {
     if (!STATUSES.includes(status)) throw new TaskError('不认识的状态');
-    return this.update(id, '你', '状态改成「' + STATUS_LABEL[status] + '」', task => {
+    return this.update(id, by, '状态改成「' + STATUS_LABEL[status] + '」', task => {
       if (task.status === status) return false;
       task.status = status;
       if (status === 'done') for (const item of task.dispatches) if (item.state === 'running') Object.assign(item, { state: 'recalled', back: this.now().toISOString() });
@@ -569,7 +671,11 @@ export class TaskBoard {
     if (!task) throw new TaskError('没有这个任务');
     if (task.status !== 'done') throw new TaskError('先把状态改成「' + STATUS_LABEL.done + '」再删除');
     if (task.dispatches.some(item => item.state === 'running')) throw new TaskError('还有派发在做（可能还在排队），先收回再删除');
+    const others = this.list().filter(item => item.parent === id || item.blockedBy?.includes(id));
+    if (others.some(item => item.parent === id)) throw new TaskError('它下面还有任务，先把它们删掉或挪走');
     unlinkSync(this.path(id));
+    // Nothing waits for a task that is gone.
+    for (const other of others) this.setLinks(other.id, { blockedBy: (other.blockedBy ?? []).filter(item => item !== id) }, '任务面板');
   }
 }
 
@@ -602,7 +708,31 @@ export const CHANNEL_SCRIPT = `#!/usr/bin/env node
 import { appendFileSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { randomBytes } from 'node:crypto';
 const here = dirname(fileURLToPath(import.meta.url));
+// board: the project's tasks themselves, for any conversation of the project (the issue tracker of the skills that want one).
+if (process.argv[2] === 'board') {
+  const [action, ...args] = process.argv.slice(3);
+  const help = () => { console.error('用法: node cf-task.mjs board list | show <任务号> | create "主题" [--goal "目标"] [--goal-file <文件>] [--standard "- [ ] 一条\\\\n- [ ] 另一条"] [--parent <任务号>] [--blocked-by <任务号,任务号>]'); process.exit(2); };
+  const file = name => { try { return readFileSync(join(here, name), 'utf8'); } catch { return ''; } };
+  if (action === 'list') { process.stdout.write(file('board.md') || '（还没有任务，或任务面板还没同步过来，稍等几秒再看）\\n'); process.exit(0); }
+  if (action === 'show' && /^[a-f0-9]{12}$/.test(args[0] ?? '')) { process.stdout.write(file(join('board', args[0] + '.md')) || '没有这个任务（刚建的要等几秒才同步过来）\\n'); process.exit(0); }
+  if (action !== 'create' || !(args[0] ?? '').trim() || args[0].startsWith('--')) help();
+  const made = { kind: 'create', id: randomBytes(6).toString('hex'), title: args[0], goal: '', standard: undefined, parent: '', blockedBy: [] };
+  for (let at = 1; at < args.length; at += 2) {
+    const value = args[at + 1];
+    if (value === undefined) help();
+    if (args[at] === '--goal') made.goal = value;
+    else if (args[at] === '--goal-file') made.goal = readFileSync(value, 'utf8');
+    else if (args[at] === '--standard') made.standard = value.replaceAll('\\\\n', '\\n');
+    else if (args[at] === '--parent') made.parent = value;
+    else if (args[at] === '--blocked-by') made.blockedBy = value.split(',').map(item => item.trim()).filter(Boolean);
+    else help();
+  }
+  appendFileSync(join(here, 'board.jsonl'), JSON.stringify({ ...made, at: new Date().toISOString() }) + '\\n');
+  console.log('已记下，任务号 ' + made.id + '（几秒后出现在任务面板上；后面建的任务可以用这个号做 --parent 或 --blocked-by）。');
+  process.exit(0);
+}
 const [id, verb, ...rest] = process.argv.slice(2);
 const words = rest.join(' ');
 const usage = () => { console.error('用法: node cf-task.mjs <派发号> show | progress "进展" | check <第几条> | uncheck <第几条> | ask "要用户定的事" | criteria "- [ ] 一条" "- [ ] 另一条" | done "结果"'); process.exit(2); };
@@ -650,18 +780,86 @@ export function briefFor(task: Task, dispatch: Dispatch, root = '/workspace'): s
     '任务的状态由任务面板管，你不用管。'].join('\n');
 }
 
+/** A task as `board show` gives it: what it is, what it is a part of, what it waits for. */
+function boardPage(task: Task, all: ReadonlyMap<string, Task>): string {
+  const { done, all: total } = checklist(task.standard);
+  const children = [...all.values()].filter(item => item.parent === task.id).sort(boardOrder);
+  return ['# ' + task.title, '', '任务号：' + task.id, '状态：' + STATUS_LABEL[task.status] + (total ? '，验收标准 ' + done + '/' + total : ''),
+    ...(task.parent ? ['属于：' + task.parent + '「' + (all.get(task.parent)?.title ?? '') + '」'] : []),
+    ...(task.blockedBy?.length ? ['要等这些任务结束：' + task.blockedBy.map(id => id + '「' + (all.get(id)?.title ?? '') + '」（' + STATUS_LABEL[all.get(id)?.status ?? 'done'] + '）').join('、')] : []),
+    ...(children.length ? ['它下面的任务：' + children.map(item => item.id + '「' + item.title + '」（' + STATUS_LABEL[item.status] + '）').join('、')] : []),
+    '', '## 目标', '', task.goal || '（没写）', '', '## 验收标准', '', task.standard || '（没写）', ''].join('\n');
+}
+
+/**
+ * Writes a project's tasks where `board list` / `board show` read them (host path); only into a project that already
+ * has the task channel, and only what changed.
+ */
+export function writeBoard(projectPath: string, project: string, all: ReadonlyMap<string, Task>): void {
+  const directory = join(projectPath, CHANNEL);
+  if (!existsSync(directory)) return;
+  const put = (path: string, content: string): void => { if (!existsSync(path) || readFileSync(path, 'utf8') !== content) writeFileSync(path, content); };
+  const tasks = [...all.values()].filter(task => task.project === project).sort(boardOrder);
+  mkdirSync(join(directory, 'board'), { recursive: true });
+  put(join(directory, 'board.md'), tasks.map(task => '- ' + task.id + '「' + task.title + '」' + STATUS_LABEL[task.status]
+    + (task.parent ? '，属于 ' + task.parent : '') + (blockersOf(task, all).length ? '，被挡着：' + blockersOf(task, all).map(item => item.id).join('、') : '')).join('\n') + (tasks.length ? '\n' : ''));
+  for (const task of tasks) put(join(directory, 'board', task.id + '.md'), boardPage(task, all));
+}
+
+export interface BoardLine { readonly id: string; readonly title: string; readonly goal: string; readonly standard?: string; readonly parent: string; readonly blockedBy: string[] }
+/** Complete new `board create` lines of a project after byte `from`. Bad lines are skipped. */
+export function readBoard(projectPath: string, from: number): { lines: BoardLine[]; next: number } {
+  const file = join(projectPath, CHANNEL, 'board.jsonl');
+  let size: number;
+  try { size = statSync(file).size; } catch { return { lines: [], next: from }; }
+  if (size <= from) return { lines: [], next: Math.min(from, size) };
+  const length = Math.min(size - from, MAX_READ);
+  const buffer = Buffer.alloc(length);
+  const handle = openSync(file, 'r');
+  try { readSync(handle, buffer, 0, length, from); } finally { closeSync(handle); }
+  const end = buffer.lastIndexOf(10);
+  if (end < 0) return { lines: [], next: length === MAX_READ ? from + length : from };
+  const lines = buffer.subarray(0, end).toString('utf8').split('\n').flatMap((raw): BoardLine[] => {
+    let value: Record<string, unknown>;
+    try { value = record(JSON.parse(raw)); } catch { return []; }
+    if (value.kind !== 'create' || !text(value.id) || !text(value.title)) return [];
+    return [{ id: text(value.id), title: text(value.title), goal: text(value.goal), ...(typeof value.standard === 'string' ? { standard: value.standard } : {}),
+      parent: text(value.parent), blockedBy: (Array.isArray(value.blockedBy) ? value.blockedBy : []).map(text).filter(Boolean) }];
+  });
+  return { lines, next: from + end + 1 };
+}
+
 /** The dispatch a turn's prompt was written for (its brief names `cf-task.mjs <dispatch>`); '' when none. */
 export function dispatchOfPrompt(prompt: string): string {
   return /\/cf-task\.mjs ([a-f0-9]{12}) /.exec(prompt)?.[1] ?? '';
 }
 
 /** Writes the script and a dispatch's snapshot into the project directory (host path). */
-export function writeChannel(projectPath: string, task: Task, dispatch: Dispatch, playbookSource = ''): void {
+/**
+ * The task channel of a project (host path), with the script as it is now: there before any agent of the project runs,
+ * so a conversation can reach the task board (`board …`) without having been dispatched anything. In a git repository
+ * the directory is kept out of `git status` through the repository's own exclude file, never its .gitignore.
+ */
+export function ensureChannel(projectPath: string): string {
   const directory = join(projectPath, CHANNEL);
   mkdirSync(directory, { recursive: true });
-  if (playbookSource) installPlaybooks(playbookSource, directory);
   const script = join(directory, 'cf-task.mjs');
   if (!existsSync(script) || readFileSync(script, 'utf8') !== CHANNEL_SCRIPT) writeFileSync(script, CHANNEL_SCRIPT, { mode: 0o755 });
+  const info = join(projectPath, '.git', 'info');
+  try {
+    if (statSync(join(projectPath, '.git')).isDirectory()) {
+      const exclude = join(info, 'exclude');
+      const rule = '/' + CHANNEL.split('/')[0] + '/';
+      const now = existsSync(exclude) ? readFileSync(exclude, 'utf8') : '';
+      if (!now.split('\n').includes(rule)) { mkdirSync(info, { recursive: true }); writeFileSync(exclude, now + (now && !now.endsWith('\n') ? '\n' : '') + rule + '\n'); }
+    }
+  } catch { /* not a repository (or a worktree's .git file): nothing to exclude it from */ }
+  return directory;
+}
+
+export function writeChannel(projectPath: string, task: Task, dispatch: Dispatch, playbookSource = ''): void {
+  const directory = ensureChannel(projectPath);
+  if (playbookSource) installPlaybooks(playbookSource, directory);
   writeFileSync(join(directory, dispatch.id + '.md'), snapshot(task, dispatch));
 }
 

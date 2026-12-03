@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { installPlaybooks, playbookOf, playbooks, playbookSource } from '../dist/playbooks.js';
 import { deviceAllowed } from '../dist/server.js';
-import { briefFor, briefIsGoal, CHANNEL, checklist, dispatchOfPrompt, projectSummary, readReports, setBox, standOf, TaskBoard, tickMatching, turnOf, writeChannel } from '../dist/taskboard.js';
-import { environment, lastTurn, until } from './helpers.mjs';
+import { blockersOf, briefFor, briefIsGoal, CHANNEL, checklist, ensureChannel, readBoard, writeBoard, dispatchOfPrompt, projectSummary, readReports, setBox, standOf, TaskBoard, tickMatching, turnOf, writeChannel } from '../dist/taskboard.js';
+import { environment, lastTurn, systemModel, until } from './helpers.mjs';
 import { fakeClaude, fakeCodex, jobCodex } from './fakes.mjs';
 
 const run = promisify(execFile);
@@ -742,6 +742,16 @@ test('a dispatch picks a 打法: it decides the branch and the independent check
     const turns = (await env.get('conversations/' + branch.conversationId + '/turns')).body;
     assert.deepEqual(turns.map(item => item.role ?? 'author'), ['author', 'review']);
     assert.ok(turns.every(item => !item.checkRound), 'no round of “接着做”');
+    // The skills shipped with the App are in the account's own directory before its turn runs; the reviewer may use one of its own, the format it ends on is ours.
+    const skills = join(env.workspace, 'accounts', 'codex-a', 'skills');
+    assert.ok(existsSync(join(skills, 'tdd', 'SKILL.md')) && existsSync(join(skills, 'code-review', '.coderfleet')));
+    assert.match(turns[1].prompt, /你有做代码复审的 skill 就先用它查一遍[\s\S]*```核对/);
+    // Switched off: the next turn of the account takes them out again.
+    assert.equal((await env.put('settings', { BUNDLED_SKILLS: 'off' })).status, 200);
+    const off = (await env.post('taskboard', { title: '关掉以后', project: 'web', standard: '' })).body.id;
+    await send(off, 'look', 'investigate');
+    assert.ok(!existsSync(join(skills, 'tdd')));
+    await env.put('settings', { BUNDLED_SKILLS: 'on' });
     assert.ok(!reviewed.progress.some(item => /自动让它接着做/.test(item.text)));
 
     // The workspace's own playbook asks for a branch and no check: the work stops for the user with no reviewer's turn.
@@ -778,4 +788,173 @@ test('轮到谁: read from the task\'s own dispatches and their branch work; the
   assert.deepEqual(turnOf([stand({ state: 'working' }), stand({ state: 'working', phase: 'reviewing' })], true), { who: 'check', says: '领航在核对', label: '领航在核对' });
   assert.deepEqual(turnOf([stand({ state: 'working' }), stand({ state: 'review', review: 'pass' }), stand({ state: 'working', phase: 'reviewing' })], true), { who: 'you', says: '核对通过，等你收下', label: '等你' });
   assert.deepEqual(turnOf([stand(undefined)], true), { who: 'ai', says: '在做', label: 'AI 在做' });
+});
+
+test('a task\'s parent and blockers: each must exist, nothing goes in a circle, and a task that is gone blocks nothing', () => withBoard(board => {
+  const spec = board.create({ title: '规格' });
+  const one = board.create({ title: '第一张', parent: spec.id });
+  const two = board.create({ title: '第二张', parent: spec.id, blockedBy: [one.id] });
+  assert.deepEqual([board.get(two.id).parent, board.get(two.id).blockedBy], [spec.id, [one.id]]);
+  const all = () => new Map(board.list().map(task => [task.id, task]));
+  assert.deepEqual(blockersOf(board.get(two.id), all()), [{ id: one.id, title: '第一张' }]);
+  board.setStatus(one.id, 'done');
+  assert.deepEqual(blockersOf(board.get(two.id), all()), [], 'its blocker ended');
+
+  assert.throws(() => board.create({ title: 'x', parent: 'ffffffffffff' }), /没有任务 ffffffffffff/);
+  assert.throws(() => board.setLinks(one.id, { blockedBy: [one.id] }), /任务不能挡着自己/);
+  assert.throws(() => board.setLinks(one.id, { blockedBy: [two.id] }), /这样会转圈/);
+  assert.throws(() => board.setLinks(spec.id, { parent: two.id }), /父任务不能是它自己下面的任务/);
+  assert.throws(() => board.create({ title: 'x', id: one.id }), /不能用/);
+  assert.throws(() => board.create({ title: 'x', id: 'nope' }), /不能用/);
+  assert.equal(board.create({ title: '带号的', id: 'abcdef012345' }).id, 'abcdef012345');
+
+  // Said in the 记录 with the tasks' names; setting the same again writes nothing.
+  const three = board.create({ title: '第三张' });
+  const linked = board.setLinks(three.id, { parent: spec.id, blockedBy: [two.id] });
+  assert.equal(linked.log.at(-1).what, '放到「规格」下面；要等「第二张」结束');
+  assert.equal(board.setLinks(three.id, { parent: spec.id }).log.length, linked.log.length);
+  assert.equal(board.setLinks(three.id, { parent: '' }).parent, undefined);
+  assert.equal(board.get(three.id).log.at(-1).what, '不再属于别的任务');
+
+  // A task with tasks under it cannot be deleted; deleting a blocker frees what waited for it.
+  board.setStatus(spec.id, 'done');
+  assert.throws(() => board.remove(spec.id), /它下面还有任务/);
+  board.remove(one.id);
+  assert.equal(board.get(two.id).blockedBy, undefined);
+  assert.equal(board.get(two.id).log.at(-1).by, '任务面板');
+}));
+
+test('board commands: a conversation creates tasks that name each other, the backend applies each line once and writes the board back', async () => withBoard(async (board, dir) => {
+  const project = join(dir, 'project');
+  mkdirSync(join(project, '.git'), { recursive: true });
+  const channel = ensureChannel(project);
+  assert.equal(readFileSync(join(project, '.git', 'info', 'exclude'), 'utf8'), '/.coderfleet-tasks/\n');
+  ensureChannel(project);
+  assert.equal(readFileSync(join(project, '.git', 'info', 'exclude'), 'utf8'), '/.coderfleet-tasks/\n', 'said once');
+  const script = join(channel, 'cf-task.mjs');
+  const cf = async (...args) => (await run(process.execPath, [script, 'board', ...args])).stdout;
+  assert.match(await cf('list'), /还没有任务/);
+  const number = out => /任务号 ([a-f0-9]{12})/.exec(out)[1];
+  writeFileSync(join(dir, 'spec.md'), '## Problem Statement\n\n太慢');
+  const spec = number(await cf('create', '提速', '--goal-file', join(dir, 'spec.md'), '--standard', ''));
+  const one = number(await cf('create', '加缓存', '--goal', '读路径加缓存', '--standard', '- [ ] 命中率有数\\n- [ ] 有测试', '--parent', spec));
+  const two = number(await cf('create', '删旧路径', '--parent', spec, '--blocked-by', one));
+  await assert.rejects(cf('create'), /用法/);
+  await assert.rejects(cf('create', '缺值', '--parent'), /用法/);
+
+  const { lines, next } = readBoard(project, 0);
+  assert.deepEqual(lines.map(line => [line.id, line.title, line.parent, line.blockedBy, line.standard]),
+    [[spec, '提速', '', [], ''], [one, '加缓存', spec, [], '- [ ] 命中率有数\n- [ ] 有测试'], [two, '删旧路径', spec, [one], undefined]]);
+  assert.deepEqual(readBoard(project, next), { lines: [], next });
+  for (const line of lines) board.create({ id: line.id, title: line.title, project: 'web', goal: line.goal, ...(line.standard === undefined ? {} : { standard: line.standard }), by: '对话', ...(line.parent ? { parent: line.parent } : {}), blockedBy: line.blockedBy });
+  assert.deepEqual([board.get(spec).goal, board.get(spec).standard, board.get(spec).source, board.get(spec).log[0].what], ['## Problem Statement\n\n太慢', '', 'conversation', '建了任务（项目里的一个对话建的）']);
+  assert.equal(board.get(two).standard, '- [ ] 相关测试都跑过\n- [ ] 桌面端、手机端都看过', 'none given: the default');
+  board.create({ title: '别的项目的', project: 'other' });
+
+  writeBoard(project, 'web', new Map(board.list().map(task => [task.id, task])));
+  assert.equal(await cf('list'), `- ${spec}「提速」待开始\n- ${one}「加缓存」待开始，属于 ${spec}\n- ${two}「删旧路径」待开始，属于 ${spec}，被挡着：${one}\n`);
+  assert.match(await cf('show', two), new RegExp('^# 删旧路径\\n\\n任务号：' + two + '\\n状态：待开始，验收标准 0/2\\n属于：' + spec + '「提速」\\n要等这些任务结束：' + one + '「加缓存」（待开始）\\n'));
+  assert.match(await cf('show', spec), new RegExp('它下面的任务：' + one + '「加缓存」（待开始）、' + two + '「删旧路径」（待开始）[\\s\\S]*## 目标\\n\\n## Problem Statement'));
+  assert.match(await cf('show', 'ffffffffffff'), /没有这个任务/);
+  // A project without the channel gets nothing written into it.
+  writeBoard(join(dir, 'untouched'), 'web', new Map());
+  assert.ok(!existsSync(join(dir, 'untouched')));
+}));
+
+test('a spec and its tickets over HTTP: tasks made in a conversation show on the board; a spec is not dispatched itself and a blocked ticket waits unless told to go', { timeout: 120_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: fakeCodex },
+  });
+  const byTitle = async title => (await env.get('taskboard')).body.tasks.find(item => item.title === title);
+  const send = (id, extra = {}) => env.post('taskboard/' + id + '/dispatch', { target: { kind: 'account', project: 'web', account: 'codex-a' }, brief: 'hello', ...extra });
+  try {
+    // Any turn of the project sets the channel up, so a plain conversation can reach the board.
+    const conversation = (await env.post('conversations', { projectId: 'web' })).body.id;
+    await env.post('conversations/' + conversation + '/turns', { prompt: 'hello' });
+    const script = join(env.project, CHANNEL, 'cf-task.mjs');
+    await until(async () => existsSync(script), Boolean, 'channel');
+    const cf = async (...args) => /任务号 ([a-f0-9]{12})/.exec((await run(process.execPath, [script, 'board', ...args])).stdout)[1];
+    const spec = await cf('create', '提速', '--goal', '整体提速');
+    const one = await cf('create', '加缓存', '--parent', spec);
+    const two = await cf('create', '删旧路径', '--parent', spec, '--blocked-by', one);
+    await cf('create', '坏的', '--parent', 'ffffffffffff');
+    const made = await until(() => byTitle('删旧路径'), Boolean, 'tasks on the board', 200);
+    assert.deepEqual([made.id, made.project, made.source, made.parent, made.parentTitle, made.blocked, made.blockers], [two, 'web', 'conversation', spec, '提速', true, [{ id: one, title: '加缓存', status: 'todo' }]]);
+    assert.equal(await byTitle('坏的'), undefined, 'a parent that is not there: not made');
+    const top = await byTitle('提速');
+    assert.deepEqual(top.children.map(item => [item.id, item.title, item.status, item.blocked]), [[one, '加缓存', 'todo', false], [two, '删旧路径', 'todo', true]]);
+    await until(async () => (await run(process.execPath, [script, 'board', 'list'])).stdout, value => value.includes(two), 'board written back', 200);
+
+    // Dispatching: not the spec; not the blocked ticket, until its blocker ends or the user insists.
+    assert.deepEqual([(await send(spec)).status, (await send(spec)).body.error], [409, '它下面有子任务：派它下面的任务，不派它自己']);
+    assert.deepEqual([(await send(two)).status, (await send(two)).body.error], [409, '它还被挡着，要等这些任务结束：「加缓存」']);
+    assert.equal((await send(two, { force: true })).status, 200);
+    // Links are edited over HTTP too, with the same rules.
+    const loose = (await env.post('taskboard', { title: '单独的' })).body;
+    assert.equal((await env.put('taskboard/' + loose.id, { blockedBy: [one] })).body.blocked, true);
+    assert.deepEqual([(await env.put('taskboard/' + one, { blockedBy: [loose.id] })).status, (await env.put('taskboard/' + loose.id, { parent: spec })).body.parentTitle], [409, '提速']);
+    await env.put('taskboard/' + one, { status: 'done' });
+    assert.equal((await env.get('taskboard/' + loose.id)).body.blocked, false);
+    assert.deepEqual((await env.put('taskboard/' + loose.id, { parent: '', blockedBy: [] })).body.blockers, undefined);
+  } finally { await env.close(); }
+});
+
+test('自动往下做: tickets go out as they become free, each is merged into the spec\'s integration branch once checked, and the user takes the spec in once', { timeout: 240_000 }, async () => {
+  const llm = await systemModel((prompt, results) => {
+    if (results) return '好。';
+    const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
+    const id = /任务 ([a-f0-9]{12})/.exec(said)?.[1];
+    if (id && /任务面板交给你安排的活/.test(said)) return [['assign_task', { task: id, project: 'web', playbook: 'feature' }]];
+    return [['nothing', {}]];
+  });
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: jobCodex },
+  });
+  writeFileSync(join(env.workspace, 'models.conf'), 'NAME=m  MODEL=m  API_KEY=sk-ant-test-secret-000  BASE_URL=http://127.0.0.1:' + llm.port + '\n');
+  const git = (...args) => execFileSync('git', ['-C', env.project, ...args], { encoding: 'utf8' }).trim();
+  const task = async id => (await env.get('taskboard/' + id)).body;
+  try {
+    git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
+    writeFileSync(join(env.project, 'readme.md'), 'one\n'); git('add', 'readme.md'); git('commit', '-q', '-m', 'first');
+    const spec = (await env.post('taskboard', { title: '提速', project: 'web', standard: '' })).body.id;
+    const one = (await env.post('taskboard', { title: '加缓存', project: 'web', goal: 'write a.txt x', standard: '- [ ] 写好了', parent: spec })).body.id;
+    const two = (await env.post('taskboard', { title: '删旧路径', project: 'web', goal: 'write b.txt y', standard: '- [ ] 写好了', parent: spec, blockedBy: [one] })).body.id;
+
+    // It needs tickets, and 领航 to arrange them.
+    assert.match((await env.put('taskboard/' + one, { auto: true })).body.error, /它下面还没有任务/);
+    assert.match((await env.put('taskboard/' + spec, { auto: true })).body.error, /先在领航页打开它/);
+    await env.put('lead/settings', { enabled: true });
+    assert.equal((await env.put('taskboard/' + spec, { auto: true })).body.auto, true);
+
+    // The first ticket goes out by itself (the second waits for it), from an integration branch made for the spec.
+    const started = await until(() => task(spec), value => value.integration && value.status === 'doing', 'integration branch', 300);
+    assert.deepEqual([started.integration.branch, started.integration.baseBranch, started.status], ['cf/spec-' + spec, 'main', 'doing']);
+    assert.equal((await task(two)).dispatches.length, 0);
+    // Checked and passed: merged into the integration branch without the user, and the task ends; then the second goes out.
+    const first = await until(() => task(one), value => value.status === 'done', 'first ticket merged', 600);
+    assert.deepEqual(first.dispatches.map(item => [item.target.kind, item.state]), [['lead', 'returned'], ['account', 'returned']]);
+    assert.match(first.dispatches[1].result, /已收下/);
+    assert.equal(git('show', 'cf/spec-' + spec + ':a.txt'), 'x');
+    assert.throws(() => git('show', 'main:a.txt'), 'nothing reaches the project\'s own branch yet');
+    await until(() => task(two), value => value.status === 'done', 'second ticket merged', 600);
+    assert.equal(git('show', 'cf/spec-' + spec + ':b.txt'), 'y');
+
+    // All tickets ended: the spec is the user's move, once. 领航 asked nothing about the two merges.
+    const ready = await task(spec);
+    assert.deepEqual([ready.landing, ready.turn], [true, { who: 'you', says: '都做完了，等你收下', label: '等你' }]);
+    assert.ok(!(await env.get('lead')).body.items.some(item => item.type === 'ask' && item.kind === 'job'), 'no merge card for a ticket');
+    const changes = (await env.get('taskboard/' + spec + '/integration/changes')).body;
+    assert.deepEqual([changes.files.map(file => file.path).sort(), changes.added], [['a.txt', 'b.txt'], 2]);
+
+    // 收下: refused while the project has uncommitted changes to tracked files; then merged where it started, and the branch goes.
+    writeFileSync(join(env.project, 'readme.md'), 'two\n');
+    assert.match((await env.post('taskboard/' + spec + '/integration/accept')).body.error, /有没提交的改动/);
+    git('checkout', '--', 'readme.md');
+    const landed = (await env.post('taskboard/' + spec + '/integration/accept')).body;
+    assert.deepEqual([landed.status, landed.integration, landed.landing, landed.turn], ['done', undefined, undefined, undefined]);
+    assert.deepEqual([git('show', 'main:a.txt'), git('show', 'main:b.txt'), git('branch', '--list', 'cf/spec-*')], ['x', 'y', '']);
+    assert.match(landed.log.at(-2).what, /收下了：集成分支 cf\/spec-[a-f0-9]{12} 合并回 main 了/);
+  } finally { await env.close(); await llm.close(); }
 });
