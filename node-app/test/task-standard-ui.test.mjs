@@ -122,6 +122,7 @@ function check() {
       line: card().querySelector('.job-task-line')?.textContent,
       list: card().querySelectorAll('.criterion').length,
       rest: [...card().querySelectorAll('.job-row, .job-actions .btn')].map(node => node.textContent.trim()),
+      decide: card().querySelector('.job-decide')?.textContent.trim(),
     };
     // 打开任务 from the card, back, then from the transcript: the 任务 page with that task.
     card().querySelector('.task-open').click();
@@ -208,7 +209,9 @@ test('branch work held to a task: criteria blocks become one line to the task, t
   assert.equal(result.heldCard.label, '验收标准2 / 3');
   assert.equal(result.heldCard.line, '在任务「日志按天切分」里打开任务');
   assert.equal(result.heldCard.list, 0);
-  assert.deepEqual(result.heldCard.rest, ['变更1 个文件 +6 −0', '核对通过', '收下', '丢弃']);
+  // No 收下 / 丢弃 here: work a task dispatched is taken in or thrown away on its task.
+  assert.deepEqual(result.heldCard.rest, ['变更1 个文件 +6 −0', '核对通过']);
+  assert.equal(result.heldCard.decide, '收下还是丢弃，到任务里定打开任务');
 
   // 打开任务, from the card and from the transcript: the 任务 page with that task open.
   assert.deepEqual(result.fromCard, [{ name: 'tasks', taskId: 'aaaaaaaaaa01' }, '日志按天切分']);

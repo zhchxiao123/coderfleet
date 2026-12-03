@@ -21,13 +21,13 @@ coderfleet-backend version
 
 要让别的机器访问，放在一个提供 HTTPS 的反向代理后面，然后在 App 里用「已有服务地址和令牌」添加。
 
-## 做完为止
+## 在独立分支上做的活
+
+这类活从任务派发开（见 [在独立分支上做的活](jobs.md)），命令行只能看和收尾：
 
 ```bash
 coderfleet-backend job list
 coderfleet-backend job show <对话>
-coderfleet-backend job start <项目> <要做的事>
-coderfleet-backend job continue <对话> <补充内容>
 coderfleet-backend job accept <对话>
 coderfleet-backend job discard <对话>
 ```

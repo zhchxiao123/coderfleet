@@ -169,6 +169,7 @@
       inRuns(task) ? h('span.tb-row-st.' + task.status, STATUS[task.status]) : null),
     h('span.tb-row-l2',
       last ? h('span.tb-row-what', plain(last.text)) : h('span.tb-row-what.none', '还没有进展'),
+      turnChip(task),
       doing ? h('span.tb-disp', '派给 ' + doing.name) : null));
   }
 
@@ -312,8 +313,8 @@
 
   /** Branch work still open (not yet taken in or thrown away). */
   const openJob = item => (item.job && item.job.state !== 'accepted' && item.job.state !== 'discarded' ? item.job : null);
-  const jobLine = job => job.accepting ? '正在合并' : job.phase === 'reviewing' ? '复审中' : job.state === 'waiting' ? '停下来等你'
-    : job.state === 'review' ? (job.review === 'pass' ? '复审通过，等你收下' : '做完了，等你看') : '在分支里做';
+  /** 轮到谁, as the backend words it (taskboard.ts standOf / turnOf): a chip for a task, a line for a dispatch. */
+  const turnChip = task => (task.turn ? h('span.tb-turn.' + task.turn.who, { title: task.turn.says }, task.turn.label) : null);
 
   /** What a dispatch's branch work changed: fetched once per state of its job, then a redraw shows it. */
   function changesOf(task, item, job) {
@@ -379,7 +380,7 @@
         h('div.tb-drow-time', h('span.tb-drow-kind', KIND[item.target?.kind] || ''), item.playbook ? h('span.tb-drow-tag', item.playbook.name) : item.branch ? h('span.tb-drow-tag', '独立分支') : null, h('span', times)),
         // Handed back while the branch is open: one line says both (交回了 · where the branch stands).
         handed && !job ? h('div.tb-drow-handed', '交回了，等你收下或丢弃') : null,
-        job ? h('div.tb-drow-job.' + (job.accepting ? 'accepting' : job.phase === 'reviewing' ? 'reviewing' : job.state) + (job.review === 'pass' ? '.pass' : ''), h('span.dot'), (handed ? '交回了 · ' : '') + jobLine(job), summary) : null,
+        job ? h('div.tb-drow-job.' + (job.accepting ? 'accepting' : job.phase === 'reviewing' ? 'reviewing' : job.state) + (job.review === 'pass' ? '.pass' : ''), h('span.dot'), (handed ? '交回了 · ' : '') + (item.stand?.says ?? ''), summary) : null,
         fileList,
         item.branchNote ? h('div.tb-drow-note', item.branchNote) : null,
         h('div.tb-drow-acts', buttons),
@@ -468,6 +469,7 @@
     const projectButton = h('button.tb-project', { title: '放到哪个项目', on: { click: () => projectPicker(projectButton) } }, task.project || '无项目', CF.icon('down', 11));
     detail.meta.replaceChildren(projectButton,
       h('span', { title: '建于 ' + CF.fullTime(task.createdAt) + '，更新于 ' + CF.fullTime(task.updatedAt) }, '建于 ' + when(task.createdAt) + ' · 更新于 ' + when(task.updatedAt)),
+      turnChip(task),
       task.source === 'lead' ? h('span.tb-src', '在领航里建的') : null,
       scheduled(task) ? h('span.tb-src', '定时跑的') : null,
       all ? h('span.tb-bar', h('i', { style: 'width:' + Math.round(done / all * 100) + '%' })) : null,
@@ -550,7 +552,7 @@
     const targets = board?.targets ?? { lead: false, projects: [], conversations: [] };
     const accounts = item => item.accounts.map(account => ({ label: item.id + ' · ' + account, name: account, target: { kind: 'account', project: item.id, account } }));
     const choices = [
-      ...(targets.lead ? [{ label: '领航', target: { kind: 'lead' } }] : []),
+      ...(targets.lead ? [{ label: '让领航安排', hint: '它挑账号和打法派出去', name: '领航', target: { kind: 'lead' } }] : []),
       ...targets.projects.filter(item => task.project && item.id === task.project).flatMap(accounts),
       ...targets.projects.filter(item => !task.project || item.id !== task.project).flatMap(accounts),
       ...(targets.conversations ?? []).map(item => ({ label: '会话：' + (item.name || '未命名对话'), hint: item.projectId || '', name: item.name || '会话',

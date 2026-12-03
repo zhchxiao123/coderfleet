@@ -94,6 +94,32 @@ export interface Task {
   readonly log: readonly LogEntry[];
 }
 
+/**
+ * 轮到谁: whose move a running dispatch is, read from the task's own records (its dispatches and their branch work),
+ * never from a conversation's cards. `ai`: an executor is working; `check`: the independent check runs (领航's part);
+ * `you`: it waits for the user. `says`: where it stands, in the words both Apps show.
+ */
+export type Who = 'ai' | 'check' | 'you';
+export interface Stand { readonly who: Who; readonly says: string; /** The chip's words when they are not the usual ones for `who`. */ readonly label?: string }
+export const WHO_LABEL = (who: Who, leadOn: boolean): string => who === 'ai' ? 'AI 在做' : who === 'you' ? '等你' : leadOn ? '领航在核对' : '在核对';
+/** Where a dispatch stands; undefined once it has ended. `job`: its branch work, when it has one still open. */
+export function standOf(dispatch: Pick<Dispatch, 'state' | 'target'>, job: { state: string; phase?: string; review?: string; reason?: string; accepting?: boolean } | undefined, leadOn: boolean): Stand | undefined {
+  if (dispatch.state !== 'running') return undefined;
+  // 让领航安排: it is picking an account and a 打法; no executor has it yet.
+  if (dispatch.target.kind === 'lead') return { who: 'check', says: '领航在安排', label: '领航在安排' };
+  if (!job || job.state === 'accepted' || job.state === 'discarded') return { who: 'ai', says: '在做' };
+  if (job.accepting) return { who: 'ai', says: '正在合并' };
+  if (job.phase === 'reviewing') return { who: 'check', says: WHO_LABEL('check', leadOn) };
+  if (job.state === 'waiting') return { who: 'you', says: job.reason === 'question' ? '停下来要你定一件事' : '停下来等你' };
+  if (job.state === 'review') return { who: 'you', says: job.review === 'pass' ? '核对通过，等你收下' : '做完了，等你看' };
+  return { who: 'ai', says: '在分支里做' };
+}
+/** A task's 轮到谁: the most pressing of its running dispatches (the user's move first, then the check, then the work). */
+export function turnOf(stands: readonly (Stand | undefined)[], leadOn: boolean): (Stand & { readonly label: string }) | undefined {
+  const found = (['you', 'check', 'ai'] as const).flatMap(who => stands.filter((item): item is Stand => item?.who === who))[0];
+  return found ? { ...found, label: found.label ?? WHO_LABEL(found.who, leadOn) } : undefined;
+}
+
 /** What a new task's 验收标准 starts with: plain text, edited or deleted freely. */
 export const DEFAULT_STANDARD = '- [ ] 相关测试都跑过\n- [ ] 桌面端、手机端都看过';
 const MAX_TEXT = 60_000;

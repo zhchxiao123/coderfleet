@@ -67,7 +67,7 @@ void main() {
       // Branch work handed back, its branch still open: the result and 「交回了 · …」.
       await tester.tap(find.text('对话列表显示未读数'));
       await settle(tester, 4);
-      await tester.scrollUntilVisible(find.text('交回了 · 复审通过，等你收下'), 200, scrollable: find.byType(Scrollable).last);
+      await tester.scrollUntilVisible(find.text('交回了 · 核对通过，等你收下'), 200, scrollable: find.byType(Scrollable).last);
       await tester.drag(find.byType(ListView).last, const Offset(0, -150));
       await settle(tester, 2);
       await screenshot(tester, '$out/$name-7c-handed-back.png');

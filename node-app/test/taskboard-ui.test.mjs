@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { standOf, turnOf, WHO_LABEL } from '../dist/taskboard.js';
 
 // The 任务 page in a real Chromium: the whole App (index.html's scripts, under its Content-Security-Policy)
 // on a fake backend that records every call. Needs a Chromium: CF_TEST_CHROME, or Playwright's headless
@@ -105,7 +106,11 @@ function backend({ many = false, times = false } = {}) {
   const routes = [
     ['GET', /^overview$/, () => ({ initialized: true, python: { installed: true } })],
     ['GET', /^(projects|accounts|conversations)(\?.*)?$/, () => []],
-    ['GET', /^taskboard$/, () => ({ ...board, ...summarize() })],
+    ['GET', /^taskboard$/, () => ({ ...board, tasks: board.tasks.map(item => {
+      const dispatches = item.dispatches.map(entry => { const stand = standOf(entry, entry.job, true); return stand ? { ...entry, stand } : entry; });
+      const turn = item.status === 'done' ? undefined : turnOf(dispatches.map(entry => entry.stand), true);
+      return { ...item, dispatches, ...(turn ? { turn } : {}) };
+    }), ...summarize() })],
     ['POST', /^taskboard$/, body => { const item = count(task('aaaaaaaaaa' + ++seq, body.title, 'todo', { standard: '- [ ] 相关测试都跑过', updatedAt: new Date().toISOString() })); board.tasks.unshift(item); return item; }],
     ['PUT', /^taskboard\/(\w+)$/, (body, id) => count(Object.assign(find(id), body))],
     // Like the backend: only a task that ended can be deleted.
@@ -613,7 +618,8 @@ function page(dir, run = check, options = {}) {
   const index = readFileSync(join(ui, 'index.html'), 'utf8');
   const csp = /<meta http-equiv="Content-Security-Policy"[^>]*>/.exec(index)[0];
   const scripts = [...index.matchAll(/<script src="([^"]+)" defer><\/script>/g)].map(match => match[1]);
-  writeFileSync(join(dir, 'backend.js'), `(${backend})(${JSON.stringify(options)});`);
+  // 轮到谁 is worded by the backend: the fake uses the backend's own functions for it.
+  writeFileSync(join(dir, 'backend.js'), `const WHO_LABEL = ${WHO_LABEL};\n${standOf}\n${turnOf}\n(${backend})(${JSON.stringify(options)});`);
   writeFileSync(join(dir, 'check.js'), `(${run})();`);
   writeFileSync(join(dir, 'page.html'), `<!DOCTYPE html><html><head><meta charset="utf-8">${csp}
 <base href="${pathToFileURL(ui).href}">
@@ -656,7 +662,7 @@ test('任务 page in a real Chromium: rail without a count, groups, status menu 
     assert.deepEqual(result.folded, [null, null, 'false', 'false']);
     assert.deepEqual(result.foldedRows, ['aaaaaaaaaa01', 'aaaaaaaaaa02', 'aaaaaaaaaa03', 'aaaaaaaaaa04', 'aaaaaaaaaa20', 'aaaaaaaaaa21', 'aaaaaaaaaa05']);
     assert.equal(result.firstSelected, 'aaaaaaaaaa01');
-    assert.equal(result.rowLine, '手机端改完了派给 a');
+    assert.equal(result.rowLine, '手机端改完了AI 在做派给 a');
     assert.equal(result.rowProgress, '1/2');
     assert.ok(result.unfolded.includes('aaaaaaaaaa06') && result.unfolded.includes('aaaaaaaaaa07') && !result.unfolded.includes('aaaaaaaaaa30'), 'only 结束 unfolded');
 
@@ -665,8 +671,8 @@ test('任务 page in a real Chromium: rail without a count, groups, status menu 
     assert.deepEqual(result.goal, { method: 'PUT', path: 'taskboard/aaaaaaaaaa01', body: { goal: '## 新目标\n- 一条' } });
     assert.match(result.goalShown, /<h2>新目标<\/h2><ul><li>一条<\/li><\/ul>/);
 
-    assert.deepEqual(result.targets, ['领航', 'p · a', 'p · b', '会话：会话一p']);
-    assert.equal(result.chosen, '领航');
+    assert.deepEqual(result.targets, ['让领航安排它挑账号和打法派出去', 'p · a', 'p · b', '会话：会话一p']);
+    assert.equal(result.chosen, '让领航安排它挑账号和打法派出去');
     assert.equal(result.brief, '**修复双端消息时间**\n\n## 新目标\n- 一条');
     assert.match(result.sheetText, /读任务、写进展、勾验收标准、交回结果/);
     assert.match(result.sheetText, /派出去的都交回了，就变成「结束」/);
@@ -698,8 +704,8 @@ test('任务 page in a real Chromium: rail without a count, groups, status menu 
     assert.equal(result.plainRowWord, null, 'outside 定时跑的 the group already says it');
     assert.deepEqual(result.runTag, ['定时跑的']);
 
-    assert.deepEqual(result.passed, { tag: '独立分支', line: '复审通过，等你收下改了 3 个文件 +7 −1', changes: '改了 3 个文件 +7 −1', note: null, buttons: ['收下（合并）', '丢弃', '收回', '看交代', '打开对话'] });
-    assert.deepEqual(result.waiting, { tag: '独立分支', line: '停下来等你改了 3 个文件 +7 −1', changes: '改了 3 个文件 +7 −1', note: null, buttons: ['收下（合并）', '丢弃', '收回', '看交代', '打开对话'] });
+    assert.deepEqual(result.passed, { tag: '独立分支', line: '核对通过，等你收下改了 3 个文件 +7 −1', changes: '改了 3 个文件 +7 −1', note: null, buttons: ['收下（合并）', '丢弃', '收回', '看交代', '打开对话'] });
+    assert.deepEqual(result.waiting, { tag: '独立分支', line: '停下来要你定一件事改了 3 个文件 +7 −1', changes: '改了 3 个文件 +7 −1', note: null, buttons: ['收下（合并）', '丢弃', '收回', '看交代', '打开对话'] });
     assert.deepEqual(result.noted, { tag: null, line: null, changes: null, note: '这个项目不能开独立分支（不是 git 仓库），直接在项目目录里做', buttons: ['收回', '看交代'] });
     assert.deepEqual(result.files, ['src/port.ts', 'src/server.ts', 'README.md']);
     assert.equal(result.filesKept, 3);
@@ -723,7 +729,7 @@ test('任务 page in a real Chromium: rail without a count, groups, status menu 
     assert.equal(result.handed.state, '在做');
     assert.equal(result.handed.handed, null, 'one line says both');
     assert.match(result.handed.time, /派出 · .* 交回$/);
-    assert.equal(result.handed.line, '交回了 · 复审通过，等你收下改了 3 个文件 +7 −1');
+    assert.equal(result.handed.line, '交回了 · 核对通过，等你收下改了 3 个文件 +7 −1');
     assert.deepEqual(result.handed.buttons, ['收下（合并）', '丢弃', '收回', '看交代', '打开对话']);
     assert.equal(result.handed.result, '按天切好了，测试都过了');
     assert.equal(result.handed.tag, '交回');
@@ -780,11 +786,11 @@ test('任务 page with 60 projects: a one-line filter with a searchable popover,
 
   // The selected task is in pi: its accounts come right after 领航, then the others in the backend's order, the conversations last.
   const others = [...all].sort().filter(name => name !== 'pi');
-  assert.deepEqual(result.who.slice(0, 3), ['领航', 'pi · claude-a', 'pi · codex-b']);
+  assert.deepEqual(result.who.slice(0, 3), ['让领航安排', 'pi · claude-a', 'pi · codex-b']);
   assert.deepEqual(result.who.slice(3, 5), [others[0] + ' · claude-a', others[0] + ' · codex-b']);
   assert.deepEqual(result.who.slice(-2), ['会话：会话一', '会话：未命名对话']);
   assert.equal(result.who.length, 1 + 120 + 2);
-  assert.equal(result.whoChosen, '领航');
+  assert.equal(result.whoChosen, '让领航安排');
   assert.ok(result.whoHeight <= 270, 'the list scrolls inside: ' + result.whoHeight);
   assert.ok(result.sheetHeight <= 760, 'the dialog stays bounded: ' + result.sheetHeight);
   assert.deepEqual(result.whoSearch, [['by-framework-python-trellis · claude-a', 'by-framework-python-trellis · codex-b'], 'by-framework-python-trellis · claude-a']);

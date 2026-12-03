@@ -25,7 +25,7 @@ import { label as ruleLabel, nextAfter, parseRule, ScheduleError, Schedules, typ
 import { ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
 import { playbooks, playbookSays, playbookSource } from './playbooks.js';
-import { applyLine, briefFor, briefIsGoal, reviewItems, taskReviewFeedback, dispatchOfPrompt, checklist, lineWords, projectSummary, readReports, snapshot, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
+import { applyLine, briefFor, briefIsGoal, reviewItems, taskReviewFeedback, dispatchOfPrompt, checklist, lineWords, projectSummary, readReports, snapshot, standOf, turnOf, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile, type Preview } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
@@ -908,6 +908,17 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   });
   const lead: Lead = new Lead(config.stateDirectory, {
     tasks: taskboard,
+    assign: async (taskId, projectId, account, playbook, brief) => {
+      const mine = taskOf(taskId).dispatches.find(item => item.target.kind === 'lead' && item.state === 'running');
+      if (!mine) throw new LeadError('这个任务没有交给你安排');
+      try {
+        const { dispatch, turnId } = await dispatchTask(taskId, { kind: 'account', project: projectId, account }, brief, { playbook, by: '领航', auto: false });
+        // Its own part ends here, after the work is out (so the task does not read as ended in between).
+        const name = dispatch.playbook?.name ?? playbook;
+        taskCall(() => taskboard.handBack(taskId, mine.id, '安排给 ' + dispatch.name + '，打法「' + name + '」'));
+        return { name: dispatch.name, playbook: name, conversationId: dispatch.conversationId ?? '', turnId };
+      } catch (error) { throw error instanceof HttpError ? new LeadError(error.message) : error; }
+    },
     taskOfTurn: turnId => { const turn = store.turn(turnId); return turn ? taskOfTurn(turn) : undefined; },
     // The App's 新建项目, the same checks and steps; 领航 only proposes, the user's tap on its card creates.
     projectCreation: {
@@ -1027,14 +1038,19 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     return task;
   };
   /** A task for the App and the phone: the checklist counted, report offsets left out, each brief marked when it only repeats the goal. */
-  const taskView = (task: Task): Record<string, unknown> => ({
-    ...task, checked: (({ done, all }) => ({ done, all }))(checklist(task.standard)),
-    dispatches: task.dispatches.map(({ read: _read, seen: _seen, stopping: _stopping, ...fields }) => {
+  const taskView = (task: Task): Record<string, unknown> => {
+    const leadOn = lead.on();
+    const dispatches = task.dispatches.map(({ read: _read, seen: _seen, stopping: _stopping, ...fields }) => {
       const item = { ...fields, briefIsGoal: briefIsGoal(task.goal, fields.brief) };
-      const job = dispatchJob(item as Dispatch);
-      return job ? { ...item, job: { state: job.state, phase: job.phase ?? '', review: job.review?.verdict ?? '', reason: job.reason ?? '', accepting: job.accepting === true, branch: job.branch } } : item;
-    }),
-  });
+      const found = dispatchJob(item as Dispatch);
+      const job = found ? { state: found.state, phase: found.phase ?? '', review: found.review?.verdict ?? '', reason: found.reason ?? '', accepting: found.accepting === true, branch: found.branch } : undefined;
+      // 轮到谁 for this dispatch, worded here once for both Apps.
+      const stand = standOf(item as Dispatch, job, leadOn);
+      return { ...item, ...(job ? { job } : {}), ...(stand ? { stand } : {}) };
+    });
+    const turn = task.status === 'done' ? undefined : turnOf(dispatches.map(item => item.stand), leadOn);
+    return { ...task, checked: (({ done, all }) => ({ done, all }))(checklist(task.standard)), dispatches, ...(turn ? { turn } : {}) };
+  };
   /** Whom a task can be handed to: 领航 (when it is on), an account of a project, or a conversation. */
   const dispatchTargets = (): Record<string, unknown> => ({
     lead: lead.on(),
@@ -1067,8 +1083,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (!lead.on()) throw new HttpError(409, '领航还没开始，先在领航页打开它');
       const { task: saved, dispatch } = taskCall(() => taskboard.dispatch(task.id, target, '领航', brief, { by }));
       try {
-        await leadCall(async () => lead.say('（任务面板派给你的活）任务 ' + saved.id + '「' + saved.title + '」\n\n' + dispatch.brief
-          + '\n\n用 read_task 看目标和验收标准；做的过程中用 report_progress 汇报进展，用 check_standard 勾验收标准，做完用 hand_back 交回结果；交回后没有别的活在做，任务就结束。'));
+        // 让领航安排: it picks the account and the 打法 and hands the task on (assign_task); it does not do the work.
+        await leadCall(async () => lead.say('（任务面板交给你安排的活）任务 ' + saved.id + '「' + saved.title + '」' + (saved.project ? '，项目 ' + saved.project : '') + '\n\n' + dispatch.brief
+          + '\n\n这件活你自己不做：用 read_task 看目标和验收标准，挑一个项目里的账号和一种打法，用 assign_task 派出去。能用的打法：\n'
+          + playbookList().map(item => '- ' + item.id + '（' + item.name + '）：' + item.when + '。' + item.says).join('\n')
+          + '\n项目或打法拿不准就用 ask_user 问我；确实安排不了，用 hand_back 说明原因。'));
       } catch (error) { taskboard.undispatch(task.id, dispatch.id, message(error)); throw error; }
       // In 领航's thread now: its work has started.
       taskCall(() => taskboard.started(task.id, dispatch.id));

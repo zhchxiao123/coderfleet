@@ -5,7 +5,7 @@
 //   status [config]  exit 0 when the configured service answers its health check
 //   version          print the backend version
 //   job list | show <conversation> | accept|discard <conversation> | start <project> <prompt>
-//                    做完为止 jobs of the running service (config: --config <path>)
+//                    branch work (what 做完为止 was) of the running service (config: --config <path>)
 //   schedule list | show <id> | add <project> <rule> <prompt> [--job] | edit <id> … | on|off|run|remove <id>
 //                    定时: things the service starts by itself (rule: daily HH:MM | weekly 1,3 HH:MM | every <hours>)
 //   containers list | start|stop|restart [project]
@@ -68,7 +68,7 @@ function jobLine(job: JobView): string {
 async function jobCommand(verb: string | undefined, args: string[]): Promise<void> {
   if (verb === 'list') {
     const list = await call<JobView[]>('GET', 'jobs');
-    console.log(list.length ? list.map(jobLine).join('\n') : '没有「做完为止」的事');
+    console.log(list.length ? list.map(jobLine).join('\n') : '没有在独立分支上做的活');
   } else if (verb === 'show' && args[0]) {
     const { job, earlier } = await call<{ job: JobView | null; earlier?: JobView[] }>('GET', 'conversations/' + args[0] + '/job');
     if (!job) throw new Error('这个对话没有在做的事');
@@ -97,16 +97,10 @@ async function jobCommand(verb: string | undefined, args: string[]): Promise<voi
     console.log(jobLine(job));
     // Accepting hands the merge to the agent: where it goes, or what it asks, is in the conversation.
     if (verb === 'accept') console.log('已经让它合并：合并好就自动收下；它拿不准合并到哪会先问，用 job show ' + args[0] + ' 看结果');
-  } else if (verb === 'start' && args[0] && args[1]) {
-    const conversation = await call<{ id: string }>('POST', 'conversations', { projectId: args[0] });
-    try { await call('POST', 'conversations/' + conversation.id + '/turns', { prompt: args.slice(1).join(' '), job: true }); }
-    catch (error) { await call('DELETE', 'conversations/' + conversation.id).catch(() => undefined); throw error; }
-    console.log(conversation.id);
-  } else if (verb === 'continue' && args[0] && args[1]) {
-    // In a conversation already going: from this message on it is a job.
-    await call('POST', 'conversations/' + args[0] + '/turns', { prompt: args.slice(1).join(' '), job: true });
-    console.log(args[0]);
-  } else throw new Error('Usage: coderfleet-backend job list | show <conversation> | accept|discard <conversation> | start <project> <prompt> | continue <conversation> <prompt> [--config config.json]');
+  } else if (verb === 'start' || verb === 'continue') {
+    // An ordinary conversation is a plain chat: work in its own branch is only opened by dispatching a task with a 打法.
+    throw new Error('「job ' + verb + '」已经去掉：在独立分支上做的活从任务派发开（在 App 的任务页建任务，派发时选打法）。');
+  } else throw new Error('Usage: coderfleet-backend job list | show <conversation> | accept|discard <conversation> [--config config.json]');
 }
 
 interface RunView { at: string; result: string; conversationId?: string; note?: string; manual?: boolean; gone?: boolean; name?: string; status?: string; error?: string; job?: string }
@@ -118,7 +112,7 @@ const stamp = (iso: string): string => {
   return Number.isFinite(date.getTime()) ? two(date.getMonth() + 1) + '-' + two(date.getDate()) + ' ' + two(date.getHours()) + ':' + two(date.getMinutes()) : '';
 };
 function scheduleLine(item: ScheduleView): string {
-  return [item.id, item.enabled ? '开' : '关', item.projectId, item.label + (item.job ? ' · 做完为止' : ''), item.enabled ? '下次 ' + stamp(item.nextAt) : '已停用',
+  return [item.id, item.enabled ? '开' : '关', item.projectId, item.label + (item.job ? ' · 独立分支' : ''), item.enabled ? '下次 ' + stamp(item.nextAt) : '已停用',
     item.prompt.replace(/\s+/g, ' ').slice(0, 60)].join('  ');
 }
 /** What became of a run, in the words the App uses. */

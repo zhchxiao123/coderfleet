@@ -383,6 +383,7 @@ class FakeBackend {
           ..['result'] = kept.isEmpty ? words : '$kept\n\n${accept ? words : '没有合并：$words'}'
           ..['back'] = DateTime.now().toUtc().toIso8601String();
         (item['job'] as Map)['state'] = accept ? 'accepted' : 'discarded';
+        item.remove('stand');
         _settleTask(task);
         _logTask(task, accept ? '收下了' : '丢弃了');
         return _json(_taskView(task));
@@ -472,7 +473,10 @@ class FakeBackend {
   /// Like the backend's view: the task with its checklist counted.
   Map<String, dynamic> _taskView(Map<String, dynamic> task) {
     final boxes = (task['standard'] as String).split('\n').map(_box.firstMatch).whereType<RegExpMatch>().toList();
-    return {...task, 'checked': {'done': boxes.where((match) => match[2] != ' ').length, 'all': boxes.length}};
+    // 轮到谁 as the backend sends it: the task's is that of a dispatch waiting for the user (the seeded ones say `stand`).
+    final waits = (task['dispatches'] as List).cast<Map<String, dynamic>>().map((item) => item['stand']).whereType<Map>().where((stand) => stand['who'] == 'you').firstOrNull;
+    return {...task, 'checked': {'done': boxes.where((match) => match[2] != ' ').length, 'all': boxes.length},
+      if (waits != null && task['status'] != 'done') 'turn': {...waits, 'label': '等你'}};
   }
   /// Like the backend's settle: 进行中 → 结束 when nothing handed out still runs and the one that ended last came back with a result.
   void _settleTask(Map<String, dynamic> task) {
@@ -517,7 +521,8 @@ class FakeBackend {
     addTask('领航卡片引用位置统一', project: 'coderfleet', status: 'doing', goal: '「回复…」引用在两端都紧贴所属气泡下方。', standard: '- [x] 桌面端引用紧贴气泡\n- [ ] 手机端同样位置',
         at: now.subtract(const Duration(days: 4)),
         dispatches: [{'id': 'd51', 'target': {'kind': 'account', 'project': 'coderfleet', 'account': 'claude-work'}, 'name': 'claude-work', 'brief': '两端引用位置统一。', 'state': 'running', 'at': ago(const Duration(days: 6)),
-          'branch': true, 'job': {'state': 'review', 'phase': '', 'review': 'pass', 'reason': '', 'accepting': false, 'branch': 'cf/quote-place'}}],
+          'branch': true, 'job': {'state': 'review', 'phase': '', 'review': 'pass', 'reason': '', 'accepting': false, 'branch': 'cf/quote-place'},
+          'stand': {'who': 'you', 'says': '核对通过，等你收下'}}],
         progress: [{'at': ago(const Duration(days: 4)), 'by': 'claude-work', 'text': '桌面端好了，手机端在补 widget 测试'}]);
     branchChanges['d51'] = {'files': [
       {'path': 'node-app/ui/js/lead.js', 'added': 18, 'removed': 6, 'status': 'modified'},
@@ -549,7 +554,8 @@ class FakeBackend {
         standard: '- [x] 列表每行右侧显示未读数\n- [x] 点开对话清零\n- [ ] 两端一致', at: now.subtract(const Duration(minutes: 15)),
         dispatches: [{'id': 'd71', 'target': {'kind': 'account', 'project': 'coderfleet', 'account': 'codex-2'}, 'name': 'codex-2', 'brief': '对话列表加未读数，两端一致。',
           'state': 'running', 'at': ago(const Duration(hours: 2)), 'handedBack': ago(const Duration(minutes: 15)), 'result': '未读数做好了：每行右侧显示，点开对话清零。补了 3 条测试，全过。',
-          'branch': true, 'job': {'state': 'review', 'phase': '', 'review': 'pass', 'reason': '', 'accepting': false, 'branch': 'cf/unread-count'}}],
+          'branch': true, 'job': {'state': 'review', 'phase': '', 'review': 'pass', 'reason': '', 'accepting': false, 'branch': 'cf/unread-count'},
+          'stand': {'who': 'you', 'says': '核对通过，等你收下'}}],
         progress: [{'at': ago(const Duration(minutes: 40)), 'by': 'codex-2', 'text': '桌面端好了，手机端在补测试'}]);
     branchChanges['d71'] = {'files': [
       {'path': 'node-app/ui/js/conversations.js', 'added': 12, 'removed': 2, 'status': 'modified'},

@@ -145,17 +145,22 @@ class Playbook {
 
 class TaskDispatch {
   TaskDispatch({required this.id, required this.target, required this.name, required this.brief, required this.state, required this.at, this.back, this.result = '', this.conversationId = '',
-      this.branch = false, this.branchNote = '', this.job, this.briefIsGoal = false, this.handedBack, this.playbook = ''});
+      this.branch = false, this.branchNote = '', this.job, this.briefIsGoal = false, this.handedBack, this.playbook = '', this.says = ''});
   factory TaskDispatch.fromJson(Map<String, dynamic> json) => TaskDispatch(
         id: _text(json['id']), target: DispatchTarget.fromJson(asMap(json['target'])), name: _text(json['name']), brief: _text(json['brief']),
         state: DispatchState.parse(_text(json['state'])), at: _time(json['at']), back: json['back'] == null ? null : _time(json['back']),
         result: _text(json['result']), conversationId: _text(json['conversationId']),
         branch: json['branch'] == true, branchNote: _text(json['branchNote']), job: json['job'] is Map ? DispatchJob.fromJson(asMap(json['job'])) : null, briefIsGoal: json['briefIsGoal'] == true,
         handedBack: _text(json['handedBack']).isEmpty ? null : _time(json['handedBack']),
-        playbook: json['playbook'] is Map ? _text(asMap(json['playbook'])['name']) : '');
+        playbook: json['playbook'] is Map ? _text(asMap(json['playbook'])['name']) : '',
+        says: json['stand'] is Map ? _text(asMap(json['stand'])['says']) : '');
   final String id, name, brief, result, conversationId;
   /// The name of the 打法 it was handed with; '' when none was picked.
   final String playbook;
+  /// Where it stands while it runs, in the backend's words (轮到谁); '' when ended, or from a backend that does not say.
+  final String says;
+  /// The line under a dispatch with branch work: the backend's words, else (an older backend) the job's own.
+  String get standing => says.isNotEmpty ? says : job?.label ?? '';
   final DispatchTarget target;
   final DispatchState state;
   final DateTime at;
@@ -185,7 +190,7 @@ class TaskNote {
 
 class Task {
   Task({required this.id, required this.title, required this.project, required this.status, required this.goal, required this.standard,
-      required this.done, required this.all, required this.dispatches, required this.progress, required this.log, required this.createdAt, required this.updatedAt, this.fromLead = false, this.fromSchedule = false, this.scheduleId = ''});
+      required this.done, required this.all, required this.dispatches, required this.progress, required this.log, required this.createdAt, required this.updatedAt, this.fromLead = false, this.fromSchedule = false, this.scheduleId = '', this.turn = '', this.turnWho = ''});
   factory Task.fromJson(Map<String, dynamic> json) {
     final checked = asMap(json['checked']);
     return Task(
@@ -195,6 +200,7 @@ class Task {
       progress: parseList(json['progress'], (item) => TaskNote(at: _time(item['at']), by: _text(item['by']), text: _text(item['text']))),
       log: parseList(json['log'], (item) => TaskNote(at: _time(item['at']), by: _text(item['by']), text: _text(item['what']))),
       createdAt: _time(json['createdAt']), updatedAt: _time(json['updatedAt']), fromLead: json['source'] == 'lead', fromSchedule: json['source'] == 'schedule', scheduleId: _text(json['scheduleId']),
+      turn: json['turn'] is Map ? _text(asMap(json['turn'])['label']) : '', turnWho: json['turn'] is Map ? _text(asMap(json['turn'])['who']) : '',
     );
   }
   final String id, title, project, goal, standard;
@@ -210,6 +216,8 @@ class Task {
   /// A run of a 定时 item created it (定时跑的); [scheduleId] names the item.
   final bool fromSchedule;
   final String scheduleId;
+  /// 轮到谁, as the backend says it: [turn] the chip's words (AI 在做 / 领航在核对 / 等你), [turnWho] `ai` | `check` | `you`; '' when nothing runs.
+  final String turn, turnWho;
 
   /// The latest dispatch still at work, for 「派给 X」.
   TaskDispatch? get running => dispatches.reversed.where((item) => item.running).firstOrNull;
@@ -230,7 +238,7 @@ class TaskTargets {
   /// Every target, in the order the dispatch sheet lists them for a task in [project], with its label:
   /// 领航, the accounts of the task's own project, the other projects' accounts, then conversations.
   List<({DispatchTarget target, String label})> forTask(String project) => [
-        if (lead) (target: const LeadTarget(), label: '领航'),
+        if (lead) (target: const LeadTarget(), label: '让领航安排'),
         for (final item in [...projects.where((item) => item.id == project), ...projects.where((item) => item.id != project)])
           for (final account in item.accounts) (target: AccountTarget(item.id, account), label: '${item.id} · $account'),
         for (final conversation in conversations) (target: ConversationTarget(conversation.id), label: '会话：${conversation.name}'),

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { installPlaybooks, playbookOf, playbooks, playbookSource } from '../dist/playbooks.js';
 import { deviceAllowed } from '../dist/server.js';
-import { briefFor, briefIsGoal, CHANNEL, checklist, dispatchOfPrompt, projectSummary, readReports, setBox, TaskBoard, tickMatching, writeChannel } from '../dist/taskboard.js';
+import { briefFor, briefIsGoal, CHANNEL, checklist, dispatchOfPrompt, projectSummary, readReports, setBox, standOf, TaskBoard, tickMatching, turnOf, writeChannel } from '../dist/taskboard.js';
 import { environment, lastTurn, until } from './helpers.mjs';
 import { fakeClaude, fakeCodex, jobCodex } from './fakes.mjs';
 
@@ -343,6 +343,9 @@ test('a dispatch in its own branch: worked and reviewed as 做完为止 was, rep
     // Worked in the branch, held to the task's own checklist: the author ticks it on the task, a fresh look checks each
     // item there; nothing of it is written into the conversation a second time.
     const reviewed = await until(() => task(id), value => value.dispatches[1].job?.state === 'review' && value.progress.some(item => /复审通过/.test(item.text)), 'reviewed', 400);
+    // 轮到谁, said by the backend for the dispatch and for the task.
+    assert.deepEqual([reviewed.dispatches[1].stand, reviewed.turn], [{ who: 'you', says: '核对通过，等你收下' }, { who: 'you', says: '核对通过，等你收下', label: '等你' }]);
+    assert.equal(reviewed.dispatches[0].stand, undefined, 'none for a dispatch that has ended');
     assert.equal(reviewed.dispatches[1].job.review, 'pass');
     assert.equal(reviewed.standard, '- [x] 写好了\n- [x] 别的');
     const review = reviewed.progress.find(item => /复审通过/.test(item.text));
@@ -754,4 +757,25 @@ test('a dispatch picks a 打法: it decides the branch and the independent check
     assert.deepEqual((await env.get('conversations/' + unchecked.conversationId + '/turns')).body.map(item => item.role ?? 'author'), ['author']);
     assert.equal(readFileSync(join(skill, 'SKILL.md'), 'utf8'), '# 我的规矩\n', 'the project has the files as they are now');
   } finally { await env.close(); }
+});
+
+test('轮到谁: read from the task\'s own dispatches and their branch work; the user\'s move comes first, then the check, then the work', () => {
+  const account = { state: 'running', target: { kind: 'account', project: 'web', account: 'codex-a' } };
+  const stand = (job, dispatch = account, leadOn = true) => standOf(dispatch, job, leadOn);
+  assert.equal(stand(undefined, { ...account, state: 'returned' }), undefined);
+  assert.deepEqual(stand(undefined), { who: 'ai', says: '在做' });
+  assert.deepEqual(stand({ state: 'accepted' }), { who: 'ai', says: '在做' });
+  assert.deepEqual(stand({ state: 'working' }), { who: 'ai', says: '在分支里做' });
+  assert.deepEqual(stand({ state: 'working', accepting: true }), { who: 'ai', says: '正在合并' });
+  assert.deepEqual(stand({ state: 'working', phase: 'reviewing' }), { who: 'check', says: '领航在核对' });
+  assert.deepEqual(stand({ state: 'working', phase: 'reviewing' }, account, false), { who: 'check', says: '在核对' }, '领航 is off: not said to be its doing');
+  assert.deepEqual(stand({ state: 'waiting', reason: 'question' }), { who: 'you', says: '停下来要你定一件事' });
+  assert.deepEqual(stand({ state: 'waiting', reason: 'failed' }), { who: 'you', says: '停下来等你' });
+  assert.deepEqual(stand({ state: 'review', review: 'pass' }), { who: 'you', says: '核对通过，等你收下' });
+  assert.deepEqual(stand({ state: 'review', review: '' }), { who: 'you', says: '做完了，等你看' });
+  assert.deepEqual(stand(undefined, { state: 'running', target: { kind: 'lead' } }), { who: 'check', says: '领航在安排', label: '领航在安排' });
+  assert.equal(turnOf([undefined, undefined], true), undefined);
+  assert.deepEqual(turnOf([stand({ state: 'working' }), stand({ state: 'working', phase: 'reviewing' })], true), { who: 'check', says: '领航在核对', label: '领航在核对' });
+  assert.deepEqual(turnOf([stand({ state: 'working' }), stand({ state: 'review', review: 'pass' }), stand({ state: 'working', phase: 'reviewing' })], true), { who: 'you', says: '核对通过，等你收下', label: '等你' });
+  assert.deepEqual(turnOf([stand(undefined)], true), { who: 'ai', says: '在做', label: 'AI 在做' });
 });

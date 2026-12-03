@@ -1694,13 +1694,14 @@ test('kept runs: days past keeping are deleted, then the oldest while all of the
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
-test('领航 creates a task the user asks for, and reports on one handed to it without touching the status', { timeout: 120_000 }, async () => {
+test('领航 creates a task the user asks for; one handed to it to arrange it hands on to an account with a 打法, and does none of the work itself', { timeout: 120_000 }, async () => {
+  const told = [];
   const { env, items, close } = await setup((prompt, results) => {
     const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
     if (results) return /没做成/.test(results.join()) ? '没办成：' + results.join() : '办好了。';
     if (/帮我建个任务/.test(said)) return [['create_task', { title: '设置页加搜索', goal: '顶上加一个搜索框', standard: '- [ ] 输入就能定位\n- [ ] 清空恢复' }]];
     const id = /任务 ([a-f0-9]{12})/.exec(said)?.[1];
-    if (id && /任务面板派给你的活/.test(said)) return [['report_progress', { task: id, text: '在看设置页的结构' }], ['check_standard', { task: id, item: 2 }], ['hand_back', { task: id, text: '**做完了**' }]];
+    if (id && /任务面板交给你安排的活/.test(said)) { told.push(said); return [['assign_task', { task: id, project: 'app', playbook: /先查查/.test(said) ? 'nope' : 'investigate' }]]; }
     return '嗯。';
   });
   const say = async text => {
@@ -1708,6 +1709,7 @@ test('领航 creates a task the user asks for, and reports on one handed to it w
     assert.equal((await env.post('lead/messages', { text })).status, 200);
     return (await until(() => items('lead'), value => value.length > before, 'reply to ' + text)).at(-1).text;
   };
+  const board = async id => (await env.get('taskboard/' + id)).body;
   try {
     await env.put('lead/settings', { enabled: true });
     assert.equal(await say('帮我建个任务：设置页加搜索'), '办好了。');
@@ -1718,12 +1720,28 @@ test('领航 creates a task the user asks for, and reports on one handed to it w
     assert.deepEqual(task.checked, { done: 0, all: 2 });
     assert.equal((await env.get('taskboard')).body.targets.lead, true);
 
-    // Handed to 领航 from the board: it reports, ticks and hands back through its tools; the status stays the user's.
-    assert.equal((await env.post('taskboard/' + task.id + '/dispatch', { target: { kind: 'lead' }, brief: '你来做' })).status, 200);
-    const back = await until(async () => (await env.get('taskboard/' + task.id)).body, value => value.dispatches[0]?.state === 'returned', 'handed back', 400);
-    assert.deepEqual(back.progress.map(item => [item.by, item.text]), [['领航', '在看设置页的结构']]);
-    assert.deepEqual(back.checked, { done: 1, all: 2 });
-    assert.equal(back.dispatches[0].result, '**做完了**');
-    assert.equal(back.status, 'done', 'started in 领航\'s thread, handed back with nothing else running: 结束');
+    // 让领航安排: it is told the 打法 to pick from, hands the task to an account with one, and its own part ends there.
+    assert.equal((await env.post('taskboard/' + task.id + '/dispatch', { target: { kind: 'lead' }, brief: '你来安排' })).status, 200);
+    const out = await until(() => board(task.id), value => value.dispatches.length === 2 && value.dispatches[0].state === 'returned', 'handed on', 400);
+    assert.match(told[0], /这件活你自己不做[\s\S]*- bug（修 bug）[\s\S]*- investigate（只查不改）：只要结论，不改文件。直接在项目目录里做，做完交回结果/);
+    assert.equal(out.dispatches[0].result, '安排给 claude-a，打法「只查不改」');
+    assert.deepEqual([out.dispatches[1].name, out.dispatches[1].playbook, out.dispatches[1].target], ['claude-a', { id: 'investigate', name: '只查不改' }, { kind: 'account', project: 'app', account: 'claude-a' }]);
+    assert.notEqual(out.status, 'done', 'the work is out: the task goes on');
+    assert.deepEqual(out.progress, [], '领航 reported nothing of its own and ticked nothing');
+    assert.deepEqual(out.checked, { done: 0, all: 2 });
+    const did = (await items('did')).at(-1);
+    assert.deepEqual([did.action, did.said, did.conversationId], ['start', '任务「设置页加搜索」', out.dispatches[1].conversationId]);
+    assert.match(did.reason, /打法「只查不改」；账号 claude-a/);
+    assert.ok(!(await items('delivered')).some(item => item.by === '领航'), 'its own hand-on is not announced as a result');
+
+    // A 打法 that does not exist: nothing goes out, the task stays with 领航, and it says so.
+    const other = (await env.post('taskboard', { title: '另一件', project: 'app' })).body.id;
+    const before = (await items('lead')).length;
+    assert.equal((await env.post('taskboard/' + other + '/dispatch', { target: { kind: 'lead' }, brief: '先查查' })).status, 200);
+    const reply = (await until(() => items('lead'), value => value.length > before, 'refusal')).at(-1).text;
+    assert.match(reply, /没有这种打法：nope/);
+    const kept = await board(other);
+    assert.deepEqual(kept.dispatches.map(item => [item.target.kind, item.state]), [['lead', 'running']]);
+    assert.deepEqual(kept.turn, { who: 'check', says: '领航在安排', label: '领航在安排' });
   } finally { await close(); }
 });

@@ -193,8 +193,10 @@
             count ? h('span.chev', CF.icon('chevron', 11)) : null),
           files,
           reviewRow,
-          job.state === 'review' ? [h('div.job-hint', job.task ? '想再改，直接在下面说；要加标准，到任务里加。收下后由它把改动合并回去，拿不准合并到哪会先问你。' : '想再改或加标准，直接在下面说。收下后由它把改动合并回去，拿不准合并到哪会先问你。'), h('div.job-actions', accept, discard)] : null,
-          job.state === 'waiting' ? h('div.job-actions', count && job.reason !== 'merge' ? accept : null, discard) : null,
+          job.state === 'review' ? [h('div.job-hint', job.task ? '想再改，直接在下面说；要加标准，到任务里加。' : '想再改或加标准，直接在下面说。收下后由它把改动合并回去，拿不准合并到哪会先问你。'), job.task ? null : h('div.job-actions', accept, discard)] : null,
+          job.state === 'waiting' && !job.task ? h('div.job-actions', count && job.reason !== 'merge' ? accept : null, discard) : null,
+          // Work a task dispatched is taken in or thrown away in one place, on its task (领航's card is that same decision).
+          job.task && (job.state === 'waiting' || job.state === 'review') ? h('div.job-task-line.job-decide', h('span', '收下还是丢弃，到任务里定'), openTask(job.task)) : null,
         ].flat().filter(Boolean));
       };
 

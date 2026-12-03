@@ -72,12 +72,22 @@ void main() {
     expect(task.dispatches.first.state, DispatchState.returned);
     expect(task.dispatches.first.back, DateTime.utc(2026, 11, 30, 9));
     expect(task.running?.name, '领航');
+    // 轮到谁 comes from the backend; one that does not say it leaves both empty.
+    expect((task.turn, task.turnWho, task.dispatches.last.says), ('', '', ''));
+    final told = Task.fromJson({'id': 't9', 'title': 't', 'status': 'doing', 'turn': {'who': 'you', 'says': '核对通过，等你收下', 'label': '等你'}, 'dispatches': [
+      {'id': 'd9', 'target': {'kind': 'account', 'project': 'p', 'account': 'a'}, 'name': 'a', 'brief': 'b', 'state': 'running', 'at': '2026-11-30T08:00:00Z', 'branch': true,
+        'job': {'state': 'review', 'review': 'pass'}, 'stand': {'who': 'you', 'says': '核对通过，等你收下'}, 'playbook': {'id': 'bug', 'name': '修 bug'}},
+      {'id': 'd8', 'target': {'kind': 'account', 'project': 'p', 'account': 'a'}, 'name': 'a', 'brief': 'b', 'state': 'running', 'at': '2026-11-30T08:00:00Z', 'branch': true, 'job': {'state': 'review', 'review': 'pass'}},
+    ]});
+    expect((told.turn, told.turnWho), ('等你', 'you'));
+    expect((told.dispatches[0].standing, told.dispatches[0].playbook), ('核对通过，等你收下', '修 bug'));
+    expect(told.dispatches[1].standing, '复审通过，等你收下', reason: 'an older backend: the job\'s own words');
     expect(firstLine(task.lastReport!.text), '做完了');
     expect(task.log.single.text, '建了任务');
     // Something unknown is read leniently.
     expect((board.tasks.last.status, board.tasks.last.all, board.tasks.last.dispatches.length), (TaskStatus.todo, 0, 0));
     expect(board.count(TaskStatus.doing), 1);
-    expect(board.targets.forTask('').map((item) => item.label), ['领航', 'coderfleet · claude-1', 'coderfleet · codex-2', '会话：补测试']);
+    expect(board.targets.forTask('').map((item) => item.label), ['让领航安排', 'coderfleet · claude-1', 'coderfleet · codex-2', '会话：补测试']);
     expect(board.targets.forTask('').last.target.toJson(), {'kind': 'conversation', 'conversationId': 'c1'});
     // The filter's list as the backend counted and ordered it.
     expect(board.projects, [(id: 'coderfleet', tasks: 1), (id: 'agy-lab', tasks: 0)]);
@@ -289,7 +299,7 @@ void main() {
 
   test('dispatch targets: 领航, the task\'s own project\'s accounts, the other projects\', then conversations; a search is a case-insensitive substring', () {
     final targets = TaskTargets.fromJson({'lead': true, 'projects': [{'id': 'a', 'accounts': ['a1']}, {'id': 'b', 'accounts': ['b1', 'b2']}], 'conversations': [{'id': 'c', 'name': '补测试'}]});
-    expect(targets.forTask('b').map((item) => item.label), ['领航', 'b · b1', 'b · b2', 'a · a1', '会话：补测试']);
+    expect(targets.forTask('b').map((item) => item.label), ['让领航安排', 'b · b1', 'b · b2', 'a · a1', '会话：补测试']);
     expect(TaskTargets.fromJson({'projects': [{'id': 'a', 'accounts': ['a1']}]}).forTask('').map((item) => item.label), ['a · a1']);
     expect([matchesSearch('ByClaw-docs', ' by'), matchesSearch('hobby', 'BY'), matchesSearch('x', 'by'), matchesSearch('x', '')], [true, true, false, true]);
   });
@@ -448,7 +458,7 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, '派发'));
     await settle(tester, 2);
     expect(find.textContaining('读任务、写进展、勾验收标准、交回结果'), findsOneWidget);
-    for (final label in ['领航', 'coderfleet · claude-work', 'coderfleet · codex-2', 'reminis-app · claude-2', '会话：给启动流程补上集成测试']) { expect(find.text(label), findsOneWidget); }
+    for (final label in ['让领航安排', 'coderfleet · claude-work', 'coderfleet · codex-2', 'reminis-app · claude-2', '会话：给启动流程补上集成测试']) { expect(find.text(label), findsOneWidget); }
     final brief = tester.widget<TextField>(briefField).controller!.text;
     expect(brief, '**设置页加代理开关**\n\n${task['goal']}');
     await tester.tap(find.text('派出去'));
@@ -518,7 +528,7 @@ void main() {
     final task = await openTask(tester, backend, '领航卡片引用位置统一');
     final base = 'taskboard/${task['id']}/dispatches/d51';
     expect(find.text('独立分支'), findsOneWidget);
-    expect(find.text('复审通过，等你收下'), findsOneWidget);
+    expect(find.text('核对通过，等你收下'), findsOneWidget);
     expect(calls(backend, 'GET', '$base/changes'), hasLength(1));
     expect(find.text('改了 3 个文件 +81 −15'), findsOneWidget);
     expect(find.text('mobile/test/lead_quote_test.dart'), findsNothing);
@@ -532,12 +542,14 @@ void main() {
     expect(calls(backend, 'GET', '$base/changes'), hasLength(1));
     // Back to work: the job's state changed, so they are read again.
     ((task['dispatches'] as List).single['job'] as Map)..['state'] = 'working'..['review'] = '';
+    (task['dispatches'] as List).single['stand'] = {'who': 'ai', 'says': '在分支里做'};
     await tester.pump(const Duration(seconds: 16));
     await settle(tester, 3);
     expect(find.text('在分支里做'), findsOneWidget);
     expect(find.text('收下（合并）'), findsNothing);
     expect(calls(backend, 'GET', '$base/changes'), hasLength(2));
     ((task['dispatches'] as List).single['job'] as Map)['state'] = 'waiting';
+    (task['dispatches'] as List).single['stand'] = {'who': 'you', 'says': '停下来等你'};
     await tester.pump(const Duration(seconds: 16));
     await settle(tester, 3);
     expect(find.text('停下来等你'), findsOneWidget);
@@ -591,7 +603,7 @@ void main() {
     Finder page(String text) => find.descendant(of: find.byType(TaskScreen), matching: find.text(text));
     expect(page('进行中'), findsOneWidget);
     expect(page('在做'), findsOneWidget);
-    expect(page('交回了 · 复审通过，等你收下'), findsOneWidget);
+    expect(page('交回了 · 核对通过，等你收下'), findsOneWidget);
     expect(page('交回了，等你收下或丢弃'), findsNothing, reason: 'one line says both');
     expect(find.textContaining(RegExp(r'派出 · .+ 交回$')), findsOneWidget);
     expect(find.text('未读数做好了：每行右侧显示，点开对话清零。补了 3 条测试，全过。', findRichText: true), findsOneWidget);
@@ -819,8 +831,8 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, '派发'));
       await settle(tester, 2);
       final list = find.byKey(const ValueKey('dispatch-targets'));
-      expect(rowLabels(tester, list).take(4), ['领航', 'littlewhen · claude-1', 'coderfleet · claude-work', 'coderfleet · codex-2']);
-      expect(find.descendant(of: find.byKey(const ValueKey('target:领航')), matching: find.byIcon(Icons.check)), findsOneWidget);
+      expect(rowLabels(tester, list).take(4), ['让领航安排', 'littlewhen · claude-1', 'coderfleet · claude-work', 'coderfleet · codex-2']);
+      expect(find.descendant(of: find.byKey(const ValueKey('target:让领航安排')), matching: find.byIcon(Icons.check)), findsOneWidget);
       // The brief and the buttons are on screen without scrolling past the targets.
       expect(tester.getBottomLeft(briefField).dy, lessThan(844));
       expect(tester.getBottomLeft(find.text('派出去')).dy, lessThan(844));

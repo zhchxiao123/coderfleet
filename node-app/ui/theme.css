@@ -1626,6 +1626,9 @@ input[type=time], input[type=number] {
 .tb-row-what.none { color: var(--text-3); }
 .tb-prog { flex: none; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
 .tb-row-time { flex: none; color: var(--text-3); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tb-turn { flex: none; font-size: 11.5px; border-radius: 5px; padding: 0 6px; color: var(--text-2); background: var(--fill); white-space: nowrap; }
+.tb-turn.you { color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); font-weight: 600; }
+.tb-turn.check { color: var(--accent); background: var(--accent-soft); }
 .tb-disp { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--accent); background: var(--accent-soft); border-radius: 5px; padding: 0 6px; }
 .tb-empty { padding: 24px 12px; color: var(--text-3); font-size: 13px; text-align: center; }
 .tb-main { min-width: 0; min-height: 0; overflow-y: auto; container-type: inline-size; }

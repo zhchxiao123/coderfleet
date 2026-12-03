@@ -316,6 +316,23 @@ class _Chip extends StatelessWidget {
   }
 }
 
+/// 轮到谁, on a card: the user's move stands out.
+class _TurnTag extends StatelessWidget {
+  const _TurnTag(this.label, this.who);
+  final String label, who;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final colour = who == 'you' ? palette.amber : who == 'check' ? palette.accent : palette.text2;
+    return Container(
+      key: const ValueKey('turn'),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(color: colour.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(6)),
+      child: Text(label, style: TextStyle(color: colour, fontSize: 12.5, fontWeight: who == 'you' ? FontWeight.w600 : FontWeight.w400)),
+    );
+  }
+}
+
 /// 派给 X, on a card.
 class _DispatchTag extends StatelessWidget {
   const _DispatchTag(this.name);
@@ -365,6 +382,7 @@ class _TaskCard extends StatelessWidget {
                 Padding(padding: const EdgeInsets.only(top: 5), child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
                   Expanded(child: Text(report == null ? '还没有进展' : firstLine(report.text), maxLines: 2, overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 13.5, height: 1.45, color: report == null ? palette.text3 : palette.text2))),
+                  if (task.turn.isNotEmpty) Padding(padding: const EdgeInsets.only(left: 8), child: _TurnTag(task.turn, task.turnWho)),
                   if (running != null) Padding(padding: const EdgeInsets.only(left: 8), child: _DispatchTag(running.name)),
                 ])),
             ]),
@@ -834,10 +852,10 @@ class _DispatchRow extends StatelessWidget {
       Text('${shortTime(dispatch.at)} 派出${dispatch.back != null ? ' · ${shortTime(dispatch.back!)} ${dispatch.state.label}' : handed != null ? ' · ${shortTime(handed)} 交回' : ''}', style: small),
       // Branch work handed back while its branch is still open: its result is below, the branch waits for 收下 or 丢弃.
       // One line says both when the branch is open: 交回了 · where it stands (the desktop's rule).
-      if (handed != null && (job == null || job.label.isEmpty))
+      if (handed != null && (job == null || dispatch.standing.isEmpty))
         Padding(padding: const EdgeInsets.only(top: 4), child: Text('交回了，等你收下或丢弃', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: palette.amber))),
-      if (job != null && job.label.isNotEmpty)
-        Padding(padding: const EdgeInsets.only(top: 4), child: Text('${handed != null ? '交回了 · ' : ''}${job.label}', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600,
+      if (job != null && dispatch.standing.isNotEmpty)
+        Padding(padding: const EdgeInsets.only(top: 4), child: Text('${handed != null ? '交回了 · ' : ''}${dispatch.standing}', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600,
             color: job.settleable ? palette.amber : palette.accent))),
       if (dispatch.branchNote.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(dispatch.branchNote, style: small)),
       if (open && changes != null) ...[
