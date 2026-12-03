@@ -801,22 +801,35 @@
     const asked = today.filter(item => item.type === 'ask' && item.resolved?.by !== 'elsewhere');
     return { done, asked, waiting: waitingAsks(state).length };
   }
+  /** Which kinds in the day's ledger are unfolded. */
+  const ledgerOpen = new Set();
   function ledgerBody(state) {
     const { done, asked, waiting } = ledger(state);
     const section = (title, ...body) => h('section', h('h4', title), body);
     const num = (value, label) => h('div', h('b', String(value)), h('span', label));
-    const reasons = new Map();
-    for (const item of done) if (item.type === 'did' && item.action === 'approve') reasons.set(item.reason || '别的', (reasons.get(item.reason || '别的') ?? 0) + 1);
-    const recent = done.slice(-5).reverse();
+    // What it did, by kind; each kind unfolds to its own lines (newest first), and a line opens its conversation.
+    const did = (...actions) => item => item.type === 'did' && actions.includes(item.action);
+    const kinds = [
+      ['approve', '批了', '个操作', done.filter(did('approve'))],
+      ['answer', '答了', '个提问', done.filter(did('answer', 'reply', 'send'))],
+      ['close', '确认', '件做完', done.filter(item => item.type === 'seen' || did('accept')(item))],
+      ['stop', '叫停', '次', done.filter(did('stop'))],
+    ].filter(kind => kind[3].length);
+    const row = (item, said) => h('button.lead-dq-row', { title: '打开对话', on: { click: () => openConversation(item) } },
+      dot(item.projectId), h('span.q', h('b', item.conversation), '：' + said), h('span.when', CF.stampTime(item.at)));
+    const group = (key, label, list, said) => {
+      const open = ledgerOpen.has(key);
+      return h('div.lead-ledger-group' + (open ? '.open' : ''),
+        h('button.lead-ledger-kind', { 'aria-expanded': String(open), on: { click: () => { open ? ledgerOpen.delete(key) : ledgerOpen.add(key); renderDrawer(); } } }, h('span.chev', '›'), h('span', label)),
+        open ? h('div.lead-ledger-list', list.slice().reverse().map(item => row(item, said(item)))) : null);
+    };
     return [
       h('div.dh', h('div.tags', h('span.lead-drawer-title', '今天的账'), h('button.btn.ghost.small.x', { title: '关上（Esc）', 'aria-label': '关上', on: { click: closeDrawer } }, '✕'))),
       h('div.db',
         h('div.lead-ledger-nums', num(done.length, '替你办了'), num(asked.length, '交给你定'), num(waiting, '还在等你')),
-        section('替你办了的', h('ul.lead-rules', tally(done).split('，').filter(Boolean).map(line => h('li', line)),
-          reasons.size ? h('li.sub', '批的操作里：' + [...reasons].map(([reason, count]) => reason + ' ' + count).join(' · ')) : null)),
-        recent.length ? section('最近几件', h('div.lead-ledger-list', recent.map(item => h('button.lead-dq-row', { title: '打开对话', on: { click: () => openConversation(item) } },
-          dot(item.projectId), h('span.q', h('b', item.conversation), '：' + quietSaid(item)), h('span.when', CF.stampTime(item.at)))))) : null,
-        section('它照着办的规矩', h('ul.lead-rules', state.rules.map(rule => h('li', rule.text, rule.fixed ? h('em', '固定，改不了') : null))))),
+        kinds.length ? section('替你办了的', kinds.map(([key, verb, unit, list]) => group(key, [verb + ' ', h('b', String(list.length)), ' ' + unit], list, quietSaid))) : null,
+        asked.length ? section('交给你定的', group('asked', [h('b', String(asked.length)), ' 件'], asked, item => clip(summaryOf(item), 60))) : null,
+        section('规矩', h('button.lead-ledger-kind', { on: { click: () => { closeDrawer(); rulesSheet(); } } }, h('span.chev', '›'), h('span', '它照着 ', h('b', String(state.rules.length)), ' 条规矩办，点开看')))),
       h('div.df', h('span.answered', '想加规矩、改规矩或去掉一条，直接跟它说。')),
     ];
   }

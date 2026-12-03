@@ -1512,7 +1512,7 @@ test('a card that waits leads with 领航\'s plain words when it has them: its v
   assert.equal(leaned.one('lead-actions').all('btn')[0].classList.contains('primary'), true);
 });
 
-test('the bar says how much 领航 settled today against what it handed over, and opens the day\'s ledger: the counts, what it did, the rules it goes by', () => {
+test('the bar says how much 领航 settled today against what it handed over, and opens the day\'s ledger: the counts, each kind of thing unfolding to its lines', () => {
   const now = new Date().toISOString();
   const { state, visit } = waitingPage([
     { ...seen('s1'), at: now }, { ...did('d1'), action: 'approve', asked: 'Bash：ls', reason: '只读', at: now }, { ...did('d2'), at: now },
@@ -1528,10 +1528,20 @@ test('the bar says how much 领航 settled today against what it handed over, an
   assert.equal(shown.drawer.hidden, false);
   assert.equal(shown.drawer.dataset.mode, 'ledger');
   assert.deepEqual(shown.drawer.one('lead-ledger-nums').children.map(node => node.textContent), ['3替你办了', '2交给你定', '1还在等你']);
-  const [done, rules] = shown.drawer.all('lead-rules');
-  assert.deepEqual(done.children.map(node => node.textContent), ['批了 1 个操作', '答了 1 个提问', '确认 1 件做完', '批的操作里：只读 1']);
-  assert.deepEqual(rules.children.map(node => node.textContent), ['删除要问你固定，改不了', '只读的直接批']);
-  assert.equal(shown.drawer.one('lead-ledger-list').all('lead-dq-row').length, 3);
+  // One line per kind of thing, folded: no wall of every approval's reason, no list of the rules.
+  const kinds = () => shown.drawer.all('lead-ledger-kind');
+  assert.deepEqual(kinds().map(node => node.textContent), ['›批了 1 个操作', '›答了 1 个提问', '›确认 1 件做完', '›2 件', '›它照着 2 条规矩办，点开看']);
+  assert.equal(shown.drawer.all('lead-dq-row').length, 0);
+  assert.equal(shown.drawer.all('lead-rules').length, 0);
+  // A kind unfolds to its own lines and stays so; the others stay folded.
+  kinds()[0].click();
+  assert.equal(shown.drawer.all('lead-ledger-group').filter(node => node.classList.contains('open')).length, 1);
+  assert.equal(shown.drawer.all('lead-dq-row').length, 1);
+  kinds()[3].click();
+  assert.equal(shown.drawer.all('lead-dq-row').length, 3);
+  kinds()[0].click();
+  assert.equal(shown.drawer.all('lead-dq-row').length, 2);
+  kinds()[3].click();
   // The same button closes it.
   shown.ledger().click();
   assert.equal(shown.drawer.hidden, true);
