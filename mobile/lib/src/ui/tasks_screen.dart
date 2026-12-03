@@ -4,14 +4,18 @@
 // of the board never takes it away. The rules live in ../taskboard.dart.
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 // flutter_markdown_plus builds on this library; one Material keeps one theme.
 // ignore: deprecated_member_use
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Thumb;
 
 import '../backend.dart';
 import '../taskboard.dart';
 import 'theme.dart';
-import 'turn_view.dart' show Answer, shortTime;
+import '../models.dart' show isImageUpload, uploadName;
+import 'attachments.dart';
+import 'file_view.dart' show openUpload;
+import 'turn_view.dart' show Answer, FileChip, Thumb, UploadCache, shortTime;
 
 /// The board as last read, shared by the list and the task pages.
 class TaskBoardFeed extends ChangeNotifier {
@@ -97,7 +101,9 @@ Color statusColor(BuildContext context, TaskStatus status) {
 
 /// The list of tasks.
 class TasksScreen extends StatefulWidget {
-  const TasksScreen({super.key, required this.client, this.every = const Duration(seconds: 15), this.openConversation});
+  const TasksScreen({super.key, required this.client, this.every = const Duration(seconds: 15), this.openConversation, this.attachmentSource = pickAttachments});
+  /// Where files for a task's 目标 / 验收标准 are picked from (tests replace it).
+  final AttachmentSource attachmentSource;
   final BackendClient client;
   /// Opens a conversation by its ID (from a dispatch's 打开对话); none: the button is not shown.
   final void Function(String id)? openConversation;
@@ -155,7 +161,7 @@ class _TasksScreenState extends State<TasksScreen> {
   Future<void> _open(String id) async {
     setState(() => _hint = null);
     var moved = false;
-    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => TaskScreen(feed: feed, id: id, onMoved: () => moved = true, openConversation: widget.openConversation)));
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => TaskScreen(feed: feed, id: id, onMoved: () => moved = true, openConversation: widget.openConversation, attachmentSource: widget.attachmentSource)));
     final task = feed.board?.task(id);
     if (!mounted || !moved || task == null || filter.matches(task)) return;
     setState(() => _hint = '已移到 ${projectName(task.project)}，当前筛选里看不到它');
@@ -447,7 +453,9 @@ class _TaskPageState extends State<TaskPage> {
 
 /// One task.
 class TaskScreen extends StatefulWidget {
-  const TaskScreen({super.key, required this.feed, required this.id, this.onMoved, this.openConversation});
+  const TaskScreen({super.key, required this.feed, required this.id, this.onMoved, this.openConversation, this.attachmentSource = pickAttachments});
+  /// Where files for 目标 / 验收标准 are picked from.
+  final AttachmentSource attachmentSource;
   final TaskBoardFeed feed;
   final String id;
   /// The task was put in another project here.
@@ -469,6 +477,8 @@ class _TaskScreenState extends State<TaskScreen> {
   final _filesShown = <String>{};
   /// Dispatches with a 收下 or 丢弃 on its way.
   final _settling = <String>{};
+  /// Pictures of 目标 / 验收标准, read once each from the task board's uploads.
+  late final _images = UploadCache(client, null);
 
   Future<void> _run(Future<Task> Function() call) async {
     final failure = await feed.change(call);
@@ -483,10 +493,29 @@ class _TaskScreenState extends State<TaskScreen> {
       'goal' => ('目标', task.goal, '随便写，支持 Markdown', 'Markdown，格式随意'),
       _ => ('验收标准', task.standard, '写 - [ ] 就是一条能勾的标准', '写成「- [ ] 某件事」就能勾；别的随便写'),
     };
-    final saved = await _sheet<String>((_) => TextSheet(title: label, initial: value, hint: hint, note: note, multiline: field != 'title'));
+    if (field != 'title') return _editPart(task, field, label: label, value: value, hint: hint, note: note);
+    final saved = await _sheet<String>((_) => TextSheet(title: label, initial: value, hint: hint, note: note, multiline: false));
     if (saved == null || saved == value || !mounted) return;
-    if (field == 'title' && saved.trim().isEmpty) return _snack(context, '主题不能空着');
+    if (saved.trim().isEmpty) return _snack(context, '主题不能空着');
     await _run(() => client.updateTask(task.id, field, saved));
+  }
+
+  /// 目标 or 验收标准 with its files, saved from inside the sheet: the files first (the backend refuses one that did not
+  /// upload), then the text. A failure keeps the sheet open with the reason, so nothing reads as saved that was not.
+  Future<void> _editPart(Task task, String field, {required String label, required String value, required String hint, required String note}) async {
+    final filesField = field == 'goal' ? 'goalFiles' : 'standardFiles';
+    final before = field == 'goal' ? task.goalFiles : task.standardFiles;
+    final attachments = Attachments(upload: client.uploadTaskFile, cache: _images, saved: before);
+    await _sheet<String>((_) => TextSheet(title: label, initial: value, hint: hint, note: note, attachments: attachments, attachmentSource: widget.attachmentSource,
+        save: (text) async {
+          final paths = attachments.paths;
+          if (!listEquals(paths, before)) {
+            final failure = await feed.change(() => client.setTaskFiles(task.id, filesField, paths));
+            if (failure != null) return '附件没保存：$failure';
+          }
+          if (text != value) return feed.change(() => client.updateTask(task.id, field, text));
+          return null;
+        }));
   }
 
   Future<void> _status(Task task) async {
@@ -730,16 +759,21 @@ class _TaskScreenState extends State<TaskScreen> {
         ])),
       ],
       _Heading('目标', action: _EditButton(onTap: () => _editText(task, 'goal'))),
-      _Box(child: task.goal.trim().isEmpty ? _Empty('还没写。点「编辑」随便写。') : Answer(text: task.goal, style: soft, gap: 0)),
+      _Box(child: task.goal.trim().isEmpty && task.goalFiles.isEmpty ? _Empty('还没写。点「编辑」随便写，也可以加附件。')
+          : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (task.goal.trim().isNotEmpty) Answer(text: task.goal, style: soft, gap: 0),
+              if (task.goalFiles.isNotEmpty) _PartFiles(key: const ValueKey('files:goal'), paths: task.goalFiles, images: _images),
+            ])),
       _Heading('验收标准${task.all > 0 ? ' ${task.done}/${task.all}' : ''}', action: _EditButton(onTap: () => _editText(task, 'standard'))),
-      _Box(child: task.standard.trim().isEmpty
-          ? _Empty('还没写。点「编辑」随便写。')
+      _Box(child: task.standard.trim().isEmpty && task.standardFiles.isEmpty
+          ? _Empty('还没写。点「编辑」随便写，也可以加附件。')
           : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               for (final part in standardParts(task.standard))
                 part.index < 0
                     ? Answer(text: part.markdown, style: soft, gap: 4)
                     : _CheckRow(key: ValueKey('check:${part.index}'), done: part.done, text: part.text,
                         onTap: () => _run(() => client.checkTask(task.id, part.index, done: !part.done))),
+              if (task.standardFiles.isNotEmpty) _PartFiles(key: const ValueKey('files:standard'), paths: task.standardFiles, images: _images),
             ])),
       _Heading('派发', action: _EditButton(icon: Icons.send_outlined, label: '派发', onTap: () => _dispatch(task))),
       _Box(child: task.dispatches.isEmpty
@@ -1037,25 +1071,45 @@ class _Option extends StatelessWidget {
 }
 
 /// Edits one text: pops with what was typed (保存) or nothing (取消).
+/// A text to write. With [attachments] (which the sheet then owns and disposes) files are added and removed under it;
+/// with [save] it saves from inside: the sheet closes only once that answers null, else it shows the reason and stays.
 class TextSheet extends StatefulWidget {
-  const TextSheet({super.key, required this.title, required this.initial, this.hint = '', this.note = '', this.multiline = true});
+  const TextSheet({super.key, required this.title, required this.initial, this.hint = '', this.note = '', this.multiline = true,
+      this.attachments, this.attachmentSource = pickAttachments, this.save});
   final String title, initial, hint, note;
   final bool multiline;
+  final Attachments? attachments;
+  final AttachmentSource attachmentSource;
+  final Future<String?> Function(String text)? save;
   @override
   State<TextSheet> createState() => _TextSheetState();
 }
 
 class _TextSheetState extends State<TextSheet> {
   late final text = TextEditingController(text: widget.initial);
+  bool saving = false;
+  String? failure;
 
   @override
   void dispose() {
     text.dispose();
+    widget.attachments?.dispose();
     super.dispose();
   }
 
+  Future<void> _save() async {
+    final save = widget.save;
+    if (widget.attachments?.uploading ?? false) return setState(() => failure = '附件还在上传，传完再保存');
+    if (save == null) return Navigator.pop(context, text.text);
+    setState(() { saving = true; failure = null; });
+    final reason = await save(text.text);
+    if (!mounted) return;
+    if (reason == null) return Navigator.pop(context, text.text);
+    setState(() { saving = false; failure = reason; });
+  }
+
   @override
-  Widget build(BuildContext context) => _SheetBody(title: widget.title, action: ('保存', () => Navigator.pop(context, text.text)), children: [
+  Widget build(BuildContext context) => _SheetBody(title: widget.title, action: ('保存', saving ? null : _save), children: [
         TextField(
           controller: text, autofocus: true, minLines: widget.multiline ? 6 : 1, maxLines: widget.multiline ? 12 : 1,
           keyboardType: widget.multiline ? TextInputType.multiline : TextInputType.text,
@@ -1065,7 +1119,28 @@ class _TextSheetState extends State<TextSheet> {
           decoration: InputDecoration(hintText: widget.hint, contentPadding: const EdgeInsets.all(12)),
         ),
         if (widget.note.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(widget.note, style: _small(context))),
+        if (widget.attachments case final attachments?) ListenableBuilder(listenable: attachments, builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (!attachments.isEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: AttachmentRow(attachments: attachments)),
+              TextButton.icon(onPressed: () => showAttachMenu(context, (from) => attachments.add(context, from, widget.attachmentSource)),
+                  icon: const Icon(Icons.attach_file, size: 18), label: const Text('添加附件')),
+            ])),
+        if (failure case final reason?)
+          Padding(padding: const EdgeInsets.only(top: 6), child: Text(reason, key: const ValueKey('sheet-failure'), style: TextStyle(color: context.palette.red, fontSize: 13))),
       ]);
+}
+
+/// A part's files under its text: pictures as thumbnails (tap for full screen), other files as chips that open a preview.
+class _PartFiles extends StatelessWidget {
+  const _PartFiles({super.key, required this.paths, required this.images});
+  final List<String> paths;
+  final UploadCache images;
+  @override
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.only(top: 10), child: Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final path in paths)
+          isImageUpload(path)
+              ? Thumb(path: path, cache: images, size: 72)
+              : FileChip(name: uploadName(path), height: 44, onTap: () => openUpload(context, images.client, null, path)),
+      ]));
 }
 
 /// A search box at the top of a sheet.

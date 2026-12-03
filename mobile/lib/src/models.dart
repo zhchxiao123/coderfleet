@@ -258,6 +258,8 @@ class FilePreview {
   final Uint8List? bytes;
 }
 
+/// Where the backend keeps the files of a task's 目标 / 验收标准 (src/taskboard.ts TASK_UPLOADS).
+const taskUploads = '/taskboard/uploads/';
 bool isImageUpload(String path) => RegExp(r'\.(png|jpe?g|webp|gif)$', caseSensitive: false).hasMatch(path);
 String uploadName(String path) => path.split('/').last.replaceFirst(RegExp(r'^[a-f0-9]{16}[-.]'), '');
 

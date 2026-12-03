@@ -186,12 +186,19 @@ class BackendClient {
 
   /// Where uploads for a message go: a project's (.coderfleet-uploads), or 领航's when [projectId] is null.
   String _uploads(String? projectId) => projectId == null ? 'lead/uploads' : 'projects/${Uri.encodeComponent(projectId)}/uploads';
+  /// Where an uploaded file is read: a file of a task's 目标 / 验收标准 is the task board's, whatever [projectId] says.
+  String _uploadOf(String? projectId, String path) => '${path.startsWith(taskUploads) ? 'taskboard/uploads' : _uploads(projectId)}/${path.split('/').last}';
 
   /// Uploads a file (up to 500 MB) for a message in the project, or to 领航 when [projectId] is null; returns its path.
   /// The file is the request body, sent as it is read.
-  Future<String> upload(String? projectId, String name, Stream<List<int>> data, int size) async {
+  Future<String> upload(String? projectId, String name, Stream<List<int>> data, int size) => _upload(_uploads(projectId), name, data, size);
+
+  /// Uploads a file for a task's 目标 or 验收标准 (kept by the backend until a dispatch hands it to a project); returns its path.
+  Future<String> uploadTaskFile(String name, Stream<List<int>> data, int size) => _upload('taskboard/uploads', name, data, size);
+
+  Future<String> _upload(String route, String name, Stream<List<int>> data, int size) async {
     final base = _base ?? await connect();
-    final request = http.StreamedRequest('POST', Uri.parse('$base/v1/${_uploads(projectId)}').replace(queryParameters: {'name': name}))
+    final request = http.StreamedRequest('POST', Uri.parse('$base/v1/$route').replace(queryParameters: {'name': name}))
       ..headers.addAll(_headers)
       ..headers['Content-Type'] = 'application/octet-stream'
       ..contentLength = size;
@@ -211,19 +218,19 @@ class BackendClient {
 
   /// An uploaded image of the project's, or of 领航's when [projectId] is null.
   Future<List<int>> image(String? projectId, String path) async {
-    final data = asMap(await _call('GET', '${_uploads(projectId)}/${path.split('/').last}', timeout: const Duration(seconds: 60)));
+    final data = asMap(await _call('GET', _uploadOf(projectId, path), timeout: const Duration(seconds: 60)));
     return base64Decode(data['data'] as String? ?? '');
   }
 
   /// A file given with a message (any type, up to 50 MB), whole: to save on the phone. [projectId] null: one given to 领航.
   Future<({String name, Uint8List bytes})> uploadFile(String? projectId, String path) async {
-    final data = asMap(await _call('GET', '${_uploads(projectId)}/${path.split('/').last}', timeout: const Duration(seconds: 300)));
+    final data = asMap(await _call('GET', _uploadOf(projectId, path), timeout: const Duration(seconds: 300)));
     return (name: uploadName(path), bytes: base64Decode(data['data'] as String? ?? ''));
   }
 
   /// What the App's file panel shows of a file given with a message: text (the first 512 KB), an image, or that it is binary.
   Future<FilePreview> uploadPreview(String? projectId, String path) async =>
-      FilePreview.fromJson(asMap(await _call('GET', '${_uploads(projectId)}/${path.split('/').last}?preview=1', timeout: const Duration(seconds: 120))));
+      FilePreview.fromJson(asMap(await _call('GET', '${_uploadOf(projectId, path)}?preview=1', timeout: const Duration(seconds: 120))));
 
   /// What the App's file panel shows of a file the answer of [turnId] offered.
   Future<FilePreview> sentFilePreview(String turnId, String path) async => FilePreview.fromJson(
@@ -291,6 +298,10 @@ class BackendClient {
       Task.fromJson(asMap(await _call('POST', 'taskboard', body: {'title': title, if (project.isNotEmpty) 'project': project})));
 
   Future<Task> task(String id) async => Task.fromJson(asMap(await _call('GET', 'taskboard/$id')));
+
+  /// The files of 目标 (`goalFiles`) or 验收标准 (`standardFiles`), as a whole list of uploaded paths ([uploadTaskFile]).
+  /// The backend refuses a path that did not upload, so the save fails instead of reading as done.
+  Future<Task> setTaskFiles(String id, String field, List<String> paths) async => Task.fromJson(asMap(await _call('PUT', 'taskboard/$id', body: {field: paths})));
 
   /// Changes one of `title`, `goal`, `standard`, `project`, `status` (a [TaskStatus] name).
   Future<Task> updateTask(String id, String field, String value) async => Task.fromJson(asMap(await _call('PUT', 'taskboard/$id', body: {field: value})));
