@@ -403,8 +403,12 @@ function previewProbe() {
     shown.push(level(), img.style.transform);
     buttons.find(button => button.textContent === '还原').click();
     shown.push(level(), img.style.transform);
-    viewer.dialog.querySelector('.lightbox-stage').dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: innerWidth / 2 + 100, clientY: innerHeight / 2, bubbles: true, cancelable: true }));
-    const wheel = img.style.transform;
+    // The pointer 100px right of the stage's middle. Chromium keeps a mouse event's position whole, so with an odd window size it sits up to
+    // half a pixel off the middle: what is checked is where the event really was.
+    const stageEl = viewer.dialog.querySelector('.lightbox-stage'), stageBox = stageEl.getBoundingClientRect();
+    const wheelEvent = new WheelEvent('wheel', { deltaY: -100, clientX: stageBox.left + stageBox.width / 2 + 100, clientY: stageBox.top + stageBox.height / 2, bubbles: true, cancelable: true });
+    stageEl.dispatchEvent(wheelEvent);
+    const wheel = { transform: img.style.transform, dx: wheelEvent.clientX - (stageBox.left + stageBox.width / 2), dy: wheelEvent.clientY - (stageBox.top + stageBox.height / 2) };
     const foot = [...viewer.dialog.querySelectorAll('.lightbox-actions > .btn')].map(button => button.textContent);
     // What is on top at a point: the given element (or something in it), not the viewer under it.
     const onTop = node => { const rect = node.getBoundingClientRect(); return node.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)); };
@@ -455,7 +459,11 @@ test('in a real Chromium: an HTML file\'s preview runs nothing, loads nothing an
     assert.deepEqual(result.viewer.foot, ['复制图片', '保存']);
     // Over the whole App window, not a box in a sheet; the wheel zooms at the pointer (100px right of the middle: the image moves left).
     assert.equal(result.viewer.covers, true);
-    assert.equal(result.viewer.wheel, 'translate(-15px, 0px) scale(1.15)');
+    const moved = /^translate\((\S+)px, (\S+)px\) scale\(1\.15\)$/.exec(result.viewer.wheel.transform);
+    assert.ok(moved, JSON.stringify(result.viewer.wheel));
+    const { dx, dy } = result.viewer.wheel;
+    assert.ok(Math.abs(dx - 100) <= 0.5 && Math.abs(dy) <= 0.5, JSON.stringify(result.viewer.wheel));
+    assert.ok(Math.abs(Number(moved[1]) + 0.15 * dx) < 0.01 && Math.abs(Number(moved[2]) + 0.15 * dy) < 0.01, JSON.stringify(result.viewer.wheel));
     // Its right-click menu and a notice are on top of it, not hidden under it.
     assert.deepEqual(result.viewer.layers, { menu: true, toast: true });
     // The right-click menu: copy what is selected or the whole message; an image itself; a text box and the rest of the page keep the system's.
