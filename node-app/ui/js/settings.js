@@ -13,6 +13,7 @@
     IMAGE_TAG: ['镜像标签', ''],
     IMAGE_SOURCE: ['镜像下载地址', '下载慢时可以换成镜像站的地址'],
     PROJECTS_ROOT: ['新项目放在哪', '新建空仓库或克隆的项目放在这个目录下（后端所在的机器上）'],
+    BUNDLED_SKILLS: ['随 App 带的 skill', '填 on 或 off。on：Claude、Codex 账号开工前装上自带的那套 skill（测试先行、代码复审等），打法会调用它们；off：不装，并清掉装过的，打法照自己的步骤做'],
   };
 
   /** Starts a build, or shows the running one: the build continues in the background either way. */

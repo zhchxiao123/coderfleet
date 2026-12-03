@@ -742,6 +742,16 @@ test('a dispatch picks a 打法: it decides the branch and the independent check
     const turns = (await env.get('conversations/' + branch.conversationId + '/turns')).body;
     assert.deepEqual(turns.map(item => item.role ?? 'author'), ['author', 'review']);
     assert.ok(turns.every(item => !item.checkRound), 'no round of “接着做”');
+    // The skills shipped with the App are in the account's own directory before its turn runs; the reviewer may use one of its own, the format it ends on is ours.
+    const skills = join(env.workspace, 'accounts', 'codex-a', 'skills');
+    assert.ok(existsSync(join(skills, 'tdd', 'SKILL.md')) && existsSync(join(skills, 'code-review', '.coderfleet')));
+    assert.match(turns[1].prompt, /你有做代码复审的 skill 就先用它查一遍[\s\S]*```核对/);
+    // Switched off: the next turn of the account takes them out again.
+    assert.equal((await env.put('settings', { BUNDLED_SKILLS: 'off' })).status, 200);
+    const off = (await env.post('taskboard', { title: '关掉以后', project: 'web', standard: '' })).body.id;
+    await send(off, 'look', 'investigate');
+    assert.ok(!existsSync(join(skills, 'tdd')));
+    await env.put('settings', { BUNDLED_SKILLS: 'on' });
     assert.ok(!reviewed.progress.some(item => /自动让它接着做/.test(item.text)));
 
     // The workspace's own playbook asks for a branch and no check: the work stops for the user with no reviewer's turn.

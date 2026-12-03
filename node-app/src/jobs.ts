@@ -112,6 +112,7 @@ export function preamble(job: Job, continued = false, guide = ''): string {
     (continued ? '从现在起，这件事换到一个独立的工作目录里做：' : '你在一个独立的工作目录里做这件事：') + job.directory + '（git 分支 ' + job.branch + '，从 ' + ROOT + ' 现在的提交分出来）。',
     ...(continued ? ['- 前面对话里说过的需求和定下的做法都算数。'] : []),
     ...(job.dirtyAtStart ? ['- ' + ROOT + ' 里还没提交的改动不在这个目录里；这件事要用到它们的话，先告诉我。'] : []),
+    ...(job.base ? ['- 起点提交是 ' + job.base + '：全部改动就是 `git diff ' + job.base + '`，自查和复审都以它为固定点。'] : []),
     '- 只改这个目录里的文件；不要改 ' + ROOT + ' 下的其他位置，不要切换分支，不要合并或推送。',
     '- 这个目录是新建的，依赖还没有装；要跑测试就先自己装。',
     '- 能自己决定的不要问我，直接决定，最后说明你定了什么、哪些没有验证。',
@@ -187,6 +188,7 @@ export function reviewPrompt(job: Job, task: string, items: readonly Criterion[]
     '你是独立复审人，没有参与前面的实现：作者说的不算证据，改动自己看，测试自己跑。',
     '- 全部改动是 `git diff ' + job.base + '`（包含还没提交的）；新建的文件用 `git status --short` 找。',
     '- 只读：不要修改、创建或删除任何文件，不要提交。可以运行测试来验证。',
+    HOW_TO_REVIEW,
     '- 下面是任务「' + (job.task?.title ?? job.title) + '」的验收标准（作者已勾的标着 [已勾]）。逐条核对：看改动，必要时自己跑一遍，不要只信作者的说法。',
     '- 另外只找真问题：会出错的、漏掉的情况、和周围代码明显不一致的。不照顾作者的面子，也不为了显得严格而挑毛病；不挑风格，不提可有可无的建议。',
     '- 按原来的顺序每条写一行，放进下面这样的代码块：确实做到的写 `- [x] 第 N 条 —— 你核对到的证据`，没做到的写 `- [ ] 第 N 条 —— 差在哪`。条数和顺序都不要变。',
@@ -197,6 +199,7 @@ export function reviewPrompt(job: Job, task: string, items: readonly Criterion[]
     '你是独立复审人，没有参与前面的实现：作者说的不算证据，改动自己看，测试自己跑。',
     '- 全部改动是 `git diff ' + job.base + '`（包含还没提交的）；新建的文件用 `git status --short` 找。',
     '- 只读：不要修改、创建或删除任何文件，不要提交。可以运行测试来验证。',
+    HOW_TO_REVIEW,
     '- 下面是这件事「做完的标准」和它自己给的证据。逐条核对：看改动，必要时自己跑一遍，不要只信它的说法。',
     '- 另外只找真问题：会出错的、漏掉的情况、和周围代码明显不一致的。不照顾作者的面子，也不为了显得严格而挑毛病；不挑风格，不提可有可无的建议。',
     '- 把标准原样抄成下面的代码块：确实做到的写 `- [x] 标准 —— 你核对到的证据`，没做到的写 `- [ ] 标准 —— 差在哪`。',
@@ -213,6 +216,9 @@ export function reviewPrompt(job: Job, task: string, items: readonly Criterion[]
     '----', review, '----',
   ].join('\n');
 }
+
+/** How a reviewer may go about it: with a review skill of its own when it has one; what it writes at the end stays the format below. */
+const HOW_TO_REVIEW = '- 你有做代码复审的 skill 就先用它查一遍，固定点用上面那个起点提交，需求就是下面的标准；没有就自己逐条查。不管用什么方法，最后都按下面的格式写。';
 
 /** The reviewer's verdict: its verdict line, and no criterion it left unmet; `unclear` when it gave no line. */
 export function reviewVerdict(answer: string): 'pass' | 'changes' | 'unclear' {

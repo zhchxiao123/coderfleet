@@ -25,6 +25,7 @@ import { label as ruleLabel, nextAfter, parseRule, ScheduleError, Schedules, typ
 import { ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
 import { playbooks, playbookSays, playbookSource } from './playbooks.js';
+import { SKILL_TYPES, syncSkills } from './skills.js';
 import { applyLine, briefFor, briefIsGoal, reviewItems, taskReviewFeedback, dispatchOfPrompt, checklist, lineWords, projectSummary, readReports, snapshot, standOf, turnOf, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile, type Preview } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
@@ -460,6 +461,12 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const dispatch = task && task.dispatches.find(item => item.id === job.task?.dispatch);
     return task && dispatch?.state === 'running' ? { task, dispatch } : undefined;
   };
+  /** 随 App 带的 skill, as the setting says now, in the account a turn is about to run on. Never fails the turn. */
+  const bundledSkills = (target: WorkspaceProject): void => {
+    if (!SKILL_TYPES.has(target.account.type)) return;
+    try { syncSkills(join(template, 'skills'), join(workspace, 'accounts', target.account.name), readSettings(workspace).BUNDLED_SKILLS !== 'off'); }
+    catch (error) { console.error('Bundled skills not put into account', target.account.name + ':', message(error)); }
+  };
   const channelRoot = (): string => containerPath('').replace(/\/$/, '');
   /** What the first turn of task-held branch work is told after the facts of its directory. */
   const TASK_HELD = '做完的标准是任务的验收标准，它在任务面板上维护，只有这一份：不要在回复里另写一份标准。怎么做、怎么交回，照下面交代末尾说的那份规矩。';
@@ -684,6 +691,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const target = conversationProject(conversation);
     try { await assertContainer(config.dockerPath, target); }
     catch (error) { throw new HttpError(409, message(error)); }
+    bundledSkills(target);
     // Re-read after the await: the check and the save below run without yielding.
     const turns = turnsOf(conversation.id);
     // A job's turns run in its worktree, without asking for each tool. Once it is closed the
