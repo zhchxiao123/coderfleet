@@ -1137,7 +1137,11 @@ img.qr { width: 240px; height: 240px; image-rendering: pixelated; border-radius:
   display: grid; place-items: center; transition: background 0.12s, color 0.12s;
 }
 .rail-btn:hover { background: var(--hover); color: var(--text); }
-.rail-btn.on { background: color-mix(in srgb, var(--chrome) 90%, var(--text)); color: var(--text); }
+/* The page you are on: accent colour, a light fill inside the icon and a bar at the rail's left edge. */
+.rail-btn.on { color: var(--accent); }
+.rail-btn.on:hover { color: var(--accent); }
+.rail-btn.on::before { content: ""; position: absolute; left: -8px; top: 9px; bottom: 9px; width: 3px; border-radius: 2px; background: var(--accent); }
+.rail-btn.on svg .f, .rail-btn.lead svg .f { fill: currentColor; fill-opacity: 0.16; }
 .rail-btn .dot { position: absolute; top: 5px; right: 5px; }
 .rail-btn.lead { color: var(--accent); }
 .rail-btn.lead:hover, .rail-btn.lead.on { color: var(--accent); }

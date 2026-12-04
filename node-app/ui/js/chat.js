@@ -460,7 +460,7 @@
       body(turn),
       turnActions(turn),
       turn.permission ? approvalCard(turn) : null,
-      turn.permission && watched(turn) ? h('div.turn-note', CF.icon('spark', 12), '领航在看这件事；你直接定也行，先到的算数。') : null,
+      turn.permission && watched(turn) ? h('div.turn-note', CF.icon('lead', 12), '领航在看这件事；你直接定也行，先到的算数。') : null,
       isActive(turn) && !turn.permission ? h('div.running-status', h('span.orb'), h('span.shimmer', { dataset: { text: STATUS[turn.status] } }, STATUS[turn.status])) : null,
       turn.status === 'cancelled' ? h('div.turn-note', CF.icon('square', 12), '已中断') : null,
       turn.status === 'queued' ? h('div.turn-note', CF.icon('dash', 12), '在原服务里排队，还没有运行') : null,
@@ -762,7 +762,7 @@
         followButton.hidden = !(record && CF.state.lead?.enabled && CF.state.lead.configured);
         followButton.classList.toggle('on', Boolean(record?.lead));
         followButton.title = record?.lead ? '这个对话停下来等人的时候，先由领航来定。点一下改成我自己来' : '这个对话只找你。点一下交给领航来跟';
-        followButton.replaceChildren(CF.icon('spark', 13), record?.lead ? '领航在跟' : '我自己来');
+        followButton.replaceChildren(CF.icon('lead', 13), record?.lead ? '领航在跟' : '我自己来');
         // `account` empty: the project no longer holds the account this conversation used.
         // (A backend from before projects held several accounts does not say; there the types are compared.)
         current.readOnly = Boolean(record && info && (record.account === undefined ? record.type && record.type !== info.type : !record.account && record.type));
