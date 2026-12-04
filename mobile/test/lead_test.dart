@@ -16,6 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_backend.dart';
 import 'test_app.dart';
+import 'package:coderfleet_mobile/src/clock.dart';
 
 /// The app with 领航 seeded, on its page; a tall screen so the whole thread is laid out.
 /// [prepare] changes the seeded state before the app first reads it.
@@ -661,7 +662,7 @@ void main() {
       final login = named['login']!;
       // A line from before short names: the whole task kept as the conversation's name.
       backend.leadItems.add({'id': 'd9', 'type': 'did', 'action': 'start', 'conversationId': login['id'], 'conversation': task, 'projectId': login['projectId'], 'turnId': 't9',
-        'at': DateTime.now().toUtc().toIso8601String(), 'asked': '', 'said': task, 'reason': '只要方案', 'undo': '', 'undone': false,
+        'at': currentTime().toUtc().toIso8601String(), 'asked': '', 'said': task, 'reason': '只要方案', 'undo': '', 'undone': false,
         'evidence': <Map<String, dynamic>>[], 'attachments': ['/lead/uploads/00000000000ca1b2-run-events.md']});
     });
     final row = find.byKey(const ValueKey('d9'));
@@ -1367,7 +1368,7 @@ void main() {
   });
 
   testWidgets('今天替你办了 N 件 · 交给你 M 件 counts today\'s only and opens the day\'s ledger: the counts, what was done, the latest few and the rules', (tester) async {
-    final now = DateTime.now().toUtc().toIso8601String();
+    final now = currentTime().toUtc().toIso8601String();
     await openLead(tester, prepare: (backend, named) {
       final docs = named['docs']!, login = named['login']!;
       Map<String, dynamic> about(Map<String, dynamic> conversation, [String? at]) =>
@@ -1624,7 +1625,7 @@ void main() {
   testWidgets('a task handed back shows in 领航 as the start of its result and opens the task', (tester) async {
     await openLead(tester, prepare: (backend, _) {
       final task = backend.addTask('只读调研 Orca', status: 'done', goal: '看看 Orca 能借鉴什么。', standard: '- [x] 结论写清');
-      backend.leadItems.add({'id': 'dv1', 'type': 'delivered', 'at': DateTime.now().toUtc().toIso8601String(), 'taskId': task['id'], 'task': '只读调研 Orca', 'by': 'codex-2',
+      backend.leadItems.add({'id': 'dv1', 'type': 'delivered', 'at': currentTime().toUtc().toIso8601String(), 'taskId': task['id'], 'task': '只读调研 Orca', 'by': 'codex-2',
         'text': '**结论**：不用改代码。\n\n没有改动，不用合并：分支已删掉'});
     });
     expect(find.text('任务「只读调研 Orca」'), findsOneWidget);

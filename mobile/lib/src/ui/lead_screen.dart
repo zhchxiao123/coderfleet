@@ -26,6 +26,7 @@ import 'chat_screen.dart';
 import 'theme.dart';
 import 'tasks_screen.dart' show TaskPage;
 import 'turn_view.dart';
+import '../clock.dart';
 
 /// Answers a card's server checks by these exact words (node-app/src/lead.ts).
 const leadAllow = '批准', leadDeny = '拒绝', leadAccept = '收下并合并', leadRetry = '让它重试', leadMine = '我去看';
@@ -110,7 +111,7 @@ String leadTally(Iterable<LeadItem> list) {
 /// Today's ledger, as the desktop's `ledger`: what 领航 settled itself today (not a conversation it opened, not what was taken back),
 /// what it handed to the user today (not a card answered in the conversation itself), and how many cards wait now.
 ({List<LeadItem> done, List<LeadItem> asked, int waiting}) leadLedger(LeadView view, {DateTime? now}) {
-  final day = (now ?? DateTime.now()).toLocal();
+  final day = (now ?? currentTime()).toLocal();
   bool today(LeadItem item) { final at = item.at?.toLocal(); return at != null && at.year == day.year && at.month == day.month && at.day == day.day; }
   final items = view.items.where(today);
   return (

@@ -42,6 +42,8 @@ SHOTS=/tmp/shots flutter test test/screenshots_test.dart   # 渲染主要页面�
 TASK_SHOTS=/tmp/shots flutter test test/tasks_screenshots_test.dart   # 渲染任务页截图（不设就跳过）
 ```
 
+测试一律跑在当天中午（`test/flutter_test_config.dart`），不管几点跑都不会碰上过了零点「今天」变「昨天」。App 和测试里取当前时间都用 `currentTime()`（`lib/src/clock.dart`），不要直接写 `DateTime.now()`。
+
 在 Mac 上：
 
 ```bash

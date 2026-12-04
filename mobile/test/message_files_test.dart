@@ -16,6 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_backend.dart';
 import 'test_app.dart';
+import 'package:coderfleet_mobile/src/clock.dart';
 
 const notes = '/workspace/.coderfleet-uploads/0123456789abcdef-说明.txt';
 const shot = '/workspace/.coderfleet-uploads/0123456789abcdee-截图.png';
@@ -149,7 +150,7 @@ void main() {
     final backend = FakeBackend()..seedLead();
     backend.uploads[notes] = base64Encode(utf8.encode('需求：改登录页'));
     backend.sentFiles['out/page.html'] = utf8.encode(page);
-    backend.leadItems.add({'id': 's9', 'type': 'seen', 'at': DateTime.now().toUtc().toIso8601String(), 'conversationId': 'c9', 'conversation': '出报告',
+    backend.leadItems.add({'id': 's9', 'type': 'seen', 'at': currentTime().toUtc().toIso8601String(), 'conversationId': 'c9', 'conversation': '出报告',
       'projectId': 'coderfleet', 'turnId': 't9', 'files': ['.coderfleet-uploads/0123456789abcdef-说明.txt', 'out/page.html']});
     final client = BackendClient(Profile(id: 'p1', name: '本机', token: backend.token, addresses: [profile.address]), client: backend.client);
     final feed = ConversationFeed(client);

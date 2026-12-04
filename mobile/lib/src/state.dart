@@ -12,6 +12,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'backend.dart';
 import 'models.dart';
+import 'clock.dart';
 
 abstract class ProfileStore {
   Future<({List<Profile> profiles, String current})> load();
@@ -221,9 +222,9 @@ class ConversationFeed extends Feed {
   @override
   Future<void> step() async {
     // Project states (container running or not) change rarely; refresh them at most every 20 s.
-    if (DateTime.now().difference(_projectsAt) > const Duration(seconds: 20)) {
+    if (currentTime().difference(_projectsAt) > const Duration(seconds: 20)) {
       projects = await client.projects();
-      _projectsAt = DateTime.now();
+      _projectsAt = currentTime();
       if (loaded) notifyListeners();
     }
     final limit = _limit, query = this.query;
@@ -265,7 +266,7 @@ class ConversationFeed extends Feed {
 
   Future<void> refreshProjects() async {
     projects = await client.projects();
-    _projectsAt = DateTime.now();
+    _projectsAt = currentTime();
     notifyListeners();
   }
 

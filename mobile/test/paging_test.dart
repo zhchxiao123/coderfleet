@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_backend.dart';
 import 'test_app.dart';
+import 'package:coderfleet_mobile/src/clock.dart';
 
 List<String> _asked(FakeBackend backend, String path) =>
     [for (final item in backend.queries) if (item.path == '/v1/$path') item.query];
@@ -12,7 +13,7 @@ List<String> _asked(FakeBackend backend, String path) =>
 void main() {
   testWidgets('the list shows the latest page, more at its end, and searches on the backend', (tester) async {
     final backend = FakeBackend();
-    final now = DateTime.now();
+    final now = currentTime();
     // 第 1 条 is the newest, 第 70 条 the oldest.
     for (var index = 70; index >= 1; index--) {
       backend.conversation(index == 66 ? 'reminis-app' : 'coderfleet', '第 $index 条', updatedAt: now.subtract(Duration(minutes: index)));

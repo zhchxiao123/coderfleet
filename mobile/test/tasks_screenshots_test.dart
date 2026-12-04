@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_backend.dart';
 import 'test_app.dart';
+import 'package:coderfleet_mobile/src/clock.dart';
 
 final out = Platform.environment['TASK_SHOTS'];
 
@@ -101,7 +102,7 @@ void main() {
       tester.view.physicalSize = Size(width * 3.0, 2532);
       tester.view.devicePixelRatio = 3;
       addTearDown(tester.view.reset);
-      final now = DateTime.now();
+      final now = currentTime();
       final backend = FakeBackend()..seedTasks();
       backend.addTask('这是一个特别特别长的任务主题，用来看列表里的建于时间和进度会不会被挤掉或者换行，再长一点', status: 'doing', at: now.subtract(const Duration(minutes: 1)));
       backend.addTask('今年一月一日建的任务', status: 'doing', at: DateTime(now.year, 1, 1, 10));

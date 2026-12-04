@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:coderfleet_mobile/src/clock.dart';
 
 /// A 1×1 PNG, for a tool that returned an image.
 const tinyPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -82,7 +83,7 @@ class FakeBackend {
 
   Map<String, dynamic> conversation(String projectId, String name, {String status = 'done', bool attention = false, DateTime? updatedAt}) {
     final item = <String, dynamic>{'id': _id(), 'projectId': projectId, 'name': name, 'status': status, 'attention': attention,
-      'updatedAt': (updatedAt ?? DateTime.now()).toUtc().toIso8601String(), 'turns': 0};
+      'updatedAt': (updatedAt ?? currentTime()).toUtc().toIso8601String(), 'turns': 0};
     conversations.insert(0, item);
     turns[item['id'] as String] = [];
     _touch();
@@ -130,7 +131,7 @@ class FakeBackend {
   Map<String, dynamic> _start(String conversationId, String prompt, List<String> images, [String model = '', String? sentAt]) {
     // Like the backend: a turn keeps when it was sent.
     final turn = addTurn(conversationId, {'prompt': prompt, 'images': images, 'requestedModel': model, 'status': 'running', 'controlReady': true,
-      'createdAt': DateTime.now().toUtc().toIso8601String(), 'sentAt': ?sentAt,
+      'createdAt': currentTime().toUtc().toIso8601String(), 'sentAt': ?sentAt,
       'capabilities': projects.first['id'] == conversations.firstWhere((item) => item['id'] == conversationId)['projectId'] ? ['approval', 'interrupt', 'message'] : ['interrupt']});
     pending[turn['id'] as String] = 12;
     return turn;
@@ -210,11 +211,11 @@ class FakeBackend {
           return _json({'delivered': 'turn', 'turn': turn});
         }
         if ((running['capabilities'] as List).contains('message')) {
-          (running['blocks'] as List).add({'kind': 'user', 'text': prompt, 'images': images, 'at': DateTime.now().toUtc().toIso8601String()});
+          (running['blocks'] as List).add({'kind': 'user', 'text': prompt, 'images': images, 'at': currentTime().toUtc().toIso8601String()});
           _touch();
           return _json({'delivered': 'message'});
         }
-        final item = {'id': _id(), 'text': prompt, 'images': images, 'createdAt': DateTime.now().toUtc().toIso8601String()};
+        final item = {'id': _id(), 'text': prompt, 'images': images, 'createdAt': currentTime().toUtc().toIso8601String()};
         (followUps[id] ??= []).add(item);
         _touch();
         return _json({'delivered': 'queued', 'followUp': item});
@@ -290,7 +291,7 @@ class FakeBackend {
         // Like the backend: only files uploaded to 领航 go with its messages.
         if (files.any((path) => !uploads.containsKey(path) || !path.startsWith('/lead/uploads/'))) return _json({'error': '附件不在领航里'}, 400);
         if ('${body['text']}'.trim().isEmpty && files.isEmpty) return _json({'error': '写点什么再发'}, 409);
-        final item = {'id': _id(), 'at': DateTime.now().toUtc().toIso8601String(), 'type': 'user', 'text': '${body['text']}'.trim(), if (files.isNotEmpty) 'attachments': files};
+        final item = {'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'user', 'text': '${body['text']}'.trim(), if (files.isNotEmpty) 'attachments': files};
         leadItems.add(item);
         _touch();
         return _json({'item': item});
@@ -312,10 +313,10 @@ class FakeBackend {
         // Like the backend: the rule is recorded only with 批准 on an approval card that has one, and a note says so.
         final rule = body['rule'] == true ? ask['rule'] as String? ?? '' : '';
         if (body['rule'] == true && (ask['kind'] != 'approval' || answer != '批准' || rule.isEmpty)) return _json({'error': '只有批准这个操作的时候，才能把它记成以后直接批的规矩'}, 409);
-        ask['resolved'] = {'answer': answers == null ? answer : answers.values.join('；'), 'by': 'user', 'at': DateTime.now().toUtc().toIso8601String(), if (follow) 'follow': true};
+        ask['resolved'] = {'answer': answers == null ? answer : answers.values.join('；'), 'by': 'user', 'at': currentTime().toUtc().toIso8601String(), if (follow) 'follow': true};
         if (rule.isNotEmpty) {
           (lead!['rules'] as List).add({'id': _id(), 'text': rule});
-          leadItems.add({'id': _id(), 'at': DateTime.now().toUtc().toIso8601String(), 'type': 'note', 'text': '记下了一条规矩：$rule'});
+          leadItems.add({'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'note', 'text': '记下了一条规矩：$rule'});
         }
         // Like the backend's list: a conversation waits while a card of its own does, or once the user said 我去看
         // (until it is dealt with there, see [settleThere]); answered otherwise, it goes on.
@@ -374,7 +375,7 @@ class FakeBackend {
         final name = switch (target['kind']) { 'lead' => '领航', 'account' => '${target['account']}', _ => '会话' };
         final playbook = playbooks.where((item) => item['id'] == body['playbook']).firstOrNull;
         final branch = playbook?['branch'] == true && target['kind'] != 'lead';
-        (task['dispatches'] as List).add({'id': _id(), 'target': target, 'name': name, 'brief': body['brief'], 'state': 'running', 'at': DateTime.now().toUtc().toIso8601String(),
+        (task['dispatches'] as List).add({'id': _id(), 'target': target, 'name': name, 'brief': body['brief'], 'state': 'running', 'at': currentTime().toUtc().toIso8601String(),
           if (playbook != null) 'playbook': {'id': playbook['id'], 'name': playbook['name']},
           if (branch) 'branch': true,
           if (branch) 'job': {'state': 'working', 'phase': '', 'review': '', 'reason': '', 'accepting': false, 'branch': 'cf/task-$id'}});
@@ -385,7 +386,7 @@ class FakeBackend {
       case ('POST', ['taskboard', final id, 'dispatches', final dispatch, 'recall']) when tasks != null:
         final task = _task(id)!;
         (task['dispatches'] as List).cast<Map<String, dynamic>>().firstWhere((item) => item['id'] == dispatch)
-          ..['state'] = 'recalled'..['back'] = DateTime.now().toUtc().toIso8601String();
+          ..['state'] = 'recalled'..['back'] = currentTime().toUtc().toIso8601String();
         _settleTask(task);
         _logTask(task, '收回了');
         return _json(_taskView(task));
@@ -406,7 +407,7 @@ class FakeBackend {
         item
           ..['state'] = accept || kept.isNotEmpty ? 'returned' : 'recalled'
           ..['result'] = kept.isEmpty ? words : '$kept\n\n${accept ? words : '没有合并：$words'}'
-          ..['back'] = DateTime.now().toUtc().toIso8601String();
+          ..['back'] = currentTime().toUtc().toIso8601String();
         (item['job'] as Map)['state'] = accept ? 'accepted' : 'discarded';
         item.remove('stand');
         _settleTask(task);
@@ -468,7 +469,7 @@ class FakeBackend {
         final run = body['run'];
         if (run != lead!['run']) return _json({'stopped': false});
         lead!.addAll({'run': null, 'working': null, 'draft': '', 'step': ''});
-        leadItems.add({'id': _id(), 'at': DateTime.now().toUtc().toIso8601String(), 'type': 'note', 'text': '已停止'});
+        leadItems.add({'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'note', 'text': '已停止'});
         _touch();
         return _json({'stopped': true});
     }
@@ -529,7 +530,7 @@ class FakeBackend {
   }
 
   void _logTask(Map<String, dynamic> task, String what, {String by = '你'}) {
-    final at = DateTime.now().toUtc().toIso8601String();
+    final at = currentTime().toUtc().toIso8601String();
     task['updatedAt'] = at;
     (task['log'] as List).add({'at': at, 'by': by, 'what': what});
   }
@@ -537,7 +538,7 @@ class FakeBackend {
   /// A task as the backend keeps it; [at] is when it was last changed.
   Map<String, dynamic> addTask(String title, {String project = '', String status = 'todo', String goal = '', String standard = '- [ ] 相关测试都跑过\n- [ ] 桌面端、手机端都看过',
       List<Map<String, dynamic>> dispatches = const [], List<Map<String, dynamic>> progress = const [], DateTime? at, String? source}) {
-    final time = (at ?? DateTime.now()).toUtc().toIso8601String();
+    final time = (at ?? currentTime()).toUtc().toIso8601String();
     final task = <String, dynamic>{'id': _id(), 'title': title, 'project': project, 'status': status, 'goal': goal, 'standard': standard,
       'dispatches': [...dispatches], 'progress': [...progress], 'source': ?source, 'createdAt': time, 'updatedAt': time,
       'log': [{'at': time, 'by': source == 'lead' ? '领航' : source == 'schedule' ? '定时' : '你', 'what': '建了任务'}]};
@@ -548,7 +549,7 @@ class FakeBackend {
   /// The board from the approved prototype: tasks in each of the three statuses, 定时 runs, dispatches (one branch dispatch
   /// handed back and waiting for 收下 or 丢弃), reports.
   void seedTasks() {
-    final now = DateTime.now();
+    final now = currentTime();
     String ago(Duration duration) => now.subtract(duration).toUtc().toIso8601String();
     tasks = [];
     taskTargets = {
@@ -623,7 +624,7 @@ class FakeBackend {
   /// every project has an account to dispatch to.
   void seedManyProjects() {
     seedTasks();
-    final now = DateTime.now();
+    final now = currentTime();
     const named = ['byclaw-harness', 'deepseek-harness', 'littlewhen', 'ByClaw-docs', 'byai-service', 'hobby-site', 'x', 'ui', 'api', 'ops',
       'a-very-long-project-name-for-the-internal-quarterly-reporting-dashboard', 'family-photos-archive-2019-to-2026-with-the-old-nas-backup',
       'muse', 'rea', 'eink', 'bengyixia', 'dsh-devflow-plugins', 'by-framework-java', 'by-framework-ts', 'opensandbox'];
@@ -654,7 +655,7 @@ class FakeBackend {
   /// 领航 on, following two projects: its thread holds the user's words, its answers, what it settled and one card of each kind.
   /// Returns the conversations it names, by a short key.
   Map<String, Map<String, dynamic>> seedLead() {
-    final now = DateTime.now();
+    final now = currentTime();
     final login = conversation('reminis-app', '修登录页', status: 'running', updatedAt: now.subtract(const Duration(minutes: 2)));
     final port = conversation('coderfleet', '端口读环境变量', attention: true, updatedAt: now.subtract(const Duration(minutes: 1)));
     final docs = conversation('coderfleet', '补文档', status: 'failed', updatedAt: now.subtract(const Duration(minutes: 30)));
@@ -701,7 +702,7 @@ class FakeBackend {
 
   /// A realistic demo: a finished answer with Markdown and tools, and one waiting for approval.
   void seedDemo() {
-    final now = DateTime.now();
+    final now = currentTime();
     final fix = conversation('coderfleet', '请帮我梳理一下服务启动流程', attention: true, updatedAt: now.subtract(const Duration(minutes: 3)));
     addTurn(fix['id'] as String, {
       'prompt': '请帮我梳理一下服务启动流程', 'type': 'claude', 'sessionId': 'session-1', 'conversationId': fix['id'],
@@ -749,7 +750,7 @@ class FakeBackend {
 
   /// Branch work held to a task (its turns carry `task`), and an older job's conversation that wrote its own ```标准 block.
   ({String task, String held, String old}) seedTaskHeldWork() {
-    final now = DateTime.now();
+    final now = currentTime();
     String ago(int minutes) => now.subtract(Duration(minutes: minutes)).toUtc().toIso8601String();
     final task = addTask('导出按钮支持 CSV', project: 'coderfleet', status: 'doing', goal: '列表页能一键导出 CSV。',
         standard: '- [x] 导出的文件能用 Excel 打开\n- [x] 中文不乱码\n- [ ] 手机端也能导出', at: now.subtract(const Duration(minutes: 30)));

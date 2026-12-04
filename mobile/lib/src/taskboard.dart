@@ -2,6 +2,7 @@
 // and the rules the phone shows them by — statuses, groups, counts, the checklist lines of 验收标准.
 // Kept in one place so the list and the detail agree.
 import 'models.dart';
+import 'clock.dart';
 
 String _text(Object? value) => value is String ? value : '';
 int _int(Object? value) => value is num ? value.round() : 0;
@@ -378,7 +379,7 @@ String plainLines(String markdown) => markdown.split('\n').map(_plainLine).where
 /// 「建于」 on a list card, the same rule as the desktop's: today the time, this year the month and day,
 /// earlier the year too. Always the task's createdAt, never when it last changed.
 String createdLabel(DateTime createdAt, {DateTime? now}) {
-  final at = createdAt.toLocal(), today = (now ?? DateTime.now()).toLocal();
+  final at = createdAt.toLocal(), today = (now ?? currentTime()).toLocal();
   String two(int value) => value.toString().padLeft(2, '0');
   if (at.year == today.year && at.month == today.month && at.day == today.day) return '建于 ${two(at.hour)}:${two(at.minute)}';
   if (at.year == today.year) return '建于 ${at.month}月${at.day}日';

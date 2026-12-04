@@ -3,6 +3,7 @@
 // flutter_markdown_plus builds on this library; one Material keeps one theme.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../clock.dart';
 
 class Palette extends ThemeExtension<Palette> {
   const Palette({
@@ -91,7 +92,7 @@ void showMessage(BuildContext context, String text) {
 
 /// "刚刚", "5 分钟前", "昨天", "11月3日".
 String relativeTime(DateTime time, {DateTime? now}) {
-  final current = now ?? DateTime.now();
+  final current = now ?? currentTime();
   final diff = current.difference(time);
   if (diff.inMinutes < 1) return '刚刚';
   if (diff.inHours < 1) return '${diff.inMinutes} 分钟前';
