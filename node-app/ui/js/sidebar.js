@@ -190,16 +190,17 @@
   // 消息: what was said in conversations that matches the search (GET search, the same call the phone makes),
   // below the conversations whose names match. Asked once typing pauses; each page is the next conversations.
   const SEARCH_PAUSE = 250;
-  let found = { key: '', results: [], next: '', indexing: null, error: '', loading: false, paged: false };
+  const fresh = (key = '', loading = false) => ({ key, results: [], next: '', indexing: null, error: '', loading, paged: false });
+  let found = fresh();
   let searchTimer = 0;
   const searchKey = filter => filter + '\0' + (project() || '');
-  /** Asks the backend for the messages matching `filter` (again, or the next page with `more`). */
-  function searchMessages(filter, more = false, again = false) {
+  /** Asks the backend for the messages matching `filter`: `more` the next page, `again` the first page once more. */
+  function searchMessages(filter, { more = false, again = false } = {}) {
     clearTimeout(searchTimer);
     const key = searchKey(filter);
-    if (!filter) { found = { key: '', results: [], next: '', indexing: null, error: '', loading: false, paged: false }; return; }
+    if (!filter) { found = fresh(); return; }
     if (!more && !again && found.key === key) return;
-    if (!more && found.key !== key) found = { key, results: [], next: '', indexing: null, error: '', loading: true, paged: false };
+    if (!more && found.key !== key) found = fresh(key, true);
     if (more) found.paged = true;
     searchTimer = setTimeout(async () => {
       const scope = project();
@@ -214,7 +215,7 @@
         : { key, results: more ? [...found.results, ...answer.results] : answer.results, next: answer.next, indexing: answer.indexing || null, error: '', loading: false, paged: found.paged };
       CF.app.rerender();
       // While history is still being read, ask again a little later: more may be found (not once more pages were asked for).
-      if (!error && answer.indexing && !more) searchTimer = setTimeout(() => { if (found.key === key && !found.paged) searchMessages(filter, false, true); }, 3000);
+      if (!error && answer.indexing && !more) searchTimer = setTimeout(() => { if (found.key === key && !found.paged) searchMessages(filter, { again: true }); }, 3000);
     }, more ? 0 : SEARCH_PAUSE);
   }
 
@@ -248,7 +249,7 @@
       : indexing ? h('div.sidebar-empty.small', '还在整理历史消息（' + indexing.done + '/' + indexing.total + '），结果可能不全。')
         : !results.length ? h('div.sidebar-empty.small', loading ? '正在搜消息…' : '没有匹配的消息。') : null;
     return section('messages', '消息', results.length ? results : null, () => h('div.conv-rows', note, results.map(messageRow),
-      next ? h('button.conv-more', { disabled: loading, on: { click: () => searchMessages(filter, true) } }, loading ? '正在加载…' : '再看更多') : null), false);
+      next ? h('button.conv-more', { disabled: loading, on: { click: () => searchMessages(filter, { more: true }) } }, loading ? '正在加载…' : '再看更多') : null), false);
   }
 
   /** The list under the project line. `filter` is the search text, lower-cased: while searching nothing is folded or cut short. */

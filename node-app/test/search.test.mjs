@@ -75,6 +75,7 @@ test('full-text search: history, scope, short words, code, paging, the phone, li
       created: '2026-11-09T08:00:00+00:00', execution_backend: 'sdk', node: { launchedAt: '2026-11-09T08:00:00Z', checkRound: 1 },
     }));
     writeFileSync(join(env.workspace, 'tasks', 't8.log'), '');
+    seed(env.workspace, env.project, { id: 'c7', name: '两边都有' }, [{ id: 't9', prompt: '查一下 zeta', log: said('zeta 查好了') }]);
     await env.restart();
     assert.equal((await env.del('conversations/c4')).status, 200);
 
@@ -93,6 +94,11 @@ test('full-text search: history, scope, short words, code, paging, the phone, li
     assert.deepEqual((await search(env, { q: 'DOCKER Compose' })).body.results.map(item => item.turnId), ['t2']);
     const effect = await search(env, { q: 'Effect' });
     assert.equal(effect.body.results[0].role, 'assistant');
+    // A word in both the user's message and the answer of one turn: the answer, the later of the two, is shown.
+    const both = await search(env, { q: '登录 超时' });
+    assert.equal(both.body.results[0].role, 'user', 'only the user said both words');
+    const zeta = (await search(env, { q: 'zeta' })).body.results;
+    assert.deepEqual(zeta.map(item => [item.conversationId, item.role, item.hits]), [['c7', 'assistant', 2]]);
     assert.deepEqual(ids(await search(env, { q: 'a.b_c' })), ['c1']);
     assert.deepEqual(ids(await search(env, { q: '100%' })), ['c1'], 'LIKE wildcards are literal');
     assert.deepEqual(ids(await search(env, { q: '1%' })), [], '…also in short words');

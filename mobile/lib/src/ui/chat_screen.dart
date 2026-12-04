@@ -133,7 +133,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// a screen at a time while it is not built yet (the list builds only what is near the view).
   Future<void> _reveal(String turnId) async {
     final feed = chat;
-    if (feed == null || !await feed.reveal(turnId) || !mounted) return;
+    if (feed == null) return;
+    final held = await feed.reveal(turnId);
+    if (!mounted) return;
+    // Not passed over in silence: the conversation opens at its end, and says why.
+    if (!held) return showMessage(context, '没找到搜到的那一轮，可能已经不在这个对话里');
     setState(() => found = turnId);
     for (var tries = 0; tries < 80 && mounted; tries++) {
       await WidgetsBinding.instance.endOfFrame;

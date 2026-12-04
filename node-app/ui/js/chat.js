@@ -919,8 +919,10 @@
       current.keepUp = () => { if (following && !gliding) glide(); markEnd(); };
       const revealHit = () => {
         const id = current.reveal;
-        const target = id && nodes.get(id)?.node;
-        if (!target) return;
+        if (!id) return;
+        const target = nodes.get(id)?.node;
+        // The whole conversation is here once its first answer came: a turn not among it is said so, not passed over.
+        if (!target) { if (current.etag) { current.reveal = ''; CF.toast('没找到搜到的那一轮，可能已经不在这个对话里'); } return; }
         current.reveal = '';
         letGo();
         jumpTo(id);

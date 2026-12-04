@@ -76,4 +76,21 @@ void main() {
     expect(find.text('没有匹配的消息。'), findsOneWidget);
     await teardown(tester);
   });
+
+  testWidgets('a hit whose turn is gone opens the conversation at its end and says so', (tester) async {
+    final backend = FakeBackend();
+    final chat = backend.conversation('coderfleet', '长对话')['id'] as String;
+    for (var index = 1; index <= 15; index++) {
+      backend.addTurn(chat, {'prompt': index == 2 ? '旧的部署问题' : '问题 $index', 'answer': '回答 $index', 'blocks': [{'kind': 'text', 'text': '回答 $index'}]});
+    }
+    await pumpApp(tester, backend);
+    await _search(tester, '部署');
+    // The turn goes before the hit is opened.
+    backend.turns[chat]!.removeAt(1);
+    await tester.tap(find.text('长对话').last);
+    await settle(tester, 6);
+    expect(find.text('没找到搜到的那一轮，可能已经不在这个对话里'), findsOneWidget);
+    expect(find.text('回答 15'), findsOneWidget);
+    await teardown(tester);
+  });
 }

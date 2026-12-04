@@ -372,8 +372,9 @@ export class SearchIndex {
     }
     const limit = Math.max(1, Math.min(query.limit, SEARCH_PAGE_MAX));
     parameters.push(limit + 1);
-    // With max(), SQLite takes the other columns from the row that has it: each conversation's latest match.
-    const sql = `SELECT conversation_id, turn_id, role, body, max(at) AS last, count(*) AS hits FROM docs
+    // With max(), SQLite takes the other columns from the row that has it: each conversation's latest match. The key
+    // is the turn's time, then the message's place in it, so of one turn the later message (the answer) is the one shown.
+    const sql = `SELECT conversation_id, turn_id, role, body, max(at || ' ' || printf('%08d', seq)) AS last, count(*) AS hits FROM docs
       WHERE ${conditions.join(' AND ')} GROUP BY conversation_id ${having} ORDER BY last DESC, conversation_id DESC LIMIT ?`;
     let rows: { conversation_id: string; turn_id: string; role: SearchRole; body: string; last: string; hits: number }[];
     try {
@@ -385,7 +386,7 @@ export class SearchIndex {
     const page = rows.slice(0, limit);
     const last = page.at(-1);
     return {
-      hits: page.map(row => ({ conversationId: row.conversation_id, turnId: row.turn_id, role: row.role, at: row.last, hits: Number(row.hits), snippet: snippet(row.body, words) })),
+      hits: page.map(row => ({ conversationId: row.conversation_id, turnId: row.turn_id, role: row.role, at: row.last.slice(0, row.last.lastIndexOf(' ')), hits: Number(row.hits), snippet: snippet(row.body, words) })),
       next: rows.length > limit && last ? encodeCursor(last.last, last.conversation_id) : '',
       ...(this.queue.length ? { indexing: this.progress() } : {}),
     };
