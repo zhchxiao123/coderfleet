@@ -16,6 +16,7 @@ import 'file_view.dart';
 import 'streaming_answer.dart';
 import 'tasks_screen.dart' show TaskPage;
 import 'theme.dart';
+import '../clock.dart';
 
 export 'file_view.dart' show saveSentFile, shareFile;
 
@@ -204,11 +205,11 @@ String translateError(String raw) {
 
 /// Today: 14:05; this year: 11月3日 14:05; older: 2025年11月3日.
 String shortTime(DateTime time, {DateTime? now}) {
-  final local = time.toLocal(), today = (now ?? DateTime.now()).toLocal();
+  final local = time.toLocal(), today = (now ?? currentTime()).toLocal();
   String two(int value) => value.toString().padLeft(2, '0');
-  final clock = '${two(local.hour)}:${two(local.minute)}';
-  if (local.year == today.year && local.month == today.month && local.day == today.day) return clock;
-  if (local.year == today.year) return '${local.month}月${local.day}日 $clock';
+  final hhmm = '${two(local.hour)}:${two(local.minute)}';
+  if (local.year == today.year && local.month == today.month && local.day == today.day) return hhmm;
+  if (local.year == today.year) return '${local.month}月${local.day}日 $hhmm';
   return '${local.year}年${local.month}月${local.day}日';
 }
 

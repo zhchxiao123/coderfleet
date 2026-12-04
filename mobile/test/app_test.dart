@@ -7,6 +7,7 @@ import 'package:coderfleet_mobile/src/ui/turn_view.dart';
 
 import 'fake_backend.dart';
 import 'test_app.dart';
+import 'package:coderfleet_mobile/src/clock.dart';
 
 /// The user's message holding [text]: (its label above it, its time under it), '' for none. A time there is (with the copy button right of it) is checked to sit under the
 /// bubble, outside it, on the right; a message without one has no line for it.
@@ -76,7 +77,7 @@ void main() {
   });
 
   testWidgets('轮到谁 as the backend says it: 等你回 and 在跑 sections, an amber or a blue dot with what it waits for, and nothing at rest whatever the raw fields say', (tester) async {
-    final now = DateTime.now();
+    final now = currentTime();
     final backend = FakeBackend();
     Map<String, dynamic> add(String name, String turn, String says, int minutes, {String status = 'done', bool attention = false}) =>
         backend.conversation('coderfleet', name, status: status, attention: attention, updatedAt: now.subtract(Duration(minutes: minutes)))..['turn'] = turn..['says'] = says;
@@ -146,7 +147,7 @@ void main() {
 
   testWidgets('messages read back from the history say when they were sent; ones without a readable time say none', (tester) async {
     final backend = FakeBackend()..seedDemo();
-    final sent = DateTime.now().subtract(const Duration(minutes: 30)).toUtc(), answered = sent.add(const Duration(minutes: 2));
+    final sent = currentTime().subtract(const Duration(minutes: 30)).toUtc(), answered = sent.add(const Duration(minutes: 2));
     final chat = backend.conversation('coderfleet', '看发送时间');
     backend.addTurn(chat['id'] as String, {'prompt': '有时间的消息', 'createdAt': sent.toIso8601String(), 'finishedAt': answered.toIso8601String(), 'blocks': [
       {'kind': 'text', 'text': '先看一下'},

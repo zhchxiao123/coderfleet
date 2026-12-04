@@ -19,6 +19,7 @@ import 'connect_screen.dart';
 import 'lead_screen.dart';
 import 'tasks_screen.dart';
 import 'theme.dart';
+import '../clock.dart';
 
 class ConversationsScreen extends StatefulWidget {
   const ConversationsScreen({super.key, required this.state, this.feedWait = const Duration(seconds: 25), this.notifier});
@@ -316,7 +317,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                             itemBuilder: (context, index) {
                               // The row after the last conversation: reaching it asks for the next page.
                               if (index == list.length) return _More(onShown: current.loadMore);
-                              final item = list[index], now = DateTime.now();
+                              final item = list[index], now = currentTime();
                               final section = _section(item, now), first = index == 0 || _section(list[index - 1], now) != section;
                               return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                                 if (first)

@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_backend.dart';
 import 'test_app.dart';
+import 'package:coderfleet_mobile/src/clock.dart';
 
 List<Map<String, dynamic>> calls(FakeBackend backend, String method, String path) =>
     backend.requests.where((item) => item['method'] == method && item['path'] == path).toList();
@@ -134,7 +135,7 @@ void main() {
       tester.view.physicalSize = Size(width, 844);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      final now = DateTime.now();
+      final now = currentTime();
       final backend = FakeBackend();
       final long = backend.addTask('这是一个特别特别长的任务主题，用来看列表里的建于时间和进度会不会被挤掉或者换行' * 2, status: 'doing', at: now.subtract(const Duration(minutes: 1)));
       final earlier = backend.addTask('去年建的', status: 'doing', at: DateTime(now.year - 1, 6, 1, 10));
@@ -196,7 +197,7 @@ void main() {
     addTearDown(tester.view.reset);
     final backend = FakeBackend();
     const name = 'claude-max-backup-account-zhchxiao123456-proton-me-02';
-    final now = DateTime.now();
+    final now = currentTime();
     String ago(int minutes) => now.subtract(Duration(minutes: minutes)).toUtc().toIso8601String();
     const goal = '只读排查公开 Issues，按作者筛选，逐条给出编号、链接、状态和修法。';
     final long = List.filled(8, '先改桌面再改手机，改完在五档宽度下截图，贴到交回结果里，不要改别的页面。').join('\n');
@@ -670,7 +671,7 @@ void main() {
 
     // A branch was wanted, none could be opened: the reason, muted, and no job.
     (task['dispatches'] as List).add({'id': 'd52', 'target': {'kind': 'account', 'project': 'coderfleet', 'account': 'codex-2'}, 'name': 'codex-2', 'brief': '再试一次。',
-      'state': 'running', 'at': DateTime.now().toUtc().toIso8601String(), 'branchNote': '项目不是 git 仓库，就在项目目录里做了'});
+      'state': 'running', 'at': currentTime().toUtc().toIso8601String(), 'branchNote': '项目不是 git 仓库，就在项目目录里做了'});
     await tester.pump(const Duration(seconds: 16));
     await settle(tester, 3);
     expect(find.text('项目不是 git 仓库，就在项目目录里做了'), findsOneWidget);

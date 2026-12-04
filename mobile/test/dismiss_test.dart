@@ -6,12 +6,13 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_backend.dart';
 import 'test_app.dart';
+import 'package:coderfleet_mobile/src/clock.dart';
 
 double top(WidgetTester tester, String text) => tester.getTopLeft(find.text(text)).dy;
 
 void main() {
   testWidgets('home: 我知道了 only on a failed turn or a job done; tapped, the conversation goes back to its day, and a new failure brings it back', (tester) async {
-    final now = DateTime.now();
+    final now = currentTime();
     final backend = FakeBackend();
     backend.conversation('coderfleet', '早就停着的对话', updatedAt: now.subtract(const Duration(minutes: 40)));
     backend.conversation('coderfleet', '要批准推送', attention: true, updatedAt: now.subtract(const Duration(minutes: 3)));
@@ -41,7 +42,7 @@ void main() {
     expect(top(tester, '要批准推送'), lessThan(top(tester, '今天')));
 
     // It fails again: back in 等你回, with the button again.
-    failed..['attention'] = true..['reminder'] = 't:2'..['updatedAt'] = DateTime.now().toUtc().toIso8601String();
+    failed..['attention'] = true..['reminder'] = 't:2'..['updatedAt'] = currentTime().toUtc().toIso8601String();
     backend.changed();
     await settle(tester);
     expect(find.descendant(of: row('跑挂了的对话'), matching: find.text('我知道了')), findsOneWidget);
@@ -66,7 +67,7 @@ void main() {
     final watching = (backend.lead!['watching'] as List).cast<Map<String, dynamic>>();
     watching.firstWhere((item) => item['id'] == docs['id'])['reminder'] = 't:docs';
     backend.leadItems.add({'id': 'a6', 'type': 'ask', 'kind': 'failed', 'conversationId': docs['id'], 'conversation': docs['name'], 'projectId': 'coderfleet',
-      'turnId': 't-docs', 'at': DateTime.now().toUtc().toIso8601String(), 'asked': '这一轮失败了：quota exceeded', 'why': '失败的回合由你定怎么办', 'lean': '',
+      'turnId': 't-docs', 'at': currentTime().toUtc().toIso8601String(), 'asked': '这一轮失败了：quota exceeded', 'why': '失败的回合由你定怎么办', 'lean': '',
       'options': ['让它重试', '我去看'], 'free': true, 'evidence': <Map<String, dynamic>>[], 'resolved': null});
     backend.changed();
     await pumpApp(tester, backend);
