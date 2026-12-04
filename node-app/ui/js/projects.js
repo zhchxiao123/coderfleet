@@ -244,7 +244,7 @@
     async helper(project) {
       const on = project.helper === 'command';
       if (!on && !await CF.confirm('允许 ' + project.name + ' 的任务操作这台机器？',
-        '任务可以通过机器助手运行你在规则里列出的命令，目录限制在项目目录里；规则要求确认的命令会先问你。对之后开始的任务生效。', { label: '允许' })) return;
+        '任务可以通过机器助手运行你在规则里列出的命令，目录限制在项目目录里；规则要求确认的命令会先问你。对之后开始的任务生效。' + CF.helperAgents(), { label: '允许' })) return;
       try { await CF.api('PUT', 'projects/' + project.id + '/helper', { access: on ? 'off' : 'command' }); }
       catch (error) { CF.fail(error); return; }
       await CF.app.refreshProjects();

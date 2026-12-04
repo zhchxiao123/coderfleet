@@ -1543,7 +1543,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         workspace, initialized, docker, image: docker ? await lifecycle.image() : undefined,
         backend: { build: VERSION, buildId: BUILD_ID, pid: process.pid, host: config.host, port: config.port },
         python: python.value ?? null,
-        accountTypes: Object.values(ACCOUNT_TYPES).map(({ id, label, envAuth, envHint, chat }) => ({ id, label, envAuth, envHint, chat })),
+        accountTypes: Object.values(ACCOUNT_TYPES).map(({ id, label, envAuth, envHint, chat, machineHelper }) => ({ id, label, envAuth, envHint, chat, machineHelper })),
         operations: lifecycle.recent(),
       };
     }],

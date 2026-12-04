@@ -1,0 +1,230 @@
+{
+ "agy": {
+  "conversation": {
+   "id": "08a3712b9a5c",
+   "projectId": "ag",
+   "name": "machine say from agy",
+   "createdAt": "2026-12-04T08:55:37.374Z",
+   "type": "antigravity",
+   "turn": "you",
+   "says": "要你批准或回答",
+   "account": "google-a",
+   "forkedFrom": null,
+   "updatedAt": "2026-12-04T08:55:37.614Z",
+   "status": "running",
+   "turns": 2,
+   "attention": true,
+   "job": "",
+   "schedule": "",
+   "lead": false
+  },
+  "turns": [
+   {
+    "id": "0f9937e3a6a2",
+    "origin": "node",
+    "conversationId": "08a3712b9a5c",
+    "projectId": "ag",
+    "account": "google-a",
+    "type": "antigravity",
+    "prompt": "machine say from agy",
+    "requestedModel": "",
+    "images": [],
+    "auto": false,
+    "createdAt": "2026-12-04T08:55:37.412Z",
+    "status": "done",
+    "answer": "y|0|200|{\n \"ran\": true,\n \"verdict\": \"allow\",\n \"rule\": \"say\",\n \"exit_code\": 0,\n \"stdout\": \"from agy\\n\",\n \"stderr\": \"\",\n \"truncated\": false,\n \"log\": \".coderfleet-tasks/helper/mx8r0o4h-6e5a1cb.log\",\n \"seconds\": 0\n}|http",
+    "tools": [],
+    "blocks": [
+     {
+      "kind": "text",
+      "text": "y|0|200|{\n \"ran\": true,\n \"verdict\": \"allow\",\n \"rule\": \"say\",\n \"exit_code\": 0,\n \"stdout\": \"from agy\\n\",\n \"stderr\": \"\",\n \"truncated\": false,\n \"log\": \".coderfleet-tasks/helper/mx8r0o4h-6e5a1cb.log\",\n \"seconds\": 0\n}|http"
+     }
+    ],
+    "sessionId": "agy-session",
+    "finishedAt": "2026-12-04T08:55:37.588Z",
+    "controlReady": true,
+    "capabilities": [
+     "approval",
+     "interrupt"
+    ]
+   },
+   {
+    "id": "27efb0cec5bd",
+    "origin": "node",
+    "conversationId": "08a3712b9a5c",
+    "projectId": "ag",
+    "account": "google-a",
+    "type": "antigravity",
+    "prompt": "machine careful agy",
+    "images": [],
+    "auto": false,
+    "requestedModel": "",
+    "createdAt": "2026-12-04T08:55:37.614Z",
+    "status": "running",
+    "answer": "",
+    "tools": [],
+    "blocks": [],
+    "controlReady": true,
+    "sessionId": "agy-session",
+    "capabilities": [
+     "approval",
+     "interrupt"
+    ],
+    "permission": {
+     "id": "helper-cmx8r0oa1d5841c7e",
+     "title": "要在这台机器上运行命令",
+     "details": "{\"command\":\"careful agy\",\"cwd\":\"/Users/me/firmware\"}",
+     "allow": true,
+     "questions": [
+      {
+       "question": "要在这台机器上运行：careful agy（目录 /Users/me/firmware）",
+       "header": "机器操作",
+       "multiSelect": false,
+       "options": [
+        {
+         "label": "允许这一次",
+         "description": "只放行这一条命令"
+        },
+        {
+         "label": "这个任务里同样的命令都允许",
+         "description": "这个任务结束前，同一个程序、同样的参数不再问"
+        },
+        {
+         "label": "拒绝",
+         "description": "不运行，任务会收到被拒绝的结果"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "codex": {
+  "conversation": {
+   "id": "ba6115f26335",
+   "projectId": "cx",
+   "name": "machine say from codex",
+   "createdAt": "2026-12-04T08:55:35.027Z",
+   "type": "codex",
+   "turn": "you",
+   "says": "要你批准或回答",
+   "account": "codex-a",
+   "forkedFrom": null,
+   "updatedAt": "2026-12-04T08:55:35.633Z",
+   "status": "running",
+   "turns": 3,
+   "attention": true,
+   "job": "",
+   "schedule": "",
+   "lead": false
+  },
+  "turns": [
+   {
+    "id": "44075e52a8ea",
+    "origin": "node",
+    "conversationId": "ba6115f26335",
+    "projectId": "cx",
+    "account": "codex-a",
+    "type": "codex",
+    "prompt": "machine say from codex",
+    "requestedModel": "",
+    "images": [],
+    "auto": false,
+    "createdAt": "2026-12-04T08:55:35.078Z",
+    "status": "done",
+    "answer": "0|200|{\n \"ran\": true,\n \"verdict\": \"allow\",\n \"rule\": \"say\",\n \"exit_code\": 0,\n \"stdout\": \"from codex\\n\",\n \"stderr\": \"\",\n \"truncated\": false,\n \"log\": \".coderfleet-tasks/helper/mx8r0mdl-168c8bb.log\",\n \"seconds\": 0\n}|2500",
+    "tools": [],
+    "blocks": [
+     {
+      "kind": "text",
+      "text": "0|200|{\n \"ran\": true,\n \"verdict\": \"allow\",\n \"rule\": \"say\",\n \"exit_code\": 0,\n \"stdout\": \"from codex\\n\",\n \"stderr\": \"\",\n \"truncated\": false,\n \"log\": \".coderfleet-tasks/helper/mx8r0mdl-168c8bb.log\",\n \"seconds\": 0\n}|2500"
+     }
+    ],
+    "sessionId": "thread-1",
+    "finishedAt": "2026-12-04T08:55:35.317Z",
+    "controlReady": true,
+    "capabilities": [
+     "interrupt"
+    ]
+   },
+   {
+    "id": "dadc8226bc0d",
+    "origin": "node",
+    "conversationId": "ba6115f26335",
+    "projectId": "cx",
+    "account": "codex-a",
+    "type": "codex",
+    "prompt": "machine tools",
+    "requestedModel": "",
+    "images": [],
+    "auto": false,
+    "createdAt": "2026-12-04T08:55:35.366Z",
+    "status": "done",
+    "answer": "machine_info,run_command,list_serial_ports,read_serial",
+    "tools": [],
+    "blocks": [
+     {
+      "kind": "text",
+      "text": "machine_info,run_command,list_serial_ports,read_serial"
+     }
+    ],
+    "sessionId": "thread-1",
+    "finishedAt": "2026-12-04T08:55:35.568Z",
+    "controlReady": true,
+    "capabilities": [
+     "interrupt"
+    ]
+   },
+   {
+    "id": "66feda2f6a32",
+    "origin": "node",
+    "conversationId": "ba6115f26335",
+    "projectId": "cx",
+    "account": "codex-a",
+    "type": "codex",
+    "prompt": "machine careful codex",
+    "images": [],
+    "auto": false,
+    "requestedModel": "",
+    "createdAt": "2026-12-04T08:55:35.633Z",
+    "status": "running",
+    "answer": "",
+    "tools": [],
+    "blocks": [],
+    "controlReady": true,
+    "capabilities": [
+     "interrupt"
+    ],
+    "sessionId": "thread-1",
+    "permission": {
+     "id": "helper-cmx8r0mqt6ba01488",
+     "title": "要在这台机器上运行命令",
+     "details": "{\"command\":\"careful codex\",\"cwd\":\"/Users/me/firmware\"}",
+     "allow": true,
+     "questions": [
+      {
+       "question": "要在这台机器上运行：careful codex（目录 /Users/me/firmware）",
+       "header": "机器操作",
+       "multiSelect": false,
+       "options": [
+        {
+         "label": "允许这一次",
+         "description": "只放行这一条命令"
+        },
+        {
+         "label": "这个任务里同样的命令都允许",
+         "description": "这个任务结束前，同一个程序、同样的参数不再问"
+        },
+        {
+         "label": "拒绝",
+         "description": "不运行，任务会收到被拒绝的结果"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  ]
+ }
+}

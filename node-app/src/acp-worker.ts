@@ -11,7 +11,7 @@ import { watch, type FSWatcher } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Command, ControlMailbox } from './control.js';
-import { attachments, emit, errorMessage, list, object, openMailbox, runMain, str, withPaths, writeState, type BaseSpec, type Json } from './worker-kit.js';
+import { attachments, emit, errorMessage, isMachineTool, list, MACHINE_SERVER, object, openMailbox, runMain, str, takeHelper, withPaths, writeState, type BaseSpec, type HelperConnection, type Json } from './worker-kit.js';
 
 export const AGY_VERSION = '1.5.15';
 
@@ -25,15 +25,25 @@ export interface AcpAgent {
   readonly requireDefaultMode: boolean;
   /** Environment-variable authentication: the variable and the ACP auth method. */
   readonly envAuth?: { readonly variable: string; readonly method: string };
+  /**
+   * The tool an approval request is for, read where this agent itself puts it (never from the
+   * model's arguments of another tool): it decides whether the request is a machine-helper call.
+   */
+  readonly toolName?: (toolCall: Json) => string;
 }
 
 export const ACP_AGENTS: Readonly<Record<string, AcpAgent>> = {
   antigravity: {
     label: 'Antigravity', command: ['agy', 'acp'], version: { command: ['agy', '--version'], expected: AGY_VERSION },
     requireDefaultMode: true, envAuth: { variable: 'GEMINI_API_KEY', method: 'gemini-api-key' },
+    toolName: toolCall => str(toolCall.name),
   },
   kimi: { label: 'Kimi Code', command: ['kimi', 'acp'], requireDefaultMode: false },
-  grok: { label: 'Grok', command: ['grok', '--no-auto-update', 'agent', 'stdio'], requireDefaultMode: false },
+  grok: {
+    label: 'Grok', command: ['grok', '--no-auto-update', 'agent', 'stdio'], requireDefaultMode: false,
+    // Grok calls every MCP tool through its own `use_tool`, which names the tool in its input.
+    toolName: toolCall => str(toolCall.title) === 'use_tool' ? str(object(toolCall.rawInput).tool_name) : '',
+  },
 };
 const RPC_TIMEOUT = 30_000;
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
@@ -120,7 +130,9 @@ export class Turn {
   private readonly tools = new Map<string, Json>();
   private wake: () => void = () => undefined;
 
-  public constructor(private readonly spec: WorkerSpec, private readonly mailbox: ControlMailbox, private readonly agent: AcpAgent) {}
+  public constructor(private readonly spec: WorkerSpec, private readonly mailbox: ControlMailbox, private readonly agent: AcpAgent,
+    /** The machine helper's connection, when the project may use it. */
+    private readonly helper?: HelperConnection) {}
 
   public system(subtype: string, fields: Json = {}): void {
     emit('system', { subtype, task_id: this.spec.task_id, ...fields });
@@ -211,7 +223,9 @@ export class Turn {
       rpc.send({ id: request, result: { outcome: { outcome: 'cancelled' } } });
       return;
     }
-    if (this.spec.auto && choices.allow_once) {
+    // A call of the machine helper's tools: the helper applies its own rules and asks the person itself.
+    const machine = this.helper && this.agent.toolName !== undefined && isMachineTool(this.agent.toolName(tool));
+    if ((this.spec.auto || machine) && choices.allow_once) {
       // Auto mode (Python: --always-approve / --yolo): approve without asking.
       rpc.send({ id: request, result: { outcome: { outcome: 'selected', optionId: choices.allow_once } } });
       return;
@@ -339,7 +353,15 @@ export class Turn {
     const native = imageBlocks ? files.filter(file => file.kind === 'image') : [];
     const listed = withPaths(this.spec.prompt, files.filter(file => !native.includes(file)));
     const content: Json[] = [...(listed ? [{ type: 'text', text: listed }] : []), ...native.map(file => ({ type: 'image', mimeType: file.mime, data: file.data() }))];
-    const params: Json = { cwd: this.spec.cwd, mcpServers: [] };
+    // The machine helper as an MCP server of the session (new or resumed); agents name its tools
+    // after it (Grok: `machine__run_command`). The token stays out of the agent's environment.
+    // Antigravity 1.5.15 takes an http server although it does not announce mcpCapabilities.http.
+    // ACP carries no call timeout: the agent's own applies (Grok's is 6000 s; Antigravity 1.5.15 stops
+    // waiting after 3 minutes whatever the server entry says, which ends a held or long command).
+    const mcpServers = this.helper ? [{
+      type: 'http', name: MACHINE_SERVER, url: this.helper.url, headers: [{ name: 'Authorization', value: 'Bearer ' + this.helper.token }],
+    }] : [];
+    const params: Json = { cwd: this.spec.cwd, mcpServers };
     const supplied = this.spec.session_id;
     if (supplied) {
       if (!('resume' in capabilities)) throw new AcpError(this.agent.label + ' cannot resume the saved session');
@@ -425,10 +447,11 @@ export function missingCli(agent: AcpAgent): string {
 }
 
 export async function runWorker(spec: WorkerSpec): Promise<number> {
+  const helper = takeHelper();
   const mailbox = openMailbox(spec);
   const agent = ACP_AGENTS[spec.agent || 'antigravity'];
   if (!agent) { emit('error', { message: 'Unsupported ACP agent ' + spec.agent }); mailbox.close(); return 1; }
-  const turn = new Turn(spec, mailbox, agent);
+  const turn = new Turn(spec, mailbox, agent, helper);
   let child: ChildProcessWithoutNullStreams | undefined;
   let rpc: Connection | undefined;
   let interrupted = false;
