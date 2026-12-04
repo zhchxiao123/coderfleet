@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { gzip } from 'node:zlib';
 import { ACCOUNT_TYPES, accountType } from './accounts.js';
 import {
-  addAccount, addProject, envKeys, migrateSystemModel, modelFor, readModels, removeModel, saveModel, setModelUse, MODEL_USES, SECRET_PLACEHOLDER, type ModelUse, initWorkspace, readSettings, readWorkspace, loadConfig, workspaceTimeZone, removeAccount, setProjectActive, updateEnv, writeSettings, WorkspaceError, type Account, type WorkspaceProject, projectAs, setProjectAccounts, readProjectEnv, writeProjectEnv, projectHelperAccess, projectMountSpecs, setProjectHelper, setProjectMounts, defaultProjectImage, projectImage, readProjectDockerfile, setProjectImage, writeProjectDockerfile,
+  addAccount, addProject, envKeys, migrateSystemModel, modelFor, readModels, removeModel, saveModel, setModelUse, MODEL_USES, SECRET_PLACEHOLDER, type ModelUse, initWorkspace, readDispatch, readSettings, readWorkspace, writeDispatch, loadConfig, workspaceTimeZone, removeAccount, setProjectActive, updateEnv, writeSettings, WorkspaceError, type Account, type WorkspaceProject, projectAs, setProjectAccounts, readProjectEnv, writeProjectEnv, projectHelperAccess, projectMountSpecs, setProjectHelper, setProjectMounts, defaultProjectImage, projectImage, readProjectDockerfile, setProjectImage, writeProjectDockerfile,
 } from './conf.js';
 import { systemTimeZone } from './timezone.js';
 import { projectMounts } from './compose.js';
@@ -35,7 +35,7 @@ import { findPythonService, stopPythonTask, type PythonService } from './python-
 import { active, identifier, message, readConfig, record, text, type Conversation, type Turn } from './state.js';
 import { offered, SLASH_TYPES, SlashCommands, slashName, slashRefusal } from './slash.js';
 import { WorkspaceStore } from './store.js';
-import { AUTO_KEEPS_FIXED_RULES, chatSupported, claudeModels, EFFORTS, TaskRunner, type ModelChoice } from './tasks.js';
+import { AUTO_KEEPS_FIXED_RULES, chatSupported, claudeModels, EFFORTS, MODEL_LISTS, takesModel, TaskRunner, type ModelChoice } from './tasks.js';
 import { Terminals } from './terminal.js';
 import { NoContainerError, UsageTracker, usageSupported } from './usage.js';
 import { BUILD_ID, VERSION } from './version.js';
@@ -330,6 +330,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       own.pending.catch(() => undefined);
     }
     return own.list ?? own.pending as Promise<readonly ModelChoice[]>;
+  };
+  /** The models the project's account lists (the composer's choice, and what 领航 checks a model against); none for an agent without a list. */
+  const listModels = async (target: WorkspaceProject): Promise<readonly ModelChoice[]> => {
+    const type = target.account.type;
+    if (!MODEL_LISTS.has(type)) return [];
+    const load = type === 'claude' ? claudeModels : type === 'codex' ? codexModels : models;
+    return cachedModels(target.name + '\0' + target.account.name, () => load(config.dockerPath, target));
   };
   const project = (name: string): WorkspaceProject => {
     const found = readWorkspace(workspace).projects.find(item => item.name === name);
@@ -990,16 +997,16 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   });
   const lead: Lead = new Lead(config.stateDirectory, {
     tasks: taskboard,
-    assign: async (taskId, projectId, account, playbook, brief, conversation) => {
+    assign: async (taskId, projectId, account, playbook, brief, conversation, model) => {
       // Given to 领航 to arrange: its own dispatch ends once the work is out. Asked for in its thread: there is none to end.
       const mine = taskOf(taskId).dispatches.find(item => item.target.kind === 'lead' && item.state === 'running');
       try {
         // To a conversation already on it (it goes on there), else to a new one of the account.
-        const { dispatch, turnId } = await dispatchTask(taskId, conversation ? { kind: 'conversation', conversationId: conversation } : { kind: 'account', project: projectId, account }, brief, { playbook, by: '领航' });
+        const { dispatch, turnId } = await dispatchTask(taskId, conversation ? { kind: 'conversation', conversationId: conversation } : { kind: 'account', project: projectId, account }, brief, { playbook, by: '领航', ...(model === undefined ? {} : { model }) });
         // Its own part ends here, after the work is out (so the task does not read as ended in between).
         const name = dispatch.playbook?.name ?? playbook;
         if (mine) taskCall(() => taskboard.handBack(taskId, mine.id, '安排给 ' + dispatch.name + '，打法「' + name + '」'));
-        return { name: dispatch.name, playbook: name, type: chatProject(projectId, account)?.account.type ?? '', conversationId: dispatch.conversationId ?? '', turnId };
+        return { name: dispatch.name, playbook: name, type: (conversation ? store.conversation(conversation)?.type : chatProject(projectId, account)?.account.type) ?? '', conversationId: dispatch.conversationId ?? '', turnId };
       } catch (error) { throw error instanceof HttpError ? new LeadError(error.message) : error; }
     },
     playbooks: () => playbookList().map(item => ({ id: text(item.id), name: text(item.name), when: text(item.when), says: text(item.says) })),
@@ -1070,10 +1077,18 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     },
     projects: () => readWorkspace(workspace).projects.map(item => ({
       id: item.name, defaultAccount: defaultAccount(item)?.name ?? '',
-      accounts: item.accounts.filter(chatAccount).map(account => ({ name: account.name, type: account.type, used: usedMost(account) })),
+      accounts: item.accounts.filter(chatAccount).map(account => ({ name: account.name, type: account.type, used: usedMost(account), paid: account.auth === 'env' })),
     })).filter(item => item.accounts.length),
+    dispatchRules: () => readDispatch(workspace),
+    modelIds: async (projectId, account) => {
+      const target = chatProject(projectId, account);
+      if (!target) throw new LeadError('项目里没有这个账号，或它不支持对话');
+      if (!takesModel(target.account.type)) throw new LeadError(accountType(target.account.type).label + ' 不能指定模型');
+      if (!MODEL_LISTS.has(target.account.type)) return null;
+      return (await listModels(target)).map(item => item.id).filter(Boolean);
+    },
     // 领航 opens work as a task of its own, handed to the account: in a branch (what 做完为止 was) when the work leaves changes.
-    start: async (projectId, account, words, attachments, mode, playbook) => {
+    start: async (projectId, account, words, attachments, mode, playbook, model) => {
       const target = chatProject(projectId, account);
       if (!target) throw new LeadError('项目里没有这个账号，或它不支持对话');
       if (mode.insisted && mode.job) {
@@ -1085,7 +1100,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       try {
         // The mode is dispatchTask's: auto for an account whose auto mode keeps the fixed rules (Claude), where only what they
         // name still asks; for the others 领航 answers the conversation's approvals itself.
-        const { dispatch, turnId, branchReason } = await dispatchTask(task.id, { kind: 'account', project: projectId, account }, words, { ...(playbook ? { playbook } : { branch: mode.job }), by: '领航', answer: mode.answer, images });
+        const { dispatch, turnId, branchReason } = await dispatchTask(task.id, { kind: 'account', project: projectId, account }, words, { ...(playbook ? { playbook } : { branch: mode.job }), by: '领航', answer: mode.answer, images, ...(model === undefined ? {} : { model }) });
         return { conversationId: dispatch.conversationId ?? '', turnId, job: dispatch.branch === true, reason: branchReason ?? '', taskId: task.id, task: task.title, type: target.account.type };
       } catch (error) {
         // Nothing started: the task is not left behind either.
@@ -1168,7 +1183,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    * then another look reviews it, and the user accepts (merge) or discards it — the machinery 做完为止 was.
    * A project that cannot have a branch gets the work in its directory, and the dispatch says why.
    */
-  const dispatchTask = async (id: string, target: Target, brief: string, options: { branch?: boolean; playbook?: string; by?: string; answer?: boolean; auto?: boolean; images?: string[]; force?: boolean } = {}): Promise<{ task: Task; dispatch: Dispatch; turnId: string; branchReason?: string }> => {
+  const dispatchTask = async (id: string, target: Target, brief: string, options: { branch?: boolean; playbook?: string; by?: string; answer?: boolean; auto?: boolean; images?: string[]; force?: boolean; model?: string } = {}): Promise<{ task: Task; dispatch: Dispatch; turnId: string; branchReason?: string }> => {
     const task = taskOf(id);
     // A spec is worked through its tickets; a ticket waits for what blocks it unless the user says to go ahead (`force`).
     const index = taskIndex();
@@ -1188,7 +1203,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       try {
         // 让领航安排: it picks the account and the 打法 and hands the task on (assign_task); it does not do the work.
         await leadCall(async () => lead.say('（任务面板交给你安排的活）任务 ' + saved.id + '「' + saved.title + '」' + (saved.project ? '，项目 ' + saved.project : '') + '\n\n' + dispatch.brief
-          + '\n\n这件活你自己不做：用 read_task 看目标和验收标准，挑一个项目里的账号和一种打法（见「打法」一节），用 assign_task 派出去。'
+          + '\n\n这件活你自己不做：用 read_task 看目标和验收标准，挑一种打法（见「打法」一节）和项目里的账号（设了「派活选模型」就只判断难度），用 assign_task 派出去。'
           + '项目拿不准就用 ask_user 问我；确实安排不了，用 hand_back 说明原因。', [], 'board'));
       } catch (error) { taskboard.undispatch(task.id, dispatch.id, message(error)); throw error; }
       // In 领航's thread now: its work has started.
@@ -1241,7 +1256,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       // A conversation opened for the dispatch runs in auto mode when its account's auto mode still asks before what
       // the fixed rules name (Claude; the machine helper asks for itself); a conversation handed the work keeps its own last choice.
       const auto = options.auto ?? (fresh ? AUTO_KEEPS_FIXED_RULES.has(conversation.type ?? '') : last?.auto === true);
-      const sent = await sendMessage(conversation, { prompt: briefFor(saved, dispatch, containerPath('').replace(/\/$/, '')), model: last?.requestedModel ?? '', images: [...new Set([...(options.images ?? []), ...files])], auto, job: branch, answer: !branch && options.answer === true,
+      const sent = await sendMessage(conversation, { prompt: briefFor(saved, dispatch, containerPath('').replace(/\/$/, '')), model: options.model ?? last?.requestedModel ?? '', images: [...new Set([...(options.images ?? []), ...files])], auto, job: branch, answer: !branch && options.answer === true,
         ...(branch ? { task: { id: saved.id, dispatch: dispatch.id, title: saved.title, ...(playbook && !playbook.review ? { review: false } : {}), ...(from ? { from } : {}) } } : {}) });
       turnId = sent.delivered === 'queued' ? '' : text(sent.turn.id);
       // Taken into the running turn: started now. A new turn was marked by startTurn; a queued one is marked when it starts.
@@ -1603,6 +1618,17 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       writeSettings(workspace, Object.fromEntries(Object.entries(input).map(([key, value]) => [key, text(value).trim()])));
       return readSettings(workspace);
     }],
+    // 派活选模型: the order of account types new work goes to, and each type's model per 难度 (conf.ts DispatchRules).
+    ['GET', /^dispatch-rules$/, async () => readDispatch(workspace)],
+    ['PUT', /^dispatch-rules$/, async request => {
+      const input = await body(request);
+      const order = Array.isArray(input.order) ? input.order.map(item => text(item)) : [];
+      const models = Object.fromEntries(Object.entries(record(input.models)).map(([type, row]) => [type, Array.isArray(row) ? row.map(item => text(item)) : []]));
+      const refused = Object.entries(models).find(([type, row]) => row.some(item => item.trim()) && !takesModel(type));
+      if (refused) throw new HttpError(400, accountType(refused[0]).label + ' 不能指定模型');
+      writeDispatch(workspace, { order, models });
+      return readDispatch(workspace);
+    }],
     // The models the App calls itself (领航, translation, titles), and which one each use takes. API keys never go back out.
     ['GET', /^models$/, async () => modelsView()],
     ['POST', /^models$/, async request => { saveModel(workspace, '', modelInput(await body(request))); return modelsView(); }],
@@ -1791,10 +1817,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     ['GET', /^projects\/([\w-]+)\/models$/, async (_request, [name], url) => {
       const target = chatProject(name as string, url.searchParams.get('account') ?? undefined);
       if (!target) throw new HttpError(404, '项目不支持对话');
-      const type = target.account.type;
-      if (type !== 'claude' && type !== 'antigravity' && type !== 'codex') return [];
-      const load = type === 'claude' ? claudeModels : type === 'codex' ? codexModels : models;
-      try { return await cachedModels(target.name + '\0' + target.account.name, () => load(config.dockerPath, target)); }
+      try { return await listModels(target); }
       catch (error) { throw new HttpError(502, '无法列出模型：' + message(error)); }
     }],
 
