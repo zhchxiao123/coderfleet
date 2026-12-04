@@ -27,3 +27,16 @@ export async function answerOf(run: () => Promise<unknown>): Promise<CallAnswer>
     throw error;
   }
 }
+
+/**
+ * Whether the window may send this call to a backend (the backend authorizes and validates it further): a versioned API
+ * path with no `..` in it; in the query what URLSearchParams and encodeURIComponent write (a space as `+`, `*` as is)
+ * and raw `/`, and `..` only inside a word (a search for "a..b"), never as a path segment (`?path=../x`).
+ */
+export function apiPathAllowed(method: string, path: string): boolean {
+  if (!['GET', 'POST', 'PUT', 'DELETE'].includes(method)) return false;
+  const at = path.indexOf('?');
+  const route = at < 0 ? path : path.slice(0, at), query = at < 0 ? '' : path.slice(at + 1);
+  return /^\/v1\/[\w./%-]*$/.test(route) && !route.includes('..')
+    && /^[\w./?=&%+*~!'()-]*$/.test(query) && !/(^|[/=&?])\.\.([/&]|$)/.test(query);
+}

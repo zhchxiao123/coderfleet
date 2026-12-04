@@ -7,7 +7,7 @@ import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, shell, type IpcMainInvokeEvent } from 'electron';
-import { answerOf, readAnswer } from './backend-call.js';
+import { answerOf, apiPathAllowed, readAnswer } from './backend-call.js';
 import { findBundle, freePort, install, probe, Tunnel, validateTarget, type SshTarget } from './remote.js';
 import { parseConnectLink } from './mobile.js';
 import { atomicJSON, LOCAL_HOSTS, localUrl, message, readConfig, record, text } from './state.js';
@@ -406,9 +406,7 @@ function register(): void {
     const raw = record(input);
     const method = text(raw.method);
     const path = text(raw.path);
-    if (!['GET', 'POST', 'PUT', 'DELETE'].includes(method) || !/^\/v1\/[\w./?=&%-]*$/.test(path) || path.includes('..')) {
-      throw new Error('Unsupported request');
-    }
+    if (!apiPathAllowed(method, path)) throw new Error('Unsupported request');
     return api(findProfile(raw.id), method, path, raw.body);
   };
   ipcMain.handle('backends:request', (event, input: unknown) => {
