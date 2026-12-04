@@ -872,9 +872,11 @@
 
   /** A 领航 → 你 reply: words (whole-copyable), optional subordinated action attachments, time + copy button + folded 怎么判断的 at bottom-left. */
   function leadReplyNode(item, attachments = []) {
+    const attachedNodes = attachments.map(entry => entry.type === 'answered' ? relayedAttach(entry) : startAttach(entry));
+    // Still being written: the words and the cards under them, its time and 怎么判断的 once it is kept.
+    if (item.live) return leadMsg(flow(LEAD, YOU, '→'), words(item.text), ...attachedNodes);
     const said = CF.wholeText(words(item.text), item.text);
     const copy = CF.copyButton(item.text, '.turn-action.msg-copy');
-    const attachedNodes = attachments.map(entry => entry.type === 'answered' ? relayedAttach(entry) : startAttach(entry));
     return leadMsg(
       flow(LEAD, YOU, '→'),
       said,
@@ -1060,8 +1062,8 @@
         h('p', state.enabled ? '现在没有要你定的事。哪个对话停下来等你，我先看；我定不了的，会在这里跟你说。'
           : '你同时开着好几个对话的时候，它替你盯着：能定的小事它定，拿不准的、删除推送这类要紧的，它拿来问你。它自己不改代码。')),
       // A waiting card is a line here where it came up; the card itself opens from that line or from 等你 in the bar.
-      ...pageThread(filtered),
-      state.draft ? leadMsg(flow(LEAD, YOU), words(state.draft)) : null,
+      // Its answer as it is being written is the reply it will be: this run's cards (a task sent out) already sit under it, as they will once it is kept.
+      ...pageThread(state.draft ? [...filtered, { type: 'lead', id: 'draft', live: true, text: state.draft, run: state.liveRun || undefined, at: new Date().toISOString() }] : filtered),
       state.working !== null && !state.draft ? h('div.running-status', h('span.orb'),
         h('span.shimmer', state.step ? '领航' + state.step + '…' : '领航在看' + (state.working ? '「' + state.working + '」' : '') + '…')) : null);
     if (atEnd) transcript.scrollTop = transcript.scrollHeight;
@@ -1092,9 +1094,24 @@
       while (index < items.length && items[index].at <= resolved.at) index += 1;
       items.splice(index, 0, { type: 'answered', id: 'answer:' + item.id, at: resolved.at, ask: item });
     }
+    // A task sent out goes under the reply of its own run, also when that run did something else in between (stopped another
+    // conversation, say): the reply's words first, then the tasks; the other lines stay where they were. Without a reply it stays a row.
+    const replyOf = new Map();
+    // (The answer being written is its run's reply only while none is kept for that run, as on the phone.)
+    for (const entry of items) if (entry.type === 'lead' && entry.run && !(entry.live && replyOf.has(entry.run))) replyOf.set(entry.run, entry);
+    const under = new Map();
+    items.forEach((entry, at) => {
+      const reply = entry.type === 'did' && entry.action === 'start' && entry.run ? replyOf.get(entry.run) : null;
+      if (reply && items.indexOf(reply) > at) under.set(reply, [...(under.get(reply) ?? []), entry]);
+    });
+    const moved = new Set([...under.values()].flat());
+    const order = [...items];
+    const cardsOf = (reply, attached = []) => [...attached, ...(under.get(reply) ?? [])].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    items.splice(0, items.length, ...order.filter(entry => !moved.has(entry)));
     const nodes = [];
     for (let index = 0; index < items.length; index += 1) {
       const item = items[index];
+      if (item.type === 'lead') { nodes.push(leadReplyNode(item, cardsOf(item))); continue; }
       if (foldable(item)) {
         const list = [item];
         while (foldable(items[index + 1])) list.push(items[++index]);
@@ -1109,7 +1126,7 @@
         if (leadItem?.type === 'lead') {
           const attached = items.slice(index, look);
           if (attached.every(entry => attachesToLead(entry, leadItem))) {
-            nodes.push(leadReplyNode(leadItem, attached));
+            nodes.push(leadReplyNode(leadItem, cardsOf(leadItem, attached)));
             index = look;
             continue;
           }

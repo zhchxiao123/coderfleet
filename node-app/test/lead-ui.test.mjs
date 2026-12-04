@@ -1681,3 +1681,81 @@ test('领航 through the desktop transport: the same JSON words with 502 is a pa
     assert.deepEqual(await CF.getWithStatus('lead'), { error: 'Unknown API endpoint' });
   } finally { server.close(); }
 });
+
+test('a task 领航 sends out while it writes sits under its words from the first word to after a reload: the card first, then the words growing above it, never moved when the reply ends', () => {
+  const { state, visit } = waitingPage([]);
+  const asked = { ...base, id: 'u1', type: 'user', text: '冷启动空白', at: '2026-11-28T10:00:00.000Z' };
+  const card = { ...base, id: 'd1', type: 'did', action: 'start', conversation: '修空白', said: '任务「修空白」', undo: 'stop', run: 'r1', at: '2026-11-28T10:00:05.000Z',
+    sent: { taskId: 't-1', task: '修空白', type: 'claude', playbook: '修 bug' } };
+  // In page order: 领航's words, a card sent out, or the line that says it is working.
+  const order = () => {
+    const { container } = visit();
+    const walk = node => !(node instanceof Element) ? []
+      : node.classList.contains('lead-attach') ? ['card']
+      : node.classList.contains('assistant') ? ['words:' + node.textContent]
+      : node.classList.contains('running-status') ? ['working']
+      : node.children.flatMap(walk);
+    return walk(container.one('lead-thread') ?? container);
+  };
+  const cards = () => visit().container.all('lead-attach').length;
+  // The card came first: on its own, nothing written yet.
+  state.items = [asked, card];
+  Object.assign(state, { working: '', draft: '', liveRun: 'r1', run: 'u:u1' });
+  assert.deepEqual(order(), ['card', 'working']);
+  // The words come: they grow above the card.
+  state.draft = '已派出';
+  assert.deepEqual(order(), ['words:已派出', 'card']);
+  state.draft = '已派出修复，会同步验收手机端。';
+  assert.deepEqual(order(), ['words:已派出修复，会同步验收手机端。', 'card']);
+  assert.equal(cards(), 1);
+  // The reply is over: the same order, one card; and so after a reload (the same items, nothing live).
+  state.items = [asked, card, { ...base, id: 'l1', type: 'lead', text: '已派出修复，会同步验收手机端。', run: 'r1', at: '2026-11-28T10:00:09.000Z' }];
+  Object.assign(state, { working: null, draft: '', liveRun: null, run: null });
+  assert.deepEqual(order(), ['words:已派出修复，会同步验收手机端。', 'card']);
+  assert.equal(cards(), 1);
+  // A card of an earlier run stays where it was: only this run's cards go under the words being written.
+  state.items = [asked, { ...card, run: 'r0' }];
+  Object.assign(state, { working: '', draft: '在写', liveRun: 'r1' });
+  assert.deepEqual(order(), ['card', 'words:在写']);
+  // A run that sends a task out and writes nothing: the card alone, once, with its 撤回.
+  state.items = [asked, card];
+  Object.assign(state, { working: null, draft: '', liveRun: null, run: null });
+  assert.deepEqual(order(), ['card']);
+  assert.deepEqual(visit().container.one('lead-start-acts').all('lead-link').map(node => node.textContent), ['打开对话', '撤回']);
+});
+
+test('a run that sends a task out, stops another conversation and then replies: the stop stays a line of its own, the task goes under the words, while writing, when over and after a reload', () => {
+  const { state, visit } = waitingPage([]);
+  const asked = { ...base, id: 'u1', type: 'user', text: '派个活，再停掉另一个', at: '2026-11-28T10:00:00.000Z' };
+  const card = { ...base, id: 'd1', type: 'did', action: 'start', conversation: '修空白', said: '任务「修空白」', undo: 'stop', run: 'r1', at: '2026-11-28T10:00:05.000Z',
+    sent: { taskId: 't-1', task: '修空白', type: 'claude', playbook: '修 bug' } };
+  const stop = { ...base, id: 's1', type: 'did', action: 'stop', conversationId: 'c2', conversation: '旧对话', asked: '', said: '', reason: '你说停掉', undo: '', run: 'r1', at: '2026-11-28T10:00:06.000Z' };
+  const reply = { ...base, id: 'l1', type: 'lead', text: '派出去了，旧对话也停了。', run: 'r1', at: '2026-11-28T10:00:09.000Z' };
+  const order = () => {
+    const { container } = visit();
+    const walk = node => !(node instanceof Element) ? []
+      : node.classList.contains('lead-attach') ? ['card']
+      : node.classList.contains('assistant') ? ['words:' + node.textContent]
+      : node.classList.contains('running-status') ? ['working']
+      : node.textContent.includes('旧对话') && !node.children.some(child => child instanceof Element && child.textContent.includes('旧对话')) ? ['stop']
+      : node.children.flatMap(walk);
+    return walk(container);
+  };
+  // The card, then the stop, nothing written yet: in the order they came.
+  state.items = [asked, card];
+  Object.assign(state, { working: '', draft: '', liveRun: 'r1', run: 'u:u1' });
+  assert.deepEqual(order(), ['card', 'working']);
+  state.items = [asked, card, stop];
+  assert.deepEqual(order(), ['card', 'stop', 'working']);
+  // The words come: the stop stays where it was, the task goes under the words.
+  state.draft = '派出去了';
+  assert.deepEqual(order(), ['stop', 'words:派出去了', 'card']);
+  // Over, and after a reload (nothing live): the same.
+  state.items = [asked, card, stop, reply];
+  Object.assign(state, { working: null, draft: '', liveRun: null, run: null });
+  assert.deepEqual(order(), ['stop', 'words:派出去了，旧对话也停了。', 'card']);
+  assert.equal(visit().container.all('lead-attach').length, 1);
+  // A reply of another run takes none of this run's tasks; a run with no reply keeps its card as a row.
+  state.items = [asked, card, stop, { ...reply, run: 'r2' }];
+  assert.deepEqual(order(), ['card', 'stop', 'words:派出去了，旧对话也停了。']);
+});

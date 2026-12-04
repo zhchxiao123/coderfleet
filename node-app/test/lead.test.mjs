@@ -1223,8 +1223,11 @@ test('what 领航 writes to the user shows as it comes, and what it is looking a
     assert.equal(writing.body.step, '');
     const [said] = await until(() => items('lead'), value => value.length === 1, 'answer');
     assert.equal(said.text, answer);
+    // The answer being written names its run: the lines that run writes (this reply, a task sent out) carry the same id, so the page puts them under it.
+    assert.equal(typeof writing.body.liveRun, 'string');
+    assert.equal(said.run, writing.body.liveRun);
     const after = (await env.get('lead')).body;
-    assert.deepEqual([after.draft, after.step, after.working], ['', '', null]);
+    assert.deepEqual([after.draft, after.step, after.working, after.liveRun], ['', '', null, null]);
   } finally { await close(); }
 });
 
@@ -1805,5 +1808,34 @@ test('我去看 on something a conversation left for the user: it waits until th
     view = await lead();
     assert.deepEqual([view.waiting, view.waitingList, view.watching.some(item => item.id === conversation)], [0, [], false]);
     assert.deepEqual((({ turn, attention, reminder }) => [turn, attention, reminder])(await listed(conversation)), ['', false, undefined]);
+  } finally { await close(); }
+});
+
+test('a run that writes, sends a task out and writes again keeps its words on the page in between: what it sent out is never left without words above it', { timeout: 120_000 }, async () => {
+  const answer = '派出去了，等它交回来我再告诉你。';
+  const { env, items, close } = await setup((prompt, results) => results ? answer
+    : { text: '我先派出去。', calls: [['start_work', { project: 'app', text: '查一下首页为什么空白', playbook: 'investigate' }]] }, { pace: 120 });
+  try {
+    await env.put('lead/settings', { enabled: true });
+    await env.post('lead/messages', { text: '派个活' });
+    const seen = [];
+    for (let at = Date.now(); Date.now() - at < 60_000;) {
+      const { body } = await env.get('lead');
+      seen.push({ draft: body.draft, liveRun: body.liveRun, working: body.working, starts: body.items.filter(item => item.type === 'did' && item.action === 'start').map(item => item.run) });
+      if (body.working === null && body.items.some(item => item.type === 'lead')) break;
+      await new Promise(resolve => setTimeout(resolve, 15));
+    }
+    const live = seen.filter(state => state.working !== null);
+    const first = live.findIndex(state => state.draft);
+    assert.ok(first >= 0, 'words were written');
+    // From the first words to the end of the run, never without words (the second message starts empty).
+    assert.deepEqual(live.slice(first).filter(state => !state.draft), []);
+    assert.ok(live.some(state => state.draft === '我先派出去。' && state.starts.length === 1), 'the task was out while the first words were up');
+    assert.ok(live.some(state => state.draft && state.draft !== '我先派出去。' && answer.startsWith(state.draft)), 'the second words came in');
+    // The task sent out names the run the words are written for.
+    const [started] = await items('did');
+    const [said] = await items('lead');
+    assert.equal(started.run, said.run);
+    assert.ok(live.every(state => state.liveRun === said.run));
   } finally { await close(); }
 });

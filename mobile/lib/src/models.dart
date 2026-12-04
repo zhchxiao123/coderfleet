@@ -340,7 +340,7 @@ class LeadItem {
     required this.id, required this.type, this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false, this.sent,
     this.kind = '', this.title = '', this.rule = '', this.quote, this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
-    this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.at, this.task, this.by = '',
+    this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.at, this.task, this.by = '', this.run = '',
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
         id: _text(json['id']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
@@ -352,10 +352,12 @@ class LeadItem {
         questions: _maps(json['questions']).map(Question.fromJson).toList(), free: json['free'] == true,
         resolved: json['resolved'] is Map ? LeadResolved(answer: _text(_map(json['resolved'])['answer']), by: _text(_map(json['resolved'])['by']), at: DateTime.tryParse(_text(_map(json['resolved'])['at'])), follow: _map(json['resolved'])['follow'] == true) : null,
         attachments: _strings(json['attachments']), files: _strings(json['files']), turnId: _text(json['turnId']),
-        dismissed: json['dismissed'] == true, at: DateTime.tryParse(_text(json['at'])), by: _text(json['by']),
+        dismissed: json['dismissed'] == true, at: DateTime.tryParse(_text(json['at'])), by: _text(json['by']), run: _text(json['run']),
         // `delivered`: the task whose dispatch came back is named by its id and title.
         task: json['type'] == 'delivered' ? TurnTask.fromJson({'id': json['taskId'], 'title': json['task']}) : TurnTask.fromJson(json['task']));
   final String id, type, text, conversationId, conversation, projectId;
+  /// The run of 领航 that wrote it ('' for a line written outside one): a reply and the tasks it sent out in the same run go together.
+  final String run;
   /// `did`: approve / answer / reply / accept / stop / start, and whether it can still be taken back (`undo` = 'stop').
   final String action, asked, said, reason, undo;
   final List<LeadEvidence> evidence;
@@ -419,7 +421,7 @@ class LeadRule {
 class LeadView {
   LeadView({
     required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.rules = const [], this.waiting = 0, this.items = const [],
-    this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.run, this.waitingList = const [],
+    this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.run, this.liveRun, this.waitingList = const [],
   });
   factory LeadView.fromJson(Map<String, dynamic> json) => LeadView(
         configured: json['configured'] == true, enabled: json['enabled'] == true, model: _text(json['model']), problem: _text(json['problem']),
@@ -429,6 +431,7 @@ class LeadView {
         watching: _maps(json['watching']).map(LeadWatch.fromJson).toList(), rest: json['rest'] is int ? json['rest'] as int : 0,
         working: json['working'] is String ? json['working'] as String : null, draft: _text(json['draft']), step: _text(json['step']),
         run: json['run'] is String && (json['run'] as String).isNotEmpty ? json['run'] as String : null,
+        liveRun: json['liveRun'] is String && (json['liveRun'] as String).isNotEmpty ? json['liveRun'] as String : null,
         waitingList: _maps(json['waitingList']).map((item) => (id: _text(item['id']), name: _text(item['name']), projectId: _text(item['projectId']), says: _text(item['says']), reminder: _text(item['reminder']))).toList());
   /// `configured`: 领航's model can be called; `problem` says why not.
   final bool configured, enabled;
@@ -448,6 +451,8 @@ class LeadView {
   final String draft, step;
   /// The run going on, for 停止 to name (null when idle).
   final String? run;
+  /// The id the lines written by the run going on carry ([LeadItem.run]): its tasks sent out go under [draft]. Null when idle.
+  final String? liveRun;
 
   /// The conversations that wait for the user, each once: what 等你 N counts (the rows the list marks 等你, and the
   /// conversation of each card that waits, which the backend marks so too). [waiting] stays the count of cards.
