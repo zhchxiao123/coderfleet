@@ -196,7 +196,7 @@
   }
 
   let filter = '';
-  const search = h('input', { placeholder: '搜索对话、项目…', spellcheck: false, 'aria-label': '搜索对话', on: { input: () => { filter = search.value.trim().toLowerCase(); CF.sidebar.searchMessages(filter); renderConversations(); } } });
+  const search = h('input', { placeholder: '搜索对话、项目…', spellcheck: false, 'aria-label': '搜索对话', on: { input: () => { filter = search.value.trim(); CF.sidebar.searchMessages(filter); renderConversations(); } } });
   const conversationsHost = h('div');
   const renderConversations = () => conversationsHost.replaceChildren(CF.sidebar.list(filter));
   // Background operations (image builds, container starts): a progress row above the backend row.

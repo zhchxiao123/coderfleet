@@ -82,7 +82,7 @@ test('full-text search: history, scope, short words, code, paging, the phone, li
     seed(env.workspace, env.project, { id: 'c7', name: '两边都有' }, [{ id: 't9', prompt: '查一下 zeta', log: said('zeta 查好了') }]);
     // Letters with case beyond ASCII, in short words (LIKE) and long ones (trigram).
     seed(env.workspace, env.project, { id: 'c8', name: 'Umlaute', updated: '2026-10-01T09:00:00+00:00' }, [
-      { id: 't10', prompt: 'ÄRGER MIT DEM ÜBERSETZER', log: said('ΣΟΦΙΑ') },
+      { id: 't10', prompt: 'ÄRGER MIT DEM ÜBERSETZER', log: said('ΣΟΦΙΑΣ ΚΟΣΜΟΣ') },
     ]);
     // A long conversation: a hit far back is fetched with the turns around it, never all the way down.
     seed(env.workspace, env.project, { id: 'c9', name: '很长的对话', updated: '2026-09-01T09:00:00+00:00' }, Array.from({ length: 60 }, (_, index) => ({
@@ -126,6 +126,8 @@ test('full-text search: history, scope, short words, code, paging, the phone, li
     assert.deepEqual(ids(await search(env, { q: '分叉' })), ['c6']);
     // Case beyond ASCII: short words, long words, and the marks in what is shown.
     for (const q of ['är', 'Ü', 'σο', 'ärger', 'übersetzer', 'σοφια', 'UMLAUTE']) assert.deepEqual(ids(await search(env, { q })), ['c8'], q);
+    // Final sigma: 'ΟΣ' lowers to 'ος' in JS and to 'οσ' in Dart; both find the same.
+    for (const q of ['ΙΑ ΟΣ', 'ος', 'οσ', 'φιας', 'φιασ']) assert.deepEqual(ids(await search(env, { q })), ['c8'], q);
     const greek = (await search(env, { q: 'σο' })).body.results[0].message.snippet;
     assert.deepEqual(marks(greek.text, greek.highlights), ['ΣΟ']);
 

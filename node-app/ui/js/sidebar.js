@@ -214,8 +214,8 @@
       CF.app.rerender();
       let answer, error = '';
       try { answer = await CF.get('search?' + query); } catch (failure) { error = failure?.message || String(failure); }
-      // An answer to a search no longer shown is dropped.
-      if (found.key !== key) return;
+      // An answer to a search no longer shown is dropped, and so is the first page asked again once more pages are in.
+      if (found.key !== key || (again && found.paged)) return;
       found = error ? { ...found, loading: false, error }
         : { key, results: more ? [...found.results, ...answer.results] : answer.results, next: answer.next, indexing: answer.indexing || null, error: '', loading: false, paged: found.paged };
       CF.app.rerender();

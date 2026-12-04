@@ -122,7 +122,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   /// Searches once typing pauses, so each letter is not a request.
   void _search(String value) {
     _typing?.cancel();
-    _typing = Timer(const Duration(milliseconds: 250), () => search?.search(value.trim().toLowerCase()));
+    _typing = Timer(const Duration(milliseconds: 250), () => search?.search(value.trim()));
   }
 
   void _endSearch() {

@@ -3,7 +3,14 @@
 // only the turns around it when it is further back than the latest ones; the rest comes a page per tap.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:coderfleet_mobile/src/backend.dart';
+import 'package:coderfleet_mobile/src/state.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import 'fake_backend.dart';
 import 'test_app.dart';
@@ -112,7 +119,8 @@ void main() {
     }
     await pumpApp(tester, backend);
     await _search(tester, 'Deploy');
-    expect(_asked(backend, 'search').first, 'q=deploy');
+    // Sent as typed: the backend folds case, one rule for both ends.
+    expect(_asked(backend, 'search').first, 'q=Deploy');
     expect(find.text('还在整理历史消息（3/9），结果可能不全。'), findsOneWidget);
     expect(find.text('再看更多'), findsOneWidget);
     await tester.tap(find.text('再看更多'));
@@ -144,5 +152,29 @@ void main() {
     expect(find.text('没找到搜到的那一轮，可能已经不在这个对话里'), findsOneWidget);
     expect(find.text('回答 15'), findsOneWidget);
     await teardown(tester);
+  });
+
+  test('the first page asked again while history is read does not wipe the pages asked for since', () async {
+    final asked = <String>[];
+    final again = Completer<void>();
+    final client = BackendClient(Profile(id: 'x', name: 'n', token: 't', addresses: ['http://backend']), client: MockClient((request) async {
+      if (request.url.path == '/v1/health') return http.Response(jsonEncode({'service': 'coderfleet-node'}), 200);
+      asked.add(request.url.query);
+      Map<String, dynamic> hit(String id) => {'conversationId': id, 'name': id, 'projectId': 'p', 'at': '2026-12-01T00:00:00Z', 'title': {'highlights': []}};
+      if (request.url.queryParameters.containsKey('cursor')) return http.Response(jsonEncode({'results': [hit('b')], 'next': ''}), 200);
+      // The first page answers at once; asked again, it answers only after page 2 is in.
+      if (asked.length > 1) await again.future;
+      return http.Response(jsonEncode({'results': [hit('a')], 'next': 'n1', 'indexing': {'done': 1, 'total': 4}}), 200);
+    }));
+    final search = Search(client, recheck: const Duration(milliseconds: 10));
+    search.search('x');
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(asked, hasLength(2), reason: 'asked again while history is read');
+    await search.more();
+    expect(search.hits.map((hit) => hit.conversationId), ['a', 'b']);
+    again.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(search.hits.map((hit) => hit.conversationId), ['a', 'b']);
+    search.dispose();
   });
 }

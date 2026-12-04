@@ -373,6 +373,28 @@ test('the same search asked again while its request waits does not cancel it (a 
   assert.deepEqual(ids(sidebar.list('timeout')), ['old']);
 });
 
+test('the first page asked again while history is read does not wipe the pages asked for since', async () => {
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  const hit = id => ({ conversationId: id, at: 'd1', name: '对话 ' + id, projectId: 'dsh', title: { highlights: [] } });
+  let firsts = 0;
+  const { sidebar } = load({ get: async path => {
+    if (path.includes('cursor=')) return { results: [hit('week')], next: '' };
+    if ((firsts += 1) > 1) await held;
+    return { results: [hit('old')], next: 'n1', indexing: { done: 1, total: 4 } };
+  } });
+  sidebar.searchMessages('部署');
+  // 250 ms pause, 3 s, then the pause again.
+  await new Promise(resolve => setTimeout(resolve, 3800));
+  assert.equal(firsts, 2, 'asked again, still on its way');
+  sidebar.list('部署').one('conv-more').click();
+  await settle();
+  assert.deepEqual(ids(sidebar.list('部署')), ['old', 'week']);
+  release();
+  await settle();
+  assert.deepEqual(ids(sidebar.list('部署')), ['old', 'week']);
+});
+
 test('while history is still being read, the search is asked again a little later (not once more pages were asked for)', async () => {
   let answers = 0;
   const { sidebar, calls } = load({ get: async () => (answers += 1) === 1 ? { results: [], next: 'n1', indexing: { done: 1, total: 4 } } : { results: [], next: '' } });

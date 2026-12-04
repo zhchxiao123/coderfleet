@@ -326,8 +326,8 @@ class Search extends ChangeNotifier {
   Future<void> _ask(int round, {required bool more}) async {
     try {
       final page = await client.search(query, project: project, archived: archived, cursor: more ? next : '');
-      // An answer to a search no longer asked is dropped.
-      if (round != _round || _disposed) return;
+      // An answer to a search no longer asked is dropped, and so is the first page asked again once more pages are in.
+      if (round != _round || _disposed || (!more && _paged)) return;
       hits = more ? [...hits, ...page.hits] : page.hits;
       next = page.next;
       indexing = page.indexing;
@@ -371,7 +371,7 @@ class ChatFeed extends Feed {
   List<Turn> _older = [];
   /// Turns around a search hit further back than [_older] reaches, oldest first, and how many turns lie between
   /// them and [_older] ([gap], fetched a page at a time by [fillGap]); empty when there is no such hit.
-  List<Turn> _window = [];
+  List<Turn> _aroundHit = [];
   int gap = 0;
   bool fillingGap = false;
   /// Turns around a search hit asked for at once.
@@ -382,10 +382,10 @@ class ChatFeed extends Feed {
   int earlier = 0;
   bool loadingEarlier = false;
 
-  List<Turn> get turns => [..._window, ..._older, for (final id in _order) if (_turns[id] != null) _turns[id]!];
+  List<Turn> get turns => [..._aroundHit, ..._older, for (final id in _order) if (_turns[id] != null) _turns[id]!];
   /// How many of [turns] come before the [gap] (0 when there is none).
-  int get beforeGap => gap > 0 ? _window.length : 0;
-  String? get _oldest => _window.firstOrNull?.id ?? _older.firstOrNull?.id ?? _order.firstOrNull;
+  int get beforeGap => gap > 0 ? _aroundHit.length : 0;
+  String? get _oldest => _aroundHit.firstOrNull?.id ?? _older.firstOrNull?.id ?? _order.firstOrNull;
   /// The oldest turn after the gap (or of all, when there is none).
   String? get _afterGap => _older.firstOrNull?.id ?? _order.firstOrNull;
   Turn? get activeTurn => _order.map((id) => _turns[id]).where((turn) => turn != null && turn.active).firstOrNull;
@@ -402,7 +402,7 @@ class ChatFeed extends Feed {
     } else {
       // Nothing in common with what is held (first answer, or a long time away): start from the latest again.
       _older = [];
-      _window = [];
+      _aroundHit = [];
       gap = 0;
       earlier = changes.earlier;
     }
@@ -429,8 +429,8 @@ class ChatFeed extends Feed {
       final more = await client.earlierTurns(conversationId, oldest, limit: window);
       // The feed may have started over meanwhile: only add to the list this page continues.
       if (_oldest != oldest) return;
-      if (_window.isNotEmpty) {
-        _window = [...more.turns, ..._window];
+      if (_aroundHit.isNotEmpty) {
+        _aroundHit = [...more.turns, ..._aroundHit];
       } else {
         _older = [...more.turns, ..._older];
       }
@@ -457,9 +457,9 @@ class ChatFeed extends Feed {
       if (_afterGap != before) return turns.any((turn) => turn.id == turnId);
       if (found.gap == 0) {
         _older = [...found.turns, ..._older];
-        _window = [];
+        _aroundHit = [];
       } else {
-        _window = found.turns;
+        _aroundHit = found.turns;
       }
       gap = found.gap;
       earlier = found.earlier;
@@ -473,18 +473,18 @@ class ChatFeed extends Feed {
   /// Fetches the next page of the turns between a search hit's and the later ones held; once there are none
   /// left, they are one list again.
   Future<void> fillGap() async {
-    final after = _window.lastOrNull?.id, before = _afterGap;
+    final after = _aroundHit.lastOrNull?.id, before = _afterGap;
     if (fillingGap || gap == 0 || after == null || before == null) return;
     fillingGap = true;
     notifyListeners();
     try {
       final more = await client.turnsAfter(conversationId, after, before, limit: window);
-      if (_window.lastOrNull?.id != after || _afterGap != before) return;
-      _window = [..._window, ...more.turns];
+      if (_aroundHit.lastOrNull?.id != after || _afterGap != before) return;
+      _aroundHit = [..._aroundHit, ...more.turns];
       gap = more.gap;
       if (gap == 0) {
-        _older = [..._window, ..._older];
-        _window = [];
+        _older = [..._aroundHit, ..._older];
+        _aroundHit = [];
       }
     } finally {
       fillingGap = false;

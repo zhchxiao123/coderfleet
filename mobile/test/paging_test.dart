@@ -44,7 +44,7 @@ void main() {
     // Found by its project on the backend (GET search), though it was far down the list.
     expect(find.text('第 66 条', findRichText: true), findsOneWidget);
     expect(find.text('第 1 条'), findsNothing);
-    expect(_asked(backend, 'search').last, 'q=reminis');
+    expect(_asked(backend, 'search').last, 'q=Reminis');
 
     await tester.tap(find.byIcon(Icons.close));
     await settle(tester);

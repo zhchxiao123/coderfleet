@@ -103,14 +103,20 @@ export interface SearchResult {
 
 export class SearchError extends Error {}
 
+/**
+ * Lower case as searches compare it, the one rule for queries, names, highlights and short words: JS's
+ * toLowerCase, with final sigma (ς) as σ, as SQLite's trigram index folds it (and as a phone's Dart does not).
+ */
+export const foldCase = (text: string): string => text.toLowerCase().replace(/ς/g, 'σ');
+
 /** The query split into the words it searches for; '' and blanks give none. */
 export function searchWords(q: string): string[] {
-  return [...new Set(q.trim().toLowerCase().split(/\s+/).filter(Boolean))].slice(0, MAX_WORDS);
+  return [...new Set(foldCase(q.trim()).split(/\s+/).filter(Boolean))].slice(0, MAX_WORDS);
 }
 
 /** A few lines around the first match, with every word's matches marked (UTF-16 offsets, as JS and Dart count). */
 export function snippet(body: string, words: readonly string[], before = 40, length = 160): SearchSnippet {
-  const lower = body.toLowerCase();
+  const lower = foldCase(body);
   // toLowerCase can change a string's length (rare letters); offsets then come from the original.
   const haystack = lower.length === body.length ? lower : body;
   const first = Math.min(...words.map(word => haystack.indexOf(word)).filter(index => index >= 0), body.length);
@@ -128,7 +134,7 @@ export function snippet(body: string, words: readonly string[], before = 40, len
 
 /** Where `words` are in `text`, case-insensitive, merged where they touch (UTF-16 offsets). */
 export function highlights(text: string, words: readonly string[]): [number, number][] {
-  const lower = text.toLowerCase();
+  const lower = foldCase(text);
   const shown = lower.length === text.length ? lower : text;
   const ranges: [number, number][] = [];
   for (const word of words) {
@@ -149,7 +155,7 @@ export function highlights(text: string, words: readonly string[]): [number, num
  * rule for names: the search here and the phone's list filter (GET conversations/changes?q=) both use it.
  */
 export function titleMatches(item: { readonly name: string; readonly projectId: string }, words: readonly string[]): boolean {
-  const name = item.name.toLowerCase(), project = item.projectId.toLowerCase();
+  const name = foldCase(item.name), project = foldCase(item.projectId);
   return words.every(word => name.includes(word) || project.includes(word));
 }
 
@@ -247,7 +253,7 @@ export class SearchIndex {
         }
         db.exec('PRAGMA synchronous = NORMAL');
         // Lower case as JS (and Dart) make it, for short words LIKE alone would miss (Ä, Я, Σ).
-        db.function('fold', { deterministic: true }, (value: unknown) => String(value ?? '').toLowerCase());
+        db.function('fold', { deterministic: true }, (value: unknown) => foldCase(String(value ?? '')));
         this.db = db;
         this.statements = {
           deleteTurn: db.prepare('DELETE FROM docs WHERE turn_id = ?'),
