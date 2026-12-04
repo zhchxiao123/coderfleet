@@ -302,7 +302,7 @@
     const item = (icon, label, active, run) => h('button.rail-btn' + (active ? '.on' : ''), {
       title: label, 'aria-label': label, 'aria-current': active ? 'page' : null, on: { click: run },
     }, CF.icon(icon, 18));
-    const backendButton = item('device', (current?.name || '未连接') + (connected && current ? ' · ' + kindText(current) + ' · ' + running + ' 个容器运行中' : ' · 未连接') + '（点击切换后端）', false,
+    const backendButton = item('server', (current?.name || '未连接') + (connected && current ? ' · ' + kindText(current) + ' · ' + running + ' 个容器运行中' : ' · 未连接') + '（点击切换后端）', false,
       () => CF.menu(backendButton, [
         ...profiles.map(profile => ({ label: profile.name, hint: kindText(profile), avatar: (profile.name || '?').slice(0, 1), checked: profile.id === backendId,
           run: () => { if (profile.id !== backendId) void connect(profile.id); } })),
@@ -314,20 +314,20 @@
     // 领航's number is what it asks the user, waits in the conversations it follows included;
     // other waiting conversations are listed under 等你回.
     const lead = CF.state.lead;
-    const leadButton = lead ? item('spark', !lead.enabled ? '领航：还没开始' : lead.waiting ? '领航：' + lead.waiting + ' 件等你回' : '领航：都在它手里',
+    const leadButton = lead ? item('lead', !lead.enabled ? '领航：还没开始' : lead.waiting ? '领航：' + lead.waiting + ' 件等你回' : '领航：都在它手里',
       view.name === 'lead', () => CF.app.go({ name: 'lead' })) : null;
     leadButton?.classList.add('lead');
     if (lead?.waiting) leadButton.append(h('span.rail-count', lead.waiting > 99 ? '99+' : String(lead.waiting)));
     // 任务 has no count: what waits for the user is shown in the conversations and by 领航.
-    const tasksButton = item('tasks', '任务', view.name === 'tasks', () => { if (view.name !== 'tasks') CF.app.go({ name: 'tasks' }); });
+    const tasksButton = item('board', '任务', view.name === 'tasks', () => { if (view.name !== 'tasks') CF.app.go({ name: 'tasks' }); });
     rail.replaceChildren(
       leadButton,
-      item('home', '对话', view.name === 'chat', () => { if (view.name !== 'chat') CF.app.closeSettings(); }),
+      item('chats', '对话', view.name === 'chat', () => { if (view.name !== 'chat') CF.app.closeSettings(); }),
       tasksButton,
-      item('clock', '定时', view.name === 'schedules', () => CF.app.go({ name: 'schedules' })),
-      item('folder', '项目', view.name === 'projects', () => CF.app.go({ name: 'projects' })),
-      item('user', '账号', view.name === 'accounts', () => CF.app.go({ name: 'accounts' })),
-      item('sliders', '通用（' + (CF.transport?.platform === 'darwin' ? '⌘,' : 'Ctrl+,') + '）', view.name === 'settings', () => CF.app.go({ name: 'settings' })),
+      item('alarm', '定时', view.name === 'schedules', () => CF.app.go({ name: 'schedules' })),
+      item('container', '项目', view.name === 'projects', () => CF.app.go({ name: 'projects' })),
+      item('accounts', '账号', view.name === 'accounts', () => CF.app.go({ name: 'accounts' })),
+      item('tune', '通用（' + (CF.transport?.platform === 'darwin' ? '⌘,' : 'Ctrl+,') + '）', view.name === 'settings', () => CF.app.go({ name: 'settings' })),
       h('span.rail-space'),
       backendButton,
     );

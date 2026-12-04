@@ -1058,7 +1058,7 @@
     inner.replaceChildren(
       activeConv ? h('div.lead-filter-banner', dot(activeConv.projectId), h('span', '正在只看「', h('b', activeConv.name), '」的来往'),
         h('button.btn.ghost.small', { on: { click: () => { onlyConv = ''; render(true); } } }, '恢复看全部')) : null,
-      state.items.length ? null : h('div.lead-hello', h('span.glyph', CF.icon('spark', 22)), h('h2', '领航'),
+      state.items.length ? null : h('div.lead-hello', h('span.glyph', CF.icon('lead', 22)), h('h2', '领航'),
         h('p', state.enabled ? '现在没有要你定的事。哪个对话停下来等你，我先看；我定不了的，会在这里跟你说。'
           : '你同时开着好几个对话的时候，它替你盯着：能定的小事它定，拿不准的、删除推送这类要紧的，它拿来问你。它自己不改代码。')),
       // A waiting card is a line here where it came up; the card itself opens from that line or from 等你 in the bar.
@@ -1068,9 +1068,9 @@
         h('span.shimmer', state.step ? '领航' + state.step + '…' : '领航在看' + (state.working ? '「' + state.working + '」' : '') + '…')) : null);
     if (atEnd) transcript.scrollTop = transcript.scrollHeight;
     notice.replaceChildren(!state.configured
-      ? h('div.banner', h('span.banner-icon', CF.icon('spark', 16)), h('div.text', h('strong', '领航要用模型来判断'), h('span', state.problem || '先在 通用 → 模型 里添加一个。')),
+      ? h('div.banner', h('span.banner-icon', CF.icon('lead', 16)), h('div.text', h('strong', '领航要用模型来判断'), h('span', state.problem || '先在 通用 → 模型 里添加一个。')),
         h('button.btn.small', { on: { click: () => CF.app.go({ name: 'settings' }) } }, '去设置'))
-      : !state.enabled ? h('div.banner', h('span.banner-icon', CF.icon('spark', 16)),
+      : !state.enabled ? h('div.banner', h('span.banner-icon', CF.icon('lead', 16)),
         h('div.text', h('strong', '领航还没开始'), h('span', '开始以后，对话里的批准和问题先到它这里；每个对话右上角可以改成「我自己来」。')),
         h('button.btn.primary.small', { on: { click: event => CF.busy(event.currentTarget, async () => {
           CF.state.lead = await CF.api('PUT', 'lead/settings', { enabled: true });
