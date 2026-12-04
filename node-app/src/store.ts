@@ -269,6 +269,33 @@ export class WorkspaceStore {
   /** Turns this service is running. */
   public liveTurns(): Turn[] { return [...this.live.values()]; }
 
+  /** Called with a turn's ID when this service saves it finished (the search index picks it up). */
+  public onTurnFinished?: (id: string) => void;
+
+  /**
+   * Every finished turn with a key that changes whenever its record or log does
+   * (the search index compares keys to find what to read again). Running and queued turns are left out.
+   */
+  public finishedTurnStamps(): { id: string; key: string }[] {
+    this.refresh();
+    const result: { id: string; key: string }[] = [];
+    for (const [id, { mtime, raw }] of this.taskIndex) {
+      if (this.live.has(id) || ['running', 'pending', 'scheduled'].includes(text(raw.status))) continue;
+      let size = 0;
+      try { size = statSync(this.logPath(id)).size; } catch { /* no log */ }
+      result.push({ id, key: mtime + ':' + size });
+    }
+    return result;
+  }
+
+  /** A turn read from its record and log without keeping the result (the search index reads every turn once). */
+  public readTurn(id: string): Turn | undefined {
+    const live = this.live.get(id);
+    if (live) return live;
+    const entry = this.taskIndex.get(id);
+    return entry ? this.build(entry.raw) : undefined;
+  }
+
   /** Writes the Task record for a turn this service runs (Python Task fields plus "node"). */
   public saveTurn(turn: Turn): void {
     if (turn.origin !== 'node') return;
@@ -300,6 +327,7 @@ export class WorkspaceStore {
     this.taskIndex.set(turn.id, { mtime: statSync(path).mtimeMs, raw: next });
     if (finished) this.live.delete(turn.id); else this.live.set(turn.id, turn);
     this.parsed.delete(turn.id);
+    if (finished) this.onTurnFinished?.(turn.id);
   }
 
   /** A new turn this service will run; `project` is the host path recorded in the Task. */

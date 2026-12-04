@@ -24,6 +24,7 @@ import { planProject, type CreateMode, type ProjectPlan } from './project-create
 import { label as ruleLabel, nextAfter, parseRule, ScheduleError, Schedules, type Run, type Schedule } from './schedules.js';
 import { connectLink, ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
+import { SEARCH_PAGE, SearchError, SearchIndex } from './search.js';
 import { playbooks, playbookSays, playbookSource } from './playbooks.js';
 import { SKILL_TYPES, syncSkills } from './skills.js';
 import { applyLine, briefFor, briefIsGoal, reviewItems, taskReviewFeedback, dispatchOfPrompt, checklist, lineWords, projectSummary, ensureChannel, readBoard, readReports, snapshot, standOf, jobStand, turnOf, WHO_LABEL, copyTaskFiles, handFile, FILE_FIELDS, TASK_UPLOADS, blockersOf, boardOrder, writeBoard, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
@@ -167,7 +168,7 @@ type Handler = (request: IncomingMessage, params: string[], url: URL) => Promise
  */
 const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['GET', /^health$/], ['GET', /^device$/], ['GET', /^projects$/], ['GET', /^projects\/[\w.-]+\/(models|commands)$/],
-  ['GET', /^conversations$/], ['GET', /^conversations\/changes$/], ['POST', /^conversations$/], ['PUT', /^conversations\/[\w-]+$/],
+  ['GET', /^conversations$/], ['GET', /^conversations\/changes$/], ['GET', /^search$/], ['POST', /^conversations$/], ['PUT', /^conversations\/[\w-]+$/],
   ['GET', /^conversations\/[\w-]+\/(turns|changes|follow-ups)$/], ['POST', /^conversations\/[\w-]+\/(turns|fork)$/],
   ['DELETE', /^conversations\/[\w-]+\/follow-ups\/[\w-]+$/],
   ['POST', /^(projects\/[\w.-]+|lead)\/uploads$/], ['GET', /^(projects\/[\w.-]+|lead)\/uploads\/[^/]+$/],
@@ -218,6 +219,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     return projectPaths.map.get(path.replace(/\/+$/, ''));
   };
   const store = new WorkspaceStore(workspace, projectForPath);
+  // Full-text search: an index derived from the turn records and logs, brought up to date in the background.
+  const searchIndex = await SearchIndex.open(join(config.stateDirectory, 'search'), store);
+  if (searchIndex.unavailable) console.error('Search:', searchIndex.unavailable);
+  store.onTurnFinished = () => searchIndex.notify();
   let python: { checked: number; value: PythonService | undefined } = { checked: 0, value: undefined };
   const token = Buffer.from('Bearer ' + config.token);
   const lifecycle = new Lifecycle(workspace, config.dockerPath);
@@ -1848,6 +1853,39 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       });
       return result ?? { etag: since, unchanged: true };
     }],
+    // Full-text search of what was said in conversations (search.ts). ?q= the words (all in one message);
+    // ?project= one project; ?archived=0 (default) | 1 | all; ?limit= (default 20, at most 50); ?cursor= the
+    // `next` of the page before. Each hit is a conversation with its latest matching message; `indexing` is
+    // present while history is still being read, so the hits are incomplete.
+    ['GET', /^search$/, async (_request, _params, url) => {
+      const q = (url.searchParams.get('q') ?? '').trim();
+      if (!q) throw new HttpError(400, '搜索内容不能为空');
+      if (searchIndex.unavailable) throw new HttpError(503, '搜索不可用：' + searchIndex.unavailable);
+      const project = url.searchParams.get('project');
+      if (project !== null && !readWorkspace(workspace).projects.some(item => item.name === project)) throw new HttpError(404, '项目不存在');
+      const archived = url.searchParams.get('archived') ?? '0';
+      if (!['0', '1', 'all'].includes(archived)) throw new HttpError(400, 'archived must be 0, 1 or all');
+      const listed = [
+        ...(archived === '1' ? [] : store.conversations()),
+        ...(archived === '0' ? [] : store.conversations({ archived: true })),
+      ].filter(item => project === null || item.projectId === project);
+      const byId = new Map(listed.map(item => [item.id, item]));
+      let result;
+      try {
+        result = searchIndex.search({ q, conversationIds: [...byId.keys()], limit: count(url.searchParams.get('limit')) || SEARCH_PAGE, cursor: url.searchParams.get('cursor') || undefined });
+      } catch (error) {
+        if (error instanceof SearchError) throw new HttpError(400, error.message);
+        throw error;
+      }
+      return {
+        results: result.hits.flatMap(hit => {
+          const conversation = byId.get(hit.conversationId);
+          return conversation ? [{ ...hit, name: conversation.name, projectId: conversation.projectId, ...(conversation.archived ? { archived: true } : {}) }] : [];
+        }),
+        next: result.next,
+        ...(result.indexing ? { indexing: result.indexing } : {}),
+      };
+    }],
     ['POST', /^conversations$/, async request => {
       const input = await body(request);
       // `account`: which of the project's accounts the conversation uses, for good.
@@ -1883,12 +1921,21 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return { deleted: true };
     }],
     // ?before=<turn id>&limit=N: the N turns just before that one (a phone scrolling up), and how many are earlier still.
+    // ?before=<turn id>&from=<turn id>: every turn from `from` up to `before` (a phone opening a search hit
+    // further back than what it holds); `from` must come before `before`.
     ['GET', /^conversations\/([\w-]+)\/turns$/, async (_request, [id], url) => {
       const before = url.searchParams.get('before');
       if (before === null) return conversationTurns(identifier(id));
       const sequence = turnSequence(identifier(id));
       const end = sequence.findIndex(item => item.id === before);
       if (end < 0) throw new HttpError(404, 'Turn not found');
+      const from = url.searchParams.get('from');
+      if (from !== null) {
+        const start = sequence.findIndex(item => item.id === from);
+        if (start < 0) throw new HttpError(404, 'Turn not found');
+        if (start > end) throw new HttpError(400, '`from` comes after `before`');
+        return { turns: publicTurns(sequence.slice(start, end)), earlier: start };
+      }
       const start = Math.max(0, end - (count(url.searchParams.get('limit')) || EARLIER_PAGE));
       return { turns: publicTurns(sequence.slice(start, end)), earlier: start };
     }],
@@ -2311,7 +2358,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const usageTimer = setInterval(pollUsage, 30_000);
   usageTimer.unref();
   setTimeout(pollUsage, 2_000).unref();
-  server.once('close', () => { clearInterval(timer); clearInterval(usageTimer); });
+  server.once('close', () => { clearInterval(timer); clearInterval(usageTimer); searchIndex.close(); });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(config.port, config.host, () => {
