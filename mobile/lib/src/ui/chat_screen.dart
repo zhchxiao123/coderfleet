@@ -37,7 +37,7 @@ class AutoModeStore {
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
     super.key, required this.client, required this.feed, required this.projectId, this.conversation, this.account,
-    this.autoStore, this.attachmentSource = pickAttachments, this.chatWait = const Duration(seconds: 25),
+    this.autoStore, this.attachmentSource = pickAttachments, this.chatWait = const Duration(seconds: 25), this.revealTurn,
   });
   final BackendClient client;
   final ConversationFeed feed;
@@ -48,6 +48,8 @@ class ChatScreen extends StatefulWidget {
   final AutoModeStore? autoStore;
   final AttachmentSource attachmentSource;
   final Duration chatWait;
+  /// Opened from a search hit: this turn is shown (and marked a moment) instead of the end.
+  final String? revealTurn;
   @override
   State<ChatScreen> createState() => _ChatScreenState();
 }
@@ -115,11 +117,38 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     conversationId = widget.conversation?.id;
     title = widget.conversation?.name ?? '新对话';
     if (conversationId != null) _follow(conversationId!);
+    if (conversationId != null && widget.revealTurn != null) unawaited(_reveal(widget.revealTurn!));
     input.addListener(() => setState(_slashChanged));
     scroller.addListener(() => away.value = scroller.hasClients && scroller.offset > 240);
     autos.get(autoKey).then((value) { if (mounted) setState(() => auto = value); });
     widget.client.canTranslate().then((value) { if (mounted) setState(() => translatable = value); }).catchError((_) {});
     widget.client.models(widget.projectId, account: listAccount).then((list) { if (mounted) setState(() => models = list); }).catchError((_) {});
+  }
+
+  /// The turn a search hit opened, while it is marked.
+  String? found;
+  final _foundKey = GlobalKey();
+
+  /// Brings turn [turnId] on screen: fetched if it is further back than the latest turns, then scrolled to,
+  /// a screen at a time while it is not built yet (the list builds only what is near the view).
+  Future<void> _reveal(String turnId) async {
+    final feed = chat;
+    if (feed == null || !await feed.reveal(turnId) || !mounted) return;
+    setState(() => found = turnId);
+    for (var tries = 0; tries < 80 && mounted; tries++) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      final target = _foundKey.currentContext;
+      if (target != null && target.mounted) {
+        await Scrollable.ensureVisible(target, alignment: 0.9, duration: const Duration(milliseconds: 200));
+        break;
+      }
+      if (!scroller.hasClients) continue;
+      // The list is reversed: older turns are further up, at larger offsets.
+      final position = scroller.position;
+      scroller.jumpTo((position.pixels + position.viewportDimension * 0.8).clamp(0, position.maxScrollExtent));
+    }
+    Timer(const Duration(milliseconds: 2400), () { if (mounted) setState(() => found = null); });
   }
 
   void _follow(String id) {
@@ -250,7 +279,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       // Above the oldest turn held: reaching it fetches the ones before.
                       itemBuilder: (context, index) => index == turns.length ? _Earlier(key: ValueKey('earlier-${turns.last.id}'), onShown: feed.loadEarlier) : TrackGrowth(
                         key: ValueKey(turns[index].id), growth: index == 0 ? growth : null,
-                        child: TurnView(turn: turns[index], client: widget.client, images: images, onChanged: () => feed.poke(), canTranslate: translatable, onFork: _openFork),
+                        child: _Found(key: turns[index].id == found ? _foundKey : null, on: turns[index].id == found,
+                            child: TurnView(turn: turns[index], client: widget.client, images: images, onChanged: () => feed.poke(), canTranslate: translatable, onFork: _openFork)),
                       ),
                     )),
                     Positioned(left: 0, right: 0, bottom: 8, child: Center(child: ValueListenableBuilder<bool>(
@@ -462,4 +492,17 @@ EdgeInsets composerPadding(BuildContext context) {
   final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
   final safe = MediaQuery.paddingOf(context).bottom;
   return EdgeInsets.fromLTRB(10, 4, 10, keyboard ? 4 : safe > 0 ? safe : 6);
+}
+
+/// A turn a search hit opened: tinted for a moment.
+class _Found extends StatelessWidget {
+  const _Found({super.key, required this.on, required this.child});
+  final bool on;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => AnimatedContainer(
+        duration: const Duration(milliseconds: 600),
+        decoration: BoxDecoration(color: on ? context.palette.accent.withValues(alpha: 0.08) : Colors.transparent, borderRadius: BorderRadius.circular(12)),
+        child: child,
+      );
 }

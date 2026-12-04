@@ -94,6 +94,49 @@ class Conversation {
       : working ? (says.isNotEmpty ? says : '进行中') : '';
 }
 
+/// A conversation whose messages match a search (GET search): its latest matching message, and how many match.
+class SearchHit {
+  SearchHit({required this.conversationId, required this.turnId, required this.role, required this.at, required this.hits,
+      required this.name, required this.projectId, required this.snippet, required this.highlights, this.archived = false});
+  factory SearchHit.fromJson(Map<String, dynamic> json) {
+    final snippet = _map(json['snippet']);
+    return SearchHit(
+      conversationId: _text(json['conversationId']), turnId: _text(json['turnId']), role: _text(json['role']),
+      at: DateTime.tryParse(_text(json['at'])) ?? DateTime.fromMillisecondsSinceEpoch(0), hits: json['hits'] is int ? json['hits'] as int : 1,
+      name: _text(json['name']), projectId: _text(json['projectId']), archived: json['archived'] == true, snippet: _text(snippet['text']),
+      highlights: [
+        for (final range in snippet['highlights'] is List ? snippet['highlights'] as List : const [])
+          if (range is List && range.length == 2 && range[0] is int && range[1] is int) (range[0] as int, range[1] as int),
+      ],
+    );
+  }
+  final String conversationId, turnId, name, projectId, snippet;
+  /// `user` or `assistant`: who said the matching message.
+  final String role;
+  final DateTime at;
+  final int hits;
+  final bool archived;
+  /// Where the words are in [snippet] (UTF-16 offsets, start and end).
+  final List<(int, int)> highlights;
+
+  /// The conversation, as far as the hit tells it (to open it when the list does not hold it).
+  Conversation get conversation => Conversation(id: conversationId, projectId: projectId, name: name, status: '', attention: false, updatedAt: at, turns: 0);
+}
+
+/// A page of [SearchHit]s; [next] asks for the one after it ('' at the end). [indexing]: history is still being
+/// read (done, total), so the hits are incomplete.
+class SearchPage {
+  SearchPage({required this.hits, required this.next, this.indexing});
+  factory SearchPage.fromJson(Map<String, dynamic> json) {
+    final indexing = json['indexing'];
+    return SearchPage(hits: parseList(json['results'], SearchHit.fromJson), next: _text(json['next']),
+        indexing: indexing is Map && indexing['done'] is int && indexing['total'] is int ? (indexing['done'] as int, indexing['total'] as int) : null);
+  }
+  final List<SearchHit> hits;
+  final String next;
+  final (int, int)? indexing;
+}
+
 enum ToolStatus { running, waiting, completed, failed, denied, interrupted, unknown }
 
 ToolStatus _toolStatus(String value) => ToolStatus.values.firstWhere((item) => item.name == value, orElse: () => ToolStatus.running);

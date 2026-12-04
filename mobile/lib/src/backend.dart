@@ -168,6 +168,18 @@ class BackendClient {
   Future<TurnChanges> turnChanges(String conversationId, String since, {Duration wait = const Duration(seconds: 25), required int last}) async => TurnChanges.fromJson(asMap(await _call(
       'GET', 'conversations/$conversationId/changes?since=${Uri.encodeQueryComponent(since)}&wait=${wait.inMilliseconds}&last=$last', timeout: wait + const Duration(seconds: 15))));
 
+  /// What was said in conversations that matches [query] (all its words in one message), the latest first; [cursor]
+  /// is the `next` of the page before. The same search as the desktop's.
+  Future<SearchPage> search(String query, {String cursor = ''}) async => SearchPage.fromJson(asMap(await _call('GET',
+      'search?q=${Uri.encodeQueryComponent(query)}${cursor.isEmpty ? '' : '&cursor=${Uri.encodeQueryComponent(cursor)}'}')));
+
+  /// Every turn from turn [from] up to (not including) turn [before], oldest first, and how many are earlier still:
+  /// to open a search hit further back than the turns held.
+  Future<({List<Turn> turns, int earlier})> turnsFrom(String conversationId, String from, String before) async {
+    final data = asMap(await _call('GET', 'conversations/$conversationId/turns?before=${Uri.encodeQueryComponent(before)}&from=${Uri.encodeQueryComponent(from)}'));
+    return (turns: parseList(data['turns'], Turn.fromJson), earlier: data['earlier'] is int ? data['earlier'] as int : 0);
+  }
+
   /// The [limit] turns just before turn [before], oldest first, and how many are earlier still.
   Future<({List<Turn> turns, int earlier})> earlierTurns(String conversationId, String before, {required int limit}) async {
     final data = asMap(await _call('GET', 'conversations/$conversationId/turns?before=${Uri.encodeQueryComponent(before)}&limit=$limit'));

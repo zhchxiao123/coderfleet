@@ -190,16 +190,17 @@
   // 消息: what was said in conversations that matches the search (GET search, the same call the phone makes),
   // below the conversations whose names match. Asked once typing pauses; each page is the next conversations.
   const SEARCH_PAUSE = 250;
-  let found = { key: '', results: [], next: '', indexing: null, error: '', loading: false };
+  let found = { key: '', results: [], next: '', indexing: null, error: '', loading: false, paged: false };
   let searchTimer = 0;
   const searchKey = filter => filter + '\0' + (project() || '');
   /** Asks the backend for the messages matching `filter` (again, or the next page with `more`). */
-  function searchMessages(filter, more = false) {
+  function searchMessages(filter, more = false, again = false) {
     clearTimeout(searchTimer);
     const key = searchKey(filter);
-    if (!filter) { found = { key: '', results: [], next: '', indexing: null, error: '', loading: false }; return; }
-    if (!more && found.key === key && !found.indexing) return;
-    if (!more && found.key !== key) found = { key, results: [], next: '', indexing: null, error: '', loading: true };
+    if (!filter) { found = { key: '', results: [], next: '', indexing: null, error: '', loading: false, paged: false }; return; }
+    if (!more && !again && found.key === key) return;
+    if (!more && found.key !== key) found = { key, results: [], next: '', indexing: null, error: '', loading: true, paged: false };
+    if (more) found.paged = true;
     searchTimer = setTimeout(async () => {
       const scope = project();
       const query = new URLSearchParams({ q: filter, ...(scope ? { project: scope } : {}), ...(more && found.next ? { cursor: found.next } : {}) });
@@ -210,10 +211,10 @@
       // An answer to a search no longer shown is dropped.
       if (found.key !== key) return;
       found = error ? { ...found, loading: false, error }
-        : { key, results: more ? [...found.results, ...answer.results] : answer.results, next: answer.next, indexing: answer.indexing || null, error: '', loading: false };
+        : { key, results: more ? [...found.results, ...answer.results] : answer.results, next: answer.next, indexing: answer.indexing || null, error: '', loading: false, paged: found.paged };
       CF.app.rerender();
-      // While history is still being read, ask again a little later: more may be found.
-      if (!error && answer.indexing && !more) searchTimer = setTimeout(() => { if (found.key === key) { found.indexing = null; searchMessages(filter); } }, 3000);
+      // While history is still being read, ask again a little later: more may be found (not once more pages were asked for).
+      if (!error && answer.indexing && !more) searchTimer = setTimeout(() => { if (found.key === key && !found.paged) searchMessages(filter, false, true); }, 3000);
     }, more ? 0 : SEARCH_PAUSE);
   }
 

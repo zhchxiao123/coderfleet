@@ -340,3 +340,12 @@ test('a search in a chosen project asks for that project only', async () => {
   assert.deepEqual(calls.get, ['search?q=timeout&project=dsh']);
   assert.ok(section(sidebar.list('timeout'), 'messages').textContent.includes('没有匹配的消息'));
 });
+
+test('while history is still being read, the search is asked again a little later (not once more pages were asked for)', async () => {
+  let answers = 0;
+  const { sidebar, calls } = load({ get: async () => (answers += 1) === 1 ? { results: [], next: 'n1', indexing: { done: 1, total: 4 } } : { results: [], next: '' } });
+  sidebar.searchMessages('部署');
+  await new Promise(resolve => setTimeout(resolve, 3900));
+  assert.equal(calls.get.length, 2, 'asked again after a pause');
+  assert.ok(!section(sidebar.list('部署'), 'messages').textContent.includes('还在整理'));
+});

@@ -37,6 +37,37 @@ class FakeBackend {
   /// What a sent file (CF_SEND) holds, by its path as the answer names it; any other reads as "file".
   final sentFiles = <String, List<int>>{};
 
+  /// Set while the search index is still reading history: GET search says so (done, total).
+  (int, int)? searchIndexing;
+  /// Hits in one page of GET search.
+  int searchPage = 20;
+
+  /// GET search, as the backend answers it: per conversation its latest turn whose prompt or answer holds every word,
+  /// the latest first; the cursor here is simply where the next page starts.
+  Map<String, dynamic> _search(String q, String cursor) {
+    final words = q.toLowerCase().split(RegExp(r'\s+')).where((word) => word.isNotEmpty).toList();
+    final hits = <Map<String, dynamic>>[];
+    for (final conversation in conversations) {
+      final matching = <(Map<String, dynamic>, String, String)>[];
+      for (final turn in turns[conversation['id']] ?? const <Map<String, dynamic>>[]) {
+        for (final (role, text) in [('user', '${turn['prompt'] ?? ''}'), ('assistant', '${turn['answer'] ?? ''}')]) {
+          if (text.isNotEmpty && words.every((word) => text.toLowerCase().contains(word))) matching.add((turn, role, text));
+        }
+      }
+      if (matching.isEmpty) continue;
+      final (turn, role, text) = matching.last;
+      final lower = text.toLowerCase();
+      hits.add({
+        'conversationId': conversation['id'], 'turnId': turn['id'], 'role': role, 'at': turn['createdAt'] ?? conversation['updatedAt'], 'hits': matching.length,
+        'name': conversation['name'], 'projectId': conversation['projectId'],
+        'snippet': {'text': text, 'highlights': [for (final word in words) if (lower.contains(word)) [lower.indexOf(word), lower.indexOf(word) + word.length]]},
+      });
+    }
+    final start = int.tryParse(cursor) ?? 0, end = start + searchPage;
+    return {'results': hits.sublist(start, end < hits.length ? end : hits.length), 'next': end < hits.length ? '$end' : '',
+        if (searchIndexing != null) 'indexing': {'done': searchIndexing!.$1, 'total': searchIndexing!.$2}};
+  }
+
   /// What the backend's preview says of a file (files.ts previewFile): an image, text, or binary.
   static Map<String, dynamic> _preview(String name, List<int> bytes) {
     if (RegExp(r'\.(png|jpe?g|gif|webp)$', caseSensitive: false).hasMatch(name)) return {'kind': 'image', 'name': name, 'size': bytes.length, 'mime': 'image/png', 'data': base64Encode(bytes)};
@@ -198,6 +229,13 @@ class FakeBackend {
         final all = turns[id] ?? [], last = int.tryParse(request.url.queryParameters['last'] ?? '') ?? all.length;
         final list = all.sublist(all.length > last ? all.length - last : 0);
         return _json({'etag': etag, 'full': true, 'order': [for (final turn in list) turn['id']], 'turns': list, 'followUps': followUps[id] ?? [], 'earlier': all.length - list.length});
+      case ('GET', ['search']):
+        return _json(_search(request.url.queryParameters['q'] ?? '', request.url.queryParameters['cursor'] ?? ''));
+      case ('GET', ['conversations', final id, 'turns']) when request.url.queryParameters.containsKey('from'):
+        final all = turns[id] ?? [];
+        final end = all.indexWhere((turn) => turn['id'] == request.url.queryParameters['before']), start = all.indexWhere((turn) => turn['id'] == request.url.queryParameters['from']);
+        if (end < 0 || start < 0) return _json({'error': 'Turn not found'}, 404);
+        return _json({'turns': all.sublist(start, end), 'earlier': start});
       case ('GET', ['conversations', final id, 'turns']):
         final all = turns[id] ?? [], end = all.indexWhere((turn) => turn['id'] == request.url.queryParameters['before']);
         if (end < 0) return _json({'error': 'Turn not found'}, 404);

@@ -83,5 +83,19 @@ void main() {
       await screenshot(tester, '$out/$name-9-lead-earlier.png');
       await teardown(tester);
     });
+
+    testWidgets('search ($name)', (tester) async {
+      tester.view.physicalSize = const Size(1179, 2556);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final backend = FakeBackend()..seedDemo();
+      await pumpApp(tester, backend, mode: mode);
+      await tester.tap(find.byIcon(Icons.search));
+      await settle(tester, 2);
+      await tester.enterText(find.byType(TextField), '登录');
+      await settle(tester);
+      await screenshot(tester, '$out/$name-12-search.png');
+      await teardown(tester);
+    });
   }
 }

@@ -273,6 +273,84 @@ class ConversationFeed extends Feed {
   Project? project(String id) => projects.where((item) => item.id == id).firstOrNull;
 }
 
+/// 消息: what was said in conversations that matches the list's search (GET search, the desktop's search too),
+/// shown under the conversations whose names match. Each page is the next conversations, the latest first.
+class MessageSearch extends ChangeNotifier {
+  MessageSearch(this.client, {this.recheck = const Duration(seconds: 3)});
+  final BackendClient client;
+  /// While history is still being read, the search is asked again after this long: more may be found.
+  final Duration recheck;
+  String query = '';
+  List<SearchHit> hits = [];
+  String next = '';
+  (int, int)? indexing;
+  String? error;
+  bool loading = false;
+  int _round = 0;
+  /// A page after the first was asked for: asking the first again would take it away.
+  bool _paged = false;
+  Timer? _again;
+  bool _disposed = false;
+
+  /// Searches for [value] ('' clears it).
+  void search(String value) {
+    if (value == query) return;
+    _again?.cancel();
+    query = value;
+    hits = [];
+    next = '';
+    indexing = null;
+    error = null;
+    _paged = false;
+    final round = ++_round;
+    loading = value.isNotEmpty;
+    _notify();
+    if (value.isNotEmpty) unawaited(_ask(round, more: false));
+  }
+
+  /// The next page, added to the hits held.
+  Future<void> more() async {
+    if (next.isEmpty || loading) return;
+    _again?.cancel();
+    _paged = true;
+    loading = true;
+    _notify();
+    await _ask(_round, more: true);
+  }
+
+  Future<void> _ask(int round, {required bool more}) async {
+    try {
+      final page = await client.search(query, cursor: more ? next : '');
+      // An answer to a search no longer asked is dropped.
+      if (round != _round || _disposed) return;
+      hits = more ? [...hits, ...page.hits] : page.hits;
+      next = page.next;
+      indexing = page.indexing;
+      error = null;
+      if (!more && page.indexing != null) {
+        _again = Timer(recheck, () { if (round == _round && !_paged) unawaited(_ask(round, more: false)); });
+      }
+    } on BackendError catch (failure) {
+      if (round != _round || _disposed) return;
+      error = failure.message;
+    } catch (failure) {
+      if (round != _round || _disposed) return;
+      error = '$failure';
+    }
+    loading = false;
+    _notify();
+  }
+
+  void _notify() { if (!_disposed) notifyListeners(); }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _again?.cancel();
+    super.dispose();
+  }
+}
+
 class ChatFeed extends Feed {
   ChatFeed(this.client, this.conversationId, {this.wait = const Duration(seconds: 25), this.pace = const Duration(milliseconds: 250)});
   final BackendClient client;
@@ -337,6 +415,29 @@ class ChatFeed extends Feed {
     } finally {
       loadingEarlier = false;
       notifyListeners();
+    }
+  }
+
+  /// Makes sure turn [turnId] is held (a search hit further back than the latest turns): fetches every turn from it
+  /// to the oldest one held. False when the conversation has no such turn.
+  Future<bool> reveal(String turnId) async {
+    // The first answer comes before anything can be found in it; one that never comes gives up.
+    for (var waited = 0; !loaded; waited++) {
+      if (waited > 600) return false;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    if (turns.any((turn) => turn.id == turnId)) return true;
+    final oldest = _older.firstOrNull?.id ?? _order.firstOrNull;
+    if (oldest == null || earlier == 0) return false;
+    try {
+      final more = await client.turnsFrom(conversationId, turnId, oldest);
+      if ((_older.firstOrNull?.id ?? _order.firstOrNull) != oldest) return turns.any((turn) => turn.id == turnId);
+      _older = [...more.turns, ..._older];
+      earlier = more.earlier;
+      notifyListeners();
+      return true;
+    } on BackendError {
+      return false;
     }
   }
 

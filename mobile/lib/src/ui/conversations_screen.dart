@@ -32,6 +32,8 @@ class ConversationsScreen extends StatefulWidget {
 
 class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsBindingObserver {
   ConversationFeed? feed;
+  /// 消息: the messages matching the search, under the conversations whose names match.
+  MessageSearch? messages;
   bool searching = false;
   Timer? _typing;
   bool _chatOpen = false;
@@ -58,10 +60,12 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     _watch?.stop();
     feed?.removeListener(_openPending);
     feed?.dispose();
+    messages?.dispose();
     _typing?.cancel();
     searching = false;
     final client = widget.state.client;
     feed = client == null ? null : (ConversationFeed(client, wait: widget.feedWait)..addListener(_openPending)..start());
+    messages = client == null ? null : MessageSearch(client);
   }
 
   Future<void> _refresh() async {
@@ -111,18 +115,23 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     _typing?.cancel();
     _watch?.stop();
     feed?.dispose();
+    messages?.dispose();
     super.dispose();
   }
 
   /// Searches once typing pauses, so each letter is not a request.
   void _search(String value) {
     _typing?.cancel();
-    _typing = Timer(const Duration(milliseconds: 250), () => feed?.search(value.trim().toLowerCase()));
+    _typing = Timer(const Duration(milliseconds: 250), () {
+      feed?.search(value.trim().toLowerCase());
+      messages?.search(value.trim().toLowerCase());
+    });
   }
 
   void _endSearch() {
     _typing?.cancel();
     feed?.search('');
+    messages?.search('');
     if (searching && mounted) setState(() => searching = false);
   }
 
@@ -148,13 +157,19 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     _open(conversation: conversation);
   }
 
-  void _open({Conversation? conversation, Project? project, String? account}) {
+  /// A message hit: its conversation (as the list holds it, else as the hit tells it), at the matching turn.
+  void _openHit(SearchHit hit) {
+    final held = feed?.conversations.where((item) => item.id == hit.conversationId).firstOrNull;
+    _open(conversation: held ?? hit.conversation, revealTurn: hit.turnId);
+  }
+
+  void _open({Conversation? conversation, Project? project, String? account, String? revealTurn}) {
     final client = widget.state.client, current = feed;
     if (client == null || current == null) return;
     feed?.stop();
     _chatOpen = true;
     Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => ChatScreen(client: client, feed: current, conversation: conversation, projectId: project?.id ?? conversation!.projectId, account: account)))
+        .push(MaterialPageRoute(builder: (_) => ChatScreen(client: client, feed: current, conversation: conversation, projectId: project?.id ?? conversation!.projectId, account: account, revealTurn: revealTurn)))
         .then((_) {
           _chatOpen = false;
           if (mounted) feed?.start();
@@ -266,6 +281,36 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     if (saved == true) await widget.state.update(profile.copyWith(addresses: addresses));
   }
 
+  /// A search: the conversations whose names match, then 消息, the messages that match (the same search as the desktop's).
+  Widget _searchList(ConversationFeed current, MessageSearch search) {
+    final palette = context.palette;
+    final list = current.conversations;
+    final small = TextStyle(color: palette.text3, fontSize: 13);
+    final note = search.error != null ? '搜不了消息：${search.error}'
+        : search.indexing != null ? '还在整理历史消息（${search.indexing!.$1}/${search.indexing!.$2}），结果可能不全。'
+        : search.hits.isEmpty ? (search.loading ? '正在搜消息…' : '没有匹配的消息。') : null;
+    Widget header(String text) => Padding(padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+        child: Text(text, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: palette.text3)));
+    return ListView(padding: const EdgeInsets.only(bottom: 24), keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, children: [
+      header('对话'),
+      if (list.isEmpty && !current.pending) Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 4), child: Text('没有名字匹配的对话。', style: small)),
+      for (final (index, item) in list.indexed) ...[
+        if (index > 0) Padding(padding: const EdgeInsets.only(left: 16), child: Divider(color: palette.line)),
+        _Row(conversation: item, project: _place(current.project(item.projectId), item), onTap: () => _open(conversation: item),
+            onDismiss: item.waits && item.reminder.isNotEmpty ? () => _dismiss(item) : null),
+      ],
+      if (current.hasMore) _More(onShown: current.loadMore),
+      header('消息'),
+      if (note != null) Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 4), child: Text(note, style: small)),
+      for (final (index, hit) in search.hits.indexed) ...[
+        if (index > 0) Padding(padding: const EdgeInsets.only(left: 16), child: Divider(color: palette.line)),
+        _HitRow(hit: hit, project: current.project(hit.projectId)?.name ?? hit.projectId, onTap: () => _openHit(hit)),
+      ],
+      if (search.next.isNotEmpty)
+        Center(child: TextButton(onPressed: search.loading ? null : search.more, child: Text(search.loading ? '正在加载…' : '再看更多'))),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
@@ -292,7 +337,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       ),
       body: current == null
           ? const SizedBox()
-          : ListenableBuilder(listenable: current, builder: (context, _) {
+          : ListenableBuilder(listenable: Listenable.merge([current, messages]), builder: (context, _) {
               if (current.unauthorized) {
                 return _Notice(icon: Icons.lock_outline, title: '这台手机已被移除', text: current.error ?? '', action: ('重新连接', () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ConnectScreen(state: widget.state, canClose: true)))));
               }
@@ -306,7 +351,9 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                 if (current.error != null)
                   Container(width: double.infinity, color: palette.amber.withValues(alpha: 0.12), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                       child: Text('连接中断，正在重连…', style: TextStyle(color: palette.amber, fontSize: 13))),
-                Expanded(child: list.isEmpty
+                Expanded(child: query.isNotEmpty && messages != null
+                    ? _searchList(current, messages!)
+                    : list.isEmpty
                     ? _Notice(icon: Icons.chat_bubble_outline, title: query.isEmpty ? '还没有对话' : '没有匹配的对话', text: query.isEmpty ? '点右上角的笔，选一个项目开始。' : '')
                     : RefreshIndicator.adaptive(
                         onRefresh: _refresh,
@@ -485,5 +532,40 @@ class _Notice extends StatelessWidget {
       if (text.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(text, textAlign: TextAlign.center, style: TextStyle(color: palette.text2, height: 1.5))),
       if (action != null) Padding(padding: const EdgeInsets.only(top: 16), child: OutlinedButton(onPressed: action!.$2, child: Text(action!.$1))),
     ])));
+  }
+}
+
+/// A conversation with messages matching the search: its name, how many match, the matching words marked in its latest one.
+class _HitRow extends StatelessWidget {
+  const _HitRow({required this.hit, required this.project, required this.onTap});
+  final SearchHit hit;
+  final String project;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final small = TextStyle(color: palette.text3, fontSize: 12.5);
+    final spans = <TextSpan>[if (hit.role == 'user') TextSpan(text: '你：', style: TextStyle(color: palette.text3))];
+    var at = 0;
+    for (final (start, end) in hit.highlights) {
+      if (start < at || end > hit.snippet.length) continue;
+      if (start > at) spans.add(TextSpan(text: hit.snippet.substring(at, start)));
+      spans.add(TextSpan(text: hit.snippet.substring(start, end), style: TextStyle(color: palette.accent, backgroundColor: palette.accent.withValues(alpha: 0.12))));
+      at = end;
+    }
+    spans.add(TextSpan(text: hit.snippet.substring(at)));
+    return InkWell(onTap: onTap, child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+          Expanded(child: Text(hit.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: palette.text))),
+          const SizedBox(width: 12),
+          Text(hit.hits > 1 ? '${hit.hits} 处 · ${relativeTime(hit.at)}' : relativeTime(hit.at), style: small),
+        ]),
+        Padding(padding: const EdgeInsets.only(top: 3), child: Text.rich(TextSpan(children: spans), maxLines: 2, overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: palette.text2, fontSize: 13.5))),
+        Padding(padding: const EdgeInsets.only(top: 4), child: Text(project, maxLines: 1, overflow: TextOverflow.ellipsis, style: small)),
+      ]),
+    ));
   }
 }
