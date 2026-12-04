@@ -897,6 +897,42 @@ test('等你 N counts what waits and opens the unified right drawer in pending m
   assert.equal(none.wait().disabled, true);
 });
 
+test('a card whose conversation is archived is not in 等你: not counted, not in the drawer; its thread line stays open and opens the conversation', async () => {
+  const archived = { ...failed, id: 'f-arch', conversationId: 'c1', conversation: '修登录页样式', archived: true };
+  const { CF, state, sent, visit } = waitingPage([{ ...approval, conversationId: 'c-live' }, archived]);
+  // The backend counts only the live one (lead.ts view: `waiting`, the rail's badge too).
+  state.waiting = 1;
+  state.waitingList = [{ id: 'c-live', name: '手机端侧边栏', projectId: 'app', says: '要你批一个操作' }];
+  const went = [];
+  CF.app.go = view => went.push(view);
+  CF.findConversation = id => id === 'c1' ? { id, projectId: 'app', name: '修登录页样式' } : undefined;
+  const shown = visit();
+  assert.equal(shown.wait().textContent, '等你 1');
+  // Its line stays in the thread, unanswered, saying why it does not wait; a click opens its conversation, not 等你.
+  const line = shown.container.all('lead-resolved-row').find(row => row.dataset.ask === 'f-arch');
+  assert.equal(line.one('lead-tag-k').textContent, '对话已归档');
+  assert.equal(line.all('lead-wait-tag').length, 0);
+  line.click();
+  assert.equal(shown.drawer.hidden, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(went)), [{ name: 'chat', conversationId: 'c1', projectId: 'app' }]);
+  // The drawer has the live card only; nothing was answered for the archived one.
+  shown.wait().click();
+  assert.equal(shown.activeCard().dataset.ask, 'p1');
+  assert.equal(shown.queueRows().length, 0);
+  assert.deepEqual(sent, []);
+  shown.container.one('lead-mask').click();
+  // Even when the backend's count lags behind, the bar never counts it.
+  state.waiting = 0;
+  assert.equal(visit().wait().textContent, '等你 1');
+  // Restored (the backend no longer marks it): it waits again.
+  state.items = state.items.map(item => item.id === 'f-arch' ? { ...item, archived: undefined } : item);
+  state.waiting = 2;
+  const restored = visit();
+  assert.equal(restored.wait().textContent, '等你 2');
+  restored.wait().click();
+  assert.equal(restored.queueRows().length, 2);
+});
+
 test('打字回它 turns the box to that card: it says which, sends the words to the card, and is 领航\'s again after one answer', async () => {
   const { sent, visit } = waitingPage([asks.three, failed]);
   let shown = visit();

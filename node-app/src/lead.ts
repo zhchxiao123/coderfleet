@@ -183,6 +183,11 @@ export interface LeadHost {
   /** The models one may pick for 领航, and the one picked ('' = the first). */
   models(): { names: string[]; chosen: string };
   conversations(): LeadConversation[];
+  /**
+   * The archived conversations' ids. A card about one stays as it was (not answered, closed or dropped), but does not wait for
+   * the user: 等你 neither lists nor counts it, until the conversation is restored (and only if it still waits then).
+   */
+  readonly archived?: () => ReadonlySet<string>;
   turns(conversationId: string): Turn[];
   liveTurns(): Turn[];
   job(conversationId: string): { job: Job; criteria: Criterion[] } | undefined;
@@ -818,8 +823,15 @@ export class Lead {
 
   /** Conversations with a card the user has not answered yet (nor waved off with 我知道了). */
   public asking(): Set<string> {
-    const { dismissed } = this.read();
-    return new Set(this.handedOver().filter(ask => dismissed[ask.conversationId] !== ask.key).map(ask => ask.conversationId));
+    return new Set(this.handedOver().filter(this.waitsForUser()).map(ask => ask.conversationId));
+  }
+
+  /**
+   * Whether a card waits for the user: not waved off with 我知道了, and about no conversation (建项目) or one not archived. A card
+   * about an archived conversation stays as it was (nothing answers, closes or drops it); restored, it waits again if it still does.
+   */
+  private waitsForUser(state: State = this.read(), archived: ReadonlySet<string> = this.host.archived?.() ?? new Set()): (ask: Ask) => boolean {
+    return ask => state.dismissed[ask.conversationId] !== ask.key && !archived.has(ask.conversationId);
   }
 
   /** What the user may wave off with 我知道了, by conversation: the `reminder` of each card that only tells them something. */
@@ -844,8 +856,8 @@ export class Lead {
    * took with 我去看 (theirs until that conversation moves on). One waved off with 我知道了 is at rest: not handed any more.
    */
   public handed(): Map<string, string> {
-    const { dismissed } = this.read();
-    return new Map(this.handedOver().filter(ask => dismissed[ask.conversationId] !== ask.key).map(ask => [ask.conversationId, this.waitsFor(ask)] as const));
+    // (Archived ones included: the archived list shows what each waits for as it was; only 等你 leaves them out.)
+    return new Map(this.handedOver().filter(this.waitsForUser(this.read(), new Set())).map(ask => [ask.conversationId, this.waitsFor(ask)] as const));
   }
 
   /**
@@ -905,8 +917,12 @@ export class Lead {
       return now && now !== item.conversation ? { ...item, conversation: now } as LeadItem : item;
     };
     // (A task the board handed over is not a message of the user's: the line 已派出 that follows says it.)
+    const archived = this.host.archived?.() ?? new Set<string>();
+    const waits = this.waitsForUser(state, archived);
     const shown = this.items.filter(item => item.type !== 'resolved' && item.type !== 'undone' && !BOOKKEEPING.has(item.type) && !(item.type === 'user' && item.from === 'board')).slice(-THREAD_SHOWN).map(named).map(item =>
       item.type === 'ask' ? { ...item, resolved: shownResolution(resolved.get(item.id)), ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}),
+        // (`archived`: its conversation is archived; it stays open, but neither 等你 nor its count has it.)
+        ...(archived.has(item.conversationId) ? { archived: true } : {}),
         ...(((task) => task ? { task } : {})(item.quote ? this.host.taskOfTurn?.(item.turnId) : undefined)) }
         // A hand-back names its task as it is called now (a placeholder title may have been replaced by the summarized one).
         : item.type === 'delivered' ? { ...item, task: this.host.tasks?.get(item.taskId)?.title ?? item.task }
@@ -916,10 +932,10 @@ export class Lead {
       configured: configured(llm), model: llm.model, problem: llm.problem, ...this.host.models(), enabled: state.enabled, rules: state.rules, manual: state.manual,
       // 等你 N: the conversations waiting for the user, one count for this page's bar, its strip and the sidebar. `waitingList` names them.
       // A card about no conversation (建项目) waits too: it is counted beside them.
-      ...(((list, reminders) => list ? { waiting: list.length + [...this.open.values()].filter(ask => state.dismissed[ask.conversationId] !== ask.key && !list.some(item => item.id === ask.conversationId)).length,
+      ...(((list, reminders) => list ? { waiting: list.length + [...this.open.values()].filter(ask => waits(ask) && !list.some(item => item.id === ask.conversationId)).length,
         // (`reminder`: it may be waved off with 我知道了, as its row and its conversation offer.)
         waitingList: list.map(item => reminders.has(item.id) ? { ...item, reminder: reminders.get(item.id) } : item) }
-        : { waiting: [...this.open.values()].filter(ask => state.dismissed[ask.conversationId] !== ask.key).length })(this.host.waitingForUser?.(), this.reminders())), items: shown, ...this.watched(state),
+        : { waiting: [...this.open.values()].filter(waits).length })(this.host.waitingForUser?.(), this.reminders())), items: shown, ...this.watched(state),
       // What it is looking at right now ('' when idle).
       working: this.busy ? (this.busy.type === 'user' ? (this.items.some(item => item.id === this.busy?.key.slice(2) && item.type === 'user' && item.from === 'board') ? '安排一个任务' : '你的话') : this.conversationOf(this.busy)?.name ?? '') : null,
       // Its answer to the user as it is being written, and what it is looking at meanwhile.
@@ -1432,12 +1448,13 @@ export class Lead {
 
   private material(): string {
     const state = this.read();
+    const archived = this.host.archived?.() ?? new Set<string>();
     const conversations = this.host.conversations().slice(0, 60);
     const status = (item: LeadConversation): string => item.attention ? '等批准或回答' : item.status === 'running' || item.status === 'starting' ? '在做' : item.status === 'done' ? '停下了' : item.status === 'failed' ? '失败了' : item.status || '还没开始';
     const recent = this.items.filter(item => item.type !== 'undone' && !BOOKKEEPING.has(item.type)).slice(-30).map(item =>
       item.type === 'user' ? '用户：' + clip(item.text, 500) + (item.attachments?.length ? '（附件：' + item.attachments.join('、') + '）' : '') : item.type === 'lead' ? '你：' + clip(item.text, 500) : item.type === 'note' ? '（' + clip(item.text, 200) + '）'
         : item.type === 'did' ? '你做了【' + item.conversation + '】' + item.action + '：' + clip(item.said, 200) + (item.attachments?.length ? '（带了附件 ' + item.attachments.join('、') + '）' : '')
-          : item.type === 'ask' ? '你问用户【' + item.conversation + '】（卡片 ' + item.id + (this.open.has(item.id) ? '，还没回' : '') + '）：' + clip(item.asked, 300)
+          : item.type === 'ask' ? '你问用户【' + item.conversation + '】（卡片 ' + item.id + (!this.open.has(item.id) ? '' : archived.has(item.conversationId) ? '，还没回，但那个对话已归档：不要回它' : '，还没回') + '）：' + clip(item.asked, 300)
             : item.type === 'seen' ? '你看过【' + item.conversation + '】这一轮的回答：没有留事情给用户'
             : item.type === 'delivered' ? '任务「' + item.task + '」（ID ' + item.taskId + '）' + item.by + ' 交回了：' + clip(item.text, 200)
             : item.type === 'resolved' ? (item.by === 'lead' ? '你按用户的话回了卡片 ' + item.ask + '：' + clip(item.answer, 200) : '用户回了卡片 ' + item.ask + '：' + (item.by === 'user' ? clip(item.answer, 200) : '已在对话里处理')) : '');
@@ -1749,6 +1766,9 @@ export class Lead {
         if (call.name === 'answer_card') {
           const card = this.open.get(text(input.card));
           const answer = text(input.answer);
+          // Archived: the card stays as it was, whatever 领航 would answer (我去看 too, which would close it), until the user restores
+          // the conversation. The user still deals with it in the conversation itself, or on the card.
+          if (card && this.host.archived?.().has(card.conversationId)) throw new LeadError('这张卡片的对话已归档，卡片原样留着；用户取消归档后再处理');
           // 我去看 sends nothing; a card already answered is refused as it was.
           if (!card || answer.trim() === MINE) { await this.answerAsk(text(input.card), { answer, attachments: handed(input.attachments) }, 'lead'); return true; }
           if (card.kind === 'recheck') throw new LeadError('这张卡片要用户自己去对话里看一眼，再点「' + MINE + '」');

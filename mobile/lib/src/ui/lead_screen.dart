@@ -68,9 +68,6 @@ String _saidOf(LeadItem item) {
   return trimmed.isNotEmpty ? trimmed : text;
 }
 
-/// A card that waits for the user (one waved off with 我知道了 no longer counts): it is available in the pending sheet.
-bool _waits(LeadItem item) => item.open && !item.dismissed;
-
 /// What folds, as on the desktop (lead.js `foldable`): a line 领航 settled that cannot be taken back and was not (never a conversation it
 /// opened: that is a block of its own), and a card dealt with in the conversation itself, with or without files (the user saw them there).
 bool _settled(LeadItem item) => item.type == 'seen' || (item.type == 'did' && item.action != 'start' && item.undo.isEmpty && !item.undone);
@@ -117,7 +114,7 @@ String leadTally(Iterable<LeadItem> list) {
   return (
     done: [...items.where((item) => item.type == 'seen' || (item.type == 'did' && item.action != 'start' && !item.undone))],
     asked: [...items.where((item) => item.type == 'ask' && item.resolved?.by != 'elsewhere')],
-    waiting: view.items.where(_waits).length,
+    waiting: view.items.where((item) => item.waiting).length,
   );
 }
 
@@ -537,7 +534,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       'ask' when item.resolved != null => KeyedSubtree(key: key, child: _ResolvedRow(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, colour: _colour(item.projectId),
           chips: _sentChips(item), flash: _flash == item.id, onOpen: () => _openCard(item.id))),
       'ask' => KeyedSubtree(key: key, child: _AskLine(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, flow: _flowIn(item), colour: _colour(item.projectId), files: _turnFiles(item),
-          flash: _flash == item.id, onOpen: () => _openPanel(item.id))),
+          // Its conversation archived: not in 等你's sheet, so the line opens the conversation.
+          flash: _flash == item.id, onOpen: () => item.archived ? openConversation(item.conversationId) : _openPanel(item.id))),
       _ => SizedBox.shrink(key: key),
     };
   }
@@ -664,7 +662,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     if (!done || !mounted) return done;
     _picks.remove(item.id);
     _ruleTicks.remove(item.id);
-    final last = !(lead.view?.items.any((entry) => entry.open && entry.id != item.id && (!entry.dismissed || entry.id == _panelItem)) ?? false);
+    final last = !(lead.view?.items.any((entry) => entry.open && !entry.archived && entry.id != item.id && (!entry.dismissed || entry.id == _panelItem)) ?? false);
     // Only the sheet itself closes: swiped away while the answer was on its way, nothing does.
     if ((last || answer == leadMine) && sheet.mounted && (ModalRoute.of(sheet)?.isCurrent ?? false)) Navigator.of(sheet).pop();
     // A recheck card about a conversation that was being opened has none to open: 我去看 only closes it.
@@ -690,7 +688,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     showModalBottomSheet<void>(context: context, isScrollControlled: true, useSafeArea: true, showDragHandle: true, builder: (sheet) =>
         ListenableBuilder(listenable: lead, builder: (context, _) => StatefulBuilder(builder: (context, redraw) {
           // What waits, and the card the sheet was opened at even if it was waved off with 我知道了 (it no longer counts, but is still answered).
-          final palette = context.palette, list = [...?lead.view?.items.where((item) => item.open && (!item.dismissed || item.id == _panelItem))];
+          final palette = context.palette, list = [...?lead.view?.items.where((item) => item.open && !item.archived && (!item.dismissed || item.id == _panelItem))];
           // The card unfolded was answered: the one that took its place unfolds.
           if (!list.any((item) => item.id == _panelItem)) _panelItem = list.isEmpty ? '' : list[min(_panelIndex, list.length - 1)].id;
           _panelIndex = max(0, list.indexWhere((item) => item.id == _panelItem));
@@ -843,7 +841,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     final list = view.watching;
     final groups = {for (final item in list) item.projectId}.toList();
     final running = list.where((item) => item.status == 'running').length;
-    int waits(String projectId) => view.items.where((item) => item.open && !item.dismissed && (projectId.isEmpty || item.projectId == projectId)).length;
+    int waits(String projectId) => view.items.where((item) => item.waiting && (projectId.isEmpty || item.projectId == projectId)).length;
     Widget chip(String projectId, String label) {
       final count = waits(projectId);
       return Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(
@@ -1701,8 +1699,9 @@ class _AskLine extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final why = _old(item) ? '' : item.why;
-    final state = [_kinds[item.kind] ?? '等你', if (item.questions.isNotEmpty) '${item.questions.length} 件待定', if (item.evidence.isNotEmpty) '我查了 ${item.evidence.length} 处', '点开处理'].join(' · ');
-    final mark = item.kind == 'failed' ? palette.red : palette.amber;
+    final state = item.archived ? '对话已归档 · 不算等你的事 · 点开对话'
+        : [_kinds[item.kind] ?? '等你', if (item.questions.isNotEmpty) '${item.questions.length} 件待定', if (item.evidence.isNotEmpty) '我查了 ${item.evidence.length} 处', '点开处理'].join(' · ');
+    final mark = item.archived ? palette.text3 : item.kind == 'failed' ? palette.red : palette.amber;
     final bar = Material(color: palette.surface, borderRadius: BorderRadius.circular(12), elevation: 0.6, shadowColor: Colors.black26, child: InkWell(
       onTap: onOpen, borderRadius: BorderRadius.circular(12),
       child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8), child: Row(children: [

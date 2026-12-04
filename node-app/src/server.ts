@@ -1003,6 +1003,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const latest = new Map<string, { id: string; finishedAt: string }>();
       return conversationList(false, latest, true).map(item => ({ id: item.id, projectId: item.projectId, name: item.name, status: item.status, attention: item.attention, job: item.job, account: item.account, last: latest.get(item.id) }));
     },
+    archived: () => new Set(store.conversations({ archived: true }).map(item => item.id)),
     turns: turnsOf,
     liveTurns: () => store.liveTurns(),
     job: id => { const job = jobs.get(id); return job && jobOpen(job) ? { job, criteria: jobCriteria(job) } : undefined; },
