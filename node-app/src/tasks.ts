@@ -31,11 +31,12 @@ const WORKERS: Readonly<Record<string, string>> = {
 };
 /**
  * Account types whose worker, in auto mode, still asks before what the fixed rules name (fixed-rules.ts): only these
- * get auto mode without the user choosing it (a conversation a task dispatch opens). Claude: a PreToolUse hook. The
- * others approve every call in auto mode (ACP, OpenCode, Hermes' --yolo) or never ask at all (Codex, Pi).
+ * get auto mode without the user choosing it (a conversation a task dispatch opens, a scheduled run). Claude: a
+ * PreToolUse hook in the SDK; Codex, Grok and Antigravity: their CLI's own PreToolUse hook reaching the worker
+ * (guard.ts). The others approve every call in auto mode (Kimi over ACP, OpenCode, Hermes' --yolo) or never ask (Pi).
  */
-export const AUTO_KEEPS_FIXED_RULES: ReadonlySet<string> = new Set(['claude']);
-const BUNDLE_FILES = ['control.js', 'worker-kit.js', 'fixed-rules.js', 'claude-models.js', ...new Set(Object.values(WORKERS))];
+export const AUTO_KEEPS_FIXED_RULES: ReadonlySet<string> = new Set(['claude', 'codex', 'grok', 'antigravity']);
+const BUNDLE_FILES = ['control.js', 'worker-kit.js', 'fixed-rules.js', 'guard.js', 'guard-hook.js', 'claude-models.js', ...new Set(Object.values(WORKERS))];
 
 /** Worker files plus the vendored SDKs, copied into each project under a content hash. */
 interface Bundle { readonly name: string; readonly files: ReadonlyMap<string, Buffer> }

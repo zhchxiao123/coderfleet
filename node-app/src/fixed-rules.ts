@@ -155,8 +155,11 @@ const operands = (args: readonly string[]): string[] => {
   return end < 0 ? args.filter(arg => !arg.startsWith('-')) : [...args.slice(0, end).filter(arg => !arg.startsWith('-')), ...args.slice(end + 1)];
 };
 
-/** Deleting this whole tree is not routine: the project itself or above it, a home or system folder, the repository's .git. */
-function precious(target: string, cwd: string): boolean {
+/**
+ * Deleting this whole tree is not routine: the project itself or above it, a home or system folder, the repository's .git.
+ * `cwd`: where the command runs (relative targets are read from there); `root`: the project, when it runs elsewhere.
+ */
+function precious(target: string, cwd: string, root = cwd): boolean {
   let path = target.replace(/^\$\{?HOME\}?(?=\/|$)/, '~');
   if (path.startsWith('~')) {
     const parts = path.replace(/^~[^/]*/, '').split('/').filter(part => part && part !== '*');
@@ -174,7 +177,7 @@ function precious(target: string, cwd: string): boolean {
   const parts = path.split('/').filter(Boolean);
   if (parts.length <= 1 || (parts.length === 2 && (parts[0] === 'home' || parts[0] === 'Users'))) return true;
   if (posix.basename(path) === '.git') return true;
-  return Boolean(cwd) && (posix.normalize(cwd) === path || posix.normalize(cwd).startsWith(path + '/'));
+  return [cwd, root].some(dir => Boolean(dir) && (posix.normalize(dir) === path || posix.normalize(dir).startsWith(path + '/')));
 }
 
 function git(args: readonly string[]): string {
@@ -201,7 +204,7 @@ function git(args: readonly string[]): string {
 }
 
 /** Why the command these words make must wait for the person; '' when it need not. */
-function rule(words: readonly string[], heres: readonly string[], cwd: string, depth: number): string {
+function rule(words: readonly string[], heres: readonly string[], cwd: string, depth: number, root = cwd): string {
   let at = 0;
   for (;;) {
     const word = words[at] ?? '';
@@ -215,13 +218,13 @@ function rule(words: readonly string[], heres: readonly string[], cwd: string, d
   const name = posix.basename(words[at] ?? '');
   const args = words.slice(at + 1);
   if (!name) return '';
-  if (name === 'rm') return options(args, 'rR', '--recursive') && operands(args).some(target => precious(target, cwd)) ? '要删除整个目录：' + operands(args).filter(target => precious(target, cwd)).join(' ') : '';
+  if (name === 'rm') return options(args, 'rR', '--recursive') && operands(args).some(target => precious(target, cwd, root)) ? '要删除整个目录：' + operands(args).filter(target => precious(target, cwd, root)).join(' ') : '';
   if (name === 'shred') return '要彻底抹掉文件';
   if (name === 'git') return git(args);
-  if (name === 'eval') return serious(args.join(' '), cwd, depth + 1);
+  if (name === 'eval') return serious(args.join(' '), cwd, depth + 1, root);
   if (SHELLS.has(name)) {
     const flag = args.findIndex(arg => /^-[a-z]*c$/.test(arg));
-    const inner = [...(flag >= 0 ? [args[flag + 1] ?? ''] : []), ...heres].map(text => serious(text, cwd, depth + 1)).find(Boolean);
+    const inner = [...(flag >= 0 ? [args[flag + 1] ?? ''] : []), ...heres].map(text => serious(text, cwd, depth + 1, root)).find(Boolean);
     if (inner) return inner;
   }
   if (['npm', 'pnpm', 'yarn', 'cargo', 'twine', 'gem', 'bun'].includes(name)) {
@@ -242,13 +245,13 @@ function rule(words: readonly string[], heres: readonly string[], cwd: string, d
     const first = args.findIndex(arg => /^[-(!]/.test(arg));
     const roots = first < 0 ? args : args.slice(0, first);
     const filtered = args.some(arg => /^-i?(?:name|path|regex|wholename)$/.test(arg));
-    const bad = (roots.length ? roots : ['.']).filter(root => precious(root, cwd) && !(filtered && !/^[/~$]|^\.\./.test(root)));
+    const bad = (roots.length ? roots : ['.']).filter(start => precious(start, cwd, root) && !(filtered && !/^[/~$]|^\.\./.test(start)));
     if (bad.length) return '要删除整个目录：' + bad.join(' ');
   }
   if (CARRIERS.has(name) && depth < 4) {
     for (let index = 0; index < args.length; index++) {
       const arg = args[index] as string;
-      const why = /\s/.test(arg) ? serious(arg, cwd, depth + 1) : HEADS.has(posix.basename(arg)) ? rule(args.slice(index), [], cwd, depth + 1) : '';
+      const why = /\s/.test(arg) ? serious(arg, cwd, depth + 1, root) : HEADS.has(posix.basename(arg)) ? rule(args.slice(index), [], cwd, depth + 1, root) : '';
       if (why) return why;
     }
   }
@@ -256,19 +259,19 @@ function rule(words: readonly string[], heres: readonly string[], cwd: string, d
 }
 
 /** Why a shell command must wait for the person, read as a shell would read it; '' when nothing in it is serious. */
-export function serious(command: string, cwd = '', depth = 0): string {
+export function serious(command: string, cwd = '', depth = 0, root = cwd): string {
   if (depth > 4) return '';
   const nested: string[] = [];
   const simples = split(command, nested);
   for (const [index, simple] of simples.entries()) {
-    const why = rule(simple.words, simple.heres, cwd, depth);
+    const why = rule(simple.words, simple.heres, cwd, depth, root);
     if (why) return why;
     if ([...simple.words, ...simple.files].some(secretPath)) return SECRET_WHY;
     const before = simples[index - 1];
     const runs = simple.words.find(word => !WRAPPERS[posix.basename(word)] && WRAPPERS[posix.basename(word)] !== 0 && !word.startsWith('-')) ?? '';
     if (simple.join === '|' && before && SHELLS.has(posix.basename(runs)) && before.words.some(word => ['curl', 'wget'].includes(posix.basename(word)))) return '要直接运行下载的脚本';
   }
-  for (const inner of nested) { const why = serious(inner, cwd, depth + 1); if (why) return why; }
+  for (const inner of nested) { const why = serious(inner, cwd, depth + 1, root); if (why) return why; }
   return '';
 }
 
@@ -276,11 +279,18 @@ const words = (value: unknown): string => Array.isArray(value) ? value.map(item 
 
 /**
  * Why a tool call with this input must go to the user: its command, or a file path it touches; '' when nothing.
- * `cwd`, when known, is where the call runs: deleting that folder or one above it counts.
+ * `cwd`, when known, is where the call runs: deleting that folder or one above it counts. `root`: the project, when
+ * the call runs somewhere else (a command's own working directory): deleting it or above it counts too.
  */
-export function fixedRule(input: Record<string, unknown>, cwd = ''): string {
-  const command = [input.command, input.cmd, input.script].map(words).filter(Boolean).join('\n');
+export function fixedRule(input: Record<string, unknown>, cwd = '', root = cwd): string {
+  // Each agent names its fields its own way: Claude `command` / `file_path`, Grok `target_file`, Antigravity
+  // `CommandLine` / `Path` / `AbsolutePath`, Codex `changes[].path` (apply_patch, read by guard.ts).
+  const entries = Object.entries(input);
+  const command = entries.filter(([key]) => COMMAND_KEY.test(key)).map(([, value]) => words(value)).filter(Boolean).join('\n');
   const changes = Array.isArray(input.changes) ? input.changes.map(change => change && typeof change === 'object' ? (change as Record<string, unknown>).path : '') : [];
-  const paths = [input.file_path, input.filePath, input.path, input.notebook_path, ...changes].map(words).filter(Boolean);
-  return serious(command, cwd) || (paths.some(secretPath) ? SECRET_WHY : '');
+  const paths = [...entries.filter(([key]) => PATH_KEY.test(key)).map(([, value]) => value), ...changes].map(words).filter(Boolean);
+  return serious(command, cwd, 0, root) || (paths.some(secretPath) ? SECRET_WHY : '');
 }
+/** Input fields that hold a shell command, and ones that name files, whatever case the agent writes them in. */
+const COMMAND_KEY = /^(?:command|cmd|script|command_?line)$/i;
+const PATH_KEY = /^(?:(?:file|target|absolute|notebook|source|destination)_?)?(?:path|file)s?$|^(?:file|target)_?(?:path|file|name)$/i;

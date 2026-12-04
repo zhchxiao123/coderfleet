@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { SKILL_TYPES, syncSkills } from '../dist/skills.js';
+import { SKILL_DIRECTORIES, syncSkills } from '../dist/skills.js';
 
 const shipped = fileURLToPath(new URL('../template/skills/', import.meta.url));
 
@@ -19,7 +19,7 @@ test('the skills shipped with the App: each set has its licence and version, eac
     else assert.deepEqual(names, ['coderfleet-tracker']);
     for (const name of names) assert.match(readFileSync(join(shipped, set, name, 'SKILL.md'), 'utf8'), new RegExp('^---\\nname: ' + name + '\\n'));
   }
-  assert.deepEqual([...SKILL_TYPES], ['claude', 'codex']);
+  assert.deepEqual(SKILL_DIRECTORIES, { claude: 'skills', codex: 'skills', grok: 'skills', antigravity: 'config/skills' });
 });
 
 test('skills go into an account\'s own directory once per version; what is not ours is left alone; off takes ours out', () => {

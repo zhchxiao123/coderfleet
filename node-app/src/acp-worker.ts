@@ -8,9 +8,11 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { watch, type FSWatcher } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Command, ControlMailbox } from './control.js';
+import { GUARD_HOOK, GUARD_HOOK_ENV, GUARD_SOCKET_ENV, installAgentHook, startGuard, type GuardCall, type Verdict } from './guard.js';
 import { attachments, emit, errorMessage, isMachineTool, list, MACHINE_SERVER, object, openMailbox, runMain, str, takeHelper, withPaths, writeState, type BaseSpec, type HelperConnection, type Json } from './worker-kit.js';
 
 export const AGY_VERSION = '1.5.15';
@@ -30,6 +32,12 @@ export interface AcpAgent {
    * model's arguments of another tool): it decides whether the request is a machine-helper call.
    */
   readonly toolName?: (toolCall: Json) => string;
+  /**
+   * Where the agent reads its hooks (the account's directory in the container), for agents that hold 固定规矩
+   * through a PreToolUse hook (guard.ts); without one the rules are not kept, so the agent gets no auto mode
+   * a dispatch did not ask for (tasks.ts AUTO_KEEPS_FIXED_RULES).
+   */
+  readonly guardHome?: (env: NodeJS.ProcessEnv) => string;
 }
 
 export const ACP_AGENTS: Readonly<Record<string, AcpAgent>> = {
@@ -37,12 +45,14 @@ export const ACP_AGENTS: Readonly<Record<string, AcpAgent>> = {
     label: 'Antigravity', command: ['agy', 'acp'], version: { command: ['agy', '--version'], expected: AGY_VERSION },
     requireDefaultMode: true, envAuth: { variable: 'GEMINI_API_KEY', method: 'gemini-api-key' },
     toolName: toolCall => str(toolCall.name),
+    guardHome: env => join(env.HOME || homedir(), '.gemini'),
   },
   kimi: { label: 'Kimi Code', command: ['kimi', 'acp'], requireDefaultMode: false },
   grok: {
     label: 'Grok', command: ['grok', '--no-auto-update', 'agent', 'stdio'], requireDefaultMode: false,
     // Grok calls every MCP tool through its own `use_tool`, which names the tool in its input.
     toolName: toolCall => str(toolCall.title) === 'use_tool' ? str(object(toolCall.rawInput).tool_name) : '',
+    guardHome: env => env.GROK_HOME || join(env.HOME || homedir(), '.grok'),
   },
 };
 const RPC_TIMEOUT = 30_000;
@@ -50,7 +60,13 @@ const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 
 type Id = number | string;
 export interface WorkerSpec extends BaseSpec { agent?: string }
-interface Permission { request: Id; key: string; toolId: string; title: string; details: Json; choices: Partial<Record<'allow_once' | 'reject_once', string>> }
+/** An approval card: an ACP permission request (`request`), or a call a guard hook holds (`held`). */
+interface Permission {
+  request?: Id; held?: (verdict: Verdict) => void;
+  /** A held call's own deadline (ms): from when its hook arrived, as the CLI's hook timeout counts. */
+  until?: number;
+  key: string; toolId: string; title: string; details: Json; choices: Partial<Record<'allow_once' | 'reject_once', string>>;
+}
 
 class AcpError extends Error {
   public constructor(message: string, public readonly code?: number) { super(message); }
@@ -129,6 +145,8 @@ export class Turn {
   private readonly chunks: string[] = [];
   private readonly tools = new Map<string, Json>();
   private wake: () => void = () => undefined;
+  /** The agent's connection while a run is on: a held call whose hook went away settles through it. */
+  private rpc?: Connection;
 
   public constructor(private readonly spec: WorkerSpec, private readonly mailbox: ControlMailbox, private readonly agent: AcpAgent,
     /** The machine helper's connection, when the project may use it. */
@@ -193,12 +211,11 @@ export class Turn {
   private showPermission(): void {
     const permission = this.permissions[0];
     if (!permission) return;
-    const timeout = this.spec.permission_timeout;
-    this.deadline = Date.now() + timeout * 1000;
+    this.deadline = permission.until ?? Date.now() + this.spec.permission_timeout * 1000;
     this.flushText();
     this.system('coderfleet_permission_pending', {
       tool_call_id: permission.key, tool_use_id: permission.toolId, tool_name: permission.title, tool_input: permission.details,
-      deadline: new Date(Date.now() + timeout * 1000).toISOString(), decision_only: true,
+      deadline: new Date(this.deadline).toISOString(), decision_only: true,
       can_allow: Boolean(permission.choices.allow_once),
     });
   }
@@ -236,10 +253,33 @@ export class Turn {
     if (this.permissions.length === 1) this.showPermission();
   }
 
+  /**
+   * A call the agent's guard hook holds for the person (guard.ts): queued with the agent's own approval requests, so
+   * only one card shows at a time and the same deadline and interrupt apply.
+   */
+  public readonly hold = (call: GuardCall, why: string, signal: AbortSignal): Promise<Verdict> => new Promise(resolve => {
+    if (!this.active || this.cancelled || signal.aborted) { resolve({ allow: false, message: 'The turn is not running' }); return; }
+    const permission: Permission = {
+      held: resolve, until: Date.now() + this.spec.permission_timeout * 1000,
+      key: randomUUID().replaceAll('-', ''), toolId: call.id, title: call.name || 'Tool', details: { ...call.input, 固定规矩: why },
+      choices: { allow_once: 'allow', reject_once: 'deny' },
+    };
+    this.permissions.push(permission);
+    // The hook went away (the CLI killed it): its card, shown or waiting, goes too.
+    signal.addEventListener('abort', () => {
+      const index = this.permissions.indexOf(permission);
+      if (index === 0 && this.rpc) this.resolvePermission(this.rpc, 'cancelled');
+      else if (index > 0) { this.permissions.splice(index, 1); resolve({ allow: false, message: '检查被中断了' }); }
+    }, { once: true });
+    if (this.permissions.length === 1) this.showPermission();
+  });
+
   private resolvePermission(rpc: Connection, status: string, choice?: string): void {
     const permission = this.permissions.shift();
     if (!permission) return;
-    rpc.send({ id: permission.request, result: { outcome: choice ? { outcome: 'selected', optionId: choice } : { outcome: 'cancelled' } } });
+    if (permission.held) {
+      permission.held({ allow: choice === 'allow', message: status === 'timed_out' ? '等确认超时了' : status === 'denied' ? '用户拒绝了' : 'The turn was interrupted' });
+    } else rpc.send({ id: permission.request, result: { outcome: choice ? { outcome: 'selected', optionId: choice } : { outcome: 'cancelled' } } });
     this.system('coderfleet_permission_closed', { tool_call_id: permission.key, status });
     if (!this.cancelled) this.showPermission();
   }
@@ -341,6 +381,7 @@ export class Turn {
   }
 
   public async run(rpc: Connection): Promise<number> {
+    this.rpc = rpc;
     this.mailbox.publish('starting');
     const initialized = await rpc.request('initialize', {
       protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'coderfleet', version: '1' },
@@ -455,6 +496,7 @@ export async function runWorker(spec: WorkerSpec): Promise<number> {
   let child: ChildProcessWithoutNullStreams | undefined;
   let rpc: Connection | undefined;
   let interrupted = false;
+  let guard: Awaited<ReturnType<typeof startGuard>> | undefined;
   const onSignal = (): void => {
     interrupted = true;
     if (rpc) turn.interrupt(rpc);
@@ -466,6 +508,12 @@ export async function runWorker(spec: WorkerSpec): Promise<number> {
     const ownershipToken = writeState(spec);
     const env: NodeJS.ProcessEnv = { ...process.env, CODERFLEET_SDK_OWNER_TOKEN: ownershipToken };
     if (agent.envAuth && !spec.env_auth) delete env[agent.envAuth.variable];
+    if (agent.guardHome) {
+      installAgentHook(spec.agent === 'grok' ? 'grok' : 'antigravity', agent.guardHome(env), spec.permission_timeout);
+      guard = await startGuard(spec.cwd, Boolean(helper), turn.hold);
+      env[GUARD_SOCKET_ENV] = guard.socket;
+      env[GUARD_HOOK_ENV] = GUARD_HOOK;
+    }
     let actual = '';
     if (agent.version) {
       const found = await cliVersion(agent.version.command, env);
@@ -489,6 +537,7 @@ export async function runWorker(spec: WorkerSpec): Promise<number> {
     emit('error', { message: /authentication required/i.test(text) ? text + '：这个账号还没有登录，请在「账号」页点登录' : text });
     return 1;
   } finally {
+    guard?.close();
     try { mailbox.close(); }
     finally {
       const running = child;

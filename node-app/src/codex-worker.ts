@@ -5,10 +5,15 @@
 // a container, so every command would fail; the container is the boundary.
 // Resume by thread ID; images as local_image inputs. Codex thread events are
 // translated into the shared stream-json events.
+//
+// 固定规矩 (fixed-rules.ts) hold here as in Claude: Codex runs guard-hook.js before every tool call (a PreToolUse
+// hook given as a config override of this run and trusted alone), and a call the rules name waits for the person
+// (guard.ts).
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Command } from './control.js';
+import { codexGuardOverrides, Holds, startGuard } from './guard.js';
 import { attachments, withPaths, emit, errorMessage, MACHINE_CALL_SECONDS, MACHINE_SERVER, object, openMailbox, pumpCommands, runMain, str, system, takeHelper, writeState, type BaseSpec, type Json } from './worker-kit.js';
 
 function text(type: 'text' | 'thinking', value: string, id: string): void {
@@ -85,9 +90,11 @@ export async function runCodex(spec: CodexSpec): Promise<number> {
   writeState(spec);
   const abort = new AbortController();
   let interrupted = false;
+  const holds = new Holds(spec.permission_timeout, (subtype, fields) => system(spec, subtype, fields));
   const stop = (): void => {
     if (interrupted) return;
     interrupted = true;
+    holds.stop();
     system(spec, 'coderfleet_interrupted');
     abort.abort();
   };
@@ -96,20 +103,31 @@ export async function runCodex(spec: CodexSpec): Promise<number> {
   const handle = (command: Command): void => {
     if (command.kind === 'ping') mailbox.acknowledge(command.id, { connected: true });
     else if (command.kind === 'interrupt') { stop(); mailbox.acknowledge(command.id, { interrupted: true }); }
-    else mailbox.acknowledge(command.id, undefined, 'Codex runs without interactive approvals');
+    else if (command.kind === 'approval') {
+      const payload = command.payload;
+      const decision = payload.decision;
+      if (decision !== 'allow' && decision !== 'deny') mailbox.acknowledge(command.id, undefined, 'Invalid decision');
+      else if (holds.answer(str(payload.tool_call_id), decision === 'allow', str(payload.message))) mailbox.acknowledge(command.id);
+      else mailbox.acknowledge(command.id, undefined, 'This approval is no longer pending');
+    } else mailbox.acknowledge(command.id, undefined, 'Command is unavailable for this Codex turn');
   };
   let pump: ReturnType<typeof pumpCommands> | undefined;
   let failure: string | undefined;
+  let guard: Awaited<ReturnType<typeof startGuard>> | undefined;
   try {
     const sdk = await import(pathToFileURL(join(spec.vendor_directory, 'codex-sdk', 'index.js')).href) as { Codex: new (options: Json) => CodexClient };
     // The machine helper as an MCP server. The token goes in the config, not the environment, which
     // Codex hands to the commands it runs; the SDK passes the config as `codex` arguments, so like
-    // Claude's --mcp-config it is still in the process list inside the container. Codex asks no
-    // approvals here, so the helper's own rules are the only gate, as for Claude.
+    // Claude's --mcp-config it is still in the process list inside the container. The guard
+    // leaves its tools to the helper's own rules, as Claude's does.
     const machine = helper ? { mcp_servers: { [MACHINE_SERVER]: {
       url: helper.url, http_headers: { Authorization: 'Bearer ' + helper.token }, tool_timeout_sec: MACHINE_CALL_SECONDS,
     } } } : undefined;
-    const codex = new sdk.Codex({ codexPathOverride: codexPath(), ...(machine ? { config: machine } : {}) });
+    guard = await startGuard(spec.cwd, Boolean(helper), holds.hold);
+    const executable = codexPath();
+    // Raw `-c` strings: the SDK would split the trust key (a path with dots) at its dots.
+    const guarded = await codexGuardOverrides(executable, spec.cwd, guard.socket, spec.permission_timeout);
+    const codex = new sdk.Codex({ codexPathOverride: executable, configOverrides: guarded, ...(machine ? { config: machine } : {}) });
     // A read-only turn has no sandbox to hold it to that either: its prompt says so.
     const sandboxMode = 'danger-full-access';
     const options: Json = { workingDirectory: spec.cwd, skipGitRepoCheck: true, sandboxMode, approvalPolicy: 'never', ...(spec.model ? { model: spec.model } : {}) };
@@ -119,7 +137,7 @@ export async function runCodex(spec: CodexSpec): Promise<number> {
     const thread = spec.session_id ? codex.resumeThread(spec.session_id, options) : codex.startThread(options);
     mailbox.publish('accepting');
     system(spec, 'coderfleet_backend', { execution_backend: 'sdk' });
-    system(spec, 'coderfleet_control_ready', { capabilities: ['interrupt'], permission_mode: sandboxMode });
+    system(spec, 'coderfleet_control_ready', { capabilities: ['approval', 'interrupt'], permission_mode: sandboxMode });
     pump = pumpCommands(spec, mailbox, handle);
     // A resumed thread does not announce itself again; keep the saved ID.
     if (spec.session_id) system(spec, 'coderfleet_session', { session_id: spec.session_id });
@@ -135,6 +153,8 @@ export async function runCodex(spec: CodexSpec): Promise<number> {
     emit('error', { message: failure || errorMessage(error) });
     return 1;
   } finally {
+    holds.stop();
+    guard?.close();
     pump?.stop();
     await pump?.done.catch(() => undefined);
     mailbox.close();

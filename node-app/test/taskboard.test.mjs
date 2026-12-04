@@ -491,7 +491,7 @@ test('a dispatch in its own branch: worked and reviewed as 做完为止 was, rep
   } finally { await env.close(); }
 });
 
-test('a dispatch over HTTP: 进行中 only once its work runs; a new Claude conversation runs in auto mode, others and a given one keep theirs', { timeout: 120_000 }, async () => {
+test('a dispatch over HTTP: 进行中 only once its work runs; a new Claude or Codex conversation runs in auto mode, a given one keeps its own', { timeout: 120_000 }, async () => {
   const env = await environment({
     accounts: 'NAME=codex-a TYPE=codex\nNAME=claude-a TYPE=claude\n',
     projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\nNAME=app ACCOUNT=claude-a PATH=${project}\n`,
@@ -510,13 +510,13 @@ test('a dispatch over HTTP: 进行中 only once its work runs; a new Claude conv
     assert.deepEqual([task.status, task.dispatches.length], ['todo', 0]);
     setContainer('running');
 
-    // Started in a new conversation: 进行中 right away. Codex keeps its mode (its auto mode would not hold the fixed rules).
+    // Started in a new conversation: 进行中 right away, in auto mode: Codex holds the fixed rules through its hook (guard.ts).
     const sent = await env.post('taskboard/' + id + '/dispatch', { target: account, brief: '跑一下' });
     assert.equal(sent.status, 200);
     assert.equal(sent.body.status, 'doing');
     const fresh = sent.body.dispatches[0].conversationId;
     const first = await until(() => lastTurn(env, fresh), turn => turn?.prompt, 'the dispatched turn');
-    assert.equal(first.auto, false, 'only an account whose auto mode keeps the fixed rules gets it unasked');
+    assert.equal(first.auto, true, 'an account whose auto mode keeps the fixed rules gets it unasked');
 
     // A new Claude conversation runs in auto mode (claude-fixed-rules.test.mjs: it still asks before what the fixed rules name).
     const claudeTask = (await env.post('taskboard', { title: '派给 Claude', project: 'app' })).body.id;

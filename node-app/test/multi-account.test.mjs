@@ -41,7 +41,7 @@ test('one project holds accounts of different types, each conversation with its 
     assert.equal((await env.post('conversations/' + kimi.id + '/turns', { prompt: 'hello' })).status, 200);
     let turn = await until(() => lastTurn(env, kimi.id), value => !['starting', 'running'].includes(value.status), 'kimi turn');
     // The turn carries its own account's key and settings; the container has neither.
-    assert.deepEqual([turn.status, turn.answer, turn.account, turn.type], ['done', 'sk-kimi:/home/byclaw/.kimi-code:hello:base', 'kimi-k', 'kimi']);
+    assert.deepEqual([turn.status, turn.answer, turn.account, turn.type], ['done', 'sk-kimi:' + env.root + '/home/.kimi-code:hello:base', 'kimi-k', 'kimi']);
     const launch = execs(env).at(-1);
     assert.equal(launch[launch.indexOf('--env-file') + 1], join(env.workspace, 'accounts', 'kimi-k', 'env'));
     assert.ok(!launch.join(' ').includes('sk-kimi'));
@@ -68,7 +68,7 @@ test('one project holds accounts of different types, each conversation with its 
     assert.deepEqual([project.accounts.map(item => item.name), project.defaultAccount], [['codex-a', 'google-a'], 'codex-a']);
     // The conversation of the account taken out stays readable and takes no more messages.
     assert.equal((await listed(kimi.id)).account, '');
-    assert.equal((await env.get('conversations/' + kimi.id + '/turns')).body.at(-1).answer, 'sk-kimi:/home/byclaw/.kimi-code:hello:base');
+    assert.equal((await env.get('conversations/' + kimi.id + '/turns')).body.at(-1).answer, 'sk-kimi:' + env.root + '/home/.kimi-code:hello:base');
     const closed = await env.post('conversations/' + kimi.id + '/turns', { prompt: 'more' });
     assert.equal(closed.status, 409);
     assert.match(closed.body.error, /只能查看/);

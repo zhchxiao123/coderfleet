@@ -1,6 +1,6 @@
 // 随 App 带的 skill: a pinned copy of third-party agent skills (template/skills/<set>/<name>/SKILL.md, each set with its
 // LICENSE and a VERSION) put into an account's own skills directory before a turn of its runs. That directory is the
-// account's CLI config in the container (~/.claude/skills, ~/.codex/skills), so the agent finds them as its own.
+// account's CLI config in the container (~/.claude/skills, ~/.codex/skills, ~/.grok/skills, ~/.gemini/config/skills), so the agent finds them as its own.
 //
 // The backend never knows a skill by name: the 打法 files (playbooks.ts) say which to call, and keep their own steps
 // for when one is not there. So this whole layer can be switched off (the BUNDLED_SKILLS setting) or dropped.
@@ -10,8 +10,8 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-/** Account types whose CLI reads skills from `<its config directory>/skills`. */
-export const SKILL_TYPES: ReadonlySet<string> = new Set(['claude', 'codex']);
+/** Account types whose CLI reads skills from its config directory, and where in it (Antigravity: its global customization root). */
+export const SKILL_DIRECTORIES: Readonly<Record<string, string>> = { claude: 'skills', codex: 'skills', grok: 'skills', antigravity: 'config/skills' };
 /** In each directory we put there: the set and version it came from. */
 const MARK = '.coderfleet';
 
@@ -27,8 +27,8 @@ function ownPlugin(accountDirectory: string, set: string): boolean {
  * Puts every set's skills into the account's `skills/` (host path of its config directory), or with `on` false takes
  * out the ones put there before. Returns what was written, removed and left alone, for the log and the tests.
  */
-export function syncSkills(source: string, accountDirectory: string, on: boolean): { written: string[]; removed: string[]; kept: string[] } {
-  const target = join(accountDirectory, 'skills');
+export function syncSkills(source: string, accountDirectory: string, on: boolean, directory = 'skills'): { written: string[]; removed: string[]; kept: string[] } {
+  const target = join(accountDirectory, directory);
   const written: string[] = []; const removed: string[] = []; const kept: string[] = [];
   const wanted = new Map<string, { from: string; mark: string }>();
   if (on) {

@@ -27,7 +27,7 @@ import { connectLink, ExtraAddresses, interfaceAddresses, listensBeyondLoopback,
 import { fallbackTitle, Titles } from './titles.js';
 import { SEARCH_PAGE, SearchError, SearchIndex, searchWords, titleMatches } from './search.js';
 import { playbooks, playbookSays, playbookSource } from './playbooks.js';
-import { SKILL_TYPES, syncSkills } from './skills.js';
+import { SKILL_DIRECTORIES, syncSkills } from './skills.js';
 import { applyLine, briefFor, briefIsGoal, reviewItems, taskReviewFeedback, dispatchOfPrompt, checklist, lineWords, projectSummary, ensureChannel, readBoard, readReports, snapshot, standOf, jobStand, turnOf, WHO_LABEL, copyTaskFiles, handFile, FILE_FIELDS, TASK_UPLOADS, blockersOf, boardOrder, writeBoard, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile, type Preview } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
@@ -526,8 +526,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   };
   /** 随 App 带的 skill, as the setting says now, in the account a turn is about to run on. Never fails the turn. */
   const bundledSkills = (target: WorkspaceProject): void => {
-    if (!SKILL_TYPES.has(target.account.type)) return;
-    try { syncSkills(join(template, 'skills'), join(workspace, 'accounts', target.account.name), readSettings(workspace).BUNDLED_SKILLS !== 'off'); }
+    const directory = SKILL_DIRECTORIES[target.account.type];
+    if (!directory) return;
+    try { syncSkills(join(template, 'skills'), join(workspace, 'accounts', target.account.name), readSettings(workspace).BUNDLED_SKILLS !== 'off', directory); }
     catch (error) { console.error('Bundled skills not put into account', target.account.name + ':', message(error)); }
   };
   const channelRoot = (): string => containerPath('').replace(/\/$/, '');

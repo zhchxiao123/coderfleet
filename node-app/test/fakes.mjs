@@ -1,6 +1,8 @@
 // Fake CLIs used by the tests and the UI preview.
 
 export const fakeAgy = `#!/usr/bin/env node
+import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 const [command] = process.argv.slice(2);
 if (command === '--version') { console.log('1.5.15'); process.exit(0); }
@@ -23,7 +25,20 @@ for await (const line of createInterface({ input: process.stdin })) {
       send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Write file', status: 'pending' } } });
       send({ id: 'ask', method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: 't1', title: 'Write file', rawInput: { path: 'a.txt' } }, options: [{ kind: 'allow_once', optionId: 'yes' }, { kind: 'reject_once', optionId: 'no' }] } });
     } else if (text === 'slow') chunk('working');
-    else { chunk('echo:' + text + ':' + model + (resumed ? ':resumed=' + resumed : '')); send({ id, result: { stopReason: 'end_turn' } }); }
+    else if (text.startsWith('guard ')) {
+      // Like Antigravity: every PreToolUse hook of ~/.gemini/config/hooks.json runs before the command.
+      const handler = JSON.parse(readFileSync(process.env.HOME + '/.gemini/config/hooks.json', 'utf8')).coderfleet.PreToolUse[0].hooks[0];
+      const hook = spawn('sh', ['-c', handler.command], { stdio: ['pipe', 'pipe', 'inherit'] });
+      let out = '';
+      hook.stdout.on('data', data => { out += data; });
+      hook.on('close', () => {
+        const reply = JSON.parse(out || 'null');
+        // As Antigravity 1.5.15 does: a reply without a decision denies the call; \`ask\` is its ordinary course.
+        chunk(reply === null || !reply.decision ? 'denied without a decision' : reply.decision === 'deny' ? 'denied:' + reply.reason : reply.decision === 'allow' ? 'allowed' : reply.decision === 'ask' ? 'ran' : 'unknown');
+        send({ id: promptId, result: { stopReason: 'end_turn' } });
+      });
+      hook.stdin.end(JSON.stringify({ hookEventName: 'PreToolUse', toolCall: { id: 'call_1', name: 'run_command', args: { CommandLine: text.slice(6) } } }));
+    } else { chunk('echo:' + text + ':' + model + (resumed ? ':resumed=' + resumed : '')); send({ id, result: { stopReason: 'end_turn' } }); }
   } else if (id === 'ask') {
     const allowed = result.outcome.optionId === 'yes';
     send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: allowed ? 'completed' : 'failed' } } });
@@ -314,6 +329,26 @@ async function handle(message) {
 
 export const fakeCodex = `#!/usr/bin/env node
 const args = process.argv.slice(2);
+// Like Codex: \`app-server\` lists the hooks a \`-c\` override declares (key, hash of the declaration, trust), and a run
+// carries out a hook only when hooks.state trusts that hash.
+const hookOverride = list => list.find(item => item.startsWith('hooks.PreToolUse=')) || '';
+const hookHash = override => 'sha256:' + process.getBuiltinModule('node:crypto').createHash('sha256').update(override).digest('hex');
+const hookKey = '/<session-flags>/config.toml:pre_tool_use:0:0';
+if (args[0] === 'app-server') {
+  const override = hookOverride(args);
+  const start = override.indexOf('command = ') + 'command = '.length;
+  const command = override ? JSON.parse(override.slice(start, override.indexOf(', timeout'))) : '';
+  let input = '';
+  process.stdin.on('data', chunk => {
+    input += chunk;
+    let end;
+    while ((end = input.indexOf('\\n')) >= 0) {
+      const message = JSON.parse(input.slice(0, end)); input = input.slice(end + 1);
+      if (message.id === 1) process.stdout.write(JSON.stringify({ id: 1, result: {} }) + '\\n');
+      if (message.id === 2) process.stdout.write(JSON.stringify({ id: 2, result: { data: [{ cwd: message.params.cwds[0], hooks: command ? [{ key: hookKey, eventName: 'preToolUse', command, source: 'sessionFlags', enabled: true, currentHash: hookHash(override), trustStatus: 'untrusted' }] : [] }] } }) + '\\n');
+    }
+  });
+} else {
 if (args[0] === 'debug' && args[1] === 'models') {
   // Like the real catalog: hidden rows, out of order, and far larger than a default exec buffer.
   const row = (slug, display_name, visibility, priority) => ({ slug, display_name, description: display_name + ' model', visibility, priority, base_instructions: 'x'.repeat(600000) });
@@ -336,6 +371,19 @@ process.stdin.on('end', async () => {
     return;
   }
   if (prompt === 'fail') { send({ type: 'turn.failed', error: { message: 'quota exceeded' } }); process.exit(1); }
+  if (prompt.startsWith('guard ')) {
+    // Like Codex: the PreToolUse hook of the config override runs before the shell command, and its answer decides.
+    const config = hookOverride(args);
+    const start = config.indexOf('command = "') + 'command = "'.length;
+    // An untrusted hook is not run (Codex lists it as untrusted and skips it).
+    const trusted = args.some(item => item.startsWith('hooks.state=') && item.includes(JSON.stringify(hookKey)) && item.includes(hookHash(config)));
+    const hook = start > 10 && trusted ? JSON.parse('"' + config.slice(start, config.indexOf('", timeout')) + '"') : '';
+    const run = hook ? require('node:child_process').spawnSync('sh', ['-c', hook], { encoding: 'utf8', input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: prompt.slice(6) }, tool_use_id: 'exec-1' }) }) : undefined;
+    const said = run ? run.stdout.trim() : 'no hook';
+    send({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text: said.includes('"deny"') ? 'denied:' + JSON.parse(said).hookSpecificOutput.permissionDecisionReason : said === '' ? 'ran' : 'other:' + said } });
+    send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
+    return;
+  }
   if (prompt.startsWith('我收下')) {
     // The user accepted a job: where the changes go is the agent's call, and here it asks first.
     send({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text: '还没有合并。这个分支是从 main 分出来的，但 main 之后有了新的提交，另外还有一个 release 分支。合并到哪个？' } });
@@ -370,6 +418,7 @@ process.stdin.on('end', async () => {
   send({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text: 'echo:' + prompt + ':' + args.join(' ') } });
   send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
 });
+}
 `;
 
 
@@ -528,6 +577,26 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 const args = process.argv.slice(2);
+// Like Codex: \`app-server\` lists the hooks a \`-c\` override declares (key, hash of the declaration, trust), and a run
+// carries out a hook only when hooks.state trusts that hash.
+const hookOverride = list => list.find(item => item.startsWith('hooks.PreToolUse=')) || '';
+const hookHash = override => 'sha256:' + process.getBuiltinModule('node:crypto').createHash('sha256').update(override).digest('hex');
+const hookKey = '/<session-flags>/config.toml:pre_tool_use:0:0';
+if (args[0] === 'app-server') {
+  const override = hookOverride(args);
+  const start = override.indexOf('command = ') + 'command = '.length;
+  const command = override ? JSON.parse(override.slice(start, override.indexOf(', timeout'))) : '';
+  let input = '';
+  process.stdin.on('data', chunk => {
+    input += chunk;
+    let end;
+    while ((end = input.indexOf('\\n')) >= 0) {
+      const message = JSON.parse(input.slice(0, end)); input = input.slice(end + 1);
+      if (message.id === 1) process.stdout.write(JSON.stringify({ id: 1, result: {} }) + '\\n');
+      if (message.id === 2) process.stdout.write(JSON.stringify({ id: 2, result: { data: [{ cwd: message.params.cwds[0], hooks: command ? [{ key: hookKey, eventName: 'preToolUse', command, source: 'sessionFlags', enabled: true, currentHash: hookHash(override), trustStatus: 'untrusted' }] : [] }] } }) + '\\n');
+    }
+  });
+} else {
 const cwd = args[args.indexOf('--cd') + 1];
 const sandbox = args[args.indexOf('--sandbox') + 1];
 const resumed = args.includes('resume') ? args[args.indexOf('resume') + 1] : '';
@@ -610,4 +679,5 @@ process.stdin.on('end', () => {
   send({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text } });
   send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
 });
+}
 `;

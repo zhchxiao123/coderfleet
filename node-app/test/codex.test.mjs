@@ -22,7 +22,9 @@ test('Codex turns run with codex exec in the container', { timeout: 120_000 }, a
     await env.post('conversations/' + conversation + '/turns', { prompt: 'hello' });
     let turn = await until(() => lastTurn(env, conversation), value => !['starting', 'running'].includes(value.status), 'first turn');
     assert.equal(turn.status, 'done', turn.error);
-    assert.match(turn.answer, /^echo:hello:exec --experimental-json --sandbox danger-full-access --cd \S+ --skip-git-repo-check --config approval_policy="never"$/);
+    // 固定规矩 through Codex's own hook (guard.ts), given on the command line and trusted alone: no bypass of hook trust.
+    assert.match(turn.answer, /^echo:hello:exec --experimental-json --config hooks\.PreToolUse=\[\{matcher = "\*", hooks = \[\{type = "command", command = "'\S+' '\S+\/guard-hook\.js' codex '\S+\/guard\.sock'", timeout = 720, onFailure = "block"\}\]\}\] --config hooks\.state=\{"\/<session-flags>\/config\.toml:pre_tool_use:0:0" = \{trusted_hash = "sha256:[0-9a-f]{64}"\}\} --sandbox danger-full-access --cd \S+ --skip-git-repo-check --config approval_policy="never"$/);
+    assert.doesNotMatch(turn.answer, /bypass-hook-trust/);
     assert.deepEqual(turn.tools.map(tool => [tool.title, tool.status, tool.detail]), [['Shell', 'completed', 'ls']]);
     assert.equal(turn.sessionId, 'thread-1');
 

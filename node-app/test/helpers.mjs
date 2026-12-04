@@ -98,6 +98,9 @@ for (; index < args.length; index += 1) {
   else if (value === '--env-file') for (const line of readFileSync(args[++index], 'utf8').split('\\n').filter(Boolean)) { const [k, ...v] = line.split('='); env[k] = v.join('='); }
   else break;
 }
+// The container's home (where accounts are mounted) is the test's own, never the machine's: workers write hook files there.
+env.HOME = state + '/home';
+for (const [key, value] of Object.entries(env)) if (typeof value === 'string' && value.startsWith('/home/byclaw/')) env[key] = env.HOME + value.slice('/home/byclaw'.length);
 if (containers[args[index]] !== 'running') { console.error('container is not running'); process.exit(1); }
 // A container's /workspace is the directory docker-compose.yml mounts there; FAKE_PROJECT for one it does not name.
 const mounted = (() => {
