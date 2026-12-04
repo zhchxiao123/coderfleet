@@ -68,9 +68,6 @@ String _saidOf(LeadItem item) {
   return trimmed.isNotEmpty ? trimmed : text;
 }
 
-/// A card that waits for the user (one waved off with 我知道了, or about an archived conversation, no longer counts): it is available in the pending sheet.
-bool _waits(LeadItem item) => item.waiting;
-
 /// What folds, as on the desktop (lead.js `foldable`): a line 领航 settled that cannot be taken back and was not (never a conversation it
 /// opened: that is a block of its own), and a card dealt with in the conversation itself, with or without files (the user saw them there).
 bool _settled(LeadItem item) => item.type == 'seen' || (item.type == 'did' && item.action != 'start' && item.undo.isEmpty && !item.undone);
@@ -117,7 +114,7 @@ String leadTally(Iterable<LeadItem> list) {
   return (
     done: [...items.where((item) => item.type == 'seen' || (item.type == 'did' && item.action != 'start' && !item.undone))],
     asked: [...items.where((item) => item.type == 'ask' && item.resolved?.by != 'elsewhere')],
-    waiting: view.items.where(_waits).length,
+    waiting: view.items.where((item) => item.waiting).length,
   );
 }
 

@@ -607,7 +607,12 @@ test('我去看 on an approval card: the card closes, nothing reaches the conver
 });
 
 test('an archived conversation\'s card leaves 等你 untouched, and comes back on restore only while it still waits', { timeout: 120_000 }, async () => {
-  const { llm, env, talk, items, close } = await setup(prompt => /这一轮结束了/.test(event(prompt)) ? [['nothing', {}]] : '说不好');
+  const { llm, env, talk, items, close } = await setup((prompt, results) => {
+    if (/这一轮结束了/.test(event(prompt))) return [['nothing', {}]];
+    // Told to approve everything while one is archived: 领航 is told not to, and refused when it tries anyway.
+    if (/## 用户刚对你说\n都批准/.test(prompt)) return results ? '没办成：' + results.join() : [['answer_card', { card: /卡片 (\w+)，还没回，但那个对话已归档/.exec(prompt)[1], answer: '批准', attachments: [] }]];
+    return '说不好';
+  });
   const lead = async () => (await env.get('lead')).body;
   const card = async conversation => (await items('ask')).find(item => item.conversationId === conversation);
   // What every 等你 shows: the backend's count (bar and rail badge), its list, and the open cards the Apps count and list.
@@ -636,6 +641,11 @@ test('an archived conversation\'s card leaves 等你 untouched, and comes back o
     assert.equal((await items('did')).length, 0);
     assert.equal(llm.requests.length, calls);
     assert.deepEqual(await waits(), [1, [other], [other]]);
+    assert.equal((await env.post('lead/messages', { text: '都批准吧' })).status, 200);
+    const [reply] = await until(() => items('lead'), value => value.length === 1, 'reply');
+    assert.match(reply.text, /没做成：这张卡片的对话已归档，卡片原样留着/);
+    assert.equal((await card(archived)).resolved, null);
+    assert.equal((await lastTurn(env, archived)).permission?.id, asking.permission.id);
 
     // Restored while it still waits: back in 等你, the same card.
     assert.equal((await env.put('conversations/' + archived, { archived: false })).status, 200);
