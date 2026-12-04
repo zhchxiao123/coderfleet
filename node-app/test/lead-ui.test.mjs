@@ -354,7 +354,51 @@ test('领航 keeps what was typed and attached across leaving the page: the same
   assert.equal(shown.send.disabled, true);
 });
 
-test('领航 keeps the draft when sending fails, leaves it alone for a hint chip, and keeps one per backend', async () => {
+test('领航 shows opening examples on its empty page only: a click puts the words in the box to finish, and the box bar keeps no hints', async () => {
+  const { CF, sent, visit } = page();
+  let shown = visit();
+  const bar = () => shown.container.one('composer-bar');
+  // Nothing said yet: the greeting carries the examples; the bar under the box is the box's own (attach, Enter 发送, send).
+  const examples = () => shown.container.all('lead-example');
+  assert.deepEqual(examples().map(button => button.textContent), ['帮我排一下今天先处理哪几件事', '把这个问题派给对应项目：']);
+  assert.ok(examples().every(button => shown.container.one('lead-hello').all('lead-example').includes(button)), 'the examples sit in the greeting');
+  assert.doesNotMatch(bar().textContent, /现在都在忙什么|你现在能自己定什么/);
+  assert.match(bar().textContent, /Enter 发送/);
+  assert.equal(bar().one('composer-icon').attributes['aria-label'], '添加附件');
+  // A click fills the box without sending; a second one goes after what is there, nothing typed is lost.
+  examples()[0].click();
+  assert.equal(shown.textarea.value, '帮我排一下今天先处理哪几件事');
+  assert.equal(shown.send.disabled, false);
+  assert.deepEqual(sent, []);
+  shown.type('还有一件');
+  examples()[1].click();
+  assert.equal(shown.textarea.value, '还有一件\n把这个问题派给对应项目：');
+  shown.textarea.fire('keydown', { key: 'Enter' });
+  await settle(); await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [['POST', 'lead/messages', { text: '还有一件\n把这个问题派给对应项目：' }]]);
+  // Once there is a thread there is no greeting and no example anywhere; the box, attach and send are all still there.
+  CF.state.lead.items = [{ id: 'u1', type: 'user', text: '还有一件', at: '2026-12-04T01:00:00Z' }];
+  shown = visit();
+  assert.equal(shown.container.one('lead-hello'), undefined);
+  assert.deepEqual(examples(), []);
+  assert.doesNotMatch(shown.container.textContent, /现在都在忙什么|你现在能自己定什么/);
+  assert.deepEqual(bar().children.map(child => [...['composer-icon', 'hint', 'send'].filter(name => child.classList.contains(name))]).flat(), ['composer-icon', 'hint', 'send']);
+  shown.type('接着说');
+  assert.equal(shown.send.disabled, false);
+  // What 领航 may settle on its own is behind 规矩 in the top bar, the one place for it.
+  const rules = [{ text: '跑测试、读文件可以直接批' }, { text: '删除、推送要问你', fixed: true }];
+  CF.state.lead.rules = rules;
+  let top = null, sheet = null;
+  CF.app.setBar = node => { top = node; };
+  CF.sheet = (head, body) => { sheet = { head, body: body() }; };
+  visit();
+  const button = top.children.find(child => child.textContent === '规矩');
+  button.click();
+  assert.equal(sheet.head.title, '领航的规矩');
+  assert.deepEqual(sheet.body.children.map(item => item.textContent), ['跑测试、读文件可以直接批', '删除、推送要问你固定，改不了']);
+});
+
+test('领航 keeps the draft when sending fails and keeps one per backend', async () => {
   const { CF, sent, visit } = page();
   let shown = visit();
   shown.type('还没说完');
@@ -363,14 +407,7 @@ test('领航 keeps the draft when sending fails, leaves it alone for a hint chip
   shown.textarea.fire('keydown', { key: 'Enter' });
   await settle(); await settle();
   assert.equal(shown.textarea.value, '还没说完');
-  // While words wait in the box the hints are put away; once it is empty a hint says only its words.
-  assert.deepEqual(shown.container.all('lead-chip').map(chip => chip.hidden), [true, true]);
-  shown.type('');
-  assert.deepEqual(shown.container.all('lead-chip').map(chip => chip.hidden), [false, false]);
-  shown.container.one('lead-chip').click();
-  await settle(); await settle();
-  assert.deepEqual(sent.filter(call => call[1] === 'lead/messages').map(call => call[2].text), ['还没说完', '现在都在忙什么']);
-  shown.type('还没说完');
+  assert.deepEqual(sent.filter(call => call[1] === 'lead/messages').map(call => call[2].text), ['还没说完']);
   shown.container.connected = false;
   shown = visit();
   assert.equal(shown.textarea.value, '还没说完');
@@ -955,14 +992,7 @@ test('打字回它 turns the box to that card: it says which, sends the words to
   assert.equal(shown.composer.classList.contains('replying'), true);
   assert.equal(shown.textarea.value, '先都别动，我周一看');
   assert.equal(shown.send.textContent, '回它');
-  // With words in the box the hints are put away; with it empty a hint chip is still 领航's, and the box still answers the card.
-  assert.equal(shown.container.all('lead-chip')[0].hidden, true);
-  shown.type('');
-  shown.container.all('lead-chip')[0].click();
-  await settle();
-  assert.deepEqual(sent, [['POST', 'lead/messages', { text: '现在都在忙什么' }]]);
-  assert.equal(shown.composer.classList.contains('replying'), true);
-  shown.type('先都别动，我周一看');
+  assert.deepEqual(sent, []);
   // Sent: to the card, once; the box is empty and 领航's again, and the answer stands in the thread under which card it answers.
   shown.textarea.fire('keydown', { key: 'Enter' });
   await settle();
@@ -972,7 +1002,6 @@ test('打字回它 turns the box to that card: it says which, sends the words to
   assert.equal(shown.textarea.attributes.placeholder, PLACEHOLDER);
   assert.equal(shown.textarea.value, '');
   assert.equal(shown.wait().textContent, '等你 1');
-  assert.deepEqual(shown.container.all('bubble').map(bubble => bubble.textContent), ['现在都在忙什么']);
   assert.deepEqual(how(shown.container.all('lead-resolved-row').find(row => row.dataset.ask === 'a1')), ['你说', '先都别动，我周一看']);
   shown.type('接着说别的');
   shown.textarea.fire('keydown', { key: 'Enter' });
