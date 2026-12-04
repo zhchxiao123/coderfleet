@@ -860,11 +860,11 @@
 
   /** A 领航 → 你 reply: words (whole-copyable), optional subordinated action attachments, time + copy button + folded 怎么判断的 at bottom-left. */
   function leadReplyNode(item, attachments = []) {
+    const attachedNodes = attachments.map(entry => entry.type === 'answered' ? relayedAttach(entry) : startAttach(entry));
     // Still being written: the words and the cards under them, its time and 怎么判断的 once it is kept.
-    if (item.live) return leadMsg(flow(LEAD, YOU), words(item.text), ...attachments.map(entry => entry.type === 'answered' ? relayedAttach(entry) : startAttach(entry)));
+    if (item.live) return leadMsg(flow(LEAD, YOU, '→'), words(item.text), ...attachedNodes);
     const said = CF.wholeText(words(item.text), item.text);
     const copy = CF.copyButton(item.text, '.turn-action.msg-copy');
-    const attachedNodes = attachments.map(entry => entry.type === 'answered' ? relayedAttach(entry) : startAttach(entry));
     return leadMsg(
       flow(LEAD, YOU, '→'),
       said,

@@ -1669,13 +1669,20 @@ void main() {
       expect(tester.getRect(find.textContaining(words, findRichText: true).first).bottom, lessThanOrEqualTo(tester.getRect(block).top), reason: words);
     }
     expect(block, findsOneWidget);
+    // Alone, with the line that says 领航 is working under it; opened, it stays opened as it moves under the words and as the reply is kept.
+    expect(tester.getRect(find.byKey(const ValueKey('working'))).top, greaterThanOrEqualTo(tester.getRect(block).bottom));
+    await tester.tap(find.descendant(of: block, matching: find.text('依据')));
+    await tester.pump();
+    expect(find.descendant(of: block, matching: find.text('收起')), findsOneWidget);
     // The words come: they grow above the card, which stays where the words end.
     await next(() => backend.lead!['draft'] = '已派出修复');
     wordsAbove('已派出修复');
     expect(find.descendant(of: find.byKey(const ValueKey('draft')), matching: block), findsOneWidget);
     await next(() => backend.lead!['draft'] = '已派出修复，会同步验收手机端。');
     wordsAbove('会同步验收手机端');
-    // The reply is over: the same order, the card under its words and above its time.
+    expect(find.descendant(of: block, matching: find.text('收起')), findsOneWidget);
+    final written = tester.getRect(find.textContaining('会同步验收手机端', findRichText: true).first);
+    // The reply is over: the same order, the card under its words and above its time; the words did not move.
     await next(() {
       backend.leadItems.add({'id': 'l1', 'type': 'lead', 'text': '已派出修复，会同步验收手机端。', 'run': 'r1', 'at': '2026-11-28T10:00:09.000Z'});
       backend.lead!.addAll({'run': null, 'liveRun': null, 'working': null, 'draft': ''});
@@ -1683,6 +1690,8 @@ void main() {
     wordsAbove('会同步验收手机端');
     expect(find.descendant(of: find.byKey(const ValueKey('l1')), matching: block), findsOneWidget);
     expect(find.byKey(const ValueKey('draft')), findsNothing);
+    expect(tester.getRect(find.textContaining('会同步验收手机端', findRichText: true).first), written);
+    expect(find.descendant(of: block, matching: find.text('收起')), findsOneWidget);
     await teardown(tester);
     // Opened again (the same thread, nothing live): as it was.
     await openLead(tester, prepare: (backend, named) {

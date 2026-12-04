@@ -149,6 +149,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   int _panelIndex = 0;
   /// Each card's row in the thread, to scroll to it; and the one marked for a moment after a jump.
   final _askKeys = <String, GlobalKey>{};
+  // A task sent out keeps its block (opened, an undo going on) as it moves from a row of its own to under its reply.
+  final _startKeys = <String, GlobalKey>{};
   String _flash = '';
   Timer? _flashTimer;
   /// The project the page is narrowed to ('' for all).
@@ -428,6 +430,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     _ruleTicks.removeWhere((id) => !waiting.contains(id));
     final asks = {for (final item in view.items) if (item.type == 'ask') item.id};
     _askKeys.removeWhere((id, _) => !asks.contains(id));
+    final starts = {for (final item in view.items) if (item.type == 'did' && item.action == 'start') item.id};
+    _startKeys.removeWhere((id, _) => !starts.contains(id));
     final status = view.draft.isNotEmpty
         ? '领航正在输入…'
         : view.working == null
@@ -522,8 +526,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           if (_stamp(item.at) case final time?) _Time(time),
         ]))),
       // A conversation it opened or a task it sent out: a block of its own. What it settled and cannot be taken back: one row. What can: whole, with 撤回.
-      'did' when item.action == 'start' => _StartBlock(key: key, item: item, images: images, client: widget.client, colour: _colour(item.projectId),
-          onOpen: () => openConversation(item.conversationId), onUndo: () => act(() => widget.client.leadUndo(item.id))),
+      'did' when item.action == 'start' => KeyedSubtree(key: key, child: _StartBlock(key: _startKeys.putIfAbsent(item.id, GlobalKey.new), item: item, images: images, client: widget.client,
+          colour: _colour(item.projectId), onOpen: () => openConversation(item.conversationId), onUndo: () => act(() => widget.client.leadUndo(item.id)))),
       'did' when _settled(item) => _quietLine(item, key),
       'did' => _DidRow(key: key, item: item, images: images, colour: _colour(item.projectId), onOpen: () => openConversation(item.conversationId),
           onUndo: () => act(() => widget.client.leadUndo(item.id))),
@@ -566,10 +570,12 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     bool quiet((LeadItem, bool) entry) => !entry.$2 && (_settled(entry.$1) || _elsewhere(entry.$1));
     final rows = <Widget>[];
     // The answer being written, with the cards under it: one row at the end of the thread.
-    Widget writing(List<LeadItem> cards) => Column(key: const ValueKey('draft'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    // Laid out as the reply it becomes (its head, its words, the cards), so only its time and copy button come when it is kept.
+    Widget writing(List<LeadItem> cards) => _LeadMark(key: const ValueKey('draft'), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const _Flow(from: _lead, to: _you),
           Answer(text: draft, onConversation: openConversation),
           for (final card in cards) _item(card),
-        ]);
+        ]));
     var drafted = false;
     for (var index = 0; index < items.length; index++) {
       final item = items[index].$1;
