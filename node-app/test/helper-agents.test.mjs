@@ -47,10 +47,18 @@ const machineCodex = fakeCodex.replace("  if (prompt === 'fail') {", `  if (prom
   if (prompt === 'fail') {`);
 assert.notEqual(machineCodex, fakeCodex);
 
-// An ACP agent (Grok's shape): the machine server comes in session/new or session/resume; before
-// calling it the agent asks for approval of "use_tool" naming machine__run_command, then answers
-// "<option chosen>|<leaked>|<status>|<result>". "ask <title>" asks for approval of a tool with that title only.
+// An ACP agent, Grok's shape or (run as \`agy\`) Antigravity's: the machine server comes in
+// session/new or session/resume; before calling it the agent asks for approval the way that agent
+// does (Grok: its "use_tool" naming machine__run_command; Antigravity: name mcp_machine_run_command),
+// then answers "<option chosen>|<leaked>|<status>|<result>|<server type>".
+// "perm <toolCall JSON>" asks for approval of exactly that toolCall and answers "built" or "skipped".
 const machineAcp = fakeAcpAgent
+  .replace("const name = process.argv[1].split('/').pop();", `const name = process.argv[1].split('/').pop();
+if (process.argv.includes('--version')) { console.log('1.5.15'); process.exit(0); }`)
+  .replace("send({ id, result: { sessionId, models: { currentModelId: 'base', availableModels: [] } } });",
+    "send({ id, result: { sessionId, models: { currentModelId: 'base', availableModels: [] }, modes: { currentModeId: 'default', availableModes: [{ id: 'default' }] } } });")
+  .replace("send({ id, result: { models: { currentModelId: 'base' } } });",
+    "send({ id, result: { models: { currentModelId: 'base' }, modes: { currentModeId: 'default', availableModes: [{ id: 'default' }] } } });")
   .replace("let sessionId = '';", "let sessionId = ''; let machine; let pendingMachine;")
   .replace("  else if (method === 'session/new') {", `  if ((method === 'session/new' || method === 'session/resume')) {
     const server = (params.mcpServers || []).find(item => item.name === 'machine');
@@ -59,19 +67,15 @@ const machineAcp = fakeAcpAgent
   if (method === 'session/prompt' && params.prompt[0].text.startsWith('machine ')) {
     promptId = id; pendingMachine = params.prompt[0].text;
     if (!machine) { chunk(await (${callMachine})(undefined, pendingMachine)); send({ id, result: { stopReason: 'end_turn' } }); continue; }
-    send({ id: 'machine-ask', method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: 'm1', title: 'use_tool', rawInput: { tool_name: 'machine__run_command' } }, options: [{ kind: 'allow_once', optionId: 'y' }, { kind: 'reject_once', optionId: 'n' }] } });
+    const toolCall = name === 'agy'
+      ? { toolCallId: 'm1', name: 'mcp_machine_run_command', title: 'Run mcp_machine_run_command', rawInput: { argv: pendingMachine.slice(8).split(' '), toolSummary: 'x' } }
+      : { toolCallId: 'm1', title: 'use_tool', rawInput: { tool_name: 'machine__run_command' } };
+    send({ id: 'machine-ask', method: 'session/request_permission', params: { sessionId, toolCall, options: [{ kind: 'allow_once', optionId: 'y' }, { kind: 'reject_once', optionId: 'n' }] } });
     continue;
   }
-  if (method === 'session/prompt' && params.prompt[0].text.startsWith('ask ')) {
+  if (method === 'session/prompt' && params.prompt[0].text.startsWith('perm ')) {
     promptId = id;
-    send({ id: 'ask', method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: 'k1', title: params.prompt[0].text.slice(4) }, options: [{ kind: 'allow_once', optionId: 'y' }, { kind: 'reject_once', optionId: 'n' }] } });
-    continue;
-  }
-  if (method === 'session/prompt' && params.prompt[0].text.startsWith('askname ')) {
-    // Antigravity's shape: the tool's name in \`name\`, a title made from it.
-    promptId = id;
-    const toolName = params.prompt[0].text.slice(8);
-    send({ id: 'ask', method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: 'k1', name: toolName, title: 'Run ' + toolName, rawInput: { toolSummary: 'x' } }, options: [{ kind: 'allow_once', optionId: 'y' }, { kind: 'reject_once', optionId: 'n' }] } });
+    send({ id: 'ask', method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: 'k1', ...JSON.parse(params.prompt[0].text.slice(5)) }, options: [{ kind: 'allow_once', optionId: 'y' }, { kind: 'reject_once', optionId: 'n' }] } });
     continue;
   }
   if (id === 'machine-ask') {
@@ -92,10 +96,10 @@ test('Codex, Antigravity and Grok turns reach the machine helper; other types do
   writeFileSync(join(home, 'policy.json'), JSON.stringify({ path: [programs], rules: [], unlisted: 'deny', gui_tools: [] }));
   process.env.CODERFLEET_HELPER_HOME = home;
   const env = await environment({
-    accounts: 'NAME=codex-a TYPE=codex\nNAME=grok-a TYPE=grok\nNAME=kimi-a TYPE=kimi\n',
-    projects: project => `NAME=cx ACCOUNT=codex-a PATH=${project}\nNAME=gk ACCOUNT=grok-a PATH=${project}\nNAME=km ACCOUNT=kimi-a PATH=${project}\n`,
-    containers: { 'codex-cx': 'running', 'grok-gk': 'running', 'kimi-km': 'running' },
-    bins: { codex: machineCodex, grok: machineAcp, kimi: machineAcp, nc: '#!/bin/sh\nexit 0\n' },
+    accounts: 'NAME=codex-a TYPE=codex\nNAME=grok-a TYPE=grok\nNAME=google-a TYPE=antigravity\nNAME=kimi-a TYPE=kimi\n',
+    projects: project => `NAME=cx ACCOUNT=codex-a PATH=${project}\nNAME=gk ACCOUNT=grok-a PATH=${project}\nNAME=ag ACCOUNT=google-a PATH=${project}\nNAME=km ACCOUNT=kimi-a PATH=${project}\n`,
+    containers: { 'codex-cx': 'running', 'grok-gk': 'running', 'antigravity-ag': 'running', 'kimi-km': 'running' },
+    bins: { codex: machineCodex, grok: machineAcp, agy: machineAcp, kimi: machineAcp, nc: '#!/bin/sh\nexit 0\n' },
   });
   const helperPort = await port();
   writeFileSync(join(env.workspace, 'config.conf'), `RELAY_IP=127.0.0.1\nHELPER_PORT=${helperPort}\nHELPER_BRIDGE_RELAY_PORT=${helperPort}\n`);
@@ -112,7 +116,7 @@ test('Codex, Antigravity and Grok turns reach the machine helper; other types do
     assert.equal((await env.post('helper/install')).body.running, true);
     await env.post('helper/policy', { set: { program: 'say', action: 'allow' } });
     await env.post('helper/policy', { set: { program: 'careful', action: 'confirm' } });
-    for (const project of ['cx', 'gk', 'km']) assert.deepEqual((await env.put('projects/' + project + '/helper', { access: 'command' })).body, { helper: 'command' });
+    for (const project of ['cx', 'gk', 'ag', 'km']) assert.deepEqual((await env.put('projects/' + project + '/helper', { access: 'command' })).body, { helper: 'command' });
 
     // Codex: the server is in its config with the helper's timeout, the token not in the environment.
     const codex = (await env.post('conversations', { projectId: 'cx' })).body.id;
@@ -157,21 +161,44 @@ test('Codex, Antigravity and Grok turns reach the machine helper; other types do
     await env.post('turns/' + turn.id + '/permission', { id: turn.permission.id, answers: { q: '拒绝' } });
     turn = await done(grok, 'refused grok command');
     assert.deepEqual([turn.answer.split('|')[0], JSON.parse(turn.answer.split('|')[3]).ran], ['y', false]);
-    // Approval by title alone: a helper tool under the server's name is given at once; the agent's
-    // own tool that shares a helper tool's name, a path that starts with the server's name, or a
-    // name the helper does not have still ask the person.
-    for (const prompt of ['ask machine__read_serial', 'askname mcp_machine_run_command']) {
-      await ask(grok, prompt);
-      turn = await done(grok, 'helper tool: ' + prompt);
-      assert.equal(turn.answer, 'built', prompt);
-    }
-    for (const prompt of ['ask run_command', 'ask machine.py', 'ask machine__rm', 'ask  machine__run_command', 'askname run_command', 'askname mcp_machine_rm', 'ask Run mcp_machine_run_command']) {
-      await ask(grok, prompt);
-      turn = await until(() => lastTurn(env, grok), value => value.permission, 'own tool card: ' + prompt);
-      assert.doesNotMatch(turn.permission.id, /^helper-/);
-      await env.post('turns/' + turn.id + '/cancel');
-      await until(() => lastTurn(env, grok), value => value.status === 'cancelled', 'own tool stopped');
-    }
+    // Antigravity: approved by the tool name it sends, a confirmed command waits on the helper's card.
+    const agy = (await env.post('conversations', { projectId: 'ag' })).body.id;
+    await ask(agy, 'machine say from agy');
+    turn = await done(agy, 'agy turn');
+    assert.equal(turn.status, 'done', turn.error);
+    assert.deepEqual([turn.answer.split('|')[0], turn.answer.split('|')[2], JSON.parse(turn.answer.split('|')[3]).stdout], ['y', '200', 'from agy\n']);
+    await ask(agy, 'machine careful agy');
+    turn = await until(() => lastTurn(env, agy), value => value.permission, 'agy confirmation card');
+    assert.match(turn.permission.id, /^helper-/);
+    await env.post('turns/' + turn.id + '/permission', { id: turn.permission.id, answers: { [turn.permission.questions[0].question]: '允许这一次' } });
+    turn = await done(agy, 'confirmed agy command');
+    assert.equal(JSON.parse(turn.answer.split('|')[3]).stdout, 'careful agy\n');
+
+    // Only the field each agent itself names the tool in counts, and only a helper tool under the
+    // server's name: the agent's own tool sharing a helper tool's name, a path or title, a name the
+    // helper does not have, or the model's arguments of another tool carrying a helper name ask the person.
+    const card = async (conversation, toolCall, label) => {
+      await ask(conversation, 'perm ' + JSON.stringify(toolCall));
+      const asked = await until(() => lastTurn(env, conversation), value => value.permission || !['starting', 'running'].includes(value.status), label);
+      if (!asked.permission) return false;
+      assert.doesNotMatch(asked.permission.id, /^helper-/);
+      await env.post('turns/' + asked.id + '/cancel');
+      await until(() => lastTurn(env, conversation), value => value.status === 'cancelled', label + ' stopped');
+      return true;
+    };
+    for (const [conversation, toolCall, asks] of [
+      [grok, { title: 'use_tool', rawInput: { tool_name: 'machine__read_serial' } }, false],
+      [agy, { name: 'mcp_machine_read_serial', title: 'Run mcp_machine_read_serial' }, false],
+      [grok, { title: 'machine__run_command' }, true],
+      [grok, { title: 'Shell', rawInput: { command: 'make', tool_name: 'machine__run_command' } }, true],
+      [grok, { title: 'use_tool', rawInput: { tool_name: 'machine__rm' } }, true],
+      [grok, { title: 'use_tool', rawInput: { tool_name: 'mcp_machine_run_command' } }, false],
+      [agy, { name: 'run_command', title: 'Run run_command', rawInput: { tool_name: 'machine__run_command' } }, true],
+      [agy, { title: 'Run mcp_machine_run_command' }, true],
+      [agy, { name: 'machine.py' }, true],
+      [agy, { name: 'mcp_machine_rm' }, true],
+      [agy, { name: ' mcp_machine_run_command' }, true],
+    ]) assert.equal(await card(conversation, toolCall, JSON.stringify(toolCall)), asks, JSON.stringify(toolCall));
 
     // Kimi is not one of them: no connection, even with access on.
     const kimi = (await env.post('conversations', { projectId: 'km' })).body.id;
@@ -179,7 +206,7 @@ test('Codex, Antigravity and Grok turns reach the machine helper; other types do
     assert.equal((await done(kimi, 'kimi turn')).answer, 'no-machine:0');
 
     const records = (await env.get('helper/audit?n=50')).body.records.filter(item => item.tool === 'run_command');
-    assert.deepEqual(records.map(item => item.args.argv.join(' ')).sort(), ['careful codex', 'careful grok', 'say from codex', 'say from grok', 'say resumed'].sort());
+    assert.deepEqual(records.map(item => item.args.argv.join(' ')).sort(), ['careful agy', 'careful codex', 'careful grok', 'say from agy', 'say from codex', 'say from grok', 'say resumed'].sort());
   } finally {
     await env.post('helper/stop').catch(() => undefined);
     try { process.kill(JSON.parse(readFileSync(join(home, 'run.json'), 'utf8')).pid, 'SIGKILL'); } catch { /* already gone */ }

@@ -25,15 +25,25 @@ export interface AcpAgent {
   readonly requireDefaultMode: boolean;
   /** Environment-variable authentication: the variable and the ACP auth method. */
   readonly envAuth?: { readonly variable: string; readonly method: string };
+  /**
+   * The tool an approval request is for, read where this agent itself puts it (never from the
+   * model's arguments of another tool): it decides whether the request is a machine-helper call.
+   */
+  readonly toolName?: (toolCall: Json) => string;
 }
 
 export const ACP_AGENTS: Readonly<Record<string, AcpAgent>> = {
   antigravity: {
     label: 'Antigravity', command: ['agy', 'acp'], version: { command: ['agy', '--version'], expected: AGY_VERSION },
     requireDefaultMode: true, envAuth: { variable: 'GEMINI_API_KEY', method: 'gemini-api-key' },
+    toolName: toolCall => str(toolCall.name),
   },
   kimi: { label: 'Kimi Code', command: ['kimi', 'acp'], requireDefaultMode: false },
-  grok: { label: 'Grok', command: ['grok', '--no-auto-update', 'agent', 'stdio'], requireDefaultMode: false },
+  grok: {
+    label: 'Grok', command: ['grok', '--no-auto-update', 'agent', 'stdio'], requireDefaultMode: false,
+    // Grok calls every MCP tool through its own `use_tool`, which names the tool in its input.
+    toolName: toolCall => str(toolCall.title) === 'use_tool' ? str(object(toolCall.rawInput).tool_name) : '',
+  },
 };
 const RPC_TIMEOUT = 30_000;
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
@@ -214,8 +224,7 @@ export class Turn {
       return;
     }
     // A call of the machine helper's tools: the helper applies its own rules and asks the person itself.
-    // Where the tool's name is: Antigravity `name`, Grok `rawInput.tool_name` (its tool is `use_tool`).
-    const machine = this.helper && [str(tool.name), str(tool.title), str(object(tool.rawInput).tool_name)].some(isMachineTool);
+    const machine = this.helper && this.agent.toolName !== undefined && isMachineTool(this.agent.toolName(tool));
     if ((this.spec.auto || machine) && choices.allow_once) {
       // Auto mode (Python: --always-approve / --yolo): approve without asking.
       rpc.send({ id: request, result: { outcome: { outcome: 'selected', optionId: choices.allow_once } } });
