@@ -7,6 +7,7 @@ import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, shell, type IpcMainInvokeEvent } from 'electron';
+import { answerOf, readAnswer } from './backend-call.js';
 import { findBundle, freePort, install, probe, Tunnel, validateTarget, type SshTarget } from './remote.js';
 import { parseConnectLink } from './mobile.js';
 import { atomicJSON, LOCAL_HOSTS, localUrl, message, readConfig, record, text } from './state.js';
@@ -111,9 +112,7 @@ async function api(profile: Profile, method: string, path: string, data?: unknow
     headers: { Authorization: 'Bearer ' + token, ...(data === undefined ? {} : { 'Content-Type': 'application/json' }) },
     body: data === undefined ? undefined : JSON.stringify(data),
   });
-  const result: unknown = await response.json();
-  if (!response.ok) throw new Error(text(record(result).error) || 'Backend returned HTTP ' + response.status);
-  return result;
+  return readAnswer(response);
 }
 
 /** The largest attachment (the backend's limit). */
@@ -402,16 +401,24 @@ function register(): void {
     atomicJSON(profile.configPath, { ...raw, host: enabled === true ? '0.0.0.0' : '127.0.0.1' });
     return connect(profile, true);
   });
-  ipcMain.handle('backends:request', (event, input: unknown) => {
-    guard(event);
+  // The renderer may call any versioned API path; the backend authorizes and validates it.
+  const apiCall = (input: unknown) => {
     const raw = record(input);
     const method = text(raw.method);
     const path = text(raw.path);
-    // The renderer may call any versioned API path; the backend authorizes and validates it.
     if (!['GET', 'POST', 'PUT', 'DELETE'].includes(method) || !/^\/v1\/[\w./?=&%-]*$/.test(path) || path.includes('..')) {
       throw new Error('Unsupported request');
     }
     return api(findProfile(raw.id), method, path, raw.body);
+  };
+  ipcMain.handle('backends:request', (event, input: unknown) => {
+    guard(event);
+    return apiCall(input);
+  });
+  // The same call with an HTTP failure as data, its status kept (backend-call.ts answerOf).
+  ipcMain.handle('backends:call', (event, input: unknown) => {
+    guard(event);
+    return answerOf(() => apiCall(input));
   });
   // `path` comes from the preload script (the file the user chose), `data` from a pasted file.
   ipcMain.handle('backends:upload', (event, input: unknown) => {

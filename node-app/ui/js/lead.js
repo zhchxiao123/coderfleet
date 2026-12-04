@@ -1263,7 +1263,7 @@
     async refresh() {
       const backend = CF.state.backendId;
       let state;
-      try { state = await CF.get('lead'); } catch (error) { if (backend === CF.state.backendId && !view()) noteReadFailure(error); return; }
+      try { state = await CF.getWithStatus('lead'); } catch (error) { if (backend === CF.state.backendId && !view()) noteReadFailure(error); return; }
       // A backend switched to meanwhile has its own state coming.
       if (backend !== CF.state.backendId) return;
       CF.state.lead = state;
@@ -1284,7 +1284,7 @@
       let etag = '';
       while (current()) {
         try {
-          const changes = await CF.get('lead/changes?since=' + encodeURIComponent(etag) + '&wait=' + (etag ? 20000 : 0));
+          const changes = await CF.getWithStatus('lead/changes?since=' + encodeURIComponent(etag) + '&wait=' + (etag ? 20000 : 0));
           if (!current()) return;
           if (changes.unchanged) continue;
           etag = changes.etag;

@@ -290,9 +290,10 @@ class Field extends Element {
   querySelector(selector) { return selector.startsWith('.') ? this.one(selector.slice(1)) ?? null : null; }
   find(tag) { return this.children.flatMap(child => child instanceof Field ? [...(child.tag === tag ? [child] : []), ...child.find(tag)] : []); }
 }
-const page = () => {
+// `bridge`: what the preload script gives the window (window.coderFleet); by default its status-keeping GET (`call`) answers with CF.get.
+const page = ({ bridge } = {}) => {
   const fieldDocument = { createElement: tag => new Field(tag), createTextNode: text => new Text(text), createElementNS: (_, tag) => new Field(tag) };
-  const window = { coderFleet: {} };
+  const window = { coderFleet: bridge ?? { call: async (_id, _method, path) => ({ ok: true, data: await window.CF.get(path.replace(/^\/v1\//, '')) }) } };
   runInNewContext(readFileSync(new URL('../ui/js/core.js', import.meta.url), 'utf8'), { window, document: fieldDocument, Element: Field, Node, navigator: {}, setTimeout, clearTimeout, Intl, Date });
   const CF = window.CF;
   const state = { enabled: true, configured: true, items: [], watching: [], rest: 0, waiting: 0, rules: [], run: null, working: null, draft: null };
@@ -1604,7 +1605,7 @@ test('领航 opened before its state has come (cold start) loads by itself, and 
   assert.doesNotMatch(again.container.textContent, /还没有领航/);
   assert.match(again.container.textContent, /暂时读不到领航fetch failed。会自己再试。/);
   // A backend from before 领航 answers its endpoints with 404 Unknown API endpoint.
-  CF.get = async () => { throw new Error("Error invoking remote method 'backends:request': Error: Unknown API endpoint"); };
+  CF.get = async () => { throw Object.assign(new Error('Unknown API endpoint'), { status: 404 }); };
   const old = visit();
   await settle(); await settle();
   assert.match(old.container.textContent, /这个后端还没有领航/);
@@ -1626,9 +1627,57 @@ test('领航 is 没有 only on the backend\'s own answer: a proxy error that mer
     await settle(); await settle();
     assert.doesNotMatch(shown.container.textContent, /还没有领航/, message);
     assert.match(shown.container.textContent, /暂时读不到领航/, message);
-    assert.equal(CF.endpointMissing(new Error(message)), false, message);
+    assert.equal(CF.endpointMissing(Object.assign(new Error(message), { status: 404 })), false, message);
   }
-  // The backend's own 404 body, through the IPC wrapper or not.
-  assert.equal(CF.endpointMissing(new Error("Error invoking remote method 'backends:request': Error: Unknown API endpoint")), true);
-  assert.equal(CF.endpointMissing(new Error('Unknown API endpoint')), true);
+  // Only the status and the whole words together.
+  assert.equal(CF.endpointMissing(Object.assign(new Error('Unknown API endpoint'), { status: 404 })), true);
+  assert.equal(CF.endpointMissing(Object.assign(new Error('Unknown API endpoint'), { status: 502 })), false);
+  assert.equal(CF.endpointMissing(new Error('Unknown API endpoint')), false, 'no status, no verdict');
+});
+
+test('领航 through the desktop transport: the same JSON words with 502 is a passing failure, with 404 it is 没有领航, the status surviving main → IPC → preload → window', async () => {
+  const { createServer } = await import('node:http');
+  const { answerOf, readAnswer } = await import('../dist/backend-call.js');
+  // The backend (or a proxy in front of it) answering 领航's reads.
+  let status = 502;
+  const server = createServer((request, response) => {
+    response.writeHead(status, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ error: 'Unknown API endpoint' }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  try {
+    // The main process's backends:call (desktop.ts): fetch, readAnswer (as api() does), answerOf. Its answer crosses IPC as a structured clone.
+    const main = async (channel, input) => {
+      assert.equal(channel, 'backends:call');
+      return structuredClone(await answerOf(async () => readAnswer(await fetch(base + input.path, { method: input.method }))));
+    };
+    // The real preload script, with Electron's modules faked; contextBridge copies what it exposes.
+    let bridge;
+    const electron = { contextBridge: { exposeInMainWorld: (_name, api) => { bridge = api; } }, ipcRenderer: { invoke: main, on: () => {} }, webUtils: {} };
+    runInNewContext(readFileSync(new URL('../ui/preload.cjs', import.meta.url), 'utf8'), { require: () => electron, process: { platform: 'linux' } });
+    const { CF, visit } = page({ bridge });
+    CF.state.lead = null;
+    // A real request takes a moment: until the page says what is expected (or two seconds have gone).
+    const read = async (node, expected) => { for (let tries = 0; tries < 200 && !expected.test(node.textContent); tries++) await new Promise(resolve => setTimeout(resolve, 10)); };
+    // 502 with the words: tried again, never 没有领航.
+    let shown = visit();
+    await read(shown.container, /暂时读不到领航|还没有领航/);
+    assert.doesNotMatch(shown.container.textContent, /还没有领航/);
+    assert.match(shown.container.textContent, /暂时读不到领航Unknown API endpoint。会自己再试。/);
+    const passing = await CF.getWithStatus('lead').catch(error => error);
+    assert.equal(passing.status, 502);
+    assert.equal(CF.endpointMissing(passing), false);
+    // 404 with the words: the backend has no 领航.
+    status = 404;
+    shown = visit();
+    await read(shown.container, /还没有领航/);
+    assert.match(shown.container.textContent, /这个后端还没有领航/);
+    const missing = await CF.getWithStatus('lead').catch(error => error);
+    assert.equal(missing.status, 404);
+    assert.equal(CF.endpointMissing(missing), true);
+    // An answer that is fine goes through as data.
+    status = 200;
+    assert.deepEqual(await CF.getWithStatus('lead'), { error: 'Unknown API endpoint' });
+  } finally { server.close(); }
 });

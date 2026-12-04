@@ -104,15 +104,20 @@
 
   CF.errorText = error => String(error && error.message || error || '')
     .replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
-  /** The backend itself says it has no such endpoint (server.ts, 404 Unknown API endpoint): it is older than this App.
-   * The whole message, not a part of it: desktop.ts api() passes only a JSON `error` on, and a proxy's page or text that
-   * quotes the words (in a JSON parse error, or inside its own message) is a passing failure. The phone's
-   * BackendError.endpointMissing says the same. */
-  CF.endpointMissing = error => CF.errorText(error) === 'Unknown API endpoint';
+  /** The backend itself says it has no such endpoint: HTTP 404 with exactly server.ts's `Unknown API endpoint`; it is older than
+   * this App. Anything else (another status with the same words, a proxy's page or text quoting them, network) is a passing
+   * failure. Needs an error from CF.getWithStatus (the status). The phone's BackendError.endpointMissing says the same. */
+  CF.endpointMissing = error => error?.status === 404 && CF.errorText(error) === 'Unknown API endpoint';
 
   /** A backend call on the selected backend. */
   CF.api = (method, path, body) => transport.request(CF.state.backendId, method, '/v1/' + path, body);
   CF.get = path => CF.api('GET', path);
+  /** A GET whose HTTP failure keeps its status (`error.status`), for CF.endpointMissing (preload `call`, desktop.ts backends:call). */
+  CF.getWithStatus = async path => {
+    const answer = await transport.call(CF.state.backendId, 'GET', '/v1/' + path);
+    if (answer.ok) return answer.data;
+    throw Object.assign(new Error(answer.error), { status: answer.status });
+  };
 
   CF.toast = (text, { error = false, action, timeout = 3800 } = {}) => {
     const node = h('div.toast' + (error ? '.error' : ''), { role: 'status' }, h('span', text));
@@ -654,7 +659,7 @@
       let next;
       try { next = await CF.get('operations'); } catch (error) {
         // A backend older than this App has no list of operations: say so instead of showing an empty one.
-        const missing = CF.endpointMissing(error);
+        const missing = /Unknown API endpoint/.test(CF.errorText(error));
         if (missing && current === CF.state.backendId && unsupported !== current) {
           unsupported = current;
           for (const listener of listeners) listener([]);
