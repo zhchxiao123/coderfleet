@@ -157,12 +157,13 @@ export const MACHINE_TOOLS: readonly string[] = ['machine_info', 'run_command', 
 /**
  * Whether an approval an agent asks for is a call of the machine helper's tools, which the helper
  * rules on itself (asking here too would ask twice). Only one of its tools under the server's name
- * counts, as Claude (`mcp__machine__run_command`) and Grok (`machine__run_command`) spell it: an
+ * counts, as Claude (`mcp__machine__run_command`), Grok (`machine__run_command`) and Antigravity
+ * (`mcp_machine_run_command`) spell it: an
  * agent's own tools may share the helper's names (Antigravity's shell is `run_command`), and a title
  * built from a path (`machine.py`) is not a call of the helper.
  */
 export function isMachineTool(name: string): boolean {
-  for (const prefix of ['mcp__' + MACHINE_SERVER + '__', MACHINE_SERVER + '__']) {
+  for (const prefix of ['mcp__' + MACHINE_SERVER + '__', MACHINE_SERVER + '__', 'mcp_' + MACHINE_SERVER + '_']) {
     if (name.startsWith(prefix) && MACHINE_TOOLS.includes(name.slice(prefix.length))) return true;
   }
   return false;

@@ -214,7 +214,8 @@ export class Turn {
       return;
     }
     // A call of the machine helper's tools: the helper applies its own rules and asks the person itself.
-    const machine = this.helper && [str(tool.title), str(object(tool.rawInput).tool_name)].some(isMachineTool);
+    // Where the tool's name is: Antigravity `name`, Grok `rawInput.tool_name` (its tool is `use_tool`).
+    const machine = this.helper && [str(tool.name), str(tool.title), str(object(tool.rawInput).tool_name)].some(isMachineTool);
     if ((this.spec.auto || machine) && choices.allow_once) {
       // Auto mode (Python: --always-approve / --yolo): approve without asking.
       rpc.send({ id: request, result: { outcome: { outcome: 'selected', optionId: choices.allow_once } } });
@@ -346,7 +347,8 @@ export class Turn {
     // The machine helper as an MCP server of the session (new or resumed); agents name its tools
     // after it (Grok: `machine__run_command`). The token stays out of the agent's environment.
     // Antigravity 1.5.15 takes an http server although it does not announce mcpCapabilities.http.
-    // ACP carries no call timeout: the agent's own applies (Grok's is 6000 s).
+    // ACP carries no call timeout: the agent's own applies (Grok's is 6000 s; Antigravity 1.5.15 stops
+    // waiting after 3 minutes whatever the server entry says, which ends a held or long command).
     const mcpServers = this.helper ? [{
       type: 'http', name: MACHINE_SERVER, url: this.helper.url, headers: [{ name: 'Authorization', value: 'Bearer ' + this.helper.token }],
     }] : [];

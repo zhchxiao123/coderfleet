@@ -67,6 +67,13 @@ const machineAcp = fakeAcpAgent
     send({ id: 'ask', method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: 'k1', title: params.prompt[0].text.slice(4) }, options: [{ kind: 'allow_once', optionId: 'y' }, { kind: 'reject_once', optionId: 'n' }] } });
     continue;
   }
+  if (method === 'session/prompt' && params.prompt[0].text.startsWith('askname ')) {
+    // Antigravity's shape: the tool's name in \`name\`, a title made from it.
+    promptId = id;
+    const toolName = params.prompt[0].text.slice(8);
+    send({ id: 'ask', method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: 'k1', name: toolName, title: 'Run ' + toolName, rawInput: { toolSummary: 'x' } }, options: [{ kind: 'allow_once', optionId: 'y' }, { kind: 'reject_once', optionId: 'n' }] } });
+    continue;
+  }
   if (id === 'machine-ask') {
     chunk(result.outcome.optionId + '|' + await (${callMachine})(machine, pendingMachine) + '|' + machine.type);
     send({ id: promptId, result: { stopReason: 'end_turn' } });
@@ -153,12 +160,14 @@ test('Codex, Antigravity and Grok turns reach the machine helper; other types do
     // Approval by title alone: a helper tool under the server's name is given at once; the agent's
     // own tool that shares a helper tool's name, a path that starts with the server's name, or a
     // name the helper does not have still ask the person.
-    await ask(grok, 'ask machine__read_serial');
-    turn = await done(grok, 'helper tool by title');
-    assert.equal(turn.answer, 'built');
-    for (const title of ['run_command', 'machine.py', 'machine__rm', ' machine__run_command']) {
-      await ask(grok, 'ask ' + title);
-      turn = await until(() => lastTurn(env, grok), value => value.permission, 'own tool card: ' + title);
+    for (const prompt of ['ask machine__read_serial', 'askname mcp_machine_run_command']) {
+      await ask(grok, prompt);
+      turn = await done(grok, 'helper tool: ' + prompt);
+      assert.equal(turn.answer, 'built', prompt);
+    }
+    for (const prompt of ['ask run_command', 'ask machine.py', 'ask machine__rm', 'ask  machine__run_command', 'askname run_command', 'askname mcp_machine_rm', 'ask Run mcp_machine_run_command']) {
+      await ask(grok, prompt);
+      turn = await until(() => lastTurn(env, grok), value => value.permission, 'own tool card: ' + prompt);
       assert.doesNotMatch(turn.permission.id, /^helper-/);
       await env.post('turns/' + turn.id + '/cancel');
       await until(() => lastTurn(env, grok), value => value.status === 'cancelled', 'own tool stopped');

@@ -4,7 +4,7 @@
 
 支持走 relay 的 Claude Code、Codex、Antigravity 和 Grok 账号；其他类型的账号（OpenCode、Kimi、Hermes、Pi）的对话用不了。
 
-一次调用最长能等多久，Claude Code 和 Codex 是 40 分钟左右（含等你确认的时间），Grok 和 Antigravity 由它们自己的设置决定。
+一次调用最长能等多久（含等你确认的时间）：Claude Code 和 Codex 约 40 分钟，Grok 约 100 分钟，Antigravity 只有 3 分钟——它在 Antigravity 里写死、改不了，超过就断开，命令被拒绝或停掉。所以用 Antigravity 时，要确认的命令请尽快点，跑得久的编译换用其他账号。
 
 ## 开启
 
