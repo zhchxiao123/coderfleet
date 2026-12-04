@@ -140,6 +140,9 @@ test('full-text search: history, scope, short words, code, paging, the phone, li
     db.exec('PRAGMA user_version = 99');
     db.close();
     await env.restart();
+    // Right after the start the index already knows what it has still to read: never an empty, complete-looking answer.
+    const early = await env.get('search?q=%E7%99%BB%E5%BD%95&archived=all');
+    assert.ok(early.body.indexing || JSON.stringify(early.body.results) === JSON.stringify(before), JSON.stringify(early.body));
     assert.deepEqual((await search(env, { q: '登录', archived: 'all' })).body.results, before);
   } finally {
     await env.close();

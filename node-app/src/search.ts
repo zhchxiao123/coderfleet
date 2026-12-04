@@ -179,11 +179,13 @@ export class SearchIndex {
     try {
       mkdirSync(directory, { recursive: true, mode: 0o700 });
       index.connect(sqlite);
+      // Compared at once, so a search right after the start already knows what is still to be read.
+      index.reconcile();
     } catch (error) {
       index.unavailable = 'The search index could not be opened: ' + (error instanceof Error ? error.message : String(error));
       return index;
     }
-    index.schedule(0, true);
+    index.schedule(0, false);
     return index;
   }
 
@@ -235,13 +237,15 @@ export class SearchIndex {
   public async rebuild(): Promise<void> {
     if (this.closed) return;
     this.stop();
+    this.unavailable = 'the index is being rebuilt';
     try { this.db?.close(); } catch { /* already unusable */ }
     this.db = undefined;
     this.removeFiles();
     try {
       this.connect(await import('node:sqlite'));
+      this.reconcile();
       this.unavailable = '';
-      this.schedule(0, true);
+      this.schedule(0, false);
     } catch (error) {
       this.unavailable = 'The search index could not be rebuilt: ' + (error instanceof Error ? error.message : String(error));
     }
