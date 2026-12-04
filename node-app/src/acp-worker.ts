@@ -345,6 +345,8 @@ export class Turn {
     const content: Json[] = [...(listed ? [{ type: 'text', text: listed }] : []), ...native.map(file => ({ type: 'image', mimeType: file.mime, data: file.data() }))];
     // The machine helper as an MCP server of the session (new or resumed); agents name its tools
     // after it (Grok: `machine__run_command`). The token stays out of the agent's environment.
+    // Antigravity 1.5.15 takes an http server although it does not announce mcpCapabilities.http.
+    // ACP carries no call timeout: the agent's own applies (Grok's is 6000 s).
     const mcpServers = this.helper ? [{
       type: 'http', name: MACHINE_SERVER, url: this.helper.url, headers: [{ name: 'Authorization', value: 'Bearer ' + this.helper.token }],
     }] : [];

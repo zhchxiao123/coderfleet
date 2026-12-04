@@ -102,9 +102,10 @@ export async function runCodex(spec: CodexSpec): Promise<number> {
   let failure: string | undefined;
   try {
     const sdk = await import(pathToFileURL(join(spec.vendor_directory, 'codex-sdk', 'index.js')).href) as { Codex: new (options: Json) => CodexClient };
-    // The machine helper as an MCP server. The token goes in the config, not the environment:
-    // Codex hands its environment to the commands it runs. Codex asks no approvals here, so the
-    // helper's own rules are the only gate, as for Claude.
+    // The machine helper as an MCP server. The token goes in the config, not the environment, which
+    // Codex hands to the commands it runs; the SDK passes the config as `codex` arguments, so like
+    // Claude's --mcp-config it is still in the process list inside the container. Codex asks no
+    // approvals here, so the helper's own rules are the only gate, as for Claude.
     const machine = helper ? { mcp_servers: { [MACHINE_SERVER]: {
       url: helper.url, http_headers: { Authorization: 'Bearer ' + helper.token }, tool_timeout_sec: MACHINE_CALL_SECONDS,
     } } } : undefined;

@@ -30,6 +30,15 @@ const machineCodex = fakeCodex.replace("  if (prompt === 'fail') {", `  if (prom
       if (match) settings[match[1]] = JSON.parse(match[2]);
     });
     const machine = settings.url ? { url: settings.url, headers: { Authorization: settings['http_headers.Authorization'] }, timeout: settings.tool_timeout_sec } : undefined;
+    if (prompt === 'machine tools') {
+      const response = await fetch(machine.url, { method: 'POST', headers: { ...machine.headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) });
+      const raw = await response.text();
+      const line = raw.split(${NEWLINE}).find(value => value.startsWith('data: '));
+      send({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text: JSON.parse(line ? line.slice(6) : raw).result.tools.map(tool => tool.name).join(',') } });
+      send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
+      return;
+    }
     const answer = await (${callMachine})(machine, prompt);
     send({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text: answer + '|' + (machine ? machine.timeout : '') } });
     send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
@@ -40,7 +49,7 @@ assert.notEqual(machineCodex, fakeCodex);
 
 // An ACP agent (Grok's shape): the machine server comes in session/new or session/resume; before
 // calling it the agent asks for approval of "use_tool" naming machine__run_command, then answers
-// "<option chosen>|<leaked>|<status>|<result>". "shell run_command" asks for its own tool of that name.
+// "<option chosen>|<leaked>|<status>|<result>". "ask <title>" asks for approval of a tool with that title only.
 const machineAcp = fakeAcpAgent
   .replace("let sessionId = '';", "let sessionId = ''; let machine; let pendingMachine;")
   .replace("  else if (method === 'session/new') {", `  if ((method === 'session/new' || method === 'session/resume')) {
@@ -53,9 +62,9 @@ const machineAcp = fakeAcpAgent
     send({ id: 'machine-ask', method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: 'm1', title: 'use_tool', rawInput: { tool_name: 'machine__run_command' } }, options: [{ kind: 'allow_once', optionId: 'y' }, { kind: 'reject_once', optionId: 'n' }] } });
     continue;
   }
-  if (method === 'session/prompt' && params.prompt[0].text === 'shell run_command') {
+  if (method === 'session/prompt' && params.prompt[0].text.startsWith('ask ')) {
     promptId = id;
-    send({ id: 'ask', method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: 'k1', title: 'run_command', rawInput: { command: 'make' } }, options: [{ kind: 'allow_once', optionId: 'y' }, { kind: 'reject_once', optionId: 'n' }] } });
+    send({ id: 'ask', method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: 'k1', title: params.prompt[0].text.slice(4) }, options: [{ kind: 'allow_once', optionId: 'y' }, { kind: 'reject_once', optionId: 'n' }] } });
     continue;
   }
   if (id === 'machine-ask') {
@@ -106,11 +115,20 @@ test('Codex, Antigravity and Grok turns reach the machine helper; other types do
     let [leaked, http, result, timeout] = turn.answer.split('|');
     assert.deepEqual([leaked, http, JSON.parse(result).stdout, timeout], ['0', '200', 'from codex\n', '2500']);
 
-    // A command the rules want confirmed: the helper's card, from a Codex turn too.
+    // The workers' list of the helper's tools is the helper's own.
+    await ask(codex, 'machine tools');
+    const { MACHINE_TOOLS } = await import('../dist/worker-kit.js');
+    assert.deepEqual((await done(codex, 'tools')).answer.split(',').sort(), [...MACHINE_TOOLS].sort());
+
+    // A command the rules want confirmed: the helper's card, from a Codex turn too, answered from
+    // the phone the way its App does (the card's question with the chosen label).
+    await env.put('mobile', { addresses: [{ url: 'https://cf.example.com' }] });
+    const phone = new URL((await env.post('devices', { name: 'iPhone', backendName: '本机' })).body.link).searchParams.get('token');
     await ask(codex, 'machine careful codex');
     turn = await until(() => lastTurn(env, codex), value => value.permission, 'codex confirmation card');
     assert.match(turn.permission.id, /^helper-/);
-    await env.post('turns/' + turn.id + '/permission', { id: turn.permission.id, answers: { q: '允许这一次' } });
+    const fromPhone = await env.as(phone, 'POST', 'turns/' + turn.id + '/permission', { id: turn.permission.id, answers: { [turn.permission.questions[0].question]: '允许这一次' } });
+    assert.deepEqual([fromPhone.status, fromPhone.body.decision], [200, 'allow'], JSON.stringify(fromPhone.body));
     turn = await done(codex, 'confirmed codex command');
     assert.equal(JSON.parse(turn.answer.split('|')[2]).stdout, 'careful codex\n');
 
@@ -124,12 +142,27 @@ test('Codex, Antigravity and Grok turns reach the machine helper; other types do
       const [option, grokLeaked, grokHttp, grokResult, type] = turn.answer.split('|');
       assert.deepEqual([option, grokLeaked, grokHttp, JSON.parse(grokResult).stdout, type], ['y', '0', '200', words.slice(4) + '\n', 'http']);
     }
-    // The agent's own tool that shares a helper tool's name still asks the person.
-    await ask(grok, 'shell run_command');
-    turn = await until(() => lastTurn(env, grok), value => value.permission, 'own tool card');
-    assert.doesNotMatch(turn.permission.id, /^helper-/);
-    await env.post('turns/' + turn.id + '/cancel');
-    await until(() => lastTurn(env, grok), value => value.status === 'cancelled', 'own tool stopped');
+    // A confirmed command from Grok: the agent's approval is given at once, the helper's card waits.
+    await ask(grok, 'machine careful grok');
+    turn = await until(() => lastTurn(env, grok), value => value.permission, 'grok confirmation card');
+    assert.match(turn.permission.id, /^helper-/);
+    assert.match(turn.permission.questions[0].question, /careful grok/);
+    await env.post('turns/' + turn.id + '/permission', { id: turn.permission.id, answers: { q: '拒绝' } });
+    turn = await done(grok, 'refused grok command');
+    assert.deepEqual([turn.answer.split('|')[0], JSON.parse(turn.answer.split('|')[3]).ran], ['y', false]);
+    // Approval by title alone: a helper tool under the server's name is given at once; the agent's
+    // own tool that shares a helper tool's name, a path that starts with the server's name, or a
+    // name the helper does not have still ask the person.
+    await ask(grok, 'ask machine__read_serial');
+    turn = await done(grok, 'helper tool by title');
+    assert.equal(turn.answer, 'built');
+    for (const title of ['run_command', 'machine.py', 'machine__rm', ' machine__run_command']) {
+      await ask(grok, 'ask ' + title);
+      turn = await until(() => lastTurn(env, grok), value => value.permission, 'own tool card: ' + title);
+      assert.doesNotMatch(turn.permission.id, /^helper-/);
+      await env.post('turns/' + turn.id + '/cancel');
+      await until(() => lastTurn(env, grok), value => value.status === 'cancelled', 'own tool stopped');
+    }
 
     // Kimi is not one of them: no connection, even with access on.
     const kimi = (await env.post('conversations', { projectId: 'km' })).body.id;
@@ -137,7 +170,7 @@ test('Codex, Antigravity and Grok turns reach the machine helper; other types do
     assert.equal((await done(kimi, 'kimi turn')).answer, 'no-machine:0');
 
     const records = (await env.get('helper/audit?n=50')).body.records.filter(item => item.tool === 'run_command');
-    assert.deepEqual(records.map(item => item.args.argv.join(' ')).sort(), ['careful codex', 'say from codex', 'say from grok', 'say resumed'].sort());
+    assert.deepEqual(records.map(item => item.args.argv.join(' ')).sort(), ['careful codex', 'careful grok', 'say from codex', 'say from grok', 'say resumed'].sort());
   } finally {
     await env.post('helper/stop').catch(() => undefined);
     try { process.kill(JSON.parse(readFileSync(join(home, 'run.json'), 'utf8')).pid, 'SIGKILL'); } catch { /* already gone */ }

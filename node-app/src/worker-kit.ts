@@ -151,11 +151,19 @@ export function takeHelper(): HelperConnection | undefined {
   return url && token ? { url, token } : undefined;
 }
 
+/** The helper's tools (helper/src/server.ts TOOLS; test/helper-agents.test.mjs checks the two agree). */
+export const MACHINE_TOOLS: readonly string[] = ['machine_info', 'run_command', 'list_serial_ports', 'read_serial'];
+
 /**
  * Whether an approval an agent asks for is a call of the machine helper's tools, which the helper
- * rules on itself (asking here too would ask twice). Only a name carrying the server's prefix
- * counts: an agent's own tools may share the helper's names (Antigravity's shell is `run_command`).
+ * rules on itself (asking here too would ask twice). Only one of its tools under the server's name
+ * counts, as Claude (`mcp__machine__run_command`) and Grok (`machine__run_command`) spell it: an
+ * agent's own tools may share the helper's names (Antigravity's shell is `run_command`), and a title
+ * built from a path (`machine.py`) is not a call of the helper.
  */
 export function isMachineTool(name: string): boolean {
-  return new RegExp('^(mcp__)?' + MACHINE_SERVER + '(__|/|\\.|:)[a-z_]+$').test(name.trim());
+  for (const prefix of ['mcp__' + MACHINE_SERVER + '__', MACHINE_SERVER + '__']) {
+    if (name.startsWith(prefix) && MACHINE_TOOLS.includes(name.slice(prefix.length))) return true;
+  }
+  return false;
 }

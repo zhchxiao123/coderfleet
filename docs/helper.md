@@ -4,6 +4,8 @@
 
 支持走 relay 的 Claude Code、Codex、Antigravity 和 Grok 账号；其他类型的账号（OpenCode、Kimi、Hermes、Pi）的对话用不了。
 
+一次调用最长能等多久，Claude Code 和 Codex 是 40 分钟左右（含等你确认的时间），Grok 和 Antigravity 由它们自己的设置决定。
+
 ## 开启
 
 1. 「通用 → 机器助手」点「安装并启动」。如果提示「relay 还没有转发到机器助手」，点「重启 relay」。
