@@ -625,7 +625,66 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('the box and the hints say something to 领航', (tester) async {
+  testWidgets('a first visit shows opening examples on the empty page; a tap fills the box, which sends it with files; 规矩 still says what 领航 may settle', (tester) async {
+    await loadFonts();
+    tester.view.physicalSize = const Size(1000, 3200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final backend = FakeBackend()..seedLead();
+    backend.leadItems.clear();
+    final client = BackendClient(Profile(id: 'p1', name: '本机', token: backend.token, addresses: [profile.address]), client: backend.client);
+    final feed = ConversationFeed(client);
+    Future<List<PickedFile>> source(BuildContext context, AttachFrom from) async => [pickedBytes('日志.txt', Uint8List.fromList(utf8.encode('error: 401')))];
+    await tester.pumpWidget(MaterialApp(theme: buildTheme(Brightness.light, fontFamily: 'Roboto', fontFamilyFallback: const ['NotoCJK']),
+        home: LeadScreen(client: client, feed: feed, wait: const Duration(milliseconds: 300), attachmentSource: source)));
+    await settle(tester);
+    final box = find.widgetWithText(TextField, leadPlaceholder);
+    // The examples sit in the greeting, not over the box; no old hint anywhere.
+    expect(find.byKey(const ValueKey('hello')), findsOneWidget);
+    for (final example in leadExamples) {
+      expect(find.descendant(of: find.byKey(const ValueKey('hello')), matching: find.text(example)), findsOneWidget);
+    }
+    expect(find.text('现在都在忙什么'), findsNothing);
+    expect(find.text('你现在能自己定什么'), findsNothing);
+    expect(tester.getRect(find.text(leadExamples.first)).bottom, lessThan(tester.getRect(box).top));
+
+    // A tap puts the words in the box, nothing is sent; a second goes after what is there.
+    await tester.tap(find.text(leadExamples.first));
+    await tester.pump();
+    expect(tester.widget<TextField>(find.byType(TextField).last).controller!.text, leadExamples.first);
+    expect(posts(backend, 'lead/messages'), isEmpty);
+    await tester.tap(find.text(leadExamples.last));
+    await tester.pump();
+    final field = find.byType(TextField).last;
+    expect(tester.widget<TextField>(field).controller!.text, '${leadExamples.first}\n${leadExamples.last}');
+    await tester.enterText(field, '${leadExamples.last}登录页按钮对不齐');
+
+    // A file goes with it, and the button sends both.
+    await tester.tap(find.byTooltip('添加附件'));
+    await settle(tester, 2);
+    await tester.tap(find.text('选择文件'));
+    await settle(tester, 3);
+    await tester.tap(find.byTooltip('发送'));
+    await settle(tester);
+    final said = posts(backend, 'lead/messages').single['body'] as Map;
+    expect(said['text'], '${leadExamples.last}登录页按钮对不齐');
+    expect((said['attachments'] as List).map((path) => '$path'.replaceFirst(RegExp(r'^/lead/uploads/[0-9a-f]{16}-'), '')), ['日志.txt']);
+    // Said: the greeting and its examples are gone.
+    expect(find.byKey(const ValueKey('hello')), findsNothing);
+    for (final example in leadExamples) {
+      expect(find.text(example), findsNothing);
+    }
+
+    // What 领航 may settle on its own is behind 规矩 in the bar.
+    await tester.tap(find.widgetWithText(TextButton, '规矩'));
+    await settle(tester);
+    expect(find.text('领航的规矩'), findsOneWidget);
+    expect(find.textContaining('删除、推送这类要紧的操作一律问你', findRichText: true), findsOneWidget);
+    feed.dispose();
+    await teardown(tester);
+  });
+
+  testWidgets('the box says something to 领航; no hint stays under it once there is a thread', (tester) async {
     final (backend, _) = await openLead(tester);
     final box = find.widgetWithText(TextField, leadPlaceholder);
     await tester.enterText(box, '先别合并 reminis');
@@ -636,9 +695,11 @@ void main() {
     expect(find.text('先别合并 reminis'), findsOneWidget);
     expect(tester.widget<TextField>(box).controller!.text, isEmpty);
 
-    await tester.tap(find.text('你现在能自己定什么'));
-    await settle(tester);
-    expect(posts(backend, 'lead/messages').last['body'], {'text': '你现在能自己定什么'});
+    // The page has a thread: no opening example, no standing hint.
+    expect(find.text('你现在能自己定什么'), findsNothing);
+    for (final example in leadExamples) {
+      expect(find.text(example), findsNothing);
+    }
     await teardown(tester);
   });
 
@@ -997,12 +1058,6 @@ void main() {
     expect(find.text('日志.txt'), findsOneWidget);
     expect(find.byTooltip('发送'), findsOneWidget);
 
-    // While files wait in the box the hints are put away (the box has the width), so a hint never goes out with them.
-    await tester.tap(find.byTooltip('添加附件'));
-    await settle(tester, 2);
-    await tester.tap(find.text('选择文件'));
-    await settle(tester, 3);
-    expect(find.text('你现在能自己定什么'), findsNothing);
     feed.dispose();
     await teardown(tester);
   });
@@ -1023,7 +1078,7 @@ void main() {
     await settle(tester, 3);
   }
 
-  testWidgets('the box is one line on a narrow phone: hints over it only while it is empty, the box right on the safe area and close over the keyboard', (tester) async {
+  testWidgets('the box is one line on a narrow phone: nothing over it, the box right on the safe area and close over the keyboard', (tester) async {
     phone(tester, 320, 568, top: 20, bottom: 34);
     final backend = FakeBackend();
     backend.seedLead();
@@ -1032,22 +1087,12 @@ void main() {
     await settle(tester);
     final box = find.widgetWithText(TextField, leadPlaceholder);
     expect(tester.takeException(), isNull);
-    // Empty: the hints are on their own line above the box, the hint is one line, the clip and the button sit beside the words.
-    final hints = find.byKey(const ValueKey('leadHints'));
-    expect(hints, findsOneWidget);
-    expect(tester.getRect(hints).bottom, lessThanOrEqualTo(tester.getRect(box).top));
+    // Empty: no line of hints over the box (nor any room kept for one), the hint is one line, the clip and the button sit beside the words.
+    expect(find.text('你现在能自己定什么'), findsNothing);
     expect(tester.getRect(box).height, lessThan(48));
     expect((tester.getRect(find.byTooltip('添加附件')).center.dy - tester.getRect(find.byTooltip('发送')).center.dy).abs(), lessThan(4));
     // Nothing between the box and the safe area: the box's foot (its 6 of padding under the button) is 34 from the screen's.
     expect(tester.getRect(find.byTooltip('发送')).bottom, moreOrLessEquals(568 - 34 - 6 - 1.5, epsilon: 1));
-
-    // Typed: the hints go, the words get the box; cleared, they come back.
-    await tester.enterText(box, '帮我看看 api 那个对话');
-    await tester.pump();
-    expect(hints, findsNothing);
-    await tester.enterText(box, '');
-    await tester.pump();
-    expect(hints, findsOneWidget);
 
     // Over the keyboard the box is 4 from its top edge.
     await tester.enterText(box, '帮我看看');

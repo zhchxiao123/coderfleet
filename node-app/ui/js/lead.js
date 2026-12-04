@@ -7,7 +7,9 @@
 (() => {
   const CF = window.CF;
   const { h } = CF;
-  const HINTS = ['现在都在忙什么', '你现在能自己定什么'];
+  // How one might open with 领航, shown only on its empty page; a click puts the words in the box to finish and send.
+  // The phone has the same two (lead_screen.dart leadExamples).
+  const EXAMPLES = ['帮我排一下今天先处理哪几件事', '把这个问题派给对应项目：'];
   let host = null;
   let parts = null;
   let shown = '';
@@ -970,6 +972,17 @@
         h('div.rest', list.length ? (state.rest ? '其余 ' + state.rest + ' 个对话停着，有动静我会接。' : '') : '现在没有在跑或等你的对话，有动静我会接。'))));
   }
 
+  /** An opening example from the empty page: into the box, after whatever is already there, for the user to finish and send (the phone's _useExample does the same). */
+  function useExample(said) {
+    if (!parts || !view()?.configured) return;
+    const { textarea, draft, autosize, updateSend } = parts;
+    textarea.value = textarea.value.trim() ? textarea.value.trimEnd() + '\n' + said : said;
+    draft.text = textarea.value;
+    autosize();
+    updateSend();
+    textarea.focus?.();
+  }
+
   function rulesSheet() {
     const state = view();
     CF.sheet({ title: '领航的规矩', subtitle: '它只做决定：改代码、提交、合并都是各个对话自己动手。想改规矩，直接跟它说。' }, () =>
@@ -1065,7 +1078,8 @@
         h('button.btn.ghost.small', { on: { click: () => { onlyConv = ''; render(true); } } }, '恢复看全部')) : null,
       state.items.length ? null : h('div.lead-hello', h('span.glyph', CF.icon('lead', 22)), h('h2', '领航'),
         h('p', state.enabled ? '现在没有要你定的事。哪个对话停下来等你，我先看；我定不了的，会在这里跟你说。'
-          : '你同时开着好几个对话的时候，它替你盯着：能定的小事它定，拿不准的、删除推送这类要紧的，它拿来问你。它自己不改代码。')),
+          : '你同时开着好几个对话的时候，它替你盯着：能定的小事它定，拿不准的、删除推送这类要紧的，它拿来问你。它自己不改代码。'),
+        h('div.lead-examples', EXAMPLES.map(said => h('button.lead-example', { disabled: !state.configured || null, on: { click: () => useExample(said) } }, said)))),
       // A waiting card is a line here where it came up; the card itself opens from that line or from 等你 in the bar.
       // Its answer as it is being written is the reply it will be: this run's cards (a task sent out) already sit under it, as they will once it is kept.
       ...pageThread(state.draft ? [...filtered, { type: 'lead', id: 'draft', live: true, text: state.draft, run: state.liveRun || undefined, at: new Date().toISOString() }] : filtered),
@@ -1172,7 +1186,6 @@
       const PLACEHOLDER = '交代事情，或回它的问题';
       const textarea = h('textarea', { rows: 1, placeholder: PLACEHOLDER, 'aria-label': '给领航的话' });
       const sendButton = h('button.send', { title: '发送', disabled: true }, CF.icon('send', 16));
-      const chips = HINTS.map(said => h('button.lead-chip', { on: { click: () => void send(said) } }, said));
       const hint = h('span.hint', 'Enter 发送');
       const replyRow = h('div.lead-replying', { hidden: true });
       let replying = null;
@@ -1186,8 +1199,6 @@
         if (sendButton.dataset.stopping && sendButton.dataset.stopping !== run) delete sendButton.dataset.stopping;
         const content = Boolean(textarea.value.trim()) || attach.count() > 0;
         const stopping = Boolean(run) && !content;
-        // The hints show only while the box is empty, as on the phone: from the first word or file on, the bar is the box's.
-        for (const chip of chips) chip.hidden = content;
         const target = replyTarget();
         if (replying !== (target?.id ?? '')) {
           replying = target?.id ?? '';
@@ -1220,11 +1231,11 @@
       const attachButton = h('button.composer-icon', { title: '添加附件', 'aria-label': '添加附件', on: { click: () => CF.menu(attachButton, [
         { icon: 'clip', label: '添加附件', hint: '图片、PDF 或任意文件，也可以粘贴或拖进来', run: attach.pick },
       ], { alignStart: true }) } }, CF.icon('plus', 16));
-      const send = async said => {
-        const text = (said ?? textarea.value).trim();
-        const attachments = said === undefined ? attach.paths() : [];
-        const target = said === undefined ? replyTarget() : null;
-        if ((!text && !attachments.length) || (target && !text) || draft.sending || (said === undefined && attach.uploading())) return;
+      const send = async () => {
+        const text = textarea.value.trim();
+        const attachments = attach.paths();
+        const target = replyTarget();
+        if ((!text && !attachments.length) || (target && !text) || draft.sending || attach.uploading()) return;
         draft.sending = true;
         updateSend();
         const typed = textarea.value;
@@ -1235,12 +1246,10 @@
             await CF.lead.refresh();
             if (parts?.transcript.isConnected) parts.transcript.scrollTop = parts.transcript.scrollHeight;
           } else await CF.lead.say(text, attachments);
-          if (said === undefined) {
-            if (draft.text === typed) draft.text = '';
-            const box = parts?.draft === draft ? parts : { textarea, autosize };
-            if (box.textarea.value === typed) { box.textarea.value = ''; box.autosize(); }
-            attach.clear(attachments);
-          }
+          if (draft.text === typed) draft.text = '';
+          const box = parts?.draft === draft ? parts : { textarea, autosize };
+          if (box.textarea.value === typed) { box.textarea.value = ''; box.autosize(); }
+          attach.clear(attachments);
         } catch (error) { CF.fail(error); }
         finally { draft.sending = false; (parts?.draft === draft ? parts.updateSend : updateSend)(); }
       };
@@ -1252,7 +1261,7 @@
       });
       sendButton.addEventListener('click', () => void (sendButton.classList.contains('stop') ? stop() : send()));
       const composer = h('div.composer', { on: attach.drop }, replyRow, attach.row, textarea, attach.input,
-        h('div.composer-bar', attachButton, chips, hint, sendButton));
+        h('div.composer-bar', attachButton, hint, sendButton));
       const mask = h('div.lead-mask', { hidden: true, on: { click: () => closeDrawer() } });
       const drawerNode = h('aside.lead-drawer', { hidden: true, role: 'dialog', 'aria-label': '卡片详情', tabindex: '-1' });
       const body = [watch, transcript, h('div.composer-wrap', notice, composer), mask, drawerNode];

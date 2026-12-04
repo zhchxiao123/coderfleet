@@ -1214,6 +1214,10 @@ input[type=time], input[type=number] {
 .lead-hello .glyph { width: 48px; height: 48px; border-radius: 14px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; margin: 0 auto 12px; }
 .lead-hello h2 { margin: 0 0 6px; font-size: 20px; color: var(--text); }
 .lead-hello p { max-width: 440px; margin: 0 auto; line-height: 1.7; }
+.lead-examples { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 18px; }
+.lead-example { border: 0; height: 32px; padding: 0 13px; border-radius: 10px; background: var(--fill); color: var(--text-2); font-size: 13px; }
+.lead-example:hover:not(:disabled) { color: var(--text); }
+.lead-example:disabled { color: var(--text-3); }
 .lead-link { border: 0; background: none; padding: 0; margin-left: 10px; color: var(--text-3); font-size: 12.5px; white-space: nowrap; }
 .lead-link:hover { color: var(--accent); }
 .lead-more { margin: 6px 0 4px; padding: 10px 14px; border-radius: 12px; background: var(--surface-2); font-size: 13px; color: var(--text-2); }
@@ -1562,8 +1566,6 @@ input[type=time], input[type=number] {
 .lead-rules li { padding: 7px 0 7px 16px; position: relative; line-height: 1.6; }
 .lead-rules li::before { content: '·'; position: absolute; left: 4px; color: var(--text-3); }
 .lead-rules em { font-style: normal; font-size: 11.5px; color: var(--text-3); margin-left: 8px; padding: 1px 7px; border-radius: 6px; background: var(--fill); }
-.lead-chip { border: 0; height: 28px; padding: 0 11px; border-radius: 9px; background: var(--fill); color: var(--text-2); font-size: 12.5px; white-space: nowrap; }
-.lead-chip:hover { color: var(--text); }
 .follow-toggle { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; border: 0; box-shadow: inset 0 0 0 1px var(--line-strong); background: none; color: var(--text-2); font-size: 12.5px; white-space: nowrap; }
 .follow-toggle.on { color: var(--accent); background: var(--accent-soft); box-shadow: none; }
 .by-lead { flex: none; font-size: 11.5px; font-weight: 560; padding: 0 7px; height: 19px; line-height: 19px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); }
