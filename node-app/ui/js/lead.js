@@ -50,8 +50,9 @@
     render();
   };
   const clearReadFailure = () => { missing = false; problem = ''; };
-  /** What waits for the user now, oldest first: what 等你 N counts and the pending drawer lists. */
-  const waitingAsks = state => (state?.items ?? []).filter(item => item.type === 'ask' && !item.resolved && !item.dismissed);
+  /** What waits for the user now, oldest first: what 等你 N counts and the pending drawer lists. (A card about an archived
+   * conversation stays open as it was, but does not wait: restored, it waits again if it still does.) */
+  const waitingAsks = state => (state?.items ?? []).filter(item => item.type === 'ask' && !item.resolved && !item.dismissed && !item.archived);
   /** The card the box answers (`draft.reply`), while it still waits and takes words; once it does not, the box is 领航's again. */
   const replyTarget = () => {
     const draft = draftOf();
@@ -518,7 +519,7 @@
     const foldBtn = item.title ? h('button.lead-panel-fold' + (rawOpen ? '.open' : ''), { 'aria-expanded': String(rawOpen), on: { click: () => { rawOpen ? panelFolds.delete(rawKey) : panelFolds.add(rawKey); card.replaceWith(pendingAskNode(item)); } } }, h('span.chev', '›'), '它原本要做的') : null;
     const card = h('div.lead-pending-card' + (item.kind === 'failed' ? '.bad' : '') + (item.dismissed ? '.dismissed' : ''),
       h('div.lead-pending-head',
-        !item.dismissed ? h('span.lead-wait-tag' + (item.kind === 'failed' ? '.bad' : ''), item.kind === 'failed' ? '! 失败了，等你看' : '⚑ ' + (KINDS[item.kind] || '待你确认')) : h('span.lead-tag-k.done', '已收起'),
+        item.archived ? h('span.lead-tag-k.done', '对话已归档') : !item.dismissed ? h('span.lead-wait-tag' + (item.kind === 'failed' ? '.bad' : ''), item.kind === 'failed' ? '! 失败了，等你看' : '⚑ ' + (KINDS[item.kind] || '待你确认')) : h('span.lead-tag-k.done', '已收起'),
         item.kind === 'project' ? h('span.end', '新项目') : ref(item, item.conversation)),
       h('p.lead-said', item.title || (LEADS[item.kind] || '') + clip(cleanAsked(item), 180)),
       item.lean ? h('div.lead-pending-lean', h('b', '我的建议'), h('span', clip(lean, 160))) : null,
@@ -544,11 +545,15 @@
    * is how it stands now. The card itself (the answers, the reasons) is the one 等你 opens; this line opens it there.
    */
   function waitingRow(item) {
-    const button = h('button.lead-resolved-row.waits', { 'aria-haspopup': 'dialog', title: '打开这张卡片', on: { click: () => openPending(item.id) } },
+    // Its conversation archived: not in 等你, so the line opens the conversation and says why it does not wait.
+    const button = h('button.lead-resolved-row.waits' + (item.archived ? '.archived' : ''), item.archived
+      ? { title: '对话已归档，这件不算等你的事；打开对话', on: { click: () => openConversation(item) } }
+      : { 'aria-haspopup': 'dialog', title: '打开这张卡片', on: { click: () => openPending(item.id) } },
       dot(item.projectId),
       h('span.r-conv', { title: item.conversation }, item.kind === 'project' ? '新项目' : item.conversation),
       h('span.r-sum', summaryOf(item)),
-      h('span.lead-wait-tag' + (item.kind === 'failed' ? '.bad' : ''), item.kind === 'failed' ? '! 失败了，等你看' : '⚑ ' + (KINDS[item.kind] || '待你确认')),
+      item.archived ? h('span.lead-tag-k.done', '对话已归档')
+        : h('span.lead-wait-tag' + (item.kind === 'failed' ? '.bad' : ''), item.kind === 'failed' ? '! 失败了，等你看' : '⚑ ' + (KINDS[item.kind] || '待你确认')),
       stamp(item.at));
     button.dataset.ask = item.id;
     return button;
@@ -695,7 +700,7 @@
       return;
     }
     if (drawerMode === 'pending') {
-      const list = (view()?.items ?? []).filter(item => item.type === 'ask' && !item.resolved && (!item.dismissed || item.id === drawer));
+      const list = (view()?.items ?? []).filter(item => item.type === 'ask' && !item.resolved && !item.archived && (!item.dismissed || item.id === drawer));
       if (!list.some(item => item.id === drawer)) drawer = list[Math.min(drawerIndex, list.length - 1)]?.id ?? '';
       drawerIndex = Math.max(0, list.findIndex(item => item.id === drawer));
       for (const key of panelFolds) if (!list.some(item => key.startsWith(item.id + ':'))) panelFolds.delete(key);
@@ -920,7 +925,7 @@
     const projects = [...new Set(list.map(item => item.projectId))];
     if (only && !projects.includes(only)) only = '';
     const count = status => list.filter(item => item.status === status).length;
-    const waits = projectId => state.items.filter(item => item.type === 'ask' && !item.resolved && !item.dismissed && (!projectId || item.projectId === projectId)).length;
+    const waits = projectId => waitingAsks(state).filter(item => !projectId || item.projectId === projectId).length;
     const pick = projectId => { only = projectId; onlyConv = ''; render(true); };
     const toggleConv = convId => { onlyConv = onlyConv === convId ? '' : convId; render(true); };
     const chip = (projectId, label) => h('button.lead-filter' + (!onlyConv && only === projectId ? '.on' : ''), { on: { click: () => pick(projectId) } },

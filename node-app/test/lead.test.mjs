@@ -606,6 +606,53 @@ test('我去看 on an approval card: the card closes, nothing reaches the conver
   } finally { await close(); }
 });
 
+test('an archived conversation\'s card leaves 等你 untouched, and comes back on restore only while it still waits', { timeout: 120_000 }, async () => {
+  const { llm, env, talk, items, close } = await setup(prompt => /这一轮结束了/.test(event(prompt)) ? [['nothing', {}]] : '说不好');
+  const lead = async () => (await env.get('lead')).body;
+  const card = async conversation => (await items('ask')).find(item => item.conversationId === conversation);
+  // What every 等你 shows: the backend's count (bar and rail badge), its list, and the open cards the Apps count and list.
+  const waits = async () => (view => [view.waiting, view.waitingList.map(item => item.id).sort(),
+    view.items.filter(item => item.type === 'ask' && !item.resolved && !item.dismissed && !item.archived).map(item => item.conversationId).sort()])(await lead());
+  try {
+    await env.put('lead/settings', { enabled: true });
+    const archived = await talk('tool');
+    const other = await talk('tool');
+    await until(() => items('ask'), value => value.length === 2, 'two cards');
+    const asking = await lastTurn(env, archived);
+    assert.ok(asking.permission);
+    assert.deepEqual(await waits(), [2, [archived, other].sort(), [archived, other].sort()]);
+
+    assert.equal((await env.put('conversations/' + archived, { archived: true })).status, 200);
+    // Out of 等你 everywhere; the other conversation's card waits as before.
+    assert.deepEqual(await waits(), [1, [other], [other]]);
+    const calls = llm.requests.length;
+    await new Promise(resolve => setTimeout(resolve, 2500));
+    // Kept as it was through the scans: the card open and marked, the approval neither given nor refused, nothing done about it.
+    const kept = await card(archived);
+    assert.deepEqual([kept.resolved, kept.archived], [null, true]);
+    assert.equal((await card(other)).archived, undefined);
+    const still = await lastTurn(env, archived);
+    assert.deepEqual([still.id, still.status, still.permission?.id], [asking.id, asking.status, asking.permission.id]);
+    assert.equal((await items('did')).length, 0);
+    assert.equal(llm.requests.length, calls);
+    assert.deepEqual(await waits(), [1, [other], [other]]);
+
+    // Restored while it still waits: back in 等你, the same card.
+    assert.equal((await env.put('conversations/' + archived, { archived: false })).status, 200);
+    assert.deepEqual(await waits(), [2, [archived, other].sort(), [archived, other].sort()]);
+    assert.deepEqual([(await card(archived)).id, (await card(archived)).archived], [kept.id, undefined]);
+
+    // Answered in the conversation while archived: restored, it does not come back.
+    await env.put('conversations/' + archived, { archived: true });
+    await env.post('turns/' + asking.id + '/permission', { id: asking.permission.id, decision: 'allow' });
+    await until(() => lastTurn(env, archived), value => value.status === 'done', 'approved in the conversation');
+    await until(() => card(archived), value => value.resolved, 'card closed as answered there');
+    await env.put('conversations/' + archived, { archived: false });
+    assert.equal((await card(archived)).resolved.by, 'elsewhere');
+    assert.deepEqual(await waits(), [1, [other], [other]]);
+  } finally { await close(); }
+});
+
 test('我知道了 waves off a failed turn once: it rests with the others until the next run, and never applies to an approval', { timeout: 120_000 }, async () => {
   const { env, talk, items, close } = await setup(prompt => /这一轮结束了/.test(event(prompt)) ? [['nothing', {}]] : '说不好');
   const conversations = async () => (await env.get('conversations')).body;

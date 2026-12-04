@@ -1621,6 +1621,64 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('a card whose conversation is archived is not in 等你: not counted, not in the sheet; its line stays open and opens the conversation', (tester) async {
+    final now = currentTime().toUtc().toIso8601String();
+    final (backend, named) = await openLead(tester, prepare: (backend, named) {
+      final docs = named['docs']!, login = named['login']!;
+      Map<String, dynamic> ask(String id, Map<String, dynamic> conversation, {bool archived = false}) => {'id': id, 'type': 'ask', 'kind': 'approval',
+        'conversationId': conversation['id'], 'conversation': conversation['name'], 'projectId': conversation['projectId'], 'turnId': 't-$id', 'at': now,
+        'asked': 'Bash：npm install $id', 'title': '要不要装依赖 $id', 'quote': '', 'why': '', 'lean': '', 'options': ['批准', '拒绝', '我去看'], 'free': false,
+        'evidence': <Map<String, dynamic>>[], 'resolved': null, if (archived) 'archived': true};
+      (backend.lead!['watching'] as List).clear();
+      backend.leadItems
+        ..clear()
+        ..addAll([ask('w-live', login), ask('w-arch', docs, archived: true)]);
+      // The backend's own count and list leave the archived conversation out (lead.ts view).
+      backend.lead!['waiting'] = 1;
+      backend.lead!['waitingList'] = [{'id': login['id'], 'name': login['name'], 'projectId': login['projectId'], 'says': '要你批一个操作'}];
+    });
+    expect(find.text('等你 1'), findsOneWidget);
+    // Its line stays in the thread, unanswered, saying why it does not wait.
+    final line = find.text('对话已归档 · 不算等你的事 · 点开对话');
+    expect(line, findsOneWidget);
+    // The sheet has the live card only.
+    await tester.tap(waitEntry);
+    await settle(tester);
+    expect(find.byKey(const ValueKey('card:w-live')), findsOneWidget);
+    expect(find.byKey(const ValueKey('card:w-arch')), findsNothing);
+    await tester.tapAt(const Offset(10, 10));
+    await settle(tester);
+    expect(find.byType(BottomSheet), findsNothing);
+    // A tap on its line opens the conversation, not 等你; nothing was answered for it.
+    await tester.tap(line);
+    await settle(tester);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(backend.queries.any((url) => url.path == '/v1/conversations/${named['docs']!['id']}/changes'), isTrue);
+    expect(posts(backend, 'lead/asks/w-arch'), isEmpty);
+    expect(tester.takeException(), isNull);
+    await teardown(tester);
+  });
+
+  test('a card about an archived conversation waits again once the backend no longer marks it: 等你 N, its list and the ledger count it then', () {
+    Map<String, dynamic> view({required bool archived}) => {'configured': true, 'enabled': true, 'waiting': archived ? 1 : 2,
+      'waitingList': [{'id': 'c-live', 'name': '活着的', 'projectId': 'app', 'says': '要你批一个操作'}, if (!archived) {'id': 'c-arch', 'name': '归档的', 'projectId': 'app', 'says': '要你批一个操作'}],
+      'items': [
+        for (final (id, conversation) in [('w-live', 'c-live'), ('w-arch', 'c-arch')])
+          {'id': id, 'type': 'ask', 'kind': 'approval', 'conversationId': conversation, 'conversation': conversation, 'projectId': 'app', 'at': currentTime().toUtc().toIso8601String(),
+            'resolved': null, if (archived && id == 'w-arch') 'archived': true},
+      ]};
+    final hidden = LeadView.fromJson(view(archived: true));
+    final card = hidden.items.singleWhere((item) => item.id == 'w-arch');
+    // Kept as it was: still open, just not waiting.
+    expect([card.open, card.archived, card.waiting], [true, true, false]);
+    expect(hidden.waitingConversations, {'c-live'});
+    expect(leadLedger(hidden).waiting, 1);
+    final restored = LeadView.fromJson(view(archived: false));
+    expect(restored.items.singleWhere((item) => item.id == 'w-arch').waiting, isTrue);
+    expect(restored.waitingConversations, {'c-live', 'c-arch'});
+    expect(leadLedger(restored).waiting, 2);
+  });
+
   testWidgets('等你 N counts every conversation the backend says waits for the user, and lists the ones 领航 has no card or row for', (tester) async {
     final (backend, named) = await openLead(tester, prepare: (backend, named) {
       backend.leadItems.clear();

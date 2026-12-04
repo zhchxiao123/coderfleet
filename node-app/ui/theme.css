@@ -1366,6 +1366,7 @@ input[type=time], input[type=number] {
 .lead-resolved-row .r-how b { min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-resolved-row .lead-time { margin-left: auto; padding-left: 8px; }
 .lead-resolved-row.waits .r-sum { flex: 0 1 auto; max-width: none; min-width: 0; color: var(--text); }
+.lead-resolved-row.waits.archived .r-sum { color: var(--text-2); }
 /* A narrow thread (a small window, or the sidebar and a side pane both open) has no room for all of that on one line: the row becomes
    two (`.narrow`, set by lead.js from the thread's width), the conversation and the time above, what was asked and how it was settled below, so nothing is pushed out past the edge. */
 .lead-chat .transcript-inner.narrow .lead-resolved-row { display: grid; grid-template-columns: 8px fit-content(46%) minmax(0, 1fr) auto; align-items: center; gap: 1px 8px; }
@@ -1376,7 +1377,7 @@ input[type=time], input[type=number] {
 .lead-chat .transcript-inner.narrow .lead-resolved-row .r-how { grid-area: 2 / 3 / auto / 5; min-width: 0; }
 .lead-chat .transcript-inner.narrow .lead-resolved-row.waits { grid-template-columns: 8px minmax(0, 1fr) auto auto; }
 .lead-chat .transcript-inner.narrow .lead-resolved-row.waits .r-conv { grid-area: 1 / 2; }
-.lead-chat .transcript-inner.narrow .lead-resolved-row.waits .lead-wait-tag { grid-area: 1 / 3; }
+.lead-chat .transcript-inner.narrow .lead-resolved-row.waits .lead-wait-tag, .lead-chat .transcript-inner.narrow .lead-resolved-row.waits .lead-tag-k { grid-area: 1 / 3; }
 .lead-chat .transcript-inner.narrow .lead-resolved-row.waits .r-sum { grid-area: 2 / 2 / auto / 5; }
 /* What 领航 settled or saw (`.one`: a line of its own) and a folded run of such lines: the same row, opened by a click anywhere on it. */
 .lead-folded { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }

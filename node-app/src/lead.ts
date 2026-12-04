@@ -183,6 +183,11 @@ export interface LeadHost {
   /** The models one may pick for 领航, and the one picked ('' = the first). */
   models(): { names: string[]; chosen: string };
   conversations(): LeadConversation[];
+  /**
+   * The archived conversations' ids. A card about one stays as it was (not answered, closed or dropped), but does not wait for
+   * the user: 等你 neither lists nor counts it, until the conversation is restored (and only if it still waits then).
+   */
+  readonly archived?: () => ReadonlySet<string>;
   turns(conversationId: string): Turn[];
   liveTurns(): Turn[];
   job(conversationId: string): { job: Job; criteria: Criterion[] } | undefined;
@@ -905,8 +910,13 @@ export class Lead {
       return now && now !== item.conversation ? { ...item, conversation: now } as LeadItem : item;
     };
     // (A task the board handed over is not a message of the user's: the line 已派出 that follows says it.)
+    const archived = this.host.archived?.() ?? new Set<string>();
+    // What 等你 counts: a card not waved off with 我知道了, about no conversation (建项目) or one not archived.
+    const counts = (ask: Ask): boolean => state.dismissed[ask.conversationId] !== ask.key && !archived.has(ask.conversationId);
     const shown = this.items.filter(item => item.type !== 'resolved' && item.type !== 'undone' && !BOOKKEEPING.has(item.type) && !(item.type === 'user' && item.from === 'board')).slice(-THREAD_SHOWN).map(named).map(item =>
       item.type === 'ask' ? { ...item, resolved: shownResolution(resolved.get(item.id)), ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}),
+        // (`archived`: its conversation is archived; it stays open, but neither 等你 nor its count has it.)
+        ...(archived.has(item.conversationId) ? { archived: true } : {}),
         ...(((task) => task ? { task } : {})(item.quote ? this.host.taskOfTurn?.(item.turnId) : undefined)) }
         // A hand-back names its task as it is called now (a placeholder title may have been replaced by the summarized one).
         : item.type === 'delivered' ? { ...item, task: this.host.tasks?.get(item.taskId)?.title ?? item.task }
@@ -916,10 +926,10 @@ export class Lead {
       configured: configured(llm), model: llm.model, problem: llm.problem, ...this.host.models(), enabled: state.enabled, rules: state.rules, manual: state.manual,
       // 等你 N: the conversations waiting for the user, one count for this page's bar, its strip and the sidebar. `waitingList` names them.
       // A card about no conversation (建项目) waits too: it is counted beside them.
-      ...(((list, reminders) => list ? { waiting: list.length + [...this.open.values()].filter(ask => state.dismissed[ask.conversationId] !== ask.key && !list.some(item => item.id === ask.conversationId)).length,
+      ...(((list, reminders) => list ? { waiting: list.length + [...this.open.values()].filter(ask => counts(ask) && !list.some(item => item.id === ask.conversationId)).length,
         // (`reminder`: it may be waved off with 我知道了, as its row and its conversation offer.)
         waitingList: list.map(item => reminders.has(item.id) ? { ...item, reminder: reminders.get(item.id) } : item) }
-        : { waiting: [...this.open.values()].filter(ask => state.dismissed[ask.conversationId] !== ask.key).length })(this.host.waitingForUser?.(), this.reminders())), items: shown, ...this.watched(state),
+        : { waiting: [...this.open.values()].filter(counts).length })(this.host.waitingForUser?.(), this.reminders())), items: shown, ...this.watched(state),
       // What it is looking at right now ('' when idle).
       working: this.busy ? (this.busy.type === 'user' ? (this.items.some(item => item.id === this.busy?.key.slice(2) && item.type === 'user' && item.from === 'board') ? '安排一个任务' : '你的话') : this.conversationOf(this.busy)?.name ?? '') : null,
       // Its answer to the user as it is being written, and what it is looking at meanwhile.
