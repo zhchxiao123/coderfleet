@@ -10,9 +10,11 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { accountType } from './accounts.js';
 import { helperBridgePort, helperPort } from './compose.js';
 import { loadConfig, projectHelperAccess, WorkspaceError, type WorkspaceProject } from './conf.js';
 import { message, record, text } from './state.js';
+import { HELPER_TOKEN_ENV, HELPER_URL_ENV } from './worker-kit.js';
 
 const run = promisify(execFile);
 
@@ -55,9 +57,6 @@ export const HELPER_ANSWERS: readonly { label: string; description: string; deci
 /** Turn approvals that belong to the helper carry this prefix, so answers go to it and not to the worker. */
 export const HELPER_CARD = 'helper-';
 
-/** Environment variables that hand a task its connection; the worker removes them before the agent starts. */
-export const HELPER_URL_ENV = 'CODERFLEET_HELPER_URL';
-export const HELPER_TOKEN_ENV = 'CODERFLEET_HELPER_TOKEN';
 
 const bundle = fileURLToPath(new URL('./helper/', import.meta.url));
 
@@ -199,7 +198,8 @@ export class HelperHost {
   public async grant(project: WorkspaceProject, taskId: string): Promise<{ env: Record<string, string>; reason?: string }> {
     const access = projectHelperAccess(project);
     if (access === 'off') return { env: {} };
-    if (project.account.type !== 'claude' || project.account.runtime !== 'container') return { env: {}, reason: '只有容器里的 Claude Code 任务能用机器助手' };
+    if (!accountType(project.account.type).machineHelper) return { env: {}, reason: accountType(project.account.type).label + ' 的任务用不了机器助手' };
+    if (project.account.runtime !== 'container') return { env: {}, reason: '只有容器里的任务能用机器助手' };
     if (project.account.proxy !== 'relay') return { env: {}, reason: '不走 relay 的账号连不到机器助手' };
     const status = await this.control('GET', 'status');
     if (status?.status !== 200) return { env: {}, reason: '机器助手没有在运行' };

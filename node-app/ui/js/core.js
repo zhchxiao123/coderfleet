@@ -438,6 +438,12 @@
   };
   document.addEventListener?.('contextmenu', CF.contextMenu);
 
+  /** Which account types' conversations can use the machine helper, as a sentence (empty before the overview is read). */
+  CF.helperAgents = () => {
+    const names = (CF.state.overview?.accountTypes || []).filter(type => type.machineHelper).map(type => type.label);
+    return names.length ? names.join('、') + ' 的对话能用。' : '';
+  };
+
   /**
    * Warning shown while the original Python service runs on the same workspace:
    * both would pick up the same tasks, so the desktop App asks to stop it.

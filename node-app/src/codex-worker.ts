@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Command } from './control.js';
-import { attachments, withPaths, emit, errorMessage, object, openMailbox, pumpCommands, runMain, str, system, writeState, type BaseSpec, type Json } from './worker-kit.js';
+import { attachments, withPaths, emit, errorMessage, MACHINE_CALL_SECONDS, MACHINE_SERVER, object, openMailbox, pumpCommands, runMain, str, system, takeHelper, writeState, type BaseSpec, type Json } from './worker-kit.js';
 
 function text(type: 'text' | 'thinking', value: string, id: string): void {
   if (!value) return;
@@ -80,6 +80,7 @@ function codexPath(): string {
 }
 
 export async function runCodex(spec: CodexSpec): Promise<number> {
+  const helper = takeHelper();
   const mailbox = openMailbox(spec);
   writeState(spec);
   const abort = new AbortController();
@@ -101,7 +102,13 @@ export async function runCodex(spec: CodexSpec): Promise<number> {
   let failure: string | undefined;
   try {
     const sdk = await import(pathToFileURL(join(spec.vendor_directory, 'codex-sdk', 'index.js')).href) as { Codex: new (options: Json) => CodexClient };
-    const codex = new sdk.Codex({ codexPathOverride: codexPath() });
+    // The machine helper as an MCP server. The token goes in the config, not the environment:
+    // Codex hands its environment to the commands it runs. Codex asks no approvals here, so the
+    // helper's own rules are the only gate, as for Claude.
+    const machine = helper ? { mcp_servers: { [MACHINE_SERVER]: {
+      url: helper.url, http_headers: { Authorization: 'Bearer ' + helper.token }, tool_timeout_sec: MACHINE_CALL_SECONDS,
+    } } } : undefined;
+    const codex = new sdk.Codex({ codexPathOverride: codexPath(), ...(machine ? { config: machine } : {}) });
     // A read-only turn has no sandbox to hold it to that either: its prompt says so.
     const sandboxMode = 'danger-full-access';
     const options: Json = { workingDirectory: spec.cwd, skipGitRepoCheck: true, sandboxMode, approvalPolicy: 'never', ...(spec.model ? { model: spec.model } : {}) };

@@ -130,3 +130,32 @@ export function withPaths(text: string, files: readonly Attachment[]): string {
   ].filter(Boolean).join('\n');
   return (text ? text + '\n\n' : '') + lists;
 }
+
+/** Environment that carries a turn's machine-helper connection into its worker (helper-host.ts sets it). */
+export const HELPER_URL_ENV = 'CODERFLEET_HELPER_URL';
+export const HELPER_TOKEN_ENV = 'CODERFLEET_HELPER_TOKEN';
+/** The MCP server name the machine helper gets in every agent; Claude shows its tools as `mcp__machine__…`. */
+export const MACHINE_SERVER = 'machine';
+/** How long one helper call may take, in seconds: it may wait for a person (10 minutes) and then run for up to 30. */
+export const MACHINE_CALL_SECONDS = 2_500;
+export interface HelperConnection { readonly url: string; readonly token: string }
+
+/**
+ * The machine helper's connection for this turn, when its project may use it. Taken out of the
+ * environment, so that what the agent runs in the container does not inherit the token.
+ */
+export function takeHelper(): HelperConnection | undefined {
+  const url = process.env[HELPER_URL_ENV]; const token = process.env[HELPER_TOKEN_ENV];
+  delete process.env[HELPER_URL_ENV];
+  delete process.env[HELPER_TOKEN_ENV];
+  return url && token ? { url, token } : undefined;
+}
+
+/**
+ * Whether an approval an agent asks for is a call of the machine helper's tools, which the helper
+ * rules on itself (asking here too would ask twice). Only a name carrying the server's prefix
+ * counts: an agent's own tools may share the helper's names (Antigravity's shell is `run_command`).
+ */
+export function isMachineTool(name: string): boolean {
+  return new RegExp('^(mcp__)?' + MACHINE_SERVER + '(__|/|\\.|:)[a-z_]+$').test(name.trim());
+}

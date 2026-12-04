@@ -91,7 +91,7 @@
   CF.helperCard = () => {
     const body = h('div.card-body', h('div.empty-note', '正在读取…'));
     const card = h('div.card', h('div.card-head', h('div', h('h2', '机器助手'),
-      h('p', '让容器里的任务在这台机器上运行命令（比如编译、烧录、读串口）。哪个项目能用，在项目的「更多」里打开。'))), body);
+      h('p', '让容器里的任务在这台机器上运行命令（比如编译、烧录、读串口）。' + CF.helperAgents() + '哪个项目能用，在项目的「更多」里打开。'))), body);
     const act = (button, path, done) => CF.busy(button, async () => {
       const result = await CF.api('POST', 'helper/' + path);
       if (path === 'restart-relay') { CF.operationLog(result, '重启 relay'); CF.activity.refresh(); return; }

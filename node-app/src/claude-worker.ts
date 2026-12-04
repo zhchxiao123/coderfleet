@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Command } from './control.js';
 import { fixedRule } from './fixed-rules.js';
-import { attachments, emit, errorMessage, list, object, openMailbox, pumpCommands, runMain, str, system, writeState, type BaseSpec, type Json } from './worker-kit.js';
+import { attachments, emit, errorMessage, isMachineTool, list, MACHINE_CALL_SECONDS, MACHINE_SERVER, object, openMailbox, pumpCommands, runMain, str, system, takeHelper, writeState, type BaseSpec, type Json } from './worker-kit.js';
 
 export interface ClaudeSpec extends BaseSpec {
   sdk_directory: string; permission_mode?: string;
@@ -72,16 +72,9 @@ function cliVersion(path: string): string {
   catch { return ''; }
 }
 
-/** The MCP server name of the machine helper; its tools are `mcp__machine__…`. */
-const MACHINE = 'machine';
 
 export async function runClaude(spec: ClaudeSpec): Promise<number> {
-  // The machine helper's connection for this task, when the project may use it. Taken out of
-  // the environment so that what the agent runs in the container does not inherit the token.
-  const helper = process.env.CODERFLEET_HELPER_URL && process.env.CODERFLEET_HELPER_TOKEN
-    ? { url: process.env.CODERFLEET_HELPER_URL, token: process.env.CODERFLEET_HELPER_TOKEN } : undefined;
-  delete process.env.CODERFLEET_HELPER_URL;
-  delete process.env.CODERFLEET_HELPER_TOKEN;
+  const helper = takeHelper();
   const mailbox = openMailbox(spec);
   writeState(spec);
   const pending = new Map<string, (decision: Decision) => void>();
@@ -150,7 +143,7 @@ export async function runClaude(spec: ClaudeSpec): Promise<number> {
     const deny = (reason: string): Json => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } });
     try {
       const toolName = str(input.tool_name);
-      if (helper && toolName.startsWith('mcp__' + MACHINE + '__')) return {};
+      if (helper && isMachineTool(toolName)) return {};
       const toolInput = object(input.tool_input);
       const why = fixedRule(toolInput, spec.cwd);
       if (!why) return {};
@@ -247,9 +240,9 @@ export async function runClaude(spec: ClaudeSpec): Promise<number> {
         ...(spec.read_only ? { disallowedTools: ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'] } : {}), settingSources: ['user', 'project', 'local'], includePartialMessages: true,
         systemPrompt: { type: 'preset', preset: 'claude_code', append: CF_SEND_HINT },
         // A call may wait for a person on the helper's side (10 minutes) and then run for up to 30.
-        ...(helper ? { mcpServers: { [MACHINE]: { type: 'http', url: helper.url, headers: { Authorization: 'Bearer ' + helper.token }, timeout: 2_500_000 } } } : {}),
+        ...(helper ? { mcpServers: { [MACHINE_SERVER]: { type: 'http', url: helper.url, headers: { Authorization: 'Bearer ' + helper.token }, timeout: MACHINE_CALL_SECONDS * 1000 } } } : {}),
         // The helper applies its own rules and asks the person itself: asking here too would ask twice.
-        canUseTool: (toolName: string, toolInput: Json, context: Json) => helper && toolName.startsWith('mcp__' + MACHINE + '__')
+        canUseTool: (toolName: string, toolInput: Json, context: Json) => helper && isMachineTool(toolName)
           ? Promise.resolve<PermissionResult>({ behavior: 'allow', updatedInput: toolInput })
           : ask(toolName, toolInput, str(context.toolUseID) || randomUUID(), context.signal as AbortSignal | undefined),
         // Longer than an approval may wait (ask() gives up at permission_timeout and denies), so the hook never times out.

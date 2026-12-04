@@ -2,7 +2,7 @@
 
 容器里的 AI 默认碰不到容器外面。机器助手让它在你允许的范围内，在后端那台机器上运行命令，例如编译原生 App、烧录开发板、读串口。
 
-目前只支持走 relay 的 Claude Code 账号。
+支持走 relay 的 Claude Code、Codex、Antigravity 和 Grok 账号；其他类型的账号（OpenCode、Kimi、Hermes、Pi）的对话用不了。
 
 ## 开启
 
