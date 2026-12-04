@@ -104,6 +104,9 @@
 
   CF.errorText = error => String(error && error.message || error || '')
     .replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  /** The backend itself says it has no such endpoint (server.ts, 404 Unknown API endpoint): it is older than this App.
+   * Any other failure (network, timeout, a 404 page of something on the way) passes. */
+  CF.endpointMissing = error => /Unknown API endpoint/.test(CF.errorText(error));
 
   /** A backend call on the selected backend. */
   CF.api = (method, path, body) => transport.request(CF.state.backendId, method, '/v1/' + path, body);
@@ -649,7 +652,7 @@
       let next;
       try { next = await CF.get('operations'); } catch (error) {
         // A backend older than this App has no list of operations: say so instead of showing an empty one.
-        const missing = /Unknown API endpoint/.test(CF.errorText(error));
+        const missing = CF.endpointMissing(error);
         if (missing && current === CF.state.backendId && unsupported !== current) {
           unsupported = current;
           for (const listener of listeners) listener([]);

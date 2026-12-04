@@ -1591,7 +1591,6 @@ test('领航 opened before its state has come (cold start) loads by itself, and 
   assert.doesNotMatch(body(), /还没有领航/);
   assert.match(body(), /正在读领航/);
   // The read comes back: the thread is there without the user clicking anything.
-  CF.state.lead = state;
   answer.resolve(state);
   await settle(); await settle();
   assert.doesNotMatch(body(), /正在读领航/);
@@ -1603,6 +1602,7 @@ test('领航 opened before its state has come (cold start) loads by itself, and 
   const again = visit();
   await settle(); await settle();
   assert.doesNotMatch(again.container.textContent, /还没有领航/);
+  assert.match(again.container.textContent, /暂时读不到领航fetch failed。会自己再试。/);
   // A backend from before 领航 answers its endpoints with 404 Unknown API endpoint.
   CF.get = async () => { throw new Error("Error invoking remote method 'backends:request': Error: Unknown API endpoint"); };
   const old = visit();

@@ -892,10 +892,10 @@ void main() {
     await tester.tap(find.byTooltip('领航'));
     await settle(tester);
     expect(find.text('这个后端还没有领航'), findsNothing);
-    expect(find.text('HTTP 404'), findsOneWidget);
+    expect(find.text('HTTP 404。会自己再试。'), findsOneWidget);
     backend.leadDown = null;
     await settle(tester, 16);
-    expect(find.text('HTTP 404'), findsNothing);
+    expect(find.text('HTTP 404。会自己再试。'), findsNothing);
     expect(find.text('这个后端还没有领航'), findsNothing);
     expect(find.text('在替你跟 0 个对话'), findsOneWidget);
     await teardown(tester);

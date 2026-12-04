@@ -367,9 +367,8 @@ class LeadFeed extends Feed {
     try {
       changes = await client.leadChanges(_etag, wait: loaded ? wait : Duration.zero);
     } on BackendError catch (failure) {
-      // Only the backend's own answer for an endpoint it does not have (server.ts) means it has no 领航; any other failure, a 404 page
-      // of something on the way included, passes and is tried again (the desktop's ui/js/lead.js says the same).
-      if (failure.status == 404 && failure.message == 'Unknown API endpoint' && !missing) {
+      // Any other failure passes and is tried again.
+      if (failure.endpointMissing && !missing) {
         missing = loaded = true;
         notifyListeners();
       }
