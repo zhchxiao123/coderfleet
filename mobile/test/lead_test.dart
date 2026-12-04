@@ -1715,4 +1715,56 @@ void main() {
     expect(posts(alone, 'lead/undo/d1'), hasLength(1));
     await teardown(tester);
   });
+
+  testWidgets('a run that sends a task out, stops another conversation and then replies: the stop stays a row of its own, the task goes under the words, while writing, when over and after a reopen', (tester) async {
+    late List<Map<String, dynamic>> lines;
+    final (backend, _) = await openLead(tester, prepare: (backend, named) {
+      final login = named['login']!, docs = named['docs']!;
+      Map<String, dynamic> did(String id, String action, Map<String, dynamic> conversation, String at, Map<String, dynamic> extra) => {'id': id, 'type': 'did', 'action': action,
+        'conversationId': conversation['id'], 'conversation': conversation['name'], 'projectId': conversation['projectId'], 'turnId': 't$id', 'at': '2026-11-28T10:00:0$at.000Z',
+        'asked': '', 'said': '', 'reason': '', 'undo': '', 'undone': false, 'evidence': <Map<String, dynamic>>[], 'run': 'r1', ...extra};
+      lines = [
+        {'id': 'u1', 'type': 'user', 'text': '派个活，再停掉另一个', 'at': '2026-11-28T10:00:00.000Z'},
+        did('d1', 'start', login, '5', {'said': '任务「修空白」', 'undo': 'stop', 'sent': {'taskId': 'aaaaaaaaaa01', 'task': '修空白', 'type': 'claude', 'playbook': '修 bug'}}),
+        did('s1', 'stop', docs, '6', {}),
+      ];
+      backend.leadItems
+        ..clear()
+        ..addAll(lines);
+      backend.lead!.addAll({'run': 'u:u1', 'liveRun': 'r1', 'working': '', 'draft': ''});
+    });
+    final card = find.byKey(const ValueKey('d1')), stop = find.byKey(const ValueKey('s1'));
+    Future<void> next(void Function() change) async {
+      change();
+      backend.changed();
+      await settle(tester);
+    }
+    // Rows top to bottom: the stop, then the words, then the card under them.
+    void stopWordsCard(String words) {
+      expect(card, findsOneWidget);
+      expect(stop, findsOneWidget);
+      final said = tester.getRect(find.textContaining(words, findRichText: true).first);
+      expect(tester.getRect(stop).bottom, lessThanOrEqualTo(said.top), reason: words);
+      expect(said.bottom, lessThanOrEqualTo(tester.getRect(card).top), reason: words);
+    }
+    // Nothing written yet: in the order they came.
+    expect(tester.getRect(card).bottom, lessThanOrEqualTo(tester.getRect(stop).top));
+    await next(() => backend.lead!['draft'] = '派出去了');
+    stopWordsCard('派出去了');
+    await next(() {
+      backend.leadItems.add({'id': 'l1', 'type': 'lead', 'text': '派出去了，旧对话也停了。', 'run': 'r1', 'at': '2026-11-28T10:00:09.000Z'});
+      backend.lead!.addAll({'run': null, 'liveRun': null, 'working': null, 'draft': ''});
+    });
+    stopWordsCard('旧对话也停了');
+    expect(find.descendant(of: find.byKey(const ValueKey('l1')), matching: card), findsOneWidget);
+    await teardown(tester);
+    // Opened again: the same.
+    await openLead(tester, prepare: (backend, named) {
+      backend.leadItems
+        ..clear()
+        ..addAll([...lines, {'id': 'l1', 'type': 'lead', 'text': '派出去了，旧对话也停了。', 'run': 'r1', 'at': '2026-11-28T10:00:09.000Z'}]);
+    });
+    stopWordsCard('旧对话也停了');
+    await teardown(tester);
+  });
 }

@@ -567,41 +567,33 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       }
       items.insert(index, (item, true));
     }
+    // Tasks 领航 sent out go under the reply of their own run, also when that run did something else in between (stopped another
+    // conversation, say): the reply's words first, then the tasks; the other lines stay where they were. The reply still being
+    // written is that run's reply already, so nothing moves when it is kept. A run with no reply keeps its card as a row.
+    final replyOf = <String, LeadItem>{for (final entry in items) if (!entry.$2 && entry.$1.type == 'lead' && entry.$1.run.isNotEmpty) entry.$1.run: entry.$1};
+    final under = <String, List<LeadItem>>{};
+    const drafting = '\u0000draft';
+    for (final (at, entry) in items.indexed) {
+      final card = entry.$1;
+      if (entry.$2 || card.type != 'did' || card.action != 'start' || card.run.isEmpty) continue;
+      final reply = replyOf[card.run];
+      final owner = reply != null && items.indexWhere((other) => !other.$2 && other.$1.id == reply.id) > at ? reply.id
+          : reply == null && draft.isNotEmpty && card.run == liveRun ? drafting : null;
+      if (owner != null) (under[owner] ??= []).add(card);
+    }
+    final moved = {for (final cards in under.values) for (final card in cards) card.id};
+    items.removeWhere((entry) => !entry.$2 && moved.contains(entry.$1.id));
     bool quiet((LeadItem, bool) entry) => !entry.$2 && (_settled(entry.$1) || _elsewhere(entry.$1));
     final rows = <Widget>[];
-    // The answer being written, with the cards under it: one row at the end of the thread.
-    // Laid out as the reply it becomes (its head, its words, the cards), so only its time and copy button come when it is kept.
-    Widget writing(List<LeadItem> cards) => _LeadMark(key: const ValueKey('draft'), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const _Flow(from: _lead, to: _you),
-          Answer(text: draft, onConversation: openConversation),
-          for (final card in cards) _item(card),
-        ]));
-    var drafted = false;
     for (var index = 0; index < items.length; index++) {
       final item = items[index].$1;
       if (items[index].$2) {
         rows.add(_answered(item));
         continue;
       }
-      // Tasks 领航 sent out go under the reply of the same run, the way it reads once over: its words first, then what it did.
-      // The reply still being written is that reply already, so nothing moves when it is kept.
-      if (item.type == 'did' && item.action == 'start' && item.run.isNotEmpty) {
-        var look = index;
-        while (look < items.length && !items[look].$2 && items[look].$1.type == 'did' && items[look].$1.action == 'start' && items[look].$1.run == item.run) {
-          look++;
-        }
-        final cards = [for (final entry in items.sublist(index, look)) entry.$1];
-        if (look < items.length && !items[look].$2 && items[look].$1.type == 'lead' && items[look].$1.run == item.run) {
-          rows.add(_item(items[look].$1, cards: cards));
-          index = look;
-          continue;
-        }
-        if (look == items.length && draft.isNotEmpty && liveRun == item.run) {
-          rows.add(writing(cards));
-          drafted = true;
-          index = look;
-          continue;
-        }
+      if (item.type == 'lead') {
+        rows.add(_item(item, cards: under[item.id] ?? const []));
+        continue;
       }
       if (!quiet(items[index])) {
         rows.add(_item(item));
@@ -651,7 +643,14 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         ),
       ]));
     }
-    if (draft.isNotEmpty && !drafted) rows.add(writing(const []));
+    // The answer being written ends the thread, laid out as the reply it becomes (its head, its words, the cards), so only its time and copy button come when it is kept.
+    if (draft.isNotEmpty) {
+      rows.add(_LeadMark(key: const ValueKey('draft'), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const _Flow(from: _lead, to: _you),
+        Answer(text: draft, onConversation: openConversation),
+        for (final card in under[drafting] ?? const <LeadItem>[]) _item(card),
+      ])));
+    }
     return rows;
   }
 

@@ -1074,9 +1074,23 @@
       while (index < items.length && items[index].at <= resolved.at) index += 1;
       items.splice(index, 0, { type: 'answered', id: 'answer:' + item.id, at: resolved.at, ask: item });
     }
+    // A task sent out goes under the reply of its own run, also when that run did something else in between (stopped another
+    // conversation, say): the reply's words first, then the tasks; the other lines stay where they were. Without a reply it stays a row.
+    const replyOf = new Map();
+    for (const entry of items) if (entry.type === 'lead' && entry.run) replyOf.set(entry.run, entry);
+    const under = new Map();
+    items.forEach((entry, at) => {
+      const reply = entry.type === 'did' && entry.action === 'start' && entry.run ? replyOf.get(entry.run) : null;
+      if (reply && items.indexOf(reply) > at) under.set(reply, [...(under.get(reply) ?? []), entry]);
+    });
+    const moved = new Set([...under.values()].flat());
+    const order = [...items];
+    const cardsOf = (reply, attached = []) => [...attached, ...(under.get(reply) ?? [])].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    items.splice(0, items.length, ...order.filter(entry => !moved.has(entry)));
     const nodes = [];
     for (let index = 0; index < items.length; index += 1) {
       const item = items[index];
+      if (item.type === 'lead') { nodes.push(leadReplyNode(item, cardsOf(item))); continue; }
       if (foldable(item)) {
         const list = [item];
         while (foldable(items[index + 1])) list.push(items[++index]);
@@ -1091,7 +1105,7 @@
         if (leadItem?.type === 'lead') {
           const attached = items.slice(index, look);
           if (attached.every(entry => attachesToLead(entry, leadItem))) {
-            nodes.push(leadReplyNode(leadItem, attached));
+            nodes.push(leadReplyNode(leadItem, cardsOf(leadItem, attached)));
             index = look;
             continue;
           }
