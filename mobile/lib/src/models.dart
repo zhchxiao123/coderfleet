@@ -94,6 +94,66 @@ class Conversation {
       : working ? (says.isNotEmpty ? says : '进行中') : '';
 }
 
+List<(int, int)> _ranges(Object? value) => [
+      for (final range in value is List ? value : const [])
+        if (range is List && range.length == 2 && range[0] is int && range[1] is int) (range[0] as int, range[1] as int),
+    ];
+
+/// The latest message of a found conversation that matches a search, and how many of its messages match.
+class SearchMessage {
+  SearchMessage({required this.turnId, required this.role, required this.hits, required this.snippet, required this.highlights});
+  static SearchMessage? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final json = value.cast<String, dynamic>();
+    final snippet = _map(json['snippet']);
+    return SearchMessage(turnId: _text(json['turnId']), role: _text(json['role']), hits: json['hits'] is int ? json['hits'] as int : 1,
+        snippet: _text(snippet['text']), highlights: _ranges(snippet['highlights']));
+  }
+  final String turnId, snippet;
+  /// `user` or `assistant`: who said it.
+  final String role;
+  final int hits;
+  /// Where the words are in [snippet] (UTF-16 offsets, start and end).
+  final List<(int, int)> highlights;
+}
+
+/// A conversation a search found (GET search, the desktop's list too): by its name or project ([titleHighlights],
+/// null when the name did not match) and/or by a [message] in it. [at] is what the results are ordered by.
+class SearchHit {
+  SearchHit({required this.conversationId, required this.name, required this.projectId, required this.at,
+      this.titleHighlights, this.message, this.archived = false});
+  factory SearchHit.fromJson(Map<String, dynamic> json) {
+    final title = json['title'];
+    return SearchHit(
+      conversationId: _text(json['conversationId']), name: _text(json['name']), projectId: _text(json['projectId']),
+      at: DateTime.tryParse(_text(json['at'])) ?? DateTime.fromMillisecondsSinceEpoch(0), archived: json['archived'] == true,
+      titleHighlights: title is Map ? _ranges(title['highlights']) : null, message: SearchMessage.fromJson(json['message']),
+    );
+  }
+  final String conversationId, name, projectId;
+  final DateTime at;
+  final bool archived;
+  final List<(int, int)>? titleHighlights;
+  final SearchMessage? message;
+
+  /// The conversation, as far as the hit tells it (to open it when the list does not hold it).
+  Conversation get conversation => Conversation(id: conversationId, projectId: projectId, name: name, status: '', attention: false, updatedAt: at, turns: 0);
+}
+
+/// A page of [SearchHit]s; [next] asks for the one after it ('' at the end). [indexing]: history is still being
+/// read (done, total), so the hits are incomplete.
+class SearchPage {
+  SearchPage({required this.hits, required this.next, this.indexing});
+  factory SearchPage.fromJson(Map<String, dynamic> json) {
+    final indexing = json['indexing'];
+    return SearchPage(hits: parseList(json['results'], SearchHit.fromJson), next: _text(json['next']),
+        indexing: indexing is Map && indexing['done'] is int && indexing['total'] is int ? (indexing['done'] as int, indexing['total'] as int) : null);
+  }
+  final List<SearchHit> hits;
+  final String next;
+  final (int, int)? indexing;
+}
+
 enum ToolStatus { running, waiting, completed, failed, denied, interrupted, unknown }
 
 ToolStatus _toolStatus(String value) => ToolStatus.values.firstWhere((item) => item.name == value, orElse: () => ToolStatus.running);

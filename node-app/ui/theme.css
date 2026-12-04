@@ -1610,6 +1610,17 @@ input[type=time], input[type=number] {
 .conv-line .conv-actions { position: absolute; top: 0; right: 0; height: 18px; }
 .conv-row:not(.single):is(:hover, :focus-visible, :focus-within) .conv-line > :is(.meta, .lead-tag, .dot) { visibility: hidden; }
 .sub-line { height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 16px; color: var(--text-3); }
+/* 消息 (a search's message hits): two lines of the matching text under the conversation's name, the matches marked. */
+.message-hit .sub-line.snippet { height: auto; max-height: 32px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: var(--text-2); }
+.message-hit .snippet .who { color: var(--text-3); }
+.message-hit mark { background: var(--accent-soft); color: var(--accent); border-radius: 3px; padding: 0 1px; }
+.search-archived { display: flex; align-items: center; gap: 6px; padding: 4px 12px 6px; font-size: 12px; color: var(--text-2); cursor: pointer; user-select: none; }
+.search-archived input { margin: 0; accent-color: var(--accent); }
+.message-hit .archived-tag { color: var(--text-3); font-size: 11px; }
+/* The turn a search hit opened: marked for a moment. */
+.turn.found { animation: turn-found 2.4s ease-out; border-radius: 12px; }
+@keyframes turn-found { from { box-shadow: 0 0 0 3px var(--accent-soft); background: var(--accent-soft); } to { box-shadow: 0 0 0 3px transparent; background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .turn.found { animation: none; outline: 2px solid var(--accent-soft); } }
 .conv-section[data-section="waiting"] .sub-line, .conv-section[data-section="running"] .sub-line { color: var(--text-2); }
 .conv-more { display: block; width: 100%; padding: 5px 10px; border: 0; border-radius: 8px; background: none; text-align: left; font-size: 12px; color: var(--text-3); }
 .conv-more:hover { color: var(--text); background: var(--hover); }

@@ -41,10 +41,10 @@ void main() {
     await settle(tester, 2);
     await tester.enterText(find.byType(TextField), 'Reminis');
     await settle(tester);
-    // Found by its project, though it was far down the list.
-    expect(find.text('第 66 条'), findsOneWidget);
+    // Found by its project on the backend (GET search), though it was far down the list.
+    expect(find.text('第 66 条', findRichText: true), findsOneWidget);
     expect(find.text('第 1 条'), findsNothing);
-    expect(_asked(backend, 'conversations/changes').last, allOf(contains('q=reminis'), contains('limit=30')));
+    expect(_asked(backend, 'search').last, 'q=Reminis');
 
     await tester.tap(find.byIcon(Icons.close));
     await settle(tester);

@@ -24,6 +24,7 @@ import { planProject, type CreateMode, type ProjectPlan } from './project-create
 import { label as ruleLabel, nextAfter, parseRule, ScheduleError, Schedules, type Run, type Schedule } from './schedules.js';
 import { connectLink, ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
+import { SEARCH_PAGE, SearchError, SearchIndex, searchWords, titleMatches } from './search.js';
 import { playbooks, playbookSays, playbookSource } from './playbooks.js';
 import { SKILL_TYPES, syncSkills } from './skills.js';
 import { applyLine, briefFor, briefIsGoal, reviewItems, taskReviewFeedback, dispatchOfPrompt, checklist, lineWords, projectSummary, ensureChannel, readBoard, readReports, snapshot, standOf, jobStand, turnOf, WHO_LABEL, copyTaskFiles, handFile, FILE_FIELDS, TASK_UPLOADS, blockersOf, boardOrder, writeBoard, STATUSES, TaskBoard, TaskError, writeChannel, CHANNEL, statusOf, type Dispatch, type Target, type Task, type TaskStatus } from './taskboard.js';
@@ -167,7 +168,7 @@ type Handler = (request: IncomingMessage, params: string[], url: URL) => Promise
  */
 const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['GET', /^health$/], ['GET', /^device$/], ['GET', /^projects$/], ['GET', /^projects\/[\w.-]+\/(models|commands)$/],
-  ['GET', /^conversations$/], ['GET', /^conversations\/changes$/], ['POST', /^conversations$/], ['PUT', /^conversations\/[\w-]+$/],
+  ['GET', /^conversations$/], ['GET', /^conversations\/changes$/], ['GET', /^search$/], ['POST', /^conversations$/], ['PUT', /^conversations\/[\w-]+$/],
   ['GET', /^conversations\/[\w-]+\/(turns|changes|follow-ups)$/], ['POST', /^conversations\/[\w-]+\/(turns|fork)$/],
   ['DELETE', /^conversations\/[\w-]+\/follow-ups\/[\w-]+$/],
   ['POST', /^(projects\/[\w.-]+|lead)\/uploads$/], ['GET', /^(projects\/[\w.-]+|lead)\/uploads\/[^/]+$/],
@@ -194,6 +195,8 @@ const digest = (value: unknown): string => createHash('sha1').update(JSON.string
 const LONG_POLL_MAX = 30_000;
 /** Turns in one page of earlier history when the phone names no size. */
 const EARLIER_PAGE = 10;
+/** At most this many turns around a search hit (or after it) in one answer. */
+const AROUND_MAX = 50;
 /** A page size from the query: a whole number from 1 to 500, or 0 when absent or invalid (no paging). */
 const count = (value: string | null): number => {
   const parsed = Number(value);
@@ -218,6 +221,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     return projectPaths.map.get(path.replace(/\/+$/, ''));
   };
   const store = new WorkspaceStore(workspace, projectForPath);
+  // Full-text search: an index derived from the turn records and logs, brought up to date in the background.
+  const searchIndex = await SearchIndex.open(join(config.stateDirectory, 'search'), store);
+  if (searchIndex.unavailable) console.error('Search:', searchIndex.unavailable);
+  store.onTurnFinished = () => searchIndex.notify();
   let python: { checked: number; value: PythonService | undefined } = { checked: 0, value: undefined };
   const token = Buffer.from('Bearer ' + config.token);
   const lifecycle = new Lifecycle(workspace, config.dockerPath);
@@ -1826,17 +1833,17 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     ['GET', /^conversations$/, async (_request, _params, url) => conversationList(url.searchParams.get('archived') === '1')],
     // Long poll for phones: answers at once when the list differs from `since`, else waits for a change.
     // ?limit=N: only the N most recent (a phone shows a page and asks for more as it scrolls), with `total`;
-    // ?q=: only those whose name or project contains it. With either, the ones waiting for the user come
+    // ?q=: only those whose name or project has every word (as GET search matches names). With either, the ones waiting for the user come
     // first and each carries `preview`, the line its latest answer ended on.
     ['GET', /^conversations\/changes$/, async (request, _params, url) => {
       const since = url.searchParams.get('since') ?? '';
       const limit = count(url.searchParams.get('limit'));
-      const query = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+      const query = searchWords(url.searchParams.get('q') ?? '');
       const result = await waitFor(request, url, () => {
         const latest = new Map<string, { id: string; finishedAt: string }>();
         const all = conversationList(false, latest);
-        const found = query ? all.filter(item => item.name.toLowerCase().includes(query) || item.projectId.toLowerCase().includes(query)) : all;
-        if (!limit && !query) {
+        const found = query.length ? all.filter(item => titleMatches(item, query)) : all;
+        if (!limit && !query.length) {
           const etag = digest(found);
           return etag === since ? undefined : { etag, conversations: found };
         }
@@ -1847,6 +1854,41 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         return etag === since ? undefined : { etag, conversations, total: found.length };
       });
       return result ?? { etag: since, unchanged: true };
+    }],
+    // Search (search.ts): conversations whose name or project has every word of ?q=, or with a message that has
+    // them all, the latest first; the desktop and the phone both list exactly this. ?project= one project;
+    // ?archived=0 (default) | 1 | all; ?limit= (default 20, at most 50); ?cursor= the `next` of the page before.
+    // Each result names its conversation, with `title` (the name's matches) when the name matches and `message`
+    // (the latest matching message, the turn to open at) when one does. `indexing` is present while history is
+    // still being read, so message matches are incomplete.
+    ['GET', /^search$/, async (_request, _params, url) => {
+      const q = (url.searchParams.get('q') ?? '').trim();
+      if (!q) throw new HttpError(400, '搜索内容不能为空');
+      if (searchIndex.unavailable) throw new HttpError(503, '搜索不可用：' + searchIndex.unavailable);
+      const project = url.searchParams.get('project');
+      if (project !== null && !readWorkspace(workspace).projects.some(item => item.name === project)) throw new HttpError(404, '项目不存在');
+      const archived = url.searchParams.get('archived') ?? '0';
+      if (!['0', '1', 'all'].includes(archived)) throw new HttpError(400, 'archived must be 0, 1 or all');
+      const listed = [
+        ...(archived === '1' ? [] : store.conversations()),
+        ...(archived === '0' ? [] : store.conversations({ archived: true })),
+      ].filter(item => project === null || item.projectId === project);
+      const byId = new Map(listed.map(item => [item.id, item]));
+      let result;
+      try {
+        result = searchIndex.search({ q, conversations: listed.map(item => ({ id: item.id, name: item.name, projectId: item.projectId, updatedAt: item.updatedAt ?? item.createdAt })), limit: count(url.searchParams.get('limit')) || SEARCH_PAGE, cursor: url.searchParams.get('cursor') || undefined });
+      } catch (error) {
+        if (error instanceof SearchError) throw new HttpError(400, error.message);
+        throw error;
+      }
+      return {
+        results: result.hits.map(hit => {
+          const conversation = byId.get(hit.conversationId) as Conversation;
+          return { ...hit, name: conversation.name, projectId: conversation.projectId, ...(conversation.archived ? { archived: true } : {}) };
+        }),
+        next: result.next,
+        ...(result.indexing ? { indexing: result.indexing } : {}),
+      };
     }],
     ['POST', /^conversations$/, async request => {
       const input = await body(request);
@@ -1883,12 +1925,27 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return { deleted: true };
     }],
     // ?before=<turn id>&limit=N: the N turns just before that one (a phone scrolling up), and how many are earlier still.
+    // ?before=<turn id>&around=<turn id>&limit=N: N turns (default 10, at most 50) with `around` among them, before
+    // `before` (a phone opening a search hit further back than what it holds), `earlier` the turns before them
+    // and `gap` the turns between them and `before`. ?before=&after=<turn id>&limit=N: the N turns (at most 50)
+    // just after `after`, filling that gap a page at a time, with the `gap` left.
     ['GET', /^conversations\/([\w-]+)\/turns$/, async (_request, [id], url) => {
       const before = url.searchParams.get('before');
       if (before === null) return conversationTurns(identifier(id));
       const sequence = turnSequence(identifier(id));
       const end = sequence.findIndex(item => item.id === before);
       if (end < 0) throw new HttpError(404, 'Turn not found');
+      const around = url.searchParams.get('around'), after = url.searchParams.get('after');
+      if (around !== null || after !== null) {
+        const at = sequence.findIndex(item => item.id === (around ?? after));
+        if (at < 0) throw new HttpError(404, 'Turn not found');
+        if (at >= end) throw new HttpError(400, '`' + (around !== null ? 'around' : 'after') + '` must come before `before`');
+        const size = Math.min(count(url.searchParams.get('limit')) || EARLIER_PAGE, AROUND_MAX);
+        // Around: the hit a few turns from the top, so what led to it is there and what followed fills the screen below.
+        const first = around !== null ? Math.max(0, Math.min(at - Math.floor(size / 4), end - size)) : at + 1;
+        const last = Math.min(end, first + size);
+        return { turns: publicTurns(sequence.slice(first, last)), earlier: first, gap: end - last };
+      }
       const start = Math.max(0, end - (count(url.searchParams.get('limit')) || EARLIER_PAGE));
       return { turns: publicTurns(sequence.slice(start, end)), earlier: start };
     }],
@@ -2311,7 +2368,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const usageTimer = setInterval(pollUsage, 30_000);
   usageTimer.unref();
   setTimeout(pollUsage, 2_000).unref();
-  server.once('close', () => { clearInterval(timer); clearInterval(usageTimer); });
+  server.once('close', () => { clearInterval(timer); clearInterval(usageTimer); searchIndex.close(); });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(config.port, config.host, () => {
