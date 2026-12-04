@@ -157,8 +157,8 @@ function size(input: Record<string, unknown>): [number, number] {
   return [Number.isFinite(cols) ? cols : 100, Number.isFinite(rows) ? rows : 30];
 }
 
-/** How long a Claude project's model list is reused before Claude Code is asked again. */
-const CLAUDE_MODELS_TTL = 10 * 60_000;
+/** How old a project account's model list may get before the agent is asked again (the old list is still served meanwhile). */
+const MODELS_TTL = 10 * 60_000;
 
 type Handler = (request: IncomingMessage, params: string[], url: URL) => Promise<unknown>;
 
@@ -315,7 +315,22 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       }
     } finally { helperSyncing = false; }
   };
-  const claudeModelLists = new Map<string, { at: number; list: Promise<ModelChoice[]> }>();
+  // Each project account's model list, as the agent last gave it. Listing runs the agent's CLI in the
+  // container (seconds), so a known list is returned at once; once older than MODELS_TTL it is asked
+  // for again behind it. Only a project account never listed yet (or whose listing failed) waits.
+  const modelLists = new Map<string, { at: number; list?: readonly ModelChoice[]; pending?: Promise<readonly ModelChoice[]> }>();
+  const cachedModels = (key: string, load: () => Promise<readonly ModelChoice[]>): readonly ModelChoice[] | Promise<readonly ModelChoice[]> => {
+    let entry = modelLists.get(key);
+    if (!entry) { entry = { at: 0 }; modelLists.set(key, entry); }
+    const own = entry;
+    if (!own.pending && (!own.list || Date.now() - own.at >= MODELS_TTL)) {
+      // A failure is not remembered: the old list (if any) stays, and the next request asks again.
+      own.pending = load().then(list => { own.list = list; own.at = Date.now(); return list; })
+        .finally(() => { own.pending = undefined; });
+      own.pending.catch(() => undefined);
+    }
+    return own.list ?? own.pending as Promise<readonly ModelChoice[]>;
+  };
   const project = (name: string): WorkspaceProject => {
     const found = readWorkspace(workspace).projects.find(item => item.name === name);
     if (!found) throw new HttpError(404, '项目不存在');
@@ -1776,23 +1791,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     ['GET', /^projects\/([\w-]+)\/models$/, async (_request, [name], url) => {
       const target = chatProject(name as string, url.searchParams.get('account') ?? undefined);
       if (!target) throw new HttpError(404, '项目不支持对话');
-      if (target.account.type === 'claude') {
-        const key = target.name + '\0' + target.account.name;
-        let entry = claudeModelLists.get(key);
-        if (!entry || Date.now() - entry.at >= CLAUDE_MODELS_TTL) {
-          entry = { at: Date.now(), list: claudeModels(config.dockerPath, target) };
-          claudeModelLists.set(key, entry);
-        }
-        const current = entry;
-        try { return await current.list; }
-        catch (error) {
-          // A failure is not remembered: the next request asks Claude Code again.
-          if (claudeModelLists.get(key) === current) claudeModelLists.delete(key);
-          throw new HttpError(502, '无法列出模型：' + message(error));
-        }
-      }
-      if (target.account.type !== 'antigravity' && target.account.type !== 'codex') return [];
-      try { return await (target.account.type === 'codex' ? codexModels : models)(config.dockerPath, target); }
+      const type = target.account.type;
+      if (type !== 'claude' && type !== 'antigravity' && type !== 'codex') return [];
+      const load = type === 'claude' ? claudeModels : type === 'codex' ? codexModels : models;
+      try { return await cachedModels(target.name + '\0' + target.account.name, () => load(config.dockerPath, target)); }
       catch (error) { throw new HttpError(502, '无法列出模型：' + message(error)); }
     }],
 

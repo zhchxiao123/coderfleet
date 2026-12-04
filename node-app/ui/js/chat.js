@@ -5,6 +5,8 @@
   const { h } = CF;
   const drafts = new Map();
   const models = new Map();
+  /** Model lists being fetched, by the same key as `models`. */
+  const modelRequests = new Map();
   /** Slash commands by project and account, as last fetched (the backend's list: `projects/<id>/commands`). */
   const commands = new Map();
   let session = null; // the mounted conversation view
@@ -485,8 +487,17 @@
     const key = projectId + '\0' + account;
     let list = models.get(key);
     if (!list) {
-      // A failed list (container stopped) is asked for again next time.
-      try { list = await CF.get('projects/' + projectId + '/models' + (account ? '?account=' + encodeURIComponent(account) : '')); models.set(key, list); } catch { list = []; }
+      // One request per list at a time: the picker joins the one the composer started when it opened.
+      let pending = modelRequests.get(key);
+      if (!pending) {
+        pending = CF.get('projects/' + projectId + '/models' + (account ? '?account=' + encodeURIComponent(account) : ''))
+          .then(value => { models.set(key, value); return value; })
+          // A failed list (container stopped) is asked for again next time.
+          .catch(() => [])
+          .finally(() => modelRequests.delete(key));
+        modelRequests.set(key, pending);
+      }
+      list = await pending;
     }
     // Claude lists its own default row (id ''), named after the model it resolves to.
     return { list, options: list.some(item => item.id === '') ? list : [{ id: '', label: '默认模型' }, ...list] };
@@ -1223,6 +1234,10 @@
       renderHeader();
       autosize();
       void loadModels(projectId, listAccount(), modelSelect).then(() => { if (session === current) { applyModel(); renderHeader(); } });
+      // The account chip lists every account's models: fetch the others now, so it opens without waiting.
+      if (several() && !current.conversationId) {
+        for (const item of held()) if (item.chat && item.name !== accountName()) void modelList(projectId, item.name);
+      }
       // Translation needs the backend's system LLM; ask once per backend.
       if (!translateReady.has(CF.state.backendId)) {
         const backend = CF.state.backendId;

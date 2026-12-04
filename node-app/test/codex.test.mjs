@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { environment, lastTurn, until } from './helpers.mjs';
 import { fakeCodex } from './fakes.mjs';
@@ -13,6 +15,9 @@ test('Codex turns run with codex exec in the container', { timeout: 120_000 }, a
     assert.deepEqual((await env.get('projects/web/models')).body, [
       { id: 'gpt-a', label: 'GPT A', title: 'GPT A model' }, { id: 'gpt-b', label: 'GPT B', title: 'GPT B model' },
     ]);
+    // Reused afterwards: the picker opens without running Codex in the container again.
+    await env.get('projects/web/models');
+    assert.equal(readFileSync(join(env.root, 'docker.log'), 'utf8').split('\n').filter(line => line.includes('"debug","models"')).length, 1);
     const conversation = (await env.post('conversations', { projectId: 'web' })).body.id;
     await env.post('conversations/' + conversation + '/turns', { prompt: 'hello' });
     let turn = await until(() => lastTurn(env, conversation), value => !['starting', 'running'].includes(value.status), 'first turn');
