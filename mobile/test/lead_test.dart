@@ -11,6 +11,7 @@ import 'package:coderfleet_mobile/src/ui/theme.dart';
 import 'package:coderfleet_mobile/src/ui/turn_view.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -880,6 +881,23 @@ void main() {
     await settle(tester);
     expect(find.text('old（已删除）'), findsOneWidget);
     expect(find.textContaining('「old」已经删了', findRichText: true), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('a read of 领航 that fails on the way, even with a 404 not from the backend, is not 没有领航: the page loads once it gets through', (tester) async {
+    final backend = FakeBackend()..seedDemo()..lead = {'configured': true, 'enabled': true, 'rules': [], 'watching': [], 'rest': 0, 'working': null, 'draft': '', 'step': ''};
+    // A tunnel whose computer is offline answers with its own 404 page, not the backend's JSON.
+    backend.leadDown = http.Response('<html>404 page not found</html>', 404, headers: {'content-type': 'text/html'});
+    await pumpApp(tester, backend);
+    await tester.tap(find.byTooltip('领航'));
+    await settle(tester);
+    expect(find.text('这个后端还没有领航'), findsNothing);
+    expect(find.text('HTTP 404'), findsOneWidget);
+    backend.leadDown = null;
+    await settle(tester, 16);
+    expect(find.text('HTTP 404'), findsNothing);
+    expect(find.text('这个后端还没有领航'), findsNothing);
+    expect(find.text('在替你跟 0 个对话'), findsOneWidget);
     await teardown(tester);
   });
 

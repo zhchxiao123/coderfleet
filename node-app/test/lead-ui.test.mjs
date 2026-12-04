@@ -1578,3 +1578,34 @@ test('a card still open while 领航 is stopped stays in the queue; a card with 
   idle.state.enabled = false;
   assert.equal(idle.visit().wait().disabled, true);
 });
+
+test('领航 opened before its state has come (cold start) loads by itself, and says 没有领航 only when the backend has no such endpoint', async () => {
+  const { CF, visit } = page();
+  const state = CF.state.lead;
+  // The App has just started: 领航's state is not known yet, and the first read is still on its way.
+  CF.state.lead = null;
+  let answer;
+  CF.get = () => new Promise((resolve, reject) => { answer = { resolve, reject }; });
+  const shown = visit();
+  const body = () => shown.container.textContent;
+  assert.doesNotMatch(body(), /还没有领航/);
+  assert.match(body(), /正在读领航/);
+  // The read comes back: the thread is there without the user clicking anything.
+  CF.state.lead = state;
+  answer.resolve(state);
+  await settle(); await settle();
+  assert.doesNotMatch(body(), /正在读领航/);
+  assert.ok(shown.container.one('lead-hello'), 'the empty thread greets the user');
+  assert.ok(shown.container.find('textarea')[0].isConnected, 'the box is on the page');
+  // A read that fails on the way (network, timeout) is not 没有领航: it says so and keeps trying.
+  CF.state.lead = null;
+  CF.get = async () => { throw new Error("Error invoking remote method 'backends:request': Error: fetch failed"); };
+  const again = visit();
+  await settle(); await settle();
+  assert.doesNotMatch(again.container.textContent, /还没有领航/);
+  // A backend from before 领航 answers its endpoints with 404 Unknown API endpoint.
+  CF.get = async () => { throw new Error("Error invoking remote method 'backends:request': Error: Unknown API endpoint"); };
+  const old = visit();
+  await settle(); await settle();
+  assert.match(old.container.textContent, /这个后端还没有领航/);
+});

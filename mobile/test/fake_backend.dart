@@ -57,6 +57,8 @@ class FakeBackend {
   final pending = <String, int>{};
   /// 领航 (GET lead/changes): null is a backend from before it (404).
   Map<String, dynamic>? lead;
+  /// While set, what answers GET lead/changes instead (something on the way failing, as a tunnel whose computer is offline).
+  http.Response? leadDown;
   final leadItems = <Map<String, dynamic>>[];
   /// Conversations whose reminder was waved off (POST lead/dismiss).
   final dismissed = <String>[];
@@ -157,6 +159,7 @@ class FakeBackend {
     queries.add(request.url);
     requests.add({'method': request.method, 'path': path, 'body': body, if (raw) 'name': request.url.queryParameters['name'], if (raw) 'bytes': request.bodyBytes});
     final parts = path.split('/');
+    if (path == 'lead/changes' && leadDown != null) return leadDown!;
     switch ((request.method, parts)) {
       case ('GET', ['health']):
         return _json({'service': 'coderfleet-node', 'version': 1});

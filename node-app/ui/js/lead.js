@@ -38,6 +38,19 @@
   };
 
   const view = () => CF.state.lead;
+  // While 领航's state is not known (CF.state.lead null), why: the backend has no 领航 (`missing`), the last read failed
+  // (`problem`, a passing failure that is tried again), or neither (the first read is still on its way). Per backend: watch() clears them.
+  let missing = false;
+  let problem = '';
+  /** Notes why a read of 领航 failed. Only the backend's own 404 for an endpoint it does not have means it has no 领航
+   * (mobile/lib/src/state.dart LeadFeed says the same); anything else (network, timeout, a proxy's 404 page) is passing. */
+  const failed = error => {
+    const message = String(error?.message ?? error);
+    if (/Unknown API endpoint/.test(message)) missing = true;
+    else problem = message.replace(/^Error invoking remote method '[^']*': (Error: )?/, '');
+    render();
+  };
+  const loaded = () => { missing = false; problem = ''; };
   /** What waits for the user now, oldest first: what 等你 N counts and the pending drawer lists. */
   const waitingAsks = state => (state?.items ?? []).filter(item => item.type === 'ask' && !item.resolved && !item.dismissed);
   /** The card the box answers (`draft.reply`), while it still waits and takes words; once it does not, the box is 领航's again. */
@@ -1018,7 +1031,15 @@
   function render(force = false) {
     if (!host?.isConnected) return;
     const state = view();
-    if (!state) { host.replaceChildren(h('div.empty', h('h3', '这个后端还没有领航'), h('p', '把后端升级到和 App 一样的版本就有了。'))); return; }
+    // Until its state comes, the page says why it is not there; the thread and the box are put back as soon as it does (a cold start
+    // opens this page before the first read has come back).
+    if (!state) {
+      host.replaceChildren(missing ? h('div.empty', h('h3', '这个后端还没有领航'), h('p', '把后端升级到和 App 一样的版本就有了。'))
+        : problem ? h('div.empty', h('h3', '暂时读不到领航'), h('p', problem + '。会自己再试。'))
+        : h('div.empty', h('div.spinner', { style: 'margin: 0 auto 12px' }), h('p', '正在读领航…')));
+      return;
+    }
+    if (!parts.textarea.isConnected) host.replaceChildren(...parts.body);
     renderBar();
     parts.updateSend();
     const text = JSON.stringify(state);
@@ -1213,12 +1234,13 @@
         h('div.composer-bar', attachButton, chips, hint, sendButton));
       const mask = h('div.lead-mask', { hidden: true, on: { click: () => closeDrawer() } });
       const drawerNode = h('aside.lead-drawer', { hidden: true, role: 'dialog', 'aria-label': '卡片详情', tabindex: '-1' });
+      const body = [watch, transcript, h('div.composer-wrap', notice, composer), mask, drawerNode];
       host = h('div.chat.lead-chat', { on: { keydown: event => {
         if (event.key !== 'Escape' || !drawerMode) return;
         event.stopPropagation();
         closeDrawer();
-      } } }, watch, transcript, h('div.composer-wrap', notice, composer), mask, drawerNode);
-      parts = { transcript, inner, notice, textarea, watch, updateSend, draft, autosize, mask, drawer: drawerNode };
+      } } }, ...body);
+      parts = { transcript, inner, notice, textarea, watch, updateSend, draft, autosize, mask, drawer: drawerNode, body };
       container.replaceChildren(h('div.chat-row', host));
       shown = ''; drawerMode = ''; drawer = ''; onlyConv = '';
       render(true);
@@ -1240,7 +1262,8 @@
 
     /** Reads 领航's state now (after the user did something). */
     async refresh() {
-      try { CF.state.lead = await CF.get('lead'); } catch { return; }
+      try { CF.state.lead = await CF.get('lead'); } catch (error) { if (!view()) failed(error); return; }
+      loaded();
       CF.app.rerender();
       CF.chat.sync();
       render();
@@ -1252,6 +1275,7 @@
       const backend = CF.state.backendId;
       const current = () => round === watching && backend === CF.state.backendId;
       CF.state.lead = null;
+      loaded();
       let etag = '';
       while (current()) {
         try {
@@ -1259,11 +1283,14 @@
           if (!current()) return;
           if (changes.unchanged) continue;
           etag = changes.etag;
+          loaded();
           const before = CF.state.lead;
           CF.state.lead = changes;
           if (!before || before.waiting !== changes.waiting || before.enabled !== changes.enabled || before.configured !== changes.configured) { CF.app.rerender(); CF.chat.sync(); }
           render();
-        } catch {
+        } catch (error) {
+          if (!current()) return;
+          if (!view()) failed(error);
           await new Promise(resolve => setTimeout(resolve, 15000));
         }
       }
