@@ -108,8 +108,8 @@ String leadTally(Iterable<LeadItem> list) {
 /// Today's ledger, as the desktop's `ledger`: what 领航 settled itself today (not a conversation it opened, not what was taken back),
 /// what it handed to the user today (not a card answered in the conversation itself), and how many cards wait now.
 ({List<LeadItem> done, List<LeadItem> asked, int waiting}) leadLedger(LeadView view, {DateTime? now}) {
-  final day = (now ?? currentTime()).toLocal();
-  bool today(LeadItem item) { final at = item.at?.toLocal(); return at != null && at.year == day.year && at.month == day.month && at.day == day.day; }
+  final day = wallTime(now ?? currentTime());
+  bool today(LeadItem item) { final at = item.at == null ? null : wallTime(item.at!); return at != null && at.year == day.year && at.month == day.month && at.day == day.day; }
   final items = view.items.where(today);
   return (
     done: [...items.where((item) => item.type == 'seen' || (item.type == 'did' && item.action != 'start' && !item.undone))],

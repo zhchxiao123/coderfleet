@@ -96,7 +96,7 @@ String relativeTime(DateTime time, {DateTime? now}) {
   final diff = current.difference(time);
   if (diff.inMinutes < 1) return '刚刚';
   if (diff.inHours < 1) return '${diff.inMinutes} 分钟前';
-  final local = time.toLocal(), today = DateTime(current.year, current.month, current.day);
+  final local = wallTime(time), day = wallTime(current), today = DateTime(day.year, day.month, day.day);
   if (!local.isBefore(today)) return '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
   if (!local.isBefore(today.subtract(const Duration(days: 1)))) return '昨天';
   return '${local.month}月${local.day}日';

@@ -1,11 +1,12 @@
 // 定时: things the service starts by itself at set times, each run in a new
 // conversation of the project. Kept in the backend's own state directory
-// (schedules.json) with the last runs of every item. Times are this
-// computer's local time; there is no cron syntax.
+// (schedules.json) with the last runs of every item. Times are in the
+// workspace's time zone (workspaceTimeZone); there is no cron syntax.
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicJSON, entries, record, text } from './state.js';
+import { systemTimeZone, zonedParts, zonedTime } from './timezone.js';
 
 export class ScheduleError extends Error {}
 
@@ -102,42 +103,47 @@ export function label(rule: Rule): string {
   return '每周' + days.map(day => WEEKDAYS[day]).join('、') + ' ' + rule.time;
 }
 
-/** The first time after `from` the rule falls on (local time). */
-export function nextAfter(rule: Rule, from: Date): Date {
+/** The first time after `from` the rule falls on, on the clock of `zone`. */
+export function nextAfter(rule: Rule, from: Date, zone: string): Date {
   if (rule.kind === 'every') return new Date(from.getTime() + rule.hours * HOUR);
   const [hours, minutes] = clock(rule.time);
+  const today = zonedParts(from, zone);
   for (let offset = 0; offset <= 7; offset += 1) {
-    const day = new Date(from.getFullYear(), from.getMonth(), from.getDate() + offset, hours, minutes, 0, 0);
-    if (day.getTime() > from.getTime() && (rule.kind === 'daily' || rule.days.includes(day.getDay()))) return day;
+    const weekday = new Date(Date.UTC(today.year, today.month - 1, today.day + offset)).getUTCDay();
+    if (rule.kind === 'weekly' && !rule.days.includes(weekday)) continue;
+    const day = zonedTime(zone, today.year, today.month, today.day + offset, hours, minutes);
+    if (day.getTime() > from.getTime()) return day;
   }
   throw new ScheduleError('这个规则没有下一次');
 }
 
 /** The latest time the rule fell on between `due` (one such time) and `now`. */
-function latestDue(rule: Rule, due: Date, now: Date): Date {
+function latestDue(rule: Rule, due: Date, now: Date, zone: string): Date {
   let latest = due;
   for (;;) {
-    const next = nextAfter(rule, latest);
+    const next = nextAfter(rule, latest, zone);
     if (next.getTime() > now.getTime()) return latest;
     latest = next;
   }
 }
 
-interface File { schedules: Schedule[]; origins: Record<string, string> }
+/** `zone`: the time zone the next times were counted in; files written before it was kept counted in the machine's own. */
+interface File { schedules: Schedule[]; origins: Record<string, string>; zone: string }
 
 export interface ScheduleInput { readonly projectId: string; readonly prompt: string; readonly rule: Rule; readonly job: boolean }
 
 export class Schedules {
   private readonly path: string;
 
-  public constructor(stateDirectory: string) {
+  /** `zone`: the workspace's time zone now (read again each time: it can change while the service runs). */
+  public constructor(stateDirectory: string, private readonly zone: () => string = systemTimeZone) {
     mkdirSync(stateDirectory, { recursive: true });
     this.path = join(stateDirectory, 'schedules.json');
   }
 
   private read(): File {
     let raw: Record<string, unknown>;
-    try { raw = record(JSON.parse(readFileSync(this.path, 'utf8'))); } catch { return { schedules: [], origins: {} }; }
+    try { raw = record(JSON.parse(readFileSync(this.path, 'utf8'))); } catch { return { schedules: [], origins: {}, zone: this.zone() }; }
     const schedules = entries(raw.schedules).flatMap((item): Schedule[] => {
       let rule: Rule;
       try { rule = parseRule(item.rule); } catch { return []; }
@@ -151,12 +157,33 @@ export class Schedules {
         })),
       }];
     });
-    return { schedules, origins: Object.fromEntries(Object.entries(record(raw.origins)).map(([id, value]) => [id, text(value)])) };
+    return { schedules, origins: Object.fromEntries(Object.entries(record(raw.origins)).map(([id, value]) => [id, text(value)])), zone: text(raw.zone) || systemTimeZone() };
+  }
+
+  /**
+   * The file with its next times on the workspace's clock. When the time zone changed since they were counted, every
+   * rule counts its next time again from now, in the new zone (`every N 小时` keeps its own); nothing is made up for the
+   * change. Returns whether it changed anything, for the caller to save.
+   */
+  private rezone(file: File, now: Date): boolean {
+    const zone = this.zone();
+    if (file.zone === zone) return false;
+    file.zone = zone;
+    file.schedules = file.schedules.map(item => item.rule.kind === 'every' || !item.enabled ? item : { ...item, nextAt: nextAfter(item.rule, now, zone).toISOString() });
+    return true;
+  }
+
+  /** The file as it stands, saved first when a change of time zone moved its next times (one read-modify-write). */
+  private current(): File {
+    const file = this.read();
+    if (this.rezone(file, new Date())) atomicJSON(this.path, file);
+    return file;
   }
 
   /** One synchronous read-modify-write (no await between load and save). */
   private update<T>(change: (file: File) => T): T {
     const file = this.read();
+    this.rezone(file, new Date());
     const result = change(file);
     atomicJSON(this.path, file);
     return result;
@@ -171,15 +198,15 @@ export class Schedules {
     return file.schedules[index];
   }
 
-  public list(): Schedule[] { return this.read().schedules; }
-  public get(id: string): Schedule | undefined { return this.read().schedules.find(item => item.id === id); }
+  public list(): Schedule[] { return this.current().schedules; }
+  public get(id: string): Schedule | undefined { return this.current().schedules.find(item => item.id === id); }
   /** Conversation → the rule (as shown) of the schedule that started it. */
   public origins(): Record<string, string> { return this.read().origins; }
 
   public create(input: ScheduleInput, now = new Date()): Schedule {
     return this.update(file => {
       const item: Schedule = { ...input, id: randomUUID().replaceAll('-', '').slice(0, 8), enabled: true, createdAt: now.toISOString(),
-        nextAt: nextAfter(input.rule, now).toISOString(), runs: [] };
+        nextAt: nextAfter(input.rule, now, file.zone).toISOString(), runs: [] };
       file.schedules.push(item);
       return item;
     });
@@ -190,7 +217,7 @@ export class Schedules {
     return this.update(file => Schedules.replace(file, id, item => {
       const next = { ...item, ...patch };
       const restart = patch.rule !== undefined || (patch.enabled === true && !item.enabled);
-      return restart ? { ...next, nextAt: nextAfter(next.rule, now).toISOString() } : next;
+      return restart ? { ...next, nextAt: nextAfter(next.rule, now, file.zone).toISOString() } : next;
     }));
   }
 
@@ -213,11 +240,11 @@ export class Schedules {
       for (const item of [...file.schedules]) {
         const due = new Date(item.nextAt);
         if (!item.enabled || !(due.getTime() <= now.getTime())) continue;
-        const latest = latestDue(item.rule, due, now);
+        const latest = latestDue(item.rule, due, now, file.zone);
         const at = now.toISOString();
         const run: Run = now.getTime() - latest.getTime() > MISSED_AFTER ? { at, result: 'missed' }
           : busy(item) ? { at, result: 'skipped' } : { at, result: 'starting' };
-        Schedules.replace(file, item.id, current => ({ ...current, nextAt: nextAfter(current.rule, latest).toISOString(), runs: [...current.runs, run] }));
+        Schedules.replace(file, item.id, current => ({ ...current, nextAt: nextAfter(current.rule, latest, file.zone).toISOString(), runs: [...current.runs, run] }));
         if (run.result === 'starting') starting.push({ id: item.id, at });
       }
       return starting;

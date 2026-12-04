@@ -379,7 +379,7 @@ String plainLines(String markdown) => markdown.split('\n').map(_plainLine).where
 /// 「建于」 on a list card, the same rule as the desktop's: today the time, this year the month and day,
 /// earlier the year too. Always the task's createdAt, never when it last changed.
 String createdLabel(DateTime createdAt, {DateTime? now}) {
-  final at = createdAt.toLocal(), today = (now ?? currentTime()).toLocal();
+  final at = wallTime(createdAt), today = wallTime(now ?? currentTime());
   String two(int value) => value.toString().padLeft(2, '0');
   if (at.year == today.year && at.month == today.month && at.day == today.day) return '建于 ${two(at.hour)}:${two(at.minute)}';
   if (at.year == today.year) return '建于 ${at.month}月${at.day}日';

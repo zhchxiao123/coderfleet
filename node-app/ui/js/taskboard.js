@@ -74,15 +74,13 @@
   });
 
   const two = value => String(value).padStart(2, '0');
-  /** 17:52 today, 11-29 17:52 this year, else the full date; in the chosen time zone. */
+  /** 17:52 today, 11-29 17:52 this year, else the full date; in the workspace's time zone. */
   const when = iso => {
-    const full = CF.fullTime(iso);
-    if (!full) return '';
-    const [date, time] = full.split(' ');
-    const [year, month, day] = date.split('/');
-    if (CF.daysAgo(iso) === 0) return time;
-    if (Number(year) === Number(CF.fullTime(new Date().toISOString()).split('/')[0])) return two(month) + '-' + two(day) + ' ' + time;
-    return year + '-' + two(month) + '-' + two(day) + ' ' + time;
+    const at = CF.zonedParts(iso);
+    if (!at) return '';
+    if (CF.daysAgo(iso) === 0) return at.time;
+    const date = two(at.month) + '-' + two(at.day) + ' ' + at.time;
+    return at.year === CF.zonedParts(new Date().toISOString()).year ? date : at.year + '-' + date;
   };
   /** The first line of some Markdown as plain text, for list rows. */
   const plain = text => (String(text || '').split('\n').find(line => line.trim()) || '')
@@ -146,14 +144,14 @@
 
   /**
    * 「建于」 on a list row, the same rule as the phone's createdLabel: today the time, this year the
-   * month and day, earlier the year too. Always the task's createdAt, never when it last changed.
+   * month and day, earlier the year too, in the workspace's time zone. Always the task's createdAt, never when it last changed.
    */
-  const createdLabel = (iso, now = new Date()) => {
-    const at = new Date(iso);
-    if (Number.isNaN(at.getTime())) return '';
-    if (at.toDateString() === now.toDateString()) return '建于 ' + two(at.getHours()) + ':' + two(at.getMinutes());
-    if (at.getFullYear() === now.getFullYear()) return '建于 ' + (at.getMonth() + 1) + '月' + at.getDate() + '日';
-    return '建于 ' + at.getFullYear() + '年' + (at.getMonth() + 1) + '月' + at.getDate() + '日';
+  const createdLabel = iso => {
+    const at = CF.zonedParts(iso);
+    if (!at) return '';
+    if (CF.daysAgo(iso) === 0) return '建于 ' + at.time;
+    if (at.year === CF.zonedParts(new Date().toISOString()).year) return '建于 ' + at.month + '月' + at.day + '日';
+    return '建于 ' + at.year + '年' + at.month + '月' + at.day + '日';
   };
 
   function row(task) {

@@ -7,7 +7,6 @@
   const LABELS = {
     PROXY_HOST: ['宿主机代理地址', '容器经 relay 转发到这个地址，一般是 host.docker.internal'],
     PROXY_HTTP_PORT: ['代理端口', '本机 Clash / V2Ray 等代理的 HTTP 端口'],
-    CONTAINER_TIMEZONE: ['容器时区', '例如 Asia/Shanghai'],
     BUILD_PLATFORM: ['镜像平台', '下载镜像时自动设置；自己构建时 Apple 芯片用 linux/arm64'],
     IMAGE_NAME: ['镜像名', ''],
     IMAGE_TAG: ['镜像标签', ''],
@@ -274,24 +273,31 @@
           h('div', { style: 'display:grid;grid-template-columns:1fr 1.6fr 1fr auto;gap:8px;margin-top:8px' }, name, url, token, addRemote),
           h('p', { style: 'color:var(--text-3);font-size:12px;margin:8px 0 0' }, '用于已经自行部署、通过 HTTPS 提供的后端。令牌保存在系统钥匙串里。'))));
 
-      // Display: the time zone times are shown in (this computer only).
-      const zoneLabel = () => (CF.timeZone.chosen() ? CF.timeZone.chosen() : '跟随系统（' + CF.timeZone.system() + '）') + ' · ' + CF.timeZone.offset(CF.timeZone.current());
+      // The workspace's one time zone (CONTAINER_TIMEZONE): what every page shows, what 定时 runs by, the containers' TZ.
+      const zoneLabel = () => {
+        const view = CF.timeZone.view();
+        if (!view) return CF.timeZone.current();
+        if (view.problem) return view.chosen + '（不认识，请重新选）';
+        return (view.chosen ? view.chosen : '跟随后端电脑（' + view.system + '）') + ' · ' + CF.timeZone.offset(view.zone);
+      };
       const zoneButton = h('button.btn.small.zone-button', { on: { click: () => {
-        const chosen = CF.timeZone.chosen();
+        const view = CF.timeZone.view();
+        const chosen = view?.chosen ?? '';
         const items = [
-          { id: '', label: '跟随系统', hint: CF.timeZone.system() + ' · ' + CF.timeZone.offset(CF.timeZone.system()), selected: !chosen },
+          ...(view ? [{ id: '', label: '跟随后端电脑', hint: view.system + ' · ' + CF.timeZone.offset(view.system), selected: !chosen }] : []),
           ...CF.timeZone.all().map(zone => ({ id: zone, label: zone, hint: CF.timeZone.offset(zone), selected: zone === chosen })),
         ];
-        CF.picker(zoneButton, { items, placeholder: '搜索时区，例如 Shanghai、New_York', empty: '没有这个时区', onPick: item => {
-          CF.timeZone.set(item.id);
+        CF.picker(zoneButton, { items, placeholder: '搜索时区，例如 Shanghai、New_York', empty: '没有这个时区', onPick: item => void CF.busy(zoneButton, async () => {
+          await CF.timeZone.set(item.id);
           zoneButton.replaceChildren(zoneLabel());
           CF.app.rerender();
           CF.chat.redraw();
-          CF.toast('时间按 ' + (item.id || '系统时区') + ' 显示');
-        } });
+          const running = CF.state.projects.some(project => project.state === 'running');
+          CF.toast('时间都按 ' + CF.timeZone.current() + ' 算' + (running ? '；运行中的容器重启后才换成它' : ''));
+        }) });
       } } }, zoneLabel());
       page.append(h('div.card',
-        h('div.card-head', h('div', h('h2', '显示'), h('p', '只影响这台电脑上 App 里显示的时间；容器里的时区在最下面「高级」里设置。'))),
+        h('div.card-head', h('div', h('h2', '显示'), h('p', '时区是整个工作区的：App、手机、命令行显示的时间，定时什么时候跑，容器里的时间，都按它。'))),
         h('div.card-body', h('dl.kv', h('dt', '时区'), h('dd', zoneButton), ...(CF.transport?.testNotification ? [
           h('dt', '通知'),
           h('dd', h('button.btn.small', { on: { click: async () => {

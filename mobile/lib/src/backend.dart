@@ -137,6 +137,12 @@ class BackendClient {
     return data;
   }
 
+  /// The workspace's time zone ('' when the backend names none it knows, or is too old to say).
+  Future<String> timeZone() async {
+    try { return asMap(await _call('GET', 'time-zone'))['zone'] as String? ?? ''; }
+    on BackendError catch (error) { if (error.status == 404) return ''; rethrow; }
+  }
+
   Future<String> deviceName() async => asMap(await _call('GET', 'device'))['name'] as String? ?? '';
 
   Future<List<Project>> projects() async => parseList(await _call('GET', 'projects'), Project.fromJson);

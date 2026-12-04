@@ -13,13 +13,14 @@
 
 ## 代理设置
 
+时区在「通用 → 显示」里设，是整个工作区的（见 `node-app/README.md` 的「时区」）：容器里的 `TZ` 也是它。
+
 「通用 → 高级 → 代理与容器」：
 
 | 设置 | 默认值 | 说明 |
 | --- | --- | --- |
 | 宿主机代理地址 | `host.docker.internal` | 代理所在的地址 |
 | 代理端口 | `7890` | 宿主机代理的 HTTP 端口 |
-| 容器时区 | `Asia/Shanghai` | |
 | 镜像平台 | `linux/amd64` | 下载镜像时自动设成这台机器的芯片；自己构建时 Apple 芯片用 `linux/arm64` |
 | 镜像名 / 镜像标签 | `coderfleet` / `latest` | 镜像在本机上的名字 |
 | 镜像下载地址 | `ghcr.io/zhchxiao123/coderfleet-worker` | 「下载镜像」从哪里取，可以换成镜像站上的同名地址 |

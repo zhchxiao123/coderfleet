@@ -407,7 +407,7 @@ class _MoreState extends State<_More> {
 String _section(Conversation conversation, DateTime now) {
   if (conversation.waits) return '等你回';
   if (conversation.working) return '在跑';
-  final local = conversation.updatedAt.toLocal(), today = DateTime(now.year, now.month, now.day);
+  final local = wallTime(conversation.updatedAt), day = wallTime(now), today = DateTime(day.year, day.month, day.day);
   if (!local.isBefore(today)) return '今天';
   if (!local.isBefore(today.subtract(const Duration(days: 1)))) return '昨天';
   return '更早';

@@ -20,6 +20,8 @@ class FakeBackend {
   final List<Uri> queries = [];
   int _version = 0, _ids = 0;
 
+  /// The workspace's time zone the backend reports ('' = none: the phone's own).
+  String timeZone = '';
   /// The agent's guess at the next message, given with every turn that finishes ('' = none).
   String suggestion = '';
   /// Slash commands the backend lists for every project's account.
@@ -208,6 +210,8 @@ class FakeBackend {
         return _json({'service': 'coderfleet-node', 'version': 1});
       case ('GET', ['device']):
         return _json({'id': 'd1', 'name': 'iPhone'});
+      case ('GET', ['time-zone']):
+        return _json({'zone': timeZone, 'system': timeZone, 'chosen': ''});
       case ('GET', ['projects']):
         return _json(projects);
       case ('GET', ['projects', final id, 'models']):

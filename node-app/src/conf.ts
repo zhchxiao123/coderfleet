@@ -6,6 +6,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, wri
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { ACCOUNT_TYPES, accountType } from './accounts.js';
+import { systemTimeZone, validTimeZone } from './timezone.js';
 
 export type ConfRecord = Record<string, string>;
 
@@ -371,7 +372,9 @@ export function setProjectHelper(workspace: string, name: string, access: string
 
 /** Settings shown in the desktop client, with config.conf defaults (compose.py / init_wizard.py). */
 export const SETTINGS: Readonly<Record<string, string>> = {
-  PROXY_HOST: 'host.docker.internal', PROXY_HTTP_PORT: '7890', CONTAINER_TIMEZONE: 'Asia/Shanghai',
+  PROXY_HOST: 'host.docker.internal', PROXY_HTTP_PORT: '7890',
+  // The workspace's one time zone (timezone.ts); empty: the backend machine's own.
+  CONTAINER_TIMEZONE: '',
   BUILD_PLATFORM: 'linux/amd64', IMAGE_NAME: 'coderfleet', IMAGE_TAG: 'latest',
   // Where 下载镜像 takes the published image from; a registry mirror can replace it.
   IMAGE_SOURCE: 'ghcr.io/zhchxiao123/coderfleet-worker',
@@ -382,6 +385,18 @@ export const SETTINGS: Readonly<Record<string, string>> = {
 };
 /** A secret the client sees in place of a stored one; sent back unchanged, the stored value stays. */
 export const SECRET_PLACEHOLDER = '••••••••';
+
+/**
+ * The workspace's time zone: CONTAINER_TIMEZONE, else (unset or empty) the backend machine's own. The clock of
+ * 定时, every time the App, the phone and the command line show, and TZ in the containers. A name Intl does not
+ * know is reported, never replaced by another zone.
+ */
+export function workspaceTimeZone(config: ConfRecord): string {
+  const value = (config.CONTAINER_TIMEZONE ?? '').trim();
+  if (!value) return systemTimeZone();
+  if (!validTimeZone(value)) throw new WorkspaceError('config.conf 里的时区 ' + value + ' 不认识，请在设置里重新选');
+  return value;
+}
 
 export function readSettings(workspace: string): Record<string, string> {
   const config = loadConfig(workspace);
@@ -409,6 +424,7 @@ export function writeSettings(workspace: string, values: Record<string, string>)
   for (const [key, value] of Object.entries(values)) {
     if (!(key in SETTINGS)) throw new WorkspaceError('不支持的设置 ' + key);
     if (!/^[^\s#]*$/.test(value)) throw new WorkspaceError(key + ' 不能包含空白或 #');
+    if (key === 'CONTAINER_TIMEZONE' && value && !validTimeZone(value)) throw new WorkspaceError('不认识的时区 ' + value + '，写成 Asia/Shanghai 这样的名字');
   }
   writeConfig(workspace, values);
 }
