@@ -5,6 +5,7 @@
 import 'package:flutter/material.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:coderfleet_mobile/src/backend.dart';
 import 'package:coderfleet_mobile/src/state.dart';
@@ -80,6 +81,60 @@ void main() {
     await settle(tester, 4);
     expect(_asked(backend, 'conversations/$long/turns').last, allOf(contains('after='), contains('limit=10')));
     expect(find.text('中间还有 20 轮，点按载入', skipOffstage: false), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('ranked results as the backend answers them (test/fixtures/search_ranking.json): its order, the words marked in names and snippets, two words, none', (tester) async {
+    tester.view.physicalSize = const Size(1179, 2556);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final answers = (jsonDecode(File('test/fixtures/search_ranking.json').readAsStringSync()) as Map).cast<String, dynamic>();
+    final backend = FakeBackend()..searchAnswers = answers;
+    await pumpApp(tester, backend);
+
+    /// Each result on screen, top to bottom: 'its conversation | the marked words of its name | of its snippet'.
+    List<String> rows(String q) {
+      final texts = tester.widgetList<Text>(find.byType(Text)).where((text) => text.textSpan != null).toList();
+      List<String> marked(Text text) {
+        final found = <String>[];
+        text.textSpan!.visitChildren((span) {
+          if (span is TextSpan && span.style?.backgroundColor != null) found.add(span.text!);
+          return true;
+        });
+        return found;
+      }
+      final shown = <(double, String, List<String>, List<String>)>[];
+      for (final hit in (answers[q]['results'] as List).cast<Map<String, dynamic>>()) {
+        final title = texts.singleWhere((text) => text.textSpan!.toPlainText() == hit['name']);
+        final message = hit['message'] as Map?;
+        final snippet = message == null ? null : texts.singleWhere((text) => text.textSpan!.toPlainText().endsWith(message['snippet']['text'] as String));
+        shown.add((tester.getTopLeft(find.byWidget(title)).dy, hit['conversationId'] as String, marked(title), snippet == null ? <String>[] : marked(snippet)));
+      }
+      shown.sort((a, b) => a.$1.compareTo(b.$1));
+      return [for (final row in shown) '${row.$2} | ${row.$3.join(' ')} | ${row.$4.join(' ')}'];
+    }
+
+    // The exact name first, then names with the word, then the rest; the backend's order within each.
+    await _search(tester, '登录');
+    final one = rows('登录');
+    expect(one, [
+      'exact | 登录 | ', 'half | 登录 | 登录', 'both | 登录 | ', 'spaced | 登录 | ', 'newer-part | 登录 | ', 'older-part | 登录 | ',
+      'body-new |  | 登录', 'body-old |  | 登录', 'project |  | ',
+    ]);
+    // SEARCH_SHOTS=<dir>: what it looks like, for a person to check.
+    final shots = Platform.environment['SEARCH_SHOTS'];
+    if (shots != null) await screenshot(tester, '$shots/search-one-word.png');
+
+    // Two words: both marked in a name and in a snippet; a name with one of them, found by a message, has that one marked.
+    await tester.enterText(find.byType(TextField), '登录 bug');
+    await settle(tester);
+    expect(rows('登录 bug'), ['spaced | 登录 BUG | ', 'both | Bug 登录 | ', 'body-new |  | 登录 BUG', 'half | 登录 | bug 登录']);
+    if (shots != null) await screenshot(tester, '$shots/search-two-words.png');
+
+    await tester.enterText(find.byType(TextField), '登录 没有这个词');
+    await settle(tester);
+    expect(find.text('没有匹配的对话或消息。'), findsOneWidget);
+    if (shots != null) await screenshot(tester, '$shots/search-none.png');
     await teardown(tester);
   });
 

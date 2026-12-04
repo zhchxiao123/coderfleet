@@ -1,0 +1,252 @@
+{
+  "登录": {
+    "results": [
+      {
+        "conversationId": "exact",
+        "at": "2026-10-01T00:00:00.000Z",
+        "title": {
+          "highlights": [
+            [
+              0,
+              2
+            ]
+          ]
+        },
+        "name": "登录",
+        "projectId": "web"
+      },
+      {
+        "conversationId": "half",
+        "at": "2026-11-03T00:00:00.000Z",
+        "title": {
+          "highlights": [
+            [
+              2,
+              4
+            ]
+          ]
+        },
+        "message": {
+          "turnId": "t4",
+          "role": "user",
+          "hits": 1,
+          "snippet": {
+            "text": "bug 在登录接口",
+            "highlights": [
+              [
+                5,
+                7
+              ]
+            ]
+          }
+        },
+        "name": "修复登录页",
+        "projectId": "web"
+      },
+      {
+        "conversationId": "both",
+        "at": "2026-10-08T00:00:00.000Z",
+        "title": {
+          "highlights": [
+            [
+              4,
+              6
+            ]
+          ]
+        },
+        "name": "Bug：登录页",
+        "projectId": "web"
+      },
+      {
+        "conversationId": "spaced",
+        "at": "2026-10-07T00:00:00.000Z",
+        "title": {
+          "highlights": [
+            [
+              2,
+              4
+            ]
+          ]
+        },
+        "name": "  登录   BUG ",
+        "projectId": "web"
+      },
+      {
+        "conversationId": "newer-part",
+        "at": "2026-10-03T00:00:00.000Z",
+        "title": {
+          "highlights": [
+            [
+              2,
+              4
+            ]
+          ]
+        },
+        "name": "修复登录",
+        "projectId": "web"
+      },
+      {
+        "conversationId": "older-part",
+        "at": "2026-10-02T00:00:00.000Z",
+        "title": {
+          "highlights": [
+            [
+              0,
+              2
+            ]
+          ]
+        },
+        "name": "登录问题",
+        "projectId": "web"
+      },
+      {
+        "conversationId": "body-new",
+        "at": "2026-11-05T00:00:00.000Z",
+        "message": {
+          "turnId": "t3",
+          "role": "user",
+          "hits": 1,
+          "snippet": {
+            "text": "登录失败的 BUG 又出现了",
+            "highlights": [
+              [
+                0,
+                2
+              ]
+            ]
+          }
+        },
+        "name": "其它",
+        "projectId": "web"
+      },
+      {
+        "conversationId": "body-old",
+        "at": "2026-11-02T00:00:00.000Z",
+        "message": {
+          "turnId": "t2",
+          "role": "user",
+          "hits": 1,
+          "snippet": {
+            "text": "登录失败",
+            "highlights": [
+              [
+                0,
+                2
+              ]
+            ]
+          }
+        },
+        "name": "杂项",
+        "projectId": "web"
+      },
+      {
+        "conversationId": "project",
+        "at": "2026-10-09T00:00:00.000Z",
+        "name": "别的",
+        "projectId": "登录服务"
+      }
+    ],
+    "next": ""
+  },
+  "登录 bug": {
+    "results": [
+      {
+        "conversationId": "spaced",
+        "at": "2026-10-07T00:00:00.000Z",
+        "title": {
+          "highlights": [
+            [
+              2,
+              4
+            ],
+            [
+              7,
+              10
+            ]
+          ]
+        },
+        "name": "  登录   BUG ",
+        "projectId": "web"
+      },
+      {
+        "conversationId": "both",
+        "at": "2026-10-08T00:00:00.000Z",
+        "title": {
+          "highlights": [
+            [
+              0,
+              3
+            ],
+            [
+              4,
+              6
+            ]
+          ]
+        },
+        "name": "Bug：登录页",
+        "projectId": "web"
+      },
+      {
+        "conversationId": "body-new",
+        "at": "2026-11-05T00:00:00.000Z",
+        "message": {
+          "turnId": "t3",
+          "role": "user",
+          "hits": 1,
+          "snippet": {
+            "text": "登录失败的 BUG 又出现了",
+            "highlights": [
+              [
+                0,
+                2
+              ],
+              [
+                6,
+                9
+              ]
+            ]
+          }
+        },
+        "name": "其它",
+        "projectId": "web"
+      },
+      {
+        "conversationId": "half",
+        "at": "2026-11-03T00:00:00.000Z",
+        "title": {
+          "highlights": [
+            [
+              2,
+              4
+            ]
+          ]
+        },
+        "message": {
+          "turnId": "t4",
+          "role": "user",
+          "hits": 1,
+          "snippet": {
+            "text": "bug 在登录接口",
+            "highlights": [
+              [
+                0,
+                3
+              ],
+              [
+                5,
+                7
+              ]
+            ]
+          }
+        },
+        "name": "修复登录页",
+        "projectId": "web"
+      }
+    ],
+    "next": ""
+  },
+  "登录 没有这个词": {
+    "results": [],
+    "next": ""
+  }
+}

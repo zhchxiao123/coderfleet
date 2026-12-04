@@ -1871,9 +1871,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return result ?? { etag: since, unchanged: true };
     }],
     // Search (search.ts): conversations whose name or project has every word of ?q=, or with a message that has
-    // them all, the latest first; the desktop and the phone both list exactly this. ?project= one project;
+    // them all: first those named exactly the query, then those whose name has every word, then the rest, the latest
+    // first within each (search.ts titleRank); the desktop and the phone both list exactly this. ?project= one project;
     // ?archived=0 (default) | 1 | all; ?limit= (default 20, at most 50); ?cursor= the `next` of the page before.
-    // Each result names its conversation, with `title` (the name's matches) when the name matches and `message`
+    // Each result names its conversation, with `title` (the words marked in its name) when the name has any and `message`
     // (the latest matching message, the turn to open at) when one does. `indexing` is present while history is
     // still being read, so message matches are incomplete.
     ['GET', /^search$/, async (_request, _params, url) => {

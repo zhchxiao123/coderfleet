@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { SearchIndex, searchWords, snippet, titleMatches } from '../dist/search.js';
+import { SearchIndex, searchWords, snippet, titleMatches, titleRank } from '../dist/search.js';
 import { fakeCodex } from './fakes.mjs';
 import { environment, lastTurn, until } from './helpers.mjs';
 
@@ -227,4 +227,98 @@ test('an index file that is not a database is replaced, and turns that change or
       assert.equal(index.search({ q: '答案', conversations, limit: 20 }).hits[0].message.hits, 1);
     } finally { index.close(); }
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('ranking: the exact name, then names with every word, then the rest, each the latest first; the words marked in names and snippets', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'coderfleet-search-'));
+  try {
+    const turn = (id, conversationId, createdAt, prompt, answer = '好') => ({ id, conversationId, prompt, answer, createdAt, blocks: [], tools: [], status: 'done' });
+    const turns = Object.fromEntries([
+      // Said in November: by time alone, these would all come before the names (changed in October).
+      turn('t1', 'exact', '2026-11-01T00:00:00Z', '这个 bug 修了'),
+      turn('t2', 'body-old', '2026-11-02T00:00:00Z', '登录失败'),
+      turn('t3', 'body-new', '2026-11-05T00:00:00Z', '登录失败的 BUG 又出现了'),
+      turn('t4', 'half', '2026-11-03T00:00:00Z', 'bug 在登录接口'),
+      turn('t5', 'older-part', '2026-11-04T00:00:00Z', '无关'),
+    ].map(item => [item.id, item]));
+    const source = { finishedTurnStamps: () => Object.keys(turns).map(id => ({ id, key: id })), readTurn: id => turns[id] };
+    const conversation = (id, name, updatedAt, projectId = 'web') => ({ id, name, projectId, updatedAt });
+    const conversations = [
+      conversation('exact', '登录', '2026-10-01T00:00:00Z'),
+      conversation('older-part', '登录问题', '2026-10-02T00:00:00Z'),
+      conversation('newer-part', '修复登录', '2026-10-03T00:00:00Z'),
+      conversation('body-old', '杂项', '2026-10-04T00:00:00Z'),
+      conversation('body-new', '其它', '2026-10-05T00:00:00Z'),
+      conversation('half', '修复登录页', '2026-10-06T00:00:00Z'),
+      conversation('spaced', '  登录   BUG ', '2026-10-07T00:00:00Z'),
+      conversation('both', 'Bug：登录页', '2026-10-08T00:00:00Z'),
+      conversation('project', '别的', '2026-10-09T00:00:00Z', '登录服务'),
+    ];
+    const index = await SearchIndex.open(directory, source);
+    try {
+      index.drain();
+      const search = (q, extra = {}) => index.search({ q, conversations, limit: 20, ...extra });
+      const ids = result => result.hits.map(hit => hit.conversationId);
+      const names = new Map(conversations.map(item => [item.id, item.name]));
+      const titleMarks = hit => marks(names.get(hit.conversationId), hit.title?.highlights ?? []);
+      const snippetMarks = hit => (hit.message ? marks(hit.message.snippet.text, hit.message.snippet.highlights) : []);
+
+      // One word: 登录 exactly, then names with it, then the project and messages; within each the latest first, as
+      // before (half's message, said in November, is later than the other names' changes).
+      const one = search('登录');
+      assert.deepEqual(ids(one), ['exact', 'half', 'both', 'spaced', 'newer-part', 'older-part', 'body-new', 'body-old', 'project']);
+      const byId = new Map(one.hits.map(hit => [hit.conversationId, hit]));
+      assert.deepEqual(titleMarks(byId.get('exact')), ['登录']);
+      assert.deepEqual(titleMarks(byId.get('half')), ['登录']);
+      assert.equal(byId.get('body-old').title, undefined, 'a name without the word has nothing marked');
+      assert.deepEqual(snippetMarks(byId.get('body-new')), ['登录']);
+      assert.equal(byId.get('project').title, undefined);
+
+      // Two words, any case and spacing: the name that is the query (blanks aside), then a name with both in another
+      // order, then messages with both; a name with one word and a message with the other is not a match (unchanged).
+      const two = search('登录 bug');
+      assert.deepEqual(ids(two), ['spaced', 'both', 'body-new', 'half']);
+      const twoById = new Map(two.hits.map(hit => [hit.conversationId, hit]));
+      assert.deepEqual(titleMarks(twoById.get('spaced')), ['登录', 'BUG']);
+      assert.deepEqual(titleMarks(twoById.get('both')), ['Bug', '登录']);
+      // Found by a message, its name still shows the word it has, and the snippet both.
+      assert.deepEqual(titleMarks(twoById.get('half')), ['登录']);
+      assert.deepEqual(snippetMarks(twoById.get('half')), ['bug', '登录']);
+      assert.deepEqual(snippetMarks(twoById.get('body-new')), ['登录', 'BUG']);
+      assert.ok(!ids(two).includes('exact'), 'the words split between name and message do not match');
+
+      // No result.
+      assert.deepEqual(ids(search('登录 没有这个词')), []);
+
+      // Paging goes through the ranks in the same order, nothing twice, nothing left out.
+      const pages = [];
+      for (let cursor, page; !page || page.next; cursor = page.next) {
+        page = search('登录', { limit: 2, ...(cursor ? { cursor } : {}) });
+        pages.push(...ids(page));
+      }
+      assert.deepEqual(pages, ids(one));
+
+      // What GET search answers for these (search plus each conversation's name and project): the desktop's and the
+      // phone's tests show exactly this (mobile/test/fixtures/search_ranking.json; UPDATE_FIXTURES=1 writes it).
+      const answers = Object.fromEntries(['登录', '登录 bug', '登录 没有这个词'].map(q => {
+        const result = search(q);
+        const byId = new Map(conversations.map(item => [item.id, item]));
+        return [q, { results: result.hits.map(hit => ({ ...hit, name: byId.get(hit.conversationId).name, projectId: byId.get(hit.conversationId).projectId })), next: result.next }];
+      }));
+      const fixture = new URL('../../mobile/test/fixtures/search_ranking.json', import.meta.url);
+      if (process.env.UPDATE_FIXTURES) writeFileSync(fixture, JSON.stringify(answers, null, 2) + '\n');
+      assert.deepEqual(JSON.parse(readFileSync(fixture, 'utf8')), answers, 'the clients\' fixture is what the backend answers now');
+    } finally { index.close(); }
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('titleRank', () => {
+  const rank = (name, q) => titleRank(name, searchWords(q));
+  assert.equal(rank('登录', '登录'), 0);
+  assert.equal(rank('登录', ' 登录  登录 '), 0, 'a word said twice is one word');
+  assert.equal(rank(' Login   Bug', 'login BUG'), 0);
+  assert.equal(rank('Bug login', 'login bug'), 1);
+  assert.equal(rank('登录问题', '登录'), 1);
+  assert.equal(rank('登录', '登录 bug'), 2);
+  assert.equal(rank('别的', '登录'), 2);
 });

@@ -343,6 +343,35 @@ test('a search shows only the backend\'s results, in its order: names and messag
   assert.equal(section(sidebar.list(''), 'results'), undefined);
 });
 
+test('ranked results as the backend answers them (mobile/test/fixtures/search_ranking.json): its order, the words marked in names and snippets, two words, none', async () => {
+  const answers = JSON.parse(readFileSync(new URL('../../mobile/test/fixtures/search_ranking.json', import.meta.url), 'utf8'));
+  const { sidebar } = load({ get: async path => answers[new URLSearchParams(path.slice('search?'.length)).get('q')] });
+  const shown = async q => {
+    sidebar.searchMessages(q);
+    await settle();
+    const list = sidebar.list(q);
+    return { list, rows: list.all('message-hit').map(row => ({ id: row.dataset.id, title: marks(row.one('title')), snippet: row.one('snippet') ? marks(row.one('snippet')) : [] })) };
+  };
+  // The exact name first, then names with the word, then the rest; the backend's order within each.
+  const one = await shown('登录');
+  assert.deepEqual(one.rows.map(row => row.id), ['exact', 'half', 'both', 'spaced', 'newer-part', 'older-part', 'body-new', 'body-old', 'project']);
+  const byId = new Map(one.rows.map(row => [row.id, row]));
+  assert.deepEqual(byId.get('exact').title, ['登录']);
+  assert.deepEqual(byId.get('half').title, ['登录']);
+  assert.deepEqual(byId.get('body-new'), { id: 'body-new', title: [], snippet: ['登录'] });
+  // Two words: both marked in a name and in a snippet; a name with one of them, found by a message, has that one marked.
+  const two = await shown('登录 bug');
+  assert.deepEqual(two.rows, [
+    { id: 'spaced', title: ['登录', 'BUG'], snippet: [] },
+    { id: 'both', title: ['Bug', '登录'], snippet: [] },
+    { id: 'body-new', title: [], snippet: ['登录', 'BUG'] },
+    { id: 'half', title: ['登录'], snippet: ['bug', '登录'] },
+  ]);
+  const none = await shown('登录 没有这个词');
+  assert.deepEqual(none.rows, []);
+  assert.ok(none.list.textContent.includes('没有匹配的对话或消息。'));
+});
+
 test('a search keeps to the chosen project, and 含已归档 asks for the archived ones too', async () => {
   const storage = { 'cf.sidebar.project:b1': JSON.stringify('dsh') };
   const { sidebar, calls } = load({ storage, get: async () => ({ results: [], next: '' }) });
