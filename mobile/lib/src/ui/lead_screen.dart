@@ -441,8 +441,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       // Waiting cards are available from 等你 in the app bar.
       // A card still waiting is a line here where it came up (its card opens from that line, or from 等你), so the last line
       // about a conversation is how it stands now.
-      ..._thread(shown),
-      if (view.draft.isNotEmpty) Answer(key: const ValueKey('draft'), text: view.draft, onConversation: openConversation),
+      // Its answer as it is being written ends the thread, with the tasks this run sent out already under it (as they will be once it is kept).
+      ..._thread(shown, draft: view.draft, liveRun: view.liveRun),
       if (status != null) _Working(key: const ValueKey('working'), text: status),
     ].reversed.toList();
     // While the keyboard is up, the followed list is its one line, so the box with its button stays whole above the keyboard;
@@ -500,7 +500,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       ? const _Flow(from: _lead, to: _you)
       : _Flow(from: item.conversation, fromColour: _colour(item.projectId), to: _lead, arrow: both ? '⇄' : '→');
 
-  Widget _item(LeadItem item) {
+  /// [cards]: under a reply, the tasks the same run sent out (their blocks, between its words and its time).
+  Widget _item(LeadItem item, {List<LeadItem> cards = const []}) {
     final key = ValueKey(item.id);
     return switch (item.type) {
       // The user's time is a line under the bubble, on their side (as in a conversation).
@@ -509,6 +510,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       'lead' => _LeadMark(key: key, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const _Flow(from: _lead, to: _you),
           WholeMessage(text: item.text, child: Answer(text: item.text, onConversation: openConversation)),
+          for (final card in cards) _item(card),
           // Its time, then the button that copies its words whole (as under a conversation's answer).
           Row(children: [
             if (item.at case final at?) MessageTime(at),
@@ -548,7 +550,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   }
 
   /// The thread's rows: a line that leaves nothing to the user and cannot be taken back is folded with the ones next to it into a sentence.
-  List<Widget> _thread(List<LeadItem> shown) {
+  List<Widget> _thread(List<LeadItem> shown, {String draft = '', String? liveRun}) {
     // An answer 领航 passed on is a row of its own at the time it was given (right under the card when that time was not kept);
     // the user's own answer is on the card's line.
     final items = <(LeadItem, bool)>[for (final item in shown) (item, false)];
@@ -563,11 +565,37 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     }
     bool quiet((LeadItem, bool) entry) => !entry.$2 && (_settled(entry.$1) || _elsewhere(entry.$1));
     final rows = <Widget>[];
+    // The answer being written, with the cards under it: one row at the end of the thread.
+    Widget writing(List<LeadItem> cards) => Column(key: const ValueKey('draft'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Answer(text: draft, onConversation: openConversation),
+          for (final card in cards) _item(card),
+        ]);
+    var drafted = false;
     for (var index = 0; index < items.length; index++) {
       final item = items[index].$1;
       if (items[index].$2) {
         rows.add(_answered(item));
         continue;
+      }
+      // Tasks 领航 sent out go under the reply of the same run, the way it reads once over: its words first, then what it did.
+      // The reply still being written is that reply already, so nothing moves when it is kept.
+      if (item.type == 'did' && item.action == 'start' && item.run.isNotEmpty) {
+        var look = index;
+        while (look < items.length && !items[look].$2 && items[look].$1.type == 'did' && items[look].$1.action == 'start' && items[look].$1.run == item.run) {
+          look++;
+        }
+        final cards = [for (final entry in items.sublist(index, look)) entry.$1];
+        if (look < items.length && !items[look].$2 && items[look].$1.type == 'lead' && items[look].$1.run == item.run) {
+          rows.add(_item(items[look].$1, cards: cards));
+          index = look;
+          continue;
+        }
+        if (look == items.length && draft.isNotEmpty && liveRun == item.run) {
+          rows.add(writing(cards));
+          drafted = true;
+          index = look;
+          continue;
+        }
       }
       if (!quiet(items[index])) {
         rows.add(_item(item));
@@ -617,6 +645,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         ),
       ]));
     }
+    if (draft.isNotEmpty && !drafted) rows.add(writing(const []));
     return rows;
   }
 

@@ -1223,8 +1223,11 @@ test('what 领航 writes to the user shows as it comes, and what it is looking a
     assert.equal(writing.body.step, '');
     const [said] = await until(() => items('lead'), value => value.length === 1, 'answer');
     assert.equal(said.text, answer);
+    // The answer being written names its run: the lines that run writes (this reply, a task sent out) carry the same id, so the page puts them under it.
+    assert.equal(typeof writing.body.liveRun, 'string');
+    assert.equal(said.run, writing.body.liveRun);
     const after = (await env.get('lead')).body;
-    assert.deepEqual([after.draft, after.step, after.working], ['', '', null]);
+    assert.deepEqual([after.draft, after.step, after.working, after.liveRun], ['', '', null, null]);
   } finally { await close(); }
 });
 
