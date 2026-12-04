@@ -32,10 +32,12 @@ function load(zone = 'Asia/Shanghai', now = '2026-12-01T06:00:00Z', navigator = 
   const window = { coderFleet: {} };
   const context = {
     window, document, Element, Node, navigator, setTimeout, clearTimeout, Intl, Date: FixedDate,
-    localStorage: { getItem: key => key === 'cf.timeZone' ? zone : null, setItem() {}, removeItem() {} },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
   };
   runInNewContext(readFileSync(new URL('../ui/js/core.js', import.meta.url), 'utf8'), context);
   const CF = window.CF;
+  // The workspace's time zone, as the backend reports it.
+  CF.state.overview = { timeZone: { zone } };
   CF.markdown = text => CF.h('div.md', text);
   runInNewContext(readFileSync(new URL('../ui/js/chat.js', import.meta.url), 'utf8'), context);
   return CF;
@@ -154,4 +156,19 @@ test('the slash command list: names starting with what is typed come first, then
   assert.deepEqual(names('Re'), ['code-review', 'security-review']);
   assert.deepEqual(names('con'), ['context']);
   assert.deepEqual(names('zzz'), []);
+});
+
+test('every time reads on the workspace\'s clock: 定时\'s near times and calendar parts follow the zone the backend reports', () => {
+  // 2026-12-01 06:00 UTC: Tuesday 14:00 in Shanghai, still Tuesday 01:00 in New York.
+  const shanghai = load('Asia/Shanghai', '2026-12-01T06:00:00Z');
+  assert.equal(shanghai.nearTime('2026-12-02T01:00:00Z'), '明天 09:00');
+  assert.equal(shanghai.nearTime('2026-12-01T01:00:00Z'), '今天 09:00');
+  assert.equal(shanghai.nearTime('2026-12-04T01:00:00Z'), '周五 09:00');
+  assert.equal(shanghai.nearTime('2026-12-20T01:00:00Z'), '12-20 09:00');
+  const newYork = load('America/New_York', '2026-12-01T06:00:00Z');
+  assert.equal(newYork.nearTime('2026-12-01T14:00:00Z'), '今天 09:00');
+  assert.equal(newYork.nearTime('2026-11-30T14:00:00Z'), '昨天 09:00');
+  assert.deepEqual({ ...newYork.zonedParts('2026-12-01T03:00:00Z') }, { year: 2026, month: 11, day: 30, weekday: 1, time: '22:00' });
+  assert.equal(newYork.zonedParts(''), null);
+  assert.equal(newYork.timeZone.current(), 'America/New_York');
 });

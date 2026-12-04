@@ -214,6 +214,7 @@ class ConversationFeed extends Feed {
     // Project states (container running or not) change rarely; refresh them at most every 20 s.
     if (currentTime().difference(_projectsAt) > const Duration(seconds: 20)) {
       projects = await client.projects();
+      setWorkspaceZone(await client.timeZone());
       _projectsAt = currentTime();
       if (loaded) notifyListeners();
     }
@@ -256,6 +257,7 @@ class ConversationFeed extends Feed {
 
   Future<void> refreshProjects() async {
     projects = await client.projects();
+    setWorkspaceZone(await client.timeZone());
     _projectsAt = currentTime();
     notifyListeners();
   }

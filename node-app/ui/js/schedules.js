@@ -13,20 +13,8 @@
   let host = null;
   let seen = '';
 
-  const two = value => String(value).padStart(2, '0');
-  /** A time on the backend's clock: 今天 09:00 · 明天 09:00 · 周三 03:00 · 12-01 09:00. */
-  const when = iso => {
-    const date = new Date(iso);
-    if (!Number.isFinite(date.getTime())) return '';
-    const start = new Date(); start.setHours(0, 0, 0, 0);
-    const days = Math.floor((new Date(date.getFullYear(), date.getMonth(), date.getDate()) - start) / 86_400_000);
-    const time = two(date.getHours()) + ':' + two(date.getMinutes());
-    if (days === 0) return '今天 ' + time;
-    if (days === 1) return '明天 ' + time;
-    if (days === -1) return '昨天 ' + time;
-    if (days > 1 && days < 7) return '周' + '日一二三四五六'[date.getDay()] + ' ' + time;
-    return two(date.getMonth() + 1) + '-' + two(date.getDate()) + ' ' + time;
-  };
+  /** 今天 09:00 · 明天 09:00 · 周三 03:00 · 12-01 09:00, in the workspace's time zone (定时 runs by it). */
+  const when = CF.nearTime;
   const projectName = id => CF.state.projects.find(project => project.id === id)?.name || id;
   const open = run => CF.app.go({ name: 'chat', conversationId: run.conversationId, projectId: CF.findConversation(run.conversationId)?.projectId });
 
@@ -201,7 +189,7 @@
           h('div.schedule-examples', EXAMPLES.map(example => h('button.btn.small', { on: { click: () => edit(null, example) } }, example.text))),
           h('div', { style: 'margin-top:18px' }, h('button.btn.primary', { on: { click: () => edit() } }, CF.icon('plus', 14), '新建定时'))));
     host.replaceChildren(h('div.page-inner',
-      h('div.page-head', h('div', h('h1', '定时'), h('p', '到点自己开一个新对话去做。每次运行都在左边的对话列表里。')), items?.length ? create : null),
+      h('div.page-head', h('div', h('h1', '定时'), h('p', '到点自己开一个新对话去做，时间按 ' + CF.timeZone.current() + '（在「通用 → 显示」里改）。每次运行都在左边的对话列表里。')), items?.length ? create : null),
       body));
   }
 

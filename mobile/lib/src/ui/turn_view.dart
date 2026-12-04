@@ -205,7 +205,7 @@ String translateError(String raw) {
 
 /// Today: 14:05; this year: 11月3日 14:05; older: 2025年11月3日.
 String shortTime(DateTime time, {DateTime? now}) {
-  final local = time.toLocal(), today = (now ?? currentTime()).toLocal();
+  final local = wallTime(time), today = wallTime(now ?? currentTime());
   String two(int value) => value.toString().padLeft(2, '0');
   final hhmm = '${two(local.hour)}:${two(local.minute)}';
   if (local.year == today.year && local.month == today.month && local.day == today.day) return hhmm;

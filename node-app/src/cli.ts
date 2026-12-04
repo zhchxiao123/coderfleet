@@ -21,6 +21,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { ruleFromWords } from './schedules.js';
+import { shortZonedTime, systemTimeZone } from './timezone.js';
 import { serve } from './server.js';
 import { atomicJSON, message, readConfig } from './state.js';
 import { VERSION } from './version.js';
@@ -106,11 +107,19 @@ async function jobCommand(verb: string | undefined, args: string[]): Promise<voi
 interface RunView { at: string; result: string; conversationId?: string; note?: string; manual?: boolean; gone?: boolean; name?: string; status?: string; error?: string; job?: string }
 interface ScheduleView { id: string; projectId: string; prompt: string; label: string; job: boolean; enabled: boolean; nextAt: string; busy: boolean; last: RunView | null; runs?: RunView[] }
 
-const stamp = (iso: string): string => {
-  const date = new Date(iso);
-  const two = (value: number): string => String(value).padStart(2, '0');
-  return Number.isFinite(date.getTime()) ? two(date.getMonth() + 1) + '-' + two(date.getDate()) + ' ' + two(date.getHours()) + ':' + two(date.getMinutes()) : '';
-};
+/** The workspace's time zone, as the backend reports it: the command line shows times in it, like the Apps. */
+let zone = 'UTC';
+/** The backend's zone; when it has none to give (a zone config.conf names that nobody knows, or a backend too old to say), this computer's, said on stderr. */
+async function workspaceZone(): Promise<string> {
+  let view: { zone?: string; problem?: string };
+  try { view = await call<{ zone?: string; problem?: string }>('GET', 'time-zone'); }
+  catch (error) { view = { problem: '后端没有报时区（' + message(error) + '）' }; }
+  if (view.zone) return view.zone;
+  const local = systemTimeZone();
+  console.error((view.problem || '后端没有报时区') + '；下面的时间按这台电脑的时区 ' + local + ' 显示');
+  return local;
+}
+const stamp = (iso: string): string => shortZonedTime(new Date(iso), zone);
 function scheduleLine(item: ScheduleView): string {
   return [item.id, item.enabled ? '开' : '关', item.projectId, item.label + (item.job ? ' · 独立分支' : ''), item.enabled ? '下次 ' + stamp(item.nextAt) : '已停用',
     item.prompt.replace(/\s+/g, ' ').slice(0, 60)].join('  ');
@@ -132,6 +141,7 @@ const SCHEDULE_USAGE = 'Usage: coderfleet-backend schedule list | show <id> | ad
 
 async function scheduleCommand(verb: string | undefined, args: string[]): Promise<void> {
   const [id, field, ...rest] = args;
+  if (verb && ['list', 'show', 'add', 'edit', 'on', 'off'].includes(verb)) zone = await workspaceZone();
   if (verb === 'list') {
     const list = await call<ScheduleView[]>('GET', 'schedules');
     console.log(list.length ? list.map(scheduleLine).join('\n') : '没有定时');

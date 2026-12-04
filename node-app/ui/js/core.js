@@ -826,17 +826,20 @@
   };
 
   /**
-   * The time zone times are shown in: this App's setting, or the system's.
-   * Kept on this computer (like the window layout); the containers' own zone is
-   * CONTAINER_TIMEZONE in the workspace settings.
+   * The workspace's one time zone (node-app/src/timezone.ts), as the backend reports it in `overview.timeZone`:
+   * CONTAINER_TIMEZONE, else the backend machine's own. Every time on every page is shown in it; 定时 runs by it and
+   * the containers' TZ is it. Until the backend has answered, or when config.conf names a zone it does not know
+   * (`problem`, shown in 设置), times read in this computer's zone.
    */
   CF.timeZone = {
-    system: () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-    chosen: () => { try { return localStorage.getItem('cf.timeZone') || ''; } catch { return ''; } },
-    current: () => CF.timeZone.chosen() || CF.timeZone.system(),
-    set(zone) {
-      if (zone) new Intl.DateTimeFormat('en', { timeZone: zone }); // throws on an unknown zone
-      try { zone ? localStorage.setItem('cf.timeZone', zone) : localStorage.removeItem('cf.timeZone'); } catch { /* storage unavailable */ }
+    /** This computer's zone (the App's, not the backend's). */
+    local: () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    view: () => CF.state.overview?.timeZone ?? null,
+    current: () => CF.timeZone.view()?.zone || CF.timeZone.local(),
+    /** '' = the backend machine's own; the containers take it at their next restart. */
+    async set(zone) {
+      await CF.api('PUT', 'settings', { CONTAINER_TIMEZONE: zone });
+      await CF.app.refreshOverview();
     },
     all: () => { try { return Intl.supportedValuesOf('timeZone'); } catch { return ['UTC', 'Asia/Shanghai', 'America/Los_Angeles', 'America/New_York', 'Europe/London']; } },
     /** "UTC+8" for a zone at the current moment. */
@@ -845,7 +848,9 @@
       return (part?.value || 'GMT').replace('GMT', 'UTC');
     },
   };
-  /** Calendar parts of a moment in the chosen time zone. */
+  // The App's own display zone (before it was the workspace's): no longer read.
+  try { localStorage.removeItem('cf.timeZone'); } catch { /* storage unavailable */ }
+  /** Calendar parts of a moment in the workspace's time zone. */
   const zoned = date => {
     const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
       timeZone: CF.timeZone.current(), year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, weekday: 'short',
@@ -860,6 +865,22 @@
   CF.daysAgo = iso => {
     const date = new Date(iso);
     return Number.isFinite(date.getTime()) ? calendarDays(zoned(date), zoned(new Date())) : Infinity;
+  };
+  /** Calendar parts of a moment in the workspace's zone: { year, month, day, weekday, time }; null for no time. */
+  CF.zonedParts = iso => {
+    const date = new Date(iso);
+    return iso && Number.isFinite(date.getTime()) ? zoned(date) : null;
+  };
+  /** A time near now, past or coming (定时): 今天 09:00 · 明天 09:00 · 昨天 09:00 · 周三 03:00 (within the week ahead) · 12-01 09:00. */
+  CF.nearTime = iso => {
+    const then = CF.zonedParts(iso);
+    if (!then) return '';
+    const days = -calendarDays(then, zoned(new Date()));
+    if (days === 0) return '今天 ' + then.time;
+    if (days === 1) return '明天 ' + then.time;
+    if (days === -1) return '昨天 ' + then.time;
+    if (days > 1 && days < 7) return '周' + '日一二三四五六'[then.weekday] + ' ' + then.time;
+    return String(then.month).padStart(2, '0') + '-' + String(then.day).padStart(2, '0') + ' ' + then.time;
   };
   /** Compact time for lists, like mainstream chat apps: 14:32 · 昨天 · 周一 · 11月3日 · 2025/11/3. */
   CF.shortTime = iso => {

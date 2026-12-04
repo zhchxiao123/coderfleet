@@ -9,8 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { gzip } from 'node:zlib';
 import { ACCOUNT_TYPES, accountType } from './accounts.js';
 import {
-  addAccount, addProject, envKeys, migrateSystemModel, modelFor, readModels, removeModel, saveModel, setModelUse, MODEL_USES, SECRET_PLACEHOLDER, type ModelUse, initWorkspace, readSettings, readWorkspace, removeAccount, setProjectActive, updateEnv, writeSettings, WorkspaceError, type Account, type WorkspaceProject, projectAs, setProjectAccounts, readProjectEnv, writeProjectEnv, projectHelperAccess, projectMountSpecs, setProjectHelper, setProjectMounts, defaultProjectImage, projectImage, readProjectDockerfile, setProjectImage, writeProjectDockerfile,
+  addAccount, addProject, envKeys, migrateSystemModel, modelFor, readModels, removeModel, saveModel, setModelUse, MODEL_USES, SECRET_PLACEHOLDER, type ModelUse, initWorkspace, readSettings, readWorkspace, loadConfig, workspaceTimeZone, removeAccount, setProjectActive, updateEnv, writeSettings, WorkspaceError, type Account, type WorkspaceProject, projectAs, setProjectAccounts, readProjectEnv, writeProjectEnv, projectHelperAccess, projectMountSpecs, setProjectHelper, setProjectMounts, defaultProjectImage, projectImage, readProjectDockerfile, setProjectImage, writeProjectDockerfile,
 } from './conf.js';
+import { systemTimeZone } from './timezone.js';
 import { projectMounts } from './compose.js';
 import { assertContainer, codexModels, containerPath, models, shellText } from './docker.js';
 import { Devices, FailedAuth, type Device, type DeviceAccess } from './devices.js';
@@ -167,7 +168,7 @@ type Handler = (request: IncomingMessage, params: string[], url: URL) => Promise
  * backend's main token, which stays on the computer.
  */
 const DEVICE_ROUTES: readonly [string, RegExp][] = [
-  ['GET', /^health$/], ['GET', /^device$/], ['GET', /^projects$/], ['GET', /^projects\/[\w.-]+\/(models|commands)$/],
+  ['GET', /^health$/], ['GET', /^device$/], ['GET', /^time-zone$/], ['GET', /^projects$/], ['GET', /^projects\/[\w.-]+\/(models|commands)$/],
   ['GET', /^conversations$/], ['GET', /^conversations\/changes$/], ['GET', /^search$/], ['POST', /^conversations$/], ['PUT', /^conversations\/[\w-]+$/],
   ['GET', /^conversations\/[\w-]+\/(turns|changes|follow-ups)$/], ['POST', /^conversations\/[\w-]+\/(turns|fork)$/],
   ['DELETE', /^conversations\/[\w-]+\/follow-ups\/[\w-]+$/],
@@ -330,7 +331,15 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const slashCommands = new SlashCommands(config.stateDirectory);
   runner.onCommands = (turn, commands) => { if (turn.account) slashCommands.save(turn.account, turn.projectId, commands); };
   const jobs = new Jobs(config.stateDirectory, config.dockerPath);
-  const schedules = new Schedules(config.stateDirectory);
+  /** The workspace's one time zone (timezone.ts): 定时's clock, and the zone the Apps and the command line show times in. */
+  const timeZone = (): string => workspaceTimeZone(loadConfig(workspace));
+  /** What the Apps are told: the zone, the backend machine's own, and whether config.conf names one; `problem` when that name is unknown. */
+  const timeZoneView = (): Record<string, string> => {
+    const chosen = (loadConfig(workspace).CONTAINER_TIMEZONE ?? '').trim();
+    try { return { zone: timeZone(), system: systemTimeZone(), chosen }; }
+    catch (error) { return { zone: '', system: systemTimeZone(), chosen, problem: message(error) }; }
+  };
+  const schedules = new Schedules(config.stateDirectory, timeZone);
   const taskboard = new TaskBoard(config.stateDirectory);
   schedules.recover();
   /** The conversation list (desktop and phone change feed). `latest`, when given, receives each conversation's newest turn. */
@@ -1546,8 +1555,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         python: python.value ?? null,
         accountTypes: Object.values(ACCOUNT_TYPES).map(({ id, label, envAuth, envHint, chat, machineHelper }) => ({ id, label, envAuth, envHint, chat, machineHelper })),
         operations: lifecycle.recent(),
+        timeZone: timeZoneView(),
       };
     }],
+    // The workspace's time zone, for the phone and the command line as for the App (`overview.timeZone`).
+    ['GET', /^time-zone$/, async () => timeZoneView()],
     // Translation through the model chosen for it (models.conf), cached like the Python service.
     ['GET', /^system-llm$/, async () => {
       const llm = systemLLM(workspace, 'translate');
@@ -2054,7 +2066,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     ['POST', /^schedules\/preview$/, async request => {
       const { rule } = scheduleInput({ rule: (await body(request)).rule });
       if (!rule) throw new HttpError(400, '不认识的时间规则');
-      return { label: ruleLabel(rule), nextAt: nextAfter(rule, new Date()).toISOString() };
+      return { label: ruleLabel(rule), nextAt: nextAfter(rule, new Date(), timeZone()).toISOString() };
     }],
     ['POST', /^schedules$/, async request => {
       const input = scheduleInput(await body(request));

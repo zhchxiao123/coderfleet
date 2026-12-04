@@ -8,7 +8,7 @@ import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { accountType } from './accounts.js';
-import { ensureBindMountDir, expandHome, loadConfig, parseConf, truthy, WorkspaceError, type ConfRecord } from './conf.js';
+import { ensureBindMountDir, expandHome, loadConfig, parseConf, truthy, WorkspaceError, workspaceTimeZone, type ConfRecord } from './conf.js';
 
 type Json = Record<string, unknown>;
 
@@ -19,13 +19,6 @@ export function imageName(config: ConfRecord): string {
 /** The relay's (gost's) image: what docker-compose.yml runs and what 设置 → 高级 → Relay downloads. */
 export const DEFAULT_RELAY_IMAGE = 'gogost/gost:3';
 export function relayImage(config: ConfRecord): string { return config.RELAY_IMAGE || DEFAULT_RELAY_IMAGE; }
-
-function containerTimezone(config: ConfRecord): string {
-  const value = (config.CONTAINER_TIMEZONE ?? 'Asia/Shanghai').trim() || 'Asia/Shanghai';
-  try { new Intl.DateTimeFormat('en', { timeZone: value }); }
-  catch { throw new WorkspaceError('无效的容器时区 ' + value); }
-  return value;
-}
 
 function gostConfig(relayPort: string, dnsPort: string, dnsUpstream: string, upstreamHost: string, upstreamPort: string,
   bypass: string[], bridgePort: string, bridgeTarget: string, helperPort: string, helperTarget: string): Json {
@@ -168,7 +161,7 @@ export async function generateCompose(workspace: string, dockerPath = 'docker'):
   const serverPort = config.CODERFLEET_PORT || '8765';
   const ideProxyImage = config.IDE_PROXY_IMAGE || 'alpine/socat:latest';
   const platform = config.BUILD_PLATFORM || 'linux/amd64';
-  const timezone = containerTimezone(config);
+  const timezone = workspaceTimeZone(config);
   const proxyMode = config.PROXY_MODE || 'host';
   const xrayIp = config.XRAY_IP || '172.21.0.3';
   const xrayPort = config.XRAY_LISTEN_PORT || '10809';

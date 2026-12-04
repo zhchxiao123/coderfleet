@@ -1289,7 +1289,7 @@ test('every message of the thread says its own time: multi-line left-side messag
   assert.deepEqual(said(none), []);
 });
 
-test('a message\'s time reads as the phone App stamps messages, in the time zone the App is set to; it is never cut or wrapped', () => {
+test('a message\'s time reads as the phone App stamps messages, in the workspace\'s time zone; it is never cut or wrapped', () => {
   const load = (zone, now) => {
     const NOW = Date.parse(now);
     class FixedDate extends Date { constructor(...args) { super(...(args.length ? args : [NOW])); } static now() { return NOW; } }
@@ -1297,7 +1297,8 @@ test('a message\'s time reads as the phone App stamps messages, in the time zone
     const fake = { createElement: () => ({ style: {}, classList: { add() {} }, setAttribute() {}, append() {}, addEventListener() {} }), createTextNode: () => ({}) };
     runInNewContext(readFileSync(new URL('../ui/js/core.js', import.meta.url), 'utf8'),
       { window, document: fake, Element: Object, Node: Object, navigator: {}, setTimeout, clearTimeout, Intl, Date: FixedDate,
-        localStorage: { getItem: key => key === 'cf.timeZone' ? zone : null, setItem() {}, removeItem() {} } });
+        localStorage: { getItem: () => null, setItem() {}, removeItem() {} } });
+    window.CF.state.overview = { timeZone: { zone } };
     return window.CF;
   };
   // 2026-11-30 09:30 in Shanghai.

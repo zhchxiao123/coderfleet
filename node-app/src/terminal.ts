@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { accountType } from './accounts.js';
 import { imageName } from './compose.js';
-import { ensureBindMountDir, loadConfig, readWorkspace, WorkspaceError, type Account } from './conf.js';
+import { ensureBindMountDir, loadConfig, readWorkspace, WorkspaceError, workspaceTimeZone, type Account } from './conf.js';
 import { accountMounted } from './docker.js';
 import { join } from 'node:path';
 
@@ -157,7 +157,7 @@ export class Terminals {
     const env = {
       HTTP_PROXY: proxyUrl, HTTPS_PROXY: proxyUrl, http_proxy: proxyUrl, https_proxy: proxyUrl, ALL_PROXY: proxyUrl, all_proxy: proxyUrl,
       NO_PROXY: 'localhost,127.0.0.1', no_proxy: 'localhost,127.0.0.1', CODEX_HOME: '/home/byclaw/.codex', CLAUDE_CONFIG_DIR: '/home/byclaw/.claude',
-      TZ: config.CONTAINER_TIMEZONE || 'Asia/Shanghai', CODERFLEET_ACCOUNT_NAME: account.name, CODERFLEET_ACCOUNT_TYPE: account.type,
+      TZ: workspaceTimeZone(config), CODERFLEET_ACCOUNT_NAME: account.name, CODERFLEET_ACCOUNT_TYPE: account.type,
       CODERFLEET_RELAY_IP: config.PROXY_HOST || 'host.docker.internal', CODERFLEET_RELAY_PORT: config.PROXY_HTTP_PORT || '7890', ...spec.envVars,
     };
     const args = ['run', '--rm', '-i', '--name', name, '--platform', config.BUILD_PLATFORM || 'linux/amd64',
