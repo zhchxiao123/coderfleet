@@ -1766,12 +1766,13 @@ export class Lead {
         if (call.name === 'answer_card') {
           const card = this.open.get(text(input.card));
           const answer = text(input.answer);
+          // Archived: the card stays as it was, whatever 领航 would answer (我去看 too, which would close it), until the user restores
+          // the conversation. The user still deals with it in the conversation itself, or on the card.
+          if (card && this.host.archived?.().has(card.conversationId)) throw new LeadError('这张卡片的对话已归档，卡片原样留着；用户取消归档后再处理');
           // 我去看 sends nothing; a card already answered is refused as it was.
           if (!card || answer.trim() === MINE) { await this.answerAsk(text(input.card), { answer, attachments: handed(input.attachments) }, 'lead'); return true; }
           if (card.kind === 'recheck') throw new LeadError('这张卡片要用户自己去对话里看一眼，再点「' + MINE + '」');
           if (card.kind === 'project') throw new LeadError('建项目的卡片要用户本人在卡片上点「' + CREATE + '」，你不能替用户点');
-          // Archived: the card stays as it was until the user restores the conversation.
-          if (this.host.archived?.().has(card.conversationId)) throw new LeadError('这张卡片的对话已归档，卡片原样留着；用户取消归档后再处理');
           free(card.conversationId);
           await this.carry(origin, 'card', { conversationId: card.conversationId, conversation: card.conversation, projectId: card.projectId, turnId: card.turnId, card: card.id, said: answer },
             () => this.answerAsk(card.id, { answer, attachments: handed(input.attachments) }, 'lead'));

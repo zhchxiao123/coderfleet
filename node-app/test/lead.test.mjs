@@ -610,6 +610,8 @@ test('an archived conversation\'s card leaves 等你 untouched, and comes back o
   const { llm, env, talk, items, close } = await setup((prompt, results) => {
     if (/这一轮结束了/.test(event(prompt))) return [['nothing', {}]];
     // Told to approve everything while one is archived: 领航 is told not to, and refused when it tries anyway.
+    // 我去看 on it is refused the same way: it would close the card.
+    if (/## 用户刚对你说\n那张我去看/.test(prompt)) return results ? '没办成：' + results.join() : [['answer_card', { card: /卡片 (\w+)，还没回，但那个对话已归档/.exec(prompt)[1], answer: '我去看', attachments: [] }]];
     if (/## 用户刚对你说\n都批准/.test(prompt)) return results ? '没办成：' + results.join() : [['answer_card', { card: /卡片 (\w+)，还没回，但那个对话已归档/.exec(prompt)[1], answer: '批准', attachments: [] }]];
     return '说不好';
   });
@@ -646,6 +648,12 @@ test('an archived conversation\'s card leaves 等你 untouched, and comes back o
     assert.match(reply.text, /没做成：这张卡片的对话已归档，卡片原样留着/);
     assert.equal((await card(archived)).resolved, null);
     assert.equal((await lastTurn(env, archived)).permission?.id, asking.permission.id);
+    assert.equal((await env.post('lead/messages', { text: '那张我去看' })).status, 200);
+    const [, looked] = await until(() => items('lead'), value => value.length === 2, 'second reply');
+    assert.match(looked.text, /没做成：这张卡片的对话已归档，卡片原样留着/);
+    assert.deepEqual([(await card(archived)).resolved, (await card(archived)).archived], [null, true]);
+    assert.equal((await lastTurn(env, archived)).permission?.id, asking.permission.id);
+    assert.deepEqual(await waits(), [1, [other], [other]]);
 
     // Restored while it still waits: back in 等你, the same card.
     assert.equal((await env.put('conversations/' + archived, { archived: false })).status, 200);
