@@ -246,16 +246,15 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     }
   }
 
-  /// Says [text] to 领航; [typed]: it is what the box holds, sent with the attachments and emptied once sent.
-  /// 按你说的办 says only its words.
-  Future<void> say(String text, {bool typed = false}) async {
-    final words = text.trim(), files = typed ? attachments.paths : const <String>[];
-    if ((words.isEmpty && files.isEmpty) || sending || (typed && attachments.uploading)) return;
+  /// Says what the box holds to 领航, with its attachments; the box is emptied once sent.
+  Future<void> say() async {
+    final words = input.text.trim(), files = attachments.paths;
+    if ((words.isEmpty && files.isEmpty) || sending || attachments.uploading) return;
     setState(() => sending = true);
     final sent = await act(() => widget.client.leadSay(words, attachments: files));
     if (!mounted) return;
     setState(() => sending = false);
-    if (sent && typed) {
+    if (sent) {
       input.clear();
       attachments.clear();
     }
@@ -498,10 +497,11 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         ]),
       );
 
-  /// An opening example from the empty page: into the box, after whatever is already there, for the user to finish and send.
+  /// An opening example from the empty page: into the box, after whatever is already there, for the user to finish and send
+  /// (the desktop's lead.js useExample does the same).
   void _useExample(String example) {
     final kept = input.text.trimRight();
-    final text = kept.trim().isEmpty ? example : '$kept\n$example';
+    final text = kept.isEmpty ? example : '$kept\n$example';
     input.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
     inputFocus.requestFocus();
   }
@@ -999,7 +999,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
             else
               Tooltip(message: '发送', child: Material(
                 color: canSend ? palette.ink : palette.fill, shape: const CircleBorder(),
-                child: InkWell(customBorder: const CircleBorder(), onTap: canSend ? () => say(input.text, typed: true) : null,
+                child: InkWell(customBorder: const CircleBorder(), onTap: canSend ? say : null,
                     child: SizedBox(width: 36, height: 36, child: Icon(Icons.arrow_upward_rounded, size: 20, color: canSend ? palette.inkText : palette.text3))),
               )),
           ]),

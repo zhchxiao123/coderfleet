@@ -398,6 +398,16 @@ test('领航 shows opening examples on its empty page only: a click puts the wor
   assert.deepEqual(sheet.body.children.map(item => item.textContent), ['跑测试、读文件可以直接批', '删除、推送要问你固定，改不了']);
 });
 
+test('without a model the opening examples are shown but do nothing, as on the phone: nothing lands in a box that cannot send', () => {
+  const { CF, visit } = page();
+  CF.state.lead.configured = false;
+  const shown = visit();
+  const example = shown.container.one('lead-example');
+  assert.equal(example.disabled, true);
+  example.click();
+  assert.equal(shown.textarea.value, '');
+});
+
 test('领航 keeps the draft when sending fails and keeps one per backend', async () => {
   const { CF, sent, visit } = page();
   let shown = visit();

@@ -1216,7 +1216,8 @@ input[type=time], input[type=number] {
 .lead-hello p { max-width: 440px; margin: 0 auto; line-height: 1.7; }
 .lead-examples { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 18px; }
 .lead-example { border: 0; height: 32px; padding: 0 13px; border-radius: 10px; background: var(--fill); color: var(--text-2); font-size: 13px; }
-.lead-example:hover { color: var(--text); }
+.lead-example:hover:not(:disabled) { color: var(--text); }
+.lead-example:disabled { color: var(--text-3); }
 .lead-link { border: 0; background: none; padding: 0; margin-left: 10px; color: var(--text-3); font-size: 12.5px; white-space: nowrap; }
 .lead-link:hover { color: var(--accent); }
 .lead-more { margin: 6px 0 4px; padding: 10px 14px; border-radius: 12px; background: var(--surface-2); font-size: 13px; color: var(--text-2); }

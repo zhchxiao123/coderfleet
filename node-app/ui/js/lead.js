@@ -972,9 +972,9 @@
         h('div.rest', list.length ? (state.rest ? '其余 ' + state.rest + ' 个对话停着，有动静我会接。' : '') : '现在没有在跑或等你的对话，有动静我会接。'))));
   }
 
-  /** An opening example from the empty page: into the box, after whatever is already there, for the user to finish and send. */
+  /** An opening example from the empty page: into the box, after whatever is already there, for the user to finish and send (the phone's _useExample does the same). */
   function useExample(said) {
-    if (!parts) return;
+    if (!parts || !view()?.configured) return;
     const { textarea, draft, autosize, updateSend } = parts;
     textarea.value = textarea.value.trim() ? textarea.value.trimEnd() + '\n' + said : said;
     draft.text = textarea.value;
@@ -1079,7 +1079,7 @@
       state.items.length ? null : h('div.lead-hello', h('span.glyph', CF.icon('lead', 22)), h('h2', '领航'),
         h('p', state.enabled ? '现在没有要你定的事。哪个对话停下来等你，我先看；我定不了的，会在这里跟你说。'
           : '你同时开着好几个对话的时候，它替你盯着：能定的小事它定，拿不准的、删除推送这类要紧的，它拿来问你。它自己不改代码。'),
-        h('div.lead-examples', EXAMPLES.map(said => h('button.lead-example', { on: { click: () => useExample(said) } }, said)))),
+        h('div.lead-examples', EXAMPLES.map(said => h('button.lead-example', { disabled: !state.configured || null, on: { click: () => useExample(said) } }, said)))),
       // A waiting card is a line here where it came up; the card itself opens from that line or from 等你 in the bar.
       // Its answer as it is being written is the reply it will be: this run's cards (a task sent out) already sit under it, as they will once it is kept.
       ...pageThread(state.draft ? [...filtered, { type: 'lead', id: 'draft', live: true, text: state.draft, run: state.liveRun || undefined, at: new Date().toISOString() }] : filtered),
