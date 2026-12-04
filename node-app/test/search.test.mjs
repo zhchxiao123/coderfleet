@@ -313,10 +313,12 @@ test('ranking: the exact name, then names with every word, then the rest, each t
 });
 
 test('titleRank', () => {
-  assert.equal(titleRank('登录', '登录', ['登录']), 0);
-  assert.equal(titleRank(' Login   Bug', 'login bug', ['login', 'bug']), 0);
-  assert.equal(titleRank('Bug login', 'login bug', ['login', 'bug']), 1);
-  assert.equal(titleRank('登录问题', '登录', ['登录']), 1);
-  assert.equal(titleRank('登录', '登录 bug', ['登录', 'bug']), 2);
-  assert.equal(titleRank('别的', '登录', ['登录']), 2);
+  const rank = (name, q) => titleRank(name, searchWords(q));
+  assert.equal(rank('登录', '登录'), 0);
+  assert.equal(rank('登录', ' 登录  登录 '), 0, 'a word said twice is one word');
+  assert.equal(rank(' Login   Bug', 'login BUG'), 0);
+  assert.equal(rank('Bug login', 'login bug'), 1);
+  assert.equal(rank('登录问题', '登录'), 1);
+  assert.equal(rank('登录', '登录 bug'), 2);
+  assert.equal(rank('别的', '登录'), 2);
 });

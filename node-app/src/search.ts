@@ -161,22 +161,29 @@ export function titleMatches(item: { readonly name: string; readonly projectId: 
   return words.every(word => name.includes(word) || project.includes(word));
 }
 
-/** A query or name as the exact-name rank compares them: folded, trimmed, every run of blanks one space. */
-const normalName = (text: string): string => foldCase(text.trim()).split(/\s+/).join(' ');
+type Rank = 0 | 1 | 2;
 
 /**
- * How well a conversation's name matches, the first key results are ordered by: 0 the name is the query (case
- * and runs of blanks aside), 1 the name has every word, 2 anything else that matched (a message, its project).
+ * How well a conversation's name matches the query's `words` (searchWords), the first key results are ordered by:
+ * 0 the name is the words (case and runs of blanks aside), 1 the name has every word, 2 anything else that
+ * matched (a message, its project).
  */
-export function titleRank(name: string, q: string, words: readonly string[]): 0 | 1 | 2 {
+export function titleRank(name: string, words: readonly string[]): Rank {
   const folded = foldCase(name);
   if (!words.length || !words.every(word => folded.includes(word))) return 2;
-  return normalName(name) === normalName(q) ? 0 : 1;
+  return folded.trim().split(/\s+/).join(' ') === words.join(' ') ? 0 : 1;
 }
 
-type Cursor = [rank: number, key: string, conversationId: string];
+/** A conversation found, as results are ordered: its rank, then its key (the latest first), then its id. */
+interface Ranked { readonly rank: Rank; readonly key: string; readonly id: string }
 
-const encodeCursor = (...cursor: Cursor): string => Buffer.from(JSON.stringify(cursor)).toString('base64url');
+/** Ranked before ranked: < 0 when `left` comes first. */
+const rankedOrder = (left: Ranked, right: Ranked): number =>
+  left.rank - right.rank || (left.key < right.key ? 1 : left.key > right.key ? -1 : left.id < right.id ? 1 : left.id > right.id ? -1 : 0);
+
+type Cursor = [rank: Rank, key: string, conversationId: string];
+
+const encodeCursor = (item: Ranked): string => Buffer.from(JSON.stringify([item.rank, item.key, item.id] satisfies Cursor)).toString('base64url');
 
 function decodeCursor(cursor: string): Cursor {
   try {
@@ -442,19 +449,17 @@ export class SearchIndex {
     }
     const messages = new Map(rows.map(row => [row.conversation_id, row]));
     // Every match, keyed as the messages are: a name's key sorts after any message of the same moment.
-    const found: { id: string; key: string; rank: number }[] = [];
+    const found: Ranked[] = [];
     for (const item of query.conversations) {
       const title = titleMatches(item, words);
       const message = messages.get(item.id)?.last ?? '';
       if (!title && !message) continue;
       const named = title ? sortableTime(item.updatedAt) + ' 99999999' : '';
-      found.push({ id: item.id, key: named > message ? named : message, rank: titleRank(item.name, query.q, words) });
+      found.push({ id: item.id, key: named > message ? named : message, rank: titleRank(item.name, words) });
     }
     // By rank, then the latest first; of one moment the larger id first, so the order is always the same.
-    const before = (left: { rank: number; key: string; id: string }, right: { rank: number; key: string; id: string }): number =>
-      left.rank - right.rank || (left.key < right.key ? 1 : left.key > right.key ? -1 : left.id < right.id ? 1 : left.id > right.id ? -1 : 0);
-    found.sort(before);
-    const start = after ? found.findIndex(item => before(item, { rank: after[0], key: after[1], id: after[2] }) > 0) : 0;
+    found.sort(rankedOrder);
+    const start = after ? found.findIndex(item => rankedOrder(item, { rank: after[0], key: after[1], id: after[2] }) > 0) : 0;
     const page = start < 0 ? [] : found.slice(start, start + limit + 1);
     const shown = page.slice(0, limit);
     const names = new Map(query.conversations.map(item => [item.id, item.name]));
@@ -473,7 +478,7 @@ export class SearchIndex {
     const last = shown.at(-1);
     return {
       hits,
-      next: page.length > limit && last ? encodeCursor(last.rank, last.key, last.id) : '',
+      next: page.length > limit && last ? encodeCursor(last) : '',
       ...(this.queue.length ? { indexing: this.progress() } : {}),
     };
   }

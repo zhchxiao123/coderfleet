@@ -78,7 +78,7 @@ class FakeBackend {
       hits.add({
         'conversationId': conversation['id'], 'name': name, 'projectId': place, 'at': titled || latest == null ? conversation['updatedAt'] : latest.$1['createdAt'] ?? conversation['updatedAt'],
         if (conversation['archived'] == true) 'archived': true,
-        if (marks(name).isNotEmpty) 'title': {'highlights': marks(name)},
+        if (marks(name) case final named when named.isNotEmpty) 'title': {'highlights': named},
         if (latest != null) 'message': {'turnId': latest.$1['id'], 'role': latest.$2, 'hits': matching.length, 'snippet': {'text': latest.$3, 'highlights': marks(latest.$3)}},
       });
     }
