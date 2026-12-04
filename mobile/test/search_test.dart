@@ -85,7 +85,7 @@ void main() {
   });
 
   testWidgets('ranked results as the backend answers them (test/fixtures/search_ranking.json): its order, the words marked in names and snippets, two words, none', (tester) async {
-    tester.view.physicalSize = const Size(1179, 6000);
+    tester.view.physicalSize = const Size(1179, 2556);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     final answers = (jsonDecode(File('test/fixtures/search_ranking.json').readAsStringSync()) as Map).cast<String, dynamic>();
@@ -121,15 +121,20 @@ void main() {
       'exact | 登录 | ', 'half | 登录 | 登录', 'both | 登录 | ', 'spaced | 登录 | ', 'newer-part | 登录 | ', 'older-part | 登录 | ',
       'body-new |  | 登录', 'body-old |  | 登录', 'project |  | ',
     ]);
+    // SEARCH_SHOTS=<dir>: what it looks like, for a person to check.
+    final shots = Platform.environment['SEARCH_SHOTS'];
+    if (shots != null) await screenshot(tester, '$shots/search-one-word.png');
 
     // Two words: both marked in a name and in a snippet; a name with one of them, found by a message, has that one marked.
     await tester.enterText(find.byType(TextField), '登录 bug');
     await settle(tester);
     expect(rows('登录 bug'), ['spaced | 登录 BUG | ', 'both | Bug 登录 | ', 'body-new |  | 登录 BUG', 'half | 登录 | bug 登录']);
+    if (shots != null) await screenshot(tester, '$shots/search-two-words.png');
 
     await tester.enterText(find.byType(TextField), '登录 没有这个词');
     await settle(tester);
     expect(find.text('没有匹配的对话或消息。'), findsOneWidget);
+    if (shots != null) await screenshot(tester, '$shots/search-none.png');
     await teardown(tester);
   });
 
