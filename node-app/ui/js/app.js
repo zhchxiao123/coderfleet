@@ -196,8 +196,23 @@
   }
 
   let filter = '';
-  const search = h('input', { placeholder: '搜索对话、项目…', spellcheck: false, 'aria-label': '搜索对话', on: { input: () => { filter = search.value.trim(); CF.sidebar.searchMessages(filter); renderConversations(); } } });
+  const searchFor = () => { filter = search.value.trim(); CF.sidebar.searchMessages(filter); renderConversations(); };
+  // While an input method is composing (拼音 before a 汉字 is picked), the text is not the words yet: the search waits for them.
+  const search = h('input', { placeholder: '搜索对话、项目…', spellcheck: false, 'aria-label': '搜索对话', on: {
+    input: event => { if (!event.isComposing) searchFor(); },
+    compositionend: searchFor,
+  } });
   const conversationsHost = h('div');
+  // New chat opens straight away in the project the list is narrowed to, else the current or last-used one;
+  // the project is switched from the chip in the composer.
+  const newChat = h('button.new-chat', { title: '新对话', 'aria-label': '新对话', on: { click: () => {
+    const target = CF.chat.defaultProject(CF.sidebar.project() || CF.state.view.projectId);
+    if (!target) { CF.app.go({ name: 'projects' }); CF.toast('先新建一个项目'); return; }
+    CF.app.go({ name: 'chat', projectId: target.id });
+  } } }, CF.icon('compose', 15));
+  const searchTop = h('div.sidebar-top',
+    h('label.search', CF.icon('search', 14), search, h('span.kbd', CF.transport?.platform === 'darwin' ? '⌘K' : 'Ctrl K')),
+    newChat);
   const renderConversations = () => conversationsHost.replaceChildren(CF.sidebar.list(filter));
   // Background operations (image builds, container starts): a progress row above the backend row.
   const activityHost = h('div.activity-host');
@@ -339,33 +354,23 @@
    */
   function renderSidebar() {
     if (!CF.state.backendId) return;
-    const { view } = CF.state;
     renderWinbar();
     renderRail();
-    // New chat opens straight away in the project the list is narrowed to, else the current or last-used one;
-    // the project is switched from the chip in the composer.
-    const newChat = h('button.new-chat', { title: '新对话', 'aria-label': '新对话', on: { click: () => {
-      const target = CF.chat.defaultProject(CF.sidebar.project() || view.projectId);
-      if (!target) { CF.app.go({ name: 'projects' }); CF.toast('先新建一个项目'); return; }
-      CF.app.go({ name: 'chat', projectId: target.id });
-    } } }, CF.icon('compose', 15));
     renderConversations();
-    // Re-rendering must not interrupt typing in the search field.
-    const typing = document.activeElement === search ? [search.selectionStart, search.selectionEnd] : null;
     // The list is rebuilt on every change (selection, status dots): keep where the user scrolled to.
     const scrollTop = sidebar.querySelector('.sidebar-scroll')?.scrollTop ?? 0;
-    sidebar.replaceChildren(
-      h('div.sidebar-top',
-        h('label.search', CF.icon('search', 14), search, h('span.kbd', CF.transport?.platform === 'darwin' ? '⌘K' : 'Ctrl K')),
-        newChat),
+    // The search field never leaves the page on a redraw: taking it out, even for a moment, ends what an input
+    // method is composing and leaves the 拼音 typed so far in the field.
+    if (sidebar.firstChild !== searchTop) sidebar.replaceChildren(searchTop);
+    while (searchTop.nextSibling) searchTop.nextSibling.remove();
+    sidebar.append(...[
       CF.state.connected ? CF.sidebar.scope() : null,
       h('div.sidebar-scroll',
         conversationsHost),
       h('div.sidebar-foot', activityHost),
-    );
+    ].filter(Boolean));
     const scroller = sidebar.querySelector('.sidebar-scroll');
     if (scroller) scroller.scrollTop = scrollTop;
-    if (typing) { search.focus(); search.setSelectionRange(typing[0], typing[1]); }
   }
 
   let shownView = '';
