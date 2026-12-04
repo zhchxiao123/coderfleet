@@ -1614,6 +1614,9 @@ input[type=time], input[type=number] {
 .message-hit .sub-line.snippet { height: auto; max-height: 32px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: var(--text-2); }
 .message-hit .snippet .who { color: var(--text-3); }
 .message-hit mark { background: var(--accent-soft); color: var(--accent); border-radius: 3px; padding: 0 1px; }
+.search-archived { display: flex; align-items: center; gap: 6px; padding: 4px 12px 6px; font-size: 12px; color: var(--text-2); cursor: pointer; user-select: none; }
+.search-archived input { margin: 0; accent-color: var(--accent); }
+.message-hit .archived-tag { color: var(--text-3); font-size: 11px; }
 /* The turn a search hit opened: marked for a moment. */
 .turn.found { animation: turn-found 2.4s ease-out; border-radius: 12px; }
 @keyframes turn-found { from { box-shadow: 0 0 0 3px var(--accent-soft); background: var(--accent-soft); } to { box-shadow: 0 0 0 3px transparent; background: transparent; } }

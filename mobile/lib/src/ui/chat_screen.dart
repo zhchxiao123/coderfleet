@@ -269,6 +269,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   return Center(child: feed.error == null ? const CircularProgressIndicator.adaptive() : Text(feed.error!, style: TextStyle(color: palette.text3)));
                 }
                 final turns = feed.turns.reversed.toList();
+                // Newest first: the gap row goes after the turns later than it.
+                final gapAt = feed.gap > 0 ? turns.length - feed.beforeGap : -1;
                 return Column(children: [
                   if (feed.error != null)
                     Container(width: double.infinity, color: palette.amber.withValues(alpha: 0.12), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -279,13 +281,21 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     Align(alignment: Alignment.topCenter, child: ListView.builder(
                       controller: scroller, physics: SteadyPhysics(growth),
                       reverse: true, shrinkWrap: true, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, padding: const EdgeInsets.only(top: 8),
-                      itemCount: turns.length + (feed.earlier > 0 ? 1 : 0),
-                      // Above the oldest turn held: reaching it fetches the ones before.
-                      itemBuilder: (context, index) => index == turns.length ? _Earlier(key: ValueKey('earlier-${turns.last.id}'), onShown: feed.loadEarlier) : TrackGrowth(
-                        key: ValueKey(turns[index].id), growth: index == 0 ? growth : null,
-                        child: _Found(key: turns[index].id == found ? _foundKey : null, on: turns[index].id == found,
-                            child: TurnView(turn: turns[index], client: widget.client, images: images, onChanged: () => feed.poke(), canTranslate: translatable, onFork: _openFork)),
-                      ),
+                      itemCount: turns.length + (gapAt >= 0 ? 1 : 0) + (feed.earlier > 0 ? 1 : 0),
+                      itemBuilder: (context, index) {
+                        // Between a search hit's turns and the later ones: the turns not fetched, a page per tap.
+                        if (index == gapAt) {
+                          return _Gap(key: ValueKey('gap-$gapAt'), count: feed.gap, loading: feed.fillingGap, onTap: () => unawaited(feed.fillGap().catchError((_) {})));
+                        }
+                        final at = gapAt >= 0 && index > gapAt ? index - 1 : index;
+                        // Above the oldest turn held: reaching it fetches the ones before.
+                        if (at == turns.length) return _Earlier(key: ValueKey('earlier-${turns.last.id}'), onShown: feed.loadEarlier);
+                        return TrackGrowth(
+                          key: ValueKey(turns[at].id), growth: at == 0 ? growth : null,
+                          child: _Found(key: turns[at].id == found ? _foundKey : null, on: turns[at].id == found,
+                              child: TurnView(turn: turns[at], client: widget.client, images: images, onChanged: () => feed.poke(), canTranslate: translatable, onFork: _openFork)),
+                        );
+                      },
                     )),
                     Positioned(left: 0, right: 0, bottom: 8, child: Center(child: ValueListenableBuilder<bool>(
                       valueListenable: away,
@@ -496,6 +506,21 @@ EdgeInsets composerPadding(BuildContext context) {
   final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
   final safe = MediaQuery.paddingOf(context).bottom;
   return EdgeInsets.fromLTRB(10, 4, 10, keyboard ? 4 : safe > 0 ? safe : 6);
+}
+
+/// The turns between a search hit's and the later ones, not fetched yet: a tap fetches the next page of them.
+class _Gap extends StatelessWidget {
+  const _Gap({super.key, required this.count, required this.loading, required this.onTap});
+  final int count;
+  final bool loading;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Center(child: loading
+            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator.adaptive(strokeWidth: 2))
+            : TextButton.icon(onPressed: onTap, icon: const Icon(Icons.unfold_more_rounded, size: 18), label: Text('中间还有 $count 轮，点按载入'))),
+      );
 }
 
 /// A turn a search hit opened: tinted for a moment.

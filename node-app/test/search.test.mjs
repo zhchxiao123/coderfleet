@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { SearchIndex, searchWords, snippet } from '../dist/search.js';
+import { SearchIndex, searchWords, snippet, titleMatches } from '../dist/search.js';
 import { fakeCodex } from './fakes.mjs';
 import { environment, lastTurn, until } from './helpers.mjs';
 
@@ -34,6 +34,7 @@ async function search(env, query, bearer) {
   return until(() => bearer ? env.as(bearer, 'GET', path) : env.get(path), response => response.status !== 200 || !response.body.indexing, 'indexed search');
 }
 const ids = response => response.body.results.map(item => item.conversationId);
+const marks = (text, ranges) => ranges.map(([start, end]) => text.slice(start, end));
 
 test('search words and snippets', () => {
   assert.deepEqual(searchWords('  登录  Timeout 登录 '), ['登录', 'timeout']);
@@ -49,6 +50,9 @@ test('search words and snippets', () => {
   assert.deepEqual(snippet('aaaa', ['aa', 'aaa']).highlights, [[0, 4]]);
   const emoji = snippet('😀'.repeat(30) + 'hit', ['hit'], 5, 9);
   assert.ok(!/^…[\uDC00-\uDFFF]/.test(emoji.text));
+  // A name matches when every word is in it or in its project.
+  assert.ok(titleMatches({ name: '登录页 Bug', projectId: 'web' }, ['bug', 'web']));
+  assert.ok(!titleMatches({ name: '登录页 Bug', projectId: 'web' }, ['bug', 'api']));
 });
 
 test('full-text search: history, scope, short words, code, paging, the phone, live turns, rebuilds', { timeout: 180_000 }, async () => {
@@ -76,60 +80,100 @@ test('full-text search: history, scope, short words, code, paging, the phone, li
     }));
     writeFileSync(join(env.workspace, 'tasks', 't8.log'), '');
     seed(env.workspace, env.project, { id: 'c7', name: '两边都有' }, [{ id: 't9', prompt: '查一下 zeta', log: said('zeta 查好了') }]);
+    // Letters with case beyond ASCII, in short words (LIKE) and long ones (trigram).
+    seed(env.workspace, env.project, { id: 'c8', name: 'Umlaute', updated: '2026-10-01T09:00:00+00:00' }, [
+      { id: 't10', prompt: 'ÄRGER MIT DEM ÜBERSETZER', log: said('ΣΟΦΙΑ') },
+    ]);
+    // A long conversation: a hit far back is fetched with the turns around it, never all the way down.
+    seed(env.workspace, env.project, { id: 'c9', name: '很长的对话', updated: '2026-09-01T09:00:00+00:00' }, Array.from({ length: 60 }, (_, index) => ({
+      id: 'l' + String(index).padStart(2, '0'), prompt: index === 10 ? '远处的那个 needle' : '第 ' + index + ' 轮', log: said('好'),
+      created: '2026-09-01T08:' + String(index).padStart(2, '0') + ':00+00:00',
+    })));
     await env.restart();
     assert.equal((await env.del('conversations/c4')).status, 200);
 
-    // Two-character Chinese (LIKE), longer Chinese (trigram), English in any case, code with symbols.
+    // Names and messages in one list, the latest first. c1 is found by its name (updated after its matching turn)
+    // and by a message, c2 by a message only; archived, deleted, non-chat, forked copies and service prompts stay out.
     const login = await search(env, { q: '登录' });
     assert.equal(login.status, 200);
-    assert.deepEqual(ids(login), ['c2', 'c1'], 'archived, deleted, non-chat, forked copies and service prompts stay out');
-    assert.equal(login.body.results[1].hits, 1);
-    assert.equal(login.body.results[1].turnId, 't1');
-    assert.equal(login.body.results[1].role, 'user');
-    assert.equal(login.body.results[1].name, '登录问题');
-    assert.equal(login.body.results[1].projectId, 'web');
-    const { text, highlights } = login.body.results[1].snippet;
-    assert.deepEqual(highlights.map(([start, end]) => text.slice(start, end)), ['登录']);
+    assert.deepEqual(ids(login), ['c1', 'c2']);
+    const [named, said2] = login.body.results;
+    assert.deepEqual([named.name, named.projectId, named.at], ['登录问题', 'web', '2026-11-01T09:00:00.000Z']);
+    assert.deepEqual(marks(named.name, named.title.highlights), ['登录']);
+    assert.deepEqual([named.message.turnId, named.message.role, named.message.hits], ['t1', 'user', 1]);
+    assert.deepEqual(marks(named.message.snippet.text, named.message.snippet.highlights), ['登录']);
+    assert.equal(said2.title, undefined, 'c2 is found by what was said, not its name');
+    assert.deepEqual([said2.message.turnId, said2.at], ['t3', '2026-11-01T08:00:00.000Z']);
+    // By name only: no message, the conversation opens at its end.
+    const other = (await search(env, { q: '另一个' })).body.results;
+    assert.deepEqual(other.map(item => [item.conversationId, !!item.title, !!item.message]), [['c2', true, false]]);
+    assert.deepEqual(ids(await search(env, { q: 'api' })), ['c2'], 'a project\'s name matches its conversations');
+    // Two-character Chinese (LIKE), longer Chinese (trigram), English in any case, code with symbols.
     assert.deepEqual(ids(await search(env, { q: '超时问题' })), ['c1']);
-    assert.deepEqual((await search(env, { q: 'DOCKER Compose' })).body.results.map(item => item.turnId), ['t2']);
+    assert.deepEqual((await search(env, { q: 'DOCKER Compose' })).body.results.map(item => item.message.turnId), ['t2']);
     const effect = await search(env, { q: 'Effect' });
-    assert.equal(effect.body.results[0].role, 'assistant');
-    // A word in both the user's message and the answer of one turn: the answer, the later of the two, is shown.
+    assert.equal(effect.body.results[0].message.role, 'assistant');
     const both = await search(env, { q: '登录 超时' });
-    assert.equal(both.body.results[0].role, 'user', 'only the user said both words');
+    assert.equal(both.body.results[0].message.role, 'user', 'only the user said both words');
+    // A word in both the user's message and the answer of one turn: the answer, the later of the two, is shown.
     const zeta = (await search(env, { q: 'zeta' })).body.results;
-    assert.deepEqual(zeta.map(item => [item.conversationId, item.role, item.hits]), [['c7', 'assistant', 2]]);
+    assert.deepEqual(zeta.map(item => [item.conversationId, item.message.role, item.message.hits]), [['c7', 'assistant', 2]]);
     assert.deepEqual(ids(await search(env, { q: 'a.b_c' })), ['c1']);
     assert.deepEqual(ids(await search(env, { q: '100%' })), ['c1'], 'LIKE wildcards are literal');
     assert.deepEqual(ids(await search(env, { q: '1%' })), [], '…also in short words');
     assert.deepEqual(ids(await search(env, { q: '库 排队' })), ['c1'], 'every word, in one message');
     assert.deepEqual(ids(await search(env, { q: '登录 排队' })), []);
     assert.deepEqual(ids(await search(env, { q: '分叉' })), ['c6']);
+    // Case beyond ASCII: short words, long words, and the marks in what is shown.
+    for (const q of ['är', 'Ü', 'σο', 'ärger', 'übersetzer', 'σοφια', 'UMLAUTE']) assert.deepEqual(ids(await search(env, { q })), ['c8'], q);
+    const greek = (await search(env, { q: 'σο' })).body.results[0].message.snippet;
+    assert.deepEqual(marks(greek.text, greek.highlights), ['ΣΟ']);
 
     // Scope: project, archived.
     assert.deepEqual(ids(await search(env, { q: '登录', project: 'api' })), ['c2']);
+    assert.deepEqual(ids(await search(env, { q: '登录', project: 'web' })), ['c1']);
     assert.deepEqual(ids(await search(env, { q: '登录', archived: '1' })), ['c3']);
-    assert.deepEqual(ids(await search(env, { q: '登录', archived: 'all' })), ['c3', 'c2', 'c1']);
-    assert.equal((await search(env, { q: '登录', archived: 'all' })).body.results[0].archived, true);
+    // c3 and c2 matched at the same moment: the larger id first, so the order is always the same.
+    assert.deepEqual(ids(await search(env, { q: '登录', archived: 'all' })), ['c1', 'c3', 'c2']);
+    assert.deepEqual(ids(await search(env, { q: '已归档', archived: 'all' })), ['c3'], 'an archived conversation by its name');
+    assert.deepEqual(ids(await search(env, { q: '已归档' })), []);
+    assert.deepEqual((await search(env, { q: '登录', archived: 'all' })).body.results.map(item => item.archived ?? false), [false, true, false]);
     assert.equal((await env.get('search?q=%E7%99%BB&project=nope')).status, 404);
     assert.equal((await env.get('search?q=+')).status, 400);
     assert.equal((await env.get('search?q=x&archived=2')).status, 400);
     assert.equal((await env.get('search?q=x&cursor=junk')).status, 400);
 
-    // Paging: one conversation a page, then the end.
+    // Paging: one conversation a page, then the end; the pages together are the whole list, in its order.
+    const whole = ids(await search(env, { q: '登录', archived: 'all' }));
     const first = await search(env, { q: '登录', archived: 'all', limit: '1' });
     const second = await search(env, { q: '登录', archived: 'all', limit: '1', cursor: first.body.next });
     const third = await search(env, { q: '登录', archived: 'all', limit: '1', cursor: second.body.next });
-    assert.deepEqual([...ids(first), ...ids(second), ...ids(third)], ['c3', 'c2', 'c1']);
+    assert.deepEqual([...ids(first), ...ids(second), ...ids(third)], whole);
     assert.equal(third.body.next, '');
 
-    // The phone may search, and open a hit further back than the page it holds.
+    // The phone may search, and open a hit further back than the page it holds: the turns around it, at most 50.
     await env.put('mobile', { addresses: [{ url: 'https://cf.example.com/' }] });
     const phone = new URL((await env.post('devices', { name: 'iPhone', backendName: '本机' })).body.link).searchParams.get('token');
-    assert.deepEqual(ids(await search(env, { q: '登录' }, phone)), ['c2', 'c1']);
-    const through = await env.as(phone, 'GET', 'conversations/c1/turns?before=t2&from=t1');
-    assert.deepEqual([through.body.turns.map(turn => turn.id), through.body.earlier], [['t1'], 0]);
-    assert.equal((await env.as(phone, 'GET', 'conversations/c1/turns?before=t1&from=t2')).status, 400);
+    assert.deepEqual(ids(await search(env, { q: '登录' }, phone)), ['c1', 'c2']);
+    const needle = (await search(env, { q: 'needle' }, phone)).body.results[0].message.turnId;
+    assert.equal(needle, 'l10');
+    const turnIds = response => response.body.turns.map(turn => turn.id);
+    const near = await env.as(phone, 'GET', 'conversations/c9/turns?before=l50&around=l10&limit=10');
+    assert.deepEqual([turnIds(near)[0], turnIds(near).at(-1), near.body.earlier, near.body.gap], ['l08', 'l17', 8, 32]);
+    const capped = await env.as(phone, 'GET', 'conversations/c9/turns?before=l59&around=l10&limit=500');
+    assert.deepEqual([turnIds(capped).length, turnIds(capped).includes('l10'), capped.body.earlier, capped.body.gap], [50, true, 0, 9]);
+    const close = await env.as(phone, 'GET', 'conversations/c9/turns?before=l12&around=l10&limit=10');
+    assert.deepEqual([turnIds(close)[0], turnIds(close).at(-1), close.body.earlier, close.body.gap], ['l02', 'l11', 2, 0]);
+    // Filling the gap below that window, a page at a time.
+    const below = await env.as(phone, 'GET', 'conversations/c9/turns?before=l50&after=l17&limit=10');
+    assert.deepEqual([turnIds(below)[0], turnIds(below).at(-1), below.body.gap], ['l18', 'l27', 22]);
+    const end = await env.as(phone, 'GET', 'conversations/c9/turns?before=l50&after=l47&limit=500');
+    assert.deepEqual([turnIds(end), end.body.gap], [['l48', 'l49'], 0]);
+    const most = await env.as(phone, 'GET', 'conversations/c9/turns?before=l59&after=l00&limit=500');
+    assert.equal(turnIds(most).length, 50);
+    assert.equal((await env.as(phone, 'GET', 'conversations/c9/turns?before=l10&after=l10')).status, 400);
+    assert.equal((await env.as(phone, 'GET', 'conversations/c9/turns?before=l10&around=l10')).status, 400);
+    assert.equal((await env.as(phone, 'GET', 'conversations/c9/turns?before=l20&around=nope')).status, 404);
 
     // A turn run here is found once it finishes; a deleted conversation's are not.
     const live = (await env.post('conversations', { projectId: 'web' })).body.id;
@@ -167,9 +211,10 @@ test('an index file that is not a database is replaced, and turns that change or
     try {
       assert.equal(index.unavailable, '');
       index.drain();
-      const found = q => index.search({ q, conversationIds: ['c'], limit: 20 }).hits.map(hit => hit.turnId);
+      const conversations = [{ id: 'c', name: '对话', projectId: 'p', updatedAt: '2026-12-01T00:00:00Z' }];
+      const found = q => index.search({ q, conversations, limit: 20 }).hits.map(hit => hit.message?.turnId);
       assert.equal(found('答案').length, 1, 'one hit per conversation');
-      assert.equal(index.search({ q: '答案', conversationIds: ['c'], limit: 20 }).hits[0].hits, 2);
+      assert.equal(index.search({ q: '答案', conversations, limit: 20 }).hits[0].message.hits, 2);
       assert.deepEqual(found('第一版'), ['a']);
       turns = { a: turn('a', '第二版答案') };
       version = 2;
@@ -177,7 +222,7 @@ test('an index file that is not a database is replaced, and turns that change or
       assert.deepEqual(found('第一版'), []);
       assert.deepEqual(found('第二版'), ['a']);
       assert.deepEqual(found('另一个'), [], 'a turn that is gone leaves the index');
-      assert.equal(index.search({ q: '答案', conversationIds: ['c'], limit: 20 }).hits[0].hits, 1);
+      assert.equal(index.search({ q: '答案', conversations, limit: 20 }).hits[0].message.hits, 1);
     } finally { index.close(); }
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });

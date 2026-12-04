@@ -2,6 +2,7 @@
 // for widget tests and screenshots. Turns finish after a few change-feed polls.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -42,28 +43,39 @@ class FakeBackend {
   /// Hits in one page of GET search.
   int searchPage = 20;
 
-  /// GET search, as the backend answers it: per conversation its latest turn whose prompt or answer holds every word,
-  /// the latest first; the cursor here is simply where the next page starts.
-  Map<String, dynamic> _search(String q, String cursor) {
-    final words = q.toLowerCase().split(RegExp(r'\s+')).where((word) => word.isNotEmpty).toList();
+  /// GET search, as the backend answers it: conversations whose name or project has every word, or with a turn whose
+  /// prompt or answer has them all (its latest such message), the latest first; archived ones only with
+  /// archived=all. The cursor here is simply where the next page starts.
+  Map<String, dynamic> _search(Map<String, String> query) {
+    final words = (query['q'] ?? '').toLowerCase().split(RegExp(r'\s+')).where((word) => word.isNotEmpty).toSet().toList();
+    final project = query['project'], archived = query['archived'] == 'all';
+    List<List<int>> marks(String text) {
+      final lower = text.toLowerCase();
+      return [for (final word in words) if (lower.contains(word)) [lower.indexOf(word), lower.indexOf(word) + word.length]]..sort((a, b) => a[0] - b[0]);
+    }
     final hits = <Map<String, dynamic>>[];
     for (final conversation in conversations) {
+      if (project != null && conversation['projectId'] != project) continue;
+      if (conversation['archived'] == true && !archived) continue;
+      final name = '${conversation['name']}', place = '${conversation['projectId']}';
+      final titled = words.every((word) => name.toLowerCase().contains(word) || place.toLowerCase().contains(word));
       final matching = <(Map<String, dynamic>, String, String)>[];
       for (final turn in turns[conversation['id']] ?? const <Map<String, dynamic>>[]) {
         for (final (role, text) in [('user', '${turn['prompt'] ?? ''}'), ('assistant', '${turn['answer'] ?? ''}')]) {
           if (text.isNotEmpty && words.every((word) => text.toLowerCase().contains(word))) matching.add((turn, role, text));
         }
       }
-      if (matching.isEmpty) continue;
-      final (turn, role, text) = matching.last;
-      final lower = text.toLowerCase();
+      if (matching.isEmpty && !titled) continue;
+      final latest = matching.lastOrNull;
       hits.add({
-        'conversationId': conversation['id'], 'turnId': turn['id'], 'role': role, 'at': turn['createdAt'] ?? conversation['updatedAt'], 'hits': matching.length,
-        'name': conversation['name'], 'projectId': conversation['projectId'],
-        'snippet': {'text': text, 'highlights': [for (final word in words) if (lower.contains(word)) [lower.indexOf(word), lower.indexOf(word) + word.length]]},
+        'conversationId': conversation['id'], 'name': name, 'projectId': place, 'at': titled || latest == null ? conversation['updatedAt'] : latest.$1['createdAt'] ?? conversation['updatedAt'],
+        if (conversation['archived'] == true) 'archived': true,
+        if (titled) 'title': {'highlights': marks(name)},
+        if (latest != null) 'message': {'turnId': latest.$1['id'], 'role': latest.$2, 'hits': matching.length, 'snippet': {'text': latest.$3, 'highlights': marks(latest.$3)}},
       });
     }
-    final start = int.tryParse(cursor) ?? 0, end = start + searchPage;
+    hits.sort((a, b) => '${b['at']}'.compareTo('${a['at']}'));
+    final start = int.tryParse(query['cursor'] ?? '') ?? 0, end = start + searchPage;
     return {'results': hits.sublist(start, end < hits.length ? end : hits.length), 'next': end < hits.length ? '$end' : '',
         if (searchIndexing != null) 'indexing': {'done': searchIndexing!.$1, 'total': searchIndexing!.$2}};
   }
@@ -206,7 +218,7 @@ class FakeBackend {
       case ('GET', ['conversations', 'changes']):
         _advance();
         final limit = int.tryParse(request.url.queryParameters['limit'] ?? '') ?? conversations.length, q = request.url.queryParameters['q'] ?? '';
-        final found = conversations.where((item) => '${item['name']} ${item['projectId']}'.toLowerCase().contains(q)).toList();
+        final found = conversations.where((item) => item['archived'] != true && '${item['name']} ${item['projectId']}'.toLowerCase().contains(q)).toList();
         final etag = 'v$_version-$limit-$q';
         if (request.url.queryParameters['since'] == etag) return _unchanged(request, etag);
         // Like the backend: 轮到谁 first (what waits for the user, what is at work, the rest) when the conversations say it;
@@ -230,12 +242,16 @@ class FakeBackend {
         final list = all.sublist(all.length > last ? all.length - last : 0);
         return _json({'etag': etag, 'full': true, 'order': [for (final turn in list) turn['id']], 'turns': list, 'followUps': followUps[id] ?? [], 'earlier': all.length - list.length});
       case ('GET', ['search']):
-        return _json(_search(request.url.queryParameters['q'] ?? '', request.url.queryParameters['cursor'] ?? ''));
-      case ('GET', ['conversations', final id, 'turns']) when request.url.queryParameters.containsKey('from'):
-        final all = turns[id] ?? [];
-        final end = all.indexWhere((turn) => turn['id'] == request.url.queryParameters['before']), start = all.indexWhere((turn) => turn['id'] == request.url.queryParameters['from']);
-        if (end < 0 || start < 0) return _json({'error': 'Turn not found'}, 404);
-        return _json({'turns': all.sublist(start, end), 'earlier': start});
+        return _json(_search(request.url.queryParameters));
+      // A window around a search hit (around=) or the page after one (after=), as the backend cuts it: at most 50.
+      case ('GET', ['conversations', final id, 'turns']) when request.url.queryParameters.keys.any((key) => key == 'around' || key == 'after'):
+        final all = turns[id] ?? [], parameters = request.url.queryParameters, around = parameters['around'];
+        final end = all.indexWhere((turn) => turn['id'] == parameters['before']), at = all.indexWhere((turn) => turn['id'] == (around ?? parameters['after']));
+        if (end < 0 || at < 0) return _json({'error': 'Turn not found'}, 404);
+        if (at >= end) return _json({'error': 'must come before'}, 400);
+        final size = min(int.tryParse(parameters['limit'] ?? '') ?? 10, 50);
+        final first = around != null ? max(0, min(at - size ~/ 4, end - size)) : at + 1, last = min(end, first + size);
+        return _json({'turns': all.sublist(first, last), 'earlier': first, 'gap': end - last});
       case ('GET', ['conversations', final id, 'turns']):
         final all = turns[id] ?? [], end = all.indexWhere((turn) => turn['id'] == request.url.queryParameters['before']);
         if (end < 0) return _json({'error': 'Turn not found'}, 404);

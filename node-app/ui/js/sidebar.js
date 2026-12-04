@@ -187,24 +187,29 @@
     return h('section.conv-section', { dataset: { section: key } }, head, closed ? null : render());
   }
 
-  // 消息: what was said in conversations that matches the search (GET search, the same call the phone makes),
-  // below the conversations whose names match. Asked once typing pauses; each page is the next conversations.
+  // Search: the backend's answer (GET search, the same call and the same list as on the phone): conversations whose
+  // name or project has the words, or with a message that has them, the latest first. Asked once typing pauses;
+  // each page is the next conversations. 含已归档 adds the archived ones.
   const SEARCH_PAUSE = 250;
+  const ARCHIVED_KEY = 'cf.searchArchived';
   const fresh = (key = '', loading = false) => ({ key, results: [], next: '', indexing: null, error: '', loading, paged: false });
   let found = fresh();
   let searchTimer = 0;
-  const searchKey = filter => filter + '\0' + (project() || '');
-  /** Asks the backend for the messages matching `filter`: `more` the next page, `again` the first page once more. */
+  const withArchived = () => read(ARCHIVED_KEY, false) === true;
+  const searchKey = filter => filter + '\0' + (project() || '') + '\0' + (withArchived() ? 'all' : '0');
+  /** Asks the backend for what matches `filter`: `more` the next page, `again` the first page once more. */
   function searchMessages(filter, { more = false, again = false } = {}) {
-    clearTimeout(searchTimer);
     const key = searchKey(filter);
+    // Already asked (or answered) for this: the request on its way is kept, not cancelled.
+    if (filter && !more && !again && found.key === key) return;
+    clearTimeout(searchTimer);
     if (!filter) { found = fresh(); return; }
-    if (!more && !again && found.key === key) return;
     if (!more && found.key !== key) found = fresh(key, true);
     if (more) found.paged = true;
     searchTimer = setTimeout(async () => {
       const scope = project();
-      const query = new URLSearchParams({ q: filter, ...(scope ? { project: scope } : {}), ...(more && found.next ? { cursor: found.next } : {}) });
+      // The same parameters, in the same order, as the phone sends.
+      const query = new URLSearchParams({ q: filter, ...(scope ? { project: scope } : {}), ...(withArchived() ? { archived: 'all' } : {}), ...(more && found.next ? { cursor: found.next } : {}) });
       found.loading = true;
       CF.app.rerender();
       let answer, error = '';
@@ -218,72 +223,85 @@
       if (!error && answer.indexing && !more) searchTimer = setTimeout(() => { if (found.key === key && !found.paged) searchMessages(filter, { again: true }); }, 3000);
     }, more ? 0 : SEARCH_PAUSE);
   }
+  const setWithArchived = on => { write(ARCHIVED_KEY, on); CF.app.rerender(); };
 
-  /** A snippet with its matches marked. */
-  const marked = snippet => {
+  /** `text` with the ranges in `highlights` marked. */
+  const marked = (text, highlights = []) => {
     const parts = [];
     let at = 0;
-    for (const [start, end] of snippet.highlights) {
-      if (start > at) parts.push(snippet.text.slice(at, start));
-      parts.push(h('mark', snippet.text.slice(start, end)));
+    for (const [start, end] of highlights) {
+      if (start > at) parts.push(text.slice(at, start));
+      parts.push(h('mark', text.slice(start, end)));
       at = end;
     }
-    parts.push(snippet.text.slice(at));
+    parts.push(text.slice(at));
     return parts;
   };
 
-  function messageRow(item) {
+  /** Opens a result: at its matching turn when a message matched, at its end when only the name did. */
+  async function openResult(item) {
+    // An archived conversation is found among the archived ones, which are loaded only when asked for.
+    if (item.archived && !(CF.state.archived || []).some(entry => entry.id === item.conversationId)) await CF.app.refreshArchived();
+    CF.app.go({ name: 'chat', conversationId: item.conversationId, projectId: item.projectId, ...(item.message ? { turnId: item.message.turnId } : {}) });
+  }
+
+  function resultRow(item) {
+    const { view } = CF.state;
     const projectName = CF.state.projects.find(entry => entry.id === item.projectId)?.name || item.projectId;
-    return h('button.conv-row.message-hit', {
-      title: item.name + ' · ' + projectName + ' · ' + CF.fullTime(item.at), dataset: { id: item.conversationId, turn: item.turnId },
-      on: { click: () => CF.app.go({ name: 'chat', conversationId: item.conversationId, projectId: item.projectId, turnId: item.turnId }) },
-    }, h('span.conv-line', h('span.title', item.name), item.hits > 1 ? h('span.meta', item.hits + ' 处') : null),
-    h('span.sub-line.snippet', item.role === 'user' ? h('span.who', '你：') : null, ...marked(item.snippet)));
+    const message = item.message;
+    return h('button.conv-row.message-hit' + (view.name === 'chat' && view.conversationId === item.conversationId ? '.selected' : ''), {
+      title: item.name + ' · ' + projectName + ' · ' + CF.fullTime(item.at), dataset: { id: item.conversationId, ...(message ? { turn: message.turnId } : {}) },
+      on: { click: () => void openResult(item) },
+    }, h('span.conv-line', h('span.title', ...marked(item.name, item.title?.highlights)),
+      item.archived ? h('span.meta.archived-tag', '已归档') : null,
+      message && message.hits > 1 ? h('span.meta', message.hits + ' 处') : h('span.meta', { title: CF.fullTime(item.at) }, CF.shortTime(item.at))),
+    message ? h('span.sub-line.snippet', message.role === 'user' ? h('span.who', '你：') : null, ...marked(message.snippet.text, message.snippet.highlights))
+      : h('span.sub-line', projectName));
   }
 
-  /** The 消息 part of a search: its rows, or why there are none yet. */
-  function messagePart(filter) {
-    if (!filter || found.key !== searchKey(filter)) return null;
+  /** What a search shows: 含已归档, then the results or why there are none yet. */
+  function searchPart(filter) {
+    // The scope changed (another project, 含已归档): ask for it.
+    if (found.key !== searchKey(filter)) searchMessages(filter);
     const { results, next, indexing, error, loading } = found;
-    const note = error ? h('div.sidebar-empty.small', '搜不了消息：' + error)
+    const toggle = h('label.search-archived', h('input', { type: 'checkbox', checked: withArchived(), on: { change: event => setWithArchived(event.target.checked) } }), h('span', '含已归档'));
+    const note = error ? h('div.sidebar-empty.small', '搜不了：' + error)
       : indexing ? h('div.sidebar-empty.small', '还在整理历史消息（' + indexing.done + '/' + indexing.total + '），结果可能不全。')
-        : !results.length ? h('div.sidebar-empty.small', loading ? '正在搜消息…' : '没有匹配的消息。') : null;
-    return section('messages', '消息', results.length ? results : null, () => h('div.conv-rows', note, results.map(messageRow),
-      next ? h('button.conv-more', { disabled: loading, on: { click: () => searchMessages(filter, { more: true }) } }, loading ? '正在加载…' : '再看更多') : null), false);
+        : !results.length ? h('div.sidebar-empty.small', loading ? '正在搜…' : '没有匹配的对话或消息。') : null;
+    return h('div.search-results', toggle, section('results', '搜索结果', results.length ? results : null, () => h('div.conv-rows', note, results.map(resultRow),
+      next ? h('button.conv-more', { disabled: loading, on: { click: () => searchMessages(filter, { more: true }) } }, loading ? '正在加载…' : '再看更多') : null), false));
   }
 
-  /** The list under the project line. `filter` is the search text, lower-cased: while searching nothing is folded or cut short. */
+  /** The list under the project line; while `filter` (the search text) is set, the search's results instead. */
   function list(filter = '') {
+    if (filter) return searchPart(filter);
     const { view, conversations, archived, connected } = CF.state;
     const current = project();
     const projects = chatProjects();
     const projectName = id => projects.find(item => item.id === id)?.name || '';
-    const matches = item => !filter || item.name.toLowerCase().includes(filter) || projectName(item.projectId).toLowerCase().includes(filter);
-    const visible = conversations.filter(item => projects.some(entry => entry.id === item.projectId)
-      && (!current || item.projectId === current) && matches(item));
-    const closed = filter ? new Set() : folded();
+    const visible = conversations.filter(item => projects.some(entry => entry.id === item.projectId) && (!current || item.projectId === current));
+    const closed = folded();
     const draw = item => row(item);
     const parts = sections(visible).filter(part => part.items.length).map(part => section(part.key, part.label, part.items, () => {
-      const cut = part.key === 'older' && !filter && !olderAll && part.items.length > OLDER_SHOWN;
+      const cut = part.key === 'older' && !olderAll && part.items.length > OLDER_SHOWN;
       return h('div.conv-rows', (cut ? part.items.slice(0, OLDER_SHOWN) : part.items).map(draw),
-        part.key === 'older' && !filter && part.items.length > OLDER_SHOWN
+        part.key === 'older' && part.items.length > OLDER_SHOWN
           ? h('button.conv-more', { on: { click: () => { olderAll = !olderAll; CF.app.rerender(); } } }, olderAll ? '收起' : '再看 ' + (part.items.length - OLDER_SHOWN) + ' 个')
           : null);
     }, closed.has(part.key)));
     // A new conversation not sent yet sits on top, selected.
     const draft = view.name === 'chat' && !view.conversationId && view.projectId
       ? h('button.conv-row.single.selected', h('span.conv-line', h('span.title', '新对话'), h('span.meta', projectName(view.projectId)))) : null;
-    const archivedItems = (archived || []).filter(item => (!current || item.projectId === current) && matches(item));
+    const archivedItems = (archived || []).filter(item => !current || item.projectId === current);
     // 已归档 is loaded when opened, so its count is shown only once known.
-    const archivedPart = filter && !archivedItems.length ? null : section('archived', '已归档', closed.has('archived') ? null : archivedItems,
+    const archivedPart = section('archived', '已归档', closed.has('archived') ? null : archivedItems,
       () => h('div.conv-rows', archivedItems.length ? archivedItems.map(draw) : h('div.sidebar-empty.small', '没有归档的对话。')), closed.has('archived'));
-    const messages = messagePart(filter);
     if (!parts.length && !draft) {
-      const empty = filter ? '没有匹配的对话。' : current ? '这个项目还没有对话。'
+      const empty = current ? '这个项目还没有对话。'
         : connected ? (projects.length ? '还没有对话。' : '添加 Claude、Codex 或 Antigravity 项目后，在这里开始对话。') : '连接后端后显示对话。';
-      return h('div', h('div.sidebar-empty', empty), connected && projects.length ? archivedPart : null, messages);
+      return h('div', h('div.sidebar-empty', empty), connected && projects.length ? archivedPart : null);
     }
-    return h('div', draft, parts, archivedPart, messages);
+    return h('div', draft, parts, archivedPart);
   }
 
   CF.sidebar = { sections, scope, list, project, width, searchMessages };

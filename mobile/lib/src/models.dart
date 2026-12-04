@@ -94,30 +94,47 @@ class Conversation {
       : working ? (says.isNotEmpty ? says : '进行中') : '';
 }
 
-/// A conversation whose messages match a search (GET search): its latest matching message, and how many match.
-class SearchHit {
-  SearchHit({required this.conversationId, required this.turnId, required this.role, required this.at, required this.hits,
-      required this.name, required this.projectId, required this.snippet, required this.highlights, this.archived = false});
-  factory SearchHit.fromJson(Map<String, dynamic> json) {
+List<(int, int)> _ranges(Object? value) => [
+      for (final range in value is List ? value : const [])
+        if (range is List && range.length == 2 && range[0] is int && range[1] is int) (range[0] as int, range[1] as int),
+    ];
+
+/// The latest message of a found conversation that matches a search, and how many of its messages match.
+class SearchMessage {
+  SearchMessage({required this.turnId, required this.role, required this.hits, required this.snippet, required this.highlights});
+  static SearchMessage? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final json = value.cast<String, dynamic>();
     final snippet = _map(json['snippet']);
-    return SearchHit(
-      conversationId: _text(json['conversationId']), turnId: _text(json['turnId']), role: _text(json['role']),
-      at: DateTime.tryParse(_text(json['at'])) ?? DateTime.fromMillisecondsSinceEpoch(0), hits: json['hits'] is int ? json['hits'] as int : 1,
-      name: _text(json['name']), projectId: _text(json['projectId']), archived: json['archived'] == true, snippet: _text(snippet['text']),
-      highlights: [
-        for (final range in snippet['highlights'] is List ? snippet['highlights'] as List : const [])
-          if (range is List && range.length == 2 && range[0] is int && range[1] is int) (range[0] as int, range[1] as int),
-      ],
-    );
+    return SearchMessage(turnId: _text(json['turnId']), role: _text(json['role']), hits: json['hits'] is int ? json['hits'] as int : 1,
+        snippet: _text(snippet['text']), highlights: _ranges(snippet['highlights']));
   }
-  final String conversationId, turnId, name, projectId, snippet;
-  /// `user` or `assistant`: who said the matching message.
+  final String turnId, snippet;
+  /// `user` or `assistant`: who said it.
   final String role;
-  final DateTime at;
   final int hits;
-  final bool archived;
   /// Where the words are in [snippet] (UTF-16 offsets, start and end).
   final List<(int, int)> highlights;
+}
+
+/// A conversation a search found (GET search, the desktop's list too): by its name or project ([titleHighlights],
+/// null when the name did not match) and/or by a [message] in it. [at] is what the results are ordered by.
+class SearchHit {
+  SearchHit({required this.conversationId, required this.name, required this.projectId, required this.at,
+      this.titleHighlights, this.message, this.archived = false});
+  factory SearchHit.fromJson(Map<String, dynamic> json) {
+    final title = json['title'];
+    return SearchHit(
+      conversationId: _text(json['conversationId']), name: _text(json['name']), projectId: _text(json['projectId']),
+      at: DateTime.tryParse(_text(json['at'])) ?? DateTime.fromMillisecondsSinceEpoch(0), archived: json['archived'] == true,
+      titleHighlights: title is Map ? _ranges(title['highlights']) : null, message: SearchMessage.fromJson(json['message']),
+    );
+  }
+  final String conversationId, name, projectId;
+  final DateTime at;
+  final bool archived;
+  final List<(int, int)>? titleHighlights;
+  final SearchMessage? message;
 
   /// The conversation, as far as the hit tells it (to open it when the list does not hold it).
   Conversation get conversation => Conversation(id: conversationId, projectId: projectId, name: name, status: '', attention: false, updatedAt: at, turns: 0);

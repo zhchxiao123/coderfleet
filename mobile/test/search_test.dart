@@ -1,5 +1,6 @@
-// 消息: a search lists matching messages under the conversations whose names match (GET search, as on the desktop),
-// and a hit opens its conversation at the matching turn, fetching it when it is further back than the latest turns.
+// Search: the backend's results (GET search, the desktop's search and list too) in its order, names and messages
+// marked, in the scope chosen (a project, 含已归档). A hit opens its conversation at the matching turn, fetching
+// only the turns around it when it is further back than the latest ones; the rest comes a page per tap.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,42 +18,93 @@ Future<void> _search(WidgetTester tester, String text) async {
   await settle(tester);
 }
 
+/// The marked parts of every text on screen.
+Iterable<String?> _marked(WidgetTester tester) => tester.widgetList<Text>(find.byType(Text)).map((text) => text.textSpan).whereType<TextSpan>()
+    .expand((span) => span.children ?? const <InlineSpan>[]).whereType<TextSpan>().where((span) => span.style?.backgroundColor != null).map((span) => span.text);
+
 void main() {
-  testWidgets('a search lists names under 对话 and messages under 消息, marked; a hit opens at its turn', (tester) async {
+  testWidgets('a search lists the backend\'s results only, names and messages marked; a hit far back opens at its turn, the rest a page per tap', (tester) async {
     final backend = FakeBackend();
     final long = backend.conversation('coderfleet', '长对话')['id'] as String;
-    for (var index = 1; index <= 25; index++) {
+    for (var index = 1; index <= 60; index++) {
       backend.addTurn(long, {
         'prompt': index == 3 ? '修复登录接口的超时问题' : '问题 $index',
         'answer': '回答 $index', 'blocks': [{'kind': 'text', 'text': '回答 $index'}],
       });
     }
     final named = backend.conversation('reminis-app', '登录页样式')['id'] as String;
-    backend.addTurn(named, {'prompt': '改一下', 'answer': '登录按钮改成蓝色了', 'blocks': [{'kind': 'text', 'text': '登录按钮改成蓝色了'}]});
+    backend.addTurn(named, {'prompt': '改一下', 'answer': '按钮改成蓝色了', 'blocks': [{'kind': 'text', 'text': '按钮改成蓝色了'}]});
+    backend.conversation('coderfleet', '别的对话');
     await pumpApp(tester, backend);
 
     await _search(tester, '登录');
     expect(_asked(backend, 'search').single, 'q=%E7%99%BB%E5%BD%95');
-    expect(find.text('对话'), findsOneWidget);
-    expect(find.text('消息'), findsOneWidget);
-    // 登录页样式 by its name, and both by their messages.
-    expect(find.text('登录页样式'), findsNWidgets(2));
-    expect(find.text('长对话'), findsOneWidget);
-    final marked = tester.widgetList<Text>(find.byType(Text)).map((text) => text.textSpan).whereType<TextSpan>()
-        .expand((span) => span.children ?? const <InlineSpan>[]).whereType<TextSpan>().where((span) => span.style?.backgroundColor != null).map((span) => span.text);
-    expect(marked, everyElement('登录'));
-    expect(marked, hasLength(2));
+    // Only what the backend found: no list of the phone's own, no conversation that does not match.
+    expect(find.text('别的对话'), findsNothing);
+    expect(find.text('登录页样式', findRichText: true), findsOneWidget);
+    expect(find.text('长对话', findRichText: true), findsOneWidget);
+    // The name of one, the message of the other.
+    expect(_marked(tester), ['登录', '登录']);
     expect(find.textContaining('你：', findRichText: true), findsOneWidget);
 
-    await tester.tap(find.text('长对话'));
+    // By its name only: it opens at its end, nothing further back is fetched.
+    await tester.tap(find.text('登录页样式', findRichText: true));
+    await settle(tester, 6);
+    expect(find.text('按钮改成蓝色了'), findsOneWidget);
+    expect(_asked(backend, 'conversations/$named/turns'), isEmpty);
+    await tester.pageBack();
+    await settle(tester, 4);
+
+    await tester.tap(find.text('长对话', findRichText: true));
     await settle(tester, 20);
-    // Turn 3 is further back than the 10 latest: fetched from it up to them, then scrolled to.
-    expect(_asked(backend, 'conversations/$long/turns').first, contains('from='));
+    // Turn 3 is further back than the 10 latest: the 20 turns around it are fetched, not the 50 between.
+    final asked = _asked(backend, 'conversations/$long/turns');
+    expect(asked, hasLength(1));
+    expect(asked.single, allOf(contains('around='), contains('limit=20')));
     expect(find.text('修复登录接口的超时问题').hitTestable(), findsOneWidget);
+
+    // Below them, the turns not fetched: a tap fetches the next page.
+    final gap = find.text('中间还有 30 轮，点按载入');
+    await tester.scrollUntilVisible(gap, -300, scrollable: find.byType(Scrollable).first);
+    // Up from the composer, to the middle of the screen.
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -250));
+    await settle(tester, 2);
+    await tester.tap(gap);
+    await settle(tester, 4);
+    expect(_asked(backend, 'conversations/$long/turns').last, allOf(contains('after='), contains('limit=10')));
+    expect(find.text('中间还有 20 轮，点按载入', skipOffstage: false), findsOneWidget);
     await teardown(tester);
   });
 
-  testWidgets('消息 says when history is still being read, and when nothing matches; more pages on request', (tester) async {
+  testWidgets('a search keeps to the project picked and, with 含已归档, finds archived conversations too', (tester) async {
+    final backend = FakeBackend();
+    for (final (project, name) in [('coderfleet', '部署 A'), ('reminis-app', '部署 B')]) {
+      backend.conversation(project, name);
+    }
+    backend.conversation('coderfleet', '部署 旧的')['archived'] = true;
+    await pumpApp(tester, backend);
+    await _search(tester, '部署');
+    expect(find.text('部署 A', findRichText: true), findsOneWidget);
+    expect(find.text('部署 B', findRichText: true), findsOneWidget);
+    expect(find.text('部署 旧的', findRichText: true), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('searchProject')));
+    await settle(tester, 2);
+    await tester.tap(find.text('coderfleet').last);
+    await settle(tester);
+    // The same parameters, in the same order, as the desktop sends.
+    expect(_asked(backend, 'search').last, 'q=%E9%83%A8%E7%BD%B2&project=coderfleet');
+    expect(find.text('部署 B', findRichText: true), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('searchArchived')));
+    await settle(tester);
+    expect(_asked(backend, 'search').last, 'q=%E9%83%A8%E7%BD%B2&project=coderfleet&archived=all');
+    expect(find.text('部署 旧的', findRichText: true), findsOneWidget);
+    expect(find.textContaining('已归档'), findsWidgets);
+    await teardown(tester);
+  });
+
+  testWidgets('a search says when history is still being read, and when nothing matches; more pages on request', (tester) async {
     final backend = FakeBackend()..searchIndexing = (3, 9)..searchPage = 1;
     for (final name in ['甲', '乙']) {
       final id = backend.conversation('coderfleet', name)['id'] as String;
@@ -60,20 +112,20 @@ void main() {
     }
     await pumpApp(tester, backend);
     await _search(tester, 'Deploy');
+    expect(_asked(backend, 'search').first, 'q=deploy');
     expect(find.text('还在整理历史消息（3/9），结果可能不全。'), findsOneWidget);
-    expect(find.text('没有名字匹配的对话。'), findsOneWidget);
     expect(find.text('再看更多'), findsOneWidget);
     await tester.tap(find.text('再看更多'));
     await settle(tester);
     expect(_asked(backend, 'search').last, contains('cursor=1'));
-    expect(find.text('甲'), findsOneWidget);
-    expect(find.text('乙'), findsOneWidget);
+    expect(find.text('甲', findRichText: true), findsOneWidget);
+    expect(find.text('乙', findRichText: true), findsOneWidget);
     expect(find.text('再看更多'), findsNothing);
 
     backend.searchIndexing = null;
     await tester.enterText(find.byType(TextField), 'nothing-like-this');
     await settle(tester);
-    expect(find.text('没有匹配的消息。'), findsOneWidget);
+    expect(find.text('没有匹配的对话或消息。'), findsOneWidget);
     await teardown(tester);
   });
 
@@ -87,7 +139,7 @@ void main() {
     await _search(tester, '部署');
     // The turn goes before the hit is opened.
     backend.turns[chat]!.removeAt(1);
-    await tester.tap(find.text('长对话').last);
+    await tester.tap(find.text('长对话', findRichText: true).last);
     await settle(tester, 6);
     expect(find.text('没找到搜到的那一轮，可能已经不在这个对话里'), findsOneWidget);
     expect(find.text('回答 15'), findsOneWidget);

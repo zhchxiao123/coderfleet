@@ -185,11 +185,9 @@ class ConversationFeed extends Feed {
   bool loaded = false;
   DateTime _projectsAt = DateTime.fromMillisecondsSinceEpoch(0);
   int _limit = page;
-  /// Conversations on the backend (matching [query]); [conversations] holds the most recent of them.
+  /// Conversations on the backend; [conversations] holds the most recent of them.
   int total = 0;
-  /// What the list is searched for ('' = everything), lower case.
-  String query = '';
-  /// The answer on screen is for an earlier page size or search; the new one is on its way.
+  /// The answer on screen is for an earlier page size; the new one is on its way.
   bool pending = false;
 
   bool get hasMore => conversations.length < total;
@@ -198,14 +196,6 @@ class ConversationFeed extends Feed {
   void loadMore() {
     if (!hasMore || pending) return;
     _limit += page;
-    _ask();
-  }
-
-  /// Searches names and projects on the backend; '' shows everything again.
-  void search(String value) {
-    if (value == query) return;
-    query = value;
-    _limit = page;
     _ask();
   }
 
@@ -227,10 +217,10 @@ class ConversationFeed extends Feed {
       _projectsAt = currentTime();
       if (loaded) notifyListeners();
     }
-    final limit = _limit, query = this.query;
-    final changes = await client.conversationChanges(_etag, wait: loaded && !pending ? wait : Duration.zero, limit: limit, query: query);
-    // An answer to a question no longer asked (the page grew, the search changed) is dropped.
-    if (limit != _limit || query != this.query) return;
+    final limit = _limit;
+    final changes = await client.conversationChanges(_etag, wait: loaded && !pending ? wait : Duration.zero, limit: limit);
+    // An answer to a question no longer asked (the page grew) is dropped.
+    if (limit != _limit) return;
     if (changes == null) {
       if (pending) {
         pending = false;
@@ -273,14 +263,17 @@ class ConversationFeed extends Feed {
   Project? project(String id) => projects.where((item) => item.id == id).firstOrNull;
 }
 
-/// 消息: what was said in conversations that matches the list's search (GET search, the desktop's search too),
-/// shown under the conversations whose names match. Each page is the next conversations, the latest first.
-class MessageSearch extends ChangeNotifier {
-  MessageSearch(this.client, {this.recheck = const Duration(seconds: 3)});
+/// A search of conversations (GET search, the desktop's search and list too): those whose name or project has the
+/// words, or with a message that has them, the latest first. Each page is the next conversations. [project] ('' =
+/// every project) and [archived] are its scope, as the desktop's project line and 含已归档.
+class Search extends ChangeNotifier {
+  Search(this.client, {this.recheck = const Duration(seconds: 3)});
   final BackendClient client;
   /// While history is still being read, the search is asked again after this long: more may be found.
   final Duration recheck;
   String query = '';
+  String project = '';
+  bool archived = false;
   List<SearchHit> hits = [];
   String next = '';
   (int, int)? indexing;
@@ -295,17 +288,29 @@ class MessageSearch extends ChangeNotifier {
   /// Searches for [value] ('' clears it).
   void search(String value) {
     if (value == query) return;
-    _again?.cancel();
     query = value;
+    _restart();
+  }
+
+  /// Searches the same words in another scope.
+  void scope({String? project, bool? archived}) {
+    if ((project ?? this.project) == this.project && (archived ?? this.archived) == this.archived) return;
+    this.project = project ?? this.project;
+    this.archived = archived ?? this.archived;
+    _restart();
+  }
+
+  void _restart() {
+    _again?.cancel();
     hits = [];
     next = '';
     indexing = null;
     error = null;
     _paged = false;
     final round = ++_round;
-    loading = value.isNotEmpty;
+    loading = query.isNotEmpty;
     _notify();
-    if (value.isNotEmpty) unawaited(_ask(round, more: false));
+    if (query.isNotEmpty) unawaited(_ask(round, more: false));
   }
 
   /// The next page, added to the hits held.
@@ -320,7 +325,7 @@ class MessageSearch extends ChangeNotifier {
 
   Future<void> _ask(int round, {required bool more}) async {
     try {
-      final page = await client.search(query, cursor: more ? next : '');
+      final page = await client.search(query, project: project, archived: archived, cursor: more ? next : '');
       // An answer to a search no longer asked is dropped.
       if (round != _round || _disposed) return;
       hits = more ? [...hits, ...page.hits] : page.hits;
@@ -364,13 +369,25 @@ class ChatFeed extends Feed {
   List<String> _order = [];
   /// Earlier turns already fetched, oldest first; they are finished and no longer change.
   List<Turn> _older = [];
+  /// Turns around a search hit further back than [_older] reaches, oldest first, and how many turns lie between
+  /// them and [_older] ([gap], fetched a page at a time by [fillGap]); empty when there is no such hit.
+  List<Turn> _window = [];
+  int gap = 0;
+  bool fillingGap = false;
+  /// Turns around a search hit asked for at once.
+  static const around = 20;
   List<FollowUp> followUps = [];
   bool loaded = false;
   /// Turns before the oldest one held here.
   int earlier = 0;
   bool loadingEarlier = false;
 
-  List<Turn> get turns => [..._older, for (final id in _order) if (_turns[id] != null) _turns[id]!];
+  List<Turn> get turns => [..._window, ..._older, for (final id in _order) if (_turns[id] != null) _turns[id]!];
+  /// How many of [turns] come before the [gap] (0 when there is none).
+  int get beforeGap => gap > 0 ? _window.length : 0;
+  String? get _oldest => _window.firstOrNull?.id ?? _older.firstOrNull?.id ?? _order.firstOrNull;
+  /// The oldest turn after the gap (or of all, when there is none).
+  String? get _afterGap => _older.firstOrNull?.id ?? _order.firstOrNull;
   Turn? get activeTurn => _order.map((id) => _turns[id]).where((turn) => turn != null && turn.active).firstOrNull;
 
   @override
@@ -385,6 +402,8 @@ class ChatFeed extends Feed {
     } else {
       // Nothing in common with what is held (first answer, or a long time away): start from the latest again.
       _older = [];
+      _window = [];
+      gap = 0;
       earlier = changes.earlier;
     }
     if (changes.full) _turns.clear();
@@ -403,14 +422,18 @@ class ChatFeed extends Feed {
 
   /// Fetches the page of turns before the oldest one held (when the user scrolls up to it).
   Future<void> loadEarlier() async {
-    final oldest = _older.firstOrNull?.id ?? _order.firstOrNull;
+    final oldest = _oldest;
     if (loadingEarlier || earlier == 0 || oldest == null) return;
     loadingEarlier = true;
     try {
       final more = await client.earlierTurns(conversationId, oldest, limit: window);
       // The feed may have started over meanwhile: only add to the list this page continues.
-      if ((_older.firstOrNull?.id ?? _order.firstOrNull) != oldest) return;
-      _older = [...more.turns, ..._older];
+      if (_oldest != oldest) return;
+      if (_window.isNotEmpty) {
+        _window = [...more.turns, ..._window];
+      } else {
+        _older = [...more.turns, ..._older];
+      }
       earlier = more.earlier;
     } finally {
       loadingEarlier = false;
@@ -418,8 +441,8 @@ class ChatFeed extends Feed {
     }
   }
 
-  /// Makes sure turn [turnId] is held (a search hit further back than the latest turns): fetches every turn from it
-  /// to the oldest one held. False when the conversation has no such turn.
+  /// Makes sure turn [turnId] is held (a search hit further back than the latest turns): fetches the turns around
+  /// it, at most [around] of them, never everything down to the latest. False when the conversation has no such turn.
   Future<bool> reveal(String turnId) async {
     // The first answer comes before anything can be found in it; one that never comes gives up.
     for (var waited = 0; !loaded; waited++) {
@@ -427,17 +450,45 @@ class ChatFeed extends Feed {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
     if (turns.any((turn) => turn.id == turnId)) return true;
-    final oldest = _older.firstOrNull?.id ?? _order.firstOrNull;
-    if (oldest == null || earlier == 0) return false;
+    final before = _afterGap;
+    if (before == null || earlier == 0) return false;
     try {
-      final more = await client.turnsFrom(conversationId, turnId, oldest);
-      if ((_older.firstOrNull?.id ?? _order.firstOrNull) != oldest) return turns.any((turn) => turn.id == turnId);
-      _older = [...more.turns, ..._older];
-      earlier = more.earlier;
+      final found = await client.turnsAround(conversationId, turnId, before, limit: around);
+      if (_afterGap != before) return turns.any((turn) => turn.id == turnId);
+      if (found.gap == 0) {
+        _older = [...found.turns, ..._older];
+        _window = [];
+      } else {
+        _window = found.turns;
+      }
+      gap = found.gap;
+      earlier = found.earlier;
       notifyListeners();
       return true;
     } on BackendError {
       return false;
+    }
+  }
+
+  /// Fetches the next page of the turns between a search hit's and the later ones held; once there are none
+  /// left, they are one list again.
+  Future<void> fillGap() async {
+    final after = _window.lastOrNull?.id, before = _afterGap;
+    if (fillingGap || gap == 0 || after == null || before == null) return;
+    fillingGap = true;
+    notifyListeners();
+    try {
+      final more = await client.turnsAfter(conversationId, after, before, limit: window);
+      if (_window.lastOrNull?.id != after || _afterGap != before) return;
+      _window = [..._window, ...more.turns];
+      gap = more.gap;
+      if (gap == 0) {
+        _older = [..._window, ..._older];
+        _window = [];
+      }
+    } finally {
+      fillingGap = false;
+      notifyListeners();
     }
   }
 

@@ -53,24 +53,42 @@ export interface SearchSource {
   readTurn(id: string): Turn | undefined;
 }
 
+/** A conversation the caller may see and asked to search: its name is searched too. */
+export interface SearchCandidate {
+  readonly id: string;
+  readonly name: string;
+  readonly projectId: string;
+  readonly updatedAt: string;
+}
+
 export interface SearchQuery {
   readonly q: string;
-  /** Only messages of these conversations (the ones the caller may see and asked for). */
-  readonly conversationIds: readonly string[];
+  /** The conversations searched (the ones the caller may see and asked for). */
+  readonly conversations: readonly SearchCandidate[];
   readonly limit: number;
   readonly cursor?: string;
 }
 
 export interface SearchSnippet { readonly text: string; readonly highlights: [number, number][] }
 
-/** A conversation with messages that match: its latest matching message and how many match. */
-export interface SearchHit {
-  readonly conversationId: string;
+/** The latest message of a conversation that matches, and how many of its messages match. */
+export interface SearchMessageHit {
   readonly turnId: string;
   readonly role: SearchRole;
-  readonly at: string;
   readonly hits: number;
   readonly snippet: SearchSnippet;
+}
+
+/**
+ * A conversation that matches: by its name or project (`title`, with the name's matches marked) and/or by
+ * what was said in it (`message`). `at` is what results are ordered by, the latest first: the time of its
+ * latest matching message, or for a name that matches the time the conversation last changed.
+ */
+export interface SearchHit {
+  readonly conversationId: string;
+  readonly at: string;
+  readonly title?: { readonly highlights: [number, number][] };
+  readonly message?: SearchMessageHit;
 }
 
 export interface SearchProgress { readonly done: number; readonly total: number }
@@ -105,7 +123,13 @@ export function snippet(body: string, words: readonly string[], before = 40, len
   const suffix = end < body.length ? '…' : '';
   const text = prefix + body.slice(start, end).replace(/\s+/g, ' ') + suffix;
   // Offsets of matches in `text` (whitespace runs collapsed above; find them again in the result).
-  const shown = text.toLowerCase().length === text.length ? text.toLowerCase() : text;
+  return { text, highlights: highlights(text, words) };
+}
+
+/** Where `words` are in `text`, case-insensitive, merged where they touch (UTF-16 offsets). */
+export function highlights(text: string, words: readonly string[]): [number, number][] {
+  const lower = text.toLowerCase();
+  const shown = lower.length === text.length ? lower : text;
   const ranges: [number, number][] = [];
   for (const word of words) {
     for (let index = shown.indexOf(word); index >= 0; index = shown.indexOf(word, index + word.length)) ranges.push([index, index + word.length]);
@@ -117,7 +141,16 @@ export function snippet(body: string, words: readonly string[], before = 40, len
     if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
     else merged.push([range[0], range[1]]);
   }
-  return { text, highlights: merged };
+  return merged;
+}
+
+/**
+ * Whether a conversation's name or project has every word (each in one of them, case-insensitive). The one
+ * rule for names: the search here and the phone's list filter (GET conversations/changes?q=) both use it.
+ */
+export function titleMatches(item: { readonly name: string; readonly projectId: string }, words: readonly string[]): boolean {
+  const name = item.name.toLowerCase(), project = item.projectId.toLowerCase();
+  return words.every(word => name.includes(word) || project.includes(word));
 }
 
 const encodeCursor = (at: string, conversationId: string): string => Buffer.from(JSON.stringify([at, conversationId])).toString('base64url');
@@ -136,6 +169,8 @@ function sortableTime(value: string): string {
   return Number.isFinite(time) ? new Date(time).toISOString() : value;
 }
 
+/** A short word whose letters have case beyond ASCII (LIKE folds ASCII only): matched on the body folded by JS. */
+const needsFold = (word: string): boolean => /[^\x00-\x7f]/.test(word) && word.toUpperCase() !== word;
 const escapeLike = (word: string): string => word.replace(/[\\%_]/g, match => '\\' + match);
 const phrase = (word: string): string => '"' + word.replace(/"/g, '""') + '"';
 
@@ -211,6 +246,8 @@ export class SearchIndex {
           `);
         }
         db.exec('PRAGMA synchronous = NORMAL');
+        // Lower case as JS (and Dart) make it, for short words LIKE alone would miss (Ä, Я, Σ).
+        db.function('fold', { deterministic: true }, (value: unknown) => String(value ?? '').toLowerCase());
         this.db = db;
         this.statements = {
           deleteTurn: db.prepare('DELETE FROM docs WHERE turn_id = ?'),
@@ -352,42 +389,64 @@ export class SearchIndex {
     return code !== undefined && [11, 26].includes(code & 0xff);
   }
 
-  /** Conversations with messages matching every word of `q`, the latest first. */
+  /**
+   * Conversations whose name or project has every word of `q`, or with a message that has them all, the latest
+   * first (see SearchHit). One page of `limit`; `cursor` is the `next` of the page before.
+   */
   public search(query: SearchQuery): SearchResult {
     const db = this.db;
     if (!db) throw new SearchError(this.unavailable || 'The search index is closed');
     const words = searchWords(query.q);
     if (!words.length) throw new SearchError('Nothing to search for');
+    const after = query.cursor ? decodeCursor(query.cursor) : undefined;
+    const limit = Math.max(1, Math.min(query.limit, SEARCH_PAGE_MAX));
     const long = words.filter(word => [...word].length >= 3);
     const short = words.filter(word => [...word].length < 3);
     const conditions = ['conversation_id IN (SELECT value FROM json_each(?))'];
-    const parameters: (string | number)[] = [JSON.stringify(query.conversationIds)];
+    const parameters: string[] = [JSON.stringify(query.conversations.map(item => item.id))];
     if (long.length) { conditions.push('id IN (SELECT rowid FROM docs_fts WHERE docs_fts MATCH ?)'); parameters.push(long.map(phrase).join(' ')); }
-    for (const word of short) { conditions.push("body LIKE ? ESCAPE '\\'"); parameters.push('%' + escapeLike(word) + '%'); }
-    let having = '';
-    if (query.cursor) {
-      const [at, conversationId] = decodeCursor(query.cursor);
-      having = 'HAVING last < ? OR (last = ? AND conversation_id < ?)';
-      parameters.push(at, at, conversationId);
-    }
-    const limit = Math.max(1, Math.min(query.limit, SEARCH_PAGE_MAX));
-    parameters.push(limit + 1);
+    for (const word of short) { conditions.push((needsFold(word) ? 'fold(body)' : 'body') + " LIKE ? ESCAPE '\\'"); parameters.push('%' + escapeLike(word) + '%'); }
     // With max(), SQLite takes the other columns from the row that has it: each conversation's latest match. The key
     // is the turn's time, then the message's place in it, so of one turn the later message (the answer) is the one shown.
-    const sql = `SELECT conversation_id, turn_id, role, body, max(at || ' ' || printf('%08d', seq)) AS last, count(*) AS hits FROM docs
-      WHERE ${conditions.join(' AND ')} GROUP BY conversation_id ${having} ORDER BY last DESC, conversation_id DESC LIMIT ?`;
-    let rows: { conversation_id: string; turn_id: string; role: SearchRole; body: string; last: string; hits: number }[];
+    const sql = `SELECT conversation_id, id, turn_id, role, max(at || ' ' || printf('%08d', seq)) AS last, count(*) AS hits FROM docs
+      WHERE ${conditions.join(' AND ')} GROUP BY conversation_id`;
+    let rows: { conversation_id: string; id: number; turn_id: string; role: SearchRole; last: string; hits: number }[];
     try {
       rows = db.prepare(sql).all(...parameters) as typeof rows;
     } catch (error) {
       if (this.damaged(error)) void this.rebuild();
       throw error;
     }
-    const page = rows.slice(0, limit);
-    const last = page.at(-1);
+    const messages = new Map(rows.map(row => [row.conversation_id, row]));
+    // Every match, keyed as the messages are: a name's key sorts after any message of the same moment.
+    const found: { id: string; key: string; title: boolean }[] = [];
+    for (const item of query.conversations) {
+      const title = titleMatches(item, words);
+      const message = messages.get(item.id)?.last ?? '';
+      if (!title && !message) continue;
+      const named = title ? sortableTime(item.updatedAt) + ' 99999999' : '';
+      found.push({ id: item.id, key: named > message ? named : message, title });
+    }
+    found.sort((left, right) => (left.key < right.key ? 1 : left.key > right.key ? -1 : left.id < right.id ? 1 : left.id > right.id ? -1 : 0));
+    const start = after ? found.findIndex(item => item.key < after[0] || (item.key === after[0] && item.id < after[1])) : 0;
+    const page = start < 0 ? [] : found.slice(start, start + limit + 1);
+    const shown = page.slice(0, limit);
+    const names = new Map(query.conversations.map(item => [item.id, item.name]));
+    const body = db.prepare('SELECT body FROM docs WHERE id = ?');
+    const hits = shown.map((item): SearchHit => {
+      const row = messages.get(item.id);
+      const message = row ? { turnId: row.turn_id, role: row.role, hits: Number(row.hits), snippet: snippet(String((body.get(row.id) as { body: string } | undefined)?.body ?? ''), words) } : undefined;
+      return {
+        conversationId: item.id,
+        at: item.key.slice(0, item.key.lastIndexOf(' ')),
+        ...(item.title ? { title: { highlights: highlights(names.get(item.id) ?? '', words) } } : {}),
+        ...(message ? { message } : {}),
+      };
+    });
+    const last = shown.at(-1);
     return {
-      hits: page.map(row => ({ conversationId: row.conversation_id, turnId: row.turn_id, role: row.role, at: row.last.slice(0, row.last.lastIndexOf(' ')), hits: Number(row.hits), snippet: snippet(row.body, words) })),
-      next: rows.length > limit && last ? encodeCursor(last.last, last.conversation_id) : '',
+      hits,
+      next: page.length > limit && last ? encodeCursor(last.key, last.id) : '',
       ...(this.queue.length ? { indexing: this.progress() } : {}),
     };
   }

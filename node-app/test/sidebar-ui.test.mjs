@@ -274,16 +274,6 @@ test('folding a section is remembered in one place; 已归档 starts folded and 
   assert.deepEqual(sectionIds(list, 'archived'), ['arch']);
 });
 
-test('searching matches titles and project names and opens every section', () => {
-  const { sidebar } = load({ storage: { 'cf.sidebar.folded': '["today","archived"]' }, archived: [conv('arch', 'aiw', 40)] });
-  assert.deepEqual(ids(sidebar.list('对话 old')), ['old']);
-  const byProject = sidebar.list('byclaw');
-  assert.deepEqual(ids(byProject), ['job', 'week']);
-  assert.deepEqual([...ids(sidebar.list('dsh'))].sort(), ['lead-wait', 'old', 'sched', 'today']);
-  assert.deepEqual(ids(sidebar.list('arch')), ['arch']);
-  assert.equal(sidebar.list('nothing like it').one('sidebar-empty').textContent, '没有匹配的对话。');
-});
-
 test('更早 shows ten, then 再看 N 个', () => {
   const many = Array.from({ length: 14 }, (_, index) => conv('o' + index, 'aiw', 20 + index));
   const { sidebar, calls } = load({ conversations: many });
@@ -304,41 +294,83 @@ test('a new conversation not sent yet sits on top, selected', () => {
   assert.equal(first.dataset.id, undefined);
 });
 
-test('a search lists matching messages under 消息, from the backend, marked, and a hit opens its turn', async () => {
+const settle = () => new Promise(resolve => setTimeout(resolve, 320));
+const marks = node => node.children.filter(child => child.tag === 'mark').map(child => child.textContent);
+
+test('a search shows only the backend\'s results, in its order: names and messages marked, each opening where it matched', async () => {
   const pages = {
-    first: { results: [{ conversationId: 'old', turnId: 't9', role: 'user', at: 'd30', hits: 2, name: '对话 old', projectId: 'dsh', snippet: { text: '…修复登录接口', highlights: [[3, 5]] } }], next: 'n1', indexing: { done: 5, total: 9 } },
-    second: { results: [{ conversationId: 'week', turnId: 't4', role: 'assistant', at: 'd4', hits: 1, name: '对话 week', projectId: 'harness', snippet: { text: '登录好了', highlights: [[0, 2]] } }], next: '' },
+    first: { results: [
+      { conversationId: 'old', at: 'd30', name: '对话 old', projectId: 'dsh', title: { highlights: [[3, 6]] } },
+      { conversationId: 'week', at: 'd4', name: '登录 week', projectId: 'harness', title: { highlights: [[0, 2]] }, message: { turnId: 't9', role: 'user', hits: 2, snippet: { text: '…修复登录接口', highlights: [[3, 5]] } } },
+    ], next: 'n1', indexing: { done: 5, total: 9 } },
+    second: { results: [{ conversationId: 'arch', at: 'd40', name: '对话 arch', projectId: 'aiw', archived: true, message: { turnId: 't4', role: 'assistant', hits: 1, snippet: { text: '登录好了', highlights: [[0, 2]] } } }], next: '' },
   };
   const { sidebar, calls } = load({ get: async path => path.includes('cursor=') ? pages.second : pages.first });
-  const settle = () => new Promise(resolve => setTimeout(resolve, 320));
   sidebar.searchMessages('登录');
-  assert.equal(section(sidebar.list('登录'), 'messages').textContent.includes('正在搜消息'), true);
+  assert.ok(sidebar.list('登录').textContent.includes('正在搜'));
   await settle();
   assert.deepEqual(calls.get, ['search?q=%E7%99%BB%E5%BD%95']);
-  const part = section(sidebar.list('登录'), 'messages');
-  assert.ok(part.textContent.includes('还在整理历史消息（5/9）'), 'incomplete while history is read');
-  const row = part.one('message-hit');
-  assert.equal(row.dataset.turn, 't9');
-  assert.ok(row.textContent.includes('2 处') && row.textContent.includes('你：'));
-  assert.deepEqual(row.all('snippet').flatMap(node => node.children.filter(child => child.tag === 'mark').map(child => child.textContent)), ['登录']);
-  row.click();
-  assert.deepEqual(plain(calls.go.at(-1)), { name: 'chat', conversationId: 'old', projectId: 'dsh', turnId: 't9' });
-  // The next page adds to the list.
-  part.one('conv-more').click();
+  const list = sidebar.list('登录');
+  // Nothing of the local list while searching: no sections by time, no 已归档 section, no filtering here.
+  assert.deepEqual(list.all('conv-section').map(item => item.dataset.section), ['results']);
+  assert.ok(list.textContent.includes('还在整理历史消息（5/9）'), 'incomplete while history is read');
+  assert.deepEqual(ids(list), ['old', 'week'], 'the backend\'s order');
+  const [byName, byMessage] = list.all('message-hit');
+  assert.deepEqual(marks(byName.one('title')), ['old']);
+  assert.equal(byName.dataset.turn, undefined);
+  assert.ok(byName.one('sub-line').textContent.includes('dsh-cubesandbox-verify'), 'a name match shows its project');
+  assert.deepEqual(marks(byMessage.one('title')), ['登录']);
+  assert.equal(byMessage.dataset.turn, 't9');
+  assert.ok(byMessage.textContent.includes('2 处') && byMessage.textContent.includes('你：'));
+  assert.deepEqual(marks(byMessage.one('snippet')), ['登录']);
+  byName.click();
+  byMessage.click();
+  await settle();
+  assert.deepEqual(plain(calls.go), [{ name: 'chat', conversationId: 'old', projectId: 'dsh' }, { name: 'chat', conversationId: 'week', projectId: 'harness', turnId: 't9' }]);
+  // The next page adds to the list; an archived result loads the archived conversations before it is opened.
+  list.one('conv-more').click();
   await settle();
   assert.ok(calls.get.at(-1).includes('cursor=n1'));
-  assert.deepEqual(section(sidebar.list('登录'), 'messages').all('message-hit').map(node => node.dataset.turn), ['t9', 't4']);
-  // Cleared with the search; nothing listed when not searching.
+  const archived = sidebar.list('登录').all('message-hit').at(-1);
+  assert.ok(archived.textContent.includes('已归档'));
+  archived.click();
+  await settle();
+  assert.equal(calls.refreshArchived, 1);
+  assert.deepEqual(plain(calls.go.at(-1)), { name: 'chat', conversationId: 'arch', projectId: 'aiw', turnId: 't4' });
+  // Cleared with the search; the usual list when not searching.
   sidebar.searchMessages('');
-  assert.equal(section(sidebar.list(''), 'messages'), undefined);
+  assert.equal(section(sidebar.list(''), 'results'), undefined);
 });
 
-test('a search in a chosen project asks for that project only', async () => {
-  const { sidebar, calls } = load({ storage: { 'cf.sidebar.project:b1': JSON.stringify('dsh') }, get: async () => ({ results: [], next: '' }) });
+test('a search keeps to the chosen project, and 含已归档 asks for the archived ones too', async () => {
+  const storage = { 'cf.sidebar.project:b1': JSON.stringify('dsh') };
+  const { sidebar, calls } = load({ storage, get: async () => ({ results: [], next: '' }) });
   sidebar.searchMessages('timeout');
-  await new Promise(resolve => setTimeout(resolve, 320));
+  await settle();
   assert.deepEqual(calls.get, ['search?q=timeout&project=dsh']);
-  assert.ok(section(sidebar.list('timeout'), 'messages').textContent.includes('没有匹配的消息'));
+  const list = sidebar.list('timeout');
+  assert.ok(list.textContent.includes('没有匹配的对话或消息'));
+  const box = list.one('search-archived').children[0];
+  for (const handler of box.listeners.change) handler({ target: { checked: true } });
+  assert.equal(storage['cf.searchArchived'], 'true');
+  // Drawn again with the new scope: it asks for it.
+  sidebar.list('timeout');
+  await settle();
+  assert.deepEqual(calls.get.at(-1), 'search?q=timeout&project=dsh&archived=all');
+  assert.equal(sidebar.list('timeout').one('search-archived').children[0].attributes.checked, 'true');
+});
+
+test('the same search asked again while its request waits does not cancel it (a scope change, then the box\'s input)', async () => {
+  const storage = {};
+  const { sidebar, calls } = load({ storage, get: async () => ({ results: [{ conversationId: 'old', at: 'd30', name: '对话 old', projectId: 'dsh', title: { highlights: [] } }], next: '' }) });
+  sidebar.searchMessages('timeout');
+  await settle();
+  storage['cf.sidebar.project:b1'] = JSON.stringify('dsh');
+  sidebar.list('timeout');
+  sidebar.searchMessages('timeout');
+  await settle();
+  assert.deepEqual(calls.get, ['search?q=timeout', 'search?q=timeout&project=dsh']);
+  assert.deepEqual(ids(sidebar.list('timeout')), ['old']);
 });
 
 test('while history is still being read, the search is asked again a little later (not once more pages were asked for)', async () => {
@@ -347,5 +379,5 @@ test('while history is still being read, the search is asked again a little late
   sidebar.searchMessages('部署');
   await new Promise(resolve => setTimeout(resolve, 3900));
   assert.equal(calls.get.length, 2, 'asked again after a pause');
-  assert.ok(!section(sidebar.list('部署'), 'messages').textContent.includes('还在整理'));
+  assert.ok(!sidebar.list('部署').textContent.includes('还在整理'));
 });

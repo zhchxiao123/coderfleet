@@ -152,11 +152,11 @@ class BackendClient {
           (item) => SlashCommand(item['name'] as String? ?? '', item['description'] as String? ?? '', item['argumentHint'] as String? ?? ''));
 
   /// Long poll of the conversation list: returns null when nothing changed within [wait].
-  /// Only the [limit] most recent conversations (matching [query], when given) come back; `total` counts all of them.
+  /// Only the [limit] most recent conversations come back; `total` counts all of them. (A search is GET search.)
   Future<({String etag, List<Conversation> conversations, int total})?> conversationChanges(String since,
-      {Duration wait = const Duration(seconds: 25), required int limit, String query = ''}) async {
+      {Duration wait = const Duration(seconds: 25), required int limit}) async {
     final data = asMap(await _call('GET',
-        'conversations/changes?since=${Uri.encodeQueryComponent(since)}&wait=${wait.inMilliseconds}&limit=$limit${query.isEmpty ? '' : '&q=${Uri.encodeQueryComponent(query)}'}',
+        'conversations/changes?since=${Uri.encodeQueryComponent(since)}&wait=${wait.inMilliseconds}&limit=$limit',
         timeout: wait + const Duration(seconds: 15)));
     if (data['unchanged'] == true) return null;
     final conversations = parseList(data['conversations'], Conversation.fromJson);
@@ -168,16 +168,26 @@ class BackendClient {
   Future<TurnChanges> turnChanges(String conversationId, String since, {Duration wait = const Duration(seconds: 25), required int last}) async => TurnChanges.fromJson(asMap(await _call(
       'GET', 'conversations/$conversationId/changes?since=${Uri.encodeQueryComponent(since)}&wait=${wait.inMilliseconds}&last=$last', timeout: wait + const Duration(seconds: 15))));
 
-  /// What was said in conversations that matches [query] (all its words in one message), the latest first; [cursor]
-  /// is the `next` of the page before. The same search as the desktop's.
-  Future<SearchPage> search(String query, {String cursor = ''}) async => SearchPage.fromJson(asMap(await _call('GET',
-      'search?q=${Uri.encodeQueryComponent(query)}${cursor.isEmpty ? '' : '&cursor=${Uri.encodeQueryComponent(cursor)}'}')));
+  /// Conversations whose name or project has every word of [query], or with a message that has them all, the latest
+  /// first: the desktop's search, with the same parameters in the same order. [project] narrows it to one project,
+  /// [archived] adds the archived conversations; [cursor] is the `next` of the page before.
+  Future<SearchPage> search(String query, {String project = '', bool archived = false, String cursor = ''}) async => SearchPage.fromJson(asMap(await _call('GET',
+      'search?q=${Uri.encodeQueryComponent(query)}${project.isEmpty ? '' : '&project=${Uri.encodeQueryComponent(project)}'}'
+      '${archived ? '&archived=all' : ''}${cursor.isEmpty ? '' : '&cursor=${Uri.encodeQueryComponent(cursor)}'}')));
 
-  /// Every turn from turn [from] up to (not including) turn [before], oldest first, and how many are earlier still:
-  /// to open a search hit further back than the turns held.
-  Future<({List<Turn> turns, int earlier})> turnsFrom(String conversationId, String from, String before) async {
-    final data = asMap(await _call('GET', 'conversations/$conversationId/turns?before=${Uri.encodeQueryComponent(before)}&from=${Uri.encodeQueryComponent(from)}'));
-    return (turns: parseList(data['turns'], Turn.fromJson), earlier: data['earlier'] is int ? data['earlier'] as int : 0);
+  /// Up to [limit] turns (the backend keeps it to 50) with turn [around] among them, before turn [before], oldest
+  /// first: to open a search hit further back than the turns held. [earlier]: turns before them; [gap]: turns
+  /// between them and [before].
+  Future<({List<Turn> turns, int earlier, int gap})> turnsAround(String conversationId, String around, String before, {required int limit}) =>
+      _window(conversationId, 'around', around, before, limit);
+
+  /// Up to [limit] turns just after turn [after], before turn [before] (filling the gap below a search hit), and the gap left.
+  Future<({List<Turn> turns, int earlier, int gap})> turnsAfter(String conversationId, String after, String before, {required int limit}) =>
+      _window(conversationId, 'after', after, before, limit);
+
+  Future<({List<Turn> turns, int earlier, int gap})> _window(String conversationId, String kind, String turn, String before, int limit) async {
+    final data = asMap(await _call('GET', 'conversations/$conversationId/turns?before=${Uri.encodeQueryComponent(before)}&$kind=${Uri.encodeQueryComponent(turn)}&limit=$limit'));
+    return (turns: parseList(data['turns'], Turn.fromJson), earlier: data['earlier'] is int ? data['earlier'] as int : 0, gap: data['gap'] is int ? data['gap'] as int : 0);
   }
 
   /// The [limit] turns just before turn [before], oldest first, and how many are earlier still.
