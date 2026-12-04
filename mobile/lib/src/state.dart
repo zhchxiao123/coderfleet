@@ -357,7 +357,7 @@ class LeadFeed extends Feed {
   int _round = 0;
   LeadView? view;
   bool loaded = false;
-  /// The backend has no 领航 (it is older than the App).
+  /// The backend has no 领航 (it is older than the App): it answered GET lead/changes with 404 Unknown API endpoint.
   bool missing = false;
 
   @override
@@ -367,7 +367,8 @@ class LeadFeed extends Feed {
     try {
       changes = await client.leadChanges(_etag, wait: loaded ? wait : Duration.zero);
     } on BackendError catch (failure) {
-      if (failure.status == 404 && !missing) {
+      // Any other failure passes and is tried again.
+      if (failure.endpointMissing && !missing) {
         missing = loaded = true;
         notifyListeners();
       }

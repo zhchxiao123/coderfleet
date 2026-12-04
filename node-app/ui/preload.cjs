@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('coderFleet', {
   restartLocal: id => ipcRenderer.invoke('backends:restartLocal', id),
   setLan: (id, enabled) => ipcRenderer.invoke('backends:setLan', id, enabled),
   request: (id, method, path, body) => ipcRenderer.invoke('backends:request', { id, method, path, body }),
+  /** The same request, an HTTP failure resolving to { ok: false, status, error } instead of throwing (its status survives the bridge). */
+  call: (id, method, path, body) => ipcRenderer.invoke('backends:call', { id, method, path, body }),
   /** Uploads a File into a project (null: to 领航): streamed from disk when it has a path, else (pasted) from memory. */
   upload: async (id, projectId, name, file) => {
     const path = webUtils.getPathForFile(file);

@@ -15,6 +15,9 @@ class BackendError implements Exception {
   final String message;
   final int status;
   bool get unauthorized => status == 401;
+  /// The backend itself says it has no such endpoint (server.ts, 404 Unknown API endpoint): it is older than this App.
+  /// Any other failure (network, timeout, a 404 page of something on the way) passes. The desktop's CF.endpointMissing says the same.
+  bool get endpointMissing => status == 404 && message == 'Unknown API endpoint';
   @override
   String toString() => message;
 }

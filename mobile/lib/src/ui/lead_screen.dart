@@ -417,7 +417,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   Widget _body(Palette palette, LeadView? view) {
     if (view == null) {
       if (lead.missing) return _centered(palette, '这个后端还没有领航', '把电脑上的 CoderFleet 升级到和 App 一样的版本就有了。');
-      return Center(child: lead.error == null ? const CircularProgressIndicator.adaptive() : Text(lead.error!, style: TextStyle(color: palette.text3)));
+      return Center(child: lead.error == null ? const CircularProgressIndicator.adaptive() : Text('${lead.error}。会自己再试。', style: TextStyle(color: palette.text3)));
     }
     final projects = _projects(view);
     if (!projects.contains(only)) only = '';

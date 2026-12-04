@@ -104,10 +104,20 @@
 
   CF.errorText = error => String(error && error.message || error || '')
     .replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  /** The backend itself says it has no such endpoint: HTTP 404 with exactly server.ts's `Unknown API endpoint`; it is older than
+   * this App. Anything else (another status with the same words, a proxy's page or text quoting them, network) is a passing
+   * failure. Needs an error from CF.getWithStatus (the status). The phone's BackendError.endpointMissing says the same. */
+  CF.endpointMissing = error => error?.status === 404 && CF.errorText(error) === 'Unknown API endpoint';
 
   /** A backend call on the selected backend. */
   CF.api = (method, path, body) => transport.request(CF.state.backendId, method, '/v1/' + path, body);
   CF.get = path => CF.api('GET', path);
+  /** A GET whose HTTP failure keeps its status (`error.status`), for CF.endpointMissing (preload `call`, desktop.ts backends:call). */
+  CF.getWithStatus = async path => {
+    const answer = await transport.call(CF.state.backendId, 'GET', '/v1/' + path);
+    if (answer.ok) return answer.data;
+    throw Object.assign(new Error(answer.error), { status: answer.status });
+  };
 
   CF.toast = (text, { error = false, action, timeout = 3800 } = {}) => {
     const node = h('div.toast' + (error ? '.error' : ''), { role: 'status' }, h('span', text));

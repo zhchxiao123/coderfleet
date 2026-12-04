@@ -84,6 +84,8 @@ function backend() {
     platform: 'linux',
     list: async () => [{ id: 'local', name: '本机', kind: 'local' }],
     connect: async () => ({}),
+    // As desktop.ts backends:call: the same request, its answer as data (these routes fail only by throwing, as a network would).
+    call: async (...args) => ({ ok: true, data: await window.coderFleet.request(...args) }),
     request: async (_id, method, path, body) => {
       const short = path.replace(/^\/v1\//, '');
       for (const [verb, pattern, run] of routes) {

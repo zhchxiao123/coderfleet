@@ -151,6 +151,8 @@ function backend({ many = false, times = false, files = false } = {}) {
     platform: 'linux',
     list: async () => [{ id: 'local', name: '本机', kind: 'local' }],
     connect: async () => ({}),
+    // As desktop.ts backends:call: the same request, its answer as data (these routes fail only by throwing, as a network would).
+    call: async (...args) => ({ ok: true, data: await window.coderFleet.request(...args) }),
     // A file for 目标 / 验收标准: one named bad* fails, one named slow* waits until the check lets it go.
     uploadTaskFile: async (_id, name, file) => {
       window.UPLOADS.push(name);
