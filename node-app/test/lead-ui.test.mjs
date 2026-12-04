@@ -1228,6 +1228,11 @@ test('a card waved off with 我知道了 does not count in 等你 N, is one 已�
   line.click();
   assert.equal(shown.drawer.hidden, false);
   assert.equal(shown.activeCard().dataset.ask, 'f1');
+  // Opened at, it is shown but not counted nor queued: the title counts what waits, the queue lists only that.
+  assert.equal(shown.drawer.one('lead-drawer-title').textContent, '等你的事（1）');
+  assert.deepEqual(shown.queueRows().map(row => row.dataset.ask ?? row.textContent.slice(0, 6)).length, 1);
+  assert.match(shown.queueRows()[0].textContent, /手机端侧边栏/);
+  assert.equal(shown.activeCard().one('kind').textContent, '已收起');
   // Its words go through the box like any other card's.
   shown.drawer.one('type').click();
   assert.equal(shown.replying.hidden, false);

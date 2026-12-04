@@ -718,6 +718,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         ListenableBuilder(listenable: lead, builder: (context, _) => StatefulBuilder(builder: (context, redraw) {
           // What waits, and the card the sheet was opened at even if it was waved off with 我知道了 (it no longer counts, but is still answered).
           final palette = context.palette, list = [...?lead.view?.items.where((item) => item.open && !item.archived && (!item.dismissed || item.id == _panelItem))];
+          // What 等你 counts: not the one waved off it was opened at (shown, still answerable, but neither counted nor listed).
+          final waiting = list.where((item) => !item.dismissed).length;
           // The card unfolded was answered: the one that took its place unfolds.
           if (!list.any((item) => item.id == _panelItem)) _panelItem = list.isEmpty ? '' : list[min(_panelIndex, list.length - 1)].id;
           _panelIndex = max(0, list.indexWhere((item) => item.id == _panelItem));
@@ -727,8 +729,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           final others = [...?lead.view?.waitingList.where((row) => !list.any((item) => item.conversationId == row.id) && !there.any((item) => item.id == row.id))];
           return _sheet(sheet, (context) => [
             if (list.isNotEmpty || (there.isEmpty && others.isEmpty))
-              Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 6), child: Text(list.isEmpty ? '没有等你的事了' : '等你 ${list.length}',
-                  style: TextStyle(color: list.isEmpty ? palette.text3 : palette.text, fontWeight: FontWeight.w600, fontSize: 15))),
+              Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 6), child: Text(waiting == 0 ? '没有等你的事了' : '等你 $waiting',
+                  style: TextStyle(color: waiting == 0 ? palette.text3 : palette.text, fontWeight: FontWeight.w600, fontSize: 15))),
             for (final item in list)
               if (item.id == _panelItem)
                 _AskCard(client: widget.client, key: ValueKey('card:${item.id}'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(item.id, () => {}), files: _turnFiles(item),
@@ -751,7 +753,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                     } : null,
                     // 我知道了: it leaves 等你 (the next one unfolds; the sheet closes when nothing else waits).
                     onKnown: item.reminder.isEmpty || item.dismissed ? null : () => _knownCard(item, sheet))
-              else
+              else if (!item.dismissed)
                 _PanelRow(key: ValueKey('row:${item.id}'), item: item, colour: _colour(item.projectId), onTap: () => redraw(() => _panelItem = item.id)),
             if (there.isNotEmpty || others.isNotEmpty) ...[
               Padding(padding: const EdgeInsets.fromLTRB(4, 12, 4, 2), child: Text('在原对话里等你 ${there.length + others.length}',
@@ -1600,7 +1602,7 @@ class _AskCardState extends State<_AskCard> {
     }
     return Opacity(
       opacity: item.open ? 1 : 0.72,
-      child: ActionCard(icon: _icons[item.kind] ?? Icons.flag_outlined, title: _titles[item.kind] ?? '等你', subtitle: item.projectId, body: body, actions: actions, palette: palette),
+      child: ActionCard(icon: _icons[item.kind] ?? Icons.flag_outlined, title: item.open && item.dismissed ? '已收起' : _titles[item.kind] ?? '等你', subtitle: item.projectId, body: body, actions: actions, palette: palette),
     );
   }
 

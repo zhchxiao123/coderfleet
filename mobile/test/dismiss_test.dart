@@ -95,6 +95,9 @@ void main() {
     await tester.tap(find.text('已收起 · 点开还能回它'));
     await settle(tester);
     expect(find.text('让它重试'), findsOneWidget);
+    // Opened at, it is shown but neither counted nor listed: the sheet counts the four cards that wait (it counts cards; 补文档 has two), not five.
+    expect(find.text('已收起'), findsOneWidget);
+    expect(find.text('等你 4'), findsOneWidget);
     await teardown(tester);
   });
 }

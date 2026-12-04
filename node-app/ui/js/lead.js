@@ -645,7 +645,7 @@
     const given = givenOptions(item).map((option, index) => optionButton(item, option, index, index === 0 && !submit));
     const card = h('div.lead-panel-card',
       h('div.body',
-        h('div.head', ref(item, item.conversation), h('span.kind', KINDS[item.kind] || '等你'), h('span.when', item.at ? CF.relative(item.at) : '')),
+        h('div.head', ref(item, item.conversation), item.dismissed ? h('span.kind.done', '已收起') : h('span.kind', KINDS[item.kind] || '等你'), h('span.when', item.at ? CF.relative(item.at) : '')),
         // 领航's plain words lead when it wrote them; what the conversation itself wanted waits folded (它原本要做的).
         item.title ? h('div.headline', item.title) : h('div.headline', (LEADS[item.kind] || ''), words(askedOf(item))),
         turnFiles(item),
@@ -715,7 +715,11 @@
       return;
     }
     if (drawerMode === 'pending') {
-      const list = (view()?.items ?? []).filter(item => item.type === 'ask' && !item.resolved && !item.archived && (!item.dismissed || item.id === drawer));
+      const open = (view()?.items ?? []).filter(item => item.type === 'ask' && !item.resolved && !item.archived);
+      // What waits: the title's count and the queue. A card waved off with 我知道了 is shown only when opened at (from its 已收起 line),
+      // still answerable, but neither counted nor queued.
+      const waiting = open.filter(item => !item.dismissed);
+      const list = [...waiting, ...open.filter(item => item.dismissed && item.id === drawer)];
       if (!list.some(item => item.id === drawer)) drawer = list[Math.min(drawerIndex, list.length - 1)]?.id ?? '';
       drawerIndex = Math.max(0, list.findIndex(item => item.id === drawer));
       for (const key of panelFolds) if (!list.some(item => key.startsWith(item.id + ':'))) panelFolds.delete(key);
@@ -732,9 +736,9 @@
       parts.drawer.replaceChildren(
         h('div.dh',
           h('div.tags',
-            h('span.lead-drawer-title', list.length ? '等你的事（' + list.length + '）' : '等你的事'),
+            h('span.lead-drawer-title', waiting.length ? '等你的事（' + waiting.length + '）' : '等你的事'),
             h('button.btn.ghost.small.x', { title: '关上（Esc）', 'aria-label': '关上', on: { click: closeDrawer } }, '✕')),
-          list.length > 1 ? h('div.lead-drawer-queue', list.map(item => drawerQueueRow(item, item.id === current?.id))) : null),
+          waiting.length > (current?.dismissed ? 0 : 1) ? h('div.lead-drawer-queue', waiting.map(item => drawerQueueRow(item, item.id === current?.id))) : null),
         h('div.db.pending-db', current ? panelCard(current) : null,
           // Waiting with no card to answer here (taken with 我去看, or not followed): each opens its conversation.
           (rest => rest.length ? h('div.lead-waiting-rest', h('div.lead-waiting-head', current ? '还在等你的对话' : '这些对话在等你，点开去处理'),
