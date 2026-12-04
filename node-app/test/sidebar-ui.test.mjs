@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
+import { apiPathAllowed } from '../dist/backend-call.js';
 
 // Just enough of a DOM for ui/js/sidebar.js: elements, text, classes, data attributes, events.
 class Node {}
@@ -358,6 +359,20 @@ test('a search keeps to the chosen project, and 含已归档 asks for the archiv
   await settle();
   assert.deepEqual(calls.get.at(-1), 'search?q=timeout&project=dsh&archived=all');
   assert.equal(sidebar.list('timeout').one('search-archived').children[0].attributes.checked, 'true');
+});
+
+test('every search the sidebar sends passes the desktop\'s request check (spaces, symbols, a project, 含已归档)', async () => {
+  const storage = { 'cf.sidebar.project:b1': JSON.stringify('dsh'), 'cf.searchArchived': 'true' };
+  const { sidebar, calls } = load({ storage, get: async () => ({ results: [], next: 'n+1/x', indexing: null }) });
+  for (const q of ['antigravity 测试', 'C++ a*b', 'a..b 100%']) {
+    sidebar.searchMessages(q);
+    await settle();
+  }
+  sidebar.list('a..b 100%').one('conv-more').click();
+  await settle();
+  assert.equal(calls.get.length, 4);
+  // As core.js sends it: CF.get(path) → '/v1/' + path over backends:request.
+  for (const path of calls.get) assert.ok(apiPathAllowed('GET', '/v1/' + path), path);
 });
 
 test('the same search asked again while its request waits does not cancel it (a scope change, then the box\'s input)', async () => {
