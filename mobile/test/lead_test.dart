@@ -657,6 +657,29 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('a task 领航 sent out keeps why it picked that account and model folded under 依据, also when its run is kept', (tester) async {
+    const reason = '打法「新做或改一个行为」；难度难；账号 claude-main；按设置的顺序排第一；模型 claude-fable-5-2（Claude Code「难」的设置）';
+    await openLead(tester, prepare: (backend, named) {
+      final login = named['login']!;
+      backend.leadItems.add({'id': 'd8', 'type': 'did', 'action': 'start', 'conversationId': login['id'], 'conversation': login['name'], 'projectId': login['projectId'], 'turnId': 't8',
+        'at': currentTime().toUtc().toIso8601String(), 'asked': '', 'said': '任务「派活按难度选模型」', 'reason': reason, 'undo': '', 'undone': false, 'run': 'r8',
+        'evidence': <Map<String, dynamic>>[], 'sent': {'taskId': 'k8', 'task': '派活按难度选模型', 'type': 'Claude Code', 'playbook': '新做或改一个行为'}});
+    });
+    final row = find.byKey(const ValueKey('d8'));
+    await tester.scrollUntilVisible(row, 200, scrollable: find.byType(Scrollable).first);
+    expect(find.descendant(of: row, matching: find.text('已派出')), findsOneWidget);
+    // Folded: the phone shows the line, and 依据 to open why.
+    expect(find.text(reason), findsNothing);
+    await tester.tap(find.descendant(of: row, matching: find.text('依据')));
+    await tester.pump();
+    expect(find.text(reason), findsOneWidget);
+    await tester.tap(find.descendant(of: row, matching: find.text('收起')));
+    await tester.pump();
+    expect(find.text(reason), findsNothing);
+    expect(tester.takeException(), isNull);
+    await teardown(tester);
+  });
+
   testWidgets('a conversation 领航 opened with a long name: a block of its own, the name cut short on one line, nothing overflows on a narrow phone', (tester) async {
     const task = '结合随附《CoderFleet Agent Run Event System》设计，核对仓库实际实现，交一份完整、可落地的实施方案。只读仓库、只交结论和方案（可直接在回复里交付），不改文件/业务代码。';
     await openLead(tester, width: 360, prepare: (backend, named) {

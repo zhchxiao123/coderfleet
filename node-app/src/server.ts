@@ -1629,6 +1629,22 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       writeDispatch(workspace, { order, models });
       return readDispatch(workspace);
     }],
+    // What 派活选模型 can be set to: each account type the workspace has, whether its agent takes a model, and the models it
+    // lists (asked of the first project holding such an account that answers; none: a name is typed, `problem` says why).
+    ['GET', /^dispatch-rules\/choices$/, async () => {
+      const { accounts, projects } = readWorkspace(workspace);
+      return Promise.all([...new Set(accounts.filter(chatAccount).map(item => item.type))].map(async type => {
+        const base = { id: type, label: accountType(type).label, takes: takesModel(type) };
+        if (!base.takes || !MODEL_LISTS.has(type)) return { ...base, models: null };
+        const holders = projects.flatMap(item => item.accounts.filter(entry => entry.type === type && chatAccount(entry)).flatMap(entry => projectAs(item, entry.name) ?? []));
+        let problem = '还没有项目用这类账号，列不出模型';
+        for (const holder of holders) {
+          try { return { ...base, models: (await listModels(holder)).filter(item => item.id).map(({ id, label }) => ({ id, label })) }; }
+          catch (error) { problem = '列不出模型（' + holder.name + '）：' + message(error); }
+        }
+        return { ...base, models: null, problem };
+      }));
+    }],
     // The models the App calls itself (领航, translation, titles), and which one each use takes. API keys never go back out.
     ['GET', /^models$/, async () => modelsView()],
     ['POST', /^models$/, async request => { saveModel(workspace, '', modelInput(await body(request))); return modelsView(); }],

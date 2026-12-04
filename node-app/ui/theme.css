@@ -1323,6 +1323,7 @@ input[type=time], input[type=number] {
 .lead-start-title:hover { color: var(--accent); }
 .lead-start-chip { flex: none; font-size: 11.5px; line-height: 18px; padding: 0 7px; border-radius: 999px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); color: var(--text-2); }
 .lead-start-line .lead-ref { min-width: 0; }
+.lead-start-why { margin-top: 4px; font-size: 12.5px; line-height: 1.5; color: var(--text-3); overflow-wrap: anywhere; }
 .lead-start-line .lead-ref .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-start-line .lead-tag { margin-left: 0; }
 .lead-start-acts { margin-left: auto; padding-left: 8px; display: inline-flex; align-items: center; gap: 12px; flex: none; }
@@ -1886,3 +1887,24 @@ dialog.lightbox::backdrop { background: transparent; }
 .tb-attached { justify-content: flex-start; max-width: none; margin-top: 10px; }
 .tb-editing .attach-row { padding: 8px 2px 0; }
 .tb-editor-foot .tb-attach { margin-right: 4px; }
+
+/* 派活选模型 (settings) */
+.dispatch-sub { display: flex; align-items: baseline; gap: 8px; margin: 14px 0 8px; font-size: 12.5px; font-weight: 600; color: var(--text-2); }
+.dispatch-sub:first-child { margin-top: 4px; }
+.dispatch-sub span { font-weight: 400; color: var(--text-3); font-size: 12px; }
+.dispatch-order { list-style: none; margin: 0; padding: 0; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line); }
+.dispatch-order li { display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 10px; border-bottom: 1px solid var(--line); }
+.dispatch-order li:last-child { border-bottom: 0; }
+.dispatch-num { width: 18px; height: 18px; border-radius: 9px; background: var(--fill); display: inline-grid; place-items: center; font-size: 11px; color: var(--text-2); }
+.dispatch-first { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); }
+.dispatch-acts { display: flex; margin-left: auto; }
+.dispatch-acts .btn { width: 26px; padding: 0; }
+.dispatch-reset { margin-top: 6px; }
+.dispatch-table { width: calc(100% + 12px); border-collapse: separate; border-spacing: 6px; margin: 0 -6px; }
+.dispatch-table th { text-align: left; font-size: 12px; font-weight: 600; color: var(--text-3); }
+.dispatch-table td:first-child { width: 120px; }
+.dispatch-select, .dispatch-input { width: 100%; height: 30px; box-sizing: border-box; min-width: 0; }
+.dispatch-none { color: var(--text-3); }
+.dispatch-note { margin: 4px 0 0; font-size: 12px; color: var(--text-3); }
+.dispatch-preview { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: 12.5px; color: var(--text-2); }
+.dispatch-preview span { color: var(--text); }

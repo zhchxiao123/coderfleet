@@ -320,6 +320,9 @@
       // Models: what 领航, translation and titles call, and which one each takes.
       if (overview.initialized) page.append(modelsCard());
 
+      // 派活选模型: which account type and model new work 领航 opens goes to.
+      if (overview.initialized) page.append(CF.dispatchCard());
+
       // Machine helper: managed by the backend on its own machine.
       page.append(CF.helperCard());
 
