@@ -1615,12 +1615,13 @@ test('领航 is 没有 only on the backend\'s own answer: a proxy error that mer
   CF.state.lead = null;
   const proxied = [
     // A proxy answering in plain text: desktop.ts api() fails to read it as JSON, and the parse error quotes the body.
-    'Unexpected token \'U\', "Unknown API endpoint" is not valid JSON',
+    'SyntaxError: Unexpected token \'U\', "Unknown API endpoint" is not valid JSON',
     // A proxy's own JSON error that names the backend's words inside a longer message.
-    'Bad gateway: upstream said Unknown API endpoint',
+    'Error: Bad gateway: upstream said Unknown API endpoint',
   ];
   for (const message of proxied) {
-    CF.get = async () => { throw new Error("Error invoking remote method 'backends:request': Error: " + message); };
+    // As Electron hands a main-process error to the window.
+    CF.get = async () => { throw new Error("Error invoking remote method 'backends:request': " + message); };
     const shown = visit();
     await settle(); await settle();
     assert.doesNotMatch(shown.container.textContent, /还没有领航/, message);
