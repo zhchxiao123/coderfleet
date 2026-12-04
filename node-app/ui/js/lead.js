@@ -275,6 +275,8 @@
           item.sent ? link('打开对话', () => openConversation(item)) : null,
           item.undo ? h('button.lead-link.undo', { on: { click: event => CF.busy(event.currentTarget, async () => { await CF.api('POST', 'lead/undo/' + item.id); await CF.lead.refresh(); }) } }, '撤回') : null)),
       item.sent ? null : h('div.lead-attach-text', clip(item.said ?? '', 140) + (item.attachments?.length ? '（带了 ' + item.attachments.length + ' 个附件）' : '')),
+      // Why this account and model, in the open: a line with a run has no 依据 link (its run is under 怎么判断的).
+      item.run && item.reason ? h('div.lead-start-why', item.reason) : null,
       open && !item.run ? stored(item) : null);
     return node;
   }

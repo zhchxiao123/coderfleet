@@ -429,6 +429,44 @@ export function writeSettings(workspace: string, values: Record<string, string>)
   writeConfig(workspace, values);
 }
 
+/** 派活的难度, easiest first: what 领航 judges a piece of work to be, and the columns of each type's models below. */
+export const DIFFICULTIES = ['简单', '一般', '难'] as const;
+/**
+ * 派活选模型: how 领航 picks for new work. `order`: account types, first tried first (empty: the project's usual account
+ * first, as before). `models[type][i]`: the model that type takes for DIFFICULTIES[i] ('' or absent: the account's default).
+ * In config.conf as DISPATCH_ORDER=claude,codex and DISPATCH_MODELS_CLAUDE=haiku,,claude-fable-5-2.
+ */
+export interface DispatchRules { readonly order: readonly string[]; readonly models: Readonly<Record<string, readonly string[]>> }
+const modelsKey = (type: string): string => 'DISPATCH_MODELS_' + type.toUpperCase();
+const listOf = (value: string | undefined): string[] => (value ?? '').split(',').map(item => item.trim());
+
+export function readDispatch(workspace: string): DispatchRules {
+  const config = loadConfig(workspace);
+  const order = listOf(config.DISPATCH_ORDER).filter(type => type in ACCOUNT_TYPES);
+  const models = Object.fromEntries(Object.keys(ACCOUNT_TYPES).flatMap(type => {
+    const row = DIFFICULTIES.map((_, index) => listOf(config[modelsKey(type)])[index] ?? '');
+    return row.some(Boolean) ? [[type, row]] : [];
+  }));
+  return { order: [...new Set(order)], models };
+}
+
+/** Replaces the rules as a whole: types it does not name lose their models. A model name: no blanks, `#` or `,`. */
+export function writeDispatch(workspace: string, rules: DispatchRules): void {
+  const order = rules.order.map(item => item.trim());
+  const unknown = [...order, ...Object.keys(rules.models)].find(type => !(type in ACCOUNT_TYPES));
+  if (unknown !== undefined) throw new WorkspaceError('不支持的账号类型 ' + unknown);
+  if (new Set(order).size !== order.length) throw new WorkspaceError('类型顺序里有重复');
+  const values: Record<string, string | undefined> = { DISPATCH_ORDER: order.length ? order.join(',') : undefined };
+  for (const type of Object.keys(ACCOUNT_TYPES)) {
+    const row = (rules.models[type] ?? []).map(item => item.trim());
+    if (row.length > DIFFICULTIES.length) throw new WorkspaceError(accountType(type).label + ' 的模型最多 ' + DIFFICULTIES.length + ' 档');
+    const bad = row.find(item => item.length > 180 || !/^[^\s#,]*$/.test(item));
+    if (bad !== undefined) throw new WorkspaceError('模型名不能包含空白、# 或逗号，也不能超过 180 个字：' + bad);
+    values[modelsKey(type)] = row.some(Boolean) ? DIFFICULTIES.map((_, index) => row[index] ?? '').join(',') : undefined;
+  }
+  writeConfig(workspace, values);
+}
+
 // The models the App itself calls (领航, translation, titles), never a pooled account: models.conf,
 // one line each. Which one each use takes is a name in config.conf; none named, the first.
 export interface SystemModel { name: string; provider: string; model: string; apiKey: string; baseUrl: string; proxy: string }

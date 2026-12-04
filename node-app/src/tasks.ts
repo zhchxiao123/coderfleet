@@ -84,6 +84,10 @@ function installBundle(host: string): string {
 
 export function chatSupported(type: string): boolean { return type in WORKERS; }
 
+/** Account types whose agent can be told which model to use (Pi and Hermes run their own). */
+export function takesModel(type: string): boolean { return chatSupported(type) && type !== 'pi' && type !== 'hermes'; }
+/** Account types whose models can be listed (`GET projects/<name>/models`); the others take a model by name only. */
+export const MODEL_LISTS: ReadonlySet<string> = new Set(['claude', 'codex', 'antigravity']);
 function writeShared(path: string, bytes: Buffer | string): void {
   const temporary = path + '.' + randomBytes(6).toString('hex') + '.tmp';
   writeFileSync(temporary, bytes, { mode: 0o644 });
