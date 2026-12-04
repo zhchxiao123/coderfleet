@@ -143,7 +143,7 @@ export class Schedules {
 
   private read(): File {
     let raw: Record<string, unknown>;
-    try { raw = record(JSON.parse(readFileSync(this.path, 'utf8'))); } catch { return { schedules: [], origins: {}, zone: this.zone() }; }
+    try { raw = record(JSON.parse(readFileSync(this.path, 'utf8'))); } catch { return { schedules: [], origins: {}, zone: this.knownZone() ?? '' }; }
     const schedules = entries(raw.schedules).flatMap((item): Schedule[] => {
       let rule: Rule;
       try { rule = parseRule(item.rule); } catch { return []; }
@@ -166,11 +166,18 @@ export class Schedules {
    * change. Returns whether it changed anything, for the caller to save.
    */
   private rezone(file: File, now: Date): boolean {
-    const zone = this.zone();
-    if (file.zone === zone) return false;
+    const zone = this.knownZone();
+    // config.conf names a zone nobody knows: the next times stay as they were counted (the Apps report the zone's problem);
+    // creating or changing an item needs a zone and is refused until it is fixed.
+    if (zone === null || file.zone === zone) return false;
     file.zone = zone;
     file.schedules = file.schedules.map(item => item.rule.kind === 'every' || !item.enabled ? item : { ...item, nextAt: nextAfter(item.rule, now, zone).toISOString() });
     return true;
+  }
+
+  /** The workspace's zone now, or null while config.conf names one that is not known. */
+  private knownZone(): string | null {
+    try { return this.zone(); } catch { return null; }
   }
 
   /** The file as it stands, saved first when a change of time zone moved its next times (one read-modify-write). */
@@ -206,7 +213,7 @@ export class Schedules {
   public create(input: ScheduleInput, now = new Date()): Schedule {
     return this.update(file => {
       const item: Schedule = { ...input, id: randomUUID().replaceAll('-', '').slice(0, 8), enabled: true, createdAt: now.toISOString(),
-        nextAt: nextAfter(input.rule, now, file.zone).toISOString(), runs: [] };
+        nextAt: nextAfter(input.rule, now, this.zone()).toISOString(), runs: [] };
       file.schedules.push(item);
       return item;
     });
@@ -217,7 +224,7 @@ export class Schedules {
     return this.update(file => Schedules.replace(file, id, item => {
       const next = { ...item, ...patch };
       const restart = patch.rule !== undefined || (patch.enabled === true && !item.enabled);
-      return restart ? { ...next, nextAt: nextAfter(next.rule, now, file.zone).toISOString() } : next;
+      return restart ? { ...next, nextAt: nextAfter(next.rule, now, this.zone()).toISOString() } : next;
     }));
   }
 

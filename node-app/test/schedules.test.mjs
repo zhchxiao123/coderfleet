@@ -94,6 +94,18 @@ test('schedules run on the workspace\'s time zone; changing it counts every next
     const broken = (await env.get('time-zone')).body;
     assert.equal(broken.zone, '');
     assert.match(broken.problem, /Mars\/Base/);
+    // Such a zone does not stop the backend: it starts, lists the schedules on the times they were counted in, reports the
+    // problem to the Apps, and refuses a new item until the zone is fixed; the command line says which clock it shows.
+    const kept = (await shown(env, item.id)).nextAt;
+    await env.restart();
+    assert.match((await env.get('overview')).body.timeZone.problem, /Mars\/Base/);
+    assert.equal((await shown(env, item.id)).nextAt, kept);
+    const refused = await env.post('schedules', { projectId: 'web', prompt: 'z', rule: { kind: 'daily', time: '09:00' } });
+    assert.equal(refused.status, 400);
+    assert.match(refused.body.error, /Mars\/Base/);
+    const warned = await promisify(execFile)(process.execPath, ['dist/cli.js', 'schedule', 'list', '--config', join(env.root, 'config.json')], { encoding: 'utf8' });
+    assert.match(warned.stderr, /Mars\/Base[\s\S]*这台电脑的时区/);
+    assert.match(warned.stdout, new RegExp(item.id));
 
     // The command line shows times in the workspace's zone.
     setZone('Asia/Shanghai');

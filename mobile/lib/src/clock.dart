@@ -23,10 +23,14 @@ bool setWorkspaceZone(String name) {
   try { _zone = tz.getLocation(name); return true; } catch (_) { _zone = null; return false; }
 }
 
-/// A moment as the workspace's clock reads it, as a plain DateTime whose fields are that wall time (compare and format those).
+/// A moment as the workspace's clock reads it: a UTC DateTime whose fields are that wall time. Compare and format only those
+/// fields, against other [wallTime]s or [wallDay]s: a UTC value, so a wall time the phone's own clock skips (its spring-forward
+/// hour) is kept as it is.
 DateTime wallTime(DateTime time) {
   final zone = _zone;
-  if (zone == null) return time.toLocal();
-  final at = tz.TZDateTime.from(time, zone);
-  return DateTime(at.year, at.month, at.day, at.hour, at.minute, at.second, at.millisecond);
+  final at = zone == null ? time.toLocal() : tz.TZDateTime.from(time, zone);
+  return DateTime.utc(at.year, at.month, at.day, at.hour, at.minute, at.second, at.millisecond);
 }
+
+/// The start of the day a [wallTime] is in, to compare wall times with.
+DateTime wallDay(DateTime wall) => DateTime.utc(wall.year, wall.month, wall.day);
