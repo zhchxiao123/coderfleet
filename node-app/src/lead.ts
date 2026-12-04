@@ -488,7 +488,7 @@ const ruledModels = (rules: DispatchRules): boolean => Object.values(rules.model
  * of types (none set: the project's usual account), unless it is nearly used up: then the first other one that is not
  * (none set: the least used), never one that is `paid`. The model: the one named; else the rules' model for that type at
  * the work's 难度 (none: the account's default). `fallback`: where the work goes once if it cannot start as `first`; only
- * for an account picked here, with no model named.
+ * under rules that are set, for an account picked here, with no model named.
  */
 export function planWork(project: LeadProject, input: { account?: string; model?: string; difficulty?: string } = {}, rules: DispatchRules = NO_RULES): { first: WorkPick; fallback?: WorkPick } {
   const named = (input.account ?? '').trim();
@@ -512,14 +512,16 @@ export function planWork(project: LeadProject, input: { account?: string; model?
   if (!usual) throw new LeadError('项目 ' + project.id + ' 里没有能对话的账号');
   const ranked = rules.order.length > 0;
   const rank = (type: string): number => { const at = rules.order.indexOf(type); return at < 0 ? rules.order.length : at; };
-  const [head, ...rest] = ranked ? [...project.accounts].sort((left, right) => rank(left.type) - rank(right.type)) : [usual, ...project.accounts.filter(item => item !== usual)];
+  // Within a type (a project holds one of each, older ones may hold more), the usual account first.
+  const [head, ...rest] = ranked ? [usual, ...project.accounts.filter(item => item !== usual)].sort((left, right) => rank(left.type) - rank(right.type)) : [usual, ...project.accounts.filter(item => item !== usual)];
   if (!head) throw new LeadError('项目 ' + project.id + ' 里没有能对话的账号');
   const free = rest.filter(item => !item.paid && item.used !== null && item.used < NEARLY_FULL);
   if (!ranked) free.sort((left, right) => (left.used as number) - (right.used as number));
   const next = free[0];
   if ((head.used ?? 0) < NEARLY_FULL) {
     const first = pick(head, ranked && rules.order.includes(head.type) ? '按设置的顺序排第一' : '');
-    return next && !model ? { first, fallback: pick(next, '') } : { first };
+    // A second try only under rules the user set: without them, a failed start is reported as before.
+    return next && !model && (ranked || ruledModels(rules)) ? { first, fallback: pick(next, '') } : { first };
   }
   if (next) return { first: pick(next, head.name + ' 的额度用到 ' + head.used + '% 了，这件用 ' + next.name + '（' + next.used + '%）') };
   return { first: pick(head, head.name + ' 的额度用到 ' + head.used + '% 了，' + (rest.some(item => item.paid) ? '项目里别的账号可能按用量计费，不自动换，还是用它' : '项目里没有更空的账号，还是用它')) };
@@ -1976,6 +1978,8 @@ export class Lead {
           if (going) {
             const target = named(going);
             const model = text(input.model).trim();
+            const asked = text(input.account).trim();
+            if (asked && asked !== target.account) throw new LeadError('对话「' + target.name + '」用的是账号 ' + target.account + '，接着做不换账号；要用 ' + asked + ' 就新开对话（不填 conversation）');
             const pick: WorkPick = { account: target.account, type: '', model, note: '接着原对话做，账号不换', modelNote: model ? '点名的' : '' };
             await this.checkModel(target.projectId, pick);
             await this.carry(origin, 'start', { ...where(target), turnId: '', said: task.title }, async key => {

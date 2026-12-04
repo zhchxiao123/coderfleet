@@ -51,6 +51,11 @@ test('a nearly used-up first choice gives way to the next in the order, never to
   const none = { order: [], models: {} };
   const before = planWork(project(['a', 'claude', 95], ['b', 'claude', 60], ['c', 'claude', 20]), {}, none).first;
   assert.deepEqual([before.account, before.model, before.modelNote], ['c', '', '']);
+  // …and no second try when the first cannot start: the failure is reported, as before.
+  assert.equal(planWork(project(['a', 'claude', 10], ['b', 'claude', 20]), {}, none).fallback, undefined);
+  // With an order, the project's usual account still comes first within its type.
+  const usual = { ...project(['claude-x', 'claude', 10], ['codex-a', 'codex', 10], ['claude-y', 'claude', 10]), defaultAccount: 'claude-y' };
+  assert.equal(planWork(usual, { difficulty: '难' }, RULES).first.account, 'claude-y');
 });
 
 test('派活选模型 is kept in config.conf, refused when it names what does not exist', () => {
@@ -161,6 +166,7 @@ test('new work that cannot start as the first choice goes once to the next; work
     if (/难的/.test(said)) return [['start_work', { project: 'app', text: '重写派发', playbook: 'feature', difficulty: '难' }]];
     if (/点名/.test(said)) return [['start_work', { project: 'app', account: 'claude-a', text: 'x', playbook: 'feature', difficulty: '难' }]];
     const task = said.match(/任务 (\w+)/)?.[1];
+    if (/接着.*换 claude/.test(said)) return [['assign_task', { task, project: 'app', playbook: 'feature', conversation: 'c1', account: 'claude-a', difficulty: '简单' }]];
     if (/接着/.test(said)) return [['assign_task', { task, project: 'app', playbook: 'feature', conversation: 'c1', difficulty: '简单' }]];
     if (task) return [['assign_task', { task, project: 'app', playbook: 'feature', difficulty: '简单' }]];
     return '没事';
@@ -182,6 +188,9 @@ test('new work that cannot start as the first choice goes once to the next; work
     assert.equal(await r.say('让 c1 接着做任务 ' + task.id), '办好了。');
     assert.deepEqual(r.assigned.at(-1), { account: 'codex-a', conversation: 'c1', model: undefined });
     assert.match(r.did().at(-1).reason, /账号 codex-a；接着原对话做，账号不换；模型照旧/);
+    // Another account named for it: refused, never silently dropped.
+    assert.match(await r.say('让 c1 接着做任务 ' + task.id + '，换 claude'), /用的是账号 codex-a，接着做不换账号/);
+    assert.equal(r.assigned.length, 2);
   } finally { await r.close(); }
 });
 
