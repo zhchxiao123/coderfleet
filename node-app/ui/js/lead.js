@@ -549,12 +549,13 @@
   /** While the page's own thread is drawn: a card still waiting is one line there (its card is in 等你). */
   let waitLines = false;
   function askNode(item) {
-    return item.resolved ? resolvedRow(item) : waitLines && !item.dismissed ? waitingRow(item) : pendingAskNode(item);
+    return item.resolved ? resolvedRow(item) : waitLines ? waitingRow(item) : pendingAskNode(item);
   }
 
   /**
    * A card still waiting, where it came up in the thread: one line saying what it asks, so the last line about a conversation
    * is how it stands now. The card itself (the answers, the reasons) is the one 等你 opens; this line opens it there.
+   * Waved off with 我知道了: the same one line, saying so (已收起); it still opens the card, still answerable.
    */
   function waitingRow(item) {
     // Its conversation archived: not in 等你, so the line opens the conversation and says why it does not wait.
@@ -565,6 +566,7 @@
       h('span.r-conv', { title: item.conversation }, item.kind === 'project' ? '新项目' : item.conversation),
       h('span.r-sum', summaryOf(item)),
       item.archived ? h('span.lead-tag-k.done', '对话已归档')
+        : item.dismissed ? h('span.lead-tag-k.done', '已收起')
         : h('span.lead-wait-tag' + (item.kind === 'failed' ? '.bad' : ''), item.kind === 'failed' ? '! 失败了，等你看' : '⚑ ' + (KINDS[item.kind] || '待你确认')),
       stamp(item.at));
     button.dataset.ask = item.id;

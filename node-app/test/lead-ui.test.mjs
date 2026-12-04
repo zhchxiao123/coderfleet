@@ -922,9 +922,9 @@ test('等你 N counts what waits and opens the unified right drawer in pending m
   assert.equal(shown.wait().textContent, '等你 2');
   assert.notEqual(shown.wait().disabled, true);
   assert.equal(shown.drawer.hidden, true);
-  // Waiting cards leave the composer and transcript free. A card waved off stays in the thread.
+  // Waiting cards leave the composer and transcript free. A card waved off stays in the thread, as one line.
   assert.equal(shown.container.all('lead-dock').length, 0);
-  assert.deepEqual(shown.container.all('lead-pending-card').map(card => card.dataset.ask), ['f1']);
+  assert.deepEqual(shown.container.all('lead-pending-card').map(card => card.dataset.ask), []);
   shown.wait().click();
   assert.equal(shown.drawer.hidden, false);
   assert.equal(shown.drawer.dataset.mode, 'pending');
@@ -1216,11 +1216,16 @@ test('a card that waits says so in words (⚑ 要你定合并, or ! 失败了，
   assert.match(node.one('lead-actions').textContent, /收下并合并.*看详情/);
 });
 
-test('a card waved off with 我知道了 does not count in 等你 N, and its detail button still opens it to be answered', async () => {
+test('a card waved off with 我知道了 does not count in 等你 N, is one 已收起 line in the thread, and that line still opens it to be answered', async () => {
   const { sent, visit } = waitingPage([approval, { ...failed, dismissed: true }]);
   const shown = visit();
   assert.equal(shown.wait().textContent, '等你 1');
-  shown.container.all('lead-pending-card').find(card => card.dataset.ask === 'f1').all('btn').find(btn => btn.textContent === '看详情').click();
+  // No card whole in the thread: one quiet line, without a wait tag.
+  assert.equal(shown.container.all('lead-pending-card').length, 0);
+  const line = shown.container.all('lead-resolved-row').find(row => row.dataset.ask === 'f1');
+  assert.equal(line.one('lead-tag-k').textContent, '已收起');
+  assert.equal(line.one('lead-wait-tag'), undefined);
+  line.click();
   assert.equal(shown.drawer.hidden, false);
   assert.equal(shown.activeCard().dataset.ask, 'f1');
   // Its words go through the box like any other card's.

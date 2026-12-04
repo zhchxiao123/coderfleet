@@ -1723,8 +1723,10 @@ class _AskLine extends StatelessWidget {
     final palette = context.palette;
     final why = _old(item) ? '' : item.why;
     final state = item.archived ? '对话已归档 · 不算等你的事 · 点开对话'
+        // Waved off with 我知道了: at rest, still answerable from its card.
+        : item.dismissed ? '已收起 · 点开还能回它'
         : [_kinds[item.kind] ?? '等你', if (item.questions.isNotEmpty) '${item.questions.length} 件待定', if (item.evidence.isNotEmpty) '我查了 ${item.evidence.length} 处', '点开处理'].join(' · ');
-    final mark = item.archived ? palette.text3 : item.kind == 'failed' ? palette.red : palette.amber;
+    final mark = item.archived || item.dismissed ? palette.text3 : item.kind == 'failed' ? palette.red : palette.amber;
     final bar = Material(color: palette.surface, borderRadius: BorderRadius.circular(12), elevation: 0.6, shadowColor: Colors.black26, child: InkWell(
       onTap: onOpen, borderRadius: BorderRadius.circular(12),
       child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8), child: Row(children: [
