@@ -884,6 +884,14 @@ void main() {
     await teardown(tester);
   });
 
+  test('only the backend\'s own 404 Unknown API endpoint means no 领航; words quoted by something on the way do not', () {
+    expect(BackendError('Unknown API endpoint', status: 404).endpointMissing, isTrue);
+    expect(BackendError('Unknown API endpoint', status: 502).endpointMissing, isFalse);
+    expect(BackendError('Bad gateway: upstream said Unknown API endpoint', status: 404).endpointMissing, isFalse);
+    expect(BackendError('HTTP 404', status: 404).endpointMissing, isFalse);
+    expect(BackendError('网络断开了，正在重连').endpointMissing, isFalse);
+  });
+
   testWidgets('a read of 领航 that fails on the way, even with a 404 not from the backend, is not 没有领航: the page loads once it gets through', (tester) async {
     final backend = FakeBackend()..seedDemo()..lead = {'configured': true, 'enabled': true, 'rules': [], 'watching': [], 'rest': 0, 'working': null, 'draft': '', 'step': ''};
     // A tunnel whose computer is offline answers with its own 404 page, not the backend's JSON.

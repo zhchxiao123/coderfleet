@@ -1609,3 +1609,25 @@ test('领航 opened before its state has come (cold start) loads by itself, and 
   await settle(); await settle();
   assert.match(old.container.textContent, /这个后端还没有领航/);
 });
+
+test('领航 is 没有 only on the backend\'s own answer: a proxy error that merely quotes the words is a passing failure', async () => {
+  const { CF, visit } = page();
+  CF.state.lead = null;
+  const proxied = [
+    // A proxy answering in plain text: desktop.ts api() fails to read it as JSON, and the parse error quotes the body.
+    'Unexpected token \'U\', "Unknown API endpoint" is not valid JSON',
+    // A proxy's own JSON error that names the backend's words inside a longer message.
+    'Bad gateway: upstream said Unknown API endpoint',
+  ];
+  for (const message of proxied) {
+    CF.get = async () => { throw new Error("Error invoking remote method 'backends:request': Error: " + message); };
+    const shown = visit();
+    await settle(); await settle();
+    assert.doesNotMatch(shown.container.textContent, /还没有领航/, message);
+    assert.match(shown.container.textContent, /暂时读不到领航/, message);
+    assert.equal(CF.endpointMissing(new Error(message)), false, message);
+  }
+  // The backend's own 404 body, through the IPC wrapper or not.
+  assert.equal(CF.endpointMissing(new Error("Error invoking remote method 'backends:request': Error: Unknown API endpoint")), true);
+  assert.equal(CF.endpointMissing(new Error('Unknown API endpoint')), true);
+});

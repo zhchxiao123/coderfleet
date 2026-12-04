@@ -105,8 +105,10 @@
   CF.errorText = error => String(error && error.message || error || '')
     .replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
   /** The backend itself says it has no such endpoint (server.ts, 404 Unknown API endpoint): it is older than this App.
-   * Any other failure (network, timeout, a 404 page of something on the way) passes. */
-  CF.endpointMissing = error => /Unknown API endpoint/.test(CF.errorText(error));
+   * The whole message, not a part of it: desktop.ts api() passes only a JSON `error` on, and a proxy's page or text that
+   * quotes the words (in a JSON parse error, or inside its own message) is a passing failure. The phone's
+   * BackendError.endpointMissing says the same. */
+  CF.endpointMissing = error => CF.errorText(error) === 'Unknown API endpoint';
 
   /** A backend call on the selected backend. */
   CF.api = (method, path, body) => transport.request(CF.state.backendId, method, '/v1/' + path, body);
