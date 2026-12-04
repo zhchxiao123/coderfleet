@@ -149,7 +149,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   int _panelIndex = 0;
   /// Each card's row in the thread, to scroll to it; and the one marked for a moment after a jump.
   final _askKeys = <String, GlobalKey>{};
-  // A task sent out keeps its block (opened, an undo going on) as it moves from a row of its own to under its reply.
+  /// A task sent out keeps its block (opened, an undo going on) as it moves from a row of its own to under its reply.
   final _startKeys = <String, GlobalKey>{};
   String _flash = '';
   Timer? _flashTimer;
@@ -571,17 +571,18 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     // conversation, say): the reply's words first, then the tasks; the other lines stay where they were. The reply still being
     // written is that run's reply already, so nothing moves when it is kept. A run with no reply keeps its card as a row.
     final replyOf = <String, LeadItem>{for (final entry in items) if (!entry.$2 && entry.$1.type == 'lead' && entry.$1.run.isNotEmpty) entry.$1.run: entry.$1};
-    final under = <String, List<LeadItem>>{};
-    const drafting = '\u0000draft';
+    final under = <String, List<LeadItem>>{}, underDraft = <LeadItem>[];
     for (final (at, entry) in items.indexed) {
       final card = entry.$1;
       if (entry.$2 || card.type != 'did' || card.action != 'start' || card.run.isEmpty) continue;
       final reply = replyOf[card.run];
-      final owner = reply != null && items.indexWhere((other) => !other.$2 && other.$1.id == reply.id) > at ? reply.id
-          : reply == null && draft.isNotEmpty && card.run == liveRun ? drafting : null;
-      if (owner != null) (under[owner] ??= []).add(card);
+      if (reply != null && items.indexWhere((other) => !other.$2 && other.$1.id == reply.id) > at) {
+        (under[reply.id] ??= []).add(card);
+      } else if (reply == null && draft.isNotEmpty && card.run == liveRun) {
+        underDraft.add(card);
+      }
     }
-    final moved = {for (final cards in under.values) for (final card in cards) card.id};
+    final moved = {for (final cards in [...under.values, underDraft]) for (final card in cards) card.id};
     items.removeWhere((entry) => !entry.$2 && moved.contains(entry.$1.id));
     bool quiet((LeadItem, bool) entry) => !entry.$2 && (_settled(entry.$1) || _elsewhere(entry.$1));
     final rows = <Widget>[];
@@ -648,7 +649,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       rows.add(_LeadMark(key: const ValueKey('draft'), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const _Flow(from: _lead, to: _you),
         Answer(text: draft, onConversation: openConversation),
-        for (final card in under[drafting] ?? const <LeadItem>[]) _item(card),
+        for (final card in underDraft) _item(card),
       ])));
     }
     return rows;

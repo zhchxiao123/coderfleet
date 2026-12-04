@@ -1077,7 +1077,8 @@
     // A task sent out goes under the reply of its own run, also when that run did something else in between (stopped another
     // conversation, say): the reply's words first, then the tasks; the other lines stay where they were. Without a reply it stays a row.
     const replyOf = new Map();
-    for (const entry of items) if (entry.type === 'lead' && entry.run) replyOf.set(entry.run, entry);
+    // (The answer being written is its run's reply only while none is kept for that run, as on the phone.)
+    for (const entry of items) if (entry.type === 'lead' && entry.run && !(entry.live && replyOf.has(entry.run))) replyOf.set(entry.run, entry);
     const under = new Map();
     items.forEach((entry, at) => {
       const reply = entry.type === 'did' && entry.action === 'start' && entry.run ? replyOf.get(entry.run) : null;

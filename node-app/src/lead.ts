@@ -1558,7 +1558,8 @@ export class Lead {
     try {
       result = await run({
         llm: this.host.llm(), directory: join(this.directory, 'engine'), system: SYSTEM, prompt, images, tools, toolImages: tools.some(item => item.name === 'read_file'), limitMs: RUN_LIMIT_MS, signal: this.halt?.signal,
-        onText: words => { if (live) this.draft = words; },
+        // A new message starts with no words: the last ones stay until its first arrive, so what this run sent out is not left without its words in between.
+        onText: words => { if (live && words) this.draft = words; },
         onMessage: words => { recording.steps.push({ kind: 'text', at: Date.now() - recording.start, text: clip(words, STEP_TEXT) }); },
         onTool: call => { this.step = this.stepOf(call); },
         call: async call => {
