@@ -80,9 +80,11 @@ export interface SearchMessageHit {
 }
 
 /**
- * A conversation that matches: by its name or project (`title`, with the name's matches marked) and/or by
- * what was said in it (`message`). `at` is what results are ordered by, the latest first: the time of its
- * latest matching message, or for a name that matches the time the conversation last changed.
+ * A conversation that matches: by its name or project and/or by what was said in it (`message`). `title` marks
+ * the words in its name, whenever there are any (also when only a message matched). Results come in three ranks
+ * (see titleRank): the name is the query, the name has every word, the rest; within a rank the latest first by
+ * `at`: the time of its latest matching message, or for a name or project that matches the time the conversation
+ * last changed.
  */
 export interface SearchHit {
   readonly conversationId: string;
@@ -159,12 +161,27 @@ export function titleMatches(item: { readonly name: string; readonly projectId: 
   return words.every(word => name.includes(word) || project.includes(word));
 }
 
-const encodeCursor = (at: string, conversationId: string): string => Buffer.from(JSON.stringify([at, conversationId])).toString('base64url');
+/** A query or name as the exact-name rank compares them: folded, trimmed, every run of blanks one space. */
+const normalName = (text: string): string => foldCase(text.trim()).split(/\s+/).join(' ');
 
-function decodeCursor(cursor: string): [string, string] {
+/**
+ * How well a conversation's name matches, the first key results are ordered by: 0 the name is the query (case
+ * and runs of blanks aside), 1 the name has every word, 2 anything else that matched (a message, its project).
+ */
+export function titleRank(name: string, q: string, words: readonly string[]): 0 | 1 | 2 {
+  const folded = foldCase(name);
+  if (!words.length || !words.every(word => folded.includes(word))) return 2;
+  return normalName(name) === normalName(q) ? 0 : 1;
+}
+
+type Cursor = [rank: number, key: string, conversationId: string];
+
+const encodeCursor = (...cursor: Cursor): string => Buffer.from(JSON.stringify(cursor)).toString('base64url');
+
+function decodeCursor(cursor: string): Cursor {
   try {
     const value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown;
-    if (Array.isArray(value) && value.length === 2 && value.every(item => typeof item === 'string')) return value as [string, string];
+    if (Array.isArray(value) && value.length === 3 && [0, 1, 2].includes(value[0]) && typeof value[1] === 'string' && typeof value[2] === 'string') return value as Cursor;
   } catch { /* below */ }
   throw new SearchError('Invalid cursor');
 }
@@ -396,8 +413,8 @@ export class SearchIndex {
   }
 
   /**
-   * Conversations whose name or project has every word of `q`, or with a message that has them all, the latest
-   * first (see SearchHit). One page of `limit`; `cursor` is the `next` of the page before.
+   * Conversations whose name or project has every word of `q`, or with a message that has them all, by rank and
+   * then the latest first (see SearchHit). One page of `limit`; `cursor` is the `next` of the page before.
    */
   public search(query: SearchQuery): SearchResult {
     const db = this.db;
@@ -425,34 +442,38 @@ export class SearchIndex {
     }
     const messages = new Map(rows.map(row => [row.conversation_id, row]));
     // Every match, keyed as the messages are: a name's key sorts after any message of the same moment.
-    const found: { id: string; key: string; title: boolean }[] = [];
+    const found: { id: string; key: string; rank: number }[] = [];
     for (const item of query.conversations) {
       const title = titleMatches(item, words);
       const message = messages.get(item.id)?.last ?? '';
       if (!title && !message) continue;
       const named = title ? sortableTime(item.updatedAt) + ' 99999999' : '';
-      found.push({ id: item.id, key: named > message ? named : message, title });
+      found.push({ id: item.id, key: named > message ? named : message, rank: titleRank(item.name, query.q, words) });
     }
-    found.sort((left, right) => (left.key < right.key ? 1 : left.key > right.key ? -1 : left.id < right.id ? 1 : left.id > right.id ? -1 : 0));
-    const start = after ? found.findIndex(item => item.key < after[0] || (item.key === after[0] && item.id < after[1])) : 0;
+    // By rank, then the latest first; of one moment the larger id first, so the order is always the same.
+    const before = (left: { rank: number; key: string; id: string }, right: { rank: number; key: string; id: string }): number =>
+      left.rank - right.rank || (left.key < right.key ? 1 : left.key > right.key ? -1 : left.id < right.id ? 1 : left.id > right.id ? -1 : 0);
+    found.sort(before);
+    const start = after ? found.findIndex(item => before(item, { rank: after[0], key: after[1], id: after[2] }) > 0) : 0;
     const page = start < 0 ? [] : found.slice(start, start + limit + 1);
     const shown = page.slice(0, limit);
     const names = new Map(query.conversations.map(item => [item.id, item.name]));
     const body = db.prepare('SELECT body FROM docs WHERE id = ?');
     const hits = shown.map((item): SearchHit => {
       const row = messages.get(item.id);
+      const name = highlights(names.get(item.id) ?? '', words);
       const message = row ? { turnId: row.turn_id, role: row.role, hits: Number(row.hits), snippet: snippet(String((body.get(row.id) as { body: string } | undefined)?.body ?? ''), words) } : undefined;
       return {
         conversationId: item.id,
         at: item.key.slice(0, item.key.lastIndexOf(' ')),
-        ...(item.title ? { title: { highlights: highlights(names.get(item.id) ?? '', words) } } : {}),
+        ...(name.length ? { title: { highlights: name } } : {}),
         ...(message ? { message } : {}),
       };
     });
     const last = shown.at(-1);
     return {
       hits,
-      next: page.length > limit && last ? encodeCursor(last.key, last.id) : '',
+      next: page.length > limit && last ? encodeCursor(last.rank, last.key, last.id) : '',
       ...(this.queue.length ? { indexing: this.progress() } : {}),
     };
   }

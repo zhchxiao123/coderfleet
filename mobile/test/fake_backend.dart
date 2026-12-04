@@ -44,11 +44,17 @@ class FakeBackend {
   (int, int)? searchIndexing;
   /// Hits in one page of GET search.
   int searchPage = 20;
+  /// GET search's answer by query, as the real backend gave it (test/fixtures/search_ranking.json), instead of the one
+  /// made up here.
+  Map<String, dynamic> searchAnswers = {};
 
   /// GET search, as the backend answers it: conversations whose name or project has every word, or with a turn whose
-  /// prompt or answer has them all (its latest such message), the latest first; archived ones only with
+  /// prompt or answer has them all (its latest such message), the latest first (the ranks by name are left to
+  /// [searchAnswers]); archived ones only with
   /// archived=all. The cursor here is simply where the next page starts.
   Map<String, dynamic> _search(Map<String, String> query) {
+    final captured = searchAnswers[query['q']];
+    if (captured != null) return (jsonDecode(jsonEncode(captured)) as Map).cast<String, dynamic>();
     final words = (query['q'] ?? '').toLowerCase().split(RegExp(r'\s+')).where((word) => word.isNotEmpty).toSet().toList();
     final project = query['project'], archived = query['archived'] == 'all';
     List<List<int>> marks(String text) {
@@ -72,7 +78,7 @@ class FakeBackend {
       hits.add({
         'conversationId': conversation['id'], 'name': name, 'projectId': place, 'at': titled || latest == null ? conversation['updatedAt'] : latest.$1['createdAt'] ?? conversation['updatedAt'],
         if (conversation['archived'] == true) 'archived': true,
-        if (titled) 'title': {'highlights': marks(name)},
+        if (marks(name).isNotEmpty) 'title': {'highlights': marks(name)},
         if (latest != null) 'message': {'turnId': latest.$1['id'], 'role': latest.$2, 'hits': matching.length, 'snippet': {'text': latest.$3, 'highlights': marks(latest.$3)}},
       });
     }
