@@ -1,6 +1,6 @@
 {
   "name": "coderfleet-desktop",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "CoderFleet desktop and Node.js backend",
