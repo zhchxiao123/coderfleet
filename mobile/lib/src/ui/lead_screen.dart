@@ -690,6 +690,15 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     return done;
   }
 
+  /// 我知道了 on a card in 等你's sheet: it no longer waits (still answerable in the thread); the sheet moves on as after an answer.
+  Future<void> _knownCard(LeadItem item, BuildContext sheet) async {
+    final done = await act(() => widget.client.leadDismiss(item.conversationId, item.reminder));
+    if (!done || !mounted) return;
+    if (_panelItem == item.id) _panelItem = '';
+    final last = !(lead.view?.items.any((entry) => entry.waiting && entry.id != item.id) ?? false);
+    if (last && sheet.mounted && (ModalRoute.of(sheet)?.isCurrent ?? false)) Navigator.of(sheet).pop();
+  }
+
   /// Typing an answer happens in the one box: it answers this card until sent or let go.
   void _startReply(LeadItem item, BuildContext sheet) {
     Navigator.of(sheet).pop();
@@ -739,7 +748,9 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                     onJump: item.dismissed ? () {
                       Navigator.of(sheet).pop();
                       _jumpToAsk(item.id);
-                    } : null)
+                    } : null,
+                    // 我知道了: it leaves 等你 (the next one unfolds; the sheet closes when nothing else waits).
+                    onKnown: item.reminder.isEmpty || item.dismissed ? null : () => _knownCard(item, sheet))
               else
                 _PanelRow(key: ValueKey('row:${item.id}'), item: item, colour: _colour(item.projectId), onTap: () => redraw(() => _panelItem = item.id)),
             if (there.isNotEmpty || others.isNotEmpty) ...[
@@ -1450,7 +1461,7 @@ Map<String, String> _leanAnswers(LeadItem item) => {for (final question in item.
 /// A card whole, in a sheet. One shape for every kind: each part shows when the card has it, and the answers are the ones the card gives;
 /// an answer typed goes through the page's one box ([onType]). What is picked belongs to the page ([picked]): it stays when the sheet closes.
 class _AskCard extends StatefulWidget {
-  const _AskCard({super.key, required this.item, required this.colour, required this.picked, required this.onOpen, required this.onAnswer, required this.onAgree, this.onType, this.onJump, this.files, this.ruleTicked = false, this.onRule, this.client});
+  const _AskCard({super.key, required this.item, required this.colour, required this.picked, required this.onOpen, required this.onAnswer, required this.onAgree, this.onType, this.onJump, this.onKnown, this.files, this.ruleTicked = false, this.onRule, this.client});
   /// For the way to a task from a quote of task-held work.
   final BackendClient? client;
   final LeadItem item;
@@ -1465,6 +1476,8 @@ class _AskCard extends StatefulWidget {
   final VoidCallback? onType;
   /// 跳到对话里那一句 (null where the card has no line in the thread).
   final VoidCallback? onJump;
+  /// 我知道了: it leaves 等你, still answerable in the thread (null where it cannot be waved off).
+  final VoidCallback? onKnown;
   /// 这类以后直接批 on an approval card that has a rule: whether it is ticked, and ticking it (null where nothing can be answered).
   final bool ruleTicked;
   final ValueChanged<bool>? onRule;
@@ -1582,6 +1595,7 @@ class _AskCardState extends State<_AskCard> {
         else if (item.free && item.lean.isNotEmpty && count == 0 && given.isEmpty) plain('按建议办', widget.onAgree),
         if (widget.onType != null) TextButton(onPressed: busy ? null : widget.onType, child: const Text('打字回它')),
         if (item.options.contains(leadMine)) TextButton(onPressed: busy ? null : () => _answer(answer: leadMine), child: const Text(leadMine)),
+        if (widget.onKnown != null) TextButton(key: ValueKey('known:${item.id}'), onPressed: busy ? null : widget.onKnown, child: const Text('我知道了')),
       ]);
     }
     return Opacity(

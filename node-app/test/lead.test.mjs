@@ -687,14 +687,17 @@ test('我知道了 waves off a failed turn once: it rests with the others until 
     const listed = (await conversations()).find(item => item.id === failed);
     assert.deepEqual([listed.attention, listed.reminder], [true, card.key]);
 
-    // An approval waits for the user: no 我知道了 on it, in the list nor in the conversations.
+    // An approval may be waved off too (many need nothing more in the end), by its own card's key only.
     const approval = await talk('tool');
-    await until(() => items('ask'), value => value.length === 2, 'approval card');
+    const asks = await until(() => items('ask'), value => value.length === 2, 'approval card');
+    const approvalCard = asks.find(item => item.conversationId === approval);
     view = await lead();
     const waits = view.watching.find(item => item.id === approval);
     assert.equal(waits.status, 'waiting');
-    assert.equal(waits.reminder, undefined);
-    assert.equal((await conversations()).find(item => item.id === approval).reminder, undefined);
+    assert.equal(waits.reminder, approvalCard.key);
+    assert.equal((await conversations()).find(item => item.id === approval).reminder, approvalCard.key);
+    // The card itself carries it, for the 我知道了 on it.
+    assert.deepEqual(view.items.filter(item => item.type === 'ask').map(item => item.reminder), [card.key, approvalCard.key]);
     assert.equal(view.waiting, 2);
     assert.equal((await env.post('lead/dismiss', { conversation: approval, reminder: card.key })).status, 409);
     assert.equal((await env.post('lead/dismiss', { conversation: approval, reminder: '' })).status, 409);
@@ -734,7 +737,7 @@ test('我知道了 waves off a failed turn once: it rests with the others until 
   } finally { await close(); }
 });
 
-test('我知道了 on a job: done and waiting to be accepted, or failed, but not stopped with a question', { timeout: 120_000 }, async () => {
+test('我知道了 on a job: done and waiting to be accepted, failed, or stopped with a question', { timeout: 120_000 }, async () => {
   let settle = true;
   const llm = await systemModel(prompt => {
     const about = event(prompt);
@@ -776,15 +779,19 @@ test('我知道了 on a job: done and waiting to be accepted, or failed, but not
     const stopped = await until(() => lead(), value => value.watching.some(item => item.id === failed && item.status === 'waiting'), 'failed job card', 600);
     assert.ok(stopped.watching.find(item => item.id === failed).reminder);
 
-    // A job that stopped to ask the user something: that has to be answered.
+    // A job that stopped to ask the user something: the user may say it needs nothing more from them as well.
     settle = false;
     const asks = (await env.post('conversations', { projectId: 'web', name: '问' })).body.id;
     await env.post('conversations/' + asks + '/turns', { prompt: 'ask', job: true });
     const question = await until(() => lead(), value => value.watching.some(item => item.id === asks && item.status === 'waiting'), 'job question card', 600);
-    assert.equal(question.watching.find(item => item.id === asks).reminder, undefined);
-    assert.equal((await env.get('conversations')).body.find(item => item.id === asks).reminder, undefined);
     const ask = question.items.find(item => item.type === 'ask' && item.conversationId === asks);
-    assert.equal((await env.post('lead/dismiss', { conversation: asks, reminder: ask.key })).status, 409);
+    assert.equal(question.watching.find(item => item.id === asks).reminder, ask.key);
+    assert.equal((await env.get('conversations')).body.find(item => item.id === asks).reminder, ask.key);
+    assert.deepEqual((await env.post('lead/dismiss', { conversation: asks, reminder: ask.key })).body, { dismissed: true });
+    const rested = await lead();
+    assert.equal(rested.watching.some(item => item.id === asks), false);
+    // Still answerable in the thread, without 我知道了 any more.
+    assert.deepEqual((({ resolved, dismissed, reminder }) => [resolved, dismissed, reminder])(rested.items.find(item => item.id === ask.id)), [null, true, undefined]);
   } finally { await env.close(); await llm.close(); }
 });
 
@@ -1860,8 +1867,8 @@ test('我去看 on something a conversation left for the user: it waits until th
     const conversation = await talk('hello');
     const [card] = await until(() => items('ask'), value => value.length === 1, 'card');
     assert.equal(card.kind, 'finished');
-    // Not answered yet: it has to be answered, there is nothing to wave off.
-    assert.equal((await lead()).watching.find(item => item.id === conversation).reminder, undefined);
+    // Not answered yet: it may already be waved off, by the card's own key.
+    assert.equal((await lead()).watching.find(item => item.id === conversation).reminder, card.key);
     await env.post('lead/asks/' + card.id, { answer: '我去看' });
     // Taken: still the user's move, said in the card's own words, and now it can be waved off, wherever it is listed.
     let view = await lead();

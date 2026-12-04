@@ -858,6 +858,29 @@ const waitingPage = items => {
 const approval = { ...base, id: 'p1', type: 'ask', kind: 'approval', conversation: '手机端侧边栏', key: 'kp', asked: 'Bash：npm install', why: '规矩里没写装依赖', lean: '', options: ['批准', '拒绝', '我去看'], free: false, resolved: null };
 const failed = { ...base, id: 'f1', type: 'ask', kind: 'failed', conversation: 'Dockerfile', key: 'kf', asked: '这一轮失败了：apt-get 超时', why: '', lean: '', options: ['重试', '我去看'], free: true, resolved: null };
 
+test('我知道了 on a card in 等你\'s drawer waves it off and the next one takes its place; a card without `reminder` has none', async () => {
+  const { CF, state, sent, visit } = waitingPage([{ ...approval, reminder: 'kp' }, failed]);
+  // The backend's part: a card waved off no longer waits nor offers 我知道了.
+  const api = CF.api;
+  CF.api = async (method, path, body) => {
+    if (path !== 'lead/dismiss') return api(method, path, body);
+    sent.push(JSON.parse(JSON.stringify([method, path, body])));
+    state.items = state.items.map(item => item.conversationId === body.conversation && item.reminder === body.reminder ? { ...item, dismissed: true, reminder: undefined } : item);
+    return { dismissed: true };
+  };
+  const shown = visit();
+  shown.wait().click();
+  assert.equal(shown.activeCard().dataset.ask, 'p1');
+  const known = shown.activeCard().all('known');
+  assert.deepEqual(known.map(button => button.textContent), ['我知道了']);
+  known[0].click();
+  await settle();
+  assert.deepEqual(sent.at(-1), ['POST', 'lead/dismiss', { conversation: approval.conversationId, reminder: 'kp' }]);
+  // The failed card is the one left, and it has no `reminder` here: no 我知道了 on it.
+  assert.equal(shown.activeCard().dataset.ask, 'f1');
+  assert.deepEqual(shown.activeCard().all('known'), []);
+});
+
 test('等你 N is the conversations waiting for the user, the sidebar\'s count: one taken with 我去看 has no card left and is listed to be opened or waved off', async () => {
   const { CF, state, sent, visit } = waitingPage([approval]);
   // The backend's count: the card's conversation, and two more with no card to answer here.

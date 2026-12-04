@@ -400,7 +400,7 @@ class LeadItem {
     required this.id, required this.type, this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false, this.sent,
     this.kind = '', this.title = '', this.rule = '', this.quote, this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
-    this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.archived = false, this.at, this.task, this.by = '', this.run = '',
+    this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.archived = false, this.at, this.task, this.by = '', this.run = '', this.reminder = '',
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
         id: _text(json['id']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
@@ -412,7 +412,7 @@ class LeadItem {
         questions: _maps(json['questions']).map(Question.fromJson).toList(), free: json['free'] == true,
         resolved: json['resolved'] is Map ? LeadResolved(answer: _text(_map(json['resolved'])['answer']), by: _text(_map(json['resolved'])['by']), at: DateTime.tryParse(_text(_map(json['resolved'])['at'])), follow: _map(json['resolved'])['follow'] == true) : null,
         attachments: _strings(json['attachments']), files: _strings(json['files']), turnId: _text(json['turnId']),
-        dismissed: json['dismissed'] == true, archived: json['archived'] == true, at: DateTime.tryParse(_text(json['at'])), by: _text(json['by']), run: _text(json['run']),
+        dismissed: json['dismissed'] == true, archived: json['archived'] == true, at: DateTime.tryParse(_text(json['at'])), by: _text(json['by']), run: _text(json['run']), reminder: _text(json['reminder']),
         // `delivered`: the task whose dispatch came back is named by its id and title.
         task: json['type'] == 'delivered' ? TurnTask.fromJson({'id': json['taskId'], 'title': json['task']}) : TurnTask.fromJson(json['task']));
   final String id, type, text, conversationId, conversation, projectId;
@@ -441,6 +441,8 @@ class LeadItem {
   final LeadResolved? resolved;
   /// `ask`: waved off with 我知道了; it stays in the thread, still answerable, but no longer counts as waiting.
   final bool dismissed;
+  /// `ask`: 我知道了 may wave it off, named for [BackendClient.leadDismiss]; '' where it must be looked at (要你看一眼, 建项目) or already was.
+  final String reminder;
   /// `ask`: its conversation is archived. The card stays open as it was (nothing answers, closes or drops it), but does not
   /// wait: 等你 neither lists nor counts it; restored, it waits again if it still does (the backend closes one that no longer does).
   final bool archived;

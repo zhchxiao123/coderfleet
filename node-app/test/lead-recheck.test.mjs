@@ -373,6 +373,8 @@ test('while paused, the row stands for the recheck card: no 我知道了, also w
     assert.equal(row.note, '等你 · 有件事要你看一眼');
     assert.equal(row.reminder, undefined);
     assert.equal(lead.reminders().has(c.id), false);
+    // Neither card offers 我知道了 while paused: the recheck one must be looked at.
+    assert.deepEqual(lead.view().items.filter(item => item.type === 'ask').map(item => item.reminder), [undefined, undefined]);
     assert.throws(() => lead.dismiss(c.id, card.key), /先处理那张「要你看一眼」的卡片/);
     await r.scans(lead, 10);
     assert.ok(lead.view().watching.some(item => item.id === c.id));

@@ -955,21 +955,17 @@ export class Lead {
   }
 
   /**
-   * 我知道了 applies to what only tells the user something, read from the real state: a failed turn, a job done and waiting to be
-   * accepted, or a job whose turn failed. Its key names that one event, so a new turn (a new run, a message, another failure) shows again.
-   * '' for what must be answered (approvals, questions, what a conversation asks), and without a card for anything but a failed turn.
+   * 我知道了: the user says a card needs nothing more from them (many that ask do not, in the end), and it leaves 等你. Its key names
+   * that one card, so a new one there (a new run, a message, another failure) shows again; the card stays in the thread, still
+   * answerable. '' for a 要你看一眼 card (the conversation is paused until it is looked at) and a 建项目 card (about no conversation);
+   * without a card, only for a failed turn.
    */
   private reminder(ask: Ask | undefined, conversation?: LeadConversation, since = ''): string {
     if (!ask) {
       const last = conversation?.last;
       return conversation && !conversation.attention && conversation.status === 'failed' && last?.finishedAt && last.finishedAt > since ? 't:' + last.id : '';
     }
-    if (ask.kind === 'failed') return ask.key;
-    // Taken with 我去看 and nothing more to do there: the user may say so (the same 我知道了), or it would wait until that conversation's next turn.
-    if (ask.kind === 'finished' && this.mine.has(ask.id)) return ask.key;
-    if (ask.kind !== 'job') return '';
-    const job = this.host.job(ask.conversationId)?.job;
-    return job && (job.state === 'review' || (job.state === 'waiting' && job.reason === 'failed')) ? ask.key : '';
+    return ask.kind === 'recheck' || ask.kind === 'project' ? '' : ask.key;
   }
 
   /** 我知道了: the reminder leaves the list of what waits (the card stays in the thread, still answerable) until something newer happens there. */
@@ -978,9 +974,10 @@ export class Lead {
     if (!conversation) throw new LeadError('这个对话已经不在了');
     if (this.paused(conversationId)) throw new LeadError('这个对话有件事要你先看一眼，先处理那张「要你看一眼」的卡片');
     const state = this.read();
-    const ask = this.handedOver().find(item => item.conversationId === conversationId);
-    const current = this.reminder(ask, conversation, state.since);
-    if (!reminder || current !== reminder) throw new LeadError(current ? '这个对话又有了新动静，先看一眼' : '这一条要你处理，不能只点「我知道了」');
+    const asks = this.handedOver().filter(item => item.conversationId === conversationId);
+    // (Any card that waits there, by its own key: the one the user tapped.)
+    const current = asks.map(ask => this.reminder(ask)).find(key => key && key === reminder) ?? this.reminder(asks.at(-1), conversation, state.since);
+    if (!reminder || current !== reminder) throw new LeadError(current ? '这个对话又有了新动静，先看一眼' : '这一条要你看一眼，不能只点「我知道了」');
     const live = new Set(this.host.conversations().map(item => item.id));
     this.update(next => {
       next.dismissed[conversationId] = reminder;
@@ -1003,8 +1000,12 @@ export class Lead {
     // (A task the board handed over is not a message of the user's: the line 已派出 that follows says it.)
     const archived = this.host.archived?.() ?? new Set<string>();
     const waits = this.waitsForUser(state, archived);
+    const reminders = this.reminders();
+    const tappable = new Set(this.handedOver().filter(ask => !this.paused(ask.conversationId) && state.dismissed[ask.conversationId] !== ask.key && this.reminder(ask)).map(ask => ask.id));
     const shown = this.items.filter(item => item.type !== 'resolved' && item.type !== 'undone' && !BOOKKEEPING.has(item.type) && !(item.type === 'user' && item.from === 'board')).slice(-THREAD_SHOWN).map(named).map(item =>
       item.type === 'ask' ? { ...item, resolved: shownResolution(resolved.get(item.id)), ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}),
+        // (`reminder`: this card may be waved off with 我知道了, POST lead/dismiss with it.)
+        ...(tappable.has(item.id) ? { reminder: item.key } : {}),
         // (`archived`: its conversation is archived; it stays open, but neither 等你 nor its count has it.)
         ...(archived.has(item.conversationId) ? { archived: true } : {}),
         ...(((task) => task ? { task } : {})(item.quote ? this.host.taskOfTurn?.(item.turnId) : undefined)) }
@@ -1019,7 +1020,7 @@ export class Lead {
       ...(((list, reminders) => list ? { waiting: list.length + [...this.open.values()].filter(ask => waits(ask) && !list.some(item => item.id === ask.conversationId)).length,
         // (`reminder`: it may be waved off with 我知道了, as its row and its conversation offer.)
         waitingList: list.map(item => reminders.has(item.id) ? { ...item, reminder: reminders.get(item.id) } : item) }
-        : { waiting: [...this.open.values()].filter(waits).length })(this.host.waitingForUser?.(), this.reminders())), items: shown, ...this.watched(state),
+        : { waiting: [...this.open.values()].filter(waits).length })(this.host.waitingForUser?.(), reminders)), items: shown, ...this.watched(state),
       // What it is looking at right now ('' when idle).
       working: this.busy ? (this.busy.type === 'user' ? (this.items.some(item => item.id === this.busy?.key.slice(2) && item.type === 'user' && item.from === 'board') ? '安排一个任务' : '你的话') : this.conversationOf(this.busy)?.name ?? '') : null,
       // Its answer to the user as it is being written, and what it is looking at meanwhile.

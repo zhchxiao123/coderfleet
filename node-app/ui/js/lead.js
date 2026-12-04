@@ -403,6 +403,14 @@
     else if (drawerMode === 'pending' && input.answer === MINE) closeDrawer();
     await CF.lead.refresh();
   });
+  /** 我知道了 on a card that waits: it leaves 等你 (the card stays in the thread, still answerable), until something newer happens there. */
+  const knownButton = item => item.reminder && !item.dismissed && !item.resolved ? h('button.btn.ghost.small.known', { title: '不用再等我了，卡片留在对话里，之后还能回', on: { click: event => CF.busy(event.currentTarget, async () => {
+    await CF.api('POST', 'lead/dismiss', { conversation: item.conversationId, reminder: item.reminder });
+    // Open in 等你's drawer: the next one that waits takes its place.
+    if (drawerMode === 'pending' && drawer === item.id) drawer = '';
+    await CF.lead.refresh();
+    void CF.app.refreshConversations?.();
+  }) } }, '我知道了') : null;
   const chosen = item => { if (!picks.has(item.id)) picks.set(item.id, new Map()); return picks.get(item.id); };
   const pickedAnswers = item => Object.fromEntries([...chosen(item)].filter(([, labels]) => labels.size).map(([question, labels]) => [question, [...labels].join(', ')]));
 
@@ -530,7 +538,7 @@
       why ? h('p.lead-reason', (item.lean ? '为什么问你：' : '') + clip(plain(why), 160)) : null,
       turnFiles(item),
       rule,
-      h('div.lead-actions', quick, follow, details, typeBtn, mine),
+      h('div.lead-actions', quick, follow, details, typeBtn, mine, knownButton(item)),
       leadFoot(item.at, foldBtn),
       rawOpen && item.title ? h('pre.lead-dock-raw', String(askedOf(item) ?? '')) : null);
     card.dataset.ask = item.id;
@@ -650,7 +658,8 @@
       h('div.foot',
         h('div.lead-actions', submit, given, followButton(item),
           item.free ? h('button.btn.ghost.small.type', { on: { click: () => startReply(item) } }, '打字回它') : null,
-          item.options.includes(MINE) ? h('button.btn.ghost.small', { on: { click: event => answer(event.currentTarget, item, { answer: MINE }) } }, MINE) : null),
+          item.options.includes(MINE) ? h('button.btn.ghost.small', { on: { click: event => answer(event.currentTarget, item, { answer: MINE }) } }, MINE) : null,
+          knownButton(item)),
         // A card waved off still has a line in the thread to jump to.
         item.dismissed ? h('button.lead-link.jump', { on: { click: () => { closeDrawer(); jumpToAsk(item.id); } } }, '跳到对话里那一句') : null));
     card.dataset.ask = item.id;
