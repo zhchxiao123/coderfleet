@@ -70,8 +70,8 @@ const CONVERSATIONS = [
 ];
 
 /** sidebar.js loaded against a fake CF; returns it and what it called. */
-const load = ({ pins = [], conversations = CONVERSATIONS, archived = [], storage = {}, view = { name: 'chat', conversationId: 'today', projectId: 'dsh' } } = {}) => {
-  const calls = { go: [], rerender: 0, refreshArchived: 0, menus: [], toasts: [] };
+const load = ({ pins = [], conversations = CONVERSATIONS, archived = [], storage = {}, view = { name: 'chat', conversationId: 'today', projectId: 'dsh' }, get = async () => ({}) } = {}) => {
+  const calls = { go: [], rerender: 0, refreshArchived: 0, menus: [], toasts: [], get: [] };
   const localStorage = { getItem: key => storage[key] ?? null, setItem: (key, value) => { storage[key] = String(value); } };
   const CF = {
     h,
@@ -91,8 +91,9 @@ const load = ({ pins = [], conversations = CONVERSATIONS, archived = [], storage
     conversationAccount: item => item.projectId === 'dsh' ? (item.account === 'a' ? 'Claude' : 'Codex') : '',
     job: { dot: state => state === 'working' ? h('span.dot.busy') : null },
     app: { go: view => calls.go.push(view), rerender: () => { calls.rerender += 1; }, refreshArchived: async () => { calls.refreshArchived += 1; } },
+    get: path => { calls.get.push(path); return get(path); },
   };
-  runInNewContext(readFileSync(new URL('../ui/js/sidebar.js', import.meta.url), 'utf8'), { window: { CF }, document, localStorage });
+  runInNewContext(readFileSync(new URL('../ui/js/sidebar.js', import.meta.url), 'utf8'), { window: { CF }, document, localStorage, setTimeout, clearTimeout, URLSearchParams });
   return { sidebar: CF.sidebar, calls, storage, CF };
 };
 /** A value made in sidebar.js's context, as this realm's arrays (deepEqual checks prototypes). */
@@ -301,4 +302,41 @@ test('a new conversation not sent yet sits on top, selected', () => {
   assert.ok(first.classList.contains('selected'));
   assert.equal(first.one('title').textContent, '新对话');
   assert.equal(first.dataset.id, undefined);
+});
+
+test('a search lists matching messages under 消息, from the backend, marked, and a hit opens its turn', async () => {
+  const pages = {
+    first: { results: [{ conversationId: 'old', turnId: 't9', role: 'user', at: 'd30', hits: 2, name: '对话 old', projectId: 'dsh', snippet: { text: '…修复登录接口', highlights: [[3, 5]] } }], next: 'n1', indexing: { done: 5, total: 9 } },
+    second: { results: [{ conversationId: 'week', turnId: 't4', role: 'assistant', at: 'd4', hits: 1, name: '对话 week', projectId: 'harness', snippet: { text: '登录好了', highlights: [[0, 2]] } }], next: '' },
+  };
+  const { sidebar, calls } = load({ get: async path => path.includes('cursor=') ? pages.second : pages.first });
+  const settle = () => new Promise(resolve => setTimeout(resolve, 320));
+  sidebar.searchMessages('登录');
+  assert.equal(section(sidebar.list('登录'), 'messages').textContent.includes('正在搜消息'), true);
+  await settle();
+  assert.deepEqual(calls.get, ['search?q=%E7%99%BB%E5%BD%95']);
+  const part = section(sidebar.list('登录'), 'messages');
+  assert.ok(part.textContent.includes('还在整理历史消息（5/9）'), 'incomplete while history is read');
+  const row = part.one('message-hit');
+  assert.equal(row.dataset.turn, 't9');
+  assert.ok(row.textContent.includes('2 处') && row.textContent.includes('你：'));
+  assert.deepEqual(row.all('snippet').flatMap(node => node.children.filter(child => child.tag === 'mark').map(child => child.textContent)), ['登录']);
+  row.click();
+  assert.deepEqual(plain(calls.go.at(-1)), { name: 'chat', conversationId: 'old', projectId: 'dsh', turnId: 't9' });
+  // The next page adds to the list.
+  part.one('conv-more').click();
+  await settle();
+  assert.ok(calls.get.at(-1).includes('cursor=n1'));
+  assert.deepEqual(section(sidebar.list('登录'), 'messages').all('message-hit').map(node => node.dataset.turn), ['t9', 't4']);
+  // Cleared with the search; nothing listed when not searching.
+  sidebar.searchMessages('');
+  assert.equal(section(sidebar.list(''), 'messages'), undefined);
+});
+
+test('a search in a chosen project asks for that project only', async () => {
+  const { sidebar, calls } = load({ storage: { 'cf.sidebar.project:b1': JSON.stringify('dsh') }, get: async () => ({ results: [], next: '' }) });
+  sidebar.searchMessages('timeout');
+  await new Promise(resolve => setTimeout(resolve, 320));
+  assert.deepEqual(calls.get, ['search?q=timeout&project=dsh']);
+  assert.ok(section(sidebar.list('timeout'), 'messages').textContent.includes('没有匹配的消息'));
 });

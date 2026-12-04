@@ -709,7 +709,9 @@
       const meta = h('div.meta');
       const welcome = h('div.welcome-chat', h('div.hero', CF.brandMark(), h('h2'), h('p', '对话在项目容器里运行，可以读写这个项目的文件。')));
       session = { key, conversationId: conversation?.id || '', projectId, turns: [], followUps: [], timer: 0, textarea, sending: false,
-        etag: '', round: 0, jobAt: 0, streams: new Map(), written: new Set() };
+        etag: '', round: 0, jobAt: 0, streams: new Map(), written: new Set(),
+        // Opened from a search hit: that turn is shown (and marked a moment) once it is loaded, instead of the end.
+        reveal: conversation ? view.turnId || '' : '' };
       if (projectId) { try { localStorage.setItem(lastKey(), projectId); } catch { /* storage unavailable */ } }
       const current = session;
       textarea.value = drafts.get(key) || '';
@@ -915,6 +917,17 @@
         gliding = requestAnimationFrame(glide);
       };
       current.keepUp = () => { if (following && !gliding) glide(); markEnd(); };
+      const revealHit = () => {
+        const id = current.reveal;
+        const target = id && nodes.get(id)?.node;
+        if (!target) return;
+        current.reveal = '';
+        letGo();
+        jumpTo(id);
+        target.classList.add('found');
+        setTimeout(() => target.classList.remove('found'), 2400);
+        markEnd();
+      };
       toEnd.addEventListener('click', () => { following = true; markEnd(); glide(); });
 
       // Each job of the conversation says where its work happens (above the turn that started
@@ -1018,6 +1031,7 @@
           renderEffort();
           renderTurns();
           renderFollowUps();
+          revealHit();
           const running = activeTurn();
           if (!running && current.wasRunning) { void CF.app.refreshConversations(); void CF.app.refreshProjects(); }
           current.wasRunning = Boolean(running);

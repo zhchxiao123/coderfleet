@@ -9,7 +9,8 @@
   const main = document.getElementById('main');
   if (CF.transport?.platform) document.body.classList.add('platform-' + CF.transport.platform);
 
-  const remember = view => {
+  // A search hit's turn is where that one visit starts, not where the conversation opens next time.
+  const remember = ({ turnId: _turn, ...view }) => {
     try { localStorage.setItem('cf.view', JSON.stringify(view)); } catch { /* storage unavailable */ }
   };
   const restore = () => {
@@ -195,7 +196,7 @@
   }
 
   let filter = '';
-  const search = h('input', { placeholder: '搜索对话、项目…', spellcheck: false, 'aria-label': '搜索对话', on: { input: () => { filter = search.value.trim().toLowerCase(); renderConversations(); } } });
+  const search = h('input', { placeholder: '搜索对话、项目…', spellcheck: false, 'aria-label': '搜索对话', on: { input: () => { filter = search.value.trim().toLowerCase(); CF.sidebar.searchMessages(filter); renderConversations(); } } });
   const conversationsHost = h('div');
   const renderConversations = () => conversationsHost.replaceChildren(CF.sidebar.list(filter));
   // Background operations (image builds, container starts): a progress row above the backend row.
@@ -371,7 +372,7 @@
   function renderMain() {
     const { view, connected } = CF.state;
     if (!connected && view.name !== 'settings') return;
-    if (view.name === 'chat') CF.state.lastChat = view;
+    if (view.name === 'chat') { const { turnId: _turn, ...chat } = view; CF.state.lastChat = chat; }
     const container = h('div.view');
     // 项目 and 账号 are redrawn in place after every change (start, save, poll): keep where the user scrolled to.
     const scrollTop = view.name === shownView ? main.querySelector('.page')?.scrollTop ?? 0 : 0;
