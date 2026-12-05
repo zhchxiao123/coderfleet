@@ -57,7 +57,7 @@
   function invite(profile, refresh) {
     const name = h('input', { value: '另一台电脑', maxLength: 60, 'aria-label': '电脑名称' });
     let open = true;
-    const sheet = CF.sheet({ title: '连接另一台电脑', subtitle: '那台电脑上也要装 CoderFleet。连上以后，它和坐在这台电脑前一样：项目、账号、终端都能用。', onClose: () => { open = false; void refresh(); } }, () => h('div.pair',
+    const sheet = CF.sheet({ title: '添加电脑', subtitle: '让另一台电脑连到这台电脑上来。那台电脑上也要装 CoderFleet；连上以后，它和坐在这台电脑前一样：项目、账号、终端都能用。', onClose: () => { open = false; void refresh(); } }, () => h('div.pair',
       h('label.field', h('span', '给它起个名字'), name),
       h('p.pair-hint', '只把链接发给你自己的电脑：拿到链接的人在 10 分钟内可以完全控制这台电脑上的 CoderFleet。')));
     const create = h('button.btn.primary', { on: { click: () => CF.busy(create, async () => {
@@ -157,7 +157,7 @@
 
       const failures = info.failures.filter(item => item.count >= 3);
       const pairButton = h('button.btn.primary.small', { on: { click: () => pair(profile, refresh) } }, CF.icon('plus', 13), '添加手机');
-      const inviteButton = h('button.btn.small', { on: { click: () => invite(profile, refresh) } }, CF.icon('device', 13), '连接另一台电脑');
+      const inviteButton = h('button.btn.small', { on: { click: () => invite(profile, refresh) } }, CF.icon('device', 13), '添加电脑');
       card.replaceChildren(
         head('手机和其他电脑', '手机只能聊天；另一台电脑连上来和坐在这台电脑前一样。两种都可以随时吊销。', inviteButton, pairButton),
         h('div.card', devices),

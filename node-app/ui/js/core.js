@@ -1003,13 +1003,13 @@
     void poll();
   });
 
-  /** Joins another computer's CoderFleet: paste the link made there (通用 → 连接另一台电脑). Resolves to { id } or undefined. */
+  /** Joins another computer's CoderFleet: paste the link made there (通用 → 添加电脑). Resolves to { id } or undefined. */
   CF.addLinkBackend = () => new Promise(resolve => {
     const link = h('textarea', { rows: 4, placeholder: 'coderfleet://connect?…', spellcheck: false, 'aria-label': '连接链接' });
     let joined = false;
     const sheet = CF.sheet({
       title: '连接另一台电脑',
-      subtitle: '在装着 CoderFleet 的那台电脑上打开「通用 → 手机和其他电脑 → 连接另一台电脑」，把生成的链接粘贴到这里。',
+      subtitle: '在装着 CoderFleet 的那台电脑上打开「通用 → 手机和其他电脑 → 添加电脑」，把生成的链接粘贴到这里。',
       onClose: () => { if (!joined) resolve(undefined); },
     }, () => [
       h('label.field', h('span', '连接链接'), link),

@@ -223,7 +223,7 @@ async function findReachable(profile: Profile): Promise<void> {
 }
 
 /**
- * Joins another computer's CoderFleet with the link made there (设置 → 连接另一台电脑): the link's one-time code
+ * Joins another computer's CoderFleet with the link made there (设置 → 添加电脑): the link's one-time code
  * becomes this computer's own token, kept in the system keychain. The first address that answers is used.
  */
 async function addLink(value: string): Promise<string> {

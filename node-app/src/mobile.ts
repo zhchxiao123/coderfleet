@@ -135,7 +135,7 @@ export function connectLink(name: string, code: string, addresses: readonly Addr
 export function parseConnectLink(value: string): { name: string; code: string; urls: string[] } {
   let link: URL;
   try { link = new URL(value.trim()); } catch { throw new Error('这不是 CoderFleet 的连接链接'); }
-  if (link.protocol === 'coderfleet:' && link.hostname === 'pair') throw new Error('这是给手机的配对链接。在那台电脑上选「连接另一台电脑」重新生成');
+  if (link.protocol === 'coderfleet:' && link.hostname === 'pair') throw new Error('这是给手机的配对链接。在那台电脑上选「添加电脑」重新生成');
   const code = link.searchParams.get('code') ?? '';
   const urls = [...new Set(link.searchParams.getAll('url').map(phoneUrl))];
   if (link.protocol !== 'coderfleet:' || link.hostname !== 'connect' || link.searchParams.get('v') !== '1' || !code || !urls.length) throw new Error('这不是 CoderFleet 的连接链接');
