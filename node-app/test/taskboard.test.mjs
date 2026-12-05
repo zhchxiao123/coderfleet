@@ -10,7 +10,7 @@ import { installPlaybooks, playbookOf, playbooks, playbookSource } from '../dist
 import { deviceAllowed } from '../dist/server.js';
 import { blockersOf, briefFor, copyTaskFiles, snapshot, briefIsGoal, CHANNEL, checklist, ensureChannel, readBoard, writeBoard, dispatchOfPrompt, projectSummary, readReports, setBox, standOf, jobStand, TaskBoard, tickMatching, turnOf, writeChannel } from '../dist/taskboard.js';
 import { environment, lastTurn, systemModel, until } from './helpers.mjs';
-import { fakeClaude, fakeCodex, jobCodex } from './fakes.mjs';
+import { fakeAcpAgent, fakeClaude, fakeCodex, jobCodex } from './fakes.mjs';
 
 const run = promisify(execFile);
 const withBoard = async fn => {
@@ -363,14 +363,15 @@ test('a recall says whether its turn stopped, once; reports that were not taken 
 
 test('recalling a dispatch stops the turn started for it, not one that ran before; late reports are said, once', { timeout: 120_000 }, async () => {
   const env = await environment({
-    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
-    containers: { 'codex-web': 'running' }, bins: { codex: fakeCodex },
+    // Kimi takes no message mid-turn, so a brief sent while a turn runs waits behind it.
+    accounts: 'NAME=kimi-a TYPE=kimi\n', projects: project => `NAME=web ACCOUNT=kimi-a PATH=${project}\n`,
+    containers: { 'kimi-web': 'running' }, bins: { kimi: fakeAcpAgent },
   });
   const task = async id => (await env.get('taskboard/' + id)).body;
   const whats = value => value.log.map(item => item.what);
   try {
     const id = (await env.post('taskboard', { title: '慢活', project: 'web' })).body.id;
-    const account = { kind: 'account', project: 'web', account: 'codex-a' };
+    const account = { kind: 'account', project: 'web', account: 'kimi-a' };
     const dispatch = (await env.post('taskboard/' + id + '/dispatch', { target: account, brief: 'slow' })).body.dispatches[0];
     let turn = await until(() => lastTurn(env, dispatch.conversationId), value => value?.answer === 'working' && value.controlReady, 'the dispatched turn runs');
     const recalled = (await env.post('taskboard/' + id + '/dispatches/' + dispatch.id + '/recall')).body;
@@ -493,12 +494,12 @@ test('a dispatch in its own branch: worked and reviewed as 做完为止 was, rep
 
 test('a dispatch over HTTP: 进行中 only once its work runs; a new Claude or Codex conversation runs in auto mode, a given one keeps its own', { timeout: 120_000 }, async () => {
   const env = await environment({
-    accounts: 'NAME=codex-a TYPE=codex\nNAME=claude-a TYPE=claude\n',
-    projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\nNAME=app ACCOUNT=claude-a PATH=${project}\n`,
-    containers: { 'codex-web': 'running', 'claude-app': 'running' }, bins: { codex: fakeCodex, claude: fakeClaude },
+    accounts: 'NAME=codex-a TYPE=codex\nNAME=claude-a TYPE=claude\nNAME=kimi-a TYPE=kimi\n',
+    projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\nNAME=app ACCOUNT=claude-a PATH=${project}\nNAME=km ACCOUNT=kimi-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running', 'claude-app': 'running', 'kimi-km': 'running' }, bins: { codex: fakeCodex, claude: fakeClaude, kimi: fakeAcpAgent },
   });
   const containers = join(env.root, 'containers.json');
-  const setContainer = state => writeFileSync(containers, JSON.stringify({ 'codex-web': state, 'claude-app': 'running' }));
+  const setContainer = state => writeFileSync(containers, JSON.stringify({ 'codex-web': state, 'claude-app': 'running', 'kimi-km': 'running' }));
   const account = { kind: 'account', project: 'web', account: 'codex-a' };
   try {
     // The container is down: nothing starts, the task stays 待开始 and keeps no dispatch.
@@ -527,12 +528,12 @@ test('a dispatch over HTTP: 进行中 only once its work runs; a new Claude or C
     assert.equal(claudeTurn.auto, true, 'a Claude conversation opened by a dispatch runs in auto mode');
 
     // Handed to a conversation the user keeps without auto mode: it stays so. While its turn
-    // runs the brief waits (codex takes no message mid-turn), and so does the status.
-    const own = (await env.post('conversations', { projectId: 'web' })).body.id;
+    // runs the brief waits (Kimi takes no message mid-turn), and so does the status.
+    const own = (await env.post('conversations', { projectId: 'km' })).body.id;
     await env.post('conversations/' + own + '/turns', { prompt: 'slow', auto: false });
     const slow = await until(() => lastTurn(env, own), turn => turn?.answer === 'working', 'slow');
     assert.equal(slow.auto, false);
-    const waiting = (await env.post('taskboard', { title: '排队的', project: 'web' })).body.id;
+    const waiting = (await env.post('taskboard', { title: '排队的', project: 'km' })).body.id;
     const queued = await env.post('taskboard/' + waiting + '/dispatch', { target: { kind: 'conversation', conversationId: own }, brief: '轮到再做' });
     assert.equal(queued.status, 200);
     assert.equal(queued.body.status, 'todo', 'queued behind a running turn is not started');

@@ -1,6 +1,6 @@
 // One conversation: turns (newest at the bottom), queued messages, and the
 // composer with attachments (any file), auto mode, model and one send/stop button. Sending while a turn
-// runs goes into it (Claude, Antigravity, Grok) or waits as the next turn (other agents).
+// runs goes into it (Claude, Codex, Antigravity, Grok) or waits as the next turn (other agents).
 import 'dart:async';
 
 // flutter_markdown_plus builds on this library; one Material keeps one theme.

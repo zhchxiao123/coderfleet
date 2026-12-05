@@ -54,7 +54,7 @@ test('one project holds accounts of different types, each conversation with its 
     await env.post('conversations/' + codex.id + '/turns', { prompt: 'hi' });
     turn = await until(() => lastTurn(env, codex.id), value => !['starting', 'running'].includes(value.status), 'codex turn');
     assert.deepEqual([turn.status, turn.account, turn.type], ['done', 'codex-a', 'codex']);
-    assert.match(turn.answer, /^echo:hi:exec /);
+    assert.match(turn.answer, /^echo:hi:app-server /);
     assert.ok(!execs(env).at(-1).includes('--env-file'));
     const listed = async id => (await env.get('conversations')).body.find(item => item.id === id);
     assert.deepEqual([(await listed(kimi.id)).account, (await listed(codex.id)).account], ['kimi-k', 'codex-a']);

@@ -80,6 +80,37 @@ test('插话 goes into a running Grok turn through _x.ai/interject; Kimi, which 
   } finally { await kimi.close(); }
 });
 
+test('a message to an agent that takes none mid-turn waits as the next turn, keeps when it was sent, and can be withdrawn', { timeout: 120_000 }, async () => {
+  const env = await agentEnvironment('kimi', { kimi: fakeAcpAgent });
+  try {
+    const conversation = (await env.post('conversations', { projectId: 'app' })).body.id;
+    await env.post('conversations/' + conversation + '/turns', { prompt: 'slow' });
+    let turn = await until(() => lastTurn(env, conversation), value => value.answer === 'working' && value.controlReady, 'slow turn');
+    const queued = (await env.post('conversations/' + conversation + '/turns', { prompt: 'next one' })).body;
+    assert.equal(queued.delivered, 'queued');
+    const pending = (await env.get('conversations/' + conversation + '/follow-ups')).body;
+    assert.deepEqual(pending.map(item => item.text), ['next one']);
+    await env.post('turns/' + turn.id + '/cancel');
+    turn = await until(() => lastTurn(env, conversation), value => value.prompt === 'next one' && value.status === 'done', 'follow-up turn');
+    assert.match(turn.answer, /^kimi:next one:/);
+    assert.deepEqual((await env.get('conversations/' + conversation + '/follow-ups')).body, []);
+    // It says when the user sent it (while the slow turn ran), not when its own turn started; read again, the same.
+    assert.equal(turn.sentAt, pending[0].createdAt);
+    assert.ok(turn.sentAt < turn.createdAt, turn.sentAt + ' / ' + turn.createdAt);
+    await env.restart();
+    assert.deepEqual(await lastTurn(env, conversation).then(value => [value.sentAt, value.createdAt]), [turn.sentAt, turn.createdAt]);
+    // A queued message can be withdrawn before it is sent.
+    await env.post('conversations/' + conversation + '/turns', { prompt: 'slow' });
+    turn = await until(() => lastTurn(env, conversation), value => value.prompt === 'slow' && value.controlReady && value.status === 'running', 'second slow turn');
+    const withdrawn = (await env.post('conversations/' + conversation + '/turns', { prompt: 'never mind' })).body.followUp;
+    assert.equal((await env.delete('conversations/' + conversation + '/follow-ups/' + withdrawn.id)).status, 200);
+    await env.post('turns/' + turn.id + '/cancel');
+    turn = await until(() => lastTurn(env, conversation), value => value.status === 'cancelled', 'cancelled turn');
+    await new Promise(resolve => setTimeout(resolve, 600));
+    assert.equal((await lastTurn(env, conversation)).prompt, 'slow', 'the withdrawn message was not sent');
+  } finally { await env.close(); }
+});
+
 test('OpenCode conversations run through the OpenCode SDK and a server in the container', { timeout: 120_000 }, async () => {
   const env = await agentEnvironment('opencode', { opencode: fakeOpencode });
   try {

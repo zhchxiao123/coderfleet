@@ -1,17 +1,17 @@
-// Runs one Codex turn inside the project's persistent container with the
-// official TypeScript Codex SDK (@openai/codex-sdk), which drives the
-// container's `codex` CLI. Codex's own sandbox is off (danger-full-access, no
-// approvals): it needs bubblewrap, which cannot create its user namespace in
-// a container, so every command would fail; the container is the boundary.
-// Resume by thread ID; images as local_image inputs. Codex thread events are
-// translated into the shared stream-json events.
+// Runs one Codex turn inside the project's persistent container through the
+// container's `codex app-server` (JSON-RPC over stdio), the protocol Codex's own
+// clients use: thread/start or thread/resume, then turn/start; a message sent
+// while the turn runs goes into it with turn/steer (插话), and turn/interrupt
+// stops it. Codex's own sandbox is off (danger-full-access, no approvals): it
+// needs bubblewrap, which cannot create its user namespace in a container, so
+// every command would fail; the container is the boundary. Images as localImage
+// inputs. Thread items are translated into the shared stream-json events.
 //
 // 固定规矩 (fixed-rules.ts) hold here as in Claude: Codex runs guard-hook.js before every tool call (a PreToolUse
-// hook given as a config override of this run and trusted alone), and a call the rules name waits for the person
-// (guard.ts).
-import { execFileSync } from 'node:child_process';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+// hook given as a config override of this app-server and trusted alone), and a call the rules name waits for the
+// person (guard.ts).
+import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import type { Command } from './control.js';
 import { codexGuardOverrides, Holds, startGuard } from './guard.js';
 import { attachments, withPaths, emit, errorMessage, MACHINE_CALL_SECONDS, MACHINE_SERVER, object, openMailbox, pumpCommands, runMain, str, system, takeHelper, writeState, type BaseSpec, type Json } from './worker-kit.js';
@@ -34,75 +34,187 @@ function toolResult(id: string, content: string, isError: boolean): void {
 
 const started = new Set<string>();
 
-/** Translates one `codex exec --json` event. Returns an error message for failed turns. */
-export function translate(spec: BaseSpec, event: Json): string | undefined {
-  const type = str(event.type);
-  if (type === 'thread.started' && str(event.thread_id)) {
-    system(spec, 'coderfleet_session', { session_id: str(event.thread_id) });
-    return undefined;
-  }
-  if (type === 'turn.failed') return str(object(event.error).message) || 'Codex turn failed';
-  if (type === 'error') return str(event.message) || 'Codex reported an error';
-  if (type !== 'item.started' && type !== 'item.completed') return undefined;
-  const item = object(event.item);
-  const id = str(item.id);
-  const completed = type === 'item.completed';
+/** A thread item's tool row: its name and input as the shared events show them; `undefined` for an item that is not a tool. */
+function tool(item: Json): { name: string; input: Json } | undefined {
   switch (item.type) {
-    case 'agent_message': if (completed) text('text', str(item.text), id); break;
-    case 'reasoning': if (completed) text('thinking', str(item.text), id); break;
-    case 'command_execution':
-    case 'file_change':
-    case 'mcp_tool_call':
-    case 'web_search': {
-      const name = item.type === 'command_execution' ? 'Shell' : item.type === 'file_change' ? 'Edit files'
-        : item.type === 'web_search' ? 'Web search' : [str(item.server), str(item.tool)].filter(Boolean).join(' · ') || 'MCP tool';
-      const input: Json = item.type === 'command_execution' ? { command: item.command }
-        : item.type === 'file_change' ? { changes: item.changes } : item.type === 'web_search' ? { query: item.query } : { arguments: item.arguments };
-      if (!started.has(id)) { started.add(id); toolUse(id, name, input); }
-      if (completed) {
-        const failed = item.status === 'failed' || (typeof item.exit_code === 'number' && item.exit_code !== 0);
-        const output = item.aggregated_output ?? item.result ?? item.error ?? '';
-        toolResult(id, typeof output === 'string' ? output : JSON.stringify(output), failed);
-      }
-      break;
-    }
-    default: break;
+    case 'commandExecution': return { name: 'Shell', input: { command: item.command } };
+    case 'fileChange': return { name: 'Edit files', input: { changes: item.changes } };
+    case 'webSearch': return { name: 'Web search', input: { query: item.query } };
+    case 'mcpToolCall': return { name: [str(item.server), str(item.tool)].filter(Boolean).join(' · ') || 'MCP tool', input: { arguments: item.arguments } };
+    case 'dynamicToolCall': return { name: str(item.tool) || 'Tool', input: { arguments: item.arguments } };
+    default: return undefined;
   }
-  return undefined;
+}
+
+/**
+ * Translates one app-server notification of the running turn (`turnId`; another turn's are ignored). Returns
+ * `{ failure }` for an error Codex will not retry, `{ end }` when the turn completed.
+ */
+export function translate(spec: BaseSpec, method: string, params: Json, turnId: string): { failure?: string; end?: Json } {
+  if (method === 'thread/started') {
+    const id = str(object(params.thread).id);
+    if (id) system(spec, 'coderfleet_session', { session_id: id });
+    return {};
+  }
+  if (params.turnId !== undefined && params.turnId !== turnId) return {};
+  if (method === 'error') return params.willRetry === true ? {} : { failure: str(object(params.error).message) || 'Codex reported an error' };
+  if (method === 'turn/completed') {
+    const turn = object(params.turn);
+    return turn.id === turnId ? { end: turn } : {};
+  }
+  if (method !== 'item/started' && method !== 'item/completed') return {};
+  const item = object(params.item);
+  const id = str(item.id);
+  const completed = method === 'item/completed';
+  if (item.type === 'agentMessage') { if (completed) text('text', str(item.text), id); return {}; }
+  if (item.type === 'reasoning') {
+    const parts = [...(Array.isArray(item.summary) ? item.summary : []), ...(Array.isArray(item.content) ? item.content : [])].filter((part): part is string => typeof part === 'string');
+    if (completed) text('thinking', parts.join('\n\n'), id);
+    return {};
+  }
+  const row = tool(item);
+  if (!row) return {};
+  if (!started.has(id)) { started.add(id); toolUse(id, row.name, row.input); }
+  if (completed) {
+    const failed = item.status === 'failed' || item.status === 'declined' || (typeof item.exitCode === 'number' && item.exitCode !== 0) || item.success === false;
+    const output = item.aggregatedOutput ?? item.result ?? item.error ?? item.contentItems ?? '';
+    toolResult(id, typeof output === 'string' ? output : JSON.stringify(output), failed);
+  }
+  return {};
 }
 
 export interface CodexSpec extends BaseSpec { vendor_directory: string }
-
-interface CodexThread { runStreamed(input: string | Json[], options: { signal: AbortSignal }): Promise<{ events: AsyncIterable<Json> }> }
-interface CodexClient {
-  startThread(options: Json): CodexThread;
-  resumeThread(id: string, options: Json): CodexThread;
-}
 
 function codexPath(): string {
   try { return execFileSync('bash', ['-lc', 'command -v codex'], { encoding: 'utf8', timeout: 10_000 }).trim(); }
   catch { throw new Error('Codex CLI is not installed in this container'); }
 }
 
+const RPC_TIMEOUT = 60_000;
+/** How long an interrupted turn may take to settle before the app-server is stopped anyway. */
+const INTERRUPT_GRACE = 5_000;
+
+/** `codex app-server` over stdio: requests with their answers, notifications to `notify`, and its last words on stderr. */
+class AppServer {
+  private sequence = 0;
+  private readonly pending = new Map<number, { resolve: (value: Json) => void; reject: (error: Error) => void }>();
+  private stderr = '';
+  public readonly exited: Promise<void>;
+  public failure?: Error;
+
+  public constructor(private readonly child: ChildProcessWithoutNullStreams, notify: (method: string, params: Json) => void) {
+    child.stderr.on('data', chunk => { this.stderr = (this.stderr + chunk).slice(-4000); });
+    child.stdin.on('error', error => this.fail(error));
+    const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+    lines.on('line', line => {
+      let message: Json;
+      try { message = object(JSON.parse(line)); } catch { return; }
+      const method = str(message.method);
+      if (method && message.id !== undefined) {
+        // Codex asks the client (approvals, questions): with approvals off none should come; whatever does is refused.
+        this.write({ id: message.id, error: { code: -32601, message: 'CoderFleet does not answer ' + method } });
+        return;
+      }
+      if (method) { notify(method, object(message.params)); return; }
+      const waiter = typeof message.id === 'number' ? this.pending.get(message.id) : undefined;
+      if (!waiter) return;
+      this.pending.delete(message.id as number);
+      if (message.error) waiter.reject(new Error(str(object(message.error).message) || 'Codex refused the request'));
+      else waiter.resolve(object(message.result));
+    });
+    // `close`, not `exit`: the turn's last lines are read before the app-server counts as gone.
+    this.exited = new Promise(resolve => child.once('close', code => {
+      const said = this.stderr.split('\n').filter(item => item.trim() && !/\bWARN|bubblewrap|refresh available models/i.test(item)).slice(-3).join('\n');
+      this.fail(new Error('Codex app-server exited (' + code + ')' + (said ? ': ' + said : '')));
+      resolve();
+    }));
+  }
+
+  private fail(error: Error): void {
+    if (!this.failure) this.failure = error;
+    for (const waiter of this.pending.values()) waiter.reject(this.failure);
+    this.pending.clear();
+  }
+
+  private write(message: Json): void { if (!this.failure) this.child.stdin.write(JSON.stringify(message) + '\n'); }
+
+  public notify(method: string, params: Json = {}): void { this.write({ method, params }); }
+
+  public request(method: string, params: Json, timeout = RPC_TIMEOUT): Promise<Json> {
+    if (this.failure) return Promise.reject(this.failure);
+    const id = ++this.sequence;
+    return new Promise<Json>((resolve, reject) => {
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(method + ' timed out')); }, timeout);
+      this.pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
+      this.write({ id, method, params });
+    });
+  }
+
+  public async close(): Promise<void> {
+    if (this.child.exitCode !== null || this.child.signalCode !== null) return;
+    this.child.stdin.end();
+    const timer = setTimeout(() => this.child.kill('SIGKILL'), 2_000);
+    this.child.kill('SIGTERM');
+    await this.exited;
+    clearTimeout(timer);
+  }
+}
+
+/** A message's inputs: images as localImage inputs, other files as paths in the text. */
+function inputs(cwd: string, text: string, uploads: readonly string[] | undefined): Json[] {
+  const files = attachments(cwd, uploads);
+  const images = files.filter(file => file.kind === 'image');
+  const prompt = withPaths(text, files.filter(file => file.kind !== 'image'));
+  return [...(prompt ? [{ type: 'text', text: prompt }] : []), ...images.map(image => ({ type: 'localImage', path: image.path }))];
+}
+
 export async function runCodex(spec: CodexSpec): Promise<number> {
   const helper = takeHelper();
   const mailbox = openMailbox(spec);
   writeState(spec);
-  const abort = new AbortController();
   let interrupted = false;
+  let server: AppServer | undefined;
+  let threadId = '';
+  let turnId = '';
+  let ended = false;
+  let sessionSeen = Boolean(spec.session_id);
+  let finish: (turn: Json) => void = () => undefined;
+  const end = new Promise<Json>(resolve => { finish = resolve; });
   const holds = new Holds(spec.permission_timeout, (subtype, fields) => system(spec, subtype, fields));
+  const interrupt = (): void => {
+    if (!server || !threadId || !turnId || ended) return;
+    server.request('turn/interrupt', { threadId, turnId }).catch(() => undefined);
+  };
   const stop = (): void => {
     if (interrupted) return;
     interrupted = true;
     holds.stop();
     system(spec, 'coderfleet_interrupted');
-    abort.abort();
+    interrupt();
+    // A turn that does not settle in time ends with its app-server.
+    setTimeout(() => finish({ status: 'interrupted' }), INTERRUPT_GRACE).unref();
   };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
-  const handle = (command: Command): void => {
+  const steer = async (command: Command): Promise<void> => {
+    const payload = command.payload;
+    const text = payload.text;
+    const images = payload.images ?? [];
+    if (!server || !turnId || ended || interrupted) { mailbox.acknowledge(command.id, undefined, 'The turn is finishing; send it as a new message'); return; }
+    if (typeof text !== 'string' || !Array.isArray(images) || !images.every(item => typeof item === 'string') || (!text.trim() && !images.length)) {
+      mailbox.acknowledge(command.id, undefined, 'A non-empty message is required');
+      return;
+    }
+    try {
+      await server.request('turn/steer', { threadId, expectedTurnId: turnId, input: inputs(spec.cwd, text, images as string[]) });
+      system(spec, 'coderfleet_message_accepted', { request_id: command.id, text, images, at: new Date().toISOString() });
+      mailbox.acknowledge(command.id, { queued_in_sdk: true });
+    } catch (error) { mailbox.acknowledge(command.id, undefined, errorMessage(error)); }
+  };
+  const handle = async (command: Command): Promise<void> => {
     if (command.kind === 'ping') mailbox.acknowledge(command.id, { connected: true });
     else if (command.kind === 'interrupt') { stop(); mailbox.acknowledge(command.id, { interrupted: true }); }
+    else if (command.kind === 'message') await steer(command);
     else if (command.kind === 'approval') {
       const payload = command.payload;
       const decision = payload.decision;
@@ -115,37 +227,54 @@ export async function runCodex(spec: CodexSpec): Promise<number> {
   let failure: string | undefined;
   let guard: Awaited<ReturnType<typeof startGuard>> | undefined;
   try {
-    const sdk = await import(pathToFileURL(join(spec.vendor_directory, 'codex-sdk', 'index.js')).href) as { Codex: new (options: Json) => CodexClient };
-    // The machine helper as an MCP server. The token goes in the config, not the environment, which
-    // Codex hands to the commands it runs; the SDK passes the config as `codex` arguments, so like
-    // Claude's --mcp-config it is still in the process list inside the container. The guard
-    // leaves its tools to the helper's own rules, as Claude's does.
+    guard = await startGuard(spec.cwd, Boolean(helper), holds.hold);
+    const executable = codexPath();
+    // Raw `-c` strings: a structured config would split the trust key (a path with dots) at its dots.
+    const guarded = await codexGuardOverrides(executable, spec.cwd, guard.socket, spec.permission_timeout);
+    const child = spawn(executable, ['app-server', ...guarded.flatMap(override => ['-c', override])], { cwd: spec.cwd, stdio: ['pipe', 'pipe', 'pipe'] }) as unknown as ChildProcessWithoutNullStreams;
+    await new Promise<void>((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+    const take = (method: string, params: Json): void => {
+      if (method === 'thread/started') sessionSeen = true;
+      const step = translate(spec, method, params, turnId);
+      if (step.failure) failure = step.failure;
+      if (step.end) { ended = true; finish(step.end); }
+    };
+    // A turn's notifications can come in the same read as turn/start's answer, before its ID is known: they wait for it.
+    const early: [string, Json][] = [];
+    const app = new AppServer(child, (method, params) => {
+      if (!turnId && (params.turnId !== undefined || params.turn !== undefined)) early.push([method, params]);
+      else take(method, params);
+    });
+    server = app;
+    await app.request('initialize', { clientInfo: { name: 'coderfleet', title: 'CoderFleet', version: '1' } });
+    app.notify('initialized');
+    // The machine helper as an MCP server, in this thread's config: the token reaches neither the environment
+    // Codex hands to its commands nor the process list. The guard leaves its tools to the helper's own rules.
     const machine = helper ? { mcp_servers: { [MACHINE_SERVER]: {
       url: helper.url, http_headers: { Authorization: 'Bearer ' + helper.token }, tool_timeout_sec: MACHINE_CALL_SECONDS,
     } } } : undefined;
-    guard = await startGuard(spec.cwd, Boolean(helper), holds.hold);
-    const executable = codexPath();
-    // Raw `-c` strings: the SDK would split the trust key (a path with dots) at its dots.
-    const guarded = await codexGuardOverrides(executable, spec.cwd, guard.socket, spec.permission_timeout);
-    const codex = new sdk.Codex({ codexPathOverride: executable, configOverrides: guarded, ...(machine ? { config: machine } : {}) });
     // A read-only turn has no sandbox to hold it to that either: its prompt says so.
     const sandboxMode = 'danger-full-access';
-    const options: Json = { workingDirectory: spec.cwd, skipGitRepoCheck: true, sandboxMode, approvalPolicy: 'never', ...(spec.model ? { model: spec.model } : {}) };
-    const files = attachments(spec.cwd, spec.images);
-    const images = files.filter(file => file.kind === 'image');
-    const prompt = withPaths(spec.prompt, files.filter(file => file.kind !== 'image'));
-    const thread = spec.session_id ? codex.resumeThread(spec.session_id, options) : codex.startThread(options);
-    mailbox.publish('accepting');
-    system(spec, 'coderfleet_backend', { execution_backend: 'sdk' });
-    system(spec, 'coderfleet_control_ready', { capabilities: ['approval', 'interrupt'], permission_mode: sandboxMode });
-    pump = pumpCommands(spec, mailbox, handle);
-    // A resumed thread does not announce itself again; keep the saved ID.
+    const options: Json = { cwd: spec.cwd, sandbox: sandboxMode, approvalPolicy: 'never', ...(spec.model ? { model: spec.model } : {}), ...(machine ? { config: machine } : {}) };
+    const input = inputs(spec.cwd, spec.prompt, spec.images);
+    const thread = object((await app.request(spec.session_id ? 'thread/resume' : 'thread/start', spec.session_id ? { threadId: spec.session_id, ...options } : options)).thread);
+    threadId = str(thread.id) || spec.session_id;
+    if (!threadId) throw new Error('Codex returned no thread ID');
+    // A resumed thread keeps its saved ID.
     if (spec.session_id) system(spec, 'coderfleet_session', { session_id: spec.session_id });
-    const { events } = await thread.runStreamed(images.length
-      ? [...(prompt ? [{ type: 'text', text: prompt }] : []), ...images.map(image => ({ type: 'local_image', path: image.path }))]
-      : prompt, { signal: abort.signal });
-    for await (const event of events) failure = translate(spec, object(event)) ?? failure;
-    if (interrupted) return 143;
+    mailbox.publish('accepting');
+    system(spec, 'coderfleet_backend', { execution_backend: 'app-server' });
+    system(spec, 'coderfleet_control_ready', { capabilities: ['approval', 'interrupt', 'message'], permission_mode: sandboxMode });
+    pump = pumpCommands(spec, mailbox, handle);
+    turnId = str(object((await app.request('turn/start', { threadId, input })).turn).id);
+    if (!turnId) throw new Error('Codex returned no turn ID');
+    for (const [method, params] of early.splice(0)) take(method, params);
+    if (interrupted) interrupt();
+    const turn = await Promise.race([end, app.exited.then(() => { throw app.failure; })]);
+    // A new thread is announced by thread/started; should Codex not say so, its ID from thread/start is kept.
+    if (!sessionSeen) system(spec, 'coderfleet_session', { session_id: threadId });
+    if (interrupted || turn.status === 'interrupted') return 143;
+    if (turn.status === 'failed') throw new Error(str(object(turn.error).message) || failure || 'Codex turn failed');
     if (failure) throw new Error(failure);
     return 0;
   } catch (error) {
@@ -157,6 +286,7 @@ export async function runCodex(spec: CodexSpec): Promise<number> {
     guard?.close();
     pump?.stop();
     await pump?.done.catch(() => undefined);
+    await server?.close();
     mailbox.close();
   }
 }

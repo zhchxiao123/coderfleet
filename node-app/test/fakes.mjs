@@ -353,15 +353,43 @@ async function handle(message) {
 `;
 
 
-export const fakeCodex = `#!/usr/bin/env node
-const args = process.argv.slice(2);
-// Like Codex: \`app-server\` lists the hooks a \`-c\` override declares (key, hash of the declaration, trust), and a run
-// carries out a hook only when hooks.state trusts that hash.
+// Like `codex app-server` (what the Codex worker runs), for the fake Codex CLIs below. It lists the hooks a `-c`
+// override declares (key, hash of the declaration, trust); a run carries out a hook only when hooks.state trusts that
+// hash. A turn runs the fake's `onTurn` handler with `prompt`, `cwd`, `sandbox` and `resumed` set, and `args` = the
+// command line followed by the thread's settings written as flags (--sandbox, --cd, --model, --image, --config key=JSON,
+// resume <id>); the handler's events, in `codex exec --json`'s shapes, go out as app-server notifications. A message sent
+// while a turn runs (turn/steer) ends it with "steered:<text>"; turn/interrupt ends it interrupted.
+const codexAppServer = `
+const argv = process.argv.slice(2);
+let args = argv;
+let prompt = ''; let cwd = ''; let sandbox = ''; let resumed = '';
+let turnHandler = () => undefined;
+const onTurn = handler => { turnHandler = handler; };
 const hookOverride = list => list.find(item => item.startsWith('hooks.PreToolUse=')) || '';
 const hookHash = override => 'sha256:' + process.getBuiltinModule('node:crypto').createHash('sha256').update(override).digest('hex');
 const hookKey = '/<session-flags>/config.toml:pre_tool_use:0:0';
+const out = value => process.stdout.write(JSON.stringify(value) + '\\n');
+const ITEMS = { agent_message: 'agentMessage', command_execution: 'commandExecution', file_change: 'fileChange', mcp_tool_call: 'mcpToolCall', web_search: 'webSearch', reasoning: 'reasoning' };
+let turnId = ''; let finished = false;
+const complete = (status, error) => {
+  if (finished) return;
+  finished = true;
+  out({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: turnId, status, items: [], ...(error ? { error } : {}) } } });
+};
+const send = event => {
+  if (finished) return;
+  if (event.type === 'thread.started') out({ method: 'thread/started', params: { thread: { id: event.thread_id } } });
+  else if (event.type === 'item.started' || event.type === 'item.completed') {
+    const item = event.item;
+    out({ method: event.type === 'item.started' ? 'item/started' : 'item/completed', params: { threadId: 'thread', turnId, item: {
+      id: item.id, type: ITEMS[item.type] || item.type, text: item.text, command: item.command, aggregatedOutput: item.aggregated_output, exitCode: item.exit_code, status: item.status,
+    } } });
+  } else if (event.type === 'turn.completed') complete('completed');
+  else if (event.type === 'turn.failed') complete('failed', event.error);
+};
+const flags = (prefix, value) => value && typeof value === 'object' ? Object.entries(value).flatMap(([key, inner]) => flags(prefix + key + '.', inner)) : ['--config', prefix.slice(0, -1) + '=' + JSON.stringify(value)];
 if (args[0] === 'app-server') {
-  const override = hookOverride(args);
+  const override = hookOverride(argv);
   const start = override.indexOf('command = ') + 'command = '.length;
   const command = override ? JSON.parse(override.slice(start, override.indexOf(', timeout'))) : '';
   let input = '';
@@ -369,25 +397,47 @@ if (args[0] === 'app-server') {
     input += chunk;
     let end;
     while ((end = input.indexOf('\\n')) >= 0) {
-      const message = JSON.parse(input.slice(0, end)); input = input.slice(end + 1);
-      if (message.id === 1) process.stdout.write(JSON.stringify({ id: 1, result: {} }) + '\\n');
-      if (message.id === 2) process.stdout.write(JSON.stringify({ id: 2, result: { data: [{ cwd: message.params.cwds[0], hooks: command ? [{ key: hookKey, eventName: 'preToolUse', command, source: 'sessionFlags', enabled: true, currentHash: hookHash(override), trustStatus: 'untrusted' }] : [] }] } }) + '\\n');
+      const { id, method, params } = JSON.parse(input.slice(0, end)); input = input.slice(end + 1);
+      if (method === 'initialize') out({ id, result: {} });
+      else if (method === 'hooks/list') out({ id, result: { data: [{ cwd: params.cwds[0], hooks: command ? [{ key: hookKey, eventName: 'preToolUse', command, source: 'sessionFlags', enabled: true, currentHash: hookHash(override), trustStatus: 'untrusted' }] : [] }] } });
+      else if (method === 'thread/start' || method === 'thread/resume') {
+        resumed = method === 'thread/resume' ? params.threadId : '';
+        cwd = params.cwd; sandbox = params.sandbox;
+        args = [...argv, '--sandbox', sandbox, '--cd', cwd, ...(params.model ? ['--model', params.model] : []), '--approval', params.approvalPolicy, ...(params.config ? flags('', params.config) : [])];
+        out({ id, result: { thread: { id: resumed || 'new-thread' } } });
+      } else if (method === 'turn/start') {
+        turnId = 'turn-1';
+        prompt = params.input.filter(item => item.type === 'text').map(item => item.text).join('\\n');
+        args = [...args, ...params.input.filter(item => item.type === 'localImage').flatMap(item => ['--image', item.path]), ...(resumed ? ['resume', resumed] : [])];
+        out({ id, result: { turn: { id: turnId, status: 'inProgress', items: [] } } });
+        setImmediate(() => turnHandler());
+      } else if (method === 'turn/steer') {
+        if (finished || params.expectedTurnId !== turnId) out({ id, error: { code: -32600, message: 'no active turn' } });
+        else {
+          out({ id, result: { turnId } });
+          send({ type: 'item.completed', item: { id: 'steer', type: 'agent_message', text: 'steered:' + params.input.map(item => item.type === 'text' ? item.text : '[' + item.type + ']').join('') } });
+          complete('completed');
+        }
+      } else if (method === 'turn/interrupt') { out({ id, result: {} }); complete('interrupted'); }
+      else if (id !== undefined) out({ id, result: {} });
     }
   });
-} else {
-if (args[0] === 'debug' && args[1] === 'models') {
+}
+`;
+
+export const fakeCodex = `#!/usr/bin/env node
+const args0 = process.argv.slice(2);
+if (args0[0] === 'debug' && args0[1] === 'models') {
   // Like the real catalog: hidden rows, out of order, and far larger than a default exec buffer.
   const row = (slug, display_name, visibility, priority) => ({ slug, display_name, description: display_name + ' model', visibility, priority, base_instructions: 'x'.repeat(600000) });
   // Written synchronously: exiting right after an asynchronous write would cut a catalog this large.
   require('node:fs').writeSync(1, JSON.stringify({ models: [row('gpt-review', 'Review', 'hide', 1), row('gpt-b', 'GPT B', 'list', 3), row('gpt-a', 'GPT A', 'list', 2)] }) + '\\n');
   process.exit(0);
 }
-const send = value => process.stdout.write(JSON.stringify(value) + '\\n');
-let prompt = '';
-process.stdin.on('data', chunk => { prompt += chunk; });
-process.stdin.on('end', async () => {
+${codexAppServer}
+onTurn(async () => {
   prompt = prompt.trim();
-  const resume = args.includes('resume') ? args[args.indexOf('resume') + 1] : '';
+  const resume = resumed;
   send({ type: 'thread.started', thread_id: resume || 'thread-1' });
   send({ type: 'turn.started' });
   if (prompt.split('\\n')[0] === 'slow') {
@@ -444,7 +494,6 @@ process.stdin.on('end', async () => {
   send({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text: 'echo:' + prompt + ':' + args.join(' ') } });
   send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
 });
-}
 `;
 
 
@@ -477,7 +526,9 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === 'session/cancel') { if (running) { running = ''; queue(''); send({ id: promptId, result: { stopReason: 'cancelled' } }); } }
   else if (method === 'session/prompt') {
     promptId = id;
-    if (params.prompt[0].text === 'slow' || params.prompt[0].text === 'slow-late') { running = params.prompt[0].text; queue('p' + id); chunk('working'); }
+    // A dispatched brief comes with the task's text after it: its first line says what to do.
+    const first = params.prompt[0].text.split('\\n')[0];
+    if (first === 'slow' || first === 'slow-late') { running = first; queue('p' + id); chunk('working'); }
     else if (params.prompt[0].text === 'approve') {
       send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'k1', title: 'Shell', rawInput: { command: 'make' }, status: 'pending' } } });
       send({ id: 'ask', method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: 'k1', title: 'Shell', rawInput: { command: 'make' } }, options: [{ kind: 'allow_once', optionId: 'y' }, { kind: 'reject_once', optionId: 'n' }] } });
@@ -616,31 +667,7 @@ export const jobCodex = `#!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-const args = process.argv.slice(2);
-// Like Codex: \`app-server\` lists the hooks a \`-c\` override declares (key, hash of the declaration, trust), and a run
-// carries out a hook only when hooks.state trusts that hash.
-const hookOverride = list => list.find(item => item.startsWith('hooks.PreToolUse=')) || '';
-const hookHash = override => 'sha256:' + process.getBuiltinModule('node:crypto').createHash('sha256').update(override).digest('hex');
-const hookKey = '/<session-flags>/config.toml:pre_tool_use:0:0';
-if (args[0] === 'app-server') {
-  const override = hookOverride(args);
-  const start = override.indexOf('command = ') + 'command = '.length;
-  const command = override ? JSON.parse(override.slice(start, override.indexOf(', timeout'))) : '';
-  let input = '';
-  process.stdin.on('data', chunk => {
-    input += chunk;
-    let end;
-    while ((end = input.indexOf('\\n')) >= 0) {
-      const message = JSON.parse(input.slice(0, end)); input = input.slice(end + 1);
-      if (message.id === 1) process.stdout.write(JSON.stringify({ id: 1, result: {} }) + '\\n');
-      if (message.id === 2) process.stdout.write(JSON.stringify({ id: 2, result: { data: [{ cwd: message.params.cwds[0], hooks: command ? [{ key: hookKey, eventName: 'preToolUse', command, source: 'sessionFlags', enabled: true, currentHash: hookHash(override), trustStatus: 'untrusted' }] : [] }] } }) + '\\n');
-    }
-  });
-} else {
-const cwd = args[args.indexOf('--cd') + 1];
-const sandbox = args[args.indexOf('--sandbox') + 1];
-const resumed = args.includes('resume') ? args[args.indexOf('resume') + 1] : '';
-const send = value => process.stdout.write(JSON.stringify(value) + '\\n');
+${codexAppServer}
 const git = (directory, ...rest) => execFileSync('git', ['-C', directory, ...rest], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const merge = () => {
   const root = dirname(dirname(cwd));
@@ -655,9 +682,7 @@ const merge = () => {
   catch { git(root, 'merge', '--abort'); return '和那边现在的内容有冲突，没有合并。要合并到哪个分支？'; }
 };
 const block = (...lines) => ['\`\`\`标准', ...lines, '\`\`\`'].join('\\n');
-let prompt = '';
-process.stdin.on('data', chunk => { prompt += chunk; });
-process.stdin.on('end', () => {
+onTurn(() => {
   prompt = prompt.trim();
   const reviewing = prompt.startsWith('请核对');
   send({ type: 'thread.started', thread_id: reviewing ? 'review-thread' : resumed || 'author-thread' });
@@ -719,5 +744,4 @@ process.stdin.on('end', () => {
   send({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text } });
   send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
 });
-}
 `;

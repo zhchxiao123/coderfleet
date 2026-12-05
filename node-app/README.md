@@ -17,11 +17,11 @@ CoderFleet runs several AI coding accounts (Claude Code, Codex, Antigravity and 
 
   | Type | Interface |
   | --- | --- |
-  | Claude Code | TypeScript Claude Agent SDK with the container's `claude`: tool approvals, native questions, interrupt, resume |
-  | Codex | TypeScript Codex SDK (`@openai/codex-sdk`) with the container's `codex`: its own sandbox off (bubblewrap cannot run in a container; the container is the boundary), resume by thread ID |
+  | Claude Code | TypeScript Claude Agent SDK with the container's `claude`: tool approvals, native questions, interrupt, resume, messages into the running turn (插话) |
+  | Codex | `codex app-server` (JSON-RPC over stdio) in the container: its own sandbox off (bubblewrap cannot run in a container; the container is the boundary), interrupt, resume by thread ID, 插话 through `turn/steer` |
   | OpenCode | OpenCode SDK (`@opencode-ai/sdk`) against `opencode serve` started on loopback in the container: tool approvals, abort, resume |
   | Pi | Pi's own SDK (`createAgentSession` from the globally installed package), in the worker process; Pi has no approvals |
-  | Antigravity, Kimi Code, Grok | Agent Client Protocol over stdio (`agy acp`, `kimi acp`, `grok agent stdio`): tool approvals, interrupt, resume; Antigravity's questions (`ask_question`) as the question card |
+  | Antigravity, Kimi Code, Grok | Agent Client Protocol over stdio (`agy acp`, `kimi acp`, `grok agent stdio`): tool approvals, interrupt, resume; Antigravity's questions (`ask_question`) as the question card; 插话 on Antigravity (another `session/prompt`) and Grok (`_x.ai/interject`, text only) |
   | Hermes | `hermes chat -q --format stream-json` (no TypeScript SDK); plain text on CLIs without that flag |
 
 - **Slash commands (Claude Code).** A message that starts with `/name` goes to Claude Code as typed, and it runs it as a command: its built-in ones (`/compact`, `/context`, `/usage`…), the project's and the account's own, and Skills. `src/slash.ts` holds the rules for every sender (desktop, phone, 领航, tasks): `/clear` and `/model` are refused with the reason (a new conversation; the model picker), so is a command with an attachment or as the first message of 做完为止 (Claude Code would read it as plain words); a command sent while an answer runs waits and runs as a turn of its own. What a command prints is the turn's answer; `/compact` says how far the context shrank. Typing `/` in the composer lists the commands (`GET /v1/projects/<name>/commands`): what the account's last turn in that project reported, so nothing is listed before its first turn there. Other agents have no slash commands: for them a leading `/` is ordinary text.
