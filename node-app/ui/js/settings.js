@@ -12,8 +12,23 @@
     IMAGE_TAG: ['镜像标签', ''],
     IMAGE_SOURCE: ['镜像下载地址', '下载慢时可以换成镜像站的地址'],
     PROJECTS_ROOT: ['新项目放在哪', '新建空仓库或克隆的项目放在这个目录下（后端所在的机器上）'],
-    BUNDLED_SKILLS: ['随 App 带的 skill', '填 on 或 off。on：Claude、Codex 账号开工前装上自带的那套 skill（测试先行、代码复审等），打法会调用它们；off：不装，并清掉装过的，打法照自己的步骤做'],
+    BUNDLED_SKILLS: ['随 App 带的 skill', '装上：Claude、Codex 账号开工前装上自带的那套 skill（测试先行、代码复审等），打法会调用它们。不装：清掉装过的，打法照自己的步骤做'],
   };
+  /** Settings with a fixed set of values: value in config.conf → what the list says. */
+  const CHOICES = { BUNDLED_SKILLS: { on: '装上', off: '不装' } };
+
+  /**
+   * How every part of this page is laid out (also 手机和其他电脑 and 机器助手, whose files load before this one and
+   * call these when they draw): a section has its title, one line about it and its buttons above its cards; a card
+   * is lines of one setting each, what it is on the left and its value or control on the right.
+   */
+  CF.setting = {
+    head: (title, about, ...actions) => h('div.set-head', h('div', h('h2', title), about ? h('p', about) : null), actions.some(Boolean) ? h('div.set-actions', actions) : null),
+    section: (title, about, actions, ...body) => h('section.set-section', CF.setting.head(title, about, actions), body),
+    row: (label, hint, ...control) => h('div.set-row', h('div.set-label', h('strong', label), hint ? h('small', hint) : null), h('div.set-control', control)),
+    label: text => h('div.set-sublabel', text),
+  };
+  const { section, row } = CF.setting;
 
   /** Starts a build, or shows the running one: the build continues in the background either way. */
   async function build(button) {
@@ -32,6 +47,7 @@
   }
 
   const MODEL_USES = [['lead', '领航'], ['translate', '翻译'], ['titles', '对话标题']];
+  const USE_HINTS = { lead: '处理领航请求', translate: '把回复翻译成中文', titles: '给新对话起标题' };
   const MODEL_FIELDS = [
     ['name', '名称', '在列表里认它用'], ['provider', '接口类型', 'OpenAI 兼容接口也选 openai'], ['model', '模型', '例如 claude-haiku-4-5'],
     ['apiKey', 'API Key', '只存在工作区的 models.conf'], ['baseUrl', 'Base URL（可选）', '私有网关或兼容接口的地址'], ['proxy', '出站代理（可选）', '例如 http://127.0.0.1:10808'],
@@ -39,8 +55,8 @@
 
   /** The models card: a list, one form for adding or changing one, and which model each use takes. */
   function modelsCard() {
-    const body = h('div');
-    const add = h('button.btn.small', { on: { click: () => edit(null) } }, '添加模型');
+    const body = h('div.set-stack');
+    const add = h('button.btn.small', { on: { click: () => edit(null) } }, CF.icon('plus', 13), '添加模型');
     let view = null;
     // While the form is open the list is not redrawn under it.
     let editing = false;
@@ -61,17 +77,17 @@
           h('option', { value: '', selected: !chosen }, models.length ? '默认（' + models[0].name + '）' : '还没有模型'),
           models.map(model => h('option', { value: model.name, selected: chosen === model.name }, model.name)),
           missing ? h('option', { value: chosen, selected: true, disabled: true }, chosen + '（已删除）') : null);
-        return h('label.field', h('span', label, missing ? h('span.hint', ' 选的模型已删除，换一个') : null), select);
+        return row(label, missing ? '选的模型已删除，换一个' : USE_HINTS[use], select);
       });
       body.replaceChildren(
-        models.length ? h('ul.list', models.map(model => h('li.row',
-          h('div.row-lead', h('div.row-main',
+        h('div.card', models.length ? h('ul.list', models.map(model => h('li.row',
+          h('div.row-lead', h('span.row-avatar', CF.icon('spark', 16)), h('div.row-main',
             h('div.row-title', h('span.name', model.name)),
             h('div.row-sub', h('span.path', [model.provider, model.model, model.proxy ? '经代理' : ''].filter(Boolean).join(' · '))))),
           h('div.row-actions',
             h('button.btn.small', { on: { click: () => edit(model) } }, '编辑'),
-            h('button.btn.ghost.small', { on: { click: event => remove(model, event.currentTarget) } }, '删除'))))) : null,
-        h('div.card-body', h('div', { style: 'display:grid;grid-template-columns:repeat(3,1fr);gap:0 18px' }, picks)));
+            h('button.btn.ghost.small', { on: { click: event => remove(model, event.currentTarget) } }, '删除'))))) : h('div.set-empty', '还没有模型。')),
+        ...(models.length ? [CF.setting.label('哪件事用哪个模型'), h('div.card', picks)] : []));
     };
     const remove = async (model, button) => {
       if (!await CF.confirm('删除模型 ' + model.name + '？', '会从 models.conf 里移除，连同它的 API Key。', { danger: true, label: '删除' })) return;
@@ -93,16 +109,15 @@
         CF.toast(model ? '已保存' : '已添加 ' + values.name);
       }) } }, model ? '保存' : '添加');
       add.disabled = true;
-      body.replaceChildren(h('div.card-body',
-        h('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:0 18px' }, MODEL_FIELDS.map(([key, label, hint]) =>
-          h('label.field', h('span', label, hint ? h('span.hint', ' ' + hint) : null), inputs[key]))),
-        h('div.btn-row', save, h('button.btn.ghost.small', { on: { click: close } }, '取消'))));
+      body.replaceChildren(h('div.card.set-form',
+        h('h3', model ? '编辑 ' + model.name : '添加模型'),
+        h('div.set-fields', MODEL_FIELDS.map(([key, label, hint]) =>
+          h('label.field', h('span', label), inputs[key], h('small.hint', hint)))),
+        h('div.btn-row', h('button.btn.ghost.small', { on: { click: close } }, '取消'), save)));
       inputs.name.focus();
     };
     void CF.get('models').then(draw).catch(CF.fail);
-    return h('div.card',
-      h('div.card-head', h('div', h('h2', '模型'), h('p', '领航、翻译和对话标题调用的模型，不占项目账号的额度。')), add),
-      body);
+    return section('模型', '领航、翻译和对话标题调用的模型，不占项目账号的额度。', add, body);
   }
 
   async function init(button) {
@@ -119,9 +134,9 @@
    */
   function relayCard(profile) {
     const where = profile?.kind === 'local' ? '这台电脑' : profile?.kind === 'ssh' ? 'SSH · ' + profile.host : '远端后端';
-    const imageValue = h('dd.mono', '—');
-    const stateValue = h('dd', '…');
-    const hostValue = h('dd', where);
+    const imageValue = h('span.mono', '—');
+    const stateValue = h('span', '…');
+    const hostValue = h('span', where);
     const actions = h('div.btn-row');
     let state = null;
     let failure = '';
@@ -178,9 +193,8 @@
       timer = setTimeout(load, state?.operation?.status === 'running' ? 1500 : 5000);
     };
     let drawn = false;
-    const card = h('div.card',
-      h('div.card-head', h('div', h('h2', 'Relay'), h('p', '走 relay 的容器经它出网。它的镜像在后端所在的机器上下载，不经过 relay。')), actions),
-      h('div.card-body', h('dl.kv', h('dt', 'Goost 镜像'), imageValue, h('dt', '状态'), stateValue, h('dt', '所在机器'), hostValue)));
+    const card = section('Relay', '走 relay 的容器经它出网。它的镜像在后端所在的机器上下载，不经过 relay。', actions,
+      h('div.card', row('Goost 镜像', '', imageValue), row('状态', '', stateValue), row('所在机器', '', hostValue)));
     void load();
     return card;
   }
@@ -194,7 +208,7 @@
 
     async mount(container) {
       const { overview, profiles, backendId } = CF.state;
-      const page = h('div.page-inner', h('div.page-head', h('div', h('div.eyebrow', '连接、手机、显示'), h('h1', '通用'))));
+      const page = h('div.page-inner.settings', h('div.page-head', h('h1', '通用')));
       container.replaceChildren(h('div.page', page));
       const notice = CF.pythonNotice(overview);
       if (notice) page.append(notice);
@@ -233,8 +247,7 @@
         const result = await CF.followJob(jobId, (profile.version && bundle && profile.version !== bundle ? '升级' : '重新安装') + '远程后端', profile.host);
         if (result?.id) await CF.app.loadProfiles(result.id);
       };
-      page.append(h('div.card',
-        h('div.card-head', h('div', h('h2', '后端连接'), h('p', '这台电脑、通过 SSH 管理的远程 Linux 机器，或另一台电脑上的 CoderFleet。')), h('div.row-actions', addLink, addSsh)),
+      page.append(section('后端连接', '这台电脑、通过 SSH 管理的远程 Linux 机器，或另一台电脑上的 CoderFleet。', [addLink, addSsh], h('div.card',
         h('ul.list', profiles.map(profile => h('li.row',
           h('div.row-lead',
             h('span.row-avatar', profile.kind === 'ssh' ? CF.icon('terminal', 16) : profile.kind === 'local' ? CF.icon('box', 16) : CF.icon('link', 16)),
@@ -247,6 +260,7 @@
               ? h('button.btn.small.accent', { on: { click: event => reinstall(profile, event.currentTarget) } }, '升级到 ' + bundle) : null,
             profile.id === backendId ? null : h('button.btn.small', { on: { click: () => CF.app.loadProfiles(profile.id) } }, '切换'),
             profile.kind === 'local' && profile.id === backendId && CF.transport.restartLocal ? h('button.btn.small', { title: '重启本机后端；容器里正在运行的对话不受影响', on: { click: event => CF.busy(event.currentTarget, async () => {
+              // Turns run in containers, so they keep going; the new backend picks them up.
               await CF.transport.restartLocal(profile.id);
               await CF.app.loadProfiles(profile.id);
               CF.toast('后端已重启');
@@ -254,12 +268,6 @@
             (() => {
               const more = h('button.btn.ghost.icon.small', { title: '更多', on: { click: () => CF.menu(more, [
                 profile.kind === 'ssh' ? { label: '重启 / 重新安装后端', icon: 'restart', run: () => reinstall(profile, more) } : null,
-                profile.kind === 'local' && CF.transport.restartLocal ? { label: '重启后端', icon: 'restart', run: () => CF.busy(more, async () => {
-                  // Turns run in containers, so they keep going; the new backend picks them up.
-                  await CF.transport.restartLocal(profile.id);
-                  await CF.app.loadProfiles(profile.id);
-                  CF.toast('后端已重启');
-                }) } : null,
                 { label: '移除连接', icon: 'trash', danger: true, run: async () => {
                   if (!await CF.confirm('移除连接 ' + profile.name + '？', '只移除 App 里保存的连接；那台机器上的后端和数据都会保留。', { danger: true, label: '移除' })) return;
                   await CF.transport.remove(profile.id);
@@ -268,10 +276,10 @@
               ].filter(Boolean)) } }, CF.icon('more', 15));
               return more;
             })())))),
-        h('details', { style: 'padding:4px 20px 16px' },
-          h('summary', { style: 'color:var(--text-2);font-size:13px;cursor:default;padding:6px 0' }, '已有服务地址和令牌'),
-          h('div', { style: 'display:grid;grid-template-columns:1fr 1.6fr 1fr auto;gap:8px;margin-top:8px' }, name, url, token, addRemote),
-          h('p', { style: 'color:var(--text-3);font-size:12px;margin:8px 0 0' }, '用于已经自行部署、通过 HTTPS 提供的后端。令牌保存在系统钥匙串里。'))));
+        h('details.set-fold',
+          h('summary', '用服务地址和令牌添加'),
+          h('div.set-remote', name, url, token, addRemote),
+          h('p', '用于已经自行部署、通过 HTTPS 提供的后端。令牌保存在系统钥匙串里。')))));
 
       // The workspace's one time zone (CONTAINER_TIMEZONE): what every page shows, what 定时 runs by, the containers' TZ.
       const zoneLabel = () => {
@@ -296,17 +304,16 @@
           CF.toast('时间都按 ' + CF.timeZone.current() + ' 算' + (running ? '；运行中的容器重启后才换成它' : ''));
         }) });
       } } }, zoneLabel());
-      page.append(h('div.card',
-        h('div.card-head', h('div', h('h2', '显示'), h('p', '时区是整个工作区的：App、手机、命令行显示的时间，定时什么时候跑，容器里的时间，都按它。'))),
-        h('div.card-body', h('dl.kv', h('dt', '时区'), h('dd', zoneButton), ...(CF.transport?.testNotification ? [
-          h('dt', '通知'),
-          h('dd', h('button.btn.small', { on: { click: async () => {
+      page.append(section('显示', '', null, h('div.card',
+        row('时区', '整个工作区的：App、手机、命令行显示的时间，定时什么时候跑，容器里的时间，都按它。', zoneButton),
+        ...(CF.transport?.testNotification ? [
+          row('通知', '发一条看看系统通知能不能弹出来。', h('button.btn.small', { on: { click: async () => {
             let result;
             try { result = await CF.transport.testNotification(); } catch (error) { CF.fail(error); return; }
             if (result.ok) CF.toast('已发出，没看到的话请到系统设置的「通知」里允许 CoderFleet');
             else CF.toast('通知没有发出：' + result.error, { error: true, timeout: 8000 });
           } } }, '发一条测试通知')),
-        ] : [])))));
+        ] : []))));
 
       if (!current || !overview) return;
 
@@ -336,7 +343,7 @@
       // These parts follow background operations live; the rest of the page (and what is typed in it) stays.
       const buildButton = overview.initialized && overview.docker ? h('button.btn.small', { on: { click: event => build(event.currentTarget) } }) : null;
       const pullButton = buildButton ? h('button.btn.small', { on: { click: event => pull(event.currentTarget) } }) : null;
-      const imageValue = h('dd');
+      const imageValue = h('span');
       // The name and tag are edited in the card below; here only whether it is there (and the name, before there are settings).
       const drawImage = () => imageValue.replaceChildren(...(image ? [...(overview.initialized ? [] : [h('span.mono', image.name), ' · ']), image.exists ? '已就绪' : '还没有'] : ['—']));
       let lastBuild = '';
@@ -365,23 +372,26 @@
       drawImage();
       drawOperations(CF.activity.list().length ? CF.activity.list() : overview.operations);
       const unsubscribe = CF.activity.subscribe(operations => { if (!drawOperations(operations)) unsubscribe(); });
-      advanced.append(h('div.card',
-        h('div.card-head', h('h2', '工作区与镜像'),
-          h('div.btn-row',
-            overview.initialized ? null : h('button.btn.small.primary', { on: { click: event => init(event.currentTarget) } }, '初始化工作区'),
-            buildButton, pullButton)),
-        h('div.card-body', h('dl.kv',
-          h('dt', '工作区'), h('dd.mono', overview.workspace),
-          h('dt', 'Docker'), h('dd', overview.docker ? '已连接 · ' + overview.docker : '未连接'),
-          h('dt', '镜像'), imageValue))));
+      advanced.append(section('工作区与镜像', '', [
+        overview.initialized ? null : h('button.btn.small.primary', { on: { click: event => init(event.currentTarget) } }, '初始化工作区'),
+        buildButton, pullButton],
+      h('div.card',
+        row('工作区', '', h('span.mono', overview.workspace)),
+        row('Docker', '', overview.docker ? '已连接 · ' + overview.docker : '未连接'),
+        row('镜像', '', imageValue))));
       advanced.append(relayCard(current));
 
       // Proxy & containers
       if (!values) return;
       const inputs = {};
       const fields = Object.entries(LABELS).map(([key, [label, hint]]) => {
-        inputs[key] = h('input', { value: values[key] ?? '', spellcheck: false });
-        return h('label.field', h('span', label, hint ? h('span.hint', ' ' + hint) : null), inputs[key]);
+        const value = values[key] ?? '';
+        // On or off is chosen, not typed; a value the file holds that is neither stays as it is until another is picked.
+        inputs[key] = key in CHOICES
+          ? h('select', Object.entries(CHOICES[key]).map(([option, text]) => h('option', { value: option, selected: option === value }, text)),
+            value in CHOICES[key] ? null : h('option', { value, selected: true }, value))
+          : h('input', { value, spellcheck: false });
+        return row(label, hint, inputs[key]);
       });
       syncPlatform = () => void CF.get('settings').then(next => { inputs.BUILD_PLATFORM.value = next.BUILD_PLATFORM; }).catch(() => undefined);
       const save = h('button.btn.primary.small', { on: { click: () => CF.busy(save, async () => {
@@ -389,9 +399,7 @@
         CF.toast('已保存，重启项目后生效');
         await CF.app.refreshOverview();
       }) } }, '保存');
-      advanced.append(h('div.card',
-        h('div.card-head', h('h2', '代理与容器'), save),
-        h('div.card-body', h('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:0 18px' }, fields))));
+      advanced.append(section('代理与容器', '改完点保存，重启项目后生效。', save, h('div.card.set-inputs', fields)));
     },
   };
 })();

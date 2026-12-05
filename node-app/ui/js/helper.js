@@ -89,9 +89,9 @@
   }
 
   CF.helperCard = () => {
-    const body = h('div.card-body', h('div.empty-note', '正在读取…'));
-    const card = h('div.card', h('div.card-head', h('div', h('h2', '机器助手'),
-      h('p', '让容器里的任务在这台机器上运行命令（比如编译、烧录、读串口）。' + CF.helperAgents() + '哪个项目能用，在项目的「更多」里打开。'))), body);
+    const { section, row } = CF.setting;
+    const body = h('div.card', h('div.set-empty', '正在读取…'));
+    const card = section('机器助手', '让容器里的任务在这台机器上运行命令（比如编译、烧录、读串口）。' + CF.helperAgents() + '哪个项目能用，在项目的「更多」里打开。', null, body);
     const act = (button, path, done) => CF.busy(button, async () => {
       const result = await CF.api('POST', 'helper/' + path);
       if (path === 'restart-relay') { CF.operationLog(result, '重启 relay'); CF.activity.refresh(); return; }
@@ -103,22 +103,24 @@
       return node;
     };
     const render = status => {
-      const state = !status.installed ? '没有安装' : !status.running ? '已安装，没有运行'
-        : !status.compatible ? '在运行，但版本太旧，任务用不了' : '在运行 · ' + status.version;
+      const [dot, state, detail] = !status.installed ? ['', '没有安装', '']
+        : !status.running ? ['', '没有运行', '已安装' + (status.version ? ' · 版本 ' + status.version : '')]
+          : !status.compatible ? ['.waiting', '在运行，但版本太旧', '任务用不了，升级后恢复'] : ['.running', '在运行', '版本 ' + status.version];
+      const open = (label, run) => h('button.btn.small', { disabled: !status.running, on: { click: run } }, label, CF.icon('chevron', 12));
       const actions = !status.installed ? [button('安装并启动', 'install', '机器助手已安装', true)]
         : !status.running ? [button('启动', 'start', '机器助手已启动', true), ...(status.upgrade ? [button('升级到 ' + status.bundled, 'upgrade', '已升级')] : [])]
         : [...(status.upgrade ? [button('升级到 ' + status.bundled, 'upgrade', '已升级', true)] : []), button('停止', 'stop', '机器助手已停止')];
-      body.replaceChildren(h('dl.kv',
-        h('dt', '状态'), h('dd', state, ' ', ...actions),
-        ...(status.policyError ? [h('dt', '规则'), h('dd', '规则文件有错，所有命令都会被拒绝：' + status.policyError)] : []),
-        ...(status.running && status.relay === 'missing' ? [h('dt', '容器连接'),
-          h('dd', 'relay 还没有转发到机器助手，容器里的任务连不上。 ', button('重启 relay', 'restart-relay', ''))] : []),
-        ...(status.running && status.relay === 'stopped' ? [h('dt', '容器连接'), h('dd', 'relay 没有在运行，启动一个走 relay 的项目后就有了。')] : []),
-        ...(status.installed ? [h('dt', '查看'), h('dd',
-          h('button.btn.ghost.small', { disabled: !status.running, on: { click: rules } }, '规则'),
-          h('button.btn.ghost.small', { disabled: !status.running, on: { click: audit } }, '最近的操作'))] : [])));
+      body.replaceChildren(
+        row([h('span.dot' + dot), state], detail, ...actions),
+        ...(status.policyError ? [row([h('span.dot.failed'), '规则文件有错'], '所有命令都会被拒绝：' + status.policyError)] : []),
+        ...(status.running && status.relay === 'missing' ? [row([h('span.dot.waiting'), '容器连不上'], 'relay 还没有转发到机器助手，容器里的任务连不上。', button('重启 relay', 'restart-relay', ''))] : []),
+        ...(status.running && status.relay === 'stopped' ? [row([h('span.dot'), '容器连接'], 'relay 没有在运行，启动一个走 relay 的项目后就有了。')] : []),
+        ...(status.installed ? [
+          row('规则', '哪些命令直接运行、先问我或不允许。', open('查看', rules)),
+          row('最近的操作', '任务在这台机器上运行过的命令。', open('查看', audit)),
+        ] : []));
     };
-    CF.get('helper').then(render, error => body.replaceChildren(h('div.empty-note', '读取失败：' + CF.errorText(error))));
+    CF.get('helper').then(render, error => body.replaceChildren(h('div.set-empty', '读取失败：' + CF.errorText(error))));
     return card;
   };
 })();

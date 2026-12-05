@@ -95,14 +95,16 @@
   /** The 手机和其他电脑 card. `profile` is the connected backend; the LAN switch exists only for the local one. */
   CF.mobileCard = profile => {
     // Joined by a link: this App is itself one of that computer's devices, and devices are managed there.
+    const { head, row } = CF.setting;
     if (profile?.linked) {
-      return h('div.card.mobile-card', h('div.card-head', h('div', h('h2', '手机和其他电脑'), h('p', '这是另一台电脑上的 CoderFleet。添加和吊销手机、电脑，要在「' + profile.name + '」那台电脑上操作。'))));
+      return h('section.set-section', head('手机和其他电脑', '这是另一台电脑上的 CoderFleet。添加和吊销手机、电脑，要在「' + profile.name + '」那台电脑上操作。'));
     }
-    const card = h('div.card.mobile-card', h('div.card-head', h('h2', '手机和其他电脑')), h('div.card-body', h('div.empty-note', '正在读取…')));
+    const note = text => h('div.card', h('div.set-empty', text));
+    const card = h('section.set-section', head('手机和其他电脑'), note('正在读取…'));
     const refresh = async () => {
       let info;
       try { info = await CF.get('mobile'); }
-      catch (error) { card.querySelector('.card-body').replaceChildren(h('div.empty-note', '读取失败：' + CF.errorText(error))); return; }
+      catch (error) { card.replaceChildren(head('手机和其他电脑'), note('读取失败：' + CF.errorText(error))); return; }
       render(info);
     };
     const saveExtra = async list => {
@@ -151,24 +153,24 @@
           await CF.busy(event.currentTarget, () => CF.api('DELETE', 'devices/' + device.id));
           await refresh();
         } } }, '吊销')))))
-        : h('div.empty-note', '还没有手机或其他电脑。');
+        : h('div.set-empty', '还没有手机或其他电脑。');
 
       const failures = info.failures.filter(item => item.count >= 3);
       const pairButton = h('button.btn.primary.small', { on: { click: () => pair(profile, refresh) } }, CF.icon('plus', 13), '添加手机');
       const inviteButton = h('button.btn.small', { on: { click: () => invite(profile, refresh) } }, CF.icon('device', 13), '连接另一台电脑');
       card.replaceChildren(
-        h('div.card-head', h('div', h('h2', '手机和其他电脑'), h('p', '手机 App 只拿到能聊天的令牌。另一台电脑的 App 用一次性链接连上来，和坐在这台电脑前一样；两种都可以随时吊销。')), h('div.row-actions', inviteButton, pairButton)),
-        h('div.card-body',
-          local ? h('div.mobile-lan', h('div', h('strong', '允许局域网访问'),
-            h('small', lan ? '后端在所有网卡上监听（端口 ' + info.listening.port + '）。同一 Wi-Fi 或组网里的手机可以直接连。' : '只在这台电脑上监听。打开后，同一 Wi-Fi 或 ZeroTier / WireGuard 组网里的手机可以连。')), toggle) : null,
-          h('div.mobile-label', '手机和其他电脑按顺序尝试的地址'),
-          addressRows.length ? h('ul.addresses', addressRows) : h('div.empty-note', '还没有地址。打开局域网访问，或添加组网 / 内网穿透地址。'),
-          tailscale,
-          h('div.mobile-add', input, add),
-          h('small.mobile-hint', '内网穿透（frp、Cloudflare Tunnel、ngrok）或反向代理的公网地址必须是 https://；明文 http:// 只允许局域网和组网地址。'),
-          failures.length ? h('div.mobile-warn', CF.icon('shield', 13), '最近有 ' + failures.length + ' 个来源连续认证失败：' + failures.map(item => item.address.replace(/^::ffff:/, '') + '（' + item.count + ' 次）').join('，')) : null,
-          h('div.mobile-label', '已添加的设备'),
-          devices));
+        head('手机和其他电脑', '手机只能聊天；另一台电脑连上来和坐在这台电脑前一样。两种都可以随时吊销。', inviteButton, pairButton),
+        h('div.card', devices),
+        failures.length ? h('div.mobile-warn', CF.icon('shield', 13), '最近有 ' + failures.length + ' 个来源连续认证失败：' + failures.map(item => item.address.replace(/^::ffff:/, '') + '（' + item.count + ' 次）').join('，')) : null,
+        CF.setting.label('它们从哪里连过来'),
+        h('div.card',
+          local ? row('允许局域网访问', lan ? '后端在所有网卡上监听（端口 ' + info.listening.port + '）。同一 Wi-Fi 或组网里的手机可以直接连。' : '只在这台电脑上监听。打开后，同一 Wi-Fi 或 ZeroTier / WireGuard 组网里的手机可以连。', toggle) : null,
+          h('div.set-block',
+            h('div.mobile-label', '按这个顺序尝试的地址'),
+            addressRows.length ? h('ul.addresses', addressRows) : h('div.mobile-none', '还没有地址。打开局域网访问，或在下面添加组网 / 内网穿透地址。'),
+            tailscale,
+            h('div.mobile-add', input, add),
+            h('small.mobile-hint', '内网穿透（frp、Cloudflare Tunnel、ngrok）或反向代理的公网地址必须是 https://；明文 http:// 只允许局域网和组网地址。'))));
     };
     void refresh();
     return card;

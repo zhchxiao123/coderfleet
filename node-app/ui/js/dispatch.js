@@ -10,9 +10,10 @@
   const ordered = (rules, types) => [...rules.order.flatMap(id => types.filter(type => type.id === id)), ...types.filter(type => !rules.order.includes(type.id))];
 
   CF.dispatchCard = () => {
-    const body = h('div.card-body', h('div.empty-note', '正在读取…'));
-    const card = h('div.card.dispatch-card', h('div.card-head', h('div', h('h2', '派活选模型'),
-      h('p', '领航派活时先判断这件活难不难，再按这里的顺序和表格选账号和模型。你对领航点名的账号或模型总是优先。'))), body);
+    // Laid out like every other settings part: title and one line above, the card below.
+    const body = h('div.dispatch-body', h('div.empty-note', '正在读取…'));
+    const card = CF.setting.section('派活选模型', '领航先判断活的难度，再按下面的顺序和表格选账号和模型；你点名的账号或模型总是优先。', null,
+      h('div.card', body));
     let rules = null;
     let types = [];
     // A model typed in a box is not redrawn away while the box still has focus: the redraw waits for it to lose it.
