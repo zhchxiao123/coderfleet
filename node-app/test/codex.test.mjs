@@ -92,7 +92,8 @@ test('Codex asks its questions as a card; the answers go into the turn it keeps 
     turn = await finished(turn.id);
     assert.equal(turn.status, 'done', turn.error);
     assert.equal(turn.permission, undefined);
-    assert.equal(turn.answer, 'steered:喜欢哪种颜色？（单选） → 蓝\n要哪些水果？ → 苹果, 梨');
+    // Once answered, the questions stay in the conversation as Codex wrote them, above the answer.
+    assert.equal(turn.answer, '喜欢哪种颜色？（单选）\n- 红\n- 蓝\n\n要哪些水果？\n\nsteered:喜欢哪种颜色？（单选） → 蓝\n要哪些水果？ → 苹果, 梨');
     // What was answered stays in the conversation, as a message of the person's.
     assert.deepEqual(turn.blocks.filter(block => block.kind === 'user').map(block => block.text), ['喜欢哪种颜色？（单选） → 蓝\n要哪些水果？ → 苹果, 梨']);
 
@@ -102,7 +103,8 @@ test('Codex asks its questions as a card; the answers go into the turn it keeps 
     assert.deepEqual([typed.delivered, typed.turn.id], ['message', turn.id]);
     turn = await finished(turn.id);
     assert.equal(turn.permission, undefined);
-    assert.equal(turn.answer, 'steered:蓝，都要');
+    assert.match(turn.answer, /^喜欢哪种颜色？（单选）[\s\S]*steered:蓝，都要$/);
+    assert.equal(turn.answer.split('要哪些水果？').length - 1, 1, 'the questions are written once');
 
     // Stopped with the card open: the card goes, and the questions stay in the conversation as Codex wrote them.
     turn = await ask();
@@ -120,6 +122,10 @@ test('a message as Codex sends it with questions reads as questions, not as text
   const step = translate({ task_id: 't' }, recorded.method, recorded.params, 'recorded-turn');
   assert.deepEqual(step.ask.questions, [{ title: '你喜欢哪种颜色？（单选）', options: ['红', '蓝'] }, { title: '你要哪些水果？（多选，请在文本框中填写所有选中的水果：苹果、香蕉、梨）', options: [] }]);
   assert.match(step.ask.text, /^你喜欢哪种颜色？/);
+  // Two questions with the same words are told apart.
+  const twice = JSON.parse(JSON.stringify(recorded.params));
+  twice.item.questions = [{ title: 'Same', options: ['a'] }, { title: 'Same', options: null }];
+  assert.deepEqual(translate({ task_id: 't' }, recorded.method, twice, 'recorded-turn').ask.questions.map(question => question.title), ['Same', 'Same (2)']);
   // Another turn's message is not this turn's question.
   assert.deepEqual(translate({ task_id: 't' }, recorded.method, recorded.params, 'other-turn'), {});
 });

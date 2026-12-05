@@ -73,8 +73,14 @@ export function translate(spec: BaseSpec, method: string, params: Json, turnId: 
   const completed = method === 'item/completed';
   if (item.type === 'agentMessage') {
     if (!completed) return {};
-    const questions = list(item.questions).filter(question => str(question.title).trim())
-      .map(question => ({ title: str(question.title), options: Array.isArray(question.options) ? question.options.filter((option): option is string => typeof option === 'string') : [] }));
+    // Answers come back by the question's words, so two questions cannot share them.
+    const titles = new Set<string>();
+    const questions = list(item.questions).filter(question => str(question.title).trim()).map(question => {
+      let title = str(question.title);
+      for (let copy = 2; titles.has(title); copy += 1) title = str(question.title) + ' (' + copy + ')';
+      titles.add(title);
+      return { title, options: Array.isArray(question.options) ? question.options.filter((option): option is string => typeof option === 'string') : [] };
+    });
     if (questions.length) return { ask: { id, text: str(item.text), questions } };
     text('text', str(item.text), id);
     return {};
@@ -192,7 +198,13 @@ export async function runCodex(spec: CodexSpec): Promise<number> {
   let sessionSeen = Boolean(spec.session_id);
   let finish: (turn: Json) => void = () => undefined;
   const end = new Promise<Json>(resolve => { finish = resolve; });
-  const holds = new Holds(spec.permission_timeout, (subtype, fields) => system(spec, subtype, fields));
+  // Held calls waiting for approval: their card takes the place of a question's, whose questions then stay as text.
+  let holding = 0;
+  const holds = new Holds(spec.permission_timeout, (subtype, fields) => {
+    if (subtype === 'coderfleet_permission_pending') { holding += 1; closeAsk('cancelled'); }
+    else if (subtype === 'coderfleet_permission_closed') holding -= 1;
+    system(spec, subtype, fields);
+  });
   // Codex's questions wait as a card. It does not wait on the card itself: it stays in the turn (sleeping) until a
   // message comes into it, so the answers go in as one (turn/steer), and so does anything the person types instead.
   let asked: (CodexAsk & { key: string; timer: NodeJS.Timeout }) | undefined;
@@ -207,12 +219,15 @@ export async function runCodex(spec: CodexSpec): Promise<number> {
   const settleAsk = (ask: Asked | undefined, status: 'answered' | 'timed_out' | 'cancelled'): void => {
     if (!ask) return;
     system(spec, 'coderfleet_question_closed', { tool_call_id: ask.key, status });
-    // Nobody answered on the card: the questions stay in the conversation as Codex wrote them, to be answered in words.
-    if (status !== 'answered') text('text', ask.text, ask.id);
+    // Once the card is gone the questions stay in the conversation as Codex wrote them: what the answer under them
+    // answers, or, unanswered, what can still be answered in words.
+    text('text', ask.text, ask.id);
   };
   const closeAsk = (status: 'timed_out' | 'cancelled'): void => settleAsk(takeAsk(), status);
   const showAsk = (ask: CodexAsk): void => {
     closeAsk('cancelled');
+    // A turn shows one card. While a held call waits for approval, or the turn is stopping, the questions are only written out.
+    if (holding || interrupted) { text('text', ask.text, ask.id); return; }
     const key = randomUUID().replaceAll('-', '');
     asked = { ...ask, key, timer: setTimeout(() => closeAsk('timed_out'), spec.permission_timeout * 1000) };
     system(spec, 'coderfleet_question_pending', {
@@ -252,15 +267,21 @@ export async function runCodex(spec: CodexSpec): Promise<number> {
       settleAsk(ask, 'answered');
       system(spec, 'coderfleet_message_accepted', { request_id: command.id, text, images, at: new Date().toISOString() });
       mailbox.acknowledge(command.id, { queued_in_sdk: true });
-    } catch (error) { settleAsk(ask, 'cancelled'); mailbox.acknowledge(command.id, undefined, errorMessage(error)); }
+    } catch (error) {
+      // Not delivered: the card still waits (unless the turn ended, or another question came meanwhile).
+      if (ask && !asked && !ended && !interrupted) asked = { ...ask, timer: setTimeout(() => closeAsk('timed_out'), spec.permission_timeout * 1000) };
+      else settleAsk(ask, 'cancelled');
+      mailbox.acknowledge(command.id, undefined, errorMessage(error));
+    }
   };
   /** A card's answers, into the turn as the person's message: each question with what was answered. */
   const answer = async (command: Command): Promise<void> => {
     const answers = object(command.payload.answers);
     if (!asked || asked.key !== command.payload.tool_call_id || !server || ended || interrupted) { mailbox.acknowledge(command.id, undefined, 'This question is no longer pending'); return; }
     const said = asked.questions.filter(question => str(answers[question.title]).trim()).map(question => question.title + ' → ' + str(answers[question.title]).trim()).join('\n');
-    if (!said) { mailbox.acknowledge(command.id, undefined, 'Answer the question first'); return; }
     const ask = takeAsk();
+    // An answer cannot be sent twice (its command has one identity): one that answers nothing takes the card with it.
+    if (!said) { settleAsk(ask, 'cancelled'); mailbox.acknowledge(command.id, undefined, 'Answer the question first'); return; }
     try {
       await server.request('turn/steer', { threadId, expectedTurnId: turnId, input: [{ type: 'text', text: said }] });
       settleAsk(ask, 'answered');
@@ -299,7 +320,7 @@ export async function runCodex(spec: CodexSpec): Promise<number> {
       if (method === 'thread/started') sessionSeen = true;
       const step = translate(spec, method, params, turnId);
       if (step.failure) failure = step.failure;
-      if (step.ask && !interrupted) showAsk(step.ask);
+      if (step.ask) showAsk(step.ask);
       if (step.end) { closeAsk('cancelled'); ended = true; finish(step.end); }
     };
     // A turn's notifications can come in the same read as turn/start's answer, before its ID is known: they wait for it.
