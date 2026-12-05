@@ -213,7 +213,8 @@
       const answers = new Map();
       const blocks = permission.questions.map(question => {
         const picked = new Set();
-        const other = h('input', { placeholder: '其他回答（可选）', hidden: machine, on: { input: () => sync() } });
+        // A question without choices is answered in this box, so it is not optional there.
+        const other = h('input', { placeholder: question.options.length ? '其他回答（可选）' : '请填写回答', hidden: machine, on: { input: () => sync() } });
         const buttons = question.options.map(option => h('button.option', {
           title: option.description || '',
           on: { click: event => {

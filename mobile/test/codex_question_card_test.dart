@@ -43,10 +43,17 @@ void main() {
       expect(find.textContaining((question as Map)['question'] as String), findsOneWidget);
     }
     FilledButton submit() => tester.widget<FilledButton>(find.widgetWithText(FilledButton, '提交回答'));
+    // The box under choices adds to them and says it is optional; the box of a question without choices is its answer and does not.
+    String? hint(int index) => tester.widget<TextField>(find.byType(TextField).at(index)).decoration?.hintText;
+    expect([hint(0), hint(1)], ['其他回答（可选）', '请填写回答']);
     expect(submit().onPressed, isNull);
     await tester.tap(find.text('蓝'));
     await settle(tester);
-    expect(submit().onPressed, isNull, reason: 'every question needs an answer');
+    expect(submit().onPressed, isNull, reason: 'the question without choices still has to be filled in');
+    // Blank does not count as filled in.
+    await tester.enterText(find.byType(TextField).at(1), '   ');
+    await settle(tester);
+    expect(submit().onPressed, isNull);
     await tester.enterText(find.byType(TextField).at(1), '苹果, 梨');
     await settle(tester);
     await tester.ensureVisible(find.text('提交回答'));

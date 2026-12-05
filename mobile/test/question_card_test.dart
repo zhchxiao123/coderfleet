@@ -38,6 +38,9 @@ void main() {
       expect(find.textContaining((question as Map)['question'] as String), findsOneWidget);
     }
     FilledButton submit() => tester.widget<FilledButton>(find.widgetWithText(FilledButton, '提交回答'));
+    // Every question here has choices: each box only adds to them, and says so.
+    String? hint(int index) => tester.widget<TextField>(find.byType(TextField).at(index)).decoration?.hintText;
+    expect([hint(0), hint(1)], ['其他回答（可选）', '其他回答（可选）']);
     expect(submit().onPressed, isNull);
 
     // One of a single choice (the later pick replaces the earlier), several of the other, and words of the person's own.

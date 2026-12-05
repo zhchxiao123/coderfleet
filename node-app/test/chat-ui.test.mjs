@@ -191,6 +191,8 @@ test('an agent\'s questions show once, as one card; what is picked and typed goe
   for (const question of waiting.permission.questions) assert.equal(node.textContent.split(question.question).length - 1, 1, question.question);
   const submit = card.all('approval-actions')[0].children[0];
   const click = element => element.listeners.click[0]({ currentTarget: { blur() {} } });
+  // Every question here has choices: each box only adds to them, and says so.
+  assert.deepEqual(questions.map(question => question.children.at(-1).attributes.placeholder), ['其他回答（可选）', '其他回答（可选）']);
   // An empty box, as a browser's is.
   for (const question of questions) question.children.at(-1).value = '';
   const pick = (question, label) => click(questions[question].all('option').find(option => option.textContent === label));
@@ -225,13 +227,22 @@ test('Codex\'s questions on the computer: one card, a question without choices a
   assert.deepEqual(questions.map(question => [question.children[0].textContent, question.all('option').map(option => option.textContent)]),
     [['喜欢哪种颜色？（单选）', ['红', '蓝']], ['要哪些水果？', []]]);
   for (const question of turn.permission.questions) assert.equal(node.textContent.split(question.question).length - 1, 1, question.question + ' is on the page once');
+  // The box under choices adds to them and says it is optional; the box of a question without choices is its answer and does not.
+  assert.deepEqual(questions.map(question => question.children.at(-1).attributes.placeholder), ['其他回答（可选）', '请填写回答']);
   for (const question of questions) question.children.at(-1).value = '';
   const submit = card.all('approval-actions')[0].children[0];
+  const disabled = () => submit.disabled ?? 'disabled' in submit.attributes;
+  assert.equal(disabled(), true);
   questions[0].all('option').find(option => option.textContent === '蓝').listeners.click[0]({ currentTarget: { blur() {} } });
+  assert.equal(disabled(), true, 'the question without choices still has to be filled in');
   const words = questions[1].children.at(-1);
+  // Blank does not count as filled in.
+  words.value = '   ';
+  words.listeners.input[0]();
+  assert.equal(disabled(), true);
   words.value = '苹果, 梨';
   words.listeners.input[0]();
-  assert.equal(submit.disabled, false);
+  assert.equal(disabled(), false);
   await submit.listeners.click[0]();
   await new Promise(resolve => setTimeout(resolve, 0));
   // The very answers test/codex.test.mjs sends through the backend into Codex's running turn.

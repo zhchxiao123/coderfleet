@@ -1088,7 +1088,8 @@ class _QuestionCardState extends State<QuestionCard> {
           ]),
           Padding(padding: const EdgeInsets.only(top: 8, bottom: 14), child: TextField(
             controller: other.putIfAbsent(question.question, TextEditingController.new),
-            decoration: const InputDecoration(hintText: '其他回答（可选）'), onChanged: (_) => setState(() {}),
+            // A question without choices is answered in this box, so it is not optional there.
+            decoration: InputDecoration(hintText: question.options.isEmpty ? '请填写回答' : '其他回答（可选）'), onChanged: (_) => setState(() {}),
           )),
         ],
       ]),
