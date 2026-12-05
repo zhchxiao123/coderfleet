@@ -1028,6 +1028,52 @@
     link.focus();
   });
 
+  /**
+   * The addresses tried for another computer's CoderFleet, in order (通用 → 后端连接 → 连接地址): the link's own, plus
+   * any added here (a tunnel, a mesh address) so the same connection works on another network. Resolves to true once saved.
+   */
+  CF.editBackendUrls = profile => new Promise(resolve => {
+    let urls = [...(profile.urls || [profile.url])];
+    let saved = false;
+    const list = h('ul.addresses');
+    const input = h('input', { type: 'url', placeholder: 'https://cf.example.com 或 http://192.168.1.8:8877', spellcheck: false, 'aria-label': '新地址' });
+    const draw = () => list.replaceChildren(...urls.map((url, index) => h('li.address',
+      h('code', url), url === profile.url ? h('small', '正在用') : null,
+      h('span', { style: 'margin-left:auto;display:flex;align-items:center;gap:6px' },
+        index > 0 ? h('button.btn.ghost.small', { title: '连接时先试这个地址', on: { click: () => { urls = [url, ...urls.filter(other => other !== url)]; draw(); } } }, '优先用') : h('small', '优先'),
+        urls.length > 1 ? h('button.icon-btn', { title: '移除', style: 'margin-left:0', on: { click: () => { urls = urls.filter((_, other) => other !== index); draw(); } } }, CF.icon('x', 12)) : null))));
+    // Typed but not yet added: saving takes it too, so a filled field is never dropped.
+    const take = () => {
+      const value = input.value.trim().replace(/\/+$/, '');
+      if (!value) return;
+      if (!urls.includes(value)) urls = [...urls, value];
+      input.value = '';
+      draw();
+    };
+    const sheet = CF.sheet({
+      title: '连接地址',
+      subtitle: '「' + profile.name + '」那台电脑的地址。连接时先试「优先」的那个，不通就自动换下一个；用着的时候网络变了也会自动换。内网、外网的地址都可以加在这里。',
+      onClose: () => resolve(saved),
+    }, () => [
+      list,
+      h('div.mobile-add', input, h('button.btn', { on: { click: () => { sheet.error(''); take(); input.focus(); } } }, '添加')),
+      h('small.mobile-hint', '公网地址必须是 https://；明文 http:// 只允许局域网和组网地址。'),
+    ]);
+    input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); sheet.error(''); take(); } });
+    const save = h('button.btn.primary', { on: { click: () => CF.busy(save, async () => {
+      sheet.error('');
+      take();
+      try {
+        await CF.transport.setUrls(profile.id, urls);
+        saved = true;
+        sheet.close();
+      } catch (error) { sheet.error(error); }
+    }) } }, '保存');
+    sheet.foot(h('button.btn', { on: { click: () => sheet.close() } }, '取消'), save);
+    draw();
+    input.focus();
+  });
+
   /** Form for adding (or reinstalling) a remote Docker host over SSH. */
   CF.addSshBackend = () => new Promise(resolve => {
     const name = h('input', { placeholder: '例如 构建服务器', maxLength: 100 });

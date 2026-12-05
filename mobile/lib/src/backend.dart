@@ -85,15 +85,29 @@ class BackendClient {
   /// The address in use, once one answered.
   String? get address => _base;
 
+  /// The address a call just got no answer from: the next search tries it last.
+  String? _failed;
+
+  /// The order to try addresses in: as saved (the first is the preferred one); the one that just failed goes last.
+  /// The desktop's rule for another computer's addresses is the same (node-app/src/linked-backend.ts, linkedOrder).
+  List<String> get _order {
+    final failed = _failed;
+    final order = <String>[for (final address in profile.addresses) if (address != failed) address];
+    return failed != null && profile.addresses.contains(failed) ? [...order, failed] : order;
+  }
+
   /// Tries the addresses in order; the first whose /v1/health answers as a CoderFleet backend wins.
   Future<String> connect() async {
     BackendError? last;
-    for (final address in profile.addresses) {
+    for (final address in _order) {
       try {
         final response = await _http.get(Uri.parse('$address/v1/health'), headers: _headers).timeout(probeTimeout);
         if (response.statusCode == 401) throw BackendError('这台手机的令牌已失效，请在电脑上重新添加手机', status: 401);
         final body = asMap(jsonDecode(utf8.decode(response.bodyBytes)));
-        if (response.statusCode == 200 && body['service'] == 'coderfleet-node') return _base = address;
+        if (response.statusCode == 200 && body['service'] == 'coderfleet-node') {
+          _failed = null;
+          return _base = address;
+        }
         last = BackendError('$address 不是 CoderFleet 后端');
       } on BackendError catch (error) {
         if (error.unauthorized) rethrow;
@@ -108,22 +122,36 @@ class BackendClient {
 
   Map<String, String> get _headers => {'Authorization': 'Bearer ${profile.token}', 'Content-Type': 'application/json'};
 
+  /// One API call to the address in use. When it gets no answer (the network changed, Wi-Fi ↔ cellular), the
+  /// address that answers now is looked for, the failed one last. Only a read (GET) is then sent again, once, and
+  /// only to a different address: anything else may already have arrived, so it fails as it did and the next call
+  /// finds the new address. The desktop does the same for another computer (node-app/src/linked-backend.ts).
   Future<Object?> _call(String method, String path, {Object? body, Duration? timeout}) async {
     final base = _base ?? await connect();
-    final request = http.Request(method, Uri.parse('$base/v1/$path'))..headers.addAll(_headers);
-    if (body != null) request.body = jsonEncode(body);
-    http.Response response;
-    try {
-      response = await http.Response.fromStream(await _http.send(request)).timeout(timeout ?? const Duration(seconds: 30));
-    } on TimeoutException {
-      _base = null;
-      throw BackendError('后端没有响应');
-    } catch (_) {
-      // The network changed (Wi-Fi ↔ cellular): look for a working address next time.
-      _base = null;
-      throw BackendError('网络断开了，正在重连');
+    Future<http.Response> send(String base) {
+      final request = http.Request(method, Uri.parse('$base/v1/$path'))..headers.addAll(_headers);
+      if (body != null) request.body = jsonEncode(body);
+      return _http.send(request).then(http.Response.fromStream).timeout(timeout ?? const Duration(seconds: 30));
     }
-    return _decoded(response);
+    try {
+      return _decoded(await send(base));
+    } catch (error) {
+      if (error is BackendError) rethrow;
+      final failure = BackendError(error is TimeoutException ? '后端没有响应' : '网络断开了，正在重连');
+      _base = null;
+      _failed = base;
+      if (method != 'GET') throw failure;
+      String next;
+      try { next = await connect(); } on BackendError catch (unreachable) { if (unreachable.unauthorized) rethrow; throw failure; }
+      if (next == base) throw failure;
+      try {
+        return _decoded(await send(next));
+      } catch (again) {
+        if (again is BackendError) rethrow;
+        _base = null;
+        throw failure;
+      }
+    }
   }
 
   /// The JSON of an answer, or the backend's error.
@@ -241,7 +269,9 @@ class BackendClient {
     } on TimeoutException {
       throw BackendError('上传超时');
     } catch (_) {
+      // Never sent again by itself; the next call looks for an address that answers, this one last.
       _base = null;
+      _failed = base;
       throw BackendError('网络断开了，正在重连');
     }
     return asMap(_decoded(response))['path'] as String? ?? '';

@@ -131,13 +131,22 @@ export function connectLink(name: string, code: string, addresses: readonly Addr
   return 'coderfleet://connect?' + params.toString();
 }
 
+/** The addresses this computer tries for another computer's CoderFleet, in order: each held to the rule a phone's address is, no repeats, at least one. */
+export function linkedUrls(values: readonly unknown[]): string[] {
+  const urls = [...new Set(values.map(value => phoneUrl(typeof value === 'string' ? value : '')))];
+  if (!urls.length) throw new Error('至少留一个地址');
+  if (urls.length > 16) throw new Error('地址太多了，最多 16 个');
+  return urls;
+}
+
 /** Reads such a link: the backend's name, the code and the addresses to try, each held to the rule a phone's address is. */
 export function parseConnectLink(value: string): { name: string; code: string; urls: string[] } {
   let link: URL;
   try { link = new URL(value.trim()); } catch { throw new Error('这不是 CoderFleet 的连接链接'); }
   if (link.protocol === 'coderfleet:' && link.hostname === 'pair') throw new Error('这是给手机的配对链接。在那台电脑上选「添加电脑」重新生成');
   const code = link.searchParams.get('code') ?? '';
-  const urls = [...new Set(link.searchParams.getAll('url').map(phoneUrl))];
-  if (link.protocol !== 'coderfleet:' || link.hostname !== 'connect' || link.searchParams.get('v') !== '1' || !code || !urls.length) throw new Error('这不是 CoderFleet 的连接链接');
+  const given = link.searchParams.getAll('url');
+  if (link.protocol !== 'coderfleet:' || link.hostname !== 'connect' || link.searchParams.get('v') !== '1' || !code || !given.length) throw new Error('这不是 CoderFleet 的连接链接');
+  const urls = linkedUrls(given);
   return { name: (link.searchParams.get('name') ?? '').trim().slice(0, 100) || 'CoderFleet', code, urls };
 }

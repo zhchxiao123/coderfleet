@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { deviceAllowed } from '../dist/server.js';
 import { Devices } from '../dist/devices.js';
-import { connectLink, interfaceAddresses, pairingLink, parseConnectLink, phoneUrl, privateHost } from '../dist/mobile.js';
+import { connectLink, interfaceAddresses, linkedUrls, pairingLink, parseConnectLink, phoneUrl, privateHost } from '../dist/mobile.js';
 import { environment, until } from './helpers.mjs';
 import { fakeClaude } from './fakes.mjs';
 
@@ -273,4 +273,12 @@ test('interface addresses: only the ones a phone can reach', () => {
     en5: [{ address: 'fe80::1', netmask: 'ffff:ffff:ffff:ffff::', family: 'IPv6', internal: false }],
   }).map(item => [item.url, item.kind]);
   assert.deepEqual(urls, [['http://192.168.2.24:8877', 'lan'], ['http://100.101.102.103:8877', 'mesh']]);
+});
+
+test("another computer's address list: the phone's rule for each, no repeats, never empty", () => {
+  assert.deepEqual(linkedUrls(['http://192.168.2.38:50816', ' https://cf.example.com/ ', 'https://cf.example.com']), ['http://192.168.2.38:50816', 'https://cf.example.com']);
+  assert.throws(() => linkedUrls(['http://192.168.2.38:50816', 'http://cf.example.com']), /https/);
+  assert.throws(() => linkedUrls(['https://cf.example.com/path']), /路径/);
+  assert.throws(() => linkedUrls([]), /至少留一个/);
+  assert.throws(() => linkedUrls([42]), /地址格式/);
 });

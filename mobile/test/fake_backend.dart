@@ -16,6 +16,10 @@ class FakeBackend {
   final String token;
   final Set<String> reachable;
   final List<Map<String, dynamic>> requests = [];
+  /// Every request that reached an address that answers, as 'METHOD origin/path' (which address was asked what).
+  final List<String> arrivals = [];
+  /// Addresses whose answers are lost on the way back: the request arrives, the client gets a broken connection.
+  final Set<String> cut = {};
   /// Every request's URL, to see what was asked for (page sizes, searches).
   final List<Uri> queries = [];
   int _version = 0, _ids = 0;
@@ -204,6 +208,8 @@ class FakeBackend {
     if (!reachable.contains(base)) throw http.ClientException('connection refused', request.url);
     if (request.headers['Authorization'] != 'Bearer $token') return _json({'error': 'Invalid backend token'}, 401);
     final path = request.url.path.replaceFirst('/v1/', '');
+    arrivals.add('${request.method} $base/$path');
+    if (cut.contains(base) && path != 'health') throw http.ClientException('connection closed before the answer', request.url);
     // An upload is the file itself, named in the query.
     final raw = request.headers['Content-Type'] == 'application/octet-stream';
     final body = raw || request.body.isEmpty ? <String, dynamic>{} : (jsonDecode(request.body) as Map).cast<String, dynamic>();

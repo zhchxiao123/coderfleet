@@ -9,7 +9,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, shell, type IpcMainInvokeEvent } from 'electron';
 import { answerOf, apiPathAllowed, readAnswer } from './backend-call.js';
 import { findBundle, freePort, install, probe, Tunnel, validateTarget, type SshTarget } from './remote.js';
-import { parseConnectLink } from './mobile.js';
+import { LinkedAddresses } from './linked-backend.js';
+import { linkedUrls, parseConnectLink } from './mobile.js';
 import { atomicJSON, LOCAL_HOSTS, localUrl, message, readConfig, record, text } from './state.js';
 import { BUILD_ID, VERSION } from './version.js';
 import { ensureLocal } from './local-backend.js';
@@ -43,8 +44,8 @@ const tunnels = new Map<string, Tunnel>();
 const jobs = new Map<string, Job>();
 const bundlesDirectory = fileURLToPath(new URL('../bundles/', import.meta.url));
 const SSH = process.platform === 'win32' ? 'ssh.exe' : 'ssh';
-/** Linked backends: the address that answered at the last connect (a laptop moves between the LAN and a tunnel). */
-const reachable = new Map<string, string>();
+/** Linked backends: the address in use and the search for another when it stops answering (a laptop moves between the LAN and a tunnel). */
+const linked = new LinkedAddresses();
 let watching: { id: string; controller: AbortController } | undefined;
 // Electron drops a notification's click handler once the object is garbage-collected.
 const shown = new Set<Notification>();
@@ -60,7 +61,7 @@ function backendUrl(value: string): string {
 }
 
 function publicProfiles(): Record<string, unknown>[] {
-  return profiles.map(({ id, name, kind, url, ssh, version, urls }) => ({ id, name, kind, url: reachable.get(id) ?? url, host: ssh?.host, version, linked: Boolean(urls) }));
+  return profiles.map(({ id, name, kind, url, ssh, version, urls }) => ({ id, name, kind, url: linked.current(id) ?? url, host: ssh?.host, version, linked: Boolean(urls), ...(urls ? { urls } : {}) }));
 }
 
 function persist(): void {
@@ -102,17 +103,20 @@ async function credentials(profile: Profile): Promise<{ url: string; token: stri
     return { url: localUrl(config), token: config.token };
   }
   if (!profile.encryptedToken || !safeStorage.isEncryptionAvailable()) throw new Error('Backend credentials are unavailable');
-  return { url: reachable.get(profile.id) ?? profile.url, token: safeStorage.decryptString(Buffer.from(profile.encryptedToken, 'base64')) };
+  return { url: linked.current(profile.id) ?? profile.url, token: safeStorage.decryptString(Buffer.from(profile.encryptedToken, 'base64')) };
 }
 
 async function api(profile: Profile, method: string, path: string, data?: unknown): Promise<unknown> {
-  const { url, token } = await credentials(profile);
-  const response = await fetch(url + path, {
-    method, redirect: 'error', signal: AbortSignal.timeout(35_000),
-    headers: { Authorization: 'Bearer ' + token, ...(data === undefined ? {} : { 'Content-Type': 'application/json' }) },
-    body: data === undefined ? undefined : JSON.stringify(data),
-  });
-  return readAnswer(response);
+  const send = async (base?: string): Promise<unknown> => {
+    const { url, token } = await credentials(profile);
+    return readAnswer(await fetch((base ?? url) + path, {
+      method, redirect: 'error', signal: AbortSignal.timeout(35_000),
+      headers: { Authorization: 'Bearer ' + token, ...(data === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      body: data === undefined ? undefined : JSON.stringify(data),
+    }));
+  };
+  // Another computer's address may stop answering while in use (the laptop left the LAN): linked-backend.ts.
+  return profile.urls ? linked.call(profile.id, profile.urls, method, send) : send();
 }
 
 /** The largest attachment (the backend's limit). */
@@ -194,7 +198,7 @@ async function connect(profile: Profile, restart = false): Promise<unknown> {
     } finally { requests.delete(profile.id); }
   }
   try {
-    if (profile.urls) await findReachable(profile);
+    if (profile.urls) await linked.find(profile.id, profile.urls);
     const health = await api(profile, 'GET', '/v1/health');
     if (record(health).service !== 'coderfleet-node' || record(health).version !== 1) throw new Error('这不是 CoderFleet 后端，或版本不兼容');
     return health;
@@ -208,23 +212,10 @@ async function connect(profile: Profile, restart = false): Promise<unknown> {
   }
 }
 
-/** Which of a linked backend's addresses answers now, the last good one first. Any HTTP answer counts; the token is checked by the call that follows. */
-async function findReachable(profile: Profile): Promise<void> {
-  const last = reachable.get(profile.id);
-  const urls = [...new Set([...(last ? [last] : []), ...(profile.urls ?? [])])];
-  for (const url of urls) {
-    try {
-      await fetch(url + '/v1/health', { redirect: 'error', signal: AbortSignal.timeout(6_000) });
-      reachable.set(profile.id, url);
-      return;
-    } catch { /* the next address */ }
-  }
-  throw new TypeError('No address answered');
-}
-
 /**
  * Joins another computer's CoderFleet with the link made there (设置 → 添加电脑): the link's one-time code
- * becomes this computer's own token, kept in the system keychain. The first address that answers is used.
+ * becomes this computer's own token, kept in the system keychain. The first address that answers is used;
+ * joining the same computer again keeps the addresses added by hand (通用 → 连接地址).
  */
 async function addLink(value: string): Promise<string> {
   const link = parseConnectLink(value);
@@ -240,8 +231,8 @@ async function addLink(value: string): Promise<string> {
     if (!response.ok || !token) throw new Error(text(result.error) || '那台电脑没有接受这个链接（HTTP ' + response.status + '）');
     const existing = profiles.find(profile => profile.urls?.some(item => link.urls.includes(item)));
     const id = existing?.id ?? randomUUID();
-    profiles = [...profiles.filter(profile => profile.id !== id), { id, kind: 'remote', name: link.name, url, urls: link.urls, encryptedToken: encryptToken(token) }];
-    reachable.set(id, url);
+    profiles = [...profiles.filter(profile => profile.id !== id), { id, kind: 'remote', name: link.name, url, urls: linkedUrls([...link.urls, ...(existing?.urls ?? [])]), encryptedToken: encryptToken(token) }];
+    linked.use(id, url);
     persist();
     return id;
   }
@@ -369,9 +360,21 @@ function register(): void {
     guard(event);
     return addLink(text(link));
   });
+  // The addresses of another computer's CoderFleet, in the order to try: a tunnel or mesh address added by hand, a stale one removed.
+  ipcMain.handle('backends:setUrls', (event, id: unknown, values: unknown) => {
+    guard(event);
+    const profile = findProfile(id);
+    if (!profile.urls) throw new Error('只有用连接链接加的另一台电脑可以改地址');
+    const urls = linkedUrls(Array.isArray(values) ? values : []);
+    // The order just saved decides at the next connect, not the address that answered last.
+    linked.forget(profile.id);
+    profiles = profiles.map(item => item.id === profile.id ? { ...item, urls, url: urls[0]! } : item);
+    persist();
+    return publicProfiles();
+  });
   ipcMain.handle('backends:remove', (event, id: unknown) => {
     guard(event);
-    reachable.delete(text(id));
+    linked.forget(text(id));
     if (watching?.id === text(id)) unwatch();
     tunnels.get(text(id))?.stop();
     tunnels.delete(text(id));

@@ -247,38 +247,48 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   Future<void> _editBackend(Profile profile) async {
     final addresses = [...profile.addresses];
     final input = TextEditingController();
+    // The address this phone is on now, when this is the backend in use.
+    final inUse = profile.id == widget.state.current?.id ? widget.state.client?.address : null;
+    // What is typed in the field joins the list; false (and the reason shown) when it is not an address a phone may use.
+    bool take() {
+      if (input.text.trim().isEmpty) return true;
+      try {
+        final url = checkAddress(input.text);
+        if (!addresses.contains(url)) addresses.add(url);
+        input.clear();
+        return true;
+      } on BackendError catch (failure) {
+        showMessage(context, failure.message);
+        return false;
+      }
+    }
     final saved = await showModalBottomSheet<bool>(context: context, isScrollControlled: true, builder: (sheet) => StatefulBuilder(builder: (sheet, setSheet) {
       final palette = sheet.palette;
-      String? error;
       return Padding(
         padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.of(sheet).viewInsets.bottom),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(profile.name, style: Theme.of(sheet).textTheme.titleMedium),
           const SizedBox(height: 4),
-          Text('按顺序尝试，用第一个连得上的。', style: TextStyle(color: palette.text3, fontSize: 12.5)),
+          Text('先试最上面的，不通就自动换下一个；用着的时候网络变了也会自动换。按住拖动可以调整顺序。', style: TextStyle(color: palette.text3, fontSize: 12.5)),
           const SizedBox(height: 8),
           ReorderableListView(shrinkWrap: true, buildDefaultDragHandles: true, onReorderItem: (from, to) => setSheet(() {
             addresses.insert(to, addresses.removeAt(from));
           }), children: [
             for (final address in addresses)
               ListTile(key: ValueKey(address), dense: true, contentPadding: EdgeInsets.zero, title: Text(address, style: mono),
+                  subtitle: address == addresses.first || address == inUse
+                      ? Text([if (address == addresses.first) '优先', if (address == inUse) '正在用'].join(' · '), style: TextStyle(color: palette.text3, fontSize: 11.5))
+                      : null,
                   trailing: IconButton(icon: const Icon(Icons.close, size: 18), onPressed: addresses.length > 1 ? () => setSheet(() => addresses.remove(address)) : null)),
           ]),
           Row(children: [
-            Expanded(child: TextField(controller: input, keyboardType: TextInputType.url, autocorrect: false, decoration: InputDecoration(hintText: '添加地址', errorText: error))),
+            Expanded(child: TextField(controller: input, keyboardType: TextInputType.url, autocorrect: false, decoration: const InputDecoration(hintText: '添加地址'))),
             const SizedBox(width: 8),
-            OutlinedButton(onPressed: () => setSheet(() {
-              try {
-                final url = checkAddress(input.text);
-                if (!addresses.contains(url)) addresses.add(url);
-                input.clear();
-              } on BackendError catch (failure) {
-                showMessage(context, failure.message);
-              }
-            }), child: const Text('添加')),
+            OutlinedButton(onPressed: () => setSheet(take), child: const Text('添加')),
           ]),
           const SizedBox(height: 16),
-          FilledButton(onPressed: () => Navigator.pop(sheet, true), child: const Text('保存')),
+          // Typed but not yet added: saving takes it too, so a filled field is never dropped (as on the desktop).
+          FilledButton(onPressed: () { if (take()) { Navigator.pop(sheet, true); } else { setSheet(() {}); } }, child: const Text('保存')),
           TextButton(onPressed: () async {
             Navigator.pop(sheet, false);
             await widget.state.remove(profile);

@@ -240,7 +240,7 @@
       const local = overview?.backend;
       const describe = profile => profile.kind === 'local'
         ? '这台电脑 · Node 后端' + (profile.id === backendId && local ? ' ' + local.build + ' · 端口 ' + local.port : '') + ' · 由 App 启动'
-        : profile.kind === 'ssh' ? 'SSH · ' + profile.host + (profile.version ? ' · 后端 ' + profile.version : '') : (profile.linked ? '另一台电脑 · ' : '服务地址 · ') + profile.url;
+        : profile.kind === 'ssh' ? 'SSH · ' + profile.host + (profile.version ? ' · 后端 ' + profile.version : '') : (profile.linked ? '另一台电脑 · ' : '服务地址 · ') + profile.url + (profile.urls?.length > 1 ? ' · 共 ' + profile.urls.length + ' 个地址' : '');
       const reinstall = async (profile, button) => {
         const jobId = await CF.busy(button, () => CF.transport.reinstallSsh(profile.id));
         if (!jobId) return;
@@ -268,6 +268,7 @@
             (() => {
               const more = h('button.btn.ghost.icon.small', { title: '更多', on: { click: () => CF.menu(more, [
                 profile.kind === 'ssh' ? { label: '重启 / 重新安装后端', icon: 'restart', run: () => reinstall(profile, more) } : null,
+                profile.linked && CF.transport.setUrls ? { label: '连接地址…', icon: 'link', run: async () => { if (await CF.editBackendUrls(profile)) await CF.app.loadProfiles(backendId); } } : null,
                 { label: '移除连接', icon: 'trash', danger: true, run: async () => {
                   if (!await CF.confirm('移除连接 ' + profile.name + '？', '只移除 App 里保存的连接；那台机器上的后端和数据都会保留。', { danger: true, label: '移除' })) return;
                   await CF.transport.remove(profile.id);

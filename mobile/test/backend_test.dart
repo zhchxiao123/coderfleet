@@ -25,16 +25,80 @@ void main() {
     expect(() => parsePairing('coderfleet://pair?token=main-token&url=https://a.com', id: 'x'), throwsA(isA<BackendError>()));
   });
 
-  test('the client tries addresses in order and reconnects after a network change', () async {
-    final backend = FakeBackend(reachable: {'https://cf.example.com'});
-    final client = BackendClient(Profile(id: 'x', name: 'n', token: 'cfd_test', addresses: ['http://192.168.1.20:8877', 'https://cf.example.com']), client: backend.client);
-    expect(await client.connect(), 'https://cf.example.com');
+  const lan = 'http://192.168.1.20:8877', tunnel = 'https://cf.example.com';
+  BackendClient clientFor(FakeBackend backend, [List<String> addresses = const [lan, tunnel]]) =>
+      BackendClient(Profile(id: 'x', name: 'n', token: 'cfd_test', addresses: addresses), client: backend.client);
+
+  test('connecting: the preferred (first) address when it answers, the next one when it does not', () async {
+    final backend = FakeBackend(reachable: {lan, tunnel});
+    expect(await clientFor(backend).connect(), lan);
+    // The tunnel put first in the list is the one tried first.
+    expect(await clientFor(backend, [tunnel, lan]).connect(), tunnel);
+    backend.reachable.remove(lan);
+    expect(await clientFor(backend).connect(), tunnel);
+    backend.reachable.clear();
+    await expectLater(clientFor(backend).connect(), throwsA(isA<BackendError>()));
+  });
+
+  test('the network changes while in use: a read comes back from the other address, in the same call', () async {
+    final backend = FakeBackend(reachable: {lan, tunnel});
+    final client = clientFor(backend);
     expect(await client.deviceName(), 'iPhone');
-    // Back home: the LAN address answers again, and wins once the current one fails.
-    backend.reachable..clear()..add('http://192.168.1.20:8877');
-    await expectLater(client.deviceName(), throwsA(isA<BackendError>()));
+    expect(client.address, lan);
+    // Away from home: the LAN address is gone.
+    backend.reachable.remove(lan);
+    backend.arrivals.clear();
     expect(await client.deviceName(), 'iPhone');
-    expect(client.address, 'http://192.168.1.20:8877');
+    expect(client.address, tunnel);
+    expect(backend.arrivals, ['GET $tunnel/health', 'GET $tunnel/device']);
+    // Back home, and the tunnel is down: the LAN address wins again, the failed one tried last.
+    backend.reachable..clear()..add(lan);
+    expect(await client.deviceName(), 'iPhone');
+    expect(client.address, lan);
+  });
+
+  test('the network changes while in use: a write is not sent again, and the next one goes to the new address', () async {
+    final backend = FakeBackend(reachable: {lan, tunnel});
+    final client = clientFor(backend);
+    await client.connect();
+    backend.reachable.remove(lan);
+    backend.arrivals.clear();
+    await expectLater(client.createConversation('coderfleet'), throwsA(isA<BackendError>().having((error) => error.message, 'message', '网络断开了，正在重连')));
+    expect(backend.arrivals, isEmpty);
+    expect(backend.conversations, isEmpty);
+    await client.createConversation('coderfleet');
+    expect(backend.arrivals, ['GET $tunnel/health', 'POST $tunnel/conversations']);
+    expect(backend.conversations, hasLength(1));
+  });
+
+  test('a write that arrived but whose answer was lost is not sent to another address', () async {
+    final backend = FakeBackend(reachable: {lan, tunnel});
+    final client = clientFor(backend);
+    await client.connect();
+    backend.cut.add(lan);
+    backend.arrivals.clear();
+    await expectLater(client.createConversation('coderfleet'), throwsA(isA<BackendError>()));
+    // It arrived once, at the address it was sent to; nothing went to the tunnel.
+    expect(backend.arrivals, ['POST $lan/conversations']);
+    // A read in the same state is simply asked again at the other address.
+    final other = clientFor(backend);
+    await other.connect();
+    backend.arrivals.clear();
+    expect(await other.deviceName(), 'iPhone');
+    expect(backend.arrivals, ['GET $lan/device', 'GET $tunnel/health', 'GET $tunnel/device']);
+  });
+
+  test('nothing answers: the read fails as before; a refusal by the backend is not a reason to switch', () async {
+    final backend = FakeBackend(reachable: {lan, tunnel});
+    final client = clientFor(backend);
+    await client.connect();
+    backend.arrivals.clear();
+    await expectLater(client.task('missing'), throwsA(isA<BackendError>().having((error) => error.status, 'status', 404)));
+    expect(client.address, lan);
+    expect(backend.arrivals, ['GET $lan/taskboard/missing']);
+    backend.reachable.clear();
+    await expectLater(client.deviceName(), throwsA(isA<BackendError>().having((error) => error.message, 'message', '网络断开了，正在重连')));
+    expect(client.address, isNull);
   });
 
   test('a revoked device token is reported as such', () async {
