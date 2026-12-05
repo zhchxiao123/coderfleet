@@ -74,17 +74,24 @@ test('Antigravity turns run in the persistent project container and survive a se
     turn = await until(() => lastTurn(env, conversation), value => value.status === 'done', 'image turn');
     assert.match(turn.answer, new RegExp('^echo:look\\n\\n\\[Attached images:\\n\\S+/\\.coderfleet-uploads/' + upload.path.split('/').pop() + '\\]'));
 
+    // 插话: a message sent while the turn runs goes into it as another prompt; the turn ends with the newest prompt's answer.
+    await env.post('conversations/' + conversation + '/turns', { prompt: 'slow', model: '' });
+    turn = await until(() => lastTurn(env, conversation), value => value.answer === 'working' && value.controlReady, 'slow turn');
+    assert.ok(turn.capabilities.includes('message'));
+    const sent = await env.post('conversations/' + conversation + '/turns', { prompt: 'overlap', model: '' });
+    assert.equal(sent.body.delivered, 'message');
+    assert.equal(sent.body.turn.id, turn.id);
+    turn = await until(() => lastTurn(env, conversation), value => value.status === 'done', 'steered turn');
+    assert.equal(turn.prompt, 'slow');
+    assert.match(turn.answer, /working[\s\S]*steered:overlap$/);
+
     // Cancel a running turn, then continue the conversation.
     await env.post('conversations/' + conversation + '/turns', { prompt: 'slow', model: '' });
     turn = await until(() => lastTurn(env, conversation), value => value.answer === 'working', 'slow turn');
-    // ACP agents take no message mid-turn: it waits and runs after this turn.
-    assert.equal((await env.post('conversations/' + conversation + '/turns', { prompt: 'overlap', model: '' })).body.delivered, 'queued');
     const slowId = turn.id;
     assert.equal((await env.post('turns/' + turn.id + '/cancel')).status, 200);
     turn = await until(async () => (await env.get('conversations/' + conversation + '/turns')).body.find(item => item.id === slowId), value => value.status === 'cancelled', 'cancelled turn');
     assert.equal(turn.interrupted, true);
-    turn = await until(() => lastTurn(env, conversation), value => value.prompt === 'overlap' && value.status === 'done', 'queued turn');
-    assert.equal(turn.answer, 'echo:overlap:base:resumed=native-1');
     await env.post('conversations/' + conversation + '/turns', { prompt: 'after', model: '' });
     turn = await until(() => lastTurn(env, conversation), value => value.status === 'done', 'turn after cancel');
     assert.equal(turn.answer, 'echo:after:base:resumed=native-1');

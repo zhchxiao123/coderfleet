@@ -43,6 +43,13 @@ export interface AcpAgent {
    * question card. Set only for an agent this was recorded with; the others ask in their text.
    */
   readonly forms?: boolean;
+  /**
+   * How a message sent while the turn runs goes into it (插话), for an agent this was recorded with; without one it
+   * waits and runs as the next turn. `prompt`: another `session/prompt` on the session, which the agent takes into the
+   * running turn, answering the earlier prompt `end_turn` at once (Antigravity 1.5.15). `interject`: Grok's
+   * `_x.ai/interject`, text only; one that arrives after the turn ended runs as a turn of Grok's own (Grok 2.0.9).
+   */
+  readonly steer?: 'prompt' | 'interject';
 }
 
 export const ACP_AGENTS: Readonly<Record<string, AcpAgent>> = {
@@ -51,7 +58,7 @@ export const ACP_AGENTS: Readonly<Record<string, AcpAgent>> = {
     requireDefaultMode: true, envAuth: { variable: 'GEMINI_API_KEY', method: 'gemini-api-key' },
     toolName: toolCall => str(toolCall.name),
     guardHome: env => join(env.HOME || homedir(), '.gemini'),
-    forms: true,
+    forms: true, steer: 'prompt',
   },
   kimi: { label: 'Kimi Code', command: ['kimi', 'acp'], requireDefaultMode: false },
   grok: {
@@ -59,6 +66,7 @@ export const ACP_AGENTS: Readonly<Record<string, AcpAgent>> = {
     // Grok calls every MCP tool through its own `use_tool`, which names the tool in its input.
     toolName: toolCall => str(toolCall.title) === 'use_tool' ? str(object(toolCall.rawInput).tool_name) : '',
     guardHome: env => env.GROK_HOME || join(env.HOME || homedir(), '.grok'),
+    steer: 'interject',
   },
 };
 const RPC_TIMEOUT = 30_000;
@@ -235,6 +243,16 @@ export class Turn {
   private wake: () => void = () => undefined;
   /** The agent's connection while a run is on: a held call whose hook went away settles through it. */
   private rpc?: Connection;
+  /** The newest `session/prompt`: one sent mid-turn (steer `prompt`) supersedes the one before, which ends at once. */
+  private prompt?: Promise<Json>;
+  /** Whether the agent takes images as ACP image blocks (else their paths go in the text). */
+  private imageBlocks = false;
+  /** Grok: interjections not answered yet, the prompt Grok itself says runs (`_x.ai/queue/changed`), and messages it did not take. */
+  private interjecting = 0;
+  private agentRunning = '';
+  private readonly unsent: string[] = [];
+  /** Wakes the wait for the turn's end when what it waits on changes. */
+  private settleWake: () => void = () => undefined;
 
   public constructor(private readonly spec: WorkerSpec, private readonly mailbox: ControlMailbox, private readonly agent: AcpAgent,
     /** The machine helper's connection, when the project may use it. */
@@ -294,6 +312,93 @@ export class Turn {
   public dispatch(message: Json): void {
     if (message.method === 'session/update' && !('id' in message)) this.update(object(message.params));
     else if ('id' in message) { this.inbound.push(message); this.wake(); }
+    else if (this.agent.steer === 'interject' && object(message.params).sessionId === this.sessionId && this.sessionId) {
+      const params = object(message.params);
+      if (message.method === '_x.ai/queue/changed') { this.agentRunning = str(params.runningPromptId); this.settleWake(); }
+      // An interjection the running turn never took (Grok holds it while a card waits, for one): it runs after the turn.
+      else if (message.method === '_x.ai/session/unsent_message' && str(params.text).trim()) { this.unsent.push(str(params.text)); this.settleWake(); }
+    }
+  }
+
+  /** A prompt's content blocks: images as ACP image blocks when the agent takes them, other files as paths in the text. */
+  private content(text: string, images: readonly string[] | undefined): Json[] {
+    const files = attachments(this.spec.cwd, images);
+    const native = this.imageBlocks ? files.filter(file => file.kind === 'image') : [];
+    const listed = withPaths(text, files.filter(file => !native.includes(file)));
+    return [...(listed ? [{ type: 'text', text: listed }] : []), ...native.map(file => ({ type: 'image', mimeType: file.mime, data: file.data() }))];
+  }
+
+  /**
+   * 插话: a message sent while the turn runs goes into it, the way the agent takes one (AcpAgent.steer). Refused, so
+   * the host queues it as the next turn, when the agent takes none, the turn is ending, or a card waits for the person.
+   */
+  private steer(rpc: Connection, command: Command): void {
+    const payload = command.payload;
+    const refuse = (why: string): void => this.mailbox.acknowledge(command.id, undefined, why);
+    const text = payload.text;
+    const images = payload.images ?? [];
+    if (!this.agent.steer) { refuse('Command is unavailable for this ACP turn'); return; }
+    if (!this.active || this.cancelled || !this.prompt) { refuse('The turn is finishing; send it as a new message'); return; }
+    if (this.permissions.length) { refuse('The agent is waiting for an answer; the message runs after this turn'); return; }
+    if (typeof text !== 'string' || !Array.isArray(images) || !images.every(item => typeof item === 'string') || (!text.trim() && !images.length)) {
+      refuse('A non-empty message is required');
+      return;
+    }
+    const accepted = (): void => {
+      this.flushText();
+      this.system('coderfleet_message_accepted', { request_id: command.id, text, images, at: new Date().toISOString() });
+      this.mailbox.acknowledge(command.id, { queued_in_sdk: true });
+    };
+    if (this.agent.steer === 'interject') {
+      if (images.length) { refuse(this.agent.label + ' takes only text while it works'); return; }
+      this.interjecting += 1;
+      rpc.request('_x.ai/interject', { sessionId: this.sessionId, interjectionId: command.id, text }).then(result => {
+        if (result.status !== undefined && result.status !== 'queued') refuse(this.agent.label + ' did not take the message (' + str(result.status) + ')');
+        else accepted();
+      }, error => refuse(errorMessage(error))).finally(() => { this.interjecting -= 1; this.settleWake(); });
+      return;
+    }
+    let content: Json[];
+    try { content = this.content(text, images as string[]); }
+    catch (error) { refuse(errorMessage(error)); return; }
+    const prompt = rpc.request('session/prompt', { sessionId: this.sessionId, prompt: content }, null);
+    prompt.catch(() => undefined);
+    this.prompt = prompt;
+    this.settleWake();
+    accepted();
+  }
+
+  /**
+   * The turn's end: the newest prompt's answer (an earlier one, superseded by a message sent mid-turn, ends first), once
+   * no interjection is on its way and Grok runs no turn of its own; a message Grok did not take is sent then as a prompt.
+   */
+  private async settle(rpc: Connection): Promise<Json> {
+    for (;;) {
+      const current = this.prompt as Promise<Json>;
+      let result: Json | undefined;
+      let failure: unknown;
+      try { result = await current; } catch (error) { failure = error; }
+      if (current !== this.prompt) continue;
+      if (failure !== undefined) throw failure;
+      const answer = result as Json;
+      if (answer.stopReason === 'cancelled' || this.cancelled || !this.active) return answer;
+      // The prompt that just ended is no longer running, whether or not Grok has said so yet.
+      if (this.agentRunning && this.agentRunning === str(object(answer._meta).promptId)) this.agentRunning = '';
+      if (this.interjecting || this.agentRunning) {
+        await new Promise<void>(resolve => { this.settleWake = resolve; });
+        this.settleWake = () => undefined;
+        if (current === this.prompt) this.prompt = Promise.resolve(answer);
+        continue;
+      }
+      if (this.unsent.length) {
+        const text = this.unsent.splice(0).join('\n\n');
+        const prompt = rpc.request('session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text }] }, null);
+        prompt.catch(() => undefined);
+        this.prompt = prompt;
+        continue;
+      }
+      return answer;
+    }
   }
 
   private showPermission(): void {
@@ -443,7 +548,8 @@ export class Turn {
       }
       this.resolvePermission(rpc, decision === 'allow' ? 'approved' : 'denied', option);
       this.mailbox.acknowledge(command.id);
-    } else this.mailbox.acknowledge(command.id, undefined, 'Command is unavailable for this ACP turn');
+    } else if (command.kind === 'message') this.steer(rpc, command);
+    else this.mailbox.acknowledge(command.id, undefined, 'Command is unavailable for this ACP turn');
   }
 
   // Event-driven control loop: requests from the agent and host commands wake
@@ -520,11 +626,8 @@ export class Turn {
     if (initialized.protocolVersion !== 1) throw new AcpError(this.agent.label + ' negotiated an unsupported ACP version');
     const capabilities = object(object(initialized.agentCapabilities).sessionCapabilities);
     // Images go as ACP image blocks when the agent accepts them, otherwise as paths in the text.
-    const files = attachments(this.spec.cwd, this.spec.images);
-    const imageBlocks = object(object(initialized.agentCapabilities).promptCapabilities).image === true;
-    const native = imageBlocks ? files.filter(file => file.kind === 'image') : [];
-    const listed = withPaths(this.spec.prompt, files.filter(file => !native.includes(file)));
-    const content: Json[] = [...(listed ? [{ type: 'text', text: listed }] : []), ...native.map(file => ({ type: 'image', mimeType: file.mime, data: file.data() }))];
+    this.imageBlocks = object(object(initialized.agentCapabilities).promptCapabilities).image === true;
+    const content = this.content(this.spec.prompt, this.spec.images);
     // The machine helper as an MCP server of the session (new or resumed); agents name its tools
     // after it (Grok: `machine__run_command`). The token stays out of the agent's environment.
     // Antigravity 1.5.15 takes an http server although it does not announce mcpCapabilities.http.
@@ -556,19 +659,24 @@ export class Turn {
       await this.configureModel(rpc, session);
       this.active = true;
       this.mailbox.publish('accepting');
-      this.system('coderfleet_control_ready', { capabilities: ['approval', ...(this.agent.forms ? ['answer'] : []), 'interrupt'], permission_mode: this.spec.auto ? 'auto' : 'default' });
       const stop = { done: false };
       const prompt = rpc.request('session/prompt', { sessionId: this.sessionId, prompt: content }, null);
+      this.prompt = prompt;
+      this.system('coderfleet_control_ready', {
+        capabilities: ['approval', ...(this.agent.forms ? ['answer'] : []), 'interrupt', ...(this.agent.steer ? ['message'] : [])],
+        permission_mode: this.spec.auto ? 'auto' : 'default',
+      });
       const control = this.control(rpc, stop);
       let result: Json;
       try {
-        result = await Promise.race([prompt, control.then(() => { throw new AcpError('Control loop stopped'); }),
+        result = await Promise.race([this.settle(rpc), control.then(() => { throw new AcpError('Control loop stopped'); }),
           rpc.closed.then(() => { throw rpc.failure ?? new AcpError('The agent closed the ACP stream'); })]);
       } finally {
         stop.done = true;
         this.wake();
         this.active = false;
         prompt.catch(() => undefined);
+        this.settleWake();
         await control.catch(() => undefined);
         this.flushText();
         for (const permission of this.permissions) this.system(permission.fields ? 'coderfleet_question_closed' : 'coderfleet_permission_closed', { tool_call_id: permission.key, status: 'cancelled' });

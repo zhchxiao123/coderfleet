@@ -548,7 +548,7 @@ export class TaskRunner {
   }
 
   /**
-   * Sends a message into the running turn (Claude takes it into the same session) and
+   * Sends a message into the running turn (the agent takes it into the same session) and
    * waits for the worker's receipt. Throws when the worker cannot take it.
    */
   public async message(turn: Turn, input: { text: string; images: string[] }): Promise<void> {

@@ -895,7 +895,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   };
   /**
    * A message to a conversation: a new turn when nothing runs; into the running turn when its agent
-   * takes messages mid-turn (Claude); otherwise queued as the next turn.
+   * takes messages mid-turn (Claude, Antigravity, Grok); otherwise queued as the next turn.
    */
   const sendMessage = async (conversation: Conversation, input: { prompt: string; model: string; effort?: string; images: string[]; auto: boolean; job: boolean; answer?: boolean; task?: Job['task'] }):
   Promise<{ delivered: 'turn' | 'message'; turn: Record<string, unknown> } | { delivered: 'queued'; followUp: FollowUp }> => {
@@ -2075,7 +2075,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       }
     }],
     // Sends a message: a new turn when nothing runs; into the running turn when its agent
-    // takes messages mid-turn (Claude); otherwise queued as the next turn.
+    // takes messages mid-turn (Claude, Antigravity, Grok); otherwise queued as the next turn.
     ['POST', /^conversations\/([\w-]+)\/turns$/, async (request, [id]) => {
       const conversation = store.conversation(identifier(id));
       if (!conversation) throw new HttpError(404, 'Conversation not found');

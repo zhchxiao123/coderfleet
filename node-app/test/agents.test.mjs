@@ -43,6 +43,43 @@ for (const type of ['kimi', 'grok']) {
   });
 }
 
+test('插话 goes into a running Grok turn through _x.ai/interject; Kimi, which takes none, gets it as the next turn', { timeout: 120_000 }, async () => {
+  const env = await agentEnvironment('grok', { grok: fakeAcpAgent });
+  try {
+    const conversation = (await env.post('conversations', { projectId: 'app' })).body.id;
+    await env.post('conversations/' + conversation + '/turns', { prompt: 'slow' });
+    let result = await until(() => lastTurn(env, conversation), value => value.answer === 'working' && value.controlReady, 'slow');
+    assert.ok(result.capabilities.includes('message'));
+    const sent = await env.post('conversations/' + conversation + '/turns', { prompt: 'also this' });
+    assert.equal(sent.body.delivered, 'message');
+    result = await until(() => lastTurn(env, conversation), settled, 'steered');
+    assert.equal(result.status, 'done', result.error);
+    assert.match(result.answer, /working[\s\S]*heard:also this$/);
+    // Taken after the prompt ended: Grok runs it as a turn of its own, and the worker waits for that turn's end.
+    await env.post('conversations/' + conversation + '/turns', { prompt: 'slow-late' });
+    await until(() => lastTurn(env, conversation), value => value.prompt === 'slow-late' && value.answer === 'working' && value.controlReady, 'slow-late');
+    assert.equal((await env.post('conversations/' + conversation + '/turns', { prompt: 'too late' })).body.delivered, 'message');
+    result = await until(() => lastTurn(env, conversation), settled, 'late');
+    assert.equal(result.status, 'done', result.error);
+    assert.match(result.answer, /late:too late$/);
+    // Images are not taken mid-turn: the message waits for the next turn.
+    await env.post('conversations/' + conversation + '/turns', { prompt: 'slow' });
+    result = await until(() => lastTurn(env, conversation), value => value.prompt === 'slow' && value.answer === 'working' && value.controlReady, 'slow again');
+    const upload = (await env.post('projects/app/uploads', { name: 'shot.png', data: Buffer.from('png').toString('base64') })).body;
+    assert.equal((await env.post('conversations/' + conversation + '/turns', { prompt: 'look', images: [upload.path] })).body.delivered, 'queued');
+    await env.post('turns/' + result.id + '/cancel');
+  } finally { await env.close(); }
+  const kimi = await agentEnvironment('kimi', { kimi: fakeAcpAgent });
+  try {
+    const conversation = (await kimi.post('conversations', { projectId: 'app' })).body.id;
+    await kimi.post('conversations/' + conversation + '/turns', { prompt: 'slow' });
+    const result = await until(() => lastTurn(kimi, conversation), value => value.answer === 'working' && value.controlReady, 'kimi slow');
+    assert.ok(!result.capabilities.includes('message'));
+    assert.equal((await kimi.post('conversations/' + conversation + '/turns', { prompt: 'later' })).body.delivered, 'queued');
+    await kimi.post('turns/' + result.id + '/cancel');
+  } finally { await kimi.close(); }
+});
+
 test('OpenCode conversations run through the OpenCode SDK and a server in the container', { timeout: 120_000 }, async () => {
   const env = await agentEnvironment('opencode', { opencode: fakeOpencode });
   try {

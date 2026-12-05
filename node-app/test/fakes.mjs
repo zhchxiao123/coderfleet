@@ -9,7 +9,7 @@ if (command === '--version') { console.log('1.5.15'); process.exit(0); }
 if (command === 'models') { console.log('flash\\tGemini Flash'); process.exit(0); }
 if (command !== 'acp') process.exit(2);
 const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\\n');
-let sessionId = ''; let model = 'base'; let promptId; let resumed = ''; let forms = false;
+let sessionId = ''; let model = 'base'; let promptId; let resumed = ''; let forms = false; let slow = false;
 // ask_question as Antigravity 1.5.15 sends it (recorded): the tool call, then a form when the client takes forms, else the questions as text and the turn ends.
 const QUESTIONS = [{ is_multi_select: false, options: ['红', '蓝'], question: '喜欢哪种颜色？' }, { is_multi_select: true, options: ['苹果', '香蕉', '梨'], question: '要哪些水果？' }];
 const FORM = { type: 'object', properties: {
@@ -28,7 +28,14 @@ for await (const line of createInterface({ input: process.stdin })) {
   else if (method === 'session/new') { sessionId = 'native-1'; send({ id, result: { sessionId, ...options } }); }
   else if (method === 'session/resume') { sessionId = resumed = params.sessionId; send({ id, result: options }); }
   else if (method === 'session/set_config_option') { if (params.configId === 'model') model = params.value; send({ id, result: {} }); }
-  else if (method === 'session/prompt') {
+  else if (method === 'session/prompt' && slow) {
+    // As Antigravity 1.5.15 does with a prompt sent while one runs: the running turn takes it, the earlier prompt ends at once.
+    slow = false;
+    send({ id: promptId, result: { stopReason: 'end_turn' } });
+    promptId = id;
+    chunk('steered:' + params.prompt.map(block => block.type === 'text' ? block.text : '[' + block.type + ']').join(''));
+    send({ id, result: { stopReason: 'end_turn' } });
+  } else if (method === 'session/prompt') {
     promptId = id;
     const text = params.prompt[0].text;
     if (text === 'approve') {
@@ -39,7 +46,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (text === 'url') send({ id: 'form', method: 'elicitation/create', params: { sessionId, mode: 'url', elicitationId: 'e1', url: 'https://example.com/login', message: 'Sign in' } });
       else if (forms) send({ id: 'form', method: 'elicitation/create', params: { sessionId, toolCallId: 'q1', mode: 'form', message: 'The agent has 2 questions.', requestedSchema: FORM } });
       else { chunk('\\n喜欢哪种颜色？\\n- [1] 红\\n- [2] 蓝\\n'); send({ id, result: { stopReason: 'end_turn' } }); }
-    } else if (text === 'slow') chunk('working');
+    } else if (text === 'slow') { slow = true; chunk('working'); }
     else if (text.startsWith('guard ')) {
       // Like Antigravity: every PreToolUse hook of ~/.gemini/config/hooks.json runs before the command.
       const handler = JSON.parse(readFileSync(process.env.HOME + '/.gemini/config/hooks.json', 'utf8')).coderfleet.PreToolUse[0].hooks[0];
@@ -63,7 +70,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     askTool('in_progress'); askTool('completed');
     chunk('form:' + JSON.stringify(result));
     send({ id: promptId, result: { stopReason: 'end_turn' } });
-  } else if (method === 'session/cancel') send({ id: promptId, result: { stopReason: 'cancelled' } });
+  } else if (method === 'session/cancel') { slow = false; send({ id: promptId, result: { stopReason: 'cancelled' } }); }
   else if (method === 'session/close') send({ id, result: {} });
 }
 `;
@@ -442,22 +449,36 @@ process.stdin.on('end', async () => {
 
 
 // Generic ACP agent for Kimi (`kimi acp`) and Grok (`grok --no-auto-update agent stdio`).
-// It exposes a model selector through `models` (session/set_model) and no modes.
+// It exposes a model selector through `models` (session/set_model) and no modes. As Grok 2.0.9 does, \`grok\` takes
+// \`_x.ai/interject\` while a prompt runs (\`slow\`); after \`slow-late\` the prompt ends first and Grok runs it as a turn of its own.
 export const fakeAcpAgent = `#!/usr/bin/env node
 import { createInterface } from 'node:readline';
 const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\\n');
 const name = process.argv[1].split('/').pop();
-let sessionId = ''; let model = 'base'; let promptId; let resumed = '';
+let sessionId = ''; let model = 'base'; let promptId; let resumed = ''; let running = '';
 const chunk = text => send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
+const queue = runningPromptId => send({ method: '_x.ai/queue/changed', params: { sessionId, entries: [], ...(runningPromptId ? { runningPromptId, runningKind: 'prompt' } : {}) } });
+const end = () => { queue(''); send({ id: promptId, result: { stopReason: 'end_turn', _meta: { promptId: 'p' + promptId } } }); running = ''; };
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params, result } = JSON.parse(line);
   if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } } });
   else if (method === 'session/new') { sessionId = name + '-session'; send({ id, result: { sessionId, models: { currentModelId: 'base', availableModels: [] } } }); }
   else if (method === 'session/resume') { sessionId = resumed = params.sessionId; send({ id, result: { models: { currentModelId: 'base' } } }); }
   else if (method === 'session/set_model') { model = params.modelId; send({ id, result: {} }); }
+  else if (method === '_x.ai/interject' && name === 'grok') {
+    send({ method: '_x.ai/session/interjection', params: { sessionId, text: params.text, interjectionId: params.interjectionId } });
+    if (running === 'slow') { send({ id, result: { status: 'queued' } }); chunk(' heard:' + params.text); end(); }
+    else if (running === 'slow-late') {
+      end();
+      queue('remote-turn-1');
+      send({ id, result: { status: 'queued' } });
+      setTimeout(() => { chunk('late:' + params.text); queue(''); }, 300);
+    } else send({ id, error: { code: -32602, message: 'Invalid params' } });
+  } else if (method === 'session/cancel') { if (running) { running = ''; queue(''); send({ id: promptId, result: { stopReason: 'cancelled' } }); } }
   else if (method === 'session/prompt') {
     promptId = id;
-    if (params.prompt[0].text === 'approve') {
+    if (params.prompt[0].text === 'slow' || params.prompt[0].text === 'slow-late') { running = params.prompt[0].text; queue('p' + id); chunk('working'); }
+    else if (params.prompt[0].text === 'approve') {
       send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'k1', title: 'Shell', rawInput: { command: 'make' }, status: 'pending' } } });
       send({ id: 'ask', method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: 'k1', title: 'Shell', rawInput: { command: 'make' } }, options: [{ kind: 'allow_once', optionId: 'y' }, { kind: 'reject_once', optionId: 'n' }] } });
     } else { chunk(name + ':' + params.prompt[0].text + ':' + model + (resumed ? ':resumed=' + resumed : '')); send({ id, result: { stopReason: 'end_turn' } }); }
