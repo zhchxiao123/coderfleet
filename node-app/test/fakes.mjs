@@ -447,6 +447,26 @@ onTurn(async () => {
     return;
   }
   if (prompt === 'fail') { send({ type: 'turn.failed', error: { message: 'quota exceeded' } }); process.exit(1); }
+  // A question and a held call in the same turn, either first: the hook is run without blocking, as Codex runs it
+  // while its question still waits. The turn ends once the hook has answered.
+  if (prompt === 'ask then push' || prompt === 'push then ask') {
+    const config = hookOverride(args);
+    const start = config.indexOf('command = "') + 'command = "'.length;
+    const hook = JSON.parse('"' + config.slice(start, config.indexOf('", timeout')) + '"');
+    const question = () => send({ type: 'item.completed', item: { id: 'call_q', type: 'agent_message', text: '发到哪个分支？\\n- main\\n- dev', delivery: 'async', questions: [{ title: '发到哪个分支？', options: ['main', 'dev'] }] } });
+    const push = () => {
+      const run = require('node:child_process').spawn('sh', ['-c', hook], { stdio: ['pipe', 'pipe', 'inherit'] });
+      let said = '';
+      run.stdout.on('data', chunk => { said += chunk; });
+      run.on('close', () => {
+        send({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text: said.includes('"deny"') ? 'denied' : 'pushed' } });
+        send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
+      });
+      run.stdin.end(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'git push --force origin main' }, tool_use_id: 'exec-1' }));
+    };
+    if (prompt === 'ask then push') { question(); setTimeout(push, 600); } else { push(); setTimeout(question, 600); }
+    return;
+  }
   if (prompt === 'question') {
     // As Codex 0.173.0 does (recorded): request_user_input_async posts the questions as a message that also carries
     // them apart, and the turn stays on, waiting for a message into it (turn/steer).

@@ -1,0 +1,119 @@
+{
+ "conversation": {
+  "id": "ba39b5551f38",
+  "projectId": "web",
+  "name": "question",
+  "createdAt": "2026-12-05T14:17:54.780Z",
+  "type": "codex",
+  "turn": "you",
+  "says": "要你批准或回答",
+  "account": "codex-a",
+  "forkedFrom": null,
+  "updatedAt": "2026-12-05T14:17:54.824Z",
+  "status": "running",
+  "turns": 1,
+  "attention": true,
+  "job": "",
+  "schedule": "",
+  "lead": false
+ },
+ "waiting": [
+  {
+   "id": "094ff8942452",
+   "origin": "node",
+   "conversationId": "ba39b5551f38",
+   "projectId": "web",
+   "account": "codex-a",
+   "type": "codex",
+   "prompt": "question",
+   "images": [],
+   "auto": false,
+   "requestedModel": "",
+   "createdAt": "2026-12-05T14:17:54.824Z",
+   "status": "running",
+   "answer": "",
+   "tools": [],
+   "blocks": [],
+   "controlReady": true,
+   "capabilities": [
+    "approval",
+    "answer",
+    "interrupt",
+    "message"
+   ],
+   "sessionId": "thread-1",
+   "permission": {
+    "id": "99baa2e02d5e4a79b196ea73c49b4dc9",
+    "title": "需要你回答",
+    "details": "",
+    "allow": true,
+    "toolId": "99baa2e02d5e4a79b196ea73c49b4dc9",
+    "questions": [
+     {
+      "question": "喜欢哪种颜色？（单选）",
+      "header": "",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "红",
+        "description": ""
+       },
+       {
+        "label": "蓝",
+        "description": ""
+       }
+      ]
+     },
+     {
+      "question": "要哪些水果？",
+      "header": "",
+      "multiSelect": false,
+      "options": []
+     }
+    ]
+   }
+  }
+ ],
+ "answered": [
+  {
+   "id": "094ff8942452",
+   "origin": "node",
+   "conversationId": "ba39b5551f38",
+   "projectId": "web",
+   "account": "codex-a",
+   "type": "codex",
+   "prompt": "question",
+   "requestedModel": "",
+   "images": [],
+   "auto": false,
+   "createdAt": "2026-12-05T14:17:54.824Z",
+   "status": "done",
+   "answer": "喜欢哪种颜色？（单选）\n- 红\n- 蓝\n\n要哪些水果？\n\nsteered:喜欢哪种颜色？（单选） → 蓝\n要哪些水果？ → 苹果, 梨",
+   "tools": [],
+   "blocks": [
+    {
+     "kind": "text",
+     "text": "喜欢哪种颜色？（单选）\n- 红\n- 蓝\n\n要哪些水果？"
+    },
+    {
+     "kind": "user",
+     "text": "喜欢哪种颜色？（单选） → 蓝\n要哪些水果？ → 苹果, 梨",
+     "at": "2026-12-05T14:17:55.074Z"
+    },
+    {
+     "kind": "text",
+     "text": "steered:喜欢哪种颜色？（单选） → 蓝\n要哪些水果？ → 苹果, 梨"
+    }
+   ],
+   "sessionId": "thread-1",
+   "finishedAt": "2026-12-05T14:17:55.128Z",
+   "controlReady": true,
+   "capabilities": [
+    "approval",
+    "answer",
+    "interrupt",
+    "message"
+   ]
+  }
+ ]
+}

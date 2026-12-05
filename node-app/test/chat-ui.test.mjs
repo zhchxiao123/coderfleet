@@ -209,3 +209,42 @@ test('an agent\'s questions show once, as one card; what is picked and typed goe
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(JSON.parse(JSON.stringify(sent)), [['POST', 'turns/' + waiting.id + '/permission', { id: waiting.permission.id, answers: { '喜欢哪种颜色？': '蓝', '要哪些水果？': '苹果, 梨, 还要桃子' } }]]);
 });
+
+test('Codex\'s questions on the computer: one card, a question without choices answered in words; answered elsewhere, the card is gone and the turn reads on', async () => {
+  const CF = load();
+  // The same turn of a Codex conversation, waiting and then answered from the other device, as the backend sends it
+  // (written by test/codex.test.mjs); the phone's test draws these records too.
+  const { waiting, answered } = JSON.parse(readFileSync(new URL('../../mobile/test/fixtures/codex_question_card.json', import.meta.url), 'utf8'));
+  const turn = waiting.at(-1);
+  const sent = [];
+  CF.api = async (...args) => { sent.push(args); return {}; };
+  const node = CF.chat.turnNode(turn);
+  const [card, ...more] = node.all('approval');
+  assert.equal(more.length, 0);
+  const questions = card.all('question');
+  assert.deepEqual(questions.map(question => [question.children[0].textContent, question.all('option').map(option => option.textContent)]),
+    [['喜欢哪种颜色？（单选）', ['红', '蓝']], ['要哪些水果？', []]]);
+  for (const question of turn.permission.questions) assert.equal(node.textContent.split(question.question).length - 1, 1, question.question + ' is on the page once');
+  for (const question of questions) question.children.at(-1).value = '';
+  const submit = card.all('approval-actions')[0].children[0];
+  questions[0].all('option').find(option => option.textContent === '蓝').listeners.click[0]({ currentTarget: { blur() {} } });
+  const words = questions[1].children.at(-1);
+  words.value = '苹果, 梨';
+  words.listeners.input[0]();
+  assert.equal(submit.disabled, false);
+  await submit.listeners.click[0]();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  // The very answers test/codex.test.mjs sends through the backend into Codex's running turn.
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [['POST', 'turns/' + turn.id + '/permission', { id: turn.permission.id, answers: { '喜欢哪种颜色？（单选）': '蓝', '要哪些水果？': '苹果, 梨' } }]]);
+
+  // Answered on the phone meanwhile: the next record of the same turn has no card; the questions, the answer (as the
+  // person's own message) and Codex's reply read in that order.
+  const after = answered.at(-1);
+  assert.equal(after.id, turn.id);
+  const done = CF.chat.turnNode(after);
+  assert.equal(done.all('approval').length, 0);
+  const said = done.all('user-msg').map(message => message.textContent);
+  assert.ok(said.some(text => text.includes('喜欢哪种颜色？（单选） → 蓝')), 'the answer stays as a message of the person\'s');
+  const page = done.textContent;
+  assert.ok(page.indexOf('- 红') < page.indexOf('→ 蓝') && page.indexOf('→ 蓝') < page.lastIndexOf('steered:'), 'questions, then the answer, then the reply');
+});
