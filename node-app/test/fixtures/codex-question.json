@@ -1,0 +1,37 @@
+{
+  "note": "Recorded from codex app-server 0.173.0 (default mode): the model called request_user_input_async; the answer went back with turn/steer and the turn completed. Thread and turn IDs are replaced.",
+  "notification": {
+    "method": "item/completed",
+    "params": {
+      "item": {
+        "type": "agentMessage",
+        "moderation": null,
+        "id": "call_008b26e81f39464abfc82a36b956786b",
+        "text": "你喜欢哪种颜色？（单选）\n- 红\n- 蓝\n\n你要哪些水果？（多选，请在文本框中填写所有选中的水果：苹果、香蕉、梨）",
+        "phase": "final_answer",
+        "memoryCitation": null,
+        "delivery": "async",
+        "questions": [
+          {
+            "title": "你喜欢哪种颜色？（单选）",
+            "options": [
+              "红",
+              "蓝"
+            ]
+          },
+          {
+            "title": "你要哪些水果？（多选，请在文本框中填写所有选中的水果：苹果、香蕉、梨）",
+            "options": null
+          }
+        ],
+        "startedAtMs": 1796477501174,
+        "completedAtMs": 1796477501174
+      },
+      "threadId": "recorded-thread",
+      "turnId": "recorded-turn",
+      "contentTokenCount": null,
+      "completedAtMs": 1796477501174
+    },
+    "emittedAtMs": 1796477501179
+  }
+}

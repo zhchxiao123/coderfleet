@@ -382,7 +382,7 @@ const send = event => {
   else if (event.type === 'item.started' || event.type === 'item.completed') {
     const item = event.item;
     out({ method: event.type === 'item.started' ? 'item/started' : 'item/completed', params: { threadId: 'thread', turnId, item: {
-      id: item.id, type: ITEMS[item.type] || item.type, text: item.text, command: item.command, aggregatedOutput: item.aggregated_output, exitCode: item.exit_code, status: item.status,
+      id: item.id, type: ITEMS[item.type] || item.type, text: item.text, delivery: item.delivery ?? null, questions: item.questions ?? null, command: item.command, aggregatedOutput: item.aggregated_output, exitCode: item.exit_code, status: item.status,
     } } });
   } else if (event.type === 'turn.completed') complete('completed');
   else if (event.type === 'turn.failed') complete('failed', event.error);
@@ -447,6 +447,13 @@ onTurn(async () => {
     return;
   }
   if (prompt === 'fail') { send({ type: 'turn.failed', error: { message: 'quota exceeded' } }); process.exit(1); }
+  if (prompt === 'question') {
+    // As Codex 0.173.0 does (recorded): request_user_input_async posts the questions as a message that also carries
+    // them apart, and the turn stays on, waiting for a message into it (turn/steer).
+    send({ type: 'item.completed', item: { id: 'call_q', type: 'agent_message', text: '喜欢哪种颜色？（单选）\\n- 红\\n- 蓝\\n\\n要哪些水果？', delivery: 'async',
+      questions: [{ title: '喜欢哪种颜色？（单选）', options: ['红', '蓝'] }, { title: '要哪些水果？', options: null }] } });
+    return;
+  }
   if (prompt.startsWith('guard ')) {
     // Like Codex: the PreToolUse hook of the config override runs before the shell command, and its answer decides.
     const config = hookOverride(args);
