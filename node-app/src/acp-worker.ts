@@ -74,6 +74,9 @@ export interface FormField {
   readonly other?: string;
 }
 
+/** Antigravity's name for a question's free-form answer: the question's own property, with this after it. */
+const OTHER = '_other';
+
 /**
  * The questions of an ACP form (`elicitation/create`, mode `form`): every property that offers choices is one, and a
  * plain text property is one answered in words. Antigravity pairs each question with `<key>_other` for a free-form
@@ -85,7 +88,7 @@ export function formFields(schema: Json): FormField[] | undefined {
     ? source.enum.filter((item): item is string => typeof item === 'string').map(value => ({ value, label: value, description: '' }))
     : [...list(source.oneOf), ...list(source.anyOf)].filter(item => typeof item.const === 'string')
       .map(item => ({ value: item.const as string, label: str(item.title) || item.const as string, description: str(item.description) }));
-  const text = (key: string): boolean => object(properties[key]).type === 'string' && !choicesOf(object(properties[key])).length;
+  const inWords = (key: string): boolean => object(properties[key]).type === 'string' && !choicesOf(object(properties[key])).length;
   const fields: FormField[] = [];
   const asked = new Set<string>();
   for (const key of Object.keys(properties)) {
@@ -95,12 +98,12 @@ export function formFields(schema: Json): FormField[] | undefined {
     const choices = choicesOf(multiple ? object(property.items) : property);
     if (multiple && !choices.length) return undefined;
     // The free-form answer of the question before it.
-    if (!choices.length && key.endsWith('_other') && key.slice(0, -6) in properties && !text(key.slice(0, -6))) continue;
+    if (!choices.length && key.endsWith(OTHER) && key.slice(0, -OTHER.length) in properties && !inWords(key.slice(0, -OTHER.length))) continue;
     // Answers come back by the question's words, so two questions cannot share them.
     let question = str(property.title) || key;
     for (let copy = 2; asked.has(question); copy += 1) question = (str(property.title) || key) + ' (' + copy + ')';
     asked.add(question);
-    const other = !choices.length ? key : key + '_other' in properties && text(key + '_other') ? key + '_other' : undefined;
+    const other = !choices.length ? key : key + OTHER in properties && inWords(key + OTHER) ? key + OTHER : undefined;
     fields.push({ key, question, multiple, choices, ...(other ? { other } : {}) });
   }
   return fields.length ? fields : undefined;
@@ -108,14 +111,16 @@ export function formFields(schema: Json): FormField[] | undefined {
 
 /**
  * The form's content from a card's answers (question → the picked labels and any words of the person's own, joined
- * with `, ` as every question card sends them). It takes what fits: a question left out, or words where the form
- * has no place for them, stay out of it. An answer cannot be sent twice (its command has one identity), so none is refused.
+ * with `, ` as every question card sends them; the card does not say which part was picked, so words that are a
+ * choice's label count as picking it). It takes what fits: an answer cannot be sent twice (its command has one
+ * identity), so none is refused. `unsent` is each question's words the form has no place for: they do not reach the agent.
  */
-export function formContent(fields: readonly FormField[], answers: Record<string, string>): Json {
+export function formContent(fields: readonly FormField[], answers: Record<string, string>): { content: Json; unsent: Record<string, string> } {
   const content: Json = {};
+  const unsent: Record<string, string> = {};
   for (const field of fields) {
-    const answer = (answers[field.question] ?? '').trim();
-    if (!answer) continue;
+    const answer = answers[field.question] ?? '';
+    if (!answer.trim()) continue;
     const parts = answer.split(', ');
     const picked: string[] = [];
     const words: string[] = [];
@@ -130,10 +135,12 @@ export function formContent(fields: readonly FormField[], answers: Record<string
       if (choice && (field.multiple || !picked.length)) { if (!picked.includes(choice.value)) picked.push(choice.value); index += length; }
       else { words.push(parts[index] as string); index += 1; }
     }
+    const said = words.join(', ').trim();
     if (picked.length) content[field.key] = field.multiple ? picked : picked[0];
-    if (words.length && field.other) content[field.other] = words.join(', ');
+    if (said && field.other) content[field.other] = said;
+    else if (said) unsent[field.question] = said;
   }
-  return content;
+  return { content, unsent };
 }
 
 /**
@@ -416,9 +423,12 @@ export class Turn {
       const answers = object(payload.answers);
       if (!Object.values(answers).every(value => typeof value === 'string')) { this.mailbox.acknowledge(command.id, undefined, 'Answers must be text'); return; }
       const fields = this.permissions[0]?.fields ?? [];
-      const said = fields.filter(field => str(answers[field.question]).trim()).map(field => field.question + ' → ' + str(answers[field.question]).trim());
+      const { content, unsent } = formContent(fields, answers as Record<string, string>);
+      // The call's row says what was answered, and which words the agent's form had no place for.
+      const said = fields.filter(field => str(answers[field.question]).trim()).map(field => field.question + ' → ' + str(answers[field.question]).trim()
+        + (unsent[field.question] ? '（「' + unsent[field.question] + '」没有带给它：这道题只能从选项里选）' : ''));
       if (this.permissions[0]?.toolId && said.length) this.answered.set(this.permissions[0].toolId, said.join('\n'));
-      this.resolvePermission(rpc, 'answered', undefined, formContent(fields, answers as Record<string, string>));
+      this.resolvePermission(rpc, 'answered', undefined, content);
       this.mailbox.acknowledge(command.id);
     } else if (command.kind === 'approval' && this.permissions[0]?.key === payload.tool_call_id && !this.permissions[0]?.fields) {
       const decision = payload.decision;

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { ControlMailbox } from '../dist/control.js';
 import { environment, lastTurn, until } from './helpers.mjs';
 import { fakeAgy } from './fakes.mjs';
@@ -176,11 +178,11 @@ test('a form as Antigravity sends it reads as questions, and the answers fill it
   const fields = formFields(recorded.request.params.requestedSchema);
   assert.deepEqual(fields.map(field => [field.key, field.question, field.multiple, field.choices.map(choice => choice.label), field.other]),
     [['q1', '你喜欢哪种颜色？', false, ['红', '蓝'], 'q1_other'], ['q2', '你要哪些水果？', true, ['苹果', '香蕉', '梨'], 'q2_other']]);
-  assert.deepEqual(formContent(fields, { '你喜欢哪种颜色？': '蓝', '你要哪些水果？': '苹果' }), recorded.reply.content);
+  assert.deepEqual(formContent(fields, { '你喜欢哪种颜色？': '蓝', '你要哪些水果？': '苹果' }), { content: recorded.reply.content, unsent: {} });
   // One pick on a single choice; a second label reads as words of the person's own.
-  assert.deepEqual(formContent(fields, { '你喜欢哪种颜色？': '红, 蓝', '你要哪些水果？': '梨, 梨' }), { q1: '1', q1_other: '蓝', q2: ['3'] });
+  assert.deepEqual(formContent(fields, { '你喜欢哪种颜色？': '红, 蓝', '你要哪些水果？': '梨, 梨' }).content, { q1: '1', q1_other: '蓝', q2: ['3'] });
   // A question left out stays out of the form.
-  assert.deepEqual(formContent(fields, { '你要哪些水果？': '香蕉' }), { q2: ['2'] });
+  assert.deepEqual(formContent(fields, { '你要哪些水果？': '香蕉' }).content, { q2: ['2'] });
 
   // Plain lists of values, a label holding the separator, a question in words, and two questions with the same words.
   const plain = formFields({ type: 'object', properties: {
@@ -188,10 +190,36 @@ test('a form as Antigravity sends it reads as questions, and the answers fill it
     a: { type: 'array', title: 'Same', items: { type: 'string', enum: ['x'] } }, b: { type: 'string', title: 'Same', enum: ['y'] },
   } });
   assert.deepEqual(plain.map(field => [field.question, field.choices.length, field.other]), [['size', 2, undefined], ['Why?', 0, 'note'], ['Same', 1, undefined], ['Same (2)', 1, undefined]]);
-  assert.deepEqual(formContent(plain, { size: 'M, L', 'Why?': 'because, really', Same: 'x', 'Same (2)': 'z' }), { size: 'M, L', note: 'because, really', a: ['x'] });
+  // Words where the form has no place for them do not go, and are said not to have gone.
+  assert.deepEqual(formContent(plain, { size: 'M, L', 'Why?': 'because, really', Same: 'x', 'Same (2)': 'z' }), { content: { size: 'M, L', note: 'because, really', a: ['x'] }, unsent: { 'Same (2)': 'z' } });
+  // A label is matched as it is written, spaces and all.
+  const spaced = formFields({ type: 'object', properties: { pick: { type: 'string', enum: [' padded ', 'plain'] } } });
+  assert.deepEqual(formContent(spaced, { pick: ' padded ' }), { content: { pick: ' padded ' }, unsent: {} });
   // A form a question card cannot ask is not shown as one.
   assert.equal(formFields({ type: 'object', properties: { count: { type: 'integer' } } }), undefined);
   assert.equal(formFields({ type: 'object', properties: {} }), undefined);
+});
+
+test('a question nobody answers in time closes by itself: the agent is told there was no answer and goes on', async () => {
+  // The worker itself, with a deadline of one second (the service's is ten minutes).
+  const root = await mkdtemp(join(tmpdir(), 'coderfleet-question-timeout-'));
+  try {
+    await mkdir(join(root, 'bin'));
+    await writeFile(join(root, 'bin', 'agy'), fakeAgy, { mode: 0o755 });
+    const spec = { task_id: 'slow-1', cwd: root, prompt: 'question', images: [], auto: false, session_id: '', model: '', env_auth: false, agent: 'antigravity',
+      state_path: join(root, 'state.json'), control_directory: join(root, 'control'), control_token: 'a'.repeat(64), permission_timeout: 1 };
+    await writeFile(join(root, 'spec.json'), JSON.stringify(spec));
+    const worker = spawn(process.execPath, [fileURLToPath(new URL('../dist/acp-worker.js', import.meta.url)), '--spec', join(root, 'spec.json'), '--task-marker', 'test'],
+      { env: { ...process.env, HOME: root, PATH: join(root, 'bin') + ':' + process.env.PATH }, stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = '';
+    worker.stdout.on('data', data => { out += data; });
+    const code = await new Promise(resolve => worker.on('exit', resolve));
+    const events = out.trim().split('\n').map(line => JSON.parse(line));
+    assert.equal(code, 0);
+    assert.deepEqual(events.filter(event => /question/.test(event.subtype ?? '')).map(event => [event.subtype, event.status]),
+      [['coderfleet_question_pending', undefined], ['coderfleet_question_closed', 'timed_out']]);
+    assert.ok(events.some(event => event.type === 'assistant' && event.message.content[0].text === 'form:{"action":"cancel"}'));
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test('a project image without agy fails the turn with a plain reason', async () => {
