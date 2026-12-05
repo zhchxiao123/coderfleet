@@ -207,7 +207,7 @@ export async function runCodex(spec: CodexSpec): Promise<number> {
   });
   // Codex's questions wait as a card. It does not wait on the card itself: it stays in the turn (sleeping) until a
   // message comes into it, so the answers go in as one (turn/steer), and so does anything the person types instead.
-  let asked: (CodexAsk & { key: string; timer: NodeJS.Timeout }) | undefined;
+  let asked: (CodexAsk & { key: string; timer: NodeJS.Timeout; written?: boolean }) | undefined;
   type Asked = NonNullable<typeof asked>;
   /** Takes the waiting card off, for the one who settles it: the turn may end before a message into it is confirmed, and must not settle it too. */
   const takeAsk = (): Asked | undefined => {
@@ -219,8 +219,16 @@ export async function runCodex(spec: CodexSpec): Promise<number> {
   const settleAsk = (ask: Asked | undefined, status: 'answered' | 'timed_out' | 'cancelled'): void => {
     if (!ask) return;
     system(spec, 'coderfleet_question_closed', { tool_call_id: ask.key, status });
-    // Once the card is gone the questions stay in the conversation as Codex wrote them: what the answer under them
-    // answers, or, unanswered, what can still be answered in words.
+    writeAsk(ask);
+  };
+  /**
+   * Once the card is gone the questions stay in the conversation as Codex wrote them: what the answer under them
+   * answers, or, unanswered, what can still be answered in words. Written before an answer is sent, so that what
+   * Codex says to it comes after.
+   */
+  const writeAsk = (ask: Asked | undefined): void => {
+    if (!ask || ask.written) return;
+    ask.written = true;
     text('text', ask.text, ask.id);
   };
   const closeAsk = (status: 'timed_out' | 'cancelled'): void => settleAsk(takeAsk(), status);
@@ -262,6 +270,7 @@ export async function runCodex(spec: CodexSpec): Promise<number> {
     }
     // What the person typed is their answer to a card that waits.
     const ask = takeAsk();
+    writeAsk(ask);
     try {
       await server.request('turn/steer', { threadId, expectedTurnId: turnId, input: inputs(spec.cwd, text, images as string[]) });
       settleAsk(ask, 'answered');
@@ -282,6 +291,7 @@ export async function runCodex(spec: CodexSpec): Promise<number> {
     const ask = takeAsk();
     // An answer cannot be sent twice (its command has one identity): one that answers nothing takes the card with it.
     if (!said) { settleAsk(ask, 'cancelled'); mailbox.acknowledge(command.id, undefined, 'Answer the question first'); return; }
+    writeAsk(ask);
     try {
       await server.request('turn/steer', { threadId, expectedTurnId: turnId, input: [{ type: 'text', text: said }] });
       settleAsk(ask, 'answered');
