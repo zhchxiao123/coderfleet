@@ -1,0 +1,72 @@
+{
+  "note": "Recorded from Antigravity 1.5.15 (agy acp) with clientCapabilities.elicitation = { form: {}, url: {} }; the session ID is replaced.",
+  "request": {
+    "jsonrpc": "2.0",
+    "method": "elicitation/create",
+    "params": {
+      "sessionId": "recorded-session",
+      "toolCallId": "call_5110464273715540213",
+      "mode": "form",
+      "message": "The agent has 2 questions.",
+      "requestedSchema": {
+        "type": "object",
+        "properties": {
+          "q1": {
+            "type": "string",
+            "title": "你喜欢哪种颜色？",
+            "oneOf": [
+              {
+                "const": "1",
+                "title": "红"
+              },
+              {
+                "const": "2",
+                "title": "蓝"
+              }
+            ]
+          },
+          "q1_other": {
+            "type": "string",
+            "title": "Other",
+            "description": "Optional free-form answer to: 你喜欢哪种颜色？"
+          },
+          "q2": {
+            "type": "array",
+            "title": "你要哪些水果？",
+            "items": {
+              "anyOf": [
+                {
+                  "const": "1",
+                  "title": "苹果"
+                },
+                {
+                  "const": "2",
+                  "title": "香蕉"
+                },
+                {
+                  "const": "3",
+                  "title": "梨"
+                }
+              ]
+            }
+          },
+          "q2_other": {
+            "type": "string",
+            "title": "Other",
+            "description": "Optional free-form answer to: 你要哪些水果？"
+          }
+        }
+      }
+    },
+    "id": "1"
+  },
+  "reply": {
+    "action": "accept",
+    "content": {
+      "q1": "2",
+      "q2": [
+        "1"
+      ]
+    }
+  }
+}

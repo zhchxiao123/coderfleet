@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -94,6 +94,104 @@ test('Antigravity turns run in the persistent project container and survive a se
     assert.equal(refused.status, 409);
     assert.match(refused.body.error, /not running/);
   } finally { await env.close(); }
+});
+
+test('Antigravity asks its questions as a card, and the answers go back as the form it asked for', async () => {
+  const env = await agyEnvironment();
+  try {
+    const conversation = (await env.post('conversations', { projectId: 'agy' })).body.id;
+    const ask = async (prompt, extra = {}) => {
+      await env.post('conversations/' + conversation + '/turns', { prompt, model: '', ...extra });
+      return until(() => lastTurn(env, conversation), value => value.permission || value.status === 'done', prompt);
+    };
+    const finished = () => until(() => lastTurn(env, conversation), value => value.status === 'done', 'finished turn');
+
+    // The card: each question once, with its options; the call's own row waits with it.
+    let turn = await ask('question');
+    assert.deepEqual(turn.permission.questions.map(question => [question.question, question.multiSelect, question.options.map(option => option.label)]),
+      [['喜欢哪种颜色？', false, ['红', '蓝']], ['要哪些水果？', true, ['苹果', '香蕉', '梨']]]);
+    assert.deepEqual(turn.tools.map(tool => [tool.title, tool.status]), [['Run ask_question', 'waiting']]);
+    assert.equal(turn.answer, '');
+    // The waiting turn as both Apps get it: the desktop's and the phone's card tests draw this very record
+    // (QUESTION_CARD_FIXTURE=1 writes it again after a change to what the backend sends).
+    if (process.env.QUESTION_CARD_FIXTURE) {
+      const listed = (await env.get('conversations')).body.find(item => item.id === conversation);
+      await writeFile(new URL('../../mobile/test/fixtures/question_card.json', import.meta.url),
+        JSON.stringify({ conversation: listed, turns: (await env.get('conversations/' + conversation + '/turns')).body }, null, 1) + '\n');
+    }
+    // An approval decision is not an answer, and another card's answer is not this one's.
+    assert.equal((await env.post('turns/' + turn.id + '/permission', { id: turn.permission.id, decision: 'allow' })).status, 400);
+    assert.equal((await env.post('turns/' + turn.id + '/permission', { id: 'wrong', answers: { '喜欢哪种颜色？': '蓝' } })).status, 409);
+    // Picked options go back by their values; words of the person's own as the question's free-form answer.
+    assert.equal((await env.post('turns/' + turn.id + '/permission', { id: turn.permission.id, answers: { '喜欢哪种颜色？': '蓝', '要哪些水果？': '苹果, 梨, 还要桃子, 多放点' } })).status, 200);
+    // The same card answered again (the other device): gone.
+    assert.equal((await env.post('turns/' + turn.id + '/permission', { id: turn.permission.id, answers: { '喜欢哪种颜色？': '红', '要哪些水果？': '梨' } })).status, 409);
+    turn = await finished();
+    assert.equal(turn.answer, 'form:' + JSON.stringify({ action: 'accept', content: { q1: '2', q2: ['1', '3'], q2_other: '还要桃子, 多放点' } }));
+    // The call's row keeps what was answered: the agent reports nothing back for it.
+    assert.deepEqual(turn.tools.map(tool => [tool.status, tool.outputUnreported]), [['completed', undefined]]);
+    assert.equal((await env.get('turns/' + turn.id + '/tools/' + encodeURIComponent(turn.tools[0].id))).body.output, '喜欢哪种颜色？ → 蓝\n要哪些水果？ → 苹果, 梨, 还要桃子, 多放点');
+    assert.equal(turn.permission, undefined);
+
+    // Only words of the person's own: the free-form answer alone.
+    turn = await ask('question');
+    await env.post('turns/' + turn.id + '/permission', { id: turn.permission.id, answers: { '喜欢哪种颜色？': '绿', '要哪些水果？': '香蕉' } });
+    assert.equal((await finished()).answer, 'form:' + JSON.stringify({ action: 'accept', content: { q1_other: '绿', q2: ['2'] } }));
+
+    // Auto mode approves tools without asking, but a question is still the person's to answer.
+    turn = await ask('question', { auto: true });
+    assert.equal(turn.permission.questions.length, 2);
+    // Stopping the turn takes the card away and tells the agent nobody answered.
+    assert.equal((await env.post('turns/' + turn.id + '/cancel')).status, 200);
+    const stopped = turn.id;
+    turn = await until(async () => (await env.get('conversations/' + conversation + '/turns')).body.find(item => item.id === stopped), value => value.status === 'cancelled', 'stopped turn');
+    assert.equal(turn.permission, undefined);
+
+    // A page to open elsewhere is not a question this App shows: declined, and the turn goes on.
+    turn = await ask('url');
+    assert.equal(turn.permission, undefined);
+    assert.equal(turn.answer, 'form:' + JSON.stringify({ action: 'decline' }));
+  } finally { await env.close(); }
+});
+
+test('an ACP agent this App has not seen ask by form is not told it may: its question stays its own text, answered by the next message', async () => {
+  const env = await agyEnvironment({ bins: { agy: fakeAgy, kimi: fakeAgy }, containers: { 'antigravity-agy': 'running', 'kimi-other': 'running' } });
+  try {
+    const conversation = (await env.post('conversations', { projectId: 'other' })).body.id;
+    await env.post('conversations/' + conversation + '/turns', { prompt: 'question', model: '' });
+    let turn = await until(() => lastTurn(env, conversation), value => value.status === 'done' || value.permission, 'asked in text');
+    // No card, no answer capability; the turn ends on the question and the session is kept for the reply.
+    assert.equal(turn.permission, undefined);
+    assert.deepEqual(turn.capabilities, ['approval', 'interrupt']);
+    assert.match(turn.answer, /喜欢哪种颜色？\n- \[1\] 红/);
+    await env.post('conversations/' + conversation + '/turns', { prompt: '蓝', model: '' });
+    turn = await until(() => lastTurn(env, conversation), value => value.prompt === '蓝' && value.status === 'done', 'reply');
+    assert.equal(turn.answer, 'echo:蓝:base:resumed=native-1');
+  } finally { await env.close(); }
+});
+
+test('a form as Antigravity sends it reads as questions, and the answers fill it', async () => {
+  const { formFields, formContent } = await import('../dist/acp-worker.js');
+  const recorded = JSON.parse(await readFile(new URL('./fixtures/antigravity-elicitation.json', import.meta.url), 'utf8'));
+  const fields = formFields(recorded.request.params.requestedSchema);
+  assert.deepEqual(fields.map(field => [field.key, field.question, field.multiple, field.choices.map(choice => choice.label), field.other]),
+    [['q1', '你喜欢哪种颜色？', false, ['红', '蓝'], 'q1_other'], ['q2', '你要哪些水果？', true, ['苹果', '香蕉', '梨'], 'q2_other']]);
+  assert.deepEqual(formContent(fields, { '你喜欢哪种颜色？': '蓝', '你要哪些水果？': '苹果' }), recorded.reply.content);
+  // One pick on a single choice; a second label reads as words of the person's own.
+  assert.deepEqual(formContent(fields, { '你喜欢哪种颜色？': '红, 蓝', '你要哪些水果？': '梨, 梨' }), { q1: '1', q1_other: '蓝', q2: ['3'] });
+  // A question left out stays out of the form.
+  assert.deepEqual(formContent(fields, { '你要哪些水果？': '香蕉' }), { q2: ['2'] });
+
+  // Plain lists of values, a label holding the separator, a question in words, and two questions with the same words.
+  const plain = formFields({ type: 'object', properties: {
+    size: { type: 'string', enum: ['S', 'M, L'] }, note: { type: 'string', title: 'Why?' },
+    a: { type: 'array', title: 'Same', items: { type: 'string', enum: ['x'] } }, b: { type: 'string', title: 'Same', enum: ['y'] },
+  } });
+  assert.deepEqual(plain.map(field => [field.question, field.choices.length, field.other]), [['size', 2, undefined], ['Why?', 0, 'note'], ['Same', 1, undefined], ['Same (2)', 1, undefined]]);
+  assert.deepEqual(formContent(plain, { size: 'M, L', 'Why?': 'because, really', Same: 'x', 'Same (2)': 'z' }), { size: 'M, L', note: 'because, really', a: ['x'] });
+  // A form a question card cannot ask is not shown as one.
+  assert.equal(formFields({ type: 'object', properties: { count: { type: 'integer' } } }), undefined);
+  assert.equal(formFields({ type: 'object', properties: {} }), undefined);
 });
 
 test('a project image without agy fails the turn with a plain reason', async () => {

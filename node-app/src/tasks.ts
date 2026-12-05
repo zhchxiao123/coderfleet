@@ -209,12 +209,13 @@ export function applyEvent(turn: Turn, event: RecordValue): boolean {
     switch (event.subtype) {
       case 'coderfleet_session':
       case 'coderfleet_acp_session': turn.sessionId = text(event.session_id) || turn.sessionId; return true;
-      case 'coderfleet_question_pending':
-        turn.permission = {
-          id: text(event.tool_call_id), title: '需要你回答', details: '', allow: true, toolId: text(event.tool_call_id),
-          questions: questionsFrom(event.questions),
-        };
+      case 'coderfleet_question_pending': {
+        // Claude asks under the tool call's own ID; an ACP agent names the call apart (`tool_use_id`), and its row waits with the card.
+        const toolId = text(event.tool_use_id) || text(event.tool_call_id);
+        turn.permission = { id: text(event.tool_call_id), title: '需要你回答', details: '', allow: true, toolId, questions: questionsFrom(event.questions) };
+        if (text(event.tool_use_id)) setTool(turn, toolId, 'waiting');
         return true;
+      }
       case 'coderfleet_control_ready':
         turn.controlReady = true;
         turn.capabilities = Array.isArray(event.capabilities) ? event.capabilities.filter((item): item is string => typeof item === 'string') : [];

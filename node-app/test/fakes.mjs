@@ -9,11 +9,21 @@ if (command === '--version') { console.log('1.5.15'); process.exit(0); }
 if (command === 'models') { console.log('flash\\tGemini Flash'); process.exit(0); }
 if (command !== 'acp') process.exit(2);
 const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\\n');
-let sessionId = ''; let model = 'base'; let promptId; let resumed = '';
+let sessionId = ''; let model = 'base'; let promptId; let resumed = ''; let forms = false;
+// ask_question as Antigravity 1.5.15 sends it (recorded): the tool call, then a form when the client takes forms, else the questions as text and the turn ends.
+const QUESTIONS = [{ is_multi_select: false, options: ['红', '蓝'], question: '喜欢哪种颜色？' }, { is_multi_select: true, options: ['苹果', '香蕉', '梨'], question: '要哪些水果？' }];
+const FORM = { type: 'object', properties: {
+  q1: { type: 'string', title: '喜欢哪种颜色？', oneOf: [{ const: '1', title: '红' }, { const: '2', title: '蓝' }] },
+  q1_other: { type: 'string', title: 'Other', description: 'Optional free-form answer to: 喜欢哪种颜色？' },
+  q2: { type: 'array', title: '要哪些水果？', items: { anyOf: [{ const: '1', title: '苹果' }, { const: '2', title: '香蕉' }, { const: '3', title: '梨' }] } },
+  q2_other: { type: 'string', title: 'Other', description: 'Optional free-form answer to: 要哪些水果？' },
+} };
+const askTool = status => send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: status === 'in_progress' ? 'tool_call' : 'tool_call_update', toolCallId: 'q1', name: 'ask_question', status, kind: 'other', title: 'Run ask_question', rawInput: { questions: QUESTIONS } } } });
 const chunk = text => send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
 const options = { configOptions: [{ type: 'select', category: 'mode', id: 'mode', currentValue: 'auto' }, { type: 'select', category: 'model', id: 'model', currentValue: 'base' }] };
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params, result } = JSON.parse(line);
+  if (method === 'initialize') forms = Boolean(params.clientCapabilities?.elicitation?.form && params.clientCapabilities.elicitation.url);
   if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {}, close: {} } } } });
   else if (method === 'session/new') { sessionId = 'native-1'; send({ id, result: { sessionId, ...options } }); }
   else if (method === 'session/resume') { sessionId = resumed = params.sessionId; send({ id, result: options }); }
@@ -24,6 +34,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (text === 'approve') {
       send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Write file', status: 'pending' } } });
       send({ id: 'ask', method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: 't1', title: 'Write file', rawInput: { path: 'a.txt' } }, options: [{ kind: 'allow_once', optionId: 'yes' }, { kind: 'reject_once', optionId: 'no' }] } });
+    } else if (text === 'question' || text === 'url') {
+      askTool('in_progress'); askTool('pending');
+      if (text === 'url') send({ id: 'form', method: 'elicitation/create', params: { sessionId, mode: 'url', elicitationId: 'e1', url: 'https://example.com/login', message: 'Sign in' } });
+      else if (forms) send({ id: 'form', method: 'elicitation/create', params: { sessionId, toolCallId: 'q1', mode: 'form', message: 'The agent has 2 questions.', requestedSchema: FORM } });
+      else { chunk('\\n喜欢哪种颜色？\\n- [1] 红\\n- [2] 蓝\\n'); send({ id, result: { stopReason: 'end_turn' } }); }
     } else if (text === 'slow') chunk('working');
     else if (text.startsWith('guard ')) {
       // Like Antigravity: every PreToolUse hook of ~/.gemini/config/hooks.json runs before the command.
@@ -43,6 +58,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     const allowed = result.outcome.optionId === 'yes';
     send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: allowed ? 'completed' : 'failed' } } });
     chunk(allowed ? 'written' : 'refused');
+    send({ id: promptId, result: { stopReason: 'end_turn' } });
+  } else if (id === 'form') {
+    askTool('in_progress'); askTool('completed');
+    chunk('form:' + JSON.stringify(result));
     send({ id: promptId, result: { stopReason: 'end_turn' } });
   } else if (method === 'session/cancel') send({ id: promptId, result: { stopReason: 'cancelled' } });
   else if (method === 'session/close') send({ id, result: {} });

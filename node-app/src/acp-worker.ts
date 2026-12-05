@@ -38,6 +38,11 @@ export interface AcpAgent {
    * a dispatch did not ask for (tasks.ts AUTO_KEEPS_FIXED_RULES).
    */
   readonly guardHome?: (env: NodeJS.ProcessEnv) => string;
+  /**
+   * The agent asks its questions as ACP forms (`elicitation/create`) when the client takes them: they show as a
+   * question card. Set only for an agent this was recorded with; the others ask in their text.
+   */
+  readonly forms?: boolean;
 }
 
 export const ACP_AGENTS: Readonly<Record<string, AcpAgent>> = {
@@ -46,6 +51,7 @@ export const ACP_AGENTS: Readonly<Record<string, AcpAgent>> = {
     requireDefaultMode: true, envAuth: { variable: 'GEMINI_API_KEY', method: 'gemini-api-key' },
     toolName: toolCall => str(toolCall.name),
     guardHome: env => join(env.HOME || homedir(), '.gemini'),
+    forms: true,
   },
   kimi: { label: 'Kimi Code', command: ['kimi', 'acp'], requireDefaultMode: false },
   grok: {
@@ -60,9 +66,82 @@ const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 
 type Id = number | string;
 export interface WorkerSpec extends BaseSpec { agent?: string }
-/** An approval card: an ACP permission request (`request`), or a call a guard hook holds (`held`). */
+/** One question of a form: the property its answer goes back in, and its choices by the label the card shows. */
+export interface FormField {
+  readonly key: string; readonly question: string; readonly multiple: boolean;
+  readonly choices: readonly { readonly value: string; readonly label: string; readonly description: string }[];
+  /** The property that takes words of the person's own (the field's own, when it has no choices). */
+  readonly other?: string;
+}
+
+/**
+ * The questions of an ACP form (`elicitation/create`, mode `form`): every property that offers choices is one, and a
+ * plain text property is one answered in words. Antigravity pairs each question with `<key>_other` for a free-form
+ * answer. `undefined` when the form holds anything a question card cannot ask (numbers, switches): it is declined.
+ */
+export function formFields(schema: Json): FormField[] | undefined {
+  const properties = object(schema.properties);
+  const choicesOf = (source: Json): FormField['choices'] => Array.isArray(source.enum)
+    ? source.enum.filter((item): item is string => typeof item === 'string').map(value => ({ value, label: value, description: '' }))
+    : [...list(source.oneOf), ...list(source.anyOf)].filter(item => typeof item.const === 'string')
+      .map(item => ({ value: item.const as string, label: str(item.title) || item.const as string, description: str(item.description) }));
+  const text = (key: string): boolean => object(properties[key]).type === 'string' && !choicesOf(object(properties[key])).length;
+  const fields: FormField[] = [];
+  const asked = new Set<string>();
+  for (const key of Object.keys(properties)) {
+    const property = object(properties[key]);
+    const multiple = property.type === 'array';
+    if (!multiple && property.type !== 'string') return undefined;
+    const choices = choicesOf(multiple ? object(property.items) : property);
+    if (multiple && !choices.length) return undefined;
+    // The free-form answer of the question before it.
+    if (!choices.length && key.endsWith('_other') && key.slice(0, -6) in properties && !text(key.slice(0, -6))) continue;
+    // Answers come back by the question's words, so two questions cannot share them.
+    let question = str(property.title) || key;
+    for (let copy = 2; asked.has(question); copy += 1) question = (str(property.title) || key) + ' (' + copy + ')';
+    asked.add(question);
+    const other = !choices.length ? key : key + '_other' in properties && text(key + '_other') ? key + '_other' : undefined;
+    fields.push({ key, question, multiple, choices, ...(other ? { other } : {}) });
+  }
+  return fields.length ? fields : undefined;
+}
+
+/**
+ * The form's content from a card's answers (question → the picked labels and any words of the person's own, joined
+ * with `, ` as every question card sends them). It takes what fits: a question left out, or words where the form
+ * has no place for them, stay out of it. An answer cannot be sent twice (its command has one identity), so none is refused.
+ */
+export function formContent(fields: readonly FormField[], answers: Record<string, string>): Json {
+  const content: Json = {};
+  for (const field of fields) {
+    const answer = (answers[field.question] ?? '').trim();
+    if (!answer) continue;
+    const parts = answer.split(', ');
+    const picked: string[] = [];
+    const words: string[] = [];
+    for (let index = 0; index < parts.length;) {
+      // A label may hold the separator itself: the longest run of parts that is one wins.
+      let length = parts.length - index;
+      let choice: FormField['choices'][number] | undefined;
+      for (; length > 0 && !choice; length -= choice ? 0 : 1) {
+        const label = parts.slice(index, index + length).join(', ');
+        choice = field.choices.find(item => item.label === label);
+      }
+      if (choice && (field.multiple || !picked.length)) { if (!picked.includes(choice.value)) picked.push(choice.value); index += length; }
+      else { words.push(parts[index] as string); index += 1; }
+    }
+    if (picked.length) content[field.key] = field.multiple ? picked : picked[0];
+    if (words.length && field.other) content[field.other] = words.join(', ');
+  }
+  return content;
+}
+
+/**
+ * A card: an ACP permission request (`request`), a call a guard hook holds (`held`), or the agent's questions
+ * (`request` with `fields`), which are answered, not approved.
+ */
 interface Permission {
-  request?: Id; held?: (verdict: Verdict) => void;
+  request?: Id; held?: (verdict: Verdict) => void; fields?: readonly FormField[];
   /** A held call's own deadline (ms): from when its hook arrived, as the CLI's hook timeout counts. */
   until?: number;
   key: string; toolId: string; title: string; details: Json; choices: Partial<Record<'allow_once' | 'reject_once', string>>;
@@ -144,6 +223,8 @@ export class Turn {
   private messageKind = '';
   private readonly chunks: string[] = [];
   private readonly tools = new Map<string, Json>();
+  /** What the person answered, by the tool call that asked: the call itself reports nothing back. */
+  private readonly answered = new Map<string, string>();
   private wake: () => void = () => undefined;
   /** The agent's connection while a run is on: a held call whose hook went away settles through it. */
   private rpc?: Connection;
@@ -194,7 +275,7 @@ export class Turn {
       }
       if ((tool.status === 'completed' || tool.status === 'failed') && !tool._settled) {
         tool._settled = true;
-        const output = toolOutput(tool);
+        const output = toolOutput(tool) ?? this.answered.get(id);
         emit('user', { message: { content: [{
           type: 'tool_result', tool_use_id: id, content: output ?? '', is_error: tool.status === 'failed',
           ...(output === undefined ? { output_unreported: true } : {}),
@@ -213,6 +294,16 @@ export class Turn {
     if (!permission) return;
     this.deadline = permission.until ?? Date.now() + this.spec.permission_timeout * 1000;
     this.flushText();
+    if (permission.fields) {
+      this.system('coderfleet_question_pending', {
+        tool_call_id: permission.key, tool_use_id: permission.toolId, deadline: new Date(this.deadline).toISOString(),
+        questions: permission.fields.map(field => ({
+          question: field.question, header: '', multiSelect: field.multiple,
+          options: field.choices.map(choice => ({ label: choice.label, description: choice.description })),
+        })),
+      });
+      return;
+    }
     this.system('coderfleet_permission_pending', {
       tool_call_id: permission.key, tool_use_id: permission.toolId, tool_name: permission.title, tool_input: permission.details,
       deadline: new Date(this.deadline).toISOString(), decision_only: true,
@@ -222,6 +313,7 @@ export class Turn {
 
   private acceptRequest(rpc: Connection, message: Json): void {
     const request = message.id as Id;
+    if (message.method === 'elicitation/create' && this.agent.forms) { this.acceptForm(rpc, request, object(message.params)); return; }
     if (message.method !== 'session/request_permission') {
       rpc.send({ id: request, error: { code: -32601, message: 'Unsupported client method' } });
       return;
@@ -254,6 +346,19 @@ export class Turn {
   }
 
   /**
+   * The agent's questions (Antigravity's `ask_question`), as a form to fill in: queued with the approvals, so one card
+   * shows at a time and the same deadline and interrupt apply. A person answers them in every mode, auto included.
+   * Anything else an agent may ask this way (a page to open and sign in on) is declined.
+   */
+  private acceptForm(rpc: Connection, request: Id, params: Json): void {
+    if (!this.active || params.sessionId !== this.sessionId || this.cancelled) { rpc.send({ id: request, result: { action: 'cancel' } }); return; }
+    const fields = params.mode === 'form' ? formFields(object(params.requestedSchema)) : undefined;
+    if (!fields) { rpc.send({ id: request, result: { action: 'decline' } }); return; }
+    this.permissions.push({ request, fields, key: randomUUID().replaceAll('-', ''), toolId: str(params.toolCallId), title: str(params.message), details: {}, choices: {} });
+    if (this.permissions.length === 1) this.showPermission();
+  }
+
+  /**
    * A call the agent's guard hook holds for the person (guard.ts): queued with the agent's own approval requests, so
    * only one card shows at a time and the same deadline and interrupt apply.
    */
@@ -274,9 +379,16 @@ export class Turn {
     if (this.permissions.length === 1) this.showPermission();
   });
 
-  private resolvePermission(rpc: Connection, status: string, choice?: string): void {
+  private resolvePermission(rpc: Connection, status: string, choice?: string, content?: Json): void {
     const permission = this.permissions.shift();
     if (!permission) return;
+    if (permission.fields) {
+      // Unanswered (timed out, the turn stopped): the agent goes on without an answer.
+      rpc.send({ id: permission.request, result: content ? { action: 'accept', content } : { action: 'cancel' } });
+      this.system('coderfleet_question_closed', { tool_call_id: permission.key, status });
+      if (!this.cancelled) this.showPermission();
+      return;
+    }
     if (permission.held) {
       permission.held({ allow: choice === 'allow', message: status === 'timed_out' ? '等确认超时了' : status === 'denied' ? '用户拒绝了' : 'The turn was interrupted' });
     } else rpc.send({ id: permission.request, result: { outcome: choice ? { outcome: 'selected', optionId: choice } : { outcome: 'cancelled' } } });
@@ -300,7 +412,15 @@ export class Turn {
     else if (command.kind === 'interrupt' && !this.cancelled) {
       this.interrupt(rpc);
       this.mailbox.acknowledge(command.id, { interrupted: true });
-    } else if (command.kind === 'approval' && this.permissions[0]?.key === payload.tool_call_id) {
+    } else if (command.kind === 'answer' && this.permissions[0]?.fields && this.permissions[0]?.key === payload.tool_call_id) {
+      const answers = object(payload.answers);
+      if (!Object.values(answers).every(value => typeof value === 'string')) { this.mailbox.acknowledge(command.id, undefined, 'Answers must be text'); return; }
+      const fields = this.permissions[0]?.fields ?? [];
+      const said = fields.filter(field => str(answers[field.question]).trim()).map(field => field.question + ' → ' + str(answers[field.question]).trim());
+      if (this.permissions[0]?.toolId && said.length) this.answered.set(this.permissions[0].toolId, said.join('\n'));
+      this.resolvePermission(rpc, 'answered', undefined, formContent(fields, answers as Record<string, string>));
+      this.mailbox.acknowledge(command.id);
+    } else if (command.kind === 'approval' && this.permissions[0]?.key === payload.tool_call_id && !this.permissions[0]?.fields) {
       const decision = payload.decision;
       if ((decision !== 'allow' && decision !== 'deny') || 'updated_input' in payload || payload.message) {
         this.mailbox.acknowledge(command.id, undefined, 'ACP approval accepts only an allow or deny decision');
@@ -384,7 +504,8 @@ export class Turn {
     this.rpc = rpc;
     this.mailbox.publish('starting');
     const initialized = await rpc.request('initialize', {
-      protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'coderfleet', version: '1' },
+      // Forms and pages both: told of forms alone, Antigravity 1.5.15 leaves its question waiting and never sends it.
+      protocolVersion: 1, clientCapabilities: this.agent.forms ? { elicitation: { form: {}, url: {} } } : {}, clientInfo: { name: 'coderfleet', version: '1' },
     });
     if (initialized.protocolVersion !== 1) throw new AcpError(this.agent.label + ' negotiated an unsupported ACP version');
     const capabilities = object(object(initialized.agentCapabilities).sessionCapabilities);
@@ -425,7 +546,7 @@ export class Turn {
       await this.configureModel(rpc, session);
       this.active = true;
       this.mailbox.publish('accepting');
-      this.system('coderfleet_control_ready', { capabilities: ['approval', 'interrupt'], permission_mode: this.spec.auto ? 'auto' : 'default' });
+      this.system('coderfleet_control_ready', { capabilities: ['approval', ...(this.agent.forms ? ['answer'] : []), 'interrupt'], permission_mode: this.spec.auto ? 'auto' : 'default' });
       const stop = { done: false };
       const prompt = rpc.request('session/prompt', { sessionId: this.sessionId, prompt: content }, null);
       const control = this.control(rpc, stop);
@@ -440,7 +561,7 @@ export class Turn {
         prompt.catch(() => undefined);
         await control.catch(() => undefined);
         this.flushText();
-        for (const permission of this.permissions) this.system('coderfleet_permission_closed', { tool_call_id: permission.key, status: 'cancelled' });
+        for (const permission of this.permissions) this.system(permission.fields ? 'coderfleet_question_closed' : 'coderfleet_permission_closed', { tool_call_id: permission.key, status: 'cancelled' });
         this.permissions.length = 0;
       }
       const reason = result.stopReason;

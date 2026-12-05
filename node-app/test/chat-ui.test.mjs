@@ -172,3 +172,40 @@ test('every time reads on the workspace\'s clock: 定时\'s near times and calen
   assert.equal(newYork.zonedParts(''), null);
   assert.equal(newYork.timeZone.current(), 'America/New_York');
 });
+
+test('an agent\'s questions show once, as one card; what is picked and typed goes back by each question\'s words', async () => {
+  const CF = load();
+  // The waiting turn of an Antigravity conversation as the backend sends it (written by test/antigravity.test.mjs); the phone's test draws the same record.
+  const { turns } = JSON.parse(readFileSync(new URL('../../mobile/test/fixtures/question_card.json', import.meta.url), 'utf8'));
+  const waiting = turns.at(-1);
+  const sent = [];
+  CF.api = async (...args) => { sent.push(args); return {}; };
+  const node = CF.chat.turnNode(waiting);
+  const [card, ...more] = node.all('approval');
+  assert.equal(more.length, 0);
+  assert.match(card.textContent, /需要你回答/);
+  const questions = card.all('question');
+  assert.deepEqual(questions.map(question => [question.children[0].textContent, question.all('option').map(option => option.textContent)]),
+    [['喜欢哪种颜色？', ['红', '蓝']], ['要哪些水果？', ['苹果', '香蕉', '梨']]]);
+  // Each question is on the page once: on the card, not again in the answer or on the call's own row.
+  for (const question of waiting.permission.questions) assert.equal(node.textContent.split(question.question).length - 1, 1, question.question);
+  const submit = card.all('approval-actions')[0].children[0];
+  const click = element => element.listeners.click[0]({ currentTarget: { blur() {} } });
+  // An empty box, as a browser's is.
+  for (const question of questions) question.children.at(-1).value = '';
+  const pick = (question, label) => click(questions[question].all('option').find(option => option.textContent === label));
+  // (The test's DOM keeps what the card was built with as an attribute, and what it set later as a property.)
+  const disabled = () => submit.disabled ?? 'disabled' in submit.attributes;
+  assert.equal(disabled(), true);
+  // One of a single choice (the later pick replaces the earlier), several of the other, and words of the person's own.
+  pick(0, '红'); pick(0, '蓝');
+  assert.equal(disabled(), true, 'every question needs an answer');
+  pick(1, '苹果'); pick(1, '梨');
+  const other = questions[1].children.at(-1);
+  other.value = ' 还要桃子 ';
+  other.listeners.input[0]();
+  assert.equal(disabled(), false);
+  await submit.listeners.click[0]();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [['POST', 'turns/' + waiting.id + '/permission', { id: waiting.permission.id, answers: { '喜欢哪种颜色？': '蓝', '要哪些水果？': '苹果, 梨, 还要桃子' } }]]);
+});

@@ -1,0 +1,102 @@
+{
+ "conversation": {
+  "id": "8ccf3b5939fc",
+  "projectId": "agy",
+  "name": "question",
+  "createdAt": "2026-12-05T04:37:35.553Z",
+  "type": "antigravity",
+  "turn": "you",
+  "says": "要你批准或回答",
+  "account": "google-a",
+  "forkedFrom": null,
+  "updatedAt": "2026-12-05T04:37:35.597Z",
+  "status": "running",
+  "turns": 1,
+  "attention": true,
+  "job": "",
+  "schedule": "",
+  "lead": false
+ },
+ "turns": [
+  {
+   "id": "a29c52c25f40",
+   "origin": "node",
+   "conversationId": "8ccf3b5939fc",
+   "projectId": "agy",
+   "account": "google-a",
+   "type": "antigravity",
+   "prompt": "question",
+   "images": [],
+   "auto": false,
+   "requestedModel": "",
+   "createdAt": "2026-12-05T04:37:35.597Z",
+   "status": "running",
+   "answer": "",
+   "tools": [
+    {
+     "id": "q1",
+     "title": "Run ask_question",
+     "status": "waiting",
+     "detail": "",
+     "hasDetail": true
+    }
+   ],
+   "blocks": [
+    {
+     "kind": "tool",
+     "id": "q1"
+    }
+   ],
+   "controlReady": true,
+   "sessionId": "native-1",
+   "capabilities": [
+    "approval",
+    "answer",
+    "interrupt"
+   ],
+   "permission": {
+    "id": "2c75153616c348ee90b9cb82682b286a",
+    "title": "需要你回答",
+    "details": "",
+    "allow": true,
+    "toolId": "q1",
+    "questions": [
+     {
+      "question": "喜欢哪种颜色？",
+      "header": "",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "红",
+        "description": ""
+       },
+       {
+        "label": "蓝",
+        "description": ""
+       }
+      ]
+     },
+     {
+      "question": "要哪些水果？",
+      "header": "",
+      "multiSelect": true,
+      "options": [
+       {
+        "label": "苹果",
+        "description": ""
+       },
+       {
+        "label": "香蕉",
+        "description": ""
+       },
+       {
+        "label": "梨",
+        "description": ""
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}
