@@ -2437,7 +2437,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   usageTimer.unref();
   setTimeout(pollUsage, 2_000).unref();
   updates.start();
-  server.once('close', () => { clearInterval(timer); clearInterval(usageTimer); updates.stop(); searchIndex.close(); });
+  server.once('close', () => { clearInterval(timer); clearInterval(usageTimer); updates.stop(); searchIndex.close(); terminals.shutdown(); });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(config.port, config.host, () => {
