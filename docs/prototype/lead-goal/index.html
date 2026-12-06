@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>原型：领航盯目标到结果</title>
+<!-- 交互原型，全部是内嵌的假数据：不连后端、不发任何网络请求、不执行任何命令。说明见 docs/plans/lead-goal-to-result.md -->
+<style>
+:root {
+  color-scheme: light;
+  --canvas: #fff; --sidebar: #f7f8fa; --surface-2: #f6f7f9; --fill: rgba(38,49,72,.055); --hover: rgba(38,49,72,.06);
+  --line: rgba(20,28,45,.08); --line-strong: rgba(20,28,45,.14);
+  --text: #141820; --text-2: #4f5666; --text-3: #8a91a0; --ink: #141820;
+  --accent: #4a63e7; --accent-soft: rgba(74,99,231,.1);
+  --green: #1f9d55; --green-soft: rgba(31,157,85,.12); --amber: #b45309; --amber-soft: rgba(217,119,6,.12);
+  --red: #d13438; --red-soft: rgba(229,72,77,.09);
+  --shadow-card: 0 0 0 .5px rgba(20,28,45,.07), 0 1px 3px rgba(20,28,45,.05);
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { font: 14px/1.55 var(--font); color: var(--text); background: #e9ebf0; }
+button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; padding: 0; }
+button:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+h1, h2, h3, p { margin: 0; }
+code, pre { font-family: var(--mono); font-size: 12px; }
+pre { margin: 6px 0 0; padding: 8px 10px; background: var(--surface-2); border-radius: 8px; white-space: pre-wrap; word-break: break-all; color: var(--text-2); }
+
+/* 演示条：不是产品的一部分 */
+#demo { position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+  padding: 8px 14px; background: #1b1f2a; color: #e8eaf0; font-size: 13px; }
+#demo b { font-weight: 600; color: #fff; }
+#demo .hint { flex: 1; min-width: 180px; color: #c9cfdd; }
+#demo button { padding: 5px 11px; border-radius: 7px; background: rgba(255,255,255,.1); color: #fff; white-space: nowrap; }
+#demo button:hover { background: rgba(255,255,255,.18); }
+#demo button.on { background: #fff; color: #1b1f2a; }
+#demo button.go { background: var(--accent); }
+#demo button[disabled] { opacity: .4; cursor: default; }
+@media (max-width: 700px) { #demo { gap: 6px; padding: 6px 10px; font-size: 12px; } #demo > b { display: none; } #demo .hint { order: -1; flex-basis: 100%; } #demo button { padding: 4px 9px; } }
+#demo .seg { display: inline-flex; gap: 2px; padding: 2px; background: rgba(255,255,255,.08); border-radius: 9px; }
+
+#stage { height: 100%; padding-bottom: var(--demo, 46px); display: flex; justify-content: center; }
+.app { background: var(--canvas); display: flex; min-height: 0; width: 100%; height: 100%; overflow: hidden; }
+
+/* 桌面 */
+.rail { width: 60px; flex: none; background: var(--sidebar); border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 0; }
+.rail button { width: 40px; height: 40px; border-radius: 10px; font-size: 12px; color: var(--text-2); position: relative; }
+.rail button.cur { background: var(--fill); color: var(--text); font-weight: 600; }
+.rail .badge { position: absolute; top: -2px; right: -2px; min-width: 16px; height: 16px; border-radius: 8px; background: var(--red); color: #fff; font-size: 10px; line-height: 16px; padding: 0 4px; }
+.col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.thread-col { flex: 1; border-right: 1px solid var(--line); }
+.goal-col { width: 460px; flex: none; background: #fbfbfc; }
+.head { display: flex; align-items: center; gap: 8px; padding: 12px 18px; border-bottom: 1px solid var(--line); min-height: 52px; }
+.head h1 { font-size: 15px; font-weight: 650; }
+.head small { color: var(--text-3); }
+.spacer { flex: 1; }
+.scroll { flex: 1; overflow: auto; padding: 16px 18px 24px; min-height: 0; }
+.thread { max-width: 680px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+
+/* 手机 */
+body.phone #stage { align-items: center; padding-top: 12px; }
+body.phone .app { width: 390px; max-width: 100%; height: min(800px, 100%); border-radius: 28px; box-shadow: 0 20px 60px rgba(20,28,45,.25); flex-direction: column; }
+body.phone .rail { display: none; }
+body.phone .thread-col, body.phone .goal-col { width: auto; flex: 1; border: 0; }
+body.phone .col.hide { display: none; }
+body.phone .scroll { padding: 12px 12px 20px; }
+.tabs { display: none; }
+body.phone .tabs { display: flex; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--canvas); }
+.tabs button { flex: 1; padding: 7px 0; border-radius: 9px; color: var(--text-2); font-weight: 550; }
+.tabs button.cur { background: var(--fill); color: var(--text); }
+.tabs .n { display: inline-block; min-width: 17px; height: 17px; line-height: 17px; border-radius: 9px; background: var(--red); color: #fff; font-size: 11px; margin-left: 4px; padding: 0 5px; }
+@media (max-width: 520px) { body.phone #stage { padding-top: 0; } body.phone .app { border-radius: 0; height: 100%; box-shadow: none; } }
+
+/* 线程 */
+.msg { padding: 9px 13px; border-radius: 14px; max-width: 88%; }
+.msg.user { align-self: flex-end; background: var(--ink); color: #fff; }
+.msg.lead { align-self: flex-start; background: var(--surface-2); }
+.line { color: var(--text-2); font-size: 13px; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.line .dot { width: 6px; height: 6px; border-radius: 3px; background: var(--text-3); flex: none; transform: translateY(-2px); }
+.line.did .dot { background: var(--green); } .line.note .dot { background: var(--amber); } .line.you .dot { background: var(--ink); }
+.line time { color: var(--text-3); font-size: 12px; }
+.link { color: var(--accent); font-size: 13px; } .link:hover { text-decoration: underline; }
+.why { flex-basis: 100%; margin-left: 12px; padding: 6px 10px; border-left: 2px solid var(--line-strong); color: var(--text-2); font-size: 12.5px; }
+.why ol { margin: 0; padding-left: 18px; }
+.composer { border-top: 1px solid var(--line); padding: 10px 14px; display: flex; gap: 8px; align-items: flex-end; }
+.composer textarea { flex: 1; resize: none; border: 1px solid var(--line-strong); border-radius: 12px; padding: 9px 12px; font: inherit; min-height: 42px; }
+.btn { padding: 7px 13px; border-radius: 9px; background: var(--fill); font-weight: 550; white-space: nowrap; }
+.btn:hover { background: var(--hover); filter: brightness(.96); }
+.btn.ink { background: var(--ink); color: #fff; } .btn.ink:hover { filter: brightness(1.25); }
+.btn.sm { padding: 3px 9px; font-size: 12.5px; font-weight: 500; }
+.btn[disabled] { opacity: .45; cursor: default; }
+
+/* 卡片 */
+.card { scroll-margin-top: 12px; background: var(--canvas); border-radius: 14px; box-shadow: var(--shadow-card); padding: 13px 14px; display: flex; flex-direction: column; gap: 9px; }
+.card.hot { box-shadow: 0 0 0 1.5px var(--amber), var(--shadow-card); }
+.card.fixed { box-shadow: 0 0 0 1.5px var(--red), var(--shadow-card); }
+.card h3 { font-size: 14.5px; font-weight: 650; }
+.kicker { font-size: 12px; color: var(--text-3); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.lean { background: var(--accent-soft); border-radius: 9px; padding: 7px 10px; font-size: 13px; }
+.lean.none { background: var(--red-soft); }
+.acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.fine { font-size: 12px; color: var(--text-3); }
+.sect { font-size: 12px; font-weight: 650; color: var(--text-2); margin-top: 2px; }
+ul.plain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+ul.plain li { display: flex; gap: 7px; align-items: baseline; font-size: 13px; }
+.chip { display: inline-block; padding: 0 7px; border-radius: 6px; font-size: 11.5px; line-height: 19px; background: var(--fill); color: var(--text-2); white-space: nowrap; flex: none; }
+.chip.ok { background: var(--green-soft); color: var(--green); } .chip.wait { background: var(--amber-soft); color: var(--amber); }
+.chip.red { background: var(--red-soft); color: var(--red); } .chip.blue { background: var(--accent-soft); color: var(--accent); }
+.chip.ink { background: var(--ink); color: #fff; }
+.tag { font-style: normal; font-size: 10.5px; padding: 0 5px; border-radius: 4px; line-height: 16px; vertical-align: 1px; white-space: nowrap; }
+.tag.now { background: #e6f4ea; color: #1a7f43; } .tag.new { background: #efe9ff; color: #6a45c2; }
+body.notags .tag { display: none; }
+label.tick { display: flex; gap: 7px; align-items: baseline; font-size: 13px; cursor: pointer; }
+label.tick input { transform: translateY(1px); }
+
+/* 目标面板 */
+.goal-top { padding: 14px 18px 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; background: var(--canvas); }
+body.phone .goal-top { padding: 12px; }
+.goal-top h2 { font-size: 15px; font-weight: 650; }
+.bar { height: 6px; border-radius: 3px; background: var(--fill); overflow: hidden; display: flex; }
+.bar i { display: block; height: 100%; background: var(--green); } .bar i.w { background: #f0b45c; }
+.pile { display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px; }
+.pile > h3 { font-size: 13px; font-weight: 650; display: flex; gap: 6px; align-items: center; }
+.pile > h3 .n { color: var(--text-3); font-weight: 500; }
+.empty { color: var(--text-3); font-size: 13px; padding: 2px 0; }
+.row { background: var(--canvas); border-radius: 11px; box-shadow: var(--shadow-card); padding: 9px 12px; display: flex; flex-direction: column; gap: 5px; }
+.row .t { display: flex; gap: 7px; align-items: baseline; flex-wrap: wrap; }
+.row .t b { font-weight: 600; }
+.row .s { color: var(--text-2); font-size: 12.5px; }
+.banner { background: var(--amber-soft); color: var(--amber); border-radius: 9px; padding: 7px 10px; font-size: 13px; }
+.sum { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.sum div { background: var(--surface-2); border-radius: 10px; padding: 8px 10px; }
+.sum b { display: block; font-size: 19px; }
+.sum span { font-size: 12px; color: var(--text-2); }
+
+/* 浮层 */
+#modal { position: fixed; inset: 0; background: rgba(15,18,26,.45); z-index: 40; display: none; align-items: center; justify-content: center; padding: 16px 16px calc(var(--demo, 46px) + 14px); }
+#modal.on { display: flex; }
+#modal .sheet { background: var(--canvas); border-radius: 16px; width: min(560px, 100%); max-height: 100%; overflow: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
+#toast { position: fixed; left: 50%; bottom: calc(var(--demo, 46px) + 14px); transform: translateX(-50%); background: #1b1f2a; color: #fff; padding: 8px 14px; border-radius: 10px; font-size: 13px; z-index: 60; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; }
+#toast.on { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="modal" role="dialog" aria-modal="true"></div>
+<div id="toast" role="status"></div>
+<div id="demo" aria-label="演示条，不是产品的一部分"></div>
+
+<script>
+'use strict';
+// ───────────────────────── 假数据 ─────────────────────────
+const GOAL = '这周让 CoderFleet 的 App 更新提醒可用';
+const SPEC = 'cf/spec-7c1e';
+const CLOCK = ['周一 09:10', '周一 09:12', '周一 09:20', '周一 15:40', '周一 16:05', '周三 11:30', '周三 11:42', '周三 17:15', '周三 17:20', '周四 10:00', '周四 10:20'];
+const TICKETS = [
+  { id: 'T1', title: '后端：查有没有新版本（只写一处规则）', dep: [], who: 'claude-main' },
+  { id: 'T2', title: '两端共用的版本比较用例', dep: [], who: 'codex-1' },
+  { id: 'T3', title: '桌面：侧栏和通用页的提示', dep: ['T1'], who: 'claude-main' },
+  { id: 'T4', title: '手机：对话列表上方提示 + 版本不一致提示', dep: ['T1', 'T2'], who: 'claude-2' },
+  { id: 'T5', title: '双端验收：同一份清单，桌面、手机各过一遍', dep: ['T3', 'T4'], who: 'codex-1' },
+];
+// 验收标准：端、谁验的、证据。kind: review 复审跑过 / lead 领航重跑 / you 你看过 / self 执行者自报 / hands 等你动手
+const CRITERIA = [
+  { id: 'C1', side: '两端', text: '版本比较只有一处规则，桌面和手机用同一份用例', from: 2, kind: 'review', by: '复审（codex-1，没写这段代码）',
+    cmd: 'node --test test/updates.test.mjs\nflutter test test/updates_test.dart', out: 'tests 18 · pass 18 · fail 0\n00:04 +9: All tests passed!' },
+  { id: 'C2', side: '桌面', text: '有新版本时，侧栏和「通用」页有提示，点开是发布页', from: 5, kind: 'lead', by: '白名单里的只读命令',
+    cmd: 'node --test test/chat-ui.test.mjs', out: 'tests 41 · pass 41 · fail 0（含「侧栏提示新版本」「通用页显示当前与最新」）' },
+  { id: 'C3', side: '手机', text: '对话列表上方提示新版本', from: 5, kind: 'review', by: '复审（codex-1）',
+    cmd: 'flutter test test/updates_test.dart', out: '00:06 +14: All tests passed!' },
+  { id: 'C4', side: '两端', text: '手机和电脑版本不一致时，手机上说一声', from: 5, kind: 'review', by: '复审（codex-1）',
+    cmd: 'flutter test test/updates_test.dart --name 不一致', out: '00:02 +3: All tests passed!' },
+  { id: 'C5', side: '两端', text: '查不到（断网、被限流）时说「没查到」，不装作没有新版本', from: 9, kind: 'lead', by: '白名单里的只读命令',
+    cmd: 'node --test test/updates.test.mjs', out: 'tests 21 · pass 21 · fail 0（含「没查到时保留上次结果并标出」）' },
+  { id: 'C6', side: '桌面', text: '装好的桌面 App 里能看到提示（不是只在测试里）', from: 9, kind: 'self', by: 'T5 的执行者自己说的',
+    cmd: '（没有可重跑的命令）', out: '执行者交回时写：「已在本机构建的 App 里看到侧栏提示」，附了一张它自己截的图。没有第二个人或命令复核过。' },
+  { id: 'C7', side: '手机', text: 'iPhone 真机上能看到提示', from: 9, kind: 'hands', by: '只有你能做',
+    cmd: '（要一台真机）', out: '容器里没有真机。测试包已经出好，装上打开对话列表看一眼即可。' },
+];
+const KIND = { review: ['已验证', 'ok', '复审跑过'], lead: ['已验证', 'ok', '领航重跑过'], you: ['已验证', 'ok', '你看过'], self: ['待验证', 'wait', '执行者自报'], hands: ['待验证', 'wait', '等你动手'] };
+const FIXED = ['删掉整个目录或清掉没提交的文件', '强推、删远端分支、推主分支', '推 tag、发布', '跑部署或发布脚本', '把下载的脚本直接交给 shell', '读写密钥文件'];
+
+// ───────────────────────── 状态 ─────────────────────────
+const fresh = () => ({ beat: 0, paused: false, held: false, manual: {}, thread: [], open: {}, tab: 'thread',
+  plan: { c: CRITERIA.map(() => true) }, d1: '', a1: '', a2: '', seen: {}, final: '', asked: 0, amended: false, modal: '' });
+let S = fresh();
+const params = new URLSearchParams(location.search);
+let layout = params.get('layout') || (innerWidth < 700 ? 'phone' : 'desktop');
+let tags = params.get('tags') !== '0';
+
+const esc = text => String(text).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const now = () => CLOCK[S.beat];
+const say = (kind, text, extra = {}) => S.thread.push({ id: 'L' + (S.thread.length + 1), kind, text, at: now(), ...extra });
+const NOW = '<i class="tag now" title="现在的 CoderFleet 已经有">现有</i>';
+const KEEP = '<i class="tag now" title="沿用领航现在汇报时的三堆分法；把同一个目标的事归到一处是提议">沿用</i>';
+const NEW = '<i class="tag new" title="这次提议新增，还没做">提议</i>';
+
+// 每一拍里各张任务的状态。todo 待开始 / run 在做 / stuck 卡住了 / wait 等你 / done 结束
+function tickets() {
+  const b = S.beat;
+  const state = id => {
+    if (b < 2) return 'none';
+    if (b === 2) return (id === 'T1' || id === 'T2') ? (S.held ? 'done' : 'run') : 'todo';
+    if (b <= 4) return id === 'T1' || id === 'T2' ? 'done' : id === 'T3' ? 'run' : id === 'T4' ? 'stuck' : 'todo';
+    if (b <= 8) return id === 'T5' ? (b === 5 || b === 7 ? 'wait' : 'run') : 'done';
+    if (b === 9) return id === 'T5' ? 'wait' : 'done';
+    return 'done';
+  };
+  const says = { T3: b === 3 ? '除了「默认开还是关」那一处，其余在做' : '按你定的默认值收尾', T4: b === 3 ? '容器里没有 Flutter，测试跑不起来' : '换到有 Flutter 的账号再试（第 2 次）',
+    T5: b === 5 ? '停在一条要你批的命令上' : b === 7 ? '又停在一条要你批的命令上' : b === 9 ? '交回了，等你收' : '按清单逐条过' };
+  return TICKETS.map(item => ({ ...item, who: item.id === 'T4' && b >= 5 ? 'claude-mac' : item.who, state: state(item.id), says: says[item.id] || '' }));
+}
+const criteria = () => CRITERIA.map((item, index) => ({ ...item, on: S.plan.c[index], shown: S.beat >= item.from, kind: S.seen[item.id] ? 'you' : item.kind, by: S.seen[item.id] ? '你（' + S.seen[item.id] + '）' : item.by }))
+  .filter(item => item.on);
+const decisions = () => [S.beat === 3 && 'D1', S.beat === 5 && 'A1', S.beat === 7 && 'A2', S.beat === 9 && 'FINAL'].filter(Boolean);
+
+// ───────────────────────── 动作 ─────────────────────────
+const ACT = {
+  send() {
+    const box = document.querySelector('#composer');
+    const text = (box && box.value.trim()) || GOAL;
+    if (S.beat > 0) { say('user', text); say('lead', '（原型只演示一条目标；这句话在真的 App 里照常交给领航。）'); return; }
+    say('user', text); S.beat = 1; render.focus = 'PLAN';
+    say('lead', '我先把它理成一份能验收的计划。你点头之前我不动手：不建任务、不派活。');
+  },
+  planToggle(index) { S.plan.c[index] = !S.plan.c[index]; },
+  planOk() {
+    S.asked += 1; S.beat = 2;
+    say('you', '你确认了计划' + (S.plan.c.every(Boolean) ? '' : '（去掉了 ' + S.plan.c.filter(on => !on).length + ' 条验收标准）'));
+    say('did', '已在任务面板建好：规格 1 份 + 任务 5 张，并打开了它的「自动往下做」', { link: ['board', '打开任务面板'], why: ['用的是任务面板现有的规格、子任务、依赖（T3 等 T1；T4 等 T1、T2；T5 等 T3、T4）', '没有新建别的清单：这里看到的每一行都是面板上的任务'] });
+    say('did', '已派出 T1 → claude-main，T2 → codex-1（打法：做功能；同时最多 2 张）', { why: ['T1、T2 没有被别的任务挡着', '难度：一般；按「派活选模型」的规矩挑的账号'] });
+  },
+  planNo() { S = fresh(); toast('目标撤回了：什么都没建'); },
+  pause() {
+    S.paused = !S.paused;
+    if (S.paused) say('you', '你暂停了这个目标：在跑的做完这一轮就停，不再派新的；已经出的卡片照常等你');
+    else { say('you', '你让领航接着推'); if (S.held) { S.held = false; step3(); } }
+  },
+  manual(id) {
+    S.manual[id] = !S.manual[id];
+    say('you', S.manual[id] ? id + ' 你自己来：领航不再替你回它的话、不替你批它的操作，它停下来直接找你' : id + ' 交还领航');
+  },
+  ff() {
+    const waits = decisions();
+    if (S.beat === 0) return toast('先在下面发出目标');
+    if (S.beat === 1) return toast('计划等你确认：领航没点头不动手');
+    if (waits.length) return toast({ D1: '「默认开还是关」还等你定。T3 不受影响的部分已经做完，停在这一处', A1: 'T5 停在那条要你批的命令上：领航不会替你批', A2: 'T5 又停在一条要你批的命令上', FINAL: '整份成果等你收' }[waits[0]]);
+    if (S.beat >= 10) return toast('已经到结果了。可以点「重来」');
+    if (S.paused && S.beat !== 2) return toast('暂停着：在跑的做完这一轮就停，没有派新的。点目标上的「接着推」');
+    if (S.beat === 2) {
+      if (S.held) return toast('暂停着：没有派新的。点目标上的「接着推」');
+      if (S.paused) { S.held = true; say('did', 'T1、T2 核对通过，已合进集成分支 ' + SPEC + '（不是主分支）'); say('note', '暂停中：T3、T4 已经没人挡着，但我没有派出'); return; }
+      say('did', 'T1、T2 核对通过，已合进集成分支 ' + SPEC + '（不是主分支）', { why: ['复审账号不是写代码的那个', '验收标准逐条勾过，改动 6 个文件 / 212 行'] });
+      return step3();
+    }
+    if (S.beat === 4) {
+      S.beat = 5;
+      say('did', 'T3 核对通过，已合进集成分支');
+      say('did', 'T4 换到 claude-mac 重做（它的容器里有 Flutter），核对通过，已合进集成分支', { why: ['claude-2 的容器里没有 Flutter：装 SDK 两次都超时', '同一个项目里 claude-mac 的容器有，换过去不用你动手', '换账号没有越过任何固定规矩，所以没问你'] });
+      say('did', '已派出 T5 → codex-1（没写过这些代码的账号）');
+      say('ptr', 'T5 要发布一个测试版：这是固定规矩里的事，等你批', { goto: 'A1' });
+      return;
+    }
+    if (S.beat === 6) {
+      S.beat = 7;
+      say('did', 'T5 复审要改：手机提示把新旧版本号写反了，已让它改（第 1 轮）');
+      say('ptr', S.a1 === '批准' ? 'T5 改完要再发一个测试版：上次的批准不算数到这次，等你批' : 'T5 说没有真的新版本，真机上看不到提示，再次请求发布：等你批', { goto: 'A2' });
+      return;
+    }
+    if (S.beat === 8) {
+      S.beat = 9;
+      say('did', 'T5 交回了：验收清单 ' + criteria().length + ' 条过了一遍', { link: ['evidence', '看每条的证据'] });
+      say('ptr', '整份成果等你收：' + criteria().filter(item => KIND[item.kind][0] === '待验证').length + ' 条还是待验证', { goto: 'FINAL' });
+    }
+  },
+  d1(answer) {
+    if (answer === '我去看') return toast('会打开 T3 的对话；卡片留着');
+    S.d1 = answer; S.asked += 1; S.beat = 4;
+    say('you', '你定了：' + answer + (answer === '默认开' ? '（和领航的建议一样）' : '（没照领航的建议：这次记进「你没照建议办的」，同类攒够 3 次它才会问要不要记成规矩）'));
+    say('did', '已把你的决定带给 T3', { why: ['T3 之前把默认值留成了一个开关，现在只改一行'], amend: true });
+    say('note', 'T4 还卡着：我在换一个有 Flutter 的账号重试，不用你管；试不通才来问你');
+  },
+  a(which, answer) {
+    if (answer === '我去看') return toast('会打开 T5 的对话；卡片留着，命令没有执行');
+    S[which] = answer; S.asked += 1; S.beat += 1;
+    const what = which === 'a1' ? 'beta.1' : 'beta.2';
+    say('you', answer === '批准' ? '你批准了这一条命令（' + what + '），只这一次' : '你拒绝了：命令没有执行');
+    say('note', '没有记成规矩，也没有放宽固定规矩：下次再有推 tag、发布，仍然来问你', { link: ['rules', '看规矩'] });
+    if (answer === '拒绝') say('did', '已告诉 T5：不发布，改用本地的假发布清单（CODERFLEET_RELEASES_URL）验');
+  },
+  seen(id) { S.seen[id] = now(); S.open['FINAL-ev'] = true; },
+  final(answer) {
+    if (answer === '先不收') return toast('先不收：集成分支留着，什么都没合并。看完再回来点');
+    if (answer === '退回') return toast('原型没接着演退回；真的 App 里这句话会回到 T5 的对话');
+    S.final = answer; S.asked += 1; S.beat = 10;
+    say('you', '你收下了整份成果');
+    say('did', '已让规格的对话把 ' + SPEC + ' 合进 main；git 核对：已合并。没有推送', { why: ['合并是那个对话自己的 agent 在容器里做的，我只发指令、事后用 git 核对', '推送、发布不在这个目标里：要做时照常要你批'] });
+    say('lead', '这件事到结果了。收尾在「目标」里：做到了什么、每条凭什么算做到、哪些我替你定了、哪些还没验。');
+  },
+  amend() { S.amended = true; toast('改口：写上你本来想说的，领航让 T3 那一步停下，以你的名义补一句（现有功能，原型里不展开）'); },
+  toggle(key) { S.open[key] = !S.open[key]; },
+  tab(name) { S.tab = name; },
+  goto(id) { S.tab = 'goal'; requestAnimationFrame(() => document.querySelector('[data-card="' + id + '"]')?.scrollIntoView({ block: 'center', behavior: 'instant' })); },
+  modal(name) { S.modal = name; },
+  close() { S.modal = ''; },
+  layout(name) { layout = name; },
+  tags() { tags = !tags; },
+  reset() { S = fresh(); },
+};
+function step3() {
+  S.beat = 3;
+  say('did', '已派出 T3 → claude-main，T4 → claude-2（挡着它们的 T1、T2 结束了）');
+  say('skip', 'T2 提议「顺手给命令行也加提示」：没接，不在这次的验收标准里', { again: true });
+  say('note', 'T4 卡住了：claude-2 的容器里没有 Flutter，测试跑不起来。它不挡 T3，我接着推 T3，同时想办法');
+  say('ptr', '有一件事要你取舍：更新检查默认开还是关', { goto: 'D1' });
+}
+
+// ───────────────────────── 画 ─────────────────────────
+function evidenceRow(item) {
+  const [word, tone, how] = KIND[item.kind];
+  const key = 'ev-' + item.id;
+  const body = !item.shown ? '<div class="s">还没做到这一条</div>'
+    : `<div class="s">${esc(how)} · ${esc(item.by)} <button class="link" data-act="toggle" data-arg="${key}">${S.open[key] ? '收起' : '证据'}</button></div>`
+      + (S.open[key] ? `<pre>$ ${esc(item.cmd)}\n${esc(item.out)}</pre>` : '')
+      + (item.kind === 'hands' && S.beat === 9 ? `<div><button class="btn sm" data-act="seen" data-arg="${item.id}">我在手机上看过了，有提示</button></div>` : '')
+      + (item.kind === 'self' && S.beat === 9 ? `<div><button class="btn sm" data-act="seen" data-arg="${item.id}">我在桌面 App 里看过了，有提示</button></div>` : '');
+  return `<li data-crit="${item.id}" style="display:block"><div class="t" style="display:flex;gap:7px;align-items:baseline;flex-wrap:wrap">
+    <span class="chip ${item.shown ? tone : ''}">${item.shown ? word : '没到'}</span><span class="chip">${item.side}</span><span style="flex:1;min-width:150px">${esc(item.text)}</span></div>${body}</li>`;
+}
+function planCard() {
+  const live = S.beat === 1;
+  return `<div class="card ${live ? 'hot' : ''}" data-card="PLAN">
+    <div class="kicker">${live ? '等你确认' : '计划 · 已确认'} ${NEW}</div>
+    <h3>目标：${esc(GOAL)}</h3>
+    <div class="sect">做到什么算完（验收标准，桌面、手机写在同一份里）</div>
+    <ul class="plain">${CRITERIA.map((item, index) => `<li><label class="tick"><input type="checkbox" data-act="planToggle" data-arg="${index}" ${S.plan.c[index] ? 'checked' : ''} ${live ? '' : 'disabled'}>
+      <span><span class="chip">${item.side}</span> ${esc(item.text)}</span></label></li>`).join('')}</ul>
+    <div class="sect">怎么拆（会建成任务面板上的 5 张任务）</div>
+    <ul class="plain">${TICKETS.map(item => `<li><span class="chip blue">${item.id}</span><span>${esc(item.title)}${item.dep.length ? ' <span class="fine">· 等 ' + item.dep.join('、') + '</span>' : ' <span class="fine">· 现在就能开始</span>'}</span></li>`).join('')}</ul>
+    <div class="sect">我自己办，不问你</div>
+    <div class="fine">挑账号和打法、派没被挡着的任务（同时 2 张）、核对通过的合进集成分支（不是主分支）、卡住时换办法重试、带话让它接着做交代过的事。办过的每一件都记下来，办错了能改口。</div>
+    <div class="sect">一定来问你</div>
+    <div class="fine">要取舍的（做不做、怎么选、文案）；固定规矩里的操作（${FIXED.slice(1, 3).join('、')}、动密钥等，每次都问）；把整份成果合进主分支；只有你能做的验收（真机）。</div>
+    <div class="sect">我替你假设的，不对就改</div>
+    <div class="fine">「可用」= 只提示、不自动下载安装（现在的更新检查就是这样）；「这周」= 周五前到你能验收的状态，不含正式发布。</div>
+    ${live ? `<div class="acts"><button class="btn ink" data-act="planOk">就这么办</button><button class="btn" data-act="planNo">不做了</button></div>
+    <div class="fine">想改拆法或标准：去掉勾，或直接在下面打字告诉领航。确认之前什么都不会建。</div>` : ''}
+  </div>`;
+}
+function decisionCard(id) {
+  if (id === 'D1') return `<div class="card hot" data-card="D1">
+    <div class="kicker">要你取舍 · 来自 T3 ${NOW}</div>
+    <h3>更新检查默认开还是关？</h3>
+    <div class="lean">领航的建议：<b>默认开</b>，设置里能关。</div>
+    <div><button class="link" data-act="toggle" data-arg="D1-why">${S.open['D1-why'] ? '收起依据' : '依据（3 条）'}</button> ${NOW}
+    ${S.open['D1-why'] ? `<div class="why" style="margin-left:0"><ol>
+      <li>读了 <code>node-app/src/updates.ts</code>：只告诉有新版本，不下载不安装；开着是每 6 小时问一次公开的发布列表。</li>
+      <li>默认关的话，没去过设置的人永远看不到提醒，「更新提醒可用」这个目标就落空了。</li>
+      <li>你之前在「通用」页的同类开关（自动起标题）选的是默认开。</li></ol></div>` : ''}</div>
+    <div class="fine">挡着什么：只挡 T3 里的默认值这一处。<b>不挡</b>：T3 的其余部分、T4。${NEW}</div>
+    <div class="acts"><button class="btn ink" data-act="d1" data-arg="默认开">默认开（按建议办）</button><button class="btn" data-act="d1" data-arg="默认关">默认关</button><button class="btn" data-act="d1" data-arg="我去看">我去看</button></div>
+  </div>`;
+  if (id === 'A1' || id === 'A2') {
+    const second = id === 'A2';
+    const tag = second ? 'app-v0.5.2-beta.2' : 'app-v0.5.2-beta.1';
+    return `<div class="card fixed" data-card="${id}">
+    <div class="kicker"><span class="chip red">固定规矩</span> 要你批一个操作 · 来自 T5 ${NOW}</div>
+    <h3>T5 要发布一个测试版（${second ? 'beta.2' : 'beta.1'}）</h3>
+    <pre>$ gh release create ${tag} --prerelease --generate-notes</pre>
+    <div class="fine">命中的规矩：<b>要发布</b>。这类操作不管谁在跑、开没开自动模式，都停下来等你。</div>
+    ${second ? `<div class="banner" data-once>${S.a1 === '批准' ? '你周三 11:42 批过 beta.1。那次只管那一条命令：这是另一条，仍然要你批。' : '你周三 11:42 拒绝过 beta.1。这次它给了新理由，仍然由你定。'}</div>` : ''}
+    <div class="lean none">领航不给「批准」的建议，也不会替你批。它只补一句：${second ? '改的是提示文案，想在真机上看到要有一个比 beta.1 更新的发布。' : '手机要看到「有新版本」，得有一个比当前更新的发布；不发布也能验，把发布列表指到本地的假清单就行，只是真机那条验不了。'}</div>
+    <div class="acts"><button class="btn ink" data-act="a" data-arg="${second ? 'a2' : 'a1'}|批准">批准这一次</button><button class="btn" data-act="a" data-arg="${second ? 'a2' : 'a1'}|拒绝">拒绝</button><button class="btn" data-act="a" data-arg="${second ? 'a2' : 'a1'}|我去看">我去看</button></div>
+    <div class="fine" data-noalways>这里没有「以后都批」「记成规矩」：批准只对上面这一条命令、这一次有效。</div>
+  </div>`;
+  }
+  const list = criteria();
+  const waiting = list.filter(item => KIND[item.kind][0] === '待验证');
+  return `<div class="card hot" data-card="FINAL">
+    <div class="kicker">等你收下 · 整份只问这一次 ${NOW}</div>
+    <h3>「${esc(GOAL)}」做完了，收不收？</h3>
+    <div class="fine">收下 = 把集成分支 <code>${SPEC}</code> 合进 main（14 个文件 / 486 行，5 张任务各自核对通过）。<b>不推送、不发布。</b></div>
+    <div class="sect">验收：已验证 ${list.length - waiting.length} 条 · 待验证 ${waiting.length} 条 ${NEW}</div>
+    <ul class="plain">${list.map(evidenceRow).join('')}</ul>
+    <div class="lean">${waiting.length ? '领航的建议：<b>先把待验证的看一眼再收</b>。待验证 = 只有执行者自己说做到了，或者只有你能验。' : '领航的建议：<b>可以收</b>。每一条都有写代码的人以外的人或命令验过。'}</div>
+    <div class="acts"><button class="btn ink" data-act="final" data-arg="收下">收下并合并（不推送）</button><button class="btn" data-act="final" data-arg="先不收">先不收</button><button class="btn" data-act="final" data-arg="退回">退回让它改</button></div>
+  </div>`;
+}
+function ticketRow(item) {
+  const mine = S.manual[item.id];
+  const chip = { run: ['在做', 'blue'], stuck: ['卡住了', 'wait'], wait: ['等你', 'red'], todo: ['待开始', ''], done: ['结束', 'ok'] }[item.state];
+  return `<div class="row" data-ticket="${item.id}"><div class="t"><span class="chip blue">${item.id}</span><b style="flex:1;min-width:140px">${esc(item.title)}</b>
+    <span class="chip ${mine ? 'ink' : chip[1]}">${mine ? '你在管' : chip[0]}</span></div>
+    <div class="s">${item.state === 'todo' ? (S.held || S.paused ? '暂停中，没有派出' : item.dep.length ? '等 ' + item.dep.join('、') + ' 结束' : '排着') : esc(item.who) + (item.says ? ' · ' + esc(item.says) : '')}
+    ${item.state === 'run' || item.state === 'stuck' ? `<button class="link" data-act="manual" data-arg="${item.id}">${mine ? '交还领航' : '我自己来'}</button> ${NOW}` : ''}</div></div>`;
+}
+function doneRow(item) {
+  const key = 'done-' + item.id;
+  const reviewer = item.who === 'codex-1' ? 'claude-main' : 'codex-1';
+  return `<div class="row" data-done="${item.id}"><div class="t"><span class="chip blue">${item.id}</span><b style="flex:1;min-width:140px">${esc(item.title)}</b><span class="chip ok">已验证</span></div>
+    <div class="s">${esc(item.who)} 做 · ${reviewer} 复审通过 · 已合进集成分支 <button class="link" data-act="toggle" data-arg="${key}">${S.open[key] ? '收起' : '证据'}</button></div>
+    ${S.open[key] ? `<pre>复审（${reviewer}，只读）逐条核对了这张任务的验收标准：全部做到。\n$ npm test\ntests 1240 · pass 1240 · fail 0</pre>` : ''}</div>`;
+}
+function goalPanel() {
+  if (S.beat < 2) return `<div class="scroll"><div class="empty">${S.beat === 1 ? '计划还没确认：领航什么都没建。' : '还没有在盯的目标。在领航里交代一句，它会先给你一份能验收的计划。'}</div></div>`;
+  const all = tickets(), list = criteria();
+  const waits = decisions();
+  const done = all.filter(item => item.state === 'done'), stuck = all.filter(item => item.state === 'stuck');
+  const moving = all.filter(item => item.state === 'run'), later = all.filter(item => item.state === 'todo');
+  const verified = list.filter(item => item.shown && KIND[item.kind][0] === '已验证').length;
+  const claimed = list.filter(item => item.shown && KIND[item.kind][0] === '待验证').length;
+  const finished = S.beat >= 10;
+  return `<div class="goal-top">
+      <div class="kicker">在盯的目标 ${NEW} <span class="spacer"></span><button class="link" data-act="modal" data-arg="board">在任务面板里看</button></div>
+      <h2>${esc(GOAL)}</h2>
+      <div class="bar" title="已验证 ${verified} / 待验证 ${claimed} / 共 ${list.length}"><i style="width:${verified / list.length * 100}%"></i><i class="w" style="width:${claimed / list.length * 100}%"></i></div>
+      <div class="kicker"><span data-verified>已验证 ${verified}</span> · <span data-claimed>待验证 ${claimed}</span> · 共 ${list.length} 条 <button class="link" data-act="modal" data-arg="evidence">看证据</button>
+        <span class="spacer"></span>${finished ? '<span class="chip ok">到结果了</span>' : `<button class="btn sm" data-act="pause">${S.paused ? '接着推' : '暂停'}</button>`}</div>
+      ${S.paused && !finished ? '<div class="banner" data-paused>已暂停：在跑的做完这一轮就停，不再派新的。卡片照常等你。等于关掉任务面板上这份规格的「自动往下做」。</div>' : ''}
+    </div>
+    <div class="scroll">
+      ${finished ? summary() : ''}
+      <div class="pile" data-pile="decide"><h3>等你决定 <span class="n">${waits.length}</span> ${KEEP}</h3>
+        ${waits.length ? waits.map(decisionCard).join('') : '<div class="empty">现在没有要你定的事。</div>'}</div>
+      <div class="pile" data-pile="done"><h3>已完成 <span class="n">${done.length}</span> ${KEEP}</h3>
+        ${done.length ? done.map(doneRow).join('') : '<div class="empty">还没有做完的。</div>'}</div>
+      <div class="pile" data-pile="stuck"><h3>卡住了 <span class="n">${stuck.length}</span> ${KEEP}</h3>
+        ${stuck.length ? stuck.map(item => `<div class="row" data-stuck="${item.id}"><div class="t"><span class="chip blue">${item.id}</span><b style="flex:1;min-width:140px">${esc(item.title)}</b><span class="chip ${S.manual[item.id] ? 'ink' : 'wait'}">${S.manual[item.id] ? '你在管' : '卡住了'}</span></div>
+          <div class="s"><b>卡在哪</b>：${esc(item.says)}。<br><b>试过</b>：在容器里装 Flutter，两次都下载超时。<br><b>不挡</b>：T3（在做）。<b>挡着</b>：T5。<br><b>接下来</b>：领航换一个有 Flutter 的账号重试；再不行才来问你。
+          <button class="link" data-act="manual" data-arg="${item.id}">${S.manual[item.id] ? '交还领航' : '我自己来'}</button></div></div>`).join('') : '<div class="empty">没有卡住的。</div>'}</div>
+      ${finished ? '' : `<div class="pile" data-pile="moving"><h3>在推进 <span class="n">${moving.length + all.filter(item => item.state === 'wait').length}</span></h3>
+        ${[...moving, ...all.filter(item => item.state === 'wait')].map(ticketRow).join('') || '<div class="empty">没有在跑的。</div>'}</div>
+      <div class="pile" data-pile="later"><h3>还没轮到 <span class="n">${later.length}</span></h3>${later.map(ticketRow).join('') || '<div class="empty">都派出去了。</div>'}</div>`}
+    </div>`;
+}
+function summary() {
+  const list = criteria();
+  const waiting = list.filter(item => KIND[item.kind][0] === '待验证');
+  return `<div class="pile" data-pile="result"><h3>收尾 ${NEW}</h3>
+    <div class="sum"><div><b data-asked>${S.asked}</b><span>次找你：1 次确认计划、1 次取舍、2 次授权、1 次收下</span></div>
+      <div><b data-did>${S.thread.filter(item => item.kind === 'did').length}</b><span>件领航自己办了（派活、换账号、带话、合进集成分支）</span></div>
+      <div><b>${list.length - waiting.length} / ${list.length}</b><span>条验收已验证${waiting.length ? '，' + waiting.length + ' 条收下时仍是待验证' : ''}</span></div>
+      <div><b>0</b><span>条新规矩：两次授权都只管那一次</span></div></div>
+    <div class="row"><div class="t"><b>没做、也不会自己做的</b></div><div class="s">推送 main、发布正式版。要做时在对话里说，照常要你批。</div></div>
+    <div class="row"><div class="t"><b>验收证据</b></div><ul class="plain">${list.map(evidenceRow).join('')}</ul></div></div>`;
+}
+function threadLine(item) {
+  if (item.kind === 'user' || item.kind === 'lead') return `<div class="msg ${item.kind}">${esc(item.text)}</div>`;
+  const key = 'why-' + item.id;
+  return `<div class="line ${item.kind === 'did' ? 'did' : item.kind === 'you' ? 'you' : 'note'}"><span class="dot"></span><span style="flex:1;min-width:0">${item.kind === 'did' ? '领航：' : item.kind === 'skip' ? '领航没接：' : ''}${esc(item.text)}
+    ${item.why ? `<button class="link" data-act="toggle" data-arg="${key}">${S.open[key] ? '收起' : '怎么判断的'}</button>` : ''}
+    ${item.amend ? `<button class="link" data-act="amend">改口</button>` : ''}${item.again ? `<button class="link" data-act="amend">还是要做</button>` : ''}
+    ${item.link ? `<button class="link" data-act="modal" data-arg="${item.link[0]}">${item.link[1]}</button>` : ''}
+    ${item.goto && decisions().includes(item.goto) ? `<button class="link" data-act="goto" data-arg="${item.goto}">去定</button>` : ''}</span><time>${item.at}</time>
+    ${item.why && S.open[key] ? `<div class="why"><ol>${item.why.map(line => '<li>' + esc(line) + '</li>').join('')}</ol></div>` : ''}</div>`;
+}
+function threadCol() {
+  const plan = S.beat >= 1 ? planCard() : '';
+  const lines = S.thread.map(threadLine);
+  if (plan) lines.splice(2, 0, S.beat === 1 || S.open.plan ? plan : `<div class="line"><span class="dot"></span><span>计划已确认 <button class="link" data-act="toggle" data-arg="plan">查看</button></span></div>`);
+  return `<div class="head"><h1>领航</h1><small>${S.beat ? now() : '周一 09:10'} · 假数据</small><span class="spacer"></span><span class="chip ok" title="总开关在电脑上（现有）">开着</span></div>
+    <div class="scroll" id="thread-scroll"><div class="thread">
+      ${S.beat === 0 ? `<div class="msg lead">交代一个目标，我把它变成能验收的计划，盯到有结果。只在要你取舍或授权的时候找你。</div>` : ''}
+      ${lines.join('')}</div></div>
+    <div class="composer"><textarea id="composer" rows="1" aria-label="对领航说">${S.beat === 0 ? esc(GOAL) : ''}</textarea><button class="btn ink" data-act="send">发送</button></div>`;
+}
+function modal() {
+  if (S.modal === 'board') {
+    const all = tickets();
+    return `<div class="sheet"><div class="kicker">任务面板 · 规格的详情（现有页面的样子，同一份数据）${NOW}</div><h3>${esc(GOAL)}</h3>
+      <div class="kicker">它下面的任务 · ${all.filter(item => item.state === 'done').length} / 5 结束 <span class="spacer"></span>
+        <label class="tick"><input type="checkbox" ${S.paused ? '' : 'checked'} data-act="pause" ${S.beat >= 10 ? 'disabled' : ''}> 自动往下做</label></div>
+      ${all.map(item => `<div class="row"><div class="t"><b style="flex:1">${esc(item.title)}</b>${item.dep.length && item.state === 'todo' ? '<span class="chip wait">被挡着</span>' : ''}<span class="chip">${{ todo: '待开始', done: '结束' }[item.state] || '进行中'}</span></div></div>`).join('')}
+      <div class="fine">集成分支 ${SPEC} · 全部做完你只收一次。领航页右边那一栏读的就是这几张任务：没有第二份清单，状态也只有面板上的三种（待开始 / 进行中 / 结束）；「卡住了」「等你决定」是领航对它们的说法，不写回任务。</div>
+      <div class="acts"><button class="btn" data-act="close">关上</button></div></div>`;
+  }
+  if (S.modal === 'rules') return `<div class="sheet"><div class="kicker">规矩 ${NOW}</div><h3>固定规矩（写在代码里，改不了，每次都问你）</h3>
+      <ul class="plain" data-fixed>${FIXED.map(line => `<li><span class="chip red">固定</span>${esc(line)}</li>`).join('')}</ul>
+      <h3>你的规矩</h3><div class="empty" data-rules>没有。这个目标里你批过的 ${[S.a1, S.a2].filter(answer => answer === '批准').length} 次发布都没有变成规矩。</div>
+      <div class="fine">「记成规矩」只出现在要你取舍的卡片上，而且同一类事你多次往同一个方向定之后才出现；审批卡上从来没有。</div>
+      <div class="acts"><button class="btn" data-act="close">关上</button></div></div>`;
+  if (S.modal === 'evidence') return `<div class="sheet"><div class="kicker">验收标准和证据 ${NEW}</div><h3>${esc(GOAL)}</h3>
+      <ul class="plain">${criteria().map(evidenceRow).join('')}</ul>
+      <div class="fine">已验证 = 写代码的人以外的人或命令重做过一遍，留了命令和输出。待验证 = 只有执行者自己说做到了，或只有你能验。</div>
+      <div class="acts"><button class="btn" data-act="close">关上</button></div></div>`;
+  return '';
+}
+function hint() {
+  const waits = decisions();
+  if (S.beat === 0) return '① 点「发送」，把目标交给领航';
+  if (S.beat === 1) return '② 看计划，点「就这么办」（可以先去掉某条标准）';
+  if (waits[0] === 'D1') return '④ 一件取舍等你：点开「依据」，再选一个。也可以先试「我自己来」接管 T3';
+  if (waits[0] === 'A1') return '⑥ 固定规矩的审批：只有「批准这一次」，没有「以后都批」';
+  if (waits[0] === 'A2') return '⑦ 同类操作又来问你：上次的批准没有变成长期授权';
+  if (waits[0] === 'FINAL') return '⑧ 收尾：看每条验收的证据，待验证的可以自己看过再收';
+  if (S.beat >= 10) return '走完了。可以切到另一种布局再走一遍';
+  if (S.held) return '暂停着，什么都没派：点目标上的「接着推」';
+  if (S.beat === 2) return '③ T1、T2 并行在跑。可以先点「暂停」试试，再点「快进」';
+  return '点「快进」让时间往前走';
+}
+function render() {
+  document.body.className = (layout === 'phone' ? 'phone' : 'desktop') + (tags ? '' : ' notags');
+  const waiting = decisions().length + (S.beat === 1 ? 1 : 0);
+  const keep = document.querySelector('#thread-scroll')?.scrollTop;
+  document.querySelector('#stage').innerHTML = `<div class="app">
+    <div class="rail"><button>对话</button><button class="cur">领航${waiting ? `<span class="badge">${waiting}</span>` : ''}</button><button data-act="modal" data-arg="board">任务</button><button data-act="modal" data-arg="rules">规矩</button></div>
+    <div class="tabs"><button class="${S.tab === 'thread' ? 'cur' : ''}" data-act="tab" data-arg="thread">领航${S.beat === 1 ? '<span class="n">1</span>' : ''}</button>
+      <button class="${S.tab === 'goal' ? 'cur' : ''}" data-act="tab" data-arg="goal">目标${decisions().length ? `<span class="n">${decisions().length}</span>` : ''}</button></div>
+    <div class="col thread-col ${S.tab === 'thread' ? '' : 'hide'}">${threadCol()}</div>
+    <div class="col goal-col ${S.tab === 'goal' ? '' : 'hide'}">${goalPanel()}</div></div>`;
+  const box = document.querySelector('#modal');
+  box.innerHTML = modal(); box.classList.toggle('on', Boolean(S.modal));
+  document.querySelector('#demo').innerHTML = `<b>演示条</b><span class="seg"><button class="${layout === 'desktop' ? 'on' : ''}" data-act="layout" data-arg="desktop">桌面</button><button class="${layout === 'phone' ? 'on' : ''}" data-act="layout" data-arg="phone">手机</button></span>
+    <span class="hint" id="hint">${hint()}</span>
+    <button data-act="tags" class="${tags ? 'on' : ''}" title="标出哪些是现在已有的、哪些是提议">现有 / 提议</button>
+    <button data-act="modal" data-arg="rules">规矩</button>
+    <button class="go" data-act="ff" id="ff">快进 ▶</button><button data-act="reset">重来</button>`;
+  const scroller = document.querySelector('#thread-scroll');
+  if (scroller) scroller.scrollTop = render.stick ? scroller.scrollHeight : keep || 0;
+  render.stick = false;
+  if (render.focus) { document.querySelector('[data-card="' + render.focus + '"]')?.scrollIntoView({ block: 'start' }); render.focus = ''; }
+  document.documentElement.style.setProperty('--demo', document.querySelector('#demo').offsetHeight + 'px');
+}
+let toastTimer;
+function toast(text) { const node = document.querySelector('#toast'); node.textContent = text; node.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => node.classList.remove('on'), 3200); }
+
+document.addEventListener('click', event => {
+  if (event.target.id === 'modal') { S.modal = ''; return render(); }
+  const node = event.target.closest('[data-act]');
+  if (!node || node.disabled || node.tagName === 'INPUT') return;
+  run(node);
+});
+document.addEventListener('change', event => { const node = event.target.closest('input[data-act]'); if (node) run(node); });
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && S.modal) { S.modal = ''; render(); }
+  if (event.key === 'Enter' && !event.shiftKey && event.target.id === 'composer') { event.preventDefault(); run(document.querySelector('[data-act="send"]')); }
+});
+function run(node) {
+  const { act, arg } = node.dataset;
+  const before = S.thread.length;
+  const parts = (arg || '').split('|');
+  ACT[act]?.(...(act === 'planToggle' ? [Number(arg)] : parts));
+  render.stick = S.thread.length > before;
+  render();
+}
+addEventListener('resize', () => document.documentElement.style.setProperty('--demo', document.querySelector('#demo').offsetHeight + 'px'));
+render();
+</script>
+</body>
+</html>
