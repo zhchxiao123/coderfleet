@@ -225,7 +225,8 @@ class ConversationFeed extends Feed {
     if (currentTime().difference(_updatesAt) > const Duration(minutes: 10)) {
       _updatesAt = currentTime();
       // Not what the list waits for: a backend that cannot say leaves the last answer as it was.
-      try { updates = await client.updates(); } on BackendError { /* next time */ }
+      // …and is asked again in a minute.
+      try { updates = await client.updates(); } on BackendError { _updatesAt = currentTime().subtract(const Duration(minutes: 9)); }
       if (loaded) notifyListeners();
     }
     final limit = _limit;

@@ -11,7 +11,7 @@
   const transport = window.coderFleet;
   CF.transport = transport;
   CF.state = {
-    backendId: '', profiles: [], overview: null, updates: null, projects: [], accounts: [], conversations: [], archived: [],
+    backendId: '', profiles: [], overview: null, updates: null, appVersion: '', projects: [], accounts: [], conversations: [], archived: [],
     view: { name: 'loading' }, connected: false,
   };
 
@@ -894,6 +894,26 @@
     const asset = ending ? (updates?.assets ?? []).find(item => item.name.endsWith(ending)) : undefined;
     return asset?.url || updates?.page || '';
   };
+  /** `candidate` is a later version than `current`, part by part as numbers: the backend's rule (updates.ts `newer`), on the same cases. */
+  CF.newerVersion = (candidate, current) => {
+    const numbers = version => /^(?:app-)?v?(\d{1,9}(?:\.\d{1,9})*)(?:[+-].*)?$/.exec(String(version ?? '').trim())?.[1].split('.').map(Number);
+    const left = numbers(candidate);
+    const right = numbers(current);
+    if (!left || !right) return false;
+    for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+      const difference = (left[index] ?? 0) - (right[index] ?? 0);
+      if (difference) return difference > 0;
+    }
+    return false;
+  };
+  /**
+   * What 检查新版本 means for this App: the backend compares the latest release with its own version, but a backend on
+   * another machine may be on another version than the App, and the download is the App's. So the App's own version
+   * (`CF.state.appVersion`, from its bundle; none in development) decides when it is known.
+   */
+  CF.updateForApp = (updates, appVersion = CF.state.appVersion) => !updates ? null
+    : { ...updates, current: appVersion || updates.current, available: appVersion ? CF.newerVersion(updates.latest, appVersion) : updates.available };
+
   /**
    * The card of 检查新版本 on the 通用 page: this version, a newer one with its download, when it was last looked for,
    * looking now, and the switch (off: nothing is asked of the network and nothing is said).
@@ -904,12 +924,14 @@
     const said = !updates.enabled ? '不检查新版本'
       : updates.available ? '有新版本 ' + updates.latest
       : updates.latest ? '已是最新版本' : '还没有查到最新版本';
+    // The last look got no answer (no network, the list refused): said, so that what stands above is not read as fresh.
+    const failed = updates.enabled && updates.failed ? h('small.update-failed', updates.latest ? '刚才没查到，上面是之前查到的' : '刚才没查到，可能连不上发布页') : null;
     const again = h('button.btn.small.update-check', { disabled: !updates.enabled || null, on: { click: () => check(again) } }, '立即检查');
     const toggle = h('select.update-switch', { title: '启动后和每 6 小时看一次有没有发布新版本；只提示，不自动下载安装', on: { change: () => enable(toggle, toggle.value === 'on') } },
       h('option', { value: 'on', selected: updates.enabled || null }, '自动检查'), h('option', { value: 'off', selected: !updates.enabled || null }, '不检查'));
     return h('div.card.update-card' + (updates.available ? '.new' : ''),
       h('div.set-row',
-        h('div.set-label', h('strong', '当前版本 ' + updates.current), h('small.update-said', said),
+        h('div.set-label', h('strong', '当前版本 ' + updates.current), h('small.update-said', said), failed,
           updates.enabled && updates.checkedAt ? h('small.update-checked', { title: CF.fullTime(updates.checkedAt) }, '上次检查 ' + CF.shortTime(updates.checkedAt)) : null),
         h('div.set-control',
           updates.available && download ? h('a.btn.primary.small.update-download', { href: download, target: '_blank', rel: 'noopener noreferrer' }, '下载 ' + updates.latest) : null,

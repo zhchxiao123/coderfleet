@@ -310,6 +310,24 @@ test('检查新版本 on the computer: the card says what the backend knows, the
   assert.equal(part(card, 'update-said').textContent, '还没有查到最新版本');
   assert.equal(card.all('update-checked').length, 0);
 
+  // The last look got no answer: said under what was known before, or under nothing known.
+  card = CF.updateCard({ ...latest, failed: true }, actions);
+  assert.deepEqual([part(card, 'update-said').textContent, part(card, 'update-failed').textContent], ['已是最新版本', '刚才没查到，上面是之前查到的']);
+  card = CF.updateCard({ ...latest, latest: '', checkedAt: '', failed: true }, actions);
+  assert.equal(part(card, 'update-failed').textContent, '刚才没查到，可能连不上发布页');
+  assert.equal(CF.updateCard(latest, actions).all('update-failed').length, 0);
+
+  // A later version, by the cases the backend and the phone use.
+  const { cases } = JSON.parse(readFileSync(new URL('../../mobile/test/fixtures/version_cases.json', import.meta.url), 'utf8'));
+  for (const [candidate, current, later] of cases) assert.equal(CF.newerVersion(candidate, current), later, candidate + ' after ' + current);
+  // The backend may be on another machine and another version: the download is this App's, so its own version decides.
+  const remote = { ...latest, current: '0.5.0', latest: '0.5.1', available: true };
+  assert.deepEqual([CF.updateForApp(remote, '0.5.1').current, CF.updateForApp(remote, '0.5.1').available], ['0.5.1', false], 'the App is current; the backend is what lags');
+  assert.deepEqual([CF.updateForApp(latest, '0.5.0').current, CF.updateForApp(latest, '0.5.0').available], ['0.5.0', true], 'the App lags a backend that is current');
+  // In development the App has no version of its own: the backend's answer stands.
+  assert.deepEqual([CF.updateForApp(available, '').current, CF.updateForApp(available, '').available], ['0.5.1', true]);
+  assert.equal(CF.updateForApp(null, '0.5.1'), null);
+
   // Switched off: nothing is said or offered, looking now is not possible, and the switch turns it on again.
   card = CF.updateCard(off, actions);
   assert.equal(part(card, 'update-said').textContent, '不检查新版本');

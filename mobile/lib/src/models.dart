@@ -541,7 +541,7 @@ Map<String, dynamic> asMap(Object? value) => _map(value);
 /// that cannot be read is never later. The backend's rule (node-app/src/updates.ts `newer`), on the same cases.
 bool newerVersion(String candidate, String current) {
   List<int>? numbers(String version) {
-    final match = RegExp(r'^(?:app-)?v?(\d+(?:\.\d+)*)(?:[+-].*)?$').firstMatch(version.trim());
+    final match = RegExp(r'^(?:app-)?v?(\d{1,9}(?:\.\d{1,9})*)(?:[+-].*)?$').firstMatch(version.trim());
     return match?.group(1)!.split('.').map(int.parse).toList();
   }
   final left = numbers(candidate), right = numbers(current);

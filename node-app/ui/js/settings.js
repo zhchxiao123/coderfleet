@@ -216,7 +216,7 @@
       // 检查新版本: a backend older than this has no such answer, and then the page says nothing of it.
       const versions = h('div');
       const drawUpdates = () => {
-        const updates = CF.state.updates;
+        const updates = CF.updateForApp(CF.state.updates);
         const took = next => { CF.state.updates = next; CF.app.renderRail(); drawUpdates(); };
         versions.replaceChildren(...(updates ? [section('版本', '有新版本时在这里和侧栏提示；下载后自己安装。', [], CF.updateCard(updates, {
           check: button => CF.busy(button, async () => took(await CF.api('POST', 'updates/check'))),
@@ -237,8 +237,7 @@
       let appVersion = '';
       try { const info = await CF.transport.bundle?.(); bundle = info?.version || ''; appVersion = info?.app || ''; } catch { /* no bundle in development */ }
       // An SSH backend installed by an older App lacks what this App expects (background tasks, the machine helper…).
-      const older = profile => profile.kind === 'ssh' && profile.version && appVersion
-        && profile.version.localeCompare(appVersion, undefined, { numeric: true }) < 0;
+      const older = profile => profile.kind === 'ssh' && profile.version && appVersion && CF.newerVersion(appVersion, profile.version);
       const name = h('input', { placeholder: '名称', maxLength: 100 });
       const url = h('input', { type: 'url', placeholder: 'https://coderfleet.example.com' });
       const token = h('input', { type: 'password', placeholder: '服务令牌', autocomplete: 'off' });

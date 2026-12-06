@@ -21,13 +21,16 @@ export interface UpdateView {
   readonly assets: readonly { readonly name: string; readonly url: string }[];
   /** When the list was last read successfully; empty before that. */
   readonly checkedAt: string;
+  /** The last look at the list did not get an answer: what is shown is what was known before it. */
+  readonly failed: boolean;
   /** The setting: off, nothing is asked and nothing is said. */
   readonly enabled: boolean;
 }
 
 /** The numbers of a version (`app-v0.5.10`, `0.5.10+686` → 0, 5, 10); `undefined` for anything else. */
 function numbers(version: string): number[] | undefined {
-  const match = /^(?:app-)?v?(\d+(?:\.\d+)*)(?:[+-].*)?$/.exec(version.trim());
+  // Parts of at most nine digits: a number of any length would not compare as one (nor read as one on the phone).
+  const match = /^(?:app-)?v?(\d{1,9}(?:\.\d{1,9})*)(?:[+-].*)?$/.exec(version.trim());
   return match?.[1]?.split('.').map(Number);
 }
 
@@ -48,10 +51,13 @@ export class Updates {
   private page = '';
   private assets: { name: string; url: string }[] = [];
   private checkedAt = '';
+  private failed = false;
   private timers: NodeJS.Timeout[] = [];
   private running: Promise<void> | undefined;
 
-  public constructor(private readonly current: string, private readonly enabled: () => boolean, private readonly source = process.env.CODERFLEET_RELEASES_URL ?? RELEASES) {}
+  /** Under `node --test` (which sets NODE_TEST_CONTEXT for every test file and what they start) the real list is never asked. */
+  public constructor(private readonly current: string, private readonly enabled: () => boolean,
+    private readonly source = process.env.CODERFLEET_RELEASES_URL ?? (process.env.NODE_TEST_CONTEXT ? 'off' : RELEASES)) {}
 
   public view(): UpdateView {
     const enabled = this.enabled();
@@ -59,7 +65,7 @@ export class Updates {
     const latest = enabled ? this.latest : '';
     return {
       current: this.current, latest, available: newer(latest, this.current), page: enabled ? this.page : '', assets: enabled ? this.assets : [],
-      checkedAt: enabled ? this.checkedAt : '', enabled,
+      checkedAt: enabled ? this.checkedAt : '', failed: enabled && this.failed, enabled,
     };
   }
 
@@ -69,24 +75,26 @@ export class Updates {
    */
   public check(): Promise<void> {
     if (!this.enabled() || this.source === 'off') return Promise.resolve();
-    this.running ??= this.read().catch(() => undefined).finally(() => { this.running = undefined; });
+    this.running ??= this.read().then(read => { this.failed = !read; }, () => { this.failed = true; }).finally(() => { this.running = undefined; });
     return this.running;
   }
 
-  private async read(): Promise<void> {
+  /** True when the list answered with a release that can be read. */
+  private async read(): Promise<boolean> {
     const response = await fetch(this.source, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'coderfleet' }, signal: AbortSignal.timeout(15_000) });
-    if (!response.ok) return;
+    if (!response.ok) return false;
     const release = await response.json() as Json;
     const tag = typeof release.tag_name === 'string' ? release.tag_name : '';
     const version = numbers(tag)?.join('.');
     // A draft or a pre-release is not what everyone should move to.
-    if (!version || release.draft === true || release.prerelease === true) return;
+    if (!version || release.draft === true || release.prerelease === true) return false;
     this.latest = version;
     this.page = typeof release.html_url === 'string' && /^https:\/\//.test(release.html_url) ? release.html_url : '';
     this.assets = (Array.isArray(release.assets) ? release.assets as Json[] : [])
       .map(asset => ({ name: typeof asset.name === 'string' ? asset.name : '', url: typeof asset.browser_download_url === 'string' ? asset.browser_download_url : '' }))
       .filter(asset => asset.name && /^https:\/\//.test(asset.url));
     this.checkedAt = new Date().toISOString();
+    return true;
   }
 
   /** Checks shortly after the start, then every six hours; the timers keep nothing alive. */

@@ -1201,6 +1201,7 @@ img.qr { width: 240px; height: 240px; image-rendering: pixelated; border-radius:
 .update-card a.btn { text-decoration: none; }
 .update-card .update-switch { width: auto; flex: none; }
 .update-card.new .update-said { color: var(--accent); font-weight: 600; }
+.update-card .update-failed { color: var(--amber); }
 .rail-space { flex: 1; }
 /* The sidebar and the page form one sheet under the bar, rounded at its top left corner. */
 .sidebar { border-top: 1px solid var(--line); border-left: 1px solid var(--line); border-top-left-radius: 12px; }

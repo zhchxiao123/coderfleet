@@ -18,6 +18,8 @@ git fetch -q origin main --tags
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || fail "main is not the same as origin/main; pull or push first"
 git rev-parse -q --verify "refs/tags/$tag" >/dev/null && fail "tag $tag already exists"
 
+# Checked before anything is changed: a version half written would block the next run.
+grep -q "^const appVersion = " mobile/lib/src/version.dart || fail "mobile/lib/src/version.dart has no appVersion line to write the version to"
 current=$(node -p "require('./node-app/package.json').version")
 [ "$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -1)" = "$version" ] && [ "$current" != "$version" ] \
   || fail "$version is not higher than the current $current"

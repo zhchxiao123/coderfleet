@@ -88,7 +88,10 @@
     },
     /** 检查新版本: what the backend knows of the latest release (it asks the list itself); a backend without it says nothing. */
     async refreshUpdates() {
-      try { CF.state.updates = await CF.get('updates'); } catch { CF.state.updates = null; }
+      // This App's own version (none in development): what a newer release is newer than.
+      if (!CF.state.appVersion) { try { CF.state.appVersion = (await CF.transport.bundle?.())?.app || ''; } catch { /* no bundle */ } }
+      // A read that fails leaves what was known: a moment without the backend does not take the news away.
+      try { CF.state.updates = await CF.get('updates'); } catch { /* an older backend has no such answer; nothing was known then */ }
       renderRail();
     },
     async refreshOverview() {
@@ -342,7 +345,8 @@
     // 任务 has no count: what waits for the user is shown in the conversations and by 领航.
     const tasksButton = item('board', '任务', view.name === 'tasks', () => { if (view.name !== 'tasks') CF.app.go({ name: 'tasks' }); });
     // 通用 carries a dot while a newer App is out (检查新版本); the page itself says which and where to get it.
-    const update = CF.state.updates?.available ? CF.state.updates.latest : '';
+    const news = CF.updateForApp(CF.state.updates);
+    const update = news?.available ? news.latest : '';
     const settingsButton = item('tune', '通用（' + (CF.transport?.platform === 'darwin' ? '⌘,' : 'Ctrl+,') + '）' + (update ? ' · 有新版本 ' + update : ''), view.name === 'settings', () => CF.app.go({ name: 'settings' }));
     if (update) settingsButton.append(h('span.rail-dot'));
     rail.replaceChildren(
