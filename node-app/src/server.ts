@@ -177,7 +177,7 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['GET', /^turns\/[\w-]+\/tools\/.+$/], ['GET', /^turns\/[\w-]+\/files$/], ['POST', /^turns\/[\w-]+\/(permission|cancel)$/],
   ['GET', /^system-llm$/], ['POST', /^translate$/],
   // 领航: its thread, the user's words and answers to it, and who keeps a conversation. Its switch stays on the computer; its model is picked on either.
-  ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(messages|stop|dismiss|asks\/[\w-]+|undo\/[\w-]+)$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
+  ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|amend\/[\w-]+)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
   ['PUT', /^lead\/model$/],
   // 任务: the whole task board, as on the computer.
   ['POST', /^taskboard\/uploads$/], ['GET', /^taskboard\/uploads\/[^/]+$/],
@@ -1035,7 +1035,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     models: () => ({ names: readModels(workspace).map(item => item.name), chosen: modelFor(workspace, 'lead').chosen }),
     conversations: () => {
       const latest = new Map<string, { id: string; finishedAt: string }>();
-      return conversationList(false, latest, true).map(item => ({ id: item.id, projectId: item.projectId, name: item.name, status: item.status, attention: item.attention, job: item.job, account: item.account, last: latest.get(item.id) }));
+      return conversationList(false, latest, true).map(item => ({ id: item.id, projectId: item.projectId, name: item.name, status: item.status, attention: item.attention, job: item.job, account: item.account, last: latest.get(item.id), ...(item.schedule ? { scheduled: true } : {}) }));
     },
     archived: () => new Set(store.conversations({ archived: true }).map(item => item.id)),
     turns: turnsOf,
@@ -2323,6 +2323,17 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return { dismissed: true };
     })],
     ['POST', /^lead\/undo\/([\w-]+)$/, async (_request, [id]) => leadCall(async () => { await lead.undo(identifier(id)); return { accepted: true }; })],
+    // { text }: 改口 on what 领航 said for the user in a conversation (a line's `amend`): it does not count, the user's words go there instead.
+    ['POST', /^lead\/amend\/([\w-]+)$/, async (request, [id]) => leadCall(async () => { await lead.amend(identifier(id), text((await body(request)).text)); return { accepted: true }; })],
+    // { ids, rule? }: 这几件都按建议办, the cards whose `advised` is set. Answers which were answered (`done`) and which were left, with why (`left`).
+    ['POST', /^lead\/follow$/, async request => leadCall(async () => {
+      const input = await body(request);
+      const list = (value: unknown): string[] => Array.isArray(value) ? value.map(text).filter(Boolean).slice(0, 100) : [];
+      // (`rule`: the cards whose tick is on; each takes it along as its own button would.)
+      return lead.followAll(list(input.ids), list(input.rule));
+    })],
+    // A project's merge limits go back to the default (the view's `limits` lists the raised ones).
+    ['DELETE', /^lead\/limits\/([\w.-]+)$/, async (_request, [project]) => leadCall(async () => { lead.resetLimits(project as string); return lead.view(); })],
     // How a run of 领航's model went, step by step (a thread item's `run`); the list is the newest first, `before` an ISO time.
     ['GET', /^lead\/runs$/, async (_request, _params, url) => lead.runList(url.searchParams.get('before') ?? '')],
     ['GET', /^lead\/runs\/([\w-]+)$/, async (_request, [id]) => {

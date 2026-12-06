@@ -3,123 +3,13 @@
 // The backend is a stand-in kept in memory: a crash is an action that never returns, before or after it took effect, and a restart
 // is a new Lead on the same state directory. The model is the scripted one the other 领航 tests use.
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
-import { Lead, MINE } from '../dist/lead.js';
-import { systemModel, until } from './helpers.mjs';
+import { MINE } from '../dist/lead.js';
+import { until } from './helpers.mjs';
+import { later, rig, sleep } from './lead-world.mjs';
 
 const UNCONFIRMED = 'The reply was delivered but not confirmed yet. It will not be resent.';
 const HELPER_DOWN = '机器助手没有在运行，到设置里启动它';
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-/** After the moment 领航 was switched on: what it handles. */
-const later = () => new Date(Date.now() + 2000).toISOString();
-
-/** The conversations, turns and jobs 领航 sees, and what it did to them; `crash` makes an action never return, before or after it took effect. */
-function world() {
-  let n = 0;
-  const w = {
-    conversations: [], turns: {}, jobs: {}, queued: [], frozen: [],
-    counts: { answer: 0, send: 0, stop: 0, accept: 0, start: 0 },
-    crash: {}, throws: {}, sendMode: 'turn',
-  };
-  w.id = prefix => prefix + (++n);
-  w.conv = (name, extra = {}) => {
-    const conversation = { id: w.id('c'), projectId: 'app', name, status: 'done', attention: false, job: '', account: 'a', ...extra };
-    w.conversations.push(conversation);
-    w.turns[conversation.id] = [];
-    return conversation;
-  };
-  w.turn = (conversation, extra = {}) => {
-    const running = extra.status === 'running';
-    const turn = { id: w.id('t'), origin: 'node', conversationId: conversation.id, projectId: 'app', prompt: 'p', status: 'done', answer: '', tools: [], blocks: [],
-      requestedModel: '', createdAt: later(), resumeId: '', ...(running ? {} : { finishedAt: later() }), ...extra };
-    w.turns[conversation.id].push(turn);
-    conversation.last = { id: turn.id, finishedAt: turn.finishedAt ?? '' };
-    conversation.status = running ? 'running' : turn.status;
-    return turn;
-  };
-  w.find = id => Object.values(w.turns).flat().find(turn => turn.id === id);
-  w.byId = id => w.conversations.find(item => item.id === id);
-  // An action: refused (`throws`), or done and counted; `crash` 'before' or 'after' it took effect leaves it hanging for good.
-  w.gate = async (name, effect) => {
-    if (w.crash[name] === 'before') return new Promise((_, reject) => w.frozen.push(reject));
-    if (w.throws[name]) throw new Error(w.throws[name]);
-    const result = effect();
-    w.counts[name] += 1;
-    if (w.crash[name] === 'after') return new Promise((_, reject) => w.frozen.push(reject));
-    return result;
-  };
-  return w;
-}
-
-function hostOf(w, port) {
-  return {
-    llm: () => ({ name: 'm', provider: 'anthropic', apiKey: 'sk-ant-test', model: 'm', baseUrl: 'http://127.0.0.1:' + port, proxy: '', problem: '' }),
-    models: () => ({ names: ['m'], chosen: '' }),
-    conversations: () => w.conversations.map(item => ({ ...item })),
-    turns: id => [...w.turns[id] ?? []],
-    liveTurns: () => Object.values(w.turns).flat().filter(turn => turn.status === 'running' || turn.status === 'starting'),
-    job: id => w.jobs[id],
-    changes: async () => ({ files: [{ path: 'src/a.ts', status: 'modified', added: 1, removed: 0 }], added: 1, removed: 0 }),
-    answer: (turnId, input) => w.gate('answer', () => { const turn = w.find(turnId); delete turn.permission; turn.decided = input; }),
-    send: (id, text) => w.gate('send', () => {
-      const conversation = w.byId(id);
-      if (w.sendMode === 'message') { const turn = w.turns[id].findLast(item => item.status === 'running'); turn.blocks.push({ kind: 'user', text }); return turn.id; }
-      if (w.sendMode === 'queued') { w.queued.push({ id, text }); return ''; }
-      return w.turn(conversation, { prompt: text, status: 'running' }).id;
-    }),
-    accept: id => w.gate('accept', () => {
-      const turn = w.turn(w.byId(id), { role: 'accept', status: 'running' });
-      w.jobs[id] = { ...w.jobs[id], job: { ...w.jobs[id].job, state: 'working' } };
-      w.byId(id).job = 'working';
-      return turn.id;
-    }),
-    stop: turnId => w.gate('stop', () => { w.find(turnId).cancelRequested = true; }),
-    exec: async () => '',
-    file: () => { throw new Error('no files here'); },
-    projects: () => [{ id: 'app', accounts: [{ name: 'a', type: 'claude', used: 0 }], defaultAccount: 'a' }],
-    start: (projectId, account, text) => w.gate('start', () => {
-      const conversation = w.conv(text.slice(0, 12));
-      const turn = w.turn(conversation, { prompt: text, status: 'running' });
-      return { conversationId: conversation.id, turnId: turn.id, job: false, reason: '' };
-    }),
-  };
-}
-
-/** A state directory, a world, a scripted model; `lead()` is the backend (re)started on them. */
-async function rig() {
-  const w = world();
-  const event = prompt => prompt.split('## 现在要你处理的事\n')[1] ?? '';
-  const said = prompt => prompt.split('## 用户刚对你说\n')[1] ?? '';
-  w.script = () => '没事';
-  const llm = await systemModel((prompt, results) => w.script({ prompt, event: event(prompt), said: said(prompt), results }));
-  const directory = mkdtempSync(join(tmpdir(), 'cf-lead-recheck-'));
-  const host = hostOf(w, llm.port);
-  const file = name => join(directory, 'lead', name);
-  const r = {
-    w, llm, directory, host,
-    lead: () => new Lead(directory, host),
-    /** The thread as written, every line. */
-    lines: () => { try { return readFileSync(file('thread.jsonl'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)); } catch { return []; } },
-    state: () => JSON.parse(readFileSync(file('state.json'), 'utf8')),
-    rechecks: () => r.lines().filter(line => line.type === 'ask' && line.kind === 'recheck'),
-    /** Lines written before the Lead is built: a card, an intent, the state. */
-    seed: (lines, state) => {
-      mkdirSync(join(directory, 'lead'), { recursive: true });
-      if (lines) writeFileSync(file('thread.jsonl'), lines.map(line => JSON.stringify(line)).join('\n') + '\n');
-      if (state) writeFileSync(file('state.json'), JSON.stringify(state));
-    },
-    /** Runs what waits until 领航 is idle. */
-    settle: async lead => { lead.scan(); await sleep(20); await until(() => lead.view().working, value => value === null, 'idle'); },
-    /** Scans `times` times and waits for 领航 to be idle. */
-    scans: async (lead, times = 60) => { for (let index = 0; index < times; index += 1) { lead.scan(); await sleep(5); } await until(() => lead.view().working, value => value === null, 'idle'); },
-    close: async () => { for (const reject of r.w.frozen) reject(new Error('the old process is gone')); await sleep(50); await llm.close(); },
-  };
-  return r;
-}
-
 const askLine = (id, conversation, turn, extra = {}) => ({ id, at: new Date(Date.now() - 60_000).toISOString(), type: 'ask', kind: 'finished', key: 't:' + turn.id,
   conversationId: conversation.id, conversation: conversation.name, projectId: 'app', turnId: turn.id, asked: '选 A 还是 B', why: '', lean: '', options: [MINE], free: true, evidence: [], ...extra });
 const past = new Date(Date.now() - 3_600_000).toISOString();

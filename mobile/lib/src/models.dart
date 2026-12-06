@@ -401,6 +401,7 @@ class LeadItem {
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false, this.sent,
     this.kind = '', this.title = '', this.rule = '', this.quote, this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
     this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.archived = false, this.at, this.task, this.by = '', this.run = '', this.reminder = '',
+    this.amend = false, this.amended = '', this.advised = false, this.limits, this.tick,
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
         id: _text(json['id']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
@@ -413,6 +414,8 @@ class LeadItem {
         resolved: json['resolved'] is Map ? LeadResolved(answer: _text(_map(json['resolved'])['answer']), by: _text(_map(json['resolved'])['by']), at: DateTime.tryParse(_text(_map(json['resolved'])['at'])), follow: _map(json['resolved'])['follow'] == true) : null,
         attachments: _strings(json['attachments']), files: _strings(json['files']), turnId: _text(json['turnId']),
         dismissed: json['dismissed'] == true, archived: json['archived'] == true, at: DateTime.tryParse(_text(json['at'])), by: _text(json['by']), run: _text(json['run']), reminder: _text(json['reminder']),
+        amend: json['amend'] == true, amended: _text(json['amended']), advised: json['advised'] == true, limits: _mergeLimits(json['limits']),
+        tick: json['tick'] is Map ? (lead: _text(_map(json['tick'])['lead']), text: _text(_map(json['tick'])['text']), note: _text(_map(json['tick'])['note']), answer: _text(_map(json['tick'])['answer'])) : null,
         // `delivered`: the task whose dispatch came back is named by its id and title.
         task: json['type'] == 'delivered' ? TurnTask.fromJson({'id': json['taskId'], 'title': json['task']}) : TurnTask.fromJson(json['task']));
   final String id, type, text, conversationId, conversation, projectId;
@@ -422,12 +425,24 @@ class LeadItem {
   final String action, asked, said, reason, undo;
   final List<LeadEvidence> evidence;
   final bool undone;
+  /// `did`: 改口 can still take it back ([BackendClient.leadAmend]): words 领航 sent a conversation by itself (`reply`), or an offer it
+  /// left alone (`skip`, where `asked` is the offer and nothing was sent). [amended]: what the user said there instead ('' when not taken back).
+  final bool amend;
+  final String amended;
+  /// `ask`: 按建议办 means an answer this card takes, so it may be answered with the others at once ([BackendClient.leadFollow]).
+  final bool advised;
+  /// `ask`, a job held back by its size alone: the merge limits its project would get if the user says so with 收下并合并.
+  final ({int files, int lines})? limits;
+  /// `ask` that waits: what its tick records, in the backend's words (`lead` before `text`, `note` under them), and the answer it goes
+  /// with ('' any answer of the user's but 我去看); null when the card offers none.
+  final ({String lead, String text, String note, String answer})? tick;
   /// A `start` that sent a task out: which task, to what kind of account, by which 打法; null otherwise.
   final LeadSent? sent;
   /// `ask`: approval / question / finished / job / failed. `quote` is null on cards written before
   /// the conversation's own words were kept apart from the question.
   /// `title`: what waits in 领航's plain words (no command, no path), when it wrote them; '' otherwise.
-  /// `rule`: on an approval, the rule 领航 would go by from now on if the user says so with 批准; '' otherwise.
+  /// `rule`: the rule 领航 would go by from now on if the user says so with their answer: on an approval, with 批准; on a finished
+  /// turn's card, with any answer of theirs (how they settle this kind of thing); '' otherwise.
   final String kind, title, rule, why, lean;
   final String? quote;
   /// The task the quoted turn's branch work is held to: its criteria blocks are not shown, the way to the task is.
@@ -460,6 +475,7 @@ class LeadItem {
 }
 
 /// A conversation 领航 follows that waits, runs or failed: `status` is waiting / running / failed, `note` says it in words.
+/// `chatting`: the user is talking there themselves, and 领航 keeps out until they have been quiet for a while.
 class LeadWatch {
   LeadWatch({required this.id, required this.name, required this.projectId, required this.account, required this.status, required this.note, this.at, this.reminder = '', this.turn = '', this.stopping = false});
   factory LeadWatch.fromJson(Map<String, dynamic> json) => LeadWatch(
@@ -475,6 +491,12 @@ class LeadWatch {
   bool get waiting => status == 'waiting';
 }
 
+({int files, int lines})? _mergeLimits(Object? value) {
+  final map = _map(value);
+  final files = map['files'], lines = map['lines'];
+  return files is int && lines is int ? (files: files, lines: lines) : null;
+}
+
 class LeadRule {
   LeadRule(this.text, {this.fixed = false});
   final String text;
@@ -487,6 +509,7 @@ class LeadView {
   LeadView({
     required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.rules = const [], this.waiting = 0, this.items = const [],
     this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.run, this.liveRun, this.waitingList = const [],
+    this.limits = const [], this.mergeLimits = (files: 10, lines: 400),
   });
   factory LeadView.fromJson(Map<String, dynamic> json) => LeadView(
         configured: json['configured'] == true, enabled: json['enabled'] == true, model: _text(json['model']), problem: _text(json['problem']),
@@ -497,7 +520,9 @@ class LeadView {
         working: json['working'] is String ? json['working'] as String : null, draft: _text(json['draft']), step: _text(json['step']),
         run: json['run'] is String && (json['run'] as String).isNotEmpty ? json['run'] as String : null,
         liveRun: json['liveRun'] is String && (json['liveRun'] as String).isNotEmpty ? json['liveRun'] as String : null,
-        waitingList: _maps(json['waitingList']).map((item) => (id: _text(item['id']), name: _text(item['name']), projectId: _text(item['projectId']), says: _text(item['says']), reminder: _text(item['reminder']))).toList());
+        waitingList: _maps(json['waitingList']).map((item) => (id: _text(item['id']), name: _text(item['name']), projectId: _text(item['projectId']), says: _text(item['says']), reminder: _text(item['reminder']))).toList(),
+        limits: [for (final item in _maps(json['limits'])) if (_mergeLimits(item) case final limits?) (projectId: _text(item['projectId']), files: limits.files, lines: limits.lines)],
+        mergeLimits: _mergeLimits(json['mergeLimits']) ?? (files: 10, lines: 400));
   /// `configured`: 领航's model can be called; `problem` says why not.
   final bool configured, enabled;
   final String model, problem;
@@ -505,6 +530,10 @@ class LeadView {
   final List<String> names;
   final String chosen;
   final List<LeadRule> rules;
+  /// How big a job 领航 accepts by itself ([mergeLimits]), and the projects where the user raised it on a job's card
+  /// ([limits]; [BackendClient.leadResetLimits] puts one back).
+  final List<({String projectId, int files, int lines})> limits;
+  final ({int files, int lines}) mergeLimits;
   /// Cards the user has not answered yet.
   final int waiting;
   final List<LeadItem> items;

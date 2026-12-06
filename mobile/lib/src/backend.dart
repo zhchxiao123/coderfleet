@@ -341,8 +341,9 @@ class BackendClient {
       _call('POST', 'lead/messages', body: {'text': text, if (attachments.isNotEmpty) 'attachments': attachments});
 
   /// Answers a card: [answer] is one of its options or free text; [answers] holds a question card's picks (question → labels);
-  /// [follow]: 按建议办, the backend sends 领航's own view on the card as the answer. [rule]: with 批准 on an approval card,
-  /// the rule the card shows is recorded (这类以后直接批).
+  /// [follow]: 按建议办, the backend sends 领航's own view on the card as the answer. [rule]: what the card's tick offers goes with
+  /// the answer: with 批准 on an approval card its rule is recorded (这类以后直接批); with 收下并合并 on a job held back by its size
+  /// the project's merge limits are raised; with any answer of the user's on a finished turn's card its rule is recorded.
   Future<void> leadAnswer(String askId, {String? answer, Map<String, String>? answers, bool follow = false, bool rule = false, List<String> attachments = const []}) =>
       _call('POST', 'lead/asks/$askId', body: {'answer': ?answer, 'answers': ?answers, if (follow) 'follow': true, if (rule) 'rule': true, if (attachments.isNotEmpty) 'attachments': attachments});
 
@@ -357,6 +358,18 @@ class BackendClient {
 
   /// Takes back what 领航 settled (stops the turn it started or let go on).
   Future<void> leadUndo(String didId) => _call('POST', 'lead/undo/$didId');
+
+  /// 改口 on what 领航 said for the user in a conversation ([LeadItem.amend]): it does not count, [text] goes there as the user's own
+  /// words. On an offer it left alone [text] may be empty: the conversation is told to go ahead with it.
+  Future<void> leadAmend(String didId, String text) => _call('POST', 'lead/amend/$didId', body: {'text': text});
+
+  /// 这几件都按建议办: each card ([LeadItem.advised]) is answered as 领航 advised. Returns why, for those left unanswered.
+  /// [ticked]: the cards whose tick is on; each takes it along, as its own button would.
+  Future<List<String>> leadFollow(List<String> askIds, {List<String> ticked = const []}) async =>
+      [for (final item in parseList(asMap(await _call('POST', 'lead/follow', body: {'ids': askIds, if (ticked.isNotEmpty) 'rule': ticked}))['left'], (json) => json)) '${item['error'] ?? ''}'.trim()];
+
+  /// A project's merge limits go back to the default ([LeadView.limits] lists the raised ones).
+  Future<void> leadResetLimits(String projectId) => _call('DELETE', 'lead/limits/${Uri.encodeComponent(projectId)}');
 
   /// 任务: every task (newest-updated first) and whom one can be handed to.
   Future<TaskBoard> taskBoard() async => TaskBoard.fromJson(asMap(await _call('GET', 'taskboard')));
