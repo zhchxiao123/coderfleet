@@ -1854,6 +1854,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       terminals.session(id as string).write(Buffer.from(text(input.data), 'base64'));
       return { accepted: true };
     }],
+    // The panel's size, followed while the shell runs. Like every terminal route: not for a phone (not in DEVICE_ROUTES).
+    ['POST', /^terminals\/([\w-]+)\/resize$/, async (request, [id]) => {
+      const input = await body(request);
+      const cols = Number(input.cols); const rows = Number(input.rows);
+      if (!Number.isFinite(cols) || !Number.isFinite(rows)) throw new HttpError(400, '尺寸要给列数和行数');
+      return terminals.session(id as string).resize(cols, rows);
+    }],
     ['DELETE', /^terminals\/([\w-]+)$/, async (_request, [id]) => { terminals.close(id as string); return { closed: true }; }],
 
     // Phones: pairing, devices and the addresses they can use (main token only)

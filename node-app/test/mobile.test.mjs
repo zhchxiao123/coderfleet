@@ -53,6 +53,13 @@ test('a paired phone gets a chat-only token that can be revoked', { timeout: 120
     for (const [method, path] of [['GET', 'accounts'], ['GET', 'settings'], ['POST', 'projects/app/terminal'], ['GET', 'mobile'], ['POST', 'devices'], ['DELETE', 'projects/app'], ['POST', 'containers/stop']]) {
       assert.equal((await env.as(phone, method, path, {})).status, 403, method + ' ' + path);
     }
+    // ...nor touch a terminal the computer opened: read it, type into it, resize it or end it.
+    const shell = (await env.post('projects/app/terminal', { cols: 80, rows: 24 })).body.terminalId;
+    for (const [method, path] of [['GET', 'terminals/' + shell], ['POST', 'terminals/' + shell + '/input'], ['POST', 'terminals/' + shell + '/resize'], ['DELETE', 'terminals/' + shell]]) {
+      assert.equal((await env.as(phone, method, path, { cols: 100, rows: 30, data: '' })).status, 403, method + ' ' + path);
+    }
+    assert.equal((await env.get('terminals/' + shell)).body.exited, false, 'the phone ended nothing');
+    assert.equal((await env.delete('terminals/' + shell)).status, 200);
     // The desktop sees when and from where it was used, and revokes it.
     const listed = (await env.get('mobile')).body.devices;
     assert.equal(listed[0].name, 'iPhone');
@@ -94,6 +101,12 @@ test('another computer joins with a one-time link and can do everything but mana
     }
     assert.equal((await env.as(token, 'GET', 'device')).body.access, 'full');
     assert.equal((await env.as(token, 'POST', 'conversations', { projectId: 'app' })).status, 201);
+    // The project's terminal, as the panel of that computer's App uses it: open, read, type, resize, end.
+    const far = (await env.as(token, 'POST', 'projects/app/terminal', { cols: 80, rows: 24 })).body.terminalId;
+    assert.equal((await env.as(token, 'GET', 'terminals/' + far)).status, 200);
+    assert.equal((await env.as(token, 'POST', 'terminals/' + far + '/input', { data: '' })).status, 200);
+    assert.deepEqual((await env.as(token, 'POST', 'terminals/' + far + '/resize', { cols: 100, rows: 30 })).body, { cols: 100, rows: 30 });
+    assert.equal((await env.as(token, 'DELETE', 'terminals/' + far)).status, 200);
     // ...except adding and revoking devices, which stays on that computer.
     for (const [method, path] of [['GET', 'mobile'], ['PUT', 'mobile'], ['POST', 'devices'], ['DELETE', 'devices/' + device.id]]) {
       assert.equal((await env.as(token, method, path, {})).status, 403, method + ' ' + path);
@@ -257,6 +270,10 @@ test('phone addresses: https anywhere, http only to private and mesh hosts', () 
   assert.equal(deviceAllowed('PUT', 'settings'), false);
   assert.equal(deviceAllowed('POST', 'projects/app/start'), false);
   assert.equal(deviceAllowed('GET', 'terminals/abc'), false);
+  for (const [method, path] of [['POST', 'projects/app/terminal'], ['POST', 'terminals/abc/input'], ['POST', 'terminals/abc/resize'], ['DELETE', 'terminals/abc']]) {
+    assert.equal(deviceAllowed(method, path), false, method + ' ' + path);
+    assert.equal(deviceAllowed(method, path, 'full'), true, method + ' ' + path);
+  }
 });
 
 test('interface addresses: only the ones a phone can reach', () => {

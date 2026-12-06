@@ -151,6 +151,41 @@ test('the App initializes the workspace and manages accounts, projects, containe
     assert.match(output, /hi-42/);
     assert.equal(final.exitCode, 0);
 
+    // The size follows the panel while the shell runs: the shell and what runs in it see the new size at once.
+    const sized = (await env.post('projects/app/terminal', { cols: 90, rows: 20 })).body.terminalId;
+    const say = line => env.post('terminals/' + sized + '/input', { data: Buffer.from(line + '\n').toString('base64') });
+    let screen = '';
+    let at = 0;
+    const shows = pattern => until(async () => {
+      const chunk = (await env.get('terminals/' + sized + '?offset=' + at + '&wait=300')).body;
+      screen += Buffer.from(chunk.data, 'base64').toString();
+      at = chunk.offset;
+      return screen;
+    }, seen => pattern.test(seen), 'terminal shows ' + pattern);
+    await say('echo size-$(stty size | tr " " x)');
+    await shows(/size-20x90/);
+    await say("trap 'echo winch-$(stty size | tr \" \" x)' WINCH; echo trap-$((1+1))");
+    await shows(/trap-2/);
+    assert.deepEqual((await env.post('terminals/' + sized + '/resize', { cols: 132, rows: 41 })).body, { cols: 132, rows: 41 });
+    await shows(/winch-41x132/);
+    // Out of range is brought into range, as when the shell is opened; nonsense is refused.
+    assert.deepEqual((await env.post('terminals/' + sized + '/resize', { cols: 5000, rows: 1 })).body, { cols: 400, rows: 5 });
+    assert.equal((await env.post('terminals/' + sized + '/resize', { cols: 'wide', rows: 20 })).status, 400);
+    assert.equal((await env.post('terminals/no-such-terminal/resize', { cols: 80, rows: 24 })).status, 400);
+    // A replay from the start gives what was shown before (a window that reloads attaches again)...
+    assert.match(Buffer.from((await env.get('terminals/' + sized + '?offset=0')).body.data, 'base64').toString(), /size-20x90[\s\S]*winch-41x132/);
+    // ...and ending it takes the shell and what it started away.
+    await say('sleep 300 & echo job-$!-started');
+    const job = Number(/job-(\d+)-started/.exec(await shows(/job-\d+-started/))[1]);
+    // Running, that is: not gone and not merely waiting to be collected (a dead process nobody has reaped yet).
+    const alive = () => { try { return readFileSync('/proc/' + job + '/stat', 'utf8').split(') ').at(-1)[0] !== 'Z'; } catch { return false; } };
+    assert.ok(alive());
+    assert.deepEqual((await env.delete('terminals/' + sized)).body, { closed: true });
+    await until(async () => (await env.get('terminals/' + sized + '?offset=' + at + '&wait=300')).body, chunk => chunk.exited, 'ended terminal');
+    await until(async () => alive(), running => !running, 'the shell\'s job gone');
+    // A terminal that has ended keeps its size: nothing is left to tell.
+    assert.equal((await env.post('terminals/' + sized + '/resize', { cols: 80, rows: 24 })).status, 400);
+
     // Stop, disable, remove.
     assert.equal((await operation(env, (await env.post('projects/app/stop')).body.id)).body.status, 'succeeded');
     project = (await env.get('projects')).body[0];

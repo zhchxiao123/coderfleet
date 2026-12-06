@@ -18,6 +18,17 @@ const IDLE_LIMIT = 30 * 60 * 1000;
 
 function quote(value: string): string { return "'" + value.replaceAll("'", "'\\''") + "'"; }
 
+/** A terminal's size within what a shell can use: 20–400 columns, 5–200 rows. */
+export function terminalSize(cols: number, rows: number): [number, number] {
+  return [Math.max(20, Math.min(400, Math.round(cols))), Math.max(5, Math.min(200, Math.round(rows)))];
+}
+
+/**
+ * What a session's command noted about itself inside its container (see Terminals.wrap): the name of its
+ * pseudo-terminal, and under it the process number of the `script` that holds the terminal's other end.
+ */
+const ttyFile = (id: string): string => '/tmp/.coderfleet-terminal-' + id;
+
 export interface TerminalChunk { readonly data: string; readonly offset: number; readonly exited: boolean; readonly exitCode: number | null; readonly title: string }
 
 class Session {
@@ -28,8 +39,9 @@ class Session {
   public touched = Date.now();
   private readonly waiters = new Set<() => void>();
 
+  /** `container`: where the pseudo-terminal lives, so its size can be changed from outside (resize). */
   public constructor(public readonly id: string, public readonly title: string, private readonly child: ChildProcessWithoutNullStreams,
-    private readonly cleanup?: () => void) {
+    private readonly dockerPath: string, private readonly container: string, private readonly cleanup?: () => void) {
     const append = (chunk: Buffer): void => {
       this.buffer = Buffer.concat([this.buffer, chunk]);
       if (this.buffer.length > MAX_BUFFER) {
@@ -50,7 +62,9 @@ class Session {
     if (this.exited) return;
     this.exited = true;
     this.exitCode = code;
-    this.cleanup?.();
+    // The note of where its terminal was; a container that is gone took it along.
+    void run(this.dockerPath, ['exec', this.container, 'rm', '-f', ttyFile(this.id)], { timeout: 10_000 }).catch(() => undefined)
+      .then(() => this.cleanup?.());
     this.notify();
   }
 
@@ -75,10 +89,33 @@ class Session {
     if (!this.exited) this.child.stdin.write(data);
   }
 
+  /**
+   * Ends the session as closing a terminal window does: the pseudo-terminal is hung up (the `script` holding it is
+   * killed in the container), so the kernel tells the shell and what runs in front of it, and the shell its jobs.
+   * Typing "end of input" alone would wait for a program running in front and leave the shell's jobs behind.
+   */
   public close(): void {
     if (this.exited) return;
-    this.child.stdin.end();
-    setTimeout(() => { if (!this.exited) this.child.kill('SIGKILL'); }, 3_000).unref();
+    const input = (): void => { if (!this.exited) this.child.stdin.end(); };
+    void run(this.dockerPath, ['exec', this.container, 'sh', '-c', '{ read tty; read holder; } < ' + ttyFile(this.id) + ' && kill -KILL "$holder"'],
+      { timeout: 10_000 }).then(() => undefined, input);
+    setTimeout(() => { input(); if (!this.exited) this.child.kill('SIGKILL'); }, 3_000).unref();
+  }
+
+  /**
+   * The size of the pseudo-terminal `script` opened in the container, changed while it runs: `stty` on the terminal's
+   * own device, from a second exec. The kernel tells the shell and whatever runs in front (vim, a pager) itself.
+   */
+  public async resize(cols: number, rows: number): Promise<{ cols: number; rows: number }> {
+    this.touched = Date.now();
+    if (this.exited) throw new WorkspaceError('终端已结束');
+    const [width, height] = terminalSize(cols, rows);
+    const file = ttyFile(this.id);
+    try {
+      await run(this.dockerPath, ['exec', this.container, 'sh', '-c',
+        'read tty < ' + file + ' && stty -F "$tty" cols ' + width + ' rows ' + height], { timeout: 10_000 });
+    } catch { throw new WorkspaceError(this.exited ? '终端已结束' : '改不了终端的尺寸'); }
+    return { cols: width, rows: height };
   }
 }
 
@@ -94,10 +131,11 @@ export class Terminals {
     }, 60_000).unref();
   }
 
-  private open(title: string, args: string[], cleanup?: () => void): string {
-    const child = spawn(this.dockerPath, args, { stdio: ['pipe', 'pipe', 'pipe'] }) as ChildProcessWithoutNullStreams;
+  /** `args(id)`: the docker call that runs the session's command in `container`. */
+  private open(title: string, container: string, args: (id: string) => string[], cleanup?: () => void): string {
     const id = randomUUID();
-    this.sessions.set(id, new Session(id, title, child, cleanup));
+    const child = spawn(this.dockerPath, args(id), { stdio: ['pipe', 'pipe', 'pipe'] }) as ChildProcessWithoutNullStreams;
+    this.sessions.set(id, new Session(id, title, child, this.dockerPath, container, cleanup));
     return id;
   }
 
@@ -111,8 +149,10 @@ export class Terminals {
     this.sessions.get(id)?.close();
   }
 
-  private static wrap(command: string[], cols: number, rows: number): string[] {
-    const size = 'stty cols ' + Math.max(20, Math.min(400, cols)) + ' rows ' + Math.max(5, Math.min(200, rows)) + ' 2>/dev/null; ';
+  /** The command under a pseudo-terminal of that size, which notes its own name for Session.resize. */
+  private static wrap(id: string, command: string[], cols: number, rows: number): string[] {
+    const [width, height] = terminalSize(cols, rows);
+    const size = 'stty cols ' + width + ' rows ' + height + ' 2>/dev/null; { tty; echo $PPID; } > ' + ttyFile(id) + ' 2>/dev/null; ';
     return ['env', 'TERM=xterm-256color', 'script', '-qfec', size + 'exec ' + command.map(quote).join(' '), '/dev/null'];
   }
 
@@ -128,7 +168,8 @@ export class Terminals {
     const project = readWorkspace(this.workspace).projects.find(item => item.name === projectName);
     if (!project) throw new WorkspaceError('项目不存在');
     if (!await this.running(project.container)) throw new WorkspaceError('容器未运行，请先启动项目');
-    return this.open(project.name + ' · 终端', ['exec', '-i', '--workdir', '/workspace', project.container, ...Terminals.wrap(['bash', '-l'], cols, rows)]);
+    return this.open(project.name + ' · 终端', project.container,
+      id => ['exec', '-i', '--workdir', '/workspace', project.container, ...Terminals.wrap(id, ['bash', '-l'], cols, rows)]);
   }
 
   /** The account type's login command, in a running project container or a temporary one. */
@@ -143,7 +184,7 @@ export class Terminals {
       if (!first && !await accountMounted(this.dockerPath, project.container, account)) continue;
       // The container carries its first account's settings; another account's come with the command.
       const own = first ? [] : Object.entries(spec.envVars).flatMap(([key, value]) => ['-e', key + '=' + value]);
-      return this.open(title, ['exec', '-i', ...own, project.container, ...Terminals.wrap([...spec.login], cols, rows)]);
+      return this.open(title, project.container, id => ['exec', '-i', ...own, project.container, ...Terminals.wrap(id, [...spec.login], cols, rows)]);
     }
     const config = loadConfig(this.workspace);
     const image = imageName(config);
@@ -164,7 +205,7 @@ export class Terminals {
       '--add-host', 'host.docker.internal:host-gateway'];
     for (const [key, value] of Object.entries(env)) args.push('-e', key + '=' + value);
     // The image's entrypoint runs first, as for `coderfleet login`.
-    args.push('-v', authSource + ':' + spec.authDir, '-w', '/workspace', image, ...Terminals.wrap([...spec.login], cols, rows));
-    return this.open(title, args, () => { void run(this.dockerPath, ['rm', '-f', name], { timeout: 15_000 }).catch(() => undefined); });
+    args.push('-v', authSource + ':' + spec.authDir, '-w', '/workspace', image);
+    return this.open(title, name, id => [...args, ...Terminals.wrap(id, [...spec.login], cols, rows)], () => { void run(this.dockerPath, ['rm', '-f', name], { timeout: 15_000 }).catch(() => undefined); });
   }
 }
