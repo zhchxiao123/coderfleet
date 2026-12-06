@@ -4,7 +4,7 @@
 现状按提交 `0d507c7` 的代码核对。
 
 - 原型（单文件，离线双击就能开，不发请求）：[`docs/prototype/lead-goal/index.html`](../prototype/lead-goal/index.html)。底部演示条切「桌面 / 手机」，`?layout=phone` 也行；「现有 / 提议」开关标出每一块是现在就有的还是提议的。
-- 走查脚本和截图：`docs/prototype/lead-goal/check.mjs`、`docs/prototype/lead-goal/shots/`（桌面 1440×900、手机 390×844 各 9 张）。
+- 走查脚本和截图：`docs/prototype/lead-goal/check.mjs`、`docs/prototype/lead-goal/shots/`（桌面 1440×900、手机 390×844 各 10 张，外加拒绝那条路 1 张）。
 
 ## 一句话
 
@@ -18,7 +18,7 @@
 | 拆成任务、定先后 | 任务可以有 `parent`（规格和它下面的任务）和 `blockedBy`（要等谁结束）；领航的 `create_task` 已经能带这两项 | `node-app/src/taskboard.ts` 81–104 行；`node-app/src/lead.ts` 728–731 行 |
 | 自动往下推 | 规格上的「自动往下做」：代码挑下一张没被挡着的任务交给领航安排，同时最多 2 张；核对通过的合进规格的集成分支；停下来等你的那张只挡等它的任务，别的照走 | `node-app/src/server.ts` 1394–1425 行（`AUTO_AT_ONCE`、`advanceSpecs`） |
 | 挑谁来做 | 领航 `assign_task` 挑账号和打法，「派活选模型」按难度和用量挑 | `lead.ts` 732 行、`planWork`；`node-app/README.md`「派活选模型」 |
-| 追复审 | 打法决定要不要独立核对；复审账号尽量不是作者；复审确认的验收标准自动勾上 | `node-app/src/playbooks.ts`、`jobs.ts`；`docs/plans/task-three-layers.md` |
+| 追复审 | 打法决定要不要独立核对；复审确认的验收标准自动勾上（复审尽量换账号这一点只见于 `docs/plans/done-by-skill.md` 第 1 节的描述，没有逐行核对代码） | `node-app/src/playbooks.ts`、`jobs.ts`；`docs/plans/task-three-layers.md` |
 | 整份只收一次 | 自动往下做的规格，子任务合进集成分支不问你，全部做完在任务上收一次（合并，不推送） | `lead.ts` 1791–1793 行；`taskboard/<id>/integration/accept` |
 | 轮到谁 | AI 在做 / 领航在核对 / 等你，由任务自己的记录算出 | `taskboard.ts` 115–143 行（`standOf`、`turnOf`） |
 | 带依据的卡片 | 领航交给你的事是一张卡：问题、它的倾向、证据；桌面还能看「怎么判断的」时间线 | `lead.ts` `ask_user`；`node-app/ui/js/lead.js`；`docs/lead-architecture.md` L3 |
@@ -70,13 +70,17 @@
 | 1 目标确认 | 发出目标 → 计划卡；确认前目标栏写着「什么都没建」 | `*-1-goal-confirm.png` |
 | 2 并行推进 | T1、T2 同时在做，三张被依赖挡着；三堆顺序 | `*-2-parallel.png` |
 | 暂停 | 点「暂停」再快进：在跑的做完，没派新的；任务面板上「自动往下做」同时是关的 | `*-3-paused-board.png` |
-| 3 部分阻塞 + 取舍 | T4 卡住（没有 Flutter），T3 照走；一张取舍卡在最前，点开有 3 条依据；T3 可以「我自己来」再「交还领航」 | `*-4-blocked-decide.png` |
+| 3 部分阻塞 + 取舍 | T4 卡住（没有 Flutter），T3 照走；一张取舍卡在最前，点开有 3 条依据；T3 可以「我自己来」再「交还领航」 | `*-4-blocked-decide.png`、`*-4b-stuck-still-moving.png` |
 | 4 需本人授权 | T5 要发布测试版：固定规矩，领航不给批准建议，只有「批准这一次」 | `*-5-fixed-rule.png` |
 | 单次例外 | 同类操作再来一次，仍然问；规矩页固定规矩 6 条没变，没有新增规矩 | `*-6-asked-again.png` |
 | 5 收尾证据 | 已验证 5 / 待验证 2，每条能点开命令和输出；自己看过的那条变成「你看过」；收下后是收尾页 | `*-7-closing-evidence.png`、`*-8-result.png`、`*-9-thread.png` |
 
 重跑：`cd docs/prototype/lead-goal && PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers PLAYWRIGHT_MODULE=$(npm root -g)/playwright node check.mjs`。
-2026-12-05 在项目容器里跑：桌面、手机各 42 项，共 84 项通过；控制台没有报错；断网状态下除了文件本身没有任何请求。
+2026-12-05 在项目容器里跑的输出原样存在 `docs/prototype/lead-goal/check-log.txt`：桌面、手机各走一遍主路，再在桌面走一遍「不照建议、两次都拒绝」的路，共 99 项通过；控制台没有报错；断网状态下除了文件本身没有任何请求。
+
+拒绝的那条路上看的是：拒绝后命令没有执行；同类请求再来仍然问；没发布过测试版时「真机上能看到」那条只能是待验证，不给「我看过了」；收尾如实写批了 0 次（`desktop-refused-result.png`）。
+接管是真的停：你点了「我自己来」的任务，快进时领航不往下推它、不替你带话、不替你换账号重派，交还后才继续。
+原型里的暂停是按目标的；领航的总开关（现有，只在电脑上）没有另画，右上角只标了「开着」。
 
 ## 6. 一周真实任务怎么验证
 
@@ -110,4 +114,5 @@
 - 评估对话 `fc2af01fd72d` 本身读不到（对话记录不在容器里）；背景用的是它合入的提交和 `NOTES.md`。
 - 原型是 HTML 画的，不是 Electron 和 Flutter 的真界面；没有在真机和真 App 里看过。手机布局只验了 390 宽。
 - 「已验证」分级、卡住后自动换账号、计划卡的拆法质量，都只是界面上的设想，没有用真实的模型运行验证过。
+- 第 4 节的数据形状只是为了说明提议落得下去、动的地方不多，不是定稿。
 - 第 6 节的目标数（6 次、过半、80%）是我定的起点，没有数据支撑，跑完第一周应当按实际改。

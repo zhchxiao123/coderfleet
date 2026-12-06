@@ -160,15 +160,15 @@ const TICKETS = [
   { id: 'T2', title: '两端共用的版本比较用例', dep: [], who: 'codex-1' },
   { id: 'T3', title: '桌面：侧栏和通用页的提示', dep: ['T1'], who: 'claude-main' },
   { id: 'T4', title: '手机：对话列表上方提示 + 版本不一致提示', dep: ['T1', 'T2'], who: 'claude-2' },
-  { id: 'T5', title: '双端验收：同一份清单，桌面、手机各过一遍', dep: ['T3', 'T4'], who: 'codex-1' },
+  { id: 'T5', title: '双端验收：同一份清单，桌面、手机各过一遍', dep: ['T3', 'T4'], who: 'codex-2' },
 ];
 // 验收标准：端、谁验的、证据。kind: review 复审跑过 / lead 领航重跑 / you 你看过 / self 执行者自报 / hands 等你动手
 const CRITERIA = [
-  { id: 'C1', side: '两端', text: '版本比较只有一处规则，桌面和手机用同一份用例', from: 2, kind: 'review', by: '复审（codex-1，没写这段代码）',
+  { id: 'C1', side: '两端', text: '版本比较只有一处规则，桌面和手机用同一份用例', from: 3, kind: 'review', by: '复审（claude-2，T1、T2 都不是它写的）',
     cmd: 'node --test test/updates.test.mjs\nflutter test test/updates_test.dart', out: 'tests 18 · pass 18 · fail 0\n00:04 +9: All tests passed!' },
   { id: 'C2', side: '桌面', text: '有新版本时，侧栏和「通用」页有提示，点开是发布页', from: 5, kind: 'lead', by: '白名单里的只读命令',
     cmd: 'node --test test/chat-ui.test.mjs', out: 'tests 41 · pass 41 · fail 0（含「侧栏提示新版本」「通用页显示当前与最新」）' },
-  { id: 'C3', side: '手机', text: '对话列表上方提示新版本', from: 5, kind: 'review', by: '复审（codex-1）',
+  { id: 'C3', side: '手机', text: '对话列表上方提示新版本', from: 5, kind: 'review', by: '复审（codex-1，T4 不是它写的）',
     cmd: 'flutter test test/updates_test.dart', out: '00:06 +14: All tests passed!' },
   { id: 'C4', side: '两端', text: '手机和电脑版本不一致时，手机上说一声', from: 5, kind: 'review', by: '复审（codex-1）',
     cmd: 'flutter test test/updates_test.dart --name 不一致', out: '00:02 +3: All tests passed!' },
@@ -212,8 +212,10 @@ function tickets() {
     T5: b === 5 ? '停在一条要你批的命令上' : b === 7 ? '又停在一条要你批的命令上' : b === 9 ? '交回了，等你收' : '按清单逐条过' };
   return TICKETS.map(item => ({ ...item, who: item.id === 'T4' && b >= 5 ? 'claude-mac' : item.who, state: state(item.id), says: says[item.id] || '' }));
 }
-const criteria = () => CRITERIA.map((item, index) => ({ ...item, on: S.plan.c[index], shown: S.beat >= item.from, kind: S.seen[item.id] ? 'you' : item.kind, by: S.seen[item.id] ? '你（' + S.seen[item.id] + '）' : item.by }))
+const criteria = () => CRITERIA.map((item, index) => ({ ...item, on: S.plan.c[index], shown: S.beat >= item.from || (item.id === 'C1' && S.held), ...(item.id === 'C7' && !released() ? { out: '容器里没有真机，而且这次没有发布过测试版（你没批），真机上看不到提示。要验这一条，得先有一个更新的发布。' } : {}), kind: S.seen[item.id] ? 'you' : item.kind, by: S.seen[item.id] ? '你（' + S.seen[item.id] + '）' : item.by }))
   .filter(item => item.on);
+const released = () => S.a1 === '批准' || S.a2 === '批准';
+const held = () => tickets().filter(item => S.manual[item.id] && (item.state === 'run' || item.state === 'stuck')).map(item => item.id);
 const decisions = () => [S.beat === 3 && 'D1', S.beat === 5 && 'A1', S.beat === 7 && 'A2', S.beat === 9 && 'FINAL'].filter(Boolean);
 
 // ───────────────────────── 动作 ─────────────────────────
@@ -221,11 +223,12 @@ const ACT = {
   send() {
     const box = document.querySelector('#composer');
     const text = (box && box.value.trim()) || GOAL;
+    render.sent = true;
     if (S.beat > 0) { say('user', text); say('lead', '（原型只演示一条目标；这句话在真的 App 里照常交给领航。）'); return; }
     say('user', text); S.beat = 1; render.focus = 'PLAN';
     say('lead', '我先把它理成一份能验收的计划。你点头之前我不动手：不建任务、不派活。');
   },
-  planToggle(index) { S.plan.c[index] = !S.plan.c[index]; },
+  planToggle(index) { if (S.plan.c[index] && S.plan.c.filter(Boolean).length === 1) return toast('至少留一条验收标准：没有标准就没法说做没做完'); S.plan.c[index] = !S.plan.c[index]; },
   planOk() {
     S.asked += 1; S.beat = 2;
     say('you', '你确认了计划' + (S.plan.c.every(Boolean) ? '' : '（去掉了 ' + S.plan.c.filter(on => !on).length + ' 条验收标准）'));
@@ -246,6 +249,7 @@ const ACT = {
     const waits = decisions();
     if (S.beat === 0) return toast('先在下面发出目标');
     if (S.beat === 1) return toast('计划等你确认：领航没点头不动手');
+    if (held().length) return toast(held().join('、') + ' 你在管：领航不替它回话、不替它往下推。你自己在它的对话里推，或点「交还领航」');
     if (waits.length) return toast({ D1: '「默认开还是关」还等你定。T3 不受影响的部分已经做完，停在这一处', A1: 'T5 停在那条要你批的命令上：领航不会替你批', A2: 'T5 又停在一条要你批的命令上', FINAL: '整份成果等你收' }[waits[0]]);
     if (S.beat >= 10) return toast('已经到结果了。可以点「重来」');
     if (S.paused && S.beat !== 2) return toast('暂停着：在跑的做完这一轮就停，没有派新的。点目标上的「接着推」');
@@ -259,14 +263,14 @@ const ACT = {
       S.beat = 5;
       say('did', 'T3 核对通过，已合进集成分支');
       say('did', 'T4 换到 claude-mac 重做（它的容器里有 Flutter），核对通过，已合进集成分支', { why: ['claude-2 的容器里没有 Flutter：装 SDK 两次都超时', '同一个项目里 claude-mac 的容器有，换过去不用你动手', '换账号没有越过任何固定规矩，所以没问你'] });
-      say('did', '已派出 T5 → codex-1（没写过这些代码的账号）');
+      say('did', '已派出 T5 → codex-2（前四张都不是它写的）');
       say('ptr', 'T5 要发布一个测试版：这是固定规矩里的事，等你批', { goto: 'A1' });
       return;
     }
     if (S.beat === 6) {
       S.beat = 7;
       say('did', 'T5 复审要改：手机提示把新旧版本号写反了，已让它改（第 1 轮）');
-      say('ptr', S.a1 === '批准' ? 'T5 改完要再发一个测试版：上次的批准不算数到这次，等你批' : 'T5 说没有真的新版本，真机上看不到提示，再次请求发布：等你批', { goto: 'A2' });
+      say('ptr', S.a1 === '批准' ? 'T5 改完要再发一个测试版：上次的批准不算数到这次，等你批' : 'T5 说没有真的新版本、真机上看不到提示，再次请求发布测试版：等你批', { goto: 'A2' });
       return;
     }
     if (S.beat === 8) {
@@ -279,13 +283,15 @@ const ACT = {
     if (answer === '我去看') return toast('会打开 T3 的对话；卡片留着');
     S.d1 = answer; S.asked += 1; S.beat = 4;
     say('you', '你定了：' + answer + (answer === '默认开' ? '（和领航的建议一样）' : '（没照领航的建议：这次记进「你没照建议办的」，同类攒够 3 次它才会问要不要记成规矩）'));
-    say('did', '已把你的决定带给 T3', { why: ['T3 之前把默认值留成了一个开关，现在只改一行'], amend: true });
-    say('note', 'T4 还卡着：我在换一个有 Flutter 的账号重试，不用你管；试不通才来问你');
+    if (S.manual.T3) say('note', 'T3 你在管：这个决定我没有替你带过去，你自己在它的对话里说');
+    else say('did', '已把你的决定带给 T3', { why: ['T3 之前把默认值留成了一个开关，现在只改一行'], amend: true });
+    if (S.manual.T4) say('note', 'T4 还卡着，你在管：我不动它');
+    else say('note', S.paused ? 'T4 还卡着：暂停中，换账号重试也先不派' : 'T4 还卡着：我在换一个有 Flutter 的账号重试，不用你管；试不通才来问你');
   },
   a(which, answer) {
     if (answer === '我去看') return toast('会打开 T5 的对话；卡片留着，命令没有执行');
     S[which] = answer; S.asked += 1; S.beat += 1;
-    const what = which === 'a1' ? 'beta.1' : 'beta.2';
+    const what = which === 'a2' && S.a1 === '批准' ? 'beta.2' : 'beta.1';
     say('you', answer === '批准' ? '你批准了这一条命令（' + what + '），只这一次' : '你拒绝了：命令没有执行');
     say('note', '没有记成规矩，也没有放宽固定规矩：下次再有推 tag、发布，仍然来问你', { link: ['rules', '看规矩'] });
     if (answer === '拒绝') say('did', '已告诉 T5：不发布，改用本地的假发布清单（CODERFLEET_RELEASES_URL）验');
@@ -324,7 +330,7 @@ function evidenceRow(item) {
   const body = !item.shown ? '<div class="s">还没做到这一条</div>'
     : `<div class="s">${esc(how)} · ${esc(item.by)} <button class="link" data-act="toggle" data-arg="${key}">${S.open[key] ? '收起' : '证据'}</button></div>`
       + (S.open[key] ? `<pre>$ ${esc(item.cmd)}\n${esc(item.out)}</pre>` : '')
-      + (item.kind === 'hands' && S.beat === 9 ? `<div><button class="btn sm" data-act="seen" data-arg="${item.id}">我在手机上看过了，有提示</button></div>` : '')
+      + (item.kind === 'hands' && S.beat === 9 && released() ? `<div><button class="btn sm" data-act="seen" data-arg="${item.id}">我在手机上看过了，有提示</button></div>` : '')
       + (item.kind === 'self' && S.beat === 9 ? `<div><button class="btn sm" data-act="seen" data-arg="${item.id}">我在桌面 App 里看过了，有提示</button></div>` : '');
   return `<li data-crit="${item.id}" style="display:block"><div class="t" style="display:flex;gap:7px;align-items:baseline;flex-wrap:wrap">
     <span class="chip ${item.shown ? tone : ''}">${item.shown ? word : '没到'}</span><span class="chip">${item.side}</span><span style="flex:1;min-width:150px">${esc(item.text)}</span></div>${body}</li>`;
@@ -364,14 +370,15 @@ function decisionCard(id) {
   </div>`;
   if (id === 'A1' || id === 'A2') {
     const second = id === 'A2';
-    const tag = second ? 'app-v0.5.2-beta.2' : 'app-v0.5.2-beta.1';
+    const beta = second && S.a1 === '批准' ? 'beta.2' : 'beta.1';
+    const tag = 'app-v0.5.2-' + beta;
     return `<div class="card fixed" data-card="${id}">
     <div class="kicker"><span class="chip red">固定规矩</span> 要你批一个操作 · 来自 T5 ${NOW}</div>
-    <h3>T5 要发布一个测试版（${second ? 'beta.2' : 'beta.1'}）</h3>
+    <h3>T5 ${second && S.a1 !== '批准' ? '再次请求' : '要'}发布一个测试版（${beta}）</h3>
     <pre>$ gh release create ${tag} --prerelease --generate-notes</pre>
     <div class="fine">命中的规矩：<b>要发布</b>。这类操作不管谁在跑、开没开自动模式，都停下来等你。</div>
     ${second ? `<div class="banner" data-once>${S.a1 === '批准' ? '你周三 11:42 批过 beta.1。那次只管那一条命令：这是另一条，仍然要你批。' : '你周三 11:42 拒绝过 beta.1。这次它给了新理由，仍然由你定。'}</div>` : ''}
-    <div class="lean none">领航不给「批准」的建议，也不会替你批。它只补一句：${second ? '改的是提示文案，想在真机上看到要有一个比 beta.1 更新的发布。' : '手机要看到「有新版本」，得有一个比当前更新的发布；不发布也能验，把发布列表指到本地的假清单就行，只是真机那条验不了。'}</div>
+    <div class="lean none">领航不给「批准」的建议，也不会替你批。它只补一句：${second ? (S.a1 === '批准' ? '改的是提示文案，想在真机上看到要有一个比 beta.1 更新的发布。' : '用假清单已经把能验的都验了；不发布的话，「真机上能看到提示」那一条只能留成待验证。') : '手机要看到「有新版本」，得有一个比当前更新的发布；不发布也能验，把发布列表指到本地的假清单就行，只是真机那条验不了。'}</div>
     <div class="acts"><button class="btn ink" data-act="a" data-arg="${second ? 'a2' : 'a1'}|批准">批准这一次</button><button class="btn" data-act="a" data-arg="${second ? 'a2' : 'a1'}|拒绝">拒绝</button><button class="btn" data-act="a" data-arg="${second ? 'a2' : 'a1'}|我去看">我去看</button></div>
     <div class="fine" data-noalways>这里没有「以后都批」「记成规矩」：批准只对上面这一条命令、这一次有效。</div>
   </div>`;
@@ -393,15 +400,15 @@ function ticketRow(item) {
   const chip = { run: ['在做', 'blue'], stuck: ['卡住了', 'wait'], wait: ['等你', 'red'], todo: ['待开始', ''], done: ['结束', 'ok'] }[item.state];
   return `<div class="row" data-ticket="${item.id}"><div class="t"><span class="chip blue">${item.id}</span><b style="flex:1;min-width:140px">${esc(item.title)}</b>
     <span class="chip ${mine ? 'ink' : chip[1]}">${mine ? '你在管' : chip[0]}</span></div>
-    <div class="s">${item.state === 'todo' ? (S.held || S.paused ? '暂停中，没有派出' : item.dep.length ? '等 ' + item.dep.join('、') + ' 结束' : '排着') : esc(item.who) + (item.says ? ' · ' + esc(item.says) : '')}
-    ${item.state === 'run' || item.state === 'stuck' ? `<button class="link" data-act="manual" data-arg="${item.id}">${mine ? '交还领航' : '我自己来'}</button> ${NOW}` : ''}</div></div>`;
+    <div class="s">${item.state === 'todo' ? (S.held || S.paused ? '暂停中，没有派出' : item.dep.some(id => tickets().find(other => other.id === id).state !== 'done') ? '等 ' + item.dep.join('、') + ' 结束' : '排着') : esc(item.who) + (item.says ? ' · ' + esc(item.says) : '')}
+    ${item.state === 'run' || item.state === 'stuck' || item.state === 'wait' ? `<button class="link" data-act="manual" data-arg="${item.id}">${mine ? '交还领航' : '我自己来'}</button> ${NOW}` : ''}</div></div>`;
 }
 function doneRow(item) {
   const key = 'done-' + item.id;
   const reviewer = item.who === 'codex-1' ? 'claude-main' : 'codex-1';
-  return `<div class="row" data-done="${item.id}"><div class="t"><span class="chip blue">${item.id}</span><b style="flex:1;min-width:140px">${esc(item.title)}</b><span class="chip ok">已验证</span></div>
+  return `<div class="row" data-done="${item.id}"><div class="t"><span class="chip blue">${item.id}</span><b style="flex:1;min-width:140px">${esc(item.title)}</b><span class="chip ok">核对通过</span></div>
     <div class="s">${esc(item.who)} 做 · ${reviewer} 复审通过 · 已合进集成分支 <button class="link" data-act="toggle" data-arg="${key}">${S.open[key] ? '收起' : '证据'}</button></div>
-    ${S.open[key] ? `<pre>复审（${reviewer}，只读）逐条核对了这张任务的验收标准：全部做到。\n$ npm test\ntests 1240 · pass 1240 · fail 0</pre>` : ''}</div>`;
+    ${S.open[key] ? `<pre>${item.id === 'T5' ? `复审（${reviewer}，只读）核对了它过清单的记录：5 条有可重跑的命令，2 条没有，留成待验证（见验收证据）。` : `复审（${reviewer}，只读）逐条核对了这张任务自己的标准：全部做到。\n$ npm test\ntests 1240 · pass 1240 · fail 0`}</pre>` : ''}</div>`;
 }
 function goalPanel() {
   if (S.beat < 2) return `<div class="scroll"><div class="empty">${S.beat === 1 ? '计划还没确认：领航什么都没建。' : '还没有在盯的目标。在领航里交代一句，它会先给你一份能验收的计划。'}</div></div>`;
@@ -439,10 +446,10 @@ function summary() {
   const list = criteria();
   const waiting = list.filter(item => KIND[item.kind][0] === '待验证');
   return `<div class="pile" data-pile="result"><h3>收尾 ${NEW}</h3>
-    <div class="sum"><div><b data-asked>${S.asked}</b><span>次找你：1 次确认计划、1 次取舍、2 次授权、1 次收下</span></div>
+    <div class="sum"><div><b data-asked>${S.asked}</b><span>次找你：1 次确认计划、1 次取舍、2 次要你授权、1 次收下</span></div>
       <div><b data-did>${S.thread.filter(item => item.kind === 'did').length}</b><span>件领航自己办了（派活、换账号、带话、合进集成分支）</span></div>
       <div><b>${list.length - waiting.length} / ${list.length}</b><span>条验收已验证${waiting.length ? '，' + waiting.length + ' 条收下时仍是待验证' : ''}</span></div>
-      <div><b>0</b><span>条新规矩：两次授权都只管那一次</span></div></div>
+      <div><b>0</b><span>条新规矩：两次发布请求你批了 ${[S.a1, S.a2].filter(answer => answer === '批准').length} 次，每次都只管那一条命令</span></div></div>
     <div class="row"><div class="t"><b>没做、也不会自己做的</b></div><div class="s">推送 main、发布正式版。要做时在对话里说，照常要你批。</div></div>
     <div class="row"><div class="t"><b>验收证据</b></div><ul class="plain">${list.map(evidenceRow).join('')}</ul></div></div>`;
 }
@@ -467,12 +474,15 @@ function threadCol() {
     <div class="composer"><textarea id="composer" rows="1" aria-label="对领航说">${S.beat === 0 ? esc(GOAL) : ''}</textarea><button class="btn ink" data-act="send">发送</button></div>`;
 }
 function modal() {
+  if (S.modal === 'board' && S.beat < 2) return `<div class="sheet"><div class="kicker">任务面板 ${NOW}</div><h3>这个目标还没有任务</h3>
+      <div class="fine">计划确认之前，领航什么都不建。</div><div class="acts"><button class="btn" data-act="close">关上</button></div></div>`;
   if (S.modal === 'board') {
     const all = tickets();
+    const ended = id => all.find(item => item.id === id).state === 'done';
     return `<div class="sheet"><div class="kicker">任务面板 · 规格的详情（现有页面的样子，同一份数据）${NOW}</div><h3>${esc(GOAL)}</h3>
       <div class="kicker">它下面的任务 · ${all.filter(item => item.state === 'done').length} / 5 结束 <span class="spacer"></span>
         <label class="tick"><input type="checkbox" ${S.paused ? '' : 'checked'} data-act="pause" ${S.beat >= 10 ? 'disabled' : ''}> 自动往下做</label></div>
-      ${all.map(item => `<div class="row"><div class="t"><b style="flex:1">${esc(item.title)}</b>${item.dep.length && item.state === 'todo' ? '<span class="chip wait">被挡着</span>' : ''}<span class="chip">${{ todo: '待开始', done: '结束' }[item.state] || '进行中'}</span></div></div>`).join('')}
+      ${all.map(item => `<div class="row"><div class="t"><b style="flex:1">${esc(item.title)}</b>${item.state === 'todo' && item.dep.some(id => !ended(id)) ? '<span class="chip wait">被挡着</span>' : ''}<span class="chip">${{ todo: '待开始', done: '结束' }[item.state] || '进行中'}</span></div></div>`).join('')}
       <div class="fine">集成分支 ${SPEC} · 全部做完你只收一次。领航页右边那一栏读的就是这几张任务：没有第二份清单，状态也只有面板上的三种（待开始 / 进行中 / 结束）；「卡住了」「等你决定」是领航对它们的说法，不写回任务。</div>
       <div class="acts"><button class="btn" data-act="close">关上</button></div></div>`;
   }
@@ -496,6 +506,8 @@ function hint() {
   if (waits[0] === 'A2') return '⑦ 同类操作又来问你：上次的批准没有变成长期授权';
   if (waits[0] === 'FINAL') return '⑧ 收尾：看每条验收的证据，待验证的可以自己看过再收';
   if (S.beat >= 10) return '走完了。可以切到另一种布局再走一遍';
+  if (held().length) return held().join('、') + ' 你在管：点「交还领航」再继续';
+  if (S.paused && S.beat > 2) return '暂停着：点目标上的「接着推」';
   if (S.held) return '暂停着，什么都没派：点目标上的「接着推」';
   if (S.beat === 2) return '③ T1、T2 并行在跑。可以先点「暂停」试试，再点「快进」';
   return '点「快进」让时间往前走';
@@ -504,6 +516,8 @@ function render() {
   document.body.className = (layout === 'phone' ? 'phone' : 'desktop') + (tags ? '' : ' notags');
   const waiting = decisions().length + (S.beat === 1 ? 1 : 0);
   const keep = document.querySelector('#thread-scroll')?.scrollTop;
+  const draft = render.sent ? '' : document.querySelector('#composer')?.value;
+  render.sent = false;
   document.querySelector('#stage').innerHTML = `<div class="app">
     <div class="rail"><button>对话</button><button class="cur">领航${waiting ? `<span class="badge">${waiting}</span>` : ''}</button><button data-act="modal" data-arg="board">任务</button><button data-act="modal" data-arg="rules">规矩</button></div>
     <div class="tabs"><button class="${S.tab === 'thread' ? 'cur' : ''}" data-act="tab" data-arg="thread">领航${S.beat === 1 ? '<span class="n">1</span>' : ''}</button>
@@ -517,6 +531,7 @@ function render() {
     <button data-act="tags" class="${tags ? 'on' : ''}" title="标出哪些是现在已有的、哪些是提议">现有 / 提议</button>
     <button data-act="modal" data-arg="rules">规矩</button>
     <button class="go" data-act="ff" id="ff">快进 ▶</button><button data-act="reset">重来</button>`;
+  if (draft !== undefined && draft !== '') document.querySelector('#composer').value = draft;
   const scroller = document.querySelector('#thread-scroll');
   if (scroller) scroller.scrollTop = render.stick ? scroller.scrollHeight : keep || 0;
   render.stick = false;

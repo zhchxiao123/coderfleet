@@ -36,6 +36,7 @@ async function walk(browser, name, viewport) {
   ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '没有横向滚动');
 
   // 1 目标确认
+  if (!phone) { await page.click('.rail [data-arg="board"]'); ok(/还没有任务/.test(await text('#modal')), '确认之前任务面板上没有这个目标的任务'); await page.click('#modal [data-act="close"]'); }
   await tab('thread');
   ok((await page.inputValue('#composer')).includes('App 更新提醒可用'), '输入框里是那句目标');
   await ff();
@@ -64,6 +65,7 @@ async function walk(browser, name, viewport) {
   await ff();
   ok(await count('[data-pile="done"] [data-done]') === 2 && await count('[data-pile="moving"] [data-ticket]') === 0, '暂停时在跑的做完，没有派新的');
   await page.click('[data-act="modal"][data-arg="board"] >> visible=true');
+  ok(await count('#modal .chip.wait') === 1, '面板上只有 T5 还被挡着（T3、T4 没人挡了，只是暂停没派）');
   ok(!(await page.isChecked('#modal input[data-act="pause"]')), '任务面板上「自动往下做」同时是关的（同一个开关）');
   await shot('3-paused-board');
   await page.click('#modal [data-act="close"]');
@@ -76,11 +78,15 @@ async function walk(browser, name, viewport) {
   ok(await count('[data-pile="decide"] [data-card="D1"]') === 1, '有一件取舍等你，在最前面');
   await page.click('[data-ticket="T3"] [data-act="manual"]');
   ok(/你在管/.test(await text('[data-ticket="T3"]')), '手动接管 T3：显示「你在管」');
+  await ff();
+  ok(/T3 你在管/.test(await text('#toast')) && await count('[data-card="D1"]') === 1, '接管期间快进不动：领航不替它往下推');
   await page.click('[data-ticket="T3"] [data-act="manual"]');
   ok(!/你在管/.test(await text('[data-ticket="T3"]')), '交还领航');
   await page.click('[data-act="toggle"][data-arg="D1-why"]');
   ok(/updates\.ts/.test(await text('[data-card="D1"]')), '取舍卡能看到依据');
   await shot('4-blocked-decide');
+  await page.locator('[data-stuck="T4"]').scrollIntoViewIfNeeded();
+  await shot('4b-stuck-still-moving');
   await ff();
   ok(/还等你定/.test(await text('#toast')), '有事等你时快进不越过它');
   await page.click('[data-card="D1"] [data-arg="默认开"]');
@@ -131,8 +137,53 @@ async function walk(browser, name, viewport) {
   await context.close();
 }
 
+// 另一条路：不照建议、两次都拒绝。固定规矩照样每次问，没发布过就不能说真机验过。
+async function refuse(browser) {
+  console.log('desktop，拒绝的路');
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, offline: true });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  page.on('pageerror', error => errors.push(String(error)));
+  await page.goto(url);
+  const text = selector => page.locator(selector).innerText();
+  const count = selector => page.locator(selector).count();
+  const ff = () => page.click('#ff');
+  await page.fill('#composer', '这周让更新提醒可用，先别动手机');
+  await page.click('#demo [data-act="tags"]');
+  ok(await page.inputValue('#composer') === '这周让更新提醒可用，先别动手机', '重画不丢正在打的字');
+  await page.click('[data-act="send"]');
+  for (let index = 0; index < 7; index += 1) await page.click(`[data-card="PLAN"] input[data-arg="${index}"]`);
+  ok(await page.locator('[data-card="PLAN"] input:checked').count() === 1, '验收标准去不掉最后一条');
+  for (let index = 0; index < 6; index += 1) await page.click(`[data-card="PLAN"] input[data-arg="${index}"]`);
+  await page.click('[data-act="planOk"]');
+  await ff();
+  await page.click('[data-stuck="T4"] [data-act="manual"]');
+  await page.click('[data-card="D1"] [data-arg="默认关"]');
+  ok(/没照领航的建议/.test(await text('.thread')) && /T4 还卡着，你在管：我不动它/.test(await text('.thread')), '没照建议办记了一笔；你接管的 T4 领航不动');
+  await ff();
+  ok(await count('[data-stuck="T4"]') === 1, '你接管着 T4 时，领航没有替你换账号重派');
+  await page.click('[data-stuck="T4"] [data-act="manual"]');
+  await ff();
+  await page.click('[data-card="A1"] [data-arg="a1|拒绝"]');
+  ok(/命令没有执行/.test(await text('.thread')), '拒绝后命令没有执行');
+  await ff();
+  const again = await text('[data-card="A2"]');
+  ok(/再次请求发布一个测试版（beta\.1）/.test(again) && /你周三 11:42 拒绝过/.test(again) && !/beta\.2/.test(again), '拒绝过之后再来的仍是 beta.1，照样问你');
+  await page.click('[data-card="A2"] [data-arg="a2|拒绝"]');
+  await ff();
+  ok(/没有发布过测试版/.test(await page.locator('[data-card="FINAL"] [data-crit="C7"]').innerText() + await (async () => { await page.click('[data-card="FINAL"] [data-crit="C7"] [data-act="toggle"]'); return text('[data-card="FINAL"] [data-crit="C7"]'); })()), '没发布过：真机那条写明验不了');
+  ok(await count('[data-card="FINAL"] [data-crit="C7"] [data-act="seen"]') === 0, '没发布过：不给「我在手机上看过了」');
+  await page.click('[data-card="FINAL"] [data-arg="收下"]');
+  ok(/你批了 0 次/.test(await text('[data-pile="result"]')), '收尾如实写批了 0 次');
+  await page.screenshot({ path: path.join(shots, 'desktop-refused-result.png') });
+  ok(errors.length === 0, '控制台没有报错');
+  await context.close();
+}
+
 const browser = await chromium.launch();
 await walk(browser, 'desktop', { width: 1440, height: 900 });
 await walk(browser, 'phone', { width: 390, height: 844 });
+await refuse(browser);
 await browser.close();
 console.log(`\n${passed} 项全部通过；截图在 ${path.relative(process.cwd(), shots) || '.'}/`);
