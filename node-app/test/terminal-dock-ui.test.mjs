@@ -161,7 +161,7 @@ function check() {
     for (let i = 0; i < 250; i++) { const value = test(); if (value) return value; await sleep(20); }
     throw new Error('等不到：' + what + ' — ' + JSON.stringify({ view: CF()?.state?.view, errors, screen: screen().slice(-200), dock: CF()?.dock?.state(), note: $('.term-note')?.textContent, fake: fake(), toasts: $('#toasts')?.textContent }));
   };
-  const box = node => { const rect = node.getBoundingClientRect(); return { top: Math.round(rect.top), bottom: Math.round(rect.bottom), left: Math.round(rect.left), right: Math.round(rect.right), height: Math.round(rect.height) }; };
+  const box = node => { const rect = node.getBoundingClientRect(); return { top: Math.round(rect.top), bottom: Math.round(rect.bottom), left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width), height: Math.round(rect.height) }; };
   const sessionOf = project => CF().dock.state().sessions.find(item => item.projectId === project);
   /** Typed into the terminal the panel shows (pasted, as the keyboard's text arrives). */
   const type = text => {
@@ -240,6 +240,39 @@ function check() {
     $('.term-maximize').click();
     await until(() => sizeOf(alpha)[1] === normal[1], 'the size back');
     result.restored = { pageShown: $('#main').getClientRects().length > 0, height: box(dock()).height };
+
+    // Beside the page on the right, as in Codex: full height next to the conversation, the same shell told its new size.
+    const bottomSize = sizeOf(alpha);
+    $('.term-side').click();
+    await until(() => CF().dock.state().side === 'right' && sizeOf(alpha)[0] < bottomSize[0], 'docked on the right');
+    const right = { side: localStorage.getItem('cf.terminalSide'), column: box($('.main-col')), dock: box(dock()), composer: box($('.composer')), transcript: box($('.transcript')),
+      size: sizeOf(alpha), same: sessionOf('p').id === alpha, kept: /got:echo hi/.test(screen()), sideTitle: $('.term-side').title };
+    // Its left edge drags it wider; the width is kept apart from the height.
+    const rgrip = $('.term-grip');
+    const xpointer = (kind, x) => rgrip.dispatchEvent(new PointerEvent(kind, { pointerId: 8, button: 0, clientX: x, clientY: 400, bubbles: true, cancelable: true }));
+    xpointer('pointerdown', right.dock.left);
+    xpointer('pointermove', right.dock.left - 120);
+    rgrip.dispatchEvent(new Event('lostpointercapture'));
+    await until(() => sizeOf(alpha)[0] > right.size[0], 'the shell told of the wider panel');
+    right.dragged = { width: box(dock()).width, saved: localStorage.getItem('cf.terminalWidth'), height: localStorage.getItem('cf.terminalHeight'), size: sizeOf(alpha) };
+    xpointer('pointerdown', box(dock()).left);
+    xpointer('pointermove', 5000);
+    right.narrowest = box(dock()).width;
+    xpointer('pointermove', -5000);
+    right.widest = box(dock()).width;
+    xpointer('pointermove', right.dock.left - 120);
+    rgrip.dispatchEvent(new Event('lostpointercapture'));
+    // Folded beside the page it goes away entirely; the bar's switch still says the shell runs.
+    $('.term-fold').click();
+    await until(() => !CF().dock.state().open, 'folded on the right');
+    right.folded = { hidden: dock().hidden, switchLive: Boolean($('.term-toggle .term-live')), exited: fake().terminals[alpha].exited };
+    $('.term-toggle').click();
+    await until(() => CF().dock.state().open && /got:echo hi/.test(screen()), 'unfolded on the right');
+    // Back under the page: the height it had there, the same shell.
+    $('.term-side').click();
+    await until(() => CF().dock.state().side === 'bottom' && sizeOf(alpha)[0] === bottomSize[0], 'docked under the page again');
+    right.back = { height: box(dock()).height, same: sessionOf('p').id === alpha, opened: fake().opened.length, side: localStorage.getItem('cf.terminalSide') };
+    result.right = right;
 
     // Folded: the shell runs on, its tab and the bar's switch say so, and what it printed meanwhile is there afterwards.
     $('.term-fold').click();
@@ -445,6 +478,22 @@ test('a project\'s terminal is a panel docked under the page; an account\'s logi
   assert.equal(result.maximized.pageShown, false);
   assert.ok(result.maximized.dock.height >= result.maximized.column.height - 1 && result.maximized.size[1] > dragged.size[1]);
   assert.deepEqual(result.restored, { pageShown: true, height: dragged.to });
+
+  // On the right: beside the page from the window bar down, the conversation narrower but whole, the same shell resized.
+  const { right } = result;
+  assert.equal(right.side, 'right');
+  // (Under the column's top border, as the page itself is.)
+  assert.deepEqual([right.dock.top, right.dock.bottom, right.dock.right], [right.column.top + 1, right.column.bottom, right.column.right]);
+  assert.ok(Math.abs(right.dock.width / right.column.width - 0.4) < 0.02, 'about two fifths of the column: ' + right.dock.width + ' of ' + right.column.width);
+  assert.ok(right.composer.right <= right.dock.left && right.transcript.right <= right.dock.left + 1, 'the conversation stays left of the panel');
+  assert.ok(right.size[1] > dragged.size[1] && right.size[0] < docked.size[0], 'taller and narrower: ' + right.size);
+  assert.deepEqual([right.same, right.kept, right.sideTitle], [true, true, '停靠到底部']);
+  assert.deepEqual([right.dragged.width, right.dragged.saved, right.dragged.height], [right.dock.width + 120, String(right.dock.width + 120), String(dragged.to)]);
+  assert.ok(right.dragged.size[0] > right.size[0]);
+  assert.equal(right.narrowest, 340);
+  assert.ok(Math.abs(right.widest - (right.column.width - 420)) <= 2, 'the page keeps 420px: ' + right.widest);
+  assert.deepEqual(right.folded, { hidden: true, switchLive: true, exited: false });
+  assert.deepEqual(right.back, { height: dragged.to, same: true, opened: 1, side: 'bottom' });
 
   // Folded: nothing ended; the tab and the switch say it runs; unfolded it is the same shell with everything it printed.
   assert.deepEqual(result.folded, { state: false, body: 0, strip: result.folded.strip, tab: [['alpha', true]], switchLive: true, switchOn: false, exited: false, ended: 0 });

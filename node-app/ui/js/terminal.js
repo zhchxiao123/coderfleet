@@ -159,13 +159,16 @@
     view.focus();
   });
 
-  // ── The panel docked under the page: each project's shell ──
+  // ── The panel docked under the page, or beside it on the right: each project's shell ──
   // A terminal belongs to its project, not to a conversation: one session per project, kept while the panel is
   // folded or another project's is shown, until it is ended (the button, `exit`, the backend's idle limit).
 
   const MIN_HEIGHT = 120;
   /** What stays of the page above the panel when it is dragged tall. */
   const PAGE_MIN = 150;
+  /** On the right: room for about 40 columns, and what stays of the page beside it. */
+  const MIN_WIDTH = 340;
+  const PAGE_MIN_WIDTH = 420;
   const main = document.getElementById('main');
   // The page and the panel share the column right of the sidebar.
   const column = h('div.main-col');
@@ -183,6 +186,8 @@
   const sessions = new Map();
   let open = false;
   let maximized = false;
+  /** Where the panel docks, 'bottom' (under the page) or 'right' (beside it), remembered across launches. */
+  let side = (() => { try { return localStorage.getItem('cf.terminalSide') === 'right' ? 'right' : 'bottom'; } catch { return 'bottom'; } })();
   /** The project whose terminal the panel shows. */
   let shown = '';
   /** The project of the conversation page that is open ('' on other pages, and for a conversation without one). */
@@ -208,11 +213,17 @@
     try { sessionStorage.setItem('cf.terminals', JSON.stringify(all)); } catch { /* storage unavailable */ }
   };
 
-  const savedHeight = () => { try { return Number(localStorage.getItem('cf.terminalHeight')) || 0; } catch { return 0; } };
-  const clampHeight = px => Math.round(Math.max(MIN_HEIGHT, Math.min(px, Math.max(MIN_HEIGHT, column.clientHeight - PAGE_MIN))));
-  // About a third of the column until the user drags it.
-  const applyHeight = (px = savedHeight() || column.clientHeight * 0.35) => {
-    dock.style.height = open && !maximized ? clampHeight(px) + 'px' : '';
+  // The panel's size along the side it docks on: its height under the page, its width beside it; each kept on its own.
+  const sizeKey = () => (side === 'right' ? 'cf.terminalWidth' : 'cf.terminalHeight');
+  const savedSize = () => { try { return Number(localStorage.getItem(sizeKey())) || 0; } catch { return 0; } };
+  const clampSize = px => (side === 'right'
+    ? Math.round(Math.max(MIN_WIDTH, Math.min(px, Math.max(MIN_WIDTH, column.clientWidth - PAGE_MIN_WIDTH))))
+    : Math.round(Math.max(MIN_HEIGHT, Math.min(px, Math.max(MIN_HEIGHT, column.clientHeight - PAGE_MIN)))));
+  // About a third of the column (under the page) or two fifths of it (beside it) until the user drags it.
+  const applySize = (px = savedSize() || (side === 'right' ? column.clientWidth * 0.4 : column.clientHeight * 0.35)) => {
+    const value = open && !maximized ? clampSize(px) + 'px' : '';
+    dock.style.height = side === 'right' ? '' : value;
+    dock.style.width = side === 'right' ? value : '';
     // The grid, and the shell with it, follow at once (while the edge is dragged too).
     if (open) sessions.get(shown)?.view?.fit();
   };
@@ -256,10 +267,14 @@
 
   function render() {
     const entry = sessions.get(shown);
-    // The strip of tabs stays while any project has a terminal, so a shell left running is never out of sight.
-    dock.hidden = !open && !sessions.size;
+    // Under the page the strip of tabs stays while any project has a terminal, so a shell left running is never out of
+    // sight; beside it a folded panel goes away entirely (the 终端 switch still says when a shell runs).
+    dock.hidden = !open && (side === 'right' || !sessions.size);
     dock.classList.toggle('folded', !open);
     column.classList.toggle('term-max', open && maximized);
+    column.classList.toggle('term-right', side === 'right');
+    grip.setAttribute('aria-orientation', side === 'right' ? 'vertical' : 'horizontal');
+    grip.title = side === 'right' ? '拖动调整终端宽度（双击恢复）' : '拖动调整终端高度（双击恢复）';
     const ids = [...sessions.keys()];
     if (open && shown && !sessions.has(shown)) ids.push(shown);
     tabs.replaceChildren(...ids.map(id => {
@@ -273,8 +288,9 @@
     tools.replaceChildren(...[
       open && live(entry) ? h('button.btn.ghost.small.term-end', { type: 'button', title: '结束这个终端：里面跑着的会一起停掉', on: { click: () => void CF.dock.end(shown) } }, '结束') : null,
       open && entry && !live(entry) ? iconButton('x', '关掉这个标签', () => { drop(shown); if (!sessions.size) open = false; remember(); render(); }, '.term-close') : null,
+      open ? iconButton(side === 'right' ? 'panelBottom' : 'panelRight', side === 'right' ? '停靠到底部' : '停靠到右侧', () => CF.dock.dockTo(side === 'right' ? 'bottom' : 'right'), '.term-side') : null,
       open ? iconButton('square', maximized ? '还原' : '最大化', () => { maximized = !maximized; render(); focus(); }, '.term-maximize' + (maximized ? '.on' : '')) : null,
-      iconButton('down', open ? '收起（Ctrl+`），终端继续运行' : '展开终端（Ctrl+`）', () => (open ? CF.dock.fold() : CF.dock.show(shown || ids[0])), '.term-fold'),
+      iconButton(side === 'right' ? 'chevron' : 'down', open ? '收起（Ctrl+`），终端继续运行' : '展开终端（Ctrl+`）', () => (open ? CF.dock.fold() : CF.dock.show(shown || ids[0])), '.term-fold'),
     ].filter(Boolean));
     for (const item of sessions.values()) item.host.hidden = !open || item.projectId !== shown;
     // Under the output (or in its place): why there is no shell to type into, and the way to one.
@@ -288,7 +304,7 @@
           : [h('span', entry.state === 'failed' ? '没能打开终端：' + entry.detail
             : stopped ? '容器已停止，终端已结束。' : entry.state === 'lost' ? '终端已结束（' + (entry.detail || '连不上') + '）。' : '已结束。'), reopen('重新打开')]));
     }
-    applyHeight();
+    applySize();
     renderButton();
   }
 
@@ -384,30 +400,39 @@
       open = Boolean(saved.open) && Boolean(shown);
       render();
     },
-    state: () => ({ open, shown, maximized, sessions: [...sessions.values()].map(entry => ({ projectId: entry.projectId, state: entry.state, id: entry.view?.id() || '' })) }),
+    /** Docks the panel under the page ('bottom') or beside it ('right'); the shells are not touched. */
+    dockTo(next) {
+      side = next === 'right' ? 'right' : 'bottom';
+      try { localStorage.setItem('cf.terminalSide', side); } catch { /* storage unavailable */ }
+      render();
+      focus();
+    },
+    state: () => ({ open, shown, maximized, side, sessions: [...sessions.values()].map(entry => ({ projectId: entry.projectId, state: entry.state, id: entry.view?.id() || '' })) }),
   };
 
-  // The panel's top edge drags to change its height (double-click: back to the default), remembered across launches.
+  // The panel's inner edge (top under the page, left beside it) drags to change its size (double-click: back to the
+  // default), remembered across launches.
   grip.addEventListener('pointerdown', event => {
     if (event.button !== 0 || !open || maximized) return;
     event.preventDefault();
     try { grip.setPointerCapture(event.pointerId); } catch { /* a pointer that is already gone: the drag ends with it */ }
-    document.body.classList.add('term-resizing');
-    const bottom = dock.getBoundingClientRect().bottom;
+    document.body.classList.add('term-resizing', side === 'right' ? 'term-resizing-x' : 'term-resizing-y');
+    const box = dock.getBoundingClientRect();
+    const key = sizeKey();
     let dragged = null;
-    const drag = move => applyHeight(dragged = clampHeight(bottom - move.clientY));
+    const drag = move => applySize(dragged = clampSize(side === 'right' ? box.right - move.clientX : box.bottom - move.clientY));
     const done = () => {
-      document.body.classList.remove('term-resizing');
+      document.body.classList.remove('term-resizing', 'term-resizing-x', 'term-resizing-y');
       grip.removeEventListener('pointermove', drag);
       grip.removeEventListener('lostpointercapture', done);
-      if (dragged !== null) { try { localStorage.setItem('cf.terminalHeight', String(dragged)); } catch { /* storage unavailable */ } }
+      if (dragged !== null) { try { localStorage.setItem(key, String(dragged)); } catch { /* storage unavailable */ } }
     };
     grip.addEventListener('pointermove', drag);
     grip.addEventListener('lostpointercapture', done);
   });
-  grip.addEventListener('dblclick', () => { try { localStorage.removeItem('cf.terminalHeight'); } catch { /* storage unavailable */ } applyHeight(); });
+  grip.addEventListener('dblclick', () => { try { localStorage.removeItem(sizeKey()); } catch { /* storage unavailable */ } applySize(); });
   // A smaller window takes the panel in with it.
-  window.addEventListener('resize', () => applyHeight());
+  window.addEventListener('resize', () => applySize());
 
   // Ctrl+` (also on macOS, as in editors) opens and folds the panel from anywhere, the terminal itself included.
   document.addEventListener('keydown', event => {

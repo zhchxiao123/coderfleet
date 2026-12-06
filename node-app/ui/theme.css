@@ -361,7 +361,16 @@ dialog.sheet[open] { animation: sheet-in 0.2s cubic-bezier(0.2, 0.9, 0.3, 1); di
 .term-grip { position: absolute; top: -4px; left: 0; right: 0; height: 8px; cursor: row-resize; z-index: 5; }
 .term-grip::after { content: ""; position: absolute; left: 0; right: 0; top: 3px; height: 2px; background: var(--accent); opacity: 0; transition: opacity 0.12s; }
 .term-grip:hover::after, body.term-resizing .term-grip::after { opacity: 0.55; }
-body.term-resizing { cursor: row-resize; user-select: none; }
+body.term-resizing { user-select: none; }
+body.term-resizing-y { cursor: row-resize; }
+body.term-resizing-x { cursor: col-resize; }
+/* Beside the page on the right (as in Codex): the page and the panel side by side, the grip on the panel's left edge. */
+.main-col.term-right { flex-direction: row; }
+.main-col.term-right > .main { min-width: 0; }
+.main-col.term-right > .term-dock { border-top: 0; border-left: 1px solid var(--line-strong); min-width: 0; }
+.main-col.term-right.term-max > .term-dock { border-left: 0; }
+.main-col.term-right .term-grip { top: 0; bottom: 0; left: -4px; right: auto; width: 8px; height: auto; cursor: col-resize; }
+.main-col.term-right .term-grip::after { top: 0; bottom: 0; left: 3px; right: auto; width: 2px; height: auto; }
 .term-head { flex: none; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px 0 10px; }
 .term-tabs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; }
 .term-tab { flex: none; display: inline-flex; align-items: center; gap: 6px; max-width: 220px; height: 24px; padding: 0 9px; border: 0; border-radius: 6px; background: none; color: var(--text-2); font-size: 12.5px; }
