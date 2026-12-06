@@ -283,6 +283,11 @@ function check() {
     $$('.term-tab').find(tab => /alpha/.test(tab.textContent)).click();
     await until(() => /alpha@box/.test(screen()), 'alpha by its tab');
 
+    // A conversation without a project in between changes nothing about that: leaving the conversations still folds the panel.
+    CF().app.go({ name: 'chat' });
+    await until(() => CF().state.view.name === 'chat' && !CF().state.view.projectId && $('.composer'), 'a conversation without a project');
+    result.noProject = { open: CF().dock.state().open, shown: CF().dock.state().shown };
+
     // Off the conversation pages the panel folds (the shells run on); opened there it shows the terminal used last.
     CF().app.go({ name: 'projects' });
     await until(() => CF().state.view.name === 'projects' && $('.page'), 'the projects page');
@@ -453,6 +458,7 @@ test('a project\'s terminal is a panel docked under the page; an account\'s logi
   assert.deepEqual(result.otherShell, { opened: ['p', 'q'], alphaGot: false, screenHasAlpha: false });
   assert.deepEqual(result.back, { same: true, kept: true, beta: 'running', noBeta: true });
 
+  assert.deepEqual(result.noProject, { open: true, shown: 'p' });
   // Off the conversation pages: folded with both shells running; opened again on the one used last; 项目's 终端 opens the panel.
   assert.deepEqual(result.left, { open: false, strip: true, running: ['running', 'running'], ended: 0 });
   assert.deepEqual(result.leftOpen, { shown: 'p', screen: true });

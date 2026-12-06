@@ -46,19 +46,22 @@
       return [Math.max(40, Math.floor(width / cell.width)), Math.max(10, Math.floor(height / cell.height))];
     };
 
-    // The session's size follows the grid: one request at a time, the latest size wins.
-    let told = null;
-    let wanted = null;
-    let telling = false;
-    const tell = async () => {
-      if (telling) return;
-      telling = true;
-      while (wanted && !disposed && state === 'running') {
-        const [cols, rows] = wanted;
-        wanted = null;
-        try { await CF.api('POST', 'terminals/' + id + '/resize', { cols, rows }); } catch { /* an ended session, or a backend without it: the grid keeps its size */ }
+    // The session's size follows the grid: one request at a time, the latest size wins. `sessionSize`: what the
+    // session is known to have; `nextSize`: what it is to be told next. A request that fails is asked again with the
+    // next change of the grid, not held to be done.
+    let sessionSize = null;
+    let nextSize = null;
+    let resizing = false;
+    const resizeSession = async () => {
+      if (resizing) return;
+      resizing = true;
+      while (nextSize && !disposed && state === 'running') {
+        const [cols, rows] = nextSize;
+        nextSize = null;
+        try { await CF.api('POST', 'terminals/' + id + '/resize', { cols, rows }); sessionSize = [cols, rows]; }
+        catch { sessionSize = null; /* an ended session, or a backend without it: the grid keeps its size */ }
       }
-      telling = false;
+      resizing = false;
     };
     const fit = () => {
       if (disposed) return;
@@ -66,9 +69,10 @@
       if (!size) return;
       const [cols, rows] = size;
       if (term.cols !== cols || term.rows !== rows) term.resize(cols, rows);
-      if (!id || state !== 'running' || (told && told[0] === cols && told[1] === rows)) return;
-      told = wanted = [cols, rows];
-      void tell();
+      const same = size => size && size[0] === cols && size[1] === rows;
+      if (!id || state !== 'running' || same(nextSize) || (!nextSize && !resizing && same(sessionSize))) return;
+      nextSize = [cols, rows];
+      void resizeSession();
     };
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => fit()) : null;
     observer?.observe(host);
@@ -111,7 +115,7 @@
         try { opened = await start(term.cols, term.rows); }
         catch (error) { set('failed', CF.errorText(error)); return; }
         id = opened.terminalId;
-        told = [term.cols, term.rows];
+        sessionSize = [term.cols, term.rows];
         // Closed while it was opening: nobody is left to use it.
         if (disposed) { void CF.api('DELETE', 'terminals/' + id).catch(() => undefined); return; }
       }
@@ -181,8 +185,10 @@
   let maximized = false;
   /** The project whose terminal the panel shows. */
   let shown = '';
-  /** The project of the conversation page that is open ('' on other pages). */
+  /** The project of the conversation page that is open ('' on other pages, and for a conversation without one). */
   let chatProject = '';
+  /** Whether a conversation page is open. */
+  let inChat = false;
   let button = null;
   let buttonProject = '';
 
@@ -229,6 +235,8 @@
         // A session the reload did not find again: as if it had never been opened.
         if (state === 'lost' && entry.restored) { entry.view.dispose(); host.remove(); sessions.delete(projectId); }
         if (state === 'running') entry.restored = false;
+        // Why it ended may be its container: the projects are read again, so the panel can say so.
+        if (state === 'exited') void CF.app.refreshProjects();
         remember();
         render();
       },
@@ -276,7 +284,7 @@
     note.classList.toggle('alone', !entry);
     if (!note.hidden) {
       note.replaceChildren(...(!shown ? [h('span', '还没有可以开终端的项目。')]
-        : !entry ? [h('span', stopped ? '「' + nameOf(shown) + '」的容器没有运行，启动项目后再打开终端。' : '「' + nameOf(shown) + '」还没有打开终端。'), reopen('打开终端')]
+        : !entry ? [h('span', stopped ? '「' + nameOf(shown) + '」的容器没有运行。' : '「' + nameOf(shown) + '」还没有打开终端。'), reopen('打开终端')]
           : [h('span', entry.state === 'failed' ? '没能打开终端：' + entry.detail
             : stopped ? '容器已停止，终端已结束。' : entry.state === 'lost' ? '终端已结束（' + (entry.detail || '连不上') + '）。' : '已结束。'), reopen('重新打开')]));
     }
@@ -333,6 +341,7 @@
      * project's own terminal (or the way to open one), while the others run on behind their tabs.
      */
     enter(projectId) {
+      inChat = true;
       if (projectId === chatProject) return;
       chatProject = projectId;
       if (projectId) shown = projectId;
@@ -342,7 +351,8 @@
     },
     /** Left the conversation pages: the panel folds, and next shows the terminal used last. */
     leave() {
-      if (!chatProject) return;
+      if (!inChat) return;
+      inChat = false;
       chatProject = '';
       open = false; maximized = false;
       shown = recent() || shown;
@@ -362,7 +372,7 @@
     reset() {
       for (const entry of sessions.values()) { entry.view.dispose(); entry.host.remove(); }
       sessions.clear();
-      open = false; maximized = false; shown = ''; chatProject = '';
+      open = false; maximized = false; shown = ''; chatProject = ''; inChat = false;
       render();
     },
     /** After connecting: the sessions this window had before it was reloaded, with the output the backend kept. */
