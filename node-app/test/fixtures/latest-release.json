@@ -1,0 +1,68 @@
+{
+ "note": "The latest release as api.github.com/repos/zhchxiao123/coderfleet/releases/latest answered on 2026-12-05, cut down to the fields the App reads.",
+ "release": {
+  "tag_name": "app-v0.5.1",
+  "name": "CoderFleet App 0.5.1",
+  "draft": false,
+  "prerelease": false,
+  "html_url": "https://github.com/zhchxiao123/coderfleet/releases/tag/app-v0.5.1",
+  "published_at": "2026-12-05T15:19:32Z",
+  "assets": [
+   {
+    "name": "CoderFleet-0.5.1-android.apk",
+    "browser_download_url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-android.apk",
+    "size": 73291307
+   },
+   {
+    "name": "CoderFleet-0.5.1-linux-amd64.deb",
+    "browser_download_url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-linux-amd64.deb",
+    "size": 191755488
+   },
+   {
+    "name": "CoderFleet-0.5.1-linux-arm64.deb",
+    "browser_download_url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-linux-arm64.deb",
+    "size": 186446252
+   },
+   {
+    "name": "CoderFleet-0.5.1-linux-arm64.tar.gz",
+    "browser_download_url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-linux-arm64.tar.gz",
+    "size": 224844358
+   },
+   {
+    "name": "CoderFleet-0.5.1-linux-x64.tar.gz",
+    "browser_download_url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-linux-x64.tar.gz",
+    "size": 223740010
+   },
+   {
+    "name": "CoderFleet-0.5.1-mac-arm64.dmg",
+    "browser_download_url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-mac-arm64.dmg",
+    "size": 233703676
+   },
+   {
+    "name": "CoderFleet-0.5.1-mac-x64.dmg",
+    "browser_download_url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-mac-x64.dmg",
+    "size": 241470437
+   },
+   {
+    "name": "CoderFleet-0.5.1-windows-arm64-setup.exe",
+    "browser_download_url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-windows-arm64-setup.exe",
+    "size": 206317211
+   },
+   {
+    "name": "CoderFleet-0.5.1-windows-x64-setup.exe",
+    "browser_download_url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-windows-x64-setup.exe",
+    "size": 214558664
+   },
+   {
+    "name": "coderfleet-backend-0.5.1-linux-arm64.tar.gz",
+    "browser_download_url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/coderfleet-backend-0.5.1-linux-arm64.tar.gz",
+    "size": 47169486
+   },
+   {
+    "name": "coderfleet-backend-0.5.1-linux-x64.tar.gz",
+    "browser_download_url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/coderfleet-backend-0.5.1-linux-x64.tar.gz",
+    "size": 47317962
+   }
+  ]
+ }
+}

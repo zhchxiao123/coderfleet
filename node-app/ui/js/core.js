@@ -11,7 +11,7 @@
   const transport = window.coderFleet;
   CF.transport = transport;
   CF.state = {
-    backendId: '', profiles: [], overview: null, projects: [], accounts: [], conversations: [], archived: [],
+    backendId: '', profiles: [], overview: null, updates: null, projects: [], accounts: [], conversations: [], archived: [],
     view: { name: 'loading' }, connected: false,
   };
 
@@ -883,6 +883,40 @@
     return String(then.month).padStart(2, '0') + '-' + String(then.day).padStart(2, '0') + ' ' + then.time;
   };
   /** Compact time for lists, like mainstream chat apps: 14:32 · 昨天 · 周一 · 11月3日 · 2025/11/3. */
+  /**
+   * 检查新版本 (the backend's `updates`): the installer of a new version for this computer, by the names releases give
+   * their files; the release's page when there is none for it (or the platform is not known).
+   */
+  CF.updateDownload = (updates, platform = CF.transport?.platform, arch = CF.transport?.arch) => {
+    const ending = platform === 'darwin' ? '-mac-' + (arch === 'arm64' ? 'arm64' : 'x64') + '.dmg'
+      : platform === 'win32' ? '-windows-' + (arch === 'arm64' ? 'arm64' : 'x64') + '-setup.exe'
+      : platform === 'linux' ? '-linux-' + (arch === 'arm64' ? 'arm64' : 'amd64') + '.deb' : '';
+    const asset = ending ? (updates?.assets ?? []).find(item => item.name.endsWith(ending)) : undefined;
+    return asset?.url || updates?.page || '';
+  };
+  /**
+   * The card of 检查新版本 on the 通用 page: this version, a newer one with its download, when it was last looked for,
+   * looking now, and the switch (off: nothing is asked of the network and nothing is said).
+   */
+  CF.updateCard = (updates, { check, enable }) => {
+    const h = CF.h;
+    const download = CF.updateDownload(updates);
+    const said = !updates.enabled ? '不检查新版本'
+      : updates.available ? '有新版本 ' + updates.latest
+      : updates.latest ? '已是最新版本' : '还没有查到最新版本';
+    const again = h('button.btn.small.update-check', { disabled: !updates.enabled || null, on: { click: () => check(again) } }, '立即检查');
+    const toggle = h('select.update-switch', { title: '启动后和每 6 小时看一次有没有发布新版本；只提示，不自动下载安装', on: { change: () => enable(toggle, toggle.value === 'on') } },
+      h('option', { value: 'on', selected: updates.enabled || null }, '自动检查'), h('option', { value: 'off', selected: !updates.enabled || null }, '不检查'));
+    return h('div.card.update-card' + (updates.available ? '.new' : ''),
+      h('div.set-row',
+        h('div.set-label', h('strong', '当前版本 ' + updates.current), h('small.update-said', said),
+          updates.enabled && updates.checkedAt ? h('small.update-checked', { title: CF.fullTime(updates.checkedAt) }, '上次检查 ' + CF.shortTime(updates.checkedAt)) : null),
+        h('div.set-control',
+          updates.available && download ? h('a.btn.primary.small.update-download', { href: download, target: '_blank', rel: 'noopener noreferrer' }, '下载 ' + updates.latest) : null,
+          updates.available && updates.page && updates.page !== download ? h('a.btn.ghost.small.update-notes', { href: updates.page, target: '_blank', rel: 'noopener noreferrer' }, '更新说明') : null,
+          again, toggle)));
+  };
+
   CF.shortTime = iso => {
     const date = new Date(iso);
     if (!Number.isFinite(date.getTime())) return '';

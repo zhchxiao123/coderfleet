@@ -33,7 +33,7 @@ const binary = chrome();
  * Runs in the page before the App: a backend with a few tasks, answering through the App's transport.
  * `many`: 60 projects instead, 5 of them with tasks, and 2 tasks without a project.
  */
-function backend({ many = false, times = false, files = false } = {}) {
+function backend({ many = false, times = false, files = false, updates = null } = {}) {
   try { localStorage.clear(); } catch { /* file pages may have none */ }
   const at = minutes => new Date(Date.now() - minutes * 60000).toISOString();
   const task = (id, title, status, extra = {}) => ({ id, title, project: 'p', status, goal: '', standard: '', checked: { done: 0, all: 0 },
@@ -111,6 +111,12 @@ function backend({ many = false, times = false, files = false } = {}) {
   const find = id => board.tasks.find(item => item.id === id);
   const routes = [
     ['GET', /^overview$/, () => ({ initialized: true, python: { installed: true } })],
+    // 检查新版本, when a test gives the backend's answer: read, looked for again, and switched in the settings.
+    ...(updates ? [
+      ['GET', /^updates$/, () => updates.now],
+      ['POST', /^updates\/check$/, () => updates.now],
+      ['PUT', /^settings$/, body => { updates.now = body.UPDATE_CHECK === 'off' ? updates.off : updates.available; return body; }],
+    ] : []),
     ['GET', /^(projects|accounts|conversations)(\?.*)?$/, () => []],
     ['GET', /^taskboard$/, () => ({ ...board, tasks: board.tasks.map(item => {
       const dispatches = item.dispatches.map(entry => { const stand = standOf(entry, entry.job, true); return stand ? { ...entry, stand } : entry; });
@@ -1025,3 +1031,61 @@ test('任务 page: files of 目标 and 验收标准 show under their part, are a
   assert.deepEqual(result.standardAfter, { files: [], boxes: 2 });
   assert.deepEqual(result.plain, { attached: 0, blank: '还没写。点「编辑」随便写，也可以加附件。' });
 });
+
+/** Runs in the page after the App: 检查新版本 on the rail and on the 通用 page. */
+function checkUpdates() {
+  const result = {};
+  const $ = selector => document.querySelector(selector);
+  const $$ = selector => [...document.querySelectorAll(selector)];
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const until = async (test, what) => { for (let i = 0; i < 200; i++) { const value = test(); if (value) return value; await sleep(20); } throw new Error('等不到：' + what); };
+  const settings = () => $$('.rail-btn').find(node => node.getAttribute('aria-label')?.startsWith('通用'));
+  const card = () => ({
+    said: $('.update-said')?.textContent, download: $('.update-download') ? [$('.update-download').textContent, $('.update-download').getAttribute('href'), $('.update-download').target] : null,
+    notes: $('.update-notes')?.getAttribute('href') ?? null, check: $('.update-check')?.disabled, choice: $('.update-switch')?.value,
+  });
+  (async () => {
+    // The rail: a dot on 通用, and the news in its label, without opening anything.
+    await until(() => settings()?.querySelector('.rail-dot'), 'dot');
+    result.rail = { label: settings().getAttribute('aria-label'), dots: $$('.rail-dot').length, dialogs: $$('dialog[open]').length, toasts: $$('.toast').length };
+    settings().click();
+    await until(() => $('.update-card'), 'card');
+    result.heading = $$('.set-section h2').map(node => node.textContent)[0];
+    result.card = card();
+    const box = $('.update-card').getBoundingClientRect();
+    result.fits = box.width > 300 && box.right <= window.innerWidth && $('.update-card').scrollWidth <= $('.update-card').clientWidth + 1;
+    // Switched off on the card: saved at once, the news goes from the card and from the rail.
+    const toggle = $('.update-switch');
+    toggle.value = 'off';
+    toggle.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => $('.update-said')?.textContent === '不检查新版本', 'off');
+    result.off = { card: card(), dots: $$('.rail-dot').length, saved: window.CALLS.filter(call => call.method === 'PUT').map(call => [call.path ?? call.route ?? '', call.body]) };
+    // And on again: it looks at once.
+    const again = $('.update-switch');
+    again.value = 'on';
+    again.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => $('.update-download'), 'on again');
+    result.on = { said: $('.update-said').textContent, dots: $$('.rail-dot').length };
+  })().catch(error => { result.crash = String(error && error.stack || error); })
+    .finally(() => { document.getElementById('result').textContent = JSON.stringify(result); });
+}
+
+test('检查新版本 in a real Chromium: a dot on the rail and no pop-up, the card on 通用 with this computer\'s download, switched off and on from the card', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, () => {
+  // What the backend answers (written by test/updates.test.mjs); the phone's test draws the same answers.
+  const { available, off } = JSON.parse(readFileSync(new URL('../../mobile/test/fixtures/updates.json', import.meta.url), 'utf8'));
+  const result = drive(checkUpdates, { updates: { now: available, available, off } });
+  assert.match(result.rail.label, /^通用（.+） · 有新版本 0\.5\.2$/);
+  assert.deepEqual([result.rail.dots, result.rail.dialogs, result.rail.toasts], [1, 0, 0], 'a dot, and nothing in the way');
+  assert.equal(result.heading, '版本');
+  assert.equal(result.card.said, '有新版本 0.5.2');
+  // This page says it runs on Linux: the download is that installer, and the notes are the release's page. Both open
+  // outside the App (a new window, which the App hands to the browser).
+  assert.deepEqual(result.card.download, ['下载 0.5.2', available.assets.find(asset => asset.name.endsWith('-linux-amd64.deb')).url, '_blank']);
+  assert.equal(result.card.notes, available.page);
+  assert.deepEqual([result.card.check, result.card.choice], [false, 'on']);
+  assert.equal(result.fits, true, 'the card fits the page');
+  assert.deepEqual(result.off.card, { said: '不检查新版本', download: null, notes: null, check: true, choice: 'off' });
+  assert.equal(result.off.dots, 0);
+  assert.deepEqual(result.on, { said: '有新版本 0.5.2', dots: 1 });
+});
+

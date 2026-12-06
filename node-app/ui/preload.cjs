@@ -40,4 +40,6 @@ contextBridge.exposeInMainWorld('coderFleet', {
   /** Copies an image (a PNG data: URL) to the clipboard as an image. */
   copyImage: url => ipcRenderer.invoke('clipboard:image', url),
   platform: process.platform,
+  /** The processor this App was built for (arm64, x64): which installer a new version's download is. */
+  arch: process.arch,
 });

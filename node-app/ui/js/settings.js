@@ -213,6 +213,24 @@
       const notice = CF.pythonNotice(overview);
       if (notice) page.append(notice);
 
+      // 检查新版本: a backend older than this has no such answer, and then the page says nothing of it.
+      const versions = h('div');
+      const drawUpdates = () => {
+        const updates = CF.state.updates;
+        const took = next => { CF.state.updates = next; CF.app.renderRail(); drawUpdates(); };
+        versions.replaceChildren(...(updates ? [section('版本', '有新版本时在这里和侧栏提示；下载后自己安装。', [], CF.updateCard(updates, {
+          check: button => CF.busy(button, async () => took(await CF.api('POST', 'updates/check'))),
+          // Its own setting (UPDATE_CHECK), saved at once: switching it on looks for a new version straight away.
+          enable: (control, on) => CF.busy(control, async () => {
+            await CF.api('PUT', 'settings', { UPDATE_CHECK: on ? 'on' : 'off' });
+            took(await CF.api('POST', 'updates/check'));
+          }),
+        }))] : []));
+      };
+      drawUpdates();
+      page.append(versions);
+      void CF.app.refreshUpdates().then(drawUpdates);
+
       // Connections
       const current = profiles.find(item => item.id === backendId);
       let bundle = '';

@@ -86,6 +86,11 @@
       renderSidebar();
       CF.chat.sync();
     },
+    /** 检查新版本: what the backend knows of the latest release (it asks the list itself); a backend without it says nothing. */
+    async refreshUpdates() {
+      try { CF.state.updates = await CF.get('updates'); } catch { CF.state.updates = null; }
+      renderRail();
+    },
     async refreshOverview() {
       try { CF.state.overview = await CF.get('overview'); } catch (error) { return connectionLost(error); }
       if (['projects', 'settings'].includes(CF.state.view.name)) renderMain();
@@ -127,6 +132,7 @@
       CF.activity.refresh();
       void CF.lead.watch();
       void CF.taskboard.refresh();
+      void CF.app.refreshUpdates();
     } catch (error) {
       const profile = CF.state.profiles.find(item => item.id === id);
       const [summary, ...details] = CF.errorText(error).split('\n\n');
@@ -335,6 +341,10 @@
     if (lead?.waiting) leadButton.append(h('span.rail-count', lead.waiting > 99 ? '99+' : String(lead.waiting)));
     // 任务 has no count: what waits for the user is shown in the conversations and by 领航.
     const tasksButton = item('board', '任务', view.name === 'tasks', () => { if (view.name !== 'tasks') CF.app.go({ name: 'tasks' }); });
+    // 通用 carries a dot while a newer App is out (检查新版本); the page itself says which and where to get it.
+    const update = CF.state.updates?.available ? CF.state.updates.latest : '';
+    const settingsButton = item('tune', '通用（' + (CF.transport?.platform === 'darwin' ? '⌘,' : 'Ctrl+,') + '）' + (update ? ' · 有新版本 ' + update : ''), view.name === 'settings', () => CF.app.go({ name: 'settings' }));
+    if (update) settingsButton.append(h('span.rail-dot'));
     rail.replaceChildren(
       leadButton,
       item('chats', '对话', view.name === 'chat', () => { if (view.name !== 'chat') CF.app.closeSettings(); }),
@@ -342,7 +352,7 @@
       item('alarm', '定时', view.name === 'schedules', () => CF.app.go({ name: 'schedules' })),
       item('container', '项目', view.name === 'projects', () => CF.app.go({ name: 'projects' })),
       item('accounts', '账号', view.name === 'accounts', () => CF.app.go({ name: 'accounts' })),
-      item('tune', '通用（' + (CF.transport?.platform === 'darwin' ? '⌘,' : 'Ctrl+,') + '）', view.name === 'settings', () => CF.app.go({ name: 'settings' })),
+      settingsButton,
       h('span.rail-space'),
       backendButton,
     );
@@ -415,6 +425,8 @@
   // Subscription usage changes slowly; the service itself asks at most every five minutes.
   setInterval(() => {
     if (document.hidden || !CF.state.connected) return;
+    // 检查新版本: the backend asks the release list every few hours; this only reads what it knows.
+    void CF.app.refreshUpdates();
     void CF.get('accounts').then(accounts => {
       if (JSON.stringify(accounts) === JSON.stringify(CF.state.accounts)) return;
       CF.state.accounts = accounts;

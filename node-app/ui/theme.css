@@ -1196,6 +1196,11 @@ img.qr { width: 240px; height: 240px; image-rendering: pixelated; border-radius:
 .rail-btn.lead { color: var(--accent); }
 .rail-btn.lead:hover, .rail-btn.lead.on { color: var(--accent); }
 .rail-count { position: absolute; top: 1px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; background: var(--amber); color: #fff; font-size: 10.5px; font-weight: 650; line-height: 16px; text-align: center; box-shadow: 0 0 0 2px var(--chrome); }
+.rail-dot { position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--chrome); }
+.update-card .set-label small { display: block; }
+.update-card a.btn { text-decoration: none; }
+.update-card .update-switch { width: auto; flex: none; }
+.update-card.new .update-said { color: var(--accent); font-weight: 600; }
 .rail-space { flex: 1; }
 /* The sidebar and the page form one sheet under the bar, rounded at its top left corner. */
 .sidebar { border-top: 1px solid var(--line); border-left: 1px solid var(--line); border-top-left-radius: 12px; }

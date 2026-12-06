@@ -259,3 +259,64 @@ test('Codex\'s questions on the computer: one card, a question without choices a
   const page = done.textContent;
   assert.ok(page.indexOf('- 红') < page.indexOf('→ 蓝') && page.indexOf('→ 蓝') < page.lastIndexOf('steered:'), 'questions, then the answer, then the reply');
 });
+
+test('检查新版本 on the computer: the card says what the backend knows, the download is this computer\'s installer, and nothing is offered when there is none', () => {
+  const CF = load();
+  // What the backend answers with a newer version out, with none, and switched off (written by test/updates.test.mjs);
+  // the phone's test draws the same answers.
+  const { available, latest, off } = JSON.parse(readFileSync(new URL('../../mobile/test/fixtures/updates.json', import.meta.url), 'utf8'));
+  const calls = [];
+  const actions = { check: () => calls.push('check'), enable: (_control, on) => calls.push(on ? 'on' : 'off') };
+  const part = (card, name) => card.all(name)[0];
+  const disabled = element => element.disabled ?? 'disabled' in element.attributes;
+
+  // The installer by this computer's system and processor; the release's page where there is none.
+  const file = name => 'https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-' + name;
+  assert.equal(CF.updateDownload(available, 'darwin', 'arm64'), file('mac-arm64.dmg'));
+  assert.equal(CF.updateDownload(available, 'darwin', 'x64'), file('mac-x64.dmg'));
+  assert.equal(CF.updateDownload(available, 'win32', 'x64'), file('windows-x64-setup.exe'));
+  assert.equal(CF.updateDownload(available, 'win32', 'arm64'), file('windows-arm64-setup.exe'));
+  assert.equal(CF.updateDownload(available, 'linux', 'x64'), file('linux-amd64.deb'));
+  assert.equal(CF.updateDownload(available, 'linux', 'arm64'), file('linux-arm64.deb'));
+  assert.equal(CF.updateDownload(available, 'freebsd', 'x64'), available.page);
+  assert.equal(CF.updateDownload({ ...available, assets: [] }, 'darwin', 'arm64'), available.page);
+  assert.equal(CF.updateDownload(off, 'darwin', 'arm64'), '');
+
+  // A newer version: said so, with its download and notes; looking again and the switch stay.
+  CF.transport = { platform: 'darwin', arch: 'arm64' };
+  let card = CF.updateCard(available, actions);
+  assert.ok(card.classList.contains('new'));
+  assert.match(card.textContent, /当前版本 0\.5\.1/);
+  assert.equal(part(card, 'update-said').textContent, '有新版本 0.5.2');
+  assert.deepEqual([part(card, 'update-download').textContent, part(card, 'update-download').attributes.href], ['下载 0.5.2', file('mac-arm64.dmg')]);
+  assert.equal(part(card, 'update-notes').attributes.href, available.page);
+  assert.match(part(card, 'update-checked').textContent, /^上次检查 /);
+  assert.equal(disabled(part(card, 'update-check')), false);
+  part(card, 'update-check').listeners.click[0]();
+  // Switched off from the card.
+  const toggle = part(card, 'update-switch');
+  toggle.value = 'off';
+  toggle.listeners.change[0]();
+  assert.deepEqual(calls, ['check', 'off']);
+
+  // This is the latest: no download, no dot's worth of news.
+  card = CF.updateCard(latest, actions);
+  assert.equal(card.classList.contains('new'), false);
+  assert.equal(part(card, 'update-said').textContent, '已是最新版本');
+  assert.equal(card.all('update-download').length + card.all('update-notes').length, 0);
+
+  // Nothing known yet (not asked, or the list could not be reached): it does not claim to be the latest.
+  card = CF.updateCard({ ...latest, latest: '', checkedAt: '', page: '', assets: [] }, actions);
+  assert.equal(part(card, 'update-said').textContent, '还没有查到最新版本');
+  assert.equal(card.all('update-checked').length, 0);
+
+  // Switched off: nothing is said or offered, looking now is not possible, and the switch turns it on again.
+  card = CF.updateCard(off, actions);
+  assert.equal(part(card, 'update-said').textContent, '不检查新版本');
+  assert.equal(card.all('update-download').length + card.all('update-checked').length, 0);
+  assert.equal(disabled(part(card, 'update-check')), true);
+  const on = part(card, 'update-switch');
+  on.value = 'on';
+  on.listeners.change[0]();
+  assert.deepEqual(calls, ['check', 'off', 'on']);
+});

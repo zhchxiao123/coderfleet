@@ -1,0 +1,119 @@
+{
+ "available": {
+  "current": "0.5.1",
+  "latest": "0.5.2",
+  "available": true,
+  "page": "https://github.com/zhchxiao123/coderfleet/releases/tag/app-v0.5.1",
+  "assets": [
+   {
+    "name": "CoderFleet-0.5.1-android.apk",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-android.apk"
+   },
+   {
+    "name": "CoderFleet-0.5.1-linux-amd64.deb",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-linux-amd64.deb"
+   },
+   {
+    "name": "CoderFleet-0.5.1-linux-arm64.deb",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-linux-arm64.deb"
+   },
+   {
+    "name": "CoderFleet-0.5.1-linux-arm64.tar.gz",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-linux-arm64.tar.gz"
+   },
+   {
+    "name": "CoderFleet-0.5.1-linux-x64.tar.gz",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-linux-x64.tar.gz"
+   },
+   {
+    "name": "CoderFleet-0.5.1-mac-arm64.dmg",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-mac-arm64.dmg"
+   },
+   {
+    "name": "CoderFleet-0.5.1-mac-x64.dmg",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-mac-x64.dmg"
+   },
+   {
+    "name": "CoderFleet-0.5.1-windows-arm64-setup.exe",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-windows-arm64-setup.exe"
+   },
+   {
+    "name": "CoderFleet-0.5.1-windows-x64-setup.exe",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-windows-x64-setup.exe"
+   },
+   {
+    "name": "coderfleet-backend-0.5.1-linux-arm64.tar.gz",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/coderfleet-backend-0.5.1-linux-arm64.tar.gz"
+   },
+   {
+    "name": "coderfleet-backend-0.5.1-linux-x64.tar.gz",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/coderfleet-backend-0.5.1-linux-x64.tar.gz"
+   }
+  ],
+  "checkedAt": "2026-12-05T15:30:00.000Z",
+  "enabled": true
+ },
+ "latest": {
+  "current": "0.5.1",
+  "latest": "0.5.1",
+  "available": false,
+  "page": "https://github.com/zhchxiao123/coderfleet/releases/tag/app-v0.5.1",
+  "assets": [
+   {
+    "name": "CoderFleet-0.5.1-android.apk",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-android.apk"
+   },
+   {
+    "name": "CoderFleet-0.5.1-linux-amd64.deb",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-linux-amd64.deb"
+   },
+   {
+    "name": "CoderFleet-0.5.1-linux-arm64.deb",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-linux-arm64.deb"
+   },
+   {
+    "name": "CoderFleet-0.5.1-linux-arm64.tar.gz",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-linux-arm64.tar.gz"
+   },
+   {
+    "name": "CoderFleet-0.5.1-linux-x64.tar.gz",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-linux-x64.tar.gz"
+   },
+   {
+    "name": "CoderFleet-0.5.1-mac-arm64.dmg",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-mac-arm64.dmg"
+   },
+   {
+    "name": "CoderFleet-0.5.1-mac-x64.dmg",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-mac-x64.dmg"
+   },
+   {
+    "name": "CoderFleet-0.5.1-windows-arm64-setup.exe",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-windows-arm64-setup.exe"
+   },
+   {
+    "name": "CoderFleet-0.5.1-windows-x64-setup.exe",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/CoderFleet-0.5.1-windows-x64-setup.exe"
+   },
+   {
+    "name": "coderfleet-backend-0.5.1-linux-arm64.tar.gz",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/coderfleet-backend-0.5.1-linux-arm64.tar.gz"
+   },
+   {
+    "name": "coderfleet-backend-0.5.1-linux-x64.tar.gz",
+    "url": "https://github.com/zhchxiao123/coderfleet/releases/download/app-v0.5.1/coderfleet-backend-0.5.1-linux-x64.tar.gz"
+   }
+  ],
+  "checkedAt": "2026-12-05T15:30:00.000Z",
+  "enabled": true
+ },
+ "off": {
+  "current": "0.5.1",
+  "latest": "",
+  "available": false,
+  "page": "",
+  "assets": [],
+  "checkedAt": "",
+  "enabled": false
+ }
+}

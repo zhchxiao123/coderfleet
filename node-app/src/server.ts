@@ -39,6 +39,7 @@ import { AUTO_KEEPS_FIXED_RULES, chatSupported, claudeModels, EFFORTS, MODEL_LIS
 import { Terminals } from './terminal.js';
 import { NoContainerError, UsageTracker, usageSupported } from './usage.js';
 import { BUILD_ID, VERSION } from './version.js';
+import { Updates } from './updates.js';
 
 class HttpError extends Error {
   public constructor(public readonly status: number, message: string) { super(message); }
@@ -168,7 +169,7 @@ type Handler = (request: IncomingMessage, params: string[], url: URL) => Promise
  * backend's main token, which stays on the computer.
  */
 const DEVICE_ROUTES: readonly [string, RegExp][] = [
-  ['GET', /^health$/], ['GET', /^device$/], ['GET', /^time-zone$/], ['GET', /^projects$/], ['GET', /^projects\/[\w.-]+\/(models|commands)$/],
+  ['GET', /^health$/], ['GET', /^device$/], ['GET', /^time-zone$/], ['GET', /^updates$/], ['GET', /^projects$/], ['GET', /^projects\/[\w.-]+\/(models|commands)$/],
   ['GET', /^conversations$/], ['GET', /^conversations\/changes$/], ['GET', /^search$/], ['POST', /^conversations$/], ['PUT', /^conversations\/[\w-]+$/],
   ['GET', /^conversations\/[\w-]+\/(turns|changes|follow-ups)$/], ['POST', /^conversations\/[\w-]+\/(turns|fork)$/],
   ['DELETE', /^conversations\/[\w-]+\/follow-ups\/[\w-]+$/],
@@ -362,6 +363,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     catch (error) { return { zone: '', system: systemTimeZone(), chosen, problem: message(error) }; }
   };
   const schedules = new Schedules(config.stateDirectory, timeZone);
+  const updates = new Updates(VERSION, () => readSettings(workspace).UPDATE_CHECK !== 'off');
   const taskboard = new TaskBoard(config.stateDirectory);
   schedules.recover();
   /** The conversation list (desktop and phone change feed). `latest`, when given, receives each conversation's newest turn. */
@@ -1613,6 +1615,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return { translated, cached: false };
     }],
     ['POST', /^workspace\/init$/, async () => ({ created: initWorkspace(workspace, template) })],
+    // 检查新版本: what is known of the latest release, for the App, the phone and the command line; asking again now is the computer's.
+    ['GET', /^updates$/, async () => updates.view()],
+    ['POST', /^updates\/check$/, async () => { await updates.check(); return updates.view(); }],
     ['GET', /^settings$/, async () => readSettings(workspace)],
     ['PUT', /^settings$/, async request => {
       const input = await body(request);
@@ -2424,7 +2429,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const usageTimer = setInterval(pollUsage, 30_000);
   usageTimer.unref();
   setTimeout(pollUsage, 2_000).unref();
-  server.once('close', () => { clearInterval(timer); clearInterval(usageTimer); searchIndex.close(); });
+  updates.start();
+  server.once('close', () => { clearInterval(timer); clearInterval(usageTimer); updates.stop(); searchIndex.close(); });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(config.port, config.host, () => {
