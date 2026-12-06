@@ -115,15 +115,19 @@ void main() {
       'blocks': [{'kind': 'tool', 'id': 'b1'}, {'kind': 'tool', 'id': 'b2'}, {'kind': 'tool', 'id': 'look'}, {'kind': 'tool', 'id': 's1'}, {'kind': 'text', 'text': '复审说要改，我再改。'}],
       'answer': '复审说要改，我再改。',
     });
-    // Sent back with criteria unmet (round 1): its prompt is the service's.
+    // An older version's turns: sent back with criteria unmet (round 1), and the reviewer's findings handed back. Their prompts are the service's.
     backend.addTurn(job['id'] as String, {
       'prompt': '你停下了，但这些标准还没有做到（第 1 轮，最多 3 轮）：', 'status': 'done', 'auto': true, 'checkRound': 1,
       'tools': [agent('s2', '第二次复审', 'pass', '结论：通过', '```标准\n- [x] 第四节 —— 改好了\n```\n\n结论：通过')],
       'blocks': [{'kind': 'tool', 'id': 's2'}, {'kind': 'text', 'text': '改好了。'}], 'answer': '改好了。',
     });
+    backend.addTurn(job['id'] as String, {
+      'prompt': '一个独立的复审人核对了你的改动，认为要改。', 'status': 'done', 'auto': true, 'role': 'review-feedback',
+      'blocks': [{'kind': 'text', 'text': '照意见改了。'}], 'answer': '照意见改了。',
+    });
     // The job's own review.
     backend.addTurn(job['id'] as String, {
-      'prompt': '请核对你在这个目录里做的改动（内部复审要求）', 'status': 'done', 'auto': true, 'role': 'review', 'account': 'claude-a',
+      'prompt': '请复审你在这个目录里做的改动（内部复审要求）', 'status': 'done', 'auto': true, 'role': 'review', 'account': 'claude-a',
       'tools': [agent('s3', '独立复审', 'pass', '都核过了。 结论：通过', '都核过了。\n\n结论：通过')],
       'blocks': [{'kind': 'tool', 'id': 's3'}, {'kind': 'text', 'text': '结论：通过'}], 'answer': '结论：通过',
     });
@@ -134,9 +138,11 @@ void main() {
       expect(find.text('通过'), findsNWidgets(2));
       expect(find.text('我逐条核对了。结论：要改。 具体问题 1. 第四节第 3 条和代码不符。 结论：要改'), findsOneWidget);
       // The service's turns are lines, not the user's words; their prompts are not shown.
-      expect(find.textContaining('第 1 轮：有标准没做到，已经让它接着做', findRichText: true), findsOneWidget);
-      expect(find.textContaining('换 claude-a 的一个新会话逐条核对标准', findRichText: true), findsOneWidget);
+      expect(find.textContaining('系统让它接着做', findRichText: true), findsOneWidget);
+      expect(find.textContaining('交回给它', findRichText: true), findsOneWidget);
+      expect(find.textContaining('另一个会话只读复看改动并跑测试', findRichText: true), findsOneWidget);
       expect(find.textContaining('你停下了', findRichText: true), findsNothing);
+      expect(find.textContaining('独立的复审人', findRichText: true), findsNothing);
       expect(find.textContaining('内部复审要求', findRichText: true), findsNothing);
     }
     await openChat(tester, '调研报告复审');

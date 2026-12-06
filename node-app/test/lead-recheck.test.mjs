@@ -48,7 +48,7 @@ const ACTIONS = {
     setup(w) {
       const c = w.conv('首页改版', { job: 'review' });
       const t = w.turn(c, { status: 'done', answer: '做完了' });
-      w.jobs[c.id] = { job: { id: 'j1', conversationId: c.id, state: 'review', title: '首页改版', review: { verdict: 'pass' }, directory: '/w/j1' }, criteria: [{ text: '首页能打开', state: 'done' }] };
+      w.jobs[c.id] = { job: { id: 'j1', conversationId: c.id, state: 'review', title: '首页改版', review: { verdict: 'pass' }, directory: '/w/j1' } };
       return { c, origin: ['j', c.id, 'j1', 'review', '', t.id].join(':') };
     },
     script: ({ event }) => /等用户收下并合并/.test(event) ? [['accept_job', { reason: '复审过了，改动小' }]] : '没事',
@@ -66,7 +66,7 @@ const ACTIONS = {
   start_work: {
     action: 'start', event: false, words: '在 app 里开个对话，看看首页文案有什么问题',
     setup() { return { c: undefined }; },
-    call: () => ['start_work', { project: 'app', text: '看看首页文案有什么问题', playbook: 'investigate' }],
+    call: () => ['start_work', { project: 'app', text: '看看首页文案有什么问题' }],
   },
   answer_card: {
     action: 'send', event: false, words: '回它：选 A',

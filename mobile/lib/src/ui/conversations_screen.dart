@@ -2,8 +2,7 @@
 // yesterday, earlier), each with its state and the line its latest answer ended
 // on, a page at a time (more as the list is scrolled to its end); pulling down
 // refreshes; search runs on the backend; a new conversation starts from a
-// project picker; 领航's thread and 任务 open from the top bar (what waits on the
-// user is said in the conversations and by 领航, not by a count on 任务).
+// project picker; 领航's thread opens from the top bar.
 import 'dart:async';
 
 // flutter_markdown_plus builds on this library; one Material keeps one theme.
@@ -19,7 +18,6 @@ import '../state.dart';
 import 'chat_screen.dart';
 import 'connect_screen.dart';
 import 'lead_screen.dart';
-import 'tasks_screen.dart';
 import 'theme.dart';
 import '../clock.dart';
 import '../version.dart';
@@ -73,22 +71,6 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
 
   Future<void> _refresh() async {
     await (feed?.refresh() ?? Future<void>.value());
-  }
-
-  void _tasks() {
-    final client = widget.state.client;
-    if (client == null) return;
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => TasksScreen(client: client, openConversation: _openById)));
-  }
-
-  /// A dispatch's 打开对话: the conversation as the list knows it; one it does not show is said so.
-  void _openById(String id) {
-    final conversation = feed?.conversations.where((item) => item.id == id).firstOrNull;
-    if (conversation == null) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('这个对话不在列表里了')));
-      return;
-    }
-    _open(conversation: conversation);
   }
 
   @override
@@ -341,11 +323,6 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
               ])),
         actions: [
           IconButton(icon: Icon(searching ? Icons.close : Icons.search), onPressed: () => searching ? _endSearch() : setState(() => searching = true)),
-          if (!searching)
-            IconButton(
-              tooltip: '任务', onPressed: _tasks,
-              icon: const Icon(Icons.checklist_rounded),
-            ),
           if (!searching) IconButton(icon: const Icon(Icons.explore_outlined), tooltip: '领航', onPressed: _lead),
           if (!searching) IconButton(icon: const Icon(Icons.edit_outlined), tooltip: '新对话', onPressed: _newChat),
         ],

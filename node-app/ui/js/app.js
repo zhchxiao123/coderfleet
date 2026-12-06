@@ -138,7 +138,6 @@
       Object.assign(CF.state, { overview, projects, accounts, conversations, connected: true });
       CF.activity.refresh();
       void CF.lead.watch();
-      void CF.taskboard.refresh();
       void CF.app.refreshUpdates();
     } catch (error) {
       const profile = CF.state.profiles.find(item => item.id === id);
@@ -161,7 +160,8 @@
     }
     CF.dock.restore();
     const saved = restore();
-    const valid = saved && (saved.name !== 'chat'
+    // A page the App no longer has (任务, saved by an older version) opens as if none was saved.
+    const valid = saved && ['chat', 'projects', 'accounts', 'settings', 'schedules', 'lead'].includes(saved.name) && (saved.name !== 'chat'
       || CF.state.conversations.some(item => item.id === saved.conversationId)
       || (!saved.conversationId && CF.state.projects.some(item => item.id === saved.projectId && item.chat)));
     let view = valid ? saved : null;
@@ -320,7 +320,7 @@
   }
 
   /**
-   * The icon rail at the far left (like Codex): 领航, 对话, 任务, 定时, 项目, 账号 and 通用 at the top, the
+   * The icon rail at the far left (like Codex): 领航, 对话, 定时, 项目, 账号 and 通用 at the top, the
    * backend at the bottom. The sidebar next to it always lists conversations.
    */
   function renderRail() {
@@ -347,8 +347,6 @@
       view.name === 'lead', () => CF.app.go({ name: 'lead' })) : null;
     leadButton?.classList.add('lead');
     if (lead?.waiting) leadButton.append(h('span.rail-count', lead.waiting > 99 ? '99+' : String(lead.waiting)));
-    // 任务 has no count: what waits for the user is shown in the conversations and by 领航.
-    const tasksButton = item('board', '任务', view.name === 'tasks', () => { if (view.name !== 'tasks') CF.app.go({ name: 'tasks' }); });
     // 通用 carries a dot while a newer App is out (检查新版本); the page itself says which and where to get it.
     const news = CF.updateForApp(CF.state.updates);
     const update = news?.available ? news.latest : '';
@@ -357,7 +355,6 @@
     rail.replaceChildren(
       leadButton,
       item('chats', '对话', view.name === 'chat', () => { if (view.name !== 'chat') CF.app.closeSettings(); }),
-      tasksButton,
       item('alarm', '定时', view.name === 'schedules', () => CF.app.go({ name: 'schedules' })),
       item('container', '项目', view.name === 'projects', () => CF.app.go({ name: 'projects' })),
       item('accounts', '账号', view.name === 'accounts', () => CF.app.go({ name: 'accounts' })),
@@ -409,7 +406,6 @@
     else if (view.name === 'settings') void CF.settings.mount(container);
     else if (view.name === 'schedules') CF.schedules.mount(container);
     else if (view.name === 'lead') CF.lead.mount(container);
-    else if (view.name === 'tasks') CF.taskboard.mount(container);
     if (scrollTop) { const page = container.querySelector('.page'); if (page) page.scrollTop = scrollTop; }
   }
 
@@ -417,8 +413,6 @@
   setInterval(() => {
     if (document.hidden || !CF.state.connected) return;
     if (CF.state.view.name === 'schedules') void CF.schedules.refresh();
-    // 任务: the page, and the rail's count on every page.
-    void CF.taskboard.refresh();
     void CF.get('projects').then(projects => {
       const changed = JSON.stringify(projects) !== JSON.stringify(CF.state.projects);
       CF.state.projects = projects;

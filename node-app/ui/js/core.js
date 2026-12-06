@@ -93,7 +93,6 @@
     // The rail (and 领航 wherever it is named). Shapes with class "f" get a light fill when selected.
     lead: '<path class="f" d="M8 1.8c.5 3.3 1.6 4.6 6.2 6.2-4.6 1.6-5.7 2.9-6.2 6.2-.5-3.3-1.6-4.6-6.2-6.2C6.4 6.4 7.5 5.1 8 1.8z"/>',
     chats: '<path class="f" d="M2.3 4A1.5 1.5 0 0 1 3.8 2.5h5.4A1.5 1.5 0 0 1 10.7 4v3.2a1.5 1.5 0 0 1-1.5 1.5H5.6L3.4 10.5V8.7A1.5 1.5 0 0 1 2.3 7.2z"/><path d="M12.6 6.2h.1a1 1 0 0 1 1 1v3.6a1 1 0 0 1-1 1h-.2v1.7l-2.1-1.7H7.8a1 1 0 0 1-1-1v-.6"/>',
-    board: '<rect class="f" x="2.5" y="2.8" width="3" height="10.4" rx="1"/><rect class="f" x="6.5" y="2.8" width="3" height="6.6" rx="1"/><rect class="f" x="10.5" y="2.8" width="3" height="8.4" rx="1"/>',
     alarm: '<circle class="f" cx="8" cy="8.8" r="4.9"/><path d="M8 6.4v2.5l1.6 1.1M2.6 3.9l2-1.6M13.4 3.9l-2-1.6"/>',
     container: '<path class="f" d="m8 2 5.5 3v6L8 14l-5.5-3V5z"/><path d="M2.5 5 8 8l5.5-3M8 8v6"/>',
     accounts: '<path d="M5 3.3h6.7a1.6 1.6 0 0 1 1.6 1.6v6.2"/><rect class="f" x="2.7" y="5.4" width="8.6" height="8.1" rx="1.6"/><circle cx="7" cy="8.6" r="1.2"/><path d="M5 12c.4-.8 1.1-1.2 2-1.2s1.6.4 2 1.2"/>',
@@ -186,11 +185,10 @@
   };
 
   /**
-   * Where an upload is read: files given to 领航, and those of a task's 目标 / 验收标准, are kept by the backend, not in a project.
+   * Where an upload is read: files given to 领航 are kept by the backend, not in a project.
    * `?preview=1` reads what the file panel shows of it.
    */
-  CF.uploadRoute = (projectId, path) => (String(path).startsWith('/lead/uploads/') ? 'lead/uploads/' : String(path).startsWith('/taskboard/uploads/') ? 'taskboard/uploads/'
-    : 'projects/' + encodeURIComponent(projectId) + '/uploads/') + encodeURIComponent(String(path).split('/').pop());
+  CF.uploadRoute = (projectId, path) => (String(path).startsWith('/lead/uploads/') ? 'lead/uploads/' : 'projects/' + encodeURIComponent(projectId) + '/uploads/') + encodeURIComponent(String(path).split('/').pop());
   /** Project uploads as data URLs, fetched once each (the backend sends them as base64). */
   const uploadCache = new Map();
   CF.uploadUrl = (projectId, path) => {

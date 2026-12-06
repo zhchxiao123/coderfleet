@@ -248,23 +248,12 @@ class UserBlock extends Block {
   final DateTime? at;
 }
 
-/// The task whose 验收标准 a turn's branch work is held to (GET …/turns `task`): the criteria live on that task only.
-class TurnTask {
-  TurnTask({required this.id, required this.title});
-  /// Null when absent (older turns, ordinary ones) or without an id.
-  static TurnTask? fromJson(Object? value) {
-    if (value is! Map || value['id'] is! String || (value['id'] as String).isEmpty) return null;
-    return TurnTask(id: value['id'] as String, title: value['title'] is String ? value['title'] as String : '');
-  }
-  final String id, title;
-}
-
 class Turn {
   Turn({
     required this.id, required this.prompt, required this.images, required this.status, required this.answer, required this.tools,
     required this.blocks, required this.permission, required this.error, required this.capabilities, required this.controlReady,
     required this.inherited, required this.auto, this.type = '', this.sessionId = '', this.conversationId = '', this.requestedModel = '', this.requestedEffort = '', this.suggestion = '', this.stopping = false, this.createdAt, this.sentAt, this.finishedAt,
-    this.checkRound = 0, this.role = '', this.account = '', this.task,
+    this.checkRound = 0, this.role = '', this.account = '',
   });
   factory Turn.fromJson(Map<String, dynamic> json) {
     final tools = _maps(json['tools']).map(Tool.fromJson).toList();
@@ -285,7 +274,6 @@ class Turn {
       inherited: json['inherited'] == true, auto: json['auto'] == true, type: _text(json['type']), sessionId: _text(json['sessionId']),
       conversationId: _text(json['conversationId']), requestedModel: _text(json['requestedModel']), requestedEffort: _text(json['requestedEffort']), suggestion: _text(json['suggestion']), stopping: json['stopping'] == true, createdAt: DateTime.tryParse(_text(json['createdAt'])), sentAt: DateTime.tryParse(_text(json['sentAt'])), finishedAt: DateTime.tryParse(_text(json['finishedAt'])),
       checkRound: json['checkRound'] is int ? json['checkRound'] as int : 0, role: _text(json['role']), account: _text(json['account']),
-      task: TurnTask.fromJson(json['task']),
     );
   }
   /// `requestedModel`: the model chosen when the message was sent ('' = the account's default).
@@ -301,12 +289,11 @@ class Turn {
   final bool controlReady, inherited, auto;
   /// Cancel was asked for and the agent has not stopped yet.
   final bool stopping;
-  /// A turn the service started itself for a job (做完为止): `checkRound` > 0 sent it back with criteria
-  /// still unmet, `role` is `review`, `review-feedback` or `accept`. Its prompt is the service's, not the user's.
+  /// A turn the service started itself for a job (在独立分支上做): `role` is `review` (the independent review) or `accept`.
+  /// Turns of older versions may also carry `checkRound` > 0 (sent back with criteria unmet) or role `review-feedback`.
+  /// Its prompt is the service's, not the user's.
   final int checkRound;
   final String role, account;
-  /// Branch work held to a task: its criteria are that task's 验收标准, so criteria blocks in the answer are not shown (null: as before).
-  final TurnTask? task;
   bool get bySystem => checkRound > 0 || role.isNotEmpty;
   bool get active => status == 'starting' || status == 'running';
   bool get takesMessages => controlReady && capabilities.contains('message');
@@ -331,8 +318,6 @@ class FilePreview {
   final Uint8List? bytes;
 }
 
-/// Where the backend keeps the files of a task's 目标 / 验收标准 (src/taskboard.ts TASK_UPLOADS).
-const taskUploads = '/taskboard/uploads/';
 bool isImageUpload(String path) => RegExp(r'\.(png|jpe?g|webp|gif)$', caseSensitive: false).hasMatch(path);
 String uploadName(String path) => path.split('/').last.replaceFirst(RegExp(r'^[a-f0-9]{16}[-.]'), '');
 
@@ -384,23 +369,14 @@ class LeadResolved {
   String get who => byUser ? (follow ? '你按建议定了' : '你说') : byLead ? '领航转过去' : '已在对话里处理';
 }
 
-/// A `start` that sent a task out: the task (its id opens it), the kind of account and the 打法.
-class LeadSent {
-  LeadSent({required this.taskId, required this.task, this.type = '', this.playbook = ''});
-  static LeadSent? fromJson(Object? value) => value is Map ? LeadSent(taskId: _text(value['taskId']), task: _text(value['task']), type: _text(value['type']), playbook: _text(value['playbook'])) : null;
-  final String taskId, task, type, playbook;
-  /// The kind of account and the 打法, the ones it has.
-  List<String> get tags => [type, playbook].where((part) => part.isNotEmpty).toList();
-}
-
 /// One entry of 领航's thread: `user` / `lead` / `note` (text), `did` (what it settled),
 /// `seen` (a finished turn with nothing for the user) or `ask` (handed to the user).
 class LeadItem {
   LeadItem({
     required this.id, required this.type, this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
-    this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false, this.sent,
-    this.kind = '', this.title = '', this.rule = '', this.quote, this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
-    this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.archived = false, this.at, this.task, this.by = '', this.run = '', this.reminder = '',
+    this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false,
+    this.kind = '', this.title = '', this.rule = '', this.quote, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
+    this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.archived = false, this.at, this.run = '', this.reminder = '',
     this.amend = false, this.amended = '', this.advised = false, this.limits, this.tick,
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
@@ -408,18 +384,16 @@ class LeadItem {
         conversation: _text(json['conversation']), projectId: _text(json['projectId']), action: _text(json['action']), asked: _text(json['asked']),
         said: _text(json['said']), reason: _text(json['reason']),
         evidence: _maps(json['evidence']).map((item) => LeadEvidence(_text(item['command']), _text(item['output']))).toList(),
-        undo: _text(json['undo']), undone: json['undone'] == true, sent: LeadSent.fromJson(json['sent']), kind: _text(json['kind']), title: _text(json['title']), rule: _text(json['rule']), quote: json['quote'] is String ? json['quote'] as String : null,
+        undo: _text(json['undo']), undone: json['undone'] == true, kind: _text(json['kind']), title: _text(json['title']), rule: _text(json['rule']), review: _text(json['review']), quote: json['quote'] is String ? json['quote'] as String : null,
         why: _text(json['why']), lean: _text(json['lean']), options: _strings(json['options']),
         questions: _maps(json['questions']).map(Question.fromJson).toList(), free: json['free'] == true,
         resolved: json['resolved'] is Map ? LeadResolved(answer: _text(_map(json['resolved'])['answer']), by: _text(_map(json['resolved'])['by']), at: DateTime.tryParse(_text(_map(json['resolved'])['at'])), follow: _map(json['resolved'])['follow'] == true) : null,
         attachments: _strings(json['attachments']), files: _strings(json['files']), turnId: _text(json['turnId']),
-        dismissed: json['dismissed'] == true, archived: json['archived'] == true, at: DateTime.tryParse(_text(json['at'])), by: _text(json['by']), run: _text(json['run']), reminder: _text(json['reminder']),
+        dismissed: json['dismissed'] == true, archived: json['archived'] == true, at: DateTime.tryParse(_text(json['at'])), run: _text(json['run']), reminder: _text(json['reminder']),
         amend: json['amend'] == true, amended: _text(json['amended']), advised: json['advised'] == true, limits: _mergeLimits(json['limits']),
-        tick: json['tick'] is Map ? (lead: _text(_map(json['tick'])['lead']), text: _text(_map(json['tick'])['text']), note: _text(_map(json['tick'])['note']), answer: _text(_map(json['tick'])['answer'])) : null,
-        // `delivered`: the task whose dispatch came back is named by its id and title.
-        task: json['type'] == 'delivered' ? TurnTask.fromJson({'id': json['taskId'], 'title': json['task']}) : TurnTask.fromJson(json['task']));
+        tick: json['tick'] is Map ? (lead: _text(_map(json['tick'])['lead']), text: _text(_map(json['tick'])['text']), note: _text(_map(json['tick'])['note']), answer: _text(_map(json['tick'])['answer'])) : null);
   final String id, type, text, conversationId, conversation, projectId;
-  /// The run of 领航 that wrote it ('' for a line written outside one): a reply and the tasks it sent out in the same run go together.
+  /// The run of 领航 that wrote it ('' for a line written outside one): a reply and the conversations it opened in the same run go together.
   final String run;
   /// `did`: approve / answer / reply / accept / stop / start, and whether it can still be taken back (`undo` = 'stop').
   final String action, asked, said, reason, undo;
@@ -436,8 +410,6 @@ class LeadItem {
   /// `ask` that waits: what its tick records, in the backend's words (`lead` before `text`, `note` under them), and the answer it goes
   /// with ('' any answer of the user's but 我去看); null when the card offers none.
   final ({String lead, String text, String note, String answer})? tick;
-  /// A `start` that sent a task out: which task, to what kind of account, by which 打法; null otherwise.
-  final LeadSent? sent;
   /// `ask`: approval / question / finished / job / failed. `quote` is null on cards written before
   /// the conversation's own words were kept apart from the question.
   /// `title`: what waits in 领航's plain words (no command, no path), when it wrote them; '' otherwise.
@@ -445,10 +417,8 @@ class LeadItem {
   /// turn's card, with any answer of theirs (how they settle this kind of thing); '' otherwise.
   final String kind, title, rule, why, lean;
   final String? quote;
-  /// The task the quoted turn's branch work is held to: its criteria blocks are not shown, the way to the task is.
-  /// `delivered`: the task whose dispatch came back with its result (`text`: the start of it), handed back by `by`.
-  final TurnTask? task;
-  final String by;
+  /// `ask` about a job: what the independent reviewer wrote (verdict and reasons); '' when there is none.
+  final String review;
   final List<String> options;
   final List<Question> questions;
   /// The answer may be any text (it goes to the conversation as a message).
@@ -545,7 +515,7 @@ class LeadView {
   final String draft, step;
   /// The run going on, for 停止 to name (null when idle).
   final String? run;
-  /// The id the lines written by the run going on carry ([LeadItem.run]): its tasks sent out go under [draft]. Null when idle.
+  /// The id the lines written by the run going on carry ([LeadItem.run]): the conversations it opened go under [draft]. Null when idle.
   final String? liveRun;
 
   /// The conversations that wait for the user, each once: what 等你 N counts (the rows the list marks 等你, and the

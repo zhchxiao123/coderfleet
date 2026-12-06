@@ -258,42 +258,39 @@ async function handle(message) {
     const decision = await ask('AskUserQuestion', { questions: [{ question: 'Pick one?', header: 'Choice', multiSelect: false, options: [{ label: 'A', description: 'first' }, { label: 'B', description: 'second' }] }] });
     say('answer:' + JSON.stringify(decision.updatedInput.answers));
     finish();
-  } else if (prompt.startsWith('请核对')) {
-    // A job's reviewer (做完为止): every criterion it was given holds.
-    const items = prompt.split('\\n').filter(line => line.startsWith('- [')).map(line => line.slice(6).split(' —— ')[0]);
+  } else if (prompt.startsWith('请复审')) {
+    // A job's reviewer (在独立分支上做): the changes pass, except for the preview's integration tests, which want changes.
+    const changes = prompt.includes('集成测试');
+    const verdict = changes ? ['结论：要改', '- 缺配置文件时的行为没有测到：现在直接报错退出，测试里没有覆盖。', '- 在 test/start.test.ts 补一条缺配置的测试，或者先说定缺配置时该怎么办。']
+      : ['结论：通过', '- 改动和要做的事对得上，测试自己跑过，全过。'];
     // In the author's session it hands the review to a sub-agent, whose steps carry its ID.
     const agent = prompt.includes('子 agent');
     if (agent) send({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'tool_use', id: 'review-agent', name: 'Agent', input: { description: '独立复审', prompt: prompt.split('----')[1] } }] } });
     const parent = agent ? { parent_tool_use_id: 'review-agent' } : {};
     send({ type: 'assistant', ...parent, session_id: sessionId, message: { content: [{ type: 'tool_use', id: 'v1', name: 'Bash', input: { command: 'git diff --stat && npm test' } }] } });
     send({ type: 'user', ...parent, session_id: sessionId, message: { content: [{ type: 'tool_result', tool_use_id: 'v1', content: '…' }] } });
-    if (agent) send({ type: 'user', session_id: sessionId, message: { content: [{ type: 'tool_result', tool_use_id: 'review-agent', content: handBack(['逐条核过，都做到了。', '', '\`\`\`标准', ...items.map(item => '- [x] ' + item + ' —— 子复审核过'), '\`\`\`', '', '结论：通过'].join('\\n')) }] } });
-    say([...(agent ? ['resume:' + resume, 'disallowed:' + flag('--disallowedTools')] : []), '逐条看了改动，也自己跑了一遍测试。', '', '\`\`\`标准', ...items.map(item => '- [x] ' + item + ' —— 看了改动并重跑，属实'), '\`\`\`', '', '没有发现必须改的问题。', '', '结论：通过'].join('\\n'));
+    if (agent) send({ type: 'user', session_id: sessionId, message: { content: [{ type: 'tool_result', tool_use_id: 'review-agent', content: handBack(['看了改动，测试跑过了。', '', ...verdict].join('\\n')) }] } });
+    say([...(agent ? ['resume:' + resume, 'disallowed:' + flag('--disallowedTools')] : []), '看了改动，也自己跑了一遍测试。', '', ...verdict].join('\\n'));
     finish();
   } else if (prompt.endsWith('job-subreview')) {
     // A job's author that has its own sub-agent review the work first: one look-around call
-    // without a verdict, then a review that wants changes; its criterion stays unmet.
+    // without a verdict, then a review that wants changes.
     for (const id of ['ls-1', 'ls-2']) {
       send({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'ls' } }] } });
       send({ type: 'user', session_id: sessionId, message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'readme.md' }] } });
     }
     subagent('look-1', '看看目录', '目录里有 readme.md。');
-    subagent('sub-1', '第一次独立复审', ['先说结论：要改。', '', '\`\`\`标准', '- [ ] 子复审过关 —— a.txt 还没写', '\`\`\`', '', '**具体问题**', '', '1. a.txt 不存在。', '', '结论：要改'].join('\\n'));
-    say(['复审说要改，我再改。', '', '\`\`\`标准', '- [ ] 子复审过关 —— 复审说 a.txt 还没写', '\`\`\`'].join('\\n'));
-    finish();
-  } else if (prompt.startsWith('你停下了') && prompt.includes('子复审过关')) {
-    // The same author, sent back: now the sub-agent's review passes.
-    subagent('sub-2', '第二次独立复审', ['\`\`\`标准', '- [x] 子复审过关 —— a.txt 写好了', '\`\`\`', '', '结论：通过'].join('\\n'));
-    say(['改好了。', '', '\`\`\`标准', '- [x] 子复审过关 —— 第二次复审通过', '\`\`\`'].join('\\n'));
+    subagent('sub-1', '第一次独立复审', ['先说结论：要改。', '', '**具体问题**', '', '1. a.txt 不存在。', '', '结论：要改'].join('\\n'));
+    subagent('sub-2', '第二次独立复审', ['a.txt 写好了。', '', '结论：通过'].join('\\n'));
+    say('复审说要改，我改好了，第二次复审通过。');
     finish();
   } else if (prompt.endsWith('job-done')) {
-    // A job's author that met its one criterion.
-    say(['写好了。', '', '\`\`\`标准', '- [x] 写好了 —— 加了 a.txt', '\`\`\`'].join('\\n'));
+    // A job's author that did what it was asked.
+    say('写好了，加了 a.txt。');
     finish();
-  } else if (prompt.includes('做完的标准')) {
-    // A job's author that cannot decide one of its criteria.
-    say(['测试写好了，有一条要你来定。', '', '\`\`\`标准', '- [x] 启动流程有一条集成测试，从读配置跑到监听端口 —— \`npm test\` 14 项全过',
-      '- [x] 测试不占用固定端口 —— 用端口 0，由系统分配', '- [?] 配置文件缺失时的行为 —— 现在是直接报错退出；要不要改成用默认配置启动？', '\`\`\`'].join('\\n'));
+  } else if (prompt.includes('独立复审这些改动')) {
+    // A job's author (the preview's integration tests).
+    say('测试写好了：启动流程有一条集成测试，从读配置跑到监听端口，\`npm test\` 14 项全过；测试用端口 0，不占固定端口。');
     finish();
   } else if (prompt.startsWith('请')) {
     send({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'tool_use', id: 'r1', name: 'Read', input: { file_path: 'src/server.ts' } }] } });
@@ -506,13 +503,13 @@ onTurn(async () => {
     send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
     return;
   }
-  if (prompt.includes('做完的标准') && !prompt.startsWith('请核对')) {
-    // A job's author (做完为止): lists what done means, with its evidence.
+  if (prompt.includes('独立复审这些改动')) {
+    // A job's author (在独立分支上做): says what it did, with its evidence.
     send({ type: 'item.completed', item: { id: 'c1', type: 'command_execution', command: 'npm test', aggregated_output: 'pass 12', exit_code: 0, status: 'completed' } });
-    send({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text: ['改好了。', '', '\`\`\`标准',
-      '- [x] 端口从环境变量 PORT 读取 —— 新增 \`src/port.ts\`，\`PORT=9000\` 启动后监听 9000',
-      '- [x] 没设或不是正整数时用 8765 —— 补了 3 条测试，\`npm test\` 12 项全过',
-      '- [x] README 写明怎么改端口 —— 加了一行说明', '\`\`\`'].join('\\n') } });
+    send({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text: ['改好了。', '',
+      '- 端口从环境变量 PORT 读取：新增 \`src/port.ts\`，\`PORT=9000\` 启动后监听 9000',
+      '- 没设或不是正整数时用 8765：补了 3 条测试，\`npm test\` 12 项全过',
+      '- README 加了一行怎么改端口'].join('\\n') } });
     send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
     return;
   }
@@ -683,13 +680,12 @@ createServer(async (request, response) => {
 
 // A Codex for both sides of a job, working in the directory it was started for.
 // As the author it does what the last line of its prompt says and answers with a line of JSON
-// about how it was started, then its criteria: `write <file> <text>` (met), `stall` (never
-// met), `ask` (the user has to decide), `fail`, anything else (no criteria). Told that it
-// listed none it lists one, met; handed a review it writes "good" to state.txt.
+// about how it was started: \`write <file> <text>\`, \`fail\`, \`slow\` (runs until stopped), anything else (nothing).
 // Told that the user accepted, or to \`merge\`, it commits what it has and merges its branch:
 // into \`side\` when the repository has such a branch, else into what the project has checked
 // out; when that does not merge it leaves everything as it was and asks.
-// As the reviewer it wants changes while state.txt exists and does not say "good".
+// As the reviewer (a prompt starting 请复审) it wants changes while state.txt exists and does not say "good",
+// gives no verdict when state.txt says "unclear", and fails when it says "crash".
 export const jobCodex = `#!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -701,72 +697,30 @@ const merge = () => {
   const branch = git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD');
   git(cwd, 'add', '-A');
   if (git(cwd, 'status', '--porcelain')) git(cwd, 'commit', '-q', '-m', 'job');
-  // Told to merge into a spec's integration branch: in the directory that has it checked out, beside this one.
-  const spec = /集成分支 (cf.spec-[a-f0-9]{12})：它检出在/.exec(prompt)?.[1];
-  if (spec) { git(join(dirname(cwd), spec.slice(3)), 'merge', '-q', '--no-edit', branch); return '合并进了 ' + spec + '。'; }
   if (git(root, 'branch', '--list', 'side')) { git(root, 'fetch', '-q', '.', branch + ':side'); return '合并进了 side。'; }
   try { git(root, 'merge', '-q', '--no-edit', branch); return '合并进了 ' + git(root, 'rev-parse', '--abbrev-ref', 'HEAD') + '。'; }
   catch { git(root, 'merge', '--abort'); return '和那边现在的内容有冲突，没有合并。要合并到哪个分支？'; }
 };
-const block = (...lines) => ['\`\`\`标准', ...lines, '\`\`\`'].join('\\n');
 onTurn(() => {
   prompt = prompt.trim();
-  const reviewing = prompt.startsWith('请核对');
+  const reviewing = prompt.startsWith('请复审');
   send({ type: 'thread.started', thread_id: reviewing ? 'review-thread' : resumed || 'author-thread' });
   send({ type: 'turn.started' });
-  // A task board's dispatch ends with its checklist and how to report back: the work is the last line naming one.
-  const lines = prompt.split('\\n\\n---\\n这是任务面板')[0].split('\\n');
-  const [verb, file, ...rest] = (lines.findLast(line => /^(write|stall|unchecked|ask|fail|slow|merge)( |$)/.test(line)) ?? lines.at(-1)).split(' ');
+  const [verb, file, ...rest] = prompt.split('\\n').at(-1).split(' ');
   let text;
-  // Work held to a task's checklist: it is ticked on the task through cf-task, and no criteria block is written.
-  const held = /只有这一份|按任务的验收标准核对/.test(prompt);
-  const tool = held ? /node (\\S+cf-task\\.mjs) ([a-f0-9]{12}) check/.exec(prompt) : null;
-  const listed = [...prompt.matchAll(/^(\\d+)\\. /gm)].map(match => Number(match[1]));
-  // A reviewer's report quoted back to the author names its items as 第 N 条.
-  const items = listed.length ? listed : [...prompt.matchAll(/第 (\\d+) 条/g)].map(match => Number(match[1]));
-  const cf = (...words) => execFileSync(process.execPath, [tool[1], tool[2], ...words], { encoding: 'utf8' });
-  if (reviewing && prompt.includes('\`\`\`核对')) {
+  if (reviewing) {
     const state = join(cwd, 'state.txt');
-    const bad = existsSync(state) && !readFileSync(state, 'utf8').includes('good');
-    const report = ['\`\`\`核对', ...items.map(n => bad && n === 1 ? '- [ ] 第 1 条 —— state.txt 第 1 行应该是 good' : '- [x] 第 ' + n + ' 条 —— 看过了'), '\`\`\`'].join('\\n');
-    text = sandbox + '\\n' + report + '\\n结论：' + (bad ? '要改' : '通过');
-  } else if (!reviewing && tool) {
-    if (prompt.startsWith('我收下') || verb === 'merge') text = merge();
-    else {
-      // The checklist is not in the prompt: the 打法 files say to read the task (\`show\`), and to write a list when it has none.
-      if (!items.length) {
-        const boxes = cf('show').split('\\n').filter(line => /^\\s*[-*+]\\s+\\[[ xX]\\]/.test(line)).length;
-        if (boxes) items.push(...Array.from({ length: boxes }, (_, at) => at + 1));
-        else { cf('criteria', '写好了'); items.push(1); }
-      }
-      if (prompt.includes('按任务的验收标准核对了你的改动')) writeFileSync(join(cwd, 'state.txt'), 'good\\n');
-      else if (verb === 'write') writeFileSync(join(cwd, file), rest.join(' ') + '\\n');
-      // A read-only look: hands its report back through cf-task, then ticks.
-      if (verb === 'report') { writeFileSync(join(cwd, 'notes.md'), 'notes\\n'); cf('done', '调研完成（只读，未改代码）'); }
-      // Read-only and nothing written: \`look\` hands a report back, \`quiet\` only says it in its answer, \`mute\` says nothing at all.
-      if (verb === 'look') cf('done', '只读调研：没发现问题');
-      if (verb === 'ask' && !prompt.includes('还没有勾上')) cf('ask', '用哪个端口？8080 还是 8765');
-      else for (const n of verb === 'stall' && !prompt.includes('还没有勾上') ? items.slice(0, 1) : [...new Set(items)]) cf('check', String(n));
-      // The 打法 has it check its own work and say so before handing back; stall and unchecked stop without having checked.
-      if (verb !== 'stall' && verb !== 'unchecked' && verb !== 'ask') cf('reviewed', '自查过了：没发现问题');
-      if (verb === 'unchecked') writeFileSync(join(cwd, file), rest.join(' ') + '\\n');
-      text = verb === 'mute' ? '' : JSON.stringify({ cwd, sandbox, preamble: prompt.includes('独立的工作目录'), held: prompt.includes('只有这一份') }) + '\\n做好了。';
-    }
-  } else if (reviewing) {
-    const state = join(cwd, 'state.txt');
-    const bad = existsSync(state) && !readFileSync(state, 'utf8').includes('good');
-    text = sandbox + ' ' + (resumed ? 'resumed=' + resumed + ' ' : '') + (bad ? block('- [ ] 写好了 —— state.txt 第 1 行应该是 good') + '\\n结论：要改' : block('- [x] 写好了 —— 看过了') + '\\n结论：通过');
+    const content = existsSync(state) ? readFileSync(state, 'utf8') : 'good';
+    if (content.includes('crash')) { send({ type: 'turn.failed', error: { message: 'review crashed' } }); process.exit(1); }
+    text = sandbox + ' ' + (resumed ? 'resumed=' + resumed + ' ' : '') + '看了 git diff，跑了测试。\\n'
+      + (content.includes('unclear') ? '说不好。' : content.includes('good') ? '结论：通过\\n- 改动和要做的事对得上' : '结论：要改\\n- state.txt 第 1 行应该是 good');
   } else {
     if (verb === 'fail') { send({ type: 'turn.failed', error: { message: 'quota exceeded' } }); process.exit(1); }
     if (verb === 'slow') { process.on('SIGINT', () => process.exit(130)); setInterval(() => undefined, 1000); return; }
-    let criteria = '';
-    if (prompt.startsWith('我收下') || verb === 'merge') criteria = merge();
-    else if (prompt.includes('核对了你的改动')) { writeFileSync(join(cwd, 'state.txt'), 'good\\n'); criteria = block('- [x] 写好了 —— 改成 good 了'); }
-    else if (prompt.includes('没有列出')) criteria = block('- [x] 写好了 —— 补上了');
-    else if (prompt.includes('还没有做到') || verb === 'stall') criteria = block('- [x] 开了头 —— 有文件了', '- [ ] 没做到');
-    else if (verb === 'ask') criteria = block('- [?] 用哪个端口 —— 8080 还是 8765？');
-    else if (verb === 'write') { writeFileSync(join(cwd, file), rest.join(' ') + '\\n'); criteria = block('- [x] 写好了 —— ' + file + ' 里是 ' + rest.join(' ')); }
-    text = JSON.stringify({ cwd, sandbox, resumed, preamble: prompt.includes('独立的工作目录'), continued: prompt.includes('从现在起'), ...(prompt.includes('已经删除') ? { moved: true } : {}), ...(prompt.includes('不要修改项目里的文件') ? { answer: true } : {}) }) + '\\n' + criteria;
+    let said = '';
+    if (prompt.startsWith('我收下') || verb === 'merge') said = merge();
+    else if (verb === 'write') { writeFileSync(join(cwd, file), rest.join(' ') + '\\n'); said = '写好了：' + file + ' 里是 ' + rest.join(' '); }
+    text = JSON.stringify({ cwd, sandbox, resumed, preamble: prompt.includes('独立的工作目录'), continued: prompt.includes('从现在起'), ...(prompt.includes('已经删除') ? { moved: true } : {}), ...(prompt.includes('不要修改项目里的文件') ? { answer: true } : {}) }) + '\\n' + said;
   }
   send({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text } });
   send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });

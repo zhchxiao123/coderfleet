@@ -152,9 +152,13 @@ export interface Turn {
   readonly auto?: boolean;
   /** The first turn of a fork: resume `resumeId` at this message under this new session ID. */
   readonly forkAt?: { readonly sessionId: string; readonly messageId: string };
-  /** Sent by the service, not the user: the job's agent stopped with criteria unmet (or none listed) for the n-th time. */
+  /** Only in turns of older versions: the service sent the job's agent back, its criteria unmet, for the n-th time. Still read, never written. */
   readonly checkRound?: number;
-  /** Sent by the service too: `review` is the reviewer checking the job's changes against its criteria (read-only, on the conversation's own project and account: Claude in the author's session through a sub-agent, the other engines in a fresh session); `review-feedback` hands its findings to the author. */
+  /**
+   * Sent by the service, not the user: `review` is the independent reviewer of the job's changes (read-only, on the conversation's own
+   * project and account: Claude in the author's session through a sub-agent, the other engines in a fresh session); `accept` asks the
+   * agent to merge. `review-feedback` (an older version's: the reviewer's findings handed back to the author) is still read, never written.
+   */
   readonly role?: 'review' | 'review-feedback' | 'accept';
   readonly requestedModel: string;
   /** 思考强度 picked for this turn (tasks.ts EFFORTS); none: the model's own default. */

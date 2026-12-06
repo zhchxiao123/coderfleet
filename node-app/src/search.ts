@@ -32,8 +32,8 @@ export type SearchRole = 'user' | 'assistant';
 export interface SearchMessage { readonly role: SearchRole; readonly seq: number; readonly text: string }
 
 /**
- * What of a turn is searched: the user's message (unless the service wrote it: a review, its findings,
- * a reminder of unmet criteria), messages the user sent while it ran, and the answer.
+ * What of a turn is searched: the user's message (unless the service wrote it: a review, accepting,
+ * or an older version's check rounds), messages the user sent while it ran, and the answer.
  */
 export function turnMessages(turn: Turn): SearchMessage[] {
   const messages: SearchMessage[] = [];

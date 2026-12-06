@@ -12,7 +12,7 @@
     IMAGE_TAG: ['镜像标签', ''],
     IMAGE_SOURCE: ['镜像下载地址', '下载慢时可以换成镜像站的地址'],
     PROJECTS_ROOT: ['新项目放在哪', '新建空仓库或克隆的项目放在这个目录下（后端所在的机器上）'],
-    BUNDLED_SKILLS: ['随 App 带的 skill', '装上：Claude、Codex 账号开工前装上自带的那套 skill（测试先行、代码复审等），打法会调用它们。不装：清掉装过的，打法照自己的步骤做'],
+    BUNDLED_SKILLS: ['随 App 带的 skill', '装上：Claude、Codex 账号开工前装上自带的那套 skill（测试先行、代码复审等），它们自己会用。不装：清掉装过的'],
   };
   /** Settings with a fixed set of values: value in config.conf → what the list says. */
   const CHOICES = { BUNDLED_SKILLS: { on: '装上', off: '不装' } };

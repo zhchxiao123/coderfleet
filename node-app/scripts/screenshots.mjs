@@ -110,8 +110,10 @@ try {
   await page.keyboard.press('Enter');
   await page.waitForSelector('.job-divider:has-text("已收下")');
   await shot('job-accepted');
-  // The job is closed, the conversation is not: the next message is an ordinary one. New branch
-  // work is started from the task board's 派发 now; the composer no longer offers it.
+  // The job is closed, the conversation is not: the next message is an ordinary one, and
+  // 在独立分支上做 can be switched on again for the next job.
+  await page.click('.composer .composer-icon');
+  await page.waitForSelector('.menu button:has-text("在独立分支上做")');
   await page.click('.composer textarea');
   await page.fill('.composer textarea', '顺便看一下 README 要不要更新');
   await page.keyboard.press('Enter');
@@ -124,6 +126,13 @@ try {
   await page.click('.job-button');
   await page.waitForSelector('.job-card .criterion.ask');
   await shot('job-question');
+  // 在独立分支上做 can also be turned on in a conversation that is already going.
+  await page.click('.conv-item:has-text("hello")');
+  await page.click('.composer .composer-icon');
+  await page.click('.menu button:has-text("在独立分支上做到为止")');
+  await page.waitForSelector('.job-toggle:not([hidden])');
+  await shot('job-toggle-midway');
+  await page.click('.job-toggle');
   await page.click('.conv-item:has-text("给启动流程补上集成测试")');
   // A wide window has room for the card beside the conversation: it stays open there.
   await page.setViewportSize({ width: 1780, height: 900 });

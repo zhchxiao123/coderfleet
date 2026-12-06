@@ -1,5 +1,4 @@
 import 'package:coderfleet_mobile/src/clock.dart';
-import 'package:coderfleet_mobile/src/taskboard.dart';
 import 'package:coderfleet_mobile/src/ui/turn_view.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -31,9 +30,8 @@ void main() {
     expect(setWorkspaceZone('Asia/Shanghai'), isTrue);
     expect(wallTime(DateTime.utc(2026, 3, 7, 18, 30)), DateTime.utc(2026, 3, 8, 2, 30));
     expect(setWorkspaceZone('America/New_York'), isTrue);
-    // A day boundary in the workspace's zone, not the phone's: 「建于」 and 今天 follow it.
+    // A day boundary in the workspace's zone, not the phone's: 今天 follows it.
     expect(shortTime(moment, now: DateTime.utc(2026, 12, 1, 3)), '18:30');
-    expect(createdLabel(moment, now: DateTime.utc(2026, 12, 1, 3)), '建于 18:30');
     expect(setWorkspaceZone('Mars/Base'), isFalse);
     expect(workspaceZone, '');
   });

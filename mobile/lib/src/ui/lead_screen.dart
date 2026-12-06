@@ -4,7 +4,7 @@
 // settled (the conversation, what was asked, who settled it and with what), what
 // 领航 settled or saw (a line each, a run of them folded into a sentence; what can
 // still be taken back stands whole), with the files the AI sent back as small chips
-// under the row. A conversation it opened or a task it sent out is a block of its
+// under the row. A conversation it opened is a block of its
 // own. 领航's own words say whom they go to (领航 → 你, 领航 → 会话); a row names its
 // conversation and says what was done in words. What waits is answered in 等你 N's
 // sheet, one shape for every card; an answer typed goes through the one box below,
@@ -24,7 +24,6 @@ import 'attachments.dart';
 import 'file_view.dart';
 import 'chat_screen.dart';
 import 'theme.dart';
-import 'tasks_screen.dart' show TaskPage;
 import 'turn_view.dart';
 import '../clock.dart';
 
@@ -51,8 +50,8 @@ final _jobSaid = RegExp(r'」(做完了（[^（）]*），可以合并吗？|做
 bool _old(LeadItem item) => item.kind == 'finished' && item.quote == null;
 String _askedOf(LeadItem item) => _old(item) ? item.why : item.asked;
 String _plain(String text) => text.replaceAllMapped(RegExp(r'\[([^\]]+)\]\([^)]+\)'), (m) => m[1]!).replaceAll('**', '').replaceAll('`', '').replaceAll(RegExp(r'\s+'), ' ').trim();
-/// What a card says in one line. A job's card names the job by the words it was given, or its task (lead.ts: '「' + job.title + '」做完了…',
-/// '任务「' + title + '」做完了…');
+/// What a card says in one line. A job's card names the job by the words it was given, or its task (lead.ts: '「' + job.title + '」做完了…';
+/// older backends also wrote '任务「' + title + '」做完了…');
 /// the line already names the conversation, so it says only what happened (the card whole keeps them).
 String _saidOf(LeadItem item) {
   if (item.title.isNotEmpty) return _plain(item.title);
@@ -156,7 +155,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   int _panelIndex = 0;
   /// Each card's row in the thread, to scroll to it; and the one marked for a moment after a jump.
   final _askKeys = <String, GlobalKey>{};
-  /// A task sent out keeps its block (opened, an undo going on) as it moves from a row of its own to under its reply.
+  /// A conversation it opened keeps its block (opened, an undo going on) as it moves from a row of its own to under its reply.
   final _startKeys = <String, GlobalKey>{};
   String _flash = '';
   Timer? _flashTimer;
@@ -501,7 +500,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       // Waiting cards are available from 等你 in the app bar.
       // A card still waiting is a line here where it came up (its card opens from that line, or from 等你), so the last line
       // about a conversation is how it stands now.
-      // Its answer as it is being written ends the thread, with the tasks this run sent out already under it (as they will be once it is kept).
+      // Its answer as it is being written ends the thread, with the conversations this run opened already under it (as they will be once it is kept).
       ..._thread(shown, draft: view.draft, liveRun: view.liveRun),
       if (status != null) _Working(key: const ValueKey('working'), text: status),
     ].reversed.toList();
@@ -578,7 +577,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       ? const _Flow(from: _lead, to: _you)
       : _Flow(from: item.conversation, fromColour: _colour(item.projectId), to: _lead, arrow: both ? '⇄' : '→');
 
-  /// [cards]: under a reply, the tasks the same run sent out (their blocks, between its words and its time).
+  /// [cards]: under a reply, the conversations the same run opened (their blocks, between its words and its time).
   Widget _item(LeadItem item, {List<LeadItem> cards = const []}) {
     final key = ValueKey(item.id);
     return switch (item.type) {
@@ -599,14 +598,13 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           Text(item.text, textAlign: TextAlign.center, style: TextStyle(color: context.palette.text3, fontSize: 12.5)),
           if (_stamp(item.at) case final time?) _Time(time),
         ]))),
-      // A conversation it opened or a task it sent out: a block of its own. What it settled and cannot be taken back: one row. What can: whole, with 撤回.
+      // A conversation it opened: a block of its own. What it settled and cannot be taken back: one row. What can: whole, with 撤回.
       'did' when item.action == 'start' => KeyedSubtree(key: key, child: _StartBlock(key: _startKeys.putIfAbsent(item.id, GlobalKey.new), item: item, images: images, client: widget.client,
           colour: _colour(item.projectId), onOpen: () => openConversation(item.conversationId), onUndo: () => act(() => widget.client.leadUndo(item.id)))),
       'did' when _settled(item) => _quietLine(item, key),
       'did' => _DidRow(key: key, item: item, images: images, colour: _colour(item.projectId), onOpen: () => openConversation(item.conversationId),
           onUndo: () => act(() => widget.client.leadUndo(item.id)), onAmend: item.amend ? () => _amend(item) : null),
       'seen' => _quietLine(item, key),
-      'delivered' when item.task != null => _Delivered(key: key, item: item, client: widget.client),
       // Once settled: one flat row that opens the card whole. Still open (waved off or not): its line, whose bar opens 等你's sheet at it.
       'ask' when item.resolved != null => KeyedSubtree(key: key, child: _ResolvedRow(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, colour: _colour(item.projectId),
           chips: _sentChips(item), flash: _flash == item.id, onOpen: () => _openCard(item.id))),
@@ -642,8 +640,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       }
       items.insert(index, (item, true));
     }
-    // Tasks 领航 sent out go under the reply of their own run, also when that run did something else in between (stopped another
-    // conversation, say): the reply's words first, then the tasks; the other lines stay where they were. The reply still being
+    // Conversations 领航 opened go under the reply of their own run, also when that run did something else in between (stopped another
+    // conversation, say): the reply's words first, then those blocks; the other lines stay where they were. The reply still being
     // written is that run's reply already, so nothing moves when it is kept. A run with no reply keeps its card as a row.
     final replyOf = <String, LeadItem>{for (final entry in items) if (!entry.$2 && entry.$1.type == 'lead' && entry.$1.run.isNotEmpty) entry.$1.run: entry.$1};
     final under = <String, List<LeadItem>>{}, underDraft = <LeadItem>[];
@@ -805,7 +803,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                 child: Text('这 ${list.where((item) => item.advised && !item.dismissed).length} 件都按建议办')))),
             for (final item in list)
               if (item.id == _panelItem)
-                _AskCard(client: widget.client, key: ValueKey('card:${item.id}'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(item.id, () => {}), files: _turnFiles(item),
+                _AskCard(key: ValueKey('card:${item.id}'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(item.id, () => {}), files: _turnFiles(item),
                     onOpen: () {
                       Navigator.of(sheet).pop();
                       openConversation(item.conversationId);
@@ -864,7 +862,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         final item = lead.view?.items.where((entry) => entry.id == id).firstOrNull;
         if (item == null) return SizedBox(height: 160, child: Center(child: Text('这张卡片已经不在了', style: TextStyle(color: context.palette.text3))));
         return _sheet(sheet, (context) => [
-          _AskCard(client: widget.client, key: ValueKey('card:$id'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(id, () => {}), files: _turnFiles(item),
+          _AskCard(key: ValueKey('card:$id'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(id, () => {}), files: _turnFiles(item),
               onOpen: () {
                 Navigator.of(sheet).pop();
                 openConversation(item.conversationId);
@@ -1388,8 +1386,7 @@ class _ResolvedRow extends StatelessWidget {
   }
 }
 
-/// A conversation 领航 opened or a task it sent out, as a block of its own: what it is (已派出 / 已开新对话) with the kind of account and the
-/// 打法 as two small tags, then the task's name, bare (a tap opens the task), or the conversation's (a tap opens it) and what it was told;
+/// A conversation 领航 opened, as a block of its own: 已开新对话, then the conversation's name (a tap opens it) and what it was told;
 /// under the block its time and what can be done with it, 撤回 last and apart.
 class _StartBlock extends StatefulWidget {
   const _StartBlock({super.key, required this.item, required this.images, required this.client, required this.colour, required this.onOpen, required this.onUndo});
@@ -1407,12 +1404,7 @@ class _StartBlockState extends State<_StartBlock> {
   bool open = false, busy = false;
   @override
   Widget build(BuildContext context) {
-    final palette = context.palette, item = widget.item, sent = item.sent;
-    Widget tag(String text) => Container(
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
-          decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(999), border: Border.all(color: palette.line)),
-          child: Text(text, style: TextStyle(color: palette.text2, fontSize: 11.5)),
-        );
+    final palette = context.palette, item = widget.item;
     final name = TextStyle(color: palette.text, fontWeight: FontWeight.w600, fontSize: 14, height: 1.4, decoration: item.undone ? TextDecoration.lineThrough : null);
     return Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Container(
@@ -1426,37 +1418,26 @@ class _StartBlockState extends State<_StartBlock> {
           Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(Icons.edit_square, size: 13, color: palette.accent), const SizedBox(width: 4),
-              Text(sent != null ? '已派出' : '已开新对话', style: TextStyle(color: palette.accent, fontWeight: FontWeight.w600, fontSize: 12.5)),
+              Text('已开新对话', style: TextStyle(color: palette.accent, fontWeight: FontWeight.w600, fontSize: 12.5)),
             ]),
-            if (sent != null) for (final text in sent.tags) tag(text),
             if (item.undone) Text('已撤回', style: TextStyle(color: palette.text3, fontSize: 12)),
           ]),
           const SizedBox(height: 4),
-          if (sent != null)
-            Semantics(button: true, label: '打开任务：${sent.task}', excludeSemantics: true, child: InkWell(
-              key: const ValueKey('sentTask'), borderRadius: BorderRadius.circular(6),
-              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TaskPage(client: widget.client, id: sent.taskId))),
-              child: Text(sent.task, maxLines: 2, overflow: TextOverflow.ellipsis, style: name),
-            ))
-          else ...[
-            InkWell(
-              key: const ValueKey('startedConversation'), borderRadius: BorderRadius.circular(6), onTap: widget.onOpen,
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                _Dot(colour: widget.colour), const SizedBox(width: 6),
-                Flexible(child: Text(item.conversation, maxLines: 1, overflow: TextOverflow.ellipsis, style: name)),
-              ]),
-            ),
-            if (item.said.isNotEmpty || item.attachments.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(
-                '${_clip(item.said, 140)}${item.attachments.isEmpty ? '' : '（带了 ${item.attachments.length} 个附件）'}', maxLines: 3, overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: palette.text2, fontSize: 13, height: 1.45))),
-          ],
+          InkWell(
+            key: const ValueKey('startedConversation'), borderRadius: BorderRadius.circular(6), onTap: widget.onOpen,
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              _Dot(colour: widget.colour), const SizedBox(width: 6),
+              Flexible(child: Text(item.conversation, maxLines: 1, overflow: TextOverflow.ellipsis, style: name)),
+            ]),
+          ),
+          if (item.said.isNotEmpty || item.attachments.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(
+              '${_clip(item.said, 140)}${item.attachments.isEmpty ? '' : '（带了 ${item.attachments.length} 个附件）'}', maxLines: 3, overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: palette.text2, fontSize: 13, height: 1.45))),
         ]),
       ),
       Row(children: [
         if (_stamp(item.at) case final time?) Padding(padding: const EdgeInsets.only(right: 4), child: _Time(time)),
         _link(context, open ? '收起' : '依据', () => setState(() => open = !open)),
-        // A task's name opens the task, so the conversation doing it has its own way in; a conversation's own name already opens it.
-        if (sent != null) _link(context, '打开对话', widget.onOpen),
         const Spacer(),
         if (item.canUndo)
           _link(context, '撤回', busy ? null : () async {
@@ -1566,9 +1547,7 @@ Map<String, String> _leanAnswers(LeadItem item) => {for (final question in item.
 /// A card whole, in a sheet. One shape for every kind: each part shows when the card has it, and the answers are the ones the card gives;
 /// an answer typed goes through the page's one box ([onType]). What is picked belongs to the page ([picked]): it stays when the sheet closes.
 class _AskCard extends StatefulWidget {
-  const _AskCard({super.key, required this.item, required this.colour, required this.picked, required this.onOpen, required this.onAnswer, required this.onAgree, this.onType, this.onJump, this.onKnown, this.files, this.ruleTicked = false, this.onRule, this.client});
-  /// For the way to a task from a quote of task-held work.
-  final BackendClient? client;
+  const _AskCard({super.key, required this.item, required this.colour, required this.picked, required this.onOpen, required this.onAnswer, required this.onAgree, this.onType, this.onJump, this.onKnown, this.files, this.ruleTicked = false, this.onRule});
   final LeadItem item;
   /// The files of the turn it is about.
   final Widget? files;
@@ -1656,11 +1635,12 @@ class _AskCardState extends State<_AskCard> {
       if (original.isNotEmpty) ...[
         toggle('它的原话', quote, () => setState(() => quote = !quote)),
         if (quote)
-          if (widget.item.task == null || widget.client == null) Answer(text: original)
-          else Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            for (final (:text, :criteria) in criteriaParts(original, task: widget.item.task))
-              criteria ? TaskLink(task: widget.item.task!, client: widget.client!) : Answer(text: text),
-          ]),
+          Answer(text: original),
+      ],
+      // A job's card: what the independent reviewer wrote, open, since it is what the user decides on.
+      if (item.review.isNotEmpty) ...[
+        Padding(padding: const EdgeInsets.only(top: 8, bottom: 2), child: Text('复审意见', key: const ValueKey('reviewHead'), style: TextStyle(color: palette.text2, fontWeight: FontWeight.w600, fontSize: 13))),
+        Answer(text: item.review),
       ],
       if (item.evidence.isNotEmpty) ...[
         toggle('我看了项目里 ${item.evidence.length} 处', evidence, () => setState(() => evidence = !evidence)),
@@ -1861,49 +1841,6 @@ class _AskLine extends StatelessWidget {
       bar,
       if (_stamp(item.at) case final time?) Padding(padding: const EdgeInsets.only(top: 4), child: _Time(time)),
     ])));
-  }
-}
-
-/// A task's dispatch came back with its result: the start of it here, the task (all of the result, its checklist, its record) one tap away.
-class _Delivered extends StatelessWidget {
-  const _Delivered({super.key, required this.item, required this.client});
-  final LeadItem item;
-  final BackendClient client;
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.palette;
-    final task = item.task!;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Material(
-        color: palette.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: palette.line)),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          key: const ValueKey('deliveredTask'),
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TaskPage(client: client, id: task.id))),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Row(children: [
-                Icon(Icons.task_alt, size: 16, color: palette.text3),
-                const SizedBox(width: 6),
-                Flexible(child: Text('任务「${task.title}」', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontWeight: FontWeight.w600, fontSize: 13.5))),
-                const SizedBox(width: 6),
-                Text('${item.by.isEmpty ? '执行者' : item.by} 交回了', style: TextStyle(color: palette.text2, fontSize: 13)),
-              ]),
-              const SizedBox(height: 6),
-              ConstrainedBox(constraints: const BoxConstraints(maxHeight: 180), child: ClipRect(child: Answer(text: item.text, gap: 0))),
-              const SizedBox(height: 6),
-              Row(children: [
-                if (_stamp(item.at) case final time?) Padding(padding: const EdgeInsets.only(right: 8), child: _Time(time)),
-                Flexible(child: Text('打开任务看全部', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.accent, fontWeight: FontWeight.w600, fontSize: 13.5))),
-              ]),
-            ]),
-          ),
-        ),
-      ),
-    );
   }
 }
 

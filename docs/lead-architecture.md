@@ -10,8 +10,8 @@
 - **事件一件一件处理**（`queue` + `pump()`，同时只有一个模型运行）。每件事是一次模型运行：先过代码里写死的规则（`mustAsk` / `dangerous` / `mergeBlockers` / 每小时 120 次 / 连续代回 3 次），过了才让模型判断；模型要么调用动作工具，要么 `ask_user` 出一张卡片。
 - **它只做决定不干活**：所有动作都走 App 和手机请求用的同一组函数（`LeadHost`，在 `server.ts` 里实现）——批准/回答走 `answerPermission → runner.decide`，回话走 `sendMessage`，收下走 `acceptJob`，开新活走 `workMode`（lead.ts，定带不带独立分支和复审）+ `newConversation + sendMessage({job, answer})`。代码、提交、合并都是原对话自己的 agent 做。
 - **`run_command` 在后端所在那台机器的 Docker 里执行**：`docker exec <该对话账号的项目容器> bash -c 'cd <活的工作目录或 /workspace> && …'`（`server.ts` 的 `exec` → `docker.ts shellText`，120 s 超时）。后端是本机的就在本机 Docker，后端装在远程 SSH 主机上就在那台主机的 Docker；**不在用户自己的机器上跑**，也不经过机器助手（helper）。能跑什么由代码定：先过固定规则，再过查证命令白名单（`lead-commands.ts`），不在名单里的不进容器。
-- **合并是两段判定**：复审（独立、只读的复审回合，`jobs.ts reviewPrompt` / `server.ts review → settleReview`）给出「通过」后，活进入 `review` 状态；领航再用 `mergeBlockers`（复审通过、标准全勾、≤10 个文件、≤400 行、不删文件）把关，全满足才让模型决定 `accept_job`；收下 = 给原对话发 `acceptPrompt` 让它自己 `git merge`，之后 `jobs.finish` 用 git 确认已合并才关掉活、删工作目录。
-- **用户自己在聊的对话，领航先不插手（2026-12-06 起）。** 用户自己发的那一轮结束后 10 分钟内（`OWN_TURN_MS`），`scan()` 不把它入队：不跑模型、不出卡、不替回，列表里那一行是「你在聊」。判断只看回合记录：最后一轮不是领航开的，也不是从领航页发出的（卡片上的回答、按建议办、改口、转话，排队的也算），不是系统催办 / 复审，不是定时任务或任务面板开的，结束不到 10 分钟。不需要知道哪个页面开着。从领航页发出的回合只记在内存里，重启后这样的回合会当作用户自己的多等一会儿（安全的方向）。用户在那边回了话就是新的一轮，旧的那轮永远不处理；10 分钟没回，照常处理。失败的回合、审批、做完为止的事件不等。除此之外没有按时间段区分的逻辑，用户不在时起作用的还是这些通用的闸：开关（默认关）、每个对话的 领航在跟/我自己来、固定规则一律交给用户、每小时 120 次模型运行上限、同一对话连续代回 3 次后必须交给用户、单次运行 10 分钟上限。拿不准的事就是一张卡片，一直等用户回来。
+- **合并是两段判定**：复审（独立、只读的复审回合，`jobs.ts reviewPrompt` / `server.ts review → settleReview`）给出「通过」后，活进入 `review` 状态；领航再用 `mergeBlockers`（复审通过、≤10 个文件、≤400 行（项目可调高）、不删文件）把关，全满足才让模型决定 `accept_job`，否则出卡片交给用户、卡片带上复审的理由（`quote`）；复审要改、没给结论或没跑成都不会自动打回作者，由用户定；收下 = 给原对话发 `acceptPrompt` 让它自己 `git merge`，之后 `jobs.finish` 用 git 确认已合并才关掉活、删工作目录。
+- **用户自己在聊的对话，领航先不插手（2026-12-06 起）。** 用户自己发的那一轮结束后 10 分钟内（`OWN_TURN_MS`），`scan()` 不把它入队：不跑模型、不出卡、不替回，列表里那一行是「你在聊」。判断只看回合记录：最后一轮不是领航开的，也不是从领航页发出的（卡片上的回答、按建议办、改口、转话，排队的也算），不是系统催办 / 复审，不是定时开的，结束不到 10 分钟。不需要知道哪个页面开着。从领航页发出的回合只记在内存里，重启后这样的回合会当作用户自己的多等一会儿（安全的方向）。用户在那边回了话就是新的一轮，旧的那轮永远不处理；10 分钟没回，照常处理。失败的回合、审批、做完为止的事件不等。除此之外没有按时间段区分的逻辑，用户不在时起作用的还是这些通用的闸：开关（默认关）、每个对话的 领航在跟/我自己来、固定规则一律交给用户、每小时 120 次模型运行上限、同一对话连续代回 3 次后必须交给用户、单次运行 10 分钟上限。拿不准的事就是一张卡片，一直等用户回来。
 - **桌面和手机看同一份状态**：都长轮询 `GET lead/changes`（etag，最多等 20–25 s）。差别：手机不能开关领航（`PUT lead/settings` 不在 `DEVICE_ROUTES` 里），也看不到「怎么判断的」运行时间线（`lead/runs` 不对手机开放）。
 
 ## 1. 进程与机器边界
@@ -58,7 +58,7 @@
 | `ask_user` | 都有 | 结束运行 → 出 `ask` 卡片（问题 + 倾向 + 证据） |
 | `approve` | 审批事件 | `host.answer` → `answerPermission` → `runner.decide` → 写 `.control` 邮箱 `approval-<id>` |
 | `answer_question` | 选择题事件 | 同上，`answer-<id>` |
-| `reply` | 回合结束 / 活等定标准 / 活待收下但还不能收 | `host.send` → `sendMessage`（新回合、插进正在跑的 Claude 回合，或排进 follow-ups）。回合结束后的回话只用于「接着查」「接着做用户交代过的事」或规矩写明的回法；话里有合并、推送、发布、部署、删除、往外发（`OUTWARD`）的在代码里拒掉、改出卡片；发出去的话末尾另起一行带 `REPLY_BOUNDARY`（只做能退回的事） |
+| `reply` | 回合结束 / 活待收下但还不能收 | `host.send` → `sendMessage`（新回合、插进正在跑的 Claude 回合，或排进 follow-ups）。回合结束后的回话只用于「接着查」「接着做用户交代过的事」或规矩写明的回法；话里有合并、推送、发布、部署、删除、往外发（`OUTWARD`）的在代码里拒掉、改出卡片；发出去的话末尾另起一行带 `REPLY_BOUNDARY`（只做能退回的事） |
 | `nothing` | 回合结束 | 写一行 `seen` |
 | `skip` | 回合结束 | 对话提议顺手多做一件事、而现在不用做：不发消息（对话不多跑一轮），写一行 `did`（`action: 'skip'`，`asked` 是它提议的事）；用户点「还是要做」走 `amend` |
 | `accept_job` | 活待收下且过了 `mergeBlockers`（门槛按项目读 `state.json` 的 `limits`，没调过用 `MERGE_LIMITS`）；或收下了但没合进去（每件活只催一次） | `host.accept` → `acceptJob` → 起 `role:'accept'` 回合发 `acceptPrompt` |
@@ -69,7 +69,7 @@
 ### L4 各 AI 对话运行时
 
 - `node-app/src/tasks.ts` `TaskRunner`：把 worker 包拷进项目的 `.coderfleet-tasks/`，`docker exec` 分离启动 `node <type>-worker.js --spec <turn>.sdk.json`；读 `<turn>.log` 的事件更新回合（`coderfleet_permission_pending` → `turn.permission`，这就是领航扫到的「等批准」）；`decide/message/cancel` 走 `.control` 邮箱。
-- `node-app/src/jobs.ts` `Jobs` + `server.ts` 的 `settleJob/review/settleReview/settleAccept`：「做完为止」状态机 `working → (review | waiting) → accepted | discarded`，标准块解析、复审回合（Claude 在作者会话里起子 agent，其它引擎用新会话，`readOnly: true`）、复审最多 3 轮、收下后用 git 确认合并。
+- `node-app/src/jobs.ts` `Jobs` + `server.ts` 的 `settleJob/review/settleReview/settleAccept`：「在独立分支上做」状态机 `working → (review | waiting) → accepted | discarded`：作者回合自己停下后只跑一次复审回合（Claude 在作者会话里起子 agent，其它引擎用新会话，`readOnly: true`；看从分支起点算的 `git diff`、对照用户的第一条消息和项目规矩、自己跑测试，最后写 `结论：通过/要改` 和理由），结论连同理由记进 `job.review` 后进入 `review`，不自动打回；收下后用 git 确认合并。旧版的「做完的标准」块、检查轮次和 review-feedback 回合都去掉了（旧记录照样能读）。
 - 容器内 worker：`claude-worker.ts`、`codex-worker.ts`、`opencode-worker.ts`、`pi-worker.ts`、`hermes-worker.ts`、`acp-worker.ts`（antigravity/kimi/grok）。
 
 ### L5 存储
@@ -176,21 +176,17 @@ sequenceDiagram
   participant L as Lead.handleJob
   participant E as lead-engine.run
   participant D as docker exec 项目容器
-  A->>J: 回合结束，最新的「标准」块全部勾上 [x]
-  J->>R: review(): 起 role=review 回合（readOnly，Claude 用子 agent）
-  R->>J: 结论：通过 / 要改
-  alt 要改（<3 轮）
-    J->>A: reviewFeedback 起 review-feedback 回合
-  else 结论不是「要改」（通过 / 不明 / 复审失败）
-    J->>J: job.state = review, job.review.verdict = pass | unclear | failed（后两种之后被 mergeBlockers 拦下，交给用户）
-  end
+  A->>J: 回合自己结束（失败或被停下 → waiting）
+  J->>R: review(): 起一次 role=review 回合（readOnly，Claude 用子 agent）
+  R->>J: 结论：通过 / 要改 + 理由
+  J->>J: job.state = review, job.review = { verdict: pass | changes | unclear | failed, reasons }（不打回作者；非 pass 之后被 mergeBlockers 拦下，交给用户）
   Note over L: scan 看到 conversation.job = review → 入队 job 事件
   L->>J: host.changes（容器里 git diff 统计）
-  L->>L: mergeBlockers：复审通过？标准全做到？≤10 文件 ≤400 行？没删文件？
+  L->>L: mergeBlockers：复审通过？≤10 文件 ≤400 行？没删文件？
   alt 有任何一条不满足
-    L->>L: 卡片「可以合并吗？」[收下并合并 / 我去看]，交给用户
+    L->>L: 卡片「可以合并吗？」[收下并合并 / 我去看]，带复审理由，交给用户
   else 全满足
-    L->>E: 活的标题、标准、改动清单、工作目录
+    L->>E: 活的标题、复审结论和理由、改动清单、工作目录
     E->>L: run_command "git diff …" / "npm test"
     L->>L: dangerous(command) 固定规则 → checkOnly(command) 白名单（任一挡下就不跑，原因回给模型）
     L->>D: shellText(container, job.directory, command, 120s)
@@ -251,7 +247,7 @@ flowchart TB
     subgraph L4H["L4 对话运行时（后端侧）"]
       SEND["sendMessage · startTurn · newConversation · startJob · acceptJob · answerPermission"]
       RUNNER["TaskRunner（tasks.ts）<br/>launch · tick 读事件 · decide/message/cancel"]
-      JOBS["Jobs（jobs.ts）+ settleJob/review/settleReview/settleAccept<br/>做完为止状态机 · 复审 · git 确认合并"]
+      JOBS["Jobs（jobs.ts）+ settleJob/review/settleReview/settleAccept<br/>独立分支状态机 · 一次复审 · git 确认合并"]
     end
   end
 

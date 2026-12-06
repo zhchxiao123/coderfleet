@@ -134,13 +134,7 @@ test('a schedule starts a new conversation by itself, on request and by the cloc
     // 立即跑一次: a new conversation whose turn uses its tools without asking; the next time stays.
     const run = (await env.post('schedules/' + created.id + '/run')).body;
     let turn = await until(() => lastTurn(env, run.conversationId), value => value?.status === 'done', 'manual run');
-    // The run's message is the prompt, then how to report to the task board.
-    assert.match(turn.answer, /^echo:look around\n[\s\S]*cf-task\.mjs[\s\S]*:.*--sandbox danger-full-access/);
-    // Each run is a task of its own, grouped as 定时 on the board.
-    const [runTask] = (await env.get('taskboard')).body.tasks;
-    assert.equal(runTask.source, 'schedule');
-    assert.equal(runTask.scheduleId, created.id);
-    assert.equal(runTask.dispatches[0].conversationId, run.conversationId);
+    assert.match(turn.answer, /^echo:look around:.*--sandbox danger-full-access/);
     let detail = await shown(env, created.id);
     assert.equal(detail.nextAt, created.nextAt);
     assert.deepEqual(detail.runs.map(item => [item.result, item.manual, item.conversationId, item.status]), [['started', true, run.conversationId, 'done']]);
@@ -155,7 +149,7 @@ test('a schedule starts a new conversation by itself, on request and by the cloc
     assert.notEqual(detail.runs[0].conversationId, run.conversationId);
     assert.ok(Date.parse(detail.nextAt) > Date.now());
     turn = await until(() => lastTurn(env, detail.runs[0].conversationId), value => value?.status === 'done', 'clock turn');
-    assert.match(turn.answer, /^echo:look around\n/);
+    assert.match(turn.answer, /^echo:look around:/);
 
     // Off: the clock passes it by. On again: counted from now, nothing made up.
     assert.equal((await env.put('schedules/' + created.id, { enabled: false })).body.enabled, false);

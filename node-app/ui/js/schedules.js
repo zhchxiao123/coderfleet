@@ -118,7 +118,7 @@
       h('label.field', h('span', '要做的事'), prompt),
       h('div.field', h('span', '什么时候'), kinds),
       dayField, timeField, hoursField,
-      h('label.check', job, h('span', '在独立分支上做', h('span.hint', ' 每次跑都建一个任务，在自己的分支上做，交回前自查一遍，等你收下'), jobHint)),
+      h('label.check', job, h('span', '在独立分支上做', h('span.hint', ' 每次在自己的分支上做到标准都达成，再等你收下'), jobHint)),
       h('p.sheet-note', '时间按后端那台电脑的时钟。不勾「在独立分支上做」时，它用工具不会停下来问你。'),
     ]);
     layout(); support(); void preview();

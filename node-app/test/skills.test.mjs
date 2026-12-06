@@ -9,14 +9,13 @@ import { SKILL_DIRECTORIES, syncSkills } from '../dist/skills.js';
 const shipped = fileURLToPath(new URL('../template/skills/', import.meta.url));
 
 test('the skills shipped with the App: each set has its licence and version, each skill a SKILL.md that names it', () => {
-  assert.deepEqual(readdirSync(shipped).sort(), ['coderfleet', 'mattpocock']);
+  assert.deepEqual(readdirSync(shipped).sort(), ['mattpocock']);
   for (const set of readdirSync(shipped)) {
-    // Someone else's skills come with their licence; `coderfleet` is our own (where the tickets live: the task board).
-    if (set !== 'coderfleet') assert.match(readFileSync(join(shipped, set, 'LICENSE'), 'utf8'), /MIT License/);
+    // Someone else's skills come with their licence.
+    assert.match(readFileSync(join(shipped, set, 'LICENSE'), 'utf8'), /MIT License/);
     assert.match(readFileSync(join(shipped, set, 'VERSION'), 'utf8'), /^\S+ \S+\n$/);
     const names = readdirSync(join(shipped, set), { withFileTypes: true }).filter(item => item.isDirectory()).map(item => item.name);
-    if (set === 'mattpocock') assert.ok(names.includes('tdd') && names.includes('code-review') && names.includes('diagnosing-bugs') && names.includes('to-tickets'), names.join());
-    else assert.deepEqual(names, ['coderfleet-tracker']);
+    assert.ok(names.includes('tdd') && names.includes('code-review') && names.includes('diagnosing-bugs') && names.includes('to-tickets') && names.includes('implement') && names.includes('implement-spec') && names.includes('setup-matt-pocock-skills'), names.join());
     for (const name of names) assert.match(readFileSync(join(shipped, set, name, 'SKILL.md'), 'utf8'), new RegExp('^---\\nname: ' + name + '\\n'));
   }
   assert.deepEqual(SKILL_DIRECTORIES, { claude: 'skills', codex: 'skills', grok: 'skills', antigravity: 'config/skills' });

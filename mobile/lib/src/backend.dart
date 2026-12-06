@@ -8,7 +8,6 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import 'models.dart';
-import 'taskboard.dart';
 
 class BackendError implements Exception {
   BackendError(this.message, {this.status = 0});
@@ -251,15 +250,12 @@ class BackendClient {
 
   /// Where uploads for a message go: a project's (.coderfleet-uploads), or 领航's when [projectId] is null.
   String _uploads(String? projectId) => projectId == null ? 'lead/uploads' : 'projects/${Uri.encodeComponent(projectId)}/uploads';
-  /// Where an uploaded file is read: a file of a task's 目标 / 验收标准 is the task board's, whatever [projectId] says.
-  String _uploadOf(String? projectId, String path) => '${path.startsWith(taskUploads) ? 'taskboard/uploads' : _uploads(projectId)}/${path.split('/').last}';
+  /// Where an uploaded file is read.
+  String _uploadOf(String? projectId, String path) => '${_uploads(projectId)}/${path.split('/').last}';
 
   /// Uploads a file (up to 500 MB) for a message in the project, or to 领航 when [projectId] is null; returns its path.
   /// The file is the request body, sent as it is read.
   Future<String> upload(String? projectId, String name, Stream<List<int>> data, int size) => _upload(_uploads(projectId), name, data, size);
-
-  /// Uploads a file for a task's 目标 or 验收标准 (kept by the backend until a dispatch hands it to a project); returns its path.
-  Future<String> uploadTaskFile(String name, Stream<List<int>> data, int size) => _upload('taskboard/uploads', name, data, size);
 
   Future<String> _upload(String route, String name, Stream<List<int>> data, int size) async {
     final base = _base ?? await connect();
@@ -370,55 +366,6 @@ class BackendClient {
 
   /// A project's merge limits go back to the default ([LeadView.limits] lists the raised ones).
   Future<void> leadResetLimits(String projectId) => _call('DELETE', 'lead/limits/${Uri.encodeComponent(projectId)}');
-
-  /// 任务: every task (newest-updated first) and whom one can be handed to.
-  Future<TaskBoard> taskBoard() async => TaskBoard.fromJson(asMap(await _call('GET', 'taskboard')));
-
-  Future<Task> createTask(String title, {String project = ''}) async =>
-      Task.fromJson(asMap(await _call('POST', 'taskboard', body: {'title': title, if (project.isNotEmpty) 'project': project})));
-
-  Future<Task> task(String id) async => Task.fromJson(asMap(await _call('GET', 'taskboard/$id')));
-
-  /// The files of 目标 (`goalFiles`) or 验收标准 (`standardFiles`), as a whole list of uploaded paths ([uploadTaskFile]).
-  /// The backend refuses a path that did not upload, so the save fails instead of reading as done.
-  Future<Task> setTaskFiles(String id, String field, List<String> paths) async => Task.fromJson(asMap(await _call('PUT', 'taskboard/$id', body: {field: paths})));
-
-  /// Changes one of `title`, `goal`, `standard`, `project`, `status` (a [TaskStatus] name).
-  Future<Task> updateTask(String id, String field, String value) async => Task.fromJson(asMap(await _call('PUT', 'taskboard/$id', body: {field: value})));
-
-  /// Ticks (or unticks) checklist line [index] (0-based, among the checklist lines) of 验收标准.
-  Future<Task> checkTask(String id, int index, {required bool done}) async =>
-      Task.fromJson(asMap(await _call('POST', 'taskboard/$id/check', body: {'index': index, 'done': done})));
-
-  /// [playbook]: the 打法 picked (its id); it decides whether the work gets its own git branch and an independent check.
-  /// [force]: it still waits for other tasks, and the user said to send it out anyway.
-  Future<Task> dispatchTask(String id, DispatchTarget target, String brief, {String playbook = '', bool force = false}) async =>
-      Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatch', body: {'target': target.toJson(), 'brief': brief, if (playbook.isNotEmpty) 'playbook': playbook, if (force) 'force': true})));
-
-  /// Sets what a task is a part of ([parent]: an id, '' for none) or the tasks it waits for ([blockedBy]); the backend refuses a circle.
-  Future<Task> setTaskLinks(String id, {String? parent, List<String>? blockedBy}) async =>
-      Task.fromJson(asMap(await _call('PUT', 'taskboard/$id', body: {'parent': ?parent, 'blockedBy': ?blockedBy})));
-
-  /// What a branch dispatch changed so far.
-  Future<BranchChanges> dispatchChanges(String id, String dispatchId) async => BranchChanges.fromJson(asMap(await _call('GET', 'taskboard/$id/dispatches/$dispatchId/changes')));
-
-  /// 收下: merges a branch dispatch's work back. 409 when it cannot be taken now.
-  Future<Task> acceptDispatch(String id, String dispatchId) async => Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatches/$dispatchId/accept', timeout: const Duration(minutes: 2))));
-
-  /// 丢弃: throws a branch dispatch's work away and deletes its branch.
-  Future<Task> discardDispatch(String id, String dispatchId) async => Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatches/$dispatchId/discard')));
-
-  /// 自动往下做 of a task with tasks under it: on or off.
-  Future<Task> setTaskAuto(String id, {required bool on}) async => Task.fromJson(asMap(await _call('PUT', 'taskboard/$id', body: {'auto': on})));
-
-  /// A spec's integration branch: 收下 merges it back where it started (409 when it cannot now), 丢弃 throws all of it away.
-  Future<Task> acceptIntegration(String id) async => Task.fromJson(asMap(await _call('POST', 'taskboard/$id/integration/accept', timeout: const Duration(minutes: 2))));
-  Future<Task> discardIntegration(String id) async => Task.fromJson(asMap(await _call('POST', 'taskboard/$id/integration/discard')));
-
-  Future<Task> recallDispatch(String id, String dispatchId) async => Task.fromJson(asMap(await _call('POST', 'taskboard/$id/dispatches/$dispatchId/recall')));
-
-  /// Only a task that ended (结束) can be deleted.
-  Future<void> deleteTask(String id) => _call('DELETE', 'taskboard/$id');
 
   void close() => _http.close();
 }

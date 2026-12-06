@@ -271,69 +271,26 @@
     return node;
   }
 
-  /** A `start` that sent a task out says the task, the kind of account and the 打法 in one line, and opens the task. */
-  const sentLine = item => '任务「' + item.sent.task + '」' + (how => (how ? '→ ' + how : ''))([item.sent.type, item.sent.playbook].filter(Boolean).join(' · '));
-  const openSent = item => CF.app.go({ name: 'tasks', taskId: item.sent.taskId });
   /**
-   * 领航 opened a conversation or sent a task out, in one line: what (a task's name opens the task, a conversation's opens it),
-   * the kind of account and the 打法 as two small tags, and at the end what can be done with it, 撤回 last and apart.
+   * 领航 opened a conversation, in one line: the conversation (its name opens it), and at the end what can be done with it,
+   * 撤回 last and apart; what it was told under it.
    */
   function startBlock(item, redraw) {
     const open = opened.has(item.id);
     const node = h('div.lead-attach.start' + (item.undone ? '.undone' : ''), { dataset: { project: item.projectId } },
       h('div.lead-start-line',
-        h('span.lead-attach-tag', CF.icon('compose', 13), item.sent ? '已派出' : '已开新对话'),
-        item.sent ? h('button.lead-start-title', { title: '打开任务：' + item.sent.task, on: { click: () => openSent(item) } }, item.sent.task) : ref(item, item.conversation),
-        item.sent ? [item.sent.type, item.sent.playbook].filter(Boolean).map(text => h('span.lead-start-chip', text)) : null,
+        h('span.lead-attach-tag', CF.icon('compose', 13), '已开新对话'),
+        ref(item, item.conversation),
         item.undone ? h('span.lead-tag', '已撤回') : null,
         h('span.lead-start-acts',
           item.run ? null : link(open ? '收起' : '依据', () => { open ? opened.delete(item.id) : opened.add(item.id); node.replaceWith(startBlock(item, redraw)); }),
-          item.sent ? link('打开对话', () => openConversation(item)) : null,
           item.undo ? h('button.lead-link.undo', { on: { click: event => CF.busy(event.currentTarget, async () => { await CF.api('POST', 'lead/undo/' + item.id); await CF.lead.refresh(); }) } }, '撤回') : null)),
-      item.sent ? null : h('div.lead-attach-text', clip(item.said ?? '', 140) + (item.attachments?.length ? '（带了 ' + item.attachments.length + ' 个附件）' : '')),
+      h('div.lead-attach-text', clip(item.said ?? '', 140) + (item.attachments?.length ? '（带了 ' + item.attachments.length + ' 个附件）' : '')),
       // Why this account and model, in the open: a line with a run has no 依据 link (its run is under 怎么判断的).
       item.run && item.reason ? h('div.lead-start-why', item.reason) : null,
       open && !item.run ? stored(item) : null);
     return node;
   }
-  // A hand-back unfolded in place (kept across redraws), and its whole result once fetched from its task.
-  const deliveredOpen = new Set();
-  const deliveredFull = new Map();
-  // The card of each hand-back as it stands on the page now: a redraw replaces it, and what was fetched meanwhile goes to the new one.
-  const deliveredNodes = new Map();
-  const deliveredSwap = item => { const shown = deliveredNodes.get(item.id); if (shown && (shown.parentNode ?? shown.parent)) shown.replaceWith(deliveredNode(item)); };
-  /**
-   * A task's dispatch came back with its result: the first paragraph of it here; 展开看全部 shows all of it in place
-   * (read from the task, which keeps it), 收起 folds it again, 打开任务 goes to the task itself.
-   */
-  function deliveredNode(item) {
-    const open = deliveredOpen.has(item.id);
-    const full = deliveredFull.get(item.id);
-    const toggle = () => {
-      if (open) deliveredOpen.delete(item.id);
-      else {
-        deliveredOpen.add(item.id);
-        if (full === undefined) {
-          deliveredFull.set(item.id, null);
-          CF.get('taskboard/' + item.taskId).then(task => {
-            // The result of the dispatch that handed back: the executor's own, the latest of them.
-            const back = (task.dispatches || []).filter(entry => entry.result);
-            return (back.filter(entry => entry.name === item.by).at(-1) || back.at(-1))?.result || item.text;
-          }).catch(() => item.text).then(text => { deliveredFull.set(item.id, text); deliveredSwap(item); });
-        }
-      }
-      deliveredSwap(item);
-    };
-    const node = h('div.lead-delivered' + (open ? '.open' : ''),
-      h('div.lead-delivered-head', { title: item.by ? item.by + ' 交回的' : '' }, CF.icon('check', 13), h('b', '任务「' + item.task + '」'), h('span', '交回了')),
-      h('div.lead-delivered-body', open && full ? CF.markdown(full) : CF.markdown(item.text), open && !full ? h('div.lead-delivered-loading', '正在取全部内容…') : null),
-      leadFoot(item.at,
-        h('button.lead-delivered-toggle', { 'aria-expanded': String(open), on: { click: toggle } }, open ? '收起' : '展开看全部'),
-        h('button.task-open', { on: { click: () => CF.app.go({ name: 'tasks', taskId: item.taskId }) } }, '打开任务')));
-    deliveredNodes.set(item.id, node);
-    return node;
-  }
-
   /** On its own in the thread: the block, then its time and 怎么判断的 at bottom-left. */
   function startRow(item) {
     return h('div.lead-did', startBlock(item, startRow), leadFoot(item.at, process(item)));
@@ -402,10 +359,10 @@
   const askedOf = item => legacy(item) ? item.why : item.asked;
   const quoteOf = item => legacy(item) ? item.asked : item.quote || '';
   const whyOf = item => legacy(item) ? '' : item.why;
-  // A job's card names the job by the words it was given, or its task (lead.ts: '「' + job.title + '」做完了…', '任务「' + title + '」做完了…'); the card already names the conversation, so it says only what happened.
+  // A job's card names the job by the words it was given (lead.ts: '「' + job.title + '」做完了…'); the card already names the conversation, so it says only what happened.
   const JOB_SAID = /」(做完了（[^（）]*），可以合并吗？|做完了，没有改动，收下只会关掉分支，可以吗？|停下了，等你定怎么往下走|做完了，等收下)$/;
   /** What a card says without the job's prompt prefix (the drawer keeps it whole). */
-  const saidOf = item => { const asked = String(askedOf(item) ?? ''); const said = item.kind === 'job' && /^(任务)?「/.test(asked) ? JOB_SAID.exec(asked) : null; return said ? said[1] : asked; };
+  const saidOf = item => { const asked = String(askedOf(item) ?? ''); const said = item.kind === 'job' && /^「/.test(asked) ? JOB_SAID.exec(asked) : null; return said ? said[1] : asked; };
   /** Clean single-line card summary: strips raw `[name](conv:id)` markdown and redundant leading self-name. */
   const cleanAsked = item => {
     let raw = String(saidOf(item) ?? '');
@@ -702,7 +659,9 @@
         ruleTick(item),
         questions.length ? questionList(item, renderDrawer) : null,
         item.title ? panelFold(item, 'raw', '它原本要做的', () => h('div.quote', words(askedOf(item)))) : null,
-        quote ? panelFold(item, 'quote', '它的原话', () => h('div.quote', CF.markdown(quote, { task: item.task }))) : null,
+        quote ? panelFold(item, 'quote', '它的原话', () => h('div.quote', CF.markdown(quote))) : null,
+        // A job's card: what the independent reviewer wrote, open, since it is what the user decides on.
+        item.review ? h('div.lead-review', h('b', '复审意见'), h('div.quote', CF.markdown(item.review))) : null,
         item.evidence?.length && !item.run ? panelFold(item, 'evidence', '我看了项目里 ' + item.evidence.length + ' 处', () => h('dl.lead-more', evidence(item.evidence))) : null,
         process(item)),
       h('div.foot',
@@ -737,7 +696,8 @@
         item.lean ? section('我的建议', h('p', item.lean)) : null,
         ruleTick(item),
         item.questions?.length ? section(resolved ? '当时要你定的' : '要你定的', questionList(item)) : null,
-        quote ? section('它的原话', h('div.quote', CF.markdown(quote, { task: item.task }))) : null,
+        quote ? section('它的原话', h('div.quote', CF.markdown(quote))) : null,
+        item.review ? section('复审意见', h('div.quote', CF.markdown(item.review))) : null,
         item.evidence?.length && !item.run ? section('我看了项目里 ' + item.evidence.length + ' 处', h('dl.lead-more', evidence(item.evidence))) : null,
         process(item)),
       h('div.df', resolved ? h('span.answered', answered(resolved) ? decided(resolved).join('：') : '已经在对话里处理了') : controls(item, true)),
@@ -969,8 +929,6 @@
     if (item.type === 'note') return h('div.turn-note', item.text, stamp(item.at));
     if (item.type === 'did') return didRow(item);
     if (item.type === 'seen') return quietLine(item);
-    // A task's dispatch came back with its result: the start of it here, all of it (and the rest of the task) one click away.
-    if (item.type === 'delivered') return deliveredNode(item);
     if (item.type === 'ask') return askNode(item);
     if (item.type === 'answered') return answeredNode(item);
     return null;
@@ -1153,7 +1111,7 @@
           : '你同时开着好几个对话的时候，它替你盯着：能定的小事它定，拿不准的、删除推送这类要紧的，它拿来问你。它自己不改代码。'),
         h('div.lead-examples', EXAMPLES.map(said => h('button.lead-example', { disabled: !state.configured || null, on: { click: () => useExample(said) } }, said)))),
       // A waiting card is a line here where it came up; the card itself opens from that line or from 等你 in the bar.
-      // Its answer as it is being written is the reply it will be: this run's cards (a task sent out) already sit under it, as they will once it is kept.
+      // Its answer as it is being written is the reply it will be: this run's cards (a conversation opened) already sit under it, as they will once it is kept.
       ...pageThread(state.draft ? [...filtered, { type: 'lead', id: 'draft', live: true, text: state.draft, run: state.liveRun || undefined, at: new Date().toISOString() }] : filtered),
       state.working !== null && !state.draft ? h('div.running-status', h('span.orb'),
         h('span.shimmer', state.step ? '领航' + state.step + '…' : '领航在看' + (state.working ? '「' + state.working + '」' : '') + '…')) : null);
@@ -1185,8 +1143,8 @@
       while (index < items.length && items[index].at <= resolved.at) index += 1;
       items.splice(index, 0, { type: 'answered', id: 'answer:' + item.id, at: resolved.at, ask: item });
     }
-    // A task sent out goes under the reply of its own run, also when that run did something else in between (stopped another
-    // conversation, say): the reply's words first, then the tasks; the other lines stay where they were. Without a reply it stays a row.
+    // A conversation opened goes under the reply of its own run, also when that run did something else in between (stopped another
+    // conversation, say): the reply's words first, then what it opened; the other lines stay where they were. Without a reply it stays a row.
     const replyOf = new Map();
     // (The answer being written is its run's reply only while none is kept for that run, as on the phone.)
     for (const entry of items) if (entry.type === 'lead' && entry.run && !(entry.live && replyOf.has(entry.run))) replyOf.set(entry.run, entry);

@@ -35,7 +35,7 @@ export interface Schedule {
   readonly projectId: string;
   readonly prompt: string;
   readonly rule: Rule;
-  /** 做完为止: every run works in its own branch until its criteria are met. */
+  /** 在独立分支上做: every run works in its own branch, is reviewed, and waits to be taken in. */
   readonly job: boolean;
   readonly enabled: boolean;
   readonly createdAt: string;

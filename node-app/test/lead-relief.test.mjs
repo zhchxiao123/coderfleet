@@ -171,7 +171,7 @@ test('a job too big for 领航 alone: the card offers to raise this project\'s l
     const job = (name, id, changes) => {
       const c = r.w.conv(name, { job: 'review' });
       ended(r.w, c, 0, { answer: '做完了' });
-      r.w.jobs[c.id] = { job: { id, conversationId: c.id, state: 'review', title: name, review: { verdict: 'pass' }, directory: '/w/' + id }, criteria: [{ text: '能用', state: 'done' }] };
+      r.w.jobs[c.id] = { job: { id, conversationId: c.id, state: 'review', title: name, review: { verdict: 'pass' }, directory: '/w/' + id } };
       (r.w.changes ??= {})[c.id] = changes;
       return c;
     };
@@ -303,7 +303,7 @@ test('accepted but not merged: the conversation is told once to finish what is i
     const c = r.w.conv('冷启动空白', { job: 'waiting' });
     const stuck = (answer) => {
       const turn = ended(r.w, c, 0, { answer, role: 'accept' });
-      r.w.jobs[c.id] = { job: { id: 'j1', conversationId: c.id, state: 'waiting', reason: 'merge', mergeError: '工作目录里还有没提交的东西：a.png', title: '冷启动空白', review: { verdict: 'pass' }, directory: '/w/j1' }, criteria: [{ text: '能用', state: 'done' }] };
+      r.w.jobs[c.id] = { job: { id: 'j1', conversationId: c.id, state: 'waiting', reason: 'merge', mergeError: '工作目录里还有没提交的东西：a.png', title: '冷启动空白', review: { verdict: 'pass' }, directory: '/w/j1' } };
       c.job = 'waiting';
       return turn;
     };
@@ -330,7 +330,7 @@ test('accepted but not merged: the conversation is told once to finish what is i
   } finally { await r.close(); }
 });
 
-test('what was sent from 领航\'s page is not the user typing there: an answer on a card, 按建议办, 改口, a queued reply and the task board\'s first turn are taken up at once', { timeout: 60_000 }, async () => {
+test('what was sent from 领航\'s page is not the user typing there: an answer on a card, 按建议办, 改口 and a queued reply are taken up at once', { timeout: 60_000 }, async () => {
   const r = await rig({ ownTurnMs: 60_000 });
   try {
     r.seed(null, on);
@@ -362,16 +362,6 @@ test('what was sent from 领航\'s page is not the user typing there: an answer 
     r.w.script = ({ event }) => /这一轮结束了/.test(event) ? [['nothing', {}]] : '没事';
     await r.settle(lead);
     assert.equal(read(d), 1);
-    // The task board handed a task to a conversation: its first turn after that is not the user's.
-    const e = r.w.conv('任务');
-    r.host.tasks = { list: () => [{ id: 'k1', title: '任务', dispatches: [{ id: 'x', conversationId: e.id, at: new Date(Date.now() - 5000).toISOString(), state: 'running' }] }], get: () => undefined };
-    ended(r.w, e, 0, { prompt: '任务：把首页改了' });
-    await r.settle(lead);
-    assert.equal(read(e), 1);
-    // The user then types there: that turn is theirs.
-    ended(r.w, e, 0, { prompt: '再改一下标题' });
-    await r.scans(lead, 5);
-    assert.equal(row(lead, e).status, 'chatting');
   } finally { await r.close(); }
 });
 
@@ -453,16 +443,16 @@ test('what cannot be taken back is read widely; a project named like an object\'
     assert.equal(outward(words), true, words);
   for (const words of ['接着查', '接着查 dropdown 的样式', '先不整理', '看一下崩溃报告', '接着做手机端', '查一下 tagline 的文案'])
     assert.equal(outward(words), false, words);
-  const pass = { review: { verdict: 'pass' } }; const done = [{ text: 'a', state: 'done' }];
+  const pass = { review: { verdict: 'pass' } };
   const sized = (files, lines) => ({ files: Array.from({ length: files }, (_, index) => ({ path: 'f' + index, status: 'modified', added: 0, removed: 0 })), added: lines, removed: 0 });
-  assert.deepEqual(raisedLimits(pass, done, sized(25, 700), { files: 30, lines: 500 }), { files: 30, lines: 800 });
+  assert.deepEqual(raisedLimits(pass, sized(25, 700), { files: 30, lines: 500 }), { files: 30, lines: 800 });
   const r = await rig();
   try {
     r.seed(null, { ...on, limits: { other: { files: 99, lines: 9999 } } });
     const lead = r.lead();
     const c = r.w.conv('大活', { job: 'review', projectId: 'constructor' });
     ended(r.w, c, 0, { answer: '做完了' });
-    r.w.jobs[c.id] = { job: { id: 'j1', conversationId: c.id, state: 'review', title: '大活', review: { verdict: 'pass' }, directory: '/w/j1' }, criteria: [{ text: '能用', state: 'done' }] };
+    r.w.jobs[c.id] = { job: { id: 'j1', conversationId: c.id, state: 'review', title: '大活', review: { verdict: 'pass' }, directory: '/w/j1' } };
     (r.w.changes ??= {})[c.id] = sized(300, 90000);
     r.w.script = ({ event }) => /等用户收下并合并/.test(event) ? [['accept_job', { reason: '在门槛内' }]] : '没事';
     await r.settle(lead);
@@ -472,7 +462,7 @@ test('what cannot be taken back is read widely; a project named like an object\'
     // An answer named at the start of a longer thought is not that answer.
     const d = r.w.conv('另一件', { job: 'review' });
     ended(r.w, d, 0, { answer: '做完了' });
-    r.w.jobs[d.id] = { job: { id: 'j2', conversationId: d.id, state: 'review', title: '另一件', review: { verdict: 'unclear' }, directory: '/w/j2' }, criteria: [{ text: '能用', state: 'done' }] };
+    r.w.jobs[d.id] = { job: { id: 'j2', conversationId: d.id, state: 'review', title: '另一件', review: { verdict: 'unclear' }, directory: '/w/j2' } };
     await r.settle(lead);
     const card = asks(lead).find(item => item.conversationId === d.id);
     assert.equal(card.advised, undefined, 'no view: nothing to answer at once');
