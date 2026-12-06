@@ -773,7 +773,7 @@
         const record = CF.findConversation(current.conversationId);
         followButton.hidden = !(record && CF.state.lead?.enabled && CF.state.lead.configured);
         followButton.classList.toggle('on', Boolean(record?.lead));
-        followButton.title = record?.lead ? '这个对话停下来等人的时候，先由领航来定。点一下改成我自己来' : '这个对话只找你。点一下交给领航来跟';
+        followButton.title = record?.lead ? '这个对话停下来等人的时候，先由领航来定。你自己在这儿聊的时候它不插手，你有一阵没回它才接。点一下改成我自己来' : '这个对话只找你。点一下交给领航来跟';
         followButton.replaceChildren(CF.icon('lead', 13), record?.lead ? '领航在跟' : '我自己来');
         // `account` empty: the project no longer holds the account this conversation used.
         // (A backend from before projects held several accounts does not say; there the types are compared.)

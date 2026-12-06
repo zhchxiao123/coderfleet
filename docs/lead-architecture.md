@@ -11,7 +11,7 @@
 - **它只做决定不干活**：所有动作都走 App 和手机请求用的同一组函数（`LeadHost`，在 `server.ts` 里实现）——批准/回答走 `answerPermission → runner.decide`，回话走 `sendMessage`，收下走 `acceptJob`，开新活走 `workMode`（lead.ts，定带不带独立分支和复审）+ `newConversation + sendMessage({job, answer})`。代码、提交、合并都是原对话自己的 agent 做。
 - **`run_command` 在后端所在那台机器的 Docker 里执行**：`docker exec <该对话账号的项目容器> bash -c 'cd <活的工作目录或 /workspace> && …'`（`server.ts` 的 `exec` → `docker.ts shellText`，120 s 超时）。后端是本机的就在本机 Docker，后端装在远程 SSH 主机上就在那台主机的 Docker；**不在用户自己的机器上跑**，也不经过机器助手（helper）。能跑什么由代码定：先过固定规则，再过查证命令白名单（`lead-commands.ts`），不在名单里的不进容器。
 - **合并是两段判定**：复审（独立、只读的复审回合，`jobs.ts reviewPrompt` / `server.ts review → settleReview`）给出「通过」后，活进入 `review` 状态；领航再用 `mergeBlockers`（复审通过、标准全勾、≤10 个文件、≤400 行、不删文件）把关，全满足才让模型决定 `accept_job`；收下 = 给原对话发 `acceptPrompt` 让它自己 `git merge`，之后 `jobs.finish` 用 git 确认已合并才关掉活、删工作目录。
-- **「睡觉期间」没有单独的策略。** 代码里没有按时间段或「用户在不在」区分的逻辑（设计稿 §7 第 2 条明确是「只看开关，不看你在不在看」）。用户不在时起作用的只有这些通用的闸：开关（默认关）、每个对话的 领航在跟/我自己来、固定规则一律交给用户、每小时 120 次模型运行上限、同一对话连续代回 3 次后必须交给用户、单次运行 10 分钟上限。拿不准的事就是一张卡片，一直等用户回来。
+- **用户自己在聊的对话，领航先不插手（2026-12-06 起）。** 用户自己发的那一轮结束后 10 分钟内（`OWN_TURN_MS`），`scan()` 不把它入队：不跑模型、不出卡、不替回，列表里那一行是「你在聊」。判断只看回合记录：最后一轮不是领航开的，也不是从领航页发出的（卡片上的回答、按建议办、改口、转话，排队的也算），不是系统催办 / 复审，不是定时任务或任务面板开的，结束不到 10 分钟。不需要知道哪个页面开着。从领航页发出的回合只记在内存里，重启后这样的回合会当作用户自己的多等一会儿（安全的方向）。用户在那边回了话就是新的一轮，旧的那轮永远不处理；10 分钟没回，照常处理。失败的回合、审批、做完为止的事件不等。除此之外没有按时间段区分的逻辑，用户不在时起作用的还是这些通用的闸：开关（默认关）、每个对话的 领航在跟/我自己来、固定规则一律交给用户、每小时 120 次模型运行上限、同一对话连续代回 3 次后必须交给用户、单次运行 10 分钟上限。拿不准的事就是一张卡片，一直等用户回来。
 - **桌面和手机看同一份状态**：都长轮询 `GET lead/changes`（etag，最多等 20–25 s）。差别：手机不能开关领航（`PUT lead/settings` 不在 `DEVICE_ROUTES` 里），也看不到「怎么判断的」运行时间线（`lead/runs` 不对手机开放）。
 
 ## 1. 进程与机器边界
@@ -58,9 +58,10 @@
 | `ask_user` | 都有 | 结束运行 → 出 `ask` 卡片（问题 + 倾向 + 证据） |
 | `approve` | 审批事件 | `host.answer` → `answerPermission` → `runner.decide` → 写 `.control` 邮箱 `approval-<id>` |
 | `answer_question` | 选择题事件 | 同上，`answer-<id>` |
-| `reply` | 回合结束 / 活等定标准 / 活待收下但还不能收 | `host.send` → `sendMessage`（新回合、插进正在跑的 Claude 回合，或排进 follow-ups） |
+| `reply` | 回合结束 / 活等定标准 / 活待收下但还不能收 | `host.send` → `sendMessage`（新回合、插进正在跑的 Claude 回合，或排进 follow-ups）。回合结束后的回话只用于「接着查」「接着做用户交代过的事」或规矩写明的回法；话里有合并、推送、发布、部署、删除、往外发（`OUTWARD`）的在代码里拒掉、改出卡片；发出去的话末尾另起一行带 `REPLY_BOUNDARY`（只做能退回的事） |
 | `nothing` | 回合结束 | 写一行 `seen` |
-| `accept_job` | 活待收下且过了 `mergeBlockers` | `host.accept` → `acceptJob` → 起 `role:'accept'` 回合发 `acceptPrompt` |
+| `skip` | 回合结束 | 对话提议顺手多做一件事、而现在不用做：不发消息（对话不多跑一轮），写一行 `did`（`action: 'skip'`，`asked` 是它提议的事）；用户点「还是要做」走 `amend` |
+| `accept_job` | 活待收下且过了 `mergeBlockers`（门槛按项目读 `state.json` 的 `limits`，没调过用 `MERGE_LIMITS`）；或收下了但没合进去（每件活只催一次） | `host.accept` → `acceptJob` → 起 `role:'accept'` 回合发 `acceptPrompt` |
 | `answer_card` / `send` / `stop` / `start_work` / `add_rule` / `remove_rule` / `follow` | 只在用户对领航说话时 | `answerAsk` / `host.send` / `host.stop`（`runner.cancel`）/ `chooseAccount` + `workMode` + `host.start`（`newConversation` + `sendMessage({job: workMode 要带且项目支持, answer: 只要结论})`）/ 改 `state.json` / `setFollow` |
 
 线程里「我做了什么」（`did`）都是**动作成功之后由代码写的**，不是模型写的。
@@ -75,8 +76,8 @@
 
 | 位置 | 内容 | 写法 |
 |---|---|---|
-| `<stateDirectory>/lead/thread.jsonl`（默认 `.coderfleet-node/`） | 线程：`user/lead/note/did/ask/seen/resolved/undone`，带 `run` | 只追加，0600；启动时整份读回内存索引（`open`、`mine`、`approved`、`sent`、`started`、`touched`） |
-| `<stateDirectory>/lead/state.json` | `enabled`、`since`、`rules`、`manual`、`handled`（最多 5000）、`dismissed`、`pending`（还没答完的用户的话） | `atomicJSON`，一次同步读-改-写（`update()`） |
+| `<stateDirectory>/lead/thread.jsonl`（默认 `.coderfleet-node/`） | 线程：`user/lead/note/did/ask/seen/resolved/undone/amended`（`amended`：用户对领航替他回的话或没接的提议改口），带 `run` | 只追加，0600；启动时整份读回内存索引（`open`、`mine`、`approved`、`sent`、`started`、`touched`） |
+| `<stateDirectory>/lead/state.json` | `enabled`、`since`、`rules`、`manual`、`handled`（最多 5000）、`dismissed`、`pending`（还没答完的用户的话）、`limits`（用户在合并卡上调高过的项目合并门槛） | `atomicJSON`，一次同步读-改-写（`update()`） |
 | `<stateDirectory>/lead/runs/<UTC 日>.jsonl` | 每次模型运行的步骤 | 只追加，30 天 / 50 MB |
 | `<stateDirectory>/lead/uploads/` | 用户给领航的文件 | 交给对话时复制到该项目的 `.coderfleet-uploads/` |
 | `ask` / `seen` 条目的 `files` | 那一轮的文件（`turnFiles`），写条目时记下 | 领航页按条目的 `projectId` 显示成文件卡片（`CF.files.card`，和对话里 CF_SEND 的卡片同一个），点开走 `projects/:name/files/preview` |
@@ -320,3 +321,4 @@ flowchart TB
 5. **手机端能力是桌面的子集**：没有开关（`PUT lead/settings` 不在 `DEVICE_ROUTES`），但能换领航用的模型（`PUT lead/model`），没有「怎么判断的」运行时间线（`lead/runs` 不对手机开放，`node-app/README.md` 也写了 "neither is open to the phone yet"）。
 6. **用户对领航说的话重启后不再丢（2026-11-28 已修）**：原先只在内存队列里，重启后既不处理也不提示；现在记在 `state.json` 的 `pending`，见 L5 存储末尾。同时，关掉领航开关只清掉对话事件，已排队的用户的话照常回答（原先也会被一起清掉）。
 7. **没有「睡觉期间」专门的策略**（见结论）。如果要做，比较自然的挂点是 `Lead.decide()` 之前那一道闸（现在是 `budget()`）和 `REPLY_STREAK`。
+8. **2026-12-06 起的几条（依据见 `prototypes/lead-relief/NOTES.md` 的回放数据）**：用户自己在聊的对话先不插手（见结论）；回合结束后领航自己能办的收窄为「接着查 / 接着做交代过的 / 不接提议」，回的话带边界；「改口」（`POST lead/amend/<id>`）取代靠不住的「撤回」来纠正它替用户说的话（撤回仍在，只管停掉还在跑的那一轮）；用户没照建议办的事进模型材料（`overruled`），同类多次时卡片上可勾「记成规矩」；合并门槛按项目可在卡片上调高（`MERGE_STEPS`）；「收下了但没合进去」先让对话自己处理一次；多张带建议的卡可一次按建议办（`POST lead/follow`）。手机可用的路由相应加了 `lead/amend/<id>`、`lead/follow`、`DELETE lead/limits/<项目>`。

@@ -59,13 +59,16 @@ export interface Evidence { readonly command: string; readonly output: string }
 export interface Did extends Base {
   readonly type: 'did';
   /** `send`: words the user had 领航 pass on; the conversation shows them as the user's. */
-  readonly action: 'approve' | 'answer' | 'reply' | 'accept' | 'stop' | 'start' | 'send';
+  /** `skip`: the conversation offered to do one more thing and 领航 left it: nothing was sent, no turn ran (`asked` is the offer). */
+  readonly action: 'approve' | 'answer' | 'reply' | 'accept' | 'stop' | 'start' | 'send' | 'skip';
   readonly conversationId: string; readonly conversation: string; readonly projectId: string;
   readonly turnId: string;
   /** The tool call an approval let through. */
   readonly toolId?: string;
   /** What the conversation asked, and what 领航 answered or did. */
   readonly asked: string; readonly said: string;
+  /** A reply sent with something after its words (`REPLY_BOUNDARY`): the text as the conversation got it. */
+  readonly sentAs?: string;
   readonly reason: string;
   readonly evidence: readonly Evidence[];
   /** Files of the user's it handed over with what it said. */
@@ -110,7 +113,10 @@ export interface Ask extends Base {
   readonly asked: string;
   /** The same in 领航's plain words (no command, no path), when it wrote them: what the card says first. */
   readonly title?: string;
-  /** An approval card: the rule 领航 would go by from now on if the user says so with the approval (`answerAsk`'s `rule`). */
+  /**
+   * The rule 领航 would go by from now on if the user says so with their answer (`answerAsk`'s `rule`): on an approval card, with the
+   * approval; on a finished turn's card, when the user has settled this kind of thing the same way several times against its advice.
+   */
   readonly rule?: string;
   /** The conversation's own words it comes from, when `asked` is 领航's reading of them. */
   readonly quote?: string;
@@ -129,6 +135,11 @@ export interface Ask extends Base {
   readonly intent?: string;
   /** A project card: what is created when the user says so (checked again then). */
   readonly project?: ProjectPlan;
+  /**
+   * A job card held back only by its size: the limits this project would get if the user says so with 收下并合并
+   * (`answerAsk`'s `rule`); from then on 领航 settles what fits them itself.
+   */
+  readonly limits?: MergeLimits;
 }
 /** `settles`: a note that ends an intent (a project created). */
 export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readonly text: string; /** `board`: not the user's words but the task board handing a task over to be arranged; kept for the run, not shown. */ readonly from?: 'board'; readonly conversationId?: string; readonly conversation?: string; readonly attachments?: readonly string[]; readonly settles?: string })
@@ -144,6 +155,8 @@ export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readon
    */
   | (Base & { readonly type: 'resolved'; readonly ask: string; readonly answer: string; readonly by: Answerer | 'elsewhere' })
   | (Base & { readonly type: 'undone'; readonly did: string })
+  /** 改口: the user took back what 领航 said for them (`did`: a reply, or an offer it left) and said `text` there themselves. */
+  | (Base & { readonly type: 'amended'; readonly did: string; readonly text: string })
   /** A task's dispatch came back with its result (a read-only report, or branch work delivered or accepted): the start of it, and the way to the task. */
   | (Base & { readonly type: 'delivered'; readonly taskId: string; readonly task: string; readonly by: string; readonly text: string });
 
@@ -165,6 +178,8 @@ interface State {
    * a started one is said to be cut off.
    */
   pending: { id: string; started?: true }[];
+  /** Per project, how big a job 领航 may accept by itself, where the user raised it from `MERGE_LIMITS` (on a job card). */
+  limits: Record<string, MergeLimits>;
 }
 
 export interface LeadConversation {
@@ -172,6 +187,8 @@ export interface LeadConversation {
   readonly attention: boolean; readonly job: string; readonly account: string;
   /** Its newest turn. */
   readonly last?: { readonly id: string; readonly finishedAt: string };
+  /** Started by a schedule (定时), not by the user typing there. */
+  readonly scheduled?: boolean;
 }
 export interface LeadProject {
   readonly id: string;
@@ -274,6 +291,34 @@ export const CANCEL = '取消';
 
 /** A job 领航 may accept by itself changes at most this much, and deletes nothing. */
 export const MERGE_LIMITS = { files: 10, lines: 400 };
+export interface MergeLimits { readonly files: number; readonly lines: number }
+/** What a project's limits may be raised to on a job card: the first step that holds the job at hand. Past the last, the user decides each time. */
+export const MERGE_STEPS: readonly MergeLimits[] = [{ files: 20, lines: 800 }, { files: 40, lines: 1600 }];
+/**
+ * A finished turn the user sent themselves is theirs alone for this long: they are most likely still in that conversation
+ * (of their own replies there, 80% came within 11 minutes), and what they say next is seldom what 领航 would have said
+ * (1 in 6, against 9 in 10 where they answer on a card). No card and no reply until then; after it, as any finished turn.
+ */
+export const OWN_TURN_MS = 10 * 60_000;
+/** (`CODERFLEET_LEAD_OWN_TURN_MS`: the tests' way to shorten it, or 0 for none.) */
+const ownTurnMs = (): number => {
+  const set = process.env.CODERFLEET_LEAD_OWN_TURN_MS;
+  const value = set === undefined || set === '' ? NaN : Number(set);
+  return Number.isFinite(value) && value >= 0 ? value : OWN_TURN_MS;
+};
+/**
+ * Words 领航 never sends to a conversation as the user's by itself: what they set off cannot be taken back with another message.
+ * Read widely on purpose (a reply that only mentions one of them goes to the user as a card too).
+ */
+const OUTWARD = new RegExp([
+  '合并', '合进', '合入', '合到', '合回', '合吧', '推送', '推到', '推上', '推吧', '推了', '推一下', '强推', '发布', '发版', '发吧', '发出', '发送', '发邮件', '发消息', '发给', '发到',
+  '上线', '上架', '上传', '部署', '删', '移除', '清理', '清除', '清空', '清掉', '回滚', '重置', '重启', '提交审核', '提审', '转账', '付款', '购买', '打\\s*tag',
+  '\\b(?:merg|push|releas|publish|deploy|delet|remov|revert|reset|restart|rollback|upload)\\w*', '\\b(?:drop|send|tag|PR)\\b', 'pull request', '\\brm\\s',
+].join('|'), 'i');
+/** Whether words name something that cannot be taken back with another message (`OUTWARD`). */
+export const outward = (words: string): boolean => OUTWARD.test(words);
+/** What every reply 领航 sends by itself after a finished turn ends with: how far the conversation may go on it. */
+export const REPLY_BOUNDARY = '（这句是领航替我回的：只做能退回的事；要删除、推送、发布、合并或往外发东西，先停下问我。）';
 /** After this many replies in a row from 领航 with none from the user, the conversation's next question goes to the user. */
 export const REPLY_STREAK = 3;
 /** Model runs in an hour; past it everything goes to the user until the hour has moved on. */
@@ -333,7 +378,10 @@ const RUN_ITEMS: ReadonlySet<LeadItem['type']> = new Set(['did', 'ask', 'seen', 
 const STEP_INPUT = 500;
 const STEP_OUTPUT = 2000;
 const STEP_TEXT = 1000;
-const TOUCHED: Record<string, string> = { approve: '我批了它要做的操作', answer: '它问的我答了', reply: '我回了它', accept: '我收下了', start: '我开的', stop: '', seen: '我看过，没有留事情给你' };
+/** How far back, and how many of, the times the user did not do as 领航 advised go into what the model reads. */
+const OVERRULED_DAYS = 14;
+const OVERRULED_SHOWN = 12;
+const TOUCHED: Record<string, string> = { approve: '我批了它要做的操作', answer: '它问的我答了', reply: '我回了它', accept: '我收下了', start: '我开的', stop: '', seen: '我看过，没有留事情给你', skip: '它提议的事我没接' };
 
 /**
  * What the fixed rule says, in the words fixed-rules.ts keeps it to (`serious`): routine deletes and pushes of a
@@ -369,15 +417,26 @@ export function mustAsk(permission: Pick<Permission, 'id' | 'title' | 'details'>
 }
 
 /** Why a job cannot be accepted without the user: every reason, or none. */
-export function mergeBlockers(job: Pick<Job, 'review'>, criteria: readonly Criterion[], changes: Changes): string[] {
+export function mergeBlockers(job: Pick<Job, 'review'>, criteria: readonly Criterion[], changes: Changes, limits: MergeLimits = MERGE_LIMITS): string[] {
   const reasons: string[] = [];
   if (job.review?.verdict !== 'pass') reasons.push(job.review ? '复审没有给出「通过」' : '没有自查或复审的记录');
   if (!criteria.length || criteria.some(item => item.state !== 'done')) reasons.push('完成标准没有全部做到');
-  if (changes.files.length > MERGE_LIMITS.files) reasons.push('改了 ' + changes.files.length + ' 个文件，超过 ' + MERGE_LIMITS.files + ' 个');
-  if (changes.added + changes.removed > MERGE_LIMITS.lines) reasons.push('改了 ' + (changes.added + changes.removed) + ' 行，超过 ' + MERGE_LIMITS.lines + ' 行');
+  if (changes.files.length > limits.files) reasons.push('改了 ' + changes.files.length + ' 个文件，超过 ' + limits.files + ' 个');
+  if (changes.added + changes.removed > limits.lines) reasons.push('改了 ' + (changes.added + changes.removed) + ' 行，超过 ' + limits.lines + ' 行');
   if (changes.files.some(file => file.status === 'deleted')) reasons.push('删了文件');
   return reasons;
 }
+/**
+ * The limits a job card may offer to raise the project's to: only when the job's size alone holds it back (reviewed, complete,
+ * deleting nothing), and to the first step that holds it. Undefined otherwise, also for a job past the last step.
+ */
+export function raisedLimits(job: Pick<Job, 'review'>, criteria: readonly Criterion[], changes: Changes, limits: MergeLimits = MERGE_LIMITS): MergeLimits | undefined {
+  if (!mergeBlockers(job, criteria, changes, limits).length || mergeBlockers(job, criteria, changes, { files: Infinity, lines: Infinity }).length) return undefined;
+  return MERGE_STEPS.map(step => ({ files: Math.max(step.files, limits.files), lines: Math.max(step.lines, limits.lines) }))
+    .find(step => (step.files > limits.files || step.lines > limits.lines) && !mergeBlockers(job, criteria, changes, step).length);
+}
+/** A line without markdown links, bold or code, on one line. */
+const plain = (value: string): string => value.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*`]/g, '').replace(/\s+/g, ' ').trim();
 
 /** How 领航 starts a piece of work: in its own branch with criteria and a review (`job`) or in the project's directory; `answer`: only an answer is wanted; `insisted`: the user asked for the branch and review. */
 export interface WorkMode { readonly job: boolean; readonly answer: boolean; readonly insisted: boolean; readonly why: string }
@@ -680,7 +739,7 @@ const TASK_ACTIONS = new Set(['create_task', 'hand_back']);
 const ASK = tool('ask_user', '拿不准，或用户的规矩没覆盖到：把这件事交给用户。', {
   question: { ...str, description: '要用户定什么，一两句话' }, lean: { ...str, description: '你的倾向和理由；没有就留空' },
   title: { ...str, description: '这件事本身是什么：一句人话，不带命令、路径和代码，没看过这个对话的人也能懂。如「要把新版本部署到测试集群」' },
-  rule: { ...str, description: '只在等批准的操作上填：用户要是说「这类以后你直接批」，该记下的那条规矩，一句话，范围写窄写具体（哪个项目、哪类操作、什么范围内）。拿不准范围就留空' },
+  rule: { ...str, description: '两种情况下填，别的留空。等批准的操作：用户要是说「这类以后你直接批」，该记下的那条规矩。一轮结束后的事：「用户最近没照你的建议办的事」里，同一类事用户已经 3 次以上都往同一个方向定，而这次又是这类事，写下以后照他那样直接办的规矩。都是一句话，范围写窄写具体（哪个项目、哪类事、什么范围内）；合并、推送、发布、部署、删除这类回不了头的事不写；拿不准范围就留空' },
   questions: { type: 'array', description: '要用户定的不止一件、每件都能在几个选项里挑时，拆成几道题，用户逐题点选；只有一件事就不填。', items: { type: 'object', properties: {
     question: { ...str, description: '这一件要用户定什么，一句话' }, header: { ...str, description: '这件事的几个字的名字，如「220 磁盘清理」' },
     options: { type: 'array', description: '两三个选项，你倾向的放第一个', items: { type: 'object', properties: { label: { ...str, description: '选项，几个字' }, description: { ...str, description: '选了会怎样，一句话' } }, required: ['label'] } },
@@ -708,6 +767,19 @@ export class Lead {
   private readonly approved = new Map<string, Set<string>>();
   private readonly sent = new Map<string, Set<string>>();
   private readonly undone = new Set<string>();
+  /** What the user took back with 改口, by the line taken back: what they said instead. */
+  private readonly amended = new Map<string, string>();
+  /**
+   * Turns started from here and not typed by the user in that conversation: an answer given on a card, 按建议办, 改口, words 领航
+   * passed on. Mostly in memory (a passed-on line keeps it in the thread): after a restart such a turn waits as the user's own, the safe way.
+   */
+  private readonly sentHere = new Set<string>();
+  /** Words sent from here that were queued (no turn yet), per conversation: the turn that starts with them is claimed by its prompt. */
+  private readonly queuedHere = new Map<string, string[]>();
+  /** Per finished last turn: whether the user typed it there themselves (`chatting`); it does not change once the turn is over. */
+  private readonly ownTurns = new Map<string, boolean>();
+  /** Lines being taken back (改口): one at a time each. */
+  private readonly amending = new Set<string>();
   /** Intents by key; how many there are per `<origin>#<action>`; the keys whose end is written (did, failed, recheck card, a card's answer). */
   private readonly intents = new Map<string, Intent>();
   private readonly intentCount = new Map<string, number>();
@@ -822,6 +894,11 @@ export class Lead {
       manual: list(raw.manual), handled: list(raw.handled),
       dismissed: Object.fromEntries(Object.entries(record(raw.dismissed)).filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
       pending: entries(raw.pending).flatMap(item => typeof item.id === 'string' && item.id ? [{ id: item.id, ...(item.started === true ? { started: true as const } : {}) }] : []),
+      // (Without a prototype: a project may be called constructor or __proto__.)
+      limits: Object.assign(Object.create(null) as Record<string, MergeLimits>, Object.fromEntries(Object.entries(record(raw.limits)).flatMap(([project, value]) => {
+        const files = Number(record(value).files), lines = Number(record(value).lines);
+        return Number.isInteger(files) && Number.isInteger(lines) && files > 0 && lines > 0 ? [[project, { files, lines }] as const] : [];
+      }))),
     };
   }
 
@@ -857,15 +934,17 @@ export class Lead {
     else if (item.type === 'failed') this.settled.add(item.key);
     else if (item.type === 'note' && item.settles) this.settled.add(item.settles);
     else if (item.type === 'undone') this.undone.add(item.did);
+    else if (item.type === 'amended') this.amended.set(item.did, item.text);
     else if (item.type === 'seen') this.touched.set(item.turnId, 'seen');
     else if (item.type === 'did') {
       if (item.intent) this.settled.add(item.intent);
-      // What the user had passed on stays theirs: neither the turn's note in the list, nor 领航's turn, nor its message.
-      if (item.action === 'send') return;
+      // What the user had passed on stays theirs: neither the turn's note in the list, nor 领航's turn, nor its message. Nor typed there.
+      if (item.action === 'send') { if (item.turnId) this.sentHere.add(item.turnId); return; }
       if (item.turnId) this.touched.set(item.turnId, item.action);
       if (item.action === 'approve' && item.toolId) this.approved.set(item.turnId, (this.approved.get(item.turnId) ?? new Set()).add(item.toolId));
-      else if (item.action === 'reply' && item.toolId === 'message') this.sent.set(item.turnId, (this.sent.get(item.turnId) ?? new Set()).add(item.said));
-      else if (item.turnId && item.action !== 'approve' && item.action !== 'answer' && item.action !== 'stop') this.started.add(item.turnId);
+      else if (item.action === 'reply' && item.toolId === 'message') this.sent.set(item.turnId, (this.sent.get(item.turnId) ?? new Set()).add(item.sentAs ?? item.said));
+      // (An offer left alone is about a turn the conversation ran, not one 领航 started.)
+      else if (item.turnId && item.action !== 'approve' && item.action !== 'answer' && item.action !== 'stop' && item.action !== 'skip') this.started.add(item.turnId);
     }
   }
 
@@ -949,7 +1028,6 @@ export class Lead {
    * 「有事要你定」 alone does not tell which of several conversations is about what. One wording for every list that names it.
    */
   private waitsFor(ask: Ask): string {
-    const plain = (value: string): string => value.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*`]/g, '').replace(/\s+/g, ' ').trim();
     const words = plain(ask.title || (ask.kind === 'finished' || ask.kind === 'question' ? ask.asked : ''));
     return words ? clip(words, 40) : WAITS[ask.kind].replace(/^等你 · /, '');
   }
@@ -991,7 +1069,8 @@ export class Lead {
     const resolved = new Map(this.items.flatMap(item => item.type === 'resolved' ? [[item.ask, item] as const] : []));
     // A line names its conversation as it is called now: the name kept with the line is the one it had then (a new
     // conversation's is only the start of its task until its title is written). Gone from the list: the name it had.
-    const names = new Map(this.host.conversations().map(item => [item.id, item.name] as const));
+    const listed = this.host.conversations();
+    const names = new Map(listed.map(item => [item.id, item.name] as const));
     const named = (item: LeadItem): LeadItem => {
       if (!('conversation' in item) || !item.conversationId) return item;
       const now = names.get(item.conversationId);
@@ -1002,25 +1081,34 @@ export class Lead {
     const waits = this.waitsForUser(state, archived);
     const reminders = this.reminders();
     const tappable = new Set(this.handedOver().filter(ask => !this.paused(ask.conversationId) && state.dismissed[ask.conversationId] !== ask.key && this.reminder(ask)).map(ask => ask.id));
-    const shown = this.items.filter(item => item.type !== 'resolved' && item.type !== 'undone' && !BOOKKEEPING.has(item.type) && !(item.type === 'user' && item.from === 'board')).slice(-THREAD_SHOWN).map(named).map(item =>
+    // 改口 is for the conversation's last move only: once it has gone on, the user says what they mean there.
+    const lasts = new Map(listed.map(item => [item.id, item.last?.id ?? ''] as const));
+    const shown = this.items.filter(item => item.type !== 'resolved' && item.type !== 'undone' && item.type !== 'amended' && !BOOKKEEPING.has(item.type) && !(item.type === 'user' && item.from === 'board')).slice(-THREAD_SHOWN).map(named).map(item =>
       item.type === 'ask' ? { ...item, resolved: shownResolution(resolved.get(item.id)), ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}),
         // (`reminder`: this card may be waved off with 我知道了, POST lead/dismiss with it.)
         ...(tappable.has(item.id) ? { reminder: item.key } : {}),
         // (`archived`: its conversation is archived; it stays open, but neither 等你 nor its count has it.)
         ...(archived.has(item.conversationId) ? { archived: true } : {}),
+        // (`advised`: 按建议办 means an answer this card takes, so it may be answered with the others at once, POST lead/follow.)
+        ...(!resolved.has(item.id) && this.advised(item) ? { advised: true } : {}),
+        // (`tick`: what the card's tick records, and the answer it goes with ('' any of the user's but 我去看): one reading for both Apps and answerAsk.)
+        ...(((tick) => tick && !resolved.has(item.id) ? { tick } : {})(this.tickOf(item))),
         ...(((task) => task ? { task } : {})(item.quote ? this.host.taskOfTurn?.(item.turnId) : undefined)) }
         // A hand-back names its task as it is called now (a placeholder title may have been replaced by the summarized one).
         : item.type === 'delivered' ? { ...item, task: this.host.tasks?.get(item.taskId)?.title ?? item.task }
-        : item.type === 'did' ? { ...item, undone: this.undone.has(item.id), undo: this.undoable(item) } : item);
+        // (`amend`: 改口 can still take it back, POST lead/amend/<id>; `amended`: what the user said instead.)
+        : item.type === 'did' ? { ...item, undone: this.undone.has(item.id), undo: this.undoable(item), ...(this.amended.has(item.id) ? { amended: this.amended.get(item.id) } : this.amendable(item) && Boolean(item.turnId) && lasts.get(item.conversationId) === item.turnId && !archived.has(item.conversationId) ? { amend: true } : {}) } : item);
     const llm = this.host.llm();
     return {
       configured: configured(llm), model: llm.model, problem: llm.problem, ...this.host.models(), enabled: state.enabled, rules: state.rules, manual: state.manual,
+      // How big a job 领航 accepts by itself: everywhere (`mergeLimits`), and the projects where the user raised it (`limits`, taken back with DELETE lead/limits/<project>).
+      mergeLimits: MERGE_LIMITS, limits: Object.entries(state.limits).map(([projectId, limits]) => ({ projectId, ...limits })).sort((left, right) => left.projectId.localeCompare(right.projectId)),
       // 等你 N: the conversations waiting for the user, one count for this page's bar, its strip and the sidebar. `waitingList` names them.
       // A card about no conversation (建项目) waits too: it is counted beside them.
       ...(((list, reminders) => list ? { waiting: list.length + [...this.open.values()].filter(ask => waits(ask) && !list.some(item => item.id === ask.conversationId)).length,
         // (`reminder`: it may be waved off with 我知道了, as its row and its conversation offer.)
         waitingList: list.map(item => reminders.has(item.id) ? { ...item, reminder: reminders.get(item.id) } : item) }
-        : { waiting: [...this.open.values()].filter(waits).length })(this.host.waitingForUser?.(), reminders)), items: shown, ...this.watched(state),
+        : { waiting: [...this.open.values()].filter(waits).length })(this.host.waitingForUser?.(), reminders)), items: shown, ...this.watched(state, listed),
       // What it is looking at right now ('' when idle).
       working: this.busy ? (this.busy.type === 'user' ? (this.items.some(item => item.id === this.busy?.key.slice(2) && item.type === 'user' && item.from === 'board') ? '安排一个任务' : '你的话') : this.conversationOf(this.busy)?.name ?? '') : null,
       // Its answer to the user as it is being written, and what it is looking at meanwhile.
@@ -1033,20 +1121,25 @@ export class Lead {
   }
 
   /** The conversations 领航 follows that wait, run or failed, each with where it stands; `rest` counts the followed ones left out, which are at rest. */
-  private watched(state: State): { watching: Record<string, unknown>[]; rest: number } {
+  private watched(state: State, conversations: readonly LeadConversation[] = this.host.conversations()): { watching: Record<string, unknown>[]; rest: number } {
     if (!state.enabled || !configured(this.host.llm())) return { watching: [], rest: 0 };
     const manual = new Set(state.manual);
     // A conversation's row stands for its latest card, unless a recheck card waits there: that one stays shown until it is looked at.
     const asks = new Map<string, Ask>();
     for (const ask of this.handedOver()) if (asks.get(ask.conversationId)?.kind !== 'recheck') asks.set(ask.conversationId, ask);
-    const followed = this.host.conversations().filter(item => !manual.has(item.id));
+    const followed = conversations.filter(item => !manual.has(item.id));
     const liveTurns = this.host.liveTurns().filter(active);
     const rows = followed.flatMap(item => {
       const ask = asks.get(item.id);
       const running = item.attention || item.status === 'running' || item.status === 'starting';
       const at = item.last?.finishedAt ?? '';
       const failed = item.status === 'failed' && at > state.since;
-      if (!ask && !running && !failed) return [];
+      if (!ask && !running && !failed) {
+        // The user is talking there themselves: 领航 keeps out, and says until when.
+        const until = this.chatting(item, state);
+        // (After the rows that run: those are what is going on.)
+        return until ? [{ rank: 1.5, id: item.id, name: item.name, projectId: item.projectId, account: item.account, status: 'chatting', note: '你在聊 · ' + Math.max(1, Math.ceil((until - Date.now()) / 60_000)) + ' 分钟没回我再接', at }] : [];
+      }
       // Waved off with 我知道了: at rest with the others, until something newer happens there.
       const reminder = running && !ask ? '' : this.reminder(ask, item, state.since);
       if (reminder && state.dismissed[item.id] === reminder) return [];
@@ -1131,9 +1224,22 @@ export class Lead {
     // answered with one of them, and its view sent as a message would close the card without doing what it says.
     if (follow && (by !== 'user' || !ask.free || !ask.lean.trim() || ask.questions?.length || ask.kind === 'question' || ask.options.some(option => option !== MINE))) throw new LeadError('这张卡片没有可以直接照办的建议');
     const answer = follow ? FOLLOW + ask.lean.trim() : (input.answer ?? '').trim();
-    // 这类以后你直接批: only the user, only with the approval itself, only the rule the card shows.
-    const rule = input.rule ? ask.rule ?? '' : '';
-    if (input.rule && (by !== 'user' || ask.kind !== 'approval' || answer !== ALLOW || !rule)) throw new LeadError('只有批准这个操作的时候，才能把它记成以后直接批的规矩');
+    // What the card's tick records (`tickOf`) goes only with the answer it belongs to, and only from the user.
+    const tick = input.rule ? this.tickOf(ask) : undefined;
+    if (input.rule && (!tick || by !== 'user' || answer === MINE || (tick.answer ? answer !== tick.answer : !answer && !Object.keys(input.answers ?? {}).length))) {
+      throw new LeadError(ask.kind === 'job' ? '只有收下并合并的时候，才能把合并门槛调高' : ask.kind === 'finished' ? '回答这件事的时候，才能把它记成以后直接这么办的规矩' : '只有批准这个操作的时候，才能把它记成以后直接批的规矩');
+    }
+    const limits = tick && ask.kind === 'job' ? ask.limits : undefined;
+    const rule = tick && ask.kind !== 'job' ? ask.rule ?? '' : '';
+    const keep = (): void => {
+      if (limits) {
+        this.update(state => { state.limits[ask.projectId] = limits; });
+        this.append({ ...this.stamp(), type: 'note', text: '项目 ' + ask.projectId + ' 的合并门槛调到了 ' + limits.files + ' 个文件、' + limits.lines + ' 行：复审通过、标准全做到、不删文件、不超过这两个数的，以后我直接合。「规矩」里可以改回去。' }, false);
+      } else if (rule) {
+        this.update(state => { state.rules.push({ id: 'r' + short().slice(0, 6), text: rule }); });
+        this.append({ ...this.stamp(), type: 'note', text: '记下了一条规矩：' + rule }, false);
+      }
+    };
     // A recheck card is the user's to look at: 领航 cannot close it for them, and it takes nothing but 我去看.
     if (ask.kind === 'recheck' && (by !== 'user' || answer !== MINE)) throw new LeadError('这张卡片要你自己去对话里看一眼，再点「' + MINE + '」');
     if (ask.kind === 'project') { this.answerProject(ask, answer, by); return; }
@@ -1147,18 +1253,23 @@ export class Lead {
         const answers = input.answers && Object.keys(input.answers).length ? input.answers : answer && first ? { [first]: answer } : undefined;
         if (!answers) throw new LeadError('先选一个答案');
         await this.host.answer(ask.turnId, { id: ask.permissionId as string, answers });
-        this.resolve(ask, Object.values(answers).join('；'), by);
+        this.answered(ask, Object.values(answers).join('；'), by);
         return;
       } else if (ask.questions?.length && input.answers && Object.keys(input.answers).length) {
         // Several things handed over at once, each picked: they go to the conversation as the user's one message.
         const picked = ask.questions.map(item => [item.question, text(input.answers?.[item.question]).trim()] as const);
         if (picked.some(([, value]) => !value)) throw new LeadError('每一件都选好再提交');
-        await this.host.send(ask.conversationId, picked.map(([question, value]) => question + '：' + value).join('\n'), input.attachments);
-        this.resolve(ask, picked.map(([, value]) => value).join('；'), by);
+        const words = picked.map(([question, value]) => question + '：' + value).join('\n');
+        this.noteSent(ask.conversationId, words, await this.host.send(ask.conversationId, words, input.attachments));
+        this.answered(ask, picked.map(([, value]) => value).join('；'), by);
+        keep();
         return;
       } else if (!answer) throw new LeadError('写点什么再发');
       else if (ask.kind === 'job' && answer === ACCEPT) await this.host.accept(ask.conversationId);
-      else await this.host.send(ask.conversationId, ask.kind === 'failed' && answer === RETRY ? '继续' : answer, input.attachments);
+      else {
+        const words = ask.kind === 'failed' && answer === RETRY ? '继续' : answer;
+        this.noteSent(ask.conversationId, words, await this.host.send(ask.conversationId, words, input.attachments));
+      }
     } catch (error) {
       if (error instanceof LeadError) throw error;
       // 领航 passing on the user's answer, and whether it got there is not known: its intent goes to the user (`carry`), however things look now.
@@ -1167,13 +1278,155 @@ export class Lead {
       if (!this.waiting(ask)) { this.resolve(ask, '', 'elsewhere'); return; }
       throw new LeadError(message(error));
     }
-    if (!this.open.has(ask.id)) return;
-    this.resolve(ask, answer, by);
-    if (rule) {
-      this.update(state => { state.rules.push({ id: 'r' + short().slice(0, 6), text: rule }); });
-      this.append({ ...this.stamp(), type: 'note', text: '记下了一条规矩：' + rule }, false);
-    }
+    this.answered(ask, answer, by);
+    keep();
   }
+
+  /**
+   * The card is answered with what was delivered. The backend's loop may have closed it meanwhile as answered elsewhere (the turn the
+   * answer started showed up before the answer returned): it was this answer, and the thread says so after that line.
+   */
+  private answered(ask: Ask, answer: string, by: Answerer): void {
+    if (this.open.has(ask.id)) { this.resolve(ask, answer, by); return; }
+    const last = this.items.findLast(item => item.type === 'resolved' && item.ask === ask.id);
+    if (last?.type === 'resolved' && last.by === 'elsewhere') this.append({ ...this.stamp(), type: 'resolved', ask: ask.id, answer, by });
+  }
+
+  /**
+   * Where the user did not do as 领航 advised, newest last: a card with its view that they answered otherwise, or whose conversation they
+   * answered in themselves. What the model reads to lean their way next time, and to offer a rule when one kind of thing went the same way often.
+   */
+  private overruled(): { conversation: string; asked: string; lean: string; said: string }[] {
+    const since = new Date(Date.now() - OVERRULED_DAYS * 24 * 3600_000).toISOString();
+    const resolved = new Map(this.items.flatMap(item => item.type === 'resolved' ? [[item.ask, item] as const] : []));
+    const found: { at: string; conversation: string; asked: string; lean: string; said: string }[] = [];
+    const turnsOf = new Map<string, Turn[]>();
+    const turns = (id: string): Turn[] => turnsOf.get(id) ?? turnsOf.set(id, this.host.turns(id)).get(id) as Turn[];
+    // What 领航 said or left for the user and they took back (改口).
+    for (const item of this.items) {
+      if (item.type !== 'amended' || item.at < since) continue;
+      const did = this.items.find(entry => entry.id === item.did);
+      if (did?.type !== 'did') continue;
+      found.push(did.action === 'skip'
+        ? { at: item.at, conversation: did.conversation, asked: '它提议：' + plain(did.asked), lean: '不接', said: '还是要做' + (item.text && item.text !== '还是要做' ? '：' + plain(item.text) : '') }
+        : { at: item.at, conversation: did.conversation, asked: plain(did.asked), lean: '替他回了「' + plain(did.said) + '」', said: plain(item.text) });
+    }
+    for (const ask of this.items) {
+      if (ask.type !== 'ask' || ask.at < since || (ask.kind !== 'finished' && ask.kind !== 'job')) continue;
+      const lean = plain([ask.lean, ...(ask.questions ?? []).map(item => item.lean ? item.question + '：' + item.lean : '')].filter(Boolean).join('；'));
+      const end = resolved.get(ask.id);
+      if (!lean || !end || end.by === 'lead') continue;
+      let said = '';
+      if (end.by === 'user') {
+        // 按建议办, or the answer its view names: done as advised.
+        const advised = this.advised(ask);
+        const same = end.answer.startsWith(FOLLOW) || end.answer === MINE || (advised?.answer !== undefined && end.answer === advised.answer) || (advised?.answers !== undefined && end.answer === Object.values(advised.answers).join('；'));
+        if (!same) said = end.answer;
+      } else {
+        // Answered in the conversation: what the user typed there next (not 领航's reply, not a check the job machinery sent).
+        const list = turns(ask.conversationId);
+        const at = list.findIndex(turn => turn.id === ask.turnId);
+        const next = at < 0 ? undefined : list[at + 1];
+        if (next && !this.fromHere(next) && !next.checkRound && !next.role) said = next.prompt;
+      }
+      if (said.trim()) found.push({ at: ask.at, conversation: ask.conversation, asked: plain(ask.title || ask.asked), lean, said: plain(said) });
+    }
+    return found.sort((left, right) => left.at.localeCompare(right.at)).slice(-OVERRULED_SHOWN);
+  }
+
+  /** A project's merge limits go back to the default (`MERGE_LIMITS`). */
+  public resetLimits(projectId: string): void {
+    if (!Object.hasOwn(this.read().limits, projectId)) throw new LeadError('这个项目的合并门槛没有调过');
+    this.update(state => { delete state.limits[projectId]; });
+    this.append({ ...this.stamp(), type: 'note', text: '项目 ' + projectId + ' 的合并门槛改回了 ' + MERGE_LIMITS.files + ' 个文件、' + MERGE_LIMITS.lines + ' 行。' }, false);
+  }
+
+  /**
+   * What a card's tick records when the user ticks it, and the answer it goes with ('' any answer of theirs but 我去看); undefined when it
+   * offers none. An approval's rule with 批准; a job held back by its size, its project's raised limits with 收下并合并; how the user
+   * settles this kind of thing, on a finished turn's card.
+   */
+  private tickOf(ask: Ask): { lead: string; text: string; note: string; answer: string } | undefined {
+    if (ask.kind === 'approval' && ask.rule) return { lead: '批准时记成规矩，这类以后直接批：', text: ask.rule, note: '', answer: ALLOW };
+    if (ask.kind === 'job' && ask.limits) return { lead: '收下并合并时，把这个项目的合并门槛调到：', text: ask.limits.files + ' 个文件、' + ask.limits.lines + ' 行',
+      note: '以后复审通过、标准全做到、不删文件、不超过这两个数的，我直接合；「规矩」里可以改回去', answer: ACCEPT };
+    if (ask.kind === 'finished' && ask.rule) return { lead: '回它时记成规矩，这类以后我直接这么办：', text: ask.rule, note: '', answer: '' };
+    return undefined;
+  }
+
+  /**
+   * What 按建议办 comes to on a card, as the answer `answerAsk` takes; undefined when 领航's view names no answer the card takes.
+   * One reading for the card's own button and for answering several at once. Never an approval, a conversation's own question,
+   * a failed turn, a card to look at or a project: each of those is answered by itself.
+   */
+  private advised(ask: Ask): { answer?: string; answers?: Record<string, string>; follow?: boolean } | undefined {
+    if (ask.kind !== 'finished' && ask.kind !== 'job') return undefined;
+    if (ask.questions?.length) return ask.questions.every(item => item.lean && item.options.length) ? { answers: Object.fromEntries(ask.questions.map(item => [item.question, item.options[0]?.label ?? ''])) } : undefined;
+    const lean = plain(ask.lean);
+    if (!lean) return undefined;
+    const given = ask.options.filter(option => option !== MINE);
+    // The answer itself, then nothing or a stop: 「收下并合并之前先补测试」 is not 收下并合并.
+    const named = given.find(option => lean === option || (lean.startsWith(option) && /^[。，,.;；：:！!]/.test(lean.slice(option.length))));
+    if (named) return { answer: named };
+    return ask.free && !given.length ? { follow: true } : undefined;
+  }
+
+  /**
+   * 这几件都按建议办: each card named is answered as 领航 advised (`advised`), one after the other. A card answered meanwhile, or
+   * whose view names no answer, is left as it is and said so; the rest are still answered.
+   */
+  public async followAll(ids: readonly string[], ticked: readonly string[] = []): Promise<{ done: string[]; left: { id: string; error: string }[] }> {
+    const done: string[] = []; const left: { id: string; error: string }[] = [];
+    for (const id of [...new Set(ids)]) {
+      const ask = this.open.get(id);
+      const input = ask ? this.advised(ask) : undefined;
+      if (!ask || !input) { left.push({ id, error: ask ? '这张卡片没有可以直接照办的建议' : '这张卡片已经处理过了' }); continue; }
+      // A card whose tick is on takes it along, as its own button would.
+      try { await this.answerAsk(id, { ...input, ...(ticked.includes(id) ? { rule: true } : {}) }); done.push(id); }
+      catch (error) { left.push({ id, error: message(error) }); }
+    }
+    return { done, left };
+  }
+
+  /** Whether 改口 applies to a line: words 领航 sent to a conversation by itself, or an offer it left alone; once. */
+  private amendable(item: Did): boolean {
+    return (item.action === 'reply' || item.action === 'skip') && !this.amended.has(item.id) && !this.undone.has(item.id);
+  }
+
+  /**
+   * 改口: the user takes back what 领航 said for them in a conversation and says it themselves. The turn its reply started is
+   * stopped if it still runs; then the user's words go there as their own message, saying the reply before does not count.
+   * On an offer it left alone (`skip`) the conversation is told to go ahead with it, with the user's words if they gave some.
+   * The thread keeps it (`amended`), and 领航 reads it from then on as how the user wants that kind of thing answered.
+   */
+  public async amend(id: string, input: string): Promise<void> {
+    const item = this.items.find(entry => entry.id === id);
+    if (!item || item.type !== 'did') throw new LeadError('找不到这条记录');
+    if (this.amended.has(item.id)) throw new LeadError('这一条已经改过口了');
+    if (!this.amendable(item)) throw new LeadError('这一条改不了口');
+    const words = input.trim();
+    if (words.length > 20_000) throw new LeadError('太长了');
+    if (item.action === 'reply' && !words) throw new LeadError('写上你本来想说的');
+    const conversation = this.host.conversations().find(entry => entry.id === item.conversationId);
+    if (!conversation) throw new LeadError('这个对话已经不在了');
+    if (!item.turnId || conversation.last?.id !== item.turnId) throw new LeadError('这个对话已经往下走了，直接到对话里说');
+    if (this.amending.has(item.id)) throw new LeadError('这一条正在改口');
+    this.amending.add(item.id);
+    let stopped = false;
+    try {
+      if (this.undoable(item)) { await this.host.stop(item.turnId); stopped = true; }
+      const sent = item.action === 'skip'
+        ? '你刚才提议的这件事，做吧：' + clip(item.asked, 600) + (words ? '\n' + words : '')
+        : '刚才那句「' + clip(item.said, 300) + '」是领航替我回的，不算。我的意思是：' + words;
+      this.noteSent(item.conversationId, sent, await this.host.send(item.conversationId, sent));
+    } catch (error) {
+      // Stopped, then not sent: the thread says the turn was stopped; 改口 is still there to try again.
+      if (stopped) this.append({ ...this.stamp(), type: 'note', text: '改口时我先让「' + item.conversation + '」停下了那一轮，但你的话没发出去：' + clip(message(error), 200) + '。可以再点一次改口。' }, false);
+      throw new LeadError(message(error));
+    } finally { this.amending.delete(item.id); }
+    this.append({ ...this.stamp(), type: 'amended', did: item.id, text: words || '还是要做' }, false);
+  }
+
 
   /**
    * A project card answered. Only the user, on the card, creates: 领航 never does, also when told to. The plan is checked again
@@ -1267,6 +1520,56 @@ export class Lead {
     return Boolean(current && this.jobKey(ask.conversationId, current.job, ask.turnId) === ask.key);
   }
 
+  /** Remembers a turn started from here (`sentHere`), or the words when they were queued. */
+  private noteSent(conversationId: string, words: string, turnId: string): void {
+    if (turnId) { this.sentHere.add(turnId); this.ownTurns.delete(turnId); return; }
+    this.queuedHere.set(conversationId, [...this.queuedHere.get(conversationId) ?? [], words].slice(-20));
+  }
+
+  /** Whether a turn came from here or from 领航: started by it, sent from 领航's page, or queued from there and now begun. */
+  private fromHere(turn: Turn): boolean {
+    if (this.started.has(turn.id) || this.sentHere.has(turn.id)) return true;
+    const queued = this.queuedHere.get(turn.conversationId) ?? [];
+    const index = queued.indexOf(turn.prompt);
+    if (index < 0) return false;
+    queued.splice(index, 1);
+    this.sentHere.add(turn.id);
+    return true;
+  }
+
+  /** Whether a turn is the first the task board started after handing a task to that conversation. */
+  private dispatched(conversationId: string, turns: readonly Turn[], turn: Turn): boolean {
+    const handed = (this.host.tasks?.list() ?? []).flatMap(task => task.dispatches.filter(item => item.conversationId === conversationId).map(item => item.at));
+    return handed.some(at => at <= turn.createdAt && !turns.some(other => other.id !== turn.id && other.createdAt >= at && other.createdAt < turn.createdAt));
+  }
+
+  /**
+   * Until when (ms) the conversation's finished last turn is the user's alone, 0 when it is not: one they typed there themselves (not
+   * 领航's reply, not an answer given from 领航's page, not a check or review the job machinery sent, not what a schedule or the task board
+   * started) that ended with an answer less than `OWN_TURN_MS` ago, in a conversation 领航 would take it up in (followed, after it was
+   * switched on, no job going on). One reading for `scan` and the list.
+   */
+  private chatting(conversation: LeadConversation, state: State, now = Date.now()): number {
+    const wait = ownTurnMs();
+    const last = conversation.last;
+    // (A turn already handled, as one that stopped while the user kept the conversation, is never taken up: no row says it will be.)
+    if (!wait || !last?.finishedAt || conversation.status !== 'done' || last.finishedAt <= state.since || state.manual.includes(conversation.id) || state.handled.includes('t:' + last.id)) return 0;
+    if (conversation.job && conversation.job !== 'accepted' && conversation.job !== 'discarded') return 0;
+    const until = Date.parse(last.finishedAt) + wait;
+    if (!(until > now)) return 0;
+    let own = this.ownTurns.get(last.id);
+    if (own === undefined) {
+      // (Read once per turn: the list asks several times a second.)
+      const turns = this.host.turns(conversation.id);
+      const turn = turns.at(-1);
+      if (!turn || turn.id !== last.id || turn.status !== 'done') return 0;
+      own = Boolean(turn.answer.trim()) && !this.fromHere(turn) && !turn.checkRound && !turn.role && !(conversation.scheduled && turns.length === 1) && !this.dispatched(conversation.id, turns, turn);
+      if (this.ownTurns.size > 500) this.ownTurns.clear();
+      this.ownTurns.set(last.id, own);
+    }
+    return own ? until : 0;
+  }
+
   /** Called every second by the backend's loop: finds what newly waits, closes cards answered elsewhere, and works the queue. */
   public scan(): void {
     for (const ask of [...this.open.values()]) if (!this.waiting(ask)) this.resolve(ask, '', 'elsewhere');
@@ -1293,7 +1596,8 @@ export class Lead {
       // A job's turns are settled by the job; only a conversation without one is read for a question. Work closed right after its
       // review (handed to its task because it changed nothing) ends on the reviewer's turn, which asks nothing of the user.
       else if (conversation.job === 'accepted' && !seen.has('t:' + last.id) && this.host.turns(conversation.id).at(-1)?.role === 'review') { seen.add('t:' + last.id); this.handled('t:' + last.id); }
-      else if (!conversation.job || conversation.job === 'accepted' || conversation.job === 'discarded') add({ key: 't:' + last.id, type: 'finished', conversationId: conversation.id, turnId: last.id }, conversation.id);
+      // A turn the user sent themselves waits for them alone for a while (`chatting`): looked at again every second, taken up when that is over.
+      else if ((!conversation.job || conversation.job === 'accepted' || conversation.job === 'discarded') && (seen.has('t:' + last.id) || !this.chatting(conversation, state))) add({ key: 't:' + last.id, type: 'finished', conversationId: conversation.id, turnId: last.id }, conversation.id);
     }
     void this.pump();
   }
@@ -1422,15 +1726,27 @@ export class Lead {
     const over = this.streak(conversation.id) >= REPLY_STREAK;
     // The card says what waits in 领航's words when it has them; the answer itself goes along as the quote.
     const card = (why: string, lean = '', evidence: readonly Evidence[] = [], question = '', questions: readonly LeadQuestion[] = [], words: CardWords = {}): void => this.ask(conversation, { ...base, kind: 'finished',
-      asked: question || '这一轮结束了，它的回答里有事等你', ...cardWords(words, false), quote: tail(turn.answer.trim(), 2000),
+      asked: question || '这一轮结束了，它的回答里有事等你', ...cardWords(words, !outward(words.rule ?? '')), quote: tail(turn.answer.trim(), 2000),
       why: over ? '这个对话里我已经连续回了 ' + REPLY_STREAK + ' 次，你还没出现过，这次你来' : question ? '' : why, lean, evidence, options: [MINE], ...asking(questions), free: true });
     const evidence: Evidence[] = [];
     await this.decide(event, conversation, '对话「' + conversation.name + '」（ID ' + conversation.id + '）的这一轮结束了。看它的回答是不是留了事情等用户：提了问题、给了几个方案让选、说「要的话我就做」、要用户确认或拍板才能往下走。问号有没有不重要。'
+      + '\n你自己能定的只有三种，别的都 ask_user，并写上你的倾向：'
+      + '\n1. 它问要不要接着查、接着看（只读，不改东西）：reply 让它接着查。'
+      + '\n2. 它问要不要接着做用户在这个对话里已经交代过的事：reply 让它接着做。先 read_conversation 确认用户交代过。'
+      + '\n3. 它提议顺手多做一件用户没交代的事，而按用户的规矩和以往的回法现在不用做：skip。不回话，它不会多跑一轮；用户想做，点一下就做。'
+      + '\n用户的规矩明确写了怎么回的，照规矩 reply。要用户在几个方案里选、要改变原来交代的范围、要合并、推送、发布、部署、删除或往外发东西的，一律 ask_user。用户改过口的那类事（记录里的「用户改口」），照用户改的来，拿不准就 ask_user。'
       + (over ? '\n这个对话你已经连续回了 ' + REPLY_STREAK + ' 次，这次不能再替用户回：它在等，就 ask_user。' : '')
       + '\n<对话内容>\n' + tail(turn.answer, 4000) + '\n</对话内容>', [
-      ...(over ? [] : [tool('reply', '替用户回一句话，让这个对话接着做。只有用户的规矩或前面说过的话能确定怎么回时才用。', { text: { ...str, description: '发给那个对话的话，像用户自己说的一样' }, ...reason })]),
+      ...(over ? [] : [tool('reply', '替用户回一句话，让这个对话接着查或接着做用户交代过的事。只有上面第 1、2 种，或用户的规矩写明了怎么回时才用。', { text: { ...str, description: '发给那个对话的话，像用户自己说的一样；不要写合并、推送、发布、部署、删除这类事' }, ...reason })]),
+      tool('skip', '它提议顺手多做一件事，现在不用做：不回话，只记下它提议了什么。', { offer: { ...str, description: '它提议做什么，一句话，像「把结论整理成评审意见」' }, ...reason }),
       tool('nothing', '它没有留事情给用户：只是汇报做完了，或客套的收尾。', {}),
     ], evidence, async call => {
+      if (call.name === 'skip') {
+        const offer = clip(text(call.input.offer).trim(), 300);
+        if (!offer) throw new LeadError('offer 不能为空：写它提议做什么');
+        this.did(conversation, { action: 'skip', turnId: turn.id, asked: offer, said: '', reason: text(call.input.reason), evidence, undo: '' });
+        return true;
+      }
       if (call.name === 'nothing') {
         // The turn handed a task's result back: the thread already says so (delivered), not a second time as 做完了.
         const handedBack = this.host.tasks?.list().some(task => task.dispatches.some(item => item.conversationId === conversation.id && item.state === 'returned' && Boolean(item.result) && (item.back ?? '') >= turn.createdAt));
@@ -1441,18 +1757,26 @@ export class Lead {
       if (call.name !== 'reply') return false;
       const words = text(call.input.text).trim();
       if (!words) throw new LeadError('text 不能为空');
-      await this.reply(event.key, conversation, turn.id, asked, words, text(call.input.reason), evidence);
+      // What cannot be taken back with another message is never said for the user: the model is told, and hands it over.
+      if (outward(words)) throw new LeadError('这句话里有合并、推送、发布、部署、删除或往外发东西这类回不了头的事，不能替用户回：用 ask_user 交给用户，写上你的倾向');
+      await this.reply(event.key, conversation, turn.id, asked, words, text(call.input.reason), evidence, REPLY_BOUNDARY);
       return true;
     }, card, () => this.host.turns(conversation.id).at(-1)?.id !== turn.id);
   }
 
-  /** Sends 领航's words to a conversation (for the event `origin`, about the turn `about`) and records them as its own. */
-  private async reply(origin: string, conversation: LeadConversation, about: string, asked: string, words: string, why: string, evidence: readonly Evidence[]): Promise<void> {
+  /**
+   * Sends 领航's words to a conversation (for the event `origin`, about the turn `about`) and records them as its own.
+   * `after`: what the conversation gets after them on a line of its own (how far it may go on a reply nobody read first); the record keeps the words alone.
+   */
+  private async reply(origin: string, conversation: LeadConversation, about: string, asked: string, words: string, why: string, evidence: readonly Evidence[], after = ''): Promise<void> {
     await this.carry(origin, 'reply', { conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, turnId: about, said: words }, async key => {
       const before = new Set(this.host.turns(conversation.id).map(turn => turn.id));
-      const turnId = await this.host.send(conversation.id, words);
+      const sent = after ? words + '\n' + after : words;
+      const turnId = await this.host.send(conversation.id, sent);
+      // Queued: the turn that starts with these words is 领航's when it comes.
+      if (!turnId) this.noteSent(conversation.id, sent, '');
       // Into a running turn it shows as a message of that turn; a new turn is 领航's as a whole.
-      this.did(conversation, { action: 'reply', turnId, ...(turnId && before.has(turnId) ? { toolId: 'message' } : {}), asked, said: words, reason: why, evidence, undo: turnId && !before.has(turnId) ? 'stop' : '', intent: key });
+      this.did(conversation, { action: 'reply', turnId, ...(turnId && before.has(turnId) ? { toolId: 'message' } : {}), asked, said: words, ...(after ? { sentAs: sent } : {}), reason: why, evidence, undo: turnId && !before.has(turnId) ? 'stop' : '', intent: key });
     });
   }
 
@@ -1475,7 +1799,24 @@ export class Lead {
       const why = job.reason === 'failed' ? '这件活的回合失败了' + (job.error ? '：' + clip(job.error, 300) : '') : job.reason === 'merge' ? '收下了但没合进去：' + (job.mergeError ?? '')
         : job.reason === 'review' ? '复审了 3 轮还是要改' : job.reason === 'noresult' ? '它什么都没改，也没把结论交回任务'
           : job.reason === 'unheld' ? '它的任务派发已经结束（或任务删了），验收标准不再往任务上记，等你收下或丢弃' : '查了 3 轮，完成标准还没全做到';
-      this.ask(conversation, { ...base, asked: what + '停下了，等你定怎么往下走', why, lean: '', options: [MINE], evidence: [] });
+      const stopped = (reason: string, lean = '', evidence: readonly Evidence[] = [], _question = '', questions: readonly LeadQuestion[] = [], words: CardWords = {}): void => this.ask(conversation, { ...base, asked: what + '停下了，等你定怎么往下走', ...cardWords(words, false), why: reason === why || !reason ? why : why + '（' + reason + '）', lean, evidence, options: [MINE], ...asking(questions) });
+      // Accepted already, and what is in the way may be the conversation's own to clear (changes not committed, a merge it did not run):
+      // it is told to finish once more, once per job; the second time, or when it asks something, the user gets the card.
+      const again = this.items.some(item => item.type === 'did' && item.action === 'accept' && item.conversationId === conversation.id && (item.intent ?? '').startsWith(['j', conversation.id, job.id, 'waiting', 'merge', ''].join(':')));
+      if (job.reason !== 'merge' || again || this.streak(conversation.id) >= REPLY_STREAK) { stopped(why); return; }
+      const evidence: Evidence[] = [];
+      await this.decide(event, conversation, [
+        '对话「' + conversation.name + '」（ID ' + conversation.id + '）里' + what + '已经收下了，但没合进去：' + (job.mergeError ?? '没有说明原因'),
+        '它最后说：', tail(last.answer.trim(), 1500),
+        '挡着的事是它自己能处理的（工作目录里有没提交的改动、它没有执行合并）：用 accept_job 让它处理完再合一次，只会这样催一次。它在问合到哪里、冲突解决不了、或有东西要用户拿主意：ask_user。',
+      ].join('\n'), [tool('accept_job', '让原对话把挡着的事处理完，再合并一次。', reason)], evidence, async call => {
+        if (call.name !== 'accept_job') return false;
+        await this.carry(event.key, 'accept', { conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, turnId: last.id, said: job.title }, async key => {
+          const turnId = await this.host.accept(conversation.id);
+          this.did(conversation, { action: 'accept', turnId, asked: what + '收下了但没合进去：' + clip(job.mergeError ?? '', 300), said: ACCEPT, reason: text(call.input.reason), evidence, undo: 'stop', intent: key });
+        });
+        return true;
+      }, stopped, () => this.host.turns(conversation.id).at(-1)?.id !== last.id);
       return;
     }
     if (job.state === 'waiting') {
@@ -1501,9 +1842,13 @@ export class Lead {
     const size = changes.files.length + ' 个文件，+' + changes.added + ' −' + changes.removed;
     // Nothing changed: there is no merge to ask about, only whether to close its branch.
     const asked = changes.files.length ? what + '做完了（' + size + '），可以合并吗？' : what + '做完了，没有改动，收下只会关掉分支，可以吗？';
-    const card = (why: string, lean = '', evidence: readonly Evidence[] = [], _question = '', questions: readonly LeadQuestion[] = [], words: CardWords = {}): void => this.ask(conversation, { ...base, asked, ...cardWords(words, false), why, lean, evidence, options: [ACCEPT, MINE], ...asking(questions) });
-    const blockers = mergeBlockers(job, criteria, changes);
-    if (blockers.length) { card(blockers.join('；') + '，这次合不合由你定'); return; }
+    const raised = this.read().limits;
+    const limits = Object.hasOwn(raised, conversation.projectId) ? raised[conversation.projectId] as MergeLimits : MERGE_LIMITS;
+    // Held back by its size alone: the card offers to raise this project's limits with the answer.
+    const raise = raisedLimits(job, criteria, changes, limits);
+    const card = (why: string, lean = '', evidence: readonly Evidence[] = [], _question = '', questions: readonly LeadQuestion[] = [], words: CardWords = {}): void => this.ask(conversation, { ...base, asked, ...cardWords(words, false), why, lean, evidence, options: [ACCEPT, MINE], ...asking(questions), ...(raise ? { limits: raise } : {}) });
+    const blockers = mergeBlockers(job, criteria, changes, limits);
+    if (blockers.length) { card(blockers.join('；') + '，这次合不合由你定', raise ? ACCEPT + '。复审通过，验收标准全部做到，没有删文件，只是比门槛大。' : ''); return; }
     const evidence: Evidence[] = [];
     await this.decide(event, conversation, [
       '对话「' + conversation.name + '」（ID ' + conversation.id + '）里' + (job.task ? '为' + what + '在独立分支上做的活' : '那件在独立分支上做的活「' + job.title + '」') + '做完了，等用户收下并合并。',
@@ -1538,6 +1883,8 @@ export class Lead {
     const status = (item: LeadConversation): string => item.attention ? '等批准或回答' : item.status === 'running' || item.status === 'starting' ? '在做' : item.status === 'done' ? '停下了' : item.status === 'failed' ? '失败了' : item.status || '还没开始';
     const recent = this.items.filter(item => item.type !== 'undone' && !BOOKKEEPING.has(item.type)).slice(-30).map(item =>
       item.type === 'user' ? '用户：' + clip(item.text, 500) + (item.attachments?.length ? '（附件：' + item.attachments.join('、') + '）' : '') : item.type === 'lead' ? '你：' + clip(item.text, 500) : item.type === 'note' ? '（' + clip(item.text, 200) + '）'
+        : item.type === 'amended' ? ((did) => did?.type === 'did' ? '用户改口【' + did.conversation + '】：你' + (did.action === 'skip' ? '没接它提议的「' + clip(did.asked, 100) + '」，用户说要做' : '替他回的「' + clip(did.said, 100) + '」不算，他说的是「' + clip(item.text, 200) + '」') + '。这类事以后照用户的来' : '')(this.items.find(entry => entry.id === item.did))
+        : item.type === 'did' && item.action === 'skip' ? '你没接【' + item.conversation + '】提议的事（没回话）：' + clip(item.asked, 200)
         : item.type === 'did' ? '你做了【' + item.conversation + '】' + item.action + '：' + clip(item.said, 200) + (item.attachments?.length ? '（带了附件 ' + item.attachments.join('、') + '）' : '')
           : item.type === 'ask' ? '你问用户【' + item.conversation + '】（卡片 ' + item.id + (!this.open.has(item.id) ? '' : archived.has(item.conversationId) ? '，还没回，但那个对话已归档：不要回它' : '，还没回') + '）：' + clip(item.asked, 300)
             : item.type === 'seen' ? '你看过【' + item.conversation + '】这一轮的回答：没有留事情给用户'
@@ -1545,6 +1892,8 @@ export class Lead {
             : item.type === 'resolved' ? (item.by === 'lead' ? '你按用户的话回了卡片 ' + item.ask + '：' + clip(item.answer, 200) : '用户回了卡片 ' + item.ask + '：' + (item.by === 'user' ? clip(item.answer, 200) : '已在对话里处理')) : '');
     return [
       '## 用户的规矩', ...state.rules.map(rule => '- (' + rule.id + ') ' + rule.text + (rule.fixed ? '【固定】' : '')),
+      ...Object.entries(state.limits).map(([project, limits]) => '- 项目 ' + project + ' 的合并门槛，用户调到了 ' + limits.files + ' 个文件、' + limits.lines + ' 行（别的项目是 ' + MERGE_LIMITS.files + ' 个、' + MERGE_LIMITS.lines + ' 行）'),
+      ...((list) => list.length ? ['', '## 用户最近没照你的建议办的事', '这是用户自己的口味：同类的事，照他定的方向来，不要再往相反的方向建议。', ...list.map(item => '- 【' + item.conversation + '】' + clip(item.asked, 100) + '｜你建议：' + clip(item.lean, 140) + '｜用户说：' + clip(item.said, 140))] : [])(this.overruled()),
       '', '## 所有对话现在的状态', ...(conversations.length ? conversations.map(item =>
         '- ' + item.id + ' 【' + item.projectId + '】' + item.name + ' · ' + status(item) + (item.job ? ' · 做完为止：' + item.job : '') + (state.manual.includes(item.id) ? ' · 用户自己管' : '')) : ['（还没有对话）']),
       '', '## 领航对话最近的记录', ...(recent.length ? recent : ['（还没有）']),
@@ -1899,6 +2248,7 @@ export class Lead {
           await this.carry(origin, 'send', { ...where(target), turnId: '', said }, async key => {
             const before = new Set(this.host.turns(target.id).map(turn => turn.id));
             const turnId = await this.host.send(target.id, said, sent);
+            if (!turnId) this.noteSent(target.id, said, '');
             // Recorded so the thread shows it was passed on; the conversation keeps it as the user's (index()).
             this.did(target, { action: 'send', turnId, ...(turnId && before.has(turnId) ? { toolId: 'message' } : {}), asked: '', said, ...(sent.length ? { attachments: sent } : {}), reason: '', evidence: [], undo: '', intent: key });
           });

@@ -387,10 +387,20 @@ class FakeBackend {
         if (ask['kind'] == 'approval' && answer != '批准' && answer != '拒绝') return _json({'error': '这张卡片只能选「批准」或「拒绝」'}, 409);
         if (ask['kind'] == 'question' && (answers == null || answers.isEmpty)) return _json({'error': '先选一个答案'}, 409);
         if (ask['kind'] != 'approval' && answers == null && answer.trim().isEmpty) return _json({'error': '写点什么再发'}, 409);
-        // Like the backend: the rule is recorded only with 批准 on an approval card that has one, and a note says so.
-        final rule = body['rule'] == true ? ask['rule'] as String? ?? '' : '';
-        if (body['rule'] == true && (ask['kind'] != 'approval' || answer != '批准' || rule.isEmpty)) return _json({'error': '只有批准这个操作的时候，才能把它记成以后直接批的规矩'}, 409);
+        // Like the backend: what the card's tick offers goes only with the answer it belongs to, and a note says so. An approval's rule
+        // with 批准; a job's raised limits with 收下并合并; a finished turn's rule with any answer of the user's but 我去看.
+        final ticked = body['rule'] == true;
+        final limits = ticked && ask['kind'] == 'job' ? ask['limits'] as Map? : null;
+        final rule = ticked && ask['kind'] != 'job' ? ask['rule'] as String? ?? '' : '';
+        if (ticked && ask['kind'] == 'job' && (answer != '收下并合并' || limits == null)) return _json({'error': '只有收下并合并的时候，才能把合并门槛调高'}, 409);
+        if (ticked && ask['kind'] == 'finished' && (rule.isEmpty || answer == '我去看')) return _json({'error': '回答这件事的时候，才能把它记成以后直接这么办的规矩'}, 409);
+        if (ticked && ask['kind'] != 'job' && ask['kind'] != 'finished' && (ask['kind'] != 'approval' || answer != '批准' || rule.isEmpty)) return _json({'error': '只有批准这个操作的时候，才能把它记成以后直接批的规矩'}, 409);
         ask['resolved'] = {'answer': answers == null ? answer : answers.values.join('；'), 'by': 'user', 'at': currentTime().toUtc().toIso8601String(), if (follow) 'follow': true};
+        if (limits != null) {
+          final raised = (lead!['limits'] ??= <Map<String, dynamic>>[]) as List;
+          raised.add(<String, dynamic>{'projectId': ask['projectId'], 'files': limits['files'], 'lines': limits['lines']});
+          leadItems.add({'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'note', 'text': '项目 ${ask['projectId']} 的合并门槛调到了 ${limits['files']} 个文件、${limits['lines']} 行'});
+        }
         if (rule.isNotEmpty) {
           (lead!['rules'] as List).add({'id': _id(), 'text': rule});
           leadItems.add({'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'note', 'text': '记下了一条规矩：$rule'});
@@ -518,6 +528,31 @@ class FakeBackend {
         }
         _touch();
         return _json({'dismissed': true});
+      // 改口, like the backend: once, on a line that says it can (`amend`); a reply needs the user's words.
+      case ('POST', ['lead', 'amend', final id]) when lead != null:
+        final did = leadItems.where((item) => item['id'] == id && item['type'] == 'did').firstOrNull;
+        if (did == null || did['amend'] != true) return _json({'error': '这一条改不了口'}, 409);
+        final words = (body['text'] as String? ?? '').trim();
+        if (did['action'] == 'reply' && words.isEmpty) return _json({'error': '写上你本来想说的'}, 409);
+        did..remove('amend')..['amended'] = words.isEmpty ? '还是要做' : words..['undo'] = '';
+        _touch();
+        return _json({'accepted': true});
+      // 这几件都按建议办, like the backend: each card marked `advised` is answered; the rest are said to be left.
+      case ('POST', ['lead', 'follow']) when lead != null:
+        final done = <String>[], left = <Map<String, dynamic>>[];
+        for (final id in (body['ids'] as List? ?? const []).cast<String>()) {
+          final ask = leadItems.where((item) => item['id'] == id && item['type'] == 'ask' && item['resolved'] == null).firstOrNull;
+          if (ask == null || ask['advised'] != true) { left.add({'id': id, 'error': ask == null ? '这张卡片已经处理过了' : '这张卡片没有可以直接照办的建议'}); continue; }
+          final given = (ask['options'] as List? ?? const []).cast<String>().where((option) => option != '我去看').toList();
+          ask['resolved'] = {'answer': given.isEmpty ? ask['lean'] : given.first, 'by': 'user', 'at': currentTime().toUtc().toIso8601String(), if (given.isEmpty) 'follow': true};
+          done.add(id);
+        }
+        _touch();
+        return _json({'done': done, 'left': left});
+      case ('DELETE', ['lead', 'limits', final project]) when lead != null:
+        (lead!['limits'] as List?)?.removeWhere((item) => (item as Map)['projectId'] == Uri.decodeComponent(project));
+        _touch();
+        return _json(lead!);
       case ('POST', ['lead', 'undo', final id]) when lead != null:
         final did = leadItems.where((item) => item['id'] == id && item['type'] == 'did').firstOrNull;
         if (did == null || did['undo'] != 'stop' || did['undone'] == true) return _json({'error': '这一轮已经结束了，撤不回了'}, 409);

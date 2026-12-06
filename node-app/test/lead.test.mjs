@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { answerOnly, chooseAccount, dangerous, deliveredSummary, mergeBlockers, mustAsk, pickAccount, refused, turnFiles, workMode } from '../dist/lead.js';
+import { answerOnly, chooseAccount, dangerous, deliveredSummary, mergeBlockers, mustAsk, pickAccount, raisedLimits, refused, REPLY_BOUNDARY, turnFiles, workMode } from '../dist/lead.js';
 import { asChecked, checkOnly } from '../dist/lead-commands.js';
 import { openaiApi, run } from '../dist/lead-engine.js';
 import { LeadRuns } from '../dist/lead-runs.js';
@@ -325,6 +325,22 @@ test('a job is 领航\'s to accept only when reviewed, complete, small and delet
   assert.equal(mergeBlockers({ review: { account: 'b', verdict: 'pass', turnId: 't' } }, done, big).length, 3);
 });
 
+test('a job held back by its size alone may raise the project\'s limits: to the first step that holds it, never past the last', () => {
+  const pass = { review: { verdict: 'pass' } }; const done = [{ text: 'a', state: 'done' }];
+  const sized = (files, lines, status = 'modified') => ({ files: Array.from({ length: files }, (_, index) => ({ path: 'f' + index, status, added: 0, removed: 0 })), added: lines, removed: 0 });
+  assert.equal(raisedLimits(pass, done, sized(3, 100)), undefined, 'within the limits: nothing to raise');
+  assert.deepEqual(raisedLimits(pass, done, sized(13, 556)), { files: 20, lines: 800 });
+  assert.deepEqual(raisedLimits(pass, done, sized(5, 900)), { files: 40, lines: 1600 }, 'the first step that holds both numbers');
+  assert.equal(raisedLimits(pass, done, sized(60, 100)), undefined, 'past the last step the user decides each time');
+  // Anything else in the way, and the size is not what the card is about.
+  assert.equal(raisedLimits({ review: { verdict: 'unclear' } }, done, sized(13, 556)), undefined);
+  assert.equal(raisedLimits(pass, [{ text: 'a', state: 'ask' }], sized(13, 556)), undefined);
+  assert.equal(raisedLimits(pass, done, sized(13, 556, 'deleted')), undefined);
+  // Raised once already: the next step, and the job is 领航's when it fits.
+  assert.deepEqual(mergeBlockers(pass, done, sized(13, 556), { files: 20, lines: 800 }), []);
+  assert.deepEqual(raisedLimits(pass, done, sized(30, 700), { files: 20, lines: 800 }), { files: 40, lines: 1600 });
+});
+
 test('a turn\'s files: what the user attached, with its message or while it ran, and what its AI sent outside code', () => {
   const up = name => '/workspace/.coderfleet-uploads/0123456789abcdef-' + name;
   assert.deepEqual(turnFiles({
@@ -354,17 +370,18 @@ test('new work goes to the project\'s usual account unless it is nearly used up'
 
 test('a phone may read and answer 领航 and pick its model, not switch it on or off or manage models', () => {
   for (const [method, path] of [['GET', 'lead'], ['GET', 'lead/changes'], ['POST', 'lead/messages'], ['POST', 'lead/stop'], ['POST', 'lead/uploads'], ['GET', 'lead/uploads/0123456789abcdef-a.png'],
-    ['POST', 'lead/asks/abc123'], ['POST', 'lead/undo/abc123'], ['POST', 'lead/dismiss'], ['PUT', 'conversations/abc/lead'], ['PUT', 'lead/model']])
+    ['POST', 'lead/asks/abc123'], ['POST', 'lead/undo/abc123'], ['POST', 'lead/amend/abc123'], ['POST', 'lead/follow'], ['DELETE', 'lead/limits/my-app'], ['POST', 'lead/dismiss'], ['PUT', 'conversations/abc/lead'], ['PUT', 'lead/model']])
     assert.equal(deviceAllowed(method, path), true, method + ' ' + path);
   assert.equal(deviceAllowed('PUT', 'lead/settings'), false);
   for (const [method, path] of [['GET', 'models'], ['POST', 'models'], ['PUT', 'models/a'], ['DELETE', 'models/a'], ['PUT', 'model-uses']]) assert.equal(deviceAllowed(method, path), false, method + ' ' + path);
 });
 
 // A turn that ends is read by the model; `finished`: the test's script answers that too, otherwise nothing was left to the user.
-const setup = async (script, { finished = false, accounts = 'NAME=claude-a TYPE=claude\n', projects = project => `NAME=app ACCOUNT=claude-a PATH=${project}\n`, ...options } = {}) => {
+// `own`: for how long a finished turn the user sent is theirs alone (lead.ts OWN_TURN_MS); 0, as most tests want it.
+const setup = async (script, { finished = false, own = 0, accounts = 'NAME=claude-a TYPE=claude\n', projects = project => `NAME=app ACCOUNT=claude-a PATH=${project}\n`, ...options } = {}) => {
   const llm = await systemModel((prompt, results, body) => !finished && /这一轮结束了/.test(prompt.split('## 现在要你处理的事\n')[1] ?? '') ? [['nothing', {}]] : script(prompt, results, body), options);
   const env = await environment({
-    accounts, projects,
+    accounts, projects, ownTurnMs: own,
     containers: { 'claude-app': 'running' }, bins: { claude: fakeClaude },
   });
   writeFileSync(join(env.workspace, 'models.conf'), 'NAME=m  MODEL=m  API_KEY=sk-ant-test-secret-000  BASE_URL=http://127.0.0.1:' + llm.port + '\n');
@@ -496,7 +513,7 @@ test('what 领航 cannot settle becomes a card, and the user\'s answer goes back
 
 test('a card keeps 领航\'s plain words and its rule; 这类以后直接批 records the rule only with the approval; 按建议办 sends 领航\'s view as the user\'s answer', { timeout: 120_000 }, async () => {
   const { env, talk, items, close } = await setup(prompt => /这一轮结束了/.test(event(prompt))
-    ? [['ask_user', { question: '要不要把结论整理成评审意见', lean: '先不整理，现在没人等着看', title: '审查做完了，问要不要整理成评审意见', rule: '不是批准的事，不该留' }]]
+    ? [['ask_user', { question: '要不要把结论整理成评审意见', lean: '先不整理，现在没人等着看', title: '审查做完了，问要不要整理成评审意见', rule: '审查做完后的评审意见：没人等着看就先不整理' }]]
     : [['ask_user', { question: '要装依赖，规矩里没写', lean: '批准，只装开发依赖', title: '要给项目装依赖', rule: 'app 项目里装开发依赖，直接批' }]], { finished: true });
   try {
     await env.put('lead/settings', { enabled: true });
@@ -517,12 +534,13 @@ test('a card keeps 领航\'s plain words and its rule; 这类以后直接批 rec
     assert.deepEqual(await rules(), [...before, 'app 项目里装开发依赖，直接批']);
     assert.deepEqual((await items('note')).map(note => note.text), ['记下了一条规矩：app 项目里装开发依赖，直接批']);
     assert.deepEqual((await items('ask'))[0].resolved.answer, '批准');
-    // The turn that ended leaves something to the user: a card in 领航's words, with no rule (nothing to approve).
+    // The turn that ended leaves something to the user: a card in 领航's words. Its rule (how the user settles this kind of thing) goes with an answer of theirs, not with 我去看.
     const [, finished] = await until(() => items('ask'), value => value.length === 2, 'finished card');
     assert.equal(finished.kind, 'finished');
     assert.equal(finished.title, '审查做完了，问要不要整理成评审意见');
-    assert.equal(finished.rule, undefined);
+    assert.equal(finished.rule, '审查做完后的评审意见：没人等着看就先不整理');
     assert.equal((await env.post('lead/asks/' + finished.id, { answer: '我去看', rule: true })).status, 409);
+    assert.deepEqual(await rules(), [...before, 'app 项目里装开发依赖，直接批']);
     // 按建议办: the conversation is told 领航's view as the user's answer, and the card says so.
     const approved = (await lastTurn(env, conversation)).id;
     assert.deepEqual((await env.post('lead/asks/' + finished.id, { follow: true })).body, { accepted: true });
@@ -948,6 +966,32 @@ test('领航 opens new work as a task with a 打法, which decides whether it ge
   } finally { await env.close(); await llm.close(); }
 });
 
+test('on the real backend a turn the user typed is theirs for a while (你在聊, no model, no card); the card after it answered with 这几件都按建议办 is not theirs; the new routes refuse what they cannot do', { timeout: 120_000 }, async () => {
+  const { llm, env, talk, items, close } = await setup(prompt => /这一轮结束了/.test(event(prompt)) ? [['ask_user', { question: '要不要接着做', lean: '接着做' }]] : '好', { finished: true, own: 2500 });
+  try {
+    await env.put('lead/settings', { enabled: true });
+    const conversation = await talk('要的话我就做');
+    await until(() => lastTurn(env, conversation), value => value.status === 'done', 'the user\'s turn');
+    const row = async () => (await env.get('lead')).body.watching.find(item => item.id === conversation);
+    assert.deepEqual([(await row()).status, (await row()).note], ['chatting', '你在聊 · 1 分钟没回我再接']);
+    assert.equal(llm.requests.length, 0);
+    assert.equal((await env.get('conversations')).body.find(item => item.id === conversation).attention, false, 'nothing waits for the user yet');
+    // Quiet for the while: taken up as any finished turn.
+    const [ask] = await until(() => items('ask'), value => value.length === 1, 'the card after the wait', 300);
+    assert.equal(ask.advised, true);
+    const before = (await lastTurn(env, conversation)).id;
+    const followed = await env.post('lead/follow', { ids: [ask.id, 'nope'] });
+    assert.deepEqual(followed.body, { done: [ask.id], left: [{ id: 'nope', error: '这张卡片已经处理过了' }] });
+    const next = await until(() => lastTurn(env, conversation), value => value.id !== before && value.status === 'done', 'the turn the answer started');
+    assert.equal(next.prompt, '按这个建议办：接着做');
+    // That turn came from 领航's page: read at once, no 你在聊.
+    await until(() => llm.requests.length, value => value === 2, 'the answer read at once', 100);
+    assert.notEqual((await row())?.status, 'chatting');
+    assert.equal((await env.post('lead/amend/nope', { text: 'x' })).status, 409);
+    assert.equal((await env.delete('lead/limits/app')).status, 409);
+  } finally { await close(); }
+});
+
 test('领航 reads every answer a turn ends on, and replies a few times in a row at most', { timeout: 120_000 }, async () => {
   let replies = 0;
   let read = 0;
@@ -976,7 +1020,8 @@ test('领航 reads every answer a turn ends on, and replies a few times in a row
     assert.deepEqual(waiting.watching.map(item => [item.id, item.projectId, item.status, item.note]), [[conversation, 'app', 'waiting', '等你 · 它还在等']], 'the row says what the card asks, as the sidebar does');
     assert.equal(waiting.rest, 0);
     const turns = (await env.get('conversations/' + conversation + '/turns')).body;
-    assert.deepEqual(turns.map(turn => turn.prompt), ['要的话我就做', '第1次：要的话我就接着做', '第2次：要的话我就接着做', '第3次：要的话我就接着做']);
+    // Each reply reaches the conversation with how far it may go on it; the record keeps 领航's words alone.
+    assert.deepEqual(turns.map(turn => turn.prompt), ['要的话我就做', ...[1, 2, 3].map(n => '第' + n + '次：要的话我就接着做\n' + REPLY_BOUNDARY)]);
     assert.deepEqual(turns.map(turn => turn.lead?.prompt ?? false), [false, true, true, true]);
     const dids = await items('did');
     assert.deepEqual(dids.map(item => item.action), ['reply', 'reply', 'reply']);
