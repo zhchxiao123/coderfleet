@@ -24,10 +24,29 @@ export function terminalSize(cols: number, rows: number): [number, number] {
 }
 
 /**
- * What a session's command noted about itself inside its container (see Terminals.wrap): the name of its
- * pseudo-terminal, and under it the process number of the `script` that holds the terminal's other end.
+ * What a session's command noted about itself inside its container (see Terminals.wrap), a line each: the name of
+ * its pseudo-terminal, the process number of the `script` that holds the terminal's other end, and its own (the
+ * shell's, which leads the terminal's session).
  */
 const ttyFile = (id: string): string => '/tmp/.coderfleet-terminal-' + id;
+
+/**
+ * Run in the container to end a session (FILE: its note), as closing a terminal window does: the program in front
+ * is hung up, then the shell, which hangs up its own jobs and leaves; the terminal's holder collects it and leaves
+ * too. Up to two seconds are given for that, then what is still there is killed.
+ */
+const HANG_UP = [
+  '{ read tty; read holder; read shell; } < FILE || exit 1',
+  // The process group in front on the terminal: the sixth field after the name in the shell's /proc entry.
+  'front=; { read -r line < "/proc/$shell/stat"; } 2>/dev/null && { set -- ${line##*) }; front=$6; }',
+  'case "$front" in ""|0|-*|"$shell") front=;; esac',
+  '[ -n "$front" ] && { kill -HUP -- "-$front"; kill -CONT -- "-$front"; sleep 0.2; } 2>/dev/null',
+  'kill -HUP "$shell" 2>/dev/null; kill -CONT "$shell" 2>/dev/null',
+  'n=0; while kill -0 "$holder" 2>/dev/null && [ $n -lt 20 ]; do sleep 0.1; n=$((n+1)); done',
+  '[ -n "$front" ] && kill -KILL -- "-$front" 2>/dev/null',
+  'kill -KILL "$shell" 2>/dev/null; kill -KILL "$holder" 2>/dev/null',
+  'exit 0',
+].join('\n');
 
 export interface TerminalChunk { readonly data: string; readonly offset: number; readonly exited: boolean; readonly exitCode: number | null; readonly title: string }
 
@@ -90,16 +109,15 @@ class Session {
   }
 
   /**
-   * Ends the session as closing a terminal window does: the pseudo-terminal is hung up (the `script` holding it is
-   * killed in the container), so the kernel tells the shell and what runs in front of it, and the shell its jobs.
-   * Typing "end of input" alone would wait for a program running in front and leave the shell's jobs behind.
+   * Ends the session as closing a terminal window does (HANG_UP): a program running in front (vim, a build) and the
+   * shell's background jobs stop with it. Typing "end of input" alone would wait for the program in front and leave
+   * the jobs behind.
    */
   public close(): void {
     if (this.exited) return;
     const input = (): void => { if (!this.exited) this.child.stdin.end(); };
-    void run(this.dockerPath, ['exec', this.container, 'sh', '-c', '{ read tty; read holder; } < ' + ttyFile(this.id) + ' && kill -KILL "$holder"'],
-      { timeout: 10_000 }).then(() => undefined, input);
-    setTimeout(() => { input(); if (!this.exited) this.child.kill('SIGKILL'); }, 3_000).unref();
+    void run(this.dockerPath, ['exec', this.container, 'sh', '-c', HANG_UP.replace('FILE', ttyFile(this.id))], { timeout: 10_000 }).then(() => undefined, input);
+    setTimeout(() => { input(); if (!this.exited) this.child.kill('SIGKILL'); }, 5_000).unref();
   }
 
   /**
@@ -152,7 +170,7 @@ export class Terminals {
   /** The command under a pseudo-terminal of that size, which notes its own name for Session.resize. */
   private static wrap(id: string, command: string[], cols: number, rows: number): string[] {
     const [width, height] = terminalSize(cols, rows);
-    const size = 'stty cols ' + width + ' rows ' + height + ' 2>/dev/null; { tty; echo $PPID; } > ' + ttyFile(id) + ' 2>/dev/null; ';
+    const size = 'stty cols ' + width + ' rows ' + height + ' 2>/dev/null; { tty; echo $PPID; echo $$; } > ' + ttyFile(id) + ' 2>/dev/null; ';
     return ['env', 'TERM=xterm-256color', 'script', '-qfec', size + 'exec ' + command.map(quote).join(' '), '/dev/null'];
   }
 

@@ -1173,7 +1173,7 @@
           try { await CF.api('POST', 'conversations/' + current.conversationId + '/title'); CF.toast('正在生成标题…'); }
           catch (error) { CF.fail(error); }
         } } : null,
-        { label: '打开项目终端', icon: 'terminal', run: () => CF.projects.terminal(projectId) },
+        projectId ? { label: '打开项目终端', icon: 'terminal', run: () => CF.projects.terminal(projectId) } : null,
         { label: '查看项目', icon: 'folder', run: () => CF.app.go({ name: 'projects' }) },
       ].filter(Boolean)) } }, CF.icon('more', 16));
 
@@ -1220,7 +1220,9 @@
         await CF.api('PUT', 'conversations/' + current.conversationId + '/lead', { follow: !record?.lead });
         await CF.app.refreshConversations();
       }) } });
-      const topbar = h('div.topbar', title, meta, h('div.spacer'), followButton, jobButton, projectId ? filesButton : null, more);
+      // The project's shell, in the panel under the page: it belongs to the project, so it stays through its conversations.
+      CF.dock.enter(projectId || '');
+      const topbar = h('div.topbar', title, meta, h('div.spacer'), followButton, jobButton, projectId ? CF.dock.button(projectId) : null, projectId ? filesButton : null, more);
       // The title row sits in the window bar, above the sidebar and the page.
       CF.app.setBar(topbar);
       container.replaceChildren(chatRow);

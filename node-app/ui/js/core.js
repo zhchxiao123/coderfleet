@@ -981,52 +981,6 @@
   };
   /** Today's date line (projects page). */
   CF.today = () => new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long', timeZone: CF.timeZone.current() });
-
-  /** Interactive terminal sheet bound to a backend terminal session. */
-  CF.openTerminal = async (title, subtitle, start) => {
-    const host = h('div.terminal-host');
-    let closed = false;
-    let terminalId = '';
-    const sheet = CF.sheet({
-      title, subtitle, wide: true,
-      onClose: () => { closed = true; if (terminalId) void CF.api('DELETE', 'terminals/' + terminalId).catch(() => undefined); },
-    }, () => host);
-    sheet.foot(h('button.btn', { on: { click: () => sheet.close() } }, '完成'));
-    const term = new window.Terminal({
-      fontFamily: 'ui-monospace, "SF Mono", Menlo, monospace', fontSize: 12.5, lineHeight: 1.15, cursorBlink: true,
-      theme: { background: '#0f1115', foreground: '#dfe4ee', cursor: '#dfe4ee', selectionBackground: 'rgba(141,160,255,0.35)' },
-    });
-    term.open(host);
-    // Size the grid from a measured character cell so the terminal fills its frame.
-    const probe = h('span', { style: 'position:absolute;visibility:hidden;white-space:pre;font:12.5px/1.15 ui-monospace,"SF Mono",Menlo,monospace' }, 'W'.repeat(50));
-    host.append(probe);
-    const cell = { width: probe.getBoundingClientRect().width / 50, height: probe.getBoundingClientRect().height };
-    probe.remove();
-    const style = getComputedStyle(host);
-    const innerWidth = host.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 12;
-    const innerHeight = host.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-    const cols = Math.max(40, Math.floor(innerWidth / cell.width));
-    const rows = Math.max(10, Math.floor(innerHeight / Math.ceil(cell.height)));
-    term.resize(cols, rows);
-    term.focus();
-    try { terminalId = (await start(cols, rows)).terminalId; }
-    catch (error) { sheet.error(error); return; }
-    const encoder = new TextEncoder();
-    const toBase64 = bytes => btoa(String.fromCharCode(...bytes));
-    let pending = Promise.resolve();
-    term.onData(data => {
-      pending = pending.then(() => CF.api('POST', 'terminals/' + terminalId + '/input', { data: toBase64(encoder.encode(data)) })).catch(() => undefined);
-    });
-    let offset = 0;
-    while (!closed) {
-      let chunk;
-      try { chunk = await CF.get('terminals/' + terminalId + '?offset=' + offset + '&wait=12000'); }
-      catch (error) { if (!closed) sheet.error(error); return; }
-      if (chunk.data) term.write(Uint8Array.from(atob(chunk.data), c => c.charCodeAt(0)));
-      offset = chunk.offset;
-      if (chunk.exited) { term.write('\r\n\x1b[2m[已结束]\x1b[0m\r\n'); return; }
-    }
-  };
 })();
 
 (() => {

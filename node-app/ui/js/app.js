@@ -50,6 +50,8 @@
 
     go(view, fromTrail = false) {
       if (CF.state.view.name === 'chat' && view.name !== 'chat') CF.chat.stop();
+      // Off the conversation pages the terminal panel folds away; its shells run on.
+      if (view.name !== 'chat') CF.dock.leave();
       if (!fromTrail && JSON.stringify(trail[trailAt]) !== JSON.stringify(view)) {
         trail.splice(trailAt + 1, Infinity, view);
         if (trail.length > 50) trail.shift();
@@ -63,6 +65,7 @@
 
     renderCurrent() {
       renderSidebar();
+      CF.dock.sync();
       if (['projects', 'accounts'].includes(CF.state.view.name)) renderMain();
       else if (CF.state.view.name === 'chat') CF.chat.sync();
     },
@@ -117,6 +120,7 @@
 
   async function connect(id) {
     CF.chat.stop();
+    CF.dock.reset();
     CF.state.backendId = id;
     CF.state.connected = false;
     localStorage.setItem('cf.backend', id);
@@ -155,6 +159,7 @@
       renderSidebar();
       return;
     }
+    CF.dock.restore();
     const saved = restore();
     const valid = saved && (saved.name !== 'chat'
       || CF.state.conversations.some(item => item.id === saved.conversationId)

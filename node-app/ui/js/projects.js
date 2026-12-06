@@ -42,11 +42,8 @@
       if (operation) await track(id, '启动', operation);
     },
 
-    terminal(id) {
-      const project = CF.state.projects.find(item => item.id === id);
-      void CF.openTerminal((project?.name || id) + ' · 终端', '容器里的 /workspace 就是项目目录。', (cols, rows) =>
-        CF.api('POST', 'projects/' + id + '/terminal', { cols, rows }));
-    },
+    /** The project's shell, in the panel under the page (terminal.js). */
+    terminal(id) { CF.dock.show(id, { start: true }); },
 
     /**
      * The accounts of one project, as a checklist: one of each type, all with the same proxy
