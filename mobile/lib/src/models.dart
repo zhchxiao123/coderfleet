@@ -537,3 +537,59 @@ class LeadView {
 List<T> parseList<T>(Object? value, T Function(Map<String, dynamic>) parse) => _maps(value).map(parse).toList();
 Map<String, dynamic> asMap(Object? value) => _map(value);
 
+/// `candidate` is a later version than `current`, part by part as numbers (0.5.10 is later than 0.5.9); a version
+/// that cannot be read is never later. The backend's rule (node-app/src/updates.ts `newer`), on the same cases.
+bool newerVersion(String candidate, String current) {
+  List<int>? numbers(String version) {
+    final match = RegExp(r'^(?:app-)?v?(\d+(?:\.\d+)*)(?:[+-].*)?$').firstMatch(version.trim());
+    return match?.group(1)!.split('.').map(int.parse).toList();
+  }
+  final left = numbers(candidate), right = numbers(current);
+  if (left == null || right == null) return false;
+  for (var index = 0; index < left.length || index < right.length; index++) {
+    final difference = (index < left.length ? left[index] : 0) - (index < right.length ? right[index] : 0);
+    if (difference != 0) return difference > 0;
+  }
+  return false;
+}
+
+/// 检查新版本, as the backend answers (`GET updates`): its own version, the latest released one, and that release's
+/// page and files. `enabled` false: the check is switched off on the computer, and nothing is said here either.
+class Updates {
+  Updates({required this.current, required this.latest, required this.available, required this.page, required this.assets, required this.enabled});
+  factory Updates.fromJson(Map<String, dynamic> json) => Updates(
+        current: _text(json['current']), latest: _text(json['latest']), available: json['available'] == true, page: _text(json['page']),
+        assets: {for (final asset in _maps(json['assets'])) _text(asset['name']): _text(asset['url'])}, enabled: json['enabled'] == true);
+  final String current, latest, page;
+  final bool available, enabled;
+  /// File name → where it downloads from.
+  final Map<String, String> assets;
+}
+
+/// What the conversation list says about versions: `text`, and where its button goes (none on an iPhone, which
+/// updates in TestFlight, or when the computer is the one to update). `key` tells one notice from the next, so that
+/// closing one does not hide a later one.
+class UpdateNotice {
+  UpdateNotice(this.key, this.text, {this.action = '', this.url = ''});
+  final String key, text, action, url;
+}
+
+/// The notice for this phone (`app`, its own version) and what the computer's backend knows; null when there is
+/// nothing to say. A phone and a computer on different versions come first (things may be missing on one of them),
+/// then a newer release than both.
+UpdateNotice? updateNotice(String app, Updates? updates, {required bool ios}) {
+  if (updates == null || !updates.enabled) return null;
+  // The phone's own installer of the latest release; the release's page when it has none.
+  String download() => updates.assets.entries.where((asset) => asset.key.endsWith('.apk')).map((asset) => asset.value).firstOrNull ?? updates.page;
+  UpdateNotice phone(String key, String text) => ios
+      ? UpdateNotice(key, '$text 请在 TestFlight 里更新。')
+      : UpdateNotice(key, text, action: download().isEmpty ? '' : '下载', url: download());
+  if (newerVersion(updates.current, app)) {
+    // The file on offer is the latest release's: named only when that is the computer's version, or later.
+    return phone('phone:${updates.current}', '手机 App 是 $app，电脑上是 ${updates.current}：手机该更新了。');
+  }
+  if (newerVersion(app, updates.current)) return UpdateNotice('computer:$app', '电脑上的 CoderFleet 是 ${updates.current}，比手机 App（$app）旧：请在电脑上更新。');
+  if (updates.available) return phone('new:${updates.latest}', '有新版本 ${updates.latest}，电脑和手机都可以更新。');
+  return null;
+}
+

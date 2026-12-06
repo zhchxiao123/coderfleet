@@ -1,0 +1,19 @@
+{
+ "note": "candidate, current, whether candidate is the later version. One list for the backend's rule (node-app/src/updates.ts newer) and the phone's (mobile/lib/src/models.dart newerVersion).",
+ "cases": [
+  ["0.5.10", "0.5.9", true],
+  ["0.5.9", "0.5.10", false],
+  ["0.6.0", "0.5.99", true],
+  ["1.0", "0.9.9", true],
+  ["1.0.0", "1.0", false],
+  ["0.5.1", "0.5.1", false],
+  ["app-v0.5.2", "0.5.1+686", true],
+  ["0.5.1+700", "0.5.1+686", false],
+  ["v0.5.1", "0.5.1", false],
+  ["", "0.5.1", false],
+  ["latest", "0.5.1", false],
+  ["app-v", "0.5.1", false],
+  ["0.5.x", "0.5.1", false],
+  ["0.5.2", "dev", false]
+ ]
+}

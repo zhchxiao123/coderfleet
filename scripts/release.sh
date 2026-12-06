@@ -30,8 +30,11 @@ previous=$(sed -n 's/^version: *[^+]*+\([0-9]*\).*/\1/p' mobile/pubspec.yaml)
 
 (cd node-app && npm version "$version" --no-git-tag-version --allow-same-version >/dev/null)
 sed -i.bak "s/^version: .*/version: $version+$build/" mobile/pubspec.yaml && rm mobile/pubspec.yaml.bak
+# The phone App reads its own version from this constant (it tells the user when the phone and the computer differ).
+sed -i.bak "s/^const appVersion = .*/const appVersion = '$version';/" mobile/lib/src/version.dart && rm mobile/lib/src/version.dart.bak
+grep -q "^const appVersion = '$version';" mobile/lib/src/version.dart || fail "mobile/lib/src/version.dart did not take the version"
 
-git add node-app/package.json node-app/package-lock.json mobile/pubspec.yaml
+git add node-app/package.json node-app/package-lock.json mobile/pubspec.yaml mobile/lib/src/version.dart
 git commit -q -m "chore: release App $version"
 git tag "$tag"
 echo "Committed and tagged $tag ($current → $version, build $build)."

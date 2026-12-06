@@ -9,6 +9,8 @@ import 'dart:async';
 // flutter_markdown_plus builds on this library; one Material keeps one theme.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../backend.dart';
 import '../models.dart';
@@ -20,6 +22,7 @@ import 'lead_screen.dart';
 import 'tasks_screen.dart';
 import 'theme.dart';
 import '../clock.dart';
+import '../version.dart';
 
 class ConversationsScreen extends StatefulWidget {
   const ConversationsScreen({super.key, required this.state, this.feedWait = const Duration(seconds: 25), this.notifier});
@@ -359,7 +362,10 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                     : const Center(child: CircularProgressIndicator.adaptive());
               }
               final list = current.conversations;
+              final notice = updateNotice(appVersion, current.updates, ios: defaultTargetPlatform == TargetPlatform.iOS);
               return Column(children: [
+                if (notice != null && !current.closedNotices.contains(notice.key))
+                  _UpdateBar(notice: notice, onClose: () => current.closeNotice(notice.key)),
                 if (current.error != null)
                   Container(width: double.infinity, color: palette.amber.withValues(alpha: 0.12), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                       child: Text('连接中断，正在重连…', style: TextStyle(color: palette.amber, fontSize: 13))),
@@ -593,3 +599,27 @@ class _HitRow extends StatelessWidget {
     ));
   }
 }
+
+/// 检查新版本 on the phone: one line above the conversations, with where to get it (when there is somewhere) and a
+/// way to close it. It never covers the list or asks to be answered.
+class _UpdateBar extends StatelessWidget {
+  const _UpdateBar({required this.notice, required this.onClose});
+  final UpdateNotice notice;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final uri = Uri.tryParse(notice.url);
+    return Container(
+      width: double.infinity, color: palette.accent.withValues(alpha: 0.10), padding: const EdgeInsets.only(left: 16, right: 4),
+      child: Row(children: [
+        Expanded(child: Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: Text(notice.text, style: TextStyle(color: palette.text, fontSize: 13)))),
+        if (notice.action.isNotEmpty && uri != null && uri.isScheme('https'))
+          TextButton(onPressed: () => launchUrl(uri, mode: LaunchMode.externalApplication).ignore(), child: Text(notice.action)),
+        IconButton(icon: const Icon(Icons.close, size: 18), tooltip: '知道了', visualDensity: VisualDensity.compact, onPressed: onClose),
+      ]),
+    );
+  }
+}
+

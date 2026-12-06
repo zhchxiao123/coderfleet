@@ -23,17 +23,10 @@ async function releaseList() {
 const after = (part, by = 1) => VERSION.split('.').map((value, index) => index === part ? Number(value) + by : index > part ? 0 : value).join('.');
 
 test('a later version is told from an earlier one part by part, as numbers', () => {
-  assert.equal(newer('0.5.10', '0.5.9'), true);
-  assert.equal(newer('0.5.9', '0.5.10'), false);
-  assert.equal(newer('0.6.0', '0.5.99'), true);
-  assert.equal(newer('1.0', '0.9.9'), true);
-  assert.equal(newer('0.5.1', '0.5.1'), false);
-  // As tags and build numbers write them.
-  assert.equal(newer('app-v0.5.2', '0.5.1+686'), true);
-  assert.equal(newer('v0.5.1', '0.5.1'), false);
-  // What cannot be read as a version is never later.
-  for (const odd of ['', 'latest', 'app-v', '0.5.x']) assert.equal(newer(odd, '0.5.1'), false, odd);
-  assert.equal(newer('0.5.2', 'dev'), false);
+  // The phone tells versions apart by the same cases (mobile/test/updates_test.dart).
+  const { cases } = JSON.parse(readFileSync(new URL('../../mobile/test/fixtures/version_cases.json', import.meta.url), 'utf8'));
+  assert.ok(cases.length > 10);
+  for (const [candidate, current, later] of cases) assert.equal(newer(candidate, current), later, candidate + ' after ' + current);
 });
 
 test('the latest release is read from the list; one that cannot be read announces nothing and breaks nothing', async () => {

@@ -165,6 +165,12 @@ class BackendClient {
     return data;
   }
 
+  /// 检查新版本: what the computer's backend knows of the latest release; null from a backend too old to say.
+  Future<Updates?> updates() async {
+    try { return Updates.fromJson(asMap(await _call('GET', 'updates'))); }
+    on BackendError catch (error) { if (error.status == 404 || error.status == 403) return null; rethrow; }
+  }
+
   /// The workspace's time zone ('' when the backend names none it knows, or is too old to say).
   Future<String> timeZone() async {
     try { return asMap(await _call('GET', 'time-zone'))['zone'] as String? ?? ''; }

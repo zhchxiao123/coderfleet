@@ -26,6 +26,8 @@ class FakeBackend {
 
   /// The workspace's time zone the backend reports ('' = none: the phone's own).
   String timeZone = '';
+  /// 检查新版本 as the backend answers it; null: a backend too old to have it.
+  Map<String, dynamic>? updates;
   /// The agent's guess at the next message, given with every turn that finishes ('' = none).
   String suggestion = '';
   /// Slash commands the backend lists for every project's account.
@@ -222,6 +224,8 @@ class FakeBackend {
         return _json({'service': 'coderfleet-node', 'version': 1});
       case ('GET', ['device']):
         return _json({'id': 'd1', 'name': 'iPhone'});
+      case ('GET', ['updates']):
+        return updates == null ? _json({'error': 'Not found'}, 404) : _json(updates!);
       case ('GET', ['time-zone']):
         return _json({'zone': timeZone, 'system': timeZone, 'chosen': ''});
       case ('GET', ['projects']):
