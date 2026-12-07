@@ -1012,11 +1012,23 @@
 
   function rulesSheet() {
     const state = view();
-    const sheet = CF.sheet({ title: '领航的规矩', subtitle: '它只做决定：改代码、提交、合并都是各个对话自己动手。想改规矩，直接跟它说。想管理从纠正中记下的经验，发送「查看经验」。' }, () =>
-      h('ul.lead-rules', state.rules.map(rule => h('li', rule.text, rule.fixed ? h('em', '固定，改不了') : null)),
-        // Merge limits raised on a job's card, per project; 改回默认 puts one back.
-        (state.limits ?? []).map(item => h('li.limit', '项目 ' + item.projectId + ' 的合并门槛：' + item.files + ' 个文件、' + item.lines + ' 行（默认 ' + state.mergeLimits.files + ' 个、' + state.mergeLimits.lines + ' 行）',
-          h('button.lead-ack', { on: { click: event => CF.busy(event.currentTarget, async () => { CF.state.lead = await CF.api('DELETE', 'lead/limits/' + encodeURIComponent(item.projectId)); sheet.close(); render(true); }) } }, '改回默认')))));
+    const changeLesson = (item, action, event) => CF.busy(event.currentTarget, async () => {
+      CF.state.lead = await CF.api('POST', 'lead/lessons', { id: item.id, action });
+      sheet.close();
+      render(true);
+      rulesSheet();
+    });
+    const sheet = CF.sheet({ title: '领航的规矩', subtitle: '授权规则用「记成规矩：规则原文」添加。经验用来调整工作方式。' }, () =>
+      h('div',
+        h('ul.lead-rules', state.rules.map(rule => h('li', rule.text, rule.fixed ? h('em', '固定，改不了') : null)),
+          (state.limits ?? []).map(item => h('li.limit', '项目 ' + item.projectId + ' 的合并门槛：' + item.files + ' 个文件、' + item.lines + ' 行（默认 ' + state.mergeLimits.files + ' 个、' + state.mergeLimits.lines + ' 行）',
+            h('button.lead-ack', { on: { click: event => CF.busy(event.currentTarget, async () => { CF.state.lead = await CF.api('DELETE', 'lead/limits/' + encodeURIComponent(item.projectId)); sheet.close(); render(true); }) } }, '改回默认')))),
+        h('h3', '经验'),
+        (state.lessons ?? []).length ? h('ul.lead-lessons', state.lessons.map(item => h('li',
+          h('div', item.text),
+          h('small', (item.confirmed ? '已确认' : '待确认') + ' · 来源：' + (item.sourceText || item.source)),
+          item.confirmed ? null : h('button.lead-ack', { on: { click: event => changeLesson(item, 'confirm', event) } }, '确认'),
+          h('button.lead-ack', { on: { click: event => changeLesson(item, 'revoke', event) } }, '撤销')))) : h('p', '还没有经验。')));
   }
 
   /** Which model 领航 judges with: picked here or on the phone; the models themselves are kept in settings. */

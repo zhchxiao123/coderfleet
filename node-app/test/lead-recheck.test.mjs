@@ -23,16 +23,17 @@ const ACTIONS = {
       const t = w.turn(c, { status: 'running', permission: { id: 'perm1', title: 'Bash', details: JSON.stringify({ command: 'ls' }), allow: true, toolId: 'tool1' } });
       return { c, origin: 'p:' + t.id + ':perm1' };
     },
-    script: ({ event }) => /等批准/.test(event) ? [['approve', { reason: '只是列目录' }]] : '没事',
+    script: ({ event }) => /等批准/.test(event) ? [['approve', { rule: 'r1', reason: '只是列目录' }]] : '没事',
   },
   answer_question: {
     action: 'answer', event: true,
-    setup(w) {
+    setup(w, r) {
+      r.seed([], { rules: [{ id: 'test-choice', text: '「选哪个」回答 A' }] });
       const c = w.conv('选方案');
       const t = w.turn(c, { status: 'running', permission: { id: 'perm2', title: 'AskUserQuestion', details: '', questions: [{ question: '选哪个', header: '', multiSelect: false, options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] }] } });
       return { c, origin: 'p:' + t.id + ':perm2' };
     },
-    script: ({ event }) => /选择题/.test(event) ? [['answer_question', { answers: { 选哪个: 'A' }, reason: '规矩说选 A' }]] : '没事',
+    script: ({ event }) => /选择题/.test(event) ? [['answer_question', { rule: 'test-choice', answers: { 选哪个: 'A' }, reason: '规矩说选 A' }]] : '没事',
   },
   reply: {
     action: 'send', event: true,

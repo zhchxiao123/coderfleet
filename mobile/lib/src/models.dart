@@ -479,7 +479,7 @@ class LeadView {
   LeadView({
     required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.rules = const [], this.waiting = 0, this.items = const [],
     this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.run, this.liveRun, this.waitingList = const [],
-    this.limits = const [], this.mergeLimits = (files: 10, lines: 400),
+    this.limits = const [], this.lessons = const [], this.mergeLimits = (files: 10, lines: 400),
   });
   factory LeadView.fromJson(Map<String, dynamic> json) => LeadView(
         configured: json['configured'] == true, enabled: json['enabled'] == true, model: _text(json['model']), problem: _text(json['problem']),
@@ -491,6 +491,7 @@ class LeadView {
         run: json['run'] is String && (json['run'] as String).isNotEmpty ? json['run'] as String : null,
         liveRun: json['liveRun'] is String && (json['liveRun'] as String).isNotEmpty ? json['liveRun'] as String : null,
         waitingList: _maps(json['waitingList']).map((item) => (id: _text(item['id']), name: _text(item['name']), projectId: _text(item['projectId']), says: _text(item['says']), reminder: _text(item['reminder']))).toList(),
+        lessons: _maps(json['lessons']).map((item) => (id: _text(item['id']), text: _text(item['text']), source: _text(item['source']), sourceText: _text(item['sourceText']), confirmed: item['confirmed'] == true)).toList(),
         limits: [for (final item in _maps(json['limits'])) if (_mergeLimits(item) case final limits?) (projectId: _text(item['projectId']), files: limits.files, lines: limits.lines)],
         mergeLimits: _mergeLimits(json['mergeLimits']) ?? (files: 10, lines: 400));
   /// `configured`: 领航's model can be called; `problem` says why not.
@@ -500,6 +501,7 @@ class LeadView {
   final List<String> names;
   final String chosen;
   final List<LeadRule> rules;
+  final List<({String id, String text, String source, String sourceText, bool confirmed})> lessons;
   /// How big a job 领航 accepts by itself ([mergeLimits]), and the projects where the user raised it on a job's card
   /// ([limits]; [BackendClient.leadResetLimits] puts one back).
   final List<({String projectId, int files, int lines})> limits;

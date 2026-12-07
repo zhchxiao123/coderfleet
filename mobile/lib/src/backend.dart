@@ -364,6 +364,8 @@ class BackendClient {
   Future<List<String>> leadFollow(List<String> askIds, {List<String> ticked = const []}) async =>
       [for (final item in parseList(asMap(await _call('POST', 'lead/follow', body: {'ids': askIds, if (ticked.isNotEmpty) 'rule': ticked}))['left'], (json) => json)) '${item['error'] ?? ''}'.trim()];
 
+  Future<void> leadChangeLesson(String id, String action) => _call('POST', 'lead/lessons', body: {'id': id, 'action': action});
+
   /// A project's merge limits go back to the default ([LeadView.limits] lists the raised ones).
   Future<void> leadResetLimits(String projectId) => _call('DELETE', 'lead/limits/${Uri.encodeComponent(projectId)}');
 
