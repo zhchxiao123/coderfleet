@@ -12,6 +12,9 @@ export interface ConversationSummary {
   readonly status: string;
   readonly attention: boolean;
   readonly turns: number;
+  /** 轮到谁, the backend's one reading (server.ts conversationList): 'you' | 'ai' | ''; `says` what it waits for. */
+  readonly turn: string;
+  readonly says: string;
 }
 
 /** `schedule`: a 定时's run did not start (no conversation: `conversation.id` is ''; `schedule` says which and why). */
@@ -30,17 +33,18 @@ export function scheduleEvents(previous: readonly ScheduleFailure[], current: re
   const seen = new Set(previous.map(item => item.id + '@' + item.at));
   return current.filter(item => !seen.has(item.id + '@' + item.at)).map(schedule => ({
     kind: 'schedule' as const, schedule,
-    conversation: { id: '', projectId: schedule.projectId, name: '定时没开始：' + schedule.label, status: 'failed', attention: false, turns: 0 },
+    conversation: { id: '', projectId: schedule.projectId, name: '定时没开始：' + schedule.label, status: 'failed', attention: false, turns: 0, turn: '', says: '' },
   }));
 }
 
-const ACTIVE = new Set(['queued', 'starting', 'running']);
+/** A turn runs, starts or waits in the queue. */
+export const ACTIVE: ReadonlySet<string> = new Set(['queued', 'starting', 'running']);
 const LABELS: Readonly<Record<EventKind, string>> = { attention: '等你批准或回答', done: '已完成', failed: '失败了', schedule: '没开始' };
 
 export function summaries(value: unknown): ConversationSummary[] {
   return entries(value).map(item => ({
     id: text(item.id), projectId: text(item.projectId), name: text(item.name), status: text(item.status),
-    attention: item.attention === true, turns: typeof item.turns === 'number' ? item.turns : 0,
+    attention: item.attention === true, turns: typeof item.turns === 'number' ? item.turns : 0, turn: text(item.turn), says: text(item.says),
   })).filter(item => item.id);
 }
 
@@ -68,12 +72,14 @@ export interface WatchOptions {
   /** GET conversations/changes?since=…&wait=… on the watched backend. */
   readonly changes: (since: string, wait: number) => Promise<unknown>;
   readonly onEvent: (event: ConversationEvent) => void;
+  /** Each list as it comes (the menu-bar icon shows it); null when a request failed, until one answers again. */
+  readonly onList?: (conversations: readonly ConversationSummary[] | null) => void;
   readonly signal: AbortSignal;
   readonly wait?: number;
 }
 
 /** Long-polls until `signal` aborts. The first answer is the baseline; errors back off from 2 s to 60 s. */
-export async function watchConversations({ changes, onEvent, signal, wait = 25_000 }: WatchOptions): Promise<void> {
+export async function watchConversations({ changes, onEvent, onList, signal, wait = 25_000 }: WatchOptions): Promise<void> {
   let etag = '';
   let previous: ConversationSummary[] | undefined;
   let failures: ScheduleFailure[] = [];
@@ -88,10 +94,14 @@ export async function watchConversations({ changes, onEvent, signal, wait = 25_0
       const current = summaries(answer.conversations);
       const failed = scheduleFailures(answer.scheduleFailures);
       if (previous) for (const event of [...conversationEvents(previous, current), ...scheduleEvents(failures, failed)]) onEvent(event);
+      onList?.(current);
       previous = current;
       failures = failed;
     } catch {
       if (signal.aborted) return;
+      onList?.(null);
+      // Asked again from scratch, so the list comes back at once when the backend does.
+      etag = '';
       await sleep(delay, undefined, { signal }).catch(() => undefined);
       delay = Math.min(delay * 2, 60_000);
     }

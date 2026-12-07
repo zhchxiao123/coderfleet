@@ -462,8 +462,6 @@
     await connect(backendId);
     if (CF.state.view.conversationId !== conversationId) CF.toast('这个对话已不存在', { error: true });
   });
-  // 后台任务 from the App's icon in the menu bar / notification area: the same list as 通用 → 后台任务, over whatever page is open.
-  CF.transport.onOpenActivity?.(() => CF.activitySheet());
   void CF.app.loadProfiles().catch(error => {
     main.replaceChildren(h('div.welcome', h('div.welcome-card', h('h1', '启动失败'), h('p', CF.errorText(error)))));
   });

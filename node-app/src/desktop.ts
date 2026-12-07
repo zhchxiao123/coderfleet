@@ -15,7 +15,7 @@ import { atomicJSON, LOCAL_HOSTS, localUrl, message, readConfig, record, text } 
 import { BUILD_ID, VERSION } from './version.js';
 import { ensureLocal } from './local-backend.js';
 import { notificationText, watchConversations, type ConversationEvent } from './notifications.js';
-import { trayMenu, TrayOwner } from './tray.js';
+import { trayIcon, trayList, trayMenu, trayTitle, trayToolTip, TrayOwner, type TrayList } from './tray.js';
 
 interface Profile {
   readonly id: string;
@@ -152,12 +152,14 @@ function watch(profile: Profile): void {
     signal: controller.signal,
     changes: (since, wait) => api(profile, 'GET', '/v1/conversations/changes?since=' + encodeURIComponent(since) + '&wait=' + wait),
     onEvent: event => notify(profile.id, event),
+    onList: list => drawTray(profile.id, list && trayList(list)),
   });
 }
 
 function unwatch(): void {
   watching?.controller.abort();
   watching = undefined;
+  drawTray('', null);
 }
 
 function notify(backendId: string, event: ConversationEvent): void {
@@ -194,19 +196,35 @@ async function openConversation(target: { backendId: string; conversationId: str
   (await showWindow())?.webContents.send('notifications:open', target);
 }
 
-/** The App's icon in the macOS menu bar / Windows notification area (tray.ts): open the window, its 后台任务 list, quit. */
+/**
+ * The App's icon in the macOS menu bar / Windows notification area (tray.ts), for the backend the notifications watch:
+ * how many conversations wait for the user, a menu listing them and the ones at work (each opens its conversation),
+ * open the App, quit. A click shows the menu on both systems; on Windows a double click opens the window.
+ */
 const trayOwner = new TrayOwner(icon => {
   const item = new Tray(icon);
-  item.setToolTip('CoderFleet');
-  item.setContextMenu(Menu.buildFromTemplate(trayMenu({
-    open: () => void showWindow(),
-    activity: () => void showWindow().then(window => window?.webContents.send('activity:open')),
-    quit: () => app.quit(),
-  })));
-  // Windows: a click on the icon opens the window, the right click the menu. macOS shows the menu on a click.
-  if (process.platform === 'win32') item.on('click', () => void showWindow());
+  if (process.platform === 'win32') {
+    item.on('click', () => item.popUpContextMenu());
+    item.on('double-click', () => void showWindow());
+  }
   return item;
 });
+
+/** Redrawn whenever the watched list changes (notifications.ts onList); `list` null: no backend answering. */
+function drawTray(backendId: string, list: TrayList | null): void {
+  const item = trayOwner.current;
+  if (!item) return;
+  item.setContextMenu(Menu.buildFromTemplate(trayMenu(list, {
+    open: () => void showWindow(),
+    openConversation: conversation => void openConversation({ backendId, conversationId: conversation.id, projectId: conversation.projectId }),
+    quit: () => app.quit(),
+  })));
+  item.setToolTip(trayToolTip(list));
+  // macOS: the number beside the icon. Windows has no text there: its icon carries a dot while something waits.
+  if (process.platform === 'darwin') item.setTitle(trayTitle(list));
+  const icon = trayIcon(process.platform, Boolean(list?.waiting.length));
+  if (process.platform === 'win32' && icon) item.setImage(icon);
+}
 
 async function connect(profile: Profile, restart = false): Promise<unknown> {
   if (profile.kind === 'local' && profile.configPath) {
@@ -568,8 +586,10 @@ async function startDesktop(): Promise<void> {
   register();
   // A packaged App gets its Dock icon from the bundle; `npm run desktop` would otherwise show Electron's.
   if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(appIcon);
-  await createWindow();
+  // Before the window: its first connect starts the watch that fills the icon's menu.
   trayOwner.ensure(process.platform);
+  drawTray('', null);
+  await createWindow();
   app.on('activate', () => { if (!mainWindow) void createWindow(); });
   app.on('second-instance', () => { mainWindow?.focus(); });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

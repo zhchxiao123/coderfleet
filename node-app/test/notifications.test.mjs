@@ -55,3 +55,26 @@ test('a 定时 run that did not start is notified once, from the same change fee
   assert.deepEqual(scheduleEvents([failure], [failure]), []);
   assert.equal(scheduleEvents([failure], [{ ...failure, at: '2026-12-07T04:00:00.000Z' }]).length, 1);
 });
+
+test('the watcher hands each list it gets to the App (its menu-bar icon), and null while the backend does not answer', async () => {
+  const controller = new AbortController();
+  const lists = [];
+  const answers = [
+    { etag: '1', conversations: [item('a', { turn: 'you', says: '要你批准或回答' })] },
+    { unchanged: true },
+    { etag: '2', conversations: [item('a', { turn: 'you', says: '要你批准或回答' }), item('b', { status: 'running', turn: 'ai', says: '在做' })] },
+    new Error('connection refused'),
+  ];
+  await watchConversations({
+    signal: controller.signal, wait: 1,
+    changes: async () => {
+      const next = answers.shift();
+      if (!next) { controller.abort(); throw new Error('done'); }
+      if (next instanceof Error) throw next;
+      return next;
+    },
+    onEvent: () => undefined,
+    onList: list => lists.push(list && list.map(entry => entry.id + ':' + entry.turn + ':' + entry.says)),
+  });
+  assert.deepEqual(lists, [['a:you:要你批准或回答'], ['a:you:要你批准或回答', 'b:ai:在做'], null]);
+});
