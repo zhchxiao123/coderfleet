@@ -195,7 +195,7 @@ async function openConversation(target: { backendId: string; conversationId: str
 }
 
 /** The App's icon in the macOS menu bar / Windows notification area (tray.ts): open the window, its 后台任务 list, quit. */
-const tray = new TrayOwner(icon => {
+const trayOwner = new TrayOwner(icon => {
   const item = new Tray(icon);
   item.setToolTip('CoderFleet');
   item.setContextMenu(Menu.buildFromTemplate(trayMenu({
@@ -569,12 +569,12 @@ async function startDesktop(): Promise<void> {
   // A packaged App gets its Dock icon from the bundle; `npm run desktop` would otherwise show Electron's.
   if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(appIcon);
   await createWindow();
-  tray.ensure(process.platform);
+  trayOwner.ensure(process.platform);
   app.on('activate', () => { if (!mainWindow) void createWindow(); });
   app.on('second-instance', () => { mainWindow?.focus(); });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
   app.on('before-quit', () => { unwatch(); for (const tunnel of tunnels.values()) tunnel.stop(); });
-  app.on('will-quit', () => tray.destroy());
+  app.on('will-quit', () => trayOwner.destroy());
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();

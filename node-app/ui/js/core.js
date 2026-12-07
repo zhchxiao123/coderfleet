@@ -732,7 +732,10 @@
             h('small', CF.operationProgress(operation) + (detail ? ' · ' + detail : ''))),
           h('span.activity-when', CF.relative(operation.startedAt)),
           percent === null ? null : h('span.activity-bar', h('span', { style: 'width:' + percent + '%' })));
-      }) : [h('p.activity-empty', CF.activity.unsupported()
+      }) : [h('p.activity-empty', !CF.state.connected
+        // Opened from the menu bar into a window that has only just started: nothing is known yet, not "nothing runs".
+        ? '还没连上后端，连上后这里会列出它的后台任务。'
+        : CF.activity.unsupported()
         ? '这台机器上的后端版本比 App 旧，看不到它的后台任务。到「通用 → 后端连接」把它升级后就能看到。'
         : '最近没有后台任务。构建或下载镜像、启动和停止容器这类要等一会儿的操作，会出现在这里。')]));
     };

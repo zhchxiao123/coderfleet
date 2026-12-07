@@ -12,15 +12,12 @@ const actions = () => {
   return { calls, open: () => calls.push('open'), activity: () => calls.push('activity'), quit: () => calls.push('quit') };
 };
 
-test('the menu is the same three items on macOS and Windows, each calling its action', () => {
-  for (const platform of ['darwin', 'win32']) {
-    const callbacks = actions();
-    const items = trayMenu(callbacks);
-    const labels = items.map(item => item.type === 'separator' ? '—' : item.label);
-    assert.deepEqual(labels, ['打开 CoderFleet', '后台任务…', '—', '退出 CoderFleet'], platform);
-    for (const item of items) item.click?.();
-    assert.deepEqual(callbacks.calls, ['open', 'activity', 'quit']);
-  }
+test('the menu (one for macOS and Windows alike) has three items, each calling its action', () => {
+  const callbacks = actions();
+  const items = trayMenu(callbacks);
+  assert.deepEqual(items.map(item => item.type === 'separator' ? '—' : item.label), ['打开 CoderFleet', '后台任务…', '—', '退出 CoderFleet']);
+  for (const item of items) item.click?.();
+  assert.deepEqual(callbacks.calls, ['open', 'activity', 'quit']);
 });
 
 test('macOS gets a template image (tinted by the menu bar), Windows the multi-size .ico, other systems none', () => {
