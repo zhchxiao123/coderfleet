@@ -192,7 +192,7 @@ class BackendClient {
 
   /// Long poll of the conversation list: returns null when nothing changed within [wait].
   /// Only the [limit] most recent conversations come back; `total` counts all of them. (A search is GET search.)
-  Future<({String etag, List<Conversation> conversations, int total})?> conversationChanges(String since,
+  Future<({String etag, List<Conversation> conversations, int total, List<ScheduleFailure> scheduleFailures})?> conversationChanges(String since,
       {Duration wait = const Duration(seconds: 25), required int limit}) async {
     final data = asMap(await _call('GET',
         'conversations/changes?since=${Uri.encodeQueryComponent(since)}&wait=${wait.inMilliseconds}&limit=$limit',
@@ -200,7 +200,8 @@ class BackendClient {
     if (data['unchanged'] == true) return null;
     final conversations = parseList(data['conversations'], Conversation.fromJson);
     // A backend from before paging sends everything and no total.
-    return (etag: data['etag'] as String? ?? '', conversations: conversations, total: data['total'] is int ? data['total'] as int : conversations.length);
+    return (etag: data['etag'] as String? ?? '', conversations: conversations, total: data['total'] is int ? data['total'] as int : conversations.length,
+        scheduleFailures: parseList(data['scheduleFailures'], ScheduleFailure.fromJson));
   }
 
   /// Long poll of one conversation's [last] latest turns.
@@ -366,6 +367,29 @@ class BackendClient {
 
   /// A project's merge limits go back to the default ([LeadView.limits] lists the raised ones).
   Future<void> leadResetLimits(String projectId) => _call('DELETE', 'lead/limits/${Uri.encodeComponent(projectId)}');
+
+  // 定时: the same routes and checks as the desktop's 定时 page.
+  Future<List<Schedule>> schedules() async => parseList(await _call('GET', 'schedules'), Schedule.fromJson);
+
+  /// One 定时 with its runs (newest first).
+  Future<Schedule> schedule(String id) async => Schedule.fromJson(asMap(await _call('GET', 'schedules/$id')));
+
+  /// What [fields] would make (with [id]: of that 定时), changing nothing: the lines 确认并保存 confirms.
+  Future<SchedulePreview> schedulePreview(Map<String, dynamic> fields, {String? id}) async =>
+      SchedulePreview.fromJson(asMap(await _call('POST', 'schedules/preview', body: {'id': ?id, ...fields})));
+
+  /// Saves a new 定时 ([id] null) or a change, as confirmed by the user (the backend refuses one that needs it without).
+  Future<Schedule> saveSchedule(Map<String, dynamic> fields, {String? id}) async => Schedule.fromJson(asMap(id == null
+      ? await _call('POST', 'schedules', body: {...fields, 'confirmed': true})
+      : await _call('PUT', 'schedules/$id', body: {...fields, 'confirmed': true})));
+
+  /// On or off: needs no confirmation.
+  Future<Schedule> switchSchedule(String id, bool enabled) async => Schedule.fromJson(asMap(await _call('PUT', 'schedules/$id', body: {'enabled': enabled})));
+
+  Future<void> deleteSchedule(String id) => _call('DELETE', 'schedules/$id');
+
+  /// 立即跑一次, as confirmed: the conversation it opened.
+  Future<String> runSchedule(String id) async => asMap(await _call('POST', 'schedules/$id/run', timeout: const Duration(seconds: 240)))['conversationId'] as String? ?? '';
 
   void close() => _http.close();
 }

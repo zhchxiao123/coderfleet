@@ -181,6 +181,8 @@ class ConversationFeed extends Feed {
   static const page = 30;
   String _etag = '';
   List<Conversation> conversations = [];
+  /// 定时 whose latest run by the clock did not start (notified once each, in the background).
+  List<ScheduleFailure> scheduleFailures = [];
   List<Project> projects = [];
   bool loaded = false;
   DateTime _projectsAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -242,6 +244,7 @@ class ConversationFeed extends Feed {
     }
     _etag = changes.etag;
     conversations = changes.conversations;
+    scheduleFailures = changes.scheduleFailures;
     total = changes.total;
     pending = false;
     loaded = true;

@@ -18,6 +18,7 @@ import '../state.dart';
 import 'chat_screen.dart';
 import 'connect_screen.dart';
 import 'lead_screen.dart';
+import 'schedules_screen.dart';
 import 'theme.dart';
 import '../clock.dart';
 import '../version.dart';
@@ -120,6 +121,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   void _openTapped(String conversationId) {
     if (!mounted) return;
     Navigator.of(context).popUntil((route) => route.isFirst);
+    // A 定时 that did not start has no conversation: its page says why.
+    if (conversationId.startsWith(schedulePayload)) { _schedules(); return; }
     // What notified is among the latest conversations, which a search may hide.
     _endSearch();
     _pendingOpen = conversationId;
@@ -179,6 +182,19 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       if (mounted) showMessage(context, error.message);
     }
     await current.refresh();
+  }
+
+  /// 定时, as on the desktop; a run's conversation opens from there as from the list.
+  void _schedules() {
+    final client = widget.state.client;
+    if (client == null) return;
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => SchedulesScreen(client: client, onConversation: (id) {
+      final known = feed?.conversations.where((item) => item.id == id).firstOrNull;
+      if (known != null) { _open(conversation: known); return; }
+      // Not on the list's page yet (just opened): once the list has it.
+      _pendingOpen = id;
+      unawaited(feed?.refresh());
+    })));
   }
 
   /// 领航's thread; like a conversation, the list stops polling while it is open.
@@ -324,6 +340,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         actions: [
           IconButton(icon: Icon(searching ? Icons.close : Icons.search), onPressed: () => searching ? _endSearch() : setState(() => searching = true)),
           if (!searching) IconButton(icon: const Icon(Icons.explore_outlined), tooltip: '领航', onPressed: _lead),
+          if (!searching) IconButton(key: const ValueKey('schedules'), icon: const Icon(Icons.alarm), tooltip: '定时', onPressed: _schedules),
           if (!searching) IconButton(icon: const Icon(Icons.edit_outlined), tooltip: '新对话', onPressed: _newChat),
         ],
       ),
@@ -439,7 +456,12 @@ class _Row extends StatelessWidget {
             Text(label, style: small.copyWith(color: color, fontWeight: FontWeight.w600)),
             Text(' · ', style: small),
           ],
-          Expanded(child: Text(project, maxLines: 1, overflow: TextOverflow.ellipsis, style: small)),
+          // Opened by a 定时 (the desktop's clock mark): which one.
+          if (conversation.schedule.isNotEmpty) ...[
+            Icon(Icons.alarm, size: 13, color: palette.text3, semanticLabel: '定时开的'),
+            const SizedBox(width: 3),
+          ],
+          Expanded(child: Text(conversation.schedule.isEmpty ? project : '$project · ${conversation.schedule}', maxLines: 1, overflow: TextOverflow.ellipsis, style: small)),
           if (onDismiss != null) DismissButton(onPressed: onDismiss!),
         ])),
       ]),

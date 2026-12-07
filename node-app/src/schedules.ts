@@ -33,10 +33,17 @@ export interface Run {
 export interface Schedule {
   readonly id: string;
   readonly projectId: string;
+  /**
+   * The account every run goes on, confirmed with the rest of what the schedule may do. '' on items written before it was kept:
+   * those run as the account the project used last, and say so wherever they are shown.
+   */
+  readonly account: string;
   readonly prompt: string;
   readonly rule: Rule;
   /** 在独立分支上做: every run works in its own branch, is reviewed, and waits to be taken in. */
   readonly job: boolean;
+  /** With `job`: 领航 may take a run's branch in by itself when it passes its gates; else every run's branch waits for the user. */
+  readonly merge: boolean;
   readonly enabled: boolean;
   readonly createdAt: string;
   /** The next time the clock starts it. */
@@ -127,10 +134,85 @@ function latestDue(rule: Rule, due: Date, now: Date, zone: string): Date {
   }
 }
 
-/** `zone`: the time zone the next times were counted in; files written before it was kept counted in the machine's own. */
-interface File { schedules: Schedule[]; origins: Record<string, string>; zone: string }
+/**
+ * `zone`: the time zone the next times were counted in; files written before it was kept counted in the machine's own.
+ * `origins`: conversation → the rule (as shown) of the schedule that started it; `sources`: conversation → that schedule's id.
+ */
+interface File { schedules: Schedule[]; origins: Record<string, string>; sources: Record<string, string>; zone: string }
 
-export interface ScheduleInput { readonly projectId: string; readonly prompt: string; readonly rule: Rule; readonly job: boolean }
+export interface ScheduleInput { readonly projectId: string; readonly account: string; readonly prompt: string; readonly rule: Rule; readonly job: boolean; readonly merge: boolean }
+export type SchedulePatch = Partial<ScheduleInput> & { enabled?: boolean };
+
+/** What a schedule does and may do: changing any of it is confirmed again by the user (the rule and on/off are not). */
+const SCOPE = ['projectId', 'account', 'prompt', 'job', 'merge'] as const;
+const SCOPE_WORDS: Readonly<Record<typeof SCOPE[number], string>> = { projectId: '项目', account: '账号', prompt: '要做的事', job: '在独立分支上做', merge: '领航自己合并' };
+
+/** The parts of what it does and may do that `patch` changes ([] when none): each needs the user's confirmation. */
+export function scopeChanges(item: Schedule, patch: SchedulePatch): string[] {
+  const next = withPatch(item, patch);
+  return SCOPE.filter(key => next[key] !== item[key]).map(key => SCOPE_WORDS[key]);
+}
+
+/** `item` as `patch` would leave it (merge only with job). */
+export function withPatch(item: Schedule, patch: SchedulePatch): Schedule {
+  const next = { ...item, ...Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)) } as Schedule;
+  return next.job ? next : { ...next, merge: false };
+}
+
+/** How the account a schedule runs on is told, also where the account is not known: one reading for every place. */
+export interface ScopeFacts {
+  /** The account's type, as shown (Claude, Codex…); '' when it is not in the project any more. */
+  readonly accountType: string;
+  /** Its auto mode still stops before what the fixed rules name (tasks.ts AUTO_KEEPS_FIXED_RULES). */
+  readonly keepsFixedRules: boolean;
+  /** The account a schedule without one runs as now. */
+  readonly fallbackAccount: string;
+  /** The next run, in the workspace's zone ('' when off). */
+  readonly next: string;
+  readonly zone: string;
+}
+
+/**
+ * What the user confirms, line by line: the same words on 领航's card, the App's and the phone's sheet and the command line.
+ * When it runs, what it does, where and as whom, how its work is taken in, what its tools may do, and that it keeps going.
+ */
+export function summary(item: Pick<Schedule, 'projectId' | 'account' | 'prompt' | 'rule' | 'job' | 'merge'>, facts: ScopeFacts): string[] {
+  const account = item.account
+    ? item.account + (facts.accountType ? '（' + facts.accountType + '）' : '（已经不在这个项目里，到点会跑不起来）')
+    : '没指定（旧定时），用项目当时用的账号' + (facts.fallbackAccount ? '，现在是 ' + facts.fallbackAccount : '');
+  return [
+    '什么时候：' + label(item.rule) + (facts.next ? '，下次 ' + facts.next : '') + '（' + facts.zone + '）',
+    '要做的事：' + item.prompt,
+    '在哪做：项目 ' + item.projectId + '，账号 ' + account,
+    item.job ? '怎么做：每次在自己的独立分支上做，做完由另一个 AI 独立复审' : '怎么做：直接在项目目录里做，不开分支、不经复审',
+    item.job
+      ? item.merge ? '合并：复审通过、改动不超过门槛、没删文件时，领航可以自己收下并合并；其余等你定' : '合并：领航不自己合并，每次都等你定'
+      : '合并：没有合并这一步，改动直接留在项目目录里',
+    facts.keepsFixedRules || !facts.accountType
+      ? '工具：自动放行；固定规矩点名的操作（推送、合并、删除这类）仍会停下来等批准'
+      : '工具：自动放行，这类账号（' + facts.accountType + '）在自动模式下不会停下来问',
+    '到点就开一个新对话，反复触发，直到关掉或删除',
+  ];
+}
+
+/** What became of a run, in the words and marks both Apps show: `tone` bad | warn, `dot` busy | waiting | running | failed, `link` opens its conversation. */
+export function runOutcome(run: Run & { gone?: boolean; status?: string; job?: string }): { text: string; tone: string; dot: string; link: boolean } {
+  const of = (text: string, more: { tone?: string; dot?: string; link?: boolean } = {}) => ({ text, tone: more.tone ?? '', dot: more.dot ?? '', link: more.link ?? false });
+  if (run.result === 'skipped') return of('跳过了：上次还在做', { tone: 'warn' });
+  if (run.result === 'missed') return of('错过了，没有补', { tone: 'warn' });
+  if (run.result === 'starting') return of('正在开始…', { dot: 'busy' });
+  if (run.result === 'failed') return of('没开始：' + (run.note || '出错了'), { tone: 'bad', dot: 'failed' });
+  if (run.gone) return of('对话已删除');
+  if (run.job) {
+    const words: Record<string, string> = { working: '在做', waiting: '等你', review: '待验收', accepted: '已收下', discarded: '已丢弃' };
+    const dots: Record<string, string> = { working: 'busy', waiting: 'waiting', review: 'running' };
+    return of(words[run.job] ?? run.job, { link: true, dot: dots[run.job] ?? '', tone: run.job === 'waiting' ? 'warn' : '' });
+  }
+  if (run.status === 'done') return of('做完了', { link: true, dot: 'running' });
+  if (run.status === 'failed') return of('失败了', { link: true, tone: 'bad', dot: 'failed' });
+  if (run.status === 'cancelled') return of('被停下了', { link: true });
+  return of('在做', { link: true, dot: 'busy' });
+}
 
 export class Schedules {
   private readonly path: string;
@@ -143,12 +225,13 @@ export class Schedules {
 
   private read(): File {
     let raw: Record<string, unknown>;
-    try { raw = record(JSON.parse(readFileSync(this.path, 'utf8'))); } catch { return { schedules: [], origins: {}, zone: this.knownZone() ?? '' }; }
+    try { raw = record(JSON.parse(readFileSync(this.path, 'utf8'))); } catch { return { schedules: [], origins: {}, sources: {}, zone: this.knownZone() ?? '' }; }
     const schedules = entries(raw.schedules).flatMap((item): Schedule[] => {
       let rule: Rule;
       try { rule = parseRule(item.rule); } catch { return []; }
       return [{
-        id: text(item.id), projectId: text(item.projectId), prompt: text(item.prompt), rule, job: item.job === true, enabled: item.enabled === true,
+        id: text(item.id), projectId: text(item.projectId), account: text(item.account), prompt: text(item.prompt), rule,
+        job: item.job === true, merge: item.job === true && item.merge === true, enabled: item.enabled === true,
         createdAt: text(item.createdAt), nextAt: text(item.nextAt),
         runs: entries(item.runs).map((run): Run => ({
           at: text(run.at), result: text(run.result) as RunResult,
@@ -157,7 +240,8 @@ export class Schedules {
         })),
       }];
     });
-    return { schedules, origins: Object.fromEntries(Object.entries(record(raw.origins)).map(([id, value]) => [id, text(value)])), zone: text(raw.zone) || systemTimeZone() };
+    const map = (value: unknown): Record<string, string> => Object.fromEntries(Object.entries(record(value)).map(([id, entry]) => [id, text(entry)]));
+    return { schedules, origins: map(raw.origins), sources: map(raw.sources), zone: text(raw.zone) || systemTimeZone() };
   }
 
   /**
@@ -209,10 +293,12 @@ export class Schedules {
   public get(id: string): Schedule | undefined { return this.current().schedules.find(item => item.id === id); }
   /** Conversation → the rule (as shown) of the schedule that started it. */
   public origins(): Record<string, string> { return this.read().origins; }
+  /** Conversation → the id of the schedule that started it (not on conversations started before it was kept). */
+  public sources(): Record<string, string> { return this.read().sources; }
 
   public create(input: ScheduleInput, now = new Date()): Schedule {
     return this.update(file => {
-      const item: Schedule = { ...input, id: randomUUID().replaceAll('-', '').slice(0, 8), enabled: true, createdAt: now.toISOString(),
+      const item: Schedule = { ...input, merge: input.job && input.merge, id: randomUUID().replaceAll('-', '').slice(0, 8), enabled: true, createdAt: now.toISOString(),
         nextAt: nextAfter(input.rule, now, this.zone()).toISOString(), runs: [] };
       file.schedules.push(item);
       return item;
@@ -220,9 +306,9 @@ export class Schedules {
   }
 
   /** A new rule, or turning it on again, counts the next time from now: nothing is made up for the time it was off. */
-  public change(id: string, patch: Partial<ScheduleInput> & { enabled?: boolean }, now = new Date()): Schedule | undefined {
+  public change(id: string, patch: SchedulePatch, now = new Date()): Schedule | undefined {
     return this.update(file => Schedules.replace(file, id, item => {
-      const next = { ...item, ...patch };
+      const next = withPatch(item, patch);
       const restart = patch.rule !== undefined || (patch.enabled === true && !item.enabled);
       return restart ? { ...next, nextAt: nextAfter(next.rule, now, this.zone()).toISOString() } : next;
     }));
@@ -272,8 +358,11 @@ export class Schedules {
       }));
       if (!item || outcome.result !== 'started') return;
       file.origins[outcome.conversationId] = label(item.rule);
-      const ids = Object.keys(file.origins);
-      for (const old of ids.slice(0, Math.max(0, ids.length - MAX_ORIGINS))) delete file.origins[old];
+      file.sources[outcome.conversationId] = item.id;
+      for (const map of [file.origins, file.sources]) {
+        const ids = Object.keys(map);
+        for (const old of ids.slice(0, Math.max(0, ids.length - MAX_ORIGINS))) delete map[old];
+      }
     });
   }
 

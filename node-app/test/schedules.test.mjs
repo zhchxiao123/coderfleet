@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { label, nextAfter, parseRule, ruleFromWords } from '../dist/schedules.js';
+import { label, nextAfter, parseRule, ruleFromWords, runOutcome, scopeChanges, summary } from '../dist/schedules.js';
 import { environment, lastTurn, until } from './helpers.mjs';
 import { fakeCodex } from './fakes.mjs';
 
@@ -71,10 +71,10 @@ test('schedules run on the workspace\'s time zone; changing it counts every next
 
     setZone('Asia/Shanghai');
     assert.equal((await env.get('time-zone')).body.zone, 'Asia/Shanghai');
-    const item = (await env.post('schedules', { projectId: 'web', prompt: 'x', rule: { kind: 'daily', time: '09:00' } })).body;
+    const item = (await env.post('schedules', { projectId: 'web', prompt: 'x', rule: { kind: 'daily', time: '09:00' } , confirmed: true })).body;
     const shanghai = new Date(item.nextAt);
     assert.equal(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit' }).format(shanghai), '09:00');
-    const every = (await env.post('schedules', { projectId: 'web', prompt: 'y', rule: { kind: 'every', hours: 6 } })).body;
+    const every = (await env.post('schedules', { projectId: 'web', prompt: 'y', rule: { kind: 'every', hours: 6 } , confirmed: true })).body;
     const preview = (await env.post('schedules/preview', { rule: { kind: 'daily', time: '09:00' } })).body;
     assert.equal(preview.nextAt, item.nextAt);
 
@@ -100,7 +100,7 @@ test('schedules run on the workspace\'s time zone; changing it counts every next
     await env.restart();
     assert.match((await env.get('overview')).body.timeZone.problem, /Mars\/Base/);
     assert.equal((await shown(env, item.id)).nextAt, kept);
-    const refused = await env.post('schedules', { projectId: 'web', prompt: 'z', rule: { kind: 'daily', time: '09:00' } });
+    const refused = await env.post('schedules', { projectId: 'web', prompt: 'z', rule: { kind: 'daily', time: '09:00' } , confirmed: true });
     assert.equal(refused.status, 400);
     assert.match(refused.body.error, /Mars\/Base/);
     const warned = await promisify(execFile)(process.execPath, ['dist/cli.js', 'schedule', 'list', '--config', join(env.root, 'config.json')], { encoding: 'utf8' });
@@ -119,13 +119,13 @@ test('a schedule starts a new conversation by itself, on request and by the cloc
   try {
     assert.deepEqual((await env.get('schedules')).body, []);
     assert.equal((await env.post('schedules', { projectId: 'web', prompt: 'x' })).status, 400);
-    assert.equal((await env.post('schedules', { projectId: 'nope', prompt: 'x', rule: { kind: 'daily', time: '09:00' } })).status, 404);
-    assert.equal((await env.post('schedules', { projectId: 'web', prompt: 'x', rule: { kind: 'daily', time: '9am' } })).status, 400);
+    assert.equal((await env.post('schedules', { projectId: 'nope', prompt: 'x', rule: { kind: 'daily', time: '09:00' } , confirmed: true })).status, 404);
+    assert.equal((await env.post('schedules', { projectId: 'web', prompt: 'x', rule: { kind: 'daily', time: '9am' } , confirmed: true })).status, 400);
     const preview = (await env.post('schedules/preview', { rule: { kind: 'weekly', days: [1, 3], time: '03:00' } })).body;
     assert.equal(preview.label, '每周一、三 03:00');
     assert.ok(Date.parse(preview.nextAt) > Date.now());
 
-    const created = (await env.post('schedules', { projectId: 'web', prompt: 'look around', rule: { kind: 'daily', time: '09:00' } })).body;
+    const created = (await env.post('schedules', { projectId: 'web', prompt: 'look around', rule: { kind: 'daily', time: '09:00' } , confirmed: true })).body;
     assert.equal(created.label, '每天 09:00');
     assert.equal(created.enabled, true);
     assert.equal(created.last, null);
@@ -172,7 +172,7 @@ test('a schedule starts a new conversation by itself, on request and by the cloc
 
     // A run that cannot start says why and leaves no conversation behind.
     const before = (await env.get('conversations')).body.length;
-    const broken = (await env.post('schedules', { projectId: 'web', prompt: 'x', rule: { kind: 'daily', time: '09:00' }, job: true })).body;
+    const broken = (await env.post('schedules', { projectId: 'web', prompt: 'x', rule: { kind: 'daily', time: '09:00' }, job: true , confirmed: true })).body;
     const failed = await env.post('schedules/' + broken.id + '/run');
     assert.equal(failed.status, 409);
     assert.match(failed.body.error, /没有跑起来：.*git/);
@@ -190,7 +190,7 @@ test('a schedule starts a new conversation by itself, on request and by the cloc
 test('while the previous run is still going the next one is skipped', { timeout: 120_000 }, async () => {
   const env = await setup();
   try {
-    const item = (await env.post('schedules', { projectId: 'web', prompt: 'slow', rule: { kind: 'every', hours: 1 } })).body;
+    const item = (await env.post('schedules', { projectId: 'web', prompt: 'slow', rule: { kind: 'every', hours: 1 } , confirmed: true })).body;
     const run = (await env.post('schedules/' + item.id + '/run')).body;
     await until(() => lastTurn(env, run.conversationId), value => value?.answer === 'working', 'slow run');
     assert.equal((await env.get('schedules')).body[0].busy, true);
@@ -215,24 +215,123 @@ test('the command line manages schedules like the App', { timeout: 120_000 }, as
   try {
     const config = ['--config', join(env.root, 'config.json')];
     assert.equal((await cli('schedule', 'list', ...config)).trim(), '没有定时');
-    const added = await cli('schedule', 'add', 'web', 'weekly', '1,3', '03:00', 'tidy', 'up', ...config);
-    assert.match(added, /^\w{8}  开  web  每周一、三 03:00  下次 \d\d-\d\d 03:00  tidy up\n$/);
+    // Without --yes it only shows what would be confirmed.
+    assert.match(await cli('schedule', 'add', 'web', 'weekly', '1,3', '03:00', 'tidy', 'up', ...config), /要新建这个定时：[\s\S]*要做的事：tidy up[\s\S]*--yes/);
+    assert.equal((await env.get('schedules')).body.length, 0);
+    const added = await cli('schedule', 'add', 'web', 'weekly', '1,3', '03:00', 'tidy', 'up', '--yes', ...config);
+    assert.match(added, /^\w{8}  开  web · \S+  每周一、三 03:00  下次 \d\d-\d\d 03:00  tidy up\n$/);
     const id = added.split('  ')[0];
-    assert.match(await cli('schedule', 'show', id, ...config), /tidy up\n还没有跑过\n$/);
-    assert.match(await cli('schedule', 'off', id, ...config), /  关  web  .*已停用/);
-    assert.match(await cli('schedule', 'on', id, ...config), /  开  web  /);
+    assert.match(await cli('schedule', 'show', id, ...config), /要做的事：tidy up[\s\S]*\n还没有跑过\n$/);
+    assert.match(await cli('schedule', 'off', id, ...config), /  关  web · \S+  .*已停用/);
+    assert.match(await cli('schedule', 'on', id, ...config), /  开  web · \S+  /);
     assert.match(await cli('schedule', 'edit', id, 'rule', 'every', '6', ...config), /每隔 6 小时/);
-    assert.match(await cli('schedule', 'edit', id, 'prompt', 'hello', 'there', ...config), /hello there\n$/);
+    assert.match(await cli('schedule', 'edit', id, 'prompt', 'hello', 'there', ...config), /要这样改这个定时：[\s\S]*--yes/);
+    assert.match(await cli('schedule', 'edit', id, 'prompt', 'hello', 'there', '--yes', ...config), /hello there\n$/);
     assert.equal((await env.get('schedules')).body[0].job, false);
 
     const conversation = (await cli('schedule', 'run', id, ...config)).trim();
     await until(() => lastTurn(env, conversation), value => value?.status === 'done', 'cli run');
     assert.match(await cli('schedule', 'show', id, ...config), new RegExp('\\d\\d-\\d\\d \\d\\d:\\d\\d 手动  做完了  ' + conversation));
-    assert.match(await cli('schedule', 'list', ...config), new RegExp('^' + id + '  开  web  每隔 6 小时  '));
+    assert.match(await cli('schedule', 'list', ...config), new RegExp('^' + id + '  开  web · \\S+  每隔 6 小时  '));
 
     await assert.rejects(cli('schedule', 'add', 'web', 'hourly', 'x', ...config), /时间规则写成/);
     await assert.rejects(cli('schedule', 'show', 'nothere1', ...config), /这个定时不存在/);
-    assert.equal((await cli('schedule', 'remove', id, ...config)).trim(), '已删除 ' + id);
+    assert.match(await cli('schedule', 'remove', id, ...config), /要删除这个定时[\s\S]*--yes/);
+    assert.equal((await cli('schedule', 'remove', id, '--yes', ...config)).trim(), '已删除 ' + id);
     assert.equal((await cli('schedule', 'list', ...config)).trim(), '没有定时');
+  } finally { await env.close(); }
+});
+
+test('what a schedule does and may do: shown in one summary, confirmed by the user, on its own account', () => {
+  const item = { projectId: 'web', account: 'codex-a', prompt: '审查 PR', rule: { kind: 'daily', time: '12:00' }, job: true, merge: false };
+  const facts = { accountType: 'Codex', keepsFixedRules: true, fallbackAccount: '', next: '12-07 12:00', zone: 'Asia/Shanghai' };
+  const lines = summary(item, facts);
+  assert.deepEqual(lines.slice(0, 3), ['什么时候：每天 12:00，下次 12-07 12:00（Asia/Shanghai）', '要做的事：审查 PR', '在哪做：项目 web，账号 codex-a（Codex）']);
+  assert.match(lines.join('\n'), /领航不自己合并，每次都等你定/);
+  assert.match(lines.join('\n'), /固定规矩点名的操作.*仍会停下来等批准/);
+  assert.match(lines.at(-1), /反复触发/);
+  assert.match(summary({ ...item, merge: true }, facts).join('\n'), /领航可以自己收下并合并/);
+  assert.match(summary({ ...item, job: false }, { ...facts, accountType: 'OpenCode', keepsFixedRules: false }).join('\n'), /不开分支[\s\S]*没有合并这一步[\s\S]*不会停下来问/);
+  assert.match(summary({ ...item, account: '' }, { ...facts, fallbackAccount: 'codex-a' }).join('\n'), /没指定（旧定时），用项目当时用的账号，现在是 codex-a/);
+  assert.match(summary(item, { ...facts, accountType: '' }).join('\n'), /已经不在这个项目里/);
+
+  const saved = { ...item, id: 'a', enabled: true, createdAt: '', nextAt: '', runs: [] };
+  assert.deepEqual(scopeChanges(saved, { rule: { kind: 'daily', time: '13:00' }, enabled: false }), []);
+  assert.deepEqual(scopeChanges(saved, { prompt: '审查 PR', account: 'codex-a' }), []);
+  assert.deepEqual(scopeChanges(saved, { prompt: '合并 PR', merge: true }), ['要做的事', '领航自己合并']);
+  // Off its own branch there is nothing to merge: turning `job` off takes `merge` with it.
+  assert.deepEqual(scopeChanges({ ...saved, merge: true }, { job: false }), ['在独立分支上做', '领航自己合并']);
+  assert.deepEqual(runOutcome({ at: '', result: 'failed', note: '容器没有启动起来' }), { text: '没开始：容器没有启动起来', tone: 'bad', dot: 'failed', link: false });
+  assert.deepEqual(runOutcome({ at: '', result: 'started', conversationId: 'c', status: 'done' }), { text: '做完了', tone: '', dot: 'running', link: true });
+});
+
+test('creating, or changing what a schedule does or may do, needs the user\'s confirmation; the phone does it as the App does', { timeout: 120_000 }, async () => {
+  const env = await setup();
+  try {
+    const rule = { kind: 'daily', time: '12:00' };
+    // Not confirmed: nothing is made.
+    const unconfirmed = await env.post('schedules', { projectId: 'web', prompt: '审查 PR', rule });
+    assert.equal(unconfirmed.status, 409);
+    assert.match(unconfirmed.body.error, /先看过/);
+    assert.deepEqual((await env.get('schedules')).body, []);
+
+    // What the sheet shows before 确认并保存: the same lines the schedule shows once made.
+    const preview = (await env.post('schedules/preview', { projectId: 'web', prompt: '审查 PR', rule, job: false, merge: true })).body;
+    assert.equal(preview.confirm, true);
+    assert.match(preview.summary.join('\n'), /账号 codex-a（Codex CLI）[\s\S]*直接在项目目录里做[\s\S]*没有合并这一步/);
+    const empty = (await env.post('schedules/preview', { projectId: 'web', rule })).body;
+    assert.match(empty.summary[1], /（还没写）/);
+
+    // A new schedule runs on the account it was confirmed with (the project's usual one when none is named); merge only with job.
+    const made = (await env.post('schedules', { projectId: 'web', prompt: '审查 PR', rule, merge: true, confirmed: true })).body;
+    assert.deepEqual([made.account, made.job, made.merge], ['codex-a', false, false]);
+    assert.deepEqual(made.summary, preview.summary);
+    assert.equal((await env.post('schedules', { projectId: 'web', account: 'nobody', prompt: 'x', rule, confirmed: true })).status, 400);
+
+    // A new time, or on/off: saved at once. What it does: only confirmed.
+    assert.equal((await env.put('schedules/' + made.id, { rule: { kind: 'daily', time: '13:00' } })).body.label, '每天 13:00');
+    const change = (await env.post('schedules/preview', { id: made.id, prompt: '审查并合并 PR' })).body;
+    assert.deepEqual([change.confirm, change.changes], [true, ['要做的事']]);
+    assert.match(change.summary.join('\n'), /要做的事：审查并合并 PR/);
+    assert.deepEqual((await env.post('schedules/preview', { id: made.id, enabled: false })).body.confirm, false);
+    const refused = await env.put('schedules/' + made.id, { prompt: '审查并合并 PR' });
+    assert.equal(refused.status, 409);
+    assert.match(refused.body.error, /改了要做的事/);
+    assert.equal((await shown(env, made.id)).prompt, '审查 PR');
+    assert.equal((await env.put('schedules/' + made.id, { prompt: '审查并合并 PR', confirmed: true })).body.prompt, '审查并合并 PR');
+    assert.equal((await env.put('schedules/' + made.id, { account: 'nobody', confirmed: true })).status, 400);
+
+    // The phone: the same list, preview, confirmation, run and delete.
+    await env.put('mobile', { addresses: [{ url: 'https://cf.example.com' }] });
+    const phone = new URL((await env.post('devices', { name: 'iPhone', backendName: '本机' })).body.link).searchParams.get('token');
+    assert.equal((await env.as(phone, 'GET', 'schedules')).body[0].id, made.id);
+    assert.equal((await env.as(phone, 'GET', 'schedules/' + made.id)).status, 200);
+    assert.equal((await env.as(phone, 'POST', 'schedules/preview', { id: made.id, job: true })).body.confirm, true);
+    assert.equal((await env.as(phone, 'PUT', 'schedules/' + made.id, { job: true })).status, 409);
+    assert.equal((await env.as(phone, 'PUT', 'schedules/' + made.id, { enabled: false })).body.enabled, false);
+    const second = (await env.as(phone, 'POST', 'schedules', { projectId: 'web', prompt: 'phone made', rule, confirmed: true })).body;
+    const run = await env.as(phone, 'POST', 'schedules/' + second.id + '/run');
+    assert.equal(run.status, 200);
+    await until(() => lastTurn(env, run.body.conversationId), value => value?.status === 'done', 'phone run');
+    const listed = (await env.as(phone, 'GET', 'schedules')).body.find(item => item.id === second.id);
+    assert.deepEqual(listed.last.outcome, { text: '做完了', tone: '', dot: 'running', link: true });
+    assert.equal((await env.as(phone, 'DELETE', 'schedules/' + second.id)).status, 200);
+    // Revoked: nothing more.
+    const device = (await env.get('mobile')).body.devices.find(item => item.name === 'iPhone');
+    assert.equal((await env.delete('devices/' + device.id)).status, 200);
+    assert.equal((await env.as(phone, 'GET', 'schedules')).status, 401);
+    assert.equal((await env.as(phone, 'POST', 'schedules/' + made.id + '/run')).status, 401);
+
+    // An account no longer in the project: the run does not start on another one, and says so.
+    rewrite(env, list => { list[0].account = 'ghost'; });
+    const before = (await env.get('conversations')).body.length;
+    const failed = await env.post('schedules/' + made.id + '/run');
+    assert.equal(failed.status, 409);
+    assert.match(failed.body.error, /账号 ghost 已经不在项目 web 里/);
+    assert.equal((await env.get('conversations')).body.length, before);
+    assert.match((await shown(env, made.id)).summary.join('\n'), /ghost（已经不在这个项目里/);
+    // One written before accounts were kept runs as before, and says so.
+    rewrite(env, list => { delete list[0].account; });
+    assert.match((await shown(env, made.id)).summary.join('\n'), /没指定（旧定时）.*现在是 codex-a/);
   } finally { await env.close(); }
 });

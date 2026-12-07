@@ -153,6 +153,7 @@ try {
   await page.click('.page-head button:has-text("新建定时")');
   await page.click('.segmented button:has-text("每周")');
   await page.waitForSelector('.sheet-next:has-text("下次")');
+  await page.waitForSelector('.schedule-summary li');
   await shot('schedules-new');
   await page.keyboard.press('Escape');
   await page.click('.schedule-row .run-link >> nth=0');

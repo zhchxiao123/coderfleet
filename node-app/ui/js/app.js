@@ -442,7 +442,13 @@
     return;
   }
   // A clicked system notification opens its conversation, on the backend that sent it.
-  CF.transport.onOpenConversation?.(async ({ backendId, conversationId, projectId }) => {
+  CF.transport.onOpenConversation?.(async ({ backendId, conversationId, projectId, page }) => {
+    // A 定时 that did not start: its page, on that backend.
+    if (page === 'schedules') {
+      if (backendId !== CF.state.backendId) { remember({ name: 'schedules' }); await connect(backendId); }
+      CF.app.go({ name: 'schedules' });
+      return;
+    }
     const view = { name: 'chat', conversationId, projectId };
     if (backendId === CF.state.backendId && CF.state.connected) {
       await CF.app.refreshConversations();

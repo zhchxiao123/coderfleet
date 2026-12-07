@@ -64,12 +64,14 @@ class ModelOption {
 }
 
 class Conversation {
-  Conversation({required this.id, required this.projectId, required this.name, required this.status, required this.attention, required this.updatedAt, required this.turns, this.preview = '', this.account, this.reminder = '', this.turn, this.says = ''});
+  Conversation({required this.id, required this.projectId, required this.name, required this.status, required this.attention, required this.updatedAt, required this.turns, this.preview = '', this.account, this.reminder = '', this.turn, this.says = '', this.schedule = ''});
   factory Conversation.fromJson(Map<String, dynamic> json) => Conversation(
         id: _text(json['id']), projectId: _text(json['projectId']), name: _text(json['name']), status: _text(json['status']),
         attention: json['attention'] == true, updatedAt: DateTime.tryParse(_text(json['updatedAt'])) ?? DateTime.fromMillisecondsSinceEpoch(0),
         turns: json['turns'] is int ? json['turns'] as int : 0, preview: _text(json['preview']), account: json['account'] as String?, reminder: _text(json['reminder']),
-        turn: json['turn'] is String ? json['turn'] as String : null, says: _text(json['says']));
+        turn: json['turn'] is String ? json['turn'] as String : null, says: _text(json['says']), schedule: _text(json['schedule']));
+  /// 定时: the rule (as shown) of the schedule that opened it; '' when the user did.
+  final String schedule;
   /// `preview`: the line the latest answer ended on ('' while it runs or when there is none).
   final String id, projectId, name, status, preview;
   /// The project's account this conversation uses; '' when the project no longer holds it (null: the backend does not say).
@@ -592,3 +594,79 @@ UpdateNotice? updateNotice(String app, Updates? updates, {required bool ios}) {
   return null;
 }
 
+
+
+/// When a 定时 runs, as the backend reads it (schedules.ts parseRule): 每天 [time], 每周 [days] (0 = 周日 … 6 = 周六) [time], 每隔 [hours] 小时.
+class ScheduleRule {
+  const ScheduleRule({required this.kind, this.time = '09:00', this.days = const [1], this.hours = 6});
+  factory ScheduleRule.fromJson(Map<String, dynamic> json) => ScheduleRule(kind: _text(json['kind']).isEmpty ? 'daily' : _text(json['kind']),
+      time: _text(json['time']).isEmpty ? '09:00' : _text(json['time']), days: json['days'] is List ? (json['days'] as List).whereType<int>().toList() : const [1],
+      hours: json['hours'] is int ? json['hours'] as int : 6);
+  final String kind, time;
+  final List<int> days;
+  final int hours;
+  Map<String, dynamic> toJson() => switch (kind) {
+        'weekly' => {'kind': kind, 'days': [...days]..sort(), 'time': time},
+        'every' => {'kind': kind, 'hours': hours},
+        _ => {'kind': 'daily', 'time': time},
+      };
+  @override
+  bool operator ==(Object other) => other is ScheduleRule && jsonEncode(toJson()) == jsonEncode(other.toJson());
+  @override
+  int get hashCode => jsonEncode(toJson()).hashCode;
+}
+
+/// What became of a run, in the backend's words (both Apps show them as they come): [tone] bad | warn, [dot] busy | waiting | running | failed.
+class ScheduleRun {
+  ScheduleRun({required this.at, required this.result, required this.text, this.tone = '', this.dot = '', this.link = false, this.conversationId = '', this.name = '', this.manual = false});
+  factory ScheduleRun.fromJson(Map<String, dynamic> json) {
+    final outcome = _map(json['outcome']);
+    return ScheduleRun(at: DateTime.tryParse(_text(json['at'])) ?? DateTime.fromMillisecondsSinceEpoch(0), result: _text(json['result']),
+        text: _text(outcome['text']).isEmpty ? _text(json['result']) : _text(outcome['text']), tone: _text(outcome['tone']), dot: _text(outcome['dot']),
+        link: outcome['link'] == true, conversationId: _text(json['conversationId']), name: _text(json['name']), manual: json['manual'] == true);
+  }
+  final DateTime at;
+  final String result, text, tone, dot, conversationId, name;
+  final bool link, manual;
+}
+
+/// A 定时: what it does on which project and account, when, how its work is taken in, and the lines the user confirmed ([summary]).
+class Schedule {
+  Schedule({required this.id, required this.projectId, required this.account, required this.prompt, required this.rule, required this.label,
+      required this.job, required this.merge, required this.enabled, required this.nextAt, required this.busy, this.last, this.summary = const [], this.runs = const []});
+  factory Schedule.fromJson(Map<String, dynamic> json) => Schedule(
+        id: _text(json['id']), projectId: _text(json['projectId']), account: _text(json['account']), prompt: _text(json['prompt']),
+        rule: ScheduleRule.fromJson(_map(json['rule'])), label: _text(json['label']), job: json['job'] == true, merge: json['merge'] == true,
+        enabled: json['enabled'] == true, nextAt: DateTime.tryParse(_text(json['nextAt'])), busy: json['busy'] == true,
+        last: json['last'] is Map ? ScheduleRun.fromJson(_map(json['last'])) : null, summary: _strings(json['summary']),
+        runs: _maps(json['runs']).map(ScheduleRun.fromJson).toList());
+  final String id, projectId, account, prompt, label;
+  final ScheduleRule rule;
+  final bool job, merge, enabled, busy;
+  final DateTime? nextAt;
+  final ScheduleRun? last;
+  final List<String> summary;
+  /// Newest first; only from GET `schedules/<id>`.
+  final List<ScheduleRun> runs;
+}
+
+/// What a 定时 being written or changed would be, before 确认并保存: the lines the user confirms, which parts of what it does or may do change,
+/// and whether the save needs the confirmation (a new one, or such a part changed).
+class SchedulePreview {
+  SchedulePreview({this.label = '', this.nextAt, this.summary = const [], this.changes = const [], this.confirm = true});
+  factory SchedulePreview.fromJson(Map<String, dynamic> json) => SchedulePreview(label: _text(json['label']), nextAt: DateTime.tryParse(_text(json['nextAt'])),
+      summary: _strings(json['summary']), changes: _strings(json['changes']), confirm: json['confirm'] != false);
+  final String label;
+  final DateTime? nextAt;
+  final List<String> summary, changes;
+  final bool confirm;
+}
+
+/// A 定时 whose latest run by the clock did not start, as the conversation feed lists it: notified once.
+class ScheduleFailure {
+  ScheduleFailure({required this.id, required this.at, required this.projectId, required this.label, required this.prompt, required this.note});
+  factory ScheduleFailure.fromJson(Map<String, dynamic> json) => ScheduleFailure(id: _text(json['id']), at: _text(json['at']), projectId: _text(json['projectId']),
+      label: _text(json['label']), prompt: _text(json['prompt']), note: _text(json['note']));
+  final String id, at, projectId, label, prompt, note;
+  String get key => '$id@$at';
+}

@@ -4,24 +4,46 @@
 // foreground; tapping one opens that conversation.
 import 'dart:async';
 
+import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import 'models.dart';
 import 'state.dart';
 
-enum ConversationEventKind { attention, done, failed }
+/// `schedule`: a 定时's run did not start (no conversation; [ConversationEvent.schedule] says which and why).
+enum ConversationEventKind { attention, done, failed, schedule }
+
+/// What a tapped notification of a 定时 carries: the 定时 page opens, not a conversation.
+const schedulePayload = 'schedule:';
 
 class ConversationEvent {
-  const ConversationEvent(this.kind, this.conversation);
+  const ConversationEvent(this.kind, this.conversation, {this.schedule});
   final ConversationEventKind kind;
   final Conversation conversation;
+  final ScheduleFailure? schedule;
 
-  String get title => conversation.name;
-  String get body => '${conversation.projectId} · ${switch (kind) {
+  String get title => schedule == null ? conversation.name : '定时没开始：${schedule!.label}';
+  String get body => schedule != null
+      ? '${schedule!.prompt.replaceAll(RegExp(r'\s+'), ' ').characters.take(60)} · ${schedule!.note.characters.take(120)}'
+      : '${conversation.projectId} · ${switch (kind) {
         ConversationEventKind.attention => '等你批准或回答',
         ConversationEventKind.done => '已完成',
         ConversationEventKind.failed => '失败了',
+        ConversationEventKind.schedule => '没开始',
       }}';
+  /// What tapping it opens: the conversation, or the 定时 page.
+  String get payload => schedule == null ? conversation.id : '$schedulePayload${schedule!.id}';
+}
+
+/// 定时 runs that did not start since the previous answer of the feed: each once (the desktop's notifications.ts scheduleEvents).
+List<ConversationEvent> scheduleEvents(List<ScheduleFailure> previous, List<ScheduleFailure> current) {
+  final seen = {for (final item in previous) item.key};
+  return [
+    for (final item in current)
+      if (!seen.contains(item.key))
+        ConversationEvent(ConversationEventKind.schedule, Conversation(id: '', projectId: item.projectId, name: '定时没开始', status: 'failed', attention: false,
+            updatedAt: DateTime.fromMillisecondsSinceEpoch(0), turns: 0), schedule: item),
+  ];
 }
 
 const _active = {'queued', 'starting', 'running'};
@@ -88,11 +110,11 @@ class LocalNotifier implements Notifier {
   Future<void> show(ConversationEvent event) async {
     await init();
     await _plugin.show(
-      // One notification per conversation: a newer state replaces the older one.
-      id: event.conversation.id.hashCode & 0x7fffffff,
+      // One notification per conversation (or 定时): a newer state replaces the older one.
+      id: event.payload.hashCode & 0x7fffffff,
       title: event.title,
       body: event.body,
-      payload: event.conversation.id,
+      payload: event.payload,
       notificationDetails: const NotificationDetails(
         android: AndroidNotificationDetails('conversations', '对话', channelDescription: '对话完成、失败或等你处理', importance: Importance.high, priority: Priority.high),
         iOS: DarwinNotificationDetails(),
@@ -106,6 +128,7 @@ class BackgroundWatch {
   BackgroundWatch(this.notifier);
   final Notifier notifier;
   List<Conversation>? _baseline;
+  List<ScheduleFailure> _failures = const [];
   ConversationFeed? _feed;
 
   /// The app left the foreground: what the feed reports from now on is compared with the list the
@@ -115,6 +138,7 @@ class BackgroundWatch {
     stop();
     _feed = feed..addListener(_changed);
     _baseline = current && feed.loaded ? feed.conversations : null;
+    _failures = feed.scheduleFailures;
   }
 
   void stop() {
@@ -126,9 +150,11 @@ class BackgroundWatch {
     final current = _feed?.conversations;
     if (current == null) return;
     final previous = _baseline;
+    final failures = _failures;
     _baseline = current;
+    _failures = _feed?.scheduleFailures ?? const [];
     if (previous == null) return;
-    for (final event in conversationEvents(previous, current)) {
+    for (final event in [...conversationEvents(previous, current), ...scheduleEvents(failures, _failures)]) {
       unawaited(notifier.show(event).catchError((_) {}));
     }
   }

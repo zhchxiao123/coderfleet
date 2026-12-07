@@ -400,6 +400,29 @@ void main() {
       await teardown(tester);
     });
 
+    testWidgets('a 定时 领航 proposes: the whole of what it does and may do on the card, no conversation to open, and 确认 or 取消', (tester) async {
+      final (backend, named) = await openLead(tester, prepare: (backend, named) {
+        backend.leadItems
+          ..clear()
+          ..add({...card('s1', named['port']!, kind: 'schedule'), 'conversationId': '', 'conversation': '定时', 'projectId': 'coderfleet', 'turnId': '', 'free': false,
+            'asked': '要新建这个定时，你点「确认」才会生效：\n- 什么时候：每天 12:00，下次 12-07 12:00（Asia/Shanghai）\n- 要做的事：审查打开的 PR\n- 在哪做：项目 coderfleet，账号 claude-a（Claude Code）'
+                '\n- 合并：领航不自己合并，每次都等你定\n- 到点就开一个新对话，反复触发，直到关掉或删除',
+            'why': '定时会反复自己开对话干活，不是一次性的事，要你本人看过它做什么、能做什么再确认', 'options': ['确认', '取消']});
+      });
+      await tester.tap(waitEntry);
+      await settle(tester);
+      expect(find.textContaining('账号 claude-a（Claude Code）'), findsWidgets);
+      expect(find.textContaining('反复触发，直到关掉或删除'), findsWidgets);
+      await tester.tap(find.text('「定时」').last);
+      await settle(tester);
+      expect(find.text('这件没有对应的对话，到对话列表里看一眼'), findsNothing);
+      expect(find.widgetWithText(TextButton, '打字回它'), findsNothing);
+      await tester.tap(find.widgetWithText(FilledButton, '确认'));
+      await settle(tester);
+      expect(posts(backend, 'lead/asks/s1').single['body'], {'answer': '确认'});
+      await teardown(tester);
+    });
+
     testWidgets('one conversation with two cards waiting counts once; answered, it no longer counts', (tester) async {
       final (backend, named) = await openLead(tester, prepare: (backend, named) {
         backend.leadItems
