@@ -451,11 +451,10 @@ function desktopChat(st, open) {
     conv.mode === 'branch' && conv.job === 'review'
       ? [h('button.btn', { on: { click: () => { finishJob(st, conv, '已丢弃'); } } }, '丢弃'), h('button.btn.primary', { on: { click: () => finishJob(st, conv, '已收下') } }, '收下（合并）')]
       : null);
-  const draftText = { v: '' };
   const compose = h('div.compose',
-    h('textarea', { placeholder: conv.mode === 'branch' && !['accepted', 'discarded'].includes(conv.job) ? '发给这件活：消息进它的分支' : '给 ' + p.name + ' 发消息', on: { input: e => { draftText.v = e.target.value; } } }),
+    h('textarea', { placeholder: conv.mode === 'branch' && !['accepted', 'discarded'].includes(conv.job) ? '发给这件活：消息进它的分支' : '给 ' + p.name + ' 发消息', value: conv.draft || '', on: { input: e => { conv.draft = e.target.value; } } }),
     h('div.bar', modePill(conv), h('span.muted', { style: 'font-size:12px' }, conv.mode === 'branch' ? '这个对话的模式开始后不再变' : '想改代码又要隔离？用右上角「另开独立分支」'), h('span.sp'),
-      h('button.btn.primary', { on: { click: () => { if (!draftText.v.trim()) return; conv.turns.push({ me: true, text: draftText.v.trim() }); render(); } } }, '发送')));
+      h('button.btn.primary', { on: { click: () => { const text = (conv.draft || '').trim(); if (!text) return; conv.turns.push({ me: true, text }); conv.draft = ''; render(); } } }, '发送')));
   const modal = st.modal === 'fork' ? forkModal(st, conv, open) : null;
   return h('div.main', head, h('div.body', transcript(conv, st)), compose, modal);
 }
@@ -515,11 +514,13 @@ function desktopLead(st, open) {
 }
 
 function newSched(st) { st.schedEdit = { project: 'coderfleet', prompt: '', when: '每天 09:00', mode: 'normal', merge: false }; }
-function saveSched(st) {
+// `back`: the screen to show once saved; set before the toast, whose redraw must not draw the form again (phone).
+function saveSched(st, back) {
   const e = st.schedEdit;
   if (!e.prompt.trim()) { toast(st, '先写要做的事'); return false; }
   st.schedules.unshift({ id: 's' + Date.now(), ...e, prompt: e.prompt.trim(), merge: e.mode === 'branch' && e.merge });
   st.schedEdit = null;
+  if (back) { st.screen = back; st.modal = null; }
   toast(st, '（模拟）已保存，不会真的到点运行');
   return true;
 }
@@ -595,9 +596,8 @@ function phone() {
       : h('div.modebar', h('span', '分支 ' + conv.branch), h('span.sp'), from ? h('button.btn.small.ghost', { on: { click: () => open(from.id) } }, '← 原对话') : null);
     body = [bar, h('div', { style: 'padding:4px 0' }, transcript(conv, st)),
       conv.mode === 'branch' && conv.job === 'review' ? h('div', { style: 'display:flex;gap:8px;align-items:center' }, proto('手机对话里'), h('button.btn', { style: 'flex:1;justify-content:center', on: { click: () => finishJob(st, conv, '已丢弃') } }, '丢弃'), h('button.btn.primary', { style: 'flex:1;justify-content:center', on: { click: () => finishJob(st, conv, '已收下') } }, '收下（合并）')) : null];
-    const draft = { v: '' };
-    bottom = h('div.pcompose', h('div.box', h('textarea', { placeholder: '给 ' + p.name + ' 发消息', on: { input: e => { draft.v = e.target.value; } } }),
-      h('div.bar', h('button.ib', { style: 'width:32px;height:32px' }, icon('clip', 'i')), h('span.pill', '⚡ 自动'), h('span.sp'), h('button.send', { on: { click: () => { if (draft.v.trim()) { conv.turns.push({ me: true, text: draft.v.trim() }); render(); } } } }, icon('send', 'i')))));
+    bottom = h('div.pcompose', h('div.box', h('textarea', { placeholder: '给 ' + p.name + ' 发消息', value: conv.draft || '', on: { input: e => { conv.draft = e.target.value; } } }),
+      h('div.bar', h('button.ib', { style: 'width:32px;height:32px' }, icon('clip', 'i')), h('span.pill', '⚡ 自动'), h('span.sp'), h('button.send', { on: { click: () => { const text = (conv.draft || '').trim(); if (text) { conv.turns.push({ me: true, text }); conv.draft = ''; render(); } } } }, icon('send', 'i')))));
     if (st.modal === 'fork') {
       const f = st.fork;
       const go2 = () => {
@@ -627,7 +627,7 @@ function phone() {
     body = [st.schedules.map(item => h('div.card', h('div', { style: 'font-weight:500' }, item.prompt), h('div.muted', { style: 'font-size:12.5px;margin:2px 0 6px' }, project(item.project).name + ' · ' + item.when),
       h('div', { style: 'display:flex;gap:5px;flex-wrap:wrap' }, schedTags(item))))];
   } else if (st.screen === 'schedEdit') {
-    appbar = [ib('back', '返回', () => { st.schedEdit = null; go('schedules'); }), h('div.tt', '新建定时'), h('button.btn.small.ghost', { style: 'color:var(--accent);font-size:15px', on: { click: () => { if (saveSched(st)) go('schedules'); } } }, '保存')];
+    appbar = [ib('back', '返回', () => { st.schedEdit = null; go('schedules'); }), h('div.tt', '新建定时'), h('button.btn.small.ghost', { style: 'color:var(--accent);font-size:15px', on: { click: () => saveSched(st, 'schedules') } }, '保存')];
     body = [h('div', { style: 'padding-top:6px' }, schedForm(st, true))];
   }
   return h('div.phone', h('div.status', h('span', '9:41'), h('span', '●●● ▮')), h('div.appbar', appbar), h('div.pbody', body), bottom, sheet, toastView(st));
