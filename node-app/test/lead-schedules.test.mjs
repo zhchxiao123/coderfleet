@@ -143,7 +143,7 @@ test('a 定时 run 领航 follows: its finished first turn is 领航\'s at once,
   const llm = await systemModel(() => [['nothing', {}]]);
   const env = await environment({
     accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
-    containers: { 'codex-web': 'running' }, bins: { codex: fakeCodex }, ownTurnMs: 600_000,
+    containers: { 'codex-web': 'running' }, bins: { codex: fakeCodex },
   });
   writeFileSync(join(env.workspace, 'models.conf'), 'NAME=m  MODEL=m  API_KEY=sk-ant-test-secret-000  BASE_URL=http://127.0.0.1:' + llm.port + '\n');
   try {
@@ -153,8 +153,8 @@ test('a 定时 run 领航 follows: its finished first turn is 领航\'s at once,
     await until(() => lastTurn(env, run.conversationId), value => value?.status === 'done', 'run');
     const conversation = (await env.get('conversations')).body.find(entry => entry.id === run.conversationId);
     assert.equal(conversation.schedule, '每天 12:00');
-    // Not held as the user's own turn (你在聊): 领航 reads it now.
-    await until(() => llm.requests.length, count => count > 0, 'lead read the run');
+    // Taken up as soon as it ends, as any finished turn 领航 follows: the model reads this run's turn.
+    await until(() => llm.requests.filter(request => request.prompt.includes('（ID ' + run.conversationId + '）') && /这一轮结束了/.test(request.prompt)).length, count => count === 1, 'lead read the run');
   } finally { await env.close(); await llm.close(); }
 });
 
