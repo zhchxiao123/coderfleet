@@ -58,7 +58,7 @@
 | `ask_user` | 都有 | 结束运行 → 出 `ask` 卡片（问题 + 倾向 + 证据） |
 | `approve` | 审批事件 | `host.answer` → `answerPermission` → `runner.decide` → 写 `.control` 邮箱 `approval-<id>` |
 | `answer_question` | 选择题事件 | 同上，`answer-<id>` |
-| `reply` | 回合结束 / 活待收下但还不能收 | `host.send` → `sendMessage`（新回合、插进正在跑的 Claude 回合，或排进 follow-ups）。回合结束后的回话只用于「接着查」「接着做用户交代过的事」或规矩写明的回法；话里有合并、推送、发布、部署、删除、往外发（`OUTWARD`）的在代码里拒掉、改出卡片；发出去的话末尾另起一行带 `REPLY_BOUNDARY`（只做能退回的事） |
+| `reply` | 回合结束 / 活待收下但还不能收 | 发出前再查一次：对话最新一轮仍是要回的那一轮、且没有回合在跑才发，否则作废（不发话、不出卡，不往用户刚开的回合里插话）；发时 `host.send` → `sendMessage` 开新回合（开不起来时排进 follow-ups）。回合结束后的回话只用于「接着查」「接着做用户交代过的事」或规矩写明的回法；话里有合并、推送、发布、部署、删除、往外发（`OUTWARD`）的在代码里拒掉、改出卡片；发出去的话末尾另起一行带 `REPLY_BOUNDARY`（只做能退回的事） |
 | `nothing` | 回合结束 | 写一行 `seen` |
 | `skip` | 回合结束 | 对话提议顺手多做一件事、而现在不用做：不发消息（对话不多跑一轮），写一行 `did`（`action: 'skip'`，`asked` 是它提议的事）；用户点「还是要做」走 `amend` |
 | `accept_job` | 活待收下且过了 `mergeBlockers`（门槛按项目读 `state.json` 的 `limits`，没调过用 `MERGE_LIMITS`）；或收下了但没合进去（每件活只催一次） | `host.accept` → `acceptJob` → 起 `role:'accept'` 回合发 `acceptPrompt` |
