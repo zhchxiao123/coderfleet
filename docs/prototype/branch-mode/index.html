@@ -1,0 +1,687 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>普通对话 / 独立分支：入口原型（可点击，模拟数据）</title>
+<style>
+  /* 颜色照 node-app/ui/theme.css（浅色）和 mobile/lib/src/ui/theme.dart（浅色 Palette） */
+  :root {
+    --bg: #eef0f4; --surface: #ffffff; --surface-2: #f6f7f9; --line: #e3e6ec; --line-strong: #d3d7e0;
+    --text: #141820; --text2: #4a5263; --text3: #8a91a0; --accent: #4a63e7; --accent-soft: rgba(74, 99, 231, 0.1);
+    --green: #1f9d55; --green-soft: rgba(31, 157, 85, 0.1); --amber: #c97a0a; --amber-soft: rgba(201, 122, 10, 0.12);
+    --red: #d64545; --fill: rgba(38, 49, 72, 0.055);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", "Helvetica Neue", sans-serif; }
+  button, input, textarea, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  .proto-top { position: sticky; top: 0; z-index: 50; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 18px; background: #141820; color: #fff; }
+  .proto-top b { font-size: 14px; margin-right: 8px; }
+  .proto-top .tab { background: none; border: 1px solid #3a4152; color: #cfd4de; border-radius: 8px; padding: 4px 12px; }
+  .proto-top .tab.on { background: #fff; color: #141820; border-color: #fff; }
+  .proto-top .note { color: #9aa1b0; font-size: 12px; margin-left: auto; }
+  .proto-top .reset { background: none; border: 1px solid #3a4152; color: #cfd4de; border-radius: 8px; padding: 4px 10px; }
+  .stage { padding: 22px; display: flex; justify-content: center; }
+  .proto { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: #8a5a00; background: #fff4d6; border: 1px dashed #e0b44a; border-radius: 5px; padding: 0 5px; line-height: 17px; white-space: nowrap; vertical-align: middle; font-weight: 500; }
+
+  /* 共用小件 */
+  .pill { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 1px 9px; font-size: 12px; line-height: 20px; white-space: nowrap; border: 1px solid var(--line-strong); color: var(--text2); background: var(--surface); }
+  .pill.branch { color: var(--accent); border-color: rgba(74, 99, 231, 0.35); background: var(--accent-soft); }
+  .pill.ok { color: var(--green); border-color: rgba(31, 157, 85, 0.3); background: var(--green-soft); }
+  .pill.wait { color: var(--amber); border-color: rgba(201, 122, 10, 0.3); background: var(--amber-soft); }
+  .pill.muted { color: var(--text3); }
+  .i { width: 20px; height: 20px; display: inline-flex; } .i svg { width: 100%; height: 100%; }
+  .ico { width: 14px; height: 14px; flex: none; display: inline-block; vertical-align: -2px; }
+  .btn { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 8px; padding: 5px 12px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.ghost { border-color: transparent; background: none; color: var(--text2); }
+  .btn.small { padding: 2px 9px; font-size: 12.5px; }
+  .btn[disabled] { opacity: .45; cursor: not-allowed; }
+  .muted { color: var(--text3); }
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .mode { text-align: left; border: 1.5px solid var(--line-strong); background: var(--surface); border-radius: 10px; padding: 9px 11px; display: flex; gap: 9px; align-items: flex-start; }
+  .mode .radio { width: 15px; height: 15px; border-radius: 50%; border: 1.5px solid var(--line-strong); flex: none; margin-top: 3px; }
+  .mode.on { border-color: var(--accent); background: var(--accent-soft); }
+  .mode.on .radio { border: 4.5px solid var(--accent); }
+  .mode.off { opacity: .5; cursor: not-allowed; }
+  .mode b { font-size: 13.5px; display: block; }
+  .mode span.d { font-size: 12px; color: var(--text2); display: block; line-height: 1.45; margin-top: 1px; }
+  .mode .tag { font-size: 11px; color: var(--text3); font-weight: 400; margin-left: 4px; }
+  .explain { margin-top: 8px; border-radius: 10px; padding: 8px 11px; font-size: 12.5px; line-height: 1.6; background: var(--surface-2); color: var(--text2); border: 1px solid var(--line); }
+  .explain.branch { background: var(--accent-soft); border-color: rgba(74, 99, 231, 0.25); }
+  .explain ul { margin: 2px 0 0; padding-left: 18px; }
+  .explain .warn { color: var(--amber); }
+  .divider { text-align: center; font-size: 12px; color: var(--text3); margin: 10px 0; }
+  .divider span { background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; display: inline-block; }
+  .divider b { color: var(--text2); margin-right: 6px; }
+  .bubble { max-width: 78%; padding: 8px 12px; border-radius: 12px; margin: 8px 0; font-size: 13.5px; line-height: 1.6; }
+  .bubble.me { margin-left: auto; background: var(--accent-soft); }
+  .bubble.ai { background: var(--surface); border: 1px solid var(--line); }
+  .stepcard { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 9px 11px; margin: 6px 0; font-size: 13px; }
+  .stepcard .k { color: var(--text3); font-size: 12px; }
+  .stepcard .tags { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 4px; }
+  .stepcard .why { color: var(--text2); font-size: 12.5px; }
+  .stepcard.link { cursor: pointer; }
+  .stepcard.link:hover { border-color: var(--accent); }
+  .field { display: block; margin-bottom: 12px; }
+  .field > span { display: block; font-size: 12.5px; color: var(--text2); margin-bottom: 4px; font-weight: 500; }
+  .field input[type=text], .field textarea, .field select { width: 100%; border: 1px solid var(--line-strong); border-radius: 8px; padding: 7px 9px; background: var(--surface); }
+  .check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; margin-bottom: 10px; }
+  .check input { margin-top: 3px; }
+  .check .hint { color: var(--text3); font-size: 12px; display: block; }
+  .check.disabled { opacity: .5; }
+  .summary { background: var(--fill); border-radius: 10px; padding: 9px 12px; font-size: 13px; line-height: 1.6; }
+  .summary div::before { content: '· '; color: var(--text3); }
+  .toast { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); background: #141820; color: #fff; border-radius: 10px; padding: 8px 14px; font-size: 13px; z-index: 30; max-width: 86%; display: flex; gap: 10px; align-items: center; box-shadow: 0 8px 24px rgba(0,0,0,.2); }
+  .toast button { background: none; border: none; color: #9fb0ff; padding: 0; }
+  .toast .x { color: #8a91a0; }
+
+  /* ---------- 桌面 ---------- */
+  .win { width: 1180px; max-width: 100%; height: 780px; background: var(--surface); border-radius: 12px; box-shadow: 0 10px 40px rgba(20, 24, 32, .15); display: grid; grid-template-columns: 250px 1fr; overflow: hidden; position: relative; border: 1px solid var(--line-strong); }
+  .side { background: var(--surface-2); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .side .top { padding: 12px 10px 6px; display: flex; flex-direction: column; gap: 4px; }
+  .side .row { display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 8px; border: none; background: none; text-align: left; width: 100%; }
+  .side .row:hover { background: var(--fill); }
+  .side .row.on { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+  .side .row.new { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); font-weight: 600; }
+  .side .label { font-size: 11.5px; color: var(--text3); padding: 10px 12px 4px; }
+  .side .list { overflow: auto; padding: 0 10px 10px; flex: 1; }
+  .side .conv .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13.5px; }
+  .side .conv .s { font-size: 11.5px; color: var(--text3); white-space: nowrap; }
+  .side .conv .mk { width: 14px; display: inline-flex; justify-content: center; color: var(--accent); flex: none; }
+  .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
+  .head { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); min-height: 58px; }
+  .head .titles { flex: 1; min-width: 0; }
+  .head .title { font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .head .meta { font-size: 12px; color: var(--text3); display: flex; gap: 8px; align-items: center; margin-top: 1px; }
+  .head .meta a { color: var(--accent); cursor: pointer; text-decoration: none; }
+  .body { flex: 1; overflow: auto; padding: 14px 22px; background: var(--surface-2); }
+  .compose { padding: 12px 22px 16px; border-top: 1px solid var(--line); background: var(--surface); }
+  .compose textarea { width: 100%; border: 1px solid var(--line-strong); border-radius: 12px; padding: 10px 12px; resize: none; min-height: 64px; background: var(--surface); }
+  .compose .bar { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  .compose .bar .sp { flex: 1; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line-strong); border-radius: 999px; padding: 2px 10px; font-size: 12.5px; background: var(--surface); }
+  .hero { text-align: center; padding: 50px 20px 18px; }
+  .hero h2 { margin: 0 0 6px; font-size: 20px; }
+  .hero p { margin: 0; color: var(--text3); font-size: 13px; }
+  .newbox { max-width: 720px; margin: 0 auto; }
+  .jobcard { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 10px 0; }
+  .jobcard .r { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .modal-bg { position: absolute; inset: 0; background: rgba(20, 24, 32, .35); display: flex; align-items: center; justify-content: center; z-index: 20; }
+  .modal { background: var(--surface); border-radius: 14px; width: 520px; max-width: 92%; padding: 18px 20px; box-shadow: 0 20px 60px rgba(0,0,0,.25); max-height: 92%; overflow: auto; }
+  .modal h3 { margin: 0 0 4px; font-size: 16px; }
+  .modal .sub { color: var(--text2); font-size: 13px; margin: 0 0 12px; }
+  .modal .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+  .sched { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; display: flex; gap: 10px; align-items: center; }
+  .sched .t { flex: 1; min-width: 0; }
+  .sched .t b { display: block; font-size: 13.5px; }
+  .sched .t span { font-size: 12px; color: var(--text3); }
+  .leadhint { font-size: 12px; color: var(--text2); background: var(--surface-2); border: 1px solid var(--line); border-radius: 9px; padding: 6px 10px; margin-bottom: 8px; }
+  .examples { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .examples button { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 999px; font-size: 12.5px; padding: 3px 10px; }
+
+  /* ---------- 手机 ---------- */
+  .phone { width: 390px; height: 820px; background: #f2f3f6; border-radius: 44px; border: 10px solid #141820; overflow: hidden; display: flex; flex-direction: column; position: relative; box-shadow: 0 10px 40px rgba(20, 24, 32, .2); }
+  .phone .status { height: 34px; flex: none; display: flex; justify-content: space-between; align-items: center; padding: 0 26px; font-size: 13px; font-weight: 600; }
+  .phone .appbar { height: 52px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 6px; }
+  .phone .appbar .tt { flex: 1; min-width: 0; font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 6px; }
+  .phone .appbar .tt small { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 400; color: var(--text3); margin-top: -2px; }
+  .phone .ib { width: 40px; height: 40px; border-radius: 50%; border: none; background: none; display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--text); }
+  .phone .ib svg { width: 22px; height: 22px; }
+  .phone .pbody { flex: 1; overflow: auto; padding: 4px 12px 12px; min-height: 0; }
+  .phone .sect { font-size: 12.5px; color: var(--text3); padding: 10px 6px 4px; }
+  .phone .item { display: flex; gap: 10px; align-items: center; background: var(--surface); border-radius: 14px; padding: 11px 12px; margin-bottom: 6px; border: none; width: 100%; text-align: left; }
+  .phone .item .t { flex: 1; min-width: 0; }
+  .phone .item .t b { display: block; font-weight: 500; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .phone .item .t span { font-size: 12.5px; color: var(--text3); display: flex; gap: 6px; align-items: center; }
+  .phone .modebar { display: flex; align-items: center; gap: 8px; padding: 6px 14px 8px; font-size: 12.5px; color: var(--text2); border-bottom: 1px solid var(--line); flex: none; }
+  .phone .modebar .sp { flex: 1; }
+  .phone .pcompose { flex: none; padding: 6px 10px 22px; }
+  .phone .pcompose .box { background: var(--surface); border-radius: 22px; padding: 8px 8px 8px 12px; box-shadow: 0 4px 20px rgba(0,0,0,.07); }
+  .phone .pcompose textarea { width: 100%; border: none; outline: none; resize: none; background: none; min-height: 40px; font-size: 15px; }
+  .phone .pcompose .bar { display: flex; align-items: center; gap: 6px; }
+  .phone .pcompose .bar .sp { flex: 1; }
+  .phone .send { width: 36px; height: 36px; border-radius: 50%; border: none; background: var(--accent); color: #fff; display: inline-flex; align-items: center; justify-content: center; }
+  .phone .send.wide { width: auto; border-radius: 18px; padding: 0 12px; font-size: 13px; gap: 4px; }
+  .phone .modes { grid-template-columns: 1fr; gap: 6px; }
+  .phone .sheet-bg { position: absolute; inset: 0; background: rgba(20, 24, 32, .35); z-index: 20; display: flex; align-items: flex-end; }
+  .phone .sheet { background: var(--surface); width: 100%; border-radius: 20px 20px 0 0; padding: 10px 16px 28px; max-height: 88%; overflow: auto; }
+  .phone .sheet .grab { width: 38px; height: 5px; border-radius: 3px; background: var(--line-strong); margin: 0 auto 10px; }
+  .phone .sheet h3 { margin: 0 0 4px; font-size: 17px; }
+  .phone .sheet .sub { font-size: 13px; color: var(--text2); margin: 0 0 10px; }
+  .phone .sheet .acts { display: flex; gap: 8px; margin-top: 12px; }
+  .phone .sheet .acts .btn { flex: 1; justify-content: center; padding: 10px; border-radius: 12px; font-size: 15px; }
+  .phone .switch { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; }
+  .phone .switch .t { flex: 1; }
+  .phone .switch .t b { font-weight: 500; display: block; }
+  .phone .switch .t span { font-size: 12.5px; color: var(--text3); }
+  .phone .tog { width: 46px; height: 28px; border-radius: 14px; background: var(--line-strong); border: none; position: relative; flex: none; }
+  .phone .tog::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; transition: left .15s; }
+  .phone .tog.on { background: var(--green); }
+  .phone .tog.on::after { left: 21px; }
+  .phone .tog[disabled] { opacity: .4; }
+  .phone .bubble { max-width: 86%; font-size: 14.5px; }
+  .phone .toast { bottom: 96px; }
+  .phone .card { background: var(--surface); border-radius: 14px; padding: 12px; margin-bottom: 10px; }
+
+  /* 验收页 */
+  .doc { max-width: 900px; background: var(--surface); border-radius: 12px; padding: 22px 28px; border: 1px solid var(--line); line-height: 1.75; }
+  .doc h2 { font-size: 17px; margin: 22px 0 6px; } .doc h2:first-child { margin-top: 0; }
+  .doc ol, .doc ul { padding-left: 22px; } .doc li { margin: 3px 0; }
+  .doc code { background: var(--fill); padding: 0 4px; border-radius: 4px; font-size: 12.5px; }
+  .doc table { border-collapse: collapse; width: 100%; font-size: 13px; } .doc td, .doc th { border: 1px solid var(--line); padding: 5px 8px; text-align: left; vertical-align: top; }
+
+  /* 真手机上打开：手机端不画外框，直接铺满 */
+  @media (max-width: 520px) {
+    .stage { padding: 0; }
+    .phone { width: 100vw; height: calc(100vh - 50px); border: none; border-radius: 0; box-shadow: none; }
+    .phone .status { display: none; }
+    .proto-top .note { display: none; }
+    .win { height: 760px; }
+  }
+</style>
+</head>
+<body>
+<div class="proto-top">
+  <b>普通对话 / 独立分支 · 入口原型</b>
+  <button class="tab" data-tab="desktop">桌面端</button>
+  <button class="tab" data-tab="phone">手机端</button>
+  <button class="tab" data-tab="notes">验收路径 · 未实现</button>
+  <button class="reset" id="reset">重置模拟数据</button>
+  <span class="note">全部是模拟数据：不建对话、不开分支、不调度、不联网。带 <span class="proto">原型</span> 的是现在还没有的行为。</span>
+</div>
+<div class="stage" id="stage"></div>
+
+<script>
+'use strict';
+// ===== 两端共用的语义：叫法、说明、合并口径都只在这里写一次 =====
+const SEM = {
+  normal: {
+    label: '普通对话',
+    pick: '讨论、调研、只审 PR',
+    short: '直接在项目目录里聊和改，不开分支，不复审。',
+    explain: ['在项目目录里直接聊、直接改，没有单独的分支', '不会自动复审', '适合：讨论方案、调研、看代码、只审一个 PR'],
+  },
+  branch: {
+    label: '独立分支',
+    pick: '要改代码、最后要合并的活',
+    short: '改动隔离，完成后自动复审。',
+    explain: ['改动隔离：在自己的分支和工作目录里做，不动项目主目录', '完成后自动复审：另找一个 AI 只读复看改动、跑测试', '自动复审 ≠ 自动合并：复审后由你「收下」才合并，或丢弃'],
+  },
+  // 合并口径：现有默认策略，原型不改它（lead.ts 的规矩 r2、MERGE_LIMITS；定时的「允许领航自己合并」默认关）
+  mergeLead: '合并：复审通过、改动不大（最多 10 个文件、400 行、不删文件）时领航按你的规矩替你收下，否则等你定',
+  mergeYou: '合并：复审后等你收下，不会自动合并',
+  mergeSchedLead: '合并：复审通过、改动不超过门槛、没删文件时领航可以收下，否则等你定',
+  noMerge: '不涉及合并：没有分支，改动直接在项目目录里',
+  forkNote: '会新开一个对话做这件事；这个对话不切换、不改写，可以接着在这里聊。',
+  leadHint: '领航派活：要改文件的默认开独立分支（完成后自动复审）；只要结论的开普通对话。想不开分支就说「直接改」或「不用开分支」。',
+};
+
+const PROJECTS = [
+  { id: 'coderfleet', name: 'CoderFleet', git: true, base: 'main' },
+  { id: 'notes', name: '读书笔记', git: false, base: '' },
+];
+const slug = text => 'cf/' + (text.replace(/[^\w一-龥]+/g, '-').slice(0, 14).replace(/^-|-$/g, '') || 'work') + '-' + Math.random().toString(16).slice(2, 6);
+
+function seed() {
+  return {
+    screen: 'list', convId: '', toast: null, modal: null,
+    draft: { project: 'coderfleet', mode: 'normal', text: '' },
+    fork: { text: '', carry: true },
+    lead: { input: '', items: [
+      { who: 'ai', text: '我在。要派活、查进度、定合并，跟我说就行。' },
+    ] },
+    schedEdit: null,
+    conversations: [
+      { id: 'c1', title: '侧边栏重复项怎么排查', project: 'coderfleet', mode: 'normal', time: '10:42', turns: [
+        { me: true, text: '侧边栏里同一条对话会出现两次，先帮我看看为什么，别改代码。' },
+        { me: false, text: 'renderConversations() 里「进行中/最近」和项目分组各列了一遍。改法有两种：……我建议去掉「最近」里的重复。' },
+        { me: true, text: '好，就按你说的第二种改。' },
+      ] },
+      { id: 'c2', title: '登录页错误提示改清楚', project: 'coderfleet', mode: 'branch', branch: 'cf/login-error-tip-3a1f', job: 'review', time: '09:15', turns: [
+        { me: true, text: '登录失败时的提示太含糊，改成说清是密码错还是网络问题。' },
+        { sys: 'start' },
+        { me: false, text: '改了 3 个文件：login.js 的错误分类、两条新文案、补了一个测试。' },
+        { sys: 'review' },
+        { sys: 'verdict' },
+      ] },
+      { id: 'c3', title: '审 PR #412', project: 'coderfleet', mode: 'normal', time: '昨天', turns: [
+        { me: true, text: '看看 PR #412 有没有问题，只要结论，别改。' },
+        { me: false, text: '两处问题：1）没处理空列表；2）测试只覆盖了正常路径。其余可以合。' },
+      ] },
+    ],
+    schedules: [
+      { id: 's1', project: 'coderfleet', prompt: '看看昨天的提交有没有问题，有就列出来', when: '每天 09:00', mode: 'normal', merge: false },
+      { id: 's2', project: 'coderfleet', prompt: '把依赖升到最新的小版本，跑测试', when: '每周一 10:00', mode: 'branch', merge: false },
+    ],
+  };
+}
+const S = { desktop: seed(), phone: seed() };
+let tab = (location.hash.slice(1) || 'desktop');
+
+// ===== 小工具 =====
+function h(tag, attrs, ...kids) {
+  const [name, ...classes] = tag.split('.');
+  const el = document.createElement(name || 'div');
+  if (classes.length) el.className = classes.join(' ');
+  if (attrs && (typeof attrs !== 'object' || attrs instanceof Node || Array.isArray(attrs))) { kids.unshift(attrs); attrs = null; }
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === 'on') for (const [ev, fn] of Object.entries(value)) el.addEventListener(ev, fn);
+    else if (key === 'class') el.className += ' ' + value;
+    else if (key === 'value') el.value = value;
+    else if (key === 'checked') el.checked = Boolean(value);
+    else el.setAttribute(key, value === true ? '' : value);
+  }
+  for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false) el.append(kid instanceof Node ? kid : String(kid));
+  return el;
+}
+const SVG = {
+  branch: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="5.5" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.1c0 2.4-2.2 3-5.4 4"/></svg>',
+  chat: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" stroke-linejoin="round"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>',
+  back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
+  compass: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z" stroke-linejoin="round"/></svg>',
+  alarm: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="13" r="7.5"/><path d="M12 9v4l2.5 2M4 5l3-2.5M20 5l-3-2.5"/></svg>',
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>',
+  send: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg>',
+  clip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M16.5 7.5l-7.8 7.8a2 2 0 002.8 2.8l8-8a4 4 0 00-5.6-5.6l-8 8a6 6 0 008.5 8.5l6.5-6.5"/></svg>',
+};
+const icon = (name, cls = 'ico') => { const span = h('span.' + cls); span.innerHTML = SVG[name]; return span; };
+const project = id => PROJECTS.find(item => item.id === id);
+const proto = text => h('span.proto', '原型' + (text ? '：' + text : ''));
+const modePill = conv => conv.mode === 'branch'
+  ? h('span.pill.branch', { title: SEM.branch.short }, icon('branch'), '独立分支')
+  : h('span.pill', { title: SEM.normal.short }, icon('chat'), '普通对话');
+const JOB = { working: ['在做', 'wait'], review: ['复审通过 · 等你收下', 'ok'], reviewing: ['复审中', 'wait'], accepted: ['已收下', 'muted'], discarded: ['已丢弃', 'muted'] };
+
+function toast(st, text, action) { st.toast = { text, action, at: Date.now() }; const at = st.toast.at; render(); setTimeout(() => { if (st.toast && st.toast.at === at) { st.toast = null; render(); } }, 4200); }
+function toastView(st) {
+  if (!st.toast) return null;
+  return h('div.toast', h('span', st.toast.text),
+    st.toast.action ? h('button', { on: { click: () => { const run = st.toast.action.run; st.toast = null; run(); render(); } } }, st.toast.action.label) : null,
+    h('button.x', { on: { click: () => { st.toast = null; render(); } } }, '×'));
+}
+
+// ===== 两端共用的动作（全是改内存里的模拟数据） =====
+function startConversation(st, { projectId, mode, text, from }) {
+  const conv = { id: 'n' + Date.now(), title: text.slice(0, 18) || '新对话', project: projectId, mode, time: '刚刚', from, turns: [{ me: true, text }] };
+  if (mode === 'branch') {
+    conv.branch = slug(conv.title); conv.job = 'working';
+    conv.turns.push({ sys: 'start' });
+    // 模拟：过一会儿做完、自动复审、等收下
+    setTimeout(() => { conv.job = 'reviewing'; conv.turns.push({ me: false, text: '（模拟）改完了，3 个文件 +42 −8。' }, { sys: 'review' }); render(); }, 2500);
+    setTimeout(() => { conv.job = 'review'; conv.turns.push({ sys: 'verdict' }); render(); }, 5000);
+  } else {
+    setTimeout(() => { conv.turns.push({ me: false, text: '（模拟回复）好的，我先看看项目里相关的代码……' }); render(); }, 1200);
+  }
+  st.conversations.unshift(conv);
+  return conv;
+}
+function forkFrom(st, original, text, carry) {
+  const conv = startConversation(st, { projectId: original.project, mode: 'branch', text: (carry ? '（附：「' + original.title + '」里讨论的要点）\n' : '') + text, from: original.id });
+  conv.title = text.slice(0, 18) || original.title + '（独立分支）';
+  return conv;
+}
+// 领航判断派活方式：照 lead.ts workMode 的口径做的极简模拟（只认几个说法）
+function leadDispatch(st, words) {
+  st.lead.items.push({ who: 'me', text: words });
+  const answer = /(看看|审|有没有问题|只要结论|调研|为什么)/.test(words) && !/(改|修|加)/.test(words.replace(/别改|不改/g, ''));
+  const optOut = /(直接改|不用开分支|不开分支|不用复审)/.test(words);
+  const mode = answer || optOut ? 'normal' : 'branch';
+  const why = answer ? '只要结论，直接在项目里答，不开分支' : optOut ? '你说这次不用（「' + (words.match(/直接改|不用开分支|不开分支|不用复审/) || [''])[0] + '」），直接在项目目录里做，不复审' : '在独立分支上做，做完另找一个 AI 复审，复审通过、改动不大就由我来收下';
+  const conv = startConversation(st, { projectId: 'coderfleet', mode, text: words.replace(/^(帮我|麻烦)/, ''), from: '' });
+  conv.lead = true;
+  st.lead.items.push({ who: 'step', conv: conv.id, mode, why, text: words });
+  st.lead.items.push({ who: 'ai', text: mode === 'branch' ? '派出去了，在独立分支上做；复审完我再来找你（或按规矩替你收下）。' : '派出去了，开的是普通对话。' });
+}
+function schedLines(edit) {
+  const p = project(edit.project);
+  const lines = ['到点在「' + p.name + '」开一个新对话：' + (edit.prompt || '（还没写要做的事）'), '时间：' + edit.when];
+  if (edit.mode === 'branch') {
+    lines.push('每次开独立分支：改动隔离，不动主目录');
+    lines.push('做完自动复审（另一个 AI 只读复看、跑测试）');
+    lines.push(edit.merge ? SEM.mergeSchedLead : SEM.mergeYou);
+  } else {
+    lines.push('普通对话：直接在项目目录里做，不开分支，不复审');
+  }
+  return lines;
+}
+function schedTags(item) {
+  return item.mode === 'branch'
+    ? [h('span.pill.branch', icon('branch'), '独立分支'), h('span.pill.ok', '自动复审'), h('span.pill' + (item.merge ? '.wait' : ''), item.merge ? '领航可合并' : '等你收下')]
+    : [h('span.pill', icon('chat'), '普通对话'), h('span.pill.muted', '不复审')];
+}
+
+// 两端共用：模式二选一 + 说明（项目不是 git 仓库时独立分支不可选，并说原因 —— 照 job-support 的现有行为）
+function modePicker(st, draft, opts = {}) {
+  const p = project(draft.project);
+  const supported = p.git;
+  if (!supported && draft.mode === 'branch') draft.mode = 'normal';
+  const card = mode => h('button.mode' + (draft.mode === mode ? '.on' : '') + (mode === 'branch' && !supported ? '.off' : ''), {
+    on: { click: () => { if (mode === 'branch' && !supported) { toast(st, '独立分支用不了：「' + p.name + '」不是 git 仓库'); return; } draft.mode = mode; render(); } },
+  }, h('span.radio'), h('span', h('b', SEM[mode].label, mode === 'normal' ? h('span.tag', '默认') : null),
+    h('span.d', mode === 'branch' ? (supported ? SEM.branch.short : '用不了：这个项目不是 git 仓库') : SEM.normal.pick)));
+  const sem = SEM[draft.mode];
+  return h('div',
+    h('div.modes', card('normal'), card('branch')),
+    h('div.explain' + (draft.mode === 'branch' ? '.branch' : ''),
+      h('b', draft.mode === 'branch' ? '开始前说明：' : '普通对话：'), opts.compact && draft.mode === 'normal' ? sem.short : null,
+      opts.compact && draft.mode === 'normal' ? null : h('ul', sem.explain.map(line => h('li', line))),
+      draft.mode === 'branch' ? h('div.muted', '新分支从 ' + p.base + ' 分出；主目录里还没提交的改动不带进去') : null));
+}
+
+// ===== 桌面 =====
+function desktop() {
+  const st = S.desktop;
+  const open = id => { st.screen = 'chat'; st.convId = id; st.modal = null; render(); };
+  const side = h('div.side',
+    h('div.top',
+      h('button.row.new', { on: { click: () => { st.screen = 'new'; st.draft = { project: 'coderfleet', mode: 'normal', text: '' }; render(); } } }, icon('edit'), '新对话'),
+      h('button.row' + (st.screen === 'lead' ? '.on' : ''), { on: { click: () => { st.screen = 'lead'; render(); } } }, icon('compass'), '领航'),
+      h('button.row' + (st.screen === 'schedules' ? '.on' : ''), { on: { click: () => { st.screen = 'schedules'; render(); } } }, icon('alarm'), '定时')),
+    h('div.label', '对话（', h('span', { style: 'color:var(--accent)' }, '⑂'), ' = 独立分支）'),
+    h('div.list', st.conversations.map(conv => h('button.row.conv' + (st.screen === 'chat' && st.convId === conv.id ? '.on' : ''), { on: { click: () => open(conv.id) }, title: (conv.mode === 'branch' ? '独立分支' : '普通对话') + ' · ' + conv.title },
+      h('span.mk', conv.mode === 'branch' ? icon('branch') : ''), h('span.t', conv.title),
+      h('span.s', conv.mode === 'branch' && JOB[conv.job] ? JOB[conv.job][0].split(' ')[0] : conv.time)))));
+  let main;
+  if (st.screen === 'new' || st.screen === 'list') main = desktopNew(st, open);
+  else if (st.screen === 'chat') main = desktopChat(st, open);
+  else if (st.screen === 'lead') main = desktopLead(st, open);
+  else main = desktopSchedules(st);
+  return h('div.win', side, main, toastView(st));
+}
+
+function desktopNew(st, open) {
+  const d = st.draft;
+  const p = project(d.project);
+  const ta = h('textarea', { placeholder: '给 ' + p.name + ' 发消息', value: d.text, on: { input: e => { d.text = e.target.value; } } });
+  const send = () => {
+    if (!d.text.trim()) { toast(st, '先写要做的事'); return; }
+    const conv = startConversation(st, { projectId: d.project, mode: d.mode, text: d.text.trim() });
+    open(conv.id);
+    toast(st, d.mode === 'branch' ? '（模拟）已开独立分支 ' + conv.branch + '，没有真的创建' : '（模拟）已开普通对话');
+  };
+  return h('div.main',
+    h('div.head', h('div.titles', h('div.title', '新对话'), h('div.meta', '还没开始'))),
+    h('div.body', h('div.newbox',
+      h('div.hero', h('h2', '在 ' + p.name + ' 里做点什么？'), h('p', '对话在项目容器里运行，可以读写这个项目的文件。')),
+      h('div', { style: 'display:flex;gap:8px;align-items:center;margin-bottom:8px' }, h('span.muted', { style: 'font-size:12.5px' }, '这次怎么做'), proto('现在藏在输入框「+」菜单里')),
+      modePicker(st, d))),
+    h('div.compose', h('div.newbox',
+      ta,
+      h('div.bar',
+        h('select.chip', { on: { change: e => { d.project = e.target.value; render(); } } }, PROJECTS.map(item => h('option', { value: item.id, selected: item.id === d.project ? 'selected' : null }, item.name + (item.git ? '' : '（非 git）')))),
+        h('span.chip', 'Claude · 默认模型'),
+        d.mode === 'branch' ? h('span.pill.branch', icon('branch'), '独立分支 · 完成后自动复审') : h('span.pill', '普通对话'),
+        h('span.sp'),
+        h('button.btn.primary', { on: { click: send } }, d.mode === 'branch' ? '开独立分支并发送' : '发送')))));
+}
+
+function transcript(conv, st) {
+  const p = project(conv.project);
+  return conv.turns.map(turn => {
+    if (turn.sys === 'start') return h('div.divider', h('span', h('b', '已开工'), '在独立分支 ' + conv.branch + ' 上做，不动 ' + p.base));
+    if (turn.sys === 'review') return h('div.divider', h('span', h('b', '自动复审'), '另一个会话只读复看改动并跑测试'));
+    if (turn.sys === 'verdict') return h('div.jobcard', h('div.r', h('b', '复审结论'), h('span.pill.ok', '通过'), h('span.muted', '改动清楚，测试通过。')),
+      h('div.muted', { style: 'font-size:12px;margin-top:4px' }, '复审通过也不会自己合并：等你收下；这个对话交给领航跟时，领航按你的规矩定。'));
+    if (turn.sys === 'end') return h('div.divider', h('span', h('b', turn.how), turn.how === '已收下' ? '（模拟）合并进了 ' + p.base + '，分支已删除' : '（模拟）分支已删除'));
+    return h('div.bubble.' + (turn.me ? 'me' : 'ai'), turn.text);
+  });
+}
+function finishJob(st, conv, how) { conv.job = how === '已收下' ? 'accepted' : 'discarded'; conv.turns.push({ sys: 'end', how }); toast(st, '（模拟）' + how + '：没有真的合并或删分支'); }
+
+function desktopChat(st, open) {
+  const conv = st.conversations.find(item => item.id === st.convId);
+  const p = project(conv.project);
+  const from = conv.from && st.conversations.find(item => item.id === conv.from);
+  const job = JOB[conv.job];
+  const head = h('div.head',
+    h('div.titles',
+      h('div.title', conv.title, modePill(conv), conv.mode === 'branch' && job ? h('span.pill.' + job[1], job[0]) : null),
+      h('div.meta', h('span', p.name), h('span', 'Claude'),
+        conv.mode === 'branch' ? h('span', '分支 ' + conv.branch) : h('span', SEM.normal.short),
+        from ? h('span', '从 ', h('a', { on: { click: () => open(from.id) } }, '「' + from.title + '」'), ' 另开 ', proto()) : null,
+        conv.lead ? h('span', '领航派的') : null)),
+    conv.mode === 'normal' && p.git
+      ? h('button.btn', { title: SEM.forkNote, on: { click: () => { st.modal = 'fork'; st.fork = { text: '', carry: true }; render(); } } }, icon('branch'), '另开独立分支', proto())
+      : null,
+    conv.mode === 'branch' && conv.job === 'review'
+      ? [h('button.btn', { on: { click: () => { finishJob(st, conv, '已丢弃'); } } }, '丢弃'), h('button.btn.primary', { on: { click: () => finishJob(st, conv, '已收下') } }, '收下（合并）')]
+      : null);
+  const draftText = { v: '' };
+  const compose = h('div.compose',
+    h('textarea', { placeholder: conv.mode === 'branch' && !['accepted', 'discarded'].includes(conv.job) ? '发给这件活：消息进它的分支' : '给 ' + p.name + ' 发消息', on: { input: e => { draftText.v = e.target.value; } } }),
+    h('div.bar', modePill(conv), h('span.muted', { style: 'font-size:12px' }, conv.mode === 'branch' ? '这个对话的模式开始后不再变' : '想改代码又要隔离？用右上角「另开独立分支」'), h('span.sp'),
+      h('button.btn.primary', { on: { click: () => { if (!draftText.v.trim()) return; conv.turns.push({ me: true, text: draftText.v.trim() }); render(); } } }, '发送')));
+  const modal = st.modal === 'fork' ? forkModal(st, conv, open) : null;
+  return h('div.main', head, h('div.body', transcript(conv, st)), compose, modal);
+}
+
+function forkModal(st, conv, open) {
+  const f = st.fork;
+  const close = () => { st.modal = null; render(); };
+  const go = () => {
+    if (!f.text.trim()) { toast(st, '先写新对话要做的事'); return; }
+    const created = forkFrom(st, conv, f.text.trim(), f.carry);
+    st.modal = null; open(created.id);
+    toast(st, '（模拟）已另开独立分支对话；「' + conv.title + '」没变', { label: '回原对话看看', run: () => { st.screen = 'chat'; st.convId = conv.id; } });
+  };
+  return h('div.modal-bg', { on: { click: e => { if (e.target === e.currentTarget) close(); } } }, h('div.modal',
+    h('h3', '另开独立分支'),
+    h('p.sub', SEM.forkNote),
+    h('label.field', h('span', '新对话要做的事'), h('textarea', { rows: 3, placeholder: '例如：按这里讨论的第二种改法去掉重复项', value: f.text, on: { input: e => { f.text = e.target.value; } } })),
+    h('label.check', h('input', { type: 'checkbox', checked: f.carry, on: { change: e => { f.carry = e.target.checked; } } }),
+      h('span', '把这段对话的要点带过去，作为新对话的背景 ', proto('怎么取要点待定'), h('span.hint', '不勾就只发上面这句'))),
+    h('div.explain.branch', h('b', '会这样：'), h('ul',
+      h('li', '新开一个对话，出现在侧边栏；你会被带过去'),
+      h('li', '原对话「' + conv.title + '」不切换、不改写，模式还是普通对话'),
+      SEM.branch.explain.map(line => h('li', line)))),
+    h('div.acts', h('button.btn', { on: { click: close } }, '取消'), h('button.btn.primary', { on: { click: go } }, icon('branch'), '开新对话'))));
+}
+
+function leadItems(st, open, phone) {
+  return st.lead.items.map(item => {
+    if (item.who === 'me') return h('div.bubble.me', item.text);
+    if (item.who === 'ai') return h('div.bubble.ai', item.text);
+    const conv = st.conversations.find(c => c.id === item.conv);
+    return h('div.stepcard.link', { on: { click: () => open(item.conv) }, title: '打开这个对话' },
+      h('div.k', '派活 · 开新对话（CoderFleet）'),
+      h('div', item.text),
+      h('div.tags', item.mode === 'branch'
+        ? [h('span.pill.branch', icon('branch'), '独立分支'), h('span.pill.ok', '完成后自动复审'), h('span.pill.wait', '合并按规矩')]
+        : [h('span.pill', icon('chat'), '普通对话'), h('span.pill.muted', '不复审'), h('span.pill.muted', '不涉及合并')], proto('标签')),
+      h('div.why', '为什么：', item.why),
+      h('div.why', item.mode === 'branch' ? SEM.mergeLead : SEM.noMerge),
+      conv && conv.mode === 'branch' && JOB[conv.job] ? h('div.why', '现在：', JOB[conv.job][0]) : null,
+      phone ? null : h('div.muted', { style: 'font-size:12px;margin-top:2px' }, '点一下打开这个对话'));
+  });
+}
+const LEAD_EXAMPLES = ['把登录页的错误提示改清楚', '看看 PR #412 有没有问题，只要结论', '直接改 README 的错别字，不用开分支'];
+
+function desktopLead(st, open) {
+  const send = text => { if (!text.trim()) return; st.lead.input = ''; leadDispatch(st, text.trim()); render(); };
+  return h('div.main',
+    h('div.head', h('div.titles', h('div.title', '领航'), h('div.meta', '替你派活、跟进、按规矩收下'))),
+    h('div.body', h('div', { style: 'max-width:720px;margin:0 auto' }, leadItems(st, open, false))),
+    h('div.compose', h('div', { style: 'max-width:720px;margin:0 auto' },
+      h('div.leadhint', SEM.leadHint, ' ', proto('提示')),
+      h('div.examples', h('span.muted', { style: 'font-size:12px;align-self:center' }, '试一句：'), LEAD_EXAMPLES.map(text => h('button', { on: { click: () => send(text) } }, text))),
+      h('div.bar', { style: 'margin-top:0' },
+        h('textarea', { style: 'min-height:44px', placeholder: '跟领航说', value: st.lead.input, on: { input: e => { st.lead.input = e.target.value; } } }),
+        h('button.btn.primary', { on: { click: () => send(st.lead.input) } }, '发送')))));
+}
+
+function newSched(st) { st.schedEdit = { project: 'coderfleet', prompt: '', when: '每天 09:00', mode: 'normal', merge: false }; }
+function saveSched(st) {
+  const e = st.schedEdit;
+  if (!e.prompt.trim()) { toast(st, '先写要做的事'); return false; }
+  st.schedules.unshift({ id: 's' + Date.now(), ...e, prompt: e.prompt.trim(), merge: e.mode === 'branch' && e.merge });
+  st.schedEdit = null;
+  toast(st, '（模拟）已保存，不会真的到点运行');
+  return true;
+}
+function schedForm(st, phone) {
+  const e = st.schedEdit;
+  const summary = h('div.summary', schedLines(e).map(line => h('div', line)));
+  const refresh = () => summary.replaceChildren(...schedLines(e).map(line => h('div', line)));
+  const mergeOn = e.mode === 'branch';
+  return h('div',
+    h('label.field', h('span', '项目'), h('select', { on: { change: ev => { e.project = ev.target.value; render(); } } }, PROJECTS.map(item => h('option', { value: item.id, selected: item.id === e.project ? 'selected' : null }, item.name + (item.git ? '' : '（非 git）'))))),
+    h('label.field', h('span', '要做的事'), h('textarea', { rows: 3, placeholder: '例如：看看昨天的提交有没有问题，有就列出来', value: e.prompt, on: { input: ev => { e.prompt = ev.target.value; refresh(); } } })),
+    h('label.field', h('span', '什么时候'), h('select', { on: { change: ev => { e.when = ev.target.value; refresh(); } } }, ['每天 09:00', '每周一 10:00', '每 6 小时'].map(w => h('option', { selected: w === e.when ? 'selected' : null }, w)))),
+    h('div.field', h('span', '每次怎么做 ', proto('现在是「在独立分支上做」勾选框')), modePicker(st, e, { compact: true })),
+    phone
+      ? h('div.switch', h('div.t', h('b', '允许领航自己合并'), h('span', '复审通过、改动不超过门槛、没删文件时；不开就每次等你定')),
+        h('button.tog' + (mergeOn && e.merge ? '.on' : ''), { disabled: mergeOn ? null : 'disabled', on: { click: () => { e.merge = !e.merge; render(); } } }))
+      : h('label.check' + (mergeOn ? '' : '.disabled'), h('input', { type: 'checkbox', disabled: mergeOn ? null : 'disabled', checked: mergeOn && e.merge, on: { change: ev => { e.merge = ev.target.checked; render(); } } }),
+        h('span', '允许领航自己合并', h('span.hint', '复审通过、改动不超过门槛、没删文件时；不勾就每次等你定（默认不勾，和现在一样）'))),
+    h('div.field', h('span', '保存前确认：它会这样做'), summary));
+}
+
+function desktopSchedules(st) {
+  const list = h('div', st.schedules.map(item => h('div.sched',
+    icon('alarm'), h('div.t', h('b', item.prompt), h('span', project(item.project).name + ' · ' + item.when)),
+    h('div', { style: 'display:flex;gap:5px' }, schedTags(item)))));
+  const modal = st.schedEdit ? h('div.modal-bg', h('div.modal',
+    h('h3', '新建定时'), h('p.sub', '到点自己开一个新对话去做，不用你在场。'),
+    schedForm(st, false),
+    h('div.acts', h('button.btn', { on: { click: () => { st.schedEdit = null; render(); } } }, '取消'), h('button.btn.primary', { on: { click: () => { saveSched(st); render(); } } }, '保存')))) : null;
+  return h('div.main',
+    h('div.head', h('div.titles', h('div.title', '定时'), h('div.meta', '列表上直接标出每个定时是普通对话还是独立分支 ', proto())),
+      h('button.btn.primary', { on: { click: () => { newSched(st); render(); } } }, '新建定时')),
+    h('div.body', h('div', { style: 'max-width:760px;margin:0 auto' }, list)), modal);
+}
+
+// ===== 手机 =====
+function phone() {
+  const st = S.phone;
+  const go = (screen, extra = {}) => { Object.assign(st, { screen, modal: null }, extra); render(); };
+  const open = id => go('chat', { convId: id });
+  let appbar, body, bottom = null, sheet = null;
+  const ib = (name, label, run) => h('button.ib', { title: label, 'aria-label': label, on: { click: run } }, icon(name, 'i'));
+  if (st.screen === 'list') {
+    appbar = [h('div.tt', 'CoderFleet'), ib('search', '搜索', () => toast(st, '原型里不做搜索')), ib('compass', '领航', () => go('lead')), ib('alarm', '定时', () => go('schedules')),
+      ib('edit', '新对话', () => go('new', { draft: { project: 'coderfleet', mode: 'normal', text: '' } }))];
+    body = [h('div.sect', '最近（⑂ = 独立分支）'), st.conversations.map(conv => h('button.item', { on: { click: () => open(conv.id) } },
+      h('div.t', h('b', conv.title), h('span', conv.mode === 'branch' ? h('span', { style: 'color:var(--accent);display:inline-flex;gap:3px;align-items:center' }, icon('branch'), '独立分支') : '普通对话',
+        '·', conv.mode === 'branch' && JOB[conv.job] ? JOB[conv.job][0] : conv.time))))];
+  } else if (st.screen === 'new') {
+    const d = st.draft; const p = project(d.project);
+    appbar = [ib('back', '返回', () => go('list')), h('div.tt', '新对话')];
+    body = [h('div', { style: 'text-align:center;padding:18px 0 12px' }, h('div', { style: 'font-size:18px;font-weight:600' }, '在 ' + p.name + ' 里做点什么？'),
+      h('select', { style: 'margin-top:6px;border:1px solid var(--line-strong);border-radius:8px;padding:3px 6px;background:var(--surface)', on: { change: e => { d.project = e.target.value; render(); } } }, PROJECTS.map(item => h('option', { value: item.id, selected: item.id === d.project ? 'selected' : null }, item.name + (item.git ? '' : '（非 git）'))))),
+      h('div', { style: 'font-size:12.5px;color:var(--text3);margin:0 2px 6px;display:flex;gap:6px;align-items:center' }, '这次怎么做', proto('手机上现在没有这个选项')),
+      modePicker(st, d)];
+    const send = () => {
+      if (!d.text.trim()) { toast(st, '先写要做的事'); return; }
+      const conv = startConversation(st, { projectId: d.project, mode: d.mode, text: d.text.trim() });
+      open(conv.id);
+      toast(st, d.mode === 'branch' ? '（模拟）已开独立分支，没有真的创建' : '（模拟）已开普通对话');
+    };
+    bottom = h('div.pcompose', h('div.box', h('textarea', { placeholder: '给 ' + p.name + ' 发消息', value: d.text, on: { input: e => { d.text = e.target.value; } } }),
+      h('div.bar', h('button.ib', { style: 'width:32px;height:32px' }, icon('clip', 'i')), d.mode === 'branch' ? h('span.pill.branch', icon('branch'), '独立分支 · 自动复审') : h('span.pill', '普通对话'), h('span.sp'),
+        h('button.send' + (d.mode === 'branch' ? '.wide' : ''), { on: { click: send } }, d.mode === 'branch' ? ['开分支并发送'] : icon('send', 'i')))));
+  } else if (st.screen === 'chat') {
+    const conv = st.conversations.find(item => item.id === st.convId);
+    const p = project(conv.project);
+    const job = JOB[conv.job];
+    const from = conv.from && st.conversations.find(item => item.id === conv.from);
+    appbar = [ib('back', '返回', () => go('list')), h('div.tt', conv.title, h('small', modePill(conv), conv.mode === 'branch' && job ? h('span.pill.' + job[1], job[0]) : h('span', p.name)))];
+    const bar = conv.mode === 'normal'
+      ? h('div.modebar', h('span', SEM.normal.short), h('span.sp'), p.git ? h('button.btn.small', { on: { click: () => { st.modal = 'fork'; st.fork = { text: '', carry: true }; render(); } } }, icon('branch'), '另开独立分支') : null)
+      : h('div.modebar', h('span', '分支 ' + conv.branch), h('span.sp'), from ? h('button.btn.small.ghost', { on: { click: () => open(from.id) } }, '← 原对话') : null);
+    body = [bar, h('div', { style: 'padding:4px 0' }, transcript(conv, st)),
+      conv.mode === 'branch' && conv.job === 'review' ? h('div', { style: 'display:flex;gap:8px;align-items:center' }, proto('手机对话里'), h('button.btn', { style: 'flex:1;justify-content:center', on: { click: () => finishJob(st, conv, '已丢弃') } }, '丢弃'), h('button.btn.primary', { style: 'flex:1;justify-content:center', on: { click: () => finishJob(st, conv, '已收下') } }, '收下（合并）')) : null];
+    const draft = { v: '' };
+    bottom = h('div.pcompose', h('div.box', h('textarea', { placeholder: '给 ' + p.name + ' 发消息', on: { input: e => { draft.v = e.target.value; } } }),
+      h('div.bar', h('button.ib', { style: 'width:32px;height:32px' }, icon('clip', 'i')), h('span.pill', '⚡ 自动'), h('span.sp'), h('button.send', { on: { click: () => { if (draft.v.trim()) { conv.turns.push({ me: true, text: draft.v.trim() }); render(); } } } }, icon('send', 'i')))));
+    if (st.modal === 'fork') {
+      const f = st.fork;
+      const go2 = () => {
+        if (!f.text.trim()) { toast(st, '先写新对话要做的事'); return; }
+        const created = forkFrom(st, conv, f.text.trim(), f.carry);
+        open(created.id);
+        toast(st, '（模拟）已另开；原对话没变', { label: '回原对话', run: () => { st.screen = 'chat'; st.convId = conv.id; } });
+      };
+      sheet = h('div.sheet-bg', { on: { click: e => { if (e.target === e.currentTarget) { st.modal = null; render(); } } } }, h('div.sheet', h('div.grab'),
+        h('h3', '另开独立分支 ', proto()), h('p.sub', SEM.forkNote),
+        h('label.field', h('span', '新对话要做的事'), h('textarea', { rows: 3, placeholder: '例如：按这里讨论的第二种改法去掉重复项', value: f.text, on: { input: e => { f.text = e.target.value; } } })),
+        h('div.switch', h('div.t', h('b', '带上这段对话的要点'), h('span', '作为新对话的背景（怎么取要点待定）')), h('button.tog' + (f.carry ? '.on' : ''), { on: { click: () => { f.carry = !f.carry; render(); } } })),
+        h('div.explain.branch', h('ul', h('li', '新开一个对话，你会被带过去'), h('li', '「' + conv.title + '」不切换、不改写'), SEM.branch.explain.map(line => h('li', line)))),
+        h('div.acts', h('button.btn', { on: { click: () => { st.modal = null; render(); } } }, '取消'), h('button.btn.primary', { on: { click: go2 } }, '开新对话'))));
+    }
+  } else if (st.screen === 'lead') {
+    appbar = [ib('back', '返回', () => go('list')), h('div.tt', '领航')];
+    const send = text => { if (!text.trim()) return; st.lead.input = ''; leadDispatch(st, text.trim()); render(); };
+    body = [leadItems(st, open, true)];
+    bottom = h('div.pcompose',
+      h('div.leadhint', SEM.leadHint, ' ', proto('提示')),
+      h('div.examples', LEAD_EXAMPLES.map(text => h('button', { on: { click: () => send(text) } }, text))),
+      h('div.box', h('textarea', { placeholder: '跟领航说', value: st.lead.input, on: { input: e => { st.lead.input = e.target.value; } } }),
+        h('div.bar', h('span.sp'), h('button.send', { on: { click: () => send(st.lead.input) } }, icon('send', 'i')))));
+  } else if (st.screen === 'schedules') {
+    appbar = [ib('back', '返回', () => go('list')), h('div.tt', '定时'), ib('plus', '新建定时', () => { newSched(st); go('schedEdit'); })];
+    body = [st.schedules.map(item => h('div.card', h('div', { style: 'font-weight:500' }, item.prompt), h('div.muted', { style: 'font-size:12.5px;margin:2px 0 6px' }, project(item.project).name + ' · ' + item.when),
+      h('div', { style: 'display:flex;gap:5px;flex-wrap:wrap' }, schedTags(item))))];
+  } else if (st.screen === 'schedEdit') {
+    appbar = [ib('back', '返回', () => { st.schedEdit = null; go('schedules'); }), h('div.tt', '新建定时'), h('button.btn.small.ghost', { style: 'color:var(--accent);font-size:15px', on: { click: () => { if (saveSched(st)) go('schedules'); } } }, '保存')];
+    body = [h('div', { style: 'padding-top:6px' }, schedForm(st, true))];
+  }
+  return h('div.phone', h('div.status', h('span', '9:41'), h('span', '●●● ▮')), h('div.appbar', appbar), h('div.pbody', body), bottom, sheet, toastView(st));
+}
+
+// ===== 验收路径（同 README.md） =====
+function notes() {
+  const ol = items => h('ol', items.map(text => h('li', text)));
+  return h('div.doc',
+    h('h2', '桌面端点击验收'),
+    ol(['左上「新对话」：默认选中「普通对话」，下面写着适合讨论、调研、只审 PR。',
+      '点「独立分支」：说明变成「改动隔离 / 完成后自动复审 / 自动复审 ≠ 自动合并」，发送按钮变成「开独立分支并发送」。把项目换成「读书笔记（非 git）」，独立分支变灰并说原因。',
+      '写一句话发出去：进入新对话，标题旁是「独立分支」和「在做」；约 5 秒后出现「自动复审」和「复审结论 通过」，状态变「复审通过 · 等你收下」，不会自己合并。可点「收下（合并）」或「丢弃」（模拟）。',
+      '侧边栏点「侧边栏重复项怎么排查」：标题旁是「普通对话」，右上有「另开独立分支」。点开，写一句，点「开新对话」。被带到新对话，标题下有「从「侧边栏重复项怎么排查」另开」；点提示里的「回原对话看看」或那个链接，原对话内容和模式都没变。',
+      '侧边栏「领航」：输入框上方有派活说明。依次点三个示例：第一个派成「独立分支 · 完成后自动复审 · 合并按规矩」，第二个、第三个派成「普通对话 · 不复审」；每张卡都写了为什么和合并口径，点卡片打开那个对话。',
+      '侧边栏「定时」：列表每项都标了模式；「新建定时」里「每次怎么做」二选一，默认普通对话；选独立分支后才能勾「允许领航自己合并」（默认不勾）；「保存前确认」随选择变化；保存后列表里出现新项和标签。']),
+    h('h2', '手机端点击验收'),
+    ol(['首页右上铅笔图标「新对话」：同样两张卡，默认普通对话；选独立分支后说明展开，发送按钮变成「开分支并发送」。',
+      '发出去后进入对话：标题下是「独立分支」和状态；等几秒看自动复审和「收下（合并）/ 丢弃」。',
+      '返回首页，点「侧边栏重复项怎么排查」：标题下是「普通对话」，下面一条写着模式和「另开独立分支」按钮。点开底部面板，写一句，点「开新对话」；在新对话里点「← 原对话」回去，原对话没变；首页能看到两条对话。',
+      '首页指南针图标「领航」：输入框上方的派活说明和三个示例，结果同桌面端。',
+      '首页闹钟图标「定时」：列表标签；右上「＋」新建，二选一、合并开关（选独立分支前是灰的）、保存前确认，右上「保存」。',
+      '在真手机上看：把这个文件传到手机用浏览器打开，选「手机端」，页面铺满屏幕。']),
+    h('h2', '这个原型里还没实现的（标了「原型」的地方）'),
+    h('ul',
+      h('li', '新对话上的「普通对话 / 独立分支」二选一：桌面现在藏在输入框「+」菜单里，手机对话里根本没有。'),
+      h('li', '对话标题旁的模式标签、普通对话里的「另开独立分支」：都没有。注意现在桌面的「+ → 在独立分支上做」是让这个对话本身开始一件活，不是另开对话；原型提的是另开，两者要不要并存需要你定。'),
+      h('li', '另开时「带上这段对话的要点」：怎么取要点没定。'),
+      h('li', '手机对话里的「收下（合并）/ 丢弃」：手机现在只能在领航的卡片上收下。'),
+      h('li', '领航输入框上方的派活说明、派活卡上的模式标签和合并口径：领航现在只在步骤里写「开新对话（项目）：…」和为什么。派活方式的判断沿用现在的规则（原型里只认几个说法做模拟）。'),
+      h('li', '定时的「每次怎么做」二选一：现在是「在独立分支上做」勾选框，行为不变，只改叫法和摆法；列表上的标签现在只有「独立分支」。')),
+    h('h2', '没改的'),
+    h('ul', h('li', '默认策略：新对话默认普通对话；领航派要改文件的活默认开独立分支；定时默认不开、「允许领航自己合并」默认不勾；领航按规矩（复审通过、最多 10 个文件、400 行、不删文件）替你收下。'),
+      h('li', '正式 UI、后端、定时配置、现有数据都没动；原型里没有任何真实的创建、分支、调度或网络请求。')));
+}
+
+function render() {
+  for (const el of document.querySelectorAll('.tab')) el.classList.toggle('on', el.dataset.tab === tab);
+  const stage = document.getElementById('stage');
+  // 保持输入焦点：重画前记下当前聚焦的输入框的位置
+  const active = document.activeElement;
+  const all = [...stage.querySelectorAll('textarea,input')];
+  const at = all.indexOf(active);
+  const pos = at >= 0 && 'selectionStart' in active ? active.selectionStart : null;
+  stage.replaceChildren(tab === 'phone' ? phone() : tab === 'notes' ? notes() : desktop());
+  const screen = (tab === 'phone' ? S.phone : S.desktop).screen;
+  if (screen === 'chat' || screen === 'lead') for (const el of stage.querySelectorAll('.body, .pbody')) el.scrollTop = el.scrollHeight;
+  if (at >= 0) { const again = [...stage.querySelectorAll('textarea,input')][at]; if (again) { again.focus(); try { if (pos !== null) again.setSelectionRange(pos, pos); } catch { /* checkbox */ } } }
+}
+for (const el of document.querySelectorAll('.tab')) el.addEventListener('click', () => { tab = el.dataset.tab; history.replaceState(null, '', '#' + tab); render(); });
+document.getElementById('reset').addEventListener('click', () => { S.desktop = seed(); S.phone = seed(); render(); });
+// 桌面打开时先进「新对话」页
+S.desktop.screen = 'new';
+render();
+</script>
+</body>
+</html>
