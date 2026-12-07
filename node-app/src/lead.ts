@@ -2240,7 +2240,7 @@ export class Lead {
           // This tool relays an explicit answer. Learning context cannot act as one.
           const choice = answer.trim();
           const affirmative = words.trim().replace(/[。！!\s]+$/u, '');
-          if (card.kind === 'approval' && choice === ALLOW && !/^(?:都)?批准(?:吧)?$/u.test(affirmative)) {
+          if (card.kind === 'approval' && choice === ALLOW && !/^(?:(?:都)?批准(?:吧)?|批了吧)$/u.test(affirmative)) {
             throw new LeadError('请在卡片上批准，或明确发送「批准」。');
           }
           if (card.kind === 'job' && choice === ACCEPT && affirmative !== ACCEPT) {
