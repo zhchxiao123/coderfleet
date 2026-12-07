@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>领航首页 · 手机改后 v10（可点击原型）</title>
+<title>领航首页 · 手机改后 v11（可点击原型）</title>
 <style>
   /* 颜色、字号、间距照 mobile/lib/src/ui/theme.dart（Palette.dark）和 lead_screen.dart。 */
   :root {
@@ -59,11 +59,11 @@
   .shelved b { color: var(--text2); font-weight: 600; }
   .clear { padding: 4px 2px 10px; color: var(--text3); font-size: 13px; }
   /* 顶栏「等你 N」：实心琥珀，收着也一眼看到；点开底部面板。 */
-  /* 顶栏的「等你 · 在跑」：一颗浅色胶囊分两半，不再是一大块实心色。只有等你的数字和小圆点是琥珀色，有事时一眼看到；在跑用现在的蓝色转圈。 */
-  .st2 { display: inline-flex; align-items: center; height: 32px; border-radius: 16px; background: var(--fill); flex: none; }
-  .seg { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 11px; font-size: 13px; color: var(--text2); white-space: nowrap; }
+  /* 顶栏的「等你 · 在跑」：就是两段字，没有底色和边框，点字就打开面板。只有等你的数字和小圆点是琥珀色，有事时一眼看到；在跑用现在的蓝色转圈。点按区域照样留够 32 高。 */
+  .st2 { display: inline-flex; align-items: center; gap: 2px; height: 32px; flex: none; }
+  .seg { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 7px; border-radius: 8px; font-size: 13.5px; color: var(--text2); white-space: nowrap; }
+  .seg:active { background: var(--fill); }
   .seg b { font-weight: 700; font-variant-numeric: tabular-nums; }
-  .seg + .seg { border-left: 1px solid var(--line); }
   .seg.w b { color: var(--amber); }
   .seg.w .pip { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 3px rgba(230,162,60,.22); }
   .seg.w.zero b { color: var(--text3); } .seg.w.zero .pip { background: var(--text3); box-shadow: none; }
@@ -180,12 +180,12 @@
 <body>
 <div class="phone" id="phone"></div>
 <aside class="notes">
-  <h1>领航首页 · 手机改后 v10</h1>
+  <h1>领航首页 · 手机改后 v11</h1>
   <div class="ctl"><button id="reset" data-testid="reset">重来</button><button id="many" data-testid="many">模拟 8 件等你</button><a href="index.html">返回总览</a><a href="desktop.html">桌面对照</a></div>
   <h2 class="new">改了哪里</h2>
   <ul>
     <li>领航页就是和领航的聊天窗：首屏只有顶栏和对话。今天的账写在对话最上面一条分隔线上，早些的「替你办了 N 件」照旧折着。</li>
-    <li>顶栏只留：返回、领航（副标题）、「等你 2 │ 在跑 1」、「⋯」。等你和在跑是一颗浅色胶囊的两半，只有等你的数字和小圆点是琥珀色。模型和规矩挪进「⋯」；「在跟」小绿标和副标题重复，去掉。</li>
+    <li>顶栏只留：返回、领航（副标题）、「等你 2 │ 在跑 1」、「⋯」。等你和在跑就是两段字，没有底色，点字就开；只有等你的数字和小圆点是琥珀色。模型和规矩挪进「⋯」；「在跟」小绿标和副标题重复，去掉。</li>
     <li>点等你或在跑，从下面弹出面板（照「规矩」面板的样子）：上面「等你」，每件写着要定的事和建议，一按就回；下面「在跑」，真在跑的对话，能停下。项目筛选在最上面，两段一起筛。</li>
     <li>「我知道了」只在「其他回法」打开的完整卡片里，虚线下面，写明只收起提醒、不算办完；收起的在「等你」底下留一行「已收起」。</li>
   </ul>

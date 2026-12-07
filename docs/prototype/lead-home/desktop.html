@@ -19,9 +19,9 @@
   [data-testid="history"] .resolved .lead-time { margin-left: auto; }
 
   /* v6：中间一栏只有和领航的对话，什么都不往上加；左侧栏照旧。顶栏「等你 N」做成实心琥珀，点开右侧抽屉（和现在的等你抽屉同一个位置，盖在对话上，不挤它）：上面等你处理，下面正在跟的对话一行。 */
-  .st2 { display: inline-flex; align-items: center; height: 28px; border-radius: 14px; background: var(--fill); margin-right: 6px; }
-  .seg { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border: 0; background: none; color: var(--text-2); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
-  .seg b { font-weight: 700; font-variant-numeric: tabular-nums; } .seg + .seg { border-left: 1px solid var(--line); }
+  .st2 { display: inline-flex; align-items: center; gap: 2px; height: 28px; margin-right: 6px; }
+  .seg { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--text-2); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+  .seg b { font-weight: 700; font-variant-numeric: tabular-nums; } .seg:hover { background: var(--hover); }
   .seg.w b { color: var(--amber); } .seg.r b { color: var(--text); }
   .seg.w .pip { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 3px var(--amber-soft); }
   .seg.w.zero b { color: var(--text-3); } .seg.w.zero .pip { background: var(--text-3); box-shadow: none; }
@@ -110,7 +110,7 @@ const pd = projectId => `<span class="lead-pd" style="background:${S.colour(proj
 const MODEL = `<button class="btn ghost small" title="领航用哪个模型判断"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v3M8 10.5v3M2.5 8h3M10.5 8h3M4.2 4.2l1.6 1.6M10.2 10.2l1.6 1.6M11.8 4.2l-1.6 1.6M5.8 10.2l-1.6 1.6"></path></svg>demo</button>`;
 
 function topbar() {
-  // 和现在一样，只是「等你 N」换成「等你 N · 在跑 M」两半的浅色胶囊（和手机同一个），点哪半就打开右侧抽屉的哪一段；账的按钮把对话滚到今天那条分隔线。
+  // 和现在一样，只是「等你 N」换成「等你 N  在跑 M」两段字（和手机同一个，没有底色，点字就开），点哪半就打开右侧抽屉的哪一段；账的按钮把对话滚到今天那条分隔线。
   const waits = S.waitingAsks(s);
   return `<div class="title">领航</div><div class="meta">在替你跟 ${S.followed(s)} 个对话<span class="lead-pill">只做决定，不干活</span></div><div class="spacer"></div>
     <span class="st2"><button class="seg w ${waits ? '' : 'zero'}" data-act="panel" data-id="wait" data-testid="todo-head"><span class="pip"></span>等你 <b data-testid="bar-count">${waits}</b></button><button class="seg r" data-act="panel" data-id="run" data-testid="run-head">${S.running(s) ? '<span class="spinner"></span>' : ''}在跑 <b data-testid="bar-running">${S.running(s)}</b></button></span>
