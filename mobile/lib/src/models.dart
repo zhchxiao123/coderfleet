@@ -646,13 +646,13 @@ class ScheduleCheck {
 /// A 定时: what it does on which project and account, when, how its work is taken in, and the lines the user confirmed ([summary]).
 class Schedule {
   Schedule({required this.id, required this.projectId, required this.account, required this.prompt, required this.rule, required this.label,
-      required this.job, required this.merge, required this.enabled, required this.nextAt, required this.busy, this.check = '', this.last, this.summary = const [], this.runs = const []});
+      required this.job, required this.merge, required this.enabled, required this.nextAt, required this.busy, this.check = '', this.last, this.summary = const [], this.recent = const [], this.runs = const []});
   factory Schedule.fromJson(Map<String, dynamic> json) => Schedule(
         id: _text(json['id']), projectId: _text(json['projectId']), account: _text(json['account']), prompt: _text(json['prompt']), check: _text(json['check']),
         rule: ScheduleRule.fromJson(_map(json['rule'])), label: _text(json['label']), job: json['job'] == true, merge: json['merge'] == true,
         enabled: json['enabled'] == true, nextAt: DateTime.tryParse(_text(json['nextAt'])), busy: json['busy'] == true,
         last: json['last'] is Map ? ScheduleRun.fromJson(_map(json['last'])) : null, summary: _strings(json['summary']),
-        runs: _maps(json['runs']).map(ScheduleRun.fromJson).toList());
+        recent: _maps(json['recent']).map(ScheduleRun.fromJson).toList(), runs: _maps(json['runs']).map(ScheduleRun.fromJson).toList());
   final String id, projectId, account, prompt, label;
   /// 先检查: the command run before each run ('' when none).
   final String check;
@@ -661,6 +661,8 @@ class Schedule {
   final DateTime? nextAt;
   final ScheduleRun? last;
   final List<String> summary;
+  /// The latest runs, oldest first, as the list marks them (time, result, outcome only).
+  final List<ScheduleRun> recent;
   /// Newest first; only from GET `schedules/<id>`.
   final List<ScheduleRun> runs;
 }

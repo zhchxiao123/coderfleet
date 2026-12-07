@@ -404,7 +404,7 @@
     else if (view.name === 'projects') CF.projects.mount(container);
     else if (view.name === 'accounts') CF.accounts.mount(container);
     else if (view.name === 'settings') void CF.settings.mount(container);
-    else if (view.name === 'schedules') CF.schedules.mount(container);
+    else if (view.name === 'schedules') CF.schedules.mount(container, view);
     else if (view.name === 'lead') CF.lead.mount(container);
     if (scrollTop) { const page = container.querySelector('.page'); if (page) page.scrollTop = scrollTop; }
   }

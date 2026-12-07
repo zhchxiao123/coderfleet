@@ -25,6 +25,12 @@ Future<void> openSchedules(WidgetTester tester) async {
   await settle(tester);
 }
 
+/// A row of the list opens that 定时's own screen.
+Future<void> openSchedule(WidgetTester tester, String prompt) async {
+  await tester.tap(find.text(prompt));
+  await settle(tester);
+}
+
 void main() {
   test('times near now read as the desktop reads them', () {
     final now = currentTime();
@@ -86,18 +92,22 @@ void main() {
     await pumpApp(tester, backend);
     await openSchedules(tester);
     expect(find.text('审查 PR'), findsOneWidget);
-    expect(find.textContaining('每天 12:00 · 下次 '), findsOneWidget);
+    expect(find.textContaining('每天 12:00  下次 '), findsOneWidget);
     expect(find.text('还没有跑过'), findsOneWidget);
 
+    // A row opens that 定时's own screen.
+    await openSchedule(tester, '审查 PR');
+    await tester.tap(find.text('它会这样做（确认过的内容）'));
+    await settle(tester, 2);
+    expect(find.textContaining('什么时候：每天 12:00'), findsOneWidget);
+    expect(find.text('还没有跑过。'), findsOneWidget);
     // Off: no confirmation, only `enabled`.
-    await tester.tap(find.byType(Switch).first);
+    await tester.tap(find.byKey(const ValueKey('scheduleSwitch')));
     await settle(tester);
     expect(calls(backend, 'PUT', 'schedules/s1').single['body'], {'enabled': false});
     expect(find.textContaining('已关'), findsOneWidget);
 
-    await tester.tap(find.byType(PopupMenuButton<String>).first);
-    await settle(tester, 2);
-    await tester.tap(find.text('编辑'));
+    await tester.tap(find.byKey(const ValueKey('scheduleEdit')));
     await settle(tester);
     // Nothing changed of what it does: a plain 保存.
     await tester.ensureVisible(find.byKey(const ValueKey('scheduleSave')));
@@ -112,6 +122,11 @@ void main() {
     await settle(tester);
     expect(calls(backend, 'PUT', 'schedules/s1').last['body'], {'prompt': '审查并合并 PR', 'confirmed': true});
     expect(find.text('审查并合并 PR'), findsOneWidget);
+    // The list follows when the screen is left.
+    await tester.pageBack();
+    await settle(tester);
+    expect(find.text('审查并合并 PR'), findsOneWidget);
+    expect(find.textContaining('已关'), findsOneWidget);
     await teardown(tester);
   });
 
@@ -122,18 +137,24 @@ void main() {
       'summary': ['什么时候：每天 12:00', '要做的事：审查 PR', '在哪做：项目 coderfleet，账号 claude-a']});
     await pumpApp(tester, backend);
     await openSchedules(tester);
-    await tester.tap(find.byType(PopupMenuButton<String>).first);
-    await settle(tester, 2);
-    await tester.tap(find.text('立即跑一次'));
+    await openSchedule(tester, '审查 PR');
+    await tester.tap(find.widgetWithText(FilledButton, '立即跑一次'));
     await settle(tester, 12);
     expect(calls(backend, 'POST', 'schedules/s1/run'), hasLength(1));
     expect(find.text('给 coderfleet 发消息'), findsOneWidget);
     await tester.pageBack();
     await settle(tester);
-    // The run, in the backend's words, on the row.
+    // The run, in the backend's words, on the 定时's screen, with the way to its conversation.
     expect(find.textContaining('在做'), findsWidgets);
+    expect(find.text('手动'), findsOneWidget);
+    expect(find.text('审查 PR ›'), findsOneWidget);
+    // And on the list's row, with its mark.
+    await tester.pageBack();
+    await settle(tester);
+    expect(find.textContaining('在做'), findsWidgets);
+    await openSchedule(tester, '审查 PR');
 
-    await tester.tap(find.byType(PopupMenuButton<String>).first);
+    await tester.tap(find.byKey(const ValueKey('scheduleMore')));
     await settle(tester, 2);
     await tester.tap(find.text('删除'));
     await settle(tester, 2);
@@ -142,7 +163,7 @@ void main() {
     await tester.tap(find.text('取消'));
     await settle(tester, 2);
     expect(calls(backend, 'DELETE', 'schedules/s1'), isEmpty);
-    await tester.tap(find.byType(PopupMenuButton<String>).first);
+    await tester.tap(find.byKey(const ValueKey('scheduleMore')));
     await settle(tester, 2);
     await tester.tap(find.text('删除'));
     await settle(tester, 2);
@@ -171,20 +192,17 @@ void main() {
     expect([body['check'], body['confirmed']], ['exit 1', true]);
     expect(find.textContaining('先检查'), findsWidgets);
 
-    await tester.tap(find.byType(PopupMenuButton<String>).first);
-    await settle(tester, 2);
-    await tester.tap(find.text('立即跑一次'));
+    await openSchedule(tester, '昨天有提交就审查');
+    expect(find.text('退出 0 才开始'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, '检查并跑一次'));
     await settle(tester, 6);
     expect(find.textContaining('没跑：条件没满足'), findsOneWidget);
     expect(find.text('给 coderfleet 发消息'), findsNothing);
     await settle(tester, 8);
 
-    // 历次运行: the run, and what its check ran and printed, unfolded.
-    await tester.tap(find.byType(PopupMenuButton<String>).first);
-    await settle(tester, 2);
-    await tester.tap(find.text('历次运行'));
-    await settle(tester, 4);
+    // Its run on the screen, and what its check ran and printed, unfolded.
     expect(find.textContaining('条件没满足，没开对话'), findsWidgets);
+    expect(find.text('今天'), findsOneWidget);
     await tester.tap(find.textContaining('检查：退出码 1'));
     await settle(tester, 4);
     expect(find.text('昨天没有新提交'), findsOneWidget);

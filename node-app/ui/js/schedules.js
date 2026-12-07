@@ -1,5 +1,7 @@
 'use strict';
 // 定时 page: things the backend starts by itself at set times, each run in a new conversation.
+// The list is for a glance (what, when, how its last runs went); a row opens that 定时's own page (view `id`):
+// all of what it does, its actions, and every run kept.
 (() => {
   const CF = window.CF;
   const { h } = CF;
@@ -10,43 +12,74 @@
     { text: '每隔 6 小时跑一遍测试，失败了告诉我原因', rule: { kind: 'every', hours: 6 }, job: false },
   ];
   let items = null;
+  let detail = null;
+  let shownId = '';
   let host = null;
   let seen = '';
+  /** Folds the user opened or closed on the detail page (a run's check by its time, `how`), kept across redraws. */
+  const folds = new Map();
 
   /** 今天 09:00 · 明天 09:00 · 周三 03:00 · 12-01 09:00, in the workspace's time zone (定时 runs by it). */
   const when = CF.nearTime;
   const projectName = id => CF.state.projects.find(project => project.id === id)?.name || id;
-  const open = run => CF.app.go({ name: 'chat', conversationId: run.conversationId, projectId: CF.findConversation(run.conversationId)?.projectId });
+  const openConversation = run => CF.app.go({ name: 'chat', conversationId: run.conversationId, projectId: CF.findConversation(run.conversationId)?.projectId });
+  const openSchedule = id => CF.app.go({ name: 'schedules', id });
+  const tags = item => [
+    item.check ? h('span.tag.grey', { title: item.check }, '先检查') : null,
+    item.job ? h('span.tag', item.merge ? '独立分支 · 领航可合并' : '独立分支') : null,
+  ];
 
-  /** What became of a run, in the backend's words (the phone shows the same): text, a tone (bad / warn), a dot, and whether it opens its conversation. */
-  const runLine = run => {
-    const info = run.outcome || { text: run.result };
-    return [
-      h('span.dot' + (info.dot ? '.' + info.dot : '')),
-      h('span.run-time', { title: CF.fullTime(run.at) }, when(run.at) + (run.manual ? ' · 手动' : '')),
-      info.link
-        ? h('button.run-link' + (info.tone ? '.' + info.tone : ''), { title: run.name || '', on: { click: event => { event.stopPropagation(); open(run); } } }, info.text)
-        : h('span.run-text' + (info.tone ? '.' + info.tone : ''), { title: info.text }, info.text),
-    ];
+  /** A run as one mark: held (not this time), skipped or waiting on the user, failed, under way, or a conversation opened. */
+  const pipKind = run => {
+    const info = run.outcome || {};
+    if (run.result === 'held') return 'held';
+    if (info.tone === 'bad') return 'bad';
+    if (run.result === 'skipped' || run.result === 'missed' || info.tone === 'warn') return 'warn';
+    if (info.dot === 'busy') return 'busy';
+    return 'ok';
   };
+  const pip = run => h('span.pip.' + pipKind(run), { title: when(run.at) + (run.manual ? ' · 手动' : '') + ' · ' + (run.outcome?.text || run.result) });
 
-  /** What a run's 先检查 ran and printed, folded: opened from its line. */
-  const checkDetail = check => h('details.run-check',
+  /** What a run's 先检查 ran and printed, folded (open when it went wrong). */
+  const fold = (key, fallback) => ({ open: folds.get(key) ?? fallback, on: { toggle: event => folds.set(key, event.currentTarget.open) } });
+  const checkDetail = (check, key, open) => h('details.run-check', fold(key, open),
     h('summary', '检查：退出码 ' + (check.exitCode ?? '无') + (check.timedOut ? '（超时）' : '') + ' · ' + (Math.round(check.ms / 100) / 10) + ' 秒'),
     h('code.run-check-command', check.command),
     h('pre.run-check-output', check.output.trim() || '（没有输出）'));
 
-  async function history(item) {
-    let detail;
-    try { detail = await CF.get('schedules/' + item.id); } catch (error) { CF.fail(error); return; }
-    const sheet = CF.sheet({ title: '历次运行', subtitle: detail.label + ' · ' + projectName(detail.projectId) }, () => detail.runs.length
-      ? h('div.run-list', detail.runs.map(run => {
-        const row = h('div.run-row', runLine(run), run.name ? h('span.run-name', run.name) : null);
-        row.querySelector('.run-link')?.addEventListener('click', () => sheet.close());
-        return run.check ? h('div.run-item', row, checkDetail(run.check)) : row;
-      }))
-      : h('div.sidebar-empty', '还没有跑过。'));
-  }
+  /** The day a run falls on, in the workspace's zone: 今天 · 昨天 · 12-05 周五. */
+  const dayOf = iso => {
+    const ago = CF.daysAgo(iso);
+    if (ago === 0) return '今天';
+    if (ago === 1) return '昨天';
+    const parts = CF.zonedParts(iso);
+    return parts ? String(parts.month).padStart(2, '0') + '-' + String(parts.day).padStart(2, '0') + ' 周' + '日一二三四五六'[parts.weekday] : '';
+  };
+
+  const runNow = async item => {
+    if (item.busy) { CF.toast('上一次还在做，等它结束再跑'); return; }
+    CF.toast(item.check ? '正在检查…' : '正在开始…');
+    try {
+      const result = await CF.api('POST', 'schedules/' + item.id + '/run', {});
+      await CF.app.refreshConversations();
+      CF.app.go({ name: 'chat', conversationId: result.conversationId, projectId: item.projectId });
+    } catch (error) { CF.fail(error); void CF.schedules.refresh(true); }
+  };
+  const remove = async item => {
+    if (!await CF.confirm('删除这个定时？', (item.summary || []).slice(0, 3).join('\n') + '\n以后不再自动开始。它已经开过的对话都会保留。', { danger: true, label: '删除' })) return;
+    try { await CF.api('DELETE', 'schedules/' + item.id); } catch (error) { CF.fail(error); return; }
+    CF.app.go({ name: 'schedules' });
+  };
+  const toggle = item => {
+    const button = h('button.switch' + (item.enabled ? '.on' : ''), {
+      role: 'switch', 'aria-checked': String(item.enabled), title: item.enabled ? '关掉' : '打开',
+      on: { click: () => CF.busy(button, async () => {
+        await CF.api('PUT', 'schedules/' + item.id, { enabled: !item.enabled });
+        await CF.schedules.refresh(true);
+      }) },
+    }, h('span.knob'));
+    return button;
+  };
 
   /**
    * New (item absent, `preset` an example) or edit. Before it is saved the sheet shows what the user confirms, in the backend's
@@ -170,49 +203,68 @@
   }
 
   function row(item) {
-    const toggle = h('button.switch' + (item.enabled ? '.on' : ''), {
-      role: 'switch', 'aria-checked': String(item.enabled), title: item.enabled ? '关掉' : '打开',
-      on: { click: () => CF.busy(toggle, async () => {
-        await CF.api('PUT', 'schedules/' + item.id, { enabled: !item.enabled });
-        await CF.schedules.refresh(true);
-      }) },
-    }, h('span.knob'));
-    const more = h('button.icon-btn', { title: '更多', 'aria-label': '更多操作', on: { click: () => CF.menu(more, [
-      { label: '立即跑一次', icon: 'play', run: async () => {
-        if (item.busy) { CF.toast('上一次还在做，等它结束再跑'); return; }
-        CF.toast(item.check ? '正在检查…' : '正在开始…');
-        try {
-          const result = await CF.api('POST', 'schedules/' + item.id + '/run', {});
-          await CF.app.refreshConversations();
-          CF.app.go({ name: 'chat', conversationId: result.conversationId, projectId: item.projectId });
-        } catch (error) { CF.fail(error); void CF.schedules.refresh(true); }
-      } },
-      { label: '编辑', icon: 'edit', run: () => edit(item) },
-      { label: '历次运行', icon: 'clock', run: () => void history(item) },
-      '-',
-      { label: '删除', icon: 'trash', danger: true, run: async () => {
-        if (!await CF.confirm('删除这个定时？', (item.summary || []).slice(0, 3).join('\n') + '\n以后不再自动开始。它已经开过的对话都会保留。', { danger: true, label: '删除' })) return;
-        try { await CF.api('DELETE', 'schedules/' + item.id); } catch (error) { CF.fail(error); }
-        await CF.schedules.refresh(true);
-      } },
-    ]) } }, CF.icon('more', 16));
-    return h('div.schedule-row' + (item.enabled ? '' : '.off'),
-      h('div.what', h('strong', { title: item.prompt }, item.prompt),
-        h('small', projectName(item.projectId) + (item.account ? ' · ' + item.account : ''), item.check ? h('span.tag', { title: item.check }, '先检查') : null,
-          item.job ? h('span.tag', item.merge ? '独立分支 · 领航可合并' : '独立分支') : null)),
-      h('div.when', h('strong', item.label), h('small', item.enabled ? '下次 ' + when(item.nextAt) : '已关')),
-      h('div.last', item.last ? runLine(item.last) : h('span.run-text', '还没有跑过')),
-      toggle, more);
+    const recent = item.recent || [];
+    const last = item.last;
+    const info = last?.outcome || {};
+    return h('div.schedule-row' + (item.enabled ? '' : '.off'), {
+      role: 'button', tabindex: 0, title: '看它的详情和每次运行',
+      on: { click: () => openSchedule(item.id), keydown: event => { if (event.key === 'Enter') openSchedule(item.id); } },
+    },
+    h('div.what', h('strong', { title: item.prompt }, item.prompt),
+      h('div.schedule-meta', h('span', projectName(item.projectId)), item.account ? [h('span', '·'), h('span.acct', { title: item.account }, item.account)] : null, tags(item))),
+    h('div.when', h('strong', item.label), h('small', item.enabled ? '下次 ' + when(item.nextAt) : '已关')),
+    h('div.last', last
+      ? [h('div.strip', recent.map(pip)),
+        h('span.said', when(last.at) + (last.manual ? ' · 手动' : '') + ' · ', h('b' + (info.tone ? '.' + info.tone : '') + (info.dot === 'busy' ? '.busy' : ''), info.text || last.result))]
+      : h('span.run-text', '还没有跑过')),
+    h('span.chev', '›'));
   }
 
-  function render() {
-    if (!host?.isConnected) return;
+  /** One 定时's own page: what it does, in full; its actions; every run kept, by day. */
+  function detailPage() {
+    const item = detail;
+    const back = h('button.back', { on: { click: () => CF.app.go({ name: 'schedules' }) } }, '‹ 定时');
+    if (!item) return h('div.page-inner', back, h('div.empty', h('div.spinner', { style: 'margin:0 auto;width:20px;height:20px' })));
+    const more = h('button.btn.icon.ghost', { title: '更多', 'aria-label': '更多操作', on: { click: () => CF.menu(more, [
+      { label: '删除', icon: 'x', danger: true, run: () => void remove(item) },
+    ]) } }, CF.icon('more', 16));
+    let day = '';
+    const runs = (item.runs || []).flatMap(run => {
+      const info = run.outcome || { text: run.result };
+      const date = dayOf(run.at);
+      const heading = date !== day ? h('div.run-day', date) : null;
+      day = date;
+      const time = CF.zonedParts(run.at)?.time || '';
+      return [heading, h('div.run-entry',
+        h('span.run-time', { title: CF.fullTime(run.at) }, time), pip(run),
+        h('span.run-what', h('span.run-result' + (info.tone ? '.' + info.tone : '') + (info.dot === 'busy' ? '.busy' : ''), info.text), run.manual ? h('span.run-manual', '手动') : null),
+        info.link ? h('button.run-open', { title: '打开这个对话', on: { click: () => openConversation(run) } }, (run.name || '打开对话') + ' ›') : h('span'),
+        run.check ? checkDetail(run.check, run.at, info.tone === 'bad') : null)];
+    });
+    return h('div.page-inner.schedule-detail',
+      back,
+      h('div.detail-head',
+        h('div',
+          h('h1.detail-title', item.prompt),
+          h('div.detail-meta',
+            h('span', h('b', item.label), item.enabled ? '，下次 ' + when(item.nextAt) : '，已关'),
+            h('span', projectName(item.projectId) + (item.account ? ' · ' + item.account : '')),
+            h('span', item.job ? (item.merge ? '独立分支，领航可合并' : '独立分支，每次等你收下') : '直接在项目里做')),
+          item.check ? h('div.detail-check', '先检查', h('code', item.check), '退出 0 才开始') : null,
+          h('details.detail-how', fold('how', false), h('summary', '它会这样做（确认过的内容）'), h('ul', (item.summary || []).map(line => h('li', line))))),
+        h('div.detail-actions', toggle(item),
+          h('button.btn', { on: { click: () => edit(item) } }, '编辑'),
+          h('button.btn.primary', { on: { click: () => void runNow(item) } }, item.check ? '检查并跑一次' : '立即跑一次'),
+          more)),
+      h('div.detail-section', h('h2', '运行记录'), h('small', '最多留最近 50 次')),
+      h('div.card.run-log', runs.length ? runs : h('div.run-empty', '还没有跑过。')));
+  }
+
+  function listPage() {
     const create = h('button.btn.primary', { on: { click: () => edit() } }, CF.icon('plus', 14), '新建定时');
     const body = items === null ? h('div.empty', h('div.spinner', { style: 'margin:0 auto;width:20px;height:20px' }))
       : items.length ? [
-        h('div.card.schedule-list',
-          h('div.schedule-row.schedule-head', h('span', '要做的事'), h('span', '什么时候'), h('span', '最近一次'), h('span'), h('span')),
-          items.map(row)),
+        h('div.card.schedule-list', items.map(row)),
         h('p.schedule-note', '后端没开着的时候到点不会跑；回来以后只补最近的一次，晚了超过一天就不补。上一次还没做完时，这一次会跳过。'),
       ]
         : h('div.card', h('div.empty',
@@ -221,30 +273,45 @@
           h('p', '把每天、每周都要做的事交给它：到点自己开一个新对话去做，做完你再来看。'),
           h('div.schedule-examples', EXAMPLES.map(example => h('button.btn.small', { on: { click: () => edit(null, example) } }, example.text))),
           h('div', { style: 'margin-top:18px' }, h('button.btn.primary', { on: { click: () => edit() } }, CF.icon('plus', 14), '新建定时'))));
-    host.replaceChildren(h('div.page-inner',
-      h('div.page-head', h('div', h('h1', '定时'), h('p', '到点自己开一个新对话去做，时间按 ' + CF.timeZone.current() + '（在「通用 → 显示」里改）。每次运行都在左边的对话列表里。')), items?.length ? create : null),
-      body));
+    return h('div.page-inner',
+      h('div.page-head', h('div', h('h1', '定时'), h('p', '到点自己开一个新对话去做，时间按 ' + CF.timeZone.current() + '。点一行看它的详情和每次运行。')), items?.length ? create : null),
+      body);
+  }
+
+  function render() {
+    if (!host?.isConnected) return;
+    host.replaceChildren(shownId ? detailPage() : listPage());
   }
 
   CF.schedules = {
-    mount(container) {
+    /** `view.id`: that 定时's own page; none: the list. */
+    mount(container, view = {}) {
       host = h('div.page');
       container.append(host);
-      items = null; seen = '';
+      shownId = view.id || '';
+      items = null; detail = null; seen = ''; folds.clear();
       render();
       void CF.schedules.refresh(true);
     },
-    /** Reloads the list; redraws only when something changed, or when `force`d. */
+    /** Reloads what is shown; redraws only when something changed, or when `force`d. */
     async refresh(force = false) {
       if (!host?.isConnected) return;
-      let list;
-      try { list = await CF.get('schedules'); } catch (error) { if (force) CF.fail(error); return; }
-      const text = JSON.stringify(list);
+      const id = shownId;
+      let value;
+      try { value = await (id ? CF.getWithStatus('schedules/' + id) : CF.get('schedules')); }
+      catch (error) {
+        // Deleted elsewhere: back to the list, saying so.
+        if (id && error?.status === 404) { CF.toast('这个定时已经不在了'); CF.app.go({ name: 'schedules' }); return; }
+        if (force) CF.fail(error);
+        return;
+      }
+      if (id !== shownId) return;
+      const text = JSON.stringify(value);
       if (!force && text === seen) return;
-      // An open ⋯ menu belongs to a row that a redraw would replace.
+      // An open ⋯ menu belongs to what a redraw would replace (folds are kept across it).
       if (!force && document.querySelector('.menu')) return;
       seen = text;
-      items = list;
+      if (id) detail = value; else items = value;
       render();
     },
   };

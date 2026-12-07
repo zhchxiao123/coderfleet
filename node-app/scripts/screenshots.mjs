@@ -141,26 +141,27 @@ try {
   await page.setViewportSize({ width: 1280, height: 820 });
   // 定时: the page from the rail, the new sheet, and a conversation the clock opened.
   await page.click('.rail-btn[title="定时"]');
-  await page.waitForSelector('.schedule-row .switch');
+  await page.waitForSelector('.schedule-row .strip');
   await shot('schedules');
-  await page.click('.schedule-row .icon-btn >> nth=0');
-  await page.waitForSelector('.menu');
-  await shot('schedules-menu');
-  await page.click('.menu button:has-text("历次运行")');
-  await page.waitForSelector('.run-row');
-  await shot('schedules-history');
-  await page.keyboard.press('Escape');
   await page.click('.page-head button:has-text("新建定时")');
   await page.click('.segmented button:has-text("每周")');
   await page.waitForSelector('.sheet-next:has-text("下次")');
   await page.waitForSelector('.schedule-summary li');
   await shot('schedules-new');
   await page.keyboard.press('Escape');
-  await page.click('.schedule-row .run-link >> nth=0');
+  // A row opens that 定时's own page: its actions and every run kept, by day.
+  await page.click('.schedule-row:has-text("看看昨天的提交")');
+  await page.waitForSelector('.run-entry');
+  await shot('schedules-detail');
+  await page.click('.detail-actions .btn.icon');
+  await page.waitForSelector('.menu');
+  await shot('schedules-menu');
+  await page.keyboard.press('Escape');
+  await page.click('.run-open >> nth=0');
   await page.waitForSelector('.job-divider:has-text("定时")');
   await shot('schedules-conversation');
   await page.click('.rail-btn[title="定时"]');
-  await page.waitForSelector('.schedule-row .switch');
+  await page.waitForSelector('.schedule-row .strip');
   await page.click('.sidebar-toggle');
   await shot('schedules-sidebar-hidden');
   await page.click('.sidebar-toggle');
