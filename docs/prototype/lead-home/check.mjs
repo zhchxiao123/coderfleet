@@ -50,6 +50,17 @@ async function walk(page, url, side) {
   expect(chat.y < (phone ? 130 : 90), tag + '对话紧贴顶栏，上面不加提醒条');
   expect(await count(page, 'todo-row') === 0 && await count(page, 'side') === 0, tag + '提醒收着，首屏只有顶栏和对话');
   expect(await text(page, 'bar-count') === '2', tag + '顶栏「等你 2」显眼（实心琥珀）');
+  if (phone) {
+    expect(!(await text(page, 'bar-sub') === '') && await page.locator('.bar').getByText('在跟', { exact: true }).count() === 0 && await page.locator('.bar').getByText('gpt-6.2-sol').count() === 0, tag + '顶栏不放模型和「在跟」');
+    await click('more');
+    expect(await count(page, 'model-opt') === 3 && (await text(page, 'settings')).includes('领航的规矩'), tag + '「⋯」打开模型、规矩、经验');
+    await click('model-opt', 1);
+    expect((await page.locator('[data-testid="model-opt"].on').textContent()).includes('claude-sonnet-5-5'), tag + '在「⋯」里换模型');
+    await shot('-after-more.png');
+    await page.locator('[data-testid="settings-scrim"]').click({ position: { x: width / 2, y: 20 } });
+    await page.waitForTimeout(100);
+    expect(await count(page, 'settings') === 0, tag + '点外面收起');
+  }
   await openSide();
   const panel = await box('side');
   if (phone) expect(panel.y > 0 && panel.y + panel.height >= height - 2 && panel.width >= width - 2, tag + '提醒从下面弹出（底部面板）');

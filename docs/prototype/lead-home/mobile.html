@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>领航首页 · 手机改后 v8（可点击原型）</title>
+<title>领航首页 · 手机改后 v9（可点击原型）</title>
 <style>
   /* 颜色、字号、间距照 mobile/lib/src/ui/theme.dart（Palette.dark）和 lead_screen.dart。 */
   :root {
@@ -24,9 +24,20 @@
   .bar .ttl { flex: 1; min-width: 0; }
   .bar .ttl b { display: block; font-size: 17px; font-weight: 600; }
   .bar .ttl small { display: block; font-size: 12px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .model { padding: 0 6px; color: var(--text2); font-size: 13px; white-space: nowrap; max-width: 92px; overflow: hidden; text-overflow: ellipsis; }
-  .rules { padding: 0 8px; color: var(--text2); font-size: 14px; }
-  .on { padding: 4px 9px; border-radius: 12px; background: rgba(76,195,138,.12); color: var(--green); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+  /* 顶栏右边只剩「等你 N」和「⋯」：模型是少改的设置、「在跟」和副标题说的是同一件事，都不占顶栏。 */
+  .more { width: 40px; height: 40px; margin-left: 4px; border-radius: 20px; color: var(--text2); font-size: 20px; letter-spacing: 1px; }
+  /* 「⋯」打开的面板：照「规矩」面板，最上面加一行判断用的模型。 */
+  .set h3 { margin: 0; font-size: 16px; font-weight: 500; }
+  .set h4 { margin: 18px 0 6px; font-size: 14px; font-weight: 500; }
+  .set .sub { margin-bottom: 6px; }
+  .set .rule { padding: 6px 0; font-size: 14px; line-height: 1.5; }
+  .set .rule small { color: var(--text3); font-size: 12px; margin-left: 6px; }
+  .set .opt { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 2px; font-size: 14.5px; text-align: left; }
+  .set .opt .r { width: 18px; height: 18px; border-radius: 9px; border: 2px solid var(--text3); flex: none; }
+  .set .opt.on .r { border-color: var(--accent); box-shadow: inset 0 0 0 3px var(--surface); background: var(--accent); }
+  .set .les { display: flex; align-items: flex-start; gap: 8px; padding: 8px 0; font-size: 14px; line-height: 1.5; }
+  .set .les .x { flex: 1; } .set .les small { display: block; color: var(--text3); font-size: 12px; }
+  .set .les button { color: var(--accent); font-size: 13.5px; padding: 2px 6px; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
   .body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 16px 8px; }
   .body::-webkit-scrollbar { display: none; }
@@ -165,18 +176,19 @@
 <body>
 <div class="phone" id="phone"></div>
 <aside class="notes">
-  <h1>领航首页 · 手机改后 v8</h1>
+  <h1>领航首页 · 手机改后 v9</h1>
   <div class="ctl"><button id="reset" data-testid="reset">重来</button><button id="many" data-testid="many">模拟 8 件等你</button><a href="index.html">返回总览</a><a href="desktop.html">桌面对照</a></div>
   <h2 class="new">改了哪里</h2>
   <ul>
     <li>领航页就是和领航的聊天窗：首屏只有顶栏和对话，不再在对话上面加任何东西。今天的账写在对话最上面一条分隔线上，早些的「替你办了 N 件」照旧折着。</li>
-    <li>顶栏的「等你 N」做成实心琥珀，收着也一眼看到。点它从下面弹出面板（和现在一样），照「规矩」那个面板的样子，先把对话挡住，点上面露出的对话或往下拖收回。</li>
+    <li>顶栏只留返回、领航、「等你 N」和「⋯」：模型下拉是少改的设置，挪进「⋯」；「在跟」小绿标和副标题「在替你跟 N 个对话」说的是同一件事，去掉（停了的时候副标题写「已停」）。「⋯」打开照「规矩」样子的面板：判断用的模型、规矩、经验。</li>
+    <li>「等你 N」做成实心琥珀，顶栏上唯一有颜色的东西，收着也一眼看到。点它从下面弹出面板（和现在一样），照「规矩」那个面板的样子，先把对话挡住，点上面露出的对话或往下拖收回。</li>
     <li>面板上面是等你处理：每件写着要定的事和领航的建议，「按建议办 / 批准」一按就回，回的话进对话末尾；下面「正在跟的对话」一行，点开才是列表和项目筛选。</li>
     <li>「我知道了」只在「其他回法」打开的完整卡片里，虚线下面，写明只收起提醒、不算办完；收起的在等你处理底下留一行「已收起」。</li>
   </ul>
   <h2 class="kept">保留了哪里</h2>
   <ul>
-    <li>顶栏、输入框、颜色、字号、圆角、按钮样式；完整卡片和在跟列表（项目筛选、停下、我知道了）的内容与按钮。</li>
+    <li>返回和标题、输入框、颜色、字号、圆角、按钮样式；完整卡片和在跟列表（项目筛选、停下、我知道了）的内容与按钮。</li>
     <li>计数口径都照现在（等你回复的不算在跑；回卡、收起都不改今日累计）。</li>
   </ul>
 </aside>
@@ -187,7 +199,7 @@ const S = window.LeadScenario;
 let s = S.initial();
 // 页面自己的状态：哪些折叠是打开的、面板开在哪张卡、输入框在回哪张卡。
 // side：底部面板开着没有；follow：抽屉里「正在跟的对话」展开没有。
-const ui = { side: false, follow: false, only: '', folds: new Set(), sheet: null, replyTo: '', text: '', scrollEnd: true };
+const ui = { settings: false, model: 'gpt-6.2-sol', side: false, follow: false, only: '', folds: new Set(), sheet: null, replyTo: '', text: '', scrollEnd: true };
 const params = new URLSearchParams(location.search);
 for (const key of (params.get('open') || '').split(',').filter(Boolean)) ui[key] = true;
 if (params.get('sheet')) ui.sheet = params.get('sheet');
@@ -197,16 +209,32 @@ const dot = projectId => `<span class="dot" style="background:${S.colour(project
 const ICON = { approval: '⛨', finished: '?', question: '?', job: '⑂', failed: '!', recheck: '◎' };
 
 function bar() {
-  // 和现在一样，只是「等你 N」做成实心琥珀，点开底部面板（数照现在：等你的对话，每个算一次）。
+  // 顶栏只放：返回、领航（副标题说在不在跟、跟几个）、等你 N（实心琥珀，点开底部面板；数照现在：等你的对话，每个算一次）、⋯（模型、规矩、经验）。
   const n = S.waitingConversations(s);
   return `<div class="status"><span>10:34</span><span class="r">▮▮▮ ◠ ▭</span></div>
   <div class="bar">
     <button class="back" aria-label="返回">‹</button>
-    <div class="ttl"><b>领航</b><small>在替你跟 ${S.followed(s)} 个对话</small></div>
+    <div class="ttl"><b>领航</b><small data-testid="bar-sub">在替你跟 ${S.followed(s)} 个对话</small></div>
     <button class="wait ${n ? '' : 'zero'}" data-act="side" data-testid="todo-head">${n ? `<span class="bell">●</span>等你 <span data-testid="bar-count">${n}</span>` : '没有等你的'}</button>
-    <span class="model">gpt-6.2-sol ▾</span><span class="rules">规矩</span>
-    <span class="on"><span class="dot" style="background:var(--green);width:7px;height:7px"></span> 在跟</span>
+    <button class="more" data-act="settings" data-testid="more" aria-label="模型和规矩">⋯</button>
   </div>`;
+}
+
+/** 「⋯」：照「规矩」面板（lead_screen.dart _rules），最上面加判断用的模型（原来顶栏的模型下拉）。规矩和经验的内容照现在。 */
+const MODELS = ['gpt-6.2-sol', 'claude-sonnet-5-5', 'deepseek-v4'];
+function settings() {
+  if (!ui.settings) return '';
+  const lessons = [['动别人的分支前先问', '已确认 · 来源消息 「别动我的分支」', true], ['压测数据默认留一周再删', '待确认 · 来源消息 「日志留一周再删」', false]];
+  return `<div class="side-scrim" data-act="settings" data-testid="settings-scrim"><div class="side set" data-stop data-testid="settings">
+    <div class="handle"></div>
+    <h3>判断用的模型</h3><div class="sub">领航用哪个模型判断要不要问你。模型在电脑上添加和修改。</div>
+    ${MODELS.map(name => `<button class="opt ${ui.model === name ? 'on' : ''}" data-act="model" data-id="${name}" data-testid="model-opt"><span class="r"></span>${name}</button>`).join('')}
+    <h4>领航的规矩</h4><div class="sub">授权规则用「记成规矩：规则原文」添加。经验用来调整工作方式。</div>
+    <div class="rule">· 强推、删数据、动 main 一定要问你<small>固定，改不了</small></div>
+    <div class="rule">· 只读调研的对话可以自己收尾</div>
+    <h4>经验</h4>
+    ${lessons.map(([text, sub, ok]) => `<div class="les"><span class="x">${text}<small>${sub}</small></span>${ok ? '' : '<button>确认</button>'}<button>撤销</button></div>`).join('')}
+  </div></div>`;
 }
 
 /** 卡上能直接按的回法：批准卡「批准 / 拒绝」；有建议的「按建议办」（把整条建议回过去，问了几件事就一起答了）；要你看一眼的只有「我去看」。 */
@@ -339,7 +367,7 @@ function sheet() {
 function render() {
   const phone = document.getElementById('phone');
   const scrolled = phone.querySelector('.body')?.scrollTop ?? 0, sideScroll = phone.querySelector('.side')?.scrollTop ?? 0;
-  phone.innerHTML = bar() + `<div class="body">${chat()}</div>` + composer() + side() + sheet()
+  phone.innerHTML = bar() + `<div class="body">${chat()}</div>` + composer() + side() + settings() + sheet()
     + (s.toast ? `<div class="toast" data-testid="toast">${esc(s.toast)}</div>` : '');
   phone.querySelector('.body').scrollTop = ui.scrollEnd ? 1e6 : scrolled;
   ui.scrollEnd = false;
@@ -354,12 +382,14 @@ document.getElementById('phone').addEventListener('click', event => {
   const target = event.target.closest('[data-act]');
   if (!target) return;
   // 面板内部的点按不关面板。
-  if ((target.dataset.act === 'close' || (target.dataset.act === 'side' && target.classList.contains('side-scrim'))) && event.target.closest('[data-stop]')) return;
+  if ((target.dataset.act === 'close' || (target.classList.contains('side-scrim'))) && event.target.closest('[data-stop]')) return;
   const id = target.dataset.id;
   switch (target.dataset.act) {
     case 'sheet': if (!id && !S.waitingCards(s).length) return; ui.sheet = id || S.waitingCards(s)[0].id; break;
     case 'close': ui.sheet = null; break;
     case 'side': ui.side = !ui.side; break;
+    case 'settings': ui.settings = !ui.settings; break;
+    case 'model': ui.model = id; s.toast = '领航改用 ' + id + ' 判断'; break;
     case 'follow': ui.follow = !ui.follow; break;
     case 'only': ui.only = id; break;
     case 'fold': ui.folds.has(id) ? ui.folds.delete(id) : ui.folds.add(id); break;
@@ -379,7 +409,7 @@ document.getElementById('phone').addEventListener('click', event => {
 });
 document.getElementById('many').addEventListener('click', () => { if (S.waitingCards(s).length < 8) S.addMany(s); render(); });
 if (params.get('many')) S.addMany(s);
-document.getElementById('reset').addEventListener('click', () => { s = S.initial(); Object.assign(ui, { side: false, follow: false, only: '', sheet: null, replyTo: '', text: '', scrollEnd: true }); ui.folds.clear(); render(); });
+document.getElementById('reset').addEventListener('click', () => { s = S.initial(); Object.assign(ui, { settings: false, model: 'gpt-6.2-sol', side: false, follow: false, only: '', sheet: null, replyTo: '', text: '', scrollEnd: true }); ui.folds.clear(); render(); });
 render();
 </script>
 </body>
