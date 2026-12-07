@@ -1012,7 +1012,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
             ),
           const SizedBox(height: 12),
           title('在跑', myRuns.length, palette.accent, key: runHead),
-          grey([if (view.rest > 0) '${view.rest} 个停着；', '等你回复的对话在上面「等你」里，不算在跑。'].join()),
+          grey('等你回复的对话在上面「等你」里，不算在跑。'),
           for (final row in myRuns)
             _WatchRow(key: ValueKey('run:${row.id}'), item: row, onTap: () => open(row.id),
                 stopping: row.stopping || _stopping.contains(row.turn), onStop: row.turn.isEmpty ? null : () => stopTurn(row.turn)),
