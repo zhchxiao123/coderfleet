@@ -954,8 +954,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         label: Text(count > 0 ? '$label $count' : label, style: const TextStyle(fontSize: 12.5)),
       ));
     }
-    final chatting = list.where((item) => item.status == 'chatting').length;
-    final sum = [if (running > 0) '$running 个在跑', view.waiting > 0 ? '${view.waiting} 件等你' : '没有要你管的', if (chatting > 0) '$chatting 个你在聊'].join(' · ');
+    final sum = [if (running > 0) '$running 个在跑', view.waiting > 0 ? '${view.waiting} 件等你' : '没有要你管的'].join(' · ');
     final open = !folded && !typing;
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
@@ -994,9 +993,9 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                     onDismiss: item.reminder.isEmpty ? null : () => act(() => widget.client.leadDismiss(item.id, item.reminder)),
                     stopping: item.stopping || _stopping.contains(item.turn), onStop: item.turn.isEmpty ? null : () => stopTurn(item.turn)),
               ],
-              Padding(padding: const EdgeInsets.fromLTRB(12, 6, 12, 0), child: Text(
-                  list.isEmpty ? '现在没有在跑或等你的对话，有动静我会接。' : view.rest > 0 ? '其余 ${view.rest} 个对话停着，有动静我会接。' : '',
-                  style: TextStyle(color: palette.text3, fontSize: 12))),
+              if (list.isEmpty)
+                Padding(padding: const EdgeInsets.fromLTRB(12, 6, 12, 0), child: Text('现在没有在跑或等你的对话，有动静我会接。',
+                    style: TextStyle(color: palette.text3, fontSize: 12))),
             ]),
           ),
         ],
@@ -1138,7 +1137,7 @@ class _Working extends StatelessWidget {
 
 /// One followed conversation: where it stands, and since when.
 /// The title takes the row's width first, up to two lines; under it a faint line carries the rest of the state
-/// (the half after 「 · 」), the time and the account. On the right only the short state word and one button
+/// (the half after 「 · 」, or what 领航 did in a running one) and the time. On the right only the short state word and one button
 /// (停下 or 我知道了), so neither pushes the title (docs/prototype/watch-row, 建议版).
 class _WatchRow extends StatelessWidget {
   const _WatchRow({super.key, required this.item, required this.onTap, this.onDismiss, this.onStop, this.stopping = false});
@@ -1153,11 +1152,10 @@ class _WatchRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final colour = item.waiting ? palette.amber : item.status == 'failed' ? palette.red : palette.accent;
-    final (head, detail) = watchNote(item.note, stopping: stopping);
+    final (head, detail) = watchNote(item.note, stopping: stopping, running: item.status == 'running');
     final meta = [
       if (detail.isNotEmpty) TextSpan(text: detail, style: TextStyle(color: colour)),
       if (item.at != null) TextSpan(text: relativeTime(item.at!)),
-      if (item.account.isNotEmpty) TextSpan(text: item.account),
     ];
     // The short word stays whole up to four characters (正在停下), at any text size; longer ones are cut.
     final noteWidth = MediaQuery.textScalerOf(context).scale(12.5) * 4.4;
@@ -1167,8 +1165,7 @@ class _WatchRow extends StatelessWidget {
         // Lead mark and right side are 28 high; the title's first line (20) sits centred on them.
         SizedBox(width: 14, height: 28, child: Center(child: item.status == 'running'
             ? SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.4, color: colour))
-            // (`chatting`: the user is talking there themselves; a hollow mark, as the desktop's.)
-            : Container(width: 7, height: 7, decoration: BoxDecoration(color: item.status == 'chatting' ? null : colour, shape: BoxShape.circle, border: item.status == 'chatting' ? Border.all(color: colour, width: 1.5) : null)))),
+            : Container(width: 7, height: 7, decoration: BoxDecoration(color: colour, shape: BoxShape.circle)))),
         const SizedBox(width: 6),
         Expanded(child: Padding(padding: const EdgeInsets.only(top: 4), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(item.name, key: const ValueKey('watch-title'), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontSize: 14, height: 20 / 14)),
@@ -1193,10 +1190,11 @@ class _WatchRow extends StatelessWidget {
 }
 
 /// A followed conversation's state as the row shows it: the short word on the right, the rest for the faint line.
-/// The backend writes `在跑 · 我批了它要做的操作`, `等你 · 要你批一个操作`, `正在停下`, `失败了`; once 停下 was asked
-/// the word is 正在停下 even before the backend says so.
+/// The backend writes `等你 · 要你批一个操作`, `失败了`; for a running one (the spinner says it runs) only what 领航 did there,
+/// `我批了它要做的操作` (faint line, no word on the right), or `正在停下`. Once 停下 was asked the word is 正在停下 even before the backend says so.
 @visibleForTesting
-(String, String) watchNote(String note, {bool stopping = false}) {
+(String, String) watchNote(String note, {bool stopping = false, bool running = false}) {
+  if (running) return (stopping || note == '正在停下' ? '正在停下' : '', note == '正在停下' ? '' : note);
   final cut = note.indexOf(' · ');
   final head = cut < 0 ? note : note.substring(0, cut), detail = cut < 0 ? '' : note.substring(cut + 3);
   return (stopping ? '正在停下' : head, detail);

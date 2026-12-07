@@ -75,7 +75,7 @@ void main() {
     await settle(tester);
 
     expect(find.textContaining('5 件等你'), findsWidgets);
-    expect(find.text('其余 4 个对话停着，有动静我会接。'), findsOneWidget);
+    expect(find.textContaining('有动静我会接'), findsNothing);
     // Only the failed one has it: not the approval waiting, not the running one.
     expect(find.text('我知道了'), findsOneWidget);
     expect(find.text('等你批准'), findsOneWidget);
@@ -85,7 +85,7 @@ void main() {
     expect(backend.requests.where((item) => item['path'] == 'lead/dismiss').single['body'], {'conversation': docs['id'], 'reminder': 't:docs'});
     expect(find.text('我知道了'), findsNothing);
     expect(find.text('失败了'), findsNothing);
-    expect(find.text('其余 5 个对话停着，有动静我会接。'), findsOneWidget);
+    expect(find.textContaining('有动静我会接'), findsNothing);
     expect(find.textContaining('4 件等你'), findsWidgets);
     // The card itself stays in the thread, still answerable.
     expect(find.textContaining('这一轮失败了：quota exceeded', findRichText: true), findsOneWidget);

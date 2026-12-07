@@ -388,7 +388,7 @@ class FakeBackend {
           }
         } else if (row != null && row['status'] == 'waiting' &&
             !leadItems.any((item) => item['type'] == 'ask' && item['resolved'] == null && item['conversationId'] == ask['conversationId'])) {
-          row..['status'] = 'running'..['note'] = '在跑'..['at'] = '';
+          row..['status'] = 'running'..['note'] = ''..['at'] = '';
         }
         _touch();
         return _json({'accepted': true});
@@ -498,7 +498,7 @@ class FakeBackend {
       'manual': <String>[], 'rest': 4, 'working': 'Demo', 'draft': '', 'step': '在读对话「修登录页」',
       'watching': [
         {'id': port['id'], 'name': port['name'], 'projectId': 'coderfleet', 'account': 'claude-1', 'status': 'waiting', 'note': '等你批准', 'at': at},
-        {'id': login['id'], 'name': login['name'], 'projectId': 'reminis-app', 'account': 'codex-1', 'status': 'running', 'note': '在跑', 'at': ''},
+        {'id': login['id'], 'name': login['name'], 'projectId': 'reminis-app', 'account': 'codex-1', 'status': 'running', 'note': '', 'at': ''},
         {'id': docs['id'], 'name': docs['name'], 'projectId': 'coderfleet', 'account': 'claude-1', 'status': 'failed', 'note': '失败了', 'at': at},
       ],
     };

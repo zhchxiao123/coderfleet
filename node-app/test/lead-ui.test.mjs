@@ -256,7 +256,7 @@ test('正在跟的对话 folds from its whole head, says so with ▾/▸ and ari
     const CF = { h, relative: () => '刚刚', state: { conversations: [{ projectId: 'app' }, { projectId: 'web' }] } };
     runInNewContext(readFileSync(new URL('../ui/js/lead.js', import.meta.url), 'utf8'), { window: { CF }, document, localStorage });
     return () => CF.lead.watchPanel({ enabled: true, waiting: 1, rest: 0, items: [], watching: [
-      { id: 'a', name: 'a', projectId: 'app', account: 'claude-a', status: 'running', note: '在跑', at: '' },
+      { id: 'a', name: 'a', projectId: 'app', account: 'claude-a', status: 'running', note: '', at: '' },
       { id: 'b', name: 'b', projectId: 'web', account: 'claude-b', status: 'waiting', note: '等你', at: '' }] });
   };
   const press = (panel, target) => { for (const handler of panel.one('head').listeners.click) handler({ target }); };
@@ -1494,7 +1494,7 @@ test('v2: single-conversation filter (只看它) narrows the thread within the s
   ]);
   state.watching = [
     { id: 'c1', name: '对话甲', projectId: 'app', account: 'a', status: 'waiting', note: '等你', at: '' },
-    { id: 'c2', name: '对话乙', projectId: 'app', account: 'a', status: 'running', note: '在跑', at: '' },
+    { id: 'c2', name: '对话乙', projectId: 'app', account: 'a', status: 'running', note: '', at: '' },
   ];
   const shown = visit();
   const shownRows = () => shown.container.all('lead-resolved-row').map(row => row.dataset.ask);
@@ -1821,15 +1821,32 @@ test('a run that opens a conversation, stops another and then replies: the stop 
   assert.deepEqual(order(), ['card', 'stop', 'words:派出去了，旧对话也停了。']);
 });
 
-test('where 领航 keeps out and what it settled alone: a 你在聊 row, an offer it left with 还是要做, a reply taken back with 改口 in the box below', async () => {
+test('the rows of 正在跟的对话 say only what helps: title, mark, time, buttons and what waits; no account, no second 在跑, no count of the rest', () => {
+  const { CF } = loadThread();
+  // As the backend sends them: a running row's note is only what 领航 did there ('' when nothing), the account still comes along.
+  const panel = CF.lead.watchPanel({ enabled: true, waiting: 1, rest: 1082, items: [], watching: [
+    { id: 'c1', name: 'CoderFleet 定时功能会话接入排查', projectId: 'ai-workspace', account: 'zhch-proton', status: 'running', note: '', at: '', turn: 't1' },
+    { id: 'c2', name: '修登录页', projectId: 'xiaoos', account: 'zhch-proton', status: 'running', note: '我批了它要做的操作', at: '', turn: 't2' },
+    { id: 'c3', name: '只读调研', projectId: 'dsh', account: 'zhch-proton', status: 'waiting', note: '等你 · 要你批一个操作', at: base.at }] });
+  const text = panel.textContent;
+  assert.doesNotMatch(text, /zhch-proton/, 'no account on any row');
+  assert.doesNotMatch(text, /其余|停着|有动静我会接/, 'no line about the rest');
+  assert.doesNotMatch(text, /你在聊|没回我再接/);
+  assert.equal(panel.all('account').length, 0);
+  assert.deepEqual(panel.all('state').map(item => item.textContent), ['', '我批了它要做的操作', '等你 · 要你批一个操作']);
+  assert.equal(panel.all('spinner').length, 2, 'running says itself with the mark');
+  assert.equal(panel.one('sum').textContent, '2 个在跑 · 1 件等你');
+  assert.deepEqual(panel.all('lead-filter').map(item => item.textContent.replace(/\d+$/, '')), ['全部', 'ai-workspace', 'xiaoos', 'dsh']);
+  assert.deepEqual(panel.all('lead-stop').map(item => item.textContent), ['停下', '停下']);
+  assert.equal(panel.all('lead-only-btn').length, 3);
+  assert.equal(panel.all('when').at(-1).textContent, '刚刚');
+  // Nothing to show: it says so once.
+  const empty = CF.lead.watchPanel({ enabled: true, waiting: 0, rest: 1082, items: [], watching: [] });
+  assert.equal(empty.one('rest').textContent, '现在没有在跑或等你的对话，有动静我会接。');
+});
+
+test('what 领航 settled alone: an offer it left with 还是要做, a reply taken back with 改口 in the box below', async () => {
   const { CF, calls } = loadThread();
-  const panel = CF.lead.watchPanel({ enabled: true, waiting: 0, rest: 0, items: [], watching: [
-    { id: 'c1', name: 'TestFlight 核查', projectId: 'app', account: 'claude-a', status: 'chatting', note: '你在聊 · 10 分钟没回我再接', at: base.at }] });
-  assert.match(panel.one('sum').textContent, /没有要你管的 · 1 个你在聊/);
-  assert.equal(panel.one('dot').classList.contains('chatting'), true);
-  assert.equal(panel.one('state').textContent, '你在聊 · 10 分钟没回我再接');
-  assert.equal(panel.one('state').classList.contains('chatting'), true);
-  assert.equal(panel.all('lead-stop').length, 0, 'nothing runs there: no 停下');
   // An offer it did not take up: said as such, and taken up with one click.
   const skip = { ...base, id: 'd1', type: 'did', action: 'skip', conversation: '改动审查', asked: '把结论整理成评审意见', said: '', reason: '现在没人等着看', undo: '', amend: true };
   const page = mount(h('div', CF.lead.thread([skip])));

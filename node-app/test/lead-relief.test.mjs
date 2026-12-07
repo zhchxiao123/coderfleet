@@ -1,5 +1,5 @@
-// 领航 as the user's stand-in, where it keeps out and where it acts: a conversation the user is talking in themselves is left to
-// them for a while; what it says by itself after a finished turn is narrow, carries how far the conversation may go on it, and can be
+// 领航 as the user's stand-in, where it keeps out and where it acts: a finished turn is taken up as soon as it ends, never a turn
+// still running nor a conversation the user keeps, once per turn; what it says by itself after a finished turn is narrow, carries how far the conversation may go on it, and can be
 // taken back (改口); an offer it does not take up costs no turn; a project's merge limits are raised on the card; several cards are
 // answered as advised at once. The backend is the in-memory stand-in (lead-world.mjs).
 import assert from 'node:assert/strict';
@@ -17,69 +17,87 @@ const row = (lead, c) => lead.view().watching.find(item => item.id === c.id);
 const dids = lead => lead.view().items.filter(item => item.type === 'did');
 const asks = lead => lead.view().items.filter(item => item.type === 'ask');
 
-test('a finished turn the user sent themselves is theirs alone for a while: no model, no card, no reply; then it is taken up as any other', { timeout: 60_000 }, async () => {
-  const r = await rig({ ownTurnMs: 1500 });
+test('a finished turn is taken up as soon as it ends, the user\'s own included: going on where the rules allow it, a card where it needs the user; once per turn', { timeout: 60_000 }, async () => {
+  const r = await rig();
   try {
     r.seed(null, on);
     const lead = r.lead();
-    const c = r.w.conv('TestFlight 核查');
-    const first = ended(r.w, c, 0);
-    r.w.script = ({ event }) => /这一轮结束了/.test(event) ? [['ask_user', { question: '要不要接着查', lean: '接着查' }]] : '没事';
-    await r.scans(lead, 20);
-    assert.equal(r.llm.requests.length, 0, 'nothing is asked of the model while the user is there');
-    assert.deepEqual(asks(lead), []);
-    assert.deepEqual([row(lead, c).status, row(lead, c).note], ['chatting', '你在聊 · 1 分钟没回我再接'], 'the row says 领航 keeps out, and until when');
-    assert.equal(lead.view().waiting, 0, 'it does not count as waiting for the user: there is no card');
-    // The user answers there themselves: the first turn is never taken up, and the new one is theirs alone again.
-    const second = ended(r.w, c, 0, { prompt: '我登录好了你看看', answer: '看到了，要我接着核对吗？' });
-    await r.scans(lead, 20);
-    assert.equal(r.llm.requests.length, 0);
-    assert.equal(r.state().handled.includes('t:' + first.id), false);
-    // They do not come back: after the wait 领航 takes it up, once.
-    await sleep(1600);
+    // The user typed both turns there themselves, and both just ended.
+    const read = r.w.conv('TestFlight 核查');
+    const first = ended(r.w, read, 0, { prompt: '帮我查下 TestFlight 为什么没出包' });
+    const choose = r.w.conv('列表改版');
+    const second = ended(r.w, choose, 0, { prompt: '列表怎么改好', answer: '有两个方案：A 分页，B 无限滚动，选哪个？' });
+    r.w.script = ({ event }) => !/这一轮结束了/.test(event) ? '没事'
+      : /选哪个/.test(event) ? [['ask_user', { question: '列表用分页还是无限滚动', lean: 'A 分页' }]] : [['reply', { text: '接着查', reason: '只读，接着查' }]];
     await r.settle(lead);
-    const [ask] = asks(lead);
-    assert.deepEqual([ask.kind, ask.turnId, ask.lean], ['finished', second.id, '接着查']);
-    assert.equal(row(lead, c).status, 'waiting');
-    assert.equal(r.llm.requests.length, 1);
-    await r.scans(lead, 10);
-    assert.equal(r.llm.requests.length, 1);
+    // No wait: the first scan after the turns ended queued both.
+    const [did] = dids(lead);
+    assert.deepEqual([did.action, did.conversationId, did.asked, did.said], ['reply', read.id, first.answer, '接着查']);
+    assert.equal(did.turnId, r.w.turns[read.id].at(-1).id, 'the turn it started is the conversation\'s newest');
+    assert.equal(r.w.counts.send, 1, 'the reply went to the conversation');
+    const [card] = asks(lead);
+    assert.deepEqual([card.kind, card.conversationId, card.turnId, card.lean], ['finished', choose.id, second.id, 'A 分页']);
+    assert.equal(lead.view().waiting, 1);
+    // The row: the card's words; the one going on says what 领航 did there, not 在跑 again, and nothing promises a later look.
+    assert.deepEqual([row(lead, choose).status, row(lead, choose).note], ['waiting', '等你 · 列表用分页还是无限滚动']);
+    assert.deepEqual([row(lead, read).status, row(lead, read).note], ['running', '我回了它']);
+    assert.equal(lead.view().watching.some(item => /你在聊|再接|在跑/.test(item.note)), false);
+    // The same events seen again (the loop looks every second; a restart reads them from the state): nothing more.
+    const requests = r.llm.requests.length;
+    assert.equal(requests, 2);
+    await r.scans(lead, 20);
+    const again = r.lead();
+    await r.scans(again, 20);
+    assert.equal(r.llm.requests.length, requests, 'each event went to the model once');
+    assert.equal(asks(again).length, 1, 'one card');
+    assert.equal(r.w.counts.send, 1, 'one reply');
   } finally { await r.close(); }
 });
 
-test('only a turn the user typed is left to them: 领航\'s own reply, a failed turn, a schedule\'s first turn and a restart are not held up', { timeout: 60_000 }, async () => {
-  const r = await rig({ ownTurnMs: 60_000 });
+test('not while a turn runs, not in a conversation the user keeps, not before it was switched on; a fixed approval is a card at once; a failed turn and a schedule\'s turn as any other', { timeout: 60_000 }, async () => {
+  const r = await rig();
   try {
     r.seed(null, on);
-    let lead = r.lead();
-    r.w.script = ({ event }) => /这一轮结束了/.test(event) ? [['nothing', {}]] : '没事';
-    // A schedule started it: nobody is sitting there.
-    const scheduled = r.w.conv('每天的巡检', { scheduled: true });
-    const report = ended(r.w, scheduled, 0);
-    // A turn that failed goes to the user at once, as before.
+    const lead = r.lead();
+    r.w.script = ({ event }) => /这一轮结束了/.test(event) ? [['reply', { text: '接着做', reason: '交代过' }]] : '没事';
+    // A turn still running: nothing to take up, its row says it runs (the mark) with no words of its own.
+    const busy = r.w.conv('还在跑');
+    const live = r.w.turn(busy, { status: 'running', prompt: '修一下' });
+    // A conversation the user keeps: what ends there is theirs, also after they hand it back.
+    const kept = r.w.conv('我自己来');
+    lead.setFollow(kept.id, false);
+    const mine = ended(r.w, kept, 0);
+    // A fixed approval: always the user's card, whatever the rules say.
+    const push = r.w.conv('发版');
+    const asking = r.w.turn(push, { status: 'running', permission: { id: 'perm1', title: 'Bash', details: JSON.stringify({ command: 'git push --force origin main' }), allow: true, toolId: 'tool1' } });
+    // A failed turn and a schedule's: as soon as they end.
     const broken = r.w.conv('构建');
     ended(r.w, broken, 0, { status: 'failed', answer: '', error: 'boom' });
-    await r.settle(lead);
-    assert.equal(r.lines().some(line => line.type === 'seen' && line.turnId === report.id), true, 'the scheduled turn is read at once');
-    assert.equal(asks(lead).some(item => item.kind === 'failed' && item.conversationId === broken.id), true);
-    // The schedule's conversation the user then types in: that turn is theirs.
-    const typed = ended(r.w, scheduled, 0, { prompt: '第 3 条展开说说' });
-    await r.scans(lead, 10);
-    assert.equal(row(lead, scheduled).status, 'chatting');
-    assert.equal(r.state().handled.includes('t:' + typed.id), false);
-    // 领航's own reply ended: it reads the answer itself, at once. A restart changes none of it (nothing is kept but the turns).
-    const c = r.w.conv('TestFlight 核查');
-    const mine = ended(r.w, c, 120_000);
-    r.w.script = ({ event }) => !/这一轮结束了/.test(event) ? '没事' : /还有别的吗/.test(event) ? [['nothing', {}]] : [['reply', { text: '接着查', reason: '只读' }]];
-    await r.settle(lead);
-    const reply = r.w.turns[c.id].at(-1);
-    assert.notEqual(reply.id, mine.id);
-    Object.assign(reply, { status: 'done', answer: '查完了。还有别的吗', finishedAt: ago(0) });
-    c.status = 'done'; c.last = { id: reply.id, finishedAt: reply.finishedAt };
-    lead = r.lead();
-    await r.settle(lead);
-    assert.equal(r.lines().some(line => line.type === 'seen' && line.turnId === reply.id), true);
-    assert.equal(row(lead, scheduled).status, 'chatting', 'still theirs after the restart');
+    const scheduled = r.w.conv('每天的巡检', { scheduled: true });
+    const report = ended(r.w, scheduled, 0, { answer: '巡检完了，要我接着做昨天交代的清理吗？' });
+    await r.scans(lead, 20);
+    assert.equal(r.state().handled.includes('t:' + mine.id), true, 'handled as the user\'s for good');
+    assert.equal(r.llm.requests.some(request => request.prompt.includes('（ID ' + kept.id + '）') || request.prompt.includes('（ID ' + busy.id + '）')), false);
+    assert.equal(asks(lead).some(item => item.conversationId === busy.id || item.conversationId === kept.id), false);
+    assert.deepEqual([row(lead, busy).status, row(lead, busy).note, row(lead, busy).turn], ['running', '', live.id]);
+    assert.equal(row(lead, kept), undefined);
+    assert.deepEqual(asks(lead).filter(item => item.conversationId === push.id).map(item => item.kind), ['approval']);
+    assert.equal(asking.decided, undefined, 'nothing approved on the user\'s behalf');
+    assert.deepEqual(asks(lead).filter(item => item.conversationId === broken.id).map(item => item.kind), ['failed']);
+    assert.equal(dids(lead).some(item => item.conversationId === scheduled.id && item.asked === report.answer && item.action === 'reply'), true);
+    // Handed back: an old turn stays theirs; the running one, once it ends, is taken up at once.
+    lead.setFollow(kept.id, true);
+    Object.assign(live, { status: 'done', answer: '修好了，要我接着把测试补上吗？', finishedAt: later() });
+    busy.status = 'done'; busy.last = { id: live.id, finishedAt: live.finishedAt };
+    await r.scans(lead, 5);
+    assert.equal(dids(lead).some(item => item.conversationId === busy.id && item.asked === live.answer && item.action === 'reply'), true);
+    assert.equal(r.llm.requests.some(request => request.prompt.includes('（ID ' + kept.id + '）')), false);
+    // Before 领航 was switched on: not taken up, no row for it.
+    const early = r.w.conv('早先的');
+    const old = r.w.turn(early, { status: 'done', answer: '要我接着查吗？', createdAt: ago(7_200_000), finishedAt: ago(7_100_000) });
+    await r.scans(lead, 5);
+    assert.equal(r.state().handled.includes('t:' + old.id), false);
+    assert.equal(row(lead, early), undefined);
   } finally { await r.close(); }
 });
 
@@ -330,8 +348,8 @@ test('accepted but not merged: the conversation is told once to finish what is i
   } finally { await r.close(); }
 });
 
-test('what was sent from 领航\'s page is not the user typing there: an answer on a card, 按建议办, 改口 and a queued reply are taken up at once', { timeout: 60_000 }, async () => {
-  const r = await rig({ ownTurnMs: 60_000 });
+test('what was sent from 领航\'s page is taken up as any turn: an answer on a card (按建议办) and a queued reply are read once they end', { timeout: 60_000 }, async () => {
+  const r = await rig();
   try {
     r.seed(null, on);
     const lead = r.lead();
@@ -347,11 +365,8 @@ test('what was sent from 领航\'s page is not the user typing there: an answer 
     done(c);
     await r.settle(lead);
     assert.equal(read(c), 2, 'the turn 按建议办 started is read at once');
-    assert.notEqual(row(lead, c)?.status, 'chatting');
     // Words passed on while a turn ran were queued: the turn that starts with them is 领航's when it comes.
     const d = r.w.conv('队列');
-    ended(r.w, d, 0, { prompt: '我自己说的' });
-    assert.equal(row(lead, d).status, 'chatting');
     r.w.sendMode = 'queued';
     r.w.script = ({ said, results }) => !said.startsWith('告诉队列') || results ? '好了' : [['send', { conversation: d.id, text: '先别动迁移' }]];
     lead.say('告诉队列');
@@ -389,30 +404,6 @@ test('a card answered while 领航 looks the other way is not closed under the a
     r.w.script = ({ event }) => /这一轮结束了/.test(event) ? [['nothing', {}]] : '没事';
     await r.settle(lead);
     assert.doesNotMatch(r.llm.requests.at(-1).prompt, /用户最近没照你的建议办的事/);
-  } finally { await r.close(); }
-});
-
-test('the 你在聊 row says only what 领航 will do: not before it was switched on, not in a conversation the user keeps, and a turn left to the user there stays theirs', { timeout: 60_000 }, async () => {
-  const r = await rig({ ownTurnMs: 60_000 });
-  try {
-    // A turn that ended before 领航 was switched on is not taken up, so no row promises to.
-    const c = r.w.conv('早先的');
-    ended(r.w, c, 0);
-    r.seed(null, { ...on, since: new Date(Date.now() + 1000).toISOString() });
-    let lead = r.lead();
-    assert.equal(row(lead, c), undefined);
-    // Kept by the user: theirs for good, also when handed back inside the window.
-    r.seed(null, { ...on, manual: [] });
-    lead = r.lead();
-    const d = r.w.conv('我自己来');
-    lead.setFollow(d.id, false);
-    const mine = ended(r.w, d, 0);
-    await r.scans(lead, 5);
-    assert.equal(r.state().handled.includes('t:' + mine.id), true);
-    lead.setFollow(d.id, true);
-    await r.scans(lead, 5);
-    assert.equal(r.llm.requests.length, 0);
-    assert.equal(row(lead, d), undefined);
   } finally { await r.close(); }
 });
 

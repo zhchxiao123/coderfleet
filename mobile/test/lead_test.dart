@@ -71,7 +71,9 @@ void main() {
     expect(find.text('1 个对话'), findsOneWidget);
     expect(find.text('等你批准'), findsOneWidget);
     expect(find.text('失败了'), findsOneWidget);
-    expect(find.text('其余 4 个对话停着，有动静我会接。'), findsOneWidget);
+    // No line about the conversations at rest, no account on a row.
+    expect(find.textContaining('有动静我会接'), findsNothing);
+    expect(find.textContaining('claude-1', findRichText: true), findsNothing);
 
     expect(find.text('现在都在忙什么'), findsWidgets);
     expect(find.textContaining('要做的操作我批了：npm test', findRichText: true), findsOneWidget);
@@ -435,7 +437,9 @@ void main() {
       await tester.tap(find.text('回它'));
       await settle(tester);
       expect(posts(backend, 'lead/asks/c2').single['body'], {'answer': '好'});
-      expect(state(tester, '端口读环境变量'), '在跑');
+      // It runs: the spinner says so, no word repeats it.
+      expect(find.descendant(of: rowOf('端口读环境变量'), matching: find.byKey(const ValueKey('watch-state'))), findsNothing);
+      expect(find.descendant(of: rowOf('端口读环境变量'), matching: find.byType(CircularProgressIndicator)), findsOneWidget);
       expect(find.text('没有等你的'), findsOneWidget);
       await teardown(tester);
     });
@@ -836,32 +840,30 @@ void main() {
     Finder inRow(String name, Finder what) => find.descendant(of: rowOf(name), matching: what);
     String metaOf(WidgetTester tester, String name) => tester.widget<Text>(inRow(name, find.byKey(const ValueKey('watch-meta')))).textSpan!.toPlainText();
 
-    testWidgets('on a 320-wide screen a long title keeps the width: two lines, …, the long account below it, 在跑 and 停下 to its right', (tester) async {
+    testWidgets('on a 320-wide screen a long title keeps the width: two lines, …, what 领航 did below it, no account, no 在跑 word, 停下 to its right', (tester) async {
       await openLead(tester, width: 320, prepare: (backend, named) {
         final turnId = backend.addTurn(named['login']!['id'] as String, {'prompt': '改登录页', 'status': 'running'})['id'] as String;
         final row = (backend.lead!['watching'] as List).cast<Map<String, dynamic>>().firstWhere((item) => item['id'] == named['login']!['id']);
-        row..['name'] = longTitle..['account'] = longAccount..['note'] = '在跑 · 我批了它要做的操作'..['turn'] = turnId;
+        row..['name'] = longTitle..['account'] = longAccount..['note'] = '我批了它要做的操作'..['turn'] = turnId;
       });
       expect(tester.takeException(), isNull);
       final title = inRow(longTitle, find.byKey(const ValueKey('watch-title')));
       final titleBox = tester.getRect(title);
       final paragraph = tester.renderObject<RenderParagraph>(find.descendant(of: title, matching: find.byType(RichText)));
-      // Two full lines, cut only after them; the account no longer takes the title's line.
+      // Two full lines, cut only after them; the account is shown nowhere.
       expect(paragraph.didExceedMaxLines, isTrue);
       expect(titleBox.height, closeTo(40, 1));
       expect(titleBox.width, greaterThan(150), reason: 'the title keeps most of a 320 row, not a few characters');
-      expect(find.text(longAccount), findsNothing, reason: 'the account is not a widget of its own beside the title');
-      expect(metaOf(tester, longTitle), '我批了它要做的操作 · $longAccount');
+      expect(find.textContaining(longAccount, findRichText: true), findsNothing, reason: 'no account on the row');
+      expect(metaOf(tester, longTitle), '我批了它要做的操作');
       final meta = tester.getRect(inRow(longTitle, find.byKey(const ValueKey('watch-meta'))));
       expect(meta.top, greaterThanOrEqualTo(titleBox.bottom));
-      // The state word is only the short half; it and 停下 sit right of the title, beside its first line.
-      final state = tester.getRect(inRow(longTitle, find.byKey(const ValueKey('watch-state'))));
+      // No state word (the spinner says it runs); 停下 sits right of the title, beside its first line.
+      expect(inRow(longTitle, find.byKey(const ValueKey('watch-state'))), findsNothing);
       final stop = tester.getRect(inRow(longTitle, find.widgetWithText(OutlinedButton, '停下')));
-      expect(tester.widget<Text>(inRow(longTitle, find.byKey(const ValueKey('watch-state')))).data, '在跑');
-      expect(state.left, greaterThan(titleBox.right));
-      expect(stop.left, greaterThanOrEqualTo(state.right));
+      expect(stop.left, greaterThan(titleBox.right));
       expect(stop.right, lessThanOrEqualTo(320));
-      expect(state.center.dy, closeTo(titleBox.top + 10, 2));
+      expect(stop.center.dy, closeTo(titleBox.top + 10, 2));
       await teardown(tester);
     });
 
@@ -875,10 +877,10 @@ void main() {
       });
       expect(tester.takeException(), isNull);
       String state(String name) => tester.widget<Text>(inRow(name, find.byKey(const ValueKey('watch-state')))).data!;
-      // Waiting: the short word, 我知道了, and under the title what it waits for, when, and on which account.
+      // Waiting: the short word, 我知道了, and under the title what it waits for and when (no account).
       expect(state('端口读环境变量'), '等你');
       expect(inRow('端口读环境变量', find.widgetWithText(OutlinedButton, '我知道了')), findsOneWidget);
-      expect(metaOf(tester, '端口读环境变量'), matches(RegExp(r'^要你批一个操作 · .+ · claude-1$')));
+      expect(metaOf(tester, '端口读环境变量'), matches(RegExp(r'^要你批一个操作 · [^·]+$')));
       // Stopping: the word says so; neither 停下 nor a greyed second button; with nothing else to say there is no faint line.
       expect(state('修登录页'), '正在停下');
       expect(inRow('修登录页', find.byType(OutlinedButton)), findsNothing);
@@ -892,12 +894,13 @@ void main() {
       await teardown(tester);
     });
 
-    test('the state splits at 「 · 」; once 停下 was asked the word is 正在停下', () {
-      expect(watchNote('在跑'), ('在跑', ''));
-      expect(watchNote('在跑 · 我批了它要做的操作'), ('在跑', '我批了它要做的操作'));
+    test('the state splits at 「 · 」; a running one has no word (its spinner says it), only what 领航 did; once 停下 was asked the word is 正在停下', () {
+      expect(watchNote('', running: true), ('', ''));
+      expect(watchNote('我批了它要做的操作', running: true), ('', '我批了它要做的操作'));
+      expect(watchNote('正在停下', running: true), ('正在停下', ''));
       expect(watchNote('等你 · 有问题要你答'), ('等你', '有问题要你答'));
       expect(watchNote('失败了'), ('失败了', ''));
-      expect(watchNote('在跑 · 我批了它要做的操作', stopping: true), ('正在停下', '我批了它要做的操作'));
+      expect(watchNote('我批了它要做的操作', stopping: true, running: true), ('正在停下', '我批了它要做的操作'));
       expect(watchNote(''), ('', ''));
     });
   });
@@ -1900,13 +1903,13 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('where 领航 keeps out and what it settled alone: a 你在聊 row, an offer it left with 还是要做, a reply taken back with 改口 in the box', (tester) async {
+  testWidgets('what 领航 settled alone: an offer it left with 还是要做, a reply taken back with 改口 in the box; no 你在聊 row anywhere', (tester) async {
     final (backend, _) = await openLead(tester, prepare: (backend, named) {
       final login = named['login']!, port = named['port']!;
       final at = currentTime().toUtc().toIso8601String();
       (backend.lead!['watching'] as List)
         ..clear()
-        ..add({'id': login['id'], 'name': login['name'], 'projectId': 'reminis-app', 'account': 'codex-1', 'status': 'chatting', 'note': '你在聊 · 10 分钟没回我再接', 'at': at});
+        ..add({'id': login['id'], 'name': login['name'], 'projectId': 'reminis-app', 'account': 'codex-1', 'status': 'running', 'note': '我回了它', 'at': '', 'turn': 'tk2'});
       Map<String, dynamic> did(String id, String action, Map<String, dynamic> of, Map<String, dynamic> more) => {'id': id, 'type': 'did', 'action': action, 'conversationId': of['id'], 'conversation': of['name'],
         'projectId': of['projectId'], 'turnId': 't$id', 'at': at, 'undone': false, 'evidence': <Map<String, dynamic>>[], 'amend': true, ...more};
       backend.leadItems
@@ -1916,11 +1919,12 @@ void main() {
           did('k2', 'reply', login, {'asked': '要我接着查吗？', 'said': '接着查', 'reason': '只读的核对', 'undo': 'stop'}),
         ]);
     });
-    // The row of a conversation the user is in: the state word, and under the title until when 领航 keeps out. Nothing to stop.
-    expect(find.descendant(of: find.byType(InkWell), matching: find.text('你在聊')), findsOneWidget);
-    expect(find.textContaining('1 个你在聊'), findsOneWidget);
-    expect(find.textContaining('10 分钟没回我再接', findRichText: true), findsOneWidget);
-    expect(find.text('停下'), findsNothing);
+    // The row of the conversation 领航 replied in: it runs (no word, no account), what 领航 did under the title, 停下; no 你在聊 anywhere.
+    expect(find.textContaining('你在聊', findRichText: true), findsNothing);
+    expect(find.textContaining('没回我再接', findRichText: true), findsNothing);
+    expect(find.textContaining('codex-1', findRichText: true), findsNothing);
+    expect(find.textContaining('1 个在跑'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, '停下'), findsOneWidget);
     // An offer it left alone: said as such, taken up with one tap, and then the line says so.
     expect(find.text('它提议把结论整理成评审意见，我没接，也没让它多跑一轮'), findsOneWidget);
     await tester.tap(find.text('还是要做'));

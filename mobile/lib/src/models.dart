@@ -445,7 +445,6 @@ class LeadItem {
 }
 
 /// A conversation 领航 follows that waits, runs or failed: `status` is waiting / running / failed, `note` says it in words.
-/// `chatting`: the user is talking there themselves, and 领航 keeps out until they have been quiet for a while.
 class LeadWatch {
   LeadWatch({required this.id, required this.name, required this.projectId, required this.account, required this.status, required this.note, this.at, this.reminder = '', this.turn = '', this.stopping = false});
   factory LeadWatch.fromJson(Map<String, dynamic> json) => LeadWatch(

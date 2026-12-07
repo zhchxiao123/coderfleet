@@ -84,9 +84,7 @@ export function hostOf(w, port) {
 }
 
 /** A state directory, a world, a scripted model; `lead()` is the backend (re)started on them. */
-/** `ownTurnMs`: for how long a finished turn the user sent is theirs alone (lead.ts OWN_TURN_MS); 0, as most tests want it: taken up at once. */
-export async function rig({ ownTurnMs = 0 } = {}) {
-  process.env.CODERFLEET_LEAD_OWN_TURN_MS = String(ownTurnMs);
+export async function rig() {
   const w = world();
   const event = prompt => prompt.split('## 现在要你处理的事\n')[1] ?? '';
   const said = prompt => prompt.split('## 用户刚对你说\n')[1] ?? '';

@@ -1638,12 +1638,8 @@ input[type=time], input[type=number] {
 .lead-watch .item:hover { background: var(--hover); }
 .lead-watch .item .mark { width: 14px; display: flex; justify-content: center; flex: none; }
 .lead-watch .item .name { font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.lead-watch .item .account { color: var(--text-3); font-size: 12px; white-space: nowrap; }
 .lead-watch .item .state { margin-left: auto; color: var(--text-2); font-size: 12.5px; white-space: nowrap; }
 .lead-watch .item .state.waiting { color: var(--amber); font-weight: 560; }
-/* The user is talking there themselves: 领航 keeps out, and says so in its own colour with a hollow mark. */
-.lead-watch .item .state.chatting { color: var(--accent); }
-.lead-watch .dot.chatting { background: none; box-shadow: inset 0 0 0 1.5px var(--accent); }
 .lead-watch .item .state.failed { color: var(--red); font-weight: 560; }
 .lead-watch .item .when { width: 62px; text-align: right; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
 .lead-watch-row { display: flex; align-items: center; gap: 4px; border-radius: 9px; }
@@ -1654,7 +1650,6 @@ input[type=time], input[type=number] {
 .lead-ack.lead-only-btn.on { background: var(--accent); color: #fff; box-shadow: none; }
 .lead-ack:disabled { opacity: .6; cursor: default; }
 .lead-watch .rest { padding: 6px 12px 4px 18px; color: var(--text-3); font-size: 12px; }
-.lead-watch .rest:empty { display: none; }
 .lead-rules { margin: 0; padding: 0; list-style: none; }
 .lead-rules li { padding: 7px 0 7px 16px; position: relative; line-height: 1.6; }
 .lead-rules li::before { content: '·'; position: absolute; left: 4px; color: var(--text-3); }

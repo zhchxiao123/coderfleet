@@ -187,8 +187,6 @@ export interface LeadConversation {
   readonly attention: boolean; readonly job: string; readonly account: string;
   /** Its newest turn. */
   readonly last?: { readonly id: string; readonly finishedAt: string };
-  /** Started by a schedule (定时), not by the user typing there. */
-  readonly scheduled?: boolean;
 }
 export interface LeadProject {
   readonly id: string;
@@ -283,18 +281,6 @@ export const MERGE_LIMITS = { files: 10, lines: 400 };
 export interface MergeLimits { readonly files: number; readonly lines: number }
 /** What a project's limits may be raised to on a job card: the first step that holds the job at hand. Past the last, the user decides each time. */
 export const MERGE_STEPS: readonly MergeLimits[] = [{ files: 20, lines: 800 }, { files: 40, lines: 1600 }];
-/**
- * A finished turn the user sent themselves is theirs alone for this long: they are most likely still in that conversation
- * (of their own replies there, 80% came within 11 minutes), and what they say next is seldom what 领航 would have said
- * (1 in 6, against 9 in 10 where they answer on a card). No card and no reply until then; after it, as any finished turn.
- */
-export const OWN_TURN_MS = 10 * 60_000;
-/** (`CODERFLEET_LEAD_OWN_TURN_MS`: the tests' way to shorten it, or 0 for none.) */
-const ownTurnMs = (): number => {
-  const set = process.env.CODERFLEET_LEAD_OWN_TURN_MS;
-  const value = set === undefined || set === '' ? NaN : Number(set);
-  return Number.isFinite(value) && value >= 0 ? value : OWN_TURN_MS;
-};
 /**
  * Words 领航 never sends to a conversation as the user's by itself: what they set off cannot be taken back with another message.
  * Read widely on purpose (a reply that only mentions one of them goes to the user as a card too).
@@ -751,8 +737,6 @@ export class Lead {
   private readonly sentHere = new Set<string>();
   /** Words sent from here that were queued (no turn yet), per conversation: the turn that starts with them is claimed by its prompt. */
   private readonly queuedHere = new Map<string, string[]>();
-  /** Per finished last turn: whether the user typed it there themselves (`chatting`); it does not change once the turn is over. */
-  private readonly ownTurns = new Map<string, boolean>();
   /** Lines being taken back (改口): one at a time each. */
   private readonly amending = new Set<string>();
   /** Intents by key; how many there are per `<origin>#<action>`; the keys whose end is written (did, failed, recheck card, a card's answer). */
@@ -1105,12 +1089,7 @@ export class Lead {
       const running = item.attention || item.status === 'running' || item.status === 'starting';
       const at = item.last?.finishedAt ?? '';
       const failed = item.status === 'failed' && at > state.since;
-      if (!ask && !running && !failed) {
-        // The user is talking there themselves: 领航 keeps out, and says until when.
-        const until = this.chatting(item, state);
-        // (After the rows that run: those are what is going on.)
-        return until ? [{ rank: 1.5, id: item.id, name: item.name, projectId: item.projectId, account: item.account, status: 'chatting', note: '你在聊 · ' + Math.max(1, Math.ceil((until - Date.now()) / 60_000)) + ' 分钟没回我再接', at }] : [];
-      }
+      if (!ask && !running && !failed) return [];
       // Waved off with 我知道了: at rest with the others, until something newer happens there.
       const reminder = running && !ask ? '' : this.reminder(ask, item, state.since);
       if (reminder && state.dismissed[item.id] === reminder) return [];
@@ -1122,7 +1101,8 @@ export class Lead {
       // 停下 ends the turn going on there (`turn`, for turns/<turn>/cancel); asked already, it says so until the turn is over.
       const live = running ? liveTurns.findLast(turn => turn.conversationId === item.id) : undefined;
       if (live?.cancelRequested) return row('running', '正在停下', 1, { turn: live.id, stopping: true });
-      if (running) return row('running', '在跑' + (note ? ' · ' + note : ''), 1, live ? { turn: live.id } : {});
+      // (The mark says it runs; the note says only what 领航 did there.)
+      if (running) return row('running', note, 1, live ? { turn: live.id } : {});
       return row('failed', '失败了', 2);
     }).sort((left, right) => left.rank - right.rank || right.at.localeCompare(left.at)).slice(0, WATCHED_SHOWN);
     return { watching: rows.map(({ rank: _rank, ...row }) => row), rest: followed.length - rows.length };
@@ -1488,7 +1468,7 @@ export class Lead {
 
   /** Remembers a turn started from here (`sentHere`), or the words when they were queued. */
   private noteSent(conversationId: string, words: string, turnId: string): void {
-    if (turnId) { this.sentHere.add(turnId); this.ownTurns.delete(turnId); return; }
+    if (turnId) { this.sentHere.add(turnId); return; }
     this.queuedHere.set(conversationId, [...this.queuedHere.get(conversationId) ?? [], words].slice(-20));
   }
 
@@ -1501,33 +1481,6 @@ export class Lead {
     queued.splice(index, 1);
     this.sentHere.add(turn.id);
     return true;
-  }
-
-  /**
-   * Until when (ms) the conversation's finished last turn is the user's alone, 0 when it is not: one they typed there themselves (not
-   * 领航's reply, not an answer given from 领航's page, not a check or review the job machinery sent, not what a schedule
-   * started) that ended with an answer less than `OWN_TURN_MS` ago, in a conversation 领航 would take it up in (followed, after it was
-   * switched on, no job going on). One reading for `scan` and the list.
-   */
-  private chatting(conversation: LeadConversation, state: State, now = Date.now()): number {
-    const wait = ownTurnMs();
-    const last = conversation.last;
-    // (A turn already handled, as one that stopped while the user kept the conversation, is never taken up: no row says it will be.)
-    if (!wait || !last?.finishedAt || conversation.status !== 'done' || last.finishedAt <= state.since || state.manual.includes(conversation.id) || state.handled.includes('t:' + last.id)) return 0;
-    if (conversation.job && conversation.job !== 'accepted' && conversation.job !== 'discarded') return 0;
-    const until = Date.parse(last.finishedAt) + wait;
-    if (!(until > now)) return 0;
-    let own = this.ownTurns.get(last.id);
-    if (own === undefined) {
-      // (Read once per turn: the list asks several times a second.)
-      const turns = this.host.turns(conversation.id);
-      const turn = turns.at(-1);
-      if (!turn || turn.id !== last.id || turn.status !== 'done') return 0;
-      own = Boolean(turn.answer.trim()) && !this.fromHere(turn) && !turn.checkRound && !turn.role && !(conversation.scheduled && turns.length === 1);
-      if (this.ownTurns.size > 500) this.ownTurns.clear();
-      this.ownTurns.set(last.id, own);
-    }
-    return own ? until : 0;
   }
 
   /** Called every second by the backend's loop: finds what newly waits, closes cards answered elsewhere, and works the queue. */
@@ -1554,8 +1507,8 @@ export class Lead {
       const current = conversation.job === 'review' || conversation.job === 'waiting' ? this.host.job(conversation.id) : undefined;
       if (current) add({ key: this.jobKey(conversation.id, current.job, last.id), type: 'job', conversationId: conversation.id }, conversation.id);
       // A job's turns are settled by the job; only a conversation without one is read for a question.
-      // A turn the user sent themselves waits for them alone for a while (`chatting`): looked at again every second, taken up when that is over.
-      else if ((!conversation.job || conversation.job === 'accepted' || conversation.job === 'discarded') && (seen.has('t:' + last.id) || !this.chatting(conversation, state))) add({ key: 't:' + last.id, type: 'finished', conversationId: conversation.id, turnId: last.id }, conversation.id);
+      // A finished turn is taken up as soon as it ends, whoever sent it (a turn still running has no `finishedAt` yet); once per turn (`seen`).
+      else if (!conversation.job || conversation.job === 'accepted' || conversation.job === 'discarded') add({ key: 't:' + last.id, type: 'finished', conversationId: conversation.id, turnId: last.id }, conversation.id);
     }
     void this.pump();
   }

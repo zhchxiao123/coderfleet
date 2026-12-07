@@ -398,7 +398,7 @@ test('without a crash each action ends in one record and no recheck card; what t
       if (did.turnId) assert.equal(lead.marks(did.turnId), undefined, mode);
       const row = lead.view().watching.find(item => item.id === c.id);
       if (mode === 'message') assert.equal(row.note, before);
-      if (mode === 'turn') assert.equal(row.note, '在跑');
+      if (mode === 'turn') assert.equal(row.note, '', 'passed on for the user: nothing of 领航 said on the row, and no 在跑 in words');
       assert.equal(lead.view().items.find(item => item.id === did.id).action, 'send');
     } finally { await r.close(); }
   }

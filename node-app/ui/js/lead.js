@@ -961,12 +961,11 @@
     const activeConv = onlyConv ? (list.find(item => item.id === onlyConv) ?? CF.findConversation?.(onlyConv)) : null;
     const convChip = activeConv ? h('button.lead-filter.on.conv-only', { title: '取消只看此对话', on: { click: () => { onlyConv = ''; render(true); } } },
       dot(activeConv.projectId), '只看：' + clip(activeConv.name, 14), h('span.x', '✕')) : null;
-    // (`chatting`: the user is talking there themselves; 领航 keeps out until they have been quiet for a while.)
-    const mark = item => item.status === 'running' ? h('span.spinner') : h('span.dot' + (item.status === 'waiting' ? '.waiting' : item.status === 'failed' ? '.failed' : item.status === 'chatting' ? '.chatting' : '.running'));
+    const mark = item => item.status === 'running' ? h('span.spinner') : h('span.dot' + (item.status === 'waiting' ? '.waiting' : item.status === 'failed' ? '.failed' : '.running'));
     return h('div.lead-watch' + (folded ? '.folded' : ''), h('div.box',
       h('div.head', { on: { click: event => { if (!event.target?.closest?.('.filters')) fold(); } } },
         h('button.title', { title: folded ? '展开' : '收起', 'aria-expanded': String(!folded) }, h('span.chev', folded ? '▸' : '▾'), '正在跟的对话'),
-        h('span.sum', [count('running') ? count('running') + ' 个在跑' : '', state.waiting ? state.waiting + ' 件等你' : '没有要你管的', count('chatting') ? count('chatting') + ' 个你在聊' : ''].filter(Boolean).join(' · ')),
+        h('span.sum', [count('running') ? count('running') + ' 个在跑' : '', state.waiting ? state.waiting + ' 件等你' : '没有要你管的'].filter(Boolean).join(' · ')),
         projects.length > 1 || convChip ? h('span.filters', projects.length > 1 ? [chip('', '全部'), projects.map(projectId => chip(projectId, projectId))] : null, convChip) : null),
       folded ? null : h('div.rows',
         projects.filter(projectId => !only || projectId === only).map(projectId => {
@@ -974,7 +973,7 @@
           return [h('div.group', dot(projectId), projectId, h('small', rows.length + ' 个对话')),
             rows.map(item => {
               const row = h('button.item', { on: { click: () => openConversation({ conversationId: item.id }) } },
-                h('span.mark', mark(item)), h('span.name', item.name), h('span.account', item.account),
+                h('span.mark', mark(item)), h('span.name', item.name),
                 h('span.state.' + item.status, item.note), h('span.when', item.at ? CF.relative(item.at) : ''));
               const focusBtn = h('button.lead-ack.lead-only-btn' + (onlyConv === item.id ? '.on' : ''), {
                 title: onlyConv === item.id ? '恢复看全部对话' : '只看这个对话在领航里的记录',
@@ -996,7 +995,7 @@
               return h('div.lead-watch-row' + (onlyConv === item.id ? '.filtering' : ''), row, focusBtn);
             })];
         }),
-        h('div.rest', list.length ? (state.rest ? '其余 ' + state.rest + ' 个对话停着，有动静我会接。' : '') : '现在没有在跑或等你的对话，有动静我会接。'))));
+        list.length ? null : h('div.rest', '现在没有在跑或等你的对话，有动静我会接。'))));
   }
 
   /** An opening example from the empty page: into the box, after whatever is already there, for the user to finish and send (the phone's _useExample does the same). */

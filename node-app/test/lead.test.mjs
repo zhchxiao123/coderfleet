@@ -380,11 +380,10 @@ test('a phone may read and answer 领航 and pick its model, not switch it on or
 });
 
 // A turn that ends is read by the model; `finished`: the test's script answers that too, otherwise nothing was left to the user.
-// `own`: for how long a finished turn the user sent is theirs alone (lead.ts OWN_TURN_MS); 0, as most tests want it.
-const setup = async (script, { finished = false, own = 0, accounts = 'NAME=claude-a TYPE=claude\n', projects = project => `NAME=app ACCOUNT=claude-a PATH=${project}\n`, ...options } = {}) => {
+const setup = async (script, { finished = false, accounts = 'NAME=claude-a TYPE=claude\n', projects = project => `NAME=app ACCOUNT=claude-a PATH=${project}\n`, ...options } = {}) => {
   const llm = await systemModel((prompt, results, body) => !finished && /这一轮结束了/.test(prompt.split('## 现在要你处理的事\n')[1] ?? '') ? [['nothing', {}]] : script(prompt, results, body), options);
   const env = await environment({
-    accounts, projects, ownTurnMs: own,
+    accounts, projects,
     containers: { 'claude-app': 'running' }, bins: { claude: fakeClaude },
   });
   writeFileSync(join(env.workspace, 'models.conf'), 'NAME=m  MODEL=m  API_KEY=sk-ant-test-secret-000  BASE_URL=http://127.0.0.1:' + llm.port + '\n');
@@ -971,27 +970,26 @@ test('领航 opens work in its own branch by default, in the project when only a
   } finally { await env.close(); await llm.close(); }
 });
 
-test('on the real backend a turn the user typed is theirs for a while (你在聊, no model, no card); the card after it answered with 这几件都按建议办 is not theirs; the new routes refuse what they cannot do', { timeout: 120_000 }, async () => {
-  const { llm, env, talk, items, close } = await setup(prompt => /这一轮结束了/.test(event(prompt)) ? [['ask_user', { question: '要不要接着做', lean: '接着做' }]] : '好', { finished: true, own: 2500 });
+test('on the real backend a turn the user typed is taken up as soon as it ends (no 你在聊 wait), its card answered with 这几件都按建议办; the new routes refuse what they cannot do', { timeout: 120_000 }, async () => {
+  const { llm, env, talk, items, close } = await setup(prompt => /这一轮结束了/.test(event(prompt)) ? [['ask_user', { question: '要不要接着做', lean: '接着做' }]] : '好', { finished: true });
   try {
     await env.put('lead/settings', { enabled: true });
     const conversation = await talk('要的话我就做');
-    await until(() => lastTurn(env, conversation), value => value.status === 'done', 'the user\'s turn');
     const row = async () => (await env.get('lead')).body.watching.find(item => item.id === conversation);
-    assert.deepEqual([(await row()).status, (await row()).note], ['chatting', '你在聊 · 1 分钟没回我再接']);
-    assert.equal(llm.requests.length, 0);
-    assert.equal((await env.get('conversations')).body.find(item => item.id === conversation).attention, false, 'nothing waits for the user yet');
-    // Quiet for the while: taken up as any finished turn.
-    const [ask] = await until(() => items('ask'), value => value.length === 1, 'the card after the wait', 300);
+    // The card comes as soon as the turn ends: within a few of the backend's one-second scans, not minutes later.
+    const ended = Date.parse((await until(() => lastTurn(env, conversation), value => value.status === 'done', 'the user\'s turn')).finishedAt);
+    const [ask] = await until(() => items('ask'), value => value.length === 1, 'the card at once', 100);
+    assert.ok(Date.parse(ask.at) - ended < 8_000, 'the card came right after the turn ended');
     assert.equal(ask.advised, true);
+    assert.deepEqual([(await row()).status, (await row()).note], ['waiting', '等你 · 要不要接着做']);
+    assert.equal(llm.requests.length, 1);
     const before = (await lastTurn(env, conversation)).id;
     const followed = await env.post('lead/follow', { ids: [ask.id, 'nope'] });
     assert.deepEqual(followed.body, { done: [ask.id], left: [{ id: 'nope', error: '这张卡片已经处理过了' }] });
     const next = await until(() => lastTurn(env, conversation), value => value.id !== before && value.status === 'done', 'the turn the answer started');
     assert.equal(next.prompt, '按这个建议办：接着做');
-    // That turn came from 领航's page: read at once, no 你在聊.
+    // That turn is read at once too.
     await until(() => llm.requests.length, value => value === 2, 'the answer read at once', 100);
-    assert.notEqual((await row())?.status, 'chatting');
     assert.equal((await env.post('lead/amend/nope', { text: 'x' })).status, 409);
     assert.equal((await env.delete('lead/limits/app')).status, 409);
   } finally { await close(); }
@@ -1157,7 +1155,7 @@ test('a running conversation in 领航\'s list names its turn, for 停下; asked
     const conversation = await talk('stubborn');
     const turn = await until(() => lastTurn(env, conversation), value => value.status === 'running' && value.controlReady, 'running turn');
     const [row] = (await until(() => env.get('lead').then(value => value.body), value => value.watching.some(item => item.id === conversation), 'listed')).watching;
-    assert.deepEqual([row.status, row.note, row.turn, row.stopping], ['running', '在跑', turn.id, undefined]);
+    assert.deepEqual([row.status, row.note, row.turn, row.stopping], ['running', '', turn.id, undefined]);
     // 停下 is the turn's own cancel, as in the conversation.
     assert.equal((await env.post('turns/' + row.turn + '/cancel')).status, 200);
     const stopping = await until(() => env.get('lead').then(value => value.body.watching.find(item => item.id === conversation)), value => value?.stopping, 'stopping');
