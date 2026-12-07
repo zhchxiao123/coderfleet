@@ -173,6 +173,8 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['GET', /^conversations$/], ['GET', /^conversations\/changes$/], ['GET', /^search$/], ['POST', /^conversations$/], ['PUT', /^conversations\/[\w-]+$/],
   ['GET', /^conversations\/[\w-]+\/(turns|changes|follow-ups)$/], ['POST', /^conversations\/[\w-]+\/(turns|fork)$/],
   ['DELETE', /^conversations\/[\w-]+\/follow-ups\/[\w-]+$/],
+  // 在独立分支上做: the job of a conversation, what it changed, and its two endings, as the App's card has them.
+  ['GET', /^conversations\/[\w-]+\/job(\/changes)?$/], ['POST', /^conversations\/[\w-]+\/job\/(accept|discard)$/],
   ['POST', /^(projects\/[\w.-]+|lead)\/uploads$/], ['GET', /^(projects\/[\w.-]+|lead)\/uploads\/[^/]+$/],
   ['GET', /^turns\/[\w-]+\/tools\/.+$/], ['GET', /^turns\/[\w-]+\/files$/], ['POST', /^turns\/[\w-]+\/(permission|cancel)$/],
   ['GET', /^system-llm$/], ['POST', /^translate$/],

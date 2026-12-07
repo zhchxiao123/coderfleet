@@ -693,3 +693,48 @@ class ScheduleFailure {
   final String id, at, projectId, label, prompt, note;
   String get key => '$id@$at';
 }
+
+/// 在独立分支上做: a conversation's job, as `GET conversations/<id>/job` gives it (the App's job card reads the same).
+class Job {
+  Job({required this.id, required this.state, required this.branch, this.phase = '', this.accepting = false, this.reason = '', this.error = '',
+      this.mergeError = '', this.mergedInto = '', this.verdict = '', this.reasons = ''});
+  factory Job.fromJson(Map<String, dynamic> json) {
+    final review = _map(json['review']);
+    return Job(id: _text(json['id']), state: _text(json['state']), branch: _text(json['branch']), phase: _text(json['phase']), accepting: json['accepting'] == true,
+        reason: _text(json['reason']), error: _text(json['error']), mergeError: _text(json['mergeError']), mergedInto: _text(json['mergedInto']),
+        verdict: _text(review['verdict']), reasons: _text(review['reasons']).isNotEmpty ? _text(review['reasons']) : _text(review['error']));
+  }
+  /// working / waiting / review; accepted / discarded once closed.
+  final String id, state, branch;
+  /// `reviewing` while the independent review runs.
+  final String phase;
+  /// 收下 was said: the agent is merging the branch.
+  final bool accepting;
+  /// Why it waits (`failed`, `stopped`, `merge`) and what went wrong.
+  final String reason, error, mergeError, mergedInto;
+  /// The last review: pass / changes / unclear / failed ('' before one), and what the reviewer wrote.
+  final String verdict, reasons;
+  bool get open => state == 'working' || state == 'waiting' || state == 'review';
+  /// In a few words, as the App's card says it.
+  String get label => phase == 'reviewing' ? '复审中' : state == 'working' && accepting ? '合并中'
+      : const {'working': '在做', 'waiting': '等你', 'review': '待验收', 'accepted': '已收下', 'discarded': '已丢弃'}[state] ?? state;
+}
+
+/// What a job changed in its branch (`GET conversations/<id>/job/changes`).
+class JobChanges {
+  JobChanges({required this.files, required this.added, required this.removed});
+  factory JobChanges.fromJson(Map<String, dynamic> json) => JobChanges(
+      files: [for (final item in json['files'] is List ? json['files'] as List : const []) ChangedFile.fromJson(_map(item))],
+      added: json['added'] is int ? json['added'] as int : 0, removed: json['removed'] is int ? json['removed'] as int : 0);
+  final List<ChangedFile> files;
+  final int added, removed;
+}
+
+class ChangedFile {
+  ChangedFile({required this.path, required this.status, required this.added, required this.removed});
+  factory ChangedFile.fromJson(Map<String, dynamic> json) => ChangedFile(path: _text(json['path']), status: _text(json['status']),
+      added: json['added'] is int ? json['added'] as int : 0, removed: json['removed'] is int ? json['removed'] as int : 0);
+  /// added / modified / deleted.
+  final String path, status;
+  final int added, removed;
+}

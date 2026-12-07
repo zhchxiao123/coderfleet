@@ -269,7 +269,9 @@ test('phone addresses: https anywhere, http only to private and mesh hosts', () 
   assert.equal(deviceAllowed('GET', 'system-llm'), true);
   // 在独立分支上做 from the phone's composer: it asks whether the project can, as the App does.
   assert.equal(deviceAllowed('GET', 'projects/app/job-support'), true);
-  assert.equal(deviceAllowed('POST', 'conversations/abc/job/accept'), false);
+  // …and shows its job and ends it (收下 / 丢弃) as the App's card does.
+  for (const [method, path] of [['GET', 'conversations/abc/job'], ['GET', 'conversations/abc/job/changes'], ['POST', 'conversations/abc/job/accept'], ['POST', 'conversations/abc/job/discard']]) assert.equal(deviceAllowed(method, path), true, method + ' ' + path);
+  assert.equal(deviceAllowed('POST', 'conversations/abc/job/merge'), false);
   assert.equal(deviceAllowed('PUT', 'settings'), false);
   assert.equal(deviceAllowed('POST', 'projects/app/start'), false);
   assert.equal(deviceAllowed('GET', 'terminals/abc'), false);

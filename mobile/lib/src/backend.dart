@@ -247,6 +247,18 @@ class BackendClient {
     return (supported: data['supported'] == true, reason: data['reason'] as String? ?? '');
   }
 
+  /// The conversation's job (null when it never had one), as the App's job card reads it.
+  Future<Job?> job(String conversationId) async {
+    final data = asMap(await _call('GET', 'conversations/$conversationId/job'));
+    return data['job'] is Map ? Job.fromJson(asMap(data['job'])) : null;
+  }
+
+  /// What the conversation's job changed in its branch.
+  Future<JobChanges> jobChanges(String conversationId) async => JobChanges.fromJson(asMap(await _call('GET', 'conversations/$conversationId/job/changes')));
+
+  /// The two endings of a job: `accept` (收下: the agent is asked to merge the branch) or `discard` (丢弃: branch and directory are deleted).
+  Future<void> endJob(String conversationId, String action) => _call('POST', 'conversations/$conversationId/job/$action');
+
   /// [effort]: the 思考强度 picked ('' = the model's default; only for a model that lists levels).
   /// [job]: 在独立分支上做 — this message starts the conversation's work in a branch of its own (the App's `job: true`).
   Future<Delivery> send(String conversationId, {required String prompt, List<String> images = const [], String model = '', String effort = '', bool auto = false, bool job = false}) async {

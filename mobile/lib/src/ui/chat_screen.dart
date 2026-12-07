@@ -84,6 +84,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// This conversation's job is open: its messages go to it, so the switch is not offered. As on the desktop, read when
   /// the conversation opens and set once a message starts one (the conversation list is not polled while a chat is open).
   late bool jobOpen = widget.conversation?.jobOpen ?? false;
+  /// The conversation's job, as the App's job card shows it: fetched when the chat opens and each time a turn starts or ends.
+  Job? job;
+  JobChanges? jobChanges;
+  bool jobBusy = false, jobReasonsOpen = false;
+  /// A job closed from here (收下 / 丢弃) stays on its card, so the ending is seen; others show only while open.
+  String jobClosedHere = '';
+  String _jobSeen = '';
 
   String get autoKey => '${widget.client.profile.id}:${widget.projectId}';
   Project? get project => widget.feed.project(widget.projectId);
@@ -173,7 +180,62 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   void _follow(String id) {
     chat?.dispose();
-    chat = ChatFeed(widget.client, id, wait: widget.chatWait)..addListener(_followModel)..start();
+    _jobSeen = '';
+    chat = ChatFeed(widget.client, id, wait: widget.chatWait)..addListener(_followModel)..addListener(_watchJob)..start();
+  }
+
+  /// Asks for the job again when a turn starts or ends (the author's, the review, the merge): that is when its state moves.
+  void _watchJob() {
+    final turns = chat?.turns ?? const <Turn>[];
+    final seen = '${turns.length}:${turns.lastOrNull?.id}:${turns.lastOrNull?.status}';
+    if (seen == _jobSeen) return;
+    _jobSeen = seen;
+    unawaited(_refreshJob());
+  }
+
+  Future<void> _refreshJob() async {
+    final id = conversationId;
+    if (id == null || jobBusy) return;
+    try {
+      final next = await widget.client.job(id);
+      var changes = next == null || next.id != job?.id ? null : jobChanges;
+      if (next != null && (changes == null || next.state != job?.state || next.state == 'working')) {
+        try { changes = await widget.client.jobChanges(id); } catch (_) { /* the container may be stopped: keep what was shown */ }
+      }
+      if (!mounted || id != conversationId) return;
+      setState(() {
+        if (next?.id != job?.id) jobReasonsOpen = false;
+        job = next;
+        jobChanges = changes;
+        jobOpen = next?.open ?? false;
+      });
+    } catch (_) { /* an older backend does not let the phone read jobs: the switch keeps what the list said */ }
+  }
+
+  /// 收下 or 丢弃, as on the App's card; 丢弃 asks first (the branch and its directory cannot be got back).
+  Future<void> _endJob(String action) async {
+    final id = conversationId, current = job;
+    if (id == null || current == null || jobBusy) return;
+    if (action == 'discard') {
+      final ok = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+        title: const Text('丢弃这次的改动？'),
+        content: Text('分支 ${current.branch} 和它的工作目录会被删除，不能恢复。对话会保留。'),
+        actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(context, true), style: TextButton.styleFrom(foregroundColor: context.palette.red), child: const Text('丢弃'))],
+      ));
+      if (ok != true || !mounted) return;
+    }
+    setState(() => jobBusy = true);
+    try {
+      await widget.client.endJob(id, action);
+      jobClosedHere = current.id;
+    } on BackendError catch (error) {
+      if (mounted) showMessage(context, error.message);
+    }
+    if (!mounted) return;
+    setState(() => jobBusy = false);
+    await _refreshJob();
+    chat?.poke();
   }
 
   /// The model stays with the conversation: the one its latest message used, unless one was picked here.
@@ -219,7 +281,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         _follow(id);
       }
       final delivery = await widget.client.send(id, prompt: text, images: attachments.paths, model: model, effort: sentEffort, auto: auto, job: jobWanted && !jobOpen);
-      if (jobWanted) jobOpen = true;
+      if (jobWanted) { jobOpen = true; unawaited(_refreshJob()); }
       jobWanted = false;
       input.clear();
       attachments.clear();
@@ -248,7 +310,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// A fork is a new conversation: this page switches to it.
   void _openFork(Conversation created) {
     // The new conversation has no job of its own yet.
-    setState(() { conversationId = created.id; title = created.name.isEmpty ? title : created.name; jobOpen = false; jobWanted = false; });
+    setState(() { conversationId = created.id; title = created.name.isEmpty ? title : created.name; jobOpen = false; jobWanted = false; job = null; jobChanges = null; });
     _follow(created.id);
   }
 
@@ -338,6 +400,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final uploading = attachments.uploading;
     final canSend = !sending && ready && !uploading && (input.text.trim().isNotEmpty || !attachments.isEmpty);
     return SafeArea(top: false, bottom: false, child: Padding(padding: composerPadding(context), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (job != null && (job!.open || job!.id == jobClosedHere)) _jobCard(palette, job!),
       if (!ready)
         Container(margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: palette.amber.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
@@ -432,6 +495,61 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         ]),
       ),
     ])));
+  }
+
+  /// 在独立分支上做: where the work stands, what it changed, what the reviewer said, and 收下 / 丢弃 when it is the user's move.
+  Widget _jobCard(Palette palette, Job job) {
+    final changes = jobChanges, count = changes?.files.length ?? 0;
+    final small = TextStyle(color: palette.text2, fontSize: 12.5, height: 1.4);
+    const verdicts = {'pass': '通过', 'changes': '要改', 'unclear': '没给出结论', 'failed': '没跑成'};
+    final stateColor = job.state == 'review' || job.state == 'waiting' ? palette.amber : job.open ? palette.accent : palette.text3;
+    final ending = job.state == 'accepted' ? (job.mergedInto.isNotEmpty ? '合并进了 ${job.mergedInto}，分支已删除' : '没有要合并的改动，分支已删除')
+        : job.state == 'discarded' ? '分支和工作目录已删除，对话可以接着聊' : '';
+    final canAccept = job.state == 'review' || (job.state == 'waiting' && count > 0 && job.reason != 'merge');
+    final canDiscard = job.state == 'review' || job.state == 'waiting';
+    return Container(
+      key: const ValueKey('jobCard'), margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(14), border: Border.all(color: palette.line)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Row(children: [
+          Icon(Icons.call_split, size: 15, color: stateColor), const SizedBox(width: 4),
+          Text(job.label, style: TextStyle(color: stateColor, fontSize: 13, fontWeight: FontWeight.w600)),
+          const SizedBox(width: 8),
+          Expanded(child: Text(job.branch, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'monospace', fontSize: 12, color: palette.text3))),
+          if (job.open || job.state == 'accepted')
+            Text(changes == null ? '…' : count == 0 ? '还没有改动' : '$count 个文件 +${changes.added} −${changes.removed}', style: TextStyle(color: palette.text2, fontSize: 12.5)),
+        ]),
+        if (ending.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(ending, style: small)),
+        if (job.open && (job.phase == 'reviewing' || job.verdict.isNotEmpty))
+          Padding(padding: const EdgeInsets.only(top: 6), child: GestureDetector(
+            onTap: job.reasons.isEmpty ? null : () => setState(() => jobReasonsOpen = !jobReasonsOpen),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text.rich(TextSpan(style: small, children: [
+                const TextSpan(text: '复审：'),
+                TextSpan(text: job.phase == 'reviewing' ? '复审中…' : verdicts[job.verdict] ?? job.verdict,
+                    style: TextStyle(fontWeight: FontWeight.w600, color: job.verdict == 'pass' ? palette.green : job.verdict == 'changes' ? palette.red : palette.text2)),
+                if (job.phase != 'reviewing' && job.reasons.isNotEmpty) TextSpan(text: jobReasonsOpen ? '  收起' : '  看意见', style: TextStyle(color: palette.accent)),
+              ])),
+              if (job.phase != 'reviewing' && jobReasonsOpen && job.reasons.isNotEmpty)
+                Padding(padding: const EdgeInsets.only(top: 4), child: ConstrainedBox(constraints: const BoxConstraints(maxHeight: 180),
+                    child: SingleChildScrollView(child: SelectableText(job.reasons, style: small)))),
+            ]),
+          )),
+        if (job.state == 'waiting')
+          Padding(padding: const EdgeInsets.only(top: 6), child: Text(
+            '${job.reason == 'stopped' ? '你把它停下了' : job.reason == 'merge' ? '收下了，还没有合并' : job.reason == 'failed' ? '这一轮出错了' : '停下来等你'}。'
+            '${job.reason == 'merge' ? '回它一句（比如合并到哪个分支），它就接着合并。' : '在下面回一句话，它就接着做。'}'
+            '${(job.reason == 'merge' ? job.mergeError : job.error).isEmpty ? '' : '\n${job.reason == 'merge' ? job.mergeError : job.error}'}', style: small)),
+        if (job.state == 'review')
+          Padding(padding: const EdgeInsets.only(top: 6), child: Text(job.verdict == 'pass' ? '想再改，直接在下面说。收下后由它把改动合并回去，拿不准合并到哪会先问你。'
+              : '复审没有通过：照意见让它改（在下面说），或者照现在的样子收下、丢弃。', style: small)),
+        if (canAccept || canDiscard)
+          Padding(padding: const EdgeInsets.only(top: 8), child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            if (canDiscard) TextButton(onPressed: jobBusy ? null : () => _endJob('discard'), style: TextButton.styleFrom(foregroundColor: palette.red), child: const Text('丢弃')),
+            if (canAccept) ...[const SizedBox(width: 8), FilledButton(onPressed: jobBusy ? null : () => _endJob('accept'), child: const Text('收下'))],
+          ])),
+      ]),
+    );
   }
 
   /// The commands matching what is typed, above the text field; a tap writes the name into the box.
