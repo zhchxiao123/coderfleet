@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>领航首页 · 手机改后（可点击原型）</title>
+<style>
+  /* 颜色、字号、间距照 mobile/lib/src/ui/theme.dart（Palette.dark）和 lead_screen.dart。 */
+  :root {
+    --canvas: #111318; --surface: #1B1E25; --fill: rgba(220,228,245,.07); --line: rgba(220,228,245,.12);
+    --text: #E8EBF2; --text2: #B4BAC6; --text3: #7D8596; --ink: #E8EBF2; --ink-text: #111318;
+    --accent: #8197FF; --green: #4CC38A; --red: #F07070; --amber: #E6A23C;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #08090c; color: var(--text); font-family: -apple-system, "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", "Helvetica Neue", sans-serif;
+    display: flex; gap: 28px; justify-content: center; align-items: flex-start; padding: 20px; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  .phone { width: 393px; height: 852px; background: var(--canvas); border-radius: 44px; border: 1px solid #2a2d36; overflow: hidden; position: relative; display: flex; flex-direction: column; flex: none; }
+  .status { height: 50px; display: flex; align-items: flex-end; justify-content: space-between; padding: 0 30px 6px 40px; font-size: 15px; font-weight: 600; flex: none; }
+  .status .r { font-size: 12px; letter-spacing: 1px; }
+  /* AppBar：和现在一样。 */
+  .bar { height: 56px; display: flex; align-items: center; padding: 0 12px 0 4px; gap: 2px; flex: none; }
+  .bar .back { width: 44px; height: 44px; font-size: 26px; color: var(--text); }
+  .bar .ttl { flex: 1; min-width: 0; }
+  .bar .ttl b { display: block; font-size: 17px; font-weight: 600; }
+  .bar .ttl small { display: block; font-size: 12px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wait { padding: 5px 10px; border-radius: 14px; background: rgba(230,162,60,.14); color: var(--amber); font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+  .wait.zero { background: none; color: var(--text3); font-weight: 400; }
+  .model { padding: 0 6px; color: var(--text2); font-size: 13px; white-space: nowrap; max-width: 92px; overflow: hidden; text-overflow: ellipsis; }
+  .rules { padding: 0 8px; color: var(--text2); font-size: 14px; }
+  .on { padding: 4px 9px; border-radius: 12px; background: rgba(76,195,138,.12); color: var(--green); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .body { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 8px; }
+  .body::-webkit-scrollbar { display: none; }
+  /* 卡片外壳：照现在「正在跟的对话」的盒子（surface、14 圆角、line 描边、左右 12 外边距）。 */
+  .box { margin: 4px 12px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+  .head { display: flex; align-items: center; gap: 8px; padding: 10px 8px 10px 12px; width: 100%; text-align: left; }
+  .head .t { font-size: 14px; font-weight: 600; white-space: nowrap; }
+  .head .sum { flex: 1; min-width: 0; color: var(--text3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .head .chev { color: var(--text3); font-size: 15px; width: 20px; text-align: center; transition: transform .15s; }
+  .head[aria-expanded="true"] .chev { transform: rotate(180deg); }
+  .count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: rgba(230,162,60,.16); color: var(--amber); font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+  /* 等你处理：每件一行，露出问题本身；整行点开 = 现在的「等你」底部面板。 */
+  .todo { border-color: rgba(230,162,60,.35); }
+  .todo-row { display: flex; gap: 10px; width: 100%; text-align: left; padding: 10px 12px; border-top: 1px solid var(--line); align-items: flex-start; }
+  .todo-row:active { background: var(--fill); }
+  .mark { width: 30px; height: 30px; border-radius: 8px; background: rgba(230,162,60,.13); color: var(--amber); display: flex; align-items: center; justify-content: center; font-size: 15px; flex: none; margin-top: 2px; }
+  .todo-row .main { flex: 1; min-width: 0; }
+  .todo-row .who { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text2); min-width: 0; }
+  .todo-row .who span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .todo-row .q { margin-top: 3px; font-size: 14.5px; line-height: 1.5; color: var(--text); font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .todo-row .meta { margin-top: 3px; font-size: 12px; color: var(--text3); }
+  .todo-row .meta .k { color: var(--amber); }
+  .todo-row .go { flex: none; align-self: center; padding: 6px 12px; border-radius: 16px; background: var(--ink); color: var(--ink-text); font-size: 13px; font-weight: 600; }
+  .shelved { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 9px 12px; border-top: 1px dashed var(--line); color: var(--text3); font-size: 12.5px; }
+  .shelved b { color: var(--text2); font-weight: 600; }
+  .empty { padding: 4px 12px 12px; color: var(--text3); font-size: 13px; }
+  /* 正在跟的对话：默认一行；展开后与现在相同（筛选 chip + 按项目分组的行）。 */
+  .chips { display: flex; gap: 6px; padding: 0 10px 6px; overflow-x: auto; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); color: var(--text2); font-size: 12.5px; white-space: nowrap; }
+  .chip.on { background: var(--fill); color: var(--text); }
+  .grp { display: flex; align-items: center; gap: 6px; padding: 6px 12px 2px; font-size: 12.5px; color: var(--text2); font-weight: 600; }
+  .grp small { color: var(--text3); font-weight: 400; font-size: 12px; }
+  .wrow { display: flex; gap: 6px; padding: 6px 12px; align-items: flex-start; }
+  .wrow .lm { width: 14px; height: 28px; display: flex; align-items: center; justify-content: center; flex: none; }
+  .spin { width: 10px; height: 10px; border-radius: 50%; border: 1.4px solid var(--accent); border-right-color: transparent; animation: r 1s linear infinite; }
+  @keyframes r { to { transform: rotate(360deg); } }
+  .wrow .tx { flex: 1; min-width: 0; padding-top: 4px; }
+  .wrow .tx .n { font-size: 14px; line-height: 20px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .wrow .tx .m { font-size: 12px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wrow .rt { height: 28px; display: flex; align-items: center; gap: 0; flex: none; }
+  .wrow .st { font-size: 12.5px; font-weight: 500; }
+  .rb { margin-left: 6px; height: 28px; padding: 0 10px; border-radius: 14px; border: 1px solid var(--line); color: var(--text2); font-size: 12.5px; }
+  /* 今天：可展开汇总。今日累计（绿，照现在的账）和当前待办（琥珀，在上面）分开说。 */
+  .hist .head { align-items: flex-start; }
+  .tally { display: flex; flex-wrap: nowrap; gap: 6px; padding: 0 12px 10px; }
+  .pill { white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 14px; font-size: 12.5px; font-weight: 600; }
+  .pill.g { background: rgba(76,195,138,.12); color: var(--green); }
+  .pill.a { background: rgba(230,162,60,.12); color: var(--amber); }
+  .pill.n { background: var(--fill); color: var(--text3); font-weight: 500; }
+  .latest { padding: 0 12px 10px; font-size: 12.5px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .thread { padding: 0 12px 10px; border-top: 1px solid var(--line); }
+  .ledger-link { display: inline-block; margin: 8px 0 2px; color: var(--accent); font-size: 13px; }
+  /* 线程里的行：照现在的样子。 */
+  .start { margin: 10px 0 4px; border-left: 3px solid #3B82F6; background: var(--fill); border-radius: 4px 12px 12px 4px; padding: 8px 12px; }
+  .start b { display: flex; align-items: center; gap: 6px; font-size: 14.5px; }
+  .start p { margin: 4px 0 0; color: var(--text2); font-size: 13.5px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .tm { color: var(--text3); font-size: 12px; }
+  .fold { display: flex; gap: 4px; padding: 6px 0; width: 100%; text-align: left; color: var(--text3); font-size: 13px; line-height: 1.45; }
+  .fold .c { display: inline-block; width: 14px; flex: none; transition: transform .15s; }
+  .fold[aria-expanded="true"] .c { transform: rotate(90deg); }
+  .fold .x { flex: 1; } .fold .x b { color: var(--text2); }
+  .fold-body { margin-left: 3px; padding-left: 10px; border-left: 1.5px solid var(--line); }
+  .line { padding: 4px 0; font-size: 13px; color: var(--text2); }
+  .line b { color: var(--text); font-weight: 600; }
+  .res { padding: 6px 0; }
+  .res .h { display: flex; gap: 6px; align-items: center; font-size: 14px; font-weight: 600; }
+  .res .h .tm { margin-left: auto; font-weight: 400; }
+  .res .s { margin: 2px 0 0 14px; color: var(--text2); font-size: 13.5px; }
+  .res .y { margin: 4px 0 0 14px; font-size: 13.5px; }
+  .res .y i { font-style: normal; font-size: 12px; color: var(--text3); background: var(--fill); padding: 2px 6px; border-radius: 6px; margin-right: 6px; }
+  .askl { padding: 6px 0; }
+  .askl .f { font-size: 12px; color: var(--text3); }
+  .askl .w { font-size: 14px; line-height: 1.5; }
+  .askl .bar2 { margin-top: 6px; display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; width: 100%; text-align: left; }
+  .askl .bar2 .s { font-size: 12px; color: var(--text3); }
+  /* 输入框：和现在一样。 */
+  .composer { padding: 6px 12px 26px; flex: none; }
+  .cbox { background: var(--surface); border-radius: 22px; padding: 6px; border: 1.5px solid transparent; box-shadow: 0 -2px 14px rgba(0,0,0,.07); }
+  .cbox.reply { border-color: var(--amber); }
+  .replying { display: flex; align-items: center; gap: 6px; padding: 2px 6px 4px; font-size: 12.5px; color: var(--text2); }
+  .replying .k { color: var(--amber); font-weight: 600; }
+  .replying span.n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .crow { display: flex; align-items: flex-end; gap: 4px; }
+  .clip { width: 36px; height: 36px; color: var(--text2); font-size: 18px; }
+  .crow input { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: var(--text); font: inherit; font-size: 15px; padding: 8px 0; }
+  .crow input::placeholder { color: var(--text3); }
+  .send { width: 36px; height: 36px; border-radius: 50%; background: var(--fill); color: var(--text3); font-size: 18px; }
+  .send.ready { background: var(--ink); color: var(--ink-text); }
+  .send.replyb { width: auto; border-radius: 18px; padding: 0 14px; font-size: 13.5px; font-weight: 600; }
+  .send.replyb.ready { background: var(--amber); color: #fff; }
+  /* 底部面板：现在「等你 N」打开的那个面板，卡片照 _AskCard。 */
+  .scrim { position: absolute; inset: 0; background: rgba(0,0,0,.5); display: flex; align-items: flex-end; z-index: 5; }
+  .sheet { width: 100%; max-height: 82%; background: var(--surface); border-radius: 22px 22px 0 0; overflow-y: auto; padding: 0 12px 26px; }
+  .handle { width: 36px; height: 4px; border-radius: 2px; background: var(--text3); margin: 10px auto 14px; opacity: .6; }
+  .sh { font-size: 15px; font-weight: 600; padding: 0 4px 6px; }
+  .prow { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 11px 12px; margin: 3px 0; background: var(--canvas); border-radius: 12px; font-size: 13.5px; color: var(--text2); }
+  .prow .q { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .prow .q b { color: var(--text); }
+  .prow .k { color: var(--amber); font-size: 12px; }
+  .card { background: var(--canvas); border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin: 4px 0 8px; }
+  .card .ch { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .card .ch .ic { width: 28px; height: 28px; border-radius: 8px; background: rgba(230,162,60,.13); color: var(--amber); display: flex; align-items: center; justify-content: center; }
+  .card .ch b { font-size: 14.5px; } .card .ch small { display: block; color: var(--text3); font-size: 12px; }
+  .card .conv { color: var(--accent); font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+  .card .tt { font-size: 14.5px; line-height: 1.5; font-weight: 600; margin-top: 4px; }
+  .card .as { font-size: 13px; line-height: 1.5; color: var(--text2); margin-top: 4px; }
+  .card .as code { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; background: var(--fill); padding: 1px 5px; border-radius: 5px; }
+  .card .mine { font-size: 13.5px; line-height: 1.5; color: var(--text2); margin-top: 6px; }
+  .card .mine b { color: var(--text); }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .fb { height: 36px; padding: 0 14px; border-radius: 18px; background: var(--ink); color: var(--ink-text); font-weight: 600; font-size: 14px; }
+  .fb small { font-size: 11px; margin-left: 6px; opacity: .7; }
+  .ob { height: 36px; padding: 0 14px; border-radius: 18px; border: 1px solid var(--line); color: var(--text); font-size: 14px; }
+  .tb { height: 36px; padding: 0 10px; color: var(--text2); font-size: 14px; }
+  /* 「我知道了」：次要操作，放在分隔线下面，说清只是收起提醒。 */
+  .known { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); display: flex; align-items: center; gap: 8px; }
+  .known button { height: 30px; padding: 0 10px; border-radius: 15px; border: 1px solid var(--line); color: var(--text3); font-size: 12.5px; flex: none; }
+  .known span { color: var(--text3); font-size: 12px; line-height: 1.4; }
+  .toast { position: absolute; left: 16px; right: 16px; top: 58px; background: #2a2e38; color: var(--text); border-radius: 12px; padding: 10px 14px; font-size: 13px; z-index: 9; box-shadow: 0 6px 24px rgba(0,0,0,.4); }
+  /* 原型外的说明。 */
+  .notes { width: 340px; color: #c9cdd6; font-size: 13px; line-height: 1.6; }
+  .notes h1 { font-size: 17px; margin: 4px 0 8px; color: #fff; }
+  .notes h2 { font-size: 13.5px; margin: 14px 0 4px; }
+  .notes .new { color: #6fd38a; } .notes .kept { color: #8fa2ff; }
+  .notes ul { margin: 0; padding-left: 18px; }
+  .notes .ctl { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+  .notes .ctl a, .notes .ctl button { border: 1px solid #3a3f4b; border-radius: 8px; padding: 4px 10px; color: #dfe3ea; text-decoration: none; font-size: 12.5px; }
+  @media (max-width: 800px) { body { padding: 0; display: block; } .phone { border-radius: 0; border: 0; width: 100vw; height: 100vh; } .notes { width: auto; padding: 16px; } }
+</style>
+</head>
+<body>
+<div class="phone" id="phone"></div>
+<aside class="notes">
+  <h1>领航首页 · 手机改后</h1>
+  <div class="ctl"><button id="reset" data-testid="reset">重来</button><a href="index.html">返回总览</a><a href="desktop.html">桌面对照</a></div>
+  <h2 class="new">改了哪里</h2>
+  <ul>
+    <li>首屏第一块是「等你处理」：直接露出要你定的问题，点一行打开和现在一样的处理面板。</li>
+    <li>「我知道了」挪到面板最下面，单独一行，写明「只收起提醒，不算办完」；收起的事留在「已收起」里，还能回。</li>
+    <li>「正在跟的对话」默认收成一行（数照现在：在跑 = 真在跑；等你的不算在跑），点开才有项目筛选和对话列表。</li>
+    <li>记录放到最下面，默认收成一张汇总：今日累计（绿）和当前待办（琥珀）分开写；点开是原来的记录线程。</li>
+  </ul>
+  <h2 class="kept">保留了哪里</h2>
+  <ul>
+    <li>顶栏（返回、领航、等你 N、模型、规矩、在跟）、输入框、颜色、字号、圆角和卡片样式。</li>
+    <li>处理面板里卡片的内容和按钮（选项、打字回它、我去看），展开后的对话行（停下、我知道了）。</li>
+    <li>所有计数照现在的口径，不新增数字。</li>
+  </ul>
+</aside>
+<script src="scenario.js"></script>
+<script>
+'use strict';
+const S = window.LeadScenario;
+let s = S.initial();
+// 页面自己的状态：哪些折叠是打开的、面板开在哪张卡、输入框在回哪张卡。
+const ui = { follow: false, history: false, only: '', folds: new Set(), sheet: null, replyTo: '', text: '' };
+const params = new URLSearchParams(location.search);
+for (const key of (params.get('open') || '').split(',').filter(Boolean)) ui[key] = true;
+if (params.get('sheet')) ui.sheet = params.get('sheet');
+if (params.get('fold')) ui.folds.add(params.get('fold'));
+
+const esc = text => String(text).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const dot = projectId => `<span class="dot" style="background:${S.colour(projectId)}"></span>`;
+const ICON = { approval: '⛨', finished: '?', question: '?', job: '⑂', failed: '!' };
+
+function bar() {
+  const n = S.waitingConversations(s);
+  return `<div class="status"><span>10:34</span><span class="r">▮▮▮ ◠ ▭</span></div>
+  <div class="bar">
+    <button class="back" aria-label="返回">‹</button>
+    <div class="ttl"><b>领航</b><small>在替你跟 ${S.followed(s)} 个对话</small></div>
+    <button class="wait ${n ? '' : 'zero'}" data-testid="bar-wait" data-act="sheet">${n ? '等你 ' + n : '没有等你的'}</button>
+    <span class="model">gpt-6.2-sol ▾</span><span class="rules">规矩</span>
+    <span class="on"><span class="dot" style="background:var(--green);width:7px;height:7px"></span> 在跟</span>
+  </div>`;
+}
+
+function todo() {
+  const list = S.waitingCards(s), shelved = S.dismissedCards(s);
+  const rows = list.map(card => `<button class="todo-row" data-testid="todo-row" data-act="sheet" data-id="${card.id}">
+      <span class="mark">${ICON[card.kind] || '?'}</span>
+      <span class="main">
+        <span class="who">${dot(card.projectId)}<span>${esc(card.conversation)}</span></span>
+        <span class="q">${esc(card.title)}</span>
+        <span class="meta"><span class="k">${S.KINDS[card.kind]}</span> · ${card.at}</span>
+      </span>
+      <span class="go">处理</span>
+    </button>`).join('');
+  const shelf = shelved.length ? `<button class="shelved" data-testid="shelved" data-act="sheet" data-id="${shelved[0].id}">
+      <span>⌁</span><span><b>已收起 ${shelved.length} 件</b> · 还没处理，点开还能回它</span></button>` : '';
+  return `<section class="box todo" data-testid="todo">
+    <div class="head"><span class="t">等你处理</span>${list.length ? `<span class="count" data-testid="todo-count">${list.length}</span>` : ''}<span class="sum"></span></div>
+    ${list.length ? rows : `<div class="empty" data-testid="todo-empty">现在没有要你定的事。</div>`}
+    ${shelf}
+  </section>`;
+}
+
+function follow() {
+  const projects = S.projects(s);
+  if (ui.only && !projects.includes(ui.only)) ui.only = '';
+  const waits = projectId => S.waitingCards(s).filter(card => !projectId || card.projectId === projectId).length;
+  const chip = (projectId, label) => `<button class="chip ${ui.only === projectId ? 'on' : ''}" data-act="only" data-id="${projectId}">${ui.only === projectId ? '✓ ' : ''}${projectId ? dot(projectId) : ''}${esc(label)}${waits(projectId) ? ' ' + waits(projectId) : ''}</button>`;
+  const row = item => {
+    const colour = item.status === 'waiting' ? 'var(--amber)' : item.status === 'failed' ? 'var(--red)' : 'var(--accent)';
+    const cut = item.note.indexOf(' · ');
+    const head = item.status === 'running' ? '' : cut < 0 ? item.note : item.note.slice(0, cut);
+    const detail = item.status === 'running' ? item.note : cut < 0 ? '' : item.note.slice(cut + 3);
+    return `<div class="wrow" data-testid="follow-row">
+      <span class="lm">${item.status === 'running' ? '<span class="spin"></span>' : `<span class="dot" style="background:${colour};width:7px;height:7px"></span>`}</span>
+      <span class="tx"><span class="n">${esc(item.name)}</span>${detail ? `<span class="m"><span style="color:${colour}">${esc(detail)}</span></span>` : ''}</span>
+      <span class="rt">${head ? `<span class="st" style="color:${colour}">${esc(head)}</span>` : ''}
+        ${item.reminder ? `<button class="rb" data-act="dismissRow" data-id="${item.id}">我知道了</button>` : ''}
+        ${item.status === 'running' ? `<button class="rb" data-act="stop" data-id="${item.id}">停下</button>` : ''}</span>
+    </div>`;
+  };
+  const groups = projects.filter(id => !ui.only || id === ui.only).map(projectId => {
+    const rows = s.watching.filter(item => item.projectId === projectId);
+    return `<div class="grp">${dot(projectId)} ${esc(projectId)} <small>${rows.length} 个对话</small></div>${rows.map(row).join('')}`;
+  }).join('');
+  return `<section class="box follow" data-testid="follow">
+    <button class="head" data-act="toggle" data-id="follow" aria-expanded="${ui.follow}" data-testid="follow-head">
+      <span class="t">正在跟的对话</span><span class="sum" data-testid="follow-sum">${S.followSum(s)}</span><span class="chev">⌄</span></button>
+    ${ui.follow ? `${projects.length > 1 ? `<div class="chips">${chip('', '全部')}${projects.map(id => chip(id, id)).join('')}</div>` : ''}
+      <div style="padding-bottom:8px">${groups || '<div class="empty">现在没有在跑或等你的对话，有动静我会接。</div>'}</div>` : ''}
+  </section>`;
+}
+
+function threadRow(item, index) {
+  if (item.type === 'start') return `<div class="start"><b>${dot(item.projectId)}${esc(item.conversation)}</b><p>${esc(item.text)}</p></div><div class="tm">${item.at} · 依据</div>`;
+  if (item.type === 'fold') {
+    const key = 'f' + index, open = ui.folds.has(key);
+    return `<button class="fold" data-act="fold" data-id="${key}" aria-expanded="${open}" data-testid="thread-fold"><span class="c">›</span><span class="x">替你办了 <b>${item.handled} 件</b>：${esc(item.sum)}${item.files ? ' · ' + item.files + ' 个文件' : ''}</span><span class="tm">${item.at}</span></button>
+      ${open ? `<div class="fold-body">${item.lines.map(line => `<div class="line">${dot(line.projectId)} <b>${esc(line.conversation)}</b>：${esc(line.said)} <span class="tm">${line.at}</span></div>`).join('')}</div>` : ''}`;
+  }
+  if (item.type === 'resolved') return `<div class="res"><div class="h">${dot(item.projectId)}${esc(item.conversation)}<span class="tm">${item.at}</span></div><div class="s">${esc(item.said)}</div><div class="y"><i>${item.who}</i>${esc(item.answer)}</div></div>`;
+  if (item.type === 'ask') {
+    const card = s.cards.find(entry => entry.id === item.card);
+    if (card.state === 'answered') return `<div class="res"><div class="h">${dot(card.projectId)}${esc(card.conversation)}<span class="tm">${card.answeredAt}</span></div><div class="s">${esc(card.title)}</div><div class="y"><i>你说</i>${esc(card.answer)}</div></div>`;
+    const state = card.state === 'dismissed' ? '已收起 · 点开还能回它' : S.KINDS[card.kind] + ' · 点开处理';
+    return `<div class="askl"><div class="f">${esc(card.conversation)} → 领航</div><div class="w">${esc(card.title)}</div>
+      <button class="bar2" data-act="sheet" data-id="${card.id}"><span class="mark" style="width:26px;height:26px">${ICON[card.kind]}</span><span style="flex:1;min-width:0"><b style="font-size:13.5px">${esc(card.conversation)}</b><br><span class="s">${state}</span></span>›</button>
+      <div class="tm" style="margin-top:4px">${card.at}</div></div>`;
+  }
+  return '';
+}
+
+function history() {
+  const waiting = S.waitingCards(s).length;
+  const last = s.thread[s.thread.length - 1];
+  const latest = s.cards.filter(card => card.state === 'answered').map(card => `${card.answeredAt} 你回了「${card.conversation}」`).pop()
+    || '最近：18:45 – 21:44 替你办了 7 件';
+  return `<section class="box hist" data-testid="history">
+    <button class="head" data-act="toggle" data-id="history" aria-expanded="${ui.history}" data-testid="history-head">
+      <span class="t">今天</span><span class="sum">记录和账</span><span class="chev">⌄</span></button>
+    <div class="tally">
+      <span class="pill g" data-testid="tally-today">今日累计 · 替你办了 ${s.ledger.done} · 交给你 ${s.ledger.asked}</span>
+      <span class="pill ${waiting ? 'a' : 'n'}" data-testid="tally-now">当前待办 ${waiting}${waiting ? ' ↑' : ''}</span>
+    </div>
+    ${ui.history ? `<div class="thread" data-testid="thread">${s.thread.map(threadRow).join('')}<button class="ledger-link">看今天的账（替你办了的分类、规矩）›</button></div>`
+      : `<div class="latest">${esc(latest)}</div>`}
+  </section>`;
+}
+
+function composer() {
+  const target = ui.replyTo ? s.cards.find(card => card.id === ui.replyTo && card.state !== 'answered') : null;
+  if (!target) ui.replyTo = '';
+  const ready = ui.text.trim().length > 0;
+  return `<div class="composer"><div class="cbox ${target ? 'reply' : ''}">
+    ${target ? `<div class="replying"><span class="k">回复</span>${dot(target.projectId)}<span class="n"><b>${esc(target.conversation)}</b>：${esc(target.title)}</span><button data-act="unreply" aria-label="不回这件了">✕</button></div>` : ''}
+    <div class="crow"><button class="clip">⌇</button>
+      <input id="input" data-testid="input" placeholder="${target ? '回复「' + esc(target.conversation) + '」…' : '交代事情，或回它的问题'}" value="${esc(ui.text)}">
+      ${target ? `<button class="send replyb ${ready ? 'ready' : ''}" data-act="sendReply" data-testid="send-reply">回它</button>` : `<button class="send ${ready ? 'ready' : ''}">↑</button>`}
+    </div></div></div>`;
+}
+
+function sheet() {
+  if (!ui.sheet) return '';
+  // 和现在一样：等你的卡逐张列出，一张展开；从「已收起」点开的那张也展开，但不计数。
+  const list = s.cards.filter(card => card.state === 'open' || (card.state === 'dismissed' && card.id === ui.sheet));
+  if (!list.length) { ui.sheet = null; return ''; }
+  if (!list.some(card => card.id === ui.sheet)) ui.sheet = list[0].id;
+  const waiting = list.filter(card => card.state === 'open').length;
+  const body = list.map(card => card.id !== ui.sheet
+    ? `<button class="prow" data-act="sheet" data-id="${card.id}">${dot(card.projectId)}<span class="q"><b>${esc(card.conversation)}</b>：${esc(card.title)}</span><span class="k">${S.KINDS[card.kind]}</span></button>`
+    : `<div class="card" data-testid="card">
+        <div class="ch"><span class="ic">${ICON[card.kind]}</span><span><b>${card.state === 'dismissed' ? '已收起（还没处理）' : S.TITLES[card.kind]}</b><small>${esc(card.projectId)}</small></span></div>
+        <div class="conv">${dot(card.projectId)}「${esc(card.conversation)}」›</div>
+        <div class="tt">${esc(card.title)}</div>
+        <div class="as">${card.kind === 'approval' ? '要跑：<code>' + esc(card.asked) + '</code>' : esc(card.asked)}</div>
+        <div class="mine"><b>为什么问你：</b>${esc(card.why)}</div>
+        <div class="mine"><b>我的建议：</b>${esc(card.lean)}</div>
+        <div class="acts">
+          ${card.options.map((option, i) => i === 0 ? `<button class="fb" data-act="answer" data-id="${card.id}" data-answer="${esc(option)}" data-testid="answer-primary">${esc(option)}<small>建议</small></button>`
+            : `<button class="ob" data-act="answer" data-id="${card.id}" data-answer="${esc(option)}">${esc(option)}</button>`).join('')}
+          <button class="tb" data-act="type" data-id="${card.id}" data-testid="type-reply">打字回它</button>
+          <button class="tb" data-act="look" data-id="${card.id}">我去看</button>
+        </div>
+        ${card.reminder && card.state === 'open' ? `<div class="known"><button data-act="dismiss" data-id="${card.id}" data-testid="known">我知道了</button><span>只收起提醒，不算办完；它有新动静会再提醒你，收起后在「已收起」里还能回。</span></div>` : ''}
+      </div>`).join('');
+  return `<div class="scrim" data-act="close" data-testid="sheet"><div class="sheet" data-stop>
+    <div class="handle"></div><div class="sh">${waiting ? '等你 ' + waiting : '没有等你的事了'}</div>${body}</div></div>`;
+}
+
+function render() {
+  const scrolled = document.querySelector('.body')?.scrollTop ?? 0;
+  const phone = document.getElementById('phone');
+  phone.innerHTML = bar() + `<div class="body">${todo()}${follow()}${history()}</div>` + composer() + sheet()
+    + (s.toast ? `<div class="toast" data-testid="toast">${esc(s.toast)}</div>` : '');
+  phone.querySelector('.body').scrollTop = scrolled;
+  const input = document.getElementById('input');
+  input.addEventListener('input', () => { ui.text = input.value; const button = phone.querySelector('.send'); button.classList.toggle('ready', !!ui.text.trim()); });
+  if (s.toast) { const shown = s.toast; setTimeout(() => { if (s.toast === shown) { s.toast = ''; render(); } }, 2600); }
+}
+
+document.getElementById('phone').addEventListener('click', event => {
+  const target = event.target.closest('[data-act]');
+  if (!target) return;
+  // 面板内部的点按不关面板。
+  if (target.dataset.act === 'close' && event.target.closest('[data-stop]')) return;
+  const id = target.dataset.id;
+  switch (target.dataset.act) {
+    case 'sheet': if (!S.waitingCards(s).length && !id) return; ui.sheet = id || S.waitingCards(s)[0].id; break;
+    case 'close': ui.sheet = null; break;
+    case 'toggle': ui[id] = !ui[id]; break;
+    case 'only': ui.only = id; break;
+    case 'fold': ui.folds.has(id) ? ui.folds.delete(id) : ui.folds.add(id); break;
+    case 'answer': S.answer(s, id, target.dataset.answer); ui.sheet = S.waitingCards(s)[0]?.id ?? null; break;
+    case 'dismiss': S.dismiss(s, id); ui.sheet = S.waitingCards(s)[0]?.id ?? null; break;
+    case 'dismissRow': S.dismissRow(s, id); break;
+    case 'stop': S.stop(s, id); break;
+    case 'look': ui.sheet = null; s.toast = '（原型）这里会打开「' + s.cards.find(card => card.id === id).conversation + '」'; break;
+    case 'type': ui.sheet = null; ui.replyTo = id; setTimeout(() => document.getElementById('input')?.focus()); break;
+    case 'unreply': ui.replyTo = ''; break;
+    case 'sendReply': if (!ui.text.trim()) return; S.answer(s, ui.replyTo, ui.text.trim()); ui.replyTo = ''; ui.text = ''; break;
+    default: return;
+  }
+  render();
+});
+document.getElementById('reset').addEventListener('click', () => { s = S.initial(); Object.assign(ui, { follow: false, history: false, only: '', sheet: null, replyTo: '', text: '' }); ui.folds.clear(); render(); });
+render();
+</script>
+</body>
+</html>
