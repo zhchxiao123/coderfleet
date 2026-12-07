@@ -98,6 +98,36 @@ test('not while a turn runs, not in a conversation the user keeps, not before it
   } finally { await r.close(); }
 });
 
+test('the user typing there while 领航 thinks wins: its reply is not put into the turn they started, and no card is left about the old one', { timeout: 60_000 }, async () => {
+  const r = await rig();
+  try {
+    r.seed(null, on);
+    const lead = r.lead();
+    const c = r.w.conv('TestFlight 核查');
+    ended(r.w, c, 0, { prompt: '帮我查下 TestFlight 为什么没出包' });
+    let theirs;
+    // The model decides to go on; meanwhile the user has typed the next message there and its turn runs.
+    r.w.script = ({ event }) => {
+      if (!/这一轮结束了/.test(event)) return '没事';
+      theirs ??= r.w.turn(c, { status: 'running', prompt: '先别查了，我看到原因了' });
+      return [['reply', { text: '接着查', reason: '只读，接着查' }]];
+    };
+    await r.settle(lead);
+    assert.ok(theirs, 'the model was asked');
+    assert.equal(r.w.counts.send, 0, 'nothing sent into the conversation');
+    assert.deepEqual(theirs.blocks, []);
+    assert.equal(dids(lead).some(item => item.action === 'reply'), false);
+    assert.deepEqual(asks(lead), []);
+    assert.equal(r.w.turns[c.id].length, 2);
+    // Their turn ends: taken up as any other, once.
+    Object.assign(theirs, { status: 'done', answer: '好的，不查了。还要我做什么吗？', finishedAt: later() });
+    c.status = 'done'; c.last = { id: theirs.id, finishedAt: theirs.finishedAt };
+    r.w.script = ({ event }) => /这一轮结束了/.test(event) ? [['nothing', {}]] : '没事';
+    await r.scans(lead, 10);
+    assert.equal(r.lines().filter(line => line.type === 'seen' && line.turnId === theirs.id).length, 1);
+  } finally { await r.close(); }
+});
+
 test('what 领航 says by itself after a finished turn: with how far to go on it, never what cannot be taken back; 改口 takes it back once, while it is the last move', { timeout: 60_000 }, async () => {
   const r = await rig();
   try {

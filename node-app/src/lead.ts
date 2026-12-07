@@ -734,7 +734,7 @@ export class Lead {
   private readonly amended = new Map<string, string>();
   /**
    * Turns started from here and not typed by the user in that conversation: an answer given on a card, 按建议办, 改口, words 领航
-   * passed on. Mostly in memory (a passed-on line keeps it in the thread): after a restart such a turn waits as the user's own, the safe way.
+   * passed on. Mostly in memory (a passed-on line keeps it in the thread); `fromHere` tells by it what the user typed there themselves after a card (what they did otherwise, `overruled`).
    */
   private readonly sentHere = new Set<string>();
   /** Words sent from here that were queued (no turn yet), per conversation: the turn that starts with them is claimed by its prompt. */
@@ -1692,6 +1692,10 @@ export class Lead {
    * `after`: what the conversation gets after them on a line of its own (how far it may go on a reply nobody read first); the record keeps the words alone.
    */
   private async reply(origin: string, conversation: LeadConversation, about: string, asked: string, words: string, why: string, evidence: readonly Evidence[], after = ''): Promise<void> {
+    // The conversation went on while the model was thinking (the user typed there, a turn runs): what 领航 was about to say is moot,
+    // and is never put into the turn going on. Looked at again right before sending: a finished turn is taken up at once, so this is common.
+    const turns = this.host.turns(conversation.id);
+    if (turns.at(-1)?.id !== about || turns.some(active)) return;
     await this.carry(origin, 'reply', { conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, turnId: about, said: words }, async key => {
       const before = new Set(this.host.turns(conversation.id).map(turn => turn.id));
       const sent = after ? words + '\n' + after : words;
