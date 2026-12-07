@@ -32,6 +32,8 @@ class FakeBackend {
   String suggestion = '';
   /// Slash commands the backend lists for every project's account.
   final commands = <Map<String, dynamic>>[];
+  /// 在独立分支上做: why the projects cannot ('' = they can), as `GET projects/<id>/job-support` says it.
+  String jobUnsupported = '';
   final projects = <Map<String, dynamic>>[
     {'id': 'coderfleet', 'name': 'coderfleet', 'type': 'claude', 'typeLabel': 'Claude Code', 'state': 'running', 'chat': true, 'active': true},
     {'id': 'reminis-app', 'name': 'reminis-app', 'type': 'codex', 'typeLabel': 'Codex CLI', 'state': 'running', 'chat': true, 'active': true},
@@ -242,6 +244,8 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => [
       case ('GET', ['projects', final id, 'models']):
         // Opus takes 思考强度 levels; Sonnet (here) takes none.
         return _json(id == 'coderfleet' ? [{'id': 'opus', 'label': 'Opus', 'efforts': [{'id': 'low', 'label': '低'}, {'id': 'high', 'label': '高'}]}, {'id': 'sonnet', 'label': 'Sonnet'}] : []);
+      case ('GET', ['projects', _, 'job-support']):
+        return _json({'supported': jobUnsupported.isEmpty, 'reason': jobUnsupported});
       case ('GET', ['projects', _, 'commands']):
         return _json(commands);
       case ('GET', ['conversations', 'changes']):
@@ -343,6 +347,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => [
           if (body['effort'] != null) turn['requestedEffort'] = body['effort'];
           final summary = conversations.firstWhere((item) => item['id'] == id);
           if (summary['name'] == '新对话') summary['name'] = prompt;
+          if (body['job'] == true) summary['job'] = 'working';
           return _json({'delivered': 'turn', 'turn': turn});
         }
         if ((running['capabilities'] as List).contains('message')) {

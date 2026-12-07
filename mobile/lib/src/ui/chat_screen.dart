@@ -78,6 +78,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// Slash commands of this conversation's account in the project, as last fetched.
   List<SlashCommand> commands = [];
   bool slashOpen = false;
+  /// 在独立分支上做 for the next message (the App's switch in its「+」menu), and whether the project can (asked once).
+  bool jobWanted = false;
+  ({bool supported, String reason}) jobSupport = (supported: false, reason: '');
+  /// This conversation's job is open: its messages go to it, so the switch is not offered. As on the desktop, read when
+  /// the conversation opens and set once a message starts one (the conversation list is not polled while a chat is open).
+  late bool jobOpen = widget.conversation?.jobOpen ?? false;
 
   String get autoKey => '${widget.client.profile.id}:${widget.projectId}';
   Project? get project => widget.feed.project(widget.projectId);
@@ -123,6 +129,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     autos.get(autoKey).then((value) { if (mounted) setState(() => auto = value); });
     widget.client.canTranslate().then((value) { if (mounted) setState(() => translatable = value); }).catchError((_) {});
     widget.client.models(widget.projectId, account: listAccount).then((list) { if (mounted) setState(() => models = list); }).catchError((_) {});
+    widget.client.jobSupport(widget.projectId, account: listAccount).then((value) { if (mounted) setState(() => jobSupport = value); }).catchError((_) {});
+  }
+
+  void _toggleJob() {
+    if (!jobWanted && !jobSupport.supported) {
+      showMessage(context, '在独立分支上做用不了${jobSupport.reason.isEmpty ? '' : '：${jobSupport.reason}'}');
+      return;
+    }
+    setState(() => jobWanted = !jobWanted);
+    if (jobWanted) showMessage(context, '在独立分支上做，做完另找一个 AI 复审，再由你（或领航）收下或丢弃');
   }
 
   /// The turn a search hit opened, while it is marked.
@@ -202,7 +218,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         id = conversationId = created.id;
         _follow(id);
       }
-      final delivery = await widget.client.send(id, prompt: text, images: attachments.paths, model: model, effort: sentEffort, auto: auto);
+      final delivery = await widget.client.send(id, prompt: text, images: attachments.paths, model: model, effort: sentEffort, auto: auto, job: jobWanted && !jobOpen);
+      if (jobWanted) jobOpen = true;
+      jobWanted = false;
       input.clear();
       attachments.clear();
       // Only a new conversation takes its title from the first message (like the backend, 40 characters).
@@ -229,7 +247,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   /// A fork is a new conversation: this page switches to it.
   void _openFork(Conversation created) {
-    setState(() { conversationId = created.id; title = created.name.isEmpty ? title : created.name; });
+    // The new conversation has no job of its own yet.
+    setState(() { conversationId = created.id; title = created.name.isEmpty ? title : created.name; jobOpen = false; jobWanted = false; });
     _follow(created.id);
   }
 
@@ -367,36 +386,43 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           Row(children: [
             _iconButton(palette, Icons.attach_file, '添加附件', () => showAttachMenu(context, (from) => attachments.add(context, from, widget.attachmentSource))),
             const SizedBox(width: 4),
-            _chip(palette, Icons.bolt, '自动', auto, () async {
-              final next = !auto;
-              if (next) {
-                final ok = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
-                  title: const Text('打开自动模式？'),
-                  content: const Text('之后发的消息里，工具直接执行，不再逐个确认（Claude 跳过权限确认，Codex 不再限制在工作区，其他账号自动批准）。'),
-                  actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')), FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('打开'))],
-                ));
-                if (ok != true) return;
-              }
-              setState(() => auto = next);
-              await autos.set(autoKey, next);
-            }),
-            if (models.isNotEmpty) ...[
-              const SizedBox(width: 6),
-              PopupMenuButton<String>(
-                initialValue: model, onSelected: (value) => setState(() { model = value; modelPicked = true; }), enabled: running == null,
-                itemBuilder: (_) => [const PopupMenuItem(value: '', child: Text('默认模型')), for (final item in models) PopupMenuItem(value: item.id, child: Text(item.label))],
-                child: _chipBody(palette, Icons.tune, model.isEmpty ? '默认模型' : (models.where((item) => item.id == model).firstOrNull?.label ?? model), false),
-              ),
-            ],
-            if (efforts.isNotEmpty) ...[
-              const SizedBox(width: 6),
-              PopupMenuButton<String>(
-                tooltip: '思考强度', initialValue: sentEffort, onSelected: (value) => setState(() { effort = value; effortPicked = true; }), enabled: running == null,
-                itemBuilder: (_) => [const PopupMenuItem(value: '', child: Text('思考：默认')), for (final item in efforts) PopupMenuItem(value: item.id, child: Text('思考：${item.label}'))],
-                child: _chipBody(palette, Icons.psychology_outlined, sentEffort.isEmpty ? '思考' : efforts.firstWhere((item) => item.id == sentEffort).label, false),
-              ),
-            ],
-            const Spacer(),
+            // The switches and pickers scroll sideways when they do not fit beside the send button.
+            Expanded(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+                if (!jobWanted && !jobOpen) _chip(palette, Icons.bolt, '自动', auto, () async {
+                  final next = !auto;
+                  if (next) {
+                    final ok = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+                      title: const Text('打开自动模式？'),
+                      content: const Text('之后发的消息里，工具直接执行，不再逐个确认（Claude 跳过权限确认，Codex 不再限制在工作区，其他账号自动批准）。'),
+                      actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')), FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('打开'))],
+                    ));
+                    if (ok != true) return;
+                  }
+                  setState(() => auto = next);
+                  await autos.set(autoKey, next);
+                }),
+                if (!jobOpen) ...[
+                  if (!jobWanted) const SizedBox(width: 6),
+                  _chip(palette, Icons.call_split, '独立分支', jobWanted, _toggleJob),
+                ],
+                if (models.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  PopupMenuButton<String>(
+                    initialValue: model, onSelected: (value) => setState(() { model = value; modelPicked = true; }), enabled: running == null,
+                    itemBuilder: (_) => [const PopupMenuItem(value: '', child: Text('默认模型')), for (final item in models) PopupMenuItem(value: item.id, child: Text(item.label))],
+                    child: _chipBody(palette, Icons.tune, model.isEmpty ? '默认模型' : (models.where((item) => item.id == model).firstOrNull?.label ?? model), false),
+                  ),
+                ],
+                if (efforts.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  PopupMenuButton<String>(
+                    tooltip: '思考强度', initialValue: sentEffort, onSelected: (value) => setState(() { effort = value; effortPicked = true; }), enabled: running == null,
+                    itemBuilder: (_) => [const PopupMenuItem(value: '', child: Text('思考：默认')), for (final item in efforts) PopupMenuItem(value: item.id, child: Text('思考：${item.label}'))],
+                    child: _chipBody(palette, Icons.psychology_outlined, sentEffort.isEmpty ? '思考' : efforts.firstWhere((item) => item.id == sentEffort).label, false),
+                  ),
+                ],
+            ]))),
+            const SizedBox(width: 6),
             // One button: with something typed it sends (into the running turn or queued), otherwise it stops the turn.
             if (running != null && input.text.trim().isEmpty && attachments.isEmpty)
               _stopButton(palette, running)

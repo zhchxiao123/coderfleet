@@ -241,9 +241,16 @@ class BackendClient {
 
   Future<void> rename(String conversationId, String name) => _call('PUT', 'conversations/$conversationId', body: {'name': name});
 
+  /// 在独立分支上做: whether the project (as [account]) can work in a branch of its own, and why not when it cannot.
+  Future<({bool supported, String reason})> jobSupport(String projectId, {String? account}) async {
+    final data = asMap(await _call('GET', 'projects/${Uri.encodeComponent(projectId)}/job-support${account == null ? '' : '?account=${Uri.encodeQueryComponent(account)}'}'));
+    return (supported: data['supported'] == true, reason: data['reason'] as String? ?? '');
+  }
+
   /// [effort]: the 思考强度 picked ('' = the model's default; only for a model that lists levels).
-  Future<Delivery> send(String conversationId, {required String prompt, List<String> images = const [], String model = '', String effort = '', bool auto = false}) async {
-    final data = asMap(await _call('POST', 'conversations/$conversationId/turns', body: {'prompt': prompt, 'images': images, 'model': model, if (effort.isNotEmpty) 'effort': effort, 'auto': auto}));
+  /// [job]: 在独立分支上做 — this message starts the conversation's work in a branch of its own (the App's `job: true`).
+  Future<Delivery> send(String conversationId, {required String prompt, List<String> images = const [], String model = '', String effort = '', bool auto = false, bool job = false}) async {
+    final data = asMap(await _call('POST', 'conversations/$conversationId/turns', body: {'prompt': prompt, 'images': images, 'model': model, if (effort.isNotEmpty) 'effort': effort, 'auto': auto, if (job) 'job': true}));
     return Delivery.values.firstWhere((item) => item.name == data['delivered'], orElse: () => Delivery.turn);
   }
 

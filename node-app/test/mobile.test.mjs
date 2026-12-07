@@ -267,6 +267,9 @@ test('phone addresses: https anywhere, http only to private and mesh hosts', () 
   assert.equal(deviceAllowed('POST', 'translate'), true);
   assert.equal(deviceAllowed('GET', 'projects/app/uploads/0123456789abcdef-%E6%88%AA%E5%9B%BE.png'), true);
   assert.equal(deviceAllowed('GET', 'system-llm'), true);
+  // 在独立分支上做 from the phone's composer: it asks whether the project can, as the App does.
+  assert.equal(deviceAllowed('GET', 'projects/app/job-support'), true);
+  assert.equal(deviceAllowed('POST', 'conversations/abc/job/accept'), false);
   assert.equal(deviceAllowed('PUT', 'settings'), false);
   assert.equal(deviceAllowed('POST', 'projects/app/start'), false);
   assert.equal(deviceAllowed('GET', 'terminals/abc'), false);
