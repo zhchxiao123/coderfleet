@@ -877,7 +877,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     models: () => ({ names: readModels(workspace).map(item => item.name), chosen: modelFor(workspace, 'lead').chosen }),
     conversations: () => {
       const latest = new Map<string, { id: string; finishedAt: string }>();
-      return conversationList(false, latest, true).map(item => ({ id: item.id, projectId: item.projectId, name: item.name, status: item.status, attention: item.attention, job: item.job, account: item.account, last: latest.get(item.id) }));
+      return conversationList(false, latest, true).map(item => ({ id: item.id, projectId: item.projectId, name: item.name, status: item.status, attention: item.attention, job: item.job, account: item.account, last: latest.get(item.id), ...(item.schedule ? { scheduled: true } : {}) }));
     },
     archived: () => new Set(store.conversations({ archived: true }).map(item => item.id)),
     turns: turnsOf,

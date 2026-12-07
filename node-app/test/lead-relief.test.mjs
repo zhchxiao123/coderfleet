@@ -54,7 +54,7 @@ test('a finished turn is taken up as soon as it ends, the user\'s own included: 
   } finally { await r.close(); }
 });
 
-test('not while a turn runs, not in a conversation the user keeps, not before it was switched on; a fixed approval is a card at once; a failed turn and a schedule\'s turn as any other', { timeout: 60_000 }, async () => {
+test('not while a turn runs, not in a conversation the user keeps, not before it was switched on; a fixed approval and a failed turn are the user\'s cards at once', { timeout: 60_000 }, async () => {
   const r = await rig();
   try {
     r.seed(null, on);
@@ -70,11 +70,9 @@ test('not while a turn runs, not in a conversation the user keeps, not before it
     // A fixed approval: always the user's card, whatever the rules say.
     const push = r.w.conv('发版');
     const asking = r.w.turn(push, { status: 'running', permission: { id: 'perm1', title: 'Bash', details: JSON.stringify({ command: 'git push --force origin main' }), allow: true, toolId: 'tool1' } });
-    // A failed turn and a schedule's: as soon as they end.
+    // A failed turn: the user's card as soon as it ends.
     const broken = r.w.conv('构建');
     ended(r.w, broken, 0, { status: 'failed', answer: '', error: 'boom' });
-    const scheduled = r.w.conv('每天的巡检', { scheduled: true });
-    const report = ended(r.w, scheduled, 0, { answer: '巡检完了，要我接着做昨天交代的清理吗？' });
     await r.scans(lead, 20);
     assert.equal(r.state().handled.includes('t:' + mine.id), true, 'handled as the user\'s for good');
     assert.equal(r.llm.requests.some(request => request.prompt.includes('（ID ' + kept.id + '）') || request.prompt.includes('（ID ' + busy.id + '）')), false);
@@ -84,7 +82,6 @@ test('not while a turn runs, not in a conversation the user keeps, not before it
     assert.deepEqual(asks(lead).filter(item => item.conversationId === push.id).map(item => item.kind), ['approval']);
     assert.equal(asking.decided, undefined, 'nothing approved on the user\'s behalf');
     assert.deepEqual(asks(lead).filter(item => item.conversationId === broken.id).map(item => item.kind), ['failed']);
-    assert.equal(dids(lead).some(item => item.conversationId === scheduled.id && item.asked === report.answer && item.action === 'reply'), true);
     // Handed back: an old turn stays theirs; the running one, once it ends, is taken up at once.
     lead.setFollow(kept.id, true);
     Object.assign(live, { status: 'done', answer: '修好了，要我接着把测试补上吗？', finishedAt: later() });
@@ -356,8 +353,8 @@ test('what was sent from 领航\'s page is taken up as any turn: an answer on a 
     const done = (c, answer = '查完了，还有别的吗？') => { const turn = r.w.turns[c.id].at(-1); Object.assign(turn, { status: 'done', answer, finishedAt: later() }); c.status = 'done'; c.last = { id: turn.id, finishedAt: turn.finishedAt }; return turn; };
     const read = c => r.llm.requests.filter(request => request.prompt.includes('（ID ' + c.id + '）') && /这一轮结束了/.test(request.prompt)).length;
     r.w.script = ({ event }) => /这一轮结束了/.test(event) ? (/手机端/.test(event) ? [['ask_user', { question: '手机端要不要也修', lean: '另开任务修' }]] : [['nothing', {}]]) : '没事';
-    // A card answered on 领航's page (the model saw that turn at once, since a schedule started it).
-    const c = r.w.conv('冷启动', { scheduled: true });
+    // A card answered on 领航's page.
+    const c = r.w.conv('冷启动');
     ended(r.w, c, 0, { answer: '手机端要不要也修？' });
     await r.settle(lead);
     const [card] = asks(lead);

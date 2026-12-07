@@ -187,6 +187,8 @@ export interface LeadConversation {
   readonly attention: boolean; readonly job: string; readonly account: string;
   /** Its newest turn. */
   readonly last?: { readonly id: string; readonly finishedAt: string };
+  /** Started by a schedule (定时), not by the user typing there. */
+  readonly scheduled?: boolean;
 }
 export interface LeadProject {
   readonly id: string;
