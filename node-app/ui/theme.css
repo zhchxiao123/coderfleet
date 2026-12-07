@@ -1191,10 +1191,7 @@ img.qr { width: 240px; height: 240px; image-rendering: pixelated; border-radius:
 .win-nav { flex: none; display: flex; align-items: center; gap: 2px; width: calc(52px + var(--sidebar-w, 264px)); padding-left: 10px; }
 .platform-darwin .win-nav { padding-left: 84px; }
 .app.sidebar-hidden .win-nav { width: auto; padding-right: 6px; }
-.win-page { flex: 1; min-width: 0; height: 100%; display: flex; }
-.win-activity { position: relative; }
-.win-activity .dot { position: absolute; top: 4px; right: 4px; }
-.win-tools { flex: none; display: flex; align-items: center; gap: 2px; padding-right: 12px; }
+.win-page { flex: 1; min-width: 0; height: 100%; display: flex; padding-right: 8px; }
 .winbar .topbar { flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 22px; }
 /* A page's row never runs under the window's own buttons at the right. */
 .win-page { overflow: hidden; }
