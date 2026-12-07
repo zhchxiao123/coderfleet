@@ -1002,7 +1002,7 @@
 
   function rulesSheet() {
     const state = view();
-    CF.sheet({ title: '领航的规矩', subtitle: '它只做决定：改代码、提交、合并都是各个对话自己动手。想改规矩，直接跟它说。' }, () =>
+    CF.sheet({ title: '领航的规矩', subtitle: '它只做决定：改代码、提交、合并都是各个对话自己动手。想改规矩，直接跟它说。想管理从纠正中记下的经验，发送「查看经验」。' }, () =>
       h('ul.lead-rules', state.rules.map(rule => h('li', rule.text, rule.fixed ? h('em', '固定，改不了') : null))));
   }
 

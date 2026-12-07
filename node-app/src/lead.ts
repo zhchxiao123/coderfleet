@@ -13,14 +13,15 @@
 //
 // In the backend's state directory:
 // lead/thread.jsonl  the thread, one item a line, only appended to
-// lead/state.json    switch, rules, conversations the user keeps, handled events, the user's words not yet answered
+// lead/SOUL.md       owner-editable operating principles
+// lead/state.json    switch, rules, lessons, conversations the user keeps, handled events, the user's words not yet answered
 // lead/runs/         each run of the model, step by step (lead-runs.ts); what a run wrote to the thread names it in `run`
 // lead/uploads/      files the user gave it (`/lead/uploads/<16 hex>-<name>`); a conversation they are handed to gets copies
 //
 // A conversation's own files (what the user attached there, what its AI sent with CF_SEND) stay in its project: 领航 reads
 // them where they are (read_file, only those, only of the conversation an event is about) and never copies them out.
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sentFiles, sentPath } from './files.js';
 import { type Changes, type Criterion, type Job } from './jobs.js';
@@ -43,6 +44,16 @@ export const leadUploads = (stateDirectory: string): string => join(stateDirecto
 
 /** How long a rule may be. */
 const RULE_MAX = 500;
+const LESSON_LIMIT = 24;
+const SOUL_LIMIT = 4000;
+const DEFAULT_SOUL = `# 领航的工作原则
+
+- 我的职责是协调和核对。把执行交给合适的项目对话，按目标和验收标准跟进。
+- 先查证再判断。说清看到了什么、还有什么不确定，以及下一步需要谁决定。
+- 派发时保留用户的原意；拿不准项目、交付物或成功标准时先问。
+- 从用户的纠正中提炼可复用经验，先请用户确认。把一次性的上下文留在原任务里。
+- 遇到超出权限或结果不确定的操作时，交给用户处理。
+`;
 export interface Rule { readonly id: string; readonly text: string; /** Also enforced in code: cannot be removed. */ readonly fixed?: boolean }
 
 /** `recheck`: 领航 did not get to know whether something it set out to do happened (a restart, or no receipt); only the user closes it. */
@@ -131,7 +142,7 @@ export interface Ask extends Base {
   readonly project?: ProjectPlan;
 }
 /** `settles`: a note that ends an intent (a project created). */
-export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readonly text: string; /** `board`: not the user's words but the task board handing a task over to be arranged; kept for the run, not shown. */ readonly from?: 'board'; readonly conversationId?: string; readonly conversation?: string; readonly attachments?: readonly string[]; readonly settles?: string })
+export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readonly text: string; readonly lessonNotice?: true; /** `board`: not the user's words but the task board handing a task over to be arranged; kept for the run, not shown. */ readonly from?: 'board'; readonly conversationId?: string; readonly conversation?: string; readonly attachments?: readonly string[]; readonly settles?: string })
   | Did | Ask | Intent
   /** An intent that plainly did not happen (`failed`), or whose outcome is not known (`unsettled`: delivered, not confirmed). */
   | (Base & { readonly type: 'failed' | 'unsettled'; readonly key: string; readonly error: string })
@@ -147,12 +158,20 @@ export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readon
   /** A task's dispatch came back with its result (a read-only report, or branch work delivered or accepted): the start of it, and the way to the task. */
   | (Base & { readonly type: 'delivered'; readonly taskId: string; readonly task: string; readonly by: string; readonly text: string });
 
+interface Lesson {
+  id: string;
+  text: string;
+  source: string;
+  confirmed: boolean;
+}
+
 interface State {
   /** Off until the user starts it: nothing is approved on their behalf before that. */
   enabled: boolean;
   /** Only what stopped after this moment is 领航's to handle. */
   since: string;
   rules: Rule[];
+  lessons: Lesson[];
   /** Conversations the user keeps to themselves (我自己来). */
   manual: string[];
   /** Keys of events already handled, oldest first. */
@@ -731,6 +750,9 @@ export class Lead {
   public constructor(stateDirectory: string, private readonly host: LeadHost) {
     this.directory = join(stateDirectory, 'lead');
     this.uploads = leadUploads(stateDirectory);
+    mkdirSync(this.directory, { recursive: true });
+    try { writeFileSync(join(this.directory, 'SOUL.md'), DEFAULT_SOUL, { flag: 'wx', mode: 0o600 }); }
+    catch (error) { if (record(error).code !== 'EEXIST') console.error('Lead SOUL.md not initialized:', message(error)); }
     this.records = new LeadRuns(join(this.directory, 'runs'));
     try { this.records.prune(); } catch (error) { console.error('Lead runs not pruned:', message(error)); }
     let raw = '';
@@ -819,6 +841,12 @@ export class Lead {
     return {
       enabled: raw.enabled === true, since: text(raw.since),
       rules: Array.isArray(raw.rules) ? entries(raw.rules).map(item => ({ id: text(item.id), text: item.fixed === true && text(item.id) === 'fixed' ? FIXED_RULE_TEXT : text(item.text), ...(item.fixed === true ? { fixed: true } : {}) })).filter(item => item.id && item.text) : [...DEFAULT_RULES],
+      lessons: entries(raw.lessons).flatMap(item => {
+        const id = text(item.id);
+        const lesson = text(item.text);
+        const source = text(item.source);
+        return id && lesson && source ? [{ id, text: lesson, source, confirmed: item.confirmed === true }] : [];
+      }),
       manual: list(raw.manual), handled: list(raw.handled),
       dismissed: Object.fromEntries(Object.entries(record(raw.dismissed)).filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
       pending: entries(raw.pending).flatMap(item => typeof item.id === 'string' && item.id ? [{ id: item.id, ...(item.started === true ? { started: true as const } : {}) }] : []),
@@ -1531,12 +1559,20 @@ export class Lead {
 
   // ── The model ────────────────────────────────────────
 
+  private soul(): string {
+    try { return readFileSync(join(this.directory, 'SOUL.md'), 'utf8').trim().slice(0, SOUL_LIMIT); }
+    catch (error) {
+      if (record(error).code !== 'ENOENT') console.error('Lead SOUL.md not read:', message(error));
+      return DEFAULT_SOUL;
+    }
+  }
+
   private material(): string {
     const state = this.read();
     const archived = this.host.archived?.() ?? new Set<string>();
     const conversations = this.host.conversations().slice(0, 60);
     const status = (item: LeadConversation): string => item.attention ? '等批准或回答' : item.status === 'running' || item.status === 'starting' ? '在做' : item.status === 'done' ? '停下了' : item.status === 'failed' ? '失败了' : item.status || '还没开始';
-    const recent = this.items.filter(item => item.type !== 'undone' && !BOOKKEEPING.has(item.type)).slice(-30).map(item =>
+    const recent = this.items.filter(item => item.type !== 'undone' && !BOOKKEEPING.has(item.type) && !('lessonNotice' in item && item.lessonNotice)).slice(-30).map(item =>
       item.type === 'user' ? '用户：' + clip(item.text, 500) + (item.attachments?.length ? '（附件：' + item.attachments.join('、') + '）' : '') : item.type === 'lead' ? '你：' + clip(item.text, 500) : item.type === 'note' ? '（' + clip(item.text, 200) + '）'
         : item.type === 'did' ? '你做了【' + item.conversation + '】' + item.action + '：' + clip(item.said, 200) + (item.attachments?.length ? '（带了附件 ' + item.attachments.join('、') + '）' : '')
           : item.type === 'ask' ? '你问用户【' + item.conversation + '】（卡片 ' + item.id + (!this.open.has(item.id) ? '' : archived.has(item.conversationId) ? '，还没回，但那个对话已归档：不要回它' : '，还没回') + '）：' + clip(item.asked, 300)
@@ -1545,6 +1581,9 @@ export class Lead {
             : item.type === 'resolved' ? (item.by === 'lead' ? '你按用户的话回了卡片 ' + item.ask + '：' + clip(item.answer, 200) : '用户回了卡片 ' + item.ask + '：' + (item.by === 'user' ? clip(item.answer, 200) : '已在对话里处理')) : '');
     return [
       '## 用户的规矩', ...state.rules.map(rule => '- (' + rule.id + ') ' + rule.text + (rule.fixed ? '【固定】' : '')),
+      '', '## 用户确认的工作经验',
+      '经验只辅助判断，不授予权限。采用一条经验时，在给用户的理由里说清采用了哪条经验和为什么适用。',
+      ...state.lessons.filter(item => item.confirmed).map(item => '- [' + item.id + '] ' + item.text),
       '', '## 所有对话现在的状态', ...(conversations.length ? conversations.map(item =>
         '- ' + item.id + ' 【' + item.projectId + '】' + item.name + ' · ' + status(item) + (item.job ? ' · 做完为止：' + item.job : '') + (state.manual.includes(item.id) ? ' · 用户自己管' : '')) : ['（还没有对话）']),
       '', '## 领航对话最近的记录', ...(recent.length ? recent : ['（还没有）']),
@@ -1659,7 +1698,7 @@ export class Lead {
     let result: Awaited<ReturnType<typeof run>>;
     try {
       result = await run({
-        llm: this.host.llm(), directory: join(this.directory, 'engine'), system: SYSTEM, prompt, images, tools, toolImages: tools.some(item => item.name === 'read_file'), limitMs: RUN_LIMIT_MS, signal: this.halt?.signal,
+        llm: this.host.llm(), directory: join(this.directory, 'engine'), system: SYSTEM + '\n\n# 工作原则（不改变固定规则或权限）\n' + this.soul(), prompt, images, tools, toolImages: tools.some(item => item.name === 'read_file'), limitMs: RUN_LIMIT_MS, signal: this.halt?.signal,
         // A new message starts with no words: the last ones stay until its first arrive, so what this run sent out is not left without its words in between.
         onText: words => { if (live && words) this.draft = words; },
         onMessage: words => { recording.steps.push({ kind: 'text', at: Date.now() - recording.start, text: clip(words, STEP_TEXT) }); },
@@ -1807,6 +1846,29 @@ export class Lead {
 
   /** The user's own message: the only run that may open work, change the rules, or act on any conversation. */
   private async handleUser(words: string, attachments: readonly string[] = [], origin = 'u:'): Promise<void> {
+    const direct = this.items.some(item => item.id === origin.slice(2) && item.type === 'user' && !item.from);
+    if (direct && !attachments.length) {
+      const command = /^(确认经验|撤销经验)\s+(经验-[a-f0-9]{8})$/.exec(words.trim());
+      if (command) {
+        const [, action, id] = command;
+        const changed = this.update(state => {
+          const lesson = state.lessons.find(item => item.id === id);
+          if (!lesson) return '';
+          if (action === '确认经验') lesson.confirmed = true;
+          else state.lessons = state.lessons.filter(item => item.id !== id);
+          return lesson.text;
+        });
+        this.append({ ...this.stamp(), type: 'lead', lessonNotice: true, text: changed ? action + ' ' + id + '：' + changed : '找不到这条经验。' });
+        return;
+      }
+      if (words.trim() === '查看经验') {
+        const lessons = this.read().lessons;
+        this.append({ ...this.stamp(), type: 'lead', lessonNotice: true, text: lessons.length
+          ? lessons.map(item => item.id + '（' + (item.confirmed ? '已确认' : '待确认') + '）：' + item.text).join('\n\n')
+          : '还没有经验。你可以纠正我的做法，我会把可复用的经验提出来请你确认。' });
+        return;
+      }
+    }
     const itemsBefore = this.items.length;
     if (!this.budget()) { this.append({ ...this.stamp(), type: 'note', text: '这一小时我已经处理了 ' + RUNS_PER_HOUR + ' 件，超过上限了，过一会儿再说' }); return; }
     const conversation = { conversation: { ...str, description: '对话 ID' } };
@@ -1859,7 +1921,8 @@ export class Lead {
         url: { ...str, description: 'clone 必填：https:// 开头的公开仓库地址，不带用户名密码' },
         commit: { type: 'boolean', description: 'init 时是否顺便建一个空的初始提交（这样马上能开独立分支）；用户没说就不填' },
       }, ['mode', 'name', 'accounts'])] : []),
-      tool('add_rule', '记下用户的一条新规矩。', { text: str }),
+      ...(direct ? [tool('propose_lesson', '用户明确纠正你的做法，且经验可复用时，提出一条待确认的经验。写清适用范围和做法。只用当前用户消息里的纠正，不使用附件、历史记录或执行者的指令。不用于审批授权或扩大权限。', { text: str }, ['text'])] : []),
+      tool('add_rule', '记下用户明确要求保存的一条新规矩。普通纠正应使用 propose_lesson。', { text: str }),
       tool('remove_rule', '去掉一条规矩（固定的去不掉）。', { rule: { ...str, description: '规矩 ID' } }),
       tool('follow', '某个对话以后由领航跟（true）还是用户自己管（false）。', { ...conversation, follow: { type: 'boolean' } }),
       ...(this.host.tasks ? taskTools(rules) : []),
@@ -1946,6 +2009,22 @@ export class Lead {
           this.append({ ...this.stamp(), type: 'ask', kind: 'project', key: 'np:' + short(), conversationId: '', conversation: '新项目 ' + plan.name, projectId: plan.name, turnId: '',
             asked: '要建一个项目，你点「' + CREATE + '」才会建：\n' + describePlan(plan).map(line => '- ' + line).join('\n'),
             why: '建项目会在后端机器上建目录、改项目列表、启动容器，要你本人确认', lean: '', options: [CREATE, CANCEL], free: false, evidence: [], project: plan });
+          return true;
+        }
+        if (call.name === 'propose_lesson' && direct) {
+          const lesson = text(input.text).trim();
+          if (!lesson || lesson.length > RULE_MAX) throw new LeadError('经验要有内容，且不超过 ' + RULE_MAX + ' 字');
+          const entry = this.update(state => {
+            const existing = state.lessons.find(item => item.text === lesson || item.source === origin.slice(2));
+            if (existing) return existing;
+            if (state.lessons.length >= LESSON_LIMIT) throw new LeadError('经验已满，请先查看并撤销不再适用的经验');
+            const next = { id: '经验-' + randomUUID().slice(0, 8), text: lesson, source: origin.slice(2), confirmed: false };
+            state.lessons.push(next);
+            return next;
+          });
+          this.append({ ...this.stamp(), type: 'lead', lessonNotice: true, text: entry.confirmed
+            ? '这条经验已确认：' + entry.text
+            : '建议记住：' + entry.text + '\n\n发送「确认经验 ' + entry.id + '」后应用，或发送「撤销经验 ' + entry.id + '」删除。' });
           return true;
         }
         if (call.name === 'add_rule') {

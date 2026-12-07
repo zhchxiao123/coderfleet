@@ -380,6 +380,40 @@ const event = prompt => prompt.split('## 现在要你处理的事\n')[1] ?? '';
 /** What 领航 asked a conversation for: the first message without the task board's footer. */
 const asked = prompt => prompt.split('\n\n---\n')[0];
 
+test('领航 initializes SOUL and carries only confirmed lessons into later runs', { timeout: 120_000 }, async () => {
+  const lesson = '只读调查采用 investigate 打法。';
+  const { env, llm, items, close } = await setup((prompt, results) => {
+    const words = prompt.split('## 用户刚对你说\n')[1];
+    if (!results && words?.startsWith('刚才派错了')) return [['propose_lesson', { text: lesson }]];
+    return '收到。';
+  });
+  const say = async (text, reply) => {
+    const before = (await items('lead')).length;
+    assert.equal((await env.post('lead/messages', { text })).status, 200);
+    return until(() => items('lead'), lines => lines.slice(before).some(item => item.text.startsWith(reply)), text);
+  };
+  try {
+    const soul = join(env.root, 'state', 'lead', 'SOUL.md');
+    assert.match(readFileSync(soul, 'utf8'), /先查证再判断/);
+    writeFileSync(soul, '给出可以核对的证据。');
+    const lines = await say('刚才派错了，这类任务是只读调查', '收到。');
+    const notice = lines.find(item => item.text.startsWith('建议记住：'));
+    assert.ok(notice);
+    const id = /确认经验 (经验-[a-f0-9]{8})/.exec(notice.text)[1];
+    assert.match(JSON.stringify(llm.requests.at(-1).body.system), /给出可以核对的证据/);
+    await say('另一个只读调查', '收到。');
+    assert.doesNotMatch(llm.requests.at(-1).prompt, new RegExp(id));
+    await say('确认经验 ' + id, '确认经验');
+    await env.restart();
+    assert.equal(readFileSync(soul, 'utf8'), '给出可以核对的证据。');
+    await say('再安排一次只读调查', '收到。');
+    assert.ok(llm.requests.at(-1).prompt.includes('[' + id + '] ' + lesson));
+    await say('撤销经验 ' + id, '撤销经验');
+    await say('新的只读调查', '收到。');
+    assert.ok(!llm.requests.at(-1).prompt.includes('[' + id + '] ' + lesson));
+  } finally { await close(); }
+});
+
 test('领航 approves what the rules allow after looking, and records it', { timeout: 120_000 }, async () => {
   const { llm, env, talk, items, close } = await setup((prompt, results) => {
     if (!results) return [['run_command', { command: 'echo checked-$((1+1))' }]];
