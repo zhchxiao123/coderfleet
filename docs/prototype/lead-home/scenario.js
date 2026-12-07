@@ -57,7 +57,7 @@ window.LeadScenario = (() => {
             { projectId: 'ai-workspace', conversation: 'CoderFleet 双端分支复审交互原型', said: '做完了，我看过，没有留事情给你', at: '21:44' },
           ] },
         { type: 'user', at: '21:55', recent: true, text: '现在都在忙什么' },
-        { type: 'lead', at: '21:55', recent: true, text: '1 个在跑，2 件等你定：「只读调研DSH Harness会话调度与扩容」问下一步和临时数据删不删；「修 CI 里时好时坏的 e2e 测试」要强推它自己的工作分支。两件都在顶上「等你处理」里，点开就能按我的建议回。' },
+        { type: 'lead', at: '21:55', recent: true, text: '1 个在跑，2 件等你定：「只读调研DSH Harness会话调度与扩容」问下一步和临时数据删不删；「修 CI 里时好时坏的 e2e 测试」要强推它自己的工作分支。两件都在「等你处理」里，点开就能按我的建议回。' },
       ],
       toast: '',
     };

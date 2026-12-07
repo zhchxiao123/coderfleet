@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>领航首页 · 桌面改后 v4（可点击原型）</title>
+<title>领航首页 · 桌面改后 v5（可点击原型）</title>
 <!-- 直接用桌面 App 的样式表：颜色、字号、间距、按钮、抽屉都和现在一样。外壳（窗口栏、左侧图标栏、侧边栏顶部、输入框）是从现在的界面原样截下来的。 -->
 <link rel="stylesheet" href="../../../node-app/ui/theme.css">
 <style>
@@ -18,25 +18,33 @@
   [data-testid="history"] .resolved i { font-style: normal; font-size: 11.5px; color: var(--text-3); background: var(--fill); padding: 1px 6px; border-radius: 6px; }
   [data-testid="history"] .resolved .lead-time { margin-left: auto; }
 
-  /* v4：领航页就是聊天窗。等你的、在跟的收进中间一栏顶上的一行提醒条，点开才落下列表，盖在对话上。 */
-  .lead-strip { max-width: calc(var(--chat-width) + 64px); width: 100%; margin: 0 auto; padding: 10px 32px 10px; box-sizing: border-box; display: flex; gap: 8px; }
-  .lead-strip button { font: inherit; border: 0; cursor: pointer; }
-  .strip-wait { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px 0 6px; border-radius: 18px; background: var(--amber-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 55%, transparent); color: var(--text); text-align: left; }
-  .strip-wait .badge { flex: none; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 12px; background: var(--amber); color: var(--ink-text); font-weight: 800; display: flex; align-items: center; justify-content: center; }
-  .strip-wait .w { flex: none; color: var(--amber); font-weight: 700; }
-  .strip-wait .first { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .strip-wait .first small { color: var(--text-3); margin-right: 6px; }
-  .strip-wait.zero { background: var(--fill); box-shadow: none; padding-left: 14px; }
-  .strip-wait.zero .w { color: var(--text-3); font-weight: 400; }
-  .strip-follow { flex: none; display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 18px; background: var(--fill); color: var(--text-2); font-size: 13px; }
-  .lead-strip .chev { color: var(--text-3); transition: transform .15s; }
-  .lead-strip .open .chev { transform: rotate(180deg); }
-  .lead-drop { position: absolute; left: 0; right: 0; z-index: 18; background: rgba(0, 0, 0, .38); }
-  .lead-drop-box { max-width: calc(var(--chat-width) + 64px); margin: 0 auto; max-height: 72%; overflow-y: auto; padding: 4px 32px 14px; box-sizing: border-box; background: var(--canvas); border-radius: 0 0 16px 16px; box-shadow: var(--shadow-float); display: grid; gap: 8px; }
-  .lead-drop-box .lead-watch { padding: 0; max-width: none; }
-  .lead-drop-head { display: flex; align-items: baseline; gap: 8px; font-weight: 650; padding-top: 6px; }
-  .lead-drop-head small { color: var(--text-3); font-weight: 400; font-size: 12.5px; }
-  .lead-drop-head .x { margin-left: auto; border: 0; background: none; color: var(--text-3); font-size: 12.5px; cursor: pointer; }
+  /* v5：中间一栏只有和领航的对话，什么都不往上加。等你处理、正在跟的对话放进左侧栏最上面：等你处理琥珀色、显眼；正在跟的对话一行，点开才是列表。 */
+  .side-wait { margin: 2px 0 6px; padding: 10px 8px 8px; border-radius: 12px; background: var(--amber-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 45%, transparent); display: grid; gap: 6px; }
+  .side-wait-head { display: flex; align-items: center; gap: 6px; padding: 0 4px; color: var(--amber); font-size: 13px; font-weight: 700; }
+  .side-wait-head .n { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--amber); color: var(--ink-text); font-size: 12px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
+  .side-wait-head small { margin-left: auto; color: var(--text-3); font-weight: 400; font-size: 11.5px; }
+  .side-wait .lead-todo-card { grid-template-columns: minmax(0, 1fr); padding: 8px 10px; gap: 3px; }
+  .side-wait .lead-todo-card .q { font-size: 13px; line-height: 1.45; }
+  .side-wait .lead-todo-card .lean { font-size: 12px; line-height: 1.45; }
+  .side-wait .lead-todo-card .lean code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side-wait .lead-todo-card .acts { grid-column: 1; grid-row: auto; margin-top: 4px; flex-wrap: wrap; }
+  .side-wait .lead-todo-card .acts [data-testid="todo-open"] { margin-left: auto; }
+  .side-follow { width: 100%; display: flex; align-items: center; gap: 6px; padding: 8px 10px; border: 0; border-radius: 10px; background: var(--fill); color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+  .side-follow .t { font-weight: 650; flex: none; }
+  .side-follow .sum { flex: 1; min-width: 0; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side-follow .chev { color: var(--text-3); transition: transform .15s; }
+  .side-follow[aria-expanded="true"] .chev { transform: rotate(90deg); }
+  .side-follow-box { padding: 6px 2px 4px; display: grid; gap: 2px; }
+  .side-follow-box .filters { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 4px 4px; }
+  .side-follow-box .grp { display: flex; align-items: center; gap: 6px; padding: 6px 8px 2px; color: var(--text-3); font-size: 11.5px; font-weight: 600; }
+  .side-follow-row { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 0 6px; padding: 5px 8px; border-radius: 8px; font-size: 12.5px; }
+  .side-follow-row:hover { background: var(--hover); }
+  .side-follow-row .mark { display: flex; align-items: center; justify-content: center; height: 19px; }
+  .side-follow-row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side-follow-row .note { grid-column: 2; color: var(--text-3); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side-follow-row .note.waiting { color: var(--amber); }
+  .side-follow-row .btns { grid-column: 2; display: flex; gap: 4px; margin-top: 2px; }
+  .side-follow-row .btns .lead-ack { margin: 0; }
   .lead-todo-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; align-items: center; padding: 10px 14px; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line), inset 3px 0 0 var(--amber); }
   .lead-todo-card .who { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 12.5px; min-width: 0; }
   .lead-todo-card .who .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -54,6 +62,7 @@
   /* 抽屉里：「我知道了」从按钮排里拿出来，单独放在分隔线下面，说清只收起提醒。 */
   .lead-known { display: flex; align-items: center; gap: 10px; padding: 10px 0 0; margin-top: 10px; border-top: 1px dashed var(--line); color: var(--text-3); font-size: 12px; }
   .lead-known .lead-ack { margin: 0; }
+  .sidebar-scroll { padding-bottom: 56px; }
   .proto-toast { position: fixed; left: 50%; top: 60px; transform: translateX(-50%); background: var(--ink); color: var(--ink-text); padding: 8px 14px; border-radius: 10px; font-size: 13px; z-index: 50; box-shadow: var(--shadow-panel); }
   .proto-ctl { position: fixed; left: 100px; bottom: 12px; z-index: 60; display: flex; gap: 6px; font-size: 12px; }
   .proto-ctl a, .proto-ctl button { background: var(--surface); color: var(--text-2); border: 0; box-shadow: inset 0 0 0 1px var(--line-strong); border-radius: 8px; padding: 4px 10px; text-decoration: none; }
@@ -68,7 +77,6 @@
     <div class="lead-watch-host" id="host"></div>
     <div class="transcript" id="transcript"><div class="transcript-inner" id="inner"></div></div>
     <div class="composer-wrap" id="composer"></div>
-    <div class="lead-drop" id="drop" data-act="panel" data-id="" data-testid="drop" hidden></div>
     <div class="lead-mask" id="mask" hidden></div>
     <aside class="lead-drawer" id="drawer" hidden role="dialog" aria-label="卡片详情" tabindex="-1"></aside>
   </div></div></div></main></div>
@@ -79,49 +87,34 @@
 'use strict';
 const S = window.LeadScenario;
 let s = S.initial();
-// panel：顶部提醒条点开的是哪块（'wait' / 'follow' / ''）。
-const ui = { panel: '', only: '', folds: new Set(), drawer: null, toast: '', replyTo: '', text: '', scrollEnd: true };
+// follow：侧边栏里「正在跟的对话」展开没有。
+const ui = { follow: false, only: '', folds: new Set(), drawer: null, toast: '', replyTo: '', text: '', scrollEnd: true };
 const params = new URLSearchParams(location.search);
-if (params.get('open')) ui.panel = params.get('open');
+for (const key of (params.get('open') || '').split(',').filter(Boolean)) ui[key] = true;
 if (params.get('drawer')) ui.drawer = params.get('drawer');
 const esc = text => String(text).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const pd = projectId => `<span class="lead-pd" style="background:${S.colour(projectId)}"></span>`;
 const MODEL = `<button class="btn ghost small" title="领航用哪个模型判断"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v3M8 10.5v3M2.5 8h3M10.5 8h3M4.2 4.2l1.6 1.6M10.2 10.2l1.6 1.6M11.8 4.2l-1.6 1.6M5.8 10.2l-1.6 1.6"></path></svg>demo</button>`;
 
 function topbar() {
-  // 和现在一样，只是「等你 N」挪进中间一栏顶上的提醒条（同一个数不在一屏里写两遍）；账的按钮把对话滚到今天那条分隔线。
+  // 和现在一样；「等你 N」点开右侧抽屉，账的按钮把对话滚到今天那条分隔线。
+  const waits = S.waitingAsks(s);
   return `<div class="title">领航</div><div class="meta">在替你跟 ${S.followed(s)} 个对话<span class="lead-pill">只做决定，不干活</span></div><div class="spacer"></div>
+    <button class="lead-wait ${waits ? '' : 'zero'}" data-act="drawer" ${waits ? '' : 'disabled'}>${waits ? '等你 ' + waits : '没有等你的'}</button>
     <button class="lead-ledger" data-act="ledger" title="看今天的记录">今天替你办了 <b>${s.ledger.done}</b> 件 · 交给你 <b>${s.ledger.asked}</b> 件</button>
     ${MODEL}<button class="btn ghost small">规矩</button><span class="lead-switch">在跟<button class="switch on" role="switch" aria-checked="true"><span class="knob"></span></button></span>`;
 }
 function sidebar() {
-  // 侧边栏照现在的分组（等你回 / 在跑 / 今天），只是换成这个场景里的对话。
-  const row = (name, sub, dot) => `<button class="conv-row"><span class="conv-line"><span class="title">${esc(name)}</span>${dot ? `<span class="dot ${dot}"></span>` : ''}</span><span class="sub-line">${esc(sub)}</span></button>`;
-  const section = (key, label, rows) => rows.length ? `<section class="conv-section" data-section="${key}"><button class="conv-section-head ${key}" aria-expanded="true">${key === 'today' ? '' : '<span class="pip"></span>'}<span class="name">${label}</span><span class="count">${rows.length}</span></button><div class="conv-rows">${rows.join('')}</div></section>` : '';
-  const waiting = s.watching.filter(item => item.status === 'waiting').map(item => row(item.name, item.projectId, 'waiting'));
-  const run = s.watching.filter(item => item.status === 'running').map(item => row(item.name, item.projectId, 'busy'));
-  const rest = s.cards.filter(card => !s.watching.some(item => item.id === card.conversationId)).map(card => row(card.conversation, card.projectId, ''));
-  return section('waiting', '等你回', waiting) + section('running', '在跑', run) + section('today', '今天', rest);
+  // 侧边栏最上面是领航的提醒：等你处理（显眼）、正在跟的对话（一行）。原来的「等你回」「在跑」两组就是这两块，不再重复列；「今天」照旧。
+  const row = (name, sub) => `<button class="conv-row"><span class="conv-line"><span class="title">${esc(name)}</span></span><span class="sub-line">${esc(sub)}</span></button>`;
+  const rest = s.cards.filter(card => !s.watching.some(item => item.id === card.conversationId)).map(card => row(card.conversation, card.projectId));
+  return todo() + follow() + (rest.length ? `<section class="conv-section" data-section="today"><button class="conv-section-head today" aria-expanded="true"><span class="name">今天</span><span class="count">${rest.length}</span></button><div class="conv-rows">${rest.join('')}</div></section>` : '');
 }
-
 /** 卡上能直接按的回法，和手机同一套：批准卡「批准 / 拒绝」；有建议的「按建议办」；要你看一眼的只有「我去看」。 */
 function quick(c) {
   if (c.kind === 'recheck') return `<button class="btn small primary" data-act="look" data-id="${c.id}">我去看</button>`;
   if (c.kind === 'approval') return `<button class="btn small primary" data-act="answer" data-id="${c.id}" data-answer="${esc(c.options[0])}" data-testid="quick-answer">${esc(c.options[0])}</button><button class="btn small" data-act="answer" data-id="${c.id}" data-answer="${esc(c.options[1])}">${esc(c.options[1])}</button>`;
   return `<button class="btn small primary" data-act="answer" data-id="${c.id}" data-answer="${esc(c.lean || c.options[0])}" data-testid="quick-answer">${c.lean ? '按建议办' : esc(c.options[0])}</button>`;
-}
-/** 顶部提醒条：一行。左边等你处理（琥珀底、实心数字、最早那件要你定什么），右边在跟（几个在跑）。点开才落下列表。 */
-function strip() {
-  // 数照现在桌面顶栏「等你 N」的口径：max(waiting, 等你的卡片)（lead.js renderBar）。
-  const list = S.waitingCards(s), n = Math.max(S.waitingConversations(s), S.waitingAsks(s)), shelved = S.dismissedCards(s).length;
-  return `<div class="lead-strip">
-    <button class="strip-wait ${list.length ? '' : 'zero'} ${ui.panel === 'wait' ? 'open' : ''}" data-act="panel" data-id="wait" data-testid="todo-head">
-      ${list.length ? `<span class="badge" data-testid="todo-count">${n}</span><span class="w">等你处理</span><span class="first"><small>最早</small>${esc(list[0].conversation)}：${esc(list[0].title)}</span>`
-        : `<span class="w" data-testid="todo-count">${shelved ? '没有等你的 · 已收起 ' + shelved + ' 件' : '没有等你的'}</span><span class="first"></span>`}
-      <span class="chev">⌄</span></button>
-    <button class="strip-follow ${ui.panel === 'follow' ? 'open' : ''}" data-act="panel" data-id="follow" data-testid="follow-head">
-      ${S.running(s) ? '<span class="spinner"></span>' : ''}<span data-testid="follow-running">在跟 ${S.followed(s)} · ${S.running(s)} 在跑</span><span class="chev">⌄</span></button>
-  </div>`;
 }
 function todo() {
   const list = S.waitingCards(s), shelved = S.dismissedCards(s);
@@ -130,41 +123,32 @@ function todo() {
       <div class="q">${esc(c.title)}</div>${c.kind === 'approval' && c.asked !== c.title ? `<div class="lean"><code>${esc(c.asked)}</code></div>` : ''}
       ${c.lean ? `<div class="lean"><b>建议</b>${esc(c.lean)}</div>` : ''}
       <div class="acts">${quick(c)}<button class="btn ghost small" data-act="drawer" data-id="${c.id}" data-testid="todo-open">其他回法 ›</button></div></div>`;
-  return `<div style="display:grid;gap:8px" data-testid="todo">
-    <div class="lead-drop-head">等你处理 ${list.length} 件<small>按到达先后</small><button class="x" data-act="panel" data-id="">收起 ⌃</button></div>
+  // 数照现在桌面顶栏「等你 N」的口径：max(waiting, 等你的卡片)（lead.js renderBar）。
+  const n = Math.max(S.waitingConversations(s), S.waitingAsks(s));
+  return `<div class="side-wait" data-testid="todo">
+    <div class="side-wait-head" data-testid="todo-head">等你处理 <span class="n" data-testid="todo-count">${n}</span><small>按到达先后</small></div>
     ${list.length ? list.map(card).join('') : `<div class="lead-todo-empty" data-testid="todo-empty">✓ 现在没有要你定的事</div>`}
     ${shelved.length ? `<button class="lead-todo-shelved" data-act="drawer" data-id="${shelved[0].id}" data-testid="shelved"><b>已收起 ${shelved.length} 件</b>，还没处理 · 点开还能回它 ›</button>` : ''}
   </div>`;
 }
 function follow() {
-  const list = s.watching, projects = S.projects(s);
+  const projects = S.projects(s);
   if (ui.only && !projects.includes(ui.only)) ui.only = '';
   const waits = projectId => S.waitingCards(s).filter(card => !projectId || card.projectId === projectId).length;
   const chip = (projectId, label) => `<button class="lead-filter ${ui.only === projectId ? 'on' : ''}" data-act="only" data-id="${projectId}">${projectId ? pd(projectId) : ''}${esc(label)}${waits(projectId) ? `<b>${waits(projectId)}</b>` : ''}</button>`;
   const mark = item => item.status === 'running' ? '<span class="spinner"></span>' : `<span class="dot ${item.status}"></span>`;
   const rows = projects.filter(id => !ui.only || id === ui.only).map(projectId => {
-    const group = list.filter(item => item.projectId === projectId);
-    return `<div class="group">${pd(projectId)}${esc(projectId)}<small>${group.length} 个对话</small></div>` + group.map(item => `<div class="lead-watch-row" data-testid="follow-row">
-      <button class="item"><span class="mark">${mark(item)}</span><span class="name">${esc(item.name)}</span><span class="state ${item.status}">${esc(item.note)}</span><span class="when">${item.at}</span></button>
-      <button class="lead-ack lead-only-btn">只看它</button>
-      ${item.turn ? `<button class="lead-ack lead-stop" data-act="stop" data-id="${item.id}">停下</button>` : ''}
-      ${item.reminder ? `<button class="lead-ack" title="收起这一条；它再有新动静会回来" data-act="dismissRow" data-id="${item.id}">我知道了</button>` : ''}</div>`).join('');
+    const group = s.watching.filter(item => item.projectId === projectId);
+    return `<div class="grp">${pd(projectId)}${esc(projectId)} · ${group.length}</div>` + group.map(item => `<div class="side-follow-row" data-testid="follow-row">
+      <span class="mark">${mark(item)}</span><span class="name">${esc(item.name)}</span>
+      <span class="note ${item.status}">${esc(item.note || '在跑')} · ${item.at}</span>
+      <span class="btns"><button class="lead-ack">只看它</button>${item.turn ? `<button class="lead-ack lead-stop" data-act="stop" data-id="${item.id}">停下</button>` : ''}${item.reminder ? `<button class="lead-ack" title="收起这一条；它再有新动静会回来" data-act="dismissRow" data-id="${item.id}">我知道了</button>` : ''}</span></div>`).join('');
   }).join('');
-  return `<div class="lead-drop-head">正在跟的对话<small data-testid="follow-sum">${S.followSum(s)}</small><button class="x" data-act="panel" data-id="">收起 ⌃</button></div>
-  <div class="lead-watch" data-testid="follow"><div class="box">
-    ${projects.length > 1 ? `<div class="head"><span class="filters">${chip('', '全部')}${projects.map(id => chip(id, id)).join('')}</span></div>` : ''}
-    <div class="rows">${rows || '<div class="rest">现在没有在跑或等你的对话，有动静我会接。</div>'}</div>
-  </div></div>`;
-}
-function drop() {
-  const box = document.getElementById('drop');
-  if (ui.panel === 'wait' && !S.waitingCards(s).length && !S.dismissedCards(s).length) ui.panel = '';
-  if (!ui.panel) { box.hidden = true; box.innerHTML = ''; return; }
-  const host = document.getElementById('host'), composer = document.getElementById('composer');
-  box.hidden = false;
-  box.style.top = (host.offsetTop + host.offsetHeight) + 'px';
-  box.style.bottom = composer.offsetHeight + 'px';
-  box.innerHTML = `<div class="lead-drop-box" data-stop>${ui.panel === 'wait' ? todo() : follow()}</div>`;
+  // 一行：标题 + 数；点开才是项目筛选和按项目分组的对话（停下、我知道了照现在）。
+  return `<div data-testid="follow"><button class="side-follow" data-act="follow" aria-expanded="${ui.follow}" data-testid="follow-head">
+      ${S.running(s) ? '<span class="spinner"></span>' : ''}<span class="t">正在跟的对话</span><span class="sum" data-testid="follow-sum">${S.followSum(s)}</span><span class="chev">›</span></button>
+    ${ui.follow ? `<div class="side-follow-box">${projects.length > 1 ? `<div class="filters">${chip('', '全部')}${projects.map(id => chip(id, id)).join('')}</div>` : ''}
+      ${rows || '<div class="sidebar-empty">现在没有在跑或等你的对话，有动静我会接。</div>'}</div>` : ''}</div>`;
 }
 function threadRow(item, index) {
   if (item.type === 'start') return `<div class="start"><b>${pd(item.projectId)}${esc(item.conversation)}</b><p>${esc(item.text)}</p></div>`;
@@ -230,7 +214,7 @@ function render() {
   const badge = document.querySelector('.rail-btn.lead .rail-count');
   if (badge) badge.textContent = S.waitingAsks(s) || '';
   document.getElementById('side').innerHTML = sidebar();
-  document.getElementById('host').innerHTML = strip();
+  document.getElementById('host').innerHTML = '';
   document.getElementById('inner').innerHTML = today();
   document.getElementById('composer').innerHTML = composer();
   const input = document.getElementById('input');
@@ -238,7 +222,6 @@ function render() {
   input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); document.querySelector('[data-act="say"], [data-act="sendReply"]')?.click(); } });
   if (ui.focus) { input.focus(); ui.focus = false; }
   if (ui.scrollEnd) { const box = document.getElementById('transcript'); box.scrollTop = box.scrollHeight; ui.scrollEnd = false; }
-  drop();
   drawer();
   document.querySelector('.proto-toast')?.remove();
   if (ui.toast) {
@@ -249,14 +232,13 @@ function render() {
 
 document.addEventListener('click', event => {
   const target = event.target.closest('[data-act]');
-  if (target?.dataset.act === 'panel' && target.id === 'drop' && event.target.closest('[data-stop]')) return;
   if (!target) { if (event.target.id === 'mask') { ui.drawer = null; render(); } return; }
   const id = target.dataset.id;
   const take = () => { if (s.toast) { ui.toast = s.toast; s.toast = ''; } };
   switch (target.dataset.act) {
     case 'drawer': ui.drawer = id || S.waitingCards(s)[0]?.id || null; break;
     case 'close': ui.drawer = null; break;
-    case 'panel': ui.panel = id && ui.panel !== id ? id : ''; break;
+    case 'follow': ui.follow = !ui.follow; break;
     case 'ledger': document.getElementById('today').scrollIntoView({ block: 'start' }); return;
     case 'only': event.stopPropagation(); ui.only = id; break;
     case 'fold': ui.folds.has(id) ? ui.folds.delete(id) : ui.folds.add(id); break;
@@ -273,10 +255,10 @@ document.addEventListener('click', event => {
   }
   render();
 });
-document.addEventListener('keydown', event => { if (event.key !== 'Escape') return; if (ui.drawer) ui.drawer = null; else if (ui.panel) ui.panel = ''; else return; render(); });
+document.addEventListener('keydown', event => { if (event.key !== 'Escape') return; if (!ui.drawer) return; ui.drawer = null; render(); });
 document.getElementById('many').addEventListener('click', () => { if (S.waitingCards(s).length < 8) S.addMany(s); render(); });
 if (params.get('many')) S.addMany(s);
-document.getElementById('reset').addEventListener('click', () => { s = S.initial(); Object.assign(ui, { panel: '', only: '', drawer: null, toast: '', replyTo: '', text: '', scrollEnd: true }); ui.folds.clear(); render(); });
+document.getElementById('reset').addEventListener('click', () => { s = S.initial(); Object.assign(ui, { follow: false, only: '', drawer: null, toast: '', replyTo: '', text: '', scrollEnd: true }); ui.folds.clear(); render(); });
 render();
 </script>
 </body>
