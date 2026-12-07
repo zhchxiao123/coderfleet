@@ -122,11 +122,11 @@ await say('coderfleet', ['请帮我梳理一下服务启动流程', '请修改�
 }
 // 定时: one that has run (its conversation carries the clock), a weekly job, and one turned off.
 {
-  const daily = (await env.post('schedules', { projectId: 'coderfleet', prompt: '看看昨天的提交有没有问题，有就列出来', rule: { kind: 'daily', time: '09:00' } })).body;
+  const daily = (await env.post('schedules', { projectId: 'coderfleet', prompt: '看看昨天的提交有没有问题，有就列出来', rule: { kind: 'daily', time: '09:00' }, confirmed: true })).body;
   const run = (await env.post('schedules/' + daily.id + '/run')).body;
   await until(() => lastTurn(env, run.conversationId), turn => turn.status === 'done', 'scheduled run');
-  await env.post('schedules', { projectId: 'reminis-app', prompt: '升级依赖，测试都过了再交给我', rule: { kind: 'weekly', days: [1], time: '10:00' }, job: true });
-  const off = (await env.post('schedules', { projectId: 'coderfleet', prompt: '跑一遍测试，失败了告诉我原因', rule: { kind: 'every', hours: 6 } })).body;
+  await env.post('schedules', { projectId: 'reminis-app', prompt: '升级依赖，测试都过了再交给我', rule: { kind: 'weekly', days: [1], time: '10:00' }, job: true, confirmed: true });
+  const off = (await env.post('schedules', { projectId: 'coderfleet', prompt: '跑一遍测试，失败了告诉我原因', rule: { kind: 'every', hours: 6 }, confirmed: true })).body;
   await env.put('schedules/' + off.id, { enabled: false });
 }
 await say('coderfleet', ['请运行检查并修复'], 'claude-work');

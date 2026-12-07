@@ -38,6 +38,10 @@ class FakeBackend {
     {'id': 'agy-lab', 'name': 'agy-lab', 'type': 'antigravity', 'typeLabel': 'Antigravity CLI', 'state': 'missing', 'chat': true, 'active': true},
   ];
   final conversations = <Map<String, dynamic>>[];
+  /// 定时, as GET schedules lists them (the summary lines are made up here; the real ones come from the backend).
+  final schedules = <Map<String, dynamic>>[];
+  /// 定时 whose latest run by the clock did not start, as the conversation feed lists them.
+  final scheduleFailures = <Map<String, dynamic>>[];
   final turns = <String, List<Map<String, dynamic>>>{};
   final followUps = <String, List<Map<String, dynamic>>>{};
   final uploads = <String, String>{};
@@ -185,6 +189,22 @@ class FakeBackend {
     return _json({'etag': etag, 'unchanged': true});
   }
 
+  /// A 定时's run by the clock did not start: the feed lists it from its next answer.
+  void failSchedule(Map<String, dynamic> failure) { scheduleFailures.add(failure); _touch(); }
+
+  static const _scope = [('projectId', '项目'), ('account', '账号'), ('prompt', '要做的事'), ('job', '在独立分支上做'), ('merge', '领航自己合并')];
+  Map<String, dynamic> _scheduleLabel(Object? rule) {
+    final value = rule is Map ? rule : const {};
+    final label = switch (value['kind']) { 'every' => '每隔 ${value['hours']} 小时', 'weekly' => '每周 ${value['time']}', _ => '每天 ${value['time']}' };
+    return {'label': label, 'nextAt': currentTime().add(const Duration(hours: 3)).toUtc().toIso8601String()};
+  }
+  List<String> _scheduleSummary(Map<String, dynamic> item) => [
+        '什么时候：${_scheduleLabel(item['rule'])['label']}', '要做的事：${(item['prompt'] as String?)?.isNotEmpty == true ? item['prompt'] : '（还没写）'}',
+        '在哪做：项目 ${item['projectId']}，账号 ${(item['account'] as String?)?.isNotEmpty == true ? item['account'] : '${projects.firstWhere((entry) => entry['id'] == item['projectId'])['type']}-a'}',
+        item['job'] == true ? (item['merge'] == true ? '合并：领航可以自己收下并合并' : '合并：领航不自己合并，每次都等你定') : '合并：没有合并这一步',
+        '到点就开一个新对话，反复触发，直到关掉或删除',
+      ];
+
   http.Response _json(Object? value, [int status = 200]) => http.Response.bytes(utf8.encode(jsonEncode(value)), status, headers: {'content-type': 'application/json'});
 
   late final http.Client client = MockClient((request) async {
@@ -229,7 +249,45 @@ class FakeBackend {
         final ordered = says
             ? [for (final turn in ['you', 'ai', '']) ...found.where((item) => (item['turn'] ?? '') == turn)]
             : [...found.where((item) => item['attention'] == true), ...found.where((item) => item['attention'] != true)];
-        return _json({'etag': etag, 'conversations': ordered.take(limit).toList(), 'total': found.length});
+        return _json({'etag': etag, 'conversations': ordered.take(limit).toList(), 'total': found.length, 'scheduleFailures': scheduleFailures});
+      case ('GET', ['schedules']):
+        return _json(schedules);
+      case ('GET', ['schedules', final id]):
+        final item = schedules.where((entry) => entry['id'] == id).firstOrNull;
+        return item == null ? _json({'error': '这个定时不存在'}, 404) : _json({...item, 'runs': [...(item['runs'] as List? ?? const [])].reversed.toList()});
+      case ('POST', ['schedules', 'preview']):
+        final before = schedules.where((entry) => entry['id'] == body['id']).firstOrNull;
+        final next = {...?before, for (final entry in body.entries) if (entry.key != 'id') entry.key: entry.value};
+        final changes = before == null ? <String>[] : [for (final (key, word) in _scope) if ('${next[key]}' != '${before[key]}') word];
+        return _json({..._scheduleLabel(next['rule']), 'summary': _scheduleSummary(next), 'changes': changes, 'confirm': before == null || changes.isNotEmpty});
+      case ('POST', ['schedules']):
+        if (body['confirmed'] != true) return _json({'error': '新建定时要先看过它做什么、能做什么，再确认'}, 409);
+        final project = projects.firstWhere((entry) => entry['id'] == body['projectId']);
+        final item = <String, dynamic>{'id': 's${_id()}', 'projectId': body['projectId'], 'account': (body['account'] as String?)?.isNotEmpty == true ? body['account'] : '${project['type']}-a',
+          'prompt': body['prompt'], 'rule': body['rule'], 'job': body['job'] == true, 'merge': body['job'] == true && body['merge'] == true, 'enabled': true, 'busy': false,
+          'nextAt': currentTime().add(const Duration(hours: 3)).toUtc().toIso8601String(), 'last': null, 'runs': <Map<String, dynamic>>[]};
+        item.addAll({..._scheduleLabel(item['rule']), 'summary': _scheduleSummary(item)});
+        schedules.add(item);
+        return _json(item, 201);
+      case ('PUT', ['schedules', final id]):
+        final item = schedules.where((entry) => entry['id'] == id).firstOrNull;
+        if (item == null) return _json({'error': '这个定时不存在'}, 404);
+        final changes = [for (final (key, word) in _scope) if (body.containsKey(key) && '${body[key]}' != '${item[key]}') word];
+        if (changes.isNotEmpty && body['confirmed'] != true) return _json({'error': '改了${changes.join('、')}，要先看过再确认'}, 409);
+        for (final entry in body.entries) { if (entry.key != 'confirmed') item[entry.key] = entry.value; }
+        item.addAll({..._scheduleLabel(item['rule']), 'summary': _scheduleSummary(item)});
+        return _json(item);
+      case ('DELETE', ['schedules', final id]):
+        schedules.removeWhere((entry) => entry['id'] == id);
+        return _json({'removed': true});
+      case ('POST', ['schedules', final id, 'run']):
+        final item = schedules.firstWhere((entry) => entry['id'] == id);
+        final opened = conversation(item['projectId'] as String, item['prompt'] as String)..['schedule'] = item['label'];
+        final run = {'at': currentTime().toUtc().toIso8601String(), 'result': 'started', 'manual': true, 'conversationId': opened['id'], 'name': opened['name'],
+          'outcome': {'text': '在做', 'tone': '', 'dot': 'busy', 'link': true}};
+        (item['runs'] as List).add(run);
+        item['last'] = run;
+        return _json({'conversationId': opened['id'], 'schedule': item});
       case ('POST', ['conversations']):
         return _json(conversation(body['projectId'] as String, '新对话', status: '')..addAll({'account': ?body['account']}), 201);
       case ('PUT', ['conversations', final id]):

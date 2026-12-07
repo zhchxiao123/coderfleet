@@ -48,6 +48,35 @@ void main() {
     expect((event.title, event.body), ('name a', 'web · 失败了'));
   });
 
+  test('a 定时 run that did not start is an event once, named by its rule, with what it was and why', () {
+    final failure = ScheduleFailure(id: 's1', at: '2026-12-06T04:00:00.000Z', projectId: 'web', label: '每天 12:00', prompt: '审查 PR', note: '容器没有启动起来');
+    final event = scheduleEvents([], [failure]).single;
+    expect((event.kind, event.title, event.body, event.payload), (ConversationEventKind.schedule, '定时没开始：每天 12:00', '审查 PR · 容器没有启动起来', 'schedule:s1'));
+    expect(scheduleEvents([failure], [failure]), isEmpty);
+    expect(scheduleEvents([failure], [ScheduleFailure(id: 's1', at: '2026-12-07T04:00:00.000Z', projectId: 'web', label: '', prompt: '', note: '')]), hasLength(1));
+  });
+
+  testWidgets('in the background a 定时 that did not start notifies; tapping it opens 定时', (tester) async {
+    final backend = FakeBackend()..seedDemo();
+    final notifier = FakeNotifier();
+    await pumpApp(tester, backend, notifier: notifier);
+    await lifecycle(tester, background);
+    await settle(tester, 3);
+    backend.failSchedule({'id': 's1', 'at': '2026-12-06T04:00:00.000Z', 'projectId': 'coderfleet', 'label': '每天 12:00', 'prompt': '审查 PR', 'note': '容器没有启动起来'});
+    await settle(tester);
+    expect(notifier.shown.map((event) => event.title), ['定时没开始：每天 12:00']);
+    // The same failure on the next answers: not again.
+    backend.addTurn(backend.conversations.first['id'] as String, {'prompt': 'x', 'status': 'running'});
+    await settle(tester);
+    expect(notifier.shown, hasLength(1));
+    await lifecycle(tester, foreground);
+    notifier.tap('schedule:s1');
+    await settle(tester);
+    expect(find.text('定时'), findsWidgets);
+    expect(find.text('还没有定时'), findsOneWidget);
+    await teardown(tester);
+  });
+
   testWidgets('in the background a finished turn notifies; tapping it opens the conversation', (tester) async {
     final backend = FakeBackend()..seedDemo();
     final notifier = FakeNotifier();

@@ -6,7 +6,7 @@
 //   version          print the backend version
 //   job list | show <conversation> | accept|discard <conversation> | start <project> <prompt> | continue <conversation> <prompt>
 //                    在独立分支上做: branch work of the running service (config: --config <path>)
-//   schedule list | show <id> | add <project> <rule> <prompt> [--job] | edit <id> … | on|off|run|remove <id>
+//   schedule list | show <id> | add <project> <rule> <prompt> [--job] [--merge] [--account <name>] | edit <id> … | on|off|run|remove <id>  (--yes confirms)
 //                    定时: things the service starts by itself (rule: daily HH:MM | weekly 1,3 HH:MM | every <hours>)
 //   containers list | start|stop|restart [project]
 //                    容器: all containers at once, or one project's (stop keeps them; the relay stops with all)
@@ -105,8 +105,8 @@ async function jobCommand(verb: string | undefined, args: string[]): Promise<voi
   } else throw new Error('Usage: coderfleet-backend job list | show <conversation> | accept|discard <conversation> | start <project> <prompt> | continue <conversation> <prompt> [--config config.json]');
 }
 
-interface RunView { at: string; result: string; conversationId?: string; note?: string; manual?: boolean; gone?: boolean; name?: string; status?: string; error?: string; job?: string }
-interface ScheduleView { id: string; projectId: string; prompt: string; label: string; job: boolean; enabled: boolean; nextAt: string; busy: boolean; last: RunView | null; runs?: RunView[] }
+interface RunView { at: string; result: string; conversationId?: string; note?: string; manual?: boolean; gone?: boolean; name?: string; status?: string; error?: string; job?: string; outcome?: { text: string } }
+interface ScheduleView { id: string; projectId: string; account: string; prompt: string; label: string; job: boolean; merge: boolean; enabled: boolean; nextAt: string; busy: boolean; last: RunView | null; runs?: RunView[]; summary: string[] }
 
 /** The workspace's time zone, as the backend reports it: the command line shows times in it, like the Apps. */
 let zone = 'UTC';
@@ -122,25 +122,31 @@ async function workspaceZone(): Promise<string> {
 }
 const stamp = (iso: string): string => shortZonedTime(new Date(iso), zone);
 function scheduleLine(item: ScheduleView): string {
-  return [item.id, item.enabled ? '开' : '关', item.projectId, item.label + (item.job ? ' · 独立分支' : ''), item.enabled ? '下次 ' + stamp(item.nextAt) : '已停用',
+  return [item.id, item.enabled ? '开' : '关', item.projectId + (item.account ? ' · ' + item.account : ''), item.label + (item.job ? ' · 独立分支' + (item.merge ? ' · 领航可合并' : '') : ''), item.enabled ? '下次 ' + stamp(item.nextAt) : '已停用',
     item.prompt.replace(/\s+/g, ' ').slice(0, 60)].join('  ');
 }
-/** What became of a run, in the words the App uses. */
+/** What became of a run, in the words both Apps use (the backend's `outcome`). */
 function runText(run: RunView): string {
-  if (run.result === 'skipped') return '跳过：上次还在做';
-  if (run.result === 'missed') return '错过';
-  if (run.result === 'starting') return '正在开始';
-  if (run.result === 'failed') return '没开始：' + (run.note ?? '');
-  if (run.gone) return '对话已删除';
-  const state = run.job ? JOB_STATES[run.job] ?? run.job
-    : run.status === 'done' ? '做完了' : run.status === 'failed' ? '失败' + (run.error ? '：' + run.error : '') : run.status === 'cancelled' ? '已停止' : '在做';
-  return state + '  ' + run.conversationId + '  ' + (run.name ?? '');
+  const said = run.outcome?.text ?? run.result;
+  return run.conversationId && !run.gone ? said + (run.error ? '：' + run.error : '') + '  ' + run.conversationId + '  ' + (run.name ?? '') : said;
+}
+/** Without --yes: what would be confirmed is printed and nothing changes (the Apps' 确认并保存). */
+async function confirmed(args: string[], preview: Record<string, unknown>, what: string): Promise<boolean> {
+  if (args.includes('--yes')) return true;
+  const plan = await call<{ summary?: string[]; confirm?: boolean }>('POST', 'schedules/preview', preview);
+  if (plan.confirm === false) return true;
+  console.log(what + '：\n' + (plan.summary ?? []).map(line => '  ' + line).join('\n') + '\n看过没问题，加上 --yes 再执行一次。');
+  return false;
 }
 
-const SCHEDULE_USAGE = 'Usage: coderfleet-backend schedule list | show <id> | add <project> <rule> <prompt> [--job] | edit <id> rule <rule> | edit <id> prompt <prompt>'
-  + ' | edit <id> job on|off | edit <id> project <project> | on|off|run|remove <id> [--config config.json]\n  rule: daily HH:MM | weekly 1,3 HH:MM (1 = 周一 … 7 = 周日) | every <小时数>';
+const SCHEDULE_USAGE = 'Usage: coderfleet-backend schedule list | show <id> | add <project> <rule> <prompt> [--job] [--merge] [--account <name>] | edit <id> rule <rule> | edit <id> prompt <prompt>'
+  + ' | edit <id> job on|off | edit <id> merge on|off | edit <id> project <project> | edit <id> account <name> | on|off|run|remove <id> [--yes] [--config config.json]'
+  + '\n  rule: daily HH:MM | weekly 1,3 HH:MM (1 = 周一 … 7 = 周日) | every <小时数>\n  新建、删除、改项目/账号/要做的事/独立分支/合并：先打印要确认的内容，加 --yes 才执行';
 
-async function scheduleCommand(verb: string | undefined, args: string[]): Promise<void> {
+async function scheduleCommand(verb: string | undefined, all: string[]): Promise<void> {
+  const accountAt = all.indexOf('--account');
+  const account = accountAt >= 0 ? all[accountAt + 1] : undefined;
+  const args = all.filter((word, index) => word !== '--yes' && index !== accountAt && (accountAt < 0 || index !== accountAt + 1));
   const [id, field, ...rest] = args;
   if (verb && ['list', 'show', 'add', 'edit', 'on', 'off'].includes(verb)) zone = await workspaceZone();
   if (verb === 'list') {
@@ -149,24 +155,33 @@ async function scheduleCommand(verb: string | undefined, args: string[]): Promis
   } else if (verb === 'show' && id) {
     const item = await call<ScheduleView>('GET', 'schedules/' + id);
     console.log(scheduleLine(item));
-    console.log(item.prompt);
+    console.log(item.summary.map(line => '  ' + line).join('\n'));
     console.log(item.runs?.length ? item.runs.map(run => '  ' + stamp(run.at) + (run.manual ? ' 手动' : '') + '  ' + runText(run)).join('\n') : '还没有跑过');
   } else if (verb === 'add' && id) {
-    const words = args.slice(1).filter(word => word !== '--job');
+    const words = args.slice(1).filter(word => word !== '--job' && word !== '--merge');
     const { rule, used } = ruleFromWords(words);
     const prompt = words.slice(used).join(' ');
     if (!prompt) throw new Error(SCHEDULE_USAGE);
-    console.log(scheduleLine(await call<ScheduleView>('POST', 'schedules', { projectId: id, rule, prompt, job: args.includes('--job') })));
+    const input = { projectId: id, rule, prompt, job: args.includes('--job'), merge: args.includes('--merge'), ...(account ? { account } : {}) };
+    if (!await confirmed(all, input, '要新建这个定时')) return;
+    console.log(scheduleLine(await call<ScheduleView>('POST', 'schedules', { ...input, confirmed: true })));
   } else if (verb === 'edit' && id && field && rest.length) {
     const change = field === 'rule' ? { rule: ruleFromWords(rest).rule } : field === 'prompt' ? { prompt: rest.join(' ') }
-      : field === 'job' && (rest[0] === 'on' || rest[0] === 'off') ? { job: rest[0] === 'on' } : field === 'project' ? { projectId: rest[0] } : undefined;
+      : (field === 'job' || field === 'merge') && (rest[0] === 'on' || rest[0] === 'off') ? { [field]: rest[0] === 'on' }
+        : field === 'project' ? { projectId: rest[0] } : field === 'account' ? { account: rest[0] } : undefined;
     if (!change) throw new Error(SCHEDULE_USAGE);
-    console.log(scheduleLine(await call<ScheduleView>('PUT', 'schedules/' + id, change)));
+    if (!await confirmed(all, { id, ...change }, '要这样改这个定时')) return;
+    console.log(scheduleLine(await call<ScheduleView>('PUT', 'schedules/' + id, { ...change, confirmed: true })));
   } else if ((verb === 'on' || verb === 'off') && id) {
     console.log(scheduleLine(await call<ScheduleView>('PUT', 'schedules/' + id, { enabled: verb === 'on' })));
   } else if (verb === 'run' && id) {
     console.log((await call<{ conversationId: string }>('POST', 'schedules/' + id + '/run', {})).conversationId);
   } else if (verb === 'remove' && id) {
+    if (!all.includes('--yes')) {
+      const item = await call<ScheduleView>('GET', 'schedules/' + id);
+      console.log('要删除这个定时（它开过的对话都保留）：\n' + item.summary.map(line => '  ' + line).join('\n') + '\n确定的话加上 --yes 再执行一次。');
+      return;
+    }
     await call('DELETE', 'schedules/' + id);
     console.log('已删除 ' + id);
   } else throw new Error(SCHEDULE_USAGE);

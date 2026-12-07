@@ -11,7 +11,7 @@ import { ACCOUNT_TYPES, accountType } from './accounts.js';
 import {
   addAccount, addProject, envKeys, migrateSystemModel, modelFor, readModels, removeModel, saveModel, setModelUse, MODEL_USES, SECRET_PLACEHOLDER, type ModelUse, initWorkspace, readDispatch, readSettings, readWorkspace, writeDispatch, loadConfig, workspaceTimeZone, removeAccount, setProjectActive, updateEnv, writeSettings, WorkspaceError, type Account, type WorkspaceProject, projectAs, setProjectAccounts, readProjectEnv, writeProjectEnv, projectHelperAccess, projectMountSpecs, setProjectHelper, setProjectMounts, defaultProjectImage, projectImage, readProjectDockerfile, setProjectImage, writeProjectDockerfile,
 } from './conf.js';
-import { systemTimeZone } from './timezone.js';
+import { shortZonedTime, systemTimeZone } from './timezone.js';
 import { projectMounts } from './compose.js';
 import { assertContainer, codexModels, containerPath, models, shellText } from './docker.js';
 import { Devices, FailedAuth, type Device, type DeviceAccess } from './devices.js';
@@ -19,11 +19,11 @@ import { FollowUps, type FollowUp } from './follow-ups.js';
 import { acceptPrompt, closedNote, JobError, jobStand, Jobs, open as jobOpen, preamble, reviewPrompt, reviewReasons, reviewVerdict, subagentReview, type Job } from './jobs.js';
 import { ForkError, forkOf, transcript } from './fork.js';
 import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './helper-host.js';
-import { Lead, LeadError, LEAD_UPLOADS, leadUploads } from './lead.js';
+import { Lead, LeadError, LEAD_UPLOADS, leadUploads, type ScheduleChange } from './lead.js';
 import { trackerSetUp } from './flows.js';
 import { Lifecycle, type Operation } from './lifecycle.js';
 import { planProject, type CreateMode, type ProjectPlan } from './project-create.js';
-import { label as ruleLabel, nextAfter, parseRule, ScheduleError, Schedules, type Run, type Schedule } from './schedules.js';
+import { label as ruleLabel, nextAfter, parseRule, runOutcome, ScheduleError, Schedules, scopeChanges, summary as scheduleSummary, withPatch, type Run, type Schedule, type SchedulePatch } from './schedules.js';
 import { connectLink, ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
 import { SEARCH_PAGE, SearchError, SearchIndex, searchWords, titleMatches } from './search.js';
@@ -178,6 +178,9 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   // 领航: its thread, the user's words and answers to it, and who keeps a conversation. Its switch stays on the computer; its model is picked on either.
   ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|amend\/[\w-]+)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
   ['PUT', /^lead\/model$/],
+  // 定时: the phone shows, confirms and manages them as the App does (the same checks: what a 定时 does or may do changes only when confirmed).
+  ['GET', /^schedules$/], ['GET', /^schedules\/[\w-]+$/], ['POST', /^schedules(\/preview)?$/], ['PUT', /^schedules\/[\w-]+$/], ['DELETE', /^schedules\/[\w-]+$/],
+  ['POST', /^schedules\/[\w-]+\/run$/],
 ];
 /** Adding and revoking devices and the addresses they use: on the computer itself only, so a token that got out cannot make itself a successor. */
 const OWNER_ROUTES: readonly [string, RegExp][] = [['POST', /^devices$/], ['DELETE', /^devices\/[\w-]+$/], ['GET', /^mobile$/], ['PUT', /^mobile$/]];
@@ -873,11 +876,27 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         })();
       },
     },
+    // 定时: the same checks and steps as the Apps' 定时 pages; what 领航 proposes to change is done on the user's 确认 only.
+    schedules: {
+      list: () => schedules.list().map(item => {
+        const view = scheduleView(item);
+        const last = view.last as { at: string; outcome: { text: string } } | null;
+        return '- ' + item.id + '【' + item.projectId + ' · ' + (item.account || '账号没指定') + '】' + ruleLabel(item.rule) + (item.enabled ? '，下次 ' + shortZonedTime(new Date(item.nextAt), timeZone()) : '，已关')
+          + (item.job ? '，独立分支' + (item.merge ? '，可以自己合并' : '，不自己合并') : '') + '：' + item.prompt.slice(0, 200) + (last ? '（最近一次：' + last.outcome.text + '）' : '（还没跑过）');
+      }),
+      plan: change => planSchedule(change),
+      apply: change => applySchedule(change),
+      run: async id => (await runScheduleNow(id)).conversationId,
+    },
     llm: () => systemLLM(workspace, 'lead'),
     models: () => ({ names: readModels(workspace).map(item => item.name), chosen: modelFor(workspace, 'lead').chosen }),
     conversations: () => {
       const latest = new Map<string, { id: string; finishedAt: string }>();
-      return conversationList(false, latest, true).map(item => ({ id: item.id, projectId: item.projectId, name: item.name, status: item.status, attention: item.attention, job: item.job, account: item.account, last: latest.get(item.id), ...(item.schedule ? { scheduled: true } : {}) }));
+      // A schedule's run may be taken in by 领航 itself only when that schedule (still there) says so.
+      const sources = schedules.sources();
+      const merging = new Set(schedules.list().filter(item => item.merge).map(item => item.id));
+      const scheduleMerges = (id: string): boolean => merging.has(sources[id] ?? '');
+      return conversationList(false, latest, true).map(item => ({ id: item.id, projectId: item.projectId, name: item.name, status: item.status, attention: item.attention, job: item.job, account: item.account, last: latest.get(item.id), ...(item.schedule ? { scheduled: true, scheduleMerge: scheduleMerges(item.id) } : {}) }));
     },
     archived: () => new Set(store.conversations({ archived: true }).map(item => item.id)),
     turns: turnsOf,
@@ -978,14 +997,24 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (operation.status !== 'succeeded') throw new Error('容器没有启动起来' + (operation.error ? '：' + operation.error : ''));
     await assertContainer(config.dockerPath, target);
   };
-  /** Starts a run claimed as `at`: a new conversation with the prompt as its first message, tools not asked for. */
+  /**
+   * The project as the schedule's account runs in it. A schedule written before it kept an account runs as the account the project
+   * used last (and says so); one whose account is not in the project any more does not run on another.
+   */
+  const scheduleTarget = (item: Pick<Schedule, 'projectId' | 'account'>): WorkspaceProject => {
+    const found = readWorkspace(workspace).projects.find(entry => entry.name === item.projectId);
+    if (!found) throw new Error('项目 ' + item.projectId + ' 不存在了');
+    const target = chatProject(item.projectId, item.account || undefined);
+    if (!target) throw new Error(item.account ? '账号 ' + item.account + ' 已经不在项目 ' + item.projectId + ' 里（或不能对话），没换别的账号跑；去编辑这个定时选一个账号' : '项目 ' + item.projectId + ' 里没有能对话的账号');
+    return target;
+  };
+  /** Starts a run claimed as `at`: a new conversation with the prompt as its first message, on the schedule's account, in auto mode (the fixed rules still ask where the account keeps them). */
   const runSchedule = async (id: string, at: string): Promise<void> => {
     const item = schedules.get(id);
     if (!item) return;
     let conversation: Conversation | undefined;
     try {
-      const target = chatProject(item.projectId);
-      if (!target) throw new Error('项目不存在或不支持对话');
+      const target = scheduleTarget(item);
       await containerFor(target);
       conversation = newConversation(target, '');
       const input = { text: item.prompt, images: [], auto: true, model: '' };
@@ -998,23 +1027,38 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (conversation) store.deleteConversation(conversation.id);
       schedules.finish(id, at, { result: 'failed', note: message(error) });
       console.error('Schedule not started:', id, message(error));
+      // 领航 (when on) puts it on a card; both Apps notify from the list (`last.at`, `outcome`).
+      lead.scheduleFailed({ id, label: ruleLabel(item.rule), prompt: item.prompt, projectId: item.projectId, note: message(error) });
     }
   };
   const tickSchedules = (): void => {
     for (const due of schedules.claimDue(new Date(), scheduleBusy)) void runSchedule(due.id, due.at);
   };
-  /** A run with what became of it: its conversation's name, latest turn and job. */
+  /** A run with what became of it: its conversation's name, latest turn and job, and how both Apps say it (`outcome`). */
   const runView = (run: Run): Record<string, unknown> => {
-    if (!run.conversationId) return { ...run };
-    const conversation = store.conversation(run.conversationId);
-    if (!conversation) return { ...run, gone: true };
-    const last = turnsOf(conversation.id).at(-1);
-    return { ...run, name: conversation.name, status: last?.status ?? '', error: last?.error ?? '', job: jobs.get(conversation.id)?.state ?? '' };
+    const conversation = run.conversationId ? store.conversation(run.conversationId) : undefined;
+    const last = conversation ? turnsOf(conversation.id).at(-1) : undefined;
+    const view = !run.conversationId ? { ...run } : !conversation ? { ...run, gone: true }
+      : { ...run, name: conversation.name, status: last?.status ?? '', error: last?.error ?? '', job: jobs.get(conversation.id)?.state ?? '' };
+    return { ...view, outcome: runOutcome(view) };
+  };
+  /** What the user confirms for `item`: one reading for 领航's card, both Apps' sheets and the command line. */
+  const summaryOf = (item: Pick<Schedule, 'projectId' | 'account' | 'prompt' | 'rule' | 'job' | 'merge'> & { enabled?: boolean; nextAt?: string }): string[] => {
+    const found = readWorkspace(workspace).projects.find(entry => entry.name === item.projectId);
+    const account = item.account ? found?.accounts.find(entry => entry.name === item.account && chatAccount(entry)) : undefined;
+    // A zone config.conf names that nobody knows: the list still shows (its problem is reported elsewhere), without a next time.
+    let zone = '';
+    try { zone = timeZone(); } catch { /* shown as such */ }
+    const next = item.enabled === false || !zone ? '' : shortZonedTime(item.nextAt ? new Date(item.nextAt) : nextAfter(item.rule, new Date(), zone), zone);
+    return scheduleSummary(item, {
+      accountType: account ? accountType(account.type).label : '', keepsFixedRules: account ? AUTO_KEEPS_FIXED_RULES.has(account.type) : true,
+      fallbackAccount: found && !item.account ? defaultAccount(found)?.name ?? '' : '', next, zone: zone || '时区设置有问题',
+    });
   };
   const scheduleView = (item: Schedule, all = false): Record<string, unknown> => {
     const { runs, ...rest } = item;
     const last = runs.at(-1);
-    return { ...rest, label: ruleLabel(item.rule), busy: scheduleBusy(item), last: last ? runView(last) : null,
+    return { ...rest, label: ruleLabel(item.rule), busy: scheduleBusy(item), last: last ? runView(last) : null, summary: summaryOf(item),
       ...(all ? { runs: runs.map(runView).reverse() } : {}) };
   };
   const scheduleOf = (id: string | undefined): Schedule => {
@@ -1022,14 +1066,15 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (!item) throw new HttpError(404, '这个定时不存在');
     return item;
   };
-  /** The fields of a create or change request that are present, validated. */
-  const scheduleInput = (input: Record<string, unknown>): { projectId?: string; prompt?: string; rule?: Schedule['rule']; job?: boolean; enabled?: boolean } => {
-    const result: { projectId?: string; prompt?: string; rule?: Schedule['rule']; job?: boolean; enabled?: boolean } = {};
+  /** The fields of a create or change request that are present, validated (the account against the project, in `checkedScope`). */
+  const scheduleInput = (input: Record<string, unknown>): SchedulePatch => {
+    const result: { -readonly [key in keyof SchedulePatch]: SchedulePatch[key] } = {};
     if (input.projectId !== undefined) {
-      const target = chatProject(text(input.projectId));
-      if (!target) throw new HttpError(404, '项目不存在或不支持对话');
-      result.projectId = target.name;
+      const found = readWorkspace(workspace).projects.find(entry => entry.name === text(input.projectId));
+      if (!found || !defaultAccount(found)) throw new HttpError(404, '项目不存在或不支持对话');
+      result.projectId = found.name;
     }
+    if (input.account !== undefined) result.account = text(input.account).trim();
     if (input.prompt !== undefined) {
       const prompt = text(input.prompt).trim();
       if (!prompt || prompt.length > 60_000) throw new HttpError(400, '写上要做的事');
@@ -1039,9 +1084,82 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       try { result.rule = parseRule(input.rule); }
       catch (error) { throw new HttpError(400, error instanceof ScheduleError ? error.message : '不认识的时间规则'); }
     }
-    if (typeof input.job === 'boolean') result.job = input.job;
-    if (typeof input.enabled === 'boolean') result.enabled = input.enabled;
+    for (const key of ['job', 'merge', 'enabled'] as const) if (typeof input[key] === 'boolean') result[key] = input[key];
     return result;
+  };
+  /** A schedule as it would be: its account a chat account of its project (named, or the project's usual one for a new schedule). */
+  const checkedScope = <T extends Pick<Schedule, 'projectId' | 'account'>>(item: T, fresh: boolean): T => {
+    const found = readWorkspace(workspace).projects.find(entry => entry.name === item.projectId);
+    if (!found) throw new HttpError(404, '项目不存在或不支持对话');
+    if (!item.account) {
+      // Only a new schedule picks one: an old one without an account keeps running as before until the user names one.
+      if (!fresh) return item;
+      const usual = defaultAccount(found);
+      if (!usual) throw new HttpError(404, '项目不存在或不支持对话');
+      return { ...item, account: usual.name };
+    }
+    if (!found.accounts.some(entry => entry.name === item.account && chatAccount(entry))) {
+      throw new HttpError(400, '项目 ' + item.projectId + ' 里没有能对话的账号 ' + item.account + '，可选：' + found.accounts.filter(chatAccount).map(entry => entry.name).join('、'));
+    }
+    return item;
+  };
+  const DRAFT: Pick<Schedule, 'account' | 'prompt' | 'job' | 'merge' | 'enabled' | 'nextAt'> = { account: '', prompt: '', job: false, merge: false, enabled: true, nextAt: '' };
+  /**
+   * What a create, change or delete would be, changing nothing: the schedule as it would stand, what the user confirms (`summary`),
+   * which parts of what it does or may do it changes, and whether it needs the user's confirmation (a new one, a delete, any such part).
+   */
+  const planSchedule = (change: ScheduleChange): { title: string; summary: string[]; changes: string[]; confirm: boolean; next?: Schedule; patch?: SchedulePatch } => {
+    if (change.action === 'remove') {
+      const item = scheduleOf(change.id);
+      return { title: '删除定时：' + item.prompt.slice(0, 30), summary: summaryOf(item), changes: [], confirm: true };
+    }
+    const patch = scheduleInput(change.input as Record<string, unknown>);
+    if (change.action === 'create') {
+      if (!patch.projectId || !patch.prompt || !patch.rule) throw new HttpError(400, '要有项目、要做的事和时间');
+      const next = checkedScope({ ...DRAFT, id: '', createdAt: '', runs: [], ...patch, projectId: patch.projectId, prompt: patch.prompt, rule: patch.rule } as Schedule, true);
+      const fixed = withPatch(next, {});
+      return { title: '新建定时：' + fixed.prompt.slice(0, 30), summary: summaryOf(fixed), changes: [], confirm: true, next: fixed, patch };
+    }
+    const item = scheduleOf(change.id);
+    const next = checkedScope(withPatch(item, patch), false);
+    // A new rule, or turning it on again, counts the next time from now (Schedules.change).
+    const counted = patch.rule !== undefined || (patch.enabled === true && !item.enabled) ? { ...next, nextAt: '' } : next;
+    const changes = scopeChanges(item, patch);
+    return { title: '修改定时：' + next.prompt.slice(0, 30), summary: summaryOf(counted), changes, confirm: changes.length > 0, next, patch };
+  };
+  /** Does what `planSchedule` checked (checking it again); says what was done, in a line. */
+  const applySchedule = (change: ScheduleChange): string => {
+    const plan = planSchedule(change);
+    if (change.action === 'remove') { schedules.remove(change.id); return '删除了定时「' + plan.title.replace(/^删除定时：/, '') + '」，它开过的对话都还在'; }
+    const next = plan.next as Schedule;
+    if (change.action === 'create') {
+      const made = schedules.create({ projectId: next.projectId, account: next.account, prompt: next.prompt, rule: next.rule, job: next.job, merge: next.merge });
+      return '建好了定时：' + ruleLabel(made.rule) + '，下次 ' + shortZonedTime(new Date(made.nextAt), timeZone()) + '，项目 ' + made.projectId + '，账号 ' + made.account;
+    }
+    const changed = schedules.change(change.id, plan.patch as SchedulePatch);
+    if (!changed) throw new HttpError(404, '这个定时不存在');
+    return '改好了定时：' + ruleLabel(changed.rule) + (changed.enabled ? '，下次 ' + shortZonedTime(new Date(changed.nextAt), timeZone()) : '，已关') + (plan.changes.length ? '（改了' + plan.changes.join('、') + '）' : '');
+  };
+  /**
+   * 立即跑一次: with what the schedule was confirmed for (its project, account and way of working, the fixed rules asking as on
+   * any run); refused while its previous run goes on.
+   */
+  const runScheduleNow = async (id: string): Promise<{ conversationId: string; item: Schedule }> => {
+    const item = scheduleOf(id);
+    if (scheduleBusy(item)) throw new HttpError(409, '上一次还在做，等它结束再跑');
+    const at = schedules.begin(item.id);
+    if (!at) throw new HttpError(404, '这个定时不存在');
+    await runSchedule(item.id, at);
+    const run = schedules.get(item.id)?.runs.find(entry => entry.at === at);
+    if (run?.result !== 'started' || !run.conversationId) throw new HttpError(409, '没有跑起来：' + (run?.note ?? ''));
+    return { conversationId: run.conversationId, item: scheduleOf(id) };
+  };
+  /** A request's create or change: refused unless `confirmed` where the user's confirmation is needed (`planSchedule`). */
+  const confirmedChange = (change: ScheduleChange, input: Record<string, unknown>): void => {
+    const plan = planSchedule(change);
+    if (plan.confirm && input.confirmed !== true) {
+      throw new HttpError(409, change.action === 'create' ? '新建定时要先看过它做什么、能做什么，再确认' : '改了' + plan.changes.join('、') + '，要先看过再确认');
+    }
   };
 
   const uploads = (projectId: string, value: unknown): string[] => attached(value, UPLOAD_PATH, join(project(projectId).path, '.coderfleet-uploads'), '这个项目里');
@@ -1388,15 +1506,20 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         const latest = new Map<string, { id: string; finishedAt: string }>();
         const all = conversationList(false, latest);
         const found = query.length ? all.filter(item => titleMatches(item, query)) : all;
+        // 定时 whose latest run by the clock did not start: both Apps notify each once (notifications.ts, notifications.dart).
+        const scheduleFailures = schedules.list().flatMap(item => {
+          const last = item.runs.at(-1);
+          return last?.result === 'failed' && !last.manual ? [{ id: item.id, at: last.at, projectId: item.projectId, label: ruleLabel(item.rule), prompt: item.prompt, note: last.note ?? '' }] : [];
+        });
         if (!limit && !query.length) {
-          const etag = digest(found);
-          return etag === since ? undefined : { etag, conversations: found };
+          const etag = digest([found, scheduleFailures]);
+          return etag === since ? undefined : { etag, conversations: found, scheduleFailures };
         }
         // 轮到谁 first, as the Apps section the list: what waits for the user, then what is at work, then the rest by time.
         const ordered = [...found.filter(item => item.turn === 'you'), ...found.filter(item => item.turn === 'ai'), ...found.filter(item => !item.turn)];
         const conversations = (limit ? ordered.slice(0, limit) : ordered).map(item => ({ ...item, preview: preview(latest.get(item.id)) }));
-        const etag = digest([conversations, found.length]);
-        return etag === since ? undefined : { etag, conversations, total: found.length };
+        const etag = digest([conversations, found.length, scheduleFailures]);
+        return etag === since ? undefined : { etag, conversations, total: found.length, scheduleFailures };
       });
       return result ?? { etag: since, unchanged: true };
     }],
@@ -1592,36 +1715,44 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (action === 'accept') { await acceptJob(id as string); return { job: jobs.get(identifier(id)) }; }
       return { job: await discardJob(id as string) };
     }],
-    // 定时: things started by the clock, each run in a new conversation (main token only).
+    // 定时: things started by the clock, each run in a new conversation; the App and the phone alike (DEVICE_ROUTES).
     ['GET', /^schedules$/, async () => schedules.list().map(item => scheduleView(item))],
     ['GET', /^schedules\/([\w-]+)$/, async (_request, [id]) => scheduleView(scheduleOf(id), true)],
-    // How a rule reads and when it next falls, before it is saved (the sheet's 下次 line).
+    // Before saving: how the rule reads and when it next falls (the sheet's 下次 line), and, given the rest (and `id` for a change),
+    // what the user confirms: `summary`, the parts of what it does or may do that change, and whether 确认并保存 is needed.
     ['POST', /^schedules\/preview$/, async request => {
-      const { rule } = scheduleInput({ rule: (await body(request)).rule });
-      if (!rule) throw new HttpError(400, '不认识的时间规则');
-      return { label: ruleLabel(rule), nextAt: nextAfter(rule, new Date(), timeZone()).toISOString() };
+      const input = await body(request);
+      const { rule } = scheduleInput({ rule: input.rule });
+      if (!rule && input.id === undefined) throw new HttpError(400, '不认识的时间规则');
+      const base = rule ? { label: ruleLabel(rule), nextAt: nextAfter(rule, new Date(), timeZone()).toISOString() } : {};
+      if (input.id === undefined && input.projectId === undefined) return base;
+      const fields = Object.fromEntries(['projectId', 'account', 'prompt', 'rule', 'job', 'merge', 'enabled'].filter(key => input[key] !== undefined).map(key => [key, input[key]]));
+      // A sheet being filled in: what is not written yet reads as such, and is checked when it is saved.
+      if (input.id === undefined && !text(fields.prompt).trim()) fields.prompt = '（还没写）';
+      const plan = planSchedule(input.id === undefined ? { action: 'create', input: fields } : { action: 'change', id: text(input.id), input: fields });
+      return { ...base, summary: plan.summary, changes: plan.changes, confirm: plan.confirm };
     }],
+    // Created only with `confirmed` (the user saw the summary); a change of what it does or may do likewise.
     ['POST', /^schedules$/, async request => {
-      const input = scheduleInput(await body(request));
-      if (!input.projectId || !input.prompt || !input.rule) throw new HttpError(400, '要有项目、要做的事和时间');
-      return scheduleView(schedules.create({ projectId: input.projectId, prompt: input.prompt, rule: input.rule, job: input.job === true }));
+      const input = await body(request);
+      const change: ScheduleChange = { action: 'create', input };
+      confirmedChange(change, input);
+      applySchedule(change);
+      return scheduleView(schedules.list().at(-1) as Schedule);
     }],
     ['PUT', /^schedules\/([\w-]+)$/, async (request, [id]) => {
-      const changed = schedules.change(scheduleOf(id).id, scheduleInput(await body(request)));
-      if (!changed) throw new HttpError(404, '这个定时不存在');
-      return scheduleView(changed);
+      const input = await body(request);
+      const change: ScheduleChange = { action: 'change', id: scheduleOf(id).id, input };
+      confirmedChange(change, input);
+      applySchedule(change);
+      return scheduleView(scheduleOf(id));
     }],
-    ['DELETE', /^schedules\/([\w-]+)$/, async (_request, [id]) => { schedules.remove(scheduleOf(id).id); return { removed: true }; }],
-    // 立即跑一次: starts a run now; the next time by the clock stays as it is.
+    // Both Apps ask before they delete.
+    ['DELETE', /^schedules\/([\w-]+)$/, async (_request, [id]) => { applySchedule({ action: 'remove', id: scheduleOf(id).id }); return { removed: true }; }],
+    // 立即跑一次: starts a run now, as confirmed; the next time by the clock stays as it is.
     ['POST', /^schedules\/([\w-]+)\/run$/, async (_request, [id]) => {
-      const item = scheduleOf(id);
-      if (scheduleBusy(item)) throw new HttpError(409, '上一次还在做，等它结束再跑');
-      const at = schedules.begin(item.id);
-      if (!at) throw new HttpError(404, '这个定时不存在');
-      await runSchedule(item.id, at);
-      const run = schedules.get(item.id)?.runs.find(entry => entry.at === at);
-      if (run?.result !== 'started') throw new HttpError(409, '没有跑起来：' + (run?.note ?? ''));
-      return { conversationId: run.conversationId, schedule: scheduleView(scheduleOf(id)) };
+      const { conversationId, item } = await runScheduleNow(id as string);
+      return { conversationId, schedule: scheduleView(item) };
     }],
     ['GET', /^conversations\/([\w-]+)\/follow-ups$/, async (_request, [id]) => followUps.list(identifier(id))],
     ['DELETE', /^conversations\/([\w-]+)\/follow-ups\/([\w-]+)$/, async (_request, [id, item]) => {

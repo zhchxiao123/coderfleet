@@ -97,5 +97,32 @@ void main() {
       await screenshot(tester, '$out/$name-12-search.png');
       await teardown(tester);
     });
+
+    testWidgets('定时 ($name)', (tester) async {
+      tester.view.physicalSize = const Size(1179, 2556);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final backend = FakeBackend()..seedDemo()
+        ..projects[0]['accounts'] = [{'name': 'claude-a', 'type': 'claude', 'typeLabel': 'Claude Code', 'chat': true, 'signedIn': true}]
+        ..projects[0]['defaultAccount'] = 'claude-a';
+      backend.schedules.add({'id': 's1', 'projectId': 'coderfleet', 'account': 'claude-a', 'prompt': '审查打开的 PR，列出问题和建议', 'rule': {'kind': 'daily', 'time': '12:00'},
+        'label': '每天 12:00', 'job': true, 'merge': false, 'enabled': true, 'busy': false, 'nextAt': DateTime.now().add(const Duration(hours: 2)).toUtc().toIso8601String(),
+        'last': {'at': DateTime.now().subtract(const Duration(days: 1)).toUtc().toIso8601String(), 'result': 'failed', 'outcome': {'text': '没开始：容器没有启动起来', 'tone': 'bad', 'dot': 'failed', 'link': false}},
+        'runs': [], 'summary': ['什么时候：每天 12:00', '要做的事：审查打开的 PR，列出问题和建议', '在哪做：项目 coderfleet，账号 claude-a（Claude Code）']});
+      await pumpApp(tester, backend, mode: mode);
+      await tester.tap(find.byIcon(Icons.alarm).first);
+      await settle(tester);
+      await screenshot(tester, '$out/$name-13-schedules.png');
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await settle(tester, 2);
+      await tester.tap(find.text('编辑'));
+      await settle(tester);
+      await tester.enterText(find.byKey(const ValueKey('schedulePrompt')), '审查打开的 PR，列出问题和建议，能合的合并');
+      await settle(tester, 4);
+      await tester.drag(find.byType(SingleChildScrollView), const Offset(0, -500));
+      await settle(tester, 2);
+      await screenshot(tester, '$out/$name-14-schedule-editor.png');
+      await teardown(tester);
+    });
   }
 }

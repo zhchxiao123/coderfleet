@@ -14,11 +14,28 @@ export interface ConversationSummary {
   readonly turns: number;
 }
 
-export type EventKind = 'attention' | 'done' | 'failed';
-export interface ConversationEvent { readonly kind: EventKind; readonly conversation: ConversationSummary }
+/** `schedule`: a 定时's run did not start (no conversation: `conversation.id` is ''; `schedule` says which and why). */
+export type EventKind = 'attention' | 'done' | 'failed' | 'schedule';
+/** A 定时 whose latest run by the clock did not start, as the change feed lists it (`scheduleFailures`). */
+export interface ScheduleFailure { readonly id: string; readonly at: string; readonly projectId: string; readonly label: string; readonly prompt: string; readonly note: string }
+export interface ConversationEvent { readonly kind: EventKind; readonly conversation: ConversationSummary; readonly schedule?: ScheduleFailure }
+
+export function scheduleFailures(value: unknown): ScheduleFailure[] {
+  return entries(value).map(item => ({ id: text(item.id), at: text(item.at), projectId: text(item.projectId), label: text(item.label), prompt: text(item.prompt), note: text(item.note) }))
+    .filter(item => item.id && item.at);
+}
+
+/** Runs that did not start since the previous answer: each once. */
+export function scheduleEvents(previous: readonly ScheduleFailure[], current: readonly ScheduleFailure[]): ConversationEvent[] {
+  const seen = new Set(previous.map(item => item.id + '@' + item.at));
+  return current.filter(item => !seen.has(item.id + '@' + item.at)).map(schedule => ({
+    kind: 'schedule' as const, schedule,
+    conversation: { id: '', projectId: schedule.projectId, name: '定时没开始：' + schedule.label, status: 'failed', attention: false, turns: 0 },
+  }));
+}
 
 const ACTIVE = new Set(['queued', 'starting', 'running']);
-const LABELS: Readonly<Record<EventKind, string>> = { attention: '等你批准或回答', done: '已完成', failed: '失败了' };
+const LABELS: Readonly<Record<EventKind, string>> = { attention: '等你批准或回答', done: '已完成', failed: '失败了', schedule: '没开始' };
 
 export function summaries(value: unknown): ConversationSummary[] {
   return entries(value).map(item => ({
@@ -43,6 +60,7 @@ export function conversationEvents(previous: readonly ConversationSummary[], cur
 }
 
 export function notificationText(event: ConversationEvent): { title: string; body: string } {
+  if (event.schedule) return { title: event.conversation.name, body: event.schedule.prompt.replace(/\s+/g, ' ').slice(0, 60) + ' · ' + event.schedule.note.slice(0, 120) };
   return { title: event.conversation.name, body: event.conversation.projectId + ' · ' + LABELS[event.kind] };
 }
 
@@ -58,6 +76,7 @@ export interface WatchOptions {
 export async function watchConversations({ changes, onEvent, signal, wait = 25_000 }: WatchOptions): Promise<void> {
   let etag = '';
   let previous: ConversationSummary[] | undefined;
+  let failures: ScheduleFailure[] = [];
   let delay = 2_000;
   while (!signal.aborted) {
     try {
@@ -67,8 +86,10 @@ export async function watchConversations({ changes, onEvent, signal, wait = 25_0
       if (answer.unchanged === true) continue;
       etag = text(answer.etag);
       const current = summaries(answer.conversations);
-      if (previous) for (const event of conversationEvents(previous, current)) onEvent(event);
+      const failed = scheduleFailures(answer.scheduleFailures);
+      if (previous) for (const event of [...conversationEvents(previous, current), ...scheduleEvents(failures, failed)]) onEvent(event);
       previous = current;
+      failures = failed;
     } catch {
       if (signal.aborted) return;
       await sleep(delay, undefined, { signal }).catch(() => undefined);

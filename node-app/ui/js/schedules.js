@@ -18,24 +18,9 @@
   const projectName = id => CF.state.projects.find(project => project.id === id)?.name || id;
   const open = run => CF.app.go({ name: 'chat', conversationId: run.conversationId, projectId: CF.findConversation(run.conversationId)?.projectId });
 
-  /** What became of a run: its words, a tone (bad / warn) and a dot. */
-  const outcome = run => {
-    if (run.result === 'skipped') return { text: '跳过了：上次还在做', tone: 'warn' };
-    if (run.result === 'missed') return { text: '错过了，没有补', tone: 'warn' };
-    if (run.result === 'starting') return { text: '正在开始…', dot: 'busy' };
-    if (run.result === 'failed') return { text: '没开始：' + (run.note || '出错了'), tone: 'bad', dot: 'failed' };
-    if (run.gone) return { text: '对话已删除' };
-    if (run.job) {
-      const label = { working: '在做', waiting: '等你', review: '待验收', accepted: '已收下', discarded: '已丢弃' }[run.job] || run.job;
-      return { text: label, link: true, dot: { working: 'busy', waiting: 'waiting', review: 'running' }[run.job] || '', tone: run.job === 'waiting' ? 'warn' : '' };
-    }
-    if (run.status === 'done') return { text: '做完了', link: true, dot: 'running' };
-    if (run.status === 'failed') return { text: '失败了', link: true, tone: 'bad', dot: 'failed' };
-    if (run.status === 'cancelled') return { text: '被停下了', link: true };
-    return { text: '在做', link: true, dot: 'busy' };
-  };
+  /** What became of a run, in the backend's words (the phone shows the same): text, a tone (bad / warn), a dot, and whether it opens its conversation. */
   const runLine = run => {
-    const info = outcome(run);
+    const info = run.outcome || { text: run.result };
     return [
       h('span.dot' + (info.dot ? '.' + info.dot : '')),
       h('span.run-time', { title: CF.fullTime(run.at) }, when(run.at) + (run.manual ? ' · 手动' : '')),
@@ -57,7 +42,10 @@
       : h('div.sidebar-empty', '还没有跑过。'));
   }
 
-  /** New (item absent, `preset` an example) or edit. */
+  /**
+   * New (item absent, `preset` an example) or edit. Before it is saved the sheet shows what the user confirms, in the backend's
+   * words (`schedules/preview`, the lines 领航's card and the phone show): 确认并保存 sends it as confirmed.
+   */
   function edit(item, preset) {
     const source = item || preset || {};
     const projects = CF.pins.sort(CF.state.projects.filter(project => project.chat && project.active));
@@ -70,7 +58,21 @@
     const time = h('input', { type: 'time', value: rule.time || '09:00', required: true });
     const hours = h('input', { type: 'number', min: 1, max: 168, step: 1, value: String(rule.hours || 6) });
     const job = h('input', { type: 'checkbox', checked: Boolean(source.job) });
+    const merge = h('input', { type: 'checkbox', checked: Boolean(source.merge) });
+    const account = h('select');
     const jobHint = h('span.hint');
+    const scope = h('ul.schedule-summary');
+    const changed = h('p.schedule-changed');
+    // The project's accounts that can hold a conversation: the schedule's own first (also one no longer there, said as such).
+    const accounts = () => {
+      const entry = projects.find(candidate => candidate.id === project.value);
+      const usable = (entry?.accounts || []).filter(candidate => candidate.chat);
+      const chosen = item && project.value === item.projectId ? item.account : entry?.defaultAccount || '';
+      const options = usable.map(candidate => h('option', { value: candidate.name, selected: candidate.name === chosen }, candidate.name + ' · ' + candidate.typeLabel));
+      if (item && project.value === item.projectId && !item.account) options.unshift(h('option', { value: '', selected: true }, '没指定（旧定时，用项目当时用的账号）'));
+      else if (chosen && !usable.some(candidate => candidate.name === chosen)) options.unshift(h('option', { value: chosen, selected: true }, chosen + '（已不在项目里）'));
+      account.replaceChildren(...options);
+    };
     const next = h('span.sheet-next');
     const dayChips = h('div.days', WEEKDAYS.map(([day, name]) => h('button' + (days.has(day) ? '.on' : ''), {
       type: 'button', 'aria-pressed': String(days.has(day)), title: '周' + name,
@@ -95,12 +97,29 @@
     const current = () => kind === 'daily' ? { kind, time: time.value } : kind === 'weekly' ? { kind, days: [...days], time: time.value } : { kind, hours: Number(hours.value) };
     // The backend says how the rule reads and when it next falls: one place knows the rules.
     let asked = 0;
+    /** What would be saved: an edit sends only what it changes (an unchanged rule is not sent: it would count the next time from now again). */
+    const fields = () => {
+      const body = { projectId: project.value, account: account.value, prompt: prompt.value.trim(), rule: current(), job: job.checked, merge: job.checked && merge.checked };
+      if (item) for (const key of Object.keys(body)) if (JSON.stringify(item[key] ?? (key === 'account' ? '' : undefined)) === JSON.stringify(body[key])) delete body[key];
+      return body;
+    };
+    let needsConfirm = true;
     const preview = async () => {
       const mine = ++asked;
-      let text;
-      try { const result = await CF.api('POST', 'schedules/preview', { rule: current() }); text = result.label + '，下次：' + when(result.nextAt); }
-      catch (error) { text = CF.errorText(error); }
-      if (mine === asked) next.textContent = text;
+      merge.disabled = !job.checked;
+      if (!job.checked) merge.checked = false;
+      let text; let lines = []; let changes = [];
+      try {
+        const result = await CF.api('POST', 'schedules/preview', item ? { id: item.id, ...fields(), rule: current() } : fields());
+        text = result.label + '，下次：' + when(result.nextAt);
+        lines = result.summary || []; changes = result.changes || [];
+        needsConfirm = result.confirm !== false;
+      } catch (error) { text = CF.errorText(error); }
+      if (mine !== asked) return;
+      next.textContent = text;
+      scope.replaceChildren(...lines.map(line => h('li', line)));
+      changed.textContent = item && changes.length ? '改了' + changes.join('、') + '：保存前看一遍上面这些' : '';
+      save.textContent = needsConfirm ? '确认并保存' : '保存';
     };
     const support = () => {
       jobHint.textContent = '';
@@ -110,29 +129,31 @@
         jobHint.textContent = result.supported ? '' : ' 这个项目用不了：' + result.reason;
       }).catch(() => undefined);
     };
-    project.addEventListener('change', support);
-    time.addEventListener('input', preview);
-    hours.addEventListener('input', preview);
+    project.addEventListener('change', () => { support(); accounts(); void preview(); });
+    for (const input of [time, hours, prompt]) input.addEventListener('input', preview);
+    for (const input of [account, job, merge]) input.addEventListener('change', preview);
     const sheet = CF.sheet({ title: item ? '编辑定时' : '新建定时', subtitle: '到点自己开一个新对话去做，不用你在场。' }, () => [
       h('label.field', h('span', '项目'), project),
       h('label.field', h('span', '要做的事'), prompt),
       h('div.field', h('span', '什么时候'), kinds),
       dayField, timeField, hoursField,
-      h('label.check', job, h('span', '在独立分支上做', h('span.hint', ' 每次在自己的分支上做到标准都达成，再等你收下'), jobHint)),
-      h('p.sheet-note', '时间按后端那台电脑的时钟。不勾「在独立分支上做」时，它用工具不会停下来问你。'),
+      h('label.field', h('span', '用哪个账号跑'), account),
+      h('label.check.schedule-opt', job, h('span', '在独立分支上做', h('span.hint', ' 每次在自己的分支上做，做完独立复审，再等收下'), jobHint)),
+      h('label.check.schedule-opt', merge, h('span', '允许领航自己合并', h('span.hint', ' 复审通过、改动不超过门槛、没删文件时；不勾就每次等你定'))),
+      h('div.field', h('span', '保存前确认：它会这样做'), scope, changed),
+      h('p.sheet-note', '时间按 ' + CF.timeZone.current() + '。到点就开新对话，会反复触发，直到关掉或删除。'),
     ]);
-    layout(); support(); void preview();
     const save = h('button.btn.primary', { on: { click: () => CF.busy(save, async () => {
       sheet.error('');
-      const body = { projectId: project.value, prompt: prompt.value.trim(), rule: current(), job: job.checked };
-      // An unchanged rule is not sent: sending it would count the next time from now again.
-      if (item && JSON.stringify(item.rule) === JSON.stringify(body.rule)) delete body.rule;
+      // Sent as confirmed: the user saw the lines above (an edit that changes only the time or on/off needs none).
+      const body = { ...fields(), confirmed: true };
       try {
         await (item ? CF.api('PUT', 'schedules/' + item.id, body) : CF.api('POST', 'schedules', body));
         sheet.close();
         await CF.schedules.refresh(true);
       } catch (error) { sheet.error(error); }
-    }) } }, item ? '保存' : '创建');
+    }) } }, '确认并保存');
+    layout(); support(); accounts(); void preview();
     sheet.foot(next, h('button.btn', { on: { click: () => sheet.close() } }, '取消'), save);
     if (!item && !preset) prompt.focus();
   }
@@ -159,14 +180,14 @@
       { label: '历次运行', icon: 'clock', run: () => void history(item) },
       '-',
       { label: '删除', icon: 'trash', danger: true, run: async () => {
-        if (!await CF.confirm('删除这个定时？', '以后不再自动开始。它已经开过的对话都会保留。', { danger: true, label: '删除' })) return;
+        if (!await CF.confirm('删除这个定时？', (item.summary || []).slice(0, 3).join('\n') + '\n以后不再自动开始。它已经开过的对话都会保留。', { danger: true, label: '删除' })) return;
         try { await CF.api('DELETE', 'schedules/' + item.id); } catch (error) { CF.fail(error); }
         await CF.schedules.refresh(true);
       } },
     ]) } }, CF.icon('more', 16));
     return h('div.schedule-row' + (item.enabled ? '' : '.off'),
       h('div.what', h('strong', { title: item.prompt }, item.prompt),
-        h('small', projectName(item.projectId), item.job ? h('span.tag', '独立分支') : null)),
+        h('small', projectName(item.projectId) + (item.account ? ' · ' + item.account : ''), item.job ? h('span.tag', item.merge ? '独立分支 · 领航可合并' : '独立分支') : null)),
       h('div.when', h('strong', item.label), h('small', item.enabled ? '下次 ' + when(item.nextAt) : '已关')),
       h('div.last', item.last ? runLine(item.last) : h('span.run-text', '还没有跑过')),
       toggle, more);

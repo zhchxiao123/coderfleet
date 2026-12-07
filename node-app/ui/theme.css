@@ -1856,3 +1856,14 @@ dialog.lightbox::backdrop { background: transparent; }
 .pane-preview .file-text, .pane-preview .file-markdown { max-height: none; }
 .pane-preview img.preview-full { max-height: none; }
 .pane-tree-slot { flex: none; width: 42%; min-width: 220px; max-width: 360px; display: flex; border-left: 1px solid var(--line); }
+
+/* 定时: what the user confirms before 确认并保存 (the same lines 领航's card and the phone show). */
+.schedule-summary { margin: 4px 0 0; padding-left: 18px; font-size: 12.5px; line-height: 1.6; color: var(--text-2); }
+.schedule-summary:empty { display: none; }
+.schedule-changed { margin: 4px 0 0; font-size: 12px; color: var(--amber, #b7791f); }
+.schedule-changed:empty { display: none; }
+.lead-said.whole { white-space: normal; }
+.check.schedule-opt { align-items: flex-start; margin: 0 0 10px; line-height: 1.5; }
+.check.schedule-opt input { margin-top: 3px; }
+.check.schedule-opt .hint { display: block; font-size: 12px; color: var(--text-3); }
+.check.schedule-opt + .field { margin-top: 14px; }
