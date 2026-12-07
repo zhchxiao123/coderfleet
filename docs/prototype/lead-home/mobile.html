@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>领航首页 · 手机改后 v2（可点击原型）</title>
+<title>领航首页 · 手机改后 v4（可点击原型）</title>
 <style>
   /* 颜色、字号、间距照 mobile/lib/src/ui/theme.dart（Palette.dark）和 lead_screen.dart。 */
   :root {
@@ -24,17 +24,12 @@
   .bar .ttl { flex: 1; min-width: 0; }
   .bar .ttl b { display: block; font-size: 17px; font-weight: 600; }
   .bar .ttl small { display: block; font-size: 12px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .wait { padding: 5px 10px; border-radius: 14px; background: rgba(230,162,60,.14); color: var(--amber); font-size: 12.5px; font-weight: 700; white-space: nowrap; }
-  .wait.zero { background: none; color: var(--text3); font-weight: 400; }
   .model { padding: 0 6px; color: var(--text2); font-size: 13px; white-space: nowrap; max-width: 92px; overflow: hidden; text-overflow: ellipsis; }
   .rules { padding: 0 8px; color: var(--text2); font-size: 14px; }
   .on { padding: 4px 9px; border-radius: 12px; background: rgba(76,195,138,.12); color: var(--green); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
   .body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 16px 8px; }
   .body::-webkit-scrollbar { display: none; }
-  .label { display: flex; align-items: center; gap: 6px; padding: 6px 2px 6px; font-size: 13px; font-weight: 600; color: var(--amber); }
-  .label .more { margin-left: auto; color: var(--text3); font-weight: 400; font-size: 12.5px; }
-  /* 等你处理：一件一张卡，问题、建议、能直接按的回法都摆出来（卡片样子照 _AskLine 的条：surface、12 圆角、细描边）。 */
   .todo-card { background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--amber); border-radius: 12px; padding: 10px 12px 10px 12px; margin-bottom: 8px; }
   .todo-card .who { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text2); min-width: 0; }
   .todo-card .who .n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -49,24 +44,30 @@
   .ob { height: 32px; padding: 0 13px; border-radius: 16px; border: 1px solid var(--line); color: var(--text); font-size: 13.5px; }
   .tb { height: 32px; padding: 0 6px; color: var(--text2); font-size: 13.5px; }
   .todo-card .acts .tb.end { margin-left: auto; }
-  .minis { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; margin: -2px 0 8px; overflow: hidden; }
-  .todo-mini { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 10px 12px; font-size: 13.5px; color: var(--text2); }
-  .todo-mini + .todo-mini { border-top: 1px solid var(--line); }
-  .todo-mini .q { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .todo-mini .q b { color: var(--text); font-weight: 600; }
-  .todo-mini .k { color: var(--amber); font-size: 12px; flex: none; }
-  .todo-mini.rest { justify-content: center; color: var(--amber); font-weight: 600; font-size: 13px; }
   .shelved { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; padding: 4px 2px 10px; color: var(--text3); font-size: 12.5px; }
   .shelved b { color: var(--text2); font-weight: 600; }
   .clear { padding: 4px 2px 10px; color: var(--text3); font-size: 13px; }
-  /* 正在跟的对话：一行状态（不再是大卡片）；点开是现在那张卡片。 */
-  .follow-line { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 9px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); font-size: 13px; }
-  .follow-line .t { font-weight: 600; font-size: 13.5px; }
-  .follow-line .sum { flex: 1; min-width: 0; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .follow-line .chev { color: var(--text3); transition: transform .15s; }
-  .follow-line[aria-expanded="true"] { border-radius: 12px 12px 0 0; border-bottom-color: transparent; }
-  .follow-line[aria-expanded="true"] .chev { transform: rotate(180deg); }
-  .follow-box { background: var(--surface); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 12px 12px; padding-bottom: 8px; }
+  /* 顶部提醒条：只有一行。左边「等你处理」用琥珀色底、实心数字和最早那件的标题，收着也一眼看到；右边「在跟」安静。点开才出列表。 */
+  .strip { display: flex; gap: 8px; padding: 0 12px 8px; flex: none; border-bottom: 1px solid var(--line); }
+  .sw { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px 0 6px; border-radius: 19px; background: rgba(230,162,60,.16); box-shadow: inset 0 0 0 1px rgba(230,162,60,.5); text-align: left; }
+  .sw .badge { flex: none; min-width: 26px; height: 26px; padding: 0 7px; border-radius: 13px; background: var(--amber); color: #111318; font-weight: 800; font-size: 14px; display: flex; align-items: center; justify-content: center; }
+  .sw .w { flex: none; color: var(--amber); font-weight: 700; font-size: 14px; }
+  .sw .first { flex: 1; min-width: 0; color: var(--text); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sw.zero { background: var(--fill); box-shadow: none; padding-left: 12px; }
+  .sw.zero .w { color: var(--text3); font-weight: 400; }
+  .sf { flex: none; display: flex; align-items: center; gap: 6px; height: 38px; padding: 0 12px; border-radius: 19px; background: var(--fill); color: var(--text2); font-size: 13px; white-space: nowrap; }
+  .chev { color: var(--text3); transition: transform .15s; flex: none; }
+  .sw.zero .chev { display: none; }
+  .open .chev { transform: rotate(180deg); }
+  /* 点开后从提醒条下面落下来，盖在对话上（对话变暗，不被挤走）；等的事再多也只在这块里滚。点空白处收回。 */
+  .stage { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+  .drop { position: absolute; inset: 0; z-index: 4; background: rgba(0,0,0,.5); }
+  .dp { max-height: 68%; overflow-y: auto; background: var(--canvas); border-bottom: 1px solid var(--line); border-radius: 0 0 18px 18px; padding: 10px 12px 12px; box-shadow: 0 12px 30px rgba(0,0,0,.45); }
+  .dp::-webkit-scrollbar { display: none; }
+  .dh { display: flex; align-items: baseline; gap: 8px; padding: 0 2px 8px; font-size: 14px; font-weight: 600; }
+  .dh small { color: var(--text3); font-weight: 400; font-size: 12.5px; }
+  .dh .x { margin-left: auto; color: var(--text3); font-size: 12.5px; font-weight: 400; }
+  .follow-box { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 6px 0 8px; }
   .chips { display: flex; gap: 6px; padding: 0 10px 6px; overflow-x: auto; }
   .chips::-webkit-scrollbar { display: none; }
   .chip { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); color: var(--text2); font-size: 12.5px; white-space: nowrap; }
@@ -84,11 +85,10 @@
   .wrow .st { font-size: 12.5px; font-weight: 500; }
   .rb { margin-left: 6px; height: 28px; padding: 0 10px; border-radius: 14px; border: 1px solid var(--line); color: var(--text2); font-size: 12.5px; }
   /* 记录：还是和领航的对话。今天早些的收在一条分隔线后面，分隔线上写今日累计。 */
-  .divider { display: flex; align-items: center; gap: 10px; width: 100%; margin: 14px 0 6px; color: var(--text3); font-size: 12.5px; }
+  .divider { display: flex; align-items: center; gap: 10px; width: 100%; margin: 10px 0 6px; color: var(--text3); font-size: 12.5px; }
   .divider::before, .divider::after { content: ''; flex: 1; height: 1px; background: var(--line); }
-  .divider .in { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 14px; background: rgba(76,195,138,.12); color: var(--green); font-weight: 600; white-space: nowrap; }
-  .divider .c { display: inline-block; transition: transform .15s; }
-  .divider[aria-expanded="true"] .c { transform: rotate(90deg); }
+  .divider .in { white-space: nowrap; }
+  .divider .in b { color: var(--green); font-weight: 600; }
   .start { margin: 8px 0 4px; border-left: 3px solid #3B82F6; background: var(--fill); border-radius: 4px 12px 12px 4px; padding: 8px 12px; }
   .start b { display: flex; align-items: center; gap: 6px; font-size: 14px; }
   .start p { margin: 4px 0 0; color: var(--text2); font-size: 13.5px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
@@ -165,18 +165,18 @@
 <body>
 <div class="phone" id="phone"></div>
 <aside class="notes">
-  <h1>领航首页 · 手机改后 v2</h1>
+  <h1>领航首页 · 手机改后 v4</h1>
   <div class="ctl"><button id="reset" data-testid="reset">重来</button><button id="many" data-testid="many">模拟 8 件等你</button><a href="index.html">返回总览</a><a href="desktop.html">桌面对照</a></div>
   <h2 class="new">改了哪里</h2>
   <ul>
-    <li>最上面是「等你处理」：第一件整张卡，写出要定的事和领航的建议，「按建议办」一按就回；后面最多两件一行，再多收成「还有 N 件」，等的事再多也只占这么高。「其他回法」和「全部」打开和现在一样的面板。</li>
-    <li>「我知道了」只在面板里，放在虚线下面，写明「只收起提醒，不算办完」；收起的留一行「已收起 N 件，还没处理」。哪些卡有这个按钮照现在。</li>
-    <li>「正在跟的对话」从大卡片缩成一行状态，点开才是原来的列表和项目筛选。</li>
-    <li>下面还是和领航的对话：今天早些的收在「今日累计」分隔线后面，点开就展开；最新的往来和回过的卡留在输入框上方。</li>
+    <li>领航页就是和领航的聊天窗：整页都是对话，今天的账写在对话最上面一条分隔线上，早些的「替你办了 N 件」照旧折着，点开看。</li>
+    <li>等你的、在跟的都是提醒，收进顶栏下面的一行：左边「等你处理」琥珀底、实心数字，还写着最早那件要你定什么，收着也一眼看到；右边「在跟」安静地写几个在跑。</li>
+    <li>点开才落下列表，盖在对话上，不把对话挤走；等的事再多也只在这块里滚。每件写着要定的事和领航的建议，「按建议办 / 批准」一按就回，回的话进对话末尾。</li>
+    <li>「我知道了」只在「其他回法」打开的完整卡片里，虚线下面，写明只收起提醒、不算办完；收起的在列表底下留一行「已收起」。</li>
   </ul>
   <h2 class="kept">保留了哪里</h2>
   <ul>
-    <li>顶栏、输入框、颜色、字号、圆角、按钮样式；处理面板和对话列表的内容与按钮。</li>
+    <li>顶栏、输入框、颜色、字号、圆角、按钮样式；完整卡片和在跟列表（项目筛选、停下、我知道了）的内容与按钮。</li>
     <li>计数口径都照现在（等你回复的不算在跑；回卡、收起都不改今日累计）。</li>
   </ul>
 </aside>
@@ -186,24 +186,22 @@
 const S = window.LeadScenario;
 let s = S.initial();
 // 页面自己的状态：哪些折叠是打开的、面板开在哪张卡、输入框在回哪张卡。
-const ui = { follow: false, history: false, only: '', folds: new Set(), sheet: null, replyTo: '', text: '' };
+// panel：顶部提醒条点开的是哪块（'wait' 等你处理 / 'follow' 在跟 / '' 都收着）。
+const ui = { panel: '', only: '', folds: new Set(), sheet: null, replyTo: '', text: '', scrollEnd: true };
 const params = new URLSearchParams(location.search);
-for (const key of (params.get('open') || '').split(',').filter(Boolean)) ui[key] = true;
+if (params.get('open')) ui.panel = params.get('open');
 if (params.get('sheet')) ui.sheet = params.get('sheet');
 
 const esc = text => String(text).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const dot = projectId => `<span class="dot" style="background:${S.colour(projectId)}"></span>`;
 const ICON = { approval: '⛨', finished: '?', question: '?', job: '⑂', failed: '!' };
-/** 第一件之外，首页最多再摆几件一行的；其余收成「还有 N 件」。 */
-const MINI = 2;
 
 function bar() {
-  const n = S.waitingConversations(s);
+  // 顶栏原来的「等你 N」挪进下面的提醒条（同一个数，不在一屏里写两遍）；其余照旧。
   return `<div class="status"><span>10:34</span><span class="r">▮▮▮ ◠ ▭</span></div>
   <div class="bar">
     <button class="back" aria-label="返回">‹</button>
     <div class="ttl"><b>领航</b><small>在替你跟 ${S.followed(s)} 个对话</small></div>
-    <button class="wait ${n ? '' : 'zero'}" data-testid="bar-wait" data-act="sheet">${n ? '等你 ' + n : '没有等你的'}</button>
     <span class="model">gpt-6.2-sol ▾</span><span class="rules">规矩</span>
     <span class="on"><span class="dot" style="background:var(--green);width:7px;height:7px"></span> 在跟</span>
   </div>`;
@@ -217,25 +215,37 @@ function quick(c, cls = 'fb', second = 'ob') {
   return `<button class="${cls}" data-act="answer" data-id="${c.id}" data-answer="${esc(answer)}" data-testid="quick-answer">${c.lean ? '按建议办' : esc(c.options[0])}</button>`;
 }
 
+/** 顶部提醒条：一行。左边等你处理（显眼），右边在跟（安静）。 */
+function strip() {
+  // 数照原来顶栏「等你 N」的口径（等你的对话）；这个场景里和卡片数相同。
+  const list = S.waitingCards(s), n = S.waitingConversations(s), shelved = S.dismissedCards(s).length;
+  return `<div class="strip">
+    <button class="sw ${n ? '' : 'zero'} ${ui.panel === 'wait' ? 'open' : ''}" data-act="panel" data-id="wait" data-testid="todo-head">
+      ${n && list.length ? `<span class="badge" data-testid="todo-count">${n}</span><span class="w">等你处理</span><span class="first">${esc(list[0].title)}</span>`
+        : `<span class="w" data-testid="todo-count">${shelved ? '没有等你的 · 已收起 ' + shelved + ' 件' : '没有等你的'}</span><span class="first"></span>`}
+      <span class="chev">⌄</span></button>
+    <button class="sf ${ui.panel === 'follow' ? 'open' : ''}" data-act="panel" data-id="follow" data-testid="follow-head">
+      ${S.running(s) ? '<span class="spin"></span>' : ''}<span data-testid="follow-running">${S.running(s)} 在跑</span><span class="chev">⌄</span></button>
+  </div>`;
+}
+
+/** 等你处理：点开才有。每件写出要定的事和领航的建议，能直接按的回法摆在卡上；「其他回法」打开完整卡片。 */
 function todo() {
   const list = S.waitingCards(s), shelved = S.dismissedCards(s);
-  // 等的事再多，首页也只占这么多：第一件整张卡，接着最多 MINI 件一行，其余收成「还有 N 件」。
-  const [head, ...rest] = list, minis = rest.slice(0, MINI), more = rest.length - minis.length;
   const card = c => `<div class="todo-card" data-testid="todo-row">
       <div class="who">${dot(c.projectId)}<span class="n">${esc(c.conversation)}</span><span class="k">${S.KINDS[c.kind]}</span><span class="t">${c.at}</span></div>
       <div class="q">${esc(c.title)}</div>
       ${c.kind === 'approval' && c.asked !== c.title ? `<div class="lean"><code>${esc(c.asked)}</code></div>` : ''}
       ${c.lean ? `<div class="lean"><b>建议</b>${esc(c.lean)}</div>` : ''}
       <div class="acts">${quick(c)}<button class="tb end" data-act="sheet" data-id="${c.id}" data-testid="todo-open">其他回法 ›</button></div></div>`;
-  const mini = c => `<button class="todo-mini" data-act="sheet" data-id="${c.id}" data-testid="todo-mini">${dot(c.projectId)}<span class="q"><b>${esc(c.conversation)}</b>：${esc(c.title)}</span><span class="k">${S.KINDS[c.kind]}</span></button>`;
-  return `<section data-testid="todo">
-    ${list.length ? `<div class="label">等你处理 <span data-testid="todo-count">${list.length}</span>${list.length > 1 ? `<button class="more" data-act="sheet" data-testid="todo-all">全部 ›</button>` : ''}</div>
-      ${card(head)}${minis.length ? `<div class="minis">${minis.map(mini).join('')}${more > 0 ? `<button class="todo-mini rest" data-act="sheet" data-id="${rest[MINI].id}" data-testid="todo-more">还有 ${more} 件等你 · 全部看 ›</button>` : ''}</div>` : ''}`
-      : `<div class="clear" data-testid="todo-empty">✓ 现在没有要你定的事</div>`}
+  return `<div data-testid="todo">
+    <div class="dh">等你处理 ${list.length} 件<small>按到达先后</small><button class="x" data-act="panel" data-id="">收起 ⌃</button></div>
+    ${list.length ? list.map(card).join('') : `<div class="clear" data-testid="todo-empty">✓ 现在没有要你定的事</div>`}
     ${shelved.length ? `<button class="shelved" data-testid="shelved" data-act="sheet" data-id="${shelved[0].id}"><b>已收起 ${shelved.length} 件</b>，还没处理 · 点开还能回它 ›</button>` : ''}
-  </section>`;
+  </div>`;
 }
 
+/** 在跟：点开才有，内容照现在那张卡片（项目筛选、按项目分组、停下、我知道了）。 */
 function follow() {
   const projects = S.projects(s);
   if (ui.only && !projects.includes(ui.only)) ui.only = '';
@@ -258,21 +268,25 @@ function follow() {
     const rows = s.watching.filter(item => item.projectId === projectId);
     return `<div class="grp">${dot(projectId)} ${esc(projectId)} <small>${rows.length} 个对话</small></div>${rows.map(row).join('')}`;
   }).join('');
-  return `<section data-testid="follow" style="margin-top:4px">
-    <button class="follow-line" data-act="toggle" data-id="follow" aria-expanded="${ui.follow}" data-testid="follow-head">
-      ${S.running(s) ? '<span class="spin"></span>' : '<span class="dot" style="background:var(--text3);width:7px;height:7px"></span>'}
-      <span class="t">正在跟的对话</span><span class="sum" data-testid="follow-sum">${S.followSum(s)}</span><span class="chev">⌄</span></button>
-    ${ui.follow ? `<div class="follow-box">${projects.length > 1 ? `<div class="chips" style="padding-top:2px">${chip('', '全部')}${projects.map(id => chip(id, id)).join('')}</div>` : ''}
-      ${groups || '<div class="clear" style="padding:6px 12px">现在没有在跑或等你的对话，有动静我会接。</div>'}</div>` : ''}
-  </section>`;
+  return `<div data-testid="follow">
+    <div class="dh">正在跟的对话<small data-testid="follow-sum">${S.followSum(s)}</small><button class="x" data-act="panel" data-id="">收起 ⌃</button></div>
+    <div class="follow-box">${projects.length > 1 ? `<div class="chips" style="padding-top:2px">${chip('', '全部')}${projects.map(id => chip(id, id)).join('')}</div>` : ''}
+      ${groups || '<div class="clear" style="padding:6px 12px">现在没有在跑或等你的对话，有动静我会接。</div>'}</div>
+  </div>`;
+}
+
+function drop() {
+  if (ui.panel === 'wait' && !S.waitingCards(s).length && !S.dismissedCards(s).length) ui.panel = '';
+  if (!ui.panel) return '';
+  return `<div class="drop" data-act="panel" data-id="" data-testid="drop"><div class="dp" data-stop>${ui.panel === 'wait' ? todo() : follow()}</div></div>`;
 }
 
 function threadRow(item, index) {
   if (item.type === 'start') return `<div class="start"><b>${dot(item.projectId)}${esc(item.conversation)}</b><p>${esc(item.text)}</p></div><div class="tm">${item.at} · 依据</div>`;
   if (item.type === 'fold') {
     const key = 'f' + index, open = ui.folds.has(key);
-    return `<button class="fold" data-act="fold" data-id="${key}" aria-expanded="${open}"><span class="c">›</span><span class="x">替你办了 <b>${item.handled} 件</b>：${esc(item.sum)}${item.files ? ' · ' + item.files + ' 个文件' : ''}</span><span class="tm">${item.at}</span></button>
-      ${open ? `<div class="fold-body">${item.lines.map(line => `<div class="line">${dot(line.projectId)} <b>${esc(line.conversation)}</b>：${esc(line.said)} <span class="tm">${line.at}</span></div>`).join('')}</div>` : ''}`;
+    return `<button class="fold" data-act="fold" data-id="${key}" aria-expanded="${open}" data-testid="fold"><span class="c">›</span><span class="x">替你办了 <b>${item.handled} 件</b>：${esc(item.sum)}${item.files ? ' · ' + item.files + ' 个文件' : ''}</span><span class="tm">${item.at}</span></button>
+      ${open ? `<div class="fold-body" data-testid="fold-body">${item.lines.map(line => `<div class="line">${dot(line.projectId)} <b>${esc(line.conversation)}</b>：${esc(line.said)} <span class="tm">${line.at}</span></div>`).join('')}</div>` : ''}`;
   }
   if (item.type === 'resolved') return `<div class="res" data-testid="resolved"><div class="h">${dot(item.projectId)}${esc(item.conversation)}<span class="tm">${item.at}</span></div><div class="s">${esc(item.said)}</div><div class="y"><i>${item.who}</i>${esc(item.answer)}</div></div>`;
   if (item.type === 'user') return `<div class="user" data-testid="user-msg"><div class="b">${esc(item.text)}</div><span class="tm">${item.at}</span></div>`;
@@ -280,15 +294,12 @@ function threadRow(item, index) {
   return '';
 }
 
-function history() {
-  const earlier = s.thread.map((item, index) => [item, index]).filter(([item]) => !item.recent);
-  const recent = s.thread.map((item, index) => [item, index]).filter(([item]) => item.recent);
-  return `<section data-testid="history">
-    <button class="divider" data-act="toggle" data-id="history" aria-expanded="${ui.history}" data-testid="history-head">
-      <span class="in" data-testid="tally-today"><span class="c">›</span>今日累计 · 替你办了 ${s.ledger.done} 件 · 交给你 ${s.ledger.asked} 件</span></button>
-    ${ui.history ? `<div data-testid="thread">${earlier.map(([item, index]) => threadRow(item, index)).join('')}</div>` : ''}
-    <div data-testid="recent">${recent.map(([item, index]) => threadRow(item, index)).join('')}</div>
-  </section>`;
+/** 整页就是和领航的对话：今天的账在最上面一条分隔线上，「替你办了 N 件」照旧折着，点开看。 */
+function chat() {
+  return `<div data-testid="history">
+    <div class="divider"><span class="in" data-testid="tally-today">今天 · 今日累计替你办了 <b>${s.ledger.done}</b> 件 · 交给你 <b>${s.ledger.asked}</b> 件</span></div>
+    <div data-testid="thread">${s.thread.map((item, index) => threadRow(item, index)).join('')}</div>
+  </div>`;
 }
 
 function composer() {
@@ -334,7 +345,7 @@ function sheet() {
 function render() {
   const phone = document.getElementById('phone');
   const scrolled = phone.querySelector('.body')?.scrollTop ?? 0;
-  phone.innerHTML = bar() + `<div class="body">${todo()}${follow()}${history()}</div>` + composer() + sheet()
+  phone.innerHTML = bar() + strip() + `<div class="stage"><div class="body">${chat()}</div>${drop()}</div>` + composer() + sheet()
     + (s.toast ? `<div class="toast" data-testid="toast">${esc(s.toast)}</div>` : '');
   phone.querySelector('.body').scrollTop = ui.scrollEnd ? 1e6 : scrolled;
   ui.scrollEnd = false;
@@ -348,12 +359,12 @@ document.getElementById('phone').addEventListener('click', event => {
   const target = event.target.closest('[data-act]');
   if (!target) return;
   // 面板内部的点按不关面板。
-  if (target.dataset.act === 'close' && event.target.closest('[data-stop]')) return;
+  if ((target.dataset.act === 'close' || (target.dataset.act === 'panel' && target.classList.contains('drop'))) && event.target.closest('[data-stop]')) return;
   const id = target.dataset.id;
   switch (target.dataset.act) {
     case 'sheet': if (!id && !S.waitingCards(s).length) return; ui.sheet = id || S.waitingCards(s)[0].id; break;
     case 'close': ui.sheet = null; break;
-    case 'toggle': ui[id] = !ui[id]; break;
+    case 'panel': ui.panel = id && ui.panel !== id ? id : ''; break;
     case 'only': ui.only = id; break;
     case 'fold': ui.folds.has(id) ? ui.folds.delete(id) : ui.folds.add(id); break;
     // 回了的卡从上面拿掉，回的话出现在下面的记录里（输入框上方）。
@@ -372,7 +383,7 @@ document.getElementById('phone').addEventListener('click', event => {
 });
 document.getElementById('many').addEventListener('click', () => { if (S.waitingCards(s).length < 8) S.addMany(s); render(); });
 if (params.get('many')) S.addMany(s);
-document.getElementById('reset').addEventListener('click', () => { s = S.initial(); Object.assign(ui, { follow: false, history: false, only: '', sheet: null, replyTo: '', text: '' }); ui.folds.clear(); render(); });
+document.getElementById('reset').addEventListener('click', () => { s = S.initial(); Object.assign(ui, { panel: '', only: '', sheet: null, replyTo: '', text: '', scrollEnd: true }); ui.folds.clear(); render(); });
 render();
 </script>
 </body>
