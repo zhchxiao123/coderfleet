@@ -1,4 +1,4 @@
-// 领航首页原型的双端走查：首页就是对话，提醒在侧边（手机左侧抽屉，桌面左侧栏）；待办入口、收起提醒、跟进展开、历史展开，顺手出截图和现状/改后对比图。
+// 领航首页原型的双端走查：首页就是对话，提醒在右侧抽屉（点顶栏「等你 N」）；待办入口、收起提醒、跟进展开、历史展开，顺手出截图和现状/改后对比图。
 //   PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers node docs/prototype/lead-home/check.mjs
 // shots/mobile-before.png 是用户手机上的现状截图；shots/desktop-before.png 是 node-app/scripts/preview.mjs --lead 跑出来的现在的桌面领航页。
 import { createRequire } from 'node:module';
@@ -17,10 +17,10 @@ const expect = (ok, what) => { console.log((ok ? 'ok   ' : 'FAIL ') + what); if 
 const text = async (page, id, nth = 0) => (await page.locator(`[data-testid="${id}"]`).nth(nth).textContent())?.trim() ?? '';
 const count = (page, id) => page.locator(`[data-testid="${id}"]`).count();
 
-/** 关上处理面板：手机点面板外的遮罩，桌面按 Esc。 */
+/** 关上完整卡片：手机点面板外的遮罩，桌面按 Esc（回到提醒列表）。 */
 async function close(page, side) {
   if (side === 'mobile') { if (await count(page, 'sheet')) await page.locator('[data-testid="sheet"]').click({ position: { x: 10, y: 10 } }); }
-  else await page.keyboard.press('Escape');
+  else if (await count(page, 'card')) await page.keyboard.press('Escape');
   await page.waitForTimeout(100);
 }
 
@@ -31,23 +31,27 @@ async function walk(page, url, side) {
   const click = async (id, nth = 0) => { await page.locator(`[data-testid="${id}"]`).nth(nth).click(); await page.waitForTimeout(100); };
   const box = async id => page.locator(`[data-testid="${id}"]`).first().boundingBox();
   const { width, height } = page.viewportSize();
-  /** 打开放提醒的地方：手机点顶栏「等你 N」拉出左侧抽屉；桌面一直在左侧栏里。 */
-  const openSide = async () => { if (phone && !await count(page, 'side')) await click('todo-head'); };
-  const closeSide = async () => { if (phone && await count(page, 'side')) { await page.locator('[data-testid="drop"]').click({ position: { x: width - 12, y: height / 2 } }); await page.waitForTimeout(100); } };
+  /** 打开放提醒的右侧抽屉：两端都点顶栏「等你 N」。 */
+  const openSide = async () => { if (!await count(page, 'side')) await click('todo-head'); };
+  /** 收回抽屉：手机点左边露出来的对话，桌面按 Esc（和现在的抽屉一样）。 */
+  const closeSide = async () => {
+    if (!await count(page, 'side')) return;
+    if (phone) await page.locator('[data-testid="drop"]').click({ position: { x: 12, y: height / 2 } });
+    else await page.keyboard.press('Escape');
+    await page.waitForTimeout(100);
+  };
   const followSum = async () => { await openSide(); return text(page, 'follow-sum'); };
 
-  // 首屏：主区域就是和领航的对话，上面不加东西；等你处理在侧边（手机收着，桌面在左侧栏）。
+  // 首屏：主区域就是和领航的对话，上面不加东西；等你处理收在右侧抽屉里（点顶栏「等你 N」）。
   await reset();
   const chat = await box('history');
   expect(chat.y < (phone ? 130 : 90), tag + '对话紧贴顶栏，上面不加提醒条');
-  if (phone) {
-    expect(await count(page, 'todo-row') === 0 && await count(page, 'side') === 0, tag + '提醒收着，首屏只有顶栏和对话');
-    expect(await text(page, 'bar-count') === '2', tag + '顶栏「等你 2」显眼（实心琥珀）');
-  } else {
-    const list = await box('todo');
-    expect(await count(page, 'todo-row') === 2 && list.x + list.width <= chat.x, tag + '等你处理在左侧栏，不占中间的对话');
-    expect(await text(page, 'todo-count') === '2', tag + '左侧栏写着等你处理 2');
-  }
+  expect(await count(page, 'todo-row') === 0 && await count(page, 'side') === 0, tag + '提醒收着，首屏只有顶栏和对话');
+  expect(await text(page, 'bar-count') === '2', tag + '顶栏「等你 2」显眼（实心琥珀）');
+  await openSide();
+  const panel = await box('side');
+  expect(panel.x > width * (phone ? 0.05 : 0.5) && panel.x + panel.width >= width - 2, tag + '提醒从右边出来');
+  await closeSide();
   expect(await count(page, 'follow-row') === 0, tag + '正在跟的对话默认收着');
   expect(await count(page, 'known') === 0, tag + '首页上没有「我知道了」');
   expect((await text(page, 'tally-today')).includes('67') && (await text(page, 'tally-today')).includes('40'), tag + '今日累计写在对话最上面的分隔线上');
