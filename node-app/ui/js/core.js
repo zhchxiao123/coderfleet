@@ -754,6 +754,7 @@
       const running = CF.activity.running();
       const old = CF.activity.unsupported();
       button.title = old ? '后端版本太旧，看不到后台任务' : '';
+      button.setAttribute('aria-label', old ? '后台任务 · 后端版本太旧，看不到' : running.length ? '后台任务 · ' + running.length + ' 个进行中' : '查看后台任务');
       button.replaceChildren(running.length ? h('span.spinner') : CF.icon('clock', 13),
         running.length ? running.length + ' 个进行中' : '查看', old ? h('span.dot.waiting') : null);
       return true;
