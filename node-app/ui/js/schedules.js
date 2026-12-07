@@ -30,6 +30,12 @@
     ];
   };
 
+  /** What a run's 先检查 ran and printed, folded: opened from its line. */
+  const checkDetail = check => h('details.run-check',
+    h('summary', '检查：退出码 ' + (check.exitCode ?? '无') + (check.timedOut ? '（超时）' : '') + ' · ' + (Math.round(check.ms / 100) / 10) + ' 秒'),
+    h('code.run-check-command', check.command),
+    h('pre.run-check-output', check.output.trim() || '（没有输出）'));
+
   async function history(item) {
     let detail;
     try { detail = await CF.get('schedules/' + item.id); } catch (error) { CF.fail(error); return; }
@@ -37,7 +43,7 @@
       ? h('div.run-list', detail.runs.map(run => {
         const row = h('div.run-row', runLine(run), run.name ? h('span.run-name', run.name) : null);
         row.querySelector('.run-link')?.addEventListener('click', () => sheet.close());
-        return row;
+        return run.check ? h('div.run-item', row, checkDetail(run.check)) : row;
       }))
       : h('div.sidebar-empty', '还没有跑过。'));
   }
@@ -55,6 +61,8 @@
     const days = new Set(rule.days || [1]);
     const project = h('select', projects.map(entry => h('option', { value: entry.id, selected: entry.id === (source.projectId || CF.state.lastChat?.projectId) }, entry.name + ' · ' + entry.typeLabel)));
     const prompt = h('textarea', { rows: 4, placeholder: '例如：看看昨天的提交有没有问题，有就列出来', value: source.prompt || source.text || '' });
+    const check = h('input.mono', { type: 'text', placeholder: '例如：./scripts/has-new-commits.sh（不填就到点直接开始）', value: source.check || '', spellcheck: false });
+    const checkHint = h('span.hint');
     const time = h('input', { type: 'time', value: rule.time || '09:00', required: true });
     const hours = h('input', { type: 'number', min: 1, max: 168, step: 1, value: String(rule.hours || 6) });
     const job = h('input', { type: 'checkbox', checked: Boolean(source.job) });
@@ -99,8 +107,8 @@
     let asked = 0;
     /** What would be saved: an edit sends only what it changes (an unchanged rule is not sent: it would count the next time from now again). */
     const fields = () => {
-      const body = { projectId: project.value, account: account.value, prompt: prompt.value.trim(), rule: current(), job: job.checked, merge: job.checked && merge.checked };
-      if (item) for (const key of Object.keys(body)) if (JSON.stringify(item[key] ?? (key === 'account' ? '' : undefined)) === JSON.stringify(body[key])) delete body[key];
+      const body = { projectId: project.value, account: account.value, prompt: prompt.value.trim(), check: check.value.trim(), rule: current(), job: job.checked, merge: job.checked && merge.checked };
+      if (item) for (const key of Object.keys(body)) if (JSON.stringify(item[key] ?? (key === 'account' || key === 'check' ? '' : undefined)) === JSON.stringify(body[key])) delete body[key];
       return body;
     };
     let needsConfirm = true;
@@ -113,6 +121,8 @@
         const result = await CF.api('POST', 'schedules/preview', item ? { id: item.id, ...fields(), rule: current() } : fields());
         text = result.label + '，下次：' + when(result.nextAt);
         lines = result.summary || []; changes = result.changes || [];
+        // How its exit code is read, in the backend's words (the phone shows the same).
+        if (result.checkHint) checkHint.textContent = ' ' + result.checkHint;
         needsConfirm = result.confirm !== false;
       } catch (error) { text = CF.errorText(error); }
       if (mine !== asked) return;
@@ -130,11 +140,12 @@
       }).catch(() => undefined);
     };
     project.addEventListener('change', () => { support(); accounts(); void preview(); });
-    for (const input of [time, hours, prompt]) input.addEventListener('input', preview);
+    for (const input of [time, hours, prompt, check]) input.addEventListener('input', preview);
     for (const input of [account, job, merge]) input.addEventListener('change', preview);
     const sheet = CF.sheet({ title: item ? '编辑定时' : '新建定时', subtitle: '到点自己开一个新对话去做，不用你在场。' }, () => [
       h('label.field', h('span', '项目'), project),
       h('label.field', h('span', '要做的事'), prompt),
+      h('label.field', h('span', '先检查（可选）', checkHint), check),
       h('div.field', h('span', '什么时候'), kinds),
       dayField, timeField, hoursField,
       h('label.field', h('span', '用哪个账号跑'), account),
@@ -169,7 +180,7 @@
     const more = h('button.icon-btn', { title: '更多', 'aria-label': '更多操作', on: { click: () => CF.menu(more, [
       { label: '立即跑一次', icon: 'play', run: async () => {
         if (item.busy) { CF.toast('上一次还在做，等它结束再跑'); return; }
-        CF.toast('正在开始…');
+        CF.toast(item.check ? '正在检查…' : '正在开始…');
         try {
           const result = await CF.api('POST', 'schedules/' + item.id + '/run', {});
           await CF.app.refreshConversations();
@@ -187,7 +198,8 @@
     ]) } }, CF.icon('more', 16));
     return h('div.schedule-row' + (item.enabled ? '' : '.off'),
       h('div.what', h('strong', { title: item.prompt }, item.prompt),
-        h('small', projectName(item.projectId) + (item.account ? ' · ' + item.account : ''), item.job ? h('span.tag', item.merge ? '独立分支 · 领航可合并' : '独立分支') : null)),
+        h('small', projectName(item.projectId) + (item.account ? ' · ' + item.account : ''), item.check ? h('span.tag', { title: item.check }, '先检查') : null,
+          item.job ? h('span.tag', item.merge ? '独立分支 · 领航可合并' : '独立分支') : null)),
       h('div.when', h('strong', item.label), h('small', item.enabled ? '下次 ' + when(item.nextAt) : '已关')),
       h('div.last', item.last ? runLine(item.last) : h('span.run-text', '还没有跑过')),
       toggle, more);

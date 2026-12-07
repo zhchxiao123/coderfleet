@@ -189,3 +189,46 @@ test('a 定时 that does not let 领航 merge: a run\'s branch that passed its r
     await until(async () => (await env.get('lead')).body.items.filter(item => item.type === 'did' && item.action === 'accept' && item.conversationId === second), value => value.length === 1, 'accepted', 600);
   } finally { await env.close(); await llm.close(); }
 });
+
+test('领航 proposes a 定时 with a 先检查 on a card that shows it; its 立即跑一次 checks first and opens nothing when the check says no', { timeout: 120_000 }, async () => {
+  let id = '';
+  const llm = await systemModel((prompt, results) => {
+    const words = said(prompt);
+    if (results) return /没做成/.test(results.join()) ? '没办成：' + results.join() : '好了：' + results.join();
+    if (/列出/.test(words)) return [['list_schedules', {}]];
+    if (/推送/.test(words)) return [['schedule', { action: 'create', project: 'web', text: 'x', check: 'git push origin main', rule: RULE }]];
+    if (/新建/.test(words)) return [['schedule', { action: 'create', project: 'web', text: '审查昨天的提交', check: 'test -f go', rule: RULE }]];
+    if (/跑一次/.test(words)) return [['run_schedule', { id }]];
+    return '好了。';
+  });
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: fakeCodex },
+  });
+  writeFileSync(join(env.workspace, 'models.conf'), 'NAME=m  MODEL=m  API_KEY=sk-ant-test-secret-000  BASE_URL=http://127.0.0.1:' + llm.port + '\n');
+  const items = async () => (await env.get('lead')).body.items;
+  const say = async text => {
+    const before = (await items()).filter(item => item.type === 'lead').length;
+    assert.equal((await env.post('lead/messages', { text })).status, 200);
+    return (await until(items, value => value.filter(item => item.type === 'lead').length > before, 'reply to ' + text)).filter(item => item.type === 'lead').at(-1).text;
+  };
+  try {
+    await env.put('lead/settings', { enabled: true });
+    // A check the fixed rules name is not even proposed.
+    assert.match(await say('新建一个推送的定时'), /没办成：.*推送/);
+    await say('新建一个有提交才审查的定时');
+    const card = (await items()).find(item => item.type === 'ask' && item.kind === 'schedule');
+    assert.match(card.asked, /先检查：test -f go（在只读的临时容器里运行/);
+    assert.deepEqual((await env.get('schedules')).body, []);
+    assert.equal((await env.post('lead/asks/' + card.id, { answer: CONFIRM })).status, 200);
+    const [item] = (await env.get('schedules')).body;
+    assert.equal(item.check, 'test -f go');
+    id = item.id;
+    assert.match(await say('列出定时'), /先检查：test -f go/);
+
+    const before = (await env.get('conversations')).body.length;
+    assert.match(await say('跑一次'), /没办成：.*条件没满足/);
+    assert.equal((await env.get('conversations')).body.length, before);
+    assert.equal((await env.get('schedules/' + id)).body.runs[0].result, 'held');
+  } finally { await env.close(); await llm.close(); }
+});

@@ -50,6 +50,8 @@ void main() {
     expect(find.textContaining('反复触发，直到关掉或删除'), findsOneWidget);
 
     // Another account, its own branch, and 领航 may merge: the lines follow.
+    await tester.ensureVisible(find.byKey(const ValueKey('scheduleAccount')));
+    await settle(tester, 2);
     await tester.tap(find.byKey(const ValueKey('scheduleAccount')));
     await settle(tester, 2);
     await tester.tap(find.text('codex-b · Codex CLI').last);
@@ -148,6 +150,44 @@ void main() {
     await settle(tester);
     expect(calls(backend, 'DELETE', 'schedules/s1'), hasLength(1));
     expect(find.text('还没有定时'), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('先检查: written with the hint the backend gives, confirmed with the rest; a check that says no opens nothing and shows why', (tester) async {
+    final backend = withAccounts();
+    await pumpApp(tester, backend);
+    await openSchedules(tester);
+    await tester.tap(find.byKey(const ValueKey('newSchedule')));
+    await settle(tester);
+    expect(find.textContaining('退出 0 才开始'), findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('schedulePrompt')), '昨天有提交就审查');
+    await tester.enterText(find.byKey(const ValueKey('scheduleCheck')), 'exit 1');
+    await settle(tester, 4);
+    expect(find.textContaining('先检查：exit 1'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('scheduleSave')));
+    await tester.tap(find.byKey(const ValueKey('scheduleSave')));
+    await settle(tester);
+    final body = calls(backend, 'POST', 'schedules').single['body'] as Map;
+    expect([body['check'], body['confirmed']], ['exit 1', true]);
+    expect(find.textContaining('先检查'), findsWidgets);
+
+    await tester.tap(find.byType(PopupMenuButton<String>).first);
+    await settle(tester, 2);
+    await tester.tap(find.text('立即跑一次'));
+    await settle(tester, 6);
+    expect(find.textContaining('没跑：条件没满足'), findsOneWidget);
+    expect(find.text('给 coderfleet 发消息'), findsNothing);
+    await settle(tester, 8);
+
+    // 历次运行: the run, and what its check ran and printed, unfolded.
+    await tester.tap(find.byType(PopupMenuButton<String>).first);
+    await settle(tester, 2);
+    await tester.tap(find.text('历次运行'));
+    await settle(tester, 4);
+    expect(find.textContaining('条件没满足，没开对话'), findsWidgets);
+    await tester.tap(find.textContaining('检查：退出码 1'));
+    await settle(tester, 4);
+    expect(find.text('昨天没有新提交'), findsOneWidget);
     await teardown(tester);
   });
 

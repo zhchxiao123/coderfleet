@@ -617,29 +617,45 @@ class ScheduleRule {
 
 /// What became of a run, in the backend's words (both Apps show them as they come): [tone] bad | warn, [dot] busy | waiting | running | failed.
 class ScheduleRun {
-  ScheduleRun({required this.at, required this.result, required this.text, this.tone = '', this.dot = '', this.link = false, this.conversationId = '', this.name = '', this.manual = false});
+  ScheduleRun({required this.at, required this.result, required this.text, this.tone = '', this.dot = '', this.link = false, this.conversationId = '', this.name = '', this.manual = false, this.check});
   factory ScheduleRun.fromJson(Map<String, dynamic> json) {
     final outcome = _map(json['outcome']);
     return ScheduleRun(at: DateTime.tryParse(_text(json['at'])) ?? DateTime.fromMillisecondsSinceEpoch(0), result: _text(json['result']),
         text: _text(outcome['text']).isEmpty ? _text(json['result']) : _text(outcome['text']), tone: _text(outcome['tone']), dot: _text(outcome['dot']),
-        link: outcome['link'] == true, conversationId: _text(json['conversationId']), name: _text(json['name']), manual: json['manual'] == true);
+        link: outcome['link'] == true, conversationId: _text(json['conversationId']), name: _text(json['name']), manual: json['manual'] == true,
+        check: json['check'] is Map ? ScheduleCheck.fromJson(_map(json['check'])) : null);
   }
   final DateTime at;
   final String result, text, tone, dot, conversationId, name;
   final bool link, manual;
+  /// What its 先检查 ran and printed, when it has one.
+  final ScheduleCheck? check;
+}
+
+/// A run's 先检查: the command it ran, its exit code (null when it was stopped), how long it took, and the end of what it printed.
+class ScheduleCheck {
+  ScheduleCheck({required this.command, this.exitCode, this.ms = 0, this.timedOut = false, this.output = ''});
+  factory ScheduleCheck.fromJson(Map<String, dynamic> json) => ScheduleCheck(command: _text(json['command']), exitCode: json['exitCode'] is int ? json['exitCode'] as int : null,
+      ms: json['ms'] is num ? (json['ms'] as num).toInt() : 0, timedOut: json['timedOut'] == true, output: _text(json['output']));
+  final String command, output;
+  final int? exitCode;
+  final int ms;
+  final bool timedOut;
 }
 
 /// A 定时: what it does on which project and account, when, how its work is taken in, and the lines the user confirmed ([summary]).
 class Schedule {
   Schedule({required this.id, required this.projectId, required this.account, required this.prompt, required this.rule, required this.label,
-      required this.job, required this.merge, required this.enabled, required this.nextAt, required this.busy, this.last, this.summary = const [], this.runs = const []});
+      required this.job, required this.merge, required this.enabled, required this.nextAt, required this.busy, this.check = '', this.last, this.summary = const [], this.runs = const []});
   factory Schedule.fromJson(Map<String, dynamic> json) => Schedule(
-        id: _text(json['id']), projectId: _text(json['projectId']), account: _text(json['account']), prompt: _text(json['prompt']),
+        id: _text(json['id']), projectId: _text(json['projectId']), account: _text(json['account']), prompt: _text(json['prompt']), check: _text(json['check']),
         rule: ScheduleRule.fromJson(_map(json['rule'])), label: _text(json['label']), job: json['job'] == true, merge: json['merge'] == true,
         enabled: json['enabled'] == true, nextAt: DateTime.tryParse(_text(json['nextAt'])), busy: json['busy'] == true,
         last: json['last'] is Map ? ScheduleRun.fromJson(_map(json['last'])) : null, summary: _strings(json['summary']),
         runs: _maps(json['runs']).map(ScheduleRun.fromJson).toList());
   final String id, projectId, account, prompt, label;
+  /// 先检查: the command run before each run ('' when none).
+  final String check;
   final ScheduleRule rule;
   final bool job, merge, enabled, busy;
   final DateTime? nextAt;
@@ -652,10 +668,12 @@ class Schedule {
 /// What a 定时 being written or changed would be, before 确认并保存: the lines the user confirms, which parts of what it does or may do change,
 /// and whether the save needs the confirmation (a new one, or such a part changed).
 class SchedulePreview {
-  SchedulePreview({this.label = '', this.nextAt, this.summary = const [], this.changes = const [], this.confirm = true});
+  SchedulePreview({this.label = '', this.nextAt, this.summary = const [], this.changes = const [], this.confirm = true, this.checkHint = ''});
   factory SchedulePreview.fromJson(Map<String, dynamic> json) => SchedulePreview(label: _text(json['label']), nextAt: DateTime.tryParse(_text(json['nextAt'])),
-      summary: _strings(json['summary']), changes: _strings(json['changes']), confirm: json['confirm'] != false);
+      summary: _strings(json['summary']), changes: _strings(json['changes']), confirm: json['confirm'] != false, checkHint: _text(json['checkHint']));
   final String label;
+  /// How a check's exit code is read, in the backend's words (the desktop shows the same).
+  final String checkHint;
   final DateTime? nextAt;
   final List<String> summary, changes;
   final bool confirm;

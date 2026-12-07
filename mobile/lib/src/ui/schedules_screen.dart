@@ -72,7 +72,8 @@ class _SchedulesScreenState extends State<SchedulesScreen> {
     }
   }
 
-  void _say(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  // A newer word replaces the one showing (正在检查… gives way to why it did not run), not queued behind it.
+  void _say(String text) => ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(SnackBar(content: Text(text)));
 
   Future<void> _act(Future<void> Function() action) async {
     try { await action(); } on BackendError catch (failure) { if (mounted) _say(failure.message); }
@@ -104,7 +105,7 @@ class _SchedulesScreenState extends State<SchedulesScreen> {
 
   Future<void> _run(Schedule item) async {
     if (item.busy) { _say('上一次还在做，等它结束再跑'); return; }
-    _say('正在开始…');
+    _say(item.check.isNotEmpty ? '正在检查…' : '正在开始…');
     String opened = '';
     await _act(() async { opened = await widget.client.runSchedule(item.id); });
     if (opened.isNotEmpty && mounted) widget.onConversation(opened);
@@ -120,7 +121,10 @@ class _SchedulesScreenState extends State<SchedulesScreen> {
       Text('${detail.label} · ${_projectName(detail.projectId)}', style: TextStyle(color: palette.text3, fontSize: 13)),
       const SizedBox(height: 8),
       if (detail.runs.isEmpty) Text('还没有跑过。', style: TextStyle(color: palette.text3)),
-      for (final run in detail.runs) _RunLine(run: run, onOpen: run.link ? () { Navigator.pop(sheet); widget.onConversation(run.conversationId); } : null, showName: true),
+      for (final run in detail.runs) ...[
+        _RunLine(run: run, onOpen: run.link ? () { Navigator.pop(sheet); widget.onConversation(run.conversationId); } : null, showName: true),
+        if (run.check case final check?) _CheckDetail(check: check),
+      ],
     ])));
   }
 
@@ -181,7 +185,7 @@ class _ScheduleRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final small = TextStyle(color: palette.text3, fontSize: 12.5);
-    final tag = item.job ? (item.merge ? '独立分支 · 领航可合并' : '独立分支') : '';
+    final tag = [if (item.check.isNotEmpty) '先检查', if (item.job) item.merge ? '独立分支 · 领航可合并' : '独立分支'].join(' · ');
     return Opacity(opacity: item.enabled ? 1 : 0.6, child: Padding(padding: const EdgeInsets.fromLTRB(16, 10, 4, 10), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(item.prompt, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w500, color: palette.text)),
@@ -199,6 +203,29 @@ class _ScheduleRow extends StatelessWidget {
         PopupMenuItem(value: 'delete', child: Text('删除', style: TextStyle(color: palette.red))),
       ]),
     ])));
+  }
+}
+
+/// What a run's 先检查 ran and printed, folded under its line.
+class _CheckDetail extends StatelessWidget {
+  const _CheckDetail({required this.check});
+  final ScheduleCheck check;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final mono = TextStyle(fontFamily: 'monospace', fontSize: 12, color: palette.text, height: 1.4);
+    final seconds = (check.ms / 100).round() / 10;
+    return Theme(data: Theme.of(context).copyWith(dividerColor: Colors.transparent), child: ExpansionTile(
+      tilePadding: const EdgeInsets.only(left: 13), dense: true, visualDensity: VisualDensity.compact, childrenPadding: const EdgeInsets.fromLTRB(13, 0, 0, 8),
+      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      title: Text('检查：退出码 ${check.exitCode ?? '无'}${check.timedOut ? '（超时）' : ''} · $seconds 秒', style: TextStyle(color: palette.text3, fontSize: 12.5)),
+      children: [
+        SelectableText(check.command, style: mono),
+        const SizedBox(height: 6),
+        Container(width: double.infinity, padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(6)),
+            child: SelectableText(check.output.trim().isEmpty ? '（没有输出）' : check.output.trim(), style: mono)),
+      ],
+    ));
   }
 }
 
@@ -237,6 +264,7 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
   late String project = item?.projectId ?? widget.projects.first.id;
   late String account = item?.account ?? _usual(project);
   late final TextEditingController prompt = TextEditingController(text: item?.prompt ?? widget.preset?.$1 ?? '');
+  late final TextEditingController check = TextEditingController(text: item?.check ?? '');
   late String kind = (item?.rule ?? widget.preset?.$2 ?? const ScheduleRule(kind: 'daily')).kind;
   late String time = (item?.rule ?? widget.preset?.$2 ?? const ScheduleRule(kind: 'daily')).time;
   late Set<int> days = {...(item?.rule ?? widget.preset?.$2 ?? const ScheduleRule(kind: 'daily')).days};
@@ -259,10 +287,10 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
 
   /// What would be saved: an edit sends only what it changes (an unchanged rule would count the next time from now again).
   Map<String, dynamic> _fields() {
-    final all = <String, dynamic>{'projectId': project, 'account': account, 'prompt': prompt.text.trim(), 'rule': _rule.toJson(), 'job': job, 'merge': job && merge};
+    final all = <String, dynamic>{'projectId': project, 'account': account, 'prompt': prompt.text.trim(), 'check': check.text.trim(), 'rule': _rule.toJson(), 'job': job, 'merge': job && merge};
     final was = item;
     if (was == null) return all;
-    final before = <String, dynamic>{'projectId': was.projectId, 'account': was.account, 'prompt': was.prompt, 'rule': was.rule.toJson(), 'job': was.job, 'merge': was.merge};
+    final before = <String, dynamic>{'projectId': was.projectId, 'account': was.account, 'prompt': was.prompt, 'check': was.check, 'rule': was.rule.toJson(), 'job': was.job, 'merge': was.merge};
     return {for (final entry in all.entries) if ('${entry.value}' != '${before[entry.key]}') entry.key: entry.value};
   }
 
@@ -276,6 +304,7 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
   void dispose() {
     _typing?.cancel();
     prompt.dispose();
+    check.dispose();
     hours.dispose();
     super.dispose();
   }
@@ -335,6 +364,12 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
             onChanged: (value) { if (value == null) return; project = value; account = _usual(value); _changed(); })),
         field('要做的事', TextField(key: const ValueKey('schedulePrompt'), controller: prompt, minLines: 3, maxLines: 8,
             decoration: const InputDecoration(hintText: '例如：看看昨天的提交有没有问题，有就列出来'), onChanged: (_) => _changed())),
+        field('先检查（可选）', Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          TextField(key: const ValueKey('scheduleCheck'), controller: check, autocorrect: false, enableSuggestions: false, style: const TextStyle(fontFamily: 'monospace', fontSize: 14),
+              decoration: const InputDecoration(hintText: '例如：./scripts/has-new-commits.sh（不填就到点直接开始）'), onChanged: (_) => _changed()),
+          if (current != null && current.checkHint.isNotEmpty)
+            Padding(padding: const EdgeInsets.only(top: 4), child: Text(current.checkHint, style: TextStyle(color: palette.text3, fontSize: 12.5))),
+        ])),
         field('什么时候', Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           SegmentedButton<String>(segments: const [ButtonSegment(value: 'daily', label: Text('每天')), ButtonSegment(value: 'weekly', label: Text('每周')), ButtonSegment(value: 'every', label: Text('每隔几小时'))],
               selected: {kind}, onSelectionChanged: (value) { kind = value.first; _changed(); }),

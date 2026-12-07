@@ -36,14 +36,17 @@ coderfleet-backend job discard <对话>
 
 ```bash
 coderfleet-backend schedule list
-coderfleet-backend schedule add <项目> <规则> <要做的事> [--job]
+coderfleet-backend schedule add <项目> <规则> <要做的事> [--job] [--check <命令>]
 coderfleet-backend schedule edit <id> rule <规则>
 coderfleet-backend schedule edit <id> prompt <要做的事>
+coderfleet-backend schedule edit <id> check <命令>      # check --none 去掉检查
 coderfleet-backend schedule on <id>
 coderfleet-backend schedule off <id>
 coderfleet-backend schedule run <id>
 coderfleet-backend schedule remove <id>
 ```
+
+`--check`：每次开对话前先跑的命令，退出 0 才开始；退出 1 表示这次不用做；其他都算出错，会通知你（见 [定时](schedules.md#先检查)）。新建或改检查要先看确认内容，加 `--yes` 才执行。
 
 规则的写法：
 
