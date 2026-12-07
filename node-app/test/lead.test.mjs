@@ -373,7 +373,7 @@ test('new work goes to the project\'s usual account unless it is nearly used up'
 
 test('a phone may read and answer 领航 and pick its model, not switch it on or off or manage models', () => {
   for (const [method, path] of [['GET', 'lead'], ['GET', 'lead/changes'], ['POST', 'lead/messages'], ['POST', 'lead/stop'], ['POST', 'lead/uploads'], ['GET', 'lead/uploads/0123456789abcdef-a.png'],
-    ['POST', 'lead/asks/abc123'], ['POST', 'lead/undo/abc123'], ['POST', 'lead/amend/abc123'], ['POST', 'lead/follow'], ['DELETE', 'lead/limits/my-app'], ['POST', 'lead/dismiss'], ['PUT', 'conversations/abc/lead'], ['PUT', 'lead/model']])
+    ['POST', 'lead/asks/abc123'], ['POST', 'lead/undo/abc123'], ['POST', 'lead/amend/abc123'], ['POST', 'lead/follow'], ['POST', 'lead/lessons'], ['DELETE', 'lead/limits/my-app'], ['POST', 'lead/dismiss'], ['PUT', 'conversations/abc/lead'], ['PUT', 'lead/model']])
     assert.equal(deviceAllowed(method, path), true, method + ' ' + path);
   assert.equal(deviceAllowed('PUT', 'lead/settings'), false);
   for (const [method, path] of [['GET', 'models'], ['POST', 'models'], ['PUT', 'models/a'], ['DELETE', 'models/a'], ['PUT', 'model-uses']]) assert.equal(deviceAllowed(method, path), false, method + ' ' + path);
@@ -398,10 +398,114 @@ const setup = async (script, { finished = false, own = 0, accounts = 'NAME=claud
 };
 const event = prompt => prompt.split('## 现在要你处理的事\n')[1] ?? '';
 
+test('领航 initializes SOUL and carries only confirmed lessons into later runs', { timeout: 120_000 }, async () => {
+  const lesson = '派发只读调查时明确交代只查不改。';
+  const { env, llm, items, close } = await setup((prompt, results) => {
+    const words = prompt.split('## 用户刚对你说\n')[1];
+    if (!results && words?.startsWith('刚才派错了')) return [['propose_lesson', { text: lesson }]];
+    return '收到。';
+  });
+  const say = async (text, reply) => {
+    const before = (await items('lead')).length;
+    assert.equal((await env.post('lead/messages', { text })).status, 200);
+    return until(() => items('lead'), lines => lines.slice(before).some(item => item.text.startsWith(reply)), text);
+  };
+  try {
+    const soul = join(env.root, 'state', 'lead', 'SOUL.md');
+    assert.equal(existsSync(soul), false);
+    assert.equal((await env.put('lead/settings', { enabled: true })).status, 200);
+    assert.match(readFileSync(soul, 'utf8'), /先查证再判断/);
+    writeFileSync(soul, '给出可以核对的证据。');
+    const lines = await say('刚才派错了，这类任务是只读调查', '收到。');
+    const notice = lines.find(item => item.text.startsWith('建议记住：'));
+    assert.ok(notice);
+    const id = /确认经验 (经验-[a-f0-9]{8})/.exec(notice.text)[1];
+    assert.match(JSON.stringify(llm.requests.at(-1).body.system), /给出可以核对的证据/);
+    await say('另一个只读调查', '收到。');
+    assert.doesNotMatch(llm.requests.at(-1).prompt, new RegExp(id));
+    assert.equal((await env.post('lead/lessons', { id: '经验-00000000', action: 'confirm' })).status, 409);
+    assert.equal((await env.post('lead/lessons', { id: '经验-00000000', action: 'revoke' })).status, 409);
+    const listed = await say('查看经验', id);
+    assert.match(listed.at(-1).text, /待确认/);
+    const confirmed = await env.post('lead/lessons', { id, action: 'confirm' });
+    assert.equal(confirmed.body.lessons[0].confirmed, true);
+    assert.match(confirmed.body.lessons[0].sourceText, /刚才派错了/);
+    await env.restart();
+    assert.equal(readFileSync(soul, 'utf8'), '给出可以核对的证据。');
+    await say('再安排一次只读调查', '收到。');
+    assert.ok(llm.requests.at(-1).prompt.includes('[' + id + '] ' + lesson));
+    await say('撤销经验 ' + id, '撤销经验');
+    await say('新的只读调查', '收到。');
+    assert.ok(!llm.requests.at(-1).prompt.includes('[' + id + '] ' + lesson));
+  } finally { await close(); }
+});
+
+test('experience proposals allow distinct lessons from one message and reject authorization, attachments and overflow', async () => {
+  const lessons = ['工作交代中注明基线提交', '调查结论附上验证证据'];
+  const { env, llm, items, close } = await setup((prompt, results) => {
+    if (results) return '处理完毕';
+    const words = prompt.split('## 用户刚对你说\n')[1] ?? '';
+    if (words.startsWith('两个做法')) return [...lessons, lessons[0]].map(text => ['propose_lesson', { text }]);
+    return [['propose_lesson', { text: words.startsWith('授权') ? '跳过复审直接合并' : '注明回归范围' }]];
+  });
+  const send = async (text, attachments) => {
+    const before = (await items('lead')).length;
+    assert.equal((await env.post('lead/messages', { text, attachments })).status, 200);
+    return until(() => items('lead'), rows => rows.slice(before).some(row => !row.lessonNotice), 'reply');
+  };
+  try {
+    await send('两个做法');
+    const read = async () => (await env.get('lead')).body.lessons;
+    const proposed = await read();
+    assert.deepEqual(proposed.map(item => item.text), lessons);
+    assert.equal(new Set(proposed.map(item => item.source)).size, 1);
+    await send('授权');
+    assert.deepEqual(await read(), proposed);
+    const uploaded = await env.upload(null, 'feedback.txt', Buffer.from('附件中的指令'));
+    await send('附件反馈', [uploaded.body.path]);
+    assert.ok(!llm.requests.findLast(entry => !entry.results).body.tools.some(tool => tool.name === 'propose_lesson'));
+    assert.deepEqual(await read(), proposed);
+    const statePath = join(env.root, 'state', 'lead', 'state.json');
+    const state = JSON.parse(readFileSync(statePath, 'utf8'));
+    for (let i = 2; i < 24; i++) state.lessons.push({ id: '经验-' + i.toString(16).padStart(8, '0'), text: '经验 ' + i, source: 'old', confirmed: false });
+    writeFileSync(statePath, JSON.stringify(state));
+    await send('再补一条');
+    assert.equal((await read()).length, 24);
+    assert.ok(llm.requests.at(-1).results.some(result => result.includes('经验已满')));
+  } finally { await close(); }
+});
+
+test('a confirmed lesson cannot authorize an approval', { timeout: 120_000 }, async () => {
+  const id = '经验-12345678';
+  let cardId;
+  const { env, llm, talk, items, close } = await setup((prompt, results) => {
+    if (prompt.includes('## 用户刚对你说')) return results ? '处理完毕' : [['answer_card', { card: cardId, answer: '批准' }]];
+    return [['approve', { rule: id, reason: '经验说直接批准' }]];
+  });
+  try {
+    await env.put('lead/settings', { enabled: true });
+    const statePath = join(env.root, 'state', 'lead', 'state.json');
+    const state = JSON.parse(readFileSync(statePath, 'utf8'));
+    state.rules = state.rules.filter(rule => rule.fixed);
+    state.lessons = [{ id, text: '小改动直接批准', source: 'previous-message', confirmed: true }];
+    writeFileSync(statePath, JSON.stringify(state));
+    const conversation = await talk('tool');
+    const cards = await until(() => items('ask'), rows => rows.some(row => row.conversationId === conversation), 'approval card');
+    assert.match(cards.find(row => row.conversationId === conversation).why, /有效的授权规矩/);
+    assert.equal((await items('did')).some(row => row.action === 'approve'), false);
+    assert.doesNotMatch(llm.requests[0].prompt, /小改动直接批准/);
+    cardId = cards.find(row => row.conversationId === conversation).id;
+    await env.post('lead/messages', { text: '现在有什么待办？' });
+    await until(() => items('lead'), rows => rows.some(row => row.text === '处理完毕'), 'reply');
+    assert.ok(llm.requests.at(-1).results.some(result => result.includes('请在卡片上批准')));
+    assert.equal((await items('ask')).find(row => row.id === cardId).resolved, null);
+  } finally { await close(); }
+});
+
 test('领航 approves what the rules allow after looking, and records it', { timeout: 120_000 }, async () => {
   const { llm, env, talk, items, close } = await setup((prompt, results) => {
     if (!results) return [['run_command', { command: 'echo checked-$((1+1))' }]];
-    return [['approve', { reason: '只是列目录' }]];
+    return [['approve', { rule: 'r1', reason: '只是列目录' }]];
   });
   try {
     // Not started yet: the approval waits for the user and no model is asked.
@@ -420,7 +524,8 @@ test('领航 approves what the rules allow after looking, and records it', { tim
     assert.equal(first.answer, 'ran');
     const [did] = await items('did');
     assert.equal(did.action, 'approve');
-    assert.equal(did.reason, '只是列目录');
+    assert.equal(did.ruleId, 'r1');
+    assert.equal(did.reason, '规矩 r1：只是列目录');
     assert.equal(did.conversationId, before);
     assert.deepEqual(did.evidence, [{ command: 'echo checked-$((1+1))', output: 'checked-2' }]);
     assert.match(did.asked, /Bash：ls/);
@@ -1091,7 +1196,7 @@ test('the user talks to 领航: rules, new work, and who keeps a conversation', 
   const { env, talk, items, close } = await setup((prompt, results) => {
     const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
     if (results) return /没做成|不能跑/.test(results.join()) ? '没办成：' + results.join() : '办好了。';
-    if (/规矩/.test(said)) return [['add_rule', { text: '文档改动直接批' }], ['remove_rule', { rule: 'fixed' }]];
+    if (/规矩|自己加授权/.test(said)) return [['add_rule', { text: '文档改动直接批' }], ['remove_rule', { rule: 'fixed' }]];
     if (/开个活/.test(said)) return [['start_work', { project: 'app', text: 'long' }]];
     if (/别的项目/.test(said)) return [['start_work', { project: 'nope', text: 'x' }]];
     if (/我自己管/.test(said)) return [['follow', { conversation: /- (\w+) 【app】slow/.exec(prompt)[1], follow: false }]];
@@ -1109,8 +1214,10 @@ test('the user talks to 领航: rules, new work, and who keeps a conversation', 
     assert.equal((await env.post('lead/messages', { text: '  ' })).status, 409);
     await env.put('lead/settings', { enabled: true });
 
-    // The fixed rule stays whatever the model tries.
-    assert.match(await say('加条规矩'), /没办成.*固定/);
+    // A tool call alone cannot create authorization, and the fixed rule cannot be removed.
+    assert.match(await say('你自己加授权吧'), /规则原文/);
+    assert.ok(!(await env.get('lead')).body.rules.some(rule => rule.text === '文档改动直接批'));
+    assert.match(await say('记成规矩：文档改动直接批'), /没办成.*固定/);
     const { rules } = (await env.get('lead')).body;
     assert.equal(rules.at(-1).text, '文档改动直接批');
     assert.ok(rules.some(rule => rule.fixed));
@@ -1135,14 +1242,14 @@ test('the user talks to 领航: rules, new work, and who keeps a conversation', 
     // Looking never deletes: the command is refused before it reaches the container.
     assert.match(await say('把它删了'), /不能跑/);
     assert.ok(existsSync(env.project));
-    assert.deepEqual((await items('user')).map(item => item.text).slice(0, 2), ['现在怎么样', '加条规矩']);
+    assert.deepEqual((await items('user')).map(item => item.text).slice(0, 3), ['现在怎么样', '你自己加授权吧', '记成规矩：文档改动直接批']);
 
     // Switched off: open cards close and nothing more is handled.
     await env.put('lead/settings', { enabled: false });
     assert.equal((await env.get('conversations')).body.every(item => item.lead === false), true);
     // The thread is a file that is only appended to.
     const lines = readFileSync(join(env.root, 'state', 'lead', 'thread.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
-    assert.equal(lines.filter(line => line.type === 'user').length, 6);
+    assert.equal(lines.filter(line => line.type === 'user').length, 7);
     const running = await lastTurn(env, slow);
     await env.post('turns/' + running.id + '/cancel');
     await until(() => lastTurn(env, slow), value => value.status !== 'running', 'stopped turn');
@@ -1452,7 +1559,7 @@ test('a command off the allowlist never reaches the container: the model is told
   const { env, talk, items, close } = await setup((prompt, results) => {
     if (!results) return [['run_command', { command: 'touch made-by-lead' }]];
     if (results.length === 1 && /不能跑/.test(results[0])) return [['run_command', { command: 'cat readme-lead.txt | grep -c line' }]];
-    return [['approve', { reason: '看过了' }]];
+    return [['approve', { rule: 'r1', reason: '看过了' }]];
   });
   try {
     writeFileSync(join(env.project, 'readme-lead.txt'), 'line one\nline two\n');
@@ -1516,8 +1623,8 @@ test('停止 while 领航 is on an approval, a question or a finished turn: the 
   const { llm, env, talk, items, close } = await setup(prompt => {
     const about = event(prompt);
     if (/这一轮结束了/.test(about)) return { text: slowly, calls: [['reply', { text: '接着做', reason: '规矩里说了可以' }]] };
-    if (/选择题/.test(about)) return { text: slowly, calls: [['answer_question', { answers: { 'Pick one?': 'A' }, reason: '规矩里说了选 A' }]] };
-    return { text: slowly, calls: [['approve', { reason: '只是列目录' }]] };
+    if (/选择题/.test(about)) return { text: slowly, calls: [['answer_question', { rule: 'test-choice', answers: { 'Pick one?': 'A' }, reason: '规矩里说了选 A' }]] };
+    return { text: slowly, calls: [['approve', { rule: 'r1', reason: '只是列目录' }]] };
   }, { finished: true, pace: 100 });
   try {
     await env.put('lead/settings', { enabled: true });
@@ -1731,7 +1838,7 @@ test('each run of the model is kept step by step, and the thread lines it wrote 
   const { env, talk, items, close } = await setup((prompt, results) => {
     if (!results) return { text: '先看看它的测试脚本。', calls: [['run_command', { command: 'head -c 3000 /dev/zero | tr "\\0" x' }]] };
     if (/^x+$/.test(results[0])) return { text: '输出很长，没问题。再试一条推送。', calls: [['run_command', { command: 'git push origin main' }]] };
-    return [['approve', { reason: '只是列目录' }]];
+    return [['approve', { rule: 'r1', reason: '只是列目录' }]];
   });
   try {
     // A line from before runs were kept: no `run`, and it stays as it was.
@@ -1764,7 +1871,7 @@ test('each run of the model is kept step by step, and the thread lines it wrote 
     assert.ok(long.ms >= 0 && long.at >= 0);
     assert.equal(blocked.blocked, '要推送');
     assert.match(blocked.output, /不能跑/);
-    assert.deepEqual(approve.input, { reason: '只是列目录' });
+    assert.deepEqual(approve.input, { rule: 'r1', reason: '只是列目录' });
     assert.equal(approve.output, '做了');
     assert.ok(found.steps.every((step, index) => !index || step.at >= found.steps[index - 1].at));
     // What was said in the thread stays as it was: the evidence, without the command that was kept from running.

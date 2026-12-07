@@ -406,7 +406,8 @@ test('领航 shows opening examples on its empty page only: a click puts the wor
   const button = top.children.find(child => child.textContent === '规矩');
   button.click();
   assert.equal(sheet.head.title, '领航的规矩');
-  assert.deepEqual(sheet.body.children.map(item => item.textContent), ['跑测试、读文件可以直接批', '删除、推送要问你固定，改不了']);
+  assert.match(sheet.body.textContent, /经验还没有经验/);
+  assert.deepEqual(sheet.body.children[0].children.map(item => item.textContent), ['跑测试、读文件可以直接批', '删除、推送要问你固定，改不了']);
 });
 
 test('without a model the opening examples are shown but do nothing, as on the phone: nothing lands in a box that cannot send', () => {

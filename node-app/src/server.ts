@@ -176,7 +176,7 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['GET', /^turns\/[\w-]+\/tools\/.+$/], ['GET', /^turns\/[\w-]+\/files$/], ['POST', /^turns\/[\w-]+\/(permission|cancel)$/],
   ['GET', /^system-llm$/], ['POST', /^translate$/],
   // 领航: its thread, the user's words and answers to it, and who keeps a conversation. Its switch stays on the computer; its model is picked on either.
-  ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|amend\/[\w-]+)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
+  ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|amend\/[\w-]+|lessons)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
   ['PUT', /^lead\/model$/],
 ];
 /** Adding and revoking devices and the addresses they use: on the computer itself only, so a token that got out cannot make itself a successor. */
@@ -1713,6 +1713,12 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return lead.followAll(list(input.ids), list(input.rule));
     })],
     // A project's merge limits go back to the default (the view's `limits` lists the raised ones).
+    ['POST', /^lead\/lessons$/, async request => leadCall(async () => {
+      const input = await body(request);
+      if (input.action !== 'confirm' && input.action !== 'revoke') throw new LeadError('请选择确认或撤销经验');
+      lead.changeLesson(text(input.id), input.action);
+      return lead.view();
+    })],
     ['DELETE', /^lead\/limits\/([\w.-]+)$/, async (_request, [project]) => leadCall(async () => { lead.resetLimits(project as string); return lead.view(); })],
     // How a run of 领航's model went, step by step (a thread item's `run`); the list is the newest first, `before` an ISO time.
     ['GET', /^lead\/runs$/, async (_request, _params, url) => lead.runList(url.searchParams.get('before') ?? '')],

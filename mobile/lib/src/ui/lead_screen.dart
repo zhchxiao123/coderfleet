@@ -396,7 +396,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(20, 0, 20, 16), children: [
             Text('领航的规矩', style: Theme.of(sheet).textTheme.titleMedium),
             const SizedBox(height: 4),
-            Text('它只做决定：改代码、提交、合并都是各个对话自己动手。想改规矩，直接跟它说。', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)),
+            Text('授权规则用「记成规矩：规则原文」添加。经验用来调整工作方式。', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)),
             const SizedBox(height: 8),
             for (final rule in view.rules)
               Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Text.rich(TextSpan(children: [
@@ -404,6 +404,20 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                 if (rule.fixed) TextSpan(text: '  固定，改不了', style: TextStyle(color: palette.text3, fontSize: 12)),
               ]))),
             for (final item in view.limits) _limitRow(sheet, view, item),
+            const SizedBox(height: 12),
+            Text('经验', style: Theme.of(sheet).textTheme.titleSmall),
+            if (view.lessons.isEmpty) const Text('还没有经验。'),
+            for (final item in view.lessons)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(item.text),
+                subtitle: Text('${item.confirmed ? '已确认' : '待确认'} · 来源消息 ${item.sourceText.isEmpty ? item.source : item.sourceText}'),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (!item.confirmed)
+                    TextButton(onPressed: () => act(() => widget.client.leadChangeLesson(item.id, 'confirm')), child: const Text('确认')),
+                  TextButton(onPressed: () => act(() => widget.client.leadChangeLesson(item.id, 'revoke')), child: const Text('撤销')),
+                ]),
+              ),
           ]),
         ));
       }));
