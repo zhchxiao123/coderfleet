@@ -211,10 +211,12 @@ function drawer() {
       <div class="head"><button class="lead-ref">${pd(card.projectId)}<span class="name">${esc(card.conversation)}</span></button>${card.state === 'dismissed' ? '<span class="kind done">已收起（还没处理）</span>' : `<span class="kind">${S.KINDS[card.kind]}</span>`}<span class="when">${card.at}</span></div>
       <div class="headline"><div class="assistant"><p><b>${esc(card.title)}</b></p><p>${card.kind === 'approval' ? '要跑：<code>' + esc(card.asked) + '</code>' : esc(card.asked)}</p></div></div>
       <p class="why"><b>为什么问你</b>：${esc(card.why)}</p>
-      <p class="why"><b>我的建议</b>：${esc(card.lean)}</p></div>
+      ${card.lean ? `<p class="why"><b>我的建议</b>：${esc(card.lean)}</p>` : ''}</div>
       <div class="foot"><div class="lead-actions">
-        ${card.options.map((option, i) => `<button class="btn small ${i === 0 ? 'primary' : ''}" data-act="answer" data-id="${card.id}" data-answer="${esc(option)}" ${i === 0 ? 'data-testid="answer-primary"' : ''}>${esc(option)}${i === 0 ? ' · 建议' : ''}</button>`).join('')}
-        <button class="btn ghost small type" data-act="type" data-id="${card.id}" data-testid="type-reply">打字回它</button><button class="btn ghost small" data-act="look" data-id="${card.id}">我去看</button></div>
+        ${card.kind === 'recheck' ? `<button class="btn small primary" data-act="look" data-id="${card.id}" data-testid="look-primary">我去看</button>`
+          : card.options.map((option, i) => `<button class="btn small ${i === 0 ? 'primary' : ''}" data-act="answer" data-id="${card.id}" data-answer="${esc(option)}" ${i === 0 ? 'data-testid="answer-primary"' : ''}>${esc(option)}${i === 0 && card.lean ? ' · 建议' : ''}</button>`).join('')
+            + (card.free ? `<button class="btn ghost small type" data-act="type" data-id="${card.id}" data-testid="type-reply">打字回它</button>` : '')
+            + `<button class="btn ghost small" data-act="look" data-id="${card.id}">我去看</button>`}</div>
         ${card.reminder && card.state === 'open' ? `<div class="lead-known"><button class="lead-ack known" data-act="dismiss" data-id="${card.id}" data-testid="known">我知道了</button><span>只收起提醒，不算办完；它有新动静会再提醒你，收起后在「已收起」里还能回。</span></div>` : ''}
       </div></div></div>`;
 }

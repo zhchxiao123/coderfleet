@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>领航首页 · 手机改后 v7（可点击原型）</title>
+<title>领航首页 · 手机改后 v8（可点击原型）</title>
 <style>
   /* 颜色、字号、间距照 mobile/lib/src/ui/theme.dart（Palette.dark）和 lead_screen.dart。 */
   :root {
@@ -51,16 +51,14 @@
   .wait { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px 0 9px; border-radius: 15px; background: var(--amber); color: #111318; font-size: 13px; font-weight: 800; white-space: nowrap; box-shadow: 0 0 0 3px rgba(230,162,60,.22); }
   .wait .bell { font-size: 12px; }
   .wait.zero { background: var(--fill); color: var(--text3); font-weight: 400; box-shadow: none; }
-  /* 底部面板：和现在「等你 N」打开的一样从下面弹出（手机原生的做法），先把对话挡住（对话本身不被挤）。上面等你处理，下面正在跟的对话一行，点开看列表。 */
+  /* 底部面板：照「规矩」的做法（lead_screen.dart _rules：showModalBottomSheet，surface 底、顶部 20 圆角、拖动条、左右 20 内边距、最高七成屏、标题 + 一行灰字，不另放关闭按钮，点外面或往下拖收起）。 */
   .side-scrim { position: absolute; inset: 0; z-index: 6; background: rgba(0,0,0,.5); display: flex; align-items: flex-end; }
-  .side { width: 100%; max-height: 88%; background: var(--surface); border-radius: 22px 22px 0 0; box-shadow: 0 -12px 32px rgba(0,0,0,.4); overflow-y: auto; padding: 0 12px 28px; animation: up .22s ease-out; }
-  @keyframes up { from { transform: translateY(40px); opacity: .6; } }
+  .side { width: 100%; max-height: 70%; background: var(--surface); border-radius: 20px 20px 0 0; overflow-y: auto; padding: 0 20px 28px; animation: up .25s cubic-bezier(.2,0,0,1); }
+  @keyframes up { from { transform: translateY(100%); } }
   .side .todo-card, .side .follow-line, .side .follow-box { background: var(--canvas); }
   .side::-webkit-scrollbar { display: none; }
-  .side-top { display: flex; align-items: center; gap: 8px; padding: 0 2px 12px; }
-  .side-top b { font-size: 17px; flex: 1; }
-  .side-top button { width: 32px; height: 32px; border-radius: 16px; background: var(--fill); color: var(--text2); }
-  .sec { display: flex; align-items: center; gap: 8px; padding: 4px 2px 8px; font-size: 14px; font-weight: 700; color: var(--amber); }
+  .side .sub { color: var(--text3); font-size: 12.5px; line-height: 1.5; margin: 2px 0 10px; }
+  .sec { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 500; color: var(--text); }
   .sec .n { min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--amber); color: #111318; font-size: 12.5px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
   .sec small { color: var(--text3); font-weight: 400; font-size: 12px; }
   .follow-line { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); font-size: 13px; }
@@ -130,8 +128,8 @@
   .send.replyb.ready { background: var(--amber); color: #fff; }
   /* 底部面板：现在「等你 N」打开的那个，卡片照 _AskCard。 */
   .scrim { position: absolute; inset: 0; background: rgba(0,0,0,.5); display: flex; align-items: flex-end; z-index: 8; }
-  .sheet { width: 100%; max-height: 82%; background: var(--surface); border-radius: 22px 22px 0 0; overflow-y: auto; padding: 0 12px 26px; }
-  .handle { width: 36px; height: 4px; border-radius: 2px; background: var(--text3); margin: 10px auto 14px; opacity: .6; }
+  .sheet { width: 100%; max-height: 82%; background: var(--surface); border-radius: 20px 20px 0 0; overflow-y: auto; padding: 0 12px 26px; animation: up .25s cubic-bezier(.2,0,0,1); }
+  .handle { width: 32px; height: 4px; border-radius: 2px; background: var(--text2); opacity: .4; margin: 22px auto; }
   .sh { font-size: 15px; font-weight: 600; padding: 0 4px 6px; }
   .prow { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 11px 12px; margin: 3px 0; background: var(--canvas); border-radius: 12px; font-size: 13.5px; color: var(--text2); }
   .prow .q { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -167,12 +165,12 @@
 <body>
 <div class="phone" id="phone"></div>
 <aside class="notes">
-  <h1>领航首页 · 手机改后 v7</h1>
+  <h1>领航首页 · 手机改后 v8</h1>
   <div class="ctl"><button id="reset" data-testid="reset">重来</button><button id="many" data-testid="many">模拟 8 件等你</button><a href="index.html">返回总览</a><a href="desktop.html">桌面对照</a></div>
   <h2 class="new">改了哪里</h2>
   <ul>
     <li>领航页就是和领航的聊天窗：首屏只有顶栏和对话，不再在对话上面加任何东西。今天的账写在对话最上面一条分隔线上，早些的「替你办了 N 件」照旧折着。</li>
-    <li>顶栏的「等你 N」做成实心琥珀，收着也一眼看到。点它从下面弹出面板（和现在一样），先把对话挡住，点上面露出的对话收回。</li>
+    <li>顶栏的「等你 N」做成实心琥珀，收着也一眼看到。点它从下面弹出面板（和现在一样），照「规矩」那个面板的样子，先把对话挡住，点上面露出的对话或往下拖收回。</li>
     <li>面板上面是等你处理：每件写着要定的事和领航的建议，「按建议办 / 批准」一按就回，回的话进对话末尾；下面「正在跟的对话」一行，点开才是列表和项目筛选。</li>
     <li>「我知道了」只在「其他回法」打开的完整卡片里，虚线下面，写明只收起提醒、不算办完；收起的在等你处理底下留一行「已收起」。</li>
   </ul>
@@ -196,7 +194,7 @@ if (params.get('sheet')) ui.sheet = params.get('sheet');
 
 const esc = text => String(text).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const dot = projectId => `<span class="dot" style="background:${S.colour(projectId)}"></span>`;
-const ICON = { approval: '⛨', finished: '?', question: '?', job: '⑂', failed: '!' };
+const ICON = { approval: '⛨', finished: '?', question: '?', job: '⑂', failed: '!', recheck: '◎' };
 
 function bar() {
   // 和现在一样，只是「等你 N」做成实心琥珀，点开底部面板（数照现在：等你的对话，每个算一次）。
@@ -229,7 +227,8 @@ function todo() {
       ${c.lean ? `<div class="lean"><b>建议</b>${esc(c.lean)}</div>` : ''}
       <div class="acts">${quick(c)}<button class="tb end" data-act="sheet" data-id="${c.id}" data-testid="todo-open">其他回法 ›</button></div></div>`;
   return `<div data-testid="todo">
-    <div class="sec">等你处理 <span class="n" data-testid="todo-count">${list.length}</span><small>按到达先后</small></div>
+    <div class="sec">等你处理 <span class="n" data-testid="todo-count">${list.length}</span></div>
+    <div class="sub">按到达先后。按建议一按就回；要看全、打字或收起提醒，点「其他回法」。</div>
     ${list.length ? list.map(card).join('') : `<div class="clear" data-testid="todo-empty">✓ 现在没有要你定的事</div>`}
     ${shelved.length ? `<button class="shelved" data-testid="shelved" data-act="sheet" data-id="${shelved[0].id}"><b>已收起 ${shelved.length} 件</b>，还没处理 · 点开还能回它 ›</button>` : ''}
   </div>`;
@@ -271,7 +270,7 @@ function follow() {
 function side() {
   if (!ui.side) return '';
   return `<div class="side-scrim" data-act="side" data-testid="drop"><aside class="side" data-stop data-testid="side">
-    <div class="handle"></div><div class="side-top"><b>领航 · 提醒</b><button data-act="side" aria-label="关上">✕</button></div>
+    <div class="handle"></div>
     ${todo()}${follow()}</aside></div>`;
 }
 
@@ -323,12 +322,13 @@ function sheet() {
         <div class="tt">${esc(card.title)}</div>
         <div class="as">${card.kind === 'approval' ? '要跑：<code>' + esc(card.asked) + '</code>' : esc(card.asked)}</div>
         <div class="mine"><b>为什么问你：</b>${esc(card.why)}</div>
-        <div class="mine"><b>我的建议：</b>${esc(card.lean)}</div>
+        ${card.lean ? `<div class="mine"><b>我的建议：</b>${esc(card.lean)}</div>` : ''}
         <div class="acts">
-          ${card.options.map((option, i) => i === 0 ? `<button class="fb" data-act="answer" data-id="${card.id}" data-answer="${esc(option)}" data-testid="answer-primary">${esc(option)} · 建议</button>`
-            : `<button class="ob" data-act="answer" data-id="${card.id}" data-answer="${esc(option)}">${esc(option)}</button>`).join('')}
-          <button class="tb" data-act="type" data-id="${card.id}" data-testid="type-reply">打字回它</button>
-          <button class="tb" data-act="look" data-id="${card.id}">我去看</button>
+          ${card.kind === 'recheck' ? `<button class="fb" data-act="look" data-id="${card.id}" data-testid="look-primary">我去看</button>`
+            : card.options.map((option, i) => i === 0 ? `<button class="fb" data-act="answer" data-id="${card.id}" data-answer="${esc(option)}" data-testid="answer-primary">${esc(option)}${card.lean ? ' · 建议' : ''}</button>`
+            : `<button class="ob" data-act="answer" data-id="${card.id}" data-answer="${esc(option)}">${esc(option)}</button>`).join('')
+              + (card.free ? `<button class="tb" data-act="type" data-id="${card.id}" data-testid="type-reply">打字回它</button>` : '')
+              + `<button class="tb" data-act="look" data-id="${card.id}">我去看</button>`}
         </div>
         ${card.reminder && card.state === 'open' ? `<div class="known"><button data-act="dismiss" data-id="${card.id}" data-testid="known">我知道了</button><span>只收起提醒，不算办完；它有新动静会再提醒你，收起后在「已收起」里还能回。</span></div>` : ''}
       </div>`).join('');

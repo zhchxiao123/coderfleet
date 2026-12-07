@@ -30,7 +30,7 @@ async function walk(page, url, side) {
   const phone = side === 'mobile';
   const click = async (id, nth = 0) => { await page.locator(`[data-testid="${id}"]`).nth(nth).click(); await page.waitForTimeout(100); };
   /** 抽屉有 0.18s 的入场动画（theme.css lead-drawer-in）：等它走完再截图，不然拍到半透明的抽屉。 */
-  const shot = async name => { await page.waitForTimeout(400); await page.screenshot({ path: join(shots, side + name) }); };
+  const shot = async name => { await page.evaluate(() => window.scrollTo(0, 0)); await page.waitForTimeout(400); await page.screenshot({ path: join(shots, side + name) }); };
   const box = async id => page.locator(`[data-testid="${id}"]`).first().boundingBox();
   const { width, height } = page.viewportSize();
   /** 打开放提醒的地方：两端都点顶栏「等你 N」（手机底部面板，桌面右侧抽屉）。 */
@@ -122,6 +122,13 @@ async function walk(page, url, side) {
   await openSide();
   expect(await text(page, 'todo-count') === '8' && await count(page, 'todo-row') === 8, tag + '侧边列出全部 8 件');
   await shot('-after-many.png');
+  // 「要你看一眼」的卡：完整卡片里只有「我去看」，没有建议、没有打字回它、没有我知道了；按了不算回答，对话不算在跑。
+  await click('todo-open', 6);
+  const recheck = await text(page, 'card');
+  expect(recheck.includes('沙箱冷启动') && !recheck.includes('我的建议') && await count(page, 'look-primary') === 1 && await count(page, 'type-reply') === 0 && await count(page, 'known') === 0, tag + '要你看一眼的卡只有「我去看」');
+  await click('look-primary');
+  await openSide();
+  expect(await text(page, 'todo-count') === '8' && (await text(page, 'follow-sum')).startsWith('1 个在跑'), tag + '「我去看」不算回答，不把对话说成在跑');
 
   // 跟领航说一句：问和答都出现在对话末尾。
   await reset();
