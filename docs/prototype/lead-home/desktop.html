@@ -186,7 +186,7 @@ function composer() {
   return `<div class="chat-notice"></div><div class="composer ${target ? 'replying' : ''}">
     <div class="lead-replying" ${target ? '' : 'hidden'} data-testid="replying">${target ? `回复 ${pd(target.projectId)} <b>${esc(target.conversation)}</b>：${esc(target.title)} <button class="btn ghost small" data-act="unreply">✕</button>` : ''}</div>
     <textarea rows="1" id="input" data-testid="input" placeholder="${target ? '回复「' + esc(target.conversation) + '」…' : '交代事情，或回它的问题'}">${esc(ui.text)}</textarea>
-    <div class="composer-bar"><span class="hint"></span>
+    <div class="composer-bar"><button class="composer-icon" title="添加附件" aria-label="添加附件"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button><span class="hint"></span>
       ${target ? `<button class="btn small primary" data-act="sendReply" data-testid="send-reply">回它</button>` : `<button class="send" data-act="say" data-testid="send" title="发送">↑</button>`}</div></div>`;
 }
 

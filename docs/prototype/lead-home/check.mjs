@@ -29,20 +29,22 @@ async function walk(page, url, side) {
   const tag = side + '：';
   const phone = side === 'mobile';
   const click = async (id, nth = 0) => { await page.locator(`[data-testid="${id}"]`).nth(nth).click(); await page.waitForTimeout(100); };
+  /** 抽屉有 0.18s 的入场动画（theme.css lead-drawer-in）：等它走完再截图，不然拍到半透明的抽屉。 */
+  const shot = async name => { await page.waitForTimeout(400); await page.screenshot({ path: join(shots, side + name) }); };
   const box = async id => page.locator(`[data-testid="${id}"]`).first().boundingBox();
   const { width, height } = page.viewportSize();
-  /** 打开放提醒的右侧抽屉：两端都点顶栏「等你 N」。 */
+  /** 打开放提醒的地方：两端都点顶栏「等你 N」（手机底部面板，桌面右侧抽屉）。 */
   const openSide = async () => { if (!await count(page, 'side')) await click('todo-head'); };
-  /** 收回抽屉：手机点左边露出来的对话，桌面按 Esc（和现在的抽屉一样）。 */
+  /** 收回：手机点上面露出来的对话，桌面按 Esc（和现在的抽屉一样）。 */
   const closeSide = async () => {
     if (!await count(page, 'side')) return;
-    if (phone) await page.locator('[data-testid="drop"]').click({ position: { x: 12, y: height / 2 } });
+    if (phone) await page.locator('[data-testid="drop"]').click({ position: { x: width / 2, y: 20 } });
     else await page.keyboard.press('Escape');
     await page.waitForTimeout(100);
   };
   const followSum = async () => { await openSide(); return text(page, 'follow-sum'); };
 
-  // 首屏：主区域就是和领航的对话，上面不加东西；等你处理收在右侧抽屉里（点顶栏「等你 N」）。
+  // 首屏：主区域就是和领航的对话，上面不加东西；等你处理收起来，点顶栏「等你 N」才出来（手机底部面板，桌面右侧抽屉）。
   await reset();
   const chat = await box('history');
   expect(chat.y < (phone ? 130 : 90), tag + '对话紧贴顶栏，上面不加提醒条');
@@ -50,21 +52,22 @@ async function walk(page, url, side) {
   expect(await text(page, 'bar-count') === '2', tag + '顶栏「等你 2」显眼（实心琥珀）');
   await openSide();
   const panel = await box('side');
-  expect(panel.x > width * (phone ? 0.05 : 0.5) && panel.x + panel.width >= width - 2, tag + '提醒从右边出来');
+  if (phone) expect(panel.y > 0 && panel.y + panel.height >= height - 2 && panel.width >= width - 2, tag + '提醒从下面弹出（底部面板）');
+  else expect(panel.x > width * 0.5 && panel.x + panel.width >= width - 2, tag + '提醒从右边出来（现在的右侧抽屉）');
   await closeSide();
   expect(await count(page, 'follow-row') === 0, tag + '正在跟的对话默认收着');
   expect(await count(page, 'known') === 0, tag + '首页上没有「我知道了」');
   expect((await text(page, 'tally-today')).includes('67') && (await text(page, 'tally-today')).includes('40'), tag + '今日累计写在对话最上面的分隔线上');
   expect(await count(page, 'lead-msg') === 1 && await count(page, 'user-msg') === 1 && await count(page, 'resolved') === 1, tag + '整段对话都在');
   expect((await box('lead-msg')).y < height - 140, tag + '领航最近的回答在首屏');
-  await page.screenshot({ path: join(shots, side + '-after.png') });
+  await shot('-after.png');
 
   // 待办入口：每件写出要定的事和建议，按建议一按就回；回的话进对话末尾；回过的对话接着跑；今日累计不变。
   await openSide();
   expect(await count(page, 'todo-row') === 2 && (await text(page, 'todo-row')).includes('建议'), tag + '等你处理列出 2 件，写着领航的建议');
   expect(await count(page, 'known') === 0, tag + '列表里也没有「我知道了」（只在完整卡片里）');
   expect(await text(page, 'follow-sum') === '1 个在跑 · 2 件等你', tag + '正在跟的对话一行，计数照现在口径（等你的不算在跑）');
-  await page.screenshot({ path: join(shots, side + '-after-open.png') });
+  await shot('-after-open.png');
   await click('quick-answer');
   expect(await text(page, 'todo-count') === '1' && await count(page, 'todo-row') === 1, tag + '按建议回掉一件，剩 1 件');
   expect((await text(page, 'resolved', 1)).includes('先出扩容方案对比'), tag + '回的话出现在对话末尾');
@@ -77,7 +80,7 @@ async function walk(page, url, side) {
   await click('todo-open');
   expect(await count(page, 'card') === 1, tag + '「其他回法」打开完整卡片');
   expect(await count(page, 'known') === 1, tag + '可收起的卡片有「我知道了」，在虚线下单独一行');
-  await page.screenshot({ path: join(shots, side + '-after-sheet.png') });
+  await shot('-after-sheet.png');
   await click('type-reply');
   expect(await count(page, 'card') === 0, tag + '打字回它：面板关上');
   await closeSide();
@@ -96,7 +99,7 @@ async function walk(page, url, side) {
   expect(await text(page, 'todo-count') === '1', tag + '收起后不再算等你');
   expect((await text(page, 'shelved')).includes('还没处理'), tag + '收起的留在「已收起」，写明还没处理');
   expect((await text(page, 'tally-today')).includes('67'), tag + '收起不进「替你办了」');
-  await page.screenshot({ path: join(shots, side + '-after-dismissed.png') });
+  await shot('-after-dismissed.png');
   await click('shelved');
   expect((await text(page, 'card')).includes('已收起（还没处理）'), tag + '从「已收起」点开还能回它');
   await click('answer-primary');
@@ -118,7 +121,7 @@ async function walk(page, url, side) {
   expect((await box('history')).y < (phone ? 130 : 90) && (await box('lead-msg')).y < height - 140, tag + '8 件时对话照旧，不被挤');
   await openSide();
   expect(await text(page, 'todo-count') === '8' && await count(page, 'todo-row') === 8, tag + '侧边列出全部 8 件');
-  await page.screenshot({ path: join(shots, side + '-after-many.png') });
+  await shot('-after-many.png');
 
   // 跟领航说一句：问和答都出现在对话末尾。
   await reset();
@@ -131,7 +134,7 @@ async function walk(page, url, side) {
   await openSide();
   await click('follow-head');
   expect(await count(page, 'follow-row') === 3, tag + '点开正在跟的对话，列出 3 个对话（含项目筛选）');
-  await page.screenshot({ path: join(shots, side + '-after-follow.png') });
+  await shot('-after-follow.png');
   await closeSide();
 
   // 历史展开：早些的「替你办了 N 件」照旧折着，点开看。
@@ -140,7 +143,7 @@ async function walk(page, url, side) {
   await openSide();
   expect((await text(page, 'tally-today')).includes('今日累计') && await text(page, 'todo-count') === '2', tag + '今日累计和当前待办分开写');
   await closeSide();
-  await page.screenshot({ path: join(shots, side + '-after-expanded.png') });
+  await shot('-after-expanded.png');
 }
 
 /** 现状 | 改后 并排一张图。 */

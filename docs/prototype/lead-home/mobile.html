@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>领航首页 · 手机改后 v6（可点击原型）</title>
+<title>领航首页 · 手机改后 v7（可点击原型）</title>
 <style>
   /* 颜色、字号、间距照 mobile/lib/src/ui/theme.dart（Palette.dark）和 lead_screen.dart。 */
   :root {
@@ -47,13 +47,15 @@
   .shelved { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; padding: 4px 2px 10px; color: var(--text3); font-size: 12.5px; }
   .shelved b { color: var(--text2); font-weight: 600; }
   .clear { padding: 4px 2px 10px; color: var(--text3); font-size: 13px; }
-  /* 顶栏「等你 N」：实心琥珀，收着也一眼看到；点开右侧抽屉。 */
+  /* 顶栏「等你 N」：实心琥珀，收着也一眼看到；点开底部面板。 */
   .wait { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px 0 9px; border-radius: 15px; background: var(--amber); color: #111318; font-size: 13px; font-weight: 800; white-space: nowrap; box-shadow: 0 0 0 3px rgba(230,162,60,.22); }
   .wait .bell { font-size: 12px; }
   .wait.zero { background: var(--fill); color: var(--text3); font-weight: 400; box-shadow: none; }
-  /* 侧边抽屉：从右边滑出（和点的「等你 N」在同一边），先把对话挡住（对话本身不被挤）。上面等你处理，下面正在跟的对话一行，点开看列表。 */
-  .side-scrim { position: absolute; inset: 0; z-index: 6; background: rgba(0,0,0,.55); }
-  .side { position: absolute; top: 0; bottom: 0; right: 0; width: 88%; background: var(--canvas); border-left: 1px solid var(--line); box-shadow: -12px 0 32px rgba(0,0,0,.45); overflow-y: auto; padding: 56px 12px 28px; }
+  /* 底部面板：和现在「等你 N」打开的一样从下面弹出（手机原生的做法），先把对话挡住（对话本身不被挤）。上面等你处理，下面正在跟的对话一行，点开看列表。 */
+  .side-scrim { position: absolute; inset: 0; z-index: 6; background: rgba(0,0,0,.5); display: flex; align-items: flex-end; }
+  .side { width: 100%; max-height: 88%; background: var(--surface); border-radius: 22px 22px 0 0; box-shadow: 0 -12px 32px rgba(0,0,0,.4); overflow-y: auto; padding: 0 12px 28px; animation: up .22s ease-out; }
+  @keyframes up { from { transform: translateY(40px); opacity: .6; } }
+  .side .todo-card, .side .follow-line, .side .follow-box { background: var(--canvas); }
   .side::-webkit-scrollbar { display: none; }
   .side-top { display: flex; align-items: center; gap: 8px; padding: 0 2px 12px; }
   .side-top b { font-size: 17px; flex: 1; }
@@ -119,7 +121,7 @@
   .replying .k { color: var(--amber); font-weight: 600; }
   .replying span.n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .crow { display: flex; align-items: flex-end; gap: 4px; }
-  .clip { width: 36px; height: 36px; color: var(--text2); font-size: 18px; }
+  .clip { width: 36px; height: 36px; color: var(--text2); display: flex; align-items: center; justify-content: center; }
   .crow input { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: var(--text); font: inherit; font-size: 15px; padding: 8px 0; }
   .crow input::placeholder { color: var(--text3); }
   .send { width: 36px; height: 36px; border-radius: 50%; background: var(--fill); color: var(--text3); font-size: 18px; }
@@ -165,13 +167,13 @@
 <body>
 <div class="phone" id="phone"></div>
 <aside class="notes">
-  <h1>领航首页 · 手机改后 v6</h1>
+  <h1>领航首页 · 手机改后 v7</h1>
   <div class="ctl"><button id="reset" data-testid="reset">重来</button><button id="many" data-testid="many">模拟 8 件等你</button><a href="index.html">返回总览</a><a href="desktop.html">桌面对照</a></div>
   <h2 class="new">改了哪里</h2>
   <ul>
     <li>领航页就是和领航的聊天窗：首屏只有顶栏和对话，不再在对话上面加任何东西。今天的账写在对话最上面一条分隔线上，早些的「替你办了 N 件」照旧折着。</li>
-    <li>顶栏的「等你 N」做成实心琥珀，收着也一眼看到。点它从右边拉出抽屉，先把对话挡住，点空白处收回。</li>
-    <li>抽屉上面是等你处理：每件写着要定的事和领航的建议，「按建议办 / 批准」一按就回，回的话进对话末尾；下面「正在跟的对话」一行，点开才是列表和项目筛选。</li>
+    <li>顶栏的「等你 N」做成实心琥珀，收着也一眼看到。点它从下面弹出面板（和现在一样），先把对话挡住，点上面露出的对话收回。</li>
+    <li>面板上面是等你处理：每件写着要定的事和领航的建议，「按建议办 / 批准」一按就回，回的话进对话末尾；下面「正在跟的对话」一行，点开才是列表和项目筛选。</li>
     <li>「我知道了」只在「其他回法」打开的完整卡片里，虚线下面，写明只收起提醒、不算办完；收起的在等你处理底下留一行「已收起」。</li>
   </ul>
   <h2 class="kept">保留了哪里</h2>
@@ -186,7 +188,7 @@
 const S = window.LeadScenario;
 let s = S.initial();
 // 页面自己的状态：哪些折叠是打开的、面板开在哪张卡、输入框在回哪张卡。
-// side：右侧抽屉开着没有；follow：抽屉里「正在跟的对话」展开没有。
+// side：底部面板开着没有；follow：抽屉里「正在跟的对话」展开没有。
 const ui = { side: false, follow: false, only: '', folds: new Set(), sheet: null, replyTo: '', text: '', scrollEnd: true };
 const params = new URLSearchParams(location.search);
 for (const key of (params.get('open') || '').split(',').filter(Boolean)) ui[key] = true;
@@ -197,7 +199,7 @@ const dot = projectId => `<span class="dot" style="background:${S.colour(project
 const ICON = { approval: '⛨', finished: '?', question: '?', job: '⑂', failed: '!' };
 
 function bar() {
-  // 和现在一样，只是「等你 N」做成实心琥珀，点开右侧抽屉（数照现在：等你的对话，每个算一次）。
+  // 和现在一样，只是「等你 N」做成实心琥珀，点开底部面板（数照现在：等你的对话，每个算一次）。
   const n = S.waitingConversations(s);
   return `<div class="status"><span>10:34</span><span class="r">▮▮▮ ◠ ▭</span></div>
   <div class="bar">
@@ -265,11 +267,11 @@ function follow() {
   </div>`;
 }
 
-/** 右侧抽屉：先把对话挡住，点空白处收回。 */
+/** 底部面板：先把对话挡住，点空白处收回。 */
 function side() {
   if (!ui.side) return '';
   return `<div class="side-scrim" data-act="side" data-testid="drop"><aside class="side" data-stop data-testid="side">
-    <div class="side-top"><b>领航 · 提醒</b><button data-act="side" aria-label="关上">✕</button></div>
+    <div class="handle"></div><div class="side-top"><b>领航 · 提醒</b><button data-act="side" aria-label="关上">✕</button></div>
     ${todo()}${follow()}</aside></div>`;
 }
 
@@ -300,7 +302,7 @@ function composer() {
   const ready = ui.text.trim().length > 0;
   return `<div class="composer"><div class="cbox ${target ? 'reply' : ''}">
     ${target ? `<div class="replying"><span class="k">回复</span>${dot(target.projectId)}<span class="n"><b>${esc(target.conversation)}</b>：${esc(target.title)}</span><button data-act="unreply" aria-label="不回这件了">✕</button></div>` : ''}
-    <div class="crow"><button class="clip">⌇</button>
+    <div class="crow"><button class="clip" title="添加附件" aria-label="添加附件"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M16.5 6v11.5c0 2.21-1.79 4-4 4s-4-1.79-4-4V5a2.5 2.5 0 0 1 5 0v10.5c0 .55-.45 1-1 1s-1-.45-1-1V6H10v9.5a2.5 2.5 0 0 0 5 0V5c0-2.21-1.79-4-4-4S7 2.79 7 5v12.5c0 3.04 2.46 5.5 5.5 5.5s5.5-2.46 5.5-5.5V6h-1.5z"/></svg></button>
       <input id="input" data-testid="input" placeholder="${target ? '回复「' + esc(target.conversation) + '」…' : '交代事情，或回它的问题'}" value="${esc(ui.text)}">
       ${target ? `<button class="send replyb ${ready ? 'ready' : ''}" data-act="sendReply" data-testid="send-reply">回它</button>` : `<button class="send ${ready ? 'ready' : ''}" data-act="say" data-testid="send">↑</button>`}
     </div></div></div>`;
