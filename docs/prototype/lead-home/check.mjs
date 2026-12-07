@@ -42,7 +42,8 @@ async function walk(page, url, side) {
     else await page.keyboard.press('Escape');
     await page.waitForTimeout(100);
   };
-  const followSum = async () => { await openSide(); return text(page, 'follow-sum'); };
+  /** 「N 个在跑 · M 件等你」：读面板里两段的数，再和顶栏对一下。 */
+  const followSum = async () => { await openSide(); const run = await text(page, 'run-count'), wait = await text(page, 'todo-count'); return run === await text(page, 'bar-running') ? `${run} 个在跑 · ${wait} 件等你` : 'bar/run mismatch'; };
 
   // 首屏：主区域就是和领航的对话，上面不加东西；等你处理收起来，点顶栏「等你 N」才出来（手机底部面板，桌面右侧抽屉）。
   await reset();
@@ -66,7 +67,8 @@ async function walk(page, url, side) {
   if (phone) expect(panel.y > 0 && panel.y + panel.height >= height - 2 && panel.width >= width - 2, tag + '提醒从下面弹出（底部面板）');
   else expect(panel.x > width * 0.5 && panel.x + panel.width >= width - 2, tag + '提醒从右边出来（现在的右侧抽屉）');
   await closeSide();
-  expect(await count(page, 'follow-row') === 0, tag + '正在跟的对话默认收着');
+  expect(await count(page, 'follow-row') === 0, tag + '在跑的对话默认收着');
+  expect(await text(page, 'bar-running') === '1', tag + '顶栏写「在跑 1」：等你回复的不算在跑');
   expect(await count(page, 'known') === 0, tag + '首页上没有「我知道了」');
   expect((await text(page, 'tally-today')).includes('67') && (await text(page, 'tally-today')).includes('40'), tag + '今日累计写在对话最上面的分隔线上');
   expect(await count(page, 'lead-msg') === 1 && await count(page, 'user-msg') === 1 && await count(page, 'resolved') === 1, tag + '整段对话都在');
@@ -77,7 +79,7 @@ async function walk(page, url, side) {
   await openSide();
   expect(await count(page, 'todo-row') === 2 && (await text(page, 'todo-row')).includes('建议'), tag + '等你处理列出 2 件，写着领航的建议');
   expect(await count(page, 'known') === 0, tag + '列表里也没有「我知道了」（只在完整卡片里）');
-  expect(await text(page, 'follow-sum') === '1 个在跑 · 2 件等你', tag + '正在跟的对话一行，计数照现在口径（等你的不算在跑）');
+  expect(await followSum() === '1 个在跑 · 2 件等你' && await count(page, 'follow-row') === 1, tag + '面板两段：等你 2、在跑 1（等你的不算在跑）');
   await shot('-after-open.png');
   await click('quick-answer');
   expect(await text(page, 'todo-count') === '1' && await count(page, 'todo-row') === 1, tag + '按建议回掉一件，剩 1 件');
@@ -139,7 +141,7 @@ async function walk(page, url, side) {
   expect(recheck.includes('沙箱冷启动') && !recheck.includes('我的建议') && await count(page, 'look-primary') === 1 && await count(page, 'type-reply') === 0 && await count(page, 'known') === 0, tag + '要你看一眼的卡只有「我去看」');
   await click('look-primary');
   await openSide();
-  expect(await text(page, 'todo-count') === '8' && (await text(page, 'follow-sum')).startsWith('1 个在跑'), tag + '「我去看」不算回答，不把对话说成在跑');
+  expect(await text(page, 'todo-count') === '8' && await text(page, 'run-count') === '1', tag + '「我去看」不算回答，不把对话说成在跑');
 
   // 跟领航说一句：问和答都出现在对话末尾。
   await reset();
@@ -147,11 +149,17 @@ async function walk(page, url, side) {
   await click('send');
   expect(await count(page, 'user-msg') === 2 && await count(page, 'lead-msg') === 2, tag + '发给领航的话和它的回答在对话末尾');
 
-  // 跟进展开：正在跟的对话一行，点开才是项目筛选和对话列表。
+  // 跟进展开：顶栏点「在跑」，面板滚到在跑那段；项目筛选在面板最上面，两段一起筛。
   await reset();
   await openSide();
-  await click('follow-head');
-  expect(await count(page, 'follow-row') === 3, tag + '点开正在跟的对话，列出 3 个对话（含项目筛选）');
+  await closeSide();
+  await click('run-head');
+  const run = await page.locator('#sec-run').boundingBox();
+  expect(await count(page, 'side') === 1 && run.y > 0 && run.y < height, tag + '点顶栏「在跑」：打开面板并滚到在跑那段');
+  expect(await count(page, 'follow-row') === 1 && (await text(page, 'follow-row')).includes('CoderFleet 双端分支复审交互原型'), tag + '在跑列出真在跑的对话，能停下');
+  await click('chip', 2);
+  expect(await count(page, 'todo-row') === 1 && await count(page, 'follow-row') === 0, tag + '项目筛选两段一起筛');
+  await click('chip', 0);
   await shot('-after-follow.png');
   await closeSide();
 

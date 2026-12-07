@@ -19,7 +19,18 @@
   [data-testid="history"] .resolved .lead-time { margin-left: auto; }
 
   /* v6：中间一栏只有和领航的对话，什么都不往上加；左侧栏照旧。顶栏「等你 N」做成实心琥珀，点开右侧抽屉（和现在的等你抽屉同一个位置，盖在对话上，不挤它）：上面等你处理，下面正在跟的对话一行。 */
-  .lead-wait.strong { background: var(--amber); color: var(--ink-text); font-weight: 800; box-shadow: 0 0 0 3px var(--amber-soft); }
+  .st2 { display: inline-flex; align-items: center; height: 28px; border-radius: 14px; background: var(--fill); margin-right: 6px; }
+  .seg { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border: 0; background: none; color: var(--text-2); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+  .seg b { font-weight: 700; font-variant-numeric: tabular-nums; } .seg + .seg { border-left: 1px solid var(--line); }
+  .seg.w b { color: var(--amber); } .seg.r b { color: var(--text); }
+  .seg.w .pip { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 3px var(--amber-soft); }
+  .seg.w.zero b { color: var(--text-3); } .seg.w.zero .pip { background: var(--text-3); box-shadow: none; }
+  .reminders .sec { display: flex; align-items: baseline; gap: 8px; font-size: 15px; font-weight: 600; margin-top: 4px; }
+  .reminders .sec b { font-variant-numeric: tabular-nums; } .reminders .sec.w b { color: var(--amber); }
+  .reminders .sec.r { margin-top: 14px; }
+  .reminders .sub { color: var(--text-3); font-size: 12.5px; margin-top: -4px; }
+  .reminders .filters { display: flex; flex-wrap: wrap; gap: 4px; }
+  .reminders .side-wait { background: none; box-shadow: none; padding: 0; margin: 0; }
   .lead-drawer .reminders { overflow-y: auto; padding: 4px 16px 20px; display: grid; gap: 10px; align-content: start; }
   .side-wait { margin: 2px 0 6px; padding: 10px 8px 8px; border-radius: 12px; background: var(--amber-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 45%, transparent); display: grid; gap: 6px; }
   .side-wait-head { display: flex; align-items: center; gap: 6px; padding: 0 4px; color: var(--amber); font-size: 13px; font-weight: 700; }
@@ -89,19 +100,20 @@
 const S = window.LeadScenario;
 let s = S.initial();
 // panel：右侧抽屉里的提醒开着没有；follow：抽屉里「正在跟的对话」展开没有；drawer：抽屉里打开的完整卡片。
-const ui = { panel: false, follow: false, only: '', folds: new Set(), drawer: null, toast: '', replyTo: '', text: '', scrollEnd: true };
+const ui = { panel: false, jump: '', only: '', folds: new Set(), drawer: null, toast: '', replyTo: '', text: '', scrollEnd: true };
 const params = new URLSearchParams(location.search);
 for (const key of (params.get('open') || '').split(',').filter(Boolean)) ui[key] = true;
+if (ui.panel) ui.jump = params.get('jump') || 'wait';
 if (params.get('drawer')) ui.drawer = params.get('drawer');
 const esc = text => String(text).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const pd = projectId => `<span class="lead-pd" style="background:${S.colour(projectId)}"></span>`;
 const MODEL = `<button class="btn ghost small" title="领航用哪个模型判断"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v3M8 10.5v3M2.5 8h3M10.5 8h3M4.2 4.2l1.6 1.6M10.2 10.2l1.6 1.6M11.8 4.2l-1.6 1.6M5.8 10.2l-1.6 1.6"></path></svg>demo</button>`;
 
 function topbar() {
-  // 和现在一样，只是「等你 N」做成实心琥珀，点开右侧抽屉里的提醒；账的按钮把对话滚到今天那条分隔线。
+  // 和现在一样，只是「等你 N」换成「等你 N · 在跑 M」两半的浅色胶囊（和手机同一个），点哪半就打开右侧抽屉的哪一段；账的按钮把对话滚到今天那条分隔线。
   const waits = S.waitingAsks(s);
   return `<div class="title">领航</div><div class="meta">在替你跟 ${S.followed(s)} 个对话<span class="lead-pill">只做决定，不干活</span></div><div class="spacer"></div>
-    <button class="lead-wait ${waits ? 'strong' : 'zero'}" data-act="panel" data-testid="todo-head">${waits ? '等你 <span data-testid="bar-count">' + waits + '</span>' : '没有等你的'}</button>
+    <span class="st2"><button class="seg w ${waits ? '' : 'zero'}" data-act="panel" data-id="wait" data-testid="todo-head"><span class="pip"></span>等你 <b data-testid="bar-count">${waits}</b></button><button class="seg r" data-act="panel" data-id="run" data-testid="run-head">${S.running(s) ? '<span class="spinner"></span>' : ''}在跑 <b data-testid="bar-running">${S.running(s)}</b></button></span>
     <button class="lead-ledger" data-act="ledger" title="看今天的记录">今天替你办了 <b>${s.ledger.done}</b> 件 · 交给你 <b>${s.ledger.asked}</b> 件</button>
     ${MODEL}<button class="btn ghost small">规矩</button><span class="lead-switch">在跟<button class="switch on" role="switch" aria-checked="true"><span class="knob"></span></button></span>`;
 }
@@ -121,38 +133,37 @@ function quick(c) {
   return `<button class="btn small primary" data-act="answer" data-id="${c.id}" data-answer="${esc(c.lean || c.options[0])}" data-testid="quick-answer">${c.lean ? '按建议办' : esc(c.options[0])}</button>`;
 }
 function todo() {
-  const list = S.waitingCards(s), shelved = S.dismissedCards(s);
+  const mine = card => !ui.only || card.projectId === ui.only;
+  const list = S.waitingCards(s).filter(mine), shelved = S.dismissedCards(s).filter(mine);
   const card = c => `<div class="lead-todo-card" data-testid="todo-row">
       <div class="who">${pd(c.projectId)}<span class="n">${esc(c.conversation)}</span><span class="lead-wait-tag">${S.KINDS[c.kind]}</span><span class="when">${c.at}</span></div>
       <div class="q">${esc(c.title)}</div>${c.kind === 'approval' && c.asked !== c.title ? `<div class="lean"><code>${esc(c.asked)}</code></div>` : ''}
       ${c.lean ? `<div class="lean"><b>建议</b>${esc(c.lean)}</div>` : ''}
       <div class="acts">${quick(c)}<button class="btn ghost small" data-act="drawer" data-id="${c.id}" data-testid="todo-open">其他回法 ›</button></div></div>`;
-  // 数照现在桌面顶栏「等你 N」的口径：max(waiting, 等你的卡片)（lead.js renderBar）。
-  const n = Math.max(S.waitingConversations(s), S.waitingAsks(s));
   return `<div class="side-wait" data-testid="todo">
-    <div class="side-wait-head" data-testid="todo-head">等你处理 <span class="n" data-testid="todo-count">${n}</span><small>按到达先后</small></div>
+    <div class="sec w" id="sec-wait">等你 <b data-testid="todo-count">${list.length}</b></div><div class="sub">要你定的事，按到达先后。按建议一按就回；要看全、打字或收起提醒，点「其他回法」。</div>
     ${list.length ? list.map(card).join('') : `<div class="lead-todo-empty" data-testid="todo-empty">✓ 现在没有要你定的事</div>`}
     ${shelved.length ? `<button class="lead-todo-shelved" data-act="drawer" data-id="${shelved[0].id}" data-testid="shelved"><b>已收起 ${shelved.length} 件</b>，还没处理 · 点开还能回它 ›</button>` : ''}
   </div>`;
 }
+/** 抽屉第二段「在跑」：真在跑的对话（等你回复的在上面「等你」里，不算在跑），能只看它、停下。 */
 function follow() {
+  const rows = s.watching.filter(item => item.status === 'running' && (!ui.only || item.projectId === ui.only));
+  return `<div data-testid="follow"><div class="sec r" id="sec-run">在跑 <b data-testid="run-count">${rows.length}</b></div>
+    <div class="sub">${s.rest ? s.rest + ' 个停着；' : ''}等你回复的对话在上面「等你」里，不算在跑。</div>
+    ${rows.map(item => `<div class="side-follow-row" data-testid="follow-row"><span class="mark"><span class="spinner"></span></span><span class="name">${esc(item.name)}</span>
+      <span class="note">${pd(item.projectId)} ${esc(item.projectId)} · ${item.at} 起</span>
+      <span class="btns"><button class="lead-ack">只看它</button><button class="lead-ack lead-stop" data-act="stop" data-id="${item.id}">停下</button></span></div>`).join('')
+      || '<div class="sidebar-empty">现在没有在跑的对话，有动静我会接。</div>'}</div>`;
+}
+/** 项目筛选：放在抽屉最上面，两段一起筛（照现在的筛选条，数是等你的件数）。 */
+function chips() {
   const projects = S.projects(s);
   if (ui.only && !projects.includes(ui.only)) ui.only = '';
+  if (projects.length < 2) return '';
   const waits = projectId => S.waitingCards(s).filter(card => !projectId || card.projectId === projectId).length;
-  const chip = (projectId, label) => `<button class="lead-filter ${ui.only === projectId ? 'on' : ''}" data-act="only" data-id="${projectId}">${projectId ? pd(projectId) : ''}${esc(label)}${waits(projectId) ? `<b>${waits(projectId)}</b>` : ''}</button>`;
-  const mark = item => item.status === 'running' ? '<span class="spinner"></span>' : `<span class="dot ${item.status}"></span>`;
-  const rows = projects.filter(id => !ui.only || id === ui.only).map(projectId => {
-    const group = s.watching.filter(item => item.projectId === projectId);
-    return `<div class="grp">${pd(projectId)}${esc(projectId)} · ${group.length}</div>` + group.map(item => `<div class="side-follow-row" data-testid="follow-row">
-      <span class="mark">${mark(item)}</span><span class="name">${esc(item.name)}</span>
-      <span class="note ${item.status}">${esc(item.note || '在跑')} · ${item.at}</span>
-      <span class="btns"><button class="lead-ack">只看它</button>${item.turn ? `<button class="lead-ack lead-stop" data-act="stop" data-id="${item.id}">停下</button>` : ''}${item.reminder ? `<button class="lead-ack" title="收起这一条；它再有新动静会回来" data-act="dismissRow" data-id="${item.id}">我知道了</button>` : ''}</span></div>`).join('');
-  }).join('');
-  // 一行：标题 + 数；点开才是项目筛选和按项目分组的对话（停下、我知道了照现在）。
-  return `<div data-testid="follow"><button class="side-follow" data-act="follow" aria-expanded="${ui.follow}" data-testid="follow-head">
-      ${S.running(s) ? '<span class="spinner"></span>' : ''}<span class="t">正在跟的对话</span><span class="sum" data-testid="follow-sum">${S.followSum(s)}</span><span class="chev">›</span></button>
-    ${ui.follow ? `<div class="side-follow-box">${projects.length > 1 ? `<div class="filters">${chip('', '全部')}${projects.map(id => chip(id, id)).join('')}</div>` : ''}
-      ${rows || '<div class="sidebar-empty">现在没有在跑或等你的对话，有动静我会接。</div>'}</div>` : ''}</div>`;
+  const chip = (projectId, label) => `<button class="lead-filter ${ui.only === projectId ? 'on' : ''}" data-act="only" data-id="${projectId}" data-testid="chip">${projectId ? pd(projectId) : ''}${esc(label)}${waits(projectId) ? `<b>${waits(projectId)}</b>` : ''}</button>`;
+  return `<div class="filters">${chip('', '全部')}${projects.map(id => chip(id, id)).join('')}</div>`;
 }
 function threadRow(item, index) {
   if (item.type === 'start') return `<div class="start"><b>${pd(item.projectId)}${esc(item.conversation)}</b><p>${esc(item.text)}</p></div>`;
@@ -195,17 +206,21 @@ function drawer() {
   const list = s.cards.filter(card => card.state === 'open' || (card.state === 'dismissed' && card.id === ui.drawer));
   if (ui.drawer && !list.length) ui.drawer = null;
   if (!ui.drawer && ui.panel) {
-    // 提醒：上面等你处理，下面正在跟的对话一行。
+    // 两段：等你、在跑；顶上项目筛选两段一起筛。从顶栏点「在跑」就直接滚到在跑那段。
+    const prev = box.querySelector('.reminders')?.scrollTop ?? 0;
     box.hidden = false; mask.hidden = false; box.dataset.mode = 'reminders';
-    box.innerHTML = `<div class="dh"><div class="tags"><span class="lead-drawer-title">领航 · 提醒</span><button class="btn ghost small x" data-act="panel">✕</button></div></div>
-      <div class="reminders" data-testid="side">${todo()}${follow()}</div>`;
+    box.innerHTML = `<div class="dh"><div class="tags"><span class="lead-drawer-title">等你 · 在跑</span><button class="btn ghost small x" data-act="panel">✕</button></div></div>
+      <div class="reminders" data-testid="side">${chips()}${todo()}${follow()}</div>`;
+    const list = box.querySelector('.reminders');
+    list.scrollTop = ui.jump === 'run' ? list.querySelector('#sec-run').offsetTop - list.offsetTop - 8 : ui.jump === 'wait' ? 0 : prev;
+    ui.jump = '';
     return;
   }
   if (!ui.drawer) { box.hidden = true; mask.hidden = true; box.innerHTML = ''; return; }
   if (!list.some(card => card.id === ui.drawer)) ui.drawer = list[0].id;
   const card = list.find(entry => entry.id === ui.drawer), waiting = list.filter(entry => entry.state === 'open');
   box.hidden = false; mask.hidden = false; box.dataset.mode = 'pending';
-  box.innerHTML = `<div class="dh"><div class="tags">${ui.panel ? '<button class="btn ghost small" data-act="close">‹ 提醒</button>' : ''}<span class="lead-drawer-title">${waiting.length ? '等你的事（' + waiting.length + '）' : '等你的事'}</span><button class="btn ghost small x" data-act="close">✕</button></div>
+  box.innerHTML = `<div class="dh"><div class="tags">${ui.panel ? '<button class="btn ghost small" data-act="close">‹ 等你 · 在跑</button>' : ''}<span class="lead-drawer-title">${waiting.length ? '等你的事（' + waiting.length + '）' : '等你的事'}</span><button class="btn ghost small x" data-act="close">✕</button></div>
       ${waiting.length > 1 ? `<div class="lead-drawer-queue">${waiting.map(entry => `<button class="lead-dq-row ${entry.id === card.id ? 'on' : ''}" data-act="drawer" data-id="${entry.id}">${pd(entry.projectId)}<span class="q"><b>${esc(entry.conversation)}</b>：${esc(entry.title)}</span><span class="kind">${S.KINDS[entry.kind]}</span><span class="when">${entry.at}</span></button>`).join('')}</div>` : ''}</div>
     <div class="db pending-db"><div class="lead-panel-card" data-testid="card"><div class="body">
       <div class="head"><button class="lead-ref">${pd(card.projectId)}<span class="name">${esc(card.conversation)}</span></button>${card.state === 'dismissed' ? '<span class="kind done">已收起（还没处理）</span>' : `<span class="kind">${S.KINDS[card.kind]}</span>`}<span class="when">${card.at}</span></div>
@@ -251,8 +266,7 @@ document.addEventListener('click', event => {
   switch (target.dataset.act) {
     case 'drawer': ui.drawer = id || S.waitingCards(s)[0]?.id || null; break;
     case 'close': ui.drawer = null; break;
-    case 'follow': ui.follow = !ui.follow; break;
-    case 'panel': ui.panel = !ui.panel; ui.drawer = null; break;
+    case 'panel': ui.panel = !!id; ui.jump = id; ui.drawer = null; break;
     case 'ledger': document.getElementById('today').scrollIntoView({ block: 'start' }); return;
     case 'only': event.stopPropagation(); ui.only = id; break;
     case 'fold': ui.folds.has(id) ? ui.folds.delete(id) : ui.folds.add(id); break;
@@ -272,7 +286,7 @@ document.addEventListener('click', event => {
 document.addEventListener('keydown', event => { if (event.key !== 'Escape') return; if (ui.drawer) ui.drawer = null; else if (ui.panel) ui.panel = false; else return; render(); });
 document.getElementById('many').addEventListener('click', () => { if (S.waitingCards(s).length < 8) S.addMany(s); render(); });
 if (params.get('many')) S.addMany(s);
-document.getElementById('reset').addEventListener('click', () => { s = S.initial(); Object.assign(ui, { panel: false, follow: false, only: '', drawer: null, toast: '', replyTo: '', text: '', scrollEnd: true }); ui.folds.clear(); render(); });
+document.getElementById('reset').addEventListener('click', () => { s = S.initial(); Object.assign(ui, { panel: false, jump: '', only: '', drawer: null, toast: '', replyTo: '', text: '', scrollEnd: true }); ui.folds.clear(); render(); });
 render();
 </script>
 </body>

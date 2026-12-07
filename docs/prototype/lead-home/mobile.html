@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>领航首页 · 手机改后 v9（可点击原型）</title>
+<title>领航首页 · 手机改后 v10（可点击原型）</title>
 <style>
   /* 颜色、字号、间距照 mobile/lib/src/ui/theme.dart（Palette.dark）和 lead_screen.dart。 */
   :root {
@@ -59,26 +59,30 @@
   .shelved b { color: var(--text2); font-weight: 600; }
   .clear { padding: 4px 2px 10px; color: var(--text3); font-size: 13px; }
   /* 顶栏「等你 N」：实心琥珀，收着也一眼看到；点开底部面板。 */
-  .wait { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px 0 9px; border-radius: 15px; background: var(--amber); color: #111318; font-size: 13px; font-weight: 800; white-space: nowrap; box-shadow: 0 0 0 3px rgba(230,162,60,.22); }
-  .wait .bell { font-size: 12px; }
-  .wait.zero { background: var(--fill); color: var(--text3); font-weight: 400; box-shadow: none; }
+  /* 顶栏的「等你 · 在跑」：一颗浅色胶囊分两半，不再是一大块实心色。只有等你的数字和小圆点是琥珀色，有事时一眼看到；在跑用现在的蓝色转圈。 */
+  .st2 { display: inline-flex; align-items: center; height: 32px; border-radius: 16px; background: var(--fill); flex: none; }
+  .seg { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 11px; font-size: 13px; color: var(--text2); white-space: nowrap; }
+  .seg b { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .seg + .seg { border-left: 1px solid var(--line); }
+  .seg.w b { color: var(--amber); }
+  .seg.w .pip { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 3px rgba(230,162,60,.22); }
+  .seg.w.zero b { color: var(--text3); } .seg.w.zero .pip { background: var(--text3); box-shadow: none; }
+  .seg.r b { color: var(--text); }
   /* 底部面板：照「规矩」的做法（lead_screen.dart _rules：showModalBottomSheet，surface 底、顶部 20 圆角、拖动条、左右 20 内边距、最高七成屏、标题 + 一行灰字，不另放关闭按钮，点外面或往下拖收起）。 */
   .side-scrim { position: absolute; inset: 0; z-index: 6; background: rgba(0,0,0,.5); display: flex; align-items: flex-end; }
-  .side { width: 100%; max-height: 70%; background: var(--surface); border-radius: 20px 20px 0 0; overflow-y: auto; padding: 0 20px 28px; animation: up .25s cubic-bezier(.2,0,0,1); }
+  .side { position: relative; width: 100%; max-height: 70%; background: var(--surface); border-radius: 20px 20px 0 0; overflow-y: auto; padding: 0 20px 28px; animation: up .25s cubic-bezier(.2,0,0,1); }
   @keyframes up { from { transform: translateY(100%); } }
-  .side .todo-card, .side .follow-line, .side .follow-box { background: var(--canvas); }
+  .side .todo-card { background: var(--canvas); }
   .side::-webkit-scrollbar { display: none; }
   .side .sub { color: var(--text3); font-size: 12.5px; line-height: 1.5; margin: 2px 0 10px; }
-  .sec { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 500; color: var(--text); }
-  .sec .n { min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--amber); color: #111318; font-size: 12.5px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
-  .sec small { color: var(--text3); font-weight: 400; font-size: 12px; }
-  .follow-line { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); font-size: 13px; }
-  .follow-line .t { font-weight: 600; font-size: 13.5px; }
-  .follow-line .sum { flex: 1; min-width: 0; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .follow-line .chev { color: var(--text3); transition: transform .15s; }
-  .follow-line[aria-expanded="true"] { border-radius: 12px 12px 0 0; border-bottom-color: transparent; }
-  .follow-line[aria-expanded="true"] .chev { transform: rotate(180deg); }
-  .follow-box { background: var(--surface); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 12px 12px; padding: 0 0 8px; }
+  /* 面板里也是这两部分：等你、在跑。标题照「规矩」面板（16px、常规字重），数字跟顶栏同色。 */
+  .sec { display: flex; align-items: baseline; gap: 8px; font-size: 16px; font-weight: 500; color: var(--text); }
+  .sec b { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .sec.w b { color: var(--amber); }
+  .sec.r { margin-top: 22px; }
+  .side .chips { padding: 0 0 12px; }
+  .side .wrow { padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .side .wrow:last-child { border-bottom: 0; }
   .chips { display: flex; gap: 6px; padding: 0 10px 6px; overflow-x: auto; }
   .chips::-webkit-scrollbar { display: none; }
   .chip { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); color: var(--text2); font-size: 12.5px; white-space: nowrap; }
@@ -176,15 +180,14 @@
 <body>
 <div class="phone" id="phone"></div>
 <aside class="notes">
-  <h1>领航首页 · 手机改后 v9</h1>
+  <h1>领航首页 · 手机改后 v10</h1>
   <div class="ctl"><button id="reset" data-testid="reset">重来</button><button id="many" data-testid="many">模拟 8 件等你</button><a href="index.html">返回总览</a><a href="desktop.html">桌面对照</a></div>
   <h2 class="new">改了哪里</h2>
   <ul>
-    <li>领航页就是和领航的聊天窗：首屏只有顶栏和对话，不再在对话上面加任何东西。今天的账写在对话最上面一条分隔线上，早些的「替你办了 N 件」照旧折着。</li>
-    <li>顶栏只留返回、领航、「等你 N」和「⋯」：模型下拉是少改的设置，挪进「⋯」；「在跟」小绿标和副标题「在替你跟 N 个对话」说的是同一件事，去掉（停了的时候副标题写「已停」）。「⋯」打开照「规矩」样子的面板：判断用的模型、规矩、经验。</li>
-    <li>「等你 N」做成实心琥珀，顶栏上唯一有颜色的东西，收着也一眼看到。点它从下面弹出面板（和现在一样），照「规矩」那个面板的样子，先把对话挡住，点上面露出的对话或往下拖收回。</li>
-    <li>面板上面是等你处理：每件写着要定的事和领航的建议，「按建议办 / 批准」一按就回，回的话进对话末尾；下面「正在跟的对话」一行，点开才是列表和项目筛选。</li>
-    <li>「我知道了」只在「其他回法」打开的完整卡片里，虚线下面，写明只收起提醒、不算办完；收起的在等你处理底下留一行「已收起」。</li>
+    <li>领航页就是和领航的聊天窗：首屏只有顶栏和对话。今天的账写在对话最上面一条分隔线上，早些的「替你办了 N 件」照旧折着。</li>
+    <li>顶栏只留：返回、领航（副标题）、「等你 2 │ 在跑 1」、「⋯」。等你和在跑是一颗浅色胶囊的两半，只有等你的数字和小圆点是琥珀色。模型和规矩挪进「⋯」；「在跟」小绿标和副标题重复，去掉。</li>
+    <li>点等你或在跑，从下面弹出面板（照「规矩」面板的样子）：上面「等你」，每件写着要定的事和建议，一按就回；下面「在跑」，真在跑的对话，能停下。项目筛选在最上面，两段一起筛。</li>
+    <li>「我知道了」只在「其他回法」打开的完整卡片里，虚线下面，写明只收起提醒、不算办完；收起的在「等你」底下留一行「已收起」。</li>
   </ul>
   <h2 class="kept">保留了哪里</h2>
   <ul>
@@ -199,9 +202,10 @@ const S = window.LeadScenario;
 let s = S.initial();
 // 页面自己的状态：哪些折叠是打开的、面板开在哪张卡、输入框在回哪张卡。
 // side：底部面板开着没有；follow：抽屉里「正在跟的对话」展开没有。
-const ui = { settings: false, model: 'gpt-6.2-sol', side: false, follow: false, only: '', folds: new Set(), sheet: null, replyTo: '', text: '', scrollEnd: true };
+const ui = { settings: false, model: 'gpt-6.2-sol', side: false, jump: '', only: '', folds: new Set(), sheet: null, replyTo: '', text: '', scrollEnd: true };
 const params = new URLSearchParams(location.search);
 for (const key of (params.get('open') || '').split(',').filter(Boolean)) ui[key] = true;
+if (ui.side) ui.jump = params.get('jump') || 'wait';
 if (params.get('sheet')) ui.sheet = params.get('sheet');
 
 const esc = text => String(text).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -209,13 +213,16 @@ const dot = projectId => `<span class="dot" style="background:${S.colour(project
 const ICON = { approval: '⛨', finished: '?', question: '?', job: '⑂', failed: '!', recheck: '◎' };
 
 function bar() {
-  // 顶栏只放：返回、领航（副标题说在不在跟、跟几个）、等你 N（实心琥珀，点开底部面板；数照现在：等你的对话，每个算一次）、⋯（模型、规矩、经验）。
+  // 顶栏只放：返回、领航（副标题说在不在跟、跟几个）、「等你 N · 在跑 M」（点哪半就打开面板的哪一段；等你的数照现在：等你的对话，每个算一次；在跑只算真在跑的）、⋯（模型、规矩、经验）。
   const n = S.waitingConversations(s);
   return `<div class="status"><span>10:34</span><span class="r">▮▮▮ ◠ ▭</span></div>
   <div class="bar">
     <button class="back" aria-label="返回">‹</button>
     <div class="ttl"><b>领航</b><small data-testid="bar-sub">在替你跟 ${S.followed(s)} 个对话</small></div>
-    <button class="wait ${n ? '' : 'zero'}" data-act="side" data-testid="todo-head">${n ? `<span class="bell">●</span>等你 <span data-testid="bar-count">${n}</span>` : '没有等你的'}</button>
+    <span class="st2">
+      <button class="seg w ${n ? '' : 'zero'}" data-act="side" data-id="wait" data-testid="todo-head"><span class="pip"></span>等你 <b data-testid="bar-count">${n}</b></button>
+      <button class="seg r" data-act="side" data-id="run" data-testid="run-head">${S.running(s) ? '<span class="spin"></span>' : ''}在跑 <b data-testid="bar-running">${S.running(s)}</b></button>
+    </span>
     <button class="more" data-act="settings" data-testid="more" aria-label="模型和规矩">⋯</button>
   </div>`;
 }
@@ -247,7 +254,8 @@ function quick(c, cls = 'fb', second = 'ob') {
 
 /** 抽屉里的等你处理：每件写出要定的事和领航的建议，能直接按的回法摆在卡上；「其他回法」打开完整卡片。 */
 function todo() {
-  const list = S.waitingCards(s), shelved = S.dismissedCards(s);
+  const mine = card => !ui.only || card.projectId === ui.only;
+  const list = S.waitingCards(s).filter(mine), shelved = S.dismissedCards(s).filter(mine);
   const card = c => `<div class="todo-card" data-testid="todo-row">
       <div class="who">${dot(c.projectId)}<span class="n">${esc(c.conversation)}</span><span class="k">${S.KINDS[c.kind]}</span><span class="t">${c.at}</span></div>
       <div class="q">${esc(c.title)}</div>
@@ -255,51 +263,42 @@ function todo() {
       ${c.lean ? `<div class="lean"><b>建议</b>${esc(c.lean)}</div>` : ''}
       <div class="acts">${quick(c)}<button class="tb end" data-act="sheet" data-id="${c.id}" data-testid="todo-open">其他回法 ›</button></div></div>`;
   return `<div data-testid="todo">
-    <div class="sec">等你处理 <span class="n" data-testid="todo-count">${list.length}</span></div>
-    <div class="sub">按到达先后。按建议一按就回；要看全、打字或收起提醒，点「其他回法」。</div>
+    <div class="sec w" id="sec-wait">等你 <b data-testid="todo-count">${list.length}</b></div>
+    <div class="sub">要你定的事，按到达先后。按建议一按就回；要看全、打字或收起提醒，点「其他回法」。</div>
     ${list.length ? list.map(card).join('') : `<div class="clear" data-testid="todo-empty">✓ 现在没有要你定的事</div>`}
     ${shelved.length ? `<button class="shelved" data-testid="shelved" data-act="sheet" data-id="${shelved[0].id}"><b>已收起 ${shelved.length} 件</b>，还没处理 · 点开还能回它 ›</button>` : ''}
   </div>`;
 }
 
 /** 抽屉里的正在跟的对话：默认一行，点开才是现在那张卡片的内容（项目筛选、按项目分组、停下、我知道了）。 */
+/** 面板第二段「在跑」：真在跑的对话（等你回复的在上面「等你」里，不算在跑），能停下。 */
 function follow() {
-  const projects = S.projects(s);
-  if (ui.only && !projects.includes(ui.only)) ui.only = '';
-  const waits = projectId => S.waitingCards(s).filter(card => !projectId || card.projectId === projectId).length;
-  const chip = (projectId, label) => `<button class="chip ${ui.only === projectId ? 'on' : ''}" data-act="only" data-id="${projectId}">${ui.only === projectId ? '✓ ' : ''}${projectId ? dot(projectId) : ''}${esc(label)}${waits(projectId) ? ' ' + waits(projectId) : ''}</button>`;
-  const row = item => {
-    const colour = item.status === 'waiting' ? 'var(--amber)' : item.status === 'failed' ? 'var(--red)' : 'var(--accent)';
-    const cut = item.note.indexOf(' · ');
-    const head = item.status === 'running' ? '' : cut < 0 ? item.note : item.note.slice(0, cut);
-    const detail = item.status === 'running' ? item.note : cut < 0 ? '' : item.note.slice(cut + 3);
-    return `<div class="wrow" data-testid="follow-row">
-      <span class="lm">${item.status === 'running' ? '<span class="spin"></span>' : `<span class="dot" style="background:${colour};width:7px;height:7px"></span>`}</span>
-      <span class="tx"><span class="n">${esc(item.name)}</span>${detail ? `<span class="m" style="color:${colour}">${esc(detail)}</span>` : ''}</span>
-      <span class="rt">${head ? `<span class="st" style="color:${colour}">${esc(head)}</span>` : ''}
-        ${item.reminder ? `<button class="rb" data-act="dismissRow" data-id="${item.id}">我知道了</button>` : ''}
-        ${item.status === 'running' ? `<button class="rb" data-act="stop" data-id="${item.id}">停下</button>` : ''}</span>
+  const rows = s.watching.filter(item => item.status === 'running' && (!ui.only || item.projectId === ui.only));
+  const row = item => `<div class="wrow" data-testid="follow-row">
+      <span class="lm"><span class="spin"></span></span>
+      <span class="tx"><span class="n">${esc(item.name)}</span><span class="m">${dot(item.projectId)} ${esc(item.projectId)} · ${item.at} 起</span></span>
+      <span class="rt"><button class="rb" data-act="stop" data-id="${item.id}">停下</button></span>
     </div>`;
-  };
-  const groups = projects.filter(id => !ui.only || id === ui.only).map(projectId => {
-    const rows = s.watching.filter(item => item.projectId === projectId);
-    return `<div class="grp">${dot(projectId)} ${esc(projectId)} <small>${rows.length} 个对话</small></div>${rows.map(row).join('')}`;
-  }).join('');
   return `<div data-testid="follow">
-    <button class="follow-line" data-act="follow" aria-expanded="${ui.follow}" data-testid="follow-head">
-      ${S.running(s) ? '<span class="spin"></span>' : '<span class="dot" style="background:var(--text3);width:7px;height:7px"></span>'}
-      <span class="t">正在跟的对话</span><span class="sum" data-testid="follow-sum">${S.followSum(s)}</span><span class="chev">⌄</span></button>
-    ${!ui.follow ? '' : `<div class="follow-box">${projects.length > 1 ? `<div class="chips" style="padding-top:2px">${chip('', '全部')}${projects.map(id => chip(id, id)).join('')}</div>` : ''}
-      ${groups || '<div class="clear" style="padding:6px 12px">现在没有在跑或等你的对话，有动静我会接。</div>'}</div>`}
+    <div class="sec r" id="sec-run">在跑 <b data-testid="run-count">${rows.length}</b></div>
+    <div class="sub">${s.rest ? s.rest + ' 个停着；' : ''}等你回复的对话在上面「等你」里，不算在跑。</div>
+    ${rows.map(row).join('') || '<div class="clear">现在没有在跑的对话，有动静我会接。</div>'}
   </div>`;
 }
-
-/** 底部面板：先把对话挡住，点空白处收回。 */
+/** 项目筛选：放在面板最上面，两段一起筛（照现在的筛选条，数是等你的件数）。 */
+function chips() {
+  const projects = S.projects(s);
+  if (ui.only && !projects.includes(ui.only)) ui.only = '';
+  if (projects.length < 2) return '';
+  const waits = projectId => S.waitingCards(s).filter(card => !projectId || card.projectId === projectId).length;
+  const chip = (projectId, label) => `<button class="chip ${ui.only === projectId ? 'on' : ''}" data-act="only" data-id="${projectId}" data-testid="chip">${ui.only === projectId ? '✓ ' : ''}${projectId ? dot(projectId) : ''}${esc(label)}${waits(projectId) ? ' ' + waits(projectId) : ''}</button>`;
+  return `<div class="chips">${chip('', '全部')}${projects.map(id => chip(id, id)).join('')}</div>`;
+}
 function side() {
   if (!ui.side) return '';
   return `<div class="side-scrim" data-act="side" data-testid="drop"><aside class="side" data-stop data-testid="side">
     <div class="handle"></div>
-    ${todo()}${follow()}</aside></div>`;
+    ${chips()}${todo()}${follow()}</aside></div>`;
 }
 
 function threadRow(item, index) {
@@ -371,7 +370,9 @@ function render() {
     + (s.toast ? `<div class="toast" data-testid="toast">${esc(s.toast)}</div>` : '');
   phone.querySelector('.body').scrollTop = ui.scrollEnd ? 1e6 : scrolled;
   ui.scrollEnd = false;
-  if (phone.querySelector('.side')) phone.querySelector('.side').scrollTop = sideScroll;
+  const sheetBox = phone.querySelector('.side');
+  if (sheetBox) sheetBox.scrollTop = ui.jump === 'run' ? phone.querySelector('#sec-run').offsetTop - 12 : ui.jump === 'wait' ? 0 : sideScroll;
+  ui.jump = '';
   const input = document.getElementById('input');
   input.addEventListener('input', () => { ui.text = input.value; phone.querySelector('.send').classList.toggle('ready', !!ui.text.trim()); });
   input.addEventListener('keydown', event => { if (event.key === 'Enter') phone.querySelector('.send').click(); });
@@ -387,10 +388,9 @@ document.getElementById('phone').addEventListener('click', event => {
   switch (target.dataset.act) {
     case 'sheet': if (!id && !S.waitingCards(s).length) return; ui.sheet = id || S.waitingCards(s)[0].id; break;
     case 'close': ui.sheet = null; break;
-    case 'side': ui.side = !ui.side; break;
+    case 'side': ui.side = !!id; ui.jump = id; break;
     case 'settings': ui.settings = !ui.settings; break;
     case 'model': ui.model = id; s.toast = '领航改用 ' + id + ' 判断'; break;
-    case 'follow': ui.follow = !ui.follow; break;
     case 'only': ui.only = id; break;
     case 'fold': ui.folds.has(id) ? ui.folds.delete(id) : ui.folds.add(id); break;
     // 回了的卡从上面拿掉，回的话出现在下面的记录里（输入框上方）。
@@ -409,7 +409,7 @@ document.getElementById('phone').addEventListener('click', event => {
 });
 document.getElementById('many').addEventListener('click', () => { if (S.waitingCards(s).length < 8) S.addMany(s); render(); });
 if (params.get('many')) S.addMany(s);
-document.getElementById('reset').addEventListener('click', () => { s = S.initial(); Object.assign(ui, { settings: false, model: 'gpt-6.2-sol', side: false, follow: false, only: '', sheet: null, replyTo: '', text: '', scrollEnd: true }); ui.folds.clear(); render(); });
+document.getElementById('reset').addEventListener('click', () => { s = S.initial(); Object.assign(ui, { settings: false, model: 'gpt-6.2-sol', side: false, jump: '', only: '', sheet: null, replyTo: '', text: '', scrollEnd: true }); ui.folds.clear(); render(); });
 render();
 </script>
 </body>
