@@ -1,10 +1,18 @@
 // 定时: things the service starts by itself at set times, each run in a new
-// conversation of the project. Kept in the backend's own state directory
-// (schedules.json) with the last runs of every item. Times are in the
-// workspace's time zone (workspaceTimeZone); there is no cron syntax.
+// conversation of the project. Kept in the backend's own state directory with
+// the last runs of every item. Times are in the workspace's time zone
+// (workspaceTimeZone); there is no cron syntax.
+//
+// Two files. schedules.json holds the items without a 先检查 (check), as every
+// version wrote it; schedules-checked.json holds the ones with one, so a version
+// that knows nothing of checks never sees them and never runs one without its
+// check (nor loses it when it rewrites schedules.json). The rule that keeps
+// this true while an item moves between the files (see `save`): whatever an
+// older version can read of an item with a check is switched off.
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { CHECK_WHERE, type CheckOutcome } from './schedule-check.js';
 import { atomicJSON, entries, record, text } from './state.js';
 import { systemTimeZone, zonedParts, zonedTime } from './timezone.js';
 
@@ -17,10 +25,11 @@ export type Rule =
   | { readonly kind: 'every'; readonly hours: number };
 
 /**
+ * checking (its 先检查 runs) → starting | held (exit 1: not this time, no conversation) | failed (the check went wrong);
  * starting → started (its conversation exists) | failed (it could not start);
  * skipped: the previous run was still going; missed: more than a day late.
  */
-export type RunResult = 'starting' | 'started' | 'skipped' | 'failed' | 'missed';
+export type RunResult = 'checking' | 'starting' | 'started' | 'held' | 'skipped' | 'failed' | 'missed';
 export interface Run {
   readonly at: string;
   readonly result: RunResult;
@@ -28,6 +37,11 @@ export interface Run {
   readonly note?: string;
   /** Started with 立即跑一次, not by the clock. */
   readonly manual?: boolean;
+  /** What its 先检查 ran and printed. */
+  readonly check?: CheckOutcome;
+  /** held runs by the clock in a row are kept as one: how many, and when the first was (`at`: the latest). */
+  readonly count?: number;
+  readonly firstAt?: string;
 }
 
 export interface Schedule {
@@ -39,6 +53,8 @@ export interface Schedule {
    */
   readonly account: string;
   readonly prompt: string;
+  /** 先检查: a shell command run before each run, in a container of its own (schedule-check.ts); '' when none. */
+  readonly check: string;
   readonly rule: Rule;
   /** 在独立分支上做: every run works in its own branch, is reviewed, and waits to be taken in. */
   readonly job: boolean;
@@ -135,17 +151,19 @@ function latestDue(rule: Rule, due: Date, now: Date, zone: string): Date {
 }
 
 /**
- * `zone`: the time zone the next times were counted in; files written before it was kept counted in the machine's own.
- * `origins`: conversation → the rule (as shown) of the schedule that started it; `sources`: conversation → that schedule's id.
+ * Both files as one. `zone`: the time zone the next times were counted in; files written before it was kept counted in the
+ * machine's own. `origins`: conversation → the rule (as shown) of the schedule that started it; `sources`: conversation →
+ * that schedule's id (both in schedules.json). `stored`: the ids schedules-checked.json held when read; `repair`: the files
+ * as read are part way through a move (`save` finishes it).
  */
-interface File { schedules: Schedule[]; origins: Record<string, string>; sources: Record<string, string>; zone: string }
+interface File { schedules: Schedule[]; origins: Record<string, string>; sources: Record<string, string>; zone: string; stored: Set<string>; repair: boolean }
 
-export interface ScheduleInput { readonly projectId: string; readonly account: string; readonly prompt: string; readonly rule: Rule; readonly job: boolean; readonly merge: boolean }
+export interface ScheduleInput { readonly projectId: string; readonly account: string; readonly prompt: string; readonly check: string; readonly rule: Rule; readonly job: boolean; readonly merge: boolean }
 export type SchedulePatch = Partial<ScheduleInput> & { enabled?: boolean };
 
 /** What a schedule does and may do: changing any of it is confirmed again by the user (the rule and on/off are not). */
-const SCOPE = ['projectId', 'account', 'prompt', 'job', 'merge'] as const;
-const SCOPE_WORDS: Readonly<Record<typeof SCOPE[number], string>> = { projectId: '项目', account: '账号', prompt: '要做的事', job: '在独立分支上做', merge: '领航自己合并' };
+const SCOPE = ['projectId', 'account', 'prompt', 'check', 'job', 'merge'] as const;
+const SCOPE_WORDS: Readonly<Record<typeof SCOPE[number], string>> = { projectId: '项目', account: '账号', prompt: '要做的事', check: '先检查', job: '在独立分支上做', merge: '领航自己合并' };
 
 /** The parts of what it does and may do that `patch` changes ([] when none): each needs the user's confirmation. */
 export function scopeChanges(item: Schedule, patch: SchedulePatch): string[] {
@@ -176,12 +194,13 @@ export interface ScopeFacts {
  * What the user confirms, line by line: the same words on 领航's card, the App's and the phone's sheet and the command line.
  * When it runs, what it does, where and as whom, how its work is taken in, what its tools may do, and that it keeps going.
  */
-export function summary(item: Pick<Schedule, 'projectId' | 'account' | 'prompt' | 'rule' | 'job' | 'merge'>, facts: ScopeFacts): string[] {
+export function summary(item: Pick<Schedule, 'projectId' | 'account' | 'prompt' | 'rule' | 'job' | 'merge'> & { check?: string }, facts: ScopeFacts): string[] {
   const account = item.account
     ? item.account + (facts.accountType ? '（' + facts.accountType + '）' : '（已经不在这个项目里，到点会跑不起来）')
     : '没指定（旧定时），用项目当时用的账号' + (facts.fallbackAccount ? '，现在是 ' + facts.fallbackAccount : '');
   return [
     '什么时候：' + label(item.rule) + (facts.next ? '，下次 ' + facts.next : '') + '（' + facts.zone + '）',
+    ...(item.check ? ['先检查：' + item.check + '（' + CHECK_WHERE + '）；退出 0 才开对话，退出 1 这次不做也不通知，别的退出码或超时算出错'] : []),
     '要做的事：' + item.prompt,
     '在哪做：项目 ' + item.projectId + '，账号 ' + account,
     item.job ? '怎么做：每次在自己的独立分支上做，做完由另一个 AI 独立复审' : '怎么做：直接在项目目录里做，不开分支、不经复审',
@@ -195,9 +214,14 @@ export function summary(item: Pick<Schedule, 'projectId' | 'account' | 'prompt' 
   ];
 }
 
-/** What became of a run, in the words and marks both Apps show: `tone` bad | warn, `dot` busy | waiting | running | failed, `link` opens its conversation. */
-export function runOutcome(run: Run & { gone?: boolean; status?: string; job?: string }): { text: string; tone: string; dot: string; link: boolean } {
+/**
+ * What became of a run, in the words and marks both Apps show: `tone` bad | warn, `dot` busy | waiting | running | failed, `link` opens its conversation.
+ * `waiting`: its check waits for a free place; `since`: when the first of the held runs it stands for was, as shown.
+ */
+export function runOutcome(run: Run & { gone?: boolean; status?: string; job?: string; waiting?: boolean; since?: string }): { text: string; tone: string; dot: string; link: boolean } {
   const of = (text: string, more: { tone?: string; dot?: string; link?: boolean } = {}) => ({ text, tone: more.tone ?? '', dot: more.dot ?? '', link: more.link ?? false });
+  if (run.result === 'checking') return of(run.waiting ? '等待检查…' : '正在检查…', { dot: 'busy' });
+  if (run.result === 'held') return of((run.count ?? 1) > 1 ? '条件没满足 ×' + run.count + (run.since ? '（最早 ' + run.since + '）' : '') + '，没开对话' : '条件没满足，没开对话');
   if (run.result === 'skipped') return of('跳过了：上次还在做', { tone: 'warn' });
   if (run.result === 'missed') return of('错过了，没有补', { tone: 'warn' });
   if (run.result === 'starting') return of('正在开始…', { dot: 'busy' });
@@ -216,32 +240,88 @@ export function runOutcome(run: Run & { gone?: boolean; status?: string; job?: s
 
 export class Schedules {
   private readonly path: string;
+  private readonly checkedPath: string;
 
   /** `zone`: the workspace's time zone now (read again each time: it can change while the service runs). */
   public constructor(stateDirectory: string, private readonly zone: () => string = systemTimeZone) {
     mkdirSync(stateDirectory, { recursive: true });
     this.path = join(stateDirectory, 'schedules.json');
+    this.checkedPath = join(stateDirectory, 'schedules-checked.json');
   }
 
-  private read(): File {
-    let raw: Record<string, unknown>;
-    try { raw = record(JSON.parse(readFileSync(this.path, 'utf8'))); } catch { return { schedules: [], origins: {}, sources: {}, zone: this.knownZone() ?? '' }; }
-    const schedules = entries(raw.schedules).flatMap((item): Schedule[] => {
-      let rule: Rule;
-      try { rule = parseRule(item.rule); } catch { return []; }
-      return [{
-        id: text(item.id), projectId: text(item.projectId), account: text(item.account), prompt: text(item.prompt), rule,
-        job: item.job === true, merge: item.job === true && item.merge === true, enabled: item.enabled === true,
-        createdAt: text(item.createdAt), nextAt: text(item.nextAt),
-        runs: entries(item.runs).map((run): Run => ({
+  private static load(path: string): Record<string, unknown> | undefined {
+    try { return record(JSON.parse(readFileSync(path, 'utf8'))); } catch { return undefined; }
+  }
+
+  /**
+   * An item as saved. In schedules.json one with a `check` is one on its way into schedules-checked.json: saved there
+   * switched off, its own on/off in `on`.
+   */
+  private static item(item: Record<string, unknown>, inPlain: boolean): Schedule | undefined {
+    let rule: Rule;
+    try { rule = parseRule(item.rule); } catch { return undefined; }
+    const check = text(item.check).trim();
+    const number = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) ? value : null;
+    return {
+      id: text(item.id), projectId: text(item.projectId), account: text(item.account), prompt: text(item.prompt), check, rule,
+      job: item.job === true, merge: item.job === true && item.merge === true, enabled: inPlain && check ? item.on === true : item.enabled === true,
+      createdAt: text(item.createdAt), nextAt: text(item.nextAt),
+      runs: entries(item.runs).map((run): Run => {
+        const checked = run.check && typeof run.check === 'object' ? record(run.check) : undefined;
+        return {
           at: text(run.at), result: text(run.result) as RunResult,
           ...(text(run.conversationId) ? { conversationId: text(run.conversationId) } : {}),
           ...(text(run.note) ? { note: text(run.note) } : {}), ...(run.manual === true ? { manual: true } : {}),
-        })),
-      }];
-    });
+          ...(checked ? { check: { command: text(checked.command), exitCode: number(checked.exitCode), ms: number(checked.ms) ?? 0, timedOut: checked.timedOut === true, output: text(checked.output) } } : {}),
+          ...(number(run.count) && (number(run.count) as number) > 1 ? { count: number(run.count) as number, firstAt: text(run.firstAt) } : {}),
+        };
+      }),
+    };
+  }
+
+  /**
+   * Both files as one list, oldest first. Where an item is in both (a move cut short): the copy in schedules.json wins
+   * when it has no check (its check was being taken off), the one in schedules-checked.json when it has (it was being put on).
+   */
+  private read(): File {
+    const plain = Schedules.load(this.path);
+    const checked = Schedules.load(this.checkedPath);
     const map = (value: unknown): Record<string, string> => Object.fromEntries(Object.entries(record(value)).map(([id, entry]) => [id, text(entry)]));
-    return { schedules, origins: map(raw.origins), sources: map(raw.sources), zone: text(raw.zone) || systemTimeZone() };
+    const inChecked = entries(checked?.schedules).flatMap(item => Schedules.item(item, false) ?? []).map(item => ({ ...item, check: item.check || '' }));
+    const stored = new Set(inChecked.map(item => item.id));
+    const inPlain = entries(plain?.schedules).flatMap(item => Schedules.item(item, true) ?? []);
+    const plainOnly = new Set(inPlain.filter(item => !item.check).map(item => item.id));
+    let repair = false;
+    const schedules: Schedule[] = [];
+    for (const item of inPlain) {
+      if (item.check) { repair = true; if (stored.has(item.id)) continue; }
+      if (!item.check && stored.has(item.id)) repair = true;
+      schedules.push(item);
+    }
+    for (const item of inChecked) if (!plainOnly.has(item.id)) schedules.push(item);
+    schedules.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+    if (!plain && !checked) return { schedules: [], origins: {}, sources: {}, zone: this.knownZone() ?? '', stored, repair: false };
+    return { schedules, origins: map(plain?.origins), sources: map(plain?.sources), zone: text(plain?.zone) || systemTimeZone(), stored, repair };
+  }
+
+  /**
+   * Writes both files so that an older version never reads an item with a check switched on, whenever this stops:
+   * 1. schedules.json: the items without a check, and every item with one that schedules-checked.json does not hold yet,
+   *    switched off (its check and own on/off kept, for `read` to finish the move with);
+   * 2. schedules-checked.json: the items with a check;
+   * 3. schedules.json again without the ones of step 1, once they are in schedules-checked.json.
+   * An item whose check is taken off is in schedules.json (step 1) before it leaves schedules-checked.json (step 2).
+   */
+  private save(file: File): void {
+    const plain = file.schedules.filter(item => !item.check);
+    const checked = file.schedules.filter(item => item.check);
+    const moving = checked.filter(item => !file.stored.has(item.id)).map(item => ({ ...item, enabled: false, on: item.enabled }));
+    const head = { origins: file.origins, sources: file.sources, zone: file.zone };
+    atomicJSON(this.path, { schedules: [...plain, ...moving], ...head });
+    if (checked.length || existsSync(this.checkedPath)) atomicJSON(this.checkedPath, { schedules: checked });
+    if (moving.length) atomicJSON(this.path, { schedules: plain, ...head });
+    file.stored = new Set(checked.map(item => item.id));
+    file.repair = false;
   }
 
   /**
@@ -267,7 +347,7 @@ export class Schedules {
   /** The file as it stands, saved first when a change of time zone moved its next times (one read-modify-write). */
   private current(): File {
     const file = this.read();
-    if (this.rezone(file, new Date())) atomicJSON(this.path, file);
+    if (this.rezone(file, new Date()) || file.repair) this.save(file);
     return file;
   }
 
@@ -276,7 +356,7 @@ export class Schedules {
     const file = this.read();
     this.rezone(file, new Date());
     const result = change(file);
-    atomicJSON(this.path, file);
+    this.save(file);
     return result;
   }
 
@@ -298,7 +378,7 @@ export class Schedules {
 
   public create(input: ScheduleInput, now = new Date()): Schedule {
     return this.update(file => {
-      const item: Schedule = { ...input, merge: input.job && input.merge, id: randomUUID().replaceAll('-', '').slice(0, 8), enabled: true, createdAt: now.toISOString(),
+      const item: Schedule = { ...input, check: input.check.trim(), merge: input.job && input.merge, id: randomUUID().replaceAll('-', '').slice(0, 8), enabled: true, createdAt: now.toISOString(),
         nextAt: nextAfter(input.rule, now, this.zone()).toISOString(), runs: [] };
       file.schedules.push(item);
       return item;
@@ -325,7 +405,7 @@ export class Schedules {
   /**
    * What the clock has reached: every due item moves to its next time and gets a run —
    * missed when even its latest time is over a day ago, skipped while `busy` (its previous
-   * run still going), else starting. Returns the starting ones for the caller to start.
+   * run still going), else checking (with a check) or starting. Returns those for the caller to start.
    */
   public claimDue(now: Date, busy: (item: Schedule) => boolean): { id: string; at: string }[] {
     return this.update(file => {
@@ -336,25 +416,47 @@ export class Schedules {
         const latest = latestDue(item.rule, due, now, file.zone);
         const at = now.toISOString();
         const run: Run = now.getTime() - latest.getTime() > MISSED_AFTER ? { at, result: 'missed' }
-          : busy(item) ? { at, result: 'skipped' } : { at, result: 'starting' };
+          : busy(item) ? { at, result: 'skipped' } : { at, result: item.check ? 'checking' : 'starting' };
         Schedules.replace(file, item.id, current => ({ ...current, nextAt: nextAfter(current.rule, latest, file.zone).toISOString(), runs: [...current.runs, run] }));
-        if (run.result === 'starting') starting.push({ id: item.id, at });
+        if (run.result === 'starting' || run.result === 'checking') starting.push({ id: item.id, at });
       }
       return starting;
     });
   }
 
-  /** 立即跑一次: a starting run that leaves the next time alone. */
+  /** 立即跑一次: a run (checking first when it has a check) that leaves the next time alone. */
   public begin(id: string, now = new Date()): string | undefined {
     const at = now.toISOString();
-    return this.update(file => Schedules.replace(file, id, item => ({ ...item, runs: [...item.runs, { at, result: 'starting', manual: true }] }))) ? at : undefined;
+    return this.update(file => Schedules.replace(file, id, item => ({ ...item, runs: [...item.runs, { at, result: item.check ? 'checking' : 'starting', manual: true }] }))) ? at : undefined;
+  }
+
+  /**
+   * How the check of the run claimed as `at` came out: passed, the run goes on starting; held, no conversation (a held
+   * run by the clock right after another is counted into that one); error, the run failed with `note`.
+   */
+  public checked(id: string, at: string, check: CheckOutcome, verdict: 'passed' | 'held' | 'error', note = ''): void {
+    this.update(file => Schedules.replace(file, id, item => {
+      const index = item.runs.findIndex(run => run.at === at && run.result === 'checking');
+      const run = item.runs[index];
+      if (!run) return item;
+      const runs = [...item.runs];
+      if (verdict === 'passed') runs[index] = { ...run, result: 'starting', check };
+      else if (verdict === 'error') runs[index] = { ...run, result: 'failed', note, check };
+      else {
+        const before = runs[index - 1];
+        if (!run.manual && before?.result === 'held' && !before.manual && index === runs.length - 1) {
+          runs.splice(index - 1, 2, { ...before, at: run.at, check, count: (before.count ?? 1) + 1, firstAt: before.firstAt || before.at });
+        } else runs[index] = { ...run, result: 'held', check };
+      }
+      return { ...item, runs };
+    }));
   }
 
   /** How a starting run ended up; a started one marks its conversation with the rule. */
   public finish(id: string, at: string, outcome: { result: 'started'; conversationId: string } | { result: 'failed'; note: string }): void {
     this.update(file => {
       const item = Schedules.replace(file, id, current => ({
-        ...current, runs: current.runs.map(run => run.at === at && run.result === 'starting' ? { ...run, ...outcome } : run),
+        ...current, runs: current.runs.map(run => run.at === at && (run.result === 'starting' || run.result === 'checking') ? { ...run, ...outcome } : run),
       }));
       if (!item || outcome.result !== 'started') return;
       file.origins[outcome.conversationId] = label(item.rule);
@@ -366,13 +468,14 @@ export class Schedules {
     });
   }
 
-  /** After a restart: a run that was starting when the service stopped did not start. */
+  /** After a restart: a run that was checking or starting when the service stopped did not start. */
   public recover(): void {
-    if (!this.list().some(item => item.runs.some(run => run.result === 'starting'))) return;
+    if (!this.list().some(item => item.runs.some(run => run.result === 'starting' || run.result === 'checking'))) return;
     this.update(file => {
       for (const item of [...file.schedules]) {
         Schedules.replace(file, item.id, current => ({
-          ...current, runs: current.runs.map((run): Run => run.result === 'starting' ? { ...run, result: 'failed', note: '后台在它开始的时候停了' } : run),
+          ...current, runs: current.runs.map((run): Run => run.result === 'starting' ? { ...run, result: 'failed', note: '后台在它开始的时候停了' }
+            : run.result === 'checking' ? { ...run, result: 'failed', note: '后台在检查的时候停了' } : run),
         }));
       }
     });

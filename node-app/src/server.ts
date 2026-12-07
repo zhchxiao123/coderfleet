@@ -23,6 +23,7 @@ import { Lead, LeadError, LEAD_UPLOADS, leadUploads, type ScheduleChange } from 
 import { trackerSetUp } from './flows.js';
 import { Lifecycle, type Operation } from './lifecycle.js';
 import { planProject, type CreateMode, type ProjectPlan } from './project-create.js';
+import { CHECK_HINT, checkRefused, checkVerdict, ScheduleChecks } from './schedule-check.js';
 import { label as ruleLabel, nextAfter, parseRule, runOutcome, ScheduleError, Schedules, scopeChanges, summary as scheduleSummary, withPatch, type Run, type Schedule, type SchedulePatch } from './schedules.js';
 import { connectLink, ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
@@ -361,6 +362,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     catch (error) { return { zone: '', system: systemTimeZone(), chosen, problem: message(error) }; }
   };
   const schedules = new Schedules(config.stateDirectory, timeZone);
+  /** 先检查: each in a throwaway container of its own, two at a time (schedule-check.ts). */
+  const checks = new ScheduleChecks(config.dockerPath, config.stateDirectory);
   const updates = new Updates(VERSION, () => readSettings(workspace).UPDATE_CHECK !== 'off');
   schedules.recover();
   /** The conversation list (desktop and phone change feed). `latest`, when given, receives each conversation's newest turn. */
@@ -882,7 +885,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         const view = scheduleView(item);
         const last = view.last as { at: string; outcome: { text: string } } | null;
         return '- ' + item.id + '【' + item.projectId + ' · ' + (item.account || '账号没指定') + '】' + ruleLabel(item.rule) + (item.enabled ? '，下次 ' + shortZonedTime(new Date(item.nextAt), timeZone()) : '，已关')
-          + (item.job ? '，独立分支' + (item.merge ? '，可以自己合并' : '，不自己合并') : '') + '：' + item.prompt.slice(0, 200) + (last ? '（最近一次：' + last.outcome.text + '）' : '（还没跑过）');
+          + (item.job ? '，独立分支' + (item.merge ? '，可以自己合并' : '，不自己合并') : '') + (item.check ? '，先检查：' + item.check.slice(0, 200) : '') + '：' + item.prompt.slice(0, 200) + (last ? '（最近一次：' + last.outcome.text + '）' : '（还没跑过）');
       }),
       plan: change => planSchedule(change),
       apply: change => applySchedule(change),
@@ -976,9 +979,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   // 定时
   /** Whether the item's latest run is still going: starting, a turn running or queued, or its job working. */
   const scheduleBusy = (item: Schedule): boolean => {
-    const last = item.runs.findLast(run => run.result === 'starting' || run.conversationId);
+    const last = item.runs.findLast(run => run.result === 'starting' || run.result === 'checking' || run.conversationId);
     if (!last) return false;
-    if (last.result === 'starting') return true;
+    if (last.result === 'starting' || last.result === 'checking') return true;
     const id = last.conversationId as string;
     return turnsOf(id).some(turn => active(turn) || turn.status === 'queued') || followUps.list(id).length > 0 || jobs.get(id)?.state === 'working';
   };
@@ -1008,13 +1011,43 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (!target) throw new Error(item.account ? '账号 ' + item.account + ' 已经不在项目 ' + item.projectId + ' 里（或不能对话），没换别的账号跑；去编辑这个定时选一个账号' : '项目 ' + item.projectId + ' 里没有能对话的账号');
     return target;
   };
-  /** Starts a run claimed as `at`: a new conversation with the prompt as its first message, on the schedule's account, in auto mode (the fixed rules still ask where the account keeps them). */
+  /**
+   * Its 先检查, when it has one, for the run claimed as `at`: true when the run goes on (exit 0). Otherwise the run is
+   * recorded held (exit 1: not this time, nobody is told) or failed (anything else: told as any run that did not start).
+   */
+  const checkSchedule = async (item: Schedule, at: string, target: WorkspaceProject): Promise<boolean> => {
+    if (!item.check) return true;
+    let outcome;
+    try {
+      outcome = await checks.run(item.id, { command: item.check, container: target.container, relay: target.account.proxy !== 'off', projectPath: target.path, platform: loadConfig(workspace).BUILD_PLATFORM || 'linux/amd64' });
+    } catch (error) {
+      const note = message(error).startsWith('检查出错') ? message(error) : '检查出错：' + message(error);
+      schedules.finish(item.id, at, { result: 'failed', note });
+      scheduleNotStarted(item, at, note);
+      return false;
+    }
+    const { verdict, note } = checkVerdict(outcome);
+    schedules.checked(item.id, at, outcome, verdict, note);
+    if (verdict === 'error') scheduleNotStarted(item, at, note);
+    return verdict === 'passed';
+  };
+  /** A run that did not start: by the clock, 领航 (when on) puts it on a card; both Apps notify from the list (`last.at`, `outcome`). By hand, whoever ran it is told there. */
+  const scheduleNotStarted = (item: Schedule, at: string, note: string): void => {
+    console.error('Schedule not started:', item.id, note);
+    if (schedules.get(item.id)?.runs.find(run => run.at === at)?.manual) return;
+    lead.scheduleFailed({ id: item.id, label: ruleLabel(item.rule), prompt: item.prompt, projectId: item.projectId, note });
+  };
+  /**
+   * Starts a run claimed as `at`: its 先检查 first when it has one, then a new conversation with the prompt as its first
+   * message, on the schedule's account, in auto mode (the fixed rules still ask where the account keeps them).
+   */
   const runSchedule = async (id: string, at: string): Promise<void> => {
     const item = schedules.get(id);
     if (!item) return;
     let conversation: Conversation | undefined;
     try {
       const target = scheduleTarget(item);
+      if (!await checkSchedule(item, at, target)) return;
       await containerFor(target);
       conversation = newConversation(target, '');
       const input = { text: item.prompt, images: [], auto: true, model: '' };
@@ -1035,15 +1068,18 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     for (const due of schedules.claimDue(new Date(), scheduleBusy)) void runSchedule(due.id, due.at);
   };
   /** A run with what became of it: its conversation's name, latest turn and job, and how both Apps say it (`outcome`). */
-  const runView = (run: Run): Record<string, unknown> => {
+  const runView = (run: Run, id = ''): Record<string, unknown> => {
     const conversation = run.conversationId ? store.conversation(run.conversationId) : undefined;
     const last = conversation ? turnsOf(conversation.id).at(-1) : undefined;
-    const view = !run.conversationId ? { ...run } : !conversation ? { ...run, gone: true }
+    let zone = '';
+    try { zone = timeZone(); } catch { /* shown without its first time */ }
+    const marks = { ...(run.result === 'checking' && id && checks.waiting(id) ? { waiting: true } : {}), ...(run.firstAt && zone ? { since: shortZonedTime(new Date(run.firstAt), zone) } : {}) };
+    const view = !run.conversationId ? { ...run, ...marks } : !conversation ? { ...run, gone: true }
       : { ...run, name: conversation.name, status: last?.status ?? '', error: last?.error ?? '', job: jobs.get(conversation.id)?.state ?? '' };
     return { ...view, outcome: runOutcome(view) };
   };
   /** What the user confirms for `item`: one reading for 领航's card, both Apps' sheets and the command line. */
-  const summaryOf = (item: Pick<Schedule, 'projectId' | 'account' | 'prompt' | 'rule' | 'job' | 'merge'> & { enabled?: boolean; nextAt?: string }): string[] => {
+  const summaryOf = (item: Pick<Schedule, 'projectId' | 'account' | 'prompt' | 'rule' | 'job' | 'merge'> & { check?: string; enabled?: boolean; nextAt?: string }): string[] => {
     const found = readWorkspace(workspace).projects.find(entry => entry.name === item.projectId);
     const account = item.account ? found?.accounts.find(entry => entry.name === item.account && chatAccount(entry)) : undefined;
     // A zone config.conf names that nobody knows: the list still shows (its problem is reported elsewhere), without a next time.
@@ -1058,8 +1094,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const scheduleView = (item: Schedule, all = false): Record<string, unknown> => {
     const { runs, ...rest } = item;
     const last = runs.at(-1);
-    return { ...rest, label: ruleLabel(item.rule), busy: scheduleBusy(item), last: last ? runView(last) : null, summary: summaryOf(item),
-      ...(all ? { runs: runs.map(runView).reverse() } : {}) };
+    return { ...rest, label: ruleLabel(item.rule), busy: scheduleBusy(item), last: last ? runView(last, item.id) : null, summary: summaryOf(item),
+      ...(all ? { runs: runs.map(run => runView(run, item.id)).reverse() } : {}) };
   };
   const scheduleOf = (id: string | undefined): Schedule => {
     const item = schedules.get(identifier(id));
@@ -1079,6 +1115,12 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const prompt = text(input.prompt).trim();
       if (!prompt || prompt.length > 60_000) throw new HttpError(400, '写上要做的事');
       result.prompt = prompt;
+    }
+    if (input.check !== undefined) {
+      const check = text(input.check).trim();
+      const refused = checkRefused(check);
+      if (refused) throw new HttpError(400, refused);
+      result.check = check;
     }
     if (input.rule !== undefined) {
       try { result.rule = parseRule(input.rule); }
@@ -1103,7 +1145,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }
     return item;
   };
-  const DRAFT: Pick<Schedule, 'account' | 'prompt' | 'job' | 'merge' | 'enabled' | 'nextAt'> = { account: '', prompt: '', job: false, merge: false, enabled: true, nextAt: '' };
+  const DRAFT: Pick<Schedule, 'account' | 'prompt' | 'check' | 'job' | 'merge' | 'enabled' | 'nextAt'> = { account: '', prompt: '', check: '', job: false, merge: false, enabled: true, nextAt: '' };
   /**
    * What a create, change or delete would be, changing nothing: the schedule as it would stand, what the user confirms (`summary`),
    * which parts of what it does or may do it changes, and whether it needs the user's confirmation (a new one, a delete, any such part).
@@ -1133,7 +1175,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (change.action === 'remove') { schedules.remove(change.id); return '删除了定时「' + plan.title.replace(/^删除定时：/, '') + '」，它开过的对话都还在'; }
     const next = plan.next as Schedule;
     if (change.action === 'create') {
-      const made = schedules.create({ projectId: next.projectId, account: next.account, prompt: next.prompt, rule: next.rule, job: next.job, merge: next.merge });
+      const made = schedules.create({ projectId: next.projectId, account: next.account, prompt: next.prompt, check: next.check, rule: next.rule, job: next.job, merge: next.merge });
       return '建好了定时：' + ruleLabel(made.rule) + '，下次 ' + shortZonedTime(new Date(made.nextAt), timeZone()) + '，项目 ' + made.projectId + '，账号 ' + made.account;
     }
     const changed = schedules.change(change.id, plan.patch as SchedulePatch);
@@ -1151,7 +1193,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (!at) throw new HttpError(404, '这个定时不存在');
     await runSchedule(item.id, at);
     const run = schedules.get(item.id)?.runs.find(entry => entry.at === at);
-    if (run?.result !== 'started' || !run.conversationId) throw new HttpError(409, '没有跑起来：' + (run?.note ?? ''));
+    // Its check said no, or went wrong: whoever ran it is told here, with the end of what the check printed.
+    const printed = run?.check?.output.trim() ? '\n' + run.check.output.trim().split('\n').slice(-5).join('\n') : '';
+    if (run?.result === 'held') throw new HttpError(409, '没跑：条件没满足（检查退出 1），没开对话' + printed);
+    if (run?.result !== 'started' || !run.conversationId) throw new HttpError(409, (run?.check ? '没跑：' : '没有跑起来：') + (run?.note ?? '') + printed);
     return { conversationId: run.conversationId, item: scheduleOf(id) };
   };
   /** A request's create or change: refused unless `confirmed` where the user's confirmation is needed (`planSchedule`). */
@@ -1726,11 +1771,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (!rule && input.id === undefined) throw new HttpError(400, '不认识的时间规则');
       const base = rule ? { label: ruleLabel(rule), nextAt: nextAfter(rule, new Date(), timeZone()).toISOString() } : {};
       if (input.id === undefined && input.projectId === undefined) return base;
-      const fields = Object.fromEntries(['projectId', 'account', 'prompt', 'rule', 'job', 'merge', 'enabled'].filter(key => input[key] !== undefined).map(key => [key, input[key]]));
+      const fields = Object.fromEntries(['projectId', 'account', 'prompt', 'check', 'rule', 'job', 'merge', 'enabled'].filter(key => input[key] !== undefined).map(key => [key, input[key]]));
       // A sheet being filled in: what is not written yet reads as such, and is checked when it is saved.
       if (input.id === undefined && !text(fields.prompt).trim()) fields.prompt = '（还没写）';
       const plan = planSchedule(input.id === undefined ? { action: 'create', input: fields } : { action: 'change', id: text(input.id), input: fields });
-      return { ...base, summary: plan.summary, changes: plan.changes, confirm: plan.confirm };
+      return { ...base, summary: plan.summary, changes: plan.changes, confirm: plan.confirm, checkHint: CHECK_HINT };
     }],
     // Created only with `confirmed` (the user saw the summary); a change of what it does or may do likewise.
     ['POST', /^schedules$/, async request => {

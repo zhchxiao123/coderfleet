@@ -128,6 +128,9 @@ await say('coderfleet', ['请帮我梳理一下服务启动流程', '请修改�
   await env.post('schedules', { projectId: 'reminis-app', prompt: '升级依赖，测试都过了再交给我', rule: { kind: 'weekly', days: [1], time: '10:00' }, job: true, confirmed: true });
   const off = (await env.post('schedules', { projectId: 'coderfleet', prompt: '跑一遍测试，失败了告诉我原因', rule: { kind: 'every', hours: 6 }, confirmed: true })).body;
   await env.put('schedules/' + off.id, { enabled: false });
+  // 先检查: a check that says no this time (exit 1): the run is held, no conversation opened.
+  const gated = (await env.post('schedules', { projectId: 'coderfleet', prompt: '昨天有新提交时审查一遍，问题写进 review.md', check: 'echo "昨天没有新提交"; exit 1', rule: { kind: 'daily', time: '08:30' }, confirmed: true })).body;
+  await env.post('schedules/' + gated.id + '/run');
 }
 await say('coderfleet', ['请运行检查并修复'], 'claude-work');
 if (lead) {

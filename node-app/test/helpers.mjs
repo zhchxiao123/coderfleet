@@ -12,7 +12,7 @@ import { serve } from '../dist/server.js';
 // /workspace mapped to the project directory, so real workers, the control
 // mailbox and the host follower run end to end. Every call is logged.
 export const fakeDocker = `#!/usr/bin/env node
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 const [command, ...args] = process.argv.slice(2);
 const state = process.env.FAKE_STATE;
@@ -71,6 +71,22 @@ if (command === 'compose') {
   save();
   console.log(action + ' ' + services.join(' '));
   process.exit(0);
+}
+if (command === 'inspect' && args[1].includes('.Config.Env')) {
+  // A 定时's check reads the project container's image, environment and networks (stopped or not).
+  if (!containers[args.at(-1)]) { console.error('No such object: ' + args.at(-1)); process.exit(1); }
+  console.log(JSON.stringify(process.env.FAKE_IMAGE_NAME || 'coderfleet:latest') + '\t' + JSON.stringify(['PATH=/usr/bin', 'HTTP_PROXY=http://172.21.0.2:7890', 'OPENAI_API_KEY=sk-container-secret', 'TZ=UTC'])
+    + '\t' + JSON.stringify({ [process.env.FAKE_NETWORK]: {} }));
+  process.exit(0);
+}
+if (command === 'run' && args.includes('--entrypoint')) {
+  // A 定时's check: bash -c <command> in the project (mounted read-only at /workspace), as the arguments say.
+  const mounts = args.flatMap((value, index) => args[index - 1] === '-v' ? [value] : []);
+  const root = mounts.find(value => value.endsWith(':/workspace:ro')).slice(0, -':/workspace:ro'.length);
+  const command = args.at(-1).replaceAll('/workspace', root);
+  const env = { ...process.env, PATH: process.env.FAKE_BIN + ':' + process.env.PATH, HOME: state + '/home' };
+  for (const [index, value] of args.entries()) if (args[index - 1] === '-e') { const [k, ...v] = value.split('='); if (k !== 'HOME') env[k] = v.join('='); }
+  process.exit(spawnSync('bash', ['-c', command], { env, cwd: root, stdio: 'inherit' }).status ?? 137);
 }
 if (command === 'inspect') {
   const format = args[1];

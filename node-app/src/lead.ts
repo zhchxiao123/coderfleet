@@ -729,20 +729,21 @@ const workRequired = (rules: DispatchRules): string[] => ruledModels(rules) ? ['
 
 /** 定时 as 领航 manages them (the user's own messages only). */
 const SCHEDULE_TOOLS: readonly ToolSpec[] = [
-  tool('list_schedules', '列出所有定时：ID、项目、账号、时间规则、下次时间、开没开、要做的事、最近一次的结果。'),
-  tool('schedule', '新建、修改或删除一个定时（到点自己开新对话去做一件事，反复触发）。新建、删除，以及改项目、账号、要做的事、独立分支、自己合并，都会出一张卡片等用户本人点「' + CONFIRM + '」，点之前什么都不会变；只改时间或开关会直接生效。项目、账号、时间拿不准就问用户，不要猜。', {
+  tool('list_schedules', '列出所有定时：ID、项目、账号、时间规则、下次时间、开没开、先检查、要做的事、最近一次的结果。'),
+  tool('schedule', '新建、修改或删除一个定时（到点自己开新对话去做一件事，反复触发；可以带一条先检查的命令，通过了才开对话）。新建、删除，以及改项目、账号、要做的事、先检查、独立分支、自己合并，都会出一张卡片等用户本人点「' + CONFIRM + '」，点之前什么都不会变；只改时间或开关会直接生效。项目、账号、时间拿不准就问用户，不要猜。', {
     action: { type: 'string', enum: ['create', 'change', 'remove'] },
     id: { ...str, description: 'change、remove 必填：定时 ID（list_schedules 里的）' },
     project: { ...str, description: '项目名：create 必填' },
     account: { ...str, description: '每次用项目里的哪个账号跑；create 不写就用项目现在的默认账号' },
     text: { ...str, description: '要做的事，写完整：每次运行它就是新对话的第一条消息。create 必填' },
+    check: { ...str, description: '先检查（可选）：每次开对话前先跑的一条 shell 命令，在只读、不带账号的临时容器里跑。退出 0 才开对话；退出 1 表示这次条件没满足，不开对话也不通知；别的退出码或超时算出错、会通知用户。用户要求「满足某条件才跑」时才填，写用户说的命令或项目里的脚本；change 时填空字符串表示去掉检查' },
     rule: { type: 'object', description: '时间规则，按工作区时区。每天 {kind:"daily",time:"12:00"}；每周 {kind:"weekly",days:[1,3],time:"09:00"}（0 是周日，1 是周一…6 是周六）；每隔几小时 {kind:"every",hours:6}。create 必填', properties: {
       kind: { type: 'string', enum: ['daily', 'weekly', 'every'] }, time: str, days: { type: 'array', items: { type: 'integer' } }, hours: { type: 'integer' } } },
     job: { type: 'boolean', description: '每次在独立分支上做、做完独立复审；会改代码、留下改动的事填 true' },
     merge: { type: 'boolean', description: '只在 job 为 true 时有意义：复审通过、不超门槛时领航可以自己合并。用户明确说可以才填 true；没说就是 false，每次等用户定' },
     enabled: { type: 'boolean', description: 'change 时：打开（true）或关掉（false）' },
   }, ['action']),
-  tool('run_schedule', '让一个定时立即跑一次：照它确认过的项目、账号和方式开新对话，固定规矩的审批照常。上一次还没做完时跑不了。', { id: { ...str, description: '定时 ID' } }),
+  tool('run_schedule', '让一个定时立即跑一次：照它确认过的项目、账号和方式开新对话，固定规矩的审批照常；有先检查的先检查，没通过就不开对话、说明原因，不能跳过检查。上一次还没做完时跑不了。', { id: { ...str, description: '定时 ID' } }),
 ];
 
 const ASK = tool('ask_user', '拿不准，或用户的规矩没覆盖到：把这件事交给用户。', {
@@ -1477,6 +1478,7 @@ export class Lead {
     if (input.project !== undefined) fields.projectId = text(input.project);
     if (input.account !== undefined) fields.account = text(input.account);
     if (input.text !== undefined) fields.prompt = text(input.text);
+    if (input.check !== undefined) fields.check = text(input.check);
     if (input.rule !== undefined) fields.rule = input.rule;
     for (const key of ['job', 'merge', 'enabled']) if (typeof input[key] === 'boolean') fields[key] = input[key];
     const change: ScheduleChange = action === 'create' ? { action, input: fields }

@@ -192,14 +192,16 @@ class FakeBackend {
   /// A 定时's run by the clock did not start: the feed lists it from its next answer.
   void failSchedule(Map<String, dynamic> failure) { scheduleFailures.add(failure); _touch(); }
 
-  static const _scope = [('projectId', '项目'), ('account', '账号'), ('prompt', '要做的事'), ('job', '在独立分支上做'), ('merge', '领航自己合并')];
+  static const _scope = [('projectId', '项目'), ('account', '账号'), ('prompt', '要做的事'), ('check', '先检查'), ('job', '在独立分支上做'), ('merge', '领航自己合并')];
   Map<String, dynamic> _scheduleLabel(Object? rule) {
     final value = rule is Map ? rule : const {};
     final label = switch (value['kind']) { 'every' => '每隔 ${value['hours']} 小时', 'weekly' => '每周 ${value['time']}', _ => '每天 ${value['time']}' };
     return {'label': label, 'nextAt': currentTime().add(const Duration(hours: 3)).toUtc().toIso8601String()};
   }
   List<String> _scheduleSummary(Map<String, dynamic> item) => [
-        '什么时候：${_scheduleLabel(item['rule'])['label']}', '要做的事：${(item['prompt'] as String?)?.isNotEmpty == true ? item['prompt'] : '（还没写）'}',
+        '什么时候：${_scheduleLabel(item['rule'])['label']}',
+        if ((item['check'] as String?)?.isNotEmpty == true) '先检查：${item['check']}（在只读的临时容器里运行）',
+        '要做的事：${(item['prompt'] as String?)?.isNotEmpty == true ? item['prompt'] : '（还没写）'}',
         '在哪做：项目 ${item['projectId']}，账号 ${(item['account'] as String?)?.isNotEmpty == true ? item['account'] : '${projects.firstWhere((entry) => entry['id'] == item['projectId'])['type']}-a'}',
         item['job'] == true ? (item['merge'] == true ? '合并：领航可以自己收下并合并' : '合并：领航不自己合并，每次都等你定') : '合并：没有合并这一步',
         '到点就开一个新对话，反复触发，直到关掉或删除',
@@ -259,12 +261,13 @@ class FakeBackend {
         final before = schedules.where((entry) => entry['id'] == body['id']).firstOrNull;
         final next = {...?before, for (final entry in body.entries) if (entry.key != 'id') entry.key: entry.value};
         final changes = before == null ? <String>[] : [for (final (key, word) in _scope) if ('${next[key]}' != '${before[key]}') word];
-        return _json({..._scheduleLabel(next['rule']), 'summary': _scheduleSummary(next), 'changes': changes, 'confirm': before == null || changes.isNotEmpty});
+        return _json({..._scheduleLabel(next['rule']), 'summary': _scheduleSummary(next), 'changes': changes, 'confirm': before == null || changes.isNotEmpty,
+          'checkHint': '退出 0 才开始；退出 1 表示这次不用做；其他都算出错，会通知你'});
       case ('POST', ['schedules']):
         if (body['confirmed'] != true) return _json({'error': '新建定时要先看过它做什么、能做什么，再确认'}, 409);
         final project = projects.firstWhere((entry) => entry['id'] == body['projectId']);
         final item = <String, dynamic>{'id': 's${_id()}', 'projectId': body['projectId'], 'account': (body['account'] as String?)?.isNotEmpty == true ? body['account'] : '${project['type']}-a',
-          'prompt': body['prompt'], 'rule': body['rule'], 'job': body['job'] == true, 'merge': body['job'] == true && body['merge'] == true, 'enabled': true, 'busy': false,
+          'prompt': body['prompt'], 'check': body['check'] ?? '', 'rule': body['rule'], 'job': body['job'] == true, 'merge': body['job'] == true && body['merge'] == true, 'enabled': true, 'busy': false,
           'nextAt': currentTime().add(const Duration(hours: 3)).toUtc().toIso8601String(), 'last': null, 'runs': <Map<String, dynamic>>[]};
         item.addAll({..._scheduleLabel(item['rule']), 'summary': _scheduleSummary(item)});
         schedules.add(item);
@@ -282,6 +285,15 @@ class FakeBackend {
         return _json({'removed': true});
       case ('POST', ['schedules', final id, 'run']):
         final item = schedules.firstWhere((entry) => entry['id'] == id);
+        // A check that says no (as the backend does with exit 1): no conversation, said at once, kept with what it printed.
+        if (item['check'] == 'exit 1') {
+          final held = {'at': currentTime().toUtc().toIso8601String(), 'result': 'held', 'manual': true,
+            'check': {'command': 'exit 1', 'exitCode': 1, 'ms': 1200, 'timedOut': false, 'output': '昨天没有新提交'},
+            'outcome': {'text': '条件没满足，没开对话', 'tone': '', 'dot': '', 'link': false}};
+          (item['runs'] as List).add(held);
+          item['last'] = held;
+          return _json({'error': '没跑：条件没满足（检查退出 1），没开对话\n昨天没有新提交'}, 409);
+        }
         final opened = conversation(item['projectId'] as String, item['prompt'] as String)..['schedule'] = item['label'];
         final run = {'at': currentTime().toUtc().toIso8601String(), 'result': 'started', 'manual': true, 'conversationId': opened['id'], 'name': opened['name'],
           'outcome': {'text': '在做', 'tone': '', 'dot': 'busy', 'link': true}};

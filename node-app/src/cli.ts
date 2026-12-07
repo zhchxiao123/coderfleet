@@ -6,7 +6,7 @@
 //   version          print the backend version
 //   job list | show <conversation> | accept|discard <conversation> | start <project> <prompt> | continue <conversation> <prompt>
 //                    在独立分支上做: branch work of the running service (config: --config <path>)
-//   schedule list | show <id> | add <project> <rule> <prompt> [--job] [--merge] [--account <name>] | edit <id> … | on|off|run|remove <id>  (--yes confirms)
+//   schedule list | show <id> | add <project> <rule> <prompt> [--job] [--merge] [--account <name>] [--check <cmd>] | edit <id> … | on|off|run|remove <id>  (--yes confirms)
 //                    定时: things the service starts by itself (rule: daily HH:MM | weekly 1,3 HH:MM | every <hours>)
 //   containers list | start|stop|restart [project]
 //                    容器: all containers at once, or one project's (stop keeps them; the relay stops with all)
@@ -20,6 +20,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { CHECK_HINT } from './schedule-check.js';
 import { ruleFromWords } from './schedules.js';
 import { shortZonedTime, systemTimeZone } from './timezone.js';
 import { serve } from './server.js';
@@ -105,8 +106,8 @@ async function jobCommand(verb: string | undefined, args: string[]): Promise<voi
   } else throw new Error('Usage: coderfleet-backend job list | show <conversation> | accept|discard <conversation> | start <project> <prompt> | continue <conversation> <prompt> [--config config.json]');
 }
 
-interface RunView { at: string; result: string; conversationId?: string; note?: string; manual?: boolean; gone?: boolean; name?: string; status?: string; error?: string; job?: string; outcome?: { text: string } }
-interface ScheduleView { id: string; projectId: string; account: string; prompt: string; label: string; job: boolean; merge: boolean; enabled: boolean; nextAt: string; busy: boolean; last: RunView | null; runs?: RunView[]; summary: string[] }
+interface RunView { at: string; result: string; conversationId?: string; note?: string; manual?: boolean; gone?: boolean; name?: string; status?: string; error?: string; job?: string; outcome?: { text: string }; check?: { command: string; exitCode: number | null; ms: number; timedOut: boolean; output: string } }
+interface ScheduleView { id: string; projectId: string; account: string; prompt: string; check?: string; label: string; job: boolean; merge: boolean; enabled: boolean; nextAt: string; busy: boolean; last: RunView | null; runs?: RunView[]; summary: string[] }
 
 /** The workspace's time zone, as the backend reports it: the command line shows times in it, like the Apps. */
 let zone = 'UTC';
@@ -122,13 +123,15 @@ async function workspaceZone(): Promise<string> {
 }
 const stamp = (iso: string): string => shortZonedTime(new Date(iso), zone);
 function scheduleLine(item: ScheduleView): string {
-  return [item.id, item.enabled ? '开' : '关', item.projectId + (item.account ? ' · ' + item.account : ''), item.label + (item.job ? ' · 独立分支' + (item.merge ? ' · 领航可合并' : '') : ''), item.enabled ? '下次 ' + stamp(item.nextAt) : '已停用',
+  return [item.id, item.enabled ? '开' : '关', item.projectId + (item.account ? ' · ' + item.account : ''), item.label + (item.check ? ' · 先检查' : '') + (item.job ? ' · 独立分支' + (item.merge ? ' · 领航可合并' : '') : ''), item.enabled ? '下次 ' + stamp(item.nextAt) : '已停用',
     item.prompt.replace(/\s+/g, ' ').slice(0, 60)].join('  ');
 }
 /** What became of a run, in the words both Apps use (the backend's `outcome`). */
 function runText(run: RunView): string {
   const said = run.outcome?.text ?? run.result;
-  return run.conversationId && !run.gone ? said + (run.error ? '：' + run.error : '') + '  ' + run.conversationId + '  ' + (run.name ?? '') : said;
+  const check = run.check ? '\n      检查：' + run.check.command + '  退出码 ' + (run.check.exitCode ?? '无') + (run.check.timedOut ? '（超时）' : '') + '  ' + Math.round(run.check.ms / 100) / 10 + ' 秒'
+    + (run.check.output.trim() ? '\n' + run.check.output.trim().split('\n').map(line => '      | ' + line).join('\n') : '') : '';
+  return (run.conversationId && !run.gone ? said + (run.error ? '：' + run.error : '') + '  ' + run.conversationId + '  ' + (run.name ?? '') : said) + check;
 }
 /** Without --yes: what would be confirmed is printed and nothing changes (the Apps' 确认并保存). */
 async function confirmed(args: string[], preview: Record<string, unknown>, what: string): Promise<boolean> {
@@ -139,14 +142,18 @@ async function confirmed(args: string[], preview: Record<string, unknown>, what:
   return false;
 }
 
-const SCHEDULE_USAGE = 'Usage: coderfleet-backend schedule list | show <id> | add <project> <rule> <prompt> [--job] [--merge] [--account <name>] | edit <id> rule <rule> | edit <id> prompt <prompt>'
-  + ' | edit <id> job on|off | edit <id> merge on|off | edit <id> project <project> | edit <id> account <name> | on|off|run|remove <id> [--yes] [--config config.json]'
-  + '\n  rule: daily HH:MM | weekly 1,3 HH:MM (1 = 周一 … 7 = 周日) | every <小时数>\n  新建、删除、改项目/账号/要做的事/独立分支/合并：先打印要确认的内容，加 --yes 才执行';
+const SCHEDULE_USAGE = 'Usage: coderfleet-backend schedule list | show <id> | add <project> <rule> <prompt> [--job] [--merge] [--account <name>] [--check <命令>] | edit <id> rule <rule> | edit <id> prompt <prompt>'
+  + ' | edit <id> check <命令>|--none | edit <id> job on|off | edit <id> merge on|off | edit <id> project <project> | edit <id> account <name> | on|off|run|remove <id> [--yes] [--config config.json]'
+  + '\n  rule: daily HH:MM | weekly 1,3 HH:MM (1 = 周一 … 7 = 周日) | every <小时数>\n  --check：每次开对话前先跑的命令，' + CHECK_HINT
+  + '\n  新建、删除、改项目/账号/要做的事/先检查/独立分支/合并：先打印要确认的内容，加 --yes 才执行';
 
 async function scheduleCommand(verb: string | undefined, all: string[]): Promise<void> {
   const accountAt = all.indexOf('--account');
   const account = accountAt >= 0 ? all[accountAt + 1] : undefined;
-  const args = all.filter((word, index) => word !== '--yes' && index !== accountAt && (accountAt < 0 || index !== accountAt + 1));
+  const checkAt = all.indexOf('--check');
+  const check = checkAt >= 0 ? all[checkAt + 1] : undefined;
+  const taken = new Set([...(accountAt >= 0 ? [accountAt, accountAt + 1] : []), ...(checkAt >= 0 ? [checkAt, checkAt + 1] : [])]);
+  const args = all.filter((word, index) => word !== '--yes' && !taken.has(index));
   const [id, field, ...rest] = args;
   if (verb && ['list', 'show', 'add', 'edit', 'on', 'off'].includes(verb)) zone = await workspaceZone();
   if (verb === 'list') {
@@ -162,13 +169,14 @@ async function scheduleCommand(verb: string | undefined, all: string[]): Promise
     const { rule, used } = ruleFromWords(words);
     const prompt = words.slice(used).join(' ');
     if (!prompt) throw new Error(SCHEDULE_USAGE);
-    const input = { projectId: id, rule, prompt, job: args.includes('--job'), merge: args.includes('--merge'), ...(account ? { account } : {}) };
+    const input = { projectId: id, rule, prompt, job: args.includes('--job'), merge: args.includes('--merge'), ...(account ? { account } : {}), ...(check ? { check } : {}) };
     if (!await confirmed(all, input, '要新建这个定时')) return;
     console.log(scheduleLine(await call<ScheduleView>('POST', 'schedules', { ...input, confirmed: true })));
   } else if (verb === 'edit' && id && field && rest.length) {
     const change = field === 'rule' ? { rule: ruleFromWords(rest).rule } : field === 'prompt' ? { prompt: rest.join(' ') }
       : (field === 'job' || field === 'merge') && (rest[0] === 'on' || rest[0] === 'off') ? { [field]: rest[0] === 'on' }
-        : field === 'project' ? { projectId: rest[0] } : field === 'account' ? { account: rest[0] } : undefined;
+        : field === 'project' ? { projectId: rest[0] } : field === 'account' ? { account: rest[0] }
+          : field === 'check' ? { check: rest.length === 1 && rest[0] === '--none' ? '' : rest.join(' ') } : undefined;
     if (!change) throw new Error(SCHEDULE_USAGE);
     if (!await confirmed(all, { id, ...change }, '要这样改这个定时')) return;
     console.log(scheduleLine(await call<ScheduleView>('PUT', 'schedules/' + id, { ...change, confirmed: true })));
