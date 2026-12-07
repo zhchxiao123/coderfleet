@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, shell, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, shell, Tray, type IpcMainInvokeEvent } from 'electron';
 import { answerOf, apiPathAllowed, readAnswer } from './backend-call.js';
 import { findBundle, freePort, install, probe, Tunnel, validateTarget, type SshTarget } from './remote.js';
 import { LinkedAddresses } from './linked-backend.js';
@@ -15,6 +15,7 @@ import { atomicJSON, LOCAL_HOSTS, localUrl, message, readConfig, record, text } 
 import { BUILD_ID, VERSION } from './version.js';
 import { ensureLocal } from './local-backend.js';
 import { notificationText, watchConversations, type ConversationEvent } from './notifications.js';
+import { trayMenu, TrayOwner } from './tray.js';
 
 interface Profile {
   readonly id: string;
@@ -176,15 +177,36 @@ function notify(backendId: string, event: ConversationEvent): void {
   notification.show();
 }
 
-async function openConversation(target: { backendId: string; conversationId: string; projectId: string; page?: 'schedules' }): Promise<void> {
+/** Brings the window to the front: restored when minimized, a new one when it was closed (macOS keeps the App running). */
+async function showWindow(): Promise<BrowserWindow | undefined> {
   if (!mainWindow) await createWindow();
   const window = mainWindow;
-  if (!window) return;
+  if (!window) return undefined;
   if (window.isMinimized()) window.restore();
   window.show();
+  // macOS: a click in the menu bar or on a notification leaves another App active; bring this one forward.
+  if (process.platform === 'darwin') app.focus({ steal: true });
   window.focus();
-  window.webContents.send('notifications:open', target);
+  return window;
 }
+
+async function openConversation(target: { backendId: string; conversationId: string; projectId: string; page?: 'schedules' }): Promise<void> {
+  (await showWindow())?.webContents.send('notifications:open', target);
+}
+
+/** The App's icon in the macOS menu bar / Windows notification area (tray.ts): open the window, its 后台任务 list, quit. */
+const tray = new TrayOwner(icon => {
+  const item = new Tray(icon);
+  item.setToolTip('CoderFleet');
+  item.setContextMenu(Menu.buildFromTemplate(trayMenu({
+    open: () => void showWindow(),
+    activity: () => void showWindow().then(window => window?.webContents.send('activity:open')),
+    quit: () => app.quit(),
+  })));
+  // Windows: a click on the icon opens the window, the right click the menu. macOS shows the menu on a click.
+  if (process.platform === 'win32') item.on('click', () => void showWindow());
+  return item;
+});
 
 async function connect(profile: Profile, restart = false): Promise<unknown> {
   if (profile.kind === 'local' && profile.configPath) {
@@ -547,10 +569,12 @@ async function startDesktop(): Promise<void> {
   // A packaged App gets its Dock icon from the bundle; `npm run desktop` would otherwise show Electron's.
   if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(appIcon);
   await createWindow();
+  tray.ensure(process.platform);
   app.on('activate', () => { if (!mainWindow) void createWindow(); });
   app.on('second-instance', () => { mainWindow?.focus(); });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
   app.on('before-quit', () => { unwatch(); for (const tunnel of tunnels.values()) tunnel.stop(); });
+  app.on('will-quit', () => tray.destroy());
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();

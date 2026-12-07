@@ -717,6 +717,8 @@
 
   /** Every recent background operation of the connected backend, live; a row opens its log. */
   CF.activitySheet = () => {
+    // Asked again while it is open (the App's icon in the menu bar): the one open stays, no second on top.
+    if (document.querySelector('dialog.sheet.activity-sheet[open]')) return;
     const list = h('div.activity-list');
     const draw = operations => {
       const sorted = [...operations].sort((left, right) => (right.status === 'running') - (left.status === 'running'));
@@ -736,6 +738,7 @@
     };
     const unsubscribe = CF.activity.subscribe(draw);
     const sheet = CF.sheet({ title: '后台任务', onClose: unsubscribe }, () => list);
+    sheet.dialog.classList.add('activity-sheet');
     sheet.foot(h('button.btn', { on: { click: () => sheet.close() } }, '关闭'));
     draw(CF.activity.list());
     CF.activity.refresh();
