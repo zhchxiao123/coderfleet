@@ -56,8 +56,8 @@ window.LeadScenario = (() => {
             { projectId: 'dsh-cubesandbox-verify', conversation: '只读调研DSH Harness会话调度与扩容', said: '它提议顺手清理旧日志，我没接，也没让它多跑一轮', at: '19:10' },
             { projectId: 'ai-workspace', conversation: 'CoderFleet 双端分支复审交互原型', said: '做完了，我看过，没有留事情给你', at: '21:44' },
           ] },
-        { type: 'ask', card: 'a1' },
-        { type: 'ask', card: 'a2' },
+        { type: 'user', at: '21:55', recent: true, text: '现在都在忙什么' },
+        { type: 'lead', at: '21:55', recent: true, text: '1 个在跑，2 件等你定：「只读调研DSH Harness会话调度与扩容」问下一步和临时数据删不删；「修 CI 里时好时坏的 e2e 测试」要强推它自己的工作分支。两件都在上面，我的建议也写上了。' },
       ],
       toast: '',
     };
@@ -82,7 +82,11 @@ window.LeadScenario = (() => {
     if (!card || card.state === 'answered') return;
     card.state = 'answered'; card.answer = text; card.answeredAt = now();
     const row = s.watching.find(entry => entry.id === card.conversationId);
-    if (row) Object.assign(row, { status: 'running', note: '', turn: 't-' + id, reminder: '', at: card.answeredAt });
+    const running = { status: 'running', note: '', turn: 't-' + id, reminder: '', at: card.answeredAt };
+    if (row) Object.assign(row, running);
+    // 收起过的：对话已回到「停着」，回了它就又跑起来。
+    else { s.rest = Math.max(0, s.rest - 1); s.watching.push({ id: card.conversationId, name: card.conversation, projectId: card.projectId, ...running }); }
+    s.thread.push({ type: 'resolved', at: card.answeredAt, recent: true, projectId: card.projectId, conversation: card.conversation, said: card.title, who: '你说', answer: text });
     s.toast = '已回「' + card.conversation + '」：' + text;
   }
   /** 我知道了：只收起提醒。卡片还在、还能回；对话不再算等你，回到「停着」；不算办完。 */
@@ -93,6 +97,12 @@ window.LeadScenario = (() => {
     const at = s.watching.findIndex(entry => entry.id === card.conversationId);
     if (at >= 0) { s.watching.splice(at, 1); s.rest += 1; }
     s.toast = '已收起提醒，事情还没办；在「已收起」里还能回它';
+  }
+  /** 跟领航说一句：出现在记录末尾，领航（原型里是写好的）回一句。 */
+  function say(s, text) {
+    const at = now();
+    s.thread.push({ type: 'user', at, recent: true, text });
+    s.thread.push({ type: 'lead', at, recent: true, text: '收到。（原型：这里是领航的回答，和现在一样出现在记录最下面、输入框上方。）' });
   }
   /** 停下：结束对话这一轮。 */
   function stop(s, conversationId) {
@@ -106,5 +116,5 @@ window.LeadScenario = (() => {
     if (card) return dismiss(s, card.id);
   }
 
-  return { initial, colour, KINDS, TITLES, waitingCards, dismissedCards, running, followSum, followed, waitingConversations, waitingAsks, projects, answer, dismiss, dismissRow, stop };
+  return { initial, colour, KINDS, TITLES, waitingCards, dismissedCards, running, followSum, followed, waitingConversations, waitingAsks, projects, answer, dismiss, dismissRow, stop, say };
 })();

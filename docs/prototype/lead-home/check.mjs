@@ -27,38 +27,45 @@ async function close(page, side) {
 async function walk(page, url, side) {
   const reset = async () => { await page.goto(url); await page.waitForTimeout(200); };
   const tag = side + '：';
+  const click = async id => { await page.locator(`[data-testid="${id}"]`).first().click(); await page.waitForTimeout(100); };
 
-  // 首屏：等你处理在最上面，正在跟的对话收成一行，记录收成汇总。
+  // 首屏：等你处理在最上面，正在跟的对话一行，下面还是和领航的对话（今天早些的收在今日累计后面）。
   await reset();
   const box = async id => (await page.locator(`[data-testid="${id}"]`).boundingBox()).y;
-  expect(await box('todo') < await box('follow') && await box('follow') < await box('history'), tag + '首屏顺序：等你处理 → 正在跟 → 今天');
-  expect(await count(page, 'todo-row') === 2, tag + '等你处理直接列出 2 件，露出问题本身');
-  expect((await text(page, 'todo-row')).includes('确定扩容调研下一步和临时数据处理'), tag + '第一件写的是要定的事');
+  expect(await box('todo') < await box('follow') && await box('follow') < await box('history'), tag + '首屏顺序：等你处理 → 正在跟 → 记录');
+  expect(await count(page, 'todo-row') === 2, tag + '等你处理一件一张卡，2 件都在');
+  const first = await text(page, 'todo-row');
+  expect(first.includes('确定扩容调研下一步和临时数据处理') && first.includes('建议'), tag + '卡上写出要定的事和领航的建议');
+  expect(await count(page, 'known') === 0, tag + '首页上没有「我知道了」（只在完整卡片里，次要）');
   expect(await count(page, 'follow-row') === 0, tag + '正在跟的对话默认只有一行');
   expect(await text(page, 'follow-sum') === '1 个在跑 · 2 件等你', tag + '跟进计数照现在口径（等你的不算在跑）');
-  expect(await count(page, 'thread') === 0, tag + '记录默认收起');
+  expect(await count(page, 'thread') === 0, tag + '今天早些的记录默认收起');
+  expect(await count(page, 'lead-msg') === 1 && await count(page, 'user-msg') === 1, tag + '和领航最近的往来留在输入框上方');
   await page.screenshot({ path: join(shots, side + '-after.png') });
 
-  // 待办入口：点一行 → 处理面板 → 按建议回 → 少一件；回了的对话接着跑；今日累计不变。
-  await page.locator('[data-testid="todo-row"]').first().click();
-  expect(await count(page, 'card') === 1, tag + '点待办打开处理面板');
-  expect(await count(page, 'known') === 1, tag + '可收起的卡片有「我知道了」，且是单独一行的次要操作');
-  await page.screenshot({ path: join(shots, side + '-after-sheet.png') });
-  await page.locator('[data-testid="answer-primary"]').click();
-  await page.waitForTimeout(100);
-  expect(await count(page, 'known') === 0, tag + '要你批准的卡片没有「我知道了」（照现在：没有提醒可收）');
-  await close(page, side);
-  expect(await count(page, 'card') === 0, tag + '面板关上');
-  expect(await text(page, 'todo-count') === '1', tag + '回完一件，等你处理剩 1 件');
+  // 待办入口一：卡上直接按建议回。卡片拿掉，回的话出现在下面的记录里；回过的对话接着跑；今日累计不变。
+  await click('quick-answer');
+  expect(await text(page, 'todo-count') === '1', tag + '按建议回掉一件，等你处理剩 1 件');
+  expect((await text(page, 'resolved')).includes('先出扩容方案对比'), tag + '回的话出现在记录末尾');
   expect(await text(page, 'follow-sum') === '2 个在跑 · 1 件等你', tag + '回过的对话接着跑，计数跟着变');
   expect((await text(page, 'tally-today')).includes('67') && (await text(page, 'tally-today')).includes('40'), tag + '今日累计不因处理待办而变');
-  expect((await text(page, 'tally-now')).includes('1'), tag + '当前待办变成 1');
 
-  // 收起提醒：只收起，不算办完。
+  // 待办入口二：其他回法 → 完整卡片（和现在的面板一样）→ 打字回它 → 输入框进入回复 → 发出去。
   await reset();
-  await page.locator('[data-testid="todo-row"]').first().click();
-  await page.locator('[data-testid="known"]').click();
-  await page.waitForTimeout(100);
+  await click('todo-open');
+  expect(await count(page, 'card') === 1, tag + '「其他回法」打开完整卡片');
+  expect(await count(page, 'known') === 1, tag + '可收起的卡片有「我知道了」，在虚线下单独一行');
+  await page.screenshot({ path: join(shots, side + '-after-sheet.png') });
+  await click('type-reply');
+  expect(await count(page, 'card') === 0, tag + '打字回它：面板关上');
+  await page.locator('[data-testid="input"]').fill('先出对比，日志留一周再删');
+  await click('send-reply');
+  expect(await text(page, 'todo-count') === '1' && (await text(page, 'resolved')).includes('日志留一周再删'), tag + '打的字回给了这张卡');
+
+  // 收起提醒：只收起，不算办完；之后从「已收起」回它，对话照样接着跑。
+  await reset();
+  await click('todo-open');
+  await click('known');
   await close(page, side);
   expect(await text(page, 'todo-count') === '1', tag + '收起后不再算等你');
   expect((await text(page, 'shelved')).includes('还没处理'), tag + '收起的留在「已收起」，写明还没处理');
@@ -66,16 +73,26 @@ async function walk(page, url, side) {
   expect(await text(page, 'follow-sum') === '1 个在跑 · 1 件等你', tag + '收起的对话不算在跑');
   expect((await text(page, 'tally-today')).includes('67'), tag + '收起不进「替你办了」');
   await page.screenshot({ path: join(shots, side + '-after-dismissed.png') });
-  await page.locator('[data-testid="shelved"]').click();
+  await click('shelved');
   expect((await text(page, 'card')).includes('已收起（还没处理）'), tag + '从「已收起」点开还能回它');
+  await click('answer-primary');
+  await close(page, side);
+  expect(await text(page, 'follow-sum') === '2 个在跑 · 1 件等你', tag + '从「已收起」回了之后，对话接着跑');
+  expect(await count(page, 'shelved') === 0, tag + '回了之后「已收起」清空');
+
+  // 跟领航说一句：问和答都出现在记录末尾。
+  await reset();
+  await page.locator('[data-testid="input"]').fill('先处理哪件？');
+  await click('send');
+  expect(await count(page, 'user-msg') === 2 && await count(page, 'lead-msg') === 2, tag + '发给领航的话和它的回答在记录末尾');
 
   // 跟进展开、历史展开。
   await reset();
-  await page.locator('[data-testid="follow-head"]').click();
+  await click('follow-head');
   expect(await count(page, 'follow-row') === 3, tag + '点开正在跟的对话，列出 3 个对话（含项目筛选）');
-  await page.locator('[data-testid="history-head"]').click();
-  expect(await count(page, 'thread') === 1, tag + '点开今天，出现原来的记录线程');
-  expect((await text(page, 'tally-now')).includes('2') && (await text(page, 'tally-today')).includes('今日累计'), tag + '展开后今日累计和当前待办仍分开写');
+  await click('history-head');
+  expect(await count(page, 'thread') === 1, tag + '点开今日累计，展开今天早些的记录');
+  expect((await text(page, 'tally-today')).includes('今日累计') && await text(page, 'todo-count') === '2', tag + '今日累计和当前待办分开写');
   await page.screenshot({ path: join(shots, side + '-after-expanded.png') });
 }
 

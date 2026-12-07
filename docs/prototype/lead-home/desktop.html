@@ -3,50 +3,42 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>领航首页 · 桌面改后（可点击原型）</title>
+<title>领航首页 · 桌面改后 v2（可点击原型）</title>
 <!-- 直接用桌面 App 的样式表：颜色、字号、间距、按钮、抽屉都和现在一样。外壳（窗口栏、左侧图标栏、侧边栏顶部、输入框）是从现在的界面原样截下来的。 -->
 <link rel="stylesheet" href="../../../node-app/ui/theme.css">
 <style>
   /* 原型新增的几样，只组合现有的颜色变量和尺寸，不新增配色。 */
   .lead-chat .lead-watch-host { display: grid; gap: 0; }
   .lead-watch + .lead-watch { padding-top: 8px; }
-  .lead-watch.lead-todo .box { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 40%, transparent); }
-  .lead-todo .head { cursor: default; }
-  .lead-todo .head:hover { background: none; }
-  .lead-todo .head .count { min-width: 18px; height: 18px; padding: 0 6px; border-radius: 9px; background: var(--amber-soft); color: var(--amber); font-size: 11.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
-  .lead-todo .head .note { margin-left: auto; color: var(--text-3); font-size: 12px; }
-  .lead-todo .rows { max-height: none; }
-  .lead-todo-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px 9px 14px; border: 0; border-radius: 9px; background: none; color: var(--text); text-align: left; }
-  .lead-todo-row:hover { background: var(--hover); }
-  .lead-todo-row .txt { flex: 1; min-width: 0; display: grid; gap: 2px; }
-  .lead-todo-row .who { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 12.5px; min-width: 0; }
-  .lead-todo-row .who span.n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .lead-todo-row .q { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .lead-todo-row .when { color: var(--text-3); font-size: 12px; flex: none; }
-  .lead-todo-shelved { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; border-top: 1px dashed var(--line); background: none; padding: 8px 14px; color: var(--text-3); font-size: 12.5px; text-align: left; }
   .lead-todo-shelved b { color: var(--text-2); font-weight: 600; }
-  .lead-todo-shelved:hover { background: var(--hover); }
-  .lead-todo-empty { padding: 4px 14px 10px; color: var(--text-3); font-size: 13px; }
-  /* 今天：可展开汇总，放在记录线程的最上面。 */
-  .lead-today { border-radius: 14px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
-  .lead-today .head { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: none; padding: 9px 12px 9px 14px; text-align: left; color: var(--text); font-size: 13px; }
-  .lead-today .head:hover { background: var(--hover); }
-  .lead-today .head .t { font-weight: 600; }
-  .lead-today .head .chev { width: 10px; color: var(--text-3); font-size: 12px; transition: transform .15s; }
-  .lead-today .head[aria-expanded="true"] .chev { transform: rotate(90deg); }
-  .lead-today .head .lead-ledger, .lead-today .head .lead-wait { pointer-events: none; height: 22px; font-size: 12px; }
-  .lead-today .head .lead-wait.zero::before { content: none; }
-  .lead-today .head .more { margin-left: auto; color: var(--text-3); font-size: 12px; }
-  .lead-today .latest { padding: 0 14px 10px 32px; color: var(--text-3); font-size: 12.5px; }
-  .lead-today .thread { border-top: 1px solid var(--line); padding: 8px 10px 10px; display: grid; gap: 6px; }
-  .lead-today .start { border-left: 3px solid #3b82f6; background: var(--fill); border-radius: 4px 12px 12px 4px; padding: 8px 12px; font-size: 13.5px; }
-  .lead-today .start b { display: flex; align-items: center; gap: 6px; }
-  .lead-today .start p { margin: 4px 0 0; color: var(--text-2); line-height: 1.55; }
-  .lead-today .resolved { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: 13px; }
-  .lead-today .resolved .c { font-weight: 560; } .lead-today .resolved .s { color: var(--text-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .lead-today .resolved i { font-style: normal; font-size: 11.5px; color: var(--text-3); background: var(--fill); padding: 1px 6px; border-radius: 6px; }
-  .lead-today .resolved .lead-time { margin-left: auto; }
-  .lead-today .ledger-link { justify-self: start; border: 0; background: none; color: var(--accent); font-size: 12.5px; padding: 4px 10px; }
+  [data-testid="history"] .start { border-left: 3px solid #3b82f6; background: var(--fill); border-radius: 4px 12px 12px 4px; padding: 8px 12px; font-size: 13.5px; }
+  [data-testid="history"] .start b { display: flex; align-items: center; gap: 6px; }
+  [data-testid="history"] .start p { margin: 4px 0 0; color: var(--text-2); line-height: 1.55; }
+  [data-testid="history"] .resolved { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: 13px; }
+  [data-testid="history"] .resolved .c { font-weight: 560; } [data-testid="history"] .resolved .s { color: var(--text-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  [data-testid="history"] .resolved i { font-style: normal; font-size: 11.5px; color: var(--text-3); background: var(--fill); padding: 1px 6px; border-radius: 6px; }
+  [data-testid="history"] .resolved .lead-time { margin-left: auto; }
+
+  /* v2：等你处理一件一张卡，问题、建议和建议的回法直接摆出来。 */
+  .lead-todo-list { max-width: calc(var(--chat-width) + 64px); width: 100%; margin: 0 auto; padding: 14px 32px 0; box-sizing: border-box; display: grid; gap: 8px; }
+  .lead-todo-label { display: flex; align-items: center; gap: 6px; color: var(--amber); font-size: 13px; font-weight: 650; }
+  .lead-todo-label .more { margin-left: auto; border: 0; background: none; color: var(--text-3); font-size: 12.5px; font-weight: 400; }
+  .lead-todo-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; align-items: center; padding: 10px 14px; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line), inset 3px 0 0 var(--amber); }
+  .lead-todo-card .who { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 12.5px; min-width: 0; }
+  .lead-todo-card .who .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lead-todo-card .who .when { color: var(--text-3); font-size: 12px; }
+  .lead-todo-card .q { font-size: 14.5px; font-weight: 650; grid-column: 1; }
+  .lead-todo-card .lean { grid-column: 1; color: var(--text-2); font-size: 13px; }
+  .lead-todo-card .lean b { color: var(--accent); font-weight: 600; margin-right: 6px; }
+  .lead-todo-card .acts { grid-column: 2; grid-row: 1 / span 4; display: flex; align-items: center; gap: 6px; }
+  .lead-todo-shelved b { color: var(--text-2); font-weight: 600; }
+  .lead-todo-empty { color: var(--text-3); font-size: 13px; }
+  .lead-divider { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: none; padding: 0; margin: 4px 0; }
+  .lead-divider::before, .lead-divider::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+  .lead-divider .lead-ledger { pointer-events: none; }
+  .lead-divider .chev { display: inline-block; margin-right: 4px; transition: transform .15s; }
+  .lead-divider[aria-expanded="true"] .chev { transform: rotate(90deg); }
+  .lead-earlier { display: grid; gap: 6px; }
   /* 抽屉里：「我知道了」从按钮排里拿出来，单独放在分隔线下面，说清只收起提醒。 */
   .lead-known { display: flex; align-items: center; gap: 10px; padding: 10px 0 0; margin-top: 10px; border-top: 1px dashed var(--line); color: var(--text-3); font-size: 12px; }
   .lead-known .lead-ack { margin: 0; }
@@ -63,7 +55,7 @@
   <div class="main-col"><main class="main" id="main"><div class="view"><div class="chat-row"><div class="chat lead-chat" id="chat">
     <div class="lead-watch-host" id="host"></div>
     <div class="transcript" id="transcript"><div class="transcript-inner" id="inner"></div></div>
-    <div class="composer-wrap"><div class="chat-notice"></div><div class="composer"><div class="lead-replying" hidden=""></div><div class="attach-row" hidden=""></div><textarea rows="1" placeholder="交代事情，或回它的问题" aria-label="给领航的话"></textarea><input type="file" multiple="" hidden=""><div class="composer-bar"><button class="composer-icon" title="添加附件" aria-label="添加附件"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button><span class="hint"></span><button class="send" title="发送" aria-label="发送" disabled>↑</button></div></div></div>
+    <div class="composer-wrap" id="composer"></div>
     <div class="lead-mask" id="mask" hidden></div>
     <aside class="lead-drawer" id="drawer" hidden role="dialog" aria-label="卡片详情" tabindex="-1"></aside>
   </div></div></div></main></div>
@@ -74,7 +66,7 @@
 'use strict';
 const S = window.LeadScenario;
 let s = S.initial();
-const ui = { follow: false, history: false, only: '', folds: new Set(), drawer: null, toast: '' };
+const ui = { follow: false, history: false, only: '', folds: new Set(), drawer: null, toast: '', replyTo: '', text: '' };
 const params = new URLSearchParams(location.search);
 for (const key of (params.get('open') || '').split(',').filter(Boolean)) ui[key] = true;
 if (params.get('drawer')) ui.drawer = params.get('drawer');
@@ -103,14 +95,20 @@ function sidebar() {
 
 function todo() {
   const list = S.waitingCards(s), shelved = S.dismissedCards(s);
-  return `<div class="lead-watch lead-todo" data-testid="todo"><div class="box">
-    <div class="head"><span class="title">等你处理</span>${list.length ? `<span class="count" data-testid="todo-count">${list.length}</span>` : ''}<span class="note">点一行打开处理</span></div>
-    ${list.length ? `<div class="rows">${list.map(card => `<button class="lead-todo-row" data-act="drawer" data-id="${card.id}" data-testid="todo-row">
-        <span class="txt"><span class="who">${pd(card.projectId)}<span class="n">${esc(card.conversation)}</span></span><span class="q">${esc(card.title)}</span></span>
-        <span class="lead-wait-tag">${S.KINDS[card.kind]}</span><span class="when">${card.at}</span><span class="btn small primary">处理</span></button>`).join('')}</div>`
-      : `<div class="lead-todo-empty" data-testid="todo-empty">现在没有要你定的事。</div>`}
-    ${shelved.length ? `<button class="lead-todo-shelved" data-act="drawer" data-id="${shelved[0].id}" data-testid="shelved">⌁ <b>已收起 ${shelved.length} 件</b> · 还没处理，点开还能回它</button>` : ''}
-  </div></div>`;
+  const card = c => `<div class="lead-todo-card" data-testid="todo-row">
+      <div class="who">${pd(c.projectId)}<span class="n">${esc(c.conversation)}</span><span class="lead-wait-tag">${S.KINDS[c.kind]}</span><span class="when">${c.at}</span></div>
+      <div class="q">${esc(c.title)}</div>${c.kind === 'approval' ? `<div class="lean"><code>${esc(c.asked)}</code></div>` : ''}
+      <div class="lean"><b>建议</b>${esc(c.lean)}</div>
+      <div class="acts">
+        <button class="btn small primary" data-act="answer" data-id="${c.id}" data-answer="${esc(c.options[0])}" data-testid="quick-answer">${esc(c.options[0])}</button>
+        ${c.kind === 'approval' ? `<button class="btn small" data-act="answer" data-id="${c.id}" data-answer="${esc(c.options[1])}">${esc(c.options[1])}</button>` : ''}
+        <button class="btn ghost small" data-act="drawer" data-id="${c.id}" data-testid="todo-open">其他回法 ›</button>
+      </div></div>`;
+  return `<div class="lead-todo-list" data-testid="todo">
+    ${list.length ? `<div class="lead-todo-label">等你处理 <span data-testid="todo-count">${list.length}</span></div>${list.map(card).join('')}`
+      : `<div class="lead-todo-empty" data-testid="todo-empty">✓ 现在没有要你定的事</div>`}
+    ${shelved.length ? `<button class="lead-todo-shelved" data-act="drawer" data-id="${shelved[0].id}" data-testid="shelved"><b>已收起 ${shelved.length} 件</b>，还没处理 · 点开还能回它 ›</button>` : ''}
+  </div>`;
 }
 
 function follow() {
@@ -143,7 +141,9 @@ function threadRow(item, index) {
     return `<div class="lead-folded"><button class="lead-folded-head" data-act="fold" data-id="${key}" aria-expanded="${open}"><span class="line-dot"></span><span class="lead-folded-text">替你办了 <b>${item.handled} 件</b>：${esc(item.sum)}${item.files ? ' · ' + item.files + ' 个文件' : ''}</span><span class="chev">›</span><span class="lead-time">${item.at}</span></button>
       ${open ? `<div class="lead-folded-body">${item.lines.map(line => `<div class="resolved">${pd(line.projectId)}<span class="c">${esc(line.conversation)}</span><span class="s">${esc(line.said)}</span><span class="lead-time">${line.at}</span></div>`).join('')}</div>` : ''}</div>`;
   }
-  if (item.type === 'resolved') return `<div class="resolved">${pd(item.projectId)}<span class="c">${esc(item.conversation)}</span><span class="s">${esc(item.said)}</span><i>${item.who}</i>${esc(item.answer)}<span class="lead-time">${item.at}</span></div>`;
+  if (item.type === 'resolved') return `<div class="resolved" data-testid="resolved">${pd(item.projectId)}<span class="c">${esc(item.conversation)}</span><span class="s">${esc(item.said)}</span><i>${item.who}</i>${esc(item.answer)}<span class="lead-time">${item.at}</span></div>`;
+  if (item.type === 'user') return `<div class="user-msg" data-testid="user-msg"><div class="bubble">${esc(item.text)}</div><span class="msg-time">${item.at}</span></div>`;
+  if (item.type === 'lead') return `<div class="lead-msg" data-testid="lead-msg"><div class="lead-body"><div class="lead-flow"><span class="end">领航</span><span class="arr">→</span><span class="end">你</span></div><div class="assistant"><p>${esc(item.text)}</p></div><div class="lead-reply-foot"><span class="lead-time">${item.at}</span></div></div></div>`;
   if (item.type === 'ask') {
     const card = s.cards.find(entry => entry.id === item.card);
     if (card.state === 'answered') return `<div class="resolved">${pd(card.projectId)}<span class="c">${esc(card.conversation)}</span><span class="s">${esc(card.title)}</span><i>你说</i>${esc(card.answer)}<span class="lead-time">${card.answeredAt}</span></div>`;
@@ -153,14 +153,25 @@ function threadRow(item, index) {
 }
 
 function today() {
-  const waiting = S.waitingCards(s).length;
-  const latest = s.cards.filter(card => card.state === 'answered').map(card => `${card.answeredAt} 你回了「${card.conversation}」`).pop() || '最近：18:45 – 21:44 替你办了 7 件';
-  return `<div class="lead-today" data-testid="history"><button class="head" data-act="toggle" data-id="history" aria-expanded="${ui.history}" data-testid="history-head">
-      <span class="chev">›</span><span class="t">今天</span>
-      <span class="lead-ledger" data-testid="tally-today">今日累计 · 替你办了 <b>${s.ledger.done}</b> · 交给你 <b>${s.ledger.asked}</b></span>
-      <span class="lead-wait ${waiting ? '' : 'zero'}" data-testid="tally-now">当前待办 ${waiting}</span>
-      <span class="more">${ui.history ? '收起记录' : '展开记录'}</span></button>
-    ${ui.history ? `<div class="thread" data-testid="thread">${s.thread.map(threadRow).join('')}<button class="ledger-link">看今天的账（分类、规矩）›</button></div>` : `<div class="latest">${esc(latest)}</div>`}</div>`;
+  const rows = s.thread.map((item, index) => [item, index]);
+  const earlier = rows.filter(([item]) => !item.recent), recent = rows.filter(([item]) => item.recent);
+  return `<div data-testid="history" style="display:grid;gap:10px">
+    <button class="lead-divider" data-act="toggle" data-id="history" aria-expanded="${ui.history}" data-testid="history-head">
+      <span class="lead-ledger" data-testid="tally-today"><span class="chev">›</span>今日累计 · 替你办了 <b>${s.ledger.done}</b> 件 · 交给你 <b>${s.ledger.asked}</b> 件</span></button>
+    ${ui.history ? `<div class="lead-earlier" data-testid="thread">${earlier.map(([item, index]) => threadRow(item, index)).join('')}</div>` : ''}
+    <div data-testid="recent" style="display:grid;gap:10px">${recent.map(([item, index]) => threadRow(item, index)).join('')}</div>
+  </div>`;
+}
+
+function composer() {
+  const target = ui.replyTo ? s.cards.find(card => card.id === ui.replyTo && card.state !== 'answered') : null;
+  if (!target) ui.replyTo = '';
+  // 和现在的 lead.js 一样：回一张卡时，输入框上方一行「回复 …」，按钮变成「回它」。
+  return `<div class="chat-notice"></div><div class="composer ${target ? 'replying' : ''}">
+    <div class="lead-replying" ${target ? '' : 'hidden'} data-testid="replying">${target ? `回复 ${pd(target.projectId)} <b>${esc(target.conversation)}</b>：${esc(target.title)} <button class="btn ghost small" data-act="unreply">✕</button>` : ''}</div>
+    <textarea rows="1" id="input" data-testid="input" placeholder="${target ? '回复「' + esc(target.conversation) + '」…' : '交代事情，或回它的问题'}">${esc(ui.text)}</textarea>
+    <div class="composer-bar"><span class="hint"></span>
+      ${target ? `<button class="btn small primary" data-act="sendReply" data-testid="send-reply">回它</button>` : `<button class="send" data-act="say" data-testid="send" title="发送">↑</button>`}</div></div>`;
 }
 
 function drawer() {
@@ -180,7 +191,7 @@ function drawer() {
       <p class="why"><b>我的建议</b>：${esc(card.lean)}</p></div>
       <div class="foot"><div class="lead-actions">
         ${card.options.map((option, i) => `<button class="btn small ${i === 0 ? 'primary' : ''}" data-act="answer" data-id="${card.id}" data-answer="${esc(option)}" ${i === 0 ? 'data-testid="answer-primary"' : ''}>${esc(option)}${i === 0 ? ' · 建议' : ''}</button>`).join('')}
-        <button class="btn ghost small type">打字回它</button><button class="btn ghost small" data-act="look" data-id="${card.id}">我去看</button></div>
+        <button class="btn ghost small type" data-act="type" data-id="${card.id}" data-testid="type-reply">打字回它</button><button class="btn ghost small" data-act="look" data-id="${card.id}">我去看</button></div>
         ${card.reminder && card.state === 'open' ? `<div class="lead-known"><button class="lead-ack known" data-act="dismiss" data-id="${card.id}" data-testid="known">我知道了</button><span>只收起提醒，不算办完；它有新动静会再提醒你，收起后在「已收起」里还能回。</span></div>` : ''}
       </div></div></div>`;
 }
@@ -193,6 +204,12 @@ function render() {
   document.getElementById('side').innerHTML = sidebar();
   document.getElementById('host').innerHTML = todo() + follow();
   document.getElementById('inner').innerHTML = today();
+  document.getElementById('composer').innerHTML = composer();
+  const input = document.getElementById('input');
+  input.addEventListener('input', () => { ui.text = input.value; });
+  input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); document.querySelector('[data-act="say"], [data-act="sendReply"]')?.click(); } });
+  if (ui.focus) { input.focus(); ui.focus = false; }
+  if (ui.scrollEnd) { const box = document.getElementById('transcript'); box.scrollTop = box.scrollHeight; ui.scrollEnd = false; }
   drawer();
   document.querySelector('.proto-toast')?.remove();
   if (ui.toast) {
@@ -213,7 +230,11 @@ document.addEventListener('click', event => {
     case 'history-open': ui.history = true; break;
     case 'only': event.stopPropagation(); ui.only = id; break;
     case 'fold': ui.folds.has(id) ? ui.folds.delete(id) : ui.folds.add(id); break;
-    case 'answer': S.answer(s, id, target.dataset.answer); ui.drawer = S.waitingCards(s)[0]?.id ?? null; take(); break;
+    case 'answer': S.answer(s, id, target.dataset.answer); ui.drawer = ui.drawer ? S.waitingCards(s)[0]?.id ?? null : null; ui.scrollEnd = true; take(); break;
+    case 'type': ui.drawer = null; ui.replyTo = id; ui.focus = true; break;
+    case 'unreply': ui.replyTo = ''; break;
+    case 'sendReply': if (!ui.text.trim()) return; S.answer(s, ui.replyTo, ui.text.trim()); ui.replyTo = ''; ui.text = ''; ui.scrollEnd = true; take(); break;
+    case 'say': if (!ui.text.trim()) return; S.say(s, ui.text.trim()); ui.text = ''; ui.scrollEnd = true; break;
     case 'dismiss': S.dismiss(s, id); ui.drawer = S.waitingCards(s)[0]?.id ?? null; take(); break;
     case 'dismissRow': S.dismissRow(s, id); take(); break;
     case 'stop': S.stop(s, id); take(); break;
@@ -223,7 +244,7 @@ document.addEventListener('click', event => {
   render();
 });
 document.addEventListener('keydown', event => { if (event.key === 'Escape' && ui.drawer) { ui.drawer = null; render(); } });
-document.getElementById('reset').addEventListener('click', () => { s = S.initial(); Object.assign(ui, { follow: false, history: false, only: '', drawer: null, toast: '' }); ui.folds.clear(); render(); });
+document.getElementById('reset').addEventListener('click', () => { s = S.initial(); Object.assign(ui, { follow: false, history: false, only: '', drawer: null, toast: '', replyTo: '', text: '' }); ui.folds.clear(); render(); });
 render();
 </script>
 </body>

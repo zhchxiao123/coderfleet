@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>领航首页 · 手机改后（可点击原型）</title>
+<title>领航首页 · 手机改后 v2（可点击原型）</title>
 <style>
   /* 颜色、字号、间距照 mobile/lib/src/ui/theme.dart（Palette.dark）和 lead_screen.dart。 */
   :root {
@@ -20,7 +20,7 @@
   .status .r { font-size: 12px; letter-spacing: 1px; }
   /* AppBar：和现在一样。 */
   .bar { height: 56px; display: flex; align-items: center; padding: 0 12px 0 4px; gap: 2px; flex: none; }
-  .bar .back { width: 44px; height: 44px; font-size: 26px; color: var(--text); }
+  .bar .back { width: 44px; height: 44px; font-size: 26px; }
   .bar .ttl { flex: 1; min-width: 0; }
   .bar .ttl b { display: block; font-size: 17px; font-weight: 600; }
   .bar .ttl small { display: block; font-size: 12px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -30,32 +30,36 @@
   .rules { padding: 0 8px; color: var(--text2); font-size: 14px; }
   .on { padding: 4px 9px; border-radius: 12px; background: rgba(76,195,138,.12); color: var(--green); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
-  .body { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 8px; }
+  .body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 16px 8px; }
   .body::-webkit-scrollbar { display: none; }
-  /* 卡片外壳：照现在「正在跟的对话」的盒子（surface、14 圆角、line 描边、左右 12 外边距）。 */
-  .box { margin: 4px 12px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
-  .head { display: flex; align-items: center; gap: 8px; padding: 10px 8px 10px 12px; width: 100%; text-align: left; }
-  .head .t { font-size: 14px; font-weight: 600; white-space: nowrap; }
-  .head .sum { flex: 1; min-width: 0; color: var(--text3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .head .chev { color: var(--text3); font-size: 15px; width: 20px; text-align: center; transition: transform .15s; }
-  .head[aria-expanded="true"] .chev { transform: rotate(180deg); }
-  .count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: rgba(230,162,60,.16); color: var(--amber); font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
-  /* 等你处理：每件一行，露出问题本身；整行点开 = 现在的「等你」底部面板。 */
-  .todo { border-color: rgba(230,162,60,.35); }
-  .todo-row { display: flex; gap: 10px; width: 100%; text-align: left; padding: 10px 12px; border-top: 1px solid var(--line); align-items: flex-start; }
-  .todo-row:active { background: var(--fill); }
-  .mark { width: 30px; height: 30px; border-radius: 8px; background: rgba(230,162,60,.13); color: var(--amber); display: flex; align-items: center; justify-content: center; font-size: 15px; flex: none; margin-top: 2px; }
-  .todo-row .main { flex: 1; min-width: 0; }
-  .todo-row .who { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text2); min-width: 0; }
-  .todo-row .who span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .todo-row .q { margin-top: 3px; font-size: 14.5px; line-height: 1.5; color: var(--text); font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .todo-row .meta { margin-top: 3px; font-size: 12px; color: var(--text3); }
-  .todo-row .meta .k { color: var(--amber); }
-  .todo-row .go { flex: none; align-self: center; padding: 6px 12px; border-radius: 16px; background: var(--ink); color: var(--ink-text); font-size: 13px; font-weight: 600; }
-  .shelved { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 9px 12px; border-top: 1px dashed var(--line); color: var(--text3); font-size: 12.5px; }
+  .label { display: flex; align-items: center; gap: 6px; padding: 6px 2px 6px; font-size: 13px; font-weight: 600; color: var(--amber); }
+  .label .more { margin-left: auto; color: var(--text3); font-weight: 400; font-size: 12.5px; }
+  /* 等你处理：一件一张卡，问题、建议、能直接按的回法都摆出来（卡片样子照 _AskLine 的条：surface、12 圆角、细描边）。 */
+  .todo-card { background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--amber); border-radius: 12px; padding: 10px 12px 10px 12px; margin-bottom: 8px; }
+  .todo-card .who { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text2); min-width: 0; }
+  .todo-card .who .n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .todo-card .who .k { color: var(--amber); font-size: 12px; flex: none; }
+  .todo-card .who .t { color: var(--text3); font-size: 12px; flex: none; }
+  .todo-card .q { margin-top: 4px; font-size: 15px; line-height: 1.45; font-weight: 600; }
+  .todo-card .lean { margin-top: 3px; font-size: 13px; line-height: 1.45; color: var(--text2); }
+  .todo-card .lean code { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 3px 6px; }
+  .todo-card .lean b { color: var(--accent); font-weight: 600; margin-right: 4px; }
+  .todo-card .acts { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .fb { height: 32px; padding: 0 14px; border-radius: 16px; background: var(--ink); color: var(--ink-text); font-weight: 600; font-size: 13.5px; }
+  .ob { height: 32px; padding: 0 13px; border-radius: 16px; border: 1px solid var(--line); color: var(--text); font-size: 13.5px; }
+  .tb { height: 32px; padding: 0 6px; color: var(--text2); font-size: 13.5px; }
+  .todo-card .acts .tb.end { margin-left: auto; }
+  .shelved { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; padding: 4px 2px 10px; color: var(--text3); font-size: 12.5px; }
   .shelved b { color: var(--text2); font-weight: 600; }
-  .empty { padding: 4px 12px 12px; color: var(--text3); font-size: 13px; }
-  /* 正在跟的对话：默认一行；展开后与现在相同（筛选 chip + 按项目分组的行）。 */
+  .clear { padding: 4px 2px 10px; color: var(--text3); font-size: 13px; }
+  /* 正在跟的对话：一行状态（不再是大卡片）；点开是现在那张卡片。 */
+  .follow-line { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 9px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); font-size: 13px; }
+  .follow-line .t { font-weight: 600; font-size: 13.5px; }
+  .follow-line .sum { flex: 1; min-width: 0; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .follow-line .chev { color: var(--text3); transition: transform .15s; }
+  .follow-line[aria-expanded="true"] { border-radius: 12px 12px 0 0; border-bottom-color: transparent; }
+  .follow-line[aria-expanded="true"] .chev { transform: rotate(180deg); }
+  .follow-box { background: var(--surface); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 12px 12px; padding-bottom: 8px; }
   .chips { display: flex; gap: 6px; padding: 0 10px 6px; overflow-x: auto; }
   .chips::-webkit-scrollbar { display: none; }
   .chip { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); color: var(--text2); font-size: 12.5px; white-space: nowrap; }
@@ -64,27 +68,22 @@
   .grp small { color: var(--text3); font-weight: 400; font-size: 12px; }
   .wrow { display: flex; gap: 6px; padding: 6px 12px; align-items: flex-start; }
   .wrow .lm { width: 14px; height: 28px; display: flex; align-items: center; justify-content: center; flex: none; }
-  .spin { width: 10px; height: 10px; border-radius: 50%; border: 1.4px solid var(--accent); border-right-color: transparent; animation: r 1s linear infinite; }
+  .spin { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1.4px solid var(--accent); border-right-color: transparent; animation: r 1s linear infinite; flex: none; }
   @keyframes r { to { transform: rotate(360deg); } }
   .wrow .tx { flex: 1; min-width: 0; padding-top: 4px; }
   .wrow .tx .n { font-size: 14px; line-height: 20px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .wrow .tx .m { font-size: 12px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .wrow .rt { height: 28px; display: flex; align-items: center; gap: 0; flex: none; }
+  .wrow .tx .m { font-size: 12px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .wrow .rt { height: 28px; display: flex; align-items: center; flex: none; }
   .wrow .st { font-size: 12.5px; font-weight: 500; }
   .rb { margin-left: 6px; height: 28px; padding: 0 10px; border-radius: 14px; border: 1px solid var(--line); color: var(--text2); font-size: 12.5px; }
-  /* 今天：可展开汇总。今日累计（绿，照现在的账）和当前待办（琥珀，在上面）分开说。 */
-  .hist .head { align-items: flex-start; }
-  .tally { display: flex; flex-wrap: nowrap; gap: 6px; padding: 0 12px 10px; }
-  .pill { white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 14px; font-size: 12.5px; font-weight: 600; }
-  .pill.g { background: rgba(76,195,138,.12); color: var(--green); }
-  .pill.a { background: rgba(230,162,60,.12); color: var(--amber); }
-  .pill.n { background: var(--fill); color: var(--text3); font-weight: 500; }
-  .latest { padding: 0 12px 10px; font-size: 12.5px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .thread { padding: 0 12px 10px; border-top: 1px solid var(--line); }
-  .ledger-link { display: inline-block; margin: 8px 0 2px; color: var(--accent); font-size: 13px; }
-  /* 线程里的行：照现在的样子。 */
-  .start { margin: 10px 0 4px; border-left: 3px solid #3B82F6; background: var(--fill); border-radius: 4px 12px 12px 4px; padding: 8px 12px; }
-  .start b { display: flex; align-items: center; gap: 6px; font-size: 14.5px; }
+  /* 记录：还是和领航的对话。今天早些的收在一条分隔线后面，分隔线上写今日累计。 */
+  .divider { display: flex; align-items: center; gap: 10px; width: 100%; margin: 14px 0 6px; color: var(--text3); font-size: 12.5px; }
+  .divider::before, .divider::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+  .divider .in { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 14px; background: rgba(76,195,138,.12); color: var(--green); font-weight: 600; white-space: nowrap; }
+  .divider .c { display: inline-block; transition: transform .15s; }
+  .divider[aria-expanded="true"] .c { transform: rotate(90deg); }
+  .start { margin: 8px 0 4px; border-left: 3px solid #3B82F6; background: var(--fill); border-radius: 4px 12px 12px 4px; padding: 8px 12px; }
+  .start b { display: flex; align-items: center; gap: 6px; font-size: 14px; }
   .start p { margin: 4px 0 0; color: var(--text2); font-size: 13.5px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .tm { color: var(--text3); font-size: 12px; }
   .fold { display: flex; gap: 4px; padding: 6px 0; width: 100%; text-align: left; color: var(--text3); font-size: 13px; line-height: 1.45; }
@@ -100,11 +99,11 @@
   .res .s { margin: 2px 0 0 14px; color: var(--text2); font-size: 13.5px; }
   .res .y { margin: 4px 0 0 14px; font-size: 13.5px; }
   .res .y i { font-style: normal; font-size: 12px; color: var(--text3); background: var(--fill); padding: 2px 6px; border-radius: 6px; margin-right: 6px; }
-  .askl { padding: 6px 0; }
-  .askl .f { font-size: 12px; color: var(--text3); }
-  .askl .w { font-size: 14px; line-height: 1.5; }
-  .askl .bar2 { margin-top: 6px; display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; width: 100%; text-align: left; }
-  .askl .bar2 .s { font-size: 12px; color: var(--text3); }
+  .user { display: flex; flex-direction: column; align-items: flex-end; margin: 8px 0 4px; }
+  .user .b { max-width: 80%; background: var(--fill); border-radius: 16px; padding: 8px 12px; font-size: 15px; line-height: 1.5; }
+  .lead { margin: 8px 0 4px; }
+  .lead .f { font-size: 12px; color: var(--text3); margin-bottom: 2px; }
+  .lead .w { font-size: 15px; line-height: 1.6; }
   /* 输入框：和现在一样。 */
   .composer { padding: 6px 12px 26px; flex: none; }
   .cbox { background: var(--surface); border-radius: 22px; padding: 6px; border: 1.5px solid transparent; box-shadow: 0 -2px 14px rgba(0,0,0,.07); }
@@ -120,7 +119,7 @@
   .send.ready { background: var(--ink); color: var(--ink-text); }
   .send.replyb { width: auto; border-radius: 18px; padding: 0 14px; font-size: 13.5px; font-weight: 600; }
   .send.replyb.ready { background: var(--amber); color: #fff; }
-  /* 底部面板：现在「等你 N」打开的那个面板，卡片照 _AskCard。 */
+  /* 底部面板：现在「等你 N」打开的那个，卡片照 _AskCard。 */
   .scrim { position: absolute; inset: 0; background: rgba(0,0,0,.5); display: flex; align-items: flex-end; z-index: 5; }
   .sheet { width: 100%; max-height: 82%; background: var(--surface); border-radius: 22px 22px 0 0; overflow-y: auto; padding: 0 12px 26px; }
   .handle { width: 36px; height: 4px; border-radius: 2px; background: var(--text3); margin: 10px auto 14px; opacity: .6; }
@@ -136,14 +135,10 @@
   .card .conv { color: var(--accent); font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 6px; }
   .card .tt { font-size: 14.5px; line-height: 1.5; font-weight: 600; margin-top: 4px; }
   .card .as { font-size: 13px; line-height: 1.5; color: var(--text2); margin-top: 4px; }
-  .card .as code { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; background: var(--fill); padding: 1px 5px; border-radius: 5px; }
+  .card .as code, .todo-card code { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; background: var(--fill); padding: 1px 5px; border-radius: 5px; }
   .card .mine { font-size: 13.5px; line-height: 1.5; color: var(--text2); margin-top: 6px; }
   .card .mine b { color: var(--text); }
-  .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-  .fb { height: 36px; padding: 0 14px; border-radius: 18px; background: var(--ink); color: var(--ink-text); font-weight: 600; font-size: 14px; }
-  .fb small { font-size: 11px; margin-left: 6px; opacity: .7; }
-  .ob { height: 36px; padding: 0 14px; border-radius: 18px; border: 1px solid var(--line); color: var(--text); font-size: 14px; }
-  .tb { height: 36px; padding: 0 10px; color: var(--text2); font-size: 14px; }
+  .card .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
   /* 「我知道了」：次要操作，放在分隔线下面，说清只是收起提醒。 */
   .known { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); display: flex; align-items: center; gap: 8px; }
   .known button { height: 30px; padding: 0 10px; border-radius: 15px; border: 1px solid var(--line); color: var(--text3); font-size: 12.5px; flex: none; }
@@ -163,20 +158,19 @@
 <body>
 <div class="phone" id="phone"></div>
 <aside class="notes">
-  <h1>领航首页 · 手机改后</h1>
+  <h1>领航首页 · 手机改后 v2</h1>
   <div class="ctl"><button id="reset" data-testid="reset">重来</button><a href="index.html">返回总览</a><a href="desktop.html">桌面对照</a></div>
   <h2 class="new">改了哪里</h2>
   <ul>
-    <li>首屏第一块是「等你处理」：直接露出要你定的问题，点一行打开和现在一样的处理面板。</li>
-    <li>「我知道了」挪到面板最下面，单独一行，写明「只收起提醒，不算办完」；收起的事留在「已收起」里，还能回。</li>
-    <li>「正在跟的对话」默认收成一行（数照现在：在跑 = 真在跑；等你的不算在跑），点开才有项目筛选和对话列表。</li>
-    <li>记录放到最下面，默认收成一张汇总：今日累计（绿）和当前待办（琥珀）分开写；点开是原来的记录线程。</li>
+    <li>最上面是「等你处理」：一件一张卡，写出要定的事和领航的建议，建议的回法一按就回；「其他回法」打开和现在一样的面板。</li>
+    <li>「我知道了」只在面板里，放在虚线下面，写明「只收起提醒，不算办完」；收起的留一行「已收起 N 件，还没处理」。</li>
+    <li>「正在跟的对话」从大卡片缩成一行状态，点开才是原来的列表和项目筛选。</li>
+    <li>下面还是和领航的对话：今天早些的收在「今日累计」分隔线后面，点开就展开；最新的往来和回过的卡留在输入框上方。</li>
   </ul>
   <h2 class="kept">保留了哪里</h2>
   <ul>
-    <li>顶栏（返回、领航、等你 N、模型、规矩、在跟）、输入框、颜色、字号、圆角和卡片样式。</li>
-    <li>处理面板里卡片的内容和按钮（选项、打字回它、我去看），展开后的对话行（停下、我知道了）。</li>
-    <li>所有计数照现在的口径，不新增数字。</li>
+    <li>顶栏、输入框、颜色、字号、圆角、按钮样式；处理面板和对话列表的内容与按钮。</li>
+    <li>计数口径都照现在（等你回复的不算在跑；回卡、收起都不改今日累计）。</li>
   </ul>
 </aside>
 <script src="scenario.js"></script>
@@ -189,11 +183,12 @@ const ui = { follow: false, history: false, only: '', folds: new Set(), sheet: n
 const params = new URLSearchParams(location.search);
 for (const key of (params.get('open') || '').split(',').filter(Boolean)) ui[key] = true;
 if (params.get('sheet')) ui.sheet = params.get('sheet');
-if (params.get('fold')) ui.folds.add(params.get('fold'));
 
 const esc = text => String(text).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const dot = projectId => `<span class="dot" style="background:${S.colour(projectId)}"></span>`;
 const ICON = { approval: '⛨', finished: '?', question: '?', job: '⑂', failed: '!' };
+/** 首页最多直接摆几件，其余在面板里。 */
+const SHOWN = 2;
 
 function bar() {
   const n = S.waitingConversations(s);
@@ -209,21 +204,20 @@ function bar() {
 
 function todo() {
   const list = S.waitingCards(s), shelved = S.dismissedCards(s);
-  const rows = list.map(card => `<button class="todo-row" data-testid="todo-row" data-act="sheet" data-id="${card.id}">
-      <span class="mark">${ICON[card.kind] || '?'}</span>
-      <span class="main">
-        <span class="who">${dot(card.projectId)}<span>${esc(card.conversation)}</span></span>
-        <span class="q">${esc(card.title)}</span>
-        <span class="meta"><span class="k">${S.KINDS[card.kind]}</span> · ${card.at}</span>
-      </span>
-      <span class="go">处理</span>
-    </button>`).join('');
-  const shelf = shelved.length ? `<button class="shelved" data-testid="shelved" data-act="sheet" data-id="${shelved[0].id}">
-      <span>⌁</span><span><b>已收起 ${shelved.length} 件</b> · 还没处理，点开还能回它</span></button>` : '';
-  return `<section class="box todo" data-testid="todo">
-    <div class="head"><span class="t">等你处理</span>${list.length ? `<span class="count" data-testid="todo-count">${list.length}</span>` : ''}<span class="sum"></span></div>
-    ${list.length ? rows : `<div class="empty" data-testid="todo-empty">现在没有要你定的事。</div>`}
-    ${shelf}
+  const card = c => `<div class="todo-card" data-testid="todo-row">
+      <div class="who">${dot(c.projectId)}<span class="n">${esc(c.conversation)}</span><span class="k">${S.KINDS[c.kind]}</span><span class="t">${c.at}</span></div>
+      <div class="q">${esc(c.title)}</div>
+      ${c.kind === 'approval' ? `<div class="lean"><code>${esc(c.asked)}</code></div>` : ''}
+      <div class="lean"><b>建议</b>${esc(c.lean)}</div>
+      <div class="acts">
+        <button class="fb" data-act="answer" data-id="${c.id}" data-answer="${esc(c.options[0])}" data-testid="quick-answer">${esc(c.options[0])}</button>
+        ${c.kind === 'approval' ? `<button class="ob" data-act="answer" data-id="${c.id}" data-answer="${esc(c.options[1])}">${esc(c.options[1])}</button>` : ''}
+        <button class="tb end" data-act="sheet" data-id="${c.id}" data-testid="todo-open">其他回法 ›</button>
+      </div></div>`;
+  return `<section data-testid="todo">
+    ${list.length ? `<div class="label">等你处理 <span data-testid="todo-count">${list.length}</span>${list.length > SHOWN ? `<button class="more" data-act="sheet">还有 ${list.length - SHOWN} 件 ›</button>` : ''}</div>${list.slice(0, SHOWN).map(card).join('')}`
+      : `<div class="clear" data-testid="todo-empty">✓ 现在没有要你定的事</div>`}
+    ${shelved.length ? `<button class="shelved" data-testid="shelved" data-act="sheet" data-id="${shelved[0].id}"><b>已收起 ${shelved.length} 件</b>，还没处理 · 点开还能回它 ›</button>` : ''}
   </section>`;
 }
 
@@ -239,7 +233,7 @@ function follow() {
     const detail = item.status === 'running' ? item.note : cut < 0 ? '' : item.note.slice(cut + 3);
     return `<div class="wrow" data-testid="follow-row">
       <span class="lm">${item.status === 'running' ? '<span class="spin"></span>' : `<span class="dot" style="background:${colour};width:7px;height:7px"></span>`}</span>
-      <span class="tx"><span class="n">${esc(item.name)}</span>${detail ? `<span class="m"><span style="color:${colour}">${esc(detail)}</span></span>` : ''}</span>
+      <span class="tx"><span class="n">${esc(item.name)}</span>${detail ? `<span class="m" style="color:${colour}">${esc(detail)}</span>` : ''}</span>
       <span class="rt">${head ? `<span class="st" style="color:${colour}">${esc(head)}</span>` : ''}
         ${item.reminder ? `<button class="rb" data-act="dismissRow" data-id="${item.id}">我知道了</button>` : ''}
         ${item.status === 'running' ? `<button class="rb" data-act="stop" data-id="${item.id}">停下</button>` : ''}</span>
@@ -249,11 +243,12 @@ function follow() {
     const rows = s.watching.filter(item => item.projectId === projectId);
     return `<div class="grp">${dot(projectId)} ${esc(projectId)} <small>${rows.length} 个对话</small></div>${rows.map(row).join('')}`;
   }).join('');
-  return `<section class="box follow" data-testid="follow">
-    <button class="head" data-act="toggle" data-id="follow" aria-expanded="${ui.follow}" data-testid="follow-head">
+  return `<section data-testid="follow" style="margin-top:4px">
+    <button class="follow-line" data-act="toggle" data-id="follow" aria-expanded="${ui.follow}" data-testid="follow-head">
+      ${S.running(s) ? '<span class="spin"></span>' : '<span class="dot" style="background:var(--text3);width:7px;height:7px"></span>'}
       <span class="t">正在跟的对话</span><span class="sum" data-testid="follow-sum">${S.followSum(s)}</span><span class="chev">⌄</span></button>
-    ${ui.follow ? `${projects.length > 1 ? `<div class="chips">${chip('', '全部')}${projects.map(id => chip(id, id)).join('')}</div>` : ''}
-      <div style="padding-bottom:8px">${groups || '<div class="empty">现在没有在跑或等你的对话，有动静我会接。</div>'}</div>` : ''}
+    ${ui.follow ? `<div class="follow-box">${projects.length > 1 ? `<div class="chips" style="padding-top:2px">${chip('', '全部')}${projects.map(id => chip(id, id)).join('')}</div>` : ''}
+      ${groups || '<div class="clear" style="padding:6px 12px">现在没有在跑或等你的对话，有动静我会接。</div>'}</div>` : ''}
   </section>`;
 }
 
@@ -261,35 +256,23 @@ function threadRow(item, index) {
   if (item.type === 'start') return `<div class="start"><b>${dot(item.projectId)}${esc(item.conversation)}</b><p>${esc(item.text)}</p></div><div class="tm">${item.at} · 依据</div>`;
   if (item.type === 'fold') {
     const key = 'f' + index, open = ui.folds.has(key);
-    return `<button class="fold" data-act="fold" data-id="${key}" aria-expanded="${open}" data-testid="thread-fold"><span class="c">›</span><span class="x">替你办了 <b>${item.handled} 件</b>：${esc(item.sum)}${item.files ? ' · ' + item.files + ' 个文件' : ''}</span><span class="tm">${item.at}</span></button>
+    return `<button class="fold" data-act="fold" data-id="${key}" aria-expanded="${open}"><span class="c">›</span><span class="x">替你办了 <b>${item.handled} 件</b>：${esc(item.sum)}${item.files ? ' · ' + item.files + ' 个文件' : ''}</span><span class="tm">${item.at}</span></button>
       ${open ? `<div class="fold-body">${item.lines.map(line => `<div class="line">${dot(line.projectId)} <b>${esc(line.conversation)}</b>：${esc(line.said)} <span class="tm">${line.at}</span></div>`).join('')}</div>` : ''}`;
   }
-  if (item.type === 'resolved') return `<div class="res"><div class="h">${dot(item.projectId)}${esc(item.conversation)}<span class="tm">${item.at}</span></div><div class="s">${esc(item.said)}</div><div class="y"><i>${item.who}</i>${esc(item.answer)}</div></div>`;
-  if (item.type === 'ask') {
-    const card = s.cards.find(entry => entry.id === item.card);
-    if (card.state === 'answered') return `<div class="res"><div class="h">${dot(card.projectId)}${esc(card.conversation)}<span class="tm">${card.answeredAt}</span></div><div class="s">${esc(card.title)}</div><div class="y"><i>你说</i>${esc(card.answer)}</div></div>`;
-    const state = card.state === 'dismissed' ? '已收起 · 点开还能回它' : S.KINDS[card.kind] + ' · 点开处理';
-    return `<div class="askl"><div class="f">${esc(card.conversation)} → 领航</div><div class="w">${esc(card.title)}</div>
-      <button class="bar2" data-act="sheet" data-id="${card.id}"><span class="mark" style="width:26px;height:26px">${ICON[card.kind]}</span><span style="flex:1;min-width:0"><b style="font-size:13.5px">${esc(card.conversation)}</b><br><span class="s">${state}</span></span>›</button>
-      <div class="tm" style="margin-top:4px">${card.at}</div></div>`;
-  }
+  if (item.type === 'resolved') return `<div class="res" data-testid="resolved"><div class="h">${dot(item.projectId)}${esc(item.conversation)}<span class="tm">${item.at}</span></div><div class="s">${esc(item.said)}</div><div class="y"><i>${item.who}</i>${esc(item.answer)}</div></div>`;
+  if (item.type === 'user') return `<div class="user" data-testid="user-msg"><div class="b">${esc(item.text)}</div><span class="tm">${item.at}</span></div>`;
+  if (item.type === 'lead') return `<div class="lead" data-testid="lead-msg"><div class="f">领航 → 你</div><div class="w">${esc(item.text)}</div><span class="tm">${item.at}</span></div>`;
   return '';
 }
 
 function history() {
-  const waiting = S.waitingCards(s).length;
-  const last = s.thread[s.thread.length - 1];
-  const latest = s.cards.filter(card => card.state === 'answered').map(card => `${card.answeredAt} 你回了「${card.conversation}」`).pop()
-    || '最近：18:45 – 21:44 替你办了 7 件';
-  return `<section class="box hist" data-testid="history">
-    <button class="head" data-act="toggle" data-id="history" aria-expanded="${ui.history}" data-testid="history-head">
-      <span class="t">今天</span><span class="sum">记录和账</span><span class="chev">⌄</span></button>
-    <div class="tally">
-      <span class="pill g" data-testid="tally-today">今日累计 · 替你办了 ${s.ledger.done} · 交给你 ${s.ledger.asked}</span>
-      <span class="pill ${waiting ? 'a' : 'n'}" data-testid="tally-now">当前待办 ${waiting}${waiting ? ' ↑' : ''}</span>
-    </div>
-    ${ui.history ? `<div class="thread" data-testid="thread">${s.thread.map(threadRow).join('')}<button class="ledger-link">看今天的账（替你办了的分类、规矩）›</button></div>`
-      : `<div class="latest">${esc(latest)}</div>`}
+  const earlier = s.thread.map((item, index) => [item, index]).filter(([item]) => !item.recent);
+  const recent = s.thread.map((item, index) => [item, index]).filter(([item]) => item.recent);
+  return `<section data-testid="history">
+    <button class="divider" data-act="toggle" data-id="history" aria-expanded="${ui.history}" data-testid="history-head">
+      <span class="in" data-testid="tally-today"><span class="c">›</span>今日累计 · 替你办了 ${s.ledger.done} 件 · 交给你 ${s.ledger.asked} 件</span></button>
+    ${ui.history ? `<div data-testid="thread">${earlier.map(([item, index]) => threadRow(item, index)).join('')}</div>` : ''}
+    <div data-testid="recent">${recent.map(([item, index]) => threadRow(item, index)).join('')}</div>
   </section>`;
 }
 
@@ -301,7 +284,7 @@ function composer() {
     ${target ? `<div class="replying"><span class="k">回复</span>${dot(target.projectId)}<span class="n"><b>${esc(target.conversation)}</b>：${esc(target.title)}</span><button data-act="unreply" aria-label="不回这件了">✕</button></div>` : ''}
     <div class="crow"><button class="clip">⌇</button>
       <input id="input" data-testid="input" placeholder="${target ? '回复「' + esc(target.conversation) + '」…' : '交代事情，或回它的问题'}" value="${esc(ui.text)}">
-      ${target ? `<button class="send replyb ${ready ? 'ready' : ''}" data-act="sendReply" data-testid="send-reply">回它</button>` : `<button class="send ${ready ? 'ready' : ''}">↑</button>`}
+      ${target ? `<button class="send replyb ${ready ? 'ready' : ''}" data-act="sendReply" data-testid="send-reply">回它</button>` : `<button class="send ${ready ? 'ready' : ''}" data-act="say" data-testid="send">↑</button>`}
     </div></div></div>`;
 }
 
@@ -322,7 +305,7 @@ function sheet() {
         <div class="mine"><b>为什么问你：</b>${esc(card.why)}</div>
         <div class="mine"><b>我的建议：</b>${esc(card.lean)}</div>
         <div class="acts">
-          ${card.options.map((option, i) => i === 0 ? `<button class="fb" data-act="answer" data-id="${card.id}" data-answer="${esc(option)}" data-testid="answer-primary">${esc(option)}<small>建议</small></button>`
+          ${card.options.map((option, i) => i === 0 ? `<button class="fb" data-act="answer" data-id="${card.id}" data-answer="${esc(option)}" data-testid="answer-primary">${esc(option)} · 建议</button>`
             : `<button class="ob" data-act="answer" data-id="${card.id}" data-answer="${esc(option)}">${esc(option)}</button>`).join('')}
           <button class="tb" data-act="type" data-id="${card.id}" data-testid="type-reply">打字回它</button>
           <button class="tb" data-act="look" data-id="${card.id}">我去看</button>
@@ -334,13 +317,15 @@ function sheet() {
 }
 
 function render() {
-  const scrolled = document.querySelector('.body')?.scrollTop ?? 0;
   const phone = document.getElementById('phone');
+  const scrolled = phone.querySelector('.body')?.scrollTop ?? 0;
   phone.innerHTML = bar() + `<div class="body">${todo()}${follow()}${history()}</div>` + composer() + sheet()
     + (s.toast ? `<div class="toast" data-testid="toast">${esc(s.toast)}</div>` : '');
-  phone.querySelector('.body').scrollTop = scrolled;
+  phone.querySelector('.body').scrollTop = ui.scrollEnd ? 1e6 : scrolled;
+  ui.scrollEnd = false;
   const input = document.getElementById('input');
-  input.addEventListener('input', () => { ui.text = input.value; const button = phone.querySelector('.send'); button.classList.toggle('ready', !!ui.text.trim()); });
+  input.addEventListener('input', () => { ui.text = input.value; phone.querySelector('.send').classList.toggle('ready', !!ui.text.trim()); });
+  input.addEventListener('keydown', event => { if (event.key === 'Enter') phone.querySelector('.send').click(); });
   if (s.toast) { const shown = s.toast; setTimeout(() => { if (s.toast === shown) { s.toast = ''; render(); } }, 2600); }
 }
 
@@ -351,19 +336,21 @@ document.getElementById('phone').addEventListener('click', event => {
   if (target.dataset.act === 'close' && event.target.closest('[data-stop]')) return;
   const id = target.dataset.id;
   switch (target.dataset.act) {
-    case 'sheet': if (!S.waitingCards(s).length && !id) return; ui.sheet = id || S.waitingCards(s)[0].id; break;
+    case 'sheet': if (!id && !S.waitingCards(s).length) return; ui.sheet = id || S.waitingCards(s)[0].id; break;
     case 'close': ui.sheet = null; break;
     case 'toggle': ui[id] = !ui[id]; break;
     case 'only': ui.only = id; break;
     case 'fold': ui.folds.has(id) ? ui.folds.delete(id) : ui.folds.add(id); break;
-    case 'answer': S.answer(s, id, target.dataset.answer); ui.sheet = S.waitingCards(s)[0]?.id ?? null; break;
+    // 回了的卡从上面拿掉，回的话出现在下面的记录里（输入框上方）。
+    case 'answer': S.answer(s, id, target.dataset.answer); ui.sheet = ui.sheet ? S.waitingCards(s)[0]?.id ?? null : null; ui.scrollEnd = true; break;
     case 'dismiss': S.dismiss(s, id); ui.sheet = S.waitingCards(s)[0]?.id ?? null; break;
     case 'dismissRow': S.dismissRow(s, id); break;
     case 'stop': S.stop(s, id); break;
     case 'look': ui.sheet = null; s.toast = '（原型）这里会打开「' + s.cards.find(card => card.id === id).conversation + '」'; break;
     case 'type': ui.sheet = null; ui.replyTo = id; setTimeout(() => document.getElementById('input')?.focus()); break;
     case 'unreply': ui.replyTo = ''; break;
-    case 'sendReply': if (!ui.text.trim()) return; S.answer(s, ui.replyTo, ui.text.trim()); ui.replyTo = ''; ui.text = ''; break;
+    case 'sendReply': if (!ui.text.trim()) return; S.answer(s, ui.replyTo, ui.text.trim()); ui.replyTo = ''; ui.text = ''; ui.scrollEnd = true; break;
+    case 'say': if (!ui.text.trim()) return; S.say(s, ui.text.trim()); ui.text = ''; ui.scrollEnd = true; break;
     default: return;
   }
   render();
