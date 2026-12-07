@@ -56,7 +56,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('领航: 我知道了 on a failed conversation in its list; tapped, it rests with the others and the counts follow', (tester) async {
+  testWidgets('领航: 我知道了 on a failed conversation\'s card, from its card whole; it rests as 已收起, not counted, still answerable', (tester) async {
     tester.view.physicalSize = const Size(1000, 3200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -68,31 +68,34 @@ void main() {
     watching.firstWhere((item) => item['id'] == docs['id'])['reminder'] = 't:docs';
     backend.leadItems.add({'id': 'a6', 'type': 'ask', 'kind': 'failed', 'conversationId': docs['id'], 'conversation': docs['name'], 'projectId': 'coderfleet',
       'turnId': 't-docs', 'at': currentTime().toUtc().toIso8601String(), 'asked': '这一轮失败了：quota exceeded', 'why': '失败的回合由你定怎么办', 'lean': '',
-      'options': ['让它重试', '我去看'], 'free': true, 'evidence': <Map<String, dynamic>>[], 'resolved': null});
+      'options': ['让它重试', '我去看'], 'free': true, 'evidence': <Map<String, dynamic>>[], 'resolved': null, 'reminder': 't:docs'});
     backend.changed();
     await pumpApp(tester, backend);
     await tester.tap(find.byTooltip('领航'));
     await settle(tester);
+    expect(find.text('等你 3'), findsOneWidget);
 
-    expect(find.textContaining('5 件等你'), findsWidgets);
-    expect(find.textContaining('有动静我会接'), findsNothing);
-    // Only the failed one has it: not the approval waiting, not the running one.
-    expect(find.text('我知道了'), findsOneWidget);
-    expect(find.text('等你批准'), findsOneWidget);
-
-    await tester.tap(find.text('我知道了'));
+    // 等你's sheet has no 我知道了: it is on the card whole (其他回法), apart from the answers.
+    await tester.tap(find.byKey(const ValueKey('leadWait')));
+    await settle(tester);
+    expect(find.text('我知道了'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('other:a6')));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('known:a6')));
     await settle(tester);
     expect(backend.requests.where((item) => item['path'] == 'lead/dismiss').single['body'], {'conversation': docs['id'], 'reminder': 't:docs'});
-    expect(find.text('我知道了'), findsNothing);
-    expect(find.text('失败了'), findsNothing);
-    expect(find.textContaining('有动静我会接'), findsNothing);
-    expect(find.textContaining('4 件等你'), findsWidgets);
-    // The card itself stays in the thread, still answerable.
-    expect(find.textContaining('这一轮失败了：quota exceeded', findRichText: true), findsOneWidget);
-    // It no longer counts in 等你 N; its bar says it rests (已收起) and still opens it to be answered. 等你 N counts conversations:
+    await tester.tapAt(const Offset(500, 20));
+    await settle(tester);
+    expect(find.byType(BottomSheet), findsNothing);
+    // The card itself stays in the thread, still answerable; its bar says it rests (已收起). 等你 N counts conversations:
     // 补文档 still waits on its other card, so 端口读环境变量, 修登录页 and 补文档 are three, as before.
+    expect(find.textContaining('这一轮失败了：quota exceeded', findRichText: true), findsOneWidget);
     expect(find.text('等你 3'), findsOneWidget);
-    await tester.tap(find.text('已收起 · 点开还能回它'));
+    // In 等你's sheet it is one line, 已收起, which opens it to be answered.
+    await tester.tap(find.byKey(const ValueKey('leadWait')));
+    await settle(tester);
+    expect(find.byKey(const ValueKey('other:a6')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('shelved')));
     await settle(tester);
     expect(find.text('让它重试'), findsOneWidget);
     // Opened at, it is shown but neither counted nor listed: the sheet counts the four cards that wait (it counts cards; 补文档 has two), not five.

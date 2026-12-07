@@ -68,10 +68,12 @@ void main() {
       await tester.tap(find.byTooltip('领航'));
       await settle(tester);
       await screenshot(tester, '$out/$name-8-lead.png');
-      // 等你 N's sheet, at the card that takes any words: that one unfolded, the others a line each.
+      // 等你 · 在跑's sheet: what waits, one tap each, and what runs.
       await tester.tap(find.text('等你 3'));
       await settle(tester, 3);
-      await tester.tap(find.byKey(const ValueKey('row:a4')));
+      await screenshot(tester, '$out/$name-8b-lead-sheet.png');
+      // 其他回法 on the card that takes any words: that one whole, the others a line each.
+      await tester.tap(find.byKey(const ValueKey('other:a4')));
       await settle(tester, 3);
       await screenshot(tester, '$out/$name-10-lead-card.png');
       // 打字回它: the one box answers that card.

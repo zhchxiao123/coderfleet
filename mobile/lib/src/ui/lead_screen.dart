@@ -147,7 +147,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   late final attachments = Attachments(upload: (name, data, size) => widget.client.upload(null, name, data, size), cache: images)
     ..addListener(() => setState(() {}));
   final inputFocus = FocusNode();
-  bool sending = false, folded = false, _chatOpen = false;
+  bool sending = false, _chatOpen = false;
   /// The card the box answers ('' when it talks to 领航), while that card still waits and takes words.
   String _replyTo = '';
   /// 等你 N's sheet: the card unfolded in it, and where that one stood (the next one unfolds there once it is answered).
@@ -159,7 +159,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   final _startKeys = <String, GlobalKey>{};
   String _flash = '';
   Timer? _flashTimer;
-  /// The project the page is narrowed to ('' for all).
+  /// The project the 等你 · 在跑 sheet is narrowed to ('' for all); the thread itself is never narrowed.
   String only = '';
   /// 停下 asked for these turns of followed conversations, until the backend says so itself.
   final _stopping = <String>{};
@@ -279,10 +279,9 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     return item;
   }
 
-  /// Scrolls the thread to a card and marks it for a moment (showing every project first if the page is narrowed to another).
+  /// Scrolls the thread to a card and marks it for a moment.
   /// The list builds only the rows near what is in sight, so it is walked a screen at a time until the card's row exists.
   Future<void> _jumpToAsk(String id) async {
-    if (only.isNotEmpty) setState(() => only = '');
     BuildContext? found() => _askKeys[id]?.currentContext;
     await WidgetsBinding.instance.endOfFrame;
     // Towards the older rows from where the page stands, then once more from the newest.
@@ -388,12 +387,14 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     ]));
   }
 
+  /// ⋯: which model 领航 judges with, then its rules and what it learned.
   void _rules(LeadView shown) => showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (sheet) => ListenableBuilder(listenable: lead, builder: (sheet, _) {
         // (It follows the thread: a limit put back leaves the list at once.)
         final palette = sheet.palette, view = lead.view ?? shown;
         return SafeArea(child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: MediaQuery.of(sheet).size.height * 0.7),
           child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(20, 0, 20, 16), children: [
+            ..._models(sheet, view),
             Text('领航的规矩', style: Theme.of(sheet).textTheme.titleMedium),
             const SizedBox(height: 4),
             Text('授权规则用「记成规矩：规则原文」添加。经验用来调整工作方式。', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)),
@@ -422,20 +423,28 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         ));
       }));
 
-  /// Which model 领航 judges with; the models themselves are added and changed on the computer.
-  Widget _modelMenu(Palette palette, LeadView view) {
+  /// Which model 领航 judges with, at the top of ⋯'s sheet; the models themselves are added and changed on the computer.
+  List<Widget> _models(BuildContext sheet, LeadView view) {
+    if (view.names.isEmpty) return const [];
+    final palette = sheet.palette;
     final current = view.chosen.isEmpty ? view.names.first : view.chosen;
-    final gone = !view.names.contains(current);
-    return PopupMenuButton<String>(
-      tooltip: '领航用哪个模型判断',
-      onSelected: (name) => act(() => widget.client.leadModel(name)),
-      itemBuilder: (_) => [for (final name in view.names) CheckedPopupMenuItem(value: name, checked: name == current, child: Text(name))],
-      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Row(mainAxisSize: MainAxisSize.min, children: [
-        ConstrainedBox(constraints: const BoxConstraints(maxWidth: 110),
-            child: Text(gone ? '$current（已删除）' : current, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text2, fontSize: 13))),
-        Icon(Icons.arrow_drop_down, size: 18, color: palette.text3),
-      ])),
-    );
+    return [
+      Text('判断用的模型', style: Theme.of(sheet).textTheme.titleMedium),
+      const SizedBox(height: 4),
+      Text('模型在电脑上的 设置 → 通用 → 模型 里添加和修改。', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)),
+      const SizedBox(height: 4),
+      for (final name in [...view.names, if (!view.names.contains(current)) current])
+        InkWell(
+          key: ValueKey('model:$name'), borderRadius: BorderRadius.circular(8),
+          onTap: name == current || !view.names.contains(name) ? null : () => act(() => widget.client.leadModel(name)),
+          child: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Row(children: [
+            Icon(name == current ? Icons.radio_button_checked : Icons.radio_button_unchecked, size: 20, color: name == current ? palette.accent : palette.text3),
+            const SizedBox(width: 10),
+            Expanded(child: Text(view.names.contains(name) ? name : '$name（已删除）', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontSize: 14.5))),
+          ])),
+        ),
+      const SizedBox(height: 12),
+    ];
   }
 
   @override
@@ -449,24 +458,15 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('领航'),
             if (view != null)
-              Text(view.enabled ? '在替你跟 $followed 个对话' : '还没开始', maxLines: 1, overflow: TextOverflow.ellipsis,
+              Text(view.enabled ? '在替你跟 $followed 个对话' : '已停', maxLines: 1, overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 12, color: palette.text3, fontWeight: FontWeight.w400)),
           ]),
           actions: [
             if (view != null) ...[
               _waitButton(palette, view.waitingConversations.length),
-              if (view.names.isNotEmpty) _modelMenu(palette, view),
-              TextButton(onPressed: () => _rules(view), style: TextButton.styleFrom(minimumSize: const Size(0, 36), padding: const EdgeInsets.symmetric(horizontal: 8)), child: Text('规矩', style: TextStyle(color: palette.text2))),
-              // Read only: starting and stopping 领航 is done on the computer.
-              Tooltip(message: '在电脑上的领航页开关', child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(color: (view.enabled ? palette.green : palette.text3).withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  _Dot(colour: view.enabled ? palette.green : palette.text3), const SizedBox(width: 5),
-                  Text(view.enabled ? '在跟' : '已停', style: TextStyle(color: view.enabled ? palette.green : palette.text3, fontSize: 12.5, fontWeight: FontWeight.w600)),
-                ]),
-              )),
-              const SizedBox(width: 12),
+              _runButton(palette, view.watching.where((item) => item.status == 'running').length),
+              IconButton(key: const ValueKey('leadMore'), tooltip: '模型和规矩', onPressed: () => _rules(view), icon: Icon(Icons.more_horiz, color: palette.text2)),
+              const SizedBox(width: 4),
             ],
           ],
         ),
@@ -475,24 +475,34 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     });
   }
 
-  /// 等你 N: how many conversations wait for the user (as the list below marks them); it opens what waits in a sheet. Nothing waits: it says so and does nothing.
-  Widget _waitButton(Palette palette, int count) => Padding(padding: const EdgeInsets.only(right: 2), child: Material(
-        color: count > 0 ? palette.amber.withValues(alpha: 0.14) : Colors.transparent, borderRadius: BorderRadius.circular(14),
-        child: InkWell(
-          key: const ValueKey('leadWait'), borderRadius: BorderRadius.circular(14), onTap: count > 0 ? () => _openPanel() : null,
-          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), child: Text(count > 0 ? '等你 $count' : '没有等你的',
-              style: TextStyle(color: count > 0 ? palette.amber : palette.text3, fontSize: 12.5, fontWeight: count > 0 ? FontWeight.w700 : FontWeight.w400))),
-        ),
-      ));
+  /// 等你 N: how many conversations wait for the user; plain words, only the dot and the number amber. A tap opens the sheet at 等你
+  /// (with nothing waiting too: it says so there, and shows what runs).
+  Widget _waitButton(Palette palette, int count) => InkWell(
+        key: const ValueKey('leadWait'), borderRadius: BorderRadius.circular(8), onTap: () => _openOverview(),
+        child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8), child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (count > 0) ...[_Dot(colour: palette.amber), const SizedBox(width: 5)],
+          Text.rich(TextSpan(children: [
+            const TextSpan(text: '等你 '),
+            TextSpan(text: '$count', style: TextStyle(color: count > 0 ? palette.amber : palette.text3, fontWeight: count > 0 ? FontWeight.w700 : FontWeight.w400)),
+          ]), style: TextStyle(color: count > 0 ? palette.text : palette.text3, fontSize: 13.5, fontWeight: FontWeight.w600)),
+        ])),
+      );
+
+  /// 在跑 M: followed conversations whose turn is going on (one waiting for the user is under 等你, not here); it opens the sheet at 在跑.
+  Widget _runButton(Palette palette, int count) => InkWell(
+        key: const ValueKey('leadRunning'), borderRadius: BorderRadius.circular(8), onTap: () => _openOverview(running: true),
+        child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8), child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (count > 0) ...[SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.4, color: palette.accent)), const SizedBox(width: 5)],
+          Text('在跑 $count', style: TextStyle(color: count > 0 ? palette.text2 : palette.text3, fontSize: 13.5, fontWeight: FontWeight.w500)),
+        ])),
+      );
 
   Widget _body(Palette palette, LeadView? view) {
     if (view == null) {
       if (lead.missing) return _centered(palette, '这个后端还没有领航', '把电脑上的 CoderFleet 升级到和 App 一样的版本就有了。');
       return Center(child: lead.error == null ? const CircularProgressIndicator.adaptive() : Text('${lead.error}。会自己再试。', style: TextStyle(color: palette.text3)));
     }
-    final projects = _projects(view);
-    if (!projects.contains(only)) only = '';
-    final shown = view.items.where((item) => only.isEmpty || item.projectId.isEmpty || item.projectId == only).toList();
+    final shown = view.items;
     // What was part way through on a card no longer waiting goes with it (the controller itself is left to the sheet that may still show it).
     final waiting = {for (final item in view.items) if (item.open) item.id};
     _picks.removeWhere((id, _) => !waiting.contains(id));
@@ -518,8 +528,6 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       ..._thread(shown, draft: view.draft, liveRun: view.liveRun),
       if (status != null) _Working(key: const ValueKey('working'), text: status),
     ].reversed.toList();
-    // While the keyboard is up, the followed list is its one line, so the box with its button stays whole above the keyboard;
-    // it comes back as it was only once the keyboard is gone (not when the box loses focus: the keyboard is still going down then).
     final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
     // The ledger gives its room to the thread and the box whenever the box is in use: the keyboard up, a card being
     // answered in it, or something typed or attached (on a small phone the box alone can take most of the page).
@@ -528,7 +536,6 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       if (lead.error != null)
         Container(width: double.infinity, color: palette.amber.withValues(alpha: 0.12), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             child: Text('连接中断，正在重连…', style: TextStyle(color: palette.amber, fontSize: 13))),
-      if (view.enabled && view.configured) _watch(palette, view, projects, typing: typing),
       if (view.enabled && calm) _ledgerLine(palette, view),
       Expanded(child: Align(alignment: Alignment.topCenter, child: ListView(
         controller: scroller, reverse: true, shrinkWrap: true, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -870,6 +877,151 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         })));
   }
 
+  /// One tap on a card in 等你 · 在跑's sheet: the answer goes at once and the sheet stays (what is left, and what runs now, show in it).
+  /// 我去看 is not an answer: it opens the conversation.
+  Future<void> _quick(LeadItem item, BuildContext sheet, {String? answer, Map<String, String>? answers, bool follow = false}) async {
+    if (answer == leadMine) {
+      await _answerCard(item, answer: answer, sheet: sheet);
+      return;
+    }
+    final rule = _ruleTicks.contains(item.id) && leadTickGoes(item, answer);
+    final done = await act(() => widget.client.leadAnswer(item.id, answer: answer, answers: answers, follow: follow, rule: rule));
+    if (!done || !mounted) return;
+    _picks.remove(item.id);
+    _ruleTicks.remove(item.id);
+  }
+
+  /// The answers a card takes with one tap in the sheet: 按建议办 (领航's whole view, every question it asks answered), else the answers the card
+  /// gives (批准 · 拒绝), else 我去看. A card whose questions need picking has none here: 其他回法 opens it whole.
+  List<Widget> _quickAnswers(LeadItem item, BuildContext sheet, Palette palette) {
+    final given = item.options.where((option) => option != leadMine).toList();
+    final lean = _plain(item.lean);
+    ButtonStyle style(bool lead) => (lead ? FilledButton.styleFrom : OutlinedButton.styleFrom)(
+        visualDensity: VisualDensity.compact, tapTargetSize: MaterialTapTargetSize.shrinkWrap, minimumSize: const Size(0, 32), padding: const EdgeInsets.symmetric(horizontal: 12));
+    Widget button(String label, bool lead, VoidCallback run, {String key = ''}) => lead
+        ? FilledButton(key: ValueKey('quick:${item.id}$key'), style: style(true), onPressed: run, child: Text(label))
+        : OutlinedButton(key: ValueKey('quick:${item.id}$key'), style: style(false), onPressed: run, child: Text(label));
+    if (_leaning(item)) return [button('按建议办', true, () => _quick(item, sheet, answers: _leanAnswers(item)))];
+    if (item.questions.isNotEmpty) return const [];
+    if (given.isEmpty && item.free && item.lean.isNotEmpty) return [button('按建议办', true, () => _quick(item, sheet, follow: true))];
+    if (given.isNotEmpty) {
+      // 领航's view is one of the answers: that one leads; otherwise the first the card gives.
+      final lead = given.indexWhere((option) => lean.isNotEmpty && lean.startsWith(option));
+      return [for (final (index, option) in given.take(2).indexed) button(option, index == max(0, lead), () => _quick(item, sheet, answer: option), key: ':$index')];
+    }
+    if (item.options.contains(leadMine)) return [button(leadMine, true, () => _quick(item, sheet, answer: leadMine))];
+    return const [];
+  }
+
+  /// 等你 · 在跑, in a sheet from the bottom shaped like ⋯'s: project chips on top narrow both parts.
+  /// 等你: each thing that waits, answerable with one tap; 其他回法 opens its card whole (where 我知道了 is); what was waved off is one line.
+  /// 在跑: followed conversations whose turn goes on, with 停下 (one that waits for the user is under 等你, not here).
+  /// [running]: opened from 在跑, it starts there. It follows the view, so an answer from elsewhere shows in it at once.
+  void _openOverview({bool running = false}) {
+    final runHead = GlobalKey();
+    var placed = !running;
+    showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (sheet) => ListenableBuilder(listenable: lead, builder: (context, _) => StatefulBuilder(builder: (context, redraw) {
+      final palette = context.palette, view = lead.view;
+      if (view == null) return const SizedBox(height: 160);
+      final cards = [for (final item in view.items) if (item.waiting) item];
+      final shelved = [for (final item in view.items) if (item.open && !item.archived && item.dismissed) item];
+      // Followed conversations with no card that are not running: one that waits (the user said 我去看 and it still waits there),
+      // and one that failed (not counted as waiting, but the user's to look at). Then the ones 领航 does not follow that wait.
+      final there = [for (final row in view.watching) if (row.status != 'running' && !cards.any((item) => item.conversationId == row.id)) row];
+      final others = [for (final row in view.waitingList) if (!cards.any((item) => item.conversationId == row.id) && !there.any((item) => item.id == row.id)) row];
+      final runs = [for (final row in view.watching) if (row.status == 'running') row];
+      final projects = {...cards.map((item) => item.projectId), ...shelved.map((item) => item.projectId), ...there.map((row) => row.projectId), ...others.map((row) => row.projectId), ...runs.map((row) => row.projectId)}
+          .where((id) => id.isNotEmpty).toList()..sort();
+      if (!projects.contains(only)) only = '';
+      bool shown(String projectId) => only.isEmpty || projectId.isEmpty || projectId == only;
+      final myCards = [for (final item in cards) if (shown(item.projectId)) item];
+      final myShelved = [for (final item in shelved) if (shown(item.projectId)) item];
+      final myThere = [for (final row in there) if (shown(row.projectId)) row];
+      final myOthers = [for (final row in others) if (shown(row.projectId)) row];
+      final myRuns = [for (final row in runs) if (shown(row.projectId)) row];
+      final waits = {for (final item in myCards) item.conversationId.isEmpty ? 'ask:${item.id}' : item.conversationId, for (final row in myThere) if (row.waiting) row.id, for (final row in myOthers) row.id}.length;
+      final advised = [for (final item in myCards) if (item.advised) item.id];
+      if (!placed) {
+        placed = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (runHead.currentContext case final head? when head.mounted) Scrollable.ensureVisible(head);
+        });
+      }
+      Widget title(String text, int count, Color colour, {Key? key}) => Padding(key: key, padding: const EdgeInsets.only(top: 4), child: Text.rich(TextSpan(children: [
+            TextSpan(text: '$text '),
+            TextSpan(text: '$count', style: TextStyle(color: count > 0 ? colour : palette.text3)),
+          ]), style: Theme.of(context).textTheme.titleMedium));
+      Widget grey(String text) => Padding(padding: const EdgeInsets.only(top: 4, bottom: 8), child: Text(text, style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)));
+      void open(String id) {
+        Navigator.of(sheet).pop();
+        openConversation(id);
+      }
+      // 其他回法 / 已收起: the card whole, in 等你's own sheet (the others that wait a line each under it), in place of this one.
+      void whole(String id) {
+        Navigator.of(sheet).pop();
+        _openPanel(id);
+      }
+      Widget chip(String projectId, String label) => Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(
+            key: ValueKey('only:$projectId'), visualDensity: VisualDensity.compact, selected: only == projectId, onSelected: (_) => redraw(() => only = projectId),
+            avatar: projectId.isEmpty ? null : _Dot(colour: _colour(projectId)), label: Text(label, style: const TextStyle(fontSize: 12.5))));
+      return SafeArea(child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.7),
+        child: SingleChildScrollView(key: const ValueKey('overview'), padding: const EdgeInsets.fromLTRB(20, 0, 20, 16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (projects.length > 1)
+            Padding(padding: const EdgeInsets.only(bottom: 8), child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+              chip('', '全部'), for (final projectId in projects) chip(projectId, projectId),
+            ]))),
+          title('等你', waits, palette.amber, key: const ValueKey('waitHead')),
+          grey(waits == 0 ? '没有等你的事了。' : '要你定的事。按建议一按就回；要看全、打字或收起提醒，点「其他回法」。'),
+          // 这 N 件都按建议办: the cards whose view names an answer they take, answered with it at once; what could not be is said.
+          if (advised.length > 1)
+            Padding(padding: const EdgeInsets.only(bottom: 8), child: Align(alignment: Alignment.centerLeft, child: FilledButton.tonal(
+              key: const ValueKey('followAll'),
+              onPressed: () async {
+                List<String> left = const [];
+                // A ticked card takes its tick along, as its own button would.
+                final done = await act(() async { left = await widget.client.leadFollow(advised, ticked: [...advised.where(_ruleTicks.contains)]); });
+                if (done && mounted && left.isNotEmpty) showMessage(this.context, '${left.length} 件没办成：${left.first}');
+              },
+              child: Text('这 ${advised.length} 件都按建议办')))),
+          for (final item in myCards)
+            _QuickCard(key: ValueKey('todo:${item.id}'), item: item, colour: _colour(item.projectId), answers: _quickAnswers(item, sheet, palette),
+                onOther: () => whole(item.id), onOpen: item.conversationId.isEmpty ? null : () => open(item.conversationId)),
+          for (final row in myThere)
+            _WatchRow(key: ValueKey('there:${row.id}'), item: row, onTap: () => open(row.id),
+                onDismiss: row.reminder.isEmpty ? null : () => act(() => widget.client.leadDismiss(row.id, row.reminder))),
+          for (final row in myOthers)
+            InkWell(
+              key: ValueKey('there:${row.id}'), onTap: () => open(row.id),
+              child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10), child: Row(children: [
+                Expanded(child: Text(row.name.isEmpty ? '未命名对话' : row.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, color: palette.text))),
+                const SizedBox(width: 10),
+                Flexible(child: Text(row.says, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: palette.amber))),
+                if (row.reminder.isNotEmpty)
+                  TextButton(key: ValueKey('done:${row.id}'), onPressed: () => act(() => widget.client.leadDismiss(row.id, row.reminder)), child: const Text('我知道了')),
+              ])),
+            ),
+          // Waved off with 我知道了: not counted, not done; one line, it opens the first whole (still answerable).
+          if (myShelved.isNotEmpty)
+            InkWell(
+              key: const ValueKey('shelved'), borderRadius: BorderRadius.circular(8), onTap: () => whole(myShelved.first.id),
+              child: Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: Text.rich(TextSpan(children: [
+                TextSpan(text: '已收起 ${myShelved.length} 件', style: TextStyle(fontWeight: FontWeight.w600, color: palette.text2)),
+                const TextSpan(text: '，还没处理 · 点开还能回它 ›'),
+              ]), style: TextStyle(color: palette.text3, fontSize: 13))),
+            ),
+          const SizedBox(height: 12),
+          title('在跑', myRuns.length, palette.accent, key: runHead),
+          grey([if (view.rest > 0) '${view.rest} 个停着；', '等你回复的对话在上面「等你」里，不算在跑。'].join()),
+          for (final row in myRuns)
+            _WatchRow(key: ValueKey('run:${row.id}'), item: row, onTap: () => open(row.id),
+                stopping: row.stopping || _stopping.contains(row.turn), onStop: row.turn.isEmpty ? null : () => stopTurn(row.turn)),
+          if (myRuns.isEmpty) grey('现在没有在跑的对话，有动静我会接。'),
+        ])),
+      ));
+    })));
+  }
+
   /// A card already answered, whole, in a sheet from the bottom: what was asked, why, and what was said.
   void _openCard(String id) => showModalBottomSheet<void>(context: context, isScrollControlled: true, useSafeArea: true, showDragHandle: true, builder: (sheet) =>
       ListenableBuilder(listenable: lead, builder: (context, _) {
@@ -953,69 +1105,6 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           Padding(padding: const EdgeInsets.fromLTRB(4, 12, 4, 0), child: Text('想加规矩、改规矩或去掉一条，直接跟它说。', style: TextStyle(color: palette.text3, fontSize: 12.5))),
         ]);
       }));
-
-  /// The conversations 领航 follows, by project; a project chip narrows the page to it.
-  Widget _watch(Palette palette, LeadView view, List<String> projects, {bool typing = false}) {
-    final list = view.watching;
-    final groups = {for (final item in list) item.projectId}.toList();
-    final running = list.where((item) => item.status == 'running').length;
-    int waits(String projectId) => view.items.where((item) => item.waiting && (projectId.isEmpty || item.projectId == projectId)).length;
-    Widget chip(String projectId, String label) {
-      final count = waits(projectId);
-      return Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(
-        visualDensity: VisualDensity.compact, selected: only == projectId, onSelected: (_) => setState(() => only = projectId),
-        avatar: projectId.isEmpty ? null : _Dot(colour: _colour(projectId)),
-        label: Text(count > 0 ? '$label $count' : label, style: const TextStyle(fontSize: 12.5)),
-      ));
-    }
-    final sum = [if (running > 0) '$running 个在跑', view.waiting > 0 ? '${view.waiting} 件等你' : '没有要你管的'].join(' · ');
-    final open = !folded && !typing;
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-      decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(14), border: Border.all(color: palette.line)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        InkWell(
-          borderRadius: BorderRadius.circular(14),
-          // Folded for the keyboard, a tap puts the keyboard away and the list shows once it is gone.
-          onTap: typing ? () => setState(() {
-            inputFocus.unfocus();
-            folded = false;
-          }) : () => setState(() => folded = !folded),
-          child: Padding(padding: const EdgeInsets.fromLTRB(12, 10, 8, 10), child: Row(children: [
-            Text('正在跟的对话', style: TextStyle(fontWeight: FontWeight.w600, color: palette.text, fontSize: 14)),
-            const SizedBox(width: 8),
-            Expanded(child: Text(sum, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text3, fontSize: 12.5))),
-            Icon(open ? Icons.expand_less : Icons.expand_more, size: 20, color: palette.text3),
-          ])),
-        ),
-        if (open) ...[
-          if (projects.length > 1)
-            SizedBox(height: 40, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 10), children: [
-              chip('', '全部'), for (final projectId in projects) chip(projectId, projectId),
-            ])),
-          ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.3),
-            child: ListView(shrinkWrap: true, padding: const EdgeInsets.only(bottom: 8), children: [
-              for (final projectId in groups.where((id) => only.isEmpty || id == only)) ...[
-                Padding(padding: const EdgeInsets.fromLTRB(12, 6, 12, 2), child: Row(children: [
-                  _Dot(colour: _colour(projectId)), const SizedBox(width: 6),
-                  Text(projectId, style: TextStyle(color: palette.text2, fontSize: 12.5, fontWeight: FontWeight.w600)),
-                  const SizedBox(width: 6),
-                  Text('${list.where((item) => item.projectId == projectId).length} 个对话', style: TextStyle(color: palette.text3, fontSize: 12)),
-                ])),
-                for (final item in list.where((item) => item.projectId == projectId)) _WatchRow(item: item, onTap: () => openConversation(item.id),
-                    onDismiss: item.reminder.isEmpty ? null : () => act(() => widget.client.leadDismiss(item.id, item.reminder)),
-                    stopping: item.stopping || _stopping.contains(item.turn), onStop: item.turn.isEmpty ? null : () => stopTurn(item.turn)),
-              ],
-              if (list.isEmpty)
-                Padding(padding: const EdgeInsets.fromLTRB(12, 6, 12, 0), child: Text('现在没有在跑或等你的对话，有动静我会接。',
-                    style: TextStyle(color: palette.text3, fontSize: 12))),
-            ]),
-          ),
-        ],
-      ]),
-    );
-  }
 
   /// [room] is the page's height under the bar; on a short screen with the keyboard up the box's text gets at most part of it
   /// and scrolls inside, so the row with the button is never pushed under the keyboard.
@@ -1693,12 +1782,22 @@ class _AskCardState extends State<_AskCard> {
         else if (item.free && item.lean.isNotEmpty && count == 0 && given.isEmpty) plain('按建议办', widget.onAgree),
         if (widget.onType != null) TextButton(onPressed: busy ? null : widget.onType, child: const Text('打字回它')),
         if (item.options.contains(leadMine)) TextButton(onPressed: busy ? null : () => _answer(answer: leadMine), child: const Text(leadMine)),
-        if (widget.onKnown != null) TextButton(key: ValueKey('known:${item.id}'), onPressed: busy ? null : widget.onKnown, child: const Text('我知道了')),
       ]);
     }
+    final card = ActionCard(icon: _icons[item.kind] ?? Icons.flag_outlined, title: item.open && item.dismissed ? '已收起' : _titles[item.kind] ?? '等你', subtitle: item.projectId, body: body, actions: actions, palette: palette);
+    // 我知道了 stands apart from the answers, under a dashed line, saying what it does: it only puts the reminder away.
+    final known = item.open && widget.onKnown != null;
     return Opacity(
       opacity: item.open ? 1 : 0.72,
-      child: ActionCard(icon: _icons[item.kind] ?? Icons.flag_outlined, title: item.open && item.dismissed ? '已收起' : _titles[item.kind] ?? '等你', subtitle: item.projectId, body: body, actions: actions, palette: palette),
+      child: !known ? card : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        card,
+        CustomPaint(size: const Size.fromHeight(1), painter: _Dashes(palette.line)),
+        Padding(padding: const EdgeInsets.only(top: 6), child: Row(children: [
+          OutlinedButton(key: ValueKey('known:${item.id}'), onPressed: busy ? null : widget.onKnown, child: const Text('我知道了')),
+          const SizedBox(width: 10),
+          Expanded(child: Text('只收起提醒，不算办完；它有新动静会再提醒你，收起后在「已收起」里还能回。', style: TextStyle(color: palette.text3, fontSize: 12, height: 1.45))),
+        ])),
+      ]),
     );
   }
 
@@ -1733,6 +1832,69 @@ class _AskCardState extends State<_AskCard> {
           ]),
         ],
       ];
+}
+
+/// A dashed rule across the width.
+class _Dashes extends CustomPainter {
+  const _Dashes(this.colour);
+  final Color colour;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = colour..strokeWidth = 1;
+    for (double x = 0; x < size.width; x += 7) {
+      canvas.drawLine(Offset(x, 0.5), Offset(min(x + 4, size.width), 0.5), paint);
+    }
+  }
+  @override
+  bool shouldRepaint(_Dashes old) => old.colour != colour;
+}
+
+/// A thing that waits, in 等你 · 在跑's sheet: whose it is, what it asks, 领航's view, the answers one tap gives, and 其他回法 ›.
+class _QuickCard extends StatelessWidget {
+  const _QuickCard({super.key, required this.item, required this.colour, required this.answers, required this.onOther, this.onOpen});
+  final LeadItem item;
+  final Color colour;
+  final List<Widget> answers;
+  /// 其他回法: the card whole, in place of this sheet.
+  final VoidCallback onOther;
+  /// The conversation it is about (null for a card about none).
+  final VoidCallback? onOpen;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final lean = _plain(item.lean);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(12)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          _Dot(colour: colour), const SizedBox(width: 6),
+          Expanded(child: Row(children: [
+            Flexible(child: InkWell(onTap: onOpen, child: Text(item.conversation.isEmpty ? '领航' : item.conversation, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: palette.text2, fontSize: 12.5, fontWeight: FontWeight.w600)))),
+            const SizedBox(width: 8),
+            Text(_kinds[item.kind] ?? '等你', style: TextStyle(color: item.kind == 'failed' ? palette.red : palette.amber, fontSize: 12)),
+          ])),
+          const SizedBox(width: 8),
+          if (item.at != null) Text(relativeTime(item.at!), style: TextStyle(color: palette.text3, fontSize: 12)),
+        ]),
+        Padding(padding: const EdgeInsets.only(top: 4), child: Text(item.title.isNotEmpty ? item.title : _clip(_saidOf(item), 120),
+            maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontSize: 14.5, fontWeight: FontWeight.w600, height: 1.45))),
+        if (lean.isNotEmpty)
+          Padding(padding: const EdgeInsets.only(top: 4), child: Text.rich(TextSpan(children: [
+            TextSpan(text: '建议  ', style: TextStyle(color: palette.accent, fontWeight: FontWeight.w600, fontSize: 12)),
+            TextSpan(text: lean),
+          ]), maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text2, fontSize: 13, height: 1.45))),
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          ...answers,
+          TextButton(key: ValueKey('other:${item.id}'), onPressed: onOther,
+              style: TextButton.styleFrom(visualDensity: VisualDensity.compact, tapTargetSize: MaterialTapTargetSize.shrinkWrap, minimumSize: const Size(0, 32), foregroundColor: palette.text2),
+              child: const Text('其他回法 ›')),
+        ]),
+      ]),
+    );
+  }
 }
 
 /// A card that waits, folded in 等你's sheet: whose it is, what it asks, which kind; a tap unfolds it.
