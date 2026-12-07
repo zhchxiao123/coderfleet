@@ -119,6 +119,11 @@
   .sched .t span { font-size: 12px; color: var(--text3); }
   .leadhint { font-size: 12px; color: var(--text2); background: var(--surface-2); border: 1px solid var(--line); border-radius: 9px; padding: 6px 10px; margin-bottom: 8px; }
   .examples { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .stepcard.confirm { border: 1.5px solid var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .stepcard .crow { display: flex; gap: 8px; font-size: 12.5px; color: var(--text2); margin: 2px 0; }
+  .stepcard .ck { flex: none; width: 4.5em; color: var(--text3); }
+  .stepcard .cacts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+  .examples button[disabled] { opacity: .45; cursor: not-allowed; }
   .examples button { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 999px; font-size: 12.5px; padding: 3px 10px; }
 
   /* ---------- 手机 ---------- */
@@ -215,7 +220,7 @@ const SEM = {
   mergeSchedLead: '合并：复审通过、改动不超过门槛、没删文件时领航可以收下，否则等你定',
   noMerge: '不涉及合并：没有分支，改动直接在项目目录里',
   forkNote: '会新开一个对话做这件事；这个对话不切换、不改写，可以接着在这里聊。',
-  leadHint: '领航派活：要改文件的默认开独立分支（完成后自动复审）；只要结论的开普通对话。想不开分支就说「直接改」或「不用开分支」。',
+  leadHint: '领航派活：要改文件的默认开独立分支（完成后自动复审）；只要结论的开普通对话。想不开分支就说「直接改」或「不用开分支」。派出前先给你确认。',
 };
 
 const PROJECTS = [
@@ -229,7 +234,7 @@ function seed() {
     screen: 'list', convId: '', toast: null, modal: null,
     draft: { project: 'coderfleet', mode: 'normal', text: '' },
     fork: { text: '', carry: true },
-    lead: { input: '', items: [
+    lead: { input: '', pending: null, items: [
       { who: 'ai', text: '我在。要派活、查进度、定合并，跟我说就行。' },
     ] },
     schedEdit: null,
@@ -325,18 +330,42 @@ function forkFrom(st, original, text, carry) {
   conv.title = text.slice(0, 18) || original.title + '（独立分支）';
   return conv;
 }
-// 领航判断派活方式：照 lead.ts workMode 的口径做的极简模拟（只认几个说法）
-function leadDispatch(st, words) {
-  st.lead.items.push({ who: 'me', text: words });
+// 领航判断派活方式：照 lead.ts workMode 的口径做的极简模拟（只认几个说法）。只判断，不开对话。
+function leadJudge(words) {
   const answer = /(看看|审|有没有问题|只要结论|调研|为什么)/.test(words) && !/(改|修|加)/.test(words.replace(/别改|不改/g, ''));
   const optOut = /(直接改|不用开分支|不开分支|不用复审)/.test(words);
   const mode = answer || optOut ? 'normal' : 'branch';
   const why = answer ? '只要结论，直接在项目里答，不开分支' : optOut ? '你说这次不用（「' + (words.match(/直接改|不用开分支|不开分支|不用复审/) || [''])[0] + '」），直接在项目目录里做，不复审' : '在独立分支上做，做完另找一个 AI 复审，复审通过、改动不大就由我来收下';
+  return { mode, why };
+}
+// 派活前确认：先把判断摆出来，确认才开对话；取消什么都不建。
+function leadPropose(st, words) {
+  st.lead.items.push({ who: 'me', text: words });
+  st.lead.pending = { words, ...leadJudge(words) };
+}
+function leadConfirm(st) {
+  const { words, mode, why } = st.lead.pending;
+  st.lead.pending = null;
   const conv = startConversation(st, { projectId: 'coderfleet', mode, text: words.replace(/^(帮我|麻烦)/, ''), from: '' });
   conv.lead = true;
   st.lead.items.push({ who: 'step', conv: conv.id, mode, why, text: words });
   st.lead.items.push({ who: 'ai', text: mode === 'branch' ? '派出去了，在独立分支上做；复审完我再来找你（或按规矩替你收下）。' : '派出去了，开的是普通对话。' });
 }
+function leadCancel(st) {
+  st.lead.pending = null;
+  st.lead.items.push({ who: 'ai', text: '好，这件不派了，没有开对话。' });
+}
+// 两端的领航输入：有一件等确认时，先确认或取消它
+function leadSend(st, text) {
+  if (!text.trim()) return;
+  if (st.lead.pending) { toast(st, '先确认或取消上面那件活'); return; }
+  st.lead.input = '';
+  leadPropose(st, text.trim());
+  render();
+}
+const leadModeTags = mode => mode === 'branch'
+  ? [h('span.pill.branch', icon('branch'), '独立分支'), h('span.pill.ok', '完成后自动复审'), h('span.pill.wait', '合并按规矩')]
+  : [h('span.pill', icon('chat'), '普通对话'), h('span.pill.muted', '不复审'), h('span.pill.muted', '不涉及合并')];
 function schedLines(edit) {
   const p = project(edit.project);
   const lines = ['到点在「' + p.name + '」开一个新对话：' + (edit.prompt || '（还没写要做的事）'), '时间：' + edit.when];
@@ -370,18 +399,19 @@ function modePicker(st, draft, opts = {}) {
     h('div.explain' + (draft.mode === 'branch' ? '.branch' : ''),
       h('b', draft.mode === 'branch' ? '开始前说明：' : '普通对话：'), opts.compact && draft.mode === 'normal' ? sem.short : null,
       opts.compact && draft.mode === 'normal' ? null : h('ul', sem.explain.map(line => h('li', line))),
-      draft.mode === 'branch' ? h('div.muted', '新分支从 ' + p.base + ' 分出；主目录里还没提交的改动不带进去') : null));
+      draft.mode === 'branch' ? h('div.muted', '新分支从项目当前检出的分支（示例里是 ' + p.base + '）分出；主目录里还没提交的改动不带进去') : null));
 }
 
 // ===== 桌面 =====
 function desktop() {
   const st = S.desktop;
-  const open = id => { st.screen = 'chat'; st.convId = id; st.modal = null; render(); };
+  // 换页时收起上一页的提示：它的按钮（如「回原对话」）只对那一页有意义
+  const open = id => { st.screen = 'chat'; st.convId = id; st.modal = null; st.toast = null; render(); };
   const side = h('div.side',
     h('div.top',
-      h('button.row.new', { on: { click: () => { st.screen = 'new'; st.draft = { project: 'coderfleet', mode: 'normal', text: '' }; render(); } } }, icon('edit'), '新对话'),
-      h('button.row' + (st.screen === 'lead' ? '.on' : ''), { on: { click: () => { st.screen = 'lead'; render(); } } }, icon('compass'), '领航'),
-      h('button.row' + (st.screen === 'schedules' ? '.on' : ''), { on: { click: () => { st.screen = 'schedules'; render(); } } }, icon('alarm'), '定时')),
+      h('button.row.new', { on: { click: () => { st.toast = null; st.screen = 'new'; st.draft = { project: 'coderfleet', mode: 'normal', text: '' }; render(); } } }, icon('edit'), '新对话'),
+      h('button.row' + (st.screen === 'lead' ? '.on' : ''), { on: { click: () => { st.toast = null; st.screen = 'lead'; render(); } } }, icon('compass'), '领航'),
+      h('button.row' + (st.screen === 'schedules' ? '.on' : ''), { on: { click: () => { st.toast = null; st.screen = 'schedules'; render(); } } }, icon('alarm'), '定时')),
     h('div.label', '对话（', h('span', { style: 'color:var(--accent)' }, '⑂'), ' = 独立分支）'),
     h('div.list', st.conversations.map(conv => h('button.row.conv' + (st.screen === 'chat' && st.convId === conv.id ? '.on' : ''), { on: { click: () => open(conv.id) }, title: (conv.mode === 'branch' ? '独立分支' : '普通对话') + ' · ' + conv.title },
       h('span.mk', conv.mode === 'branch' ? icon('branch') : ''), h('span.t', conv.title),
@@ -489,25 +519,38 @@ function leadItems(st, open, phone) {
     return h('div.stepcard.link', { on: { click: () => open(item.conv) }, title: '打开这个对话' },
       h('div.k', '派活 · 开新对话（CoderFleet）'),
       h('div', item.text),
-      h('div.tags', item.mode === 'branch'
-        ? [h('span.pill.branch', icon('branch'), '独立分支'), h('span.pill.ok', '完成后自动复审'), h('span.pill.wait', '合并按规矩')]
-        : [h('span.pill', icon('chat'), '普通对话'), h('span.pill.muted', '不复审'), h('span.pill.muted', '不涉及合并')], proto('标签')),
+      h('div.tags', leadModeTags(item.mode), proto('标签')),
       h('div.why', '为什么：', item.why),
       h('div.why', item.mode === 'branch' ? SEM.mergeLead : SEM.noMerge),
       conv && conv.mode === 'branch' && JOB[conv.job] ? h('div.why', '现在：', JOB[conv.job][0]) : null,
       phone ? null : h('div.muted', { style: 'font-size:12px;margin-top:2px' }, '点一下打开这个对话'));
-  });
+  }).concat(st.lead.pending ? [leadConfirmCard(st)] : []);
+}
+function leadConfirmCard(st) {
+  const { words, mode, why } = st.lead.pending;
+  const row = (k, v) => h('div.crow', h('span.ck', k), h('span', v));
+  return h('div.stepcard.confirm',
+    h('div.k', '派活前确认 · 还没派出 ', proto('现在领航直接派')),
+    h('div', { style: 'font-weight:500' }, words),
+    h('div.tags', leadModeTags(mode)),
+    row('开在', 'CoderFleet，新开一个对话'),
+    row('方式', mode === 'branch' ? SEM.branch.label + '：' + SEM.branch.explain[0] : SEM.normal.label + '：' + SEM.normal.short),
+    row('自动复审', mode === 'branch' ? '会：做完另找一个 AI 只读复看改动、跑测试' : '不会'),
+    row('合并', mode === 'branch' ? SEM.mergeLead.replace(/^合并：/, '') + '。自动复审 ≠ 自动合并' : SEM.noMerge.replace(/^不涉及合并：/, '不涉及：')),
+    row('为什么', why),
+    h('div.cacts', h('button.btn', { on: { click: () => { leadCancel(st); render(); } } }, '取消'),
+      h('button.btn.primary', { on: { click: () => { leadConfirm(st); render(); } } }, '确认派出')));
 }
 const LEAD_EXAMPLES = ['把登录页的错误提示改清楚', '看看 PR #412 有没有问题，只要结论', '直接改 README 的错别字，不用开分支'];
 
 function desktopLead(st, open) {
-  const send = text => { if (!text.trim()) return; st.lead.input = ''; leadDispatch(st, text.trim()); render(); };
+  const send = text => leadSend(st, text);
   return h('div.main',
     h('div.head', h('div.titles', h('div.title', '领航'), h('div.meta', '替你派活、跟进、按规矩收下'))),
     h('div.body', h('div', { style: 'max-width:720px;margin:0 auto' }, leadItems(st, open, false))),
     h('div.compose', h('div', { style: 'max-width:720px;margin:0 auto' },
       h('div.leadhint', SEM.leadHint, ' ', proto('提示')),
-      h('div.examples', h('span.muted', { style: 'font-size:12px;align-self:center' }, '试一句：'), LEAD_EXAMPLES.map(text => h('button', { on: { click: () => send(text) } }, text))),
+      h('div.examples', h('span.muted', { style: 'font-size:12px;align-self:center' }, '试一句：'), LEAD_EXAMPLES.map(text => h('button', { disabled: st.lead.pending ? 'disabled' : null, on: { click: () => send(text) } }, text))),
       h('div.bar', { style: 'margin-top:0' },
         h('textarea', { style: 'min-height:44px', placeholder: '跟领航说', value: st.lead.input, on: { input: e => { st.lead.input = e.target.value; } } }),
         h('button.btn.primary', { on: { click: () => send(st.lead.input) } }, '发送')))));
@@ -559,7 +602,7 @@ function desktopSchedules(st) {
 // ===== 手机 =====
 function phone() {
   const st = S.phone;
-  const go = (screen, extra = {}) => { Object.assign(st, { screen, modal: null }, extra); render(); };
+  const go = (screen, extra = {}) => { Object.assign(st, { screen, modal: null, toast: null }, extra); render(); };
   const open = id => go('chat', { convId: id });
   let appbar, body, bottom = null, sheet = null;
   const ib = (name, label, run) => h('button.ib', { title: label, 'aria-label': label, on: { click: run } }, icon(name, 'i'));
@@ -615,11 +658,11 @@ function phone() {
     }
   } else if (st.screen === 'lead') {
     appbar = [ib('back', '返回', () => go('list')), h('div.tt', '领航')];
-    const send = text => { if (!text.trim()) return; st.lead.input = ''; leadDispatch(st, text.trim()); render(); };
+    const send = text => leadSend(st, text);
     body = [leadItems(st, open, true)];
     bottom = h('div.pcompose',
       h('div.leadhint', SEM.leadHint, ' ', proto('提示')),
-      h('div.examples', LEAD_EXAMPLES.map(text => h('button', { on: { click: () => send(text) } }, text))),
+      h('div.examples', LEAD_EXAMPLES.map(text => h('button', { disabled: st.lead.pending ? 'disabled' : null, on: { click: () => send(text) } }, text))),
       h('div.box', h('textarea', { placeholder: '跟领航说', value: st.lead.input, on: { input: e => { st.lead.input = e.target.value; } } }),
         h('div.bar', h('span.sp'), h('button.send', { on: { click: () => send(st.lead.input) } }, icon('send', 'i')))));
   } else if (st.screen === 'schedules') {
@@ -642,13 +685,13 @@ function notes() {
       '点「独立分支」：说明变成「改动隔离 / 完成后自动复审 / 自动复审 ≠ 自动合并」，发送按钮变成「开独立分支并发送」。把项目换成「读书笔记（非 git）」，独立分支变灰并说原因。',
       '写一句话发出去：进入新对话，标题旁是「独立分支」和「在做」；约 5 秒后出现「自动复审」和「复审结论 通过」，状态变「复审通过 · 等你收下」，不会自己合并。可点「收下（合并）」或「丢弃」（模拟）。',
       '侧边栏点「侧边栏重复项怎么排查」：标题旁是「普通对话」，右上有「另开独立分支」。点开，写一句，点「开新对话」。被带到新对话，标题下有「从「侧边栏重复项怎么排查」另开」；点提示里的「回原对话看看」或那个链接，原对话内容和模式都没变。',
-      '侧边栏「领航」：输入框上方有派活说明。依次点三个示例：第一个派成「独立分支 · 完成后自动复审 · 合并按规矩」，第二个、第三个派成「普通对话 · 不复审」；每张卡都写了为什么和合并口径，点卡片打开那个对话。',
+      '侧边栏「领航」：点示例「把登录页的错误提示改清楚」，先出现「派活前确认 · 还没派出」卡：独立分支、会自动复审、合并按规矩（自动复审 ≠ 自动合并）；这时侧边栏没有新对话，示例按钮变灰。点「取消」：领航回「这件不派了，没有开对话」，侧边栏不变。再点同一个示例，点「确认派出」：出现派活卡，侧边栏多一条独立分支对话，点卡片能打开。再点「看看 PR #412…」「直接改 README…」，确认卡都写「普通对话 · 不会自动复审 · 不涉及合并」。',
       '侧边栏「定时」：列表每项都标了模式；「新建定时」里「每次怎么做」二选一，默认普通对话；选独立分支后才能勾「允许领航自己合并」（默认不勾）；「保存前确认」随选择变化；保存后列表里出现新项和标签。']),
     h('h2', '手机端点击验收'),
     ol(['首页右上铅笔图标「新对话」：同样两张卡，默认普通对话；选独立分支后说明展开，发送按钮变成「开分支并发送」。',
       '发出去后进入对话：标题下是「独立分支」和状态；等几秒看自动复审和「收下（合并）/ 丢弃」。',
       '返回首页，点「侧边栏重复项怎么排查」：标题下是「普通对话」，下面一条写着模式和「另开独立分支」按钮。点开底部面板，写一句，点「开新对话」；在新对话里点「← 原对话」回去，原对话没变；首页能看到两条对话。',
-      '首页指南针图标「领航」：输入框上方的派活说明和三个示例，结果同桌面端。',
+      '首页指南针图标「领航」：点示例，出现「派活前确认」卡（方式、自动复审、合并、为什么）。点「取消」，返回首页看列表没有新对话；再进领航点同一个示例，点「确认派出」，返回首页能看到新的独立分支对话。',
       '首页闹钟图标「定时」：列表标签；右上「＋」新建，二选一、合并开关（选独立分支前是灰的）、保存前确认，右上「保存」。',
       '在真手机上看：把这个文件传到手机用浏览器打开，选「手机端」，页面铺满屏幕。']),
     h('h2', '这个原型里还没实现的（标了「原型」的地方）'),
@@ -657,8 +700,9 @@ function notes() {
       h('li', '对话标题旁的模式标签、普通对话里的「另开独立分支」：都没有。注意现在桌面的「+ → 在独立分支上做」是让这个对话本身开始一件活，不是另开对话；原型提的是另开，两者要不要并存需要你定。'),
       h('li', '另开时「带上这段对话的要点」：怎么取要点没定。'),
       h('li', '手机对话里的「收下（合并）/ 丢弃」：手机现在只能在领航的卡片上收下。'),
+      h('li', '领航的「派活前确认」：现在领航判断完直接开对话，不等你确认；加上确认会改变领航自己派活的流程（比如你不在场时它还派不派），要你定。'),
       h('li', '领航输入框上方的派活说明、派活卡上的模式标签和合并口径：领航现在只在步骤里写「开新对话（项目）：…」和为什么。派活方式的判断沿用现在的规则（原型里只认几个说法做模拟）。'),
-      h('li', '定时的「每次怎么做」二选一：现在是「在独立分支上做」勾选框，行为不变，只改叫法和摆法；列表上的标签现在只有「独立分支」。')),
+      h('li', '定时的「每次怎么做」二选一：现在是「在独立分支上做」勾选框，行为不变，只改叫法和摆法。列表标签现在已有「独立分支」「独立分支 · 领航可合并」「先检查」；原型新加的是普通对话的「普通对话 · 不复审」和独立分支的「自动复审」「等你收下」。')),
     h('h2', '没改的'),
     h('ul', h('li', '默认策略：新对话默认普通对话；领航派要改文件的活默认开独立分支；定时默认不开、「允许领航自己合并」默认不勾；领航按规矩（复审通过、最多 10 个文件、400 行、不删文件）替你收下。'),
       h('li', '正式 UI、后端、定时配置、现有数据都没动；原型里没有任何真实的创建、分支、调度或网络请求。')));
