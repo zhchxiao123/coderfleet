@@ -335,6 +335,9 @@
 
       if (!current || !overview) return;
 
+      // Background operations of this backend: opened only from here (the sidebar still shows one while it runs).
+      page.append(section('后台任务', '构建或下载镜像、启动和停止容器这类要等一会儿的操作，点开看进度和日志。', [CF.activityButton()]));
+
       // Phones
       page.append(CF.mobileCard(current));
 

@@ -741,18 +741,25 @@
     CF.activity.refresh();
   };
 
-  /** Window-bar icon that opens the background operations; spins while any runs. */
+  /**
+   * The settings page's way into the background operations (its only one): a button that opens their list and
+   * says how many run. It stops following them once the page it is on has gone.
+   */
   CF.activityButton = () => {
-    const button = h('button.icon-btn.win-activity', { on: { click: () => CF.activitySheet() } });
+    const button = h('button.btn.small.activity-open', { on: { click: () => CF.activitySheet() } });
+    let shown = false;
     const draw = () => {
+      if (shown && !button.isConnected) return false;
+      shown ||= button.isConnected;
       const running = CF.activity.running();
       const old = CF.activity.unsupported();
-      const title = old ? '后台任务 · 后端版本太旧，看不到' : running.length ? '后台任务 · ' + running.length + ' 个进行中' : '后台任务';
-      button.title = title;
-      button.setAttribute('aria-label', title);
-      button.replaceChildren(running.length ? h('span.spinner') : CF.icon('clock', 16), old ? h('span.dot.waiting') : null);
+      button.title = old ? '后端版本太旧，看不到后台任务' : '';
+      button.setAttribute('aria-label', old ? '后台任务 · 后端版本太旧，看不到' : running.length ? '后台任务 · ' + running.length + ' 个进行中' : '查看后台任务');
+      button.replaceChildren(running.length ? h('span.spinner') : CF.icon('clock', 13),
+        running.length ? running.length + ' 个进行中' : '查看', old ? h('span.dot.waiting') : null);
+      return true;
     };
-    CF.activity.subscribe(draw);
+    const unsubscribe = CF.activity.subscribe(() => { if (!draw()) unsubscribe(); });
     draw();
     return button;
   };
