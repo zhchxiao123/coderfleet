@@ -8,10 +8,10 @@
 //   - 今日累计 = leadLedger / ledger：今天领航自己办的（done）、今天交给你的（asked）。你回一张卡、收起一张卡，今日累计都不变；变的只是当前待办。
 //   - 「我知道了」= leadDismiss：只把提醒收起来，卡片还没回，以后还能回；对话有新动静会再回来。它不是「办完」。
 window.LeadScenario = (() => {
-  const COLOURS = { 'ai-workspace': '#3B82F6', 'dsh-cubesandbox-verify': '#A855F7' };
+  const COLOURS = { 'ai-workspace': '#3B82F6', 'dsh-cubesandbox-verify': '#A855F7', 'reminis': '#14B8A6', 'byclaw-harness': '#F97316' };
   const colour = projectId => COLOURS[projectId] || '#64748B';
-  const KINDS = { approval: '要你批准', question: '要你回答', finished: '要你定', job: '要你定合并', failed: '这一轮失败了' };
-  const TITLES = { approval: '要做一个操作，等你批准', question: '问你', finished: '停下来等你', job: '一件活等你定', failed: '这一轮失败了' };
+  const KINDS = { approval: '要你批准', question: '要你回答', finished: '要你定', job: '要你定合并', failed: '这一轮失败了', recheck: '要你看一眼' };
+  const TITLES = { approval: '要做一个操作，等你批准', question: '问你', finished: '停下来等你', job: '一件活等你定', failed: '这一轮失败了', recheck: '要你看一眼' };
 
   /** 场景起点：和用户手机截图同一批对话；另加一张「要你批准」的卡，好看出两种卡在列表里的样子（这种卡没有「我知道了」）。 */
   function initial() {
@@ -31,12 +31,12 @@ window.LeadScenario = (() => {
           asked: 'git push --force-with-lease origin fix/e2e-flaky',
           why: '强推按固定规矩一定要问你。',
           lean: '批准：只动它自己的工作分支，不碰 main',
-          options: ['批准', '拒绝'], free: true, reminder: '', at: '21:52', state: 'open', answer: '',
+          options: ['批准', '拒绝'], free: true, reminder: 'r2', at: '21:52', state: 'open', answer: '',
         },
       ],
       watching: [
         { id: 'c1', name: '只读调研DSH Harness会话调度与扩容', projectId: 'dsh-cubesandbox-verify', status: 'waiting', note: '等你 · 确定扩容调研下一步和临时数据处理', reminder: 'r1', at: '21:46' },
-        { id: 'c3', name: '修 CI 里时好时坏的 e2e 测试', projectId: 'ai-workspace', status: 'waiting', note: '等你 · 要你批一个操作', reminder: '', at: '21:52' },
+        { id: 'c3', name: '修 CI 里时好时坏的 e2e 测试', projectId: 'ai-workspace', status: 'waiting', note: '等你 · 要你批一个操作', reminder: 'r2', at: '21:52' },
         { id: 'c2', name: 'CoderFleet 双端分支复审交互原型', projectId: 'ai-workspace', status: 'running', note: '', turn: 't2', at: '21:44' },
       ],
       // 跟着但停着的对话数（LeadView.rest）。
@@ -98,6 +98,22 @@ window.LeadScenario = (() => {
     if (at >= 0) { s.watching.splice(at, 1); s.rest += 1; }
     s.toast = '已收起提醒，事情还没办；在「已收起」里还能回它';
   }
+  /** 「模拟 8 件等你」：再来 6 件，看等的事很多时首页会不会被占满。其中一件「要你看一眼」照现在没有「我知道了」（lead.ts STANDING）。 */
+  function addMany(s) {
+    const more = [
+      ['reminis', '同步冲突提示改文案', 'question', '冲突提示用「以手机为准」还是「以最近修改为准」？', '用「以最近修改为准」', ['以最近修改为准', '以手机为准'], 'r'],
+      ['byclaw-harness', '压测脚本改并发上限', 'approval', '要删掉 /tmp/loadtest 下 12 GB 旧结果，等你批准', '批准：都是这次压测自己生成的', ['批准', '拒绝'], 'r'],
+      ['ai-workspace', '独立分支：导出 Markdown', 'job', '做完了（4 个文件，+120 −8），可以合并吗？', '复审通过、改动小，可以收下', ['收下并合并', '让它再改'], 'r'],
+      ['reminis', '图片上传失败重试', 'failed', '这一轮失败了：测试环境连不上 MinIO', '先让它重试一次', ['让它重试', '我去看'], 'r'],
+      ['dsh-cubesandbox-verify', '新开的对话：沙箱冷启动计时', 'recheck', '开这个对话时出了点问题，要你看一眼它在不在', '', ['我去看'], ''],
+      ['byclaw-harness', '整理 TTFT 报告', 'finished', '报告写完了，要不要发到工作报告站？', '先给你看，确认后再发', ['先给我看', '直接发'], 'r'],
+    ];
+    more.forEach(([projectId, conversation, kind, title, lean, options, reminder], i) => {
+      const id = 'm' + (i + 1), conversationId = 'mc' + (i + 1), at = '22:0' + i;
+      s.cards.push({ id, kind, projectId, conversationId, conversation, title, asked: title, why: '这件要你来定。', lean, options, free: kind !== 'recheck', reminder: reminder && reminder + id, at, state: 'open', answer: '' });
+      s.watching.push({ id: conversationId, name: conversation, projectId, status: 'waiting', note: '等你 · ' + KINDS[kind], reminder: reminder && reminder + id, at });
+    });
+  }
   /** 跟领航说一句：出现在记录末尾，领航（原型里是写好的）回一句。 */
   function say(s, text) {
     const at = now();
@@ -116,5 +132,5 @@ window.LeadScenario = (() => {
     if (card) return dismiss(s, card.id);
   }
 
-  return { initial, colour, KINDS, TITLES, waitingCards, dismissedCards, running, followSum, followed, waitingConversations, waitingAsks, projects, answer, dismiss, dismissRow, stop, say };
+  return { initial, colour, KINDS, TITLES, waitingCards, dismissedCards, running, followSum, followed, waitingConversations, waitingAsks, projects, answer, dismiss, dismissRow, stop, say, addMany };
 })();

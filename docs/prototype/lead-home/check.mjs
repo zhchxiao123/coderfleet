@@ -33,7 +33,7 @@ async function walk(page, url, side) {
   await reset();
   const box = async id => (await page.locator(`[data-testid="${id}"]`).boundingBox()).y;
   expect(await box('todo') < await box('follow') && await box('follow') < await box('history'), tag + '首屏顺序：等你处理 → 正在跟 → 记录');
-  expect(await count(page, 'todo-row') === 2, tag + '等你处理一件一张卡，2 件都在');
+  expect(await count(page, 'todo-row') === 1 && await count(page, 'todo-mini') === 1, tag + '等你处理：第一件整张卡，第二件一行');
   const first = await text(page, 'todo-row');
   expect(first.includes('确定扩容调研下一步和临时数据处理') && first.includes('建议'), tag + '卡上写出要定的事和领航的建议');
   expect(await count(page, 'known') === 0, tag + '首页上没有「我知道了」（只在完整卡片里，次要）');
@@ -79,6 +79,28 @@ async function walk(page, url, side) {
   await close(page, side);
   expect(await text(page, 'follow-sum') === '2 个在跑 · 1 件等你', tag + '从「已收起」回了之后，对话接着跑');
   expect(await count(page, 'shelved') === 0, tag + '回了之后「已收起」清空');
+
+  // 批准卡照现在一样有「我知道了」（lead.ts 里只有 recheck / project / schedule 没有）。
+  await reset();
+  await click('todo-mini');
+  expect((await text(page, 'card')).includes('要强推') && await count(page, 'known') === 1, tag + '要你批准的卡也能「我知道了」');
+  await close(page, side);
+
+  // 等的事很多：首页只多一行「还有 N 件」，正在跟和和领航的对话仍在首屏。
+  await reset();
+  await click('many');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const height = page.viewportSize().height;
+  expect(await text(page, 'todo-count') === '8', tag + '模拟 8 件等你');
+  expect(await count(page, 'todo-row') === 1 && await count(page, 'todo-mini') === 2, tag + '8 件时仍是一张卡 + 两行');
+  expect((await text(page, 'todo-more')).includes('还有 5 件'), tag + '其余收成「还有 5 件」');
+  expect(await box('follow') - await box('todo') < height * 0.5, tag + '等你处理最多占半屏');
+  const msg = await page.locator('[data-testid="lead-msg"]').boundingBox();
+  expect(msg.y > 0 && msg.y < height - 160, tag + '和领航的对话仍在首屏');
+  await page.screenshot({ path: join(shots, side + '-after-many.png') });
+  await click('todo-more');
+  expect(await count(page, 'card') === 1, tag + '「还有 N 件」打开全部');
+  await close(page, side);
 
   // 跟领航说一句：问和答都出现在记录末尾。
   await reset();

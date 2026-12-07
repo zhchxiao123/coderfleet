@@ -49,6 +49,13 @@
   .ob { height: 32px; padding: 0 13px; border-radius: 16px; border: 1px solid var(--line); color: var(--text); font-size: 13.5px; }
   .tb { height: 32px; padding: 0 6px; color: var(--text2); font-size: 13.5px; }
   .todo-card .acts .tb.end { margin-left: auto; }
+  .minis { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; margin: -2px 0 8px; overflow: hidden; }
+  .todo-mini { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 10px 12px; font-size: 13.5px; color: var(--text2); }
+  .todo-mini + .todo-mini { border-top: 1px solid var(--line); }
+  .todo-mini .q { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .todo-mini .q b { color: var(--text); font-weight: 600; }
+  .todo-mini .k { color: var(--amber); font-size: 12px; flex: none; }
+  .todo-mini.rest { justify-content: center; color: var(--amber); font-weight: 600; font-size: 13px; }
   .shelved { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; padding: 4px 2px 10px; color: var(--text3); font-size: 12.5px; }
   .shelved b { color: var(--text2); font-weight: 600; }
   .clear { padding: 4px 2px 10px; color: var(--text3); font-size: 13px; }
@@ -159,11 +166,11 @@
 <div class="phone" id="phone"></div>
 <aside class="notes">
   <h1>领航首页 · 手机改后 v2</h1>
-  <div class="ctl"><button id="reset" data-testid="reset">重来</button><a href="index.html">返回总览</a><a href="desktop.html">桌面对照</a></div>
+  <div class="ctl"><button id="reset" data-testid="reset">重来</button><button id="many" data-testid="many">模拟 8 件等你</button><a href="index.html">返回总览</a><a href="desktop.html">桌面对照</a></div>
   <h2 class="new">改了哪里</h2>
   <ul>
-    <li>最上面是「等你处理」：一件一张卡，写出要定的事和领航的建议，建议的回法一按就回；「其他回法」打开和现在一样的面板。</li>
-    <li>「我知道了」只在面板里，放在虚线下面，写明「只收起提醒，不算办完」；收起的留一行「已收起 N 件，还没处理」。</li>
+    <li>最上面是「等你处理」：第一件整张卡，写出要定的事和领航的建议，「按建议办」一按就回；后面最多两件一行，再多收成「还有 N 件」，等的事再多也只占这么高。「其他回法」和「全部」打开和现在一样的面板。</li>
+    <li>「我知道了」只在面板里，放在虚线下面，写明「只收起提醒，不算办完」；收起的留一行「已收起 N 件，还没处理」。哪些卡有这个按钮照现在。</li>
     <li>「正在跟的对话」从大卡片缩成一行状态，点开才是原来的列表和项目筛选。</li>
     <li>下面还是和领航的对话：今天早些的收在「今日累计」分隔线后面，点开就展开；最新的往来和回过的卡留在输入框上方。</li>
   </ul>
@@ -187,8 +194,8 @@ if (params.get('sheet')) ui.sheet = params.get('sheet');
 const esc = text => String(text).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const dot = projectId => `<span class="dot" style="background:${S.colour(projectId)}"></span>`;
 const ICON = { approval: '⛨', finished: '?', question: '?', job: '⑂', failed: '!' };
-/** 首页最多直接摆几件，其余在面板里。 */
-const SHOWN = 2;
+/** 第一件之外，首页最多再摆几件一行的；其余收成「还有 N 件」。 */
+const MINI = 2;
 
 function bar() {
   const n = S.waitingConversations(s);
@@ -202,20 +209,28 @@ function bar() {
   </div>`;
 }
 
+/** 卡上能直接按的回法：批准卡「批准 / 拒绝」；有建议的「按建议办」（把整条建议回过去，问了几件事就一起答了）；要你看一眼的只有「我去看」。 */
+function quick(c, cls = 'fb', second = 'ob') {
+  if (c.kind === 'recheck') return `<button class="${cls}" data-act="look" data-id="${c.id}">我去看</button>`;
+  if (c.kind === 'approval') return `<button class="${cls}" data-act="answer" data-id="${c.id}" data-answer="${esc(c.options[0])}" data-testid="quick-answer">${esc(c.options[0])}</button><button class="${second}" data-act="answer" data-id="${c.id}" data-answer="${esc(c.options[1])}">${esc(c.options[1])}</button>`;
+  const answer = c.lean || c.options[0];
+  return `<button class="${cls}" data-act="answer" data-id="${c.id}" data-answer="${esc(answer)}" data-testid="quick-answer">${c.lean ? '按建议办' : esc(c.options[0])}</button>`;
+}
+
 function todo() {
   const list = S.waitingCards(s), shelved = S.dismissedCards(s);
+  // 等的事再多，首页也只占这么多：第一件整张卡，接着最多 MINI 件一行，其余收成「还有 N 件」。
+  const [head, ...rest] = list, minis = rest.slice(0, MINI), more = rest.length - minis.length;
   const card = c => `<div class="todo-card" data-testid="todo-row">
       <div class="who">${dot(c.projectId)}<span class="n">${esc(c.conversation)}</span><span class="k">${S.KINDS[c.kind]}</span><span class="t">${c.at}</span></div>
       <div class="q">${esc(c.title)}</div>
-      ${c.kind === 'approval' ? `<div class="lean"><code>${esc(c.asked)}</code></div>` : ''}
-      <div class="lean"><b>建议</b>${esc(c.lean)}</div>
-      <div class="acts">
-        <button class="fb" data-act="answer" data-id="${c.id}" data-answer="${esc(c.options[0])}" data-testid="quick-answer">${esc(c.options[0])}</button>
-        ${c.kind === 'approval' ? `<button class="ob" data-act="answer" data-id="${c.id}" data-answer="${esc(c.options[1])}">${esc(c.options[1])}</button>` : ''}
-        <button class="tb end" data-act="sheet" data-id="${c.id}" data-testid="todo-open">其他回法 ›</button>
-      </div></div>`;
+      ${c.kind === 'approval' && c.asked !== c.title ? `<div class="lean"><code>${esc(c.asked)}</code></div>` : ''}
+      ${c.lean ? `<div class="lean"><b>建议</b>${esc(c.lean)}</div>` : ''}
+      <div class="acts">${quick(c)}<button class="tb end" data-act="sheet" data-id="${c.id}" data-testid="todo-open">其他回法 ›</button></div></div>`;
+  const mini = c => `<button class="todo-mini" data-act="sheet" data-id="${c.id}" data-testid="todo-mini">${dot(c.projectId)}<span class="q"><b>${esc(c.conversation)}</b>：${esc(c.title)}</span><span class="k">${S.KINDS[c.kind]}</span></button>`;
   return `<section data-testid="todo">
-    ${list.length ? `<div class="label">等你处理 <span data-testid="todo-count">${list.length}</span>${list.length > SHOWN ? `<button class="more" data-act="sheet">还有 ${list.length - SHOWN} 件 ›</button>` : ''}</div>${list.slice(0, SHOWN).map(card).join('')}`
+    ${list.length ? `<div class="label">等你处理 <span data-testid="todo-count">${list.length}</span>${list.length > 1 ? `<button class="more" data-act="sheet" data-testid="todo-all">全部 ›</button>` : ''}</div>
+      ${card(head)}${minis.length ? `<div class="minis">${minis.map(mini).join('')}${more > 0 ? `<button class="todo-mini rest" data-act="sheet" data-id="${rest[MINI].id}" data-testid="todo-more">还有 ${more} 件等你 · 全部看 ›</button>` : ''}</div>` : ''}`
       : `<div class="clear" data-testid="todo-empty">✓ 现在没有要你定的事</div>`}
     ${shelved.length ? `<button class="shelved" data-testid="shelved" data-act="sheet" data-id="${shelved[0].id}"><b>已收起 ${shelved.length} 件</b>，还没处理 · 点开还能回它 ›</button>` : ''}
   </section>`;
@@ -355,6 +370,8 @@ document.getElementById('phone').addEventListener('click', event => {
   }
   render();
 });
+document.getElementById('many').addEventListener('click', () => { if (S.waitingCards(s).length < 8) S.addMany(s); render(); });
+if (params.get('many')) S.addMany(s);
 document.getElementById('reset').addEventListener('click', () => { s = S.initial(); Object.assign(ui, { follow: false, history: false, only: '', sheet: null, replyTo: '', text: '' }); ui.folds.clear(); render(); });
 render();
 </script>

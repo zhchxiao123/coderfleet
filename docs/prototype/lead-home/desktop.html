@@ -10,7 +10,6 @@
   /* 原型新增的几样，只组合现有的颜色变量和尺寸，不新增配色。 */
   .lead-chat .lead-watch-host { display: grid; gap: 0; }
   .lead-watch + .lead-watch { padding-top: 8px; }
-  .lead-todo-shelved b { color: var(--text-2); font-weight: 600; }
   [data-testid="history"] .start { border-left: 3px solid #3b82f6; background: var(--fill); border-radius: 4px 12px 12px 4px; padding: 8px 12px; font-size: 13.5px; }
   [data-testid="history"] .start b { display: flex; align-items: center; gap: 6px; }
   [data-testid="history"] .start p { margin: 4px 0 0; color: var(--text-2); line-height: 1.55; }
@@ -31,6 +30,9 @@
   .lead-todo-card .lean { grid-column: 1; color: var(--text-2); font-size: 13px; }
   .lead-todo-card .lean b { color: var(--accent); font-weight: 600; margin-right: 6px; }
   .lead-todo-card .acts { grid-column: 2; grid-row: 1 / span 4; display: flex; align-items: center; gap: 6px; }
+  .lead-todo-minis { display: grid; padding: 4px; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+  .lead-todo-minis .lead-dq-row.rest { justify-content: center; color: var(--amber); font-weight: 600; }
+  .lead-todo-shelved { display: flex; align-items: center; gap: 6px; border: 0; background: none; padding: 0 2px; color: var(--text-3); font-size: 12.5px; text-align: left; }
   .lead-todo-shelved b { color: var(--text-2); font-weight: 600; }
   .lead-todo-empty { color: var(--text-3); font-size: 13px; }
   .lead-divider { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: none; padding: 0; margin: 4px 0; }
@@ -60,7 +62,7 @@
     <aside class="lead-drawer" id="drawer" hidden role="dialog" aria-label="卡片详情" tabindex="-1"></aside>
   </div></div></div></main></div>
 </div>
-<div class="proto-ctl"><button id="reset" data-testid="reset">重来</button><a href="index.html">总览</a><a href="mobile.html">手机版</a></div>
+<div class="proto-ctl"><button id="reset" data-testid="reset">重来</button><button id="many" data-testid="many">模拟 8 件</button><a href="index.html">总览</a><a href="mobile.html">手机版</a></div>
 <script src="scenario.js"></script>
 <script>
 'use strict';
@@ -93,19 +95,28 @@ function sidebar() {
   return section('waiting', '等你回', waiting) + section('running', '在跑', run) + section('today', '今天', rest);
 }
 
+/** 卡上能直接按的回法，和手机同一套：批准卡「批准 / 拒绝」；有建议的「按建议办」；要你看一眼的只有「我去看」。 */
+function quick(c) {
+  if (c.kind === 'recheck') return `<button class="btn small primary" data-act="look" data-id="${c.id}">我去看</button>`;
+  if (c.kind === 'approval') return `<button class="btn small primary" data-act="answer" data-id="${c.id}" data-answer="${esc(c.options[0])}" data-testid="quick-answer">${esc(c.options[0])}</button><button class="btn small" data-act="answer" data-id="${c.id}" data-answer="${esc(c.options[1])}">${esc(c.options[1])}</button>`;
+  return `<button class="btn small primary" data-act="answer" data-id="${c.id}" data-answer="${esc(c.lean || c.options[0])}" data-testid="quick-answer">${c.lean ? '按建议办' : esc(c.options[0])}</button>`;
+}
+/** 第一件之外，最多再摆几件一行的；其余收成「还有 N 件」（等的事再多，也不把中间一栏占满）。 */
+const MINI = 2;
+
 function todo() {
   const list = S.waitingCards(s), shelved = S.dismissedCards(s);
+  const [head, ...rest] = list, minis = rest.slice(0, MINI), more = rest.length - minis.length;
   const card = c => `<div class="lead-todo-card" data-testid="todo-row">
       <div class="who">${pd(c.projectId)}<span class="n">${esc(c.conversation)}</span><span class="lead-wait-tag">${S.KINDS[c.kind]}</span><span class="when">${c.at}</span></div>
-      <div class="q">${esc(c.title)}</div>${c.kind === 'approval' ? `<div class="lean"><code>${esc(c.asked)}</code></div>` : ''}
-      <div class="lean"><b>建议</b>${esc(c.lean)}</div>
-      <div class="acts">
-        <button class="btn small primary" data-act="answer" data-id="${c.id}" data-answer="${esc(c.options[0])}" data-testid="quick-answer">${esc(c.options[0])}</button>
-        ${c.kind === 'approval' ? `<button class="btn small" data-act="answer" data-id="${c.id}" data-answer="${esc(c.options[1])}">${esc(c.options[1])}</button>` : ''}
-        <button class="btn ghost small" data-act="drawer" data-id="${c.id}" data-testid="todo-open">其他回法 ›</button>
-      </div></div>`;
+      <div class="q">${esc(c.title)}</div>${c.kind === 'approval' && c.asked !== c.title ? `<div class="lean"><code>${esc(c.asked)}</code></div>` : ''}
+      ${c.lean ? `<div class="lean"><b>建议</b>${esc(c.lean)}</div>` : ''}
+      <div class="acts">${quick(c)}<button class="btn ghost small" data-act="drawer" data-id="${c.id}" data-testid="todo-open">其他回法 ›</button></div></div>`;
+  // 一行的：和抽屉里的队列行（.lead-dq-row）同一个样子。
+  const mini = c => `<button class="lead-dq-row" data-act="drawer" data-id="${c.id}" data-testid="todo-mini">${pd(c.projectId)}<span class="q"><b>${esc(c.conversation)}</b>：${esc(c.title)}</span><span class="kind">${S.KINDS[c.kind]}</span><span class="when">${c.at}</span></button>`;
   return `<div class="lead-todo-list" data-testid="todo">
-    ${list.length ? `<div class="lead-todo-label">等你处理 <span data-testid="todo-count">${list.length}</span></div>${list.map(card).join('')}`
+    ${list.length ? `<div class="lead-todo-label">等你处理 <span data-testid="todo-count">${list.length}</span>${list.length > 1 ? `<button class="more" data-act="drawer" data-testid="todo-all">全部 ›</button>` : ''}</div>${card(head)}
+      ${minis.length ? `<div class="lead-todo-minis">${minis.map(mini).join('')}${more > 0 ? `<button class="lead-dq-row rest" data-act="drawer" data-id="${rest[MINI].id}" data-testid="todo-more">还有 ${more} 件等你 · 全部看 ›</button>` : ''}</div>` : ''}`
       : `<div class="lead-todo-empty" data-testid="todo-empty">✓ 现在没有要你定的事</div>`}
     ${shelved.length ? `<button class="lead-todo-shelved" data-act="drawer" data-id="${shelved[0].id}" data-testid="shelved"><b>已收起 ${shelved.length} 件</b>，还没处理 · 点开还能回它 ›</button>` : ''}
   </div>`;
@@ -244,6 +255,8 @@ document.addEventListener('click', event => {
   render();
 });
 document.addEventListener('keydown', event => { if (event.key === 'Escape' && ui.drawer) { ui.drawer = null; render(); } });
+document.getElementById('many').addEventListener('click', () => { if (S.waitingCards(s).length < 8) S.addMany(s); render(); });
+if (params.get('many')) S.addMany(s);
 document.getElementById('reset').addEventListener('click', () => { s = S.initial(); Object.assign(ui, { follow: false, history: false, only: '', drawer: null, toast: '', replyTo: '', text: '' }); ui.folds.clear(); render(); });
 render();
 </script>
