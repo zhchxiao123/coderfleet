@@ -184,6 +184,10 @@ class ConversationFeed extends Feed {
   List<Project> projects = [];
   bool loaded = false;
   DateTime _projectsAt = DateTime.fromMillisecondsSinceEpoch(0);
+  /// 检查新版本: what the backend last said (it asks the release list itself, every few hours), and the notices closed here.
+  Updates? updates;
+  DateTime _updatesAt = DateTime.fromMillisecondsSinceEpoch(0);
+  final Set<String> closedNotices = {};
   int _limit = page;
   /// Conversations on the backend; [conversations] holds the most recent of them.
   int total = 0;
@@ -216,6 +220,13 @@ class ConversationFeed extends Feed {
       projects = await client.projects();
       setWorkspaceZone(await client.timeZone());
       _projectsAt = currentTime();
+      if (loaded) notifyListeners();
+    }
+    if (currentTime().difference(_updatesAt) > const Duration(minutes: 10)) {
+      _updatesAt = currentTime();
+      // Not what the list waits for: a backend that cannot say leaves the last answer as it was.
+      // …and is asked again in a minute.
+      try { updates = await client.updates(); } on BackendError { _updatesAt = currentTime().subtract(const Duration(minutes: 9)); }
       if (loaded) notifyListeners();
     }
     final limit = _limit;
@@ -253,6 +264,12 @@ class ConversationFeed extends Feed {
     }
     addListener(settled);
     return done.future.timeout(const Duration(seconds: 15), onTimeout: () => removeListener(settled));
+  }
+
+  /// Closes a notice about versions for this run of the App; a later one (another version) shows again.
+  void closeNotice(String key) {
+    closedNotices.add(key);
+    notifyListeners();
   }
 
   Future<void> refreshProjects() async {

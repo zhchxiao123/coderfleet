@@ -153,7 +153,7 @@ export async function until(operation, matches, label, attempts = 200) {
  * A temporary workspace, project directory, fake binaries and a running
  * service. `bins` maps executable names to script sources.
  */
-export async function environment({ accounts = '', projects = (project) => '', bins = {}, containers = {}, network = 'relay-net' } = {}) {
+export async function environment({ accounts = '', projects = (project) => '', bins = {}, containers = {}, network = 'relay-net', releases = 'off', ownTurnMs = 0 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'coderfleet-node-test-'));
   const workspace = join(root, 'workspace');
   const project = join(root, 'project');
@@ -170,7 +170,9 @@ export async function environment({ accounts = '', projects = (project) => '', b
     await writeFile(join(bin, name), source);
     await chmod(join(bin, name), 0o755);
   }
-  Object.assign(process.env, { FAKE_STATE: root, FAKE_BIN: bin, FAKE_PROJECT: project, FAKE_NETWORK: network });
+  // No test asks the real release list; one that tests 检查新版本 names its own (options.releases).
+  // 领航 takes up a finished turn the user sent at once, unless a test says how long it is theirs alone (options.ownTurnMs).
+  Object.assign(process.env, { FAKE_STATE: root, FAKE_BIN: bin, FAKE_PROJECT: project, FAKE_NETWORK: network, CODERFLEET_RELEASES_URL: releases, CODERFLEET_LEAD_OWN_TURN_MS: String(ownTurnMs) });
   const token = 'synthetic-node-test-token-0000000';
   const config = join(root, 'config.json');
   const servicePort = await port();

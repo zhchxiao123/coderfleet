@@ -109,7 +109,7 @@
     return CF.job.reviewLine(tool.review, () => CF.sheet({ title: '复审回复', subtitle: tool.detail || undefined, wide: true }, () => {
       const holder = h('div.review-report', h('div.empty-note', '正在读取…'));
       toolDetail(turn, tool).then(data => holder.replaceChildren(data.review?.report
-        ? answerContent(turn.projectId, data.review.report, { task: turn.task }) : h('div.empty-note', '这次复审的回复没有记录下来。')))
+        ? answerContent(turn.projectId, data.review.report) : h('div.empty-note', '这次复审的回复没有记录下来。')))
         .catch(error => holder.replaceChildren(h('div.empty-note', '读取失败：' + (error?.message || error))));
       return holder;
     }));
@@ -274,7 +274,7 @@
       let stream = streams?.get(key);
       if (!stream && live && streams) {
         stream = CF.stream.create({
-          render: text => answerContent(turn.projectId, text, { task: turn.task }), text: block.text, revealed: !current.written.has(turn.id),
+          render: text => answerContent(turn.projectId, text), text: block.text, revealed: !current.written.has(turn.id),
           onDraw: () => current.keepUp?.(),
           onSettled: () => { const now = current.turns.find(item => item.id === turn.id); if (session === current && now && !isActive(now)) current.rerender(turn.id); },
         });
@@ -288,8 +288,8 @@
       }
       const state = translations.get(key);
       nodes.push(state?.showing && state.text !== undefined
-        ? h('div.assistant.translated', answerContent(turn.projectId, state.text, { task: turn.task }))
-        : h('div.assistant', { dataset: { block: String(index) } }, answerContent(turn.projectId, block.text, { task: turn.task })));
+        ? h('div.assistant.translated', answerContent(turn.projectId, state.text))
+        : h('div.assistant', { dataset: { block: String(index) } }, answerContent(turn.projectId, block.text)));
     });
     flush();
     // A right-click on the answer's words offers all of them (as the copy button under it does); the user's messages have their own.
@@ -321,12 +321,11 @@
 
   /**
    * Answer Markdown with the agent's file markers, <!-- CF_SEND: path --> (as in
-   * the Python Web UI), shown as file cards to open or save. `options` go to CF.markdown
-   * (`task`: the task the turn's branch work is held to).
+   * the Python Web UI), shown as file cards to open or save.
    */
   const SEND_MARKER = /<!--\s*CF_SEND:\s*([^>]+?)\s*-->/g;
-  function answerContent(projectId, text, options = {}) {
-    if (!text.includes('CF_SEND')) return CF.markdown(text, options);
+  function answerContent(projectId, text) {
+    if (!text.includes('CF_SEND')) return CF.markdown(text);
     // A marker quoted in code (`<!-- CF_SEND: … -->`) is text, not a file.
     const code = [...text.matchAll(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g)].map(match => [match.index, match.index + match[0].length]);
     const quoted = index => code.some(([start, end]) => index >= start && index < end);
@@ -335,11 +334,11 @@
     for (const match of text.matchAll(SEND_MARKER)) {
       if (quoted(match.index)) continue;
       const before = text.slice(last, match.index);
-      if (before.trim()) parts.push(CF.markdown(before, options));
+      if (before.trim()) parts.push(CF.markdown(before));
       parts.push(CF.files.card(projectId, match[1]));
       last = match.index + match[0].length;
     }
-    if (text.slice(last).trim()) parts.push(CF.markdown(text.slice(last), options));
+    if (text.slice(last).trim()) parts.push(CF.markdown(text.slice(last)));
     return h('div', parts);
   }
 
@@ -475,7 +474,7 @@
   /** Everything a turn's node depends on except how much text has arrived. */
   const shape = turn => [turn.status, turn.permission?.id || '', turn.error || '', JSON.stringify(turn.lead ?? ''), watched(turn) ? 1 : 0, (turn.blocks || []).length,
     textBlocks(turn).map(([index]) => translations.get(turn.id + ':' + index)?.showing ? 1 : 0).join(''), translateReady.get(CF.state.backendId) ? 1 : 0,
-    JSON.stringify(translating.get(turn.id) ?? null), turn.task ? turn.task.id + turn.task.title : '',
+    JSON.stringify(translating.get(turn.id) ?? null),
     turn.tools.map(tool => tool.id + tool.status + (tool.detail || '')).join(',')].join('|');
   const signature = turn => shape(turn) + '|' + turn.answer.length;
 
@@ -611,6 +610,7 @@
           if (item.account !== accountName()) {
             pickedAccount = item.account;
             await loadModels(projectId, item.account, modelSelect);
+            loadJobSupport();
           }
           modelSelect.value = item.model;
           pickedModel = item.model;
@@ -631,12 +631,14 @@
       // Files: picked, pasted or dropped; uploaded into the project right away.
       const attach = CF.attachments({ projectId, upload: (name, file) => CF.transport.upload(CF.state.backendId, projectId, name, file),
         alive: () => session === current, onChange: () => updateComposer() });
-      // One "+" holds the attachment and the auto switch, so the bar stays short. The switch, when
-      // on, shows in the bar as a chip; a click there turns it off.
-      const attachButton = h('button.composer-icon', { title: '附件、自动模式', 'aria-label': '附件、自动模式', on: { click: () => CF.menu(attachButton, [
+      // One "+" holds the attachment and the two switches, so the bar stays short. A switch that is
+      // on shows in the bar as a chip; a click there turns it off.
+      const attachButton = h('button.composer-icon', { title: '附件、自动模式、在独立分支上做', 'aria-label': '附件、自动模式、在独立分支上做', on: { click: () => CF.menu(attachButton, [
         { icon: 'clip', label: '添加附件', hint: '图片、PDF 或任意文件，也可以粘贴或拖进来', run: attach.pick },
-        autoOffered() ? '-' : null,
+        autoOffered() || jobOffered ? '-' : null,
         autoOffered() ? { icon: 'bolt', label: '自动模式', hint: '工具直接执行，不再逐个确认', checked: autoOn(), run: toggleAuto } : null,
+        jobOffered ? { icon: 'check', label: '在独立分支上做', checked: jobWanted,
+          hint: jobSupport.supported ? '在独立分支上做，做完另找一个 AI 复审，再由你（或领航）收下或丢弃' : '用不了' + (jobSupport.reason ? '：' + jobSupport.reason : ''), run: toggleJob } : null,
       ], { alignStart: true }) } }, CF.icon('plus', 16));
       // Auto mode: tools run without asking (Python `auto`), remembered per project.
       const autoKey = 'cf.auto:' + CF.state.backendId + ':' + projectId;
@@ -707,13 +709,44 @@
       const setAuto = on => { autoButton.setAttribute('aria-pressed', String(on)); autoButton.classList.toggle('on', on); renderSwitches(); };
       let savedAuto = '';
       try { savedAuto = localStorage.getItem(autoKey) || ''; } catch { /* storage unavailable */ }
-      // A conversation that already has an open job (see job.js) sends its messages to it: the auto
-      // switch is not offered then. New branch work starts from the task board's 派发.
+      // 在独立分支上做: a message can start a job, in a new conversation or one already going. From
+      // then on the work happens in its own branch and directory until its changes are accepted
+      // or discarded (see job.js); after that the conversation goes on, and can start another.
+      let jobWanted = false;
       const jobIsOpen = () => Boolean(current.job) && !CF.job.closed(current.job);
-      let jobOpen = ['working', 'waiting', 'review'].includes(conversation?.job);
-      const autoOffered = () => !jobOpen;
-      const renderSwitches = () => { autoButton.hidden = !(autoOffered() && autoOn()); };
+      const setJobWanted = on => {
+        jobWanted = on;
+        jobToggle.setAttribute('aria-pressed', String(on));
+        jobToggle.classList.toggle('on', on);
+        renderSwitches();
+      };
+      // While a job is open its messages go to it: neither switch is offered then.
+      let jobOffered = !['working', 'waiting', 'review'].includes(conversation?.job);
+      let jobSupport = { supported: false, reason: '' };
+      const autoOffered = () => jobOffered && !jobWanted;
+      const toggleJob = () => {
+        if (!jobWanted && !jobSupport.supported) { CF.toast('在独立分支上做用不了' + (jobSupport.reason ? '：' + jobSupport.reason : ''), { error: true }); return; }
+        setJobWanted(!jobWanted);
+        if (jobWanted) CF.toast('在独立分支上做，做完另找一个 AI 复审，再由你（或领航）收下或丢弃');
+      };
+      const jobToggle = h('button.auto-toggle.job-toggle', {
+        title: '在独立分支上做，做完另找一个 AI 复审，再由你（或领航）收下或丢弃（合并）。点一下关闭。',
+        on: { click: toggleJob },
+      }, CF.icon('check', 13), h('span', '在独立分支上做'), CF.icon('x', 11));
+      const renderSwitches = () => {
+        autoButton.hidden = !(autoOffered() && autoOn());
+        jobToggle.hidden = !(jobOffered && jobWanted);
+      };
       setAuto(Boolean(savedAuto));
+      const loadJobSupport = () => {
+        if (!projectId) return;
+        const asked = accountName();
+        CF.get('projects/' + encodeURIComponent(projectId) + '/job-support' + (several() ? '?account=' + encodeURIComponent(asked) : '')).then(support => {
+          if (asked !== accountName()) return;
+          jobSupport = { supported: Boolean(support.supported), reason: support.reason || '' };
+          if (!jobSupport.supported && jobWanted) setJobWanted(false);
+        }).catch(() => { jobSupport = { supported: false, reason: '' }; if (jobWanted) setJobWanted(false); });
+      };
       const followHost = h('div.follow-ups');
       // Only a new conversation can still change its project.
       const chip = conversation ? null : projectChip(projectId);
@@ -726,6 +759,7 @@
         reveal: conversation ? view.turnId || '' : '' };
       if (projectId) { try { localStorage.setItem(lastKey(), projectId); } catch { /* storage unavailable */ } }
       const current = session;
+      loadJobSupport();
       textarea.value = drafts.get(key) || '';
 
       const autosize = () => { textarea.style.height = 'auto'; textarea.style.height = Math.min(textarea.scrollHeight, 240) + 'px'; };
@@ -773,7 +807,7 @@
         const record = CF.findConversation(current.conversationId);
         followButton.hidden = !(record && CF.state.lead?.enabled && CF.state.lead.configured);
         followButton.classList.toggle('on', Boolean(record?.lead));
-        followButton.title = record?.lead ? '这个对话停下来等人的时候，先由领航来定。点一下改成我自己来' : '这个对话只找你。点一下交给领航来跟';
+        followButton.title = record?.lead ? '这个对话停下来等人的时候，先由领航来定。你自己在这儿聊的时候它不插手，你有一阵没回它才接。点一下改成我自己来' : '这个对话只找你。点一下交给领航来跟';
         followButton.replaceChildren(CF.icon('lead', 13), record?.lead ? '领航在跟' : '我自己来');
         // `account` empty: the project no longer holds the account this conversation used.
         // (A backend from before projects held several accounts does not say; there the types are compared.)
@@ -1085,7 +1119,9 @@
             chip?.remove();
           }
           const result = await CF.api('POST', 'conversations/' + current.conversationId + '/turns',
-            { prompt, images, model: modelSelect.value, ...(effort() ? { effort: effort() } : {}), auto: autoOn() });
+            { prompt, images, model: modelSelect.value, ...(effort() ? { effort: effort() } : {}), auto: autoOn(),
+              ...(jobWanted ? { job: true } : {}) });
+          if (jobWanted) { jobOffered = false; setJobWanted(false); }
           try { localStorage.setItem(modelKey(), modelSelect.value); if (!effortSelect.hidden) localStorage.setItem(effortKey(), effortSelect.value); } catch { /* storage unavailable */ }
           if (result?.delivered === 'queued') CF.toast('已排队，这一轮结束后自动发出');
           textarea.value = '';
@@ -1168,30 +1204,24 @@
       sendButton.addEventListener('click', () => void (sendButton.classList.contains('stop') ? stop() : send()));
 
       const more = h('button.btn.ghost.icon', { title: '更多', on: { click: () => CF.menu(more, [
+        // The third column's tabs (terminal.js): the project's files and its shell.
+        ...(projectId ? [
+          { label: '文件', icon: 'folder', checked: CF.dock.filesShown(), run: () => CF.dock.toggleFiles() },
+          { label: '终端', icon: 'terminal', hint: 'Ctrl+`', checked: CF.dock.terminalShown(projectId), run: () => CF.dock.toggle(projectId) },
+          '-',
+        ] : []),
         ...(CF.findConversation(current.conversationId) ? [...CF.conversationMenu(CF.findConversation(current.conversationId)).filter(item => item !== '-'), '-'] : []),
         current.conversationId ? { label: '重新生成标题', icon: 'spark', run: async () => {
           try { await CF.api('POST', 'conversations/' + current.conversationId + '/title'); CF.toast('正在生成标题…'); }
           catch (error) { CF.fail(error); }
         } } : null,
-        { label: '打开项目终端', icon: 'terminal', run: () => CF.projects.terminal(projectId) },
         { label: '查看项目', icon: 'folder', run: () => CF.app.go({ name: 'projects' }) },
       ].filter(Boolean)) } }, CF.icon('more', 16));
 
-      // The project's files on the right, like the Python Web UI; stays open across conversations.
-      let filesPanel = null;
       const chatRow = h('div.chat-row');
-      const filesButton = h('button.btn.ghost.small.files-toggle', { title: '浏览项目文件', on: { click: () => toggleFiles() } }, CF.icon('folder', 14), '文件');
-      const toggleFiles = (show = !filesPanel) => {
-        try { localStorage.setItem('cf.filesOpen', show ? '1' : ''); } catch { /* storage unavailable */ }
-        filesPanel?.remove();
-        filesPanel = show && projectId ? CF.files.panel(projectId, () => toggleFiles(false)) : null;
-        if (filesPanel) chatRow.append(filesPanel);
-        filesButton.classList.toggle('on', Boolean(filesPanel));
-        filesButton.setAttribute('aria-pressed', String(Boolean(filesPanel)));
-      };
       // The job card over the top-right corner, and the button that brings it back once folded.
       const chatColumn = h('div.chat');
-      const jobButton = h('button.btn.ghost.small.job-button', { hidden: true, title: '这件事的进度', on: { click: () => (current.job?.task ? CF.app.go({ name: 'tasks', taskId: current.job.task.id }) : current.jobCard?.toggle()) } }, CF.icon('check', 14), '进度');
+      const jobButton = h('button.btn.ghost.small.job-button', { hidden: true, title: '这件事的进度', on: { click: () => current.jobCard?.toggle() } }, CF.icon('check', 14), '进度');
       const mountJob = () => {
         if (current.jobCard || !current.conversationId) return;
         current.jobCard = CF.job.mount(chatColumn, current.conversationId, {
@@ -1199,8 +1229,8 @@
             const first = !current.job && job;
             current.job = job;
             jobButton.hidden = !job;
-            // While a job is open its messages go to it.
-            jobOpen = jobIsOpen();
+            // While a job is open its messages go to it; once closed, the next can start here.
+            jobOffered = !jobIsOpen();
             renderSwitches();
             renderHeader();
             renderJobLines();
@@ -1209,7 +1239,7 @@
           summary: (job, changes, open) => {
             jobButton.classList.toggle('on', open);
             jobButton.setAttribute('aria-expanded', String(open));
-            if (job) { jobButton.replaceChildren(...CF.job.summary(job, changes).filter(Boolean)); jobButton.title = job.task ? '打开任务「' + job.task.title + '」：进度、改动和收下都在那里' : '这件事的进度'; }
+            if (job) jobButton.replaceChildren(...CF.job.summary(job, changes).filter(Boolean));
           },
           say: async text => { textarea.value = text; updateComposer(); await send(); },
         });
@@ -1220,18 +1250,17 @@
         await CF.api('PUT', 'conversations/' + current.conversationId + '/lead', { follow: !record?.lead });
         await CF.app.refreshConversations();
       }) } });
-      const topbar = h('div.topbar', title, meta, h('div.spacer'), followButton, jobButton, projectId ? filesButton : null, more);
+      // The project's files and shell, in the third column: they belong to the project, so they stay through its conversations.
+      CF.dock.enter(projectId || '');
+      const topbar = h('div.topbar', title, meta, h('div.spacer'), followButton, jobButton, more, projectId ? CF.dock.button(projectId) : null);
       // The title row sits in the window bar, above the sidebar and the page.
       CF.app.setBar(topbar);
       container.replaceChildren(chatRow);
       chatRow.append(
         (chatColumn.append(rail, current.conversationId ? transcript : welcome,
           h('div.composer-wrap', toEnd, notice, followHost, suggestHost, h('div.composer', { on: attach.drop }, slashMenu, attach.row, textarea, attach.input,
-            h('div.composer-bar', attachButton, chip, accountChip, modelSelect, effortSelect, autoButton, hint, sendButton)))), chatColumn),
+            h('div.composer-bar', attachButton, chip, accountChip, modelSelect, effortSelect, autoButton, jobToggle, hint, sendButton)))), chatColumn),
       );
-      let filesOpen = false;
-      try { filesOpen = localStorage.getItem('cf.filesOpen') === '1'; } catch { /* storage unavailable */ }
-      if (filesOpen) toggleFiles(true);
       renderHeader();
       autosize();
       void loadModels(projectId, listAccount(), modelSelect).then(() => { if (session === current) { applyModel(); renderHeader(); } });

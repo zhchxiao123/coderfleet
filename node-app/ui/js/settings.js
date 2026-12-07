@@ -12,7 +12,7 @@
     IMAGE_TAG: ['镜像标签', ''],
     IMAGE_SOURCE: ['镜像下载地址', '下载慢时可以换成镜像站的地址'],
     PROJECTS_ROOT: ['新项目放在哪', '新建空仓库或克隆的项目放在这个目录下（后端所在的机器上）'],
-    BUNDLED_SKILLS: ['随 App 带的 skill', '装上：Claude、Codex 账号开工前装上自带的那套 skill（测试先行、代码复审等），打法会调用它们。不装：清掉装过的，打法照自己的步骤做'],
+    BUNDLED_SKILLS: ['随 App 带的 skill', '装上：Claude、Codex 账号开工前装上自带的那套 skill（测试先行、代码复审等），它们自己会用。不装：清掉装过的'],
   };
   /** Settings with a fixed set of values: value in config.conf → what the list says. */
   const CHOICES = { BUNDLED_SKILLS: { on: '装上', off: '不装' } };
@@ -213,14 +213,31 @@
       const notice = CF.pythonNotice(overview);
       if (notice) page.append(notice);
 
+      // 检查新版本: a backend older than this has no such answer, and then the page says nothing of it.
+      const versions = h('div');
+      const drawUpdates = () => {
+        const updates = CF.updateForApp(CF.state.updates);
+        const took = next => { CF.state.updates = next; CF.app.renderRail(); drawUpdates(); };
+        versions.replaceChildren(...(updates ? [section('版本', '有新版本时在这里和侧栏提示；下载后自己安装。', [], CF.updateCard(updates, {
+          check: button => CF.busy(button, async () => took(await CF.api('POST', 'updates/check'))),
+          // Its own setting (UPDATE_CHECK), saved at once: switching it on looks for a new version straight away.
+          enable: (control, on) => CF.busy(control, async () => {
+            await CF.api('PUT', 'settings', { UPDATE_CHECK: on ? 'on' : 'off' });
+            took(await CF.api('POST', 'updates/check'));
+          }),
+        }))] : []));
+      };
+      drawUpdates();
+      page.append(versions);
+      void CF.app.refreshUpdates().then(drawUpdates);
+
       // Connections
       const current = profiles.find(item => item.id === backendId);
       let bundle = '';
       let appVersion = '';
       try { const info = await CF.transport.bundle?.(); bundle = info?.version || ''; appVersion = info?.app || ''; } catch { /* no bundle in development */ }
       // An SSH backend installed by an older App lacks what this App expects (background tasks, the machine helper…).
-      const older = profile => profile.kind === 'ssh' && profile.version && appVersion
-        && profile.version.localeCompare(appVersion, undefined, { numeric: true }) < 0;
+      const older = profile => profile.kind === 'ssh' && profile.version && appVersion && CF.newerVersion(appVersion, profile.version);
       const name = h('input', { placeholder: '名称', maxLength: 100 });
       const url = h('input', { type: 'url', placeholder: 'https://coderfleet.example.com' });
       const token = h('input', { type: 'password', placeholder: '服务令牌', autocomplete: 'off' });

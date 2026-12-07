@@ -103,14 +103,25 @@ test('a sub-agent review says its verdict and the reply\'s first words, and open
   const CF = { h, icon: name => h('svg.icon-' + name), relative: iso => iso };
   runInNewContext(readFileSync(new URL('../ui/js/job.js', import.meta.url), 'utf8'), { window: { CF }, document });
   let opened = 0;
-  const changes = CF.job.reviewLine({ verdict: 'changes', summary: '标准 1 和方案对不上 结论：要改' }, () => { opened += 1; });
+  const changes = CF.job.reviewLine({ verdict: 'changes', summary: '第 1 条和方案对不上 结论：要改' }, () => { opened += 1; });
   assert.ok(changes.classList.contains('changes'));
-  assert.equal(changes.textContent, '复审结论要改标准 1 和方案对不上 结论：要改完整回复');
+  assert.equal(changes.textContent, '复审结论要改第 1 条和方案对不上 结论：要改完整回复');
   changes.click();
   assert.equal(opened, 1);
   const pass = CF.job.reviewLine({ verdict: 'pass', summary: '' }, () => {});
   assert.ok(pass.classList.contains('pass'));
   assert.equal(pass.textContent, '复审结论通过完整回复');
+});
+
+test('a job\'s own turns show as lines: the review says what it does; turns of older versions (check rounds, review feedback) still show, plainly', () => {
+  const CF = { h, icon: name => h('svg.icon-' + name), relative: iso => iso };
+  runInNewContext(readFileSync(new URL('../ui/js/job.js', import.meta.url), 'utf8'), { window: { CF }, document });
+  assert.equal(CF.job.systemLine({ role: 'review', account: 'codex-a' }).textContent, '复审另一个会话只读复看改动并跑测试');
+  assert.equal(CF.job.systemLine({ role: 'accept' }).textContent, '你收下了已经让它把改动合并回去；拿不准合并到哪个分支，它会先问你');
+  assert.equal(CF.job.systemLine({ role: 'review-feedback' }).textContent, '复审意见交回给它');
+  assert.equal(CF.job.systemLine({ checkRound: 2 }).textContent, '接着做系统让它接着做');
+  // Nothing of the criteria lists is left to draw.
+  assert.equal(CF.job.criteriaBlock, undefined);
 });
 
 test('a thread line written before runs were kept gets no 怎么判断的', () => {
@@ -727,7 +738,7 @@ test('等你\'s panel shows a card in one shape: each part when the card has it,
   // The drawer's card shows the same details as the inline card: 领航's plain words lead and the request waits folded, its view is marked on the answer
   // it means, and the rule is shown whole and goes with 批准 only when ticked (in the drawer or inline).
   const ruled = { ...base, id: 'p9', type: 'ask', kind: 'approval', conversation: '手机端侧边栏', key: 'k', asked: 'Bash：npm install', title: '要给项目装依赖', why: '规矩里没写装依赖',
-    lean: '批准，只装开发依赖', rule: 'app 项目里装开发依赖，直接批', options: ['批准', '拒绝', '我去看'], free: false, resolved: null };
+    lean: '批准，只装开发依赖', rule: 'app 项目里装开发依赖，直接批', tick: { lead: '批准时记成规矩，这类以后直接批：', text: 'app 项目里装开发依赖，直接批', note: '', answer: '批准' }, options: ['批准', '拒绝', '我去看'], free: false, resolved: null };
   let drawn = card(ruled);
   assert.equal(drawn.one('headline').textContent, '要给项目装依赖');
   assert.equal(drawn.one('lead-panel-fold').textContent, '›它原本要做的');
@@ -758,9 +769,6 @@ test('方案 C: a job\'s card says what happened, not the words the job was give
   assert.equal(said(job('j1', '「' + task + '」做完了（2 个文件，+556 −0），可以合并吗？')), '做完了（2 个文件，+556 −0），可以合并吗？');
   assert.equal(said(job('j2', '「' + task + '」停下了，等你定怎么往下走')), '停下了，等你定怎么往下走');
   assert.equal(said(job('j3', '「' + task + '」做完了，等收下')), '做完了，等收下');
-  // A job of a task is named 任务「…」: the same.
-  assert.equal(said(job('j5', '任务「' + task + '」做完了（2 个文件，+556 −0），可以合并吗？')), '做完了（2 个文件，+556 −0），可以合并吗？');
-  assert.equal(said(job('j6', '任务「' + task + '」做完了，没有改动，收下只会关掉分支，可以吗？')), '做完了，没有改动，收下只会关掉分支，可以吗？');
   // What a job stopped to ask is said as it is.
   assert.equal(said(job('j4', '数据库要不要换成 SQLite')), '数据库要不要换成 SQLite');
   assert.match(mount(h('div', CF.lead.card(job('j1', '「' + task + '」做完了（2 个文件，+556 −0），可以合并吗？')))).one('headline').textContent, /做一件事：分析「领航」/);
@@ -1171,12 +1179,11 @@ test('a new conversation 领航 opened is one line without its avatar: 已开新
   assert.deepEqual(old.all('lead-link').map(node => node.textContent), ['依据']);
   old.all('lead-link')[0].click();
   assert.match(old.one('lead-more').textContent, /依据只要方案/);
-  // The stylesheet: on a narrow window the name (a task's too) stays one line, cut with …; what can be done keeps its width.
+  // The stylesheet: on a narrow window the name stays one line, cut with …; what can be done keeps its width.
   const css = readFileSync(new URL('../ui/theme.css', import.meta.url), 'utf8');
   const rule = selector => css.split('\n').find(text => text.startsWith(selector + ' {')) ?? '';
   assert.match(rule('.lead-start-line .lead-ref .name'), /min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap/);
   assert.match(rule('.lead-start-line .lead-ref'), /min-width: 0/);
-  assert.match(rule('.lead-start-title'), /min-width: 0;.*overflow: hidden; text-overflow: ellipsis; white-space: nowrap/);
   assert.match(rule('.lead-start-acts'), /margin-left: auto;.*flex: none/);
   // Elsewhere a long name wraps: no rule makes every name one line (the drawer's ✕ stays in its row, a name in 领航's words is not cut).
   assert.equal(css.split('\n').some(text => /^\.lead-ref \.name\b/.test(text)), false);
@@ -1244,42 +1251,6 @@ test('a card waved off with 我知道了 does not count in 等你 N, is one 已�
   assert.deepEqual(sent, []);
 });
 
-test('a hand-back shows its first paragraph and unfolds in place to the whole result, read from its task; it stays unfolded across redraws', async () => {
-  const { CF } = loadThread();
-  const asked = [];
-  const went = [];
-  CF.app = { ...(CF.app ?? {}), go: view => went.push(view) };
-  CF.get = async path => { asked.push(path); return { dispatches: [
-    { name: 'codex-a', result: '早先那次的结果' }, { name: 'claude-b', result: '别人的' }, { name: 'codex-a', result: '结论：不用改。\n\n依据：server.ts:12\n\n没查清的：无' }, { name: 'codex-a' }] }; };
-  const item = { id: 'dv1', type: 'delivered', taskId: 't1', task: '分析领航', by: 'codex-a', text: '结论：不用改。', at: '2026-11-28T10:14:00.000Z' };
-  const page = mount(h('div', CF.lead.thread([item])));
-  const card = () => page.one('lead-delivered');
-  const toggle = () => card().one('lead-delivered-toggle');
-  // Folded: the summary, who handed it back only as a tooltip, two ways on.
-  assert.equal(card().one('lead-delivered-head').textContent, '任务「分析领航」交回了');
-  assert.equal(card().one('lead-delivered-head').attributes.title, 'codex-a 交回的');
-  assert.equal(card().one('lead-delivered-body').textContent, '结论：不用改。');
-  assert.deepEqual([toggle().textContent, toggle().attributes['aria-expanded']], ['展开看全部', 'false']);
-  // Unfolded: all of what that executor last handed back, fetched once.
-  toggle().click();
-  assert.match(card().one('lead-delivered-body').textContent, /正在取全部内容/);
-  await settle(); await settle();
-  assert.deepEqual(asked, ['taskboard/t1']);
-  assert.ok(card().classList.contains('open'));
-  assert.equal(card().one('lead-delivered-body').textContent, '结论：不用改。\n\n依据：server.ts:12\n\n没查清的：无');
-  assert.deepEqual([toggle().textContent, toggle().attributes['aria-expanded']], ['收起', 'true']);
-  // A redraw of the thread keeps it unfolded and does not fetch again; 收起 folds it.
-  const again = mount(h('div', CF.lead.thread([item])));
-  assert.ok(again.one('lead-delivered').classList.contains('open'));
-  assert.equal(asked.length, 1);
-  again.one('lead-delivered-toggle').click();
-  assert.equal(again.one('lead-delivered').classList.contains('open'), false);
-  assert.equal(again.one('lead-delivered-body').textContent, '结论：不用改。');
-  // 打开任务 still goes to the task.
-  again.one('lead-reply-foot').all('task-open').at(-1).click();
-  assert.deepEqual(JSON.parse(JSON.stringify(went)), [{ name: 'tasks', taskId: 't1' }]);
-});
-
 test('every message of the thread says its own time: multi-line left-side messages at their bottom-left footer, single-line strips at row end, user messages under their bubble; none made up', () => {
   const { CF } = loadThread();
   const at = minute => '2026-11-28T10:' + minute + ':00.000Z';
@@ -1323,23 +1294,6 @@ test('every message of the thread says its own time: multi-line left-side messag
   const receipt = one({ ...did('d2', 'stop'), action: 'start', said: '做一件事', at: at('06') });
   assert.equal(receipt.one('lead-start-line').all('lead-time').length, 0);
   assert.equal(receipt.one('lead-reply-foot').children[0].textContent, '10:06');
-  const delivered = one({ id: 'dv1', type: 'delivered', taskId: 't1', task: '分析领航', by: 'codex', text: '结论', at: at('14') });
-  assert.equal(delivered.one('lead-delivered-head').all('lead-time').length, 0);
-  assert.deepEqual(delivered.one('lead-reply-foot').children.map(node => ['lead-time', 'lead-delivered-toggle', 'task-open'].find(name => node.classList.contains(name))), ['lead-time', 'lead-delivered-toggle', 'task-open']);
-  assert.deepEqual(time(delivered), ['10:14']);
-  // A task sent out: one line with the task, the kind of account and the 打法 (never the account's name), and the way to the task.
-  const sent = one({ ...did('d2', 'stop'), action: 'start', said: '任务「分析领航」', at: at('06'), sent: { taskId: 'aaaaaaaaaa01', task: '分析领航', type: 'codex', playbook: '只查不改' } });
-  assert.equal(sent.one('lead-attach-tag').textContent, '已派出');
-  // The task's name, bare (no 「」 around it), is what opens the task; the conversation and 撤回 end the line.
-  assert.deepEqual([sent.one('lead-start-title').tag, sent.one('lead-start-title').textContent, sent.one('lead-start-title').attributes.title], ['button', '分析领航', '打开任务：分析领航']);
-  assert.deepEqual(sent.all('lead-start-chip').map(chip => chip.textContent), ['codex', '只查不改']);
-  assert.equal(sent.all('lead-attach-text').length, 0);
-  // (Written without a run: its 依据 opens in place, before them.)
-  assert.deepEqual(sent.one('lead-start-acts').all('lead-link').map(node => node.textContent), ['依据', '打开对话', '撤回']);
-  const went = [];
-  CF.app = { go: route => went.push(JSON.parse(JSON.stringify(route))) };
-  sent.one('lead-start-title').click();
-  assert.deepEqual(went, [{ name: 'tasks', taskId: 'aaaaaaaaaa01' }]);
   assert.deepEqual(one({ id: 'n1', type: 'note', text: '这一轮结束了', at: at('07') }).one('turn-note').children.map(child => child.textContent), ['这一轮结束了', '10:07']);
   const folded = mount(h('div', CF.lead.thread([{ ...seen('s2'), at: at('08') }, { ...did('d3'), at: at('09') }])));
   assert.deepEqual(time(folded), ['10:08 – 10:09']);
@@ -1599,7 +1553,7 @@ test('v2: picking options in the pending drawer preserves scroll position instea
 
 test('a card that waits leads with 领航\'s plain words when it has them: its view marked on the answer it means, why the user is asked, the conversation\'s own request folded, and the rule sent only with the approval', async () => {
   const { CF, calls } = loadThread();
-  const item = { ...approval, id: 'p7', title: '要给项目装依赖', lean: '批准，只装开发依赖', rule: 'app 项目里装开发依赖，直接批' };
+  const item = { ...approval, id: 'p7', title: '要给项目装依赖', lean: '批准，只装开发依赖', rule: 'app 项目里装开发依赖，直接批', tick: { lead: '批准时记成规矩，这类以后直接批：', text: 'app 项目里装开发依赖，直接批', note: '', answer: '批准' } };
   const draw = entry => mount(h('div', CF.lead.pendingCard(entry)));
   const labels = node => node.one('lead-actions').all('btn').map(button => button.textContent);
   let page = draw(item);
@@ -1791,12 +1745,11 @@ test('领航 through the desktop transport: the same JSON words with 502 is a pa
   } finally { server.close(); }
 });
 
-test('a task 领航 sends out while it writes sits under its words from the first word to after a reload: the card first, then the words growing above it, never moved when the reply ends', () => {
+test('a conversation 领航 opens while it writes sits under its words from the first word to after a reload: the card first, then the words growing above it, never moved when the reply ends', () => {
   const { state, visit } = waitingPage([]);
   const asked = { ...base, id: 'u1', type: 'user', text: '冷启动空白', at: '2026-11-28T10:00:00.000Z' };
-  const card = { ...base, id: 'd1', type: 'did', action: 'start', conversation: '修空白', said: '任务「修空白」', undo: 'stop', run: 'r1', at: '2026-11-28T10:00:05.000Z',
-    sent: { taskId: 't-1', task: '修空白', type: 'claude', playbook: '修 bug' } };
-  // In page order: 领航's words, a card sent out, or the line that says it is working.
+  const card = { ...base, id: 'd1', type: 'did', action: 'start', conversation: '修空白', said: '修一下冷启动空白', undo: 'stop', run: 'r1', at: '2026-11-28T10:00:05.000Z' };
+  // In page order: 领航's words, the card of what it opened, or the line that says it is working.
   const order = () => {
     const { container } = visit();
     const walk = node => !(node instanceof Element) ? []
@@ -1826,18 +1779,17 @@ test('a task 领航 sends out while it writes sits under its words from the firs
   state.items = [asked, { ...card, run: 'r0' }];
   Object.assign(state, { working: '', draft: '在写', liveRun: 'r1' });
   assert.deepEqual(order(), ['card', 'words:在写']);
-  // A run that sends a task out and writes nothing: the card alone, once, with its 撤回.
+  // A run that opens a conversation and writes nothing: the card alone, once, with its 撤回.
   state.items = [asked, card];
   Object.assign(state, { working: null, draft: '', liveRun: null, run: null });
   assert.deepEqual(order(), ['card']);
-  assert.deepEqual(visit().container.one('lead-start-acts').all('lead-link').map(node => node.textContent), ['打开对话', '撤回']);
+  assert.deepEqual(visit().container.one('lead-start-acts').all('lead-link').map(node => node.textContent), ['撤回']);
 });
 
-test('a run that sends a task out, stops another conversation and then replies: the stop stays a line of its own, the task goes under the words, while writing, when over and after a reload', () => {
+test('a run that opens a conversation, stops another and then replies: the stop stays a line of its own, the new one goes under the words, while writing, when over and after a reload', () => {
   const { state, visit } = waitingPage([]);
   const asked = { ...base, id: 'u1', type: 'user', text: '派个活，再停掉另一个', at: '2026-11-28T10:00:00.000Z' };
-  const card = { ...base, id: 'd1', type: 'did', action: 'start', conversation: '修空白', said: '任务「修空白」', undo: 'stop', run: 'r1', at: '2026-11-28T10:00:05.000Z',
-    sent: { taskId: 't-1', task: '修空白', type: 'claude', playbook: '修 bug' } };
+  const card = { ...base, id: 'd1', type: 'did', action: 'start', conversation: '修空白', said: '修一下冷启动空白', undo: 'stop', run: 'r1', at: '2026-11-28T10:00:05.000Z' };
   const stop = { ...base, id: 's1', type: 'did', action: 'stop', conversationId: 'c2', conversation: '旧对话', asked: '', said: '', reason: '你说停掉', undo: '', run: 'r1', at: '2026-11-28T10:00:06.000Z' };
   const reply = { ...base, id: 'l1', type: 'lead', text: '派出去了，旧对话也停了。', run: 'r1', at: '2026-11-28T10:00:09.000Z' };
   const order = () => {
@@ -1856,7 +1808,7 @@ test('a run that sends a task out, stops another conversation and then replies: 
   assert.deepEqual(order(), ['card', 'working']);
   state.items = [asked, card, stop];
   assert.deepEqual(order(), ['card', 'stop', 'working']);
-  // The words come: the stop stays where it was, the task goes under the words.
+  // The words come: the stop stays where it was, the new conversation goes under the words.
   state.draft = '派出去了';
   assert.deepEqual(order(), ['stop', 'words:派出去了', 'card']);
   // Over, and after a reload (nothing live): the same.
@@ -1864,7 +1816,123 @@ test('a run that sends a task out, stops another conversation and then replies: 
   Object.assign(state, { working: null, draft: '', liveRun: null, run: null });
   assert.deepEqual(order(), ['stop', 'words:派出去了，旧对话也停了。', 'card']);
   assert.equal(visit().container.all('lead-attach').length, 1);
-  // A reply of another run takes none of this run's tasks; a run with no reply keeps its card as a row.
+  // A reply of another run takes none of this run's cards; a run with no reply keeps its card as a row.
   state.items = [asked, card, stop, { ...reply, run: 'r2' }];
   assert.deepEqual(order(), ['card', 'stop', 'words:派出去了，旧对话也停了。']);
+});
+
+test('where 领航 keeps out and what it settled alone: a 你在聊 row, an offer it left with 还是要做, a reply taken back with 改口 in the box below', async () => {
+  const { CF, calls } = loadThread();
+  const panel = CF.lead.watchPanel({ enabled: true, waiting: 0, rest: 0, items: [], watching: [
+    { id: 'c1', name: 'TestFlight 核查', projectId: 'app', account: 'claude-a', status: 'chatting', note: '你在聊 · 10 分钟没回我再接', at: base.at }] });
+  assert.match(panel.one('sum').textContent, /没有要你管的 · 1 个你在聊/);
+  assert.equal(panel.one('dot').classList.contains('chatting'), true);
+  assert.equal(panel.one('state').textContent, '你在聊 · 10 分钟没回我再接');
+  assert.equal(panel.one('state').classList.contains('chatting'), true);
+  assert.equal(panel.all('lead-stop').length, 0, 'nothing runs there: no 停下');
+  // An offer it did not take up: said as such, and taken up with one click.
+  const skip = { ...base, id: 'd1', type: 'did', action: 'skip', conversation: '改动审查', asked: '把结论整理成评审意见', said: '', reason: '现在没人等着看', undo: '', amend: true };
+  const page = mount(h('div', CF.lead.thread([skip])));
+  assert.match(page.textContent, /它提议把结论整理成评审意见，我没接，也没让它多跑一轮/);
+  assert.deepEqual(page.all('lead-link').map(item => item.textContent), ['依据', '打开对话', '还是要做']);
+  page.all('lead-link').at(-1).click();
+  await settle();
+  assert.deepEqual(calls.slice(-2), [['POST', 'lead/amend/d1', { text: '' }], ['refresh lead']]);
+  assert.match(mount(h('div', CF.lead.thread([{ ...skip, amend: undefined, amended: '还是要做' }]))).textContent, /（你改口了：还是要做）/);
+  assert.match(CF.lead.tally([{ ...skip }, { ...base, id: 'd2', type: 'did', action: 'reply', said: 'x' }]), /答了 1 个提问，没接 1 个提议/);
+});
+
+test('改口 turns the box below to that line: it says which, takes words only, sends them to the line, and is 领航\'s again after; gone on meanwhile, the box says so and keeps the words', async () => {
+  const reply = { ...base, id: 'd2', type: 'did', action: 'reply', conversation: 'TestFlight 核查', asked: '要我接着查吗？', said: '接着查', reason: '只读的核对', undo: 'stop', amend: true };
+  const { CF, state, sent, visit } = waitingPage([reply]);
+  const toasts = [];
+  CF.toast = text => toasts.push(text);
+  const api = CF.api;
+  CF.api = async (method, path, body) => {
+    if (path !== 'lead/amend/d2') return api(method, path, body);
+    sent.push(JSON.parse(JSON.stringify([method, path, body])));
+    state.items = state.items.map(item => item.id === 'd2' ? { ...item, amend: undefined, undo: '', amended: body.text } : item);
+    return { accepted: true };
+  };
+  let shown = visit();
+  const PLACEHOLDER = shown.textarea.attributes.placeholder;
+  const link = () => shown.container.all('lead-link').find(item => item.textContent === '改口');
+  assert.match(shown.container.textContent, /我回它：接着查/);
+  link().click();
+  await settle();
+  shown = visit();
+  assert.equal(shown.composer.classList.contains('replying'), true);
+  assert.equal(shown.replying.textContent, '改口 TestFlight 核查：「接着查」不算，改成✕');
+  assert.equal(shown.textarea.attributes.placeholder, '你本来想说的');
+  assert.equal(shown.send.textContent, '改口');
+  assert.equal(shown.send.disabled, true, 'it needs words');
+  shown.type('不用查了，收尾吧');
+  shown.textarea.fire('keydown', { key: 'Enter' });
+  await settle();
+  assert.deepEqual(sent.at(-1), ['POST', 'lead/amend/d2', { text: '不用查了，收尾吧' }]);
+  assert.equal(shown.composer.classList.contains('replying'), false);
+  assert.equal(shown.textarea.attributes.placeholder, PLACEHOLDER);
+  assert.equal(shown.textarea.value, '');
+  // Another line taken back while the conversation goes on there: the box lets it go, says why, and keeps what was typed.
+  state.items = [...state.items, { ...reply, id: 'd3' }];
+  shown = visit();
+  shown.container.all('lead-link').find(item => item.textContent === '改口').click();
+  await settle();
+  shown.type('改成别的');
+  state.items = state.items.map(item => item.id === 'd3' ? { ...item, amend: undefined } : item);
+  shown = visit();
+  assert.equal(shown.composer.classList.contains('replying'), false);
+  assert.equal(shown.textarea.value, '改成别的');
+  assert.deepEqual(toasts, ['这个对话已经往下走了，直接到对话里说']);
+  assert.equal(sent.filter(call => call[1] === 'lead/amend/d3').length, 0);
+});
+
+test('a card\'s tick is the backend\'s (`tick`), and goes with the answer it names: any of the user\'s but 我去看 when it names none; several cards are answered as advised at once, ticks along', async () => {
+  const { CF, calls } = loadThread();
+  CF.fail = error => calls.push(['fail', error.message]);
+  const tick = card => card.one('lead-dock-rule').children[0].listeners.change[0]({ target: { checked: true } });
+  const click = async (card, label) => { card.one('lead-actions').all('btn').find(button => button.textContent.startsWith(label)).click(); await settle(); };
+  const posted = id => calls.filter(call => call[1] === 'lead/asks/' + id).map(call => call[2]);
+  const habit = { ...base, id: 'h1', type: 'ask', kind: 'finished', conversation: '列表改版', key: 'kh', asked: '旧问题要不要修', why: '', lean: '修，你前三次都这么定', rule: '干活时顺手发现的小问题：直接让它修',
+    tick: { lead: '回它时记成规矩，这类以后我直接这么办：', text: '干活时顺手发现的小问题：直接让它修', note: '', answer: '' }, options: ['我去看'], free: true, resolved: null, advised: true };
+  let card = mount(h('div', CF.lead.waitingCard(habit)));
+  assert.equal(card.one('lead-dock-rule').textContent, '回它时记成规矩，这类以后我直接这么办：干活时顺手发现的小问题：直接让它修');
+  await click(card, '按建议办');
+  assert.deepEqual(posted('h1'), [{ follow: true }], 'not ticked: the answer alone');
+  tick(card);
+  card = mount(h('div', CF.lead.waitingCard(habit)));
+  await click(card, '我去看');
+  await click(card, '按建议办');
+  assert.deepEqual(posted('h1').slice(1), [{ answer: '我去看' }, { follow: true, rule: true }], '我去看 never takes it along');
+  const big = { ...base, id: 'j1', type: 'ask', kind: 'job', conversation: '统一时区', key: 'kj', asked: '做完了（13 个文件，+516 −40），可以合并吗？', why: '改了 13 个文件，超过 10 个', lean: '收下并合并。复审通过',
+    tick: { lead: '收下并合并时，把这个项目的合并门槛调到：', text: '20 个文件、800 行', note: '以后不超过这两个数的，我直接合', answer: '收下并合并' }, options: ['收下并合并', '我去看'], free: true, resolved: null, advised: true };
+  card = mount(h('div', CF.lead.waitingCard(big)));
+  assert.equal(card.one('lead-dock-rule').textContent, '收下并合并时，把这个项目的合并门槛调到：20 个文件、800 行以后不超过这两个数的，我直接合');
+  tick(card);
+  card = mount(h('div', CF.lead.waitingCard(big)));
+  await click(card, '打字回它');
+  await click(card, '收下并合并');
+  assert.deepEqual(posted('j1'), [{ answer: '收下并合并', rule: true }]);
+  // No tick from the backend (answered, or nothing to record): none shown, whatever else the card holds.
+  assert.equal(mount(h('div', CF.lead.waitingCard({ ...big, tick: undefined }))).all('lead-dock-rule').length, 0);
+  // Several 领航 advised on: one button answers them all, each ticked one with its tick; fewer than two, none.
+  assert.equal(CF.lead.followAll([habit]), null);
+  const all = CF.lead.followAll([habit, big]);
+  assert.equal(all.textContent, '这 2 件都按建议办');
+  CF.api = async (method, path, body) => { calls.push(JSON.parse(JSON.stringify([method, path, body]))); return { done: ['h1'], left: [{ id: 'j1', error: '这张卡片已经处理过了' }] }; };
+  all.click();
+  await settle();
+  assert.deepEqual(calls.slice(-3), [['POST', 'lead/follow', { ids: ['h1', 'j1'], rule: ['h1', 'j1'] }], ['refresh lead'], ['fail', '1 件没办成：这张卡片已经处理过了']]);
+});
+
+test('a job\'s card shows what the reviewer wrote under 复审意见, open, apart from 它的原话', () => {
+  const { CF } = loadThread();
+  const job = { at: '2026-12-06T10:00:00.000Z', conversationId: 'c1', projectId: 'app', turnId: 't1', evidence: [], id: 'j1', type: 'ask', kind: 'job', conversation: '改 README', key: 'k',
+    asked: '「改 README」做完了（1 个文件，+2 −0），可以合并吗？', why: '复审认为要改，这次合不合由你定', lean: '', options: ['收下并合并', '我去看'], free: true, resolved: null, review: '结论：要改\n- 第 3 行写错了' };
+  const panel = mount(h('div', CF.lead.waitingCard(job)));
+  assert.match(panel.one('lead-review').textContent, /^复审意见结论：要改\n- 第 3 行写错了$/);
+  assert.equal(panel.all('lead-panel-fold').filter(fold => /它的原话/.test(fold.textContent)).length, 0, 'not folded away as the conversation\'s own words');
+  assert.match(mount(h('div', CF.lead.card(job))).textContent, /复审意见结论：要改/);
+  // A card with no review has no such part.
+  assert.equal(mount(h('div', CF.lead.waitingCard({ ...job, id: 'j2', review: undefined }))).all('lead-review').length, 0);
 });

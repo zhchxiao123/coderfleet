@@ -31,7 +31,7 @@ const WORKERS: Readonly<Record<string, string>> = {
 };
 /**
  * Account types whose worker, in auto mode, still asks before what the fixed rules name (fixed-rules.ts): only these
- * get auto mode without the user choosing it (a conversation a task dispatch opens, a scheduled run). Claude: a
+ * get auto mode without the user choosing it (a conversation 领航 opens, a scheduled run). Claude: a
  * PreToolUse hook in the SDK; Codex, Grok and Antigravity: their CLI's own PreToolUse hook reaching the worker
  * (guard.ts). The others approve every call in auto mode (Kimi over ACP, OpenCode, Hermes' --yolo) or never ask (Pi).
  */

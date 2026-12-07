@@ -35,7 +35,7 @@ export interface AcpAgent {
   /**
    * Where the agent reads its hooks (the account's directory in the container), for agents that hold 固定规矩
    * through a PreToolUse hook (guard.ts); without one the rules are not kept, so the agent gets no auto mode
-   * a dispatch did not ask for (tasks.ts AUTO_KEEPS_FIXED_RULES).
+   * nobody asked for (tasks.ts AUTO_KEEPS_FIXED_RULES).
    */
   readonly guardHome?: (env: NodeJS.ProcessEnv) => string;
   /**

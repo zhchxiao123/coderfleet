@@ -1,7 +1,6 @@
 'use strict';
-// The project's files beside a conversation (the Python Web UI's 文件 panel):
-// folders one level at a time with a path bar, text and image previews, and
-// saving a copy or copying the path to mention it in a message.
+// The project's files: a tree for the side column's 文件 tab, a file drawn as a tab of that column (or in a sheet over
+// the page), and saving a copy or copying the path to mention it in a message.
 (() => {
   const CF = window.CF;
   const h = CF.h;
@@ -12,9 +11,6 @@
   };
   const size = value => value == null ? '' : value < 1024 ? value + ' B' : value < 1048576 ? (value / 1024).toFixed(value < 10240 ? 1 : 0) + ' KB' : (value / 1048576).toFixed(1) + ' MB';
   const query = (projectId, kind, path) => 'projects/' + encodeURIComponent(projectId) + '/files' + kind + '?path=' + encodeURIComponent(path);
-
-  /** Remembers the folder per project while the App runs. */
-  const folders = new Map();
 
   /** Saves a file read whole ({ name, data: base64 }) on this computer. */
   function saveFile(file) {
@@ -39,19 +35,11 @@
     srcdoc: '<meta http-equiv="Content-Security-Policy" content="' + FRAME_POLICY + '">' + content });
 
   /**
-   * A file shown as the file panel shows it: an image (in the image viewer), text, Markdown drawn, or HTML as its source with a switch
-   * to see it drawn safely (htmlFrame); a binary file only named. `load()` answers the backend's preview, `read()` the whole file to
-   * save; `path` (a project file) adds 复制路径.
+   * Draws a file into `body` as the file views show it: an image (in the image viewer), text, Markdown drawn, or HTML as its
+   * source with a switch to see it drawn safely (htmlFrame); a binary file only named. `load()` answers the backend's preview.
    */
-  function show({ name, subtitle, load, read, path }) {
-    const body = h('div.file-preview', h('div.empty-note', '正在读取…'));
-    const sheet = CF.sheet({ title: name, subtitle, wide: true }, () => body);
-    const saveButton = h('button.btn', { on: { click: () => CF.busy(saveButton, async () => saveFile(await read())) } }, CF.icon('download', 13), '下载');
-    const copyButton = path ? h('button.btn', { on: { click: async () => {
-      await navigator.clipboard.writeText('/workspace/' + path);
-      CF.toast('已复制路径，可以粘贴到消息里');
-    } } }, '复制路径') : null;
-    sheet.foot(copyButton, saveButton);
+  function fill(body, name, load) {
+    body.replaceChildren(h('div.empty-note', '正在读取…'));
     load().then(result => {
       if (result.kind === 'image') {
         const url = 'data:' + result.mime + ';base64,' + result.data;
@@ -78,6 +66,21 @@
           result.truncated ? h('div.empty-note', '只显示了前 512 KB。') : null);
       }
     }).catch(error => body.replaceChildren(h('div.empty-note', '读取失败：' + CF.errorText(error) + '。可以试试下载。')));
+  }
+
+  const copyPath = async path => {
+    await navigator.clipboard.writeText('/workspace/' + path);
+    CF.toast('已复制路径，可以粘贴到消息里');
+  };
+
+  /** A file in a sheet over the page. `read()` answers the whole file to save; `path` (a project file) adds 复制路径. */
+  function show({ name, subtitle, load, read, path }) {
+    const body = h('div.file-preview');
+    const sheet = CF.sheet({ title: name, subtitle, wide: true }, () => body);
+    const saveButton = h('button.btn', { on: { click: () => CF.busy(saveButton, async () => saveFile(await read())) } }, CF.icon('download', 13), '下载');
+    const copyButton = path ? h('button.btn', { on: { click: () => copyPath(path) } }, '复制路径') : null;
+    sheet.foot(copyButton, saveButton);
+    fill(body, name, load);
     return sheet;
   }
 
@@ -94,57 +97,103 @@
       load: () => CF.get(route + '?preview=1'), read: () => CF.get(route) });
   }
 
-  /** The panel for `projectId`; `onClose` hides it. */
-  function panel(projectId, onClose) {
-    const crumbs = h('div.files-crumbs');
-    const list = h('div.files-list');
-    const filterInput = h('input', { type: 'search', placeholder: '筛选当前文件夹', 'aria-label': '筛选文件' });
-    let entries = [];
-    let path = folders.get(projectId) || '';
+  const extensionOf = name => /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase() || '';
+  const glyph = (name, isDir) => h('span.file-glyph', { style: isDir ? '' : 'color:' + (COLORS[extensionOf(name)] || 'var(--text-3)') }, CF.icon(isDir ? 'folder' : 'file', 14));
 
-    const render = () => {
-      const needle = filterInput.value.trim().toLowerCase();
-      const shown = needle ? entries.filter(entry => entry.name.toLowerCase().includes(needle)) : entries;
-      list.replaceChildren(
-        path ? h('button.file-row.up', { on: { click: () => open(path.split('/').slice(0, -1).join('/')) } }, CF.icon('chevron', 12), h('span.name', '上一级')) : null,
-        ...shown.map(entry => {
-          const extension = /\.([A-Za-z0-9]+)$/.exec(entry.name)?.[1]?.toLowerCase() || '';
-          return h('button.file-row' + (entry.isDir ? '.dir' : ''), {
-            title: entry.path, on: { click: () => entry.isDir ? open(entry.path) : preview(projectId, entry) },
-          }, h('span.file-glyph', { style: entry.isDir ? '' : 'color:' + (COLORS[extension] || 'var(--text-3)') }, CF.icon(entry.isDir ? 'folder' : 'file', 14)),
-          h('span.name', entry.name), entry.isDir ? CF.icon('chevron', 11) : h('span.size', size(entry.size)));
-        }),
-        !shown.length ? h('div.empty-note', needle ? '没有匹配的文件。' : '空文件夹。') : null);
-    };
+  /** The folders opened in each project's tree, kept while the App runs. */
+  const expandedOf = new Map();
 
-    const open = async next => {
-      path = next;
-      folders.set(projectId, path);
-      filterInput.value = '';
-      const parts = path ? path.split('/') : [];
-      crumbs.replaceChildren(
-        path ? h('button.crumb', { title: '项目根目录', on: { click: () => open('') } }, '根目录') : h('span.crumb.current', '根目录'),
-        ...parts.flatMap((part, index) => [h('span.sep', '/'), index === parts.length - 1
-          ? h('span.crumb.current', part)
-          : h('button.crumb', { on: { click: () => open(parts.slice(0, index + 1).join('/')) } }, part)]));
-      list.replaceChildren(h('div.empty-note', '正在读取…'));
-      try {
-        entries = await CF.get(query(projectId, '', path));
-        if (path === next) render();
-      } catch (error) {
-        if (path && /不存在|不是目录/.test(CF.errorText(error))) { void open(''); return; }
-        list.replaceChildren(h('div.empty-note', '读取失败：' + CF.errorText(error)));
+  /**
+   * The project's files as a tree (the side column's 文件 tab, and beside a file shown there): folders open in place, read when
+   * first opened; the filter matches names among what has been read. `onOpen(entry)` for a file; `select(path)` marks one.
+   */
+  function tree(projectId, onOpen) {
+    const list = h('div.files-list', { role: 'tree' });
+    const filterInput = h('input', { type: 'search', placeholder: '筛选文件…', 'aria-label': '筛选文件' });
+    /** path ('' for the root) → its entries, or an error text. */
+    const read = new Map();
+    const loading = new Set();
+    if (!expandedOf.has(projectId)) expandedOf.set(projectId, new Set());
+    const expanded = expandedOf.get(projectId);
+    let selected = '';
+
+    const load = async path => {
+      if (loading.has(path)) return;
+      loading.add(path);
+      try { read.set(path, await CF.get(query(projectId, '', path))); }
+      catch (error) {
+        // A folder that is gone is closed again; anything else says what went wrong where it is.
+        if (path && /不存在|不是目录/.test(CF.errorText(error))) { expanded.delete(path); read.delete(path); }
+        else read.set(path, CF.errorText(error));
       }
+      loading.delete(path);
+      render();
     };
+
+    const needle = () => filterInput.value.trim().toLowerCase();
+    /** Whether an entry stays with the filter on: its name matches, or something read inside it does. */
+    const keeps = (entry, text) => entry.name.toLowerCase().includes(text)
+      || (entry.isDir && Array.isArray(read.get(entry.path)) && read.get(entry.path).some(child => keeps(child, text)));
+
+    const note = (depth, text) => h('div.files-note', { style: '--depth:' + depth }, text);
+    const rows = (path, depth, text) => {
+      const entries = read.get(path);
+      if (entries === undefined) return [note(depth, '正在读取…')];
+      if (typeof entries === 'string') return [note(depth, '读取失败：' + entries)];
+      const shown = text ? entries.filter(entry => keeps(entry, text)) : entries;
+      if (!shown.length) return text && depth ? [] : [note(depth, text ? '没有匹配的文件。' : '空文件夹。')];
+      return shown.flatMap(entry => {
+        // With the filter on, a folder kept for what is inside it is shown open.
+        const open = entry.isDir && (expanded.has(entry.path) || Boolean(text && !entry.name.toLowerCase().includes(text)));
+        const row = h('button.file-row' + (entry.isDir ? '.dir' : '') + (open ? '.open' : '') + (entry.path === selected ? '.on' : ''), {
+          type: 'button', role: 'treeitem', title: entry.path, style: '--depth:' + depth, 'aria-expanded': entry.isDir ? String(open) : null,
+          on: { click: () => {
+            if (!entry.isDir) { selected = entry.path; render(); onOpen(entry); return; }
+            if (expanded.has(entry.path)) expanded.delete(entry.path);
+            else { expanded.add(entry.path); if (!read.has(entry.path)) void load(entry.path); }
+            render();
+          } },
+        }, h('span.twist', entry.isDir ? CF.icon('chevron', 11) : null), glyph(entry.name, entry.isDir), h('span.name', entry.name));
+        return open ? [row, ...rows(entry.path, depth + 1, text)] : [row];
+      });
+    };
+
+    function render() { list.replaceChildren(...rows('', 0, needle())); }
     filterInput.addEventListener('input', render);
 
-    const node = h('aside.files-panel', { 'aria-label': '项目文件' },
-      h('div.files-head', h('strong', '文件'), h('span.project', CF.state.projects.find(item => item.id === projectId)?.name || projectId),
-        h('button.icon-btn', { title: '刷新', on: { click: () => open(path) } }, CF.icon('restart', 13)),
-        h('button.icon-btn', { title: '关闭', on: { click: onClose } }, CF.icon('x', 13))),
-      crumbs, h('label.files-filter', CF.icon('search', 13), filterInput), list);
-    void open(path);
-    return node;
+    const refresh = () => { read.clear(); render(); void load(''); for (const path of expanded) void load(path); };
+    const node = h('div.files-tree', { 'aria-label': '项目文件' },
+      h('div.files-head', h('label.files-filter', CF.icon('search', 13), filterInput),
+        h('button.icon-btn.files-refresh', { type: 'button', title: '刷新', 'aria-label': '刷新', on: { click: refresh } }, CF.icon('restart', 13))),
+      list);
+    render();
+    void load('');
+    for (const path of expanded) void load(path);
+    return { node, refresh, select(path) { selected = path; render(); } };
+  }
+
+  /**
+   * One file as a tab of the side column: a bar with where it is (the project, then its folders) and what can be done with
+   * it, the file drawn under it, and room beside it (`slot`) for the project's tree. `onTree` is the bar's 文件树 switch.
+   */
+  function tab(projectId, path, { onTree } = {}) {
+    const name = path.split('/').pop() || path;
+    const parts = path.split('/');
+    const body = h('div.file-preview.pane-preview');
+    const slot = h('div.pane-tree-slot');
+    const saveButton = h('button.icon-btn', { type: 'button', title: '下载到本机', 'aria-label': '下载到本机', on: { click: () => CF.busy(saveButton, () => save(projectId, path)) } }, CF.icon('download', 14));
+    const treeButton = h('button.icon-btn.tree-toggle', { type: 'button', title: '文件树', 'aria-label': '文件树', on: { click: () => onTree?.() } }, CF.icon('panelRight', 14));
+    const node = h('div.pane-file',
+      h('div.pane-file-bar',
+        h('div.pane-crumbs', { title: '/workspace/' + path },
+          h('span.crumb', CF.state.projects.find(item => item.id === projectId)?.name || projectId),
+          ...parts.flatMap((part, index) => [h('span.sep', '/'), h('span.crumb' + (index === parts.length - 1 ? '.current' : ''), part)])),
+        h('div.spacer'),
+        h('button.icon-btn', { type: 'button', title: '复制路径', 'aria-label': '复制路径', on: { click: () => copyPath(path) } }, CF.icon('copy', 14)),
+        saveButton, treeButton),
+      h('div.pane-file-body', body, slot));
+    fill(body, name, () => CF.get(query(projectId, '/preview', path)));
+    return { node, slot, name, treeButton };
   }
 
   /** A file of the project as a card to preview or save: what an answer sent (CF_SEND), or a conversation's file shown in 领航. */
@@ -154,10 +203,10 @@
     const extension = /\.([A-Za-z0-9]{1,6})$/.exec(name)?.[1]?.toUpperCase() || '';
     const entry = { name, path, size: null };
     const saveButton = h('button.btn.small', { title: '保存到本机', on: { click: event => { event.stopPropagation(); void CF.busy(saveButton, () => save(projectId, path)); } } }, CF.icon('download', 13), '下载');
-    return h('div.send-card', { role: 'button', tabIndex: 0, title: '预览 ' + path, on: { click: () => preview(projectId, entry) } },
+    return h('div.send-card', { role: 'button', tabIndex: 0, title: '预览 ' + path, on: { click: () => { if (!CF.dock?.openFile(projectId, path)) preview(projectId, entry); } } },
       h('span.file-icon', CF.icon('file', 20), extension ? h('small', extension) : null),
       h('span.send-meta', h('strong', name), h('small', path)), saveButton);
   }
 
-  CF.files = { panel, preview, previewUpload, save, card, htmlFrame };
+  CF.files = { tree, tab, glyph, preview, previewUpload, save, card, htmlFrame };
 })();

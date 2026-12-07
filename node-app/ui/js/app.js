@@ -50,6 +50,8 @@
 
     go(view, fromTrail = false) {
       if (CF.state.view.name === 'chat' && view.name !== 'chat') CF.chat.stop();
+      // Off the conversation pages the terminal panel folds away; its shells run on.
+      if (view.name !== 'chat') CF.dock.leave();
       if (!fromTrail && JSON.stringify(trail[trailAt]) !== JSON.stringify(view)) {
         trail.splice(trailAt + 1, Infinity, view);
         if (trail.length > 50) trail.shift();
@@ -63,6 +65,7 @@
 
     renderCurrent() {
       renderSidebar();
+      CF.dock.sync();
       if (['projects', 'accounts'].includes(CF.state.view.name)) renderMain();
       else if (CF.state.view.name === 'chat') CF.chat.sync();
     },
@@ -85,6 +88,14 @@
       try { CF.state.conversations = await CF.get('conversations'); } catch (error) { return connectionLost(error); }
       renderSidebar();
       CF.chat.sync();
+    },
+    /** 检查新版本: what the backend knows of the latest release (it asks the list itself); a backend without it says nothing. */
+    async refreshUpdates() {
+      // This App's own version (none in development): what a newer release is newer than.
+      if (!CF.state.appVersion) { try { CF.state.appVersion = (await CF.transport.bundle?.())?.app || ''; } catch { /* no bundle */ } }
+      // A read that fails leaves what was known: a moment without the backend does not take the news away.
+      try { CF.state.updates = await CF.get('updates'); } catch { /* an older backend has no such answer; nothing was known then */ }
+      renderRail();
     },
     async refreshOverview() {
       try { CF.state.overview = await CF.get('overview'); } catch (error) { return connectionLost(error); }
@@ -109,6 +120,7 @@
 
   async function connect(id) {
     CF.chat.stop();
+    CF.dock.reset();
     CF.state.backendId = id;
     CF.state.connected = false;
     localStorage.setItem('cf.backend', id);
@@ -126,7 +138,7 @@
       Object.assign(CF.state, { overview, projects, accounts, conversations, connected: true });
       CF.activity.refresh();
       void CF.lead.watch();
-      void CF.taskboard.refresh();
+      void CF.app.refreshUpdates();
     } catch (error) {
       const profile = CF.state.profiles.find(item => item.id === id);
       const [summary, ...details] = CF.errorText(error).split('\n\n');
@@ -146,8 +158,10 @@
       renderSidebar();
       return;
     }
+    CF.dock.restore();
     const saved = restore();
-    const valid = saved && (saved.name !== 'chat'
+    // A page the App no longer has (任务, saved by an older version) opens as if none was saved.
+    const valid = saved && ['chat', 'projects', 'accounts', 'settings', 'schedules', 'lead'].includes(saved.name) && (saved.name !== 'chat'
       || CF.state.conversations.some(item => item.id === saved.conversationId)
       || (!saved.conversationId && CF.state.projects.some(item => item.id === saved.projectId && item.chat)));
     let view = valid ? saved : null;
@@ -306,7 +320,7 @@
   }
 
   /**
-   * The icon rail at the far left (like Codex): 领航, 对话, 任务, 定时, 项目, 账号 and 通用 at the top, the
+   * The icon rail at the far left (like Codex): 领航, 对话, 定时, 项目, 账号 and 通用 at the top, the
    * backend at the bottom. The sidebar next to it always lists conversations.
    */
   function renderRail() {
@@ -333,16 +347,18 @@
       view.name === 'lead', () => CF.app.go({ name: 'lead' })) : null;
     leadButton?.classList.add('lead');
     if (lead?.waiting) leadButton.append(h('span.rail-count', lead.waiting > 99 ? '99+' : String(lead.waiting)));
-    // 任务 has no count: what waits for the user is shown in the conversations and by 领航.
-    const tasksButton = item('board', '任务', view.name === 'tasks', () => { if (view.name !== 'tasks') CF.app.go({ name: 'tasks' }); });
+    // 通用 carries a dot while a newer App is out (检查新版本); the page itself says which and where to get it.
+    const news = CF.updateForApp(CF.state.updates);
+    const update = news?.available ? news.latest : '';
+    const settingsButton = item('tune', '通用（' + (CF.transport?.platform === 'darwin' ? '⌘,' : 'Ctrl+,') + '）' + (update ? ' · 有新版本 ' + update : ''), view.name === 'settings', () => CF.app.go({ name: 'settings' }));
+    if (update) settingsButton.append(h('span.rail-dot'));
     rail.replaceChildren(
       leadButton,
       item('chats', '对话', view.name === 'chat', () => { if (view.name !== 'chat') CF.app.closeSettings(); }),
-      tasksButton,
       item('alarm', '定时', view.name === 'schedules', () => CF.app.go({ name: 'schedules' })),
       item('container', '项目', view.name === 'projects', () => CF.app.go({ name: 'projects' })),
       item('accounts', '账号', view.name === 'accounts', () => CF.app.go({ name: 'accounts' })),
-      item('tune', '通用（' + (CF.transport?.platform === 'darwin' ? '⌘,' : 'Ctrl+,') + '）', view.name === 'settings', () => CF.app.go({ name: 'settings' })),
+      settingsButton,
       h('span.rail-space'),
       backendButton,
     );
@@ -390,7 +406,6 @@
     else if (view.name === 'settings') void CF.settings.mount(container);
     else if (view.name === 'schedules') CF.schedules.mount(container);
     else if (view.name === 'lead') CF.lead.mount(container);
-    else if (view.name === 'tasks') CF.taskboard.mount(container);
     if (scrollTop) { const page = container.querySelector('.page'); if (page) page.scrollTop = scrollTop; }
   }
 
@@ -398,8 +413,6 @@
   setInterval(() => {
     if (document.hidden || !CF.state.connected) return;
     if (CF.state.view.name === 'schedules') void CF.schedules.refresh();
-    // 任务: the page, and the rail's count on every page.
-    void CF.taskboard.refresh();
     void CF.get('projects').then(projects => {
       const changed = JSON.stringify(projects) !== JSON.stringify(CF.state.projects);
       CF.state.projects = projects;
@@ -415,6 +428,8 @@
   // Subscription usage changes slowly; the service itself asks at most every five minutes.
   setInterval(() => {
     if (document.hidden || !CF.state.connected) return;
+    // 检查新版本: the backend asks the release list every few hours; this only reads what it knows.
+    void CF.app.refreshUpdates();
     void CF.get('accounts').then(accounts => {
       if (JSON.stringify(accounts) === JSON.stringify(CF.state.accounts)) return;
       CF.state.accounts = accounts;

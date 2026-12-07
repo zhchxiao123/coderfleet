@@ -4,7 +4,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { criteriaIn, reviewVerdict, subagentReport, subagentReview } from '../dist/jobs.js';
+import { preamble, reviewPrompt, reviewReasons, reviewVerdict, subagentReport, subagentReview } from '../dist/jobs.js';
 import { environment, lastTurn, until } from './helpers.mjs';
 import { fakeClaude, jobCodex } from './fakes.mjs';
 
@@ -28,29 +28,61 @@ const repository = env => {
   git(env.project, 'commit', '-q', '-m', 'first');
 };
 
-test('criteria are read from the last 标准 block of a reply', () => {
-  assert.equal(criteriaIn('没有代码块'), undefined);
-  assert.deepEqual(criteriaIn('```标准\n- [ ] 旧的\n```\n后来\n```做完的标准\n- [x] 能登录 —— 测试过了 —— 两次\n* [?] 端口 -- 用哪个\n1. 没标记的\n说明文字\n```\n'), [
-    { text: '能登录', state: 'done', note: '测试过了 —— 两次' }, { text: '端口', state: 'ask', note: '用哪个' }, { text: '没标记的', state: 'open', note: '' }]);
-  assert.equal(reviewVerdict('```标准\n- [x] a\n```\n结论：通过'), 'pass');
+const sample = { directory: '/workspace/.coderfleet-work/j1', branch: 'cf/port-j1ab', base: 'abc123', dirtyAtStart: false };
+
+test('a job\'s first turn is told the facts and that the work is reviewed independently; it is asked for no criteria', () => {
+  const told = preamble(sample);
+  assert.match(told, /^你在一个独立的工作目录里做这件事：\/workspace\/.coderfleet-work\/j1（git 分支 cf\/port-j1ab/);
+  assert.match(told, /起点提交是 abc123/);
+  assert.match(told, /不要切换分支，不要合并或推送/);
+  assert.match(told, /另一个 AI 独立复审这些改动，复审之后才能收下/);
+  assert.match(told, /\n\n要做的事：\n$/);
+  assert.doesNotMatch(told, /标准|逐条|核对/);
+});
+
+test('the reviewer reviews the diff from the branch\'s start against what the user asked and the project\'s rules, runs the tests, and ends with a verdict and its reasons', () => {
+  const asked = prompt => reviewPrompt(sample, '端口改成读环境变量 PORT', prompt);
+  const own = asked(false);
+  assert.match(own, /^请复审另一个 AI 在这个目录里做的改动：\/workspace\/.coderfleet-work\/j1（git 分支 cf\/port-j1ab）。/);
+  assert.match(own, /`git diff abc123`（从分支的起点算/);
+  assert.match(own, /只读：不要修改、创建或删除任何文件/);
+  assert.match(own, /项目自己的规矩/);
+  assert.match(own, /自己跑项目的测试/);
+  assert.match(own, /`结论：要改`[\s\S]*`结论：通过`[\s\S]*理由/);
+  assert.match(own, /用户要做的事：\n端口改成读环境变量 PORT$/);
+  assert.doesNotMatch(own, /标准|逐条/);
+  // Claude hands exactly that to a sub-agent and repeats its verdict and reasons.
+  const handed = asked(true);
+  assert.match(handed, /^请复审你在[\s\S]*Task 工具[\s\S]*结论那行 `结论：…` 和下面的理由原样输出/);
+  assert.ok(handed.endsWith('\n----\n' + own + '\n----'));
+});
+
+test('a review\'s verdict is its last verdict line, and its reasons are what it wrote from there', () => {
+  assert.equal(reviewVerdict('看过了\n结论：通过'), 'pass');
   assert.equal(reviewVerdict('结论：**要改**'), 'changes');
-  // A criterion the reviewer left unmet outweighs its verdict line.
-  assert.equal(reviewVerdict('```标准\n- [x] a\n- [ ] b —— 没有\n```\n结论：通过'), 'changes');
+  assert.equal(reviewVerdict('先说：结论：要改。\n后来改主意了。\n结论：通过'), 'pass');
   assert.equal(reviewVerdict('看过了'), 'unclear');
+  // An unticked line in a list is only text now: the verdict line decides.
+  assert.equal(reviewVerdict('```标准\n- [ ] b —— 没有\n```\n结论：通过'), 'pass');
+  assert.equal(reviewReasons('跑了测试。\n\n结论：要改\n- a.ts 第 3 行漏了空值\n- 没有测试'), '结论：要改\n- a.ts 第 3 行漏了空值\n- 没有测试');
+  // Reasons written before the verdict line: the whole reply.
+  assert.equal(reviewReasons('a.ts 第 3 行漏了空值。\n结论：要改'), 'a.ts 第 3 行漏了空值。\n结论：要改');
+  assert.equal(reviewReasons('说不好'), '说不好');
+  const long = reviewReasons('x'.repeat(5000) + '\n结论：要改');
+  assert.equal(long.length, 2001);
+  assert.match(long, /^…x+\n结论：要改$/);
 });
 
 test('a sub-agent review is read from its Agent call, without the CLI frame, and never made up', () => {
   const framed = ['[Subagent hand-back] The text below is the final report of a subagent. The report follows:',
-    '  我逐条核对了。', '  ', '  ```标准', '  - [ ] 第四节 —— 行号偏一行', '  ```', '  ', '  结论：要改',
+    '  我看了改动。', '  ', '  - 第四节 —— 行号偏一行', '  ', '  结论：要改',
     "agentId: ad7d6a463bc410e29 (use SendMessage with to: 'ad7d6a463bc410e29')", '<usage>subagent_tokens: 118480', 'tool_uses: 18</usage>'].join('\n');
-  const report = '我逐条核对了。\n\n```标准\n- [ ] 第四节 —— 行号偏一行\n```\n\n结论：要改';
+  const report = '我看了改动。\n\n- 第四节 —— 行号偏一行\n\n结论：要改';
   assert.equal(subagentReport(framed), report);
   assert.deepEqual(subagentReview({ title: 'Agent', status: 'completed', output: framed }), { verdict: 'changes', report });
   // An older CLI hands the report back as it is, with the ID and usage below it.
   assert.deepEqual(subagentReview({ title: 'Task', status: 'completed', output: '都核过了。\n\n结论：**通过**\nagentId: a1\n<usage>tool_uses: 2</usage>' }),
     { verdict: 'pass', report: '都核过了。\n\n结论：**通过**' });
-  // An unmet criterion outweighs a passing line, as for the job's own reviewer.
-  assert.equal(subagentReview({ title: 'Agent', status: 'completed', output: '```标准\n- [ ] a —— 没做\n```\n结论：通过' }).verdict, 'changes');
   // No verdict line, another tool, or a call that did not finish: no review.
   for (const tool of [{ title: 'Agent', status: 'completed', output: '目录里有 readme.md。' }, { title: 'Bash', status: 'completed', output: '结论：通过' },
     { title: 'Agent', status: 'failed', output: '结论：通过' }, { title: 'Agent', status: 'completed', output: '' }]) {
@@ -58,7 +90,7 @@ test('a sub-agent review is read from its Agent call, without the CLI frame, and
   }
 });
 
-test('each sub-agent review shows at its own call in its own turn, through continuations and a restart', { timeout: 120_000 }, async () => {
+test('each sub-agent review shows at its own call in its own turn, through a restart', { timeout: 120_000 }, async () => {
   const env = await environment({
     accounts: 'NAME=claude-a TYPE=claude\n', projects: project => `NAME=app ACCOUNT=claude-a PATH=${project}\n`,
     containers: { 'claude-app': 'running' }, bins: { claude: fakeClaude },
@@ -69,11 +101,11 @@ test('each sub-agent review shows at its own call in its own turn, through conti
     await env.post('conversations/' + conversation + '/turns', { prompt: 'job-subreview', job: true });
     await settled(env, conversation, 'review');
     const check = async () => {
-      const turns = await ended(env, conversation, 3);
-      // The author's turn, its continuation (round 1) and the job's own review, each with only its own reviews.
-      assert.deepEqual(turns.map(turn => [turn.role, turn.checkRound]), [[undefined, undefined], [undefined, 1], ['review', undefined]]);
+      const turns = await ended(env, conversation, 2);
+      // The author's turn (two reviews of its own sub-agents) and the job's own review, each with only its own reviews.
+      assert.deepEqual(turns.map(turn => [turn.role, turn.checkRound]), [[undefined, undefined], ['review', undefined]]);
       const reviews = turns.map(turn => turn.tools.filter(tool => tool.review).map(tool => [tool.id, tool.review.verdict]));
-      assert.deepEqual(reviews, [[['sub-1', 'changes']], [['sub-2', 'pass']], [['review-agent', 'pass']]]);
+      assert.deepEqual(reviews, [[['sub-1', 'changes'], ['sub-2', 'pass']], [['review-agent', 'pass']]]);
       // A call without a verdict line, and the sub-agent's own steps, have none.
       assert.equal(turns[0].tools.find(tool => tool.id === 'look-1').review, undefined);
       assert.ok(turns.flatMap(turn => turn.tools).filter(tool => tool.parent).every(tool => !tool.review));
@@ -84,9 +116,9 @@ test('each sub-agent review shows at its own call in its own turn, through conti
       assert.equal(first.input, undefined);
       // The whole reply, as the reviewer wrote it.
       const detail = (await env.get('turns/' + turns[0].id + '/tools/sub-1')).body;
-      assert.equal(detail.review.report, ['先说结论：要改。', '', '```标准', '- [ ] 子复审过关 —— a.txt 还没写', '```', '', '**具体问题**', '', '1. a.txt 不存在。', '', '结论：要改'].join('\n'));
+      assert.equal(detail.review.report, ['先说结论：要改。', '', '**具体问题**', '', '1. a.txt 不存在。', '', '结论：要改'].join('\n'));
       assert.equal((await env.get('turns/' + turns[0].id + '/tools/look-1')).body.review, undefined);
-      assert.match((await env.get('turns/' + turns[2].id + '/tools/review-agent')).body.review.report, /^逐条核过，都做到了。[\s\S]*- \[x\] 子复审过关 —— 子复审核过[\s\S]*结论：通过$/);
+      assert.match((await env.get('turns/' + turns[1].id + '/tools/review-agent')).body.review.report, /^看了改动，测试跑过了。\n\n结论：通过\n- /);
     };
     await check();
     // Read again from the records after a restart: the same, once each.
@@ -115,22 +147,22 @@ test('a job works in its own worktree until it is accepted or discarded', { time
     assert.deepEqual(support, { supported: true, reason: '' });
 
     // The first message opens a worktree and branch; the turn runs there without asking for
-    // tools. Its criteria are met, so a fresh session of the same account, told to change nothing, (there
-    // is no other) checks them before the user is asked.
+    // tools. When it stops, a fresh session of the same account, told to change nothing, reviews
+    // the changes once before the user is asked.
     response = await env.post('conversations/' + conversation + '/turns', { prompt: 'Add greeting\nwrite hello.txt hi', job: true });
     assert.equal(response.status, 200, JSON.stringify(response.body));
     let job = await settled(env, conversation, 'review');
     assert.match(job.branch, /^cf\/add-greeting-write-hello-[a-f0-9]{4}$/);
     assert.equal(job.baseBranch, 'main');
     assert.equal(job.dirtyAtStart, false);
-    assert.deepEqual(job.criteria, [{ text: '写好了', state: 'done', note: 'hello.txt 里是 hi' }]);
     let turns = await turnsOf(env, conversation);
     assert.deepEqual(turns.map(turn => [turn.role, turn.account, turn.auto, turn.status]), [[undefined, 'codex-a', true, 'done'], ['review', 'codex-a', true, 'done']]);
     assert.equal(turns[0].prompt, 'Add greeting\nwrite hello.txt hi');
     const work = join(env.project, '.coderfleet-work', job.id);
     assert.deepEqual(started(turns[0]), { cwd: work, sandbox: 'danger-full-access', resumed: '', preamble: true, continued: false });
-    assert.match(turns[1].answer, /^danger-full-access [\s\S]*结论：通过$/);
-    assert.deepEqual([job.review.account, job.review.verdict, job.review.turnId], ['codex-a', 'pass', turns[1].id]);
+    assert.match(turns[1].answer, /^danger-full-access [\s\S]*结论：通过\n- 改动和要做的事对得上$/);
+    assert.deepEqual([job.review.account, job.review.verdict, job.review.turnId, job.review.reasons], ['codex-a', 'pass', turns[1].id, '结论：通过\n- 改动和要做的事对得上']);
+    assert.equal('criteria' in job, false);
     assert.equal(readFileSync(join(work, 'hello.txt'), 'utf8'), 'hi\n');
     assert.equal(existsSync(join(env.project, 'hello.txt')), false);
     // Nothing of this shows as a change in the project itself.
@@ -204,14 +236,14 @@ test('a job works in its own worktree until it is accepted or discarded', { time
     turns = await ended(env, conversation, count + 2);
     assert.equal(started(turns.at(-1)).moved, undefined);
     job = await jobOf(env, conversation);
-    assert.deepEqual([job.state, job.criteria.length], ['accepted', 1]);
-    // And it can start another job: its own worktree, its own criteria; the first one is kept.
+    assert.equal(job.state, 'accepted');
+    // And it can start another job: its own worktree, its own review; the first one is kept.
     const firstJob = job.id;
     response = await env.post('conversations/' + conversation + '/turns', { prompt: 'write c.txt z', job: true });
     assert.equal(response.status, 200, JSON.stringify(response.body));
     job = await settled(env, conversation, 'review');
     assert.notEqual(job.id, firstJob);
-    assert.deepEqual(job.criteria.map(item => item.note), ['c.txt 里是 z']);
+    assert.equal(job.review.verdict, 'pass');
     turns = await turnsOf(env, conversation);
     assert.deepEqual(started(turns[count + 2]), { cwd: join(env.project, '.coderfleet-work', job.id), sandbox: 'danger-full-access', resumed: 'author-thread', preamble: true, continued: true });
     assert.equal(turns[count + 3].role, 'review');
@@ -251,15 +283,13 @@ test('a job works in its own worktree until it is accepted or discarded', { time
     assert.equal(await jobOf(env, going), null);
     await env.post('turns/' + slow.id + '/cancel');
     await ended(env, going, 2);
-    // The command line no longer opens branch work in a conversation: that comes from dispatching a task.
-    await assert.rejects(cli('job', 'continue', going, 'write', 'b.txt', 'y', '--config', join(env.root, 'config.json')), /已经去掉：在独立分支上做的活从任务派发开/);
-    assert.equal((await env.post('conversations/' + going + '/turns', { prompt: 'write b.txt y', job: true })).status, 200);
+    assert.equal((await cli('job', 'continue', going, 'write', 'b.txt', 'y', '--config', join(env.root, 'config.json'))).trim(), going);
     job = await settled(env, going, 'review');
     turns = await turnsOf(env, going);
     const goingWork = join(env.project, '.coderfleet-work', job.id);
     assert.deepEqual(started(turns[2]), { cwd: goingWork, sandbox: 'danger-full-access', resumed: 'author-thread', preamble: true, continued: true });
     assert.equal(turns[2].prompt, 'write b.txt y');
-    assert.match(turns[3].prompt, /^请核对[\s\S]*只读[\s\S]*- \[x\] 写好了 —— b.txt 里是 y[\s\S]*write b.txt y$/);
+    assert.match(turns[3].prompt, /^请复审[\s\S]*只读[\s\S]*用户要做的事：\nwrite b.txt y$/);
     assert.doesNotMatch(turns[3].prompt, /hello/);
     assert.equal(readFileSync(join(goingWork, 'b.txt'), 'utf8'), 'y\n');
     // Where it is merged is the agent's call, not the branch the project had checked out: here
@@ -307,7 +337,7 @@ test('a job works in its own worktree until it is accepted or discarded', { time
   } finally { await env.close(); }
 });
 
-test('a job goes back to the agent until its criteria are met, and to the user when it cannot decide', { timeout: 120_000 }, async () => {
+test('a job is reviewed once and goes to the user whatever the review says: nothing is sent back to the author', { timeout: 120_000 }, async () => {
   const env = await environment({
     accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
     containers: { 'codex-web': 'running' }, bins: { codex: jobCodex },
@@ -315,53 +345,88 @@ test('a job goes back to the agent until its criteria are met, and to the user w
   try {
     repository(env);
     const config = ['--config', join(env.root, 'config.json')];
+    const list = async () => (await env.get('conversations')).body;
 
-    // A criterion stays unmet: the agent is sent back twice, then the user is asked.
+    // The reviewer wants changes: the job waits for the user with its reasons; the author is not sent back.
     let conversation = (await env.post('conversations', { projectId: 'web' })).body.id;
-    await env.post('conversations/' + conversation + '/turns', { prompt: 'stall', job: true });
-    let job = await settled(env, conversation, 'waiting');
-    assert.deepEqual([job.reason, job.round, job.phase, job.review], ['checks', 3, undefined, undefined]);
-    assert.deepEqual(job.criteria, [{ text: '开了头', state: 'done', note: '有文件了' }, { text: '没做到', state: 'open', note: '' }]);
-    let turns = await turnsOf(env, conversation);
-    assert.deepEqual(turns.map(turn => [turn.checkRound, turn.role, turn.status, turn.auto]), [[undefined, undefined, 'done', true], [1, undefined, 'done', true], [2, undefined, 'done', true]]);
-    assert.match(turns[1].prompt, /还没有做到（第 1 轮[\s\S]*\n- 没做到\n/);
-    assert.doesNotMatch(turns[1].prompt, /开了头/);
-    assert.equal(started(turns[1]).preamble, false);
-    assert.match(await cli('job', 'show', conversation, ...config), /做完的标准：\n[\s\S]*开了头[\s\S]*没做到[\s\S]*改了几轮，还有标准没做到/);
+    await env.post('conversations/' + conversation + '/turns', { prompt: 'write state.txt bad', job: true });
+    let job = await settled(env, conversation, 'review');
+    assert.deepEqual([job.review.verdict, job.review.reasons, job.reason, job.phase], ['changes', '结论：要改\n- state.txt 第 1 行应该是 good', undefined, undefined]);
+    await new Promise(resolve => setTimeout(resolve, 500));
+    assert.deepEqual((await turnsOf(env, conversation)).map(turn => [turn.role, turn.status]), [[undefined, 'done'], ['review', 'done']]);
+    assert.equal((await jobOf(env, conversation)).state, 'review');
+    assert.deepEqual((({ turn, says }) => [turn, says])((await list()).find(item => item.id === conversation)), ['you', '复审要改，等你定']);
+    const shown = await cli('job', 'show', conversation, ...config);
+    assert.match(shown, /复审：要改\n  结论：要改\n  - state.txt 第 1 行应该是 good/);
+    assert.doesNotMatch(shown, /标准/);
 
-    // The user says what to do: the count starts again, and met criteria go to the reviewer.
+    // The user says what to change: the work goes on, the old verdict is gone, and the next stop is reviewed again (once).
     await env.post('conversations/' + conversation + '/turns', { prompt: 'write state.txt good' });
-    turns = await ended(env, conversation, 5);
+    await ended(env, conversation, 4);
     job = await settled(env, conversation, 'review');
-    assert.deepEqual([job.review.verdict, job.round, job.reason], ['pass', 0, undefined]);
-    assert.equal(turns[4].role, 'review');
+    assert.equal(job.review.verdict, 'pass');
+    assert.deepEqual((await turnsOf(env, conversation)).map(turn => turn.role), [undefined, 'review', undefined, 'review']);
+    assert.deepEqual((({ turn, says }) => [turn, says])((await list()).find(item => item.id === conversation)), ['you', '复审通过，等你收下']);
 
-    // No criteria at all: the agent is asked to list them.
+    // A review without a verdict line: to the user as well, as unclear.
+    conversation = (await env.post('conversations', { projectId: 'web' })).body.id;
+    await env.post('conversations/' + conversation + '/turns', { prompt: 'write state.txt unclear', job: true });
+    job = await settled(env, conversation, 'review');
+    assert.deepEqual([job.review.verdict, job.review.reasons], ['unclear', 'danger-full-access 看了 git diff，跑了测试。\n说不好。']);
+    assert.equal((await turnsOf(env, conversation)).length, 2);
+
+    // An author that says nothing about what it did is reviewed all the same.
     conversation = (await env.post('conversations', { projectId: 'web' })).body.id;
     await env.post('conversations/' + conversation + '/turns', { prompt: 'just do it', job: true });
     job = await settled(env, conversation, 'review');
-    turns = await turnsOf(env, conversation);
-    assert.deepEqual(turns.map(turn => [turn.checkRound, turn.role]), [[undefined, undefined], [1, undefined], [undefined, 'review']]);
-    assert.match(turns[1].prompt, /没有列出「做完的标准」（第 1 轮/);
-    assert.equal(job.round, 1);
-
-    // A criterion only the user can decide: the job waits with the question, unreviewed.
-    conversation = (await env.post('conversations', { projectId: 'web' })).body.id;
-    await env.post('conversations/' + conversation + '/turns', { prompt: 'ask', job: true });
-    job = await settled(env, conversation, 'waiting');
-    assert.equal(job.reason, 'question');
-    assert.deepEqual(job.criteria, [{ text: '用哪个端口', state: 'ask', note: '8080 还是 8765？' }]);
-    assert.equal((await turnsOf(env, conversation)).length, 1);
-    assert.match(await cli('job', 'show', conversation, ...config), /\? 用哪个端口[\s\S]*有标准要你来定/);
-    assert.equal((await env.get('conversations')).body.find(item => item.id === conversation).job, 'waiting');
-    await env.post('conversations/' + conversation + '/turns', { prompt: 'write port.txt 8765' });
-    await ended(env, conversation, 3);
-    job = await settled(env, conversation, 'review');
     assert.equal(job.review.verdict, 'pass');
+    assert.deepEqual((await turnsOf(env, conversation)).map(turn => turn.role), [undefined, 'review']);
   } finally { await env.close(); }
 });
 
-test('a job is checked on its own account and container, even with others on the directory', { timeout: 120_000 }, async () => {
+test('a stopped author waits for the user unreviewed; a review that fails goes to the user as failed', { timeout: 120_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: jobCodex },
+  });
+  try {
+    repository(env);
+    let conversation = (await env.post('conversations', { projectId: 'web' })).body.id;
+    await env.post('conversations/' + conversation + '/turns', { prompt: 'slow', job: true });
+    const slow = await until(() => lastTurn(env, conversation), value => value.status === 'running', 'slow turn');
+    await env.post('turns/' + slow.id + '/cancel');
+    let job = await settled(env, conversation, 'waiting');
+    assert.deepEqual([job.reason, job.review], ['stopped', undefined]);
+    assert.equal((await turnsOf(env, conversation)).length, 1);
+
+    conversation = (await env.post('conversations', { projectId: 'web' })).body.id;
+    await env.post('conversations/' + conversation + '/turns', { prompt: 'write state.txt crash', job: true });
+    job = await settled(env, conversation, 'review');
+    assert.deepEqual([job.review.verdict, job.review.error, job.review.reasons], ['failed', 'review crashed', undefined]);
+    assert.deepEqual((await turnsOf(env, conversation)).map(turn => [turn.role, turn.status]), [[undefined, 'done'], ['review', 'failed']]);
+  } finally { await env.close(); }
+});
+
+test('a job file of an older version, with its rounds of checks and criteria, still loads as plain branch work', { timeout: 60_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: jobCodex },
+  });
+  try {
+    repository(env);
+    const conversation = (await env.post('conversations', { projectId: 'web' })).body.id;
+    const now = new Date().toISOString();
+    const old = { id: 'j0', conversationId: conversation, projectId: 'web', title: 'old', branch: 'cf/old-j0', directory: '/workspace/.coderfleet-work/j0', base: 'abc',
+      baseBranch: 'main', dirtyAtStart: false, state: 'waiting', reason: 'checks', round: 3, review: { account: 'codex-a', verdict: 'changes', turnId: 't0', at: now }, createdAt: now, updatedAt: now };
+    writeFileSync(join(env.root, 'state', 'jobs.json'), JSON.stringify({ [conversation]: old }));
+    const job = await jobOf(env, conversation);
+    assert.deepEqual([job.state, job.reason, job.review.verdict, 'round' in job, 'criteria' in job], ['waiting', 'checks', 'changes', false, false]);
+    assert.deepEqual((({ turn, says }) => [turn, says])((await env.get('conversations')).body.find(item => item.id === conversation)), ['you', '停下来等你']);
+    assert.match(await cli('job', 'list', '--config', join(env.root, 'config.json')), /等你.*cf\/old-j0/);
+  } finally { await env.close(); }
+});
+
+test('a job is reviewed on its own account and container, even with others on the directory', { timeout: 120_000 }, async () => {
   const env = await environment({
     accounts: 'NAME=codex-a TYPE=codex\nNAME=codex-b TYPE=codex\n',
     projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\nNAME=web-same ACCOUNT=codex-a PATH=${project}\nNAME=web-review ACCOUNT=codex-b PATH=${project}\n`,
@@ -370,15 +435,13 @@ test('a job is checked on its own account and container, even with others on the
   try {
     repository(env);
     const conversation = (await env.post('conversations', { projectId: 'web' })).body.id;
-    await env.post('conversations/' + conversation + '/turns', { prompt: 'write state.txt bad', job: true });
-    let job = await settled(env, conversation, 'review');
+    await env.post('conversations/' + conversation + '/turns', { prompt: 'write state.txt good', job: true });
+    const job = await settled(env, conversation, 'review');
     // Other accounts and projects on this directory are not used: the conversation's own account
-    // reviews, in a fresh session (Codex has no sub-agent). It wanted changes once; the author got
-    // them, and the second review passed.
-    let turns = await turnsOf(env, conversation);
+    // reviews, in a fresh session (Codex has no sub-agent).
+    const turns = await turnsOf(env, conversation);
     assert.deepEqual(turns.map(turn => [turn.role, turn.account, turn.projectId, turn.status]), [
-      [undefined, 'codex-a', 'web', 'done'], ['review', 'codex-a', 'web', 'done'],
-      ['review-feedback', 'codex-a', 'web', 'done'], ['review', 'codex-a', 'web', 'done']]);
+      [undefined, 'codex-a', 'web', 'done'], ['review', 'codex-a', 'web', 'done']]);
     // No other container was started or used for it.
     assert.deepEqual(JSON.parse(readFileSync(join(env.root, 'containers.json'), 'utf8')), { 'codex-web': 'running', 'codex-web-review': 'exited', 'codex-web-same': 'exited' });
     // Only looked at: the usage poll, two seconds after start, inspects codex-b's own container to ask
@@ -387,26 +450,15 @@ test('a job is checked on its own account and container, even with others on the
       .filter(call => call.some(arg => /codex-web-(review|same)(?![\w-])/.test(arg)));
     assert.deepEqual(others.filter(call => call[0] !== 'inspect'), []);
     assert.doesNotMatch(turns[1].prompt, /子 agent/);
-    assert.match(turns[1].prompt, /^请核对[\s\S]*只读[\s\S]*- \[x\] 写好了 —— state.txt 里是 bad[\s\S]*write state.txt bad$/);
-    assert.match(turns[1].answer, /^danger-full-access [\s\S]*结论：要改$/);
-    assert.match(turns[2].prompt, /独立的复审人核对了你的改动[\s\S]*state.txt 第 1 行应该是 good/);
+    assert.match(turns[1].prompt, /^请复审另一个 AI[\s\S]*只读[\s\S]*用户要做的事：\nwrite state.txt good$/);
     // The reviewer's session is its own (it resumed nothing); the author keeps resuming its own.
     assert.doesNotMatch(turns[1].answer, /resumed=/);
-    assert.deepEqual(started(turns[2]), { cwd: join(env.project, '.coderfleet-work', job.id), sandbox: 'danger-full-access', resumed: 'author-thread', preamble: false, continued: false });
-    assert.deepEqual([job.review.account, job.review.verdict, job.review.turnId, job.round, job.phase], ['codex-a', 'pass', turns[3].id, 1, undefined]);
-    assert.match(await cli('job', 'show', conversation, '--config', join(env.root, 'config.json')), /审查：通过/);
-
-    // What the user asks for next is checked again, and counts its rounds from zero.
-    writeFileSync(join(env.project, '.coderfleet-work', job.id, 'state.txt'), 'bad\n');
-    await env.post('conversations/' + conversation + '/turns', { prompt: 'hello' });
-    turns = await ended(env, conversation, 8);
-    job = await settled(env, conversation, 'review');
-    assert.deepEqual([job.review.verdict, job.round], ['pass', 1]);
-    assert.deepEqual(turns.slice(4).map(turn => turn.role), [undefined, 'review', 'review-feedback', 'review']);
+    assert.deepEqual([job.review.account, job.review.verdict, job.review.turnId, job.phase], ['codex-a', 'pass', turns[1].id, undefined]);
+    assert.match(await cli('job', 'show', conversation, '--config', join(env.root, 'config.json')), /复审：通过/);
   } finally { await env.close(); }
 });
 
-test('Claude checks a job in its own session, through a sub-agent', { timeout: 120_000 }, async () => {
+test('Claude reviews a job in its own session, through a sub-agent', { timeout: 120_000 }, async () => {
   const env = await environment({
     accounts: 'NAME=claude-a TYPE=claude\nNAME=claude-b TYPE=claude\n',
     projects: project => `NAME=app ACCOUNT=claude-a PATH=${project}\nNAME=app-b ACCOUNT=claude-b PATH=${project}\n`,
@@ -422,7 +474,7 @@ test('Claude checks a job in its own session, through a sub-agent', { timeout: 1
       [undefined, 'claude-a', 'app', 'claude-session-1'], ['review', 'claude-a', 'app', 'claude-session-1']]);
     // The author's session is resumed, and the review handed to a sub-agent with the whole request.
     assert.match(turns[1].answer, /^resume:claude-session-1$/m);
-    assert.match(turns[1].prompt, /^请核对你在[\s\S]*Task 工具[\s\S]*----\n请核对另一个 AI[\s\S]*独立复审人[\s\S]*结论：通过[\s\S]*- \[x\] 写好了 —— 加了 a.txt[\s\S]*----$/);
+    assert.match(turns[1].prompt, /^请复审你在[\s\S]*Task 工具[\s\S]*----\n请复审另一个 AI[\s\S]*独立复审人[\s\S]*结论：通过[\s\S]*用户要做的事：\njob-done\n----$/);
     assert.deepEqual(turns[1].tools.map(tool => [tool.id, tool.parent]), [['review-agent', undefined], ['v1', 'review-agent']]);
     // Read-only still forbids editing files, and leaves the sub-agent's tool alone.
     const disallowed = /^disallowed:(.*)$/m.exec(turns[1].answer)[1];

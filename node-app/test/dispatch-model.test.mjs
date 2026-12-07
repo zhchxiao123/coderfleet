@@ -1,15 +1,17 @@
 // 派活选模型: how 领航 picks the account and model for new work. The rule itself (planWork), the setting in config.conf,
 // and 领航 using both against a stand-in backend kept in memory (the scripted model the other 领航 tests use).
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { Lead, planWork, workReason } from '../dist/lead.js';
 import { readDispatch, writeDispatch } from '../dist/conf.js';
-import { TaskBoard } from '../dist/taskboard.js';
+import { FLOWS, flowMessage } from '../dist/flows.js';
 import { environment, lastTurn, systemModel, until } from './helpers.mjs';
 import { fakeClaude } from './fakes.mjs';
+import { rig as world } from './lead-world.mjs';
 import { deviceAllowed } from '../dist/server.js';
 
 const project = (...accounts) => ({ id: 'app', defaultAccount: accounts[0]?.[0] ?? '', accounts: accounts.map(([name, type, used, paid]) => ({ name, type, used, ...(paid ? { paid } : {}) })) });
@@ -79,13 +81,13 @@ test('派活选模型 is kept in config.conf, refused when it names what does no
 });
 
 /** 领航 against a backend kept in memory: two accounts in one project, the rules above, a scripted model. */
-async function rig(script, { refuse = new Set(), lists = { 'claude-a': ['opus', 'haiku', 'claude-fable-5-2'], 'codex-a': null } } = {}) {
+async function rig(script, { refuse = new Set(), lists = { 'claude-a': ['opus', 'haiku', 'claude-fable-5-2'], 'codex-a': null }, tracker = true, rules = RULES } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'cf-dispatch-lead-'));
   const conversations = [];
   const started = [];
-  const assigned = [];
+  /** What each new conversation was told, and how it was started. */
+  const sent = [];
   const llm = await systemModel((prompt, results, body) => script(prompt.split('## 用户刚对你说\n')[1] ?? '', results, prompt, body));
-  const board = new TaskBoard(join(directory, 'tasks'));
   const open = (account, model) => {
     const conversation = { id: 'c' + (conversations.length + 1), projectId: 'app', name: '新对话', status: 'running', attention: false, job: '', account };
     conversations.push(conversation);
@@ -99,19 +101,14 @@ async function rig(script, { refuse = new Set(), lists = { 'claude-a': ['opus', 
     changes: async () => ({ files: [], added: 0, removed: 0 }),
     answer: async () => {}, send: async () => '', accept: async () => '', stop: async () => {}, exec: async () => '',
     file: () => { throw new Error('no files here'); },
-    projects: () => [project(['codex-a', 'codex', 10], ['claude-a', 'claude', 40])],
-    dispatchRules: () => RULES,
+    projects: () => [{ ...project(['codex-a', 'codex', 10], ['claude-a', 'claude', 40]), tracker }],
+    dispatchRules: () => rules,
     modelIds: async (_project, account) => lists[account],
-    tasks: board,
-    playbooks: () => [{ id: 'feature', name: '新做或改一个行为', when: '改代码', says: '' }],
-    start: async (projectId, account, text, attachments, mode, playbook, model) => {
+    start: async (projectId, account, text, attachments, mode, model) => {
       if (refuse.has(account)) throw new Error(account + ' 的登录目录不在容器里，重启这个项目后才能用');
       started.push({ account, model });
+      sent.push({ account, text, mode: { job: mode.job, answer: mode.answer } });
       return { conversationId: open(account, model).id, turnId: 't' + started.length, job: false, reason: '' };
-    },
-    assign: async (taskId, projectId, account, playbook, brief, conversation, model) => {
-      assigned.push({ account, conversation, model });
-      return { name: account, playbook: '新做或改一个行为', type: '', conversationId: conversation ?? open(account, model).id, turnId: 't' + assigned.length };
     },
   };
   mkdirSync(join(directory, 'lead'), { recursive: true });
@@ -125,7 +122,7 @@ async function rig(script, { refuse = new Set(), lists = { 'claude-a': ['opus', 
     const reply = all => { const at = all.findIndex((line, index) => index >= before && line.type === 'user' && line.text === words); return at < 0 ? undefined : all.slice(at + 1).find(line => line.type === 'lead' || line.type === 'note'); };
     return reply(await until(() => lines(), value => reply(value) !== undefined, 'reply to ' + words)).text;
   };
-  return { llm, board, conversations, started, assigned, lines, say, did: () => lines().filter(line => line.type === 'did'), close: () => llm.close() };
+  return { llm, conversations, started, sent, lines, say, did: () => lines().filter(line => line.type === 'did'), close: () => llm.close() };
 }
 
 test('领航 judges the 难度; the account and model come from 派活选模型, and its line says why', { timeout: 60_000 }, async () => {
@@ -133,10 +130,10 @@ test('领航 judges the 难度; the account and model come from 派活选模型,
   const r = await rig((said, results, prompt, body) => {
     tools ??= body.tools;
     if (results) return /没做成|没有|不行|没成功|Validation failed/.test(results.join()) ? '没办成：' + results.join() : '办好了。';
-    if (/难的/.test(said)) return [['start_work', { project: 'app', text: '重写派发', playbook: 'feature', difficulty: '难' }]];
-    if (/用 opus/.test(said)) return [['start_work', { project: 'app', text: '查个问题', playbook: 'feature', difficulty: '一般', model: 'opus' }]];
-    if (/没有的模型/.test(said)) return [['start_work', { project: 'app', text: 'x', playbook: 'feature', difficulty: '一般', model: 'gpt-9' }]];
-    if (/没难度/.test(said)) return [['start_work', { project: 'app', text: 'x', playbook: 'feature' }]];
+    if (/难的/.test(said)) return [['start_work', { project: 'app', text: '重写派发', difficulty: '难' }]];
+    if (/用 opus/.test(said)) return [['start_work', { project: 'app', text: '查个问题', difficulty: '一般', model: 'opus' }]];
+    if (/没有的模型/.test(said)) return [['start_work', { project: 'app', text: 'x', difficulty: '一般', model: 'gpt-9' }]];
+    if (/没难度/.test(said)) return [['start_work', { project: 'app', text: 'x' }]];
     return '没事';
   });
   try {
@@ -160,15 +157,11 @@ test('领航 judges the 难度; the account and model come from 派活选模型,
   } finally { await r.close(); }
 });
 
-test('new work that cannot start as the first choice goes once to the next; work sent back to a conversation keeps its account', { timeout: 60_000 }, async () => {
+test('new work that cannot start as the first choice goes once to the next', { timeout: 60_000 }, async () => {
   const r = await rig((said, results) => {
     if (results) return /没做成|没有|不行|没成功|Validation failed/.test(results.join()) ? '没办成：' + results.join() : '办好了。';
-    if (/难的/.test(said)) return [['start_work', { project: 'app', text: '重写派发', playbook: 'feature', difficulty: '难' }]];
-    if (/点名/.test(said)) return [['start_work', { project: 'app', account: 'claude-a', text: 'x', playbook: 'feature', difficulty: '难' }]];
-    const task = said.match(/任务 (\w+)/)?.[1];
-    if (/接着.*换 claude/.test(said)) return [['assign_task', { task, project: 'app', playbook: 'feature', conversation: 'c1', account: 'claude-a', difficulty: '简单' }]];
-    if (/接着/.test(said)) return [['assign_task', { task, project: 'app', playbook: 'feature', conversation: 'c1', difficulty: '简单' }]];
-    if (task) return [['assign_task', { task, project: 'app', playbook: 'feature', difficulty: '简单' }]];
+    if (/难的/.test(said)) return [['start_work', { project: 'app', text: '重写派发', difficulty: '难' }]];
+    if (/点名/.test(said)) return [['start_work', { project: 'app', account: 'claude-a', text: 'x', difficulty: '难' }]];
     return '没事';
   }, { refuse: new Set(['claude-a']) });
   try {
@@ -180,24 +173,13 @@ test('new work that cannot start as the first choice goes once to the next; work
     assert.match(await r.say('点名用 claude 开'), /用账号 claude-a 开对话没成功：.*重启这个项目后才能用/);
     assert.equal(r.started.length, 1);
 
-    // A task: a new conversation by the rules (codex-a is not refused for tasks here; claude-a is first and takes it).
-    const task = r.board.create({ title: '改文案', project: 'app', goal: '改一句话', standard: '', by: '你' });
-    assert.equal(await r.say('派一下任务 ' + task.id), '办好了。');
-    assert.deepEqual(r.assigned.at(-1), { account: 'claude-a', conversation: undefined, model: 'haiku' });
-    // Sent back to the conversation already on it: its own account (codex-a), its own model, and the line says so.
-    assert.equal(await r.say('让 c1 接着做任务 ' + task.id), '办好了。');
-    assert.deepEqual(r.assigned.at(-1), { account: 'codex-a', conversation: 'c1', model: undefined });
-    assert.match(r.did().at(-1).reason, /账号 codex-a；接着原对话做，账号不换；模型照旧/);
-    // Another account named for it: refused, never silently dropped.
-    assert.match(await r.say('让 c1 接着做任务 ' + task.id + '，换 claude'), /用的是账号 codex-a，接着做不换账号/);
-    assert.equal(r.assigned.length, 2);
   } finally { await r.close(); }
 });
 
 test('the backend keeps 派活选模型 for the desktop only, and the conversation 领航 opens runs on the model it picked', { timeout: 120_000 }, async () => {
   const llm = await systemModel((prompt, results) => {
     if (!(prompt.split('## 用户刚对你说\n')[1] ?? '')) return [['nothing', {}]];
-    return results ? '办好了。' : [['start_work', { project: 'app', text: '重写派发', playbook: 'feature', difficulty: '难' }]];
+    return results ? '办好了。' : [['start_work', { project: 'app', text: '重写派发', difficulty: '难' }]];
   });
   const env = await environment({
     accounts: 'NAME=claude-a TYPE=claude\n', projects: project => `NAME=app ACCOUNT=claude-a PATH=${project}\n`,
@@ -223,4 +205,84 @@ test('the backend keeps 派活选模型 for the desktop only, and the conversati
     const turn = await until(() => lastTurn(env, started.conversationId), value => value && value.status !== 'starting', 'the turn');
     assert.equal(turn.requestedModel, 'claude-fable-5-2');
   } finally { await env.close(); await llm.close(); }
+});
+
+test('the first message of work along a mattpocock skill: a slash command for Claude Code, the skill by name for every other agent', () => {
+  assert.equal(flowMessage('claude', 'to-spec', ' 写成需求 '), '/to-spec 写成需求');
+  assert.equal(flowMessage('claude', 'grilling', ''), '/grilling');
+  // With files, Claude Code would read the command as words: named instead, as for the others.
+  assert.equal(flowMessage('claude', 'implement', '#12', { attachments: true }), '用 skill「implement」（照它的 SKILL.md 做）：\n\n#12');
+  assert.equal(flowMessage('codex', 'implement', '#12'), '用 skill「implement」（照它的 SKILL.md 做）：\n\n#12');
+  // A whole spec in branch work: the branch it is on is the one the user takes in.
+  // Branch work: its directory's facts go first, so even Claude Code is told the skill by name; a whole spec builds on the branch it is on.
+  assert.equal(flowMessage('claude', 'implement', '#12', { branch: true }), '用 skill「implement」（照它的 SKILL.md 做）：\n\n#12');
+  assert.match(flowMessage('claude', 'implement-spec', '#7', { branch: true }), /^用 skill「implement-spec」（照它的 SKILL.md 做）：\n\n#7\n\n集成分支就用你现在所在的这个分支/);
+  assert.equal(flowMessage('claude', 'implement-spec', '#7'), '/implement-spec #7');
+  // Every flow is a skill the App ships.
+  const shipped = fileURLToPath(new URL('../template/skills/mattpocock/', import.meta.url));
+  for (const flow of FLOWS) assert.ok(existsSync(join(shipped, flow.skill, 'SKILL.md')), flow.skill);
+});
+
+test('领航 opens work along the skill that fits: the account type decides how it is said, implement goes in its own branch, the spec and its tickets do not', { timeout: 60_000 }, async () => {
+  let tools;
+  const r = await rig((said, results, prompt, body) => {
+    tools ??= body.tools;
+    if (results) return /没有|不能|用不了|只能|Validation|must be/i.test(results.join()) ? '没办成：' + results.join() : '办好了。';
+    if (/写需求/.test(said)) return [['start_work', { project: 'app', text: '把刚才说的登录改版写成需求', skill: 'to-spec', account: 'claude-a' }]];
+    if (/做 #12/.test(said)) return [['start_work', { project: 'app', text: '#12', skill: 'implement', account: 'codex-a' }]];
+    if (/乱填/.test(said)) return [['start_work', { project: 'app', text: 'x', skill: 'nope' }]];
+    return '没事';
+  }, { rules: { order: [], models: {} } });
+  try {
+    assert.equal(await r.say('把这个写需求'), '办好了。');
+    const start = tools.find(item => item.name === 'start_work');
+    assert.ok(start.input_schema.properties.skill.enum.includes('implement-spec'));
+    assert.match(r.llm.requests[0].prompt, /## 怎么开活[\s\S]*to-spec：需求已经聊清楚/);
+    assert.deepEqual(r.sent.at(-1), { account: 'claude-a', text: '/to-spec 把刚才说的登录改版写成需求', mode: { job: false, answer: false } });
+    assert.match(r.did().at(-1).reason, /按 to-spec 做，不开分支/);
+    assert.equal(await r.say('做 #12'), '办好了。');
+    assert.deepEqual(r.sent.at(-1), { account: 'codex-a', text: '用 skill「implement」（照它的 SKILL.md 做）：\n\n#12', mode: { job: true, answer: false } });
+    // A skill not in the list never starts anything (the tool's own list refuses it before 领航's check does).
+    assert.match(await r.say('乱填一个'), /没办成：/);
+    assert.equal(r.started.length, 2);
+  } finally { await r.close(); }
+});
+
+test('a project that has not said where its issue tracker is: the skills that need it are refused with what to do; the rest run', { timeout: 60_000 }, async () => {
+  const r = await rig((said, results) => {
+    if (results) return /没配 issue 跟踪/.test(results.join()) ? '没办成：' + results.join() : '办好了。';
+    if (/写需求/.test(said)) return [['start_work', { project: 'app', text: '写成需求', skill: 'to-spec' }]];
+    if (/配一下/.test(said)) return [['start_work', { project: 'app', text: '用 GitHub', skill: 'setup-matt-pocock-skills', account: 'claude-a' }]];
+    if (/想想/.test(said)) return [['start_work', { project: 'app', text: '登录要不要改', skill: 'grilling', account: 'claude-a' }]];
+    return '没事';
+  }, { tracker: false, rules: { order: [], models: {} } });
+  try {
+    assert.match(await r.say('写需求'), /没办成：.*项目 app 还没配 issue 跟踪（没有 docs\/agents\/issue-tracker\.md），to-spec 用不了：先 ask_user 问用户/);
+    assert.equal(r.started.length, 0);
+    assert.match(r.llm.requests[0].prompt, /- app（账号：[^\n]*）（没配 issue 跟踪）/);
+    assert.equal(await r.say('配一下'), '办好了。');
+    assert.equal(r.sent.at(-1).text, '/setup-matt-pocock-skills 用 GitHub');
+    assert.equal(await r.say('帮我想想'), '办好了。');
+    assert.equal(r.sent.at(-1).text, '/grilling 登录要不要改');
+  } finally { await r.close(); }
+});
+
+test('a conversation 领航 opened with to-spec: when its turn ends, 领航 may tell it to go on with to-tickets, in its agent\'s form; other conversations get no such step', { timeout: 60_000 }, async () => {
+  const r = await world();
+  try {
+    const spec = r.w.conv('写需求', { account: 'a' });
+    const other = r.w.conv('别的对话', { account: 'a' });
+    const at = new Date().toISOString();
+    r.seed([{ id: 'd1', at, type: 'did', action: 'start', conversationId: spec.id, conversation: '写需求', projectId: 'app', turnId: 't0', asked: '', said: 'x', reason: '', evidence: [], undo: '', flow: 'to-spec' }],
+      { enabled: true, since: new Date(Date.now() - 1000).toISOString(), handled: [], rules: [], manual: [], dismissed: {}, pending: [], limits: {} });
+    const events = [];
+    r.w.script = ({ event }) => { if (/这一轮结束了/.test(event)) events.push(event); return /这一轮结束了/.test(event) ? [['nothing', {}]] : '没事'; };
+    const lead = r.lead();
+    r.w.turn(spec, { answer: '建好了 issue #99' });
+    r.w.turn(other, { answer: '做完了' });
+    await r.scans(lead);
+    const told = events.find(event => event.includes('写需求'));
+    assert.match(told, /4\. 这个对话是你按 to-spec 开的[\s\S]*reply 原样回「\/to-tickets 把刚写好的这份 spec 拆成票」让它接着拆票/);
+    assert.doesNotMatch(events.find(event => event.includes('别的对话')), /to-tickets/);
+  } finally { await r.close(); }
 });

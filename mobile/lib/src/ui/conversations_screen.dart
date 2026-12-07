@@ -2,13 +2,14 @@
 // yesterday, earlier), each with its state and the line its latest answer ended
 // on, a page at a time (more as the list is scrolled to its end); pulling down
 // refreshes; search runs on the backend; a new conversation starts from a
-// project picker; 领航's thread and 任务 open from the top bar (what waits on the
-// user is said in the conversations and by 领航, not by a count on 任务).
+// project picker; 领航's thread opens from the top bar.
 import 'dart:async';
 
 // flutter_markdown_plus builds on this library; one Material keeps one theme.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../backend.dart';
 import '../models.dart';
@@ -17,9 +18,9 @@ import '../state.dart';
 import 'chat_screen.dart';
 import 'connect_screen.dart';
 import 'lead_screen.dart';
-import 'tasks_screen.dart';
 import 'theme.dart';
 import '../clock.dart';
+import '../version.dart';
 
 class ConversationsScreen extends StatefulWidget {
   const ConversationsScreen({super.key, required this.state, this.feedWait = const Duration(seconds: 25), this.notifier});
@@ -70,22 +71,6 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
 
   Future<void> _refresh() async {
     await (feed?.refresh() ?? Future<void>.value());
-  }
-
-  void _tasks() {
-    final client = widget.state.client;
-    if (client == null) return;
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => TasksScreen(client: client, openConversation: _openById)));
-  }
-
-  /// A dispatch's 打开对话: the conversation as the list knows it; one it does not show is said so.
-  void _openById(String id) {
-    final conversation = feed?.conversations.where((item) => item.id == id).firstOrNull;
-    if (conversation == null) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('这个对话不在列表里了')));
-      return;
-    }
-    _open(conversation: conversation);
   }
 
   @override
@@ -338,11 +323,6 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
               ])),
         actions: [
           IconButton(icon: Icon(searching ? Icons.close : Icons.search), onPressed: () => searching ? _endSearch() : setState(() => searching = true)),
-          if (!searching)
-            IconButton(
-              tooltip: '任务', onPressed: _tasks,
-              icon: const Icon(Icons.checklist_rounded),
-            ),
           if (!searching) IconButton(icon: const Icon(Icons.explore_outlined), tooltip: '领航', onPressed: _lead),
           if (!searching) IconButton(icon: const Icon(Icons.edit_outlined), tooltip: '新对话', onPressed: _newChat),
         ],
@@ -359,7 +339,10 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                     : const Center(child: CircularProgressIndicator.adaptive());
               }
               final list = current.conversations;
+              final notice = updateNotice(appVersion, current.updates, ios: defaultTargetPlatform == TargetPlatform.iOS);
               return Column(children: [
+                if (notice != null && !current.closedNotices.contains(notice.key))
+                  _UpdateBar(notice: notice, onClose: () => current.closeNotice(notice.key)),
                 if (current.error != null)
                   Container(width: double.infinity, color: palette.amber.withValues(alpha: 0.12), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                       child: Text('连接中断，正在重连…', style: TextStyle(color: palette.amber, fontSize: 13))),
@@ -593,3 +576,27 @@ class _HitRow extends StatelessWidget {
     ));
   }
 }
+
+/// 检查新版本 on the phone: one line above the conversations, with where to get it (when there is somewhere) and a
+/// way to close it. It never covers the list or asks to be answered.
+class _UpdateBar extends StatelessWidget {
+  const _UpdateBar({required this.notice, required this.onClose});
+  final UpdateNotice notice;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final uri = Uri.tryParse(notice.url);
+    return Container(
+      width: double.infinity, color: palette.accent.withValues(alpha: 0.10), padding: const EdgeInsets.only(left: 16, right: 4),
+      child: Row(children: [
+        Expanded(child: Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: Text(notice.text, style: TextStyle(color: palette.text, fontSize: 13)))),
+        if (notice.action.isNotEmpty && uri != null && uri.isScheme('https'))
+          TextButton(onPressed: () => launchUrl(uri, mode: LaunchMode.externalApplication).ignore(), child: Text(notice.action)),
+        IconButton(icon: const Icon(Icons.close, size: 18), tooltip: '知道了', visualDensity: VisualDensity.compact, onPressed: onClose),
+      ]),
+    );
+  }
+}
+

@@ -382,6 +382,8 @@ export const SETTINGS: Readonly<Record<string, string>> = {
   PROJECTS_ROOT: '~/coderfleet-projects',
   // 随 App 带的 skill (skills.ts): `on` puts them into Claude and Codex accounts before a turn, `off` takes them out again.
   BUNDLED_SKILLS: 'on',
+  // 检查新版本 (updates.ts): `on` asks the release list now and then and says when a newer App is out; `off` asks nothing.
+  UPDATE_CHECK: 'on',
 };
 /** A secret the client sees in place of a stored one; sent back unchanged, the stored value stays. */
 export const SECRET_PLACEHOLDER = '••••••••';

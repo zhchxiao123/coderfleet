@@ -3,7 +3,7 @@
 // browser with an HTTP transport in place of Electron's preload.
 //   node scripts/preview.mjs [port] [--lead] [--many]
 // --lead: 领航 is started, with a scripted stand-in for the system model.
-// --many: about 60 projects (stopped), a few of them with tasks, for the 任务 page's project filter.
+// --many: about 60 projects (stopped), for the sidebar's project line.
 import { readFile } from 'node:fs/promises';
 import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -22,8 +22,6 @@ const env = await environment({
   containers: {},
 });
 await env.post('workspace/init');
-/** The branch dispatch of 「日志按天切分」 (made with the 做完为止 demo), handed back in the 任务 block. */
-let branchHanded = null;
 // A few project files for the 文件 panel.
 {
   const { mkdirSync, writeFileSync } = await import('node:fs');
@@ -77,13 +75,14 @@ if (lead) {
       : names.includes('answer_card') && /按你说的办/.test(prompt.split('## 用户刚对你说\n')[1] ?? '') ? (results ? '回了，它接着做了。' : [['answer_card', { card: /卡片 (\w+)，还没回/.exec(prompt)?.[1] ?? '', answer: '先只测启动成功这一条，缺配置的行为不动。' }]])
       : names.includes('start_work') ? (() => {
         const link = name => { const found = new RegExp('^- (\\w+) 【[^】]*】' + name, 'm').exec(prompt); return found ? '[' + name + '](conv:' + found[1] + ')' : name; };
-        return '1 个在跑，2 件等你，其余停着。\n\n- ' + link('请运行检查并修复') + ' 在跑，刚才要跑检查，我批了\n- ' + link('给启动流程补上集成测试') + ' 有一条标准要你定，在上面\n- ' + link('端口改成读环境变量 PORT') + ' 做完了，等你点头合并';
+        return '1 个在跑，2 件等你，其余停着。\n\n- ' + link('请运行检查并修复') + ' 在跑，刚才要跑检查，我批了\n- ' + link('给启动流程补上集成测试') + ' 复审认为要改，要你定合不合，在上面\n- ' + link('端口改成读环境变量 PORT') + ' 做完了，等你点头合并';
       })()
       : names.includes('nothing') && !/[?？]/.test(event.split('<对话内容>')[1] ?? '') ? [['nothing', {}]]
-      : names.includes('ask_user') ? [['ask_user', { question: '它有一条标准拿不准，要你定', lean: /测试/.test(event) ? '我倾向先只测启动成功这一条。' : '' }]]
+      : names.includes('ask_user') ? [['ask_user', { question: '复审认为要改，合不合由你定', lean: /测试/.test(event) ? '我倾向先让它按复审意见改完再收。' : '' }]]
       : '我看一下。';
   }, { pace: 60 });
-  appendFileSync(join(env.workspace, 'config.conf'), 'SYSTEM_LLM_API_KEY=sk-demo\nSYSTEM_LLM_MODEL=demo-model\nSYSTEM_LLM_BASE_URL=http://127.0.0.1:' + model.port + '\n');
+  // 领航's model, as the App keeps it (models.conf; config.conf's single SYSTEM_LLM_* is only read once, when a workspace is migrated).
+  appendFileSync(join(env.workspace, 'models.conf'), 'NAME=demo  MODEL=demo-model  API_KEY=sk-ant-demo-000  BASE_URL=http://127.0.0.1:' + model.port + '\n');
   await env.put('lead/settings', { enabled: true });
 }
 
@@ -100,9 +99,8 @@ const say = async (projectId, prompts, account) => {
 await say('reminis-app', ['修一下登录页的样式']);
 await say('coderfleet', ['hello'], 'codex-team');
 await say('coderfleet', ['请帮我梳理一下服务启动流程', '请修改端口为读取环境变量']);
-// A job (做完为止) waiting for review: the project becomes a git repository, the job's first
-// turn runs in its own worktree, the other account checks it, and a few edits there stand in
-// for the agent's work.
+// Branch work (在独立分支上做): the project becomes a git repository, the job's first turn runs in
+// its own worktree, one independent review follows, and a few edits there stand in for the agent's work.
 {
   const { execFileSync } = await import('node:child_process');
   const { writeFileSync } = await import('node:fs');
@@ -110,10 +108,10 @@ await say('coderfleet', ['请帮我梳理一下服务启动流程', '请修改�
   git('init', '-q', '-b', 'main');
   git('add', 'README.md', 'package.json', 'src');
   git('commit', '-q', '-m', 'initial');
-  // One whose agent has a question about a criterion: it waits for the user.
+  // One the reviewer wants changed: it goes to the user with the review's reasons.
   const stuck = (await env.post('conversations', { projectId: 'coderfleet', account: 'claude-work' })).body.id;
   await env.post('conversations/' + stuck + '/turns', { prompt: '给启动流程补上集成测试', job: true });
-  await until(() => env.get('conversations/' + stuck + '/job'), value => value.body.job?.state === 'waiting', 'stuck job');
+  await until(() => env.get('conversations/' + stuck + '/job'), value => value.body.job?.state === 'review' && value.body.job?.review?.verdict === 'changes', 'job the review wants changed');
   const conversation = (await env.post('conversations', { projectId: 'reminis-app' })).body.id;
   await env.post('conversations/' + conversation + '/turns', { prompt: '端口改成读环境变量 PORT，默认 8765', job: true });
   const job = (await until(() => env.get('conversations/' + conversation + '/job'), value => value.body.job?.state === 'review', 'job')).body.job;
@@ -121,19 +119,6 @@ await say('coderfleet', ['请帮我梳理一下服务启动流程', '请修改�
   writeFileSync(join(work, 'src', 'port.ts'), 'export function port(): number {\n  const value = Number(process.env.PORT);\n  return Number.isInteger(value) && value > 0 ? value : 8765;\n}\n');
   writeFileSync(join(work, 'src', 'server.ts'), "import { port } from './port.js';\n\nexport async function serve(configPath: string) {\n  const config = readConfig(configPath);\n  return listen(port(), config.host);\n}\n");
   writeFileSync(join(work, 'README.md'), '# coderfleet\n\n把多个 AI 编程账号放进各自的容器里，一起用它们的额度。\n\n- `src/server.ts`：后端入口\n- `docs/`：说明文档\n- 端口：环境变量 `PORT`，默认 8765\n');
-  // 任务 派发 in its own branch, held to the task's 验收标准: the fake agent does not tick them on the task, so after its
-  // rounds it waits for the user; two are ticked here as if it had. Its replies' ```标准 blocks show as a line to the task.
-  const task = (await env.post('taskboard', { title: '日志按天切分', project: 'reminis-app', goal: '日志文件每天一个，保留 14 天。',
-    standard: '- [ ] 每天零点换新文件\n- [ ] 超过 14 天的自动删掉\n- [ ] 测试都通过' })).body;
-  const sent = await env.post('taskboard/' + task.id + '/dispatch', { target: { kind: 'account', project: 'reminis-app', account: 'codex-team' }, brief: '**日志按天切分**\n\n日志文件每天一个，保留 14 天。', branch: true });
-  if (sent.status !== 200) throw new Error('dispatch: ' + sent.body.error);
-  const dispatched = sent.body.dispatches[sent.body.dispatches.length - 1];
-  const branchJob = (await until(() => env.get('conversations/' + dispatched.conversationId + '/job'), value => ['review', 'waiting'].includes(value.body.job?.state), 'branch job')).body.job;
-  for (const index of [0, 1]) await env.post('taskboard/' + task.id + '/check', { index, done: true });
-  branchHanded = { task: task.id, dispatch: dispatched.id };
-  const branchWork = join(env.project, '.coderfleet-work', branchJob.id);
-  writeFileSync(join(branchWork, 'src', 'log.ts'), "export function logFile(day: Date): string {\n  return 'logs/' + day.toISOString().slice(0, 10) + '.log';\n}\n\nexport const KEEP_DAYS = 14;\n");
-  writeFileSync(join(branchWork, 'src', 'server.ts'), "import { logFile } from './log.js';\n\nexport async function serve(configPath: string) {\n  const config = readConfig(configPath);\n  openLog(logFile(new Date()));\n  return listen(config.port, config.host);\n}\n");
 }
 // 定时: one that has run (its conversation carries the clock), a weekly job, and one turned off.
 {
@@ -145,52 +130,6 @@ await say('coderfleet', ['请帮我梳理一下服务启动流程', '请修改�
   await env.put('schedules/' + off.id, { enabled: false });
 }
 await say('coderfleet', ['请运行检查并修复'], 'claude-work');
-// 任务: a few tasks in different states. Reports and hand-backs come from executors, so the board
-// on disk is written directly for them, as an executor's tool would.
-{
-  const { TaskBoard } = await import('../dist/taskboard.js');
-  const board = new TaskBoard(join(env.root, 'state'));
-  // Created at other times too, so the list's 「建于」 shows its three forms (today, this year, earlier years).
-  const year = new Date().getFullYear();
-  const on = when => new TaskBoard(join(env.root, 'state'), () => when);
-  const make = (input, status, created) => {
-    const task = (created ? on(created) : board).create(input);
-    if (status) (created ? on(created) : board).setStatus(task.id, status);
-    return task;
-  };
-  const account = (project, name) => ({ kind: 'account', project, account: name });
-  const time = make({ title: '修复双端消息时间', project: 'coderfleet',
-    goal: '桌面端和手机端的消息都显示**发送时的本地时间**；不是今天的消息带上日期。\n\n- 不做：不改消息的存储格式，不动旧消息\n- 投入：一天以内',
-    standard: '- [x] 桌面端按本地时区显示，跨天带日期\n- [x] 手机端按本地时区显示，跨天带日期\n- [x] 两端看同一条消息，时间一致\n- [x] `npm test`、`flutter test` 都通过\n- [ ] 我在手机上翻到昨天的消息看过' });
-  const first = board.dispatch(time.id, account('coderfleet', 'claude-work'), 'claude-work', '桌面端消息时间改成**发送时刻**，按本地时区，跨天带日期。').dispatch;
-  board.report(time.id, first.id, '桌面端做完，手机端在做');
-  board.handBack(time.id, first.id, '改好了，补了 4 条测试，全过。');
-  const second = board.dispatch(time.id, account('coderfleet', 'codex-team'), 'codex-team', '手机端照桌面端的规则改，见 `chat.js` 里的 `formatTime`。').dispatch;
-  board.report(time.id, second.id, '手机端改完了，`flutter test` 全过。两端都好了，**等你在手机上看一眼**');
-  board.handBack(time.id, second.id, '改好了，`flutter test` 全过。');
-  make({ title: '设置页加代理开关', project: 'coderfleet', goal: '在「通用」里能一键关掉代理。' }, 'doing', new Date(year, 0, 1, 10, 0));
-  const ci = make({ title: 'Android 构建在 CI 上超时', project: 'reminis-app', goal: '构建在 20 分钟内跑完。', standard: '- [x] 找到慢在哪一步\n- [ ] CI 上跑通' }, 'doing');
-  const ciRun = board.dispatch(ci.id, account('reminis-app', 'codex-team'), 'codex-team', '查清 CI 上 Android 构建为什么超时。').dispatch;
-  board.report(ci.id, ciRun.id, '执行的账号本周额度用完了，Gradle 缓存也没命中');
-  const quota = make({ title: '整理账号额度看板', project: 'coderfleet', by: '领航', goal: '一眼看出每个账号这周还剩多少额度。\n\n1. 每个账号一行\n2. 5 小时和本周两个数并排\n3. 低于 10% 标红',
-    standard: '- [x] 列出所有账号\n- [ ] 显示 5 小时和本周额度\n- [ ] 额度低于 10% 标红' }, 'doing');
-  const quotaRun = board.dispatch(quota.id, account('coderfleet', 'claude-work'), 'claude-work', '照目标做一个账号额度看板。').dispatch;
-  board.report(quota.id, quotaRun.id, '列表出来了，在排版');
-  make({ title: '写周报模板，顺便把每周要汇报的几件事整理成固定的几段，标题写长一点看列表怎么截断' }, undefined, new Date(year, 0, 1, 10, 0));
-  make({ title: '发布流程写进 RELEASING.md', project: 'coderfleet', standard: '- [x] 写清 `release.sh` 做了什么\n- [x] 我读过一遍' }, 'done', new Date(year - 1, 5, 1, 10, 0));
-  make({ title: '试用 Hermes 账号', standard: '' }, 'done', new Date(year - 1, 5, 1, 10, 0));
-  if (many) {
-    make({ title: '把探索分支的结论写进文档', project: 'codex-zhchxiao123-explore', goal: '三条结论，各一段。' }, 'doing');
-    make({ title: 'trellis 接口改成异步', project: 'by-framework-python-trellis' }, 'doing');
-    make({ title: 'pi 的构建脚本', project: 'pi' });
-    make({ title: '问一下发布时间' });
-  }
-  // Branch work that handed its result back while its branch is still open: it waits to be taken in or thrown away.
-  if (branchHanded) board.handBack(branchHanded.task, branchHanded.dispatch, '按天切好了：`src/log.ts` 每天一个文件，保留 14 天；测试都过了。');
-  // The latest change: it opens first.
-  board.setStatus(time.id, 'doing');
-}
-
 if (lead) {
   // One approval for it to settle: it looks first, then lets it through.
   const conversation = (await env.post('conversations', { projectId: 'coderfleet', account: 'claude-work', name: '跑一遍检查' })).body.id;

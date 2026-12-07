@@ -12,7 +12,7 @@ scripts/release.sh 0.2.1
 
 它会依次：
 
-1. 把 `node-app/package.json`、`node-app/package-lock.json` 和 `mobile/pubspec.yaml` 的版本号改成 `0.2.1`；`pubspec.yaml` 的构建号（`+` 后面）写成发版提交在 `main` 上的提交数（见下面「不跟着一起走的版本号」）；
+1. 把 `node-app/package.json`、`node-app/package-lock.json`、`mobile/pubspec.yaml` 和 `mobile/lib/src/version.dart`（手机 App 自己读的版本号，用来提示「手机和电脑版本不一致」）的版本号改成 `0.2.1`；`pubspec.yaml` 的构建号（`+` 后面）写成发版提交在 `main` 上的提交数（见下面「不跟着一起走的版本号」）；
 2. 提交 `chore: release App 0.2.1`，打标签 `app-v0.2.1`；
 3. 确认后推送 `main` 和标签（加 `--yes` 不再询问）。
 

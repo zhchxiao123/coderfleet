@@ -21,11 +21,6 @@ contextBridge.exposeInMainWorld('coderFleet', {
     const path = webUtils.getPathForFile(file);
     return ipcRenderer.invoke('backends:upload', { id, ...(projectId === null ? { lead: true } : { projectId }), name, ...(path ? { path } : { data: await file.arrayBuffer() }) });
   },
-  /** Uploads a File for a task's 目标 or 验收标准 (kept by the backend until a dispatch hands it to a project). */
-  uploadTaskFile: async (id, name, file) => {
-    const path = webUtils.getPathForFile(file);
-    return ipcRenderer.invoke('backends:upload', { id, taskboard: true, name, ...(path ? { path } : { data: await file.arrayBuffer() }) });
-  },
   setupLocal: () => ipcRenderer.invoke('backends:setupLocal'),
   pickDirectory: () => ipcRenderer.invoke('dialog:directory'),
   pickFile: () => ipcRenderer.invoke('dialog:file'),
@@ -40,4 +35,6 @@ contextBridge.exposeInMainWorld('coderFleet', {
   /** Copies an image (a PNG data: URL) to the clipboard as an image. */
   copyImage: url => ipcRenderer.invoke('clipboard:image', url),
   platform: process.platform,
+  /** The processor this App was built for (arm64, x64): which installer a new version's download is. */
+  arch: process.arch,
 });

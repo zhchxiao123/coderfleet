@@ -11,7 +11,7 @@
   const transport = window.coderFleet;
   CF.transport = transport;
   CF.state = {
-    backendId: '', profiles: [], overview: null, projects: [], accounts: [], conversations: [], archived: [],
+    backendId: '', profiles: [], overview: null, updates: null, appVersion: '', projects: [], accounts: [], conversations: [], archived: [],
     view: { name: 'loading' }, connected: false,
   };
 
@@ -64,6 +64,9 @@
     stop: '<rect x="4" y="4" width="8" height="8" rx="1.5"/>',
     restart: '<path d="M3 8a5 5 0 1 0 1.6-3.7M3 3v2.6h2.6"/>',
     terminal: '<rect x="2" y="3" width="12" height="10" rx="1.8"/><path d="m5 6.5 2 1.5-2 1.5M8.5 10H11"/>',
+    expand: '<path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/>',
+    panelRight: '<rect x="2" y="3" width="12" height="10" rx="1.8"/><path d="M9.5 3v10"/>',
+    panelBottom: '<rect x="2" y="3" width="12" height="10" rx="1.8"/><path d="M2 9.5h12"/>',
     more: '<circle cx="4" cy="8" r=".9"/><circle cx="8" cy="8" r=".9"/><circle cx="12" cy="8" r=".9"/>',
     edit: '<path d="M10.5 3 13 5.5 6 12.5H3.5V10z"/><path d="m9 4.5 2.5 2.5"/>',
     download: '<path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13h10"/>',
@@ -91,7 +94,6 @@
     // The rail (and 领航 wherever it is named). Shapes with class "f" get a light fill when selected.
     lead: '<path class="f" d="M8 1.8c.5 3.3 1.6 4.6 6.2 6.2-4.6 1.6-5.7 2.9-6.2 6.2-.5-3.3-1.6-4.6-6.2-6.2C6.4 6.4 7.5 5.1 8 1.8z"/>',
     chats: '<path class="f" d="M2.3 4A1.5 1.5 0 0 1 3.8 2.5h5.4A1.5 1.5 0 0 1 10.7 4v3.2a1.5 1.5 0 0 1-1.5 1.5H5.6L3.4 10.5V8.7A1.5 1.5 0 0 1 2.3 7.2z"/><path d="M12.6 6.2h.1a1 1 0 0 1 1 1v3.6a1 1 0 0 1-1 1h-.2v1.7l-2.1-1.7H7.8a1 1 0 0 1-1-1v-.6"/>',
-    board: '<rect class="f" x="2.5" y="2.8" width="3" height="10.4" rx="1"/><rect class="f" x="6.5" y="2.8" width="3" height="6.6" rx="1"/><rect class="f" x="10.5" y="2.8" width="3" height="8.4" rx="1"/>',
     alarm: '<circle class="f" cx="8" cy="8.8" r="4.9"/><path d="M8 6.4v2.5l1.6 1.1M2.6 3.9l2-1.6M13.4 3.9l-2-1.6"/>',
     container: '<path class="f" d="m8 2 5.5 3v6L8 14l-5.5-3V5z"/><path d="M2.5 5 8 8l5.5-3M8 8v6"/>',
     accounts: '<path d="M5 3.3h6.7a1.6 1.6 0 0 1 1.6 1.6v6.2"/><rect class="f" x="2.7" y="5.4" width="8.6" height="8.1" rx="1.6"/><circle cx="7" cy="8.6" r="1.2"/><path d="M5 12c.4-.8 1.1-1.2 2-1.2s1.6.4 2 1.2"/>',
@@ -184,11 +186,10 @@
   };
 
   /**
-   * Where an upload is read: files given to 领航, and those of a task's 目标 / 验收标准, are kept by the backend, not in a project.
+   * Where an upload is read: files given to 领航 are kept by the backend, not in a project.
    * `?preview=1` reads what the file panel shows of it.
    */
-  CF.uploadRoute = (projectId, path) => (String(path).startsWith('/lead/uploads/') ? 'lead/uploads/' : String(path).startsWith('/taskboard/uploads/') ? 'taskboard/uploads/'
-    : 'projects/' + encodeURIComponent(projectId) + '/uploads/') + encodeURIComponent(String(path).split('/').pop());
+  CF.uploadRoute = (projectId, path) => (String(path).startsWith('/lead/uploads/') ? 'lead/uploads/' : 'projects/' + encodeURIComponent(projectId) + '/uploads/') + encodeURIComponent(String(path).split('/').pop());
   /** Project uploads as data URLs, fetched once each (the backend sends them as base64). */
   const uploadCache = new Map();
   CF.uploadUrl = (projectId, path) => {
@@ -883,6 +884,62 @@
     return String(then.month).padStart(2, '0') + '-' + String(then.day).padStart(2, '0') + ' ' + then.time;
   };
   /** Compact time for lists, like mainstream chat apps: 14:32 · 昨天 · 周一 · 11月3日 · 2025/11/3. */
+  /**
+   * 检查新版本 (the backend's `updates`): the installer of a new version for this computer, by the names releases give
+   * their files; the release's page when there is none for it (or the platform is not known).
+   */
+  CF.updateDownload = (updates, platform = CF.transport?.platform, arch = CF.transport?.arch) => {
+    const ending = platform === 'darwin' ? '-mac-' + (arch === 'arm64' ? 'arm64' : 'x64') + '.dmg'
+      : platform === 'win32' ? '-windows-' + (arch === 'arm64' ? 'arm64' : 'x64') + '-setup.exe'
+      : platform === 'linux' ? '-linux-' + (arch === 'arm64' ? 'arm64' : 'amd64') + '.deb' : '';
+    const asset = ending ? (updates?.assets ?? []).find(item => item.name.endsWith(ending)) : undefined;
+    return asset?.url || updates?.page || '';
+  };
+  /** `candidate` is a later version than `current`, part by part as numbers: the backend's rule (updates.ts `newer`), on the same cases. */
+  CF.newerVersion = (candidate, current) => {
+    const numbers = version => /^(?:app-)?v?(\d{1,9}(?:\.\d{1,9})*)(?:[+-].*)?$/.exec(String(version ?? '').trim())?.[1].split('.').map(Number);
+    const left = numbers(candidate);
+    const right = numbers(current);
+    if (!left || !right) return false;
+    for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+      const difference = (left[index] ?? 0) - (right[index] ?? 0);
+      if (difference) return difference > 0;
+    }
+    return false;
+  };
+  /**
+   * What 检查新版本 means for this App: the backend compares the latest release with its own version, but a backend on
+   * another machine may be on another version than the App, and the download is the App's. So the App's own version
+   * (`CF.state.appVersion`, from its bundle; none in development) decides when it is known.
+   */
+  CF.updateForApp = (updates, appVersion = CF.state.appVersion) => !updates ? null
+    : { ...updates, current: appVersion || updates.current, available: appVersion ? CF.newerVersion(updates.latest, appVersion) : updates.available };
+
+  /**
+   * The card of 检查新版本 on the 通用 page: this version, a newer one with its download, when it was last looked for,
+   * looking now, and the switch (off: nothing is asked of the network and nothing is said).
+   */
+  CF.updateCard = (updates, { check, enable }) => {
+    const h = CF.h;
+    const download = CF.updateDownload(updates);
+    const said = !updates.enabled ? '不检查新版本'
+      : updates.available ? '有新版本 ' + updates.latest
+      : updates.latest ? '已是最新版本' : '还没有查到最新版本';
+    // The last look got no answer (no network, the list refused): said, so that what stands above is not read as fresh.
+    const failed = updates.enabled && updates.failed ? h('small.update-failed', updates.latest ? '刚才没查到，上面是之前查到的' : '刚才没查到，可能连不上发布页') : null;
+    const again = h('button.btn.small.update-check', { disabled: !updates.enabled || null, on: { click: () => check(again) } }, '立即检查');
+    const toggle = h('select.update-switch', { title: '启动后和每 6 小时看一次有没有发布新版本；只提示，不自动下载安装', on: { change: () => enable(toggle, toggle.value === 'on') } },
+      h('option', { value: 'on', selected: updates.enabled || null }, '自动检查'), h('option', { value: 'off', selected: !updates.enabled || null }, '不检查'));
+    return h('div.card.update-card' + (updates.available ? '.new' : ''),
+      h('div.set-row',
+        h('div.set-label', h('strong', '当前版本 ' + updates.current), h('small.update-said', said), failed,
+          updates.enabled && updates.checkedAt ? h('small.update-checked', { title: CF.fullTime(updates.checkedAt) }, '上次检查 ' + CF.shortTime(updates.checkedAt)) : null),
+        h('div.set-control',
+          updates.available && download ? h('a.btn.primary.small.update-download', { href: download, target: '_blank', rel: 'noopener noreferrer' }, '下载 ' + updates.latest) : null,
+          updates.available && updates.page && updates.page !== download ? h('a.btn.ghost.small.update-notes', { href: updates.page, target: '_blank', rel: 'noopener noreferrer' }, '更新说明') : null,
+          again, toggle)));
+  };
+
   CF.shortTime = iso => {
     const date = new Date(iso);
     if (!Number.isFinite(date.getTime())) return '';
@@ -925,52 +982,6 @@
   };
   /** Today's date line (projects page). */
   CF.today = () => new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long', timeZone: CF.timeZone.current() });
-
-  /** Interactive terminal sheet bound to a backend terminal session. */
-  CF.openTerminal = async (title, subtitle, start) => {
-    const host = h('div.terminal-host');
-    let closed = false;
-    let terminalId = '';
-    const sheet = CF.sheet({
-      title, subtitle, wide: true,
-      onClose: () => { closed = true; if (terminalId) void CF.api('DELETE', 'terminals/' + terminalId).catch(() => undefined); },
-    }, () => host);
-    sheet.foot(h('button.btn', { on: { click: () => sheet.close() } }, '完成'));
-    const term = new window.Terminal({
-      fontFamily: 'ui-monospace, "SF Mono", Menlo, monospace', fontSize: 12.5, lineHeight: 1.15, cursorBlink: true,
-      theme: { background: '#0f1115', foreground: '#dfe4ee', cursor: '#dfe4ee', selectionBackground: 'rgba(141,160,255,0.35)' },
-    });
-    term.open(host);
-    // Size the grid from a measured character cell so the terminal fills its frame.
-    const probe = h('span', { style: 'position:absolute;visibility:hidden;white-space:pre;font:12.5px/1.15 ui-monospace,"SF Mono",Menlo,monospace' }, 'W'.repeat(50));
-    host.append(probe);
-    const cell = { width: probe.getBoundingClientRect().width / 50, height: probe.getBoundingClientRect().height };
-    probe.remove();
-    const style = getComputedStyle(host);
-    const innerWidth = host.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 12;
-    const innerHeight = host.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-    const cols = Math.max(40, Math.floor(innerWidth / cell.width));
-    const rows = Math.max(10, Math.floor(innerHeight / Math.ceil(cell.height)));
-    term.resize(cols, rows);
-    term.focus();
-    try { terminalId = (await start(cols, rows)).terminalId; }
-    catch (error) { sheet.error(error); return; }
-    const encoder = new TextEncoder();
-    const toBase64 = bytes => btoa(String.fromCharCode(...bytes));
-    let pending = Promise.resolve();
-    term.onData(data => {
-      pending = pending.then(() => CF.api('POST', 'terminals/' + terminalId + '/input', { data: toBase64(encoder.encode(data)) })).catch(() => undefined);
-    });
-    let offset = 0;
-    while (!closed) {
-      let chunk;
-      try { chunk = await CF.get('terminals/' + terminalId + '?offset=' + offset + '&wait=12000'); }
-      catch (error) { if (!closed) sheet.error(error); return; }
-      if (chunk.data) term.write(Uint8Array.from(atob(chunk.data), c => c.charCodeAt(0)));
-      offset = chunk.offset;
-      if (chunk.exited) { term.write('\r\n\x1b[2m[已结束]\x1b[0m\r\n'); return; }
-    }
-  };
 })();
 
 (() => {

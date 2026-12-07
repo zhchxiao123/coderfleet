@@ -93,9 +93,9 @@ void main() {
     final client = clientFor(backend);
     await client.connect();
     backend.arrivals.clear();
-    await expectLater(client.task('missing'), throwsA(isA<BackendError>().having((error) => error.status, 'status', 404)));
+    await expectLater(client.image('coderfleet', '/workspace/.coderfleet-uploads/missing.png'), throwsA(isA<BackendError>().having((error) => error.status, 'status', 404)));
     expect(client.address, lan);
-    expect(backend.arrivals, ['GET $lan/taskboard/missing']);
+    expect(backend.arrivals, ['GET $lan/projects/coderfleet/uploads/missing.png']);
     backend.reachable.clear();
     await expectLater(client.deviceName(), throwsA(isA<BackendError>().having((error) => error.message, 'message', '网络断开了，正在重连')));
     expect(client.address, isNull);

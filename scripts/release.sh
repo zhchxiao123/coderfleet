@@ -18,6 +18,8 @@ git fetch -q origin main --tags
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || fail "main is not the same as origin/main; pull or push first"
 git rev-parse -q --verify "refs/tags/$tag" >/dev/null && fail "tag $tag already exists"
 
+# Checked before anything is changed: a version half written would block the next run.
+grep -q "^const appVersion = " mobile/lib/src/version.dart || fail "mobile/lib/src/version.dart has no appVersion line to write the version to"
 current=$(node -p "require('./node-app/package.json').version")
 [ "$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -1)" = "$version" ] && [ "$current" != "$version" ] \
   || fail "$version is not higher than the current $current"
@@ -30,8 +32,11 @@ previous=$(sed -n 's/^version: *[^+]*+\([0-9]*\).*/\1/p' mobile/pubspec.yaml)
 
 (cd node-app && npm version "$version" --no-git-tag-version --allow-same-version >/dev/null)
 sed -i.bak "s/^version: .*/version: $version+$build/" mobile/pubspec.yaml && rm mobile/pubspec.yaml.bak
+# The phone App reads its own version from this constant (it tells the user when the phone and the computer differ).
+sed -i.bak "s/^const appVersion = .*/const appVersion = '$version';/" mobile/lib/src/version.dart && rm mobile/lib/src/version.dart.bak
+grep -q "^const appVersion = '$version';" mobile/lib/src/version.dart || fail "mobile/lib/src/version.dart did not take the version"
 
-git add node-app/package.json node-app/package-lock.json mobile/pubspec.yaml
+git add node-app/package.json node-app/package-lock.json mobile/pubspec.yaml mobile/lib/src/version.dart
 git commit -q -m "chore: release App $version"
 git tag "$tag"
 echo "Committed and tagged $tag ($current → $version, build $build)."

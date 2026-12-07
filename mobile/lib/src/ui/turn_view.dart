@@ -14,7 +14,6 @@ import '../backend.dart';
 import '../models.dart';
 import 'file_view.dart';
 import 'streaming_answer.dart';
-import 'tasks_screen.dart' show TaskPage;
 import 'theme.dart';
 import '../clock.dart';
 
@@ -113,21 +112,11 @@ class _TurnViewState extends State<TurnView> {
           if (text.trim().isNotEmpty) {
             // The block being written is the last one of a turn that still runs.
             final live = turn.active && index == turn.blocks.length - 1;
-            // Held to a task: its criteria blocks give way to one line to the task (never two in a row).
-            final runs = criteriaParts(showing ? translations[text] ?? text : text, task: turn.task);
-            for (final (run, (text: runText, :criteria)) in runs.indexed) {
-              if (criteria) {
-                if (children.lastOrNull is! TaskLink) children.add(TaskLink(key: ValueKey('task-$index-$run'), task: turn.task!, client: widget.client));
-                continue;
-              }
-              final lastRun = run == runs.length - 1;
-              final parts = answerParts(runText, live: live && lastRun);
-              for (final (part, (text: piece, :file)) in parts.indexed) {
-                final at = run == 0 ? '$part' : 'c$run-$part';
-                children.add(file.isNotEmpty
-                    ? SentFile(key: ValueKey('file-$index-$at'), path: file, turnId: turn.id, client: widget.client)
-                    : WholeMessage(text: shown, child: StreamingAnswer(key: ValueKey(run == 0 && part == 0 ? 'answer-$index' : 'answer-$index-$at'), text: piece, live: live && lastRun && part == parts.length - 1)));
-              }
+            final parts = answerParts(showing ? translations[text] ?? text : text, live: live);
+            for (final (part, (text: piece, :file)) in parts.indexed) {
+              children.add(file.isNotEmpty
+                  ? SentFile(key: ValueKey('file-$index-$part'), path: file, turnId: turn.id, client: widget.client)
+                  : WholeMessage(text: shown, child: StreamingAnswer(key: ValueKey(part == 0 ? 'answer-$index' : 'answer-$index-$part'), text: piece, live: live && part == parts.length - 1)));
             }
           }
         case UserBlock(:final text, images: final paths, :final at):
@@ -258,76 +247,6 @@ List<({String text, String file})> answerParts(String text, {bool live = false})
   rest = '$before$rest';
   if (rest.trim().isNotEmpty || parts.isEmpty) parts.add((text: rest, file: ''));
   return parts;
-}
-
-/// A criteria block's opening line, as the backend reads them (jobs.ts FENCE): ```标准, ```做完的标准, ```核对.
-final _criteriaFence = RegExp(r'^[ \t]*```[ \t]*(?:标准|做完的标准|核对)[ \t]*$');
-final _fenceOpen = RegExp(r'^[ \t]*(`{3,}|~{3,})');
-
-/// Answer text of a turn held to a task ([task] set) cut around its criteria blocks: the task's 验收标准 is the only list,
-/// so each such block (one still being written runs to the end) becomes a `criteria` piece, and blocks with only blank
-/// lines between them become one. Other code blocks, and a criteria fence quoted inside one, stay text.
-/// Without a task, or without such a block, the text is one piece, exactly as given.
-List<({String text, bool criteria})> criteriaParts(String text, {TurnTask? task}) {
-  if (task == null || !text.split('\n').any(_criteriaFence.hasMatch)) return [(text: text, criteria: false)];
-  final parts = <({String text, bool criteria})>[];
-  final before = <String>[];
-  String? fence; // the marker of the code block the scan is in ('' for a criteria block)
-  void criteriaStarts() {
-    if (before.join().trim().isNotEmpty) parts.add((text: before.join('\n'), criteria: false));
-    before.clear();
-    if (parts.lastOrNull?.criteria != true) parts.add((text: '', criteria: true));
-  }
-  for (final line in text.split('\n')) {
-    if (fence == '') {
-      if (RegExp(r'^[ \t]*`{3,}[ \t]*$').hasMatch(line)) fence = null;
-      continue;
-    }
-    if (fence != null) {
-      final trimmed = line.trim();
-      if (trimmed.startsWith(fence) && trimmed.replaceAll(fence[0], '').isEmpty) fence = null;
-      before.add(line);
-      continue;
-    }
-    if (_criteriaFence.hasMatch(line)) {
-      criteriaStarts();
-      fence = '';
-      continue;
-    }
-    final open = _fenceOpen.firstMatch(line);
-    // ```x``` on one line is inline code, not a block.
-    if (open != null && !(open.group(1)![0] == '`' && line.substring(open.end).contains('`'))) fence = open.group(1);
-    before.add(line);
-  }
-  if (before.join().trim().isNotEmpty) parts.add((text: before.join('\n'), criteria: false));
-  return parts;
-}
-
-/// In place of a criteria block of a turn held to a task: one line that opens the task, where its 验收标准 are kept.
-class TaskLink extends StatelessWidget {
-  const TaskLink({super.key, required this.task, required this.client});
-  final TurnTask task;
-  final BackendClient client;
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.palette;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Align(alignment: Alignment.centerLeft, child: InkWell(
-        key: const ValueKey('taskLink'),
-        borderRadius: BorderRadius.circular(8),
-        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TaskPage(client: client, id: task.id))),
-        child: Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.checklist_rounded, size: 16, color: palette.text3),
-          const SizedBox(width: 6),
-          Flexible(child: Text.rich(TextSpan(children: [
-            TextSpan(text: '验收标准在任务「${task.title}」里 · '),
-            TextSpan(text: '打开任务', style: TextStyle(color: palette.accent, fontWeight: FontWeight.w600)),
-          ]), style: TextStyle(color: palette.text2, fontSize: 13.5, height: 1.4))),
-        ])),
-      )),
-    );
-  }
 }
 
 /// A file the agent sent in its answer: its name and path, a tap that shows it (as the App's file panel does), and a button that saves it.
@@ -527,22 +446,18 @@ class _ThumbState extends State<Thumb> {
 }
 
 class Answer extends StatelessWidget {
-  const Answer({super.key, required this.text, this.onConversation, this.style, this.gap = 8});
+  const Answer({super.key, required this.text, this.onConversation});
   final String text;
-  /// Changes to the body text (size, colour), for smaller Markdown such as a task's.
-  final TextStyle? style;
-  /// Space below the text.
-  final double gap;
   /// Opens a conversation the text names with a `conv:<id>` link (领航's words); without it such links stay inert.
   final void Function(String conversationId)? onConversation;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final base = TextStyle(fontSize: 15.5, height: 1.65, color: palette.text).merge(style);
+    final base = TextStyle(fontSize: 15.5, height: 1.65, color: palette.text);
     // The menu is built in the overlay, outside this message: what it copies whole is read here.
     final whole = WholeMessage.of(context);
     return Padding(
-      padding: EdgeInsets.only(bottom: gap),
+      padding: const EdgeInsets.only(bottom: 8),
       child: MarkdownBody(
         data: text, selectable: true,
         // A long press on the words: the system's menu, plus 复制整条 inside a whole message (WholeMessage).
@@ -765,7 +680,8 @@ class _ToolRowState extends State<ToolRow> {
   }
 }
 
-/// In place of a user bubble: a turn the service started itself, said as on the desktop (job.js systemLine).
+/// In place of a user bubble: a turn the service started itself, said as on the desktop (job.js systemLine). Turns of
+/// older versions (`review-feedback`, a `checkRound`) still show, as a plain line.
 class SystemLine extends StatelessWidget {
   const SystemLine({super.key, required this.turn});
   final Turn turn;
@@ -773,10 +689,10 @@ class SystemLine extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final (head, rest) = switch (turn.role) {
-      'review' => ('核对', '换 ${turn.account} 的一个新会话逐条核对标准，它只读不改'),
+      'review' => ('复审', '另一个会话只读复看改动并跑测试'),
       'accept' => ('你收下了', '已经让它把改动合并回去；拿不准合并到哪个分支，它会先问你'),
-      'review-feedback' => ('核对要改', '意见已经交回给它'),
-      _ => ('还没做完', '第 ${turn.checkRound} 轮：有标准没做到，已经让它接着做'),
+      'review-feedback' => ('复审意见', '交回给它'),
+      _ => ('接着做', '系统让它接着做'),
     };
     return Padding(
       padding: const EdgeInsets.only(top: 4, bottom: 14),
@@ -853,9 +769,7 @@ class ReviewSheet extends StatelessWidget {
             if (snapshot.hasError) Text('读取失败：${snapshot.error}', style: TextStyle(color: palette.red)),
             if (detail == null && !snapshot.hasError) const Center(child: CircularProgressIndicator.adaptive()),
             if (detail != null && detail.report.isEmpty) Text('这次复审的回复没有记录下来。', style: TextStyle(color: palette.text3)),
-            if (detail != null && detail.report.isNotEmpty)
-              for (final (run, (:text, :criteria)) in criteriaParts(detail.report, task: turn.task).indexed)
-                criteria ? TaskLink(key: ValueKey('task-$run'), task: turn.task!, client: client) : Answer(text: text),
+            if (detail != null && detail.report.isNotEmpty) Answer(text: detail.report),
           ]);
         },
       ),

@@ -2,8 +2,8 @@
 // LICENSE and a VERSION) put into an account's own skills directory before a turn of its runs. That directory is the
 // account's CLI config in the container (~/.claude/skills, ~/.codex/skills, ~/.grok/skills, ~/.gemini/config/skills), so the agent finds them as its own.
 //
-// The backend never knows a skill by name: the 打法 files (playbooks.ts) say which to call, and keep their own steps
-// for when one is not there. So this whole layer can be switched off (the BUNDLED_SKILLS setting) or dropped.
+// The backend never knows a skill by name: the agent picks them up as its own. So this whole layer can be switched off
+// (the BUNDLED_SKILLS setting) or dropped.
 //
 // What is not ours is never touched: a directory of the same name without our mark stays as it is, and an account that
 // installed the same set as a plugin of its own gets nothing (it would have every skill twice).

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -150,6 +150,46 @@ test('the App initializes the workspace and manages accounts, projects, containe
     }, chunk => chunk.exited, 'terminal exit');
     assert.match(output, /hi-42/);
     assert.equal(final.exitCode, 0);
+
+    // The size follows the panel while the shell runs: the shell and what runs in it see the new size at once.
+    const sized = (await env.post('projects/app/terminal', { cols: 90, rows: 20 })).body.terminalId;
+    const say = line => env.post('terminals/' + sized + '/input', { data: Buffer.from(line + '\n').toString('base64') });
+    let screen = '';
+    let at = 0;
+    const shows = pattern => until(async () => {
+      const chunk = (await env.get('terminals/' + sized + '?offset=' + at + '&wait=300')).body;
+      screen += Buffer.from(chunk.data, 'base64').toString();
+      at = chunk.offset;
+      return screen;
+    }, seen => pattern.test(seen), 'terminal shows ' + pattern);
+    await say('echo size-$(stty size | tr " " x)');
+    await shows(/size-20x90/);
+    await say("trap 'echo winch-$(stty size | tr \" \" x)' WINCH; echo trap-$((1+1))");
+    await shows(/trap-2/);
+    assert.deepEqual((await env.post('terminals/' + sized + '/resize', { cols: 132, rows: 41 })).body, { cols: 132, rows: 41 });
+    await shows(/winch-41x132/);
+    // Out of range is brought into range, as when the shell is opened; nonsense is refused.
+    assert.deepEqual((await env.post('terminals/' + sized + '/resize', { cols: 5000, rows: 1 })).body, { cols: 400, rows: 5 });
+    assert.equal((await env.post('terminals/' + sized + '/resize', { cols: 'wide', rows: 20 })).status, 400);
+    assert.equal((await env.post('terminals/no-such-terminal/resize', { cols: 80, rows: 24 })).status, 400);
+    // A replay from the start gives what was shown before (a window that reloads attaches again)...
+    assert.match(Buffer.from((await env.get('terminals/' + sized + '?offset=0')).body.data, 'base64').toString(), /size-20x90[\s\S]*winch-41x132/);
+    // ...and ending it takes the shell away with what it started, in the background and in front (which `exit` typed
+    // into the terminal could not reach). Of the shell not even an entry waiting to be collected is left.
+    await say('sleep 300 & echo shell-$$-job-$!-started; sleep 301');
+    const [, shell, job] = /shell-(\d+)-job-(\d+)-started/.exec(await shows(/shell-\d+-job-\d+-started/));
+    // The job: still running, that is (once dead it is whoever adopted it that collects it).
+    const left = () => [shell, job].filter(pid => { try { return readFileSync('/proc/' + pid + '/stat', 'utf8').split(') ').at(-1)[0] !== 'Z' || pid === shell; } catch { return false; } });
+    const front = () => readdirSync('/proc').filter(pid => /^\d+$/.test(pid)).filter(pid => {
+      try { return readFileSync('/proc/' + pid + '/cmdline', 'utf8') === 'sleep\0' + '301\0' && readFileSync('/proc/' + pid + '/stat', 'utf8').split(') ').at(-1).split(' ')[1] === shell; } catch { return false; }
+    });
+    await until(async () => front(), found => found.length === 1, 'the program in front');
+    assert.deepEqual(left(), [shell, job]);
+    assert.deepEqual((await env.delete('terminals/' + sized)).body, { closed: true });
+    await until(async () => (await env.get('terminals/' + sized + '?offset=' + at + '&wait=300')).body, chunk => chunk.exited, 'ended terminal');
+    await until(async () => [...left(), ...front()], found => !found.length, 'the shell, its job and the program in front gone');
+    // A terminal that has ended keeps its size: nothing is left to tell.
+    assert.equal((await env.post('terminals/' + sized + '/resize', { cols: 80, rows: 24 })).status, 400);
 
     // Stop, disable, remove.
     assert.equal((await operation(env, (await env.post('projects/app/stop')).body.id)).body.status, 'succeeded');

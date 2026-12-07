@@ -718,17 +718,17 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('a task 领航 sent out keeps why it picked that account and model folded under 依据, also when its run is kept', (tester) async {
+  testWidgets('a conversation 领航 opened keeps why it picked that account and model folded under 依据, also when its run is kept', (tester) async {
     const reason = '打法「新做或改一个行为」；难度难；账号 claude-main；按设置的顺序排第一；模型 claude-fable-5-2（Claude Code「难」的设置）';
     await openLead(tester, prepare: (backend, named) {
       final login = named['login']!;
       backend.leadItems.add({'id': 'd8', 'type': 'did', 'action': 'start', 'conversationId': login['id'], 'conversation': login['name'], 'projectId': login['projectId'], 'turnId': 't8',
-        'at': currentTime().toUtc().toIso8601String(), 'asked': '', 'said': '任务「派活按难度选模型」', 'reason': reason, 'undo': '', 'undone': false, 'run': 'r8',
-        'evidence': <Map<String, dynamic>>[], 'sent': {'taskId': 'k8', 'task': '派活按难度选模型', 'type': 'Claude Code', 'playbook': '新做或改一个行为'}});
+        'at': currentTime().toUtc().toIso8601String(), 'asked': '', 'said': '派活按难度选模型', 'reason': reason, 'undo': '', 'undone': false, 'run': 'r8',
+        'evidence': <Map<String, dynamic>>[]});
     });
     final row = find.byKey(const ValueKey('d8'));
     await tester.scrollUntilVisible(row, 200, scrollable: find.byType(Scrollable).first);
-    expect(find.descendant(of: row, matching: find.text('已派出')), findsOneWidget);
+    expect(find.descendant(of: row, matching: find.text('已开新对话')), findsOneWidget);
     // Folded: the phone shows the line, and 依据 to open why.
     expect(find.text(reason), findsNothing);
     await tester.tap(find.descendant(of: row, matching: find.text('依据')));
@@ -1414,7 +1414,7 @@ void main() {
       final port = named['port']!;
       Map<String, dynamic> approval(String id) => {'id': id, 'type': 'ask', 'kind': 'approval', 'conversationId': port['id'], 'conversation': port['name'], 'projectId': 'coderfleet',
         'turnId': 't$id', 'at': '2026-11-28T10:00:00.000Z', 'asked': 'Bash：npm install $id', 'title': '要给项目装依赖 $id', 'quote': '', 'why': '规矩里没写装依赖',
-        'lean': '批准，只装开发依赖', 'rule': rule, 'options': ['批准', '拒绝', '我去看'], 'free': false, 'evidence': <Map<String, dynamic>>[], 'resolved': null};
+        'lean': '批准，只装开发依赖', 'rule': rule, 'tick': {'lead': '批准时记成规矩，这类以后直接批：', 'text': rule, 'note': '', 'answer': '批准'}, 'options': ['批准', '拒绝', '我去看'], 'free': false, 'evidence': <Map<String, dynamic>>[], 'resolved': null};
       backend.leadItems
         ..clear()
         ..addAll([approval('p7'), approval('p8')]);
@@ -1511,7 +1511,7 @@ void main() {
     LeadItem item(String type, [String action = '', Map<String, dynamic>? resolved]) =>
         LeadItem.fromJson({'id': '$type$action', 'type': type, 'action': action, 'resolved': resolved});
     expect(leadTally([item('did', 'approve'), item('did', 'approve'), item('did', 'answer'), item('did', 'reply'), item('did', 'send'), item('seen'), item('did', 'accept'), item('did', 'stop'),
-      item('ask', '', {'answer': '', 'by': 'elsewhere'}), item('did', 'start')]), '批了 2 个操作，答了 3 个提问，确认 2 件做完，叫停 1 次，1 条提醒已在各自对话里处理');
+      item('ask', '', {'answer': '', 'by': 'elsewhere'}), item('did', 'start'), item('did', 'skip')]), '批了 2 个操作，答了 3 个提问，没接 1 个提议，确认 2 件做完，叫停 1 次，1 条提醒已在各自对话里处理');
     expect(leadTally([item('seen')]), '确认 1 件做完');
     expect(leadTally(const []), '');
   });
@@ -1610,30 +1610,32 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('a task 领航 sent out is a block: 已派出 with the kind of account and the 打法 as tags, the task\'s name bare, 打开对话 and 撤回 under it; a job\'s card of a task says what happened, not the task\'s name again', (tester) async {
+  testWidgets('an older backend\'s lines: a start that sent a task out is a plain 已开新对话 block, a handed-back task shows nothing; a job\'s card of a task says what happened', (tester) async {
     final (backend, _) = await openLead(tester, prepare: (backend, named) {
       final login = named['login']!;
       Map<String, dynamic> about(int minute) => {'conversationId': login['id'], 'conversation': login['name'], 'projectId': login['projectId'], 'turnId': 't', 'at': '2026-11-28T10:0$minute:00.000Z'};
       backend.leadItems
         ..clear()
         ..addAll([
-          {'id': 'd7', 'type': 'did', 'action': 'start', ...about(1), 'asked': '', 'said': '给任务加附件', 'reason': '你要派任务', 'undo': 'stop', 'undone': false, 'evidence': <Map<String, dynamic>>[],
+          {'id': 'd7', 'type': 'did', 'action': 'start', ...about(1), 'asked': '', 'said': '给目标加附件', 'reason': '你要派活', 'undo': 'stop', 'undone': false, 'evidence': <Map<String, dynamic>>[],
             'sent': {'taskId': 'aaaaaaaaaa01', 'task': '为任务的「目标」加附件', 'type': 'claude', 'playbook': '做功能'}},
-          {'id': 'j1', 'type': 'ask', 'kind': 'job', ...about(2), 'asked': '任务「为任务的「目标」加附件」做完了（2 个文件，+12 −0），可以合并吗？', 'quote': '', 'why': '', 'lean': '', 'options': ['收下并合并', '我去看'], 'free': true,
-            'evidence': <Map<String, dynamic>>[], 'resolved': {'answer': '收下并合并', 'by': 'user', 'at': '2026-11-28T10:03:00.000Z'}},
+          {'id': 'dv1', 'type': 'delivered', ...about(2), 'taskId': 'aaaaaaaaaa01', 'task': '只读调研 Orca', 'by': 'codex-2', 'text': '**结论**：不用改代码。'},
+          {'id': 'j1', 'type': 'ask', 'kind': 'job', ...about(3), 'asked': '任务「为任务的「目标」加附件」做完了（2 个文件，+12 −0），可以合并吗？', 'quote': '', 'why': '', 'lean': '', 'options': ['收下并合并', '我去看'], 'free': true,
+            'evidence': <Map<String, dynamic>>[], 'resolved': {'answer': '收下并合并', 'by': 'user', 'at': '2026-11-28T10:04:00.000Z'}},
         ]);
     });
     final block = find.byKey(const ValueKey('d7'));
     Finder inBlock(String text) => find.descendant(of: block, matching: find.text(text));
-    for (final text in ['已派出', 'claude', '做功能', '为任务的「目标」加附件', '打开对话', '撤回']) {
+    for (final text in ['已开新对话', '修登录页', '依据', '撤回']) {
       expect(inBlock(text), findsOneWidget, reason: text);
     }
-    // No 「」 put around the name, no arrow, and it is what opens the task.
-    expect(find.descendant(of: block, matching: find.textContaining('任务「')), findsNothing);
-    expect(inBlock('→'), findsNothing);
-    expect(find.descendant(of: block, matching: find.byKey(const ValueKey('sentTask'))), findsOneWidget);
+    for (final text in ['已派出', 'claude', '做功能', '为任务的「目标」加附件', '打开对话']) {
+      expect(inBlock(text), findsNothing, reason: text);
+    }
+    expect(find.textContaining('只读调研 Orca', findRichText: true), findsNothing);
+    expect(find.textContaining('不用改代码', findRichText: true), findsNothing);
     // 撤回 is apart, at the far end of the line under the block.
-    expect(tester.getRect(inBlock('撤回')).left, greaterThan(tester.getRect(inBlock('打开对话')).right + 100));
+    expect(tester.getRect(inBlock('撤回')).left, greaterThan(tester.getRect(inBlock('依据')).right + 100));
     await tester.tap(inBlock('撤回'));
     await settle(tester);
     expect(posts(backend, 'lead/undo/d7'), hasLength(1));
@@ -1774,34 +1776,12 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('a task handed back shows in 领航 as the start of its result and opens the task', (tester) async {
-    await openLead(tester, prepare: (backend, _) {
-      final task = backend.addTask('只读调研 Orca', status: 'done', goal: '看看 Orca 能借鉴什么。', standard: '- [x] 结论写清');
-      backend.leadItems.add({'id': 'dv1', 'type': 'delivered', 'at': currentTime().toUtc().toIso8601String(), 'taskId': task['id'], 'task': '只读调研 Orca', 'by': 'codex-2',
-        'text': '**结论**：不用改代码。\n\n没有改动，不用合并：分支已删掉'});
-    });
-    expect(find.text('任务「只读调研 Orca」'), findsOneWidget);
-    expect(find.text('codex-2 交回了'), findsOneWidget);
-    expect(find.textContaining('不用改代码', findRichText: true), findsOneWidget);
-    expect(find.text('打开任务看全部'), findsOneWidget);
-    // Nothing to merge is offered for it.
-    expect(find.textContaining('合并吗', findRichText: true), findsNothing);
-    await tester.ensureVisible(find.byKey(const ValueKey('deliveredTask')));
-    await tester.tap(find.byKey(const ValueKey('deliveredTask')));
-    await settle(tester);
-    expect(find.text('任务'), findsWidgets);
-    expect(find.text('看看 Orca 能借鉴什么。'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-    await teardown(tester);
-  });
-
-  testWidgets('a task 领航 sends out while it writes sits under its words from the first word to after a reopen: the card first, then the words growing above it, never moved when the reply ends', (tester) async {
+  testWidgets('a conversation 领航 opens while it writes sits under its words from the first word to after a reopen: the card first, then the words growing above it, never moved when the reply ends', (tester) async {
     late Map<String, dynamic> card;
     final (backend, _) = await openLead(tester, prepare: (backend, named) {
       final login = named['login']!;
       card = {'id': 'd1', 'type': 'did', 'action': 'start', 'conversationId': login['id'], 'conversation': '修空白', 'projectId': login['projectId'], 'turnId': 't1',
-        'at': '2026-11-28T10:00:05.000Z', 'asked': '', 'said': '任务「修空白」', 'reason': '', 'undo': 'stop', 'undone': false, 'evidence': <Map<String, dynamic>>[], 'run': 'r1',
-        'sent': {'taskId': 'aaaaaaaaaa01', 'task': '修空白', 'type': 'claude', 'playbook': '修 bug'}};
+        'at': '2026-11-28T10:00:05.000Z', 'asked': '', 'said': '冷启动白屏', 'reason': '', 'undo': 'stop', 'undone': false, 'evidence': <Map<String, dynamic>>[], 'run': 'r1'};
       backend.leadItems
         ..clear()
         ..addAll([{'id': 'u1', 'type': 'user', 'text': '冷启动空白', 'at': '2026-11-28T10:00:00.000Z'}, card]);
@@ -1817,7 +1797,7 @@ void main() {
     // Where the words are against the card: above it, and only one card.
     void wordsAbove(String words) {
       expect(block, findsOneWidget);
-      expect(find.text('已派出'), findsOneWidget);
+      expect(find.text('已开新对话'), findsOneWidget);
       expect(tester.getRect(find.textContaining(words, findRichText: true).first).bottom, lessThanOrEqualTo(tester.getRect(block).top), reason: words);
     }
     expect(block, findsOneWidget);
@@ -1827,16 +1807,16 @@ void main() {
     await tester.pump();
     expect(find.descendant(of: block, matching: find.text('收起')), findsOneWidget);
     // The words come: they grow above the card, which stays where the words end.
-    await next(() => backend.lead!['draft'] = '已派出修复');
-    wordsAbove('已派出修复');
+    await next(() => backend.lead!['draft'] = '开了对话去修');
+    wordsAbove('开了对话去修');
     expect(find.descendant(of: find.byKey(const ValueKey('draft')), matching: block), findsOneWidget);
-    await next(() => backend.lead!['draft'] = '已派出修复，会同步验收手机端。');
+    await next(() => backend.lead!['draft'] = '开了对话去修，会同步验收手机端。');
     wordsAbove('会同步验收手机端');
     expect(find.descendant(of: block, matching: find.text('收起')), findsOneWidget);
     final written = tester.getRect(find.textContaining('会同步验收手机端', findRichText: true).first);
     // The reply is over: the same order, the card under its words and above its time; the words did not move.
     await next(() {
-      backend.leadItems.add({'id': 'l1', 'type': 'lead', 'text': '已派出修复，会同步验收手机端。', 'run': 'r1', 'at': '2026-11-28T10:00:09.000Z'});
+      backend.leadItems.add({'id': 'l1', 'type': 'lead', 'text': '开了对话去修，会同步验收手机端。', 'run': 'r1', 'at': '2026-11-28T10:00:09.000Z'});
       backend.lead!.addAll({'run': null, 'liveRun': null, 'working': null, 'draft': ''});
     });
     wordsAbove('会同步验收手机端');
@@ -1850,25 +1830,25 @@ void main() {
       backend.leadItems
         ..clear()
         ..addAll([{'id': 'u1', 'type': 'user', 'text': '冷启动空白', 'at': '2026-11-28T10:00:00.000Z'}, card,
-          {'id': 'l1', 'type': 'lead', 'text': '已派出修复，会同步验收手机端。', 'run': 'r1', 'at': '2026-11-28T10:00:09.000Z'}]);
+          {'id': 'l1', 'type': 'lead', 'text': '开了对话去修，会同步验收手机端。', 'run': 'r1', 'at': '2026-11-28T10:00:09.000Z'}]);
     });
     wordsAbove('会同步验收手机端');
     await teardown(tester);
-    // A run that sends a task out and writes nothing: the card alone, once, with 打开对话 and 撤回 that still act.
+    // A run that opens a conversation and writes nothing: the card alone, once, with 撤回 that still acts.
     final (alone, _) = await openLead(tester, prepare: (backend, named) {
       backend.leadItems
         ..clear()
         ..addAll([{'id': 'u1', 'type': 'user', 'text': '冷启动空白', 'at': '2026-11-28T10:00:00.000Z'}, card]);
     });
     expect(block, findsOneWidget);
-    expect(find.text('已派出'), findsOneWidget);
+    expect(find.text('已开新对话'), findsOneWidget);
     await tester.tap(find.descendant(of: block, matching: find.text('撤回')));
     await settle(tester);
     expect(posts(alone, 'lead/undo/d1'), hasLength(1));
     await teardown(tester);
   });
 
-  testWidgets('a run that sends a task out, stops another conversation and then replies: the stop stays a row of its own, the task goes under the words, while writing, when over and after a reopen', (tester) async {
+  testWidgets('a run that opens a conversation, stops another one and then replies: the stop stays a row of its own, the new conversation goes under the words, while writing, when over and after a reopen', (tester) async {
     late List<Map<String, dynamic>> lines;
     final (backend, _) = await openLead(tester, prepare: (backend, named) {
       final login = named['login']!, docs = named['docs']!;
@@ -1877,7 +1857,7 @@ void main() {
         'asked': '', 'said': '', 'reason': '', 'undo': '', 'undone': false, 'evidence': <Map<String, dynamic>>[], 'run': 'r1', ...extra};
       lines = [
         {'id': 'u1', 'type': 'user', 'text': '派个活，再停掉另一个', 'at': '2026-11-28T10:00:00.000Z'},
-        did('d1', 'start', login, '5', {'said': '任务「修空白」', 'undo': 'stop', 'sent': {'taskId': 'aaaaaaaaaa01', 'task': '修空白', 'type': 'claude', 'playbook': '修 bug'}}),
+        did('d1', 'start', login, '5', {'said': '冷启动白屏', 'undo': 'stop'}),
         did('s1', 'stop', docs, '6', {}),
       ];
       backend.leadItems
@@ -1917,6 +1897,182 @@ void main() {
         ..addAll([...lines, {'id': 'l1', 'type': 'lead', 'text': '派出去了，旧对话也停了。', 'run': 'r1', 'at': '2026-11-28T10:00:09.000Z'}]);
     });
     stopWordsCard('旧对话也停了');
+    await teardown(tester);
+  });
+
+  testWidgets('where 领航 keeps out and what it settled alone: a 你在聊 row, an offer it left with 还是要做, a reply taken back with 改口 in the box', (tester) async {
+    final (backend, _) = await openLead(tester, prepare: (backend, named) {
+      final login = named['login']!, port = named['port']!;
+      final at = currentTime().toUtc().toIso8601String();
+      (backend.lead!['watching'] as List)
+        ..clear()
+        ..add({'id': login['id'], 'name': login['name'], 'projectId': 'reminis-app', 'account': 'codex-1', 'status': 'chatting', 'note': '你在聊 · 10 分钟没回我再接', 'at': at});
+      Map<String, dynamic> did(String id, String action, Map<String, dynamic> of, Map<String, dynamic> more) => {'id': id, 'type': 'did', 'action': action, 'conversationId': of['id'], 'conversation': of['name'],
+        'projectId': of['projectId'], 'turnId': 't$id', 'at': at, 'undone': false, 'evidence': <Map<String, dynamic>>[], 'amend': true, ...more};
+      backend.leadItems
+        ..clear()
+        ..addAll([
+          did('k1', 'skip', port, {'asked': '把结论整理成评审意见', 'said': '', 'reason': '现在没人等着看', 'undo': ''}),
+          did('k2', 'reply', login, {'asked': '要我接着查吗？', 'said': '接着查', 'reason': '只读的核对', 'undo': 'stop'}),
+        ]);
+    });
+    // The row of a conversation the user is in: the state word, and under the title until when 领航 keeps out. Nothing to stop.
+    expect(find.descendant(of: find.byType(InkWell), matching: find.text('你在聊')), findsOneWidget);
+    expect(find.textContaining('1 个你在聊'), findsOneWidget);
+    expect(find.textContaining('10 分钟没回我再接', findRichText: true), findsOneWidget);
+    expect(find.text('停下'), findsNothing);
+    // An offer it left alone: said as such, taken up with one tap, and then the line says so.
+    expect(find.text('它提议把结论整理成评审意见，我没接，也没让它多跑一轮'), findsOneWidget);
+    await tester.tap(find.text('还是要做'));
+    await settle(tester);
+    expect(posts(backend, 'lead/amend/k1').single['body'], {'text': ''});
+    expect(find.text('还是要做'), findsNothing);
+    expect(find.textContaining('我没接，也没让它多跑一轮（你改口了：还是要做）', findRichText: true), findsOneWidget);
+    // A reply of its own: 改口 turns the box into what the user meant instead; empty, nothing is sent.
+    expect(find.text('我回它：接着查'), findsOneWidget);
+    expect(find.byKey(const ValueKey('amending')), findsNothing);
+    await tester.tap(find.text('改口'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('amending')), findsOneWidget);
+    expect(find.textContaining('「接着查」不算，改成', findRichText: true), findsOneWidget);
+    expect(find.text('你本来想说的'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('amendSend')));
+    await settle(tester);
+    expect(posts(backend, 'lead/amend/k2'), isEmpty);
+    await tester.enterText(find.byType(TextField).last, '不用查了，收尾吧');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('amendSend')));
+    await settle(tester);
+    expect(posts(backend, 'lead/amend/k2').single['body'], {'text': '不用查了，收尾吧'});
+    // Taken back: the box is 领航's again. Neither line can be taken back twice, so both are settled and fold into one sentence;
+    // unfolded, the reply says what the user said instead.
+    expect(find.byKey(const ValueKey('amending')), findsNothing);
+    expect(find.text('改口'), findsNothing);
+    await tester.tap(find.textContaining('答了 1 个提问，没接 1 个提议', findRichText: true));
+    await tester.pump();
+    expect(find.textContaining('（你改口了：不用查了，收尾吧）', findRichText: true), findsOneWidget);
+    expect(find.text('撤回'), findsNothing);
+    await teardown(tester);
+  });
+
+  testWidgets('a card\'s tick goes with the answer it belongs to: a finished turn\'s rule with 按建议办, a job\'s raised limits with 收下并合并; 规矩 lists the raised limits and puts them back', (tester) async {
+    const rule = '干活时顺手发现的小问题：直接让它修';
+    final (backend, _) = await openLead(tester, prepare: (backend, named) {
+      final port = named['port']!, docs = named['docs']!;
+      final at = currentTime().toUtc().toIso8601String();
+      (backend.lead!['watching'] as List).clear();
+      Map<String, dynamic> ask(String id, String kind, Map<String, dynamic> of, Map<String, dynamic> more) => {'id': id, 'type': 'ask', 'kind': kind, 'conversationId': of['id'], 'conversation': of['name'],
+        'projectId': of['projectId'], 'turnId': 't$id', 'at': at, 'quote': '', 'why': '', 'free': true, 'evidence': <Map<String, dynamic>>[], 'resolved': null, 'advised': true, ...more};
+      backend.leadItems
+        ..clear()
+        ..addAll([
+          ask('h1', 'finished', port, {'asked': '旧问题要不要修', 'lean': '修，你前三次都这么定', 'rule': rule, 'options': ['我去看'],
+            'tick': {'lead': '回它时记成规矩，这类以后我直接这么办：', 'text': rule, 'note': '', 'answer': ''}}),
+          ask('j1', 'job', docs, {'asked': '「统一时区」做完了（13 个文件，+516 −40），可以合并吗？', 'why': '改了 13 个文件，超过 10 个', 'lean': '收下并合并。复审通过', 'limits': {'files': 20, 'lines': 800}, 'options': ['收下并合并', '我去看'],
+            'tick': {'lead': '收下并合并时，把这个项目的合并门槛调到：', 'text': '20 个文件、800 行', 'note': '以后复审通过、不删文件、不超过这两个数的，我直接合；「规矩」里可以改回去', 'answer': '收下并合并'}}),
+        ]);
+    });
+    await tester.tap(waitEntry);
+    await settle(tester);
+    // Two cards 领航 advised on: both can be answered at once (tried in the next test); here each with its tick.
+    expect(find.widgetWithText(FilledButton, '这 2 件都按建议办'), findsOneWidget);
+    expect(find.textContaining('回它时记成规矩，这类以后我直接这么办：$rule', findRichText: true), findsOneWidget);
+    final rules = (backend.lead!['rules'] as List).length;
+    await tester.tap(find.byKey(const ValueKey('ruleTick')));
+    await tester.pump();
+    await tester.tap(find.text('按建议办'));
+    await settle(tester);
+    expect(posts(backend, 'lead/asks/h1').single['body'], {'follow': true, 'rule': true});
+    expect((backend.lead!['rules'] as List).length, rules + 1);
+    // The job's card unfolds: its tick names the two numbers, and goes with 收下并合并.
+    expect(find.byKey(const ValueKey('card:j1')), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, '这 2 件都按建议办'), findsNothing);
+    expect(find.textContaining('收下并合并时，把这个项目的合并门槛调到：20 个文件、800 行', findRichText: true), findsOneWidget);
+    expect(find.textContaining('不超过这两个数的，我直接合', findRichText: true), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('ruleTick')));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, '收下并合并'));
+    await settle(tester);
+    expect(posts(backend, 'lead/asks/j1').single['body'], {'answer': '收下并合并', 'rule': true});
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text('项目 coderfleet 的合并门槛调到了 20 个文件、800 行'), findsOneWidget);
+    // 规矩 lists the project's raised limits beside the default; 改回默认 puts them back, and the row is gone.
+    await tester.tap(find.text('规矩'));
+    await settle(tester);
+    expect(find.text('· 项目 coderfleet 的合并门槛：20 个文件、800 行（默认 10 个、400 行）'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('limit:coderfleet')));
+    await settle(tester);
+    expect(backend.requests.where((item) => item['method'] == 'DELETE' && item['path'] == 'lead/limits/coderfleet'), hasLength(1));
+    expect(find.textContaining('的合并门槛：'), findsNothing);
+    await teardown(tester);
+  });
+
+  testWidgets('这 N 件都按建议办 answers the cards 领航 advised on at once; an approval is not among them and still waits in the sheet', (tester) async {
+    final (backend, _) = await openLead(tester, prepare: (backend, named) {
+      final port = named['port']!, docs = named['docs']!, login = named['login']!;
+      final at = currentTime().toUtc().toIso8601String();
+      Map<String, dynamic> ask(String id, String kind, Map<String, dynamic> of, Map<String, dynamic> more) => {'id': id, 'type': 'ask', 'kind': kind, 'conversationId': of['id'], 'conversation': of['name'],
+        'projectId': of['projectId'], 'turnId': 't$id', 'at': at, 'quote': '', 'why': '', 'free': true, 'evidence': <Map<String, dynamic>>[], 'resolved': null, ...more};
+      backend.leadItems
+        ..clear()
+        ..addAll([
+          ask('h1', 'finished', port, {'asked': '手机端要不要也修', 'lean': '另开任务修，两端要一起改', 'options': ['我去看'], 'advised': true, 'rule': '两端的事另开任务', 'tick': {'lead': '回它时记成规矩，这类以后我直接这么办：', 'text': '两端的事另开任务', 'note': '', 'answer': ''}}),
+          ask('j1', 'job', docs, {'asked': '「冷启动」做完了（8 个文件，+133 −9），可以合并吗？', 'lean': '收下并合并。复审通过', 'options': ['收下并合并', '我去看'], 'advised': true}),
+          ask('p1', 'approval', login, {'asked': 'Bash：git push origin main', 'why': '要直接推送到主分支', 'lean': '', 'options': ['批准', '拒绝', '我去看'], 'free': false}),
+        ]);
+    });
+    await tester.tap(waitEntry);
+    await settle(tester);
+    // The unfolded card's tick is on: it goes along with the rest.
+    await tester.tap(find.byKey(const ValueKey('ruleTick')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('followAll')));
+    await settle(tester);
+    expect(posts(backend, 'lead/follow').single['body'], {'ids': ['h1', 'j1'], 'rule': ['h1']});
+    expect(settled('你按建议定了', '另开任务修，两端要一起改'), findsOneWidget);
+    expect(settled('你说', '收下并合并'), findsOneWidget);
+    // The approval is the user's alone: the sheet stays on it, with no button to settle several at once.
+    expect(find.byKey(const ValueKey('card:p1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('followAll')), findsNothing);
+    expect(posts(backend, 'lead/asks/p1'), isEmpty);
+    await teardown(tester);
+  });
+
+  testWidgets('改口 lets go of its line once the conversation has gone on: the box says so, is 领航\'s again, and keeps the words', (tester) async {
+    final (backend, _) = await openLead(tester, prepare: (backend, named) {
+      final login = named['login']!;
+      backend.leadItems
+        ..clear()
+        ..add({'id': 'k2', 'type': 'did', 'action': 'reply', 'conversationId': login['id'], 'conversation': login['name'], 'projectId': 'reminis-app', 'turnId': 'tk2',
+          'at': currentTime().toUtc().toIso8601String(), 'asked': '要我接着查吗？', 'said': '接着查', 'reason': '只读', 'undo': 'stop', 'undone': false, 'evidence': <Map<String, dynamic>>[], 'amend': true});
+    });
+    await tester.tap(find.text('改口'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('amending')), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, '改成别的');
+    await tester.pump();
+    // Meanwhile the user said something there: the line can no longer be taken back.
+    backend.leadItems.single.remove('amend');
+    backend.changed();
+    await settle(tester);
+    expect(find.byKey(const ValueKey('amending')), findsNothing);
+    expect(find.text('这个对话已经往下走了，直接到对话里说'), findsOneWidget);
+    expect(find.text('改成别的'), findsOneWidget);
+    expect(posts(backend, 'lead/amend/k2'), isEmpty);
+    await teardown(tester);
+  });
+
+  testWidgets('a job\'s card shows what the reviewer wrote under 复审意见, open', (tester) async {
+    await openLead(tester, prepare: (backend, _) {
+      final card = backend.leadItems.firstWhere((item) => item['id'] == 'a3');
+      card['review'] = '结论：要改\n- 第 3 行写错了';
+    });
+    await tester.tap(waitEntry);
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('row:a3')));
+    await settle(tester);
+    expect(find.byKey(const ValueKey('reviewHead')), findsOneWidget);
+    expect(find.textContaining('第 3 行写错了', findRichText: true), findsWidgets);
     await teardown(tester);
   });
 }
