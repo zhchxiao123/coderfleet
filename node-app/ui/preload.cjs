@@ -32,6 +32,8 @@ contextBridge.exposeInMainWorld('coderFleet', {
   testNotification: () => ipcRenderer.invoke('notifications:test'),
   /** A clicked system notification: { backendId, conversationId, projectId }. */
   onOpenConversation: callback => ipcRenderer.on('notifications:open', (_event, target) => callback(target)),
+  /** 后台任务 chosen from the App's icon in the menu bar / notification area. */
+  onOpenActivity: callback => ipcRenderer.on('activity:open', () => callback()),
   /** Copies an image (a PNG data: URL) to the clipboard as an image. */
   copyImage: url => ipcRenderer.invoke('clipboard:image', url),
   platform: process.platform,

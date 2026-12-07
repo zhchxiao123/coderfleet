@@ -51,6 +51,8 @@ function bridge() {
     connect: async () => undefined,
     request: async (_id, _method, path) => answer(path),
     call: async (_id, _method, path) => ({ ok: true, data: await answer(path) }),
+    // The main process's 'activity:open' (后台任务 in the App's tray / menu-bar menu), fired by the test.
+    onOpenActivity: callback => { window.openActivityFromTray = callback; },
   }, { get: (target, key) => key in target || key === 'then' ? target[key] : async () => undefined });
   try { localStorage.setItem('cf.view', JSON.stringify({ name: 'projects' })); } catch { /* storage unavailable */ }
 }
@@ -136,6 +138,19 @@ test('后台任务 opens only from the settings page: no clock in the window bar
       await until(`CF.state.view.name === 'projects'`, 'did not leave the settings page');
       await pause(300);
       assert.equal(await evaluate(`${ENTRIES}.length`), 0);
+
+      // The App's icon in the menu bar / notification area: 后台任务 there opens the same list over any page,
+      // and choosing it again while it is open leaves one list, not two.
+      await evaluate(`window.openActivityFromTray()`);
+      await until(`!!document.querySelector('dialog[open] .activity-item')`, 'the tray item did not open the list');
+      assert.equal(await evaluate(`CF.state.view.name`), 'projects', 'the page under it stays');
+      assert.match(await evaluate(`document.querySelector('dialog[open]').getAttribute('aria-label') + document.querySelector('dialog[open]').textContent`), /^后台任务[\s\S]*构建镜像/);
+      await evaluate(`window.openActivityFromTray()`);
+      await pause(200);
+      assert.equal(await evaluate(`document.querySelectorAll('dialog[open]').length`), 1);
+      await evaluate(`document.querySelector('dialog[open]').close()`);
+      await evaluate(`window.openActivityFromTray()`);
+      await until(`document.querySelectorAll('dialog[open] .activity-item').length > 0`, 'closed, it could not be opened again');
     } finally { close(); }
   } finally {
     browser.kill();
