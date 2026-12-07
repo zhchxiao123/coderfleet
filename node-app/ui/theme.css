@@ -1648,37 +1648,59 @@ input[type=time], input[type=number] {
 .lead-flash { animation: lead-flash 1.4s; border-radius: 12px; }
 @keyframes lead-flash { 0%, 40% { background: var(--amber-soft); } }
 .lead-watch-host:empty { display: none; }
-.lead-watch { max-width: calc(var(--chat-width) + 64px); width: 100%; margin: 0 auto; padding: 14px 32px 6px; box-sizing: border-box; }
-.lead-watch .box { border-radius: 14px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
-.lead-watch .head { display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 14px; font-size: 13px; cursor: pointer; transition: background-color .12s; }
-.lead-watch .head:hover { background: var(--hover); }
-.lead-watch .title { display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 0; background: none; color: var(--text); font-weight: 600; cursor: pointer; transition: color .12s; }
-.lead-watch .title .chev { width: 10px; color: var(--text-3); font-size: 12px; transition: color .12s; }
-.lead-watch .head:hover .title { color: var(--accent); }
-.lead-watch .head:hover .chev { color: var(--accent); }
-.lead-watch .filters { cursor: default; }
-/* Folded, the head is all that shows: a thin accent bar on its left says there is a list behind it. */
-.lead-watch.folded .head { box-shadow: inset 3px 0 0 var(--accent); background: var(--surface-2); }
-.lead-watch.folded .head:hover { background: linear-gradient(var(--hover), var(--hover)), var(--surface-2); }
-.lead-watch .sum { color: var(--text-2); white-space: nowrap; }
-.lead-watch .filters { margin-left: auto; display: flex; gap: 4px; min-width: 0; overflow-x: auto; }
+.lead-overview .filters { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 0 6px; }
+.lead-overview section { padding: 6px 0 10px; }
+.lead-overview h4 { margin: 4px 0 2px; font-size: 14px; font-weight: 650; color: var(--text); }
+.lead-overview h4 b { font-weight: 650; color: var(--text-3); }
+.lead-overview h4 b.amber { color: var(--amber); }
+.lead-overview .sub { margin: 0 0 8px; color: var(--text-3); font-size: 12px; line-height: 1.5; }
+.lead-overview .lead-follow-all { margin: 0 0 8px; }
+.lead-overview .rest { padding: 6px 4px; }
+.lead-quick { margin: 0 0 8px; padding: 10px 12px; border-radius: 12px; background: var(--fill); }
+.lead-quick.bad { box-shadow: inset 3px 0 0 var(--red); }
+.lead-quick .head { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.lead-quick .head .conv { font-weight: 600; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.lead-quick .head .kind { color: var(--amber); white-space: nowrap; }
+.lead-quick.bad .head .kind { color: var(--red); }
+.lead-quick .head .when { margin-left: auto; color: var(--text-3); white-space: nowrap; }
+.lead-quick .said { margin-top: 4px; font-size: 13.5px; font-weight: 600; line-height: 1.5; color: var(--text); }
+.lead-quick .lean { margin-top: 3px; font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
+.lead-quick .lean b { color: var(--accent); margin-right: 6px; font-weight: 600; }
+.lead-quick .acts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.lead-quick .acts .lead-actions { display: contents; }
+.lead-other { margin-left: auto; color: var(--text-2); }
+.lead-shelved { display: block; width: 100%; margin-top: 2px; padding: 8px 4px; border: 0; border-radius: 8px; background: none; color: var(--text-3); font-size: 12.5px; text-align: left; }
+.lead-shelved:hover { background: var(--hover); }
+.lead-shelved b { color: var(--text-2); font-weight: 600; }
+.lead-back { margin-right: 6px; color: var(--text-2); }
+/* 我知道了 apart from a card's answers, under a dashed line, with what it does said beside it. */
+.lead-known { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line-strong); color: var(--text-3); font-size: 12px; line-height: 1.45; }
+.lead-known .known { flex: none; }
+/* 等你 · 在跑 in the bar: two words, no button shape; only 等你's dot and number are amber. */
+.lead-segs { display: inline-flex; align-items: center; gap: 2px; }
+.lead-seg.lead-wait, .lead-seg { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--text); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.lead-seg.lead-wait::before { content: none; }
+.lead-seg:hover { background: var(--hover); }
+.lead-seg b { font-weight: 650; color: var(--amber); }
+.lead-seg .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); }
+.lead-seg.zero, .lead-seg.lead-wait.zero { background: none; color: var(--text-3); font-weight: 500; }
+.lead-seg.zero b { color: var(--text-3); font-weight: 500; }
+.lead-seg.lead-running { color: var(--text-2); font-weight: 500; }
+.lead-seg .spinner { width: 10px; height: 10px; }
 .lead-filter { display: inline-flex; align-items: center; gap: 6px; flex: none; border: 0; border-radius: 999px; padding: 4px 10px; background: none; color: var(--text-2); font-size: 12.5px; }
 .lead-filter:hover { background: var(--hover); }
 .lead-filter.on { background: var(--surface-2); color: var(--text); font-weight: 560; box-shadow: inset 0 0 0 1px var(--line-strong); }
 .lead-filter.conv-only { background: var(--accent-soft); color: var(--accent); box-shadow: none; font-weight: 600; }
 .lead-filter.conv-only .x { opacity: 0.7; margin-left: 2px; }
 .lead-filter b { font-weight: 600; color: var(--amber); }
-.lead-watch .rows { border-top: 1px solid var(--line); padding: 4px 4px 6px; max-height: 34vh; overflow-y: auto; }
-.lead-watch .group { display: flex; align-items: center; gap: 8px; padding: 9px 10px 3px; color: var(--text-2); font-size: 12px; font-weight: 600; }
-.lead-watch .group small { font-weight: 400; color: var(--text-3); }
-.lead-watch .item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px 7px 18px; border: 0; border-radius: 9px; background: none; color: var(--text); font-size: 13.5px; text-align: left; }
-.lead-watch .item:hover { background: var(--hover); }
-.lead-watch .item .mark { width: 14px; display: flex; justify-content: center; flex: none; }
-.lead-watch .item .name { font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.lead-watch .item .state { margin-left: auto; color: var(--text-2); font-size: 12.5px; white-space: nowrap; }
-.lead-watch .item .state.waiting { color: var(--amber); font-weight: 560; }
-.lead-watch .item .state.failed { color: var(--red); font-weight: 560; }
-.lead-watch .item .when { width: 62px; text-align: right; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
+.lead-overview .item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px 7px 18px; border: 0; border-radius: 9px; background: none; color: var(--text); font-size: 13.5px; text-align: left; }
+.lead-overview .item:hover { background: var(--hover); }
+.lead-overview .item .mark { width: 14px; display: flex; justify-content: center; flex: none; }
+.lead-overview .item .name { font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.lead-overview .item .state { margin-left: auto; color: var(--text-2); font-size: 12.5px; white-space: nowrap; }
+.lead-overview .item .state.waiting { color: var(--amber); font-weight: 560; }
+.lead-overview .item .state.failed { color: var(--red); font-weight: 560; }
+.lead-overview .item .when { width: 62px; text-align: right; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
 .lead-watch-row { display: flex; align-items: center; gap: 4px; border-radius: 9px; }
 .lead-watch-row.filtering { background: var(--accent-soft); }
 .lead-watch-row > .item { flex: 1; min-width: 0; }
@@ -1686,7 +1708,7 @@ input[type=time], input[type=number] {
 .lead-ack:hover { background: var(--hover); color: var(--text); }
 .lead-ack.lead-only-btn.on { background: var(--accent); color: #fff; box-shadow: none; }
 .lead-ack:disabled { opacity: .6; cursor: default; }
-.lead-watch .rest { padding: 6px 12px 4px 18px; color: var(--text-3); font-size: 12px; }
+.lead-overview .rest { padding: 6px 12px 4px 18px; color: var(--text-3); font-size: 12px; }
 .lead-rules { margin: 0; padding: 0; list-style: none; }
 .lead-rules li { padding: 7px 0 7px 16px; position: relative; line-height: 1.6; }
 .lead-rules li::before { content: '·'; position: absolute; left: 4px; color: var(--text-3); }

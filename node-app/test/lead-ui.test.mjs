@@ -230,9 +230,14 @@ test('停下 is on the followed conversations whose turn is going on: it cancels
   CF.app = { refreshConversations: async () => calls.push(['refresh conversations']) };
   CF.lead.refresh = async () => calls.push(['refresh lead']);
   const row = (id, status, extra = {}) => ({ id, name: id, projectId: 'app', account: 'claude-a', status, note: status, at: status === 'running' ? '' : '2026-11-28T10:00:00.000Z', ...extra });
-  const panel = CF.lead.watchPanel({ enabled: true, waiting: 1, rest: 0, items: [], watching: [
+  const panel = CF.lead.overview({ enabled: true, waiting: 1, rest: 0, items: [], watching: [
     row('waits', 'waiting'), row('runs', 'running', { turn: 't1' }), row('failed', 'failed', { reminder: 'k' }), row('quiet', 'running') ] });
   const rowOf = name => panel.all('item').find(item => item.one('name').textContent === name).parent;
+  // 等你 has the one waiting and the one that failed; 在跑 the two running ones.
+  assert.deepEqual(panel.one('lead-ov-wait').all('name').map(name => name.textContent), ['waits', 'failed']);
+  assert.deepEqual(panel.one('lead-ov-run').all('name').map(name => name.textContent), ['runs', 'quiet']);
+  assert.equal(panel.one('lead-ov-wait').one('count-head').textContent, '等你 1');
+  assert.equal(panel.one('lead-ov-run').one('count-head').textContent, '在跑 2');
   // Only the running row with a turn has 停下; every row has 只看它; only failed reminder has 我知道了.
   assert.deepEqual(panel.all('lead-stop').map(button => button.textContent), ['停下']);
   assert.equal(rowOf('runs').one('lead-stop').textContent, '停下');
@@ -244,47 +249,9 @@ test('停下 is on the followed conversations whose turn is going on: it cancels
   await settle();
   assert.deepEqual(calls, [['POST', 'turns/t1/cancel', undefined], ['refresh conversations'], ['refresh lead']]);
   // Asked already: it says so and is not pressed again.
-  const stopping = CF.lead.watchPanel({ enabled: true, waiting: 0, rest: 0, items: [], watching: [row('runs', 'running', { turn: 't1', stopping: true, note: '正在停下' })] }).one('lead-stop');
+  const stopping = CF.lead.overview({ enabled: true, waiting: 0, rest: 0, items: [], watching: [row('runs', 'running', { turn: 't1', stopping: true, note: '正在停下' })] }).one('lead-stop');
   assert.equal(stopping.textContent, '正在停下…');
   assert.equal(stopping.attributes.disabled, 'true');
-});
-
-test('正在跟的对话 folds from its whole head, says so with ▾/▸ and aria-expanded, and remembers it across reloads', () => {
-  const stored = new Map();
-  const localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, String(value)) };
-  const fresh = () => {
-    const CF = { h, relative: () => '刚刚', state: { conversations: [{ projectId: 'app' }, { projectId: 'web' }] } };
-    runInNewContext(readFileSync(new URL('../ui/js/lead.js', import.meta.url), 'utf8'), { window: { CF }, document, localStorage });
-    return () => CF.lead.watchPanel({ enabled: true, waiting: 1, rest: 0, items: [], watching: [
-      { id: 'a', name: 'a', projectId: 'app', account: 'claude-a', status: 'running', note: '', at: '' },
-      { id: 'b', name: 'b', projectId: 'web', account: 'claude-b', status: 'waiting', note: '等你', at: '' }] });
-  };
-  const press = (panel, target) => { for (const handler of panel.one('head').listeners.click) handler({ target }); };
-  let panel = fresh()();
-  // Never folded before: open, pointing down.
-  assert.equal(panel.classList.contains('folded'), false);
-  assert.equal(panel.one('title').attributes['aria-expanded'], 'true');
-  assert.equal(panel.one('chev').textContent, '▾');
-  assert.ok(panel.one('rows'));
-  // A project chip in the head narrows the list; it does not fold it.
-  press(panel, { closest: selector => selector === '.filters' ? {} : null });
-  assert.equal(stored.get('cf.leadWatchFolded'), undefined);
-  // Anywhere else on the head folds it; the count stays.
-  let draw = fresh();
-  press(draw(), { closest: () => null });
-  panel = draw();
-  assert.equal(stored.get('cf.leadWatchFolded'), '1');
-  assert.equal(panel.classList.contains('folded'), true);
-  assert.equal(panel.one('title').attributes['aria-expanded'], 'false');
-  assert.equal(panel.one('chev').textContent, '▸');
-  assert.equal(panel.one('rows'), undefined);
-  assert.equal(panel.one('sum').textContent, '1 个在跑 · 1 件等你');
-  // After a reload it is still folded; opening it again is kept too.
-  draw = fresh();
-  assert.equal(draw().classList.contains('folded'), true);
-  press(draw(), { closest: () => null });
-  assert.equal(stored.get('cf.leadWatchFolded'), '0');
-  assert.equal(fresh()().classList.contains('folded'), false);
 });
 
 // The whole page on core.js's own h and attachments, for what the composer keeps between visits.
@@ -518,6 +485,7 @@ test('a line about a conversation\'s turn shows what its AI sent back as small c
   // A card that waits (the drawer) keeps the AI's file as a card to preview or save, and the user's own under it.
   bar.one('lead-wait').click();
   const drawer = shown.container.one('lead-drawer');
+  drawer.one('lead-other').click();
   assert.deepEqual(drawer.one('lead-files').all('send-meta').map(meta => meta.textContent), ['a.pngout/a.png']);
   assert.equal(drawer.one('lead-own-files').all('thumb').length, 1);
 });
@@ -851,14 +819,16 @@ const waitingPage = items => {
   CF.api = async (method, path, body) => {
     sent.push(JSON.parse(JSON.stringify([method, path, body])));
     const item = state.items.find(entry => 'lead/asks/' + entry.id === path);
-    if (item) state.items = state.items.map(entry => entry === item ? { ...item, resolved: { at: '2026-11-28T11:00:00.000Z', answer: body.answer ?? Object.values(body.answers).join('；'), by: 'user' } } : entry);
+    if (item) state.items = state.items.map(entry => entry === item ? { ...item, resolved: { at: '2026-11-28T11:00:00.000Z', answer: body.answer ?? (body.answers ? Object.values(body.answers).join('；') : item.lean), by: 'user' } } : entry);
     else if (path === 'lead/messages') state.items = [...state.items, { id: 'u' + sent.length, type: 'user', at: '2026-11-28T11:00:00.000Z', text: body.text }];
     return {};
   };
   const visit = () => {
     const shown = made.visit();
     const drawer = shown.container.one('lead-drawer');
-    return { ...shown, drawer, wait: () => bar.one('lead-wait'), ledger: () => bar.one('lead-ledger'), composer: shown.container.one('composer'), replying: shown.container.one('lead-replying'),
+    // 等你's cards whole: 等你 in the bar opens 等你 · 在跑, and 其他回法 on the first that waits opens it whole (the others in its queue).
+    const openWaiting = () => { bar.one('lead-wait').click(); drawer.all('lead-other')[0]?.click(); };
+    return { ...shown, drawer, openWaiting, wait: () => bar.one('lead-wait'), running: () => bar.one('lead-running'), ledger: () => bar.one('lead-ledger'), composer: shown.container.one('composer'), replying: shown.container.one('lead-replying'),
       queueRows: () => drawer.all('lead-dq-row'),
       activeCard: () => drawer.one('lead-panel-card') };
   };
@@ -878,7 +848,7 @@ test('我知道了 on a card in 等你\'s drawer waves it off and the next one t
     return { dismissed: true };
   };
   const shown = visit();
-  shown.wait().click();
+  shown.openWaiting();
   assert.equal(shown.activeCard().dataset.ask, 'p1');
   const known = shown.activeCard().all('known');
   assert.deepEqual(known.map(button => button.textContent), ['我知道了']);
@@ -900,7 +870,7 @@ test('等你 N is the conversations waiting for the user, the sidebar\'s count: 
   CF.app.go = view => went.push(view);
   const shown = visit();
   assert.equal(shown.wait().textContent, '等你 3');
-  shown.wait().click();
+  shown.openWaiting();
   assert.equal(shown.activeCard().dataset.ask, 'p1');
   const rest = shown.drawer.one('lead-waiting-rest');
   assert.equal(rest.one('lead-waiting-head').textContent, '还在等你的对话');
@@ -919,8 +889,9 @@ test('等你 N is the conversations waiting for the user, the sidebar\'s count: 
   state.waitingList = state.waitingList.slice(1);
   const bare = visit();
   assert.equal(bare.wait().textContent, '等你 2');
-  bare.wait().click();
-  assert.equal(bare.drawer.one('lead-waiting-head').textContent, '这些对话在等你，点开去处理');
+  bare.openWaiting();
+  assert.equal(bare.drawer.dataset.mode, 'overview');
+  assert.equal(bare.drawer.one('lead-ov-wait').one('count-head').textContent, '等你 2');
   assert.equal(bare.drawer.all('lead-waiting-row').length, 2);
   assert.equal(bare.drawer.all('lead-panel-empty').length, 0);
 });
@@ -934,7 +905,7 @@ test('等你 N counts what waits and opens the unified right drawer in pending m
   // Waiting cards leave the composer and transcript free. A card waved off stays in the thread, as one line.
   assert.equal(shown.container.all('lead-dock').length, 0);
   assert.deepEqual(shown.container.all('lead-pending-card').map(card => card.dataset.ask), []);
-  shown.wait().click();
+  shown.openWaiting();
   assert.equal(shown.drawer.hidden, false);
   assert.equal(shown.drawer.dataset.mode, 'pending');
   assert.equal(shown.activeCard().dataset.ask, 'p1');
@@ -956,7 +927,7 @@ test('等你 N counts what waits and opens the unified right drawer in pending m
   // Esc closes it; the toolbar opens it again at the remaining card.
   shown.container.one('lead-chat').fire('keydown', { key: 'Escape', stopPropagation() {} });
   assert.equal(shown.drawer.hidden, true);
-  shown.wait().click();
+  shown.openWaiting();
   assert.equal(shown.drawer.hidden, false);
   assert.equal(shown.activeCard().dataset.ask, 'a1');
   // Clicking a resolved row opens the same drawer in history mode with a shortcut back to pending.
@@ -970,10 +941,12 @@ test('等你 N counts what waits and opens the unified right drawer in pending m
   // A click on the mask closes it too.
   shown.container.one('lead-mask').click();
   assert.equal(shown.drawer.hidden, true);
-  // Nothing waits: the button says so and opens nothing.
+  // Nothing waits: 等你 0, and its drawer says so.
   const none = waitingPage([{ ...asks.merged, id: 'done' }]).visit();
-  assert.equal(none.wait().textContent, '没有等你的');
-  assert.equal(none.wait().disabled, true);
+  assert.equal(none.wait().textContent, '等你 0');
+  none.wait().click();
+  assert.equal(none.drawer.dataset.mode, 'overview');
+  assert.equal(none.drawer.one('lead-ov-wait').one('sub').textContent, '没有等你的事了。');
 });
 
 test('a card whose conversation is archived is not in 等你: not counted, not in the drawer; its thread line stays open and opens the conversation', async () => {
@@ -995,7 +968,7 @@ test('a card whose conversation is archived is not in 等你: not counted, not i
   assert.equal(shown.drawer.hidden, true);
   assert.deepEqual(JSON.parse(JSON.stringify(went)), [{ name: 'chat', conversationId: 'c1', projectId: 'app' }]);
   // The drawer has the live card only; nothing was answered for the archived one.
-  shown.wait().click();
+  shown.openWaiting();
   assert.equal(shown.activeCard().dataset.ask, 'p1');
   assert.equal(shown.queueRows().length, 0);
   assert.deepEqual(sent, []);
@@ -1008,7 +981,7 @@ test('a card whose conversation is archived is not in 等你: not counted, not i
   state.waiting = 2;
   const restored = visit();
   assert.equal(restored.wait().textContent, '等你 2');
-  restored.wait().click();
+  restored.openWaiting();
   assert.equal(restored.queueRows().length, 2);
 });
 
@@ -1016,7 +989,7 @@ test('打字回它 turns the box to that card: it says which, sends the words to
   const { sent, visit } = waitingPage([asks.three, failed]);
   let shown = visit();
   const PLACEHOLDER = shown.textarea.attributes.placeholder;
-  shown.wait().click();
+  shown.openWaiting();
   shown.drawer.one('type').click();
   // The drawer closes; the box is outlined, says which card above itself, in its hint and on its button.
   assert.equal(shown.drawer.hidden, true);
@@ -1054,7 +1027,7 @@ test('打字回它 turns the box to that card: it says which, sends the words to
 test('the box lets a card go: on ✕, and by itself once the card no longer waits; what was typed stays', async () => {
   const { CF, state, sent, visit } = waitingPage([asks.three, failed]);
   const shown = visit();
-  const reply = id => { shown.wait().click(); for (const row of shown.queueRows()) if (row.textContent.includes(id)) row.click(); shown.drawer.one('type').click(); };
+  const reply = id => { shown.openWaiting(); for (const row of shown.queueRows()) if (row.textContent.includes(id)) row.click(); shown.drawer.one('type').click(); };
   reply('Dockerfile');
   assert.equal(shown.replying.textContent, '回复 Dockerfile：这一轮失败了：apt-get 超时✕');
   shown.type('换个镜像源再试');
@@ -1074,7 +1047,7 @@ test('the box lets a card go: on ✕, and by itself once the card no longer wait
   assert.deepEqual(sent, [['POST', 'lead/messages', { text: '换个镜像源再试' }]]);
   // A card that takes no words (an approval) offers none to type.
   const fixed = waitingPage([approval]).visit();
-  fixed.wait().click();
+  fixed.openWaiting();
   assert.equal(fixed.drawer.all('type').length, 0);
 });
 
@@ -1246,7 +1219,7 @@ test('a card waved off with 我知道了 does not count in 等你 N, is one 已�
   assert.equal(shown.replying.hidden, false);
   assert.equal(shown.drawer.hidden, true);
   // Opened from the topbar button, only what waits is listed.
-  shown.wait().click();
+  shown.openWaiting();
   assert.equal(shown.activeCard().dataset.ask, 'p1');
   assert.equal(shown.queueRows().length, 0);
   assert.deepEqual(sent, []);
@@ -1508,15 +1481,18 @@ test('v2: single-conversation filter (只看它) narrows the thread within the s
   assert.equal(shown.drawer.hidden, false);
   assert.equal(shown.drawer.dataset.mode, 'pending');
   shown.container.one('lead-mask').click();
-  // Click 只看它 on 对话甲.
-  const onlyButtons = shown.container.all('lead-only-btn');
-  assert.equal(onlyButtons.length, 2);
+  // 只看它 is on the followed rows in 等你 · 在跑 (对话甲 waits with its card, so only 对话乙's row is there, under 在跑); it closes the drawer.
+  assert.equal(shown.container.all('lead-only-btn').length, 0, 'nothing followed is on the page');
+  shown.running().click();
+  const onlyButtons = shown.drawer.all('lead-only-btn');
+  assert.equal(onlyButtons.length, 1);
   onlyButtons[0].click();
-  assert.deepEqual(shownRows(), ['p1', 'done1']);
-  shown.wait().click();
+  assert.equal(shown.drawer.hidden, true);
+  assert.deepEqual(shownRows(), ['f1', 'done2']);
+  shown.openWaiting();
   assert.equal(shown.queueRows().length, 2);
   shown.container.one('lead-mask').click();
-  assert.match(shown.container.one('lead-filter-banner').textContent, /正在只看「对话甲」的来往/);
+  assert.match(shown.container.one('lead-filter-banner').textContent, /正在只看「对话乙」的来往/);
   // Click 恢复看全部.
   shown.container.one('lead-filter-banner').one('btn').click();
   assert.deepEqual(shownRows(), ['p1', 'f1', 'done1', 'done2']);
@@ -1529,7 +1505,7 @@ test('v2: picking options in the pending drawer preserves scroll position instea
     { ...approval, id: 'm2', conversation: '另一审批' },
   ]);
   const shown = visit();
-  shown.wait().click();
+  shown.openWaiting();
   const drawer = shown.drawer;
   assert.equal(drawer.hidden, false);
   // User scrolls down to a later question and scrolls the queue slightly.
@@ -1635,13 +1611,13 @@ test('a card still open while 领航 is stopped stays in the queue; a card with 
   const shown = visit();
   assert.equal(shown.wait().textContent, '等你 2');
   assert.equal(shown.container.one('transcript').all('lead-pending-card').length, 0);
-  shown.wait().click();
+  shown.openWaiting();
   assert.match(shown.queueRows()[0].textContent, /^审查：要不要整理评审意见/);
   shown.drawer.one('type').click();
   assert.equal(shown.replying.textContent, '回复 审查：要不要整理评审意见✕');
   const idle = waitingPage([{ ...asks.merged, id: 'done' }]);
   idle.state.enabled = false;
-  assert.equal(idle.visit().wait().disabled, true);
+  assert.equal(idle.visit().wait().textContent, '等你 0');
 });
 
 test('领航 opened before its state has come (cold start) loads by itself, and says 没有领航 only when the backend has no such endpoint', async () => {
@@ -1822,10 +1798,10 @@ test('a run that opens a conversation, stops another and then replies: the stop 
   assert.deepEqual(order(), ['card', 'stop', 'words:派出去了，旧对话也停了。']);
 });
 
-test('the rows of 正在跟的对话 say only what helps: title, mark, time, buttons and what waits; no account, no second 在跑, no count of the rest', () => {
+test('the rows of 等你 · 在跑 say only what helps: title, mark, time, buttons and what waits; no account, no second 在跑, no count of the rest', () => {
   const { CF } = loadThread();
   // As the backend sends them: a running row's note is only what 领航 did there ('' when nothing), the account still comes along.
-  const panel = CF.lead.watchPanel({ enabled: true, waiting: 1, rest: 1082, items: [], watching: [
+  const panel = CF.lead.overview({ enabled: true, waiting: 1, rest: 1082, items: [], watching: [
     { id: 'c1', name: 'CoderFleet 定时功能会话接入排查', projectId: 'ai-workspace', account: 'zhch-proton', status: 'running', note: '', at: '', turn: 't1' },
     { id: 'c2', name: '修登录页', projectId: 'xiaoos', account: 'zhch-proton', status: 'running', note: '我批了它要做的操作', at: '', turn: 't2' },
     { id: 'c3', name: '只读调研', projectId: 'dsh', account: 'zhch-proton', status: 'waiting', note: '等你 · 要你批一个操作', at: base.at }] });
@@ -1834,16 +1810,18 @@ test('the rows of 正在跟的对话 say only what helps: title, mark, time, but
   assert.doesNotMatch(text, /其余|停着|有动静我会接/, 'no line about the rest');
   assert.doesNotMatch(text, /你在聊|没回我再接/);
   assert.equal(panel.all('account').length, 0);
-  assert.deepEqual(panel.all('state').map(item => item.textContent), ['', '我批了它要做的操作', '等你 · 要你批一个操作']);
+  // 等你 first (what waits), then 在跑.
+  assert.deepEqual(panel.all('state').map(item => item.textContent), ['等你 · 要你批一个操作', '', '我批了它要做的操作']);
   assert.equal(panel.all('spinner').length, 2, 'running says itself with the mark');
-  assert.equal(panel.one('sum').textContent, '2 个在跑 · 1 件等你');
-  assert.deepEqual(panel.all('lead-filter').map(item => item.textContent.replace(/\d+$/, '')), ['全部', 'ai-workspace', 'xiaoos', 'dsh']);
+  assert.deepEqual(panel.all('count-head').map(item => item.textContent), ['等你 1', '在跑 2']);
+  assert.deepEqual(panel.all('lead-filter').map(item => item.textContent), ['全部', 'ai-workspace', 'dsh', 'xiaoos']);
   assert.deepEqual(panel.all('lead-stop').map(item => item.textContent), ['停下', '停下']);
   assert.equal(panel.all('lead-only-btn').length, 3);
-  assert.equal(panel.all('when').at(-1).textContent, '刚刚');
+  assert.equal(panel.one('lead-ov-wait').one('when').textContent, '刚刚');
   // Nothing to show: it says so once.
-  const empty = CF.lead.watchPanel({ enabled: true, waiting: 0, rest: 1082, items: [], watching: [] });
-  assert.equal(empty.one('rest').textContent, '现在没有在跑或等你的对话，有动静我会接。');
+  const empty = CF.lead.overview({ enabled: true, waiting: 0, rest: 1082, items: [], watching: [] });
+  assert.equal(empty.one('lead-ov-wait').one('sub').textContent, '没有等你的事了。');
+  assert.equal(empty.one('rest').textContent, '现在没有在跑的对话，有动静我会接。');
 });
 
 test('what 领航 settled alone: an offer it left with 还是要做, a reply taken back with 改口 in the box below', async () => {
@@ -1953,4 +1931,46 @@ test('a job\'s card shows what the reviewer wrote under 复审意见, open, apar
   assert.match(mount(h('div', CF.lead.card(job))).textContent, /复审意见结论：要改/);
   // A card with no review has no such part.
   assert.equal(mount(h('div', CF.lead.waitingCard({ ...job, id: 'j2', review: undefined }))).all('lead-review').length, 0);
+});
+
+test('等你 · 在跑: the bar\'s two words open the drawer at their part; a card answers with one click and the drawer stays; 其他回法 opens it whole with 我知道了 apart; 已收起 is one line; a project chip narrows both parts', async () => {
+  const docs = { ...base, id: 'd1', type: 'ask', kind: 'finished', conversationId: 'c-docs', conversation: '补文档', projectId: 'web', asked: '写到 README 还是 docs/？', why: '', lean: '我倾向 docs/', options: ['我去看'], free: true, resolved: null };
+  const { state, sent, visit } = waitingPage([{ ...approval, reminder: 'kp' }, docs, { ...failed, dismissed: true }]);
+  state.watching = [{ id: 'c-run', name: '修登录页', projectId: 'app', account: 'a', status: 'running', note: '', at: '', turn: 't9' }];
+  const shown = visit();
+  assert.equal(shown.wait().textContent, '等你 2');
+  assert.equal(shown.running().textContent, '在跑 1');
+  shown.running().click();
+  assert.equal(shown.drawer.dataset.mode, 'overview');
+  const quick = () => shown.drawer.all('lead-quick');
+  assert.deepEqual(quick().map(card => card.dataset.ask), ['p1', 'd1']);
+  // Nothing here waves a card off; what was waved off is one line.
+  assert.equal(shown.drawer.all('known').length, 0);
+  assert.equal(shown.drawer.one('lead-shelved').textContent, '已收起 1 件，还没处理 · 点开还能回它 ›');
+  // A project chip narrows 等你 and 在跑 together.
+  const chip = name => shown.drawer.all('lead-filter').find(item => item.textContent === name);
+  chip('web').click();
+  assert.deepEqual(quick().map(card => card.dataset.ask), ['d1']);
+  assert.equal(shown.drawer.one('lead-ov-run').all('lead-watch-row').length, 0);
+  chip('全部').click();
+  assert.equal(shown.drawer.one('lead-ov-run').all('lead-watch-row').length, 1);
+  // 按建议办 sends 领航's view; the drawer stays for what is left.
+  quick()[1].all('btn').find(button => button.textContent === '按建议办').click();
+  await settle();
+  assert.deepEqual(sent.at(-1), ['POST', 'lead/asks/d1', { follow: true }]);
+  assert.equal(shown.drawer.hidden, false);
+  assert.equal(shown.drawer.dataset.mode, 'overview');
+  assert.deepEqual(quick().map(card => card.dataset.ask), ['p1']);
+  // 其他回法: the card whole; 我知道了 sits apart, saying it only puts the reminder away; ‹ 提醒 goes back.
+  shown.drawer.one('lead-other').click();
+  assert.equal(shown.drawer.dataset.mode, 'pending');
+  const known = shown.activeCard().one('lead-known');
+  assert.equal(known.one('known').textContent, '我知道了');
+  assert.match(known.textContent, /只收起提醒，不算办完/);
+  assert.equal(shown.activeCard().one('lead-actions').all('known').length, 0);
+  shown.drawer.one('lead-back').click();
+  assert.equal(shown.drawer.dataset.mode, 'overview');
+  // 已收起 opens the waved-off card whole, still answerable.
+  shown.drawer.one('lead-shelved').click();
+  assert.equal(shown.activeCard().dataset.ask, 'f1');
 });
