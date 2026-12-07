@@ -64,6 +64,7 @@
     stop: '<rect x="4" y="4" width="8" height="8" rx="1.5"/>',
     restart: '<path d="M3 8a5 5 0 1 0 1.6-3.7M3 3v2.6h2.6"/>',
     terminal: '<rect x="2" y="3" width="12" height="10" rx="1.8"/><path d="m5 6.5 2 1.5-2 1.5M8.5 10H11"/>',
+    expand: '<path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/>',
     panelRight: '<rect x="2" y="3" width="12" height="10" rx="1.8"/><path d="M9.5 3v10"/>',
     panelBottom: '<rect x="2" y="3" width="12" height="10" rx="1.8"/><path d="M2 9.5h12"/>',
     more: '<circle cx="4" cy="8" r=".9"/><circle cx="8" cy="8" r=".9"/><circle cx="12" cy="8" r=".9"/>',

@@ -1204,27 +1204,21 @@
       sendButton.addEventListener('click', () => void (sendButton.classList.contains('stop') ? stop() : send()));
 
       const more = h('button.btn.ghost.icon', { title: '更多', on: { click: () => CF.menu(more, [
+        // The third column's tabs (terminal.js): the project's files and its shell.
+        ...(projectId ? [
+          { label: '文件', icon: 'folder', checked: CF.dock.filesShown(), run: () => CF.dock.toggleFiles() },
+          { label: '终端', icon: 'terminal', hint: 'Ctrl+`', checked: CF.dock.terminalShown(projectId), run: () => CF.dock.toggle(projectId) },
+          '-',
+        ] : []),
         ...(CF.findConversation(current.conversationId) ? [...CF.conversationMenu(CF.findConversation(current.conversationId)).filter(item => item !== '-'), '-'] : []),
         current.conversationId ? { label: '重新生成标题', icon: 'spark', run: async () => {
           try { await CF.api('POST', 'conversations/' + current.conversationId + '/title'); CF.toast('正在生成标题…'); }
           catch (error) { CF.fail(error); }
         } } : null,
-        projectId ? { label: '打开项目终端', icon: 'terminal', run: () => CF.projects.terminal(projectId) } : null,
         { label: '查看项目', icon: 'folder', run: () => CF.app.go({ name: 'projects' }) },
       ].filter(Boolean)) } }, CF.icon('more', 16));
 
-      // The project's files on the right, like the Python Web UI; stays open across conversations.
-      let filesPanel = null;
       const chatRow = h('div.chat-row');
-      const filesButton = h('button.btn.ghost.small.files-toggle', { title: '浏览项目文件', on: { click: () => toggleFiles() } }, CF.icon('folder', 14), '文件');
-      const toggleFiles = (show = !filesPanel) => {
-        try { localStorage.setItem('cf.filesOpen', show ? '1' : ''); } catch { /* storage unavailable */ }
-        filesPanel?.remove();
-        filesPanel = show && projectId ? CF.files.panel(projectId, () => toggleFiles(false)) : null;
-        if (filesPanel) chatRow.append(filesPanel);
-        filesButton.classList.toggle('on', Boolean(filesPanel));
-        filesButton.setAttribute('aria-pressed', String(Boolean(filesPanel)));
-      };
       // The job card over the top-right corner, and the button that brings it back once folded.
       const chatColumn = h('div.chat');
       const jobButton = h('button.btn.ghost.small.job-button', { hidden: true, title: '这件事的进度', on: { click: () => current.jobCard?.toggle() } }, CF.icon('check', 14), '进度');
@@ -1256,9 +1250,9 @@
         await CF.api('PUT', 'conversations/' + current.conversationId + '/lead', { follow: !record?.lead });
         await CF.app.refreshConversations();
       }) } });
-      // The project's shell, in the panel under the page: it belongs to the project, so it stays through its conversations.
+      // The project's files and shell, in the third column: they belong to the project, so they stay through its conversations.
       CF.dock.enter(projectId || '');
-      const topbar = h('div.topbar', title, meta, h('div.spacer'), followButton, jobButton, projectId ? CF.dock.button(projectId) : null, projectId ? filesButton : null, more);
+      const topbar = h('div.topbar', title, meta, h('div.spacer'), followButton, jobButton, more, projectId ? CF.dock.button(projectId) : null);
       // The title row sits in the window bar, above the sidebar and the page.
       CF.app.setBar(topbar);
       container.replaceChildren(chatRow);
@@ -1267,9 +1261,6 @@
           h('div.composer-wrap', toEnd, notice, followHost, suggestHost, h('div.composer', { on: attach.drop }, slashMenu, attach.row, textarea, attach.input,
             h('div.composer-bar', attachButton, chip, accountChip, modelSelect, effortSelect, autoButton, jobToggle, hint, sendButton)))), chatColumn),
       );
-      let filesOpen = false;
-      try { filesOpen = localStorage.getItem('cf.filesOpen') === '1'; } catch { /* storage unavailable */ }
-      if (filesOpen) toggleFiles(true);
       renderHeader();
       autosize();
       void loadModels(projectId, listAccount(), modelSelect).then(() => { if (session === current) { applyModel(); renderHeader(); } });

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-// A project's terminal is a panel docked under the page, not a sheet over it: in a real Chromium (the whole App on a
+// A project's terminal and files live in the third column (beside the page, or docked under it), not a sheet over it: in a real Chromium (the whole App on a
 // fake backend that keeps terminal sessions as the real one does), the conversation stays usable above it, folding it
 // keeps the shell, each project has its own, and a reloaded window finds its sessions again. An account's login is
 // still a sheet. Needs a Chromium: CF_TEST_CHROME, or Playwright's headless shell under /opt/playwright-browsers or
@@ -75,6 +75,9 @@ function backend() {
     ['GET', /^lead$/, () => ({ enabled: false, configured: false, rules: [], manual: [], waiting: 0, working: null, draft: '', step: null, run: null, items: [] })],
     ['GET', /^lead\/changes/, () => new Promise(() => undefined)],
     ['GET', /^projects\/\w+\/(models|commands)/, () => []],
+    ['GET', /^projects\/\w+\/files\?path=$/, () => [{ name: 'docs', path: 'docs', isDir: true }, { name: 'README.md', path: 'README.md', isDir: false, size: 12 }]],
+    ['GET', /^projects\/\w+\/files\?path=docs$/, () => [{ name: 'guide.md', path: 'docs/guide.md', isDir: false, size: 30 }]],
+    ['GET', /^projects\/\w+\/files\/preview\?path=([^&]+)/, (_body, path) => ({ kind: 'text', content: '# ' + decodeURIComponent(path) + '\n\ntext of the file' })],
     ['GET', /^projects\/\w+\/job-support/, () => ({ supported: false, reason: '项目不是 git 仓库' })],
     ['GET', /^system-llm$/, () => ({ configured: false })],
     ['GET', /^operations$/, () => []],
@@ -155,6 +158,8 @@ function check() {
   const CF = () => window.CF;
   const fake = () => window.fake.state;
   const dock = () => $('.term-dock');
+  /** Whether the grid of the terminal shown ends inside its frame (no row drawn below the edge). */
+  const fits = () => { const host = $('.terminal-host.docked:not([hidden])'); return box(host.querySelector('.xterm-screen')).bottom <= box(host).bottom; };
   /** What the terminal the panel shows holds. */
   const screen = () => window.fake.text($('.terminal-host.docked:not([hidden])'));
   const until = async (test, what) => {
@@ -171,16 +176,26 @@ function check() {
   };
   const backquote = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: '`', code: 'Backquote', ctrlKey: true, bubbles: true, cancelable: true }));
   const sizeOf = id => { const session = fake().terminals[id]; return [session.cols, session.rows]; };
+  /** Picks an item of the conversation bar's ⋯ menu (文件, 终端…); answers whether it was checked. */
+  const menuItem = async label => {
+    $('.topbar .btn.icon[title="更多"]').click();
+    const item = await until(() => $$('[role=menuitem]').find(node => node.textContent.startsWith(label)), 'the menu item ' + label);
+    const checked = item.classList.contains('checked');
+    item.click();
+    return checked;
+  };
   const first = async () => {
     await until(() => CF()?.state?.connected, 'connected');
 
-    // A conversation of project alpha: a 终端 switch in its bar next to 文件, no panel and no shell until it is asked for.
+    // A conversation of project alpha: one switch for the third column at the end of its bar (文件 and 终端 are in the ⋯
+    // menu), no column and no shell until it is asked for. The column docks on the right unless moved.
     CF().app.go({ name: 'chat', projectId: 'p', conversationId: 'c1' });
-    await until(() => $$('.assistant').length === 12 && $('.term-toggle'), 'the conversation');
-    result.before = { switch: $('.term-toggle').textContent, beforeFiles: $('.term-toggle').nextElementSibling === $('.files-toggle'), dockHidden: dock().hidden, opened: fake().opened.length };
+    await until(() => $$('.assistant').length === 12 && $('.pane-toggle'), 'the conversation');
+    result.before = { last: $('.topbar').lastElementChild === $('.pane-toggle'), oldButtons: Boolean($('.term-toggle, .files-toggle')), dockHidden: dock().hidden, opened: fake().opened.length, side: CF().dock.state().side };
 
-    // The switch opens the panel under the page: the shell starts at the panel's size, and the conversation is still there.
-    $('.term-toggle').click();
+    // Moved under the page, 终端 in the menu opens it there: the shell starts at the panel's size, and the conversation is still there.
+    CF().dock.dockTo('bottom');
+    result.before.checked = await menuItem('终端');
     await until(() => sessionOf('p')?.state === 'running' && /alpha@box/.test(screen()), 'the shell');
     const alpha = sessionOf('p').id;
     const transcript = $('.transcript');
@@ -190,14 +205,37 @@ function check() {
     result.docked = {
       sheet: Boolean($('dialog[open]')), column: box($('.main-col')), dock: box(dock()), sidebar: box($('#sidebar')), composer: box($('.composer')), files: $('.files-panel') ? box($('.files-panel')) : null,
       transcript: box(transcript), scrollable: transcript.scrollHeight > transcript.clientHeight, scrolledTo: [scrolled, transcript.scrollTop],
-      opened: fake().opened.map(item => [item.kind, item.owner]), size: [fake().opened[0].cols, fake().opened[0].rows], switchOn: $('.term-toggle').classList.contains('on'),
-      tabs: $$('.term-tab').map(tab => [tab.textContent, Boolean(tab.querySelector('.term-live'))]),
+      opened: fake().opened.map(item => [item.kind, item.owner]), size: [fake().opened[0].cols, fake().opened[0].rows], switchOn: $('.pane-toggle').classList.contains('on'),
+      tabs: $$('.term-tab').map(tab => [tab.textContent, Boolean(tab.querySelector('.term-live'))]), fits: fits(),
     };
-    // ...with the files panel open too: the terminal lies under both.
-    $('.files-toggle').click();
-    await until(() => $('.files-panel'), 'the files panel');
-    result.docked.files = box($('.files-panel'));
-    $('.files-toggle').click();
+    // 文件 in the menu: a tab before the terminal's, the project's tree in the column in place of the shell; a folder opens
+    // in place, a file opens as a tab of its own; the shell's tab brings the shell back unchanged; 文件 again (while
+    // shown) closes the tab.
+    const filesChecked = await menuItem('文件');
+    const shownTree = () => $('.pane-files:not([hidden]) .files-tree');
+    await until(() => shownTree()?.querySelector('.file-row'), 'the files tab');
+    result.files = { checked: filesChecked, tabs: $$('.term-tab').map(tab => [tab.textContent, tab.classList.contains('on')]), inDock: dock().contains(shownTree()),
+      tree: box(shownTree()), dock: box(dock()), shell: Boolean($('.terminal-host.docked:not([hidden])')), note: !$('.term-note').hidden, end: Boolean($('.term-end')),
+      state: [CF().dock.state().active, localStorage.getItem('cf.filesOpen')] };
+    $$('.file-row').find(row => row.textContent === 'docs').click();
+    await until(() => $$('.file-row').some(row => row.textContent === 'guide.md'), 'the folder opened in place');
+    result.files.rows = $$('.files-tree .file-row').map(row => [row.textContent, row.getAttribute('aria-expanded')]);
+    $$('.file-row').find(row => row.textContent === 'guide.md').click();
+    await until(() => /text of the file/.test($('.pane-file:not([hidden])')?.textContent || ''), 'the file as a tab');
+    result.files.file = { tabs: $$('.term-tab').map(tab => [tab.textContent, tab.classList.contains('on')]), crumbs: $('.pane-file:not([hidden]) .pane-crumbs').textContent,
+      title: $('.pane-file:not([hidden]) .markdown h1')?.textContent, treeHidden: $('.pane-files').hidden, opened: CF().dock.state().fileTabs };
+    // Its tab's × closes it: the 文件 tab is shown again.
+    $$('.term-tab').find(tab => tab.textContent === 'guide.md').querySelector('.term-tab-close').click();
+    await until(() => shownTree() && !$$('.term-tab').some(tab => tab.textContent === 'guide.md'), 'the file closed');
+    result.files.fileClosed = { active: CF().dock.state().active, pane: $$('.pane-file').length };
+    $$('.term-tab').find(tab => /alpha/.test(tab.textContent)).click();
+    await until(() => $('.terminal-host.docked:not([hidden])'), 'the shell by its tab');
+    result.files.back = { treeHidden: $('.pane-files').hidden, same: sessionOf('p').id === alpha, end: Boolean($('.term-end')) };
+    await menuItem('文件');
+    await until(() => shownTree(), 'the files shown again');
+    result.files.shownAgain = await menuItem('文件');
+    await until(() => !shownTree() && $('.terminal-host.docked:not([hidden])'), 'the files tab closed');
+    result.files.closed = { tabs: $$('.term-tab').map(tab => tab.textContent), open: CF().dock.state().open, saved: localStorage.getItem('cf.filesOpen') };
     // A message goes out while the panel is open.
     const box0 = $('.composer textarea');
     box0.value = '终端开着也能发';
@@ -245,8 +283,8 @@ function check() {
     const bottomSize = sizeOf(alpha);
     $('.term-side').click();
     await until(() => CF().dock.state().side === 'right' && sizeOf(alpha)[0] < bottomSize[0], 'docked on the right');
-    const right = { side: localStorage.getItem('cf.terminalSide'), column: box($('.main-col')), dock: box(dock()), composer: box($('.composer')), transcript: box($('.transcript')),
-      size: sizeOf(alpha), same: sessionOf('p').id === alpha, kept: /got:echo hi/.test(screen()), sideTitle: $('.term-side').title };
+    const right = { side: localStorage.getItem('cf.paneSide'), window: [innerWidth, innerHeight], switchHidden: $('.pane-toggle').hidden, column: box($('.main-col')), dock: box(dock()), composer: box($('.composer')), transcript: box($('.transcript')),
+      size: sizeOf(alpha), fits: fits(), same: sessionOf('p').id === alpha, kept: /got:echo hi/.test(screen()), sideTitle: $('.term-side').title };
     // Its left edge drags it wider; the width is kept apart from the height.
     const rgrip = $('.term-grip');
     const xpointer = (kind, x) => rgrip.dispatchEvent(new PointerEvent(kind, { pointerId: 8, button: 0, clientX: x, clientY: 400, bubbles: true, cancelable: true }));
@@ -265,20 +303,20 @@ function check() {
     // Folded beside the page it goes away entirely; the bar's switch still says the shell runs.
     $('.term-fold').click();
     await until(() => !CF().dock.state().open, 'folded on the right');
-    right.folded = { hidden: dock().hidden, switchLive: Boolean($('.term-toggle .term-live')), exited: fake().terminals[alpha].exited };
-    $('.term-toggle').click();
+    right.folded = { hidden: dock().hidden, switchLive: Boolean($('.pane-toggle .term-live')), exited: fake().terminals[alpha].exited };
+    $('.pane-toggle').click();
     await until(() => CF().dock.state().open && /got:echo hi/.test(screen()), 'unfolded on the right');
     // Back under the page: the height it had there, the same shell.
     $('.term-side').click();
     await until(() => CF().dock.state().side === 'bottom' && sizeOf(alpha)[0] === bottomSize[0], 'docked under the page again');
-    right.back = { height: box(dock()).height, same: sessionOf('p').id === alpha, opened: fake().opened.length, side: localStorage.getItem('cf.terminalSide') };
+    right.back = { height: box(dock()).height, same: sessionOf('p').id === alpha, opened: fake().opened.length, side: localStorage.getItem('cf.paneSide') };
     result.right = right;
 
     // Folded: the shell runs on, its tab and the bar's switch say so, and what it printed meanwhile is there afterwards.
     $('.term-fold').click();
     await until(() => dock().classList.contains('folded'), 'folded');
     result.folded = { state: CF().dock.state().open, body: $('.term-body').getClientRects().length, strip: box(dock()).height, tab: $$('.term-tab').map(tab => [tab.textContent, Boolean(tab.querySelector('.term-live'))]),
-      switchLive: Boolean($('.term-toggle .term-live')), switchOn: $('.term-toggle').classList.contains('on'), exited: fake().terminals[alpha].exited, ended: fake().ended.length };
+      switchLive: Boolean($('.pane-toggle .term-live')), switchOn: $('.pane-toggle').classList.contains('on'), exited: fake().terminals[alpha].exited, ended: fake().ended.length };
     window.fake.print(alpha, 'printed-while-folded\r\n');
     await sleep(100);
     backquote();
@@ -293,8 +331,8 @@ function check() {
     // Another conversation of the same project: the panel and the shell do not move.
     const host = $('.terminal-host.docked:not([hidden])');
     CF().app.go({ name: 'chat', projectId: 'p', conversationId: 'c2' });
-    await until(() => CF().state.view.conversationId === 'c2' && $('.term-toggle'), 'the second conversation');
-    result.sameProject = { open: CF().dock.state().open, same: sessionOf('p').id === alpha, node: $('.terminal-host.docked:not([hidden])') === host, kept: /printed-while-folded/.test(screen()), opened: fake().opened.length, switchOn: $('.term-toggle').classList.contains('on') };
+    await until(() => CF().state.view.conversationId === 'c2' && $('.pane-toggle'), 'the second conversation');
+    result.sameProject = { open: CF().dock.state().open, same: sessionOf('p').id === alpha, node: $('.terminal-host.docked:not([hidden])') === host, kept: /printed-while-folded/.test(screen()), opened: fake().opened.length, switchOn: $('.pane-toggle').classList.contains('on') };
 
     // A conversation of project beta: its own terminal, which is not started for it; alpha's runs on behind its tab.
     CF().app.go({ name: 'chat', projectId: 'q', conversationId: 'c3' });
@@ -343,12 +381,12 @@ function check() {
 
     // 结束 ends the one shown, on the backend; the others are left alone.
     CF().app.go({ name: 'chat', projectId: 'p', conversationId: 'c1' });
-    await until(() => $('.term-toggle') && CF().dock.state().shown === 'p', 'alpha again');
-    result.cameBack = { open: CF().dock.state().open, switchOn: $('.term-toggle').classList.contains('on') };
+    await until(() => $('.pane-toggle') && CF().dock.state().shown === 'p', 'alpha again');
+    result.cameBack = { open: CF().dock.state().open, switchOn: $('.pane-toggle').classList.contains('on') };
     await until(() => CF().dock.state().open && $('.term-end'), 'the panel with its end button');
     $('.term-end').click();
     await until(() => sessionOf('p').state === 'exited', 'alpha ended');
-    result.ended = { calls: [...fake().ended], alpha, note: $('.term-note').textContent, beta: sessionOf('q').state, switchLive: Boolean($('.term-toggle .term-live')), endButton: Boolean($('.term-end')) };
+    result.ended = { calls: [...fake().ended], alpha, note: $('.term-note').textContent, beta: sessionOf('q').state, switchLive: Boolean($('.pane-toggle .term-live')), endButton: Boolean($('.term-end')) };
     $('.term-open').click();
     await until(() => sessionOf('p').state === 'running' && sessionOf('p').id !== alpha, 'alpha opened again');
     const again = sessionOf('p').id;
@@ -384,8 +422,8 @@ function check() {
 
     // The window reloads with the panel open on alpha's terminal, which has something on it.
     CF().app.go({ name: 'chat', projectId: 'p', conversationId: 'c1' });
-    await until(() => $('.term-toggle'), 'alpha before the reload');
-    if (!CF().dock.state().open) $('.term-toggle').click();
+    await until(() => $('.pane-toggle'), 'alpha before the reload');
+    if (!CF().dock.state().open) $('.pane-toggle').click();
     await until(() => CF().dock.state().open && CF().dock.state().shown === 'p', 'the panel before the reload');
     type('before-reload\r');
     await until(() => /got:before-reload/.test(screen()), 'something to find again');
@@ -442,12 +480,12 @@ function drive() {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-test('a project\'s terminal is a panel docked under the page; an account\'s login is still a sheet', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, () => {
+test('a project\'s terminal and files are tabs of the third column; an account\'s login is still a sheet', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, () => {
   const result = drive();
   assert.deepEqual(result.errors, [], 'the App threw nothing on its own');
 
-  // Nothing until it is asked for; the switch sits next to 文件.
-  assert.deepEqual(result.before, { switch: '终端', beforeFiles: true, dockHidden: true, opened: 0 });
+  // Nothing until it is asked for; one switch at the end of the bar, the right side by default.
+  assert.deepEqual(result.before, { last: true, oldButtons: false, dockHidden: true, opened: 0, side: 'right', checked: false });
 
   // Docked: no sheet; under the page (conversation and files panel alike), from the sidebar's edge to the window's.
   const { docked } = result;
@@ -457,14 +495,25 @@ test('a project\'s terminal is a panel docked under the page; an account\'s logi
   assert.equal(docked.dock.left, docked.sidebar.right, 'the sidebar is not covered');
   assert.ok(Math.abs(docked.dock.height / docked.column.height - 0.35) < 0.02, 'about a third of the column: ' + docked.dock.height + ' of ' + docked.column.height);
   assert.ok(docked.composer.bottom <= docked.dock.top && docked.transcript.height > 200, 'the conversation and its composer stay above the panel');
-  assert.equal(docked.files.bottom, docked.dock.top, 'the files panel ends where the terminal begins');
-  assert.equal(docked.files.right, docked.dock.right);
   assert.ok(docked.scrollable);
   assert.deepEqual(docked.scrolledTo, [0, 240], 'the conversation scrolls with the panel open');
   assert.ok(docked.size[0] > 100 && docked.size[1] >= 14, 'the shell opens at the panel\'s size: ' + docked.size);
   assert.equal(docked.switchOn, true);
   assert.deepEqual(docked.tabs, [['alpha', true]]);
+  assert.equal(docked.fits, true, 'every row of the grid is inside its frame');
   assert.deepEqual(result.sent, [{ id: 'c1', prompt: '终端开着也能发' }]);
+
+  // The 文件 tab: in the column, before the shell's tab, in place of the shell (which runs on); closed from the menu.
+  const { files } = result;
+  assert.deepEqual([files.checked, files.tabs, files.inDock, files.shell, files.note, files.end, files.state],
+    [false, [['文件', true], ['alpha', false]], true, false, false, false, ['files', '1']]);
+  assert.ok(files.tree.top > files.dock.top && files.tree.bottom === files.dock.bottom && files.tree.left === files.dock.left && files.tree.right === files.dock.right, 'the tree fills the column under its tabs');
+  assert.deepEqual(files.rows, [['docs', 'true'], ['guide.md', null], ['README.md', null]]);
+  assert.deepEqual(files.file, { tabs: [['文件', false], ['guide.md', true], ['alpha', false]], crumbs: 'alpha/docs/guide.md', title: 'docs/guide.md', treeHidden: true, opened: ['docs/guide.md'] });
+  assert.deepEqual(files.fileClosed, { active: 'files', pane: 0 });
+  assert.deepEqual(files.back, { treeHidden: true, same: true, end: true });
+  assert.equal(files.shownAgain, true);
+  assert.deepEqual(files.closed, { tabs: ['alpha'], open: true, saved: '' });
 
   // Dragging: the shell is told while the edge moves and where it stops; the height is kept, within its limits.
   const { dragged, limits } = result;
@@ -482,16 +531,20 @@ test('a project\'s terminal is a panel docked under the page; an account\'s logi
   // On the right: beside the page from the window bar down, the conversation narrower but whole, the same shell resized.
   const { right } = result;
   assert.equal(right.side, 'right');
-  // (Under the column's top border, as the page itself is.)
-  assert.deepEqual([right.dock.top, right.dock.bottom, right.dock.right], [right.column.top + 1, right.column.bottom, right.column.right]);
-  assert.ok(Math.abs(right.dock.width / right.column.width - 0.4) < 0.02, 'about two fifths of the column: ' + right.dock.width + ' of ' + right.column.width);
+  // As tall as the window, from its top (beside the window bar) to its bottom, at its right edge; the bar's switch gives
+  // way to the column's own.
+  assert.deepEqual([right.dock.top, right.dock.bottom, right.dock.right, right.dock.left], [0, right.window[1], right.window[0], right.column.right]);
+  assert.equal(right.switchHidden, true);
+  assert.equal(right.fits, true, 'as tall as the window, every row of the grid is still inside its frame');
+  const room = right.column.width + right.dock.width;
+  assert.ok(Math.abs(right.dock.width / room - 0.4) < 0.02, 'about two fifths of the room: ' + right.dock.width + ' of ' + room);
   assert.ok(right.composer.right <= right.dock.left && right.transcript.right <= right.dock.left + 1, 'the conversation stays left of the panel');
   assert.ok(right.size[1] > dragged.size[1] && right.size[0] < docked.size[0], 'taller and narrower: ' + right.size);
   assert.deepEqual([right.same, right.kept, right.sideTitle], [true, true, '停靠到底部']);
   assert.deepEqual([right.dragged.width, right.dragged.saved, right.dragged.height], [right.dock.width + 120, String(right.dock.width + 120), String(dragged.to)]);
   assert.ok(right.dragged.size[0] > right.size[0]);
   assert.equal(right.narrowest, 340);
-  assert.ok(Math.abs(right.widest - (right.column.width - 420)) <= 2, 'the page keeps 420px: ' + right.widest);
+  assert.ok(Math.abs(right.widest - (room - 420)) <= 2, 'the page keeps 420px: ' + right.widest);
   assert.deepEqual(right.folded, { hidden: true, switchLive: true, exited: false });
   assert.deepEqual(right.back, { height: dragged.to, same: true, opened: 1, side: 'bottom' });
 
