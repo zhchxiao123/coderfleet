@@ -24,7 +24,7 @@ import { trackerSetUp } from './flows.js';
 import { Lifecycle, type Operation } from './lifecycle.js';
 import { planProject, type CreateMode, type ProjectPlan } from './project-create.js';
 import { CHECK_HINT, checkRefused, checkVerdict, ScheduleChecks } from './schedule-check.js';
-import { label as ruleLabel, nextAfter, parseRule, runOutcome, ScheduleError, Schedules, scopeChanges, summary as scheduleSummary, withPatch, type Run, type Schedule, type SchedulePatch } from './schedules.js';
+import { label as ruleLabel, nextAfter, RECENT_RUNS, parseRule, runOutcome, ScheduleError, Schedules, scopeChanges, summary as scheduleSummary, withPatch, type Run, type Schedule, type SchedulePatch } from './schedules.js';
 import { connectLink, ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
 import { SEARCH_PAGE, SearchError, SearchIndex, searchWords, titleMatches } from './search.js';
@@ -1094,7 +1094,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const scheduleView = (item: Schedule, all = false): Record<string, unknown> => {
     const { runs, ...rest } = item;
     const last = runs.at(-1);
-    return { ...rest, label: ruleLabel(item.rule), busy: scheduleBusy(item), last: last ? runView(last, item.id) : null, summary: summaryOf(item),
+    // `recent`: the latest runs, oldest first, as the list marks them (what became of each, in the backend's words).
+    const recent = runs.slice(-RECENT_RUNS).map(run => ({ at: run.at, result: run.result, ...(run.manual ? { manual: true } : {}), outcome: runView(run, item.id).outcome }));
+    return { ...rest, label: ruleLabel(item.rule), busy: scheduleBusy(item), last: last ? runView(last, item.id) : null, recent, summary: summaryOf(item),
       ...(all ? { runs: runs.map(run => runView(run, item.id)).reverse() } : {}) };
   };
   const scheduleOf = (id: string | undefined): Schedule => {

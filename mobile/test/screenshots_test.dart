@@ -105,17 +105,24 @@ void main() {
       final backend = FakeBackend()..seedDemo()
         ..projects[0]['accounts'] = [{'name': 'claude-a', 'type': 'claude', 'typeLabel': 'Claude Code', 'chat': true, 'signedIn': true}]
         ..projects[0]['defaultAccount'] = 'claude-a';
-      backend.schedules.add({'id': 's1', 'projectId': 'coderfleet', 'account': 'claude-a', 'prompt': '审查打开的 PR，列出问题和建议', 'rule': {'kind': 'daily', 'time': '12:00'},
+      String ago(Duration time) => DateTime.now().subtract(time).toUtc().toIso8601String();
+      final failed = {'at': ago(const Duration(days: 1)), 'result': 'failed', 'outcome': {'text': '没开始：容器没有启动起来', 'tone': 'bad', 'dot': 'failed', 'link': false}};
+      final done = {'at': ago(const Duration(days: 2)), 'result': 'started', 'conversationId': 'c-run', 'name': '审查 PR #41', 'outcome': {'text': '做完了', 'tone': '', 'dot': '', 'link': true}};
+      final held = {'at': ago(const Duration(minutes: 40)), 'result': 'held', 'manual': true, 'outcome': {'text': '条件没满足，没开对话', 'tone': '', 'dot': '', 'link': false},
+        'check': {'command': './scripts/has-open-prs.sh', 'exitCode': 1, 'ms': 800, 'timedOut': false, 'output': '没有打开的 PR'}};
+      backend.schedules.add({'id': 's1', 'projectId': 'coderfleet', 'account': 'claude-a', 'prompt': '审查打开的 PR，列出问题和建议', 'check': './scripts/has-open-prs.sh', 'rule': {'kind': 'daily', 'time': '12:00'},
         'label': '每天 12:00', 'job': true, 'merge': false, 'enabled': true, 'busy': false, 'nextAt': DateTime.now().add(const Duration(hours: 2)).toUtc().toIso8601String(),
-        'last': {'at': DateTime.now().subtract(const Duration(days: 1)).toUtc().toIso8601String(), 'result': 'failed', 'outcome': {'text': '没开始：容器没有启动起来', 'tone': 'bad', 'dot': 'failed', 'link': false}},
-        'runs': [], 'summary': ['什么时候：每天 12:00', '要做的事：审查打开的 PR，列出问题和建议', '在哪做：项目 coderfleet，账号 claude-a（Claude Code）']});
+        'last': held, 'runs': [done, failed, held], 'summary': ['什么时候：每天 12:00', '要做的事：审查打开的 PR，列出问题和建议', '在哪做：项目 coderfleet，账号 claude-a（Claude Code）']});
+      backend.schedules.add({'id': 's2', 'projectId': 'coderfleet', 'account': 'claude-a', 'prompt': '每周一升级依赖，测试都过了再交给我', 'rule': {'kind': 'weekly', 'days': [1], 'time': '10:00'},
+        'label': '每周一 10:00', 'job': false, 'merge': false, 'enabled': false, 'busy': false, 'nextAt': null, 'last': null, 'runs': [], 'summary': ['什么时候：每周一 10:00']});
       await pumpApp(tester, backend, mode: mode);
       await tester.tap(find.byIcon(Icons.alarm).first);
       await settle(tester);
       await screenshot(tester, '$out/$name-13-schedules.png');
-      await tester.tap(find.byType(PopupMenuButton<String>).first);
-      await settle(tester, 2);
-      await tester.tap(find.text('编辑'));
+      await tester.tap(find.text('审查打开的 PR，列出问题和建议'));
+      await settle(tester);
+      await screenshot(tester, '$out/$name-13b-schedule.png');
+      await tester.tap(find.byKey(const ValueKey('scheduleEdit')));
       await settle(tester);
       await tester.enterText(find.byKey(const ValueKey('schedulePrompt')), '审查打开的 PR，列出问题和建议，能合的合并');
       await settle(tester, 4);

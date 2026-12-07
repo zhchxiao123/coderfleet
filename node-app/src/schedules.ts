@@ -68,7 +68,9 @@ export interface Schedule {
   readonly runs: readonly Run[];
 }
 
-export const MAX_RUNS = 20;
+export const MAX_RUNS = 50;
+/** How many of the latest runs the list shows as marks. */
+export const RECENT_RUNS = 7;
 /** A run this late is not made up. */
 export const MISSED_AFTER = 24 * 3600_000;
 const MAX_ORIGINS = 500;

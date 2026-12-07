@@ -198,7 +198,12 @@ class FakeBackend {
     final label = switch (value['kind']) { 'every' => '每隔 ${value['hours']} 小时', 'weekly' => '每周 ${value['time']}', _ => '每天 ${value['time']}' };
     return {'label': label, 'nextAt': currentTime().add(const Duration(hours: 3)).toUtc().toIso8601String()};
   }
-  List<String> _scheduleSummary(Map<String, dynamic> item) => [
+  Map<String, dynamic> _withRecent(Map<String, dynamic> item) {
+  final runs = item['runs'] as List? ?? const [];
+  return {...item, 'recent': runs.sublist(runs.length > 7 ? runs.length - 7 : 0)};
+}
+
+List<String> _scheduleSummary(Map<String, dynamic> item) => [
         '什么时候：${_scheduleLabel(item['rule'])['label']}',
         if ((item['check'] as String?)?.isNotEmpty == true) '先检查：${item['check']}（在只读的临时容器里运行）',
         '要做的事：${(item['prompt'] as String?)?.isNotEmpty == true ? item['prompt'] : '（还没写）'}',
@@ -252,11 +257,12 @@ class FakeBackend {
             ? [for (final turn in ['you', 'ai', '']) ...found.where((item) => (item['turn'] ?? '') == turn)]
             : [...found.where((item) => item['attention'] == true), ...found.where((item) => item['attention'] != true)];
         return _json({'etag': etag, 'conversations': ordered.take(limit).toList(), 'total': found.length, 'scheduleFailures': scheduleFailures});
+      // `recent`: the latest 7 runs, oldest first, as the backend marks them in the list.
       case ('GET', ['schedules']):
-        return _json(schedules);
+        return _json([for (final item in schedules) _withRecent(item)]);
       case ('GET', ['schedules', final id]):
         final item = schedules.where((entry) => entry['id'] == id).firstOrNull;
-        return item == null ? _json({'error': '这个定时不存在'}, 404) : _json({...item, 'runs': [...(item['runs'] as List? ?? const [])].reversed.toList()});
+        return item == null ? _json({'error': '这个定时不存在'}, 404) : _json({..._withRecent(item), 'runs': [...(item['runs'] as List? ?? const [])].reversed.toList()});
       case ('POST', ['schedules', 'preview']):
         final before = schedules.where((entry) => entry['id'] == body['id']).firstOrNull;
         final next = {...?before, for (final entry in body.entries) if (entry.key != 'id') entry.key: entry.value};

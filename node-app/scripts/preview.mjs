@@ -125,6 +125,9 @@ await say('coderfleet', ['请帮我梳理一下服务启动流程', '请修改�
   const daily = (await env.post('schedules', { projectId: 'coderfleet', prompt: '看看昨天的提交有没有问题，有就列出来', rule: { kind: 'daily', time: '09:00' }, confirmed: true })).body;
   const run = (await env.post('schedules/' + daily.id + '/run')).body;
   await until(() => lastTurn(env, run.conversationId), turn => turn.status === 'done', 'scheduled run');
+  // A second run: the list marks both, the 定时's own page lists both.
+  const again = (await env.post('schedules/' + daily.id + '/run')).body;
+  await until(() => lastTurn(env, again.conversationId), turn => turn.status === 'done', 'scheduled run again');
   await env.post('schedules', { projectId: 'reminis-app', prompt: '升级依赖，测试都过了再交给我', rule: { kind: 'weekly', days: [1], time: '10:00' }, job: true, confirmed: true });
   const off = (await env.post('schedules', { projectId: 'coderfleet', prompt: '跑一遍测试，失败了告诉我原因', rule: { kind: 'every', hours: 6 }, confirmed: true })).body;
   await env.put('schedules/' + off.id, { enabled: false });
@@ -168,6 +171,12 @@ window.coderFleet = {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'HTTP ' + response.status);
     return data;
+  },
+  // The preload's status-keeping call (CF.getWithStatus).
+  call: async (_id, method, path, body) => {
+    const response = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const data = await response.json();
+    return response.ok ? { ok: true, status: response.status, data } : { ok: false, status: response.status, error: data.error || 'HTTP ' + response.status };
   },
 };`;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
