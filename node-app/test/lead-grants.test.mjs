@@ -22,9 +22,9 @@ test('the cells at the start: every project may 接着做 and 先不做 by itsel
     r.seed(null, on);
     const lead = r.lead();
     const view = lead.view();
-    assert.deepEqual(Object.keys(view.grantTypes), ['answer', 'continue', 'skip']);
+    assert.deepEqual(Object.keys(view.grantTypes), ['answer', 'continue', 'skip', 'dispatch']);
     assert.deepEqual(view.grantCells.map(row => row.project), ['', 'app']);
-    assert.deepEqual(['answer', 'continue', 'skip'].map(type => cell(lead, '', type).level), ['L1', 'L2', 'L2']);
+    assert.deepEqual(['answer', 'continue', 'skip', 'dispatch'].map(type => cell(lead, '', type).level), ['L1', 'L2', 'L2', 'L1']);
     assert.deepEqual([cell(lead, 'app', 'continue').level, cell(lead, 'app', 'continue').from, cell(lead, 'app', 'continue').source], ['L2', 'all', 'default']);
     // As before: it goes on by itself, the record says which cell it went by.
     const c = r.w.conv('TestFlight 核查');

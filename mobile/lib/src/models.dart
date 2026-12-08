@@ -376,7 +376,8 @@ class LeadResolved {
 }
 
 /// What a line went by (node-app/src/lead-memory.ts `Basis`): a rule (`rule`), a cell it may act in by itself (`grant`: [ref] is the
-/// grant, [text] the cell's name) or something it remembers (`judgment` / `fact`), as it read then. `gone`: deleted since (the rule taken
+/// grant, [text] the cell's name), something it remembers (`judgment` / `fact`) or a playbook (`playbook`: [ref] is its id, [text]
+/// names it with version and step, 〔修 bug v1〕 第 2 步), as it read then. `gone`: deleted since (the rule taken
 /// away, the memory deleted); it still reads as it was.
 class LeadBasis {
   LeadBasis({required this.kind, required this.ref, required this.text, this.gone = false});
@@ -385,7 +386,62 @@ class LeadBasis {
   final bool gone;
   bool get remembered => kind == 'judgment' || kind == 'fact';
   bool get grant => kind == 'grant';
+  bool get playbook => kind == 'playbook';
 }
+
+/// One step of a playbook (node-app/src/lead-playbooks.ts `PlaybookStep`): what to do, what it must show to count as done (验收, ''
+/// none) and whether it is a 停点 (the user looks before it goes on).
+class LeadPlaybookStep {
+  LeadPlaybookStep({required this.text, this.check = '', this.stop = false});
+  factory LeadPlaybookStep.fromJson(Map<String, dynamic> json) => LeadPlaybookStep(text: _text(json['text']), check: _text(json['check']), stop: json['stop'] == true);
+  final String text, check;
+  final bool stop;
+}
+
+List<LeadPlaybookStep> _steps(Object? value) => _maps(value).map(LeadPlaybookStep.fromJson).where((step) => step.text.isNotEmpty).toList();
+
+/// A version of a playbook: its number, when it was made, what changed ('' the first), and its words.
+class LeadPlaybookVersion {
+  LeadPlaybookVersion({required this.v, this.at, this.note = '', this.when = '', this.steps = const []});
+  factory LeadPlaybookVersion.fromJson(Map<String, dynamic> json) => LeadPlaybookVersion(
+        v: json['v'] is int ? json['v'] as int : 0, at: DateTime.tryParse(_text(json['at'])), note: _text(json['note']), when: _text(json['when']), steps: _steps(json['steps']));
+  final int v;
+  final DateTime? at;
+  final String note, when;
+  final List<LeadPlaybookStep> steps;
+}
+
+/// 打法: a way of doing a kind of work the user keeps (the view's `playbooks`; lead-playbooks.ts). [project] '' is every project;
+/// [source] `user` (they dictated it) or `lead` (领航 offered it from what it saw). [version], [when] and [steps] are the version in
+/// use; [versions] all of them, oldest first. [open]: conversations along it now, at most [maxOpen] ([BackendClient.leadPlaybook]).
+class LeadPlaybook {
+  LeadPlaybook({required this.id, required this.name, this.project = '', this.source = 'user', this.version = 1, this.when = '', this.steps = const [],
+      this.versions = const [], this.uses = 0, this.lastUsed, this.maxOpen = 3, this.open = 0});
+  factory LeadPlaybook.fromJson(Map<String, dynamic> json) => LeadPlaybook(
+        id: _text(json['id']), name: _text(json['name']), project: _text(json['project']), source: _text(json['source']) == 'lead' ? 'lead' : 'user',
+        version: json['version'] is int ? json['version'] as int : 1, when: _text(json['when']), steps: _steps(json['steps']),
+        versions: _maps(json['versions']).map(LeadPlaybookVersion.fromJson).where((item) => item.v > 0).toList(),
+        uses: json['uses'] is int ? json['uses'] as int : 0, lastUsed: DateTime.tryParse(_text(json['lastUsed'])),
+        maxOpen: json['maxOpen'] is int ? json['maxOpen'] as int : 3, open: json['open'] is int ? json['open'] as int : 0);
+  final String id, name, project, source, when;
+  final int version, uses, maxOpen, open;
+  final DateTime? lastUsed;
+  final List<LeadPlaybookStep> steps;
+  final List<LeadPlaybookVersion> versions;
+}
+
+/// The playbook a 「存成打法？」 row would keep (lead-playbooks.ts `PlaybookDraft`): [replaces] the id of the one it would be the next
+/// version of ('' a new one), [note] what changed.
+class LeadPlaybookDraft {
+  LeadPlaybookDraft({required this.name, this.project = '', this.when = '', this.steps = const [], this.replaces = '', this.note = ''});
+  factory LeadPlaybookDraft.fromJson(Map<String, dynamic> json) => LeadPlaybookDraft(
+        name: _text(json['name']), project: _text(json['project']), when: _text(json['when']), steps: _steps(json['steps']), replaces: _text(json['replaces']), note: _text(json['note']));
+  final String name, project, when, replaces, note;
+  final List<LeadPlaybookStep> steps;
+}
+
+/// A playbook and step a line or card is about (lead-playbooks.ts `Play`).
+typedef LeadPlay = ({String id, String name, int version, int step});
 
 /// One cell of the 授权 grid (node-app/src/lead.ts `grantCells`): a kind of thing ([type], named by [LeadView.grantTypes]) in a project
 /// or in every project. `L2`: 领航 does it by itself, leaves a line, and the user can 改口; `L1`: it asks first.
@@ -464,7 +520,8 @@ class LeadMemory {
 }
 
 /// One entry of 领航's thread: `user` / `lead` / `note` (text), `did` (what it settled),
-/// `seen` (a finished turn with nothing for the user), `ask` (handed to the user) or `remember` (记住？: a judgment it offers to keep).
+/// `seen` (a finished turn with nothing for the user), `ask` (handed to the user) or `remember` (记住？: a judgment it offers to keep;
+/// kind `playbook`: 存成打法？, a playbook it offers to keep).
 class LeadItem {
   LeadItem({
     required this.id, required this.type, this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
@@ -472,7 +529,7 @@ class LeadItem {
     this.kind = '', this.title = '', this.rule = '', this.quote, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
     this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.archived = false, this.at, this.run = '', this.reminder = '',
     this.amend = false, this.amended = '', this.advised = false, this.limits, this.tick,
-    this.basis = const [], this.project = '', this.from = '', this.fromText = '', this.done = '', this.memory = '', this.act = '', this.grant,
+    this.basis = const [], this.project = '', this.from = '', this.fromText = '', this.done = '', this.memory = '', this.act = '', this.grant, this.playbook, this.source = '', this.play,
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
         id: _text(json['id']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
@@ -489,7 +546,10 @@ class LeadItem {
         tick: json['tick'] is Map ? (lead: _text(_map(json['tick'])['lead']), text: _text(_map(json['tick'])['text']), note: _text(_map(json['tick'])['note']), answer: _text(_map(json['tick'])['answer'])) : null,
         basis: _maps(json['basis']).map(LeadBasis.fromJson).where((item) => item.ref.isNotEmpty).toList(),
         project: _text(json['project']), from: _text(json['from']), fromText: _text(json['fromText']), done: _text(json['done']), memory: _text(json['memory']),
-        act: _text(json['act']), grant: json['grant'] is Map ? LeadGrantOffer.fromJson(_map(json['grant'])) : null);
+        act: _text(json['act']), grant: json['grant'] is Map ? LeadGrantOffer.fromJson(_map(json['grant'])) : null,
+        playbook: json['playbook'] is Map ? LeadPlaybookDraft.fromJson(_map(json['playbook'])) : null, source: _text(json['source']),
+        play: json['play'] is Map && _text(_map(json['play'])['id']).isNotEmpty ? (id: _text(_map(json['play'])['id']), name: _text(_map(json['play'])['name']),
+            version: _map(json['play'])['version'] is int ? _map(json['play'])['version'] as int : 1, step: _map(json['play'])['step'] is int ? _map(json['play'])['step'] as int : 1) : null);
   final String id, type, text, conversationId, conversation, projectId;
   /// The run of 领航 that wrote it ('' for a line written outside one): a reply and the conversations it opened in the same run go together.
   final String run;
@@ -543,10 +603,16 @@ class LeadItem {
   final String project, from, done, memory;
   /// A 记住？ row: what it came from in a line (the card's subject or the user's words; '' when not known).
   final String fromText;
-  /// `ask`, `did`: which kind of thing it is in the 授权 grid (`answer` / `continue` / `skip`, as [LeadView.grantTypes] names them); '' none.
+  /// `ask`, `did`: which kind of thing it is in the 授权 grid (one of [LeadView.grantTypes]' keys); '' none.
   final String act;
   /// `ask` of kind `grant`: the cell it offers; null on every other line.
   final LeadGrantOffer? grant;
+  /// `remember` of kind `playbook` (存成打法？): the playbook it would keep, and who offered it ([source] `user`: the user dictated it;
+  /// `lead`: 领航 read it from their conversations). Null on every other line.
+  final LeadPlaybookDraft? playbook;
+  final String source;
+  /// `ask`, `did` along a playbook: which and the step (a finished card's [lean] is that step's message); null otherwise.
+  final LeadPlay? play;
   bool get canUndo => undo.isNotEmpty && !undone;
   /// `remember`: still waits for 记住 / 不用.
   bool get remembering => type == 'remember' && done.isEmpty;
@@ -590,7 +656,7 @@ class LeadView {
     required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.rules = const [], this.waiting = 0, this.items = const [],
     this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.run, this.liveRun, this.waitingList = const [],
     this.limits = const [], this.memories = const [], this.remembering = const [], this.mergeLimits = (files: 10, lines: 400),
-    this.grantTypes = const {}, this.grantCells = const [],
+    this.grantTypes = const {}, this.grantCells = const [], this.playbooks = const [],
   });
   factory LeadView.fromJson(Map<String, dynamic> json) => LeadView(
         configured: json['configured'] == true, enabled: json['enabled'] == true, model: _text(json['model']), problem: _text(json['problem']),
@@ -607,7 +673,8 @@ class LeadView {
         limits: [for (final item in _maps(json['limits'])) if (_mergeLimits(item) case final limits?) (projectId: _text(item['projectId']), files: limits.files, lines: limits.lines)],
         mergeLimits: _mergeLimits(json['mergeLimits']) ?? (files: 10, lines: 400),
         grantTypes: {for (final entry in _map(json['grantTypes']).entries) if (entry.value is String) entry.key: entry.value as String},
-        grantCells: _maps(json['grantCells']).map(LeadGrantRow.fromJson).toList());
+        grantCells: _maps(json['grantCells']).map(LeadGrantRow.fromJson).toList(),
+        playbooks: _maps(json['playbooks']).map(LeadPlaybook.fromJson).where((item) => item.id.isNotEmpty).toList());
   /// `configured`: 领航's model can be called; `problem` says why not.
   final bool configured, enabled;
   final String model, problem;
@@ -627,6 +694,8 @@ class LeadView {
   final Map<String, String> grantTypes;
   /// The 授权 grid: 所有项目 first, then each project ([BackendClient.leadSetGrant] changes a cell).
   final List<LeadGrantRow> grantCells;
+  /// The user's playbooks ([BackendClient.leadPlaybook] brings a version back, sets the limit or deletes one).
+  final List<LeadPlaybook> playbooks;
   /// Cards the user has not answered yet.
   final int waiting;
   final List<LeadItem> items;

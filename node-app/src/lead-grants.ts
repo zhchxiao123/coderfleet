@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import { entries, record, text } from './state.js';
 
-export const GRANT_TYPES = { answer: '回答它的问题', continue: '让它接着做', skip: '先不做' } as const;
+export const GRANT_TYPES = { answer: '回答它的问题', continue: '让它接着做', skip: '先不做', dispatch: '按打法往下派' } as const;
 export type GrantType = keyof typeof GRANT_TYPES;
 export const grantType = (value: unknown): GrantType | undefined => typeof value === 'string' && Object.hasOwn(GRANT_TYPES, value) ? value as GrantType : undefined;
 

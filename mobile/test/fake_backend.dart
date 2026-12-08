@@ -555,6 +555,22 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => [
         if (row['done'] != null) return _json({'error': '这条已经定过了'}, 409);
         if (body['action'] == 'skip') {
           row['done'] = 'skipped';
+        } else if (body['action'] == 'save' && row['kind'] == 'playbook') {
+          // 存成打法？: kept as offered, a new playbook or the next version of the one it replaces.
+          final draft = (row['playbook'] as Map).cast<String, dynamic>();
+          final playbooks = ((lead!['playbooks'] ??= <Map<String, dynamic>>[]) as List).cast<Map<String, dynamic>>();
+          final now = currentTime().toUtc().toIso8601String();
+          final old = playbooks.where((item) => item['id'] == draft['replaces']).firstOrNull;
+          if (draft['replaces'] != null && old == null) return _json({'error': '没有这套打法：${draft['replaces']}'}, 409);
+          if (old != null) {
+            final v = (old['version'] as int) + 1;
+            (old['versions'] as List).add({'v': v, 'at': now, 'note': draft['note'] ?? '', 'when': draft['when'], 'steps': draft['steps']});
+            old..['version'] = v..['when'] = draft['when']..['steps'] = draft['steps'];
+          } else {
+            playbooks.add({'id': '打-${_id()}', 'name': draft['name'], 'project': draft['project'] ?? '', 'source': row['source'] ?? 'user', 'version': 1, 'when': draft['when'],
+              'steps': draft['steps'], 'versions': [{'v': 1, 'at': now, 'note': '', 'when': draft['when'], 'steps': draft['steps']}], 'uses': 0, 'lastUsed': '', 'maxOpen': 3, 'open': 0});
+          }
+          row['done'] = 'saved';
         } else if (body['action'] == 'save') {
           final project = (body['project'] as String? ?? row['project'] as String? ?? '').trim();
           if (project.isNotEmpty && !projects.any((item) => item['id'] == project)) return _json({'error': '没有这个项目：$project'}, 409);
@@ -606,6 +622,29 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => [
             return _json({'error': 'action 只能是 grant、revoke 或 reset'}, 409);
         }
         leadItems.add({'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'note', 'text': said});
+        _touch();
+        return _json({...lead!, 'items': leadItems});
+      // 打法, like the backend: bring a version back (as the newest), set how many may go along it at once (1–10), or delete one.
+      case ('POST', ['lead', 'playbooks']) when lead != null:
+        final playbooks = ((lead!['playbooks'] ??= <Map<String, dynamic>>[]) as List).cast<Map<String, dynamic>>();
+        final playbook = playbooks.where((item) => item['id'] == body['id']).firstOrNull;
+        if (playbook == null) return _json({'error': '没有这套打法'}, 409);
+        switch (body['action']) {
+          case 'rollback':
+            final back = (playbook['versions'] as List).cast<Map<String, dynamic>>().where((item) => item['v'] == body['version']).firstOrNull;
+            if (back == null || back['v'] == playbook['version']) return _json({'error': '没有这个版本'}, 409);
+            final v = (playbook['version'] as int) + 1;
+            (playbook['versions'] as List).add({...back, 'v': v, 'at': currentTime().toUtc().toIso8601String(), 'note': '回到 v${back['v']}'});
+            playbook..['version'] = v..['when'] = back['when']..['steps'] = back['steps'];
+          case 'limit':
+            final maxOpen = body['maxOpen'];
+            if (maxOpen is! int || maxOpen < 1 || maxOpen > 10) return _json({'error': '上限要是 1 到 10'}, 409);
+            playbook['maxOpen'] = maxOpen;
+          case 'delete':
+            playbooks.remove(playbook);
+          default:
+            return _json({'error': 'action 只能是 rollback、delete 或 limit'}, 409);
+        }
         _touch();
         return _json({...lead!, 'items': leadItems});
       case ('DELETE', ['lead', 'limits', final project]) when lead != null:

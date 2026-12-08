@@ -179,7 +179,7 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['GET', /^turns\/[\w-]+\/tools\/.+$/], ['GET', /^turns\/[\w-]+\/files$/], ['POST', /^turns\/[\w-]+\/(permission|cancel)$/],
   ['GET', /^system-llm$/], ['POST', /^translate$/],
   // 领航: its thread, the user's words and answers to it, and who keeps a conversation. Its switch stays on the computer; its model is picked on either.
-  ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|amend\/[\w-]+|memories|remember\/[\w-]+|grants)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
+  ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|amend\/[\w-]+|memories|remember\/[\w-]+|grants|playbooks)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
   ['PUT', /^lead\/model$/],
   // 定时: the phone shows, confirms and manages them as the App does (the same checks: what a 定时 does or may do changes only when confirmed).
   ['GET', /^schedules$/], ['GET', /^schedules\/[\w-]+$/], ['POST', /^schedules(\/preview)?$/], ['PUT', /^schedules\/[\w-]+$/], ['DELETE', /^schedules\/[\w-]+$/],
@@ -1896,6 +1896,12 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     ['POST', /^lead\/grants$/, async request => leadCall(async () => {
       const input = await body(request);
       lead.setGrant({ action: text(input.action), project: text(input.project), type: text(input.type), days: input.days });
+      return lead.view();
+    })],
+    // The user's playbooks (the view's `playbooks`): bring an older `version` back, delete one, or set how many go along it at once (`maxOpen`).
+    ['POST', /^lead\/playbooks$/, async request => leadCall(async () => {
+      const input = await body(request);
+      lead.changePlaybook({ action: text(input.action), id: text(input.id), version: input.version, maxOpen: input.maxOpen });
       return lead.view();
     })],
     // What 领航 remembers (the view's `memories`): delete one, or edit its text, why or project.

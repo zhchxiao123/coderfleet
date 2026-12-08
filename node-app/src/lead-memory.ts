@@ -25,8 +25,8 @@ export interface Memory {
   /** A fact: when it was last checked (`at` until checked again). */
   readonly checked?: string;
 }
-/** What a line went by: a memory, a rule, or an L2 cell (lead-grants.ts), as it read then. */
-export interface Basis { readonly kind: MemoryKind | 'rule' | 'grant'; readonly ref: string; readonly text: string }
+/** What a line went by: a memory, a rule, an L2 cell (lead-grants.ts), or a playbook (lead-playbooks.ts), as it read then. */
+export interface Basis { readonly kind: MemoryKind | 'rule' | 'grant' | 'playbook'; readonly ref: string; readonly text: string }
 
 export const MEMORY_LIMIT = 200;
 export const MEMORY_MAX = 300;
@@ -122,7 +122,7 @@ export function cited(value: unknown, memories: readonly Memory[]): { basis: Bas
 }
 
 export const parseBasis = (value: unknown): Basis[] => entries(value).flatMap(item => {
-  const kind = item.kind === 'rule' || item.kind === 'grant' || item.kind === 'fact' || item.kind === 'judgment' ? item.kind : undefined;
+  const kind = item.kind === 'rule' || item.kind === 'grant' || item.kind === 'playbook' || item.kind === 'fact' || item.kind === 'judgment' ? item.kind : undefined;
   return kind && text(item.ref) && text(item.text) ? [{ kind, ref: text(item.ref), text: text(item.text) }] : [];
 });
 

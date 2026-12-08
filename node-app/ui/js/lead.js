@@ -313,15 +313,20 @@
   }
 
   // ── 依据: what a line went by (its `basis`): a rule (授权), a judgment the user kept, a fact it checked itself. ──
-  const BASIS_KINDS = { rule: '授权', grant: '授权', judgment: '判断', fact: '事实' };
+  const BASIS_KINDS = { rule: '授权', grant: '授权', judgment: '判断', fact: '事实', playbook: '打法' };
   // Lines whose basis is shown whole where it is cut to one (+N).
   const basisOpen = new Set();
-  /** A memory, rule or cell a chip names, in the 规矩 sheet: a rule or a cell on 授权, a memory on 它记得的 (if it is still there). */
+  /** A memory, rule, cell or playbook a chip names, in the 规矩 sheet: a rule or a cell on 授权, a memory on 它记得的, a playbook on 打法 (if it is still there). */
   const openBasis = entry => {
     if (entry.kind === 'rule') { rulesSheet('rules', entry.ref); return; }
     if (entry.kind === 'grant') {
       if (!grantCellOf(view(), entry.ref)) { CF.toast?.('这条已经不在了'); return; }
       rulesSheet('rules', entry.ref);
+      return;
+    }
+    if (entry.kind === 'playbook') {
+      if (!(view()?.playbooks ?? []).some(playbook => playbook.id === entry.ref)) { CF.toast?.('这条已经不在了'); return; }
+      rulesSheet('playbooks', entry.ref);
       return;
     }
     if (!(view()?.memories ?? []).some(memory => memory.id === entry.ref)) { CF.toast?.('这条已经不在了'); return; }
@@ -365,6 +370,7 @@
    * projects, and 记住 / 改一下 / 不用. Settled, one quiet line: 记住了：… or 没记：….
    */
   function rememberRow(item, where = 'thread') {
+    if (item.kind === 'playbook') return playbookOfferRow(item);
     if (item.done) {
       const kept = item.done === 'saved' ? (view()?.memories ?? []).find(memory => memory.id === item.memory) : null;
       return h('div.lead-remember.done', h('span.k' + (item.done === 'saved' ? '.ok' : ''), item.done === 'saved' ? '记住了：' : '没记：'), h('span.t', kept?.text ?? item.text),
@@ -390,6 +396,47 @@
         h('button.btn.ghost.small', { on: { click: event => settleRemember(event.currentTarget, item, { action: 'skip' }) } }, '不用'),
         h('button.btn.small.primary', { on: { click: event => settleRemember(event.currentTarget, item, { action: 'save', project: draft.project, ...changed() }) } }, '记住')),
       h('p.note', '只用来给建议，不当授权。'));
+    node.dataset.remember = item.id;
+    return node;
+  }
+
+  // ── 打法: a way of doing a kind of work the user keeps (lead-playbooks.ts); only the user saves one, on a 「存成打法？」 row. ──
+  const playbookName = (name, version) => '〔' + name + ' v' + version + '〕';
+  /** A playbook's steps, numbered: each with what it must show (验收) and whether the user looks after it (停点). */
+  const playbookSteps = steps => h('ol.lead-play-steps', (steps ?? []).map(step => h('li',
+    h('span.t', step.text), step.stop ? h('span.lead-play-stop', { title: '做完这步先停下，等你看过再往下' }, '停点') : null,
+    step.check ? h('span.check', '验收：' + step.check) : null)));
+  /** Where a card or line is along a playbook: 按打法〔name vN〕第 N 步. */
+  const playLine = item => item.play ? h('p.lead-play-line', '按打法' + playbookName(item.play.name, item.play.version) + '第 ' + item.play.step + ' 步') : null;
+
+  /**
+   * 存成打法？: a playbook (or the next version of one, `replaces`) 领航 offers to keep: its name, for which projects, when, its steps; 存下 / 不用.
+   * Kept as offered (the words are changed by asking 领航 for another draft). Settled, one quiet line.
+   */
+  function playbookOfferRow(item) {
+    const draft = item.playbook ?? { name: item.text, project: item.project ?? '', when: '', steps: [] };
+    if (item.done) {
+      const saved = item.done === 'saved';
+      const kept = saved ? (view()?.playbooks ?? []).find(playbook => playbook.id === item.memory) : null;
+      const node = h('div.lead-remember.done', h('span.k' + (saved ? '.ok' : ''), saved ? '存下了打法：' : '没存：'), h('span.t', kept?.name ?? draft.name ?? item.text),
+        kept ? h('button.lead-link', { on: { click: () => rulesSheet('playbooks', kept.id) } }, '看看') : null);
+      node.dataset.remember = item.id;
+      return node;
+    }
+    const replaced = draft.replaces ? (view()?.playbooks ?? []).find(playbook => playbook.id === draft.replaces) : null;
+    const from = item.source === 'lead' ? '我从你的对话里看出来的' : rememberFrom(item);
+    const node = h('div.lead-remember.playbook',
+      h('div.head', h('span.k', '存成打法？'), from ? h('small', from) : null),
+      h('p.text', draft.name, replaced ? h('span.lead-play-v', '改成 v' + (replaced.version + 1)) : null),
+      h('div.lead-play-meta', h('span.lead-scope-tag', projectName(draft.project)), draft.when ? h('span', '什么时候用：' + draft.when) : null),
+      replaced && draft.note ? h('p.why', '改了什么：' + draft.note) : null,
+      item.why ? h('p.why', item.why) : null,
+      playbookSteps(draft.steps),
+      h('div.foot',
+        h('span.spacer'),
+        h('button.btn.ghost.small', { on: { click: event => settleRemember(event.currentTarget, item, { action: 'skip' }) } }, '不用'),
+        h('button.btn.small.primary', { on: { click: event => settleRemember(event.currentTarget, item, { action: 'save' }) } }, '存下')),
+      h('p.note', '只是做法，不当授权：批准、合并、推送还是照规矩来。'));
     node.dataset.remember = item.id;
     return node;
   }
@@ -609,6 +656,7 @@
       // A 定时 card is confirmed on what it says: all of it, not clipped.
       item.kind === 'schedule' && !item.title ? h('div.lead-said.whole', words(askedOf(item))) : h('p.lead-said', item.title || (LEADS[item.kind] || '') + clip(cleanAsked(item), 180)),
       item.lean ? h('div.lead-pending-lean', h('b', '我的建议'), h('span', clip(lean, 160))) : null,
+      playLine(item),
       grantSaid(item),
       basisRow(item),
       why ? h('p.lead-reason', (item.lean ? '为什么问你：' : '') + clip(plain(why), 160)) : null,
@@ -741,6 +789,7 @@
         turnFiles(item),
         why ? h('p.why', h('b', '为什么问你'), '：' + why) : null,
         item.lean ? h('p.why', h('b', '我的建议'), '：' + item.lean) : null,
+        playLine(item),
         basisRow(item),
         ruleTick(item),
         questions.length ? questionList(item, renderDrawer) : null,
@@ -781,6 +830,7 @@
         item.kind === 'grant' ? grantSaid(item) : item.title ? section('它原本要做的', h('div.quote', words(askedOf(item)))) : null,
         why ? section(resolved ? '当时为什么问你' : '为什么问你', h('p', why)) : null,
         item.lean ? section('我的建议', h('p', item.lean)) : null,
+        playLine(item),
         basisRow(item),
         ruleTick(item),
         item.questions?.length ? section(resolved ? '当时要你定的' : '要你定的', questionList(item)) : null,
@@ -1164,7 +1214,7 @@
   /** The view says which facts are old enough to be checked again (lead-memory.ts `stale`). */
   const stale = memory => memory.stale === true;
 
-  /** The 规矩 sheet, on `tab` ('rules' 授权 or 'memory' 它记得的), the line `focus` names marked and scrolled to. */
+  /** The 规矩 sheet, on `tab` ('rules' 授权, 'memory' 它记得的 or 'playbooks' 打法), the line `focus` names marked and scrolled to. */
   function rulesSheet(tab = rulesTab, focus = '') {
     rulesTab = tab;
     rulesFocus = focus;
@@ -1174,11 +1224,12 @@
       const state = view();
       if (!state) return;
       for (const id of memoryEdits.keys()) if (!(state.memories ?? []).some(memory => memory.id === id)) memoryEdits.delete(id);
+      for (const id of playbookLimits.keys()) if (!(state.playbooks ?? []).some(playbook => playbook.id === id)) playbookLimits.delete(id);
       if (grantEdit && !(state.grantCells ?? []).some(row => row.cells.some(cell => cellKey(row.project, cell.type) === grantEdit.key))) grantEdit = null;
-      const tabs = [['rules', '授权', state.rules.length], ['memory', '它记得的', (state.memories ?? []).length]];
+      const tabs = [['rules', '授权', state.rules.length], ['memory', '它记得的', (state.memories ?? []).length], ['playbooks', '打法', (state.playbooks ?? []).length]];
       body.replaceChildren(
         h('div.lead-tabs', tabs.map(([key, label, count]) => h('button' + (key === rulesTab ? '.on' : ''), { on: { click: () => { rulesTab = key; rulesFocus = ''; draw(); } } }, label, h('small', String(count))))),
-        h('div.lead-tab-body', rulesTab === 'memory' ? memoryTab(state, draw) : grantsTab(state, () => sheet?.close(), draw)));
+        h('div.lead-tab-body', rulesTab === 'memory' ? memoryTab(state, draw) : rulesTab === 'playbooks' ? playbooksTab(state, draw) : grantsTab(state, () => sheet?.close(), draw)));
       // (Drawn after the sheet is shown: the line it was opened at can be scrolled to at once.)
       if (rulesFocus) body.querySelector?.('[data-ref="' + rulesFocus + '"]')?.scrollIntoView?.({ block: 'center' });
     };
@@ -1310,6 +1361,70 @@
       h('div.lead-mem-acts',
         h('button.lead-ack', { on: { click: () => { memoryEdits.set(memory.id, { text: memory.text, why: memory.why ?? '', project: memory.project ?? '' }); draw(); } } }, '改'),
         h('button.lead-ack', { on: { click: event => changeMemory(event.currentTarget, { id: memory.id, action: 'delete' }) } }, '删')));
+  }
+
+  // ── 打法 tab: each playbook the user kept, its steps, how many go along it now and at most, its versions; 回到这版, 删除. ──
+  /** Playbooks whose version list is open, and the 上限 typed but not yet saved (id → the words so far), kept across redraws. */
+  const playbookVersionsOpen = new Set();
+  const playbookLimits = new Map();
+  /** Changes a playbook; the sheet is drawn again from the view that comes back. A refusal is said as other errors are. */
+  const changePlaybook = (button, body, draw, done = () => {}) => CF.busy(button, async () => {
+    CF.state.lead = await CF.api('POST', 'lead/playbooks', body);
+    done();
+    draw();
+    render(true);
+  });
+
+  function playbooksTab(state, draw) {
+    const all = state.playbooks ?? [];
+    if (!all.length) return h('p.lead-mem-empty', '还没有打法：跟领航说「把刚才这几步存成打法」，它写好后由你存下。');
+    return [
+      h('p.lead-rules-lede', '照打法做的对话一步一步往下走；停点做完先停下等你看。打法不当授权。'),
+      h('div.lead-playbooks', all.map(playbook => playbookCard(playbook, draw))),
+    ];
+  }
+
+  function playbookCard(playbook, draw) {
+    const open = playbookVersionsOpen.has(playbook.id);
+    const typed = playbookLimits.get(playbook.id);
+    const limit = h('label.lead-play-limit', '最多同时',
+      h('input', { type: 'number', min: '1', max: '10', value: typed ?? String(playbook.maxOpen), dataset: { keep: 'playbook:' + playbook.id + ':limit' },
+        on: {
+          input: event => { playbookLimits.set(playbook.id, event.target.value); },
+          change: event => {
+            const value = Number(event.target.value);
+            if (!Number.isInteger(value) || value < 1 || value > 10 || value === playbook.maxOpen) {
+              if (value !== playbook.maxOpen) CF.toast?.('上限要是 1 到 10');
+              playbookLimits.delete(playbook.id);
+              draw();
+              return;
+            }
+            changePlaybook(event.target, { action: 'limit', id: playbook.id, maxOpen: value }, draw, () => playbookLimits.delete(playbook.id));
+          },
+        } }), '个');
+    const versions = [...(playbook.versions ?? [])].reverse();
+    const node = h('div.lead-playbook' + (playbook.id === rulesFocus ? '.focus' : ''), { dataset: { ref: playbook.id } },
+      h('div.head', h('b.name', playbook.name), h('span.lead-play-v', 'v' + playbook.version), h('span.lead-scope-tag', projectName(playbook.project)),
+        playbook.source === 'lead' ? h('small', '我从你的对话里看出来的') : null),
+      playbook.when ? h('p.why', '什么时候用：' + playbook.when) : null,
+      playbookSteps(playbook.steps),
+      h('div.lead-play-foot',
+        h('span.lead-play-use', '在做 ' + (playbook.open ?? 0) + '/' + playbook.maxOpen + ' · 用过 ' + (playbook.uses || 0) + ' 次' + (playbook.lastUsed ? ' · 上次 ' + day(playbook.lastUsed) : '')),
+        limit,
+        h('span.spacer'),
+        h('button.lead-ack', { 'aria-expanded': String(open), on: { click: () => { open ? playbookVersionsOpen.delete(playbook.id) : playbookVersionsOpen.add(playbook.id); draw(); } } },
+          (open ? '收起版本' : '版本') + '（' + versions.length + '）'),
+        h('button.lead-ack', { on: { click: async event => {
+          const button = event.currentTarget;
+          if (!await CF.confirm('删除打法「' + playbook.name + '」？', '已经照它在做的对话会继续，只是不再往下派它的步骤。', { danger: true, label: '删除' })) return;
+          changePlaybook(button, { action: 'delete', id: playbook.id }, draw);
+        } } }, '删除')),
+      open ? h('ul.lead-play-versions', versions.map(version => h('li' + (version.v === playbook.version ? '.current' : ''),
+        { title: (version.steps ?? []).map((step, index) => (index + 1) + '. ' + step.text).join('\n') },
+        h('b', 'v' + version.v), h('span.at', day(version.at)), h('span.note', version.note || (version.v === 1 ? '第一版' : '')),
+        version.v === playbook.version ? h('span.lead-tag-k.done', '在用')
+          : h('button.lead-ack', { on: { click: event => changePlaybook(event.currentTarget, { action: 'rollback', id: playbook.id, version: version.v }, draw) } }, '回到这版')))) : null);
+    return node;
   }
 
   /**

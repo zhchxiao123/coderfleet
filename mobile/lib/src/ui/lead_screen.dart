@@ -49,6 +49,13 @@ final _jobSaid = RegExp(r'」(做完了（[^（）]*），可以合并吗？|做
 /// Written before the answer was kept apart from the question: `why` held what waits, `asked` the conversation's words.
 bool _old(LeadItem item) => item.kind == 'finished' && item.quote == null;
 String _askedOf(LeadItem item) => _old(item) ? item.why : item.asked;
+/// A card along a playbook: which and the step its 按建议办 sends (null when it is along none).
+Widget? _playNote(LeadItem item, Palette palette) => switch (item.play) {
+      final play? => Padding(padding: const EdgeInsets.only(top: 4), child: Text('按打法〔${play.name} v${play.version}〕第 ${play.step} 步', key: ValueKey('play:${item.id}'),
+          style: TextStyle(color: palette.text3, fontSize: 12.5))),
+      null => null,
+    };
+
 String _plain(String text) => text.replaceAllMapped(RegExp(r'\[([^\]]+)\]\([^)]+\)'), (m) => m[1]!).replaceAll('**', '').replaceAll('`', '').replaceAll(RegExp(r'\s+'), ' ').trim();
 /// What a card says in one line. A job's card names the job by the words it was given, or its task (lead.ts: '「' + job.title + '」做完了…';
 /// older backends also wrote '任务「' + title + '」做完了…');
@@ -176,7 +183,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   /// 记住？ rows part way through (rewritten, scoped, being sent), by id: they stay across redraws, and the thread and 等你 · 在跑's
   /// sheet show the same one.
   final _rememberDrafts = <String, _RememberDraft>{};
-  /// ⋯'s sheet: its tab (`grants` 授权 / `memory` 它记得的); in 它记得的, the search, the project picked (`*` all of them) and the
+  /// ⋯'s sheet: its tab (`grants` 授权 / `memory` 它记得的 / `playbooks` 打法); in 它记得的, the search, the project picked (`*` all of them) and the
   /// memories being edited, by id (they stay across redraws).
   String _rulesTab = 'grants';
   final _memorySearch = TextEditingController();
@@ -427,7 +434,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     final draft = _rememberDraft(item);
     if (draft.busy) return;
     draft.change(() => draft.busy = true);
-    final save = action == 'save';
+    // A 存成打法？ row is kept as offered: its words and scope are the draft's.
+    final save = action == 'save' && item.kind != 'playbook';
     final done = await act(() => widget.client.leadRemember(item.id, action,
         text: save && draft.editing ? draft.text.text.trim() : null, why: save && draft.editing ? draft.why.text.trim() : null, project: save ? draft.project : null));
     // Settled, it leaves with the next view; until then it is not sent twice.
@@ -436,6 +444,16 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
 
   /// A 记住？ row: open, with its words, why, scope and 记住 / 改一下 / 不用; settled, one line (记住了：… / 没记：…).
   Widget _rememberRow(LeadItem item, {required Key key}) {
+    if (item.kind == 'playbook') {
+      final name = item.playbook?.name ?? item.text;
+      if (!item.remembering) return _RememberedLine(key: key, item: item, text: name, playbook: true);
+      final draft = _rememberDraft(item);
+      final replaced = lead.view?.playbooks.where((entry) => entry.id == item.playbook?.replaces).firstOrNull;
+      return ListenableBuilder(key: key, listenable: draft, builder: (context, _) => _PlaybookRememberRow(
+            item: item, busy: draft.busy, scope: _projectName(item.playbook?.project ?? item.project),
+            next: item.playbook?.replaces.isNotEmpty == true ? (replaced == null ? 0 : replaced.version + 1) : null,
+            onSave: () => _settleRemember(item, 'save'), onSkip: () => _settleRemember(item, 'skip')));
+    }
     if (!item.remembering) {
       final memory = lead.view?.memories.where((entry) => entry.id == item.memory).firstOrNull;
       return _RememberedLine(key: key, item: item, text: memory?.text ?? item.text, scope: item.done == 'saved' ? _projectName(memory?.project ?? item.project) : '');
@@ -452,7 +470,11 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       onTap: (basis) {
         if (lead.view case final view?) {
           final cell = basis.grant ? [for (final row in view.grantCells) for (final cell in row.cells) if (cell.grant == basis.ref) _cellKey(row.project, cell.type)].firstOrNull ?? '' : '';
-          _rules(view, tab: basis.remembered ? 'memory' : 'grants', focus: basis.remembered ? basis.ref : '', cell: cell);
+          if (basis.playbook) {
+            _rules(view, tab: 'playbooks', playbook: basis.ref);
+          } else {
+            _rules(view, tab: basis.remembered ? 'memory' : 'grants', focus: basis.remembered ? basis.ref : '', cell: cell);
+          }
         }
       });
 
@@ -509,14 +531,15 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   /// ⋯: which model 领航 judges with, then its rules in two tabs: 授权 (what it may do) and 它记得的 (what it remembers, never a permission).
   /// [focus]: a memory to show (a basis chip tapped): the search and the project picked are cleared so it is in the list.
   /// [cell]: a cell of the 授权 grid to show (a grant basis chip tapped), marked and scrolled to.
-  void _rules(LeadView shown, {String? tab, String focus = '', String cell = ''}) {
+  /// [playbook]: a playbook to show in 打法 (a playbook basis chip tapped), marked and scrolled to.
+  void _rules(LeadView shown, {String? tab, String focus = '', String cell = '', String playbook = ''}) {
     if (tab != null) _rulesTab = tab;
     if (focus.isNotEmpty) {
       _memorySearch.clear();
       _memoryProject = '*';
     }
     final focused = GlobalKey();
-    var placed = focus.isEmpty && cell.isEmpty;
+    var placed = focus.isEmpty && cell.isEmpty && playbook.isEmpty;
     showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (sheet) => ListenableBuilder(listenable: Listenable.merge([lead, _memorySearch]), builder: (sheet, _) => StatefulBuilder(builder: (sheet, redraw) {
           // (It follows the thread: a limit put back or a memory deleted leaves the list at once.)
           final palette = sheet.palette, view = lead.view ?? shown;
@@ -535,7 +558,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
               ..._models(sheet, view),
               Text('领航的规矩', style: Theme.of(sheet).textTheme.titleMedium),
               const SizedBox(height: 6),
-              Row(children: [tabChip('grants', '授权'), tabChip('memory', '它记得的')]),
+              Row(children: [tabChip('grants', '授权'), tabChip('memory', '它记得的'), tabChip('playbooks', '打法')]),
               const SizedBox(height: 6),
               if (_rulesTab == 'grants') ...[
                 ..._grantGrid(sheet, view, redraw, cell: cell, focused: focused),
@@ -547,7 +570,9 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                     if (rule.fixed) TextSpan(text: '  固定，改不了', style: TextStyle(color: palette.text3, fontSize: 12)),
                   ]))),
                 for (final item in view.limits) _limitRow(sheet, view, item),
-              ] else
+              ] else if (_rulesTab == 'playbooks')
+                ..._playbooks(sheet, view, focus: playbook, focused: focused)
+              else
                 ..._memories(sheet, view, redraw, focus: focus, focused: focused),
             ]),
           ));
@@ -594,6 +619,31 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
               if (done && sheet.mounted) redraw(() => _memoryEdits.remove(memory.id));
             },
             onDelete: () => act(() => widget.client.leadChangeMemory(memory.id, 'delete'))),
+    ];
+  }
+
+  /// 打法: each playbook the user kept, with its steps, how much it is used, its 上限, its versions (回到这版) and 删除. Empty, one sentence.
+  List<Widget> _playbooks(BuildContext sheet, LeadView view, {required String focus, required GlobalKey focused}) {
+    final palette = sheet.palette;
+    if (view.playbooks.isEmpty) {
+      return [Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text('还没有打法。跟领航说「把…存成打法」，以后它就照着那几步派活。',
+          style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)))];
+    }
+    return [
+      for (final item in view.playbooks)
+        _PlaybookRow(key: item.id == focus ? focused : ValueKey('playbook:${item.id}'), playbook: item, focus: item.id == focus, scope: _projectName(item.project),
+            onLimit: (maxOpen) => act(() => widget.client.leadPlaybook(action: 'limit', id: item.id, maxOpen: maxOpen)),
+            onRollback: (version) => act(() => widget.client.leadPlaybook(action: 'rollback', id: item.id, version: version)),
+            onDelete: () async {
+              final sure = await showDialog<bool>(context: sheet, builder: (dialog) => AlertDialog(
+                    content: Text('删除打法「${item.name}」？已经照它在做的对话会继续，只是不再往下派它的步骤。'),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('取消')),
+                      TextButton(key: const ValueKey('playbookDeleteSure'), onPressed: () => Navigator.pop(dialog, true), child: Text('删除', style: TextStyle(color: palette.red))),
+                    ]));
+              if (sure == true) await act(() => widget.client.leadPlaybook(action: 'delete', id: item.id));
+            }),
+      const SizedBox(height: 8),
     ];
   }
 
@@ -1928,6 +1978,7 @@ class _AskCardState extends State<_AskCard> {
       if (item.title.isNotEmpty) SelectableText(item.title, style: text.copyWith(fontWeight: FontWeight.w600)) else SelectableText(_askedOf(item), style: text),
       if (widget.files case final files?) Padding(padding: const EdgeInsets.only(top: 8), child: files),
       if (why.isNotEmpty) mine(item.open ? '为什么问你' : '当时为什么问你', why),
+      ?_playNote(item, palette),
       if (item.lean.isNotEmpty) mine('我的建议', item.lean),
       if (widget.basis case final basis?) Padding(padding: const EdgeInsets.only(top: 6), child: basis),
       if (item.open && item.questions.isNotEmpty) ..._questions(palette),
@@ -2099,6 +2150,7 @@ class _QuickCard extends StatelessWidget {
         ]),
         Padding(padding: const EdgeInsets.only(top: 4), child: Text(item.title.isNotEmpty ? item.title : _clip(_saidOf(item), 120),
             maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontSize: 14.5, fontWeight: FontWeight.w600, height: 1.45))),
+        ?_playNote(item, palette),
         if (lean.isNotEmpty)
           Padding(padding: const EdgeInsets.only(top: 4), child: Text.rich(TextSpan(children: [
             TextSpan(text: '建议  ', style: TextStyle(color: palette.accent, fontWeight: FontWeight.w600, fontSize: 12)),
@@ -2238,6 +2290,7 @@ class _AskLine extends StatelessWidget {
       // 领航's plain words stand alone; only what was asked as it came gets the kind's lead-in (as on the desktop).
       Text((item.title.isNotEmpty ? '' : _leads[item.kind] ?? '') + _clip(_saidOf(item), 140), style: TextStyle(color: palette.text, fontSize: 14.5, height: 1.5)),
       if (why.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(_clip(why, 140), style: TextStyle(color: palette.amber, fontSize: 13, height: 1.45))),
+      ?_playNote(item, palette),
       if (basis != null) Padding(padding: const EdgeInsets.only(top: 4), child: basis),
       if (files != null) Padding(padding: const EdgeInsets.only(top: 6), child: files),
       const SizedBox(height: 8),
@@ -2428,7 +2481,7 @@ class _GrantCardState extends State<_GrantCard> {
   }
 }
 
-const _basisKinds = {'rule': '授权', 'grant': '授权', 'judgment': '判断', 'fact': '事实'};
+const _basisKinds = {'rule': '授权', 'grant': '授权', 'judgment': '判断', 'fact': '事实', 'playbook': '打法'};
 
 /// What a line went by (its basis), as chips: the kind (授权 / 判断 / 事实) and the words, cut short; one deleted since says so, muted.
 /// [compact]: only the first and +N, which unfolds the rest (where a row has little room). A tap on one still there opens it in ⋯.
@@ -2540,17 +2593,18 @@ class _RememberRow extends StatelessWidget {
   }
 }
 
-/// A 记住？ settled: one quiet line, 记住了：… (and where it holds) or 没记：….
+/// A 记住？ settled: one quiet line, 记住了：… (and where it holds) or 没记：…; a 存成打法？ one: 存下了打法：… or 没存：….
 class _RememberedLine extends StatelessWidget {
-  const _RememberedLine({super.key, required this.item, required this.text, required this.scope});
+  const _RememberedLine({super.key, required this.item, required this.text, this.scope = '', this.playbook = false});
   final LeadItem item;
   final String text, scope;
+  final bool playbook;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
     final saved = item.done == 'saved';
     return Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text.rich(TextSpan(children: [
-      TextSpan(text: saved ? '记住了：' : '没记：', style: TextStyle(color: saved ? palette.accent : palette.text3, fontWeight: FontWeight.w600)),
+      TextSpan(text: playbook ? (saved ? '存下了打法：' : '没存：') : saved ? '记住了：' : '没记：', style: TextStyle(color: saved ? palette.accent : palette.text3, fontWeight: FontWeight.w600)),
       TextSpan(text: text),
       if (scope.isNotEmpty) TextSpan(text: ' · $scope', style: TextStyle(color: palette.text3, fontSize: 12)),
     ]), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text2, fontSize: 13, height: 1.45)));
@@ -2639,6 +2693,126 @@ class _MemoryRow extends StatelessWidget {
             TextSpan(text: meta),
             if (stale) TextSpan(text: ' · 可能过时', style: TextStyle(color: palette.amber, fontWeight: FontWeight.w600)),
           ]), style: TextStyle(color: palette.text3, fontSize: 12))),
+        ],
+      ]),
+    );
+  }
+}
+
+/// A playbook's steps, numbered: each with its 验收 and, on a 停点, a mark.
+class _PlaybookSteps extends StatelessWidget {
+  const _PlaybookSteps({required this.steps});
+  final List<LeadPlaybookStep> steps;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      for (final (index, step) in steps.indexed)
+        Padding(padding: const EdgeInsets.only(top: 3), child: Text.rich(TextSpan(children: [
+          TextSpan(text: '${index + 1}. ${step.text}', style: TextStyle(color: palette.text)),
+          if (step.stop) TextSpan(text: '  停点', style: TextStyle(color: palette.amber, fontWeight: FontWeight.w600, fontSize: 12)),
+          if (step.check.isNotEmpty) TextSpan(text: '\n验收：${step.check}', style: TextStyle(color: palette.text3, fontSize: 12.5)),
+        ]), style: const TextStyle(fontSize: 13.5, height: 1.45))),
+    ]);
+  }
+}
+
+/// 存成打法？: a playbook 领航 offers to keep (or the next version of one, [next]; 0 when the one it replaces is gone): its name, scope,
+/// when to use it, its steps, and 存下 / 不用. Kept as offered; nothing is kept until 存下.
+class _PlaybookRememberRow extends StatelessWidget {
+  const _PlaybookRememberRow({required this.item, required this.busy, required this.scope, required this.next, required this.onSave, required this.onSkip});
+  final LeadItem item;
+  final bool busy;
+  final String scope;
+  final int? next;
+  final VoidCallback onSave, onSkip;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette, draft = item.playbook;
+    final faint = TextStyle(color: palette.text3, fontSize: 12.5, height: 1.45);
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 4), padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+      decoration: BoxDecoration(color: Color.alphaBlend(palette.accent.withValues(alpha: 0.06), palette.fill), borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: palette.accent.withValues(alpha: 0.3))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text.rich(TextSpan(children: [
+          TextSpan(text: '存成打法？', style: TextStyle(color: palette.accent, fontWeight: FontWeight.w700, fontSize: 13)),
+          if (next case final version?) TextSpan(text: version > 0 ? '  改成 v$version' : '  改一套已有的', style: TextStyle(color: palette.text3, fontSize: 12)),
+        ])),
+        const SizedBox(height: 4),
+        Text.rich(TextSpan(children: [
+          TextSpan(text: draft?.name ?? item.text, style: TextStyle(color: palette.text, fontSize: 14.5, fontWeight: FontWeight.w600)),
+          TextSpan(text: ' · $scope', style: TextStyle(color: palette.text3, fontSize: 12)),
+        ]), style: const TextStyle(height: 1.45)),
+        if (item.source == 'lead') Text('我从你的对话里看出来的', style: faint),
+        if (draft != null && draft.when.isNotEmpty) Text('什么时候用：${draft.when}', style: faint),
+        if (draft != null && draft.note.isNotEmpty) Text('改了什么：${draft.note}', style: faint),
+        if (draft != null) _PlaybookSteps(steps: draft.steps),
+        const SizedBox(height: 6),
+        Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          FilledButton(key: ValueKey('rememberSave:${item.id}'), onPressed: busy ? null : onSave, style: FilledButton.styleFrom(visualDensity: VisualDensity.compact), child: const Text('存下')),
+          OutlinedButton(key: ValueKey('rememberSkip:${item.id}'), onPressed: busy ? null : onSkip, style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact), child: const Text('不用')),
+        ]),
+        Text('打法只是做法，不给任何权限。', style: TextStyle(color: palette.text3, fontSize: 11.5)),
+      ]),
+    );
+  }
+}
+
+/// A playbook in 打法: name and version, scope, when to use it, steps, how much it is in use, the 上限 (1–10), its versions with
+/// 回到这版 on the older ones, and 删除.
+class _PlaybookRow extends StatelessWidget {
+  const _PlaybookRow({super.key, required this.playbook, required this.scope, required this.onLimit, required this.onRollback, required this.onDelete, this.focus = false});
+  final LeadPlaybook playbook;
+  final String scope;
+  final bool focus;
+  final ValueChanged<int> onLimit, onRollback;
+  final VoidCallback onDelete;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette, item = playbook;
+    final faint = TextStyle(color: palette.text3, fontSize: 12.5, height: 1.45);
+    String day(DateTime time) { final wall = wallTime(time); return '${wall.month}月${wall.day}日'; }
+    Widget small(String label, VoidCallback? onTap, {Key? key, Color? colour}) => TextButton(key: key, onPressed: onTap,
+        style: TextButton.styleFrom(visualDensity: VisualDensity.compact, minimumSize: const Size(0, 28), padding: const EdgeInsets.symmetric(horizontal: 8), tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            foregroundColor: colour ?? palette.text2),
+        child: Text(label, style: const TextStyle(fontSize: 13)));
+    Widget step(IconData icon, int to, Key key) => IconButton(key: key, visualDensity: VisualDensity.compact, iconSize: 18, constraints: const BoxConstraints(minWidth: 32, minHeight: 32), padding: EdgeInsets.zero,
+        onPressed: to < 1 || to > 10 ? null : () => onLimit(to), icon: Icon(icon));
+    return Container(
+      margin: const EdgeInsets.only(top: 6), padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+      decoration: BoxDecoration(color: focus ? palette.accent.withValues(alpha: 0.08) : palette.fill, borderRadius: BorderRadius.circular(10),
+          border: focus ? Border.all(color: palette.accent.withValues(alpha: 0.4)) : null),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text.rich(TextSpan(children: [
+            TextSpan(text: '${item.name} v${item.version}', style: TextStyle(color: palette.text, fontSize: 14.5, fontWeight: FontWeight.w600)),
+            TextSpan(text: ' · $scope', style: TextStyle(color: palette.text3, fontSize: 12)),
+          ]))),
+          small('删除', onDelete, key: ValueKey('playbookDelete:${item.id}'), colour: palette.red),
+        ]),
+        if (item.when.isNotEmpty) Text('什么时候用：${item.when}', style: faint),
+        _PlaybookSteps(steps: item.steps),
+        const SizedBox(height: 4),
+        Row(children: [
+          Expanded(child: Text('在做 ${item.open}/${item.maxOpen} · 用过 ${item.uses} 次', key: ValueKey('playbookMeta:${item.id}'), style: faint)),
+          Text('上限', style: faint),
+          step(Icons.remove, item.maxOpen - 1, ValueKey('playbookLess:${item.id}')),
+          Text('${item.maxOpen}', key: ValueKey('playbookMax:${item.id}'), style: TextStyle(color: palette.text, fontSize: 13.5)),
+          step(Icons.add, item.maxOpen + 1, ValueKey('playbookMore:${item.id}')),
+        ]),
+        if (item.versions.length > 1) ...[
+          Text('版本', style: faint),
+          for (final version in item.versions.reversed)
+            Row(children: [
+              Expanded(child: Text([
+                'v${version.v}',
+                if (version.at case final at?) day(at),
+                if (version.note.isNotEmpty) version.note,
+                if (version.v == item.version) '在用',
+              ].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: version.v == item.version ? palette.text2 : palette.text3, fontSize: 12.5))),
+              if (version.v != item.version) small('回到这版', () => onRollback(version.v), key: ValueKey('playbookRollback:${item.id}:${version.v}')),
+            ]),
         ],
       ]),
     );

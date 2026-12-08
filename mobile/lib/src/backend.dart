@@ -398,6 +398,11 @@ class BackendClient {
   Future<LeadView> leadSetGrant({required String action, required String project, required String type, int? days}) async =>
       LeadView.fromJson(asMap(await _call('POST', 'lead/grants', body: {'action': action, 'project': project, 'type': type, 'days': ?days})));
 
+  /// A playbook ([LeadView.playbooks]): `rollback` brings [version] back (as the newest version), `limit` sets how many conversations
+  /// may go along it at once ([maxOpen], 1–10), `delete` drops it. Returns the view.
+  Future<LeadView> leadPlaybook({required String action, required String id, int? version, int? maxOpen}) async =>
+      LeadView.fromJson(asMap(await _call('POST', 'lead/playbooks', body: {'action': action, 'id': id, 'version': ?version, 'maxOpen': ?maxOpen})));
+
   /// A project's merge limits go back to the default ([LeadView.limits] lists the raised ones).
   Future<void> leadResetLimits(String projectId) => _call('DELETE', 'lead/limits/${Uri.encodeComponent(projectId)}');
 

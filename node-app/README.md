@@ -62,7 +62,7 @@ Both Apps show this the same way:
 
 ### 授权格子: what 领航 settles by itself
 
-What 领航 may settle by itself after a finished turn lives in `state.json` `grants` (`src/lead-grants.ts`). It is set per cell: a kind of thing × a project or 所有项目, optionally until some date. The three kinds are `answer` (回答它的问题), `continue` (让它接着做) and `skip` (先不做).
+What 领航 may settle by itself after a finished turn lives in `state.json` `grants` (`src/lead-grants.ts`). It is set per cell: a kind of thing × a project or 所有项目, optionally until some date. The four kinds are `answer` (回答它的问题), `continue` (让它接着做), `skip` (先不做) and `dispatch` (按打法往下派, see 打法 below; it starts as L1 everywhere).
 
 - **L2** means 领航 does it and leaves a line the user can 改口. **L1** means it asks with a card.
 - **Which setting applies:** a project's own setting wins. Otherwise 所有项目's L2 applies, otherwise L1.
@@ -75,6 +75,19 @@ What 领航 may settle by itself after a finished turn lives in `state.json` `gr
 - **Changing a cell:** `POST lead/grants` `{action: 'grant' | 'revoke' | 'reset', project, type, days?}` changes a cell (days 1–365). It closes any card still open about that cell.
 
 On the desktop the 授权 tab opens with the grid of what 领航 does by itself (the view's `grantTypes` and `grantCells`: 所有项目 first, then a row per project): a click on a cell gives 授权 (optionally for some days), 收回 and 跟所有项目, each `POST lead/grants`. A `grant` card is answered only on the card itself (its own options, no 按建议办 or typed answer); 等你 · 在跑 gives it only 看看, which goes to it in the thread. A 授权 chip of `kind: 'grant'` opens the grid at its cell.
+
+### 打法: playbooks the user keeps
+
+A playbook (`state.json` `playbooks`, `src/lead-playbooks.ts`) is a way of doing a kind of work: a name, when to use it, steps, and for each step its 验收 (what it must show to count as done) and whether it is a 停点 (stop after it until the user has looked). It grants nothing: approvals, merging and pushing still go by the fixed rules.
+
+- **Saving:** only the user saves one, on a 「存成打法？」 row (a `remember` item of `kind: 'playbook'` with the draft in `playbook`; `POST lead/remember/<id>` `save` or `skip`). 领航 offers one with `propose_playbook` when the user dictates steps, asks to change one (`replaces`: saved as the next version), or when it saw the same steps asked for in two or more conversations (`source: 'lead'`).
+- **Versions:** every change is a new version; bringing an older one back adds it as the newest (`回到 vN`), so the number only grows. `POST lead/playbooks` `{action: 'rollback', id, version}` / `{action: 'delete', id}` / `{action: 'limit', id, maxOpen}` (1–10, default 3).
+- **Starting work:** `start_work` takes `playbook` (a name or ID; the project's own first, then one for every project). A playbook named like a built-in skill wins over the skill, and the start line says so; given both `playbook` and `skill`, the playbook is used. The first message is 「按〔名 vN〕做：…」, the whole playbook in `<打法 …>` markers, and 「现在只做第 1 步」. At most `maxOpen` conversations go along a playbook at once (`open` in the view).
+- **Where a conversation stands:** `state.json` `playing[conversationId] = {playbook, version, step}`, the step last sent. A conversation stays on the version it was started on.
+- **The next step:** when a turn ends, the model reads the step it is at and the playbook. A step goes out by itself (`dispatch` tool; a `reply` did with `act: 'dispatch'`, `play` and a basis naming the cell and the playbook) only when the `dispatch` cell is L2, the step just done is no 停点, the user did not take the last step back, the account is known, under 90% and not billed by use, and the step's words reach nothing outward (all read again when it sends). Otherwise it is a `finished` card with `act: 'dispatch'`, `play`, and the step's message as its `lean`, so 按建议办 sends exactly that step; why it waits is the card's `why`. The pointer moves only when the step went out (sent by itself, or the card answered as advised); 改口 on a step it sent moves it back one and marks it `held`, so that step goes on a card until the user sends one. While a step is left to send, `continue` is not offered there, and a reply or answer that names a step is refused: steps go out only as themselves. A held card carries no `act`, so routine stop points do not count toward offering `dispatch` L2. Sending the next step does not count toward the reply streak.
+- **Versions kept:** the latest 30, plus any a conversation still goes along. A draft that replaces a playbook records the version it was written against (`base`); saving it after the playbook moved on is refused.
+- The view's `playbooks` lists each with its current `version`, `when`, `steps`, all `versions`, `uses`, `lastUsed`, `maxOpen` and `open`. A basis chip of `kind: 'playbook'` names the playbook, version and step.
+- **Desktop** (`ui/js/lead.js`): a 「存成打法？」 row shows the name, scope, when, the numbered steps with each 验收 and the 停点 marked, 改成 vN for a new version, and 存下 / 不用 (no editing: ask 领航 for another draft); settled, one line. The 规矩 sheet's third tab 打法 has a card per playbook: its steps, 在做 open/maxOpen · 用过 N 次, the 最多同时 box (1–10, saved on change), the versions (回到这版 on the ones not in use) and 删除 (asks first). An 打法 chip opens that tab on the playbook; a finished card along one says 按打法〔name vN〕第 N 步.
 
 Older lessons migrate on start: confirmed ones become judgments for all projects, and unconfirmed ones become 记住？ rows.
 
