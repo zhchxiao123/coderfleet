@@ -179,7 +179,7 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['GET', /^turns\/[\w-]+\/tools\/.+$/], ['GET', /^turns\/[\w-]+\/files$/], ['POST', /^turns\/[\w-]+\/(permission|cancel)$/],
   ['GET', /^system-llm$/], ['POST', /^translate$/],
   // 领航: its thread, the user's words and answers to it, and who keeps a conversation. Its switch stays on the computer; its model is picked on either.
-  ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|amend\/[\w-]+|lessons)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
+  ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|amend\/[\w-]+|memories|remember\/[\w-]+)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
   ['PUT', /^lead\/model$/],
   // 定时: the phone shows, confirms and manages them as the App does (the same checks: what a 定时 does or may do changes only when confirmed).
   ['GET', /^schedules$/], ['GET', /^schedules\/[\w-]+$/], ['POST', /^schedules(\/preview)?$/], ['PUT', /^schedules\/[\w-]+$/], ['DELETE', /^schedules\/[\w-]+$/],
@@ -1893,10 +1893,17 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return lead.followAll(list(input.ids), list(input.rule));
     })],
     // A project's merge limits go back to the default (the view's `limits` lists the raised ones).
-    ['POST', /^lead\/lessons$/, async request => leadCall(async () => {
+    // What 领航 remembers (the view's `memories`): delete one, or edit its text, why or project.
+    ['POST', /^lead\/memories$/, async request => leadCall(async () => {
       const input = await body(request);
-      if (input.action !== 'confirm' && input.action !== 'revoke') throw new LeadError('请选择确认或撤销经验');
-      lead.changeLesson(text(input.id), input.action);
+      if (input.action !== 'delete' && input.action !== 'edit') throw new LeadError('action 只能是 delete 或 edit');
+      lead.changeMemory(text(input.id), input.action, input.patch);
+      return lead.view();
+    })],
+    // 记住？ (the view's `remembering`): keep it (as offered, or rewritten, for a project or all of them), or wave it off.
+    ['POST', /^lead\/remember\/([\w-]+)$/, async (request, [id]) => leadCall(async () => {
+      const input = await body(request);
+      lead.settleRemember(identifier(id), { action: text(input.action), ...(typeof input.text === 'string' ? { text: input.text } : {}), ...(typeof input.why === 'string' ? { why: input.why } : {}), ...(typeof input.project === 'string' ? { project: input.project } : {}) });
       return lead.view();
     })],
     ['DELETE', /^lead\/limits\/([\w.-]+)$/, async (_request, [project]) => leadCall(async () => { lead.resetLimits(project as string); return lead.view(); })],

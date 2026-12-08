@@ -1714,6 +1714,67 @@ input[type=time], input[type=number] {
 .lead-rules li::before { content: '·'; position: absolute; left: 4px; color: var(--text-3); }
 .lead-rules li.limit .lead-ack { margin: 0 0 0 8px; }
 .lead-rules em { font-style: normal; font-size: 11.5px; color: var(--text-3); margin-left: 8px; padding: 1px 7px; border-radius: 6px; background: var(--fill); }
+/* 依据: what a line went by, one small chip each (授权 / 判断 / 事实); one deleted since is struck through. */
+.lead-basis { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 6px 0 2px; }
+.lead-basis-k { font-size: 11.5px; color: var(--text-3); margin-right: 2px; }
+.lead-basis-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; padding: 1px 8px; border: 0; border-radius: 10px; font-size: 12px; line-height: 1.6; color: var(--text-2); background: var(--fill); }
+button.lead-basis-chip:hover { background: var(--hover); color: var(--text); }
+.lead-basis-chip span, .lead-basis-chip s { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-basis-chip b { flex: none; font-size: 11px; font-weight: 700; }
+.lead-basis-chip.rule b { color: var(--green); } .lead-basis-chip.judgment b { color: var(--accent); } .lead-basis-chip.fact b { color: var(--amber); }
+.lead-basis-chip.gone { color: var(--text-3); } .lead-basis-chip.gone b { color: var(--text-3); }
+.lead-basis-chip em { flex: none; font-style: normal; font-size: 11px; color: var(--red); }
+.lead-basis.compact { margin: 4px 0 0; flex-wrap: nowrap; overflow: hidden; }
+.lead-basis-more { flex: none; border: 0; border-radius: 10px; padding: 1px 7px; background: var(--fill); color: var(--text-2); font-size: 11.5px; }
+/* 记住？: a judgment it offers to keep; settled, one quiet line. */
+.lead-remember { margin: 8px 0; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent); max-width: 720px; }
+.lead-remember .head { display: flex; align-items: baseline; gap: 8px; }
+.lead-remember .k { font-weight: 700; color: var(--accent); font-size: 13px; }
+.lead-remember .head small { color: var(--text-3); font-size: 12px; }
+.lead-remember .text { margin: 4px 0 0; font-size: 14px; font-weight: 600; line-height: 1.5; }
+.lead-remember .why { margin: 2px 0 0; font-size: 12.5px; color: var(--text-2); }
+.lead-remember .foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.lead-remember .foot .spacer { flex: 1; }
+.lead-remember .note { margin: 6px 0 0; font-size: 11.5px; color: var(--text-3); }
+.lead-remember.done { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; background: none; box-shadow: none; font-size: 12.5px; color: var(--text-3); }
+.lead-remember.done .k { font-size: 12.5px; font-weight: 600; color: var(--text-3); } .lead-remember.done .k.ok { color: var(--green); }
+.lead-remember.done .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-remember.done .lead-link { margin-left: 4px; }
+.lead-scope-pick { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 12.5px; color: var(--text-2); }
+.lead-scope { font: inherit; font-size: 12.5px; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); }
+.lead-scope-tag { flex: none; font-size: 11px; padding: 0 6px; border-radius: 6px; background: var(--fill); color: var(--text-2); white-space: nowrap; }
+.lead-field { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12.5px; color: var(--text-2); }
+.lead-field > span { flex: none; min-width: 3em; }
+.lead-mem-row.editing .lead-field > span { width: 5.5em; }
+.lead-field input, .lead-field select { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); }
+.lead-ov-remember .lead-remember { margin: 0 0 8px; max-width: none; }
+/* The 规矩 sheet: 授权 and 它记得的 */
+.lead-rules-sheet { min-height: 50vh; }
+.lead-tabs { display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--fill); margin-bottom: 12px; }
+.lead-tabs button { flex: 1; border: 0; background: none; font-size: 13.5px; padding: 6px 0; border-radius: 7px; color: var(--text-2); }
+.lead-tabs button.on { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-card); }
+.lead-tabs small { margin-left: 5px; font-size: 11px; color: var(--text-3); }
+.lead-rules-lede { margin: 0 0 6px; font-size: 12.5px; color: var(--text-3); }
+.lead-rules li.focus, .lead-mem-row.focus { box-shadow: 0 0 0 2px var(--accent); background: var(--accent-soft); border-radius: 8px; }
+.lead-mem-filter { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
+.lead-mem-search { font: inherit; font-size: 13px; padding: 5px 9px; border-radius: 7px; border: 1px solid var(--line-strong); width: 200px; background: var(--surface); color: var(--text); }
+.lead-pill { border: 1px solid var(--line-strong); background: none; font-size: 12.5px; padding: 3px 10px; border-radius: 12px; color: var(--text-2); }
+.lead-pill.on { background: var(--ink); color: var(--ink-text); border-color: transparent; }
+.lead-mem { list-style: none; margin: 0; padding: 0; }
+.lead-mem-row { display: flex; gap: 10px; align-items: flex-start; padding: 9px 10px; border-radius: 8px; }
+.lead-mem-row:hover { background: var(--hover); }
+.lead-mem-row.editing { display: block; background: var(--surface-2); }
+.lead-mem-k { flex: none; margin-top: 2px; font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 5px; color: var(--accent); background: var(--accent-soft); }
+.lead-mem-k.fact { color: var(--amber); background: var(--amber-soft); }
+.lead-mem-main { flex: 1; min-width: 0; }
+.lead-mem-main .text { font-size: 13.5px; font-weight: 600; }
+.lead-mem-main .why { font-size: 12.5px; color: var(--text-2); }
+.lead-mem-main .meta { font-size: 11.5px; color: var(--text-3); margin-top: 2px; }
+.lead-mem-stale { margin-left: 8px; color: var(--amber); }
+.lead-mem-row.stale .text { color: var(--text-2); }
+.lead-mem-acts { display: flex; gap: 6px; justify-content: flex-end; flex: none; }
+.lead-mem-row.editing .lead-mem-acts { margin-top: 8px; }
+.lead-mem-empty { margin: 14px 2px; font-size: 13px; color: var(--text-3); line-height: 1.6; }
 .follow-toggle { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; border: 0; box-shadow: inset 0 0 0 1px var(--line-strong); background: none; color: var(--text-2); font-size: 12.5px; white-space: nowrap; }
 .follow-toggle.on { color: var(--accent); background: var(--accent-soft); box-shadow: none; }
 .by-lead { flex: none; font-size: 11.5px; font-weight: 560; padding: 0 7px; height: 19px; line-height: 19px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); }

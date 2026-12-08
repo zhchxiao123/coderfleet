@@ -430,7 +430,9 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => [
         final etag = 'l$_version';
         if (request.url.queryParameters['since'] == etag) return _unchanged(request, etag);
         final open = leadItems.where((item) => item['type'] == 'ask' && item['resolved'] == null && item['dismissed'] != true).length;
-        return _json({'etag': etag, ...lead!, 'waiting': open, 'items': leadItems});
+        // Like the backend: 记住？ rows not settled yet, all of them; a settled one says how (`done`) in the thread.
+        final remembering = leadItems.where((item) => item['type'] == 'remember' && item['done'] == null).toList();
+        return _json({'etag': etag, ...lead!, 'waiting': open, 'items': leadItems, 'remembering': remembering});
       case ('POST', ['lead', 'messages']) when lead != null:
         final files = (body['attachments'] as List? ?? const []).cast<String>();
         // Like the backend: only files uploaded to 领航 go with its messages.
@@ -527,6 +529,44 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => [
         }
         _touch();
         return _json({'done': done, 'left': left});
+      // What 领航 remembers, like the backend: delete one, or edit its words, why or project (a project there is, or '' for all of them).
+      case ('POST', ['lead', 'memories']) when lead != null:
+        final memories = ((lead!['memories'] ??= <Map<String, dynamic>>[]) as List).cast<Map<String, dynamic>>();
+        final memory = memories.where((item) => item['id'] == body['id']).firstOrNull;
+        if (body['action'] != 'delete' && body['action'] != 'edit') return _json({'error': 'action 只能是 delete 或 edit'}, 409);
+        if (memory == null) return _json({'error': '找不到这条，可能已经删了'}, 409);
+        if (body['action'] == 'delete') {
+          (lead!['memories'] as List).remove(memory);
+        } else {
+          final patch = (body['patch'] as Map? ?? const {}).cast<String, dynamic>();
+          final project = patch['project'] as String?;
+          if (project != null && project.isNotEmpty && !projects.any((item) => item['id'] == project)) return _json({'error': '没有这个项目：$project'}, 409);
+          if (patch['text'] is String && (patch['text'] as String).contains('批准')) return _json({'error': '这条这条涉及授权：记性不能给权限'}, 409);
+          for (final key in ['text', 'why', 'project']) {
+            if (patch[key] is String) memory[key] = (patch[key] as String).trim();
+          }
+        }
+        _touch();
+        return _json({...lead!, 'items': leadItems});
+      // 记住？, like the backend: keep it (as offered, or rewritten, for a project or all of them) or wave it off; once.
+      case ('POST', ['lead', 'remember', final id]) when lead != null:
+        final row = leadItems.where((item) => item['id'] == id && item['type'] == 'remember').firstOrNull;
+        if (row == null) return _json({'error': '找不到这条'}, 409);
+        if (row['done'] != null) return _json({'error': '这条已经定过了'}, 409);
+        if (body['action'] == 'skip') {
+          row['done'] = 'skipped';
+        } else if (body['action'] == 'save') {
+          final project = (body['project'] as String? ?? row['project'] as String? ?? '').trim();
+          if (project.isNotEmpty && !projects.any((item) => item['id'] == project)) return _json({'error': '没有这个项目：$project'}, 409);
+          final memory = {'id': '记-${_id()}', 'kind': 'judgment', 'project': project, 'text': (body['text'] as String? ?? row['text'] as String).trim(),
+            'why': (body['why'] as String? ?? row['why'] as String? ?? '').trim(), 'source': row['from'] ?? '', 'at': currentTime().toUtc().toIso8601String(), 'uses': 0, 'lastUsed': ''};
+          ((lead!['memories'] ??= <Map<String, dynamic>>[]) as List).insert(0, memory);
+          row..['done'] = 'saved'..['memory'] = memory['id'];
+        } else {
+          return _json({'error': 'action 只能是 save 或 skip'}, 409);
+        }
+        _touch();
+        return _json({...lead!, 'items': leadItems});
       case ('DELETE', ['lead', 'limits', final project]) when lead != null:
         (lead!['limits'] as List?)?.removeWhere((item) => (item as Map)['projectId'] == Uri.decodeComponent(project));
         _touch();

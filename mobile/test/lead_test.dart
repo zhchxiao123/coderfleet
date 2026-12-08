@@ -770,7 +770,7 @@ void main() {
 
   testWidgets('what 领航 settled shows its grounds and can be taken back', (tester) async {
     final (backend, _) = await openLead(tester);
-    await tester.tap(find.descendant(of: find.byKey(const ValueKey('d1')), matching: find.text('依据')));
+    await tester.tap(find.descendant(of: find.byKey(const ValueKey('d1')), matching: find.text('查了什么')));
     await tester.pump();
     expect(find.text('只是跑测试'), findsOneWidget);
     expect(find.textContaining('git status --short'), findsOneWidget);
@@ -783,7 +783,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('a conversation 领航 opened keeps why it picked that account and model folded under 依据, also when its run is kept', (tester) async {
+  testWidgets('a conversation 领航 opened keeps why it picked that account and model folded under 查了什么, also when its run is kept', (tester) async {
     const reason = '打法「新做或改一个行为」；难度难；账号 claude-main；按设置的顺序排第一；模型 claude-fable-5-2（Claude Code「难」的设置）';
     await openLead(tester, prepare: (backend, named) {
       final login = named['login']!;
@@ -794,9 +794,9 @@ void main() {
     final row = find.byKey(const ValueKey('d8'));
     await tester.scrollUntilVisible(row, 200, scrollable: find.byType(Scrollable).first);
     expect(find.descendant(of: row, matching: find.text('已开新对话')), findsOneWidget);
-    // Folded: the phone shows the line, and 依据 to open why.
+    // Folded: the phone shows the line, and 查了什么 to open why.
     expect(find.text(reason), findsNothing);
-    await tester.tap(find.descendant(of: row, matching: find.text('依据')));
+    await tester.tap(find.descendant(of: row, matching: find.text('查了什么')));
     await tester.pump();
     expect(find.text(reason), findsOneWidget);
     await tester.tap(find.descendant(of: row, matching: find.text('收起')));
@@ -1115,7 +1115,7 @@ void main() {
     await tester.tap(find.byType(CloseButton));
     await settle(tester, 3);
 
-    // What 领航 settled is one row; opened, its 依据 with what it handed over.
+    // What 领航 settled is one row; opened, 查了什么 with what it handed over.
     final did = find.byKey(const ValueKey('d2'));
     expect(find.descendant(of: did, matching: find.text('一起交过去的附件')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('quiet:d2')));
@@ -1336,8 +1336,8 @@ void main() {
       expect(rect(time).top, greaterThan(rect(head).bottom), reason: key);
       expect((rect(time).left - rowLeft).abs(), lessThan(2), reason: key);
     }
-    // Plan A: d1 puts time left of 依据 on the same footer row; answer:a3 puts time left of 回复… under the bubble.
-    final basis = inRow('d1', find.text('依据'));
+    // Plan A: d1 puts time left of 查了什么 on the same footer row; answer:a3 puts time left of 回复… under the bubble.
+    final basis = inRow('d1', find.text('查了什么'));
     expect(rect(inRow('d1', find.text(stamp(4)))).right, lessThanOrEqualTo(rect(basis).left));
     expect((rect(inRow('d1', find.text(stamp(4)))).center.dy - rect(basis).center.dy).abs(), lessThan(4));
     final replyTo = inRow('answer:a3', find.byKey(const ValueKey('replyTo')));
@@ -1691,7 +1691,7 @@ void main() {
     });
     final block = find.byKey(const ValueKey('d7'));
     Finder inBlock(String text) => find.descendant(of: block, matching: find.text(text));
-    for (final text in ['已开新对话', '修登录页', '依据', '撤回']) {
+    for (final text in ['已开新对话', '修登录页', '查了什么', '撤回']) {
       expect(inBlock(text), findsOneWidget, reason: text);
     }
     for (final text in ['已派出', 'claude', '做功能', '为任务的「目标」加附件', '打开对话']) {
@@ -1700,7 +1700,7 @@ void main() {
     expect(find.textContaining('只读调研 Orca', findRichText: true), findsNothing);
     expect(find.textContaining('不用改代码', findRichText: true), findsNothing);
     // 撤回 is apart, at the far end of the line under the block.
-    expect(tester.getRect(inBlock('撤回')).left, greaterThan(tester.getRect(inBlock('依据')).right + 100));
+    expect(tester.getRect(inBlock('撤回')).left, greaterThan(tester.getRect(inBlock('查了什么')).right + 100));
     await tester.tap(inBlock('撤回'));
     await settle(tester);
     expect(posts(backend, 'lead/undo/d7'), hasLength(1));
@@ -1868,7 +1868,7 @@ void main() {
     expect(block, findsOneWidget);
     // Alone, with the line that says 领航 is working under it; opened, it stays opened as it moves under the words and as the reply is kept.
     expect(tester.getRect(find.byKey(const ValueKey('working'))).top, greaterThanOrEqualTo(tester.getRect(block).bottom));
-    await tester.tap(find.descendant(of: block, matching: find.text('依据')));
+    await tester.tap(find.descendant(of: block, matching: find.text('查了什么')));
     await tester.pump();
     expect(find.descendant(of: block, matching: find.text('收起')), findsOneWidget);
     // The words come: they grow above the card, which stays where the words end.

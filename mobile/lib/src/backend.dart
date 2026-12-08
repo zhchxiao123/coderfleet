@@ -384,7 +384,14 @@ class BackendClient {
   Future<List<String>> leadFollow(List<String> askIds, {List<String> ticked = const []}) async =>
       [for (final item in parseList(asMap(await _call('POST', 'lead/follow', body: {'ids': askIds, if (ticked.isNotEmpty) 'rule': ticked}))['left'], (json) => json)) '${item['error'] ?? ''}'.trim()];
 
-  Future<void> leadChangeLesson(String id, String action) => _call('POST', 'lead/lessons', body: {'id': id, 'action': action});
+  /// What 领航 remembers ([LeadView.memories]): `delete` one, or `edit` its words, why or project ('' every project; only what is given changes).
+  /// Refused (409) for a project there is not, or words that would grant something. Returns the view.
+  Future<LeadView> leadChangeMemory(String id, String action, {String? text, String? why, String? project}) async => LeadView.fromJson(asMap(await _call('POST', 'lead/memories',
+      body: {'id': id, 'action': action, if (action == 'edit') 'patch': {'text': ?text, 'why': ?why, 'project': ?project}})));
+
+  /// 记住？ ([LeadView.remembering]): `save` it (as offered, or with the words, why and project given) or `skip` it. Returns the view.
+  Future<LeadView> leadRemember(String id, String action, {String? text, String? why, String? project}) async =>
+      LeadView.fromJson(asMap(await _call('POST', 'lead/remember/$id', body: {'action': action, 'text': ?text, 'why': ?why, 'project': ?project})));
 
   /// A project's merge limits go back to the default ([LeadView.limits] lists the raised ones).
   Future<void> leadResetLimits(String projectId) => _call('DELETE', 'lead/limits/${Uri.encodeComponent(projectId)}');

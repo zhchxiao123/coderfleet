@@ -375,8 +375,39 @@ class LeadResolved {
   String get who => byUser ? (follow ? '你按建议定了' : '你说') : byLead ? '领航转过去' : '已在对话里处理';
 }
 
+/// What a line went by (node-app/src/lead-memory.ts `Basis`): a rule (`rule`) or something it remembers (`judgment` / `fact`), as it read
+/// then. `gone`: deleted since (the rule taken away, the memory deleted); it still reads as it was.
+class LeadBasis {
+  LeadBasis({required this.kind, required this.ref, required this.text, this.gone = false});
+  factory LeadBasis.fromJson(Map<String, dynamic> json) => LeadBasis(kind: _text(json['kind']), ref: _text(json['ref']), text: _text(json['text']), gone: json['gone'] == true);
+  final String kind, ref, text;
+  final bool gone;
+  bool get remembered => kind == 'judgment' || kind == 'fact';
+}
+
+/// Something 领航 remembers (the view's `memories`): never a permission. `judgment`: how the user settles a kind of thing (kept only
+/// when they said so); `fact`: something it checked in a project itself. `project` '' is every project.
+class LeadMemory {
+  LeadMemory({required this.id, required this.kind, this.project = '', required this.text, this.why = '', this.source = '', this.at, this.uses = 0,
+      this.lastUsed, this.checked, this.sourceText = '', this.stale = false});
+  factory LeadMemory.fromJson(Map<String, dynamic> json) => LeadMemory(
+        id: _text(json['id']), kind: _text(json['kind']), project: _text(json['project']), text: _text(json['text']), why: _text(json['why']),
+        source: _text(json['source']), at: DateTime.tryParse(_text(json['at'])), uses: json['uses'] is int ? json['uses'] as int : 0,
+        lastUsed: DateTime.tryParse(_text(json['lastUsed'])), checked: DateTime.tryParse(_text(json['checked'])), sourceText: _text(json['sourceText']),
+        stale: json['stale'] == true);
+  final String id, kind, project, text, why, source;
+  /// When it was kept, how often it was cited and when last; a fact: when it was last checked (null until checked again: [at] then).
+  final DateTime? at, lastUsed, checked;
+  final int uses;
+  /// A judgment: the words of the user's it came from ('' when not kept).
+  final String sourceText;
+  bool get fact => kind == 'fact';
+  /// A fact old enough to be checked again before it is gone by: the backend says so (lead-memory.ts `stale`), one reading for both Apps.
+  final bool stale;
+}
+
 /// One entry of 领航's thread: `user` / `lead` / `note` (text), `did` (what it settled),
-/// `seen` (a finished turn with nothing for the user) or `ask` (handed to the user).
+/// `seen` (a finished turn with nothing for the user), `ask` (handed to the user) or `remember` (记住？: a judgment it offers to keep).
 class LeadItem {
   LeadItem({
     required this.id, required this.type, this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
@@ -384,6 +415,7 @@ class LeadItem {
     this.kind = '', this.title = '', this.rule = '', this.quote, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
     this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.archived = false, this.at, this.run = '', this.reminder = '',
     this.amend = false, this.amended = '', this.advised = false, this.limits, this.tick,
+    this.basis = const [], this.project = '', this.from = '', this.fromText = '', this.done = '', this.memory = '',
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
         id: _text(json['id']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
@@ -397,7 +429,9 @@ class LeadItem {
         attachments: _strings(json['attachments']), files: _strings(json['files']), turnId: _text(json['turnId']),
         dismissed: json['dismissed'] == true, archived: json['archived'] == true, at: DateTime.tryParse(_text(json['at'])), run: _text(json['run']), reminder: _text(json['reminder']),
         amend: json['amend'] == true, amended: _text(json['amended']), advised: json['advised'] == true, limits: _mergeLimits(json['limits']),
-        tick: json['tick'] is Map ? (lead: _text(_map(json['tick'])['lead']), text: _text(_map(json['tick'])['text']), note: _text(_map(json['tick'])['note']), answer: _text(_map(json['tick'])['answer'])) : null);
+        tick: json['tick'] is Map ? (lead: _text(_map(json['tick'])['lead']), text: _text(_map(json['tick'])['text']), note: _text(_map(json['tick'])['note']), answer: _text(_map(json['tick'])['answer'])) : null,
+        basis: _maps(json['basis']).map(LeadBasis.fromJson).where((item) => item.ref.isNotEmpty).toList(),
+        project: _text(json['project']), from: _text(json['from']), fromText: _text(json['fromText']), done: _text(json['done']), memory: _text(json['memory']));
   final String id, type, text, conversationId, conversation, projectId;
   /// The run of 领航 that wrote it ('' for a line written outside one): a reply and the conversations it opened in the same run go together.
   final String run;
@@ -444,7 +478,16 @@ class LeadItem {
   final String turnId;
   /// When the line was written.
   final DateTime? at;
+  /// `did`, `ask`, `lead`: what it went by (the rule an approval cites, the memories 领航 cited), as each read then.
+  final List<LeadBasis> basis;
+  /// `remember` (记住？): the project the judgment would hold for ('' every project), the card or line of the user's it comes from,
+  /// `done` once settled (`saved` / `skipped`, '' while open) and, saved, the memory it became.
+  final String project, from, done, memory;
+  /// A 记住？ row: what it came from in a line (the card's subject or the user's words; '' when not known).
+  final String fromText;
   bool get canUndo => undo.isNotEmpty && !undone;
+  /// `remember`: still waits for 记住 / 不用.
+  bool get remembering => type == 'remember' && done.isEmpty;
   /// `ask`: it waits for the user now (what 等你 N counts and lists).
   bool get waiting => open && !dismissed && !archived;
   bool get open => type == 'ask' && resolved == null;
@@ -484,7 +527,7 @@ class LeadView {
   LeadView({
     required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.rules = const [], this.waiting = 0, this.items = const [],
     this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.run, this.liveRun, this.waitingList = const [],
-    this.limits = const [], this.lessons = const [], this.mergeLimits = (files: 10, lines: 400),
+    this.limits = const [], this.memories = const [], this.remembering = const [], this.mergeLimits = (files: 10, lines: 400),
   });
   factory LeadView.fromJson(Map<String, dynamic> json) => LeadView(
         configured: json['configured'] == true, enabled: json['enabled'] == true, model: _text(json['model']), problem: _text(json['problem']),
@@ -496,7 +539,8 @@ class LeadView {
         run: json['run'] is String && (json['run'] as String).isNotEmpty ? json['run'] as String : null,
         liveRun: json['liveRun'] is String && (json['liveRun'] as String).isNotEmpty ? json['liveRun'] as String : null,
         waitingList: _maps(json['waitingList']).map((item) => (id: _text(item['id']), name: _text(item['name']), projectId: _text(item['projectId']), says: _text(item['says']), reminder: _text(item['reminder']))).toList(),
-        lessons: _maps(json['lessons']).map((item) => (id: _text(item['id']), text: _text(item['text']), source: _text(item['source']), sourceText: _text(item['sourceText']), confirmed: item['confirmed'] == true)).toList(),
+        memories: _maps(json['memories']).map(LeadMemory.fromJson).where((item) => item.id.isNotEmpty).toList(),
+        remembering: _maps(json['remembering']).map(LeadItem.fromJson).where((item) => item.remembering).toList(),
         limits: [for (final item in _maps(json['limits'])) if (_mergeLimits(item) case final limits?) (projectId: _text(item['projectId']), files: limits.files, lines: limits.lines)],
         mergeLimits: _mergeLimits(json['mergeLimits']) ?? (files: 10, lines: 400));
   /// `configured`: 领航's model can be called; `problem` says why not.
@@ -506,7 +550,10 @@ class LeadView {
   final List<String> names;
   final String chosen;
   final List<LeadRule> rules;
-  final List<({String id, String text, String source, String sourceText, bool confirmed})> lessons;
+  /// What it remembers, newest first ([BackendClient.leadChangeMemory] edits or deletes one).
+  final List<LeadMemory> memories;
+  /// 记住？ rows not settled yet, all of them (the thread shows only its latest lines); [BackendClient.leadRemember] settles one.
+  final List<LeadItem> remembering;
   /// How big a job 领航 accepts by itself ([mergeLimits]), and the projects where the user raised it on a job's card
   /// ([limits]; [BackendClient.leadResetLimits] puts one back).
   final List<({String projectId, int files, int lines})> limits;

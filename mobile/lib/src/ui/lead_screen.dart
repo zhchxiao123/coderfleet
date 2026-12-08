@@ -173,6 +173,15 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   final _ruleTicks = <String>{};
   /// The line of 领航's the box takes back (改口), '' when none: until sent or let go the box holds what the user meant instead.
   String _amendTo = '';
+  /// 记住？ rows part way through (rewritten, scoped, being sent), by id: they stay across redraws, and the thread and 等你 · 在跑's
+  /// sheet show the same one.
+  final _rememberDrafts = <String, _RememberDraft>{};
+  /// ⋯'s sheet: its tab (`grants` 授权 / `memory` 它记得的); in 它记得的, the search, the project picked (`*` all of them) and the
+  /// memories being edited, by id (they stay across redraws).
+  String _rulesTab = 'grants';
+  final _memorySearch = TextEditingController();
+  String _memoryProject = '*';
+  final _memoryEdits = <String, _MemoryDraft>{};
 
   @override
   void initState() {
@@ -196,6 +205,13 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     lead.dispose();
     _flashTimer?.cancel();
     input.dispose();
+    _memorySearch.dispose();
+    for (final draft in _rememberDrafts.values) {
+      draft.dispose();
+    }
+    for (final draft in _memoryEdits.values) {
+      draft.dispose();
+    }
     inputFocus.dispose();
     attachments.dispose();
     scroller.dispose();
@@ -387,41 +403,135 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     ]));
   }
 
-  /// ⋯: which model 领航 judges with, then its rules and what it learned.
-  void _rules(LeadView shown) => showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (sheet) => ListenableBuilder(listenable: lead, builder: (sheet, _) {
-        // (It follows the thread: a limit put back leaves the list at once.)
-        final palette = sheet.palette, view = lead.view ?? shown;
-        return SafeArea(child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.of(sheet).size.height * 0.7),
-          child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(20, 0, 20, 16), children: [
-            ..._models(sheet, view),
-            Text('领航的规矩', style: Theme.of(sheet).textTheme.titleMedium),
-            const SizedBox(height: 4),
-            Text('授权规则用「记成规矩：规则原文」添加。经验用来调整工作方式。', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)),
-            const SizedBox(height: 8),
-            for (final rule in view.rules)
-              Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Text.rich(TextSpan(children: [
-                TextSpan(text: '· ${rule.text}', style: TextStyle(color: palette.text, height: 1.5)),
-                if (rule.fixed) TextSpan(text: '  固定，改不了', style: TextStyle(color: palette.text3, fontSize: 12)),
-              ]))),
-            for (final item in view.limits) _limitRow(sheet, view, item),
-            const SizedBox(height: 12),
-            Text('经验', style: Theme.of(sheet).textTheme.titleSmall),
-            if (view.lessons.isEmpty) const Text('还没有经验。'),
-            for (final item in view.lessons)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(item.text),
-                subtitle: Text('${item.confirmed ? '已确认' : '待确认'} · 来源消息 ${item.sourceText.isEmpty ? item.source : item.sourceText}'),
-                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                  if (!item.confirmed)
-                    TextButton(onPressed: () => act(() => widget.client.leadChangeLesson(item.id, 'confirm')), child: const Text('确认')),
-                  TextButton(onPressed: () => act(() => widget.client.leadChangeLesson(item.id, 'revoke')), child: const Text('撤销')),
-                ]),
-              ),
-          ]),
-        ));
-      }));
+  /// A project as 领航's pages name it: its name from the project list, '' as 所有项目.
+  String _projectName(String id) {
+    if (id.isEmpty) return '所有项目';
+    final name = widget.feed.project(id)?.name ?? '';
+    return name.isEmpty ? id : name;
+  }
+
+  /// The scopes a judgment can be given: every project, then the projects there are (the project list), and the one it holds for now
+  /// even when the list does not have it (yet, or any more): the backend says so if it is gone.
+  List<String> _scopes(String current) => ['', for (final project in widget.feed.projects) if (project.id.isNotEmpty) project.id, if (current.isNotEmpty && widget.feed.project(current) == null) current];
+
+  _RememberDraft _rememberDraft(LeadItem item) => _rememberDrafts.putIfAbsent(item.id, () => _RememberDraft(item));
+
+  /// 记住 / 不用 on a 记住？ row; 记住 takes the words as rewritten (改一下) and the scope picked. What was typed stays when it is refused.
+  Future<void> _settleRemember(LeadItem item, String action) async {
+    final draft = _rememberDraft(item);
+    if (draft.busy) return;
+    draft.change(() => draft.busy = true);
+    final save = action == 'save';
+    final done = await act(() => widget.client.leadRemember(item.id, action,
+        text: save && draft.editing ? draft.text.text.trim() : null, why: save && draft.editing ? draft.why.text.trim() : null, project: save ? draft.project : null));
+    // Settled, it leaves with the next view; until then it is not sent twice.
+    if (!done) draft.change(() => draft.busy = false);
+  }
+
+  /// A 记住？ row: open, with its words, why, scope and 记住 / 改一下 / 不用; settled, one line (记住了：… / 没记：…).
+  Widget _rememberRow(LeadItem item, {required Key key}) {
+    if (!item.remembering) {
+      final memory = lead.view?.memories.where((entry) => entry.id == item.memory).firstOrNull;
+      return _RememberedLine(key: key, item: item, text: memory?.text ?? item.text, scope: item.done == 'saved' ? _projectName(memory?.project ?? item.project) : '');
+    }
+    final draft = _rememberDraft(item);
+    return ListenableBuilder(key: key, listenable: draft, builder: (context, _) => _RememberRow(
+          item: item, draft: draft, scopes: _scopes(item.project), name: _projectName,
+          onSave: () => _settleRemember(item, 'save'), onSkip: () => _settleRemember(item, 'skip')));
+  }
+
+  /// What a line went by, as chips ([compact]: the first and +N, where room is short); a judgment or fact opens it in 它记得的, a rule in 授权.
+  Widget? _basis(LeadItem item, {bool compact = false}) => item.basis.isEmpty ? null : _BasisChips(key: ValueKey('basis:${item.id}'), list: item.basis, compact: compact,
+      onTap: (basis) { if (lead.view case final view?) _rules(view, tab: basis.remembered ? 'memory' : 'grants', focus: basis.remembered ? basis.ref : ''); });
+
+  /// ⋯: which model 领航 judges with, then its rules in two tabs: 授权 (what it may do) and 它记得的 (what it remembers, never a permission).
+  /// [focus]: a memory to show (a basis chip tapped): the search and the project picked are cleared so it is in the list.
+  void _rules(LeadView shown, {String? tab, String focus = ''}) {
+    if (tab != null) _rulesTab = tab;
+    if (focus.isNotEmpty) {
+      _memorySearch.clear();
+      _memoryProject = '*';
+    }
+    final focused = GlobalKey();
+    var placed = focus.isEmpty;
+    showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (sheet) => ListenableBuilder(listenable: Listenable.merge([lead, _memorySearch]), builder: (sheet, _) => StatefulBuilder(builder: (sheet, redraw) {
+          // (It follows the thread: a limit put back or a memory deleted leaves the list at once.)
+          final palette = sheet.palette, view = lead.view ?? shown;
+          if (!placed) {
+            placed = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (focused.currentContext case final row? when row.mounted) Scrollable.ensureVisible(row, alignment: 0.3);
+            });
+          }
+          Widget tabChip(String key, String label) => Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(
+                key: ValueKey('rulesTab:$key'), selected: _rulesTab == key, visualDensity: VisualDensity.compact, label: Text(label),
+                onSelected: (_) => redraw(() => _rulesTab = key)));
+          return SafeArea(child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.of(sheet).size.height * 0.7),
+            child: ListView(shrinkWrap: true, padding: EdgeInsets.fromLTRB(20, 0, 20, 16 + MediaQuery.viewInsetsOf(sheet).bottom), children: [
+              ..._models(sheet, view),
+              Text('领航的规矩', style: Theme.of(sheet).textTheme.titleMedium),
+              const SizedBox(height: 6),
+              Row(children: [tabChip('grants', '授权'), tabChip('memory', '它记得的')]),
+              const SizedBox(height: 6),
+              if (_rulesTab == 'grants') ...[
+                Text('授权规则用「记成规矩：规则原文」添加。', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)),
+                const SizedBox(height: 8),
+                for (final rule in view.rules)
+                  Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Text.rich(TextSpan(children: [
+                    TextSpan(text: '· ${rule.text}', style: TextStyle(color: palette.text, height: 1.5)),
+                    if (rule.fixed) TextSpan(text: '  固定，改不了', style: TextStyle(color: palette.text3, fontSize: 12)),
+                  ]))),
+                for (final item in view.limits) _limitRow(sheet, view, item),
+              ] else
+                ..._memories(sheet, view, redraw, focus: focus, focused: focused),
+            ]),
+          ));
+        })));
+  }
+
+  /// 它记得的: a search and a project filter over what 领航 remembers, each with its kind, project, words, why, how often it was used, a
+  /// fact's check date (可能过时 when old), and 改 / 删. Empty, one sentence.
+  List<Widget> _memories(BuildContext sheet, LeadView view, StateSetter redraw, {required String focus, required GlobalKey focused}) {
+    final palette = sheet.palette;
+    Widget faint(String text) => Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text(text, style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)));
+    if (view.memories.isEmpty) return [faint('还没有记得的。它只记你点了「记住」的做法和它自己查到的事实，只用来给建议，从不当作授权。')];
+    final projects = {for (final memory in view.memories) if (memory.project.isNotEmpty) memory.project}.toList()..sort();
+    if (_memoryProject != '*' && _memoryProject.isNotEmpty && !projects.contains(_memoryProject)) _memoryProject = '*';
+    final words = _memorySearch.text.trim().toLowerCase();
+    final list = [
+      for (final memory in view.memories)
+        if ((_memoryProject == '*' || memory.project == _memoryProject) &&
+            (words.isEmpty || '${memory.text}\n${memory.why}\n${_projectName(memory.project)}'.toLowerCase().contains(words))) memory,
+    ];
+    Widget filter(String key, String label) => Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(
+          key: ValueKey('memoryProject:$key'), visualDensity: VisualDensity.compact, selected: _memoryProject == key, label: Text(label, style: const TextStyle(fontSize: 12.5)),
+          onSelected: (_) => redraw(() => _memoryProject = key)));
+    return [
+      faint('判断是你点了「记住」的做法，事实是它自己在项目里查到的。都只用来给建议，不给任何权限。'),
+      TextField(key: const ValueKey('memorySearch'), controller: _memorySearch, decoration: InputDecoration(
+          isDense: true, hintText: '搜记得的', prefixIcon: Icon(Icons.search, size: 18, color: palette.text3), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)))),
+      const SizedBox(height: 6),
+      SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+        filter('*', '全部'), filter('', '所有项目'), for (final project in projects) filter(project, _projectName(project)),
+      ])),
+      const SizedBox(height: 4),
+      if (list.isEmpty) faint('没有对得上的。'),
+      for (final memory in list)
+        _MemoryRow(key: memory.id == focus ? focused : ValueKey('memory:${memory.id}'), memory: memory, focus: memory.id == focus, name: _projectName,
+            draft: _memoryEdits[memory.id], scopes: _scopes(memory.project),
+            onEdit: () => redraw(() => _memoryEdits[memory.id] ??= _MemoryDraft(memory)),
+            onCancel: () => redraw(() => _memoryEdits.remove(memory.id)),
+            onScope: (project) => redraw(() => _memoryEdits[memory.id]?.project = project),
+            onSave: () async {
+              final draft = _memoryEdits[memory.id];
+              if (draft == null) return;
+              final done = await act(() => widget.client.leadChangeMemory(memory.id, 'edit', text: draft.text.text.trim(), why: draft.why.text.trim(), project: draft.project));
+              if (done && sheet.mounted) redraw(() => _memoryEdits.remove(memory.id));
+            },
+            onDelete: () => act(() => widget.client.leadChangeMemory(memory.id, 'delete'))),
+    ];
+  }
 
   /// Which model 领航 judges with, at the top of ⋯'s sheet; the models themselves are added and changed on the computer.
   List<Widget> _models(BuildContext sheet, LeadView view) {
@@ -511,6 +621,11 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     _askKeys.removeWhere((id, _) => !asks.contains(id));
     final starts = {for (final item in view.items) if (item.type == 'did' && item.action == 'start') item.id};
     _startKeys.removeWhere((id, _) => !starts.contains(id));
+    // A 记住？ settled (here or elsewhere) and a memory deleted take what was part way through on them along (the controllers are left to a sheet that may still show them).
+    final remembering = {for (final item in [...view.items, ...view.remembering]) if (item.remembering) item.id};
+    _rememberDrafts.removeWhere((id, _) => !remembering.contains(id));
+    final kept = {for (final memory in view.memories) memory.id};
+    _memoryEdits.removeWhere((id, _) => !kept.contains(id));
     final status = view.draft.isNotEmpty
         ? '领航正在输入…'
         : view.working == null
@@ -588,9 +703,9 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   /// Under a row of the thread: what the AI sent back, a small chip each; nothing of what the user attached there.
   Widget? _sentChips(LeadItem item) => _sentFiles(item).isEmpty || item.projectId.isEmpty ? null : _TurnFiles(item: item, client: widget.client, small: true);
   void _toggle(String key) => setState(() => _groups.contains(key) ? _groups.remove(key) : _groups.add(key));
-  /// What 领航 settled or saw, as one row; opened (kept in [_groups] as `one:<id>`), what the user attached there, its 依据 and the way to the conversation.
+  /// What 领航 settled or saw, as one row; opened (kept in [_groups] as `one:<id>`), what the user attached there, 查了什么 and the way to the conversation.
   Widget _quietLine(LeadItem item, Key key) => _QuietLine(key: key, item: item, colour: _colour(item.projectId), images: images, client: widget.client,
-      words: item.type == 'seen' ? _seenSaid : _didSaid(item), chips: _sentChips(item),
+      words: item.type == 'seen' ? _seenSaid : _didSaid(item), chips: _sentChips(item), basis: _basis(item, compact: true),
       open: _groups.contains('one:${item.id}'), onToggle: () => _toggle('one:${item.id}'), onOpen: () => openConversation(item.conversationId));
 
   /// A project to create is 领航's own question to the user; every other card comes from a conversation.
@@ -608,6 +723,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       'lead' => _LeadMark(key: key, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const _Flow(from: _lead, to: _you),
           WholeMessage(text: item.text, child: Answer(text: item.text, onConversation: openConversation)),
+          if (_basis(item) case final basis?) Padding(padding: const EdgeInsets.only(top: 4), child: basis),
           for (final card in cards) _item(card),
           // Its time, then the button that copies its words whole (as under a conversation's answer).
           Row(children: [
@@ -621,15 +737,17 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         ]))),
       // A conversation it opened: a block of its own. What it settled and cannot be taken back: one row. What can: whole, with 撤回.
       'did' when item.action == 'start' => KeyedSubtree(key: key, child: _StartBlock(key: _startKeys.putIfAbsent(item.id, GlobalKey.new), item: item, images: images, client: widget.client,
-          colour: _colour(item.projectId), onOpen: () => openConversation(item.conversationId), onUndo: () => act(() => widget.client.leadUndo(item.id)))),
+          colour: _colour(item.projectId), basis: _basis(item), onOpen: () => openConversation(item.conversationId), onUndo: () => act(() => widget.client.leadUndo(item.id)))),
       'did' when _settled(item) => _quietLine(item, key),
-      'did' => _DidRow(key: key, item: item, images: images, colour: _colour(item.projectId), onOpen: () => openConversation(item.conversationId),
+      'did' => _DidRow(key: key, item: item, images: images, colour: _colour(item.projectId), basis: _basis(item), onOpen: () => openConversation(item.conversationId),
           onUndo: () => act(() => widget.client.leadUndo(item.id)), onAmend: item.amend ? () => _amend(item) : null),
       'seen' => _quietLine(item, key),
+      'remember' => _rememberRow(item, key: key),
       // Once settled: one flat row that opens the card whole. Still open (waved off or not): its line, whose bar opens 等你's sheet at it.
       'ask' when item.resolved != null => KeyedSubtree(key: key, child: _ResolvedRow(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, colour: _colour(item.projectId),
           chips: _sentChips(item), flash: _flash == item.id, onOpen: () => _openCard(item.id))),
       'ask' => KeyedSubtree(key: key, child: _AskLine(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, flow: _flowIn(item), colour: _colour(item.projectId), files: _turnFiles(item),
+          basis: _basis(item, compact: true),
           // Its conversation archived: not in 等你's sheet, so the line opens the conversation.
           flash: _flash == item.id, onOpen: () => item.archived ? openConversation(item.conversationId) : _openPanel(item.id))),
       _ => SizedBox.shrink(key: key),
@@ -825,6 +943,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
             for (final item in list)
               if (item.id == _panelItem)
                 _AskCard(key: ValueKey('card:${item.id}'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(item.id, () => {}), files: _turnFiles(item),
+                    basis: _basis(item),
                     onOpen: () {
                       Navigator.of(sheet).pop();
                       openConversation(item.conversationId);
@@ -930,7 +1049,9 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       final there = [for (final row in view.watching) if (row.status != 'running' && !cards.any((item) => item.conversationId == row.id)) row];
       final others = [for (final row in view.waitingList) if (!cards.any((item) => item.conversationId == row.id) && !there.any((item) => item.id == row.id)) row];
       final runs = [for (final row in view.watching) if (row.status == 'running') row];
-      final projects = {...cards.map((item) => item.projectId), ...shelved.map((item) => item.projectId), ...there.map((row) => row.projectId), ...others.map((row) => row.projectId), ...runs.map((row) => row.projectId)}
+      // 记住？ rows still open: on top of 等你 (they wait for the user too, but are not counted: nothing in a conversation waits on them).
+      final remember = view.remembering;
+      final projects = {...remember.map((item) => item.project), ...cards.map((item) => item.projectId), ...shelved.map((item) => item.projectId), ...there.map((row) => row.projectId), ...others.map((row) => row.projectId), ...runs.map((row) => row.projectId)}
           .where((id) => id.isNotEmpty).toList()..sort();
       if (!projects.contains(only)) only = '';
       bool shown(String projectId) => only.isEmpty || projectId.isEmpty || projectId == only;
@@ -939,6 +1060,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       final myThere = [for (final row in there) if (shown(row.projectId)) row];
       final myOthers = [for (final row in others) if (shown(row.projectId)) row];
       final myRuns = [for (final row in runs) if (shown(row.projectId)) row];
+      final myRemember = [for (final item in remember) if (shown(item.project)) item];
       final waits = {for (final item in myCards) item.conversationId.isEmpty ? 'ask:${item.id}' : item.conversationId, for (final row in myThere) if (row.waiting) row.id, for (final row in myOthers) row.id}.length;
       final advised = [for (final item in myCards) if (item.advised) item.id];
       if (!placed) {
@@ -973,6 +1095,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
             ]))),
           title('等你', waits, palette.amber, key: const ValueKey('waitHead')),
           grey(waits == 0 ? '没有等你的事了。' : '要你定的事。按建议一按就回；要看全、打字或收起提醒，点「其他回法」。'),
+          for (final item in myRemember) Padding(padding: const EdgeInsets.only(bottom: 8), child: _rememberRow(item, key: ValueKey('panelRemember:${item.id}'))),
           // 这 N 件都按建议办: the cards whose view names an answer they take, answered with it at once; what could not be is said.
           if (advised.length > 1)
             Padding(padding: const EdgeInsets.only(bottom: 8), child: Align(alignment: Alignment.centerLeft, child: FilledButton.tonal(
@@ -985,7 +1108,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
               },
               child: Text('这 ${advised.length} 件都按建议办')))),
           for (final item in myCards)
-            _QuickCard(key: ValueKey('todo:${item.id}'), item: item, colour: _colour(item.projectId), answers: _quickAnswers(item, sheet, palette),
+            _QuickCard(key: ValueKey('todo:${item.id}'), item: item, colour: _colour(item.projectId), answers: _quickAnswers(item, sheet, palette), basis: _basis(item, compact: true),
                 onOther: () => whole(item.id), onOpen: item.conversationId.isEmpty ? null : () => open(item.conversationId)),
           for (final row in myThere)
             _WatchRow(key: ValueKey('there:${row.id}'), item: row, onTap: () => open(row.id),
@@ -1029,6 +1152,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         if (item == null) return SizedBox(height: 160, child: Center(child: Text('这张卡片已经不在了', style: TextStyle(color: context.palette.text3))));
         return _sheet(sheet, (context) => [
           _AskCard(key: ValueKey('card:$id'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(id, () => {}), files: _turnFiles(item),
+              basis: _basis(item),
               onOpen: () {
                 Navigator.of(sheet).pop();
                 openConversation(item.conversationId);
@@ -1363,14 +1487,14 @@ class _Flow extends StatelessWidget {
   }
 }
 
-/// A small link under a line of 领航's (依据, 打开对话, 撤回).
+/// A small link under a line of 领航's (查了什么, 打开对话, 撤回).
 Widget _link(BuildContext context, String label, VoidCallback? onTap, {Color? colour}) => TextButton(
       onPressed: onTap,
       style: TextButton.styleFrom(minimumSize: const Size(0, 30), padding: const EdgeInsets.symmetric(horizontal: 8), visualDensity: VisualDensity.compact, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
       child: Text(label, style: TextStyle(fontSize: 12.5, color: colour ?? context.palette.text2)),
     );
 
-/// What a line 领航 settled keeps of how it came to it (its 依据): what the conversation asked, what 领航 looked at, what it said, the files it handed over, why.
+/// What a line 领航 settled keeps of how it came to it (查了什么): what the conversation asked, what 领航 looked at, what it said, the files it handed over, why.
 class _Grounds extends StatelessWidget {
   const _Grounds({required this.item, required this.images});
   final LeadItem item;
@@ -1387,7 +1511,7 @@ class _Grounds extends StatelessWidget {
       if (item.evidence.isNotEmpty) part('我进项目里看了', _Evidence(list: item.evidence)),
       if (item.said.isNotEmpty) part('$_lead → ${item.conversation}', SelectableText(item.said, style: small)),
       if (item.attachments.isNotEmpty) part('一起交过去的附件', _Files(paths: item.attachments, images: images)),
-      if (item.reason.isNotEmpty) part('依据', SelectableText(item.reason, style: small)),
+      if (item.reason.isNotEmpty) part('理由', SelectableText(item.reason, style: small)),
     ]);
   }
 }
@@ -1401,9 +1525,9 @@ Widget _under(BuildContext context, List<Widget> children) => Container(
 
 /// What 领航 settled or saw and nothing is left to do about, as one flat row: the conversation and when, then what it did in its words
 /// (two lines at most until opened), and under it what the AI sent back ([chips]). A tap opens it: what the user attached in that
-/// conversation (said to be theirs), a settled line's 依据, and the way to the conversation.
+/// conversation (said to be theirs), a settled line's 查了什么, and the way to the conversation.
 class _QuietLine extends StatelessWidget {
-  const _QuietLine({super.key, required this.item, required this.colour, required this.words, required this.open, required this.onToggle, required this.onOpen, required this.images, required this.client, this.chips});
+  const _QuietLine({super.key, required this.item, required this.colour, required this.words, required this.open, required this.onToggle, required this.onOpen, required this.images, required this.client, this.chips, this.basis});
   final LeadItem item;
   final Color colour;
   final String words;
@@ -1412,6 +1536,8 @@ class _QuietLine extends StatelessWidget {
   final UploadCache images;
   final BackendClient client;
   final Widget? chips;
+  /// What it went by, compact.
+  final Widget? basis;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
@@ -1433,6 +1559,7 @@ class _QuietLine extends StatelessWidget {
               style: TextStyle(color: palette.text3, fontSize: 13, height: 1.45))),
         ])),
       )),
+      if (basis != null) Padding(padding: const EdgeInsets.only(left: 14, bottom: 4), child: basis),
       if (chips != null) Padding(padding: const EdgeInsets.only(left: 14, bottom: 6), child: chips),
       if (open) _under(context, [
         if (own.isNotEmpty && item.projectId.isNotEmpty) _TurnFiles(item: item, client: client, ownOnly: true),
@@ -1490,8 +1617,10 @@ class _ResolvedRow extends StatelessWidget {
 /// A conversation 领航 opened, as a block of its own: 已开新对话, then the conversation's name (a tap opens it) and what it was told;
 /// under the block its time and what can be done with it, 撤回 last and apart.
 class _StartBlock extends StatefulWidget {
-  const _StartBlock({super.key, required this.item, required this.images, required this.client, required this.colour, required this.onOpen, required this.onUndo});
+  const _StartBlock({super.key, required this.item, required this.images, required this.client, required this.colour, required this.onOpen, required this.onUndo, this.basis});
   final LeadItem item;
+  /// What it went by.
+  final Widget? basis;
   final UploadCache images;
   final BackendClient client;
   final Color colour;
@@ -1536,9 +1665,10 @@ class _StartBlockState extends State<_StartBlock> {
               style: TextStyle(color: palette.text2, fontSize: 13, height: 1.45))),
         ]),
       ),
+      if (widget.basis case final basis?) Padding(padding: const EdgeInsets.only(top: 4), child: basis),
       Row(children: [
         if (_stamp(item.at) case final time?) Padding(padding: const EdgeInsets.only(right: 4), child: _Time(time)),
-        _link(context, open ? '收起' : '依据', () => setState(() => open = !open)),
+        _link(context, open ? '收起' : '查了什么', () => setState(() => open = !open)),
         const Spacer(),
         if (item.canUndo)
           _link(context, '撤回', busy ? null : () async {
@@ -1553,10 +1683,12 @@ class _StartBlockState extends State<_StartBlock> {
 }
 
 /// What 领航 settled by itself and can still be taken back (or was): whose words went to whom, what it did, and under it its time,
-/// its 依据, the way to the conversation and 撤回.
+/// 查了什么, the way to the conversation and 撤回.
 class _DidRow extends StatefulWidget {
-  const _DidRow({super.key, required this.item, required this.images, required this.colour, required this.onOpen, required this.onUndo, this.onAmend});
+  const _DidRow({super.key, required this.item, required this.images, required this.colour, required this.onOpen, required this.onUndo, this.onAmend, this.basis});
   final LeadItem item;
+  /// What it went by.
+  final Widget? basis;
   final UploadCache images;
   final Color colour;
   final VoidCallback onOpen;
@@ -1582,11 +1714,12 @@ class _DidRowState extends State<_DidRow> {
       Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         flow,
         Text(_didSaid(item), style: TextStyle(color: palette.text3, fontSize: 13, height: 1.45, decoration: item.undone ? TextDecoration.lineThrough : null)),
+        if (widget.basis case final basis?) Padding(padding: const EdgeInsets.only(top: 4), child: basis),
       ])),
       Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
         if (_stamp(item.at) case final time?) Padding(padding: const EdgeInsets.only(right: 4), child: _Time(time)),
         if (item.undone) Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Text('已撤回', style: TextStyle(color: palette.text3, fontSize: 12))),
-        _link(context, open ? '收起' : '依据', () => setState(() => open = !open)),
+        _link(context, open ? '收起' : '查了什么', () => setState(() => open = !open)),
         _link(context, '打开对话', widget.onOpen),
         if (item.canUndo)
           _link(context, '撤回', busy ? null : () async {
@@ -1648,8 +1781,10 @@ Map<String, String> _leanAnswers(LeadItem item) => {for (final question in item.
 /// A card whole, in a sheet. One shape for every kind: each part shows when the card has it, and the answers are the ones the card gives;
 /// an answer typed goes through the page's one box ([onType]). What is picked belongs to the page ([picked]): it stays when the sheet closes.
 class _AskCard extends StatefulWidget {
-  const _AskCard({super.key, required this.item, required this.colour, required this.picked, required this.onOpen, required this.onAnswer, required this.onAgree, this.onType, this.onJump, this.onKnown, this.files, this.ruleTicked = false, this.onRule});
+  const _AskCard({super.key, required this.item, required this.colour, required this.picked, required this.onOpen, required this.onAnswer, required this.onAgree, this.onType, this.onJump, this.onKnown, this.files, this.ruleTicked = false, this.onRule, this.basis});
   final LeadItem item;
+  /// What its view went by.
+  final Widget? basis;
   /// The files of the turn it is about.
   final Widget? files;
   final Color colour;
@@ -1715,6 +1850,7 @@ class _AskCardState extends State<_AskCard> {
       if (widget.files case final files?) Padding(padding: const EdgeInsets.only(top: 8), child: files),
       if (why.isNotEmpty) mine(item.open ? '为什么问你' : '当时为什么问你', why),
       if (item.lean.isNotEmpty) mine('我的建议', item.lean),
+      if (widget.basis case final basis?) Padding(padding: const EdgeInsets.only(top: 6), child: basis),
       if (item.open && item.questions.isNotEmpty) ..._questions(palette),
       // What the tick offers, whole: recorded only when the user gives the answer it belongs to with it ticked.
       if (item.tick case final tick? when item.open && widget.onRule != null)
@@ -1851,8 +1987,10 @@ class _Dashes extends CustomPainter {
 
 /// A thing that waits, in 等你 · 在跑's sheet: whose it is, what it asks, 领航's view, the answers one tap gives, and 其他回法 ›.
 class _QuickCard extends StatelessWidget {
-  const _QuickCard({super.key, required this.item, required this.colour, required this.answers, required this.onOther, this.onOpen});
+  const _QuickCard({super.key, required this.item, required this.colour, required this.answers, required this.onOther, this.onOpen, this.basis});
   final LeadItem item;
+  /// What its view went by, compact.
+  final Widget? basis;
   final Color colour;
   final List<Widget> answers;
   /// 其他回法: the card whole, in place of this sheet.
@@ -1885,6 +2023,7 @@ class _QuickCard extends StatelessWidget {
             TextSpan(text: '建议  ', style: TextStyle(color: palette.accent, fontWeight: FontWeight.w600, fontSize: 12)),
             TextSpan(text: lean),
           ]), maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text2, fontSize: 13, height: 1.45))),
+        if (basis != null) Padding(padding: const EdgeInsets.only(top: 4), child: basis),
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
           ...answers,
@@ -1966,8 +2105,10 @@ class _LeadMark extends StatelessWidget {
 /// Something 领航 handed to the user that still waits (waved off or not), in the thread where it came up: whose words they are, a line in
 /// 领航's words, and the bar that opens it in 等你's sheet. Nothing is answered here. (Once settled it is a [_ResolvedRow].)
 class _AskLine extends StatelessWidget {
-  const _AskLine({super.key, required this.item, required this.flow, required this.colour, required this.onOpen, this.flash = false, this.files});
+  const _AskLine({super.key, required this.item, required this.flow, required this.colour, required this.onOpen, this.flash = false, this.files, this.basis});
   final LeadItem item;
+  /// What its view went by, compact.
+  final Widget? basis;
   /// The files of the turn it is about.
   final Widget? files;
   /// Just jumped to: marked for a moment.
@@ -2010,6 +2151,7 @@ class _AskLine extends StatelessWidget {
       // 领航's plain words stand alone; only what was asked as it came gets the kind's lead-in (as on the desktop).
       Text((item.title.isNotEmpty ? '' : _leads[item.kind] ?? '') + _clip(_saidOf(item), 140), style: TextStyle(color: palette.text, fontSize: 14.5, height: 1.5)),
       if (why.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(_clip(why, 140), style: TextStyle(color: palette.amber, fontSize: 13, height: 1.45))),
+      if (basis != null) Padding(padding: const EdgeInsets.only(top: 4), child: basis),
       if (files != null) Padding(padding: const EdgeInsets.only(top: 6), child: files),
       const SizedBox(height: 8),
       bar,
@@ -2055,5 +2197,222 @@ class _TurnFiles extends StatelessWidget {
         ]),
       ],
     ]);
+  }
+}
+
+const _basisKinds = {'rule': '授权', 'judgment': '判断', 'fact': '事实'};
+
+/// What a line went by (its basis), as chips: the kind (授权 / 判断 / 事实) and the words, cut short; one deleted since says so, muted.
+/// [compact]: only the first and +N, which unfolds the rest (where a row has little room). A tap on one still there opens it in ⋯.
+class _BasisChips extends StatefulWidget {
+  const _BasisChips({super.key, required this.list, required this.onTap, this.compact = false});
+  final List<LeadBasis> list;
+  final bool compact;
+  final ValueChanged<LeadBasis> onTap;
+  @override
+  State<_BasisChips> createState() => _BasisChipsState();
+}
+
+class _BasisChipsState extends State<_BasisChips> {
+  bool all = false;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final folded = widget.compact && !all && widget.list.length > 1;
+    final shown = folded ? widget.list.take(1) : widget.list;
+    Color colour(LeadBasis basis) => basis.gone ? palette.text3 : basis.kind == 'fact' ? palette.green : basis.kind == 'rule' ? palette.amber : palette.accent;
+    Widget chip(LeadBasis basis) => Material(color: palette.fill, borderRadius: BorderRadius.circular(6), child: InkWell(
+          key: ValueKey('basisChip:${basis.ref}'), borderRadius: BorderRadius.circular(6), onTap: basis.gone ? null : () => widget.onTap(basis),
+          child: Container(constraints: const BoxConstraints(maxWidth: 240), padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), child: Text.rich(TextSpan(children: [
+            TextSpan(text: '${_basisKinds[basis.kind] ?? basis.kind} ', style: TextStyle(color: colour(basis), fontWeight: FontWeight.w600)),
+            TextSpan(text: _clip(basis.text, 24), style: TextStyle(color: basis.gone ? palette.text3 : palette.text2, decoration: basis.gone ? TextDecoration.lineThrough : null)),
+            if (basis.gone) TextSpan(text: ' 依据已删除', style: TextStyle(color: palette.text3)),
+          ]), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12))),
+        ));
+    return Wrap(spacing: 5, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      Text('依据', style: TextStyle(color: palette.text3, fontSize: 12)),
+      for (final basis in shown) chip(basis),
+      if (folded)
+        Material(color: palette.fill, borderRadius: BorderRadius.circular(6), child: InkWell(
+          key: const ValueKey('basisMore'), borderRadius: BorderRadius.circular(6), onTap: () => setState(() => all = true),
+          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), child: Text('+${widget.list.length - 1}', style: TextStyle(color: palette.text2, fontSize: 12))),
+        )),
+    ]);
+  }
+}
+
+/// A 记住？ row part way through: rewritten (改一下), the scope picked, being sent. It belongs to the page, so a redraw keeps it.
+class _RememberDraft extends ChangeNotifier {
+  _RememberDraft(LeadItem item) : text = TextEditingController(text: item.text), why = TextEditingController(text: item.why), project = item.project;
+  final TextEditingController text, why;
+  String project;
+  bool editing = false, busy = false;
+  void change(VoidCallback run) {
+    run();
+    notifyListeners();
+  }
+  @override
+  void dispose() {
+    text.dispose();
+    why.dispose();
+    super.dispose();
+  }
+}
+
+/// 记住？: a judgment 领航 offers to keep: its words, why, the scope (所有项目 or a project; the row's own at first), and 记住 / 改一下 / 不用.
+/// Nothing is kept until 记住.
+class _RememberRow extends StatelessWidget {
+  const _RememberRow({required this.item, required this.draft, required this.scopes, required this.name, required this.onSave, required this.onSkip});
+  final LeadItem item;
+  final _RememberDraft draft;
+  final List<String> scopes;
+  final String Function(String project) name;
+  final VoidCallback onSave, onSkip;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final small = TextStyle(color: palette.text2, fontSize: 13, height: 1.45);
+    InputDecoration field(String hint) => InputDecoration(isDense: true, hintText: hint, filled: true, fillColor: palette.surface,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: palette.line)));
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 4), padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+      decoration: BoxDecoration(color: Color.alphaBlend(palette.accent.withValues(alpha: 0.06), palette.fill), borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: palette.accent.withValues(alpha: 0.3))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text.rich(TextSpan(children: [
+          TextSpan(text: '记住？', style: TextStyle(color: palette.accent, fontWeight: FontWeight.w700, fontSize: 13)),
+          if (item.fromText.isNotEmpty) TextSpan(text: '  来自「${item.fromText}」', style: TextStyle(color: palette.text3, fontSize: 12)),
+        ]), maxLines: 1, overflow: TextOverflow.ellipsis),
+        const SizedBox(height: 4),
+        if (draft.editing) ...[
+          TextField(key: ValueKey('rememberText:${item.id}'), controller: draft.text, minLines: 1, maxLines: 4, style: TextStyle(color: palette.text, fontSize: 14.5), decoration: field('以后怎么办')),
+          const SizedBox(height: 6),
+          TextField(key: ValueKey('rememberWhy:${item.id}'), controller: draft.why, minLines: 1, maxLines: 3, style: small, decoration: field('为什么（可不填）')),
+        ] else ...[
+          Text('以后：${item.text}', style: TextStyle(color: palette.text, fontSize: 14.5, fontWeight: FontWeight.w600, height: 1.45)),
+          Padding(padding: const EdgeInsets.only(top: 2), child: Text(item.why.isEmpty ? '理由：你没说，我不编' : '因为：${item.why}', style: TextStyle(color: palette.text3, fontSize: 13, height: 1.45))),
+        ],
+        const SizedBox(height: 6),
+        Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Text('范围', style: TextStyle(color: palette.text3, fontSize: 12)),
+          for (final project in scopes)
+            ChoiceChip(key: ValueKey('rememberScope:${item.id}:$project'), visualDensity: VisualDensity.compact, selected: draft.project == project,
+                label: Text(name(project), style: const TextStyle(fontSize: 12.5)), onSelected: draft.busy ? null : (_) => draft.change(() => draft.project = project)),
+        ]),
+        const SizedBox(height: 6),
+        Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          FilledButton(key: ValueKey('rememberSave:${item.id}'), onPressed: draft.busy ? null : onSave, style: FilledButton.styleFrom(visualDensity: VisualDensity.compact), child: const Text('记住')),
+          TextButton(key: ValueKey('rememberEdit:${item.id}'), onPressed: draft.busy ? null : () => draft.change(() => draft.editing = !draft.editing),
+              style: TextButton.styleFrom(visualDensity: VisualDensity.compact), child: Text(draft.editing ? '不改了' : '改一下')),
+          OutlinedButton(key: ValueKey('rememberSkip:${item.id}'), onPressed: draft.busy ? null : onSkip, style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact), child: const Text('不用')),
+        ]),
+        Text('记住的只用来给建议，不等于授权。', style: TextStyle(color: palette.text3, fontSize: 11.5)),
+      ]),
+    );
+  }
+}
+
+/// A 记住？ settled: one quiet line, 记住了：… (and where it holds) or 没记：….
+class _RememberedLine extends StatelessWidget {
+  const _RememberedLine({super.key, required this.item, required this.text, required this.scope});
+  final LeadItem item;
+  final String text, scope;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final saved = item.done == 'saved';
+    return Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text.rich(TextSpan(children: [
+      TextSpan(text: saved ? '记住了：' : '没记：', style: TextStyle(color: saved ? palette.accent : palette.text3, fontWeight: FontWeight.w600)),
+      TextSpan(text: text),
+      if (scope.isNotEmpty) TextSpan(text: ' · $scope', style: TextStyle(color: palette.text3, fontSize: 12)),
+    ]), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text2, fontSize: 13, height: 1.45)));
+  }
+}
+
+/// A memory being edited in 它记得的: its words, why and project as changed so far.
+class _MemoryDraft {
+  _MemoryDraft(LeadMemory memory) : text = TextEditingController(text: memory.text), why = TextEditingController(text: memory.why), project = memory.project;
+  final TextEditingController text, why;
+  String project;
+  void dispose() {
+    text.dispose();
+    why.dispose();
+  }
+}
+
+/// One thing 领航 remembers in 它记得的: kind, project, words, why, how often it was used, a fact's check date (可能过时 once old), 改 / 删.
+/// [draft]: being edited (its fields in place of the words).
+class _MemoryRow extends StatelessWidget {
+  const _MemoryRow({super.key, required this.memory, required this.name, required this.scopes, required this.onEdit, required this.onCancel, required this.onScope,
+      required this.onSave, required this.onDelete, this.draft, this.focus = false});
+  final LeadMemory memory;
+  final String Function(String project) name;
+  final List<String> scopes;
+  final _MemoryDraft? draft;
+  /// Opened from a basis chip: marked.
+  final bool focus;
+  final VoidCallback onEdit, onCancel, onSave, onDelete;
+  final ValueChanged<String> onScope;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette, draft = this.draft;
+    final colour = memory.fact ? palette.green : palette.accent;
+    final checked = memory.checked ?? memory.at;
+    final stale = memory.stale;
+    String day(DateTime time) { final wall = wallTime(time); return '${wall.month}月${wall.day}日'; }
+    final meta = [
+      '用过 ${memory.uses} 次',
+      if (memory.fact && checked != null) '查证于 ${day(checked)}',
+    ].join(' · ');
+    InputDecoration field(String hint) => InputDecoration(isDense: true, hintText: hint, border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)));
+    Widget action(String label, VoidCallback onTap, {Key? key, Color? colour}) => TextButton(key: key, onPressed: onTap,
+        style: TextButton.styleFrom(visualDensity: VisualDensity.compact, minimumSize: const Size(0, 28), padding: const EdgeInsets.symmetric(horizontal: 8), tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            foregroundColor: colour ?? palette.text2),
+        child: Text(label, style: const TextStyle(fontSize: 13)));
+    return Container(
+      margin: const EdgeInsets.only(top: 6), padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+      decoration: BoxDecoration(color: focus ? palette.accent.withValues(alpha: 0.08) : palette.fill, borderRadius: BorderRadius.circular(10),
+          border: focus ? Border.all(color: palette.accent.withValues(alpha: 0.4)) : null),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1), decoration: BoxDecoration(color: colour.withValues(alpha: 0.13), borderRadius: BorderRadius.circular(4)),
+              child: Text(memory.fact ? '事实' : '判断', style: TextStyle(color: colour, fontSize: 11.5, fontWeight: FontWeight.w600))),
+          const SizedBox(width: 6),
+          Expanded(child: Text(name(memory.project), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text3, fontSize: 12))),
+          if (draft == null) ...[
+            action('改', onEdit, key: ValueKey('memoryEdit:${memory.id}')),
+            action('删', onDelete, key: ValueKey('memoryDelete:${memory.id}'), colour: palette.red),
+          ],
+        ]),
+        const SizedBox(height: 4),
+        if (draft != null) ...[
+          TextField(key: ValueKey('memoryText:${memory.id}'), controller: draft.text, minLines: 1, maxLines: 4, decoration: field('记的内容')),
+          const SizedBox(height: 6),
+          TextField(key: ValueKey('memoryWhy:${memory.id}'), controller: draft.why, minLines: 1, maxLines: 3, decoration: field(memory.fact ? '查的是什么（可不填）' : '为什么（可不填）')),
+          const SizedBox(height: 6),
+          Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text('范围', style: TextStyle(color: palette.text3, fontSize: 12)),
+            for (final project in scopes)
+              ChoiceChip(key: ValueKey('memoryScope:${memory.id}:$project'), visualDensity: VisualDensity.compact, selected: draft.project == project,
+                  label: Text(name(project), style: const TextStyle(fontSize: 12.5)), onSelected: (_) => onScope(project)),
+          ]),
+          Row(children: [
+            FilledButton(key: ValueKey('memorySave:${memory.id}'), onPressed: onSave, style: FilledButton.styleFrom(visualDensity: VisualDensity.compact), child: const Text('保存')),
+            const SizedBox(width: 6),
+            action('取消', onCancel),
+          ]),
+        ] else ...[
+          Text(memory.text, style: TextStyle(color: palette.text, fontSize: 14.5, fontWeight: FontWeight.w500, height: 1.45)),
+          if (memory.why.isNotEmpty)
+            Text('${memory.fact ? '查的是：' : '因为：'}${memory.why}', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.45)),
+          if (memory.sourceText.isNotEmpty)
+            Text('来自：${memory.sourceText}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text3, fontSize: 12, height: 1.45)),
+          Padding(padding: const EdgeInsets.only(top: 2), child: Text.rich(TextSpan(children: [
+            TextSpan(text: meta),
+            if (stale) TextSpan(text: ' · 可能过时', style: TextStyle(color: palette.amber, fontWeight: FontWeight.w600)),
+          ]), style: TextStyle(color: palette.text3, fontSize: 12))),
+        ],
+      ]),
+    );
   }
 }
