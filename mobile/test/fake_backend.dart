@@ -453,6 +453,13 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => [
         if (follow && (ask['free'] != true || (ask['lean'] as String? ?? '').isEmpty || (ask['options'] as List? ?? const []).any((option) => option != '我去看'))) {
           return _json({'error': '这张卡片没有可以直接照办的建议'}, 409);
         }
+        // Like the backend: a tool card takes only its own answers; 批准调用 makes the call, which leaves its line.
+        if (ask['kind'] == 'tool' && !(ask['options'] as List? ?? const []).contains(answer)) return _json({'error': '这张卡片只能选「批准调用」或「取消」'}, 409);
+        if (ask['kind'] == 'tool' && answer == '批准调用') {
+          final call = (ask['tool'] as Map).cast<String, dynamic>();
+          leadItems.add({'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'tool', 'server': call['server'], 'serverName': call['serverName'],
+            'tool': call['name'], 'args': jsonEncode(call['args']), 'ok': true, 'size': 12, 'by': 'approved'});
+        }
         // Like the backend: an approval takes only its two words, a question needs its picks.
         if (ask['kind'] == 'approval' && answer != '批准' && answer != '拒绝') return _json({'error': '这张卡片只能选「批准」或「拒绝」'}, 409);
         if (ask['kind'] == 'question' && (answers == null || answers.isEmpty)) return _json({'error': '先选一个答案'}, 409);
@@ -644,6 +651,35 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => [
             playbooks.remove(playbook);
           default:
             return _json({'error': 'action 只能是 rollback、delete 或 limit'}, 409);
+        }
+        _touch();
+        return _json({...lead!, 'items': leadItems});
+      // Outside tools from the phone, like the backend: a tool's tier, switching a server off, or removing it; never adding or switching one on.
+      case ('POST', ['lead', 'tools', 'revoke']) when lead != null:
+        if (!const {'tier', 'disable', 'remove'}.contains(body['action'])) return _json({'error': '手机上只能改档位、停用或删除外部工具'}, 409);
+        final servers = ((lead!['tools'] ??= <Map<String, dynamic>>[]) as List).cast<Map<String, dynamic>>();
+        final server = servers.where((item) => item['id'] == body['id']).firstOrNull;
+        if (server == null) return _json({'error': '没有这个外部工具'}, 409);
+        switch (body['action']) {
+          case 'remove':
+            servers.remove(server);
+          case 'disable':
+            server['enabled'] = false;
+          case 'tier':
+            if (!const {'off', 'read', 'ask'}.contains(body['tier'])) return _json({'error': '档位只能是 off、read、ask'}, 409);
+            final tool = (server['tools'] as List).cast<Map<String, dynamic>>().where((item) => item['name'] == body['tool']).firstOrNull;
+            if (tool == null) return _json({'error': '没有这个工具：${body['tool']}'}, 409);
+            tool['tier'] = body['tier'];
+        }
+        // A card waiting on a tool taken away is closed.
+        for (final ask in leadItems) {
+          if (ask['type'] != 'ask' || ask['kind'] != 'tool' || ask['resolved'] != null) continue;
+          final call = (ask['tool'] as Map).cast<String, dynamic>();
+          if (call['server'] != server['id']) continue;
+          final tool = (server['tools'] as List).cast<Map<String, dynamic>>().where((item) => item['name'] == call['name']).firstOrNull;
+          if (!servers.contains(server) || server['enabled'] == false || tool == null || tool['tier'] == 'off') {
+            ask['resolved'] = {'answer': '', 'by': 'elsewhere', 'at': currentTime().toUtc().toIso8601String()};
+          }
         }
         _touch();
         return _json({...lead!, 'items': leadItems});

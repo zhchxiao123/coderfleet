@@ -443,6 +443,53 @@ class LeadPlaybookDraft {
 /// A playbook and step a line or card is about (lead-playbooks.ts `Play`).
 typedef LeadPlay = ({String id, String name, int version, int step});
 
+/// One tool of an outside tool server (node-app/src/lead-mcp.ts `McpTool`): its name, what it says it does, and the tier the user set
+/// (`off` never offered, `read` 领航 calls it by itself and each call leaves a line, `ask` each call is a card the user approves).
+class LeadTool {
+  LeadTool({required this.name, this.description = '', this.tier = 'ask'});
+  factory LeadTool.fromJson(Map<String, dynamic> json) =>
+      LeadTool(name: _text(json['name']), description: _text(json['description']), tier: const {'off', 'read', 'ask'}.contains(json['tier']) ? json['tier'] as String : 'ask');
+  final String name, description, tier;
+}
+
+/// An outside tool server 领航 may use (the view's `tools`; lead-mcp.ts `McpServer`): `http` at [url] or `stdio` running [command] in the
+/// 领航工具 container ([url] only says where: the whole address stays on the computer). [headers] and [env]: the names of the request
+/// headers or environment variables given for it (their values never leave the computer). [checked] and
+/// [error]: when its tools were last listed and what went wrong then ('' fine). The phone changes a tier, switches one off or removes it
+/// ([BackendClient.leadToolRevoke]); connecting and switching one on are the desktop App's.
+class LeadToolServer {
+  LeadToolServer({required this.id, required this.name, this.transport = 'http', this.url = '', this.command = const [], this.enabled = true, this.tools = const [],
+      this.checked, this.error = '', this.headers = const [], this.env = const []});
+  factory LeadToolServer.fromJson(Map<String, dynamic> json) => LeadToolServer(
+        id: _text(json['id']), name: _text(json['name']), transport: json['transport'] == 'stdio' ? 'stdio' : 'http', url: _text(json['url']),
+        command: _strings(json['command']), enabled: json['enabled'] != false,
+        tools: _maps(json['tools']).map(LeadTool.fromJson).where((tool) => tool.name.isNotEmpty).toList(),
+        checked: DateTime.tryParse(_text(json['checked'])), error: _text(json['error']), headers: _strings(json['headers']), env: _strings(json['env']));
+  final String id, name, transport, url, error;
+  final List<String> command, headers, env;
+  final bool enabled;
+  final List<LeadTool> tools;
+  final DateTime? checked;
+  /// Where it is: the address, or the command it runs.
+  String get place => transport == 'stdio' ? command.join(' ') : url;
+}
+
+/// A call of an outside tool: on an `ask` of kind `tool`, the call the user approves ([words]: what of theirs it was for); on a `tool`
+/// line, a call made and recorded ([ok], [error], the answer's [size], and [by] `read` (可查, by itself) or `approved` (the user said so)).
+/// [args] is its input as JSON (clipped on a line).
+class LeadToolCall {
+  LeadToolCall({required this.server, required this.serverName, required this.name, this.args = '', this.words = '', this.ok = true, this.error = '', this.size = 0, this.by = ''});
+  /// An ask's `tool`.
+  factory LeadToolCall.asked(Map<String, dynamic> json) => LeadToolCall(server: _text(json['server']), serverName: _text(json['serverName']), name: _text(json['name']),
+      args: json['args'] is Map ? jsonEncode(json['args']) : _text(json['args']), words: _text(json['words']));
+  /// A `tool` line of the thread.
+  factory LeadToolCall.made(Map<String, dynamic> json) => LeadToolCall(server: _text(json['server']), serverName: _text(json['serverName']), name: _text(json['tool']),
+      args: _text(json['args']), ok: json['ok'] == true, error: _text(json['error']), size: json['size'] is int ? json['size'] as int : 0, by: json['by'] == 'approved' ? 'approved' : 'read');
+  final String server, serverName, name, args, words, error, by;
+  final bool ok;
+  final int size;
+}
+
 /// One cell of the 授权 grid (node-app/src/lead.ts `grantCells`): a kind of thing ([type], named by [LeadView.grantTypes]) in a project
 /// or in every project. `L2`: 领航 does it by itself, leaves a line, and the user can 改口; `L1`: it asks first.
 class LeadGrantCell {
@@ -521,7 +568,7 @@ class LeadMemory {
 
 /// One entry of 领航's thread: `user` / `lead` / `note` (text), `did` (what it settled),
 /// `seen` (a finished turn with nothing for the user), `ask` (handed to the user) or `remember` (记住？: a judgment it offers to keep;
-/// kind `playbook`: 存成打法？, a playbook it offers to keep).
+/// kind `playbook`: 存成打法？, a playbook it offers to keep) or `tool` (an outside tool it called, [tool]).
 class LeadItem {
   LeadItem({
     required this.id, required this.type, this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
@@ -529,7 +576,7 @@ class LeadItem {
     this.kind = '', this.title = '', this.rule = '', this.quote, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
     this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.archived = false, this.at, this.run = '', this.reminder = '',
     this.amend = false, this.amended = '', this.advised = false, this.limits, this.tick,
-    this.basis = const [], this.project = '', this.from = '', this.fromText = '', this.done = '', this.memory = '', this.act = '', this.grant, this.playbook, this.source = '', this.play,
+    this.basis = const [], this.project = '', this.from = '', this.fromText = '', this.done = '', this.memory = '', this.act = '', this.grant, this.playbook, this.source = '', this.play, this.tool,
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
         id: _text(json['id']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
@@ -549,7 +596,8 @@ class LeadItem {
         act: _text(json['act']), grant: json['grant'] is Map ? LeadGrantOffer.fromJson(_map(json['grant'])) : null,
         playbook: json['playbook'] is Map ? LeadPlaybookDraft.fromJson(_map(json['playbook'])) : null, source: _text(json['source']),
         play: json['play'] is Map && _text(_map(json['play'])['id']).isNotEmpty ? (id: _text(_map(json['play'])['id']), name: _text(_map(json['play'])['name']),
-            version: _map(json['play'])['version'] is int ? _map(json['play'])['version'] as int : 1, step: _map(json['play'])['step'] is int ? _map(json['play'])['step'] as int : 1) : null);
+            version: _map(json['play'])['version'] is int ? _map(json['play'])['version'] as int : 1, step: _map(json['play'])['step'] is int ? _map(json['play'])['step'] as int : 1) : null,
+        tool: json['type'] == 'tool' ? LeadToolCall.made(json) : json['tool'] is Map ? LeadToolCall.asked(_map(json['tool'])) : null);
   final String id, type, text, conversationId, conversation, projectId;
   /// The run of 领航 that wrote it ('' for a line written outside one): a reply and the conversations it opened in the same run go together.
   final String run;
@@ -613,6 +661,8 @@ class LeadItem {
   final String source;
   /// `ask`, `did` along a playbook: which and the step (a finished card's [lean] is that step's message); null otherwise.
   final LeadPlay? play;
+  /// `ask` of kind `tool`: the call it asks to make; `tool`: the call made. Null on every other line.
+  final LeadToolCall? tool;
   bool get canUndo => undo.isNotEmpty && !undone;
   /// `remember`: still waits for 记住 / 不用.
   bool get remembering => type == 'remember' && done.isEmpty;
@@ -656,7 +706,7 @@ class LeadView {
     required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.rules = const [], this.waiting = 0, this.items = const [],
     this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.run, this.liveRun, this.waitingList = const [],
     this.limits = const [], this.memories = const [], this.remembering = const [], this.mergeLimits = (files: 10, lines: 400),
-    this.grantTypes = const {}, this.grantCells = const [], this.playbooks = const [],
+    this.grantTypes = const {}, this.grantCells = const [], this.playbooks = const [], this.tools = const [], this.toolTiers = const {},
   });
   factory LeadView.fromJson(Map<String, dynamic> json) => LeadView(
         configured: json['configured'] == true, enabled: json['enabled'] == true, model: _text(json['model']), problem: _text(json['problem']),
@@ -674,7 +724,9 @@ class LeadView {
         mergeLimits: _mergeLimits(json['mergeLimits']) ?? (files: 10, lines: 400),
         grantTypes: {for (final entry in _map(json['grantTypes']).entries) if (entry.value is String) entry.key: entry.value as String},
         grantCells: _maps(json['grantCells']).map(LeadGrantRow.fromJson).toList(),
-        playbooks: _maps(json['playbooks']).map(LeadPlaybook.fromJson).where((item) => item.id.isNotEmpty).toList());
+        playbooks: _maps(json['playbooks']).map(LeadPlaybook.fromJson).where((item) => item.id.isNotEmpty).toList(),
+        tools: _maps(json['tools']).map(LeadToolServer.fromJson).where((item) => item.id.isNotEmpty).toList(),
+        toolTiers: {for (final entry in _map(json['toolTiers']).entries) if (entry.value is String) entry.key: entry.value as String});
   /// `configured`: 领航's model can be called; `problem` says why not.
   final bool configured, enabled;
   final String model, problem;
@@ -696,6 +748,10 @@ class LeadView {
   final List<LeadGrantRow> grantCells;
   /// The user's playbooks ([BackendClient.leadPlaybook] brings a version back, sets the limit or deletes one).
   final List<LeadPlaybook> playbooks;
+  /// Outside tool servers ([BackendClient.leadToolRevoke] changes a tier, switches one off or removes it), and the tiers by key in the
+  /// backend's words (`off` / `read` / `ask`).
+  final List<LeadToolServer> tools;
+  final Map<String, String> toolTiers;
   /// Cards the user has not answered yet.
   final int waiting;
   final List<LeadItem> items;

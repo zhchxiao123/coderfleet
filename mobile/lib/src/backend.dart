@@ -403,6 +403,11 @@ class BackendClient {
   Future<LeadView> leadPlaybook({required String action, required String id, int? version, int? maxOpen}) async =>
       LeadView.fromJson(asMap(await _call('POST', 'lead/playbooks', body: {'action': action, 'id': id, 'version': ?version, 'maxOpen': ?maxOpen})));
 
+  /// What the phone may do with an outside tool server ([LeadView.tools]): `tier` sets [tool]'s tier (`off` / `read` / `ask`), `disable`
+  /// switches the server off, `remove` takes it away. Connecting one and switching it on again are the desktop App's. Returns the view.
+  Future<LeadView> leadToolRevoke({required String action, required String id, String? tool, String? tier}) async =>
+      LeadView.fromJson(asMap(await _call('POST', 'lead/tools/revoke', body: {'action': action, 'id': id, 'tool': ?tool, 'tier': ?tier})));
+
   /// A project's merge limits go back to the default ([LeadView.limits] lists the raised ones).
   Future<void> leadResetLimits(String projectId) => _call('DELETE', 'lead/limits/${Uri.encodeComponent(projectId)}');
 

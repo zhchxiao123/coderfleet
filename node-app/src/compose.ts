@@ -142,7 +142,14 @@ async function allocateIdePort(used: Set<number>): Promise<number> {
   throw new WorkspaceError('没有可用的 IDE 端口');
 }
 
-export interface ComposeResult { readonly data: Json; readonly gost?: Json; readonly projects: number }
+/** 领航工具 (see generateCompose): its service, container, relay and the compose profile that starts them. */
+export const LEAD_TOOLS_SERVICE = 'lead-tools';
+export const LEAD_TOOLS_CONTAINER = 'coderfleet-lead-tools';
+export const LEAD_TOOLS_RELAY = 'lead-tools-relay';
+export const LEAD_TOOLS_PROFILE = 'lead-tools';
+
+/** `leadToolsProblem`: why 领航工具 cannot start with this configuration ('' / absent: it can). */
+export interface ComposeResult { readonly data: Json; readonly gost?: Json; readonly leadGost: Json; readonly projects: number; readonly leadToolsProblem?: string }
 
 export async function generateCompose(workspace: string, dockerPath = 'docker'): Promise<ComposeResult> {
   const config = loadConfig(workspace);
@@ -150,6 +157,7 @@ export async function generateCompose(workspace: string, dockerPath = 'docker'):
   const accounts = new Map(parseConf(join(workspace, 'accounts.conf')).filter(record => record.NAME).map(record => [record.NAME as string, record]));
   const image = imageName(config);
   const subnet = config.INTERNAL_SUBNET || '172.21.0.0/16';
+  const leadSubnet = config.LEAD_TOOLS_SUBNET || '172.31.254.0/24';
   const relayIp = config.RELAY_IP || '172.21.0.2';
   const relayPort = config.RELAY_LISTEN_PORT || '7890';
   const proxyHost = config.PROXY_HOST || 'host.docker.internal';
@@ -307,9 +315,47 @@ export async function generateCompose(workspace: string, dockerPath = 'docker'):
     relay.volumes = ['./proxy-relay-config.yaml:/etc/gost/config.yaml:ro'];
     services['proxy-relay'] = relay;
   }
-  const networks: Json = { extnet: { driver: 'bridge' } };
+  // 领航工具: where 领航's local (stdio) MCP servers run — third-party code. Nothing of the host, of a project or of an account is
+  // mounted; no capabilities, no sudo. Its own internal network holds only its own relay (an HTTP proxy and nothing else: no DNS,
+  // no bridges to the backend or the helper), so it reaches neither the projects' containers nor the main relay. Both start only
+  // when 领航 needs them (`--profile lead-tools`).
+  const leadRelayUrl = 'http://' + LEAD_TOOLS_RELAY + ':' + relayPort;
+  services[LEAD_TOOLS_SERVICE] = {
+    image, platform, pull_policy: 'never', container_name: LEAD_TOOLS_CONTAINER, restart: 'unless-stopped', profiles: [LEAD_TOOLS_PROFILE],
+    networks: { leadnet: {} }, entrypoint: ['sleep'], command: ['infinity'], working_dir: '/home/byclaw',
+    cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'],
+    environment: { TZ: timezone, HTTP_PROXY: leadRelayUrl, HTTPS_PROXY: leadRelayUrl, http_proxy: leadRelayUrl, https_proxy: leadRelayUrl,
+      ALL_PROXY: leadRelayUrl, all_proxy: leadRelayUrl, NO_PROXY: 'localhost,127.0.0.1', no_proxy: 'localhost,127.0.0.1' },
+    depends_on: { [LEAD_TOOLS_RELAY]: { condition: 'service_healthy' } },
+  };
+  // With Xray, its relay goes out through Xray too (over extnet: Xray is there whether or not a project uses the relay). No Xray
+  // configuration: 领航工具 cannot start (said when it is asked to), the rest of the file is as without it.
+  let leadToolsProblem = '';
+  if (proxyMode === 'xray' && !services['xray-proxy'] && !existsSync(xrayConfig)) leadToolsProblem = 'Xray 配置文件不存在：' + xrayConfig;
+  else if (proxyMode === 'xray' && !services['xray-proxy']) {
+    services['xray-proxy'] = {
+      image: xrayImage, container_name: 'coderfleet-xray-proxy', restart: 'unless-stopped', profiles: [LEAD_TOOLS_PROFILE], networks: { extnet: {} },
+      volumes: [xrayConfig + ':/etc/xray/config.json:ro'], command: ['run', '-c', '/etc/xray/config.json'],
+    };
+  }
+  const leadRelay: Json = {
+    image: relayImageName, container_name: 'coderfleet-lead-tools-relay', restart: 'unless-stopped', profiles: [LEAD_TOOLS_PROFILE],
+    networks: { leadnet: {}, extnet: {} }, extra_hosts: ['host.docker.internal:host-gateway'],
+    healthcheck: { test: ['CMD', 'sh', '-c', 'nc -z localhost ' + relayPort], interval: '8s', timeout: '4s', retries: 5, start_period: '5s' },
+    command: '-C /etc/gost/config.yaml', volumes: ['./lead-tools-relay-config.yaml:/etc/gost/config.yaml:ro'],
+  };
+  if (proxyMode === 'xray') leadRelay.depends_on = { 'xray-proxy': { condition: 'service_started' } };
+  services[LEAD_TOOLS_RELAY] = leadRelay;
+  const leadGost: Json = {
+    services: [{ name: 'service-0', addr: ':' + relayPort, handler: { type: 'http', chain: 'chain-0' }, listener: { type: 'tcp' } }],
+    chains: [{ name: 'chain-0', hops: [{ name: 'hop-0', nodes: [{ name: 'node-0',
+      addr: (proxyMode === 'xray' ? 'xray-proxy:' + xrayPort : upstreamHost + ':' + upstreamPort), connector: { type: 'http' } }] }] }],
+  };
+
+  // A subnet of its own, given, so Docker never hands it the projects' (made later) when 领航工具 starts first.
+  const networks: Json = { extnet: { driver: 'bridge' }, leadnet: { driver: 'bridge', internal: true, ipam: { config: [{ subnet: leadSubnet }] } } };
   if (needsRelay) networks.intnet = { driver: 'bridge', internal: true, ipam: { config: [{ subnet }] } };
-  return { data: { networks, services }, gost, projects: count };
+  return { data: { networks, services }, gost, leadGost, projects: count, ...(leadToolsProblem ? { leadToolsProblem } : {}) };
 }
 
 function writeAtomic(path: string, content: string): void {
@@ -323,6 +369,7 @@ export async function writeCompose(workspace: string, dockerPath = 'docker'): Pr
   const result = await generateCompose(workspace, dockerPath);
   const header = '# !! 此文件由 CoderFleet 自动生成，请勿手动编辑 !!\n';
   if (result.gost) writeAtomic(join(workspace, 'proxy-relay-config.yaml'), header + JSON.stringify(result.gost, null, 2) + '\n');
+  writeAtomic(join(workspace, 'lead-tools-relay-config.yaml'), header + JSON.stringify(result.leadGost, null, 2) + '\n');
   writeAtomic(join(workspace, 'docker-compose.yml'), header + JSON.stringify(result.data, null, 2) + '\n');
   return result;
 }

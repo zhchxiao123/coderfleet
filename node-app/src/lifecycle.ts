@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { imageName, relayImage, writeCompose, type ComposeResult } from './compose.js';
+import { generateCompose, imageName, LEAD_TOOLS_CONTAINER, LEAD_TOOLS_PROFILE, LEAD_TOOLS_RELAY, LEAD_TOOLS_SERVICE, relayImage, writeCompose, type ComposeResult } from './compose.js';
 import type { ProjectPlan } from './project-create.js';
 import { addProject, defaultProjectImage, loadConfig, projectDockerfilePath, projectImage, readWorkspace, removeProject, setProjectImage, SETTINGS, truthy, WorkspaceError, writeSettings, type WorkspaceProject } from './conf.js';
 import { VERSION } from './version.js';
@@ -144,6 +144,34 @@ export class Lifecycle {
 
   private compose(): string[] { return ['compose', '-f', join(this.workspace, 'docker-compose.yml')]; }
 
+  private leadToolsStarting: Promise<void> | undefined;
+  /** The 领航工具 relay's configuration as it was when this backend last started it (a proxy changed since: it is started again). */
+  private leadRelayConfig: string | undefined;
+
+  /**
+   * Makes sure 领航工具 (the container 领航's local MCP servers run in, see generateCompose) is running, starting it (and its
+   * relay) when it is not, and its relay again when the proxy it goes out through changed. Returns the command line that runs
+   * `command` in it with stdin attached; `env` names variables the caller puts in the environment of that command line
+   * (`docker exec -e NAME` takes the value from there, not from the argv).
+   */
+  public async leadTools(command: readonly string[], env: readonly string[] = []): Promise<string[]> {
+    this.leadToolsStarting ??= (async () => {
+      const generated = await generateCompose(this.workspace, this.dockerPath);
+      if (generated.leadToolsProblem) throw new WorkspaceError('领航工具容器起不来：' + generated.leadToolsProblem);
+      const relay = JSON.stringify(generated.leadGost);
+      const running = (await this.containers()).get(LEAD_TOOLS_CONTAINER)?.state === 'running';
+      if (running && relay === this.leadRelayConfig) return;
+      const image = imageName(loadConfig(this.workspace));
+      if (!running && !(await this.imageExists(image))) throw new WorkspaceError('领航工具容器要用的镜像 ' + image + ' 还没有，先在设置里下载或构建镜像');
+      await this.prepare(() => undefined, [LEAD_TOOLS_SERVICE]);
+      await run(this.dockerPath, [...this.compose(), '--profile', LEAD_TOOLS_PROFILE, 'up', '-d',
+        ...(running ? ['--force-recreate', '--no-deps', LEAD_TOOLS_RELAY] : [LEAD_TOOLS_SERVICE])], { timeout: 180_000, maxBuffer: 4_000_000 });
+      this.leadRelayConfig = relay;
+    })().finally(() => { this.leadToolsStarting = undefined; });
+    await this.leadToolsStarting;
+    return [this.dockerPath, 'exec', '-i', ...env.flatMap(name => ['-e', name]), LEAD_TOOLS_CONTAINER, ...command];
+  }
+
   private start(kind: OperationKind, target: string, steps: (log: (text: string) => void, exec: (args: string[]) => Promise<void>, output: () => string) => Promise<void>): Operation {
     // The relay's image has a lock of its own: downloading it never waits for, or holds up, the workspace image.
     const key = kind === 'relay-pull' ? 'relay-image' : kind === 'build' || kind === 'pull' ? 'image' : target === ALL_CONTAINERS ? 'all' : 'project:' + target;
@@ -232,7 +260,8 @@ export class Lifecycle {
   private async prepare(log: (text: string) => void, services: readonly string[] | 'relay'): Promise<ComposeResult> {
     const result = await writeCompose(this.workspace, this.dockerPath);
     const compose = result.data.services as Record<string, { depends_on?: Record<string, unknown> }>;
-    const needed = Boolean(result.gost) && (services === 'relay' || services.some(name => compose[name]?.depends_on?.['proxy-relay']));
+    const needed = services === 'relay' ? Boolean(result.gost)
+      : services.some(name => (result.gost && compose[name]?.depends_on?.['proxy-relay']) || compose[name]?.depends_on?.[LEAD_TOOLS_RELAY]);
     if (!needed) return result;
     const image = relayImage(loadConfig(this.workspace));
     if (await this.imageExists(image)) return result;
@@ -402,7 +431,7 @@ export class Lifecycle {
   public stopAll(): Operation {
     if (!existsSync(join(this.workspace, 'docker-compose.yml'))) throw new WorkspaceError('还没有启动过容器');
     return this.start('stop', ALL_CONTAINERS, async (_log, exec) => {
-      await exec([...this.compose(), 'stop']);
+      await exec([...this.compose(), '--profile', LEAD_TOOLS_PROFILE, 'stop']);
     });
   }
 
@@ -411,7 +440,7 @@ export class Lifecycle {
     const services = this.activeServices();
     return this.start('restart', ALL_CONTAINERS, async (log, exec) => {
       await this.prepare(log, services);
-      await exec([...this.compose(), 'stop']);
+      await exec([...this.compose(), '--profile', LEAD_TOOLS_PROFILE, 'stop']);
       await exec([...this.compose(), 'up', '-d', ...services]);
     });
   }

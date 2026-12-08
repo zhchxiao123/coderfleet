@@ -44,11 +44,14 @@ String _clip(String text, int size) => text.length > size ? '${text.substring(0,
 
 const _lead = '领航', _you = '你';
 const _leads = {'approval': '要做一个操作，等批准：', 'question': '问你：', 'finished': '停下来等你：'};
-const _kinds = {'approval': '要你批准', 'question': '要你回答', 'finished': '要你定', 'job': '要你定合并', 'failed': '这一轮失败了', 'recheck': '要你看一眼', 'project': '确认建项目', 'schedule': '定时', 'grant': '要不要授权'};
+const _kinds = {'approval': '要你批准', 'question': '要你回答', 'finished': '要你定', 'job': '要你定合并', 'failed': '这一轮失败了', 'recheck': '要你看一眼', 'project': '确认建项目', 'schedule': '定时', 'grant': '要不要授权', 'tool': '要调用外部工具'};
 final _jobSaid = RegExp(r'」(做完了（[^（）]*），可以合并吗？|做完了，没有改动，收下只会关掉分支，可以吗？|停下了，等你定怎么往下走|做完了，等收下)$');
 /// Written before the answer was kept apart from the question: `why` held what waits, `asked` the conversation's words.
 bool _old(LeadItem item) => item.kind == 'finished' && item.quote == null;
 String _askedOf(LeadItem item) => _old(item) ? item.why : item.asked;
+/// A card answered in the thread itself with its own buttons (要不要授权, 批准调用 an outside tool): only the user settles it, so
+/// 等你 has a line that goes there and nothing that answers it.
+bool _ownButtons(LeadItem item) => item.kind == 'grant' || item.kind == 'tool';
 /// A card along a playbook: which and the step its 按建议办 sends (null when it is along none).
 Widget? _playNote(LeadItem item, Palette palette) => switch (item.play) {
       final play? => Padding(padding: const EdgeInsets.only(top: 4), child: Text('按打法〔${play.name} v${play.version}〕第 ${play.step} 步', key: ValueKey('play:${item.id}'),
@@ -183,7 +186,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   /// 记住？ rows part way through (rewritten, scoped, being sent), by id: they stay across redraws, and the thread and 等你 · 在跑's
   /// sheet show the same one.
   final _rememberDrafts = <String, _RememberDraft>{};
-  /// ⋯'s sheet: its tab (`grants` 授权 / `memory` 它记得的 / `playbooks` 打法); in 它记得的, the search, the project picked (`*` all of them) and the
+  /// ⋯'s sheet: its tab (`grants` 授权 / `memory` 它记得的 / `playbooks` 打法 / `tools` 工具); in 它记得的, the search, the project picked (`*` all of them) and the
   /// memories being edited, by id (they stay across redraws).
   String _rulesTab = 'grants';
   final _memorySearch = TextEditingController();
@@ -558,7 +561,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
               ..._models(sheet, view),
               Text('领航的规矩', style: Theme.of(sheet).textTheme.titleMedium),
               const SizedBox(height: 6),
-              Row(children: [tabChip('grants', '授权'), tabChip('memory', '它记得的'), tabChip('playbooks', '打法')]),
+              Wrap(runSpacing: 4, children: [tabChip('grants', '授权'), tabChip('memory', '它记得的'), tabChip('playbooks', '打法'), tabChip('tools', '工具')]),
               const SizedBox(height: 6),
               if (_rulesTab == 'grants') ...[
                 ..._grantGrid(sheet, view, redraw, cell: cell, focused: focused),
@@ -572,6 +575,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                 for (final item in view.limits) _limitRow(sheet, view, item),
               ] else if (_rulesTab == 'playbooks')
                 ..._playbooks(sheet, view, focus: playbook, focused: focused)
+              else if (_rulesTab == 'tools')
+                ..._toolServers(sheet, view)
               else
                 ..._memories(sheet, view, redraw, focus: focus, focused: focused),
             ]),
@@ -642,6 +647,33 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                       TextButton(key: const ValueKey('playbookDeleteSure'), onPressed: () => Navigator.pop(dialog, true), child: Text('删除', style: TextStyle(color: palette.red))),
                     ]));
               if (sure == true) await act(() => widget.client.leadPlaybook(action: 'delete', id: item.id));
+            }),
+      const SizedBox(height: 8),
+    ];
+  }
+
+  /// 工具: the outside tool servers 领航 may use, each with where it is, its header names, what went wrong, and a tier per tool; 停用 and
+  /// 删除 (after a confirm). Connecting one and switching it on again are done in the desktop App. Empty, one sentence.
+  List<Widget> _toolServers(BuildContext sheet, LeadView view) {
+    final palette = sheet.palette;
+    Widget faint(String text) => Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text(text, style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)));
+    if (view.tools.isEmpty) return [faint('还没接外部工具；在电脑上的 App 里接入。')];
+    String tier(String key) => view.toolTiers[key] ?? key;
+    return [
+      faint('领航能用的外部工具，每个工具一个档：「${tier('off')}」不给它用，「${tier('read')}」它自己用、每次留一行，「${tier('ask')}」每次先问你。接入新的、重新启用在电脑上的 App 里。'),
+      for (final server in view.tools)
+        _ToolServerRow(key: ValueKey('toolServer:${server.id}'), server: server, tiers: view.toolTiers,
+            onTier: (tool, tier) => act(() => widget.client.leadToolRevoke(action: 'tier', id: server.id, tool: tool, tier: tier)),
+            onDisable: () => act(() => widget.client.leadToolRevoke(action: 'disable', id: server.id)),
+            onRemove: () async {
+              final sure = await showDialog<bool>(context: sheet, builder: (dialog) => AlertDialog(
+                    title: Text('删除「${server.name}」？'),
+                    content: const Text('删除后领航不能再用它的工具；以前的调用记录还在。'),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('取消')),
+                      TextButton(key: const ValueKey('toolRemoveSure'), onPressed: () => Navigator.pop(dialog, true), child: Text('删除', style: TextStyle(color: palette.red))),
+                    ]));
+              if (sure == true) await act(() => widget.client.leadToolRevoke(action: 'remove', id: server.id));
             }),
       const SizedBox(height: 8),
     ];
@@ -823,7 +855,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       open: _groups.contains('one:${item.id}'), onToggle: () => _toggle('one:${item.id}'), onOpen: () => openConversation(item.conversationId));
 
   /// A project to create is 领航's own question to the user; every other card comes from a conversation.
-  _Flow _flowIn(LeadItem item, {bool both = false}) => item.kind == 'project' || item.kind == 'schedule' || item.kind == 'grant'
+  _Flow _flowIn(LeadItem item, {bool both = false}) => item.kind == 'project' || item.kind == 'schedule' || item.kind == 'grant' || item.kind == 'tool'
       ? const _Flow(from: _lead, to: _you)
       : _Flow(from: item.conversation, fromColour: _colour(item.projectId), to: _lead, arrow: both ? '⇄' : '→');
 
@@ -864,6 +896,11 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       'ask' when item.kind == 'grant' => KeyedSubtree(key: key, child: _GrantCard(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, flow: _flowIn(item),
           scope: _projectName(item.grant?.project ?? item.projectId), label: lead.view?.grantTypes[item.grant?.type ?? item.act] ?? item.grant?.type ?? '',
           basis: _basis(item), flash: _flash == item.id, onAnswer: (answer) => act(() => widget.client.leadAnswer(item.id, answer: answer)))),
+      // 批准调用 an outside tool: as a grant card, answered right here (only the user approves a call).
+      'ask' when item.kind == 'tool' => KeyedSubtree(key: key, child: _ToolCard(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, flow: _flowIn(item),
+          flash: _flash == item.id, onAnswer: (answer) => act(() => widget.client.leadAnswer(item.id, answer: answer)))),
+      // An outside tool 领航 called: one line; a tap shows what it was called with.
+      'tool' when item.tool != null => _ToolLine(key: key, item: item, open: _groups.contains('one:${item.id}'), onToggle: () => _toggle('one:${item.id}')),
       'ask' => KeyedSubtree(key: key, child: _AskLine(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, flow: _flowIn(item), colour: _colour(item.projectId), files: _turnFiles(item),
           basis: _basis(item, compact: true),
           // Its conversation archived: not in 等你's sheet, so the line opens the conversation.
@@ -1059,8 +1096,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                 },
                 child: Text('这 ${list.where((item) => item.advised && !item.dismissed).length} 件都按建议办')))),
             for (final item in list)
-              // A grant card is answered in the thread itself: here a line that goes there.
-              if (item.kind == 'grant')
+              // A grant or tool card is answered in the thread itself: here a line that goes there.
+              if (_ownButtons(item))
                 _PanelRow(key: ValueKey('row:${item.id}'), item: item, colour: _colour(item.projectId), onTap: () {
                   Navigator.of(sheet).pop();
                   _jumpToAsk(item.id);
@@ -1232,10 +1269,10 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
               },
               child: Text('这 ${advised.length} 件都按建议办')))),
           for (final item in myCards)
-            _QuickCard(key: ValueKey('todo:${item.id}'), item: item, colour: _colour(item.projectId), answers: item.kind == 'grant' ? const [] : _quickAnswers(item, sheet, palette),
+            _QuickCard(key: ValueKey('todo:${item.id}'), item: item, colour: _colour(item.projectId), answers: _ownButtons(item) ? const [] : _quickAnswers(item, sheet, palette),
                 basis: _basis(item, compact: true), onOther: () => whole(item.id), onOpen: item.conversationId.isEmpty ? null : () => open(item.conversationId),
-                // A grant card: only 看看 ›, to the card in the thread, where its buttons are.
-                onLook: item.kind == 'grant' ? () {
+                // A grant or tool card: only 看看 ›, to the card in the thread, where its buttons are.
+                onLook: _ownButtons(item) ? () {
                   Navigator.of(sheet).pop();
                   _jumpToAsk(item.id);
                 } : null),
@@ -1944,8 +1981,8 @@ class _AskCardState extends State<_AskCard> {
     if (mounted) setState(() => busy = false);
   }
 
-  static const _titles = {'approval': '要做一个操作，等你批准', 'question': '问你', 'finished': '停下来等你', 'job': '一件活等你定', 'failed': '这一轮失败了', 'project': '确认建项目', 'schedule': '定时', 'grant': '要不要授权'};
-  static const _icons = {'grant': Icons.verified_user_outlined, 'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.chat_bubble_outline, 'job': Icons.task_alt, 'failed': Icons.error_outline, 'project': Icons.create_new_folder_outlined, 'schedule': Icons.alarm};
+  static const _titles = {'approval': '要做一个操作，等你批准', 'question': '问你', 'finished': '停下来等你', 'job': '一件活等你定', 'failed': '这一轮失败了', 'project': '确认建项目', 'schedule': '定时', 'grant': '要不要授权', 'tool': '要调用外部工具'};
+  static const _icons = {'grant': Icons.verified_user_outlined, 'tool': Icons.extension_outlined, 'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.chat_bubble_outline, 'job': Icons.task_alt, 'failed': Icons.error_outline, 'project': Icons.create_new_folder_outlined, 'schedule': Icons.alarm};
 
   @override
   Widget build(BuildContext context) {
@@ -2815,6 +2852,163 @@ class _PlaybookRow extends StatelessWidget {
             ]),
         ],
       ]),
+    );
+  }
+}
+
+/// An outside tool server in 工具: its name (and 已停用), where it is, the names of its request headers or environment variables, what went wrong when it was last
+/// listed, each tool with its tier (关 / 可查 / 每次问, in the backend's words), 停用 (while on) and 删除.
+class _ToolServerRow extends StatelessWidget {
+  const _ToolServerRow({super.key, required this.server, required this.tiers, required this.onTier, required this.onDisable, required this.onRemove});
+  final LeadToolServer server;
+  final Map<String, String> tiers;
+  final void Function(String tool, String tier) onTier;
+  final VoidCallback onDisable, onRemove;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette, item = server;
+    final faint = TextStyle(color: palette.text3, fontSize: 12.5, height: 1.45);
+    final order = tiers.isEmpty ? const ['off', 'read', 'ask'] : tiers.keys.toList();
+    Widget small(String label, VoidCallback onTap, {Key? key, Color? colour}) => TextButton(key: key, onPressed: onTap,
+        style: TextButton.styleFrom(visualDensity: VisualDensity.compact, minimumSize: const Size(0, 28), padding: const EdgeInsets.symmetric(horizontal: 8), tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            foregroundColor: colour ?? palette.text2),
+        child: Text(label, style: const TextStyle(fontSize: 13)));
+    return Container(
+      margin: const EdgeInsets.only(top: 6), padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+      decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(10)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text.rich(TextSpan(children: [
+            TextSpan(text: item.name, style: TextStyle(color: item.enabled ? palette.text : palette.text3, fontSize: 14.5, fontWeight: FontWeight.w600)),
+            if (!item.enabled) TextSpan(text: '  已停用', style: TextStyle(color: palette.amber, fontSize: 12, fontWeight: FontWeight.w600)),
+          ]), key: ValueKey('toolName:${item.id}'))),
+          if (item.enabled) small('停用', onDisable, key: ValueKey('toolDisable:${item.id}')),
+          small('删除', onRemove, key: ValueKey('toolRemove:${item.id}'), colour: palette.red),
+        ]),
+        if (item.place.isNotEmpty)
+          Text(item.place, key: ValueKey('toolPlace:${item.id}'), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'monospace', fontSize: 12, color: palette.text2, height: 1.4)),
+        if (item.headers.isNotEmpty) Text('请求头：${item.headers.join('、')}', key: ValueKey('toolHeaders:${item.id}'), style: faint),
+        if (item.env.isNotEmpty) Text('环境变量：${item.env.join('、')}', key: ValueKey('toolEnv:${item.id}'), style: faint),
+        if (item.error.isNotEmpty) Text('上次没连上：${item.error}', key: ValueKey('toolError:${item.id}'), style: TextStyle(color: palette.red, fontSize: 12.5, height: 1.45)),
+        if (!item.enabled) Text('停用了：领航不会用它的工具。在电脑上的 App 里重新启用。', style: faint),
+        if (item.tools.isEmpty) Text('它没有列出工具。', style: faint),
+        for (final tool in item.tools)
+          Padding(padding: const EdgeInsets.only(top: 6), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(tool.name, style: TextStyle(fontFamily: 'monospace', fontSize: 13, color: palette.text)),
+            if (tool.description.isNotEmpty) Text(tool.description, maxLines: 2, overflow: TextOverflow.ellipsis, style: faint),
+            const SizedBox(height: 2),
+            Wrap(spacing: 6, runSpacing: 4, children: [
+              for (final key in order)
+                ChoiceChip(key: ValueKey('toolTier:${item.id}:${tool.name}:$key'), visualDensity: VisualDensity.compact, selected: tool.tier == key,
+                    label: Text(tiers[key] ?? key, style: const TextStyle(fontSize: 12.5)),
+                    onSelected: (_) {
+                      if (tool.tier != key) onTier(tool.name, key);
+                    }),
+            ]),
+          ])),
+      ]),
+    );
+  }
+}
+
+/// 批准调用: 领航 wants to call an outside tool the user set to 每次问. The card says which tool of which server and what it would be called
+/// with (folded when long), and is answered right here with its own answers (批准调用 · 取消); only the user approves a call.
+class _ToolCard extends StatefulWidget {
+  const _ToolCard({super.key, required this.item, required this.flow, required this.onAnswer, this.flash = false});
+  final LeadItem item;
+  final _Flow flow;
+  final bool flash;
+  final Future<bool> Function(String answer) onAnswer;
+  @override
+  State<_ToolCard> createState() => _ToolCardState();
+}
+
+class _ToolCardState extends State<_ToolCard> {
+  bool busy = false, unfolded = false;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette, item = widget.item, call = item.tool;
+    final serverName = call?.serverName ?? item.conversation, name = call?.name ?? '';
+    final args = call?.args ?? '';
+    final long = args.length > 160 || '\n'.allMatches(args).length > 3;
+    Future<void> answer(String option) async {
+      setState(() => busy = true);
+      await widget.onAnswer(option);
+      if (mounted) setState(() => busy = false);
+    }
+    return AnimatedContainer(duration: const Duration(milliseconds: 250),
+        decoration: BoxDecoration(color: widget.flash ? palette.amber.withValues(alpha: 0.14) : Colors.transparent, borderRadius: BorderRadius.circular(12)),
+        child: _LeadMark(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          widget.flow,
+          Container(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(12), border: Border.all(color: palette.amber.withValues(alpha: 0.45))),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Icon(Icons.extension_outlined, size: 16, color: palette.amber), const SizedBox(width: 6),
+                Text(_kinds['tool']!, style: TextStyle(color: palette.amber, fontSize: 12.5, fontWeight: FontWeight.w600)),
+              ]),
+              const SizedBox(height: 4),
+              Text('领航想调用「$serverName」的 $name', key: ValueKey('toolAsk:${item.id}'),
+                  style: TextStyle(color: palette.text, fontSize: 14.5, fontWeight: FontWeight.w600, height: 1.45)),
+              if (call != null && call.words.isNotEmpty)
+                Padding(padding: const EdgeInsets.only(top: 2), child: Text('为了你说的：${_clip(call.words, 60)}', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.45))),
+              if (args.isNotEmpty && args != '{}') ...[
+                const SizedBox(height: 6),
+                Container(
+                  width: double.infinity, padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+                  decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(8)),
+                  child: Text(args, key: ValueKey('toolArgs:${item.id}'), maxLines: long && !unfolded ? 3 : null, overflow: long && !unfolded ? TextOverflow.ellipsis : null,
+                      style: TextStyle(fontFamily: 'monospace', fontSize: 12, color: palette.text2, height: 1.4)),
+                ),
+                if (long)
+                  TextButton(key: ValueKey('toolArgsFold:${item.id}'), onPressed: () => setState(() => unfolded = !unfolded),
+                      style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, minimumSize: const Size(0, 28), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                      child: Text(unfolded ? '收起' : '展开', style: const TextStyle(fontSize: 12.5))),
+              ],
+              if (item.why.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(item.why, style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.45))),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, runSpacing: 6, children: [
+                for (final (index, option) in item.options.indexed)
+                  index == 0
+                      ? FilledButton(key: ValueKey('toolAnswer:${item.id}:$option'), style: FilledButton.styleFrom(visualDensity: VisualDensity.compact), onPressed: busy ? null : () => answer(option), child: Text(option))
+                      : OutlinedButton(key: ValueKey('toolAnswer:${item.id}:$option'), style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact), onPressed: busy ? null : () => answer(option), child: Text(option)),
+              ]),
+            ]),
+          ),
+          if (_stamp(item.at) case final time?) Padding(padding: const EdgeInsets.only(top: 4), child: _Time(time)),
+        ])));
+  }
+}
+
+/// What a call of an outside tool says on its line: which tool of which server, how it was allowed (可查 by itself, or the user approved
+/// it) and how it went.
+String leadToolSaid(LeadToolCall call) =>
+    '调用了「${call.serverName}」的 ${call.name}（${call.by == 'approved' ? '你批准的' : '可查'}）· ${call.ok ? '成功' : '失败${call.error.isEmpty ? '' : '：${call.error}'}'}';
+
+/// An outside tool 领航 called: one quiet line; opened, what it was called with.
+class _ToolLine extends StatelessWidget {
+  const _ToolLine({super.key, required this.item, required this.open, required this.onToggle});
+  final LeadItem item;
+  final bool open;
+  final VoidCallback onToggle;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette, call = item.tool!;
+    return InkWell(
+      key: ValueKey('toolLine:${item.id}'), borderRadius: BorderRadius.circular(8), onTap: call.args.isEmpty ? null : onToggle,
+      child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Padding(padding: const EdgeInsets.only(top: 2), child: Icon(Icons.extension_outlined, size: 14, color: call.ok ? palette.text3 : palette.red)),
+          const SizedBox(width: 6),
+          Expanded(child: Text(leadToolSaid(call), key: ValueKey('toolSaid:${item.id}'),
+              style: TextStyle(color: call.ok ? palette.text2 : palette.red, fontSize: 13, height: 1.45))),
+          if (_stamp(item.at) case final time?) Padding(padding: const EdgeInsets.only(left: 6), child: _Time(time)),
+        ]),
+        if (open && call.args.isNotEmpty)
+          Padding(padding: const EdgeInsets.only(left: 20, top: 4), child: Text(call.args, key: ValueKey('toolLineArgs:${item.id}'),
+              style: TextStyle(fontFamily: 'monospace', fontSize: 12, color: palette.text3, height: 1.4))),
+      ])),
     );
   }
 }

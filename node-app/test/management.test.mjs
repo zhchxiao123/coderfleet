@@ -252,7 +252,8 @@ test('all containers start, stop and restart at once, from the App and the comma
     // Stop: everything in the file, the disabled project's container too.
     assert.equal((await operation(env, (await env.post('containers/stop')).body.id)).body.status, 'succeeded');
     assert.deepEqual(await states(), { web: 'exited', api: 'exited', old: 'exited' });
-    assert.deepEqual(calls().at(-1), ['stop']);
+    // 领航工具 too (its profile named, or compose would leave it running).
+    assert.deepEqual(calls().at(-1), ['--profile', 'lead-tools', 'stop']);
 
     // Restart, and one project's operation cannot run into it.
     const restarted = (await env.post('containers/restart')).body;
@@ -262,7 +263,7 @@ test('all containers start, stop and restart at once, from the App and the comma
     assert.match(refused.body.error, /正在重启 全部容器/);
     assert.equal((await operation(env, restarted.id)).body.status, 'succeeded');
     assert.deepEqual(await states(), { web: 'running', api: 'running', old: 'exited' });
-    assert.deepEqual(calls().slice(-2), [['stop'], ['up', '-d', 'claude-project-web', 'codex-project-api']]);
+    assert.deepEqual(calls().slice(-2), [['--profile', 'lead-tools', 'stop'], ['up', '-d', 'claude-project-web', 'codex-project-api']]);
 
     // The same from the command line, for all and for one project.
     assert.match(await cli('containers', 'list'), /^web {2}运行中 {2}claude-a .*\napi {2}运行中 {2}codex-a .*\nold {2}已停止 {2}codex-a {2}.*已停用/);

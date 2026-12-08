@@ -121,7 +121,7 @@
    * Who settled a card and with what, as its row and the drawer say it: 你说, 你按建议定了 (按建议办: the backend marks it `follow` and
    * gives 领航's view alone as the answer), 领航转过去; one dealt with in its own conversation has no words.
    */
-  const decided = resolved => resolved?.by === 'user' ? [resolved.follow ? '你按建议定了' : '你说', resolved.answer ?? '']
+  const decided = (resolved, item) => item?.kind === 'tool' && resolved?.by === 'elsewhere' ? ['工具关了或删了，没调用', ''] : resolved?.by === 'user' ? [resolved.follow ? '你按建议定了' : '你说', resolved.answer ?? '']
     : resolved?.by === 'lead' ? ['领航转过去', resolved.answer ?? ''] : ['已在对话里处理', ''];
   /** A settled line's flow: `both` it asked and 领航 answered, `out` 领航 told it, `in` it reported. */
   const flowOf = (item, way) => way === 'out' ? flow(LEAD, ref(item, item.conversation), '→') : flow(ref(item, item.conversation), LEAD, way === 'both' ? '⇄' : '→');
@@ -472,8 +472,38 @@
   }
 
   const LEADS = { approval: '要做一个操作，等批准：', question: '问你：', finished: '停下来等你：', project: '', schedule: '' };
-  const KINDS = { approval: '要你批准', question: '要你回答', finished: '要你定', job: '要你定合并', failed: '这一轮失败了', recheck: '要你看一眼', project: '确认建项目', schedule: '定时', grant: '要不要授权' };
+  const KINDS = { approval: '要你批准', question: '要你回答', finished: '要你定', job: '要你定合并', failed: '这一轮失败了', recheck: '要你看一眼', project: '确认建项目', schedule: '定时', grant: '要不要授权', tool: '要你批准调用' };
   const MINE = '我去看';
+  // ── 每次问 outside tools: a card only the user approves (批准调用 / 取消), and a line for every call made (lead-mcp.ts). ──
+  /** What a tool card asks, in one line (null for any other card). */
+  const toolSaid = item => item.kind === 'tool' && item.tool ? '领航想调用「' + item.tool.serverName + '」的 ' + item.tool.name : null;
+  /** The call's arguments, monospace: one line when short; else pretty-printed, its first lines until 展开全部 (`redraw` draws it again). */
+  function toolArgs(item, redraw) {
+    if (!item.tool) return null;
+    const compact = JSON.stringify(item.tool.args ?? {});
+    if (compact.length <= 160) return h('pre.lead-tool-args', compact);
+    const whole = JSON.stringify(item.tool.args, null, 2);
+    if (!redraw) return h('pre.lead-tool-args', whole);
+    const key = item.id + ':args';
+    const open = panelFolds.has(key);
+    const lines = whole.split('\n');
+    return h('div.lead-tool-args-wrap',
+      h('pre.lead-tool-args', open || lines.length <= 6 ? whole : lines.slice(0, 6).join('\n') + '\n…'),
+      lines.length > 6 ? h('button.lead-link', { 'aria-expanded': String(open), on: { click: () => { open ? panelFolds.delete(key) : panelFolds.add(key); redraw(); } } }, open ? '收起' : '展开全部') : null);
+  }
+  /** A call 领航 made of an outside tool, as one line: which, how it was allowed, how it went; the arguments on a click (and on hover). */
+  const toolLineText = item => '调用了「' + item.serverName + '」的 ' + item.tool + '（' + (item.by === 'approved' ? '你批准的' : '可查') + '）· '
+    + (item.ok ? '成功 · ' + (item.size ?? 0) + ' 字' : '失败' + (item.error ? '：' + item.error : ''));
+  function toolLine(item) {
+    const key = 'tool:' + item.id;
+    const open = groups.has(key);
+    const node = h('div.turn-note.lead-tool-line' + (item.ok ? '' : '.bad'),
+      h('button.lead-tool-line-head', { title: item.args || '', 'aria-expanded': String(open), on: { click: () => { open ? groups.delete(key) : groups.add(key); node.replaceWith(toolLine(item)); } } },
+        h('span.text', toolLineText(item)), h('span.chev', '›')),
+      stamp(item.at),
+      open ? h('pre.lead-tool-args', item.args || '{}') : null);
+    return node;
+  }
   /** A line said in plain text: strips markdown links `[name](conv:id)` / `[label](url)`, bold and code, one line. */
   const plain = text => String(text ?? '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim();
   /** 领航 says something: no avatar and no slot for one, so every message on its side starts at the same edge (its flow says whose words they are). */
@@ -504,7 +534,7 @@
     return trimmed || text;
   };
   /** A card in one line, wherever it is named (a row, a queue line, a 回复… line): 领航's plain words when it wrote them, else what was asked. */
-  const summaryOf = item => item.title ? plain(item.title) : cleanAsked(item);
+  const summaryOf = item => toolSaid(item) ?? (item.title ? plain(item.title) : cleanAsked(item));
   /** Every question has 领航's view: its first option is the one it would pick. */
   const leaning = item => item.questions?.length > 0 && item.type === 'ask' && item.kind !== 'question' && item.questions.every(question => question.lean);
 
@@ -607,7 +637,7 @@
    * who settled it and with what (keeps its room), when; what its AI sent back as small chips under it.
    */
   function resolvedRow(item) {
-    const [who, answer] = decided(item.resolved);
+    const [who, answer] = decided(item.resolved, item);
     const said = plain(answer);
     const button = h('button.lead-resolved-row', { 'aria-haspopup': 'dialog', on: { click: () => openDrawer(item.id) } },
       dot(item.projectId),
@@ -648,13 +678,14 @@
     const rule = ruleTick(item);
     const rawKey = item.id + ':raw';
     const rawOpen = panelFolds.has(rawKey);
-    const foldBtn = item.title && item.kind !== 'grant' ? h('button.lead-panel-fold' + (rawOpen ? '.open' : ''), { 'aria-expanded': String(rawOpen), on: { click: () => { rawOpen ? panelFolds.delete(rawKey) : panelFolds.add(rawKey); card.replaceWith(pendingAskNode(item)); } } }, h('span.chev', '›'), '它原本要做的') : null;
+    const foldBtn = item.title && item.kind !== 'grant' && item.kind !== 'tool' ? h('button.lead-panel-fold' + (rawOpen ? '.open' : ''), { 'aria-expanded': String(rawOpen), on: { click: () => { rawOpen ? panelFolds.delete(rawKey) : panelFolds.add(rawKey); card.replaceWith(pendingAskNode(item)); } } }, h('span.chev', '›'), '它原本要做的') : null;
     const card = h('div.lead-pending-card' + (item.kind === 'failed' ? '.bad' : '') + (item.dismissed ? '.dismissed' : ''),
       h('div.lead-pending-head',
         item.archived ? h('span.lead-tag-k.done', '对话已归档') : !item.dismissed ? h('span.lead-wait-tag' + (item.kind === 'failed' ? '.bad' : ''), item.kind === 'failed' ? '! 失败了，等你看' : '⚑ ' + (KINDS[item.kind] || '待你确认')) : h('span.lead-tag-k.done', '已收起'),
         item.kind === 'project' ? h('span.end', '新项目') : item.kind === 'schedule' ? h('button.link.end', { on: { click: () => CF.app.go({ name: 'schedules' }) } }, '定时') : ref(item, item.conversation)),
       // A 定时 card is confirmed on what it says: all of it, not clipped.
-      item.kind === 'schedule' && !item.title ? h('div.lead-said.whole', words(askedOf(item))) : h('p.lead-said', item.title || (LEADS[item.kind] || '') + clip(cleanAsked(item), 180)),
+      item.kind === 'schedule' && !item.title ? h('div.lead-said.whole', words(askedOf(item))) : h('p.lead-said', toolSaid(item) || item.title || (LEADS[item.kind] || '') + clip(cleanAsked(item), 180)),
+      toolArgs(item, () => card.replaceWith(pendingAskNode(item))),
       item.lean ? h('div.lead-pending-lean', h('b', '我的建议'), h('span', clip(lean, 160))) : null,
       playLine(item),
       grantSaid(item),
@@ -784,7 +815,8 @@
       h('div.body',
         h('div.head', ref(item, item.conversation), item.dismissed ? h('span.kind.done', '已收起') : h('span.kind', KINDS[item.kind] || '等你'), h('span.when', item.at ? CF.relative(item.at) : '')),
         // 领航's plain words lead when it wrote them; what the conversation itself wanted waits folded (它原本要做的).
-        item.title ? h('div.headline', item.title) : h('div.headline', (LEADS[item.kind] || ''), words(askedOf(item))),
+        toolSaid(item) ? h('div.headline', toolSaid(item)) : item.title ? h('div.headline', item.title) : h('div.headline', (LEADS[item.kind] || ''), words(askedOf(item))),
+        toolArgs(item, renderDrawer),
         grantSaid(item),
         turnFiles(item),
         why ? h('p.why', h('b', '为什么问你'), '：' + why) : null,
@@ -793,7 +825,7 @@
         basisRow(item),
         ruleTick(item),
         questions.length ? questionList(item, renderDrawer) : null,
-        item.title && item.kind !== 'grant' ? panelFold(item, 'raw', '它原本要做的', () => h('div.quote', words(askedOf(item)))) : null,
+        item.title && item.kind !== 'grant' && item.kind !== 'tool' ? panelFold(item, 'raw', '它原本要做的', () => h('div.quote', words(askedOf(item)))) : null,
         quote ? panelFold(item, 'quote', '它的原话', () => h('div.quote', CF.markdown(quote))) : null,
         // A job's card: what the independent reviewer wrote, open, since it is what the user decides on.
         item.review ? h('div.lead-review', h('b', '复审意见'), h('div.quote', CF.markdown(item.review))) : null,
@@ -825,9 +857,9 @@
           ref(item, item.conversation),
           resolved && pendingCount ? h('button.lead-wait.mini', { on: { click: () => openPending() } }, '还有 ' + pendingCount + ' 条等你') : null,
           h('button.btn.ghost.small.x', { title: '关上（Esc）', 'aria-label': '关上', on: { click: closeDrawer } }, '✕')),
-        item.title ? h('div.headline', item.title) : h('div.headline', (LEADS[item.kind] || ''), words(askedOf(item)))),
+        toolSaid(item) ? h('div.headline', toolSaid(item)) : item.title ? h('div.headline', item.title) : h('div.headline', (LEADS[item.kind] || ''), words(askedOf(item)))),
       h('div.db',
-        item.kind === 'grant' ? grantSaid(item) : item.title ? section('它原本要做的', h('div.quote', words(askedOf(item)))) : null,
+        item.kind === 'tool' ? section('参数', toolArgs(item)) : item.kind === 'grant' ? grantSaid(item) : item.title ? section('它原本要做的', h('div.quote', words(askedOf(item)))) : null,
         why ? section(resolved ? '当时为什么问你' : '为什么问你', h('p', why)) : null,
         item.lean ? section('我的建议', h('p', item.lean)) : null,
         playLine(item),
@@ -838,7 +870,7 @@
         item.review ? section('复审意见', h('div.quote', CF.markdown(item.review))) : null,
         item.evidence?.length && !item.run ? section('我看了项目里 ' + item.evidence.length + ' 处', h('dl.lead-more', evidence(item.evidence))) : null,
         process(item)),
-      h('div.df', resolved ? h('span.answered', answered(resolved) ? decided(resolved).join('：') : '已经在对话里处理了') : controls(item, true)),
+      h('div.df', resolved ? h('span.answered', answered(resolved) ? decided(resolved, item).join('：') : item.kind === 'tool' ? decided(resolved, item)[0] : '已经在对话里处理了') : controls(item, true)),
     ];
   }
 
@@ -1090,6 +1122,7 @@
     }
     if (item.type === 'lead') return leadReplyNode(item);
     if (item.type === 'note') return h('div.turn-note', item.text, stamp(item.at));
+    if (item.type === 'tool') return toolLine(item);
     if (item.type === 'remember') return rememberRow(item);
     if (item.type === 'did') return didRow(item);
     if (item.type === 'seen') return quietLine(item);
@@ -1214,7 +1247,7 @@
   /** The view says which facts are old enough to be checked again (lead-memory.ts `stale`). */
   const stale = memory => memory.stale === true;
 
-  /** The 规矩 sheet, on `tab` ('rules' 授权, 'memory' 它记得的 or 'playbooks' 打法), the line `focus` names marked and scrolled to. */
+  /** The 规矩 sheet, on `tab` ('rules' 授权, 'memory' 它记得的, 'playbooks' 打法 or 'tools' 工具), the line `focus` names marked and scrolled to. */
   function rulesSheet(tab = rulesTab, focus = '') {
     rulesTab = tab;
     rulesFocus = focus;
@@ -1226,10 +1259,10 @@
       for (const id of memoryEdits.keys()) if (!(state.memories ?? []).some(memory => memory.id === id)) memoryEdits.delete(id);
       for (const id of playbookLimits.keys()) if (!(state.playbooks ?? []).some(playbook => playbook.id === id)) playbookLimits.delete(id);
       if (grantEdit && !(state.grantCells ?? []).some(row => row.cells.some(cell => cellKey(row.project, cell.type) === grantEdit.key))) grantEdit = null;
-      const tabs = [['rules', '授权', state.rules.length], ['memory', '它记得的', (state.memories ?? []).length], ['playbooks', '打法', (state.playbooks ?? []).length]];
+      const tabs = [['rules', '授权', state.rules.length], ['memory', '它记得的', (state.memories ?? []).length], ['playbooks', '打法', (state.playbooks ?? []).length], ['tools', '工具', (state.tools ?? []).length]];
       body.replaceChildren(
         h('div.lead-tabs', tabs.map(([key, label, count]) => h('button' + (key === rulesTab ? '.on' : ''), { on: { click: () => { rulesTab = key; rulesFocus = ''; draw(); } } }, label, h('small', String(count))))),
-        h('div.lead-tab-body', rulesTab === 'memory' ? memoryTab(state, draw) : rulesTab === 'playbooks' ? playbooksTab(state, draw) : grantsTab(state, () => sheet?.close(), draw)));
+        h('div.lead-tab-body', rulesTab === 'memory' ? memoryTab(state, draw) : rulesTab === 'playbooks' ? playbooksTab(state, draw) : rulesTab === 'tools' ? toolsTab(state, draw) : grantsTab(state, () => sheet?.close(), draw)));
       // (Drawn after the sheet is shown: the line it was opened at can be scrolled to at once.)
       if (rulesFocus) body.querySelector?.('[data-ref="' + rulesFocus + '"]')?.scrollIntoView?.({ block: 'center' });
     };
@@ -1425,6 +1458,121 @@
         version.v === playbook.version ? h('span.lead-tag-k.done', '在用')
           : h('button.lead-ack', { on: { click: event => changePlaybook(event.currentTarget, { action: 'rollback', id: playbook.id, version: version.v }, draw) } }, '回到这版')))) : null);
     return node;
+  }
+
+  // ── 工具 tab: the outside tools (MCP servers) 领航 may use, each tool at a tier; 接入 a new one. Credentials stay in the backend:
+  // the view names a server's request headers, never their values. ──
+  const TOOL_TIERS = { off: '关', read: '可查', ask: '每次问' };
+  /** What is typed in 接入 and not sent yet, kept across redraws (the view is polled) and across closing the sheet. */
+  const blankToolForm = () => ({ open: false, name: '', transport: 'http', url: '', command: '', headers: [], env: [], connecting: false, error: '' });
+  let toolForm = blankToolForm();
+  /** A server changed (tier, 停用/启用, 刷新, 删除); the sheet is drawn again from the view that comes back. A refusal is said as other errors are;
+   *  a 刷新 that could not connect kept its error in the view, so the view is read again before it is said. */
+  const changeTool = (button, body, draw) => CF.busy(button, async () => {
+    try { CF.state.lead = await CF.api('POST', 'lead/tools', body); }
+    catch (error) { if (body.action === 'refresh') await CF.lead.refresh(); throw error; }
+    draw();
+    render(true);
+  });
+  const toolTyped = form => Boolean(form.name.trim() || form.url.trim() || form.command.trim() || [...form.headers, ...form.env].some(row => row.name.trim() || row.value));
+
+  function toolsTab(state, draw) {
+    const all = state.tools ?? [];
+    return [
+      h('p.lead-rules-lede', '领航能用的外部工具。可查：领航自己调用，留记录；每次问：每次先问你。'),
+      all.length ? h('div.lead-playbooks', all.map(server => toolServerCard(state, server, draw))) : h('p.lead-mem-empty', '还没有接入外部工具。'),
+      toolAddForm(draw, !all.length),
+    ];
+  }
+
+  function toolServerCard(state, server, draw) {
+    const tiers = state.toolTiers ?? TOOL_TIERS;
+    const where = server.transport === 'stdio' ? (server.command ?? []).join(' ') : server.url;
+    const node = h('div.lead-playbook.lead-tool-server' + (server.enabled ? '' : '.off') + (server.id === rulesFocus ? '.focus' : ''), { dataset: { ref: server.id } },
+      h('div.head', h('b.name', server.name), h('span.lead-scope-tag', server.transport === 'stdio' ? '本地命令' : '网址'),
+        server.enabled ? null : h('span.lead-tag-k.done', '已停用')),
+      h('p.lead-tool-where', { title: where }, where),
+      server.headers?.length ? h('p.why', '带请求头 ' + server.headers.join('、')) : null,
+      server.env?.length ? h('p.why', '带环境变量 ' + server.env.join('、')) : null,
+      server.error ? h('p.lead-tool-error', '上次没连上：' + server.error) : null,
+      server.tools?.length
+        ? h('ul.lead-tool-list', server.tools.map(tool => h('li.lead-tool-row',
+          h('div.lead-tool-main', h('code.name', tool.name), tool.description ? h('span.desc', { title: tool.description }, tool.description) : null),
+          h('div.lead-tool-tier', { role: 'group', 'aria-label': tool.name + ' 的档位' }, Object.entries(tiers).map(([tier, label]) =>
+            h('button.lead-pill' + (tool.tier === tier ? '.on' : ''), { 'aria-pressed': String(tool.tier === tier), on: { click: event => {
+              if (tool.tier !== tier) changeTool(event.currentTarget, { action: 'tier', id: server.id, tool: tool.name, tier }, draw);
+            } } }, label))))))
+        : h('p.why', '没有列出工具。'),
+      h('div.lead-play-foot',
+        server.checked ? h('span', '上次列出 ' + day(server.checked)) : null,
+        h('span.spacer'),
+        h('button.lead-ack', { on: { click: event => changeTool(event.currentTarget, { action: server.enabled ? 'disable' : 'enable', id: server.id }, draw) } }, server.enabled ? '停用' : '启用'),
+        h('button.lead-ack', { title: '重新列出它的工具（档位保留）', on: { click: event => changeTool(event.currentTarget, { action: 'refresh', id: server.id }, draw) } }, '刷新'),
+        h('button.lead-ack', { on: { click: async event => {
+          const button = event.currentTarget;
+          if (!await CF.confirm('删除外部工具「' + server.name + '」？', '删除后领航不能再用它的工具；以前的调用记录还在。', { danger: true, label: '删除' })) return;
+          changeTool(button, { action: 'remove', id: server.id }, draw);
+        } } }, '删除')));
+    return node;
+  }
+
+  /** 接入: name, 网址 or 本地命令, the address or the command, and request headers or environment variables (values typed as passwords, never shown again). */
+  function toolAddForm(draw, always) {
+    const form = toolForm;
+    if (!always && !form.open && !toolTyped(form)) {
+      return h('div.lead-tool-add-row', h('button.btn.small', { on: { click: () => { form.open = true; draw(); } } }, '接入新的外部工具'));
+    }
+    const typed = (key, props = {}) => h('input', { value: form[key], dataset: { keep: 'tool-form:' + key }, disabled: form.connecting || null, ...props,
+      on: { input: event => { form[key] = event.target.value; } } });
+    const http = form.transport !== 'stdio';
+    const pick = (transport, label) => h('button.lead-pill' + (form.transport === transport ? '.on' : ''), { 'aria-pressed': String(form.transport === transport), disabled: form.connecting || null,
+      on: { click: () => { form.transport = transport; draw(); } } }, label);
+    const submit = h('button.btn.small.primary', { disabled: form.connecting || null, on: { click: () => {
+      const pairs = rows => Object.fromEntries(rows.map(row => [row.name.trim(), row.value]).filter(([name, value]) => name && value));
+      const body = http ? { action: 'add', name: form.name.trim(), transport: 'http', url: form.url.trim(), headers: pairs(form.headers) }
+        : { action: 'add', name: form.name.trim(), transport: 'stdio', command: form.command.trim(), env: pairs(form.env) };
+      form.connecting = true;
+      form.error = '';
+      draw();
+      CF.busy(submit, async () => {
+        try {
+          CF.state.lead = await CF.api('POST', 'lead/tools', body);
+          // (The form drawn now may be a new object's: only the one sent is cleared.)
+          if (toolForm === form) toolForm = blankToolForm();
+        } catch (error) {
+          form.error = CF.errorText(error);
+        } finally {
+          form.connecting = false;
+        }
+        rulesRedraw?.draw();
+        render(true);
+      });
+    } } }, form.connecting ? '正在连接…' : '接入');
+    // Request headers (网址) or environment variables (本地命令, passed in by name): the value typed as a password.
+    function secretRows(rows, kind, label, placeholder, add) {
+      return h('div.lead-tool-headers',
+        rows.map((row, index) => h('div.lead-field.lead-tool-header',
+          h('span', index ? '' : label),
+          h('input', { value: row.name, placeholder, dataset: { keep: 'tool-form:' + kind + ':' + index + ':name' }, disabled: form.connecting || null, on: { input: event => { row.name = event.target.value; } } }),
+          h('input', { type: 'password', value: row.value, placeholder: '值', autocomplete: 'off', dataset: { keep: 'tool-form:' + kind + ':' + index + ':value' }, disabled: form.connecting || null, on: { input: event => { row.value = event.target.value; } } }),
+          h('button.lead-ack', { title: '去掉这一项', disabled: form.connecting || null, on: { click: () => { rows.splice(index, 1); draw(); } } }, '去掉'))),
+        h('button.lead-link', { disabled: form.connecting || null, on: { click: () => { rows.push({ name: '', value: '' }); draw(); } } }, add));
+    }
+    return h('div.lead-tool-add',
+      h('h4', '接入'),
+      h('label.lead-field', h('span', '名字'), typed('name', { placeholder: '如 文档搜索', maxlength: '40' })),
+      h('div.lead-field', h('span', '方式'), pick('http', '网址'), pick('stdio', '本地命令')),
+      http
+        ? h('label.lead-field', h('span', '网址'), typed('url', { placeholder: 'https://…/mcp' }))
+        : [h('label.lead-field', h('span', '命令'), typed('command', { placeholder: 'npx -y @modelcontextprotocol/server-everything' })),
+          h('p.note', '在领航工具容器里运行：只能经代理上网，不挂任何目录。')],
+      secretRows(http ? form.headers : form.env, http ? 'header' : 'env', http ? '请求头' : '环境变量', http ? 'Authorization' : 'API_KEY', http ? '＋ 加请求头' : '＋ 加环境变量'),
+      form.connecting ? h('p.note', '正在连接并列出它的工具，可能要几秒…') : null,
+      form.error ? h('p.lead-tool-error', form.error) : null,
+      h('div.lead-mem-acts',
+        always ? null : h('button.btn.ghost.small', { disabled: form.connecting || null, on: { click: () => { toolForm = blankToolForm(); draw(); } } }, '取消'),
+        submit),
+      h('p.note', '接入后每个工具先设成「每次问」。令牌放进请求头或环境变量，只存在后端；网址里带的也只存在后端，这里只显示站点。'));
   }
 
   /**

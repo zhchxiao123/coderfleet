@@ -519,7 +519,7 @@ button.flow-row:hover { background: var(--hover); color: var(--text-2); }
 .slash-menu[hidden] { display: none; }
 .slash-menu button { display: flex; align-items: baseline; gap: 12px; width: 100%; border: 0; background: none; text-align: left; padding: 6px 10px; border-radius: 8px; }
 .slash-menu button.on, .slash-menu button:hover { background: var(--hover); }
-.slash-name { flex: none; font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; }
+.slash-name { flex: none; font-family: var(--mono); font-size: 12.5px; }
 .slash-desc { flex: 1; min-width: 0; color: var(--text-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer:focus-within { box-shadow: 0 0 0 0.5px rgba(20, 28, 45, 0.16), 0 10px 32px rgba(20, 28, 45, 0.13); }
 .composer textarea {
@@ -1822,6 +1822,33 @@ button.lead-basis-chip:hover { background: var(--hover); color: var(--text); }
 .lead-play-versions li { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 12.5px; color: var(--text-2); }
 .lead-play-versions .at { color: var(--text-3); }
 .lead-play-versions .note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-tool-server.off { opacity: .75; }
+/* 工具: outside tools (MCP servers), each tool a row with its tier (关 / 可查 / 每次问); 接入 below. */
+.lead-tool-where { margin: 4px 0 0; font-family: var(--mono); font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-tool-error { margin: 6px 0 0; font-size: 12.5px; color: var(--red); overflow-wrap: anywhere; }
+.lead-tool-list { list-style: none; margin: 8px 0 0; padding: 6px 0 0; border-top: 1px solid var(--line); }
+.lead-tool-row { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+.lead-tool-main { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.lead-tool-main .name { flex: none; font-size: 12.5px; }
+.lead-tool-main .desc { min-width: 0; font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-tool-tier { flex: none; display: flex; gap: 4px; }
+.lead-tool-tier .lead-pill { padding: 1px 8px; font-size: 12px; }
+.lead-tool-add-row { margin-top: 12px; }
+.lead-tool-add { margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); }
+.lead-tool-add h4 { margin: 0 0 2px; font-size: 13.5px; }
+.lead-tool-add .lead-field > span { width: 3.5em; }
+.lead-tool-add .note { margin: 6px 0 0; font-size: 11.5px; color: var(--text-3); }
+.lead-tool-add .lead-mem-acts { margin-top: 10px; }
+.lead-tool-headers .lead-link { margin: 6px 0 0 calc(3.5em + 8px); }
+.lead-tool-args { margin: 6px 0 0; padding: 6px 8px; border-radius: 6px; background: var(--fill); font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; }
+.lead-tool-args-wrap .lead-link { margin: 2px 0 0; }
+.lead-tool-line { flex-wrap: wrap; min-width: 0; }
+.lead-tool-line-head { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; max-width: 100%; border: 0; background: none; padding: 0; color: inherit; font: inherit; text-align: left; }
+.lead-tool-line-head .text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-tool-line-head:hover { color: var(--text-2); }
+.lead-tool-line-head[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.lead-tool-line.bad .text { color: var(--amber); }
+.lead-tool-line .lead-tool-args { flex-basis: 100%; }
 .follow-toggle { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; border: 0; box-shadow: inset 0 0 0 1px var(--line-strong); background: none; color: var(--text-2); font-size: 12.5px; white-space: nowrap; }
 .follow-toggle.on { color: var(--accent); background: var(--accent-soft); box-shadow: none; }
 .by-lead { flex: none; font-size: 11.5px; font-weight: 560; padding: 0 7px; height: 19px; line-height: 19px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); }

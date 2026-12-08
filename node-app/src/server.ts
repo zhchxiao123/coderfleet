@@ -179,7 +179,7 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['GET', /^turns\/[\w-]+\/tools\/.+$/], ['GET', /^turns\/[\w-]+\/files$/], ['POST', /^turns\/[\w-]+\/(permission|cancel)$/],
   ['GET', /^system-llm$/], ['POST', /^translate$/],
   // 领航: its thread, the user's words and answers to it, and who keeps a conversation. Its switch stays on the computer; its model is picked on either.
-  ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|amend\/[\w-]+|memories|remember\/[\w-]+|grants|playbooks)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
+  ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|amend\/[\w-]+|memories|remember\/[\w-]+|grants|playbooks|tools\/revoke)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
   ['PUT', /^lead\/model$/],
   // 定时: the phone shows, confirms and manages them as the App does (the same checks: what a 定时 does or may do changes only when confirmed).
   ['GET', /^schedules$/], ['GET', /^schedules\/[\w-]+$/], ['POST', /^schedules(\/preview)?$/], ['PUT', /^schedules\/[\w-]+$/], ['DELETE', /^schedules\/[\w-]+$/],
@@ -864,6 +864,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     apiKey: text(input.apiKey).trim(), baseUrl: text(input.baseUrl).trim().replace(/\/+$/, ''), proxy: text(input.proxy).trim(),
   });
   const lead: Lead = new Lead(config.stateDirectory, {
+    // 领航's local MCP servers run in the 领航工具 container (started here on first use), never on this machine.
+    leadTools: (command, env) => lifecycle.leadTools(command, env),
     waitingForUser: () => conversationList().filter(item => item.turn === 'you').map(item => ({ id: item.id, name: item.name, projectId: item.projectId, says: item.says })),
     // The App's 新建项目, the same checks and steps; 领航 only proposes, the user's tap on its card creates.
     projectCreation: {
@@ -1896,6 +1898,20 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     ['POST', /^lead\/grants$/, async request => leadCall(async () => {
       const input = await body(request);
       lead.setGrant({ action: text(input.action), project: text(input.project), type: text(input.type), days: input.days });
+      return lead.view();
+    })],
+    // Outside tools (the view's `tools`): connect one (`add`), or `refresh` / `enable` it, from the App only; tiers and taking one back also here.
+    ['POST', /^lead\/tools$/, async request => leadCall(async () => {
+      const input = await body(request);
+      if (input.action === 'add') await lead.addServer(input);
+      else await lead.changeServer({ action: text(input.action), id: text(input.id), tool: text(input.tool), tier: input.tier });
+      return lead.view();
+    })],
+    // What the phone may do with outside tools: change a tool's tier, switch a server off, or take it away; never connect or switch one on.
+    ['POST', /^lead\/tools\/revoke$/, async request => leadCall(async () => {
+      const input = await body(request);
+      if (input.action !== 'tier' && input.action !== 'disable' && input.action !== 'remove') throw new LeadError('手机上只能改档位、停用或删除外部工具');
+      await lead.changeServer({ action: text(input.action), id: text(input.id), tool: text(input.tool), tier: input.tier });
       return lead.view();
     })],
     // The user's playbooks (the view's `playbooks`): bring an older `version` back, delete one, or set how many go along it at once (`maxOpen`).

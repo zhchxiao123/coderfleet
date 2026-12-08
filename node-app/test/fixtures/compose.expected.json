@@ -13,6 +13,17 @@
           }
         ]
       }
+    },
+    "leadnet": {
+      "driver": "bridge",
+      "internal": true,
+      "ipam": {
+        "config": [
+          {
+            "subnet": "172.31.254.0/24"
+          }
+        ]
+      }
     }
   },
   "services": {
@@ -72,6 +83,30 @@
         }
       }
     },
+    "codex-project-beta": {
+      "image": "custom:1",
+      "platform": "linux/amd64",
+      "pull_policy": "never",
+      "container_name": "codex-beta",
+      "restart": "unless-stopped",
+      "networks": {
+        "extnet": {}
+      },
+      "environment": {
+        "TZ": "UTC",
+        "CODEX_HOME": "/home/byclaw/.codex",
+        "CLAUDE_CONFIG_DIR": "/home/byclaw/.claude",
+        "CODERFLEET_ACCOUNT_NAME": "codex-b",
+        "CODERFLEET_ACCOUNT_TYPE": "codex",
+        "CODERFLEET_ACCOUNT_AUTH": "login",
+        "CODERFLEET_ACCOUNT_PROXY": "off"
+      },
+      "volumes": [
+        "./accounts/codex-b:/home/byclaw/.codex",
+        "<root>/b:/workspace"
+      ],
+      "working_dir": "/workspace"
+    },
     "ide-project-alpha": {
       "image": "alpine/socat:latest",
       "container_name": "coderfleet-ide-alpha",
@@ -96,29 +131,78 @@
         }
       }
     },
-    "codex-project-beta": {
-      "image": "custom:1",
+    "lead-tools": {
+      "image": "coderfleet:latest",
       "platform": "linux/amd64",
       "pull_policy": "never",
-      "container_name": "codex-beta",
+      "container_name": "coderfleet-lead-tools",
       "restart": "unless-stopped",
+      "profiles": [
+        "lead-tools"
+      ],
       "networks": {
-        "extnet": {}
+        "leadnet": {}
       },
+      "entrypoint": [
+        "sleep"
+      ],
+      "command": [
+        "infinity"
+      ],
+      "working_dir": "/home/byclaw",
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
       "environment": {
         "TZ": "UTC",
-        "CODEX_HOME": "/home/byclaw/.codex",
-        "CLAUDE_CONFIG_DIR": "/home/byclaw/.claude",
-        "CODERFLEET_ACCOUNT_NAME": "codex-b",
-        "CODERFLEET_ACCOUNT_TYPE": "codex",
-        "CODERFLEET_ACCOUNT_AUTH": "login",
-        "CODERFLEET_ACCOUNT_PROXY": "off"
+        "HTTP_PROXY": "http://lead-tools-relay:7890",
+        "HTTPS_PROXY": "http://lead-tools-relay:7890",
+        "http_proxy": "http://lead-tools-relay:7890",
+        "https_proxy": "http://lead-tools-relay:7890",
+        "ALL_PROXY": "http://lead-tools-relay:7890",
+        "all_proxy": "http://lead-tools-relay:7890",
+        "NO_PROXY": "localhost,127.0.0.1",
+        "no_proxy": "localhost,127.0.0.1"
       },
-      "volumes": [
-        "./accounts/codex-b:/home/byclaw/.codex",
-        "<root>/b:/workspace"
+      "depends_on": {
+        "lead-tools-relay": {
+          "condition": "service_healthy"
+        }
+      }
+    },
+    "lead-tools-relay": {
+      "image": "gogost/gost:3",
+      "container_name": "coderfleet-lead-tools-relay",
+      "restart": "unless-stopped",
+      "profiles": [
+        "lead-tools"
       ],
-      "working_dir": "/workspace"
+      "networks": {
+        "leadnet": {},
+        "extnet": {}
+      },
+      "extra_hosts": [
+        "host.docker.internal:host-gateway"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "sh",
+          "-c",
+          "nc -z localhost 7890"
+        ],
+        "interval": "8s",
+        "timeout": "4s",
+        "retries": 5,
+        "start_period": "5s"
+      },
+      "command": "-C /etc/gost/config.yaml",
+      "volumes": [
+        "./lead-tools-relay-config.yaml:/etc/gost/config.yaml:ro"
+      ]
     },
     "opencode-project-gamma": {
       "image": "coderfleet:latest",

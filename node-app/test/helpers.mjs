@@ -56,8 +56,11 @@ if (command === 'pull') {
 if (command === 'tag') process.exit(0);
 if (command === 'rm') { for (const name of args.filter(value => !value.startsWith('-'))) delete containers[name]; save(); process.exit(0); }
 if (command === 'compose') {
-  const services = args.slice(3).filter(value => !value.startsWith('-'));
-  const action = args[2];
+  // compose -f <file> [--profile <name>] <action> [services]
+  const rest = args.slice(2);
+  if (rest[0] === '--profile') rest.splice(0, 2);
+  const action = rest[0];
+  const services = rest.slice(1).filter(value => !value.startsWith('-'));
   // FAKE_COMPOSE_FAIL: containers do not come up (no image yet, say).
   if (process.env.FAKE_COMPOSE_FAIL && action === 'up') { console.error('no such image'); process.exit(1); }
   // FAKE_COMPOSE_MS: compose takes this long (an operation still running when the next request comes).

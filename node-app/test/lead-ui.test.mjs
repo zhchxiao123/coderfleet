@@ -375,8 +375,8 @@ test('领航 shows opening examples on its empty page only: a click puts the wor
   const button = top.children.find(child => child.textContent === '规矩');
   button.click();
   assert.equal(sheet.head.title, '领航的规矩');
-  // Three tabs: 授权 (the rules, as before), 它记得的 and 打法; nothing of the old 经验 list.
-  assert.deepEqual(sheet.body.one('lead-tabs').children.map(tab => tab.textContent), ['授权2', '它记得的0', '打法0']);
+  // Four tabs: 授权 (the rules, as before), 它记得的, 打法 and 工具; nothing of the old 经验 list.
+  assert.deepEqual(sheet.body.one('lead-tabs').children.map(tab => tab.textContent), ['授权2', '它记得的0', '打法0', '工具0']);
   assert.doesNotMatch(sheet.body.textContent, /经验/);
   assert.deepEqual(sheet.body.one('lead-rules').children.map(item => item.textContent), ['跑测试、读文件可以直接批', '删除、推送要问你固定，改不了']);
 });
@@ -2397,4 +2397,194 @@ test('依据 打法: a chip names the playbook and step and opens the 打法 tab
   // A finished card along a playbook: 按打法〔name vN〕第 N 步.
   const finished = { ...base, id: 'fp1', type: 'ask', kind: 'finished', conversation: '修登录', asked: '第 1 步做完了', quote: '', why: '第 2 步是停点前一步', lean: '按〔修 bug v2〕做第 2 步：改到测试变绿', options: ['我去看'], free: true, resolved: null, act: 'dispatch', play: { id: '打-1', name: '修 bug', version: 2, step: 2 } };
   assert.equal(mount(CF.lead.pendingCard(finished)).one('lead-play-line').textContent, '按打法〔修 bug v2〕第 2 步');
+});
+
+// 外部工具: the 规矩 sheet's 工具 tab (servers, each tool's tier, 接入), the 每次问 card, the line every call leaves.
+const toolServers = () => [
+  { id: 'mcp-1', name: 'docs', transport: 'http', url: 'https://docs.example/mcp', command: [], enabled: true, checked: '2026-12-05T10:00:00.000Z', error: '', headers: ['Authorization'],
+    tools: [{ name: 'search', description: '搜文档', inputSchema: {}, tier: 'ask' }, { name: 'send_mail', description: '发邮件给任何人', inputSchema: {}, tier: 'off' }] },
+  { id: 'mcp-2', name: 'local', transport: 'stdio', url: '', command: ['npx', '-y', 'server-everything'], enabled: false, checked: '2026-12-05T10:00:00.000Z', error: '进程退出了（1）', headers: [], env: ['API_KEY'], tools: [] },
+];
+/** Elements under `node` whose data-keep is `key`. */
+const kept = (node, key) => node.children.flatMap(child => child instanceof Element ? [...(child.dataset.keep === key ? [child] : []), ...kept(child, key)] : []);
+/** 它记得的's page with outside tools in the view, the 规矩 sheet open on 工具, and a backend that answers lead/tools with the view (or refuses). */
+const toolPage = () => {
+  const made = memoryPage();
+  const { CF, calls, sheets } = made;
+  CF.state.lead.tools = toolServers();
+  CF.state.lead.toolTiers = { off: '关', read: '可查', ask: '每次问' };
+  CF.api = async (method, path, body) => {
+    calls.push(JSON.parse(JSON.stringify([method, path, body])));
+    if (path !== 'lead/tools') return {};
+    if (CF.hold) return new Promise((resolve, reject) => { CF.release = () => resolve(CF.state.lead); CF.reject = reject; });
+    if (CF.refuse) throw new Error(CF.refuse);
+    return CF.state.lead;
+  };
+  const failures = [];
+  CF.fail = error => failures.push(error.message);
+  CF.busy = async (button, action) => { try { return await action(); } catch (error) { CF.fail(error); return undefined; } };
+  CF.confirmed = true;
+  CF.confirm = async () => CF.confirmed;
+  mount(h('div', CF.lead.thread([{ ...did('d1', 'stop'), basis: [{ kind: 'rule', ref: 'r1', text: '跑测试可以直接批' }] }]))).one('lead-basis-chip').click();
+  const sheet = sheets[0];
+  const tab = () => sheet.body.one('lead-tabs').children[3];
+  tab().click();
+  return { ...made, sheet, tab, failures };
+};
+
+test('工具 tab: each server with how it is reached, its header names (never values), its tools with 关 / 可查 / 每次问; a tier, 停用 / 启用, 刷新 post lead/tools; 删除 asks first', async () => {
+  const { CF, calls, sheet, tab, failures } = toolPage();
+  assert.deepEqual(sheet.body.one('lead-tabs').children.map(item => item.textContent), ['授权1', '它记得的3', '打法0', '工具2']);
+  assert.ok(tab().classList.contains('on'));
+  assert.equal(sheet.body.one('lead-rules-lede').textContent, '领航能用的外部工具。可查：领航自己调用，留记录；每次问：每次先问你。');
+  const [docs, local] = sheet.body.all('lead-tool-server');
+  assert.match(docs.textContent, /^docs网址https:\/\/docs\.example\/mcp带请求头 Authorization/);
+  assert.equal(docs.one('lead-tool-where').textContent, 'https://docs.example/mcp');
+  assert.deepEqual(docs.all('lead-tool-row').map(row => [row.one('name').textContent, row.one('desc').textContent, row.all('lead-pill').filter(pill => pill.classList.contains('on')).map(pill => pill.textContent)]),
+    [['search', '搜文档', ['每次问']], ['send_mail', '发邮件给任何人', ['关']]]);
+  assert.match(local.textContent, /^local本地命令已停用npx -y server-everything带环境变量 API_KEY上次没连上：进程退出了（1）没有列出工具。/);
+  // A tier: the one it is at posts nothing; another posts tier.
+  const pills = () => sheet.body.all('lead-tool-server')[0].all('lead-tool-row')[0].all('lead-pill');
+  pills().find(pill => pill.textContent === '每次问').click();
+  assert.deepEqual(calls, []);
+  pills().find(pill => pill.textContent === '可查').click();
+  await settle();
+  assert.deepEqual(calls.at(-1), ['POST', 'lead/tools', { action: 'tier', id: 'mcp-1', tool: 'search', tier: 'read' }]);
+  const acts = index => sheet.body.all('lead-tool-server')[index].one('lead-play-foot').all('lead-ack');
+  assert.deepEqual(acts(0).map(button => button.textContent), ['停用', '刷新', '删除']);
+  assert.deepEqual(acts(1).map(button => button.textContent), ['启用', '刷新', '删除']);
+  acts(0)[0].click();
+  await settle();
+  assert.deepEqual(calls.at(-1), ['POST', 'lead/tools', { action: 'disable', id: 'mcp-1' }]);
+  acts(1)[0].click();
+  await settle();
+  assert.deepEqual(calls.at(-1), ['POST', 'lead/tools', { action: 'enable', id: 'mcp-2' }]);
+  // 刷新 that cannot connect: said, and the view read again (the backend kept the error on the server).
+  CF.refuse = '连不上：服务器回了 HTTP 500';
+  acts(0)[1].click();
+  await settle(); await settle();
+  assert.deepEqual(calls.slice(-2), [['POST', 'lead/tools', { action: 'refresh', id: 'mcp-1' }], ['refresh lead']]);
+  assert.deepEqual(failures, ['连不上：服务器回了 HTTP 500']);
+  CF.refuse = '';
+  // 删除: asks first; said no, nothing goes.
+  calls.length = 0;
+  CF.confirmed = false;
+  acts(0)[2].click();
+  await settle();
+  assert.deepEqual(calls, []);
+  CF.confirmed = true;
+  acts(0)[2].click();
+  await settle(); await settle();
+  assert.deepEqual(calls[0], ['POST', 'lead/tools', { action: 'remove', id: 'mcp-1' }]);
+  // None: one plain sentence, and the 接入 form open.
+  CF.state.lead.tools = [];
+  tab().click();
+  assert.equal(sheet.body.one('lead-mem-empty').textContent, '还没有接入外部工具。');
+  assert.ok(sheet.body.one('lead-tool-add'));
+});
+
+test('接入: name, 网址 with request headers (values as passwords) or 本地命令; what is typed survives a redraw; it says it is connecting, shows a refusal and keeps the words, clears on success', async () => {
+  const { CF, calls, sheet, tab } = toolPage();
+  const form = () => sheet.body.one('lead-tool-add');
+  assert.equal(form(), undefined);
+  sheet.body.one('lead-tool-add-row').one('btn').click();
+  const type = (key, value) => kept(form(), key)[0].listeners.input[0]({ target: { value } });
+  const value = key => kept(form(), key)[0].attributes.value;
+  type('tool-form:name', 'docs');
+  type('tool-form:url', 'https://docs.example/mcp');
+  form().all('lead-link').find(button => /加请求头/.test(button.textContent)).click();
+  type('tool-form:header:0:name', 'Authorization');
+  type('tool-form:header:0:value', 'Bearer s3cret');
+  assert.equal(kept(form(), 'tool-form:header:0:value')[0].attributes.type, 'password');
+  // Drawn again (the view is polled; another tab and back): the words are all still there, the form still open.
+  sheet.body.one('lead-tabs').children[0].click();
+  tab().click();
+  assert.deepEqual(['tool-form:name', 'tool-form:url', 'tool-form:header:0:name', 'tool-form:header:0:value'].map(value), ['docs', 'https://docs.example/mcp', 'Authorization', 'Bearer s3cret']);
+  // Refused: the backend's words, the form as typed.
+  CF.refuse = '连不上：服务器拒绝了（401）：检查请求头里的令牌';
+  form().all('btn').find(button => button.textContent === '接入').click();
+  await settle(); await settle();
+  assert.deepEqual(calls.at(-1), ['POST', 'lead/tools', { action: 'add', name: 'docs', transport: 'http', url: 'https://docs.example/mcp', headers: { Authorization: 'Bearer s3cret' } }]);
+  assert.equal(form().one('lead-tool-error').textContent, '连不上：服务器拒绝了（401）：检查请求头里的令牌');
+  assert.equal(value('tool-form:name'), 'docs');
+  CF.refuse = '';
+  // Connecting takes a while: it says so and the boxes wait; done, the form is empty and closed.
+  CF.hold = true;
+  form().all('btn').find(button => button.textContent === '接入').click();
+  assert.equal(form().all('btn').at(-1).textContent, '正在连接…');
+  assert.match(form().textContent, /正在连接并列出它的工具，可能要几秒/);
+  assert.equal(kept(form(), 'tool-form:name')[0].attributes.disabled, 'true');
+  assert.equal(form().one('lead-tool-error'), undefined);
+  CF.hold = false;
+  CF.release();
+  await settle(); await settle();
+  assert.equal(form(), undefined);
+  sheet.body.one('lead-tool-add-row').one('btn').click();
+  assert.equal(value('tool-form:name'), '');
+  // 本地命令: the command, where it runs, environment variables instead of headers.
+  type('tool-form:name', 'everything');
+  form().all('lead-pill').find(pill => pill.textContent === '本地命令').click();
+  assert.equal(kept(form(), 'tool-form:url').length, 0);
+  assert.match(form().textContent, /在领航工具容器里运行：只能经代理上网，不挂任何目录。/);
+  assert.doesNotMatch(form().textContent, /加请求头/);
+  type('tool-form:command', 'npx -y @modelcontextprotocol/server-everything');
+  form().all('lead-link').find(button => button.textContent === '＋ 加环境变量').click();
+  type('tool-form:env:0:name', 'API_KEY');
+  type('tool-form:env:0:value', 'k3y');
+  assert.equal(kept(form(), 'tool-form:env:0:value')[0].attributes.type, 'password');
+  form().all('btn').find(button => button.textContent === '接入').click();
+  await settle(); await settle();
+  assert.deepEqual(calls.at(-1), ['POST', 'lead/tools', { action: 'add', name: 'everything', transport: 'stdio', command: 'npx -y @modelcontextprotocol/server-everything', env: { API_KEY: 'k3y' } }]);
+});
+
+const toolAsk = { ...base, id: 'tq1', type: 'ask', kind: 'tool', conversationId: '', conversation: '外部工具「docs」', projectId: '', turnId: '', key: 'tl:1',
+  title: '要用「docs」的 search', asked: '{\n  "q": "登录"\n}', why: '这个工具你设成了「每次问」：每次调用都要你本人批准', lean: '', options: ['批准调用', '取消'], free: false, evidence: [],
+  tool: { server: 'mcp-1', serverName: 'docs', name: 'search', args: { q: '登录' }, words: '查查登录文档' }, resolved: null };
+
+test('a 每次问 card says which tool of which server 领航 wants, its arguments in monospace (long ones folded), and 批准调用 / 取消 answer it on the card', async () => {
+  const { CF, calls } = loadThread();
+  const card = mount(CF.lead.pendingCard(toolAsk));
+  assert.equal(card.one('lead-said').textContent, '领航想调用「docs」的 search');
+  assert.equal(card.one('lead-tool-args').textContent, '{"q":"登录"}');
+  assert.match(card.one('lead-wait-tag').textContent, /要你批准调用/);
+  assert.equal(card.one('lead-panel-fold'), undefined, 'the arguments are on the card already');
+  const buttons = card.one('lead-actions').children.filter(child => child.classList.contains('btn')).map(button => button.textContent);
+  assert.deepEqual(buttons.slice(0, 2), ['批准调用', '取消']);
+  card.one('lead-actions').children.find(button => button.textContent === '批准调用').click();
+  await settle();
+  assert.deepEqual(calls.slice(0, 2), [['POST', 'lead/asks/tq1', { answer: '批准调用' }], ['refresh lead']]);
+  calls.length = 0;
+  card.one('lead-actions').children.find(button => button.textContent === '取消').click();
+  await settle();
+  assert.deepEqual(calls[0], ['POST', 'lead/asks/tq1', { answer: '取消' }]);
+  // Long arguments: the first lines, then 展开全部.
+  const long = { ...toolAsk, id: 'tq2', tool: { ...toolAsk.tool, args: Object.fromEntries(Array.from({ length: 10 }, (_, index) => ['key' + index, '一段比较长的值 ' + index])) } };
+  const page = mount(h('div', CF.lead.pendingCard(long)));
+  assert.equal(page.one('lead-tool-args').textContent.split('\n').length, 7);
+  page.one('lead-tool-args-wrap').one('lead-link').click();
+  assert.equal(page.one('lead-tool-args').textContent, JSON.stringify(long.tool.args, null, 2));
+  // In the drawer: the same headline, the arguments whole.
+  const drawer = mount(h('div', CF.lead.card(toolAsk)));
+  assert.equal(drawer.one('headline').textContent, '领航想调用「docs」的 search');
+  assert.doesNotMatch(drawer.textContent, /它原本要做的/);
+  assert.equal(mount(CF.lead.waitingCard(toolAsk)).one('headline').textContent, '领航想调用「docs」的 search');
+  // Settled: one row; closed because the tool went, it says so.
+  const done = mount(h('div', CF.lead.thread([{ ...toolAsk, resolved: { at: base.at, answer: '批准调用', by: 'user' } }]))).one('lead-resolved-row');
+  assert.equal(done.one('r-sum').textContent, '领航想调用「docs」的 search');
+  assert.deepEqual(how(done), ['你说', '批准调用']);
+  const gone = mount(h('div', CF.lead.thread([{ ...toolAsk, resolved: { at: base.at, answer: '', by: 'elsewhere' } }]))).one('lead-resolved-row');
+  assert.deepEqual(how(gone), ['工具关了或删了，没调用']);
+});
+
+test('every call of an outside tool leaves one line: which tool, 可查 or 你批准的, how it went and how much came back; the arguments on hover and on a click', () => {
+  const { CF } = loadThread();
+  const call = { ...base, id: 'tc1', type: 'tool', conversationId: '', projectId: '', server: 'mcp-1', serverName: 'docs', tool: 'search', args: '{"q":"登录"}', ok: true, size: 120, by: 'read' };
+  const page = mount(h('div', CF.lead.thread([call, { ...call, id: 'tc2', tool: 'send_mail', ok: false, error: '等了 60 秒没回', size: 0, by: 'approved' }])));
+  const [read, approved] = page.all('lead-tool-line');
+  assert.equal(read.textContent, '调用了「docs」的 search（可查）· 成功 · 120 字›10:00');
+  assert.equal(approved.textContent, '调用了「docs」的 send_mail（你批准的）· 失败：等了 60 秒没回›10:00');
+  assert.ok(approved.classList.contains('bad'));
+  assert.equal(read.one('lead-tool-line-head').attributes.title, '{"q":"登录"}');
+  read.one('lead-tool-line-head').click();
+  assert.equal(page.all('lead-tool-line')[0].one('lead-tool-args').textContent, '{"q":"登录"}');
 });
