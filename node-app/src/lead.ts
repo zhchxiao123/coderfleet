@@ -1710,6 +1710,15 @@ export class Lead {
     });
   }
 
+  /** The 存成打法？ rows still waiting to change a playbook that just changed (or went): written against the old one, they are closed. */
+  private closeDrafts(playbook: string, except = ''): void {
+    for (const item of this.items) {
+      if (item.type === 'remember' && item.kind === 'playbook' && item.id !== except && item.playbook.replaces === playbook && !this.remembered.has(item.id)) {
+        this.append({ ...this.stamp(), type: 'remembered', remember: item.id, done: 'skipped' }, false);
+      }
+    }
+  }
+
   /** 存成打法？: a row the user keeps or waves off; one per name waits (a newer draft of the same replaces it). */
   private offerPlaybook(draft: PlaybookDraft, why: string, from: string, source: 'user' | 'lead'): void {
     for (const item of this.items) {
@@ -1763,6 +1772,8 @@ export class Lead {
       }
       throw new LeadError('action 只能是 rollback、delete 或 limit');
     });
+    // Its steps changed or it is gone: a draft written against what it was can no longer be saved.
+    if (input.action === 'rollback' || input.action === 'delete') this.closeDrafts(input.id);
   }
 
   /** A conversation along a playbook, where it stands now: the playbook, the version it was started on, and the step last sent (undefined when it is none, or the playbook is gone). */
@@ -2760,7 +2771,8 @@ export class Lead {
     if (row.kind === 'playbook') {
       const kept = this.keepPlaybook(row.playbook, row.source);
       this.append({ ...this.stamp(), type: 'remembered', remember: id, done: 'saved', memory: kept.id }, false);
-      this.append({ ...this.stamp(), type: 'note', text: '存下了打法' + playbookName(kept.name, current(kept).v) + '：让我开活时说「按' + kept.name + '做」就行。只是做法，不给我权限；在「打法」里能看、能回到旧版本、能删。' }, false);
+      this.closeDrafts(kept.id);
+      this.append({ ...this.stamp(), type: 'note', text: '存下了打法' + playbookName(kept.name, current(kept).v) + '：让我开活时说「按「' + kept.name + '」做」就行。只是做法，不给我权限；在「打法」里能看、能回到旧版本、能删。' }, false);
       return;
     }
     const words = (input.text ?? row.text).trim();
@@ -3024,7 +3036,8 @@ export class Lead {
           if (draft.replaces && !replaced) throw new LeadError('没有这套打法：' + draft.replaces);
           if (replaced) draft = { ...draft, base: current(replaced).v };
           if (!draft.replaces && playbooks.some(item => item.name === draft.name && item.project === draft.project)) throw new LeadError('已经有同名的打法了：要改它就在 replaces 里写它的 ID');
-          this.offerPlaybook(draft, draft.note ?? '', origin.slice(2), input.source === 'lead' ? 'lead' : 'user');
+          // (What changed goes in the draft's own `note`, shown once.)
+          this.offerPlaybook(draft, '', origin.slice(2), input.source === 'lead' ? 'lead' : 'user');
           return true;
         }
         if (call.name === 'add_rule') {

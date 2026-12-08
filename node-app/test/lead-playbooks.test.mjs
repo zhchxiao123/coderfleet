@@ -63,7 +63,7 @@ test('存成打法？: nothing is kept until the user saves it; a change is a ne
     assert.deepEqual(lead.view().playbooks, []);
     const book = await kept(r, lead);
     assert.deepEqual([book.version, book.maxOpen, book.uses, book.open, book.steps.length, book.source], [1, 3, 0, 0, 3, 'user']);
-    assert.match(lead.view().items.at(-1).text, /存下了打法〔修 bug v1〕/);
+    assert.match(lead.view().items.at(-1).text, /存下了打法〔修 bug v1〕：让我开活时说「按「修 bug」做」/);
     // The same name again is refused; a change names the one it replaces.
     r.w.script = ({ said, results }) => /再存/.test(said) && !results ? [['propose_playbook', fixBug]] : (results ?? []).join('');
     lead.say('再存一次');
@@ -86,10 +86,12 @@ test('存成打法？: nothing is kept until the user saves it; a change is a ne
     await r.settle(lead);
     const stale = lead.view().remembering.at(-1);
     assert.equal(stale.playbook.base, 3);
+    assert.equal(stale.why, '', 'what changed is shown once, as the note');
     lead.changePlaybook({ action: 'rollback', id: book.id, version: 2 });
-    assert.throws(() => lead.settleRemember(stale.id, { action: 'save' }), /又变了（现在是 v4）/);
     assert.equal(lead.view().playbooks[0].version, 4);
-    lead.settleRemember(stale.id, { action: 'skip' });
+    // Written against v3: closed when the playbook moved on, and refused if saved anyway.
+    assert.equal(lead.view().remembering.some(item => item.id === stale.id), false);
+    assert.throws(() => lead.settleRemember(stale.id, { action: 'save' }), /已经定过了/);
     lead.changePlaybook({ action: 'limit', id: book.id, maxOpen: 5 });
     assert.equal(lead.view().playbooks[0].maxOpen, 5);
     assert.throws(() => lead.changePlaybook({ action: 'limit', id: book.id, maxOpen: 0 }), /1 到 10/);
