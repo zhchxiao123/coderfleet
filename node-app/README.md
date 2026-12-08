@@ -60,6 +60,22 @@ Both Apps show this the same way:
 - 记住？ rows in the thread and at the top of 等你 (the view's `remembering`, with `fromText`).
 - A 它记得的 tab next to 授权 under 规矩 (desktop) or ⋯ (phone), to search, edit or delete (`POST lead/memories` `{id, action: 'delete' | 'edit', patch}`).
 
+### 授权格子: what 领航 settles by itself
+
+What 领航 may settle by itself after a finished turn lives in `state.json` `grants` (`src/lead-grants.ts`). It is set per cell: a kind of thing × a project or 所有项目, optionally until some date. The three kinds are `answer` (回答它的问题), `continue` (让它接着做) and `skip` (先不做).
+
+- **L2** means 领航 does it and leaves a line the user can 改口. **L1** means it asks with a card.
+- **Which setting applies:** a project's own setting wins. Otherwise 所有项目's L2 applies, otherwise L1.
+- **The model only gets tools for L2 cells**, and each cell is read again when the model acts, so a cell taken back meanwhile is not used. The did records `act` and the grant ID as its basis. A question tool (AskUserQuestion) counts as `answer`: it may be answered by citing that project's `answer` grant ID, and such an answer can be 改口'd.
+- **Defaults:** `continue` and `skip` start as 所有项目 L2 (`g-continue`, `g-skip`), so nothing changes until the user takes them back.
+- **Rules still apply:** the user's own rules still let 领航 reply when it cites one; the reply is then recorded under that rule, not a cell. Fixed rules, approvals and merge limits are not cells.
+- **Upgrade offer:** a card offers L2 after the user personally decided at least 20 cards of that kind in that project within 30 days, at least 9 in 10 as advised, with nothing taken back among the latest 10 things 领航 did there.
+- **Who can raise a cell:** only the user, on a card. Its answers are 授权, 再看看 (no new offer for 30 days, in `declined`) and 这类别提 (never again). `propose_grant` makes the same kind of card from the user's words; its days count from when they confirm.
+- **Going back to asking:** when 2 of the latest 10 things done in a project's cell were taken back, that cell goes back to L1 with the reason in the thread. What was done counts from the cell's last change (`counted`), so following 所有项目 again starts clean.
+- **Changing a cell:** `POST lead/grants` `{action: 'grant' | 'revoke' | 'reset', project, type, days?}` changes a cell (days 1–365). It closes any card still open about that cell.
+
+On the desktop the 授权 tab opens with the grid of what 领航 does by itself (the view's `grantTypes` and `grantCells`: 所有项目 first, then a row per project): a click on a cell gives 授权 (optionally for some days), 收回 and 跟所有项目, each `POST lead/grants`. A `grant` card is answered only on the card itself (its own options, no 按建议办 or typed answer); 等你 · 在跑 gives it only 看看, which goes to it in the thread. A 授权 chip of `kind: 'grant'` opens the grid at its cell.
+
 Older lessons migrate on start: confirmed ones become judgments for all projects, and unconfirmed ones become 记住？ rows.
 
 ## 在独立分支上做 (branch work)

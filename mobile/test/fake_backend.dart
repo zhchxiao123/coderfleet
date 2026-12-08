@@ -567,6 +567,47 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => [
         }
         _touch();
         return _json({...lead!, 'items': leadItems});
+      // The 授权 grid, like the backend: `grant` makes a cell L2 (for `days`, 1..365), `revoke` makes it ask, `reset` lets a project row with a
+      // setting of its own follow 所有项目 again; each says so in the thread. Returns the view.
+      case ('POST', ['lead', 'grants']) when lead != null:
+        final rows = ((lead!['grantCells'] ??= <Map<String, dynamic>>[]) as List).cast<Map<String, dynamic>>();
+        final project = body['project'] as String? ?? '', type = body['type'] as String? ?? '';
+        final row = rows.where((item) => item['project'] == project).firstOrNull;
+        final cell = (row?['cells'] as List?)?.cast<Map<String, dynamic>>().where((item) => item['type'] == type).firstOrNull;
+        if (cell == null) return _json({'error': '没有这类事：$type'}, 409);
+        final days = body['days'];
+        if (days != null && (days is! int || days < 1 || days > 365)) return _json({'error': '期限要是 1 到 365 天'}, 409);
+        final all = (rows.first['cells'] as List).cast<Map<String, dynamic>>().firstWhere((item) => item['type'] == type);
+        final name = '${project.isEmpty ? '所有项目' : project} ×「${(lead!['grantTypes'] as Map?)?[type] ?? type}」';
+        String said;
+        switch (body['action']) {
+          case 'grant':
+            final next = <String, dynamic>{'type': type, 'level': 'L2', 'grant': 'g-${_id()}', 'from': 'own', 'source': 'grid', 'agree': cell['agree'] ?? 0, 'total': cell['total'] ?? 0,
+              'expires': days is int ? currentTime().add(Duration(days: days)).toUtc().toIso8601String() : ''};
+            cell.clear();
+            next.forEach((key, value) => cell[key] = value);
+            said = '授权了：$name 我可以直接办。';
+          case 'revoke':
+            // Every project's L2 is taken away; a project is held back by a setting of its own.
+            cell..remove('expired')..remove('reason')..remove('lastUsed')..['level'] = 'L1'..['expires'] = '';
+            if (project.isEmpty) {
+              cell..remove('grant')..remove('from')..remove('source');
+            } else {
+              cell.addAll({'grant': 'g-${_id()}', 'from': 'own', 'source': 'grid'});
+            }
+            said = '收回了：$name，之后这类事先问你。';
+          case 'reset' when project.isNotEmpty:
+            if (cell['from'] != 'own' && cell['expired'] == null) return _json({'error': '这个项目没有单独设过'}, 409);
+            final next = <String, dynamic>{'type': type, 'level': all['level'], 'agree': 0, 'total': 0, if (all['grant'] != null) ...{'grant': all['grant'], 'from': 'all', 'expires': all['expires'] ?? ''}};
+            cell.clear();
+            next.forEach((key, value) => cell[key] = value);
+            said = '$name 改回跟「所有项目」一样。';
+          default:
+            return _json({'error': 'action 只能是 grant、revoke 或 reset'}, 409);
+        }
+        leadItems.add({'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'note', 'text': said});
+        _touch();
+        return _json({...lead!, 'items': leadItems});
       case ('DELETE', ['lead', 'limits', final project]) when lead != null:
         (lead!['limits'] as List?)?.removeWhere((item) => (item as Map)['projectId'] == Uri.decodeComponent(project));
         _touch();

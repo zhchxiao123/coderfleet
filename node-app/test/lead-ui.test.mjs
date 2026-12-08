@@ -287,14 +287,15 @@ const page = ({ bridge } = {}) => {
   CF.app = { setBar: () => {}, rerender: () => {}, go: () => {} };
   CF.chat = { sync: () => {} };
   runInNewContext(readFileSync(new URL('../ui/js/files.js', import.meta.url), 'utf8'), { window: { CF }, document: fieldDocument });
-  runInNewContext(readFileSync(new URL('../ui/js/lead.js', import.meta.url), 'utf8'), { window: { CF }, document: fieldDocument, localStorage: { getItem: () => null, setItem: () => {} } });
+  // (setTimeout: a card jumped to is marked for a moment.)
+  runInNewContext(readFileSync(new URL('../ui/js/lead.js', import.meta.url), 'utf8'), { window: { CF }, document: fieldDocument, localStorage: { getItem: () => null, setItem: () => {} }, setTimeout });
   const visit = () => {
     const container = new Field('div'); container.connected = true;
     CF.lead.mount(container);
     const textarea = container.find('textarea')[0];
     return { container, textarea, row: container.one('attach-row'), send: container.one('send'), type: value => { textarea.value = value; textarea.fire('input'); } };
   };
-  return { CF, sent, uploads, visit };
+  return { CF, sent, uploads, visit, document: fieldDocument };
 };
 
 test('领航 keeps what was typed and attached across leaving the page: the same text, caret at its end, the box sized to it, the files with an upload still going on', async () => {
@@ -835,7 +836,7 @@ const waitingPage = items => {
       queueRows: () => drawer.all('lead-dq-row'),
       activeCard: () => drawer.one('lead-panel-card') };
   };
-  return { CF, state, sent, visit };
+  return { CF, state, sent, visit, document: made.document };
 };
 const approval = { ...base, id: 'p1', type: 'ask', kind: 'approval', conversation: '手机端侧边栏', key: 'kp', asked: 'Bash：npm install', why: '规矩里没写装依赖', lean: '', options: ['批准', '拒绝', '我去看'], free: false, resolved: null };
 const failed = { ...base, id: 'f1', type: 'ask', kind: 'failed', conversation: 'Dockerfile', key: 'kf', asked: '这一轮失败了：apt-get 超时', why: '', lean: '', options: ['重试', '我去看'], free: true, resolved: null };
@@ -2104,4 +2105,188 @@ test('它记得的: search, a project filter, each memory with its kind, scope, 
   CF.state.lead.memories = [];
   sheet.body.one('lead-tabs').children[1].click();
   assert.equal(sheet.body.one('lead-mem-empty').textContent, '它只记你让它记住的事，和它自己查到的项目情况；只用来给建议，从不当成授权。');
+});
+
+// 授权格子: what 领航 does by itself, project × kind of thing, in the 规矩 sheet's 授权 tab; 授权 cards; the 授权 chip.
+const GRANT_TYPES = { answer: '回答它的问题', continue: '让它接着做', skip: '先不做' };
+const grantCells = () => [
+  { project: '', cells: [
+    { type: 'answer', level: 'L1', agree: 0, total: 0 },
+    { type: 'continue', level: 'L2', grant: 'g-continue', from: 'own', since: '', expires: '', lastUsed: '2026-12-01T09:00:00.000Z', source: 'default', agree: 0, total: 0 },
+    { type: 'skip', level: 'L2', grant: 'g-s', from: 'own', since: '2026-12-01T12:00:00.000Z', expires: '2026-12-20T12:00:00.000Z', lastUsed: '', source: 'grid', agree: 3, total: 4 }] },
+  { project: 'app', cells: [
+    { type: 'answer', level: 'L1', agree: 18, total: 20, offered: 'gq1' },
+    { type: 'continue', level: 'L2', grant: 'g-continue', from: 'all', since: '', expires: '', lastUsed: '2026-12-01T09:00:00.000Z', source: 'default', agree: 0, total: 0 },
+    { type: 'skip', level: 'L1', grant: 'g-x', from: 'own', since: '2026-12-02T12:00:00.000Z', expires: '', lastUsed: '', source: 'downgrade', reason: '近 10 次里你改口了 2 次', agree: 8, total: 10 }] },
+  { project: 'web', cells: [
+    { type: 'answer', level: 'L1', expired: '2026-12-01T12:00:00.000Z', declined: 'never', agree: 0, total: 0 },
+    { type: 'continue', level: 'L1', grant: 'g-h', from: 'own', since: '', expires: '', lastUsed: '', source: 'grid', agree: 0, total: 0 },
+    { type: 'skip', level: 'L2', grant: 'g-s', from: 'all', since: '', expires: '2026-12-20T12:00:00.000Z', lastUsed: '', source: 'grid', agree: 0, total: 0 }] },
+];
+const grantCard = { ...base, id: 'gq1', type: 'ask', kind: 'grant', conversationId: '', conversation: 'app ×「回答它的问题」', projectId: 'app', key: 'gr:app|answer:1', turnId: '',
+  title: '要不要让我直接回答它的问题（app）', asked: '近 30 天你亲自定的「回答它的问题」20 次里，18 次和我的建议一样。', why: '授权后：app 里这类事我直接办，办完留一行，你可以改口。',
+  lean: '', options: ['授权', '再看看', '这类别提'], free: false, grant: { project: 'app', type: 'answer', expires: '', offer: 'upgrade', agree: 18, total: 20 }, resolved: null };
+/** The whole page with the grid in its view, a 规矩 sheet that can be opened, and a backend that answers lead/grants with the view. */
+const grantPage = (items = []) => {
+  const made = waitingPage(items);
+  const { CF, state } = made;
+  CF.state.projects = [{ id: 'app', name: 'app' }, { id: 'web', name: 'Web' }];
+  Object.assign(state, { grantTypes: GRANT_TYPES, grantCells: grantCells(), limits: [], mergeLimits: { files: 20, lines: 800 }, memories: [], waitingList: [] });
+  const sheets = [];
+  CF.sheet = (head, build) => { const sheet = { head, body: build(), closed: false, close: () => { sheet.closed = true; } }; sheets.push(sheet); return sheet; };
+  const answer = CF.api;
+  CF.api = async (method, path, body) => { await answer(method, path, body); if (path !== 'lead/grants') return {}; if (CF.refuse) throw new Error(CF.refuse); return state; };
+  // As core.js's: a refusal is said, not thrown on.
+  const failures = [];
+  CF.fail = error => failures.push(error.message);
+  CF.busy = async (button, action) => { try { return await action(); } catch (error) { CF.fail(error); return undefined; } };
+  return { ...made, sheets, failures };
+};
+const cellsOf = sheet => sheet.body.all('lead-grant-row').filter(row => !row.classList.contains('head')).map(row => row.all('lead-grant-cell'));
+
+test('授权格子: a row per project (所有项目 first), a column per kind as the view names it; each cell says 直接办 / 先问你, inherited, its numbers, expiry, why it went back, an expired one, and a card waiting', () => {
+  const { visit, sheets } = grantPage([grantCard]);
+  const shown = visit();
+  shown.wait().parent.parent.children.find(child => child.textContent === '规矩').click();
+  const sheet = sheets[0];
+  const grid = sheet.body.one('lead-grant-grid');
+  // Above the rules.
+  const tab = sheet.body.one('lead-tab-body');
+  assert.ok(tab.children.indexOf(grid) < tab.children.indexOf(tab.one('lead-rules')));
+  assert.deepEqual(grid.one('head').all('lead-grant-type').map(type => type.textContent), ['回答它的问题', '让它接着做', '先不做']);
+  assert.deepEqual(sheet.body.all('lead-grant-project').map(name => name.textContent), ['所有项目', 'app', 'Web']);
+  assert.deepEqual(cellsOf(sheet).map(row => row.map(cell => cell.one('lead-grant-main').textContent)), [
+    ['先问你', '直接办上次用到 12-01', '直接办一致 3/4 · 到 12-20'],
+    ['先问你一致 18/20', '直接办跟所有项目上次用到 12-01', '先问你一致 8/10近 10 次里你改口了 2 次'],
+    ['先问你你说过这类别提已过期', '先问你这个项目单独收回了', '直接办跟所有项目到 12-20'],
+  ]);
+  assert.ok(cellsOf(sheet)[0][1].classList.contains('L2'));
+  // A card waiting for 授权 says so in its cell, and a click there goes to it.
+  const offer = cellsOf(sheet)[1][0].one('lead-grant-offer');
+  assert.equal(offer.textContent, '等你点授权');
+  assert.equal(cellsOf(sheet).flat().filter(cell => cell.one('lead-grant-offer')).length, 1);
+  offer.click();
+  assert.equal(sheet.closed, true);
+  assert.ok(shown.container.one('transcript-inner').children.find(node => node.dataset?.ask === 'gq1').classList.contains('lead-flash'));
+});
+
+test('授权格子: a click on a cell opens 授权 (with days, or for good), 收回 and, on a project with its own setting, 跟所有项目; each posts lead/grants and draws the cell again; a refusal is said and the control stays', async () => {
+  const { visit, sheets, sent, state, failures, CF } = grantPage();
+  const shown = visit();
+  shown.wait().parent.parent.children.find(child => child.textContent === '规矩').click();
+  const sheet = sheets[0];
+  const cell = (row, column) => cellsOf(sheet)[row][column];
+  const buttons = node => node.one('lead-grant-edit').all('btn').map(button => button.textContent);
+  // 所有项目 × 回答它的问题 (先问你): 授权 only.
+  cell(0, 0).one('lead-grant-main').click();
+  assert.deepEqual(buttons(cell(0, 0)), ['授权']);
+  // One open at a time; a project row following 所有项目 has no 跟所有项目.
+  cell(1, 1).one('lead-grant-main').click();
+  assert.equal(cell(0, 0).one('lead-grant-edit'), undefined);
+  assert.deepEqual(buttons(cell(1, 1)), ['授权', '收回']);
+  // A project's own setting (and an expired one) can follow 所有项目 again.
+  cell(1, 2).one('lead-grant-main').click();
+  assert.deepEqual(buttons(cell(1, 2)), ['授权', '跟所有项目']);
+  cell(2, 0).one('lead-grant-main').click();
+  assert.deepEqual(buttons(cell(2, 0)), ['授权', '跟所有项目']);
+  // 授权 for 7 days.
+  cell(1, 0).one('lead-grant-main').click();
+  cell(1, 0).one('lead-grant-days').children[0].fire('input', { target: { value: '7' } });
+  state.grantCells[1].cells[0] = { type: 'answer', level: 'L2', grant: 'g-new', from: 'own', since: '2026-12-07T12:00:00.000Z', expires: '2026-12-14T12:00:00.000Z', lastUsed: '', source: 'grid', agree: 18, total: 20 };
+  cell(1, 0).one('lead-grant-edit').all('btn').find(button => button.textContent === '授权').click();
+  await settle();
+  assert.deepEqual(sent.at(-1), ['POST', 'lead/grants', { action: 'grant', project: 'app', type: 'answer', days: 7 }]);
+  assert.equal(cell(1, 0).one('lead-grant-edit'), undefined);
+  assert.equal(cell(1, 0).one('lead-grant-main').textContent, '直接办一致 18/20 · 到 12-14');
+  // For good: no days.
+  cell(0, 0).one('lead-grant-main').click();
+  cell(0, 0).one('lead-grant-edit').all('btn')[0].click();
+  await settle();
+  assert.deepEqual(sent.at(-1), ['POST', 'lead/grants', { action: 'grant', project: '', type: 'answer' }]);
+  cell(1, 1).one('lead-grant-main').click();
+  cell(1, 1).one('lead-grant-edit').all('btn').find(button => button.textContent === '收回').click();
+  await settle();
+  assert.deepEqual(sent.at(-1), ['POST', 'lead/grants', { action: 'revoke', project: 'app', type: 'continue' }]);
+  cell(2, 1).one('lead-grant-main').click();
+  CF.refuse = '这一格没有单独的设置';
+  cell(2, 1).one('lead-grant-edit').all('btn').find(button => button.textContent === '跟所有项目').click();
+  await settle();
+  assert.deepEqual(sent.at(-1), ['POST', 'lead/grants', { action: 'reset', project: 'web', type: 'continue' }]);
+  assert.deepEqual(failures, ['这一格没有单独的设置']);
+  assert.ok(cell(2, 1).one('lead-grant-edit'));
+});
+
+test('授权格子: the days typed in an open cell survive the list being drawn again (a change of 领航 coming in), and keep the focus', async () => {
+  const { visit, sheets, state, CF, document: page } = grantPage();
+  const shown = visit();
+  shown.wait().parent.parent.children.find(child => child.textContent === '规矩').click();
+  const sheet = sheets[0];
+  cellsOf(sheet)[1][0].one('lead-grant-main').click();
+  const box = cellsOf(sheet)[1][0].one('lead-grant-days').children[0];
+  box.fire('input', { target: { value: '30' } });
+  box.value = '30';
+  // The box has the focus; the page finds the one drawn anew by its data-keep.
+  page.activeElement = box;
+  page.querySelector = selector => sheet.body.all('lead-grant-days').map(days => days.children[0]).find(input => selector.includes('"' + input.dataset.keep + '"')) ?? null;
+  state.items = [{ id: 'u9', type: 'user', at: base.at, text: '新的一句' }];
+  await CF.lead.refresh();
+  const again = cellsOf(sheet)[1][0].one('lead-grant-days').children[0];
+  assert.notEqual(again, box);
+  assert.equal(again.value, '30');
+  assert.equal(again.focused, true);
+});
+
+test('授权 cards: their own answers as buttons, no 按建议办 or 打字回它; each posts {answer}; 等你 · 在跑 shows only 看看, which goes to the card in the thread', async () => {
+  const asked = { ...grantCard, id: 'gq2', options: ['授权', '取消'], grant: { project: 'app', type: 'skip', expires: '', offer: 'asked' }, title: '以后 app 里的提议我直接不做？', asked: '你说：app 里的提议都先别做' };
+  const { visit, sent, CF } = grantPage([grantCard, asked]);
+  const shown = visit();
+  // In the thread, one line each, saying what it waits for.
+  const row = shown.container.one('transcript-inner').children.find(node => node.dataset?.ask === 'gq1');
+  assert.match(row.textContent, /要不要让我直接回答它的问题（app）⚑ 要不要授权/);
+  // 等你 · 在跑: only 看看 ›.
+  shown.wait().click();
+  const quick = shown.drawer.all('lead-quick');
+  assert.deepEqual(quick.map(card => card.dataset.ask), ['gq1', 'gq2']);
+  for (const card of quick) {
+    assert.deepEqual(card.all('btn'), []);
+    assert.equal(card.one('lead-other'), undefined);
+    assert.equal(card.one('lead-look').textContent, '看看 ›');
+  }
+  quick[0].one('lead-look').click();
+  assert.equal(shown.drawer.hidden, true);
+  assert.ok(row.classList.contains('lead-flash'));
+  // The card whole: its numbers in the open, its options, nothing else to answer with.
+  row.click();
+  const card = shown.activeCard();
+  assert.match(card.textContent, /要不要让我直接回答它的问题（app）近 30 天你亲自定的「回答它的问题」20 次里，18 次和我的建议一样。/);
+  assert.deepEqual(card.one('lead-actions').all('btn').map(button => button.textContent), ['授权', '再看看', '这类别提']);
+  assert.equal(card.one('lead-panel-fold'), undefined);
+  card.one('lead-actions').all('btn')[0].click();
+  await settle();
+  assert.deepEqual(sent.at(-1), ['POST', 'lead/asks/gq1', { answer: '授权' }]);
+  // Inline, from the user's own words: 授权 / 取消.
+  const inline = CF.lead.pendingCard(asked);
+  assert.match(inline.textContent, /你说：app 里的提议都先别做/);
+  const given = inline.one('lead-actions').all('btn').map(button => button.textContent);
+  assert.deepEqual(given.filter(text => text !== '看详情'), ['授权', '取消']);
+  inline.one('lead-actions').all('btn').find(button => button.textContent === '取消').click();
+  await settle();
+  assert.deepEqual(sent.at(-1), ['POST', 'lead/asks/gq2', { answer: '取消' }]);
+});
+
+test('依据 授权: a chip names the cell it went by and opens the 授权 tab with that cell marked; one deleted since is struck and opens nothing', () => {
+  const { visit, sheets, CF, sent } = grantPage();
+  visit();
+  const basis = [{ kind: 'grant', ref: 'g-x', text: 'app ×「先不做」' }, { kind: 'grant', ref: 'g-old', text: 'web ×「先不做」', gone: true }];
+  const page = mount(h('div', CF.lead.thread([{ ...did('d1', 'stop'), action: 'skip', act: 'skip', basis }])));
+  const chips = page.one('lead-basis').children;
+  assert.deepEqual(chips.map(chip => chip.textContent), ['依据', '授权app ×「先不做」', '授权web ×「先不做」依据已删除']);
+  assert.equal(chips[2].tag, 'span');
+  chips[1].click();
+  assert.equal(sheets.length, 1);
+  assert.equal(sheets[0].body.one('lead-tabs').children.find(tab => tab.classList.contains('on')).textContent, '授权0');
+  const marked = sheets[0].body.all('lead-grant-cell').filter(cell => cell.classList.contains('focus'));
+  assert.deepEqual(marked.map(cell => cell.dataset.cell), ['app|skip']);
+  assert.equal(marked[0].dataset.ref, 'g-x');
+  assert.deepEqual(sent.filter(([, path]) => path === 'lead/grants'), []);
 });

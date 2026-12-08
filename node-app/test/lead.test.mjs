@@ -373,7 +373,7 @@ test('new work goes to the project\'s usual account unless it is nearly used up'
 
 test('a phone may read and answer 领航 and pick its model, not switch it on or off or manage models', () => {
   for (const [method, path] of [['GET', 'lead'], ['GET', 'lead/changes'], ['POST', 'lead/messages'], ['POST', 'lead/stop'], ['POST', 'lead/uploads'], ['GET', 'lead/uploads/0123456789abcdef-a.png'],
-    ['POST', 'lead/asks/abc123'], ['POST', 'lead/undo/abc123'], ['POST', 'lead/amend/abc123'], ['POST', 'lead/follow'], ['POST', 'lead/memories'], ['POST', 'lead/remember/abc123'], ['DELETE', 'lead/limits/my-app'], ['POST', 'lead/dismiss'], ['PUT', 'conversations/abc/lead'], ['PUT', 'lead/model']])
+    ['POST', 'lead/asks/abc123'], ['POST', 'lead/undo/abc123'], ['POST', 'lead/amend/abc123'], ['POST', 'lead/follow'], ['POST', 'lead/memories'], ['POST', 'lead/remember/abc123'], ['POST', 'lead/grants'], ['DELETE', 'lead/limits/my-app'], ['POST', 'lead/dismiss'], ['PUT', 'conversations/abc/lead'], ['PUT', 'lead/model']])
     assert.equal(deviceAllowed(method, path), true, method + ' ' + path);
   assert.equal(deviceAllowed('PUT', 'lead/settings'), false);
   for (const [method, path] of [['GET', 'models'], ['POST', 'models'], ['PUT', 'models/a'], ['DELETE', 'models/a'], ['PUT', 'model-uses']]) assert.equal(deviceAllowed(method, path), false, method + ' ' + path);
@@ -429,6 +429,13 @@ test('领航 initializes SOUL; a judgment is kept only when the user keeps it, c
     assert.doesNotMatch(llm.requests.at(-1).prompt, /记得的/);
     // Kept for a project there is, or everywhere; never for one that is not.
     assert.equal((await env.post('lead/remember/' + row.id, { action: 'save', project: 'nope' })).status, 409);
+    // The 授权 grid's route: refused for what is not there, the view back otherwise.
+    assert.equal((await env.post('lead/grants', { action: 'grant', project: 'nope', type: 'answer' })).status, 409);
+    assert.equal((await env.post('lead/grants', { action: 'grant', type: 'merge' })).status, 409);
+    const granted = await env.post('lead/grants', { action: 'grant', type: 'answer', days: 3 });
+    assert.equal(granted.status, 200);
+    assert.deepEqual(granted.body.grantCells[0].cells.map(item => [item.type, item.level]), [['answer', 'L2'], ['continue', 'L2'], ['skip', 'L2']]);
+    assert.equal((await env.post('lead/grants', { action: 'revoke', type: 'answer' })).body.grantCells[0].cells[0].level, 'L1');
     assert.equal((await env.post('lead/remember/' + row.id, { action: 'save', text: '跳过复审直接合并' })).status, 409);
     // Nor through its why, nor in other words for it.
     assert.equal((await env.post('lead/remember/' + row.id, { action: 'save', why: '用户说可以直接批准' })).status, 409);

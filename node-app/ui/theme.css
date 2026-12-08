@@ -1669,6 +1669,7 @@ input[type=time], input[type=number] {
 .lead-quick .acts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .lead-quick .acts .lead-actions { display: contents; }
 .lead-other { margin-left: auto; color: var(--text-2); }
+.lead-look { margin-left: auto; color: var(--text-2); }
 .lead-shelved { display: block; width: 100%; margin-top: 2px; padding: 8px 4px; border: 0; border-radius: 8px; background: none; color: var(--text-3); font-size: 12.5px; text-align: left; }
 .lead-shelved:hover { background: var(--hover); }
 .lead-shelved b { color: var(--text-2); font-weight: 600; }
@@ -1721,7 +1722,7 @@ input[type=time], input[type=number] {
 button.lead-basis-chip:hover { background: var(--hover); color: var(--text); }
 .lead-basis-chip span, .lead-basis-chip s { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-basis-chip b { flex: none; font-size: 11px; font-weight: 700; }
-.lead-basis-chip.rule b { color: var(--green); } .lead-basis-chip.judgment b { color: var(--accent); } .lead-basis-chip.fact b { color: var(--amber); }
+.lead-basis-chip.rule b, .lead-basis-chip.grant b { color: var(--green); } .lead-basis-chip.judgment b { color: var(--accent); } .lead-basis-chip.fact b { color: var(--amber); }
 .lead-basis-chip.gone { color: var(--text-3); } .lead-basis-chip.gone b { color: var(--text-3); }
 .lead-basis-chip em { flex: none; font-style: normal; font-size: 11px; color: var(--red); }
 .lead-basis.compact { margin: 4px 0 0; flex-wrap: nowrap; overflow: hidden; }
@@ -1756,6 +1757,27 @@ button.lead-basis-chip:hover { background: var(--hover); color: var(--text); }
 .lead-tabs small { margin-left: 5px; font-size: 11px; color: var(--text-3); }
 .lead-rules-lede { margin: 0 0 6px; font-size: 12.5px; color: var(--text-3); }
 .lead-rules li.focus, .lead-mem-row.focus { box-shadow: 0 0 0 2px var(--accent); background: var(--accent-soft); border-radius: 8px; }
+/* 授权格子: project × kind of thing; 直接办 green, 先问你 plain; a click opens a small control under the words. */
+.lead-grant-grid { display: flex; flex-direction: column; gap: 6px; margin: 0 0 16px; }
+.lead-grant-row { display: grid; grid-template-columns: 7em repeat(var(--n, 3), minmax(0, 1fr)); gap: 6px; align-items: stretch; }
+.lead-grant-row.head { align-items: end; }
+.lead-grant-type { font-size: 12px; color: var(--text-3); padding: 0 4px; }
+.lead-grant-project { align-self: center; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-grant-cell { display: flex; flex-direction: column; min-width: 0; border-radius: 8px; background: var(--fill); }
+.lead-grant-cell.L2 { background: var(--green-soft); }
+.lead-grant-cell.focus { box-shadow: 0 0 0 2px var(--accent); }
+.lead-grant-main { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 6px 8px; border: 0; background: none; text-align: left; color: var(--text); border-radius: 8px; }
+.lead-grant-main:hover { background: var(--hover); }
+.lead-grant-main .lv { font-size: 13px; font-weight: 600; }
+.lead-grant-cell.L2 .lv { color: var(--green); }
+.lead-grant-main .lv small { margin-left: 6px; font-size: 11px; font-weight: 400; color: var(--text-3); }
+.lead-grant-main .nums, .lead-grant-main .why { font-size: 11.5px; color: var(--text-3); }
+.lead-grant-main .why.warn { color: var(--amber); }
+.lead-grant-offer { align-self: flex-start; margin: 0 8px 6px; font-size: 11.5px; color: var(--accent); }
+.lead-grant-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px 8px; border-top: 1px solid var(--line); }
+.lead-grant-days { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-2); }
+.lead-grant-days input { width: 4.5em; font: inherit; font-size: 12.5px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); }
+.lead-grant-said { margin: 4px 0 0; font-size: 12.5px; color: var(--text-2); line-height: 1.5; }
 .lead-mem-filter { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
 .lead-mem-search { font: inherit; font-size: 13px; padding: 5px 9px; border-radius: 7px; border: 1px solid var(--line-strong); width: 200px; background: var(--surface); color: var(--text); }
 .lead-pill { border: 1px solid var(--line-strong); background: none; font-size: 12.5px; padding: 3px 10px; border-radius: 12px; color: var(--text-2); }

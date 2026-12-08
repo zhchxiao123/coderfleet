@@ -313,12 +313,17 @@
   }
 
   // ── 依据: what a line went by (its `basis`): a rule (授权), a judgment the user kept, a fact it checked itself. ──
-  const BASIS_KINDS = { rule: '授权', judgment: '判断', fact: '事实' };
+  const BASIS_KINDS = { rule: '授权', grant: '授权', judgment: '判断', fact: '事实' };
   // Lines whose basis is shown whole where it is cut to one (+N).
   const basisOpen = new Set();
-  /** A memory or rule a chip names, in the 规矩 sheet: a rule on 授权, a memory on 它记得的 (if it is still there). */
+  /** A memory, rule or cell a chip names, in the 规矩 sheet: a rule or a cell on 授权, a memory on 它记得的 (if it is still there). */
   const openBasis = entry => {
     if (entry.kind === 'rule') { rulesSheet('rules', entry.ref); return; }
+    if (entry.kind === 'grant') {
+      if (!grantCellOf(view(), entry.ref)) { CF.toast?.('这条已经不在了'); return; }
+      rulesSheet('rules', entry.ref);
+      return;
+    }
     if (!(view()?.memories ?? []).some(memory => memory.id === entry.ref)) { CF.toast?.('这条已经不在了'); return; }
     rulesSheet('memory', entry.ref);
   };
@@ -420,7 +425,7 @@
   }
 
   const LEADS = { approval: '要做一个操作，等批准：', question: '问你：', finished: '停下来等你：', project: '', schedule: '' };
-  const KINDS = { approval: '要你批准', question: '要你回答', finished: '要你定', job: '要你定合并', failed: '这一轮失败了', recheck: '要你看一眼', project: '确认建项目', schedule: '定时' };
+  const KINDS = { approval: '要你批准', question: '要你回答', finished: '要你定', job: '要你定合并', failed: '这一轮失败了', recheck: '要你看一眼', project: '确认建项目', schedule: '定时', grant: '要不要授权' };
   const MINE = '我去看';
   /** A line said in plain text: strips markdown links `[name](conv:id)` / `[label](url)`, bold and code, one line. */
   const plain = text => String(text ?? '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim();
@@ -571,6 +576,9 @@
     return wrap;
   }
 
+  /** A 授权 card's own words (what the numbers are, or what the user said), open under its title: there is nothing else it was going to do. */
+  const grantSaid = item => item.kind === 'grant' && item.asked ? h('p.lead-grant-said', plain(item.asked)) : null;
+
   /**
    * An inline card, kept in the thread after 我知道了: what it is in plain words (领航's `title`, else what
    * was asked), 领航's view, why the user is asked, what can be done about it, and what the conversation itself wanted, folded.
@@ -593,7 +601,7 @@
     const rule = ruleTick(item);
     const rawKey = item.id + ':raw';
     const rawOpen = panelFolds.has(rawKey);
-    const foldBtn = item.title ? h('button.lead-panel-fold' + (rawOpen ? '.open' : ''), { 'aria-expanded': String(rawOpen), on: { click: () => { rawOpen ? panelFolds.delete(rawKey) : panelFolds.add(rawKey); card.replaceWith(pendingAskNode(item)); } } }, h('span.chev', '›'), '它原本要做的') : null;
+    const foldBtn = item.title && item.kind !== 'grant' ? h('button.lead-panel-fold' + (rawOpen ? '.open' : ''), { 'aria-expanded': String(rawOpen), on: { click: () => { rawOpen ? panelFolds.delete(rawKey) : panelFolds.add(rawKey); card.replaceWith(pendingAskNode(item)); } } }, h('span.chev', '›'), '它原本要做的') : null;
     const card = h('div.lead-pending-card' + (item.kind === 'failed' ? '.bad' : '') + (item.dismissed ? '.dismissed' : ''),
       h('div.lead-pending-head',
         item.archived ? h('span.lead-tag-k.done', '对话已归档') : !item.dismissed ? h('span.lead-wait-tag' + (item.kind === 'failed' ? '.bad' : ''), item.kind === 'failed' ? '! 失败了，等你看' : '⚑ ' + (KINDS[item.kind] || '待你确认')) : h('span.lead-tag-k.done', '已收起'),
@@ -601,13 +609,14 @@
       // A 定时 card is confirmed on what it says: all of it, not clipped.
       item.kind === 'schedule' && !item.title ? h('div.lead-said.whole', words(askedOf(item))) : h('p.lead-said', item.title || (LEADS[item.kind] || '') + clip(cleanAsked(item), 180)),
       item.lean ? h('div.lead-pending-lean', h('b', '我的建议'), h('span', clip(lean, 160))) : null,
+      grantSaid(item),
       basisRow(item),
       why ? h('p.lead-reason', (item.lean ? '为什么问你：' : '') + clip(plain(why), 160)) : null,
       turnFiles(item),
       rule,
       h('div.lead-actions', quick, follow, details, typeBtn, mine, knownButton(item)),
       leadFoot(item.at, foldBtn),
-      rawOpen && item.title ? h('pre.lead-dock-raw', String(askedOf(item) ?? '')) : null);
+      rawOpen && foldBtn ? h('pre.lead-dock-raw', String(askedOf(item) ?? '')) : null);
     card.dataset.ask = item.id;
     return card;
   }
@@ -728,13 +737,14 @@
         h('div.head', ref(item, item.conversation), item.dismissed ? h('span.kind.done', '已收起') : h('span.kind', KINDS[item.kind] || '等你'), h('span.when', item.at ? CF.relative(item.at) : '')),
         // 领航's plain words lead when it wrote them; what the conversation itself wanted waits folded (它原本要做的).
         item.title ? h('div.headline', item.title) : h('div.headline', (LEADS[item.kind] || ''), words(askedOf(item))),
+        grantSaid(item),
         turnFiles(item),
         why ? h('p.why', h('b', '为什么问你'), '：' + why) : null,
         item.lean ? h('p.why', h('b', '我的建议'), '：' + item.lean) : null,
         basisRow(item),
         ruleTick(item),
         questions.length ? questionList(item, renderDrawer) : null,
-        item.title ? panelFold(item, 'raw', '它原本要做的', () => h('div.quote', words(askedOf(item)))) : null,
+        item.title && item.kind !== 'grant' ? panelFold(item, 'raw', '它原本要做的', () => h('div.quote', words(askedOf(item)))) : null,
         quote ? panelFold(item, 'quote', '它的原话', () => h('div.quote', CF.markdown(quote))) : null,
         // A job's card: what the independent reviewer wrote, open, since it is what the user decides on.
         item.review ? h('div.lead-review', h('b', '复审意见'), h('div.quote', CF.markdown(item.review))) : null,
@@ -768,7 +778,7 @@
           h('button.btn.ghost.small.x', { title: '关上（Esc）', 'aria-label': '关上', on: { click: closeDrawer } }, '✕')),
         item.title ? h('div.headline', item.title) : h('div.headline', (LEADS[item.kind] || ''), words(askedOf(item)))),
       h('div.db',
-        item.title ? section('它原本要做的', h('div.quote', words(askedOf(item)))) : null,
+        item.kind === 'grant' ? grantSaid(item) : item.title ? section('它原本要做的', h('div.quote', words(askedOf(item)))) : null,
         why ? section(resolved ? '当时为什么问你' : '为什么问你', h('p', why)) : null,
         item.lean ? section('我的建议', h('p', item.lean)) : null,
         basisRow(item),
@@ -1085,7 +1095,9 @@
       h('div.said', clip(summaryOf(item), 160)),
       lean ? h('div.lean', h('b', '建议'), h('span', clip(lean, 160))) : null,
       basisRow(item, true, renderDrawer),
-      h('div.acts', controls(item, false), h('button.lead-link.lead-other', { 'aria-haspopup': 'dialog', on: { click: () => openPending(item.id) } }, '其他回法 ›')));
+      // A 授权 card is answered on the card itself, read whole: here only the way to it.
+      item.kind === 'grant' ? h('div.acts', h('button.lead-link.lead-look', { on: { click: () => { closeDrawer(); jumpToAsk(item.id); } } }, '看看 ›'))
+        : h('div.acts', controls(item, false), h('button.lead-link.lead-other', { 'aria-haspopup': 'dialog', on: { click: () => openPending(item.id) } }, '其他回法 ›')));
     card.dataset.ask = item.id;
     return card;
   }
@@ -1162,10 +1174,11 @@
       const state = view();
       if (!state) return;
       for (const id of memoryEdits.keys()) if (!(state.memories ?? []).some(memory => memory.id === id)) memoryEdits.delete(id);
+      if (grantEdit && !(state.grantCells ?? []).some(row => row.cells.some(cell => cellKey(row.project, cell.type) === grantEdit.key))) grantEdit = null;
       const tabs = [['rules', '授权', state.rules.length], ['memory', '它记得的', (state.memories ?? []).length]];
       body.replaceChildren(
         h('div.lead-tabs', tabs.map(([key, label, count]) => h('button' + (key === rulesTab ? '.on' : ''), { on: { click: () => { rulesTab = key; rulesFocus = ''; draw(); } } }, label, h('small', String(count))))),
-        h('div.lead-tab-body', rulesTab === 'memory' ? memoryTab(state, draw) : grantsTab(state, () => sheet?.close())));
+        h('div.lead-tab-body', rulesTab === 'memory' ? memoryTab(state, draw) : grantsTab(state, () => sheet?.close(), draw)));
       // (Drawn after the sheet is shown: the line it was opened at can be scrolled to at once.)
       if (rulesFocus) body.querySelector?.('[data-ref="' + rulesFocus + '"]')?.scrollIntoView?.({ block: 'center' });
     };
@@ -1175,8 +1188,72 @@
     draw();
   }
 
-  function grantsTab(state, close) {
+  // ── 授权格子: what 领航 does by itself, project × kind of thing. 直接办 (L2): it does it, leaves a line, the user may 改口; 先问你 (L1): a card. ──
+  /** The cell whose small control is open, and the days typed there so far (kept across redraws). */
+  let grantEdit = null;
+  const cellKey = (project, type) => project + '|' + type;
+  /** The cell a setting is set in (its own row, not one only following it), or none: what a 授权 chip opens. */
+  const grantCellOf = (state, id) => {
+    for (const row of state?.grantCells ?? []) for (const cell of row.cells) if (id && cell.grant === id && cell.from === 'own') return { row, cell };
+    return null;
+  };
+  /** Changes a cell; the sheet is drawn again from the view that comes back. A refusal is said as other errors are, and the control stays open. */
+  const changeGrant = (button, body, draw) => CF.busy(button, async () => {
+    CF.state.lead = await CF.api('POST', 'lead/grants', body);
+    grantEdit = null;
+    draw();
+    render(true);
+  });
+
+  /** One cell: where it stands in plain words and its numbers; a click opens 授权 (for some days, or for good), 收回, 跟所有项目. */
+  function grantCell(state, row, cell, draw) {
+    const key = cellKey(row.project, cell.type);
+    const open = grantEdit?.key === key;
+    const own = Boolean(row.project) && (cell.from === 'own' || cell.expired !== undefined);
+    const held = Boolean(row.project) && cell.from === 'own' && cell.level === 'L1';
+    const notes = [
+      cell.total > 0 ? '一致 ' + cell.agree + '/' + cell.total : '',
+      cell.lastUsed ? '上次用到 ' + day(cell.lastUsed) : '',
+      cell.expires ? '到 ' + day(cell.expires) : '',
+      cell.declined === 'never' ? '你说过这类别提' : cell.declined ? day(cell.declined) + ' 前先不提' : '',
+    ].filter(Boolean);
+    const why = cell.source === 'downgrade' && cell.reason ? cell.reason : cell.expired !== undefined ? '已过期' : held ? '这个项目单独收回了' : '';
+    const focus = cell.grant && cell.grant === rulesFocus && cell.from === 'own';
+    const node = h('div.lead-grant-cell.' + cell.level + (open ? '.open' : '') + (focus ? '.focus' : ''), { dataset: { cell: key, ...(cell.from === 'own' && cell.grant ? { ref: cell.grant } : {}) } },
+      h('button.lead-grant-main', { 'aria-expanded': String(open), title: (row.project ? projectName(row.project) : '所有项目') + ' ×「' + (state.grantTypes?.[cell.type] ?? cell.type) + '」',
+        on: { click: () => { grantEdit = open ? null : { key, days: '' }; draw(); } } },
+        h('span.lv', cell.level === 'L2' ? '直接办' : '先问你', cell.from === 'all' && row.project ? h('small', '跟所有项目') : null),
+        notes.length ? h('span.nums', notes.join(' · ')) : null,
+        why ? h('span.why' + (cell.source === 'downgrade' || cell.expired !== undefined ? '.warn' : ''), why) : null),
+      cell.offered ? h('button.lead-link.lead-grant-offer', { title: '看那张卡片', on: { click: () => { close(); jumpToAsk(cell.offered); } } }, '等你点授权') : null,
+      open ? h('div.lead-grant-edit',
+        h('label.lead-grant-days', h('input', { type: 'number', min: '1', max: '365', placeholder: '一直', value: grantEdit.days, dataset: { keep: 'grant:' + key + ':days' },
+          on: { input: event => { grantEdit.days = event.target.value; } } }), h('span', '天')),
+        h('button.btn.small.primary', { on: { click: event => {
+          const days = String(grantEdit.days ?? '').trim();
+          changeGrant(event.currentTarget, { action: 'grant', project: row.project, type: cell.type, ...(days ? { days: Number(days) } : {}) }, draw);
+        } } }, '授权'),
+        cell.level === 'L2' ? h('button.btn.ghost.small', { on: { click: event => changeGrant(event.currentTarget, { action: 'revoke', project: row.project, type: cell.type }, draw) } }, '收回') : null,
+        own ? h('button.btn.ghost.small', { on: { click: event => changeGrant(event.currentTarget, { action: 'reset', project: row.project, type: cell.type }, draw) } }, '跟所有项目') : null) : null);
+    return node;
+    function close() { rulesRedraw?.close?.(); }
+  }
+
+  /** The grid: a column for each kind of thing (the view names them), a row for 所有项目 and one for each project. */
+  function grantGrid(state, draw) {
+    const rows = state.grantCells ?? [];
+    if (!rows.length) return null;
+    const types = Object.keys(state.grantTypes ?? {});
+    const grid = h('div.lead-grant-grid', { style: '--n:' + types.length },
+      h('div.lead-grant-row.head', h('span'), types.map(type => h('span.lead-grant-type', state.grantTypes[type]))),
+      rows.map(row => h('div.lead-grant-row', h('span.lead-grant-project', { title: row.project || '所有项目' }, projectName(row.project)),
+        types.map(type => { const cell = row.cells.find(entry => entry.type === type); return cell ? grantCell(state, row, cell, draw) : h('span'); }))));
+    return [h('p.lead-rules-lede', '直接办：它自己办，留一行，你可以改口。先问你：它给你一张卡片。'), grid];
+  }
+
+  function grantsTab(state, close, draw = () => {}) {
     return [
+      grantGrid(state, draw),
       h('p.lead-rules-lede', '授权规则用「记成规矩：规则原文」添加。'),
       h('ul.lead-rules', state.rules.map(rule => h('li' + (rule.id && rule.id === rulesFocus ? '.focus' : ''), { dataset: { ref: rule.id ?? '' } }, rule.text, rule.fixed ? h('em', '固定，改不了') : null)),
         (state.limits ?? []).map(item => h('li.limit', '项目 ' + item.projectId + ' 的合并门槛：' + item.files + ' 个文件、' + item.lines + ' 行（默认 ' + state.mergeLimits.files + ' 个、' + state.mergeLimits.lines + ' 行）',

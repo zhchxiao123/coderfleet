@@ -393,6 +393,11 @@ class BackendClient {
   Future<LeadView> leadRemember(String id, String action, {String? text, String? why, String? project}) async =>
       LeadView.fromJson(asMap(await _call('POST', 'lead/remember/$id', body: {'action': action, 'text': ?text, 'why': ?why, 'project': ?project})));
 
+  /// A cell of the 授权 grid ([LeadView.grantCells]): `grant` makes it L2 (for [days], 1..365, or no end), `revoke` makes it ask (a project
+  /// held back even where 所有项目 is L2), `reset` lets a project row with a setting of its own follow 所有项目 again. Returns the view.
+  Future<LeadView> leadSetGrant({required String action, required String project, required String type, int? days}) async =>
+      LeadView.fromJson(asMap(await _call('POST', 'lead/grants', body: {'action': action, 'project': project, 'type': type, 'days': ?days})));
+
   /// A project's merge limits go back to the default ([LeadView.limits] lists the raised ones).
   Future<void> leadResetLimits(String projectId) => _call('DELETE', 'lead/limits/${Uri.encodeComponent(projectId)}');
 

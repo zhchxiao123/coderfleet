@@ -375,14 +375,71 @@ class LeadResolved {
   String get who => byUser ? (follow ? '你按建议定了' : '你说') : byLead ? '领航转过去' : '已在对话里处理';
 }
 
-/// What a line went by (node-app/src/lead-memory.ts `Basis`): a rule (`rule`) or something it remembers (`judgment` / `fact`), as it read
-/// then. `gone`: deleted since (the rule taken away, the memory deleted); it still reads as it was.
+/// What a line went by (node-app/src/lead-memory.ts `Basis`): a rule (`rule`), a cell it may act in by itself (`grant`: [ref] is the
+/// grant, [text] the cell's name) or something it remembers (`judgment` / `fact`), as it read then. `gone`: deleted since (the rule taken
+/// away, the memory deleted); it still reads as it was.
 class LeadBasis {
   LeadBasis({required this.kind, required this.ref, required this.text, this.gone = false});
   factory LeadBasis.fromJson(Map<String, dynamic> json) => LeadBasis(kind: _text(json['kind']), ref: _text(json['ref']), text: _text(json['text']), gone: json['gone'] == true);
   final String kind, ref, text;
   final bool gone;
   bool get remembered => kind == 'judgment' || kind == 'fact';
+  bool get grant => kind == 'grant';
+}
+
+/// One cell of the 授权 grid (node-app/src/lead.ts `grantCells`): a kind of thing ([type], named by [LeadView.grantTypes]) in a project
+/// or in every project. `L2`: 领航 does it by itself, leaves a line, and the user can 改口; `L1`: it asks first.
+class LeadGrantCell {
+  LeadGrantCell({required this.type, required this.level, this.grant = '', this.from = '', this.since, this.expires, this.lastUsed, this.source = '',
+      this.reason = '', this.expired, this.agree = 0, this.total = 0, this.offered = '', this.declined = ''});
+  factory LeadGrantCell.fromJson(Map<String, dynamic> json) => LeadGrantCell(
+        type: _text(json['type']), level: _text(json['level']) == 'L2' ? 'L2' : 'L1', grant: _text(json['grant']), from: _text(json['from']),
+        since: DateTime.tryParse(_text(json['since'])), expires: DateTime.tryParse(_text(json['expires'])), lastUsed: DateTime.tryParse(_text(json['lastUsed'])),
+        source: _text(json['source']), reason: _text(json['reason']), expired: DateTime.tryParse(_text(json['expired'])),
+        agree: json['agree'] is int ? json['agree'] as int : 0, total: json['total'] is int ? json['total'] as int : 0,
+        offered: _text(json['offered']), declined: _text(json['declined']));
+  final String type, level;
+  /// The setting it goes by ('' for a plain L1), and where it is set: `own` on this row, `all` on 所有项目 (inherited).
+  final String grant, from;
+  /// When that setting was made, when it ends (null: never), when an L2 last went into something done (null: not yet).
+  final DateTime? since, expires, lastUsed;
+  /// How it was set: `default` / `grid` / `card`, or `downgrade` (it went back to asking by itself, [reason] says why).
+  final String source, reason;
+  /// This row's own setting ran out (when); the cell now goes by 所有项目.
+  final DateTime? expired;
+  /// The user's own decisions here lately that matched 领航's view, out of how many.
+  final int agree, total;
+  /// An open grant card offers this cell (its id): it waits for the user's 授权.
+  final String offered;
+  /// An upgrade the user waved off: until when (ISO), or `never` (这类别提); '' when not.
+  final String declined;
+  bool get direct => level == 'L2';
+  bool get inherited => from == 'all';
+  /// This row has a setting of its own (live, or run out): only then can a project row go back to 所有项目 ([BackendClient.leadSetGrant] `reset`).
+  bool get own => from == 'own' || expired != null;
+  bool get downgraded => source == 'downgrade';
+}
+
+/// A row of the 授权 grid: [project] ('' 所有项目, always the first row) and a cell per kind of thing.
+class LeadGrantRow {
+  LeadGrantRow({required this.project, this.cells = const []});
+  factory LeadGrantRow.fromJson(Map<String, dynamic> json) =>
+      LeadGrantRow(project: _text(json['project']), cells: _maps(json['cells']).map(LeadGrantCell.fromJson).where((cell) => cell.type.isNotEmpty).toList());
+  final String project;
+  final List<LeadGrantCell> cells;
+}
+
+/// What a `grant` card offers: a cell ([project] '' every project, [type]) to make L2, until [expires] (null: no end). `offer`: `upgrade`
+/// (领航 offers it from the numbers, [agree] of [total] decisions like its view) or `asked` (the user asked for it in words).
+class LeadGrantOffer {
+  LeadGrantOffer({required this.project, required this.type, this.expires, this.offer = '', this.agree = 0, this.total = 0});
+  factory LeadGrantOffer.fromJson(Map<String, dynamic> json) => LeadGrantOffer(
+        project: _text(json['project']), type: _text(json['type']), expires: DateTime.tryParse(_text(json['expires'])), offer: _text(json['offer']),
+        agree: json['agree'] is int ? json['agree'] as int : 0, total: json['total'] is int ? json['total'] as int : 0);
+  final String project, type, offer;
+  final DateTime? expires;
+  final int agree, total;
+  bool get upgrade => offer == 'upgrade';
 }
 
 /// Something 领航 remembers (the view's `memories`): never a permission. `judgment`: how the user settles a kind of thing (kept only
@@ -415,7 +472,7 @@ class LeadItem {
     this.kind = '', this.title = '', this.rule = '', this.quote, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
     this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.archived = false, this.at, this.run = '', this.reminder = '',
     this.amend = false, this.amended = '', this.advised = false, this.limits, this.tick,
-    this.basis = const [], this.project = '', this.from = '', this.fromText = '', this.done = '', this.memory = '',
+    this.basis = const [], this.project = '', this.from = '', this.fromText = '', this.done = '', this.memory = '', this.act = '', this.grant,
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
         id: _text(json['id']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
@@ -431,7 +488,8 @@ class LeadItem {
         amend: json['amend'] == true, amended: _text(json['amended']), advised: json['advised'] == true, limits: _mergeLimits(json['limits']),
         tick: json['tick'] is Map ? (lead: _text(_map(json['tick'])['lead']), text: _text(_map(json['tick'])['text']), note: _text(_map(json['tick'])['note']), answer: _text(_map(json['tick'])['answer'])) : null,
         basis: _maps(json['basis']).map(LeadBasis.fromJson).where((item) => item.ref.isNotEmpty).toList(),
-        project: _text(json['project']), from: _text(json['from']), fromText: _text(json['fromText']), done: _text(json['done']), memory: _text(json['memory']));
+        project: _text(json['project']), from: _text(json['from']), fromText: _text(json['fromText']), done: _text(json['done']), memory: _text(json['memory']),
+        act: _text(json['act']), grant: json['grant'] is Map ? LeadGrantOffer.fromJson(_map(json['grant'])) : null);
   final String id, type, text, conversationId, conversation, projectId;
   /// The run of 领航 that wrote it ('' for a line written outside one): a reply and the conversations it opened in the same run go together.
   final String run;
@@ -485,6 +543,10 @@ class LeadItem {
   final String project, from, done, memory;
   /// A 记住？ row: what it came from in a line (the card's subject or the user's words; '' when not known).
   final String fromText;
+  /// `ask`, `did`: which kind of thing it is in the 授权 grid (`answer` / `continue` / `skip`, as [LeadView.grantTypes] names them); '' none.
+  final String act;
+  /// `ask` of kind `grant`: the cell it offers; null on every other line.
+  final LeadGrantOffer? grant;
   bool get canUndo => undo.isNotEmpty && !undone;
   /// `remember`: still waits for 记住 / 不用.
   bool get remembering => type == 'remember' && done.isEmpty;
@@ -528,6 +590,7 @@ class LeadView {
     required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.rules = const [], this.waiting = 0, this.items = const [],
     this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.run, this.liveRun, this.waitingList = const [],
     this.limits = const [], this.memories = const [], this.remembering = const [], this.mergeLimits = (files: 10, lines: 400),
+    this.grantTypes = const {}, this.grantCells = const [],
   });
   factory LeadView.fromJson(Map<String, dynamic> json) => LeadView(
         configured: json['configured'] == true, enabled: json['enabled'] == true, model: _text(json['model']), problem: _text(json['problem']),
@@ -542,7 +605,9 @@ class LeadView {
         memories: _maps(json['memories']).map(LeadMemory.fromJson).where((item) => item.id.isNotEmpty).toList(),
         remembering: _maps(json['remembering']).map(LeadItem.fromJson).where((item) => item.remembering).toList(),
         limits: [for (final item in _maps(json['limits'])) if (_mergeLimits(item) case final limits?) (projectId: _text(item['projectId']), files: limits.files, lines: limits.lines)],
-        mergeLimits: _mergeLimits(json['mergeLimits']) ?? (files: 10, lines: 400));
+        mergeLimits: _mergeLimits(json['mergeLimits']) ?? (files: 10, lines: 400),
+        grantTypes: {for (final entry in _map(json['grantTypes']).entries) if (entry.value is String) entry.key: entry.value as String},
+        grantCells: _maps(json['grantCells']).map(LeadGrantRow.fromJson).toList());
   /// `configured`: 领航's model can be called; `problem` says why not.
   final bool configured, enabled;
   final String model, problem;
@@ -558,6 +623,10 @@ class LeadView {
   /// ([limits]; [BackendClient.leadResetLimits] puts one back).
   final List<({String projectId, int files, int lines})> limits;
   final ({int files, int lines}) mergeLimits;
+  /// The kinds of things 领航 may do by itself, by key, in the backend's words (labels are never written here).
+  final Map<String, String> grantTypes;
+  /// The 授权 grid: 所有项目 first, then each project ([BackendClient.leadSetGrant] changes a cell).
+  final List<LeadGrantRow> grantCells;
   /// Cards the user has not answered yet.
   final int waiting;
   final List<LeadItem> items;

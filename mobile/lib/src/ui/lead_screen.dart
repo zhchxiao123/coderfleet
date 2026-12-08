@@ -44,7 +44,7 @@ String _clip(String text, int size) => text.length > size ? '${text.substring(0,
 
 const _lead = '领航', _you = '你';
 const _leads = {'approval': '要做一个操作，等批准：', 'question': '问你：', 'finished': '停下来等你：'};
-const _kinds = {'approval': '要你批准', 'question': '要你回答', 'finished': '要你定', 'job': '要你定合并', 'failed': '这一轮失败了', 'recheck': '要你看一眼', 'project': '确认建项目', 'schedule': '定时'};
+const _kinds = {'approval': '要你批准', 'question': '要你回答', 'finished': '要你定', 'job': '要你定合并', 'failed': '这一轮失败了', 'recheck': '要你看一眼', 'project': '确认建项目', 'schedule': '定时', 'grant': '要不要授权'};
 final _jobSaid = RegExp(r'」(做完了（[^（）]*），可以合并吗？|做完了，没有改动，收下只会关掉分支，可以吗？|停下了，等你定怎么往下走|做完了，等收下)$');
 /// Written before the answer was kept apart from the question: `why` held what waits, `asked` the conversation's words.
 bool _old(LeadItem item) => item.kind == 'finished' && item.quote == null;
@@ -182,6 +182,9 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   final _memorySearch = TextEditingController();
   String _memoryProject = '*';
   final _memoryEdits = <String, _MemoryDraft>{};
+  /// The 授权 grid: the cell whose controls are open (`project|type`, '' none), and the days typed for each cell (they stay across redraws).
+  String _grantOpen = '';
+  final _grantDays = <String, TextEditingController>{};
 
   @override
   void initState() {
@@ -211,6 +214,9 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     }
     for (final draft in _memoryEdits.values) {
       draft.dispose();
+    }
+    for (final days in _grantDays.values) {
+      days.dispose();
     }
     inputFocus.dispose();
     attachments.dispose();
@@ -440,20 +446,77 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           onSave: () => _settleRemember(item, 'save'), onSkip: () => _settleRemember(item, 'skip')));
   }
 
-  /// What a line went by, as chips ([compact]: the first and +N, where room is short); a judgment or fact opens it in 它记得的, a rule in 授权.
+  /// What a line went by, as chips ([compact]: the first and +N, where room is short); a judgment or fact opens it in 它记得的, a rule in 授权,
+  /// a grant in 授权 with its cell marked (the cell that goes by that grant now; none marked when no cell does any more).
   Widget? _basis(LeadItem item, {bool compact = false}) => item.basis.isEmpty ? null : _BasisChips(key: ValueKey('basis:${item.id}'), list: item.basis, compact: compact,
-      onTap: (basis) { if (lead.view case final view?) _rules(view, tab: basis.remembered ? 'memory' : 'grants', focus: basis.remembered ? basis.ref : ''); });
+      onTap: (basis) {
+        if (lead.view case final view?) {
+          final cell = basis.grant ? [for (final row in view.grantCells) for (final cell in row.cells) if (cell.grant == basis.ref) _cellKey(row.project, cell.type)].firstOrNull ?? '' : '';
+          _rules(view, tab: basis.remembered ? 'memory' : 'grants', focus: basis.remembered ? basis.ref : '', cell: cell);
+        }
+      });
+
+  /// A cell of the 授权 grid by its row and kind.
+  static String _cellKey(String project, String type) => '$project|$type';
+
+  /// 授权 / 收回 / 跟所有项目 on a cell; the days typed go with 授权 (none: no end). Done, its controls close and the days are let go.
+  Future<void> _setGrant(String project, String type, String action, BuildContext sheet, StateSetter redraw) async {
+    final key = _cellKey(project, type);
+    int? days;
+    if (action == 'grant') {
+      final typed = _grantDays[key]?.text.trim() ?? '';
+      if (typed.isNotEmpty) {
+        days = int.tryParse(typed);
+        if (days == null || days < 1 || days > 365) {
+          showMessage(context, '天数要是 1 到 365 的整数，不限期就空着');
+          return;
+        }
+      }
+    }
+    final done = await act(() => widget.client.leadSetGrant(action: action, project: project, type: type, days: days));
+    if (!done || !mounted) return;
+    if (_grantOpen == key) _grantOpen = '';
+    final typed = _grantDays.remove(key);
+    if (sheet.mounted) redraw(() {});
+    // Let go once the field that showed it is gone.
+    WidgetsBinding.instance.addPostFrameCallback((_) => typed?.dispose());
+  }
+
+  /// The 授权 grid, on top of 授权: a part per project (所有项目 first), a row per kind of thing, each saying whether it does it itself
+  /// or asks, and its numbers; a tap opens 授权 (with days) / 收回 / 跟所有项目 under the row. [cell]: the one a basis chip opened (marked).
+  List<Widget> _grantGrid(BuildContext sheet, LeadView view, StateSetter redraw, {required String cell, required GlobalKey focused}) {
+    if (view.grantCells.isEmpty) return const [];
+    final palette = sheet.palette;
+    return [
+      Text('直接办：它自己办，办完留一行，你可以改口。先问你：先出卡片等你定。', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)),
+      for (final row in view.grantCells) ...[
+        Padding(padding: const EdgeInsets.only(top: 10, bottom: 2), child: Text(_projectName(row.project), style: TextStyle(color: palette.text2, fontWeight: FontWeight.w600, fontSize: 13.5))),
+        for (final item in row.cells)
+          _GrantRow(
+            key: _cellKey(row.project, item.type) == cell ? focused : ValueKey('grant:${_cellKey(row.project, item.type)}'),
+            cellKey: _cellKey(row.project, item.type), project: row.project, cell: item, label: view.grantTypes[item.type] ?? item.type,
+            focus: _cellKey(row.project, item.type) == cell, open: _grantOpen == _cellKey(row.project, item.type),
+            days: _grantOpen == _cellKey(row.project, item.type) ? _grantDays.putIfAbsent(_cellKey(row.project, item.type), TextEditingController.new) : null,
+            onTap: () => redraw(() => _grantOpen = _grantOpen == _cellKey(row.project, item.type) ? '' : _cellKey(row.project, item.type)),
+            onGrant: () => _setGrant(row.project, item.type, 'grant', sheet, redraw),
+            onRevoke: () => _setGrant(row.project, item.type, 'revoke', sheet, redraw),
+            onReset: () => _setGrant(row.project, item.type, 'reset', sheet, redraw)),
+      ],
+      const SizedBox(height: 14),
+    ];
+  }
 
   /// ⋯: which model 领航 judges with, then its rules in two tabs: 授权 (what it may do) and 它记得的 (what it remembers, never a permission).
   /// [focus]: a memory to show (a basis chip tapped): the search and the project picked are cleared so it is in the list.
-  void _rules(LeadView shown, {String? tab, String focus = ''}) {
+  /// [cell]: a cell of the 授权 grid to show (a grant basis chip tapped), marked and scrolled to.
+  void _rules(LeadView shown, {String? tab, String focus = '', String cell = ''}) {
     if (tab != null) _rulesTab = tab;
     if (focus.isNotEmpty) {
       _memorySearch.clear();
       _memoryProject = '*';
     }
     final focused = GlobalKey();
-    var placed = focus.isEmpty;
+    var placed = focus.isEmpty && cell.isEmpty;
     showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (sheet) => ListenableBuilder(listenable: Listenable.merge([lead, _memorySearch]), builder: (sheet, _) => StatefulBuilder(builder: (sheet, redraw) {
           // (It follows the thread: a limit put back or a memory deleted leaves the list at once.)
           final palette = sheet.palette, view = lead.view ?? shown;
@@ -475,6 +538,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
               Row(children: [tabChip('grants', '授权'), tabChip('memory', '它记得的')]),
               const SizedBox(height: 6),
               if (_rulesTab == 'grants') ...[
+                ..._grantGrid(sheet, view, redraw, cell: cell, focused: focused),
                 Text('授权规则用「记成规矩：规则原文」添加。', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)),
                 const SizedBox(height: 8),
                 for (final rule in view.rules)
@@ -709,7 +773,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       open: _groups.contains('one:${item.id}'), onToggle: () => _toggle('one:${item.id}'), onOpen: () => openConversation(item.conversationId));
 
   /// A project to create is 领航's own question to the user; every other card comes from a conversation.
-  _Flow _flowIn(LeadItem item, {bool both = false}) => item.kind == 'project' || item.kind == 'schedule'
+  _Flow _flowIn(LeadItem item, {bool both = false}) => item.kind == 'project' || item.kind == 'schedule' || item.kind == 'grant'
       ? const _Flow(from: _lead, to: _you)
       : _Flow(from: item.conversation, fromColour: _colour(item.projectId), to: _lead, arrow: both ? '⇄' : '→');
 
@@ -746,6 +810,10 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       // Once settled: one flat row that opens the card whole. Still open (waved off or not): its line, whose bar opens 等你's sheet at it.
       'ask' when item.resolved != null => KeyedSubtree(key: key, child: _ResolvedRow(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, colour: _colour(item.projectId),
           chips: _sentChips(item), flash: _flash == item.id, onOpen: () => _openCard(item.id))),
+      // 要不要授权: 领航's own question, answered right here with its buttons (only the user raises a cell).
+      'ask' when item.kind == 'grant' => KeyedSubtree(key: key, child: _GrantCard(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, flow: _flowIn(item),
+          scope: _projectName(item.grant?.project ?? item.projectId), label: lead.view?.grantTypes[item.grant?.type ?? item.act] ?? item.grant?.type ?? '',
+          basis: _basis(item), flash: _flash == item.id, onAnswer: (answer) => act(() => widget.client.leadAnswer(item.id, answer: answer)))),
       'ask' => KeyedSubtree(key: key, child: _AskLine(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, flow: _flowIn(item), colour: _colour(item.projectId), files: _turnFiles(item),
           basis: _basis(item, compact: true),
           // Its conversation archived: not in 等你's sheet, so the line opens the conversation.
@@ -941,7 +1009,13 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                 },
                 child: Text('这 ${list.where((item) => item.advised && !item.dismissed).length} 件都按建议办')))),
             for (final item in list)
-              if (item.id == _panelItem)
+              // A grant card is answered in the thread itself: here a line that goes there.
+              if (item.kind == 'grant')
+                _PanelRow(key: ValueKey('row:${item.id}'), item: item, colour: _colour(item.projectId), onTap: () {
+                  Navigator.of(sheet).pop();
+                  _jumpToAsk(item.id);
+                })
+              else if (item.id == _panelItem)
                 _AskCard(key: ValueKey('card:${item.id}'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(item.id, () => {}), files: _turnFiles(item),
                     basis: _basis(item),
                     onOpen: () {
@@ -1108,8 +1182,13 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
               },
               child: Text('这 ${advised.length} 件都按建议办')))),
           for (final item in myCards)
-            _QuickCard(key: ValueKey('todo:${item.id}'), item: item, colour: _colour(item.projectId), answers: _quickAnswers(item, sheet, palette), basis: _basis(item, compact: true),
-                onOther: () => whole(item.id), onOpen: item.conversationId.isEmpty ? null : () => open(item.conversationId)),
+            _QuickCard(key: ValueKey('todo:${item.id}'), item: item, colour: _colour(item.projectId), answers: item.kind == 'grant' ? const [] : _quickAnswers(item, sheet, palette),
+                basis: _basis(item, compact: true), onOther: () => whole(item.id), onOpen: item.conversationId.isEmpty ? null : () => open(item.conversationId),
+                // A grant card: only 看看 ›, to the card in the thread, where its buttons are.
+                onLook: item.kind == 'grant' ? () {
+                  Navigator.of(sheet).pop();
+                  _jumpToAsk(item.id);
+                } : null),
           for (final row in myThere)
             _WatchRow(key: ValueKey('there:${row.id}'), item: row, onTap: () => open(row.id),
                 onDismiss: row.reminder.isEmpty ? null : () => act(() => widget.client.leadDismiss(row.id, row.reminder))),
@@ -1815,8 +1894,8 @@ class _AskCardState extends State<_AskCard> {
     if (mounted) setState(() => busy = false);
   }
 
-  static const _titles = {'approval': '要做一个操作，等你批准', 'question': '问你', 'finished': '停下来等你', 'job': '一件活等你定', 'failed': '这一轮失败了', 'project': '确认建项目', 'schedule': '定时'};
-  static const _icons = {'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.chat_bubble_outline, 'job': Icons.task_alt, 'failed': Icons.error_outline, 'project': Icons.create_new_folder_outlined, 'schedule': Icons.alarm};
+  static const _titles = {'approval': '要做一个操作，等你批准', 'question': '问你', 'finished': '停下来等你', 'job': '一件活等你定', 'failed': '这一轮失败了', 'project': '确认建项目', 'schedule': '定时', 'grant': '要不要授权'};
+  static const _icons = {'grant': Icons.verified_user_outlined, 'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.chat_bubble_outline, 'job': Icons.task_alt, 'failed': Icons.error_outline, 'project': Icons.create_new_folder_outlined, 'schedule': Icons.alarm};
 
   @override
   Widget build(BuildContext context) {
@@ -1987,7 +2066,7 @@ class _Dashes extends CustomPainter {
 
 /// A thing that waits, in 等你 · 在跑's sheet: whose it is, what it asks, 领航's view, the answers one tap gives, and 其他回法 ›.
 class _QuickCard extends StatelessWidget {
-  const _QuickCard({super.key, required this.item, required this.colour, required this.answers, required this.onOther, this.onOpen, this.basis});
+  const _QuickCard({super.key, required this.item, required this.colour, required this.answers, required this.onOther, this.onOpen, this.basis, this.onLook});
   final LeadItem item;
   /// What its view went by, compact.
   final Widget? basis;
@@ -1997,6 +2076,8 @@ class _QuickCard extends StatelessWidget {
   final VoidCallback onOther;
   /// The conversation it is about (null for a card about none).
   final VoidCallback? onOpen;
+  /// 看看 ›: the card in the thread, in place of every answer here (a grant card is answered only there).
+  final VoidCallback? onLook;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
@@ -2026,10 +2107,16 @@ class _QuickCard extends StatelessWidget {
         if (basis != null) Padding(padding: const EdgeInsets.only(top: 4), child: basis),
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          if (onLook != null)
+            TextButton(key: ValueKey('look:${item.id}'), onPressed: onLook,
+                style: TextButton.styleFrom(visualDensity: VisualDensity.compact, tapTargetSize: MaterialTapTargetSize.shrinkWrap, minimumSize: const Size(0, 32), foregroundColor: palette.text2),
+                child: const Text('看看 ›'))
+          else ...[
           ...answers,
           TextButton(key: ValueKey('other:${item.id}'), onPressed: onOther,
               style: TextButton.styleFrom(visualDensity: VisualDensity.compact, tapTargetSize: MaterialTapTargetSize.shrinkWrap, minimumSize: const Size(0, 32), foregroundColor: palette.text2),
               child: const Text('其他回法 ›')),
+          ],
         ]),
       ]),
     );
@@ -2200,7 +2287,148 @@ class _TurnFiles extends StatelessWidget {
   }
 }
 
-const _basisKinds = {'rule': '授权', 'judgment': '判断', 'fact': '事实'};
+/// A day as the 授权 grid and grant cards write it: MM-DD, on the workspace's clock.
+String _day(DateTime time) {
+  final wall = wallTime(time);
+  return '${wall.month.toString().padLeft(2, '0')}-${wall.day.toString().padLeft(2, '0')}';
+}
+
+/// One cell of the 授权 grid: the kind of thing, 直接办 / 先问你 (跟所有项目 where the project row goes by 所有项目), and a faint line with how
+/// its numbers went, when it last did one, until when, why it went back or that its own setting ran out, and whether a card waits.
+/// [open]: 授权 (with [days]), 收回 and 跟所有项目 under it.
+class _GrantRow extends StatelessWidget {
+  const _GrantRow({super.key, required this.cellKey, required this.project, required this.cell, required this.label, required this.onTap,
+      required this.onGrant, required this.onRevoke, required this.onReset, this.open = false, this.focus = false, this.days});
+  final String cellKey, project, label;
+  final LeadGrantCell cell;
+  final bool open, focus;
+  final TextEditingController? days;
+  final VoidCallback onTap, onGrant, onRevoke, onReset;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final colour = cell.direct ? palette.green : palette.text2;
+    final meta = [
+      if (project.isNotEmpty && cell.inherited) '跟所有项目',
+      if (cell.total > 0) '一致 ${cell.agree}/${cell.total}',
+      if (cell.lastUsed case final used?) '上次用到 ${relativeTime(used)}',
+      if (cell.direct && cell.expires != null) '到 ${_day(cell.expires!)}',
+      if (cell.declined == 'never') '你说过这类别提'
+      else if (DateTime.tryParse(cell.declined) case final until?) '${_day(until)} 前先不提',
+    ];
+    final warn = [
+      if (cell.downgraded && cell.reason.isNotEmpty) '降回先问你：${cell.reason}',
+      if (cell.expired != null) '已过期',
+      if (project.isNotEmpty && cell.from == 'own' && !cell.direct && !cell.downgraded) '这个项目单独收回了',
+      if (cell.offered.isNotEmpty) '等你点授权',
+    ];
+    Widget button(String label, VoidCallback run, {required String key, bool lead = false}) {
+      final style = (lead ? FilledButton.styleFrom : OutlinedButton.styleFrom)(visualDensity: VisualDensity.compact, tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          minimumSize: const Size(0, 32), padding: const EdgeInsets.symmetric(horizontal: 12));
+      return lead ? FilledButton(key: ValueKey('$key:$cellKey'), style: style, onPressed: run, child: Text(label))
+          : OutlinedButton(key: ValueKey('$key:$cellKey'), style: style, onPressed: run, child: Text(label));
+    }
+    return Container(
+      margin: const EdgeInsets.only(top: 4),
+      decoration: BoxDecoration(color: focus ? palette.accent.withValues(alpha: 0.08) : palette.fill, borderRadius: BorderRadius.circular(10),
+          border: focus ? Border.all(color: palette.accent.withValues(alpha: 0.4)) : null),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        InkWell(
+          key: ValueKey('grantRow:$cellKey'), borderRadius: BorderRadius.circular(10), onTap: onTap,
+          child: Padding(padding: const EdgeInsets.fromLTRB(10, 8, 10, 8), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Expanded(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontSize: 14.5, fontWeight: FontWeight.w500))),
+              const SizedBox(width: 8),
+              Text(cell.direct ? '直接办' : '先问你', key: ValueKey('grantLevel:$cellKey'), style: TextStyle(color: colour, fontSize: 13, fontWeight: FontWeight.w600)),
+              Icon(open ? Icons.expand_less : Icons.expand_more, size: 18, color: palette.text3),
+            ]),
+            if (meta.isNotEmpty || warn.isNotEmpty)
+              Padding(padding: const EdgeInsets.only(top: 2), child: Text.rich(TextSpan(children: [
+                TextSpan(text: meta.join(' · ')),
+                if (warn.isNotEmpty) TextSpan(text: '${meta.isEmpty ? '' : ' · '}${warn.join(' · ')}', style: TextStyle(color: palette.amber)),
+              ]), key: ValueKey('grantMeta:$cellKey'), style: TextStyle(color: palette.text3, fontSize: 12, height: 1.45))),
+          ])),
+        ),
+        if (open && days != null)
+          Padding(padding: const EdgeInsets.fromLTRB(10, 0, 10, 10), child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            SizedBox(width: 92, child: TextField(key: ValueKey('grantDays:$cellKey'), controller: days, keyboardType: TextInputType.number,
+                style: TextStyle(color: palette.text, fontSize: 14),
+                decoration: InputDecoration(isDense: true, hintText: '天数', suffixText: '天', filled: true, fillColor: palette.surface,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: palette.line))))),
+            button('授权', onGrant, key: 'grantYes', lead: true),
+            if (cell.direct) button('收回', onRevoke, key: 'grantRevoke'),
+            if (project.isNotEmpty && cell.own) button('跟所有项目', onReset, key: 'grantReset'),
+            Text('天数空着就不限期', style: TextStyle(color: palette.text3, fontSize: 11.5)),
+          ])),
+      ]),
+    );
+  }
+}
+
+/// 要不要授权: a card of 领航's own in the thread, answered right here with the answers it gives (授权 · 再看看 · 这类别提, or 授权 · 取消).
+/// Only the user raises a cell; nothing else answers it (no 按建议办, no words).
+class _GrantCard extends StatefulWidget {
+  const _GrantCard({super.key, required this.item, required this.flow, required this.scope, required this.label, required this.onAnswer, this.basis, this.flash = false});
+  final LeadItem item;
+  final _Flow flow;
+  /// The cell it offers: the project's name (or 所有项目) and the kind of thing, in the backend's words.
+  final String scope, label;
+  final Widget? basis;
+  /// Just jumped to: marked for a moment.
+  final bool flash;
+  final Future<bool> Function(String answer) onAnswer;
+  @override
+  State<_GrantCard> createState() => _GrantCardState();
+}
+
+class _GrantCardState extends State<_GrantCard> {
+  bool busy = false;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette, item = widget.item, grant = item.grant;
+    final facts = [
+      if (widget.label.isNotEmpty) '${widget.scope} ×「${widget.label}」',
+      if (grant?.expires case final until?) '到 ${_day(until)}',
+      if (grant != null && grant.upgrade && grant.total > 0) '一致 ${grant.agree}/${grant.total}',
+    ];
+    Future<void> answer(String option) async {
+      setState(() => busy = true);
+      await widget.onAnswer(option);
+      if (mounted) setState(() => busy = false);
+    }
+    return AnimatedContainer(duration: const Duration(milliseconds: 250),
+        decoration: BoxDecoration(color: widget.flash ? palette.amber.withValues(alpha: 0.14) : Colors.transparent, borderRadius: BorderRadius.circular(12)),
+        child: _LeadMark(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          widget.flow,
+          Container(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(12), border: Border.all(color: palette.amber.withValues(alpha: 0.45))),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Icon(Icons.verified_user_outlined, size: 16, color: palette.amber), const SizedBox(width: 6),
+                Text(_kinds['grant']!, style: TextStyle(color: palette.amber, fontSize: 12.5, fontWeight: FontWeight.w600)),
+              ]),
+              const SizedBox(height: 4),
+              Text(item.title.isNotEmpty ? item.title : item.conversation, style: TextStyle(color: palette.text, fontSize: 14.5, fontWeight: FontWeight.w600, height: 1.45)),
+              if (item.asked.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(item.asked, style: TextStyle(color: palette.text2, fontSize: 13.5, height: 1.5))),
+              if (item.why.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(item.why, style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.45))),
+              if (facts.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(facts.join(' · '), style: TextStyle(color: palette.text3, fontSize: 12))),
+              if (widget.basis case final basis?) Padding(padding: const EdgeInsets.only(top: 4), child: basis),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, runSpacing: 6, children: [
+                for (final (index, option) in item.options.indexed)
+                  index == 0
+                      ? FilledButton(key: ValueKey('grantAnswer:${item.id}:$option'), style: FilledButton.styleFrom(visualDensity: VisualDensity.compact), onPressed: busy ? null : () => answer(option), child: Text(option))
+                      : OutlinedButton(key: ValueKey('grantAnswer:${item.id}:$option'), style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact), onPressed: busy ? null : () => answer(option), child: Text(option)),
+              ]),
+            ]),
+          ),
+          if (_stamp(item.at) case final time?) Padding(padding: const EdgeInsets.only(top: 4), child: _Time(time)),
+        ])));
+  }
+}
+
+const _basisKinds = {'rule': '授权', 'grant': '授权', 'judgment': '判断', 'fact': '事实'};
 
 /// What a line went by (its basis), as chips: the kind (授权 / 判断 / 事实) and the words, cut short; one deleted since says so, muted.
 /// [compact]: only the first and +N, which unfolds the rest (where a row has little room). A tap on one still there opens it in ⋯.

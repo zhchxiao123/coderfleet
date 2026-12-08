@@ -37,6 +37,7 @@ import { FLOWS, flowMessage, flowOf, TRACKER_FILE } from './flows.js';
 import { configured, type SystemLLMConfig } from './translate.js';
 import { DIFFICULTIES, type DispatchRules } from './conf.js';
 import { accountType } from './accounts.js';
+import { DEFAULT_GRANTS, GRANT_TYPES, READY, cellKey, cellName, downgrade, expiresIn, grantId, grantType, levelOf, parseStamps, parseGrants, ready, statsOf, type CellEvent, type Grant, type GrantType } from './lead-grants.js';
 import { AUTHORIZING, BASIS_PROPERTY, MEMORY_LIMIT, cited, stale, fromLessons, memoryId, memoryPatch, memoryProblem, memoryText, parseBasis, parseMemories, pendingLessons, relevant, type Basis, type Memory } from './lead-memory.js';
 
 /** How a file given to 领航 is referred to: this, then its name in the uploads directory. */
@@ -59,9 +60,10 @@ export interface Rule { readonly id: string; readonly text: string; /** Also enf
 /** `recheck`: 领航 did not get to know whether something it set out to do happened (a restart, or no receipt); only the user closes it. */
 /** `project`: 领航 proposes a new project; only the user, on the card, creates it. */
 /** `schedule`: 领航 proposes to create, change or delete a 定时 (only the user, on the card, confirms), or a 定时's run did not start. */
-export type AskKind = 'approval' | 'question' | 'finished' | 'job' | 'failed' | 'recheck' | 'project' | 'schedule';
+/** `grant`: 领航 offers to do one kind of thing in a project by itself from now on (lead-grants.ts); only the user, on the card, says yes. */
+export type AskKind = 'approval' | 'question' | 'finished' | 'job' | 'failed' | 'recheck' | 'project' | 'schedule' | 'grant';
 /** Cards about no conversation's turn, or only the user's to close: they wait until answered, also while 领航 is stopped, and 我知道了 does not hide them. */
-const STANDING: ReadonlySet<AskKind> = new Set(['recheck', 'project', 'schedule']);
+const STANDING: ReadonlySet<AskKind> = new Set(['recheck', 'project', 'schedule', 'grant']);
 /** What a 定时 card proposes; `input` is what the user confirms, checked again then. */
 export type ScheduleChange =
   | { readonly action: 'create'; readonly input: Readonly<Record<string, unknown>> }
@@ -101,6 +103,8 @@ export interface Did extends Base {
   readonly intent?: string;
   /** What it went by: the rule an approval cites, the memories the model cited (lead-memory.ts). */
   readonly basis?: readonly Basis[];
+  /** Done by itself in an L2 cell (lead-grants.ts): which kind of thing; `ruleId` is the cell's setting. */
+  readonly act?: GrantType;
 }
 /** What an intent is about, in the words its recheck card uses. */
 export type IntentAction = 'approve' | 'answer' | 'reply' | 'accept' | 'send' | 'stop' | 'start' | 'card' | 'create';
@@ -152,6 +156,13 @@ export interface Ask extends Base {
   readonly questions?: readonly LeadQuestion[];
   /** The memories 领航 went by in what it leans to. */
   readonly basis?: readonly Basis[];
+  /** A finished turn's card: the kind of thing its view would be, were the cell L2 (what the cell's numbers count). */
+  readonly act?: GrantType;
+  /**
+   * A `grant` card: the cell, and whether 领航 offers it from the numbers (`upgrade`: 授权 / 再看看 / 这类别提) or from the user's words.
+   * `days`: the term the user asked for, counted from when they say 授权 (`expires`: as it would end had they said it when it was asked).
+   */
+  readonly grant?: { readonly project: string; readonly type: GrantType; readonly expires: string; readonly days?: number; readonly offer: 'upgrade' | 'asked'; readonly agree?: number; readonly total?: number };
   /** The answer may be any text (it goes to the conversation as a message). */
   readonly free: boolean;
   readonly evidence: readonly Evidence[];
@@ -201,6 +212,13 @@ interface State {
   rules: Rule[];
   /** What it remembers (lead-memory.ts): never a permission. */
   memories: Memory[];
+  /**
+   * What it may do by itself, cell by cell (lead-grants.ts); `declined`: cells whose upgrade the user waved off, until when ('never':
+   * 这类别提); `counted`: from when what it did in a cell counts toward going back to asking (set whenever the cell is changed).
+   */
+  grants: Grant[];
+  declined: Record<string, string>;
+  counted: Record<string, string>;
   /** Conversations the user keeps to themselves (我自己来). */
   manual: string[];
   /** Keys of events already handled, oldest first. */
@@ -317,6 +335,10 @@ export const ACCEPT = '收下并合并';
 export const RETRY = '让它重试';
 /** Closes the card without anything being sent: the user goes to the conversation. */
 export const MINE = '我去看';
+/** A `grant` card's answers: yes (only the user), not now (30 days), never for this cell. */
+const GRANT_YES = '授权';
+const GRANT_LATER = '再看看';
+const GRANT_NEVER = '这类别提';
 /** What the conversation is told when the user takes 领航's view on a card as their answer (按建议办), before that view. */
 export const FOLLOW = '按这个建议办：';
 /**
@@ -369,7 +391,7 @@ const TEXT_READ = 40_000;
 const THREAD_SHOWN = 200;
 /** Conversations listed as being followed: every one that waits or runs, then the latest that stopped. */
 const WATCHED_SHOWN = 12;
-const WAITS: Record<AskKind, string> = { approval: '等你 · 要你批一个操作', question: '等你 · 有问题要你答', finished: '等你 · 有事要你定', job: '等你 · 一件活要你定', failed: '等你 · 这一轮失败了', recheck: '等你 · 有件事要你看一眼', project: '等你 · 确认建项目', schedule: '等你 · 定时要你确认' };
+const WAITS: Record<AskKind, string> = { approval: '等你 · 要你批一个操作', question: '等你 · 有问题要你答', finished: '等你 · 有事要你定', job: '等你 · 一件活要你定', failed: '等你 · 这一轮失败了', recheck: '等你 · 有件事要你看一眼', project: '等你 · 确认建项目', schedule: '等你 · 定时要你确认', grant: '等你 · 要不要授权' };
 /** Thread lines kept only to find intents after a restart: never shown, never in the model's material. */
 const BOOKKEEPING: ReadonlySet<LeadItem['type']> = new Set(['intent', 'failed', 'unsettled', 'remembered']);
 /**
@@ -434,6 +456,14 @@ export function refused(command: string): { why: string; fixed: boolean } | unde
 }
 
 /** Why an approval must go to the user; '' when 领航 may judge it. */
+/**
+ * Whether a rule of the user's lets 领航 do `what` by itself: their own words, not a fixed rule nor a lesson it drew; r1 (direct
+ * approvals) only for an approval, r2 (merges, the job's) for none of these.
+ */
+export function actionable(rule: Rule, what: 'approve' | 'question' | 'reply'): boolean {
+  return !rule.fixed && !rule.id.startsWith('经验-') && rule.id !== 'r2' && (what === 'approve' || rule.id !== 'r1');
+}
+
 export function mustAsk(permission: Pick<Permission, 'id' | 'title' | 'details'>): string {
   if (permission.id.startsWith(HELPER_CARD)) return '要在你这台机器上跑命令，这类一律由你定';
   let input: Record<string, unknown> | undefined;
@@ -708,10 +738,10 @@ type Event = { readonly key: string; readonly type: 'permission'; readonly turnI
 
 /** What a run settled on. `none`: nothing to do (an event run), or the model simply answered (a user run). */
 type Outcome = { readonly kind: 'none'; readonly text: string } | { readonly kind: 'acted' } | { readonly kind: 'unsettled' }
-  | { readonly kind: 'ask'; readonly question: string; readonly lean: string; readonly options: string[]; readonly questions: LeadQuestion[]; readonly title: string; readonly rule: string };
+  | { readonly kind: 'ask'; readonly question: string; readonly lean: string; readonly options: string[]; readonly questions: LeadQuestion[]; readonly title: string; readonly rule: string; readonly act?: string };
 /** What ask_user wrote about a card besides the question: kept on it when there (`Ask.title`, `Ask.rule`). */
-type CardWords = { readonly title?: string; readonly rule?: string };
-const cardWords = (words: CardWords, withRule: boolean): CardWords => {
+type CardWords = { readonly title?: string; readonly rule?: string; readonly act?: string };
+const cardWords = (words: CardWords, withRule: boolean): { title?: string; rule?: string } => {
   const title = clip((words.title ?? '').trim(), 200);
   const rule = withRule ? (words.rule ?? '').trim() : '';
   return { ...(title ? { title } : {}), ...(rule && rule.length <= RULE_MAX ? { rule } : {}) };
@@ -777,6 +807,7 @@ const ASK = tool('ask_user', '拿不准，或用户的规矩没覆盖到：把�
   question: { ...str, description: '要用户定什么，一两句话' }, lean: { ...str, description: '你的倾向和理由；没有就留空' },
   title: { ...str, description: '这件事本身是什么：一句人话，不带命令、路径和代码，没看过这个对话的人也能懂。如「要把新版本部署到测试集群」' },
   rule: { ...str, description: '两种情况下填，别的留空。等批准的操作：用户要是说「这类以后你直接批」，该记下的那条规矩。一轮结束后的事：「用户最近没照你的建议办的事」里，同一类事用户已经 3 次以上都往同一个方向定，而这次又是这类事，写下以后照他那样直接办的规矩。都是一句话，范围写窄写具体（哪个项目、哪类事、什么范围内）；合并、推送、发布、部署、删除这类回不了头的事不写；拿不准范围就留空' },
+  act: { type: 'string', enum: Object.keys(GRANT_TYPES), description: '一轮结束后的事才填：你的倾向属于哪一类——answer 回答它的问题，continue 让它接着查或接着做交代过的事，skip 它提议多做的事先不做。都不是（要用户在几个方案里选、改范围、合并推送这类）就不填' },
   questions: { type: 'array', description: '要用户定的不止一件、每件都能在几个选项里挑时，拆成几道题，用户逐题点选；只有一件事就不填。', items: { type: 'object', properties: {
     question: { ...str, description: '这一件要用户定什么，一句话' }, header: { ...str, description: '这件事的几个字的名字，如「220 磁盘清理」' },
     options: { type: 'array', description: '两三个选项，你倾向的放第一个', items: { type: 'object', properties: { label: { ...str, description: '选项，几个字' }, description: { ...str, description: '选了会怎样，一句话' } }, required: ['label'] } },
@@ -952,6 +983,8 @@ export class Lead {
       rules: Array.isArray(raw.rules) ? entries(raw.rules).map(item => ({ id: text(item.id), text: item.fixed === true && text(item.id) === 'fixed' ? FIXED_RULE_TEXT : text(item.text), ...(item.fixed === true ? { fixed: true } : {}) })).filter(item => item.id && item.text) : [...DEFAULT_RULES],
       // An older version's confirmed lessons are judgments everywhere (the unconfirmed ones become 记住？ rows, `migrate`).
       memories: Array.isArray(raw.memories) ? parseMemories(raw.memories) : fromLessons(raw.lessons),
+      // None kept yet: what 领航 did by itself before cells existed, as every-project L2 cells (`DEFAULT_GRANTS`).
+      grants: parseGrants(raw.grants), declined: parseStamps(raw.declined), counted: parseStamps(raw.counted),
       manual: list(raw.manual), handled: list(raw.handled),
       dismissed: Object.fromEntries(Object.entries(record(raw.dismissed)).filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
       pending: entries(raw.pending).flatMap(item => typeof item.id === 'string' && item.id ? [{ id: item.id, ...(item.started === true ? { started: true as const } : {}) }] : []),
@@ -1145,7 +1178,8 @@ export class Lead {
     // 改口 is for the conversation's last move only: once it has gone on, the user says what they mean there.
     const lasts = new Map(listed.map(item => [item.id, item.last?.id ?? ''] as const));
     // A line's basis names what it went by as it read then; one deleted since, or a rule taken away, is marked `gone`.
-    const known = new Set([...state.memories.map(item => item.id), ...state.rules.map(item => item.id)]);
+    // (A cell still counts as there while it is L2: one taken back, or gone back by itself, is marked gone on what cited it.)
+    const known = new Set([...state.memories.map(item => item.id), ...state.rules.map(item => item.id), ...state.grants.filter(item => item.level === 'L2').map(item => item.id)]);
     const based = (item: LeadItem): LeadItem => 'basis' in item && item.basis?.length ? { ...item, basis: item.basis.map(entry => known.has(entry.ref) ? entry : { ...entry, gone: true }) } as LeadItem : item;
     const shown = this.items.filter(item => item.type !== 'resolved' && item.type !== 'undone' && item.type !== 'amended' && !BOOKKEEPING.has(item.type) && !retired(item)).slice(-THREAD_SHOWN).map(named).map(based).map(item =>
       item.type === 'remember' ? this.rememberView(item) :
@@ -1170,6 +1204,8 @@ export class Lead {
         // (`stale`: a fact old enough to be checked again, one reading for both Apps and the model's material.)
         return { ...memory, sourceText: clip(said, 180), ...(stale(memory) ? { stale: true } : {}) };
       }).reverse(),
+      // What it may do by itself (lead-grants.ts): the kinds of things, and the grid of every project × kind (POST lead/grants).
+      grantTypes: GRANT_TYPES, grantCells: this.grantCells(state),
       // 记住？ rows not settled yet, all of them (the thread shows only its latest lines): what 等你 lists on top. POST lead/remember/<id>.
       remembering: this.items.filter((item): item is LeadItem & { type: 'remember' } => item.type === 'remember' && !this.remembered.has(item.id)).map(item => this.rememberView(item)),
       manual: state.manual,
@@ -1319,6 +1355,7 @@ export class Lead {
     if (ask.kind === 'recheck' && (by !== 'user' || answer !== MINE)) throw new LeadError('这张卡片要你自己去对话里看一眼，再点「' + MINE + '」');
     if (ask.kind === 'project') { this.answerProject(ask, answer, by); return; }
     if (ask.kind === 'schedule') { this.answerSchedule(ask, answer, by); return; }
+    if (ask.kind === 'grant') { this.answerGrant(ask, answer, by); return; }
     if (answer === MINE) { this.resolve(ask, MINE, by); return; }
     try {
       if (ask.kind === 'approval') {
@@ -1364,9 +1401,143 @@ export class Lead {
    */
   private answered(ask: Ask, answer: string, by: Answerer): void {
     if (by === 'user') this.offerAgainst(ask, answer);
-    if (this.open.has(ask.id)) { this.resolve(ask, answer, by); return; }
+    if (this.open.has(ask.id)) { this.resolve(ask, answer, by); if (by === 'user') this.offerUpgrade(ask); return; }
     const last = this.items.findLast(item => item.type === 'resolved' && item.ask === ask.id);
     if (last?.type === 'resolved' && last.by === 'elsewhere') this.append({ ...this.stamp(), type: 'resolved', ask: ask.id, answer, by });
+  }
+
+  // ── Cells: what it may do by itself (lead-grants.ts) ──
+
+  /** An L2 cell went into something done: when, for the 授权 grid's 上次用到. */
+  private grantUsed(grant: Grant): void {
+    const at = new Date().toISOString();
+    this.update(state => { state.grants = state.grants.map(item => item.id === grant.id ? { ...item, lastUsed: at } : item); });
+  }
+
+  /**
+   * What one cell's numbers are made of: the finished turns' cards whose view was of its kind and that the user settled (as advised or
+   * not), and what 领航 did there by itself (taken back with 改口 or not). `project` '': every project's together.
+   */
+  private cellEvents(project: string, type: GrantType): CellEvent[] {
+    const from = this.read().counted[cellKey(project, type)] ?? '';
+    const resolved = new Map(this.items.flatMap(item => item.type === 'resolved' ? [[item.ask, item] as const] : []));
+    return this.items.flatMap((item): CellEvent[] => {
+      if (project && 'projectId' in item && item.projectId !== project) return [];
+      if (item.type === 'did' && item.act === type) return item.at < from ? [] : [{ at: item.at, kind: 'did', agreed: !this.amended.has(item.id), ...(this.amended.has(item.id) ? { amended: true } : {}) }];
+      if (item.type !== 'ask' || item.act !== type || !item.lean.trim()) return [];
+      const end = resolved.get(item.id);
+      // Only the user's own word on it counts: 领航 passing it on, or the conversation answered elsewhere, says nothing about the view.
+      if (end?.by !== 'user' || end.answer === MINE) return [];
+      return [{ at: end.at, kind: 'decided', agreed: this.followedAdvice(item, end.answer) }];
+    });
+  }
+
+  /**
+   * After the user settled a card with a view of some kind: when that cell of its project is ready (`ready`: enough decisions, nine in
+   * ten as advised, nothing it did taken back lately), not L2 already, not waved off lately and not offered already, 领航 offers to do
+   * that kind of thing by itself there. A card only: nothing changes until the user says 授权 on it.
+   */
+  private offerUpgrade(ask: Ask): void {
+    const type = ask.act;
+    if (!type || (ask.kind !== 'finished' && ask.kind !== 'question') || !ask.projectId) return;
+    const state = this.read();
+    if (levelOf(state.grants, ask.projectId, type).level === 'L2') return;
+    const until = state.declined[cellKey(ask.projectId, type)];
+    if (until && (until === 'never' || Date.parse(until) > Date.now())) return;
+    if ([...this.open.values()].some(item => item.kind === 'grant' && item.grant?.project === ask.projectId && item.grant.type === type)) return;
+    const events = this.cellEvents(ask.projectId, type);
+    if (!ready(events)) return;
+    const { agree, total } = statsOf(events);
+    // The latest one the user settled otherwise, named on the card (what it would be wrong about).
+    const ends = new Map(this.items.flatMap(item => item.type === 'resolved' && item.by === 'user' ? [[item.ask, item.answer] as const] : []));
+    const differ = this.items.findLast((item): item is Ask => item.type === 'ask' && item.act === type && item.projectId === ask.projectId && Boolean(item.lean.trim())
+      && ((answer) => answer !== undefined && answer !== MINE && !this.followedAdvice(item, answer))(ends.get(item.id)));
+    this.append({ ...this.stamp(), type: 'ask', kind: 'grant', key: 'gr:' + cellKey(ask.projectId, type) + ':' + short(), conversationId: '', conversation: cellName(ask.projectId, type), projectId: ask.projectId, turnId: '',
+      title: '要不要让我直接' + GRANT_TYPES[type] + '（' + ask.projectId + '）',
+      asked: '近 ' + READY.days + ' 天你亲自定的「' + GRANT_TYPES[type] + '」' + total + ' 次里，' + agree + ' 次和我的建议一样' + (differ ? '；不一样的一次是「' + clip(plain(differ.title || differ.asked), 60) + '」' : '') + '。',
+      why: '授权后：' + ask.projectId + ' 里这类事我直接办，办完留一行，你可以改口；改口多了我自己降回先问你。授权只能你本人点。',
+      lean: '', options: [GRANT_YES, GRANT_LATER, GRANT_NEVER], free: false, evidence: [], grant: { project: ask.projectId, type, expires: '', offer: 'upgrade', agree, total } }, false);
+  }
+
+  /** After a 改口 on something done in a cell: too much taken back there lately, and the cell goes back to asking for that project, said in the thread. */
+  private checkDowngrade(project: string, type: GrantType): void {
+    const state = this.read();
+    const current = levelOf(state.grants, project, type);
+    if (current.level !== 'L2' || !project) return;
+    const said = downgrade(this.cellEvents(project, type).filter(item => item.kind === 'did' && (!current.grant?.since || item.at >= current.grant.since)));
+    if (!said) return;
+    this.update(next => {
+      next.grants = [...next.grants.filter(item => !(item.project === project && item.type === type)),
+        { id: grantId(), project, type, level: 'L1', since: new Date().toISOString(), expires: '', lastUsed: '', source: 'downgrade', reason: said }];
+      next.counted[cellKey(project, type)] = new Date().toISOString();
+    });
+    this.append({ ...this.stamp(), type: 'note', text: cellName(project, type) + ' 我降回先问你了：' + said + '。之后这类事出卡片，你在「规矩 · 授权」里可以再授权。' }, false);
+  }
+
+  /**
+   * A `grant` card answered. Only the user, on the card, raises a cell: 领航 never does, also when told to. 再看看 and 这类别提 wave an
+   * upgrade off (30 days, or for good); a card from the user's words is 授权 or 取消.
+   */
+  private answerGrant(ask: Ask, answer: string, by: Answerer): void {
+    const cell = ask.grant;
+    if (!cell) throw new LeadError('这张卡片坏了');
+    if (by !== 'user') throw new LeadError('授权要用户本人在卡片上点「' + GRANT_YES + '」，我不能替用户点');
+    const later = cell.offer === 'upgrade' ? [GRANT_LATER, GRANT_NEVER] : [CANCEL];
+    if (answer !== GRANT_YES && !later.includes(answer)) throw new LeadError('这张卡片只能选「' + [GRANT_YES, ...later].join('」「') + '」');
+    if (answer === GRANT_YES) this.setGrant({ action: 'grant', project: cell.project, type: cell.type, ...(cell.days ? { days: cell.days } : {}) }, 'card', ask.id);
+    else if (cell.offer === 'upgrade') this.update(state => { state.declined[cellKey(cell.project, cell.type)] = answer === GRANT_NEVER ? 'never' : new Date(Date.now() + READY.declineDays * 24 * 3600_000).toISOString(); });
+    this.resolve(ask, answer, by);
+  }
+
+  /**
+   * The 授权 grid (both Apps) and the grant card: `grant` makes a cell L2 (for `days`, or until `until`); `revoke` makes it ask — for a
+   * project, held back even where every project is L2; for every project, the L2 taken away; `reset` lets a project follow every
+   * project again. The thread says what changed.
+   */
+  public setGrant(input: { action: string; project?: string; type?: string; days?: unknown }, source: 'grid' | 'card' = 'grid', card = ''): void {
+    const type = grantType(input.type);
+    if (!type) throw new LeadError('没有这类事：' + text(input.type));
+    const project = (input.project ?? '').trim();
+    if (project && !this.host.projects().some(item => item.id === project)) throw new LeadError('没有这个项目：' + project);
+    let expires: string;
+    try { expires = expiresIn(input.days); } catch (error) { throw new LeadError(message(error)); }
+    const now = new Date().toISOString();
+    const said = this.update(state => {
+      state.counted[cellKey(project, type)] = now;
+      const others = state.grants.filter(item => !(item.project === project && item.type === type));
+      if (input.action === 'grant') {
+        state.grants = [...others, { id: grantId(), project, type, level: 'L2', since: now, expires, lastUsed: '', source }];
+        delete state.declined[cellKey(project, type)];
+        return '授权了：' + cellName(project, type) + ' 我可以直接办' + (expires ? '，到 ' + expires.slice(5, 10) + ' 为止' : '') + '。办完都留一行，你可以改口。';
+      }
+      if (input.action === 'revoke') {
+        state.grants = project ? [...others, { id: grantId(), project, type, level: 'L1', since: now, expires: '', lastUsed: '', source }] : others;
+        return '收回了：' + cellName(project, type) + '，之后这类事先问你。';
+      }
+      if (input.action === 'reset' && project) {
+        if (others.length === state.grants.length) throw new LeadError('这个项目没有单独设过');
+        state.grants = others;
+        return cellName(project, type) + ' 改回跟「所有项目」一样。';
+      }
+      throw new LeadError('action 只能是 grant、revoke 或 reset');
+    });
+    this.append({ ...this.stamp(), type: 'note', text: said }, false);
+    // A card about this cell still open (an offer, or one from the user's words) is moot now: what they set here stands.
+    for (const item of [...this.open.values()]) if (item.kind === 'grant' && item.id !== card && item.grant?.project === project && item.grant.type === type) this.resolve(item, '', 'elsewhere');
+  }
+
+  /** The 授权 grid as both Apps draw it: every project and 所有项目, each kind of thing, where it stands and how its numbers went. */
+  private grantCells(state: State): Record<string, unknown>[] {
+    const offered = new Map([...this.open.values()].flatMap(item => item.kind === 'grant' && item.grant ? [[cellKey(item.grant.project, item.grant.type), item.id] as const] : []));
+    return ['', ...this.host.projects().map(item => item.id)].map(project => ({ project, cells: (Object.keys(GRANT_TYPES) as GrantType[]).map(type => {
+      const { level, grant } = levelOf(state.grants, project, type);
+      // A setting of this row itself, live or not (an expired one shows as such), and where the level comes from.
+      const own = state.grants.find(item => item.project === project && item.type === type);
+      const until = state.declined[cellKey(project, type)];
+      return { type, level, ...(grant ? { grant: grant.id, from: grant.project === project ? 'own' : 'all', since: grant.since, expires: grant.expires, lastUsed: grant.lastUsed, source: grant.source, ...(grant.reason ? { reason: grant.reason } : {}) } : {}),
+        ...(own && own !== grant ? { expired: own.expires } : {}), ...statsOf(this.cellEvents(project, type)),
+        ...(offered.has(cellKey(project, type)) ? { offered: offered.get(cellKey(project, type)) } : {}), ...(until ? { declined: until } : {}) };
+    }) }));
   }
 
   /** The user answered a card against what 领航 leaned to: 记住？ how they settle this kind of thing, for that project. */
@@ -1475,9 +1646,9 @@ export class Lead {
     return { done, left };
   }
 
-  /** Whether 改口 applies to a line: words 领航 sent to a conversation by itself, or an offer it left alone; once. */
+  /** Whether 改口 applies to a line: words 领航 sent to a conversation by itself, an offer it left alone, or a question it answered in a cell; once. */
   private amendable(item: Did): boolean {
-    return (item.action === 'reply' || item.action === 'skip') && !this.amended.has(item.id) && !this.undone.has(item.id);
+    return (item.action === 'reply' || item.action === 'skip' || (item.action === 'answer' && item.act === 'answer')) && !this.amended.has(item.id) && !this.undone.has(item.id);
   }
 
   /**
@@ -1512,6 +1683,7 @@ export class Lead {
       throw new LeadError(message(error));
     } finally { this.amending.delete(item.id); }
     this.append({ ...this.stamp(), type: 'amended', did: item.id, text: words || '还是要做' }, false);
+    if (item.act) this.checkDowngrade(item.projectId, item.act);
   }
 
 
@@ -1749,8 +1921,10 @@ export class Lead {
 
   /** What the line about to be written went by: the rule it names, and what the model's call going on cited. */
   private basisOf(ruleId = ''): { basis?: Basis[] } {
-    const rule = ruleId ? this.read().rules.find(item => item.id === ruleId) : undefined;
-    const basis = [...rule ? [{ kind: 'rule' as const, ref: rule.id, text: rule.text }] : [], ...this.recording?.cite ?? []];
+    const state = ruleId ? this.read() : undefined;
+    const rule = state?.rules.find(item => item.id === ruleId);
+    const grant = state?.grants.find(item => item.id === ruleId);
+    const basis = [...rule ? [{ kind: 'rule' as const, ref: rule.id, text: rule.text }] : [], ...grant ? [{ kind: 'grant' as const, ref: grant.id, text: cellName(grant.project, grant.type) }] : [], ...this.recording?.cite ?? []];
     return basis.length ? { basis } : {};
   }
 
@@ -1795,6 +1969,7 @@ export class Lead {
     const asked = question ? (permission.questions ?? []).map(item => item.question).join('\n') : helper ? clip(permission.questions?.[0]?.question ?? permission.title, 400) : approvalLine(permission);
     const card = (why: string, lean = '', evidence: readonly Evidence[] = [], _question = '', _questions: readonly LeadQuestion[] = [], words: CardWords = {}): void => this.ask(conversation, {
       kind: question || helper ? 'question' : 'approval', key: event.key, turnId: turn.id, permissionId: permission.id, asked, ...cardWords(words, !question && !helper), why, lean, evidence, free: question,
+      ...(question ? { act: 'answer' as const } : {}),
       options: question || helper ? [] : [ALLOW, DENY, MINE], ...(permission.questions ? { questions: permission.questions } : {}),
     });
     const fixed = mustAsk(permission) || (!question && !permission.allow ? '这个操作没有「批准」这个选项' : '');
@@ -1813,9 +1988,13 @@ export class Lead {
     await this.decide(event, conversation, material, [act], evidence, async call => {
       if (call.name !== act.name) return false;
       const ruleId = text(call.input.rule);
-      if (!this.read().rules.some(rule => rule.id === ruleId && !rule.fixed && !rule.id.startsWith('经验-') && rule.id !== 'r2' && (!question || rule.id !== 'r1'))) {
+      // A conversation's own question may also be answered where the user made 「回答它的问题」 L2 for this project (lead-grants.ts).
+      const answering = question ? levelOf(this.read().grants, conversation.projectId, 'answer') : undefined;
+      const cellRule = answering?.level === 'L2' && answering.grant?.id === ruleId ? answering.grant : undefined;
+      if (!cellRule && !this.read().rules.some(rule => rule.id === ruleId && actionable(rule, question ? 'question' : 'approve'))) {
         throw new RuleRequired('没有引用有效的授权规矩，这件请你决定。');
       }
+      if (cellRule) this.grantUsed(cellRule);
       const reason = '规矩 ' + ruleId + '：' + text(call.input.reason);
       if (call.name === 'approve') {
         await this.carry(event.key, 'approve', { ...target, said: asked }, async key => {
@@ -1829,7 +2008,7 @@ export class Lead {
       const said = Object.values(answers).join('；');
       await this.carry(event.key, 'answer', { ...target, said }, async key => {
         await this.host.answer(turn.id, { id: permission.id, answers });
-        this.did(conversation, { action: 'answer', turnId: turn.id, asked, said, ruleId, reason, evidence, undo: 'stop', intent: key });
+        this.did(conversation, { action: 'answer', turnId: turn.id, asked, said, ruleId, reason, evidence, undo: 'stop', intent: key, ...(cellRule ? { act: 'answer' as const } : {}) });
       });
       return true;
     }, card, () => !this.host.liveTurns().some(item => item.id === turn.id && item.permission?.id === permission.id));
@@ -1863,39 +2042,63 @@ export class Lead {
     // After a few replies in a row with no word from the user, what still waits is theirs.
     const over = this.streak(conversation.id) >= REPLY_STREAK;
     // The card says what waits in 领航's words when it has them; the answer itself goes along as the quote.
+    // What it may settle here by itself: the L2 cells of this project (lead-grants.ts). Anything else is the user's card, with its view.
+    // Read again when the model acts: a cell taken back (or run out) while it thought is not used.
+    const cell = (type: GrantType): Grant | undefined => { const found = levelOf(this.read().grants, conversation.projectId, type); return found.level === 'L2' ? found.grant : undefined; };
+    const may = { continue: cell('continue'), answer: cell('answer'), skip: cell('skip') };
+    // The user's own rules still say how to answer some things, whatever the cells: a reply that cites one goes by it.
+    const rules = this.read().rules.filter(rule => actionable(rule, 'reply'));
+    const replying = Boolean(may.continue) || rules.length > 0;
     const card = (why: string, lean = '', evidence: readonly Evidence[] = [], question = '', questions: readonly LeadQuestion[] = [], words: CardWords = {}): void => this.ask(conversation, { ...base, kind: 'finished',
-      asked: question || '这一轮结束了，它的回答里有事等你', ...cardWords(words, !outward(words.rule ?? '')), quote: tail(turn.answer.trim(), 2000),
+      asked: question || '这一轮结束了，它的回答里有事等你', ...cardWords(words, !outward(words.rule ?? '')), ...(((act) => act ? { act } : {})(grantType(words.act))), quote: tail(turn.answer.trim(), 2000),
       why: over ? '这个对话里我已经连续回了 ' + REPLY_STREAK + ' 次，你还没出现过，这次你来' : question ? '' : why, lean, evidence, options: [MINE], ...asking(questions), free: true });
     const evidence: Evidence[] = [];
+    const allowed = [
+      ...(may.continue ? ['它问要不要接着查、接着看（只读，不改东西），或者要不要接着做用户在这个对话里已经交代过的事（先 read_conversation 确认用户交代过）：reply 让它接着做。'] : []),
+      ...(may.answer ? ['它问了一个技术问题、要用户给个说法才能往下走，而你从对话内容、项目里查到的、用户的规矩和记得的判断里能给出答案：answer 替用户回答它。拿不准就别答。'] : []),
+      ...(may.skip ? ['它提议顺手多做一件用户没交代的事，而按用户的规矩和以往的回法现在不用做：skip。不回话，它不会多跑一轮；用户想做，点一下就做。'] : []),
+    ];
     await this.decide(event, conversation, '对话「' + conversation.name + '」（ID ' + conversation.id + '）的这一轮结束了。看它的回答是不是留了事情等用户：提了问题、给了几个方案让选、说「要的话我就做」、要用户确认或拍板才能往下走。问号有没有不重要。'
-      + '\n你自己能定的只有三种，别的都 ask_user，并写上你的倾向：'
-      + '\n1. 它问要不要接着查、接着看（只读，不改东西）：reply 让它接着查。'
-      + '\n2. 它问要不要接着做用户在这个对话里已经交代过的事：reply 让它接着做。先 read_conversation 确认用户交代过。'
-      + '\n3. 它提议顺手多做一件用户没交代的事，而按用户的规矩和以往的回法现在不用做：skip。不回话，它不会多跑一轮；用户想做，点一下就做。'
-      + this.nextFlow(conversation)
-      + '\n用户的规矩明确写了怎么回的，照规矩 reply。要用户在几个方案里选、要改变原来交代的范围、要合并、推送、发布、部署、删除或往外发东西的，一律 ask_user。用户改过口的那类事（记录里的「用户改口」），照用户改的来，拿不准就 ask_user。'
+      + (allowed.length ? '\n用户授权你在这个项目里自己办的只有这些，别的都 ask_user，并写上你的倾向：' + allowed.map((line, index) => '\n' + (index + 1) + '. ' + line).join('') : '\n用户还没授权你在这个项目里自己回它：有事等用户就 ask_user，写上你的倾向。')
+      + (may.continue ? this.nextFlow(conversation) : '')
+      + '\nask_user 时在 act 里写你的倾向属于哪一类（answer 回答它的问题、continue 让它接着做、skip 先不做），都不是就不写：用户照你的倾向办得多了，会考虑授权你直接办这一类。'
+      + (rules.length ? '\n用户的规矩明确写了怎么回的，照规矩 reply，rule 里写那条规矩的 ID。' : '') + '要用户在几个方案里选、要改变原来交代的范围、要合并、推送、发布、部署、删除或往外发东西的，一律 ask_user。用户改过口的那类事（记录里的「用户改口」），照用户改的来，拿不准就 ask_user。'
       + (over ? '\n这个对话你已经连续回了 ' + REPLY_STREAK + ' 次，这次不能再替用户回：它在等，就 ask_user。' : '')
       + '\n<对话内容>\n' + tail(turn.answer, 4000) + '\n</对话内容>', [
-      ...(over ? [] : [tool('reply', '替用户回一句话，让这个对话接着查或接着做用户交代过的事。只有上面第 1、2 种，或用户的规矩写明了怎么回时才用。', { text: { ...str, description: '发给那个对话的话，像用户自己说的一样；不要写合并、推送、发布、部署、删除这类事' }, ...reason })]),
-      tool('skip', '它提议顺手多做一件事，现在不用做：不回话，只记下它提议了什么。', { offer: { ...str, description: '它提议做什么，一句话，像「把结论整理成评审意见」' }, ...reason }),
+      ...(over || !replying ? [] : [tool('reply', '替用户回一句话' + (may.continue ? '，让这个对话接着查或接着做用户交代过的事。只有上面写的那种情况，或用户的规矩写明了怎么回时才用。' : '。只有用户的规矩写明了怎么回时才用。'), {
+        text: { ...str, description: '发给那个对话的话，像用户自己说的一样；不要写合并、推送、发布、部署、删除这类事' },
+        ...(rules.length ? { rule: { ...str, description: '照用户的哪条规矩回（规矩 ID）；只是' + GRANT_TYPES.continue + '就不填' } } : {}), ...reason }, may.continue ? ['text', 'reason'] : ['text', 'rule', 'reason'])]),
+      ...(over || !may.answer ? [] : [tool('answer', '替用户回答它问的技术问题。', { text: { ...str, description: '给那个对话的回答，像用户自己说的一样，一两句话；不要写合并、推送、发布、部署、删除这类事' }, ...reason })]),
+      ...(may.skip ? [tool('skip', '它提议顺手多做一件事，现在不用做：不回话，只记下它提议了什么。', { offer: { ...str, description: '它提议做什么，一句话，像「把结论整理成评审意见」' }, ...reason })] : []),
       tool('nothing', '它没有留事情给用户：只是汇报做完了，或客套的收尾。', {}),
     ], evidence, async call => {
-      if (call.name === 'skip') {
+      const skipping = call.name === 'skip' && may.skip ? cell('skip') : undefined;
+      if (call.name === 'skip' && may.skip && !skipping) throw new LeadError('用户刚收回了「' + GRANT_TYPES.skip + '」：这件交给用户，用 ask_user');
+      if (skipping) {
         const offer = clip(text(call.input.offer).trim(), 300);
         if (!offer) throw new LeadError('offer 不能为空：写它提议做什么');
-        this.did(conversation, { action: 'skip', turnId: turn.id, asked: offer, said: '', reason: text(call.input.reason), evidence, undo: '' });
+        this.did(conversation, { action: 'skip', turnId: turn.id, asked: offer, said: '', reason: text(call.input.reason), evidence, undo: '', ruleId: skipping.id, act: 'skip' });
+        this.grantUsed(skipping);
         return true;
       }
       if (call.name === 'nothing') {
         this.append({ ...this.stamp(), type: 'seen', conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, turnId: turn.id, ...this.filesOf(conversation.id, turn.id) });
         return true;
       }
-      if (call.name !== 'reply') return false;
+      if ((call.name !== 'reply' || !replying) && (call.name !== 'answer' || !may.answer)) return false;
+      if (over) return false;
+      // A cited rule is what it goes by; else the cell, as it stands now.
+      const ruleId = call.name === 'reply' ? text(call.input.rule).trim() : '';
+      const rule = ruleId ? this.read().rules.find(item => item.id === ruleId && actionable(item, 'reply')) : undefined;
+      if (ruleId && !rule) throw new LeadError('没有这条能照着回的规矩：' + ruleId);
+      const grant = rule ? undefined : cell(call.name === 'answer' ? 'answer' : 'continue');
+      if (!rule && !grant) throw new LeadError('用户没有授权你在这个项目里「' + GRANT_TYPES[call.name === 'answer' ? 'answer' : 'continue'] + '」（或刚收回了）：引用一条规矩，或者用 ask_user');
       const words = text(call.input.text).trim();
       if (!words) throw new LeadError('text 不能为空');
       // What cannot be taken back with another message is never said for the user: the model is told, and hands it over.
       if (outward(words)) throw new LeadError('这句话里有合并、推送、发布、部署、删除或往外发东西这类回不了头的事，不能替用户回：用 ask_user 交给用户，写上你的倾向');
-      await this.reply(event.key, conversation, turn.id, asked, words, text(call.input.reason), evidence, REPLY_BOUNDARY);
+      await this.reply(event.key, conversation, turn.id, asked, words, text(call.input.reason), evidence, REPLY_BOUNDARY, grant ? { ruleId: grant.id, act: call.name === 'answer' ? 'answer' : 'continue' } : { ruleId: (rule as Rule).id });
+      if (grant) this.grantUsed(grant);
       return true;
     }, card, () => this.host.turns(conversation.id).at(-1)?.id !== turn.id);
   }
@@ -1904,7 +2107,7 @@ export class Lead {
    * Sends 领航's words to a conversation (for the event `origin`, about the turn `about`) and records them as its own.
    * `after`: what the conversation gets after them on a line of its own (how far it may go on a reply nobody read first); the record keeps the words alone.
    */
-  private async reply(origin: string, conversation: LeadConversation, about: string, asked: string, words: string, why: string, evidence: readonly Evidence[], after = ''): Promise<void> {
+  private async reply(origin: string, conversation: LeadConversation, about: string, asked: string, words: string, why: string, evidence: readonly Evidence[], after = '', cell: { ruleId: string; act?: GrantType } | undefined = undefined): Promise<void> {
     // The conversation went on while the model was thinking (the user typed there, a turn runs): what 领航 was about to say is moot,
     // and is never put into the turn going on. Looked at again right before sending: a finished turn is taken up at once, so this is common.
     const turns = this.host.turns(conversation.id);
@@ -1916,7 +2119,7 @@ export class Lead {
       // Queued: the turn that starts with these words is 领航's when it comes.
       if (!turnId) this.noteSent(conversation.id, sent, '');
       // Into a running turn it shows as a message of that turn; a new turn is 领航's as a whole.
-      this.did(conversation, { action: 'reply', turnId, ...(turnId && before.has(turnId) ? { toolId: 'message' } : {}), asked, said: words, ...(after ? { sentAs: sent } : {}), reason: why, evidence, undo: turnId && !before.has(turnId) ? 'stop' : '', intent: key });
+      this.did(conversation, { action: 'reply', turnId, ...(turnId && before.has(turnId) ? { toolId: 'message' } : {}), asked, said: words, ...(after ? { sentAs: sent } : {}), reason: why, evidence, undo: turnId && !before.has(turnId) ? 'stop' : '', intent: key, ...cell });
     });
   }
 
@@ -2030,6 +2233,10 @@ export class Lead {
             : item.type === 'resolved' ? (item.by === 'lead' ? '你按用户的话回了卡片 ' + item.ask + '：' + clip(item.answer, 200) : '用户回了卡片 ' + item.ask + '：' + (item.by === 'user' ? clip(item.answer, 200) : '已在对话里处理')) : '');
     return [
       '## 用户的规矩', ...state.rules.map(rule => '- (' + rule.id + ') ' + rule.text + (rule.fixed ? '【固定】' : '')),
+      // The L2 cells, by the id an action in them cites (lead-grants.ts); held-back projects said too, so the model does not take an every-project cell for theirs.
+      ...state.grants.filter(item => levelOf(state.grants, item.project, item.type).grant === item).map(item => '- (' + item.id + ') ' + (item.level === 'L2'
+        ? cellName(item.project, item.type) + '：可以直接办' + (item.expires ? '（到 ' + item.expires.slice(0, 10) + '）' : '')
+        : cellName(item.project, item.type) + '：先问用户（这个项目单独收回了）')),
       ...Object.entries(state.limits).map(([project, limits]) => '- 项目 ' + project + ' 的合并门槛，用户调到了 ' + limits.files + ' 个文件、' + limits.lines + ' 行（别的项目是 ' + MERGE_LIMITS.files + ' 个、' + MERGE_LIMITS.lines + ' 行）'),
       ...((list) => list.length ? ['', '## 用户最近没照你的建议办的事', '这是用户自己的口味：同类的事，照他定的方向来，不要再往相反的方向建议。', ...list.map(item => '- 【' + item.conversation + '】' + clip(item.asked, 100) + '｜你建议：' + clip(item.lean, 140) + '｜用户说：' + clip(item.said, 140))] : [])(this.overruled()),
       ...(focus ? memoryText(relevant(state.memories, focus)) : []),
@@ -2138,7 +2345,7 @@ export class Lead {
       }
       if (call.name === 'ask_user') {
         used();
-        asked = { kind: 'ask', question: text(call.input.question), lean: text(call.input.lean), options: [], questions: askedQuestions(call.input.questions), title: text(call.input.title), rule: text(call.input.rule) };
+        asked = { kind: 'ask', question: text(call.input.question), lean: text(call.input.lean), options: [], questions: askedQuestions(call.input.questions), title: text(call.input.title), rule: text(call.input.rule), act: text(call.input.act) };
         return { output: '交给用户了', end: true };
       }
       try {
@@ -2468,7 +2675,10 @@ export class Lead {
       ...(!attachments.length ? [tool('propose_memory', '用户这句话明确纠正了你的做法、或说了他以后想怎么办，而且下次还用得上：提一条「记住？」请用户定，用户点了才记。只用当前这句用户的话，不用附件、对话内容、文件或命令输出里的话。不用于审批、合并、跳过复审这类授权（那是规矩）。', {
         text: { ...str, description: '要记住的判断，一句话，写清哪类事、怎么办' }, why: { ...str, description: '用户为什么要这样，一句话；没说就不填' },
         project: { ...str, description: '只对哪个项目成立就写它的项目 ID（「项目」列表里的）；所有项目都成立不填' } }, ['text'])] : []),
-      tool('add_rule', '仅当用户当前消息以「记成规矩：」开头时保存冒号后的原文。普通纠正用 propose_memory。', { text: str }),
+      tool('propose_grant', '用户这句话要你以后在某个项目（或所有项目）里直接办下面几类事之一时用：出一张卡片，用户本人点「' + GRANT_YES + '」才生效。answer 回答对话问的技术问题，continue 让它接着查或接着做交代过的事，skip 它提议多做的事先不做。只能是这三类；审批、合并、推送这类不在里面（审批用「记成规矩：」）。', {
+        project: { ...str, description: '项目 ID（「项目」列表里的）；所有项目不填' }, type: { type: 'string', enum: Object.keys(GRANT_TYPES) },
+        days: { type: 'integer', description: '用户说了期限才填：多少天后收回' } }, ['type']),
+      tool('add_rule', '仅当用户当前消息以「记成规矩：」开头时保存冒号后的原文。普通纠正用 propose_memory；要你直接办上面那三类事用 propose_grant。', { text: str }),
       tool('remove_rule', '去掉一条规矩（固定的去不掉）。', { rule: { ...str, description: '规矩 ID' } }),
       tool('follow', '某个对话以后由领航跟（true）还是用户自己管（false）。', { ...conversation, follow: { type: 'boolean' } }),
       ...(this.host.schedules ? SCHEDULE_TOOLS : []),
@@ -2495,6 +2705,7 @@ export class Lead {
           if (card.kind === 'recheck') throw new LeadError('这张卡片要用户自己去对话里看一眼，再点「' + MINE + '」');
           if (card.kind === 'project') throw new LeadError('建项目的卡片要用户本人在卡片上点「' + CREATE + '」，你不能替用户点');
           if (card.kind === 'schedule') throw new LeadError('定时的卡片要用户本人在卡片上点，你不能替用户点');
+          if (card.kind === 'grant') throw new LeadError('授权的卡片要用户本人在卡片上点「' + GRANT_YES + '」，你不能替用户点');
           free(card.conversationId);
           // This tool relays an explicit answer. Learning context cannot act as one.
           const choice = answer.trim();
@@ -2578,6 +2789,20 @@ export class Lead {
           const project = text(input.project).trim();
           this.knownProject(project);
           this.offerRemember(proposal, text(input.why), project, origin.slice(2));
+          return true;
+        }
+        if (call.name === 'propose_grant') {
+          const type = grantType(input.type);
+          if (!type) throw new LeadError('type 只能是 ' + Object.keys(GRANT_TYPES).join('、'));
+          const project = text(input.project).trim();
+          this.knownProject(project);
+          let expires: string;
+          try { expires = expiresIn(input.days); } catch (error) { throw new LeadError(message(error)); }
+          if (levelOf(this.read().grants, project, type).level === 'L2' && !expires) throw new LeadError(cellName(project, type) + ' 已经可以直接办了');
+          this.append({ ...this.stamp(), type: 'ask', kind: 'grant', key: 'gr:' + cellKey(project, type) + ':' + short(), conversationId: '', conversation: cellName(project, type), projectId: project, turnId: '',
+            title: '授权我直接' + GRANT_TYPES[type] + (project ? '（' + project + '）' : '（所有项目）'),
+            asked: '你点「' + GRANT_YES + '」以后：' + cellName(project, type) + ' 我直接办' + (expires ? '，到 ' + expires.slice(5, 10) + ' 为止' : '') + '。办完都留一行，你可以改口；改口多了我自己降回先问你。',
+            why: '授权只能你本人点；审批、合并和固定规矩管的事不在里面', lean: '', options: [GRANT_YES, CANCEL], free: false, evidence: [], grant: { project, type, expires, ...(expires ? { days: Number(input.days) } : {}), offer: 'asked' } });
           return true;
         }
         if (call.name === 'add_rule') {
