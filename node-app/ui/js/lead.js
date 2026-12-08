@@ -898,11 +898,13 @@
     }
     if (drawerMode === 'overview') {
       const state = view();
-      const wasOverview = parts.drawer.dataset.mode === 'overview';
+      // Redrawn at the same part (等你 or 在跑) it stays where it was; opened, or switched from the other word in the bar, it goes to the part.
+      const wasOverview = parts.drawer.dataset.mode === 'overview' && parts.drawer.dataset.part === drawer;
       const scrolled = wasOverview ? parts.drawer.querySelector?.('.db')?.scrollTop ?? 0 : 0;
       parts.mask.hidden = false;
       parts.drawer.hidden = false;
       parts.drawer.dataset.mode = 'overview';
+      parts.drawer.dataset.part = drawer;
       parts.drawer.dataset.ask = '';
       parts.drawer.replaceChildren(
         h('div.dh', h('div.tags', h('span.lead-drawer-title', '等你 · 在跑'),
@@ -910,13 +912,12 @@
         h('div.db', overview(state)));
       if (!parts.drawer.contains?.(document.activeElement)) parts.drawer.focus?.({ preventScroll: true });
       const body = parts.drawer.querySelector?.('.db');
-      // Opened from 在跑: it starts there; redrawn, it stays where it was.
       if (body && wasOverview) body.scrollTop = scrolled;
       // Only the drawer's own body scrolls: scrollIntoView would also scroll the page under the drawer sliding in, a jolt to the left.
       else if (drawer === 'run') {
         const run = body?.querySelector?.('.lead-ov-run');
         if (body && run?.getBoundingClientRect) body.scrollTop += run.getBoundingClientRect().top - body.getBoundingClientRect().top;
-      }
+      } else if (body) body.scrollTop = 0;
       return;
     }
     if (drawerMode === 'ledger') {

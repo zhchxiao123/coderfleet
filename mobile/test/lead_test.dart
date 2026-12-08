@@ -79,11 +79,13 @@ Finder settled(String who, [String? answer]) => find.byElementPredicate((element
 void main() {
   testWidgets('the page is the thread with 领航; 等你 and 在跑 in the bar open what is followed in a sheet', (tester) async {
     await openLead(tester);
-    expect(find.text('在替你跟 7 个对话'), findsOneWidget);
+    // Under its name only 已停 would be said; how many it follows is not.
+    expect(find.textContaining('在替你跟'), findsNothing);
+    expect(find.text('已停'), findsNothing);
     // Four cards wait, two of them on 端口读环境变量: 等你 counts the three conversations the list marks so, each once.
     expect(find.text('等你 3'), findsOneWidget);
     expect(find.text('在跑 1'), findsOneWidget);
-    // Read only: whether 领航 runs is said by the line under its name, and nothing here turns it; the model and 规矩 are under ⋯.
+    // Read only: that 领航 is stopped is said by the line under its name, and nothing here turns it; the model and 规矩 are under ⋯.
     expect(find.text('在跟'), findsNothing);
     expect(find.byType(Switch), findsNothing);
     expect(find.byKey(const ValueKey('leadMore')), findsOneWidget);
@@ -1074,7 +1076,7 @@ void main() {
     await settle(tester, 16);
     expect(find.text('HTTP 404。会自己再试。'), findsNothing);
     expect(find.text('这个后端还没有领航'), findsNothing);
-    expect(find.text('在替你跟 0 个对话'), findsOneWidget);
+    expect(find.text('等你 0'), findsOneWidget);
     await teardown(tester);
   });
 

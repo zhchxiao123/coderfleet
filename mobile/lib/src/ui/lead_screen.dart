@@ -708,13 +708,13 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     final palette = context.palette;
     return ListenableBuilder(listenable: lead, builder: (context, _) {
       final view = lead.view;
-      final followed = view == null ? 0 : view.watching.length + view.rest;
       return Scaffold(
         appBar: AppBar(
           title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('领航'),
-            if (view != null)
-              Text(view.enabled ? '在替你跟 $followed 个对话' : '已停', maxLines: 1, overflow: TextOverflow.ellipsis,
+            // Only a stopped 领航 says so under its name (the phone has no switch); how many it follows is not said: 等你 · 在跑 show what matters.
+            if (view != null && !view.enabled)
+              Text('已停', maxLines: 1, overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 12, color: palette.text3, fontWeight: FontWeight.w400)),
           ]),
           actions: [

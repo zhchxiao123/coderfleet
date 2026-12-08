@@ -1532,6 +1532,40 @@ test('v2: picking options in the pending drawer preserves scroll position instea
   assert.equal(drawer.querySelector('.lead-drawer-queue').scrollTop, 42);
 });
 
+test('等你 · 在跑 drawer: 在跑 opens at its part by scrolling only the drawer (never scrollIntoView, which moves the page under it); switching words goes to the part, a redraw keeps the place', () => {
+  const { CF, state, visit } = waitingPage([{ ...approval }]);
+  state.watching = [{ id: 'c-run', name: '修登录页', projectId: 'app', account: 'a', status: 'running', note: '', at: '', turn: 't9' }];
+  const shown = visit();
+  const proto = Object.getPrototypeOf(shown.drawer);
+  const had = Object.getOwnPropertyDescriptor(proto, 'getBoundingClientRect');
+  // The drawer's body at 100, 在跑 400 below it as laid out (less what the body has scrolled already).
+  proto.getBoundingClientRect = function () {
+    if (this.classList.contains('db')) return { top: 100, left: 0 };
+    if (this.classList.contains('lead-ov-run')) return { top: 500 - (this.parent?.parent?.scrollTop ?? 0), left: 0 };
+    return { top: 0, left: 0 };
+  };
+  proto.scrollIntoView = () => { throw new Error('scrollIntoView moves the page under the drawer'); };
+  try {
+    const body = () => shown.drawer.querySelector('.db');
+    shown.running().click();
+    assert.equal(shown.drawer.dataset.mode, 'overview');
+    assert.equal(body().scrollTop, 400);
+    // Redrawn at the same part (a refresh): where the user scrolled stays.
+    body().scrollTop = 120;
+    CF.lead.sync?.();
+    assert.equal(body().scrollTop, 120);
+    // 等你 with the drawer open: back to the top; then 在跑 again: to 在跑.
+    shown.wait().click();
+    assert.equal(shown.drawer.hidden, false);
+    assert.equal(body().scrollTop, 0);
+    shown.running().click();
+    assert.equal(body().scrollTop, 400);
+  } finally {
+    delete proto.scrollIntoView;
+    if (had) Object.defineProperty(proto, 'getBoundingClientRect', had); else delete proto.getBoundingClientRect;
+  }
+});
+
 test('a card that waits leads with 领航\'s plain words when it has them: its view marked on the answer it means, why the user is asked, the conversation\'s own request folded, and the rule sent only with the approval', async () => {
   const { CF, calls } = loadThread();
   const item = { ...approval, id: 'p7', title: '要给项目装依赖', lean: '批准，只装开发依赖', rule: 'app 项目里装开发依赖，直接批', tick: { lead: '批准时记成规矩，这类以后直接批：', text: 'app 项目里装开发依赖，直接批', note: '', answer: '批准' } };
