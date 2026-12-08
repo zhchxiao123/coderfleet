@@ -37,7 +37,7 @@ import { FLOWS, flowMessage, flowOf, TRACKER_FILE } from './flows.js';
 import { configured, type SystemLLMConfig } from './translate.js';
 import { DIFFICULTIES, type DispatchRules } from './conf.js';
 import { accountType } from './accounts.js';
-import { DEFAULT_GRANTS, GRANT_TYPES, READY, cellKey, cellName, downgrade, expiresIn, grantId, grantType, levelOf, parseStamps, parseGrants, ready, statsOf, type CellEvent, type Grant, type GrantType } from './lead-grants.js';
+import { DEFAULT_GRANTS, GRANT_TYPES, READY, cellKey, cellName, downgrade, expiresIn, grantId, grantType, levelOf, monthDay, parseStamps, parseGrants, ready, statsOf, type CellEvent, type Grant, type GrantType } from './lead-grants.js';
 import { AUTHORIZING, BASIS_PROPERTY, MEMORY_LIMIT, cited, stale, fromLessons, memoryId, memoryPatch, memoryProblem, memoryText, parseBasis, parseMemories, pendingLessons, relevant, type Basis, type Memory } from './lead-memory.js';
 
 /** How a file given to 领航 is referred to: this, then its name in the uploads directory. */
@@ -1508,7 +1508,7 @@ export class Lead {
       if (input.action === 'grant') {
         state.grants = [...others, { id: grantId(), project, type, level: 'L2', since: now, expires, lastUsed: '', source }];
         delete state.declined[cellKey(project, type)];
-        return '授权了：' + cellName(project, type) + ' 我可以直接办' + (expires ? '，到 ' + expires.slice(5, 10) + ' 为止' : '') + '。办完都留一行，你可以改口。';
+        return '授权了：' + cellName(project, type) + ' 我可以直接办' + (expires ? '，到 ' + monthDay(expires) + ' 为止' : '') + '。办完都留一行，你可以改口。';
       }
       if (input.action === 'revoke') {
         state.grants = project ? [...others, { id: grantId(), project, type, level: 'L1', since: now, expires: '', lastUsed: '', source }] : others;
@@ -2677,7 +2677,7 @@ export class Lead {
         project: { ...str, description: '只对哪个项目成立就写它的项目 ID（「项目」列表里的）；所有项目都成立不填' } }, ['text'])] : []),
       tool('propose_grant', '用户这句话要你以后在某个项目（或所有项目）里直接办下面几类事之一时用：出一张卡片，用户本人点「' + GRANT_YES + '」才生效。answer 回答对话问的技术问题，continue 让它接着查或接着做交代过的事，skip 它提议多做的事先不做。只能是这三类；审批、合并、推送这类不在里面（审批用「记成规矩：」）。', {
         project: { ...str, description: '项目 ID（「项目」列表里的）；所有项目不填' }, type: { type: 'string', enum: Object.keys(GRANT_TYPES) },
-        days: { type: 'integer', description: '用户说了期限才填：多少天后收回' } }, ['type']),
+        days: { type: 'integer', description: '用户说了期限才填：多少天后收回（1–365）；没说就不填或填 0，表示不限期' } }, ['type']),
       tool('add_rule', '仅当用户当前消息以「记成规矩：」开头时保存冒号后的原文。普通纠正用 propose_memory；要你直接办上面那三类事用 propose_grant。', { text: str }),
       tool('remove_rule', '去掉一条规矩（固定的去不掉）。', { rule: { ...str, description: '规矩 ID' } }),
       tool('follow', '某个对话以后由领航跟（true）还是用户自己管（false）。', { ...conversation, follow: { type: 'boolean' } }),
@@ -2796,13 +2796,19 @@ export class Lead {
           if (!type) throw new LeadError('type 只能是 ' + Object.keys(GRANT_TYPES).join('、'));
           const project = text(input.project).trim();
           this.knownProject(project);
+          // 0 is how a model that must fill every field says the user named no term.
+          const days = Number(input.days ?? 0);
           let expires: string;
-          try { expires = expiresIn(input.days); } catch (error) { throw new LeadError(message(error)); }
+          try { expires = days === 0 ? '' : expiresIn(days); } catch (error) { throw new LeadError(message(error)); }
           if (levelOf(this.read().grants, project, type).level === 'L2' && !expires) throw new LeadError(cellName(project, type) + ' 已经可以直接办了');
+          // One card per cell waits for the user: the same one again is refused, another term replaces the one waiting.
+          const waiting = [...this.open.values()].filter(item => item.kind === 'grant' && item.grant?.offer === 'asked' && item.grant.project === project && item.grant.type === type);
+          if (waiting.some(item => (item.grant?.days ?? 0) === days)) throw new LeadError('这张卡片已经在等用户点了，不要再出；告诉用户去点就行');
+          for (const item of waiting) this.resolve(item, '', 'elsewhere');
           this.append({ ...this.stamp(), type: 'ask', kind: 'grant', key: 'gr:' + cellKey(project, type) + ':' + short(), conversationId: '', conversation: cellName(project, type), projectId: project, turnId: '',
             title: '授权我直接' + GRANT_TYPES[type] + (project ? '（' + project + '）' : '（所有项目）'),
-            asked: '你点「' + GRANT_YES + '」以后：' + cellName(project, type) + ' 我直接办' + (expires ? '，到 ' + expires.slice(5, 10) + ' 为止' : '') + '。办完都留一行，你可以改口；改口多了我自己降回先问你。',
-            why: '授权只能你本人点；审批、合并和固定规矩管的事不在里面', lean: '', options: [GRANT_YES, CANCEL], free: false, evidence: [], grant: { project, type, expires, ...(expires ? { days: Number(input.days) } : {}), offer: 'asked' } });
+            asked: '你点「' + GRANT_YES + '」以后：' + cellName(project, type) + ' 我直接办' + (expires ? '，到 ' + monthDay(expires) + ' 为止' : '') + '。办完都留一行，你可以改口；改口多了我自己降回先问你。',
+            why: '授权只能你本人点；审批、合并和固定规矩管的事不在里面', lean: '', options: [GRANT_YES, CANCEL], free: false, evidence: [], grant: { project, type, expires, ...(expires ? { days } : {}), offer: 'asked' } });
           return true;
         }
         if (call.name === 'add_rule') {

@@ -70,7 +70,7 @@ What 领航 may settle by itself after a finished turn lives in `state.json` `gr
 - **Defaults:** `continue` and `skip` start as 所有项目 L2 (`g-continue`, `g-skip`), so nothing changes until the user takes them back.
 - **Rules still apply:** the user's own rules still let 领航 reply when it cites one; the reply is then recorded under that rule, not a cell. Fixed rules, approvals and merge limits are not cells.
 - **Upgrade offer:** a card offers L2 after the user personally decided at least 20 cards of that kind in that project within 30 days, at least 9 in 10 as advised, with nothing taken back among the latest 10 things 领航 did there.
-- **Who can raise a cell:** only the user, on a card. Its answers are 授权, 再看看 (no new offer for 30 days, in `declined`) and 这类别提 (never again). `propose_grant` makes the same kind of card from the user's words; its days count from when they confirm.
+- **Who can raise a cell:** only the user, on a card. Its answers are 授权, 再看看 (no new offer for 30 days, in `declined`) and 这类别提 (never again). `propose_grant` makes the same kind of card from the user's words; its days count from when they confirm, and 0 or none means no term. One such card per cell waits at a time: the same one again is refused, and another term replaces the one waiting.
 - **Going back to asking:** when 2 of the latest 10 things done in a project's cell were taken back, that cell goes back to L1 with the reason in the thread. What was done counts from the cell's last change (`counted`), so following 所有项目 again starts clean.
 - **Changing a cell:** `POST lead/grants` `{action: 'grant' | 'revoke' | 'reset', project, type, days?}` changes a cell (days 1–365). It closes any card still open about that cell.
 

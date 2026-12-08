@@ -391,3 +391,28 @@ test('following every project again after going back: what was taken back before
     assert.equal(cell(lead, 'app', 'answer').expires, '', 'the grid\'s setting stands');
   } finally { await r.close(); }
 });
+
+test('propose_grant from a model that fills every field: 0 days is no term, the same card again is refused, another term replaces the one waiting', { timeout: 60_000 }, async () => {
+  const r = await rig();
+  try {
+    r.seed(null, on);
+    const lead = r.lead();
+    let calls = [];
+    r.w.script = ({ said, results }) => {
+      if (!/以后/.test(said)) return '好。';
+      const step = results ? results.length : 0;
+      if (results) calls.push(results.at(-1));
+      return step === 0 ? [['propose_grant', { project: 'app', type: 'answer', days: 0 }]]
+        : calls.length === 1 ? [['propose_grant', { project: 'app', type: 'answer', days: 0 }]]
+        : calls.length === 2 ? [['propose_grant', { project: 'app', type: 'answer', days: 7 }]] : '出了卡片，你去点。';
+    };
+    lead.say('以后 app 里的问题你直接答');
+    await r.settle(lead);
+    assert.deepEqual(calls.slice(0, 2), ['做了', '没做成：这张卡片已经在等用户点了，不要再出；告诉用户去点就行']);
+    const waiting = asks(lead).filter(item => item.kind === 'grant' && !item.resolved);
+    assert.equal(waiting.length, 1, 'one card waits');
+    assert.deepEqual([waiting[0].grant.days, waiting[0].grant.expires !== ''], [7, true]);
+    assert.equal(offers(lead).length, 2, 'the first, no-term one was replaced');
+    assert.match(waiting[0].asked, /到 \d\d-\d\d 为止/);
+  } finally { await r.close(); }
+});

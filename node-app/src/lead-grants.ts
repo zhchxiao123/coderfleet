@@ -104,6 +104,12 @@ export const scopeName = (project: string): string => project || '所有项目';
 export const cellName = (project: string, type: GrantType): string => scopeName(project) + ' ×「' + GRANT_TYPES[type] + '」';
 
 /** An expiry the user picked, in days from now ('' none); refused when it is not a sensible number. */
+/** A date as the thread says it: month and day on this computer's clock (the Apps show the same), e.g. 12-10. */
+export function monthDay(iso: string): string {
+  const date = new Date(iso);
+  return String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
+}
+
 export function expiresIn(days: unknown, now = Date.now()): string {
   if (days === undefined || days === null || days === '') return '';
   const value = Number(days);
