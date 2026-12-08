@@ -189,4 +189,50 @@ void main() {
     expect(find.byKey(const ValueKey('memorySearch')), findsNothing);
     await teardown(tester);
   });
+
+  testWidgets('它记得的: 拼音 being composed does not filter, nor is it cut short by a redraw; the picked 汉字 does; English and emptying as before', (tester) async {
+    await openLead(tester, prepare: seedMemory);
+    await tester.tap(find.byKey(const ValueKey('leadMore')));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('rulesTab:memory')));
+    await settle(tester);
+    final search = find.byKey(const ValueKey('memorySearch'));
+    await tester.showKeyboard(search);
+    final editable = find.descendant(of: search, matching: find.byType(EditableText));
+    final field = tester.state<EditableTextState>(editable);
+    final judgment = find.text('汇报先说结论，再说过程'), fact = find.text('coderfleet 的测试要先 npm ci');
+    Future<void> type(TextEditingValue value) async {
+      tester.testTextInput.updateEditingValue(value);
+      await tester.pump();
+    }
+
+    for (final text in ['h', 'hui', 'huibao']) {
+      await type(TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length), composing: TextRange(start: 0, end: text.length)));
+      expect(judgment, findsOneWidget, reason: 'not filtered by $text');
+      expect(fact, findsOneWidget);
+      expect(find.text('没有对得上的。'), findsNothing);
+    }
+    // A redraw from outside (领航's state changing) mid-composition keeps the field and what is being composed.
+    tester.element(find.ancestor(of: find.byKey(const ValueKey('rulesSheet')), matching: find.byType(ListenableBuilder)).first).markNeedsBuild();
+    await tester.pump();
+    expect(tester.state<EditableTextState>(editable), same(field));
+    expect(tester.widget<EditableText>(editable).controller.value.composing, const TextRange(start: 0, end: 6));
+
+    await type(const TextEditingValue(text: '汇报', selection: TextSelection.collapsed(offset: 2)));
+    expect(judgment, findsOneWidget);
+    expect(fact, findsNothing);
+    // 汉字 already picked stay a filter while more 拼音 is composed after them.
+    await type(const TextEditingValue(text: '汇报xian', selection: TextSelection.collapsed(offset: 6), composing: TextRange(start: 2, end: 6)));
+    expect(judgment, findsOneWidget);
+    expect(fact, findsNothing);
+
+    await type(const TextEditingValue(text: 'NPM', selection: TextSelection.collapsed(offset: 3)));
+    expect(judgment, findsNothing);
+    expect(fact, findsOneWidget);
+    await type(const TextEditingValue(text: '', selection: TextSelection.collapsed(offset: 0)));
+    expect(judgment, findsOneWidget);
+    expect(fact, findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await teardown(tester);
+  });
 }

@@ -30,7 +30,16 @@ function chrome() {
 const binary = chrome();
 
 /** Runs in the page before the App's scripts: the preload bridge, answering from fixed data and noting every request. */
-function bridge() {
+function bridge(view) {
+  const recent = new Date(Date.now() - 2 * 24 * 3600_000).toISOString();
+  window.leadTick = 0;
+  // 领航 with three memories; leadTick changes the state (as a push from the backend would).
+  const lead = () => ({ etag: 'e' + window.leadTick, tick: window.leadTick, enabled: true, configured: true, waiting: 0, items: [], rules: [], limits: [], mergeLimits: { files: 20, lines: 800 },
+    remembering: [], playbooks: [], tools: [], grantCells: [], memories: [
+      { id: 'm1', kind: 'judgment', project: 'p', text: '不稳定的用例先重跑两次', why: '', source: 'u1', at: recent, uses: 3, lastUsed: recent },
+      { id: 'm2', kind: 'fact', project: '', text: '画图用 mermaid', why: '', source: 'grep', at: recent, checked: recent, uses: 1, lastUsed: '' },
+      { id: 'm3', kind: 'fact', project: '', text: 'PR target branch is main', why: '', source: 'git', at: recent, checked: recent, uses: 0, lastUsed: '' },
+    ] });
   const answers = {
     overview: { initialized: true },
     projects: [{ id: 'p', name: 'demo', chat: true, active: true, accounts: [] }],
@@ -47,6 +56,7 @@ function bridge() {
     window.requests.push(path);
     const route = path.replace(/^\/v1\//, '').split('?')[0];
     if (route === 'search') return { results: [], next: null };
+    if (route === 'lead' || route === 'lead/changes') return lead();
     return route in answers ? answers[route] : [];
   };
   window.coderFleet = new Proxy({
@@ -56,7 +66,7 @@ function bridge() {
     request: async (_id, _method, path) => answer(path),
     call: async (_id, _method, path) => ({ ok: true, data: await answer(path) }),
   }, { get: (target, key) => key in target || key === 'then' ? target[key] : async () => undefined });
-  try { localStorage.setItem('cf.view', JSON.stringify({ name: 'projects' })); } catch { /* storage unavailable */ }
+  try { localStorage.setItem('cf.view', JSON.stringify({ name: view })); } catch { /* storage unavailable */ }
 }
 
 /** A DevTools-protocol session on one page. */
@@ -90,7 +100,8 @@ async function devtools(browserUrl) {
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-test('typing 拼音 in the sidebar search is not cut short by redraws, and searches only for the picked 汉字', { skip: !binary && 'no Chromium found', timeout: 60000 }, async () => {
+/** The App in a headless Chromium on the stand-in backend, opened on `view`; `run` drives it. */
+async function inApp(view, run) {
   const profile = mkdtempSync(join(tmpdir(), 'cf-ime-'));
   const browser = spawn(binary, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   try {
@@ -99,37 +110,86 @@ test('typing 拼音 in the sidebar search is not cut short by redraws, and searc
       browser.stderr.on('data', chunk => { text += chunk; const found = /DevTools listening on (ws:\S+)/.exec(text); if (found) resolve(found[1]); });
       browser.on('exit', code => reject(new Error('Chromium exited ' + code + ': ' + text)));
     });
-    const { page, evaluate, close } = await devtools(browserUrl);
+    const session = await devtools(browserUrl);
     try {
-      await page('Page.enable');
-      await page('Page.addScriptToEvaluateOnNewDocument', { source: `(${bridge})();` });
-      await page('Page.navigate', { url: pathToFileURL(index).href });
-      for (let tries = 0; !(await evaluate(`!!(window.CF?.state?.connected && document.querySelector('#sidebar .search input'))`)); tries++) {
-        assert.ok(tries < 100, 'the App did not connect to the stand-in backend');
-        await pause(100);
-      }
-      await evaluate(`window.field = document.querySelector('#sidebar .search input'); field.focus(); requests.length = 0;`);
-
-      // The input method shows 拼音 while the user types; the App redraws the sidebar meanwhile (a status poll,
-      // a search answer). Long enough between keys for a search to have gone out.
-      await page('Input.imeSetComposition', { text: 'ding', selectionStart: 4, selectionEnd: 4 });
-      await evaluate('CF.app.rerender()');
-      await pause(600);
-      await page('Input.imeSetComposition', { text: 'ding shi', selectionStart: 8, selectionEnd: 8 });
-      await evaluate('CF.app.rerender()');
-      await pause(600);
-      assert.deepEqual(await evaluate(`requests.filter(path => path.includes('search'))`), [], 'no search for the 拼音 while composing');
-      assert.equal(await evaluate(`document.querySelector('#sidebar .search input') === field && document.activeElement === field`), true, 'the same field, still focused');
-
-      // The user picks 定时: it replaces the 拼音, and that is what is searched for.
-      await page('Input.insertText', { text: '定时' });
-      assert.equal(await evaluate('field.value'), '定时');
-      await pause(600);
-      assert.deepEqual(await evaluate(`requests.filter(path => path.includes('search')).map(path => new URLSearchParams(path.split('?')[1]).get('q'))`), ['定时']);
-    } finally { close(); }
+      await session.page('Page.enable');
+      await session.page('Page.addScriptToEvaluateOnNewDocument', { source: `(${bridge})(${JSON.stringify(view)});` });
+      await session.page('Page.navigate', { url: pathToFileURL(index).href });
+      await run(session);
+    } finally { session.close(); }
   } finally {
     browser.kill();
     await new Promise(resolve => browser.once('exit', resolve));
     rmSync(profile, { recursive: true, force: true });
   }
+}
+
+test('typing 拼音 in the sidebar search is not cut short by redraws, and searches only for the picked 汉字', { skip: !binary && 'no Chromium found', timeout: 60000 }, async () => {
+  await inApp('projects', async ({ page, evaluate }) => {
+    for (let tries = 0; !(await evaluate(`!!(window.CF?.state?.connected && document.querySelector('#sidebar .search input'))`)); tries++) {
+      assert.ok(tries < 100, 'the App did not connect to the stand-in backend');
+      await pause(100);
+    }
+    await evaluate(`window.field = document.querySelector('#sidebar .search input'); field.focus(); requests.length = 0;`);
+
+    // The input method shows 拼音 while the user types; the App redraws the sidebar meanwhile (a status poll,
+    // a search answer). Long enough between keys for a search to have gone out.
+    await page('Input.imeSetComposition', { text: 'ding', selectionStart: 4, selectionEnd: 4 });
+    await evaluate('CF.app.rerender()');
+    await pause(600);
+    await page('Input.imeSetComposition', { text: 'ding shi', selectionStart: 8, selectionEnd: 8 });
+    await evaluate('CF.app.rerender()');
+    await pause(600);
+    assert.deepEqual(await evaluate(`requests.filter(path => path.includes('search'))`), [], 'no search for the 拼音 while composing');
+    assert.equal(await evaluate(`document.querySelector('#sidebar .search input') === field && document.activeElement === field`), true, 'the same field, still focused');
+
+    // The user picks 定时: it replaces the 拼音, and that is what is searched for.
+    await page('Input.insertText', { text: '定时' });
+    assert.equal(await evaluate('field.value'), '定时');
+    await pause(600);
+    assert.deepEqual(await evaluate(`requests.filter(path => path.includes('search')).map(path => new URLSearchParams(path.split('?')[1]).get('q'))`), ['定时']);
+  });
+});
+
+test('typing 拼音 in 领航的规矩 · 它记得的 search is not cut short (by its own redraw or a push), and filters only by the picked 汉字', { skip: !binary && 'no Chromium found', timeout: 60000 }, async () => {
+  await inApp('lead', async ({ page, evaluate }) => {
+    const button = text => `[...document.querySelectorAll('button')].find(b => b.textContent.trim().startsWith(${JSON.stringify(text)}))`;
+    for (let tries = 0; !(await evaluate(`!!${button('规矩')}`)); tries++) {
+      assert.ok(tries < 100, 'the 领航 page did not show');
+      await pause(100);
+    }
+    await evaluate(`${button('规矩')}.click()`);
+    await evaluate(`[...document.querySelectorAll('.lead-tabs button')].find(b => b.textContent.includes('它记得的')).click()`);
+    await evaluate(`window.field = document.querySelector('.lead-mem-search'); field.focus();`);
+    const rows = () => evaluate(`document.querySelectorAll('.lead-mem-row').length`);
+    const same = `document.querySelector('.lead-mem-search') === field && document.activeElement === field`;
+    assert.equal(await rows(), 3);
+
+    // 拼音 key by key, and 领航's state changing meanwhile: the same field all along, the list not filtered by the letters.
+    for (const text of ['c', 'ch', 'cho', 'chong']) {
+      await page('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+      if (text === 'cho') { await evaluate('leadTick++; CF.lead.refresh()'); await pause(100); }
+      assert.equal(await evaluate(same), true, 'the same field, still focused, at ' + text);
+      assert.equal(await evaluate('field.value'), text);
+      assert.equal(await rows(), 3, 'not filtered while composing');
+    }
+    // 重 picked: the list follows it (the field may be drawn anew now, focused, with the 汉字 and the caret after it).
+    await page('Input.insertText', { text: '重' });
+    await pause(50);
+    assert.equal(await evaluate(`document.activeElement === document.querySelector('.lead-mem-search') && document.activeElement.value`), '重');
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('.lead-mem-row')].map(row => row.dataset.ref)`), ['m1']);
+
+    // English filters as it is typed; emptying the field shows them all again.
+    await evaluate(`window.field = document.querySelector('.lead-mem-search'); field.select();`);
+    for (const ch of 'main') await page('Input.insertText', { text: ch });
+    await pause(50);
+    assert.equal(await evaluate(`document.querySelector('.lead-mem-search').value`), 'main');
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('.lead-mem-row')].map(row => row.dataset.ref)`), ['m3']);
+    await evaluate(`document.querySelector('.lead-mem-search').select()`);
+    await page('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+    await page('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+    await pause(50);
+    assert.equal(await evaluate(`document.querySelector('.lead-mem-search').value`), '');
+    assert.equal(await rows(), 3);
+  });
 });

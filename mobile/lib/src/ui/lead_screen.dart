@@ -593,7 +593,9 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     if (view.memories.isEmpty) return [faint('还没有记得的。它只记你点了「记住」的做法和它自己查到的事实，只用来给建议，从不当作授权。')];
     final projects = {for (final memory in view.memories) if (memory.project.isNotEmpty) memory.project}.toList()..sort();
     if (_memoryProject != '*' && _memoryProject.isNotEmpty && !projects.contains(_memoryProject)) _memoryProject = '*';
-    final words = _memorySearch.text.trim().toLowerCase();
+    // The 拼音 still being composed is left out: the list follows the picked 汉字, not the letters on the way to them.
+    final typed = _memorySearch.value;
+    final words = (typed.composing.isValid && !typed.composing.isCollapsed ? typed.text.replaceRange(typed.composing.start, typed.composing.end, '') : typed.text).trim().toLowerCase();
     final list = [
       for (final memory in view.memories)
         if ((_memoryProject == '*' || memory.project == _memoryProject) &&

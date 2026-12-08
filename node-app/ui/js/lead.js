@@ -1254,6 +1254,8 @@
   const memoryEdits = new Map();
   /** Draws the open sheet again (null when it is closed). */
   let rulesRedraw = null;
+  /** 拼音 is being composed in 它记得的's search: the sheet is not drawn again from outside until it is picked (compositionend draws it then). */
+  let memoryComposing = false;
   const day = iso => { const date = new Date(iso || ''); return Number.isNaN(date.getTime()) ? '' : (date.getMonth() + 1) + '-' + String(date.getDate()).padStart(2, '0'); };
   /** The view says which facts are old enough to be checked again (lead-memory.ts `stale`). */
   const stale = memory => memory.stale === true;
@@ -1279,7 +1281,7 @@
     };
     rulesRedraw?.close?.();
     sheet = CF.sheet({ title: '领航的规矩', wide: true, onClose: () => { if (rulesRedraw?.body === body) rulesRedraw = null; } }, () => body);
-    rulesRedraw = { body, draw: () => keepFocus(draw), close: () => sheet?.close() };
+    rulesRedraw = { body, draw: () => { if (!memoryComposing) keepFocus(draw); }, close: () => sheet?.close() };
     draw();
   }
 
@@ -1366,7 +1368,13 @@
     const list = all.filter(memory => (memoryFilter.project === 'all' || memory.project === memoryFilter.project) && (!query || (memory.text + ' ' + memory.why).includes(query)));
     return [
       h('div.lead-mem-filter',
-        h('input.lead-mem-search', { type: 'search', placeholder: '搜它记得的', value: memoryFilter.q, dataset: { keep: 'memory-search' }, on: { input: event => { memoryFilter.q = event.target.value; keepFocus(draw); } } }),
+        h('input.lead-mem-search', { type: 'search', placeholder: '搜它记得的', value: memoryFilter.q, dataset: { keep: 'memory-search' }, on: {
+          // While 拼音 is being composed nothing is drawn (a new field would cut the composition short): the list follows the picked 汉字.
+          compositionstart: () => { memoryComposing = true; },
+          input: event => { memoryFilter.q = event.target.value; if (!event.isComposing) keepFocus(draw); },
+          compositionend: event => { memoryComposing = false; memoryFilter.q = event.target.value; keepFocus(draw); },
+          blur: () => { memoryComposing = false; },
+        } }),
         ['all', '', ...projects].map(id => h('button.lead-pill' + (memoryFilter.project === id ? '.on' : ''), { on: { click: () => { memoryFilter.project = id; draw(); } } }, id === 'all' ? '全部' : projectName(id)))),
       list.length ? h('ul.lead-mem', list.map(memory => memoryRow(memory, draw))) : h('p.lead-mem-empty', '没有对得上的。'),
     ];
