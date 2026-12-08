@@ -1198,7 +1198,6 @@ img.qr { width: 240px; height: 240px; image-rendering: pixelated; border-radius:
 /* 领航's row when it does not fit: the explaining words give way first, then the day's count; what can be pressed keeps its size. */
 .topbar.lead-bar > * { flex-shrink: 0; }
 .topbar.lead-bar > .spacer { flex-shrink: 1; min-width: 0; }
-.topbar.lead-bar > .meta { flex-shrink: 1000; min-width: 0; overflow: hidden; }
 .topbar.lead-bar > .lead-ledger { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .app.sidebar-hidden .winbar .topbar { padding-left: 8px; }
 .winbar .icon-btn { width: 30px; height: 28px; color: var(--text-2); -webkit-app-region: no-drag; }

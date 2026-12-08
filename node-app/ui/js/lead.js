@@ -912,7 +912,11 @@
       const body = parts.drawer.querySelector?.('.db');
       // Opened from 在跑: it starts there; redrawn, it stays where it was.
       if (body && wasOverview) body.scrollTop = scrolled;
-      else if (drawer === 'run') parts.drawer.querySelector?.('.lead-ov-run')?.scrollIntoView?.({ block: 'start' });
+      // Only the drawer's own body scrolls: scrollIntoView would also scroll the page under the drawer sliding in, a jolt to the left.
+      else if (drawer === 'run') {
+        const run = body?.querySelector?.('.lead-ov-run');
+        if (body && run?.getBoundingClientRect) body.scrollTop += run.getBoundingClientRect().top - body.getBoundingClientRect().top;
+      }
       return;
     }
     if (drawerMode === 'ledger') {
@@ -1614,7 +1618,6 @@
   function renderBar() {
     const state = view();
     if (!state) return;
-    const followed = (state.watching ?? []).length + (state.rest ?? 0);
     const toggle = h('button.switch' + (state.enabled ? '.on' : ''), { role: 'switch', 'aria-checked': String(state.enabled),
       title: state.enabled ? '停下：之后的批准和问题都直接找你' : '开始替你跟对话', disabled: !state.configured || null,
       on: { click: () => CF.busy(toggle, async () => {
@@ -1629,8 +1632,6 @@
     const running = (state.watching ?? []).filter(item => item.status === 'running').length;
     CF.app.setBar(h('div.topbar.lead-bar',
       h('div.title', '领航'),
-      h('div.meta', state.enabled ? '在替你跟 ' + followed + ' 个对话' : '还没开始',
-        h('span.lead-pill', '只做决定，不干活')),
       h('div.spacer'),
       // 等你 · 在跑: two words, no button shape; only 等你's dot and number are amber. Each opens the drawer at its part.
       h('span.lead-segs',
