@@ -116,7 +116,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('open 记住？ rows are on top of 等你 in the 等你 · 在跑 sheet, answered there as in the thread', (tester) async {
+  testWidgets('open 记住？ rows are on top of 等你 in the 等你 / 在跑 sheet, answered there as in the thread', (tester) async {
     final (backend, _) = await openLead(tester, prepare: (backend, named) => backend.leadItems.add(rememberRow('m1')));
     await tester.tap(find.byKey(const ValueKey('leadWait')));
     await settle(tester);

@@ -102,7 +102,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('an open 存成打法？ row is in the 等你 · 在跑 sheet too', (tester) async {
+  testWidgets('an open 存成打法？ row is in the 等你 / 在跑 sheet too', (tester) async {
     final (backend, _) = await openLead(tester, prepare: (backend, named) => backend.leadItems.add(playbookRow('p1')));
     await tester.tap(find.byKey(const ValueKey('leadWait')));
     await settle(tester);

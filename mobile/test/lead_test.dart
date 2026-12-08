@@ -39,19 +39,19 @@ List<Map<String, dynamic>> posts(FakeBackend backend, String path) =>
 
 final waitEntry = find.byKey(const ValueKey('leadWait'));
 
-/// [what] in 等你 · 在跑's sheet (the page under it is laid out too).
+/// [what] in 等你's or 在跑's sheet (the page under it is laid out too).
 Finder inSheet(Finder what) => find.descendant(of: find.byKey(const ValueKey('overview')), matching: what);
 
-/// The title of a followed conversation's row in 等你 · 在跑's sheet.
+/// The title of a followed conversation's row in 等你's or 在跑's sheet.
 Finder watchTitle(String name) => inSheet(find.byWidgetPredicate((widget) => widget is Text && widget.key == const ValueKey('watch-title') && widget.data == name));
 
 /// The widgets whose key starts with [prefix].
 Finder keyed(String prefix) => find.byWidgetPredicate((widget) => widget.key is ValueKey<String> && (widget.key! as ValueKey<String>).value.startsWith(prefix));
 
-/// Each thing that waits in 等你 · 在跑's sheet has 其他回法, which opens it whole.
+/// Each thing that waits in 等你's sheet has 其他回法, which opens it whole.
 final otherAnswers = keyed('other:');
 
-/// 等你's cards whole: 等你 in the bar opens 等你 · 在跑's sheet, and the first thing there that waits opens whole with 其他回法
+/// 等你's cards whole: 等你 in the bar opens its sheet, and the first thing there that waits opens whole with 其他回法
 /// (the others a line each under it), as 等你 did before it had a sheet of its own.
 Future<void> openWaiting(WidgetTester tester, [Finder? entry]) async {
   await tester.tap(entry ?? waitEntry);
@@ -94,17 +94,30 @@ void main() {
     // What is followed is not on the page.
     expect(find.text('正在跟的对话'), findsNothing);
     expect(find.text('失败了'), findsNothing);
-    // 在跑 opens the sheet: 等你 (the cards, one tap each, and the one that failed), then 在跑 with 停下.
+    // Each word opens a sheet of its own part only. 在跑: the running ones with 停下, nothing that waits.
     await tester.tap(find.byKey(const ValueKey('leadRunning')));
     await settle(tester);
     expect(find.byKey(const ValueKey('overview')), findsOneWidget);
-    expect(otherAnswers, findsNWidgets(4));
+    expect(find.byKey(const ValueKey('runHead')), findsOneWidget);
+    expect(find.byKey(const ValueKey('waitHead')), findsNothing);
+    expect(otherAnswers, findsNothing);
     expect(keyed('run:'), findsOneWidget);
     expect(find.descendant(of: keyed('run:'), matching: find.text('修登录页')), findsOneWidget);
     expect(find.textContaining('不算在跑'), findsOneWidget);
     // No line about nothing running, no account on a row.
     expect(find.textContaining('有动静我会接'), findsNothing);
     expect(find.textContaining('claude-1', findRichText: true), findsNothing);
+    await tester.tapAt(const Offset(500, 20));
+    await settle(tester);
+    expect(find.byType(BottomSheet), findsNothing);
+    // 等你: the cards, one tap each, and the one that failed; nothing running.
+    await tester.tap(waitEntry);
+    await settle(tester);
+    expect(find.byKey(const ValueKey('waitHead')), findsOneWidget);
+    expect(find.byKey(const ValueKey('runHead')), findsNothing);
+    expect(otherAnswers, findsNWidgets(4));
+    expect(keyed('run:'), findsNothing);
+    expect(find.textContaining('不算在跑'), findsNothing);
     await tester.tapAt(const Offset(500, 20));
     await settle(tester);
     expect(find.byType(BottomSheet), findsNothing);
@@ -747,6 +760,14 @@ void main() {
     await settle(tester);
     expect(find.text('领航的规矩'), findsOneWidget);
     expect(find.textContaining('删除、推送这类要紧的操作一律问你', findRichText: true), findsOneWidget);
+    // One size whichever tab is open, short or long.
+    final sheet = find.byKey(const ValueKey('rulesSheet'));
+    final height = tester.getSize(sheet).height;
+    for (final tab in ['memory', 'playbooks', 'tools', 'grants']) {
+      await tester.tap(find.byKey(ValueKey('rulesTab:$tab')));
+      await settle(tester);
+      expect(tester.getSize(sheet).height, height, reason: tab);
+    }
     feed.dispose();
     await teardown(tester);
   });
@@ -958,16 +979,20 @@ void main() {
       expect(state('端口读环境变量'), '等你');
       expect(inRow('端口读环境变量', find.widgetWithText(OutlinedButton, '我知道了')), findsOneWidget);
       expect(metaOf(tester, '端口读环境变量'), matches(RegExp(r'^要你批一个操作 · [^·]+$')));
-      // Stopping: the word says so; neither 停下 nor a greyed second button; with nothing else to say there is no faint line.
-      expect(state('修登录页'), '正在停下');
-      expect(inRow('修登录页', find.byType(OutlinedButton)), findsNothing);
-      expect(inRow('修登录页', find.byKey(const ValueKey('watch-meta'))), findsNothing);
       // Failed: its word and its time.
       expect(state('补文档'), '失败了');
       expect(inRow('补文档', find.byType(OutlinedButton)), findsNothing);
       expect(inRow('补文档', find.byKey(const ValueKey('watch-meta'))), findsOneWidget);
       // A short title stays one line high.
       expect(tester.getRect(inRow('补文档', find.byKey(const ValueKey('watch-title')))).height, closeTo(20, 1));
+      // Stopping, under 在跑 (its own sheet): the word says so; neither 停下 nor a greyed second button; with nothing else to say there is no faint line.
+      await tester.tapAt(const Offset(300, 20));
+      await settle(tester);
+      await tester.tap(find.byKey(const ValueKey('leadRunning')));
+      await settle(tester);
+      expect(state('修登录页'), '正在停下');
+      expect(inRow('修登录页', find.byType(OutlinedButton)), findsNothing);
+      expect(inRow('修登录页', find.byKey(const ValueKey('watch-meta'))), findsNothing);
       await teardown(tester);
     });
 
@@ -2150,7 +2175,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('等你 · 在跑\'s sheet: one tap answers (批准, 按建议办) and the sheet stays; 已收起 is one line; a project chip narrows both parts; 其他回法 opens the card whole, 我知道了 apart under a dashed line', (tester) async {
+  testWidgets('等你\'s sheet: one tap answers (批准, 按建议办) and the sheet stays; 已收起 is one line; a project chip narrows it; 其他回法 opens the card whole, 我知道了 apart under a dashed line', (tester) async {
     final (backend, named) = await openLead(tester, prepare: (backend, named) {
       // The question on 端口读环境变量 was waved off with 我知道了; the job on 修登录页 can be.
       backend.leadItems.firstWhere((item) => item['id'] == 'a2')['dismissed'] = true;
@@ -2178,16 +2203,14 @@ void main() {
     expect(posts(backend, 'lead/asks/a1').single['body'], {'answer': '批准'});
     expect(otherAnswers, findsOneWidget);
 
-    // A project chip narrows 等你 and 在跑 together.
-    expect(keyed('run:'), findsOneWidget);
+    // A project chip narrows what 等你 shows (nothing running is here: that is 在跑's own sheet).
+    expect(keyed('run:'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('only:coderfleet')));
     await settle(tester);
     expect(otherAnswers, findsNothing);
-    expect(keyed('run:'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('only:reminis-app')));
     await settle(tester);
     expect(otherAnswers, findsOneWidget);
-    expect(keyed('run:'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('only:')));
     await settle(tester);
 

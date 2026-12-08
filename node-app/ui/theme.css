@@ -1539,6 +1539,8 @@ input[type=time], input[type=number] {
 .lead-drawer .tags .x { margin-left: auto; flex: none; }
 .lead-drawer .tags .lead-ref { min-width: 0; }
 .lead-drawer-title { font-size: 14px; font-weight: 650; color: var(--text); }
+.lead-drawer-title b { font-weight: 650; color: var(--text-3); }
+.lead-drawer-title b.amber { color: var(--amber); }
 .lead-drawer-queue { display: grid; gap: 3px; max-height: 150px; overflow-y: auto; }
 .lead-dq-row { display: flex; align-items: center; gap: 7px; min-width: 0; width: 100%; border: 0; background: none; text-align: left; padding: 6px 9px; border-radius: 9px; font-size: 12.5px; color: var(--text-2); }
 .lead-dq-row:hover { background: var(--hover); color: var(--text); }
@@ -1549,8 +1551,9 @@ input[type=time], input[type=number] {
 .lead-dq-row .when, .lead-panel-card .head .when { flex: none; font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
 .lead-drawer .headline { font-size: 15px; font-weight: 600; line-height: 1.6; overflow-wrap: anywhere; }
 .lead-drawer .headline .assistant { font-size: 14.5px; font-weight: 400; margin-top: 4px; }
-.lead-drawer .db { overflow-y: auto; padding: 14px 18px; display: grid; gap: 16px; align-content: start; }
-.lead-drawer .db.pending-db { padding: 12px 14px; grid-template-columns: minmax(0, 1fr); overflow-x: hidden; }
+/* One column no wider than the drawer: a long unbreakable line inside must not widen it and make it scroll sideways. */
+.lead-drawer .db { overflow-y: auto; overflow-x: hidden; padding: 14px 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; }
+.lead-drawer .db.pending-db { padding: 12px 14px; }
 .lead-drawer section h4 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--text-3); }
 .lead-drawer section p { margin: 0; font-size: 13.5px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .lead-drawer .quote { padding: 4px 12px; border-left: 2px solid var(--line-strong); color: var(--text-2); font-size: 13px; line-height: 1.65; max-height: 320px; overflow: auto; }
@@ -1750,7 +1753,9 @@ button.lead-basis-chip:hover { background: var(--hover); color: var(--text); }
 .lead-field input, .lead-field select { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); }
 .lead-ov-remember .lead-remember { margin: 0 0 8px; max-width: none; }
 /* The 规矩 sheet: 授权 and 它记得的 */
-.lead-rules-sheet { min-height: 50vh; }
+/* 领航的规矩: one size whichever tab is open (授权 long, 它记得的 maybe empty); the scrollbar's room is kept, so the tabs do not narrow when it shows. */
+dialog.sheet:has(.lead-rules-sheet) { height: min(900px, calc(100vh - 80px)); }
+dialog.sheet:has(.lead-rules-sheet) .sheet-body { flex: 1; min-height: 0; scrollbar-gutter: stable; }
 .lead-tabs { display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--fill); margin-bottom: 12px; }
 .lead-tabs button { flex: 1; border: 0; background: none; font-size: 13.5px; padding: 6px 0; border-radius: 7px; color: var(--text-2); }
 .lead-tabs button.on { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-card); }

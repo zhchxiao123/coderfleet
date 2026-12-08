@@ -231,16 +231,22 @@ test('停下 is on the followed conversations whose turn is going on: it cancels
   CF.app = { refreshConversations: async () => calls.push(['refresh conversations']) };
   CF.lead.refresh = async () => calls.push(['refresh lead']);
   const row = (id, status, extra = {}) => ({ id, name: id, projectId: 'app', account: 'claude-a', status, note: status, at: status === 'running' ? '' : '2026-11-28T10:00:00.000Z', ...extra });
-  const panel = CF.lead.overview({ enabled: true, waiting: 1, rest: 0, items: [], watching: [
-    row('waits', 'waiting'), row('runs', 'running', { turn: 't1' }), row('failed', 'failed', { reminder: 'k' }), row('quiet', 'running') ] });
-  const rowOf = name => panel.all('item').find(item => item.one('name').textContent === name).parent;
+  const state = { enabled: true, waiting: 1, rest: 0, items: [], watching: [
+    row('waits', 'waiting'), row('runs', 'running', { turn: 't1' }), row('failed', 'failed', { reminder: 'k' }), row('quiet', 'running') ] };
+  // Each word's drawer has its own part only.
+  const wait = CF.lead.overview(state, 'wait');
+  const run = CF.lead.overview(state, 'run');
+  const rowOf = name => [...wait.all('item'), ...run.all('item')].find(item => item.one('name').textContent === name).parent;
   // 等你 has the one waiting and the one that failed; 在跑 the two running ones.
-  assert.deepEqual(panel.one('lead-ov-wait').all('name').map(name => name.textContent), ['waits', 'failed']);
-  assert.deepEqual(panel.one('lead-ov-run').all('name').map(name => name.textContent), ['runs', 'quiet']);
-  assert.equal(panel.one('lead-ov-wait').one('count-head').textContent, '等你 1');
-  assert.equal(panel.one('lead-ov-run').one('count-head').textContent, '在跑 2');
+  assert.deepEqual(wait.all('name').map(name => name.textContent), ['waits', 'failed']);
+  assert.deepEqual(run.all('name').map(name => name.textContent), ['runs', 'quiet']);
+  assert.equal(wait.all('lead-ov-run').length, 0);
+  assert.equal(run.all('lead-ov-wait').length, 0);
+  assert.equal(wait.dataset.count, '1');
+  assert.equal(run.dataset.count, '2');
   // Only the running row with a turn has 停下; every row has 只看它; only failed reminder has 我知道了.
-  assert.deepEqual(panel.all('lead-stop').map(button => button.textContent), ['停下']);
+  assert.deepEqual(run.all('lead-stop').map(button => button.textContent), ['停下']);
+  assert.equal(wait.all('lead-stop').length, 0);
   assert.equal(rowOf('runs').one('lead-stop').textContent, '停下');
   assert.equal(rowOf('waits').all('lead-stop').length, 0);
   assert.equal(rowOf('waits').one('lead-only-btn').textContent, '只看它');
@@ -250,7 +256,7 @@ test('停下 is on the followed conversations whose turn is going on: it cancels
   await settle();
   assert.deepEqual(calls, [['POST', 'turns/t1/cancel', undefined], ['refresh conversations'], ['refresh lead']]);
   // Asked already: it says so and is not pressed again.
-  const stopping = CF.lead.overview({ enabled: true, waiting: 0, rest: 0, items: [], watching: [row('runs', 'running', { turn: 't1', stopping: true, note: '正在停下' })] }).one('lead-stop');
+  const stopping = CF.lead.overview({ enabled: true, waiting: 0, rest: 0, items: [], watching: [row('runs', 'running', { turn: 't1', stopping: true, note: '正在停下' })] }, 'run').one('lead-stop');
   assert.equal(stopping.textContent, '正在停下…');
   assert.equal(stopping.attributes.disabled, 'true');
 });
@@ -830,7 +836,7 @@ const waitingPage = items => {
   const visit = () => {
     const shown = made.visit();
     const drawer = shown.container.one('lead-drawer');
-    // 等你's cards whole: 等你 in the bar opens 等你 · 在跑, and 其他回法 on the first that waits opens it whole (the others in its queue).
+    // 等你's cards whole: 等你 in the bar opens 等你 / 在跑, and 其他回法 on the first that waits opens it whole (the others in its queue).
     const openWaiting = () => { bar.one('lead-wait').click(); drawer.all('lead-other')[0]?.click(); };
     return { ...shown, drawer, openWaiting, wait: () => bar.one('lead-wait'), running: () => bar.one('lead-running'), ledger: () => bar.one('lead-ledger'), composer: shown.container.one('composer'), replying: shown.container.one('lead-replying'),
       queueRows: () => drawer.all('lead-dq-row'),
@@ -895,7 +901,7 @@ test('等你 N is the conversations waiting for the user, the sidebar\'s count: 
   assert.equal(bare.wait().textContent, '等你 2');
   bare.openWaiting();
   assert.equal(bare.drawer.dataset.mode, 'overview');
-  assert.equal(bare.drawer.one('lead-ov-wait').one('count-head').textContent, '等你 2');
+  assert.equal(bare.drawer.one('lead-drawer-title').textContent, '等你 2');
   assert.equal(bare.drawer.all('lead-waiting-row').length, 2);
   assert.equal(bare.drawer.all('lead-panel-empty').length, 0);
 });
@@ -1485,7 +1491,7 @@ test('v2: single-conversation filter (只看它) narrows the thread within the s
   assert.equal(shown.drawer.hidden, false);
   assert.equal(shown.drawer.dataset.mode, 'pending');
   shown.container.one('lead-mask').click();
-  // 只看它 is on the followed rows in 等你 · 在跑 (对话甲 waits with its card, so only 对话乙's row is there, under 在跑); it closes the drawer.
+  // 只看它 is on the followed rows in 等你 / 在跑 (对话甲 waits with its card, so only 对话乙's row is there, under 在跑); it closes the drawer.
   assert.equal(shown.container.all('lead-only-btn').length, 0, 'nothing followed is on the page');
   shown.running().click();
   const onlyButtons = shown.drawer.all('lead-only-btn');
@@ -1532,37 +1538,37 @@ test('v2: picking options in the pending drawer preserves scroll position instea
   assert.equal(drawer.querySelector('.lead-drawer-queue').scrollTop, 42);
 });
 
-test('等你 · 在跑 drawer: 在跑 opens at its part by scrolling only the drawer (never scrollIntoView, which moves the page under it); switching words goes to the part, a redraw keeps the place', () => {
+test('等你 and 在跑 each open a drawer of their own part only, titled with its count; switching words starts the other on top, a redraw keeps the place, nothing scrolls the page under it', () => {
   const { CF, state, visit } = waitingPage([{ ...approval }]);
   state.watching = [{ id: 'c-run', name: '修登录页', projectId: 'app', account: 'a', status: 'running', note: '', at: '', turn: 't9' }];
   const shown = visit();
   const proto = Object.getPrototypeOf(shown.drawer);
-  const had = Object.getOwnPropertyDescriptor(proto, 'getBoundingClientRect');
-  // The drawer's body at 100, 在跑 400 below it as laid out (less what the body has scrolled already).
-  proto.getBoundingClientRect = function () {
-    if (this.classList.contains('db')) return { top: 100, left: 0 };
-    if (this.classList.contains('lead-ov-run')) return { top: 500 - (this.parent?.parent?.scrollTop ?? 0), left: 0 };
-    return { top: 0, left: 0 };
-  };
   proto.scrollIntoView = () => { throw new Error('scrollIntoView moves the page under the drawer'); };
   try {
     const body = () => shown.drawer.querySelector('.db');
     shown.running().click();
     assert.equal(shown.drawer.dataset.mode, 'overview');
-    assert.equal(body().scrollTop, 400);
+    assert.equal(shown.drawer.one('lead-drawer-title').textContent, '在跑 1');
+    assert.equal(shown.drawer.all('lead-ov-run').length, 1);
+    assert.equal(shown.drawer.all('lead-ov-wait').length, 0);
+    assert.equal(shown.drawer.all('lead-quick').length, 0);
+    assert.equal(body().scrollTop, 0);
     // Redrawn at the same part (a refresh): where the user scrolled stays.
     body().scrollTop = 120;
     CF.lead.sync?.();
     assert.equal(body().scrollTop, 120);
-    // 等你 with the drawer open: back to the top; then 在跑 again: to 在跑.
+    // 等你 with the drawer open: its own part, on top.
     shown.wait().click();
     assert.equal(shown.drawer.hidden, false);
+    assert.equal(shown.drawer.one('lead-drawer-title').textContent, '等你 1');
+    assert.equal(shown.drawer.all('lead-ov-wait').length, 1);
+    assert.equal(shown.drawer.all('lead-ov-run').length, 0);
     assert.equal(body().scrollTop, 0);
-    shown.running().click();
-    assert.equal(body().scrollTop, 400);
+    // The same word again closes it.
+    shown.wait().click();
+    assert.equal(shown.drawer.hidden, true);
   } finally {
     delete proto.scrollIntoView;
-    if (had) Object.defineProperty(proto, 'getBoundingClientRect', had); else delete proto.getBoundingClientRect;
   }
 });
 
@@ -1836,30 +1842,37 @@ test('a run that opens a conversation, stops another and then replies: the stop 
   assert.deepEqual(order(), ['card', 'stop', 'words:派出去了，旧对话也停了。']);
 });
 
-test('the rows of 等你 · 在跑 say only what helps: title, mark, time, buttons and what waits; no account, no second 在跑, no count of the rest', () => {
+test('the rows of 等你 and 在跑 say only what helps: title, mark, time, buttons and what waits; no account, no second 在跑, no count of the rest', () => {
   const { CF } = loadThread();
   // As the backend sends them: a running row's note is only what 领航 did there ('' when nothing), the account still comes along.
-  const panel = CF.lead.overview({ enabled: true, waiting: 1, rest: 1082, items: [], watching: [
+  const state = { enabled: true, waiting: 1, rest: 1082, items: [], watching: [
     { id: 'c1', name: 'CoderFleet 定时功能会话接入排查', projectId: 'ai-workspace', account: 'zhch-proton', status: 'running', note: '', at: '', turn: 't1' },
     { id: 'c2', name: '修登录页', projectId: 'xiaoos', account: 'zhch-proton', status: 'running', note: '我批了它要做的操作', at: '', turn: 't2' },
-    { id: 'c3', name: '只读调研', projectId: 'dsh', account: 'zhch-proton', status: 'waiting', note: '等你 · 要你批一个操作', at: base.at }] });
-  const text = panel.textContent;
+    { id: 'c3', name: '只读调研', projectId: 'dsh', account: 'zhch-proton', status: 'waiting', note: '等你 · 要你批一个操作', at: base.at }] };
+  const wait = CF.lead.overview(state, 'wait');
+  const run = CF.lead.overview(state, 'run');
+  const text = wait.textContent + run.textContent;
   assert.doesNotMatch(text, /zhch-proton/, 'no account on any row');
   assert.doesNotMatch(text, /其余|停着|有动静我会接/, 'no line about the rest');
   assert.doesNotMatch(text, /你在聊|没回我再接/);
-  assert.equal(panel.all('account').length, 0);
-  // 等你 first (what waits), then 在跑.
-  assert.deepEqual(panel.all('state').map(item => item.textContent), ['等你 · 要你批一个操作', '', '我批了它要做的操作']);
-  assert.equal(panel.all('spinner').length, 2, 'running says itself with the mark');
-  assert.deepEqual(panel.all('count-head').map(item => item.textContent), ['等你 1', '在跑 2']);
-  assert.deepEqual(panel.all('lead-filter').map(item => item.textContent), ['全部', 'ai-workspace', 'dsh', 'xiaoos']);
-  assert.deepEqual(panel.all('lead-stop').map(item => item.textContent), ['停下', '停下']);
-  assert.equal(panel.all('lead-only-btn').length, 3);
-  assert.equal(panel.one('lead-ov-wait').one('when').textContent, '刚刚');
-  // Nothing to show: it says so once.
-  const empty = CF.lead.overview({ enabled: true, waiting: 0, rest: 1082, items: [], watching: [] });
-  assert.equal(empty.one('lead-ov-wait').one('sub').textContent, '没有等你的事了。');
-  assert.equal(empty.one('rest').textContent, '现在没有在跑的对话，有动静我会接。');
+  assert.equal(wait.all('account').length + run.all('account').length, 0);
+  // 等你: what waits; 在跑: what runs, each in its own drawer.
+  assert.deepEqual(wait.all('state').map(item => item.textContent), ['等你 · 要你批一个操作']);
+  assert.deepEqual(run.all('state').map(item => item.textContent), ['', '我批了它要做的操作']);
+  assert.equal(run.all('spinner').length, 2, 'running says itself with the mark');
+  assert.equal(wait.all('spinner').length, 0);
+  assert.deepEqual([wait.dataset.count, run.dataset.count], ['1', '2']);
+  // The chips are the projects of the part shown, and only when there is more than one.
+  assert.deepEqual(wait.all('lead-filter').map(item => item.textContent), []);
+  assert.deepEqual(run.all('lead-filter').map(item => item.textContent), ['全部', 'ai-workspace', 'xiaoos']);
+  assert.deepEqual(run.all('lead-stop').map(item => item.textContent), ['停下', '停下']);
+  assert.equal(wait.all('lead-only-btn').length + run.all('lead-only-btn').length, 3);
+  assert.equal(wait.one('lead-ov-wait').one('when').textContent, '刚刚');
+  // Nothing to show: each says so once.
+  const empty = { enabled: true, waiting: 0, rest: 1082, items: [], watching: [] };
+  assert.equal(CF.lead.overview(empty, 'wait').one('lead-ov-wait').one('sub').textContent, '没有等你的事了。');
+  assert.equal(CF.lead.overview(empty, 'run').one('rest').textContent, '现在没有在跑的对话，有动静我会接。');
+  assert.equal(CF.lead.overview(empty, 'wait').all('rest').length, 0);
 });
 
 test('what 领航 settled alone: an offer it left with 还是要做, a reply taken back with 改口 in the box below', async () => {
@@ -1971,27 +1984,27 @@ test('a job\'s card shows what the reviewer wrote under 复审意见, open, apar
   assert.equal(mount(h('div', CF.lead.waitingCard({ ...job, id: 'j2', review: undefined }))).all('lead-review').length, 0);
 });
 
-test('等你 · 在跑: the bar\'s two words open the drawer at their part; a card answers with one click and the drawer stays; 其他回法 opens it whole with 我知道了 apart; 已收起 is one line; a project chip narrows both parts', async () => {
+test('等你\'s drawer: a card answers with one click and the drawer stays; 其他回法 opens it whole with 我知道了 apart; 已收起 is one line; a project chip narrows it', async () => {
   const docs = { ...base, id: 'd1', type: 'ask', kind: 'finished', conversationId: 'c-docs', conversation: '补文档', projectId: 'web', asked: '写到 README 还是 docs/？', why: '', lean: '我倾向 docs/', options: ['我去看'], free: true, resolved: null };
   const { state, sent, visit } = waitingPage([{ ...approval, reminder: 'kp' }, docs, { ...failed, dismissed: true }]);
   state.watching = [{ id: 'c-run', name: '修登录页', projectId: 'app', account: 'a', status: 'running', note: '', at: '', turn: 't9' }];
   const shown = visit();
   assert.equal(shown.wait().textContent, '等你 2');
   assert.equal(shown.running().textContent, '在跑 1');
-  shown.running().click();
+  shown.wait().click();
   assert.equal(shown.drawer.dataset.mode, 'overview');
   const quick = () => shown.drawer.all('lead-quick');
   assert.deepEqual(quick().map(card => card.dataset.ask), ['p1', 'd1']);
   // Nothing here waves a card off; what was waved off is one line.
   assert.equal(shown.drawer.all('known').length, 0);
   assert.equal(shown.drawer.one('lead-shelved').textContent, '已收起 1 件，还没处理 · 点开还能回它 ›');
-  // A project chip narrows 等你 and 在跑 together.
+  // A project chip narrows what 等你 shows; nothing running is here (that is 在跑's drawer).
+  assert.equal(shown.drawer.all('lead-ov-run').length, 0);
   const chip = name => shown.drawer.all('lead-filter').find(item => item.textContent === name);
   chip('web').click();
   assert.deepEqual(quick().map(card => card.dataset.ask), ['d1']);
-  assert.equal(shown.drawer.one('lead-ov-run').all('lead-watch-row').length, 0);
   chip('全部').click();
-  assert.equal(shown.drawer.one('lead-ov-run').all('lead-watch-row').length, 1);
+  assert.deepEqual(quick().map(card => card.dataset.ask), ['p1', 'd1']);
   // 按建议办 sends 领航's view; the drawer stays for what is left.
   quick()[1].all('btn').find(button => button.textContent === '按建议办').click();
   await settle();
@@ -2029,7 +2042,7 @@ const memoryPage = () => {
   return { ...made, sheets };
 };
 
-test('依据: a line says what it went by, one chip each (授权 / 判断 / 事实); one deleted since is struck and opens nothing; 等你 · 在跑 shows the first and +N', () => {
+test('依据: a line says what it went by, one chip each (授权 / 判断 / 事实); one deleted since is struck and opens nothing; 等你 / 在跑 shows the first and +N', () => {
   const { CF, calls, sheets } = memoryPage();
   const basis = [{ kind: 'rule', ref: 'r1', text: '跑测试可以直接批' }, { kind: 'judgment', ref: 'm1', text: '不稳定的用例先重跑两次' }, { kind: 'fact', ref: 'gone1', text: '旧的分支', gone: true }];
   const page = mount(h('div', CF.lead.thread([{ ...did('d1', 'stop'), basis }, { id: 'l1', type: 'lead', text: '好的', at: base.at, basis: basis.slice(1, 2) }])));
@@ -2048,7 +2061,7 @@ test('依据: a line says what it went by, one chip each (授权 / 判断 / 事�
   assert.ok(sheets[1].body.one('lead-rules').children[0].classList.contains('focus'));
   assert.equal(row.children[3].tag, 'span');
   assert.deepEqual(calls, []);
-  // In 等你 · 在跑: the first one and +N, which shows them all.
+  // In 等你 / 在跑: the first one and +N, which shows them all.
   const ask = { ...approval, id: 'q1', basis: basis.slice(0, 2) };
   const drawn = mount(h('div', CF.lead.overview({ items: [ask], watching: [], waitingList: [] })));
   const compact = drawn.one('lead-quick').one('lead-basis');
@@ -2096,7 +2109,7 @@ test('记住？ rows: keep it as offered or rewritten for the project picked, or
   assert.ok(saved.classList.contains('done'));
   assert.equal(saved.textContent, '记住了：不稳定的用例先重跑两次app看看');
   assert.equal(mount(h('div', CF.lead.thread([{ ...offer, done: 'skipped' }]))).one('lead-remember').textContent, '没记：这类用例直接跳过');
-  // Open ones are on top of 等你 in 等你 · 在跑.
+  // Open ones are on top of 等你 in 等你 / 在跑.
   const drawn = mount(h('div', CF.lead.overview({ items: [], watching: [], waitingList: [], remembering: [offer] })));
   assert.match(drawn.one('lead-ov-remember').textContent, /记住？.*这类用例直接跳过/);
 });
@@ -2270,14 +2283,14 @@ test('授权格子: the days typed in an open cell survive the list being drawn 
   assert.equal(again.focused, true);
 });
 
-test('授权 cards: their own answers as buttons, no 按建议办 or 打字回它; each posts {answer}; 等你 · 在跑 shows only 看看, which goes to the card in the thread', async () => {
+test('授权 cards: their own answers as buttons, no 按建议办 or 打字回它; each posts {answer}; 等你 / 在跑 shows only 看看, which goes to the card in the thread', async () => {
   const asked = { ...grantCard, id: 'gq2', options: ['授权', '取消'], grant: { project: 'app', type: 'skip', expires: '', offer: 'asked' }, title: '以后 app 里的提议我直接不做？', asked: '你说：app 里的提议都先别做' };
   const { visit, sent, CF } = grantPage([grantCard, asked]);
   const shown = visit();
   // In the thread, one line each, saying what it waits for.
   const row = shown.container.one('transcript-inner').children.find(node => node.dataset?.ask === 'gq1');
   assert.match(row.textContent, /要不要让我直接回答它的问题（app）⚑ 要不要授权/);
-  // 等你 · 在跑: only 看看 ›.
+  // 等你 / 在跑: only 看看 ›.
   shown.wait().click();
   const quick = shown.drawer.all('lead-quick');
   assert.deepEqual(quick.map(card => card.dataset.ask), ['gq1', 'gq2']);
@@ -2369,7 +2382,7 @@ test('存成打法？: the name, scope, when, numbered steps with 验收 and 停
   saved.one('lead-link').click();
   assert.equal(sheets[0].body.one('lead-tabs').children.find(tab => tab.classList.contains('on')).textContent, '打法1');
   assert.equal(mount(h('div', CF.lead.thread([{ ...offerPlaybook, done: 'skipped' }]))).one('lead-remember').textContent, '没存：发版');
-  // In 等你 · 在跑 too.
+  // In 等你 / 在跑 too.
   const drawn = mount(h('div', CF.lead.overview({ items: [], watching: [], waitingList: [], remembering: [offerPlaybook] })));
   assert.match(drawn.one('lead-ov-remember').textContent, /存成打法？.*发版/);
 });
