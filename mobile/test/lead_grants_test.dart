@@ -8,7 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_backend.dart';
-import 'lead_test.dart' show openLead, posts;
+import 'lead_test.dart' show openLead, posts, rulesTabSelected;
 import 'test_app.dart';
 
 String at(Duration offset) => currentTime().add(offset).toUtc().toIso8601String();
@@ -104,7 +104,7 @@ void main() {
   testWidgets('the 授权 grid: a part per project, 所有项目 first, each kind with its level and numbers', (tester) async {
     await openLead(tester, prepare: seedGrants);
     await openGrid(tester);
-    expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('rulesTab:grants'))).selected, isTrue);
+    expect(rulesTabSelected(tester, 'grants'), isTrue);
     // Parts in order, the labels the backend gives.
     final heads = [for (final name in ['所有项目', 'coderfleet', 'reminis-app']) tester.getTopLeft(find.text(name).last).dy];
     expect(heads, orderedEquals([...heads]..sort()));
@@ -235,7 +235,7 @@ void main() {
     expect(find.descendant(of: row, matching: find.textContaining('授权 所有项目 ×「让它接着做」', findRichText: true)), findsOneWidget);
     await tester.tap(find.descendant(of: row, matching: find.byKey(const ValueKey('basisChip:g-continue'))));
     await settle(tester);
-    expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('rulesTab:grants'))).selected, isTrue);
+    expect(rulesTabSelected(tester, 'grants'), isTrue);
     expect(find.byKey(const ValueKey('grantRow:|continue')).hitTestable(), findsOneWidget);
     // Marked: the row the chip went by carries the focus (its outline); the others do not.
     BoxDecoration box(String cell) => tester.widget<Container>(find.ancestor(of: find.byKey(ValueKey('grantRow:$cell')), matching: find.byType(Container)).first).decoration! as BoxDecoration;

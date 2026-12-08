@@ -1733,8 +1733,8 @@ button.lead-basis-chip:hover { background: var(--hover); color: var(--text); }
 /* 记住？: a judgment it offers to keep; settled, one quiet line. */
 .lead-remember { margin: 8px 0; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent); max-width: 720px; }
 .lead-remember .head { display: flex; align-items: baseline; gap: 8px; }
-.lead-remember .k { font-weight: 700; color: var(--accent); font-size: 13px; }
-.lead-remember .head small { color: var(--text-3); font-size: 12px; }
+.lead-remember .k { flex: none; font-weight: 700; color: var(--accent); font-size: 13px; }
+.lead-remember .head small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: 12px; }
 .lead-remember .text { margin: 4px 0 0; font-size: 14px; font-weight: 600; line-height: 1.5; }
 .lead-remember .why { margin: 2px 0 0; font-size: 12.5px; color: var(--text-2); }
 .lead-remember .foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
@@ -1745,12 +1745,22 @@ button.lead-basis-chip:hover { background: var(--hover); color: var(--text); }
 .lead-remember.done .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-remember.done .lead-link { margin-left: 4px; }
 .lead-scope-pick { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 12.5px; color: var(--text-2); }
-.lead-scope { font: inherit; font-size: 12.5px; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); }
+/* The scope picker (记住？ and 它记得的): one hairline, its own chevron; the glow only for keyboard focus, not after a click. */
+.lead-scope { appearance: none; -webkit-appearance: none; font: inherit; font-size: 12.5px; padding: 0 26px 0 10px; border: 0; border-radius: 8px; color: var(--text); text-overflow: ellipsis;
+  box-shadow: inset 0 0 0 1px var(--line-strong); background-color: var(--surface);
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-3) 50%), linear-gradient(135deg, var(--text-3) 50%, transparent 50%);
+  background-position: right 13px center, right 9px center; background-size: 4px 4px; background-repeat: no-repeat; }
+.lead-scope:focus { box-shadow: inset 0 0 0 1px var(--line-strong); }
+.lead-scope:focus-visible { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft); }
+:root[data-input="pointer"] .lead-scope:focus-visible { box-shadow: inset 0 0 0 1px var(--line-strong); }
+/* On a 记住？ row it is as tall as the buttons beside it and as wide as the name chosen. */
+.lead-scope-pick .lead-scope { width: auto; field-sizing: content; min-width: 0; max-width: 240px; height: 28px; }
 .lead-scope-tag { flex: none; font-size: 11px; padding: 0 6px; border-radius: 6px; background: var(--fill); color: var(--text-2); white-space: nowrap; }
 .lead-field { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12.5px; color: var(--text-2); }
 .lead-field > span { flex: none; min-width: 3em; }
 .lead-mem-row.editing .lead-field > span { width: 5.5em; }
-.lead-field input, .lead-field select { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); }
+.lead-field .lead-scope { flex: 1; min-width: 0; font-size: 13px; }
+.lead-field input { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); }
 .lead-ov-remember .lead-remember { margin: 0 0 8px; max-width: none; }
 /* The 规矩 sheet: 授权 and 它记得的 */
 /* 领航的规矩: one size whichever tab is open (授权 long, 它记得的 maybe empty); the scrollbar's room is kept, so the tabs do not narrow when it shows. */
@@ -1784,7 +1794,9 @@ dialog.sheet:has(.lead-rules-sheet) .sheet-body { flex: 1; min-height: 0; scroll
 .lead-grant-days input { width: 4.5em; font: inherit; font-size: 12.5px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); }
 .lead-grant-said { margin: 4px 0 0; font-size: 12.5px; color: var(--text-2); line-height: 1.5; }
 .lead-mem-filter { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
-.lead-mem-search { font: inherit; font-size: 13px; padding: 5px 9px; border-radius: 7px; border: 1px solid var(--line-strong); width: 200px; background: var(--surface); color: var(--text); }
+.lead-mem-search { font: inherit; font-size: 13px; height: 32px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--line-strong); width: 200px; background: var(--surface); color: var(--text); }
+/* 范围 beside the search: as tall as it. */
+.lead-mem-filter .lead-scope-pick .lead-scope { height: 32px; font-size: 13px; }
 .lead-pill { border: 1px solid var(--line-strong); background: none; font-size: 12.5px; padding: 3px 10px; border-radius: 12px; color: var(--text-2); }
 .lead-pill.on { background: var(--ink); color: var(--ink-text); border-color: transparent; }
 .lead-mem { list-style: none; margin: 0; padding: 0; }

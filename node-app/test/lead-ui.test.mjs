@@ -2126,11 +2126,18 @@ test('它记得的: search, a project filter, each memory with its kind, scope, 
   assert.match(rows()[1].textContent, /所有项目 · 查证于 10-01 · 用过 1 次可能过时/);
   assert.doesNotMatch(rows()[2].textContent, /可能过时/);
   // The filter: 全部, 所有项目, each project; and the search.
-  const pills = () => sheet.body.all('lead-pill');
-  assert.deepEqual(pills().map(pill => pill.textContent), ['全部', '所有项目', 'app', 'Web']);
-  pills()[3].click();
+  // One 范围 button beside the search, not a pill per project; 全部 (every memory) is not 所有项目 (the ones that hold everywhere).
+  assert.equal(sheet.body.all('lead-pill').length, 0);
+  const filter = () => sheet.body.one('lead-mem-filter').one('lead-scope');
+  assert.deepEqual(filter().children.map(option => [option.attributes.value, option.textContent]), [['all', '全部'], ['', '所有项目'], ['app', 'app'], ['web', 'Web']]);
+  assert.equal(filter().children[0].attributes.selected, 'true');
+  filter().listeners.change[0]({ target: { value: '' } });
+  assert.deepEqual(rows().map(row => row.dataset.ref), ['m2']);
+  filter().listeners.change[0]({ target: { value: 'web' } });
   assert.deepEqual(rows().map(row => row.dataset.ref), ['m3']);
-  pills()[0].click();
+  assert.equal(filter().children[3].attributes.selected, 'true');
+  filter().listeners.change[0]({ target: { value: 'all' } });
+  assert.deepEqual(rows().map(row => row.dataset.ref), ['m1', 'm2', 'm3']);
   sheet.body.one('lead-mem-search').listeners.input[0]({ target: { value: '重跑' } });
   assert.deepEqual(rows().map(row => row.dataset.ref), ['m1']);
   sheet.body.one('lead-mem-search').listeners.input[0]({ target: { value: '' } });

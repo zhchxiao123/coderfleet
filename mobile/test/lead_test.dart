@@ -21,6 +21,9 @@ import 'package:coderfleet_mobile/src/clock.dart';
 
 /// The app with 领航 seeded, on its page; a tall screen so the whole thread is laid out.
 /// [prepare] changes the seeded state before the app first reads it.
+/// Whether the 规矩 sheet's [tab] is the open one (its segment says so to screen readers).
+bool rulesTabSelected(WidgetTester tester, String tab) => tester.widget<Semantics>(find.byKey(ValueKey('rulesTab:$tab'))).properties.selected == true;
+
 Future<(FakeBackend, Map<String, Map<String, dynamic>>)> openLead(WidgetTester tester, {void Function(FakeBackend, Map<String, Map<String, dynamic>>)? prepare, double width = 1000}) async {
   tester.view.physicalSize = Size(width, 3200);
   tester.view.devicePixelRatio = 1;

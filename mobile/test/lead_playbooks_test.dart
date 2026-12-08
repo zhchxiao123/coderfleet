@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_backend.dart';
-import 'lead_test.dart' show openLead, posts;
+import 'lead_test.dart' show openLead, posts, rulesTabSelected;
 import 'test_app.dart';
 
 String ago(Duration duration) => currentTime().subtract(duration).toUtc().toIso8601String();
@@ -177,7 +177,7 @@ void main() {
     expect(find.descendant(of: chip, matching: find.textContaining('打法 ', findRichText: true)), findsOneWidget);
     await tester.tap(chip);
     await settle(tester);
-    expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('rulesTab:playbooks'))).selected, isTrue);
+    expect(rulesTabSelected(tester, 'playbooks'), isTrue);
     expect(find.textContaining('修 bug v2', findRichText: true), findsWidgets);
     expect(tester.takeException(), isNull);
     await teardown(tester);

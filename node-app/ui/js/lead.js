@@ -355,6 +355,10 @@
   const projectName = id => id ? CF.state.projects?.find(project => project.id === id)?.name || id : '所有项目';
   /** 所有项目, then each project; one a memory names that is not in the list any more stays, said as it is (never quietly widened). */
   const scopeOptions = current => [...new Set(['', ...projectIds(), current ?? ''])];
+  // Chromium counts a mouse pick in a <select> as :focus-visible, so its glow stayed after a click. The page notes how it was last
+  // used (mouse or keys) and the scope picker's glow is for the keyboard only (theme.css `.lead-scope`).
+  globalThis.document?.addEventListener?.('pointerdown', () => { document.documentElement.dataset.input = 'pointer'; }, true);
+  globalThis.document?.addEventListener?.('keydown', () => { document.documentElement.dataset.input = 'keyboard'; }, true);
   const scopeSelect = (current, change, keep) => h('select.lead-scope', { dataset: { keep }, on: { change: event => change(event.target.value) } },
     scopeOptions(current).map(id => h('option', { value: id, selected: id === current || null }, projectName(id))));
   /** Where a 记住？ row came from: the card it was about, or what the user said. */
@@ -1375,7 +1379,9 @@
           compositionend: event => { memoryComposing = false; memoryFilter.q = event.target.value; keepFocus(draw); },
           blur: () => { memoryComposing = false; },
         } }),
-        ['all', '', ...projects].map(id => h('button.lead-pill' + (memoryFilter.project === id ? '.on' : ''), { on: { click: () => { memoryFilter.project = id; draw(); } } }, id === 'all' ? '全部' : projectName(id)))),
+        // The project filter: one button (全部, 所有项目, then each project); the list shows only when it is opened.
+        h('label.lead-scope-pick', '范围', h('select.lead-scope', { dataset: { keep: 'memory-filter' }, on: { change: event => { memoryFilter.project = event.target.value; keepFocus(draw); } } },
+          ['all', '', ...projects].map(id => h('option', { value: id, selected: memoryFilter.project === id || null }, id === 'all' ? '全部' : projectName(id)))))),
       list.length ? h('ul.lead-mem', list.map(memory => memoryRow(memory, draw))) : h('p.lead-mem-empty', '没有对得上的。'),
     ];
   }

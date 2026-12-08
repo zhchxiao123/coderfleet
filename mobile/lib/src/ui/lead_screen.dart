@@ -552,9 +552,6 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
               if (focused.currentContext case final row? when row.mounted) Scrollable.ensureVisible(row, alignment: 0.3);
             });
           }
-          Widget tabChip(String key, String label) => Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(
-                key: ValueKey('rulesTab:$key'), selected: _rulesTab == key, visualDensity: VisualDensity.compact, label: Text(label),
-                onSelected: (_) => redraw(() => _rulesTab = key)));
           // One height whichever tab is open (授权 long, 它记得的 maybe empty), as on the desktop.
           return SafeArea(child: SizedBox(
             key: const ValueKey('rulesSheet'), height: MediaQuery.of(sheet).size.height * 0.7,
@@ -562,8 +559,11 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
               ..._models(sheet, view),
               Text('领航的规矩', style: Theme.of(sheet).textTheme.titleMedium),
               const SizedBox(height: 6),
-              Wrap(runSpacing: 4, children: [tabChip('grants', '授权'), tabChip('memory', '它记得的'), tabChip('playbooks', '打法'), tabChip('tools', '工具')]),
-              const SizedBox(height: 6),
+              // One row of tabs with how many each holds, as on the desktop (授权 counts its rules).
+              _RulesTabs(selected: _rulesTab, onSelected: (key) => redraw(() => _rulesTab = key), tabs: [
+                ('grants', '授权', view.rules.length), ('memory', '它记得的', view.memories.length), ('playbooks', '打法', view.playbooks.length), ('tools', '工具', view.tools.length),
+              ]),
+              const SizedBox(height: 10),
               if (_rulesTab == 'grants') ...[
                 ..._grantGrid(sheet, view, redraw, cell: cell, focused: focused),
                 Text('授权规则用「记成规矩：规则原文」添加。', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)),
@@ -601,17 +601,20 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         if ((_memoryProject == '*' || memory.project == _memoryProject) &&
             (words.isEmpty || '${memory.text}\n${memory.why}\n${_projectName(memory.project)}'.toLowerCase().contains(words))) memory,
     ];
-    Widget filter(String key, String label) => Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(
-          key: ValueKey('memoryProject:$key'), visualDensity: VisualDensity.compact, selected: _memoryProject == key, label: Text(label, style: const TextStyle(fontSize: 12.5)),
-          onSelected: (_) => redraw(() => _memoryProject = key)));
     return [
-      faint('判断是你点了「记住」的做法，事实是它自己在项目里查到的。都只用来给建议，不给任何权限。'),
-      TextField(key: const ValueKey('memorySearch'), controller: _memorySearch, decoration: InputDecoration(
-          isDense: true, hintText: '搜记得的', prefixIcon: Icon(Icons.search, size: 18, color: palette.text3), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)))),
-      const SizedBox(height: 6),
-      SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
-        filter('*', '全部'), filter('', '所有项目'), for (final project in projects) filter(project, _projectName(project)),
-      ])),
+      faint('只用来给建议，不给权限。'),
+      // The search, and beside it one 范围 button: 全部 (every memory), 所有项目 (the ones that hold everywhere), then each project.
+      Row(children: [
+        // As tall as the 范围 button beside it.
+        Expanded(child: SizedBox(height: 36, child: TextField(key: const ValueKey('memorySearch'), controller: _memorySearch, style: const TextStyle(fontSize: 14), decoration: InputDecoration(
+            isDense: true, hintText: '搜记得的', contentPadding: const EdgeInsets.symmetric(vertical: 8),
+            prefixIcon: Icon(Icons.search, size: 18, color: palette.text3), prefixIconConstraints: const BoxConstraints(minWidth: 34, minHeight: 36),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: palette.line)),
+            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: palette.line)))))),
+        const SizedBox(width: 8),
+        _ScopePicker(id: 'memoryProject', scopes: ['*', '', ...projects], current: _memoryProject, maxWidth: 140, height: 36,
+            name: (key) => key == '*' ? '全部' : _projectName(key), onChanged: (key) => redraw(() => _memoryProject = key)),
+      ]),
       const SizedBox(height: 4),
       if (list.isEmpty) faint('没有对得上的。'),
       for (final memory in list)
@@ -2576,6 +2579,80 @@ class _RememberDraft extends ChangeNotifier {
   }
 }
 
+/// The 规矩 sheet's tabs: one row, each with how many it holds; the open one raised on the surface colour, as on the desktop (.lead-tabs).
+class _RulesTabs extends StatelessWidget {
+  const _RulesTabs({required this.tabs, required this.selected, required this.onSelected});
+  final List<(String key, String label, int count)> tabs;
+  final String selected;
+  final ValueChanged<String> onSelected;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Container(
+      padding: const EdgeInsets.all(2), decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(10)),
+      child: Row(children: [
+        for (final (key, label, count) in tabs)
+          Expanded(child: Semantics(key: ValueKey('rulesTab:$key'), selected: key == selected, button: true, child: Material(
+            color: key == selected ? palette.surface : Colors.transparent, borderRadius: BorderRadius.circular(8),
+            elevation: key == selected ? 0.5 : 0, shadowColor: Colors.black26,
+            child: InkWell(borderRadius: BorderRadius.circular(8), onTap: () => onSelected(key),
+              child: SizedBox(height: 34, child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: Text.rich(TextSpan(children: [
+                TextSpan(text: label, style: TextStyle(fontSize: 13.5, color: key == selected ? palette.text : palette.text2, fontWeight: key == selected ? FontWeight.w600 : FontWeight.w400)),
+                TextSpan(text: ' $count', style: TextStyle(fontSize: 11.5, color: palette.text3)),
+              ])))))))))),
+      ]),
+    );
+  }
+}
+
+/// 范围 on a 记住？ row and on a memory being edited: a small button naming the scope chosen; a tap opens a menu under it,
+/// 所有项目 first, then each project, the chosen one ticked (the 它记得的 filter puts 全部 before them). [id] keys the button; each entry is `[id]:<project>`.
+/// [onChanged] null: it cannot be changed now (the row is being saved).
+class _ScopePicker extends StatelessWidget {
+  const _ScopePicker({required this.id, required this.scopes, required this.current, required this.name, required this.onChanged, this.maxWidth = 240, this.height = 28});
+  final String id, current;
+  /// The button's widest (the name chosen is cut short past it), and its height (36 beside the search, 28 among small buttons).
+  final double maxWidth, height;
+  final List<String> scopes;
+  final String Function(String project) name;
+  final ValueChanged<String>? onChanged;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette, onChanged = this.onChanged;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      ExcludeSemantics(child: Text('范围', style: TextStyle(color: palette.text3, fontSize: 12))),
+      const SizedBox(width: 6),
+      Flexible(child: Semantics(label: '范围', child: PopupMenuButton<String>(
+        key: ValueKey(id), tooltip: '', enabled: onChanged != null, position: PopupMenuPosition.under, offset: const Offset(0, 4),
+        // A plain list on the surface colour, as small as the names allow; many projects: it stays this tall and scrolls inside.
+        constraints: const BoxConstraints(minWidth: 160, maxWidth: 240, maxHeight: 360), onSelected: onChanged,
+        color: palette.surface, surfaceTintColor: Colors.transparent, elevation: 6, menuPadding: const EdgeInsets.symmetric(vertical: 4),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: palette.line)),
+        itemBuilder: (_) => [
+          // The one chosen: its name in the accent colour with a small tick at the end (no shaded row).
+          for (final project in scopes)
+            PopupMenuItem<String>(key: ValueKey('$id:$project'), value: project, height: 40, padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Semantics(selected: project == current, child: Row(children: [
+                  Expanded(child: Text(name(project), maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 14, color: project == current ? palette.accent : palette.text, fontWeight: project == current ? FontWeight.w600 : FontWeight.w400))),
+                  if (project == current) Padding(padding: const EdgeInsets.only(left: 8), child: Icon(Icons.check_rounded, key: const ValueKey('scopeChosen'), size: 16, color: palette.accent)),
+                ]))),
+        ],
+        child: Container(
+          height: height, constraints: BoxConstraints(maxWidth: maxWidth), padding: const EdgeInsets.only(left: 10, right: 6),
+          decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(height >= 36 ? 10 : 8), border: Border.all(color: palette.line)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Flexible(child: Text(name(current), maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: onChanged == null ? palette.text3 : palette.text, fontSize: height >= 36 ? 13.5 : 12.5))),
+            const SizedBox(width: 2),
+            Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: palette.text3),
+          ]),
+        ),
+      ))),
+    ]);
+  }
+}
+
 /// 记住？: a judgment 领航 offers to keep: its words, why, the scope (所有项目 or a project; the row's own at first), and 记住 / 改一下 / 不用.
 /// Nothing is kept until 记住.
 class _RememberRow extends StatelessWidget {
@@ -2610,12 +2687,8 @@ class _RememberRow extends StatelessWidget {
           Padding(padding: const EdgeInsets.only(top: 2), child: Text(item.why.isEmpty ? '理由：你没说，我不编' : '因为：${item.why}', style: TextStyle(color: palette.text3, fontSize: 13, height: 1.45))),
         ],
         const SizedBox(height: 6),
-        Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Text('范围', style: TextStyle(color: palette.text3, fontSize: 12)),
-          for (final project in scopes)
-            ChoiceChip(key: ValueKey('rememberScope:${item.id}:$project'), visualDensity: VisualDensity.compact, selected: draft.project == project,
-                label: Text(name(project), style: const TextStyle(fontSize: 12.5)), onSelected: draft.busy ? null : (_) => draft.change(() => draft.project = project)),
-        ]),
+        _ScopePicker(id: 'rememberScope:${item.id}', scopes: scopes, current: draft.project, name: name,
+            onChanged: draft.busy ? null : (project) => draft.change(() => draft.project = project)),
         const SizedBox(height: 6),
         Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
           FilledButton(key: ValueKey('rememberSave:${item.id}'), onPressed: draft.busy ? null : onSave, style: FilledButton.styleFrom(visualDensity: VisualDensity.compact), child: const Text('记住')),
@@ -2708,12 +2781,8 @@ class _MemoryRow extends StatelessWidget {
           const SizedBox(height: 6),
           TextField(key: ValueKey('memoryWhy:${memory.id}'), controller: draft.why, minLines: 1, maxLines: 3, decoration: field(memory.fact ? '查的是什么（可不填）' : '为什么（可不填）')),
           const SizedBox(height: 6),
-          Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            Text('范围', style: TextStyle(color: palette.text3, fontSize: 12)),
-            for (final project in scopes)
-              ChoiceChip(key: ValueKey('memoryScope:${memory.id}:$project'), visualDensity: VisualDensity.compact, selected: draft.project == project,
-                  label: Text(name(project), style: const TextStyle(fontSize: 12.5)), onSelected: (_) => onScope(project)),
-          ]),
+          _ScopePicker(id: 'memoryScope:${memory.id}', scopes: scopes, current: draft.project, name: name, onChanged: onScope),
+          const SizedBox(height: 6),
           Row(children: [
             FilledButton(key: ValueKey('memorySave:${memory.id}'), onPressed: onSave, style: FilledButton.styleFrom(visualDensity: VisualDensity.compact), child: const Text('保存')),
             const SizedBox(width: 6),

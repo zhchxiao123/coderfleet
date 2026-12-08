@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_backend.dart';
-import 'lead_test.dart' show openLead, posts;
+import 'lead_test.dart' show openLead, posts, rulesTabSelected;
 import 'test_app.dart';
 
 String ago(Duration duration) => currentTime().subtract(duration).toUtc().toIso8601String();
@@ -73,8 +73,7 @@ void main() {
 
     await tester.tap(find.descendant(of: row, matching: find.byKey(const ValueKey('basisChip:记-j1'))));
     await settle(tester);
-    final tab = tester.widget<ChoiceChip>(find.byKey(const ValueKey('rulesTab:memory')));
-    expect(tab.selected, isTrue);
+    expect(rulesTabSelected(tester, 'memory'), isTrue);
     expect(find.text('因为：我看汇报时间少'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await teardown(tester);
@@ -88,8 +87,17 @@ void main() {
     expect(find.descendant(of: row, matching: find.text('记住？')), findsOneWidget);
     expect(find.descendant(of: row, matching: find.text('理由：你没说，我不编')), findsOneWidget);
     // Its own project is picked at first.
-    expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('rememberScope:m1:reminis-app'))).selected, isTrue);
+    expect(find.descendant(of: find.byKey(const ValueKey('rememberScope:m1')), matching: find.text('reminis-app')), findsOneWidget);
+    // 范围 is a button naming it; its menu lists 所有项目 first, the one chosen ticked.
+    await tester.tap(find.byKey(const ValueKey('rememberScope:m1')));
+    await settle(tester);
+    expect(find.descendant(of: find.byKey(const ValueKey('rememberScope:m1:reminis-app')), matching: find.byKey(const ValueKey('scopeChosen'))), findsOneWidget);
+    expect(find.byKey(const ValueKey('scopeChosen')), findsOneWidget, reason: 'only the one chosen is ticked');
+    expect(tester.getTopLeft(find.byKey(const ValueKey('rememberScope:m1:'))).dy,
+        lessThan(tester.getTopLeft(find.byKey(const ValueKey('rememberScope:m1:reminis-app'))).dy));
     await tester.tap(find.byKey(const ValueKey('rememberScope:m1:')));
+    await settle(tester);
+    expect(find.descendant(of: find.byKey(const ValueKey('rememberScope:m1')), matching: find.text('所有项目')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('rememberEdit:m1')));
     await tester.pump();
     await tester.enterText(find.byKey(const ValueKey('rememberText:m1')), '不稳定用例先重跑一次');
@@ -100,7 +108,7 @@ void main() {
     await settle(tester);
     expect(find.text('又来一件'), findsOneWidget);
     expect(tester.widget<TextField>(find.byKey(const ValueKey('rememberText:m1'))).controller!.text, '不稳定用例先重跑一次');
-    expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('rememberScope:m1:'))).selected, isTrue);
+    expect(find.descendant(of: find.byKey(const ValueKey('rememberScope:m1')), matching: find.text('所有项目')), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('rememberSave:m1')));
     await settle(tester);
@@ -152,18 +160,37 @@ void main() {
     await settle(tester);
     expect(find.text('汇报先说结论，再说过程'), findsNothing);
     await tester.enterText(find.byKey(const ValueKey('memorySearch')), '');
+    // One 范围 button beside the search, 全部 at first; its list shows only when opened: 全部, 所有项目, then each project.
+    final filter = find.byKey(const ValueKey('memoryProject'));
+    expect(find.descendant(of: filter, matching: find.text('全部')), findsOneWidget);
+    expect(find.byKey(const ValueKey('memoryProject:')), findsNothing);
+    expect(tester.getCenter(filter).dy, closeTo(tester.getCenter(find.byKey(const ValueKey('memorySearch'))).dy, 4));
+    await tester.tap(filter);
+    await settle(tester);
+    final entries = [for (final key in ['*', '', 'coderfleet']) tester.getTopLeft(find.byKey(ValueKey('memoryProject:$key'))).dy];
+    expect(entries, orderedEquals([...entries]..sort()));
+    expect(find.descendant(of: find.byKey(const ValueKey('memoryProject:*')), matching: find.byKey(const ValueKey('scopeChosen'))), findsOneWidget);
+    // 所有项目 is not 全部: only the ones that hold everywhere.
     await tester.tap(find.byKey(const ValueKey('memoryProject:')));
     await settle(tester);
+    expect(find.byKey(const ValueKey('memoryProject:*')), findsNothing, reason: 'the list closes once picked');
+    expect(find.descendant(of: filter, matching: find.text('所有项目')), findsOneWidget);
     expect(find.text('coderfleet 的测试要先 npm ci'), findsNothing);
+    expect(find.text('汇报先说结论，再说过程'), findsOneWidget);
+    await tester.tap(filter);
+    await settle(tester);
     await tester.tap(find.byKey(const ValueKey('memoryProject:*')));
     await settle(tester);
+    expect(find.text('coderfleet 的测试要先 npm ci'), findsOneWidget);
 
     // 改: words and project, saved.
     await tester.tap(find.byKey(const ValueKey('memoryEdit:记-j1')));
     await settle(tester);
     await tester.enterText(find.byKey(const ValueKey('memoryText:记-j1')), '汇报先说结论');
+    await tester.tap(find.byKey(const ValueKey('memoryScope:记-j1')));
+    await settle(tester);
     await tester.tap(find.byKey(const ValueKey('memoryScope:记-j1:coderfleet')));
-    await tester.pump();
+    await settle(tester);
     await tester.tap(find.byKey(const ValueKey('memorySave:记-j1')));
     await settle(tester);
     expect(posts(backend, 'lead/memories').last['body'], {'id': '记-j1', 'action': 'edit', 'patch': {'text': '汇报先说结论', 'why': '我看汇报时间少', 'project': 'coderfleet'}});
@@ -175,6 +202,44 @@ void main() {
     await settle(tester);
     expect(posts(backend, 'lead/memories').last['body'], {'id': '记-f1', 'action': 'delete'});
     expect(find.text('coderfleet 的测试要先 npm ci'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await teardown(tester);
+  });
+
+  testWidgets('它记得的 on a narrow phone with many projects: the 范围 button stays beside the search, its list keeps a height and scrolls', (tester) async {
+    final projects = [for (var at = 0; at < 60; at++) 'project-with-a-rather-long-name-$at'];
+    final (_, _) = await openLead(tester, width: 360, prepare: (backend, named) {
+      seedMemory(backend, named);
+      backend.lead!['memories'] = <dynamic>[...(backend.lead!['memories'] as List),
+        for (final project in projects) {'id': '记-$project', 'kind': 'judgment', 'project': project, 'text': '$project 的做法', 'why': '', 'source': 'u1', 'at': ago(const Duration(days: 1)), 'uses': 0, 'lastUsed': ''},
+      ];
+    });
+    await tester.tap(find.byKey(const ValueKey('leadMore')));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('rulesTab:memory')));
+    await settle(tester);
+    // The four tabs stay on one row; the search and the 范围 button are one height, side by side.
+    final tabTops = {for (final tab in ['grants', 'memory', 'playbooks', 'tools']) tester.getTopLeft(find.byKey(ValueKey('rulesTab:$tab'))).dy};
+    expect(tabTops, hasLength(1));
+    final filter = find.byKey(const ValueKey('memoryProject'));
+    final search = find.byKey(const ValueKey('memorySearch'));
+    expect(tester.getCenter(filter).dy, closeTo(tester.getCenter(search).dy, 1));
+    expect(tester.getSize(find.descendant(of: filter, matching: find.byType(Container)).first).height, tester.getSize(search).height);
+    expect(tester.getSize(search).width, greaterThan(150));
+    expect(tester.getRect(filter).right, lessThanOrEqualTo(360));
+    await tester.tap(filter);
+    await settle(tester);
+    final menu = find.ancestor(of: find.byKey(const ValueKey('memoryProject:*')), matching: find.byType(SingleChildScrollView)).first;
+    expect(tester.getSize(menu).height, lessThanOrEqualTo(360));
+    expect(tester.getTopLeft(menu).dy, greaterThanOrEqualTo(tester.getBottomLeft(search).dy), reason: 'the list opens below the search, not over it');
+    // The last project is down the list: scrolled to inside the menu, picked, the list closes and only its memory shows.
+    final last = find.byKey(ValueKey('memoryProject:${projects.last}'));
+    await tester.scrollUntilVisible(last, 200, scrollable: find.descendant(of: menu, matching: find.byType(Scrollable)).first);
+    await tester.tap(last);
+    await settle(tester);
+    expect(find.byKey(ValueKey('memoryProject:${projects.first}')), findsNothing);
+    expect(find.text('${projects.last} 的做法'), findsOneWidget);
+    expect(find.text('${projects.first} 的做法'), findsNothing);
     expect(tester.takeException(), isNull);
     await teardown(tester);
   });
