@@ -159,12 +159,13 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     ..addListener(() => setState(() {}));
   final inputFocus = FocusNode();
   bool sending = false, _chatOpen = false;
-  /// The words of the run being written, as a conversation's answer writes them (StreamingAnswer): one key for the run, held by its
-  /// draft and then by the reply that is kept for it, so the words go on being written out where they were instead of starting over.
-  String _wordsRun = '';
-  GlobalKey _wordsKey = GlobalKey();
-  /// Which row holds [_wordsKey] in this build: 'draft', or the id of the reply kept for [_wordsRun].
-  String _wordsAt = '';
+  /// The words of each run seen being written, as a conversation's answers are written (StreamingAnswer, one per turn): a key per run,
+  /// held by its draft and then by the reply kept for it, so the words go on being written out where they were instead of starting
+  /// over or showing the rest at once, also while the next run starts writing.
+  final Map<String, GlobalKey> _words = {};
+  /// In this build: the key the draft holds (null when none), and the key each reply kept for such a run holds, by the reply's id.
+  GlobalKey? _draftWords;
+  Map<String, GlobalKey> _replyWords = const {};
   /// The card the box answers ('' when it talks to 领航), while that card still waits and takes words.
   String _replyTo = '';
   /// 等你 N's sheet: the card unfolded in it, and where that one stood (the next one unfolds there once it is answered).
@@ -881,7 +882,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       // A reply's time is under its words, on its side (as under a conversation's answer); its head says only whose words go to whom.
       'lead' => _LeadMark(key: key, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const _Flow(from: _lead, to: _you),
-          WholeMessage(text: item.text, child: StreamingAnswer(key: _wordsAt == item.id ? _wordsKey : const ValueKey('words'), text: item.text, live: false, onConversation: openConversation)),
+          WholeMessage(text: item.text, child: StreamingAnswer(key: _replyWords[item.id] ?? const ValueKey('words'), text: item.text, live: false, onConversation: openConversation)),
           if (_basis(item) case final basis?) Padding(padding: const EdgeInsets.only(top: 4), child: basis),
           for (final card in cards) _item(card),
           // Its time, then the button that copies its words whole (as under a conversation's answer).
@@ -962,12 +963,12 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         underDraft.add(card);
       }
     }
-    // Who holds the words being written: the draft while no reply is kept for its run, then that reply.
-    if (draft.isNotEmpty && liveRun != null && liveRun.isNotEmpty && liveRun != _wordsRun && replyOf[liveRun] == null) {
-      _wordsRun = liveRun;
-      _wordsKey = GlobalKey();
-    }
-    _wordsAt = _wordsRun.isEmpty ? '' : replyOf[_wordsRun]?.id ?? (draft.isNotEmpty && liveRun == _wordsRun ? 'draft' : '');
+    // Who holds a run's words: its draft while no reply is kept for it, then that reply (a run no longer shown lets its key go).
+    final drafting = draft.isNotEmpty && liveRun != null && liveRun.isNotEmpty && replyOf[liveRun] == null ? liveRun : null;
+    if (drafting != null) _words.putIfAbsent(drafting, GlobalKey.new);
+    _words.removeWhere((run, _) => run != drafting && replyOf[run] == null);
+    _draftWords = drafting == null ? null : _words[drafting];
+    _replyWords = {for (final MapEntry(key: run, value: key) in _words.entries) if (replyOf[run] case final reply?) reply.id: key};
     final moved = {for (final cards in [...under.values, underDraft]) for (final card in cards) card.id};
     items.removeWhere((entry) => !entry.$2 && moved.contains(entry.$1.id));
     bool quiet((LeadItem, bool) entry) => !entry.$2 && (_settled(entry.$1) || _elsewhere(entry.$1));
@@ -1034,7 +1035,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     if (draft.isNotEmpty) {
       rows.add(_LeadMark(key: const ValueKey('draft'), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const _Flow(from: _lead, to: _you),
-        WholeMessage(text: draft, child: StreamingAnswer(key: _wordsAt == 'draft' ? _wordsKey : const ValueKey('words'), text: draft, live: true, onConversation: openConversation)),
+        WholeMessage(text: draft, child: StreamingAnswer(key: _draftWords ?? const ValueKey('words'), text: draft, live: true, onConversation: openConversation)),
         for (final card in underDraft) _item(card),
       ])));
     }

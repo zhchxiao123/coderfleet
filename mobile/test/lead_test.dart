@@ -2046,6 +2046,63 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('two answers in a row: the next one starting to be written leaves the one just kept writing on where it was, no jump and nothing lost, each to its end', (tester) async {
+    const first = '登录页看完了：\n\n- 按钮先画了出来，配置还没到\n- 缓存里的旧配置也被读了\n\n```dart\nawait config.ready;\n```\n\n改完再告诉你。';
+    const second = '缓存那边也看了，没问题。';
+    final (backend, _) = await openLead(tester, prepare: (backend, named) {
+      backend.leadItems
+        ..clear()
+        ..add({'id': 'u1', 'type': 'user', 'text': '先看登录页', 'at': '2026-11-28T10:00:00.000Z'});
+      backend.lead!.addAll({'run': 'u:u1', 'liveRun': 'r1', 'working': '', 'draft': ''});
+    });
+    // What the backend says next, on screen as soon as it comes (in short steps: a step writes out at most a few characters).
+    Future<void> deliver(void Function() change, Finder until) async {
+      change();
+      backend.changed();
+      for (var round = 0; round < 50 && until.evaluate().isEmpty; round++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(until, findsOneWidget);
+    }
+    String shown(Finder row) => tester.widgetList<Answer>(find.descendant(of: row, matching: find.byType(Answer))).map((answer) => answer.text).join('\n\n');
+    final kept = find.byKey(const ValueKey('l1')), draft = find.byKey(const ValueKey('draft'));
+    final firstWords = find.descendant(of: kept, matching: find.byType(StreamingAnswer));
+    final draftWords = find.descendant(of: draft, matching: find.byType(StreamingAnswer));
+    await deliver(() => backend.lead!['draft'] = first, draftWords);
+    final writer = tester.state(draftWords);
+    // Kept while being written out, and the next answer starts right away.
+    await deliver(() {
+      backend.leadItems.add({'id': 'l1', 'type': 'lead', 'text': first, 'run': 'r1', 'at': '2026-11-28T10:00:09.000Z'});
+      backend.lead!.addAll({'run': null, 'liveRun': null, 'working': null, 'draft': ''});
+    }, firstWords);
+    final before = shown(kept).length;
+    expect(before, lessThan(first.length), reason: 'still being written out when the next answer starts');
+    await deliver(() {
+      backend.leadItems.add({'id': 'u2', 'type': 'user', 'text': '再看缓存', 'at': '2026-11-28T10:00:10.000Z'});
+      backend.lead!.addAll({'run': 'u:u2', 'liveRun': 'r2', 'working': '', 'draft': second});
+    }, draftWords);
+    // The first answer's words are the same writer as before, not drawn again: they go on from where they were, without a jump.
+    expect(tester.state(firstWords), same(writer));
+    expect(tester.state(draftWords), isNot(same(writer)));
+    final lengths = [before, shown(kept).length];
+    expect(lengths.last, lessThan(first.length), reason: 'the rest is not shown all at once when the next answer starts');
+    for (var frame = 0; frame < 40; frame++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      lengths.add(shown(kept).length);
+    }
+    // Only ever more of it, in small steps, and in the end all of it, as the plain answer.
+    for (var index = 1; index < lengths.length; index++) {
+      expect(lengths[index], greaterThanOrEqualTo(lengths[index - 1]), reason: '$lengths');
+    }
+    expect(tester.widget<Answer>(find.descendant(of: kept, matching: find.byType(Answer))).text, first);
+    expect(find.descendant(of: kept, matching: find.text('await config.ready;')), findsOneWidget);
+    // The second answer is written beside it all along, and ends whole as well.
+    expect(shown(draft), second);
+    expect(tester.takeException(), isNull);
+    await teardown(tester);
+  });
+
   testWidgets('领航\'s words look as a conversation\'s answer does: the same text styles for paragraphs, list items, links and code', (tester) async {
     const said = '一段话。\n\n- 一项\n- [链接](https://example.com)\n\n行内 `code`\n\n```\nblock\n```';
     await openLead(tester, prepare: (backend, named) {
