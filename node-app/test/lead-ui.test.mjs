@@ -1876,6 +1876,47 @@ test('领航\'s answer being written goes through the stream a conversation\'s a
   assert.equal(streams[1].stopped, true);
 });
 
+test('two answers in a row: the next one starting to be written leaves the one just kept writing on, each by its own stream, each plain once all on screen', async () => {
+  const { CF, state, visit, streams } = waitingPage([]);
+  const asked = { ...base, id: 'u1', type: 'user', text: '先看登录页', at: '2026-11-28T10:00:00.000Z' };
+  const first = { ...base, id: 'l1', type: 'lead', text: '登录页看完了，结论在下面。', run: 'r1', at: '2026-11-28T10:00:09.000Z' };
+  const again = { ...base, id: 'u2', type: 'user', text: '再看缓存', at: '2026-11-28T10:00:10.000Z' };
+  state.items = [asked];
+  Object.assign(state, { working: '', draft: '', liveRun: 'r1', run: 'u:u1' });
+  const { container } = visit();
+  state.draft = '登录页看完了';
+  await CF.lead.refresh();
+  const [one] = streams;
+  // Kept before all of it is on screen: its stream goes on, given the whole text.
+  one.settled = false;
+  state.items = [asked, first];
+  Object.assign(state, { working: null, draft: '', liveRun: null, run: null });
+  await CF.lead.refresh();
+  assert.deepEqual(one.sets.at(-1), [first.text, true]);
+  // The next answer starts while the first is still being written out: a stream of its own, and the first one is not stopped or cut.
+  state.items = [asked, first, again];
+  Object.assign(state, { working: '', draft: '缓存', liveRun: 'r2', run: 'u:u2' });
+  await CF.lead.refresh();
+  assert.equal(streams.length, 2);
+  const [, two] = streams;
+  assert.equal(one.stopped, false);
+  assert.deepEqual(container.all('streaming'), [one.node, two.node]);
+  assert.deepEqual(one.sets.at(-1), [first.text, true]);
+  assert.deepEqual(two.sets.at(-1), ['缓存', false]);
+  // The second grows: only its own stream is given the words.
+  state.draft = '缓存也看了';
+  await CF.lead.refresh();
+  assert.deepEqual(two.sets.at(-1), ['缓存也看了', false]);
+  assert.deepEqual(one.sets.at(-1), [first.text, true]);
+  assert.equal(one.stopped, false);
+  // The first is all on screen: plain words, whole; the second goes on being written.
+  one.settled = true;
+  one.onSettled();
+  assert.deepEqual(container.all('assistant').filter(node => !node.classList.contains('streaming')).map(node => node.textContent), [first.text]);
+  assert.deepEqual(container.all('streaming'), [two.node]);
+  assert.equal(two.stopped, false);
+});
+
 test('a run that opens a conversation, stops another and then replies: the stop stays a line of its own, the new one goes under the words, while writing, when over and after a reload', () => {
   const { state, visit } = waitingPage([]);
   const asked = { ...base, id: 'u1', type: 'user', text: '派个活，再停掉另一个', at: '2026-11-28T10:00:00.000Z' };

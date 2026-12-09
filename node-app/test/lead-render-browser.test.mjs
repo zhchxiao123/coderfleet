@@ -133,6 +133,23 @@ function check() {
     CF.lead.mount(leadHost);
     await wait(50);
     result.reloaded = differ(drawn(leadWords()), drawn(chatTurn.firstChild));
+    // Two answers in a row, as two turns of a conversation: the second is kept while still being written out and the third starts
+    // right away. The second goes on to its end by its own stream (a conversation keeps one by turn), the third beside it.
+    const replies = () => [...leadHost.querySelectorAll('.lead-body > .assistant')];
+    state.items = [...state.items, { id: 'u2', type: 'user', text: '再看一遍', at: '2026-11-28T10:01:00.000Z' }];
+    Object.assign(state, { draft: REPLY, liveRun: 'r2', run: 'u:u2', working: '' });
+    await CF.lead.refresh();
+    await wait(30);
+    state.items = [...state.items, { id: 'l2', type: 'lead', text: REPLY, run: 'r2', at: '2026-11-28T10:01:09.000Z' },
+      { id: 'u3', type: 'user', text: '还有一件', at: '2026-11-28T10:01:10.000Z' }];
+    Object.assign(state, { draft: '第三个回答', liveRun: 'r3', run: 'u:u3' });
+    await CF.lead.refresh();
+    await wait(30);
+    result.twoRounds = { writingBoth: replies().filter(node => node.classList.contains('streaming')).length };
+    await wait(2000);
+    const second = replies()[1];
+    result.twoRounds.second = { streaming: second.classList.contains('streaming'), whole: words(second) === words(chatTurn.firstChild), same: differ(drawn(second), drawn(chatTurn.firstChild)) };
+    result.twoRounds.third = { streaming: replies()[2]?.classList.contains('streaming') ?? false, text: replies()[2] ? words(replies()[2]) : '' };
     document.body.classList.add('done');
     document.getElementById('result').textContent = JSON.stringify(result);
   })().catch(error => { document.getElementById('result').textContent = JSON.stringify({ crash: String(error?.stack ?? error) }); });
@@ -152,7 +169,7 @@ ${scripts.map(src => `<script src="${src}" defer></script>`).join('\n')}
   return join(dir, 'page.html');
 }
 
-test('领航\'s answer looks as a conversation\'s does in a real Chromium: text, list, link and code, while written and once kept', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, () => {
+test('领航\'s answer looks as a conversation\'s does in a real Chromium: text, list, link and code, while written and once kept, also when the next answer starts right away', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'cf-lead-render-'));
   try {
     const file = page(dir);
@@ -183,6 +200,10 @@ test('领航\'s answer looks as a conversation\'s does in a real Chromium: text,
     assert.ok(result.kept.foot, 'its time and copy button under it');
     assert.equal(result.kept.box, result.kept.chatBox);
     assert.equal(result.reloaded, '');
+    // The next answer starting does not cut the one before short: both are written at once, the earlier one ends whole and plain.
+    assert.equal(result.twoRounds.writingBoth, 2, JSON.stringify(result.twoRounds));
+    assert.deepEqual(result.twoRounds.second, { streaming: false, whole: true, same: '' });
+    assert.deepEqual(result.twoRounds.third, { streaming: true, text: '第三个回答' });
     if (process.env.CF_LEAD_SHOT) {
       execFileSync(binary, [...args, '--screenshot=' + process.env.CF_LEAD_SHOT, pathToFileURL(file).href], { timeout: 110000, stdio: 'ignore' });
     }

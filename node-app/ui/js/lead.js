@@ -16,10 +16,11 @@
   /** What `shown` was with the words being written left out: when only they changed, they go to their stream and nothing is drawn again. */
   let shownRest = '';
   /**
-   * The answer being written, drawn as a conversation's answer is (stream.js): `run` is the run it belongs to ('draft' without one),
-   * kept across redraws so its words are written out where they were, also once the reply is kept for that run.
+   * Answers being written, drawn as a conversation's are (stream.js), by the run they belong to ('draft' without one), as a
+   * conversation keeps one by turn: kept across redraws so their words are written out where they were, also once the reply is kept
+   * for that run, and also while the next run starts writing (an earlier reply is never left cut short).
    */
-  let writing = null;
+  const writing = new Map();
   /** The page was seen with nothing being written: an answer that starts after that is written out from its start. */
   let idle = false;
   // Lines whose 依据 is open, folded runs unfolded, relayed texts expanded, and unified drawer state.
@@ -118,19 +119,19 @@
    * the same pace, fade and tidied half-written end, and once all of it is on screen the reply is drawn as the plain words above.
    */
   const writtenWords = (run, text, finished) => {
-    if (writing?.run !== run) {
-      writing?.stream.stop();
-      const stream = CF.stream.create({
+    let stream = writing.get(run);
+    if (!stream) {
+      stream = CF.stream.create({
         // Straight into the stream's block, as a conversation's answer is: no box of its own around the Markdown.
         render: source => linkConversations(CF.markdown(source)),
         text, revealed: !idle,
         onDraw: () => { const transcript = parts?.transcript; if (transcript && nearEnd(transcript)) transcript.scrollTop = transcript.scrollHeight; },
-        onSettled: () => { if (writing?.stream === stream) { writing = null; render(true); } },
+        onSettled: () => { if (writing.get(run) === stream) { writing.delete(run); render(true); } },
       });
-      writing = { run, stream };
+      writing.set(run, stream);
     }
-    writing.stream.set(text, finished);
-    return writing.stream.detach();
+    stream.set(text, finished);
+    return stream.detach();
   };
 
   // Whose words go to whom, on everything on 领航's side: 会话 → 领航, 领航 → 会话, 领航 → 你 (⇄: it asked and 领航 answered).
@@ -1143,7 +1144,7 @@
     // (Its words grow without the thread being drawn again: the right-click's 复制整条 reads them as they are then, as a conversation's does.)
     if (item.live) return leadMsg(flow(LEAD, YOU, '→'), CF.wholeText(writtenWords(item.run || 'draft', item.text, false), () => view()?.draft || item.text), ...attachedNodes);
     // Kept while its words were still being written out: they go on where they were.
-    const going = waitLines && item.run && writing?.run === item.run && !writing.stream.settled;
+    const going = waitLines && item.run && writing.has(item.run) && !writing.get(item.run).settled;
     const said = CF.wholeText(going ? writtenWords(item.run, item.text, true) : words(item.text), item.text);
     const copy = CF.copyButton(item.text, '.turn-action.msg-copy');
     return leadMsg(
@@ -1732,9 +1733,10 @@
     if (!force && text === shown) return;
     // Only the words being written grew: they go to their stream (as a conversation's do, chat.js feed), so what is on screen stays.
     const rest = JSON.stringify({ ...state, draft: '' });
-    if (!force && rest === shownRest && state.draft && writing?.run === (state.liveRun || 'draft') && writing.stream.node.isConnected) {
+    const live = writing.get(state.liveRun || 'draft');
+    if (!force && rest === shownRest && state.draft && live?.node.isConnected) {
       shown = text;
-      writing.stream.set(state.draft, false);
+      live.set(state.draft, false);
       return;
     }
     if (!state.draft) idle = true;
@@ -1765,7 +1767,7 @@
       state.working !== null && !state.draft ? h('div.running-status', h('span.orb'),
         h('span.shimmer', state.step ? '领航' + state.step + '…' : '领航在看' + (state.working ? '「' + state.working + '」' : '') + '…')) : null);
     // Words no longer on the page (the run was stopped, the page drawn for another backend) are no longer written.
-    if (writing && !writing.stream.node.isConnected) { writing.stream.stop(); writing = null; }
+    for (const [run, stream] of writing) if (!stream.node.isConnected) { stream.stop(); writing.delete(run); }
     restore();
     if (atEnd) transcript.scrollTop = transcript.scrollHeight;
     notice.replaceChildren(!state.configured
@@ -1969,7 +1971,8 @@
       parts = { transcript, inner, notice, textarea, watch, updateSend, draft, autosize, mask, drawer: drawerNode, body };
       container.replaceChildren(h('div.chat-row', host));
       shown = ''; shownRest = ''; drawerMode = ''; drawer = ''; onlyConv = '';
-      writing?.stream.stop(); writing = null; idle = false;
+      for (const stream of writing.values()) stream.stop();
+      writing.clear(); idle = false;
       render(true);
       transcript.scrollTop = transcript.scrollHeight;
       void CF.lead.refresh();
