@@ -24,7 +24,7 @@ import { trackerSetUp } from './flows.js';
 import { Lifecycle, type Operation } from './lifecycle.js';
 import { planProject, type CreateMode, type ProjectPlan } from './project-create.js';
 import { CHECK_HINT, checkRefused, checkVerdict, ScheduleChecks } from './schedule-check.js';
-import { label as ruleLabel, nextAfter, RECENT_RUNS, parseRule, runOutcome, ScheduleError, Schedules, scopeChanges, summary as scheduleSummary, withPatch, type Run, type Schedule, type SchedulePatch } from './schedules.js';
+import { label as ruleLabel, nextAfter, RECENT_RUNS, parseRule, parseTitle, runOutcome, scheduleName, ScheduleError, Schedules, scopeChanges, summary as scheduleSummary, withPatch, type Run, type Schedule, type SchedulePatch } from './schedules.js';
 import { connectLink, ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
 import { SEARCH_PAGE, SearchError, SearchIndex, searchWords, titleMatches } from './search.js';
@@ -888,7 +888,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       list: () => schedules.list().map(item => {
         const view = scheduleView(item);
         const last = view.last as { at: string; outcome: { text: string } } | null;
-        return '- ' + item.id + '【' + item.projectId + ' · ' + (item.account || '账号没指定') + '】' + ruleLabel(item.rule) + (item.enabled ? '，下次 ' + shortZonedTime(new Date(item.nextAt), timeZone()) : '，已关')
+        return '- ' + item.id + '「' + scheduleName(item) + '」【' + item.projectId + ' · ' + (item.account || '账号没指定') + '】' + ruleLabel(item.rule) + (item.enabled ? '，下次 ' + shortZonedTime(new Date(item.nextAt), timeZone()) : '，已关')
           + (item.job ? '，独立分支' + (item.merge ? '，可以自己合并' : '，不自己合并') : '') + (item.check ? '，先检查：' + item.check.slice(0, 200) : '') + '：' + item.prompt.slice(0, 200) + (last ? '（最近一次：' + last.outcome.text + '）' : '（还没跑过）');
       }),
       plan: change => planSchedule(change),
@@ -1039,7 +1039,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const scheduleNotStarted = (item: Schedule, at: string, note: string): void => {
     console.error('Schedule not started:', item.id, note);
     if (schedules.get(item.id)?.runs.find(run => run.at === at)?.manual) return;
-    lead.scheduleFailed({ id: item.id, label: ruleLabel(item.rule), prompt: item.prompt, projectId: item.projectId, note });
+    lead.scheduleFailed({ id: item.id, label: ruleLabel(item.rule), name: scheduleName(item), prompt: item.prompt, projectId: item.projectId, note });
   };
   /**
    * Starts a run claimed as `at`: its 先检查 first when it has one, then a new conversation with the prompt as its first
@@ -1065,7 +1065,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       schedules.finish(id, at, { result: 'failed', note: message(error) });
       console.error('Schedule not started:', id, message(error));
       // 领航 (when on) puts it on a card; both Apps notify from the list (`last.at`, `outcome`).
-      lead.scheduleFailed({ id, label: ruleLabel(item.rule), prompt: item.prompt, projectId: item.projectId, note: message(error) });
+      lead.scheduleFailed({ id, label: ruleLabel(item.rule), name: scheduleName(item), prompt: item.prompt, projectId: item.projectId, note: message(error) });
     }
   };
   const tickSchedules = (): void => {
@@ -1100,7 +1100,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const last = runs.at(-1);
     // `recent`: the latest runs, oldest first, as the list marks them (what became of each, in the backend's words).
     const recent = runs.slice(-RECENT_RUNS).map(run => ({ at: run.at, result: run.result, ...(run.manual ? { manual: true } : {}), outcome: runView(run, item.id).outcome }));
-    return { ...rest, label: ruleLabel(item.rule), busy: scheduleBusy(item), last: last ? runView(last, item.id) : null, recent, summary: summaryOf(item),
+    // `name`: how it is shown (its title, else a short stand-in: never the whole prompt).
+    return { ...rest, name: scheduleName(item), label: ruleLabel(item.rule), busy: scheduleBusy(item), last: last ? runView(last, item.id) : null, recent, summary: summaryOf(item),
       ...(all ? { runs: runs.map(run => runView(run, item.id)).reverse() } : {}) };
   };
   const scheduleOf = (id: string | undefined): Schedule => {
@@ -1115,6 +1116,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const found = readWorkspace(workspace).projects.find(entry => entry.name === text(input.projectId));
       if (!found || !defaultAccount(found)) throw new HttpError(404, '项目不存在或不支持对话');
       result.projectId = found.name;
+    }
+    if (input.title !== undefined) {
+      try { result.title = parseTitle(input.title); }
+      catch (error) { throw new HttpError(400, message(error)); }
     }
     if (input.account !== undefined) result.account = text(input.account).trim();
     if (input.prompt !== undefined) {
@@ -1151,7 +1156,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }
     return item;
   };
-  const DRAFT: Pick<Schedule, 'account' | 'prompt' | 'check' | 'job' | 'merge' | 'enabled' | 'nextAt'> = { account: '', prompt: '', check: '', job: false, merge: false, enabled: true, nextAt: '' };
+  const DRAFT: Pick<Schedule, 'title' | 'account' | 'prompt' | 'check' | 'job' | 'merge' | 'enabled' | 'nextAt'> = { title: '', account: '', prompt: '', check: '', job: false, merge: false, enabled: true, nextAt: '' };
   /**
    * What a create, change or delete would be, changing nothing: the schedule as it would stand, what the user confirms (`summary`),
    * which parts of what it does or may do it changes, and whether it needs the user's confirmation (a new one, a delete, any such part).
@@ -1159,21 +1164,21 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const planSchedule = (change: ScheduleChange): { title: string; summary: string[]; changes: string[]; confirm: boolean; next?: Schedule; patch?: SchedulePatch } => {
     if (change.action === 'remove') {
       const item = scheduleOf(change.id);
-      return { title: '删除定时：' + item.prompt.slice(0, 30), summary: summaryOf(item), changes: [], confirm: true };
+      return { title: '删除定时：' + scheduleName(item), summary: summaryOf(item), changes: [], confirm: true };
     }
     const patch = scheduleInput(change.input as Record<string, unknown>);
     if (change.action === 'create') {
       if (!patch.projectId || !patch.prompt || !patch.rule) throw new HttpError(400, '要有项目、要做的事和时间');
       const next = checkedScope({ ...DRAFT, id: '', createdAt: '', runs: [], ...patch, projectId: patch.projectId, prompt: patch.prompt, rule: patch.rule } as Schedule, true);
       const fixed = withPatch(next, {});
-      return { title: '新建定时：' + fixed.prompt.slice(0, 30), summary: summaryOf(fixed), changes: [], confirm: true, next: fixed, patch };
+      return { title: '新建定时：' + scheduleName(fixed), summary: summaryOf(fixed), changes: [], confirm: true, next: fixed, patch };
     }
     const item = scheduleOf(change.id);
     const next = checkedScope(withPatch(item, patch), false);
     // A new rule, or turning it on again, counts the next time from now (Schedules.change).
     const counted = patch.rule !== undefined || (patch.enabled === true && !item.enabled) ? { ...next, nextAt: '' } : next;
     const changes = scopeChanges(item, patch);
-    return { title: '修改定时：' + next.prompt.slice(0, 30), summary: summaryOf(counted), changes, confirm: changes.length > 0, next, patch };
+    return { title: '修改定时：' + scheduleName(next), summary: summaryOf(counted), changes, confirm: changes.length > 0, next, patch };
   };
   /** Does what `planSchedule` checked (checking it again); says what was done, in a line. */
   const applySchedule = (change: ScheduleChange): string => {
@@ -1181,12 +1186,12 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (change.action === 'remove') { schedules.remove(change.id); return '删除了定时「' + plan.title.replace(/^删除定时：/, '') + '」，它开过的对话都还在'; }
     const next = plan.next as Schedule;
     if (change.action === 'create') {
-      const made = schedules.create({ projectId: next.projectId, account: next.account, prompt: next.prompt, check: next.check, rule: next.rule, job: next.job, merge: next.merge });
-      return '建好了定时：' + ruleLabel(made.rule) + '，下次 ' + shortZonedTime(new Date(made.nextAt), timeZone()) + '，项目 ' + made.projectId + '，账号 ' + made.account;
+      const made = schedules.create({ title: next.title, projectId: next.projectId, account: next.account, prompt: next.prompt, check: next.check, rule: next.rule, job: next.job, merge: next.merge });
+      return '建好了定时「' + scheduleName(made) + '」：' + ruleLabel(made.rule) + '，下次 ' + shortZonedTime(new Date(made.nextAt), timeZone()) + '，项目 ' + made.projectId + '，账号 ' + made.account;
     }
     const changed = schedules.change(change.id, plan.patch as SchedulePatch);
     if (!changed) throw new HttpError(404, '这个定时不存在');
-    return '改好了定时：' + ruleLabel(changed.rule) + (changed.enabled ? '，下次 ' + shortZonedTime(new Date(changed.nextAt), timeZone()) : '，已关') + (plan.changes.length ? '（改了' + plan.changes.join('、') + '）' : '');
+    return '改好了定时「' + scheduleName(changed) + '」：' + ruleLabel(changed.rule) + (changed.enabled ? '，下次 ' + shortZonedTime(new Date(changed.nextAt), timeZone()) : '，已关') + (plan.changes.length ? '（改了' + plan.changes.join('、') + '）' : '');
   };
   /**
    * 立即跑一次: with what the schedule was confirmed for (its project, account and way of working, the fixed rules asking as on
@@ -1560,7 +1565,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         // 定时 whose latest run by the clock did not start: both Apps notify each once (notifications.ts, notifications.dart).
         const scheduleFailures = schedules.list().flatMap(item => {
           const last = item.runs.at(-1);
-          return last?.result === 'failed' && !last.manual ? [{ id: item.id, at: last.at, projectId: item.projectId, label: ruleLabel(item.rule), prompt: item.prompt, note: last.note ?? '' }] : [];
+          return last?.result === 'failed' && !last.manual ? [{ id: item.id, at: last.at, projectId: item.projectId, label: ruleLabel(item.rule), name: scheduleName(item), prompt: item.prompt, note: last.note ?? '' }] : [];
         });
         if (!limit && !query.length) {
           const etag = digest([found, scheduleFailures]);
@@ -1777,11 +1782,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (!rule && input.id === undefined) throw new HttpError(400, '不认识的时间规则');
       const base = rule ? { label: ruleLabel(rule), nextAt: nextAfter(rule, new Date(), timeZone()).toISOString() } : {};
       if (input.id === undefined && input.projectId === undefined) return base;
-      const fields = Object.fromEntries(['projectId', 'account', 'prompt', 'check', 'rule', 'job', 'merge', 'enabled'].filter(key => input[key] !== undefined).map(key => [key, input[key]]));
+      const fields = Object.fromEntries(['title', 'projectId', 'account', 'prompt', 'check', 'rule', 'job', 'merge', 'enabled'].filter(key => input[key] !== undefined).map(key => [key, input[key]]));
       // A sheet being filled in: what is not written yet reads as such, and is checked when it is saved.
-      if (input.id === undefined && !text(fields.prompt).trim()) fields.prompt = '（还没写）';
+      const unwritten = input.id === undefined && !text(fields.prompt).trim();
+      if (unwritten) fields.prompt = '（还没写）';
       const plan = planSchedule(input.id === undefined ? { action: 'create', input: fields } : { action: 'change', id: text(input.id), input: fields });
-      return { ...base, summary: plan.summary, changes: plan.changes, confirm: plan.confirm, checkHint: CHECK_HINT };
+      // `name`: how it would be shown (the sheet's title field says it when it is left empty).
+      return { ...base, ...(plan.next && !unwritten ? { name: scheduleName(plan.next) } : {}), summary: plan.summary, changes: plan.changes, confirm: plan.confirm, checkHint: CHECK_HINT };
     }],
     // Created only with `confirmed` (the user saw the summary); a change of what it does or may do likewise.
     ['POST', /^schedules$/, async request => {

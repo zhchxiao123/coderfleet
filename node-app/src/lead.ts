@@ -817,10 +817,11 @@ const workRequired = (rules: DispatchRules): string[] => ruledModels(rules) ? ['
 
 /** 定时 as 领航 manages them (the user's own messages only). */
 const SCHEDULE_TOOLS: readonly ToolSpec[] = [
-  tool('list_schedules', '列出所有定时：ID、项目、账号、时间规则、下次时间、开没开、先检查、要做的事、最近一次的结果。'),
+  tool('list_schedules', '列出所有定时：ID、标题、项目、账号、时间规则、下次时间、开没开、先检查、要做的事、最近一次的结果。'),
   tool('schedule', '新建、修改或删除一个定时（到点自己开新对话去做一件事，反复触发；可以带一条先检查的命令，通过了才开对话）。新建、删除，以及改项目、账号、要做的事、先检查、独立分支、自己合并，都会出一张卡片等用户本人点「' + CONFIRM + '」，点之前什么都不会变；只改时间或开关会直接生效。项目、账号、时间拿不准就问用户，不要猜。', {
     action: { type: 'string', enum: ['create', 'change', 'remove'] },
     id: { ...str, description: 'change、remove 必填：定时 ID（list_schedules 里的）' },
+    title: { ...str, description: '标题：一句短话说它是什么（20 个字以内，例如「每日 PR 审查」），列表里用它来认这个定时；只是名字，不会发给 AI。create 时写上；change 时填空字符串表示去掉' },
     project: { ...str, description: '项目名：create 必填' },
     account: { ...str, description: '每次用项目里的哪个账号跑；create 不写就用项目现在的默认账号' },
     text: { ...str, description: '要做的事，写完整：每次运行它就是新对话的第一条消息。create 必填' },
@@ -2077,6 +2078,7 @@ export class Lead {
   private proposeSchedule(schedules: LeadSchedules, input: Record<string, unknown>): void {
     const action = text(input.action);
     const fields: Record<string, unknown> = {};
+    if (input.title !== undefined) fields.title = text(input.title);
     if (input.project !== undefined) fields.projectId = text(input.project);
     if (input.account !== undefined) fields.account = text(input.account);
     if (input.text !== undefined) fields.prompt = text(input.text);
@@ -2124,11 +2126,12 @@ export class Lead {
    * A 定时's run did not start (the project, its account or its container): the user is told on a card, while 领航 is on. Nothing
    * is retried; the 定时 runs again at its next time.
    */
-  public scheduleFailed(input: { id: string; label: string; prompt: string; projectId: string; note: string }): void {
+  /** `name`: how the 定时 is shown (its title, or a short stand-in: schedules.ts scheduleName). */
+  public scheduleFailed(input: { id: string; label: string; name: string; prompt: string; projectId: string; note: string }): void {
     if (!this.on()) return;
     this.append({ ...this.stamp(), type: 'ask', kind: 'schedule', key: 'sf:' + input.id + ':' + short(), conversationId: '', conversation: '定时 ' + input.label, projectId: input.projectId, turnId: '',
-      asked: '定时「' + clip(input.prompt, 80) + '」（' + input.label + '）这次没开始：' + clip(input.note, 300),
-      title: '定时没开始：' + clip(input.prompt, 30), why: '没开对话，也不会补跑；到下次时间会再跑。到「定时」页看看，改好再「立即跑一次」', lean: '', options: [MINE], free: false, evidence: [] });
+      asked: '定时「' + input.name + '」（' + input.label + '）这次没开始：' + clip(input.note, 300),
+      title: '定时没开始：' + input.name, why: '没开对话，也不会补跑；到下次时间会再跑。到「定时」页看看，改好再「立即跑一次」', lean: '', options: [MINE], free: false, evidence: [] });
   }
 
   /** One run of the model, step by step; undefined when it is not kept (any more). */

@@ -7,9 +7,9 @@
   const { h } = CF;
   const WEEKDAYS = [[1, '一'], [2, '二'], [3, '三'], [4, '四'], [5, '五'], [6, '六'], [0, '日']];
   const EXAMPLES = [
-    { text: '每天早上看看昨天的提交有没有问题', rule: { kind: 'daily', time: '09:00' }, job: false },
-    { text: '每周一升级依赖，测试都过了再交给我', rule: { kind: 'weekly', days: [1], time: '10:00' }, job: true },
-    { text: '每隔 6 小时跑一遍测试，失败了告诉我原因', rule: { kind: 'every', hours: 6 }, job: false },
+    { title: '每日提交检查', text: '每天早上看看昨天的提交有没有问题', rule: { kind: 'daily', time: '09:00' }, job: false },
+    { title: '每周依赖升级', text: '每周一升级依赖，测试都过了再交给我', rule: { kind: 'weekly', days: [1], time: '10:00' }, job: true },
+    { title: '定期跑测试', text: '每隔 6 小时跑一遍测试，失败了告诉我原因', rule: { kind: 'every', hours: 6 }, job: false },
   ];
   let items = null;
   let detail = null;
@@ -23,6 +23,8 @@
   const when = CF.nearTime;
   const projectName = id => CF.state.projects.find(project => project.id === id)?.name || id;
   const openConversation = run => CF.app.go({ name: 'chat', conversationId: run.conversationId, projectId: CF.findConversation(run.conversationId)?.projectId });
+  /** The prompt says more than the name it is shown by (an untitled short prompt is its own name): shown under it as body text. */
+  const promptApart = item => Boolean(item.name) && item.prompt.trim() !== item.name;
   const openSchedule = id => CF.app.go({ name: 'schedules', id });
   const tags = item => [
     item.check ? h('span.tag.grey', { title: item.check }, '先检查') : null,
@@ -93,6 +95,8 @@
     let kind = rule.kind;
     const days = new Set(rule.days || [1]);
     const project = h('select', projects.map(entry => h('option', { value: entry.id, selected: entry.id === (source.projectId || CF.state.lastChat?.projectId) }, entry.name + ' · ' + entry.typeLabel)));
+    // The title is only how it is shown; the prompt is what each run is told.
+    const title = h('input', { type: 'text', maxlength: 60, placeholder: '例如：每日 PR 审查', value: source.title || '' });
     const prompt = h('textarea', { rows: 4, placeholder: '例如：看看昨天的提交有没有问题，有就列出来', value: source.prompt || source.text || '' });
     const check = h('input.mono', { type: 'text', placeholder: '例如：./scripts/has-new-commits.sh（不填就到点直接开始）', value: source.check || '', spellcheck: false });
     const checkHint = h('span.hint');
@@ -140,8 +144,8 @@
     let asked = 0;
     /** What would be saved: an edit sends only what it changes (an unchanged rule is not sent: it would count the next time from now again). */
     const fields = () => {
-      const body = { projectId: project.value, account: account.value, prompt: prompt.value.trim(), check: check.value.trim(), rule: current(), job: job.checked, merge: job.checked && merge.checked };
-      if (item) for (const key of Object.keys(body)) if (JSON.stringify(item[key] ?? (key === 'account' || key === 'check' ? '' : undefined)) === JSON.stringify(body[key])) delete body[key];
+      const body = { title: title.value.trim(), projectId: project.value, account: account.value, prompt: prompt.value.trim(), check: check.value.trim(), rule: current(), job: job.checked, merge: job.checked && merge.checked };
+      if (item) for (const key of Object.keys(body)) if (JSON.stringify(item[key] ?? (key === 'title' || key === 'account' || key === 'check' ? '' : undefined)) === JSON.stringify(body[key])) delete body[key];
       return body;
     };
     let needsConfirm = true;
@@ -157,6 +161,8 @@
         // How its exit code is read, in the backend's words (the phone shows the same).
         if (result.checkHint) checkHint.textContent = ' ' + result.checkHint;
         needsConfirm = result.confirm !== false;
+        // Left empty: how it will be shown (the backend's stand-in from the prompt).
+        title.placeholder = result.name ? '不填就显示为「' + result.name + '」' : '例如：每日 PR 审查';
       } catch (error) { text = CF.errorText(error); }
       if (mine !== asked) return;
       next.textContent = text;
@@ -173,11 +179,12 @@
       }).catch(() => undefined);
     };
     project.addEventListener('change', () => { support(); accounts(); void preview(); });
-    for (const input of [time, hours, prompt, check]) input.addEventListener('input', preview);
+    for (const input of [title, time, hours, prompt, check]) input.addEventListener('input', preview);
     for (const input of [account, job, merge]) input.addEventListener('change', preview);
     const sheet = CF.sheet({ title: item ? '编辑定时' : '新建定时', subtitle: '到点自己开一个新对话去做，不用你在场。' }, () => [
+      h('label.field', h('span', '标题', h('span.hint', ' 列表里显示的名字')), title),
+      h('label.field', h('span', '要做的事', h('span.hint', ' 每次运行时发给 AI 的内容')), prompt),
       h('label.field', h('span', '项目'), project),
-      h('label.field', h('span', '要做的事'), prompt),
       h('label.field', h('span', '先检查（可选）', checkHint), check),
       h('div.field', h('span', '什么时候'), kinds),
       dayField, timeField, hoursField,
@@ -199,7 +206,7 @@
     }) } }, '确认并保存');
     layout(); support(); accounts(); void preview();
     sheet.foot(next, h('button.btn', { on: { click: () => sheet.close() } }, '取消'), save);
-    if (!item && !preset) prompt.focus();
+    if (!item && !preset) title.focus();
   }
 
   function row(item) {
@@ -210,7 +217,9 @@
       role: 'button', tabindex: 0, title: '看它的详情和每次运行',
       on: { click: () => openSchedule(item.id), keydown: event => { if (event.key === 'Enter') openSchedule(item.id); } },
     },
-    h('div.what', h('strong', { title: item.prompt }, item.prompt),
+    h('div.what', h('strong', item.name || item.prompt),
+      // A backend older than titles gives no name: its prompt stands in the title's place, as before.
+      promptApart(item) ? h('p.schedule-prompt', item.prompt) : null,
       h('div.schedule-meta', h('span', projectName(item.projectId)), item.account ? [h('span', '·'), h('span.acct', { title: item.account }, item.account)] : null, tags(item))),
     h('div.when', h('strong', item.label), h('small', item.enabled ? '下次 ' + when(item.nextAt) : '已关')),
     h('div.last', last
@@ -219,6 +228,15 @@
       : h('span.run-text', '还没有跑过')),
     h('span.chev', '›'));
   }
+
+  /** The prompt, whole, as body text: folded to a few lines when long, opened by 展开全部 (kept across redraws). */
+  const promptBlock = prompt => {
+    const long = prompt.length > 160 || prompt.split('\n').length > 4;
+    const open = !long || folds.get('prompt') === true;
+    const text = h('div.detail-prompt-text' + (open ? '' : '.folded'), prompt);
+    const more = long ? h('button.detail-prompt-more', { type: 'button', on: { click: () => { folds.set('prompt', !open); render(); } } }, open ? '收起' : '展开全部') : null;
+    return h('div.detail-prompt', h('div.detail-prompt-label', '要做的事（每次发给 AI 的内容）'), text, more);
+  };
 
   /** One 定时's own page: what it does, in full; its actions; every run kept, by day. */
   function detailPage() {
@@ -245,11 +263,12 @@
       back,
       h('div.detail-head',
         h('div',
-          h('h1.detail-title', item.prompt),
+          h('h1.detail-title', item.name || item.prompt),
           h('div.detail-meta',
             h('span', h('b', item.label), item.enabled ? '，下次 ' + when(item.nextAt) : '，已关'),
             h('span', projectName(item.projectId) + (item.account ? ' · ' + item.account : '')),
             h('span', item.job ? (item.merge ? '独立分支，领航可合并' : '独立分支，每次等你收下') : '直接在项目里做')),
+          promptApart(item) ? promptBlock(item.prompt) : null,
           item.check ? h('div.detail-check', '先检查', h('code', item.check), '退出 0 才开始') : null,
           h('details.detail-how', fold('how', false), h('summary', '它会这样做（确认过的内容）'), h('ul', (item.summary || []).map(line => h('li', line))))),
         h('div.detail-actions', toggle(item),

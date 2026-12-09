@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { label, nextAfter, parseRule, ruleFromWords, runOutcome, scopeChanges, summary } from '../dist/schedules.js';
+import { label, nextAfter, parseRule, ruleFromWords, runOutcome, scheduleName, scopeChanges, summary } from '../dist/schedules.js';
 import { environment, lastTurn, until } from './helpers.mjs';
 import { fakeCodex } from './fakes.mjs';
 
@@ -228,6 +228,10 @@ test('the command line manages schedules like the App', { timeout: 120_000 }, as
     assert.match(await cli('schedule', 'edit', id, 'prompt', 'hello', 'there', ...config), /要这样改这个定时：[\s\S]*--yes/);
     assert.match(await cli('schedule', 'edit', id, 'prompt', 'hello', 'there', '--yes', ...config), /hello there\n$/);
     assert.equal((await env.get('schedules')).body[0].job, false);
+    // A title is only a name: set or taken off without --yes; the list shows it in the prompt's place.
+    assert.match(await cli('schedule', 'edit', id, 'title', '每周', '整理', ...config), /  每周 整理\n$/);
+    assert.equal((await env.get('schedules')).body[0].prompt, 'hello there');
+    assert.match(await cli('schedule', 'edit', id, 'title', '--none', ...config), /  hello there\n$/);
 
     const conversation = (await cli('schedule', 'run', id, ...config)).trim();
     await until(() => lastTurn(env, conversation), value => value?.status === 'done', 'cli run');
@@ -333,5 +337,54 @@ test('creating, or changing what a schedule does or may do, needs the user\'s co
     // One written before accounts were kept runs as before, and says so.
     rewrite(env, list => { delete list[0].account; });
     assert.match((await shown(env, made.id)).summary.join('\n'), /没指定（旧定时）.*现在是 codex-a/);
+  } finally { await env.close(); }
+});
+
+test('a schedule is shown by a short title of its own, apart from its prompt; one without a title by a short stand-in', () => {
+  const long = '每天检查 https://github.com/zhchxiao123/coderfleet 中打开的 Issue 和 PR，优先处理新增或有实质更新的条目。Issue：优先挑明确、可验证、尚无进行中修复的一项。';
+  assert.equal(scheduleName({ title: '  每日 Issue/PR 巡查  ', prompt: long }), '每日 Issue/PR 巡查');
+  // No title (written before titles, or left empty): the first clause, links by their last part, never the whole prompt.
+  assert.equal(scheduleName({ title: '', prompt: long }), '每天检查 coderfleet 中打开的 Issue 和 PR');
+  assert.equal(scheduleName({ prompt: '\n\n  看看昨天的提交有没有问题\n有就列出来' }), '看看昨天的提交有没有问题');
+  const run = scheduleName({ prompt: '一'.repeat(100) });
+  assert.equal([...run].length, 32);
+  assert.ok(run.endsWith('…'));
+  assert.equal(scheduleName({ prompt: 'see https://example.com/ now' }), 'see example.com now');
+  assert.equal(scheduleName({ prompt: '' }), '未命名定时');
+
+  // The title is how it is shown, not what it does: changing it needs no confirmation.
+  const saved = { id: 'a', title: '审查', projectId: 'web', account: 'codex-a', prompt: '审查 PR', check: '', rule: { kind: 'daily', time: '12:00' }, job: false, merge: false, enabled: true, createdAt: '', nextAt: '', runs: [] };
+  assert.deepEqual(scopeChanges(saved, { title: '每日审查' }), []);
+});
+
+test('the title is kept apart from the prompt: the prompt is what each run is told, unchanged; old schedules keep theirs', { timeout: 120_000 }, async () => {
+  const env = await setup();
+  try {
+    const rule = { kind: 'daily', time: '12:00' };
+    const prompt = '审查打开的 PR，列出问题。\n第二行写得很长很长';
+    assert.equal((await env.post('schedules', { projectId: 'web', title: '标'.repeat(61), prompt, rule, confirmed: true })).status, 400);
+    const made = (await env.post('schedules', { projectId: 'web', title: ' 每日\nPR 审查 ', prompt, rule, confirmed: true })).body;
+    assert.deepEqual([made.title, made.name, made.prompt], ['每日 PR 审查', '每日 PR 审查', prompt]);
+    // The title is not part of what it does: changed at once, without the user's confirmation, and the next time stays.
+    assert.equal((await env.post('schedules/preview', { id: made.id, title: '每天的 PR 审查' })).body.confirm, false);
+    const renamed = (await env.put('schedules/' + made.id, { title: '每天的 PR 审查' })).body;
+    assert.deepEqual([renamed.title, renamed.name, renamed.prompt, renamed.nextAt, renamed.enabled], ['每天的 PR 审查', '每天的 PR 审查', prompt, made.nextAt, true]);
+    // Each run is told the prompt only, as it was written.
+    const run = (await env.post('schedules/' + made.id + '/run')).body;
+    const turn = await until(() => lastTurn(env, run.conversationId), value => value?.status === 'done', 'run');
+    assert.ok(turn.answer.startsWith('echo:' + prompt + ':'), turn.answer);
+    assert.doesNotMatch(turn.answer, /每天的 PR 审查/);
+    // Emptied: shown by the stand-in again.
+    assert.equal((await env.put('schedules/' + made.id, { title: '' })).body.name, '审查打开的 PR');
+
+    // One saved before titles were kept: shown by the stand-in, its prompt untouched, and still saved without a title.
+    rewrite(env, list => { list[0].title = undefined; });
+    const old = await shown(env, made.id);
+    assert.deepEqual([old.title, old.name, old.prompt], ['', '审查打开的 PR', prompt]);
+    await env.put('schedules/' + made.id, { enabled: false });
+    const saved = JSON.parse(readFileSync(join(env.root, 'state', 'schedules.json'), 'utf8')).schedules[0];
+    assert.equal(saved.prompt, prompt);
+    // A run that did not start is told by its name too (both Apps' notifications).
+    assert.equal((await env.get('schedules')).body[0].name, '审查打开的 PR');
   } finally { await env.close(); }
 });

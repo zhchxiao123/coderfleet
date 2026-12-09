@@ -20,11 +20,13 @@ export interface ConversationSummary {
 /** `schedule`: a 定时's run did not start (no conversation: `conversation.id` is ''; `schedule` says which and why). */
 export type EventKind = 'attention' | 'done' | 'failed' | 'schedule';
 /** A 定时 whose latest run by the clock did not start, as the change feed lists it (`scheduleFailures`). */
-export interface ScheduleFailure { readonly id: string; readonly at: string; readonly projectId: string; readonly label: string; readonly prompt: string; readonly note: string }
+export interface ScheduleFailure { readonly id: string; readonly at: string; readonly projectId: string; readonly label: string; readonly prompt: string; readonly note: string;
+  /** How the 定时 is shown (its title, or a short stand-in); '' from a backend older than titles. */
+  readonly name: string }
 export interface ConversationEvent { readonly kind: EventKind; readonly conversation: ConversationSummary; readonly schedule?: ScheduleFailure }
 
 export function scheduleFailures(value: unknown): ScheduleFailure[] {
-  return entries(value).map(item => ({ id: text(item.id), at: text(item.at), projectId: text(item.projectId), label: text(item.label), prompt: text(item.prompt), note: text(item.note) }))
+  return entries(value).map(item => ({ id: text(item.id), at: text(item.at), projectId: text(item.projectId), label: text(item.label), name: text(item.name), prompt: text(item.prompt), note: text(item.note) }))
     .filter(item => item.id && item.at);
 }
 
@@ -64,7 +66,7 @@ export function conversationEvents(previous: readonly ConversationSummary[], cur
 }
 
 export function notificationText(event: ConversationEvent): { title: string; body: string } {
-  if (event.schedule) return { title: event.conversation.name, body: event.schedule.prompt.replace(/\s+/g, ' ').slice(0, 60) + ' · ' + event.schedule.note.slice(0, 120) };
+  if (event.schedule) return { title: event.conversation.name, body: (event.schedule.name || event.schedule.prompt.replace(/\s+/g, ' ').slice(0, 60)) + ' · ' + event.schedule.note.slice(0, 120) };
   return { title: event.conversation.name, body: event.conversation.projectId + ' · ' + LABELS[event.kind] };
 }
 

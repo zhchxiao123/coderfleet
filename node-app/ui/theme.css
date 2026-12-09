@@ -1256,6 +1256,7 @@ img.qr { width: 240px; height: 240px; image-rendering: pixelated; border-radius:
 .schedule-row:hover { background: var(--hover); }
 .schedule-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .schedule-row .what strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; font-weight: 600; line-height: 1.45; word-break: break-word; }
+.schedule-prompt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 3px 0 0; color: var(--text-2); font-size: 13px; font-weight: 400; line-height: 1.5; word-break: break-word; }
 .schedule-row .when strong { display: block; font-size: 13.5px; font-weight: 600; }
 .schedule-row small { display: block; color: var(--text-3); font-size: 12px; margin-top: 2px; }
 .schedule-meta { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--text-3); font-size: 12px; white-space: nowrap; min-width: 0; }
@@ -1286,6 +1287,11 @@ img.qr { width: 240px; height: 240px; image-rendering: pixelated; border-radius:
 .detail-title { margin: 0; font-size: 21px; font-weight: 650; line-height: 1.45; letter-spacing: -0.01em; word-break: break-word; }
 .detail-meta { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; color: var(--text-2); font-size: 13px; }
 .detail-meta b { color: var(--text); font-weight: 600; }
+.detail-prompt { margin-top: 14px; }
+.detail-prompt-label { color: var(--text-3); font-size: 12px; margin-bottom: 4px; }
+.detail-prompt-text { color: var(--text); font-size: 14px; font-weight: 400; line-height: 1.7; white-space: pre-wrap; word-break: break-word; user-select: text; }
+.detail-prompt-text.folded { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.detail-prompt-more { border: 0; background: none; padding: 2px 0; margin-top: 2px; color: var(--accent); font-size: 13px; cursor: pointer; }
 .detail-check { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; color: var(--text-2); font-size: 12.5px; }
 .detail-check code { padding: 2px 7px; border-radius: 6px; background: var(--fill); color: var(--text); font-family: var(--mono); word-break: break-all; }
 .detail-how { margin-top: 16px; }

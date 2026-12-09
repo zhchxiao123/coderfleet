@@ -1,5 +1,7 @@
 // 定时 on the phone: the same list, sheet and confirmation as the desktop's 定时 page, on the same routes. What a 定时 does or
 // may do is saved only with 确认并保存 after its lines (the backend's) are on screen; on/off needs none; deleting asks first.
+import 'dart:io';
+
 import 'package:coderfleet_mobile/src/clock.dart';
 import 'package:coderfleet_mobile/src/ui/schedules_screen.dart';
 // ignore: deprecated_member_use
@@ -216,5 +218,91 @@ void main() {
     expect(find.textContaining('· 每天 12:00'), findsOneWidget);
     expect(find.byIcon(Icons.alarm), findsWidgets);
     await teardown(tester);
+  });
+
+  group('a 定时 is shown by a short title with its prompt as body text under it', () {
+    const long = '每天检查 https://github.com/example/coderfleet 中打开的 Issue 和 PR，优先处理新增或有实质更新的条目。Issue：优先挑明确、可验证、尚无进行中修复的一项，在独立分支上尝试修复并跑相关测试，交独立复审；涉及桌面和手机共有功能时，同步修改并验收双端；需要先定方案或超出范围时只给方案，等用户点头再改。不自动推送、开 PR、关闭 Issue 或合并。';
+    Map<String, dynamic> saved(String id, String title) => {'id': id, 'title': title, 'projectId': 'coderfleet', 'account': 'claude-a', 'prompt': long, 'rule': {'kind': 'daily', 'time': '12:00'},
+      'label': '每天 12:00', 'job': false, 'merge': false, 'enabled': true, 'busy': false, 'nextAt': currentTime().add(const Duration(hours: 2)).toUtc().toIso8601String(), 'last': null, 'runs': [],
+      'summary': ['什么时候：每天 12:00', '要做的事：$long']};
+    // The fake names an untitled one by its first clause, as the backend's stand-in does (never the whole prompt).
+    const standIn = '每天检查 https://github.com/example/coderfleet 中打开的 Issue 和 PR';
+
+    // SHOTS=<dir>: saves what the phone showed, at iPhone size.
+    final shots = Platform.environment['SHOTS'];
+    Future<void> shot(WidgetTester tester, String name) async { if (shots != null) await screenshot(tester, '$shots/schedules-$name.png'); }
+
+    testWidgets('the list and its own screen: title, a short preview, the whole prompt on request; an old one by its stand-in', (tester) async {
+      tester.view.physicalSize = const Size(1179, 2556);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final backend = withAccounts();
+      backend.schedules..add(saved('s1', 'coderfleet 每日 Issue/PR 巡查'))..add(saved('s2', ''));
+      await pumpApp(tester, backend);
+      await openSchedules(tester);
+      final title = tester.widget<Text>(find.text('coderfleet 每日 Issue/PR 巡查'));
+      expect((title.maxLines, title.style?.fontWeight), (1, FontWeight.w600));
+      expect(find.text(standIn), findsOneWidget);
+      final previews = tester.widgetList<Text>(find.byKey(const ValueKey('schedulePromptPreview'))).toList();
+      expect(previews, hasLength(2));
+      for (final preview in previews) {
+        expect((preview.data, preview.maxLines, preview.style?.fontWeight), (long, 2, null));
+      }
+      await shot(tester, 'list');
+
+      // Its own screen: the title as heading; the whole prompt as body text, folded until 展开全部.
+      await openSchedule(tester, 'coderfleet 每日 Issue/PR 巡查');
+      expect(find.text('要做的事（每次发给 AI 的内容）'), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const ValueKey('schedulePromptText'))).maxLines, 4);
+      await shot(tester, 'detail');
+      await tester.tap(find.byKey(const ValueKey('schedulePromptMore')));
+      await settle(tester, 2);
+      expect(tester.widget<SelectableText>(find.byKey(const ValueKey('schedulePromptText'))).data, long);
+      expect(find.text('收起'), findsOneWidget);
+      await shot(tester, 'detail-open');
+      await tester.pageBack();
+      await settle(tester);
+
+      // The old one: its stand-in on its screen; 编辑 shows an empty title that says what it is shown as, and the prompt whole.
+      await openSchedule(tester, standIn);
+      expect(find.text(standIn), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('scheduleEdit')));
+      await settle(tester);
+      expect(tester.widget<TextField>(find.byKey(const ValueKey('scheduleTitle'))).controller!.text, '');
+      expect(find.text('不填就显示为「$standIn」'), findsOneWidget);
+      expect(tester.widget<TextField>(find.byKey(const ValueKey('schedulePrompt'))).controller!.text, long);
+      await shot(tester, 'edit-old');
+      // A title alone is only a name: a plain 保存, and only the title is sent (the prompt is not rewritten).
+      await tester.enterText(find.byKey(const ValueKey('scheduleTitle')), '  每日巡查 ');
+      await settle(tester, 4);
+      await tester.ensureVisible(find.byKey(const ValueKey('scheduleSave')));
+      expect(find.widgetWithText(FilledButton, '保存'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('scheduleSave')));
+      await settle(tester);
+      expect(calls(backend, 'PUT', 'schedules/s2').single['body'], {'title': '每日巡查', 'confirmed': true});
+      expect(backend.schedules[1]['prompt'], long);
+      expect(find.text('每日巡查'), findsOneWidget);
+      await teardown(tester);
+    });
+
+    testWidgets('a new one: the title first, then what to do; both sent, apart', (tester) async {
+      final backend = withAccounts();
+      await pumpApp(tester, backend);
+      await openSchedules(tester);
+      await tester.tap(find.byKey(const ValueKey('newSchedule')));
+      await settle(tester);
+      expect(tester.getTopLeft(find.byKey(const ValueKey('scheduleTitle'))).dy, lessThan(tester.getTopLeft(find.byKey(const ValueKey('schedulePrompt'))).dy));
+      await tester.enterText(find.byKey(const ValueKey('scheduleTitle')), '每日 PR 审查');
+      await tester.enterText(find.byKey(const ValueKey('schedulePrompt')), '审查打开的 PR，列出问题和修复建议');
+      await settle(tester, 4);
+      await tester.ensureVisible(find.byKey(const ValueKey('scheduleSave')));
+      await tester.tap(find.byKey(const ValueKey('scheduleSave')));
+      await settle(tester);
+      final body = calls(backend, 'POST', 'schedules').single['body'] as Map;
+      expect([body['title'], body['prompt'], body['confirmed']], ['每日 PR 审查', '审查打开的 PR，列出问题和修复建议', true]);
+      expect(find.text('每日 PR 审查'), findsOneWidget);
+      expect(find.text('审查打开的 PR，列出问题和修复建议'), findsOneWidget);
+      await teardown(tester);
+    });
   });
 }

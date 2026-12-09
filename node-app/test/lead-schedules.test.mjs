@@ -20,7 +20,7 @@ test('领航 proposes 定时 on cards only the user confirms; time, on/off and �
     if (results) return /没做成/.test(results.join()) ? '没办成：' + results.join() : '好了：' + results.join();
     if (/列出/.test(words)) return [['list_schedules', {}]];
     if (/替我点/.test(words)) return [['answer_card', { card: words.split(' ').at(-1).trim(), answer: CONFIRM }]];
-    if (/新建/.test(words)) return [['schedule', { action: 'create', project: 'web', text: '审查打开的 PR，列出问题', rule: RULE, job: true }]];
+    if (/新建/.test(words)) return [['schedule', { action: 'create', project: 'web', title: '每日 PR 审查', text: '审查打开的 PR，列出问题', rule: RULE, job: true }]];
     if (/改到一点/.test(words)) return [['schedule', { action: 'change', id, rule: { kind: 'daily', time: '13:00' } }]];
     if (/关掉/.test(words)) return [['schedule', { action: 'change', id, enabled: false }]];
     if (/让它自己合并/.test(words)) return [['schedule', { action: 'change', id, merge: true }]];
@@ -65,12 +65,12 @@ test('领航 proposes 定时 on cards only the user confirms; time, on/off and �
     assert.equal((await env.as(phone, 'POST', 'lead/asks/' + card.id, { answer: CONFIRM })).status, 200);
     const [made] = await list();
     id = made.id;
-    assert.deepEqual([made.projectId, made.account, made.job, made.merge, made.label], ['web', 'codex-a', true, false, '每天 12:00']);
-    assert.ok((await items()).some(item => item.type === 'note' && /建好了定时：每天 12:00/.test(item.text)));
+    assert.deepEqual([made.projectId, made.account, made.job, made.merge, made.label, made.title, made.prompt], ['web', 'codex-a', true, false, '每天 12:00', '每日 PR 审查', '审查打开的 PR，列出问题']);
+    assert.ok((await items()).some(item => item.type === 'note' && /建好了定时「每日 PR 审查」：每天 12:00/.test(item.text)));
     assert.equal((await env.post('lead/asks/' + card.id, { answer: CONFIRM })).status, 409);
 
     // It sees them; a new time and on/off are done without a card.
-    assert.match(await say('列出定时'), new RegExp('好了：- ' + id + '【web · codex-a】每天 12:00，下次 .*独立分支，不自己合并：审查打开的 PR'));
+    assert.match(await say('列出定时'), new RegExp('好了：- ' + id + '「每日 PR 审查」【web · codex-a】每天 12:00，下次 .*独立分支，不自己合并：审查打开的 PR'));
     await say('改到一点');
     assert.equal((await list())[0].label, '每天 13:00');
     await say('关掉它');

@@ -52,6 +52,9 @@ void main() {
     final failure = ScheduleFailure(id: 's1', at: '2026-12-06T04:00:00.000Z', projectId: 'web', label: '每天 12:00', prompt: '审查 PR', note: '容器没有启动起来');
     final event = scheduleEvents([], [failure]).single;
     expect((event.kind, event.title, event.body, event.payload), (ConversationEventKind.schedule, '定时没开始：每天 12:00', '审查 PR · 容器没有启动起来', 'schedule:s1'));
+    // Told by its name (title or short stand-in) when the backend gives one, never the whole prompt.
+    final named = ScheduleFailure.fromJson({...{'id': 's1', 'at': '2026-12-06T04:00:00.000Z', 'projectId': 'web', 'label': '每天 12:00', 'prompt': '审查 PR，' * 40, 'note': '容器没有启动起来'}, 'name': '每日审查'});
+    expect(scheduleEvents([], [named]).single.body, '每日审查 · 容器没有启动起来');
     expect(scheduleEvents([failure], [failure]), isEmpty);
     expect(scheduleEvents([failure], [ScheduleFailure(id: 's1', at: '2026-12-07T04:00:00.000Z', projectId: 'web', label: '', prompt: '', note: '')]), hasLength(1));
   });

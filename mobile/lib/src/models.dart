@@ -893,14 +893,23 @@ class ScheduleCheck {
 /// A 定时: what it does on which project and account, when, how its work is taken in, and the lines the user confirmed ([summary]).
 class Schedule {
   Schedule({required this.id, required this.projectId, required this.account, required this.prompt, required this.rule, required this.label,
-      required this.job, required this.merge, required this.enabled, required this.nextAt, required this.busy, this.check = '', this.last, this.summary = const [], this.recent = const [], this.runs = const []});
+      required this.job, required this.merge, required this.enabled, required this.nextAt, required this.busy, this.title = '', this.name = '', this.check = '', this.last, this.summary = const [], this.recent = const [], this.runs = const []});
   factory Schedule.fromJson(Map<String, dynamic> json) => Schedule(
-        id: _text(json['id']), projectId: _text(json['projectId']), account: _text(json['account']), prompt: _text(json['prompt']), check: _text(json['check']),
+        id: _text(json['id']), title: _text(json['title']), name: _text(json['name']), projectId: _text(json['projectId']), account: _text(json['account']),
+        prompt: _text(json['prompt']), check: _text(json['check']),
         rule: ScheduleRule.fromJson(_map(json['rule'])), label: _text(json['label']), job: json['job'] == true, merge: json['merge'] == true,
         enabled: json['enabled'] == true, nextAt: DateTime.tryParse(_text(json['nextAt'])), busy: json['busy'] == true,
         last: json['last'] is Map ? ScheduleRun.fromJson(_map(json['last'])) : null, summary: _strings(json['summary']),
         recent: _maps(json['recent']).map(ScheduleRun.fromJson).toList(), runs: _maps(json['runs']).map(ScheduleRun.fromJson).toList());
   final String id, projectId, account, prompt, label;
+  /// What the user calls it ('' when none); only how it is shown, never sent to the AI.
+  final String title;
+  /// How the backend shows it: its title, else a short stand-in from the prompt; '' from a backend older than titles.
+  final String name;
+  /// What stands in the title's place: [name], or the prompt where the backend gives none (as before titles).
+  String get heading => name.isNotEmpty ? name : prompt;
+  /// The prompt says more than [heading]: shown under it as body text.
+  bool get promptApart => name.isNotEmpty && prompt.trim() != name;
   /// 先检查: the command run before each run ('' when none).
   final String check;
   final ScheduleRule rule;
@@ -917,10 +926,12 @@ class Schedule {
 /// What a 定时 being written or changed would be, before 确认并保存: the lines the user confirms, which parts of what it does or may do change,
 /// and whether the save needs the confirmation (a new one, or such a part changed).
 class SchedulePreview {
-  SchedulePreview({this.label = '', this.nextAt, this.summary = const [], this.changes = const [], this.confirm = true, this.checkHint = ''});
-  factory SchedulePreview.fromJson(Map<String, dynamic> json) => SchedulePreview(label: _text(json['label']), nextAt: DateTime.tryParse(_text(json['nextAt'])),
+  SchedulePreview({this.label = '', this.name = '', this.nextAt, this.summary = const [], this.changes = const [], this.confirm = true, this.checkHint = ''});
+  factory SchedulePreview.fromJson(Map<String, dynamic> json) => SchedulePreview(label: _text(json['label']), name: _text(json['name']), nextAt: DateTime.tryParse(_text(json['nextAt'])),
       summary: _strings(json['summary']), changes: _strings(json['changes']), confirm: json['confirm'] != false, checkHint: _text(json['checkHint']));
   final String label;
+  /// How it would be shown (its title, or the stand-in when the title is left empty); '' while there is no prompt yet.
+  final String name;
   /// How a check's exit code is read, in the backend's words (the desktop shows the same).
   final String checkHint;
   final DateTime? nextAt;
@@ -930,10 +941,11 @@ class SchedulePreview {
 
 /// A 定时 whose latest run by the clock did not start, as the conversation feed lists it: notified once.
 class ScheduleFailure {
-  ScheduleFailure({required this.id, required this.at, required this.projectId, required this.label, required this.prompt, required this.note});
+  ScheduleFailure({required this.id, required this.at, required this.projectId, required this.label, required this.prompt, required this.note, this.name = ''});
   factory ScheduleFailure.fromJson(Map<String, dynamic> json) => ScheduleFailure(id: _text(json['id']), at: _text(json['at']), projectId: _text(json['projectId']),
-      label: _text(json['label']), prompt: _text(json['prompt']), note: _text(json['note']));
-  final String id, at, projectId, label, prompt, note;
+      label: _text(json['label']), name: _text(json['name']), prompt: _text(json['prompt']), note: _text(json['note']));
+  /// `name`: how the 定时 is shown (its title, or a short stand-in); '' from a backend older than titles.
+  final String id, at, projectId, label, prompt, note, name;
   String get key => '$id@$at';
 }
 

@@ -46,12 +46,15 @@ test('the watcher notifies about a real backend: approval, then the finished tur
 });
 
 test('a 定时 run that did not start is notified once, from the same change feed, with what it was and why', () => {
-  const failure = { id: 's1', at: '2026-12-06T04:00:00.000Z', projectId: 'web', label: '每天 12:00', prompt: '审查 PR', note: '容器没有启动起来' };
+  const failure = { id: 's1', at: '2026-12-06T04:00:00.000Z', projectId: 'web', label: '每天 12:00', name: '每日审查', prompt: '审查 PR', note: '容器没有启动起来' };
   assert.deepEqual(scheduleFailures([failure, { id: '', at: 'x' }]), [failure]);
   const [event] = scheduleEvents([], [failure]);
   assert.equal(event.kind, 'schedule');
   assert.equal(event.conversation.id, '');
-  assert.deepEqual(notificationText(event), { title: '定时没开始：每天 12:00', body: '审查 PR · 容器没有启动起来' });
+  // Told by its name (title or short stand-in), never the whole prompt; a backend older than titles gives none.
+  assert.deepEqual(notificationText(event), { title: '定时没开始：每天 12:00', body: '每日审查 · 容器没有启动起来' });
+  const [older] = scheduleEvents([], scheduleFailures([{ ...failure, name: undefined }]));
+  assert.equal(notificationText(older).body, '审查 PR · 容器没有启动起来');
   assert.deepEqual(scheduleEvents([failure], [failure]), []);
   assert.equal(scheduleEvents([failure], [{ ...failure, at: '2026-12-07T04:00:00.000Z' }]).length, 1);
 });

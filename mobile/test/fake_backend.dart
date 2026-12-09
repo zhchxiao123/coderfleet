@@ -203,9 +203,14 @@ class FakeBackend {
     final label = switch (value['kind']) { 'every' => '每隔 ${value['hours']} 小时', 'weekly' => '每周 ${value['time']}', _ => '每天 ${value['time']}' };
     return {'label': label, 'nextAt': currentTime().add(const Duration(hours: 3)).toUtc().toIso8601String()};
   }
+  /// How the backend names a 定时: its title, else a short stand-in from its prompt (the backend's is cleverer: links, length).
+  static String _scheduleName(Map<String, dynamic> item) {
+    final title = (item['title'] as String? ?? '').trim();
+    return title.isNotEmpty ? title : (item['prompt'] as String? ?? '').split(RegExp('[，。\n]')).first.trim();
+  }
   Map<String, dynamic> _withRecent(Map<String, dynamic> item) {
   final runs = item['runs'] as List? ?? const [];
-  return {...item, 'recent': runs.sublist(runs.length > 7 ? runs.length - 7 : 0)};
+  return {...item, 'title': item['title'] ?? '', 'name': _scheduleName(item), 'recent': runs.sublist(runs.length > 7 ? runs.length - 7 : 0)};
 }
 
 List<String> _scheduleSummary(Map<String, dynamic> item) => [
@@ -284,17 +289,17 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => [
         final before = schedules.where((entry) => entry['id'] == body['id']).firstOrNull;
         final next = {...?before, for (final entry in body.entries) if (entry.key != 'id') entry.key: entry.value};
         final changes = before == null ? <String>[] : [for (final (key, word) in _scope) if ('${next[key]}' != '${before[key]}') word];
-        return _json({..._scheduleLabel(next['rule']), 'summary': _scheduleSummary(next), 'changes': changes, 'confirm': before == null || changes.isNotEmpty,
+        return _json({..._scheduleLabel(next['rule']), if ((next['prompt'] as String? ?? '').trim().isNotEmpty) 'name': _scheduleName(next), 'summary': _scheduleSummary(next), 'changes': changes, 'confirm': before == null || changes.isNotEmpty,
           'checkHint': '退出 0 才开始；退出 1 表示这次不用做；其他都算出错，会通知你'});
       case ('POST', ['schedules']):
         if (body['confirmed'] != true) return _json({'error': '新建定时要先看过它做什么、能做什么，再确认'}, 409);
         final project = projects.firstWhere((entry) => entry['id'] == body['projectId']);
-        final item = <String, dynamic>{'id': 's${_id()}', 'projectId': body['projectId'], 'account': (body['account'] as String?)?.isNotEmpty == true ? body['account'] : '${project['type']}-a',
+        final item = <String, dynamic>{'id': 's${_id()}', 'title': (body['title'] as String? ?? '').trim(), 'projectId': body['projectId'], 'account': (body['account'] as String?)?.isNotEmpty == true ? body['account'] : '${project['type']}-a',
           'prompt': body['prompt'], 'check': body['check'] ?? '', 'rule': body['rule'], 'job': body['job'] == true, 'merge': body['job'] == true && body['merge'] == true, 'enabled': true, 'busy': false,
           'nextAt': currentTime().add(const Duration(hours: 3)).toUtc().toIso8601String(), 'last': null, 'runs': <Map<String, dynamic>>[]};
         item.addAll({..._scheduleLabel(item['rule']), 'summary': _scheduleSummary(item)});
         schedules.add(item);
-        return _json(item, 201);
+        return _json(_withRecent(item), 201);
       case ('PUT', ['schedules', final id]):
         final item = schedules.where((entry) => entry['id'] == id).firstOrNull;
         if (item == null) return _json({'error': '这个定时不存在'}, 404);
@@ -302,7 +307,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => [
         if (changes.isNotEmpty && body['confirmed'] != true) return _json({'error': '改了${changes.join('、')}，要先看过再确认'}, 409);
         for (final entry in body.entries) { if (entry.key != 'confirmed') item[entry.key] = entry.value; }
         item.addAll({..._scheduleLabel(item['rule']), 'summary': _scheduleSummary(item)});
-        return _json(item);
+        return _json(_withRecent(item));
       case ('DELETE', ['schedules', final id]):
         schedules.removeWhere((entry) => entry['id'] == id);
         return _json({'removed': true});

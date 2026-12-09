@@ -46,6 +46,11 @@ export interface Run {
 
 export interface Schedule {
   readonly id: string;
+  /**
+   * What the user calls it, shown in its place in every list; '' when none (items written before it was kept, or left
+   * empty): shown then by `scheduleName`. Never part of what a run is told, nor of what the user confirms.
+   */
+  readonly title: string;
   readonly projectId: string;
   /**
    * The account every run goes on, confirmed with the rest of what the schedule may do. '' on items written before it was kept:
@@ -74,6 +79,10 @@ export const RECENT_RUNS = 7;
 /** A run this late is not made up. */
 export const MISSED_AFTER = 24 * 3600_000;
 const MAX_ORIGINS = 500;
+/** The longest title, in characters. */
+export const TITLE_MAX = 60;
+/** How long the stand-in for a missing title may be, in characters (… included). */
+const STAND_IN_MAX = 32;
 const HOUR = 3600_000;
 const WEEKDAYS = '日一二三四五六';
 
@@ -84,6 +93,34 @@ const clock = (value: string): [number, number] => {
   return [hours, minutes];
 };
 const padded = ([hours, minutes]: [number, number]): string => String(hours).padStart(2, '0') + ':' + String(minutes).padStart(2, '0');
+
+/** A title as saved: on one line, trimmed; throws ScheduleError when it is too long. */
+export function parseTitle(value: unknown): string {
+  const title = text(value).replace(/\s+/g, ' ').trim();
+  if ([...title].length > TITLE_MAX) throw new ScheduleError('标题最多 ' + TITLE_MAX + ' 个字');
+  return title;
+}
+
+/**
+ * How a 定时 is named wherever it is shown (both Apps, 领航, notifications, the command line): its title, else a short stand-in
+ * from its prompt (the first clause, links by their last part, clipped), so a long prompt is never shown as a title. The prompt
+ * itself is left as it is.
+ */
+export function scheduleName(item: { readonly title?: string; readonly prompt: string }): string {
+  const title = (item.title ?? '').replace(/\s+/g, ' ').trim();
+  if (title) return title;
+  const link = (url: string): string => {
+    try {
+      const parsed = new URL(url);
+      return parsed.pathname.split('/').filter(Boolean).at(-1) || parsed.hostname;
+    } catch { return url; }
+  };
+  const plain = item.prompt.replace(/https?:\/\/[^\s，。、；！？）」』"'<>]+/g, link);
+  const clause = plain.split(/[\n。！？；!?;，,：:]/).map(part => part.replace(/\s+/g, ' ').trim()).find(Boolean) ?? '';
+  if (!clause) return '未命名定时';
+  const characters = [...clause];
+  return characters.length > STAND_IN_MAX ? characters.slice(0, STAND_IN_MAX - 1).join('') + '…' : clause;
+}
 
 /** A rule from a request body or the saved file; throws ScheduleError when it is not one. */
 export function parseRule(value: unknown): Rule {
@@ -160,10 +197,10 @@ function latestDue(rule: Rule, due: Date, now: Date, zone: string): Date {
  */
 interface File { schedules: Schedule[]; origins: Record<string, string>; sources: Record<string, string>; zone: string; stored: Set<string>; repair: boolean }
 
-export interface ScheduleInput { readonly projectId: string; readonly account: string; readonly prompt: string; readonly check: string; readonly rule: Rule; readonly job: boolean; readonly merge: boolean }
+export interface ScheduleInput { readonly title?: string; readonly projectId: string; readonly account: string; readonly prompt: string; readonly check: string; readonly rule: Rule; readonly job: boolean; readonly merge: boolean }
 export type SchedulePatch = Partial<ScheduleInput> & { enabled?: boolean };
 
-/** What a schedule does and may do: changing any of it is confirmed again by the user (the rule and on/off are not). */
+/** What a schedule does and may do: changing any of it is confirmed again by the user (the title, the rule and on/off are not). */
 const SCOPE = ['projectId', 'account', 'prompt', 'check', 'job', 'merge'] as const;
 const SCOPE_WORDS: Readonly<Record<typeof SCOPE[number], string>> = { projectId: '项目', account: '账号', prompt: '要做的事', check: '先检查', job: '在独立分支上做', merge: '领航自己合并' };
 
@@ -265,7 +302,7 @@ export class Schedules {
     const check = text(item.check).trim();
     const number = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) ? value : null;
     return {
-      id: text(item.id), projectId: text(item.projectId), account: text(item.account), prompt: text(item.prompt), check, rule,
+      id: text(item.id), title: text(item.title), projectId: text(item.projectId), account: text(item.account), prompt: text(item.prompt), check, rule,
       job: item.job === true, merge: item.job === true && item.merge === true, enabled: inPlain && check ? item.on === true : item.enabled === true,
       createdAt: text(item.createdAt), nextAt: text(item.nextAt),
       runs: entries(item.runs).map((run): Run => {
@@ -380,7 +417,7 @@ export class Schedules {
 
   public create(input: ScheduleInput, now = new Date()): Schedule {
     return this.update(file => {
-      const item: Schedule = { ...input, check: input.check.trim(), merge: input.job && input.merge, id: randomUUID().replaceAll('-', '').slice(0, 8), enabled: true, createdAt: now.toISOString(),
+      const item: Schedule = { ...input, title: (input.title ?? '').trim(), check: input.check.trim(), merge: input.job && input.merge, id: randomUUID().replaceAll('-', '').slice(0, 8), enabled: true, createdAt: now.toISOString(),
         nextAt: nextAfter(input.rule, now, this.zone()).toISOString(), runs: [] };
       file.schedules.push(item);
       return item;

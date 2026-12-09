@@ -24,7 +24,7 @@ class ConversationEvent {
 
   String get title => schedule == null ? conversation.name : '定时没开始：${schedule!.label}';
   String get body => schedule != null
-      ? '${schedule!.prompt.replaceAll(RegExp(r'\s+'), ' ').characters.take(60)} · ${schedule!.note.characters.take(120)}'
+      ? '${schedule!.name.isNotEmpty ? schedule!.name : schedule!.prompt.replaceAll(RegExp(r'\s+'), ' ').characters.take(60)} · ${schedule!.note.characters.take(120)}'
       : '${conversation.projectId} · ${switch (kind) {
         ConversationEventKind.attention => '等你批准或回答',
         ConversationEventKind.done => '已完成',
