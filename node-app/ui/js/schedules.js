@@ -231,6 +231,7 @@
 
   /** The prompt, whole, as body text: folded to a few lines when long, opened by 展开全部 (kept across redraws). */
   const promptBlock = prompt => {
+    // The phone folds by the same rule (schedules_screen.dart _PromptBlock).
     const long = prompt.length > 160 || prompt.split('\n').length > 4;
     const open = !long || folds.get('prompt') === true;
     const text = h('div.detail-prompt-text' + (open ? '' : '.folded'), prompt);

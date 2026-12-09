@@ -821,7 +821,7 @@ const SCHEDULE_TOOLS: readonly ToolSpec[] = [
   tool('schedule', '新建、修改或删除一个定时（到点自己开新对话去做一件事，反复触发；可以带一条先检查的命令，通过了才开对话）。新建、删除，以及改项目、账号、要做的事、先检查、独立分支、自己合并，都会出一张卡片等用户本人点「' + CONFIRM + '」，点之前什么都不会变；只改时间或开关会直接生效。项目、账号、时间拿不准就问用户，不要猜。', {
     action: { type: 'string', enum: ['create', 'change', 'remove'] },
     id: { ...str, description: 'change、remove 必填：定时 ID（list_schedules 里的）' },
-    title: { ...str, description: '标题：一句短话说它是什么（20 个字以内，例如「每日 PR 审查」），列表里用它来认这个定时；只是名字，不会发给 AI。create 时写上；change 时填空字符串表示去掉' },
+    title: { ...str, description: '标题：一句短话说它是什么（越短越好，最多 60 个字，例如「每日 PR 审查」），列表里用它来认这个定时；只是名字，不会发给 AI。create 时写上；change 时填空字符串表示去掉' },
     project: { ...str, description: '项目名：create 必填' },
     account: { ...str, description: '每次用项目里的哪个账号跑；create 不写就用项目现在的默认账号' },
     text: { ...str, description: '要做的事，写完整：每次运行它就是新对话的第一条消息。create 必填' },
@@ -2124,9 +2124,9 @@ export class Lead {
 
   /**
    * A 定时's run did not start (the project, its account or its container): the user is told on a card, while 领航 is on. Nothing
-   * is retried; the 定时 runs again at its next time.
+   * is retried; the 定时 runs again at its next time. `name`: how the 定时 is shown (its title, or a short stand-in:
+   * schedules.ts scheduleName).
    */
-  /** `name`: how the 定时 is shown (its title, or a short stand-in: schedules.ts scheduleName). */
   public scheduleFailed(input: { id: string; label: string; name: string; prompt: string; projectId: string; note: string }): void {
     if (!this.on()) return;
     this.append({ ...this.stamp(), type: 'ask', kind: 'schedule', key: 'sf:' + input.id + ':' + short(), conversationId: '', conversation: '定时 ' + input.label, projectId: input.projectId, turnId: '',

@@ -226,7 +226,8 @@ class _PromptBlockState extends State<_PromptBlock> {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final long = widget.prompt.length > 120 || '\n'.allMatches(widget.prompt).length > 3;
+    // Folded by the same rule as the desktop's (schedules.js promptBlock).
+    final long = widget.prompt.length > 160 || '\n'.allMatches(widget.prompt).length > 3;
     final style = TextStyle(fontSize: 15, height: 1.6, color: palette.text);
     return Padding(padding: const EdgeInsets.only(top: 12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('要做的事（每次发给 AI 的内容）', style: TextStyle(color: palette.text3, fontSize: 12.5)),
