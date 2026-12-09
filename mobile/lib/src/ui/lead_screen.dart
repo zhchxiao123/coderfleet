@@ -23,6 +23,7 @@ import '../state.dart';
 import 'attachments.dart';
 import 'file_view.dart';
 import 'chat_screen.dart';
+import 'streaming_answer.dart';
 import 'theme.dart';
 import 'turn_view.dart';
 import '../clock.dart';
@@ -158,6 +159,12 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     ..addListener(() => setState(() {}));
   final inputFocus = FocusNode();
   bool sending = false, _chatOpen = false;
+  /// The words of the run being written, as a conversation's answer writes them (StreamingAnswer): one key for the run, held by its
+  /// draft and then by the reply that is kept for it, so the words go on being written out where they were instead of starting over.
+  String _wordsRun = '';
+  GlobalKey _wordsKey = GlobalKey();
+  /// Which row holds [_wordsKey] in this build: 'draft', or the id of the reply kept for [_wordsRun].
+  String _wordsAt = '';
   /// The card the box answers ('' when it talks to 领航), while that card still waits and takes words.
   String _replyTo = '';
   /// 等你 N's sheet: the card unfolded in it, and where that one stood (the next one unfolds there once it is answered).
@@ -874,7 +881,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       // A reply's time is under its words, on its side (as under a conversation's answer); its head says only whose words go to whom.
       'lead' => _LeadMark(key: key, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const _Flow(from: _lead, to: _you),
-          WholeMessage(text: item.text, child: Answer(text: item.text, onConversation: openConversation)),
+          WholeMessage(text: item.text, child: StreamingAnswer(key: _wordsAt == item.id ? _wordsKey : const ValueKey('words'), text: item.text, live: false, onConversation: openConversation)),
           if (_basis(item) case final basis?) Padding(padding: const EdgeInsets.only(top: 4), child: basis),
           for (final card in cards) _item(card),
           // Its time, then the button that copies its words whole (as under a conversation's answer).
@@ -955,6 +962,12 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         underDraft.add(card);
       }
     }
+    // Who holds the words being written: the draft while no reply is kept for its run, then that reply.
+    if (draft.isNotEmpty && liveRun != null && liveRun.isNotEmpty && liveRun != _wordsRun && replyOf[liveRun] == null) {
+      _wordsRun = liveRun;
+      _wordsKey = GlobalKey();
+    }
+    _wordsAt = _wordsRun.isEmpty ? '' : replyOf[_wordsRun]?.id ?? (draft.isNotEmpty && liveRun == _wordsRun ? 'draft' : '');
     final moved = {for (final cards in [...under.values, underDraft]) for (final card in cards) card.id};
     items.removeWhere((entry) => !entry.$2 && moved.contains(entry.$1.id));
     bool quiet((LeadItem, bool) entry) => !entry.$2 && (_settled(entry.$1) || _elsewhere(entry.$1));
@@ -1021,7 +1034,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     if (draft.isNotEmpty) {
       rows.add(_LeadMark(key: const ValueKey('draft'), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const _Flow(from: _lead, to: _you),
-        Answer(text: draft, onConversation: openConversation),
+        WholeMessage(text: draft, child: StreamingAnswer(key: _wordsAt == 'draft' ? _wordsKey : const ValueKey('words'), text: draft, live: true, onConversation: openConversation)),
         for (final card in underDraft) _item(card),
       ])));
     }

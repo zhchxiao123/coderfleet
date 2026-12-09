@@ -88,9 +88,11 @@ String tidyTail(String source) {
 /// One text block of an answer. While [live] (more text may come) and until all of it
 /// is on screen, the text is written out; after that it is the plain [Answer].
 class StreamingAnswer extends StatefulWidget {
-  const StreamingAnswer({super.key, required this.text, required this.live});
+  const StreamingAnswer({super.key, required this.text, required this.live, this.onConversation});
   final String text;
   final bool live;
+  /// As on [Answer]: opens a conversation the text names with a `conv:<id>` link (领航's words).
+  final void Function(String conversationId)? onConversation;
   @override
   State<StreamingAnswer> createState() => _StreamingAnswerState();
 }
@@ -152,7 +154,7 @@ class _StreamingAnswerState extends State<StreamingAnswer> with SingleTickerProv
   @override
   Widget build(BuildContext context) {
     final text = widget.text;
-    if (!_writing) return Answer(text: text);
+    if (!_writing) return Answer(text: text, onConversation: widget.onConversation);
     var upTo = _shown.floor();
     // A Latin word appears whole, not letter by letter; a character of two code units is never cut.
     while (upTo > 0 && upTo < text.length &&
@@ -166,7 +168,7 @@ class _StreamingAnswerState extends State<StreamingAnswer> with SingleTickerProv
     }
     if (_built.length > sources.length) _built.removeRange(sources.length, _built.length);
     for (var index = 0; index < sources.length; index += 1) {
-      final entry = (source: sources[index], widget: _Appear(key: ValueKey(index), child: Answer(text: sources[index])) as Widget);
+      final entry = (source: sources[index], widget: _Appear(key: ValueKey(index), child: Answer(text: sources[index], onConversation: widget.onConversation)) as Widget);
       if (index == _built.length) { _built.add(entry); } else if (_built[index].source != sources[index]) { _built[index] = entry; }
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final entry in _built) entry.widget]);

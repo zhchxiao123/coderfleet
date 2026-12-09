@@ -68,6 +68,25 @@ const load = get => {
 /** A line put on a connected page, as the thread holds it. */
 const mount = node => { const page = h('div'); page.connected = true; page.append(node); return page; };
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+/**
+ * stream.js's part, without its pace (it is drawn in a real Chromium in lead-render-browser.test.mjs): each stream draws all it was
+ * given at once and keeps what it was given (`sets`); `settled` is whether all of it is on screen, true unless a test says otherwise.
+ */
+const fakeStreams = (CF, make = CF.h) => {
+  const made = [];
+  CF.stream = {
+    create({ render, text, revealed, onSettled }) {
+      const node = make('div.assistant.streaming');
+      const stream = { node, revealed, onSettled, sets: [], settled: true, stopped: false,
+        set(next, finished) { stream.sets.push([next, finished]); node.replaceChildren(render(next)); },
+        detach: () => node, stop() { stream.stopped = true; } };
+      node.replaceChildren(render(text));
+      made.push(stream);
+      return stream;
+    },
+  };
+  return made;
+};
 /** Who settled a card and with what, as its row says it: [你说 / 你按建议定了 / 领航转过去 / 已在对话里处理, the words]. */
 const how = row => row.one('r-how').children.map(child => child.textContent);
 /** A head's words without the message's time at its end (`lead-time`, checked on its own). */
@@ -294,6 +313,7 @@ const page = ({ bridge } = {}) => {
   CF.chat = { sync: () => {} };
   runInNewContext(readFileSync(new URL('../ui/js/files.js', import.meta.url), 'utf8'), { window: { CF }, document: fieldDocument });
   // (setTimeout: a card jumped to is marked for a moment.)
+  const streams = fakeStreams(CF);
   runInNewContext(readFileSync(new URL('../ui/js/lead.js', import.meta.url), 'utf8'), { window: { CF }, document: fieldDocument, localStorage: { getItem: () => null, setItem: () => {} }, setTimeout });
   const visit = () => {
     const container = new Field('div'); container.connected = true;
@@ -301,7 +321,7 @@ const page = ({ bridge } = {}) => {
     const textarea = container.find('textarea')[0];
     return { container, textarea, row: container.one('attach-row'), send: container.one('send'), type: value => { textarea.value = value; textarea.fire('input'); } };
   };
-  return { CF, sent, uploads, visit, document: fieldDocument };
+  return { CF, sent, uploads, visit, streams, document: fieldDocument };
 };
 
 test('领航 keeps what was typed and attached across leaving the page: the same text, caret at its end, the box sized to it, the files with an upload still going on', async () => {
@@ -531,6 +551,7 @@ const loadThread = () => {
   CF.wholeText = node => node;
   CF.userWords = (text, time) => { const copy = CF.copyButton(text, '.turn-action.msg-copy'); if (time) time.append(copy); return h('div.bubble', text, time ? null : copy); };
   CF.uploadList = (projectId, paths) => paths.map(path => CF.isImageUpload(path) ? CF.uploadThumb(projectId, path) : CF.fileChip(CF.uploadName(path), CF.uploadSize(path)));
+  fakeStreams(CF, h);
   runInNewContext(readFileSync(new URL('../ui/js/lead.js', import.meta.url), 'utf8'), { window: { CF }, document });
   CF.api = async (method, path, body) => { calls.push(JSON.parse(JSON.stringify([method, path, body]))); return {}; };
   CF.busy = async (button, action) => action();
@@ -842,7 +863,7 @@ const waitingPage = items => {
       queueRows: () => drawer.all('lead-dq-row'),
       activeCard: () => drawer.one('lead-panel-card') };
   };
-  return { CF, state, sent, visit, document: made.document };
+  return { CF, state, sent, visit, streams: made.streams, document: made.document };
 };
 const approval = { ...base, id: 'p1', type: 'ask', kind: 'approval', conversation: '手机端侧边栏', key: 'kp', asked: 'Bash：npm install', why: '规矩里没写装依赖', lean: '', options: ['批准', '拒绝', '我去看'], free: false, resolved: null };
 const failed = { ...base, id: 'f1', type: 'ask', kind: 'failed', conversation: 'Dockerfile', key: 'kf', asked: '这一轮失败了：apt-get 超时', why: '', lean: '', options: ['重试', '我去看'], free: true, resolved: null };
@@ -1805,6 +1826,54 @@ test('a conversation 领航 opens while it writes sits under its words from the 
   Object.assign(state, { working: null, draft: '', liveRun: null, run: null });
   assert.deepEqual(order(), ['card']);
   assert.deepEqual(visit().container.one('lead-start-acts').all('lead-link').map(node => node.textContent), ['撤回']);
+});
+
+test('领航\'s answer being written goes through the stream a conversation\'s answer is written with: fed where it is as it grows, going on when the reply is kept, then the plain words', async () => {
+  const { CF, state, visit, streams } = waitingPage([]);
+  const asked = { ...base, id: 'u1', type: 'user', text: '冷启动空白', at: '2026-11-28T10:00:00.000Z' };
+  state.items = [asked];
+  Object.assign(state, { working: '', draft: '', liveRun: 'r1', run: 'u:u1' });
+  const { container } = visit();
+  assert.equal(streams.length, 0);
+  // The words start after the page was open: written out from their start, by one stream, as the reply's words.
+  state.draft = '先看了';
+  await CF.lead.refresh();
+  assert.equal(streams.length, 1);
+  const [stream] = streams;
+  assert.equal(stream.revealed, false);
+  assert.deepEqual(stream.sets.at(-1), ['先看了', false]);
+  assert.equal(container.one('streaming'), stream.node);
+  assert.ok(container.one('lead-msg').all('streaming').includes(stream.node));
+  // They grow: the same stream is given the rest, and nothing else on the page is drawn again (a running fade would start over).
+  const user = container.one('user-msg');
+  state.draft = '先看了两处';
+  await CF.lead.refresh();
+  assert.equal(streams.length, 1);
+  assert.deepEqual(stream.sets.at(-1), ['先看了两处', false]);
+  assert.equal(container.one('user-msg'), user);
+  // Kept before all of it is on screen: the same stream gets the whole text as finished, so it goes on where it was.
+  stream.settled = false;
+  state.items = [asked, { ...base, id: 'l1', type: 'lead', text: '先看了两处。', run: 'r1', at: '2026-11-28T10:00:09.000Z' }];
+  Object.assign(state, { working: null, draft: '', liveRun: null, run: null });
+  await CF.lead.refresh();
+  assert.equal(streams.length, 1);
+  assert.deepEqual(stream.sets.at(-1), ['先看了两处。', true]);
+  assert.equal(container.one('streaming'), stream.node);
+  assert.equal(stream.stopped, false);
+  // All of it on screen: the reply is the plain words, as after a reload.
+  stream.settled = true;
+  stream.onSettled();
+  assert.equal(container.one('streaming'), undefined);
+  assert.deepEqual(container.all('assistant').map(node => node.textContent), ['先看了两处。']);
+  // Opened while an answer is being written: what is there is shown at once, then the rest is written out.
+  Object.assign(state, { working: '', draft: '第二个回答', liveRun: 'r2', run: 'u:u2' });
+  visit();
+  assert.equal(streams.length, 2);
+  assert.equal(streams[1].revealed, true);
+  // Stopped before it was kept: the words leave the page and their stream is no longer written.
+  Object.assign(state, { working: null, draft: '', liveRun: null, run: null });
+  await CF.lead.refresh();
+  assert.equal(streams[1].stopped, true);
 });
 
 test('a run that opens a conversation, stops another and then replies: the stop stays a line of its own, the new one goes under the words, while writing, when over and after a reload', () => {

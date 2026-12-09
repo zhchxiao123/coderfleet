@@ -7,6 +7,7 @@ import 'package:coderfleet_mobile/src/models.dart';
 import 'package:coderfleet_mobile/src/state.dart';
 import 'package:coderfleet_mobile/src/ui/attachments.dart';
 import 'package:coderfleet_mobile/src/ui/lead_screen.dart';
+import 'package:coderfleet_mobile/src/ui/streaming_answer.dart';
 import 'package:coderfleet_mobile/src/ui/theme.dart';
 import 'package:coderfleet_mobile/src/ui/turn_view.dart';
 // ignore: deprecated_member_use
@@ -1995,6 +1996,77 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('领航\'s reply is written out as a conversation\'s answer is: the same widget and Markdown, paced while it comes, and going on where it was when the reply is kept', (tester) async {
+    const said = '先看了两处：\n\n- 第一处在 [登录页](https://example.com/login)，空白是因为冷启动没等配置\n- 第二处是缓存\n\n```dart\nawait config.ready;\n```\n\n改完再告诉你。';
+    final (backend, _) = await openLead(tester, prepare: (backend, named) {
+      backend.leadItems
+        ..clear()
+        ..add({'id': 'u1', 'type': 'user', 'text': '冷启动空白', 'at': '2026-11-28T10:00:00.000Z'});
+      backend.lead!.addAll({'run': 'u:u1', 'liveRun': 'r1', 'working': '', 'draft': ''});
+    });
+    // What the backend says next, on screen as soon as it comes (in short steps: a step writes out at most a few characters).
+    Future<void> deliver(void Function() change, Finder until) async {
+      change();
+      backend.changed();
+      for (var round = 0; round < 50 && until.evaluate().isEmpty; round++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(until, findsOneWidget);
+    }
+    String shown(Finder row) => tester.widgetList<Answer>(find.descendant(of: row, matching: find.byType(Answer))).map((answer) => answer.text).join('\n\n');
+    final draft = find.byKey(const ValueKey('draft')), kept = find.byKey(const ValueKey('l1'));
+    // All of it arrives at once: it is written out, a piece at a time, not put down whole.
+    final words = find.descendant(of: draft, matching: find.byType(StreamingAnswer));
+    await deliver(() => backend.lead!['draft'] = said, words);
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(words, findsOneWidget);
+    expect(tester.widget<StreamingAnswer>(words).live, isTrue);
+    expect(shown(draft).length, lessThan(said.length), reason: 'part of it is on screen');
+    // A half-written list item or code block is never drawn as raw Markdown.
+    expect(shown(draft), isNot(contains('```')));
+    final state = tester.state(words);
+    final keptWords = find.descendant(of: kept, matching: find.byType(StreamingAnswer));
+    // The reply is kept before all of it is on screen: the same words go on being written where they were, not drawn again whole.
+    await deliver(() {
+      backend.leadItems.add({'id': 'l1', 'type': 'lead', 'text': said, 'run': 'r1', 'at': '2026-11-28T10:00:09.000Z'});
+      backend.lead!.addAll({'run': null, 'liveRun': null, 'working': null, 'draft': ''});
+    }, keptWords);
+    expect(draft, findsNothing);
+    expect(shown(kept).length, lessThan(said.length), reason: 'still being written out');
+    expect(tester.state(keptWords), same(state));
+    expect(tester.widget<StreamingAnswer>(keptWords).live, isFalse);
+    await settle(tester);
+    // Once over it is the plain answer a conversation shows: one Answer with the whole text, its list, link and code block.
+    expect(tester.widget<Answer>(find.descendant(of: kept, matching: find.byType(Answer))).text, said);
+    expect(find.descendant(of: kept, matching: find.textContaining('第一处在', findRichText: true)), findsOneWidget);
+    expect(find.descendant(of: kept, matching: find.textContaining('登录页', findRichText: true)), findsOneWidget);
+    expect(find.descendant(of: kept, matching: find.text('await config.ready;')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await teardown(tester);
+  });
+
+  testWidgets('领航\'s words look as a conversation\'s answer does: the same text styles for paragraphs, list items, links and code', (tester) async {
+    const said = '一段话。\n\n- 一项\n- [链接](https://example.com)\n\n行内 `code`\n\n```\nblock\n```';
+    await openLead(tester, prepare: (backend, named) {
+      backend.leadItems
+        ..clear()
+        ..add({'id': 'l1', 'type': 'lead', 'text': said, 'at': '2026-11-28T10:00:09.000Z'});
+    });
+    // Every run of text and its style, as drawn.
+    List<String> drawn(Finder root) => [
+          for (final text in tester.widgetList<RichText>(find.descendant(of: root, matching: find.byType(RichText))))
+            for (final span in _leaves(text.text)) '${span.$1}|${span.$2?.fontSize}|${span.$2?.height}|${span.$2?.color}|${span.$2?.fontWeight}|${span.$2?.fontFamily}|${span.$2?.backgroundColor}',
+        ];
+    final lead = drawn(find.descendant(of: find.byKey(const ValueKey('l1')), matching: find.byType(Answer)));
+    final context = tester.element(find.byKey(const ValueKey('l1')));
+    await tester.pumpWidget(MaterialApp(theme: Theme.of(context), home: Scaffold(body: Answer(text: said))));
+    final conversation = drawn(find.byType(Answer));
+    expect(lead, isNotEmpty);
+    expect(lead, conversation);
+    await teardown(tester);
+  });
+
   testWidgets('what 领航 settled alone: an offer it left with 还是要做, a reply taken back with 改口 in the box; no 你在聊 row anywhere', (tester) async {
     final (backend, _) = await openLead(tester, prepare: (backend, named) {
       final login = named['login']!, port = named['port']!;
@@ -2232,4 +2304,15 @@ void main() {
     expect(tester.takeException(), isNull);
     await teardown(tester);
   });
+}
+
+/// The text of each leaf span under [span], with the style it is drawn in (inherited down the tree).
+Iterable<(String, TextStyle?)> _leaves(InlineSpan span, [TextStyle? parent]) sync* {
+  final style = parent?.merge(span.style) ?? span.style;
+  if (span is TextSpan) {
+    if (span.text != null && span.text!.isNotEmpty) yield (span.text!, style);
+    for (final child in span.children ?? const <InlineSpan>[]) {
+      yield* _leaves(child, style);
+    }
+  }
 }
