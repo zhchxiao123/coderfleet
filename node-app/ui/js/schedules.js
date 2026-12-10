@@ -1,5 +1,6 @@
 'use strict';
-// 定时 page: things the backend starts by itself at set times, each run in a new conversation.
+// 定时 page: things the backend starts by itself at set times, each run in a new conversation;
+// and one-shot 续聊 (wake an existing conversation once), listed above the recurring ones.
 // The list is for a glance (what, when, how its last runs went); a row opens that 定时's own page (view `id`):
 // all of what it does, its actions, and every run kept.
 (() => {
@@ -12,6 +13,7 @@
     { title: '定期跑测试', text: '每隔 6 小时跑一遍测试，失败了告诉我原因', rule: { kind: 'every', hours: 6 }, job: false },
   ];
   let items = null;
+  let wakes = null;
   let detail = null;
   let shownId = '';
   let host = null;
@@ -22,7 +24,7 @@
   /** 今天 09:00 · 明天 09:00 · 周三 03:00 · 12-01 09:00, in the workspace's time zone (定时 runs by it). */
   const when = CF.nearTime;
   const projectName = id => CF.state.projects.find(project => project.id === id)?.name || id;
-  const openConversation = run => CF.app.go({ name: 'chat', conversationId: run.conversationId, projectId: CF.findConversation(run.conversationId)?.projectId });
+  const openConversation = run => CF.app.go({ name: 'chat', conversationId: run.conversationId, projectId: CF.findConversation(run.conversationId)?.projectId || run.projectId });
   /** The prompt says more than the name it is shown by (an untitled short prompt is its own name): shown under it as body text. */
   const promptApart = item => Boolean(item.name) && item.prompt.trim() !== item.name;
   const openSchedule = id => CF.app.go({ name: 'schedules', id });
@@ -280,13 +282,52 @@
       h('div.card.run-log', runs.length ? runs : h('div.run-empty', '还没有跑过。')));
   }
 
+  async function cancelWake(item) {
+    if (!await CF.confirm('取消这条续聊？', (item.name || item.conversationId) + '\n' + (item.when || when(item.at)) + '\n到点会说：' + item.text, { danger: true, label: '取消续聊' })) return;
+    try { await CF.api('DELETE', 'continuations/' + item.id); } catch (error) { CF.fail(error); return; }
+    CF.toast('已取消续聊');
+    void CF.schedules.refresh(true);
+  }
+
+  function wakeRow(item) {
+    const title = item.name || item.conversationId;
+    return h('div.schedule-row.continuation', {
+      role: 'button', tabindex: '0',
+      on: {
+        click: () => { if (!item.gone) openConversation(item); },
+        keydown: event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (!item.gone) openConversation(item); } },
+      },
+    },
+      h('div.what',
+        h('strong', title + (item.gone ? '（对话已不在）' : '')),
+        h('div.schedule-meta', h('span', projectName(item.projectId)), h('span', '·'), h('span.tag.grey', '续聊一次')),
+        h('p.schedule-prompt', item.text)),
+      h('div.when', h('strong', item.when || when(item.at)), h('small', '到点往这个对话发')),
+      h('button.btn.small', {
+        on: { click: event => { event.stopPropagation(); void cancelWake(item); } },
+      }, '取消'));
+  }
+
   function listPage() {
     const create = h('button.btn.primary', { on: { click: () => edit() } }, CF.icon('plus', 14), '新建定时');
+    const wakeBlock = wakes?.length ? [
+      h('h2.schedule-section', '待续聊'),
+      h('div.card.schedule-list', wakes.map(wakeRow)),
+      h('p.schedule-note', '到点往已有对话再发一条，只触发一次。会话里或领航可以设；这里可以取消。'),
+    ] : [];
     const body = items === null ? h('div.empty', h('div.spinner', { style: 'margin:0 auto;width:20px;height:20px' }))
       : items.length ? [
+        ...wakeBlock,
+        wakes?.length ? h('h2.schedule-section', '周期定时') : null,
         h('div.card.schedule-list', items.map(row)),
         h('p.schedule-note', '后端没开着的时候到点不会跑；回来以后只补最近的一次，晚了超过一天就不补。上一次还没做完时，这一次会跳过。'),
       ]
+        : wakeBlock.length ? wakeBlock.concat([
+          h('div.card', { style: 'margin-top:16px' }, h('div.empty',
+            h('h3', '还没有周期定时'),
+            h('p', '把每天、每周都要做的事交给它：到点自己开一个新对话去做。'),
+            h('div', { style: 'margin-top:12px' }, create))),
+        ])
         : h('div.card', h('div.empty',
           h('div.glyph', CF.icon('clock', 22)),
           h('h3', '还没有定时'),
@@ -294,7 +335,7 @@
           h('div.schedule-examples', EXAMPLES.map(example => h('button.btn.small', { on: { click: () => edit(null, example) } }, example.text))),
           h('div', { style: 'margin-top:18px' }, h('button.btn.primary', { on: { click: () => edit() } }, CF.icon('plus', 14), '新建定时'))));
     return h('div.page-inner',
-      h('div.page-head', h('div', h('h1', '定时'), h('p', '到点自己开一个新对话去做，时间按 ' + CF.timeZone.current() + '。点一行看它的详情和每次运行。')), items?.length ? create : null),
+      h('div.page-head', h('div', h('h1', '定时'), h('p', '到点自己开一个新对话去做；也可以设一次「过一会儿续某个对话」。时间按 ' + CF.timeZone.current() + '。')), items?.length || wakes?.length ? create : null),
       body);
   }
 
@@ -309,7 +350,7 @@
       host = h('div.page');
       container.append(host);
       shownId = view.id || '';
-      items = null; detail = null; seen = ''; folds.clear();
+      items = null; wakes = null; detail = null; seen = ''; folds.clear();
       render();
       void CF.schedules.refresh(true);
     },
@@ -318,20 +359,24 @@
       if (!host?.isConnected) return;
       const id = shownId;
       let value;
-      try { value = await (id ? CF.getWithStatus('schedules/' + id) : CF.get('schedules')); }
-      catch (error) {
+      let pending = [];
+      try {
+        value = await (id ? CF.getWithStatus('schedules/' + id) : CF.get('schedules'));
+        if (!id) pending = await CF.get('continuations');
+      } catch (error) {
         // Deleted elsewhere: back to the list, saying so.
         if (id && error?.status === 404) { CF.toast('这个定时已经不在了'); CF.app.go({ name: 'schedules' }); return; }
         if (force) CF.fail(error);
         return;
       }
       if (id !== shownId) return;
-      const text = JSON.stringify(value);
+      const text = JSON.stringify({ value, pending });
       if (!force && text === seen) return;
       // An open ⋯ menu belongs to what a redraw would replace (folds are kept across it).
       if (!force && document.querySelector('.menu')) return;
       seen = text;
-      if (id) detail = value; else items = value;
+      if (id) { detail = value; wakes = null; }
+      else { items = value; wakes = pending; }
       render();
     },
   };

@@ -74,6 +74,7 @@ mixin _ScheduleActions<T extends StatefulWidget> on State<T> {
 
 class _SchedulesScreenState extends State<SchedulesScreen> with _ScheduleActions {
   List<Schedule>? items;
+  List<Continuation> wakes = const [];
   String? error;
   Timer? _timer;
 
@@ -98,8 +99,10 @@ class _SchedulesScreenState extends State<SchedulesScreen> with _ScheduleActions
   Future<void> reload({bool quiet = false}) async {
     try {
       final list = await widget.client.schedules();
+      var pending = <Continuation>[];
+      try { pending = await widget.client.continuations(); } on BackendError catch (_) { /* older backend: no 续聊 yet */ }
       if (projects.isEmpty) projects = await widget.client.projects();
-      if (mounted) setState(() { items = list; error = null; });
+      if (mounted) setState(() { items = list; wakes = pending; error = null; });
     } on BackendError catch (failure) {
       if (mounted && !quiet) setState(() => error = failure.endpointMissing ? '电脑上的后端太旧，还不能在手机上管定时，先更新电脑上的 App' : failure.message);
     }
@@ -111,20 +114,49 @@ class _SchedulesScreenState extends State<SchedulesScreen> with _ScheduleActions
     await reload(quiet: true);
   }
 
+  Future<void> _cancelWake(Continuation item) async {
+    final ok = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: const Text('取消这条续聊？'),
+      content: Text('${item.heading}\n${item.when.isNotEmpty ? item.when : nearTime(item.at)}\n到点会说：${item.text}'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('返回')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('取消续聊')),
+      ],
+    ));
+    if (ok != true) return;
+    await act(() async {
+      await widget.client.deleteContinuation(item.id);
+      if (mounted) say('已取消续聊');
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
     final list = items;
     final zone = workspaceZone.isEmpty ? '手机的时区' : ' $workspaceZone ';
+    final hasAnything = (list?.isNotEmpty ?? false) || wakes.isNotEmpty;
     return Scaffold(
       appBar: AppBar(title: const Text('定时'), actions: [
-        if (list != null && list.isNotEmpty) IconButton(key: const ValueKey('newSchedule'), icon: const Icon(Icons.add), tooltip: '新建定时', onPressed: () => edit()),
+        if (hasAnything) IconButton(key: const ValueKey('newSchedule'), icon: const Icon(Icons.add), tooltip: '新建定时', onPressed: () => edit()),
       ]),
       body: RefreshIndicator.adaptive(onRefresh: reload, child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
-        Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 8), child: Text('到点自己开一个新对话去做，时间按$zone。点一行看它的详情和每次运行。', style: TextStyle(color: palette.text3, fontSize: 13))),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 8), child: Text('到点自己开一个新对话去做；也可以设一次「过一会儿续某个对话」。时间按$zone。', style: TextStyle(color: palette.text3, fontSize: 13))),
         if (error != null) Padding(padding: const EdgeInsets.all(16), child: Text(error!, style: TextStyle(color: palette.red))),
         if (list == null && error == null) const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator.adaptive())),
-        if (list != null && list.isEmpty) _empty(palette),
+        if (list != null && list.isEmpty && wakes.isEmpty) _empty(palette),
+        if (wakes.isNotEmpty) ...[
+          Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 4), child: Text('待续聊', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: palette.text2))),
+          for (final (index, item) in wakes.indexed) ...[
+            if (index > 0) Divider(height: 1, indent: 16, color: palette.line),
+            _ContinuationRow(item: item, project: projectName(item.projectId),
+                onOpen: item.gone ? null : () => widget.onConversation(item.conversationId),
+                onCancel: () => _cancelWake(item)),
+          ],
+          Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 4), child: Text('到点往已有对话再发一条，只触发一次。这里可以取消。', style: TextStyle(color: palette.text3, fontSize: 12.5))),
+          if (list != null && list.isNotEmpty)
+            Padding(padding: const EdgeInsets.fromLTRB(16, 16, 16, 4), child: Text('周期定时', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: palette.text2))),
+        ],
         if (list != null)
           for (final (index, item) in list.indexed) ...[
             if (index > 0) Divider(height: 1, indent: 16, color: palette.line),
@@ -150,6 +182,32 @@ class _SchedulesScreenState extends State<SchedulesScreen> with _ScheduleActions
         const SizedBox(height: 16),
         FilledButton.icon(key: const ValueKey('newSchedule'), onPressed: () => edit(), icon: const Icon(Icons.add), label: const Text('新建定时')),
       ]));
+}
+
+class _ContinuationRow extends StatelessWidget {
+  const _ContinuationRow({required this.item, required this.project, this.onOpen, required this.onCancel});
+  final Continuation item;
+  final String project;
+  final VoidCallback? onOpen;
+  final VoidCallback onCancel;
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return InkWell(onTap: onOpen, child: Padding(padding: const EdgeInsets.fromLTRB(16, 12, 8, 12), child: Row(children: [
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(item.heading + (item.gone ? '（对话已不在）' : ''), maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: palette.text)),
+        const SizedBox(height: 2),
+        Text('$project · 续聊一次', style: TextStyle(color: palette.text3, fontSize: 12.5)),
+        Padding(padding: const EdgeInsets.only(top: 2), child: Text(item.text.replaceAll(RegExp(r'\s+'), ' '),
+            maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, height: 1.4, color: palette.text2))),
+      ])),
+      Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+        Text(item.when.isNotEmpty ? item.when : nearTime(item.at), style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: palette.text)),
+        TextButton(onPressed: onCancel, child: const Text('取消')),
+      ]),
+    ])));
+  }
 }
 
 /// The colour of what became of a run, in the backend's words (its tone, or under way).

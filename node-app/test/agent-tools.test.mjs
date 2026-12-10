@@ -106,7 +106,7 @@ test('a conversation manages the 定时 of its own project itself: no confirmati
   try {
     const web = (await env.post('conversations', { projectId: 'web' })).body.id;
     // Claude: the server is there with its two tools, and a call is allowed without asking (not an auto turn).
-    assert.equal(await ask(web, 'cf list'), '-|list_schedules,schedule');
+    assert.equal(await ask(web, 'cf list'), '-|list_schedules,schedule,list_continuations,schedule_continuation');
     const made = await ask(web, cf('schedule', { action: 'create', title: '每日 PR 审查', text: '审查打开的 PR，列出问题', rule: RULE, job: false }));
     assert.match(made, /^allow\|false\|建好了定时「每日 PR 审查」：每天 09:00，下次 .*，项目 web，账号 claude-a$/);
     let [item] = await list();
@@ -149,5 +149,18 @@ test('a conversation manages the 定时 of its own project itself: no confirmati
       await env.post('schedules', { projectId: 'web', prompt: 'p' + index, rule: RULE, confirmed: true });
     }
     assert.match(await ask(web, cf('schedule', { action: 'create', text: 'one more', rule: RULE })), /^allow\|true\|这个项目已经有 20 个定时/);
+
+    // One-shot 续聊 of this conversation: create, replace, list, remove; HTTP list matches.
+    assert.match(await ask(web, cf('list_continuations', {})), /还没有待续聊/);
+    assert.match(await ask(web, cf('schedule_continuation', { action: 'create', inMinutes: 30, text: '接着查 CI' })), /^allow\|false\|设好了：.*会往本对话再发「接着查 CI」/);
+    const [wake] = (await env.get('continuations')).body;
+    assert.equal(wake.conversationId, web);
+    assert.equal(wake.text, '接着查 CI');
+    assert.match(await ask(web, cf('schedule_continuation', { action: 'create', inHours: 2, text: '改做别的' })), /替换了原先的续聊/);
+    assert.equal((await env.get('continuations')).body.length, 1);
+    assert.equal((await env.get('continuations')).body[0].text, '改做别的');
+    assert.match(await ask(web, cf('list_continuations', {})), /改做别的/);
+    assert.match(await ask(web, cf('schedule_continuation', { action: 'remove' })), /取消了这个对话的待续聊/);
+    assert.deepEqual((await env.get('continuations')).body, []);
   } finally { await env.close(); }
 });

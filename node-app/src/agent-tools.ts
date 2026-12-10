@@ -47,6 +47,26 @@ export const AGENT_TOOLS = [
       },
     },
   },
+  {
+    name: 'list_continuations',
+    description: '列出这个对话自己的待续聊（一次性：到点往本对话再发一条消息，不是开新对话）。通常没有或只有一条。',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'schedule_continuation',
+    description: '给这个对话设或取消一次待续聊：到点往本对话再发一条消息并开跑，触发一次就删掉。直接生效；同一对话再设会替换原先那条。'
+      + '用户说「过一会儿接着做」「N 小时后再回来」时用它，不要用 schedule（那是开新对话、反复触发的）。',
+    inputSchema: {
+      type: 'object', required: ['action'],
+      properties: {
+        action: { type: 'string', enum: ['create', 'remove'] },
+        text: { ...str, description: '到点发给本对话的话；不写就用默认「到点了，按约定接着做。」' },
+        inMinutes: { type: 'integer', description: '多少分钟后续；与 inHours、at 三选一' },
+        inHours: { type: 'integer', description: '多少小时后续；与 inMinutes、at 三选一' },
+        at: { ...str, description: '绝对时间（ISO）；与 inMinutes、inHours 三选一' },
+      },
+    },
+  },
 ] as const;
 
 export const AGENT_TOOL_NAMES: readonly string[] = AGENT_TOOLS.map(tool => tool.name);
@@ -114,7 +134,7 @@ export async function startAgentTools(taskId: string): Promise<AgentTools> {
       reply({
         protocolVersion: typeof asked === 'string' && MCP_VERSIONS.includes(asked) ? asked : MCP_VERSIONS[0],
         capabilities: { tools: {} }, serverInfo: { name: AGENT_SERVER, title: 'CoderFleet', version: '1' },
-        instructions: '管理这个项目的定时：到点自己开新对话去做一件事。用户要你「每天/每周/每隔几小时做某事」时用它。',
+        instructions: '管理这个项目的定时（到点开新对话反复做）和本对话的一次性续聊（到点往本对话再发一条）。用户要「每天/每周…」用 schedule；要「过一会儿接着这轮」用 schedule_continuation。',
       });
       return;
     }

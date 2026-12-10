@@ -62,7 +62,7 @@ export interface Rule { readonly id: string; readonly text: string; /** Also enf
 
 /** `recheck`: 领航 did not get to know whether something it set out to do happened (a restart, or no receipt); only the user closes it. */
 /** `project`: 领航 proposes a new project; only the user, on the card, creates it. */
-/** `schedule`: 领航 proposes to create, change or delete a 定时 (only the user, on the card, confirms), or a 定时's run did not start. */
+/** `schedule`: 领航 proposes to create, change or delete a 定时 or a one-shot continuation (only the user, on the card, confirms), or a 定时/续聊 run did not start. */
 /** `grant`: 领航 offers to do one kind of thing in a project by itself from now on (lead-grants.ts); only the user, on the card, says yes. */
 export type AskKind = 'approval' | 'question' | 'finished' | 'job' | 'failed' | 'recheck' | 'project' | 'schedule' | 'grant' | 'tool';
 /** Cards about no conversation's turn, or only the user's to close: they wait until answered, also while 领航 is stopped, and 我知道了 does not hide them. */
@@ -71,6 +71,10 @@ const STANDING: ReadonlySet<AskKind> = new Set(['recheck', 'project', 'schedule'
 export type ScheduleChange =
   | { readonly action: 'create'; readonly input: Readonly<Record<string, unknown>> }
   | { readonly action: 'change'; readonly id: string; readonly input: Readonly<Record<string, unknown>> }
+  | { readonly action: 'remove'; readonly id: string };
+/** What a 续聊 card proposes (create or cancel one-shot wake of an existing conversation). */
+export type ContinuationChange =
+  | { readonly action: 'create'; readonly input: Readonly<Record<string, unknown>> }
   | { readonly action: 'remove'; readonly id: string };
 /** A question on a card: a conversation's own (AskUserQuestion), or one of several things 领航 hands over at once, with its view (`lean`). */
 /** Who answered a card in 领航's thread: the user on the card, or 领航 passing on what the user said to it. */
@@ -183,6 +187,8 @@ export interface Ask extends Base {
   readonly project?: ProjectPlan;
   /** A 定时 card that proposes something: what is done when the user confirms (checked again then). A run that did not start has none. */
   readonly schedule?: ScheduleChange;
+  /** A 续聊 card that proposes create/cancel; confirmed the same way as `schedule`. */
+  readonly continuation?: ContinuationChange;
   /**
    * A job card held back only by its size: the limits this project would get if the user says so with 收下并合并
    * (`answerAsk`'s `rule`); from then on 领航 settles what fits them itself.
@@ -330,6 +336,8 @@ export interface LeadHost {
   };
   /** 定时, the same functions the App's and the phone's 定时 pages call. */
   readonly schedules?: LeadSchedules;
+  /** 一次性续聊: list / plan / apply, confirmed on a card like 定时. */
+  readonly continuations?: LeadContinuations;
   /**
    * How a stdio MCP server's command is run: in the 领航工具 container (started if it is not), never on the host. Answers with the
    * whole command line to spawn (`docker exec -i …`); none: this backend cannot run local tools.
@@ -347,6 +355,13 @@ export interface LeadSchedules {
   apply(change: ScheduleChange): string;
   /** 立即跑一次, with what the 定时 was confirmed for: the conversation it opened. */
   run(id: string): Promise<string>;
+}
+
+/** 一次性续聊 as 领航 reaches them. */
+export interface LeadContinuations {
+  list(): string[];
+  plan(change: ContinuationChange): { title: string; summary: string[]; confirm: boolean; conversationId: string; projectId: string };
+  apply(change: ContinuationChange): string;
 }
 
 export class LeadError extends Error {}
@@ -834,6 +849,16 @@ const SCHEDULE_TOOLS: readonly ToolSpec[] = [
     enabled: { type: 'boolean', description: 'change 时：打开（true）或关掉（false）' },
   }, ['action']),
   tool('run_schedule', '让一个定时立即跑一次：照它确认过的项目、账号和方式开新对话，固定规矩的审批照常；有先检查的先检查，没通过就不开对话、说明原因，不能跳过检查。上一次还没做完时跑不了。', { id: { ...str, description: '定时 ID' } }),
+  tool('list_continuations', '列出所有待续聊（一次性：到点往已有会话再发一条，不是开新对话）：ID、会话、项目、到点时间、要说的话。'),
+  tool('schedule_continuation', '给某个已有会话设或取消一次待续聊（到点往那个会话再发一条并开跑，触发一次就删掉）。新建和取消都会出卡片等用户本人点「' + CONFIRM + '」。用户说「过一会儿接着某个对话」时用它，不要用 schedule。', {
+    action: { type: 'string', enum: ['create', 'remove'] },
+    id: { ...str, description: 'remove 必填：续聊 ID（list_continuations 里的）' },
+    conversation: { ...str, description: 'create 必填：要续的会话 ID' },
+    text: { ...str, description: '到点发给那个会话的话；不写就用默认「到点了，按约定接着做。」' },
+    inMinutes: { type: 'integer', description: '多少分钟后续；与 inHours、at 三选一' },
+    inHours: { type: 'integer', description: '多少小时后续；与 inMinutes、at 三选一' },
+    at: { ...str, description: '绝对时间（ISO）；与 inMinutes、inHours 三选一' },
+  }, ['action']),
 ];
 
 const ASK = tool('ask_user', '拿不准，或用户的规矩没覆盖到：把这件事交给用户。', {
@@ -2094,12 +2119,11 @@ export class Lead {
   }
 
   /**
-   * A 定时 card answered. What it proposes (create, a change of what it does or may do, delete) is done only on the user's own
-   * 确认 on the card: 领航 never confirms, also when told to. It is checked again then (the project or account may be gone).
+   * A 定时 / 续聊 card answered. What it proposes is done only on the user's own 确认 on the card: 领航 never confirms.
    * A card that only says a run did not start is closed with 我去看.
    */
   private answerSchedule(ask: Ask, answer: string, by: Answerer): void {
-    if (!ask.schedule) {
+    if (!ask.schedule && !ask.continuation) {
       if (answer !== MINE) throw new LeadError('这张卡片只能点「' + MINE + '」');
       this.resolve(ask, MINE, by);
       return;
@@ -2107,13 +2131,41 @@ export class Lead {
     if (by !== 'user') throw new LeadError('定时要用户本人在卡片上点「' + CONFIRM + '」，我不能替用户点');
     if (answer === CANCEL) { this.resolve(ask, CANCEL, by); return; }
     if (answer !== CONFIRM) throw new LeadError('这张卡片只能选「' + CONFIRM + '」或「' + CANCEL + '」');
-    const schedules = this.host.schedules;
-    if (!schedules) throw new LeadError('这个后端不能管定时');
     let done: string;
-    try { done = schedules.apply(ask.schedule); }
-    catch (error) { throw new LeadError('现在办不了：' + message(error)); }
+    try {
+      if (ask.continuation) {
+        const continuations = this.host.continuations;
+        if (!continuations) throw new LeadError('这个后端不能管续聊');
+        done = continuations.apply(ask.continuation);
+      } else {
+        const schedules = this.host.schedules;
+        if (!schedules) throw new LeadError('这个后端不能管定时');
+        done = schedules.apply(ask.schedule as ScheduleChange);
+      }
+    } catch (error) { throw new LeadError('现在办不了：' + message(error)); }
     this.resolve(ask, CONFIRM, by);
     this.append({ ...this.stamp(), type: 'note', text: done }, false);
+  }
+
+  /**
+   * 领航's `schedule_continuation` tool. Create and cancel wait for the user's 确认 on a card.
+   */
+  private proposeContinuation(continuations: LeadContinuations, input: Record<string, unknown>): void {
+    const action = text(input.action);
+    if (action !== 'create' && action !== 'remove') throw new LeadError('action 只能是 create 或 remove');
+    const change: ContinuationChange = action === 'remove'
+      ? { action, id: text(input.id) }
+      : { action, input };
+    let plan: ReturnType<LeadContinuations['plan']>;
+    try { plan = continuations.plan(change); } catch (error) { throw new LeadError(message(error)); }
+    const verb = action === 'create' ? '设这条续聊' : '取消这条续聊';
+    const label = plan.title.replace(/^(设续聊|取消续聊)：/, '') || '续聊';
+    this.append({ ...this.stamp(), type: 'ask', kind: 'schedule', key: 'cc:' + short(),
+      conversationId: plan.conversationId, conversation: label, projectId: plan.projectId, turnId: '',
+      asked: '要' + verb + '，你点「' + CONFIRM + '」才会生效：\n' + plan.summary.map(line => '- ' + line).join('\n'),
+      title: plan.title,
+      why: action === 'remove' ? '取消以后到点不会再往那个对话发话' : '到点会往已有对话再发一条并开跑，只触发一次，要你本人看过再确认',
+      lean: '', options: [CONFIRM, CANCEL], free: false, evidence: [], continuation: change });
   }
 
   /**
@@ -2126,6 +2178,14 @@ export class Lead {
     this.append({ ...this.stamp(), type: 'ask', kind: 'schedule', key: 'sf:' + input.id + ':' + short(), conversationId: '', conversation: '定时 ' + input.label, projectId: input.projectId, turnId: '',
       asked: '定时「' + input.name + '」（' + input.label + '）这次没开始：' + clip(input.note, 300),
       title: '定时没开始：' + input.name, why: '没开对话，也不会补跑；到下次时间会再跑。到「定时」页看看，改好再「立即跑一次」', lean: '', options: [MINE], free: false, evidence: [] });
+  }
+
+  /** A one-shot 续聊 did not fire (conversation gone, or waiting for the user): told on a card while 领航 is on. */
+  public continuationFailed(input: { id: string; conversationId: string; conversation: string; projectId: string; note: string }): void {
+    if (!this.on()) return;
+    this.append({ ...this.stamp(), type: 'ask', kind: 'schedule', key: 'cf:' + input.id + ':' + short(), conversationId: input.conversationId, conversation: input.conversation || '续聊', projectId: input.projectId, turnId: '',
+      asked: '续聊「' + (input.conversation || input.conversationId) + '」这次没发出：' + clip(input.note, 300),
+      title: '续聊没发出：' + (input.conversation || input.conversationId), why: '这条待续聊已取消，不会再补发。到「定时」页或对话里再设一次', lean: '', options: [MINE], free: false, evidence: [] });
   }
 
   /** One run of the model, step by step; undefined when it is not kept (any more). */
@@ -2647,6 +2707,7 @@ export class Lead {
     const id = only ?? named;
     if (call.name === 'read_conversation') return this.lookAt(id);
     if (call.name === 'list_schedules') return this.host.schedules?.list().join('\n') || '（还没有定时）';
+    if (call.name === 'list_continuations') return this.host.continuations?.list().join('\n') || '（还没有待续聊）';
     if (call.name === 'read_file') return this.readFile(id, text(call.input.path));
     if (call.name === 'job_status') {
       const current = this.host.job(id);
@@ -2684,6 +2745,7 @@ export class Lead {
   private stepOf(call: ToolCall): string {
     const name = (id: string): string => this.host.conversations().find(item => item.id === id)?.name ?? '';
     if (call.name === 'list_schedules') return '在看定时';
+    if (call.name === 'list_continuations') return '在看待续聊';
     if (call.name === 'run_command') return '在项目里查：' + clip(text(call.input.command).replace(/\s+/g, ' '), 80);
     if (call.name === 'read_conversation') return '在读对话「' + name(text(call.input.conversation)) + '」';
     if (call.name === 'job_status') return '在看「' + name(text(call.input.conversation)) + '」那件活';
@@ -2701,7 +2763,7 @@ export class Lead {
     let asked: Outcome | undefined;
     let open = false;
     const recording = this.record();
-    const looks = new Set([...LOOK.map(item => item.name), 'run_command', 'list_schedules', ...given.filter(item => item.name.startsWith(MCP_PREFIX)).map(item => item.name)]);
+    const looks = new Set([...LOOK.map(item => item.name), 'run_command', 'list_schedules', 'list_continuations', ...given.filter(item => item.name.startsWith(MCP_PREFIX)).map(item => item.name)]);
     const tools = remembering ? [...given.map(item => looks.has(item.name) ? item : { ...item, parameters: { ...item.parameters, properties: { ...record(item.parameters.properties), ...BASIS_PROPERTY } } }), ...MEMORY_TOOLS] : given;
     const perform = async (call: ToolCall): Promise<{ output: string; end?: boolean }> => {
       recording.cite = undefined;
@@ -3263,6 +3325,7 @@ export class Lead {
           this.append({ ...this.stamp(), type: 'note', text: '定时立即跑了一次' + (target ? '：[' + target.name + '](conv:' + target.id + ')' : '') }, false);
           return true;
         }
+        if (call.name === 'schedule_continuation' && this.host.continuations) { this.proposeContinuation(this.host.continuations, input); return true; }
         return false;
       }, false, true, seen?.images);
     } catch (error) {

@@ -890,6 +890,21 @@ class ScheduleCheck {
   final bool timedOut;
 }
 
+/// A one-shot 续聊: at [at], send [text] into an existing conversation once.
+class Continuation {
+  Continuation({required this.id, required this.conversationId, required this.projectId, required this.text, required this.at,
+      required this.createdAt, required this.createdBy, this.name = '', this.when = '', this.gone = false});
+  factory Continuation.fromJson(Map<String, dynamic> json) => Continuation(
+        id: _text(json['id']), conversationId: _text(json['conversationId']), projectId: _text(json['projectId']),
+        text: _text(json['text']), at: DateTime.tryParse(_text(json['at'])) ?? DateTime.fromMillisecondsSinceEpoch(0),
+        createdAt: DateTime.tryParse(_text(json['createdAt'])) ?? DateTime.fromMillisecondsSinceEpoch(0),
+        createdBy: _text(json['createdBy']), name: _text(json['name']), when: _text(json['when']), gone: json['gone'] == true);
+  final String id, conversationId, projectId, text, createdBy, name, when;
+  final DateTime at, createdAt;
+  final bool gone;
+  String get heading => name.isNotEmpty ? name : conversationId;
+}
+
 /// A 定时: what it does on which project and account, when, how its work is taken in, and the lines the user confirmed ([summary]).
 class Schedule {
   Schedule({required this.id, required this.projectId, required this.account, required this.prompt, required this.rule, required this.label,

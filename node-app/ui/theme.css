@@ -1316,6 +1316,10 @@ img.qr { width: 240px; height: 240px; image-rendering: pixelated; border-radius:
 .run-check-command { display: block; margin: 6px 0 4px; font-family: var(--mono); color: var(--text); word-break: break-all; }
 .run-check-output { margin: 0; padding: 8px 10px; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-all; font-family: var(--mono); font-size: 11.5px; border: 1px solid var(--line); border-radius: 6px; }
 .schedule-note { margin: 14px 4px 0; color: var(--text-3); font-size: 12px; }
+.schedule-section { margin: 18px 4px 8px; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.schedule-section:first-child { margin-top: 0; }
+.schedule-row.continuation { grid-template-columns: minmax(0, 1fr) 150px auto; align-items: center; gap: 12px; cursor: pointer; }
+.schedule-row.continuation .btn { justify-self: end; }
 .schedule-examples { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 .days { display: flex; gap: 6px; }
 .days button { width: 34px; height: 32px; border: 0; border-radius: 9px; background: var(--fill); color: var(--text-2); font-size: 13px; }

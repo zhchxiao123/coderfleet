@@ -45,6 +45,8 @@ class FakeBackend {
   final conversations = <Map<String, dynamic>>[];
   /// 定时, as GET schedules lists them (the summary lines are made up here; the real ones come from the backend).
   final schedules = <Map<String, dynamic>>[];
+  /// One-shot 续聊, as GET continuations lists them.
+  final continuations = <Map<String, dynamic>>[];
   /// 定时 whose latest run by the clock did not start, as the conversation feed lists them.
   final scheduleFailures = <Map<String, dynamic>>[];
   final turns = <String, List<Map<String, dynamic>>>{};
@@ -280,6 +282,12 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => [
             : [...found.where((item) => item['attention'] == true), ...found.where((item) => item['attention'] != true)];
         return _json({'etag': etag, 'conversations': ordered.take(limit).toList(), 'total': found.length, 'scheduleFailures': scheduleFailures});
       // `recent`: the latest 7 runs, oldest first, as the backend marks them in the list.
+      case ('GET', ['continuations']):
+        return _json([...continuations]);
+      case ('DELETE', ['continuations', final id]):
+        final before = continuations.length;
+        continuations.removeWhere((entry) => entry['id'] == id);
+        return before == continuations.length ? _json({'error': '这个续聊不存在'}, 404) : _json({'removed': true});
       case ('GET', ['schedules']):
         return _json([for (final item in schedules) _withRecent(item)]);
       case ('GET', ['schedules', final id]):
