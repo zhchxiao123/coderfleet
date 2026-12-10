@@ -36,7 +36,7 @@ const WORKERS: Readonly<Record<string, string>> = {
  * (guard.ts). The others approve every call in auto mode (Kimi over ACP, OpenCode, Hermes' --yolo) or never ask (Pi).
  */
 export const AUTO_KEEPS_FIXED_RULES: ReadonlySet<string> = new Set(['claude', 'codex', 'grok', 'antigravity']);
-const BUNDLE_FILES = ['control.js', 'worker-kit.js', 'fixed-rules.js', 'guard.js', 'guard-hook.js', 'claude-models.js', ...new Set(Object.values(WORKERS))];
+const BUNDLE_FILES = ['control.js', 'worker-kit.js', 'agent-tools.js', 'fixed-rules.js', 'guard.js', 'guard-hook.js', 'claude-models.js', ...new Set(Object.values(WORKERS))];
 
 /** Worker files plus the vendored SDKs, copied into each project under a content hash. */
 interface Bundle { readonly name: string; readonly files: ReadonlyMap<string, Buffer> }
@@ -342,6 +342,11 @@ export class TaskRunner {
   public onFinish?: (turn: Turn) => void;
   /** Called with the slash commands a turn's agent reported (slash.ts). */
   public onCommands?: (turn: Turn, commands: unknown) => void;
+  /**
+   * A call of CoderFleet's own tools from the turn's agent (agent-tools.ts): answered with `answerTool`. Read from the turn's
+   * log once, as every other event.
+   */
+  public onToolCall?: (turn: Turn, call: { id: string; name: string; input: RecordValue }) => void;
   /** Extra environment for one turn's worker (the machine helper's connection); it is not saved anywhere. */
   public taskEnv?: (project: WorkspaceProject, turn: Turn) => Promise<Record<string, string>>;
 
@@ -409,6 +414,13 @@ export class TaskRunner {
     }
   }
 
+  /** The answer to a call of CoderFleet's own tools, for the worker waiting on it. */
+  public answerTool(turn: Turn, callId: string, answer: { text: string; error: boolean }): void {
+    const project = turn.account ? this.project(turn.projectId, turn.account) : undefined;
+    if (!project) return;
+    this.mailbox(project, turn).submit('tool-' + callId, 'tool_result', { call_id: callId, text: answer.text.slice(0, 32_000), error: answer.error }, 60);
+  }
+
   private finish(turn: Turn, status: 'done' | 'failed' | 'cancelled', error?: string): void {
     turn.status = status;
     releaseHeld(turn);
@@ -445,6 +457,10 @@ export class TaskRunner {
         try { event = record(JSON.parse(line)); }
         catch { continue; /* a non-JSON line in the log is diagnostic output */ }
         applyEvent(turn, event);
+        if (event.type === 'system' && event.subtype === 'coderfleet_tool_call' && event.task_id === turn.id && text(event.call_id)) {
+          try { this.onToolCall?.(turn, { id: text(event.call_id), name: text(event.name), input: record(event.arguments) }); }
+          catch (error) { console.error('Tool call not handled:', turn.id, message(error)); }
+        }
         if (event.type === 'system' && event.subtype === 'coderfleet_commands' && event.task_id === turn.id) {
           try { this.onCommands?.(turn, event.commands); } catch (error) { console.error('Slash commands not recorded:', turn.id, message(error)); }
         }

@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Command, ControlMailbox } from './control.js';
 import { GUARD_HOOK, GUARD_HOOK_ENV, GUARD_SOCKET_ENV, installAgentHook, startGuard, type GuardCall, type Verdict } from './guard.js';
+import { AGENT_SERVER, isAgentTool, startAgentTools, takeToolResult, type AgentTools } from './agent-tools.js';
 import { attachments, emit, errorMessage, isMachineTool, list, MACHINE_SERVER, object, openMailbox, runMain, str, takeHelper, withPaths, writeState, type BaseSpec, type HelperConnection, type Json } from './worker-kit.js';
 
 export const AGY_VERSION = '1.5.15';
@@ -256,7 +257,9 @@ export class Turn {
 
   public constructor(private readonly spec: WorkerSpec, private readonly mailbox: ControlMailbox, private readonly agent: AcpAgent,
     /** The machine helper's connection, when the project may use it. */
-    private readonly helper?: HelperConnection) {}
+    private readonly helper?: HelperConnection,
+    /** CoderFleet's own tools (定时 of the project); none for a reviewer. */
+    private readonly agentTools?: AgentTools) {}
 
   public system(subtype: string, fields: Json = {}): void {
     emit('system', { subtype, task_id: this.spec.task_id, ...fields });
@@ -445,7 +448,9 @@ export class Turn {
       return;
     }
     // A call of the machine helper's tools: the helper applies its own rules and asks the person itself.
-    const machine = this.helper && this.agent.toolName !== undefined && isMachineTool(this.agent.toolName(tool));
+    // CoderFleet's own tools: the backend rules on them, without asking.
+    const named = this.agent.toolName?.(tool);
+    const machine = (this.helper && named !== undefined && isMachineTool(named)) || (this.agentTools && named !== undefined && isAgentTool(named));
     if ((this.spec.auto || machine) && choices.allow_once) {
       // Auto mode (Python: --always-approve / --yolo): approve without asking.
       rpc.send({ id: request, result: { outcome: { outcome: 'selected', optionId: choices.allow_once } } });
@@ -519,6 +524,8 @@ export class Turn {
 
   private command(rpc: Connection, command: Command): void {
     this.mailbox.claim(command.id);
+    // The backend's answer to a call of CoderFleet's own tools goes to the call waiting for it.
+    if (takeToolResult(this.mailbox, command)) return;
     const payload = command.payload;
     if (command.kind === 'ping') this.mailbox.acknowledge(command.id, { connected: true });
     else if (command.kind === 'interrupt' && !this.cancelled) {
@@ -633,9 +640,10 @@ export class Turn {
     // Antigravity 1.5.15 takes an http server although it does not announce mcpCapabilities.http.
     // ACP carries no call timeout: the agent's own applies (Grok's is 6000 s; Antigravity 1.5.15 stops
     // waiting after 3 minutes whatever the server entry says, which ends a held or long command).
-    const mcpServers = this.helper ? [{
-      type: 'http', name: MACHINE_SERVER, url: this.helper.url, headers: [{ name: 'Authorization', value: 'Bearer ' + this.helper.token }],
-    }] : [];
+    const mcpServers = [
+      ...(this.helper ? [{ type: 'http', name: MACHINE_SERVER, url: this.helper.url, headers: [{ name: 'Authorization', value: 'Bearer ' + this.helper.token }] }] : []),
+      ...(this.agentTools ? [{ type: 'http', name: AGENT_SERVER, url: this.agentTools.url, headers: [{ name: 'Authorization', value: 'Bearer ' + this.agentTools.token }] }] : []),
+    ];
     const params: Json = { cwd: this.spec.cwd, mcpServers };
     const supplied = this.spec.session_id;
     if (supplied) {
@@ -731,7 +739,9 @@ export async function runWorker(spec: WorkerSpec): Promise<number> {
   const mailbox = openMailbox(spec);
   const agent = ACP_AGENTS[spec.agent || 'antigravity'];
   if (!agent) { emit('error', { message: 'Unsupported ACP agent ' + spec.agent }); mailbox.close(); return 1; }
-  const turn = new Turn(spec, mailbox, agent, helper);
+  // CoderFleet's own tools (定时 of the project): not for a reviewer, which changes nothing.
+  const tools = spec.read_only ? undefined : await startAgentTools(spec.task_id);
+  const turn = new Turn(spec, mailbox, agent, helper, tools);
   let child: ChildProcessWithoutNullStreams | undefined;
   let rpc: Connection | undefined;
   let interrupted = false;

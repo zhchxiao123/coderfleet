@@ -27,6 +27,7 @@ import { sentFiles, sentPath } from './files.js';
 import { type Changes, type Job } from './jobs.js';
 import { HELPER_CARD } from './helper-host.js';
 import { atomicJSON, active, entries, message, questionsFrom, record, text, type Permission, type Question, type Turn } from './state.js';
+import { toolFields } from './schedules.js';
 import { asChecked, checkOnly, readWords } from './lead-commands.js';
 import { dangerous, fixedRule, serious } from './fixed-rules.js';
 import { run, StoppedError, type Image, type ToolCall, type ToolSpec } from './lead-engine.js';
@@ -2077,14 +2078,7 @@ export class Lead {
    */
   private proposeSchedule(schedules: LeadSchedules, input: Record<string, unknown>): void {
     const action = text(input.action);
-    const fields: Record<string, unknown> = {};
-    if (input.title !== undefined) fields.title = text(input.title);
-    if (input.project !== undefined) fields.projectId = text(input.project);
-    if (input.account !== undefined) fields.account = text(input.account);
-    if (input.text !== undefined) fields.prompt = text(input.text);
-    if (input.check !== undefined) fields.check = text(input.check);
-    if (input.rule !== undefined) fields.rule = input.rule;
-    for (const key of ['job', 'merge', 'enabled']) if (typeof input[key] === 'boolean') fields[key] = input[key];
+    const fields = toolFields(input);
     const change: ScheduleChange = action === 'create' ? { action, input: fields }
       : action === 'change' ? { action, id: text(input.id), input: fields }
         : action === 'remove' ? { action, id: text(input.id) } : (() => { throw new LeadError('action 只能是 create、change 或 remove'); })();

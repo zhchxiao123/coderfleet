@@ -24,14 +24,14 @@ test('Codex turns run through codex app-server in the container', { timeout: 120
     assert.equal(turn.status, 'done', turn.error);
     // 固定规矩 through Codex's own hook (guard.ts), given on the command line and trusted alone: no bypass of hook trust.
     // After it, the thread's settings as the fake writes them: its own sandbox off, no approvals.
-    assert.match(turn.answer, /^echo:hello:app-server -c hooks\.PreToolUse=\[\{matcher = "\*", hooks = \[\{type = "command", command = "'\S+' '\S+\/guard-hook\.js' codex '\S+\/guard\.sock'", timeout = 720, onFailure = "block"\}\]\}\] -c hooks\.state=\{"\/<session-flags>\/config\.toml:pre_tool_use:0:0" = \{trusted_hash = "sha256:[0-9a-f]{64}"\}\} --sandbox danger-full-access --cd \S+ --approval never$/);
+    assert.match(turn.answer, /^echo:hello:app-server -c hooks\.PreToolUse=\[\{matcher = "\*", hooks = \[\{type = "command", command = "'\S+' '\S+\/guard-hook\.js' codex '\S+\/guard\.sock'", timeout = 720, onFailure = "block"\}\]\}\] -c hooks\.state=\{"\/<session-flags>\/config\.toml:pre_tool_use:0:0" = \{trusted_hash = "sha256:[0-9a-f]{64}"\}\} --sandbox danger-full-access --cd \S+ --approval never --config mcp_servers\.coderfleet\.url="http:\/\/127\.0\.0\.1:\d+\/mcp" --config mcp_servers\.coderfleet\.http_headers\.Authorization="Bearer [0-9a-f]{64}"$/);
     assert.doesNotMatch(turn.answer, /bypass-hook-trust/);
     assert.deepEqual(turn.tools.map(tool => [tool.title, tool.status, tool.detail]), [['Shell', 'completed', 'ls']]);
     assert.equal(turn.sessionId, 'thread-1');
 
     await env.post('conversations/' + conversation + '/turns', { prompt: 'again' });
     turn = await until(() => lastTurn(env, conversation), value => value.status === 'done', 'resumed turn');
-    assert.match(turn.answer, /^echo:again:app-server -c .*--approval never resume thread-1$/);
+    assert.match(turn.answer, /^echo:again:app-server -c .*--approval never --config mcp_servers\.coderfleet\.url=\S+ --config mcp_servers\.coderfleet\.http_headers\.Authorization="Bearer [0-9a-f]{64}" resume thread-1$/);
 
     await env.post('conversations/' + conversation + '/turns', { prompt: 'fail' });
     turn = await until(() => lastTurn(env, conversation), value => value.status === 'failed', 'failed turn');

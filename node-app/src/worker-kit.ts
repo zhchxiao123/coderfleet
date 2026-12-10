@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync, realpathSync, renameSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { takeToolResult } from './agent-tools.js';
 import { ControlMailbox, type Command } from './control.js';
 
 export interface BaseSpec {
@@ -61,6 +62,8 @@ export function pumpCommands(spec: BaseSpec, mailbox: ControlMailbox, handle: (c
       while (!stopped) {
         for (const command of mailbox.pending()) {
           mailbox.claim(command.id);
+          // The backend's answer to a call of CoderFleet's own tools goes to the call waiting for it.
+          if (takeToolResult(mailbox, command)) continue;
           await handle(command);
         }
         await new Promise<void>(resolve => {
@@ -162,9 +165,12 @@ export const MACHINE_TOOLS: readonly string[] = ['machine_info', 'run_command', 
  * agent's own tools may share the helper's names (Antigravity's shell is `run_command`), and a title
  * built from a path (`machine.py`) is not a call of the helper.
  */
-export function isMachineTool(name: string): boolean {
-  for (const prefix of ['mcp__' + MACHINE_SERVER + '__', MACHINE_SERVER + '__', 'mcp_' + MACHINE_SERVER + '_']) {
-    if (name.startsWith(prefix) && MACHINE_TOOLS.includes(name.slice(prefix.length))) return true;
+export function isMachineTool(name: string): boolean { return isServerTool(MACHINE_SERVER, MACHINE_TOOLS, name); }
+
+/** Whether `name` is one of `tools` of the MCP server `server`, as each agent spells it (see isMachineTool). */
+export function isServerTool(server: string, tools: readonly string[], name: string): boolean {
+  for (const prefix of ['mcp__' + server + '__', server + '__', 'mcp_' + server + '_']) {
+    if (name.startsWith(prefix) && tools.includes(name.slice(prefix.length))) return true;
   }
   return false;
 }

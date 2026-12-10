@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import type { Command } from './control.js';
 import { codexGuardOverrides, Holds, startGuard } from './guard.js';
+import { AGENT_SERVER, startAgentTools } from './agent-tools.js';
 import { attachments, withPaths, emit, errorMessage, list, MACHINE_CALL_SECONDS, MACHINE_SERVER, object, openMailbox, pumpCommands, runMain, str, system, takeHelper, writeState, type BaseSpec, type Json } from './worker-kit.js';
 
 function text(type: 'text' | 'thinking', value: string, id: string): void {
@@ -188,6 +189,8 @@ function inputs(cwd: string, text: string, uploads: readonly string[] | undefine
 
 export async function runCodex(spec: CodexSpec): Promise<number> {
   const helper = takeHelper();
+  // CoderFleet's own tools (定时 of the project): not for a reviewer, which changes nothing.
+  const tools = spec.read_only ? undefined : await startAgentTools(spec.task_id);
   const mailbox = openMailbox(spec);
   writeState(spec);
   let interrupted = false;
@@ -344,9 +347,12 @@ export async function runCodex(spec: CodexSpec): Promise<number> {
     app.notify('initialized');
     // The machine helper as an MCP server, in this thread's config: the token reaches neither the environment
     // Codex hands to its commands nor the process list. The guard leaves its tools to the helper's own rules.
-    const machine = helper ? { mcp_servers: { [MACHINE_SERVER]: {
-      url: helper.url, http_headers: { Authorization: 'Bearer ' + helper.token }, tool_timeout_sec: MACHINE_CALL_SECONDS,
-    } } } : undefined;
+    // CoderFleet's own tools likewise, on the container's loopback.
+    const servers: Json = {
+      ...(helper ? { [MACHINE_SERVER]: { url: helper.url, http_headers: { Authorization: 'Bearer ' + helper.token }, tool_timeout_sec: MACHINE_CALL_SECONDS } } : {}),
+      ...(tools ? { [AGENT_SERVER]: { url: tools.url, http_headers: { Authorization: 'Bearer ' + tools.token } } } : {}),
+    };
+    const machine = Object.keys(servers).length ? { mcp_servers: servers } : undefined;
     // A read-only turn has no sandbox to hold it to that either: its prompt says so.
     const sandboxMode = 'danger-full-access';
     const options: Json = { cwd: spec.cwd, sandbox: sandboxMode, approvalPolicy: 'never', ...(spec.model ? { model: spec.model } : {}), ...(machine ? { config: machine } : {}) };

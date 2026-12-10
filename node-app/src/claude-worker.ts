@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Command } from './control.js';
 import { fixedRule } from './fixed-rules.js';
+import { AGENT_SERVER, isAgentTool, startAgentTools } from './agent-tools.js';
 import { attachments, emit, errorMessage, isMachineTool, list, MACHINE_CALL_SECONDS, MACHINE_SERVER, object, openMailbox, pumpCommands, runMain, str, system, takeHelper, writeState, type BaseSpec, type Json } from './worker-kit.js';
 
 export interface ClaudeSpec extends BaseSpec {
@@ -75,6 +76,8 @@ function cliVersion(path: string): string {
 
 export async function runClaude(spec: ClaudeSpec): Promise<number> {
   const helper = takeHelper();
+  // CoderFleet's own tools (定时 of the project): not for a reviewer, which changes nothing.
+  const tools = spec.read_only ? undefined : await startAgentTools(spec.task_id);
   const mailbox = openMailbox(spec);
   writeState(spec);
   const pending = new Map<string, (decision: Decision) => void>();
@@ -143,7 +146,7 @@ export async function runClaude(spec: ClaudeSpec): Promise<number> {
     const deny = (reason: string): Json => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } });
     try {
       const toolName = str(input.tool_name);
-      if (helper && isMachineTool(toolName)) return {};
+      if ((helper && isMachineTool(toolName)) || (tools && isAgentTool(toolName))) return {};
       const toolInput = object(input.tool_input);
       const why = fixedRule(toolInput, spec.cwd);
       if (!why) return {};
@@ -240,9 +243,13 @@ export async function runClaude(spec: ClaudeSpec): Promise<number> {
         ...(spec.read_only ? { disallowedTools: ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'] } : {}), settingSources: ['user', 'project', 'local'], includePartialMessages: true,
         systemPrompt: { type: 'preset', preset: 'claude_code', append: CF_SEND_HINT },
         // A call may wait for a person on the helper's side (10 minutes) and then run for up to 30.
-        ...(helper ? { mcpServers: { [MACHINE_SERVER]: { type: 'http', url: helper.url, headers: { Authorization: 'Bearer ' + helper.token }, timeout: MACHINE_CALL_SECONDS * 1000 } } } : {}),
-        // The helper applies its own rules and asks the person itself: asking here too would ask twice.
-        canUseTool: (toolName: string, toolInput: Json, context: Json) => helper && isMachineTool(toolName)
+        mcpServers: {
+          ...(helper ? { [MACHINE_SERVER]: { type: 'http', url: helper.url, headers: { Authorization: 'Bearer ' + helper.token }, timeout: MACHINE_CALL_SECONDS * 1000 } } : {}),
+          ...(tools ? { [AGENT_SERVER]: { type: 'http', url: tools.url, headers: { Authorization: 'Bearer ' + tools.token } } } : {}),
+        },
+        // The helper applies its own rules and asks the person itself: asking here too would ask twice. CoderFleet's own
+        // tools are ruled on by the backend, without asking.
+        canUseTool: (toolName: string, toolInput: Json, context: Json) => (helper && isMachineTool(toolName)) || (tools && isAgentTool(toolName))
           ? Promise.resolve<PermissionResult>({ behavior: 'allow', updatedInput: toolInput })
           : ask(toolName, toolInput, str(context.toolUseID) || randomUUID(), context.signal as AbortSignal | undefined),
         // Longer than an approval may wait (ask() gives up at permission_timeout and denies), so the hook never times out.

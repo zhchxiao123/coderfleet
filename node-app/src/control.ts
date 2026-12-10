@@ -8,13 +8,14 @@ import { join } from 'node:path';
 
 export const MAX_PAYLOAD_BYTES = 64 * 1024;
 export const MAX_COMMANDS = 256;
-export type CommandKind = 'ping' | 'answer' | 'interrupt' | 'message' | 'approval' | 'control' | 'session';
+/** `tool_result`: the backend's answer to a call of CoderFleet's own tools (agent-tools.ts). */
+export type CommandKind = 'ping' | 'answer' | 'interrupt' | 'message' | 'approval' | 'control' | 'session' | 'tool_result';
 export type ChannelStatus = 'starting' | 'accepting' | 'closing' | 'closed';
 type Json = Record<string, unknown>;
 export interface Command { id: string; task_id: string; token: string; kind: CommandKind; payload: Json; order: number; expires_at: number }
 export interface Reply { id: string; task_id: string; generation: string; status: 'accepted' | 'rejected'; result: Json; error: string }
 
-const KINDS = new Set<CommandKind>(['ping', 'answer', 'interrupt', 'message', 'approval', 'control', 'session']);
+const KINDS = new Set<CommandKind>(['ping', 'answer', 'interrupt', 'message', 'approval', 'control', 'session', 'tool_result']);
 const IDENTITY = /^[A-Za-z0-9_-]{1,128}$/;
 
 export class ControlError extends Error {}

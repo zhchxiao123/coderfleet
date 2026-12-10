@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fixedRule } from './fixed-rules.js';
+import { isAgentTool } from './agent-tools.js';
 import { isMachineTool, list, object, str, type Json } from './worker-kit.js';
 
 /** The environment variables the hook reads: the worker's socket, and (Grok, Antigravity) the hook script itself. */
@@ -62,9 +63,12 @@ const REMOTE_SHELL = /^(?:\S*\/)?ssh(?:\s+-[A-Za-z]+(?:\s+[^-\s]\S*)?)*\s+[^-\s]
 /**
  * Why this call must wait for the person; '' when it may go on. The machine helper's tools are left to the helper's
  * own rules (it asks the person itself), as in the Claude worker: under their own names, or inside Grok's `use_tool`.
+ * CoderFleet's own tools (agent-tools.ts) are ruled on by the backend.
  */
 export function guardReason(call: GuardCall, cwd: string, helper: boolean): string {
-  if (helper && (isMachineTool(call.name) || (call.name === 'use_tool' && isMachineTool(str(call.input.tool_name))))) return '';
+  const named = call.name === 'use_tool' ? str(call.input.tool_name) : call.name;
+  if (helper && isMachineTool(named)) return '';
+  if (isAgentTool(named)) return '';
   const where = call.cwd ? resolvePath(cwd || '/', call.cwd) : cwd;
   const command = str(call.input.command) || str(call.input.cmd) || str(call.input.CommandLine);
   if (INTERACTIVE.test(command.trim()) || REMOTE_SHELL.test(command.trim())) return '要开一个交互式的 ' + command.trim().split(/\s+/)[0] + '（之后输进去的命令检查不到）';

@@ -24,7 +24,7 @@ import { trackerSetUp } from './flows.js';
 import { Lifecycle, type Operation } from './lifecycle.js';
 import { planProject, type CreateMode, type ProjectPlan } from './project-create.js';
 import { CHECK_HINT, checkRefused, checkVerdict, ScheduleChecks } from './schedule-check.js';
-import { label as ruleLabel, nextAfter, RECENT_RUNS, parseRule, parseTitle, runOutcome, scheduleName, ScheduleError, Schedules, scopeChanges, summary as scheduleSummary, withPatch, type Run, type Schedule, type SchedulePatch } from './schedules.js';
+import { label as ruleLabel, toolFields, nextAfter, RECENT_RUNS, parseRule, parseTitle, runOutcome, scheduleName, ScheduleError, Schedules, scopeChanges, summary as scheduleSummary, withPatch, type Run, type Schedule, type SchedulePatch } from './schedules.js';
 import { connectLink, ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
 import { SEARCH_PAGE, SearchError, SearchIndex, searchWords, titleMatches } from './search.js';
@@ -83,6 +83,8 @@ const MAX_UPLOAD = 500 * 1024 * 1024;
 const TOO_LARGE = '附件不能超过 500 MB';
 /** The most attachments one message carries. */
 const MAX_ATTACHMENTS = 20;
+/** How many 定时 a project may have before a conversation's `schedule` tool stops making new ones (a loop that makes them runs away). */
+const AGENT_SCHEDULE_LIMIT = 20;
 /** What the first turn of work 领航 opened for an answer only is told before the task. */
 const ANSWER_NOTE = '这次只要结论或说明，不要修改项目里的文件。做下去发现必须改文件才能回答，就停下，说清楚要改什么、为什么。\n\n';
 // <16 hex>-<name> (or the older <16 hex>.<ext>); only characters the Python service also accepts.
@@ -885,12 +887,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     },
     // 定时: the same checks and steps as the Apps' 定时 pages; what 领航 proposes to change is done on the user's 确认 only.
     schedules: {
-      list: () => schedules.list().map(item => {
-        const view = scheduleView(item);
-        const last = view.last as { at: string; outcome: { text: string } } | null;
-        return '- ' + item.id + '「' + scheduleName(item) + '」【' + item.projectId + ' · ' + (item.account || '账号没指定') + '】' + ruleLabel(item.rule) + (item.enabled ? '，下次 ' + shortZonedTime(new Date(item.nextAt), timeZone()) : '，已关')
-          + (item.job ? '，独立分支' + (item.merge ? '，可以自己合并' : '，不自己合并') : '') + (item.check ? '，先检查：' + item.check.slice(0, 200) : '') + '：' + item.prompt.slice(0, 200) + (last ? '（最近一次：' + last.outcome.text + '）' : '（还没跑过）');
-      }),
+      list: () => schedules.list().map(scheduleLine),
       plan: change => planSchedule(change),
       apply: change => applySchedule(change),
       run: async id => (await runScheduleNow(id)).conversationId,
@@ -1209,6 +1206,43 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (run?.result === 'held') throw new HttpError(409, '没跑：条件没满足（检查退出 1），没开对话' + printed);
     if (run?.result !== 'started' || !run.conversationId) throw new HttpError(409, (run?.check ? '没跑：' : '没有跑起来：') + (run?.note ?? '') + printed);
     return { conversationId: run.conversationId, item: scheduleOf(id) };
+  };
+  /** A 定时 as one line for a model (领航's and a conversation's `list_schedules`). */
+  const scheduleLine = (item: Schedule): string => {
+    const last = scheduleView(item).last as { at: string; outcome: { text: string } } | null;
+    return '- ' + item.id + '「' + scheduleName(item) + '」【' + item.projectId + ' · ' + (item.account || '账号没指定') + '】' + ruleLabel(item.rule) + (item.enabled ? '，下次 ' + shortZonedTime(new Date(item.nextAt), timeZone()) : '，已关')
+      + (item.job ? '，独立分支' + (item.merge ? '，可以自己合并' : '，不自己合并') : '') + (item.check ? '，先检查：' + item.check.slice(0, 200) : '') + '：' + item.prompt.slice(0, 200) + (last ? '（最近一次：' + last.outcome.text + '）' : '（还没跑过）');
+  };
+  /**
+   * A conversation's own `schedule` / `list_schedules` (agent-tools.ts), done without the user's confirmation (the user
+   * asked for that, for work that runs by itself): only 定时 of the turn's project; a new one runs on the turn's own account;
+   * the project and account of one are not changed here, and 领航自己合并 is left to the user. A reviewer's turn changes nothing.
+   */
+  const agentToolCall = (turn: Turn, name: string, input: Record<string, unknown>): string => {
+    const own = (): Schedule[] => schedules.list().filter(item => item.projectId === turn.projectId);
+    if (name === 'list_schedules') return own().map(scheduleLine).join('\n') || '（这个项目还没有定时）';
+    if (name !== 'schedule') throw new HttpError(400, '没有这个工具：' + name);
+    if (turn.role === 'review') throw new HttpError(403, '复审只看不改，不能管定时');
+    for (const key of ['project', 'account', 'merge']) {
+      if (input[key] !== undefined) throw new HttpError(400, '对话里不能设 ' + key + '：定时只在这个项目、用这个对话的账号跑；要领航自己合并请用户在「定时」页打开');
+    }
+    const action = text(input.action);
+    const fields = toolFields(input);
+    if (action === 'create') {
+      if (own().length >= AGENT_SCHEDULE_LIMIT) throw new HttpError(409, '这个项目已经有 ' + AGENT_SCHEDULE_LIMIT + ' 个定时，先删掉不要的再建');
+      return applySchedule({ action, input: { ...fields, projectId: turn.projectId, account: turn.account ?? '' } });
+    }
+    if (action !== 'change' && action !== 'remove') throw new HttpError(400, 'action 只能是 create、change 或 remove');
+    const item = schedules.get(text(input.id));
+    if (!item || item.projectId !== turn.projectId) throw new HttpError(404, '这个项目里没有定时 ' + text(input.id) + '（list_schedules 列出这个项目的）');
+    return applySchedule(action === 'remove' ? { action, id: item.id } : { action, id: item.id, input: fields });
+  };
+  runner.onToolCall = (turn, call) => {
+    let answer: { text: string; error: boolean };
+    try { answer = { text: agentToolCall(turn, call.name, call.input), error: false }; }
+    catch (error) { answer = { text: message(error), error: true }; }
+    try { runner.answerTool(turn, call.id, answer); }
+    catch (error) { console.error('Tool answer not delivered:', turn.id, message(error)); }
   };
   /** A request's create or change: refused unless `confirmed` where the user's confirmation is needed (`planSchedule`). */
   const confirmedChange = (change: ScheduleChange, input: Record<string, unknown>): void => {

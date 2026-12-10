@@ -200,6 +200,22 @@ interface File { schedules: Schedule[]; origins: Record<string, string>; sources
 export interface ScheduleInput { readonly title?: string; readonly projectId: string; readonly account: string; readonly prompt: string; readonly check: string; readonly rule: Rule; readonly job: boolean; readonly merge: boolean }
 export type SchedulePatch = Partial<ScheduleInput> & { enabled?: boolean };
 
+/**
+ * The fields of a create or change, from the arguments of a `schedule` tool (领航's and a conversation's: agent-tools.ts):
+ * `text` is the prompt, `project` the project. Only what is there; checked as any request is.
+ */
+export function toolFields(input: Record<string, unknown>): Record<string, unknown> {
+  const fields: Record<string, unknown> = {};
+  if (input.title !== undefined) fields.title = text(input.title);
+  if (input.project !== undefined) fields.projectId = text(input.project);
+  if (input.account !== undefined) fields.account = text(input.account);
+  if (input.text !== undefined) fields.prompt = text(input.text);
+  if (input.check !== undefined) fields.check = text(input.check);
+  if (input.rule !== undefined) fields.rule = input.rule;
+  for (const key of ['job', 'merge', 'enabled']) if (typeof input[key] === 'boolean') fields[key] = input[key];
+  return fields;
+}
+
 /** What a schedule does and may do: changing any of it is confirmed again by the user (the title, the rule and on/off are not). */
 const SCOPE = ['projectId', 'account', 'prompt', 'check', 'job', 'merge'] as const;
 const SCOPE_WORDS: Readonly<Record<typeof SCOPE[number], string>> = { projectId: '项目', account: '账号', prompt: '要做的事', check: '先检查', job: '在独立分支上做', merge: '领航自己合并' };
