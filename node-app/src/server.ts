@@ -13,7 +13,7 @@ import {
 } from './conf.js';
 import { shortZonedTime, systemTimeZone } from './timezone.js';
 import { projectMounts } from './compose.js';
-import { assertContainer, codexModels, containerPath, models, shellText } from './docker.js';
+import { assertContainer, codexModels, containerPath, grokModels, models, shellText } from './docker.js';
 import { Devices, FailedAuth, type Device, type DeviceAccess } from './devices.js';
 import { FollowUps, type FollowUp } from './follow-ups.js';
 import { acceptPrompt, closedNote, JobError, jobStand, Jobs, open as jobOpen, preamble, reviewPrompt, reviewReasons, reviewVerdict, subagentReview, type Job } from './jobs.js';
@@ -342,7 +342,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const listModels = async (target: WorkspaceProject): Promise<readonly ModelChoice[]> => {
     const type = target.account.type;
     if (!MODEL_LISTS.has(type)) return [];
-    const load = type === 'claude' ? claudeModels : type === 'codex' ? codexModels : models;
+    const load = type === 'claude' ? claudeModels : type === 'codex' ? codexModels : type === 'grok' ? grokModels : models;
     return cachedModels(target.name + '\0' + target.account.name, () => load(config.dockerPath, target));
   };
   const project = (name: string): WorkspaceProject => {

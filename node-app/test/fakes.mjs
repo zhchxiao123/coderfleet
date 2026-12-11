@@ -528,6 +528,11 @@ export const fakeAcpAgent = `#!/usr/bin/env node
 import { createInterface } from 'node:readline';
 const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\\n');
 const name = process.argv[1].split('/').pop();
+// \`grok models\` as Grok 2.0.9 prints it; GROK_HOME shows the account the list was asked for.
+if (name === 'grok' && process.argv.at(-1) === 'models') {
+  console.log('You are logged in.\\n\\nDefault model: grok-4.7\\n\\nAvailable models:\\n  - default\\n  * grok-4.7 (default)\\n  - grok-4.6\\n  - ' + (process.env.GROK_HOME ? 'home-set' : 'home-unset'));
+  process.exit(0);
+}
 let sessionId = ''; let model = 'base'; let promptId; let resumed = ''; let running = '';
 const chunk = text => send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
 const queue = runningPromptId => send({ method: '_x.ai/queue/changed', params: { sessionId, entries: [], ...(runningPromptId ? { runningPromptId, runningKind: 'prompt' } : {}) } });

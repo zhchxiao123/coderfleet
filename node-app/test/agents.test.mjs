@@ -43,6 +43,27 @@ for (const type of ['kimi', 'grok']) {
   });
 }
 
+test('Grok lists its models in the container, its own default first; a shared container gets the account\'s GROK_HOME', { timeout: 60_000 }, async () => {
+  const expected = tail => [
+    { id: '', label: '默认（grok-4.7）' }, { id: 'default', label: 'Auto' }, { id: 'grok-4.7', label: 'grok-4.7' },
+    { id: 'grok-4.6', label: 'grok-4.6' }, { id: tail, label: tail },
+  ];
+  const env = await agentEnvironment('grok', { grok: fakeAcpAgent });
+  try {
+    // A container of its own has GROK_HOME from compose; the fake docker exec here does not, so none is passed.
+    assert.deepEqual((await env.get('projects/app/models')).body, expected('home-unset'));
+  } finally { await env.close(); }
+  const shared = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\nNAME=grok-a TYPE=grok\n',
+    projects: project => `NAME=web ACCOUNT=codex-a SECONDARY_ACCOUNTS=grok-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { grok: fakeAcpAgent },
+  });
+  try {
+    writeFileSync(join(shared.root, 'mounts.json'), JSON.stringify({ 'codex-web': ['/workspace', '/home/byclaw/.codex', '/home/byclaw/.grok'] }));
+    assert.deepEqual((await shared.get('projects/web/models?account=grok-a')).body, expected('home-set'));
+  } finally { await shared.close(); }
+});
+
 test('插话 goes into a running Grok turn through _x.ai/interject; Kimi, which takes none, gets it as the next turn', { timeout: 120_000 }, async () => {
   const env = await agentEnvironment('grok', { grok: fakeAcpAgent });
   try {

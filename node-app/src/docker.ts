@@ -2,6 +2,7 @@
 // project's persistent container (created by `coderfleet apply`) through
 // `docker exec`; this service never creates per-turn containers.
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { accountType } from './accounts.js';
 import { type Account, type WorkspaceProject } from './conf.js';
@@ -114,6 +115,39 @@ export async function models(dockerPath: string, project: WorkspaceProject): Pro
     const [id, label] = line.trim().split('\t');
     return id && label ? [{ id, label }] : [];
   });
+}
+
+/**
+ * What a command run for the project's account brings into the container: nothing when the account has the
+ * container to itself (compose.ts gave it the account's settings and key file); in a container shared by several
+ * accounts, which carries none of them, the account's own settings and (env sign-in) key file.
+ */
+export function accountExec(project: WorkspaceProject): { env: Record<string, string>; envFile?: string } {
+  if (project.accounts.length <= 1) return { env: {} };
+  const keys = project.account.auth === 'env' && existsSync(project.account.envFile) ? project.account.envFile : undefined;
+  return { env: { ...accountType(project.account.type).envVars }, ...(keys ? { envFile: keys } : {}) };
+}
+
+/**
+ * The models Grok offers this account (`grok models`), in its own order. Its own default (no model given) comes
+ * first as id '', named after the model it is; Grok's `default` row is its Auto choice.
+ */
+export async function grokModels(dockerPath: string, project: WorkspaceProject): Promise<readonly { id: string; label: string }[]> {
+  await assertContainer(dockerPath, project);
+  const { env, envFile } = accountExec(project);
+  const args = ['exec', ...(envFile ? ['--env-file', envFile] : []), ...Object.entries(env).flatMap(([key, value]) => ['--env', key + '=' + value]),
+    project.container, 'grok', '--no-auto-update', 'models'];
+  const { stdout } = await run(dockerPath, args, { timeout: 25_000, maxBuffer: 1_000_000 });
+  let chosen = '';
+  const rows = stdout.split('\n').flatMap(line => {
+    const found = /^\s*[-*]\s+(\S+)(\s+\(default\))?\s*$/.exec(line);
+    if (!found) return [];
+    const id = found[1] as string;
+    if (found[2]) chosen = id;
+    return [{ id, label: id === 'default' ? 'Auto' : id }];
+  });
+  if (!rows.length) throw new Error(stdout.trim().split('\n')[0] || 'grok models listed nothing');
+  return [{ id: '', label: chosen ? '默认（' + chosen + '）' : '默认模型' }, ...rows];
 }
 
 /** The models Codex offers this account in its picker (`codex debug models`, visibility `list`), in its own order. */

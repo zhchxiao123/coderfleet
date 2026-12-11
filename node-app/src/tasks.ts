@@ -8,10 +8,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { accountType } from './accounts.js';
 import { type WorkspaceProject } from './conf.js';
 import { ControlMailbox, type CommandKind } from './control.js';
-import { assertContainer, containerPath, execDetached, execText, quote, signalGroup, workerAlive } from './docker.js';
+import { accountExec, assertContainer, containerPath, execDetached, execText, quote, signalGroup, workerAlive } from './docker.js';
 import { entries, message, questionsFrom, record, text, type RecordValue, type ToolStatus, type Turn } from './state.js';
 import type { WorkspaceStore } from './store.js';
 
@@ -88,7 +87,7 @@ export function chatSupported(type: string): boolean { return type in WORKERS; }
 /** Account types whose agent can be told which model to use (Pi and Hermes run their own). */
 export function takesModel(type: string): boolean { return chatSupported(type) && type !== 'pi' && type !== 'hermes'; }
 /** Account types whose models can be listed (`GET projects/<name>/models`); the others take a model by name only. */
-export const MODEL_LISTS: ReadonlySet<string> = new Set(['claude', 'codex', 'antigravity']);
+export const MODEL_LISTS: ReadonlySet<string> = new Set(['claude', 'codex', 'antigravity', 'grok']);
 function writeShared(path: string, bytes: Buffer | string): void {
   const temporary = path + '.' + randomBytes(6).toString('hex') + '.tmp';
   writeFileSync(temporary, bytes, { mode: 0o644 });
@@ -405,10 +404,8 @@ export class TaskRunner {
         + '; cf_rc=$?; echo $cf_rc > ' + exit + '.tmp; mv ' + exit + '.tmp ' + exit;
       const extra = await this.taskEnv?.(project, turn) ?? {};
       // A container shared by several accounts carries no account's settings itself (compose.ts): the turn brings its own.
-      const shared = project.accounts.length > 1;
-      const own = shared ? accountType(project.account.type).envVars : {};
-      const keys = shared && project.account.auth === 'env' && existsSync(project.account.envFile) ? project.account.envFile : undefined;
-      await execDetached(this.dockerPath, project.container, { ...own, ...extra, CODERFLEET_TASK_ID: turn.id }, body, keys);
+      const own = accountExec(project);
+      await execDetached(this.dockerPath, project.container, { ...own.env, ...extra, CODERFLEET_TASK_ID: turn.id }, body, own.envFile);
     } catch (error) {
       this.finish(turn, 'failed', message(error));
     }
