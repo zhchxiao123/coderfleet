@@ -5,15 +5,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          set -x
-          tty --version 2>&1 | head -1; cat /etc/os-release | head -2; readlink -f $(which tty)
-          id; script --version; ls -la /dev/pts | head; mount | grep -E 'pts|/dev ' || true
-          rm -f /tmp/n
-          (sleep 8 | script -qfec 'stty cols 90 rows 20; printf "%s\\n" "$(tty)" "$PPID" "$$" > /tmp/n 2>/dev/null; trap \"echo winch-\$(stty size)\" WINCH; stty size; sleep 3; stty size; sleep 3; stty size' /dev/null) > /tmp/out 2>&1 &
+          cat > /tmp/inner.sh <<'IN'
+          stty cols 90 rows 20
+          tty > /tmp/raw
+          printf '%s\n' "$(tty)" "$PPID" "$$" > /tmp/n
+          trap 'echo winch-$(stty size)' WINCH
+          stty size; sleep 3; stty size; sleep 3; stty size
+          IN
+          (sleep 8 | script -qfec 'sh /tmp/inner.sh' /dev/null) > /tmp/out 2>&1 &
           sleep 2
+          od -c /tmp/raw | head -3
           cat /tmp/n
-          read t < /tmp/n; s=$(sed -n 3p /tmp/n)
-          ls -la "$t" /proc/$s/fd/0 || true
+          t=$(sed -n 1p /tmp/n); s=$(sed -n 3p /tmp/n)
           stty -F "$t" cols 132 rows 41; echo "stty dev exit=$?"
+          sleep 3
           stty -F "/proc/$s/fd/0" cols 133 rows 42; echo "stty proc exit=$?"
           wait; cat /tmp/out
