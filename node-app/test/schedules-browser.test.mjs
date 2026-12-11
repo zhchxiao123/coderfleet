@@ -106,7 +106,7 @@ test('定时 are shown by a short title with the prompt as body text under it; t
   const profile = mkdtempSync(join(tmpdir(), 'cf-schedules-'));
   const shots = process.env.CF_SCREENSHOTS;
   if (shots) mkdirSync(shots, { recursive: true });
-  const browser = spawn(binary, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--remote-debugging-port=0', '--user-data-dir=' + profile, '--window-size=1400,900', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const browser = spawn(binary, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--remote-debugging-port=0', '--user-data-dir=' + profile, '--window-size=1400,900', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
   try {
     const browserUrl = await new Promise((resolve, reject) => {
       let text = '';
@@ -190,8 +190,10 @@ test('定时 are shown by a short title with the prompt as body text under it; t
       assert.deepEqual([made.title, made.prompt, made.confirmed], ['每日 PR 审查', '审查打开的 PR，列出问题', true]);
     } finally { close(); }
   } finally {
-    browser.kill();
-    await new Promise(resolve => browser.once('exit', resolve));
+    // Its own process group, ended whole: Chrome's helpers outlive it and keep writing to the profile.
+    const exited = browser.exitCode !== null || browser.signalCode !== null ? Promise.resolve() : new Promise(resolve => browser.once('exit', resolve));
+    try { process.kill(-browser.pid, 'SIGKILL'); } catch { browser.kill('SIGKILL'); }
+    await exited;
     rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });

@@ -91,7 +91,7 @@ const ENTRIES = `[...document.querySelectorAll('.activity-open, .win-activity, .
 
 test('后台任务 opens only from the settings page: no clock in the window bar or on any other page', { skip: !binary && 'no Chromium found', timeout: 60000 }, async () => {
   const profile = mkdtempSync(join(tmpdir(), 'cf-activity-'));
-  const browser = spawn(binary, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const browser = spawn(binary, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
   try {
     const browserUrl = await new Promise((resolve, reject) => {
       let text = '';
@@ -138,8 +138,10 @@ test('后台任务 opens only from the settings page: no clock in the window bar
       assert.equal(await evaluate(`${ENTRIES}.length`), 0);
     } finally { close(); }
   } finally {
-    browser.kill();
-    await new Promise(resolve => browser.once('exit', resolve));
+    // Its own process group, ended whole: Chrome's helpers outlive it and keep writing to the profile.
+    const exited = browser.exitCode !== null || browser.signalCode !== null ? Promise.resolve() : new Promise(resolve => browser.once('exit', resolve));
+    try { process.kill(-browser.pid, 'SIGKILL'); } catch { browser.kill('SIGKILL'); }
+    await exited;
     rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
