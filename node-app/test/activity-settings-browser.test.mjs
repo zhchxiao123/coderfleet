@@ -140,6 +140,6 @@ test('后台任务 opens only from the settings page: no clock in the window bar
   } finally {
     browser.kill();
     await new Promise(resolve => browser.once('exit', resolve));
-    rmSync(profile, { recursive: true, force: true });
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });

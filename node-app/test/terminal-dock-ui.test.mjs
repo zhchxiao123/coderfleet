@@ -477,7 +477,7 @@ function drive() {
     const result = JSON.parse(json.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
     assert.equal(result.crash, undefined, result.crash);
     return result;
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
 }
 
 test('a project\'s terminal and files are tabs of the third column; an account\'s login is still a sheet', { skip: binary ? false : 'no Chromium found (set CF_TEST_CHROME)', timeout: 120000 }, () => {
@@ -497,7 +497,8 @@ test('a project\'s terminal and files are tabs of the third column; an account\'
   assert.ok(docked.composer.bottom <= docked.dock.top && docked.transcript.height > 200, 'the conversation and its composer stay above the panel');
   assert.ok(docked.scrollable);
   assert.deepEqual(docked.scrolledTo, [0, 240], 'the conversation scrolls with the panel open');
-  assert.ok(docked.size[0] > 100 && docked.size[1] >= 14, 'the shell opens at the panel\'s size: ' + docked.size);
+  // Rows follow the font's line height, which differs by machine (13 on Ubuntu 26.04's fonts): well above a sheet's minimum, not an exact count.
+  assert.ok(docked.size[0] > 100 && docked.size[1] >= 10, 'the shell opens at the panel\'s size: ' + docked.size);
   assert.equal(docked.switchOn, true);
   assert.deepEqual(docked.tabs, [['alpha', true]]);
   assert.equal(docked.fits, true, 'every row of the grid is inside its frame');

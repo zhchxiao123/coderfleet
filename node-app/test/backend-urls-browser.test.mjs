@@ -138,5 +138,5 @@ test('连接地址 in a real Chromium: add, prefer, remove, save in order; a ref
     assert.equal(out.cancelled, false);
     assert.equal(out.profileUntouched, true);
     if (process.env.CF_TEST_SHOT) execFileSync(binary, [...flags, '--virtual-time-budget=3000', '--screenshot=' + process.env.CF_TEST_SHOT, pathToFileURL(page(dir, show)).href], { timeout: 50000, stdio: 'ignore' });
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
 });

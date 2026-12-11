@@ -192,6 +192,6 @@ test('定时 are shown by a short title with the prompt as body text under it; t
   } finally {
     browser.kill();
     await new Promise(resolve => browser.once('exit', resolve));
-    rmSync(profile, { recursive: true, force: true });
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });

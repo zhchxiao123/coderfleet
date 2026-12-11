@@ -208,6 +208,6 @@ test('领航\'s answer looks as a conversation\'s does in a real Chromium: text,
       execFileSync(binary, [...args, '--screenshot=' + process.env.CF_LEAD_SHOT, pathToFileURL(file).href], { timeout: 110000, stdio: 'ignore' });
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
