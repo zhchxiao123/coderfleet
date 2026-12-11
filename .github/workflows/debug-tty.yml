@@ -6,9 +6,10 @@ jobs:
     steps:
       - run: |
           set -x
+          tty --version 2>&1 | head -1; cat /etc/os-release | head -2; readlink -f $(which tty)
           id; script --version; ls -la /dev/pts | head; mount | grep -E 'pts|/dev ' || true
           rm -f /tmp/n
-          (sleep 8 | script -qfec 'stty cols 90 rows 20; { tty; echo $PPID; echo $$; } > /tmp/n 2>/dev/null; stty size; sleep 6; stty size' /dev/null) > /tmp/out 2>&1 &
+          (sleep 8 | script -qfec 'stty cols 90 rows 20; printf "%s\\n" "$(tty)" "$PPID" "$$" > /tmp/n 2>/dev/null; trap \"echo winch-\$(stty size)\" WINCH; stty size; sleep 3; stty size; sleep 3; stty size' /dev/null) > /tmp/out 2>&1 &
           sleep 2
           cat /tmp/n
           read t < /tmp/n; s=$(sed -n 3p /tmp/n)
