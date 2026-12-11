@@ -330,7 +330,7 @@ test('Mermaid and formulas in a real Chromium: drawn, strict, falling back to so
 
     assert.deepEqual(result.errors, []);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
 
@@ -349,7 +349,7 @@ test('diagnostic: which step a CSP violation comes in on (inert parse, or the Ap
     t.diagnostic('csp-probe: Chromium ' + execFileSync(binary, ['--version'], { encoding: 'utf8' }).trim());
     for (const item of result.steps) t.diagnostic('csp-probe: ' + item.name + ' → ' + (item.violations.length ? item.violations.join('; ') : 'no violation') + (item.error ? ' (step error: ' + item.error + ')' : ''));
     t.diagnostic('csp-probe: handler ran: ' + (result.pwned !== null));
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
 });
 
 /**
@@ -470,6 +470,6 @@ test('in a real Chromium: an HTML file\'s preview runs nothing, loads nothing an
     assert.deepEqual(result.menus, { selected: ['复制', '复制整条消息'], selection: '整条的话', whole: ['复制整条消息'], box: 'system', image: ['复制图片', '保存图片'], page: 'system' });
   } finally {
     server.close();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });

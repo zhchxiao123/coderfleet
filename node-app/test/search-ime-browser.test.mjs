@@ -103,7 +103,7 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 /** The App in a headless Chromium on the stand-in backend, opened on `view`; `run` drives it. */
 async function inApp(view, run) {
   const profile = mkdtempSync(join(tmpdir(), 'cf-ime-'));
-  const browser = spawn(binary, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const browser = spawn(binary, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files', '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
   try {
     const browserUrl = await new Promise((resolve, reject) => {
       let text = '';
@@ -118,9 +118,11 @@ async function inApp(view, run) {
       await run(session);
     } finally { session.close(); }
   } finally {
-    browser.kill();
-    await new Promise(resolve => browser.once('exit', resolve));
-    rmSync(profile, { recursive: true, force: true });
+    // Its own process group, ended whole: Chrome's helpers outlive it and keep writing to the profile.
+    const exited = browser.exitCode !== null || browser.signalCode !== null ? Promise.resolve() : new Promise(resolve => browser.once('exit', resolve));
+    try { process.kill(-browser.pid, 'SIGKILL'); } catch { browser.kill('SIGKILL'); }
+    await exited;
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 }
 

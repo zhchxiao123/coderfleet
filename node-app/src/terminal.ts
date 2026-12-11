@@ -180,7 +180,8 @@ export class Terminals {
   /** The command under a pseudo-terminal of that size, which notes its own name for Session.resize. */
   private static wrap(id: string, command: string[], cols: number, rows: number): string[] {
     const [width, height] = terminalSize(cols, rows);
-    const size = 'stty cols ' + width + ' rows ' + height + ' 2>/dev/null; { tty; echo $PPID; echo $$; } > ' + ttyFile(id) + ' 2>/dev/null; ';
+    // `printf` ends each line itself: uutils `tty` (Ubuntu 26.04) prints the name without a newline when its output is a file.
+    const size = 'stty cols ' + width + ' rows ' + height + ' 2>/dev/null; printf "%s\\n" "$(tty)" "$PPID" "$$" > ' + ttyFile(id) + ' 2>/dev/null; ';
     return ['env', 'TERM=xterm-256color', 'script', '-qfec', size + 'exec ' + command.map(quote).join(' '), '/dev/null'];
   }
 
