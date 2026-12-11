@@ -18,52 +18,38 @@ const MAX_BODY = 256 * 1024;
 
 const str = { type: 'string' };
 const RULE = {
-  type: 'object', description: '时间规则，按工作区时区。每天 {kind:"daily",time:"12:00"}；每周 {kind:"weekly",days:[1,3],time:"09:00"}（0 是周日，1 是周一…6 是周六）；每隔几小时 {kind:"every",hours:6}。create 必填',
-  properties: { kind: { type: 'string', enum: ['daily', 'weekly', 'every'] }, time: str, days: { type: 'array', items: { type: 'integer' } }, hours: { type: 'integer' } },
+  type: 'object', description: '时间规则，按工作区时区。每天 {kind:"daily",time:"12:00"}；每周 {kind:"weekly",days:[1,3],time:"09:00"}（0 是周日，1 是周一…6 是周六）；每隔几小时 {kind:"every",hours:6}；'
+    + '只一次 {kind:"once",inMinutes:30} 或 {kind:"once",inHours:2} 或 {kind:"once",at:"2026-12-11T09:00"}（不带时区就按工作区时区；至少 1 分钟以后、最多 30 天）。create 必填',
+  properties: {
+    kind: { type: 'string', enum: ['daily', 'weekly', 'every', 'once'] }, time: str, days: { type: 'array', items: { type: 'integer' } }, hours: { type: 'integer' },
+    at: str, inMinutes: { type: 'integer' }, inHours: { type: 'integer' },
+  },
 };
 
 /** The tools, as `tools/list` gives them. */
 export const AGENT_TOOLS = [
   {
     name: 'list_schedules',
-    description: '列出这个项目的所有定时（到点自己开新对话去做一件事）：ID、标题、账号、时间规则、下次时间、开没开、先检查、要做的事、最近一次的结果。',
+    description: '列出这个项目的所有定时（到点开新对话去做一件事，或接着某个对话发一条）：ID、标题、账号、时间规则、下次时间、开没开、接着哪个对话、先检查、要做的事、最近一次的结果。',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'schedule',
-    description: '在这个项目里新建、修改或删除一个定时：到点用这个对话的账号开一个新对话，把「要做的事」作为第一条消息发出去，自动放行工具，反复触发直到关掉或删除。'
-      + '直接生效，不等用户确认；用户能在 CoderFleet 的「定时」页看到和修改。只能管这个项目的定时。',
+    description: '在这个项目里新建、修改或删除一个定时。默认到点用这个对话的账号开一个新对话，把 text 作为第一条消息发出去；here 为 true 时改成到点往**这个对话**再发一条 text 接着做。'
+      + '时间可以反复（每天、每周、每隔几小时），也可以只一次（rule.kind 为 once）。自动放行工具。'
+      + '用户说「过一会儿/明早接着做」就用 here:true 加 once；「每天/每周做某事」用新对话加反复的规则。直接生效，不等用户确认；用户能在 CoderFleet 的「定时」页看到和修改。只能管这个项目的定时。',
     inputSchema: {
       type: 'object', required: ['action'],
       properties: {
         action: { type: 'string', enum: ['create', 'change', 'remove'] },
         id: { ...str, description: 'change、remove 必填：定时 ID（list_schedules 里的）' },
         title: { ...str, description: '标题：一句短话说它是什么（越短越好，最多 60 个字），列表里用它来认这个定时；只是名字，不会发给 AI。create 时写上；change 时填空字符串表示去掉' },
-        text: { ...str, description: '要做的事，写完整：每次运行它就是新对话的第一条消息，新对话看不到现在这个对话。create 必填' },
+        text: { ...str, description: '要做的事，写完整。开新对话时它是新对话的第一条消息，新对话看不到现在这个对话；here 时它是到点发进这个对话的话（如「到点了，看看 CI 过了没有，没过就接着修」）。create 必填' },
+        here: { type: 'boolean', description: 'create 时用：true 表示到点往这个对话发 text 接着做，而不是开新对话。建好后不能改' },
         check: { ...str, description: '先检查（可选）：每次开对话前先跑的一条 shell 命令，在只读、不带账号的临时容器里跑。退出 0 才开对话；退出 1 表示这次条件没满足，不开对话也不通知；别的退出码或超时算出错。change 时填空字符串表示去掉' },
         rule: RULE,
-        job: { type: 'boolean', description: '每次在独立分支上做、做完独立复审、等用户收下；会改代码的事填 true' },
+        job: { type: 'boolean', description: '每次在独立分支上做、做完独立复审、等用户收下；会改代码的事填 true。here 时不能用' },
         enabled: { type: 'boolean', description: 'change 时用：false 关掉（不删），true 再打开' },
-      },
-    },
-  },
-  {
-    name: 'list_continuations',
-    description: '列出这个对话自己的待续聊（一次性：到点往本对话再发一条消息，不是开新对话）。通常没有或只有一条。',
-    inputSchema: { type: 'object', properties: {} },
-  },
-  {
-    name: 'schedule_continuation',
-    description: '给这个对话设或取消一次待续聊：到点往本对话再发一条消息并开跑，触发一次就删掉。直接生效；同一对话再设会替换原先那条。'
-      + '用户说「过一会儿接着做」「N 小时后再回来」时用它，不要用 schedule（那是开新对话、反复触发的）。',
-    inputSchema: {
-      type: 'object', required: ['action'],
-      properties: {
-        action: { type: 'string', enum: ['create', 'remove'] },
-        text: { ...str, description: '到点发给本对话的话；不写就用默认「到点了，按约定接着做。」' },
-        inMinutes: { type: 'integer', description: '多少分钟后续；与 inHours、at 三选一' },
-        inHours: { type: 'integer', description: '多少小时后续；与 inMinutes、at 三选一' },
-        at: { ...str, description: '绝对时间（ISO）；与 inMinutes、inHours 三选一' },
       },
     },
   },
@@ -134,7 +120,7 @@ export async function startAgentTools(taskId: string): Promise<AgentTools> {
       reply({
         protocolVersion: typeof asked === 'string' && MCP_VERSIONS.includes(asked) ? asked : MCP_VERSIONS[0],
         capabilities: { tools: {} }, serverInfo: { name: AGENT_SERVER, title: 'CoderFleet', version: '1' },
-        instructions: '管理这个项目的定时（到点开新对话反复做）和本对话的一次性续聊（到点往本对话再发一条）。用户要「每天/每周…」用 schedule；要「过一会儿接着这轮」用 schedule_continuation。',
+        instructions: '管理这个项目的定时：到点开新对话去做一件事，或到点往这个对话再发一条接着做（here）；可以反复，也可以只一次。用户要你「每天/每周做某事」或「过一会儿/明早接着做」时用它。',
       });
       return;
     }

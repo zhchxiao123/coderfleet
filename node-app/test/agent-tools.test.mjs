@@ -106,7 +106,7 @@ test('a conversation manages the 定时 of its own project itself: no confirmati
   try {
     const web = (await env.post('conversations', { projectId: 'web' })).body.id;
     // Claude: the server is there with its two tools, and a call is allowed without asking (not an auto turn).
-    assert.equal(await ask(web, 'cf list'), '-|list_schedules,schedule,list_continuations,schedule_continuation');
+    assert.equal(await ask(web, 'cf list'), '-|list_schedules,schedule');
     const made = await ask(web, cf('schedule', { action: 'create', title: '每日 PR 审查', text: '审查打开的 PR，列出问题', rule: RULE, job: false }));
     assert.match(made, /^allow\|false\|建好了定时「每日 PR 审查」：每天 09:00，下次 .*，项目 web，账号 claude-a$/);
     let [item] = await list();
@@ -117,6 +117,14 @@ test('a conversation manages the 定时 of its own project itself: no confirmati
     assert.match(await ask(web, cf('schedule', { action: 'create', text: 'x', rule: RULE, project: 'other' })), /^allow\|true\|对话里不能设 project/);
     assert.match(await ask(web, cf('schedule', { action: 'change', id: item.id, job: true, merge: true })), /^allow\|true\|对话里不能设 merge/);
     assert.match(await ask(web, cf('schedule', { action: 'create', rule: RULE })), /^allow\|true\|要有项目、要做的事和时间/);
+
+    // here: on this conversation itself, once; it may not name another conversation.
+    const here = await ask(web, cf('schedule', { action: 'create', here: true, text: '半小时后看看 CI', rule: { kind: 'once', inMinutes: 30 } }));
+    assert.match(here, /^allow\|false\|建好了定时「半小时后看看 CI」：一次 .*，接着对话「/);
+    const mine = (await list()).find(entry => entry.prompt === '半小时后看看 CI');
+    assert.deepEqual([mine.conversationId, mine.rule.kind, mine.job], [web, 'once', false]);
+    assert.match(await ask(web, cf('schedule', { action: 'create', conversation: 'abc', text: 'x', rule: RULE })), /^allow\|true\|对话里不能设 conversation/);
+    assert.match(await ask(web, cf('schedule', { action: 'remove', id: mine.id })), /^allow\|false\|删除了定时/);
 
     // What it does changes at once too (no confirmation); the time and on/off as well.
     assert.match(await ask(web, cf('schedule', { action: 'change', id: item.id, text: '审查并合并 PR', rule: { kind: 'every', hours: 6 } })), /^allow\|false\|改好了定时「每日 PR 审查」：每隔 6 小时.*（改了要做的事）$/);
@@ -149,18 +157,5 @@ test('a conversation manages the 定时 of its own project itself: no confirmati
       await env.post('schedules', { projectId: 'web', prompt: 'p' + index, rule: RULE, confirmed: true });
     }
     assert.match(await ask(web, cf('schedule', { action: 'create', text: 'one more', rule: RULE })), /^allow\|true\|这个项目已经有 20 个定时/);
-
-    // One-shot 续聊 of this conversation: create, replace, list, remove; HTTP list matches.
-    assert.match(await ask(web, cf('list_continuations', {})), /还没有待续聊/);
-    assert.match(await ask(web, cf('schedule_continuation', { action: 'create', inMinutes: 30, text: '接着查 CI' })), /^allow\|false\|设好了：.*会往本对话再发「接着查 CI」/);
-    const [wake] = (await env.get('continuations')).body;
-    assert.equal(wake.conversationId, web);
-    assert.equal(wake.text, '接着查 CI');
-    assert.match(await ask(web, cf('schedule_continuation', { action: 'create', inHours: 2, text: '改做别的' })), /替换了原先的续聊/);
-    assert.equal((await env.get('continuations')).body.length, 1);
-    assert.equal((await env.get('continuations')).body[0].text, '改做别的');
-    assert.match(await ask(web, cf('list_continuations', {})), /改做别的/);
-    assert.match(await ask(web, cf('schedule_continuation', { action: 'remove' })), /取消了这个对话的待续聊/);
-    assert.deepEqual((await env.get('continuations')).body, []);
   } finally { await env.close(); }
 });

@@ -305,4 +305,79 @@ void main() {
       await teardown(tester);
     });
   });
+  group('接着某个对话', () {
+    testWidgets('a 一次 into an existing conversation: picked from the list, sent without a project, shown with its conversation', (tester) async {
+      final backend = withAccounts();
+      final target = backend.conversations.firstWhere((entry) => entry['name'] == '请帮我梳理一下服务启动流程');
+      await pumpApp(tester, backend);
+      await openSchedules(tester);
+      await tester.tap(find.byKey(const ValueKey('newSchedule')));
+      await settle(tester);
+      await tester.tap(find.text('接着某个对话'));
+      await settle(tester);
+      // On a conversation: its project and account are the conversation's, and there is no branch of its own.
+      expect(find.byKey(const ValueKey('scheduleProject')), findsNothing);
+      expect(find.byKey(const ValueKey('scheduleAccount')), findsNothing);
+      expect(find.byKey(const ValueKey('scheduleJob')), findsNothing);
+      expect(find.text('到点发的话'), findsOneWidget);
+      await tester.tap(find.byKey(ValueKey('scheduleConversation:${target['id']}')));
+      await settle(tester, 4);
+      await tester.ensureVisible(find.byKey(const ValueKey('scheduleKind')));
+      await tester.tap(find.text('一次'));
+      await settle(tester, 4);
+      await tester.tap(find.byKey(const ValueKey('oncePick:m30')));
+      await settle(tester, 4);
+      await tester.enterText(find.byKey(const ValueKey('schedulePrompt')), '看看 CI 过了没有，没过就接着修');
+      await settle(tester, 4);
+      expect(find.textContaining('接着对话「请帮我梳理一下服务启动流程」'), findsOneWidget);
+      expect(find.textContaining('只触发这一次'), findsOneWidget);
+      expect(find.textContaining('发出（还有'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const ValueKey('scheduleSave')));
+      await tester.tap(find.byKey(const ValueKey('scheduleSave')));
+      await settle(tester);
+      final body = calls(backend, 'POST', 'schedules').single['body'] as Map;
+      expect(body, {'title': '', 'conversation': target['id'], 'prompt': '看看 CI 过了没有，没过就接着修', 'check': '', 'rule': {'kind': 'once', 'inMinutes': 30}, 'confirmed': true});
+
+      // The list: its conversation, the 接着对话 mark, its moment and how long until it.
+      expect(find.textContaining('「请帮我梳理一下服务启动流程」 · 接着对话'), findsOneWidget);
+      expect(find.textContaining('一次 今天'), findsOneWidget);
+      expect(find.textContaining('还有 '), findsOneWidget);
+
+      // Its own screen: what is sent, where to, and 现在就发.
+      await openSchedule(tester, '看看 CI 过了没有');
+      expect(find.text('到点发的话（发进那个对话）'), findsOneWidget);
+      expect(find.byKey(const ValueKey('scheduleConversation')), findsOneWidget);
+      expect(find.text('现在就发'), findsOneWidget);
+
+      // Editing: the conversation is fixed; an untouched 一次 is not sent again.
+      await tester.tap(find.byKey(const ValueKey('scheduleEdit')));
+      await settle(tester);
+      expect(find.byKey(const ValueKey('scheduleTarget')), findsNothing);
+      expect(find.byKey(const ValueKey('scheduleFixedConversation')), findsOneWidget);
+      expect(find.byKey(const ValueKey('onceCustom')), findsOneWidget);
+      await tester.enterText(find.byKey(const ValueKey('scheduleTitle')), '回头看 CI');
+      await settle(tester, 4);
+      await tester.ensureVisible(find.byKey(const ValueKey('scheduleSave')));
+      await tester.tap(find.byKey(const ValueKey('scheduleSave')));
+      await settle(tester);
+      final id = backend.schedules.single['id'];
+      expect(calls(backend, 'PUT', 'schedules/$id').single['body'], {'title': '回头看 CI', 'confirmed': true});
+      await teardown(tester);
+    });
+
+    testWidgets('a 一次 that fired reads 已触发; one whose conversation is gone says so', (tester) async {
+      final backend = withAccounts();
+      final at = currentTime().subtract(const Duration(hours: 1)).toUtc().toIso8601String();
+      final run = {'at': at, 'result': 'started', 'conversationId': 'gone', 'outcome': {'text': '已发出', 'tone': '', 'dot': '', 'link': false}};
+      backend.schedules.add({'id': 's1', 'title': '回头看看', 'projectId': 'coderfleet', 'account': '', 'prompt': '接着做', 'check': '', 'rule': {'kind': 'once', 'at': at},
+        'label': '一次', 'job': false, 'merge': false, 'enabled': false, 'busy': false, 'conversationId': 'gone', 'nextAt': null, 'last': run, 'runs': [run], 'summary': ['在哪做：接着对话']});
+      await pumpApp(tester, backend);
+      await openSchedules(tester);
+      expect(find.textContaining('已触发'), findsOneWidget);
+      expect(find.textContaining('「对话已删除」'), findsOneWidget);
+      await openSchedule(tester, '回头看看');
+      expect(find.text('接着对话（已删除）'), findsOneWidget);
+      await teardown(tester);
+    });
+  });
 }

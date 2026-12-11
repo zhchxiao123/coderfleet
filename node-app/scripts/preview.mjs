@@ -128,6 +128,8 @@ await say('coderfleet', ['请帮我梳理一下服务启动流程', '请修改�
   // A second run: the list marks both, the 定时's own page lists both.
   const again = (await env.post('schedules/' + daily.id + '/run')).body;
   await until(() => lastTurn(env, again.conversationId), turn => turn.status === 'done', 'scheduled run again');
+  // 接着某个对话: once, two hours on, into the conversation the clock opened.
+  await env.post('schedules', { conversation: run.conversationId, title: '回头看修好没有', prompt: '看看刚才列出的问题修好没有，没修好就接着修', rule: { kind: 'once', inHours: 2 }, confirmed: true });
   await env.post('schedules', { projectId: 'reminis-app', prompt: '升级依赖，测试都过了再交给我', rule: { kind: 'weekly', days: [1], time: '10:00' }, job: true, confirmed: true });
   const off = (await env.post('schedules', { projectId: 'coderfleet', prompt: '跑一遍测试，失败了告诉我原因', rule: { kind: 'every', hours: 6 }, confirmed: true })).body;
   await env.put('schedules/' + off.id, { enabled: false });

@@ -45,8 +45,6 @@ class FakeBackend {
   final conversations = <Map<String, dynamic>>[];
   /// 定时, as GET schedules lists them (the summary lines are made up here; the real ones come from the backend).
   final schedules = <Map<String, dynamic>>[];
-  /// One-shot 续聊, as GET continuations lists them.
-  final continuations = <Map<String, dynamic>>[];
   /// 定时 whose latest run by the clock did not start, as the conversation feed lists them.
   final scheduleFailures = <Map<String, dynamic>>[];
   final turns = <String, List<Map<String, dynamic>>>{};
@@ -202,8 +200,19 @@ class FakeBackend {
   static const _scope = [('projectId', '项目'), ('account', '账号'), ('prompt', '要做的事'), ('check', '先检查'), ('job', '在独立分支上做'), ('merge', '领航自己合并')];
   Map<String, dynamic> _scheduleLabel(Object? rule) {
     final value = rule is Map ? rule : const {};
+    if (value['kind'] == 'once') {
+      final at = _onceAt(value);
+      return {'label': '一次', 'nextAt': at.toIso8601String()};
+    }
     final label = switch (value['kind']) { 'every' => '每隔 ${value['hours']} 小时', 'weekly' => '每周 ${value['time']}', _ => '每天 ${value['time']}' };
     return {'label': label, 'nextAt': currentTime().add(const Duration(hours: 3)).toUtc().toIso8601String()};
+  }
+  /// A 一次's moment: `inMinutes` / `inHours` from now, or `at` (a clock reading without an offset is read as UTC here).
+  static DateTime _onceAt(Map value) {
+    if (value['inMinutes'] is int) return currentTime().toUtc().add(Duration(minutes: value['inMinutes'] as int));
+    if (value['inHours'] is int) return currentTime().toUtc().add(Duration(hours: value['inHours'] as int));
+    final at = '${value['at'] ?? ''}';
+    return (DateTime.tryParse(RegExp(r'(Z|[+-]\d\d:\d\d)$').hasMatch(at) ? at : '${at}Z') ?? currentTime()).toUtc();
   }
   /// How the backend names a 定时: its title, else a short stand-in from its prompt (the backend's is cleverer: links, length).
   static String _scheduleName(Map<String, dynamic> item) {
@@ -212,10 +221,19 @@ class FakeBackend {
   }
   Map<String, dynamic> _withRecent(Map<String, dynamic> item) {
   final runs = item['runs'] as List? ?? const [];
-  return {...item, 'title': item['title'] ?? '', 'name': _scheduleName(item), 'recent': runs.sublist(runs.length > 7 ? runs.length - 7 : 0)};
+  final on = (item['conversationId'] as String? ?? '').isEmpty ? null : conversations.where((entry) => entry['id'] == item['conversationId']).firstOrNull;
+  final rule = item['rule'] is Map ? item['rule'] as Map : const {};
+  return {...item, 'title': item['title'] ?? '', 'name': _scheduleName(item), 'recent': runs.sublist(runs.length > 7 ? runs.length - 7 : 0),
+    if ((item['conversationId'] as String? ?? '').isNotEmpty) ...{'conversationName': on?['name'] ?? '', if (on == null) 'conversationGone': true},
+    if (rule['kind'] == 'once') 'atLocal': '${rule['at']}'.substring(0, 16)};
 }
 
-List<String> _scheduleSummary(Map<String, dynamic> item) => [
+List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'] ?? item['conversationId'] ?? '') != '' ? [
+        '什么时候：${_scheduleLabel(item['rule'])['label']}',
+        '到点发的话：${(item['prompt'] as String?)?.isNotEmpty == true ? item['prompt'] : '（还没写）'}',
+        '在哪做：接着对话「${conversations.where((entry) => entry['id'] == (item['conversation'] ?? item['conversationId'])).firstOrNull?['name'] ?? ''}」',
+        (item['rule'] as Map?)?['kind'] == 'once' ? '只触发这一次，发出后就关掉' : '到点就往这个对话发一条，反复触发，直到关掉或删除',
+      ] : [
         '什么时候：${_scheduleLabel(item['rule'])['label']}',
         if ((item['check'] as String?)?.isNotEmpty == true) '先检查：${item['check']}（在只读的临时容器里运行）',
         '要做的事：${(item['prompt'] as String?)?.isNotEmpty == true ? item['prompt'] : '（还没写）'}',
@@ -282,12 +300,6 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => [
             : [...found.where((item) => item['attention'] == true), ...found.where((item) => item['attention'] != true)];
         return _json({'etag': etag, 'conversations': ordered.take(limit).toList(), 'total': found.length, 'scheduleFailures': scheduleFailures});
       // `recent`: the latest 7 runs, oldest first, as the backend marks them in the list.
-      case ('GET', ['continuations']):
-        return _json([...continuations]);
-      case ('DELETE', ['continuations', final id]):
-        final before = continuations.length;
-        continuations.removeWhere((entry) => entry['id'] == id);
-        return before == continuations.length ? _json({'error': '这个续聊不存在'}, 404) : _json({'removed': true});
       case ('GET', ['schedules']):
         return _json([for (final item in schedules) _withRecent(item)]);
       case ('GET', ['schedules', final id]):
@@ -301,10 +313,13 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => [
           'checkHint': '退出 0 才开始；退出 1 表示这次不用做；其他都算出错，会通知你'});
       case ('POST', ['schedules']):
         if (body['confirmed'] != true) return _json({'error': '新建定时要先看过它做什么、能做什么，再确认'}, 409);
-        final project = projects.firstWhere((entry) => entry['id'] == body['projectId']);
-        final item = <String, dynamic>{'id': 's${_id()}', 'title': (body['title'] as String? ?? '').trim(), 'projectId': body['projectId'], 'account': (body['account'] as String?)?.isNotEmpty == true ? body['account'] : '${project['type']}-a',
-          'prompt': body['prompt'], 'check': body['check'] ?? '', 'rule': body['rule'], 'job': body['job'] == true, 'merge': body['job'] == true && body['merge'] == true, 'enabled': true, 'busy': false,
-          'nextAt': currentTime().add(const Duration(hours: 3)).toUtc().toIso8601String(), 'last': null, 'runs': <Map<String, dynamic>>[]};
+        // 接着某个对话: its project and account are the conversation's, with no branch of its own.
+        final on = (body['conversation'] as String? ?? '').isEmpty ? null : conversations.firstWhere((entry) => entry['id'] == body['conversation']);
+        final project = projects.firstWhere((entry) => entry['id'] == (on?['projectId'] ?? body['projectId']));
+        final rule = body['rule'] is Map && (body['rule'] as Map)['kind'] == 'once' ? {'kind': 'once', 'at': _onceAt(body['rule'] as Map).toIso8601String()} : body['rule'];
+        final item = <String, dynamic>{'id': 's${_id()}', 'title': (body['title'] as String? ?? '').trim(), 'projectId': project['id'], 'account': on != null ? '' : (body['account'] as String?)?.isNotEmpty == true ? body['account'] : '${project['type']}-a',
+          'prompt': body['prompt'], 'check': body['check'] ?? '', 'rule': rule, 'job': on == null && body['job'] == true, 'merge': on == null && body['job'] == true && body['merge'] == true, 'enabled': true, 'busy': false,
+          'conversationId': on?['id'] ?? '', 'nextAt': currentTime().add(const Duration(hours: 3)).toUtc().toIso8601String(), 'last': null, 'runs': <Map<String, dynamic>>[]};
         item.addAll({..._scheduleLabel(item['rule']), 'summary': _scheduleSummary(item)});
         schedules.add(item);
         return _json(_withRecent(item), 201);

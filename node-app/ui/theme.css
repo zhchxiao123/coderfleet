@@ -1263,6 +1263,23 @@ img.qr { width: 240px; height: 240px; image-rendering: pixelated; border-radius:
 .schedule-meta .acct { overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 200px; }
 .schedule-row .tag, .detail-meta .tag { flex: none; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 550; }
 .tag.grey { background: var(--fill); color: var(--text-2); }
+/* The 定时 sheet's 接着某个对话 picker and 一次 time picks. */
+.wake-pick { display: grid; gap: 2px; max-height: 232px; overflow-y: auto; margin-top: 6px; padding: 4px; border-radius: var(--radius-sm); box-shadow: inset 0 0 0 1px var(--line); }
+.wake-option { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'name tag' 'meta tag'; align-items: center; gap: 1px 8px; padding: 7px 10px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; }
+.wake-option:hover { background: var(--hover); }
+.wake-option.on { background: var(--accent-soft); }
+.wake-option-name { grid-area: name; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 560; color: var(--text); }
+.wake-option-meta { grid-area: meta; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-3); }
+.wake-option .tag { grid-area: tag; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 550; }
+.wake-none { padding: 14px 10px; color: var(--text-3); font-size: 13px; }
+.wake-fixed { display: flex; align-items: baseline; gap: 10px; padding: 9px 12px; border-radius: var(--radius-sm); background: var(--surface-2); }
+.wake-fixed small { color: var(--text-3); font-size: 12px; }
+.wake-picks { display: flex; flex-wrap: wrap; gap: 6px; }
+.wake-picks .chip-btn { padding: 6px 12px; border: 0; border-radius: 999px; background: var(--fill); color: var(--text-2); font-size: 13px; cursor: pointer; }
+.wake-picks .chip-btn:hover { color: var(--text); }
+.wake-picks .chip-btn.on { background: var(--accent); color: #fff; font-weight: 560; }
+.wake-picks + input[type=datetime-local] { display: block; margin-top: 8px; width: 260px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; }
+.wake-picks + input[type=datetime-local][hidden] { display: none; }
 .schedule-row.off .what, .schedule-row.off .when, .schedule-row.off .last { opacity: 0.5; }
 .schedule-row .last { min-width: 0; font-size: 12.5px; color: var(--text-2); }
 .schedule-row .chev { color: var(--text-3); font-size: 18px; justify-self: end; }
@@ -1316,10 +1333,7 @@ img.qr { width: 240px; height: 240px; image-rendering: pixelated; border-radius:
 .run-check-command { display: block; margin: 6px 0 4px; font-family: var(--mono); color: var(--text); word-break: break-all; }
 .run-check-output { margin: 0; padding: 8px 10px; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-all; font-family: var(--mono); font-size: 11.5px; border: 1px solid var(--line); border-radius: 6px; }
 .schedule-note { margin: 14px 4px 0; color: var(--text-3); font-size: 12px; }
-.schedule-section { margin: 18px 4px 8px; font-size: 13px; font-weight: 600; color: var(--text-2); }
-.schedule-section:first-child { margin-top: 0; }
-.schedule-row.continuation { grid-template-columns: minmax(0, 1fr) 150px auto; align-items: center; gap: 12px; cursor: pointer; }
-.schedule-row.continuation .btn { justify-self: end; }
+.page-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .schedule-examples { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 .days { display: flex; gap: 6px; }
 .days button { width: 34px; height: 32px; border: 0; border-radius: 9px; background: var(--fill); color: var(--text-2); font-size: 13px; }

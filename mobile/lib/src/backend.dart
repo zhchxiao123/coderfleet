@@ -434,10 +434,5 @@ class BackendClient {
   /// 立即跑一次, as confirmed: the conversation it opened.
   Future<String> runSchedule(String id) async => asMap(await _call('POST', 'schedules/$id/run', timeout: const Duration(seconds: 240)))['conversationId'] as String? ?? '';
 
-  /// One-shot 续聊 pending on the 定时 page (cancel only; create is via 领航 or a conversation tool).
-  Future<List<Continuation>> continuations() async => parseList(await _call('GET', 'continuations'), Continuation.fromJson);
-
-  Future<void> deleteContinuation(String id) => _call('DELETE', 'continuations/$id');
-
   void close() => _http.close();
 }

@@ -1,4 +1,5 @@
-// 定时 on the phone, as on the desktop's 定时 page (node-app/ui/js/schedules.js): the list with each one's rule, next time
+// 定时 on the phone, as on the desktop's 定时 page (node-app/ui/js/schedules.js): to start a new conversation, or to send one
+// more message into an existing one (接着某个对话); once (一次), or again and again. The list with each one's rule, next time
 // and its latest runs as marks (what became of each, in the backend's words); a row opens that 定时's own screen
 // ([ScheduleScreen]): what it does in full, on/off, edit, 立即跑一次 and delete, and every run kept, by day. Writing or
 // changing one shows, before 确认并保存, what the user confirms in the backend's words (`schedules/preview`, the lines
@@ -35,6 +36,35 @@ String nearTime(DateTime time) {
   if (day == -1) return '昨天 $clock';
   if (day > 1 && day < 7) return '周${'日一二三四五六'[wall.weekday % 7]} $clock';
   return '${two(wall.month)}-${two(wall.day)} $clock';
+}
+
+/// 还有 25 分钟 · 还有 3 小时 10 分 · 还有 2 天 5 小时: how long until a 一次 falls (the desktop's timeLeft).
+String timeLeft(DateTime at) {
+  final minutes = (at.difference(currentTime()).inSeconds / 60).round();
+  if (minutes < 1) return '马上';
+  if (minutes < 60) return '还有 $minutes 分钟';
+  final hours = minutes ~/ 60;
+  if (hours < 24) return '还有 $hours 小时${minutes % 60 > 0 ? ' ${minutes % 60} 分' : ''}';
+  return '还有 ${hours ~/ 24} 天${hours % 24 > 0 ? ' ${hours % 24} 小时' : ''}';
+}
+
+/// How its rule reads: a 一次 by the day as near times read (一次 今天 20:00), the rest in the backend's words.
+String ruleText(Schedule item) {
+  final at = item.rule.kind == 'once' ? DateTime.tryParse(item.rule.at) : null;
+  return at != null ? '一次 ${nearTime(at)}' : item.label;
+}
+
+/// Under its rule: when it next falls, how long until a 一次, or that it is off or has fired.
+String whenLine(Schedule item) {
+  final next = item.nextAt;
+  if (item.rule.kind == 'once') return item.enabled && next != null ? timeLeft(next) : item.fired ? '已触发' : '已关';
+  return item.enabled && next != null ? '下次 ${nearTime(next)}' : '已关';
+}
+
+/// `2026-12-11T09:00` from a [wallTime]: the backend reads it on the workspace's clock.
+String _reading(DateTime wall) {
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${wall.year}-${two(wall.month)}-${two(wall.day)}T${two(wall.hour)}:${two(wall.minute)}';
 }
 
 class SchedulesScreen extends StatefulWidget {
@@ -74,7 +104,6 @@ mixin _ScheduleActions<T extends StatefulWidget> on State<T> {
 
 class _SchedulesScreenState extends State<SchedulesScreen> with _ScheduleActions {
   List<Schedule>? items;
-  List<Continuation> wakes = const [];
   String? error;
   Timer? _timer;
 
@@ -99,10 +128,8 @@ class _SchedulesScreenState extends State<SchedulesScreen> with _ScheduleActions
   Future<void> reload({bool quiet = false}) async {
     try {
       final list = await widget.client.schedules();
-      var pending = <Continuation>[];
-      try { pending = await widget.client.continuations(); } on BackendError catch (_) { /* older backend: no 续聊 yet */ }
       if (projects.isEmpty) projects = await widget.client.projects();
-      if (mounted) setState(() { items = list; wakes = pending; error = null; });
+      if (mounted) setState(() { items = list; error = null; });
     } on BackendError catch (failure) {
       if (mounted && !quiet) setState(() => error = failure.endpointMissing ? '电脑上的后端太旧，还不能在手机上管定时，先更新电脑上的 App' : failure.message);
     }
@@ -114,49 +141,20 @@ class _SchedulesScreenState extends State<SchedulesScreen> with _ScheduleActions
     await reload(quiet: true);
   }
 
-  Future<void> _cancelWake(Continuation item) async {
-    final ok = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
-      title: const Text('取消这条续聊？'),
-      content: Text('${item.heading}\n${item.when.isNotEmpty ? item.when : nearTime(item.at)}\n到点会说：${item.text}'),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('返回')),
-        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('取消续聊')),
-      ],
-    ));
-    if (ok != true) return;
-    await act(() async {
-      await widget.client.deleteContinuation(item.id);
-      if (mounted) say('已取消续聊');
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
     final list = items;
     final zone = workspaceZone.isEmpty ? '手机的时区' : ' $workspaceZone ';
-    final hasAnything = (list?.isNotEmpty ?? false) || wakes.isNotEmpty;
     return Scaffold(
       appBar: AppBar(title: const Text('定时'), actions: [
-        if (hasAnything) IconButton(key: const ValueKey('newSchedule'), icon: const Icon(Icons.add), tooltip: '新建定时', onPressed: () => edit()),
+        if (list != null && list.isNotEmpty) IconButton(key: const ValueKey('newSchedule'), icon: const Icon(Icons.add), tooltip: '新建定时', onPressed: () => edit()),
       ]),
       body: RefreshIndicator.adaptive(onRefresh: reload, child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
-        Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 8), child: Text('到点自己开一个新对话去做；也可以设一次「过一会儿续某个对话」。时间按$zone。', style: TextStyle(color: palette.text3, fontSize: 13))),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 8), child: Text('到点开一个新对话去做，或接着某个对话发一条；时间按$zone。点一行看它的详情和每次运行。', style: TextStyle(color: palette.text3, fontSize: 13))),
         if (error != null) Padding(padding: const EdgeInsets.all(16), child: Text(error!, style: TextStyle(color: palette.red))),
         if (list == null && error == null) const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator.adaptive())),
-        if (list != null && list.isEmpty && wakes.isEmpty) _empty(palette),
-        if (wakes.isNotEmpty) ...[
-          Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 4), child: Text('待续聊', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: palette.text2))),
-          for (final (index, item) in wakes.indexed) ...[
-            if (index > 0) Divider(height: 1, indent: 16, color: palette.line),
-            _ContinuationRow(item: item, project: projectName(item.projectId),
-                onOpen: item.gone ? null : () => widget.onConversation(item.conversationId),
-                onCancel: () => _cancelWake(item)),
-          ],
-          Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 4), child: Text('到点往已有对话再发一条，只触发一次。这里可以取消。', style: TextStyle(color: palette.text3, fontSize: 12.5))),
-          if (list != null && list.isNotEmpty)
-            Padding(padding: const EdgeInsets.fromLTRB(16, 16, 16, 4), child: Text('周期定时', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: palette.text2))),
-        ],
+        if (list != null && list.isEmpty) _empty(palette),
         if (list != null)
           for (final (index, item) in list.indexed) ...[
             if (index > 0) Divider(height: 1, indent: 16, color: palette.line),
@@ -174,7 +172,7 @@ class _SchedulesScreenState extends State<SchedulesScreen> with _ScheduleActions
         const SizedBox(height: 12),
         Text('还没有定时', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: palette.text)),
         const SizedBox(height: 6),
-        Text('把每天、每周都要做的事交给它：到点自己开一个新对话去做，做完你再来看。', textAlign: TextAlign.center, style: TextStyle(color: palette.text3, fontSize: 13.5)),
+        Text('把每天、每周都要做的事交给它，到点自己开一个新对话去做；也可以让某个对话「1 小时后接着做」。', textAlign: TextAlign.center, style: TextStyle(color: palette.text3, fontSize: 13.5)),
         const SizedBox(height: 14),
         Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
           for (final example in _examples) ActionChip(label: Text(example.text), onPressed: () => edit(preset: example)),
@@ -182,32 +180,6 @@ class _SchedulesScreenState extends State<SchedulesScreen> with _ScheduleActions
         const SizedBox(height: 16),
         FilledButton.icon(key: const ValueKey('newSchedule'), onPressed: () => edit(), icon: const Icon(Icons.add), label: const Text('新建定时')),
       ]));
-}
-
-class _ContinuationRow extends StatelessWidget {
-  const _ContinuationRow({required this.item, required this.project, this.onOpen, required this.onCancel});
-  final Continuation item;
-  final String project;
-  final VoidCallback? onOpen;
-  final VoidCallback onCancel;
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.palette;
-    return InkWell(onTap: onOpen, child: Padding(padding: const EdgeInsets.fromLTRB(16, 12, 8, 12), child: Row(children: [
-      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(item.heading + (item.gone ? '（对话已不在）' : ''), maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: palette.text)),
-        const SizedBox(height: 2),
-        Text('$project · 续聊一次', style: TextStyle(color: palette.text3, fontSize: 12.5)),
-        Padding(padding: const EdgeInsets.only(top: 2), child: Text(item.text.replaceAll(RegExp(r'\s+'), ' '),
-            maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, height: 1.4, color: palette.text2))),
-      ])),
-      Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        Text(item.when.isNotEmpty ? item.when : nearTime(item.at), style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: palette.text)),
-        TextButton(onPressed: onCancel, child: const Text('取消')),
-      ]),
-    ])));
-  }
 }
 
 /// The colour of what became of a run, in the backend's words (its tone, or under way).
@@ -242,7 +214,8 @@ class _ScheduleRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final small = TextStyle(color: palette.text3, fontSize: 12.5);
-    final tag = [if (item.check.isNotEmpty) '先检查', if (item.job) item.merge ? '独立分支 · 领航可合并' : '独立分支'].join(' · ');
+    final tag = [if (item.here) '接着对话', if (item.check.isNotEmpty) '先检查', if (item.job) item.merge ? '独立分支 · 领航可合并' : '独立分支'].join(' · ');
+    final where = item.here ? '「${item.conversationGone ? '对话已删除' : item.conversationName}」' : project + (item.account.isNotEmpty ? ' · ${item.account}' : '');
     final last = item.last;
     return InkWell(onTap: onTap, child: Opacity(opacity: item.enabled ? 1 : 0.55, child: Padding(padding: const EdgeInsets.fromLTRB(16, 12, 8, 12), child: Row(children: [
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -251,11 +224,11 @@ class _ScheduleRow extends StatelessWidget {
         if (item.promptApart) Padding(padding: const EdgeInsets.only(top: 2), child: Text(item.prompt.replaceAll(RegExp(r'\s+'), ' '), key: const ValueKey('schedulePromptPreview'),
             maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, height: 1.4, color: palette.text2))),
         const SizedBox(height: 3),
-        Text([project + (item.account.isNotEmpty ? ' · ${item.account}' : ''), if (tag.isNotEmpty) tag].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
+        Text([where, if (tag.isNotEmpty) tag].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
         const SizedBox(height: 6),
         Text.rich(TextSpan(children: [
-          TextSpan(text: item.label, style: TextStyle(color: palette.text, fontWeight: FontWeight.w600)),
-          TextSpan(text: '  ${item.enabled && item.nextAt != null ? '下次 ${nearTime(item.nextAt!)}' : '已关'}', style: TextStyle(color: palette.text3)),
+          TextSpan(text: ruleText(item), style: TextStyle(color: palette.text, fontWeight: FontWeight.w600)),
+          TextSpan(text: '  ${whenLine(item)}', style: TextStyle(color: palette.text3)),
         ]), style: const TextStyle(fontSize: 13)),
         const SizedBox(height: 6),
         if (last == null) Text('还没有跑过', style: small) else ...[
@@ -273,8 +246,10 @@ class _ScheduleRow extends StatelessWidget {
 
 /// The prompt, whole, as body text: folded to a few lines when long, opened by 展开全部.
 class _PromptBlock extends StatefulWidget {
-  const _PromptBlock({super.key, required this.prompt});
+  const _PromptBlock({super.key, required this.prompt, this.here = false});
   final String prompt;
+  /// Sent into an existing conversation: said as such.
+  final bool here;
   @override
   State<_PromptBlock> createState() => _PromptBlockState();
 }
@@ -288,7 +263,7 @@ class _PromptBlockState extends State<_PromptBlock> {
     final long = widget.prompt.length > 160 || '\n'.allMatches(widget.prompt).length > 3;
     final style = TextStyle(fontSize: 15, height: 1.6, color: palette.text);
     return Padding(padding: const EdgeInsets.only(top: 12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('要做的事（每次发给 AI 的内容）', style: TextStyle(color: palette.text3, fontSize: 12.5)),
+      Text(widget.here ? '到点发的话（发进那个对话）' : '要做的事（每次发给 AI 的内容）', style: TextStyle(color: palette.text3, fontSize: 12.5)),
       const SizedBox(height: 4),
       if (!long || open) SelectableText(widget.prompt, key: const ValueKey('schedulePromptText'), style: style)
       else Text(widget.prompt, key: const ValueKey('schedulePromptText'), maxLines: 4, overflow: TextOverflow.ellipsis, style: style),
@@ -348,7 +323,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> with _ScheduleActions {
     final palette = context.palette;
     final sure = await showDialog<bool>(context: context, builder: (dialog) => AlertDialog(
       title: const Text('删除这个定时？'),
-      content: Text([...item.summary.take(3), '以后不再自动开始。它已经开过的对话都会保留。'].join('\n'), style: TextStyle(color: palette.text2, fontSize: 14, height: 1.5)),
+      content: Text([...item.summary.take(3), item.here ? '以后不再往那个对话发。对话本身不受影响。' : '以后不再自动开始。它已经开过的对话都会保留。'].join('\n'), style: TextStyle(color: palette.text2, fontSize: 14, height: 1.5)),
       actions: [
         TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('取消')),
         TextButton(key: const ValueKey('confirmDelete'), onPressed: () => Navigator.pop(dialog, true), child: Text('删除', style: TextStyle(color: palette.red))),
@@ -361,7 +336,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> with _ScheduleActions {
 
   Future<void> _run(Schedule item) async {
     if (item.busy) { say('上一次还在做，等它结束再跑'); return; }
-    say(item.check.isNotEmpty ? '正在检查…' : '正在开始…');
+    say(item.check.isNotEmpty ? '正在检查…' : item.here ? '正在发…' : '正在开始…');
     String opened = '';
     await act(() async { opened = await widget.client.runSchedule(item.id); });
     if (opened.isNotEmpty && mounted) widget.onConversation(opened);
@@ -389,13 +364,17 @@ class _ScheduleScreenState extends State<ScheduleScreen> with _ScheduleActions {
               SelectableText(item.heading, style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600, height: 1.4, color: palette.text)),
               const SizedBox(height: 8),
               Text.rich(TextSpan(children: [
-                TextSpan(text: item.label, style: TextStyle(color: palette.text, fontWeight: FontWeight.w600)),
-                TextSpan(text: item.enabled && item.nextAt != null ? '，下次 ${nearTime(item.nextAt!)}' : '，已关'),
+                TextSpan(text: ruleText(item), style: TextStyle(color: palette.text, fontWeight: FontWeight.w600)),
+                TextSpan(text: '，${whenLine(item)}'),
               ]), style: TextStyle(color: palette.text2, fontSize: 13.5)),
               const SizedBox(height: 2),
               Text(projectName(item.projectId) + (item.account.isNotEmpty ? ' · ${item.account}' : ''), style: TextStyle(color: palette.text2, fontSize: 13.5)),
-              Text(item.job ? (item.merge ? '独立分支，领航可合并' : '独立分支，每次等你收下') : '直接在项目里做', style: TextStyle(color: palette.text2, fontSize: 13.5)),
-              if (item.promptApart) _PromptBlock(key: ValueKey('schedulePromptFull-${item.id}'), prompt: item.prompt),
+              if (!item.here) Text(item.job ? (item.merge ? '独立分支，领航可合并' : '独立分支，每次等你收下') : '直接在项目里做', style: TextStyle(color: palette.text2, fontSize: 13.5))
+              else if (item.conversationGone) Text('接着对话（已删除）', style: TextStyle(color: palette.text2, fontSize: 13.5))
+              else InkWell(key: const ValueKey('scheduleConversation'), onTap: () => widget.onConversation(item.conversationId), child: Padding(padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Text.rich(TextSpan(children: [const TextSpan(text: '接着对话 '), TextSpan(text: '「${item.conversationName}」 ›', style: TextStyle(color: palette.accent))]),
+                      style: TextStyle(color: palette.text2, fontSize: 13.5)))),
+              if (item.promptApart || item.here) _PromptBlock(key: ValueKey('schedulePromptFull-${item.id}'), prompt: item.prompt, here: item.here),
               if (item.check.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 Text('先检查', style: TextStyle(color: palette.text2, fontSize: 13)),
                 Container(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2), decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(6)),
@@ -413,7 +392,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> with _ScheduleActions {
                 const SizedBox(width: 8),
                 Expanded(child: OutlinedButton(key: const ValueKey('scheduleEdit'), onPressed: () => edit(item: item), child: const Text('编辑'))),
                 const SizedBox(width: 8),
-                Expanded(flex: 2, child: FilledButton(key: const ValueKey('scheduleRun'), onPressed: () => _run(item), child: Text(item.check.isNotEmpty ? '检查并跑一次' : '立即跑一次'))),
+                Expanded(flex: 2, child: FilledButton(key: const ValueKey('scheduleRun'), onPressed: () => _run(item), child: Text(item.check.isNotEmpty ? '检查并跑一次' : item.here ? '现在就发' : '立即跑一次'))),
                 PopupMenuButton<String>(key: const ValueKey('scheduleMore'), tooltip: '更多', onSelected: (_) => _delete(item), itemBuilder: (_) => [
                   PopupMenuItem(value: 'delete', child: Text('删除', style: TextStyle(color: palette.red))),
                 ]),
@@ -485,7 +464,12 @@ class _CheckDetail extends StatelessWidget {
   }
 }
 
+/// A quick pick for when a 一次 falls: [fields] go to the backend as they are; null for 自己选 (a date and a time).
+typedef _OncePick = ({String key, String label, Map<String, dynamic>? fields});
+
 /// New ([item] null, maybe from a [preset]) or edit: the fields, then what the user confirms (the backend's lines), and 确认并保存.
+/// 到点在哪做: a new conversation each time, or 接着某个对话 (chosen here; fixed once saved, as on the desktop). 什么时候: 一次
+/// (a quick pick or a date and time of the user's own, on the workspace's clock), or again and again.
 class ScheduleEditor extends StatefulWidget {
   const ScheduleEditor({super.key, required this.client, required this.projects, this.item, this.preset});
   final BackendClient client;
@@ -498,18 +482,27 @@ class ScheduleEditor extends StatefulWidget {
 
 class _ScheduleEditorState extends State<ScheduleEditor> {
   late final Schedule? item = widget.item;
+  late final ScheduleRule _start = item?.rule ?? widget.preset?.rule ?? const ScheduleRule(kind: 'daily');
+  late bool here = item?.here ?? false;
   late String project = item?.projectId ?? widget.projects.first.id;
   late String account = item?.account ?? _usual(project);
   // The title is only how it is shown; the prompt is what each run is told.
   late final TextEditingController title = TextEditingController(text: item?.title ?? widget.preset?.title ?? '');
   late final TextEditingController prompt = TextEditingController(text: item?.prompt ?? widget.preset?.text ?? '');
   late final TextEditingController check = TextEditingController(text: item?.check ?? '');
-  late String kind = (item?.rule ?? widget.preset?.rule ?? const ScheduleRule(kind: 'daily')).kind;
-  late String time = (item?.rule ?? widget.preset?.rule ?? const ScheduleRule(kind: 'daily')).time;
-  late Set<int> days = {...(item?.rule ?? widget.preset?.rule ?? const ScheduleRule(kind: 'daily')).days};
-  late final TextEditingController hours = TextEditingController(text: '${(item?.rule ?? widget.preset?.rule ?? const ScheduleRule(kind: 'daily')).hours}');
+  late String kind = _start.kind;
+  late String time = _start.time;
+  late Set<int> days = {..._start.days};
+  late final TextEditingController hours = TextEditingController(text: '${_start.hours}');
+  // 一次: an existing one starts on its own time.
+  late String pick = _start.kind == 'once' ? 'custom' : 'h1';
+  late DateTime custom = DateTime.tryParse('${item?.atLocal ?? ''}Z') ?? wallDay(wallTime(currentTime())).add(const Duration(days: 1, hours: 9));
   late bool job = item?.job ?? widget.preset?.job ?? false;
   late bool merge = item?.merge ?? false;
+  /// 接着某个对话 on a new one: the conversations to choose from (null until loaded), newest first, and the one chosen.
+  List<Conversation>? conversations;
+  String? chosen;
+  final search = TextEditingController();
   SchedulePreview? preview;
   String? problem;
   bool saving = false;
@@ -522,15 +515,43 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
     return found == null ? '' : found.defaultAccount.isNotEmpty ? found.defaultAccount : found.accounts.where((entry) => entry.chat).firstOrNull?.name ?? '';
   }
 
-  ScheduleRule get _rule => ScheduleRule(kind: kind, time: time, days: days.toList(), hours: int.tryParse(hours.text.trim()) ?? 0);
+  String _projectName(String id) => widget.projects.where((entry) => entry.id == id).firstOrNull?.name ?? id;
+
+  List<_OncePick> get _picks {
+    final now = wallTime(currentTime());
+    final today = wallDay(now);
+    return [
+      (key: 'm30', label: '30 分钟后', fields: {'inMinutes': 30}),
+      (key: 'h1', label: '1 小时后', fields: {'inHours': 1}),
+      (key: 'h3', label: '3 小时后', fields: {'inHours': 3}),
+      if (now.hour < 19) (key: 'tonight', label: '今晚 20:00', fields: {'at': _reading(today.add(const Duration(hours: 20)))}),
+      (key: 'morning', label: '明早 09:00', fields: {'at': _reading(today.add(const Duration(days: 1, hours: 9)))}),
+      (key: 'custom', label: '自己选…', fields: null),
+    ];
+  }
+
+  ScheduleRule get _rule => kind == 'once'
+      ? ScheduleRule(kind: kind, fields: pick == 'custom' ? {'at': _reading(custom)} : _picks.where((entry) => entry.key == pick).firstOrNull?.fields ?? {'inHours': 1})
+      : ScheduleRule(kind: kind, time: time, days: days.toList(), hours: int.tryParse(hours.text.trim()) ?? 0);
+
+  /// The rule as the item has it: an untouched 一次 (its own time) is not sent again (a fired one would be refused as past).
+  bool get _sameRule {
+    final was = item;
+    if (was == null) return false;
+    if (kind == 'once') return was.rule.kind == 'once' && pick == 'custom' && _reading(custom) == was.atLocal;
+    return _rule == was.rule;
+  }
 
   /// What would be saved: an edit sends only what it changes (an unchanged rule would count the next time from now again).
+  /// On a conversation: its project and account are the conversation's, and there is no branch of its own.
   Map<String, dynamic> _fields() {
-    final all = <String, dynamic>{'title': title.text.trim(), 'projectId': project, 'account': account, 'prompt': prompt.text.trim(), 'check': check.text.trim(), 'rule': _rule.toJson(), 'job': job, 'merge': job && merge};
     final was = item;
-    if (was == null) return all;
-    final before = <String, dynamic>{'title': was.title, 'projectId': was.projectId, 'account': was.account, 'prompt': was.prompt, 'check': was.check, 'rule': was.rule.toJson(), 'job': was.job, 'merge': was.merge};
-    return {for (final entry in all.entries) if ('${entry.value}' != '${before[entry.key]}') entry.key: entry.value};
+    final all = here
+        ? <String, dynamic>{'title': title.text.trim(), if (was == null) 'conversation': chosen ?? '', 'prompt': prompt.text.trim(), 'check': check.text.trim()}
+        : <String, dynamic>{'title': title.text.trim(), 'projectId': project, 'account': account, 'prompt': prompt.text.trim(), 'check': check.text.trim(), 'job': job, 'merge': job && merge};
+    if (was == null) return {...all, 'rule': _rule.toJson()};
+    final before = <String, dynamic>{'title': was.title, 'projectId': was.projectId, 'account': was.account, 'prompt': was.prompt, 'check': was.check, 'job': was.job, 'merge': was.merge};
+    return {for (final entry in all.entries) if ('${entry.value}' != '${before[entry.key]}') entry.key: entry.value, if (!_sameRule) 'rule': _rule.toJson()};
   }
 
   @override
@@ -546,6 +567,7 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
     prompt.dispose();
     check.dispose();
     hours.dispose();
+    search.dispose();
     super.dispose();
   }
 
@@ -555,10 +577,32 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
     setState(() {});
   }
 
+  /// 接着某个对话: the conversations, newest first; the newest chosen.
+  Future<void> _load() async {
+    try {
+      final page = await widget.client.conversationChanges('', wait: Duration.zero, limit: 100);
+      final list = [...page?.conversations ?? const <Conversation>[]]..sort((left, right) => right.updatedAt.compareTo(left.updatedAt));
+      if (!mounted) return;
+      setState(() { conversations = list; chosen ??= list.firstOrNull?.id; });
+      await _preview();
+    } on BackendError catch (failure) {
+      if (mounted) setState(() { conversations = const []; problem = failure.message; });
+    }
+  }
+
+  Future<void> _target(bool on) async {
+    setState(() { here = on; preview = null; problem = null; });
+    if (on && conversations == null) { await _load(); } else { await _preview(); }
+  }
+
   Future<void> _preview() async {
     final mine = ++_asked;
+    if (here && item == null && chosen == null) {
+      setState(() { preview = null; problem = conversations == null ? null : '还没有对话，先开一个'; });
+      return;
+    }
     try {
-      final result = await widget.client.schedulePreview({..._fields(), 'rule': _rule.toJson()}, id: item?.id);
+      final result = await widget.client.schedulePreview({..._fields(), if (!(kind == 'once' && _sameRule)) 'rule': _rule.toJson()}, id: item?.id);
       if (mine == _asked && mounted) setState(() { preview = result; problem = null; });
     } on BackendError catch (failure) {
       if (mine == _asked && mounted) setState(() { preview = null; problem = failure.message; });
@@ -586,6 +630,25 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
     _changed();
   }
 
+  void _choose(String key) {
+    pick = key;
+    _changed();
+    if (key == 'custom') unawaited(_pickCustom());
+  }
+
+  /// 自己选: a date (today to 30 days ahead), then a time, on the workspace's clock.
+  Future<void> _pickCustom() async {
+    final today = wallDay(wallTime(currentTime()));
+    final day = await showDatePicker(context: context, initialDate: wallDay(custom).isBefore(today) ? DateTime(today.year, today.month, today.day) : DateTime(custom.year, custom.month, custom.day),
+        firstDate: DateTime(today.year, today.month, today.day), lastDate: DateTime(today.year, today.month, today.day + 30), helpText: '哪一天');
+    if (day == null || !mounted) return;
+    final picked = await showTimePicker(context: context, initialTime: TimeOfDay(hour: custom.hour, minute: custom.minute), helpText: '几点',
+        builder: (context, child) => MediaQuery(data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true), child: child!));
+    if (!mounted) return;
+    custom = DateTime.utc(day.year, day.month, day.day, picked?.hour ?? custom.hour, picked?.minute ?? custom.minute);
+    _changed();
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
@@ -593,22 +656,62 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
     final accounts = (_project?.accounts ?? const <ProjectAccount>[]).where((entry) => entry.chat).toList();
     final current = preview;
     final confirm = current?.confirm ?? true;
+    final was = item;
+    // An unchanged rule is not sent: its own next time stands.
+    final nextAt = current?.nextAt ?? (current != null ? was?.nextAt : null);
+    final ruleLabel = current == null ? '' : current.label.isNotEmpty ? current.label : was?.label ?? '';
+    final words = search.text.trim().toLowerCase();
+    final shown = (conversations ?? const <Conversation>[])
+        .where((entry) => words.isEmpty || '${entry.name} ${_projectName(entry.projectId)}'.toLowerCase().contains(words)).take(30).toList();
     Widget field(String title, Widget child) => Padding(padding: const EdgeInsets.only(top: 14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: label), const SizedBox(height: 6), child]));
     return Scaffold(
-      appBar: AppBar(title: Text(item == null ? '新建定时' : '编辑定时')),
+      appBar: AppBar(title: Text(was == null ? '新建定时' : '编辑定时')),
       // Built whole (not lazily): what the user confirms is always there to scroll to.
       body: SafeArea(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('到点自己开一个新对话去做，不用你在场。', style: TextStyle(color: palette.text3, fontSize: 13)),
+        Text('到点开一个新对话去做，或接着某个对话发一条；可以只一次，也可以反复。', style: TextStyle(color: palette.text3, fontSize: 13)),
+        if (was == null)
+          field('到点在哪做', SegmentedButton<bool>(key: const ValueKey('scheduleTarget'), showSelectedIcon: false,
+              segments: const [ButtonSegment(value: false, label: Text('开新对话')), ButtonSegment(value: true, label: Text('接着某个对话'))],
+              selected: {here}, onSelectionChanged: (value) => unawaited(_target(value.first))))
+        else if (was.here)
+          field('接着哪个对话', Container(key: const ValueKey('scheduleFixedConversation'), width: double.infinity, padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(10)),
+              child: Text('${was.conversationGone ? '（对话已删除）' : was.conversationName} · ${_projectName(was.projectId)}', style: TextStyle(color: palette.text, fontWeight: FontWeight.w600)))),
+        if (was == null && here)
+          field('接着哪个对话', conversations == null ? const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator.adaptive())) : Column(children: [
+            TextField(key: const ValueKey('scheduleConversationSearch'), controller: search, onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(hintText: '搜对话名或项目', prefixIcon: Icon(Icons.search), isDense: true)),
+            const SizedBox(height: 6),
+            Container(
+              constraints: const BoxConstraints(maxHeight: 240),
+              decoration: BoxDecoration(border: Border.all(color: palette.line), borderRadius: BorderRadius.circular(10)),
+              child: shown.isEmpty
+                  ? Padding(padding: const EdgeInsets.all(14), child: Text(conversations!.isEmpty ? '还没有对话，先开一个' : '没有对得上的对话', style: TextStyle(color: palette.text3)))
+                  : ListView(shrinkWrap: true, padding: const EdgeInsets.all(4), children: [
+                for (final entry in shown)
+                  ListTile(
+                    key: ValueKey('scheduleConversation:${entry.id}'),
+                    dense: true, selected: entry.id == chosen, selectedTileColor: palette.accent.withValues(alpha: 0.10),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    title: Text(entry.name.isEmpty ? '新对话' : entry.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontWeight: FontWeight.w600)),
+                    subtitle: Text(_projectName(entry.projectId), style: TextStyle(color: palette.text3, fontSize: 12)),
+                    onTap: () { chosen = entry.id; _changed(); },
+                  ),
+              ]),
+            ),
+          ])),
         field('标题', TextField(key: const ValueKey('scheduleTitle'), controller: title, maxLength: 60, textInputAction: TextInputAction.next,
             // Left empty: how it will be shown (the backend's stand-in from the prompt).
             decoration: InputDecoration(hintText: current != null && current.name.isNotEmpty && title.text.trim().isEmpty ? '不填就显示为「${current.name}」' : '例如：每日 PR 审查',
                 helperText: '列表里显示的名字', counterText: ''),
             onChanged: (_) => _changed())),
-        field('要做的事', TextField(key: const ValueKey('schedulePrompt'), controller: prompt, minLines: 3, maxLines: 8,
-            decoration: const InputDecoration(hintText: '例如：看看昨天的提交有没有问题，有就列出来', helperText: '每次运行时发给 AI 的内容'), onChanged: (_) => _changed())),
-        field('项目', DropdownButton<String>(key: const ValueKey('scheduleProject'), isExpanded: true, value: project,
-            items: [for (final entry in widget.projects) DropdownMenuItem(value: entry.id, child: Text(entry.name))],
-            onChanged: (value) { if (value == null) return; project = value; account = _usual(value); _changed(); })),
+        field(here ? '到点发的话' : '要做的事', TextField(key: const ValueKey('schedulePrompt'), controller: prompt, minLines: 3, maxLines: 8,
+            decoration: InputDecoration(hintText: here ? '例如：到点了，看看 CI 过了没有，没过就接着修' : '例如：看看昨天的提交有没有问题，有就列出来',
+                helperText: here ? '每次到点发进那个对话' : '每次运行时发给 AI 的内容'), onChanged: (_) => _changed())),
+        if (!here)
+          field('项目', DropdownButton<String>(key: const ValueKey('scheduleProject'), isExpanded: true, value: project,
+              items: [for (final entry in widget.projects) DropdownMenuItem(value: entry.id, child: Text(entry.name))],
+              onChanged: (value) { if (value == null) return; project = value; account = _usual(value); _changed(); })),
         field('先检查（可选）', Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           TextField(key: const ValueKey('scheduleCheck'), controller: check, autocorrect: false, enableSuggestions: false, style: const TextStyle(fontFamily: 'monospace', fontSize: 14),
               decoration: const InputDecoration(hintText: '例如：./scripts/has-new-commits.sh（不填就到点直接开始）'), onChanged: (_) => _changed()),
@@ -616,33 +719,50 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
             Padding(padding: const EdgeInsets.only(top: 4), child: Text(current.checkHint, style: TextStyle(color: palette.text3, fontSize: 12.5))),
         ])),
         field('什么时候', Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SegmentedButton<String>(segments: const [ButtonSegment(value: 'daily', label: Text('每天')), ButtonSegment(value: 'weekly', label: Text('每周')), ButtonSegment(value: 'every', label: Text('每隔几小时'))],
+          // Four on a phone's width: tight padding keeps 每隔几小时 on one line.
+          SegmentedButton<String>(key: const ValueKey('scheduleKind'), showSelectedIcon: false,
+              style: const ButtonStyle(padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 4)), visualDensity: VisualDensity.compact),
+              segments: const [ButtonSegment(value: 'once', label: Text('一次')), ButtonSegment(value: 'daily', label: Text('每天')), ButtonSegment(value: 'weekly', label: Text('每周')), ButtonSegment(value: 'every', label: Text('每隔几小时'))],
               selected: {kind}, onSelectionChanged: (value) { kind = value.first; _changed(); }),
           const SizedBox(height: 8),
+          if (kind == 'once') ...[
+            Wrap(spacing: 8, runSpacing: 4, children: [
+              for (final entry in _picks)
+                ChoiceChip(key: ValueKey('oncePick:${entry.key}'), label: Text(entry.label), selected: pick == entry.key, onSelected: (_) => _choose(entry.key)),
+            ]),
+            if (pick == 'custom')
+              Padding(padding: const EdgeInsets.only(top: 6), child: OutlinedButton.icon(key: const ValueKey('onceCustom'), onPressed: _pickCustom,
+                  icon: const Icon(Icons.event_outlined, size: 18), label: Text(_reading(custom).replaceFirst('T', ' ')))),
+          ],
           if (kind == 'weekly') Wrap(spacing: 6, children: [
             for (final (day, name) in _weekdays) FilterChip(label: Text(name), selected: days.contains(day), onSelected: (on) { on ? days.add(day) : days.remove(day); _changed(); }),
           ]),
-          if (kind != 'every') OutlinedButton.icon(key: const ValueKey('scheduleTime'), onPressed: _pickTime, icon: const Icon(Icons.schedule, size: 18), label: Text(time)),
+          if (kind == 'daily' || kind == 'weekly') OutlinedButton.icon(key: const ValueKey('scheduleTime'), onPressed: _pickTime, icon: const Icon(Icons.schedule, size: 18), label: Text(time)),
           if (kind == 'every') Row(children: [
             const Text('每隔 '),
             SizedBox(width: 72, child: TextField(controller: hours, keyboardType: TextInputType.number, textAlign: TextAlign.center, onChanged: (_) => _changed())),
             const Text(' 小时，从保存时算起'),
           ]),
-          if (current != null && current.label.isNotEmpty && current.nextAt != null)
-            Padding(padding: const EdgeInsets.only(top: 6), child: Text('${current.label}，下次：${nearTime(current.nextAt!)}', style: TextStyle(color: palette.text3, fontSize: 12.5))),
+          if (nextAt != null)
+            Padding(padding: const EdgeInsets.only(top: 6), child: Text(key: const ValueKey('scheduleNext'),
+                kind == 'once' ? '${nearTime(nextAt)} ${here ? '发出' : '开始'}（${timeLeft(nextAt)}）' : '$ruleLabel，下次：${nearTime(nextAt)}',
+                style: TextStyle(color: kind == 'once' ? palette.text : palette.text3, fontSize: 12.5, fontWeight: kind == 'once' ? FontWeight.w600 : null))),
         ])),
-        field('用哪个账号跑', DropdownButton<String>(key: const ValueKey('scheduleAccount'), isExpanded: true, value: account,
-            items: [
-              if (account.isEmpty) const DropdownMenuItem(value: '', child: Text('没指定（旧定时，用项目当时用的账号）')),
-              if (account.isNotEmpty && !accounts.any((entry) => entry.name == account)) DropdownMenuItem(value: account, child: Text('$account（已不在项目里）')),
-              for (final entry in accounts) DropdownMenuItem(value: entry.name, child: Text('${entry.name} · ${entry.typeLabel}')),
-            ],
-            onChanged: (value) { if (value == null) return; account = value; _changed(); })),
-        const SizedBox(height: 6),
-        SwitchListTile.adaptive(key: const ValueKey('scheduleJob'), contentPadding: EdgeInsets.zero, value: job, title: const Text('在独立分支上做'),
-            subtitle: const Text('每次在自己的分支上做，做完独立复审，再等收下'), onChanged: (on) { job = on; if (!on) merge = false; _changed(); }),
-        SwitchListTile.adaptive(key: const ValueKey('scheduleMerge'), contentPadding: EdgeInsets.zero, value: job && merge, title: const Text('允许领航自己合并'),
-            subtitle: const Text('复审通过、改动不超过门槛、没删文件时；不开就每次等你定'), onChanged: job ? (on) { merge = on; _changed(); } : null),
+        if (!here) ...[
+          field('用哪个账号跑', DropdownButton<String>(key: const ValueKey('scheduleAccount'), isExpanded: true, value: account,
+              items: [
+                if (account.isEmpty) const DropdownMenuItem(value: '', child: Text('没指定（旧定时，用项目当时用的账号）')),
+                if (account.isNotEmpty && !accounts.any((entry) => entry.name == account)) DropdownMenuItem(value: account, child: Text('$account（已不在项目里）')),
+                for (final entry in accounts) DropdownMenuItem(value: entry.name, child: Text('${entry.name} · ${entry.typeLabel}')),
+              ],
+              onChanged: (value) { if (value == null) return; account = value; _changed(); })),
+          const SizedBox(height: 6),
+          SwitchListTile.adaptive(key: const ValueKey('scheduleJob'), contentPadding: EdgeInsets.zero, value: job, title: const Text('在独立分支上做'),
+              subtitle: const Text('每次在自己的分支上做，做完独立复审，再等收下'), onChanged: (on) { job = on; if (!on) merge = false; _changed(); }),
+          SwitchListTile.adaptive(key: const ValueKey('scheduleMerge'), contentPadding: EdgeInsets.zero, value: job && merge, title: const Text('允许领航自己合并'),
+              subtitle: const Text('复审通过、改动不超过门槛、没删文件时；不开就每次等你定'), onChanged: job ? (on) { merge = on; _changed(); } : null),
+        ],
+        if (here) Padding(padding: const EdgeInsets.only(top: 12), child: Text('那时对话正忙或在等你批准，就排到它之后再发。', style: TextStyle(color: palette.text3, fontSize: 12.5))),
         field('保存前确认：它会这样做', Container(
           key: const ValueKey('scheduleSummary'), width: double.infinity, padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(10)),
@@ -650,7 +770,7 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
             if (current == null && problem == null) Text('正在核对…', style: TextStyle(color: palette.text3)),
             for (final line in current?.summary ?? const <String>[])
               Padding(padding: const EdgeInsets.only(bottom: 4), child: Text('· $line', style: TextStyle(color: palette.text, fontSize: 13.5, height: 1.45))),
-            if (item != null && (current?.changes.isNotEmpty ?? false))
+            if (was != null && (current?.changes.isNotEmpty ?? false))
               Text('改了${current!.changes.join('、')}：保存前看一遍上面这些', style: TextStyle(color: palette.amber, fontSize: 12.5)),
           ]),
         )),

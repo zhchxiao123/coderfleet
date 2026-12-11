@@ -161,9 +161,10 @@ test('定时 are shown by a short title with the prompt as body text under it; t
       // Editing the old one: the title starts empty and says what it is shown as; a title alone is saved without the prompt.
       await evaluate(`[...document.querySelectorAll('.detail-actions .btn')].find(node => node.textContent === '编辑').click()`);
       await until(`!!document.querySelector('dialog[open] textarea')`, 'the sheet did not open');
-      const sheetFields = `[...document.querySelectorAll('dialog[open] .field > span:first-child')].map(node => node.firstChild.textContent)`;
+      // Only what is shown (接着哪个对话's picker waits hidden until 接着某个对话 is chosen).
+      const sheetFields = `[...document.querySelectorAll('dialog[open] .field > span:first-child')].filter(node => node.offsetParent).map(node => node.firstChild.textContent)`;
       assert.deepEqual((await evaluate(sheetFields)).slice(0, 2), ['标题', '要做的事']);
-      const title = `document.querySelector('dialog[open] input[type=text]')`;
+      const title = `[...document.querySelectorAll('dialog[open] input[type=text]')].find(node => node.offsetParent)`;
       assert.equal(await evaluate(`${title}.value`), '');
       assert.equal(await evaluate(`document.querySelector('dialog[open] textarea').value`), LONG);
       await until(`${title}.placeholder.includes('每天检查 coderfleet 中打开的 Issue 和 PR')`, 'the empty title does not say what it is shown as');

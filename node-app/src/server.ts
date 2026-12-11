@@ -19,13 +19,12 @@ import { FollowUps, type FollowUp } from './follow-ups.js';
 import { acceptPrompt, closedNote, JobError, jobStand, Jobs, open as jobOpen, preamble, reviewPrompt, reviewReasons, reviewVerdict, subagentReview, type Job } from './jobs.js';
 import { ForkError, forkOf, transcript } from './fork.js';
 import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './helper-host.js';
-import { Continuations, parseWhen, wakeText, type Continuation } from './continuations.js';
-import { Lead, LeadError, LEAD_UPLOADS, leadUploads, type ContinuationChange, type ScheduleChange } from './lead.js';
+import { Lead, LeadError, LEAD_UPLOADS, leadUploads, type ScheduleChange } from './lead.js';
 import { trackerSetUp } from './flows.js';
 import { Lifecycle, type Operation } from './lifecycle.js';
 import { planProject, type CreateMode, type ProjectPlan } from './project-create.js';
 import { CHECK_HINT, checkRefused, checkVerdict, ScheduleChecks } from './schedule-check.js';
-import { label as ruleLabel, toolFields, nextAfter, RECENT_RUNS, parseRule, parseTitle, runOutcome, scheduleName, ScheduleError, Schedules, scopeChanges, summary as scheduleSummary, withPatch, type Run, type Schedule, type SchedulePatch } from './schedules.js';
+import { label as ruleLabel, localReading, toolFields, nextAfter, RECENT_RUNS, ruleInput, parseTitle, runOutcome, scheduleName, ScheduleError, Schedules, scopeChanges, summary as scheduleSummary, withPatch, type Run, type Schedule, type SchedulePatch } from './schedules.js';
 import { connectLink, ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
 import { SEARCH_PAGE, SearchError, SearchIndex, searchWords, titleMatches } from './search.js';
@@ -33,7 +32,7 @@ import { SKILL_DIRECTORIES, syncSkills } from './skills.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile, type Preview } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
-import { active, identifier, message, readConfig, record, text, type Conversation, type Turn } from './state.js';
+import { active, entries, identifier, message, readConfig, record, text, type Conversation, type Turn } from './state.js';
 import { offered, SLASH_TYPES, SlashCommands, slashName, slashRefusal } from './slash.js';
 import { WorkspaceStore } from './store.js';
 import { AUTO_KEEPS_FIXED_RULES, chatSupported, claudeModels, EFFORTS, MODEL_LISTS, takesModel, TaskRunner, type ModelChoice } from './tasks.js';
@@ -187,8 +186,6 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   // 定时: the phone shows, confirms and manages them as the App does (the same checks: what a 定时 does or may do changes only when confirmed).
   ['GET', /^schedules$/], ['GET', /^schedules\/[\w-]+$/], ['POST', /^schedules(\/preview)?$/], ['PUT', /^schedules\/[\w-]+$/], ['DELETE', /^schedules\/[\w-]+$/],
   ['POST', /^schedules\/[\w-]+\/run$/],
-  // 一次性续聊: list and cancel on the phone's 定时 page; create goes through 领航's card or a conversation's tool.
-  ['GET', /^continuations$/], ['POST', /^continuations$/], ['DELETE', /^continuations\/[\w-]+$/],
 ];
 /** Adding and revoking devices and the addresses they use: on the computer itself only, so a token that got out cannot make itself a successor. */
 const OWNER_ROUTES: readonly [string, RegExp][] = [['POST', /^devices$/], ['DELETE', /^devices\/[\w-]+$/], ['GET', /^mobile$/], ['PUT', /^mobile$/]];
@@ -369,7 +366,29 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     catch (error) { return { zone: '', system: systemTimeZone(), chosen, problem: message(error) }; }
   };
   const schedules = new Schedules(config.stateDirectory, timeZone);
-  const continuations = new Continuations(config.stateDirectory);
+  /** The workspace's zone, or the machine's own while config.conf names one nobody knows (that problem is reported elsewhere). */
+  const zoneOr = (): string => { try { return timeZone(); } catch { return systemTimeZone(); } };
+  /** How a rule reads, on the workspace's clock (a `once` names its day and time). */
+  const labelOf = (rule: Schedule['rule']): string => ruleLabel(rule, zoneOr());
+  // 一次性续聊 kept by the version before 定时 could go on a conversation (continuations.json): each becomes a 定时 that fires
+  // once on its conversation; one already due fires a minute from now. The file goes once they are all in.
+  {
+    const old = join(config.stateDirectory, 'continuations.json');
+    if (existsSync(old)) {
+      try {
+        const items = entries(record(JSON.parse(readFileSync(old, 'utf8'))).continuations);
+        for (const item of items) {
+          const conversationId = text(item.conversationId);
+          const projectId = text(item.projectId);
+          const when = Math.max(Date.parse(text(item.at)) || 0, Date.now() + 61_000);
+          if (!conversationId || !projectId) continue;
+          schedules.create({ title: '', conversationId, projectId, account: '', prompt: text(item.text).trim() || '到点了，按约定接着做。', check: '',
+            rule: { kind: 'once', at: new Date(when).toISOString() }, job: false, merge: false });
+        }
+        rmSync(old, { force: true });
+      } catch (error) { console.error('Continuations not moved into 定时:', message(error)); }
+    }
+  }
   /** 先检查: each in a throwaway container of its own, two at a time (schedule-check.ts). */
   const checks = new ScheduleChecks(config.dockerPath, config.stateDirectory);
   const updates = new Updates(VERSION, () => readSettings(workspace).UPDATE_CHECK !== 'off');
@@ -896,12 +915,6 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       apply: change => applySchedule(change),
       run: async id => (await runScheduleNow(id)).conversationId,
     },
-    // 一次性续聊: create/cancel only after the user's 确认 on 领航's card.
-    continuations: {
-      list: () => continuations.list().map(continuationLine),
-      plan: change => planContinuation(change),
-      apply: change => applyContinuation(change, 'lead'),
-    },
     llm: () => systemLLM(workspace, 'lead'),
     models: () => ({ names: readModels(workspace).map(item => item.name), chosen: modelFor(workspace, 'lead').chosen }),
     conversations: () => {
@@ -990,6 +1003,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   // 定时
   /** Whether the item's latest run is still going: starting, a turn running or queued, or its job working. */
   const scheduleBusy = (item: Schedule): boolean => {
+    // On an existing conversation: busy while its last run is starting, or its message still waits in that conversation's queue.
+    if (item.conversationId) {
+      const latest = item.runs.at(-1);
+      return latest?.result === 'starting' || latest?.result === 'checking' || followUps.list(item.conversationId).some(entry => entry.text === item.prompt);
+    }
     const last = item.runs.findLast(run => run.result === 'starting' || run.result === 'checking' || run.conversationId);
     if (!last) return false;
     if (last.result === 'starting' || last.result === 'checking') return true;
@@ -1015,7 +1033,12 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    * The project as the schedule's account runs in it. A schedule written before it kept an account runs as the account the project
    * used last (and says so); one whose account is not in the project any more does not run on another.
    */
-  const scheduleTarget = (item: Pick<Schedule, 'projectId' | 'account'>): WorkspaceProject => {
+  const scheduleTarget = (item: Pick<Schedule, 'projectId' | 'account' | 'conversationId'>): WorkspaceProject => {
+    if (item.conversationId) {
+      const conversation = store.conversation(item.conversationId);
+      if (!conversation) throw new Error('它接着的对话已经不在了');
+      return conversationProject(conversation);
+    }
     const found = readWorkspace(workspace).projects.find(entry => entry.name === item.projectId);
     if (!found) throw new Error('项目 ' + item.projectId + ' 不存在了');
     const target = chatProject(item.projectId, item.account || undefined);
@@ -1046,7 +1069,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const scheduleNotStarted = (item: Schedule, at: string, note: string): void => {
     console.error('Schedule not started:', item.id, note);
     if (schedules.get(item.id)?.runs.find(run => run.at === at)?.manual) return;
-    lead.scheduleFailed({ id: item.id, label: ruleLabel(item.rule), name: scheduleName(item), prompt: item.prompt, projectId: item.projectId, note });
+    lead.scheduleFailed({ id: item.id, label: labelOf(item.rule), name: scheduleName(item), prompt: item.prompt, projectId: item.projectId, note });
   };
   /**
    * Starts a run claimed as `at`: its 先检查 first when it has one, then a new conversation with the prompt as its first
@@ -1055,6 +1078,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const runSchedule = async (id: string, at: string): Promise<void> => {
     const item = schedules.get(id);
     if (!item) return;
+    if (item.conversationId) { await runOnConversation(item, at); return; }
     let conversation: Conversation | undefined;
     try {
       const target = scheduleTarget(item);
@@ -1072,113 +1096,44 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       schedules.finish(id, at, { result: 'failed', note: message(error) });
       console.error('Schedule not started:', id, message(error));
       // 领航 (when on) puts it on a card; both Apps notify from the list (`last.at`, `outcome`).
-      lead.scheduleFailed({ id, label: ruleLabel(item.rule), name: scheduleName(item), prompt: item.prompt, projectId: item.projectId, note: message(error) });
+      lead.scheduleFailed({ id, label: labelOf(item.rule), name: scheduleName(item), prompt: item.prompt, projectId: item.projectId, note: message(error) });
+    }
+  };
+  /**
+   * A run of a 定时 that goes on an existing conversation: its 先检查 first when it has one, then its prompt into that conversation
+   * (auto mode). Busy or waiting on the user, or a start that fails (container down…): the message waits in the conversation's
+   * queue, shown over its composer and cancellable there, and is sent when it can be. Only a conversation that is gone fails it.
+   */
+  const runOnConversation = async (item: Schedule, at: string): Promise<void> => {
+    const message_ = { text: item.prompt, images: [] as string[], auto: true, model: '' };
+    const conversation = store.conversation(item.conversationId);
+    try {
+      if (!conversation) throw new Error('它接着的对话已经不在了');
+      const target = conversationProject(conversation);
+      if (!await checkSchedule(item, at, target)) return;
+      const turns = turnsOf(conversation.id);
+      if (turns.some(turn => active(turn) || turn.status === 'queued') || followUps.list(conversation.id).length) {
+        followUps.add(conversation.id, message_);
+        schedules.finish(item.id, at, { result: 'started', conversationId: conversation.id, queued: true });
+        return;
+      }
+      try {
+        await containerFor(target);
+        await startTurn(conversation, message_);
+        schedules.finish(item.id, at, { result: 'started', conversationId: conversation.id });
+      } catch (error) {
+        console.error('Schedule queued on its conversation:', item.id, message(error));
+        followUps.add(conversation.id, message_);
+        schedules.finish(item.id, at, { result: 'started', conversationId: conversation.id, queued: true });
+      }
+    } catch (error) {
+      schedules.finish(item.id, at, { result: 'failed', note: message(error) });
+      console.error('Schedule not started:', item.id, message(error));
+      lead.scheduleFailed({ id: item.id, label: labelOf(item.rule), name: scheduleName(item), prompt: item.prompt, projectId: item.projectId, note: message(error) });
     }
   };
   const tickSchedules = (): void => {
     for (const due of schedules.claimDue(new Date(), scheduleBusy)) void runSchedule(due.id, due.at);
-  };
-  /** One pending 续聊 as a line for models (领航 and a conversation's `list_continuations`). */
-  const continuationLine = (item: Continuation): string => {
-    const conversation = store.conversation(item.conversationId);
-    let when = item.at;
-    try { when = shortZonedTime(new Date(item.at), timeZone()); } catch { /* keep ISO */ }
-    return '- ' + item.id + ' → [' + (conversation?.name || item.conversationId) + '](conv:' + item.conversationId + ')【' + item.projectId + '】' + when + '：' + item.text.slice(0, 200);
-  };
-  const continuationView = (item: Continuation): Record<string, unknown> => {
-    const conversation = store.conversation(item.conversationId);
-    let when = '';
-    try { when = shortZonedTime(new Date(item.at), timeZone()); } catch { /* Apps fall back to at */ }
-    return {
-      id: item.id, conversationId: item.conversationId, projectId: item.projectId, text: item.text, at: item.at,
-      createdAt: item.createdAt, createdBy: item.createdBy,
-      name: conversation?.name || '', when,
-      ...(conversation ? {} : { gone: true }),
-    };
-  };
-  /** Checks a 续聊 create/cancel without writing; always needs the user's confirmation when proposed by 领航. */
-  const planContinuation = (change: ContinuationChange): { title: string; summary: string[]; confirm: boolean; conversationId: string; projectId: string } => {
-    if (change.action === 'remove') {
-      const item = continuations.get(change.id);
-      if (!item) throw new HttpError(404, '这个续聊不存在');
-      const conversation = store.conversation(item.conversationId);
-      return {
-        title: '取消续聊：' + (conversation?.name || item.conversationId),
-        summary: [
-          '会话：' + (conversation?.name || item.conversationId),
-          '项目：' + item.projectId,
-          '原定：' + (() => { try { return shortZonedTime(new Date(item.at), timeZone()); } catch { return item.at; } })(),
-          '到点会说：' + item.text,
-        ],
-        confirm: true, conversationId: item.conversationId, projectId: item.projectId,
-      };
-    }
-    const conversationId = text(change.input.conversation);
-    const conversation = store.conversation(conversationId);
-    if (!conversation) throw new HttpError(404, '没有这个对话：' + conversationId);
-    let at: Date;
-    try { at = parseWhen(change.input); }
-    catch (error) { throw new HttpError(400, message(error)); }
-    const body = wakeText(change.input.text);
-    const existing = continuations.forConversation(conversation.id);
-    return {
-      title: '设续聊：' + conversation.name,
-      summary: [
-        '会话：' + conversation.name,
-        '项目：' + conversation.projectId,
-        '到点：' + (() => { try { return shortZonedTime(at, timeZone()); } catch { return at.toISOString(); } })(),
-        '到点会说：' + body,
-        ...(existing ? ['会替换原先那条（原定 ' + (() => { try { return shortZonedTime(new Date(existing.at), timeZone()); } catch { return existing.at; } })() + '）'] : []),
-      ],
-      confirm: true, conversationId: conversation.id, projectId: conversation.projectId,
-    };
-  };
-  const applyContinuation = (change: ContinuationChange, createdBy: 'lead' | 'user'): string => {
-    const plan = planContinuation(change);
-    if (change.action === 'remove') {
-      const removed = continuations.remove(change.id);
-      if (!removed) throw new HttpError(404, '这个续聊不存在');
-      return '取消了续聊「' + plan.title.replace(/^取消续聊：/, '') + '」';
-    }
-    const conversation = store.conversation(text(change.input.conversation)) as Conversation;
-    let at: Date;
-    try { at = parseWhen(change.input); }
-    catch (error) { throw new HttpError(400, message(error)); }
-    const { item, replaced } = continuations.create({
-      conversationId: conversation.id, projectId: conversation.projectId, text: text(change.input.text),
-      at: at.toISOString(), createdBy,
-    });
-    return (replaced ? '替换了原先的续聊，' : '') + '设好了续聊「' + conversation.name + '」：' + (() => { try { return shortZonedTime(new Date(item.at), timeZone()); } catch { return item.at; } })() + ' 会再发一条';
-  };
-  /**
-   * Fires a claimed continuation: gone → fail card; waiting on permission → fail card; busy → follow-up queue;
-   * else startTurn with its text. The item is already removed from storage by claimDue.
-   */
-  const runContinuation = async (item: Continuation): Promise<void> => {
-    const conversation = store.conversation(item.conversationId);
-    if (!conversation) {
-      lead.continuationFailed({ id: item.id, conversationId: item.conversationId, conversation: '', projectId: item.projectId, note: '对话已经不在了' });
-      return;
-    }
-    const turns = turnsOf(conversation.id);
-    if (turns.some(turn => turn.permission)) {
-      lead.continuationFailed({ id: item.id, conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, note: '会话还在等你批准或回答' });
-      return;
-    }
-    const message_ = { text: item.text, images: [] as string[], auto: true, model: '' };
-    try {
-      if (turns.some(turn => active(turn) || turn.status === 'queued') || followUps.list(conversation.id).length) {
-        followUps.add(conversation.id, message_);
-        return;
-      }
-      await startTurn(conversation, message_);
-    } catch (error) {
-      lead.continuationFailed({ id: item.id, conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, note: message(error) });
-      console.error('Continuation not started:', item.id, message(error));
-    }
-  };
-  const tickContinuations = (): void => {
-    for (const item of continuations.claimDue(new Date())) void runContinuation(item);
   };
   /** A run with what became of it: its conversation's name, latest turn and job, and how both Apps say it (`outcome`). */
   const runView = (run: Run, id = ''): Record<string, unknown> => {
@@ -1192,16 +1147,18 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     return { ...view, outcome: runOutcome(view) };
   };
   /** What the user confirms for `item`: one reading for 领航's card, both Apps' sheets and the command line. */
-  const summaryOf = (item: Pick<Schedule, 'projectId' | 'account' | 'prompt' | 'rule' | 'job' | 'merge'> & { check?: string; enabled?: boolean; nextAt?: string }): string[] => {
+  const summaryOf = (item: Pick<Schedule, 'projectId' | 'account' | 'prompt' | 'rule' | 'job' | 'merge'> & { check?: string; enabled?: boolean; nextAt?: string; conversationId?: string }): string[] => {
     const found = readWorkspace(workspace).projects.find(entry => entry.name === item.projectId);
     const account = item.account ? found?.accounts.find(entry => entry.name === item.account && chatAccount(entry)) : undefined;
     // A zone config.conf names that nobody knows: the list still shows (its problem is reported elsewhere), without a next time.
     let zone = '';
     try { zone = timeZone(); } catch { /* shown as such */ }
-    const next = item.enabled === false || !zone ? '' : shortZonedTime(item.nextAt ? new Date(item.nextAt) : nextAfter(item.rule, new Date(), zone), zone);
+    let next = '';
+    try { next = item.enabled === false || !zone ? '' : shortZonedTime(item.nextAt ? new Date(item.nextAt) : nextAfter(item.rule, new Date(), zone), zone); } catch { /* a 一次 whose time is over */ }
     return scheduleSummary(item, {
       accountType: account ? accountType(account.type).label : '', keepsFixedRules: account ? AUTO_KEEPS_FIXED_RULES.has(account.type) : true,
       fallbackAccount: found && !item.account ? defaultAccount(found)?.name ?? '' : '', next, zone: zone || '时区设置有问题',
+      conversation: item.conversationId ? store.conversation(item.conversationId)?.name ?? '' : '',
     });
   };
   const scheduleView = (item: Schedule, all = false): Record<string, unknown> => {
@@ -1210,7 +1167,14 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // `recent`: the latest runs, oldest first, as the list marks them (what became of each, in the backend's words).
     const recent = runs.slice(-RECENT_RUNS).map(run => ({ at: run.at, result: run.result, ...(run.manual ? { manual: true } : {}), outcome: runView(run, item.id).outcome }));
     // `name`: how it is shown (its title, else a short stand-in: never the whole prompt).
-    return { ...rest, name: scheduleName(item), label: ruleLabel(item.rule), busy: scheduleBusy(item), last: last ? runView(last, item.id) : null, recent, summary: summaryOf(item),
+    // On an existing conversation: its name (`conversationGone` once deleted). A `once`: its time as the workspace's clock reads
+    // it (`atLocal`), which an edit form shows and sends back.
+    const on = item.conversationId ? store.conversation(item.conversationId) : undefined;
+    const extra = {
+      ...(item.conversationId ? { conversationName: on?.name ?? '', ...(on ? {} : { conversationGone: true }) } : {}),
+      ...(item.rule.kind === 'once' ? { atLocal: localReading(new Date(item.rule.at), zoneOr()) } : {}),
+    };
+    return { ...rest, ...extra, name: scheduleName(item), label: labelOf(item.rule), busy: scheduleBusy(item), last: last ? runView(last, item.id) : null, recent, summary: summaryOf(item),
       ...(all ? { runs: runs.map(run => runView(run, item.id)).reverse() } : {}) };
   };
   const scheduleOf = (id: string | undefined): Schedule => {
@@ -1243,10 +1207,17 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       result.check = check;
     }
     if (input.rule !== undefined) {
-      try { result.rule = parseRule(input.rule); }
+      try { result.rule = ruleInput(input.rule, zoneOr()); }
       catch (error) { throw new HttpError(400, error instanceof ScheduleError ? error.message : '不认识的时间规则'); }
     }
     for (const key of ['job', 'merge', 'enabled'] as const) if (typeof input[key] === 'boolean') result[key] = input[key];
+    // 接着某个对话: its project and account are the conversation's.
+    const on = text(input.conversation ?? input.conversationId);
+    if (on) {
+      const conversation = store.conversation(on);
+      if (!conversation) throw new HttpError(404, '没有这个对话：' + on);
+      Object.assign(result, { conversationId: conversation.id, projectId: conversation.projectId, account: conversation.account ?? '', job: false, merge: false });
+    }
     return result;
   };
   /** A schedule as it would be: its account a chat account of its project (named, or the project's usual one for a new schedule). */
@@ -1265,7 +1236,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }
     return item;
   };
-  const DRAFT: Pick<Schedule, 'title' | 'account' | 'prompt' | 'check' | 'job' | 'merge' | 'enabled' | 'nextAt'> = { title: '', account: '', prompt: '', check: '', job: false, merge: false, enabled: true, nextAt: '' };
+  const DRAFT: Pick<Schedule, 'title' | 'conversationId' | 'extended' | 'account' | 'prompt' | 'check' | 'job' | 'merge' | 'enabled' | 'nextAt'> = { title: '', conversationId: '', extended: false, account: '', prompt: '', check: '', job: false, merge: false, enabled: true, nextAt: '' };
   /**
    * What a create, change or delete would be, changing nothing: the schedule as it would stand, what the user confirms (`summary`),
    * which parts of what it does or may do it changes, and whether it needs the user's confirmation (a new one, a delete, any such part).
@@ -1283,7 +1254,15 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return { title: '新建定时：' + scheduleName(fixed), summary: summaryOf(fixed), changes: [], confirm: true, next: fixed, patch };
     }
     const item = scheduleOf(change.id);
+    if (patch.conversationId !== undefined) throw new HttpError(400, '接着哪个对话建好后不能改；要换一个对话就新建一个');
+    if (item.conversationId && (['projectId', 'account', 'job', 'merge'] as const).some(key => patch[key] !== undefined && patch[key] !== item[key])) {
+      throw new HttpError(400, '这个定时接着对话「' + (store.conversation(item.conversationId)?.name ?? item.conversationId) + '」，项目、账号跟着对话走，也不开独立分支');
+    }
     const next = checkedScope(withPatch(item, patch), false);
+    // A 一次 turned on again, or given a new time, must still be ahead.
+    if (next.rule.kind === 'once' && next.enabled && (patch.rule !== undefined || (patch.enabled === true && !item.enabled))) {
+      try { nextAfter(next.rule, new Date(), zoneOr()); } catch (error) { throw new HttpError(400, message(error)); }
+    }
     // A new rule, or turning it on again, counts the next time from now (Schedules.change).
     const counted = patch.rule !== undefined || (patch.enabled === true && !item.enabled) ? { ...next, nextAt: '' } : next;
     const changes = scopeChanges(item, patch);
@@ -1295,12 +1274,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (change.action === 'remove') { schedules.remove(change.id); return '删除了定时「' + plan.title.replace(/^删除定时：/, '') + '」，它开过的对话都还在'; }
     const next = plan.next as Schedule;
     if (change.action === 'create') {
-      const made = schedules.create({ title: next.title, projectId: next.projectId, account: next.account, prompt: next.prompt, check: next.check, rule: next.rule, job: next.job, merge: next.merge });
-      return '建好了定时「' + scheduleName(made) + '」：' + ruleLabel(made.rule) + '，下次 ' + shortZonedTime(new Date(made.nextAt), timeZone()) + '，项目 ' + made.projectId + '，账号 ' + made.account;
+      const made = schedules.create({ title: next.title, conversationId: next.conversationId, projectId: next.projectId, account: next.account, prompt: next.prompt, check: next.check, rule: next.rule, job: next.job, merge: next.merge });
+      const where = made.conversationId ? '接着对话「' + (store.conversation(made.conversationId)?.name ?? made.conversationId) + '」' : '项目 ' + made.projectId + '，账号 ' + made.account;
+      return '建好了定时「' + scheduleName(made) + '」：' + labelOf(made.rule) + (made.rule.kind === 'once' ? '' : '，下次 ' + shortZonedTime(new Date(made.nextAt), timeZone())) + '，' + where;
     }
     const changed = schedules.change(change.id, plan.patch as SchedulePatch);
     if (!changed) throw new HttpError(404, '这个定时不存在');
-    return '改好了定时「' + scheduleName(changed) + '」：' + ruleLabel(changed.rule) + (changed.enabled ? '，下次 ' + shortZonedTime(new Date(changed.nextAt), timeZone()) : '，已关') + (plan.changes.length ? '（改了' + plan.changes.join('、') + '）' : '');
+    return '改好了定时「' + scheduleName(changed) + '」：' + labelOf(changed.rule) + (changed.enabled ? '，下次 ' + shortZonedTime(new Date(changed.nextAt), timeZone()) : '，已关') + (plan.changes.length ? '（改了' + plan.changes.join('、') + '）' : '');
   };
   /**
    * 立即跑一次: with what the schedule was confirmed for (its project, account and way of working, the fixed rules asking as on
@@ -1322,46 +1302,27 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   /** A 定时 as one line for a model (领航's and a conversation's `list_schedules`). */
   const scheduleLine = (item: Schedule): string => {
     const last = scheduleView(item).last as { at: string; outcome: { text: string } } | null;
-    return '- ' + item.id + '「' + scheduleName(item) + '」【' + item.projectId + ' · ' + (item.account || '账号没指定') + '】' + ruleLabel(item.rule) + (item.enabled ? '，下次 ' + shortZonedTime(new Date(item.nextAt), timeZone()) : '，已关')
+    const on = item.conversationId ? '，接着对话 [' + (store.conversation(item.conversationId)?.name ?? '已删除') + '](conv:' + item.conversationId + ')' : '';
+    return '- ' + item.id + '「' + scheduleName(item) + '」【' + item.projectId + ' · ' + (item.account || '账号没指定') + '】' + labelOf(item.rule) + (item.enabled ? (item.rule.kind === 'once' ? '' : '，下次 ' + shortZonedTime(new Date(item.nextAt), timeZone())) : item.rule.kind === 'once' && item.runs.length ? '，已触发' : '，已关') + on
       + (item.job ? '，独立分支' + (item.merge ? '，可以自己合并' : '，不自己合并') : '') + (item.check ? '，先检查：' + item.check.slice(0, 200) : '') + '：' + item.prompt.slice(0, 200) + (last ? '（最近一次：' + last.outcome.text + '）' : '（还没跑过）');
   };
   /**
-   * A conversation's own schedule / continuation tools (agent-tools.ts), done without the user's confirmation:
-   * 定时 of the turn's project; 续聊 only of this conversation. A reviewer's turn changes nothing.
+   * A conversation's own `schedule` / `list_schedules` (agent-tools.ts), done without the user's confirmation (the user
+   * asked for that, for work that runs by itself): only 定时 of the turn's project; a new one runs on the turn's own account;
+   * the project and account of one are not changed here, and 领航自己合并 is left to the user. A reviewer's turn changes nothing.
    */
   const agentToolCall = (turn: Turn, name: string, input: Record<string, unknown>): string => {
     const own = (): Schedule[] => schedules.list().filter(item => item.projectId === turn.projectId);
     if (name === 'list_schedules') return own().map(scheduleLine).join('\n') || '（这个项目还没有定时）';
-    if (name === 'list_continuations') {
-      const item = continuations.forConversation(turn.conversationId);
-      return item ? continuationLine(item) : '（这个对话还没有待续聊）';
-    }
-    if (name === 'schedule_continuation') {
-      if (turn.role === 'review') throw new HttpError(403, '复审只看不改，不能管续聊');
-      const action = text(input.action);
-      if (action === 'remove') {
-        const removed = continuations.removeForConversation(turn.conversationId);
-        if (!removed) throw new HttpError(404, '这个对话没有待续聊');
-        return '取消了这个对话的待续聊';
-      }
-      if (action !== 'create') throw new HttpError(400, 'action 只能是 create 或 remove');
-      let at: Date;
-      try { at = parseWhen(input); }
-      catch (error) { throw new HttpError(400, message(error)); }
-      const { item, replaced } = continuations.create({
-        conversationId: turn.conversationId, projectId: turn.projectId, text: text(input.text),
-        at: at.toISOString(), createdBy: 'agent', sourceConversationId: turn.conversationId,
-      });
-      const when = (() => { try { return shortZonedTime(new Date(item.at), timeZone()); } catch { return item.at; } })();
-      return (replaced ? '替换了原先的续聊，' : '') + '设好了：' + when + ' 会往本对话再发「' + item.text.slice(0, 80) + (item.text.length > 80 ? '…' : '') + '」';
-    }
     if (name !== 'schedule') throw new HttpError(400, '没有这个工具：' + name);
     if (turn.role === 'review') throw new HttpError(403, '复审只看不改，不能管定时');
-    for (const key of ['project', 'account', 'merge']) {
-      if (input[key] !== undefined) throw new HttpError(400, '对话里不能设 ' + key + '：定时只在这个项目、用这个对话的账号跑；要领航自己合并请用户在「定时」页打开');
+    for (const key of ['project', 'account', 'merge', 'conversation']) {
+      if (input[key] !== undefined) throw new HttpError(400, '对话里不能设 ' + key + '：定时只在这个项目、用这个对话的账号跑，只能接着这个对话（here）；要领航自己合并请用户在「定时」页打开');
     }
     const action = text(input.action);
     const fields = toolFields(input);
+    // here: the 定时 goes on this conversation instead of opening a new one each time.
+    if (action === 'create' && input.here === true) fields.conversation = turn.conversationId;
     if (action === 'create') {
       if (own().length >= AGENT_SCHEDULE_LIMIT) throw new HttpError(409, '这个项目已经有 ' + AGENT_SCHEDULE_LIMIT + ' 个定时，先删掉不要的再建');
       return applySchedule({ action, input: { ...fields, projectId: turn.projectId, account: turn.account ?? '' } });
@@ -1733,7 +1694,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         // 定时 whose latest run by the clock did not start: both Apps notify each once (notifications.ts, notifications.dart).
         const scheduleFailures = schedules.list().flatMap(item => {
           const last = item.runs.at(-1);
-          return last?.result === 'failed' && !last.manual ? [{ id: item.id, at: last.at, projectId: item.projectId, label: ruleLabel(item.rule), name: scheduleName(item), prompt: item.prompt, note: last.note ?? '' }] : [];
+          return last?.result === 'failed' && !last.manual ? [{ id: item.id, at: last.at, projectId: item.projectId, label: labelOf(item.rule), name: scheduleName(item), prompt: item.prompt, note: last.note ?? '' }] : [];
         });
         if (!limit && !query.length) {
           const etag = digest([found, scheduleFailures]);
@@ -1814,7 +1775,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (job && jobOpen(job)) throw new HttpError(409, '这个对话里的事还没有收下或丢弃，先处理它');
       jobs.forgetAll(conversation.id);
       for (const item of followUps.list(conversation.id)) followUps.remove(conversation.id, item.id);
-      continuations.removeForConversation(conversation.id);
+      // 定时 that went on it cannot run any more.
+      schedules.removeForConversation(conversation.id);
       store.deleteConversation(conversation.id);
       return { deleted: true };
     }],
@@ -1949,9 +1911,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const input = await body(request);
       const { rule } = scheduleInput({ rule: input.rule });
       if (!rule && input.id === undefined) throw new HttpError(400, '不认识的时间规则');
-      const base = rule ? { label: ruleLabel(rule), nextAt: nextAfter(rule, new Date(), timeZone()).toISOString() } : {};
-      if (input.id === undefined && input.projectId === undefined) return base;
-      const fields = Object.fromEntries(['title', 'projectId', 'account', 'prompt', 'check', 'rule', 'job', 'merge', 'enabled'].filter(key => input[key] !== undefined).map(key => [key, input[key]]));
+      const base = rule ? { label: labelOf(rule), nextAt: nextAfter(rule, new Date(), timeZone()).toISOString() } : {};
+      if (input.id === undefined && input.projectId === undefined && input.conversation === undefined) return base;
+      const fields = Object.fromEntries(['title', 'conversation', 'projectId', 'account', 'prompt', 'check', 'rule', 'job', 'merge', 'enabled'].filter(key => input[key] !== undefined).map(key => [key, input[key]]));
       // A sheet being filled in: what is not written yet reads as such, and is checked when it is saved.
       const unwritten = input.id === undefined && !text(fields.prompt).trim();
       if (unwritten) fields.prompt = '（还没写）';
@@ -1980,22 +1942,6 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     ['POST', /^schedules\/([\w-]+)\/run$/, async (_request, [id]) => {
       const { conversationId, item } = await runScheduleNow(id as string);
       return { conversationId, schedule: scheduleView(item) };
-    }],
-    // 一次性续聊: listed on the 定时 page; create needs confirmed (领航 card / API); Apps cancel with DELETE.
-    ['GET', /^continuations$/, async () => continuations.list().map(continuationView)],
-    ['POST', /^continuations$/, async request => {
-      const input = await body(request);
-      const change: ContinuationChange = { action: 'create', input };
-      if (input.confirmed !== true) throw new HttpError(409, '设续聊要先看过再确认');
-      applyContinuation(change, 'user');
-      const item = continuations.forConversation(text(input.conversation));
-      if (!item) throw new HttpError(500, '续聊没有保存下来');
-      return continuationView(item);
-    }],
-    ['DELETE', /^continuations\/([\w-]+)$/, async (_request, [id]) => {
-      const removed = continuations.remove(identifier(id));
-      if (!removed) throw new HttpError(404, '这个续聊不存在');
-      return { removed: true };
     }],
     ['GET', /^conversations\/([\w-]+)\/follow-ups$/, async (_request, [id]) => followUps.list(identifier(id))],
     ['DELETE', /^conversations\/([\w-]+)\/follow-ups\/([\w-]+)$/, async (_request, [id, item]) => {
@@ -2189,7 +2135,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         const match = pattern.exec(path);
         if (!match || method !== request.method) continue;
         const result = await handler(request, match.slice(1), url);
-        reply(request, response, request.method === 'POST' && /^(accounts|projects|conversations|schedules|continuations)$/.test(path) ? 201 : 200, result);
+        reply(request, response, request.method === 'POST' && /^(accounts|projects|conversations|schedules)$/.test(path) ? 201 : 200, result);
         return;
       }
       throw new HttpError(404, 'Unknown API endpoint');
@@ -2217,7 +2163,6 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (Date.now() - schedulesTicked > 5_000) {
       schedulesTicked = Date.now();
       try { tickSchedules(); } catch (error) { console.error('Schedules not checked:', message(error)); }
-      try { tickContinuations(); } catch (error) { console.error('Continuations not checked:', message(error)); }
     }
     if (Date.now() - titlesTicked > 1_000) {
       titlesTicked = Date.now(); titles.tick();

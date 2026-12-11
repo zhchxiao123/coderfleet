@@ -117,6 +117,10 @@ void main() {
         'last': held, 'runs': [done, failed, held], 'summary': ['什么时候：每天 12:00', '要做的事：审查打开的 PR，列出问题和建议', '在哪做：项目 coderfleet，账号 claude-a（Claude Code）']});
       backend.schedules.add({'id': 's2', 'projectId': 'coderfleet', 'account': 'claude-a', 'prompt': '每周一升级依赖，测试都过了再交给我', 'rule': {'kind': 'weekly', 'days': [1], 'time': '10:00'},
         'label': '每周一 10:00', 'job': false, 'merge': false, 'enabled': false, 'busy': false, 'nextAt': null, 'last': null, 'runs': [], 'summary': ['什么时候：每周一 10:00']});
+      final on = backend.conversations.first;
+      final at = DateTime.now().add(const Duration(hours: 2)).toUtc().toIso8601String();
+      backend.schedules.add({'id': 's3', 'title': '回头看修好没有', 'projectId': on['projectId'], 'account': '', 'prompt': '看看刚才列出的问题修好没有，没修好就接着修', 'rule': {'kind': 'once', 'at': at},
+        'label': '一次', 'job': false, 'merge': false, 'enabled': true, 'busy': false, 'conversationId': on['id'], 'nextAt': at, 'last': null, 'runs': [], 'summary': ['什么时候：一次']});
       await pumpApp(tester, backend, mode: mode);
       await tester.tap(find.byIcon(Icons.alarm).first);
       await settle(tester);
@@ -131,6 +135,20 @@ void main() {
       await tester.drag(find.byType(SingleChildScrollView), const Offset(0, -500));
       await settle(tester, 2);
       await screenshot(tester, '$out/$name-14-schedule-editor.png');
+      // A new one into an existing conversation, once.
+      tester.state<NavigatorState>(find.byType(Navigator).last).pop();
+      await settle(tester);
+      tester.state<NavigatorState>(find.byType(Navigator).last).pop();
+      await settle(tester);
+      await tester.tap(find.byKey(const ValueKey('newSchedule')));
+      await settle(tester);
+      await tester.tap(find.text('接着某个对话'));
+      await settle(tester);
+      await screenshot(tester, '$out/$name-14b-schedule-here.png');
+      await tester.ensureVisible(find.text('一次'));
+      await tester.tap(find.text('一次'));
+      await settle(tester, 4);
+      await screenshot(tester, '$out/$name-14c-schedule-once.png');
       await teardown(tester);
     });
   }

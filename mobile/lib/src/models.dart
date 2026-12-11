@@ -844,14 +844,19 @@ UpdateNotice? updateNotice(String app, Updates? updates, {required bool ios}) {
 
 /// When a 定时 runs, as the backend reads it (schedules.ts parseRule): 每天 [time], 每周 [days] (0 = 周日 … 6 = 周六) [time], 每隔 [hours] 小时.
 class ScheduleRule {
-  const ScheduleRule({required this.kind, this.time = '09:00', this.days = const [1], this.hours = 6});
+  const ScheduleRule({required this.kind, this.time = '09:00', this.days = const [1], this.hours = 6, this.at = '', this.fields = const {}});
   factory ScheduleRule.fromJson(Map<String, dynamic> json) => ScheduleRule(kind: _text(json['kind']).isEmpty ? 'daily' : _text(json['kind']),
       time: _text(json['time']).isEmpty ? '09:00' : _text(json['time']), days: json['days'] is List ? (json['days'] as List).whereType<int>().toList() : const [1],
-      hours: json['hours'] is int ? json['hours'] as int : 6);
+      hours: json['hours'] is int ? json['hours'] as int : 6, at: _text(json['at']));
   final String kind, time;
   final List<int> days;
   final int hours;
+  /// 一次: the moment it falls (ISO from the backend, or `2026-12-11T09:00` read on the workspace's clock).
+  final String at;
+  /// 一次 written as the backend takes it instead of [at]: `inMinutes` or `inHours` from now.
+  final Map<String, dynamic> fields;
   Map<String, dynamic> toJson() => switch (kind) {
+        'once' => {'kind': kind, if (fields.isNotEmpty) ...fields else 'at': at},
         'weekly' => {'kind': kind, 'days': [...days]..sort(), 'time': time},
         'every' => {'kind': kind, 'hours': hours},
         _ => {'kind': 'daily', 'time': time},
@@ -890,28 +895,14 @@ class ScheduleCheck {
   final bool timedOut;
 }
 
-/// A one-shot 续聊: at [at], send [text] into an existing conversation once.
-class Continuation {
-  Continuation({required this.id, required this.conversationId, required this.projectId, required this.text, required this.at,
-      required this.createdAt, required this.createdBy, this.name = '', this.when = '', this.gone = false});
-  factory Continuation.fromJson(Map<String, dynamic> json) => Continuation(
-        id: _text(json['id']), conversationId: _text(json['conversationId']), projectId: _text(json['projectId']),
-        text: _text(json['text']), at: DateTime.tryParse(_text(json['at'])) ?? DateTime.fromMillisecondsSinceEpoch(0),
-        createdAt: DateTime.tryParse(_text(json['createdAt'])) ?? DateTime.fromMillisecondsSinceEpoch(0),
-        createdBy: _text(json['createdBy']), name: _text(json['name']), when: _text(json['when']), gone: json['gone'] == true);
-  final String id, conversationId, projectId, text, createdBy, name, when;
-  final DateTime at, createdAt;
-  final bool gone;
-  String get heading => name.isNotEmpty ? name : conversationId;
-}
-
 /// A 定时: what it does on which project and account, when, how its work is taken in, and the lines the user confirmed ([summary]).
 class Schedule {
   Schedule({required this.id, required this.projectId, required this.account, required this.prompt, required this.rule, required this.label,
-      required this.job, required this.merge, required this.enabled, required this.nextAt, required this.busy, this.title = '', this.name = '', this.check = '', this.last, this.summary = const [], this.recent = const [], this.runs = const []});
+      required this.job, required this.merge, required this.enabled, required this.nextAt, required this.busy, this.title = '', this.name = '', this.check = '', this.conversationId = '', this.conversationName = '', this.conversationGone = false, this.atLocal = '', this.last, this.summary = const [], this.recent = const [], this.runs = const []});
   factory Schedule.fromJson(Map<String, dynamic> json) => Schedule(
         id: _text(json['id']), title: _text(json['title']), name: _text(json['name']), projectId: _text(json['projectId']), account: _text(json['account']),
-        prompt: _text(json['prompt']), check: _text(json['check']),
+        prompt: _text(json['prompt']), check: _text(json['check']), conversationId: _text(json['conversationId']), conversationName: _text(json['conversationName']),
+        conversationGone: json['conversationGone'] == true, atLocal: _text(json['atLocal']),
         rule: ScheduleRule.fromJson(_map(json['rule'])), label: _text(json['label']), job: json['job'] == true, merge: json['merge'] == true,
         enabled: json['enabled'] == true, nextAt: DateTime.tryParse(_text(json['nextAt'])), busy: json['busy'] == true,
         last: json['last'] is Map ? ScheduleRun.fromJson(_map(json['last'])) : null, summary: _strings(json['summary']),
@@ -927,6 +918,15 @@ class Schedule {
   bool get promptApart => name.isNotEmpty && prompt.trim() != name;
   /// 先检查: the command run before each run ('' when none).
   final String check;
+  /// 接着某个对话: the conversation each run is sent into ('' for a new conversation each time); fixed once saved.
+  /// [conversationName] is its name, [conversationGone] once it was deleted.
+  final String conversationId, conversationName;
+  final bool conversationGone;
+  /// 一次: its moment as the workspace's clock reads it (`2026-12-11T09:00`), which the editor shows and sends back.
+  final String atLocal;
+  bool get here => conversationId.isNotEmpty;
+  /// A 一次 that has fired (it switches itself off then).
+  bool get fired => rule.kind == 'once' && !enabled && (recent.isNotEmpty || runs.isNotEmpty || last != null);
   final ScheduleRule rule;
   final bool job, merge, enabled, busy;
   final DateTime? nextAt;
