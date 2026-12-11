@@ -1,0 +1,18 @@
+name: debug tty
+on: pull_request
+jobs:
+  tty:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          set -x
+          id; script --version; ls -la /dev/pts | head; mount | grep -E 'pts|/dev ' || true
+          rm -f /tmp/n
+          (sleep 8 | script -qfec 'stty cols 90 rows 20; { tty; echo $PPID; echo $$; } > /tmp/n 2>/dev/null; stty size; sleep 6; stty size' /dev/null) > /tmp/out 2>&1 &
+          sleep 2
+          cat /tmp/n
+          read t < /tmp/n; s=$(sed -n 3p /tmp/n)
+          ls -la "$t" /proc/$s/fd/0 || true
+          stty -F "$t" cols 132 rows 41; echo "stty dev exit=$?"
+          stty -F "/proc/$s/fd/0" cols 133 rows 42; echo "stty proc exit=$?"
+          wait; cat /tmp/out
