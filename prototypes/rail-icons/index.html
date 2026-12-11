@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>侧栏图标 · 重设计对比</title>
+<style>
+:root{--canvas:#fff;--chrome:#eef0f3;--hover:rgba(38,49,72,.07);--text:#141820;--text-2:#4f5666;--text-3:#8a91a0;--line:rgba(20,28,45,.08);--accent:#4a63e7;--amber:#d97706;
+--font:-apple-system,BlinkMacSystemFont,"Inter","PingFang SC","Noto Sans CJK SC",system-ui,sans-serif}
+body.dark{--canvas:#1b1d22;--chrome:#141518;--hover:rgba(255,255,255,.07);--text:#eceef2;--text-2:#b4b9c3;--text-3:#7d8391;--line:rgba(255,255,255,.08);--accent:#8095ff}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 var(--font);background:var(--canvas);color:var(--text);padding:28px 32px 60px}
+h1{font-size:20px;margin:0 0 4px}
+.sub{color:var(--text-2);margin:0 0 20px}
+.bar{display:flex;gap:8px;margin-bottom:24px}
+.bar button{font:inherit;border:1px solid var(--line);background:var(--canvas);color:var(--text);border-radius:8px;padding:5px 12px;cursor:pointer}
+.grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:18px}
+.card{border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+.card header{padding:12px 14px 4px;font-weight:650}
+.card p{margin:0;padding:0 14px 12px;color:var(--text-2);font-size:12.5px;min-height:56px}
+.stage{display:flex;height:420px;background:var(--chrome);border-top:1px solid var(--line)}
+.rail{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 0;width:52px}
+.rail.wide{width:62px;gap:2px}
+.rail .space{flex:1}
+.btn{position:relative;width:36px;height:36px;border:0;border-radius:10px;background:none;color:var(--text-3);display:grid;place-items:center;cursor:pointer;transition:background .12s,color .12s}
+.btn:hover{background:var(--hover);color:var(--text)}
+.btn.on{background:color-mix(in srgb,var(--chrome) 88%,var(--text));color:var(--text)}
+.btn.lead{color:var(--accent)}
+.count{position:absolute;top:1px;right:0;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--amber);color:#fff;font-size:10.5px;font-weight:650;line-height:16px;text-align:center;box-shadow:0 0 0 2px var(--chrome)}
+.wide .btn{width:52px;height:48px;grid-template-rows:auto auto;gap:2px;align-content:center}
+.wide .btn small{font-size:10px;line-height:1;letter-spacing:.02em}
+.wide .count{right:6px}
+.side{flex:1;background:var(--canvas);border-top-left-radius:12px;padding:14px 12px}
+.side i{display:block;height:9px;border-radius:5px;background:var(--line);margin:0 0 16px}
+.side i:nth-child(odd){width:80%}.side i:nth-child(3n){width:60%}
+svg{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.f{fill:none}
+/* B：选中时主体轻填 */
+.soft .btn.on .f{fill:currentColor;fill-opacity:.16}
+.soft .btn.lead .f{fill:currentColor;fill-opacity:.16}
+.soft .btn.on{background:none;color:var(--accent)}
+.soft .btn.on::before{content:"";position:absolute;left:-8px;top:9px;bottom:9px;width:3px;border-radius:2px;background:var(--accent)}
+.knob{fill:var(--chrome)}
+.btn.on .knob{fill:color-mix(in srgb,var(--chrome) 88%,var(--text))}
+.soft .btn.on .knob{fill:var(--chrome)}
+.dot{fill:currentColor;stroke:none}
+.big{display:grid;grid-template-columns:repeat(4,1fr);gap:12px 6px;padding:14px;border-top:1px solid var(--line)}
+.big div{display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--text-2);font-size:11px}
+.big svg{width:32px;height:32px;stroke-width:1.2}
+.big .lead{color:var(--accent)}
+</style>
+</head>
+<body>
+<h1>左侧图标栏 · 重设计对比</h1>
+<p class="sub">点图标可切换选中态。下方是 32px 放大，便于看形状。</p>
+<div class="bar"><button id="theme">切换深色 / 浅色</button></div>
+<div class="grid" id="grid"></div>
+
+<script>
+const ORDER = [['lead','领航'],['chat','对话'],['tasks','任务'],['clock','定时'],['project','项目'],['account','账号'],['settings','通用'],['device','后端']];
+const SETS = [
+ { name:'现在', note:'领航像加载圈；对话用了“房子”；任务、通用细节太碎，大小不一。', icons:{
+   lead:'<path d="M8 2.5v3M8 10.5v3M2.5 8h3M10.5 8h3M4.2 4.2l1.6 1.6M10.2 10.2l1.6 1.6M11.8 4.2l-1.6 1.6M5.8 10.2l-1.6 1.6"/>',
+   chat:'<path d="M2.5 7 8 2.5 13.5 7v6a.5.5 0 0 1-.5.5h-3V10h-4v3.5H3a.5.5 0 0 1-.5-.5z"/>',
+   tasks:'<path d="M7.5 4.5h6M7.5 8h6M7.5 11.5h6"/><path d="m2.5 4.4 1.1 1.1 1.9-2.1M2.5 7.9l1.1 1.1 1.9-2.1"/><circle cx="3.8" cy="11.5" r=".6"/>',
+   clock:'<circle cx="8" cy="8" r="6"/><path d="M8 4.8V8l2 1.4"/>',
+   project:'<path d="M2.5 4.5A1.5 1.5 0 0 1 4 3h2.4l1.4 1.5H12A1.5 1.5 0 0 1 13.5 6v5.5A1.5 1.5 0 0 1 12 13H4a1.5 1.5 0 0 1-1.5-1.5z"/>',
+   account:'<circle cx="8" cy="5.5" r="2.5"/><path d="M3 13.5c.6-2.4 2.6-3.8 5-3.8s4.4 1.4 5 3.8"/>',
+   settings:'<path d="M2.5 4.5h6M11.5 4.5h2M2.5 8h1.5M7 8h6.5M2.5 11.5h7M12.5 11.5h1"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="5.5" cy="8" r="1.5"/><circle cx="11" cy="11.5" r="1.5"/>',
+   device:'<rect x="2" y="3" width="12" height="8" rx="1.5"/><path d="M6 13.5h4"/>' }},
+ { name:'A · 精修', note:'同一套线稿语言，只修语义和视觉大小：领航=指南针，对话=气泡，通用=齿轮螺母。改动最小。', icons:{
+   lead:'<circle class="f" cx="8" cy="8" r="5.8"/><path class="dot" d="M10.6 5.4 9 9 5.4 10.6 7 7z"/>',
+   chat:'<path class="f" d="M3 4.6A1.6 1.6 0 0 1 4.6 3h6.8A1.6 1.6 0 0 1 13 4.6v4.8A1.6 1.6 0 0 1 11.4 11H7.6L5 13.2V11h-.4A1.6 1.6 0 0 1 3 9.4z"/>',
+   tasks:'<rect class="f" x="2.75" y="2.75" width="10.5" height="10.5" rx="2.6"/><path d="m5.6 8.1 1.7 1.7 3.2-3.6"/>',
+   clock:'<circle class="f" cx="8" cy="8.6" r="5"/><path d="M8 6.2v2.4l1.5 1M6.3 2.2h3.4"/>',
+   project:'<path class="f" d="M2.5 5A1.5 1.5 0 0 1 4 3.5h2.3l1.4 1.4H12A1.5 1.5 0 0 1 13.5 6.4v5.1A1.5 1.5 0 0 1 12 13H4a1.5 1.5 0 0 1-1.5-1.5z"/>',
+   account:'<circle class="f" cx="8" cy="8" r="5.8"/><circle cx="8" cy="6.8" r="1.8"/><path d="M4.6 12.4c.7-1.3 1.9-2 3.4-2s2.7.7 3.4 2"/>',
+   settings:'<path class="f" d="M8 2.2 13 5.1v5.8L8 13.8 3 10.9V5.1z"/><circle cx="8" cy="8" r="1.9"/>',
+   device:'<rect class="f" x="3" y="3.5" width="10" height="7" rx="1.3"/><path d="M1.8 12.6h12.4"/>' }},
+ { name:'B · 选中填充', note:'形状同 A；选中项变强调色、轻填充，左侧一道竖条。像 macOS 侧栏，当前在哪一眼可见。', cls:'soft', from:1 },
+ { name:'C · 按 CoderFleet 重造', note:'贴着产品讲：领航=北极星，对话=两个气泡，任务=看板，定时=循环，项目=容器，账号=一叠账号卡，后端=服务器。', icons:{
+   lead:'<path class="f" d="M8 1.8c.5 3.3 1.6 4.6 6.2 6.2-4.6 1.6-5.7 2.9-6.2 6.2-.5-3.3-1.6-4.6-6.2-6.2C6.4 6.4 7.5 5.1 8 1.8z"/>',
+   chat:'<path class="f" d="M2.3 4A1.5 1.5 0 0 1 3.8 2.5h5.4A1.5 1.5 0 0 1 10.7 4v3.2a1.5 1.5 0 0 1-1.5 1.5H5.6L3.4 10.5V8.7A1.5 1.5 0 0 1 2.3 7.2z"/><path d="M12.6 6.2h.1a1 1 0 0 1 1 1v3.6a1 1 0 0 1-1 1h-.2v1.7l-2.1-1.7H7.8a1 1 0 0 1-1-1v-.6"/>',
+   tasks:'<rect class="f" x="2.5" y="2.8" width="3" height="10.4" rx="1"/><rect class="f" x="6.5" y="2.8" width="3" height="6.6" rx="1"/><rect class="f" x="10.5" y="2.8" width="3" height="8.4" rx="1"/>',
+   clock:'<path d="M13.6 8.2A5.6 5.6 0 1 1 11.9 4"/><path d="M12.3 1.7v2.6H9.7"/><path d="M8 5.3V8l1.8 1.2"/>',
+   project:'<path class="f" d="m8 2 5.5 3v6L8 14l-5.5-3V5z"/><path d="M2.5 5 8 8l5.5-3M8 8v6"/>',
+   account:'<path d="M5 3.3h6.7a1.6 1.6 0 0 1 1.6 1.6v6.2"/><rect class="f" x="2.7" y="5.4" width="8.6" height="8.1" rx="1.6"/><circle cx="7" cy="8.6" r="1.2"/><path d="M5 12c.4-.8 1.1-1.2 2-1.2s1.6.4 2 1.2"/>',
+   settings:'<path d="M2.5 5.2h11M2.5 10.8h11"/><circle class="knob" cx="10.2" cy="5.2" r="1.9"/><circle class="knob" cx="5.8" cy="10.8" r="1.9"/>',
+   device:'<rect class="f" x="2.5" y="2.5" width="11" height="4.6" rx="1.3"/><rect class="f" x="2.5" y="8.9" width="11" height="4.6" rx="1.3"/><path d="M5 4.8h.01M5 11.2h.01" stroke-width="2"/>' }},
+ { name:'D · C + 小字', note:'图标下加两字标签，新用户不用猜；侧栏宽 10px。', wide:true, from:3 },
+];
+SETS.forEach(s => { if (s.from != null) s.icons = SETS[s.from].icons; });
+const svg = (body, size) => `<svg viewBox="0 0 16 16" width="${size}" height="${size}" aria-hidden="true">${body}</svg>`;
+const grid = document.getElementById('grid');
+for (const set of SETS) {
+  const card = document.createElement('section');
+  card.className = 'card ' + (set.cls || '');
+  const btns = ORDER.map(([k, label], i) => {
+    const space = k === 'device' ? '<span class="space"></span>' : '';
+    return space + `<button class="btn${k==='lead'?' lead':''}${k==='chat'?' on':''}" title="${label}" data-k="${k}">${svg(set.icons[k], 18)}${set.wide?`<small>${label}</small>`:''}${k==='lead'?'<span class="count">2</span>':''}</button>`;
+  }).join('');
+  card.innerHTML = `<header>${set.name}</header><p>${set.note}</p>
+    <div class="stage"><nav class="rail${set.wide?' wide':''}">${btns}</nav><div class="side">${'<i></i>'.repeat(14)}</div></div>
+    <div class="big">${ORDER.map(([k,l])=>`<div class="${k==='lead'?'lead':''}">${svg(set.icons[k],32)}${l}</div>`).join('')}</div>`;
+  card.querySelector('.rail').addEventListener('click', e => {
+    const b = e.target.closest('.btn'); if (!b || b.dataset.k === 'device') return;
+    card.querySelectorAll('.rail .btn').forEach(x => x.classList.toggle('on', x === b));
+  });
+  grid.append(card);
+}
+if (location.hash === '#dark') document.body.classList.add('dark');
+document.getElementById('theme').onclick = () => document.body.classList.toggle('dark');
+</script>
+</body>
+</html>

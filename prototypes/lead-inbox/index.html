@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>领航 · CoderFleet</title>
+<style>
+:root{color-scheme:light;--ink:#202934;--muted:#596675;--line:#e1e6eb;--blue:#294f87;--paper:#f5f7fa;font:15px/1.6 system-ui,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink)}button,input{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid #386cba;outline-offset:3px}button{border:1px solid var(--line);background:white;color:var(--ink);padding:7px 13px;border-radius:8px}button:hover{background:#eef3f9}.primary{background:var(--blue);color:white;border-color:var(--blue)}.primary:hover{background:#1d3d6c}.quiet{background:transparent;border:0;color:var(--blue);padding:4px 0}.shell{max-width:900px;margin:auto;padding:30px 26px 0}header,.row,.actions,.meta{display:flex;align-items:center;gap:12px}header{justify-content:space-between;margin-bottom:24px}.brand{color:var(--muted);font-size:13px}h1,h2,h3,p{margin:0}h1{font-size:29px;letter-spacing:-.04em}h2{font-size:16px}h3{font-size:18px}.muted,time{color:var(--muted);font-size:13px}.box{background:white;border:1px solid var(--line);border-radius:14px}.watch{margin-bottom:14px;padding:10px 16px}.watch ul{margin:8px 0;padding-left:22px}summary{cursor:pointer}.inbox{padding:16px 20px 19px;border-top:3px solid #ca9140}.inbox h2{margin-bottom:12px}.decision{background:#fff8ec;border:1px solid #eeddbf;border-radius:10px;padding:15px}.decision p{margin-top:3px;color:#51493d}.actions{flex-wrap:wrap;margin-top:13px}.activity{margin-top:25px}.activity>h2{margin-bottom:12px}.feed{padding:0 18px}.event,.message{padding:14px 0}.event+.event,.event+.message,.message+.event{border-top:1px solid var(--line)}.event summary{display:flex;align-items:flex-start;gap:9px;list-style:none}.event summary::-webkit-details-marker{display:none}.event summary::after{content:'›';color:var(--muted);margin-left:auto}.event[open] summary::after{content:'⌄'}.event-label{color:var(--blue);font-size:12px;font-weight:700;white-space:nowrap;margin-top:2px}.event-label.done{color:#23624e}.event p,.event .meta{margin:4px 0 0}.event .meta{flex-wrap:wrap}.event time{margin-left:auto}.details{margin-top:12px;padding:12px 14px;background:var(--paper);border-radius:8px;color:var(--muted)}.details p+p{margin-top:6px}.message{text-align:right}.bubble{display:inline-block;text-align:left;max-width:85%;padding:8px 12px;background:#eef3fa;border-radius:10px}.message time{display:block;margin-top:4px}.compose{position:sticky;bottom:0;background:var(--paper);padding:13px 0}.compose form{display:flex;gap:8px}.compose input{flex:1;min-width:0;border:1px solid var(--line);border-radius:8px;padding:9px 11px}.context{display:flex;justify-content:space-between;gap:8px;margin-bottom:6px}.context[hidden]{display:none}dialog{width:min(520px,calc(100% - 32px));border:1px solid var(--line);border-radius:14px;padding:20px}dialog::backdrop{background:#20293466}dialog p{margin:12px 0}code{background:#e9edf3;padding:1px 4px;border-radius:4px;overflow-wrap:anywhere}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}@media(max-width:520px){.shell{padding:16px 12px 0}.inbox,.feed{padding-left:12px;padding-right:12px}.event summary{flex-wrap:wrap;gap:5px}.event summary strong{flex:1;min-width:60%}.event time{margin-left:0}.decision{padding:12px}}
+</style>
+</head>
+<body>
+<main class="shell">
+<header><div><div class="brand">CoderFleet</div><h1>领航</h1></div><button id="reset" type="button">重置演示</button></header>
+<section class="box inbox" aria-labelledby="inbox-title">
+<h2 id="inbox-title">等你决定 <span id="count">1</span></h2>
+<div id="decision" class="decision">
+<h3>要清理 Orca 的工作目录和分支吗？</h3>
+<p>改动已合并到 <code>main</code>，尚未推送。领航建议先保留。</p>
+<div class="actions"><button id="keep" class="primary" type="button">先保留</button><button id="reply" type="button">写回复</button><button class="quiet" type="button" data-open="orca">查看原对话</button></div>
+</div>
+<p id="empty" hidden>没有要你决定的事。</p>
+</section>
+<details class="box watch" style="margin-top:12px"><summary><strong>正在跟进</strong> <span class="muted">4 个在跑</span></summary><ul><li>消息与附件交互梳理</li><li>用户消息优先级方案复审</li><li>任务面板派发验证</li><li>手机端附件预览验证</li></ul></details>
+<section class="activity" aria-labelledby="activity-title">
+<h2 id="activity-title">活动记录</h2>
+<div class="box feed" id="feed">
+<div class="message"><p class="bubble">整体梳理一下普通会话和领航里的消息复制、图片缩放和 HTML 附件预览。</p><time>11:24</time></div>
+<details class="event"><summary><span class="event-label">已派发</span><strong>梳理 CoderFleet 会话消息与附件交互</strong><time>11:24</time></summary>
+<p>核对桌面和手机的消息与附件交互，先交问题清单和改进方案。</p>
+<div class="meta"><span class="muted">ai-workspace · Claude</span><button class="quiet" type="button" data-open="attachments">查看关联对话</button></div>
+<div class="details"><p><strong>交代的事</strong>　覆盖普通会话和领航，检查文本复制、图片缩放和 HTML 预览。</p><p><strong>怎么判断的</strong>　用户要求先梳理，因此本轮只读，实施前再确认。</p></div>
+</details>
+<details class="event" id="receipt" hidden><summary><span class="event-label done">已转达</span><strong id="receipt-title"></strong><time>刚刚</time></summary>
+<div class="meta"><span class="muted">Orca 框架调研</span><button class="quiet" type="button" data-open="orca">查看原对话</button></div>
+<div class="details"><p><strong>原问题</strong>　要清理 Orca 的工作目录和分支吗？</p><p><strong>转达内容</strong>　<span id="receipt-text"></span></p></div>
+</details>
+</div>
+</section>
+<div class="compose">
+<div class="context muted" id="context" hidden><span>正在回复 · 是否清理 Orca 的工作目录和分支</span><button id="cancel" class="quiet" type="button">取消</button></div>
+<form id="form"><label class="sr-only" for="input">给领航发消息</label><input id="input" required placeholder="给领航发消息"><button class="primary" type="submit">发送</button></form>
+</div>
+<p class="sr-only" id="status" aria-live="polite"></p>
+</main>
+<dialog id="dialog"><h2 id="dialog-title"></h2><p id="dialog-body"></p><form method="dialog"><button>关闭预览</button></form></dialog>
+<script>
+const byId = id => document.getElementById(id);
+const input = byId('input');
+let replying = false;
+function setReply(value) {
+  replying = value;
+  byId('context').hidden = !value;
+  input.placeholder = value ? '输入要转达给 Orca 对话的回复' : '给领航发消息';
+  if (value) input.focus();
+}
+function settle(words, title) {
+  byId('decision').hidden = true;
+  byId('empty').hidden = false;
+  byId('count').textContent = '0';
+  byId('receipt-title').textContent = title;
+  byId('receipt-text').textContent = words;
+  byId('receipt').hidden = false;
+  byId('status').textContent = '已转达，待决定事项清空。';
+  setReply(false);
+  byId('receipt').querySelector('summary').focus();
+}
+byId('keep').onclick = () => settle('先不清理，保留工作目录 recall-stop 和分支 fix/recall-stops-turn。', '保留 Orca 的工作目录和分支');
+byId('reply').onclick = () => setReply(true);
+byId('cancel').onclick = () => setReply(false);
+byId('reset').onclick = () => location.reload();
+byId('form').onsubmit = event => {
+  event.preventDefault();
+  const words = input.value.trim();
+  if (!words) return;
+  if (replying) settle(words, '回复 Orca 的清理确认');
+  else {
+    const entry = document.createElement('div');
+    entry.className = 'message';
+    const bubble = document.createElement('p');
+    bubble.className = 'bubble';
+    bubble.textContent = words;
+    const time = document.createElement('time');
+    time.textContent = '刚刚 · 演示消息';
+    entry.append(bubble, time);
+    byId('feed').append(entry);
+    entry.scrollIntoView({block:'nearest'});
+  }
+  input.value = '';
+};
+const previews = {
+  orca: ['Orca 框架调研', '已合并到 main，尚未推送。工作目录 recall-stop 和分支 fix/recall-stops-turn 等你决定是否清理。'],
+  attachments: ['梳理 CoderFleet 会话消息与附件交互', '已派发给 ai-workspace 的 Claude。先提交只读梳理结果，等用户确认后再实施。']
+};
+document.querySelectorAll('[data-open]').forEach(button => {
+  button.onclick = () => {
+    const [title, body] = previews[button.dataset.open];
+    byId('dialog-title').textContent = title;
+    byId('dialog-body').textContent = body;
+    byId('dialog').showModal();
+  };
+});
+</script>
+</body>
+</html>

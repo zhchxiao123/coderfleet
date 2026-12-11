@@ -1,0 +1,30 @@
+/* 原型专用样式：只管减负原型里新加的几样东西和底部的切换条。 */
+.proto-again { font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 6px; white-space: nowrap; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.proto-again-inline { font-style: normal; color: var(--text-3); }
+.lead-dock-rule.proto-pass small, .proto-ledger-note small, .proto-pass-row small { display: block; color: var(--text-3); font-size: 12px; margin-top: 1px; }
+.lead-watch .dot.proto-mine { background: none; box-shadow: inset 0 0 0 1.5px var(--accent); }
+.lead-watch .item .state.holding { color: var(--accent); }
+.proto-left { font-variant-numeric: tabular-nums; font-weight: 650; }
+.proto-habit-mark { flex: none; width: 18px; height: 18px; border-radius: 6px; font-size: 11px; line-height: 18px; text-align: center; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); position: relative; top: 2px; }
+.proto-quiet { max-width: 760px; margin: 0 auto 6px; padding: 0 14px; box-sizing: border-box; font-size: 12px; color: var(--text-3); }
+.proto-small { display: block; color: var(--text-3); font-size: 12px; margin-top: 1px; }
+.proto-raw { margin: 6px 0 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; white-space: pre-wrap; word-break: break-all; }
+.proto-amend { display: flex; align-items: center; gap: 8px; margin: 6px 0 2px; font-size: 13px; color: var(--text-2); }
+.proto-amend input { flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line, rgba(0,0,0,.14)); background: var(--surface); color: var(--text); font: inherit; }
+.proto-all { margin: 8px 0 0; display: inline-flex; align-items: baseline; gap: 8px; }
+.proto-all small { color: var(--text-3); font-size: 12px; font-weight: 400; }
+.proto-forget { margin-left: 8px; }
+
+/* 切换条：不是设计的一部分，在 App 下面单占一条，不盖住页面。 */
+.app { height: calc(100vh - 46px) !important; }
+body { background: #111827; }
+.proto-switch { position: fixed; left: 0; right: 0; bottom: 0; height: 46px; z-index: 99999; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 0 12px;
+  background: #111827; color: #fff; font: 13px/1.3 -apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+.proto-switch button { border: 0; border-radius: 999px; background: rgba(255,255,255,.14); color: #fff; width: 28px; height: 28px; font-size: 15px; cursor: pointer; }
+  .proto-switch button.wide { width: auto; padding: 0 12px; font-size: 12.5px; }
+.proto-switch button:hover { background: rgba(255,255,255,.28); }
+.proto-switch .tabs { display: flex; background: rgba(255,255,255,.1); border-radius: 999px; padding: 2px; }
+.proto-switch .tabs a { padding: 4px 12px; border-radius: 999px; color: rgba(255,255,255,.7); text-decoration: none; white-space: nowrap; cursor: pointer; }
+.proto-switch .tabs a.on { background: #fff; color: #111827; font-weight: 650; }
+.proto-switch .sum { padding-left: 6px; color: rgba(255,255,255,.82); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.proto-switch .sum b { color: #fff; }

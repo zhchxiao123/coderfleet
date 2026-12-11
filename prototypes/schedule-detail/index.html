@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>定时 · 详情页原型</title>
+<link rel="stylesheet" href="../../node-app/ui/theme.css">
+<style>
+  /* Throwaway prototype: list → one schedule's own page. Only the new parts are styled here. */
+  html, body { height: 100%; margin: 0; background: var(--canvas); font-family: var(--font); color: var(--text); }
+  .page { height: 100%; }
+  .s-list { display: grid; }
+  .s-row { display: grid; grid-template-columns: minmax(0, 1fr) 170px 230px 44px; gap: 20px; align-items: center; padding: 16px 22px;
+    border-top: 1px solid var(--line); cursor: pointer; transition: background .12s; }
+  .s-row:first-child { border-top: 0; }
+  .s-row:hover { background: var(--hover); }
+  .s-row.off { opacity: .55; }
+  .s-what strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 14.5px; font-weight: 600; line-height: 1.45; }
+  .s-meta { display: flex; gap: 6px; align-items: center; margin-top: 5px; color: var(--text-3); font-size: 12.5px; white-space: nowrap; min-width: 0; }
+  .s-meta .acct { overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
+  .chip { flex: none; padding: 1px 7px; border-radius: 999px; font-size: 11.5px; background: var(--accent-soft); color: var(--accent); }
+  .chip.grey { background: var(--fill); color: var(--text-2); }
+  .s-when strong { display: block; font-size: 14px; }
+  .s-when small, .s-last small { color: var(--text-3); font-size: 12.5px; }
+  .strip { display: flex; gap: 5px; margin-bottom: 6px; }
+  .pip { width: 10px; height: 10px; border-radius: 3px; background: var(--fill); }
+  .pip.ok { background: var(--green); } .pip.busy { background: var(--accent); }
+  .pip.held { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-3); }
+  .pip.skip { background: var(--amber); } .pip.bad { background: var(--red); }
+  .s-last .said { font-size: 12.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .s-last .said b { font-weight: 500; } .said .bad { color: var(--red); } .said .busy { color: var(--accent); }
+  .chev { color: var(--text-3); justify-self: end; }
+  .switch.mini { transform: scale(.85); }
+
+  .back { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); font-size: 13px; cursor: pointer; border: 0; background: none; padding: 4px 0; margin-bottom: 14px; }
+  .back:hover { color: var(--text); }
+  .d-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px; align-items: start; }
+  .d-title { font-size: 21px; font-weight: 650; line-height: 1.45; margin: 0; letter-spacing: -0.01em; word-break: break-word; }
+  .d-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; color: var(--text-2); font-size: 13px; }
+  .d-meta span b { color: var(--text); font-weight: 600; }
+  .d-actions { display: flex; gap: 8px; align-items: center; }
+  .d-check { margin-top: 12px; display: inline-flex; gap: 8px; align-items: center; font-size: 12.5px; color: var(--text-2); }
+  .d-check code { font-family: var(--mono); background: var(--fill); padding: 2px 7px; border-radius: 6px; color: var(--text); }
+  details.how { margin-top: 18px; }
+  details.how summary { cursor: pointer; color: var(--text-3); font-size: 13px; width: fit-content; }
+  details.how ul { margin: 10px 0 0; padding: 12px 16px 12px 30px; background: var(--surface-2); border-radius: var(--radius-sm); font-size: 13px; line-height: 1.7; color: var(--text-2); }
+  .sec { margin-top: 30px; display: flex; align-items: baseline; justify-content: space-between; }
+  .sec h2 { font-size: 15px; margin: 0; }
+  .sec small { color: var(--text-3); font-size: 12.5px; }
+  .runs { margin-top: 10px; }
+  .day { color: var(--text-3); font-size: 12px; padding: 14px 22px 6px; }
+  .run { display: grid; grid-template-columns: 64px 18px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 11px 22px; border-top: 1px solid var(--line); font-size: 13.5px; }
+  .day + .run { border-top: 0; }
+  .run .t { color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .run .what { min-width: 0; }
+  .run .what .r { font-weight: 550; }
+  .run .what .r.bad { color: var(--red); } .run .what .r.busy { color: var(--accent); } .run .what .r.grey { color: var(--text-2); font-weight: 450; } .run .what .r.warn { color: var(--amber); }
+  .run .what .sub { color: var(--text-3); font-size: 12.5px; margin-left: 8px; }
+  .run .open { color: var(--accent); font-size: 13px; white-space: nowrap; cursor: pointer; }
+  .run .open:hover { text-decoration: underline; }
+  .run .manual { font-size: 11px; color: var(--text-3); border: 1px solid var(--line-strong); border-radius: 4px; padding: 0 4px; margin-left: 6px; }
+  .run details { grid-column: 3 / 5; margin-top: -2px; }
+  .run details summary { cursor: pointer; color: var(--text-3); font-size: 12.5px; width: fit-content; }
+  .run pre { margin: 6px 0 2px; padding: 8px 10px; font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; border: 1px solid var(--line); border-radius: 6px; color: var(--text-2); }
+  .more { text-align: center; padding: 12px; color: var(--text-3); font-size: 12.5px; border-top: 1px solid var(--line); }
+
+  /* Phone width: the same two pages, stacked. */
+  @media (max-width: 600px) {
+    .page-inner { padding: 18px 16px 40px; }
+    .page-head h1 { font-size: 24px; }
+    .page-head p { display: none; }
+    .s-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 14px 16px; }
+    .s-when { grid-column: 1; grid-row: 2; display: flex; gap: 8px; align-items: baseline; }
+    .s-when strong { display: inline; font-size: 13px; }
+    .s-last { grid-column: 1 / 3; grid-row: 3; }
+    .chev { grid-column: 2; grid-row: 1; }
+    .d-head { grid-template-columns: 1fr; gap: 14px; }
+    .d-title { font-size: 18px; }
+    .d-actions .btn { flex: 1; }
+    .run { grid-template-columns: 48px 14px minmax(0, 1fr); padding: 11px 16px; }
+    .run .open { grid-column: 3; justify-self: start; }
+    .run details { grid-column: 3; }
+    .day { padding: 14px 16px 6px; }
+  }
+</style>
+</head>
+<body>
+<div class="page"><div class="page-inner" id="root"></div></div>
+<script>
+const S = [
+  { id: 'a', prompt: '每天检查 https://github.com/zhchxiao123/coderfleet 的新 issue 和 PR，逐个审查，问题写进 review/ 下的报告；能修的小问题在独立分支上修好等我收下',
+    project: 'ai-workspace', account: 'zhchxiao123456-proton-me', label: '每天 12:00', next: '明天 12:00', on: true, job: true, merge: false, check: '',
+    runs: [
+      { day: '今天', t: '17:54', manual: true, r: '在做', tone: 'busy', pip: 'busy', conv: 'coderfleet 每日 Issue/PR 巡查与审查' },
+      { day: '今天', t: '12:00', r: '待验收', tone: '', pip: 'ok', conv: 'coderfleet 每日 Issue/PR 巡查与审查', sub: '复审：通过' },
+      { day: '昨天', t: '12:00', r: '已收下', tone: 'grey', pip: 'ok', conv: '审查 PR #104：skill 加载顺序' },
+      { day: '12-05 周五', t: '12:00', r: '跳过了：上次还在做', tone: 'warn', pip: 'skip' },
+      { day: '12-04 周四', t: '12:00', r: '已收下', tone: 'grey', pip: 'ok', conv: '修 issue #98 的时区显示' },
+      { day: '12-03 周三', t: '12:00', r: '没开始：账号还没登录', tone: 'bad', pip: 'bad' },
+      { day: '12-02 周二', t: '12:00', r: '已丢弃', tone: 'grey', pip: 'ok', conv: '审查 PR #95' },
+    ] },
+  { id: 'b', prompt: '昨天有新提交时审查一遍，问题写进 review.md', project: 'coderfleet', account: 'claude-work', label: '每天 08:30', next: '明天 08:30', on: true, job: false, merge: false,
+    check: './scripts/has-new-commits.sh',
+    runs: [
+      { day: '今天', t: '08:30', r: '条件没满足，没开对话', tone: 'grey', pip: 'held', sub: '连续 3 次，从 12-05 起', check: { code: 1, s: 0.8, out: '昨天没有新提交（main 上最新提交 12-04 21:13）' } },
+      { day: '12-04 周四', t: '08:30', r: '做完了', tone: '', pip: 'ok', conv: '审查 12-03 的 4 个提交', check: { code: 0, s: 1.1, out: '昨天有 4 个新提交：a1b2c3d…' } },
+      { day: '12-03 周三', t: '08:30', r: '没开始：检查出错（退出码 127）', tone: 'bad', pip: 'bad', check: { code: 127, s: 0.2, out: 'bash: ./scripts/has-new-commits.sh: No such file or directory' } },
+    ] },
+  { id: 'c', prompt: '每周一升级依赖，测试都过了再交给我', project: 'reminis-app', account: 'codex-team', label: '每周一 10:00', next: '', on: false, job: true, merge: true, check: '', runs: [] },
+];
+const root = document.getElementById('root');
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const sw = on => `<button class="switch${on ? ' on' : ''}" role="switch" aria-checked="${on}" onclick="event.stopPropagation()"><span class="knob"></span></button>`;
+const tags = s => (s.check ? '<span class="chip grey">先检查</span>' : '') + (s.job ? `<span class="chip">${s.merge ? '独立分支 · 领航可合并' : '独立分支'}</span>` : '');
+
+function list() {
+  root.innerHTML = `
+  <div class="page-head"><div><h1>定时</h1><p>到点自己开一个新对话去做，时间按 Asia/Shanghai。点一行看它的详情和每次运行。</p></div>
+    <button class="btn primary">＋ 新建定时</button></div>
+  <div class="card s-list">${S.map(s => {
+    const last = s.runs[0];
+    const pips = [...s.runs].slice(0, 7).reverse().map(r => `<span class="pip ${r.pip}" title="${esc(r.day + ' ' + r.t + ' · ' + r.r)}"></span>`).join('');
+    return `<div class="s-row${s.on ? '' : ' off'}" onclick="detail('${s.id}')">
+      <div class="s-what"><strong title="${esc(s.prompt)}">${esc(s.prompt)}</strong>
+        <div class="s-meta"><span>${esc(s.project)}</span>·<span class="acct" title="${esc(s.account)}">${esc(s.account)}</span>${tags(s)}</div></div>
+      <div class="s-when"><strong>${s.label}</strong><small>${s.on ? '下次 ' + s.next : '已关'}</small></div>
+      <div class="s-last">${last ? `<div class="strip">${pips}</div><span class="said">${last.day} ${last.t}${last.manual ? ' · 手动' : ''} · <b class="${last.tone}">${esc(last.r)}</b></span>` : '<small>还没有跑过</small>'}</div>
+      <span class="chev">›</span></div>`;
+  }).join('')}</div>`;
+}
+
+function detail(id) {
+  const s = S.find(x => x.id === id);
+  let day = '';
+  const rows = s.runs.map(r => {
+    const head = r.day !== day ? `<div class="day">${r.day}</div>` : '';
+    day = r.day;
+    return head + `<div class="run"><span class="t">${r.t}</span><span class="pip ${r.pip}"></span>
+      <span class="what"><span class="r ${r.tone}">${esc(r.r)}</span>${r.manual ? '<span class="manual">手动</span>' : ''}${r.sub ? `<span class="sub">${esc(r.sub)}</span>` : ''}</span>
+      ${r.conv ? `<span class="open" title="打开这个对话">${esc(r.conv)} ›</span>` : '<span></span>'}
+      ${r.check ? `<details${r.tone === 'bad' ? ' open' : ''}><summary>检查：退出码 ${r.check.code} · ${r.check.s} 秒</summary><pre>${esc(r.check.out)}</pre></details>` : ''}</div>`;
+  }).join('');
+  root.innerHTML = `
+  <button class="back" onclick="list()">‹ 定时</button>
+  <div class="d-head">
+    <div><h1 class="d-title">${esc(s.prompt)}</h1>
+      <div class="d-meta"><span><b>${s.label}</b>${s.on ? '，下次 ' + s.next : '，已关'}</span><span>${esc(s.project)} · ${esc(s.account)}</span><span>${s.job ? (s.merge ? '独立分支，领航可合并' : '独立分支，每次等你收下') : '直接在项目里做'}</span></div>
+      ${s.check ? `<div class="d-check">先检查 <code>${esc(s.check)}</code> 退出 0 才开始</div>` : ''}
+      <details class="how"><summary>它会这样做（确认过的内容）</summary><ul>
+        <li>什么时候：${s.label}${s.on ? '，下次 ' + s.next : ''}（Asia/Shanghai）</li>
+        ${s.check ? `<li>先检查：${esc(s.check)}（在只读的临时容器里运行，可以联网，不带账号和凭据）</li>` : ''}
+        <li>在哪做：项目 ${esc(s.project)}，账号 ${esc(s.account)}</li>
+        <li>${s.job ? '怎么做：每次在自己的独立分支上做，做完由另一个 AI 独立复审' : '怎么做：直接在项目目录里做'}</li>
+        <li>工具：自动放行；推送、合并、删除这类仍会停下来等批准</li></ul></details>
+    </div>
+    <div class="d-actions">${sw(s.on)}<button class="btn">编辑</button><button class="btn primary">${s.check ? '检查并跑一次' : '立即跑一次'}</button><button class="btn icon ghost" title="删除">⋯</button></div>
+  </div>
+  <div class="sec"><h2>运行记录</h2><small>最近 20 次</small></div>
+  <div class="card runs">${rows || '<div class="day" style="padding:22px">还没有跑过。</div>'}</div>`;
+}
+const start = new URLSearchParams(location.search).get('s');
+start ? detail(start) : list();
+</script>
+</body>
+</html>

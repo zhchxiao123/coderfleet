@@ -1,0 +1,1642 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CoderFleet · 领航页新 UI 原型（可交互对比）</title>
+<style>
+  :root {
+    --canvas: #ffffff;
+    --sidebar: #f7f8fa;
+    --panel: #ffffff;
+    --surface: #ffffff;
+    --surface-2: #f6f7f9;
+    --fill: rgba(38, 49, 72, 0.055);
+    --hover: rgba(38, 49, 72, 0.06);
+    --active: rgba(38, 49, 72, 0.09);
+    --line: rgba(20, 28, 45, 0.08);
+    --line-strong: rgba(20, 28, 45, 0.14);
+    --text: #141820;
+    --text-2: #4f5666;
+    --text-3: #8a91a0;
+    --ink: #141820;
+    --ink-text: #ffffff;
+    --accent: #4a63e7;
+    --accent-soft: rgba(74, 99, 231, 0.1);
+    --green: #1f9d55;
+    --green-soft: rgba(31, 157, 85, 0.11);
+    --amber: #d97706;
+    --amber-soft: rgba(217, 119, 6, 0.11);
+    --amber-border: rgba(217, 119, 6, 0.34);
+    --red: #e5484d;
+    --red-soft: rgba(229, 72, 77, 0.09);
+    --shadow-card: 0 0 0 0.5px rgba(20, 28, 45, 0.08), 0 1px 3px rgba(20, 28, 45, 0.05);
+    --shadow-float: 0 0 0 0.5px rgba(20, 28, 45, 0.08), 0 8px 28px rgba(20, 28, 45, 0.09);
+    --shadow-drawer: -12px 0 36px rgba(20, 28, 45, 0.12), 0 0 0 0.5px rgba(20, 28, 45, 0.08);
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+    --chat-width: 780px;
+  }
+
+  body.dark {
+    --canvas: #0f1115;
+    --sidebar: #16181e;
+    --panel: #181a20;
+    --surface: #1c1f26;
+    --surface-2: #22252d;
+    --fill: rgba(220, 228, 245, 0.07);
+    --hover: rgba(220, 228, 245, 0.06);
+    --active: rgba(220, 228, 245, 0.1);
+    --line: rgba(220, 228, 245, 0.09);
+    --line-strong: rgba(220, 228, 245, 0.16);
+    --text: #eceef3;
+    --text-2: #a7adba;
+    --text-3: #727989;
+    --ink: #eceef3;
+    --ink-text: #111318;
+    --accent: #8da0ff;
+    --accent-soft: rgba(141, 160, 255, 0.14);
+    --green: #4cc38a;
+    --green-soft: rgba(76, 195, 138, 0.14);
+    --amber: #f0a64a;
+    --amber-soft: rgba(240, 166, 74, 0.14);
+    --amber-border: rgba(240, 166, 74, 0.36);
+    --red: #ff6369;
+    --red-soft: rgba(255, 99, 105, 0.12);
+    --shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+    --shadow-float: 0 0 0 0.5px rgba(255, 255, 255, 0.09), 0 10px 30px rgba(0, 0, 0, 0.45);
+    --shadow-drawer: -12px 0 40px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font: 14px/1.55 var(--font);
+    color: var(--text);
+    background: var(--canvas);
+    -webkit-font-smoothing: antialiased;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  button, input, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  [hidden] { display: none !important; }
+
+  /* ── Prototype Control Bar ───────────────────────── */
+  .proto-bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 16px;
+    background: var(--sidebar);
+    border-bottom: 1px solid var(--line);
+    font-size: 12.5px;
+    z-index: 20;
+  }
+  .proto-badge {
+    font-weight: 650;
+    color: var(--accent);
+    background: var(--accent-soft);
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    letter-spacing: 0.02em;
+  }
+  .seg {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 9px;
+    background: var(--fill);
+    gap: 2px;
+  }
+  .seg button {
+    border: 0;
+    background: none;
+    color: var(--text-2);
+    padding: 4px 10px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 500;
+    transition: background .12s, color .12s;
+  }
+  .seg button.on {
+    background: var(--surface);
+    color: var(--text);
+    font-weight: 600;
+    box-shadow: var(--shadow-card);
+  }
+  .proto-spacer { flex: 1; }
+  .proto-btn {
+    border: 0;
+    background: var(--surface);
+    color: var(--text-2);
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+    padding: 4px 10px;
+    border-radius: 8px;
+    font-size: 12px;
+    transition: background .12s, color .12s;
+  }
+  .proto-btn:hover { background: var(--hover); color: var(--text); }
+  .proto-btn.on { color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px transparent; font-weight: 600; }
+  .proto-stat {
+    color: var(--text-3);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .proto-stat b { color: var(--green); font-weight: 600; }
+
+  /* ── App Shell ───────────────────────────────────── */
+  .app-shell {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+
+  /* ── Page Header ─────────────────────────────────── */
+  .lead-header {
+    flex: none;
+    height: 48px;
+    padding: 0 24px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border-bottom: 1px solid var(--line);
+    background: var(--canvas);
+  }
+  .lead-header h1 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 650;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .spark {
+    width: 18px; height: 18px;
+    display: inline-grid; place-items: center;
+    color: var(--accent);
+  }
+  .lead-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 560;
+    border: 0;
+    background: var(--fill);
+    color: var(--text-2);
+  }
+  .lead-pill.amber { background: var(--amber-soft); color: var(--amber); font-weight: 650; }
+  .lead-pill.green { background: var(--green-soft); color: var(--green); }
+  .lead-pill .dot-s { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .header-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+
+  /* ── Watch Panel ─────────────────────────────────── */
+  .lead-watch {
+    flex: none;
+    max-width: calc(var(--chat-width) + 64px);
+    width: 100%;
+    margin: 0 auto;
+    padding: 12px 32px 4px;
+  }
+  .watch-box {
+    border-radius: 13px;
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--line);
+    overflow: hidden;
+  }
+  .watch-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px 7px 12px;
+    font-size: 13px;
+    background: var(--surface-2);
+    box-shadow: inset 3px 0 0 var(--accent);
+    user-select: none;
+  }
+  .watch-box.open .watch-head {
+    background: var(--surface);
+    box-shadow: none;
+  }
+  .watch-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 0;
+    background: none;
+    padding: 2px 4px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .watch-toggle:hover { color: var(--accent); }
+  .watch-sum { color: var(--text-2); font-size: 12.5px; white-space: nowrap; }
+  .watch-filters {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: 0;
+    border-radius: 999px;
+    padding: 3px 10px;
+    background: none;
+    color: var(--text-2);
+    font-size: 12px;
+    white-space: nowrap;
+    transition: background .12s, color .12s;
+  }
+  .chip:hover { background: var(--hover); color: var(--text); }
+  .chip.on {
+    background: var(--surface);
+    color: var(--text);
+    font-weight: 600;
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+  }
+  .chip.conv-filter {
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .chip .x { opacity: 0.7; margin-left: 2px; }
+  .chip .x:hover { opacity: 1; }
+
+  .watch-rows {
+    border-top: 1px solid var(--line);
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .watch-group {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-3);
+    padding: 6px 10px 2px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .watch-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 9px;
+    font-size: 13px;
+    transition: background .12s;
+  }
+  .watch-row:hover { background: var(--hover); }
+  .watch-row.active-filter { background: var(--accent-soft); }
+  .watch-row .w-name {
+    font-weight: 560;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .watch-row .w-acct { font-size: 11.5px; color: var(--text-3); flex: none; }
+  .watch-row .w-state { margin-left: auto; font-size: 12px; color: var(--text-2); white-space: nowrap; }
+  .watch-row .w-state.wait { color: var(--amber); font-weight: 600; }
+  .watch-row .w-btn {
+    flex: none;
+    border: 0;
+    background: none;
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    color: var(--text-2);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .watch-row .w-btn:hover { background: var(--surface); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
+  .watch-row .w-btn.on { background: var(--accent); color: #fff; box-shadow: none; }
+
+  /* ── Colored Dots ────────────────────────────────── */
+  .pd {
+    display: inline-block;
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    flex: none;
+  }
+  .pd-blue { background: #3b82f6; }
+  .pd-teal { background: #14b8a6; }
+  .pd-purple { background: #a855f7; }
+
+  /* ── Transcript Scroll Area ──────────────────────── */
+  .transcript {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 10px 32px 28px;
+  }
+  .transcript-inner {
+    max-width: var(--chat-width);
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  /* ── Active Filter Strip inside Thread ───────────── */
+  .filter-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 12px;
+    border-radius: 10px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 12.5px;
+  }
+  .filter-banner button {
+    margin-left: auto;
+    border: 0;
+    background: var(--surface);
+    color: var(--text-2);
+    padding: 2px 9px;
+    border-radius: 6px;
+    font-size: 12px;
+    box-shadow: var(--shadow-card);
+  }
+  .filter-banner button:hover { color: var(--text); }
+
+  /* ── Common Pills & Flow Header ──────────────────── */
+  .conv-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: 0;
+    background: none;
+    padding: 1px 5px;
+    margin: 0 -2px;
+    border-radius: 6px;
+    font-weight: 600;
+    color: var(--text);
+    max-width: 310px;
+    vertical-align: -1px;
+    transition: background .12s, color .12s;
+  }
+  .conv-pill:hover { background: var(--hover); color: var(--accent); }
+  .conv-pill .n {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .conv-pill.inline {
+    background: var(--fill);
+    padding: 0 6px;
+    margin: 0 2px;
+    font-size: 13px;
+    font-weight: 560;
+    line-height: 1.5;
+  }
+  .conv-pill.inline:hover { background: var(--accent-soft); color: var(--accent); }
+
+  .flow {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-3);
+    min-width: 0;
+  }
+  .flow .who { font-weight: 600; color: var(--text-2); flex: none; }
+  .flow .arr { opacity: 0.6; flex: none; }
+  .flow .time {
+    margin-left: auto;
+    font-size: 11.5px;
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+    flex: none;
+  }
+
+  /* ── NEW DESIGN: Message Blocks ──────────────────── */
+  .block-lift {
+    padding: 8px 12px;
+    margin: -8px -12px;
+    border-radius: 12px;
+    transition: background .12s, box-shadow .12s;
+  }
+  .block-lift:hover {
+    background: var(--surface);
+    box-shadow: var(--shadow-card);
+  }
+
+  /* User Bubble */
+  .user-msg {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+  }
+  .user-bubble {
+    max-width: min(560px, 84%);
+    padding: 9px 14px;
+    border-radius: 16px 16px 4px 16px;
+    background: var(--surface-2);
+    box-shadow: inset 0 0 0 1px var(--line);
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+  }
+  .user-time {
+    font-size: 11.5px;
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+    padding-right: 4px;
+  }
+
+  /* Lead Direct Reply (Hero Left Message) */
+  .lead-turn {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .lead-say {
+    font-size: 14.5px;
+    line-height: 1.65;
+    color: var(--text);
+  }
+  .lead-say p { margin: 0 0 6px; }
+  .lead-say p:last-child { margin-bottom: 0; }
+  .lead-say code {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    background: var(--fill);
+    padding: 1px 5px;
+    border-radius: 5px;
+  }
+
+  /* Subordinated Action Attachment (Relayed / Opened Conv) */
+  .action-attach {
+    margin-top: 2px;
+    padding: 7px 11px;
+    border-left: 2.5px solid var(--line-strong);
+    background: var(--surface-2);
+    border-radius: 2px 10px 10px 2px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 13px;
+  }
+  .action-attach.start {
+    border-left-color: var(--accent);
+    background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface-2));
+  }
+  .action-attach-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-2);
+    flex-wrap: wrap;
+  }
+  .action-tag {
+    font-weight: 600;
+    color: var(--text-2);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .action-attach.start .action-tag { color: var(--accent); }
+  .action-text {
+    color: var(--text-2);
+    line-height: 1.5;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .action-text.expanded {
+    display: block;
+    -webkit-line-clamp: unset;
+  }
+  .action-foot {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--text-3);
+  }
+  .mini-link {
+    border: 0;
+    background: none;
+    padding: 0;
+    color: var(--text-3);
+    font-size: 12px;
+  }
+  .mini-link:hover { color: var(--accent); }
+
+  /* Why Disclosure */
+  .why-btn {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: 0;
+    background: none;
+    padding: 1px 0;
+    font-size: 12px;
+    color: var(--text-3);
+  }
+  .why-btn:hover { color: var(--text-2); }
+  .why-steps {
+    margin: 4px 0 2px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: var(--surface-2);
+    box-shadow: inset 0 0 0 1px var(--line);
+    font-size: 12.5px;
+    color: var(--text-2);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .why-step { display: flex; align-items: baseline; gap: 8px; }
+  .why-step .ic { color: var(--accent); font-weight: 700; width: 12px; flex: none; }
+  .why-step .ms { margin-left: auto; color: var(--text-3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+
+  /* Pending Action Card (High Visual Priority!) */
+  .pending-card {
+    border-radius: 14px;
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1.2px var(--amber-border), 0 4px 18px rgba(217, 119, 6, 0.08);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .pending-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+  }
+  .badge-wait {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--amber-soft);
+    color: var(--amber);
+    font-weight: 650;
+    font-size: 11.5px;
+    flex: none;
+  }
+  .pending-q {
+    font-size: 14.5px;
+    font-weight: 520;
+    color: var(--text);
+    line-height: 1.55;
+  }
+  .pending-lean {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--text-2);
+    background: var(--surface-2);
+    padding: 6px 10px;
+    border-radius: 9px;
+  }
+  .pending-lean b { color: var(--accent); font-weight: 600; flex: none; }
+  .pending-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-top: 2px;
+  }
+  .btn {
+    border: 0;
+    border-radius: 9px;
+    padding: 6px 12px;
+    font-size: 12.5px;
+    font-weight: 560;
+    transition: background .12s, transform .06s;
+  }
+  .btn:active { transform: scale(0.98); }
+  .btn-primary { background: var(--ink); color: var(--ink-text); }
+  .btn-primary:hover { opacity: 0.9; }
+  .btn-soft { background: var(--fill); color: var(--text); }
+  .btn-soft:hover { background: var(--active); }
+  .btn-ghost { background: none; color: var(--text-2); }
+  .btn-ghost:hover { background: var(--hover); color: var(--text); }
+
+  /* Compact Resolved Card (1-line pill) */
+  .resolved-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 7px 11px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--surface-2);
+    box-shadow: inset 0 0 0 1px var(--line);
+    color: var(--text-2);
+    font-size: 12.5px;
+    text-align: left;
+    transition: background .12s, box-shadow .12s;
+  }
+  .resolved-row:hover { background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text); }
+  .resolved-row .chk {
+    width: 18px; height: 18px;
+    border-radius: 50%;
+    background: var(--fill);
+    color: var(--text-3);
+    display: grid; place-items: center;
+    font-size: 11px;
+    flex: none;
+  }
+  .resolved-row .r-conv { font-weight: 600; color: var(--text); flex: none; max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .resolved-row .r-sum { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+  .resolved-row .r-how { flex: none; font-size: 11.5px; color: var(--text-3); padding: 1px 6px; border-radius: 5px; background: var(--fill); }
+  .resolved-row .r-time { flex: none; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+  /* Folded Group (Quiet & Resolved Elsewhere) */
+  .folded-strip {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .folded-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 10px;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--text-3);
+    font-size: 12.5px;
+  }
+  .folded-head:hover { background: var(--fill); color: var(--text-2); }
+  .folded-head .line-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--line-strong); flex: none; }
+  .folded-head .expand-btn {
+    border: 0; background: none; color: var(--accent); font-size: 12px; font-weight: 560; padding: 0 4px;
+  }
+  .folded-head .expand-btn:hover { text-decoration: underline; }
+  .folded-head .time { margin-left: auto; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .folded-body {
+    padding-left: 14px;
+    border-left: 1.5px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  /* ── OLD DESIGN (For Side-by-Side Toggle Comparison) ─ */
+  .old-card-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    opacity: 0.78;
+  }
+  .old-say { font-size: 14px; color: var(--text-2); line-height: 1.55; }
+  .old-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border-radius: 11px;
+    background: var(--surface-2);
+    box-shadow: inset 0 0 0 1px var(--line);
+    width: min(460px, 100%);
+    font-size: 12.5px;
+    color: var(--text-2);
+    border: 0;
+    text-align: left;
+  }
+  .old-bar .ic {
+    width: 22px; height: 22px; border-radius: 50%;
+    background: var(--fill); display: grid; place-items: center;
+    color: var(--text-3); flex: none; font-size: 11px;
+  }
+  .old-bar .meta { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+  .old-bar .meta b { color: var(--text); font-weight: 600; display: flex; align-items: center; gap: 5px; }
+  .old-bar .meta span { color: var(--text-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .old-relayed {
+    padding: 10px 14px;
+    border-left: 3px solid var(--line-strong);
+    background: var(--fill);
+    border-radius: 4px 12px 12px 4px;
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  .old-reply-to {
+    font-size: 12px;
+    color: var(--text-3);
+    padding-left: 14px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .old-receipt {
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--surface-2);
+    box-shadow: inset 0 0 0 1px var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 13px;
+  }
+  .old-time-bottom {
+    font-size: 11.5px;
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ── Running / Queue Status Row ──────────────────── */
+  .running-status {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 13px;
+    color: var(--text-2);
+    padding: 4px 2px;
+  }
+  .running-status .orb {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 4px var(--accent-soft);
+    animation: pulse 1.4s ease-in-out infinite;
+    flex: none;
+  }
+  .running-status .queue-tag {
+    color: var(--accent);
+    font-weight: 560;
+  }
+  @keyframes pulse {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(0.84); opacity: 0.65; }
+  }
+
+  /* ── Composer ────────────────────────────────────── */
+  .composer-host {
+    flex: none;
+    max-width: calc(var(--chat-width) + 64px);
+    width: 100%;
+    margin: 0 auto;
+    padding: 6px 32px 14px;
+  }
+  .composer {
+    border-radius: 16px;
+    background: var(--surface);
+    box-shadow: var(--shadow-float);
+    padding: 10px 12px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .composer textarea {
+    width: 100%;
+    border: 0;
+    background: none;
+    resize: none;
+    outline: none;
+    font-size: 14px;
+    line-height: 1.5;
+    min-height: 24px;
+    max-height: 120px;
+  }
+  .composer-foot {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .composer-hint {
+    font-size: 12px;
+    color: var(--text-3);
+  }
+  .composer-hint.priority {
+    color: var(--accent);
+    font-weight: 520;
+  }
+  .send-btn {
+    margin-left: auto;
+    width: 32px; height: 32px;
+    border-radius: 10px;
+    border: 0;
+    background: var(--ink);
+    color: var(--ink-text);
+    display: grid; place-items: center;
+    font-size: 14px;
+  }
+  .send-btn.stop { background: var(--red-soft); color: var(--red); }
+  .send-btn:disabled { opacity: 0.35; cursor: default; }
+
+  /* ── Right Detail Drawer ─────────────────────────── */
+  .drawer-mask {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 17, 21, 0.24);
+    z-index: 40;
+  }
+  .drawer {
+    position: fixed;
+    top: 0; right: 0; bottom: 0;
+    width: min(440px, 92vw);
+    background: var(--panel);
+    box-shadow: var(--shadow-drawer);
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+  }
+  .drawer-h {
+    padding: 16px 18px 12px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .drawer-h-top { display: flex; align-items: center; gap: 8px; }
+  .drawer-close {
+    margin-left: auto;
+    border: 0;
+    background: none;
+    width: 28px; height: 28px;
+    border-radius: 8px;
+    color: var(--text-3);
+    font-size: 14px;
+  }
+  .drawer-close:hover { background: var(--hover); color: var(--text); }
+  .drawer-b {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .drawer-sec h4 {
+    margin: 0 0 5px;
+    font-size: 12px;
+    font-weight: 650;
+    color: var(--text-3);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .drawer-sec p { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--text-2); }
+  .drawer-quote {
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--surface-2);
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--text-2);
+  }
+  .drawer-f {
+    padding: 12px 18px;
+    border-top: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 13px;
+    color: var(--text-2);
+  }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 76px;
+    transform: translateX(-50%);
+    background: var(--ink);
+    color: var(--ink-text);
+    padding: 7px 14px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    box-shadow: var(--shadow-float);
+    z-index: 60;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity .18s;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<div class="proto-bar">
+  <span class="proto-badge">UI 原型 · 截图同款数据</span>
+  <div class="seg" role="tablist" aria-label="设计对比">
+    <button id="mode-new" class="on">新版设计</button>
+    <button id="mode-old">当前现状（对比）</button>
+  </div>
+  <button id="toggle-live" class="proto-btn">模拟：待确认卡片 + 排队状态</button>
+  <button id="toggle-theme" class="proto-btn">切换深色</button>
+  <div class="proto-spacer"></div>
+  <span id="proto-stat" class="proto-stat"></span>
+</div>
+
+<div class="app-shell">
+  <header class="lead-header">
+    <h1><span class="spark">✦</span> 领航</h1>
+    <button id="wait-pill" class="lead-pill">没有等你的</button>
+    <div class="header-right">
+      <span class="lead-pill green"><span class="dot-s"></span> 领航已开启</span>
+    </div>
+  </header>
+
+  <section class="lead-watch">
+    <div id="watch-box" class="watch-box">
+      <div class="watch-head">
+        <button id="watch-toggle" class="watch-toggle" aria-expanded="false">
+          <span id="watch-chev">▸</span> 正在跟的对话
+        </button>
+        <span class="watch-sum">4 个在跑 · <span id="watch-wait-sum">没有要你管的</span></span>
+        <div id="watch-filters" class="watch-filters"></div>
+      </div>
+      <div id="watch-rows" class="watch-rows" hidden></div>
+    </div>
+  </section>
+
+  <main id="transcript" class="transcript">
+    <div id="thread" class="transcript-inner"></div>
+  </main>
+
+  <footer class="composer-host">
+    <div class="composer">
+      <textarea id="input" rows="1" placeholder="直接说就行：交代一件事，或者一句话回它问你的几件事…"></textarea>
+      <div class="composer-foot">
+        <span id="composer-hint" class="composer-hint">Enter 发送</span>
+        <button id="send-btn" class="send-btn" title="发送">↑</button>
+      </div>
+    </div>
+  </footer>
+</div>
+
+<div id="drawer-mask" class="drawer-mask" hidden></div>
+<aside id="drawer" class="drawer" hidden aria-label="卡片详情"></aside>
+<div id="toast" class="toast"></div>
+
+<script>
+(() => {
+  // ── 真实截图场景数据 ─────────────────────────────────
+  const CONVS = {
+    c1: { id: 'f5f962f5d7c8', name: '分析当前项目领航功能', project: 'ai-workspace', color: 'pd-blue', account: 'agy-1', status: '在跑 · 我回了它' },
+    c2: { id: '300e84d699f7', name: '调研 Orca 多智能体框架对 CoderFleet 的启发', project: 'ai-workspace', color: 'pd-blue', account: 'claude-a', status: '在跑 · 我回了它' },
+    c3: { id: '99ab12c0e111', name: '研究当前项目领航功能', project: 'ai-workspace', color: 'pd-blue', account: 'codex-a', status: '在跑' },
+    c4: { id: '77cd88ef0222', name: 'CoderFleet 用户消息优先级方案复审', project: 'ai-workspace', color: 'pd-blue', account: 'claude-a', status: '在跑 · 我开的' },
+    c5: { id: '11fe22ab0333', name: '沙箱文件权限验证', project: 'dsh-cubesandbox-verify', color: 'pd-teal', account: 'claude-a', status: '在跑' },
+  };
+
+  // 每条记录按真实截图顺序整理
+  const HISTORY = [
+    {
+      id: 'h1', kind: 'user', at: '10:50', conv: 'c1',
+      text: '「分析当前项目领航功能」这件按你说的办',
+      cleanText: '按你的建议办：先只读深挖排队延迟',
+    },
+    {
+      id: 'h2', kind: 'lead-turn', at: '10:51', conv: 'c1',
+      replyTo: { conv: 'c1', raw: '[分析当前项目领航功能](conv:f5f962f5d7c8) 已交付分析，问你是否深入排查排队延迟', clean: '已交付分析，问你是否深入排查排队延迟' },
+      relayed: '先只读深挖领航的排队延迟，因为用户主动发话被后台事件拖住会直接影响使用。核对当前实现和已有测试，区分正在运行的一轮造成的等待和前面排队事件造成的等待；评估让用户消息优先成为下一条（不打断当前轮）的收益、顺序风险和测试方案。先交结论和建议，不改代码或文档，等用户点头再动手。',
+      say: '已让 [c1] 先只读深挖排队延迟：区分当前一轮和前面排队事件造成的等待，评估用户消息优先（不打断当前轮）的收益、风险与测试方案，先交结论不动代码。',
+      oldSay: '已让 [c1:分析当前项目领航功能] 先查排队延迟：分清是当前一轮跑得慢，还是前面排了太多后台事件，再评估让用户消息优先处理、但不打断当前轮的方案。先交结论，不改代码。',
+      steps: [
+        { ic: '✓', text: 'answer_card · 向「分析当前项目领航功能」发送消息', ms: '0.2s' },
+      ],
+    },
+    // 10:53 ~ 11:15 连续 6 条「已在对话里处理」的卡片（真实截图里最占空间的区域）
+    {
+      id: 'a1', kind: 'resolved-elsewhere', at: '10:53', conv: 'c1',
+      rawAsked: '[分析当前项目领航功能](conv:f5f962f5d7c8) 已交只读结论。是否同意让用户消息排在后台事件前面，但不打断当前轮，并补齐 6 项测试？',
+      cleanAsked: '已交只读结论，问是否同意按「用户消息优先 + 6 项测试」动手',
+      quote: '结论：把 pump() 改为用户消息优先成为下一条，同档内严格 FIFO，不打断当前轮……',
+      how: '已在对话里处理',
+    },
+    {
+      id: 'a2', kind: 'resolved-elsewhere', at: '10:55', conv: 'c2',
+      rawAsked: '[Orca 框架调研](conv:300e84d699f7) 又问要不要开工做三项改动：收回任务时停止执行、修正复审文案、把迟到回报写进任务记录。要另开实现任务吗？',
+      cleanAsked: '问要不要开工做三项改动（收回任务停执行、修文案、迟到回报）',
+      quote: '调研结论已更新，以下三项改动改动面较小，是否直接开工？',
+      how: '已在对话里处理',
+    },
+    {
+      id: 'a3', kind: 'resolved-elsewhere', at: '11:00', conv: 'c2',
+      rawAsked: '[Orca 框架调研](conv:300e84d699f7) 已交三项改动的方案，还没改代码。要按下面两项决定开工，还是先停在方案阶段？',
+      cleanAsked: '已交三项改动方案，问是否开工',
+      quote: '三项改动方案已整理完毕，等你确认两项细节后开工。',
+      how: '已在对话里处理',
+    },
+    {
+      id: 'a4', kind: 'resolved-elsewhere', at: '11:08', conv: 'c1',
+      rawAsked: '[分析当前项目领航功能](conv:f5f962f5d7c8) 已交修改方案，仓库还没改。要按建议范围开工，还是先停在方案阶段？',
+      cleanAsked: '已交修改方案，问是否按建议范围开工',
+      quote: '修改方案文档已整理好（lead-user-priority-plan.md），确认两个小边界后开工。',
+      how: '已在对话里处理',
+    },
+    {
+      id: 'a5', kind: 'resolved-elsewhere', at: '11:13', conv: 'c1',
+      rawAsked: '[分析当前项目领航功能](conv:f5f962f5d7c8) 已交完整方案，仓库还没改。现在等你定是否开工，以及是否把方案归档到 docs/plans/。',
+      cleanAsked: '已交完整方案，问是否开工及归档到 docs/plans/',
+      quote: '已将完整端到端方案更新至 lead-user-priority-plan.md，确认后可直接实施。',
+      how: '已在对话里处理',
+    },
+    {
+      id: 's1', kind: 'seen', at: '11:14', conv: 'c3',
+      text: '做完了，我看过，没有留事情给你',
+      steps: [{ ic: '✓', text: 'nothing · 只是汇报收尾，无待办', ms: '0.8s' }],
+    },
+    {
+      id: 'a6', kind: 'resolved-lead', at: '11:15', conv: 'c1',
+      rawAsked: '[分析当前项目领航功能](conv:f5f962f5d7c8) 已把方案写到仓库外，仓库没改。现在要按方案开工，让用户消息排在后台事件前面，并补齐 6 项测试吗？',
+      cleanAsked: '已把方案写到 ~/lead-user-priority-plan.md，问是否开工',
+      how: '领航已转达：先不开工，交由另一 Claude 复审',
+      quote: '已把最新的完整方案文档写入 ~/lead-user-priority-plan.md，需要实施时告诉我。',
+    },
+    {
+      id: 'h3', kind: 'user', at: '11:17', conv: 'c1',
+      text: '不要，你把这个lead-user-priority-plan.md分析报告派给claude到fable 5.2账号吧，让他再来审核一下，看看是否需要按照这个方案来优化',
+    },
+    {
+      id: 'h4', kind: 'lead-turn', at: '11:17', conv: 'c1',
+      replyTo: { conv: 'c1', raw: '[分析当前项目领航功能](conv:f5f962f5d7c8) 已把方案写到仓库外…', clean: '已把方案写到 ~/ 下，问是否开工' },
+      relayed: '先不开工。用户要把 lead-user-priority-plan.md 交给另一个 Claude 会话做独立只读复审，再决定是否按方案优化。请保持仓库不变。',
+      say: '已通知 [c1] 先不开工，报告在 `~/lead-user-priority-plan.md`。\n\n派发工具能选 Claude 账号，但不能指定 Fable 5.2。你可以选直接派给 `claude` 账号，或自己用 Fable 5.2 开会话再由我转交复审要求。',
+      oldSay: '已通知 [c1:原分析对话] 先不开工。报告在 /home/byclaw/lead-user-priority-plan.md 。\n\n派发工具能选 Claude 账号，但不能指定 Fable 5.2。你可以在 ai-workspace 里用 Fable 5.2 开个会话，我把报告和只读复审要求转过去，请它判断这项优化值不值得做、方案要不要调整。',
+      steps: [
+        { ic: '✓', text: 'answer_card · 通知「分析当前项目领航功能」保持仓库不变', ms: '0.3s' },
+      ],
+    },
+    {
+      id: 'q1', kind: 'quiet-group', at: '11:17', conv: 'c1', count: 2,
+      items: [
+        { conv: 'c3', text: '批准了只读查证命令 git status', at: '11:16' },
+        { conv: 'c5', text: '看过这一轮回答，没有留事情给你', at: '11:17' },
+      ],
+    },
+    {
+      id: 'h5', kind: 'user', at: '11:17', conv: 'c4',
+      text: '那你派去claude账号来做吧',
+    },
+    {
+      id: 'h6', kind: 'lead-turn', at: '11:18', conv: 'c4',
+      started: {
+        conv: 'c4',
+        said: '独立只读复审 CoderFleet 领航消息优先级方案。报告路径：/home/byclaw/lead-user-priority-plan.md，只交结论不改代码。',
+      },
+      say: '已派给 `ai-workspace` 的 Claude 账号独立复审 `lead-user-priority-plan.md`，请它判断按原方案做、调整后做还是暂不做，只交结论不改代码。',
+      oldSay: '已派给 ai-workspace 的 Claude 账号独立复审 lead-user-priority-plan.md，请它判断是按原方案做、调整后做，还是暂不做。这轮只交结论，不改代码，等你决定是否开工。',
+      steps: [
+        { ic: '✓', text: 'start_work · 在 ai-workspace 用 claude-a 开新对话（只答不改）', ms: '1.1s' },
+      ],
+    },
+    {
+      id: 'h7', kind: 'user', at: '11:19', conv: 'c2',
+      text: '先不清理吧',
+    },
+    {
+      id: 'h8', kind: 'lead-turn', at: '11:19', conv: 'c2',
+      replyTo: { conv: 'c2', raw: '[Orca 框架调研](conv:300e84d699f7) 已合并到 main，没有推送，问要不要清理独立工作目录 recall-stop 和分支 fix/recall-stops-turn', clean: '已合并到 main，问要不要清理工作目录 recall-stop 和分支' },
+      relayed: '先不清理：保留独立工作目录 `recall-stop` 和分支 `fix/recall-stops-turn`，不要执行删除。',
+      say: '已通知 [c2] 暂不清理，保留工作目录 `recall-stop` 和分支 `fix/recall-stops-turn`。',
+      oldSay: '已通知 [c2:Orca 框架调研] 暂不清理，保留工作目录 recall-stop 和分支 fix/recall-stops-turn。',
+      steps: [
+        { ic: '✓', text: 'answer_card · 通知「调研 Orca 多智能体框架对 CoderFleet 的启发」暂不清理', ms: '0.2s' },
+      ],
+    },
+  ];
+
+  // 模拟实时态：待确认卡片 + 后台在跑且用户消息排在下一条
+  const LIVE_CARD = {
+    id: 'live-ask-1',
+    conv: 'c2',
+    at: '11:20',
+    kind: '要你定',
+    asked: '已合并到 main（未推送），它问要不要清理独立工作目录 recall-stop 和分支 fix/recall-stops-turn？',
+    why: '涉及删除工作目录与本地分支（固定规矩：删除一律由你定）',
+    lean: '先保留工作目录和分支，确认线上稳定后再清理',
+    leanAction: '按建议：先保留',
+    quote: '改动已经合并进 main，测试全部通过。是否现在清理 .coderfleet-work/recall-stop 和分支 fix/recall-stops-turn？',
+    resolved: null,
+  };
+
+  // ── State ────────────────────────────────────────────
+  const state = {
+    mode: 'new',        // 'new' | 'old'
+    dark: false,
+    liveDemo: false,
+    watchOpen: false,
+    projectFilter: '',  // '' | 'ai-workspace' | 'dsh-cubesandbox-verify'
+    convFilter: '',     // '' | 'c1'..'c5'
+    expandedFolds: new Set(),
+    expandedWhy: new Set(),
+    expandedRelay: new Set(),
+    liveResolved: null, // null | string
+    queuedUsers: 1,
+    drawerItem: null,
+  };
+
+  const $ = id => document.getElementById(id);
+
+  function showToast(msg) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+
+  function esc(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function convPill(cid, { inline = false, customLabel = null } = {}) {
+    const c = CONVS[cid];
+    const label = customLabel || c.name;
+    return `<button class="conv-pill${inline ? ' inline' : ''}" data-filter-conv="${cid}" title="${esc(c.name)} · 点击只看此对话"><span class="pd ${c.color}"></span><span class="n">${esc(label)}</span></button>`;
+  }
+
+  function formatSay(text, useRealName) {
+    return esc(text)
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\[(c\d)(?::([^\]]+))?\]/g, (_, cid, nick) => convPill(cid, { inline: true, customLabel: useRealName ? null : (nick || CONVS[cid].name) }))
+      .split('\n\n')
+      .map(p => `<p>${p}</p>`)
+      .join('');
+  }
+
+  function matchesFilter(cid) {
+    if (!cid) return true;
+    const c = CONVS[cid];
+    if (state.convFilter && cid !== state.convFilter) return false;
+    if (state.projectFilter && c.project !== state.projectFilter) return false;
+    return true;
+  }
+
+  // ── Render Watch Panel ───────────────────────────────
+  function renderWatch() {
+    const box = $('watch-box');
+    box.classList.toggle('open', state.watchOpen);
+    $('watch-chev').textContent = state.watchOpen ? '▾' : '▸';
+    $('watch-toggle').setAttribute('aria-expanded', String(state.watchOpen));
+    $('watch-rows').hidden = !state.watchOpen;
+
+    const waitingCount = state.liveDemo && !state.liveResolved ? 1 : 0;
+    const waitPill = $('wait-pill');
+    waitPill.textContent = waitingCount ? `等你 ${waitingCount}` : '没有等你的';
+    waitPill.classList.toggle('amber', waitingCount > 0);
+    $('watch-wait-sum').textContent = waitingCount ? `${waitingCount} 个等你` : '没有要你管的';
+
+    // Top filter chips
+    const chips = [
+      `<button class="chip${!state.projectFilter && !state.convFilter ? ' on' : ''}" data-proj="">全部</button>`,
+      `<button class="chip${state.projectFilter === 'ai-workspace' && !state.convFilter ? ' on' : ''}" data-proj="ai-workspace"><span class="pd pd-blue"></span>ai-workspace</button>`,
+      `<button class="chip${state.projectFilter === 'dsh-cubesandbox-verify' && !state.convFilter ? ' on' : ''}" data-proj="dsh-cubesandbox-verify"><span class="pd pd-teal"></span>dsh-cubesandbox-verify</button>`,
+    ];
+    if (state.convFilter && state.mode === 'new') {
+      const c = CONVS[state.convFilter];
+      chips.push(`<button class="chip conv-filter" data-clear-conv="1"><span class="pd ${c.color}"></span>只看：${esc(c.name.slice(0, 14))}${c.name.length > 14 ? '…' : ''} <span class="x">✕</span></button>`);
+    }
+    $('watch-filters').innerHTML = chips.join('');
+
+    // Rows by project
+    const projects = ['ai-workspace', 'dsh-cubesandbox-verify'];
+    $('watch-rows').innerHTML = projects.map(p => {
+      const list = Object.entries(CONVS).filter(([, c]) => c.project === p);
+      return `<div class="watch-group"><span class="pd ${list[0][1].color}"></span>${p} (${list.length})</div>` +
+        list.map(([cid, c]) => {
+          const isWait = waitingCount > 0 && cid === LIVE_CARD.conv;
+          const isFiltered = state.convFilter === cid;
+          return `<div class="watch-row${isFiltered ? ' active-filter' : ''}">
+            <span class="w-name" title="${esc(c.name)}">${esc(c.name)}</span>
+            <span class="w-acct">${c.account}</span>
+            <span class="w-state${isWait ? ' wait' : ''}">${isWait ? '等你 · 有事要你定' : c.status}</span>
+            ${state.mode === 'new' ? `<button class="w-btn${isFiltered ? ' on' : ''}" data-filter-conv="${cid}">${isFiltered ? '看全部' : '只看它'}</button>` : ''}
+            <button class="w-btn" data-toast="已打开会话「${esc(c.name)}」">打开</button>
+          </div>`;
+        }).join('');
+    }).join('');
+  }
+
+  // ── Render NEW Design Thread ─────────────────────────
+  function renderNewThread() {
+    const out = [];
+    if (state.convFilter) {
+      const c = CONVS[state.convFilter];
+      out.push(`<div class="filter-banner"><span class="pd ${c.color}"></span>正在只看「<b>${esc(c.name)}</b>」的来往（不再被同项目其它对话干扰）<button data-clear-conv="1">恢复看全部</button></div>`);
+    }
+
+    const visible = HISTORY.filter(item => matchesFilter(item.conv));
+    for (let i = 0; i < visible.length; i++) {
+      const item = visible[i];
+
+      // 连续的「已在对话里处理」+「看过无事」自动归组折叠！
+      if (item.kind === 'resolved-elsewhere' || item.kind === 'seen') {
+        const group = [item];
+        while (visible[i + 1] && (visible[i + 1].kind === 'resolved-elsewhere' || visible[i + 1].kind === 'seen')) {
+          group.push(visible[++i]);
+        }
+        if (group.length > 1) {
+          const key = 'fold-' + group[0].id;
+          const open = state.expandedFolds.has(key);
+          const askCount = group.filter(x => x.kind === 'resolved-elsewhere').length;
+          const seenCount = group.length - askCount;
+          const summary = [
+            askCount ? `${askCount} 条提醒已在各自对话里处理` : '',
+            seenCount ? `${seenCount} 轮已读无待办` : '',
+          ].filter(Boolean).join('，');
+          out.push(`<div class="folded-strip">
+            <div class="folded-head">
+              <span class="line-dot"></span>
+              <span>期间有 ${summary}</span>
+              <button class="expand-btn" data-toggle-fold="${key}">${open ? '收起' : '展开明细'}</button>
+              <span class="time">${group[0].at} – ${group.at(-1).at}</span>
+            </div>
+            ${open ? `<div class="folded-body">${group.map(g => renderCompactResolved(g)).join('')}</div>` : ''}
+          </div>`);
+          continue;
+        }
+        out.push(renderCompactResolved(item));
+        continue;
+      }
+
+      if (item.kind === 'resolved-lead') {
+        out.push(renderCompactResolved(item));
+        continue;
+      }
+
+      if (item.kind === 'quiet-group') {
+        const key = 'fold-' + item.id;
+        const open = state.expandedFolds.has(key);
+        out.push(`<div class="folded-strip">
+          <div class="folded-head">
+            <span class="line-dot"></span>
+            <span>这期间领航自己办了 ${item.count} 件，没有要你管的</span>
+            <button class="expand-btn" data-toggle-fold="${key}">${open ? '收起' : '看是哪几件'}</button>
+            <span class="time">${item.at}</span>
+          </div>
+          ${open ? `<div class="folded-body">${item.items.map(sub => `
+            <div class="resolved-row">
+              <span class="chk">✓</span>
+              <span class="pd ${CONVS[sub.conv].color}"></span>
+              <span class="r-conv">${esc(CONVS[sub.conv].name)}</span>
+              <span class="r-sum">${esc(sub.text)}</span>
+              <span class="r-time">${sub.at}</span>
+            </div>`).join('')}</div>` : ''}
+        </div>`);
+        continue;
+      }
+
+      if (item.kind === 'user') {
+        out.push(`<div class="user-msg">
+          <div class="user-bubble">${esc(item.cleanText || item.text)}</div>
+          <div class="user-time">${item.at}</div>
+        </div>`);
+        continue;
+      }
+
+      if (item.kind === 'lead-turn') {
+        const whyOpen = state.expandedWhy.has(item.id);
+        const relayOpen = state.expandedRelay.has(item.id);
+        let attach = '';
+        if (item.relayed) {
+          attach = `<div class="action-attach">
+            <div class="action-attach-head">
+              <span class="action-tag">已转达给</span>
+              ${convPill(item.conv)}
+              ${item.replyTo ? `<span>· 回复：${esc(item.replyTo.clean)}</span>` : ''}
+            </div>
+            <div class="action-text${relayOpen ? ' expanded' : ''}">${esc(item.relayed)}</div>
+            <div class="action-foot">
+              ${item.relayed.length > 72 ? `<button class="mini-link" data-toggle-relay="${item.id}">${relayOpen ? '收起全文' : '展开转达原文'}</button>` : ''}
+              <button class="mini-link" data-toast="已跳转到「${esc(CONVS[item.conv].name)}」">打开对话</button>
+            </div>
+          </div>`;
+        } else if (item.started) {
+          attach = `<div class="action-attach start">
+            <div class="action-attach-head">
+              <span class="action-tag">✦ 已开新对话</span>
+              ${convPill(item.started.conv)}
+            </div>
+            <div class="action-text">${esc(item.started.said)}</div>
+            <div class="action-foot">
+              <button class="mini-link" data-toast="已打开新对话「${esc(CONVS[item.started.conv].name)}」">打开对话</button>
+              <button class="mini-link" data-toast="此演示仅展示样式（真实环境可撤回运行中的回合）">撤回</button>
+            </div>
+          </div>`;
+        }
+
+        out.push(`<div class="block-lift lead-turn">
+          <div class="flow">
+            <span class="who">领航</span><span class="arr">→</span><span class="who">你</span>
+            <span class="time">${item.at}</span>
+          </div>
+          <div class="lead-say">${formatSay(item.say, true)}</div>
+          ${attach}
+          <button class="why-btn" data-toggle-why="${item.id}">${whyOpen ? '▾' : '▸'} 怎么判断的 · ${item.steps.length} 步</button>
+          ${whyOpen ? `<div class="why-steps">${item.steps.map(s => `<div class="why-step"><span class="ic">${s.ic}</span><span>${esc(s.text)}</span><span class="ms">${s.ms}</span></div>`).join('')}</div>` : ''}
+        </div>`);
+      }
+    }
+
+    // 模拟实时态：待确认卡片 + 等待 A 排队状态
+    if (state.liveDemo) {
+      if (!state.liveResolved) {
+        out.push(`<div class="pending-card">
+          <div class="pending-head">
+            <span class="badge-wait">⚑ 待你确认</span>
+            ${convPill(LIVE_CARD.conv)}
+            <span class="flow" style="margin-left:auto"><span class="time">${LIVE_CARD.at}</span></span>
+          </div>
+          <div class="pending-q">${esc(LIVE_CARD.asked)}</div>
+          <div class="pending-lean"><b>我的倾向</b><span>${esc(LIVE_CARD.lean)}</span></div>
+          <div class="pending-actions">
+            <button class="btn btn-primary" id="live-follow-btn">${esc(LIVE_CARD.leanAction)}</button>
+            <button class="btn btn-soft" data-open-drawer="live">看原话与详情</button>
+            <button class="btn btn-ghost" id="live-mine-btn">我去看</button>
+          </div>
+        </div>`);
+      } else {
+        out.push(`<button class="resolved-row" data-open-drawer="live">
+          <span class="chk">✓</span>
+          <span class="pd ${CONVS[LIVE_CARD.conv].color}"></span>
+          <span class="r-conv">${esc(CONVS[LIVE_CARD.conv].name)}</span>
+          <span class="r-sum">${esc(LIVE_CARD.asked)}</span>
+          <span class="r-how">${esc(state.liveResolved)}</span>
+          <span class="r-time">${LIVE_CARD.at}</span>
+        </button>`);
+      }
+
+      out.push(`<div class="user-msg">
+        <div class="user-bubble">顺便看看复审那边跑得怎么样了？</div>
+        <div class="user-time">11:20</div>
+      </div>`);
+
+      const qText = state.queuedUsers === 1 ? '（你的话排在下一条）' : `（你的 ${state.queuedUsers} 条话排在后面）`;
+      out.push(`<div class="running-status">
+        <span class="orb"></span>
+        <span>领航在项目里查：<code>npm test</code>…<span class="queue-tag">${qText}</span></span>
+      </div>`);
+    }
+
+    return out.join('');
+  }
+
+  function renderCompactResolved(item) {
+    const c = CONVS[item.conv];
+    if (item.kind === 'seen') {
+      return `<div class="resolved-row">
+        <span class="chk">·</span>
+        <span class="pd ${c.color}"></span>
+        <span class="r-conv">${esc(c.name)}</span>
+        <span class="r-sum">${esc(item.text)}</span>
+        <span class="r-time">${item.at}</span>
+      </div>`;
+    }
+    return `<button class="resolved-row" data-open-drawer="${item.id}">
+      <span class="chk">✓</span>
+      <span class="pd ${c.color}"></span>
+      <span class="r-conv">${esc(c.name)}</span>
+      <span class="r-sum">${esc(item.cleanAsked)}</span>
+      <span class="r-how">${esc(item.how)}</span>
+      <span class="r-time">${item.at}</span>
+    </button>`;
+  }
+
+  // ── Render OLD Design Thread (Faithful to Screenshot) ─
+  function renderOldThread() {
+    const out = [];
+    const visible = HISTORY.filter(item => matchesFilter(item.conv));
+    for (const item of visible) {
+      const c = CONVS[item.conv];
+      if (item.kind === 'resolved-elsewhere' || item.kind === 'resolved-lead') {
+        out.push(`<div class="old-card-wrap">
+          <div class="flow">${convPill(item.conv)}<span class="arr">→</span><span class="who">领航</span><span style="margin-left:4px">${item.at}</span></div>
+          <div class="old-say">停下来等你：${esc(item.rawAsked)}</div>
+          <button class="old-bar" data-open-drawer="${item.id}">
+            <span class="ic">✓</span>
+            <span class="meta"><b><span class="pd ${c.color}"></span>${esc(c.name)}</b><span>${esc(item.how)}</span></span>
+            <span>›</span>
+          </button>
+        </div>`);
+      } else if (item.kind === 'seen') {
+        out.push(`<div class="old-card-wrap">
+          <div class="flow">${convPill(item.conv)}<span class="arr">→</span><span class="who">领航</span><span style="margin-left:4px">${item.at} ${esc(item.text)}</span></div>
+          <span class="mini-link">› 怎么判断的</span>
+        </div>`);
+      } else if (item.kind === 'user') {
+        out.push(`<div class="user-msg">
+          <div class="user-bubble">${esc(item.text)}</div>
+          <div class="user-time">${item.at}</div>
+        </div>`);
+      } else if (item.kind === 'quiet-group') {
+        out.push(`<div class="lead-turn">
+          <div class="flow"><span class="who">领航</span><span class="arr">→</span><span class="who">你</span><span style="margin-left:4px">${item.at}</span></div>
+          <div style="font-size:13.5px;color:var(--text-2)">这期间我自己办了 ${item.count} 件，没有要你管的。 <span style="color:var(--text-3)">看是哪几件</span></div>
+        </div>`);
+      } else if (item.kind === 'lead-turn') {
+        if (item.relayed) {
+          out.push(`<div class="lead-turn">
+            <div class="flow"><span class="who">领航</span><span class="arr">→</span>${convPill(item.conv)}<span style="margin-left:4px">${item.at}</span></div>
+            <div class="old-relayed">${esc(item.relayed)}</div>
+            ${item.replyTo ? `<div class="old-reply-to">回复 · ${esc(c.name)}：${esc(item.replyTo.raw)}</div>` : ''}
+          </div>`);
+        }
+        if (item.started) {
+          out.push(`<div class="old-receipt">
+            <div style="font-size:12.5px;color:var(--text-2)"><b>已开新对话</b> <span style="color:var(--text-3)">${item.at}</span></div>
+            <div>${convPill(item.started.conv)}</div>
+            <div class="mini-link">› 怎么判断的</div>
+            <div style="color:var(--text-2)">交代的事：${esc(item.started.said)}</div>
+            <div style="display:flex;gap:10px;font-size:12px;color:var(--text-3)"><span>打开对话</span><span>撤回</span></div>
+          </div>`);
+        }
+        out.push(`<div class="lead-turn">
+          <div class="flow"><span class="who">领航</span><span class="arr">→</span><span class="who">你</span></div>
+          <span class="mini-link">› 怎么判断的</span>
+          <div class="lead-say">${formatSay(item.oldSay || item.say, false)}</div>
+          <div class="old-time-bottom">${item.at}</div>
+        </div>`);
+      }
+    }
+    if (state.liveDemo) {
+      out.push(`<div class="running-status"><span class="orb"></span><span>领航在项目里查：<code>npm test</code>…</span></div>`);
+    }
+    return out.join('');
+  }
+
+  // ── Render Composer Hint & Stats ─────────────────────
+  function renderComposer() {
+    const input = $('input');
+    const hint = $('composer-hint');
+    const btn = $('send-btn');
+    const hasText = input.value.trim().length > 0;
+    if (state.liveDemo && !hasText) {
+      btn.classList.add('stop');
+      btn.textContent = '■';
+      btn.title = '停止当前轮（Esc）';
+      if (state.mode === 'new') {
+        hint.textContent = '领航正在处理，下一条就回你 · Esc 停止当前轮';
+        hint.classList.add('priority');
+      } else {
+        hint.textContent = '领航正在处理 · Esc 停止，也可以继续输入';
+        hint.classList.remove('priority');
+      }
+    } else {
+      btn.classList.remove('stop');
+      btn.textContent = '↑';
+      btn.title = '发送';
+      hint.textContent = state.liveDemo ? '发送会排在这一轮之后' : 'Enter 发送';
+      hint.classList.remove('priority');
+    }
+  }
+
+  function renderDrawer() {
+    const mask = $('drawer-mask');
+    const drawer = $('drawer');
+    if (!state.drawerItem) {
+      mask.hidden = true;
+      drawer.hidden = true;
+      return;
+    }
+    const isLive = state.drawerItem === 'live';
+    const item = isLive ? LIVE_CARD : HISTORY.find(x => x.id === state.drawerItem);
+    if (!item) { mask.hidden = true; drawer.hidden = true; return; }
+    const c = CONVS[item.conv];
+    const resolvedText = isLive ? state.liveResolved : item.how;
+
+    drawer.innerHTML = `
+      <div class="drawer-h">
+        <div class="drawer-h-top">
+          <span class="${resolvedText ? 'lead-pill' : 'badge-wait'}">${resolvedText ? '已处理' : '⚑ 待你确认'}</span>
+          ${convPill(item.conv)}
+          <button class="drawer-close" id="drawer-close" title="关闭">✕</button>
+        </div>
+        <div style="font-size:15px;font-weight:600;line-height:1.5">${esc(isLive ? item.asked : item.cleanAsked)}</div>
+      </div>
+      <div class="drawer-b">
+        ${isLive ? `<div class="drawer-sec"><h4>为什么问你</h4><p>${esc(item.why)}</p></div>
+          <div class="drawer-sec"><h4>我的倾向</h4><p>${esc(item.lean)}</p></div>` : ''}
+        <div class="drawer-sec">
+          <h4>它的原话</h4>
+          <div class="drawer-quote">${esc(item.quote || '（无引用）')}</div>
+        </div>
+      </div>
+      <div class="drawer-f">
+        ${resolvedText
+          ? `<span>✓ ${esc(resolvedText)}</span>`
+          : `<button class="btn btn-primary" id="drawer-follow">${esc(item.leanAction)}</button>
+             <button class="btn btn-ghost" id="drawer-mine">我去看</button>`}
+      </div>`;
+    mask.hidden = false;
+    drawer.hidden = false;
+  }
+
+  function render() {
+    document.body.classList.toggle('dark', state.dark);
+    $('mode-new').classList.toggle('on', state.mode === 'new');
+    $('mode-old').classList.toggle('on', state.mode === 'old');
+    $('toggle-live').classList.toggle('on', state.liveDemo);
+    $('toggle-theme').textContent = state.dark ? '切换浅色' : '切换深色';
+
+    renderWatch();
+    $('thread').innerHTML = state.mode === 'new' ? renderNewThread() : renderOldThread();
+    renderComposer();
+    renderDrawer();
+
+    // Update live height comparison stat
+    requestAnimationFrame(() => {
+      const h = $('thread').scrollHeight;
+      $('proto-stat').innerHTML = state.mode === 'new'
+        ? `当前流高度 <b>${h}px</b>（已消除源码泄漏 + 折叠连续已处理 + 成组去重）`
+        : `现状流高度 ${h}px（对比切换到「新版设计」看压缩效果）`;
+    });
+  }
+
+  // ── Events ───────────────────────────────────────────
+  $('mode-new').addEventListener('click', () => { state.mode = 'new'; render(); });
+  $('mode-old').addEventListener('click', () => { state.mode = 'old'; state.convFilter = ''; render(); });
+  $('toggle-live').addEventListener('click', () => {
+    state.liveDemo = !state.liveDemo;
+    if (state.liveDemo) state.liveResolved = null;
+    render();
+    if (state.liveDemo) $('transcript').scrollTop = $('transcript').scrollHeight;
+  });
+  $('toggle-theme').addEventListener('click', () => { state.dark = !state.dark; render(); });
+  $('watch-toggle').addEventListener('click', () => { state.watchOpen = !state.watchOpen; renderWatch(); });
+  $('input').addEventListener('input', renderComposer);
+
+  $('send-btn').addEventListener('click', () => {
+    const input = $('input');
+    if (state.liveDemo && !input.value.trim()) {
+      showToast('已停止当前后台轮，立刻切到你的消息！');
+      return;
+    }
+    if (!input.value.trim()) return;
+    showToast('原型演示：已发送「' + input.value.trim().slice(0, 20) + '」');
+    input.value = '';
+    renderComposer();
+  });
+
+  document.addEventListener('click', e => {
+    const t = e.target.closest('[data-proj], [data-filter-conv], [data-clear-conv], [data-toggle-fold], [data-toggle-why], [data-toggle-relay], [data-open-drawer], [data-toast], #live-follow-btn, #live-mine-btn, #drawer-close, #drawer-mask, #drawer-follow, #drawer-mine');
+    if (!t) return;
+    if (t.dataset.proj !== undefined) {
+      state.projectFilter = t.dataset.proj;
+      state.convFilter = '';
+      render();
+    } else if (t.dataset.filterConv) {
+      if (state.mode !== 'new') { showToast('切换到「新版设计」可体验按单对话筛选'); return; }
+      const cid = t.dataset.filterConv;
+      state.convFilter = state.convFilter === cid ? '' : cid;
+      render();
+    } else if (t.dataset.clearConv) {
+      state.convFilter = '';
+      render();
+    } else if (t.dataset.toggleFold) {
+      const k = t.dataset.toggleFold;
+      state.expandedFolds.has(k) ? state.expandedFolds.delete(k) : state.expandedFolds.add(k);
+      render();
+    } else if (t.dataset.toggleWhy) {
+      const k = t.dataset.toggleWhy;
+      state.expandedWhy.has(k) ? state.expandedWhy.delete(k) : state.expandedWhy.add(k);
+      render();
+    } else if (t.dataset.toggleRelay) {
+      const k = t.dataset.toggleRelay;
+      state.expandedRelay.has(k) ? state.expandedRelay.delete(k) : state.expandedRelay.add(k);
+      render();
+    } else if (t.dataset.openDrawer) {
+      state.drawerItem = t.dataset.openDrawer;
+      renderDrawer();
+    } else if (t.dataset.toast) {
+      showToast(t.dataset.toast);
+    } else if (t.id === 'live-follow-btn' || t.id === 'drawer-follow') {
+      state.liveResolved = '已按建议转达：先保留工作目录和分支';
+      state.drawerItem = null;
+      render();
+      showToast('已直接按建议执行，无需二次确认');
+    } else if (t.id === 'live-mine-btn' || t.id === 'drawer-mine') {
+      state.liveResolved = '我去看';
+      state.drawerItem = null;
+      render();
+    } else if (t.id === 'drawer-close' || t.id === 'drawer-mask') {
+      state.drawerItem = null;
+      renderDrawer();
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

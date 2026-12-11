@@ -1,0 +1,52 @@
+/* 原型（用完即删）：质量可证明 */
+.qp-tag { flex: none; font-size: 10.5px; line-height: 1; padding: 3px 6px; border-radius: 999px; white-space: nowrap; margin-left: 6px; }
+.qp-tag.pass { color: var(--green); background: var(--green-soft); }
+.qp-tag.fail { color: var(--red); background: var(--red-soft); }
+.qp-tag.none { color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); }
+.qp-criterion { display: flex; flex-direction: column; gap: 6px; }
+.qp-criterion-head { display: flex; align-items: flex-start; gap: 6px; width: 100%; padding: 5px 6px; margin: 0 -6px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.qp-criterion-head:hover:not(:disabled) { background: var(--fill); }
+.qp-criterion-head:disabled { cursor: default; }
+.qp-text { flex: 1; min-width: 0; }
+.qp-text code, .qp-cmd code { font-family: var(--mono); font-size: 11.5px; }
+.qp-evidence { display: flex; flex-direction: column; gap: 5px; padding: 8px 10px; border-radius: 10px; background: var(--fill); font-size: 12px; }
+.qp-evidence p { margin: 0; color: var(--text-2); }
+.qp-evidence .qp-claim { color: var(--red); }
+.qp-evidence pre { margin: 0; font: 11.5px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; color: var(--text-2); max-height: 150px; overflow: auto; }
+.qp-cmd { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.qp-cmd span { color: var(--text-3); font-size: 11.5px; }
+.qp-verdict { display: flex; flex-direction: column; gap: 3px; padding: 9px 11px; border-radius: 10px; border-left: 3px solid var(--line); background: var(--fill); font-size: 12.5px; }
+.qp-verdict p { margin: 0; color: var(--text-2); }
+.qp-verdict.ok { border-left-color: var(--green); }
+.qp-verdict.look { border-left-color: var(--amber); }
+.qp-verdict.stop { border-left-color: var(--red); }
+.qp-verdict.big strong { font-size: 15px; }
+.qp-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; text-align: center; }
+.qp-stat { display: flex; flex-direction: column; gap: 2px; padding: 8px 2px; border-radius: 10px; background: var(--fill); }
+.qp-stat b { font-size: 17px; }
+.qp-stat span { font-size: 10.5px; color: var(--text-3); }
+.qp-stat.pass b { color: var(--green); } .qp-stat.fail b { color: var(--red); } .qp-stat.none b { color: var(--amber); }
+.qp-by { align-self: flex-start; font-size: 11.5px; color: var(--text-3); margin-bottom: 2px; }
+dialog.sheet.qp-sheet { width: min(1120px, 94vw); max-width: none; }
+.qp-sheet-body { display: grid; grid-template-columns: 340px 1fr; gap: 18px; align-items: start; }
+.qp-sheet-body.only-diff { grid-template-columns: 1fr; }
+.qp-left { display: flex; flex-direction: column; gap: 10px; position: sticky; top: 0; }
+.qp-left .job-label { font-size: 12px; color: var(--text-3); margin-top: 4px; }
+.qp-diff { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.qp-diff section { display: flex; flex-direction: column; gap: 8px; }
+.qp-diff .diff { max-height: none; }
+.qp-file { display: flex; align-items: center; gap: 8px; font: 12px var(--mono); }
+.qp-file .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qp-file .add { color: var(--green); } .qp-file .del { color: var(--red); }
+.qp-hunk { color: var(--text-3); background: var(--fill); }
+.qp-nums { grid-template-columns: repeat(2, 1fr) !important; }
+.qp-ledger-note { margin: 6px 0 0; font-size: 12px; color: var(--text-3); }
+/* 切换条：故意和 App 的样子不一样 */
+.qp-bar { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 2147483000; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px;
+  background: #111; color: #fff; font: 12px/1 system-ui, sans-serif; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); white-space: nowrap; }
+.qp-bar button { border: 0; border-radius: 999px; padding: 6px 10px; background: #2a2a2a; color: #ddd; font: inherit; cursor: pointer; }
+.qp-bar button.on { background: #fff; color: #111; }
+.qp-bar b { padding: 0 4px; min-width: 118px; text-align: center; }
+.qp-bar-label { color: #888; padding: 0 2px 0 4px; }
+.qp-bar-sep { width: 1px; height: 16px; background: #444; margin: 0 4px; }
+.turn:has(> .qp-sys) > .turn-actions { display: none; }

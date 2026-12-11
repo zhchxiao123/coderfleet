@@ -1,0 +1,21 @@
+init 200 {"created":["/tmp/coderfleet-node-test-y12CFp/workspace/Dockerfile","/tmp/coderfleet-node-test-y12CFp/workspace/entrypoi
+config.conf CONTAINER_TIMEZONE line: "CONTAINER_TIMEZONE="
+backend process TZ env: America/New_York | GET time-zone: {"zone":"America/New_York","system":"America/New_York","chosen":""}
+App sees zone: {"zone":"America/New_York","system":"America/New_York","chosen":""} | this computer (page): Asia/Tokyo
+settings zone button: 跟随后端电脑（America/New_York） · UTC-5
+settings card text: 时区是整个工作区的：App、手机、命令行显示的时间，定时什么时候跑，容器里的时间，都按它。
+高级 still has 容器时区 field: 0
+picker first rows: 跟随后端电脑 | America/New_York · UTC-5 | Africa/Abidjan | UTC+0 | Africa/Accra | UTC+0
+projects: web:running
+toast: 时间都按 Asia/Shanghai 算；运行中的容器重启后才换成它
+config.conf now: "CONTAINER_TIMEZONE=Asia/Shanghai"
+settings zone button: Asia/Shanghai · UTC+8
+schedules header: 到点自己开一个新对话去做，时间按 Asia/Shanghai（在「通用 → 显示」里改）。每次运行都在左边的对话列表里。
+schedule row when: 每天 09:00 / 下次 明天 09:00
+nextAt from backend: 2026-12-05T01:00:00.000Z
+projects now: web:exited
+toast (no running container): 时间都按 America/New_York 算
+config.conf now: "CONTAINER_TIMEZONE="
+settings zone button: 跟随后端电脑（America/New_York） · UTC-5
+schedules header: 到点自己开一个新对话去做，时间按 America/New_York（在「通用 → 显示」里改）。每次运行都在左边的对话列表里。
+schedule row when: 每天 09:00 / 下次 明天 09:00

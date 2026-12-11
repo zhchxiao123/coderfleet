@@ -1,0 +1,67 @@
+/* 原型新增的样式；其余全部是 node-app/ui/theme.css 原样。.v2 = 改后那一版，现状不受影响。 */
+.proto-switch { position: fixed; right: 14px; bottom: 14px; z-index: 9999; display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 999px; background: #1f2328; color: #fff; font-size: 12px; box-shadow: 0 6px 20px rgba(0, 0, 0, .25); }
+.proto-switch span { padding: 0 6px 0 10px; opacity: .6; }
+.proto-switch button { border: 0; border-radius: 999px; padding: 5px 12px; background: none; color: #fff; font-size: 12px; cursor: pointer; }
+.proto-switch button.on { background: #fff; color: #1f2328; font-weight: 600; }
+
+/* 顶栏「在跟」不折成竖排。 */
+.v2 .lead-switch { white-space: nowrap; flex: none; }
+
+/* 1. 已定的一行：平的，不描边不垫底；问的让位，定的留住。 */
+.v2 .lead-resolved-row { background: none; box-shadow: none; padding: 5px 10px; border-radius: 9px; font-size: 13px; }
+.v2 .lead-resolved-row:hover { background: var(--fill); box-shadow: none; }
+.v2 .lead-resolved-row .r-conv { font-weight: 560; flex: 0 0 auto; max-width: 32%; }
+.v2 .lead-resolved-row .r-sum { flex: 0 0 auto; max-width: 40%; color: var(--text-3); }
+.v2 .lead-resolved-row .r-how { flex: 0 1 auto; min-width: 120px; max-width: none; padding: 0; background: none; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); overflow: hidden; }
+.v2 .lead-resolved-row .r-how i { flex: none; font-style: normal; font-size: 11.5px; line-height: 18px; padding: 0 6px; border-radius: 5px; background: var(--fill); color: var(--text-2); }
+.v2 .lead-resolved-row .r-how b { min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2 .lead-resolved-row .lead-time { margin-left: auto; padding-left: 8px; }
+
+/* 2. 领航自己办的、看过没事的：单条也是一行；点开才有文件和怎么判断的。 */
+.v2 .lead-folded-head { padding: 5px 10px; font-size: 13px; }
+.v2 .lead-folded-head .line-dot { width: 8px; height: 8px; border-radius: 3px; }
+.v2 .lead-folded-head .q-conv { flex: 0 0 auto; max-width: 32%; font-weight: 560; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2 .lead-folded-head .lead-folded-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2 .lead-folded-head .q-files { display: inline-flex; align-items: center; gap: 3px; flex: none; color: var(--text-3); font-size: 11.5px; }
+.v2 .lead-folded-head .chev { flex: none; color: var(--text-3); font-size: 12px; transition: transform .15s; }
+.v2 .lead-folded-head[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.v2 .lead-folded-body { margin-left: 13px; padding: 2px 0 4px 12px; gap: 4px; }
+.v2 .lead-folded.one .lead-folded-body { gap: 6px; padding-left: 14px; }
+.v2 .lead-folded-body .lead-files .send-card { margin: 2px 0; }
+.v2 .lead-quiet-own { display: grid; gap: 4px; justify-items: start; }
+.v2 .lead-quiet-own small { color: var(--text-3); font-size: 11.5px; }
+.v2 .lead-quiet-own .thumb { width: 96px; height: 64px; }
+
+/* 3. 已派出 / 已开新对话：一行，任务名点开任务，撤回放最后。 */
+.v2 .lead-attach.start { padding: 7px 12px; }
+.v2 .lead-start-line { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+.v2 .lead-start-title { flex: 0 1 auto; min-width: 0; border: 0; padding: 0; background: none; font: inherit; font-weight: 600; color: var(--text); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.v2 .lead-start-title:hover { color: var(--accent); }
+.v2 .lead-start-chip { flex: none; font-size: 11.5px; line-height: 18px; padding: 0 7px; border-radius: 999px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); color: var(--text-2); }
+.v2 .lead-start-acts { margin-left: auto; padding-left: 8px; display: inline-flex; align-items: center; gap: 12px; flex: none; }
+.v2 .lead-start-acts .lead-link { margin-left: 0; }
+.v2 .lead-start-acts .lead-link.undo { padding-left: 12px; border-left: 1px solid var(--line-strong); }
+.v2 .lead-start-acts .lead-link.undo:hover { color: var(--red); }
+.v2 .lead-start-line .lead-ref { min-width: 0; }
+.v2 .lead-start-line .lead-ref .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 4. 怎么判断的：不描边。 */
+.v2 .lead-why-toggle { border: 0; padding: 1px 2px; }
+
+/* 5. 连着的单行记录挨近一些，读起来是一段流水；和领航说的话之间仍是原来的间距。 */
+.v2 .lead-chat .transcript-inner > :is(.lead-resolved-row, .lead-resolved-wrap, .lead-folded) + :is(.lead-resolved-row, .lead-resolved-wrap, .lead-folded) { margin-top: -14px; }
+
+/* 6. 单行记录的色点、时间和领航说的话同一条左边 / 右边：行往两侧各伸出 10px，悬停的底色伸在外面。 */
+.v2 .lead-chat .transcript-inner > :is(.lead-resolved-row, .lead-resolved-wrap, .lead-folded) { margin-left: -10px; margin-right: -10px; }
+.v2 .lead-chat .transcript-inner > .lead-resolved-row { width: auto; }
+.v2 .lead-folded.one > .lead-folded-body { margin-right: 10px; }
+
+/* 7. 交回来的文件：跟在那一行下面的小条，点开是预览；你自己贴的图只在点开和抽屉里，小缩略图。 */
+.v2 .lead-sent-files { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 10px 3px 26px; }
+.v2 .lead-sent-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 280px; border: 0; padding: 2px 9px 2px 7px; border-radius: 7px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); color: var(--text-2); font-size: 12.5px; line-height: 18px; cursor: pointer; }
+.v2 .lead-sent-chip:hover { box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text); }
+.v2 .lead-sent-chip svg { flex: none; color: var(--text-3); }
+.v2 .lead-sent-chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2 .lead-resolved-wrap { gap: 2px; }
+.v2 .lead-folded.one { gap: 2px; }
+.v2 .lead-files-both { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }

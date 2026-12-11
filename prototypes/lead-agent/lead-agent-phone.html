@@ -1,0 +1,858 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CoderFleet · 领航个人工作代理原型（手机）</title>
+<style>/* 手机端原型：照着 mobile/lib/src/ui/lead_screen.dart 的版式和配色（theme.dart 的 Palette）画的，不是 Flutter 本身。 */
+:root { --canvas: #F2F3F6; --surface: #fff; --fill: rgba(38,49,72,.055); --line: rgba(38,49,72,.09); --text: #151A24; --text2: #4A5263; --text3: #8A91A0;
+  --ink: #151A24; --inkText: #fff; --accent: #4A63E7; --green: #1F9D55; --red: #D64545; --amber: #C97A0A; --sheet: #fff; --bubble: #E4E8F3; }
+:root.dark { --canvas: #111318; --surface: #1B1E25; --fill: rgba(220,228,245,.07); --line: rgba(220,228,245,.12); --text: #E8EBF2; --text2: #B4BAC6; --text3: #7D8596;
+  --ink: #E8EBF2; --inkText: #111318; --accent: #8197FF; --green: #4CC38A; --red: #F07070; --amber: #E6A23C; --sheet: #1B1E25; --bubble: #2A3142; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; margin: 0; }
+body { background: #e9ebf0; font: 14px/1.5 -apple-system, "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", sans-serif; color: #24262c; }
+:root.dark body { background: #08090c; }
+button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; text-align: left; }
+
+.stage { height: calc(100% - 46px); display: flex; gap: 36px; align-items: center; justify-content: center; padding: 14px 16px; }
+.col { display: flex; flex-direction: column; gap: 8px; align-items: center; height: 100%; min-height: 0; }
+.col > small { color: #6b6f7a; font-size: 12.5px; flex: none; }
+:root.dark .col > small { color: #8a8f9c; }
+.phone { position: relative; width: 390px; flex: 1; min-height: 0; max-height: 844px; background: var(--canvas); color: var(--text); border-radius: 30px; overflow: hidden;
+  box-shadow: 0 0 0 9px #1b1c20, 0 14px 34px rgba(0,0,0,.28); display: flex; flex-direction: column; }
+.status { height: 34px; flex: none; display: flex; align-items: flex-end; justify-content: space-between; padding: 0 26px 3px; font-size: 13px; font-weight: 600; }
+.home { height: 22px; flex: none; display: flex; align-items: center; justify-content: center; }
+.home i { width: 128px; height: 4.5px; border-radius: 3px; background: var(--text); opacity: .85; }
+/* 真手机上打开：不要外框，整屏就是 App。 */
+@media (max-width: 560px) {
+  .stage { padding: 0; gap: 0; }
+  .col { width: 100%; } .col > small, .col.second, .status, .home { display: none; }
+  .phone { width: 100%; max-height: none; border-radius: 0; box-shadow: none; }
+}
+
+.appbar { flex: none; min-height: 50px; display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 4px; }
+.appbar .back { width: 34px; height: 40px; font-size: 24px; color: var(--text2); text-align: center; flex: none; }
+.appbar .titles { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.appbar .titles b { font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.appbar .titles span { font-size: 12px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pill { flex: none; padding: 5px 10px; border-radius: 14px; font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+.pill.wait { color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); }
+.pill.wait.zero { color: var(--text3); background: none; font-weight: 400; }
+.pill.on { color: var(--green); background: color-mix(in srgb, var(--green) 12%, transparent); font-weight: 600; margin-right: 10px; display: inline-flex; align-items: center; gap: 5px; }
+.pill.follow { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); font-weight: 600; margin-right: 10px; }
+.textbtn { flex: none; padding: 6px 8px; color: var(--text2); font-size: 14px; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
+
+.watch { flex: none; margin: 4px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+.watch .head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 8px 10px 12px; }
+.watch .head b { font-size: 14px; font-weight: 600; flex: none; }
+.watch .head span { flex: 1; min-width: 0; color: var(--text3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.watch .head i { font-style: normal; color: var(--text3); width: 20px; text-align: center; }
+.watch .rows { max-height: 30vh; overflow-y: auto; padding-bottom: 8px; }
+.watch .group { display: flex; align-items: center; gap: 6px; padding: 6px 12px 2px; font-size: 12.5px; font-weight: 600; color: var(--text2); }
+.watch .group small { font-weight: 400; color: var(--text3); font-size: 12px; }
+.wrow { display: flex; align-items: flex-start; gap: 6px; padding: 6px 12px; width: 100%; }
+.wrow .mark { width: 14px; height: 28px; display: flex; align-items: center; justify-content: center; flex: none; }
+.wrow .mark i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+.wrow .mark i.spin { width: 10px; height: 10px; background: none; border: 1.4px solid var(--c); border-right-color: transparent; animation: spin 1s linear infinite; }
+.wrow .mark i.hollow { background: none; box-shadow: inset 0 0 0 1.5px var(--c); }
+@keyframes spin { to { transform: rotate(360deg); } }
+.wrow .main { flex: 1; min-width: 0; padding-top: 4px; }
+.wrow .main b { display: block; font-weight: 400; font-size: 14px; line-height: 20px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.wrow .main span { display: block; margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wrow .main span em { font-style: normal; color: var(--c); }
+.wrow .side { height: 28px; display: flex; align-items: center; flex: none; font-size: 12.5px; font-weight: 500; color: var(--c); }
+.rowbtn { margin-left: 6px; padding: 3px 9px; border-radius: 14px; border: 1px solid var(--line); font-size: 12.5px; color: var(--text2); white-space: nowrap; font-weight: 400; }
+.rowbtn.go { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+.watch .rest { padding: 6px 12px 0; font-size: 12px; color: var(--text3); }
+
+.ledgerline { flex: none; padding: 8px 16px 6px; }
+.ledgerline button { padding: 5px 10px; border-radius: 14px; font-size: 12.5px; font-weight: 600; color: var(--green); background: color-mix(in srgb, var(--green) 12%, transparent); }
+
+.thread { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 16px; display: flex; flex-direction: column; }
+.thread > .pad { flex: 1; }
+.time { font-size: 11.5px; color: var(--text3); white-space: nowrap; flex: none; font-variant-numeric: tabular-nums; }
+.fold { display: flex; align-items: flex-start; width: 100%; padding: 6px 0; font-size: 13px; line-height: 1.45; color: var(--text3); }
+.fold .chev { width: 14px; flex: none; margin-left: -3px; margin-right: 3px; font-size: 13px; }
+.fold span { flex: 1; min-width: 0; }
+.fold span b { color: var(--text2); font-weight: 600; }
+.fold .time { flex: none; margin: 2px 0 0 8px; }
+.under { margin: 0 0 4px 3px; padding-left: 10px; border-left: 1.5px solid var(--line); }
+.line { display: block; width: 100%; padding: 6px 0; }
+.line .top { display: flex; align-items: center; gap: 6px; }
+.line .top b { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.line.quiet .top b { color: var(--text2); }
+.line p { margin: 1px 0 0 14px; font-size: 13px; line-height: 1.45; color: var(--text3); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.line.resolved p { -webkit-line-clamp: 1; }
+.line .how { margin: 3px 0 0 14px; display: flex; align-items: flex-start; gap: 6px; }
+.line .how i { font-style: normal; padding: 1px 6px; border-radius: 5px; background: var(--fill); color: var(--text2); font-size: 11.5px; flex: none; }
+.line .how span { font-size: 13.5px; font-weight: 500; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.flow { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text3); min-width: 0; }
+.flow b { font-weight: 600; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.did { padding: 4px 0; }
+.did p { margin: 0; font-size: 13px; line-height: 1.45; color: var(--text3); }
+.did.undone p { text-decoration: line-through; }
+.links { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; margin-top: 1px; }
+.links button { padding: 3px 8px; font-size: 12.5px; color: var(--text3); }
+.links button.red { color: var(--red); }
+.grounds { margin: 2px 0 4px 3px; padding-left: 10px; border-left: 1.5px solid var(--line); font-size: 12.5px; color: var(--text3); }
+.askline { padding: 4px 0; }
+.askline .words { margin: 2px 0 0; font-size: 14.5px; line-height: 1.5; }
+.askline .why { margin: 2px 0 0; font-size: 13px; line-height: 1.45; color: var(--amber); }
+.askbar { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 8px; padding: 8px 10px; border-radius: 12px; background: var(--surface); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.askbar .ico { width: 30px; height: 30px; border-radius: 8px; flex: none; display: flex; align-items: center; justify-content: center; font-size: 15px; color: var(--amber); background: color-mix(in srgb, var(--amber) 13%, transparent); }
+.askbar .mid { flex: 1; min-width: 0; }
+.askbar .mid b { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; }
+.askbar .mid b span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.askbar .mid small { display: block; font-size: 12px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.askbar > i { font-style: normal; color: var(--text3); }
+.me { align-self: flex-end; max-width: 86%; margin: 6px 0 2px; display: flex; flex-direction: column; align-items: flex-end; }
+.me .by { font-size: 11.5px; color: var(--text3); margin-bottom: 2px; }
+.me .bubble { background: var(--bubble); padding: 8px 12px; border-radius: 16px 16px 4px 16px; font-size: 14.5px; line-height: 1.5; }
+.leadsay { padding: 4px 0; }
+.leadsay p { margin: 2px 0; font-size: 14.5px; line-height: 1.5; }
+.note { align-self: center; text-align: center; padding: 6px 10px; font-size: 12px; color: var(--text3); }
+.ai { padding: 6px 0 2px; font-size: 14.5px; line-height: 1.55; }
+
+.composer { flex: none; padding: 4px 12px 6px; }
+.hints { display: flex; gap: 8px; padding: 0 2px 8px; overflow-x: auto; }
+.hints button { flex: none; padding: 5px 12px; border-radius: 16px; border: 1px solid var(--line); font-size: 13px; color: var(--text2); }
+.replyto { display: flex; align-items: center; gap: 6px; padding: 6px 10px 2px 14px; font-size: 13px; color: var(--amber); }
+.replyto span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.box { display: flex; align-items: center; gap: 4px; background: var(--surface); border-radius: 22px; padding: 5px 6px 5px 8px; box-shadow: 0 1px 3px rgba(0,0,0,.14); }
+.box.replying { box-shadow: 0 0 0 1.5px var(--amber); flex-wrap: wrap; }
+.box .clip { width: 32px; height: 36px; text-align: center; color: var(--text2); font-size: 17px; flex: none; }
+.box input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; font-size: 15px; padding: 6px 2px; }
+.box input::placeholder { color: var(--text3); }
+.box .send { width: 36px; height: 36px; border-radius: 18px; background: var(--fill); color: var(--text3); text-align: center; font-size: 17px; flex: none; }
+.box .send.can { background: var(--ink); color: var(--inkText); }
+.box .send.reply { width: auto; padding: 0 14px; font-size: 14px; font-weight: 600; }
+.box .send.reply.can { background: var(--amber); color: #111; }
+.hold { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 9px 10px 9px 12px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 9%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent); }
+.hold .what { flex: 1; min-width: 0; }
+.hold .what small { display: block; color: var(--accent); font-size: 12px; }
+.hold .what span { display: block; font-size: 14.5px; }
+.hold .what em { display: block; font-style: normal; font-size: 12px; color: var(--text3); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.hold .btns { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.left { font-variant-numeric: tabular-nums; font-weight: 700; font-style: normal; }
+
+.mask { position: absolute; inset: 0; background: rgba(0,0,0,.42); z-index: 5; }
+.sheet { position: absolute; left: 0; right: 0; bottom: 0; max-height: 86%; z-index: 6; background: var(--sheet); border-radius: 22px 22px 0 0; display: flex; flex-direction: column; box-shadow: 0 -6px 24px rgba(0,0,0,.25); }
+.sheet .grab { flex: none; height: 22px; display: flex; align-items: center; justify-content: center; width: 100%; }
+.sheet .grab i { width: 34px; height: 4px; border-radius: 2px; background: var(--text3); opacity: .5; }
+.sheet .body { overflow-y: auto; padding: 0 12px 20px; }
+.sheet h3 { margin: 0; padding: 0 4px 8px; font-size: 15px; font-weight: 600; }
+.sheet h4 { margin: 0; padding: 16px 4px 4px; font-size: 12px; font-weight: 600; color: var(--text3); }
+.prow { display: flex; align-items: center; gap: 8px; width: 100%; margin: 6px 0; padding: 11px 12px; border-radius: 12px; background: var(--fill); font-size: 13.5px; color: var(--text2); }
+.prow span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prow span b { color: var(--text); font-weight: 600; }
+.prow em { font-style: normal; font-size: 12px; color: var(--amber); flex: none; }
+.card { margin: 6px 0; border: 1px solid var(--line); border-radius: 16px; padding: 12px; background: var(--surface); }
+.card .ctop { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.card .ctop .ico { width: 28px; height: 28px; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: var(--amber); background: color-mix(in srgb, var(--amber) 13%, transparent); flex: none; }
+.card .ctop b { font-size: 14px; font-weight: 600; }
+.card .ctop small { color: var(--text3); font-size: 12px; }
+.card .ctop .again { margin-left: auto; padding: 1px 7px; border-radius: 6px; font-size: 11.5px; font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.card .conv { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; color: var(--accent); font-weight: 600; font-size: 14px; padding: 2px 0; }
+.card .conv span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .said { margin: 4px 0 0; font-size: 14.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.card .said.title { font-weight: 600; }
+.card .mine { margin: 4px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--text2); }
+.card .mine b { color: var(--text); font-weight: 600; }
+.tick { display: flex; align-items: flex-start; gap: 8px; width: 100%; margin-top: 8px; font-size: 13px; line-height: 1.5; color: var(--text2); }
+.tick i { font-style: normal; flex: none; width: 18px; height: 18px; margin-top: 1px; border-radius: 4px; box-shadow: inset 0 0 0 1.6px var(--text3); text-align: center; font-size: 13px; line-height: 18px; color: transparent; }
+.tick.on i { background: var(--accent); box-shadow: none; color: #fff; }
+.tick b { color: var(--text); font-weight: 600; }
+.tick small { display: block; color: var(--text3); font-size: 12px; }
+.toggle { display: block; padding: 6px 4px 2px; font-size: 13px; color: var(--text3); }
+.raw { margin: 2px 0 0; font-size: 13px; line-height: 1.5; color: var(--text2); overflow-wrap: anywhere; white-space: pre-wrap; }
+.answered { margin: 8px 0 0; font-size: 13px; font-weight: 500; color: var(--text3); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+.btn { padding: 8px 16px; border-radius: 20px; font-size: 14px; font-weight: 500; white-space: nowrap; }
+.btn.filled { background: var(--ink); color: var(--inkText); }
+.btn.outlined { box-shadow: inset 0 0 0 1px var(--line); }
+.btn.text { padding: 8px 8px; color: var(--accent); }
+.btn small { font-size: 11px; opacity: .7; margin-left: 6px; }
+.btn.small { padding: 5px 12px; font-size: 13px; }
+.nums { display: flex; gap: 8px; }
+.nums div { flex: 1; padding: 10px 12px; border-radius: 12px; background: var(--fill); }
+.nums b { display: block; font-size: 22px; font-weight: 700; line-height: 1.25; }
+.nums span { font-size: 12px; color: var(--text3); }
+.lline { margin: 0; padding: 4px; font-size: 14px; line-height: 1.5; }
+.lline.faint { font-size: 12.5px; color: var(--text3); }
+.lline b { font-weight: 650; }
+.lrow { display: flex; align-items: flex-start; gap: 8px; padding: 6px 4px; font-size: 14px; line-height: 1.45; }
+.lrow > span { flex: 1; min-width: 0; }
+.lrow small { display: block; font-size: 12px; color: var(--text3); }
+.lrow .mk { flex: none; width: 18px; height: 18px; margin-top: 1px; border-radius: 6px; font-size: 11px; line-height: 18px; text-align: center; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.toast { position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); z-index: 9; padding: 8px 14px; border-radius: 18px; background: rgba(20,22,28,.92); color: #fff; font-size: 13px; white-space: nowrap; }
+
+/* 切换条：不是设计的一部分。 */
+.proto-switch { position: fixed; left: 0; right: 0; bottom: 0; height: 46px; z-index: 99; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 0 12px; background: #111827; color: #fff; font-size: 13px; }
+.proto-switch button { border-radius: 999px; background: rgba(255,255,255,.14); color: #fff; height: 28px; min-width: 28px; padding: 0 9px; font-size: 13px; text-align: center; }
+.proto-switch .tabs { display: flex; background: rgba(255,255,255,.1); border-radius: 999px; padding: 2px; flex: none; }
+.proto-switch .tabs a { padding: 4px 12px; border-radius: 999px; color: rgba(255,255,255,.7); white-space: nowrap; cursor: pointer; }
+.proto-switch .tabs a.on { background: #fff; color: #111827; font-weight: 650; }
+.proto-switch .sum { color: rgba(255,255,255,.82); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.proto-switch .sum b { color: #fff; }
+@media (max-width: 560px) { .proto-switch .sum { display: none; } }
+
+/* 第三版加的 */
+.quietline { padding: 0 6px 6px; font-size: 11.5px; line-height: 1.4; color: var(--text3); }
+.all { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; margin: 0 0 8px; padding: 9px 14px; border-radius: 12px; background: var(--ink); color: var(--inkText); text-align: left; }
+.all b { font-size: 14px; font-weight: 600; }
+.all small { font-size: 11.5px; opacity: .72; }
+.proto-switch button.skip[hidden] { display: none; }
+
+/* 个人工作代理原型加的 */
+.pbasis { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 5px 0 2px; }
+.pbasis .k { font-size: 11.5px; color: var(--text3); }
+.chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 8px; border-radius: 10px; font-size: 12px; line-height: 1.5; color: var(--text2); background: var(--fill); }
+.chip b { font-weight: 650; font-size: 11px; }
+.chip.grant b { color: var(--green); } .chip.judgment b { color: var(--accent); } .chip.fact b { color: var(--amber); } .chip.playbook b { color: #a855f7; }
+.chip.gone { opacity: .6; } .chip em { font-style: normal; color: var(--red); font-size: 11px; }
+.premember { margin: 6px 0; padding: 10px 12px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 7%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent); }
+.premember .rh { display: flex; align-items: baseline; gap: 8px; } .premember .rh b { color: var(--accent); font-size: 13.5px; } .premember .rh small { color: var(--text3); font-size: 11.5px; }
+.premember .rt { margin: 4px 0 0; font-size: 14.5px; font-weight: 600; line-height: 1.45; }
+.premember .rw { margin: 2px 0 0; font-size: 12.5px; color: var(--text2); }
+.premember .hint, .hint { display: block; margin-top: 4px; font-size: 11.5px; color: var(--text3); }
+.premember.done { display: flex; gap: 8px; align-items: baseline; padding: 6px 10px; background: none; box-shadow: none; font-size: 13px; color: var(--text3); }
+.premember.done b { color: var(--green); font-size: 12px; flex: none; } .premember.done em { font-style: normal; font-size: 11.5px; padding: 0 6px; border-radius: 6px; background: var(--fill); }
+.scopes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.scopes small { color: var(--text3); font-size: 12px; }
+.scopes button { padding: 3px 10px; border-radius: 12px; font-size: 12.5px; box-shadow: inset 0 0 0 1px var(--line); color: var(--text2); }
+.scopes button.on { background: var(--ink); color: var(--inkText); box-shadow: none; }
+.steps { margin: 6px 0 0; padding-left: 20px; font-size: 13px; line-height: 1.55; color: var(--text2); }
+.steps em { display: block; font-style: normal; font-size: 11.5px; color: var(--amber); }
+.anote { display: flex; flex-direction: column; gap: 2px; margin: 6px 0; padding: 8px 12px; border-radius: 12px; font-size: 13px; line-height: 1.45; color: var(--text2); background: color-mix(in srgb, var(--amber) 9%, var(--surface)); }
+.anote b { font-size: 12px; color: var(--amber); } .anote.tool b { color: var(--red); } .anote.tool { background: color-mix(in srgb, var(--red) 7%, var(--surface)); }
+.anote button { align-self: flex-start; font-size: 12.5px; color: var(--accent); padding-top: 2px; }
+.preview { margin: 8px 0 0; padding: 8px 10px; border-radius: 10px; background: var(--fill); font-size: 13px; line-height: 1.5; color: var(--text2); }
+.sheet.tall { max-height: 92%; height: 92%; }
+.segs { display: flex; gap: 2px; margin: 0 4px 6px; padding: 2px; border-radius: 10px; background: var(--fill); }
+.segs button { flex: 1; text-align: center; padding: 6px 0; border-radius: 8px; font-size: 13px; color: var(--text2); }
+.segs button.on { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.grow { display: flex; align-items: center; gap: 8px; margin: 4px 0; padding: 9px 10px; border-radius: 12px; background: var(--fill); }
+.grow.l2 { background: color-mix(in srgb, var(--green) 10%, var(--surface)); }
+.gmain { flex: 1; min-width: 0; } .gmain b { display: block; font-size: 14px; font-weight: 600; } .gmain small { display: block; font-size: 12px; color: var(--text3); }
+small.ev, .gmain small.ev { color: var(--amber); }
+.mrow, .pbrow, .trow { margin: 6px 0; padding: 10px; border-radius: 12px; background: var(--fill); }
+.mrow { display: flex; gap: 8px; align-items: flex-start; }
+.mrow.focus, .pbrow.focus { box-shadow: 0 0 0 2px var(--accent); }
+.mk { flex: none; padding: 1px 6px; border-radius: 6px; font-size: 11px; font-weight: 650; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.mk.fact { color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); }
+.mm { flex: 1; min-width: 0; } .mm b { display: block; font-size: 14px; font-weight: 600; line-height: 1.45; } .mm small { display: block; font-size: 12px; color: var(--text3); line-height: 1.45; }
+.mact { display: flex; flex-direction: column; gap: 4px; flex: none; } .mact button { font-size: 12.5px; color: var(--accent); } .mact button.red, button.red { color: var(--red); }
+.pbh { display: flex; align-items: baseline; gap: 8px; width: 100%; } .pbh b { font-size: 14px; } .pbh small { flex: 1; color: var(--text3); font-size: 12px; } .pbh i { font-style: normal; color: var(--text3); }
+.when { display: block; margin-top: 6px; color: var(--text2); font-size: 12.5px; }
+.ver { display: flex; gap: 8px; align-items: baseline; font-size: 12px; color: var(--text3); margin-top: 4px; } .ver button { color: var(--accent); font-size: 12px; } .ver em { font-style: normal; color: var(--green); }
+.trow.down { background: color-mix(in srgb, var(--red) 7%, var(--surface)); }
+.th { display: flex; align-items: baseline; gap: 8px; } .th b { font-size: 14px; } .th small { flex: 1; color: var(--text3); font-size: 12px; } .th em { font-style: normal; font-size: 12px; color: var(--red); } .th em.ok { color: var(--green); }
+.tl { display: flex; align-items: center; gap: 6px; margin-top: 6px; } .tl code { flex: 1; min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.tl .kind { font-size: 11px; color: var(--text3); flex: none; }
+.seg { display: flex; flex: none; padding: 2px; border-radius: 8px; background: var(--surface); }
+.seg button { padding: 2px 7px; border-radius: 6px; font-size: 11.5px; color: var(--text2); } .seg button.on { background: var(--ink); color: var(--inkText); } .seg button:disabled { opacity: .3; }
+.arow { padding: 6px 4px; border-bottom: 1px solid var(--line); } .arow b { display: block; font-size: 12.5px; font-weight: 600; } .arow small { display: block; font-size: 11.5px; color: var(--text3); }
+.arow.bad b { color: var(--red); }
+.btn.red { color: var(--red); }
+
+/* main 12-07 新首页：顶栏、等你 · 在跑 面板、⋯ */
+.seg2 { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px; font-size: 14px; color: var(--text2); white-space: nowrap; }
+.seg2 b { font-weight: 700; } .seg2.wait b { color: var(--amber); } .seg2.wait.zero b { color: var(--text3); }
+.seg2 .spin, .runrow .spin { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--accent); border-right-color: transparent; animation: spin 1s linear infinite; display: inline-block; }
+.more { flex: none; width: 34px; text-align: center; font-size: 20px; color: var(--text2); }
+.sheet h3.count { padding-top: 10px; } .sheet h3.count b { color: var(--amber); } .sheet h3.count b.run { color: var(--text); }
+.scopes.top { margin: 0 4px 6px; }
+.quick { margin: 8px 0; padding: 12px; border-radius: 14px; background: var(--fill); }
+.qh { display: flex; align-items: center; gap: 6px; font-size: 13px; } .qh b { font-weight: 600; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.qh em { font-style: normal; color: var(--amber); flex: none; } .qh small { margin-left: auto; color: var(--text3); flex: none; }
+.qt { margin: 4px 0 0; font-size: 15px; font-weight: 600; line-height: 1.45; }
+.ql { margin: 3px 0 0; font-size: 13.5px; color: var(--text2); } .ql b { color: var(--accent); }
+.qs { margin: 3px 0 0; font-size: 13px; color: var(--green); }
+.quick .actions { margin-top: 10px; } .quick .hint { margin: 0; }
+.pbasis.compact { flex-wrap: nowrap; overflow: hidden; } .pbasis.compact .chip:not(.more) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.chip.more { flex: none; }
+.runrow { display: flex; align-items: center; gap: 10px; padding: 10px 4px; font-size: 14.5px; } .runrow b { flex: 1; font-weight: 500; } .runrow small { color: var(--text3); font-size: 12.5px; padding: 3px 9px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line); }
+.backlink { display: block; margin-bottom: 6px; font-size: 13px; color: var(--text3); }
+.radio { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 4px; font-size: 14.5px; }
+.radio i { width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--text3); flex: none; } .radio.on i { box-shadow: inset 0 0 0 5px var(--accent); }
+.sheet h3.gap { padding-top: 14px; }
+</style></head>
+<body><script>window.PROTO_PHONE = true;
+;
+window.PROTO_VARIANT = new URLSearchParams(location.search).get("variant") === "now" ? "now" : "agent";
+;
+'use strict';
+// PROTOTYPE — 用完即删。领航「个人工作代理」原型的假后端：顶替 Electron 的 window.coderFleet，数据都在内存里，刷新就回到初始状态。
+// 同一个上午、同一批事，两份状态：
+//   now    现状（main 上的领航）：没有依据、没有「记住」、规矩面板是规矩 + 经验。
+//   agent  个人工作代理：记忆 / 打法 / 授权三样分开；卡片带依据，你没照建议办时出「记住」；
+//          授权是「项目 × 事情类型」的格子；够格时它来提议升级，改口多了自己降级；工具（MCP）分三档、可撤销、有审计。
+// 桌面（lead.js 打了补丁）和手机（phone.js，照手机 App 的版式用 HTML 画的）共用这一份。
+(() => {
+  const VARIANT = window.PROTO_VARIANT === 'now' ? 'now' : 'agent';
+  const today = new Date();
+  // 时间平移到「最后一件事是两分钟前」，页面上的「刚刚」「几分钟前」才对；离零点太近时不平移。
+  const shift = today.getHours() * 60 + today.getMinutes() >= 200;
+  const at = hm => { const [hh, mm] = hm.split(':'); const d = new Date(today); if (shift) { d.setTime(d.getTime() - ((11 * 60 + 52) - (+hh * 60 + +mm)) * 60000); d.setSeconds(0, 0); } else d.setHours(+hh, +mm, 0, 0); return d.toISOString(); };
+  const day = (md, hm = '10:00') => { const [m, d] = md.split('-'); return new Date(today.getFullYear(), +m - 1, +d, ...hm.split(':').map(Number)).toISOString(); };
+  const CFP = 'CoderFleet', BC = 'ByClaw', RM = 'Reminis';
+  const PROJECTS = [CFP, BC, RM];
+  const C = {
+    cf: { conversationId: 'c-cf', conversation: 'undici 升级 · CoderFleet', projectId: CFP },
+    bc: { conversationId: 'c-bc', conversation: 'undici 升级 · ByClaw', projectId: BC },
+    rm: { conversationId: 'c-rm', conversation: 'undici 升级 · Reminis', projectId: RM },
+    note: { conversationId: 'c-note', conversation: '领航页旧注释', projectId: CFP },
+    sync: { conversationId: 'c-sync', conversation: '同步失败重试', projectId: RM },
+  };
+  const conv = (c, status, hm) => ({ id: c.conversationId, name: c.conversation, projectId: c.projectId, status, updatedAt: at(hm), account: 'claude-1', type: 'claude', lead: true });
+  const conversations = [conv(C.cf, 'running', '11:50'), conv(C.bc, 'done', '10:05'), conv(C.rm, 'running', '09:52'), conv(C.note, 'running', '08:41'), conv(C.sync, 'done', '11:20')];
+  const projects = PROJECTS.map(name => ({ id: name, name, chat: true, active: true, state: 'running', defaultAccount: 'claude-1', accounts: [{ name: 'claude-1', typeLabel: 'Claude Code', type: 'claude', state: 'running' }] }));
+
+  let n = 0; const id = () => 'i' + (++n);
+  const now = () => new Date().toISOString();
+  const did = (c, hm, action, asked, said, extra = {}) => ({ id: id(), type: 'did', action, ...c, asked, said, reason: extra.reason || '', evidence: [], at: at(hm), ...extra });
+  const ask = (c, hm, kind, fields) => ({ id: id(), type: 'ask', kind, ...c, at: at(hm), options: [], questions: [], free: true, why: '', lean: '', quote: '', evidence: [], ...fields });
+
+  // ── 三样东西：记忆、打法、授权（外加工具）。只在 agent 里有。──
+  const TYPES = { answer: '回答它的问题', continue: '让它接着做', skip: '先不做', dispatch: '按打法往下派' };
+  const memories = [
+    { id: 'm1', kind: 'judgment', project: CFP, text: '两端功能一致：改了桌面就同步改手机', why: '我一个人两端都用，不一致就会以为是坏了', source: { at: day('11-30'), text: '你在领航里说：「移动端和桌面端必须保持功能一致，改一端就同步改另一端」' }, uses: 14, lastUsed: at('09:03') },
+    { id: 'm2', kind: 'judgment', project: BC, text: '不稳定的用例先重跑两次，别直接跳过', why: '跳过的用例以后没人会回头看', source: { at: day('12-01'), text: '你在卡片上没照建议「跳过」，回的是「重跑，别跳」' }, uses: 3, lastUsed: day('12-04') },
+    { id: 'm3', kind: 'judgment', project: '', text: '给我的汇报先说结论，再说过程', why: '', source: { at: day('11-27'), text: '迁移自经验 经验-3f2a91c0' }, uses: 21, lastUsed: at('09:40') },
+    { id: 'm4', kind: 'judgment', project: RM, text: '同步相关的代码先别动，等我在真机上看过', why: 'Swift 那边只能在 Mac 上编译，改了验不了', source: { at: day('11-28'), text: '你回「接着做」卡片时说：「先别动同步代码」' }, uses: 2, lastUsed: day('11-28') },
+    { id: 'f1', kind: 'fact', project: CFP, text: '后端测试命令：cd node-app && npm test', checked: { at: day('12-05', '16:10'), command: "grep '\"test\"' node-app/package.json" }, uses: 6, lastUsed: at('09:40') },
+    { id: 'f2', kind: 'fact', project: RM, text: 'Flutter 测试要分块跑，一次全跑会超时', checked: { at: day('11-20', '21:02'), command: 'ls test/ && cat tool/test-chunks.txt' }, uses: 4, lastUsed: day('11-26'), stale: 'old' },
+    { id: 'f3', kind: 'fact', project: BC, text: 'PR 的目标分支是 D0.6.0', checked: { at: day('11-12', '10:30'), command: 'git log -1 --format=%D origin/HEAD' }, uses: 9, lastUsed: day('11-22'), stale: 'mismatch', staleNote: '12-03 重查得到 D0.7.0，对不上，已停用' },
+  ];
+  const playbooks = [
+    { id: 'p1', name: '依赖升级', project: '', version: 3, uses: 7, lastUsed: at('09:52'), source: '你 11-18 口述；之后改过两次',
+      when: '某个依赖有安全公告或要升大版本，涉及一个或几个项目',
+      steps: [{ text: '确认受影响的路径，写一个能复现的最小例子' }, { text: '升级，跑全量测试（各项目的测试命令照「它记得的」）' }, { text: '独立复审：另一个账号看改动和测试结果' }, { text: '推送升级分支', stop: '固定规矩：推送一律等你批' }],
+      history: [{ v: 1, at: day('11-18'), note: '你口述' }, { v: 2, at: day('11-25'), note: '加了独立复审' }, { v: 3, at: day('12-02'), note: '测试改成全量（你说只跑相关用例漏过一次）' }] },
+    { id: 'p2', name: '周报', project: '', version: 1, uses: 3, lastUsed: day('12-01', '09:00'), source: '领航 11-24 提议，你存下',
+      when: '每周一早上，或你说「写周报」',
+      steps: [{ text: '读三个项目这周的回合记录和 git log（只读）' }, { text: '按「先结论、只写变化、不贴日志」写草稿，放进领航对话' }, { text: '要发到外面（记事、聊天工具）', stop: '写入外部：每次问你' }],
+      history: [{ v: 1, at: day('11-24'), note: '领航提议，你存下' }] },
+  ];
+  const BUILTIN = ['to-spec', 'to-tickets', 'implement', 'review', 'diagnose', 'setup-matt-pocock-skills'];
+  // 授权：(项目或全局) × 事情类型。没列的格子是 L1（给建议）。stats 是近 30 天你亲自定的次数里和它建议一致的。
+  let grants = [
+    { id: 'g1', project: '', type: 'dispatch', since: day('12-03'), lastUsed: at('09:52'), expires: '', note: '只限你启动的打法和你确认过的定时' },
+    { id: 'g2', project: CFP, type: 'answer', since: day('11-29'), lastUsed: at('09:40'), expires: '' },
+    { id: 'g3', project: CFP, type: 'skip', since: day('12-02'), lastUsed: day('12-06'), expires: day('12-31') },
+  ];
+  const stats = {
+    [CFP + '|answer']: [41, 43], [CFP + '|continue']: [18, 22], [CFP + '|skip']: [12, 12],
+    [BC + '|answer']: [15, 19], [BC + '|continue']: [9, 11], [BC + '|skip']: [4, 6],
+    [RM + '|answer']: [7, 8], [RM + '|continue']: [23, 24], [RM + '|skip']: [3, 5],
+  };
+  const events = { [BC + '|answer']: '今天 10:20 降回先问你：近 10 次你改口了 2 次', [RM + '|continue']: '今天 11:20 提议升级，等你定' };
+  const tools = [
+    { id: 't1', name: 'Linear', transport: 'http', where: 'https://mcp.linear.app/mcp', project: RM, status: 'down', error: '401：凭据可能过期了', since: day('11-30'),
+      tools: [{ name: 'list_issues', kind: 'read', level: 'read' }, { name: 'get_issue', kind: 'read', level: 'read' }, { name: 'create_issue', kind: 'write', level: 'ask' }, { name: 'update_issue', kind: 'write', level: 'ask' }] },
+    { id: 't2', name: '记事', transport: 'stdio', where: 'npx @notes/mcp（跑在领航工具容器里，走 relay）', project: '', status: 'ok', since: day('12-02'),
+      tools: [{ name: 'search_notes', kind: 'read', level: 'read' }, { name: 'read_note', kind: 'read', level: 'read' }, { name: 'create_note', kind: 'write', level: 'ask' }, { name: 'delete_note', kind: 'write', level: 'off' }] },
+    { id: 't3', name: '日历', transport: 'http', where: 'https://calendar.example.com/mcp', project: '', status: 'ok', since: day('12-05'),
+      tools: [{ name: 'list_events', kind: 'read', level: 'off' }, { name: 'create_event', kind: 'write', level: 'off' }] },
+  ];
+  const audit = [
+    { at: at('11:40'), server: 'Linear', tool: 'list_issues', for: '周报草稿：Reminis 本周的 issue', args: 'team=REM, updated>=周一', ok: false, result: '401 Unauthorized', by: '可查' },
+    { at: at('09:05'), server: '记事', tool: 'search_notes', for: '找你记过的 undici 相关笔记', args: 'query="undici"', ok: true, result: '2 条', by: '可查' },
+    { at: day('12-06', '18:22'), server: '记事', tool: 'create_note', for: '把周五的结论存进记事', args: 'title="ByClaw 12-06 结论"', ok: true, result: '已建（你在卡片上批准）', by: '每次问 · 你批准' },
+    { at: day('12-06', '09:01'), server: 'Linear', tool: 'list_issues', for: '周报草稿', args: 'team=REM', ok: true, result: '12 条', by: '可查' },
+  ];
+
+  // ── 领航对话里的这一上午 ──
+  const basis = {
+    dispatch: { kind: 'grant', label: '授权', text: '全局 × 按打法往下派', ref: 'g1' },
+    pbUpgrade: { kind: 'playbook', label: '打法', text: '依赖升级 v3', ref: 'p1' },
+    cfAnswer: { kind: 'grant', label: '授权', text: 'CoderFleet × 回答它的问题', ref: 'g2' },
+    cfTest: { kind: 'fact', label: '事实', text: '后端测试命令：cd node-app && npm test · 查证于 12-05', ref: 'f1' },
+    bcFlaky: { kind: 'judgment', label: '判断', text: '不稳定的用例先重跑两次，别直接跳过 · 你 12-01 定的', ref: 'm2', why: '跳过的用例以后没人会回头看' },
+    report: { kind: 'judgment', label: '判断', text: '给我的汇报先说结论，再说过程', ref: 'm3' },
+  };
+  const agentItems = () => [
+    { ...ask(C.note, '08:40', 'finished', { title: '它顺手发现 lead.js 里有一段过时的注释，要不要一起清掉？', lean: '先不清。跟这次的改动无关，单独提一次更好复审。', options: [], free: true }),
+      resolved: { by: 'user', answer: '清掉，顺手的事别单拎出来', at: at('08:41') } },
+    { id: id(), type: 'remember', kind: 'judgment', at: at('08:41'), project: CFP, from: '「领航页旧注释」那张卡',
+      text: '顺手发现的小清理（过时注释、死代码），直接在同一个分支里做', why: '顺手的事别单拎出来', scopeHint: '这张卡是 CoderFleet 的，所以默认只在 CoderFleet 生效' },
+    { id: id(), type: 'user', text: 'undici 有安全公告，CoderFleet、ByClaw、Reminis 都升到 6.21.2。', at: at('09:02') },
+    { id: id(), type: 'lead', text: '按你的打法「依赖升级 v3」在三个项目各开了一个对话（一份打法同时最多开 3 个）。每个先复现、再升、跑全量测试、独立复审；推送照固定规矩等你批。', at: at('09:03'), basis: [basis.pbUpgrade, basis.dispatch] },
+    did(C.cf, '09:03', 'start', '', '按「依赖升级 v3」第 1 步：确认 CoderFleet 里 undici 受影响的路径，写最小复现。完整打法附在这条消息后面。', { basis: [basis.pbUpgrade, basis.dispatch], reason: '你启动的打法，按授权往下派' }),
+    did(C.bc, '09:03', 'start', '', '按「依赖升级 v3」第 1 步：确认 ByClaw 里 undici 受影响的路径，写最小复现。', { basis: [basis.pbUpgrade, basis.dispatch], reason: '你启动的打法，按授权往下派' }),
+    did(C.rm, '09:03', 'start', '', '按「依赖升级 v3」第 1 步：确认 Reminis 里 undici 受影响的路径，写最小复现。', { basis: [basis.pbUpgrade, basis.dispatch], reason: '你启动的打法，按授权往下派' }),
+    did(C.cf, '09:40', 'answer', '全量测试要跑 node-app 还是连 mobile 一起？', '只跑 node-app：cd node-app && npm test。这次没动 mobile。', { basis: [basis.cfAnswer, basis.cfTest], reason: '在授权里：CoderFleet × 回答它的问题', amend: '改口', undo: '' }),
+    did(C.rm, '09:52', 'send', '', '第 1 步做完（复现成立）。按打法第 2 步：升级到 6.21.2，跑全量测试。', { basis: [{ ...basis.pbUpgrade, text: '依赖升级 v3 · 第 2 步' }, basis.dispatch], reason: '你启动的打法，按授权往下派', undo: 'stop' }),
+    ask(C.bc, '10:05', 'finished', { title: 'ByClaw 升完有 1 个不稳定的用例（sandbox-lease 超时），要跳过它吗？',
+      lean: '重跑一次。按你定过的：不稳定的先重跑两次，别直接跳；再不过我让它看日志。', options: ['重跑一次', '跳过这个用例', '我去看'], free: true,
+      why: 'ByClaw 的「回答它的问题」刚降回先问你。', basis: [basis.bcFlaky], rememberText: { '跳过这个用例': '和这次改动无关的不稳定用例：直接跳过，不重跑' } }),
+    ask(C.cf, '10:12', 'approval', { title: '要推送升级分支 cf/undici-6.21.2', asked: 'Bash：git push origin cf/undici-6.21.2', options: ['批准', '我去看'], free: false, fixed: true,
+      why: '固定规矩：推送一律问你，不管授权到哪一级。', lean: '' }),
+    { id: id(), type: 'note', text: 'ByClaw ×「回答它的问题」降回先问你：近 10 次里你改口了 2 次（两次都是我把测试范围说小了）。之后这类先出卡；想再放开，到「规矩 → 授权」里改。', at: at('10:20'), agent: 'downgrade' },
+    { id: id(), type: 'user', text: '回归问题以后先给基线提交，再说怎么修。', at: at('10:30') },
+    { id: id(), type: 'lead', text: '好，下次派回归问题我会在第一条消息里写上要先给基线提交。', at: at('10:30') },
+    { id: id(), type: 'remember', kind: 'judgment', at: at('10:30'), project: '', from: '你刚才那句话',
+      text: '回归问题先给基线提交，再说怎么修', why: '', scopeHint: '这句话没说是哪个项目，先放全局；可以改' },
+    { id: id(), type: 'remember', kind: 'playbook', at: at('11:05'), project: '', from: '你在三个项目里的做法',
+      text: '新功能起步：先写 PRD → 拆 issue → 每个 issue 独立分支 + 复审 → 两端一起验收', why: 'CoderFleet 12-01、Reminis 11-22、ByClaw 11-16 三次都是这样做的', name: '新功能起步',
+      steps: ['写 PRD，你确认', '拆成 issue，放进项目的 issue 跟踪', '每个 issue 开独立分支，做完独立复审', '桌面和手机一起验收（停点：等你在真机上看）'] },
+    ask(C.sync, '11:20', 'question', { upgrade: { project: RM, type: 'continue' }, statsLine: '近 30 天 24 次里 23 次和我的建议一样 · 最近 10 次没改口', title: 'Reminis 里「让它接着做」，要不要授权我直接办？',
+      why: '近 30 天你亲自定的 24 次里，23 次和我的建议一样；不一样的那次是 11-28 你说「先别动同步代码」，已经记成一条判断。最近 10 次你都没改口。',
+      lean: '', options: ['授权', '再看看', '这类别提'], free: false,
+      grantPreview: '授权后：Reminis 里对话问「要不要接着做」时，在你原来交代的范围里我直接回；办完留一行，可以改口。改口多了我会自己降回先问你。' }),
+    { id: id(), type: 'note', text: '工具「Linear」连不上（401，凭据可能过期了），没查到 Reminis 本周的 issue，周报草稿里这一段空着；我没换别的办法去凑。到「规矩 → 工具」里重新连。', at: at('11:40'), agent: 'tool' },
+    { id: id(), type: 'lead', text: '周报草稿写好了（Reminis 那段等 Linear 连上再补）：\n\n**结论**：undici 三个项目都在升，CoderFleet 等你批推送，ByClaw 卡在一个不稳定用例。\n\n**变化**：……（原型省略）', at: at('11:50'), basis: [{ kind: 'playbook', label: '打法', text: '周报 v1', ref: 'p2' }, basis.report] },
+  ];
+  // 现状：同一批事，没有记忆/授权格子/工具；L2 代办的那两件变成卡、你自己回。
+  const nowItems = () => [
+    { ...ask(C.note, '08:40', 'finished', { title: '它顺手发现 lead.js 里有一段过时的注释，要不要一起清掉？', lean: '先不清。跟这次的改动无关，单独提一次更好复审。' }), resolved: { by: 'user', answer: '清掉，顺手的事别单拎出来', at: at('08:41') } },
+    { id: id(), type: 'user', text: 'undici 有安全公告，CoderFleet、ByClaw、Reminis 都升到 6.21.2。', at: at('09:02') },
+    { id: id(), type: 'lead', text: '在三个项目各开了一个对话去升级。', at: at('09:03') },
+    did(C.cf, '09:03', 'start', '', '把 CoderFleet 里的 undici 升到 6.21.2，跑测试。'),
+    did(C.bc, '09:03', 'start', '', '把 ByClaw 里的 undici 升到 6.21.2，跑测试。'),
+    did(C.rm, '09:03', 'start', '', '把 Reminis 里的 undici 升到 6.21.2，跑测试。'),
+    { ...ask(C.cf, '09:40', 'finished', { title: '全量测试要跑 node-app 还是连 mobile 一起？', lean: '只跑 node-app。' }), resolved: { by: 'user', answer: '只跑 node-app', at: at('09:44') } },
+    { ...ask(C.rm, '09:52', 'finished', { title: '复现成立，要接着升级吗？', lean: '接着升。' }), resolved: { by: 'user', answer: '接着', at: at('09:58') } },
+    ask(C.bc, '10:05', 'finished', { title: 'ByClaw 升完有 1 个不稳定的用例（sandbox-lease 超时），要跳过它吗？', lean: '跳过这个用例，和这次升级无关。', options: ['重跑一次', '跳过这个用例', '我去看'] }),
+    ask(C.cf, '10:12', 'approval', { title: '要推送升级分支 cf/undici-6.21.2', asked: 'Bash：git push origin cf/undici-6.21.2', options: ['批准', '我去看'], free: false, why: '要推送', lean: '' }),
+    { id: id(), type: 'user', text: '回归问题以后先给基线提交，再说怎么修。', at: at('10:30') },
+    { id: id(), type: 'lead', text: '建议记住：回归问题先给基线提交，再说怎么修\n\n发送「确认经验 经验-8d1e2f30」后应用，或发送「撤销经验 经验-8d1e2f30」删除。', at: at('10:30') },
+    ask(C.sync, '11:20', 'finished', { title: '同步失败的重试做完了，要接着加退避吗？', lean: '接着做。' }),
+  ];
+  const items = VARIANT === 'agent' ? agentItems() : nowItems();
+  items.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+
+  const lead = {
+    enabled: true, configured: true, names: ['gpt-6.2-sol', 'claude-sonnet'], chosen: 'gpt-6.2-sol', problem: '',
+    rules: [{ id: 'f1', text: '删掉整个项目或项目外的目录、强推或直接推主分支、发布、部署、动密钥、花钱的事：一定问你。', fixed: true },
+      { id: 'r1', text: '读文件、改文件、跑测试：直接批' }],
+    limits: [], mergeLimits: { files: 10, lines: 400 },
+    lessons: VARIANT === 'now' ? [{ id: '经验-3f2a91c0', text: '给我的汇报先说结论，再说过程', source: 'u1', confirmed: true, sourceText: '以后汇报先说结论' }, { id: '经验-8d1e2f30', text: '回归问题先给基线提交，再说怎么修', source: 'u2', confirmed: false, sourceText: '回归问题以后先给基线提交，再说怎么修。' }] : [],
+    watching: [
+      { id: 'c-bc', name: C.bc.conversation, projectId: BC, account: 'claude-1', status: 'waiting', note: '停下来等你', at: at('10:05') },
+      { id: 'c-cf', name: C.cf.conversation, projectId: CFP, account: 'claude-1', status: 'waiting', note: '等批准', at: at('10:12') },
+      { id: 'c-sync', name: C.sync.conversation, projectId: RM, account: 'claude-1', status: 'waiting', note: VARIANT === 'agent' ? '等你定授权' : '停下来等你', at: at('11:20') },
+      { id: 'c-rm', name: C.rm.conversation, projectId: RM, account: 'claude-1', status: 'running', note: '在跑', at: at('09:52') },
+    ],
+    rest: 1, items, draft: '', working: null, step: '', run: null,
+    agent: VARIANT === 'agent' ? { TYPES, PROJECTS, memories, playbooks, BUILTIN, get grants() { return grants; }, stats, events, tools, audit } : null,
+  };
+  const snap = () => { lead.waiting = lead.items.filter(i => i.type === 'ask' && !i.resolved && !i.dismissed).length; for (const w of lead.watching) if (w.status === 'waiting' && !lead.items.some(i => i.type === 'ask' && !i.resolved && i.conversationId === w.id)) { w.status = 'running'; w.note = '在跑'; } return JSON.parse(JSON.stringify({ ...lead, agent: lead.agent && { ...lead.agent, grants } })); };
+  let version = 1;
+  const bump = () => { version += 1; };
+  const note = text => lead.items.push({ id: id(), type: 'note', text, at: now() });
+  const scopeName = project => project || '全局';
+
+  // ── 接口 ──
+  const agentCall = (method, p, body) => {
+    // 「记住」那一行：记住（带范围、可改字）/ 不用。打法提议：存下 / 不用。
+    let m = /^proto\/remember\/(.+)$/.exec(p);
+    if (m) {
+      const item = lead.items.find(i => i.id === m[1]);
+      if (body.action === 'skip') item.done = 'skipped';
+      else if (item.kind === 'playbook') {
+        playbooks.push({ id: 'p' + (playbooks.length + 1), name: item.name, project: body.project ?? '', version: 1, uses: 0, lastUsed: '', source: '领航提议，你存下', when: '起一个新功能', steps: item.steps.map(text => ({ text: text.replace(/（停点：.*）/, ''), ...(text.includes('停点') ? { stop: '等你在真机上看' } : {}) })), history: [{ v: 1, at: now(), note: '领航提议，你存下' }] });
+        item.done = 'saved'; item.savedScope = body.project ?? '';
+      } else {
+        memories.unshift({ id: 'm' + (memories.length + 1), kind: 'judgment', project: body.project ?? item.project, text: body.text || item.text, why: body.why ?? item.why, source: { at: item.at, text: item.from }, uses: 0, lastUsed: '' });
+        item.done = 'saved'; item.savedScope = body.project ?? item.project; if (body.text) item.text = body.text;
+      }
+      bump(); return {};
+    }
+    m = /^proto\/memory\/(.+)$/.exec(p);
+    if (m) {
+      const index = memories.findIndex(x => x.id === m[1]);
+      if (body.action === 'delete') { const [gone] = memories.splice(index, 1); note('删掉了「' + gone.text + '」。之后的判断不再用它；以前引用过它的记录会标「依据已删除」。'); }
+      else Object.assign(memories[index], body.patch, { edited: now() });
+      bump(); return {};
+    }
+    m = /^proto\/playbook\/(.+)$/.exec(p);
+    if (m) {
+      const index = playbooks.findIndex(x => x.id === m[1]);
+      if (body.action === 'delete') playbooks.splice(index, 1);
+      if (body.action === 'rollback') { const pb = playbooks[index]; pb.history.push({ v: pb.version + 1, at: now(), note: '退回到 v' + body.to }); pb.version += 1; }
+      bump(); return {};
+    }
+    if (p === 'proto/grant') {
+      const key = body.project + '|' + body.type;
+      if (body.action === 'add') { grants.push({ id: 'g' + (grants.length + 10), project: body.project, type: body.type, since: now(), lastUsed: '', expires: body.expires || '' }); note('授权了：' + scopeName(body.project) + ' ×「' + TYPES[body.type] + '」可以直接办' + (body.expires ? '，到 ' + body.expires.slice(5, 10) + ' 为止' : '') + '。'); delete events[key]; }
+      if (body.action === 'revoke') { grants = grants.filter(g => g.id !== body.id); const g = body.grant; note('撤回了授权：' + scopeName(g.project) + ' ×「' + TYPES[g.type] + '」，之后这类先问你。'); }
+      bump(); return {};
+    }
+    m = /^proto\/tool\/(.+)$/.exec(p);
+    if (m) {
+      const tool = tools.find(t => t.id === m[1]);
+      if (body.action === 'level') tool.tools.find(t => t.name === body.tool).level = body.level;
+      if (body.action === 'revoke') { tools.splice(tools.indexOf(tool), 1); note('撤销了工具「' + tool.name + '」：凭据已删，正在跑的调用已中止，之后不会再用它。'); }
+      if (body.action === 'reconnect') { tool.status = 'ok'; tool.error = ''; }
+      bump(); return {};
+    }
+    if (p === 'proto/tools' && method === 'POST') {
+      const found = body.found.map(t => ({ ...t, level: t.kind === 'read' ? 'read' : 'ask' }));
+      tools.push({ id: 't' + (tools.length + 10), name: body.name, transport: body.transport, where: body.where, project: body.project, status: 'ok', since: now(), tools: found });
+      note('接入了工具「' + body.name + '」：' + found.filter(t => t.kind === 'read').length + ' 个只读的可以直接查，' + found.filter(t => t.kind !== 'read').length + ' 个写入的每次问你。');
+      bump(); return {};
+    }
+    return undefined;
+  };
+
+  const request = async (_id, method, path, body = {}) => {
+    const p = path.replace(/^\/v1\//, '');
+    if (p === 'overview') return { initialized: true, version: 'proto' };
+    if (p === 'projects') return projects;
+    if (p === 'accounts') return [{ name: 'claude-1', type: 'claude', typeLabel: 'Claude Code', status: 'running' }];
+    if (p === 'conversations') return conversations;
+    if (/^conversations\/([^/]+)\/changes/.test(p)) return { full: true, turns: [], order: [], followUps: [], etag: 'e1' };
+    if (p === 'system-llm') return { configured: true };
+    if (p.startsWith('conversations') || p === 'operations' || p === 'schedules') return [];
+    if (p === 'taskboard') return { tasks: [], projects: [] };
+    if (p === 'lead') return snap();
+    if (p.startsWith('lead/changes')) {
+      const since = decodeURIComponent(/since=([^&]*)/.exec(p)?.[1] ?? '');
+      if (since === String(version)) { for (let i = 0; i < 40 && since === String(version); i += 1) await new Promise(r => setTimeout(r, 300)); if (since === String(version)) return { unchanged: true }; }
+      return { ...snap(), etag: String(version) };
+    }
+    if (p.startsWith('proto/')) { const out = agentCall(method, p, body); bump(); return out ?? {}; }
+    const m = /^lead\/asks\/(.+)$/.exec(p);
+    if (m && method === 'POST') {
+      const item = lead.items.find(i => i.id === m[1]);
+      const answer = body.follow ? item.lean : body.answer ?? Object.values(body.answers ?? {}).join('；');
+      item.resolved = { by: 'user', answer, at: now(), ...(body.follow ? { follow: true } : {}) };
+      if (item.upgrade) {
+        const { project, type } = item.upgrade;
+        if (answer === '授权') agentCall('POST', 'proto/grant', { action: 'add', project, type });
+        else if (answer === '这类别提') note('好，' + project + ' ×「' + TYPES[type] + '」不再提议升级；想放开时到「规矩 → 授权」里点那一格。');
+        else note('好，30 天后再看；这期间 ' + project + ' ×「' + TYPES[type] + '」照旧先问你。');
+        if (answer !== '授权') delete events[project + '|' + type];
+      } else if (VARIANT === 'agent' && item.lean && answer !== MINE_ANSWER && !item.lean.startsWith(answer) && !body.follow) {
+        // 你没照建议办：顺手问一句要不要记住，以及（有依据时）那条依据还对不对。
+        lead.items.push({ id: id(), type: 'remember', kind: 'judgment', fresh: true, at: now(), project: item.projectId, from: '「' + item.conversation + '」那张卡',
+          text: item.rememberText?.[answer] || (item.title || '').replace(/[，,？?].*$/, '') + '：' + answer, why: '',
+          scopeHint: '这张卡是 ' + item.projectId + ' 的，所以默认只在 ' + item.projectId + ' 生效', against: item.basis?.find(b => b.kind === 'judgment') });
+      }
+      bump(); return {};
+    }
+    if (p === 'lead/messages' && method === 'POST') { lead.items.push({ id: id(), type: 'user', text: body.text, at: now() }); lead.items.push({ id: id(), type: 'lead', text: '收到。（原型里这句是固定的）', at: now() }); bump(); return {}; }
+    if (p === 'lead/lessons' && method === 'POST') { const l = lead.lessons.find(x => x.id === body.id); if (body.action === 'confirm') l.confirmed = true; else lead.lessons.splice(lead.lessons.indexOf(l), 1); bump(); return snap(); }
+    if (p === 'lead/dismiss' && method === 'POST') { for (const i of lead.items) if (i.type === 'ask' && !i.resolved && i.conversationId === body.conversation) i.dismissed = true; bump(); return {}; }
+    if (/^lead\/(undo|amend)\//.test(p) && method === 'POST') { const item = lead.items.find(i => i.id === p.split('/')[2]); if (item) { item.amended = body?.text || '（改口）'; item.amend = ''; note('改口了：已让「' + item.conversation + '」停下那一步，换成你说的；这一格记一次「不一致」。'); } bump(); return {}; }
+    if (p === 'lead/settings' || p === 'lead/model') { Object.assign(lead, body.model ? { chosen: body.model } : body); bump(); return snap(); }
+    console.warn('[mock] unhandled', method, p);
+    return method === 'GET' ? [] : {};
+  };
+  const MINE_ANSWER = '我去看';
+  window.PROTO_API = (method, path, body) => request(null, method, '/v1/' + path, body);
+  window.coderFleet = {
+    platform: 'darwin', list: async () => [{ id: 'local', name: '这台电脑', kind: 'local' }], connect: async () => ({}), request,
+    call: async (...args) => ({ ok: true, data: await request(...args) }),
+    upload: async () => ({}), job: async () => ({}), onOpenConversation: () => {},
+  };
+  try { localStorage.setItem('cf.view', JSON.stringify({ name: 'lead' })); } catch { /* */ }
+  if (!window.PROTO_PHONE) { const wait = setInterval(() => { if (window.CF?.state?.connected && window.CF.state.lead) { clearInterval(wait); window.CF.app.go({ name: 'lead' }); } }, 50); }
+})();
+
+;
+'use strict';
+// PROTOTYPE — 用完即删。手机端：照 mobile/lib/src/ui/lead_screen.dart 的版式和配色用 HTML 画的领航页（不是 Flutter）。
+// 和桌面同一份假后端（mock.js）、同一套接口；桌面上有的四样（依据、记住、四个标签的规矩、升级/降级）这里都有，
+// 只差一样：手机上不能接入新工具（要填凭据），只能改档位和撤销。
+(() => {
+  const VARIANT = window.PROTO_VARIANT;
+  const api = window.PROTO_API;
+  const el = (spec, props, ...children) => {
+    const [tag, ...classes] = spec.split('.');
+    const node = document.createElement(tag || 'div');
+    if (classes.length) node.className = classes.join(' ');
+    for (const [key, value] of Object.entries(props ?? {})) {
+      if (value == null || value === false) continue;
+      if (key === 'on') for (const [name, run] of Object.entries(value)) node.addEventListener(name, run);
+      else if (key === 'style') node.setAttribute('style', value);
+      else if (key === 'data') Object.assign(node.dataset, value);
+      else node[key] = value;
+    }
+    for (const child of children.flat(Infinity)) if (child != null && child !== false) node.append(child);
+    return node;
+  };
+  const clip = (text, size) => { const said = String(text ?? ''); return said.length > size ? said.slice(0, size) + '…' : said; };
+  const plain = text => String(text ?? '').replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim();
+  const COLOURS = { CoderFleet: '#3b82f6', ByClaw: '#a855f7', Reminis: '#14b8a6' };
+  const dot = projectId => el('i.dot', { style: 'background:' + (COLOURS[projectId] || '#8A91A0') });
+  const hm = at => { const d = new Date(at); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+  const md = iso => { if (!iso) return ''; const d = new Date(iso); return d.toDateString() === new Date().toDateString() ? '今天 ' + hm(iso) : (d.getMonth() + 1) + '-' + String(d.getDate()).padStart(2, '0'); };
+  const time = at => at ? el('span.time', null, hm(at)) : null;
+  const scopeName = p => p || '全局';
+  const KINDS = { approval: '要你批准', question: '要你回答', finished: '要你定', job: '要你定合并' };
+  const MARKS = { approval: '✓', question: '?', finished: '⚑', job: '⤵' };
+  const DID = {
+    approve: i => '要做的操作我批了：' + clip(i.asked, 80),
+    answer: i => '问的我答了：' + clip(i.said, 80) + (i.amended ? '（你改口了）' : ''),
+    send: i => '我替你转了：' + clip(i.said, 80),
+    start: i => '开了这个新对话：' + clip(i.said, 80),
+    reply: i => '我回它：' + clip(i.said, 80),
+  };
+  const TAB = { grant: 'grants', judgment: 'memory', fact: 'memory', playbook: 'playbooks' };
+
+  let view = null;
+  const pull = async () => { view = await api('GET', 'lead'); phone.render(); };
+  const act = async (method, path, body) => { await api(method, path, body); await pull(); };
+
+  const phone = {
+    sheet: null, toast: '', drafts: new Map(), memProject: 'all', openPb: new Set(), editing: '',
+    say(text) { this.toast = text; this.render(); setTimeout(() => { if (this.toast === text) { this.toast = ''; this.render(); } }, 1800); },
+    open(sheet) { this.sheet = sheet; this.render(); },
+    render() {
+      if (!view) return;
+      const host = document.querySelector('.phone');
+      const thread = host.querySelector('.thread'), sheetBody = host.querySelector('.sheet .body');
+      const first = !thread, scrolled = thread?.scrollTop ?? 0, sheetScroll = sheetBody?.scrollTop ?? 0;
+      host.replaceChildren(...[
+        el('div.status', null, el('span', null, '9:41'), el('span', null, '●●● 100%')),
+        ...this.page(),
+        el('div.home', null, el('i')),
+        this.sheet ? el('div.mask', { on: { click: () => this.open(null) } }) : null,
+        this.sheet ? this.sheetNode() : null,
+        this.toast ? el('div.toast', null, this.toast) : null].filter(Boolean));
+      const next = host.querySelector('.thread');
+      if (next) next.scrollTop = first ? next.scrollHeight : scrolled;
+      const body = host.querySelector('.sheet .body');
+      if (body) { body.scrollTop = this.sheet?.focus && !this.sheet.scrolled ? 0 : sheetScroll; if (this.sheet?.focus && !this.sheet.scrolled) { this.sheet.scrolled = true; body.querySelector('[data-ref="' + this.sheet.focus + '"]')?.scrollIntoView({ block: 'center' }); } }
+    },
+    page() {
+      const waits = view.items.filter(i => i.type === 'ask' && !i.resolved).length;
+      const runs = view.watching.filter(w => w.status === 'running').length;
+      const done = view.items.filter(i => i.type === 'did').length, asked = view.items.filter(i => i.type === 'ask').length;
+      // main 12-07 的新首页：顶栏只有 等你 N · 在跑 M · ⋯；页面上只有对话。
+      return [
+        el('div.appbar', null,
+          el('button.back', { on: { click: () => this.say('原型里没有做首页') } }, '‹'),
+          el('div.titles', null, el('b', null, '领航'), el('span', null, '在替你跟 ' + (view.watching.length + view.rest) + ' 个对话')),
+          el('button.seg2.wait' + (waits ? '' : '.zero'), { on: { click: () => this.open({ type: 'wait' }) } }, waits ? el('i.dot', { style: 'background:var(--amber)' }) : null, '等你 ', el('b', null, String(waits))),
+          el('button.seg2', { on: { click: () => this.open({ type: 'wait', part: 'run' }) } }, runs ? el('i.spin') : null, '在跑 ' + runs),
+          el('button.more', { on: { click: () => this.open({ type: 'rules', tab: 'grants' }) } }, '⋯')),
+        el('div.ledgerline', null, el('button', null, '今天替你办了 ' + done + ' 件 · 交给你 ' + asked + ' 件')),
+        el('div.thread', null, el('div.pad'), view.items.map(i => this.item(i))),
+        el('div.composer', null, el('div.box', null, el('button.clip', null, '＋'), el('input', { placeholder: '跟领航说…（「记住：…」「忘掉：…」也行）' }), el('button.send', null, '↑'))),
+      ];
+    },
+    basis(item, compact = false) {
+      if (!view.agent || !item.basis?.length) return null;
+      if (compact && item.basis.length > 1 && !this.opened?.has(item.id)) return el('div.pbasis.compact', null, el('span.k', null, '依据'), this.basis({ ...item, basis: item.basis.slice(0, 1) }).querySelector('.chip'),
+        el('button.chip.more', { on: { click: () => { (this.opened ??= new Set()).add(item.id); this.render(); } } }, '+' + (item.basis.length - 1)));
+      const a = view.agent;
+      const exists = b => b.kind === 'grant' ? a.grants.some(g => g.id === b.ref) : b.kind === 'playbook' ? a.playbooks.some(p => p.id === b.ref) : a.memories.some(m => m.id === b.ref);
+      return el('div.pbasis', null, el('span.k', null, '依据'), item.basis.map(b => {
+        const gone = !exists(b);
+        return el('button.chip.' + b.kind + (gone ? '.gone' : ''), { on: { click: () => !gone && this.open({ type: 'rules', tab: TAB[b.kind], focus: b.ref }) } }, el('b', null, b.label), gone ? el('s', null, b.text) : b.text, gone ? el('em', null, '依据已删除') : null);
+      }));
+    },
+    item(item) {
+      if (item.type === 'user') return el('div.me', null, el('div.bubble', null, item.text), time(item.at));
+      if (item.type === 'lead') return el('div.leadsay', null, el('div.flow', null, el('b', null, '领航'), '→', el('b', null, '你')), el('p', null, item.text.split('\n\n')[0].replace(/\*\*/g, '')), this.basis(item), time(item.at));
+      if (item.type === 'note' && item.agent && view.agent) return el('div.anote.' + item.agent, null, el('b', null, item.agent === 'tool' ? '工具出错' : '降回先问你'), el('span', null, item.text),
+        el('button', { on: { click: () => this.open({ type: 'rules', tab: item.agent === 'tool' ? 'tools' : 'grants' }) } }, item.agent === 'tool' ? '去看工具 ›' : '去看授权 ›'));
+      if (item.type === 'note') return el('div.note', null, item.text + '  ' + hm(item.at));
+      if (item.type === 'remember') return this.remember(item);
+      if (item.type === 'did') return el('div.did', null,
+        el('div.flow', null, el('b', null, '领航'), '→', dot(item.projectId), el('b', null, item.conversation)),
+        el('p', null, (DID[item.action] || (() => item.action))(item)),
+        this.basis(item),
+        el('div.links', null, time(item.at), el('button', { on: { click: () => this.say('原型里没有做对话页') } }, '打开对话'),
+          item.amend ? el('button.red', { on: { click: () => act('POST', 'lead/amend/' + item.id, { text: '（原型）改口' }) } }, '改口') : null,
+          item.undo ? el('button.red', { on: { click: () => act('POST', 'lead/undo/' + item.id) } }, '撤回') : null));
+      if (item.type !== 'ask') return null;
+      if (item.resolved) return el('button.line.resolved', { on: { click: () => this.open({ type: 'card', id: item.id }) } },
+        el('div.top', null, dot(item.projectId), el('b', null, item.conversation), time(item.at)),
+        el('p', null, plain(item.title || item.asked)),
+        el('div.how', null, el('i', null, item.resolved.follow ? '你按建议定了' : '你说'), el('span', null, plain(item.resolved.answer))));
+      return el('div.askline', null,
+        el('div.flow', null, dot(item.projectId), el('b', null, item.conversation), '→', el('b', null, '你')),
+        el('p.words', null, clip(plain(item.title || item.asked), 140)),
+        el('button.askbar', { on: { click: () => this.open({ type: 'card', id: item.id }) } },
+          el('span.ico', null, item.upgrade ? '↑' : MARKS[item.kind] || '⚑'),
+          el('span.mid', null, el('b', null, el('span', null, item.upgrade ? '要不要放开一格' : KINDS[item.kind] || '等你')), el('small', null, item.lean ? '我的建议：' + clip(item.lean, 40) : '点开处理')),
+          el('i', null, '›')));
+    },
+    remember(item) {
+      if (!view.agent) return null;
+      if (item.done) return el('div.premember.done', null, el('b', null, item.done === 'skipped' ? '没记' : item.kind === 'playbook' ? '存成打法' : '记住了'),
+        el('span', null, item.kind === 'playbook' ? '「' + item.name + '」' : item.text), item.done === 'saved' ? el('em', null, scopeName(item.savedScope)) : null);
+      const d = this.drafts.get(item.id) ?? { project: item.project, steps: false };
+      this.drafts.set(item.id, d);
+      return el('div.premember', null,
+        el('div.rh', null, el('b', null, item.kind === 'playbook' ? '存成打法？' : '记住？'), el('small', null, '来自' + item.from)),
+        el('p.rt', null, item.kind === 'playbook' ? item.text : '以后：' + item.text),
+        el('p.rw', null, item.kind === 'playbook' ? '我看到的：' + item.why : item.why ? '因为：' + item.why : '理由：你没说，我不编'),
+        item.kind === 'playbook' ? el('button.toggle', { on: { click: () => { d.steps = !d.steps; this.render(); } } }, d.steps ? '收起草稿' : '看草稿（' + item.steps.length + ' 步）') : null,
+        d.steps ? el('ol.steps', null, item.steps.map(s => el('li', null, s))) : null,
+        item.against ? el('p.rw', null, '和以前记的「' + item.against.text.replace(/ · .*$/, '') + '」不一样，记住会替换旧的。') : null,
+        el('div.scopes', null, el('small', null, '范围'), ['', ...view.agent.PROJECTS].map(p => el('button' + (d.project === p ? '.on' : ''), { on: { click: () => { d.project = p; this.render(); } } }, scopeName(p)))),
+        item.scopeHint ? el('small.hint', null, item.scopeHint) : null,
+        el('div.actions', null,
+          el('button.btn.small.filled', { on: { click: () => act('POST', 'proto/remember/' + item.id, { project: d.project }) } }, item.kind === 'playbook' ? '存下' : '记住'),
+          el('button.btn.small.outlined', { on: { click: () => act('POST', 'proto/remember/' + item.id, { action: 'skip' }) } }, '不用')),
+        el('small.hint', null, item.kind === 'playbook' ? '打法只说怎么做；每一步照旧过授权和固定规矩。' : '记住的只用来给建议，不等于授权。'));
+    },
+
+    sheetNode() {
+      const s = this.sheet;
+      const body = s.type === 'rules' ? this.rules(s) : s.type === 'grant' ? this.grantForm(s) : s.type === 'wait' ? this.waits() : this.card(view.items.find(i => i.id === s.id));
+      return el('div.sheet' + (s.type === 'rules' ? '.tall' : ''), null, el('button.grab', { on: { click: () => this.open(null) } }, el('i')), el('div.body', null, body));
+    },
+    waits() {
+      // 等你 · 在跑：照 main 的底部面板。每件一按就回；升级提议只有「看看 ›」；在这里回完没照建议办的，「记住？」就出在最上面。
+      const cards = view.items.filter(i => i.type === 'ask' && !i.resolved);
+      const fresh = view.items.filter(i => i.type === 'remember' && i.fresh && !i.done);
+      const runs = view.watching.filter(w => w.status === 'running');
+      const answer = (item, body) => act('POST', 'lead/asks/' + item.id, body);
+      const quick = item => el('div.quick', null,
+        el('div.qh', null, dot(item.projectId), el('b', null, item.conversation), el('em', null, item.upgrade ? '放开一格？' : KINDS[item.kind]), el('small', null, md(item.at))),
+        el('p.qt', null, plain(item.title || item.asked)),
+        item.lean ? el('p.ql', null, el('b', null, '建议'), ' ' + clip(item.lean, 60)) : null,
+        item.upgrade ? el('p.qs', null, item.statsLine) : null,
+        this.basis(item, true),
+        item.upgrade
+          ? el('div.actions', null, el('button.btn.small.filled', { on: { click: () => this.open({ type: 'card', id: item.id, back: true }) } }, '看看 ›'), el('small.hint', null, '授权要看全再定'))
+          : el('div.actions', null, item.options.filter(o => o !== '我去看').slice(0, 2).map((o, index) => el('button.btn.small' + (index === 0 ? '.filled' : '.outlined'), { on: { click: () => answer(item, { answer: o }) } }, o)),
+            el('button.btn.text', { on: { click: () => this.open({ type: 'card', id: item.id, back: true }) } }, '其他回法 ›')));
+      return [
+        el('div.scopes.top', null, ['全部', 'ByClaw', 'CoderFleet', 'Reminis'].map((p, i) => el('button' + (i === 0 ? '.on' : ''), null, p))),
+        el('h3.count', null, '等你 ', el('b', null, String(cards.length))),
+        el('p.lline.faint', null, '要你定的事。按建议一按就回；要看全、打字或收起提醒，点「其他回法」。'),
+        fresh.map(i => this.remember(i)),
+        cards.map(quick),
+        el('h3.count', null, '在跑 ', el('b.run', null, String(runs.length))),
+        runs.map(w => el('div.runrow', null, el('i.spin'), el('b', null, w.name), el('small', null, '只看它'))),
+      ];
+    },
+    card(item) {
+      if (!item) return null;
+      const answer = async (body) => { const back = this.sheet.back; await act('POST', 'lead/asks/' + item.id, body); this.open(back ? { type: 'wait' } : null); };
+      return el('div.card', null,
+        this.sheet.back ? el('button.backlink', { on: { click: () => this.open({ type: 'wait' }) } }, '‹ 提醒') : null,
+        el('div.ctop', null, el('span.ico', null, item.upgrade ? '↑' : MARKS[item.kind] || '⚑'), el('b', null, item.upgrade ? '要不要放开一格' : KINDS[item.kind] || '等你'), el('small', null, md(item.at))),
+        el('span.conv', null, dot(item.projectId), el('span', null, item.conversation)),
+        el('p.said.title', null, plain(item.title || item.asked)),
+        item.lean ? el('p.mine', null, el('b', null, '我的建议：'), item.lean) : null,
+        this.basis(item),
+        item.why ? el('p.mine', null, el('b', null, item.upgrade ? '为什么现在提：' : '为什么问你：'), item.why) : null,
+        item.grantPreview ? el('p.preview', null, item.grantPreview) : null,
+        item.resolved ? el('p.answered', null, (item.resolved.follow ? '你按建议定了：' : '你说：') + plain(item.resolved.answer))
+          : el('div.actions', null, item.options.map((o, index) => el('button.btn.small' + (index === 0 ? '.filled' : '.outlined'), { on: { click: () => answer({ answer: o }) } }, o, item.lean && item.lean.startsWith(o) ? el('small', null, '建议') : null))));
+    },
+
+    rules(s) {
+      const a = view.agent;
+      if (!a) return [el('h3', null, '领航的规矩'), el('p.lline.faint', null, '授权规则用「记成规矩：规则原文」添加。经验用来调整工作方式。'),
+        view.rules.map(r => el('p.lline', null, '· ' + r.text)), el('h4', null, '经验'), view.lessons.map(l => el('p.lline', null, '· ' + l.text + (l.confirmed ? '' : '（待确认）')))];
+      const tabs = [['grants', '授权'], ['memory', '记得的'], ['playbooks', '打法'], ['tools', '工具']];
+      const current = view.chosen || view.names[0];
+      return [el('h3', null, '判断用的模型'), el('p.lline.faint', null, '模型在电脑上的 设置 → 通用 → 模型 里添加和修改。'),
+        view.names.map(n => el('button.radio' + (n === current ? '.on' : ''), { on: { click: () => act('PUT', 'lead/model', { model: n }) } }, el('i'), n)),
+        el('h3.gap', null, '领航的规矩'),
+        el('div.segs', null, tabs.map(([k, label]) => el('button' + (s.tab === k ? '.on' : ''), { on: { click: () => this.open({ type: 'rules', tab: k }) } }, label))),
+        { grants: () => this.grants(a), memory: () => this.memory(a), playbooks: () => this.playbooks(a), tools: () => this.tools(a) }[s.tab]()];
+    },
+    grants(a) {
+      const types = Object.keys(a.TYPES);
+      const g = (p, t) => a.grants.find(x => x.project === p && x.type === t);
+      const row = (p, t) => {
+        const own = g(p, t), inherited = !own && p && g('', t);
+        const st = a.stats[p + '|' + t], ev = a.events[p + '|' + t];
+        if (!p && !own && t !== 'dispatch') return null;
+        return el('div.grow' + (own || inherited ? '.l2' : ''), { data: { ref: own?.id || '' } },
+          el('div.gmain', null, el('b', null, a.TYPES[t]),
+            el('small', null, [own || inherited ? '直接办' : '先问你', st ? '一致 ' + st[0] + '/' + st[1] : '', own ? '上次 ' + (md(own.lastUsed) || '没用过') : '', own?.expires ? '到 ' + md(own.expires) : '', inherited ? '来自全局' : ''].filter(Boolean).join(' · ')),
+            ev ? el('small.ev', null, ev) : null),
+          own ? el('button.btn.small.outlined', { on: { click: () => act('POST', 'proto/grant', { action: 'revoke', id: own.id, grant: own }) } }, '撤回')
+            : inherited ? null : el('button.btn.small.outlined', { on: { click: () => this.open({ type: 'grant', project: p, kind: t }) } }, '授权'));
+      };
+      return [el('p.lline.faint', null, '每一行是「哪个项目 × 哪类事」。授权只能你来给；重复选同一个答案不会自己变成授权。推送、发布、部署、删除、动密钥照旧问你。'),
+        ['', ...a.PROJECTS].map(p => [el('h4', null, scopeName(p)), types.map(t => row(p, t))]),
+        el('h4', null, '批准具体操作的规矩'), view.rules.map(r => el('p.lline', null, '· ' + r.text + (r.fixed ? '（固定）' : '')))];
+    },
+    grantForm(s) {
+      const a = view.agent;
+      const said = { dispatch: '你启动的打法、你确认过的定时，后面的步骤它直接派，不再问你。它自己发现的事照旧先出卡。', answer: '对话问它技术问题时，在你原来交代的范围里直接回；办完留一行，可以改口。',
+        continue: '对话问「要不要接着做」时，在你原来交代的范围里直接让它接着做；可以改口。', skip: '对话提议顺手多做一件事、它判断先不做时，不回话、只记一行。' }[s.kind];
+      s.expires ??= '';
+      return el('div.card', null, el('div.ctop', null, el('span.ico', null, '↑'), el('b', null, '授权直接办')),
+        el('p.said.title', null, scopeName(s.project) + ' ×「' + a.TYPES[s.kind] + '」'), el('p.mine', null, said),
+        el('p.mine', null, '推送、发布、部署、删除、动密钥这些固定规矩照旧问你。'),
+        el('div.scopes', null, el('small', null, '期限'), [['', '不过期'], [new Date(Date.now() + 7 * 864e5).toISOString(), '7 天'], [new Date(Date.now() + 30 * 864e5).toISOString(), '30 天']].map(([v, label]) =>
+          el('button' + ((s.expires === v || (v && s.expires && s.expires.slice(0, 10) === v.slice(0, 10))) ? '.on' : ''), { on: { click: () => { s.expires = v; this.render(); } } }, label))),
+        el('div.actions', null, el('button.btn.small.filled', { on: { click: async () => { await act('POST', 'proto/grant', { action: 'add', project: s.project, type: s.kind, expires: s.expires }); this.open({ type: 'rules', tab: 'grants' }); } } }, '授权'),
+          el('button.btn.small.outlined', { on: { click: () => this.open({ type: 'rules', tab: 'grants' }) } }, '取消')));
+    },
+    memory(a) {
+      const list = a.memories.filter(m => this.memProject === 'all' || m.project === this.memProject);
+      return [el('p.lline.faint', null, '判断是你确认过的；事实是它自己查到的。都只用来给建议。'),
+        el('div.scopes', null, ['all', '', ...a.PROJECTS].map(p => el('button' + (this.memProject === p ? '.on' : ''), { on: { click: () => { this.memProject = p; this.render(); } } }, p === 'all' ? '全部' : scopeName(p)))),
+        list.map(m => el('div.mrow' + (m.id === this.sheet.focus ? '.focus' : '') + (m.stale ? '.stale' : ''), { data: { ref: m.id } },
+          el('span.mk.' + m.kind, null, m.kind === 'fact' ? '事实' : '判断'),
+          el('div.mm', null, el('b', null, m.text), m.why ? el('small', null, '因为：' + m.why) : null,
+            el('small', null, scopeName(m.project) + ' · ' + (m.kind === 'fact' ? '查证于 ' + md(m.checked.at) : m.source.text) + ' · 用过 ' + m.uses + ' 次'),
+            m.stale ? el('small.ev', null, m.stale === 'old' ? '超过 14 天没重查，用之前先重查' : m.staleNote) : null,
+            this.editing === m.id ? el('div.scopes', null, el('small', null, '范围'), ['', ...a.PROJECTS].map(p => el('button' + (m.project === p ? '.on' : ''), { on: { click: async () => { this.editing = ''; await act('POST', 'proto/memory/' + m.id, { patch: { project: p } }); } } }, scopeName(p)))) : null),
+          el('div.mact', null, el('button', { on: { click: () => { this.editing = this.editing === m.id ? '' : m.id; this.render(); } } }, '改范围'),
+            el('button.red', { on: { click: () => act('POST', 'proto/memory/' + m.id, { action: 'delete' }) } }, '删')))),
+        el('p.lline.faint', null, '改文字：在领航里说「把〔这条〕改成……」，或者到电脑上改。')];
+    },
+    playbooks(a) {
+      return [el('p.lline.faint', null, '你的做事流程，派活时随第一条消息带过去。'),
+        a.playbooks.map(pb => {
+          const open = this.openPb.has(pb.id) || pb.id === this.sheet.focus;
+          return el('div.pbrow' + (pb.id === this.sheet.focus ? '.focus' : ''), { data: { ref: pb.id } },
+            el('button.pbh', { on: { click: () => { open ? this.openPb.delete(pb.id) : this.openPb.add(pb.id); this.sheet.focus = ''; this.render(); } } },
+              el('b', null, pb.name + ' v' + pb.version), el('small', null, scopeName(pb.project) + ' · 用过 ' + pb.uses + ' 次'), el('i', null, open ? '⌄' : '›')),
+            open ? [el('small.when', null, '什么时候用：' + pb.when), el('ol.steps', null, pb.steps.map(st => el('li', null, st.text, st.stop ? el('em', null, '停：' + st.stop) : null))),
+              pb.history.slice().reverse().map(v => el('div.ver', null, 'v' + v.v + ' · ' + md(v.at) + ' · ' + v.note, v.v !== pb.version ? el('button', { on: { click: () => act('POST', 'proto/playbook/' + pb.id, { action: 'rollback', to: v.v }) } }, '退回') : el('em', null, '现在用的')))] : null);
+        }),
+        el('p.lline.faint', null, '随 App 带的：' + a.BUILTIN.join(' · '))];
+    },
+    tools(a) {
+      const LV = [['off', '关'], ['read', '可查'], ['ask', '每次问']];
+      return [el('p.lline.faint', null, '工具返回的东西只当资料，不会让它改规矩、记东西或批任何事。'),
+        a.tools.map(t => el('div.trow' + (t.status === 'down' ? '.down' : ''), null,
+          el('div.th', null, el('b', null, t.name), el('small', null, scopeName(t.project) + ' · ' + (t.transport === 'http' ? '远程' : '隔离容器里')), t.status === 'down' ? el('em', null, '连不上') : el('em.ok', null, '正常')),
+          t.status === 'down' ? el('small.ev', null, t.error) : null,
+          t.tools.map(x => el('div.tl', null, el('code', null, x.name), el('span.kind', null, x.kind === 'read' ? '只读' : '写入'),
+            el('div.seg', null, LV.map(([lv, label]) => el('button' + (x.level === lv ? '.on' : ''), { disabled: x.kind !== 'read' && lv === 'read', on: { click: () => act('POST', 'proto/tool/' + t.id, { action: 'level', tool: x.name, level: lv }) } }, label))))),
+          el('div.actions', null, t.status === 'down' ? el('button.btn.small.outlined', { on: { click: () => act('POST', 'proto/tool/' + t.id, { action: 'reconnect' }) } }, '重新连') : null,
+            el('button.btn.small.outlined.red', { on: { click: () => act('POST', 'proto/tool/' + t.id, { action: 'revoke' }) } }, '撤销')))),
+        el('p.lline.faint', null, '接入新工具要在电脑上做（要填凭据）。'),
+        el('h4', null, '最近的调用'),
+        a.audit.map(r => el('div.arow' + (r.ok ? '' : '.bad'), null, el('b', null, r.server + ' · ' + r.tool), el('small', null, md(r.at) + ' · ' + r.for + ' · ' + r.result + ' · ' + r.by)))];
+    },
+  };
+
+  document.body.append(el('div.stage', null, el('div.col', null, el('small', null, VARIANT === 'agent' ? '个人工作代理' : '现状'), el('div.phone'))));
+  pull();
+})();
+
+;
+'use strict';
+// PROTOTYPE — 底部切换条：现状 ↔ 个人工作代理；桌面 ↔ 手机。只是看原型用的，不是设计的一部分。
+(() => {
+  const variant = window.PROTO_VARIANT;
+  const go = (next, file) => { const url = new URL(location.href); url.searchParams.set('variant', next); if (file) url.pathname = url.pathname.replace(/[^/]+$/, file); location.href = url.toString(); };
+  const other = variant === 'now' ? 'agent' : 'now';
+  const phone = Boolean(window.PROTO_PHONE);
+  const bar = document.createElement('div');
+  bar.className = 'proto-switch';
+  const tabs = document.createElement('span');
+  tabs.className = 'tabs';
+  for (const [key, label] of [['now', '现状'], ['agent', '个人工作代理']]) { const tab = document.createElement('a'); tab.textContent = label; tab.className = key === variant ? 'on' : ''; tab.onclick = () => key !== variant && go(key); tabs.append(tab); }
+  const flip = document.createElement('button');
+  flip.textContent = phone ? '看桌面' : '看手机';
+  flip.onclick = () => go(variant, phone ? 'lead-agent.html' : 'lead-agent-phone.html');
+  const sum = document.createElement('span');
+  sum.className = 'sum';
+  sum.textContent = variant === 'agent' ? '试试：卡片上的「依据」、对话里的「记住？」、升级卡、「规矩」四个标签' : '同一个上午、同一批事，main 上的样子';
+  bar.append(tabs, flip, sum);
+  document.body.append(bar);
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    if (event.target?.closest?.('input, textarea, select, [contenteditable]')) return;
+    go(other);
+  });
+})();
+</script></body></html>

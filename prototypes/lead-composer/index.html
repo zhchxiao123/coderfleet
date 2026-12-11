@@ -1,0 +1,539 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>手机端领航输入框 · 原型选型（现状 / A 紧凑单行 / B 分层）</title>
+<style>
+  :root {
+    --bg: #111318; --page: #0b0c10; --surface: #1d2028; --fill: #2a2e37; --line: #353a45;
+    --text: #e6e7ee; --text2: #b4b7c2; --text3: #80848f;
+    --ink: #e8e8f2; --inkText: #111318; --amber: #e0a84a; --accent: #7aa2f7; --red: #e06c75;
+    --note: #f3f4f7; --noteText: #24262c;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f3f4f7; color: #24262c; font: 14px/1.5 -apple-system, "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", sans-serif; }
+  header.top { position: relative; background: #fff; border-bottom: 1px solid #e2e4ea; padding: 12px 20px; }
+  header.top h1 { font-size: 17px; margin: 0 0 8px; }
+  header.top h1 small { font-weight: 400; color: #6b6f7a; font-size: 13px; margin-left: 8px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid #d6d9e0; border-radius: 9px; overflow: hidden; }
+  .seg button { border: 0; background: #fff; padding: 6px 11px; font: inherit; font-size: 13px; color: #3a3d46; cursor: pointer; border-right: 1px solid #e6e8ee; }
+  .seg button:last-child { border-right: 0; }
+  .seg button.on { background: #24262c; color: #fff; }
+  .controls label { font-size: 13px; color: #555; display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+  .ctl-name { font-size: 12px; color: #8a8e99; margin-right: 4px; }
+
+  main { padding: 18px 20px 40px; }
+  .grid { display: flex; gap: 22px; align-items: flex-start; justify-content: center; flex-wrap: wrap; }
+  .col { display: flex; flex-direction: column; gap: 10px; }
+  .col-head { display: flex; align-items: baseline; gap: 8px; }
+  .col-head b { font-size: 15px; }
+  .badge { font-size: 12px; padding: 1px 8px; border-radius: 10px; background: #e6e8ee; color: #555; }
+  .badge.rec { background: #1f8a4c; color: #fff; }
+  .metrics { font-size: 12px; color: #6b6f7a; font-variant-numeric: tabular-nums; min-height: 18px; }
+  .metrics b { color: #24262c; font-weight: 600; }
+  .tradeoff { background: #fff; border: 1px solid #e2e4ea; border-radius: 10px; padding: 10px 12px; font-size: 12.5px; line-height: 1.6; }
+  .tradeoff div { display: flex; gap: 6px; }
+  .tradeoff .p::before { content: "＋"; color: #1f8a4c; font-weight: 700; }
+  .tradeoff .m::before { content: "－"; color: #c0392b; font-weight: 700; }
+  .tradeoff .o::before { content: "·"; color: #888; font-weight: 700; }
+
+  /* ---------- phone ---------- */
+  .phone { position: relative; background: var(--bg); color: var(--text); border-radius: 26px; overflow: hidden;
+    box-shadow: 0 0 0 8px #1b1c20, 0 12px 30px rgba(0,0,0,.25); display: flex; flex-direction: column;
+    font-family: -apple-system, "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", sans-serif; }
+  .status { height: 30px; display: flex; align-items: center; justify-content: space-between; padding: 0 22px; font-size: 13px; font-weight: 600; flex: none; }
+  .appbar { height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-bottom: 1px solid #1f222a; flex: none; }
+  .appbar .back { color: var(--text2); font-size: 20px; width: 20px; }
+  .appbar .title { font-weight: 600; font-size: 16px; }
+  .appbar .sub { color: var(--text3); font-size: 12px; margin-left: auto; }
+  .watch { margin: 8px 10px 0; background: var(--surface); border-radius: 14px; padding: 10px 12px; display: flex; gap: 8px; align-items: center; font-size: 13.5px; flex: none; }
+  .watch b { font-weight: 600; }
+  .watch span { color: var(--text3); font-size: 12.5px; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .thread { flex: 1; overflow-y: auto; padding: 10px 12px 6px; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .msg { max-width: 86%; font-size: 14.5px; line-height: 1.5; }
+  .msg.me { align-self: flex-end; background: #2b3242; padding: 8px 12px; border-radius: 16px 16px 4px 16px; }
+  .msg.me .to { display: block; color: var(--amber); font-size: 12px; }
+  .msg.lead { align-self: flex-start; color: var(--text); }
+  .msg .t { display: block; font-size: 11px; color: var(--text3); margin-bottom: 2px; }
+  .card { align-self: stretch; border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; font-size: 13.5px; }
+  .card .k { color: var(--amber); font-size: 12px; font-weight: 600; }
+  .card button { margin-top: 6px; background: transparent; border: 1px solid var(--line); color: var(--text2); border-radius: 14px; padding: 3px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+  .working { display: flex; align-items: center; gap: 8px; color: var(--accent); font-size: 14px; }
+  .spin { width: 12px; height: 12px; border: 1.6px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; flex: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .homebar { flex: none; position: relative; background: repeating-linear-gradient(135deg, rgba(224,108,117,.10) 0 6px, transparent 6px 12px); border-top: 1px dashed rgba(224,108,117,.55); }
+  .homebar.ind::after { content: ""; position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); width: 120px; height: 5px; border-radius: 3px; background: #d0d2da; }
+  .homebar .lab, .gaplab { position: absolute; left: 8px; font-size: 9.5px; color: #e9a0a6; line-height: 1; }
+  .homebar .lab { top: 3px; }
+  .gaplab { color: #7fd1a0; right: 14px; left: auto; z-index: 4; background: rgba(0,0,0,.55); padding: 1px 5px; border-radius: 5px; pointer-events: none; }
+  .phone.no-guides .homebar { background: none; border-top-color: transparent; } .phone.no-guides .homebar .lab, .phone.no-guides .gaplab { display: none; }
+
+  .kb { flex: none; background: #2a2c33; display: flex; flex-direction: column; justify-content: space-evenly; padding: 4px 3px 18px; }
+  .kb .row { display: flex; gap: 5px; justify-content: center; }
+  .kb .row i { flex: 1; max-width: 32px; height: 38px; background: #4a4d56; border-radius: 5px; font-style: normal; font-size: 15px; display: flex; align-items: center; justify-content: center; color: #ddd; }
+  .kb .row i.w { max-width: 160px; flex: 5; font-size: 12px; }
+  .kb .row i.s { max-width: 48px; flex: 1.5; background: #3a3c44; font-size: 12px; }
+  .kb-tag { position: absolute; right: 8px; font-size: 10px; color: #aaa; background: rgba(0,0,0,.4); padding: 1px 6px; border-radius: 6px; }
+
+  .wrap { flex: none; padding: 4px 10px 8px; position: relative; }
+  .single .box { box-shadow: 0 -2px 14px rgba(0,0,0,.18); }
+  .box { background: var(--surface); border-radius: 22px; border: 1.5px solid transparent; box-shadow: 0 4px 20px rgba(0,0,0,.25); }
+  .box.replying { border-color: var(--amber); }
+  textarea { display: block; width: 100%; resize: none; border: 0; outline: 0; background: transparent; color: var(--text);
+    font: inherit; font-size: 16px; line-height: 24px; padding: 6px 0; margin: 0; overflow-y: auto; }
+  textarea::placeholder { color: var(--text3); }
+  .single textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ibtn { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 0; background: transparent; color: var(--text2); display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
+  .ibtn svg { width: 22px; height: 22px; }
+  .send { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 0; display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; background: var(--fill); color: var(--text3); }
+  .send.on { background: var(--ink); color: var(--inkText); }
+  .send:disabled { cursor: default; }
+  .send svg { width: 20px; height: 20px; }
+  .send.stop { background: var(--ink); }
+  .send.stop i { width: 11px; height: 11px; border-radius: 2.5px; background: var(--inkText); }
+  .send.stop.stopping { opacity: .45; }
+  .send.reply { width: auto; padding: 0 14px; border-radius: 18px; font-weight: 600; font-size: 13.5px; }
+  .send.reply.on { background: var(--amber); color: #fff; }
+  .chip { flex: none; height: 30px; padding: 0 10px; border-radius: 15px; background: var(--fill); color: var(--text2); border: 0; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  .chip:disabled { opacity: .5; }
+  .replyrow { display: flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--text2); padding: 2px 0 2px; }
+  .replyrow .lab { color: var(--amber); font-weight: 600; flex: none; }
+  .replyrow .dot { width: 8px; height: 8px; border-radius: 50%; background: #9ece6a; flex: none; margin-right: 3px; }
+  .replyrow .s { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .replyrow .s b { color: var(--text); }
+  .replyrow .x { flex: none; width: 26px; height: 26px; border: 0; background: transparent; color: var(--text3); cursor: pointer; font-size: 13px; }
+  .atts { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0 6px; }
+  .att { position: relative; flex: none; width: 60px; height: 60px; border-radius: 10px; }
+  .att.img { background: linear-gradient(135deg, #5b6b8c, #a46d8c 60%, #d5a35a); }
+  .att.file { width: auto; max-width: 170px; background: var(--fill); display: flex; align-items: center; gap: 8px; padding: 0 12px 0 10px; font-size: 12.5px; }
+  .att.file .ic { width: 26px; height: 32px; border-radius: 4px; background: #3d4250; flex: none; display: flex; align-items: center; justify-content: center; font-size: 9px; color: var(--text2); }
+  .att.file .nm { overflow: hidden; }
+  .att.file .nm div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .att.file .nm small { color: var(--text3); }
+  .att.up > *:not(.rm):not(.ld) { opacity: .45; }
+  .att.up.img { opacity: .6; }
+  .att .ld { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; }
+  .att .rm { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; border-radius: 50%; background: rgba(15,17,21,.72); color: #fff; border: 0; font-size: 11px; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; }
+
+  /* 现状 */
+  .v-now .box { padding: 8px 8px 8px 12px; }
+  .v-now .bar { display: flex; align-items: center; gap: 2px; }
+  .v-now .chips { flex: 1; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 6px 0 2px; }
+  .v-now .chips::-webkit-scrollbar, .atts::-webkit-scrollbar, .layer::-webkit-scrollbar { display: none; }
+  .v-now .ibtn { margin-left: -6px; }
+
+  /* A 和 B 共用：一行 —— 左按钮 / 文字 / 右按钮，多行时按钮贴底 */
+  .single .box { padding: 6px 6px 6px 6px; }
+  .single .line { display: flex; align-items: flex-end; gap: 4px; }
+  .single .line textarea { flex: 1; min-width: 0; }
+  .single .extra { padding: 0 6px 0 10px; }
+
+  /* A 的 ＋ 菜单 */
+  .sheet { position: absolute; left: 10px; right: 10px; bottom: calc(100% + 6px); background: #262a33; border: 1px solid #343946; border-radius: 16px; padding: 6px; box-shadow: 0 8px 30px rgba(0,0,0,.45); z-index: 3; }
+  .sheet .it { display: flex; align-items: center; gap: 10px; width: 100%; background: transparent; border: 0; color: var(--text); font: inherit; font-size: 14.5px; padding: 9px 10px; border-radius: 10px; cursor: pointer; text-align: left; }
+  .sheet .it:active, .sheet .it:hover { background: #30343e; }
+  .sheet .it small { color: var(--text3); font-size: 12px; margin-left: auto; }
+  .sheet .sep { font-size: 11.5px; color: var(--text3); padding: 8px 10px 2px; border-top: 1px solid #343946; margin-top: 4px; }
+
+  /* B：快捷建议单独一层，在框外上方，只在框里没东西时出现 */
+  .layer { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 0 2px 6px; transition: opacity .15s; }
+  .layer .chip { height: 28px; background: transparent; border: 1px solid var(--line); color: var(--text2); font-size: 12.5px; }
+  .layer[hidden] { display: none; }
+
+  .toast { position: absolute; left: 50%; top: 84px; transform: translateX(-50%); background: rgba(230,231,238,.95); color: #111; font-size: 12px; padding: 4px 10px; border-radius: 10px; white-space: nowrap; z-index: 5; pointer-events: none; }
+
+  section.doc { max-width: 1060px; margin: 26px auto 0; background: #fff; border: 1px solid #e2e4ea; border-radius: 12px; padding: 18px 24px; }
+  section.doc h2 { font-size: 16px; margin: 18px 0 8px; }
+  section.doc h2:first-child { margin-top: 0; }
+  section.doc table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  section.doc td, section.doc th { border: 1px solid #e6e8ee; padding: 6px 8px; text-align: left; vertical-align: top; }
+  section.doc th { background: #f6f7fa; font-weight: 600; }
+  section.doc ul { margin: 4px 0; padding-left: 20px; }
+  section.doc code { background: #f1f2f5; padding: 0 4px; border-radius: 4px; font-size: 12px; }
+  .ref { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+  .ref img { width: 390px; border-radius: 10px; border: 1px solid #ddd; }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>手机端领航输入框 · 选型原型 <small>同一状态、同一宽度下并排看：现状 / A 紧凑单行 / B 分层（推荐）。手机框里的按钮、输入都能点。</small></h1>
+  <div class="controls">
+    <span><span class="ctl-name">状态</span><span class="seg" id="presets"></span></span>
+    <span><span class="ctl-name">屏宽</span><span class="seg" id="widths"></span></span>
+    <label><input type="checkbox" id="kb"> 键盘弹起（模拟）</label>
+    <label><input type="checkbox" id="reply"> 正在回复一张卡片</label>
+    <label><input type="checkbox" id="guides" checked> 标出安全区和底部留白</label>
+  </div>
+</header>
+
+<main>
+  <div class="grid" id="grid"></div>
+
+  <section class="doc">
+    <h2>一句话</h2>
+    <p>推荐 <b>B 分层</b>：输入框缩成一行（左附件 / 中间打字 / 右发送·停止），两个快捷短语挪到框外上方一层，框里一有字或附件就收起。快捷短语还在明处、一点就发，打字时整行宽度都给输入。A 最省高度，但快捷短语要先点「＋」才看得到。</p>
+
+    <h2>现状的问题（对照附件截图）</h2>
+    <div class="ref">
+      <img src="current.jpg" alt="现状截图" onerror="this.replaceWith(document.createTextNode('（现状截图 current.jpg 未随附）'))">
+      <ul style="flex:1;min-width:260px">
+        <li>占位文字 27 个字，320–390 宽都折成两行，框空着时就占两行高。</li>
+        <li>回形针、两个快捷短语、发送/停止挤在同一行；窄屏要横滑，第二个短语常被截断。</li>
+        <li>开始打字后快捷短语仍在，整行一直占着；键盘弹起时留给对话的高度更少。</li>
+        <li>贴底：框在系统安全区上面又多垫了 8px（<code>_composer</code> 外层 <code>Padding</code> 的下边），阴影还往下投 4px，看着比其他 AI 应用离底远；截图里框下面约 42pt 正是 34 + 8。</li>
+      </ul>
+    </div>
+
+    <h2>三款对比</h2>
+    <table>
+      <tr><th></th><th>现状</th><th>A 紧凑单行</th><th>B 分层（推荐）</th></tr>
+      <tr><td>空态输入区高度（390 宽，含框下额外留白，不含安全区）</td><td id="h-now">—</td><td id="h-a">—</td><td id="h-b">—</td></tr>
+      <tr><td>快捷短语</td><td>框内底栏，一直在</td><td>收进「＋」菜单，多点一次</td><td>框外上方一层，框里有内容就收起</td></tr>
+      <tr><td>占位文字</td><td>27 字，两行</td><td colspan="2">改短为「交代事情，或回它的问题」，只占一行（再长就省略号，不换行）</td></tr>
+      <tr><td>框离底部</td><td>安全区 + 8px；键盘弹起离键盘 8px</td><td colspan="2">只留安全区（全面屏 34、安卓手势条约 24），不额外垫；没有安全区的机型留 6px；键盘弹起离键盘 4px；阴影改为向上投，不再往下“加厚”底部。Home 指示条始终在框下面、不被压住</td></tr>
+      <tr><td>附件入口</td><td>回形针 → 菜单</td><td>「＋」→ 菜单（附件 + 快捷短语），步数不变</td><td>回形针 → 菜单，不变</td></tr>
+      <tr><td>每行打字宽度（390 宽）</td><td>348px（按钮在下面一行）</td><td colspan="2">276px：按钮在字两侧，长句早一点换行；换来空态和输入时少一整行高</td></tr>
+      <tr><td>主要代价</td><td>—</td><td>快捷短语不显眼，新用户不知道有</td><td>空态比 A 多一行（约 34px）；短语行收起时高度变一次</td></tr>
+    </table>
+
+    <h2>不改的行为（三款一致，原型里都能点到）</h2>
+    <table>
+      <tr><th>什么时候</th><th>右边按钮</th><th>依据</th></tr>
+      <tr><td>框里没字没附件</td><td>发送，灰着不能点</td><td rowspan="5">手机 <code>mobile/lib/src/ui/lead_screen.dart</code> <code>_composer</code>（约 868–958 行）；桌面 <code>node-app/ui/js/lead.js</code> <code>updateSend</code>（约 1137 行起）</td></tr>
+      <tr><td>有字或有附件（附件传完）</td><td>发送，可点；发出后清空框和附件</td></tr>
+      <tr><td>领航在跑，框里没东西</td><td>停止（方块）；点后变暗「正在停止…」，不能重复点</td></tr>
+      <tr><td>领航在跑，框里有东西</td><td>变回发送，发出的话排在这一轮之后</td></tr>
+      <tr><td>正在回复一张卡片</td><td>框描琥珀色边、上方「回复 …  ✕」，按钮「回它」，要有字才能点</td></tr>
+      <tr><td>点快捷短语</td><td colspan="2">直接把这句发给领航，不清空框里已打的字、不带附件；发送中不能点（<code>say(hint)</code>）</td></tr>
+      <tr><td>附件还在传</td><td colspan="2">发送灰着；附件可以点 ✕ 去掉</td></tr>
+      <tr><td>键盘弹起</td><td colspan="2">（只改框离键盘的距离）「正在跟的对话」折起；输入区文字最多占可用高度的四成、最多 6 行，超出在框里滚，按钮行不被键盘盖住</td></tr>
+    </table>
+
+    <h2>如果要落地：桌面怎么同步、双端怎么验收</h2>
+    <ul>
+      <li><b>只属于手机的：</b>一行布局、快捷短语换层、键盘弹起时的高度规则、框离底部的留白（桌面没有安全区和软键盘）。桌面窗口宽，输入框保持现在的样子即可。手机里普通对话页 <code>chat_screen.dart</code> 的输入框用的是同样的 <code>fromLTRB(10, 4, 10, 8)</code>，贴底规则应一起改，否则领航页和对话页的输入框高低不一。</li>
+      <li><b>双端共有、要一起改的：</b>
+        <ul>
+          <li>占位文字：手机 <code>lead_screen.dart</code> 和桌面 <code>lead.js</code> 现在各写了一份同样的 27 字。改短时两边一起改成同一句，桌面用同一句（它宽，一行放得下）。</li>
+          <li>快捷短语的显示规则：如果选 B，「框里有字或附件就收起短语」也是显示规则，桌面底栏的短语应同样收起，让两端看到的一样；如果选 A（收进菜单），桌面的「＋」菜单也加上同样两项。</li>
+          <li>短语列表：手机 <code>_hints</code> 和桌面 <code>HINTS</code> 现在各写一份，内容相同；改的时候只能两边同改。</li>
+        </ul>
+      </li>
+      <li><b>不能变的：</b>发送 / 停止 / 回它 / 快捷短语的语义（上表），两端都不改。</li>
+      <li><b>双端验收：</b>手机在 320 / 360 / 390 宽、键盘起落、六种状态逐一截图对照本原型；桌面跑同一张表的状态（空、输入、多行、附件、在跑时停止 / Esc、回复卡片），确认占位与短语规则与手机一致；两端各跑 <code>flutter analyze && flutter test</code>、<code>npm test</code>，<code>mobile/test/lead_test.dart</code> 里按占位文字找输入框的 4 处要跟着改。</li>
+      <li><b>单端例外：</b>如果只改手机、桌面的占位或短语规则先不跟，需要你明确点头才算数；默认两端一起改。</li>
+    </ul>
+
+    <h2>这份原型不是什么</h2>
+    <ul>
+      <li>静态 HTML，只用来看样子和顺序；发送、停止、上传都是模拟的。没改任何业务代码。</li>
+      <li>粉色斜纹 = 系统安全区，绿色小标 = 框下面的额外留白，可在顶栏关掉。</li>
+      <li>键盘是画上去的方块，高度按常见机型估的；真机的安全区、输入法候选栏高度会不一样。</li>
+    </ul>
+  </section>
+</main>
+
+<script>
+const LONG_HINT = '直接说就行：交代一件事，或者一句话回它问你的几件事…';
+const SHORT_HINT = '交代事情，或回它的问题';
+const HINTS = ['现在都在忙什么', '你现在能自己定什么'];
+// 宽、高、键盘高、系统底部安全区：320 = 有 Home 键的小屏（安全区 0），360 = 安卓手势条（约 24），390 = 全面屏 iPhone（34）
+const SIZES = { 320: [320, 568, 216, 0], 360: [360, 660, 262, 24], 390: [390, 720, 291, 34] };
+// 输入框下面额外垫多少：现状在安全区上面再垫 8（lead_screen.dart _composer 的 Padding 下边 8），键盘弹起时离键盘 8；
+// A / B 有安全区时不再额外垫（框下沿就是安全区上沿），没有安全区的机型留 6；键盘弹起时离键盘 4。
+const gapBelow = (v, kb, safe) => v === 'now' ? 8 : kb ? 4 : safe > 0 ? 0 : 6;
+const VARIANTS = [
+  { id: 'now', name: '现状', tag: '对照', notes: [
+    ['m', '占位 27 字，窄屏折成两行，空着也是两行高'],
+    ['m', '短语和回形针、发送挤一行，窄屏要横滑'],
+    ['m', '打字后短语仍占着一整行'],
+    ['m', '安全区上面再垫 8px，加向下阴影，看着离底远'],
+  ] },
+  { id: 'a', name: 'A 紧凑单行', tag: '最省高度', notes: [
+    ['p', '空态只有一行，键盘弹起后留给对话最多'],
+    ['p', '占位改短，只占一行'],
+    ['m', '按钮放在字的两侧，每行能打的字比现状窄约 70px（换来少一整行高）'],
+    ['p', '框下沿直接落在安全区上沿；键盘弹起离键盘 4px'],
+    ['m', '快捷短语收进「＋」，多点一次；不点开就不知道有'],
+    ['o', '附件仍是点一下出菜单，步数不变'],
+  ] },
+  { id: 'b', name: 'B 分层', tag: '推荐', notes: [
+    ['p', '快捷短语留在明处，一点就发，和现在一样'],
+    ['p', '框里一有字或附件，短语层就收起，整行给输入'],
+    ['p', '输入框本身和 A 一样只有一行（每行同样窄约 70px）'],
+    ['p', '贴底规则同 A：去掉额外留白，保留安全区'],
+    ['m', '空态比 A 多一行（约 34px）'],
+    ['m', '短语层收起 / 出现时高度变一次（淡出，不跳）'],
+  ] },
+];
+const PRESETS = {
+  empty:  { label: '空态', text: '', atts: [], run: false },
+  typed:  { label: '输入后', text: '帮我看看 api 那个对话为什么卡住了', atts: [], run: false },
+  multi:  { label: '多行', text: '先别合并 web 那个分支。\n1. 把登录页的测试补上\n2. 跑一遍 npm test，失败的贴给我\n3. 手机端 320 宽截个图\n4. 都过了再告诉我，我来定要不要合\n5. 期间有要我批的操作，先问我', atts: [], run: false },
+  attach: { label: '带附件', text: '这个报错怎么回事', atts: [{ kind: 'img' }, { kind: 'file', name: 'build-error.log', size: '12 KB' }], run: false },
+  run:    { label: '生成中 · 停止', text: '', atts: [], run: true },
+  kb:     { label: '键盘弹起', text: '帮我看看 api 那个', atts: [], run: false, kb: true },
+};
+const BASE_MSGS = [
+  { who: 'me', text: '把 api 那个对话的测试跑一遍', t: '10:02' },
+  { who: 'lead', text: '好，交给 api-2 去跑了。跑完或者它要你批什么，我在这里告诉你。', t: '10:02' },
+  { who: 'card', k: '等你 · api-2', text: '要你批一个操作：npm install 新增 2 个依赖' },
+];
+
+const ICON = {
+  clip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M16.5 6.5v10a4.5 4.5 0 0 1-9 0V5.5a3 3 0 0 1 6 0v10a1.5 1.5 0 0 1-3 0V7"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  up:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
+};
+
+let width = 390, preset = 'empty', kbGlobal = false, replyGlobal = false, guides = true;
+const phones = {};
+
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
+
+function fresh(v) {
+  const p = PRESETS[preset];
+  return { v, text: p.text, atts: p.atts.map(a => ({ ...a })), run: p.run, stopping: false, sending: false,
+    kb: kbGlobal || !!p.kb, reply: replyGlobal, sheet: false, menu: false, msgs: BASE_MSGS.map(m => ({ ...m })), focus: false };
+}
+
+function derive(s) {
+  const content = Boolean(s.text.trim()) || s.atts.length > 0;
+  const uploading = s.atts.some(a => a.up);
+  const stop = s.run && !content;
+  const canSend = !s.sending && !uploading && (s.reply ? Boolean(s.text.trim()) : content);
+  return { content, uploading, stop, canSend };
+}
+
+function sendBtn(s) {
+  const d = derive(s);
+  if (d.stop) return `<button class="send stop ${s.stopping ? 'stopping' : ''}" data-act="stop" title="${s.stopping ? '正在停止…' : '停止'}" ${s.stopping ? 'disabled' : ''}><i></i></button>`;
+  if (s.reply) return `<button class="send reply ${d.canSend ? 'on' : ''}" data-act="send" ${d.canSend ? '' : 'disabled'} title="回复「api-2」">回它</button>`;
+  return `<button class="send ${d.canSend ? 'on' : ''}" data-act="send" ${d.canSend ? '' : 'disabled'} title="发送">${ICON.up}</button>`;
+}
+
+function replyRow(s) {
+  return s.reply ? `<div class="replyrow"><span class="lab">回复</span><span class="dot"></span><span class="s"><b>api-2</b>：要你批一个操作：npm install 新增 2 个依赖</span><button class="x" data-act="unreply" title="不回这件了">✕</button></div>` : '';
+}
+
+function attRow(s) {
+  if (!s.atts.length) return '';
+  return `<div class="atts">${s.atts.map((a, i) => a.kind === 'img'
+    ? `<div class="att img ${a.up ? 'up' : ''}">${a.up ? '<span class="ld"><span class="spin"></span></span>' : ''}<button class="rm" data-act="rm" data-i="${i}">✕</button></div>`
+    : `<div class="att file ${a.up ? 'up' : ''}"><span class="ic">LOG</span><span class="nm"><div>${esc(a.name)}</div><small>${a.size}</small></span>${a.up ? '<span class="ld"><span class="spin"></span></span>' : ''}<button class="rm" data-act="rm" data-i="${i}">✕</button></div>`).join('')}</div>`;
+}
+
+function chips(s, cls = 'chip') {
+  return HINTS.map(h => `<button class="${cls}" data-act="hint" data-h="${esc(h)}" ${s.sending ? 'disabled' : ''}>${esc(h)}</button>`).join('');
+}
+
+function attachMenu(s, withHints) {
+  if (!s.menu) return '';
+  return `<div class="sheet">
+    <button class="it" data-act="add-img">🖼  照片<small>相册</small></button>
+    <button class="it" data-act="add-img">📷  拍照</button>
+    <button class="it" data-act="add-file">📄  文件<small>图片、PDF 或任意文件</small></button>
+    ${withHints ? `<div class="sep">快捷问法 · 点了直接发给领航</div>${HINTS.map(h => `<button class="it" data-act="hint" data-h="${esc(h)}" ${s.sending ? 'disabled' : ''}>💬  ${esc(h)}</button>`).join('')}` : ''}
+  </div>`;
+}
+
+function composer(s) {
+  const hint = s.reply ? '回复「api-2」…' : (s.v === 'now' ? LONG_HINT : SHORT_HINT);
+  if (s.v === 'now') {
+    return `<div class="wrap v-now">${attachMenu(s, false)}<div class="box ${s.reply ? 'replying' : ''}">
+      ${replyRow(s)}${attRow(s)}
+      <textarea rows="1" placeholder="${esc(hint)}">${esc(s.text)}</textarea>
+      <div class="bar"><button class="ibtn" data-act="menu" title="添加附件">${ICON.clip}</button>
+        <div class="chips">${chips(s)}</div>${sendBtn(s)}</div>
+    </div></div>`;
+  }
+  const d = derive(s);
+  const layer = s.v === 'b' ? `<div class="layer" ${d.content ? 'hidden' : ''}>${chips(s)}</div>` : '';
+  const left = s.v === 'a' ? `<button class="ibtn" data-act="menu" title="附件和快捷问法">${ICON.plus}</button>` : `<button class="ibtn" data-act="menu" title="添加附件">${ICON.clip}</button>`;
+  const extra = replyRow(s) + attRow(s);
+  return `<div class="wrap single v-${s.v}">${attachMenu(s, s.v === 'a')}${layer}<div class="box ${s.reply ? 'replying' : ''}">
+    ${extra ? `<div class="extra">${extra}</div>` : ''}
+    <div class="line">${left}<textarea rows="1" placeholder="${esc(hint)}">${esc(s.text)}</textarea>${sendBtn(s)}</div>
+  </div></div>`;
+}
+
+function thread(s) {
+  return s.msgs.map(m => m.who === 'card'
+    ? `<div class="card"><div class="k">${esc(m.k)}</div>${esc(m.text)}<br><button data-act="replycard">回它</button></div>`
+    : `<div class="msg ${m.who}"><span class="t">${m.who === 'me' ? '你' : '领航'} · ${m.t}</span>${m.to ? `<span class="to">回复 api-2</span>` : ''}${esc(m.text).replace(/\n/g, '<br>')}</div>`).join('')
+    + (s.run ? `<div class="working"><span class="spin"></span>${s.stopping ? '正在停止…' : '领航正在回复…'}</div>` : '');
+}
+
+function keyboard(h) {
+  const r = (keys, cls = '') => `<div class="row">${keys.split(' ').map(k => `<i class="${cls}">${k}</i>`).join('')}</div>`;
+  return `<div class="kb" style="height:${h}px">${r('q w e r t y u i o p')}${r('a s d f g h j k l')}${r('z x c v b n m')}<div class="row"><i class="s">123</i><i class="s">🌐</i><i class="w">空格</i><i class="s">换行</i></div></div>`;
+}
+
+function render(v) {
+  const s = phones[v], [W, H, K, S] = SIZES[width];
+  const el = document.querySelector(`#ph-${v}`);
+  el.style.width = W + 'px'; el.style.height = H + 'px';
+  el.innerHTML = `
+    <div class="status"><span>9:41</span><span>●●● 100%</span></div>
+    <div class="appbar"><span class="back">‹</span><span class="title">领航</span><span class="sub">${s.run ? '在处理' : '在线'}</span></div>
+    <div class="watch"><b>正在跟的对话</b><span>2 个在跑 · 1 个等你</span>${s.kb ? '▸' : '▾'}</div>
+    <div class="thread">${thread(s)}</div>
+    ${composer(s)}
+    ${s.kb ? keyboard(K) : `<div class="homebar ${S > 0 ? 'ind' : ''}" style="height:${S}px">${S > 0 ? `<span class="lab">系统安全区 ${S}</span>` : ''}</div>`}`;
+  const wrap = el.querySelector('.wrap'), g = gapBelow(v, s.kb, S);
+  wrap.style.paddingBottom = g + 'px';
+  el.classList.toggle('no-guides', !guides);
+  if (s.kb) el.querySelector('.watch').querySelector('span').textContent = '键盘弹起时折起';
+  const ta = el.querySelector('textarea');
+  autosize(v);
+  if (s.focus) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+  const th = el.querySelector('.thread'); th.scrollTop = th.scrollHeight;
+  metrics(v);
+}
+
+// 输入区最多占「页面减去顶部和键盘」的四成，且最多 6 行，超出在框里滚（与 lead_screen.dart 的 room * 0.4 一致）。
+function autosize(v) {
+  const s = phones[v], [, H, K] = SIZES[width];
+  const el = document.querySelector(`#ph-${v}`), ta = el.querySelector('textarea');
+  const room = H - 30 - 44 - (s.kb ? K : SIZES[width][3]);
+  const extra = (s.atts.length ? 68 : 0) + (s.reply ? 30 : 0);
+  const max = Math.min(6 * 24 + 12, Math.max(36, room * 0.4 - extra));
+  ta.style.height = 'auto';
+  ta.style.height = Math.min(ta.scrollHeight, max) + 'px';
+}
+
+function metrics(v) {
+  const el = document.querySelector(`#ph-${v}`), m = document.querySelector(`#m-${v}`);
+  const wrap = el.querySelector('.wrap'), ta = el.querySelector('textarea'), th = el.querySelector('.thread');
+  const s = phones[v], S = SIZES[width][3], g = gapBelow(v, s.kb, S);
+  const below = s.kb ? `框下沿离键盘 <b>${g}</b>px` : `框下沿离屏幕底 <b>${g + S}</b>px（安全区 ${S} + 额外 <b>${g}</b>）`;
+  el.querySelector('.gaplab')?.remove();
+  if (g > 0 || !s.kb) el.insertAdjacentHTML('beforeend', `<span class="gaplab" style="bottom:${s.kb ? SIZES[width][2] - 14 : Math.max(S - 14, 0)}px">额外 ${g}</span>`);
+  m.innerHTML = `${below}<br>输入区高 <b>${wrap.offsetHeight}</b>px · 打字可用宽 <b>${ta.clientWidth}</b>px · 对话区剩 <b>${th.clientHeight}</b>px`;
+}
+
+// 打字时只更新按钮和短语层，不整块重画（不打断输入法）。
+function patch(v) {
+  const s = phones[v], el = document.querySelector(`#ph-${v}`);
+  el.querySelector('.send').outerHTML = sendBtn(s);
+  const layer = el.querySelector('.layer');
+  if (layer) layer.hidden = derive(s).content;
+  autosize(v); metrics(v);
+}
+
+let toastTimer;
+function toast(v, text) {
+  const el = document.querySelector(`#ph-${v}`);
+  el.querySelector('.toast')?.remove();
+  el.insertAdjacentHTML('beforeend', `<div class="toast">${esc(text)}</div>`);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => document.querySelectorAll('.toast').forEach(t => t.remove()), 1400);
+}
+
+const now = () => new Date().toTimeString().slice(0, 5);
+function startRun(v) {
+  const s = phones[v];
+  s.run = true;
+  clearTimeout(s.timer);
+  s.timer = setTimeout(() => { if (!s.run || s.stopping) return; s.run = false; s.msgs.push({ who: 'lead', text: '（模拟）领航回完了。', t: now() }); render(v); }, 3500);
+}
+
+function act(v, a, target) {
+  const s = phones[v];
+  if (a === 'send') {
+    if (!derive(s).canSend) return;
+    s.msgs.push({ who: 'me', text: s.text.trim() || `[${s.atts.length} 个附件]`, t: now(), to: s.reply });
+    const queued = s.run;
+    s.text = ''; s.atts = []; s.reply = false; s.menu = false;
+    if (!queued) startRun(v);
+    render(v);
+    toast(v, queued ? '已发送 · 排在这一轮之后' : '已发送，清空了框和附件');
+  } else if (a === 'stop') {
+    s.stopping = true; render(v);
+    setTimeout(() => { s.run = false; s.stopping = false; clearTimeout(s.timer); s.msgs.push({ who: 'lead', text: '已停下。', t: now() }); render(v); }, 1200);
+  } else if (a === 'hint') {
+    if (s.sending) return;
+    s.msgs.push({ who: 'me', text: target.dataset.h, t: now() });
+    s.menu = false;
+    if (!s.run) startRun(v);
+    render(v);
+    toast(v, '快捷短语已直接发出（框里的字和附件不动）');
+  } else if (a === 'menu') {
+    s.menu = !s.menu; render(v);
+  } else if (a === 'add-img' || a === 'add-file') {
+    const item = a === 'add-img' ? { kind: 'img', up: true } : { kind: 'file', name: 'screenshot-320.pdf', size: '240 KB', up: true };
+    s.atts.push(item); s.menu = false; render(v);
+    setTimeout(() => { item.up = false; render(v); }, 1500);
+  } else if (a === 'rm') {
+    s.atts.splice(Number(target.dataset.i), 1); render(v);
+  } else if (a === 'unreply') {
+    s.reply = false; render(v);
+  } else if (a === 'replycard') {
+    s.reply = true; s.focus = true; render(v);
+  }
+}
+
+function build() {
+  const grid = document.querySelector('#grid');
+  grid.innerHTML = VARIANTS.map(V => `
+    <div class="col">
+      <div class="col-head"><b>${V.name}</b><span class="badge ${V.id === 'b' ? 'rec' : ''}">${V.tag}</span></div>
+      <div class="phone" id="ph-${V.id}"></div>
+      <div class="metrics" id="m-${V.id}"></div>
+      <div class="tradeoff" style="width:${SIZES[width][0]}px">${V.notes.map(([k, t]) => `<div class="${k}">${esc(t)}</div>`).join('')}</div>
+    </div>`).join('');
+  for (const V of VARIANTS) {
+    phones[V.id] = fresh(V.id);
+    const el = document.querySelector(`#ph-${V.id}`);
+    el.addEventListener('click', e => {
+      const b = e.target.closest('[data-act]');
+      if (b && !b.disabled) act(V.id, b.dataset.act, b);
+      else if (!e.target.closest('.sheet') && phones[V.id].menu && !e.target.closest('textarea')) { phones[V.id].menu = false; render(V.id); }
+    });
+    el.addEventListener('input', e => { if (e.target.tagName === 'TEXTAREA') { phones[V.id].text = e.target.value; patch(V.id); } });
+    el.addEventListener('focusin', e => { if (e.target.tagName === 'TEXTAREA' && !phones[V.id].kb) { phones[V.id].kb = true; phones[V.id].focus = true; render(V.id); } });
+    render(V.id);
+  }
+  fillHeights();
+}
+
+// 对比表里的「空态高度（390 宽）」：用一个离屏的 390 宽空态量出来，不靠手填。
+function fillHeights() {
+  const keep = [width, preset, kbGlobal, replyGlobal];
+  const box = document.createElement('div'); box.style.cssText = 'position:absolute;left:-9999px;top:0';
+  document.body.appendChild(box);
+  for (const V of VARIANTS) {
+    const s = { ...fresh(V.id), text: '', atts: [], run: false, kb: false, reply: false };
+    const ph = document.createElement('div'); ph.className = 'phone'; ph.style.width = '390px'; ph.style.height = '720px';
+    ph.innerHTML = composer(s); box.appendChild(ph); ph.querySelector('.wrap').style.paddingBottom = gapBelow(V.id, false, 34) + 'px';
+    const ta = ph.querySelector('textarea'); ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px';
+    document.querySelector(`#h-${V.id}`).textContent = ph.querySelector('.wrap').offsetHeight + 'px';
+  }
+  box.remove();
+  [width, preset, kbGlobal, replyGlobal] = keep;
+}
+
+function controls() {
+  const pre = document.querySelector('#presets');
+  pre.innerHTML = Object.entries(PRESETS).map(([k, p]) => `<button data-k="${k}" class="${k === preset ? 'on' : ''}">${p.label}</button>`).join('');
+  pre.onclick = e => { const b = e.target.closest('button'); if (!b) return; preset = b.dataset.k; kbGlobal = !!PRESETS[preset].kb; document.querySelector('#kb').checked = kbGlobal; controls(); build(); };
+  const wd = document.querySelector('#widths');
+  wd.innerHTML = Object.keys(SIZES).map(w => `<button data-w="${w}" class="${Number(w) === width ? 'on' : ''}">${w}</button>`).join('');
+  wd.onclick = e => { const b = e.target.closest('button'); if (!b) return; width = Number(b.dataset.w); controls(); build(); };
+}
+document.querySelector('#kb').onchange = e => { kbGlobal = e.target.checked; build(); };
+document.querySelector('#guides').onchange = e => { guides = e.target.checked; build(); };
+document.querySelector('#reply').onchange = e => { replyGlobal = e.target.checked; build(); };
+
+// 地址栏参数可以直接定状态，截图用：?state=multi&w=320&kb=1&reply=1
+const q = new URLSearchParams(location.search);
+if (PRESETS[q.get('state')]) preset = q.get('state');
+if (SIZES[q.get('w')]) width = Number(q.get('w'));
+guides = q.get('guides') !== '0'; document.querySelector('#guides').checked = guides;
+kbGlobal = q.get('kb') === '1' || !!PRESETS[preset].kb; replyGlobal = q.get('reply') === '1';
+document.querySelector('#kb').checked = kbGlobal; document.querySelector('#reply').checked = replyGlobal;
+controls(); build();
+</script>
+</body>
+</html>
