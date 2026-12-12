@@ -86,9 +86,9 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     uv ruff black mypy pexpect
 
 # ── Codex CLI ─────────────────────────────────────────────
-# Pinned: the worker drives `codex app-server` and puts 插话 in with turn/steer (accepted with 0.173.0).
+# Pinned: the worker drives `codex app-server` and puts 插话 in with turn/steer (accepted with 0.173.0; the server offers gpt-6.3-astra to 0.177.3 but not to 0.173.0).
 # An unpinned line would also stay in the layer cache and keep an old Codex across releases.
-ARG CODEX_VERSION=0.173.0
+ARG CODEX_VERSION=0.177.3
 RUN npm install -g @openai/codex@${CODEX_VERSION}
 
 # ── Claude Code CLI ───────────────────────────────────────
