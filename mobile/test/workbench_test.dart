@@ -31,11 +31,13 @@ void main() {
     final fake = FakeBackend()..seedDemo();
     await pumpApp(tester, fake, openHistory: false);
     expect(find.byType(NavigationBar), findsNothing);
-    final homeBox = tester.getRect(find.byType(TextField));
     expect(tester.widget<TextField>(find.byType(TextField)).maxLines, 6);
     expect(find.byTooltip('添加附件'), findsOneWidget);
     expect(find.byIcon(Icons.arrow_upward_rounded), findsOneWidget);
     await tester.enterText(find.byType(TextField), '先保留这个草稿');
+    // Measure the same draft on both screens. CJK glyphs can be taller than the empty field.
+    await tester.pump();
+    final homeBox = tester.getRect(find.byType(TextField));
     await tester.tap(find.text('选择项目'));
     await settle(tester);
     await tester.tap(find.text('coderfleet').last);

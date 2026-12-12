@@ -1441,7 +1441,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
               TextSpan(text: notice.$2),
             ]), style: TextStyle(color: palette.amber, fontSize: 13, height: 1.45))),
       Glass(
-        padding: const EdgeInsets.all(6),
+        // Glass paints the 1.5 border without adding it to the layout.
+        padding: const EdgeInsets.all(7.5),
         border: target == null && fixing == null ? null : palette.amber,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (target != null || fixing != null || !attachments.isEmpty)
