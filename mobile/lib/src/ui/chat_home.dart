@@ -72,6 +72,8 @@ class _ChatComposer extends StatelessWidget {
             textInputAction: TextInputAction.newline,
             decoration: InputDecoration(
               hintText: hint,
+              // A hidden project name must not change the height of an existing draft.
+              maintainHintSize: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
