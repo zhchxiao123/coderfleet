@@ -25,6 +25,7 @@ import 'file_view.dart';
 import 'chat_screen.dart';
 import 'streaming_answer.dart';
 import 'theme.dart';
+import 'glass.dart';
 import 'turn_view.dart';
 import '../clock.dart';
 
@@ -724,6 +725,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       final view = lead.view;
       return Scaffold(
         appBar: AppBar(
+          flexibleSpace: iosGlass(context) ? glassBar : null,
+          backgroundColor: iosGlass(context) ? Colors.transparent : null,
           title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('领航'),
             // Only a stopped 领航 says so under its name (the phone has no switch); how many it follows is not said: 等你 / 在跑 show what matters.
@@ -1437,12 +1440,9 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
               TextSpan(text: '${notice.$1}  ', style: const TextStyle(fontWeight: FontWeight.w600)),
               TextSpan(text: notice.$2),
             ]), style: TextStyle(color: palette.amber, fontSize: 13, height: 1.45))),
-      Container(
+      Glass(
         padding: const EdgeInsets.all(6),
-        decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: target == null && fixing == null ? Colors.transparent : palette.amber, width: 1.5),
-            // Cast upwards: below the box is the bottom of the page, nothing to lift it from.
-            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.07), blurRadius: 14, offset: const Offset(0, -2))]),
+        border: target == null && fixing == null ? null : palette.amber,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (target != null || fixing != null || !attachments.isEmpty)
             Padding(padding: const EdgeInsets.fromLTRB(6, 0, 0, 0), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

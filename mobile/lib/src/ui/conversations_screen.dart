@@ -1,8 +1,5 @@
-// Home: the backend's conversations in sections (waiting for you, today,
-// yesterday, earlier), each with its state and the line its latest answer ended
-// on, a page at a time (more as the list is scrolled to its end); pulling down
-// refreshes; search runs on the backend; a new conversation starts from a
-// project picker; 领航's thread opens from the top bar.
+// Chat is the starting point. The sidebar and full history reuse the same
+// project's feed, permission checks, search and notification handling.
 import 'dart:async';
 
 // flutter_markdown_plus builds on this library; one Material keeps one theme.
@@ -13,15 +10,24 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../backend.dart';
 import '../models.dart';
+import '../management.dart';
 import '../notifications.dart';
 import '../state.dart';
+// ignore: deprecated_member_use
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'glass.dart';
+import 'sidebar.dart';
 import 'chat_screen.dart';
 import 'connect_screen.dart';
 import 'lead_screen.dart';
 import 'schedules_screen.dart';
 import 'theme.dart';
+import 'workbench.dart';
+import 'operation_screen.dart';
 import '../clock.dart';
 import '../version.dart';
+
+enum _DraftAction { compose, attach }
 
 class ConversationsScreen extends StatefulWidget {
   const ConversationsScreen({super.key, required this.state, this.feedWait = const Duration(seconds: 25), this.notifier});
@@ -33,12 +39,67 @@ class ConversationsScreen extends StatefulWidget {
 }
 
 class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsBindingObserver {
+  final draft = TextEditingController();
+  // Per-connection, memory-only. A sidebar switch must not lose unsent text.
+  final threadDrafts = <String, String>{};
+  bool browsing = false;
+  int openThreads = 0;
+  bool get _chatOpen => openThreads > 0;
   ConversationFeed? feed;
+
+  Future<void> _access(BackendClient client) async {
+    try {
+      if (await client.checkAccess() && mounted && client == widget.state.client) setState(() {});
+    } on BackendError {
+      /* Conversation access and reconnection remain available. */
+    }
+  }
+
+  Future<void> _startChat(Project project, {_DraftAction? action}) async {
+    final current = feed;
+    if (project.choices.isEmpty) return _open(project: project, action: action);
+    final account = await showModalBottomSheet<ProjectAccount>(
+      context: context,
+      isScrollControlled: true,
+      builder: (context) => AccountPicker(project: project),
+    );
+    if (account != null && mounted && feed == current) _open(project: project, account: account.name, action: action);
+  }
+
+  Future<void> _archive() async {
+    final api = widget.state.client!;
+    try {
+      final entries = records(await api.manage('GET', 'conversations?archived=1'));
+      if (!mounted) return;
+      final id = await showModalBottomSheet<String>(
+        context: context,
+        builder: (ctx) => SafeArea(
+          child: ListView(
+            children: [
+              if (entries.isEmpty) const ListTile(title: Text('还没有归档对话')),
+              for (final item in entries)
+                ListTile(
+                  title: Text(item['name']),
+                  subtitle: Text(item['projectId']),
+                  trailing: TextButton(onPressed: () => Navigator.pop(ctx, item['id']), child: const Text('恢复')),
+                ),
+            ],
+          ),
+        ),
+      );
+      if (id == null || !mounted) return;
+      await api.manage('PUT', 'conversations/$id', body: {'archived': false});
+      await _refresh();
+    } on BackendError catch (error) {
+      if (mounted) showMessage(context, error.message);
+    }
+  }
+
   /// The search (GET search, the desktop's too): while it has words, the list shows its results instead.
   Search? search;
   bool searching = false;
   Timer? _typing;
-  bool _chatOpen = false;
+
   late final BackgroundWatch? _watch = widget.notifier == null ? null : BackgroundWatch(widget.notifier!);
   StreamSubscription<String>? _taps;
   String? _pendingOpen;
@@ -68,9 +129,15 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     final client = widget.state.client;
     feed = client == null ? null : (ConversationFeed(client, wait: widget.feedWait)..addListener(_openPending)..start());
     search = client == null ? null : Search(client);
+    browsing = false;
+    threadDrafts.clear();
+    if (draft.text.isNotEmpty) draft.clear();
+    if (client != null && !client.owner && client.profile.addresses.any((s) => s.startsWith('https://'))) unawaited(_access(client));
   }
 
   Future<void> _refresh() async {
+    final client = widget.state.client;
+    if (client != null && !client.canManage && client.profile.secureOnly) await _access(client);
     await (feed?.refresh() ?? Future<void>.value());
   }
 
@@ -78,6 +145,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _watch?.stop();
+      final client = widget.state.client;
+      if (client != null && !client.canManage && client.profile.secureOnly) unawaited(_access(client));
       _chatOpen ? feed?.stop() : feed?.start();
     } else if (state == AppLifecycleState.paused) {
       // In the background the list keeps polling (as long as the OS lets the app run) to notify.
@@ -98,6 +167,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _taps?.cancel();
+    draft.dispose();
     _typing?.cancel();
     _watch?.stop();
     feed?.dispose();
@@ -150,7 +220,10 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
 
   /// 全部项目 or one project to search in, as the desktop's project line.
   Future<void> _pickProject(ConversationFeed current, Search search) async {
-    final projects = current.projects.where((item) => item.canChat).toList()..sort((a, b) => a.name.compareTo(b.name));
+    final pins = await projectPins(current.client);
+    if (!mounted || feed != current) return;
+    final eligible = current.projects.where((item) => item.canChat).toList()..sort((a, b) => a.name.compareTo(b.name));
+    final projects = pinnedFirst(eligible, pins, (item) => item.id);
     final picked = await showModalBottomSheet<String>(context: context, builder: (sheet) => SafeArea(child: ListView(shrinkWrap: true, children: [
       ListTile(leading: Icon(search.project.isEmpty ? Icons.check : Icons.layers_outlined), title: const Text('全部项目'), onTap: () => Navigator.pop(sheet, '')),
       for (final item in projects)
@@ -159,17 +232,38 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     if (picked != null) search.scope(project: picked);
   }
 
-  void _open({Conversation? conversation, Project? project, String? account, String? revealTurn}) {
+  void _open({Conversation? conversation, Project? project, String? account, String? revealTurn, _DraftAction? action}) {
     final client = widget.state.client, current = feed;
     if (client == null || current == null) return;
     feed?.stop();
-    _chatOpen = true;
-    Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => ChatScreen(client: client, feed: current, conversation: conversation, projectId: project?.id ?? conversation!.projectId, account: account, revealTurn: revealTurn)))
-        .then((_) {
-          _chatOpen = false;
-          if (mounted) feed?.start();
-        });
+    openThreads++;
+    final fromList = browsing;
+    final useDraft = action != null;
+    final initialText = useDraft ? draft.text : threadDrafts[conversation?.id] ?? '';
+    if (useDraft) draft.clear();
+    FocusScope.of(context).unfocus();
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatScreen(
+      client: client, feed: current, conversation: conversation,
+      projectId: project?.id ?? conversation!.projectId, account: account, revealTurn: revealTurn,
+      initialText: initialText, attachOnOpen: action == _DraftAction.attach,
+      onDraft: (id, text) {
+        if (!mounted || feed != current) return;
+        if (id != null) {
+          if (text.isEmpty) {
+            threadDrafts.remove(id);
+          } else {
+            threadDrafts[id] = text;
+          }
+        } else if (useDraft && draft.text.isEmpty && text.isNotEmpty) {
+          draft.text = text;
+        }
+      },
+      drawer: fromList ? null : (active) => _drawer(current, active: active),
+      onCompose: fromList ? null : () => _select(Destination.compose),
+    ))).then((_) {
+      openThreads--;
+      if (mounted && !_chatOpen) feed?.start();
+    });
   }
 
   /// 我知道了: the reminder leaves 等你处理 for the day's section, until something newer happens there.
@@ -202,50 +296,66 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     final client = widget.state.client, current = feed;
     if (client == null || current == null) return;
     current.stop();
-    _chatOpen = true;
+    openThreads++;
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => LeadScreen(client: client, feed: current, wait: widget.feedWait))).then((_) {
-      _chatOpen = false;
-      if (mounted) feed?.start();
+      openThreads--;
+      if (mounted && !_chatOpen) feed?.start();
     });
   }
 
-  Future<void> _newChat() async {
+  Future<void> _newChat({_DraftAction? action}) async {
     final current = feed;
     if (current == null) return;
+    FocusScope.of(context).unfocus();
     if (current.projects.isEmpty) await current.refreshProjects().catchError((_) {});
     if (!mounted) return;
-    final projects = current.projects.where((item) => item.canChat).toList()
+    final pins = await projectPins(current.client);
+    if (!mounted || feed != current) return;
+    final eligible = current.projects.where((item) => item.canChat).toList()
       ..sort((a, b) => a.running != b.running ? (a.running ? -1 : 1) : a.name.compareTo(b.name));
+    final projects = pinnedFirst(eligible, pins, (item) => item.id);
     final picked = await showModalBottomSheet<Project>(context: context, isScrollControlled: true, builder: (context) => ProjectPicker(projects: projects));
-    if (picked == null || !mounted) return;
+    if (picked == null || !mounted || feed != current) return;
     // A project with several accounts: the conversation is with one of them, chosen here.
-    if (picked.choices.isEmpty) return _open(project: picked);
-    final account = await showModalBottomSheet<ProjectAccount>(context: context, isScrollControlled: true, builder: (context) => AccountPicker(project: picked));
-    if (account != null) _open(project: picked, account: account.name);
+    await _startChat(picked, action: action);
   }
 
   void _backends() {
     final state = widget.state;
     showModalBottomSheet<void>(context: context, builder: (sheet) {
       final palette = sheet.palette;
-      return SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      return SafeArea(child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         for (final profile in state.profiles)
           ListTile(
             leading: Icon(profile.id == state.current?.id ? Icons.check_circle : Icons.circle_outlined, color: profile.id == state.current?.id ? palette.green : palette.text3),
             title: Text(profile.name),
-            subtitle: Text(profile.addresses.join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text3, fontSize: 12)),
-            onTap: () { Navigator.pop(sheet); state.switchTo(profile); },
+            subtitle: Text(profile.destination, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text3, fontSize: 12)),
+            onTap: () {
+              Navigator.pop(sheet);
+              if (profile.id != state.current?.id) {
+                Navigator.of(context).popUntil((route) => route.isFirst);
+                state.switchTo(profile);
+              }
+            },
             trailing: IconButton(icon: const Icon(Icons.more_horiz), onPressed: () { Navigator.pop(sheet); _editBackend(profile); }),
           ),
         ListTile(leading: const Icon(Icons.add), title: const Text('添加后端'), onTap: () {
           Navigator.pop(sheet);
+          Navigator.of(context).popUntil((route) => route.isFirst);
           Navigator.of(context).push(MaterialPageRoute(builder: (_) => ConnectScreen(state: state, canClose: true)));
         }),
-      ]));
+      ])));
     });
   }
 
   Future<void> _editBackend(Profile profile) async {
+    if (profile.ssh != null) {
+      if (await confirmAction(context, profile.name, '${profile.destination}\n从手机移除 SSH 连接与凭据？服务器和项目会保留。', action:'从手机上移除')) {
+        if (mounted && profile.id == widget.state.current?.id) Navigator.of(context).popUntil((route) => route.isFirst);
+        await widget.state.remove(profile);
+      }
+      return;
+    }
     final addresses = [...profile.addresses];
     final input = TextEditingController();
     // The address this phone is on now, when this is the backend in use.
@@ -255,6 +365,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       if (input.text.trim().isEmpty) return true;
       try {
         final url = checkAddress(input.text);
+        if (profile.secureOnly && !url.startsWith('https://')) throw BackendError('管理连接需要 HTTPS 地址');
         if (!addresses.contains(url)) addresses.add(url);
         input.clear();
         return true;
@@ -292,12 +403,16 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
           FilledButton(onPressed: () { if (take()) { Navigator.pop(sheet, true); } else { setSheet(() {}); } }, child: const Text('保存')),
           TextButton(onPressed: () async {
             Navigator.pop(sheet, false);
+            if (mounted && profile.id == widget.state.current?.id) Navigator.of(context).popUntil((route) => route.isFirst);
             await widget.state.remove(profile);
           }, child: Text('从手机上移除', style: TextStyle(color: palette.red))),
         ]),
       );
     }));
-    if (saved == true) await widget.state.update(profile.copyWith(addresses: addresses));
+    if (saved == true && mounted) {
+      if (profile.id == widget.state.current?.id) Navigator.of(context).popUntil((route) => route.isFirst);
+      await widget.state.update(profile.copyWith(addresses: addresses));
+    }
   }
 
   /// A search: its scope (project, 含已归档), then the backend's results in its order, as on the desktop.
@@ -324,22 +439,152 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     ]);
   }
 
+  Widget _drawer(ConversationFeed current, {String? active}) => WorkspaceDrawer(
+    feed: current, active: active, select: _select,
+    open: (item) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+      _open(conversation: item);
+    },
+  );
+
+  void _select(Destination destination) {
+    final current = feed;
+    if (current == null) return;
+    FocusScope.of(context).unfocus();
+    switch (destination) {
+      case Destination.history:
+      case Destination.search:
+      case Destination.compose:
+        Navigator.of(context).popUntil((route) => route.isFirst);
+        _endSearch();
+        setState(() {
+          browsing = destination != Destination.compose;
+          searching = destination == Destination.search;
+        });
+      case Destination.servers:
+        _backends();
+      case Destination.lead:
+        _lead();
+      case Destination.schedules:
+        _schedules();
+      case Destination.archive:
+        if (current.client.canManage) _archive();
+      case Destination.projects:
+      case Destination.accounts:
+      case Destination.settings:
+        if (!current.client.canManage) return;
+        var tab = destination == Destination.projects ? 2 : destination == Destination.accounts ? 3 : 4;
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => StatefulBuilder(
+          builder: (_, update) => Workbench(
+            key: ValueKey((current.client, tab)), tab: tab, feed: current, servers: _backends,
+            schedules: _schedules, openChat: _startChat, selectTab: (index) => update(() => tab = index),
+          ),
+        ))).then((_) {
+          if (mounted && feed == current && current.client == widget.state.client) {
+            unawaited(current.refreshProjects().catchError((_) {}));
+          }
+        });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final current = feed;
+    if (current == null) return _list(context);
+    if (browsing) {
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped) _select(Destination.compose);
+        },
+        child: _list(context),
+      );
+    }
+    final p = context.palette;
+    final ios = iosGlass(context);
+    return Scaffold(
+      drawer: _drawer(current),
+      drawerScrimColor: Colors.black.withValues(alpha: .22),
+      onDrawerChanged: (open) { if (open) FocusManager.instance.primaryFocus?.unfocus(); },
+      appBar: AppBar(
+        leading: const SidebarButton(),
+        centerTitle: true,
+        backgroundColor: ios ? Colors.transparent : null,
+        flexibleSpace: ios ? glassBar : null,
+        title: TextButton(onPressed: _backends, child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Flexible(child: Text(current.client.profile.name, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600))),
+          const SizedBox(width: 5), const Icon(CupertinoIcons.chevron_down, size: 13),
+        ])),
+        actions: [IconButton(tooltip: '新对话', icon: const Icon(CupertinoIcons.square_pencil), onPressed: () => _newChat(action: _DraftAction.compose))],
+      ),
+      body: ListenableBuilder(listenable: current, builder: (context, _) {
+        if (current.unauthorized || !current.loaded) return _status(current);
+        final ready = current.projects.any((project) => project.canChat);
+        final setup = !ready && current.client.canManage;
+        final recent = current.conversations.take(2);
+        return Column(children: [
+          if (updateNotice(appVersion, current.updates, ios: ios) case final notice? when !current.closedNotices.contains(notice.key))
+            _UpdateBar(notice: notice, onClose: () => current.closeNotice(notice.key)),
+          if (current.error != null) Text('连接中断，正在重连…', style: TextStyle(color: p.amber)),
+          Expanded(child: Column(children: [
+            Expanded(child: ChatWelcome(
+              title: '新对话',
+              detail: ready ? '选一个项目开始对话。' : setup ? '先配置账号和项目，就可以开始对话。' : '当前工作区没有可对话的项目。',
+            )),
+            if (recent.isNotEmpty && MediaQuery.viewInsetsOf(context).bottom == 0)
+              Flexible(child: ListView(shrinkWrap: true, padding: const EdgeInsets.only(bottom: 12), children: [
+                Padding(padding: const EdgeInsets.only(left: 16, right: 6), child: Row(children: [
+                  Text('继续对话', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: p.text3)),
+                  const Spacer(),
+                  TextButton(onPressed: () => _select(Destination.history), child: const Text('查看全部')),
+                ])),
+                for (final (index, item) in recent.indexed) ...[
+                  if (index != 0) Padding(padding: const EdgeInsets.only(left: 16), child: Divider(color: p.line)),
+                  _Row(conversation: item, project: _place(current.project(item.projectId), item), onTap: () => _open(conversation: item)),
+                ],
+              ])),
+          ])),
+          DraftComposer(
+            input: draft,
+            choose: () => _newChat(action: _DraftAction.compose),
+            attach: ready ? () => _newChat(action: _DraftAction.attach) : null,
+            setup: setup ? () => _select(Destination.settings) : null,
+          ),
+        ]);
+      }),
+    );
+  }
+
+  Widget _status(ConversationFeed current) {
+    if (current.unauthorized) {
+      return _Notice(icon: Icons.lock_outline, title: '这台手机已被移除', text: current.error ?? '', action: ('重新连接', () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ConnectScreen(state: widget.state, canClose: true)))));
+    }
+    return current.error != null
+        ? _Notice(icon: Icons.wifi_off, title: '连不上后端', text: '${current.error}\n会自动重试。也可以检查手机的网络，或在后端设置里调整地址。', action: ('后端设置', _backends))
+        : const Center(child: CircularProgressIndicator.adaptive());
+  }
+
+  Widget _list(BuildContext context) {
     final palette = context.palette;
     final current = feed;
     return Scaffold(
       appBar: AppBar(
+        leading: BackButton(onPressed: () => _select(Destination.compose)),
+        flexibleSpace: iosGlass(context) ? glassBar : null,
+        backgroundColor: iosGlass(context) ? Colors.transparent : null,
+        titleSpacing: 0,
         title: searching
             ? TextField(autofocus: true, decoration: const InputDecoration(hintText: '搜索对话', border: InputBorder.none, filled: false), onChanged: _search)
             : GestureDetector(onTap: _backends, child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Text(widget.state.current?.name ?? 'CoderFleet'),
+                Flexible(child: Text(widget.state.current?.name ?? 'CoderFleet',overflow:TextOverflow.ellipsis)),
                 const SizedBox(width: 4),
                 Icon(Icons.expand_more, size: 20, color: palette.text3),
               ])),
         actions: [
           IconButton(icon: Icon(searching ? Icons.close : Icons.search), onPressed: () => searching ? _endSearch() : setState(() => searching = true)),
-          if (!searching) IconButton(icon: const Icon(Icons.explore_outlined), tooltip: '领航', onPressed: _lead),
+          if (!searching && current?.client.canManage != true) IconButton(icon: const Icon(Icons.explore_outlined), tooltip: '领航', onPressed: _lead),
+          if (!searching && current?.client.canManage == true) IconButton(icon: const Icon(Icons.archive_outlined), tooltip:'已归档',onPressed:_archive),
           if (!searching) IconButton(key: const ValueKey('schedules'), icon: const Icon(Icons.alarm), tooltip: '定时', onPressed: _schedules),
           if (!searching) IconButton(icon: const Icon(Icons.edit_outlined), tooltip: '新对话', onPressed: _newChat),
         ],
@@ -347,14 +592,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       body: current == null
           ? const SizedBox()
           : ListenableBuilder(listenable: Listenable.merge([current, search]), builder: (context, _) {
-              if (current.unauthorized) {
-                return _Notice(icon: Icons.lock_outline, title: '这台手机已被移除', text: current.error ?? '', action: ('重新连接', () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ConnectScreen(state: widget.state, canClose: true)))));
-              }
-              if (!current.loaded) {
-                return current.error != null
-                    ? _Notice(icon: Icons.wifi_off, title: '连不上后端', text: '${current.error}\n会自动重试。也可以检查手机的网络，或在后端设置里调整地址。', action: ('后端设置', _backends))
-                    : const Center(child: CircularProgressIndicator.adaptive());
-              }
+              if (current.unauthorized || !current.loaded) return _status(current);
               final list = current.conversations;
               final notice = updateNotice(appVersion, current.updates, ios: defaultTargetPlatform == TargetPlatform.iOS);
               return Column(children: [
@@ -517,7 +755,7 @@ class _ProjectPickerState extends State<ProjectPicker> {
           Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: TextField(
               decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: '搜索项目'), onChanged: (value) => setState(() => query = value.trim().toLowerCase()))),
         Flexible(child: list.isEmpty
-            ? Padding(padding: const EdgeInsets.all(24), child: Text('没有能对话的项目。在电脑上新建项目后再试。', style: TextStyle(color: palette.text3)))
+            ? Padding(padding: const EdgeInsets.all(24), child: Text('当前工作区还没有能对话的项目。', style: TextStyle(color: palette.text3)))
             : ListView(shrinkWrap: true, children: [
                 for (final project in list)
                   ListTile(

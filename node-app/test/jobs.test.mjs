@@ -171,6 +171,11 @@ test('a job works in its own worktree until it is accepted or discarded', { time
     assert.deepEqual((await env.get('conversations/' + conversation + '/job/changes')).body,
       { files: [{ path: 'hello.txt', added: 1, removed: 0, status: 'added' }], added: 1, removed: 0 });
 
+    const diff = await env.get('conversations/' + conversation + '/job/diff');
+    assert.match(diff.body.patch, /[+]hi/);
+    assert.equal(diff.body.truncated, false);
+    assert.equal(git(work, 'diff', '--cached'), '');
+
     // Asking for more continues in the same directory and session; a second job cannot start here.
     await env.post('conversations/' + conversation + '/turns', { prompt: 'write readme.md two', job: true });
     turns = await ended(env, conversation, 4);

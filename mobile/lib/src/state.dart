@@ -85,14 +85,15 @@ class AppState extends ChangeNotifier {
       candidate.close();
     }
     final existing = profiles.indexWhere((item) => item.token == profile.token);
-    profiles = [...profiles];
+    final next = [...profiles];
     if (existing >= 0) {
-      profiles[existing] = profile;
+      next[existing] = profile;
     } else {
-      profiles.add(profile);
+      next.add(profile);
     }
+    await store.save(next, profile.id);
+    profiles = next;
     _select(profile);
-    await store.save(profiles, profile.id);
     notifyListeners();
   }
 

@@ -55,23 +55,23 @@
 
   /** A link for another computer's App: good once, for a few minutes. The sheet says so when that computer has joined. */
   function invite(profile, refresh) {
-    const name = h('input', { value: '另一台电脑', maxLength: 60, 'aria-label': '电脑名称' });
+    const name = h('input', { value: '管理设备', maxLength: 60, 'aria-label': '设备名称' });
     let open = true;
-    const sheet = CF.sheet({ title: '添加电脑', subtitle: '让另一台电脑连到这台电脑上来。那台电脑上也要装 CoderFleet；连上以后，它和坐在这台电脑前一样：项目、账号、终端都能用。', onClose: () => { open = false; void refresh(); } }, () => h('div.pair',
+    const sheet = CF.sheet({ title: '邀请管理设备', subtitle: '仅邀请你信任的手机或电脑。受邀设备可以管理项目、账号和终端。手机需要 HTTPS 地址。', onClose: () => { open = false; void refresh(); } }, () => h('div.pair',
       h('label.field', h('span', '给它起个名字'), name),
-      h('p.pair-hint', '只把链接发给你自己的电脑：拿到链接的人在 10 分钟内可以完全控制这台电脑上的 CoderFleet。')));
+      h('p.pair-hint', '只把链接发给你自己的设备：拿到链接的人在 10 分钟内可以完全控制这台电脑上的 CoderFleet。')));
     const create = h('button.btn.primary', { on: { click: () => CF.busy(create, async () => {
       const result = await CF.api('POST', 'devices', { name: name.value, access: 'full', backendName: profile?.name || 'CoderFleet' });
       const copy = h('button.btn.primary', { on: { click: async () => {
         await navigator.clipboard.writeText(result.link);
         copy.textContent = '已复制';
       } } }, '复制链接');
-      const status = h('p.pair-hint', '等那台电脑连上来…');
+      const status = h('p.pair-hint', '等设备连上来…');
       sheet.dialog.querySelector('.sheet-body').replaceChildren(h('div.pair',
         h('textarea.pair-link', { readOnly: true, rows: 4, 'aria-label': '连接链接', on: { focus: event => event.currentTarget.select() } }, result.link),
-        h('p.pair-hint', '在另一台电脑的 CoderFleet 里选「连接另一台电脑」，粘贴这条链接。链接只能用一次，10 分钟内有效。'),
+        h('p.pair-hint', '在手机上点「粘贴配对链接」，或在电脑上选「连接另一台电脑」。链接只能用一次，10 分钟内有效。'),
         h('ol.pair-addresses', result.addresses.map(address => h('li', h('span.badge', KIND[address.kind] || address.kind), h('code', address.url), h('small', address.label)))),
-        h('p.pair-hint', '那台电脑要能连到上面至少一个地址。'),
+        h('p.pair-hint', '请确保设备能连接以上地址。'),
         status));
       sheet.foot(h('button.btn', { on: { click: () => sheet.close() } }, '关闭'), copy);
       const expires = Date.parse(result.expiresAt);
@@ -85,7 +85,7 @@
           sheet.foot(h('button.btn.primary', { on: { click: () => sheet.close() } }, '完成'));
           return;
         }
-        if (Date.now() > expires) { status.textContent = '链接过期了，没有电脑用它连上来。需要的话重新生成。'; copy.disabled = true; return; }
+        if (Date.now() > expires) { status.textContent = '链接过期了，没有设备用它连上来。需要的话重新生成。'; copy.disabled = true; return; }
       }
     }) } }, '生成链接');
     sheet.foot(h('button.btn', { on: { click: () => sheet.close() } }, '取消'), create);
@@ -97,7 +97,7 @@
     // Joined by a link: this App is itself one of that computer's devices, and devices are managed there.
     const { head, row } = CF.setting;
     if (profile?.linked) {
-      return h('section.set-section', head('手机和其他电脑', '这是另一台电脑上的 CoderFleet。添加和吊销手机、电脑，要在「' + profile.name + '」那台电脑上操作。'));
+      return h('section.set-section', head('手机和其他电脑', '这是另一台电脑上的 CoderFleet。添加和吊销手机、电脑，需要由「' + profile.name + '」的所有者操作。'));
     }
     const note = text => h('div.card', h('div.set-empty', text));
     const card = h('section.set-section', head('手机和其他电脑'), note('正在读取…'));
@@ -145,11 +145,11 @@
 
       const devices = info.devices.length ? h('ul.list', info.devices.map(device => h('li.row',
         h('div.row-lead', h('span.row-avatar', CF.icon(device.access === 'full' ? 'device' : 'user', 16)),
-          h('div.row-main', h('div.row-title', h('span.name', device.name), h('span.badge' + (device.access === 'full' ? '.amber' : ''), device.access === 'full' ? '电脑 · 完全控制' : '手机 · 只能聊天')),
+          h('div.row-main', h('div.row-title', h('span.name', device.name), h('span.badge' + (device.access === 'full' ? '.amber' : ''), device.access === 'full' ? '设备 · 完全控制' : '手机 · 只能聊天')),
             h('div.row-sub', h('span', '添加于 ' + CF.relative(device.createdAt)),
               h('span', device.lastUsedAt ? '最近使用 ' + CF.relative(device.lastUsedAt) + lastFrom(device.lastAddress) : '还没用过')))),
         h('div.row-actions', h('button.btn.small', { on: { click: async event => {
-          if (!await CF.confirm('吊销「' + device.name + '」？', device.access === 'full' ? '这台电脑会立即断开，需要重新生成链接才能再连。' : '这台手机会立即断开，需要重新扫码才能再用。', { danger: true, label: '吊销' })) return;
+          if (!await CF.confirm('吊销「' + device.name + '」？', device.access === 'full' ? '这台设备会立即断开，需要重新生成链接才能再连。' : '这台手机会立即断开，需要重新扫码才能再用。', { danger: true, label: '吊销' })) return;
           await CF.busy(event.currentTarget, () => CF.api('DELETE', 'devices/' + device.id));
           await refresh();
         } } }, '吊销')))))
@@ -157,9 +157,9 @@
 
       const failures = info.failures.filter(item => item.count >= 3);
       const pairButton = h('button.btn.primary.small', { on: { click: () => pair(profile, refresh) } }, CF.icon('plus', 13), '添加手机');
-      const inviteButton = h('button.btn.small', { on: { click: () => invite(profile, refresh) } }, CF.icon('device', 13), '添加电脑');
+      const inviteButton = h('button.btn.small', { on: { click: () => invite(profile, refresh) } }, CF.icon('device', 13), '邀请管理设备');
       card.replaceChildren(
-        head('手机和其他电脑', '手机只能聊天；另一台电脑连上来和坐在这台电脑前一样。两种都可以随时吊销。', inviteButton, pairButton),
+        head('手机和其他电脑', '添加手机默认仅对话。邀请管理设备可让手机或电脑管理项目、账号和终端，随时可吊销。', inviteButton, pairButton),
         h('div.card', devices),
         failures.length ? h('div.mobile-warn', CF.icon('shield', 13), '最近有 ' + failures.length + ' 个来源连续认证失败：' + failures.map(item => item.address.replace(/^::ffff:/, '') + '（' + item.count + ' 次）').join('，')) : null,
         CF.setting.label('它们从哪里连过来'),

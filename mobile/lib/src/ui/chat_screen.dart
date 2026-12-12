@@ -10,13 +10,20 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../backend.dart';
 import '../models.dart';
+import '../management.dart';
 import '../state.dart';
 import 'attachments.dart';
 import 'steady_scroll.dart';
 import 'theme.dart';
+import 'glass.dart';
+// ignore: deprecated_member_use
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'operation_screen.dart';
 import 'turn_view.dart';
 
 export 'attachments.dart' show AttachFrom, AttachmentSource, PickedFile, pickAttachments, pickedBytes;
+
+part 'chat_home.dart';
 
 /// Per-project auto mode, remembered on the phone.
 class AutoModeStore {
@@ -38,7 +45,13 @@ class ChatScreen extends StatefulWidget {
   const ChatScreen({
     super.key, required this.client, required this.feed, required this.projectId, this.conversation, this.account,
     this.autoStore, this.attachmentSource = pickAttachments, this.chatWait = const Duration(seconds: 25), this.revealTurn,
+    this.drawer, this.onCompose, this.initialText = '', this.onDraft, this.attachOnOpen = false,
   });
+  final Widget Function(String?)? drawer;
+  final VoidCallback? onCompose;
+  final String initialText;
+  final bool attachOnOpen;
+  final void Function(String? id, String text)? onDraft;
   final BackendClient client;
   final ConversationFeed feed;
   final Conversation? conversation;
@@ -87,6 +100,109 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// The conversation's job, as the App's job card shows it: fetched when the chat opens and each time a turn starts or ends.
   Job? job;
   JobChanges? jobChanges;
+  bool starting = false;
+
+  Json? quota;
+  Future<void> _loadQuota() async {
+    if (!widget.client.canManage) return;
+    final name = widget.conversation?.account ?? widget.account ?? project?.defaultAccount;
+    if (name == null || name.isEmpty) return;
+    try {
+      final list = records(await widget.client.manage('GET', 'accounts'));
+      if (mounted) setState(() => quota = list.where((a) => a['name'] == name).firstOrNull);
+    } on BackendError {
+      // Quota is optional. Losing the management connection never blocks chat.
+    }
+  }
+
+  PreferredSizeWidget? _quotaBar() {
+    final item = quota;
+    if (item == null) return null;
+    final visible = chatWindows(item, model);
+    if (visible.isEmpty) return null;
+    final p = context.palette;
+    final used = visible.map((w) => w['used'] as num).reduce((a, b) => a > b ? a : b);
+    final text = visible.map((e) => "${e['label']} ${e['used'].round()}%").join(' · ');
+    return PreferredSize(
+      preferredSize: const Size.fromHeight(48),
+      child: TextButton(
+        onPressed: () => showModalBottomSheet<void>(
+          context: context,
+          builder: (sheet) => SafeArea(
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                ListTile(title: Text("${item['name']} 的套餐额度"), subtitle: Text(usageLabel(item))),
+                for (final w in windows(item))
+                  ListTile(
+                    title: Text("${w['label']} 已用 ${w['used'].round()}%"),
+                    subtitle: Text(resetLabel(w['resetsAt'])),
+                  ),
+                TextButton(
+                  onPressed: () async {
+                    Navigator.pop(sheet);
+                    try {
+                      await widget.client.manage('POST', "accounts/${item['name']}/usage");
+                      if (mounted) await _loadQuota();
+                    } on BackendError catch (error) {
+                      if (mounted) showMessage(context, error.message);
+                    }
+                  },
+                  child: const Text('刷新额度'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        child: Text(
+          text,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 12,
+            color: used >= 90
+                ? p.red
+                : used >= 75
+                ? p.amber
+                : p.text2,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _start() async {
+    setState(() => starting = true);
+    try {
+      final path = 'projects/${widget.projectId}';
+      if (project?.active == false) {
+        if (!await confirmAction(context, '启用项目', '启用此项目并启动容器？')) return;
+        await widget.client.manage('POST', '$path/enable');
+      }
+      final op = asMap(await widget.client.manage('POST', '$path/start'));
+      if (!mounted) return;
+      await trackOperation(context, widget.client, op);
+      if (mounted) await widget.feed.refreshProjects();
+    } on BackendError catch (e) {
+      if (mounted) showMessage(context, e.message);
+    } finally {
+      if (mounted) setState(() => starting = false);
+    }
+  }
+
+  Future<void> _manageChat(String action) async {
+    final id = conversationId;
+    if (id == null) return;
+    final remove = action == 'delete';
+    if (remove && !await confirmAction(context, '删除对话', '将永久删除此对话记录，无法恢复。', action: '删除')) return;
+    try {
+      await widget.client.manage(remove ? 'DELETE' : 'PUT', 'conversations/$id', body: remove ? null : {'archived': true});
+      if (mounted) { input.clear(); Navigator.pop(context); }
+    } on BackendError catch (e) {
+      if (mounted) showMessage(context, e.message);
+    }
+  }
+
   bool jobBusy = false, jobReasonsOpen = false;
   /// A job closed from here (收下 / 丢弃) stays on its card, so the ending is seen; others show only while open.
   String jobClosedHere = '';
@@ -128,10 +244,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     conversationId = widget.conversation?.id;
+    unawaited(_loadQuota());
     title = widget.conversation?.name ?? '新对话';
     if (conversationId != null) _follow(conversationId!);
     if (conversationId != null && widget.revealTurn != null) unawaited(_reveal(widget.revealTurn!));
+    input.text = widget.initialText;
     input.addListener(() => setState(_slashChanged));
+    if (input.text.isNotEmpty) _slashChanged();
+    if (widget.attachOnOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) _attach();
+      });
+    }
     scroller.addListener(() => away.value = scroller.hasClients && scroller.offset > 240);
     autos.get(autoKey).then((value) { if (mounted) setState(() => auto = value); });
     widget.client.canTranslate().then((value) { if (mounted) setState(() => translatable = value); }).catchError((_) {});
@@ -262,12 +386,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     chat?.dispose();
+    final restore = widget.onDraft;
+    if (restore != null) {
+      final text = input.text;
+      final id = conversationId;
+      WidgetsBinding.instance.addPostFrameCallback((_) => restore(id, text));
+    }
     input.dispose();
     attachments.dispose();
     scroller.dispose();
     away.dispose();
     super.dispose();
   }
+
+  void _attach() => showAttachMenu(context, (from) => attachments.add(context, from, widget.attachmentSource));
 
   Future<void> _send() async {
     final text = input.text.trim();
@@ -277,10 +409,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       var id = conversationId;
       if (id == null) {
         final created = await widget.client.createConversation(widget.projectId, account: account);
+        if (!mounted) return;
         id = conversationId = created.id;
         _follow(id);
       }
       final delivery = await widget.client.send(id, prompt: text, images: attachments.paths, model: model, effort: sentEffort, auto: auto, job: jobWanted && !jobOpen);
+      if (!mounted) return;
       if (jobWanted) { jobOpen = true; unawaited(_refreshJob()); }
       jobWanted = false;
       input.clear();
@@ -334,17 +468,44 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final feed = chat;
+    final ios = iosGlass(context);
+    final quotaBar = _quotaBar();
+    final inset = ios ? MediaQuery.paddingOf(context).top + kToolbarHeight + (quotaBar?.preferredSize.height ?? 0) : 0.0;
     return Scaffold(
+      drawer: widget.drawer?.call(conversationId),
+      drawerScrimColor: Colors.black.withValues(alpha: .22),
+      onDrawerChanged: (open) {
+        if (open) {
+          widget.feed.start();
+        } else if (ModalRoute.of(context)?.isCurrent == true) {
+          widget.feed.stop();
+        }
+      },
+      extendBodyBehindAppBar: ios,
       appBar: AppBar(
+        leading: widget.drawer != null ? const SidebarButton() : null,
+        titleSpacing: 0,
+        backgroundColor: ios ? Colors.transparent : null,
+        flexibleSpace: ios ? glassBar : null,
+        scrolledUnderElevation: 0,
+        bottom: quotaBar,
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          Text(project == null ? widget.projectId : '${project!.name} · ${project!.label(account)}', style: TextStyle(fontSize: 12, color: palette.text3, fontWeight: FontWeight.w400)),
+          Text(project == null ? widget.projectId : '${project!.name} · ${project!.label(account)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: palette.text2, fontWeight: FontWeight.w400)),
         ]),
-        actions: [if (conversationId != null) IconButton(icon: const Icon(Icons.edit_outlined), tooltip: '重命名', onPressed: _rename)],
+        actions: [
+          if (widget.onCompose != null) IconButton(tooltip: '新对话', icon: const Icon(CupertinoIcons.square_pencil), onPressed: widget.onCompose),
+          if (conversationId != null && !widget.client.canManage) IconButton(icon: const Icon(Icons.edit_outlined), tooltip: '重命名', onPressed: _rename),
+          if(conversationId != null && widget.client.canManage) PopupMenuButton<String>(tooltip: '对话选项', onSelected:(choice) => choice == 'rename' ? _rename() : _manageChat(choice),itemBuilder:(_)=>const [
+            PopupMenuItem(value:'rename',child:Text('重命名')),
+            PopupMenuItem(value:'archive',child:Text('归档对话')),
+            PopupMenuItem(value:'delete',child:Text('删除对话')),
+          ])
+        ],
       ),
       body: Column(children: [
         Expanded(child: feed == null
-            ? _Welcome(project: project, projectId: widget.projectId)
+            ? Padding(padding: EdgeInsets.only(top: inset), child: ChatWelcome(title: '在 ${project?.name ?? widget.projectId} 里做点什么？'))
             : ListenableBuilder(listenable: feed, builder: (context, _) {
                 if (!feed.loaded) {
                   return Center(child: feed.error == null ? const CircularProgressIndicator.adaptive() : Text(feed.error!, style: TextStyle(color: palette.text3)));
@@ -353,6 +514,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 // Newest first: the gap row goes after the turns later than it.
                 final gapAt = feed.gap > 0 ? turns.length - feed.beforeGap : -1;
                 return Column(children: [
+                  if (feed.error != null) SizedBox(height: inset),
                   if (feed.error != null)
                     Container(width: double.infinity, color: palette.amber.withValues(alpha: 0.12), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                         child: Text('连接中断，正在重连…', style: TextStyle(color: palette.amber, fontSize: 13))),
@@ -361,7 +523,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   Expanded(child: Stack(children: [
                     Align(alignment: Alignment.topCenter, child: ListView.builder(
                       controller: scroller, physics: SteadyPhysics(growth),
-                      reverse: true, shrinkWrap: true, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, padding: const EdgeInsets.only(top: 8),
+                      reverse: true, shrinkWrap: true, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, padding: EdgeInsets.only(top: 8 + (feed.error == null ? inset : 0)),
                       itemCount: turns.length + (gapAt >= 0 ? 1 : 0) + (feed.earlier > 0 ? 1 : 0),
                       itemBuilder: (context, index) {
                         // Between a search hit's turns and the later ones: the turns not fetched, a page per tap.
@@ -404,7 +566,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (!ready)
         Container(margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: palette.amber.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
-            child: Text('项目容器没有运行，在电脑上启动后才能对话。', style: TextStyle(color: palette.amber, fontSize: 13))),
+            child: widget.client.canManage ? Row(children:[
+              const Expanded(child:Text('项目容器未运行')),
+              FilledButton(onPressed:starting?null:_start,child:Text(starting?'正在启动':'启动容器')),
+            ]) : Text('项目容器没有运行，在电脑上启动后才能对话。', style: TextStyle(color: palette.amber, fontSize: 13))),
       for (final item in followUps)
         Container(
           margin: const EdgeInsets.only(bottom: 6), padding: const EdgeInsets.fromLTRB(10, 2, 2, 2),
@@ -432,67 +597,51 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             ]),
           ),
         )))),
-      Container(
-        padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-        decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(22),
-            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.07), blurRadius: 20, offset: const Offset(0, 4))]),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _ChatComposer(
+        input: input,
+        hint: running == null ? '给 ${project?.name ?? widget.projectId} 发消息' : (running.takesMessages ? '插话：会进入当前这一轮' : '排队：这一轮结束后发出'),
+        onAttach: _attach,
+        onSend: canSend ? _send : null,
+        stop: running != null && input.text.trim().isEmpty && attachments.isEmpty ? _stopButton(palette, running) : null,
+        above: [
           if (!attachments.isEmpty) AttachmentRow(attachments: attachments),
           if (slashMatches.isNotEmpty) _slashList(palette, slashMatches),
-          TextField(
-            controller: input, minLines: 1, maxLines: 6, textInputAction: TextInputAction.newline,
-            decoration: InputDecoration(
-              hintText: running == null ? '给 ${project?.name ?? widget.projectId} 发消息' : (running.takesMessages ? '插话：会进入当前这一轮' : '排队：这一轮结束后发出'),
-              border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, filled: false, contentPadding: const EdgeInsets.symmetric(vertical: 6),
-            ),
-          ),
-          Row(children: [
-            _iconButton(palette, Icons.attach_file, '添加附件', () => showAttachMenu(context, (from) => attachments.add(context, from, widget.attachmentSource))),
-            const SizedBox(width: 4),
-            // The switches and pickers scroll sideways when they do not fit beside the send button.
-            Expanded(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
-                if (!jobWanted && !jobOpen) _chip(palette, Icons.bolt, '自动', auto, () async {
-                  final next = !auto;
-                  if (next) {
-                    final ok = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
-                      title: const Text('打开自动模式？'),
-                      content: const Text('之后发的消息里，工具直接执行，不再逐个确认（Claude 跳过权限确认，Codex 不再限制在工作区，其他账号自动批准）。'),
-                      actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')), FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('打开'))],
-                    ));
-                    if (ok != true) return;
-                  }
-                  setState(() => auto = next);
-                  await autos.set(autoKey, next);
-                }),
-                if (!jobOpen) ...[
-                  if (!jobWanted) const SizedBox(width: 6),
-                  _chip(palette, Icons.call_split, '独立分支', jobWanted, _toggleJob),
-                ],
-                if (models.isNotEmpty) ...[
-                  const SizedBox(width: 6),
-                  PopupMenuButton<String>(
-                    initialValue: model, onSelected: (value) => setState(() { model = value; modelPicked = true; }), enabled: running == null,
-                    itemBuilder: (_) => [const PopupMenuItem(value: '', child: Text('默认模型')), for (final item in models) PopupMenuItem(value: item.id, child: Text(item.label))],
-                    child: _chipBody(palette, Icons.tune, model.isEmpty ? '默认模型' : (models.where((item) => item.id == model).firstOrNull?.label ?? model), false),
-                  ),
-                ],
-                if (efforts.isNotEmpty) ...[
-                  const SizedBox(width: 6),
-                  PopupMenuButton<String>(
-                    tooltip: '思考强度', initialValue: sentEffort, onSelected: (value) => setState(() { effort = value; effortPicked = true; }), enabled: running == null,
-                    itemBuilder: (_) => [const PopupMenuItem(value: '', child: Text('思考：默认')), for (final item in efforts) PopupMenuItem(value: item.id, child: Text('思考：${item.label}'))],
-                    child: _chipBody(palette, Icons.psychology_outlined, sentEffort.isEmpty ? '思考' : efforts.firstWhere((item) => item.id == sentEffort).label, false),
-                  ),
-                ],
-            ]))),
+        ],
+        options: [
+          if (!jobWanted && !jobOpen) _chip(palette, Icons.bolt, '自动', auto, () async {
+            final next = !auto;
+            if (next) {
+              final ok = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+                title: const Text('打开自动模式？'),
+                content: const Text('之后发的消息里，工具直接执行，不再逐个确认（Claude 跳过权限确认，Codex 不再限制在工作区，其他账号自动批准）。'),
+                actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')), FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('打开'))],
+              ));
+              if (ok != true) return;
+            }
+            setState(() => auto = next);
+            await autos.set(autoKey, next);
+          }),
+          if (!jobOpen) ...[
+            if (!jobWanted) const SizedBox(width: 6),
+            _chip(palette, Icons.call_split, '独立分支', jobWanted, _toggleJob),
+          ],
+          if (models.isNotEmpty) ...[
             const SizedBox(width: 6),
-            // One button: with something typed it sends (into the running turn or queued), otherwise it stops the turn.
-            if (running != null && input.text.trim().isEmpty && attachments.isEmpty)
-              _stopButton(palette, running)
-            else
-              _round(palette, Icons.arrow_upward_rounded, '发送', canSend ? _send : null),
-          ]),
-        ]),
+            PopupMenuButton<String>(
+              initialValue: model, onSelected: (value) => setState(() { model = value; modelPicked = true; }), enabled: running == null,
+              itemBuilder: (_) => [const PopupMenuItem(value: '', child: Text('默认模型')), for (final item in models) PopupMenuItem(value: item.id, child: Text(item.label))],
+              child: _chipBody(palette, Icons.tune, model.isEmpty ? '默认模型' : (models.where((item) => item.id == model).firstOrNull?.label ?? model), false),
+            ),
+          ],
+          if (efforts.isNotEmpty) ...[
+            const SizedBox(width: 6),
+            PopupMenuButton<String>(
+              tooltip: '思考强度', initialValue: sentEffort, onSelected: (value) => setState(() { effort = value; effortPicked = true; }), enabled: running == null,
+              itemBuilder: (_) => [const PopupMenuItem(value: '', child: Text('思考：默认')), for (final item in efforts) PopupMenuItem(value: item.id, child: Text('思考：${item.label}'))],
+              child: _chipBody(palette, Icons.psychology_outlined, sentEffort.isEmpty ? '思考' : efforts.firstWhere((item) => item.id == sentEffort).label, false),
+            ),
+          ],
+        ],
       ),
     ])));
   }
@@ -519,6 +668,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           if (job.open || job.state == 'accepted')
             Text(changes == null ? '…' : count == 0 ? '还没有改动' : '$count 个文件 +${changes.added} −${changes.removed}', style: TextStyle(color: palette.text2, fontSize: 12.5)),
         ]),
+        if (widget.client.canManage && job.open && count > 0)
+          TextButton(onPressed:()=>Navigator.push(context, MaterialPageRoute(builder:(_)=>PatchScreen(client:widget.client,conversation:conversationId!))),child:const Text('查看代码差异')),
         if (ending.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(ending, style: small)),
         if (job.open && (job.phase == 'reviewing' || job.verdict.isNotEmpty))
           Padding(padding: const EdgeInsets.only(top: 6), child: GestureDetector(
@@ -571,30 +722,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         ),
       );
 
-  Widget _iconButton(Palette palette, IconData icon, String tooltip, VoidCallback onTap) =>
-      IconButton(icon: Icon(icon, color: palette.text2), tooltip: tooltip, onPressed: onTap, visualDensity: VisualDensity.compact);
-
-  Widget _chipBody(Palette palette, IconData icon, String label, bool on) => Container(
-        height: 30, padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(color: on ? palette.amber.withValues(alpha: 0.14) : palette.fill, borderRadius: BorderRadius.circular(15)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: 15, color: on ? palette.amber : palette.text3), const SizedBox(width: 3),
-          Text(label, style: TextStyle(fontSize: 13, color: on ? palette.amber : palette.text2, fontWeight: FontWeight.w500)),
-        ]),
-      );
-
-  Widget _chip(Palette palette, IconData icon, String label, bool on, VoidCallback onTap) =>
-      Semantics(button: true, toggled: on, label: label, child: GestureDetector(onTap: onTap, child: _chipBody(palette, icon, label, on)));
-
-  Widget _round(Palette palette, IconData icon, String tooltip, VoidCallback? onTap) => Tooltip(
-        message: tooltip,
-        child: Material(
-          color: onTap == null ? palette.fill : palette.ink, shape: const CircleBorder(),
-          child: InkWell(customBorder: const CircleBorder(), onTap: onTap, child: SizedBox(width: 36, height: 36,
-              child: Icon(icon, size: 20, color: onTap == null ? palette.text3 : palette.inkText))),
-        ),
-      );
-
   /// The stop button: a small rounded square on the filled circle, as on the desktop.
   Widget _stopButton(Palette palette, Turn running) => Tooltip(
         message: running.stopping ? '正在停止…' : '中断',
@@ -606,19 +733,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
 }
 
-class _Welcome extends StatelessWidget {
-  const _Welcome({required this.project, required this.projectId});
-  final Project? project;
-  final String projectId;
+class ChatWelcome extends StatelessWidget {
+  const ChatWelcome({super.key, required this.title, this.detail = '对话在项目容器里运行，可以读写这个项目的文件。'});
+  final String title, detail;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return Center(child: Padding(padding: const EdgeInsets.all(32), child: Column(mainAxisSize: MainAxisSize.min, children: [
+    return Center(child: SingleChildScrollView(padding: const EdgeInsets.all(32), child: Column(mainAxisSize: MainAxisSize.min, children: [
       ClipRRect(borderRadius: BorderRadius.circular(15), child: Image.asset('assets/mark.png', width: 52, height: 52)),
       const SizedBox(height: 16),
-      Text('在 ${project?.name ?? projectId} 里做点什么？', textAlign: TextAlign.center, style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: palette.text)),
+      Text(title, textAlign: TextAlign.center, style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: palette.text)),
       const SizedBox(height: 6),
-      Text('对话在项目容器里运行，可以读写这个项目的文件。', textAlign: TextAlign.center, style: TextStyle(color: palette.text2)),
+      Text(detail, textAlign: TextAlign.center, style: TextStyle(color: palette.text2)),
     ])));
   }
 }

@@ -165,6 +165,14 @@
             h('span.v', !changes ? '…' : !count ? '还没有改动' : [count + ' 个文件 ', h('span.add', '+' + changes.added), ' ', h('span.del', '−' + changes.removed)]),
             count ? h('span.chev', CF.icon('chevron', 11)) : null),
           files,
+          !closed(job) && count ? h('button.job-row', { on: { click: event => CF.busy(event.currentTarget, async () => {
+            const { patch, truncated } = await CF.get('conversations/' + conversationId + '/job/diff');
+            CF.sheet({ title: '代码差异', wide: true }, () => [
+              h('pre.mono', { style: 'white-space:pre;overflow:auto' }, patch.split('\n').map(line =>
+                h('span', { style: line.startsWith('+') ? 'color:var(--green)' : line.startsWith('-') ? 'color:var(--red)' : line.startsWith('@@') ? 'color:var(--accent)' : '' }, line + '\n'))),
+              truncated ? h('p.hint', '内容过长，仅显示前 512 KB') : null,
+            ]);
+          }) } }, CF.icon('file', 14), '查看代码差异') : null,
           reviewRow,
           reasons,
           job.state === 'review' ? [h('div.job-hint', review?.verdict === 'pass' ? '想再改，直接在下面说。收下后由它把改动合并回去，拿不准合并到哪会先问你。'

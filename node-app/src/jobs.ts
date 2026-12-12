@@ -367,16 +367,33 @@ export class Jobs {
     }
   }
 
+  private async withSnapshot(project: WorkspaceProject, job: Job, commands: string[]): Promise<string> {
+    const script = [
+      'set -e', 'cd ' + quote(job.directory), 'g() { git -c safe.directory=\'*\' -c core.quotepath=false "$@"; }',
+      'tmp=$(mktemp -d)', 'trap \'rm -f "$tmp/index" "$tmp/index.lock"; rmdir "$tmp"\' EXIT',
+      'export GIT_INDEX_FILE="$tmp/index"', 'g read-tree HEAD', 'g add -A', ...commands,
+    ].join('\n');
+    return this.exec(project, ['bash', '-c', script]);
+  }
+
+  public async diff(project: WorkspaceProject, job: Job): Promise<{ patch: string; truncated: boolean }> {
+    if (!open(job)) throw new JobError('这份工作已结束');
+    const limit = 512 * 1024;
+    const patch = await this.withSnapshot(project, job, [
+      'g diff --cached --no-ext-diff --no-textconv --no-color --no-renames ' + quote(job.base)
+        + ' > "$tmp/patch" || { rm -f "$tmp/patch"; exit 1; }',
+      'head -c ' + (limit + 1) + ' "$tmp/patch"', 'rm -f "$tmp/patch"',
+    ]);
+    return { patch: Buffer.from(patch).subarray(0, limit).toString(), truncated: Buffer.byteLength(patch) > limit };
+  }
+
   /** Everything the worktree differs from its base by, committed or not (the index is left alone). */
   public async changes(project: WorkspaceProject, job: Job): Promise<Changes> {
     if (!open(job)) return job.merged ?? { files: [], added: 0, removed: 0 };
-    const script = [
-      'set -e', 'cd ' + quote(job.directory), 'g() { git -c safe.directory=\'*\' -c core.quotepath=false "$@"; }',
-      'export GIT_INDEX_FILE="$(mktemp -u)"', 'trap \'rm -f "$GIT_INDEX_FILE"\' EXIT',
-      'g read-tree HEAD', 'g add -A', 'g diff --cached --no-renames --numstat ' + quote(job.base),
+    const lines = (await this.withSnapshot(project, job, [
+      'g diff --cached --no-renames --numstat ' + quote(job.base),
       'echo ---', 'g diff --cached --no-renames --name-status ' + quote(job.base),
-    ].join('\n');
-    const lines = (await this.exec(project, ['bash', '-c', script])).split('\n');
+    ])).split('\n');
     const mark = lines.indexOf('---');
     const kinds = new Map(lines.slice(mark + 1).filter(Boolean).map(line => { const [kind, ...rest] = line.split('\t'); return [rest.join('\t'), kind] as const; }));
     const files = lines.slice(0, mark).filter(Boolean).map(line => {

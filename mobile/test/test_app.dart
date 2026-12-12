@@ -54,13 +54,20 @@ Future<void> screenshot(WidgetTester tester, String path) async {
 }
 
 /// The app, signed in to [backend] (unless [signedIn] is false).
-Future<AppState> pumpApp(WidgetTester tester, FakeBackend backend, {bool signedIn = true, ThemeMode mode = ThemeMode.light, Notifier? notifier}) async {
+Future<AppState> pumpApp(WidgetTester tester, FakeBackend backend, {bool signedIn = true, bool openHistory = true, ThemeMode mode = ThemeMode.light, Notifier? notifier}) async {
   await loadFonts();
   final store = MemoryProfileStore(signedIn ? [Profile(id: profile.id, name: '本机', token: backend.token, addresses: [profile.address])] : []);
   final state = AppState(store: store, clientFactory: (item) => BackendClient(item, client: backend.client));
   await state.load();
   await tester.pumpWidget(RepaintBoundary(key: appKey, child: CoderFleetApp(state: state, themeMode: mode, fontFamily: 'Roboto', fontFamilyFallback: const ['NotoCJK'], notifier: notifier)));
   await settle(tester);
+  // Existing list and search scenarios start in the full conversation history.
+  if (signedIn && openHistory) {
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await settle(tester);
+    await tester.tap(find.text('全部对话'));
+    await settle(tester);
+  }
   return state;
 }
 

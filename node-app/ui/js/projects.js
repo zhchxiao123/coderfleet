@@ -3,7 +3,19 @@
 (() => {
   const CF = window.CF;
   const { h } = CF;
+  const filters = new Map();
   const pending = new Map(); // project → operation label while it runs
+
+  // The overview is a snapshot. Also hear about starts/stops issued on another device.
+  const inFlight = ops => (ops || []).filter(op => op.status === 'running' && ['start', 'stop', 'restart', 'create', 'remove'].includes(op.kind));
+  CF.activity.subscribe(ops => {
+    const { overview, view } = CF.state;
+    if (!overview) return;
+    const ids = list => inFlight(list).map(op => op.id).join(',');
+    const changed = ids(overview.operations) !== ids(ops);
+    overview.operations = ops;
+    if (changed && view.name === 'projects') void CF.app.refreshProjects();
+  });
 
   const track = async (id, label, operation) => {
     pending.set(id, label);
@@ -35,6 +47,27 @@
     for (const id of ids) pending.delete(id);
     await CF.app.refreshProjects();
   };
+
+  // The remote picker uses the same bounded server API as the phone. No host dialog.
+  function pickRemote(onChoose) {
+    const list = h('div');
+    const sheet = CF.sheet({ title: '选择服务器目录' }, () => list);
+    const stack = [];
+    const show = async path => {
+      sheet.error('');
+      sheet.foot();
+      list.replaceChildren(h('div.hint', '正在读取…'));
+      try {
+        const current = await CF.get('project-directories?path=' + encodeURIComponent(path));
+        sheet.foot(h('button.btn', { on: { click: sheet.close } }, '取消'),
+          h('button.btn.primary', { on: { click: () => { onChoose(current.path); sheet.close(); } } }, '选择'));
+        const entry = (label, run) => h('button.btn.ghost', { on: { click: run } }, CF.icon('folder', 14), label);
+        list.replaceChildren(h('p.mono', current.path), stack.length ? entry('上一级', () => show(stack.pop())) : null,
+          ...current.directories.map(child => h('div', entry(child, () => { stack.push(current.path); show(child); }))));
+      } catch (error) { list.replaceChildren(); sheet.error(error); }
+    };
+    void show('');
+  }
 
   CF.projects = {
     async start(id, button) {
@@ -93,7 +126,7 @@
       const name = h('input', { placeholder: '例如 my-app', autofocus: true, spellcheck: false });
       let named = false;
       name.addEventListener('input', () => { named = Boolean(name.value); });
-      const chosen = [accounts[0].name];
+      const chosen = [(accounts.find(CF.accounts.available) || accounts[0]).name];
       const path = h('input', { spellcheck: false });
       const url = h('input', { placeholder: 'https://github.com/owner/repo.git', spellcheck: false });
       url.addEventListener('input', () => { if (!named) { name.value = slug(url.value.trim()); render(); } });
@@ -102,15 +135,19 @@
       // Where a cloned or new project goes unless a directory is given: 新项目放在哪 in 设置.
       let root = '~/coderfleet-projects';
       void CF.get('settings').then(settings => { if (settings.PROJECTS_ROOT) { root = settings.PROJECTS_ROOT; render(); } }).catch(() => undefined);
-      const pick = CF.transport.pickDirectory && local ? h('button.btn', { type: 'button', on: { click: async () => {
-        const chosen = await CF.transport.pickDirectory();
-        if (chosen) {
-          path.value = chosen;
-          if (!name.value) name.value = slug(chosen);
-        }
-      } } }, '选择…') : null;
+      const setPath = chosen => {
+        if (!chosen) return;
+        path.value = chosen;
+        if (!named && mode !== 'clone') name.value = slug(chosen);
+        render();
+      };
+      path.addEventListener('input', () => { if (!named && mode !== 'clone') name.value = slug(path.value); });
+      const pick = h('button.btn', { type: 'button', on: { click: async () => {
+        if (local && CF.transport.pickDirectory) setPath(await CF.transport.pickDirectory());
+        else pickRemote(setPath);
+      } } }, '选择…');
       const modes = [['existing', '已有目录'], ['clone', '克隆仓库'], ['init', '新建空仓库']];
-      const tabs = h('div.segmented', modes.map(([value, label]) => h('button' + (value === mode ? '.on' : ''), { type: 'button', on: { click: () => { mode = value; render(); } } }, label)));
+      const tabs = h('div.segmented', modes.map(([value, label]) => h('button' + (value === mode ? '.on' : ''), { type: 'button', on: { click: () => { mode = value; if (!named) name.value = slug(mode === 'clone' ? url.value : path.value); render(); } } }, label)));
       const urlField = h('label.field', h('span', '仓库地址', h('span.hint', ' 只支持公开的 https:// 地址')), url);
       const pathHint = h('span.hint');
       const pathField = h('div.field', h('span', '项目目录', pathHint), h('div.input-row', path, pick));
@@ -141,9 +178,11 @@
       const save = h('button.btn.primary', { on: { click: () => CF.busy(save, async () => {
         sheet.error('');
         try {
+          if (!chosen.length) { sheet.error('至少选择一个账号'); return; }
           const result = await CF.api('POST', 'projects', { name: name.value.trim(), accounts: chosen, mode, path: path.value.trim(),
             ...(mode === 'clone' ? { url: url.value.trim() } : {}), ...(mode === 'init' ? { commit: commit.checked } : {}), start: mode !== 'existing' || start.checked });
           sheet.close();
+          filters.delete(CF.state.backendId);
           const note = CF.projects.agyNote(chosen, chosen);
           if (note) CF.toast(note);
           await CF.app.refreshProjects();
@@ -159,8 +198,8 @@
      * project can be restarted straight from here.
      */
     async env(project) {
-      let values;
-      try { values = (await CF.get('projects/' + encodeURIComponent(project.id) + '/env')).vars; } catch (error) { CF.fail(error); return; }
+      let values, revision;
+      try { ({ vars: values, revision } = await CF.get('projects/' + encodeURIComponent(project.id) + '/env')); } catch (error) { CF.fail(error); return; }
       const secret = key => /KEY|TOKEN|SECRET|PASSWORD/i.test(key);
       const rows = h('div.env-rows');
       const addRow = (key = '', value = '') => {
@@ -181,7 +220,7 @@
         h('button.btn.ghost.small', { on: { click: () => addRow().focus() } }, CF.icon('plus', 13), '添加变量'),
       ]);
       const collect = () => {
-        const vars = {};
+        const vars = Object.create(null);
         for (const row of rows.querySelectorAll('.env-row')) {
           const [keyInput, valueInput] = row.querySelectorAll('input');
           const key = keyInput.value.trim();
@@ -195,7 +234,8 @@
       const save = async restart => {
         let vars;
         try { vars = collect(); } catch (error) { sheet.error(error.message); return; }
-        await CF.api('PUT', 'projects/' + encodeURIComponent(project.id) + '/env', { vars });
+        try { await CF.api('PUT', 'projects/' + encodeURIComponent(project.id) + '/env', { vars, revision }); }
+        catch (error) { sheet.error(error); return; }
         sheet.close();
         if (!restart) { CF.toast(running ? '已保存，重启项目后生效' : '已保存，启动项目时生效'); return; }
         const operation = await CF.api('POST', 'projects/' + project.id + '/restart');
@@ -344,22 +384,31 @@
 
     mount(container) {
       const { projects, overview } = CF.state;
+      const current = inFlight(overview?.operations);
+      const busyFor = id => {
+        const op = current.find(item => item.target === id || item.target === '全部容器');
+        return pending.get(id) || (op ? CF.operationLabel(op) : '');
+      };
       const banners = [];
       if (overview && !overview.docker) banners.push(h('div.banner', h('span.banner-icon', CF.icon('box', 16)), h('div.text', h('strong', '连不上 Docker'), h('span', '请先启动 Docker Desktop 或 OrbStack。'))));
       else if (overview && !overview.initialized) banners.push(CF.settings.initBanner());
       else if (overview?.image && !overview.image.exists) banners.push(CF.settings.imageBanner());
 
       const row = project => {
-        const busy = pending.get(project.id);
+        const busy = busyFor(project.id);
         const running = project.state === 'running';
         const act = (path, label) => async event => {
+          if (path === 'stop' || path === 'restart') {
+            const active = CF.state.conversations.filter(c => c.projectId === project.id && ['starting', 'running'].includes(c.status)).length;
+            if (!await CF.confirm(label + ' ' + project.name + '？', '这会中断运行中的任务。' + (active ? '有 ' + active + ' 个对话正在进行。' : ''), { danger: true, label })) return;
+          }
           const operation = await CF.busy(event.currentTarget, () => CF.api('POST', 'projects/' + project.id + '/' + path));
           if (operation) void track(project.id, label, operation);
         };
         const menuButton = h('button.btn.ghost.icon.small', { title: '更多', on: { click: () => CF.menu(menuButton, [
           project.chat ? { label: CF.pins.has(project.id) ? '取消置顶' : '置顶项目', icon: 'pin', run: () => CF.togglePin(project.id) } : null,
-          running ? { label: '停止容器', icon: 'stop', run: () => act('stop', '停止')({ currentTarget: menuButton }) } : null,
-          running ? { label: '重启容器', icon: 'restart', run: () => act('restart', '重启')({ currentTarget: menuButton }) } : null,
+          running && !busy ? { label: '停止容器', icon: 'stop', run: () => act('stop', '停止')({ currentTarget: menuButton }) } : null,
+          running && !busy ? { label: '重启容器', icon: 'restart', run: () => act('restart', '重启')({ currentTarget: menuButton }) } : null,
           running ? { label: '打开终端', icon: 'terminal', run: () => CF.projects.terminal(project.id) } : null,
           project.accounts ? { label: '账号…', icon: 'user', run: () => CF.projects.accounts(project) } : null,
           { label: '环境变量…', icon: 'key', run: () => CF.projects.env(project) },
@@ -379,7 +428,7 @@
         ].filter(Boolean)) } }, CF.icon('more', 15));
         // One contextual action: talk when the container runs, otherwise start it.
         const primary = busy ? h('button.btn.small', { disabled: true }, h('span.spinner'), busy + '中')
-          : running && project.chat ? h('button.btn.small', { on: { click: () => CF.app.go({ name: 'chat', projectId: project.id }) } }, CF.icon('chat', 13), '对话')
+          : running && project.active && project.chat ? h('button.btn.small', { on: { click: () => CF.app.go({ name: 'chat', projectId: project.id }) } }, CF.icon('chat', 13), '对话')
             : running ? null
               : h('button.btn.small.soft', { disabled: !project.active, on: { click: act('start', '启动') } }, CF.icon('play', 11), '启动');
         return h('li.row',
@@ -398,7 +447,7 @@
       const running = projects.filter(item => item.state === 'running').length;
       const containers = projects.filter(item => item.runtime === 'container');
       const startable = containers.some(item => item.active && item.state !== 'running');
-      const allButton = containers.length ? h('button.btn.small', { disabled: pending.size > 0 || (!startable && !running), on: { click: () => CF.menu(allButton, [
+      const allButton = containers.length ? h('button.btn.small', { disabled: pending.size > 0 || current.length > 0 || (!startable && !running), on: { click: () => CF.menu(allButton, [
         startable ? { label: '全部启动', icon: 'play', run: () => all('start', allButton) } : null,
         running ? { label: '全部重启', icon: 'restart', run: () => all('restart', allButton) } : null,
         running ? { label: '全部停止', icon: 'stop', danger: true, run: () => all('stop', allButton) } : null,
@@ -406,6 +455,21 @@
       const active = CF.state.conversations.filter(item => ['starting', 'running'].includes(item.status)).length;
       // 等你: the one reading every place uses (`turn`, as the sidebar and 领航 count it).
       const waiting = CF.state.conversations.filter(item => item.turn === 'you').length;
+      const filter = filters.get(CF.state.backendId) || { text: '', state: '全部' };
+      filters.set(CF.state.backendId, filter);
+      const query = h('input', { type: 'search', value: filter.text, placeholder: '搜索项目', 'aria-label': '搜索项目' });
+      const tabs = h('div.segmented');
+      const rows = h('ul.list');
+      const draw = () => {
+        const shown = CF.pins.sort(projects).filter(item => item.name.toLowerCase().includes(filter.text.trim().toLowerCase())
+          && (filter.state === '全部' || (filter.state === '运行中') === (item.state === 'running')));
+        rows.replaceChildren(...shown.map(row), shown.length ? null : h('li.empty-note', '没有匹配的项目'));
+        tabs.replaceChildren(...['全部', '运行中', '未运行'].map(state => h('button' + (filter.state === state ? '.on' : ''), {
+          on: { click: () => { filter.state = state; draw(); } },
+        }, state)));
+      };
+      query.addEventListener('input', () => { filter.text = query.value; draw(); });
+      draw();
       const stat = (icon, tone, label, value, total, sub) => h('div.stat',
         h('div.stat-head', h('span.stat-icon' + (tone ? '.' + tone : ''), CF.icon(icon, 13)), label),
         h('div.stat-value', String(value), total === undefined ? null : h('small', '/ ' + total)), h('div.stat-sub', sub));
@@ -416,11 +480,17 @@
         CF.pythonNotice(CF.state.overview), banners,
         h('div.stats',
           stat('box', 'green', '运行中', running, projects.length, '个项目容器'),
-          stat('user', '', '账号', CF.state.accounts.length, undefined, CF.state.accounts.filter(item => item.auth === 'env' || item.hasLogin).length + ' 个已登录或已配置密钥'),
+          stat('user', '', '账号', CF.state.accounts.length, undefined, CF.state.accounts.filter(CF.accounts.available).length + ' 个可用账号'),
           stat('chat', 'neutral', '进行中', active, undefined, '个对话'),
           stat('shield', 'amber', '等你确认', waiting, undefined, waiting ? '去对话里处理' : '没有待办')),
+        ...(!overview?.docker || !overview.initialized ? [] : projects.filter(item => item.active && item.state !== 'running' && !busyFor(item.id)).map(item =>
+          h('div.banner', h('div.text', h('strong', '需要处理 · ' + item.name), CF.stateText(item.state)),
+            h('button.btn.small', { on: { click: event => CF.projects.start(item.id, event.currentTarget) } }, '启动 ' + item.name)))),
+        ...CF.state.accounts.filter(a => !CF.accounts.available(a)).map(a =>
+          h('div.banner', h('div.text', h('strong', '需要处理 · ' + a.name), a.auth === 'env' ? '未配置' : '未登录'),
+            h('button.btn.small', { on: { click: () => a.auth === 'env' ? CF.accounts.editEnv(a) : CF.accounts.login(a.name) } }, a.auth === 'env' ? '配置' : '登录'))),
         projects.length
-          ? h('div.card', h('div.card-head', h('div', h('h2', '全部项目'), h('p', '每个项目在自己账号的容器里运行，网络只经 relay 出去。')), allButton), h('ul.list', CF.pins.sort(projects).map(row)))
+          ? h('div.card', h('div.card-head', h('div', h('h2', '全部项目'), h('p', '项目使用所选账号的网络出口，直连或经 relay。')), allButton), h('div.card-head', query, tabs), rows)
           : h('div.card', h('div.empty', h('div.glyph', CF.icon('folder', 22)), h('h3', '还没有项目'),
             h('p', '选一个本地目录作为项目，用某个账号在容器里打开它。'),
             h('button.btn.primary', { on: { click: () => CF.projects.create() } }, CF.icon('plus', 14), '新建项目'))),

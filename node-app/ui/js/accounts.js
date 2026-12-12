@@ -8,10 +8,10 @@
   function envEditor(existingKeys = []) {
     const rows = h('div.env-rows');
     const add = (key = '', placeholder = '值') => {
-      const keyInput = h('input.mono', { value: key, placeholder: 'ANTHROPIC_API_KEY', spellcheck: false });
+      const keyInput = h('input.mono', { value: key, readonly: Boolean(key), placeholder: 'ANTHROPIC_API_KEY', spellcheck: false });
       const valueInput = h('input.mono', { type: 'password', placeholder, autocomplete: 'off' });
       const row = h('div.env-row', keyInput, valueInput, h('button.icon-btn', { title: '移除', type: 'button', on: { click: () => {
-        if (key) { valueInput.value = ''; row.dataset.removed = '1'; row.style.opacity = '0.4'; } else row.remove();
+        if (key) { const undo = row.dataset.removed; row.dataset.removed = undo ? '' : '1'; valueInput.disabled = !undo; row.style.opacity = undo ? '1' : '0.4'; row.querySelector('button').title = undo ? '移除' : '撤销'; } else row.remove();
       } } }, CF.icon('x', 13)));
       rows.append(row);
     };
@@ -20,11 +20,15 @@
     return {
       node: h('div', rows, h('button.btn.ghost.small', { type: 'button', style: 'margin-top:6px', on: { click: () => add() } }, CF.icon('plus', 12), '添加变量')),
       values() {
-        const values = {};
+        const values = Object.create(null);
+        const keys = new Set();
         for (const row of rows.children) {
           const [keyInput, valueInput] = row.querySelectorAll('input');
           const key = keyInput.value.trim();
-          if (!key) continue;
+          if (!key && !valueInput.value) continue;
+          if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) throw new Error('无效的变量名 ' + key);
+          if (keys.has(key)) throw new Error('变量名重复：' + key);
+          keys.add(key);
           if (row.dataset.removed) values[key] = '';
           else if (valueInput.value) values[key] = valueInput.value;
         }
@@ -59,6 +63,8 @@
     const usage = account.usage;
     if (!usage) return null;
     const shown = windows(usage);
+    // The row already has a sign-in badge. Keep the explanation for stale numbers.
+    if (!shown.length && account.auth === 'login' && usage.error === 'no_credentials') return null;
     const problem = usage.error ? usageProblem(usage.error) : '';
     const retry = usage.error && !USAGE_NEEDS_ACTION.has(usage.error)
       ? h('button.btn.ghost.small', { on: { click: event => { event.stopPropagation(); void CF.busy(event.currentTarget, () => refreshUsage(account)); } } }, '重试') : null;
@@ -67,7 +73,8 @@
       shown.map(([label, value]) => h('span.usage' + level(value.used), { title: resetText(value.resetsAt) },
         h('span', label), h('span.usage-bar', h('i', { style: 'width:' + Math.round(value.used) + '%' })),
         h('strong', Math.round(value.used) + '%'), h('span.usage-reset', resetText(value.resetsAt)))),
-      h('span.usage-age', problem ? problem + '，这是' + CF.relative(usage.fetchedAt) + '的数字' : CF.relative(usage.fetchedAt) + '更新'), retry);
+      h('span.usage-age', problem ? problem + '，这是' + (CF.relative(usage.fetchedAt) || '上次') + '的数字'
+        : usage.fetchedAt ? CF.relative(usage.fetchedAt) + '更新' : ''), retry);
   }
 
   async function refreshUsage(account) {
@@ -77,7 +84,11 @@
     } catch (error) { CF.fail(error); }
   }
 
+  const savedFilters = new Map();
+  const available = account => account.auth === 'env' ? account.envKeys.length > 0
+    : account.hasLogin && !['unauthorized', 'no_credentials'].includes(account.usage?.error);
   CF.accounts = {
+    available,
     /**
      * A small pill for the chat top bar: the account's two windows, or, for an account with
      * pools, the one `model` draws on (the fullest one while the model is the CLI's default).
@@ -148,6 +159,7 @@
         try {
           await CF.api('POST', 'accounts', { name: name.value.trim(), type: type.id, auth, proxy, env: auth === 'env' ? env.values() : undefined });
           sheet.close();
+          savedFilters.set(CF.state.backendId, '全部');
           await CF.app.refreshAccounts();
           if (auth === 'login') CF.toast('账号已添加', { action: { label: '登录', run: () => CF.accounts.login(name.value.trim()) } });
         } catch (error) { sheet.error(error); }
@@ -175,13 +187,29 @@
 
     mount(container) {
       const { accounts } = CF.state;
+      let filter = savedFilters.get(CF.state.backendId) || '全部';
+      const list = h('ul.list');
+      const filters = h('div.segmented');
+      const rank = account => {
+        if (!available(account)) return 102;
+        const meters = windows(account.usage);
+        return meters.length ? Math.max(...meters.map(([, item]) => item.used)) : 101;
+      };
+      const draw = value => {
+        filter = value;
+        savedFilters.set(CF.state.backendId, filter);
+        const shown = filter === '异常' ? accounts.filter(a => !available(a)) : [...accounts];
+        if (filter === '剩余额度') shown.sort((a, b) => rank(a) - rank(b));
+        filters.replaceChildren(...['全部', '剩余额度', '异常'].map(name => h('button' + (filter === name ? '.on' : ''), { on: { click: () => draw(name) } }, name)));
+        list.replaceChildren(...shown.map(row), shown.length ? null : h('li.empty-note', '没有异常账号'));
+      };
       const row = account => {
         const menuButton = h('button.btn.ghost.icon.small', { title: '更多', on: { click: () => CF.menu(menuButton, [
           account.auth === 'env' ? { label: '编辑环境变量', icon: 'key', run: () => CF.accounts.editEnv(account) } : { label: '重新登录', icon: 'user', run: () => CF.accounts.login(account.name) },
           account.usage ? { label: '刷新额度', icon: 'spark', run: () => refreshUsage(account) } : null,
           '-',
           { label: '删除账号', icon: 'trash', danger: true, run: async () => {
-            if (account.projects.length) { CF.toast('先删除使用这个账号的项目：' + account.projects.join('、'), { error: true }); return; }
+            if (account.projects.length) { CF.toast('先解除项目绑定：' + account.projects.join('、'), { error: true }); return; }
             if (!await CF.confirm('删除账号 ' + account.name + '？', '只从配置里移除，登录数据会保留在工作区的 accounts 目录。', { danger: true, label: '删除' })) return;
             await CF.busy(null, async () => { await CF.api('DELETE', 'accounts/' + account.name); await CF.app.refreshAccounts(); });
           } },
@@ -189,7 +217,7 @@
         const authText = account.auth === 'env'
           ? (account.envKeys.length ? '环境变量 · ' + account.envKeys.join('、') : '环境变量 · 未设置')
           : '登录账号';
-        const needsSetup = account.auth === 'env' ? !account.envKeys.length : !account.hasLogin;
+        const needsSetup = !available(account);
         return h('li.row',
           h('div.row-lead',
             h('span.row-avatar.' + account.type, account.typeLabel.slice(0, 1)),
@@ -201,15 +229,16 @@
               usageLine(account))),
           h('div.row-actions',
             account.auth === 'login'
-              ? h('button.btn.small' + (account.hasLogin ? '' : '.soft'), { on: { click: () => CF.accounts.login(account.name) } }, CF.icon('user', 13), account.hasLogin ? '重新登录' : '登录')
+              ? h('button.btn.small' + (!needsSetup ? '' : '.soft'), { on: { click: () => CF.accounts.login(account.name) } }, CF.icon('user', 13), !needsSetup ? '重新登录' : '登录')
               : h('button.btn.small', { on: { click: () => CF.accounts.editEnv(account) } }, CF.icon('key', 13), '变量'),
             menuButton));
       };
+      draw(filter);
       container.replaceChildren(h('div.page', h('div.page-inner',
         h('div.page-head', h('div', h('div.eyebrow', accounts.length + ' 个账号'), h('h1', '账号'), h('p', '多个账号的额度一起用，凭据和网络互相隔离。')),
           h('button.btn.primary', { on: { click: () => CF.accounts.create() } }, CF.icon('plus', 14), '添加账号')),
         accounts.length
-          ? h('div.card', h('div.card-head', h('h2', '全部账号')), h('ul.list', accounts.map(row)))
+          ? h('div.card', h('div.card-head', h('h2', '全部账号'), filters), list)
           : h('div.card', h('div.empty', h('div.glyph', CF.icon('user', 22)), h('h3', '还没有账号'),
             h('p', '添加 Claude Code、Codex 或 Antigravity 账号，然后登录。'),
             h('button.btn.primary', { on: { click: () => CF.accounts.create() } }, CF.icon('plus', 14), '添加账号'))),

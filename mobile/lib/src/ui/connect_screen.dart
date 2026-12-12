@@ -1,5 +1,5 @@
-// Adding a backend: scan the desktop App's pairing QR code, paste the pairing
-// link, or type an address and device token by hand.
+// Connect through SSH, an invitation, or a device token.
+import 'dart:async';
 import 'dart:math';
 
 // flutter_markdown_plus builds on this library; one Material keeps one theme.
@@ -10,6 +10,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../backend.dart';
 import '../state.dart';
+import 'deploy_screen.dart';
 import 'theme.dart';
 
 String newId() => List.generate(12, (_) => Random.secure().nextInt(16).toRadixString(16)).join();
@@ -26,13 +27,15 @@ class _ConnectScreenState extends State<ConnectScreen> {
   bool busy = false;
   String? error;
 
-  Future<void> _use(Profile Function() build) async {
+  Future<void> _use(FutureOr<Profile> Function() build) async {
     setState(() { busy = true; error = null; });
     try {
-      await widget.state.add(build());
+      await widget.state.add(await build());
       if (mounted && widget.canClose) Navigator.of(context).pop();
     } on BackendError catch (failure) {
-      setState(() => error = failure.message);
+      if (mounted) setState(() => error = failure.message);
+    } on PlatformException {
+      if (mounted) setState(() => error = '无法安全保存连接，请检查设备的安全存储后重试。');
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -40,7 +43,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
   Future<void> _scan() async {
     final link = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => const ScanScreen()));
-    if (link != null) await _use(() => parsePairing(link, id: newId()));
+    if (link != null) await _use(() => pairDevice(link, id: newId()));
   }
 
   Future<void> _paste() async {
@@ -55,7 +58,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
         FilledButton(onPressed: () => Navigator.pop(context, controller.text), child: const Text('连接')),
       ],
     ));
-    if (link != null && link.trim().isNotEmpty) await _use(() => parsePairing(link, id: newId()));
+    if (link != null && link.trim().isNotEmpty) await _use(() => pairDevice(link, id: newId()));
   }
 
   Future<void> _manual() async {
@@ -92,14 +95,26 @@ class _ConnectScreenState extends State<ConnectScreen> {
       body: SafeArea(child: Center(child: SingleChildScrollView(padding: const EdgeInsets.all(28), child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Center(child: Container(width: 64, height: 64, decoration: BoxDecoration(color: palette.ink, borderRadius: BorderRadius.circular(18)),
-              alignment: Alignment.center, child: Text('C', style: TextStyle(color: palette.inkText, fontSize: 30, fontWeight: FontWeight.w700)))),
+          Row(mainAxisAlignment: MainAxisAlignment.center, children:[
+            ClipRRect(borderRadius:BorderRadius.circular(9),child:Image.asset('assets/mark.png',width:32)),
+            const SizedBox(width:9),const Text('CoderFleet',style:TextStyle(fontSize:21,fontWeight:FontWeight.bold))]),
+          const SizedBox(height:16),
+          Image.asset('assets/deploy.png',height:MediaQuery.sizeOf(context).height<690?105:185),
           const SizedBox(height: 22),
           Text('连接 CoderFleet', textAlign: TextAlign.center, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: palette.text)),
           const SizedBox(height: 8),
-          Text('在电脑上打开「通用 → 手机和其他电脑」，点「添加手机」，然后扫二维码。', textAlign: TextAlign.center, style: TextStyle(color: palette.text2, height: 1.5)),
+          Text('直接部署到 Linux 服务器，或连接已有工作区。', textAlign: TextAlign.center, style: TextStyle(color: palette.text2, height: 1.5)),
           const SizedBox(height: 28),
-          FilledButton.icon(onPressed: busy ? null : _scan, icon: const Icon(Icons.qr_code_scanner), label: const Text('扫码连接')),
+          FilledButton.icon(
+            onPressed: busy ? null : () async {
+              final profile = await Navigator.push<Profile>(context, MaterialPageRoute(builder: (_) => DeployScreen(id: newId())));
+              if (profile != null && mounted) await _use(() => profile);
+            },
+            icon: const Icon(Icons.terminal),
+            label: const Text('通过 SSH 部署或连接'),
+          ),
+          const SizedBox(height: 16),
+          OutlinedButton.icon(onPressed: busy ? null : _scan, icon: const Icon(Icons.qr_code_scanner), label: const Text('扫码连接')),
           const SizedBox(height: 10),
           OutlinedButton(onPressed: busy ? null : _paste, child: const Text('粘贴配对链接')),
           TextButton(onPressed: busy ? null : _manual, child: Text('手动填写地址和令牌', style: TextStyle(color: palette.text2))),
@@ -126,7 +141,7 @@ class _ScanScreenState extends State<ScanScreen> {
         appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white, title: const Text('扫描配对二维码', style: TextStyle(color: Colors.white))),
         body: Stack(children: [
           MobileScanner(onDetect: (capture) {
-            final value = capture.barcodes.map((code) => code.rawValue ?? '').firstWhere((value) => value.startsWith('coderfleet://pair'), orElse: () => '');
+            final value = capture.barcodes.map((code) => code.rawValue ?? '').firstWhere((value) => value.startsWith('coderfleet://pair') || value.startsWith('coderfleet://connect'), orElse: () => '');
             if (value.isEmpty || done) return;
             done = true;
             Navigator.of(context).pop(value);

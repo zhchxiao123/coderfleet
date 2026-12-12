@@ -1,0 +1,15 @@
+{
+  "overview":{"docker":"27.0.0","initialized":true,"image":{"exists":true,"name":"coderfleet:latest"},"accountTypes":[{"id":"codex","label":"Codex CLI","chat":true,"envAuth":true},{"id":"claude","label":"Claude Code","chat":true}],"operations":[]},
+  "accounts":[
+    {"runtime":"container","name":"codex","type":"codex","typeLabel":"Codex CLI","proxy":"off","auth":"login","hasLogin":false,"envKeys":[],"projects":[],"usage":{"error":"no_credentials"}},
+    {"runtime":"container","name":"codex-2","type":"codex","typeLabel":"Codex CLI","proxy":"off","auth":"login","hasLogin":true,"envKeys":[],"projects":["demo"],"usage":{"fiveHour":{"used":75,"resetsAt":"2026-12-12T13:00:00Z"},"sevenDay":{"used":90,"resetsAt":"2026-12-13T13:00:00Z"},"error":"network_error","fetchedAt":"2026-12-12T11:55:00Z"}},
+    {"runtime":"container","name":"claude","type":"claude","typeLabel":"Claude Code","proxy":"relay","auth":"env","envKeys":[],"projects":[],"usage":null},
+    {"runtime":"container","name":"claude-2","type":"claude","typeLabel":"Claude Code","proxy":"off","auth":"env","envKeys":["API_KEY"],"projects":["lab"],"usage":null}
+  ],
+  "projects":[
+    {"id":"demo","name":"demo","active":true,"chat":true,"runtime":"container","account":"codex-2","type":"codex","typeLabel":"Codex CLI","accounts":[{"name":"codex-2","typeLabel":"Codex CLI","chat":true,"type":"codex"}],"path":"/data/demo","state":"running","mounts":[]},
+    {"id":"lab","name":"lab","active":true,"chat":true,"runtime":"container","account":"claude-2","type":"claude","typeLabel":"Claude Code","accounts":[{"name":"claude-2","typeLabel":"Claude Code","chat":true,"type":"claude"}],"path":"/data/lab","state":"exited","mounts":[]}
+  ],
+  "conversations":[{"projectId":"demo","id":"c1","status":"running","turn":"ai"},{"projectId":"lab","id":"c2","turn":"you","status":"done"}],
+  "expected":{"name":"demo-project","mode":"existing","path":"/data/demo-project","accounts":["codex-2","claude-2"],"start":false}
+}

@@ -90,9 +90,14 @@ test('the App initializes the workspace and manages accounts, projects, containe
     assert.deepEqual([project.name, project.state, project.chat, project.typeLabel], ['app', 'running', true, 'Claude Code']);
 
     // Project environment variables: projects/<name>/env, owner-only, put into the container on restart.
-    assert.deepEqual((await env.get('projects/app/env')).body.vars, {});
+    const before = (await env.get('projects/app/env')).body;
+    assert.deepEqual(before.vars, {});
+    assert.equal(typeof before.revision, 'string');
     assert.equal((await env.put('projects/app/env', { vars: { '1BAD': 'x' } })).status, 400);
-    assert.deepEqual((await env.put('projects/app/env', { vars: { API_TOKEN: ' abc ', EMPTY: '', MODE: 'dev' } })).body.vars, { API_TOKEN: 'abc', MODE: 'dev' });
+    assert.deepEqual((await env.put('projects/app/env', { revision: before.revision, vars: { API_TOKEN: ' abc ', EMPTY: '', MODE: 'dev' } })).body.vars, { API_TOKEN: 'abc', MODE: 'dev' });
+    const conflict = await env.put('projects/app/env', { revision: before.revision, vars: { MODE: 'stale' } });
+    assert.equal(conflict.status, 409);
+    assert.match(conflict.body.error, /其他设备/);
     const projectEnvFile = join(env.workspace, 'projects', 'app', 'env');
     assert.equal(readFileSync(projectEnvFile, 'utf8'), 'API_TOKEN=abc\nMODE=dev\n');
     assert.equal(statSync(projectEnvFile).mode & 0o777, 0o600);

@@ -3,11 +3,14 @@
 // https anywhere, plain http only to private and mesh addresses.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 
 import 'models.dart';
+import 'ssh.dart';
 
 class BackendError implements Exception {
   BackendError(this.message, {this.status = 0});
@@ -44,14 +47,43 @@ String checkAddress(String value) {
 }
 
 class Profile {
-  Profile({required this.id, required this.name, required this.token, required this.addresses});
+  Profile({
+    required this.id,
+    required this.name,
+    required this.token,
+    required this.addresses,
+    this.ssh,
+    this.secureOnly = false,
+  });
   factory Profile.fromJson(Map<String, dynamic> json) => Profile(
-        id: json['id'] as String? ?? '', name: json['name'] as String? ?? 'CoderFleet', token: json['token'] as String? ?? '',
-        addresses: (json['addresses'] as List? ?? const []).whereType<String>().toList());
+    id: json['id'] as String? ?? '',
+    name: json['name'] as String? ?? 'CoderFleet',
+    token: json['token'] as String? ?? '',
+    ssh: json['ssh'] == null ? null : SshHost.fromJson(asMap(json['ssh'])),
+    secureOnly: json['secureOnly'] == true,
+    addresses: (json['addresses'] as List? ?? const []).whereType<String>().toList(),
+  );
   final String id, name, token;
   final List<String> addresses;
-  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'token': token, 'addresses': addresses};
-  Profile copyWith({String? name, List<String>? addresses}) => Profile(id: id, name: name ?? this.name, token: token, addresses: addresses ?? this.addresses);
+  final SshHost? ssh;
+  final bool secureOnly;
+  String get destination => ssh == null ? addresses.join(' · ') : '${ssh!.user}@${ssh!.host} · SSH';
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'token': token,
+    'addresses': addresses,
+    if (ssh != null) 'ssh': ssh!.toJson(),
+    if (secureOnly) 'secureOnly': true,
+  };
+  Profile copyWith({String? name, List<String>? addresses}) => Profile(
+    id: id,
+    name: name ?? this.name,
+    token: token,
+    addresses: addresses ?? this.addresses,
+    ssh: ssh,
+    secureOnly: secureOnly,
+  );
 }
 
 /// Parses the desktop App's pairing link: coderfleet://pair?v=1&name=…&token=…&url=…&url=…
@@ -73,9 +105,67 @@ Profile parsePairing(String link, {required String id}) {
   return Profile(id: id, name: uri.queryParameters['name']?.trim().isNotEmpty == true ? uri.queryParameters['name']!.trim() : 'CoderFleet', token: token, addresses: addresses);
 }
 
+/// Management invitations carry a single-use code. Exchange it only over
+/// HTTPS, without following redirects or retrying an ambiguous POST.
+Future<Profile> pairDevice(String link, {required String id, http.Client? client}) async {
+  final uri = Uri.tryParse(link.trim());
+  if (uri?.scheme != 'coderfleet' || uri?.host != 'connect') return parsePairing(link, id: id);
+  final code = uri!.queryParameters['code'] ?? '';
+  if (!code.startsWith('cfp_')) throw BackendError('管理邀请无效');
+  final urls = <String>[];
+  for (final value in uri.queryParametersAll['url'] ?? <String>[]) {
+    if (value.startsWith('https://')) urls.add(checkAddress(value));
+  }
+  if (urls.isEmpty) throw BackendError('管理邀请需要 HTTPS 地址，也可直接通过 SSH 连接');
+  final httpClient = client ?? http.Client();
+  try {
+    final req = http.Request('POST', Uri.parse('${urls.first}/v1/pair'))
+      ..followRedirects = false
+      ..headers['Authorization'] = 'Bearer $code';
+    final res = await httpClient.send(req).then(http.Response.fromStream).timeout(const Duration(seconds: 15));
+    if (res.statusCode != 201) throw BackendError('管理邀请无效、已使用或已过期');
+    final result = asMap(jsonDecode(utf8.decode(res.bodyBytes)));
+    final token = result['token'];
+    if (token is! String || !token.startsWith('cfd_') || asMap(result['device'])['access'] != 'full') {
+      throw BackendError('管理授权失败');
+    }
+    return Profile(
+      id: id,
+      name: uri.queryParameters['name'] ?? 'CoderFleet',
+      token: token,
+      addresses: urls,
+      secureOnly: true,
+    );
+  } on BackendError {
+    rethrow;
+  } catch (_) {
+    throw BackendError('无法确认配对结果，请检查设备列表后再生成邀请');
+  } finally {
+    if (client == null) httpClient.close();
+  }
+}
+
 /// One backend: finds a reachable address (in order) and calls the chat API on it.
 class BackendClient {
-  BackendClient(this.profile, {http.Client? client, this.probeTimeout = const Duration(seconds: 4)}) : _http = client ?? http.Client();
+  BackendClient(this.profile, {http.Client? client, this.probeTimeout = const Duration(seconds: 4)})
+    : _tunnel = profile.ssh == null ? null : SshTunnel(profile.ssh!),
+      _http = client ?? (profile.ssh == null ? http.Client() : IOClient(HttpClient()..findProxy = (_) => 'DIRECT'));
+  final SshTunnel? _tunnel;
+  bool get owner => profile.ssh != null;
+  String get _expired => owner ? '后端令牌已失效，请通过 SSH 重新连接服务器' : '这台手机的令牌已失效，请重新配对';
+  bool _full = false;
+  bool get canManage => owner || _full;
+  Future<bool> checkAccess() async {
+    if (owner) return true;
+    final device = asMap(await _call('GET', 'device'));
+    return _full = device['access'] == 'full' && _base?.startsWith('https://') == true;
+  }
+
+  Future<Object?> manage(String method, String path, {Object? body}) {
+    if (!canManage) throw BackendError('此连接未授权管理', status: 403);
+    return _call(method, path, body: body, timeout: const Duration(seconds: 90));
+  }
+
   final Profile profile;
   final http.Client _http;
   final Duration probeTimeout;
@@ -98,10 +188,20 @@ class BackendClient {
   /// Tries the addresses in order; the first whose /v1/health answers as a CoderFleet backend wins.
   Future<String> connect() async {
     BackendError? last;
-    for (final address in _order) {
+    List<String> addresses;
+    try {
+      addresses = _tunnel == null ? _order : [await _tunnel.address()];
+    } catch (error) {
+      throw BackendError(error is StateError ? error.message : 'SSH 隧道未连接，请检查网络和登录凭据');
+    }
+    for (final address in addresses) {
+      if ((profile.secureOnly || _full) && !address.startsWith('https://')) continue;
       try {
-        final response = await _http.get(Uri.parse('$address/v1/health'), headers: _headers).timeout(probeTimeout);
-        if (response.statusCode == 401) throw BackendError('这台手机的令牌已失效，请在电脑上重新添加手机', status: 401);
+        final request = http.Request('GET', Uri.parse('$address/v1/health'))
+          ..followRedirects = false
+          ..headers.addAll(_headers);
+        final response = await _http.send(request).then(http.Response.fromStream).timeout(probeTimeout);
+        if (response.statusCode == 401) throw BackendError(_expired, status: 401);
         final body = asMap(jsonDecode(utf8.decode(response.bodyBytes)));
         if (response.statusCode == 200 && body['service'] == 'coderfleet-node') {
           _failed = null;
@@ -128,7 +228,8 @@ class BackendClient {
   Future<Object?> _call(String method, String path, {Object? body, Duration? timeout}) async {
     final base = _base ?? await connect();
     Future<http.Response> send(String base) {
-      final request = http.Request(method, Uri.parse('$base/v1/$path'))..headers.addAll(_headers);
+      final request = http.Request(method, Uri.parse('$base/v1/$path'))..followRedirects = false
+        ..headers.addAll(_headers);
       if (body != null) request.body = jsonEncode(body);
       return _http.send(request).then(http.Response.fromStream).timeout(timeout ?? const Duration(seconds: 30));
     }
@@ -157,9 +258,9 @@ class BackendClient {
   Object? _decoded(http.Response response) {
     Object? data;
     try { data = jsonDecode(utf8.decode(response.bodyBytes)); } catch (_) { data = null; }
-    if (response.statusCode >= 400) {
+    if (response.statusCode >= 300) {
       final message = asMap(data)['error'] as String? ?? 'HTTP ${response.statusCode}';
-      throw BackendError(response.statusCode == 401 ? '这台手机的令牌已失效，请在电脑上重新添加手机' : message, status: response.statusCode);
+      throw BackendError(response.statusCode == 401 ? _expired : message, status: response.statusCode);
     }
     return data;
   }
@@ -280,6 +381,7 @@ class BackendClient {
   Future<String> _upload(String route, String name, Stream<List<int>> data, int size) async {
     final base = _base ?? await connect();
     final request = http.StreamedRequest('POST', Uri.parse('$base/v1/$route').replace(queryParameters: {'name': name}))
+      ..followRedirects = false
       ..headers.addAll(_headers)
       ..headers['Content-Type'] = 'application/octet-stream'
       ..contentLength = size;
@@ -434,5 +536,5 @@ class BackendClient {
   /// 立即跑一次, as confirmed: the conversation it opened.
   Future<String> runSchedule(String id) async => asMap(await _call('POST', 'schedules/$id/run', timeout: const Duration(seconds: 240)))['conversationId'] as String? ?? '';
 
-  void close() => _http.close();
+  void close() { _http.close(); _tunnel?.close(); }
 }

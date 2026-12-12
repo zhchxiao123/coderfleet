@@ -57,6 +57,11 @@ test('from scratch: an empty Git repository under 新项目放在哪, no remote,
     const operation = await finished(env, created.body.operation.id);
     assert.equal(operation.status, 'succeeded', operation.output);
     const path = join(root, 'fresh');
+    assert.deepEqual((await env.get('project-directories')).body, { path: root, directories: [path] });
+    assert.deepEqual((await env.get('project-directories?path=fresh')).body.directories, []);
+    assert.notEqual((await env.get('project-directories?path=..')).status, 200);
+    assert.equal(deviceAllowed('GET', 'project-directories'), false);
+    assert.equal(deviceAllowed('GET', 'conversations/abc/job/diff'), false);
     assert.ok(statSync(join(path, '.git')).isDirectory());
     assert.equal(git(path, 'remote'), '');
     assert.equal(git(path, 'symbolic-ref', '--short', 'HEAD'), 'main');

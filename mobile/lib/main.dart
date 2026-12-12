@@ -2,6 +2,8 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
+import 'package:flutter/foundation.dart';
+import 'src/ui/glass.dart';
 import 'src/notifications.dart';
 import 'src/state.dart';
 import 'src/ui/connect_screen.dart';
@@ -10,6 +12,7 @@ import 'src/ui/theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  if (defaultTargetPlatform == TargetPlatform.iOS) listenForTransparencyChanges();
   final state = AppState(store: SecureProfileStore());
   state.load();
   runApp(CoderFleetApp(state: state, notifier: LocalNotifier()));

@@ -22,7 +22,7 @@ import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './h
 import { Lead, LeadError, LEAD_UPLOADS, leadUploads, type ScheduleChange } from './lead.js';
 import { trackerSetUp } from './flows.js';
 import { Lifecycle, type Operation } from './lifecycle.js';
-import { planProject, type CreateMode, type ProjectPlan } from './project-create.js';
+import { projectDirectories, planProject, type CreateMode, type ProjectPlan } from './project-create.js';
 import { CHECK_HINT, checkRefused, checkVerdict, ScheduleChecks } from './schedule-check.js';
 import { label as ruleLabel, localReading, toolFields, nextAfter, RECENT_RUNS, ruleInput, parseTitle, runOutcome, scheduleName, ScheduleError, Schedules, scopeChanges, summary as scheduleSummary, withPatch, type Run, type Schedule, type SchedulePatch } from './schedules.js';
 import { connectLink, ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
@@ -1498,6 +1498,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }],
 
     // Projects and containers
+    ['GET', /^project-directories$/, async (_request, _params, url) => projectDirectories(workspace, url.searchParams.get('path') ?? '')],
     ['GET', /^projects$/, async () => {
       const { projects } = readWorkspace(workspace);
       let containers = new Map<string, { state: string }>();
@@ -1839,10 +1840,18 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       fileCall(() => previewFile(project(name as string).path, url.searchParams.get('path') ?? ''))],
     ['GET', /^projects\/([\w.-]+)\/files\/raw$/, async (_request, [name], url) =>
       fileCall(() => rawFile(project(name as string).path, url.searchParams.get('path') ?? ''))],
-    ['GET', /^projects\/([\w.-]+)\/env$/, async (_request, [name]) => ({ vars: readProjectEnv(workspace, project(name as string).name) })],
+    ['GET', /^projects\/([\w.-]+)\/env$/, async (_request, [name]) => {
+      const vars = readProjectEnv(workspace, project(name as string).name);
+      return { vars, revision: digest(vars) };
+    }],
     ['PUT', /^projects\/([\w.-]+)\/env$/, async (request, [name]) => {
       const target = project(name as string);
-      const vars = Object.fromEntries(Object.entries(record((await body(request)).vars)).map(([key, value]) => [key.trim(), text(value)]));
+      const input = await body(request);
+      // Compare and replace synchronously. Older clients omit the revision.
+      if (input.revision !== undefined && input.revision !== digest(readProjectEnv(workspace, target.name))) {
+        throw new HttpError(409, '其他设备已修改项目环境变量，请重新打开后核对再保存');
+      }
+      const vars = Object.fromEntries(Object.entries(record(input.vars)).map(([key, value]) => [key.trim(), text(value)]));
       writeProjectEnv(workspace, target.name, vars);
       return { vars: readProjectEnv(workspace, target.name) };
     }],
@@ -1893,6 +1902,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     ['GET', /^conversations\/([\w-]+)\/job$/, async (_request, [id]) => {
       const job = jobs.get(identifier(id));
       return { job: job ?? null, earlier: jobs.earlier(identifier(id)) };
+    }],
+    ['GET', /^conversations\/([\w-]+)\/job\/diff$/, async (_request, [id]) => {
+      const { job, target } = jobOf(id as string);
+      return jobCall(() => jobs.diff(target, job));
     }],
     ['GET', /^conversations\/([\w-]+)\/job\/changes$/, async (_request, [id]) => {
       const { job, target } = jobOf(id as string);

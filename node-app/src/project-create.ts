@@ -102,6 +102,20 @@ export function projectsRoot(workspace: string): string {
   return expandHome((loadConfig(workspace).PROJECTS_ROOT || SETTINGS.PROJECTS_ROOT as string).trim());
 }
 
+// The mobile picker only lists ordinary directories under the configured projects root.
+// Creation still revalidates the selected path through planProject.
+export function projectDirectories(workspace: string, path: string): { path: string; directories: string[] } {
+  const root = projectsRoot(workspace);
+  if (!isAbsolute(root) || !existsSync(root)) throw new WorkspaceError('默认项目目录不存在，请手动填写路径或先新建项目');
+  const base = realpathSync(root);
+  const target = resolve(base, path);
+  if (!inside(target, base) || !existsSync(target) || !inside(realpathSync(target), base)) throw new WorkspaceError('不在项目目录内');
+  assertProjectDirectory(workspace, target);
+  const directories = readdirSync(target, { withFileTypes: true })
+    .filter(item => item.isDirectory() && !item.name.startsWith('.')).map(item => join(target, item.name)).sort();
+  return { path: target, directories };
+}
+
 /** Checks everything a creation needs, and changes nothing. */
 export function planProject(workspace: string, input: CreateProjectInput): ProjectPlan {
   const mode = input.mode ?? 'existing';
