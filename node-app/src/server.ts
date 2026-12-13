@@ -1693,20 +1693,25 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         const latest = new Map<string, { id: string; finishedAt: string }>();
         const all = conversationList(false, latest);
         const found = query.length ? all.filter(item => titleMatches(item, query)) : all;
+        // A branch review is not a completed task. Keep archived, pending and failed
+        // conversations out of the review notifications even when their last turn has ended.
+        const completed = new Map(all.filter(c => c.taskTitle && c.status === 'done' && !c.attention &&
+          (!c.job || c.job === 'accepted' || c.job === 'discarded') && latest.has(c.id)).map(c => [c.id, latest.get(c.id)!]));
+        const taskNotices = query.length ? [] : lead.taskNotices(completed);
         // 定时 whose latest run by the clock did not start: both Apps notify each once (notifications.ts, notifications.dart).
         const scheduleFailures = schedules.list().flatMap(item => {
           const last = item.runs.at(-1);
           return last?.result === 'failed' && !last.manual ? [{ id: item.id, at: last.at, projectId: item.projectId, label: labelOf(item.rule), name: scheduleName(item), prompt: item.prompt, note: last.note ?? '' }] : [];
         });
         if (!limit && !query.length) {
-          const etag = digest([found, scheduleFailures]);
-          return etag === since ? undefined : { etag, conversations: found, scheduleFailures };
+          const etag = digest([found, scheduleFailures, taskNotices]);
+          return etag === since ? undefined : { etag, conversations: found, scheduleFailures, taskNotices };
         }
         // 轮到谁 first, as the Apps section the list: what waits for the user, then what is at work, then the rest by time.
         const ordered = [...found.filter(item => item.turn === 'you'), ...found.filter(item => item.turn === 'ai'), ...found.filter(item => !item.turn)];
         const conversations = (limit ? ordered.slice(0, limit) : ordered).map(item => ({ ...item, preview: preview(latest.get(item.id)) }));
-        const etag = digest([conversations, found.length, scheduleFailures]);
-        return etag === since ? undefined : { etag, conversations, total: found.length, scheduleFailures };
+        const etag = digest([conversations, found.length, scheduleFailures, taskNotices]);
+        return etag === since ? undefined : { etag, conversations, total: found.length, scheduleFailures, taskNotices };
       });
       return result ?? { etag: since, unchanged: true };
     }],

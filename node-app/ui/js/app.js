@@ -444,7 +444,14 @@
     return;
   }
   // A clicked system notification opens its conversation, on the backend that sent it.
-  CF.transport.onOpenConversation?.(async ({ backendId, conversationId, projectId, page }) => {
+  CF.transport.onOpenConversation?.(async ({ backendId, conversationId, projectId, page, taskId }) => {
+    if (page === 'lead' && taskId) {
+      if (backendId !== CF.state.backendId || !CF.state.connected) await connect(backendId);
+      if (backendId !== CF.state.backendId || !CF.state.connected) return;
+      await CF.lead.refresh();
+      if (backendId === CF.state.backendId) CF.leadBoard.open(taskId);
+      return;
+    }
     // A 定时 that did not start: its page, on that backend.
     if (page === 'schedules') {
       if (backendId !== CF.state.backendId) { remember({ name: 'schedules' }); await connect(backendId); }

@@ -46,11 +46,11 @@ class ChatScreen extends StatefulWidget {
   const ChatScreen({
     super.key, required this.client, required this.feed, required this.projectId, this.conversation, this.account,
     this.autoStore, this.attachmentSource = pickAttachments, this.chatWait = const Duration(seconds: 25), this.revealTurn,
-    this.drawer, this.onCompose, this.onCreated, this.onRemoved, this.onHistory, this.onFork, this.initialOffset = 0, this.onScroll, this.initialText = '', this.onDraft, this.attachOnOpen = false,
+    this.drawer, this.onCompose, this.onTask, this.onCreated, this.onRemoved, this.onHistory, this.onFork, this.initialOffset = 0, this.onScroll, this.initialText = '', this.onDraft, this.attachOnOpen = false,
   });
   final Widget Function(String?)? drawer;
   final VoidCallback? onCompose, onRemoved, onHistory;
-  final ValueChanged<String>? onCreated;
+  final ValueChanged<String>? onCreated, onTask;
   final ValueChanged<Conversation>? onFork;
   final double initialOffset;
   final void Function(String id, double offset)? onScroll;
@@ -570,14 +570,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           if (conversationId != null) PopupMenuButton<String>(tooltip: '对话选项',
             onSelected: (choice) {
               switch (choice) {
-                case 'task': return unawaited(connectLeadTask(context, widget.client, conversationId!));
+                case 'task': return unawaited(connectLeadTask(context, widget.client, conversationId!, widget.onTask));
                 case 'follow': return unawaited(_leadFollow());
                 case 'rename': return unawaited(_rename());
                 default: return unawaited(_manageChat(choice));
               }
             },
             itemBuilder: (_) => [
-              const PopupMenuItem(value: 'task', child: Text('关联任务')),
+              PopupMenuItem(value: 'task', child: Text(widget.conversation?.taskTitle.isNotEmpty == true ? '查看任务' : '关联任务')),
               const PopupMenuItem(value: 'follow', child: Text('领航跟进设置')),
               if (widget.client.canManage) ...const [
                 PopupMenuItem(value: 'rename', child: Text('重命名')),

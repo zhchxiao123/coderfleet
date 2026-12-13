@@ -141,8 +141,9 @@ String leadTally(Iterable<LeadItem> list) {
 }
 
 class LeadScreen extends StatefulWidget {
-  const LeadScreen({super.key, required this.client, required this.feed, this.wait = const Duration(seconds: 25), this.attachmentSource = pickAttachments});
+  const LeadScreen({super.key, required this.client, required this.feed, this.initialTask = '', this.wait = const Duration(seconds: 25), this.attachmentSource = pickAttachments});
   final BackendClient client;
+  final String initialTask;
   /// The conversation list: a conversation opened from here is looked up in it, and the chat page reads its projects.
   final ConversationFeed feed;
   final Duration wait;
@@ -153,7 +154,34 @@ class LeadScreen extends StatefulWidget {
 
 class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   late final LeadFeed lead = LeadFeed(widget.client, wait: widget.wait)..start();
-  String _channel = '', _tab = '对话';
+  String _channel = '';
+  late String _tab = widget.initialTask.isEmpty ? '对话' : '任务';
+  late String _target = widget.initialTask;
+  int _navigation = 0;
+
+  void _showTask(String id) {
+    final task = lead.view?.board?.tasks.where((t) => t.id == id).firstOrNull;
+    if (task == null) {
+      showMessage(context, '这件任务已不存在或暂时无法查看');
+      return;
+    }
+    if (_channel.isNotEmpty && task.channel != _channel &&
+        (!attachments.isEmpty || sending || _replyTo.isNotEmpty || _amendTo.isNotEmpty)) {
+      showMessage(context, '请先处理输入框里的附件或回复');
+      return;
+    }
+    setState(() {
+      _tab = '任务';
+      _target = id;
+      _navigation++;
+      if (_channel.isNotEmpty && task.channel != _channel) {
+        _drafts[_channel] = input.text;
+        _channel = '';
+        input.text = _drafts[_channel] ?? '';
+      }
+    });
+  }
+
   final _drafts = <String, String>{};
   final input = TextEditingController();
   final scroller = ScrollController();
@@ -279,9 +307,23 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     lead.stop();
     _chatOpen = true;
     Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => ChatScreen(client: widget.client, feed: widget.feed, conversation: conversation, projectId: conversation!.projectId)))
-        .then((_) {
+        .push<String>(MaterialPageRoute(builder: (route) => ChatScreen(
+          client: widget.client, feed: widget.feed, conversation: conversation, projectId: conversation!.projectId,
+          onTask: (id) => Navigator.of(route).pop(id),
+        )))
+        .then((target) async {
           _chatOpen = false;
+          if (!mounted) return;
+          if (target != null) {
+            try {
+              final latest = await widget.client.leadChanges('', wait: Duration.zero);
+              if (!mounted) return;
+              if (latest != null) lead.applyBoard(latest.view);
+              _showTask(target);
+            } on BackendError catch (error) {
+              if (mounted) showMessage(context, error.message);
+            }
+          }
           if (mounted) lead.start();
         });
   }
@@ -747,7 +789,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           ],
         ),
         body: view?.board == null ? _body(palette, view) : LeadBoardPanel(
-          feed: lead, channel: _channel, tab: _tab, open: openConversation, decide: _openPanel,
+          key: ValueKey(_navigation), feed: lead, channel: _channel, tab: _tab, initialTask: _target, open: openConversation, decide: _openPanel,
           onTab: (tab) => setState(() => _tab = tab),
           onChannel: (id) {
             if (!attachments.isEmpty || sending || _replyTo.isNotEmpty || _amendTo.isNotEmpty) {
@@ -920,6 +962,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           Row(children: [
             if (item.at case final at?) MessageTime(at),
             CopyButton(text: item.text, tooltip: '复制', inLine: true),
+            if (item.taskId.isNotEmpty && lead.view?.board != null)
+              TextButton(onPressed: () => _showTask(item.taskId), child: const Text('查看任务')),
           ]),
         ])),
       'note' => Padding(key: key, padding: const EdgeInsets.symmetric(vertical: 6), child: Center(child: Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, children: [

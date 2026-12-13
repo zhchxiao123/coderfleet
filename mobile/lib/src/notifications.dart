@@ -11,28 +11,36 @@ import 'models.dart';
 import 'state.dart';
 
 /// `schedule`: a 定时's run did not start (no conversation; [ConversationEvent.schedule] says which and why).
-enum ConversationEventKind { attention, done, failed, schedule }
+enum ConversationEventKind { attention, done, failed, schedule, task }
 
 /// What a tapped notification of a 定时 carries: the 定时 page opens, not a conversation.
 const schedulePayload = 'schedule:';
+const taskPayload = 'task:';
+String taskPrefix(String profile) => '$taskPayload${Uri.encodeComponent(profile)}:';
 
 class ConversationEvent {
-  const ConversationEvent(this.kind, this.conversation, {this.schedule});
+  const ConversationEvent(this.kind, this.conversation, {this.schedule, this.task, this.profile = ''});
   final ConversationEventKind kind;
   final Conversation conversation;
   final ScheduleFailure? schedule;
 
-  String get title => schedule == null ? conversation.name : '定时没开始：${schedule!.label}';
-  String get body => schedule != null
+  final TaskNotice? task;
+  final String profile;
+
+  String get title => task != null ? '领航 · ${switch (task!.verdict) {
+    'ready' => '等你验收', 'gap' => '待补充', _ => '待确认',
+  }}' : schedule == null ? conversation.name : '定时没开始：${schedule!.label}';
+  String get body => task?.title ?? (schedule != null
       ? '${schedule!.name.isNotEmpty ? schedule!.name : schedule!.prompt.replaceAll(RegExp(r'\s+'), ' ').characters.take(60)} · ${schedule!.note.characters.take(120)}'
       : '${conversation.projectId} · ${switch (kind) {
         ConversationEventKind.attention => '等你批准或回答',
         ConversationEventKind.done => '已完成',
         ConversationEventKind.failed => '失败了',
         ConversationEventKind.schedule => '没开始',
-      }}';
+        ConversationEventKind.task => '等你查看',
+      }}');
   /// What tapping it opens: the conversation, or the 定时 page.
-  String get payload => schedule == null ? conversation.id : '$schedulePayload${schedule!.id}';
+  String get payload => task != null ? '${taskPrefix(profile)}${task!.id}' : schedule == null ? conversation.id : '$schedulePayload${schedule!.id}';
 }
 
 /// 定时 runs that did not start since the previous answer of the feed: each once (the desktop's notifications.ts scheduleEvents).
@@ -43,6 +51,16 @@ List<ConversationEvent> scheduleEvents(List<ScheduleFailure> previous, List<Sche
       if (!seen.contains(item.key))
         ConversationEvent(ConversationEventKind.schedule, Conversation(id: '', projectId: item.projectId, name: '定时没开始', status: 'failed', attention: false,
             updatedAt: DateTime.fromMillisecondsSinceEpoch(0), turns: 0), schedule: item),
+  ];
+}
+
+List<ConversationEvent> taskEvents(List<TaskNotice> previous, List<TaskNotice> current, String profile) {
+  final seen = {for (final t in previous) t.id: (t.version, t.verdict)};
+  return [
+    for (final task in current)
+      if (task.valid && seen[task.id] != (task.version, task.verdict))
+        ConversationEvent(ConversationEventKind.task, Conversation(id: '', projectId: '', name: task.title, status: '', attention: false,
+            updatedAt: DateTime.fromMillisecondsSinceEpoch(0), turns: 0), task: task, profile: profile),
   ];
 }
 
@@ -129,6 +147,7 @@ class BackgroundWatch {
   final Notifier notifier;
   List<Conversation>? _baseline;
   List<ScheduleFailure> _failures = const [];
+  List<TaskNotice> _tasks = const [];
   ConversationFeed? _feed;
 
   /// The app left the foreground: what the feed reports from now on is compared with the list the
@@ -139,6 +158,7 @@ class BackgroundWatch {
     _feed = feed..addListener(_changed);
     _baseline = current && feed.loaded ? feed.conversations : null;
     _failures = feed.scheduleFailures;
+    _tasks = feed.taskNotices;
   }
 
   void stop() {
@@ -153,8 +173,13 @@ class BackgroundWatch {
     final failures = _failures;
     _baseline = current;
     _failures = _feed?.scheduleFailures ?? const [];
+    final before = _tasks;
+    _tasks = _feed!.taskNotices;
     if (previous == null) return;
-    for (final event in [...conversationEvents(previous, current), ...scheduleEvents(failures, _failures)]) {
+    final tasks = taskEvents(before, _tasks, _feed!.client.profile.id);
+    final covered = tasks.expand((e) => e.task!.conversations).toSet();
+    for (final event in [...conversationEvents(previous, current), ...tasks, ...scheduleEvents(failures, _failures)]) {
+      if (event.kind == ConversationEventKind.done && covered.contains(event.conversation.id)) continue;
       unawaited(notifier.show(event).catchError((_) {}));
     }
   }

@@ -81,3 +81,24 @@ test('the watcher hands each list it gets to the App (its menu-bar icon), and nu
   });
   assert.deepEqual(lists, [['a:you:要你批准或回答'], ['a:you:要你批准或回答', 'b:ai:在做'], null]);
 });
+
+test('task review notifications ignore the baseline, suppress a simultaneous done, and keep unrelated attention',async()=>{
+  const controller = new AbortController(), events = [];
+  const n = {id:'t',version:'c1:v1',verdict:'ready',title:'检查登录',conversations:['c1']};
+  const list = [item('c1'),item('c2',{attention:true})];
+  const answers = [
+    {etag:'a',conversations:[item('c1',{status:'running'}),item('c2')],taskNotices:[{...n,id:'old'}]},
+    {etag:'b',conversations:list,taskNotices:[n]},
+    {etag:'c',conversations:list,taskNotices:[{...n,title:'新名称'}]},
+    {etag:'d',conversations:list,taskNotices:[{...n,version:'c1:v2',verdict:'gap'}]},
+  ];
+  await watchConversations({
+    signal:controller.signal,
+    changes:async()=>{if (!answers.length) controller.abort(); return answers.shift();},
+    onEvent:event=>events.push(event),
+  });
+  assert.deepEqual(events.map(e=>e.kind),['attention','task','task']);
+  assert.equal(events[1].task.id,'t');
+  assert.deepEqual(notificationText(events[1]),{title:'领航 · 等你验收',body:'检查登录'});
+  assert.equal(notificationText(events[2]).title,'领航 · 待补充');
+});

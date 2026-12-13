@@ -208,8 +208,17 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   /// An explicit notification always wins over a pending cold-start restore.
   void _openTapped(String conversationId) {
     if (!mounted) return;
+    final prefix = taskPrefix(widget.state.client?.profile.id ?? '');
+    if (conversationId.startsWith(taskPayload) && !conversationId.startsWith(prefix)) {
+      showMessage(context, '这件任务在另一个后端，请切换后查看');
+      return;
+    }
     Navigator.of(context).popUntil((route) => route.isFirst);
     _cancelRestore();
+    if (conversationId.startsWith(prefix)) {
+      _lead(conversationId.substring(prefix.length));
+      return;
+    }
     // A 定时 that did not start has no conversation: its page says why.
     if (conversationId.startsWith(schedulePayload)) { _schedules(); return; }
     if (_active != null && _activeId == conversationId) return;
@@ -308,7 +317,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     }
     final key = UniqueKey();
     ChatScreen screen() => ChatScreen(
-      key: key, client: client, feed: current, conversation: conversation,
+      key: key, client: client, feed: current, conversation: conversation, onTask: _lead,
       projectId: project?.id ?? conversation!.projectId, account: account, revealTurn: revealTurn,
       initialText: initialText, attachOnOpen: action == _DraftAction.attach,
       onDraft: (id, text) {
@@ -403,12 +412,12 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   }
 
   /// 领航's thread; like a conversation, the list stops polling while it is open.
-  void _lead() {
+  void _lead([String task = '']) {
     final client = widget.state.client, current = feed;
     if (client == null || current == null) return;
     current.stop();
     openThreads++;
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => LeadScreen(client: client, feed: current, wait: widget.feedWait))).then((_) {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => LeadScreen(client: client, feed: current, wait: widget.feedWait, initialTask: task))).then((_) {
       openThreads--;
       if (mounted && !_chatOpen) feed?.start();
     });

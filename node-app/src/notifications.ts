@@ -18,12 +18,32 @@ export interface ConversationSummary {
 }
 
 /** `schedule`: a 定时's run did not start (no conversation: `conversation.id` is ''; `schedule` says which and why). */
-export type EventKind = 'attention' | 'done' | 'failed' | 'schedule';
+export type EventKind = 'attention' | 'done' | 'failed' | 'schedule' | 'task';
 /** A 定时 whose latest run by the clock did not start, as the change feed lists it (`scheduleFailures`). */
 export interface ScheduleFailure { readonly id: string; readonly at: string; readonly projectId: string; readonly label: string; readonly prompt: string; readonly note: string;
   /** How the 定时 is shown (its title, or a short stand-in); '' from a backend older than titles. */
   readonly name: string }
-export interface ConversationEvent { readonly kind: EventKind; readonly conversation: ConversationSummary; readonly schedule?: ScheduleFailure }
+export interface ConversationEvent { readonly kind: EventKind; readonly conversation: ConversationSummary; readonly schedule?: ScheduleFailure; readonly task?: TaskNotice }
+
+export interface TaskNotice {
+  id: string; version: string; title: string; verdict: string; conversations: string[];
+}
+export function taskNotices(value: unknown): TaskNotice[] {
+  return entries(value).map(t => ({
+    id:text(t.id), version:text(t.version), title:text(t.title), verdict:text(t.verdict),
+    conversations:Array.isArray(t.conversations) ? t.conversations.map(text).filter(Boolean) : [],
+  })).filter(t => t.id && t.version && ['ready','blocked','gap'].includes(t.verdict));
+}
+export function taskEvents(previous: TaskNotice[], current: TaskNotice[]): ConversationEvent[] {
+  const before = new Map(previous.map(t => [t.id, t]));
+  return current.filter(t => {
+    const old = before.get(t.id);
+    return old?.version !== t.version || old.verdict !== t.verdict;
+  }).map(task => ({
+    kind:'task', task,
+    conversation:{id:'', projectId:'', name:task.title, status:'', attention:false, turns:0, turn:'', says:''},
+  }));
+}
 
 export function scheduleFailures(value: unknown): ScheduleFailure[] {
   return entries(value).map(item => ({ id: text(item.id), at: text(item.at), projectId: text(item.projectId), label: text(item.label), name: text(item.name), prompt: text(item.prompt), note: text(item.note) }))
@@ -41,7 +61,7 @@ export function scheduleEvents(previous: readonly ScheduleFailure[], current: re
 
 /** A turn runs, starts or waits in the queue. */
 export const ACTIVE: ReadonlySet<string> = new Set(['queued', 'starting', 'running']);
-const LABELS: Readonly<Record<EventKind, string>> = { attention: '等你批准或回答', done: '已完成', failed: '失败了', schedule: '没开始' };
+const LABELS: Readonly<Record<EventKind, string>> = { attention: '等你批准或回答', done: '已完成', failed: '失败了', schedule: '没开始', task: '等你查看' };
 
 export function summaries(value: unknown): ConversationSummary[] {
   return entries(value).map(item => ({
@@ -66,6 +86,7 @@ export function conversationEvents(previous: readonly ConversationSummary[], cur
 }
 
 export function notificationText(event: ConversationEvent): { title: string; body: string } {
+  if (event.task) return {title:'领航 · ' + (event.task.verdict === 'ready' ? '等你验收' : event.task.verdict === 'gap' ? '待补充' : '待确认'), body:event.task.title};
   if (event.schedule) return { title: event.conversation.name, body: (event.schedule.name || event.schedule.prompt.replace(/\s+/g, ' ').slice(0, 60)) + ' · ' + event.schedule.note.slice(0, 120) };
   return { title: event.conversation.name, body: event.conversation.projectId + ' · ' + LABELS[event.kind] };
 }
@@ -85,6 +106,7 @@ export async function watchConversations({ changes, onEvent, onList, signal, wai
   let etag = '';
   let previous: ConversationSummary[] | undefined;
   let failures: ScheduleFailure[] = [];
+  let notices: TaskNotice[] = [];
   let delay = 2_000;
   while (!signal.aborted) {
     try {
@@ -95,7 +117,16 @@ export async function watchConversations({ changes, onEvent, onList, signal, wai
       etag = text(answer.etag);
       const current = summaries(answer.conversations);
       const failed = scheduleFailures(answer.scheduleFailures);
-      if (previous) for (const event of [...conversationEvents(previous, current), ...scheduleEvents(failures, failed)]) onEvent(event);
+      const next = taskNotices(answer.taskNotices);
+      if (previous) {
+        const tasks = taskEvents(notices, next);
+        const covered = new Set(tasks.flatMap(event => event.task!.conversations));
+        for (const event of conversationEvents(previous, current)) {
+          if (event.kind !== 'done' || !covered.has(event.conversation.id)) onEvent(event);
+        }
+        for (const event of [...tasks, ...scheduleEvents(failures, failed)]) onEvent(event);
+      }
+      notices = next;
       onList?.(current);
       previous = current;
       failures = failed;

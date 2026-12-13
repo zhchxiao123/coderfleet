@@ -203,3 +203,49 @@ test('two independent projects share one goal but can only continue their own pa
   assert.equal(r.w.turns[task.workers[1].id].length,1);
   assert.equal(lead.view().board.tasks[0].ready,false);
 });
+
+test('independent assignments get one scoped joint review after both checks, and only fresh evidence is notified', async t => {
+  const r = await rig(); t.after(r.close);
+  const lead = r.lead();
+  lead.setEnabled(true);
+  const { w } = r;
+  w.script = ({results}) => results ? '已分工' : ['检查登录','检查授权'].map(text =>
+    ['start_work',{project:'app',text,deliverable:'answer'}]);
+  lead.say('在 app 分别检查登录和授权', [], {channel:'project:app'});
+  await r.settle(lead);
+  const read = () => lead.view().board.tasks[0];
+  const notices = () => lead.taskNotices(new Map(w.conversations.map(c=>[c.id,c.last])));
+  assert.equal(read().workers.length,2);
+  let joint = 0;
+  w.script = ({prompt}) => {
+    if (prompt.includes('核对整个任务。')) {
+      joint++;
+      return [['assess_task',{verdict:'ready',summary:'组合检查通过',evidence:'登录授权相互兼容'}]];
+    }
+    return result('ready');
+  };
+  for (const c of w.conversations) {
+    assert.equal(joint,0);
+    assert.deepEqual(notices(),[]);
+    const turn = w.turns[c.id][0];
+    turn.finishedAt = c.last.finishedAt = later();
+    turn.status = c.status = 'done';
+    turn.answer = '检查通过 ' + c.name;
+    await r.settle(lead);
+  }
+  await r.settle(lead);
+  assert.equal(joint,1);
+  assert.deepEqual(r.llm.requests.at(-1).body.tools.map(t=>t.name).sort(),['assess_task','job_status','read_conversation','read_file']);
+  assert.equal(read().assessment.evidence,'登录授权相互兼容');
+  assert.equal(read().state,'active');
+  assert.equal(notices()[0].verdict,'ready');
+  assert.doesNotMatch(JSON.stringify(notices()),/相互兼容/);
+  assert.equal(w.counts.send + w.counts.accept,0);
+  w.turn(w.conversations[1],{status:'running'});
+  assert.deepEqual(notices(),[]);
+  assert.equal(read().assessment,undefined);
+  assert.ok(read().history.some(item => item.evidence === '登录授权相互兼容'));
+  lead.boardAction({action:'pause',id:read().id,paused:true});
+  await r.settle(lead);
+  assert.equal(joint,1);
+});

@@ -202,7 +202,7 @@ function notify(backendId: string, event: ConversationEvent): void {
   notification.on('click', () => {
     shown.delete(notification);
     // A 定时 that did not start has no conversation: its page says why.
-    void openConversation({ backendId, conversationId: event.conversation.id, projectId: event.conversation.projectId, ...(event.schedule ? { page: 'schedules' } : {}) });
+    void openConversation({ backendId, conversationId: event.conversation.id, projectId: event.conversation.projectId, ...(event.task ? { page:'lead', taskId:event.task.id } : event.schedule ? { page: 'schedules' } : {}) });
   });
   notification.show();
 }
@@ -220,7 +220,7 @@ async function showWindow(): Promise<BrowserWindow | undefined> {
   return window;
 }
 
-async function openConversation(target: { backendId: string; conversationId: string; projectId: string; page?: 'schedules' }): Promise<void> {
+async function openConversation(target: { backendId: string; conversationId: string; projectId: string; page?: 'schedules' | 'lead'; taskId?:string }): Promise<void> {
   (await showWindow())?.webContents.send('notifications:open', target);
 }
 

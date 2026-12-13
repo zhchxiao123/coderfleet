@@ -85,3 +85,7 @@ flutter emulators --launch <id> && flutter run   # Android 模拟器
 模拟器连电脑上的后端：iOS 模拟器可用 `http://127.0.0.1:<端口>`（与 Mac 共用网络），Android 模拟器用 `http://10.0.2.2:<端口>`。用「手动填写地址和令牌」，令牌在桌面 App 的「添加手机」→「复制配对链接」里（`token=cfd_…`）。
 
 代码结构：`lib/src/backend.dart`（地址规则、配对链接、HTTP 客户端），`lib/src/state.dart`（已保存的后端、长轮询），`lib/src/notifications.dart`（后台通知），`lib/src/ui/`（连接、对话列表、对话页、领航）。
+
+### 领航任务回归
+
+`flutter test test/lead_task_flow_test.dart` 使用内存后端，覆盖 340×720 和 390×844 两种窗口下的创建、启动、暂停、恢复、查看验收依据和确认或取消交接。另有普通对话、领航消息和后台通知进入任务的测试。后台任务提醒沿用对话列表的长轮询，受系统后台运行限制，见[多对话验收和通知](../docs/jobs.md#多个对话如何一起验收)。

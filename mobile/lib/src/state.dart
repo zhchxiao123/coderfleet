@@ -216,6 +216,7 @@ class ConversationFeed extends Feed {
   List<Conversation> conversations = [];
   /// 定时 whose latest run by the clock did not start (notified once each, in the background).
   List<ScheduleFailure> scheduleFailures = [];
+  List<TaskNotice> taskNotices = [];
   List<Project> projects = [];
   bool loaded = false;
   DateTime _projectsAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -278,6 +279,7 @@ class ConversationFeed extends Feed {
     _etag = changes.etag;
     conversations = changes.conversations;
     scheduleFailures = changes.scheduleFailures;
+    taskNotices = changes.taskNotices;
     total = changes.total;
     pending = false;
     loaded = true;

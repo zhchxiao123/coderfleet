@@ -20,7 +20,7 @@ interface Task extends Progress {
   snapshot?: Worker[]; handedOff?: Record<string,Worker>; overall?: Review;
   id: string; channel: string; title: string; goal: string; project: string; conversations: string[];
   state: 'later' | 'active' | 'done' | 'suggested'; pinned: boolean; updated: string;
-  history: { at: string; text: string }[];
+  history: { at: string; text: string; evidence?: string }[];
 }
 interface Data { channels: Channel[]; tasks: Task[]; notes?: Record<string,string> }
 const required = (value: unknown, max = 20000) => {
@@ -30,9 +30,12 @@ const required = (value: unknown, max = 20000) => {
 };
 const id = () => randomUUID().slice(0, 18);
 const projectChannel = (project: string) => 'project:' + project;
-const log = (task: Task, note: string) => {
+const versionOf = (ids: string[], turn: (id: string) => string | undefined) =>
+  ids.map(id => id + ':' + (turn(id) || '')).join('|');
+const currentIds = (t: Task) => t.conversations.filter(id => !t.retired?.includes(id));
+const log = (task: Task, note: string, evidence?: string) => {
   task.updated = new Date().toISOString();
-  task.history = [{ at: task.updated, text: note }, ...task.history].slice(0, 60);
+  task.history = [{ at: task.updated, text: note, ...(evidence ? {evidence} : {}) }, ...task.history].slice(0, 60);
 };
 function create(goal: string, channel: string, project: string, key = id()): Task {
   return { id: key, title: goal.replace(/\s+/g, ' ').slice(0, 65), goal, channel, project,
@@ -144,7 +147,7 @@ export class LeadBoard {
     const t = data.tasks.find(t => t.id === key);
     if (!t || t.state !== 'active' || this.linked(conversation)?.id !== key) return;
     (t.reviews ??= {})[conversation] = result;
-    log(t, '核对 · ' + result.summary);
+    log(t, '核对 · ' + result.summary, result.evidence);
     this.write(data);
   }
   // Bind a task-wide assessment to the exact set of per-worker results.
@@ -153,7 +156,7 @@ export class LeadBoard {
     const t = data.tasks.find(t => t.id === key);
     if (!t || t.state !== 'active') throw new BoardError('任务状态已变');
     t.overall = result;
-    log(t, '整体验收 · ' + result.summary);
+    log(t, '整体验收 · ' + result.summary, result.evidence);
     this.write(data);
   }
   transfer(id: string, conversation: string) {
@@ -200,8 +203,8 @@ export class LeadBoard {
       data.tasks.unshift(t);
     }
     if (!t) throw new BoardError('任务已不存在');
-    if (pending.has(t.id) && action !== 'pin') throw new BoardError('领航还在处理这件事');
-    const workers = t.conversations.filter(c => !t!.retired?.includes(c));
+    if (pending.has(t.id) && action !== 'pin' && action !== 'pause') throw new BoardError('领航还在处理这件事');
+    const workers = currentIds(t);
     const busy = () => this.host.conversations().some(c => workers.includes(c.id) && (c.attention || ['starting','running'].includes(c.status) || this.host.job(c.id)));
     let note = '';
     switch (action) {
@@ -248,6 +251,22 @@ export class LeadBoard {
     if (note) log(t,note);
     this.write(data);
     return t.id;
+  }
+
+  // Use the latest turn ids the conversation feed already has. No transcript reads,
+  // assessment evidence, personal notes or model calls on this polling path.
+  notices(latest: ReadonlyMap<string, {id:string; finishedAt:string}>) {
+    return this.data.tasks.flatMap(t => {
+      if (t.state !== 'active') return [];
+      const ids = currentIds(t);
+      if (!ids.length || ids.some(id => !latest.get(id)?.finishedAt)) return [];
+      const version = versionOf(ids, id => latest.get(id)?.id);
+      const reviews = ids.map(id => t.reviews?.[id]).filter((a,i): a is Review => !!a && a.turn === latest.get(ids[i]!)?.id);
+      const result = t.overall?.turn === version ? t.overall :
+        reviews.find(a => a.verdict !== 'ready') ?? (ids.length === 1 ? reviews[0] : undefined);
+      if (!result) return [];
+      return [{id:t.id, title:t.title, version, verdict:result.verdict, conversations:ids}];
+    });
   }
 
   // Most polls change only a draft. Reuse completed turn summaries until the last turn changes.
@@ -300,7 +319,8 @@ export class LeadBoard {
       const running = current.filter(w => w.running).length;
       const status = t.state !== 'active' ? t.state : arranging ? 'run' : blocked ? 'wait' : running ? 'run' : 'wait';
       const gap = current.find(w => w.assessment && w.assessment.verdict !== 'ready');
-      const version = current.map(w=>w.id + ':' + (w.turn || '')).join('|');
+      const turns = new Map(current.map(w => [w.id, w.turn]));
+      const version = versionOf([...turns.keys()], id => turns.get(id));
       const assessment = overall?.turn === version ? overall : undefined;
       const canVerify = current.length > 0 && current.every(w => w.state === 'review' && w.turn);
       const ready = canVerify && (assessment ? assessment.verdict === 'ready' : current.length === 1 && current[0]?.assessment?.verdict === 'ready');
@@ -308,7 +328,8 @@ export class LeadBoard {
         : current.find(w => w.question)?.question || blocked?.failure || (blocked?.state === 'missing' ? '有关联对话不可用'
         : blocked ? '请查看执行对话' : running ? running + ' 个对话在执行' : assessment?.summary || gap?.assessment?.summary ||
           (ready ? '领航已核对，等你验收' : '执行已结束，请核对结果'));
-      return { ...fields, conversations:current.map(w=>w.id), workers, arranging, status, summary, assessment, canVerify, version, ready, autoUsed:attempts?.length ?? 0, autoLimit:AUTO_LIMIT,
+      const progress = blocked && running ? summary + ' · 另有 ' + running + ' 个对话在执行' : summary;
+      return { ...fields, conversations:current.map(w=>w.id), workers, arranging, status, summary:progress, assessment, canVerify, version, ready, autoUsed:attempts?.length ?? 0, autoLimit:AUTO_LIMIT,
         updated: [t.updated,...current.map(w => w.at)].sort().at(-1) };
     }).sort((a,b) => Number(b.pinned)-Number(a.pinned) || String(b.updated).localeCompare(String(a.updated)));
     const projects = this.host.projects();

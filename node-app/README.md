@@ -173,3 +173,9 @@ A backend you deploy yourself behind HTTPS can still be added with its address a
 This is the MVP: accounts, projects, containers, image, settings, terminals and conversations.
 
 Conversations and turns are stored the Python way, in the workspace: `conversations/<id>.json`, `tasks/<id>.json` and `tasks/<id>.log` (`src/store.ts`). Existing history therefore appears in the App as is. Logs from the Python service's CLI backends are converted from each tool's native format (`src/history.ts`, ported from the Python parsers). Turns started in the App are Task records the Python models load: worker output is mirrored into `tasks/<id>.log` as the Python service does for SDK workers, and the App's own fields live under the Task's `node` key. A later turn resumes the conversation's `native_session_id`. Tasks still queued or running in the Python service are shown read-only. Don't run the two services' schedulers on the same conversation at the same time. Not migrated yet: workflows, boards, schedules, Telegram, MCP bridge and the platform assistant.
+
+### 领航的整体验收和任务提醒
+
+`lead.ts` 在最后一个执行对话核对通过后检查任务是否满足自动验收条件。自动验收与用户发起的核对共用只读工具集，开始前和写回前检查每个对话的最新回合与跟进状态。手动关联的任务可在详情中主动核对。历史依据随最近 60 条进展保留。
+
+`GET conversations/changes` 的 `taskNotices` 随核对版本和结论更新，分页时覆盖所有项目的当前任务。两端用任务 ID、回合版本及结论去重。通知只展示任务标题和结论类别，不包含依据或记忆正文。后端测试见 `test/lead-progress.test.mjs` 和 `test/notifications.test.mjs`。

@@ -576,7 +576,7 @@ class LeadMemory {
 /// kind `playbook`: 存成打法？, a playbook it offers to keep) or `tool` (an outside tool it called, [tool]).
 class LeadItem {
   LeadItem({
-    required this.id, required this.type, this.channel = '', this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
+    required this.id, required this.type, this.channel = '', this.taskId = '', this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false,
     this.kind = '', this.title = '', this.rule = '', this.quote, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
     this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.archived = false, this.at, this.run = '', this.reminder = '',
@@ -584,7 +584,7 @@ class LeadItem {
     this.basis = const [], this.project = '', this.from = '', this.fromText = '', this.done = '', this.memory = '', this.act = '', this.grant, this.playbook, this.source = '', this.play, this.tool,
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
-        id: _text(json['id']), channel: _text(json['channel']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
+        id: _text(json['id']), channel: _text(json['channel']), taskId: _text(json['taskId']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
         conversation: _text(json['conversation']), projectId: _text(json['projectId']), action: _text(json['action']), asked: _text(json['asked']),
         said: _text(json['said']), reason: _text(json['reason']),
         evidence: _maps(json['evidence']).map((item) => LeadEvidence(_text(item['command']), _text(item['output']))).toList(),
@@ -603,7 +603,7 @@ class LeadItem {
         play: json['play'] is Map && _text(_map(json['play'])['id']).isNotEmpty ? (id: _text(_map(json['play'])['id']), name: _text(_map(json['play'])['name']),
             version: _map(json['play'])['version'] is int ? _map(json['play'])['version'] as int : 1, step: _map(json['play'])['step'] is int ? _map(json['play'])['step'] as int : 1) : null,
         tool: json['type'] == 'tool' ? LeadToolCall.made(json) : json['tool'] is Map ? LeadToolCall.asked(_map(json['tool'])) : null);
-  final String id, channel, type, text, conversationId, conversation, projectId;
+  final String id, channel, taskId, type, text, conversationId, conversation, projectId;
   /// The run of 领航 that wrote it ('' for a line written outside one): a reply and the conversations it opened in the same run go together.
   final String run;
   /// `did`: approve / answer / reply / accept / stop / start, and whether it can still be taken back (`undo` = 'stop').
@@ -714,6 +714,15 @@ class LeadChannel {
   final List<String> projects;
 }
 
+class TaskNotice {
+  TaskNotice.fromJson(Map<String, dynamic> data)
+      : id = _text(data['id']), title = _text(data['title']), version = _text(data['version']),
+        verdict = _text(data['verdict']), conversations = _strings(data['conversations']);
+  final String id, title, version, verdict;
+  final List<String> conversations;
+  bool get valid => id.isNotEmpty && version.isNotEmpty && const {'ready', 'gap', 'blocked'}.contains(verdict);
+}
+
 class TaskAssessment {
   TaskAssessment.fromJson(Map<String,dynamic> data)
       : verdict = _text(data['verdict']), summary = _text(data['summary']), evidence = _text(data['evidence']), next = _text(data['next']);
@@ -742,7 +751,7 @@ class LeadTask {
       : id = _text(data['id']), title = _text(data['title']), channel = _text(data['channel']), goal = _text(data['goal']),
         status = _text(data['status']), project = _text(data['project']), summary = _text(data['summary']),
         workers = _maps(data['workers']).map(TaskWorker.fromJson).toList(),
-        history = _maps(data['history']).map((e) => _text(e['text'])).toList(),
+        history = _maps(data['history']).map((e) => (text: _text(e['text']), evidence: _text(e['evidence']))).toList(),
         note = _text(data['note']), paused = data['paused'] == true, ready = data['ready'] == true,
         canVerify = data['canVerify'] == true,
         assessment = data['assessment'] is Map ? TaskAssessment.fromJson(_map(data['assessment'])) : null,
@@ -750,7 +759,7 @@ class LeadTask {
         pinned = data['pinned'] == true, arranging = data['arranging'] == true;
   final String id, title, channel, goal, status, project, summary;
   final List<TaskWorker> workers;
-  final List<String> history;
+  final List<({String text, String evidence})> history;
   final bool pinned, arranging, paused, ready, canVerify;
   final TaskAssessment? assessment;
   final String note;

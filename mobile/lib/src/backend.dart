@@ -301,7 +301,7 @@ class BackendClient {
 
   /// Long poll of the conversation list: returns null when nothing changed within [wait].
   /// Only the [limit] most recent conversations come back; `total` counts all of them. (A search is GET search.)
-  Future<({String etag, List<Conversation> conversations, int total, List<ScheduleFailure> scheduleFailures})?> conversationChanges(String since,
+  Future<({String etag, List<Conversation> conversations, int total, List<ScheduleFailure> scheduleFailures, List<TaskNotice> taskNotices})?> conversationChanges(String since,
       {Duration wait = const Duration(seconds: 25), required int limit}) async {
     final data = asMap(await _call('GET',
         'conversations/changes?since=${Uri.encodeQueryComponent(since)}&wait=${wait.inMilliseconds}&limit=$limit',
@@ -310,7 +310,8 @@ class BackendClient {
     final conversations = parseList(data['conversations'], Conversation.fromJson);
     // A backend from before paging sends everything and no total.
     return (etag: data['etag'] as String? ?? '', conversations: conversations, total: data['total'] is int ? data['total'] as int : conversations.length,
-        scheduleFailures: parseList(data['scheduleFailures'], ScheduleFailure.fromJson));
+        scheduleFailures: parseList(data['scheduleFailures'], ScheduleFailure.fromJson),
+        taskNotices: parseList(data['taskNotices'], TaskNotice.fromJson).where((n) => n.valid).toList());
   }
 
   /// Long poll of one conversation's [last] latest turns.

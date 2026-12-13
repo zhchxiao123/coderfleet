@@ -83,6 +83,7 @@ Future<void> connectLeadTask(
   BuildContext context,
   BackendClient client,
   String id,
+  ValueChanged<String>? openTask,
 ) async {
   try {
     final board = (await client.leadChanges(
@@ -99,6 +100,10 @@ Future<void> connectLeadTask(
         .where((t) => t.workers.any((w) => w.id == id && !w.previous))
         .firstOrNull;
     if (current != null) {
+      if (openTask != null) {
+        openTask(current.id);
+        return;
+      }
       showMessage(context, '已关联「${current.title}」 · ${current.summary}');
       return;
     }
@@ -113,6 +118,10 @@ Future<void> connectLeadTask(
       'id': key,
     });
     if (context.mounted) {
+      if (openTask != null) {
+        openTask(result.id);
+        return;
+      }
       showMessage(
         context,
         '已关联「${result.view.board!.tasks.firstWhere((t) => t.id == result.id).title}」',
@@ -127,6 +136,7 @@ class LeadBoardPanel extends StatefulWidget {
   const LeadBoardPanel({
     super.key,
     required this.feed,
+    required this.initialTask,
     required this.channel,
     required this.tab,
     required this.chat,
@@ -136,7 +146,7 @@ class LeadBoardPanel extends StatefulWidget {
     required this.decide,
   });
   final LeadFeed feed;
-  final String channel, tab;
+  final String channel, tab, initialTask;
   final Widget Function() chat;
   final ValueChanged<String> onTab, onChannel, open, decide;
   @override
@@ -145,6 +155,21 @@ class LeadBoardPanel extends StatefulWidget {
 
 class _LeadBoardPanelState extends State<LeadBoardPanel> {
   String bucket = '当前', detail = '';
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialTask.isEmpty) return;
+    final task = board.tasks.where((t) => t.id == widget.initialTask).firstOrNull;
+    if (task != null) {
+      detail = task.id;
+      bucket = task.group;
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) showMessage(context, '这件任务已不存在或暂时无法查看');
+      });
+    }
+  }
+
   bool busy = false;
   LeadBoard get board => widget.feed.view!.board!;
   Map<String, String> get channels => {
@@ -576,7 +601,14 @@ class _LeadBoardPanelState extends State<LeadBoardPanel> {
       for (final note in t.history)
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Text(note),
+          child: note.evidence.isEmpty
+              ? Text(note.text)
+              : ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: Text(note.text),
+                  subtitle: const Text('查看当时的依据'),
+                  children: [SelectableText(note.evidence)],
+                ),
         ),
     ],
   );

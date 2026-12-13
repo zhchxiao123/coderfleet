@@ -43,6 +43,13 @@
     bucket = group(task);
     tab = '任务';
   }
+  function open(id) {
+    sync();
+    if (!board()?.tasks.some(t => t.id === id)) return CF.toast('这件任务已不存在或暂时无法查看');
+    focus(id);
+    if (CF.state.view.name === 'lead') redraw?.();
+    else CF.app.go({name:'lead'});
+  }
   function dialog(title, fields, submit, save, subtitle) {
     const sheet = CF.sheet({ title, subtitle }, () => fields);
     sheet.foot(button('取消', () => sheet.close()), button(submit, async () => {
@@ -75,18 +82,13 @@
   function connect(record) {
     sync();
     const current = linked(record.id);
-    function show(id) {
-      if (!id) return;
-      focus(id);
-      CF.app.go({name:'lead'});
-    }
-    if (current) return show(current.id);
+    if (current) return open(current.id);
     const tasks = board().tasks.filter(t => ['later','active'].includes(t.state));
     const goal = h('textarea', { rows:3, value:record.name });
     const description = field('任务目标', goal);
     const picker = select('选择任务', [['','转为新任务'], ...tasks.map(t => [t.id, '加入 · ' + t.title])], '', id => { description.hidden = !!id; });
     dialog('关联任务', [field('选择任务', picker), description], '确定', async () => {
-      show(await mutate(picker.value ? 'link' : 'convert', {conversation:record.id, goal:goal.value, id:picker.value}));
+      open(await mutate(picker.value ? 'link' : 'convert', {conversation:record.id, goal:goal.value, id:picker.value}));
     }, '对话继续留在原项目，领航的跟进设置保持不变。');
   }
   function input(key, placeholder) {
@@ -191,7 +193,8 @@
       t.workers.length ? h('h4','执行对话 · ' + t.workers.length) : null,
       [...t.workers].sort((a,b)=>Number(a.previous)-Number(b.previous)).map(w=>worker(t,w,act)),
       t.state === 'active' ? h('div.lb-quick',reply,row(h('div.spacer'),button('发给领航',()=>act('reply',{text:reply.value}),'primary'))) : null,
-      h('h4','进展'), t.history.map(note => h('div.lb-note', h('small',CF.fullTime(note.at)),h('div.lb-text',note.text))));
+      h('h4','进展'), t.history.map(note => h('div.lb-note', h('small',CF.fullTime(note.at)),h('div.lb-text',note.text),
+        note.evidence ? h('details', {dataset:{at:note.at}}, h('summary','查看当时的依据'), h('div.lb-evidence',note.evidence)) : null)));
   }
   function render(state, parts, refresh) {
     sync();
@@ -239,14 +242,21 @@
     }
     if (!chat) host.append(h('div.lb-panes',list,next || h('div.empty',h('h3',results ? '还没有成果' : '这里暂无任务'), h('p', results ? '执行对话的回复和文件会汇集在这里。' : '记下一件事，或从普通对话关联任务。'))));
     list.scrollTop = previous?.scrollTop || 0;
-    if (next) { next.dataset.id=task.id; if (pane?.dataset.id === task.id) next.scrollTop=pane.scrollTop; }
+    if (next) {
+      next.dataset.id = task.id;
+      if (pane?.dataset.id === task.id) {
+        const expanded = new Set([...pane.querySelectorAll('details[open]')].map(n => n.dataset.at));
+        for (const n of next.querySelectorAll('details')) n.open = expanded.has(n.dataset.at);
+        next.scrollTop = pane.scrollTop;
+      }
+    }
     if (range) {
       const box = [...host.querySelectorAll('textarea')].find(n=>n.dataset.draft === focused.dataset.draft);
       box?.focus({preventScroll:true});
       box?.setSelectionRange(...range);
     }
   }
-  CF.leadBoard = {render,connect,linked,showChat:()=>{ if(tab !== '对话'){tab='对话';redraw?.();} }, channel:()=>{sync();return channel;},
+  CF.leadBoard = {render,connect,linked,open,showChat:()=>{ if(tab !== '对话'){tab='对话';redraw?.();} }, channel:()=>{sync();return channel;},
     filter(items,state) {
       if (!channel) return items;
       const ids = new Set(state.board.tasks.filter(t=>t.channel === channel).flatMap(t=>t.conversations));

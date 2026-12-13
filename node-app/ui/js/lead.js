@@ -1157,7 +1157,7 @@
       said,
       basisRow(item),
       ...attachedNodes,
-      leadFoot(item.at, copy, process(item)));
+      leadFoot(item.at, copy, item.taskId && view()?.board ? link('查看任务', () => CF.leadBoard.open(item.taskId)) : null, process(item)));
   }
 
   function itemNode(item) {

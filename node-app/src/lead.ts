@@ -754,6 +754,7 @@ function approvalLine(permission: Permission): string {
 
 type Event = { readonly key: string; readonly type: 'permission'; readonly turnId: string; readonly permissionId: string }
   | { readonly key: string; readonly type: 'finished'; readonly conversationId: string; readonly turnId: string }
+  | { readonly key: string; readonly type: 'joint'; readonly conversationId: string; readonly scope: {taskId:string; channel:string}; readonly version:string }
   | { readonly key: string; readonly type: 'job'; readonly conversationId: string }
   // `call`: an outside tool call the user approved, made first; what it answered goes to a run that goes on with their earlier words
   // (`text`, said in the line `from`), as material, apart from those words.
@@ -864,7 +865,10 @@ export class Lead {
   private readonly board: LeadBoard;
   private pendingTasks(): Set<string> {
     const pending = new Set<string>();
-    for (const e of [this.busy, ...this.queue]) if (e?.type === 'user') pending.add(e.scope?.taskId || e.from || e.key.slice(2));
+    for (const e of [this.busy, ...this.queue]) {
+      if (e?.type === 'joint') pending.add(e.scope.taskId);
+      else if (e?.type === 'user') pending.add(e.scope?.taskId || e.from || e.key.slice(2));
+    }
     return pending;
   }
   private taskView(list = this.host.conversations()) {
@@ -1125,7 +1129,7 @@ export class Lead {
   /** `own` false: not a line of the run of the model going on (what a project creation writes when it ends). */
   private append<T extends LeadItem>(written: T, own = true): T {
     const recording = own ? this.recording : undefined;
-    const scope = own && this.busy?.type === 'user' ? this.busy.scope : undefined;
+    const scope = own ? this.scope() : undefined;
     if (scope) written = { ...written, ...scope };
     const item = recording && RUN_ITEMS.has(written.type) ? { ...written, run: recording.id } : written;
     mkdirSync(this.directory, { recursive: true });
@@ -1151,6 +1155,10 @@ export class Lead {
   public on(): boolean { return this.read().enabled && configured(this.host.llm()); }
 
   public taskLinks() { return this.board.links(); }
+  public taskNotices(latest: Parameters<LeadBoard['notices']>[0]) { return this.board.notices(latest); }
+  private scope() {
+    return this.busy?.type === 'user' || this.busy?.type === 'joint' ? this.busy.scope : undefined;
+  }
 
   public following(conversationId: string): boolean { return this.on() && !this.read().manual.includes(conversationId); }
 
@@ -1304,7 +1312,7 @@ export class Lead {
     const shown = this.shownLines(lines.slice(-THREAD_SHOWN), state, listed, archived);
     const llm = this.host.llm();
     return {
-      activeChannel: this.busy?.type === 'user' ? this.busy.scope?.channel : undefined,
+      activeChannel: this.scope()?.channel,
       board: this.taskView(listed),
       configured: configured(llm), model: llm.model, problem: llm.problem, ...this.host.models(), enabled: state.enabled, rules: state.rules,
       // What it remembers, newest first, each with the words it came from (a judgment's line in the thread).
@@ -2368,9 +2376,23 @@ export class Lead {
     if (event.type === 'user') { await this.handleUser(event.text, event.attachments, event.key, event.call ? await this.approvedCall(event.call) : '', event.from); return; }
     const conversation = this.conversationOf(event);
     if (!conversation || !this.following(conversation.id)) return;
+    if (event.type === 'joint') {
+      if (this.jointVersion(event.scope.taskId) !== event.version) return;
+      try { await this.verifyTask(event.scope.taskId, event.version); }
+      catch (error) {
+        this.board.reply(event.scope.taskId,'未完成自动核对，可手动核对 · ' + message(error));
+      }
+      return;
+    }
     if (event.type === 'permission') await this.handlePermission(event, conversation);
-    else if (event.type === 'finished') await this.handleFinished(event, conversation);
-    else await this.handleJob(event, conversation);
+    else if (event.type === 'finished') {
+      await this.handleFinished(event, conversation);
+      const task = this.board.linked(conversation.id);
+      if (!task || task.conversations.length < 2 || this.pendingTasks().has(task.id) || this.halt?.signal.aborted) return;
+      const version = this.jointVersion(task.id);
+      if (version) this.queue.push({type:'joint', key:'joint:' + task.id + ':' + version, conversationId:conversation.id,
+        scope:{taskId:task.id,channel:task.channel}, version});
+    } else await this.handleJob(event, conversation);
   }
 
   private async handlePermission(event: Event & { type: 'permission' }, conversation: LeadConversation): Promise<void> {
@@ -2710,7 +2732,7 @@ export class Lead {
   private material(focus: false | { project?: string; text: string; anyProject: boolean }): string {
     const state = this.read();
     const archived = this.host.archived?.() ?? new Set<string>();
-    const scope = this.busy?.type === 'user' ? this.busy.scope : undefined;
+    const scope = this.scope();
     const task = scope?.taskId ? this.board.task(scope.taskId) : undefined;
     const allowed = this.board.channel(scope?.channel || '')?.projects ?? [];
     const conversations = this.host.conversations().filter(c => task ? this.board.linked(c.id)?.id === task.id : !allowed.length || allowed.includes(c.projectId)).slice(0, 60);
@@ -2768,7 +2790,7 @@ export class Lead {
   }
 
   private async look(call: ToolCall, only: string | undefined, evidence: Evidence[]): Promise<string | { output: string; images: Image[] } | undefined> {
-    const scope = this.busy?.type === 'user' ? this.busy.scope : undefined;
+    const scope = this.scope();
     if (call.name === 'read_task' && !only) {
       const key = text(call.input.task);
       const found = this.taskView().tasks.find(t => t.id === key);
@@ -2973,6 +2995,7 @@ export class Lead {
 
   /** The event a run was for, as its record says it. */
   private triggerOf(event: Event): RunTrigger {
+    if (event.type === 'joint') return {type:'finished',key:event.key,text:'核对整体结果 · ' + this.board.task(event.scope.taskId)?.title};
     if (event.type === 'user') return { type: 'user', key: event.key, item: event.key.slice(2), text: clip(event.text || '（只发了附件）', 300) };
     const conversation = this.conversationOf(event);
     const where = conversation ? { conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId } : {};
@@ -3068,9 +3091,17 @@ export class Lead {
     }
   }
 
-  /** A joint review has no way to start, send, approve or merge. In particular,
-   * mixed-project results can be compared here without going to another worker. */
-  private async verifyTask(id: string) {
+  // Only fully delegated tasks qualify. Linking an existing chat must never start a model run by itself.
+  private jointVersion(id: string): string | undefined {
+    const t = this.taskView().tasks.find(t => t.id === id);
+    if (!t || !t.canVerify || t.paused || t.state !== 'active' || t.assessment ||
+        t.conversations.length < 2 || t.conversations.length > WORKER_LIMIT) return;
+    const follows = this.follows();
+    if (t.workers.every(w => w.previous || (w.part && w.assessment?.verdict === 'ready' && follows(w.id) && !this.paused(w.id)))) return t.version;
+  }
+
+  // No start, send, approve or merge tools. Mixed-project results stay in Lead.
+  private async verifyTask(id: string, automatic?: string) {
     const read = () => this.taskView().tasks.find(t => t.id === id && t.state === 'active' && t.canVerify);
     const task = read();
     if (!task || !this.budget()) throw new LeadError('任务已变化或领航已达本小时上限，请稍后核对');
@@ -3086,10 +3117,11 @@ export class Lead {
     },['verdict','summary','evidence'])],undefined,[],async call=>{
       if (call.name !== 'assess_task') return false;
       const latest = read();
-      if (!latest || latest.version !== task.version || latest.note !== task.note) throw new RuleRequired('对话或任务已有变化，请重新核对');
+      if (!latest || latest.version !== task.version || latest.note !== task.note ||
+          (automatic && this.jointVersion(id) !== automatic)) throw new RuleRequired('对话或任务已有变化，请重新核对');
       const result = review({id:task.version},call.input,[]);
       this.board.overall(id,result);
-      this.append({...this.stamp(),type:'lead',text:'「' + task.title + '」' + result.summary + (result.next ? '\n建议下一步：' + result.next : '')});
+      this.append({...this.stamp(),type:'lead',text:'「' + task.title + '」整体验收 · ' + result.summary + (result.next ? '\n建议下一步：' + result.next : '')});
       reported = true;
       return true;
     },true,false,[],false,false);

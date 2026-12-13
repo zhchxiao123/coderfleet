@@ -46,6 +46,8 @@ class FakeBackend {
   /// 定时, as GET schedules lists them (the summary lines are made up here; the real ones come from the backend).
   final schedules = <Map<String, dynamic>>[];
   /// 定时 whose latest run by the clock did not start, as the conversation feed lists them.
+  final taskNotices = <Map<String, dynamic>>[];
+  String Function(Map<String, dynamic>)? boardAction;
   final scheduleFailures = <Map<String, dynamic>>[];
   final turns = <String, List<Map<String, dynamic>>>{};
   final followUps = <String, List<Map<String, dynamic>>>{};
@@ -302,7 +304,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         final ordered = says
             ? [for (final turn in ['you', 'ai', '']) ...found.where((item) => (item['turn'] ?? '') == turn)]
             : [...found.where((item) => item['attention'] == true), ...found.where((item) => item['attention'] != true)];
-        return _json({'etag': etag, 'conversations': ordered.take(limit).toList(), 'total': found.length, 'scheduleFailures': scheduleFailures});
+        return _json({'etag': etag, 'conversations': ordered.take(limit).toList(), 'total': found.length, 'scheduleFailures': scheduleFailures, 'taskNotices': taskNotices});
       // `recent`: the latest 7 runs, oldest first, as the backend marks them in the list.
       case ('GET', ['schedules']):
         return _json([for (final item in schedules) _withRecent(item)]);
@@ -458,6 +460,10 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         pending[turnId] = 0;
         _touch();
         return _json({'accepted': true});
+      case ('POST', ['lead', 'board']) when boardAction != null && lead != null:
+        final id = boardAction!(body);
+        _touch();
+        return _json({'id': id, ...lead!, 'items': leadItems});
       case ('GET', ['lead', 'changes']) when lead != null:
         final etag = 'l$_version';
         if (request.url.queryParameters['since'] == etag) return _unchanged(request, etag);
