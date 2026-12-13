@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, shell, Tray, type IpcMainInvokeEvent } from 'electron';
-import { answerOf, apiPathAllowed, readAnswer } from './backend-call.js';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, Notification, protocol, safeStorage, shell, Tray, type IpcMainInvokeEvent } from 'electron';
+import { answerOf, apiPathAllowed, readAnswer, videoPath } from './backend-call.js';
 import { findBundle, freePort, install, probe, Tunnel, validateTarget, type SshTarget } from './remote.js';
 import { LinkedAddresses } from './linked-backend.js';
 import { linkedUrls, parseConnectLink } from './mobile.js';
@@ -118,6 +118,34 @@ async function api(profile: Profile, method: string, path: string, data?: unknow
   };
   // Another computer's address may stop answering while in use (the laptop left the LAN): linked-backend.ts.
   return profile.urls ? linked.call(profile.id, profile.urls, method, send) : send();
+}
+
+// The renderer gets a media URL, never a backend token. The player's Range requests follow the
+// same tunnel/address selection as the metadata, without taking the video through JSON or IPC.
+async function playVideo(request: Request): Promise<Response> {
+  const url = new URL(request.url);
+  const path = videoPath(url.searchParams.get('preview') ?? '');
+  if (!path || url.host !== 'preview' || request.method !== 'GET') return new Response(null, { status: 403 });
+  const profile = findProfile(url.searchParams.get('id'));
+  const range = request.headers.get('range');
+  const send = async (base?: string) => {
+    const { url, token } = await credentials(profile);
+    return fetch((base ?? url) + path, {
+      redirect: 'error', signal: request.signal,
+      headers: { Authorization: 'Bearer ' + token, ...(range ? { Range: range } : {}) },
+    });
+  };
+  const result = profile.urls ? await linked.call(profile.id, profile.urls, 'GET', send) : await send();
+  if (result.ok && !result.headers.get('content-type')?.startsWith('video/')) {
+    await result.body?.cancel();
+    return new Response(null, { status: 415 });
+  }
+  const headers = new Headers();
+  for (const key of ['content-type', 'accept-ranges', 'content-range', 'content-length', 'cache-control']) {
+    const value = result.headers.get(key);
+    if (value) headers.set(key, value);
+  }
+  return new Response(result.body, { status: result.status, headers });
 }
 
 /** The largest attachment (the backend's limit). */
@@ -574,7 +602,9 @@ async function createWindow(): Promise<void> {
 async function startDesktop(): Promise<void> {
   // Windows shows toasts only for an app with an AppUserModelID.
   if (process.platform === 'win32') app.setAppUserModelId('dev.coderfleet.desktop');
+  protocol.registerSchemesAsPrivileged([{ scheme: 'cf-video', privileges: { standard: true, secure: true, stream: true } }]);
   await app.whenReady();
+  protocol.handle('cf-video', playVideo);
   try {
     profiles = JSON.parse(readFileSync(join(app.getPath('userData'), 'backends.json'), 'utf8'));
     if (!Array.isArray(profiles)) throw new Error('Invalid saved backends');

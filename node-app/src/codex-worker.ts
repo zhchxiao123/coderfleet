@@ -16,7 +16,7 @@ import { createInterface } from 'node:readline';
 import type { Command } from './control.js';
 import { codexGuardOverrides, Holds, startGuard } from './guard.js';
 import { AGENT_SERVER, startAgentTools } from './agent-tools.js';
-import { attachments, withPaths, emit, errorMessage, list, MACHINE_CALL_SECONDS, MACHINE_SERVER, object, openMailbox, pumpCommands, runMain, str, system, takeHelper, writeState, type BaseSpec, type Json } from './worker-kit.js';
+import { attachments, fileDeliveryHint, withPaths, emit, errorMessage, list, MACHINE_CALL_SECONDS, MACHINE_SERVER, object, openMailbox, pumpCommands, runMain, str, system, takeHelper, writeState, type BaseSpec, type Json } from './worker-kit.js';
 
 function text(type: 'text' | 'thinking', value: string, id: string): void {
   if (!value) return;
@@ -356,6 +356,12 @@ export async function runCodex(spec: CodexSpec): Promise<number> {
     // A read-only turn has no sandbox to hold it to that either: its prompt says so.
     const sandboxMode = 'danger-full-access';
     const options: Json = { cwd: spec.cwd, sandbox: sandboxMode, approvalPolicy: 'never', ...(spec.model ? { model: spec.model } : {}), ...(machine ? { config: machine } : {}) };
+    const hint = fileDeliveryHint(spec);
+    if (hint) {
+      // developerInstructions overrides the configured value on both thread/start and thread/resume.
+      const { config } = await app.request('config/read', { cwd: spec.cwd, includeLayers: false });
+      options.developerInstructions = [str(object(config).developer_instructions), hint].filter(Boolean).join('\n\n');
+    }
     const input = inputs(spec.cwd, spec.prompt, spec.images);
     const thread = object((await app.request(spec.session_id ? 'thread/resume' : 'thread/start', spec.session_id ? { threadId: spec.session_id, ...options } : options)).thread);
     threadId = str(thread.id) || spec.session_id;

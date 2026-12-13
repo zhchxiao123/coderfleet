@@ -235,7 +235,7 @@
       const { items } = kept;
       row.hidden = !items.length;
       row.replaceChildren(...items.map(item => h('div.attach' + (item.path ? '' : '.uploading') + (item.image ? '' : '.file'), { title: item.name },
-        item.image ? h('img', { src: item.url, alt: item.name }) : CF.fileChip(item.name, item.size),
+        item.image ? h('img', { src: item.url, alt: item.name }) : item.path ? CF.uploadChip(projectId, item.path) : CF.fileChip(item.name, item.size),
         item.path ? null : h('span.spinner'),
         h('button.remove', { title: '移除', on: { click: () => { kept.items = kept.items.filter(other => other !== item); render(); } } }, CF.icon('x', 11)))));
       onChange();
@@ -315,7 +315,7 @@
   /** A file given with a message (not an image): clicking shows it as the file panel does, and saves it from there. */
   CF.uploadChip = (projectId, path) => {
     const chip = CF.fileChip(CF.uploadName(path), CF.uploadSize(path));
-    return h('button.file-chip.openable', { title: '预览或下载 ' + CF.uploadName(path), on: { click: () => CF.files.previewUpload(projectId, path) } }, ...chip.children);
+    return h('button.file-chip.openable', { type: 'button', title: '预览或下载 ' + CF.uploadName(path), on: { click: () => CF.files.previewUpload(projectId, path) } }, ...chip.children);
   };
   /** A message's files: images as thumbnails, others as chips that open. */
   CF.uploadList = (projectId, paths) => paths.map(path => CF.isImageUpload(path) ? CF.uploadThumb(projectId, path) : CF.uploadChip(projectId, path));

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>领航如何跟住一件事 · Claude Duet 调研</title>
+<style>
+*{box-sizing:border-box}html{--ink:#172f31;--dim:#516866;--green:#006552;--line:#d9e2dc;--bg:#f6f7f3;color:var(--ink);background:var(--bg);font:16px/1.75 system-ui,"PingFang SC",sans-serif}body{margin:0 auto;padding:0 26px 50px;max-width:1060px}header,.row,nav,.buttons{display:flex;align-items:center;gap:9px;flex-wrap:wrap}header,.row{justify-content:space-between}header{padding:23px 0;border-bottom:1px solid var(--line);letter-spacing:.06em;font-size:13px}a,.accent{color:var(--green);text-underline-offset:4px}h1,h2,h3,p{margin:0}h1{font:700 clamp(30px,4.6vw,48px)/1.35 "Songti SC","Noto Serif CJK SC",serif;letter-spacing:-.03em;margin:34px 0 13px}h2{font-size:24px;margin:34px 0 14px;line-height:1.45}h3{font-size:17px}p{margin:7px 0 14px}small,.muted,footer{font-size:13px;color:var(--dim)}.intro{font-size:17px;max-width:850px}.box{background:white;border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 10px 32px #163c3020}nav,.pad,.guide{padding:14px 22px}nav{background:#ebefea;border-bottom:1px solid var(--line)}button{background:white;border:1px solid #c5d5cb;border-radius:8px;color:var(--ink);font:inherit;font-weight:550;font-size:14px;padding:6px 12px;cursor:pointer}button:hover{border-color:var(--green)}button[aria-pressed=true],.go{color:white;background:var(--green);border-color:var(--green)}button:disabled{opacity:.45;cursor:default}nav button{background:transparent;border-color:transparent}.push{margin-left:auto}.grid{display:grid;grid-template-columns:1.1fr 1fr}.side{border-left:1px solid var(--line);background:#fcfdfb}.pad{padding:23px}.bubble{background:#e4f2eb;padding:12px 16px;margin:18px 0 18px 8%;border-radius:14px 14px 2px 14px;font-size:15px}.message{font-size:15px;margin:6px 0 14px}.tag{font-size:13px;color:var(--green);font-weight:650}.task{width:100%;display:block;text-align:left;padding:12px 14px;margin:10px 0;font-size:15px}.task.sel{border-color:var(--green);background:#f1f9f4}.task small{display:block;font-weight:400;margin-top:2px}.details{padding:12px 0 2px;font-size:14px}.details p{margin:5px 0}.guide{border-top:1px solid var(--line);background:#f5faf7;font-size:14px}.guide p{margin:2px 0}.chapter{display:grid;grid-template-columns:190px 1fr;padding:20px 0;border-top:1px solid #c8d7cc}.chapter p{margin:0 0 7px}.chapter a,footer a{font-size:14px;margin-right:12px}article{padding-top:8px}footer{border-top:1px solid var(--line);padding-top:18px}summary{cursor:pointer;color:var(--green)}ol{padding-left:20px}li{padding:4px 0}.note{margin-top:14px;border-left:3px solid var(--green);padding:0 12px;font-size:14px}.trail{font-size:13px;color:var(--dim);padding:6px 0}code{overflow-wrap:anywhere}button:focus-visible{outline:3px solid #66c4ad}
+@media(max-width:720px){body{padding:0 14px 30px}h1{margin-top:24px}header{padding:14px 0}nav,.pad,.guide{padding:14px}.grid,.chapter{display:block}.chapter h3{margin-bottom:8px}.side{border-left:none;border-top:1px solid var(--line)}.bubble{margin:10px 0 10px 5%}nav{gap:5px}nav button{font-size:13px;padding:5px 7px}.push{margin-left:0}.intro{font-size:16px}}
+</style>
+<header><b>CODERFLEET　/　产品调研</b><span>Claude Duet　·　2026.12.13</span></header>
+<h1>领航能替我跟住一件事吗？</h1>
+<p class="intro">一件事分给两个对话，手机端卡住了，桌面端还在跑。我能否只在领航里改一次要求，等它带着两端的证据回来？这个原型把一份交代记成一条任务，下面关联两段执行对话。</p>
+<div class="row"><h2 style="margin:16px 0 10px">试一遍跨端回归</h2><small>领航概念原型 · 模拟数据 · 不执行真实操作</small></div>
+<section class="box">
+<nav id="tabs" aria-label="模拟场景"></nav>
+<div class="guide row" id="guide"></div>
+<div id="view" aria-live="polite"></div>
+</section>
+<p class="muted">可按引导逐步体验，也可以在两栏自由操作。切换场景会重置数据。这里展示的是 CoderFleet 设计建议，任务分组和按钮均为示意。</p>
+<article>
+<h2>Duet 怎么组织工作</h2>
+<div class="chapter"><h3>Everything<br><small>同一个谈话入口</small></h3><div><p>打开就能接着交代工作。主对话可以利用跨频道上下文，任务需要决定或完成时会在这里回报。用户不必记住哪次聊天启动了工作。公开材料没有披露它如何挑选上下文，也不能据此认定每条频道消息都在主线程重放。</p>
+<a href="https://support.claude.com/en/articles/17631495-get-started-with-claude-duet">官方使用指南 ↗</a><a href="https://venturebeast.tech/articles/claude-duet-first-look">Everything 菜单截图 ↗</a></div></div>
+<div class="chapter"><h3>Channels<br><small>反复讨论的主题</small></h3><div><p>可以先只用主对话。一个主题反复出现时再为它建频道，写下目的和指令。频道共享记忆，界面允许移动任务。比如「发版」会涉及多个仓库，同一个仓库也可能同时服务「发版」和「性能治理」。</p><a href="https://academy.claude.com/tutorials/use-claude-duet">官方教程第 5 节 ↗</a><a href="https://techpp.app/explained/claude-duet-icons-symbols">频道与任务逐屏图解 ↗</a></div></div>
+<div class="chapter"><h3>Tasks<br><small>人和助手共用的清单</small></h3><div><p><b>产生</b>　直接添加任务或接受建议都会开工。也可以先存起来。实测中，筹备演讲时 Duet 在聊天里建议写讲稿，点开始后才进入工作列表。</p>
+<p><b>跟进</b>　列表突出需要用户输入的事项，保留进行中、留待以后和历史任务。逐屏图解显示，聊天里的任务名可点，进任务可以单独回复、补文件，再点标题能看摘要、步骤、决策与更新、相关资源。</p>
+<p><b>收尾</b>　需要批准时先推进互不依赖的工作。Duet 可以自动结束已完成的任务，误关可以重开。完成的作品还有 Make 入口。</p>
+<a href="https://claude.com/resources/articles/claude-duet-waitlist-lifted">12 月 10 日官方更新 ↗</a><a href="https://zenn.dev/flinters_blog/articles/c460f8eb696564">FLINTERS 实测 ↗</a><a href="https://techpp.app/explained/claude-duet-icons-symbols">任务详情图解 ↗</a><a href="https://academy.claude.com/tutorials/use-claude-duet">批准与重开 ↗</a></div></div>
+<h2>在领航里，什么值得留成一条任务？</h2>
+<p>判断标准是用户之后会不会回来追问结果。「今天有哪些会话在跑」直接回答。「两端回归完给我结论」要记到交付。领航自己发现的「顺手补一份发版说明」先作为建议，用户点了再开始。</p>
+<div class="note">仓库里的减负回放记载，一周 587 张交给用户的卡片中，283 张因原对话有新一轮而关闭。这能说明卡片经常被后续消息取代，无法说明这些工作都已经完成。要让提醒可以消失，交代仍可追踪。</div>
+<ol>
+<li><b>先让任务跟住结果。</b> 领航开工时保留用户原话、预期交付、关联对话和结果。普通对话可以显式「让领航跟到交付」。首版先支持一件事关联一个对话，再试多对话。按实际派发关系关联，避免按标题猜。</li>
+<li><b>把问题和结果送回原处。</b> 保留「等你／在跑」入口。卡片、任务详情和原对话共享一次决定。在原对话已回答，其他入口立即同步。收起只影响提醒。一个任务可同时显示「等你决定」和「另有一步在跑」。</li>
+<li><b>按交付判断结束。</b> 调研要能打开报告，回归要有结果和未覆盖项，要求合并的工作要确认合并成功。复审通过、用户看过、聊天停下分别记录。重新打开时保留原证据，不自动重做或扩大权限。</li>
+<li><b>再加主题。</b> 当同类任务经常需要一起查看，再试可命名的主题，保存目的、默认项目和说明。项目继续决定执行环境与授权。切主题、挪任务不自动改执行目标。</li>
+</ol>
+<p><b>先验证一个问题</b>　第二天回来，用户能否在 30 秒内说清哪件事还欠结果、哪一步等自己、证据在哪里？用同一组场景对照现有领航，记录打开原对话的次数、遗漏和误报完成次数。</p>
+</article>
+<footer>调研范围为官方材料与第三方实测，未登录 Duet。具体界面可能随版本变化。仓库依据为 01934f1 附近的工作区，含移除任务面板的提交 0bdb099、<code>node-app/ui/js/lead.js</code>、<code>node-app/src/lead.ts</code>、<code>jobs.ts</code>、<code>flows.ts</code> 和 <code>prototypes/lead-relief/NOTES.md</code>。建议由项目工单继续保存需求、拆票和验收标准。</footer>
+<script>
+function initial(){return {pc:false,phone:'ask',quiet:false,notes:'suggest',log:[],prev:false}}
+function summary(s){
+ const done=s.pc&&s.phone==='done'
+ return {done,wait:s.phone==='ask',run:+!s.pc+Number(s.phone==='run')+Number(s.notes==='run'),
+ status:done?'已交付':s.phone==='ask'?'等你选设备':'进行中'}
+}
+function change(s,a){
+ const m=summary(s),patch=(diff,msg)=>({...s,...diff,log:[msg,...s.log]})
+ switch(a){
+ case 'desktop':if(!s.pc)return patch({pc:true},'桌面端回归通过，12 项均已检查。');break
+ case 'hide':if(m.wait&&!s.quiet)return patch({quiet:true},'已收起设备提醒。手机端仍在等你的决定。');break
+ case 'answer':case 'direct':if(m.wait)return patch({phone:'run',quiet:false},(a==='direct'?'你在手机端原对话':'你在领航')+'选了模拟器。手机端开始回归，桌面端不受影响。');break
+ case 'mobile':if(s.phone==='run')return patch({phone:'done'},'手机端 8 项通过，使用 Android 13 模拟器，未覆盖真机。');break
+ case 'reopen':if(m.done)return patch({phone:'ask',prev:true},'你重开了手机端检查。保留上次报告，等待重新确认设备。');break
+ case 'save':if(s.notes==='suggest')return patch({notes:'saved'},'已存到稍后。没有新开对话。');break
+ case 'start':if(['saved','suggest'].includes(s.notes))return patch({notes:'run'},'领航已单独开对话起草发版说明。');break
+ case 'draft':if(s.notes==='run')return patch({notes:'done'},'发版说明草稿已交回，未发布。');break
+ case 'force':return patch({},m.done?'结果已交回，未触发发布。':'还有回归结论没拿到，暂时不能报完成。')
+ }
+ return s
+}
+</script>
+<script>
+const labels={desktop:'桌面端交回结果',hide:'收起提醒',answer:'手机端用模拟器',direct:'在原对话选模拟器',mobile:'手机端交回结果',reopen:'重开手机端检查',save:'存到稍后',start:'开始写说明',draft:'交回说明草稿',force:'尝试提前报完成'}
+const scenarios=[
+ ['跨端回归','桌面端先交回结果，再单独调整手机端的测试要求。',['desktop','answer','mobile','reopen']],
+ ['提醒消失后','收起卡片，再从原对话回答，看领航如何同步。',['hide','desktop','force','direct','mobile']],
+ ['建议稍后做','保存建议不会开工。接受后会新增一项独立交付。',['save','start','draft']]
+]
+let idx=0,s=initial(),step=0,selected=0
+const by=id=>document.getElementById(id)
+function choose(i){idx=i;step=selected=0;s=initial();draw()}
+function perform(a){
+ const next=change(s,a)
+ if(next===s)return
+ s=next;selected=Number(['start','save','draft'].includes(a))
+ const route=scenarios[idx][2]
+ if(route[step]===a)step++
+ while(step<route.length&&change(s,route[step])===s)step++
+ draw()
+}
+function act(a,main=false){return change(s,a)===s?'':'<button class="'+(main?'go':'')+'" onclick="perform(\''+a+'\')">'+labels[a]+'</button>'}
+function pick(n){selected=n;draw();by('view').querySelector('.side').scrollIntoView({block:'nearest'})}
+function draw(){
+ const m=summary(s),route=scenarios[idx][2],n=s.notes
+ by('tabs').innerHTML=scenarios.map(([title],i)=>'<button aria-pressed="'+(i===idx)+'" onclick="choose('+i+')">'+title+'</button>').join('')+'<button class="push" onclick="choose(idx)">↺ 重置</button>'
+ by('guide').innerHTML='<p>'+scenarios[idx][1]+'</p><div class="buttons"><small>'+(step<route.length?'第 '+(step+1)+' / '+route.length+' 步':'引导结束，可自由操作')+'</small>'+(step<route.length?act(route[step],true):'')+'</div>'
+ const phone=m.wait?'等你选设备'+(s.quiet?' · 提醒已收起':''):s.phone==='run'?'模拟器回归中':'模拟器 8 项通过'
+ const pc=s.pc?'12 项通过':'正在回归'
+ const desc=m.done?'两端共 20 项通过。手机端只测了 Android 13 模拟器，真机待验证。没有发布。':m.wait?'手机端没有可用真机。建议先用 Android 13 模拟器检查登录和消息同步，在结果里标出覆盖范围。'+(s.pc?'桌面端已通过。':'桌面端正在继续。'):s.phone==='run'?'手机端已按你的要求切到模拟器。两端都交回后我会汇总。':'手机端已完成，等桌面端交回结果。'
+ const notes={suggest:['建议','根据变更记录，先起草一份发版说明？'],saved:['稍后','已保存 · 未启动对话'],run:['进行中','正在整理变更记录 · 1 个对话'],done:['已交付','发版说明草稿 · 未发布']}[n]
+ const tile=(i,t,tag,info)=>'<button class="task '+(selected===i?'sel':'')+'" aria-expanded="'+(selected===i)+'" onclick="pick('+i+')"><span class="row">'+t+'<span class="tag">'+tag+'</span></span><small>'+info+'</small></button>'
+ by('view').innerHTML='<div class="grid"><section class="pad"><div class="row"><h3>领航　·　全部</h3><small>提醒 '+Number(m.wait&&!s.quiet)+'　执行中 '+m.run+' 个对话</small></div>'+
+ '<div class="bubble">发版前帮我跑一遍桌面端和手机端的回归，给我一份结论。先别发版。</div>'+
+ '<b class="tag">领航</b>　<button onclick="pick(0)">双端回归报告 ↗</button><p class="message">'+desc+'</p><div class="buttons">'+act('answer',true)+act('hide')+act('reopen')+'</div>'+
+ '<div class="note"><b>'+notes[0]+' · 发版说明</b><p>'+notes[1]+'</p><div class="buttons">'+act('save')+act('start')+act('draft')+'</div></div></section>'+
+ '<section class="pad side"><div class="row"><h3>任务</h3><small>发版准备　/　点任务看详情</small></div>'+
+ tile(0,'双端回归报告',m.status,'桌面端 '+pc+' · 手机端 '+phone)+tile(1,'发版说明',notes[0],notes[1])+
+ '<div class="details">'+(selected===0?'<b>双端回归报告 · 2 个执行对话</b><p>桌面端　'+pc+'</p><p>手机端　'+phone+'</p><p>交付物　'+(m.done?'回归摘要 · 20 项通过，真机未覆盖':s.prev?'上次报告保留，等待补测':'待两端结果齐备')+'</p>'+((s.pc||s.phone==='done'||s.prev)?'<details class="trail"><summary>查看测试记录（模拟）</summary>'+(s.pc?'<div>桌面端 · 登录 4/4，消息同步 8/8</div>':'')+(s.phone==='done'||s.prev?'<div>手机端'+(s.phone==='done'?'':'（上次）')+' · 登录 3/3，消息同步 5/5<br>环境为 Android 13 模拟器，未覆盖真机。</div>':'')+'</details>':'')+'<div class="buttons">'+act('desktop')+act('direct')+act('mobile')+(m.done?act('reopen'):act('force'))+'</div>':'<b>发版说明 · '+notes[0]+'</b><p>'+notes[1]+'</p><p>'+(n==='done'?'草稿摘录　优化手机端对话切换，修复输入框遮挡。':'范围仅限撰写草稿，和双端回归分别跟进。')+'</p><div class="buttons">'+act('save')+act('start')+act('draft')+'</div>')+'</div></section></div>'+
+ '<div class="guide"><b class="tag">最新变化</b>　'+(s.log[0]||'一份交代关联两个对话，其中一个在等你。')+(s.log.length>1?'<details class="trail"><summary>之前的决定和更新 · '+(s.log.length-1)+'</summary>'+s.log.slice(1).map(l=>'<div>· '+l+'</div>').join('')+'</details>':'')+'</div>'
+}
+draw()
+</script>
+</html>

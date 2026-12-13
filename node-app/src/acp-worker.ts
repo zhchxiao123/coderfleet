@@ -14,7 +14,7 @@ import { createInterface } from 'node:readline';
 import type { Command, ControlMailbox } from './control.js';
 import { GUARD_HOOK, GUARD_HOOK_ENV, GUARD_SOCKET_ENV, installAgentHook, startGuard, type GuardCall, type Verdict } from './guard.js';
 import { AGENT_SERVER, isAgentTool, startAgentTools, takeToolResult, type AgentTools } from './agent-tools.js';
-import { attachments, emit, errorMessage, isMachineTool, list, MACHINE_SERVER, object, openMailbox, runMain, str, takeHelper, withPaths, writeState, type BaseSpec, type HelperConnection, type Json } from './worker-kit.js';
+import { attachments, fileDeliveryHint, emit, errorMessage, isMachineTool, list, MACHINE_SERVER, object, openMailbox, runMain, str, takeHelper, withPaths, writeState, type BaseSpec, type HelperConnection, type Json } from './worker-kit.js';
 
 export const AGY_VERSION = '1.5.15';
 
@@ -635,6 +635,9 @@ export class Turn {
     // Images go as ACP image blocks when the agent accepts them, otherwise as paths in the text.
     this.imageBlocks = object(object(initialized.agentCapabilities).promptCapabilities).image === true;
     const content = this.content(this.spec.prompt, this.spec.images);
+    // ACP has no shared system prompt field. Keep the user's original blocks and mid-turn messages intact.
+    const hint = fileDeliveryHint(this.spec);
+    if (hint) content.push({ type: 'text', text: '\n\n' + hint });
     // The machine helper as an MCP server of the session (new or resumed); agents name its tools
     // after it (Grok: `machine__run_command`). The token stays out of the agent's environment.
     // Antigravity 1.5.15 takes an http server although it does not announce mcpCapabilities.http.

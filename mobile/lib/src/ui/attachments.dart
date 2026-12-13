@@ -10,6 +10,7 @@ import 'package:flutter/material.dart' hide Thumb;
 import 'package:image_picker/image_picker.dart';
 
 import '../models.dart';
+import 'file_view.dart';
 import 'theme.dart';
 import 'turn_view.dart';
 
@@ -26,22 +27,19 @@ PickedFile pickedBytes(String name, Uint8List bytes) => (name: name, size: bytes
 typedef AttachmentSource = Future<List<PickedFile>> Function(BuildContext context, AttachFrom from);
 
 Future<List<PickedFile>> pickAttachments(BuildContext context, AttachFrom from) async {
-  if (from == AttachFrom.files) {
-    final files = await FilePicker.pickFiles();
-    return [
-      for (final file in files.map((item) => item.xFile))
-        await () async {
-          final size = await file.length();
-          return (name: file.name, size: size, open: () => file.openRead().cast<List<int>>(),
-              preview: isImageUpload(file.name) && size <= maxPreview ? await file.readAsBytes() : null);
-        }(),
-    ];
-  }
   final picker = ImagePicker();
-  final files = from == AttachFrom.camera
-      ? [?await picker.pickImage(source: ImageSource.camera, maxWidth: 2048, maxHeight: 2048, imageQuality: 85)]
-      : await picker.pickMultiImage(maxWidth: 2048, maxHeight: 2048, imageQuality: 85, limit: 10);
-  return [for (final file in files) pickedBytes(file.name, await file.readAsBytes())];
+  final files = switch (from) {
+    AttachFrom.files => (await FilePicker.pickFiles()).map((file) => file.xFile),
+    AttachFrom.camera => [?await picker.pickImage(source: ImageSource.camera, maxWidth: 2048, maxHeight: 2048, imageQuality: 85)],
+    AttachFrom.photos => await picker.pickMultipleMedia(maxWidth: 2048, maxHeight: 2048, imageQuality: 85, limit: 10),
+  };
+  final picked = <PickedFile>[];
+  for (final file in files) {
+    final size = await file.length();
+    picked.add((name: file.name, size: size, open: () => file.openRead().cast<List<int>>(),
+        preview: isImageUpload(file.name) && size <= maxPreview ? await file.readAsBytes() : null));
+  }
+  return picked;
 }
 
 /// The backend's limit for one upload.
@@ -129,6 +127,13 @@ void showAttachMenu(BuildContext context, void Function(AttachFrom from) pick) =
 class AttachmentRow extends StatelessWidget {
   const AttachmentRow({super.key, required this.attachments});
   final Attachments attachments;
+
+  VoidCallback? _preview(BuildContext context, Attachment item) {
+    final cache = attachments.cache;
+    final path = item.path;
+    if (cache == null || path == null) return null;
+    return () => openUpload(context, cache.client, cache.projectId, path);
+  }
   @override
   Widget build(BuildContext context) => SizedBox(height: 68, child: ListView(scrollDirection: Axis.horizontal, children: [
         for (final item in attachments.items)
@@ -136,7 +141,7 @@ class AttachmentRow extends StatelessWidget {
             item.image
                 ? ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.memory(item.preview!, width: 60, height: 60, fit: BoxFit.cover,
                     opacity: AlwaysStoppedAnimation(item.path == null ? 0.45 : 1)))
-                : Opacity(opacity: item.path == null ? 0.45 : 1, child: FileChip(name: item.name, size: item.size, height: 60, maxWidth: 200)),
+                : Opacity(opacity: item.path == null ? 0.45 : 1, child: FileChip(name: item.name, size: item.size, height: 60, maxWidth: 200, onTap: _preview(context, item))),
             if (item.path == null) const Positioned.fill(child: Center(child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)))),
             Positioned(top: 2, right: 2, child: GestureDetector(
               onTap: () => attachments.remove(item),

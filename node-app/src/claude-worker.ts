@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import type { Command } from './control.js';
 import { fixedRule } from './fixed-rules.js';
 import { AGENT_SERVER, isAgentTool, startAgentTools } from './agent-tools.js';
-import { attachments, emit, errorMessage, isMachineTool, list, MACHINE_CALL_SECONDS, MACHINE_SERVER, object, openMailbox, pumpCommands, runMain, str, system, takeHelper, writeState, type BaseSpec, type Json } from './worker-kit.js';
+import { attachments, fileDeliveryHint, emit, errorMessage, isMachineTool, list, MACHINE_CALL_SECONDS, MACHINE_SERVER, object, openMailbox, pumpCommands, runMain, str, system, takeHelper, writeState, type BaseSpec, type Json } from './worker-kit.js';
 
 export interface ClaudeSpec extends BaseSpec {
   sdk_directory: string; permission_mode?: string;
@@ -25,18 +25,6 @@ type Decision = { decision: 'allow' | 'deny'; answers?: Record<string, string>; 
 type PermissionResult = { behavior: 'allow'; updatedInput: Json } | { behavior: 'deny'; message: string };
 interface Query extends AsyncIterable<Json> { interrupt(): Promise<unknown>; close(): void; supportedCommands(): Promise<Json[]> }
 type QueryFunction = (input: { prompt: AsyncIterable<Json>; options: Json }) => Query;
-
-/** The Python service's --append-system-prompt: files for the user are marked, and the App shows a card to save them. */
-const CF_SEND_HINT = 'When the user asks you to send, share, or provide a file for download, '
-  + 'output a download marker on its own line in this exact format: '
-  + '<!-- CF_SEND: relative/path/to/file.ext --> '
-  + 'The path must be relative to /workspace (the project root). '
-  + 'Examples: '
-  + 'if the file is /workspace/report.html → output <!-- CF_SEND: report.html --> ; '
-  + 'if the file is /tmp/output.pdf → first copy it to /workspace/ with: cp /tmp/output.pdf /workspace/ '
-  + 'then output <!-- CF_SEND: output.pdf --> . '
-  + 'Only output this marker after confirming the file exists at the given path. '
-  + 'Do not mention scp, IDE downloads, or other manual methods — use this marker instead.';
 
 const PERMISSION_MODES = new Set(['default', 'acceptEdits', 'plan']);
 /** After a result, how long to wait for the run that answers a message sent mid-turn. */
@@ -241,7 +229,7 @@ export async function runClaude(spec: ClaudeSpec): Promise<number> {
           ? { forkSession: true, sessionId: spec.fork_session_id, resumeSessionAt: spec.resume_session_at } : {}),
         permissionMode, ...(spec.auto ? { allowDangerouslySkipPermissions: true } : {}),
         ...(spec.read_only ? { disallowedTools: ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'] } : {}), settingSources: ['user', 'project', 'local'], includePartialMessages: true,
-        systemPrompt: { type: 'preset', preset: 'claude_code', append: CF_SEND_HINT },
+        systemPrompt: { type: 'preset', preset: 'claude_code', append: fileDeliveryHint(spec) },
         // A call may wait for a person on the helper's side (10 minutes) and then run for up to 30.
         mcpServers: {
           ...(helper ? { [MACHINE_SERVER]: { type: 'http', url: helper.url, headers: { Authorization: 'Bearer ' + helper.token }, timeout: MACHINE_CALL_SECONDS * 1000 } } : {}),

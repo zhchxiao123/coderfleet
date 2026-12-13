@@ -15,6 +15,8 @@ import 'models.dart';
 import 'clock.dart';
 
 abstract class ProfileStore {
+  Future<String?> lastChat(String profile);
+  Future<void> rememberChat(String profile, String? id);
   Future<({List<Profile> profiles, String current})> load();
   Future<void> save(List<Profile> profiles, String current);
 }
@@ -22,6 +24,10 @@ abstract class ProfileStore {
 /// Profiles hold device tokens, so all of them live in secure storage.
 class SecureProfileStore implements ProfileStore {
   static const _storage = FlutterSecureStorage();
+  @override
+  Future<String?> lastChat(String profile) => _storage.read(key: 'lastChat:$profile');
+  @override
+  Future<void> rememberChat(String profile, String? id) => _storage.write(key: 'lastChat:$profile', value: id);
   @override
   Future<({List<Profile> profiles, String current})> load() async {
     try {
@@ -39,6 +45,11 @@ class SecureProfileStore implements ProfileStore {
 }
 
 class MemoryProfileStore implements ProfileStore {
+  final _last = <String, String?>{};
+  @override
+  Future<String?> lastChat(String profile) async => _last[profile];
+  @override
+  Future<void> rememberChat(String profile, String? id) async { _last[profile] = id; }
   MemoryProfileStore([List<Profile>? profiles]) : profiles = profiles ?? [];
   List<Profile> profiles;
   String current = '';
@@ -61,6 +72,17 @@ class AppState extends ChangeNotifier {
   Profile? current;
   BackendClient? client;
   bool loaded = false;
+
+  // Keep rapid switches ordered. A locked keychain must never block chatting.
+  Future<void> _savingChat = Future.value();
+  void rememberChat(String profile, String? id) {
+    _savingChat = _savingChat.then((_) => store.rememberChat(profile, id)).catchError((_) {});
+  }
+
+  Future<String?> lastChat(String profile) async {
+    await _savingChat;
+    try { return await store.lastChat(profile); } catch (_) { return null; }
+  }
 
   Future<void> load() async {
     final saved = await store.load();
@@ -111,6 +133,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> remove(Profile profile) async {
+    rememberChat(profile.id, null);
     profiles = profiles.where((item) => item.id != profile.id).toList();
     if (current?.id == profile.id) _select(profiles.firstOrNull);
     await store.save(profiles, current?.id ?? '');
@@ -121,14 +144,22 @@ class AppState extends ChangeNotifier {
 /// Runs a long-poll loop: `step` waits for one change. Errors back off from 1 s to 30 s.
 abstract class Feed extends ChangeNotifier {
   bool _running = false;
+  bool _disposed = false;
   int _generation = 0;
+
+  // A switched-away thread can still receive the last long-poll response.
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
   String? error;
   bool unauthorized = false;
 
   Future<void> step();
 
   void start() {
-    if (_running) return;
+    if (_disposed || _running) return;
     _running = true;
     final generation = ++_generation;
     unawaited(_loop(generation));
@@ -169,6 +200,7 @@ abstract class Feed extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     stop();
     super.dispose();
   }
@@ -469,7 +501,7 @@ class ChatFeed extends Feed {
   Future<bool> reveal(String turnId) async {
     // The first answer comes before anything can be found in it; one that never comes gives up.
     for (var waited = 0; !loaded; waited++) {
-      if (waited > 600) return false;
+      if (_disposed || waited > 600) return false;
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
     if (turns.any((turn) => turn.id == turnId)) return true;
@@ -551,10 +583,42 @@ class LeadFeed extends Feed {
     }
     if (round != _round || changes == null) return;
     _etag = changes.etag;
+    // A line that slides off the page's top as new ones come stays with the earlier ones the user brought in.
+    if (older.isNotEmpty && view != null) {
+      final now = {for (final item in changes.view.items) item.id}, have = {for (final item in older) item.id};
+      older = [...older, ...view!.items.where((item) => !now.contains(item.id) && !have.contains(item.id))];
+    }
     view = changes.view;
     loaded = true;
     missing = false;
     notifyListeners();
+  }
+
+  /// Lines older than the page's that the user asked for (看更早的记录), oldest first, and how many are older still.
+  List<LeadItem> older = const [];
+  int _olderEarlier = 0;
+  bool loadingEarlier = false;
+
+  /// The thread as it is shown: the earlier lines brought in, then the page's.
+  List<LeadItem> get thread => older.isEmpty ? (view?.items ?? const []) : [...older, ...?view?.items];
+
+  /// How many lines are older than the thread shown.
+  int get earlier => older.isEmpty ? (view?.earlier ?? 0) : _olderEarlier;
+
+  /// 看更早的记录: brings in the page before the oldest line shown.
+  Future<void> loadEarlier() async {
+    final first = thread.firstOrNull?.id;
+    if (first == null || loadingEarlier) return;
+    loadingEarlier = true;
+    notifyListeners();
+    try {
+      final page = await client.leadEarlier(first);
+      older = [...page.items, ...older];
+      _olderEarlier = page.earlier;
+    } finally {
+      loadingEarlier = false;
+      notifyListeners();
+    }
   }
 
   /// Reads 领航's state again now (after the user did something).

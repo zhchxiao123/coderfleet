@@ -1,6 +1,10 @@
 // Fake CLIs used by the tests and the UI preview.
 
+// A stand-in agent offers the example file only if it actually received the delivery rule.
+const fileOffer = `const offer = hint => hint?.match(/<!-- CF_SEND: [^>]+ -->/)?.[0] || 'no instructions';`;
+
 export const fakeAgy = `#!/usr/bin/env node
+${fileOffer}
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
@@ -38,7 +42,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === 'session/prompt') {
     promptId = id;
     const text = params.prompt[0].text;
-    if (text === 'approve') {
+    if (text === 'offer report') { chunk(offer(params.prompt.at(-1).text)); send({ id, result: { stopReason: 'end_turn' } }); }
+    else if (text === 'approve') {
       send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Write file', status: 'pending' } } });
       send({ id: 'ask', method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: 't1', title: 'Write file', rawInput: { path: 'a.txt' } }, options: [{ kind: 'allow_once', optionId: 'yes' }, { kind: 'reject_once', optionId: 'no' }] } });
     } else if (text === 'question' || text === 'url') {
@@ -77,6 +82,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 
 
 export const fakeClaude = `#!/usr/bin/env node
+${fileOffer}
 import { createInterface } from 'node:readline';
 const argv = process.argv.slice(2);
 if (argv[0] === '--version') { console.log('2.1.330 (Claude Code)'); process.exit(0); }
@@ -86,6 +92,7 @@ const model = argv.find(value => value.startsWith('--model='))?.slice(8) ?? '';
 // Forking (--fork-session) continues the resumed history under --session-id.
 const flag = name => argv.find(value => value.startsWith(name + '='))?.slice(name.length + 1) ?? (argv.includes(name) ? argv[argv.indexOf(name) + 1] : '');
 const forked = argv.includes('--fork-session') ? flag('--session-id') : '';
+let appended = '';
 let sessionId = forked || resume || 'claude-session-1';
 const waiting = new Map();
 let sequence = 0;
@@ -162,6 +169,7 @@ async function handle(message) {
     // The initialize answer lists the account's models, as \`/model\` shows them (Haiku takes no effort level).
     const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
     if (message.request.subtype === 'initialize') suggesting = message.request.promptSuggestions === true;
+    if (message.request.subtype === 'initialize') appended = message.request.appendSystemPrompt || '';
     const models = [
       { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', description: 'Opus 5.5 · Best for everyday, complex tasks', supportsEffort: true, supportedEffortLevels: LEVELS },
       { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', description: 'For complex work', supportsEffort: true, supportedEffortLevels: LEVELS },
@@ -200,6 +208,9 @@ async function handle(message) {
     const text = prompt.filter(block => block.type === 'text').map(block => block.text).join('');
     const images = prompt.filter(block => block.type === 'image' || block.type === 'document').map(block => block.source.media_type + ':' + block.source.data.length);
     say('images:' + images.join(',') + ':' + text);
+    finish();
+  } else if (prompt === 'offer report') {
+    say(offer(appended));
     finish();
   } else if (prompt === 'sendfile') {
     // Offers files with CF_SEND markers (the test writes them; one leaves the project), and quotes one in code, which is not an offer.
@@ -359,7 +370,7 @@ async function handle(message) {
 const codexAppServer = `
 const argv = process.argv.slice(2);
 let args = argv;
-let prompt = ''; let cwd = ''; let sandbox = ''; let resumed = '';
+let instructions = ''; let prompt = ''; let cwd = ''; let sandbox = ''; let resumed = '';
 let turnHandler = () => undefined;
 const onTurn = handler => { turnHandler = handler; };
 const hookOverride = list => list.find(item => item.startsWith('hooks.PreToolUse=')) || '';
@@ -397,8 +408,10 @@ if (args[0] === 'app-server') {
       const { id, method, params } = JSON.parse(input.slice(0, end)); input = input.slice(end + 1);
       if (method === 'initialize') out({ id, result: {} });
       else if (method === 'hooks/list') out({ id, result: { data: [{ cwd: params.cwds[0], hooks: command ? [{ key: hookKey, eventName: 'preToolUse', command, source: 'sessionFlags', enabled: true, currentHash: hookHash(override), trustStatus: 'untrusted' }] : [] }] } });
+      else if (method === 'config/read') out({ id, result: { config: { developer_instructions: 'existing rules' } } });
       else if (method === 'thread/start' || method === 'thread/resume') {
         resumed = method === 'thread/resume' ? params.threadId : '';
+        instructions = params.developerInstructions || '';
         cwd = params.cwd; sandbox = params.sandbox;
         args = [...argv, '--sandbox', sandbox, '--cd', cwd, ...(params.model ? ['--model', params.model] : []), '--approval', params.approvalPolicy, ...(params.config ? flags('', params.config) : [])];
         out({ id, result: { thread: { id: resumed || 'new-thread' } } });
@@ -423,6 +436,7 @@ if (args[0] === 'app-server') {
 `;
 
 export const fakeCodex = `#!/usr/bin/env node
+${fileOffer}
 const args0 = process.argv.slice(2);
 if (args0[0] === 'debug' && args0[1] === 'models') {
   // Like the real catalog: hidden rows, out of order, and far larger than a default exec buffer.
@@ -441,6 +455,13 @@ onTurn(async () => {
     send({ type: 'item.completed', item: { id: 'm0', type: 'agent_message', text: 'working' } });
     process.on('SIGINT', () => process.exit(130));
     setInterval(() => undefined, 1000);
+    return;
+  }
+  // Offer the example file if the thread was told how. Wait for a message before ending the turn.
+  if (prompt === 'sendfile') {
+    const file = instructions.startsWith('existing rules') ? offer(instructions) : 'lost existing rules';
+    setTimeout(() => complete('completed'), 30_000).unref();
+    send({ type: 'item.completed', item: { id: 'file', type: 'agent_message', text: (resumed ? 'resumed:' + resumed + '\\n' : '') + file } });
     return;
   }
   if (prompt === 'fail') { send({ type: 'turn.failed', error: { message: 'quota exceeded' } }); process.exit(1); }
@@ -525,6 +546,7 @@ onTurn(async () => {
 // It exposes a model selector through `models` (session/set_model) and no modes. As Grok 2.0.9 does, \`grok\` takes
 // \`_x.ai/interject\` while a prompt runs (\`slow\`); after \`slow-late\` the prompt ends first and Grok runs it as a turn of its own.
 export const fakeAcpAgent = `#!/usr/bin/env node
+${fileOffer}
 import { createInterface } from 'node:readline';
 const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\\n');
 const name = process.argv[1].split('/').pop();
@@ -557,7 +579,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     promptId = id;
     // A dispatched brief comes with the task's text after it: its first line says what to do.
     const first = params.prompt[0].text.split('\\n')[0];
-    if (first === 'slow' || first === 'slow-late') { running = first; queue('p' + id); chunk('working'); }
+    if (first === 'offer report') { chunk(offer(params.prompt.at(-1).text)); end(); }
+    else if (first === 'slow' || first === 'slow-late') { running = first; queue('p' + id); chunk('working'); }
     else if (params.prompt[0].text === 'approve') {
       send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'k1', title: 'Shell', rawInput: { command: 'make' }, status: 'pending' } } });
       send({ id: 'ask', method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: 'k1', title: 'Shell', rawInput: { command: 'make' } }, options: [{ kind: 'allow_once', optionId: 'y' }, { kind: 'reject_once', optionId: 'n' }] } });
@@ -572,13 +595,16 @@ for await (const line of createInterface({ input: process.stdin })) {
 
 // Fake Hermes CLI: stream-json when \`chat --help\` lists --format, plain text otherwise (FAKE_HERMES_PLAIN=1).
 export const fakeHermes = `#!/usr/bin/env node
+${fileOffer}
 const args = process.argv.slice(2);
 const plain = process.env.FAKE_HERMES_PLAIN === '1';
 if (args.includes('--help')) { console.log(plain ? 'usage: hermes chat -q QUERY' : 'usage: hermes chat -q QUERY [--format stream-json]'); process.exit(0); }
 const resume = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : '';
 const query = args[args.indexOf('-q') + 1];
+const rule = process.env.HERMES_EPHEMERAL_SYSTEM_PROMPT;
+const answer = query.startsWith('offer report') ? offer(plain ? query : rule) : 'echo:' + query;
 const session = resume || 'hermes-session';
-if (plain) { console.log('echo:' + query + (resume ? ':resumed=' + resume : '')); console.error('Session: ' + session); process.exit(0); }
+if (plain) { console.log(answer + (resume ? ':resumed=' + resume : '')); console.error('Session: ' + session); process.exit(0); }
 const send = value => console.log(JSON.stringify({ timestamp: Date.now(), ...value }));
 send({ type: 'system', subtype: 'init', model: 'm', session_id: session });
 if (query === 'tools') {
@@ -588,13 +614,14 @@ if (query === 'tools') {
   send({ type: 'tool_result', name: 'terminal', output: '', is_error: true });
 }
 if (query === 'fail') { send({ type: 'result', session_id: session, exit_code: 1, error: 'provider quota exceeded' }); process.exit(1); }
-send({ type: 'text', text: 'echo:' + query });
+send({ type: 'text', text: answer });
 send({ type: 'text', text: resume ? ':resumed=' + resume : '' });
 send({ type: 'result', session_id: session, exit_code: 0, text: 'echo:' + query });
 `;
 
 // Fake Pi SDK module (loaded through CODERFLEET_PI_SDK).
 export const fakePiSdk = `
+${fileOffer}
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 const store = process.env.FAKE_PI_STORE;
@@ -603,7 +630,12 @@ export const SessionManager = {
   open: path => ({ id: path.split('/').pop(), resumed: true }),
   list: async () => existsSync(store) ? readdirSync(store).map(id => ({ id, path: join(store, id) })) : [],
 };
-export async function createAgentSession({ sessionManager }) {
+export const getAgentDir = () => store;
+export class DefaultResourceLoader {
+  constructor(options) { this.options = options; }
+  async reload() { this.rules = this.options.appendSystemPromptOverride(['project rules']); }
+}
+export async function createAgentSession({ sessionManager, resourceLoader }) {
   mkdirSync(store, { recursive: true });
   writeFileSync(join(store, sessionManager.id), '');
   const listeners = new Set();
@@ -613,6 +645,12 @@ export async function createAgentSession({ sessionManager }) {
     sessionId: sessionManager.id, messages,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     async prompt(text) {
+      if (text === 'offer report') {
+        const rules = resourceLoader?.rules;
+        const delta = rules?.[0] === 'project rules' ? offer(rules[1]) : 'missing rules';
+        fire({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta } });
+        return;
+      }
       if (text === 'slow') {
         fire({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'working' } });
         await new Promise(resolve => { aborted = resolve; });
@@ -633,6 +671,7 @@ export async function createAgentSession({ sessionManager }) {
 
 // Fake \`opencode serve\`: the HTTP routes and event stream the OpenCode SDK client uses.
 export const fakeOpencode = `#!/usr/bin/env node
+${fileOffer}
 import { createServer } from 'node:http';
 const port = Number(process.argv.find(arg => arg.startsWith('--port='))?.slice(7));
 const sessions = new Set(['existing']);
@@ -674,7 +713,7 @@ createServer(async (request, response) => {
     await new Promise(resolve => waiting.set('abort', resolve));
     return json(response, 200, { info: { id: 'ma', role: 'assistant', error: { name: 'MessageAbortedError', data: { message: 'aborted' } } }, parts: [] });
   }
-  const answer = 'opencode:' + text + ':' + model + ':' + sessionID;
+  const answer = text === 'offer report' ? offer(input.system) : 'opencode:' + text + ':' + model + ':' + sessionID;
   publish({ type: 'message.part.updated', properties: { part: { id: 'x2', sessionID, messageID: 'ma', type: 'text', text: '' } } });
   publish({ type: 'message.part.delta', properties: { sessionID, messageID: 'ma', partID: 'x2', field: 'text', delta: answer.slice(0, 9) } });
   await new Promise(resolve => setTimeout(resolve, 50));

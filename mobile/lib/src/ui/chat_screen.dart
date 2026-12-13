@@ -45,10 +45,14 @@ class ChatScreen extends StatefulWidget {
   const ChatScreen({
     super.key, required this.client, required this.feed, required this.projectId, this.conversation, this.account,
     this.autoStore, this.attachmentSource = pickAttachments, this.chatWait = const Duration(seconds: 25), this.revealTurn,
-    this.drawer, this.onCompose, this.initialText = '', this.onDraft, this.attachOnOpen = false,
+    this.drawer, this.onCompose, this.onCreated, this.onRemoved, this.onHistory, this.onFork, this.initialOffset = 0, this.onScroll, this.initialText = '', this.onDraft, this.attachOnOpen = false,
   });
   final Widget Function(String?)? drawer;
-  final VoidCallback? onCompose;
+  final VoidCallback? onCompose, onRemoved, onHistory;
+  final ValueChanged<String>? onCreated;
+  final ValueChanged<Conversation>? onFork;
+  final double initialOffset;
+  final void Function(String id, double offset)? onScroll;
   final String initialText;
   final bool attachOnOpen;
   final void Function(String? id, String text)? onDraft;
@@ -73,10 +77,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final input = TextEditingController();
   late final attachments = Attachments(upload: (name, data, size) => widget.client.upload(widget.projectId, name, data, size), cache: images)
     ..addListener(() => setState(() {}));
-  final scroller = ScrollController();
+  late final scroller = ScrollController(initialScrollOffset: widget.initialOffset, keepScrollOffset: false);
   final growth = Growth();
   /// Far enough from the end of the conversation for the button that goes back there.
-  final away = ValueNotifier(false);
+  late final away = ValueNotifier(widget.initialOffset > 240);
   ChatFeed? chat;
   String? conversationId;
   String title = '新对话';
@@ -103,8 +107,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool starting = false;
 
   Json? quota;
+  bool _requestedQuota = false;
+  @override
+  void didUpdateWidget(covariant ChatScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // On cold launch the permission probe may complete after chat restoration.
+    if (!_requestedQuota && widget.client.canManage) unawaited(_loadQuota());
+  }
+
   Future<void> _loadQuota() async {
     if (!widget.client.canManage) return;
+    _requestedQuota = true;
     final name = widget.conversation?.account ?? widget.account ?? project?.defaultAccount;
     if (name == null || name.isEmpty) return;
     try {
@@ -115,60 +128,75 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
-  PreferredSizeWidget? _quotaBar() {
+  String get _place => project == null ? widget.projectId : '${project!.name} · ${project!.label(account)}';
+
+  Future<void> _details() async {
     final item = quota;
-    if (item == null) return null;
-    final visible = chatWindows(item, model);
-    if (visible.isEmpty) return null;
-    final p = context.palette;
-    final used = visible.map((w) => w['used'] as num).reduce((a, b) => a > b ? a : b);
-    final text = visible.map((e) => "${e['label']} ${e['used'].round()}%").join(' · ');
-    return PreferredSize(
-      preferredSize: const Size.fromHeight(48),
-      child: TextButton(
-        onPressed: () => showModalBottomSheet<void>(
-          context: context,
-          builder: (sheet) => SafeArea(
-            child: ListView(
-              shrinkWrap: true,
-              children: [
-                ListTile(title: Text("${item['name']} 的套餐额度"), subtitle: Text(usageLabel(item))),
-                for (final w in windows(item))
-                  ListTile(
-                    title: Text("${w['label']} 已用 ${w['used'].round()}%"),
-                    subtitle: Text(resetLabel(w['resetsAt'])),
-                  ),
-                TextButton(
-                  onPressed: () async {
-                    Navigator.pop(sheet);
-                    try {
-                      await widget.client.manage('POST', "accounts/${item['name']}/usage");
-                      if (mounted) await _loadQuota();
-                    } on BackendError catch (error) {
-                      if (mounted) showMessage(context, error.message);
-                    }
-                  },
-                  child: const Text('刷新额度'),
-                ),
-              ],
-            ),
-          ),
-        ),
-        child: Text(
-          text,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 12,
-            color: used >= 90
-                ? p.red
-                : used >= 75
-                ? p.amber
-                : p.text2,
-          ),
-        ),
-      ),
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheet) => SafeArea(child: ListView(shrinkWrap: true, children: [
+        ListTile(title: Text(title), subtitle: Text(_place)),
+        if (item != null) ...[
+          const Divider(),
+          ListTile(title: Text("${item['name']} 的套餐额度"), subtitle: Text(usageLabel(item))),
+          for (final w in windows(item))
+            ListTile(title: Text("${w['label']} 已用 ${w['used'].round()}%"), subtitle: Text(resetLabel(w['resetsAt']))),
+          TextButton(onPressed: () async {
+            Navigator.pop(sheet);
+            try {
+              await widget.client.manage('POST', "accounts/${item['name']}/usage");
+              if (mounted) await _loadQuota();
+            } on BackendError catch (error) {
+              if (mounted) showMessage(context, error.message);
+            }
+          }, child: const Text('刷新额度')),
+        ],
+      ])),
     );
+  }
+
+  Widget _heading() {
+    final p = context.palette;
+    final visible = quota == null ? <Json>[] : chatWindows(quota!, model);
+    final used = visible.fold<num>(0, (high, w) => w['used'] > high ? w['used'] as num : high);
+    final offline = chat?.error != null;
+    final alert = offline ? (chat!.unauthorized ? '未授权' : '正在重连')
+        : used >= 100 ? '额度已用尽' : used >= 75 ? '已用 ${used.round()}%' : '';
+    return Semantics(button: true, hint: '查看对话详情', child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _details,
+      child: SizedBox(height: kToolbarHeight, child: Column(
+        mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          DefaultTextStyle(
+            style: TextStyle(fontSize: 12, color: p.text2, fontWeight: FontWeight.w400),
+            child: Row(children: [
+              if (alert.isNotEmpty)
+                Text('$alert · ', style: TextStyle(color: !offline && used >= 90 ? p.red : p.amber)),
+              Flexible(child: Text(_place, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              const SizedBox(width: 4),
+              Icon(CupertinoIcons.chevron_down, size: 11, color: p.text2),
+            ]),
+          ),
+        ],
+      )),
+    ));
+  }
+
+  Timer? _reconnect;
+  bool _showRetry = false;
+
+  void _connectionChanged() {
+    if (chat?.error == null) {
+      _reconnect?.cancel();
+      _reconnect = null;
+      if (_showRetry) setState(() => _showRetry = false);
+    } else {
+      _reconnect ??= Timer(const Duration(seconds: 8), () {
+        if (mounted && chat?.error != null) setState(() => _showRetry = true);
+      });
+    }
   }
 
   Future<void> _start() async {
@@ -197,7 +225,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (remove && !await confirmAction(context, '删除对话', '将永久删除此对话记录，无法恢复。', action: '删除')) return;
     try {
       await widget.client.manage(remove ? 'DELETE' : 'PUT', 'conversations/$id', body: remove ? null : {'archived': true});
-      if (mounted) { input.clear(); Navigator.pop(context); }
+      if (!mounted) return;
+      input.clear();
+      if (widget.onRemoved != null) {
+        widget.onRemoved!();
+      } else {
+        Navigator.pop(context);
+      }
     } on BackendError catch (e) {
       if (mounted) showMessage(context, e.message);
     }
@@ -256,7 +290,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         if (mounted && ModalRoute.of(context)?.isCurrent == true) _attach();
       });
     }
-    scroller.addListener(() => away.value = scroller.hasClients && scroller.offset > 240);
+    scroller.addListener(() {
+      if (!scroller.hasClients) return;
+      away.value = scroller.offset > 240;
+      final id = conversationId;
+      if (id != null && widget.revealTurn == null) {
+        widget.onScroll?.call(id, scroller.offset.clamp(0.0, scroller.position.maxScrollExtent));
+      }
+    });
     autos.get(autoKey).then((value) { if (mounted) setState(() => auto = value); });
     widget.client.canTranslate().then((value) { if (mounted) setState(() => translatable = value); }).catchError((_) {});
     widget.client.models(widget.projectId, account: listAccount).then((list) { if (mounted) setState(() => models = list); }).catchError((_) {});
@@ -303,9 +344,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _follow(String id) {
+    _reconnect?.cancel();
+    _reconnect = null;
+    _showRetry = false;
     chat?.dispose();
     _jobSeen = '';
-    chat = ChatFeed(widget.client, id, wait: widget.chatWait)..addListener(_followModel)..addListener(_watchJob)..start();
+    chat = ChatFeed(widget.client, id, wait: widget.chatWait)..addListener(_connectionChanged)..addListener(_followModel)..addListener(_watchJob)..start();
   }
 
   /// Asks for the job again when a turn starts or ends (the author's, the review, the merge): that is when its state moves.
@@ -385,6 +429,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _reconnect?.cancel();
     chat?.dispose();
     final restore = widget.onDraft;
     if (restore != null) {
@@ -411,6 +456,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         final created = await widget.client.createConversation(widget.projectId, account: account);
         if (!mounted) return;
         id = conversationId = created.id;
+        widget.onCreated?.call(id);
         _follow(id);
       }
       final delivery = await widget.client.send(id, prompt: text, images: attachments.paths, model: model, effort: sentEffort, auto: auto, job: jobWanted && !jobOpen);
@@ -443,6 +489,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   /// A fork is a new conversation: this page switches to it.
   void _openFork(Conversation created) {
+    if (widget.onFork != null) return widget.onFork!(created);
+    widget.onCreated?.call(created.id);
     // The new conversation has no job of its own yet.
     setState(() { conversationId = created.id; title = created.name.isEmpty ? title : created.name; jobOpen = false; jobWanted = false; job = null; jobChanges = null; });
     _follow(created.id);
@@ -469,8 +517,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final palette = context.palette;
     final feed = chat;
     final ios = iosGlass(context);
-    final quotaBar = _quotaBar();
-    final inset = ios ? MediaQuery.paddingOf(context).top + kToolbarHeight + (quotaBar?.preferredSize.height ?? 0) : 0.0;
+    final inset = ios ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0.0;
     return Scaffold(
       drawer: widget.drawer?.call(conversationId),
       drawerScrimColor: Colors.black.withValues(alpha: .22),
@@ -483,16 +530,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       },
       extendBodyBehindAppBar: ios,
       appBar: AppBar(
-        leading: widget.drawer != null ? const SidebarButton() : null,
+        leading: widget.onHistory != null ? BackButton(onPressed: widget.onHistory) : widget.drawer != null ? const SidebarButton() : null,
         titleSpacing: 0,
         backgroundColor: ios ? Colors.transparent : null,
         flexibleSpace: ios ? glassBar : null,
         scrolledUnderElevation: 0,
-        bottom: quotaBar,
-        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          Text(project == null ? widget.projectId : '${project!.name} · ${project!.label(account)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: palette.text2, fontWeight: FontWeight.w400)),
-        ]),
+        title: feed == null ? _heading() : ListenableBuilder(listenable: feed, builder: (_, _) => _heading()),
         actions: [
           if (widget.onCompose != null) IconButton(tooltip: '新对话', icon: const Icon(CupertinoIcons.square_pencil), onPressed: widget.onCompose),
           if (conversationId != null && !widget.client.canManage) IconButton(icon: const Icon(Icons.edit_outlined), tooltip: '重命名', onPressed: _rename),
@@ -513,17 +556,28 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 final turns = feed.turns.reversed.toList();
                 // Newest first: the gap row goes after the turns later than it.
                 final gapAt = feed.gap > 0 ? turns.length - feed.beforeGap : -1;
-                return Column(children: [
-                  if (feed.error != null) SizedBox(height: inset),
-                  if (feed.error != null)
-                    Container(width: double.infinity, color: palette.amber.withValues(alpha: 0.12), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                        child: Text('连接中断，正在重连…', style: TextStyle(color: palette.amber, fontSize: 13))),
+                return TweenAnimationBuilder<double>(
+                  tween: Tween(begin: 0, end: 1),
+                  duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 160),
+                  builder: (_, value, child) => Opacity(opacity: value, child: child),
+                  child: Column(children: [
+                  if (_showRetry) ...[
+                    SizedBox(height: inset),
+                    Material(color: palette.amber.withValues(alpha: .12), child: InkWell(
+                      onTap: feed.poke,
+                      child: SizedBox(width: double.infinity, child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                        child: Text(feed.unauthorized ? '此设备未获授权，请检查连接' : '仍未连接，点按重试',
+                            style: TextStyle(color: palette.amber, fontSize: 13)),
+                      )),
+                    )),
+                  ],
                   // A conversation shorter than the screen starts at the top; a longer one stays at its end.
                   // At the end the view follows the text being written; scrolled up, what is on screen stays put.
                   Expanded(child: Stack(children: [
                     Align(alignment: Alignment.topCenter, child: ListView.builder(
                       controller: scroller, physics: SteadyPhysics(growth),
-                      reverse: true, shrinkWrap: true, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, padding: EdgeInsets.only(top: 8 + (feed.error == null ? inset : 0)),
+                      reverse: true, shrinkWrap: true, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, padding: EdgeInsets.only(top: 8 + (_showRetry ? 0 : inset)),
                       itemCount: turns.length + (gapAt >= 0 ? 1 : 0) + (feed.earlier > 0 ? 1 : 0),
                       itemBuilder: (context, index) {
                         // Between a search hit's turns and the later ones: the turns not fetched, a page per tap.
@@ -550,7 +604,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       ),
                     ))),
                   ])),
-                ]);
+                ]));
               })),
         if (feed != null) ListenableBuilder(listenable: feed, builder: (context, _) => _composer(palette, feed.activeTurn, feed.followUps)) else _composer(palette, null, const []),
       ]),
@@ -561,7 +615,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final ready = project?.running ?? true;
     final uploading = attachments.uploading;
     final canSend = !sending && ready && !uploading && (input.text.trim().isNotEmpty || !attachments.isEmpty);
-    return SafeArea(top: false, bottom: false, child: Padding(padding: composerPadding(context), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return SafeArea(top: false, bottom: false, child: Padding(padding: composerPadding(context, chat: true), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (job != null && (job!.open || job!.id == jobClosedHere)) _jobCard(palette, job!),
       if (!ready)
         Container(margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(12),
@@ -769,13 +823,14 @@ class _EarlierState extends State<_Earlier> {
   Widget build(BuildContext context) => const Padding(padding: EdgeInsets.symmetric(vertical: 16), child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator.adaptive(strokeWidth: 2))));
 }
 
-/// Around a message box at the foot of a page (领航's and a conversation's): 10 at the sides, 4 above. Below it nothing is added
-/// on top of the system's safe area, so the box sits right over the home indicator without covering it; a phone with no safe
-/// area there keeps 6, and over the keyboard the box is 4 from its top edge.
-EdgeInsets composerPadding(BuildContext context) {
+/// Let only the curved bottom of the iOS chat surface extend into the inset.
+/// The controls sit inside the surface, above the home gesture area.
+EdgeInsets composerPadding(BuildContext context, {bool chat = false}) {
   final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
   final safe = MediaQuery.paddingOf(context).bottom;
-  return EdgeInsets.fromLTRB(10, 4, 10, keyboard ? 4 : safe > 0 ? safe : 6);
+  final compact = chat && iosGlass(context) && safe >= 30;
+  final bottom = compact ? safe - 10 : safe;
+  return EdgeInsets.fromLTRB(10, 4, 10, keyboard ? 4 : bottom > 0 ? bottom : 6);
 }
 
 /// The turns between a search hit's and the later ones, not fetched yet: a tap fetches the next page of them.

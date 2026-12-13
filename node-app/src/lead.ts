@@ -1198,22 +1198,35 @@ export class Lead {
     });
   }
 
-  public view(): Record<string, unknown> {
-    const state = this.read();
-    const secrets = this.secrets();
+  /** The thread's lines the Apps show, oldest first: what is bookkeeping, or folded into another line, is left out. */
+  private threadLines(): LeadItem[] {
+    return this.items.filter(item => item.type !== 'resolved' && item.type !== 'undone' && item.type !== 'amended' && !BOOKKEEPING.has(item.type) && !retired(item));
+  }
+
+  /**
+   * Earlier lines of the thread than the page has (`before`: the id of its oldest), at most `THREAD_SHOWN` of them, shown as
+   * the page's are; `earlier`: how many are older still. GET lead/earlier?before=<id>.
+   */
+  public earlier(before: string): { items: Record<string, unknown>[]; earlier: number } {
+    const lines = this.threadLines();
+    const at = lines.findIndex(item => item.id === before);
+    if (at < 0) throw new LeadError('这一条已经不在领航的记录里了');
+    const from = Math.max(0, at - THREAD_SHOWN);
+    const archived = this.host.archived?.() ?? new Set<string>();
+    return { items: this.shownLines(lines.slice(from, at), this.read(), this.host.conversations(), archived), earlier: from };
+  }
+
+  /** Lines of the thread as the Apps show them: named as their conversations are called now, with what can still be done on each. */
+  private shownLines(lines: readonly LeadItem[], state: State, listed: readonly LeadConversation[], archived: ReadonlySet<string>): Record<string, unknown>[] {
     const resolved = new Map(this.items.flatMap(item => item.type === 'resolved' ? [[item.ask, item] as const] : []));
     // A line names its conversation as it is called now: the name kept with the line is the one it had then (a new
     // conversation's is only the start of its task until its title is written). Gone from the list: the name it had.
-    const listed = this.host.conversations();
     const names = new Map(listed.map(item => [item.id, item.name] as const));
     const named = (item: LeadItem): LeadItem => {
       if (!('conversation' in item) || !item.conversationId) return item;
       const now = names.get(item.conversationId);
       return now && now !== item.conversation ? { ...item, conversation: now } as LeadItem : item;
     };
-    const archived = this.host.archived?.() ?? new Set<string>();
-    const waits = this.waitsForUser(state, archived);
-    const reminders = this.reminders();
     const tappable = new Set(this.handedOver().filter(ask => !this.paused(ask.conversationId) && state.dismissed[ask.conversationId] !== ask.key && this.reminder(ask)).map(ask => ask.id));
     // 改口 is for the conversation's last move only: once it has gone on, the user says what they mean there.
     const lasts = new Map(listed.map(item => [item.id, item.last?.id ?? ''] as const));
@@ -1221,7 +1234,7 @@ export class Lead {
     // (A cell still counts as there while it is L2: one taken back, or gone back by itself, is marked gone on what cited it.)
     const known = new Set([...state.memories.map(item => item.id), ...state.rules.map(item => item.id), ...state.grants.filter(item => item.level === 'L2').map(item => item.id), ...state.playbooks.map(item => item.id)]);
     const based = (item: LeadItem): LeadItem => 'basis' in item && item.basis?.length ? { ...item, basis: item.basis.map(entry => known.has(entry.ref) ? entry : { ...entry, gone: true }) } as LeadItem : item;
-    const shown = this.items.filter(item => item.type !== 'resolved' && item.type !== 'undone' && item.type !== 'amended' && !BOOKKEEPING.has(item.type) && !retired(item)).slice(-THREAD_SHOWN).map(named).map(based).map(item =>
+    return lines.map(named).map(based).map(item =>
       item.type === 'remember' ? this.rememberView(item) :
       item.type === 'ask' ? { ...item, resolved: shownResolution(resolved.get(item.id)), ...(state.dismissed[item.conversationId] === item.key ? { dismissed: true } : {}),
         // (`reminder`: this card may be waved off with 我知道了, POST lead/dismiss with it.)
@@ -1233,7 +1246,18 @@ export class Lead {
         // (`tick`: what the card's tick records, and the answer it goes with ('' any of the user's but 我去看): one reading for both Apps and answerAsk.)
         ...(((tick) => tick && !resolved.has(item.id) ? { tick } : {})(this.tickOf(item))) }
         // (`amend`: 改口 can still take it back, POST lead/amend/<id>; `amended`: what the user said instead.)
-        : item.type === 'did' ? { ...item, undone: this.undone.has(item.id), undo: this.undoable(item), ...(this.amended.has(item.id) ? { amended: this.amended.get(item.id) } : this.amendable(item) && Boolean(item.turnId) && lasts.get(item.conversationId) === item.turnId && !archived.has(item.conversationId) ? { amend: true } : {}) } : item);
+        : item.type === 'did' ? { ...item, undone: this.undone.has(item.id), undo: this.undoable(item), ...(this.amended.has(item.id) ? { amended: this.amended.get(item.id) } : this.amendable(item) && Boolean(item.turnId) && lasts.get(item.conversationId) === item.turnId && !archived.has(item.conversationId) ? { amend: true } : {}) } : item) as Record<string, unknown>[];
+  }
+
+  public view(): Record<string, unknown> {
+    const state = this.read();
+    const secrets = this.secrets();
+    const listed = this.host.conversations();
+    const archived = this.host.archived?.() ?? new Set<string>();
+    const waits = this.waitsForUser(state, archived);
+    const reminders = this.reminders();
+    const lines = this.threadLines();
+    const shown = this.shownLines(lines.slice(-THREAD_SHOWN), state, listed, archived);
     const llm = this.host.llm();
     return {
       configured: configured(llm), model: llm.model, problem: llm.problem, ...this.host.models(), enabled: state.enabled, rules: state.rules,
@@ -1261,7 +1285,9 @@ export class Lead {
       ...(((list, reminders) => list ? { waiting: list.length + [...this.open.values()].filter(ask => waits(ask) && !list.some(item => item.id === ask.conversationId)).length,
         // (`reminder`: it may be waved off with 我知道了, as its row and its conversation offer.)
         waitingList: list.map(item => reminders.has(item.id) ? { ...item, reminder: reminders.get(item.id) } : item) }
-        : { waiting: [...this.open.values()].filter(waits).length })(this.host.waitingForUser?.(), reminders)), items: shown, ...this.watched(state, listed),
+        : { waiting: [...this.open.values()].filter(waits).length })(this.host.waitingForUser?.(), reminders)), items: shown,
+        // (`earlier`: how many older lines the page leaves out, GET lead/earlier?before=<the oldest shown> brings them.)
+        earlier: Math.max(0, lines.length - THREAD_SHOWN), ...this.watched(state, listed),
       // What it is looking at right now ('' when idle).
       working: this.busy ? (this.busy.type === 'user' ? '你的话' : this.conversationOf(this.busy)?.name ?? '') : null,
       // Its answer to the user as it is being written, and what it is looking at meanwhile.

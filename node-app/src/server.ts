@@ -29,7 +29,7 @@ import { connectLink, ExtraAddresses, interfaceAddresses, listensBeyondLoopback,
 import { fallbackTitle, Titles } from './titles.js';
 import { SEARCH_PAGE, SearchError, SearchIndex, searchWords, titleMatches } from './search.js';
 import { SKILL_DIRECTORIES, syncSkills } from './skills.js';
-import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile, type Preview } from './files.js';
+import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile, VideoStream, type Preview } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
 import { active, entries, identifier, message, readConfig, record, text, type Conversation, type Turn } from './state.js';
@@ -132,17 +132,23 @@ async function saveUpload(request: IncomingMessage, url: URL, directory: string)
   return { file, name: text(input.name).slice(0, 200), size };
 }
 
+function previewMode(url: URL): boolean | 'video' {
+  const mode = url.searchParams.get('preview');
+  return mode === 'video' ? mode : mode === '1';
+}
+
 /**
  * An uploaded file of `directory`, by its URL-encoded name: the whole file (up to 50 MB, as the file panel's raw read) with its
  * image type when it is one, or with `?preview=1` what the file panel shows of it (text, image or binary). Any type: a PDF or an
  * HTML file given with a message is opened again from the message, on the desktop and on a phone.
  */
-function readUpload(directory: string, encoded: string, url: URL): Preview | { name: string; size: number; mime: string; data: string } {
+function readUpload(directory: string, encoded: string, url: URL): Preview | VideoStream | { name: string; size: number; mime: string; data: string } {
   let file = '';
   try { file = decodeURIComponent(encoded); } catch { throw new HttpError(400, '无效的文件名'); }
   if (!/^[a-f0-9]{16}[-.][\p{L}\p{N}_.-]*$/u.test(file)) throw new HttpError(400, '无效的文件名');
   if (!existsSync(join(directory, file))) throw new HttpError(404, '文件不存在');
-  if (url.searchParams.get('preview') === '1') return fileCall(() => previewFile(directory, file));
+  const mode = previewMode(url);
+  if (mode) return fileCall(() => previewFile(directory, file, mode === 'video'));
   return { ...fileCall(() => rawFile(directory, file)), mime: UPLOAD_TYPES[file.split('.').pop()?.toLowerCase() as string] ?? '' };
 }
 
@@ -1837,7 +1843,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     ['GET', /^projects\/([\w.-]+)\/files$/, async (_request, [name], url) =>
       fileCall(() => listFiles(project(name as string).path, url.searchParams.get('path') ?? ''))],
     ['GET', /^projects\/([\w.-]+)\/files\/preview$/, async (_request, [name], url) =>
-      fileCall(() => previewFile(project(name as string).path, url.searchParams.get('path') ?? ''))],
+      fileCall(() => previewFile(project(name as string).path, url.searchParams.get('path') ?? '', previewMode(url) === 'video'))],
     ['GET', /^projects\/([\w.-]+)\/files\/raw$/, async (_request, [name], url) =>
       fileCall(() => rawFile(project(name as string).path, url.searchParams.get('path') ?? ''))],
     ['GET', /^projects\/([\w.-]+)\/env$/, async (_request, [name]) => {
@@ -1983,7 +1989,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const turn = store.turn(identifier(id));
       if (!turn) throw new HttpError(404, '找不到这一轮');
       const answer = [turn.answer, ...(turn.blocks ?? []).map(block => block.kind === 'text' ? block.text : '')].join('\n');
-      return fileCall(() => sentFile(project(turn.projectId).path, answer, url.searchParams.get('path') ?? '', url.searchParams.get('preview') === '1'));
+      return fileCall(() => sentFile(project(turn.projectId).path, answer, url.searchParams.get('path') ?? '', previewMode(url)));
     }],
     ['POST', /^turns\/([\w-]+)\/(permission|cancel)$/, async (request, [id, action]) => {
       const turn = store.turn(identifier(id));
@@ -2003,6 +2009,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }],
     // 领航: one thread between the user and every conversation it follows.
     ['GET', /^lead$/, async () => lead.view()],
+    // Older lines of the thread than the page shows, a page at a time (`before`: the id of the oldest one it has).
+    ['GET', /^lead\/earlier$/, async (_request, _params, url) => leadCall(async () => lead.earlier(url.searchParams.get('before') ?? ''))],
     ['GET', /^lead\/changes$/, async (request, _params, url) => {
       const since = url.searchParams.get('since') ?? '';
       const result = await waitFor(request, url, () => {
@@ -2148,6 +2156,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         const match = pattern.exec(path);
         if (!match || method !== request.method) continue;
         const result = await handler(request, match.slice(1), url);
+        if (result instanceof VideoStream) { result.send(response, request.headers.range); return; }
         reply(request, response, request.method === 'POST' && /^(accounts|projects|conversations|schedules)$/.test(path) ? 201 : 200, result);
         return;
       }

@@ -1,7 +1,8 @@
 // Browsing a project's files from the App (the Python Web UI's 文件 panel):
 // one directory level at a time, a text or image preview, and the raw file
 // for saving. Every path stays inside the project directory, symlinks included.
-import { closeSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
+import type { ServerResponse } from 'node:http';
+import { closeSync, createReadStream, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
 import { basename, extname, join, relative, sep } from 'node:path';
 
 export class FileAccessError extends Error {
@@ -15,6 +16,10 @@ const SKIP = new Set(['.coderfleet-tasks', '.git', '__pycache__', 'node_modules'
 const IMAGES: Readonly<Record<string, string>> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
   '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.bmp': 'image/bmp',
+};
+const VIDEOS: Readonly<Record<string, string>> = {
+  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
+  '.ogv': 'video/ogg', '.mkv': 'video/x-matroska', '.3gp': 'video/3gpp',
 };
 const TEXT_LIMIT = 512 * 1024;
 const RAW_LIMIT = 50 * 1024 * 1024;
@@ -54,15 +59,53 @@ export function listFiles(root: string, rel = ''): FileEntry[] {
 export type Preview =
   | { kind: 'text'; name: string; size: number; content: string; truncated: boolean }
   | { kind: 'image'; name: string; size: number; mime: string; data: string }
+  | { kind: 'video'; name: string; size: number; mime: string }
   | { kind: 'binary'; name: string; size: number };
 
-/** Text (first 512 KB) or an image; anything with a NUL byte near the start is binary. */
-export function previewFile(root: string, rel: string): Preview {
+// Native players request a single byte range, including open-ended and suffix ranges when seeking.
+function videoRange(range: string, size: number): [number, number] | undefined {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(range.trim());
+  if (!match) return undefined;
+  const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+  const end = match[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
+  return start <= end ? [start, end] : undefined;
+}
+
+/** A response body, never JSON. Only constructed after the same path and access checks as a preview. */
+export class VideoStream {
+  constructor(private readonly target: string, private readonly size: number, private readonly mime: string) {}
+
+  send(response: ServerResponse, range?: string): void {
+    const span = range === undefined ? [0, this.size - 1] as const : videoRange(range, this.size);
+    response.setHeader('Accept-Ranges', 'bytes');
+    response.setHeader('Cache-Control', 'private, no-store');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    if (!span) {
+      response.writeHead(416, { 'Content-Range': 'bytes */' + this.size }).end();
+      return;
+    }
+    const [start, end] = span;
+    if (range !== undefined) response.setHeader('Content-Range', 'bytes ' + start + '-' + end + '/' + this.size);
+    response.writeHead(range === undefined ? 200 : 206, { 'Content-Type': this.mime, 'Content-Length': end - start + 1 });
+    if (!this.size) { response.end(); return; }
+    const stream = createReadStream(this.target, { start, end });
+    response.once('close', () => stream.destroy());
+    stream.on('error', () => response.destroy());
+    stream.pipe(response);
+  }
+}
+
+/** Video metadata (or its stream), text (first 512 KB), an image, or an unrecognized binary. */
+export function previewFile(root: string, rel: string, stream = false): Preview | VideoStream {
   const { target } = resolveInside(root, rel);
   const stat = statSync(target);
   if (!stat.isFile()) throw new FileAccessError(400, '不是文件');
   const name = basename(target);
-  const mime = IMAGES[extname(name).toLowerCase()];
+  const extension = extname(name).toLowerCase();
+  const video = VIDEOS[extension];
+  if (video) return stream ? new VideoStream(target, stat.size, video) : { kind: 'video', name, size: stat.size, mime: video };
+  if (stream) throw new FileAccessError(415, '不支持这种视频格式');
+  const mime = IMAGES[extension];
   if (mime && stat.size <= 20 * 1024 * 1024) return { kind: 'image', name, size: stat.size, mime, data: readFileSync(target).toString('base64') };
   const head = Buffer.alloc(Math.min(stat.size, TEXT_LIMIT));
   const fd = openSync(target, 'r');
@@ -95,8 +138,8 @@ export function sentFiles(answer: string): string[] {
 }
 
 /** A file an answer offered, for the phone to save whole or (`preview`) to show as the file panel does: only what `sentFiles` names. */
-export function sentFile(root: string, answer: string, raw: string, preview = false): Preview | { name: string; size: number; data: string } {
+export function sentFile(root: string, answer: string, raw: string, preview: boolean | 'video' = false): Preview | VideoStream | { name: string; size: number; data: string } {
   const path = sentPath(raw);
   if (!path || !sentFiles(answer).includes(path)) throw new FileAccessError(404, '这轮回答没有发送这个文件');
-  return preview ? previewFile(root, path) : rawFile(root, path);
+  return preview ? previewFile(root, path, preview === 'video') : rawFile(root, path);
 }

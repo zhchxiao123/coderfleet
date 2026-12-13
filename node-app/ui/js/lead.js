@@ -41,6 +41,10 @@
   // The project 等你 / 在跑's drawer is narrowed to (`only`), and the single conversation the thread is narrowed to (`onlyConv`, 只看它).
   let only = '';
   let onlyConv = '';
+  // Lines older than the page's (看更早的, GET lead/earlier), for this visit: `items` oldest first, `earlier` how many are older
+  // still, `last` the page's lines as last drawn, so one that slides off the page's top as new ones come is kept here, not lost.
+  const noOlder = () => ({ items: [], earlier: 0, last: [] });
+  let older = noOlder();
 
   const view = () => CF.state.lead;
   // While 领航's state is not known (CF.state.lead null), why: the backend has no 领航 (`missing`), the last read failed
@@ -1715,6 +1719,34 @@
     });
   }
 
+  /** The page's lines with the earlier ones the user brought in on top. */
+  function threadItems(state) {
+    if (older.items.length) {
+      const now = new Set(state.items.map(item => item.id));
+      const have = new Set(older.items.map(item => item.id));
+      older.items.push(...older.last.filter(item => !now.has(item.id) && !have.has(item.id)));
+    }
+    older.last = state.items;
+    return older.items.length ? [...older.items, ...state.items] : state.items;
+  }
+
+  /** 看更早的记录: the page before the oldest line shown, put on top while what is on screen stays where it is. */
+  function loadEarlier(button) {
+    const first = (older.items[0] ?? view()?.items?.[0])?.id;
+    if (!first) return;
+    const backend = CF.state.backendId;
+    return CF.busy(button, async () => {
+      const result = await CF.api('GET', 'lead/earlier?before=' + encodeURIComponent(first));
+      if (backend !== CF.state.backendId || !parts.transcript.isConnected) return;
+      const { transcript } = parts;
+      const fromEnd = transcript.scrollHeight - transcript.scrollTop;
+      older.items = [...(result.items ?? []), ...older.items];
+      older.earlier = result.earlier ?? 0;
+      render(true);
+      transcript.scrollTop = transcript.scrollHeight - fromEnd;
+    });
+  }
+
   function render(force = false) {
     if (!host?.isConnected) return;
     const state = view();
@@ -1753,8 +1785,10 @@
     for (const [id, run] of runs) if (run.live) runs.delete(id);
     const activeConv = onlyConv ? ((state.watching ?? []).find(item => item.id === onlyConv) ?? CF.findConversation?.(onlyConv)) : null;
     if (onlyConv && !activeConv) onlyConv = '';
-    const filtered = filterItems(state.items, state);
+    const filtered = filterItems(threadItems(state), state);
+    const more = older.items.length ? older.earlier : (state.earlier ?? 0);
     inner.replaceChildren(
+      more ? h('div.lead-earlier', h('button.btn.ghost.small', { on: { click: event => loadEarlier(event.currentTarget) } }, '看更早的记录（还有 ' + more + ' 条）')) : null,
       activeConv ? h('div.lead-filter-banner', dot(activeConv.projectId), h('span', '正在只看「', h('b', activeConv.name), '」的来往'),
         h('button.btn.ghost.small', { on: { click: () => { onlyConv = ''; render(true); } } }, '恢复看全部')) : null,
       state.items.length ? null : h('div.lead-hello', h('span.glyph', CF.icon('lead', 22)), h('h2', '领航'),
@@ -1970,7 +2004,7 @@
       } } }, ...body);
       parts = { transcript, inner, notice, textarea, watch, updateSend, draft, autosize, mask, drawer: drawerNode, body };
       container.replaceChildren(h('div.chat-row', host));
-      shown = ''; shownRest = ''; drawerMode = ''; drawer = ''; onlyConv = '';
+      shown = ''; shownRest = ''; drawerMode = ''; drawer = ''; onlyConv = ''; older = noOlder();
       for (const stream of writing.values()) stream.stop();
       writing.clear(); idle = false;
       render(true);

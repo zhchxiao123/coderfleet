@@ -399,6 +399,7 @@
       const showing = view === 'file:' + item.path && item.projectId === chatProject;
       if (showing && item.view.node.parentNode !== body) body.append(item.view.node);
       item.view.node.hidden = !showing;
+      if (!showing || !open) item.view.node.querySelector('video')?.pause();
     }
     // Under the output (or in its place): why there is no shell to type into, and the way to one.
     const stopped = projectOf(shown) && projectOf(shown).state !== 'running';

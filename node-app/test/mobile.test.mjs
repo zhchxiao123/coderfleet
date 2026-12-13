@@ -37,7 +37,9 @@ test('a paired phone gets a chat-only token that can be revoked', { timeout: 120
     mkdirSync(join(env.project, 'out'));
     writeFileSync(join(env.project, 'out', 'report.txt'), 'done');
     writeFileSync(join(env.project, 'notes.txt'), 'private');
-    await env.as(phone, 'POST', 'conversations/' + conversation + '/turns', { prompt: 'file <!-- CF_SEND: ./out/report.txt --> not `<!-- CF_SEND: notes.txt -->`' });
+    writeFileSync(join(env.project, 'out', 'clip.mp4'), '0123456789');
+    writeFileSync(join(env.project, 'private.mp4'), 'private');
+    await env.as(phone, 'POST', 'conversations/' + conversation + '/turns', { prompt: 'file <!-- CF_SEND: ./out/report.txt --> <!-- CF_SEND: out/clip.mp4 --> not `<!-- CF_SEND: notes.txt -->`' });
     const sent = await until(async () => (await env.as(phone, 'GET', 'conversations/' + conversation + '/turns')).body.at(-1), turn => turn?.status === 'done' && turn.answer.includes('CF_SEND'), 'turn with a file');
     const file = (await env.as(phone, 'GET', 'turns/' + sent.id + '/files?path=' + encodeURIComponent('out/report.txt'))).body;
     assert.deepEqual([file.name, Buffer.from(file.data, 'base64').toString()], ['report.txt', 'done']);
@@ -49,6 +51,13 @@ test('a paired phone gets a chat-only token that can be revoked', { timeout: 120
     assert.equal((await env.as(phone, 'GET', 'turns/' + sent.id + '/files?preview=1&path=notes.txt')).status, 404);
     assert.equal((await env.as(phone, 'GET', 'turns/' + sent.id + '/files?path=')).status, 404);
     assert.equal((await env.as(phone, 'GET', 'projects/app/files/raw?path=notes.txt')).status, 403);
+    // Seeking is authorized again for each range. A video elsewhere in the project is still out of reach.
+    const stream = path => fetch('http://127.0.0.1:' + env.port + '/v1/turns/' + sent.id + '/files?preview=video&path=' + encodeURIComponent(path),
+      { headers: { Authorization: 'Bearer ' + phone, Range: 'bytes=4-6' } });
+    assert.equal((await stream('private.mp4')).status, 404);
+    const video = await stream('out/clip.mp4');
+    assert.equal(video.status, 206);
+    assert.equal(await video.text(), '456');
     // ...but not manage the computer.
     for (const [method, path] of [['GET', 'accounts'], ['GET', 'settings'], ['POST', 'projects/app/terminal'], ['GET', 'mobile'], ['POST', 'devices'], ['DELETE', 'projects/app'], ['POST', 'containers/stop']]) {
       assert.equal((await env.as(phone, method, path, {})).status, 403, method + ' ' + path);

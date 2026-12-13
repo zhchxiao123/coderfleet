@@ -3,6 +3,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'video_source.dart';
+
 Map<String, dynamic> _map(Object? value) => value is Map ? value.cast<String, dynamic>() : const {};
 List<Map<String, dynamic>> _maps(Object? value) => value is List ? value.whereType<Map>().map((item) => item.cast<String, dynamic>()).toList() : const [];
 String _text(Object? value) => value is String ? value : '';
@@ -311,10 +313,12 @@ class Turn {
 
 /// Project uploads: images get a preview, other files show as a chip.
 /// What the backend shows of a file before it is saved (files.ts previewFile): `text` (the first 512 KB, [truncated] when there is
-/// more), `image` (its bytes and type) or `binary` (only its name and size).
+/// more), `image` (its bytes and type), `video` (streamed on demand), or `binary` (only its name and size).
 class FilePreview {
-  const FilePreview({required this.kind, this.name = '', this.size = 0, this.content = '', this.truncated = false, this.mime = '', this.bytes});
-  factory FilePreview.fromJson(Map<String, dynamic> json) => FilePreview(
+  const FilePreview({required this.kind, this.name = '', this.size = 0, this.content = '', this.truncated = false, this.mime = '', this.bytes, this.video});
+  final VideoSource? video;
+  factory FilePreview.fromJson(Map<String, dynamic> json, {VideoSource? video}) => FilePreview(
+        video: video,
         kind: _text(json['kind']), name: _text(json['name']), size: json['size'] is int ? json['size'] as int : 0, content: _text(json['content']),
         truncated: json['truncated'] == true, mime: _text(json['mime']),
         bytes: json['data'] is String ? base64Decode(json['data'] as String) : null);
@@ -703,7 +707,7 @@ class LeadRule {
 /// 领航's state as GET lead and GET lead/changes return it.
 class LeadView {
   LeadView({
-    required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.rules = const [], this.waiting = 0, this.items = const [],
+    required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.rules = const [], this.waiting = 0, this.items = const [], this.earlier = 0,
     this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.run, this.liveRun, this.waitingList = const [],
     this.limits = const [], this.memories = const [], this.remembering = const [], this.mergeLimits = (files: 10, lines: 400),
     this.grantTypes = const {}, this.grantCells = const [], this.playbooks = const [], this.tools = const [], this.toolTiers = const {},
@@ -713,6 +717,7 @@ class LeadView {
         names: (json['names'] is List ? json['names'] as List : const []).whereType<String>().toList(), chosen: _text(json['chosen']),
         rules: _maps(json['rules']).map((item) => LeadRule(_text(item['text']), fixed: item['fixed'] == true)).toList(),
         waiting: json['waiting'] is int ? json['waiting'] as int : 0, items: _maps(json['items']).map(LeadItem.fromJson).toList(),
+        earlier: json['earlier'] is int ? json['earlier'] as int : 0,
         watching: _maps(json['watching']).map(LeadWatch.fromJson).toList(), rest: json['rest'] is int ? json['rest'] as int : 0,
         working: json['working'] is String ? json['working'] as String : null, draft: _text(json['draft']), step: _text(json['step']),
         run: json['run'] is String && (json['run'] as String).isNotEmpty ? json['run'] as String : null,
@@ -758,6 +763,8 @@ class LeadView {
   /// The followed conversations that wait, run or failed; `rest` counts the followed ones at rest.
   final List<LeadWatch> watching;
   final int rest;
+  /// How many older lines of the thread [items] leaves out: GET lead/earlier brings them (`BackendClient.leadEarlier`).
+  final int earlier;
   /// What it is looking at right now ('' for the user's words; null when idle), its answer as it is being written, and its current step.
   final String? working;
   final String draft, step;

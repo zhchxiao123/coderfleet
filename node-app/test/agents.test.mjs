@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fakeAcpAgent, fakeHermes, fakeOpencode, fakePiSdk } from './fakes.mjs';
+import { fakeAcpAgent, fakeAgy, fakeClaude, fakeHermes, fakeOpencode, fakePiSdk } from './fakes.mjs';
 import { environment, lastTurn, until } from './helpers.mjs';
+import { sentFiles } from '../dist/files.js';
+import { fileDeliveryHint } from '../dist/worker-kit.js';
 
 const settled = value => !['starting', 'running'].includes(value.status);
 
@@ -173,6 +175,7 @@ test('Pi conversations run in-process through the Pi SDK', { timeout: 120_000 },
     const session = result.sessionId;
     result = await turn(env, conversation, 'again');
     assert.equal(result.answer, 'echo:again:resumed=' + session);
+    assert.equal((await turn(env, conversation, 'offer report')).answer, '<!-- CF_SEND: report.html -->');
     result = await turn(env, conversation, 'fail');
     assert.equal(result.status, 'failed');
     assert.equal(result.error, 'no API key');
@@ -207,8 +210,43 @@ test('Hermes conversations use stream-json, or plain text on an older CLI', { ti
     assert.equal(result.status, 'done', result.error);
     assert.equal(result.answer, 'echo:hello\n');
     assert.equal(result.sessionId, 'hermes-session');
+
+    // In an account with its own system prompt Hermes must still see the rule, without overriding the account.
+    const home = join(env.root, 'home', '.hermes');
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, 'config.yaml'), 'agent:\n  system_prompt: existing rules\n');
+    result = await turn(env, plain, 'offer report');
+    assert.equal(result.prompt, 'offer report');
+    assert.equal(result.answer, '<!-- CF_SEND: report.html -->:resumed=hermes-session\n');
   } finally {
     delete process.env.FAKE_HERMES_PLAIN;
     await env.close();
   }
+});
+
+// The agents can only offer the example file if their native prompt received the marker.
+for (const [type, bins] of [
+  ['claude', { claude: fakeClaude }],
+  ['opencode', { opencode: fakeOpencode }],
+  ['hermes', { hermes: fakeHermes }],
+  ['antigravity', { agy: fakeAgy }],
+  ['kimi', { kimi: fakeAcpAgent }],
+  ['grok', { grok: fakeAcpAgent }],
+]) {
+  test(type + ' receives the file delivery instructions', async () => {
+    const env = await agentEnvironment(type, bins);
+    try {
+      const conversation = (await env.post('conversations', { projectId: 'app' })).body.id;
+      const result = await turn(env, conversation, 'offer report');
+      assert.equal(result.status, 'done', result.error);
+      assert.equal(result.prompt, 'offer report');
+      assert.equal(result.answer, '<!-- CF_SEND: report.html -->');
+    } finally { await env.close(); }
+  });
+}
+
+test('file delivery examples resolve inside the active worktree and stay out of read-only reviews', () => {
+  const cwd = '/workspace/.coderfleet-work/alpha/';
+  assert.deepEqual(sentFiles(fileDeliveryHint({ cwd })), ['.coderfleet-work/alpha/report.html']);
+  assert.equal(fileDeliveryHint({ cwd, read_only: true }), undefined);
 });

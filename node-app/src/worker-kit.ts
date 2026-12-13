@@ -3,7 +3,7 @@
 // so only Node built-ins and sibling files may be imported here.
 import { randomBytes } from 'node:crypto';
 import { readFileSync, realpathSync, renameSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, posix } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { takeToolResult } from './agent-tools.js';
 import { ControlMailbox, type Command } from './control.js';
@@ -15,6 +15,19 @@ export interface BaseSpec {
   /** A reviewer's turn: it reads, it does not change files. */
   read_only?: boolean;
   state_path: string; control_module: string; control_directory: string; control_token: string; permission_timeout: number;
+}
+
+/** The App resolves file cards from the project root, even when the turn runs in a worktree. */
+export function fileDeliveryHint(spec: Pick<BaseSpec, 'cwd' | 'read_only'>): string | undefined {
+  if (spec.read_only) return undefined;
+  const directory = spec.cwd.startsWith('/workspace/') ? spec.cwd.slice('/workspace/'.length) : '';
+  return 'CoderFleet file delivery: when the user asks you to send, share or provide a file for preview or download, or you create a requested deliverable '
+    + '(e.g. a report, image or HTML page), offer each file in your reply as soon as it is ready. '
+    + 'Use one marker per line outside code, with the actual path relative to /workspace. '
+    + 'Example for report.html in the current working directory:\n'
+    + '<!-- CF_SEND: ' + posix.join(directory, 'report.html') + ' -->\n'
+    + 'Verify the file exists first. Save generated files from /tmp in the working directory before offering them. '
+    + 'Use this marker instead of manual download instructions. Omit it for ordinary source edits unless requested.';
 }
 
 export type Json = Record<string, unknown>;

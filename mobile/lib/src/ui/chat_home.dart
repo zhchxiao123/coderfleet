@@ -15,7 +15,7 @@ class DraftComposer extends StatelessWidget {
       top: false,
       bottom: false,
       child: Padding(
-        padding: composerPadding(context),
+        padding: composerPadding(context, chat: true),
         child: ValueListenableBuilder<TextEditingValue>(
           valueListenable: input,
           builder: (_, value, _) => _ChatComposer(

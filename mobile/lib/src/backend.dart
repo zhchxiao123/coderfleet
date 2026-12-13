@@ -11,6 +11,7 @@ import 'package:http/io_client.dart';
 
 import 'models.dart';
 import 'ssh.dart';
+import 'video_source.dart';
 
 class BackendError implements Exception {
   BackendError(this.message, {this.status = 0});
@@ -291,6 +292,13 @@ class BackendClient {
       parseList(await _call('GET', 'projects/${Uri.encodeComponent(projectId)}/commands${account == null ? '' : '?account=${Uri.encodeQueryComponent(account)}'}'),
           (item) => SlashCommand(item['name'] as String? ?? '', item['description'] as String? ?? '', item['argumentHint'] as String? ?? ''));
 
+  // Only used to resolve a saved ID outside the paged list. This endpoint
+  // excludes archived conversations and works with chat-only credentials.
+  Future<Conversation?> findConversation(String id) async {
+    final list = parseList(await _call('GET', 'conversations'), Conversation.fromJson);
+    return list.where((item) => item.id == id).firstOrNull;
+  }
+
   /// Long poll of the conversation list: returns null when nothing changed within [wait].
   /// Only the [limit] most recent conversations come back; `total` counts all of them. (A search is GET search.)
   Future<({String etag, List<Conversation> conversations, int total, List<ScheduleFailure> scheduleFailures})?> conversationChanges(String since,
@@ -413,13 +421,24 @@ class BackendClient {
     return (name: uploadName(path), bytes: base64Decode(data['data'] as String? ?? ''));
   }
 
-  /// What the App's file panel shows of a file given with a message: text (the first 512 KB), an image, or that it is binary.
-  Future<FilePreview> uploadPreview(String? projectId, String path) async =>
-      FilePreview.fromJson(asMap(await _call('GET', '${_uploadOf(projectId, path)}?preview=1', timeout: const Duration(seconds: 120))));
+  Future<FilePreview> _preview(String route) async {
+    final data = asMap(await _call('GET', '$route=1', timeout: const Duration(seconds: 120)));
+    if (data['kind'] != 'video') return FilePreview.fromJson(data);
+    return FilePreview.fromJson(data, video: VideoSource((range) async {
+      final base = _base ?? await connect();
+      final request = http.Request('GET', Uri.parse('$base/v1/$route=video'))
+        ..followRedirects = false
+        ..headers.addAll(_headers);
+      if (range != null) request.headers['Range'] = range;
+      return _http.send(request);
+    }));
+  }
 
-  /// What the App's file panel shows of a file the answer of [turnId] offered.
-  Future<FilePreview> sentFilePreview(String turnId, String path) async => FilePreview.fromJson(
-      asMap(await _call('GET', 'turns/$turnId/files?preview=1&path=${Uri.encodeQueryComponent(path)}', timeout: const Duration(seconds: 120))));
+  Future<FilePreview> uploadPreview(String? projectId, String path) =>
+      _preview('${_uploadOf(projectId, path)}?preview');
+
+  Future<FilePreview> sentFilePreview(String turnId, String path) =>
+      _preview('turns/$turnId/files?path=${Uri.encodeQueryComponent(path)}&preview');
 
   /// A file the answer of [turnId] offered with a CF_SEND marker (up to 50 MB), to save on the phone.
   Future<({String name, Uint8List bytes})> sentFile(String turnId, String path) async {
@@ -452,6 +471,12 @@ class BackendClient {
     final data = asMap(await _call('GET', 'lead/changes?since=${Uri.encodeQueryComponent(since)}&wait=${wait.inMilliseconds}', timeout: wait + const Duration(seconds: 15)));
     if (data['unchanged'] == true) return null;
     return (etag: data['etag'] as String? ?? '', view: LeadView.fromJson(data));
+  }
+
+  /// Lines of 领航's thread older than [before] (the id of the oldest one the App has), a page of them, and how many are older still.
+  Future<({List<LeadItem> items, int earlier})> leadEarlier(String before) async {
+    final data = asMap(await _call('GET', 'lead/earlier?before=${Uri.encodeQueryComponent(before)}'));
+    return (items: parseList(data['items'], LeadItem.fromJson), earlier: data['earlier'] is int ? data['earlier'] as int : 0);
   }
 
   /// Says something to 领航 as the user, maybe with files uploaded to it (`upload(null, …)`).

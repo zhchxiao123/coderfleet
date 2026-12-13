@@ -3,6 +3,7 @@
 // flutter_markdown_plus builds on this library; one Material keeps one theme.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../clock.dart';
 
 class Palette extends ThemeExtension<Palette> {
@@ -43,6 +44,8 @@ ThemeData buildTheme(Brightness brightness, {String? fontFamily, List<String>? f
     extensions: [palette],
     colorScheme: base.colorScheme.copyWith(surface: palette.surface, primary: palette.ink, onPrimary: palette.inkText),
     appBarTheme: AppBarTheme(backgroundColor: palette.canvas, foregroundColor: palette.text, elevation: 0, scrolledUnderElevation: 0.5, centerTitle: false,
+        systemOverlayStyle: (brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+            .copyWith(statusBarColor: Colors.transparent),
         titleTextStyle: base.textTheme.titleMedium?.copyWith(fontSize: 17, fontWeight: FontWeight.w600, color: palette.text)),
     dividerTheme: DividerThemeData(color: palette.line, thickness: 0.5, space: 0.5),
     filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(backgroundColor: palette.ink, foregroundColor: palette.inkText,

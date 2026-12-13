@@ -124,6 +124,8 @@ class FakeBackend {
   /// While set, what answers GET lead/changes instead (something on the way failing, as a tunnel whose computer is offline).
   http.Response? leadDown;
   final leadItems = <Map<String, dynamic>>[];
+  /// Lines older than [leadItems], oldest first: GET lead/changes counts them (`earlier`), GET lead/earlier gives them 2 at a time.
+  final leadOlder = <Map<String, dynamic>>[];
   /// Conversations whose reminder was waved off (POST lead/dismiss).
   final dismissed = <String>[];
   String _id() => (++_ids).toRadixString(16).padLeft(12, '0');
@@ -286,6 +288,8 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         return _json({'supported': jobUnsupported.isEmpty, 'reason': jobUnsupported});
       case ('GET', ['projects', _, 'commands']):
         return _json(commands);
+      case ('GET', ['conversations']):
+        return _json(conversations.where((row) => row['archived'] != true).toList());
       case ('GET', ['conversations', 'changes']):
         _advance();
         final limit = int.tryParse(request.url.queryParameters['limit'] ?? '') ?? conversations.length, q = request.url.queryParameters['q'] ?? '';
@@ -460,7 +464,13 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         final open = leadItems.where((item) => item['type'] == 'ask' && item['resolved'] == null && item['dismissed'] != true).length;
         // Like the backend: 记住？ rows not settled yet, all of them; a settled one says how (`done`) in the thread.
         final remembering = leadItems.where((item) => item['type'] == 'remember' && item['done'] == null).toList();
-        return _json({'etag': etag, ...lead!, 'waiting': open, 'items': leadItems, 'remembering': remembering});
+        return _json({'etag': etag, ...lead!, 'waiting': open, 'items': leadItems, 'earlier': leadOlder.length, 'remembering': remembering});
+      case ('GET', ['lead', 'earlier']) when lead != null:
+        final before = request.url.queryParameters['before'];
+        final at = before == leadItems.firstOrNull?['id'] ? leadOlder.length : leadOlder.indexWhere((item) => item['id'] == before);
+        if (at < 0) return _json({'error': '这一条已经不在领航的记录里了'}, 409);
+        final from = at < 2 ? 0 : at - 2;
+        return _json({'items': leadOlder.sublist(from, at), 'earlier': from});
       case ('POST', ['lead', 'messages']) when lead != null:
         final files = (body['attachments'] as List? ?? const []).cast<String>();
         // Like the backend: only files uploaded to 领航 go with its messages.

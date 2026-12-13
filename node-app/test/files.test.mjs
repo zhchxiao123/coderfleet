@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { environment } from './helpers.mjs';
@@ -100,5 +100,50 @@ test('a file given with a message is read back by its upload name, whatever its 
     const notes = (await env.upload(null, 'notes.txt', Buffer.from('给领航的'))).body;
     const lead = (await env.get('lead/uploads/' + encodeURIComponent(notes.path.split('/').pop()) + '?preview=1')).body;
     assert.deepEqual([lead.kind, lead.content], ['text', '给领航的']);
+  } finally { await env.close(); }
+});
+
+test('video previews offer metadata and authenticated byte ranges for project files and both kinds of upload', async () => {
+  const env = await environment({ accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n` });
+  try {
+    const data = Buffer.from('0123456789');
+    const video = async (route, range, token = 'synthetic-node-test-token-0000000') =>
+      fetch('http://127.0.0.1:' + env.port + '/v1/' + route + (route.includes('?') ? '&' : '?') + 'preview=video', {
+        headers: { Authorization: 'Bearer ' + token, ...(range ? { Range: range } : {}) },
+      });
+    writeFileSync(join(env.project, 'clip.MP4'), data);
+    const project = 'projects/web/files/preview?path=clip.MP4';
+    assert.deepEqual((await env.get(project)).body, { kind: 'video', name: 'clip.MP4', size: 10, mime: 'video/mp4' });
+    const part = await video(project, 'bytes=2-5');
+    assert.equal(part.status, 206);
+    assert.equal(part.headers.get('content-type'), 'video/mp4');
+    assert.equal(part.headers.get('content-range'), 'bytes 2-5/10');
+    assert.equal(part.headers.get('content-length'), '4');
+    assert.equal(part.headers.get('accept-ranges'), 'bytes');
+    assert.equal(await part.text(), '2345');
+    assert.equal(await (await video(project, 'bytes=7-')).text(), '789');
+    assert.equal(await (await video(project, 'bytes=7-30')).text(), '789');
+    assert.equal(await (await video(project, 'bytes=-4')).text(), '6789');
+    assert.equal(await (await video(project)).text(), '0123456789');
+    for (const range of ['bytes=10-', 'bytes=4-2', 'bytes=-0', 'bytes=1-3,5-7']) {
+      const invalid = await video(project, range);
+      assert.equal(invalid.status, 416);
+      assert.equal(invalid.headers.get('content-range'), 'bytes */10');
+    }
+    for (const id of ['web', null]) {
+      const file = (await env.upload(id, '录屏.webm', data)).body.path.split('/').pop();
+      const path = (id ? 'projects/web' : 'lead') + '/uploads/' + encodeURIComponent(file);
+      assert.equal((await env.get(path + '?preview=1')).body.mime, 'video/webm');
+      assert.equal(await (await video(path, 'bytes=2-3')).text(), '23');
+      assert.equal((await video(path, undefined, 'wrong')).status, 401);
+    }
+    truncateSync(join(env.project, 'clip.MP4'), 60 * 1024 * 1024);
+    assert.equal((await env.get('projects/web/files/raw?path=clip.MP4')).status, 413);
+    assert.equal((await video(project, 'bytes=-2')).headers.get('content-range'), 'bytes 62914558-62914559/62914560');
+    writeFileSync(join(env.project, 'note.txt'), data);
+    assert.equal((await video('projects/web/files/preview?path=note.txt')).status, 415);
+    writeFileSync(join(env.root, 'secret.mp4'), data);
+    symlinkSync(join(env.root, 'secret.mp4'), join(env.project, 'outside.mp4'));
+    assert.equal((await video('projects/web/files/preview?path=outside.mp4')).status, 403);
   } finally { await env.close(); }
 });

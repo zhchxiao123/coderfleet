@@ -44,7 +44,15 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   final threadDrafts = <String, String>{};
   bool browsing = false;
   int openThreads = 0;
-  bool get _chatOpen => openThreads > 0;
+  bool get _chatOpen => openThreads > 0 || (!browsing && _active != null);
+  // The main chat occupies the root route. Only secondary tools push a route.
+  ChatScreen Function()? _active;
+  String? _activeId;
+  bool _fromHistory = false;
+  bool _restoring = false;
+  int _selection = 0;
+  final _searchText = TextEditingController();
+  final _positions = <String, double>{};
   ConversationFeed? feed;
 
   Future<void> _access(BackendClient client) async {
@@ -130,6 +138,14 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     feed = client == null ? null : (ConversationFeed(client, wait: widget.feedWait)..addListener(_openPending)..start());
     search = client == null ? null : Search(client);
     browsing = false;
+    _active = null;
+    _activeId = null;
+    _fromHistory = false;
+    _pendingOpen = null;
+    _selection++;
+    _restoring = client != null;
+    if (feed != null) unawaited(_restore(feed!, _selection));
+    _positions.clear();
     threadDrafts.clear();
     if (draft.text.isNotEmpty) draft.clear();
     if (client != null && !client.owner && client.profile.addresses.any((s) => s.startsWith('https://'))) unawaited(_access(client));
@@ -168,6 +184,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     WidgetsBinding.instance.removeObserver(this);
     _taps?.cancel();
     draft.dispose();
+    _searchText.dispose();
     _typing?.cancel();
     _watch?.stop();
     feed?.dispose();
@@ -183,19 +200,40 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
 
   void _endSearch() {
     _typing?.cancel();
+    _searchText.clear();
     search?.search('');
     if (searching && mounted) setState(() => searching = false);
   }
 
-  /// A tapped notification: back to the list, then into its conversation once the list has it.
+  /// An explicit notification always wins over a pending cold-start restore.
   void _openTapped(String conversationId) {
     if (!mounted) return;
     Navigator.of(context).popUntil((route) => route.isFirst);
+    _cancelRestore();
     // A 定时 that did not start has no conversation: its page says why.
     if (conversationId.startsWith(schedulePayload)) { _schedules(); return; }
-    // What notified is among the latest conversations, which a search may hide.
+    if (_active != null && _activeId == conversationId) return;
     _endSearch();
+    browsing = false;
     _pendingOpen = conversationId;
+    feed?.start();
+    _openPending();
+  }
+
+  void _cancelRestore() {
+    _pendingOpen = null;
+    _selection++;
+    _restoring = false;
+  }
+
+  Future<void> _restore(ConversationFeed current, int selection) async {
+    final id = await widget.state.lastChat(current.client.profile.id);
+    if (!mounted || selection != _selection) return;
+    if (id == null || id.isEmpty) {
+      setState(() => _restoring = false);
+      return;
+    }
+    _pendingOpen = id;
     _openPending();
   }
 
@@ -203,12 +241,35 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     final id = _pendingOpen, current = feed;
     if (id == null || current == null || !current.loaded || current.pending || !mounted) return;
     _pendingOpen = null;
-    final conversation = current.conversations.where((item) => item.id == id).firstOrNull;
-    if (conversation == null) {
-      showMessage(context, '这个对话已不存在，或不在当前后端上');
+    unawaited(_locate(current, id, _selection));
+  }
+
+  Future<void> _locate(ConversationFeed current, String id, int selection) async {
+    var match = current.conversations.where((item) => item.id == id).firstOrNull;
+    // The last thread (or a notification) can be outside the first 30 results.
+    if (match == null && current.hasMore) {
+      try {
+        match = await current.client.findConversation(id);
+      } on BackendError catch (error) {
+        if (!mounted || selection != _selection) return;
+        if (!_restoring) showMessage(context, error.message);
+        setState(() => _restoring = false);
+        if (_chatOpen) current.stop();
+        return;
+      }
+    }
+    if (!mounted || selection != _selection) return;
+    if (match == null) {
+      if (_restoring) {
+        widget.state.rememberChat(current.client.profile.id, null);
+      } else {
+        showMessage(context, '这个对话已不存在，或不在当前后端上');
+      }
+      setState(() => _restoring = false);
+      if (_chatOpen) current.stop();
       return;
     }
-    _open(conversation: conversation);
+    _open(conversation: match);
   }
 
   /// A search result: its conversation (as the list holds it, else as the hit tells it), at the matching turn when
@@ -235,15 +296,19 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   void _open({Conversation? conversation, Project? project, String? account, String? revealTurn, _DraftAction? action}) {
     final client = widget.state.client, current = feed;
     if (client == null || current == null) return;
-    feed?.stop();
-    openThreads++;
-    final fromList = browsing;
+    _cancelRestore();
+    final secondary = ModalRoute.of(context)?.isCurrent == false;
+    final fromList = browsing && !secondary;
     final useDraft = action != null;
     final initialText = useDraft ? draft.text : threadDrafts[conversation?.id] ?? '';
     if (useDraft) draft.clear();
     FocusScope.of(context).unfocus();
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatScreen(
-      client: client, feed: current, conversation: conversation,
+    void remember(String? id) {
+      if (mounted && feed == current) widget.state.rememberChat(client.profile.id, id);
+    }
+    final key = UniqueKey();
+    ChatScreen screen() => ChatScreen(
+      key: key, client: client, feed: current, conversation: conversation,
       projectId: project?.id ?? conversation!.projectId, account: account, revealTurn: revealTurn,
       initialText: initialText, attachOnOpen: action == _DraftAction.attach,
       onDraft: (id, text) {
@@ -258,12 +323,57 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
           draft.text = text;
         }
       },
-      drawer: fromList ? null : (active) => _drawer(current, active: active),
-      onCompose: fromList ? null : () => _select(Destination.compose),
-    ))).then((_) {
-      openThreads--;
-      if (mounted && !_chatOpen) feed?.start();
+      initialOffset: revealTurn == null ? _positions[conversation?.id] ?? 0 : 0,
+      onScroll: (id, offset) {
+        if (mounted && feed == current) _positions[id] = offset;
+      },
+      onCreated: (id) {
+        if (!secondary) _activeId = id;
+        remember(id);
+      },
+      onFork: secondary ? null : (created) => _open(conversation: created),
+      onRemoved: secondary ? null : () {
+        if (fromList) remember(null);
+        _select(fromList ? Destination.history : Destination.compose);
+      },
+      onHistory: fromList ? _showHistory : null,
+      drawer: secondary ? null : (active) => _drawer(current, active: active),
+      onCompose: secondary ? null : () => _select(Destination.compose),
+    );
+    current.stop();
+    remember(conversation?.id);
+    if (secondary) {
+      openThreads++;
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen())).then((_) {
+        openThreads--;
+        if (mounted && !_chatOpen) feed?.start();
+      });
+      return;
+    }
+    setState(() {
+      browsing = false;
+      _fromHistory = fromList;
+      _active = screen;
+      _activeId = conversation?.id;
     });
+  }
+
+  void _showHistory() {
+    _cancelRestore();
+    setState(() {
+      _active = null;
+      browsing = true;
+    });
+    feed?.start();
+  }
+
+  void _leaveHistory() {
+    _endSearch();
+    setState(() {
+      browsing = false;
+      _restoring = true;
+    });
+    unawaited(_restore(feed!, ++_selection));
   }
 
   /// 我知道了: the reminder leaves 等你处理 for the day's section, until something newer happens there.
@@ -287,6 +397,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       if (known != null) { _open(conversation: known); return; }
       // Not on the list's page yet (just opened): once the list has it.
       _pendingOpen = id;
+      feed?.start();
       unawaited(feed?.refresh());
     })));
   }
@@ -442,7 +553,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   Widget _drawer(ConversationFeed current, {String? active}) => WorkspaceDrawer(
     feed: current, active: active, select: _select,
     open: (item) {
-      Navigator.of(context).popUntil((route) => route.isFirst);
+      _endSearch();
       _open(conversation: item);
     },
   );
@@ -451,16 +562,24 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     final current = feed;
     if (current == null) return;
     FocusScope.of(context).unfocus();
+    _cancelRestore();
     switch (destination) {
       case Destination.history:
       case Destination.search:
       case Destination.compose:
         Navigator.of(context).popUntil((route) => route.isFirst);
         _endSearch();
-        setState(() {
-          browsing = destination != Destination.compose;
-          searching = destination == Destination.search;
-        });
+        searching = destination == Destination.search;
+        if (destination == Destination.compose) {
+          widget.state.rememberChat(current.client.profile.id, null);
+          setState(() {
+            _active = null;
+            browsing = false;
+          });
+          current.start();
+        } else {
+          _showHistory();
+        }
       case Destination.servers:
         _backends();
       case Destination.lead:
@@ -481,7 +600,9 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
           ),
         ))).then((_) {
           if (mounted && feed == current && current.client == widget.state.client) {
-            unawaited(current.refreshProjects().catchError((_) {}));
+            unawaited(current.refreshProjects().then((_) {
+              if (mounted && feed == current) setState(() {});
+            }).catchError((_) {}));
           }
         });
     }
@@ -491,16 +612,30 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   Widget build(BuildContext context) {
     final current = feed;
     if (current == null) return _list(context);
+    final active = _active;
+    if (active != null) {
+      return PopScope(
+        canPop: !_fromHistory,
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped && _fromHistory) _showHistory();
+        },
+        child: active(),
+      );
+    }
     if (browsing) {
       return PopScope(
         canPop: false,
         onPopInvokedWithResult: (popped, _) {
-          if (!popped) _select(Destination.compose);
+          if (!popped) _leaveHistory();
         },
         child: _list(context),
       );
     }
-    final p = context.palette;
+    if (_restoring) {
+      return ListenableBuilder(listenable: current, builder: (context, _) => Scaffold(
+        body: current.error != null ? _status(current) : const Center(child: CircularProgressIndicator.adaptive()),
+      ));
+    }
     final ios = iosGlass(context);
     return Scaffold(
       drawer: _drawer(current),
@@ -508,43 +643,37 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       onDrawerChanged: (open) { if (open) FocusManager.instance.primaryFocus?.unfocus(); },
       appBar: AppBar(
         leading: const SidebarButton(),
-        centerTitle: true,
+        titleSpacing: 0,
         backgroundColor: ios ? Colors.transparent : null,
         flexibleSpace: ios ? glassBar : null,
-        title: TextButton(onPressed: _backends, child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Flexible(child: Text(current.client.profile.name, maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600))),
-          const SizedBox(width: 5), const Icon(CupertinoIcons.chevron_down, size: 13),
-        ])),
-        actions: [IconButton(tooltip: '新对话', icon: const Icon(CupertinoIcons.square_pencil), onPressed: () => _newChat(action: _DraftAction.compose))],
+        title: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _backends,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('新对话'),
+            ListenableBuilder(listenable: current, builder: (context, _) {
+              final offline = current.loaded && current.error != null;
+              return Row(children: [
+                Flexible(child: Text(offline ? '正在重连' : current.client.profile.name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: offline ? context.palette.amber : context.palette.text2, fontWeight: FontWeight.w400))),
+                const SizedBox(width: 4),
+                Icon(CupertinoIcons.chevron_down, size: 11, color: context.palette.text2),
+              ]);
+            }),
+          ]),
+        ),
       ),
       body: ListenableBuilder(listenable: current, builder: (context, _) {
         if (current.unauthorized || !current.loaded) return _status(current);
         final ready = current.projects.any((project) => project.canChat);
         final setup = !ready && current.client.canManage;
-        final recent = current.conversations.take(2);
         return Column(children: [
           if (updateNotice(appVersion, current.updates, ios: ios) case final notice? when !current.closedNotices.contains(notice.key))
             _UpdateBar(notice: notice, onClose: () => current.closeNotice(notice.key)),
-          if (current.error != null) Text('连接中断，正在重连…', style: TextStyle(color: p.amber)),
-          Expanded(child: Column(children: [
-            Expanded(child: ChatWelcome(
-              title: '新对话',
-              detail: ready ? '选一个项目开始对话。' : setup ? '先配置账号和项目，就可以开始对话。' : '当前工作区没有可对话的项目。',
-            )),
-            if (recent.isNotEmpty && MediaQuery.viewInsetsOf(context).bottom == 0)
-              Flexible(child: ListView(shrinkWrap: true, padding: const EdgeInsets.only(bottom: 12), children: [
-                Padding(padding: const EdgeInsets.only(left: 16, right: 6), child: Row(children: [
-                  Text('继续对话', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: p.text3)),
-                  const Spacer(),
-                  TextButton(onPressed: () => _select(Destination.history), child: const Text('查看全部')),
-                ])),
-                for (final (index, item) in recent.indexed) ...[
-                  if (index != 0) Padding(padding: const EdgeInsets.only(left: 16), child: Divider(color: p.line)),
-                  _Row(conversation: item, project: _place(current.project(item.projectId), item), onTap: () => _open(conversation: item)),
-                ],
-              ])),
-          ])),
+          Expanded(child: ChatWelcome(
+            title: ready ? '想做点什么？' : '新对话',
+            detail: ready ? '可以先写需求，稍后再选项目。' : setup ? '先配置账号和项目，就可以开始对话。' : '当前工作区没有可对话的项目。',
+          )),
           DraftComposer(
             input: draft,
             choose: () => _newChat(action: _DraftAction.compose),
@@ -570,12 +699,12 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     final current = feed;
     return Scaffold(
       appBar: AppBar(
-        leading: BackButton(onPressed: () => _select(Destination.compose)),
+        leading: BackButton(onPressed: _leaveHistory),
         flexibleSpace: iosGlass(context) ? glassBar : null,
         backgroundColor: iosGlass(context) ? Colors.transparent : null,
         titleSpacing: 0,
         title: searching
-            ? TextField(autofocus: true, decoration: const InputDecoration(hintText: '搜索对话', border: InputBorder.none, filled: false), onChanged: _search)
+            ? TextField(controller: _searchText, autofocus: true, decoration: const InputDecoration(hintText: '搜索对话', border: InputBorder.none, filled: false), onChanged: _search)
             : GestureDetector(onTap: _backends, child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Flexible(child: Text(widget.state.current?.name ?? 'CoderFleet',overflow:TextOverflow.ellipsis)),
                 const SizedBox(width: 4),

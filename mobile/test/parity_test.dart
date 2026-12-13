@@ -40,6 +40,12 @@ void main() {
     await settle(tester, 3);
     expect(find.text('需求说明.pdf'), findsOneWidget);
     expect(find.text('PDF'), findsOneWidget);
+    // An uploaded file can already be opened and inspected before sending.
+    await tester.tap(find.text('需求说明.pdf'));
+    await settle(tester, 3);
+    expect(find.byTooltip('下载'), findsOneWidget);
+    await tester.pageBack();
+    await settle(tester, 3);
     await tester.tap(find.byTooltip('发送'));
     await settle(tester, 3);
     final upload = backend.requests.firstWhere((item) => item['path'] == 'projects/coderfleet/uploads');

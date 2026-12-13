@@ -4,9 +4,12 @@
 // tool_use/tool_result/result) it reports text and tool calls; an older CLI
 // without that flag falls back to plain text and the "Session: <id>" line.
 import { execFile, spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Command } from './control.js';
-import { attachments, emit, errorMessage, object, openMailbox, pumpCommands, runMain, str, system, withPaths, writeState, type BaseSpec, type Json } from './worker-kit.js';
+import { attachments, fileDeliveryHint, emit, errorMessage, object, openMailbox, pumpCommands, runMain, str, system, withPaths, writeState, type BaseSpec, type Json } from './worker-kit.js';
 
 const HERMES = process.env.CODERFLEET_HERMES_BIN || 'hermes';
 
@@ -24,11 +27,22 @@ export async function runHermes(spec: BaseSpec): Promise<number> {
   const mailbox = openMailbox(spec);
   writeState(spec);
   const structured = await supportsStreamJson();
+  const hint = fileDeliveryHint(spec);
+  const env = { ...process.env };
+  let query = withPaths(spec.prompt, attachments(spec.cwd, spec.images));
+  if (hint) {
+    // Hermes' ephemeral prompt takes precedence over agent.system_prompt in config.yaml.
+    // When that file may supply the account's prompt, leave it in control and annotate only this query.
+    const previous = env.HERMES_EPHEMERAL_SYSTEM_PROMPT;
+    if (previous) env.HERMES_EPHEMERAL_SYSTEM_PROMPT = previous + '\n\n' + hint;
+    else if (existsSync(join(env.HERMES_HOME || join(homedir(), '.hermes'), 'config.yaml'))) query += '\n\n' + hint;
+    else env.HERMES_EPHEMERAL_SYSTEM_PROMPT = hint;
+  }
   // Auto mode matches the Python command line: --yolo skips Hermes' approvals.
-  const args = [...(spec.session_id ? ['--resume', spec.session_id] : []), 'chat', '-q', withPaths(spec.prompt, attachments(spec.cwd, spec.images)),
+  const args = [...(spec.session_id ? ['--resume', spec.session_id] : []), 'chat', '-q', query,
     ...(spec.auto ? ['--yolo'] : []), ...(structured ? ['--format', 'stream-json'] : [])];
   let interrupted = false;
-  const child = spawn(HERMES, args, { cwd: spec.cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(HERMES, args, { cwd: spec.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
   const stop = (): void => {
     if (interrupted) return;
     interrupted = true;

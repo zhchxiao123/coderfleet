@@ -11,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 import '../backend.dart';
 import '../models.dart';
 import 'theme.dart';
+import 'video_view.dart';
 
 /// Saves a file where the user chooses; false when they cancelled. Tests replace it.
 Future<bool> Function(String name, Uint8List bytes) saveSentFile =
@@ -197,6 +198,7 @@ class _FileViewState extends State<FileView> {
             return GestureDetector(onTap: () => openImage(context, file.bytes!, name: widget.name),
                 child: Center(child: Padding(padding: const EdgeInsets.all(16), child: Image.memory(file.bytes!))));
           }
+          if (file.video != null) return VideoView(source: file.video!);
           if (file.kind != 'text') {
             return Center(child: Padding(padding: const EdgeInsets.all(24),
                 child: Text('这个文件不能在手机上预览，可以下载后用别的 App 打开。', textAlign: TextAlign.center, style: note)));

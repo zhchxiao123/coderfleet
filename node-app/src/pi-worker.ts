@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Command } from './control.js';
-import { attachments, emit, errorMessage, list, object, openMailbox, pumpCommands, runMain, str, system, withPaths, writeState, type BaseSpec, type Json } from './worker-kit.js';
+import { attachments, fileDeliveryHint, emit, errorMessage, list, object, openMailbox, pumpCommands, runMain, str, system, withPaths, writeState, type BaseSpec, type Json } from './worker-kit.js';
 
 const PACKAGE = '@earendil-works/pi-coding-agent';
 
@@ -19,6 +19,10 @@ interface PiSession {
   dispose(): void;
 }
 interface PiSdk {
+  getAgentDir(): string;
+  DefaultResourceLoader: new (options: {
+    cwd: string; agentDir: string; appendSystemPromptOverride: (base: string[]) => string[];
+  }) => { reload(): Promise<void> };
   createAgentSession(options: Json): Promise<{ session: PiSession }>;
   SessionManager: {
     create(cwd: string): unknown;
@@ -64,7 +68,13 @@ export async function runPi(spec: BaseSpec): Promise<number> {
       if (!saved) throw new Error('Pi cannot find the saved session ' + spec.session_id);
       manager = sdk.SessionManager.open(saved.path);
     } else manager = sdk.SessionManager.create(spec.cwd);
-    const created = await sdk.createAgentSession({ cwd: spec.cwd, sessionManager: manager });
+    // Preserve the account's and project's APPEND_SYSTEM.md when adding the App's rule.
+    const hint = fileDeliveryHint(spec);
+    const resourceLoader = hint ? new sdk.DefaultResourceLoader({
+      cwd: spec.cwd, agentDir: sdk.getAgentDir(), appendSystemPromptOverride: base => [...base, hint],
+    }) : undefined;
+    await resourceLoader?.reload();
+    const created = await sdk.createAgentSession({ cwd: spec.cwd, sessionManager: manager, resourceLoader });
     const agent = created.session;
     session = agent;
     system(spec, 'coderfleet_backend', { execution_backend: 'sdk' });

@@ -81,6 +81,23 @@ Finder settled(String who, [String? answer]) => find.byElementPredicate((element
     }, description: 'a settled card: $who ${answer ?? ''}');
 
 void main() {
+  testWidgets('看更早的记录 brings in the lines before the page, a page at a time, until none are left', (tester) async {
+    final (backend, _) = await openLead(tester, prepare: (backend, _) => backend.leadOlder.addAll([
+          for (var index = 0; index < 3; index++) {'id': 'old$index', 'at': '2026-01-01T00:00:0${index}Z', 'type': 'lead', 'text': '很早以前的第 $index 条'},
+        ]));
+    expect(find.text('很早以前的第 2 条'), findsNothing);
+    await tester.tap(find.text('看更早的记录（还有 3 条）'));
+    await settle(tester);
+    expect(find.text('很早以前的第 2 条'), findsOneWidget);
+    expect(find.text('很早以前的第 0 条'), findsNothing);
+    await tester.tap(find.text('看更早的记录（还有 1 条）'));
+    await settle(tester);
+    expect(find.text('很早以前的第 0 条'), findsOneWidget);
+    expect(find.textContaining('看更早的记录'), findsNothing);
+    expect(backend.requests.where((item) => item['path'] == 'lead/earlier').length, 2);
+    await teardown(tester);
+  });
+
   testWidgets('the page is the thread with 领航; 等你 and 在跑 in the bar open what is followed in a sheet', (tester) async {
     await openLead(tester);
     // Under its name only 已停 would be said; how many it follows is not.

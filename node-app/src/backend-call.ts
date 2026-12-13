@@ -40,3 +40,12 @@ export function apiPathAllowed(method: string, path: string): boolean {
   return /^\/v1\/[\w./%-]*$/.test(route) && !route.includes('..')
     && /^[\w./?=&%+*~!'()-]*$/.test(query) && !/(^|[/=&?])\.\.([/&]|$)/.test(query);
 }
+
+/** A video element may request only the streaming form of a file the UI could preview. */
+export function videoPath(preview: string): string | undefined {
+  const path = '/v1/' + preview;
+  if (!apiPathAllowed('GET', path)) return undefined;
+  if (/^projects\/[\w.-]+\/files\/preview\?path=[^&]+$/.test(preview)) return path + '&preview=video';
+  if (/^(?:lead|projects\/[\w.-]+)\/uploads\/[a-f0-9]{16}[-.][\w.%-]*\?preview=1$/.test(preview)) return path.slice(0, -1) + 'video';
+  return undefined;
+}

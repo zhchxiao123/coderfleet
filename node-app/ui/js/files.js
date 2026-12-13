@@ -36,11 +36,21 @@
 
   /**
    * Draws a file into `body` as the file views show it: an image (in the image viewer), text, Markdown drawn, or HTML as its
-   * source with a switch to see it drawn safely (htmlFrame); a binary file only named. `load()` answers the backend's preview.
+   * source with a switch to see it drawn safely (htmlFrame); a player for videos, or just the name of another binary file.
    */
-  function fill(body, name, load) {
+  function fill(body, name, preview) {
+    const id = CF.state.backendId;
     body.replaceChildren(h('div.empty-note', '正在读取…'));
-    load().then(result => {
+    CF.get(preview).then(result => {
+      if (result.kind === 'video') {
+        const src = 'cf-video://preview/?' + new URLSearchParams({ id, preview });
+        const player = h('video.file-video', { controls: true, playsInline: true, preload: 'metadata', 'aria-label': name,
+          on: { error: () => body.replaceChildren(h('div.empty-note', '视频无法播放，请检查连接或下载后用其他播放器打开。')) } });
+        player.setAttribute('controlslist', 'nodownload');
+        body.replaceChildren(player);
+        player.src = src;
+        return;
+      }
       if (result.kind === 'image') {
         const url = 'data:' + result.mime + ';base64,' + result.data;
         body.replaceChildren(h('button.tool-image.file-image', { title: '查看大图', on: { click: () => CF.viewImage(url, { title: name, name }) } }, h('img.preview-full', { src: url, alt: '' })));
@@ -74,19 +84,19 @@
   };
 
   /** A file in a sheet over the page. `read()` answers the whole file to save; `path` (a project file) adds 复制路径. */
-  function show({ name, subtitle, load, read, path }) {
+  function show({ name, subtitle, preview, read, path }) {
     const body = h('div.file-preview');
     const sheet = CF.sheet({ title: name, subtitle, wide: true }, () => body);
     const saveButton = h('button.btn', { on: { click: () => CF.busy(saveButton, async () => saveFile(await read())) } }, CF.icon('download', 13), '下载');
     const copyButton = path ? h('button.btn', { on: { click: () => copyPath(path) } }, '复制路径') : null;
     sheet.foot(copyButton, saveButton);
-    fill(body, name, load);
+    fill(body, name, preview);
     return sheet;
   }
 
   function preview(projectId, entry) {
     return show({ name: entry.name, subtitle: entry.path + (entry.size != null ? ' · ' + size(entry.size) : ''), path: entry.path,
-      load: () => CF.get(query(projectId, '/preview', entry.path)), read: () => CF.get(query(projectId, '/raw', entry.path)) });
+      preview: query(projectId, '/preview', entry.path), read: () => CF.get(query(projectId, '/raw', entry.path)) });
   }
 
   /** A file given with a message (to a conversation, or to 领航 when `projectId` is null). */
@@ -94,7 +104,7 @@
     const route = CF.uploadRoute(projectId, path);
     const known = CF.uploadSize(path);
     return show({ name: CF.uploadName(path), subtitle: '随消息发送的附件' + (known != null ? ' · ' + size(known) : ''),
-      load: () => CF.get(route + '?preview=1'), read: () => CF.get(route) });
+      preview: route + '?preview=1', read: () => CF.get(route) });
   }
 
   const extensionOf = name => /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase() || '';
@@ -192,7 +202,7 @@
         h('button.icon-btn', { type: 'button', title: '复制路径', 'aria-label': '复制路径', on: { click: () => copyPath(path) } }, CF.icon('copy', 14)),
         saveButton, treeButton),
       h('div.pane-file-body', body, slot));
-    fill(body, name, () => CF.get(query(projectId, '/preview', path)));
+    fill(body, name, query(projectId, '/preview', path));
     return { node, slot, name, treeButton };
   }
 

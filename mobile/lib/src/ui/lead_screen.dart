@@ -775,7 +775,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       if (lead.missing) return _centered(palette, '这个后端还没有领航', '把电脑上的 CoderFleet 升级到和 App 一样的版本就有了。');
       return Center(child: lead.error == null ? const CircularProgressIndicator.adaptive() : Text('${lead.error}。会自己再试。', style: TextStyle(color: palette.text3)));
     }
-    final shown = view.items;
+    final shown = lead.thread;
     // What was part way through on a card no longer waiting goes with it (the controller itself is left to the sheet that may still show it).
     final waiting = {for (final item in view.items) if (item.open) item.id};
     _picks.removeWhere((id, _) => !waiting.contains(id));
@@ -798,6 +798,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                 : '领航在看${view.working!.isEmpty ? '' : '「${view.working}」'}…';
     // Newest at the bottom: the list runs upwards from its end.
     final rows = <Widget>[
+      if (lead.earlier > 0) _earlierButton(palette),
       if (view.items.isEmpty) _hello(palette, view),
       // Waiting cards are available from 等你 in the app bar.
       // A card still waiting is a line here where it came up (its card opens from that line, or from 等你), so the last line
@@ -822,6 +823,14 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       _composer(palette, view, room: box.maxHeight),
     ]));
   }
+
+  /// 看更早的记录: the thread shows its latest lines; this brings in the page before the oldest one shown.
+  Widget _earlierButton(Palette palette) => Center(key: const ValueKey('earlier'), child: TextButton(
+        onPressed: lead.loadingEarlier ? null : () async {
+          try { await lead.loadEarlier(); } on BackendError catch (error) { if (mounted) showMessage(context, error.message); }
+        },
+        child: Text(lead.loadingEarlier ? '正在读更早的…' : '看更早的记录（还有 ${lead.earlier} 条）', style: TextStyle(color: palette.text2, fontSize: 13)),
+      ));
 
   Widget _centered(Palette palette, String title, String text) => Center(child: Padding(padding: const EdgeInsets.all(32), child: Column(mainAxisSize: MainAxisSize.min, children: [
         Icon(Icons.explore_outlined, size: 36, color: palette.text3),

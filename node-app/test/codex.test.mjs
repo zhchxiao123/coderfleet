@@ -222,3 +222,27 @@ test('a message as Codex sends it with questions reads as questions, not as text
   assert.deepEqual(translate({ task_id: 't' }, recorded.method, recorded.params, 'other-turn'), {});
 });
 
+
+test('Codex offers files during a turn, on both a new and a resumed thread', { timeout: 60_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-web': 'running' }, bins: { codex: fakeCodex },
+  });
+  try {
+    writeFileSync(join(env.project, 'report.html'), '<p>Done</p>');
+    const conversation = (await env.post('conversations', { projectId: 'web' })).body.id;
+    const path = 'conversations/' + conversation + '/turns';
+    for (const prefix of ['', 'resumed:thread-1\n']) {
+      await env.post(path, { prompt: 'sendfile' });
+      const turn = await until(() => lastTurn(env, conversation), t => t.answer || t.error, 'file offer');
+      assert.equal(turn.status, 'running', turn.error);
+      assert.equal(turn.prompt, 'sendfile');
+      assert.equal(turn.answer, prefix + '<!-- CF_SEND: report.html -->');
+      const url = 'turns/' + turn.id + '/files?path=report.html';
+      assert.equal((await env.get(url + '&preview=1')).body.content, '<p>Done</p>');
+      assert.equal(Buffer.from((await env.get(url)).body.data, 'base64').toString(), '<p>Done</p>');
+      assert.equal((await env.post(path, { prompt: 'continue' })).body.delivered, 'message');
+      await until(() => lastTurn(env, conversation), t => t.status === 'done', 'turn finished');
+    }
+  } finally { await env.close(); }
+});
