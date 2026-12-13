@@ -70,7 +70,7 @@ if (lead) {
   model = await systemModel((prompt, results, body) => {
     const names = body.tools.map(tool => tool.name);
     const event = prompt.split('## 现在要你处理的事\n')[1] ?? '';
-    return names.includes('approve') ? (results ? [['approve', { reason: '只是跑检查，没有删除也没有推送' }]] : [['run_command', { command: 'git status --short | head -5; ls' }]])
+    return names.includes('approve') ? [['approve', { rule: 'r1', reason: '只读目录列表' }]]
       : names.includes('accept_job') ? [['ask_user', { question: '做完了，复审也过了，要不要收下并合并？', lean: '改动不大，我看可以收下；合并是大事，这次先问你。' }]]
       : names.includes('answer_card') && /按你说的办/.test(prompt.split('## 用户刚对你说\n')[1] ?? '') ? (results ? '回了，它接着做了。' : [['answer_card', { card: /卡片 (\w+)，还没回/.exec(prompt)?.[1] ?? '', answer: '先只测启动成功这一条，缺配置的行为不动。' }]])
       : names.includes('start_work') ? (() => {
@@ -144,7 +144,7 @@ if (lead) {
   await env.post('conversations/' + conversation + '/turns', { prompt: 'tool' });
   await until(() => env.get('lead'), value => value.body.items.length >= 3 && value.body.working === null, 'lead demo');
   await env.post('lead/messages', { text: '现在都在忙什么' });
-  await until(() => env.get('lead'), value => value.body.items.some(item => item.type === 'lead' || item.type === 'note') && value.body.working === null, 'lead answer');
+  await until(() => env.get('lead'), value => value.body.items.some(item => item.type === 'lead') && value.body.working === null, 'lead answer');
 }
 
 const token = 'synthetic-node-test-token-0000000';

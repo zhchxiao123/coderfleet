@@ -21,6 +21,7 @@ import '../backend.dart';
 import '../models.dart';
 import '../state.dart';
 import 'attachments.dart';
+import 'lead_board.dart';
 import 'file_view.dart';
 import 'chat_screen.dart';
 import 'streaming_answer.dart';
@@ -152,6 +153,8 @@ class LeadScreen extends StatefulWidget {
 
 class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   late final LeadFeed lead = LeadFeed(widget.client, wait: widget.wait)..start();
+  String _channel = '', _tab = '对话';
+  final _drafts = <String, String>{};
   final input = TextEditingController();
   final scroller = ScrollController();
   /// 领航's uploads: it belongs to no project, so its files live with it on the backend.
@@ -300,7 +303,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     final words = input.text.trim(), files = attachments.paths;
     if ((words.isEmpty && files.isEmpty) || sending || attachments.uploading) return;
     setState(() => sending = true);
-    final sent = await act(() => widget.client.leadSay(words, attachments: files));
+    final sent = await act(() => widget.client.leadSay(words, attachments: files, channel: _channel));
     if (!mounted) return;
     setState(() => sending = false);
     if (sent) {
@@ -743,7 +746,22 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
             ],
           ],
         ),
-        body: _body(palette, view),
+        body: view?.board == null ? _body(palette, view) : LeadBoardPanel(
+          feed: lead, channel: _channel, tab: _tab, open: openConversation,
+          onTab: (tab) => setState(() => _tab = tab),
+          onChannel: (id) {
+            if (!attachments.isEmpty || sending || _replyTo.isNotEmpty || _amendTo.isNotEmpty) {
+              showMessage(context, '请先处理输入框里的附件或回复');
+              return;
+            }
+            setState(() {
+              _drafts[_channel] = input.text;
+              _channel = id;
+              input.text = _drafts[id] ?? '';
+            });
+          },
+          chat: () => _body(palette, view),
+        ),
       );
     });
   }
@@ -775,7 +793,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       if (lead.missing) return _centered(palette, '这个后端还没有领航', '把电脑上的 CoderFleet 升级到和 App 一样的版本就有了。');
       return Center(child: lead.error == null ? const CircularProgressIndicator.adaptive() : Text('${lead.error}。会自己再试。', style: TextStyle(color: palette.text3)));
     }
-    final shown = lead.thread;
+    final shown = view.board?.filter(lead.thread, _channel) ?? lead.thread;
+    final liveHere = _channel.isEmpty || _channel == view.activeChannel;
     // What was part way through on a card no longer waiting goes with it (the controller itself is left to the sheet that may still show it).
     final waiting = {for (final item in view.items) if (item.open) item.id};
     _picks.removeWhere((id, _) => !waiting.contains(id));
@@ -799,13 +818,13 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     // Newest at the bottom: the list runs upwards from its end.
     final rows = <Widget>[
       if (lead.earlier > 0) _earlierButton(palette),
-      if (view.items.isEmpty) _hello(palette, view),
+      if (shown.isEmpty) _hello(palette, view),
       // Waiting cards are available from 等你 in the app bar.
       // A card still waiting is a line here where it came up (its card opens from that line, or from 等你), so the last line
       // about a conversation is how it stands now.
       // Its answer as it is being written ends the thread, with the conversations this run opened already under it (as they will be once it is kept).
-      ..._thread(shown, draft: view.draft, liveRun: view.liveRun),
-      if (status != null) _Working(key: const ValueKey('working'), text: status),
+      ..._thread(shown, draft: liveHere ? view.draft : '', liveRun: view.liveRun),
+      if (liveHere && status != null) _Working(key: const ValueKey('working'), text: status),
     ].reversed.toList();
     final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
     // The ledger gives its room to the thread and the box whenever the box is in use: the keyboard up, a card being

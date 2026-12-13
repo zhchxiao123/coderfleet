@@ -66,12 +66,13 @@ class ModelOption {
 }
 
 class Conversation {
-  Conversation({required this.id, required this.projectId, required this.name, required this.status, required this.attention, required this.updatedAt, required this.turns, this.preview = '', this.account, this.reminder = '', this.turn, this.says = '', this.schedule = '', this.job = ''});
+  Conversation({required this.id, required this.projectId, required this.name, required this.status, required this.attention, required this.updatedAt, required this.turns, this.preview = '', this.account, this.reminder = '', this.turn, this.says = '', this.schedule = '', this.job = '', this.taskTitle = ''});
   factory Conversation.fromJson(Map<String, dynamic> json) => Conversation(
         id: _text(json['id']), projectId: _text(json['projectId']), name: _text(json['name']), status: _text(json['status']),
         attention: json['attention'] == true, updatedAt: DateTime.tryParse(_text(json['updatedAt'])) ?? DateTime.fromMillisecondsSinceEpoch(0),
         turns: json['turns'] is int ? json['turns'] as int : 0, preview: _text(json['preview']), account: json['account'] as String?, reminder: _text(json['reminder']),
-        turn: json['turn'] is String ? json['turn'] as String : null, says: _text(json['says']), schedule: _text(json['schedule']), job: _text(json['job']));
+        turn: json['turn'] is String ? json['turn'] as String : null, says: _text(json['says']), schedule: _text(json['schedule']), job: _text(json['job']), taskTitle: _text(json['taskTitle']));
+  final String taskTitle;
   /// 在独立分支上做: the state of this conversation's job ('' when it has none; `accepted` / `discarded` once closed).
   final String job;
   /// A job is open: its messages go to it, so starting another is not offered (as on the desktop).
@@ -575,7 +576,7 @@ class LeadMemory {
 /// kind `playbook`: 存成打法？, a playbook it offers to keep) or `tool` (an outside tool it called, [tool]).
 class LeadItem {
   LeadItem({
-    required this.id, required this.type, this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
+    required this.id, required this.type, this.channel = '', this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false,
     this.kind = '', this.title = '', this.rule = '', this.quote, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
     this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.archived = false, this.at, this.run = '', this.reminder = '',
@@ -583,7 +584,7 @@ class LeadItem {
     this.basis = const [], this.project = '', this.from = '', this.fromText = '', this.done = '', this.memory = '', this.act = '', this.grant, this.playbook, this.source = '', this.play, this.tool,
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
-        id: _text(json['id']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
+        id: _text(json['id']), channel: _text(json['channel']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
         conversation: _text(json['conversation']), projectId: _text(json['projectId']), action: _text(json['action']), asked: _text(json['asked']),
         said: _text(json['said']), reason: _text(json['reason']),
         evidence: _maps(json['evidence']).map((item) => LeadEvidence(_text(item['command']), _text(item['output']))).toList(),
@@ -602,7 +603,7 @@ class LeadItem {
         play: json['play'] is Map && _text(_map(json['play'])['id']).isNotEmpty ? (id: _text(_map(json['play'])['id']), name: _text(_map(json['play'])['name']),
             version: _map(json['play'])['version'] is int ? _map(json['play'])['version'] as int : 1, step: _map(json['play'])['step'] is int ? _map(json['play'])['step'] as int : 1) : null,
         tool: json['type'] == 'tool' ? LeadToolCall.made(json) : json['tool'] is Map ? LeadToolCall.asked(_map(json['tool'])) : null);
-  final String id, type, text, conversationId, conversation, projectId;
+  final String id, channel, type, text, conversationId, conversation, projectId;
   /// The run of 领航 that wrote it ('' for a line written outside one): a reply and the conversations it opened in the same run go together.
   final String run;
   /// `did`: approve / answer / reply / accept / stop / start, and whether it can still be taken back (`undo` = 'stop').
@@ -704,15 +705,65 @@ class LeadRule {
   final bool fixed;
 }
 
+class LeadChannel {
+  LeadChannel.fromJson(Map<String, dynamic> data)
+      : id = _text(data['id']), name = _text(data['name']), purpose = _text(data['purpose']),
+        projects = _strings(data['projects']), preferred = _text(data['defaultProject']), automatic = data['automatic'] == true;
+  final String id, name, purpose, preferred;
+  final bool automatic;
+  final List<String> projects;
+}
+
+class TaskWorker {
+  TaskWorker.fromJson(Map<String, dynamic> data)
+      : id = _text(data['id']), name = _text(data['name']), project = _text(data['project']),
+        state = _text(data['state']), question = _text(data['question']), result = _text(data['result']),
+        files = _strings(data['files']), fileTurns = _map(data['fileTurns']);
+  final String id, name, project, state, question, result;
+  final List<String> files;
+  final Map<String, dynamic> fileTurns;
+}
+
+class LeadTask {
+  LeadTask.fromJson(Map<String, dynamic> data)
+      : id = _text(data['id']), title = _text(data['title']), channel = _text(data['channel']), goal = _text(data['goal']),
+        status = _text(data['status']), project = _text(data['project']), summary = _text(data['summary']),
+        workers = _maps(data['workers']).map(TaskWorker.fromJson).toList(),
+        history = _maps(data['history']).map((e) => _text(e['text'])).toList(),
+        pinned = data['pinned'] == true, arranging = data['arranging'] == true;
+  final String id, title, channel, goal, status, project, summary;
+  final List<TaskWorker> workers;
+  final List<String> history;
+  final bool pinned, arranging;
+  bool get active => status == 'run' || status == 'wait';
+  String get group => status == 'done' ? '历史' : status == 'later' ? '稍后' : '当前';
+}
+
+class LeadBoard {
+  LeadBoard.fromJson(Map<String, dynamic> data)
+      : tasks = _maps(data['tasks']).map(LeadTask.fromJson).toList(),
+        channels = _maps(data['channels']).map(LeadChannel.fromJson).toList();
+  final List<LeadTask> tasks;
+  final List<LeadChannel> channels;
+  LeadChannel? channel(String id) => channels.where((c) => c.id == id).firstOrNull;
+  List<String> get projects => channels.where((c) => c.automatic).map((c) => c.name).toList();
+  List<LeadItem> filter(List<LeadItem> items, String scope) {
+    if (scope.isEmpty) return items;
+    final ids = tasks.where((t) => t.channel == scope).expand((t) => t.workers.map((w) => w.id)).toSet();
+    return items.where((i) => i.channel.isNotEmpty ? i.channel == scope : 'project:${i.projectId}' == scope || ids.contains(i.conversationId)).toList();
+  }
+}
+
 /// 领航's state as GET lead and GET lead/changes return it.
 class LeadView {
   LeadView({
-    required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.rules = const [], this.waiting = 0, this.items = const [], this.earlier = 0,
+    this.board, this.manual = const [], this.activeChannel = '', required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.rules = const [], this.waiting = 0, this.items = const [], this.earlier = 0,
     this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.run, this.liveRun, this.waitingList = const [],
     this.limits = const [], this.memories = const [], this.remembering = const [], this.mergeLimits = (files: 10, lines: 400),
     this.grantTypes = const {}, this.grantCells = const [], this.playbooks = const [], this.tools = const [], this.toolTiers = const {},
   });
   factory LeadView.fromJson(Map<String, dynamic> json) => LeadView(
+        manual: _strings(json['manual']), board: json['board'] is Map ? LeadBoard.fromJson(_map(json['board'])) : null, activeChannel: _text(json['activeChannel']),
         configured: json['configured'] == true, enabled: json['enabled'] == true, model: _text(json['model']), problem: _text(json['problem']),
         names: (json['names'] is List ? json['names'] as List : const []).whereType<String>().toList(), chosen: _text(json['chosen']),
         rules: _maps(json['rules']).map((item) => LeadRule(_text(item['text']), fixed: item['fixed'] == true)).toList(),
@@ -733,6 +784,9 @@ class LeadView {
         tools: _maps(json['tools']).map(LeadToolServer.fromJson).where((item) => item.id.isNotEmpty).toList(),
         toolTiers: {for (final entry in _map(json['toolTiers']).entries) if (entry.value is String) entry.key: entry.value as String});
   /// `configured`: 领航's model can be called; `problem` says why not.
+  final LeadBoard? board;
+  final List<String> manual;
+  final String activeChannel;
   final bool configured, enabled;
   final String model, problem;
   /// The models 领航 may be given (managed on the computer), and the one picked ('' = the first).

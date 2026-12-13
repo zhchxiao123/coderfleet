@@ -37,7 +37,7 @@
   let watching = 0;
   // What the user typed and attached and has not sent yet, per backend: the page is built again on every visit.
   const drafts = new Map();
-  const draftOf = () => { let draft = drafts.get(CF.state.backendId); if (!draft) drafts.set(CF.state.backendId, draft = { text: '', files: {}, sending: false, reply: '', amend: '' }); return draft; };
+  const draftOf = () => { const key = JSON.stringify([CF.state.backendId, CF.leadBoard?.channel()]); let draft = drafts.get(key); if (!draft) drafts.set(key, draft = { text: '', files: {}, sending: false, reply: '', amend: '' }); return draft; };
   // The project 等你 / 在跑's drawer is narrowed to (`only`), and the single conversation the thread is narrowed to (`onlyConv`, 只看它).
   let only = '';
   let onlyConv = '';
@@ -1707,7 +1707,7 @@
   }
 
   function filterItems(items, state) {
-    const list = items;
+    const list = state.board && CF.leadBoard ? CF.leadBoard.filter(items, state) : items;
     if (!onlyConv) return list;
     const convName = (state.watching ?? []).find(item => item.id === onlyConv)?.name || CF.findConversation?.(onlyConv)?.name || '';
     const runsOfConv = new Set(list.filter(item => item.conversationId === onlyConv && item.run).map(item => item.run));
@@ -1780,6 +1780,9 @@
     const { transcript, inner, notice, textarea, watch } = parts;
     // What is followed is in the drawer 等你 / 在跑 open, not on the page.
     watch.replaceChildren();
+    if (state.board) CF.leadBoard?.render(state,parts,remount => remount ? parts.remount() : render(true));
+    const channel = CF.leadBoard?.channel();
+    const liveHere = !channel || state.activeChannel === channel;
     const atEnd = nearEnd(transcript);
     for (const id of picks.keys()) if (!state.items.some(item => item.id === id && !item.resolved)) picks.delete(id);
     for (const [id, run] of runs) if (run.live) runs.delete(id);
@@ -1791,14 +1794,14 @@
       more ? h('div.lead-earlier', h('button.btn.ghost.small', { on: { click: event => loadEarlier(event.currentTarget) } }, '看更早的记录（还有 ' + more + ' 条）')) : null,
       activeConv ? h('div.lead-filter-banner', dot(activeConv.projectId), h('span', '正在只看「', h('b', activeConv.name), '」的来往'),
         h('button.btn.ghost.small', { on: { click: () => { onlyConv = ''; render(true); } } }, '恢复看全部')) : null,
-      state.items.length ? null : h('div.lead-hello', h('span.glyph', CF.icon('lead', 22)), h('h2', '领航'),
+      filtered.length ? null : h('div.lead-hello', h('span.glyph', CF.icon('lead', 22)), h('h2', '领航'),
         h('p', state.enabled ? '现在没有要你定的事。哪个对话停下来等你，我先看；我定不了的，会在这里跟你说。'
           : '你同时开着好几个对话的时候，它替你盯着：能定的小事它定，拿不准的、删除推送这类要紧的，它拿来问你。它自己不改代码。'),
         h('div.lead-examples', EXAMPLES.map(said => h('button.lead-example', { disabled: !state.configured || null, on: { click: () => useExample(said) } }, said)))),
       // A waiting card is a line here where it came up; the card itself opens from that line or from 等你 in the bar.
       // Its answer as it is being written is the reply it will be: this run's cards (a conversation opened) already sit under it, as they will once it is kept.
-      ...pageThread(state.draft ? [...filtered, { type: 'lead', id: 'draft', live: true, text: state.draft, run: state.liveRun || undefined, at: new Date().toISOString() }] : filtered),
-      state.working !== null && !state.draft ? h('div.running-status', h('span.orb'),
+      ...pageThread(liveHere && state.draft ? [...filtered, { type: 'lead', id: 'draft', live: true, text: state.draft, run: state.liveRun || undefined, at: new Date().toISOString() }] : filtered),
+      liveHere && state.working !== null && !state.draft ? h('div.running-status', h('span.orb'),
         h('span.shimmer', state.step ? '领航' + state.step + '…' : '领航在看' + (state.working ? '「' + state.working + '」' : '') + '…')) : null);
     // Words no longer on the page (the run was stopped, the page drawn for another backend) are no longer written.
     for (const [run, stream] of writing) if (!stream.node.isConnected) { stream.stop(); writing.delete(run); }
@@ -1996,13 +1999,14 @@
         h('div.composer-bar', attachButton, hint, sendButton));
       const mask = h('div.lead-mask', { hidden: true, on: { click: () => closeDrawer() } });
       const drawerNode = h('aside.lead-drawer', { hidden: true, role: 'dialog', 'aria-label': '卡片详情', tabindex: '-1' });
-      const body = [watch, transcript, h('div.composer-wrap', notice, composer), mask, drawerNode];
+      const boardNode = h('div.lb-host'), composerWrap = h('div.composer-wrap', notice, composer);
+      const body = [watch, boardNode, transcript, composerWrap, mask, drawerNode];
       host = h('div.chat.lead-chat', { on: { keydown: event => {
         if (event.key !== 'Escape' || !drawerMode) return;
         event.stopPropagation();
         closeDrawer();
       } } }, ...body);
-      parts = { transcript, inner, notice, textarea, watch, updateSend, draft, autosize, mask, drawer: drawerNode, body };
+      parts = { boardNode, composerWrap, remount: () => CF.lead.mount(container), transcript, inner, notice, textarea, watch, updateSend, draft, autosize, mask, drawer: drawerNode, body };
       container.replaceChildren(h('div.chat-row', host));
       shown = ''; shownRest = ''; drawerMode = ''; drawer = ''; onlyConv = ''; older = noOlder();
       for (const stream of writing.values()) stream.stop();
@@ -2019,7 +2023,7 @@
 
     /** Says something to 领航 as the user, maybe with files uploaded to it. */
     async say(text, attachments = []) {
-      await CF.api('POST', 'lead/messages', { text, ...(attachments.length ? { attachments } : {}) });
+      await CF.api('POST', 'lead/messages', { text, ...(CF.leadBoard?.channel() ? {channel:CF.leadBoard.channel()} : {}), ...(attachments.length ? { attachments } : {}) });
       await CF.lead.refresh();
       if (parts?.transcript.isConnected) parts.transcript.scrollTop = parts.transcript.scrollHeight;
     },
@@ -2056,7 +2060,9 @@
           clearReadFailure();
           const before = CF.state.lead;
           CF.state.lead = changes;
-          if (!before || before.waiting !== changes.waiting || before.enabled !== changes.enabled || before.configured !== changes.configured) { CF.app.rerender(); CF.chat.sync(); }
+          const links = state => state.board?.tasks.filter(t => t.state !== 'done' && t.conversations.length)
+            .map(t => [t.id, t.title, t.conversations]);
+          if (!before || JSON.stringify(links(before)) !== JSON.stringify(links(changes)) || before.waiting !== changes.waiting || before.enabled !== changes.enabled || before.configured !== changes.configured) { CF.app.rerender(); CF.chat.sync(); }
           render();
         } catch (error) {
           if (!current()) return;

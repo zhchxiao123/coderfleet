@@ -12,10 +12,8 @@
     IMAGE_TAG: ['镜像标签', ''],
     IMAGE_SOURCE: ['镜像下载地址', '下载慢时可以换成镜像站的地址'],
     PROJECTS_ROOT: ['新项目放在哪', '新建空仓库或克隆的项目放在这个目录下（后端所在的机器上）'],
-    BUNDLED_SKILLS: ['随 App 带的 skill', '装上：Claude、Codex 账号开工前装上自带的那套 skill（测试先行、代码复审等），它们自己会用。不装：清掉装过的'],
   };
-  /** Settings with a fixed set of values: value in config.conf → what the list says. */
-  const CHOICES = { BUNDLED_SKILLS: { on: '装上', off: '不装' } };
+
 
   /**
    * How every part of this page is laid out (also 手机和其他电脑 and 机器助手, whose files load before this one and
@@ -407,11 +405,7 @@
       const inputs = {};
       const fields = Object.entries(LABELS).map(([key, [label, hint]]) => {
         const value = values[key] ?? '';
-        // On or off is chosen, not typed; a value the file holds that is neither stays as it is until another is picked.
-        inputs[key] = key in CHOICES
-          ? h('select', Object.entries(CHOICES[key]).map(([option, text]) => h('option', { value: option, selected: option === value }, text)),
-            value in CHOICES[key] ? null : h('option', { value, selected: true }, value))
-          : h('input', { value, spellcheck: false });
+        inputs[key] = h('input', { value, spellcheck: false });
         return row(label, hint, inputs[key]);
       });
       syncPlatform = () => void CF.get('settings').then(next => { inputs.BUILD_PLATFORM.value = next.BUILD_PLATFORM; }).catch(() => undefined);

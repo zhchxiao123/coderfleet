@@ -621,6 +621,14 @@ class LeadFeed extends Feed {
     }
   }
 
+  /// A board write returns the complete current view. Invalidate an older long poll.
+  void applyBoard(LeadView next) {
+    view = next;
+    _etag = '';
+    poke();
+    notifyListeners();
+  }
+
   /// Reads 领航's state again now (after the user did something).
   void poke() {
     _round++;

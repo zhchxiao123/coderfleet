@@ -823,6 +823,10 @@ class _Row extends StatelessWidget {
             Text(label, style: small.copyWith(color: color, fontWeight: FontWeight.w600)),
             Text(' · ', style: small),
           ],
+          if (conversation.taskTitle.isNotEmpty) ...[
+            Tooltip(message: conversation.taskTitle, child: Icon(Icons.playlist_add_check, size: 16, color: palette.text2, semanticLabel: '已关联任务')),
+            const SizedBox(width: 3),
+          ],
           // Opened by a 定时 (the desktop's clock mark): which one.
           if (conversation.schedule.isNotEmpty) ...[
             Icon(Icons.alarm, size: 13, color: palette.text3, semanticLabel: '定时开的'),

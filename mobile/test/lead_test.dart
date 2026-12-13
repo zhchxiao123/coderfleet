@@ -81,6 +81,40 @@ Finder settled(String who, [String? answer]) => find.byElementPredicate((element
     }, description: 'a settled card: $who ${answer ?? ''}');
 
 void main() {
+  testWidgets('project channels scope messages, task details and results on a narrow phone', (tester) async {
+    final (backend, _) = await openLead(tester, width: 340, prepare: (backend, _) {
+      backend.lead!['board'] = {
+        'channels': [{'id': 'project:app', 'name': 'app', 'automatic': true, 'projects':['app']}],
+        'tasks': [
+          {'id': 'a', 'channel': 'project:app', 'status':'wait', 'title':'检查登录', 'goal':'检查登录', 'workers':[
+            {'id':'c1', 'name':'检查授权', 'project':'app', 'state':'review', 'result':'已生成报告', 'files':['report.md']}
+          ]},
+          {'id': 'b', 'channel': '', 'status':'run', 'title':'其他频道任务'}
+        ]
+      };
+    });
+    await tester.tap(find.text('全部 ▾'));
+    await settle(tester);
+    await tester.tap(find.text('项目 · app'));
+    await settle(tester);
+    await tester.enterText(find.byType(TextField).last, '项目进展如何');
+    await tester.pump();
+    await tester.tap(find.byTooltip('发送'));
+    await settle(tester);
+    expect((posts(backend, 'lead/messages').single['body'] as Map)['channel'], 'project:app');
+    await tester.tap(find.text('任务'));
+    await settle(tester);
+    expect(find.text('其他频道任务'), findsNothing);
+    await tester.tap(find.text('检查登录'));
+    await settle(tester);
+    expect(find.text('已生成报告'), findsOneWidget);
+    expect(find.text('report.md'), findsOneWidget);
+    await tester.tap(find.text('成果'));
+    await settle(tester);
+    expect(find.text('检查登录'), findsOneWidget);
+    await teardown(tester);
+  });
+
   testWidgets('看更早的记录 brings in the lines before the page, a page at a time, until none are left', (tester) async {
     final (backend, _) = await openLead(tester, prepare: (backend, _) => backend.leadOlder.addAll([
           for (var index = 0; index < 3; index++) {'id': 'old$index', 'at': '2026-01-01T00:00:0${index}Z', 'type': 'lead', 'text': '很早以前的第 $index 条'},

@@ -480,8 +480,16 @@ class BackendClient {
   }
 
   /// Says something to 领航 as the user, maybe with files uploaded to it (`upload(null, …)`).
-  Future<void> leadSay(String text, {List<String> attachments = const []}) =>
-      _call('POST', 'lead/messages', body: {'text': text, if (attachments.isNotEmpty) 'attachments': attachments});
+  Future<void> leadSay(String text, {List<String> attachments = const [], String channel = ''}) =>
+      _call('POST', 'lead/messages', body: {'text': text, if (channel.isNotEmpty) 'channel': channel, if (attachments.isNotEmpty) 'attachments': attachments});
+
+  Future<void> setLeadFollow(String id, bool follow) =>
+      _call('PUT', 'conversations/$id/lead', body: {'follow': follow});
+
+  Future<({String id, LeadView view})> leadBoard(Map<String, dynamic> body) async {
+    final data = asMap(await _call('POST', 'lead/board', body: body));
+    return (id: data['id'] as String, view: LeadView.fromJson(data));
+  }
 
   /// Answers a card: [answer] is one of its options or free text; [answers] holds a question card's picks (question → labels);
   /// [follow]: 按建议办, the backend sends 领航's own view on the card as the answer. [rule]: what the card's tick offers goes with

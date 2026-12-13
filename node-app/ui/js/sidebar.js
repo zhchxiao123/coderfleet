@@ -137,7 +137,7 @@
       },
     }, h('span.conv-line',
       item.schedule ? h('span.clock-mark', { title: '定时开的：' + item.schedule }, CF.icon('clock', 12)) : null,
-      h('span.title', item.name), state, more),
+      CF.leadBoard?.linked(item.id) ? h('span.lb-mark',{title:'已关联任务'},'✓') : null, h('span.title', item.name), state, more),
     h('span.sub-line', where));
     return node;
   }

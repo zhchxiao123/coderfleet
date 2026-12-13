@@ -13,6 +13,7 @@ import '../models.dart';
 import '../management.dart';
 import '../state.dart';
 import 'attachments.dart';
+import 'lead_board.dart';
 import 'steady_scroll.dart';
 import 'theme.dart';
 import 'glass.dart';
@@ -343,6 +344,33 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     Timer(const Duration(milliseconds: 2400), () { if (mounted) setState(() => found = null); });
   }
 
+  Future<void> _leadFollow() async {
+    final id = conversationId;
+    if (id == null) return;
+    try {
+      final view = (await widget.client.leadChanges('', wait: Duration.zero))?.view;
+      if (!mounted) return;
+      if (view == null || !view.enabled || !view.configured) {
+        showMessage(context, '请先在领航里设置模型并开始跟进');
+        return;
+      }
+      final manual = view.manual.contains(id);
+      final change = await showDialog<bool>(context: context, builder: (dialog) => AlertDialog(
+        title: Text(manual ? '当前由你跟进' : '领航在跟'),
+        content: Text(manual ? '交给领航后，它会按你的规矩处理这个对话遇到的问题。' : '改为自己跟进后，请在这个对话里处理后续问题和审批。关联任务会保留。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(manual ? '交给领航跟进' : '我自己来')),
+        ],
+      ));
+      if (change != true || !mounted) return;
+      await widget.client.setLeadFollow(id, manual);
+      if (mounted) showMessage(context, manual ? '领航在跟' : '已改为自己跟进');
+    } on BackendError catch (error) {
+      if (mounted) showMessage(context, error.message);
+    }
+  }
+
   void _follow(String id) {
     _reconnect?.cancel();
     _reconnect = null;
@@ -539,11 +567,24 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         actions: [
           if (widget.onCompose != null) IconButton(tooltip: '新对话', icon: const Icon(CupertinoIcons.square_pencil), onPressed: widget.onCompose),
           if (conversationId != null && !widget.client.canManage) IconButton(icon: const Icon(Icons.edit_outlined), tooltip: '重命名', onPressed: _rename),
-          if(conversationId != null && widget.client.canManage) PopupMenuButton<String>(tooltip: '对话选项', onSelected:(choice) => choice == 'rename' ? _rename() : _manageChat(choice),itemBuilder:(_)=>const [
-            PopupMenuItem(value:'rename',child:Text('重命名')),
-            PopupMenuItem(value:'archive',child:Text('归档对话')),
-            PopupMenuItem(value:'delete',child:Text('删除对话')),
-          ])
+          if (conversationId != null) PopupMenuButton<String>(tooltip: '对话选项',
+            onSelected: (choice) {
+              switch (choice) {
+                case 'task': return unawaited(connectLeadTask(context, widget.client, conversationId!));
+                case 'follow': return unawaited(_leadFollow());
+                case 'rename': return unawaited(_rename());
+                default: return unawaited(_manageChat(choice));
+              }
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'task', child: Text('关联任务')),
+              const PopupMenuItem(value: 'follow', child: Text('领航跟进设置')),
+              if (widget.client.canManage) ...const [
+                PopupMenuItem(value: 'rename', child: Text('重命名')),
+                PopupMenuItem(value: 'archive', child: Text('归档对话')),
+                PopupMenuItem(value: 'delete', child: Text('删除对话')),
+              ],
+            ])
         ],
       ),
       body: Column(children: [

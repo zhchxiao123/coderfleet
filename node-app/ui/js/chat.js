@@ -805,6 +805,10 @@
         welcome.querySelector('h2').textContent = info ? '在 ' + info.name + ' 里做点什么？' : '新对话';
         const ready = info?.state === 'running';
         const record = CF.findConversation(current.conversationId);
+        taskButton.hidden = !(record && CF.state.lead?.board && CF.leadBoard);
+        const task = record && CF.leadBoard?.linked(record.id);
+        taskButton.textContent = task ? '查看任务' : '关联任务';
+        taskButton.title = task?.title || '转为任务或加入已有任务';
         followButton.hidden = !(record && CF.state.lead?.enabled && CF.state.lead.configured);
         followButton.classList.toggle('on', Boolean(record?.lead));
         followButton.title = record?.lead ? '这个对话停下来等人的时候，先由领航来定。你自己在这儿聊的时候它不插手，你有一阵没回它才接。点一下改成我自己来' : '这个对话只找你。点一下交给领航来跟';
@@ -1245,6 +1249,10 @@
         });
       };
       // 领航在跟 / 我自己来: who gets what this conversation stops on. Only there once 领航 has been started.
+      const taskButton = h('button.btn.small.ghost', { hidden:true, on:{click:()=>{
+        const record = CF.findConversation(current.conversationId);
+        if (record) CF.leadBoard.connect(record);
+      }}});
       const followButton = h('button.follow-toggle', { hidden: true, on: { click: () => CF.busy(followButton, async () => {
         const record = CF.findConversation(current.conversationId);
         await CF.api('PUT', 'conversations/' + current.conversationId + '/lead', { follow: !record?.lead });
@@ -1252,7 +1260,7 @@
       }) } });
       // The project's files and shell, in the third column: they belong to the project, so they stay through its conversations.
       CF.dock.enter(projectId || '');
-      const topbar = h('div.topbar', title, meta, h('div.spacer'), followButton, jobButton, more, projectId ? CF.dock.button(projectId) : null);
+      const topbar = h('div.topbar', title, meta, h('div.spacer'), taskButton, followButton, jobButton, more, projectId ? CF.dock.button(projectId) : null);
       // The title row sits in the window bar, above the sidebar and the page.
       CF.app.setBar(topbar);
       container.replaceChildren(chatRow);

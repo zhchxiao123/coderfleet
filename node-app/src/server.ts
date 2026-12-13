@@ -20,7 +20,7 @@ import { acceptPrompt, closedNote, JobError, jobStand, Jobs, open as jobOpen, pr
 import { ForkError, forkOf, transcript } from './fork.js';
 import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './helper-host.js';
 import { Lead, LeadError, LEAD_UPLOADS, leadUploads, type ScheduleChange } from './lead.js';
-import { trackerSetUp } from './flows.js';
+import { BoardError } from './lead-board.js';
 import { Lifecycle, type Operation } from './lifecycle.js';
 import { projectDirectories, planProject, type CreateMode, type ProjectPlan } from './project-create.js';
 import { CHECK_HINT, checkRefused, checkVerdict, ScheduleChecks } from './schedule-check.js';
@@ -28,7 +28,7 @@ import { label as ruleLabel, localReading, toolFields, nextAfter, RECENT_RUNS, r
 import { connectLink, ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
 import { fallbackTitle, Titles } from './titles.js';
 import { SEARCH_PAGE, SearchError, SearchIndex, searchWords, titleMatches } from './search.js';
-import { SKILL_DIRECTORIES, syncSkills } from './skills.js';
+import { retireBundledSkills } from './skills.js';
 import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, sentFile, VideoStream, type Preview } from './files.js';
 import { configured, SystemLLMError, systemLLM, TranslationCache, translateText } from './translate.js';
 import { findPythonService, stopPythonTask, type PythonService } from './python-service.js';
@@ -187,7 +187,7 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['GET', /^turns\/[\w-]+\/tools\/.+$/], ['GET', /^turns\/[\w-]+\/files$/], ['POST', /^turns\/[\w-]+\/(permission|cancel)$/],
   ['GET', /^system-llm$/], ['POST', /^translate$/],
   // 领航: its thread, the user's words and answers to it, and who keeps a conversation. Its switch stays on the computer; its model is picked on either.
-  ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|amend\/[\w-]+|memories|remember\/[\w-]+|grants|playbooks|tools\/revoke)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
+  ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(board|messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|amend\/[\w-]+|memories|remember\/[\w-]+|grants|playbooks|tools\/revoke)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
   ['PUT', /^lead\/model$/],
   // 定时: the phone shows, confirms and manages them as the App does (the same checks: what a 定时 does or may do changes only when confirmed).
   ['GET', /^schedules$/], ['GET', /^schedules\/[\w-]+$/], ['POST', /^schedules(\/preview)?$/], ['PUT', /^schedules\/[\w-]+$/], ['DELETE', /^schedules\/[\w-]+$/],
@@ -427,6 +427,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const origins = schedules.origins();
     const projects = new Map(readWorkspace(workspace).projects.map(item => [item.name, item]));
     const followed = lead.follows();
+    const links = own ? undefined : lead.taskLinks();
     const reminders = own ? new Map<string, string>() : lead.reminders();
     return store.conversations({ archived }).map(item => {
       const summary = summaries.get(item.id);
@@ -462,7 +463,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         // 定时: the rule of the schedule that started this conversation ('' when the user did).
         schedule: origins[item.id] ?? '',
         // 领航在跟: what stops here goes to 领航 first, not to the user.
-        lead: followed(item.id) };
+        lead: followed(item.id), ...(links?.has(item.id) ? {taskTitle:links.get(item.id)} : {}) };
     }).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
   };
   /** What a finished turn ended on, as one plain line for the phone's list ('' while it runs). Kept per turn: a finished turn's log is read once. */
@@ -532,13 +533,6 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    * the user (`review`) with the reviewer's verdict, whatever it is: nothing is sent back to the author by itself.
    * Failed or stopped → waiting. Once the user has accepted, a turn ends with a look at whether the branch is merged instead.
    */
-  /** 随 App 带的 skill, as the setting says now, in the account a turn is about to run on. Never fails the turn. */
-  const bundledSkills = (target: WorkspaceProject): void => {
-    const directory = SKILL_DIRECTORIES[target.account.type];
-    if (!directory) return;
-    try { syncSkills(join(template, 'skills'), join(workspace, 'accounts', target.account.name), readSettings(workspace).BUNDLED_SKILLS !== 'off', directory); }
-    catch (error) { console.error('Bundled skills not put into account', target.account.name + ':', message(error)); }
-  };
   const settleJob = (turn: Turn): void => {
     const id = turn.conversationId;
     const job = jobs.get(id);
@@ -683,7 +677,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const target = conversationProject(conversation);
     try { await assertContainer(config.dockerPath, target); }
     catch (error) { throw new HttpError(409, message(error)); }
-    bundledSkills(target);
+    try { retireBundledSkills(join(workspace, 'accounts', target.account.name), target.account.type); }
+    catch (error) { console.error('Could not retire bundled skills:', message(error)); }
     // Re-read after the await: the check and the save below run without yielding.
     const turns = turnsOf(conversation.id);
     // A job's turns run in its worktree, without asking for each tool. Once it is closed the
@@ -863,7 +858,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   // 领航 acts through the functions the App's and the phone's requests call.
   const leadCall = async <T>(run: () => Promise<T>): Promise<T> => {
     try { return await run(); } catch (error) {
-      if (error instanceof LeadError) throw new HttpError(409, error.message);
+      if (error instanceof LeadError || error instanceof BoardError) throw new HttpError(409, error.message);
       throw error;
     }
   };
@@ -973,7 +968,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return target;
     },
     projects: () => readWorkspace(workspace).projects.map(item => ({
-      id: item.name, defaultAccount: defaultAccount(item)?.name ?? '', tracker: trackerSetUp(item.path),
+      id: item.name, defaultAccount: defaultAccount(item)?.name ?? '',
       accounts: item.accounts.filter(chatAccount).map(account => ({ name: account.name, type: account.type, used: usedMost(account), paid: account.auth === 'env' })),
     })).filter(item => item.accounts.length),
     dispatchRules: () => readDispatch(workspace),
@@ -2008,6 +2003,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return answerPermission(turn, await body(request));
     }],
     // 领航: one thread between the user and every conversation it follows.
+    ['POST', /^lead\/board$/, async request => leadCall(async () => {
+      const id = lead.boardAction(await body(request));
+      return { id, ...lead.view() };
+    })],
     ['GET', /^lead$/, async () => lead.view()],
     // Older lines of the thread than the page shows, a page at a time (`before`: the id of the oldest one it has).
     ['GET', /^lead\/earlier$/, async (_request, _params, url) => leadCall(async () => lead.earlier(url.searchParams.get('before') ?? ''))],
@@ -2022,7 +2021,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }],
     ['POST', /^lead\/messages$/, async request => leadCall(async () => {
       const input = await body(request);
-      return { item: lead.say(text(input.text), leadAttachments(input.attachments)) };
+      return { item: lead.say(text(input.text), leadAttachments(input.attachments), { channel: text(input.channel) || undefined }) };
     })],
     // { run }: 停止 for the run the view named; `stopped: false` when that one is already over.
     ['POST', /^lead\/stop$/, async request => leadCall(async () => ({ stopped: lead.stop(text((await body(request)).run)) }))],

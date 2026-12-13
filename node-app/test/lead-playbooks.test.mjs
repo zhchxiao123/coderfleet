@@ -130,11 +130,10 @@ test('start_work along a playbook: the first message carries it whole and step 1
     assert.equal(dids(lead).length, 1);
     await started(r, lead, { project: 'app', text: '第三个', playbook: '没有的', deliverable: 'change' });
     assert.match(r.llm.requests.at(-1).results?.[0] ?? '', /没有叫「没有的」的打法/);
-    // A playbook named like a built-in skill is the user's, and the line says so.
+    // A playbook may have a name previously used by a bundled skill.
     await kept(r, lead, { ...fixBug, name: 'grilling' });
-    const d = await started(r, lead, { project: 'app', text: '想想新功能', skill: 'grilling', deliverable: 'answer' });
+    const d = await started(r, lead, { project: 'app', text: '想想新功能', playbook: 'grilling', deliverable: 'answer' });
     assert.match(r.w.turns[d.id][0].prompt, /^按〔grilling v1〕做/);
-    assert.match(dids(lead).at(-1).reason, /和内置的 grilling 同名，按你的打法做/);
   } finally { await r.close(); }
 });
 

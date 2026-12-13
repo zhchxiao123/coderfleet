@@ -295,7 +295,6 @@ extension _Settings on _WorkbenchState {
       'BUILD_PLATFORM': '构建平台',
       'IMAGE_NAME': '镜像名称',
       'IMAGE_TAG': '镜像标签',
-      'BUNDLED_SKILLS': '内置技能',
       'UPDATE_CHECK': '检查更新',
     };
     const onOff = {'on': '开启', 'off': '关闭'};
@@ -308,7 +307,7 @@ extension _Settings on _WorkbenchState {
       },
       initial: current,
       choices: {
-        for (final key in ['BUNDLED_SKILLS', 'UPDATE_CHECK'])
+        for (final key in ['UPDATE_CHECK'])
           if (current.containsKey(key)) key: onOff,
       },
       submit: (data) async {
