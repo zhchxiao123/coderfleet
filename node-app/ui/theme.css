@@ -2141,3 +2141,14 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-worker .lb-text,.lb-worker .lead-files,.lb-detail .lb-quick { margin-top:12px; }
 .lb-note { padding:10px 4px; border-top:1px solid var(--line); }
 .lb-text { font-size:14px; white-space:pre-wrap; color:var(--text-2); line-height:1.65; }
+.lb-brief { width:calc(100% - 40px); margin:10px 20px 0; display:flex; gap:14px; align-items:center; border:0; border-radius:10px; color:var(--text); background:var(--accent-soft); padding:12px 15px; cursor:pointer; text-align:left; font-size:13px; }
+.lb-brief:hover { box-shadow:inset 0 0 0 1px var(--accent); }
+.lb-brief span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lb-brief b,.lb-brief strong { color:var(--accent); font-weight:550; }
+.lb-steps,.lb-check { margin:10px 0 0; line-height:1.65; color:var(--text-2); font-size:13px; }
+.lb-steps { padding-left:20px; }
+.lb-verdict { margin-top:12px; border-radius:9px; background:var(--surface-2); padding:12px; font-size:13px; line-height:1.65; }
+.lb-verdict b { color:var(--amber); }
+.lb-verdict.ready b { color:var(--green); }
+.lb-evidence { color:var(--text-2); white-space:pre-wrap; margin-top:4px; }
+.lb-detail>.lb-row+.lb-row,.lb-worker>.lb-row:last-child:not(:first-child) { margin-top:10px; }

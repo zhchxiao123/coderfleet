@@ -45,6 +45,8 @@ Future<String?> _prompt(
   String title, {
   String initial = '',
   String label = '确定',
+  String? hint,
+  int? limit,
 }) {
   var value = initial;
   return showDialog<String>(
@@ -53,6 +55,10 @@ Future<String?> _prompt(
       title: Text(title),
       content: TextFormField(
         initialValue: initial,
+        maxLength: limit,
+        decoration: hint == null
+            ? null
+            : InputDecoration(helperText: hint, helperMaxLines: 3),
         autofocus: true,
         minLines: 1,
         maxLines: 5,
@@ -90,7 +96,7 @@ Future<void> connectLeadTask(
     }
     final tasks = board.tasks.where((t) => t.active || t.status == 'later');
     final current = tasks
-        .where((t) => t.workers.any((w) => w.id == id))
+        .where((t) => t.workers.any((w) => w.id == id && !w.previous))
         .firstOrNull;
     if (current != null) {
       showMessage(context, '已关联「${current.title}」 · ${current.summary}');
@@ -127,11 +133,12 @@ class LeadBoardPanel extends StatefulWidget {
     required this.onTab,
     required this.onChannel,
     required this.open,
+    required this.decide,
   });
   final LeadFeed feed;
   final String channel, tab;
   final Widget Function() chat;
-  final ValueChanged<String> onTab, onChannel, open;
+  final ValueChanged<String> onTab, onChannel, open, decide;
   @override
   State<LeadBoardPanel> createState() => _LeadBoardPanelState();
 }
@@ -330,7 +337,81 @@ class _LeadBoardPanelState extends State<LeadBoardPanel> {
           child: Text(label),
         )
       : TextButton(onPressed: busy ? null : () => _run(fn), child: Text(label));
-  Widget _worker(TaskWorker w) {
+  Future<void> _memory(String value, {String? task}) async {
+    final note = await _prompt(
+      context,
+      task == null ? '频道记忆' : '任务记忆',
+      initial: value,
+      label: '保存',
+      hint: '只作参考，不改变权限。清空后保存即可忘记。',
+      limit: 300,
+    );
+    if (note != null && mounted) {
+      await _change('note', {
+        if (task == null) 'channel': widget.channel else 'id': task,
+        'note': note,
+      });
+    }
+  }
+
+  Future<void> _handoff(LeadTask t, TaskWorker w) async {
+    final accounts = board.accounts[w.project] ?? [];
+    if (accounts.isEmpty) {
+      showMessage(context, '原项目没有可用账号');
+      return;
+    }
+    final account = await _choose(context, '选择接手账号 · ${w.project}', {
+      for (final a in accounts) a: a,
+    });
+    if (!mounted || account == null) return;
+    final accept = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text('交接给 $account？'),
+        content: const Text('新对话会在原项目接收目标、分工、任务记忆、最近结果和文件路径。原对话保留为记录。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(d, true),
+            child: const Text('确认交接'),
+          ),
+        ],
+      ),
+    );
+    if (accept == true && mounted) {
+      await _act(t, 'handoff', {'conversation': w.id, 'account': account});
+    }
+  }
+
+  Widget _assessment(TaskAssessment review) => Container(
+    margin: const EdgeInsets.symmetric(vertical: 8),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: Theme.of(context).colorScheme.surfaceContainerHigh,
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          {'ready': '已核对', 'gap': '待补充'}[review.verdict] ?? '待确认',
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
+        Text(review.summary),
+        if (review.evidence.isNotEmpty) SelectableText(review.evidence),
+        if (review.next.isNotEmpty) Text('建议 · ${review.next}'),
+      ],
+    ),
+  );
+
+  Widget _worker(LeadTask t, TaskWorker w) {
+    final review = w.assessment;
+    final ask = widget.feed.view?.items
+        .where((i) => i.waiting && i.conversationId == w.id)
+        .firstOrNull;
     final client = widget.feed.client;
     return Card(
       child: Padding(
@@ -339,7 +420,26 @@ class _LeadBoardPanelState extends State<LeadBoardPanel> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(w.name, style: Theme.of(context).textTheme.titleSmall),
-            Text(w.project),
+            Text(
+              [
+                w.project,
+                w.account,
+                if (w.previous) '已交接',
+              ].where((s) => s.isNotEmpty).join(' · '),
+            ),
+            for (final (index, step) in w.steps.indexed)
+              Text('${index + 1}. $step'),
+            if (w.check.isNotEmpty) Text('验收要求 · ${w.check}'),
+            if (w.failure.isNotEmpty)
+              Text(w.failure, style: TextStyle(color: context.palette.amber)),
+            if (review != null) _assessment(review),
+            if (!w.previous && ask != null)
+              FilledButton(
+                onPressed: () => widget.decide(ask.id),
+                child: const Text('处理决定'),
+              ),
+            if (w.canHandoff && t.active && !t.arranging)
+              _button('交接到新对话', () => _handoff(t, w)),
             if (w.question.isNotEmpty)
               Text(w.question, style: TextStyle(color: context.palette.amber)),
             if (w.result.isNotEmpty) SelectableText(w.result),
@@ -366,7 +466,7 @@ class _LeadBoardPanelState extends State<LeadBoardPanel> {
                 alignment: Alignment.centerRight,
                 child: TextButton(
                   onPressed: () => widget.open(w.id),
-                  child: Text(w.state == 'wait' ? '去处理' : '打开对话'),
+                  child: const Text('打开对话'),
                 ),
               ),
           ],
@@ -405,10 +505,35 @@ class _LeadBoardPanelState extends State<LeadBoardPanel> {
       ),
       Text(t.title, style: Theme.of(context).textTheme.titleLarge),
       if (t.goal != t.title) Text(t.goal),
-      Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        child: Text(t.summary),
-      ),
+      if (t.assessment != null)
+        _assessment(t.assessment!)
+      else
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Text(t.summary),
+        ),
+      if (t.autoLimit > 0)
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _button(
+              t.note.isEmpty ? '任务记忆' : '查看任务记忆',
+              () => _memory(t.note, task: t.id),
+            ),
+            if (t.active) ...[
+              _button(
+                t.paused ? '恢复自动推进' : '暂停自动推进',
+                () => _act(t, 'pause', {'paused': !t.paused}),
+              ),
+              Text(
+                t.paused
+                    ? '当前执行继续，结束后等你'
+                    : '已自动跟进 ${t.autoUsed} 次，上限 ${t.autoLimit} 次',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ],
+        ),
       if (!t.arranging)
         Wrap(
           children: [
@@ -430,17 +555,22 @@ class _LeadBoardPanelState extends State<LeadBoardPanel> {
                     await _act(t, 'reply', {'text': words});
                   }
                 }),
+              if (t.active && t.canVerify)
+                _button('核对整体结果', () => _act(t, 'verify')),
               if (t.status != 'later' &&
-                  !t.workers.any((w) => w.state == 'run'))
+                  !t.workers.any((w) => !w.previous && w.running))
                 _button('放到稍后', () => _act(t, 'later')),
               if (t.status == 'suggested')
                 _button('忽略', () => _act(t, 'ignore'))
-              else if (!t.workers.any((w) => w.state == 'run'))
+              else if (!t.workers.any((w) => !w.previous && w.running))
                 _button('确认完成', () => _act(t, 'done')),
             ],
           ],
         ),
-      for (final worker in t.workers) _worker(worker),
+      for (final worker in t.workers.where((w) => !w.previous))
+        _worker(t, worker),
+      for (final worker in t.workers.where((w) => w.previous))
+        _worker(t, worker),
       const Divider(),
       const Text('进展'),
       for (final note in t.history)
@@ -524,6 +654,8 @@ class _LeadBoardPanelState extends State<LeadBoardPanel> {
         .where((t) => widget.channel.isEmpty || t.channel == widget.channel)
         .toList();
     final current = tasks.where((t) => t.id == detail).firstOrNull;
+    final byId = {for (final t in tasks) t.id: t};
+    final brief = board.brief.map((id) => byId[id]).nonNulls.toList();
     return Column(
       children: [
         Row(
@@ -536,9 +668,15 @@ class _LeadBoardPanelState extends State<LeadBoardPanel> {
                         final key = await _choose(context, '切换频道', {
                           ...channels,
                           '+': '＋ 新建频道',
+                          if (c != null && board.accounts.isNotEmpty)
+                            'memory': '频道记忆',
                           if (c != null && !c.automatic) 'edit': '编辑频道',
                         });
                         if (!mounted || key == null) return;
+                        if (key == 'memory' && c != null) {
+                          await _run(() => _memory(c.note));
+                          return;
+                        }
                         if (key == '+' || key == 'edit') {
                           await _run(() => _channel(key == '+' ? null : c));
                           return;
@@ -580,6 +718,32 @@ class _LeadBoardPanelState extends State<LeadBoardPanel> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.bodySmall,
+          ),
+        if (widget.tab == '对话' &&
+            brief.isNotEmpty &&
+            MediaQuery.viewInsetsOf(context).bottom == 0)
+          ListTile(
+            dense: true,
+            tileColor: Theme.of(context).colorScheme.primaryContainer
+                .withValues(alpha: 0.35),
+            title: Text(
+              '领航简报 · ${brief.length}　${brief.first.title}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: Text(
+              brief.first.summary,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              setState(() {
+                detail = brief.first.id;
+                bucket = brief.first.group;
+              });
+              widget.onTab('任务');
+            },
           ),
         Expanded(
           child: widget.tab == '对话'

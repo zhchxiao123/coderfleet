@@ -1,5 +1,7 @@
 // A task records the user's request and links. Turns, approvals and branch work
 // stay authoritative in their existing stores. Moving a task never moves a worker.
+import { AUTO_LIMIT, failureHint, handoff, type Assignment, type Progress, type Review } from './lead-progress.js';
+import { memoryProblem } from './lead-memory.js';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -7,19 +9,20 @@ import { active, atomicJSON, text, type Turn } from './state.js';
 import type { LeadConversation, LeadHost } from './lead.js';
 
 export class BoardError extends Error {}
-export interface Scope { channel?: string; taskId?: string; targetProject?: string }
+export interface Scope { channel?: string; taskId?: string; targetProject?: string; verify?: boolean; transfer?: { from: string; turn?: string; account: string } }
 interface Channel { id: string; name: string; purpose: string; projects: string[]; defaultProject: string }
 interface Worker {
+  turn?: string; assessment?: Review; part?: Assignment; previous?: boolean; canHandoff?: boolean; failure?: string;
   id: string; name: string; project?: string; account?: string; state: string; running: boolean;
   question?: string; at: string; result: string; files: string[]; fileTurns: Record<string,string>;
 }
-interface Task {
-  snapshot?: Worker[];
+interface Task extends Progress {
+  snapshot?: Worker[]; handedOff?: Record<string,Worker>; overall?: Review;
   id: string; channel: string; title: string; goal: string; project: string; conversations: string[];
   state: 'later' | 'active' | 'done' | 'suggested'; pinned: boolean; updated: string;
   history: { at: string; text: string }[];
 }
-interface Data { channels: Channel[]; tasks: Task[] }
+interface Data { channels: Channel[]; tasks: Task[]; notes?: Record<string,string> }
 const required = (value: unknown, max = 20000) => {
   const s = text(value).trim();
   if (!s || s.length > max) throw new BoardError('请填写 1 到 ' + max + ' 个字');
@@ -48,8 +51,8 @@ export class LeadBoard {
     atomicJSON(this.file, data);
     this.data = data;
   }
-  channels() {
-    const projects = this.host.projects().map(p => p.id);
+  channels(known = this.host.projects()) {
+    const projects = known.map(p => p.id);
     return [...projects.map(name => ({ id: projectChannel(name), name, purpose: '', projects: [name], defaultProject: name, automatic: true })),
       ...this.data.channels];
   }
@@ -59,21 +62,41 @@ export class LeadBoard {
     if (!c) throw new BoardError('频道或关联项目已不存在');
     return c;
   }
+  note(channel: string) { return this.data.notes?.[channel] || ''; }
+  remember(channel: string, taskId: string, value: string) {
+    const note = value.trim();
+    const why = note && memoryProblem(note);
+    if (why) throw new BoardError(why);
+    const data = structuredClone(this.data);
+    if (taskId) {
+      const t = data.tasks.find(t => t.id === taskId);
+      if (!t) throw new BoardError('任务已不存在');
+      t.note = note;
+      delete t.overall;
+    } else {
+      if (!this.channel(channel)) throw new BoardError('请先选择频道');
+      data.notes ??= {};
+      if (note) data.notes[channel] = note;
+      else delete data.notes[channel];
+    }
+    this.write(data);
+    return taskId || channel;
+  }
   summaries(channel?: string) {
     return this.data.tasks.filter(t => !channel || t.channel === channel)
       .sort((a,b) => Number(a.state === 'done')-Number(b.state === 'done') || b.updated.localeCompare(a.updated))
-      .slice(0, 40).map(({id,title,state,project,conversations}) => ({id,title,state,project,conversations}));
+      .slice(0, 40).map(({id,title,state,project,conversations,retired}) => ({id,title,state,project,conversations:conversations.filter(c=>!retired?.includes(c))}));
   }
   task(key: string) { return this.data.tasks.find(t => t.id === key); }
   links() {
     const result = new Map<string,string>();
     for (const task of this.data.tasks) if (task.state !== 'done') {
-      for (const id of task.conversations) result.set(id,task.title);
+      for (const id of task.conversations) if (!task.retired?.includes(id)) result.set(id,task.title);
     }
     return result;
   }
   linked(conversation: string) {
-    return this.data.tasks.find(t => t.conversations.includes(conversation) && t.state !== 'done');
+    return this.data.tasks.find(t => t.conversations.includes(conversation) && !t.retired?.includes(conversation) && t.state !== 'done');
   }
   target(channel: string, requested: string, mustChoose = false) {
     const c = this.channel(channel);
@@ -84,7 +107,7 @@ export class LeadBoard {
     return result;
   }
   // One user message can open several workers. Only a successful start creates an implicit task.
-  opened(scope: Scope, origin: string, words: string, conversation: LeadConversation) {
+  opened(scope: Scope, origin: string, words: string, conversation: LeadConversation, part: Assignment, replace?: Worker) {
     const data = structuredClone(this.data);
     const key = scope.taskId || origin;
     let t = data.tasks.find(x => x.id === key);
@@ -93,9 +116,55 @@ export class LeadBoard {
       data.tasks.unshift(t);
     }
     if (!t.conversations.includes(conversation.id)) t.conversations.push(conversation.id);
+    (t.assignments ??= {})[conversation.id] = part;
+    if (replace) {
+      (t.retired ??= []).push(replace.id);
+      (t.handedOff ??= {})[replace.id] = {...replace, previous:true, canHandoff:false};
+      log(t, '已交接到新对话，保留原对话记录');
+    }
     t.state = 'active';
     log(t, '派发到 ' + conversation.projectId + ' · ' + conversation.name);
     this.write(data);
+  }
+  // Record the reservation before sending. An interrupted dispatch consumes its
+  // slot as well, so a restart cannot create a second attempt for the same turn.
+  reserve(key: string, turn: string, retry = false) {
+    const data = structuredClone(this.data);
+    const t = data.tasks.find(t => t.id === key);
+    if (!t || t.state !== 'active' || t.paused) return false;
+    const attempts = t.attempts ??= [];
+    if (attempts.length >= AUTO_LIMIT || attempts.some(a => a.turn === turn || (retry && a.retry))) return false;
+    attempts.push({turn,retry});
+    log(t, retry ? '连接失败，自动重试一次' : '根据核对结果继续推进');
+    this.write(data);
+    return true;
+  }
+  assess(key: string, conversation: string, result: Review) {
+    const data = structuredClone(this.data);
+    const t = data.tasks.find(t => t.id === key);
+    if (!t || t.state !== 'active' || this.linked(conversation)?.id !== key) return;
+    (t.reviews ??= {})[conversation] = result;
+    log(t, '核对 · ' + result.summary);
+    this.write(data);
+  }
+  // Bind a task-wide assessment to the exact set of per-worker results.
+  overall(key: string, result: Review) {
+    const data = structuredClone(this.data);
+    const t = data.tasks.find(t => t.id === key);
+    if (!t || t.state !== 'active') throw new BoardError('任务状态已变');
+    t.overall = result;
+    log(t, '整体验收 · ' + result.summary);
+    this.write(data);
+  }
+  transfer(id: string, conversation: string) {
+    const t = this.task(id);
+    const c = this.host.conversations().find(c => c.id === conversation);
+    if (!t || t.state !== 'active' || !c || this.linked(conversation)?.id !== id) throw new BoardError('请选择当前任务的执行对话');
+    const output = this.output(c);
+    if (output.running || output.permission || this.host.job(c.id) || c.attention) throw new BoardError('请先处理执行、审批或分支');
+    const snapshot = this.workers({...t,conversations:[conversation]},new Map([[c.id,c]]),new Map())[0]!;
+    return { project:c.projectId, turn:c.last?.id, account:c.account, snapshot, part:t.assignments?.[conversation],
+      message:handoff(t.goal,t.assignments?.[conversation],output.result,output.files,t.note || '',snapshot.assessment) };
   }
   reply(key: string, note: string) {
     const data = structuredClone(this.data);
@@ -105,6 +174,7 @@ export class LeadBoard {
   change(input: Record<string, unknown>, pending: Set<string>) {
     const data = structuredClone(this.data);
     const action = text(input.action), key = text(input.id), channel = text(input.channel);
+    if (action === 'note') return this.remember(channel, key, text(input.note));
     if (action === 'channel') {
       const name = required(input.name, 60);
       const projects = [...new Set(Array.isArray(input.projects) ? input.projects.map(p => required(p,100)) : [])];
@@ -131,19 +201,24 @@ export class LeadBoard {
     }
     if (!t) throw new BoardError('任务已不存在');
     if (pending.has(t.id) && action !== 'pin') throw new BoardError('领航还在处理这件事');
-    const workers = t.conversations;
+    const workers = t.conversations.filter(c => !t!.retired?.includes(c));
     const busy = () => this.host.conversations().some(c => workers.includes(c.id) && (c.attention || ['starting','running'].includes(c.status) || this.host.job(c.id)));
     let note = '';
     switch (action) {
       case 'convert': case 'link':
         if (!conv || t.state === 'done' || t.state === 'suggested') throw new BoardError('请选择未完成任务和已有对话');
+        if (t.retired?.includes(conv.id)) throw new BoardError('该对话已交接，请选择接手的对话');
         if (this.linked(conv.id)) throw new BoardError('该对话已关联任务');
-        workers.push(conv.id); t.state = 'active'; note = '关联对话 · ' + conv.name; break;
+        t.conversations.push(conv.id); t.state = 'active'; note = '关联对话 · ' + conv.name; break;
       case 'suggest': t.state = 'suggested'; note = '领航建议'; break;
       case 'ignore':
         if (t.state !== 'suggested') throw new BoardError('这条建议已处理');
         data.tasks = data.tasks.filter(x => x !== t); break;
       case 'create': note = '已记到稍后'; break;
+      case 'pause':
+        if (t.state !== 'active') throw new BoardError('只能暂停当前任务');
+        t.paused = input.paused === true;
+        note = t.paused ? '暂停自动推进，当前执行继续' : '恢复自动推进'; break;
       case 'pin': t.pinned = !t.pinned; break;
       case 'rename': t.title = required(input.title, 120); note = '改名为 ' + t.title; break;
       case 'move':
@@ -176,7 +251,7 @@ export class LeadBoard {
   }
 
   // Most polls change only a draft. Reuse completed turn summaries until the last turn changes.
-  private cache = new Map<string,{key:string; value:Pick<Worker,'result'|'at'|'files'|'fileTurns'|'running'> & {permission:boolean}}>();
+  private cache = new Map<string,{key:string; value:Pick<Worker,'result'|'at'|'files'|'fileTurns'|'running'> & {permission:boolean; failure:string}}>();
   private output(c: LeadConversation) {
     const key = c.last?.finishedAt ? c.last.id + ':' + c.last.finishedAt : '';
     const cached = this.cache.get(c.id);
@@ -190,6 +265,7 @@ export class LeadBoard {
     const value = {
       at: last?.finishedAt || last?.createdAt || '', result: result?.answer.replace(/<!--\s*CF_SEND:[^>]*-->/g,'').trim().slice(-700) || '',
       files, fileTurns: Object.fromEntries(files.map(file => [file, sent.get(file)!])),
+      failure: last?.status === 'failed' ? failureHint(last.error || '') : '',
       running: !!last && active(last), permission: !!last?.permission,
     };
     if (key && !value.running) this.cache.set(c.id,{key,value});
@@ -198,28 +274,49 @@ export class LeadBoard {
   private workers(t: Task, byId: Map<string,LeadConversation>, questions: Map<string,string>): Worker[] {
     if (t.snapshot) return t.snapshot;
     return t.conversations.map(id => {
+      if (t.handedOff?.[id]) return t.handedOff[id];
       const c = byId.get(id);
-      if (!c) return { id, name:'对话已归档或移除', state:'missing', running:false, result:'', at:'', files:[], fileTurns:{} };
+      const part = t.assignments?.[id];
+      const previous = !!t.retired?.includes(id);
+      const assessment = t.reviews?.[id];
+      if (!c) return { id, previous, part, name:'对话已归档或移除', state:'missing', running:false, result:'', at:'', files:[], fileTurns:{} };
       const {permission,...output} = this.output(c);
       const question = questions.get(id);
       const state = question || c.attention || permission ? 'wait' : output.running ? 'run'
         : this.host.job(id) ? 'wait' : c.status === 'done' ? 'review' : 'wait';
-      return {id, name:c.name, project:c.projectId, account:c.account, state, question, ...output};
+      return {id, turn:c.last?.id, part, previous, assessment: assessment && assessment.turn === c.last?.id ? assessment : undefined,
+        canHandoff: !previous && !output.running && !permission && !c.attention && !this.host.job(id),
+        name:c.name, project:c.projectId, account:c.account, state, question, ...output};
     });
   }
   view(list: LeadConversation[], pending: Set<string>, questions: Map<string,string>) {
     const byId = new Map(list.map(c => [c.id,c]));
     const tasks = this.data.tasks.map(t => {
-      const {snapshot,...fields} = t;
+      const {snapshot,handedOff,reviews,assignments,attempts,retired,overall,...fields} = t;
       const workers = this.workers(t, byId, questions);
+      const current = workers.filter(w => !w.previous);
       const arranging = pending.has(t.id);
-      const status = t.state !== 'active' ? t.state : arranging ? 'run' : workers.some(w => w.state === 'wait' || w.state === 'missing') ? 'wait'
-        : workers.some(w => w.state === 'run') ? 'run' : 'wait';
-      const summary = arranging ? '领航在安排' : t.state !== 'active' ? t.history[0]?.text : !workers.length ? t.history[0]?.text || '尚未派发'
-        : workers.find(w => w.question)?.question || (workers.some(w => w.state === 'missing') ? '有关联对话不可用'
-        : workers.some(w => w.state === 'wait') ? '请查看执行对话' : status === 'run' ? workers.filter(w => w.running).length + ' 个对话在执行' : '执行已结束，请核对结果');
-      return { ...fields, workers, arranging, status, summary, updated: [t.updated,...workers.map(w => w.at)].sort().at(-1) };
+      const blocked = current.find(w => w.state === 'wait' || w.state === 'missing');
+      const running = current.filter(w => w.running).length;
+      const status = t.state !== 'active' ? t.state : arranging ? 'run' : blocked ? 'wait' : running ? 'run' : 'wait';
+      const gap = current.find(w => w.assessment && w.assessment.verdict !== 'ready');
+      const version = current.map(w=>w.id + ':' + (w.turn || '')).join('|');
+      const assessment = overall?.turn === version ? overall : undefined;
+      const canVerify = current.length > 0 && current.every(w => w.state === 'review' && w.turn);
+      const ready = canVerify && (assessment ? assessment.verdict === 'ready' : current.length === 1 && current[0]?.assessment?.verdict === 'ready');
+      const summary = arranging ? '领航在安排' : t.state !== 'active' ? t.history[0]?.text : !current.length ? t.history[0]?.text || '尚未派发'
+        : current.find(w => w.question)?.question || blocked?.failure || (blocked?.state === 'missing' ? '有关联对话不可用'
+        : blocked ? '请查看执行对话' : running ? running + ' 个对话在执行' : assessment?.summary || gap?.assessment?.summary ||
+          (ready ? '领航已核对，等你验收' : '执行已结束，请核对结果'));
+      return { ...fields, conversations:current.map(w=>w.id), workers, arranging, status, summary, assessment, canVerify, version, ready, autoUsed:attempts?.length ?? 0, autoLimit:AUTO_LIMIT,
+        updated: [t.updated,...current.map(w => w.at)].sort().at(-1) };
     }).sort((a,b) => Number(b.pinned)-Number(a.pinned) || String(b.updated).localeCompare(String(a.updated)));
-    return { channels: this.channels(), tasks };
+    const projects = this.host.projects();
+    const channels = this.channels(projects).map(c => ({...c, note:this.note(c.id)}));
+    const accounts = Object.fromEntries(projects.map(p => [p.id,p.accounts.map(a => a.name)]));
+    const brief = tasks.filter(t => t.status === 'wait' || t.status === 'suggested')
+      .sort((a,b) => Number(a.status === 'suggested') - Number(b.status === 'suggested') || Number(a.ready)-Number(b.ready))
+      .map(t => t.id);
+    return { channels, tasks, brief, accounts };
   }
 }

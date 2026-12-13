@@ -368,7 +368,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   /// 改口 on a line: an offer 领航 left alone is taken up at once; a reply of its own waits for the user's words in the box.
   Future<void> _amend(LeadItem item) async {
     if (item.action == 'skip') { await act(() => widget.client.leadAmend(item.id, '')); return; }
-    setState(() { _amendTo = item.id; _replyTo = ''; });
+    setState(() { _tab = '对话'; _amendTo = item.id; _replyTo = ''; });
     inputFocus.requestFocus();
   }
 
@@ -747,7 +747,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           ],
         ),
         body: view?.board == null ? _body(palette, view) : LeadBoardPanel(
-          feed: lead, channel: _channel, tab: _tab, open: openConversation,
+          feed: lead, channel: _channel, tab: _tab, open: openConversation, decide: _openPanel,
           onTab: (tab) => setState(() => _tab = tab),
           onChannel: (id) {
             if (!attachments.isEmpty || sending || _replyTo.isNotEmpty || _amendTo.isNotEmpty) {
@@ -1102,7 +1102,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   /// Typing an answer happens in the one box: it answers this card until sent or let go.
   void _startReply(LeadItem item, BuildContext sheet) {
     Navigator.of(sheet).pop();
-    setState(() { _replyTo = item.id; _amendTo = ''; });
+    setState(() { _tab = '对话'; _replyTo = item.id; _amendTo = ''; });
     inputFocus.requestFocus();
   }
 

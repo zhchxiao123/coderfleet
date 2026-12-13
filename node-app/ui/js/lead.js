@@ -812,6 +812,7 @@
 
   /** Typing an answer happens in the one box: it answers this card until sent or let go. */
   function startReply(item) {
+    CF.leadBoard?.showChat();
     draftOf().reply = item.id;
     draftOf().amend = '';
     closeDrawer();
@@ -1880,6 +1881,7 @@
   }
 
   CF.lead = {
+    openPending,
     /** What goes under a thread line: how its run went (null for a line without one). */
     process,
     /** 等你 / 在跑, as its drawer shows it. */
@@ -2062,7 +2064,7 @@
           CF.state.lead = changes;
           const links = state => state.board?.tasks.filter(t => t.state !== 'done' && t.conversations.length)
             .map(t => [t.id, t.title, t.conversations]);
-          if (!before || JSON.stringify(links(before)) !== JSON.stringify(links(changes)) || before.waiting !== changes.waiting || before.enabled !== changes.enabled || before.configured !== changes.configured) { CF.app.rerender(); CF.chat.sync(); }
+          if (!before || before.board?.brief?.length !== changes.board?.brief?.length || JSON.stringify(links(before)) !== JSON.stringify(links(changes)) || before.waiting !== changes.waiting || before.enabled !== changes.enabled || before.configured !== changes.configured) { CF.app.rerender(); CF.chat.sync(); }
           render();
         } catch (error) {
           if (!current()) return;

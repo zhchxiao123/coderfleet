@@ -708,18 +708,31 @@ class LeadRule {
 class LeadChannel {
   LeadChannel.fromJson(Map<String, dynamic> data)
       : id = _text(data['id']), name = _text(data['name']), purpose = _text(data['purpose']),
-        projects = _strings(data['projects']), preferred = _text(data['defaultProject']), automatic = data['automatic'] == true;
-  final String id, name, purpose, preferred;
+        note = _text(data['note']), projects = _strings(data['projects']), preferred = _text(data['defaultProject']), automatic = data['automatic'] == true;
+  final String id, name, purpose, preferred, note;
   final bool automatic;
   final List<String> projects;
+}
+
+class TaskAssessment {
+  TaskAssessment.fromJson(Map<String,dynamic> data)
+      : verdict = _text(data['verdict']), summary = _text(data['summary']), evidence = _text(data['evidence']), next = _text(data['next']);
+  final String verdict, summary, evidence, next;
 }
 
 class TaskWorker {
   TaskWorker.fromJson(Map<String, dynamic> data)
       : id = _text(data['id']), name = _text(data['name']), project = _text(data['project']),
         state = _text(data['state']), question = _text(data['question']), result = _text(data['result']),
+        previous = data['previous'] == true, running = data['running'] == true || data['state'] == 'run',
+        canHandoff = data['canHandoff'] == true, failure = _text(data['failure']), account = _text(data['account']),
+        steps = _strings(_map(data['part'])['steps']), check = _text(_map(data['part'])['check']),
+        assessment = data['assessment'] is Map ? TaskAssessment.fromJson(_map(data['assessment'])) : null,
         files = _strings(data['files']), fileTurns = _map(data['fileTurns']);
-  final String id, name, project, state, question, result;
+  final String id, name, project, state, question, result, check, failure, account;
+  final List<String> steps;
+  final TaskAssessment? assessment;
+  final bool previous, canHandoff, running;
   final List<String> files;
   final Map<String, dynamic> fileTurns;
 }
@@ -730,11 +743,18 @@ class LeadTask {
         status = _text(data['status']), project = _text(data['project']), summary = _text(data['summary']),
         workers = _maps(data['workers']).map(TaskWorker.fromJson).toList(),
         history = _maps(data['history']).map((e) => _text(e['text'])).toList(),
+        note = _text(data['note']), paused = data['paused'] == true, ready = data['ready'] == true,
+        canVerify = data['canVerify'] == true,
+        assessment = data['assessment'] is Map ? TaskAssessment.fromJson(_map(data['assessment'])) : null,
+        autoUsed = data['autoUsed'] as int? ?? 0, autoLimit = data['autoLimit'] as int? ?? 0,
         pinned = data['pinned'] == true, arranging = data['arranging'] == true;
   final String id, title, channel, goal, status, project, summary;
   final List<TaskWorker> workers;
   final List<String> history;
-  final bool pinned, arranging;
+  final bool pinned, arranging, paused, ready, canVerify;
+  final TaskAssessment? assessment;
+  final String note;
+  final int autoUsed, autoLimit;
   bool get active => status == 'run' || status == 'wait';
   String get group => status == 'done' ? '历史' : status == 'later' ? '稍后' : '当前';
 }
@@ -742,14 +762,17 @@ class LeadTask {
 class LeadBoard {
   LeadBoard.fromJson(Map<String, dynamic> data)
       : tasks = _maps(data['tasks']).map(LeadTask.fromJson).toList(),
+        brief = _strings(data['brief']), accounts = _map(data['accounts']).map((key, value) => MapEntry(key, _strings(value))),
         channels = _maps(data['channels']).map(LeadChannel.fromJson).toList();
+  final List<String> brief;
+  final Map<String,List<String>> accounts;
   final List<LeadTask> tasks;
   final List<LeadChannel> channels;
   LeadChannel? channel(String id) => channels.where((c) => c.id == id).firstOrNull;
   List<String> get projects => channels.where((c) => c.automatic).map((c) => c.name).toList();
   List<LeadItem> filter(List<LeadItem> items, String scope) {
     if (scope.isEmpty) return items;
-    final ids = tasks.where((t) => t.channel == scope).expand((t) => t.workers.map((w) => w.id)).toSet();
+    final ids = tasks.where((t) => t.channel == scope).expand((t) => t.workers.where((w) => !w.previous).map((w) => w.id)).toSet();
     return items.where((i) => i.channel.isNotEmpty ? i.channel == scope : 'project:${i.projectId}' == scope || ids.contains(i.conversationId)).toList();
   }
 }

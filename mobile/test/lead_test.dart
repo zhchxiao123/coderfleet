@@ -84,10 +84,13 @@ void main() {
   testWidgets('project channels scope messages, task details and results on a narrow phone', (tester) async {
     final (backend, _) = await openLead(tester, width: 340, prepare: (backend, _) {
       backend.lead!['board'] = {
+        'brief':['a'], 'accounts':{'app':['user']},
         'channels': [{'id': 'project:app', 'name': 'app', 'automatic': true, 'projects':['app']}],
         'tasks': [
-          {'id': 'a', 'channel': 'project:app', 'status':'wait', 'title':'检查登录', 'goal':'检查登录', 'workers':[
-            {'id':'c1', 'name':'检查授权', 'project':'app', 'state':'review', 'result':'已生成报告', 'files':['report.md']}
+          {'id': 'a', 'channel': 'project:app', 'status':'wait', 'title':'检查登录', 'goal':'检查登录', 'autoLimit':3, 'canVerify':true, 'workers':[
+            {'id':'c1', 'name':'检查授权', 'project':'app', 'state':'review', 'result':'已生成报告', 'files':['report.md'], 'canHandoff':true,
+             'part':{'steps':['复现问题','回归验证'],'check':'登录用例通过'},
+             'assessment':{'verdict':'ready','summary':'检查完成','evidence':'2/2 用例通过'}}
           ]},
           {'id': 'b', 'channel': '', 'status':'run', 'title':'其他频道任务'}
         ]
@@ -102,6 +105,17 @@ void main() {
     await tester.tap(find.byTooltip('发送'));
     await settle(tester);
     expect((posts(backend, 'lead/messages').single['body'] as Map)['channel'], 'project:app');
+    await tester.tap(find.textContaining('领航简报'));
+    await settle(tester);
+    expect(find.text('核对整体结果'), findsOneWidget);
+    expect(find.text('暂停自动推进'), findsOneWidget);
+    expect(find.text('交接到新对话'), findsOneWidget);
+    expect(find.text('1. 复现问题'), findsOneWidget);
+    expect(find.text('已核对'), findsOneWidget);
+    await tester.tap(find.text('任务记忆'));
+    await settle(tester);
+    await tester.tap(find.text('取消'));
+    await settle(tester);
     await tester.tap(find.text('任务'));
     await settle(tester);
     expect(find.text('其他频道任务'), findsNothing);

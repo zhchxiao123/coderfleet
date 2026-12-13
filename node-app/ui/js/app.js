@@ -343,10 +343,12 @@
     // 领航's number is what it asks the user, waits in the conversations it follows included;
     // other waiting conversations are listed under 等你回.
     const lead = CF.state.lead;
-    const leadButton = lead ? item('lead', !lead.enabled ? '领航：还没开始' : lead.waiting ? '领航：' + lead.waiting + ' 件等你回' : '领航：都在它手里',
+    const brief = lead?.board?.brief?.length || 0;
+    const leadButton = lead ? item('lead', !lead.enabled ? '领航：还没开始' : lead.waiting ? '领航：' + lead.waiting + ' 件等你回' : brief ? '领航简报 · ' + brief + ' 件' : '领航：都在它手里',
       view.name === 'lead', () => CF.app.go({ name: 'lead' })) : null;
     leadButton?.classList.add('lead');
     if (lead?.waiting) leadButton.append(h('span.rail-count', lead.waiting > 99 ? '99+' : String(lead.waiting)));
+    else if (brief) leadButton.append(h('span.rail-dot'));
     // 通用 carries a dot while a newer App is out (检查新版本); the page itself says which and where to get it.
     const news = CF.updateForApp(CF.state.updates);
     const update = news?.available ? news.latest : '';
