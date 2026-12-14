@@ -1,6 +1,6 @@
 # 领航（lead）现状架构
 
-> 2026-11-28，按分支 `main`（597acc3）的代码核实。只描述现在的实现；设计稿见 `docs/plans/lead-agent-design.md`，两者不一致的地方列在文末「和设计稿的出入」。
+> 2026-12-13 更新了任务委托、隔离执行与复审。早期架构图以 597acc3 为基础，最新操作方式见[频道与任务](jobs.md)。
 > 浏览器直接看图：[`lead-architecture.html`](lead-architecture.html)（内嵌 SVG，不联网也能开）。
 
 ## 结论
@@ -10,8 +10,8 @@
 - **事件一件一件处理**（`queue` + `pump()`，同时只有一个模型运行）。每件事是一次模型运行：先过代码里写死的规则（`mustAsk` / `dangerous` / `mergeBlockers` / 每小时 120 次 / 连续代回 3 次），过了才让模型判断；模型要么调用动作工具，要么 `ask_user` 出一张卡片。
 - **它只做决定不干活**：所有动作都走 App 和手机请求用的同一组函数（`LeadHost`，在 `server.ts` 里实现）——批准/回答走 `answerPermission → runner.decide`，回话走 `sendMessage`，收下走 `acceptJob`，开新活走 `workMode`（lead.ts，定带不带独立分支和复审）+ `newConversation + sendMessage({job, answer})`。代码、提交、合并都是原对话自己的 agent 做。
 - **`run_command` 在后端所在那台机器的 Docker 里执行**：`docker exec <该对话账号的项目容器> bash -c 'cd <活的工作目录或 /workspace> && …'`（`server.ts` 的 `exec` → `docker.ts shellText`，120 s 超时）。后端是本机的就在本机 Docker，后端装在远程 SSH 主机上就在那台主机的 Docker；**不在用户自己的机器上跑**，也不经过机器助手（helper）。能跑什么由代码定：先过固定规则，再过查证命令白名单（`lead-commands.ts`），不在名单里的不进容器。
-- **合并是两段判定**：复审（独立、只读的复审回合，`jobs.ts reviewPrompt` / `server.ts review → settleReview`）给出「通过」后，活进入 `review` 状态；领航再用 `mergeBlockers`（复审通过、≤10 个文件、≤400 行（项目可调高）、不删文件）把关，全满足才让模型决定 `accept_job`，否则出卡片交给用户、卡片带上复审的理由（`quote`）；复审要改、没给结论或没跑成都不会自动打回作者，由用户定；收下 = 给原对话发 `acceptPrompt` 让它自己 `git merge`，之后 `jobs.finish` 用 git 确认已合并才关掉活、删工作目录。
-- **一轮结束就接手，不再等用户空闲（2026-12-06 起）。** 领航跟着的对话，一轮结束后下一次 `scan()`（每秒一次）就把它入队，不管这一轮是谁发的；之前「你在聊 · X 分钟没回我再接」的等待（`OWN_TURN_MS`）连同列表里的那一行已经去掉。不接的：还在跑的回合（没有 `finishedAt`；开始处理时、以及替用户回话真要发出去之前各查一次，那时已经有新一轮或有回合在跑，旧事件就作废，不出卡也不往新一轮里塞话）、设成「我自己来」的对话（结束的事件记成用户的，交还后也不补）、开关打开之前结束的回合；同一回合只处理一次（`handled`，重启后也一样）。审批、失败的回合、做完为止的事件本来就不等。规矩允许的（接着查、接着做用户交代过的事、规矩写明的）它直接回，要用户定或拿不准的出卡片，固定规则一律交给用户。其余通用的闸不变：开关（默认关）、每个对话的 领航在跟/我自己来、每小时 120 次模型运行上限、同一对话连续代回 3 次后必须交给用户、单次运行 10 分钟上限。「正在跟的对话」每行不显示账号，在跑的不重复写「在跑」（`note` 只写领航在那里做了什么），也不写「其余 N 个对话停着」（`rest` 只用于顶栏计数）。
+- **合并需单独授权。** 任务分支先根据需求和实际改动决定是否进行独立只读复审。跳过复审不会产生通过记录。自动合并还要检查授权、复审结论、改动规模和复审后内容是否变化。最终交付验收单独核对任务目标和各端证据。
+- **自动操作只处理已委托的任务。** 领航派发的执行对话或用户明确委托的对话由 `LeadBoard.delegated()` 选出。仅关联、暂停、稍后、已完成和已交接的旧对话都不会进入自动处理。每秒扫描，执行前复查。
 - **桌面和手机看同一份状态**：都长轮询 `GET lead/changes`（etag，最多等 20–25 s）。差别：手机不能开关领航（`PUT lead/settings` 不在 `DEVICE_ROUTES` 里），也看不到「怎么判断的」运行时间线（`lead/runs` 不对手机开放）。
 
 ## 1. 进程与机器边界
@@ -33,7 +33,7 @@
 | 端 | 文件 | 职责 |
 |---|---|---|
 | 桌面 | `node-app/ui/js/lead.js` | 领航页：顶部「正在跟的对话」面板（`view().watching`，按项目分组、项目筛选 chip、折叠 ▾/▸，折叠状态存 `localStorage['cf.leadWatchFolded']`；在跑的行有「停下」→ `POST turns/<turn>/cancel`；只是提醒的行有「我知道了」→ `POST lead/dismiss`）；线程（`did` 一行淡字、`ask` 卡片、`seen`、`note`、用户/领航的话）；卡片按钮 → `POST lead/asks/<id>`；撤回 → `POST lead/undo/<id>`；每条由运行写下的行下折叠「怎么判断的」→ `GET lead/runs/<run>` 画内联时间线（文字/工具调用/被固定规则拦下的命令、耗时）；输入框 → `POST lead/messages`，运行中空输入时按钮变「停止」→ `POST lead/stop {run}`；开关 → `PUT lead/settings`；`CF.lead.watch()` 长轮询 `lead/changes`。卡片节点在重绘之间复用（`cards` Map），不丢正在选的选项。 |
-| 桌面 | `ui/js/app.js`、`ui/js/chat.js` | 侧栏「领航」一行和等你数（`lead.waiting`）；对话页「领航在跟/我自己来」按钮 → `PUT conversations/<id>/lead`；回合里标出「领航批准」「领航 替你回」（来自 `turn.lead` = `Lead.marks()`）。 |
+| 桌面 | `ui/js/app.js`、`ui/js/chat.js` | 侧栏「领航」一行和等你数（`lead.waiting`）；对话页「交给领航」按钮 → `POST lead/board`；回合里标出「领航批准」「领航 替你回」（来自 `turn.lead` = `Lead.marks()`）。 |
 | 手机 | `mobile/lib/src/ui/lead_screen.dart`、`state.dart`（长轮询）、`backend.dart`（`leadChanges/leadSay/leadAnswer/leadDismiss/leadStop/leadUndo`） | 同样的面板（含「停下」）、线程、卡片、附件；运行中空输入时发送键变「停止」；开关只读；没有「怎么判断的」时间线（线程里的 `did` 只显示依据 `evidence`）。 |
 
 ### L2 领航服务 / 会话中枢（后端进程内）
@@ -69,7 +69,7 @@
 ### L4 各 AI 对话运行时
 
 - `node-app/src/tasks.ts` `TaskRunner`：把 worker 包拷进项目的 `.coderfleet-tasks/`，`docker exec` 分离启动 `node <type>-worker.js --spec <turn>.sdk.json`；读 `<turn>.log` 的事件更新回合（`coderfleet_permission_pending` → `turn.permission`，这就是领航扫到的「等批准」）；`decide/message/cancel` 走 `.control` 邮箱。
-- `node-app/src/jobs.ts` `Jobs` + `server.ts` 的 `settleJob/review/settleReview/settleAccept`：「在独立分支上做」状态机 `working → (review | waiting) → accepted | discarded`：作者回合自己停下后只跑一次复审回合（Claude 在作者会话里起子 agent，其它引擎用新会话，`readOnly: true`；看从分支起点算的 `git diff`、对照用户的第一条消息和项目规矩、自己跑测试，最后写 `结论：通过/要改` 和理由），结论连同理由记进 `job.review` 后进入 `review`，不自动打回；收下后用 git 确认合并。旧版的「做完的标准」块、检查轮次和 review-feedback 回合都去掉了（旧记录照样能读）。
+- `Jobs` 保存工作目录、任务归属和复审策略。任务分支在同一项目交接时通过 `Jobs.transfer` 转移给新对话。明确只读的任务不创建工作目录，要求隔离的任务无法建分支时停止派发。
 - 容器内 worker：`claude-worker.ts`、`codex-worker.ts`、`opencode-worker.ts`、`pi-worker.ts`、`hermes-worker.ts`、`acp-worker.ts`（antigravity/kimi/grok）。
 
 ### L5 存储
@@ -149,7 +149,7 @@ sequenceDiagram
   alt start_work {project, account?, text}
     L->>L: chooseAccount：指定的，或默认账号；默认账号 ≥90% 换用得最少的
     L->>L: workMode(用户原话, 任务, deliverable, said) → 带 / 只要结论 / 用户说不用
-    L->>SV: host.start(mode) → chatProject + jobs.support（要带时；用户坚持而不支持就拒绝）→ newConversation → handOver 附件 → sendMessage({job, answer})
+    L->>SV: host.start(mode) → chatProject + jobs.support（要带时；不支持就拒绝）→ newConversation → handOver 附件 → sendMessage({job, answer})
     SV->>TR: startJob（建 worktree + 分支）/ startTurn → runner.launch
     L->>L: 写 did(start)，该回合记为领航开的
   else send {conversation, text}
@@ -176,13 +176,14 @@ sequenceDiagram
   participant L as Lead.handleJob
   participant E as lead-engine.run
   participant D as docker exec 项目容器
+  Note over J,R: 需要独立复审时执行以下流程。跳过复审则记录原因并交用户决定。
   A->>J: 回合自己结束（失败或被停下 → waiting）
   J->>R: review(): 起一次 role=review 回合（readOnly，Claude 用子 agent）
   R->>J: 结论：通过 / 要改 + 理由
   J->>J: job.state = review, job.review = { verdict: pass | changes | unclear | failed, reasons }（不打回作者；非 pass 之后被 mergeBlockers 拦下，交给用户）
   Note over L: scan 看到 conversation.job = review → 入队 job 事件
   L->>J: host.changes（容器里 git diff 统计）
-  L->>L: mergeBlockers：复审通过？≤10 文件 ≤400 行？没删文件？
+  L->>L: 检查合并授权与 mergeBlockers：复审通过？≤10 文件 ≤400 行？没删文件？
   alt 有任何一条不满足
     L->>L: 卡片「可以合并吗？」[收下并合并 / 我去看]，带复审理由，交给用户
   else 全满足
@@ -221,7 +222,7 @@ flowchart TB
     direction LR
     subgraph DESK["桌面 App（Electron，两个进程）"]
       LJS["渲染进程 ui/js/lead.js<br/>正在跟的对话面板（折叠 cf.leadWatchFolded / 项目筛选 / 停下 / 我知道了）<br/>线程 · 卡片 · 撤回 · 怎么判断的时间线 · 停止"]
-      CHAT["ui/js/chat.js · app.js<br/>领航在跟/我自己来 · 领航批准标记 · 侧栏等你数"]
+      CHAT["ui/js/chat.js · app.js<br/>交给领航/仅关联 · 领航批准标记 · 侧栏等你数"]
       MAIN["主进程 desktop.ts<br/>backends:request IPC · notifications.ts"]
     end
     subgraph PHONE["手机 App（Flutter）"]
@@ -247,7 +248,7 @@ flowchart TB
     subgraph L4H["L4 对话运行时（后端侧）"]
       SEND["sendMessage · startTurn · newConversation · startJob · acceptJob · answerPermission"]
       RUNNER["TaskRunner（tasks.ts）<br/>launch · tick 读事件 · decide/message/cancel"]
-      JOBS["Jobs（jobs.ts）+ settleJob/review/settleReview/settleAccept<br/>独立分支状态机 · 一次复审 · git 确认合并"]
+      JOBS["Jobs（jobs.ts）+ settleJob/review/settleReview/settleAccept<br/>独立分支状态机 · 按需复审 · git 确认合并"]
     end
   end
 

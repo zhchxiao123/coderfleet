@@ -46,8 +46,12 @@ Future<AppState> _boot(WidgetTester tester, FakeBackend fake, MemoryProfileStore
 }
 
 Future<void> _choose(WidgetTester tester, String name) async {
-  await tester.tap(find.byTooltip('打开侧栏'));
-  await settle(tester);
+  if (find.byTooltip('打开侧栏').evaluate().isEmpty) {
+    await tester.pageBack();
+    await settle(tester);
+  } else {
+    await workspacePage(tester, '对话');
+  }
   await tester.tap(find.text(name).last);
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 80));

@@ -46,10 +46,11 @@ class ChatScreen extends StatefulWidget {
   const ChatScreen({
     super.key, required this.client, required this.feed, required this.projectId, this.conversation, this.account,
     this.autoStore, this.attachmentSource = pickAttachments, this.chatWait = const Duration(seconds: 25), this.revealTurn,
-    this.drawer, this.onCompose, this.onTask, this.onCreated, this.onRemoved, this.onHistory, this.onFork, this.initialOffset = 0, this.onScroll, this.initialText = '', this.onDraft, this.attachOnOpen = false,
+    this.drawer, this.linkedTask, this.onCompose, this.onTask, this.onCreated, this.onRemoved, this.onHistory, this.onFork, this.initialOffset = 0, this.onScroll, this.initialText = '', this.onDraft, this.attachOnOpen = false,
   });
   final Widget Function(String?)? drawer;
   final VoidCallback? onCompose, onRemoved, onHistory;
+  final LeadTask? linkedTask;
   final ValueChanged<String>? onCreated, onTask;
   final ValueChanged<Conversation>? onFork;
   final double initialOffset;
@@ -344,33 +345,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     Timer(const Duration(milliseconds: 2400), () { if (mounted) setState(() => found = null); });
   }
 
-  Future<void> _leadFollow() async {
-    final id = conversationId;
-    if (id == null) return;
-    try {
-      final view = (await widget.client.leadChanges('', wait: Duration.zero))?.view;
-      if (!mounted) return;
-      if (view == null || !view.enabled || !view.configured) {
-        showMessage(context, '请先在领航里设置模型并开始跟进');
-        return;
-      }
-      final manual = view.manual.contains(id);
-      final change = await showDialog<bool>(context: context, builder: (dialog) => AlertDialog(
-        title: Text(manual ? '当前由你跟进' : '领航在跟'),
-        content: Text(manual ? '交给领航后，它会按你的规矩处理这个对话遇到的问题。' : '改为自己跟进后，请在这个对话里处理后续问题和审批。关联任务会保留。'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(manual ? '交给领航跟进' : '我自己来')),
-        ],
-      ));
-      if (change != true || !mounted) return;
-      await widget.client.setLeadFollow(id, manual);
-      if (mounted) showMessage(context, manual ? '领航在跟' : '已改为自己跟进');
-    } on BackendError catch (error) {
-      if (mounted) showMessage(context, error.message);
-    }
-  }
-
   void _follow(String id) {
     _reconnect?.cancel();
     _reconnect = null;
@@ -545,7 +519,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final palette = context.palette;
     final feed = chat;
     final ios = iosGlass(context);
-    final inset = ios ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0.0;
+    final task=widget.linkedTask;
+    final worker=task?.workers.where((w)=>w.id==conversationId).firstOrNull;
+    final hasTask=task!=null || widget.conversation?.taskId.isNotEmpty==true;
+    final inset = ios && !hasTask ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0.0;
     return Scaffold(
       drawer: widget.drawer?.call(conversationId),
       drawerScrimColor: Colors.black.withValues(alpha: .22),
@@ -556,7 +533,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           widget.feed.stop();
         }
       },
-      extendBodyBehindAppBar: ios,
+      extendBodyBehindAppBar: ios && !hasTask,
       appBar: AppBar(
         leading: widget.onHistory != null ? BackButton(onPressed: widget.onHistory) : widget.drawer != null ? const SidebarButton() : null,
         titleSpacing: 0,
@@ -571,14 +548,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             onSelected: (choice) {
               switch (choice) {
                 case 'task': return unawaited(connectLeadTask(context, widget.client, conversationId!, widget.onTask));
-                case 'follow': return unawaited(_leadFollow());
                 case 'rename': return unawaited(_rename());
                 default: return unawaited(_manageChat(choice));
               }
             },
             itemBuilder: (_) => [
-              PopupMenuItem(value: 'task', child: Text(widget.conversation?.taskTitle.isNotEmpty == true ? '查看任务' : '关联任务')),
-              const PopupMenuItem(value: 'follow', child: Text('领航跟进设置')),
+              PopupMenuItem(value: 'task', child: Text(task != null || widget.conversation?.taskTitle.isNotEmpty == true ? '查看任务' : '交给领航')),
               if (widget.client.canManage) ...const [
                 PopupMenuItem(value: 'rename', child: Text('重命名')),
                 PopupMenuItem(value: 'archive', child: Text('归档对话')),
@@ -588,6 +563,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         ],
       ),
       body: Column(children: [
+        if (hasTask) Material(color:palette.accent.withValues(alpha:.07),child:ListTile(
+          dense:true,
+          title:Text('${(worker?.dispatched ?? widget.conversation?.dispatched ?? false)?'领航派发':'关联任务'} · ${task?.title ?? widget.conversation!.taskTitle}',
+            maxLines:1,overflow:TextOverflow.ellipsis),
+          subtitle:task==null?null:Text('${worker?.label ?? ''} · 任务${task.label}'),
+          trailing:const Text('查看任务 ›'),onTap:()=>widget.onTask?.call(task?.id ?? widget.conversation!.taskId),
+        )),
         Expanded(child: feed == null
             ? Padding(padding: EdgeInsets.only(top: inset), child: ChatWelcome(title: '在 ${project?.name ?? widget.projectId} 里做点什么？'))
             : ListenableBuilder(listenable: feed, builder: (context, _) {
@@ -766,6 +748,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         if (widget.client.canManage && job.open && count > 0)
           TextButton(onPressed:()=>Navigator.push(context, MaterialPageRoute(builder:(_)=>PatchScreen(client:widget.client,conversation:conversationId!))),child:const Text('查看代码差异')),
         if (ending.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(ending, style: small)),
+        if (job.open && job.reviewSkipped.isNotEmpty) Text(job.reviewSkipped, style: small),
         if (job.open && (job.phase == 'reviewing' || job.verdict.isNotEmpty))
           Padding(padding: const EdgeInsets.only(top: 6), child: GestureDetector(
             onTap: job.reasons.isEmpty ? null : () => setState(() => jobReasonsOpen = !jobReasonsOpen),

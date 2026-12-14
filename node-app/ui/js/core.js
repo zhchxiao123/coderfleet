@@ -56,6 +56,7 @@
     image: '<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><circle cx="6" cy="6.5" r="1.1"/><path d="M13.5 10.5 10.5 7.5 4 13"/>',
     bolt: '<path d="M9 2 3.5 9H8l-1 5 5.5-7H8z"/>',
     chat: '<path d="M3 4.5A1.5 1.5 0 0 1 4.5 3h7A1.5 1.5 0 0 1 13 4.5v5A1.5 1.5 0 0 1 11.5 11H7l-3 2.5V11h0A1.5 1.5 0 0 1 3 9.5z"/>',
+    hash: '<path d="M6 2 4 14m8-12-2 12M2 6h12M2 10h12"/>',
     layers: '<path d="m8 2.5 5.5 3L8 8.5l-5.5-3z"/><path d="m2.5 8.5 5.5 3 5.5-3"/>',
     folder: '<path d="M2.5 4.5A1.5 1.5 0 0 1 4 3h2.4l1.4 1.5H12A1.5 1.5 0 0 1 13.5 6v5.5A1.5 1.5 0 0 1 12 13H4a1.5 1.5 0 0 1-1.5-1.5z"/>',
     user: '<circle cx="8" cy="5.5" r="2.5"/><path d="M3 13.5c.6-2.4 2.6-3.8 5-3.8s4.4 1.4 5 3.8"/>',
@@ -90,8 +91,12 @@
     home: '<path d="M2.5 7 8 2.5 13.5 7v6a.5.5 0 0 1-.5.5h-3V10h-4v3.5H3a.5.5 0 0 1-.5-.5z"/>',
     tasks: '<path d="M7.5 4.5h6M7.5 8h6M7.5 11.5h6"/><path d="m2.5 4.4 1.1 1.1 1.9-2.1M2.5 7.9l1.1 1.1 1.9-2.1"/><circle cx="3.8" cy="11.5" r=".6"/>',
     clock: '<circle cx="8" cy="8" r="6"/><path d="M8 4.8V8l2 1.4"/>',
+    mobile: '<rect x="4" y="1" width="8" height="14" rx="1.6"/><path d="M7.5 12.5h1"/>',
     device: '<rect x="2" y="3" width="12" height="8" rx="1.5"/><path d="M6 13.5h4"/>',
     // The rail (and 领航 wherever it is named). Shapes with class "f" get a light fill when selected.
+    // 16-unit compass, shared geometry with _CompassPainter on mobile.
+    leadCompass: '<g fill="currentColor" stroke="none"><circle cx="8" cy="8" r="1.2"/>' +
+      [1,.74,.48].map((a,i)=>`<path opacity="${a}" transform="rotate(${i*120} 8 8)" d="M6.2 5.2C5.6 3.3 7.3.8 9.8.6C11.2.5 11.6 1.7 10.7 2.6L8.3 5.5C7.5 6.4 6.5 6.1 6.2 5.2Z"/>`).join('')+'</g>',
     lead: '<path class="f" d="M8 1.8c.5 3.3 1.6 4.6 6.2 6.2-4.6 1.6-5.7 2.9-6.2 6.2-.5-3.3-1.6-4.6-6.2-6.2C6.4 6.4 7.5 5.1 8 1.8z"/>',
     chats: '<path class="f" d="M2.3 4A1.5 1.5 0 0 1 3.8 2.5h5.4A1.5 1.5 0 0 1 10.7 4v3.2a1.5 1.5 0 0 1-1.5 1.5H5.6L3.4 10.5V8.7A1.5 1.5 0 0 1 2.3 7.2z"/><path d="M12.6 6.2h.1a1 1 0 0 1 1 1v3.6a1 1 0 0 1-1 1h-.2v1.7l-2.1-1.7H7.8a1 1 0 0 1-1-1v-.6"/>',
     alarm: '<circle class="f" cx="8" cy="8.8" r="4.9"/><path d="M8 6.4v2.5l1.6 1.1M2.6 3.9l2-1.6M13.4 3.9l-2-1.6"/>',

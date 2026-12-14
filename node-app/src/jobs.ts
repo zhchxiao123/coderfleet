@@ -41,7 +41,24 @@ export interface Review {
   readonly at: string;
 }
 
+// Manual branch jobs keep their original review contract. Lead jobs can
+// skip the second model call, but a skipped review never counts as a pass.
+export function reviewSkip(owner: TaskWork | undefined, changes: Changes): string | undefined {
+  if (!owner || owner.reviewPolicy === 'required') return;
+  if (owner.reviewPolicy === 'skip') return '按要求跳过独立复审';
+  if (changes.files.length > 4 || changes.added + changes.removed > 100 ||
+      changes.files.some(file => file.status === 'deleted' || /auth|permission|security|secret|migration|schema|billing|payment|lockfile|lock\.|package\.json|\.github|deploy|docker|\.sql$/i.test(file.path))) return;
+  return '小范围改动，未触发独立复审';
+}
+
+export interface TaskWork {
+  taskId: string;
+  reviewPolicy: 'auto' | 'required' | 'skip';
+}
 export interface Job {
+  readonly owner?: TaskWork;
+  readonly reviewSkipped?: string;
+  readonly reviewedTree?: string;
   readonly id: string;
   readonly conversationId: string;
   readonly projectId: string;
@@ -107,7 +124,8 @@ export function preamble(job: Job, continued = false): string {
     ...(job.base ? ['- 起点提交是 ' + job.base + '：全部改动就是 `git diff ' + job.base + '`。'] : []),
     '- 只改这个目录里的文件；不要改 ' + ROOT + ' 下的其他位置，不要切换分支，不要合并或推送。',
     '- 这个目录是新建的，依赖还没有装；要跑测试就先自己装。',
-    '- 做完停下后，会有另一个 AI 独立复审这些改动，复审之后才能收下（合并）。',
+    job.owner ? '- 交回前自检并附实际验证结果与未覆盖项。等待任务验收和合并授权。'
+      : '- 做完停下后，会有另一个 AI 独立复审这些改动，复审之后才能收下（合并）。',
     '', '要做的事：', '',
   ].join('\n');
 }
@@ -282,6 +300,18 @@ export class Jobs {
     });
   }
 
+  /** Move a stopped worker's checkout without copying or closing it. */
+  transfer(from: string, to: string, project: string, task: string, expected: string): Job {
+    return this.update(all => {
+      const job = all[from];
+      if (!job || job.id !== expected || job.owner?.taskId !== task || job.projectId !== project ||
+          job.state === 'working' || !open(job) || job.accepting || all[to])
+        throw new JobError('工作目录已变化，无法交接');
+      delete all[from];
+      return all[to] = {...job, conversationId:to, updatedAt:new Date().toISOString()};
+    });
+  }
+
   /** Drops the current job's record (it never got going): the one before it is the conversation's job again. */
   public forget(conversationId: string): void {
     this.update(all => {
@@ -335,12 +365,12 @@ export class Jobs {
   }
 
   /** Creates the record, then its worktree and branch from the project's HEAD. */
-  public async start(project: WorkspaceProject, conversationId: string, id: string, title: string): Promise<Job> {
+  public async start(project: WorkspaceProject, conversationId: string, id: string, title: string, owner?: TaskWork): Promise<Job> {
     const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24).replace(/-+$/, '');
     const branch = 'cf/' + (slug ? slug + '-' + id.slice(0, 4) : id);
     const now = new Date().toISOString();
     const draft: Job = {
-      id, conversationId, projectId: project.name, title: title.replace(/\s+/g, ' ').slice(0, 80), branch, directory: ROOT + '/' + WORK + '/' + id,
+      id, conversationId, owner, projectId: project.name, title: title.replace(/\s+/g, ' ').slice(0, 80), branch, directory: ROOT + '/' + WORK + '/' + id,
       base: '', baseBranch: '', dirtyAtStart: false, state: 'working', createdAt: now, updatedAt: now,
     };
     this.update(all => {
@@ -374,6 +404,10 @@ export class Jobs {
       'export GIT_INDEX_FILE="$tmp/index"', 'g read-tree HEAD', 'g add -A', ...commands,
     ].join('\n');
     return this.exec(project, ['bash', '-c', script]);
+  }
+
+  public async snapshot(project: WorkspaceProject, job: Job) {
+    return (await this.withSnapshot(project,job,['g write-tree'])).trim();
   }
 
   public async diff(project: WorkspaceProject, job: Job): Promise<{ patch: string; truncated: boolean }> {

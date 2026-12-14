@@ -51,12 +51,12 @@ void main() {
     await settle(tester);
     expect(find.text('先保留这个草稿'), findsOneWidget);
     await openMenu(tester);
-    expect(find.text('全部对话'), findsOneWidget);
+    expect(find.text('对话'), findsOneWidget);
     expect(find.text('管理'), findsNothing);
     expect(find.text('账号'), findsNothing);
     await tester.tap(find.byTooltip('收起侧栏'));
     await settle(tester);
-    expect(find.text('全部对话'), findsNothing);
+    expect(find.text('对话'), findsNothing);
     expect(find.text('先保留这个草稿'), findsOneWidget);
     await teardown(tester);
   });
@@ -264,6 +264,12 @@ void main() {
 
     const shots = String.fromEnvironment('WORKBENCH_SHOTS');
     await openMenu(tester);
+    const pages = ['领航', '对话', '任务', '频道', '项目', '账号', '设置'];
+    final drawer = find.byType(Drawer);
+    final entries = find.descendant(of: drawer, matching: find.byType(Text));
+    expect(tester.widgetList<Text>(entries).map((e) => e.data).where(pages.contains).toList(), pages);
+    final navShots = Platform.environment['CF_NAV_SHOTS'] ?? '';
+    if (navShots.isNotEmpty) await screenshot(tester, '$navShots/phone-full.png');
     await tap('项目');
     expect(find.text('需要处理'), findsOneWidget);
     if (shots.isNotEmpty) await screenshot(tester, '$shots/projects.png');
@@ -310,7 +316,7 @@ void main() {
     expect(created['projects']['commit'], false);
     expect(requests, contains('GET operations/op2'));
     await openMenu(tester);
-    await tap('管理');
+    await tap('设置');
     expect(find.text('开发镜像'), findsOneWidget);
     expect(find.text('Docker 不可用'), findsNothing);
     expect(find.text('设备与配对'), findsNothing);

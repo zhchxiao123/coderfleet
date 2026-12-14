@@ -17,7 +17,7 @@ const offers = lead => asks(lead).filter(item => item.kind === 'grant');
 const tools = r => r.llm.requests.at(-1).body.tools.map(item => item.name);
 
 test('the cells at the start: every project may 接着做 and 先不做 by itself, 回答它的问题 asks; taken back, a reply becomes a card', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
@@ -67,7 +67,7 @@ test('the cells at the start: every project may 接着做 and 先不做 by itsel
 });
 
 test('setGrant: a project held back where every project may, given back, an expiry, and what it refuses', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
@@ -102,7 +102,7 @@ test('setGrant: a project held back where every project may, given back, an expi
 });
 
 test('回答它的问题 given for a project: the answer tool after a finished turn, and a question tool answered by citing the cell', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
@@ -152,7 +152,7 @@ function history(n, against, type = 'answer') {
 }
 
 test('an upgrade is offered once the user went with the advice 9 times in 10 over 20 decisions; only the user says 授权, 再看看 waits 30 days, 这类别提 for good', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     // 18 settled (one of them otherwise), the 19th open: still short of 20.
     const c = r.w.conv('接口');
@@ -213,7 +213,7 @@ test('an upgrade is offered once the user went with the advice 9 times in 10 ove
 });
 
 test('too few as advised, or something it did taken back lately: no offer', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     const c = r.w.conv('接口');
     const turn = ended(r.w, c, { answer: '用 offset 还是 cursor？' });
@@ -229,7 +229,7 @@ test('too few as advised, or something it did taken back lately: no offer', { ti
 });
 
 test('taken back twice in the latest ten it did in a cell: that project goes back to asking, said in the thread', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
@@ -256,7 +256,7 @@ test('taken back twice in the latest ten it did in a cell: that project goes bac
 });
 
 test('propose_grant: the user asks 领航 to answer by itself, a card they say 授权 or 取消 on', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
@@ -284,7 +284,7 @@ test('propose_grant: the user asks 领航 to answer by itself, a card they say �
 });
 
 test('a cell taken back while the model thinks is not used; a rule of the user\'s still lets it reply, recorded as the rule', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, { ...on, rules: [{ id: 'r9', text: '它问要不要跑测试，就回「跑」' }] });
     const lead = r.lead();
@@ -319,7 +319,7 @@ test('a cell taken back while the model thinks is not used; a rule of the user\'
 });
 
 test('a question answered in the cell can be taken back and counts toward going back; another project\'s or kind\'s cell is not cited for it', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     r.host.projects = () => [{ id: 'app', accounts: [{ name: 'a', type: 'claude', used: 0 }], defaultAccount: 'a' }, { id: 'web', accounts: [{ name: 'a', type: 'claude', used: 0 }], defaultAccount: 'a' }];
@@ -359,7 +359,7 @@ test('a question answered in the cell can be taken back and counts toward going 
 });
 
 test('following every project again after going back: what was taken back before does not count again; 0 days is refused; a card about a cell the user just set closes', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
@@ -393,7 +393,7 @@ test('following every project again after going back: what was taken back before
 });
 
 test('propose_grant from a model that fills every field: 0 days is no term, the same card again is refused, another term replaces the one waiting', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();

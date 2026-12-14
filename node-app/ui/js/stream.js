@@ -101,10 +101,10 @@
      * shown at once (an answer opened midway); otherwise it is written out from the start.
      * onDraw runs after each change on screen, onSettled once a finished text is all shown.
      */
-    create({ render, text, revealed, onDraw, onSettled }) {
+    create({ render, text, revealed, immediate = false, onDraw, onSettled }) {
       const node = h('div.assistant.streaming');
       const blocks = [];
-      let full = text, final = false, shown = revealed ? text.length : 0;
+      let full = text, final = false, shown = immediate || revealed ? text.length : 0;
       let drawn = '', last = 0, frame = 0, told = false;
 
       const draw = (upTo, now) => {
@@ -113,7 +113,7 @@
           const end = tidy(sources[sources.length - 1]);
           if (end.trim()) sources[sources.length - 1] = end; else sources.pop();
         }
-        const fade = still.matches ? 0 : FADE;
+        const fade = immediate || still.matches ? 0 : FADE;
         sources.forEach((source, index) => {
           let block = blocks[index];
           if (!block) { block = { source: null, node: h('div.chunk'), length: 0, batches: [] }; blocks.push(block); node.append(block.node); }
@@ -160,7 +160,8 @@
         /** The text so far; `finished` when no more will come. */
         set(next, finished) {
           // Text that does not continue what was there (it was replaced) is shown as it is.
-          if (!next.startsWith(full)) shown = next.length;
+          if (immediate || !next.startsWith(full)) shown = next.length;
+          if (immediate && next !== full) drawn = '';
           full = next;
           final = finished;
           if (!frame) frame = requestAnimationFrame(step);

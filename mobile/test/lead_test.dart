@@ -1,4 +1,5 @@
 // 领航's page: the thread, its cards answered with the words the backend takes, the user's words, taking back, and opening conversations.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -81,6 +82,203 @@ Finder settled(String who, [String? answer]) => find.byElementPredicate((element
     }, description: 'a settled card: $who ${answer ?? ''}');
 
 void main() {
+  testWidgets('转发确认后等总结，重连恢复同一轮，正文到达后替换提示', (tester) async {
+    final (b, _) = await openLead(tester, width: 390, prepare: (b, _) {
+      b.leadItems..clear()..add({'type':'user','id':'a','text':'交代检查'});
+      b.lead!.addAll({'working':'你的话','run':'u:a','liveRun':'r',
+        'chatTurn':{'id':'a','phase':'summarizing','revision':2}});
+    });
+    final summary = find.text('已转发 · 正在整理本轮总结');
+    final reconnect = find.text('正在重连');
+    expect(summary, findsOneWidget);
+    expect(find.byKey(const ValueKey('leadCompass')), findsNothing);
+    b.leadDown = http.Response('offline', 503);
+    b.changed();
+    await settle(tester);
+    expect(reconnect, findsOneWidget);
+    expect(summary, findsNothing);
+    b.leadDown = null;
+    b.changed();
+    await settle(tester, 25);
+    expect(reconnect, findsNothing);
+    expect(summary, findsOneWidget);
+    b.lead!.addAll({'draft':'已交代检查','chatTurn':{'id':'a','phase':'reply','revision':3}});
+    b.changed();
+    await settle(tester);
+    expect(summary, findsNothing);
+    expect(find.textContaining('已交代检查', findRichText:true), findsOneWidget);
+    expect(posts(b, 'lead/messages'), isEmpty);
+    await teardown(tester);
+  });
+
+  testWidgets('思考罗盘只随正在思考的回合旋转，减少动态时静止，交回后过程可以展开', (tester) async {
+    final (b, _) = await openLead(tester, width: 390, prepare: (b, _) {
+      b.leadItems
+        ..clear()
+        ..add({'type':'user','id':'u','text':'检查项目'})
+        ..add({'type':'user','id':'later','text':'排在后面的消息','queued':true});
+      b.lead!.addAll({'working':'你的话','run':'u:u','liveRun':'r',
+        'chatTurn':{'id':'u','phase':'thinking','revision':1}});
+    });
+    final compass = find.byKey(const ValueKey('leadCompass'));
+    double angle() => tester.widget<RotationTransition>(compass).turns.value;
+    expect(find.text('思考中…'), findsOneWidget);
+    final initial = angle();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(angle(), isNot(initial));
+    final system = tester.binding.platformDispatcher;
+    addTearDown(system.clearAccessibilityFeaturesTestValue);
+    system.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations:true);
+    await tester.pump();
+    final still = angle();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(angle(), still);
+    Future<void> state(String phase, int revision, [String draft = '']) async {
+      b.lead!.addAll({'chatTurn':{'id':'u','phase':phase,'revision':revision}, 'draft':draft});
+      b.changed();
+      await settle(tester);
+      expect(compass, findsNothing);
+      expect(find.text('思考中…'), findsNothing);
+    }
+    await state('waiting',2);
+    b.leadItems.first['progress'] = [{'title':'读取文件','id':'s','status':'running','summary':'查看项目说明。'}];
+    await state('tool',3);
+    expect(find.text('查看项目说明。'), findsOneWidget);
+    b.leadItems.first['progress'][0]['status']='completed';
+    await state('reply',4,'第一段正文');
+    await state('reply',3,'过期正文');
+    expect(find.textContaining('第一段正文',findRichText:true), findsOneWidget);
+    await state('stopping',5);
+    b.lead!.addAll({'chatTurn':null,'working':null,'run':null,'liveRun':null});
+    b.leadItems.add({'type':'note','id':'n','text':'已停止','requestId':'u','partial':'第一段正文'});
+    b.changed();
+    await settle(tester);
+    expect(compass, findsNothing);
+    expect(find.text('查看项目说明。'), findsNothing);
+    expect(tester.getTopLeft(find.text('已停止')).dy,lessThan(tester.getTopLeft(find.byKey(const ValueKey('later'))).dy));
+    final toggle = find.widgetWithText(TextButton, '执行过程');
+    expect(tester.getSize(toggle).height, greaterThanOrEqualTo(44));
+    expect(find.descendant(of: toggle, matching: find.text('1 次调用')), findsOneWidget);
+    expect(find.descendant(of: toggle, matching: find.byIcon(Icons.chevron_right)), findsOneWidget);
+    await tester.tap(toggle);
+    await settle(tester);
+    expect(find.descendant(of: toggle, matching: find.byIcon(Icons.expand_more)), findsOneWidget);
+    expect(tester.getTopLeft(find.text('查看项目说明。')).dx, greaterThan(tester.getTopLeft(toggle).dx));
+    expect(find.text('查看项目说明。'), findsOneWidget);
+    expect(find.textContaining('第一段正文',findRichText:true), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('lead tool progress stays on the initiating message across retries and channel switches', (tester) async {
+    final (b, _) = await openLead(tester, width: 390, prepare: (b, _) {
+      b.leadItems.clear();
+      b.lead!['board'] = {'tasks': [], 'channels': [
+        for (final id in ['alpha', 'beta']) {'id': id, 'name': id, 'projects': ['app']},
+      ]};
+    });
+    Future<void> tap(Finder f) async {
+      await tester.tap(f);
+      await settle(tester, 2);
+    }
+    await tap(find.text('全部'));
+    await tap(find.text('# alpha'));
+    await tester.enterText(find.byType(EditableText).last, '看一下项目');
+    await tester.pump();
+    await tap(find.byTooltip('发送'));
+    final user = b.leadItems.single;
+    user['progress'] = [
+      {'title': '运行命令', 'status': 'running', 'id': 'step1', 'summary': '先查项目状态。', 'input': 'private', 'output': 'private'},
+    ];
+    b.lead!.addAll({'progressVersion': 1, 'draft': '先查项目状态。', 'draftInProgress': true, 'working': '你的话', 'activeChannel': 'alpha', 'step': '正在运行命令'});
+    b.changed();
+    await settle(tester);
+    expect(find.text('先查项目状态。'), findsOneWidget);
+    expect(find.text('运行命令'), findsOneWidget);
+    expect(find.text('运行中'), findsOneWidget);
+    expect(find.textContaining('private'), findsNothing);
+    await tap(find.text('alpha').first);
+    await tap(find.text('# beta'));
+    expect(find.text('运行命令'), findsNothing);
+    await tap(find.text('beta').first);
+    await tap(find.text('# alpha'));
+    b.leadDown = http.Response('offline', 503);
+    b.changed();
+    await settle(tester);
+    expect(find.text('运行中'), findsOneWidget);
+    user['progress'] = [
+      {'title': '运行命令', 'status': 'completed', 'id': 'step1', 'summary': '先查项目状态。'},
+      {'title': '读取文件', 'status': 'failed', 'id': 'step2'},
+    ];
+    b.lead!.addAll({'progressVersion': 4, 'step': '', 'draft': '', 'draftInProgress': false});
+    b.leadDown = null;
+    b.changed();
+    await settle(tester, 25);
+    expect(find.text('运行中'), findsNothing);
+    expect(find.text('完成'), findsOneWidget);
+    expect(find.text('失败'), findsOneWidget);
+    b.lead!['working'] = null;
+    b.leadItems.add({'id': 'reply', 'type': 'lead', 'text': '检查结束', 'channel': 'alpha'});
+    b.changed();
+    await settle(tester);
+    expect(find.text('运行命令'), findsOneWidget);
+    expect(find.text('读取文件'), findsOneWidget);
+    expect(find.text('检查结束'), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('saved messages survive a failed read, preserve edits, then reconcile by id in their channel', (tester) async {
+    final (b, _) = await openLead(tester, width: 390, prepare: (b, _) {
+      b.leadItems.clear();
+      b.lead!['board'] = {'tasks': [], 'channels': [
+        for (final id in ['alpha', 'beta']) {'id': id, 'name': id, 'projects': ['app']},
+      ]};
+    });
+    Future<void> tap(Finder f) async {
+      await tester.tap(f);
+      await settle(tester, 2);
+    }
+    expect(find.textContaining('领航简报'), findsNothing);
+    await tap(find.text('全部'));
+    await tap(find.text('# alpha'));
+    final box = find.byType(EditableText).last;
+    String draft() => tester.widget<EditableText>(box).controller.text;
+    final gate = Completer<void>();
+    b.leadSendGate = gate.future;
+    b.leadDown = http.Response('offline', 503);
+    b.leadQueued = true;
+    await tester.enterText(box, '第一句');
+    await tester.pump();
+    await tap(find.byTooltip('发送'));
+    await tester.enterText(box, '第二句');
+    gate.complete();
+    await settle(tester, 2);
+    expect(draft(), '第二句');
+    expect(find.text('第一句'), findsOneWidget);
+    expect(find.textContaining('排队'), findsOneWidget);
+    await tap(find.byTooltip('发送'));
+    expect(draft(), isEmpty);
+    expect(find.text('第二句'), findsOneWidget);
+    await tap(find.text('alpha').first);
+    await tap(find.text('# beta'));
+    expect(find.text('第一句'), findsNothing);
+    await tester.enterText(box, '保留这句');
+    await tester.pump();
+    b.leadSendFailure = http.Response('{"error":"failed"}', 409);
+    await tap(find.byTooltip('发送'));
+    expect(draft(), '保留这句');
+    b.leadDown = null;
+    for (final item in b.leadItems) { item.remove('queued'); }
+    b.changed();
+    await settle(tester);
+    await tap(find.text('beta').first);
+    await tap(find.text('# alpha'));
+    expect(draft(), isEmpty);
+    expect(find.text('第一句'), findsOneWidget);
+    expect(find.text('第二句'), findsOneWidget);
+    expect(find.textContaining('排队'), findsNothing);
+    await teardown(tester);
+  });
+
   testWidgets('project channels scope messages, task details and results on a narrow phone', (tester) async {
     final (backend, _) = await openLead(tester, width: 340, prepare: (backend, _) {
       backend.lead!['board'] = {
@@ -96,7 +294,8 @@ void main() {
         ]
       };
     });
-    await tester.tap(find.text('全部 ▾'));
+    expect(find.text('我的任务'), findsNothing);
+    await tester.tap(find.text('全部'));
     await settle(tester);
     await tester.tap(find.text('项目 · app'));
     await settle(tester);
@@ -105,27 +304,39 @@ void main() {
     await tester.tap(find.byTooltip('发送'));
     await settle(tester);
     expect((posts(backend, 'lead/messages').single['body'] as Map)['channel'], 'project:app');
-    await tester.tap(find.textContaining('领航简报'));
+    await workspacePage(tester,'任务');
+    await tester.tap(find.text('全部'));
+    await settle(tester);
+    await tester.tap(find.text('项目 · app'));
+    await settle(tester);
+    await tester.tap(find.text('检查登录').first);
     await settle(tester);
     expect(find.text('核对整体结果'), findsOneWidget);
     expect(find.text('暂停自动推进'), findsOneWidget);
+    await tester.tap(find.text('分工与操作'));
+    await settle(tester);
     expect(find.text('交接到新对话'), findsOneWidget);
     expect(find.text('1. 复现问题'), findsOneWidget);
-    expect(find.text('已核对'), findsOneWidget);
+    expect(find.text('已核对'), findsNothing);
     await tester.tap(find.text('任务记忆'));
     await settle(tester);
     await tester.tap(find.text('取消'));
     await settle(tester);
-    await tester.tap(find.text('任务'));
+    await tester.tap(find.byTooltip('返回列表'));
     await settle(tester);
     expect(find.text('其他频道任务'), findsNothing);
     await tester.tap(find.text('检查登录'));
     await settle(tester);
     expect(find.text('已生成报告'), findsOneWidget);
     expect(find.text('report.md'), findsOneWidget);
-    await tester.tap(find.text('成果'));
+    expect(find.text('无法预览'), findsOneWidget);
+    await tester.tap(find.text('查看成果'));
     await settle(tester);
     expect(find.text('检查登录'), findsOneWidget);
+    expect(find.text('report.md'), findsOneWidget);
+    expect(find.text('已生成报告'), findsOneWidget);
+    expect(find.text('已核对'), findsOneWidget);
+    expect(find.text('交接到新对话'), findsNothing);
     await teardown(tester);
   });
 
@@ -2061,7 +2272,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('领航\'s reply is written out as a conversation\'s answer is: the same widget and Markdown, paced while it comes, and going on where it was when the reply is kept', (tester) async {
+  testWidgets('领航\'s reply is written out as a conversation\'s answer is: the same widget and Markdown, each received delta appears in full', (tester) async {
     const said = '先看了两处：\n\n- 第一处在 [登录页](https://example.com/login)，空白是因为冷启动没等配置\n- 第二处是缓存\n\n```dart\nawait config.ready;\n```\n\n改完再告诉你。';
     final (backend, _) = await openLead(tester, prepare: (backend, named) {
       backend.leadItems
@@ -2081,24 +2292,25 @@ void main() {
     }
     String shown(Finder row) => tester.widgetList<Answer>(find.descendant(of: row, matching: find.byType(Answer))).map((answer) => answer.text).join('\n\n');
     final draft = find.byKey(const ValueKey('draft')), kept = find.byKey(const ValueKey('l1'));
-    // All of it arrives at once: it is written out, a piece at a time, not put down whole.
+    // An incomplete fence is tidied, then the full next delta appears in one update.
     final words = find.descendant(of: draft, matching: find.byType(StreamingAnswer));
-    await deliver(() => backend.lead!['draft'] = said, words);
+    await deliver(() => backend.lead!['draft'] = '先看了两处：\n\n```', words);
     await tester.pump(const Duration(milliseconds: 60));
     expect(words, findsOneWidget);
     expect(tester.widget<StreamingAnswer>(words).live, isTrue);
-    expect(shown(draft).length, lessThan(said.length), reason: 'part of it is on screen');
+    expect(shown(draft), '先看了两处：');
     // A half-written list item or code block is never drawn as raw Markdown.
     expect(shown(draft), isNot(contains('```')));
     final state = tester.state(words);
     final keptWords = find.descendant(of: kept, matching: find.byType(StreamingAnswer));
-    // The reply is kept before all of it is on screen: the same words go on being written where they were, not drawn again whole.
+    await deliver(() => backend.lead!['draft'] = said, find.descendant(of: draft, matching: find.textContaining('改完再告诉你。', findRichText: true)));
+    expect(shown(draft), contains('改完再告诉你。'));
     await deliver(() {
       backend.leadItems.add({'id': 'l1', 'type': 'lead', 'text': said, 'run': 'r1', 'at': '2026-11-28T10:00:09.000Z'});
       backend.lead!.addAll({'run': null, 'liveRun': null, 'working': null, 'draft': ''});
     }, keptWords);
     expect(draft, findsNothing);
-    expect(shown(kept).length, lessThan(said.length), reason: 'still being written out');
+    expect(shown(kept), said);
     expect(tester.state(keptWords), same(state));
     expect(tester.widget<StreamingAnswer>(keptWords).live, isFalse);
     await settle(tester);
@@ -2111,7 +2323,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('two answers in a row: the next one starting to be written leaves the one just kept writing on where it was, no jump and nothing lost, each to its end', (tester) async {
+  testWidgets('two answers in a row: the first remains complete when the next starts', (tester) async {
     const first = '登录页看完了：\n\n- 按钮先画了出来，配置还没到\n- 缓存里的旧配置也被读了\n\n```dart\nawait config.ready;\n```\n\n改完再告诉你。';
     const second = '缓存那边也看了，没问题。';
     final (backend, _) = await openLead(tester, prepare: (backend, named) {
@@ -2136,13 +2348,12 @@ void main() {
     final draftWords = find.descendant(of: draft, matching: find.byType(StreamingAnswer));
     await deliver(() => backend.lead!['draft'] = first, draftWords);
     final writer = tester.state(draftWords);
-    // Kept while being written out, and the next answer starts right away.
+    // The next answer starts immediately.
     await deliver(() {
       backend.leadItems.add({'id': 'l1', 'type': 'lead', 'text': first, 'run': 'r1', 'at': '2026-11-28T10:00:09.000Z'});
       backend.lead!.addAll({'run': null, 'liveRun': null, 'working': null, 'draft': ''});
     }, firstWords);
-    final before = shown(kept).length;
-    expect(before, lessThan(first.length), reason: 'still being written out when the next answer starts');
+    expect(shown(kept),first);
     await deliver(() {
       backend.leadItems.add({'id': 'u2', 'type': 'user', 'text': '再看缓存', 'at': '2026-11-28T10:00:10.000Z'});
       backend.lead!.addAll({'run': 'u:u2', 'liveRun': 'r2', 'working': '', 'draft': second});
@@ -2150,16 +2361,6 @@ void main() {
     // The first answer's words are the same writer as before, not drawn again: they go on from where they were, without a jump.
     expect(tester.state(firstWords), same(writer));
     expect(tester.state(draftWords), isNot(same(writer)));
-    final lengths = [before, shown(kept).length];
-    expect(lengths.last, lessThan(first.length), reason: 'the rest is not shown all at once when the next answer starts');
-    for (var frame = 0; frame < 40; frame++) {
-      await tester.pump(const Duration(milliseconds: 50));
-      lengths.add(shown(kept).length);
-    }
-    // Only ever more of it, in small steps, and in the end all of it, as the plain answer.
-    for (var index = 1; index < lengths.length; index++) {
-      expect(lengths[index], greaterThanOrEqualTo(lengths[index - 1]), reason: '$lengths');
-    }
     expect(tester.widget<Answer>(find.descendant(of: kept, matching: find.byType(Answer))).text, first);
     expect(find.descendant(of: kept, matching: find.text('await config.ready;')), findsOneWidget);
     // The second answer is written beside it all along, and ends whole as well.

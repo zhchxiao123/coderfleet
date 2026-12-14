@@ -346,7 +346,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         _select(fromList ? Destination.history : Destination.compose);
       },
       onHistory: fromList ? _showHistory : null,
-      drawer: secondary ? null : (active) => _drawer(current, active: active),
+      drawer: secondary ? null : (active) => _drawer(current),
       onCompose: secondary ? null : () => _select(Destination.compose),
     );
     current.stop();
@@ -412,12 +412,13 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   }
 
   /// 领航's thread; like a conversation, the list stops polling while it is open.
-  void _lead([String task = '']) {
+  String _origin = '全部';
+  void _lead([String task = '', Destination page = Destination.lead, String channel = '']) {
     final client = widget.state.client, current = feed;
     if (client == null || current == null) return;
     current.stop();
     openThreads++;
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => LeadScreen(client: client, feed: current, wait: widget.feedWait, initialTask: task))).then((_) {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => LeadScreen(client: client, feed: current, wait: widget.feedWait, initialTask: task, initialPage:page, initialChannel:channel, select:_select))).then((_) {
       openThreads--;
       if (mounted && !_chatOpen) feed?.start();
     });
@@ -559,12 +560,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     ]);
   }
 
-  Widget _drawer(ConversationFeed current, {String? active}) => WorkspaceDrawer(
-    feed: current, active: active, select: _select,
-    open: (item) {
-      _endSearch();
-      _open(conversation: item);
-    },
+  Widget _drawer(ConversationFeed current) => WorkspaceDrawer(
+    feed:current, select:_select, openChannel:(id)=>_lead('',Destination.lead,id),
   );
 
   void _select(Destination destination) {
@@ -578,6 +575,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       case Destination.compose:
         Navigator.of(context).popUntil((route) => route.isFirst);
         _endSearch();
+        _origin = '全部';
         searching = destination == Destination.search;
         if (destination == Destination.compose) {
           widget.state.rememberChat(current.client.profile.id, null);
@@ -592,7 +590,9 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       case Destination.servers:
         _backends();
       case Destination.lead:
-        _lead();
+      case Destination.tasks:
+      case Destination.channels:
+        _lead('',destination);
       case Destination.schedules:
         _schedules();
       case Destination.archive:
@@ -707,8 +707,9 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     final palette = context.palette;
     final current = feed;
     return Scaffold(
+      drawer: current == null ? null : _drawer(current),
       appBar: AppBar(
-        leading: BackButton(onPressed: _leaveHistory),
+        leading: searching || current == null ? BackButton(onPressed: _leaveHistory) : const SidebarButton(),
         flexibleSpace: iosGlass(context) ? glassBar : null,
         backgroundColor: iosGlass(context) ? Colors.transparent : null,
         titleSpacing: 0,
@@ -731,7 +732,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
           ? const SizedBox()
           : ListenableBuilder(listenable: Listenable.merge([current, search]), builder: (context, _) {
               if (current.unauthorized || !current.loaded) return _status(current);
-              final list = current.conversations;
+              final list = searching || _origin=='全部' ? current.conversations
+                  : current.conversations.where((c)=>c.dispatched==(_origin=='领航派发')).toList();
               final notice = updateNotice(appVersion, current.updates, ios: defaultTargetPlatform == TargetPlatform.iOS);
               return Column(children: [
                 if (notice != null && !current.closedNotices.contains(notice.key))
@@ -739,9 +741,14 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                 if (current.error != null)
                   Container(width: double.infinity, color: palette.amber.withValues(alpha: 0.12), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                       child: Text('连接中断，正在重连…', style: TextStyle(color: palette.amber, fontSize: 13))),
+                if (!searching) Row(children:[
+                  for(final label in ['全部','领航派发','我发起的'])
+                    Expanded(child: TextButton(onPressed:()=>setState(()=>_origin=label),
+                      child:Text(label,style:TextStyle(color:label==_origin?palette.accent:palette.text2)))),
+                ]),
                 Expanded(child: searching && search != null && search!.query.isNotEmpty
                     ? _searchList(current, search!)
-                    : list.isEmpty
+                    : list.isEmpty && !current.hasMore
                     ? const _Notice(icon: Icons.chat_bubble_outline, title: '还没有对话', text: '点右上角的笔，选一个项目开始。')
                     : RefreshIndicator.adaptive(
                         onRefresh: _refresh,
@@ -832,10 +839,6 @@ class _Row extends StatelessWidget {
             Text(label, style: small.copyWith(color: color, fontWeight: FontWeight.w600)),
             Text(' · ', style: small),
           ],
-          if (conversation.taskTitle.isNotEmpty) ...[
-            Tooltip(message: conversation.taskTitle, child: Icon(Icons.playlist_add_check, size: 16, color: palette.text2, semanticLabel: '已关联任务')),
-            const SizedBox(width: 3),
-          ],
           // Opened by a 定时 (the desktop's clock mark): which one.
           if (conversation.schedule.isNotEmpty) ...[
             Icon(Icons.alarm, size: 13, color: palette.text3, semanticLabel: '定时开的'),
@@ -844,6 +847,9 @@ class _Row extends StatelessWidget {
           Expanded(child: Text(conversation.schedule.isEmpty ? project : '$project · ${conversation.schedule}', maxLines: 1, overflow: TextOverflow.ellipsis, style: small)),
           if (onDismiss != null) DismissButton(onPressed: onDismiss!),
         ])),
+        if (conversation.taskTitle.isNotEmpty)
+          Text('${conversation.dispatched ? '领航派发' : '关联任务'} · ${conversation.taskTitle}',
+            maxLines:1,overflow:TextOverflow.ellipsis,style:small.copyWith(color:palette.accent)),
       ]),
     ));
   }

@@ -539,6 +539,13 @@
   CF.chat = {
     /** One turn as the conversation draws it (for tests; the view draws it itself). */
     turnNode,
+
+    // Public summaries have no tool detail endpoint. Never offer the ordinary input/output panel.
+    progressRow(tool) {
+      const state = TOOL_STATES[tool.status] || TOOL_STATES.unknown;
+      return h('div.flow-row.tool-' + state.className, { dataset: { step: tool.id } },
+        toolGlyph(tool.status), h('span.label', tool.title), h('span.tool-state', state.label));
+    },
     slashMatches,
 
     /** Draws every turn again (after a display setting such as the time zone changed). */
@@ -807,12 +814,16 @@
         const record = CF.findConversation(current.conversationId);
         taskButton.hidden = !(record && CF.state.lead?.board && CF.leadBoard);
         const task = record && CF.leadBoard?.linked(record.id);
-        taskButton.textContent = task ? '查看任务' : '关联任务';
+        taskContext.hidden = !task;
+        if (task) {
+          const worker = task.workers.find(w=>w.id===record.id);
+          taskContext.replaceChildren(h('b',worker?.part?'领航派发':'关联任务'),h('span',task.title),
+            h('small',worker ? CF.leadBoard.workerText(worker)+' · ' : '', '任务',CF.leadBoard.statusText(task)),
+            h('strong',task.ready?'查看成果 ›':'查看任务 ›'));
+        }
+        taskButton.hidden ||= !!task;
+        taskButton.textContent = task ? '查看任务' : '交给领航';
         taskButton.title = task?.title || '转为任务或加入已有任务';
-        followButton.hidden = !(record && CF.state.lead?.enabled && CF.state.lead.configured);
-        followButton.classList.toggle('on', Boolean(record?.lead));
-        followButton.title = record?.lead ? '这个对话停下来等人的时候，先由领航来定。你自己在这儿聊的时候它不插手，你有一阵没回它才接。点一下改成我自己来' : '这个对话只找你。点一下交给领航来跟';
-        followButton.replaceChildren(CF.icon('lead', 13), record?.lead ? '领航在跟' : '我自己来');
         // `account` empty: the project no longer holds the account this conversation used.
         // (A backend from before projects held several accounts does not say; there the types are compared.)
         current.readOnly = Boolean(record && info && (record.account === undefined ? record.type && record.type !== info.type : !record.account && record.type));
@@ -1248,24 +1259,22 @@
           say: async text => { textarea.value = text; updateComposer(); await send(); },
         });
       };
-      // 领航在跟 / 我自己来: who gets what this conversation stops on. Only there once 领航 has been started.
+      const taskContext = h('button.lb-context.task-context',{hidden:true,on:{click:()=>{
+        const task = CF.leadBoard.linked(current.conversationId);
+        if (task) CF.leadBoard.open(task.id,!!task.ready);
+      }}});
       const taskButton = h('button.btn.small.ghost', { hidden:true, on:{click:()=>{
         const record = CF.findConversation(current.conversationId);
         if (record) CF.leadBoard.connect(record);
       }}});
-      const followButton = h('button.follow-toggle', { hidden: true, on: { click: () => CF.busy(followButton, async () => {
-        const record = CF.findConversation(current.conversationId);
-        await CF.api('PUT', 'conversations/' + current.conversationId + '/lead', { follow: !record?.lead });
-        await CF.app.refreshConversations();
-      }) } });
       // The project's files and shell, in the third column: they belong to the project, so they stay through its conversations.
       CF.dock.enter(projectId || '');
-      const topbar = h('div.topbar', title, meta, h('div.spacer'), taskButton, followButton, jobButton, more, projectId ? CF.dock.button(projectId) : null);
+      const topbar = h('div.topbar', title, meta, h('div.spacer'), taskButton, jobButton, more, projectId ? CF.dock.button(projectId) : null);
       // The title row sits in the window bar, above the sidebar and the page.
       CF.app.setBar(topbar);
       container.replaceChildren(chatRow);
       chatRow.append(
-        (chatColumn.append(rail, current.conversationId ? transcript : welcome,
+        (chatColumn.append(rail, taskContext, current.conversationId ? transcript : welcome,
           h('div.composer-wrap', toEnd, notice, followHost, suggestHost, h('div.composer', { on: attach.drop }, slashMenu, attach.row, textarea, attach.input,
             h('div.composer-bar', attachButton, chip, accountChip, modelSelect, effortSelect, autoButton, jobToggle, hint, sendButton)))), chatColumn),
       );

@@ -8,17 +8,23 @@ import '../state.dart';
 import 'glass.dart';
 import 'theme.dart';
 
-enum Destination { compose, history, search, lead, schedules, archive, projects, accounts, settings, servers }
+enum Destination { compose, history, search, lead, tasks, channels, schedules, archive, projects, accounts, settings, servers }
 
 class WorkspaceDrawer extends StatelessWidget {
-  const WorkspaceDrawer({super.key, required this.feed, required this.select, required this.open, this.active});
+  const WorkspaceDrawer({super.key, required this.feed, required this.select, required this.openChannel,
+    this.board, this.active = Destination.history});
   final ConversationFeed feed;
   final ValueChanged<Destination> select;
-  final ValueChanged<Conversation> open;
-  final String? active;
+  final ValueChanged<String> openChannel;
+  final Destination active;
+  final LeadBoard? board;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => board != null ? _drawer(context, board) : _DrawerData(
+    feed: feed, builder: _drawer,
+  );
+
+  Widget _drawer(BuildContext context, LeadBoard? data) {
     final p = context.palette;
     final manage = feed.client.canManage;
     final width = (MediaQuery.sizeOf(context).width * .88).clamp(0.0, 370.0);
@@ -27,48 +33,19 @@ class WorkspaceDrawer extends StatelessWidget {
       select(to);
     }
 
+    final pending = data?.tasks.where((t) => t.status == 'wait').length ?? 0;
+    final pins = data?.channels.where((c) => c.pinned).toList() ?? [];
     Widget link(IconData icon, String name, Destination to) => ListTile(
       minTileHeight: 46,
-      leading: Icon(icon, size: 21, color: p.text),
+      selected: active == to,
+      selectedColor: p.accent,
+      selectedTileColor: p.accent.withValues(alpha: .10),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      leading: Icon(icon, size: 21),
       title: Text(name, style: const TextStyle(fontWeight: FontWeight.w500)),
+      trailing: to == Destination.tasks && pending > 0
+          ? Badge(backgroundColor:p.amber.withValues(alpha:.15), textColor:p.amber, label:Text('$pending')) : null,
       onTap: () => go(to),
-    );
-    Widget heading(String text) => Padding(
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
-      child: Text(
-        text,
-        style: TextStyle(color: p.text2, fontWeight: FontWeight.w600, fontSize: 13),
-      ),
-    );
-    Widget thread(Conversation c) => ListTile(
-      dense: true,
-      selected: c.id == active,
-      selectedTileColor: p.fill,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
-      title: Text(
-        c.name,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(fontSize: 15, color: p.text),
-      ),
-      subtitle: Text(
-        [feed.project(c.projectId)?.name ?? c.projectId, if (c.standing.isNotEmpty) c.standing].join(' · '),
-        style: TextStyle(
-          fontSize: 12,
-          color: c.waits
-              ? p.amber
-              : c.working
-              ? p.accent
-              : p.text2,
-        ),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      trailing: Text(relativeTime(c.updatedAt), style: TextStyle(fontSize: 12, color: p.text2)),
-      onTap: () {
-        Navigator.pop(context);
-        if (c.id != active) open(c);
-      },
     );
     return Drawer(
       width: width,
@@ -103,70 +80,33 @@ class WorkspaceDrawer extends StatelessWidget {
                         onPressed: () => go(Destination.search),
                         icon: const Icon(CupertinoIcons.search),
                       ),
-                      IconButton(
-                        tooltip: '新对话',
-                        onPressed: () => go(Destination.compose),
-                        icon: const Icon(CupertinoIcons.square_pencil),
-                      ),
                     ],
                   ),
                 ),
-                Expanded(
-                  child: ListenableBuilder(
-                    listenable: feed,
-                    builder: (context, _) {
-                      final waiting = feed.conversations.where((c) => c.waits);
-                      final recent = feed.conversations.where((c) => !c.waits).toList()
-                        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-                      return ListView(
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        children: [
-                          link(CupertinoIcons.bubble_left_bubble_right, '全部对话', Destination.history),
-                          link(CupertinoIcons.compass, '领航', Destination.lead),
-                          link(CupertinoIcons.clock, '定时任务', Destination.schedules),
-                          if (manage)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: p.surface.withValues(alpha: .7),
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: Row(
-                                  children: [
-                                    for (final (icon, label, target) in const [
-                                      (CupertinoIcons.folder, '项目', Destination.projects),
-                                      (CupertinoIcons.person_2, '账号', Destination.accounts),
-                                      (CupertinoIcons.slider_horizontal_3, '管理', Destination.settings),
-                                    ])
-                                      Expanded(
-                                        child: InkWell(
-                                          onTap: () => go(target),
-                                          borderRadius: BorderRadius.circular(18),
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(vertical: 12),
-                                            child: Column(
-                                              children: [
-                                                Icon(icon, size: 21),
-                                                const SizedBox(height: 5),
-                                                Text(label, style: const TextStyle(fontSize: 13)),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          if (waiting.isNotEmpty) ...[heading('等你回'), ...waiting.take(4).map(thread)],
-                          if (recent.isNotEmpty) ...[heading('最近对话'), ...recent.take(10).map(thread)],
-                          if (manage) link(CupertinoIcons.archivebox, '已归档', Destination.archive),
-                        ],
-                      );
-                    },
-                  ),
-                ),
+                Expanded(child: ListView(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  children: [
+                    link(Icons.auto_awesome_outlined, '领航', Destination.lead),
+                    link(CupertinoIcons.bubble_left_bubble_right, '对话', Destination.history),
+                    link(Icons.checklist_rounded, '任务', Destination.tasks),
+                    link(Icons.tag, '频道', Destination.channels),
+                    if (manage) ...[
+                      const Divider(height: 32),
+                      link(CupertinoIcons.cube, '项目', Destination.projects),
+                      link(CupertinoIcons.person_2, '账号', Destination.accounts),
+                      link(CupertinoIcons.slider_horizontal_3, '设置', Destination.settings),
+                    ],
+                    if (pins.isNotEmpty) ...[
+                      const Divider(height: 32),
+                      Padding(padding: const EdgeInsets.all(14), child: Text('置顶频道',style: TextStyle(color:p.text3,fontSize:13))),
+                      for (final c in pins) ListTile(
+                        leading: Icon(c.automatic ? CupertinoIcons.folder : Icons.tag, size:20),
+                        title: Text(c.name, maxLines:1, overflow: TextOverflow.ellipsis),
+                        onTap: () { Navigator.pop(context); openChannel(c.id); },
+                      ),
+                    ],
+                  ],
+                )),
                 const Divider(),
                 ListTile(
                   leading: Icon(CupertinoIcons.rectangle_stack, color: p.text),
@@ -182,4 +122,20 @@ class WorkspaceDrawer extends StatelessWidget {
       ),
     );
   }
+}
+
+// Outside the lead screen read once when the drawer opens. Keep navigation usable offline.
+class _DrawerData extends StatefulWidget {
+  const _DrawerData({required this.feed, required this.builder});
+  final ConversationFeed feed;
+  final Widget Function(BuildContext, LeadBoard?) builder;
+  @override
+  State<_DrawerData> createState() => _DrawerDataState();
+}
+class _DrawerDataState extends State<_DrawerData> {
+  late final data = widget.feed.client.leadChanges('',wait:Duration.zero).then((value)=>value?.view.board);
+  @override
+  Widget build(BuildContext context) => FutureBuilder<LeadBoard?>(
+    future:data, builder:(context,snapshot)=>widget.builder(context,snapshot.data),
+  );
 }

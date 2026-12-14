@@ -2752,3 +2752,141 @@ test('every call of an outside tool leaves one line: which tool, 可查 or 你�
   read.one('lead-tool-line-head').click();
   assert.equal(page.all('lead-tool-line')[0].one('lead-tool-args').textContent, '{"q":"登录"}');
 });
+
+test('a saved lead message and the next draft do not wait for refresh, regress on a late page or duplicate on echo', async () => {
+  const { CF, visit } = page();
+  const box = visit();
+  await settle();
+  const empty = { ...CF.state.lead };
+  const reads = [], posts = [];
+  CF.getWithStatus = () => new Promise((resolve, reject) => reads.push({ resolve, reject }));
+  CF.api = (_method, _path, body) => new Promise(resolve => posts.push(() => {
+    const item = { ...body, type: 'user', id: String(posts.length), at: new Date().toISOString(), queued: true };
+    resolve({ item });
+    return item;
+  }));
+  const bubbles = () => box.container.all('user-msg');
+  box.type('相同内容');
+  box.send.click();
+  box.textarea.fire('keydown', { key: 'Enter' });
+  assert.equal(posts.length, 1);
+  assert.equal(bubbles().length, 0);
+  const a = posts[0]();
+  await settle();
+  assert.equal(box.textarea.value, '');
+  assert.equal(bubbles().length, 1);
+  assert.match(bubbles()[0].textContent, /排队/);
+  box.type('相同内容');
+  box.send.click();
+  box.type('下一条');
+  const b = posts[1]();
+  await settle();
+  assert.equal(box.textarea.value, '下一条');
+  assert.equal(box.send.disabled, false);
+  assert.equal(bubbles().length, 2);
+  reads[1].resolve({ ...empty, items: [a] });
+  await settle();
+  assert.equal(bubbles().length, 2);
+  const latest = CF.lead.refresh();
+  reads[2].resolve({ ...empty, items: [a, b].map(item => ({ ...item, queued: false })) });
+  await latest;
+  reads[0].resolve(empty);
+  await settle();
+  assert.equal(bubbles().length, 2);
+  assert.doesNotMatch(box.container.textContent, /排队/);
+  box.send.click();
+  posts[2]();
+  await settle();
+  reads[3].reject(new Error('offline'));
+  await settle();
+  assert.equal(bubbles().length, 3);
+  assert.equal(box.textarea.value, '');
+});
+
+test('tool updates stay with their message, including a refresh that finishes out of order', async () => {
+  const { CF, visit } = page();
+  const box = visit();
+  await settle();
+  const base = { ...CF.state.lead };
+  const step = { id: 'tool-1', title: '读取文件', summary: '我先看交付记录。' };
+  CF.chat.progressRow = tool => h('div.flow-row', tool.title, tool.status);
+  const state = (status, progressVersion) => ({ ...base, progressVersion, items: [
+    { type: 'user', id: 'a', text: '第一条', progress: [{ ...step, status }] },
+    { type: 'user', id: 'b', text: '第二条', queued: true },
+  ] });
+  const apply = data => { CF.getWithStatus = async () => data; return CF.lead.refresh(); };
+  await apply(state('running', 1));
+  assert.match(box.container.one('lead-request').textContent, /第一条.*我先看交付记录。读取文件running/);
+  await apply(state('failed', 2));
+  await apply(state('running', 1));
+  await apply(state('failed', 2));
+  assert.equal(box.container.all('flow-row').length, 1);
+  assert.match(box.container.one('lead-request').textContent, /读取文件failed/);
+  assert.doesNotMatch(box.container.one('lead-request').textContent, /第二条/);
+});
+
+test('thinking belongs to one running request; process, deltas and final reply stay ahead of the queue', async () => {
+  const { CF, visit } = page();
+  const box = visit();
+  await settle();
+  const base = { ...CF.state.lead, working:'你的话', run:'u:a', liveRun:'r' };
+  CF.markdown = text => CF.h('div',text);
+  CF.chat.progressRow = tool => h('div.flow-row',tool.title,tool.status);
+  const user = {type:'user',id:'a',text:'请检查'};
+  const items = [user,{type:'user',id:'b',text:'下一轮',queued:true}];
+  const show = async (phase,revision,draft='') => {
+    const chatTurn = phase ? {id:'a',phase,revision} : null;
+    CF.getWithStatus = async () => ({...base,items:[...items],working:phase?'你的话':null,draft,chatTurn});
+    await CF.lead.refresh();
+  };
+  await show('thinking',1);
+  assert.equal(box.container.all('lead-compass').length,1);
+  assert.match(box.container.textContent,/请检查.*思考中….*下一轮/s);
+  await show('waiting',2);
+  assert.equal(box.container.one('lead-compass'),undefined);
+  user.progress = [{id:'s',title:'读取文件',summary:'进度一',status:'running'}];
+  await show('tool',3);
+  assert.equal(box.container.one('lead-compass'),undefined);
+  user.progress[0].status='completed';
+  await show('reply',5,'第一段');
+  await show('reply',4,'旧正文');
+  assert.match(box.container.textContent,/进度一.*读取文件.*第一段.*下一轮/s);
+  items.push({type:'lead',id:'z',requestId:'a',run:'r',text:'正文结束'});
+  await show(null,6);
+  assert.equal(box.container.one('flow-row'),undefined);
+  assert.equal(box.container.one('lead-compass'),undefined);
+  box.container.one('lead-steps-toggle').click();
+  assert.match(box.container.textContent,/进度一.*读取文件.*正文结束.*下一轮/s);
+});
+
+test('reconnect overrides the forward summary until a fresh snapshot, then text replaces the status', async () => {
+  const {CF, visit, sent} = page();
+  CF.markdown = text => CF.h('div',text);
+  const {container} = visit();
+  const state = {...CF.state.lead, etag:'a', working:'你的话', run:'u:a', liveRun:'r',
+    items:[{type:'user', id:'a', text:'交代检查'}], chatTurn:{id:'a',phase:'summarizing',revision:1}};
+  const reads = [];
+  CF.getWithStatus = path => new Promise((resolve, reject) => reads.push({resolve,reject,path}));
+  const watch = CF.lead.watch();
+  reads[0].resolve(state);
+  await settle();
+  assert.match(container.textContent,/已转发 · 正在整理本轮总结/);
+  assert.equal(container.one('lead-compass'),undefined);
+  reads[1].reject(new Error('offline'));
+  await settle();
+  assert.match(container.textContent,/正在重连/);
+  assert.doesNotMatch(container.textContent,/正在整理|思考中/);
+  await new Promise(resolve => setTimeout(resolve,800));
+  assert.match(reads[2].path,/since=&wait=0/);
+  reads[2].resolve(state);
+  await settle();
+  assert.match(container.textContent,/已转发 · 正在整理本轮总结/);
+  reads[3].resolve({...state, draft:'已交代检查',chatTurn:{...state.chatTurn,phase:'reply',revision:2}});
+  await settle();
+  assert.match(container.textContent,/已交代检查/);
+  assert.doesNotMatch(container.textContent,/正在重连|正在整理|思考中/);
+  assert.deepEqual(sent,[]);
+  CF.state.backendId = 'other';
+  reads[4].resolve(state);
+  await watch;
+});

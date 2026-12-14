@@ -124,7 +124,9 @@ class FakeBackend {
   /// 领航 (GET lead/changes): null is a backend from before it (404).
   Map<String, dynamic>? lead;
   /// While set, what answers GET lead/changes instead (something on the way failing, as a tunnel whose computer is offline).
-  http.Response? leadDown;
+  http.Response? leadDown, leadSendFailure;
+  Future<void>? leadSendGate;
+  bool leadQueued = false;
   final leadItems = <Map<String, dynamic>>[];
   /// Lines older than [leadItems], oldest first: GET lead/changes counts them (`earlier`), GET lead/earlier gives them 2 at a time.
   final leadOlder = <Map<String, dynamic>>[];
@@ -478,11 +480,14 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         final from = at < 2 ? 0 : at - 2;
         return _json({'items': leadOlder.sublist(from, at), 'earlier': from});
       case ('POST', ['lead', 'messages']) when lead != null:
+        if (leadSendGate != null) await leadSendGate;
+        if (leadSendFailure != null) return leadSendFailure!;
         final files = (body['attachments'] as List? ?? const []).cast<String>();
         // Like the backend: only files uploaded to 领航 go with its messages.
         if (files.any((path) => !uploads.containsKey(path) || !path.startsWith('/lead/uploads/'))) return _json({'error': '附件不在领航里'}, 400);
         if ('${body['text']}'.trim().isEmpty && files.isEmpty) return _json({'error': '写点什么再发'}, 409);
-        final item = {'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'user', 'text': '${body['text']}'.trim(), if (files.isNotEmpty) 'attachments': files};
+        final item = {'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'user', 'text': '${body['text']}'.trim(),
+          if (body['channel'] != null) 'channel': body['channel'], if (leadQueued) 'queued': true, if (files.isNotEmpty) 'attachments': files};
         leadItems.add(item);
         _touch();
         return _json({'item': item});

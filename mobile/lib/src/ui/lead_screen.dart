@@ -22,6 +22,7 @@ import '../models.dart';
 import '../state.dart';
 import 'attachments.dart';
 import 'lead_board.dart';
+import 'sidebar.dart';
 import 'file_view.dart';
 import 'chat_screen.dart';
 import 'streaming_answer.dart';
@@ -141,11 +142,14 @@ String leadTally(Iterable<LeadItem> list) {
 }
 
 class LeadScreen extends StatefulWidget {
-  const LeadScreen({super.key, required this.client, required this.feed, this.initialTask = '', this.wait = const Duration(seconds: 25), this.attachmentSource = pickAttachments});
+  const LeadScreen({super.key, required this.client, required this.feed, this.initialTask = '', this.initialPage=Destination.lead, this.initialChannel='', this.select, this.wait = const Duration(seconds: 25), this.attachmentSource = pickAttachments});
   final BackendClient client;
   final String initialTask;
   /// The conversation list: a conversation opened from here is looked up in it, and the chat page reads its projects.
   final ConversationFeed feed;
+  final Destination initialPage;
+  final String initialChannel;
+  final ValueChanged<Destination>? select;
   final Duration wait;
   final AttachmentSource attachmentSource;
   @override
@@ -154,10 +158,40 @@ class LeadScreen extends StatefulWidget {
 
 class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   late final LeadFeed lead = LeadFeed(widget.client, wait: widget.wait)..start();
-  String _channel = '';
-  late String _tab = widget.initialTask.isEmpty ? '对话' : '任务';
+  late String _channel = widget.initialChannel;
+  late String _tab = widget.initialTask.isNotEmpty || widget.initialPage==Destination.tasks ? '任务'
+      : widget.initialPage==Destination.channels ? '频道' : '对话';
+
+  void _navigate(String tab, {String? channel}) {
+    final changed = channel != null && channel != _channel;
+    if (changed && (!attachments.isEmpty || sending || _replyTo.isNotEmpty || _amendTo.isNotEmpty)) {
+      showMessage(context,'请先处理输入框里的附件或回复');
+      return;
+    }
+    setState(() {
+      _tab=tab;
+      _target='';
+      if (changed) {
+        _drafts[_channel]=input.text;
+        _channel=channel;
+        lead.resetHistory(channel);
+        _requestedHistory=false;
+        input.text=_drafts[channel] ?? '';
+      }
+    });
+  }
+
+  void _select(Destination page) {
+    switch (page) {
+      case Destination.lead: _navigate('对话',channel:'');
+      case Destination.tasks: _navigate('任务',channel:'');
+      case Destination.channels: _navigate('频道');
+      default: widget.select?.call(page);
+    }
+  }
+
   late String _target = widget.initialTask;
-  int _navigation = 0;
+  var _panel = GlobalKey<LeadBoardPanelState>();
 
   void _showTask(String id) {
     final task = lead.view?.board?.tasks.where((t) => t.id == id).firstOrNull;
@@ -173,10 +207,12 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     setState(() {
       _tab = '任务';
       _target = id;
-      _navigation++;
+      _panel = GlobalKey<LeadBoardPanelState>();
       if (_channel.isNotEmpty && task.channel != _channel) {
         _drafts[_channel] = input.text;
         _channel = '';
+        lead.resetHistory(_channel);
+        _requestedHistory = false;
         input.text = _drafts[_channel] ?? '';
       }
     });
@@ -184,6 +220,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
 
   final _drafts = <String, String>{};
   final input = TextEditingController();
+  int _inputRevision = 0;
   final scroller = ScrollController();
   /// 领航's uploads: it belongs to no project, so its files live with it on the backend.
   late final images = UploadCache(widget.client, null);
@@ -300,6 +337,12 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
             turns: 0, account: watch?.account);
       }
     }
+    final task = view?.board?.tasks.where((t)=>t.workers.any((w)=>w.id==id && !w.previous) && t.active).firstOrNull;
+    final worker = task?.workers.where((w)=>w.id==id).firstOrNull;
+    if (conversation == null && worker != null && worker.project.isNotEmpty && worker.state!='missing') {
+      conversation=Conversation(id:id,projectId:worker.project,name:worker.name,status:worker.state,
+        attention:false,updatedAt:task!.updated ?? DateTime.now(),turns:0,account:worker.account);
+    }
     if (conversation == null) {
       showMessage(context, '这个对话已经不在了');
       return;
@@ -309,7 +352,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     Navigator.of(context)
         .push<String>(MaterialPageRoute(builder: (route) => ChatScreen(
           client: widget.client, feed: widget.feed, conversation: conversation, projectId: conversation!.projectId,
-          onTask: (id) => Navigator.of(route).pop(id),
+          linkedTask:task, onTask: (id) => Navigator.of(route).pop(id),
         )))
         .then((target) async {
           _chatOpen = false;
@@ -345,15 +388,18 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     final words = input.text.trim(), files = attachments.paths;
     if ((words.isEmpty && files.isEmpty) || sending || attachments.uploading) return;
     setState(() => sending = true);
-    final sent = await act(() => widget.client.leadSay(words, attachments: files, channel: _channel));
+    final channel = _channel, revision = _inputRevision;
+    final submitted = attachments.items.toList();
+    final sent = await act(() async {
+      final item = await widget.client.leadSay(words, attachments: files, channel: channel);
+      if (mounted && item != null) lead.received(item);
+    });
     if (!mounted) return;
     setState(() => sending = false);
-    if (sent) {
-      input.clear();
-      attachments.clear();
-    }
-    // What was just said is at the end.
-    if (sent && scroller.hasClients) scroller.jumpTo(0);
+    if (!sent || channel != _channel) return;
+    if (revision == _inputRevision && input.text.trim() == words) input.clear();
+    for (final file in submitted) { attachments.remove(file); }
+    if (scroller.hasClients) scroller.jumpTo(0);
   }
 
   /// The card the box answers, while it still waits and takes words; once it does not, the box is 领航's again.
@@ -768,40 +814,51 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     final palette = context.palette;
     return ListenableBuilder(listenable: lead, builder: (context, _) {
       final view = lead.view;
+      final board=view?.board;
       return Scaffold(
+        drawer: board==null ? null : WorkspaceDrawer(feed:widget.feed,board:board,select:_select,
+          active:_tab=='任务'?Destination.tasks:_tab=='频道'?Destination.channels:Destination.lead,
+          openChannel:(id)=>_navigate('对话',channel:id)),
         appBar: AppBar(
+          leading:board==null?null:const SidebarButton(),
+          titleSpacing:0,
           flexibleSpace: iosGlass(context) ? glassBar : null,
           backgroundColor: iosGlass(context) ? Colors.transparent : null,
           title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('领航'),
-            // Only a stopped 领航 says so under its name (the phone has no switch); how many it follows is not said: 等你 / 在跑 show what matters.
+            Row(children:[
+              Text(board==null || _tab=='对话'?'领航':_tab),
+              if(board!=null && _tab!='频道') Flexible(child:TextButton(
+                key:const ValueKey('channelPicker'),onPressed:()=>_panel.currentState?.chooseChannel(),
+                child:Row(mainAxisSize:MainAxisSize.min,children:[
+                  Flexible(child:Text(board.channel(_channel)?.name ?? '全部',maxLines:1,overflow:TextOverflow.ellipsis,
+                    style:TextStyle(fontSize:13,color:palette.text2))),
+                  Icon(Icons.expand_more,size:16,color:palette.text2),
+                ]),
+              )),
+            ]),
             if (view != null && !view.enabled)
               Text('已停', maxLines: 1, overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 12, color: palette.text3, fontWeight: FontWeight.w400)),
           ]),
           actions: [
             if (view != null) ...[
-              _waitButton(palette, view.waitingConversations.length),
-              _runButton(palette, view.watching.where((item) => item.status == 'running').length),
+              if (board == null) ...[
+                _waitButton(palette, view.waitingConversations.length),
+                _runButton(palette, view.watching.where((item) => item.status == 'running').length),
+              ] else if (_tab=='对话' && view.enabled)
+                IconButton(tooltip:'处理记录',icon:const Icon(Icons.history_rounded),onPressed:_openLedger)
+              else if (_tab=='任务')
+                IconButton(tooltip:'定时任务',icon:const Icon(Icons.alarm),onPressed:()=>_select(Destination.schedules)),
               IconButton(key: const ValueKey('leadMore'), tooltip: '模型和规矩', onPressed: () => _rules(view), icon: Icon(Icons.more_horiz, color: palette.text2)),
               const SizedBox(width: 4),
             ],
           ],
         ),
         body: view?.board == null ? _body(palette, view) : LeadBoardPanel(
-          key: ValueKey(_navigation), feed: lead, channel: _channel, tab: _tab, initialTask: _target, open: openConversation, decide: _openPanel,
-          onTab: (tab) => setState(() => _tab = tab),
-          onChannel: (id) {
-            if (!attachments.isEmpty || sending || _replyTo.isNotEmpty || _amendTo.isNotEmpty) {
-              showMessage(context, '请先处理输入框里的附件或回复');
-              return;
-            }
-            setState(() {
-              _drafts[_channel] = input.text;
-              _channel = id;
-              input.text = _drafts[id] ?? '';
-            });
-          },
+          key: _panel, feed: lead, channel: _channel, tab: _tab, initialTask: _target, open: openConversation, decide: _openPanel,
+          onChannel:(id)=>_navigate(_tab,channel:id),
+          openChannel:(id)=>_navigate('对话',channel:id),
+          showTask:_showTask,
           chat: () => _body(palette, view),
         ),
       );
@@ -830,12 +887,25 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         ])),
       );
 
+  bool _requestedHistory = false;
   Widget _body(Palette palette, LeadView? view) {
     if (view == null) {
       if (lead.missing) return _centered(palette, '这个后端还没有领航', '把电脑上的 CoderFleet 升级到和 App 一样的版本就有了。');
       return Center(child: lead.error == null ? const CircularProgressIndicator.adaptive() : Text('${lead.error}。会自己再试。', style: TextStyle(color: palette.text3)));
     }
-    final shown = view.board?.filter(lead.thread, _channel) ?? lead.thread;
+    // A tool audit with a progressId is already shown under its originating message.
+    final shown = (view.board?.filter(lead.thread, _channel) ?? lead.thread)
+        .where((item) => item.progressId.isEmpty).toList();
+    if (shown.isEmpty && _channel.isNotEmpty && lead.earlier > 0 && !_requestedHistory && !lead.historyLoaded) {
+      _requestedHistory = true;
+      final channel = _channel;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted || _channel != channel) return;
+        try { await lead.loadEarlier(); } on BackendError catch (e) {
+          if (mounted && _channel == channel) showMessage(context, e.message);
+        }
+      });
+    }
     final liveHere = _channel.isEmpty || _channel == view.activeChannel;
     // What was part way through on a card no longer waiting goes with it (the controller itself is left to the sheet that may still show it).
     final waiting = {for (final item in view.items) if (item.open) item.id};
@@ -850,33 +920,41 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     _rememberDrafts.removeWhere((id, _) => !remembering.contains(id));
     final kept = {for (final memory in view.memories) memory.id};
     _memoryEdits.removeWhere((id, _) => !kept.contains(id));
-    final status = view.draft.isNotEmpty
-        ? '领航正在输入…'
-        : view.working == null
-            ? null
-            : view.step.isNotEmpty
-                ? '领航${view.step}…'
-                : '领航在看${view.working!.isEmpty ? '' : '「${view.working}」'}…';
+    final turn = view.chatTurn;
+    final requestId = turn?.id ?? (view.run?.startsWith('u:') == true ? view.run!.substring(2) : '');
+    final stopping = turn?.phase == 'stopping' || (_stoppingRun != null && _stoppingRun == view.run);
+    final active = liveHere && view.working != null && !shown.any((i) => i.id == requestId && i.queued);
+    final reconnecting = lead.error != null && !lead.unauthorized;
+    final thinking = active && !reconnecting && !stopping && view.draft.isEmpty && (turn?.phase == 'thinking' ||
+        (turn == null && view.step.isEmpty && (requestId.isNotEmpty || view.working == '你的话')));
+    final status = !active ? null : reconnecting ? '正在重连' : stopping ? '正在停止…' : thinking ? '思考中…'
+        : turn?.phase == 'summarizing' && view.draft.isEmpty ? '已转发 · 正在整理本轮总结'
+        : turn != null || view.draft.isNotEmpty || (view.progressVersion > 0 && view.step.isNotEmpty) ? null
+        : view.step.isEmpty ? '领航正在处理…'
+        : view.step.startsWith('在读对话「') ? '领航${view.step}…' : '领航正在使用工具…';
     // Newest at the bottom: the list runs upwards from its end.
     final rows = <Widget>[
       if (lead.earlier > 0) _earlierButton(palette),
-      if (shown.isEmpty) _hello(palette, view),
-      // Waiting cards are available from 等你 in the app bar.
+      if (shown.isEmpty)
+        if (_channel.isEmpty) _hello(palette, view)
+        else _centered(palette, '# ${view.board?.channel(_channel)?.name ?? ''}',
+            lead.earlier > 0 ? '最近没有频道动态，可以查看更早的记录。' : '这个频道还没有消息。可以交代一件事，或把已有对话关联到频道任务。'),
+      // Waiting cards can also be opened from the task list.
       // A card still waiting is a line here where it came up (its card opens from that line, or from 等你), so the last line
       // about a conversation is how it stands now.
       // Its answer as it is being written ends the thread, with the conversations this run opened already under it (as they will be once it is kept).
-      ..._thread(shown, draft: liveHere ? view.draft : '', liveRun: view.liveRun),
-      if (liveHere && status != null) _Working(key: const ValueKey('working'), text: status),
+      ..._thread(shown, draft: liveHere ? view.draft : '', liveRun: view.liveRun, requestId: requestId,
+        status: status == null ? null : _Working(key: const ValueKey('working'), text: status, thinking: thinking)),
     ].reversed.toList();
     final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
     // The ledger gives its room to the thread and the box whenever the box is in use: the keyboard up, a card being
     // answered in it, or something typed or attached (on a small phone the box alone can take most of the page).
     final calm = !typing && _replyTo.isEmpty && _amendTo.isEmpty && input.text.trim().isEmpty && attachments.isEmpty;
     return LayoutBuilder(builder: (_, box) => Column(children: [
-      if (lead.error != null)
+      if (lead.error != null && !(active && reconnecting))
         Container(width: double.infinity, color: palette.amber.withValues(alpha: 0.12), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            child: Text('连接中断，正在重连…', style: TextStyle(color: palette.amber, fontSize: 13))),
-      if (view.enabled && calm) _ledgerLine(palette, view),
+            child: Text(reconnecting ? '正在重连' : lead.error!, style: TextStyle(color: palette.amber, fontSize: 13))),
+      if (view.board==null && view.enabled && calm) _ledgerLine(palette, view),
       Expanded(child: Align(alignment: Alignment.topCenter, child: ListView(
         controller: scroller, reverse: true, shrinkWrap: true, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), children: rows,
@@ -890,7 +968,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         onPressed: lead.loadingEarlier ? null : () async {
           try { await lead.loadEarlier(); } on BackendError catch (error) { if (mounted) showMessage(context, error.message); }
         },
-        child: Text(lead.loadingEarlier ? '正在读更早的…' : '看更早的记录（还有 ${lead.earlier} 条）', style: TextStyle(color: palette.text2, fontSize: 13)),
+        child: Text(lead.loadingEarlier ? '正在读更早的…' : _channel.isNotEmpty && !lead.historyLoaded ? '查看频道历史' : '看更早的记录（还有 ${lead.earlier} 条）', style: TextStyle(color: palette.text2, fontSize: 13)),
       ));
 
   Widget _centered(Palette palette, String title, String text) => Center(child: Padding(padding: const EdgeInsets.all(32), child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -907,8 +985,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           const SizedBox(height: 10),
           Text('领航', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: palette.text)),
           const SizedBox(height: 6),
-          Text(view.enabled ? '现在没有要你定的事。哪个对话停下来等你，我先看；我定不了的，会在这里跟你说。'
-              : '你同时开着好几个对话的时候，它替你盯着：能定的小事它定，拿不准的、删除推送这类要紧的，它拿来问你。它自己不改代码。',
+          Text(view.enabled ? '可以直接问我，或把一件事交给我跟到交付。需要你决定时，我会在这里告诉你。'
+              : '普通对话由你处理。开启自动推进后，我会按授权跟进你交给我的任务。',
               textAlign: TextAlign.center, style: TextStyle(color: palette.text2, height: 1.5)),
           const SizedBox(height: 16),
           Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 8, children: [
@@ -946,25 +1024,107 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       ? const _Flow(from: _lead, to: _you)
       : _Flow(from: item.conversation, fromColour: _colour(item.projectId), to: _lead, arrow: both ? '⇄' : '→');
 
+  Widget _ticket(String id) {
+    final task=lead.view?.board?.tasks.where((t)=>t.id==id).firstOrNull;
+    if(task==null) return const SizedBox.shrink();
+    return Card(margin:const EdgeInsets.only(top:12,bottom:6),color:context.palette.surface,
+      shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(14),
+        side:BorderSide(color:context.palette.text3.withValues(alpha:.25))),
+      child:Padding(
+      padding:const EdgeInsets.fromLTRB(14,14,14,6),
+      child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        Row(children:[
+          Expanded(child:Text(task.title,style:const TextStyle(fontWeight:FontWeight.w600))),
+          Text(task.label,style:TextStyle(color:task.status=='wait'?context.palette.amber:context.palette.text2,fontSize:12)),
+        ]),
+        const Divider(height:16),
+        for(final w in task.workers.where((w)=>!w.previous))
+          ListTile(contentPadding:EdgeInsets.zero,dense:true,title:Text(w.name,maxLines:1,overflow:TextOverflow.ellipsis),
+            trailing:Text(w.label),onTap:w.state=='missing'?null:()=>openConversation(w.id)),
+        Row(children:[
+          Expanded(child:Text(task.summary,style:Theme.of(context).textTheme.bodySmall)),
+          FilledButton(onPressed:()=>_showTask(id),child:const Text('查看任务')),
+        ]),
+      ]),
+    ));
+  }
+
+  List<Widget> _progress(LeadItem item) {
+    if (item.progress.isEmpty) return const [];
+    final view = lead.view!;
+    final key = 'progress:${item.id}';
+    final folded = view.chatTurn?.id != item.id && !item.progress.any((s)=>s.tool.status==ToolStatus.running)
+        && (view.hasChatTurns || view.items.any((line)=>line.requestId == item.id));
+    final open = !folded || _groups.contains(key);
+    final failed = item.progress.where((s)=>s.tool.status==ToolStatus.failed).length;
+    final palette = context.palette;
+    final steps = [
+      if (open) for (final step in item.progress) ...[
+        if (step.summary.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 5),
+          child: Text(step.summary, style: TextStyle(color: palette.text2, fontSize: folded ? 13 : null))),
+        ProgressToolRow(key: ValueKey(step.tool.id), tool: step.tool),
+      ],
+    ];
+    if (!folded) return steps;
+    return [
+      Align(alignment: Alignment.centerLeft, child: Semantics(expanded: open, child: TextButton(
+        onPressed: () => _toggle(key),
+        style: TextButton.styleFrom(
+          minimumSize: const Size(0, 44), padding: EdgeInsets.zero,
+          visualDensity: VisualDensity.standard, tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          foregroundColor: palette.text2, backgroundColor: Colors.transparent,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+        ).copyWith(side: WidgetStateProperty.resolveWith((states) =>
+          states.contains(WidgetState.focused) ? BorderSide(color: palette.accent, width: 2) : BorderSide.none)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.layers_outlined, size: 16, color: palette.text3),
+          const SizedBox(width: 6),
+          const Text('执行过程', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+          const SizedBox(width: 6),
+          Flexible(child: Text('${item.progress.length} 次调用${failed == 0 ? '' : ' · $failed 次失败'}',
+            style: TextStyle(color: palette.text3, fontSize: 12, fontWeight: FontWeight.w400))),
+          const SizedBox(width: 3),
+          Icon(open ? Icons.expand_more : Icons.chevron_right, size: 16, color: palette.text3),
+        ]),
+      ))),
+      if (open) Container(
+        margin: const EdgeInsets.only(left: 7, bottom: 6),
+        decoration: BoxDecoration(border: Border(left: BorderSide(color: palette.line))),
+        padding: const EdgeInsets.only(left: 14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: steps),
+      ),
+    ];
+  }
+
   /// [cards]: under a reply, the conversations the same run opened (their blocks, between its words and its time).
-  Widget _item(LeadItem item, {List<LeadItem> cards = const []}) {
+  Widget _item(LeadItem item, {List<LeadItem> cards = const [], bool showTask = false}) {
     final key = ValueKey(item.id);
     return switch (item.type) {
       // The user's time is a line under the bubble, on their side (as in a conversation).
-      'user' => Padding(key: key, padding: const EdgeInsets.only(top: 4), child: UserMessage(text: item.text, images: item.attachments, cache: images, time: item.at)),
+      'user' => Padding(key: key, padding: const EdgeInsets.only(top: 4),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          UserMessage(text: item.text, images: item.attachments, cache: images, time: item.at, label: item.queued ? '已排队' : null),
+          ..._progress(item),
+        ])),
       // A reply's time is under its words, on its side (as under a conversation's answer); its head says only whose words go to whom.
       'lead' => _LeadMark(key: key, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const _Flow(from: _lead, to: _you),
-          WholeMessage(text: item.text, child: StreamingAnswer(key: _replyWords[item.id] ?? const ValueKey('words'), text: item.text, live: false, onConversation: openConversation)),
+          WholeMessage(text: item.text, child: StreamingAnswer(immediate: true, key: _replyWords[item.id] ?? const ValueKey('words'), text: item.text, live: false, onConversation: openConversation)),
           if (_basis(item) case final basis?) Padding(padding: const EdgeInsets.only(top: 4), child: basis),
           for (final card in cards) _item(card),
+          if (showTask) _ticket(item.taskId),
           // Its time, then the button that copies its words whole (as under a conversation's answer).
           Row(children: [
             if (item.at case final at?) MessageTime(at),
             CopyButton(text: item.text, tooltip: '复制', inLine: true),
-            if (item.taskId.isNotEmpty && lead.view?.board != null)
-              TextButton(onPressed: () => _showTask(item.taskId), child: const Text('查看任务')),
+
           ]),
+        ])),
+      'note' when item.partial.isNotEmpty => _LeadMark(key: key, child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const _Flow(from: _lead, to: _you),
+          Answer(text: item.partial, onConversation: openConversation),
+          Text(item.text, style: TextStyle(color: context.palette.text2, fontSize: 13)),
         ])),
       'note' => Padding(key: key, padding: const EdgeInsets.symmetric(vertical: 6), child: Center(child: Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, children: [
           Text(item.text, textAlign: TextAlign.center, style: TextStyle(color: context.palette.text3, fontSize: 12.5)),
@@ -1010,7 +1170,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   }
 
   /// The thread's rows: a line that leaves nothing to the user and cannot be taken back is folded with the ones next to it into a sentence.
-  List<Widget> _thread(List<LeadItem> shown, {String draft = '', String? liveRun}) {
+  List<Widget> _thread(List<LeadItem> shown, {String draft = '', String? liveRun, required String requestId, Widget? status}) {
     // An answer 领航 passed on is a row of its own at the time it was given (right under the card when that time was not kept);
     // the user's own answer is on the card's line.
     final items = <(LeadItem, bool)>[for (final item in shown) (item, false)];
@@ -1026,6 +1186,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     // Conversations 领航 opened go under the reply of their own run, also when that run did something else in between (stopped another
     // conversation, say): the reply's words first, then those blocks; the other lines stay where they were. The reply still being
     // written is that run's reply already, so nothing moves when it is kept. A run with no reply keeps its card as a row.
+    final latest = {for (final item in shown) if (item.type == 'lead' && item.taskId.isNotEmpty) item.taskId: item};
     final replyOf = <String, LeadItem>{for (final entry in items) if (!entry.$2 && entry.$1.type == 'lead' && entry.$1.run.isNotEmpty) entry.$1.run: entry.$1};
     final under = <String, List<LeadItem>>{}, underDraft = <LeadItem>[];
     for (final (at, entry) in items.indexed) {
@@ -1048,6 +1209,14 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     items.removeWhere((entry) => !entry.$2 && moved.contains(entry.$1.id));
     bool quiet((LeadItem, bool) entry) => !entry.$2 && (_settled(entry.$1) || _elsewhere(entry.$1));
     final rows = <Widget>[];
+    // A newly queued bubble must not split a preceding turn from its reply.
+    final users = shown.where((item)=>item.type=='user').map((item)=>item.id).toList();
+    final nextUser = {for (var i=1; i<users.length; i++) users[i-1]: users[i]};
+    void place(String owner, Widget row) {
+      final next = nextUser[owner];
+      final index = next == null ? -1 : rows.indexWhere((w)=>w.key == ValueKey(next));
+      rows.insert(index < 0 ? rows.length : index, row);
+    }
     for (var index = 0; index < items.length; index++) {
       final item = items[index].$1;
       if (items[index].$2) {
@@ -1055,11 +1224,11 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         continue;
       }
       if (item.type == 'lead') {
-        rows.add(_item(item, cards: under[item.id] ?? const []));
+        place(item.requestId, _item(item, cards: under[item.id] ?? const [], showTask: latest[item.taskId] == item));
         continue;
       }
       if (!quiet(items[index])) {
-        rows.add(_item(item));
+        place(item.requestId, _item(item));
         continue;
       }
       final run = [item];
@@ -1108,12 +1277,13 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     }
     // The answer being written ends the thread, laid out as the reply it becomes (its head, its words, the cards), so only its time and copy button come when it is kept.
     if (draft.isNotEmpty) {
-      rows.add(_LeadMark(key: const ValueKey('draft'), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      place(requestId, _LeadMark(key: const ValueKey('draft'), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const _Flow(from: _lead, to: _you),
-        WholeMessage(text: draft, child: StreamingAnswer(key: _draftWords ?? const ValueKey('words'), text: draft, live: true, onConversation: openConversation)),
+        WholeMessage(text: draft, child: StreamingAnswer(immediate: true, key: _draftWords ?? const ValueKey('words'), text: draft, live: true, onConversation: openConversation)),
         for (final card in underDraft) _item(card),
       ])));
     }
+    if (status != null) place(requestId, status);
     return rows;
   }
 
@@ -1426,7 +1596,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       color: palette.green.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(14),
       child: InkWell(
         key: const ValueKey('ledger'), borderRadius: BorderRadius.circular(14), onTap: _openLedger,
-        child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), child: Text('今天替你办了 ${ledger.done.length} 件 · 交给你 ${ledger.asked.length} 件',
+        child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), child: Text(view.board != null ? '处理记录' : '今天替你办了 ${ledger.done.length} 件 · 交给你 ${ledger.asked.length} 件',
             maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.green, fontSize: 12.5, fontWeight: FontWeight.w600))),
       ),
     )));
@@ -1493,7 +1663,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     final notice = !view.configured
         ? ('领航要用模型来判断', view.problem.isNotEmpty ? view.problem : '先在电脑上的 设置 → 通用 → 模型 里添加一个。')
         : !view.enabled
-            ? ('领航还没开始', '在电脑上的领航页打开它：之后对话里的批准和问题先到它这里。')
+            ? ('领航还没开始', '在电脑端开启自动推进后，只跟进已委托的任务。')
             : null;
     final ready = view.configured && !sending;
     final content = input.text.trim().isNotEmpty || !attachments.isEmpty;
@@ -1503,7 +1673,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     final canSend = ready && !attachments.uploading && (target == null && fixing == null ? content : input.text.trim().isNotEmpty);
     // While 领航 is on a run and nothing is typed, the button stops it (as on the desktop); typed words are sent after the run.
     if (_stoppingRun != null && _stoppingRun != view.run) _stoppingRun = null;
-    final run = content ? null : view.run;
+    final run = content || sending ? null : view.run;
     return SafeArea(top: false, bottom: false, child: Padding(padding: composerPadding(context), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (notice != null)
         Container(margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(12),
@@ -1554,6 +1724,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
             IconButton(icon: Icon(Icons.attach_file, color: palette.text2), tooltip: '添加附件', visualDensity: VisualDensity.compact,
                 onPressed: view.configured ? () => showAttachMenu(context, (from) => attachments.add(context, from, widget.attachmentSource)) : null),
             Expanded(child: ConstrainedBox(constraints: BoxConstraints(maxHeight: max(32, room * 0.4 - (attachments.isEmpty ? 0 : 68) - (target == null && fixing == null ? 0 : 30))), child: TextField(
+              onChanged: (_) => _inputRevision++,
               controller: input, focusNode: inputFocus, minLines: 1, maxLines: 6, enabled: view.configured, textInputAction: TextInputAction.newline,
               decoration: InputDecoration(
                 hintText: fixing != null ? '你本来想说的' : target == null ? leadPlaceholder : '回复「${target.conversation}」…', hintMaxLines: 1,
@@ -1562,7 +1733,10 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
               ),
             ))),
             const SizedBox(width: 4),
-            if (run != null)
+            if (sending)
+              const Tooltip(message: '发送中…', child: SizedBox.square(dimension: 36,
+                  child: Padding(padding: EdgeInsets.all(8), child: CircularProgressIndicator(strokeWidth: 2, semanticsLabel: '发送中'))))
+            else if (run != null)
               Tooltip(message: _stoppingRun != null ? '正在停止…' : '停止', child: Material(
                 color: palette.ink.withValues(alpha: _stoppingRun != null ? 0.45 : 1), shape: const CircleBorder(),
                 child: InkWell(customBorder: const CircleBorder(), onTap: _stoppingRun != null ? null : () => stopRun(run), child: SizedBox(width: 36, height: 36,
@@ -1603,15 +1777,75 @@ class _Dot extends StatelessWidget {
 }
 
 /// What 领航 is doing right now: writing its answer, or which conversation it is looking at.
+class _Compass extends StatefulWidget {
+  const _Compass();
+  @override
+  State<_Compass> createState() => _CompassState();
+}
+
+class _CompassState extends State<_Compass> with SingleTickerProviderStateMixin {
+  late final _motion = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _motion.reset();
+    } else if (!_motion.isAnimating) {
+      _motion.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _motion.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RotationTransition(
+    key: const ValueKey('leadCompass'), turns: _motion,
+    child: CustomPaint(size: const Size.square(18), painter: _CompassPainter(context.palette.accent)));
+}
+
+// Same 16-unit path, blade opacities and rotation as leadCompass in core.js.
+class _CompassPainter extends CustomPainter {
+  const _CompassPainter(this.color);
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final blade = Path()
+      ..moveTo(6.2,5.2)
+      ..cubicTo(5.6,3.3,7.3,.8,9.8,.6)
+      ..cubicTo(11.2,.5,11.6,1.7,10.7,2.6)
+      ..lineTo(8.3,5.5)
+      ..cubicTo(7.5,6.4,6.5,6.1,6.2,5.2)
+      ..close();
+    canvas.save();
+    canvas.scale(size.width / 16);
+    final paint = Paint()..color = color;
+    canvas.drawCircle(const Offset(8,8),1.2,paint);
+    for (final alpha in const [1.0,.74,.48]) {
+      canvas.drawPath(blade, paint..color = color.withValues(alpha: alpha));
+      canvas.translate(8,8);
+      canvas.rotate(2 * pi / 3);
+      canvas.translate(-8,-8);
+    }
+    canvas.restore();
+  }
+  @override
+  bool shouldRepaint(_CompassPainter oldDelegate) => color != oldDelegate.color;
+}
+
 class _Working extends StatelessWidget {
-  const _Working({super.key, required this.text});
+  const _Working({super.key, required this.text, required this.thinking});
+  final bool thinking;
   final String text;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
     return Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Row(children: [
-      SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.6, color: palette.accent)),
-      const SizedBox(width: 8),
+      if (thinking) ...[const _Compass(), const SizedBox(width: 8)],
       Expanded(child: Text(text, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.accent, fontWeight: FontWeight.w500))),
     ]));
   }

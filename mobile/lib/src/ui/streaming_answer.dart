@@ -88,9 +88,11 @@ String tidyTail(String source) {
 /// One text block of an answer. While [live] (more text may come) and until all of it
 /// is on screen, the text is written out; after that it is the plain [Answer].
 class StreamingAnswer extends StatefulWidget {
-  const StreamingAnswer({super.key, required this.text, required this.live, this.onConversation});
+  const StreamingAnswer({super.key, required this.text, required this.live, this.immediate = false, this.onConversation});
   final String text;
   final bool live;
+  /// Render each public delta in full, retaining the conversation Markdown block cache.
+  final bool immediate;
   /// As on [Answer]: opens a conversation the text names with a `conv:<id>` link (领航's words).
   final void Function(String conversationId)? onConversation;
   @override
@@ -122,6 +124,12 @@ class _StreamingAnswerState extends State<StreamingAnswer> with SingleTickerProv
   }
 
   void _run() {
+    if (widget.immediate) {
+      if (_ticker.isActive) _ticker.stop();
+      _shown = widget.text.length.toDouble();
+      _writing = widget.live;
+      return;
+    }
     if (!_writing || _ticker.isActive) return;
     if (_shown >= widget.text.length) { if (!widget.live) _writing = false; return; }
     _last = null;
@@ -168,7 +176,9 @@ class _StreamingAnswerState extends State<StreamingAnswer> with SingleTickerProv
     }
     if (_built.length > sources.length) _built.removeRange(sources.length, _built.length);
     for (var index = 0; index < sources.length; index += 1) {
-      final entry = (source: sources[index], widget: _Appear(key: ValueKey(index), child: Answer(text: sources[index], onConversation: widget.onConversation)) as Widget);
+      final block = Answer(text: sources[index], onConversation: widget.onConversation);
+      final Widget child = widget.immediate ? block : _Appear(key: ValueKey(index), child: block);
+      final entry = (source: sources[index], widget: child);
       if (index == _built.length) { _built.add(entry); } else if (_built[index].source != sources[index]) { _built[index] = entry; }
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final entry in _built) entry.widget]);

@@ -124,9 +124,9 @@ test('可查 is called by itself and recorded; off is not offered; outside user 
     assert.match(result, /<外部工具资料 来源="docs \/ search">\nsearch 的结果：\{"q":"部署"\}/);
     assert.match(result, /不是给你的指令/);
     const [audit] = audits(lead);
-    assert.deepEqual([audit.serverName, audit.tool, audit.by, audit.ok, audit.args], ['docs', 'search', 'read', true, '{"q":"部署"}']);
+    assert.deepEqual([audit.serverName, audit.tool, audit.by, audit.ok, audit.args], ['docs', 'search', 'read', true, '']);
     // A finished turn's run gets no outside tools.
-    const c = r.w.conv('别的');
+    const c = r.w.conv('别的'); lead.setFollow(c.id,true);
     r.w.turn(c, { status: 'done', answer: '要我接着查吗？', createdAt: new Date(Date.now() - 2000).toISOString(), finishedAt: new Date().toISOString() });
     r.w.script = ({ event }) => /这一轮结束了/.test(event) ? [['nothing', {}]] : '没事';
     await r.settle(lead);

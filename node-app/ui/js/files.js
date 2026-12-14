@@ -218,5 +218,10 @@
       h('span.send-meta', h('strong', name), h('small', path)), saveButton);
   }
 
-  CF.files = { tree, tab, glyph, preview, previewUpload, save, card, htmlFrame };
+  function sent(turn, path) {
+    const route = 'turns/' + encodeURIComponent(turn) + '/files?path=' + encodeURIComponent(path);
+    return show({ name: path.split('/').pop(), subtitle: path, preview: route + '&preview=1', read: () => CF.get(route) });
+  }
+
+  CF.files = { sent, tree, tab, glyph, preview, previewUpload, save, card, htmlFrame };
 })();

@@ -65,7 +65,7 @@ Future<AppState> pumpApp(WidgetTester tester, FakeBackend backend, {bool signedI
   if (signedIn && openHistory) {
     await tester.tap(find.byTooltip('打开侧栏'));
     await settle(tester);
-    await tester.tap(find.text('全部对话'));
+    await tester.tap(find.text('对话'));
     await settle(tester);
   }
   return state;
@@ -83,4 +83,12 @@ Future<void> settle(WidgetTester tester, [int rounds = 8]) async {
 Future<void> teardown(WidgetTester tester) async {
   await tester.pumpWidget(const SizedBox());
   await tester.pump(const Duration(seconds: 2));
+}
+
+/// Exercise navigation through the same drawer used on a phone.
+Future<void> workspacePage(WidgetTester tester, String name) async {
+  await tester.tap(find.byTooltip('打开侧栏'));
+  await settle(tester);
+  await tester.tap(find.descendant(of: find.byType(Drawer), matching: find.text(name)));
+  await settle(tester);
 }

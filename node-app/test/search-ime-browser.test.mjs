@@ -127,7 +127,7 @@ async function inApp(view, run) {
 }
 
 test('typing 拼音 in the sidebar search is not cut short by redraws, and searches only for the picked 汉字', { skip: !binary && 'no Chromium found', timeout: 60000 }, async () => {
-  await inApp('projects', async ({ page, evaluate }) => {
+  await inApp('chat', async ({ page, evaluate }) => {
     for (let tries = 0; !(await evaluate(`!!(window.CF?.state?.connected && document.querySelector('#sidebar .search input'))`)); tries++) {
       assert.ok(tries < 100, 'the App did not connect to the stand-in backend');
       await pause(100);

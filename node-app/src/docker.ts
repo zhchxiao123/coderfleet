@@ -81,14 +81,14 @@ export async function execText(dockerPath: string, container: string, argv: stri
 }
 
 /** Runs a shell command in a directory of the container; answers with everything it printed and, when it failed, how it ended. */
-export async function shellText(dockerPath: string, container: string, directory: string, command: string, timeout = 120_000): Promise<string> {
+export async function shellResult(dockerPath: string, container: string, directory: string, command: string, timeout = 120_000): Promise<string | { output: string; failed: true }> {
   try {
     const { stdout, stderr } = await run(dockerPath, ['exec', container, 'bash', '-c', 'cd ' + quote(directory) + ' && ' + command], { timeout, maxBuffer: 4_000_000 });
     return (stdout + (stderr ? '\n' + stderr : '')).trim();
   } catch (error) {
     const failed = error as { stdout?: unknown; stderr?: unknown; code?: unknown; killed?: unknown };
     const output = [failed.stdout, failed.stderr].filter((value): value is string => typeof value === 'string' && value !== '').join('\n').trim();
-    return (output ? output + '\n' : '') + (failed.killed ? '（超过 ' + Math.round(timeout / 1000) + ' 秒，被停下了）' : '（退出码 ' + String(failed.code ?? '未知') + '）');
+    return { failed: true, output: (output ? output + '\n' : '') + (failed.killed ? '（超过 ' + Math.round(timeout / 1000) + ' 秒，被停下了）' : '（退出码 ' + String(failed.code ?? '未知') + '）') };
   }
 }
 

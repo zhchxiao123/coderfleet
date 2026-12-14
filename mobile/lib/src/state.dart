@@ -574,8 +574,10 @@ class LeadFeed extends Feed {
     final round = _round;
     ({String etag, LeadView view})? changes;
     try {
-      changes = await client.leadChanges(_etag, wait: loaded ? wait : Duration.zero);
+      changes = await client.leadChanges(_etag, wait: loaded && _etag.isNotEmpty ? wait : Duration.zero);
     } on BackendError catch (failure) {
+      // Rejoin with a snapshot even if a long-running tool hasn't changed yet.
+      if (round == _round) _etag = '';
       // Any other failure passes and is tried again.
       if (failure.endpointMissing && !missing) {
         missing = loaded = true;
@@ -585,47 +587,84 @@ class LeadFeed extends Feed {
     }
     if (round != _round || changes == null) return;
     _etag = changes.etag;
-    // A line that slides off the page's top as new ones come stays with the earlier ones the user brought in.
-    if (older.isNotEmpty && view != null) {
-      final now = {for (final item in changes.view.items) item.id}, have = {for (final item in older) item.id};
-      older = [...older, ...view!.items.where((item) => !now.contains(item.id) && !have.contains(item.id))];
-    }
-    view = changes.view;
+    if (!_apply(changes.view)) return;
     loaded = true;
     missing = false;
     notifyListeners();
   }
 
+  // Only receipts not yet echoed by a page. Keep server pagination and etags intact.
+  final _receipts = <String, LeadItem>{};
+
+  void received(LeadItem item) {
+    if (view?.items.any((line) => line.id == item.id) == true) return;
+    _receipts[item.id] = item;
+    notifyListeners();
+  }
+
+  bool _apply(LeadView next) {
+    final current = view;
+    // A late refresh can carry an earlier state of the same tool on the same page.
+    if (current != null && next.progressVersion < current.progressVersion) return false;
+    final turn = next.chatTurn, previous = current?.chatTurn;
+    if (turn != null && previous != null && turn.id == previous.id && turn.revision < previous.revision) return false;
+    // A late board operation can carry a page from before a send.
+    if (current != null && next.earlier + next.items.length < current.earlier + current.items.length) return false;
+    final now = {for (final item in next.items) item.id};
+    _receipts.removeWhere((id, _) => now.contains(id));
+    if (older.isNotEmpty && current != null) {
+      final have = {for (final item in older) item.id};
+      older = [...older, ...current.items.where((item) => !now.contains(item.id) && !have.contains(item.id))];
+    }
+    view = next;
+    return true;
+  }
+
   /// Lines older than the page's that the user asked for (看更早的记录), oldest first, and how many are older still.
   List<LeadItem> older = const [];
-  int _olderEarlier = 0;
+  int _olderEarlier = 0, _scopeVersion = 0;
+  String _historyChannel = '';
+  bool historyLoaded = false;
+
+  void resetHistory(String channel) {
+    _scopeVersion++;
+    _historyChannel = channel;
+    older = const [];
+    historyLoaded = loadingEarlier = false;
+  }
   bool loadingEarlier = false;
 
   /// The thread as it is shown: the earlier lines brought in, then the page's.
-  List<LeadItem> get thread => older.isEmpty ? (view?.items ?? const []) : [...older, ...?view?.items];
+  List<LeadItem> get thread => older.isEmpty && _receipts.isEmpty
+      ? (view?.items ?? const []) : [...older, ...?view?.items, ..._receipts.values];
 
   /// How many lines are older than the thread shown.
-  int get earlier => older.isEmpty ? (view?.earlier ?? 0) : _olderEarlier;
+  int get earlier => !historyLoaded ? (view?.earlier ?? 0) : _olderEarlier;
 
   /// 看更早的记录: brings in the page before the oldest line shown.
   Future<void> loadEarlier() async {
     final first = thread.firstOrNull?.id;
     if (first == null || loadingEarlier) return;
+    final version = _scopeVersion;
     loadingEarlier = true;
     notifyListeners();
     try {
-      final page = await client.leadEarlier(first);
+      final page = await client.leadEarlier(first, channel: _historyChannel);
+      if (version != _scopeVersion) return;
+      historyLoaded = true;
       older = [...page.items, ...older];
       _olderEarlier = page.earlier;
     } finally {
-      loadingEarlier = false;
-      notifyListeners();
+      if (version == _scopeVersion) {
+        loadingEarlier = false;
+        notifyListeners();
+      }
     }
   }
 
   /// A board write returns the complete current view. Invalidate an older long poll.
   void applyBoard(LeadView next) {
-    view = next;
+    if (!_apply(next)) return;
     _etag = '';
     poke();
     notifyListeners();

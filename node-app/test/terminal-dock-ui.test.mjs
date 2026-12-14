@@ -191,6 +191,9 @@ function check() {
     // menu), no column and no shell until it is asked for. The column docks on the right unless moved.
     CF().app.go({ name: 'chat', projectId: 'p', conversationId: 'c1' });
     await until(() => $$('.assistant').length === 12 && $('.pane-toggle'), 'the conversation');
+    // The conversation list slides in when 对话 opens (a 0.2 s grid transition). A headless page barely advances its
+    // animation clock, so it would still be sliding while the panel is measured: settle it, as a real window does at once.
+    document.getElementById('app').getAnimations().forEach(animation => animation.finish());
     result.before = { last: $('.topbar').lastElementChild === $('.pane-toggle'), oldButtons: Boolean($('.term-toggle, .files-toggle')), dockHidden: dock().hidden, opened: fake().opened.length, side: CF().dock.state().side };
 
     // Moved under the page, 终端 in the menu opens it there: the shell starts at the panel's size, and the conversation is still there.

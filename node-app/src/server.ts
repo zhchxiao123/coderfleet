@@ -13,10 +13,10 @@ import {
 } from './conf.js';
 import { shortZonedTime, systemTimeZone } from './timezone.js';
 import { projectMounts } from './compose.js';
-import { assertContainer, codexModels, containerPath, grokModels, models, shellText } from './docker.js';
+import { assertContainer, codexModels, containerPath, grokModels, models, shellResult } from './docker.js';
 import { Devices, FailedAuth, type Device, type DeviceAccess } from './devices.js';
 import { FollowUps, type FollowUp } from './follow-ups.js';
-import { acceptPrompt, closedNote, JobError, jobStand, Jobs, open as jobOpen, preamble, reviewPrompt, reviewReasons, reviewVerdict, subagentReview, type Job } from './jobs.js';
+import { acceptPrompt, closedNote, JobError, jobStand, Jobs, open as jobOpen, preamble, reviewPrompt, reviewReasons, reviewVerdict, reviewSkip, subagentReview, type TaskWork, type Job } from './jobs.js';
 import { ForkError, forkOf, transcript } from './fork.js';
 import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './helper-host.js';
 import { Lead, LeadError, LEAD_UPLOADS, leadUploads, type ScheduleChange } from './lead.js';
@@ -463,7 +463,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         // 定时: the rule of the schedule that started this conversation ('' when the user did).
         schedule: origins[item.id] ?? '',
         // 领航在跟: what stops here goes to 领航 first, not to the user.
-        lead: followed(item.id), ...(links?.has(item.id) ? {taskTitle:links.get(item.id)} : {}) };
+        lead: followed(item.id), ...links?.get(item.id) };
     }).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
   };
   /** What a finished turn ended on, as one plain line for the phone's list ('' while it runs). Kept per turn: a finished turn's log is read once. */
@@ -498,7 +498,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   });
   const conversationTurns = (id: string): Record<string, unknown>[] => publicTurns(turnSequence(id));
   /** Polls `check` until it returns a value, `wait` ms pass (at most 30 s), or the client goes away. */
-  const waitFor = async <T>(request: IncomingMessage, url: URL, check: () => T | undefined): Promise<T | undefined> => {
+  const waitFor = async <T>(request: IncomingMessage, url: URL, check: () => T | undefined, subscribe?: (wake: () => void) => () => void): Promise<T | undefined> => {
     const wait = Math.min(Math.max(Number(url.searchParams.get('wait')) || 0, 0), LONG_POLL_MAX);
     const deadline = Date.now() + wait;
     let gone = false;
@@ -508,7 +508,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       for (;;) {
         const value = check();
         if (value !== undefined || gone || Date.now() >= deadline) return value;
-        await new Promise(resolve => setTimeout(resolve, 250));
+        await new Promise<void>(resolve => {
+          const wake = (): void => { clearTimeout(timer); unsubscribe?.(); resolve(); };
+          const timer = setTimeout(wake, 250);
+          const unsubscribe = subscribe?.(wake);
+        });
       }
     } finally { request.socket.removeListener('close', onClose); }
   };
@@ -547,6 +551,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }
     if (turn.status !== 'done') return;
     if (job.accepting) { void settleAccept(job); return; }
+    if (job.owner && lead.taskPaused(job.owner.taskId)) return;
     void review(job);
   };
   /**
@@ -568,9 +573,17 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const target = authored ? conversationProject(authored) : project(job.projectId);
       account = target.account.name;
       await assertContainer(config.dockerPath, target);
+      const previous = turnsOf(id).at(-1)?.id;
+      const skip = job.owner ? reviewSkip(job.owner,await jobs.changes(target,job)) : undefined;
+      const reviewedTree = skip ? undefined : await jobs.snapshot(target,job);
       const turns = turnsOf(id);
+      if (turns.at(-1)?.id !== previous || (job.owner && lead.taskPaused(job.owner.taskId))) return;
       // Re-read after the await: a message of the user's may have started a turn meanwhile.
       if (turns.some(active) || followUps.list(id).length || jobs.get(id)?.state !== 'working') return;
+      if (skip) {
+        jobs.patch(id,['working'],{state:'review',reviewSkipped:skip,review:undefined,reviewedTree:undefined});
+        return;
+      }
       // Only Claude has a sub-agent tool: it reviews in the author's session, every other engine in a fresh one.
       const subagent = target.account.type === 'claude';
       // What the user asked: the job's first message (a turn of an older version's check rounds is not one).
@@ -581,7 +594,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         requestedModel: '', createdAt: new Date().toISOString(), resumeId: subagent && authored ? authorSession(authored, turns) : '', status: 'starting', answer: '', tools: [], blocks: [], role: 'review',
       };
       store.createTurn(turn, target.path);
-      jobs.patch(id, ['working'], { phase: 'reviewing' });
+      jobs.patch(id, ['working'], { phase: 'reviewing', reviewedTree });
       await runner.launch(turn, { cwd: job.directory, readOnly: true });
     } catch (error) {
       jobs.patch(id, ['working'], { state: 'review', phase: undefined, reason: undefined, error: undefined,
@@ -672,7 +685,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const authorSession = (conversation: Conversation, turns: readonly Turn[]): string =>
     conversation.nativeSessionId || turns.findLast(turn => turn.sessionId && turn.role !== 'review')?.sessionId || '';
   /** Starts a new turn in a conversation that has none running. */
-  const startTurn = async (conversation: Conversation, input: Omit<FollowUp, 'id' | 'createdAt'> & { sentAt?: string }, by: { role?: 'accept'; jobStart?: boolean; answer?: boolean } = {}): Promise<Turn> => {
+  const startTurn = async (conversation: Conversation, input: Omit<FollowUp, 'id' | 'createdAt'> & { sentAt?: string }, by: { role?: 'accept'; jobStart?: boolean; answer?: boolean; automaticMerge?: string } = {}): Promise<Turn> => {
     const system = Boolean(by.role);
     const target = conversationProject(conversation);
     try { await assertContainer(config.dockerPath, target); }
@@ -686,6 +699,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // after that tells the agent so.
     const last = jobs.get(conversation.id);
     const job = last && jobOpen(last) ? last : undefined;
+    if (by.automaticMerge && (job?.id !== by.automaticMerge || !lead.canAutoMerge(conversation.id)))
+      throw new LeadError('任务或合并授权已变化');
+    if (by.jobStart && job?.owner && lead.taskPaused(job.owner.taskId)) throw new LeadError('任务已暂停');
     // A slash command takes no text before it (slash.ts), so the note waits for the first message that is not one.
     const slash = SLASH_TYPES.has(target.account.type) && Boolean(slashName(input.text));
     const moved = last && !job && !turns.some(turn => turn.createdAt > (last.closedAt ?? '') && !slashName(turn.prompt)) ? closedNote(last) : '';
@@ -715,11 +731,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }
     if (job) {
       // The user speaking asks for more work: the last review no longer covers it.
-      jobs.patch(conversation.id, ['working', 'waiting', 'review'], { state: 'working', phase: undefined, reason: undefined, error: undefined, mergeError: undefined, ...(by.role === 'accept' ? { accepting: true } : {}), ...(system ? {} : { review: undefined }) });
+      jobs.patch(conversation.id, ['working', 'waiting', 'review'], { state: 'working', phase: undefined, reason: undefined, error: undefined, mergeError: undefined, ...(by.role === 'accept' ? { accepting: true } : {}), ...(system ? {} : { review: undefined, reviewedTree:undefined, reviewSkipped:undefined }) });
     }
     // Only after a message of the user's own does the agent guess their next one (not after the service's own turns: accepting).
     const suggestions = !system;
-    await runner.launch(turn, job ? { cwd: job.directory, preamble: by.jobStart ? preamble(job, turns.length > 0) : '', suggestions } : slash ? { suggestions } : by.answer ? { preamble: ANSWER_NOTE, suggestions } : moved ? { preamble: moved, suggestions } : { suggestions });
+    await runner.launch(turn, job ? { cwd: job.directory, preamble: by.jobStart ? preamble(job, turns.length > 0) : '', suggestions } : slash ? { suggestions } : by.answer ? { preamble: ANSWER_NOTE, readOnly:true, suggestions } : moved ? { preamble: moved, suggestions } : { suggestions });
     return turn;
   };
 
@@ -750,11 +766,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     return conversation;
   };
   /** 做完为止: opens a worktree and branch for the conversation and starts its first turn there. */
-  const startJob = async (conversation: Conversation, input: Omit<FollowUp, 'id' | 'createdAt'>): Promise<Turn> => {
+  const startJob = async (conversation: Conversation, input: Omit<FollowUp, 'id' | 'createdAt'>, owner?: TaskWork): Promise<Turn> => {
     const target = conversationProject(conversation);
     const support = await jobs.support(target);
     if (!support.supported) throw new HttpError(409, '这个项目不能在独立分支上做：' + support.reason);
-    await jobCall(() => jobs.start(target, conversation.id, randomUUID().replaceAll('-', '').slice(0, 8), input.text || '图片'));
+    await jobCall(() => jobs.start(target, conversation.id, randomUUID().replaceAll('-', '').slice(0, 8), input.text || '图片', owner));
     try { return await startTurn(conversation, input, { jobStart: true }); }
     catch (error) {
       const job = jobs.get(conversation.id);
@@ -772,20 +788,20 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    * Accepting is a message to the agent: it merges the branch where it belongs (or asks),
    * and the job is closed once that is seen to be done.
    */
-  const acceptJob = async (conversationId: string): Promise<Turn> => {
+  const acceptJob = async (conversationId: string, automatic = false): Promise<Turn> => {
     const { job } = jobOf(conversationId);
     closable(job, '收下');
     const conversation = store.conversation(job.conversationId);
     if (!conversation) throw new HttpError(404, 'Conversation not found');
     if (job.state === 'working') throw new HttpError(409, '它还在做，先停下再收下');
     const model = turnsOf(job.conversationId).findLast(item => item.role !== 'review')?.requestedModel ?? '';
-    return startTurn(conversation, { text: acceptPrompt(job), images: [], model, auto: true }, { role: 'accept' });
+    return startTurn(conversation, { text: acceptPrompt(job), images: [], model, auto: true }, { role: 'accept', automaticMerge: automatic ? job.id : undefined });
   };
   /**
    * A message to a conversation: a new turn when nothing runs; into the running turn when its agent
    * takes messages mid-turn (Claude, Codex, Antigravity, Grok); otherwise queued as the next turn.
    */
-  const sendMessage = async (conversation: Conversation, input: { prompt: string; model: string; effort?: string; images: string[]; auto: boolean; job: boolean; answer?: boolean }):
+  const sendMessage = async (conversation: Conversation, input: { prompt: string; model: string; effort?: string; images: string[]; auto: boolean; job: boolean; answer?: boolean; owner?: TaskWork }):
   Promise<{ delivered: 'turn' | 'message'; turn: Record<string, unknown> } | { delivered: 'queued'; followUp: FollowUp }> => {
     const { prompt, model, images } = input;
     // Writing in an archived conversation brings it back to the list.
@@ -810,7 +826,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }
     if (jobStart) {
       if (running) throw new HttpError(409, '等这一轮结束，再开始在独立分支上做');
-      return { delivered: 'turn', turn: publicTurn(await startJob(conversation, message_)) };
+      return { delivered: 'turn', turn: publicTurn(await startJob(conversation, message_, input.owner)) };
     }
     if (!running) return { delivered: 'turn', turn: publicTurn(await startTurn(conversation, message_, input.answer ? { answer: true } : {})) };
     // A reviewer's turn takes no messages: what the user says waits for the author.
@@ -940,11 +956,20 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const conversation = leadConversation(id);
       // As the conversation's own last message was sent: the same model, tools asked for or not.
       const last = turnsOf(id).findLast(turn => !turn.checkRound && !turn.role);
+      const part = lead.assignmentOf(id);
+      const checkout = jobs.get(id);
+      if (part?.environment && (!checkout || !jobOpen(checkout) || checkout.id !== part.environment.id))
+        throw new LeadError('任务的独立工作目录已关闭，请重新安排开发');
       const images = handOver(conversation.projectId, attachments);
-      const sent = await sendMessage(conversation, { prompt: words, model: last?.requestedModel ?? '', images, auto: last?.auto === true, job: false });
+      const sent = await sendMessage(conversation, { prompt: words, model: last?.requestedModel ?? '', images, auto: last?.auto === true, job: false, answer: part?.answerOnly });
       return sent.delivered === 'queued' ? '' : text(sent.turn.id);
     },
-    accept: async id => (await acceptJob(id)).id,
+    accept: async (id, automatic) => {
+      const { job, target } = jobOf(id);
+      if (job.reviewedTree && (await jobs.snapshot(target,job) !== job.reviewedTree ||
+          jobs.get(id)?.reviewedTree !== job.reviewedTree)) throw new LeadError('复审后改动有变化，请重新核对');
+      return (await acceptJob(id, automatic)).id;
+    },
     stop: async turnId => {
       const turn = store.turn(turnId);
       if (!turn || !active(turn)) throw new LeadError('这一轮已经结束了');
@@ -955,7 +980,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const target = conversationProject(leadConversation(id));
       await assertContainer(config.dockerPath, target);
       const job = jobs.get(id);
-      return shellText(config.dockerPath, target.container, job && jobOpen(job) ? job.directory : '/workspace', command);
+      return shellResult(config.dockerPath, target.container, job && jobOpen(job) ? job.directory : '/workspace', command);
     },
     // Behind the gate of the App's file panel and a phone's CF_SEND download: inside the directory, symlinks included. What a
     // 做完为止 turn sent is in its worktree; uploads are the project's own (the worktree links to them).
@@ -984,15 +1009,29 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const target = chatProject(projectId, account);
       if (!target) throw new LeadError('项目里没有这个账号，或它不支持对话');
       const support = mode.job ? await jobs.support(target) : { supported: false, reason: '' };
-      if (mode.insisted && !support.supported) throw new LeadError('你要的独立分支和复审在这个项目用不了：' + support.reason);
+      if (mode.job && !mode.reuse && !support.supported) throw new LeadError('无法隔离开发，未改动项目目录：' + support.reason);
+      if (lead.taskPaused(mode.taskId)) throw new LeadError('任务已暂停');
       const job = support.supported;
       const images = handOver(target.name, attachments);
       // Named as any new conversation is until its title is written, not with the whole work (it is the first message, whole).
       const conversation = newConversation(target, fallbackTitle(words));
       try {
+        if (mode.reuse) {
+          const {from,id,turn} = mode.reuse;
+          if (turnsOf(from).at(-1)?.id !== turn || turnsOf(from).some(active) || followUps.list(from).length)
+            throw new LeadError('原对话已变化，无法交接');
+          jobs.transfer(from,conversation.id,projectId,mode.taskId,id);
+          try {
+            const started = await startTurn(conversation,{text:words,model:model ?? '',images,auto:true},{jobStart:true});
+            return {conversationId:conversation.id,turnId:started.id,job:true,reason:''};
+          } catch (error) {
+            jobs.transfer(conversation.id,from,projectId,mode.taskId,id);
+            throw error;
+          }
+        }
         // Auto mode for an account whose auto mode keeps the fixed rules (Claude, Codex, Grok, Antigravity), where only what they
         // name still asks; for the others 领航 answers the conversation's approvals itself.
-        const sent = await sendMessage(conversation, { prompt: words, model: model ?? '', images, auto: AUTO_KEEPS_FIXED_RULES.has(target.account.type), job, answer: !job && mode.answer });
+        const sent = await sendMessage(conversation, { prompt: words, model: model ?? '', images, auto: AUTO_KEEPS_FIXED_RULES.has(target.account.type), job, owner:{taskId:mode.taskId,reviewPolicy:mode.reviewPolicy || 'auto'}, answer: !job && mode.answer });
         return { conversationId: conversation.id, turnId: sent.delivered === 'queued' ? '' : text(sent.turn.id), job, reason: support.reason };
       } catch (error) {
         // Nothing started: the empty conversation is not left behind.
@@ -1090,6 +1129,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       // 在独立分支上做: the run's work goes to its own branch, as a message with `job` does (startJob refuses a project without one).
       if (item.job) await startJob(conversation, input); else await startTurn(conversation, input);
       schedules.finish(id, at, { result: 'started', conversationId: conversation.id });
+      // Only a schedule with explicit merge authority delegates the run to Lead.
+      if (item.job && item.merge) lead.boardAction({action:'convert',goal:item.prompt,conversation:conversation.id,delegate:true});
     } catch (error) {
       // A turn that exists shows what went wrong in its conversation; before that, nothing is left behind.
       if (conversation && turnsOf(conversation.id).length) { schedules.finish(id, at, { result: 'started', conversationId: conversation.id }); return; }
@@ -2014,14 +2055,14 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     })],
     ['GET', /^lead$/, async () => lead.view()],
     // Older lines of the thread than the page shows, a page at a time (`before`: the id of the oldest one it has).
-    ['GET', /^lead\/earlier$/, async (_request, _params, url) => leadCall(async () => lead.earlier(url.searchParams.get('before') ?? ''))],
+    ['GET', /^lead\/earlier$/, async (_request, _params, url) => leadCall(async () => lead.earlier(url.searchParams.get('before') ?? '', url.searchParams.get('channel') ?? ''))],
     ['GET', /^lead\/changes$/, async (request, _params, url) => {
       const since = url.searchParams.get('since') ?? '';
       const result = await waitFor(request, url, () => {
         const view = lead.view();
         const etag = digest(view);
         return etag === since ? undefined : { etag, ...view };
-      });
+      }, wake => lead.onProgress(wake));
       return result ?? { etag: since, unchanged: true };
     }],
     ['POST', /^lead\/messages$/, async request => leadCall(async () => {
@@ -2123,7 +2164,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (!conversation) throw new HttpError(404, 'Conversation not found');
       const input = await body(request);
       if (typeof input.follow !== 'boolean') throw new HttpError(400, 'Invalid setting');
-      lead.setFollow(conversation.id, input.follow);
+      lead.setFollow(conversation.id, input.follow, input.allowMerge === true);
       return { follow: input.follow };
     }],
   ];

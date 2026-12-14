@@ -153,7 +153,8 @@ test('a 定时 run 领航 follows: its finished first turn is 领航\'s at once,
     await until(() => lastTurn(env, run.conversationId), value => value?.status === 'done', 'run');
     const conversation = (await env.get('conversations')).body.find(entry => entry.id === run.conversationId);
     assert.equal(conversation.schedule, '每天 12:00');
-    // Taken up as soon as it ends, as any finished turn 领航 follows: the model reads this run's turn.
+    assert.equal(conversation.lead,false);
+    await env.put('conversations/'+run.conversationId+'/lead',{follow:true});
     await until(() => llm.requests.filter(request => request.prompt.includes('（ID ' + run.conversationId + '）') && /这一轮结束了/.test(request.prompt)).length, count => count === 1, 'lead read the run');
   } finally { await env.close(); await llm.close(); }
 });
@@ -178,6 +179,7 @@ test('a 定时 that does not let 领航 merge: a run\'s branch that passed its r
     await env.put('lead/settings', { enabled: true });
     const kept = (await env.post('schedules', { projectId: 'web', prompt: 'write port.txt 8080', rule: RULE, job: true, confirmed: true })).body;
     const first = (await env.post('schedules/' + kept.id + '/run')).body.conversationId;
+    await env.put('conversations/'+first+'/lead',{follow:true});
     const card = await until(async () => (await env.get('lead')).body.items.find(item => item.type === 'ask' && item.kind === 'job' && item.conversationId === first), Boolean, 'job card', 600);
     assert.match(card.why, /定时开的，那个定时没让我自己合并/);
     assert.equal(card.limits, undefined);

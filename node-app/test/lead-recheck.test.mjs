@@ -107,7 +107,7 @@ async function crashed(r, name, crash) {
 
 for (const [name, spec] of Object.entries(ACTIONS)) for (const crash of ['before', 'after']) {
   test(`after a restart, ${name} that hung ${crash} it took effect is the user's to look at: once, nothing done again`, { timeout: 60_000 }, async () => {
-    const r = await rig();
+    const r = await rig({delegated:true});
     try {
       const { c, origin } = await crashed(r, name, crash);
       const counts = { ...r.w.counts };
@@ -160,7 +160,7 @@ for (const [name, spec] of Object.entries(ACTIONS)) for (const crash of ['before
 }
 
 test('a card is handed over once, also when the restart came between marking the event handled and writing the card', { timeout: 30_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     const c = r.w.conv('测试也改');
     const t = r.w.turn(c, { status: 'done', answer: '要改测试吗？' });
@@ -176,7 +176,7 @@ test('a card is handed over once, also when the restart came between marking the
 });
 
 test('a paused conversation is the user\'s until every recheck card there is looked at; only the user closes one, and what happens there does not', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     const c = r.w.conv('测试也改');
     const t = r.w.turn(c, { status: 'done', answer: '要改测试吗？' });
@@ -222,7 +222,7 @@ test('a paused conversation is the user\'s until every recheck card there is loo
 });
 
 test('stopping 领航, or keeping the conversation to oneself, leaves a recheck card open and the conversation paused', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     const c = r.w.conv('测试也改');
     const t = r.w.turn(c, { status: 'done', answer: '要改测试吗？' });
@@ -249,7 +249,7 @@ test('stopping 领航, or keeping the conversation to oneself, leaves a recheck 
 });
 
 test('while paused, the row stands for the recheck card: no 我知道了, also with a failed turn there, and the row stays until it is looked at', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     const c = r.w.conv('测试也改');
     const t = r.w.turn(c, { status: 'done', answer: '要改测试吗？' });
@@ -277,7 +277,7 @@ test('while paused, the row stands for the recheck card: no 我知道了, also w
 });
 
 test('an approval delivered but not confirmed is neither a failure nor tried again: an unsettled line, one recheck card, the conversation paused', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     const { c, origin } = ACTIONS.approve.setup(r.w);
     r.w.script = ACTIONS.approve.script;
@@ -310,7 +310,7 @@ test('an approval delivered but not confirmed is neither a failure nor tried aga
 
 for (const [kind, error, permission] of [['approval', UNCONFIRMED, 'perm9'], ['question', HELPER_DOWN, 'helper-9']]) {
   test(`passing on the user's answer to ${kind === 'approval' ? 'an approval' : 'the machine helper\'s card'} with no confirmation: no error to the model, one recheck card, the card left as it was`, { timeout: 60_000 }, async () => {
-    const r = await rig();
+    const r = await rig({delegated:true});
     try {
       const c = r.w.conv('跑命令');
       const t = r.w.turn(c, { status: 'running', permission: { id: permission, title: 'Bash', details: JSON.stringify({ command: 'ls' }), allow: true } });
@@ -340,7 +340,7 @@ for (const [kind, error, permission] of [['approval', UNCONFIRMED, 'perm9'], ['q
 }
 
 test('a card closed by the scan while 领航 was passing on the answer settles its intent: no recheck card after the restart', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     const { old } = await crashed(r, 'answer_card', 'after');
     // The answer reached the conversation (a new turn there), so the card no longer waits: the old process's scan closes it.
@@ -353,7 +353,7 @@ test('a card closed by the scan while 领航 was passing on the answer settles i
 
 test('without a crash each action ends in one record and no recheck card; what the user had passed on stays theirs', { timeout: 120_000 }, async () => {
   for (const name of Object.keys(ACTIONS)) {
-    const r = await rig();
+    const r = await rig({delegated:true});
     try {
       const spec = ACTIONS[name];
       const target = spec.setup(r.w, r);
@@ -379,7 +379,7 @@ test('without a crash each action ends in one record and no recheck card; what t
   }
   // send, in each of the three places it can land: a did on 领航's thread, and the conversation shows nothing of 领航's.
   for (const mode of ['turn', 'message', 'queued']) {
-    const r = await rig();
+    const r = await rig({delegated:true});
     try {
       const c = r.w.conv('支付回调');
       if (mode === 'message') r.w.turn(c, { status: 'running' });
@@ -406,7 +406,7 @@ test('without a crash each action ends in one record and no recheck card; what t
 });
 
 test('the bookkeeping lines take no room: twenty actions on, the model still gets the last thirty lines, and the thread shown has none of them', { timeout: 120_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     const c = r.w.conv('支付回调');
     r.w.script = ({ said, results }) => {
@@ -431,7 +431,7 @@ test('the bookkeeping lines take no room: twenty actions on, the model still get
 });
 
 test('a user\'s words cut off by a restart: the note comes first and points to the cards only when there are some; an event\'s alone is handed over too', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     await crashed(r, 'send', 'after');
     r.lead();
@@ -442,7 +442,7 @@ test('a user\'s words cut off by a restart: the note comes first and points to t
     assert.match(lines[note].text, /我当时要做的动作见下面的卡片/);
   } finally { await r.close(); }
   // Cut off before it did anything: no card, and the note says so as it always did.
-  const quiet = await rig();
+  const quiet = await rig({delegated:true});
   try {
     quiet.seed([{ id: 'u1', at: past, type: 'user', text: '帮我看看' }], { enabled: true, since: past, handled: [], rules: [], manual: [], dismissed: {}, pending: [{ id: 'u1', started: true }] });
     quiet.lead();
@@ -451,4 +451,19 @@ test('a user\'s words cut off by a restart: the note comes first and points to t
     assert.match(notes[0].text, /已经做了的看上面；要接着办，再说一次/);
     assert.equal(quiet.rechecks().length, 0);
   } finally { await quiet.close(); }
+});
+
+test('lead acknowledges a second saved message as queued only until its turn starts', async () => {
+  const r = await rig();
+  try {
+    const lead = r.lead();
+    const first = lead.say('开始');
+    const second = lead.say('继续');
+    assert.equal(lead.view().run, 'u:' + first.id);
+    assert.equal(second.queued, true);
+    assert.equal(r.lines().find(item => item.id === second.id).queued, undefined);
+    assert.equal(lead.view().items.find(item => item.id === second.id).queued, true);
+    await r.settle(lead);
+    assert.equal(lead.view().items.find(item => item.id === second.id).queued, undefined);
+  } finally { await r.close(); }
 });

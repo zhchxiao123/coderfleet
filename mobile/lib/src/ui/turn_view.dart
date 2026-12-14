@@ -610,6 +610,32 @@ class _Pill extends StatelessWidget {
       );
 }
 
+/// A read-only step uses the same labels and glyphs without fetching inputs or outputs.
+class ProgressToolRow extends StatelessWidget {
+  const ProgressToolRow({super.key, required this.tool});
+  final Tool tool;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(children: [
+        ToolGlyph(status: tool.status),
+        const SizedBox(width: 8),
+        Flexible(child: Text(tool.title, style: TextStyle(color: palette.text2, fontWeight: FontWeight.w500))),
+        const SizedBox(width: 6),
+        _Pill(text: _toolLabels[tool.status]!, color: switch (tool.status) {
+          ToolStatus.running => palette.accent,
+          ToolStatus.completed => palette.green,
+          ToolStatus.failed => palette.red,
+          _ => palette.text3,
+        }),
+      ]),
+    );
+  }
+}
+
 class ToolRow extends StatefulWidget {
   const ToolRow({super.key, required this.tool, required this.turn, required this.client});
   final Tool tool;

@@ -475,17 +475,22 @@ class BackendClient {
   }
 
   /// Lines of 领航's thread older than [before] (the id of the oldest one the App has), a page of them, and how many are older still.
-  Future<({List<LeadItem> items, int earlier})> leadEarlier(String before) async {
-    final data = asMap(await _call('GET', 'lead/earlier?before=${Uri.encodeQueryComponent(before)}'));
+  Future<({List<LeadItem> items, int earlier})> leadEarlier(String before, {String channel = ''}) async {
+    final scope = channel.isEmpty ? '' : '&channel=${Uri.encodeQueryComponent(channel)}';
+    final data = asMap(await _call('GET', 'lead/earlier?before=${Uri.encodeQueryComponent(before)}$scope'));
     return (items: parseList(data['items'], LeadItem.fromJson), earlier: data['earlier'] is int ? data['earlier'] as int : 0);
   }
 
   /// Says something to 领航 as the user, maybe with files uploaded to it (`upload(null, …)`).
-  Future<void> leadSay(String text, {List<String> attachments = const [], String channel = ''}) =>
-      _call('POST', 'lead/messages', body: {'text': text, if (channel.isNotEmpty) 'channel': channel, if (attachments.isNotEmpty) 'attachments': attachments});
-
-  Future<void> setLeadFollow(String id, bool follow) =>
-      _call('PUT', 'conversations/$id/lead', body: {'follow': follow});
+  Future<LeadItem?> leadSay(String text, {List<String> attachments = const [], String channel = ''}) async {
+    final response = await _call('POST', 'lead/messages', body: {
+      'text': text, if (channel.isNotEmpty) 'channel': channel, if (attachments.isNotEmpty) 'attachments': attachments,
+    });
+    // Older servers can acknowledge without a line. The next poll still works.
+    if (response is! Map || response['item'] is! Map) return null;
+    final item = LeadItem.fromJson({'channel': channel, ...asMap(response['item'])});
+    return item.type == 'user' && item.id.isNotEmpty ? item : null;
+  }
 
   Future<({String id, LeadView view})> leadBoard(Map<String, dynamic> body) async {
     final data = asMap(await _call('POST', 'lead/board', body: body));

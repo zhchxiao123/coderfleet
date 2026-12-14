@@ -57,6 +57,12 @@
         if (trail.length > 50) trail.shift();
         trailAt = trail.length - 1;
       }
+      if (view.name === 'lead') CF.leadBoard.navigate(view);
+      if (view.name === 'chat' && view.conversationId !== CF.state.view.conversationId) {
+        const target = CF.state.conversations.find(c => c.id === view.conversationId);
+        if (target && !matchesOrigin(target)) origin = '全部';
+      }
+      if (!fromTrail) leadSearch.value = '';
       CF.state.view = view;
       remember(view);
       renderSidebar();
@@ -121,6 +127,9 @@
   async function connect(id) {
     CF.chat.stop();
     CF.dock.reset();
+    CF.state.lead = null;
+    origin = '全部';
+    leadSearch.value = '';
     CF.state.backendId = id;
     CF.state.connected = false;
     localStorage.setItem('cf.backend', id);
@@ -160,7 +169,6 @@
     }
     CF.dock.restore();
     const saved = restore();
-    // A page the App no longer has (任务, saved by an older version) opens as if none was saved.
     const valid = saved && ['chat', 'projects', 'accounts', 'settings', 'schedules', 'lead'].includes(saved.name) && (saved.name !== 'chat'
       || CF.state.conversations.some(item => item.id === saved.conversationId)
       || (!saved.conversationId && CF.state.projects.some(item => item.id === saved.projectId && item.chat)));
@@ -216,6 +224,16 @@
     input: event => { if (!event.isComposing) searchFor(); },
     compositionend: searchFor,
   } });
+  const leadSearch = h('input', {placeholder:'搜索任务、对话', 'aria-label':'搜索任务、对话', on:{
+    input:e=>{if(!e.isComposing) renderSidebar();}, compositionend:()=>renderSidebar(),
+    keydown:e=>{if(e.key==='Escape'){leadSearch.value='';renderSidebar();}}
+  }});
+  const leadTop = h('div.sidebar-top',h('label.search',CF.icon('search',14),leadSearch,h('span.kbd',CF.transport?.platform==='darwin'?'⌘K':'Ctrl K')));
+  let origin = '全部';
+  const matchesOrigin = c => origin === '全部' || (origin === '领航派发') === CF.leadBoard.dispatched(c);
+  const navigation = h('div.workspace-nav');
+  const backendHost = h('div.workspace-backend');
+  rail.append(leadTop, navigation, backendHost);
   const conversationsHost = h('div');
   // New chat opens straight away in the project the list is narrowed to, else the current or last-used one;
   // the project is switched from the chip in the composer.
@@ -225,9 +243,9 @@
     CF.app.go({ name: 'chat', projectId: target.id });
   } } }, CF.icon('compose', 15));
   const searchTop = h('div.sidebar-top',
-    h('label.search', CF.icon('search', 14), search, h('span.kbd', CF.transport?.platform === 'darwin' ? '⌘K' : 'Ctrl K')),
+    h('label.search', CF.icon('search', 14), search),
     newChat);
-  const renderConversations = () => conversationsHost.replaceChildren(CF.sidebar.list(filter));
+  const renderConversations = () => conversationsHost.replaceChildren(CF.sidebar.list(filter, matchesOrigin));
   // Background operations (image builds, container starts): a progress row above the backend row.
   const activityHost = h('div.activity-host');
   const renderActivity = () => {
@@ -288,7 +306,7 @@
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
       if (!sidebarOpen()) setSidebar(true);
-      search.focus(); search.select();
+      leadSearch.focus(); leadSearch.select();
     }
     if ((event.metaKey || event.ctrlKey) && event.key === '\\') { event.preventDefault(); CF.app.toggleSidebar(); }
     if ((event.metaKey || event.ctrlKey) && event.key === ',') { event.preventDefault(); CF.app.go({ name: 'settings' }); }
@@ -315,22 +333,21 @@
       button('.win-back', 'chevron', '后退', () => travel(-1), trailTarget(-1) < 0),
       button('.win-forward', 'chevron', '前进', () => travel(1), trailTarget(1) < 0),
       button('.sidebar-toggle', 'sidebar', (sidebarOpen() ? '隐藏' : '显示') + '侧边栏（' + mod + '\\）', () => CF.app.toggleSidebar()),
-      sidebarOpen() ? null : button('.win-new', 'compose', '新对话', () => sidebar.querySelector('.new-chat')?.click()),
+      sidebarOpen() ? null : button('.win-new', 'compose', '新对话', () => newChat.click()),
     );
   }
 
   /**
-   * The icon rail at the far left (like Codex): 领航, 对话, 定时, 项目, 账号 and 通用 at the top, the
-   * backend at the bottom. The sidebar next to it always lists conversations.
+   * Persistent workspace navigation. Keep the search input mounted through live updates.
    */
   function renderRail() {
     const { view, profiles, backendId, projects, connected } = CF.state;
     const current = profiles.find(item => item.id === backendId);
     const running = projects.filter(item => item.state === 'running').length;
     const kindText = profile => profile.kind === 'local' ? '这台电脑' : profile.kind === 'ssh' ? 'SSH · ' + profile.host : profile.linked ? '另一台电脑' : '远端';
-    const item = (icon, label, active, run) => h('button.rail-btn' + (active ? '.on' : ''), {
-      title: label, 'aria-label': label, 'aria-current': active ? 'page' : null, on: { click: run },
-    }, CF.icon(icon, 18));
+    const item = (icon, label, active, run, title = label) => h('button.rail-btn' + (active ? '.on' : ''), {
+      title, 'aria-label': label, 'aria-current': active ? 'page' : null, on: { click: run },
+    }, CF.icon(icon, 18), h('span.nav-label',label));
     const backendButton = item('server', (current?.name || '未连接') + (connected && current ? ' · ' + kindText(current) + ' · ' + running + ' 个容器运行中' : ' · 未连接') + '（点击切换后端）', false,
       () => CF.menu(backendButton, [
         ...profiles.map(profile => ({ label: profile.name, hint: kindText(profile), avatar: (profile.name || '?').slice(0, 1), checked: profile.id === backendId,
@@ -340,30 +357,37 @@
         { label: '连接另一台电脑…', icon: 'link', run: async () => { const result = await CF.addLinkBackend(); if (result?.id) await CF.app.loadProfiles(result.id); } },
       ]));
     if (!connected) backendButton.append(h('span.dot.failed'));
-    // 领航's number is what it asks the user, waits in the conversations it follows included;
-    // other waiting conversations are listed under 等你回.
-    const lead = CF.state.lead;
-    const brief = lead?.board?.brief?.length || 0;
-    const leadButton = lead ? item('lead', !lead.enabled ? '领航：还没开始' : lead.waiting ? '领航：' + lead.waiting + ' 件等你回' : brief ? '领航简报 · ' + brief + ' 件' : '领航：都在它手里',
-      view.name === 'lead', () => CF.app.go({ name: 'lead' })) : null;
-    leadButton?.classList.add('lead');
-    if (lead?.waiting) leadButton.append(h('span.rail-count', lead.waiting > 99 ? '99+' : String(lead.waiting)));
-    else if (brief) leadButton.append(h('span.rail-dot'));
-    // 通用 carries a dot while a newer App is out (检查新版本); the page itself says which and where to get it.
-    const news = CF.updateForApp(CF.state.updates);
-    const update = news?.available ? news.latest : '';
-    const settingsButton = item('tune', '通用（' + (CF.transport?.platform === 'darwin' ? '⌘,' : 'Ctrl+,') + '）' + (update ? ' · 有新版本 ' + update : ''), view.name === 'settings', () => CF.app.go({ name: 'settings' }));
-    if (update) settingsButton.append(h('span.rail-dot'));
-    rail.replaceChildren(
-      leadButton,
-      item('chats', '对话', view.name === 'chat', () => { if (view.name !== 'chat') CF.app.closeSettings(); }),
-      item('alarm', '定时', view.name === 'schedules', () => CF.app.go({ name: 'schedules' })),
-      item('container', '项目', view.name === 'projects', () => CF.app.go({ name: 'projects' })),
-      item('accounts', '账号', view.name === 'accounts', () => CF.app.go({ name: 'accounts' })),
-      settingsButton,
-      h('span.rail-space'),
-      backendButton,
-    );
+    const board = CF.state.lead?.board;
+    const active = view.name === 'lead' ? view.section || '领航' : '';
+    const leadPage = (icon,label) => item(icon,label,active === label,()=>CF.app.go({name:'lead',section:label}));
+    const tasks = leadPage('tasks','任务');
+    const pending = board?.tasks.filter(t=>t.status==='wait').length;
+    if (pending) tasks.append(h('span.rail-count',String(pending)));
+    const settings = item('tune','设置',view.name==='settings',()=>CF.app.go({name:'settings'}));
+    if (CF.updateForApp(CF.state.updates)?.available) settings.append(h('span.rail-dot'));
+    const query = leadSearch.value.trim();
+    const scroll = navigation.scrollTop;
+    navigation.replaceChildren(...[
+      leadPage('lead','领航'),
+      item('chats','对话',view.name==='chat',()=>{
+        if (!sidebarOpen()) { setSidebar(true); renderWinbar(); }
+        if (view.name==='chat') return;
+        const last = CF.state.lastChat;
+        const recent = CF.state.conversations[0];
+        if (last) CF.app.closeSettings();
+        else if (recent) CF.app.go({name:'chat',conversationId:recent.id,projectId:recent.projectId});
+        else CF.app.closeSettings();
+      }),
+      tasks, leadPage('hash','频道'), h('hr'),
+      item('container','项目',view.name==='projects',()=>CF.app.go({name:'projects'})),
+      item('accounts','账号',view.name==='accounts',()=>CF.app.go({name:'accounts'})),
+      settings,
+      board || query ? CF.leadBoard.shortcutsPanel(query) : null,
+    ].filter(Boolean));
+    navigation.scrollTop = scroll;
+    backendButton.querySelector('.nav-label').replaceChildren(h('b',current?.name || '未连接'),
+      h('small',connected && current ? '已连接 · '+kindText(current) : '未连接'));
+    backendHost.replaceChildren(activityHost,backendButton);
   }
 
   /**
@@ -374,6 +398,10 @@
     if (!CF.state.backendId) return;
     renderWinbar();
     renderRail();
+    const chat = CF.state.view.name === 'chat';
+    appNode.classList.toggle('work-chat',chat);
+    sidebar.hidden = !chat;
+    if (!chat) return;
     renderConversations();
     // The list is rebuilt on every change (selection, status dots): keep where the user scrolled to.
     const scrollTop = sidebar.querySelector('.sidebar-scroll')?.scrollTop ?? 0;
@@ -382,10 +410,10 @@
     if (sidebar.firstChild !== searchTop) sidebar.replaceChildren(searchTop);
     while (searchTop.nextSibling) searchTop.nextSibling.remove();
     sidebar.append(...[
+      h('div.lb-slices.origin-tabs',['全部','领航派发','我发起的'].map(name=>
+        h('button'+(origin===name?'.active':''),{on:{click:()=>{origin=name;renderSidebar();}}},name))),
       CF.state.connected ? CF.sidebar.scope() : null,
-      h('div.sidebar-scroll',
-        conversationsHost),
-      h('div.sidebar-foot', activityHost),
+      h('div.sidebar-scroll',conversationsHost),
     ].filter(Boolean));
     const scroller = sidebar.querySelector('.sidebar-scroll');
     if (scroller) scroller.scrollTop = scrollTop;

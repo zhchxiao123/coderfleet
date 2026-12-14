@@ -84,7 +84,7 @@ export function hostOf(w, port) {
 }
 
 /** A state directory, a world, a scripted model; `lead()` is the backend (re)started on them. */
-export async function rig() {
+export async function rig({ delegated = false } = {}) {
   const w = world();
   const event = prompt => prompt.split('## 现在要你处理的事\n')[1] ?? '';
   const said = prompt => prompt.split('## 用户刚对你说\n')[1] ?? '';
@@ -93,9 +93,17 @@ export async function rig() {
   const directory = mkdtempSync(join(tmpdir(), 'cf-lead-recheck-'));
   const host = hostOf(w, llm.port);
   const file = name => join(directory, 'lead', name);
+  // Legacy automation suites exercise actions *after* explicit task delegation.
+  let current;
+  const create = w.conv;
+  const delegate = c => {
+    if (delegated && current && !current.taskLinks().has(c.id)) current.setFollow(c.id,true,true);
+    return c;
+  };
+  w.conv = (...args) => delegate(create(...args));
   const r = {
     w, llm, directory, host,
-    lead: () => new Lead(directory, host),
+    lead: () => { current = new Lead(directory, host); w.conversations.forEach(delegate); return current; },
     /** The thread as written, every line. */
     lines: () => { try { return readFileSync(file('thread.jsonl'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)); } catch { return []; } },
     state: () => JSON.parse(readFileSync(file('state.json'), 'utf8')),

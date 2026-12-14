@@ -201,7 +201,8 @@ test('a directory already there whose container does not come up stays listed, a
 test('adding a directory while another container operation runs is refused with nothing written; 领航\'s card stays open and works later', { timeout: 120_000 }, async () => {
   const repo = mkdtempSync(join(tmpdir(), 'cf-repo-'));
   git(repo, 'init', '-q', '-b', 'main');
-  const llm = await systemModel(prompt => (prompt.split('## 用户刚对你说\n')[1] ?? '').startsWith('加已有')
+  // Proposes once, then closes the run, as a model does once its card is out (asked again it would only be refused).
+  const llm = await systemModel((prompt, results) => results === undefined && (prompt.split('## 用户刚对你说\n')[1] ?? '').startsWith('加已有')
     ? [['propose_project', { mode: 'existing', name: 'mine', accounts: ['claude-a'], path: repo }]] : '好了。');
   const { env } = await rig({ projects: project => `NAME=app ACCOUNT=claude-a PATH=${project}\n`, containers: { 'claude-app': 'running' } });
   writeFileSync(join(env.workspace, 'models.conf'), 'NAME=m  MODEL=m  API_KEY=sk-ant-test-secret-000  BASE_URL=http://127.0.0.1:' + llm.port + '\n');

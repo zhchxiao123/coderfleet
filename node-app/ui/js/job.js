@@ -143,7 +143,7 @@
           changes.files.length > 40 ? h('div.job-more', '还有 ' + (changes.files.length - 40) + ' 个文件') : null) : null;
         const review = job.review;
         const VERDICTS = { pass: h('span.add', '通过'), changes: h('span.del', '要改'), unclear: '没给出结论', failed: '没跑成' };
-        const reviewRow = job.phase === 'reviewing' || review ? h('div.job-row.static', { title: review?.error || '' },
+        const reviewRow = job.reviewSkipped ? h('div.job-row.static',job.reviewSkipped) : job.phase === 'reviewing' || review ? h('div.job-row.static', { title: review?.error || '' },
           CF.icon('eye', 14), '复审', h('span.v', job.phase === 'reviewing' ? [h('span.spinner'), '复审中…'] : VERDICTS[review.verdict] || review.verdict)) : null;
         // Why the reviewer said so: what the user decides on when it did not pass.
         const reasons = job.phase !== 'reviewing' && (review?.reasons || review?.error)

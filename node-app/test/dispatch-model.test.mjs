@@ -176,7 +176,7 @@ test('new work that cannot start as the first choice goes once to the next', { t
 test('the backend keeps 派活选模型 for the desktop only, and the conversation 领航 opens runs on the model it picked', { timeout: 120_000 }, async () => {
   const llm = await systemModel((prompt, results) => {
     if (!(prompt.split('## 用户刚对你说\n')[1] ?? '')) return [['nothing', {}]];
-    return results ? '办好了。' : [['start_work', { project: 'app', text: '重写派发', difficulty: '难' }]];
+    return results ? '办好了。' : [['start_work', { project: 'app', text: '重写派发', said:'直接改', difficulty: '难' }]];
   });
   const env = await environment({
     accounts: 'NAME=claude-a TYPE=claude\n', projects: project => `NAME=app ACCOUNT=claude-a PATH=${project}\n`,
@@ -194,7 +194,7 @@ test('the backend keeps 派活选模型 for the desktop only, and the conversati
     assert.deepEqual((await env.get('dispatch-rules')).body, saved.body);
 
     await env.put('lead/settings', { enabled: true });
-    assert.equal((await env.post('lead/messages', { text: '开一件难的' })).status, 200);
+    assert.equal((await env.post('lead/messages', { text: '开一件难的，直接改' })).status, 200);
     const lead = async () => (await env.get('lead')).body.items;
     const [started] = await until(async () => (await lead()).filter(item => item.type === 'did'), value => value.length === 1, 'the start line');
     assert.match(started.reason, /难度难；账号 claude-a；按设置的顺序排第一；模型 claude-fable-5-2/);

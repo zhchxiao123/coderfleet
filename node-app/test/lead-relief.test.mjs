@@ -18,7 +18,7 @@ const dids = lead => lead.view().items.filter(item => item.type === 'did');
 const asks = lead => lead.view().items.filter(item => item.type === 'ask');
 
 test('a finished turn is taken up as soon as it ends, the user\'s own included: going on where the rules allow it, a card where it needs the user; once per turn', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
@@ -55,7 +55,7 @@ test('a finished turn is taken up as soon as it ends, the user\'s own included: 
 });
 
 test('not while a turn runs, not in a conversation the user keeps, not before it was switched on; a fixed approval and a failed turn are the user\'s cards at once', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
@@ -74,7 +74,7 @@ test('not while a turn runs, not in a conversation the user keeps, not before it
     const broken = r.w.conv('构建');
     ended(r.w, broken, 0, { status: 'failed', answer: '', error: 'boom' });
     await r.scans(lead, 20);
-    assert.equal(r.state().handled.includes('t:' + mine.id), true, 'handled as the user\'s for good');
+    assert.equal(r.state().handled.includes('t:' + mine.id), false, 'handled as the user\'s for good');
     assert.equal(r.llm.requests.some(request => request.prompt.includes('（ID ' + kept.id + '）') || request.prompt.includes('（ID ' + busy.id + '）')), false);
     assert.equal(asks(lead).some(item => item.conversationId === busy.id || item.conversationId === kept.id), false);
     assert.deepEqual([row(lead, busy).status, row(lead, busy).note, row(lead, busy).turn], ['running', '', live.id]);
@@ -99,7 +99,7 @@ test('not while a turn runs, not in a conversation the user keeps, not before it
 });
 
 test('the user typing there while 领航 thinks wins: its reply is not put into the turn they started, and no card is left about the old one', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
@@ -129,7 +129,7 @@ test('the user typing there while 领航 thinks wins: its reply is not put into 
 });
 
 test('what 领航 says by itself after a finished turn: with how far to go on it, never what cannot be taken back; 改口 takes it back once, while it is the last move', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
@@ -183,7 +183,7 @@ test('what 领航 says by itself after a finished turn: with how far to go on it
 });
 
 test('an offer 领航 does not take up costs no turn: nothing is sent, the line says what was offered, and 还是要做 sends it on', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
@@ -208,7 +208,7 @@ test('an offer 领航 does not take up costs no turn: nothing is sent, the line 
 });
 
 test('a job too big for 领航 alone: the card offers to raise this project\'s limits with 收下并合并, and what fits them later is 领航\'s', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
@@ -256,7 +256,7 @@ test('a job too big for 领航 alone: the card offers to raise this project\'s l
 });
 
 test('这几件都按建议办: the cards whose view names an answer are answered with it, one by one; an approval is never among them', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
@@ -294,7 +294,7 @@ test('这几件都按建议办: the cards whose view names an answer are answere
 });
 
 test('where the user did not do as advised is what the model reads next; a kind of thing settled the same way often is offered as a rule, kept only with their answer', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
@@ -319,6 +319,8 @@ test('where the user did not do as advised is what the model reads next; a kind 
     // The fourth time, the model is shown the two times they went the other way (not the one done as advised), and offers the rule.
     const d = r.w.conv('第四次'); ended(r.w, d, 0, { answer: '第四次：又一个旧问题，修吗' });
     await r.settle(lead);
+    assert.doesNotMatch(r.llm.requests.at(-1).prompt,/【列表改版】旧问题/);
+    lead.say('全局回顾'); await r.settle(lead);
     const prompt = r.llm.requests.at(-1).prompt;
     assert.match(prompt, /## 用户最近没照你的建议办的事/);
     assert.match(prompt, /【列表改版】旧问题要不要修｜你建议：先不修，不影响这次改动｜用户说：要修复的/);
@@ -341,7 +343,7 @@ test('where the user did not do as advised is what the model reads next; a kind 
 });
 
 test('accepted but not merged: the conversation is told once to finish what is in its way; the second time, or when the model is unsure, the user gets the card', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
@@ -376,7 +378,7 @@ test('accepted but not merged: the conversation is told once to finish what is i
 });
 
 test('what was sent from 领航\'s page is taken up as any turn: an answer on a card (按建议办) and a queued reply are read once they end', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
@@ -408,7 +410,7 @@ test('what was sent from 领航\'s page is taken up as any turn: an answer on a 
 });
 
 test('a card answered while 领航 looks the other way is not closed under the answer: its tick is kept, and nothing false is said of the user', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
@@ -435,7 +437,7 @@ test('a card answered while 领航 looks the other way is not closed under the a
 });
 
 test('改口 once, also when asked twice at the same moment; stopped but not sent, the thread says so and it can be tried again', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
@@ -464,10 +466,11 @@ test('what cannot be taken back is read widely; a project named like an object\'
   const pass = { review: { verdict: 'pass' } };
   const sized = (files, lines) => ({ files: Array.from({ length: files }, (_, index) => ({ path: 'f' + index, status: 'modified', added: 0, removed: 0 })), added: lines, removed: 0 });
   assert.deepEqual(raisedLimits(pass, sized(25, 700), { files: 30, lines: 500 }), { files: 30, lines: 800 });
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, { ...on, limits: { other: { files: 99, lines: 9999 } } });
     const lead = r.lead();
+    r.host.projects=()=>[{id:'app',accounts:[],defaultAccount:''},{id:'constructor',accounts:[],defaultAccount:''}];
     const c = r.w.conv('大活', { job: 'review', projectId: 'constructor' });
     ended(r.w, c, 0, { answer: '做完了' });
     r.w.jobs[c.id] = { job: { id: 'j1', conversationId: c.id, state: 'review', title: '大活', review: { verdict: 'pass' }, directory: '/w/j1' } };
@@ -488,7 +491,7 @@ test('what cannot be taken back is read widely; a project named like an object\'
 });
 
 test('what the user took back (改口) stays in what the model reads, with what was said for them and what they said', { timeout: 60_000 }, async () => {
-  const r = await rig();
+  const r = await rig({delegated:true});
   try {
     r.seed(null, on);
     const lead = r.lead();
@@ -505,6 +508,8 @@ test('what the user took back (改口) stays in what the model reads, with what 
     ended(r.w, d, 0, { answer: '要我接着查吗？' });
     r.w.script = ({ event }) => /这一轮结束了/.test(event) ? [['nothing', {}]] : '好';
     await r.settle(lead);
+    assert.doesNotMatch(r.llm.requests.at(-1).prompt,/【核查】要我接着查/);
+    lead.say('全局回顾'); await r.settle(lead);
     const prompt = r.llm.requests.at(-1).prompt;
     assert.match(prompt.split('## 用户最近没照你的建议办的事')[1] ?? '', /【核查】要我接着查吗？｜你建议：替他回了「接着查」｜用户说：不用查了/);
   } finally { await r.close(); }

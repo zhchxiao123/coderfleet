@@ -121,6 +121,7 @@
     const projectName = CF.state.projects.find(entry => entry.id === item.projectId)?.name || item.projectId;
     const account = CF.conversationAccount(item);
     const where = [projectName, account, item.schedule || ''].filter(Boolean).join(' · ');
+    const task = CF.leadBoard?.linked(item.id);
     const state = meta(item);
     // ⋯ on hover (and right-click): rename, archive, delete.
     const more = h('span.conv-actions', { role: 'button', tabIndex: 0, title: '更多', 'aria-label': '对话操作',
@@ -137,8 +138,9 @@
       },
     }, h('span.conv-line',
       item.schedule ? h('span.clock-mark', { title: '定时开的：' + item.schedule }, CF.icon('clock', 12)) : null,
-      CF.leadBoard?.linked(item.id) ? h('span.lb-mark',{title:'已关联任务'},'✓') : null, h('span.title', item.name), state, more),
-    h('span.sub-line', where));
+      h('span.title', item.name), state, more),
+    h('span.sub-line', where),
+    task || item.taskTitle ? h('span.sub-line.origin',CF.leadBoard?.dispatched(item)?'领航派发 · ':'关联任务 · ',task?.title || item.taskTitle) : null);
     return node;
   }
 
@@ -273,13 +275,13 @@
   }
 
   /** The list under the project line; while `filter` (the search text) is set, the search's results instead. */
-  function list(filter = '') {
+  function list(filter = '', accepts = () => true) {
     if (filter) return searchPart(filter);
     const { view, conversations, archived, connected } = CF.state;
     const current = project();
     const projects = chatProjects();
     const projectName = id => projects.find(item => item.id === id)?.name || '';
-    const visible = conversations.filter(item => projects.some(entry => entry.id === item.projectId) && (!current || item.projectId === current));
+    const visible = conversations.filter(item => accepts(item) && projects.some(entry => entry.id === item.projectId) && (!current || item.projectId === current));
     const closed = folded();
     const draw = item => row(item);
     const parts = sections(visible).filter(part => part.items.length).map(part => section(part.key, part.label, part.items, () => {
@@ -292,7 +294,7 @@
     // A new conversation not sent yet sits on top, selected.
     const draft = view.name === 'chat' && !view.conversationId && view.projectId
       ? h('button.conv-row.single.selected', h('span.conv-line', h('span.title', '新对话'), h('span.meta', projectName(view.projectId)))) : null;
-    const archivedItems = (archived || []).filter(item => !current || item.projectId === current);
+    const archivedItems = (archived || []).filter(item => accepts(item) && (!current || item.projectId === current));
     // 已归档 is loaded when opened, so its count is shown only once known.
     const archivedPart = section('archived', '已归档', closed.has('archived') ? null : archivedItems,
       () => h('div.conv-rows', archivedItems.length ? archivedItems.map(draw) : h('div.sidebar-empty.small', '没有归档的对话。')), closed.has('archived'));

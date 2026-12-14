@@ -66,13 +66,14 @@ class ModelOption {
 }
 
 class Conversation {
-  Conversation({required this.id, required this.projectId, required this.name, required this.status, required this.attention, required this.updatedAt, required this.turns, this.preview = '', this.account, this.reminder = '', this.turn, this.says = '', this.schedule = '', this.job = '', this.taskTitle = ''});
+  Conversation({required this.id, required this.projectId, required this.name, required this.status, required this.attention, required this.updatedAt, required this.turns, this.preview = '', this.account, this.reminder = '', this.turn, this.says = '', this.schedule = '', this.job = '', this.taskTitle = '', this.taskId = '', this.dispatched = false});
   factory Conversation.fromJson(Map<String, dynamic> json) => Conversation(
         id: _text(json['id']), projectId: _text(json['projectId']), name: _text(json['name']), status: _text(json['status']),
         attention: json['attention'] == true, updatedAt: DateTime.tryParse(_text(json['updatedAt'])) ?? DateTime.fromMillisecondsSinceEpoch(0),
         turns: json['turns'] is int ? json['turns'] as int : 0, preview: _text(json['preview']), account: json['account'] as String?, reminder: _text(json['reminder']),
-        turn: json['turn'] is String ? json['turn'] as String : null, says: _text(json['says']), schedule: _text(json['schedule']), job: _text(json['job']), taskTitle: _text(json['taskTitle']));
-  final String taskTitle;
+        turn: json['turn'] is String ? json['turn'] as String : null, says: _text(json['says']), schedule: _text(json['schedule']), job: _text(json['job']), taskTitle: _text(json['taskTitle']), taskId:_text(json['taskId']), dispatched:json['dispatched']==true);
+  final String taskTitle, taskId;
+  final bool dispatched;
   /// 在独立分支上做: the state of this conversation's job ('' when it has none; `accepted` / `discarded` once closed).
   final String job;
   /// A job is open: its messages go to it, so starting another is not offered (as on the desktop).
@@ -576,7 +577,7 @@ class LeadMemory {
 /// kind `playbook`: 存成打法？, a playbook it offers to keep) or `tool` (an outside tool it called, [tool]).
 class LeadItem {
   LeadItem({
-    required this.id, required this.type, this.channel = '', this.taskId = '', this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
+    required this.id, required this.type, this.queued = false, this.requestId = '', this.partial = '', this.progress = const [], this.progressId = '', this.channel = '', this.taskId = '', this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false,
     this.kind = '', this.title = '', this.rule = '', this.quote, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
     this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.archived = false, this.at, this.run = '', this.reminder = '',
@@ -584,7 +585,11 @@ class LeadItem {
     this.basis = const [], this.project = '', this.from = '', this.fromText = '', this.done = '', this.memory = '', this.act = '', this.grant, this.playbook, this.source = '', this.play, this.tool,
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
-        id: _text(json['id']), channel: _text(json['channel']), taskId: _text(json['taskId']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
+        progress: [for (final step in _maps(json['progress']))
+          (tool: Tool.fromJson(step), summary: _text(step['summary']))],
+        requestId: _text(json['requestId']), partial: _text(json['partial']),
+        progressId: _text(json['progressId']),
+        id: _text(json['id']), queued: json['queued'] == true, channel: _text(json['channel']), taskId: _text(json['taskId']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
         conversation: _text(json['conversation']), projectId: _text(json['projectId']), action: _text(json['action']), asked: _text(json['asked']),
         said: _text(json['said']), reason: _text(json['reason']),
         evidence: _maps(json['evidence']).map((item) => LeadEvidence(_text(item['command']), _text(item['output']))).toList(),
@@ -609,7 +614,9 @@ class LeadItem {
   /// `did`: approve / answer / reply / accept / stop / start, and whether it can still be taken back (`undo` = 'stop').
   final String action, asked, said, reason, undo;
   final List<LeadEvidence> evidence;
-  final bool undone;
+  final bool queued, undone;
+  final List<({Tool tool, String summary})> progress;
+  final String progressId, requestId, partial;
   /// `did`: 改口 can still take it back ([BackendClient.leadAmend]): words 领航 sent a conversation by itself (`reply`), or an offer it
   /// left alone (`skip`, where `asked` is the offer and nothing was sent). [amended]: what the user said there instead ('' when not taken back).
   final bool amend;
@@ -708,9 +715,10 @@ class LeadRule {
 class LeadChannel {
   LeadChannel.fromJson(Map<String, dynamic> data)
       : id = _text(data['id']), name = _text(data['name']), purpose = _text(data['purpose']),
-        note = _text(data['note']), projects = _strings(data['projects']), preferred = _text(data['defaultProject']), automatic = data['automatic'] == true;
+        note = _text(data['note']), projects = _strings(data['projects']), preferred = _text(data['defaultProject']),
+        pinned = data['pinned'] == true, automatic = data['automatic'] == true;
   final String id, name, purpose, preferred, note;
-  final bool automatic;
+  final bool automatic, pinned;
   final List<String> projects;
 }
 
@@ -734,6 +742,8 @@ class TaskWorker {
       : id = _text(data['id']), name = _text(data['name']), project = _text(data['project']),
         state = _text(data['state']), question = _text(data['question']), result = _text(data['result']),
         previous = data['previous'] == true, running = data['running'] == true || data['state'] == 'run',
+        branch = _text(_map(_map(data['part'])['environment'])['branch']), reviewSkipped = _text(data['reviewSkipped']),
+        dispatched = data['part'] is Map, linkedOnly = data['delegated'] == false, branchPending = data['branchPending'] == true,
         canHandoff = data['canHandoff'] == true, failure = _text(data['failure']), account = _text(data['account']),
         steps = _strings(_map(data['part'])['steps']), check = _text(_map(data['part'])['check']),
         assessment = data['assessment'] is Map ? TaskAssessment.fromJson(_map(data['assessment'])) : null,
@@ -741,7 +751,10 @@ class TaskWorker {
   final String id, name, project, state, question, result, check, failure, account;
   final List<String> steps;
   final TaskAssessment? assessment;
-  final bool previous, canHandoff, running;
+  String get label => previous ? '已交接' : failure.isNotEmpty ? '失败' : running ? '执行中'
+      : state == 'review' ? '已交回' : state == 'missing' ? '对话不可用' : '待处理';
+  final bool dispatched, previous, canHandoff, running, linkedOnly, branchPending;
+  final String branch, reviewSkipped;
   final List<String> files;
   final Map<String, dynamic> fileTurns;
 }
@@ -749,21 +762,27 @@ class TaskWorker {
 class LeadTask {
   LeadTask.fromJson(Map<String, dynamic> data)
       : id = _text(data['id']), title = _text(data['title']), channel = _text(data['channel']), goal = _text(data['goal']),
+        updated = DateTime.tryParse(_text(data['updated']))?.toLocal(),
         status = _text(data['status']), project = _text(data['project']), summary = _text(data['summary']),
         workers = _maps(data['workers']).map(TaskWorker.fromJson).toList(),
-        history = _maps(data['history']).map((e) => (text: _text(e['text']), evidence: _text(e['evidence']))).toList(),
+        history = _maps(data['history']).map((e) => (at: _text(e['at']), text: _text(e['text']), evidence: _text(e['evidence']))).toList(),
         note = _text(data['note']), paused = data['paused'] == true, ready = data['ready'] == true,
         canVerify = data['canVerify'] == true,
         assessment = data['assessment'] is Map ? TaskAssessment.fromJson(_map(data['assessment'])) : null,
         autoUsed = data['autoUsed'] as int? ?? 0, autoLimit = data['autoLimit'] as int? ?? 0,
         pinned = data['pinned'] == true, arranging = data['arranging'] == true;
   final String id, title, channel, goal, status, project, summary;
+  final DateTime? updated;
   final List<TaskWorker> workers;
-  final List<({String text, String evidence})> history;
+  final List<({String at, String text, String evidence})> history;
   final bool pinned, arranging, paused, ready, canVerify;
   final TaskAssessment? assessment;
   final String note;
   final int autoUsed, autoLimit;
+  bool get awaitingAcceptance => status == 'wait' && ready;
+  String get label => awaitingAcceptance ? '待验收' : const {
+    'wait':'等你决定','run':'正在做','suggested':'领航建议','later':'稍后','done':'已完成',
+  }[status] ?? '';
   bool get active => status == 'run' || status == 'wait';
   String get group => status == 'done' ? '历史' : status == 'later' ? '稍后' : '当前';
 }
@@ -772,7 +791,14 @@ class LeadBoard {
   LeadBoard.fromJson(Map<String, dynamic> data)
       : tasks = _maps(data['tasks']).map(LeadTask.fromJson).toList(),
         brief = _strings(data['brief']), accounts = _map(data['accounts']).map((key, value) => MapEntry(key, _strings(value))),
+        projectShortcuts = data['projectShortcuts'] is List ? _strings(data['projectShortcuts']) : null,
         channels = _maps(data['channels']).map(LeadChannel.fromJson).toList();
+  final List<String>? projectShortcuts;
+  List<LeadChannel> get visibleProjects {
+    final byId = {for (final c in channels) if (c.automatic) c.id: c};
+    // Older servers send only the complete list.
+    return projectShortcuts?.map((id) => byId[id]).nonNulls.toList() ?? byId.values.toList();
+  }
   final List<String> brief;
   final Map<String,List<String>> accounts;
   final List<LeadTask> tasks;
@@ -781,8 +807,9 @@ class LeadBoard {
   List<String> get projects => channels.where((c) => c.automatic).map((c) => c.name).toList();
   List<LeadItem> filter(List<LeadItem> items, String scope) {
     if (scope.isEmpty) return items;
+    final linked = channel(scope)?.projects ?? const <String>[];
     final ids = tasks.where((t) => t.channel == scope).expand((t) => t.workers.where((w) => !w.previous).map((w) => w.id)).toSet();
-    return items.where((i) => i.channel.isNotEmpty ? i.channel == scope : 'project:${i.projectId}' == scope || ids.contains(i.conversationId)).toList();
+    return items.where((i) => i.channel.isNotEmpty ? i.channel == scope : linked.contains(i.projectId) || ids.contains(i.conversationId)).toList();
   }
 }
 
@@ -790,7 +817,7 @@ class LeadBoard {
 class LeadView {
   LeadView({
     this.board, this.manual = const [], this.activeChannel = '', required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.rules = const [], this.waiting = 0, this.items = const [], this.earlier = 0,
-    this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.run, this.liveRun, this.waitingList = const [],
+    this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.progressVersion = 0, this.chatTurn, this.hasChatTurns = false, this.run, this.liveRun, this.waitingList = const [],
     this.limits = const [], this.memories = const [], this.remembering = const [], this.mergeLimits = (files: 10, lines: 400),
     this.grantTypes = const {}, this.grantCells = const [], this.playbooks = const [], this.tools = const [], this.toolTiers = const {},
   });
@@ -802,7 +829,13 @@ class LeadView {
         waiting: json['waiting'] is int ? json['waiting'] as int : 0, items: _maps(json['items']).map(LeadItem.fromJson).toList(),
         earlier: json['earlier'] is int ? json['earlier'] as int : 0,
         watching: _maps(json['watching']).map(LeadWatch.fromJson).toList(), rest: json['rest'] is int ? json['rest'] as int : 0,
-        working: json['working'] is String ? json['working'] as String : null, draft: _text(json['draft']), step: _text(json['step']),
+        working: json['working'] is String ? json['working'] as String : null, draft: json['draftInProgress'] == true ? '' : _text(json['draft']), step: _text(json['step']),
+        hasChatTurns: json.containsKey('chatTurn'),
+        chatTurn: switch (json['chatTurn']) {
+          {'id': String id, 'phase': String phase, 'revision': int revision} => (id:id, phase:phase, revision:revision),
+          _ => null,
+        },
+        progressVersion: json['progressVersion'] is int ? json['progressVersion'] as int : 0,
         run: json['run'] is String && (json['run'] as String).isNotEmpty ? json['run'] as String : null,
         liveRun: json['liveRun'] is String && (json['liveRun'] as String).isNotEmpty ? json['liveRun'] as String : null,
         waitingList: _maps(json['waitingList']).map((item) => (id: _text(item['id']), name: _text(item['name']), projectId: _text(item['projectId']), says: _text(item['says']), reminder: _text(item['reminder']))).toList(),
@@ -858,6 +891,9 @@ class LeadView {
   final String? run;
   /// The id the lines written by the run going on carry ([LeadItem.run]): the conversations it opened go under [draft]. Null when idle.
   final String? liveRun;
+  final int progressVersion;
+  final bool hasChatTurns;
+  final ({String id, String phase, int revision})? chatTurn;
 
   /// The conversations that wait for the user, each once: what 等你 N counts (the rows the list marks 等你, and the
   /// conversation of each card that waits, which the backend marks so too). [waiting] stays the count of cards.
@@ -1060,12 +1096,12 @@ class ScheduleFailure {
 /// 在独立分支上做: a conversation's job, as `GET conversations/<id>/job` gives it (the App's job card reads the same).
 class Job {
   Job({required this.id, required this.state, required this.branch, this.phase = '', this.accepting = false, this.reason = '', this.error = '',
-      this.mergeError = '', this.mergedInto = '', this.verdict = '', this.reasons = ''});
+      this.mergeError = '', this.mergedInto = '', this.reviewSkipped = '', this.verdict = '', this.reasons = ''});
   factory Job.fromJson(Map<String, dynamic> json) {
     final review = _map(json['review']);
     return Job(id: _text(json['id']), state: _text(json['state']), branch: _text(json['branch']), phase: _text(json['phase']), accepting: json['accepting'] == true,
         reason: _text(json['reason']), error: _text(json['error']), mergeError: _text(json['mergeError']), mergedInto: _text(json['mergedInto']),
-        verdict: _text(review['verdict']), reasons: _text(review['reasons']).isNotEmpty ? _text(review['reasons']) : _text(review['error']));
+        reviewSkipped: _text(json['reviewSkipped']), verdict: _text(review['verdict']), reasons: _text(review['reasons']).isNotEmpty ? _text(review['reasons']) : _text(review['error']));
   }
   /// working / waiting / review; accepted / discarded once closed.
   final String id, state, branch;
@@ -1074,7 +1110,7 @@ class Job {
   /// 收下 was said: the agent is merging the branch.
   final bool accepting;
   /// Why it waits (`failed`, `stopped`, `merge`) and what went wrong.
-  final String reason, error, mergeError, mergedInto;
+  final String reason, error, mergeError, mergedInto, reviewSkipped;
   /// The last review: pass / changes / unclear / failed ('' before one), and what the reviewer wrote.
   final String verdict, reasons;
   bool get open => state == 'working' || state == 'waiting' || state == 'review';

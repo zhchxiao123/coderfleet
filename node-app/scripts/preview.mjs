@@ -141,8 +141,9 @@ await say('coderfleet', ['请运行检查并修复'], 'claude-work');
 if (lead) {
   // One approval for it to settle: it looks first, then lets it through.
   const conversation = (await env.post('conversations', { projectId: 'coderfleet', account: 'claude-work', name: '跑一遍检查' })).body.id;
+  await env.post('lead/board', { action:'convert', conversation, goal:'跑一遍检查', delegate:true });
   await env.post('conversations/' + conversation + '/turns', { prompt: 'tool' });
-  await until(() => env.get('lead'), value => value.body.items.length >= 3 && value.body.working === null, 'lead demo');
+  await until(() => env.get('lead'), value => value.body.items.some(item => item.type === 'did' && item.action === 'approve') && value.body.working === null, 'lead demo');
   await env.post('lead/messages', { text: '现在都在忙什么' });
   await until(() => env.get('lead'), value => value.body.items.some(item => item.type === 'lead') && value.body.working === null, 'lead answer');
 }

@@ -10,6 +10,11 @@ test('project channels are virtual, custom channels survive restart and refuse a
   const lead = r.lead();
   assert.equal(lead.view().board.channels.length, 2);
   const channel = lead.boardAction({ action:'channel', name:'发版', projects:['app','web'] });
+  lead.boardAction({action:'pinChannel',channel,pinned:true});
+  assert.equal(r.lead().view().board.channels.find(c=>c.id===channel).pinned,true);
+  assert.throws(()=>lead.boardAction({action:'pinChannel',channel:'project:app',pinned:true}));
+  lead.boardAction({action:'pinChannel',channel,pinned:false});
+  assert.equal(r.lead().view().board.channels.find(c=>c.id===channel).pinned,false);
   const id = lead.boardAction({ action:'create', goal:'跑回归', channel });
   assert.equal(r.lead().view().board.tasks[0].channel, channel);
   assert.throws(()=>lead.boardAction({ action:'start', id }), /先选择/);
@@ -25,6 +30,8 @@ test('ordinary conversations can be converted and linked without starting or dup
   const running=r.w.turn(b,{status:'running'});
   const id=lead.boardAction({action:'convert',conversation:a.id});
   lead.boardAction({action:'link',id,conversation:b.id});
+  assert.equal(lead.taskLinks().get(a.id).dispatched,false);
+  assert.equal(lead.taskLinks().get(b.id).taskId,id);
   assert.throws(()=>lead.boardAction({action:'convert',conversation:a.id}),/已关联/);
   assert.throws(()=>lead.boardAction({action:'done',id}),/先处理/);
   assert.equal(lead.view().board.tasks[0].status,'run');
@@ -77,6 +84,7 @@ test('saving and suggesting are separate from scheduling and survive a restart',
   assert.deepEqual(r.lead().view().board.tasks.map(t=>t.status).sort(),['later','suggested']);
   assert.equal(r.w.counts.start,0);
   const suggestion=lead.view().board.tasks.find(t=>t.status==='suggested');
+  assert.equal(suggestion.history[0].evidence,'先记下修登录，建议一个后续动作');
   lead.boardAction({action:'ignore',id:suggestion.id});
   assert.equal(lead.view().board.tasks.length,1);
 });
@@ -131,5 +139,110 @@ test('asking to start a saved task uses its original goal and creates no second 
   assert.equal(r.w.counts.start,1);
   assert.deepEqual(lead.view().board.tasks.map(t=>t.id),[id]);
   assert.equal(lead.view().board.tasks[0].workers.length,1);
-  assert.equal(lead.taskLinks().get(r.w.conversations[0].id),'检查登录跳转');
+  assert.deepEqual(lead.taskLinks().get(r.w.conversations[0].id),{taskTitle:'检查登录跳转', taskId:id, dispatched:true});
+});
+
+test('a task progress question is read-only and shows the actual paused task, not its own pending reply',async t=>{
+  const r=await rig(); t.after(r.close);
+  const lead=r.lead(), worker=r.w.conv('验证授权');
+  r.w.turn(worker,{answer:'用例通过\n<!-- CF_SEND: report.md -->'});
+  const id=lead.boardAction({action:'convert',conversation:worker.id});
+  lead.boardAction({action:'pause',id,paused:true});
+  lead.boardAction({action:'create',goal:'不相关的登录任务',channel:'project:app'});
+  r.w.script=({results})=>results?'验收依据见报告':[['list_tasks',{status:'results'}],['read_task',{task:id}]];
+  lead.boardAction({action:'reply',id,text:'目前进展如何？'});
+  await r.settle(lead);
+  assert.deepEqual(r.llm.requests[0].body.tools.map(x=>x.name).sort(),['job_status','list_tasks','read_conversation','read_file','read_task']);
+  const prompt=r.llm.requests[0].prompt;
+  assert.match(prompt,/"paused":true/);
+  assert.match(prompt,/"status":"wait"/);
+  assert.doesNotMatch(prompt,/不相关的登录任务|领航在安排/);
+  assert.match(JSON.stringify(r.llm.requests.at(-1)),/report.md/);
+  assert.equal(r.w.counts.send+r.w.counts.start,0);
+});
+
+test('agent and UI agree about linked project history, isolated channels and task search',async t=>{
+  const r=await rig(); t.after(r.close);
+  const channel=r.lead().boardAction({action:'channel',name:'版本发布',projects:['app']});
+  r.seed([
+    {type:'note',id:'event',projectId:'app',text:'签名检查通过'},
+    {type:'user',id:'private',channel:'elsewhere',projectId:'app',text:'不属于本频道的消息'},
+  ].map(i=>({...i,at:new Date().toISOString()})));
+  const lead=r.lead();
+  lead.boardAction({action:'create',channel,goal:'登录回归'});
+  lead.boardAction({action:'create',channel:'project:app',goal:'不属于本频道的任务'});
+  for(let i=0;i<24;i++)lead.boardAction({action:'create',channel,goal:'其他任务 '+i});
+  r.w.script=({results})=>results?'已找到':[['list_tasks',{query:'登录',status:'later'}]];
+  lead.say('有哪些任务？',[],{channel});
+  await r.settle(lead);
+  const prompt=r.llm.requests[0].prompt;
+  assert.match(prompt,/签名检查通过/);
+  assert.match(prompt,/"total":25,"next":20/);
+  assert.doesNotMatch(JSON.stringify(r.llm.requests),/不属于本频道/);
+  assert.match(JSON.stringify(r.llm.requests.at(-1)),/登录回归/);
+  assert.equal(r.w.counts.start,0);
+});
+
+test('an unlinked channel cannot inspect or send to an unrelated conversation',async t=>{
+  const r=await rig();t.after(r.close);
+  const lead=r.lead(), c=r.w.conv('原项目里的对话');
+  r.w.turn(c,{answer:'仅原项目内可见'});
+  const channel=lead.boardAction({action:'channel',name:'空频道',projects:[]});
+  r.w.script=({results})=>results?'请先指定项目':[['read_conversation',{conversation:c.id}],['send',{conversation:c.id,text:'继续'}]];
+  lead.say('查看项目再继续',[],{channel});
+  await r.settle(lead);
+  assert.doesNotMatch(JSON.stringify(r.llm.requests),/原项目里的对话|仅原项目内可见/);
+  assert.equal(r.w.counts.send,0);
+});
+
+test('project shortcuts use only lead history and unfinished work, independently of running containers and ordinary chats', async t => {
+  const r = await rig(); t.after(r.close);
+  const [project] = r.host.projects();
+  const names = ['quiet','chat','recent','older','stopped','expired','work-b','work-a','done'];
+  r.host.projects = () => names.map(id => ({...project, id, running:id !== 'stopped'}));
+  const ordinary = r.w.conv('活跃的普通对话');
+  ordinary.projectId = 'chat';
+  r.w.turn(ordinary, {answer:'刚刚回复'});
+  const ago = days => new Date(Date.now() - days * 86400000).toISOString();
+  const lines = [['expired',31],['recent',1],['older',29],['stopped',2]].map(([name,days]) =>
+    ({id:name, type:'user', channel:'project:'+name, at:ago(days), text:'检查进度'}));
+  r.seed([...lines, ...Array.from({length:180}, (_,i) => ({id:'f'+i,type:'user',text:'全部',at:ago(0)}))], {});
+  const {writeFileSync} = await import('node:fs');
+  const custom = {id:'custom',name:'自建',purpose:'',projects:['quiet'],defaultProject:''};
+  writeFileSync(r.directory+'/lead/board.json', JSON.stringify({channels:[custom], tasks:['work-b','work-a','done'].map(name => ({
+    id:name,channel:'project:'+name,project:name,state:name==='done'?'done':'later',title:name,goal:name,
+    conversations:[],history:[],updated:name==='done'?ago(45):'',
+  }))}));
+  let lead = r.lead();
+  const all = lead.view().board;
+  const list = () => lead.view().board.projectShortcuts;
+  const pin = (name,pinned) => lead.boardAction({action:'pinProject',channel:'project:'+name,pinned});
+  const visible = ['recent','stopped','older','work-a','work-b'].map(name=>'project:'+name);
+  assert.deepEqual(list(), visible);
+  assert.equal(all.channels.length,names.length+1);
+  pin('quiet',true); pin('quiet',true); pin('older',true);
+  lead = r.lead();
+  assert.deepEqual(list(), ['project:older','project:quiet',...visible.filter(id=>id!=='project:older')]);
+  pin('older',false); pin('quiet',false);
+  assert.deepEqual(list(), visible);
+  assert.deepEqual(lead.view().board.channels, all.channels);
+  assert.deepEqual(lead.view().board.tasks, all.tasks);
+  assert.equal(r.lines().length,184);
+  assert.throws(()=>pin('unknown',true));
+  assert.throws(()=>lead.boardAction({action:'pinProject',channel:'custom',pinned:true}));
+  assert.throws(()=>pin('quiet','true'));
+  lead.say('首次使用',[],{channel:'project:quiet'});
+  assert.deepEqual(list(), ['project:quiet', ...visible]);
+  await r.settle(lead);
+});
+
+test('a chat dispatch ties the lead reply to its implicit task and preserves the origin',async t=>{
+  const r=await rig();t.after(r.close);
+  const lead=r.lead();
+  r.w.script=({results})=>results?'已派发':[['start_work',{project:'app',text:'核对登录',deliverable:'answer'}]];
+  lead.say('跑一遍登录用例',[],{channel:'project:app'});
+  await r.settle(lead);
+  const state=lead.view(), task=state.board.tasks[0];
+  assert.equal(state.items.find(i=>i.type==='lead').taskId,task.id);
+  assert.equal(lead.taskLinks().get(task.conversations[0]).dispatched,true);
 });

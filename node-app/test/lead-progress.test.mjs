@@ -74,7 +74,7 @@ test('workers share three automatic follow-ups per task, even after a restart',a
   await r.settle(lead);
   for (const name of ['注册','找回密码']) {
     const c=r.w.conv(name);
-    lead.boardAction({action:'link',id,conversation:c.id});
+    lead.boardAction({action:'link',id,conversation:c.id,delegate:true});
     r.w.turn(c,{answer:'还差回归'});
     await r.settle(lead);
   }
@@ -82,7 +82,7 @@ test('workers share three automatic follow-ups per task, even after a restart',a
   assert.equal(r.w.counts.send,3);
   const restarted=r.lead();
   const last=r.w.conv('退出');
-  restarted.boardAction({action:'link',id,conversation:last.id});
+  restarted.boardAction({action:'link',id,conversation:last.id,delegate:true});
   r.w.turn(last,{answer:'还差回归'});
   await r.settle(restarted);
   assert.equal(restarted.view().board.tasks[0].workers.at(-1).assessment.verdict,'gap');
@@ -248,4 +248,182 @@ test('independent assignments get one scoped joint review after both checks, and
   lead.boardAction({action:'pause',id:read().id,paused:true});
   await r.settle(lead);
   assert.equal(joint,1);
+});
+
+test('automatic assessment sees its own task and channel note, not other conversations in the same project', async t=>{
+  const {r,lead,channel,finish,task}=await launched(t);
+  lead.boardAction({action:'note',channel,note:'登录验收使用测试环境'});
+  r.w.conv('另一个频道的支付排查');
+  finish('登录用例已通过');
+  r.w.script=()=>result('ready');
+  await r.settle(lead);
+  const prompt=r.llm.requests.at(-1).prompt;
+  assert.match(prompt,/登录验收使用测试环境/);
+  assert.match(prompt,/检查登录逻辑/);
+  assert.doesNotMatch(prompt,/另一个频道的支付排查/);
+  assert.equal(task().ready,true);
+});
+
+test('only explicit delegation admits events, and pause also suspends approvals across restart',async t=>{
+  const r=await rig(); t.after(r.close);
+  let lead=r.lead(); lead.setEnabled(true);
+  const c=r.w.conv('直接讨论'), other=r.w.conv('普通对话');
+  r.w.turn(other,{answer:'可以继续吗？'});
+  const turn=r.w.turn(c,{status:'running', permission:{id:'p1', title:'Bash',details:'ls',allow:true}});
+  r.w.script=()=>[['approve',{rule:'r1',reason:'只读'}]];
+  await r.settle(lead);
+  const id=lead.boardAction({action:'convert',conversation:c.id});
+  await r.settle(lead);
+  assert.equal(r.llm.requests.length,0);
+  lead.boardAction({action:'delegate',id,conversation:c.id});
+  lead.boardAction({action:'pause',id,paused:true});
+  lead=r.lead();
+  await r.settle(lead);
+  assert.equal(r.llm.requests.length,0);
+  assert.equal(lead.following(c.id),false);
+  lead.boardAction({action:'pause',id,paused:false});
+  await r.settle(lead);
+  assert.equal(r.w.counts.answer,1);
+  turn.status=c.status='done';
+  lead.boardAction({action:'done',id});
+  r.w.turn(c,{answer:'还要做吗？'});
+  await r.settle(lead);
+  assert.equal(lead.following(c.id),false);
+  assert.equal(r.llm.requests.length,1);
+});
+
+test('UI acceptance requires opening fresh delivered images, and separate results for both platforms', async t=>{
+  const {writeFileSync} = await import('node:fs');
+  const r=await rig(); t.after(r.close);
+  const lead=r.lead(), c=r.w.conv('跨端登录界面');
+  const file=r.directory+'/image.png';
+  writeFileSync(file,'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
+  r.host.file=()=>file;
+  const images='\n<!-- CF_SEND: desktop.png -->\n<!-- CF_SEND: desktop-2.png -->\n<!-- CF_SEND: mobile.png -->';
+  const goal='对照原型，验证桌面端和手机端的登录界面';
+  const id=lead.boardAction({action:'convert',conversation:c.id,goal});
+  const verify=async (paths=[])=>{
+    r.w.script=({results})=>!results && paths.length ? paths.map(path=>['read_file',{conversation:c.id,path}])
+      : [['assess_task',{verdict:'ready',summary:'核对通过',evidence:'与原型对照一致'}]];
+    lead.boardAction({action:'verify',id}); await r.settle(lead);
+    return lead.view().board.tasks[0].assessment;
+  };
+  r.w.turn(c,{answer:'桌面端登录通过。手机端未运行'+images});
+  assert.match((await verify(['desktop.png','mobile.png'])).next,/手机端/);
+  r.w.turn(c,{answer:'桌面端登录通过。手机端登录通过'+images});
+  assert.equal((await verify()).verdict,'blocked');
+  assert.equal((await verify(['desktop.png'])).verdict,'blocked');
+  assert.match((await verify(['desktop.png','desktop-2.png'])).next,/手机端本轮截图/);
+  const ready=await verify(['desktop.png','mobile.png']);
+  assert.equal(ready.verdict,'ready');
+  assert.match(ready.evidence,/desktop.png.*mobile.png/);
+  r.w.turn(c,{answer:'桌面端登录通过。手机端登录通过'});
+  assert.equal((await verify(['desktop.png','mobile.png'])).verdict,'blocked');
+  assert.equal(r.w.counts.send+r.w.counts.accept,0);
+});
+
+test('review policy and explicit merge authority are separate decisions',async t=>{
+  const {reviewSkip}=await import('../dist/jobs.js');
+  const owner={taskId:'a',reviewPolicy:'auto'};
+  const small={files:[{path:'src/label.ts',status:'modified'}],added:2,removed:1};
+  assert.match(reviewSkip(owner,small),/小范围/);
+  for (const change of [{added:101},{files:[{path:'src/auth.ts'}]},{files:[{path:'file',status:'deleted'}]}])
+    assert.equal(reviewSkip(owner,{...small,...change}),undefined);
+  assert.equal(reviewSkip({...owner,reviewPolicy:'required'},small),undefined);
+  assert.equal(reviewSkip(undefined,small),undefined);
+  const r=await rig(); t.after(r.close);
+  const lead=r.lead(); lead.setEnabled(true);
+  const c=r.w.conv('改文案',{job:'review'});
+  lead.boardAction({action:'convert',conversation:c.id,delegate:true});
+  r.w.turn(c,{answer:'完成'});
+  r.w.jobs[c.id]={job:{id:'j',conversationId:c.id,state:'review',title:c.name,review:{verdict:'pass'}}};
+  r.w.script=()=>[['accept_job',{reason:'复审通过'}]];
+  await r.settle(lead);
+  assert.equal(r.w.counts.accept,0);
+  assert.ok(lead.view().items.some(i=>i.kind==='job' && i.why.includes('合并需要你确认')));
+});
+
+test('pausing during an approval check invalidates the in-flight decision and leaves the question actionable',async t=>{
+  const r=await rig(); t.after(r.close);
+  const lead=r.lead(); lead.setEnabled(true);
+  const c=r.w.conv('检查目录');
+  const id=lead.boardAction({action:'convert',conversation:c.id,delegate:true});
+  const turn=r.w.turn(c,{status:'running',permission:{id:'p',title:'Bash',allow:true,details:JSON.stringify({command:'ls'})}});
+  r.host.exec=async ()=>{
+    lead.boardAction({action:'pause',id,paused:true});
+    return 'ok';
+  };
+  r.w.script=({results})=>results ? [['approve',{rule:'r1',reason:'只读'}]] : [['run_command',{command:'ls'}]];
+  await r.settle(lead);
+  assert.equal(lead.view().board.tasks[0].paused,true);
+  assert.equal(turn.permission.id,'p');
+  assert.equal(r.w.counts.answer,0);
+  r.w.script=()=>[['approve',{rule:'r1',reason:'只读'}]];
+  lead.boardAction({action:'pause',id,paused:false});
+  await r.settle(lead);
+  assert.equal(r.w.counts.answer,1);
+  assert.equal(turn.permission,undefined);
+});
+
+test('a confirmed send waits for a streamed summary, allows more work and never replays on refresh', async t => {
+  const r = await rig();
+  t.after(r.close);
+  const c = r.w.conv('回归检查');
+  const lead = r.lead();
+  const send = ['send', {conversation:c.id, text:'检查登录'}];
+  const summary = '已交代回归检查对话检查登录。下一步等它发回测试结果。';
+  const snapshots = [];
+  lead.onProgress(() => {
+    const {chatTurn, draft, step} = lead.view();
+    snapshots.push({phase:chatTurn?.phase, draft, step, sent:r.w.counts.send});
+  });
+  r.w.script = ({results}) => {
+    if (!results) return {text:'我来转达。', calls:[send]};
+    if (r.llm.requests.length === 2) return [send, ['list_tasks',{}]];
+    return summary;
+  };
+  const {id} = lead.say('转给回归检查，再看看任务。');
+  await r.settle(lead);
+  const after = snapshots.findIndex(s => s.phase === 'summarizing');
+  assert.ok(after > 0);
+  assert.equal(snapshots[after].sent, 1);
+  assert.ok(snapshots.slice(after).some(s => s.phase === 'tool' && s.step.includes('任务')));
+  assert.ok(snapshots.slice(after).some(s => s.phase === 'reply' && s.draft && s.draft !== summary));
+  assert.equal(snapshots.slice(after).some(s => s.phase === 'thinking'), false);
+  assert.equal(r.llm.requests.length, 3);
+  assert.match(r.llm.requests[1].results[0], /不代表工作已完成.*下一步/);
+  for (const view of [lead.view(), r.lead().view()]) {
+    assert.equal(view.chatTurn, null);
+    assert.deepEqual(view.items.filter(i => i.type === 'lead' && i.requestId === id).map(i => i.text), [summary]);
+    assert.equal(view.items.filter(i => i.type === 'did' && i.action === 'send').length, 1);
+  }
+  assert.equal(r.w.counts.send, 1);
+});
+
+test('a failed send never triggers the summary state and a missing summary is not a completion', async t => {
+  const r = await rig();
+  t.after(r.close);
+  const c = r.w.conv('检查');
+  const lead = r.lead();
+  const phases = [];
+  lead.onProgress(() => phases.push(lead.view().chatTurn?.phase));
+  r.w.script = ({results}) => !results ? [['send',{conversation:c.id,text:'查看'}]] : r.w.throws.send ? '转发失败。' : '';
+  r.w.throws.send = 'refused';
+  lead.say('转发');
+  await r.settle(lead);
+  assert.equal(phases.includes('summarizing'), false);
+  assert.equal(r.w.counts.send, 0);
+  assert.equal(lead.view().items.at(-1).text, '转发失败。');
+  r.w.script = ({results}) => results ? '' : [['send',{conversation:c.id,text:'查看'}]];
+  lead.say('转发');
+  await r.settle(lead);
+  assert.match(lead.view().items.at(-1).text, /转发失败/);
+  assert.equal(phases.includes('summarizing'), false);
+  delete r.w.throws.send;
+  r.w.sendMode = 'queued';
+  lead.say('转发');
+  await r.settle(lead);
+  assert.ok(phases.includes('summarizing'));
+  assert.equal(r.w.queued.length, 1);
+  assert.match(lead.view().items.at(-1).text, /消息已转发.*总结生成失败/);
 });

@@ -21,3 +21,17 @@ test('the lines before the page come a page at a time, oldest last, until none a
     assert.throws(() => lead.earlier('nope'), /已经不在领航的记录里/);
   } finally { await r.close(); }
 });
+
+test('channel history pages linked projects before slicing, excluding explicitly different channels', async t => {
+  const r = await rig(); t.after(r.close);
+  const channel = r.lead().boardAction({action:'channel', name:'联调', projects:['app']});
+  r.seed(Array.from({length: 503}, (_, i) => ({
+    type:'lead', id:'m'+i, at:new Date(1767225600000+i*1000).toISOString(), text:'记录 '+i,
+    projectId:i < 203 ? 'app' : 'other', channel:i === 1 ? 'elsewhere' : i === 300 ? channel : undefined,
+  })));
+  const lead = r.lead();
+  const page = lead.earlier('m303', channel);
+  assert.deepEqual([page.items.length, page.items[0].id, page.items.at(-1).id, page.earlier],[200,'m4','m300',3]);
+  assert.deepEqual(lead.earlier('m4',channel).items.map(i=>i.id),['m0','m2','m3']);
+  assert.equal(lead.earlier('m303').earlier,103);
+});
