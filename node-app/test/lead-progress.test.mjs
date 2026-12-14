@@ -349,11 +349,12 @@ test('pausing during an approval check invalidates the in-flight decision and le
   const c=r.w.conv('检查目录');
   const id=lead.boardAction({action:'convert',conversation:c.id,delegate:true});
   const turn=r.w.turn(c,{status:'running',permission:{id:'p',title:'Bash',allow:true,details:JSON.stringify({command:'ls'})}});
-  r.host.exec=async ()=>{
+  // Paused while the model, having looked, is about to answer.
+  r.w.script=({results})=>{
+    if (!results) return [['read_conversation',{conversation:c.id}]];
     lead.boardAction({action:'pause',id,paused:true});
-    return 'ok';
+    return [['approve',{rule:'r1',reason:'只读'}]];
   };
-  r.w.script=({results})=>results ? [['approve',{rule:'r1',reason:'只读'}]] : [['run_command',{command:'ls'}]];
   await r.settle(lead);
   assert.equal(lead.view().board.tasks[0].paused,true);
   assert.equal(turn.permission.id,'p');

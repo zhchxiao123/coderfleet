@@ -1,6 +1,7 @@
 // A stand-in backend for 领航, kept in memory: the conversations, turns and jobs it sees and what it did to them, a scripted model,
 // and a state directory a new Lead can be started on (a restart). Used by the tests that drive a Lead directly.
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Lead } from '../dist/lead.js';
@@ -48,6 +49,41 @@ export function world() {
   return w;
 }
 
+/**
+ * A stand-in for 领航's 工作间 that runs on a directory of this machine: `<root>/lead` is its /lead, `<root>/projects/<id>` its
+ * /projects/<id>. Commands are real bash, with those paths mapped there and back. `down`: why it cannot start (none: it does).
+ * `plain`: an image without ripgrep.
+ */
+export function fakeWorkspace(directory, projects = ['app']) {
+  mkdirSync(join(directory, 'lead'), { recursive: true });
+  for (const id of projects) mkdirSync(join(directory, 'projects', id), { recursive: true });
+  const root = realpathSync(directory);
+  const out = text => text.replaceAll(/(^|[\s'"=:(])\/(lead|projects)(?=[/\s'"):;]|$)/gm, (_, before, name) => before + root + '/' + name);
+  // (Bytes kept as they are: a picture read there must come back whole.)
+  const back = chunk => Buffer.from(chunk.toString('latin1').replaceAll(root + '/', '/'), 'latin1');
+  const box = {
+    root, down: '', plain: false, starts: 0, calls: [], left: [],
+    start: async () => { box.starts += 1; if (box.down) throw new Error(box.down); return { projects: [...projects], left: box.left }; },
+    exec: (command, options = {}) => new Promise((resolve, reject) => {
+      if (box.down) { reject(new Error(box.down)); return; }
+      box.calls.push({ command, cwd: options.cwd ?? '/lead' });
+      const child = spawn('bash', ['-c', out(box.plain ? command.replaceAll('command -v rg', 'false') : command)], { cwd: out(options.cwd ?? '/lead'), env: { PATH: process.env.PATH, HOME: join(root, 'tmp'), GIT_CONFIG_NOSYSTEM: '1' }, stdio: ['pipe', 'pipe', 'pipe'] });
+      let stopped;
+      const stop = why => { stopped ??= why; child.kill('SIGKILL'); };
+      const timer = setTimeout(() => stop('timeout'), options.timeoutMs ?? 120_000);
+      const abort = () => stop('aborted');
+      if (options.signal?.aborted) abort(); else options.signal?.addEventListener('abort', abort, { once: true });
+      child.stdout.on('data', chunk => options.onData?.(back(chunk)));
+      child.stderr.on('data', chunk => (options.onError ?? options.onData)?.(back(chunk)));
+      child.stdin.on('error', () => {});
+      child.stdin.end(options.stdin ?? '');
+      child.once('error', reject);
+      child.once('close', code => { clearTimeout(timer); options.signal?.removeEventListener('abort', abort); resolve(stopped ? { exitCode: null, stopped } : { exitCode: code }); });
+    }),
+  };
+  return box;
+}
+
 export function hostOf(w, port) {
   return {
     llm: () => ({ name: 'm', provider: 'anthropic', apiKey: 'sk-ant-test', model: 'm', baseUrl: 'http://127.0.0.1:' + port, proxy: '', problem: '' }),
@@ -72,7 +108,6 @@ export function hostOf(w, port) {
       return turn.id;
     }),
     stop: turnId => w.gate('stop', () => { w.find(turnId).cancelRequested = true; }),
-    exec: async () => '',
     file: () => { throw new Error('no files here'); },
     projects: () => [{ id: 'app', accounts: [{ name: 'a', type: 'claude', used: 0 }], defaultAccount: 'a' }],
     start: (projectId, account, text) => w.gate('start', () => {
@@ -92,6 +127,8 @@ export async function rig({ delegated = false } = {}) {
   const llm = await systemModel((prompt, results) => w.script({ prompt, event: event(prompt), said: said(prompt), results }));
   const directory = mkdtempSync(join(tmpdir(), 'cf-lead-recheck-'));
   const host = hostOf(w, llm.port);
+  // 领航's 工作间, for the tests that give it one (`r.room()`): a directory of this rig's own.
+  let box;
   const file = name => join(directory, 'lead', name);
   // Legacy automation suites exercise actions *after* explicit task delegation.
   let current;
@@ -103,6 +140,8 @@ export async function rig({ delegated = false } = {}) {
   w.conv = (...args) => delegate(create(...args));
   const r = {
     w, llm, directory, host,
+    /** Gives 领航 a 工作间 (a stand-in on a directory here, `fakeWorkspace`); call before `lead()`. */
+    room: projects => { box = fakeWorkspace(mkdtempSync(join(tmpdir(), 'cf-lead-room-')), projects); host.workspace = box; return box; },
     lead: () => { current = new Lead(directory, host); w.conversations.forEach(delegate); return current; },
     /** The thread as written, every line. */
     lines: () => { try { return readFileSync(file('thread.jsonl'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)); } catch { return []; } },

@@ -98,8 +98,8 @@ const RUN = {
   steps: [
     { kind: 'tool', at: 1800, ms: 40, name: 'read_conversation', input: { conversation: 'c1' }, output: '用户：登录页按钮对不齐\nAI：改好了', size: 20 },
     { kind: 'text', at: 6100, text: '只是跑测试，看一眼 test 脚本。' },
-    { kind: 'tool', at: 7200, ms: 900, name: 'run_command', input: { command: 'cat package.json' }, output: '"test": "vitest run"', size: 5000 },
-    { kind: 'tool', at: 9800, ms: 0, name: 'run_command', input: { command: 'rm -rf node_modules/.cache' }, output: '这条命令不能跑', size: 7, blocked: '要删除文件' },
+    { kind: 'tool', at: 7200, ms: 900, name: 'bash', input: { command: 'cat package.json' }, output: '"test": "vitest run"', size: 5000 },
+    { kind: 'tool', at: 9800, ms: 0, name: 'bash', input: { command: 'rm -rf .' }, output: '没跑：这条命令要删除整个目录：.', size: 17, blocked: '要删除整个目录：.' },
     { kind: 'tool', at: 21400, ms: 5, name: 'approve', input: { reason: '只是跑测试，符合规矩 r1' }, output: '做了', size: 2 },
     { kind: 'text', at: 21400, text: '批了。', final: true },
   ],
@@ -169,7 +169,7 @@ test('怎么判断的 is folded until opened, then shows only what can be checke
   assert.match(steps[0].textContent, /收到等批准：Bash：npm test -- auth/);
   assert.match(steps[1].textContent, /读对话「修登录页样式」/);
   assert.match(steps[2].textContent, /查cat package\.json/);
-  assert.match(steps[3].textContent, /没跑：要删除文件/);
+  assert.match(steps[3].textContent, /rm -rf \..*没跑：要删除整个目录：\./);
   assert.match(steps[4].textContent, /批准/);
   assert.equal(steps[4].one('reason').textContent, '只是跑测试，符合规矩 r1');
   // What the model wrote to itself is not shown (its reason for the action is, as the action keeps it).

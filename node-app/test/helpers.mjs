@@ -13,7 +13,7 @@ import { serve } from '../dist/server.js';
 // mailbox and the host follower run end to end. Every call is logged.
 export const fakeDocker = `#!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 const [command, ...args] = process.argv.slice(2);
 const state = process.env.FAKE_STATE;
 appendFileSync(state + '/docker.log', JSON.stringify([command, ...args]) + '\\n');
@@ -75,6 +75,24 @@ if (command === 'compose') {
   console.log(action + ' ' + services.join(' '));
   process.exit(0);
 }
+// 领航's 工作间 (lead-workspace.ts): made with \`docker run -d\`, what it was made from kept in $FAKE_STATE/lead-workspace.json
+// (its label, its mounts, the arguments whole). A command in it runs on this machine with /lead and /projects/<id> mapped
+// to the directories mounted there.
+const ROOM = 'coderfleet-lead-workspace';
+const room = () => existsSync(state + '/lead-workspace.json') ? JSON.parse(readFileSync(state + '/lead-workspace.json', 'utf8')) : undefined;
+if (command === 'inspect' && args.at(-1) === ROOM) {
+  if (!containers[ROOM] || !room()) { console.error('Error: No such object: ' + ROOM); process.exit(1); }
+  console.log((containers[ROOM] === 'running') + '\t' + room().label);
+  process.exit(0);
+}
+if (command === 'run' && args.includes(ROOM)) {
+  if (process.env.FAKE_ROOM_FAIL) { console.error('docker: ' + process.env.FAKE_ROOM_FAIL); process.exit(125); }
+  const mounts = args.flatMap((value, index) => args[index - 1] === '-v' ? [value.split(':')] : []);
+  writeFileSync(state + '/lead-workspace.json', JSON.stringify({ label: args[args.indexOf('--label') + 1].split('=')[1], mounts, args }));
+  containers[ROOM] = 'running'; save();
+  process.exit(0);
+}
+if (command === 'start') { if (!containers[args.at(-1)]) { console.error('No such container'); process.exit(1); } containers[args.at(-1)] = 'running'; save(); process.exit(0); }
 if (command === 'inspect' && args[1].includes('.Config.Env')) {
   // A 定时's check reads the project container's image, environment and networks (stopped or not).
   if (!containers[args.at(-1)]) { console.error('No such object: ' + args.at(-1)); process.exit(1); }
@@ -107,11 +125,12 @@ if (command === 'inspect') {
 if (command === 'network') { console.log(args.at(-1) === 'relay-net' ? 'true' : 'false'); process.exit(0); }
 if (command !== 'exec') { console.error('unexpected docker call ' + command); process.exit(1); }
 let detached = false; const env = { ...process.env, PATH: process.env.FAKE_BIN + ':' + process.env.PATH };
-let index = 0;
+let index = 0; let cwd = '';
 for (; index < args.length; index += 1) {
   const value = args[index];
   if (value === '-d') detached = true;
   else if (value === '-i' || value === '-it') continue;
+  else if (value === '-w') cwd = args[++index];
   else if (value === '--workdir' || value === '--user' || value === '-u') index += 1;
   else if (value === '--env' || value === '-e') { const [k, ...v] = args[++index].split('='); env[k] = v.join('='); }
   else if (value === '--env-file') for (const line of readFileSync(args[++index], 'utf8').split('\\n').filter(Boolean)) { const [k, ...v] = line.split('='); env[k] = v.join('='); }
@@ -121,6 +140,14 @@ for (; index < args.length; index += 1) {
 env.HOME = state + '/home';
 for (const [key, value] of Object.entries(env)) if (typeof value === 'string' && value.startsWith('/home/byclaw/')) env[key] = env.HOME + value.slice('/home/byclaw'.length);
 if (containers[args[index]] !== 'running') { console.error('container is not running'); process.exit(1); }
+if (args[index] === ROOM) {
+  // (Directories only, the deepest first; a file mounted over a secret is not played.)
+  const mounts = room().mounts.filter(([from]) => existsSync(from) && statSync(from).isDirectory()).sort((a, b) => b[1].length - a[1].length);
+  const mapped = value => mounts.reduce((text, [from, to]) => text.replaceAll(new RegExp('(?<![\\\\w./-])' + to + '(?![\\\\w.-])', 'g'), from), value);
+  // \`timeout -k 5 <seconds> bash -c <command>\`: the limit is the container's own; here the command just runs.
+  const child = spawn('bash', ['-c', mapped(args.at(-1))], { env: { PATH: process.env.PATH, HOME: state + '/home' }, cwd: mapped(cwd || '/lead'), stdio: 'inherit' });
+  child.once('exit', code => process.exit(code ?? 1));
+} else {
 // A container's /workspace is the directory docker-compose.yml mounts there; FAKE_PROJECT for one it does not name.
 const mounted = (() => {
   try {
@@ -139,6 +166,7 @@ if (detached) {
 }
 const child = spawn(argv[0], argv.slice(1), { env, cwd: mounted, stdio: 'inherit' });
 child.once('exit', code => process.exit(code ?? 1));
+}
 `;
 
 // Stand-in for the container's python3, which only the usage probe runs: prints

@@ -13,9 +13,9 @@
 - **各处各跑各的（`lead.ts` 的 `going` / `laneOf` / `pump`）。** 一条「道」同时只有一个模型运行，道与道并行：全部（`main`）、每个频道、每件任务各一条，不在任务里的对话每个一条。你的话不等任何对话事件（只等你自己前一句的回答：不管在哪说的，一次回答一句，页面上只有一个「正在回答」，见 `startable`）；对话事件最多 4 件同时处理（`EVENT_RUNS`）；同一件任务的事件按先后一件一件来（一条落盘会话只有一个写入者）。每个运行自己的草稿、步骤、记录、停止开关放在它的 `Run` 里，用 `AsyncLocalStorage` 找到（`current`）；运行之外的代码（界面上点的操作、每秒的扫描）没有「当前运行」，写进线程的行不会被算到正在跑的那一轮头上，只有页面视图会被指给一个运行（你的话那一轮优先）。
 - **任务里的对话一轮结束，接在这件任务的会话上**（`decide()` 里的 `keptFor(keptName('task', …))`）：你在任务里说过的话、上一轮它怎么定的，模型都读得到。等批准、等回答、合并这类要授权的事不进任务会话，仍从零开始：别的对话写的东西不能影响一次授权。
 - **你在它回话途中补的话并进那一轮**（`say()` → `Run.add`，引擎的 `onOpen` / `onTaken`，pi 的 `steer`）：同一处（全部、同一频道、同一任务）正有一轮在办你前一句话时，新说的普通一句话直接交给那一轮的模型，在它下一步之前读到；它正在写最后的回答时说的，会再多跑一圈。线程里那行带 `into`（并进了哪一句的运行），不进 `pending`，两端显示「一起处理」，回答排在两句下面。带附件的、任务页按钮触发的、措辞本身就是指令的（`记住：`、`记成规矩：`、`批准`、`收下并合并`、交给领航这类，`instruction()`：这些只按它自己那句话判断算不算数）、以及前面还有话在排队时说的，仍各自一轮（排队，保持先后）；接着外部工具结果往下办的那一轮不收新话。并进去的话里提到的项目、验证要求、要不要复审，和第一句一起算（`handleUser` 的 `everything()`）。那一轮在模型读到之前就结束了（被停止、出了卡片、出错），没读到的话自动另起一轮，不会丢（之后不再显示「一起处理」）；后端在那一轮中途重启，重启提示里会写「连同后面补的 N 句」。
-- **每件事是一次模型运行**：先过代码里写死的规则（`mustAsk` / `dangerous` / `mergeBlockers` / 每小时 120 次 / 连续代回 3 次），过了才让模型判断；模型要么调用动作工具，要么 `ask_user` 出一张卡片。
-- **它只做决定不干活**：所有动作都走 App 和手机请求用的同一组函数（`LeadHost`，在 `server.ts` 里实现）——批准/回答走 `answerPermission → runner.decide`，回话走 `sendMessage`，收下走 `acceptJob`，开新活走 `workMode`（lead.ts，定带不带独立分支和复审）+ `newConversation + sendMessage({job, answer})`。代码、提交、合并都是原对话自己的 agent 做。
-- **`run_command` 在后端所在那台机器的 Docker 里执行**：`docker exec <该对话账号的项目容器> bash -c 'cd <活的工作目录或 /workspace> && …'`（`server.ts` 的 `exec` → `docker.ts shellText`，120 s 超时）。后端是本机的就在本机 Docker，后端装在远程 SSH 主机上就在那台主机的 Docker；**不在用户自己的机器上跑**，也不经过机器助手（helper）。能跑什么由代码定：先过固定规则，再过查证命令白名单（`lead-commands.ts`），不在名单里的不进容器。
+- **每件事是一次模型运行**：先过代码里写死的规则（`mustAsk` / `mergeBlockers` / 每小时 120 次 / 连续代回 3 次），过了才让模型判断；模型要么调用动作工具，要么 `ask_user` 出一张卡片。
+- **它只做决定不干活**：所有动作都走 App 和手机请求用的同一组函数（`LeadHost`，在 `server.ts` 里实现）——批准/回答走 `answerPermission → runner.decide`，回话走 `sendMessage`，收下走 `acceptJob`，开新活走 `workMode`（lead.ts，定带不带独立分支和复审）+ `newConversation + sendMessage({job, answer})`。代码、提交、合并都是原对话自己的 agent 做。它自己动手的只有两样：在工作间里看（下一条），和在自己的目录里写总结、对比、报告。
+- **它自己看代码的地方是「工作间」（`lead-workspace.ts`）**：领航自己的一个常驻容器 `coderfleet-lead-workspace`，后端第一次要用时 `docker run` 建起来，项目有增减时重建。三道限制由容器保证，不靠读命令：所有项目目录只读挂在 `/projects/<项目名>`；`--network none`，完全没有网络；不挂任何账号的东西（工作区目录、`accounts/`、后端状态目录、账号的密钥文件一律不挂，没有登录信息、代理设置和 Docker socket；目录和这些重叠的项目不挂进来）。只有它自己的目录能写：`<stateDirectory>/lead/home`（容器里是 `/lead`）。根文件系统只读、去掉全部 capability、不能提权，以后端自己的用户身份运行。模型在里面用的是 pi 自带的 `read`、`ls`、`grep`、`find`、`bash`，执行端换成这个容器（`lead-engine.ts` 的 `workspace`），外加只能写 `/lead` 的 `write`。密钥文件沿用固定规矩那条判断（`fixed-rules.ts` 的 `secretPath` / `serious`）：命中的路径不读、命中的命令不跑并告诉模型原因；建容器时项目里现有的密钥文件还会被一个空文件盖住。它不在 `docker-compose.yml` 里：那个文件是按账号和项目生成的，工作间不属于任何账号，也不接任何网络。镜像用工作区默认镜像（项目容器和领航工具用的同一个，带 git 和 ripgrep）。用户自己说的话那一轮、任务里一轮结束那一轮有工作间；等批准、合并这类可能给出授权的运行没有。工作间起不来（没有 Docker、没有镜像）时领航照常工作，只是没有这几个工具，并在线程里说一次。后端在哪台机器，工作间就在哪台机器的 Docker 里。
 - **合并需单独授权。** 任务分支先根据需求和实际改动决定是否进行独立只读复审。跳过复审不会产生通过记录。自动合并还要检查授权、复审结论、改动规模和复审后内容是否变化。最终交付验收单独核对任务目标和各端证据。
 - **自动操作只处理已委托的任务。** 领航派发的执行对话或用户明确委托的对话由 `LeadBoard.delegated()` 选出。仅关联、暂停、稍后、已完成和已交接的旧对话都不会进入自动处理。每秒扫描，执行前复查。
 - **桌面和手机看同一份状态**：都长轮询 `GET lead/changes`（etag，最多等 20–25 s）。差别：手机不能开关领航（`PUT lead/settings` 不在 `DEVICE_ROUTES` 里），也看不到「怎么判断的」运行时间线（`lead/runs` 不对手机开放）。
@@ -28,7 +28,8 @@
 | **桌面 App 主进程**（`node-app/src/desktop.ts`） | 后端连接配置、系统通知（`notifications.ts`） | 带主 token 的 HTTP 请求到后端；远程后端经 SSH 端口转发（`remote.ts`） |
 | **手机 App**（`mobile/`，Flutter） | 领航页 `mobile/lib/src/ui/lead_screen.dart` | 设备 token 直连后端 HTTP（局域网 / Tailscale / 反向隧道），只能走 `DEVICE_ROUTES` 里的路由（`server.ts:157`） |
 | **后端进程** `serve`（Node，`server.ts`；本机时由 App 以分离进程启动，`local-backend.ts`；也可装在远程主机） | HTTP 路由、回合调度 `TaskRunner`、`Jobs`、**`Lead` 对象和它的 pi 引擎**、主循环定时器 | 对容器：`docker exec`（`docker.ts`）+ 绑定挂载的项目目录里的文件（`.coderfleet-tasks/`）；对系统模型：HTTPS（可选经 `SYSTEM_LLM_PROXY`） |
-| **项目容器**（每个 项目×账号类型 一个，`compose.ts` 的 `container_name: <type>-<project>`，项目目录挂到 `/workspace`） | 各 AI 的 worker（`claude-worker.js`、`codex-worker.js`、`acp-worker.js`…，`tasks.ts WORKERS`），活的 git worktree `/workspace/.coderfleet-work/<id>`；领航的 `run_command` 也在这里执行 | 由后端 `docker exec` 分离启动；事件写回 `.coderfleet-tasks/<turn>.log`，审批/插话从 `<turn>.control` 邮箱读（`control.ts`） |
+| **项目容器**（每个 项目×账号类型 一个，`compose.ts` 的 `container_name: <type>-<project>`，项目目录挂到 `/workspace`） | 各 AI 的 worker（`claude-worker.js`、`codex-worker.js`、`acp-worker.js`…，`tasks.ts WORKERS`），活的 git worktree `/workspace/.coderfleet-work/<id>` | 由后端 `docker exec` 分离启动；事件写回 `.coderfleet-tasks/<turn>.log`，审批/插话从 `<turn>.control` 邮箱读（`control.ts`） |
+| **领航工作间**（一个容器 `coderfleet-lead-workspace`，`lead-workspace.ts`；不在 `docker-compose.yml` 里） | 所有项目只读挂在 `/projects/<项目名>`，领航自己的目录 `/lead` 可写；没有网络，不挂任何账号目录 | 后端 `docker exec … timeout <秒> bash -c <命令>`，不带后端进程的任何环境变量；领航目录里的文件两端经 `GET lead/files?path=` 只读查看 |
 | **系统模型 API**（Anthropic / OpenAI 兼容） | 领航的「脑子」 | 后端进程直接发请求；不经过任何账号容器 |
 | 机器助手（`helper/`，宿主机上单独的程序） | 容器里的 agent 要在宿主机上跑命令时的确认卡片 | 领航**不碰**：凡是 `HELPER_CARD` 开头的审批一律交给用户（`mustAsk`） |
 
@@ -47,9 +48,10 @@
 | 文件 | 职责 |
 |---|---|
 | `node-app/src/lead.ts` `class Lead` | 状态（开关、规矩、manual、handled、dismissed）、线程、事件感知 `scan()`、队列 `pump()`、三种对话事件的处理 `handlePermission / handleFinished / handleJob`、用户的话 `handleUser`、固定规则与限额、卡片回答 `answerAsk`、撤回 `undo`、给界面的 `view()`/`marks()`/`asking()`/`reminders()` |
-| `node-app/src/lead-engine.ts` `run()` | 一次模型运行：pi `createAgentSession`，只注册调用方给的工具，无 AGENTS.md/skills；给了 `session` 就接着那个目录里落盘的会话（用户的话），不给就是内存里的一次性会话（对话事件）；`thinking` 是思考量；流式文字、重试 2 次、上下文压缩；`limitMs` 超时与 `signal`（停止）都用 `session.abort()` |
+| `node-app/src/lead-engine.ts` `run()` | 一次模型运行：pi `createAgentSession`，只注册调用方给的工具，无 AGENTS.md/skills；给了 `workspace` 再加上 pi 自带的 read / ls / grep / find / bash / write，执行端是领航工作间（`workspaceTools`），调用照样先过调用方的 `call`；给了 `session` 就接着那个目录里落盘的会话（用户的话），不给就是内存里的一次性会话（对话事件）；`thinking` 是思考量；流式文字、重试 2 次、上下文压缩；`limitMs` 超时与 `signal`（停止）都用 `session.abort()` |
+| `node-app/src/lead-workspace.ts` | 领航工作间：容器怎么建（`workspaceArgs`：项目只读、没有网络、不挂账号）、哪些项目挂进来（`workspaceMounts`）、什么时候建和重建（`Workspace`，按项目清单的签名）、工具在里面怎么执行和拦什么（`workspaceBackends`、`secretRefusal` / `commandRefusal` / `writeRefusal`）、领航目录给两端看（`homeFile`）。`LeadWorkspace` 是领航够到它的接口，测试用本机目录上的替身 |
 | `node-app/src/lead-runs.ts` `LeadRuns` | 每次运行一行 JSONL（触发、模型文字、工具调用输入/截断输出/耗时/是否被拦、结果），保留 30 天、50 MB |
-| `node-app/src/server.ts`（`new Lead(..., LeadHost)` 和 `lead/*` 路由） | 把领航接到后端其它部分：`LeadHost` 的 13 个函数（llm · conversations · turns · liveTurns · job · changes · answer · send · accept · stop · exec · projects · start）；HTTP 路由；`conversationList` 里对「领航在跟」的对话改写 `attention`（停下的事先给领航，出了卡片才算等用户）；每秒 `lead.scan()` |
+| `node-app/src/server.ts`（`new Lead(..., LeadHost)` 和 `lead/*` 路由） | 把领航接到后端其它部分：`LeadHost`（llm · conversations · turns · liveTurns · job · changes · answer · send · accept · stop · projects · start，以及工作间 `workspace`）；HTTP 路由；`conversationList` 里对「领航在跟」的对话改写 `attention`（停下的事先给领航，出了卡片才算等用户）；每秒 `lead.scan()` |
 
 ### L3 工具执行层
 
@@ -60,7 +62,7 @@
 | `read_conversation` | 都有（对话事件限当前对话，写别的对话直接拒） | `Lead.lookAt` → `host.turns()`：默认最近 6 轮的提示、工具、回答（`first`、`count` 读任意一段，最多 12 轮；一轮的回答给最后 20000 字，更长的用 `turn`、`offset` 一页页读，整个对话都读得到）；内容里的 `</对话内容>` 和行首的 `#` 会被换掉，关不掉围栏、也起不了提示词里的小节；用户在回合里插的话，每轮用户附的文件和 AI 用 CF_SEND 发出的文件（`turnFiles`，相对项目的路径） |
 | `read_file` | 都有（对话事件限当前对话，写别的对话直接拒） | 只读 `turnFiles` 列出的文件（该对话任一轮的附件或 CF_SEND 文件，代码里引用的标记不算）；`host.file` → `files.ts` 的 `resolveInside`（真实路径要在目录里，符号链接逃出去就拒；做完为止的活没结束时，AI 发出的文件在它的 worktree 里找，附件仍在项目根的 `.coderfleet-uploads/`），和文件面板、手机下载 CF_SEND 同一道闸。图片随工具结果给模型看（≤5 MB；pi 目录里不认识、或认识但不收图的模型只收到一句「图片略去」），文本给内容（≤40000 字），PDF 和其它二进制只说读不了。文件留在项目里，不复制给领航 |
 | `job_status` | 都有（对话事件限当前对话） | `host.job()` + `host.changes()`（`jobs.changes`，容器里 `git diff`） |
-| `run_command` | 都有（对话事件限当前对话；用户的话要写 `conversation`） | 两道闸，任一命中都不执行、不进容器：先 `dangerous(command)`（固定规则：删除/git clean/reset --hard/push/tag/publish/deploy/sudo/curl\|sh/密钥路径，命中让模型 `ask_user`），再 `checkOnly(command)`（`lead-commands.ts` 的**白名单**：读文件、只读 git、跑测试、看进程/磁盘；变量、`$'…'`、花括号展开、命令替换、子 shell、后台、here-doc、重定向写文件一律不行（检查的和执行的会不一样）；不加引号的通配符只给纯读命令（展开后可能变成好几个词、或以 `-` 开头变成选项；要用就加引号交给 git、`node --test` 自己匹配）；长选项的缩写和全称一样对待；注释（`#`）不行，`<` 读入的只能是普通路径；放行的读命令里能写文件或跑程序的选项另外挡（`git grep -O`、`find -exec`、`sort -o`…），跑测试的工具每个只认一小份选项白名单（筛选、输出详略），更新快照、写报告、加任务、加载代码都不行，给它的文件/包/筛选只能在项目里（相对路径或 `/workspace` 下面；`node --test`、`pytest`、`dart test`、`npm test --`、jest、vitest 拿到的只能是测试文件或测试目录（`test_a.py`、`a_test.go`、`a.test.mjs`、`a.spec.ts`、`tests.py`，或 `test/`、`tests/` 下面），不能是别的脚本（`run_tests.js` 这类跑测试的脚本也不算）或 `node_modules` 里的，`cd` 也进不了 `node_modules`；`timeout` 后面只能是命令，不能是变量赋值；`cargo test --` 后面只放行挑选和输出的选项（`--nocapture`、`--exact`…）、`cargo clippy --` 只放行 `-D`/`-W`/`-A`，不能 `--logfile`、`--emit`，`go test` 不能带 `--`；不能是 `/dev/stdin` 这类别的绝对路径、`..`、工具自己会展开的花括号和方括号、`@文件`；只认普通字符，没有 dart 会解码的 `%2E%2E/`、`file:///`），`cd`、`git -C`、`--git-dir`、`--work-tree` 只能指向项目里的子目录，`npm`/`pnpm`/`yarn` 只跑名字不带 fix/update/write/watch 的 test/check/typecheck 脚本，只转交路径和 `--grep=`、`--testNamePattern=` 这样的筛选；指向文件的选项值（`tsc -p`、`mvn -pl`）只能在项目里（`python3 -m …` 必须写成 `python3 -P -m …`，当前目录里的同名模块顶替不了 pytest、unittest、json.tool；unittest 只认 `discover -s 测试目录`、模式只能是测试文件名、不许 `-t`，因为它会调用给它的任何可调用对象，discover 又会导入匹配到的每个模块；`go test 包` 仍可能指到标准库里的测试，算已知边界），`npx` 只认 `npx --no -- <工具>`（不带 `--no` 没装时会下载同名包来跑，不带 `--` 后面的选项会被 npx 自己吃掉）；固定规则也查分词后的词和 `<` 读入的文件名，引号藏不住密钥（`cat '.e'nv`、`cat <.env`），带通配符的路径不能进隐藏目录或 `~`（`.env*`、`~/.ss?/id_*`）——但通配符恰好匹配到不隐藏的密钥文件（当前目录里的 `id_rsa` 被 `cat *` 读到）仍守不住；`timeout`、`xargs` 自己的参数不能带通配符；短开关不能带 `=…`（老版 argparse 会把 `-q=c文件` 读成 `-q -c 文件`）；固定规则把 `/proc` 下带 `environ` 或通配符的路径都算作密钥，`ps e`、jq 的 `env`/`$ENV` 不放行（都会打出环境变量）；往下搜项目外目录的常见写法会被拒绝（`grep -r`、`rg`、`find`、`diff -r`、`git diff --no-index`、`sort --files0-from`），`xargs` 只接 `find`、`git ls-files`、`grep -l`、`rg -l` 原样打印的文件名（不能 `find -printf`、不能自带 `<`）、接 grep 要以 `--` 结尾，jq 的程序只能写在命令行上。这些只是收窄查证能读到的范围，**不保证读不到密钥**：查证本来就要读，run_command 能读到容器里能读的文件，固定规则按命令里写出的名字认密钥，读命令往下读的办法也比这些规则知道的多；没按密钥名字出现的文件（项目自己的 `.env` 被 `grep -r .` 读到、`cat *` 匹配到 `id_rsa`）仍可能被读到。这是已知边界；`;` `&&` `\|\|` `\|` 连起来的每一段都要在名单里；挡下时告诉模型能跑什么）。都过了才执行，而且执行的不是模型写的原文，是检查器读出的词逐个重新加引号拼成的命令（`asChecked`，只有校验过的通配符、`$((数字))`、开头的 `~/` 不加引号），shell 不会再读出别的意思：`host.exec` → `docker exec` 项目容器，工作目录 = 活的 worktree 或 `/workspace`，120 s；输出给模型 ≤8000 字、存证据 ≤1500 字。被挡的步骤记进运行记录的 `blocked`，桌面时间线显示「没跑：原因」。（2026-11-29 起；之前只有黑名单。） |
+| `read` `ls` `grep` `find` `bash` `write` | 用户的话那一轮（只问进度、任务暂停时除外）和任务里一轮结束那一轮；审批、合并的运行没有；工作间起不来时都没有 | pi 自带的工具定义，执行端是工作间（`lead-workspace.ts` 的 `workspaceBackends`）：读文件、列目录、按 glob 找文件、搜内容（有 ripgrep 用 ripgrep，没有用 grep / find）、跑 bash 命令。路径都是容器里的路径，相对路径从这一轮所在的目录算（用户的话：`/lead`；对话事件：那个对话的项目 `/projects/<项目名>`）。拦三样，原因都回给模型：密钥或登录信息的文件不读（`secretRefusal`，grep 结果里这类文件的行不给）；固定规矩点名的命令不跑（`commandRefusal` → `serious()`：删整个目录、强推、发布、部署、动密钥文件…）；`write` 只写 `/lead` 下面，按写的路径和实际落点各查一次（`..`、符号链接都出不去，`writeRefusal` + 容器里的 `pwd -P`）。命令在容器里用 `timeout` 限时（默认 120 秒，最多 10 分钟），输出只留最后约 40 KB。看过的东西记成 `Evidence`（`worked()`），卡片上的「我进项目里看了」就是它们。项目的测试和构建、要联网的事不在这里做，派给项目对话 |
 | `ask_user` | 都有 | 结束运行 → 出 `ask` 卡片（问题 + 倾向 + 证据） |
 | `approve` | 审批事件 | `host.answer` → `answerPermission` → `runner.decide` → 写 `.control` 邮箱 `approval-<id>` |
 | `answer_question` | 选择题事件 | 同上，`answer-<id>` |
@@ -87,6 +89,7 @@
 | `<stateDirectory>/lead/sessions/<main｜channel-…｜task-…>/` | 落盘的会话（pi 的 JSONL）：你和领航在那个地方说过的话、它调过的工具和结果 | pi 追加；目录 0700、文件 0600；`state.json` 的 `kept` 记着每条会话从线程里哪句话开始 |
 | `<stateDirectory>/lead/runs/<UTC 日>.jsonl` | 每次模型运行的步骤 | 只追加，30 天 / 50 MB |
 | `<stateDirectory>/lead/uploads/` | 用户给领航的文件 | 交给对话时复制到该项目的 `.coderfleet-uploads/` |
+| `<stateDirectory>/lead/home/` | 领航自己的目录，工作间里的 `/lead`：它写的总结、对比、报告（一件任务的成果放 `deliverables/<任务 ID>/`） | 只有工作间里的 `write` / `bash` 写；目录 0700；两端经 `GET lead/files?path=` 只读查看（列目录或给文本文件，出不了这个目录，符号链接也不行；手机也能读） |
 | `ask` / `seen` 条目的 `files` | 那一轮的文件（`turnFiles`），写条目时记下 | 领航页按条目的 `projectId` 显示成文件卡片（`CF.files.card`，和对话里 CF_SEND 的卡片同一个），点开走 `projects/:name/files/preview` |
 | `<stateDirectory>/lead/engine/` | pi 的（空）凭据文件 `auth.json` | key 只在内存 |
 | `<stateDirectory>/jobs.json`、`follow-ups.json` | 「做完为止」的活、排队消息 | 同上 |
@@ -119,7 +122,7 @@ sequenceDiagram
     L->>L: 直接写 ask 卡片（kind approval/question）
   else 交给模型
     L->>E: material(规矩+所有对话状态+线程近 30 条) + 事件
-    E-->>L: read_conversation / job_status / run_command …（查证）
+    E-->>L: read_conversation / job_status / 工作间里的 read、grep、bash …（查证）
     alt 模型 approve / answer_question
       L->>TR: host.answer → answerPermission → runner.decide
       TR->>W: <turn>.control 邮箱 approval-<id>
@@ -172,7 +175,7 @@ sequenceDiagram
 
 用户的话是唯一能开新活、改规矩、对任意对话动手的运行；对话事件的运行只能对那一个对话动手。
 
-### ③ `run_command` 查证 → 判断 → 复审 accept → 合并
+### ③ 看改动 → 判断 → 复审 accept → 合并
 
 ```mermaid
 sequenceDiagram
@@ -182,7 +185,6 @@ sequenceDiagram
   participant R as 复审回合（只读，同一容器）
   participant L as Lead.handleJob
   participant E as lead-engine.run
-  participant D as docker exec 项目容器
   Note over J,R: 需要独立复审时执行以下流程。跳过复审则记录原因并交用户决定。
   A->>J: 回合自己结束（失败或被停下 → waiting）
   J->>R: review(): 起一次 role=review 回合（readOnly，Claude 用子 agent）
@@ -194,11 +196,9 @@ sequenceDiagram
   alt 有任何一条不满足
     L->>L: 卡片「可以合并吗？」[收下并合并 / 我去看]，带复审理由，交给用户
   else 全满足
-    L->>E: 活的标题、复审结论和理由、改动清单、工作目录
-    E->>L: run_command "git diff …" / "npm test"
-    L->>L: dangerous(command) 固定规则 → checkOnly(command) 白名单（任一挡下就不跑，原因回给模型）
-    L->>D: shellText(container, job.directory, command, 120s)
-    D-->>L: 输出（≤8000 给模型，≤1500 记为证据）
+    L->>E: 活的标题、复审结论和理由、改动清单
+    E->>L: job_status / read_conversation（这一轮可能合并，属于授权：没有工作间里的工具）
+    L->>J: host.changes（改了哪些文件、增删行数）
     alt accept_job
       L->>J: host.accept → acceptJob → startTurn(role=accept, acceptPrompt)
       J->>A: 「把改动合并回去」：提交到分支，在目标分支的检出目录里 git merge，不推送
@@ -242,13 +242,13 @@ flowchart TB
     subgraph L2["L2 领航服务 / 会话中枢"]
       ROUTES["HTTP 路由 lead/*<br/>GET lead · lead/changes(etag 长轮询) · lead/runs<br/>POST messages · asks/:id · stop · dismiss · undo/:id · uploads<br/>PUT lead/settings（仅主 token）· conversations/:id/lead"]
       TICK["主循环定时器 250ms<br/>每 1s lead.scan()"]
-      LEAD["Lead（lead.ts）<br/>scan → queue → pump（每条道一件，道与道并行）<br/>handlePermission · handleFinished · handleJob · handleUser<br/>固定规则 mustAsk/dangerous/mergeBlockers<br/>限额 120 次/时 · 连续代回 3 次 · 单次 10 分钟"]
-      ENGINE["lead-engine.ts run()<br/>pi agent 循环（无内置工具、压缩、重试）<br/>用户的话、任务里一轮结束：落盘会话；要授权的事：一次性"]
-      HOST["LeadHost（server.ts 实现）<br/>answer · send · accept · stop · exec · start · changes · job · turns"]
+      LEAD["Lead（lead.ts）<br/>scan → queue → pump（每条道一件，道与道并行）<br/>handlePermission · handleFinished · handleJob · handleUser<br/>固定规则 mustAsk/mergeBlockers<br/>限额 120 次/时 · 连续代回 3 次 · 单次 10 分钟"]
+      ENGINE["lead-engine.ts run()<br/>pi agent 循环（压缩、重试；pi 自带的读写和命令工具只在给了工作间时有，执行端是工作间）<br/>用户的话、任务里一轮结束：落盘会话；要授权的事：一次性"]
+      HOST["LeadHost（server.ts 实现）<br/>answer · send · accept · stop · start · changes · job · turns · workspace"]
     end
     subgraph L3["L3 工具执行层"]
       LOOKT["看：read_conversation · job_status"]
-      RUNC["查证：run_command<br/>dangerous() 固定规则 → checkOnly() 白名单 → docker exec"]
+      RUNC["工作间：read · ls · grep · find · bash · write<br/>secretPath()/serious() 固定规矩 → docker exec 领航工作间"]
       ACTT["动作：approve · answer_question · reply · nothing · accept_job<br/>仅用户发话：answer_card · send · stop · start_work · add_rule · remove_rule · follow"]
       ASKT["ask_user → 卡片"]
     end
@@ -262,8 +262,11 @@ flowchart TB
   subgraph DOCKER["同一台机器的 Docker：项目容器 &lt;type&gt;-&lt;project&gt;（/workspace = 项目目录）"]
     WORKER["L4 容器内 worker<br/>claude · codex · opencode · pi · hermes · acp"]
     WT["做完为止 worktree<br/>/workspace/.coderfleet-work/&lt;id&gt;"]
-    SHELL["bash -c 'cd 目录 && 命令'（run_command，120s）"]
     CTRL[".coderfleet-tasks/&lt;turn&gt;.log / .control 邮箱"]
+  end
+
+  subgraph ROOM["同一台机器的 Docker：领航工作间 coderfleet-lead-workspace（不在 docker-compose.yml 里）"]
+    SHELL["timeout … bash -c 命令<br/>/projects/&lt;项目名&gt; 只读 · /lead 可写<br/>没有网络 · 不挂账号目录"]
   end
 
   subgraph L5["L5 存储（后端 stateDirectory 与 workspace）"]
@@ -271,6 +274,7 @@ flowchart TB
     STATE["lead/state.json（同步读改写）<br/>enabled · since · rules · manual · handled · dismissed · pending"]
     RUNS["lead/runs/日期.jsonl（30 天 / 50MB）"]
     UPL["lead/uploads/ → 项目 .coderfleet-uploads/"]
+    HOME["lead/home/（工作间里的 /lead）<br/>领航自己写的文件 · GET lead/files"]
     REC["conversations/*.json · tasks/*.json|.log<br/>jobs.json · follow-ups.json"]
   end
 
@@ -291,7 +295,7 @@ flowchart TB
   ACTT --> HOST
   ASKT --> THREAD
   HOST --> SEND
-  HOST -- "exec" --> SHELL
+  HOST -- "workspace.exec（docker exec）" --> SHELL
   SEND --> RUNNER
   SEND --> JOBS
   JOBS --> RUNNER
@@ -299,10 +303,12 @@ flowchart TB
   RUNNER <--> CTRL
   WORKER <--> CTRL
   WORKER --> WT
-  SHELL --> WT
+  SHELL -. "只读挂载" .-> WT
   JOBS -- "git（docker exec）" --> WT
   LEAD --> THREAD & STATE & RUNS
   ROUTES --> UPL
+  SHELL --> HOME
+  ROUTES -. "只读" .-> HOME
   RUNNER --> REC
   JOBS --> REC
   LEAD -. "读回合 / 活状态" .-> REC
@@ -312,15 +318,15 @@ flowchart TB
   class ROUTES,TICK,LEAD,ENGINE,HOST svc
   class LOOKT,RUNC,ACTT,ASKT tool
   class SEND,RUNNER,JOBS,WORKER,WT,SHELL,CTRL rt
-  class THREAD,STATE,RUNS,UPL,REC store
+  class THREAD,STATE,RUNS,UPL,HOME,REC store
   class LLM,HELPER ext
 ```
 
 ## 5. 和设计稿的出入、值得注意的点
 
 1. **感知方式**：设计稿说「回合结束在 `runner.onFinish` 里加一行通知领航」；实际 `onFinish` 不通知领航，三类事件全靠每秒 `scan()` 轮询（`server.ts` 主循环）。延迟最多约 1 s，代价是每秒读一遍对话列表。
-2. **`run_command` 的「只查不改」现在由白名单在代码里守住（2026-11-29）**：原先只有 `dangerous()` 黑名单加提示词，`sed -i`、`git commit`、`npm install` 都能跑；现在只放行查证类命令（见 L3）。仍然要知道的：跑测试本身是执行项目代码，测试脚本若写文件（构建产物、快照）会写进工作目录；白名单管的是领航「发出的命令」，管不到测试代码内部做什么。
-3. **`run_command` 跑在后端那台机器**：后端在远程主机时，命令在远程主机的项目容器里执行；和那个对话的 agent 看到的环境一致，账号/容器/代理隔离不变。
+2. **领航自己看代码不再靠命令白名单（2026-12-14）**：`run_command`（在项目容器里跑、靠 `lead-commands.ts` 的白名单守住「只查不改」）删掉了，换成工作间：项目只读挂载、没有网络、不挂账号目录，这三样由容器保证，所以里面可以用普通命令。代价和边界：工作间里跑不了项目的测试和构建（没有网络、项目只读、不是项目自己的镜像环境），这些交给项目对话；读到的代码会发给模型服务商，密钥文件按固定规矩不读，但没按密钥名字命名的文件（比如代码里写死的口令）拦不住；独立分支的检出在工作间里的路径和项目容器里不同（`/projects/<项目名>/.coderfleet-work/<id>`），看它没提交的改动要显式给 `--git-dir` / `--work-tree`（提示词里给了现成的命令）。下面是这之前的做法，留作背景。原先 `run_command` 的「只查不改」由白名单在代码里守住（2026-11-29）：原先只有 `dangerous()` 黑名单加提示词，`sed -i`、`git commit`、`npm install` 都能跑；现在只放行查证类命令（见 L3）。仍然要知道的：跑测试本身是执行项目代码，测试脚本若写文件（构建产物、快照）会写进工作目录；白名单管的是领航「发出的命令」，管不到测试代码内部做什么。
+3. **工作间在后端那台机器**：后端在远程主机时，工作间是那台主机 Docker 里的容器，挂的是那台主机上的项目目录；它不属于任何账号，不接 relay，也不接任何网络。
 4. **系统模型的请求从后端进程直接发出**，不经过账号容器的 relay；要走代理得给那个模型填出站代理。OpenAI 官方接口走 Responses API，其他兼容接口走 Chat Completions（`lead-engine.ts` 的 `openaiApi`）。
 5. **手机端能力是桌面的子集**：没有开关（`PUT lead/settings` 不在 `DEVICE_ROUTES`），但能换领航用的模型和思考量（`PUT lead/model`），没有「怎么判断的」运行时间线（`lead/runs` 不对手机开放，`node-app/README.md` 也写了 "neither is open to the phone yet"）。
 6. **用户对领航说的话重启后不再丢（2026-11-28 已修）**：原先只在内存队列里，重启后既不处理也不提示；现在记在 `state.json` 的 `pending`，见 L5 存储末尾。同时，关掉领航开关只清掉对话事件，已排队的用户的话照常回答（原先也会被一起清掉）。

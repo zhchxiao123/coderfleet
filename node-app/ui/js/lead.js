@@ -220,7 +220,9 @@
   const whyNodes = new Map();
   const TRIGGERS = { permission: '等批准', finished: '这一轮结束了', job: '一件活停下了', user: '你说' };
   const OUTCOMES = { acted: '自己定了', ask: '交给你了', seen: '看过，没事', none: '回了你', error: '没处理成' };
-  const LOOKS = { list_tasks:'查任务清单', read_task:'查任务进展', run_command: '查', read_conversation: '读对话', job_status: '看活' };
+  // (bash … write: what it did in its 工作间.)
+  const LOOKS = { list_tasks:'查任务清单', read_task:'查任务进展', read_conversation: '读对话', job_status: '看活', bash: '查', read: '读', ls: '列', grep: '搜', find: '找', write: '写' };
+  const ROOM = new Set(['read', 'ls', 'grep', 'find', 'write']);
   const named = id => CF.findConversation(id)?.name || id || '';
   const values = value => value && typeof value === 'object' ? Object.values(value).join('；') : String(value ?? '');
   const ACTS = {
@@ -266,7 +268,7 @@
       const key = run.id + ':' + index;
       const open = outputs.has(key);
       const node = h('li.lead-st.look', h('span.ic', '⌕'),
-        line([h('span.k', LOOKS[step.name]), step.name === 'list_tasks' ? input.query || '' : step.name === 'read_task' ? view()?.board?.tasks.find(t=>t.id===input.task)?.title || '' : step.name === 'run_command' ? h('code', input.command || '') : '「' + named(input.conversation) + '」' + (step.name === 'job_status' ? '那件活' : '')],
+        line([h('span.k', LOOKS[step.name]), step.name === 'list_tasks' ? input.query || '' : step.name === 'read_task' ? view()?.board?.tasks.find(t=>t.id===input.task)?.title || '' : step.name === 'bash' ? h('code', input.command || '') : ROOM.has(step.name) ? h('code', [input.pattern, input.path].filter(Boolean).join(' ')) : '「' + named(input.conversation) + '」' + (step.name === 'job_status' ? '那件活' : '')],
           h('button.more', { on: { click: () => { open ? outputs.delete(key) : outputs.add(key); node.replaceWith(stepRow(run, step, index, item)); } } }, open ? '收起输出' : '看输出')),
         open ? h('pre', step.output + (step.size > step.output.length ? '\n…（太长，只留了前 ' + step.output.length + ' 字，原文 ' + step.size + ' 字）' : ''))
           : h('div.sum', '→ ' + firstLine(step.output)));

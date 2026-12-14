@@ -23,7 +23,7 @@ export type RunStep = { readonly kind: 'text'; readonly at: number; readonly tex
     readonly input: Record<string, unknown>;
     /** What the call gave back, clipped; `size` is its whole length. */
     readonly output: string; readonly size: number;
-    /** Why a command was not run: a fixed rule, or not on the allowlist of commands that only look and check (lead-commands.ts). */
+    /** Why a command was not run: a fixed rule keeps it out of 领航's 工作间 (lead-workspace.ts `commandBlocked`). */
     readonly blocked?: string;
   };
 export interface RunTrigger {

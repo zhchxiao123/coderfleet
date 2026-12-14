@@ -1,4 +1,4 @@
-// 固定规矩 in code. Two readings of a command, for two uses:
+// 固定规矩 in code.
 //
 // `fixedRule` / `serious`: what waits for the person as an approval card, whoever else could approve: 领航
 // (lead.ts mustAsk) and the Claude worker in the container (claude-worker.ts), in every permission mode, auto
@@ -8,30 +8,8 @@
 // the way a shell would (words, not text): `grep deploy`, a commit message that says "push", a here-document,
 // `rm -rf node_modules` and `.env.example` ask nobody.
 //
-// `dangerous`: the wide, text-level reading, for 领航's run_command only (lead.ts refused). That tool only looks
-// and checks, so anything that so much as mentions these is refused there; nobody is asked.
-//
 // Shipped into containers with the worker bundle (tasks.ts BUNDLE_FILES): node builtins only.
 import { posix } from 'node:path';
-
-const DANGEROUS: readonly [RegExp, string][] = [
-  [/\brm\s+(?:-\w*\s+)*-\w*[rR]|\brm\s+(?:-\S+\s+)*--recursive\b|\bfind\b.*\s-delete\b|\bshred\b/, '要删除文件'],
-  [/\bgit\b[^|;&\n]*\sclean\b/, '要清掉没提交的文件（git clean）'],
-  [/\bgit\b[^|;&\n]*\sreset\s[^|;&\n]*--hard\b/, '要丢掉没提交的改动（git reset --hard）'],
-  [/\bgit\b[^|;&\n]*\sbranch\s[^|;&\n]*(?:-D\b|--force\b|\s-f\b)/, '要强行删除分支'],
-  [/\bgit\b[^|;&\n]*\spush\b/, '要推送'],
-  [/\bgit\b[^|;&\n]*\stag\s+(?!-l\b|--list\b)\S/, '要打 tag'],
-  [/\b(?:npm|pnpm|yarn|cargo|twine|gem)\s+(?:\S+\s+)*(?:publish|upload)\b|\bgh\s+release\b|\brelease\.sh\b/, '要发布'],
-  [/deploy/i, '看起来是部署'],
-  [/\bsudo\b|\bcurl\b.*\|\s*(?:ba)?sh\b/, '要用管理员权限或直接运行下载的脚本'],
-];
-export const SECRET = /(?:^|[\s/'"=:])\.env(?:\.[\w.-]+)?(?=$|[\s'"])|\.ssh\/|\bid_(?:rsa|ed25519|ecdsa)\b|\.npmrc\b|\.netrc\b|\.pem\b|\bcredentials?(?:\.json)?\b|\bauth\.json\b|\.aws\/|keychain|\/proc\/\S*(?:environ|[*?[])/i;
-
-/** Why 领航's run_command refuses a shell command outright; '' when the wide reading has nothing against it. */
-export function dangerous(command: string): string {
-  for (const [pattern, why] of DANGEROUS) if (pattern.test(command)) return why;
-  return SECRET.test(command) ? '要动密钥或登录信息' : '';
-}
 
 const SECRET_WHY = '要动密钥或登录信息';
 const ENV_SAMPLE = /^\.env\.(?:example|sample|template|dist|defaults?|schema|test)$/i;
