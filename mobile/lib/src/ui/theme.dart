@@ -88,7 +88,9 @@ void showMessage(BuildContext context, String text) {
   _toast = entry;
   overlay.insert(entry);
   Future<void>.delayed(const Duration(seconds: 3), () {
-    if (_toast == entry) _toast = null;
+    // (A newer message took this one away already: it is not removed twice.)
+    if (_toast != entry) return;
+    _toast = null;
     if (entry.mounted) entry.remove();
   });
 }
