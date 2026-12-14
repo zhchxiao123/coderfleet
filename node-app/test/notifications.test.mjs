@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { conversationEvents, notificationText, scheduleEvents, scheduleFailures, watchConversations } from '../dist/notifications.js';
+import { conversationEvents, leadEvents, leadNotices, notificationText, scheduleEvents, scheduleFailures, watchConversations } from '../dist/notifications.js';
 import { environment, lastTurn, until } from './helpers.mjs';
 import { fakeClaude } from './fakes.mjs';
 
@@ -101,4 +101,25 @@ test('task review notifications ignore the baseline, suppress a simultaneous don
   assert.equal(events[1].task.id,'t');
   assert.deepEqual(notificationText(events[1]),{title:'领航 · 等你验收',body:'检查登录'});
   assert.equal(notificationText(events[2]).title,'领航 · 待补充');
+});
+
+test('what 领航 said unasked (a brief, a patrol\'s finding, an alarm) notifies once each, never for what was there at the start', async () => {
+  const controller = new AbortController(), events = [];
+  const brief = { id: 'b1', at: '2026-12-14T01:00:00.000Z', kind: 'brief', text: '等你的有 1 件：「导出报表」失败了' };
+  const found = { id: 'p1', at: '2026-12-14T02:00:00.000Z', kind: 'patrol', text: '「导出报表」卡住了' };
+  const answers = [
+    { etag: 'a', conversations: [], leadNotices: [{ ...brief, id: 'old' }] },
+    { etag: 'b', conversations: [], leadNotices: [{ ...brief, id: 'old' }, brief] },
+    { etag: 'c', conversations: [], leadNotices: [brief, found, { id: '', kind: 'alarm', text: 'x' }] },
+    { etag: 'd', conversations: [] },
+  ];
+  await watchConversations({
+    signal: controller.signal,
+    changes: async () => { if (!answers.length) controller.abort(); return answers.shift(); },
+    onEvent: event => events.push(event),
+  });
+  assert.deepEqual(events.map(event => [event.kind, event.lead.id]), [['lead', 'b1'], ['lead', 'p1']]);
+  assert.deepEqual(events.map(notificationText), [{ title: '领航 · 今日简报', body: brief.text }, { title: '领航 · 巡查发现', body: found.text }]);
+  assert.deepEqual(leadEvents([], leadNotices([{ id: 'a1', kind: 'alarm', text: '测试跑完了' }, { id: 'x1', kind: 'new', text: '别的' }])).map(notificationText),
+    [{ title: '领航 · 闹钟到了', body: '测试跑完了' }, { title: '领航', body: '别的' }]);
 });

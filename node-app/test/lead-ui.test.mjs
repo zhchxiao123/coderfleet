@@ -2909,3 +2909,52 @@ test('reconnect overrides the forward summary until a fresh snapshot, then text 
   reads[4].resolve(state);
   await watch;
 });
+
+test('what 领航 said unasked is marked beside its name; its menu switches 巡查 and sets 简报时间 through the same call the phone makes', async () => {
+  // A brief, a patrol's finding and an alarm's are marked; an answer is not.
+  const { CF: drawn } = loadThread();
+  const line = (id, proactive) => ({ id, at: '2026-12-14T01:00:00.000Z', type: 'lead', text: '等你的有 1 件', ...(proactive ? { proactive } : {}) });
+  const thread = mount(h('div', drawn.lead.thread([line('l1', 'brief'), line('l2', 'patrol'), line('l3', 'alarm'), line('l4')]).filter(Boolean)));
+  assert.deepEqual(thread.all('lead-own').map(node => node.textContent), ['简报', '巡查', '闹钟']);
+  assert.equal(thread.all('lead-flow').length, 4);
+
+  const { CF, visit } = page();
+  const state = CF.state.lead;
+  Object.assign(state, { names: ['m'], chosen: '', thinking: 'high', thinkingLevels: [{ id: 'high', label: '高' }], patrol: true, briefAt: '09:00' });
+  const sent = [];
+  CF.api = async (method, path, body) => { sent.push(JSON.parse(JSON.stringify([method, path, body]))); Object.assign(state, body); return state; };
+  let bar = null;
+  let menu = [];
+  let sheet = null;
+  CF.app.setBar = node => { bar = node; };
+  CF.menu = (_anchor, items) => { menu = [...items].filter(item => item !== '-'); };
+  CF.sheet = (options, build) => { sheet = { options, body: build(), buttons: [], closed: false, said: '', error: words => { sheet.said = String(words); }, close: () => { sheet.closed = true; }, foot: (...buttons) => { sheet.buttons = buttons; } }; return sheet; };
+  visit();
+  const open = () => { bar.find('button').find(button => button.textContent === 'm').click(); return menu; };
+  assert.deepEqual(open().map(item => [item.label, item.checked ?? null]).slice(-3), [['巡查', true], ['每日简报 · 09:00', null], ['管理模型…', null]]);
+  open().find(item => item.label === '巡查').run();
+  await settle();
+  assert.deepEqual(sent, [['PUT', 'lead/model', { patrol: false }]]);
+  assert.equal(open().find(item => item.label === '巡查').checked, false);
+  // 简报时间: a time of day, or none.
+  open().find(item => item.label.startsWith('每日简报')).run();
+  assert.deepEqual([sheet.options.title, sheet.body.value, sheet.buttons.map(button => button.textContent)], ['每日简报', '09:00', ['不发简报', '保存']]);
+  sheet.body.value = '';
+  sheet.buttons[1].click();
+  assert.equal(sheet.said, '选一个时间');
+  sheet.body.value = '18:30';
+  sheet.buttons[1].click();
+  await settle();
+  assert.deepEqual([sent.at(-1), sheet.closed], [['PUT', 'lead/model', { briefAt: '18:30' }], true]);
+  assert.ok(open().some(item => item.label === '每日简报 · 18:30'));
+  open().find(item => item.label.startsWith('每日简报')).run();
+  sheet.buttons[0].click();
+  await settle();
+  assert.deepEqual(sent.at(-1), ['PUT', 'lead/model', { briefAt: '' }]);
+  assert.ok(open().some(item => item.label === '每日简报 · 不发'));
+  // A backend from before them says neither: the menu offers neither.
+  delete state.patrol;
+  delete state.briefAt;
+  CF.lead.refresh && await CF.lead.refresh();
+  assert.ok(!open().some(item => item.label === '巡查' || item.label.startsWith('每日简报')));
+});
