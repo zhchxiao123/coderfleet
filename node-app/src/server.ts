@@ -22,6 +22,7 @@ import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './h
 import { Lead, LeadError, LEAD_UPLOADS, leadUploads, THINKING_SAID, type ScheduleChange } from './lead.js';
 import { Workspace, homeFile, leadHome } from './lead-workspace.js';
 import { thinkingOf } from './lead-engine.js';
+import { spendCapOf } from './lead-spend.js';
 import { BoardError } from './lead-board.js';
 import { Lifecycle, type Operation } from './lifecycle.js';
 import { assertProjectDirectory, projectDirectories, planProject, type CreateMode, type ProjectPlan } from './project-create.js';
@@ -920,6 +921,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   });
   const lead: Lead = new Lead(config.stateDirectory, {
     workspace: leadWorkspace,
+    // A day of 领航's spending is a day in the workspace's time zone.
+    timeZone: zoneOr,
     // 领航's local MCP servers run in the 领航工具 container (started here on first use), never on this machine.
     leadTools: (command, env) => lifecycle.leadTools(command, env),
     waitingForUser: () => conversationList().filter(item => item.turn === 'you').map(item => ({ id: item.id, name: item.name, projectId: item.projectId, says: item.says })),
@@ -2161,14 +2164,17 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return lead.view();
     })],
     // { model }: which model 领航 judges with ('' = the first one); { thinking }: how much it thinks before it answers
-    // (off, low, medium, high). The App and the phone both pick them; a call may set either or both.
+    // (off, low, medium, high); { spendCap }: the most it may cost in a day, in USD (0 = no cap). The App and the phone both
+    // set them; a call may set any of them.
     ['PUT', /^lead\/model$/, async request => leadCall(async () => {
       const input = await body(request);
-      if (!('model' in input) && !('thinking' in input)) throw new HttpError(400, 'Invalid setting');
-      // Both are looked at before either is kept: a call that names a wrong one changes nothing.
+      if (!('model' in input) && !('thinking' in input) && !('spendCap' in input)) throw new HttpError(400, 'Invalid setting');
+      // All are looked at before any is kept: a call that names a wrong one changes nothing.
       if ('thinking' in input && !thinkingOf(input.thinking)) throw new HttpError(400, THINKING_SAID);
+      if ('spendCap' in input) { try { spendCapOf(input.spendCap); } catch (error) { throw new HttpError(400, message(error)); } }
       if ('model' in input) setModelUse(workspace, 'lead', text(input.model).trim());
       if ('thinking' in input) lead.setThinking(input.thinking);
+      if ('spendCap' in input) lead.setSpendCap(input.spendCap);
       return lead.view();
     })],
     ['PUT', /^conversations\/([\w-]+)\/lead$/, async (request, [id]) => {

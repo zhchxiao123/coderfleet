@@ -32,11 +32,13 @@ test('assignment, evidence and a gap drive a bounded continuation then human rev
   r.w.script=()=>result('gap','继续跑回归');
   await r.settle(lead);
   assert.equal(r.w.counts.send,1);
-  assert.equal(task().autoUsed,1);
+  // Checking and going on from the gap it found are one run: one round of the task's budget.
+  assert.deepEqual([task().rounds,task().budget],[1,12]);
   assert.equal(task().workers[0].assessment,undefined);
   finish('登录用例 2/2');
   r.w.script=()=>result('ready');
   await r.settle(lead);
+  assert.equal(task().rounds,2);
   assert.equal(task().ready,true);
   assert.deepEqual(lead.view().board.brief,[id]);
   assert.equal(task().state,'active');
@@ -67,8 +69,9 @@ test('paused work, outward steps and a disabled grant cannot trigger automatic f
   assert.equal(r.w.counts.send,0);
 });
 
-test('workers share three automatic follow-ups per task, even after a restart',async t=>{
+test('a task\'s conversations share its budget, also after a restart: out of rounds, what stops next waits and one card asks whether to go on',async t=>{
   const {r,lead,id,finish,task}=await launched(t);
+  lead.boardAction({action:'budget',id,budget:3});
   r.w.script=()=>result('gap','补充回归用例');
   finish('还差回归');
   await r.settle(lead);
@@ -78,15 +81,19 @@ test('workers share three automatic follow-ups per task, even after a restart',a
     r.w.turn(c,{answer:'还差回归'});
     await r.settle(lead);
   }
-  assert.equal(task().autoUsed,3);
+  assert.deepEqual([task().rounds,task().budget,task().spent],[3,3,true]);
   assert.equal(r.w.counts.send,3);
   const restarted=r.lead();
   const last=r.w.conv('退出');
   restarted.boardAction({action:'link',id,conversation:last.id,delegate:true});
   r.w.turn(last,{answer:'还差回归'});
-  await r.settle(restarted);
-  assert.equal(restarted.view().board.tasks[0].workers.at(-1).assessment.verdict,'gap');
+  const asked=r.llm.requests.length;
+  await r.scans(restarted,20);
+  // Nothing is put to the model, nothing is sent; the user is asked once, however often it is looked at.
+  assert.equal(r.llm.requests.length,asked);
   assert.equal(r.w.counts.send,3);
+  assert.equal(restarted.view().board.tasks[0].workers.at(-1).assessment,undefined);
+  assert.deepEqual(restarted.view().items.filter(item=>item.type==='ask').map(item=>[item.kind,item.taskId]),[['budget',id]]);
 });
 
 test('a transient failure before any output retries once across restarts',async t=>{
@@ -98,7 +105,7 @@ test('a transient failure before any output retries once across restarts',async 
   }
   await r.settle(lead);
   assert.equal(r.w.counts.send,1);
-  assert.equal(task().autoUsed,1);
+  assert.equal(task().rounds,1);
   finish('','EAI_AGAIN');
   const restarted=r.lead();
   await r.settle(restarted);

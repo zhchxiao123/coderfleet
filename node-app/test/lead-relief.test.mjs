@@ -307,7 +307,8 @@ test('where the user did not do as advised is what the model reads next; a kind 
     const b = r.w.conv('详情页'); const asked = ended(r.w, b, 0, { answer: '有个旧问题，修吗' });
     const c = r.w.conv('设置页'); ended(r.w, c, 0, { answer: '还有个旧问题，修吗' });
     await r.settle(lead);
-    const [first, second, third] = asks(lead);
+    // (Each conversation works for a task of its own, so the three are looked at at once: their cards come in any order.)
+    const [first, second, third] = [a, b, c].map(conversation => asks(lead).find(item => item.conversationId === conversation.id));
     await lead.answerAsk(first.id, { answer: '要修复的' });
     r.w.turns[a.id].at(-1).status = 'done';
     const typed = r.w.turn(b, { status: 'running', prompt: '修吧，顺手的事' });

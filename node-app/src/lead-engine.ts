@@ -28,6 +28,15 @@ export const THINKING = ['off', 'low', 'medium', 'high'] as const;
 export type Thinking = typeof THINKING[number];
 export const thinkingOf = (value: unknown): Thinking | undefined => THINKING.find(level => level === value);
 
+/** What a run used: every request it made (compaction's too), in tokens, and what they cost. */
+export interface Usage {
+  readonly requests: number;
+  /** Tokens put to the model that no cache held, written by it, read from its cache, and written to its cache. */
+  readonly input: number; readonly output: number; readonly cacheRead: number; readonly cacheWrite: number;
+  /** In USD, by the price pi's catalog has for the model. null: the catalog has none, and none is guessed. */
+  readonly cost: number | null;
+}
+
 export class EngineError extends Error {}
 /** The run was stopped from outside (`signal`): it ends there and is not carried on. */
 export class StoppedError extends EngineError {}
@@ -73,10 +82,15 @@ export interface RunOptions {
   onOpen?(add: (text: string) => boolean): void;
   /** Words given to `add` were put to the model. Any that never are (the run ended first) are the caller's to take up again. */
   onTaken?(text: string): void;
+  /** What the run used, once, when it is over, however it ended (answered, failed, stopped, out of time). */
+  onUsage?(usage: Usage): void;
 }
 
 // The part of pi's SDK used here.
-interface PiModel { readonly id: string; readonly contextWindow: number; readonly maxTokens: number; readonly input?: readonly string[]; readonly reasoning?: boolean; readonly compat?: unknown; readonly thinkingLevelMap?: unknown }
+interface PiCost { readonly input: number; readonly output: number; readonly cacheRead: number; readonly cacheWrite: number }
+interface PiModel { readonly id: string; readonly provider?: string; readonly contextWindow: number; readonly maxTokens: number; readonly input?: readonly string[]; readonly reasoning?: boolean; readonly compat?: unknown; readonly thinkingLevelMap?: unknown; readonly cost?: PiCost }
+/** What a request used, as pi says it on the assistant's message (and on a compaction's result): tokens, and their cost by the model's registered price. */
+interface PiUsage { readonly input?: number; readonly output?: number; readonly cacheRead?: number; readonly cacheWrite?: number; readonly cost?: { readonly total?: number } }
 type PiStream = (model: unknown, context: unknown, options?: Record<string, unknown>) => unknown;
 interface PiRuntime {
   getModels(): readonly PiModel[];
@@ -86,9 +100,11 @@ interface PiRuntime {
   streamSimple: PiStream;
   completeSimple: PiStream;
 }
-interface PiMessage { readonly role: string; readonly content?: unknown; readonly stopReason?: string; readonly errorMessage?: string }
+interface PiMessage { readonly role: string; readonly content?: unknown; readonly stopReason?: string; readonly errorMessage?: string; readonly usage?: PiUsage }
 interface PiEvent {
   readonly type: string; readonly message?: PiMessage; readonly toolName?: string; readonly args?: unknown;
+  /** (`compaction_end`.) */
+  readonly result?: { readonly usage?: PiUsage };
   readonly assistantMessageEvent?: { readonly type: string; readonly delta?: string };
 }
 interface PiSession {
@@ -142,6 +158,32 @@ const MAX_OUTPUT = 32_000;
 /** For a model pi's catalog does not know: what every current model's own limit allows (some stop at 8192). */
 const UNKNOWN_OUTPUT = 8192;
 
+const NO_PRICE: PiCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+/**
+ * The price pi's catalog has for a model id, per million tokens (with its tiers, when it has some): the one of the service the
+ * interface is (Anthropic's, OpenAI's) when it lists the model; else the one every service that prices it agrees on. None when
+ * no service prices it, or they disagree: a price is never guessed.
+ */
+export function catalogPrice(models: readonly PiModel[], provider: string, id: string): PiCost | undefined {
+  const priced = models.filter(item => item.id === id && item.cost && (item.cost.input > 0 || item.cost.output > 0));
+  const own = priced.find(item => item.provider === provider);
+  if (own) return own.cost;
+  const prices = new Set(priced.map(item => JSON.stringify(item.cost)));
+  return prices.size === 1 ? (priced[0] as PiModel).cost : undefined;
+}
+
+let catalog: Promise<readonly PiModel[]> | undefined;
+/** Whether pi's catalog has a price for the model (`catalogPrice`): what a run on it costs is then known. `directory`: as `RunOptions.directory`. */
+export async function priced(llm: Pick<SystemLLMConfig, 'provider' | 'model'>, directory: string): Promise<boolean> {
+  catalog ??= (async () => {
+    mkdirSync(directory, { recursive: true });
+    return (await (await pi()).ModelRuntime.create({ authPath: join(directory, 'auth.json'), modelsPath: null })).getModels();
+  })();
+  let models: readonly PiModel[];
+  try { models = await catalog; } catch (error) { catalog = undefined; throw error; }
+  return Boolean(catalogPrice(models, llm.provider, llm.model));
+}
+
 /** The file of the conversation kept in `directory`, or none yet: one pi wrote there (`<time>_<id>.jsonl`), the newest of them. */
 export function sessionFile(directory: string): string | undefined {
   try { return readdirSync(directory).filter(name => /^\d{4}-\d\d-\d\dT[\d-]+Z_[\w-]+\.jsonl$/.test(name)).sort().map(name => join(directory, name)).at(-1); }
@@ -176,7 +218,7 @@ function workspaceTools(sdk: Pi, box: LeadWorkspace, cwd: string, signal?: Abort
 }
 
 /** Runs the model until it stops calling tools (its last words are the answer) or a call ends the run. */
-export async function run(options: RunOptions): Promise<{ text: string; ended: boolean }> {
+export async function run(options: RunOptions): Promise<{ text: string; ended: boolean; usage: Usage }> {
   const { llm } = options;
   if (!configured(llm)) throw new EngineError(llm.problem || '领航的模型没有配好');
   const provider = APIS[llm.provider];
@@ -187,6 +229,8 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
   if (kept) mkdirSync(kept, { recursive: true, mode: 0o700 });
   const runtime = await sdk.ModelRuntime.create({ authPath: join(options.directory, 'auth.json'), modelsPath: null });
   const known = runtime.getModels().find(item => item.id === llm.model);
+  // What the run costs is pi's to work out, by the price the model is registered with: the catalog's, or none.
+  const price = catalogPrice(runtime.getModels(), llm.provider, llm.model);
   const thinking = options.thinking ?? 'off';
   // What pi's catalog knows of the model stays as it is: one that does not reason is sent no thinking, whatever 思考量 says;
   // one pi does not know is taken to reason.
@@ -195,7 +239,7 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
     name: 'CoderFleet system model', baseUrl: llm.baseUrl || provider.baseUrl, apiKey: PROVIDER, api: llm.provider === 'openai' ? openaiApi(llm.baseUrl) : provider.api,
     // (How its thinking is asked for is the catalog's to say too: `compat`, `thinkingLevelMap`.)
     models: [{ ...(known?.compat ? { compat: known.compat } : {}), ...(known?.thinkingLevelMap ? { thinkingLevelMap: known.thinkingLevelMap } : {}),
-      type: 'chat', id: llm.model, name: llm.model, reasoning: reasons, input: options.images?.length || (options.toolImages || options.workspace) && known?.input?.includes('image') ? ['text', 'image'] : ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      type: 'chat', id: llm.model, name: llm.model, reasoning: reasons, input: options.images?.length || (options.toolImages || options.workspace) && known?.input?.includes('image') ? ['text', 'image'] : ['text'], cost: price ?? NO_PRICE,
       contextWindow: known?.contextWindow ?? CONTEXT_WINDOW, maxTokens: known ? Math.min(known.maxTokens, MAX_OUTPUT) : UNKNOWN_OUTPUT }],
   });
   // Set as a value, not as configuration: pi reads `$NAME` and `!command` in a configured key.
@@ -247,7 +291,18 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
     settingsManager: sdk.SettingsManager.inMemory({ compaction: { enabled: true }, retry: { enabled: true, maxRetries: 2, baseDelayMs: 1000 } }),
   }));
   let draft = '';
+  const used = { requests: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+  const count = (usage: PiUsage | undefined): void => {
+    if (!usage) return;
+    used.requests += 1;
+    used.input += usage.input ?? 0; used.output += usage.output ?? 0; used.cacheRead += usage.cacheRead ?? 0; used.cacheWrite += usage.cacheWrite ?? 0;
+    used.cost += usage.cost?.total ?? 0;
+  };
+  const usage = (): Usage => ({ ...used, cost: price ? used.cost : null });
   session.subscribe(event => {
+    // Every request ends in an assistant's message (one that failed or was cut off too), but a compaction's: that says its own.
+    if (event.type === 'message_end' && event.message?.role === 'assistant') count(event.message.usage);
+    else if (event.type === 'compaction_end') count(event.result?.usage);
     if (event.type === 'message_start' && event.message?.role === 'assistant') { draft = ''; options.onText?.(''); }
     else if (event.type === 'message_update' && event.assistantMessageEvent?.type === 'text_delta') { draft += event.assistantMessageEvent.delta ?? ''; options.onText?.(draft); }
     else if (event.type === 'message_end' && event.message?.role === 'assistant') {
@@ -293,7 +348,7 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
       shown.push(...flying.splice(0));
     }
     open = false;
-    if (ended) return { text: '', ended: true };
+    if (ended) return { text: '', ended: true, usage: usage() };
     if (options.signal?.aborted) throw new StoppedError('停下了');
     if (late) throw new EngineError('看了 ' + Math.round(options.limitMs / 60_000) + ' 分钟还没有定下来');
     const last = session.messages.at(-1);
@@ -302,7 +357,7 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
       // (A model that takes no thinking setting refuses the request: said, since the message of such a refusal rarely does.)
       + (reasons && last.stopReason === 'error' ? '。这个模型要是不支持思考，把领航的思考量调成「关」再试' : ''));
     if (last.stopReason === 'length') throw new EngineError('模型输出未完成（达到长度上限）');
-    return { text: written(last), ended: false };
+    return { text: written(last), ended: false, usage: usage() };
   } catch (error) {
     throw error instanceof EngineError ? error : new EngineError(message(error));
   } finally {
@@ -310,6 +365,7 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
     clearTimeout(timer);
     options.signal?.removeEventListener('abort', stop);
     session.dispose();
+    options.onUsage?.(usage());
     // What was said holds rules, memories and what tools returned: the user's alone to read, as the thread and the state are.
     const file = kept && sessionFile(kept);
     if (file) try { chmodSync(file, 0o600); } catch { /* gone meanwhile */ }

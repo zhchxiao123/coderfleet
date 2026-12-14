@@ -45,6 +45,12 @@ test('models: an older system model moves over, each use picks one, and no use i
     assert.equal((await env.put('lead/model', { thinking: 'loud', model: '' })).status, 400);
     assert.deepEqual((view => [view.thinking, view.chosen, view.thinkingLevels.map(level => level.id + level.label).join(' ')])((await env.get('lead')).body), ['low', 'fast', 'off关 low低 medium中 high高']);
     assert.equal((await env.put('lead/model', {})).status, 400);
+    // The daily cap goes the same way (the phone may set it too): none until set, kept, and a wrong one changes nothing else.
+    assert.equal((await env.get('lead')).body.spend.cap, 0);
+    assert.equal((await env.put('lead/model', { spendCap: 5 })).body.spend.cap, 5);
+    assert.deepEqual((r => [r.status, r.body.error])(await env.put('lead/model', { spendCap: -1, thinking: 'off' })), [400, '每天的花费上限填 0 到 10000 之间的美元数，0 是不设上限']);
+    assert.deepEqual((view => [view.spend.cap, view.thinking])((await env.get('lead')).body), [5, 'low']);
+    assert.equal((await env.put('lead/model', { spendCap: 0 })).body.spend.cap, 0);
 
     // Edited with the key left as shown: the key stays. Renamed: the uses follow.
     view = (await env.put('models/fast', { name: 'quick', provider: 'anthropic', model: 'claude-haiku-4-5', apiKey: '••••••••', proxy: 'http://127.0.0.1:1' })).body;

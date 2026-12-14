@@ -18,7 +18,9 @@
 - **各处各跑各的（`lead.ts` 的 `going` / `laneOf` / `pump`）。** 一条「道」同时只有一个模型运行，道与道并行：全部（`main`）、每个频道、每件任务各一条，不在任务里的对话每个一条。你的话不等任何对话事件（只等你自己前一句的回答：不管在哪说的，一次回答一句，页面上只有一个「正在回答」，见 `startable`）；对话事件最多 4 件同时处理（`EVENT_RUNS`）；同一件任务的事件按先后一件一件来（一条落盘会话只有一个写入者）。每个运行自己的草稿、当前步骤、运行的 id、停止开关放在它的 `Run` 里，用 `AsyncLocalStorage` 找到（`current`）；运行之外的代码（界面上点的操作、每秒的扫描）没有「当前运行」，写进线程的行不会被算到正在跑的那一轮头上，只有页面视图会被指给一个运行：你的话那一轮（别的在视图的 `going` 里逐条列出）。
 - **任务里的对话一轮结束，接在这件任务的会话上**（`decide()` 里的 `keptFor(keptName('task', …))`）：你在任务里说过的话、上一轮它怎么定的，模型都读得到。等批准、等回答、合并这类要授权的事不进任务会话，仍从零开始：别的对话写的东西不能影响一次授权。
 - **你在它回话途中补的话并进那一轮**（`say()` → `Run.add`，引擎的 `onOpen` / `onTaken`，pi 的 `steer`）：同一处（全部、同一频道、同一任务）正有一轮在办你前一句话时，新说的普通一句话直接交给那一轮的模型，在它下一步之前读到；它正在写最后的回答时说的，会再多跑一圈。线程里那行带 `into`（并进了哪一句的运行），不进 `pending`，两端显示「一起处理」，回答排在两句下面。带附件的、任务页按钮触发的、措辞本身就是指令的（`记住：`、`记成规矩：`、`批准`、`收下并合并`、交给领航这类，`instruction()`：这些只按它自己那句话判断算不算数）、以及前面还有话在排队时说的，仍各自一轮（排队，保持先后）；接着外部工具结果往下办的那一轮不收新话。并进去的话里提到的项目、验证要求、要不要复审，和第一句一起算（`handleUser` 的 `everything()`）。那一轮在模型读到之前就结束了（被停止、出了卡片、出错），没读到的话自动另起一轮，不会丢（之后不再显示「一起处理」）；后端在那一轮中途重启，重启提示里会写「连同后面补的 N 句」。
-- **每件事是一次模型运行**：先过代码里写死的规则（`mustAsk` / `mergeBlockers` / 每小时 120 次 / 连续代回 3 次），过了才让模型判断；模型要么调用动作工具，要么 `ask_user` 出一张卡片。
+- **每件事是一次模型运行**：先过代码里写死的规则（`mustAsk` / `mergeBlockers`），过了才让模型判断；模型要么调用动作工具，要么 `ask_user` 出一张卡片。
+- **花费有账、每天有上限（`lead-spend.ts`、`lead-engine.ts` 的 `Usage`）。** 领航的模型按量付费。每次运行结束，引擎报出这次用了多少：所有请求（压缩的那次也算）的输入、输出、缓存读写 token，以及按 pi 模型目录里这个模型的价格算出的美元数（`catalogPrice`：先取接口自家的报价，没有就取各家一致的报价；目录里没有价格、或各家不一致的不猜，金额记为未知，只记 token）。`Lead.account()` 把它记进 `lead/spend.json`：按你所在时区的日子（`LeadHost.timeZone`，即工作区时区）一份、按任务一份，留最近 60 天，每次运行一次同步读改写。`state.json` 的 `spendCap`（美元/天，默认 0 不设）是每天上限：当天花到了，`mayAdvance()` 返回假，`pump` 不再启动任何不是你亲口说的事（对话事件、任务的整体核对；以后的巡查、简报也问这一个函数），它们留在队列里不丢，第二天或你调高上限后接着办；你对它说的话照常回答。到上限时在线程里说一次（每天一次，`tellCapped`）。没有价格的模型金额算不出来，上限管不到它，设置里直接这么写。两端在模型菜单 / 「⋯」里显示今天花了多少并能改上限（`GET lead` 的 `spend`，`PUT lead/model {spendCap}`）。
+- **每件任务一个预算（`lead-progress.ts` 的 `TASK_BUDGET` = 12 轮，任务上可改）。** 一轮 = 领航为这件任务自己起的一次模型运行（任务里某个对话停下了，或各分工都交回后核对整体），并且它在这次运行里自己把事情往前推了：给对话发了话（回话、回答、断线后重试）、让它合并分支、或核对了成果并记下结论。只读了一遍然后出卡片问你、没事可办、没接它的提议、批准一个正在跑的回合里的工具调用，都不算；你自己说的话引起的运行不算；一次运行最多算一轮（`Lead.round()` → `LeadBoard.round()`，动作发出前先记账）。用完后这件任务的事件不再启动（`pump`），出一张卡片问你要不要继续（`askBudget`，卡片开着不重复出）：「再给 12 轮」接着办，「先停下」把任务暂停；在任务里把预算改大也算回答。你在任务里说的话照常处理。旧数据里每件任务的 `attempts`（最多 3 次自动跟进）读进来算作已用的轮数。原来的三个写死的数（每小时 120 次运行、一个对话连续代回 3 次、每件任务自动跟进 3 次）已删除。
 - **它只做决定不干活**：所有动作都走 App 和手机请求用的同一组函数（`LeadHost`，在 `server.ts` 里实现）——批准/回答走 `answerPermission → runner.decide`，回话走 `sendMessage`，收下走 `acceptJob`，开新活走 `workMode`（lead.ts，定带不带独立分支和复审）+ `newConversation + sendMessage({job, answer})`。代码、提交、合并都是原对话自己的 agent 做。它自己动手的只有两样：在工作间里看（下一条），和在自己的目录里写总结、对比、报告。
 - **它自己看代码的地方是「工作间」（`lead-workspace.ts`）**：领航自己的一个常驻容器 `coderfleet-lead-workspace`，后端第一次要用时 `docker run` 建起来，项目有增减时重建。三道限制由容器保证，不靠读命令：所有项目目录只读挂在 `/projects/<项目名>`；`--network none`，完全没有网络；不挂任何账号的东西（工作区目录、`accounts/`、后端状态目录、账号的密钥文件一律不挂，没有登录信息、代理设置和 Docker socket；目录和这些重叠的项目不挂进来）。它自己的目录 `<stateDirectory>/lead/home`（容器里是 `/lead`）整个只读挂进来，上面再挂两个能写的目录：`/lead/deliverables/`（交给你的成果）和 `/lead/work/`（它自己的笔记和草稿）。所以同在这个目录里的规矩、记忆、打法（`rules.md`、`memory.md`、`playbooks/`）在工作间里只能看、改不了，不管这些文件当时有没有；它们只由后端在你点头之后写（「记住？」点了记、你自己保存、你让它存打法时的 `write_playbook`）。根文件系统只读、去掉全部 capability、不能提权，以后端自己的用户身份运行。模型在里面用的是 pi 自带的 `read`、`ls`、`grep`、`find`、`bash`，执行端换成这个容器（`lead-engine.ts` 的 `workspace`），外加只能写那两个目录的 `write`（`writeRefusal` 和挂载用同一份清单 `WORKSPACE_WRITABLE`）。密钥文件沿用固定规矩那条判断（`fixed-rules.ts` 的 `secretPath` / `serious`）：命中的路径不读、命中的命令不跑并告诉模型原因；建容器时项目里现有的密钥文件还会被一个空文件盖住。它不在 `docker-compose.yml` 里：那个文件是按账号和项目生成的，工作间不属于任何账号，也不接任何网络。镜像用工作区默认镜像（项目容器和领航工具用的同一个，带 git 和 ripgrep）。用户自己说的话那一轮、任务里一轮结束那一轮有工作间；等批准、合并这类可能给出授权的运行没有。工作间起不来（没有 Docker、没有镜像）时领航照常工作，只是没有这几个工具，并在线程里说一次。后端在哪台机器，工作间就在哪台机器的 Docker 里。
 - **合并需单独授权。** 任务分支先根据需求和实际改动决定是否进行独立只读复审。跳过复审不会产生通过记录。自动合并还要检查授权、复审结论、改动规模和复审后内容是否变化。最终交付验收单独核对任务目标和各端证据。
@@ -93,7 +95,9 @@
 |---|---|---|
 | `<stateDirectory>/lead/thread.jsonl`（默认 `.coderfleet-node/`） | 线程：`user/lead/note/did/ask/seen/resolved/undone/amended`（`amended`：用户对领航替他回的话或没接的提议改口），带 `run`；还有不算线程条目的 `chat_step`（每一轮的步骤，见上） | 只追加，0600；启动时整份读回内存索引（`open`、`mine`、`approved`、`sent`、`started`、`touched`） |
 | `<stateDirectory>/lead/home/` | 领航自己的目录（工作间里是 `/lead`）：`rules.md`、`memory.md`、`playbooks/<slug>.md` 三类文字 | `lead-files.ts`：目录 0700、文件 0600，临时文件改名；保存带版本，变了就拒绝 |
-| `<stateDirectory>/lead/state.json` | `enabled`、`since`、`rulesSeal`（规矩文件算数的那一版）、`manual`、`handled`（最多 5000）、`dismissed`、`pending`（还没答完的用户的话）、`thinking`（思考量）、`kept`（每条落盘会话从哪句话开始）、`limits`（用户在合并卡上调高过的项目合并门槛） | `atomicJSON`，一次同步读-改-写（`update()`） |
+| `<stateDirectory>/lead/state.json` | `enabled`、`since`、`rulesSeal`（规矩文件算数的那一版）、`manual`、`handled`（最多 5000）、`dismissed`、`pending`（还没答完的用户的话）、`thinking`（思考量）、`spendCap`（每天花费上限，美元，0 不设）、`kept`（每条落盘会话从哪句话开始）、`limits`（用户在合并卡上调高过的项目合并门槛） | `atomicJSON`，一次同步读-改-写（`update()`） |
+| `<stateDirectory>/lead/spend.json` | 领航的模型花了多少：`days`（按你所在时区的日子：运行次数、请求数、各类 token、美元、金额未知的次数、当天是否已提醒到上限）、`tasks`（按任务累计），留最近 60 天 | `atomicJSON`，每次运行一次同步读-改-写（`lead-spend.ts`） |
+| `<stateDirectory>/lead/board.json` 里每件任务的 `budget` / `rounds` | 这件任务的预算（轮，不写就是 12）和已用的轮数；`roundFor` 是最后一轮记在哪个事件上，`retried` 是断线重试用过了 | `LeadBoard` 的读-改-写 |
 | `<stateDirectory>/lead/sessions/<main｜channel-…｜task-…>/` | 落盘的会话（pi 的 JSONL）：你和领航在那个地方说过的话、它调过的工具和结果 | pi 追加；目录 0700、文件 0600；`state.json` 的 `kept` 记着每条会话从线程里哪句话开始 |
 | `<stateDirectory>/lead/uploads/` | 用户给领航的文件 | 交给对话时复制到该项目的 `.coderfleet-uploads/` |
 | `<stateDirectory>/lead/home/` | 领航自己的目录，工作间里的 `/lead`：它写的总结、对比、报告（一件任务的成果放 `deliverables/<任务 ID>/`） | 只有工作间里的 `write` / `bash` 写；目录 0700；两端经 `GET lead/files?path=` 只读查看（列目录或给文本文件，出不了这个目录，符号链接也不行；手机也能读） |
@@ -103,7 +107,7 @@
 | `<workspace>/conversations/<id>.json`、`tasks/<id>.json`、`tasks/<id>.log` | 对话和回合记录（领航读它们） | `store.ts` |
 | 项目目录 `.coderfleet-tasks/<turn>.*` | worker 事件日志、退出文件、控制邮箱 | 容器和后端共享（绑定挂载） |
 
-**只在内存里的**：事件队列（用户的话另记在 `pending`）、当前运行（`busy`/`draft`/`step`/`recording`）、每小时运行计数 `runs`。后端重启后队列没了，两类事件结局不同：
+**只在内存里的**：事件队列（用户的话另记在 `pending`）、当前运行（`busy`/`draft`/`step`/`recording`）。后端重启后队列没了，两类事件结局不同：
 
 - **对话事件**（`p:` 等批准、`t:` 回合结束、`j:` 活的状态变化）能找回：下一次 `scan()` 会按 `handled` 重新找出还没处理的；它们只在 `pump` 的 `finally` 里（处理完之后）才记进 `handled`，所以重启时正在跑的那次不会续跑，而是从头再处理一遍。
 - **用户对领航说的话**（`u:<线程行 id>`）：`say()` 写线程的同时把它记进 `state.json` 的 `pending`；`pump` 开始处理时标上 `started`，处理完（答了、出错、被停止）才删掉。并进前一句运行的话（`into`）不记 `pending`：它跟那一轮同生死，那一轮没来得及让模型读到的会重新记上、另起一轮。重启时构造函数里的 `resume()` 把还没开始的重新排队、照常回答；已经开始的不重跑（避免重复开对话、重复转达），线程里写一行「后端重启时你这句话我还没处理完…要接着办，再说一次」。升级前的 `state.json` 没有 `pending`，不会重放旧消息。（2026-11-28 修；之前这类话重启后会悄悄丢掉。）
@@ -146,7 +150,7 @@ sequenceDiagram
   L->>L: 写 resolved(by user)；若用户已在对话里直接回了 → resolved(by elsewhere)
 ```
 
-回合结束（`finished`，key `t:<turn>`）和活的状态变化（`job`，key `j:<对话>:<活>:<state>:<reason>:<末回合>`）走同一条路：失败的回合直接出「让它重试 / 我去看」卡片；正常结束的由模型判断回答里有没有留事给用户（`nothing` / `reply` / `ask_user`），连续代回 3 次后不再给 `reply`。用户的回答（非批准类）经 `host.send` 作为一条消息发回该对话。
+回合结束（`finished`，key `t:<turn>`）和活的状态变化（`job`，key `j:<对话>:<活>:<state>:<reason>:<末回合>`）走同一条路：失败的回合直接出「让它重试 / 我去看」卡片；正常结束的由模型判断回答里有没有留事给用户（`nothing` / `reply` / `ask_user`）；它自己回一次用掉任务的一轮预算，预算用完后这件任务的事件先等着，由一张卡片问你要不要继续。用户的回答（非批准类）经 `host.send` 作为一条消息发回该对话。
 
 ### ② 用户一句话 → `start_work` 开新对话 / `send` 转达
 
@@ -249,7 +253,7 @@ flowchart TB
     subgraph L2["L2 领航服务 / 会话中枢"]
       ROUTES["HTTP 路由 lead/*<br/>GET lead · lead/changes(etag 长轮询)<br/>POST messages · asks/:id · stop · dismiss · undo/:id · uploads<br/>PUT lead/settings（仅主 token）· conversations/:id/lead"]
       TICK["主循环定时器 250ms<br/>每 1s lead.scan()"]
-      LEAD["Lead（lead.ts）<br/>scan → queue → pump（每条道一件，道与道并行）<br/>handlePermission · handleFinished · handleJob · handleUser<br/>固定规则 mustAsk/mergeBlockers<br/>限额 120 次/时 · 连续代回 3 次 · 单次 10 分钟"]
+      LEAD["Lead（lead.ts）<br/>scan → queue → pump（每条道一件，道与道并行）<br/>handlePermission · handleFinished · handleJob · handleUser<br/>固定规则 mustAsk/mergeBlockers<br/>每天花费上限 · 每件任务预算 12 轮 · 单次 10 分钟"]
       ENGINE["lead-engine.ts run()<br/>pi agent 循环（压缩、重试；pi 自带的读写和命令工具只在给了工作间时有，执行端是工作间）<br/>用户的话、任务里一轮结束：落盘会话；要授权的事：一次性"]
       HOST["LeadHost（server.ts 实现）<br/>answer · send · accept · stop · start · changes · job · turns · workspace"]
     end
@@ -334,7 +338,7 @@ flowchart TB
 2. **领航自己看代码不再靠命令白名单（2026-12-14）**：`run_command`（在项目容器里跑、靠 `lead-commands.ts` 的白名单守住「只查不改」）删掉了，换成工作间：项目只读挂载、没有网络、不挂账号目录，这三样由容器保证，所以里面可以用普通命令。代价和边界：工作间里跑不了项目的测试和构建（没有网络、项目只读、不是项目自己的镜像环境），这些交给项目对话；读到的代码会发给模型服务商，密钥文件按固定规矩不读，但没按密钥名字命名的文件（比如代码里写死的口令）拦不住；独立分支的检出在工作间里的路径和项目容器里不同（`/projects/<项目名>/.coderfleet-work/<id>`），看它没提交的改动要显式给 `--git-dir` / `--work-tree`（提示词里给了现成的命令）。下面是这之前的做法，留作背景。原先 `run_command` 的「只查不改」由白名单在代码里守住（2026-11-29）：原先只有 `dangerous()` 黑名单加提示词，`sed -i`、`git commit`、`npm install` 都能跑；现在只放行查证类命令（见 L3）。仍然要知道的：跑测试本身是执行项目代码，测试脚本若写文件（构建产物、快照）会写进工作目录；白名单管的是领航「发出的命令」，管不到测试代码内部做什么。
 3. **工作间在后端那台机器**：后端在远程主机时，工作间是那台主机 Docker 里的容器，挂的是那台主机上的项目目录；它不属于任何账号，不接 relay，也不接任何网络。
 4. **系统模型的请求从后端进程直接发出**，不经过账号容器的 relay；要走代理得给那个模型填出站代理。OpenAI 官方接口走 Responses API，其他兼容接口走 Chat Completions（`lead-engine.ts` 的 `openaiApi`）。
-5. **手机端能力是桌面的子集**：没有开关（`PUT lead/settings` 不在 `DEVICE_ROUTES`），但能换领航用的模型和思考量（`PUT lead/model`），每一轮的执行过程和正在处理的事件两端一样。
+5. **手机端能力是桌面的子集**：没有开关（`PUT lead/settings` 不在 `DEVICE_ROUTES`），但能换领航用的模型、思考量和每天的花费上限（`PUT lead/model`），也能改任务的预算（`POST lead/board`），每一轮的执行过程和正在处理的事件两端一样。
 6. **用户对领航说的话重启后不再丢（2026-11-28 已修）**：原先只在内存队列里，重启后既不处理也不提示；现在记在 `state.json` 的 `pending`，见 L5 存储末尾。同时，关掉领航开关只清掉对话事件，已排队的用户的话照常回答（原先也会被一起清掉）。
-7. **没有「睡觉期间」专门的策略**（见结论）。如果要做，比较自然的挂点是 `Lead.decide()` 之前那一道闸（现在是 `budget()`）和 `REPLY_STREAK`。
+7. **没有「睡觉期间」专门的策略**（见结论）。如果要做，比较自然的挂点是 `pump()` 里决定一件事现在能不能启动的那一道闸（现在是 `mayAdvance()` 和任务预算）。
 8. **2026-12-06 起的几条（依据见 `prototypes/lead-relief/NOTES.md` 的回放数据）**：（其中「用户自己在聊的对话先不插手 10 分钟」同日撤销，改为一轮结束就接手，见开头结论）；回合结束后领航自己能办的收窄为「接着查 / 接着做交代过的 / 不接提议」，回的话带边界；「改口」（`POST lead/amend/<id>`）取代靠不住的「撤回」来纠正它替用户说的话（撤回仍在，只管停掉还在跑的那一轮）；用户没照建议办的事进模型材料（`overruled`），同类多次时卡片上可勾「记成规矩」；合并门槛按项目可在卡片上调高（`MERGE_STEPS`）；「收下了但没合进去」先让对话自己处理一次；多张带建议的卡可一次按建议办（`POST lead/follow`）。手机可用的路由相应加了 `lead/amend/<id>`、`lead/follow`、`DELETE lead/limits/<项目>`。

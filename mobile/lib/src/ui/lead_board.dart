@@ -50,6 +50,7 @@ Future<String?> _prompt(
   String label = '确定',
   String? hint,
   int? limit,
+  bool number = false,
 }) {
   var value = initial;
   return showDialog<String>(
@@ -63,8 +64,9 @@ Future<String?> _prompt(
             ? null
             : InputDecoration(helperText: hint, helperMaxLines: 3),
         autofocus: true,
+        keyboardType: number ? TextInputType.number : null,
         minLines: 1,
-        maxLines: 5,
+        maxLines: number ? 1 : 5,
         onChanged: (s) => value = s,
       ),
       actions: [
@@ -630,6 +632,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     final key = await _choose(context, '任务操作', {
       'rename': '改名',
       if (t.status == 'done') 'reopen': '重新打开',
+      if (t.budget > 0 && t.status != 'done') 'budget': '改预算',
       if (t.active && t.canVerify && !t.arranging) 'verify': '核对整体结果',
       if (t.status == 'suggested') ...{'later': '先记下','ignore':'忽略'},
       if (t.status != 'suggested' && t.status != 'done' && !t.arranging &&
@@ -642,7 +645,12 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
         'later': '放到稍后',
     });
     if (!mounted || key == null) return;
-    if (key == 'rename') {
+    if (key == 'budget') {
+      // The task's budget, in rounds; the backend checks the number and says what is wrong with it.
+      final rounds = await _prompt(context, '这件任务的预算', initial: '${t.budget}', label: '保存', number: true,
+          hint: '领航自己最多推进多少轮；用完了会先问你要不要继续。已用 ${t.rounds} 轮。');
+      if (mounted && rounds != null) await _act(t, 'budget', {'budget': int.tryParse(rounds.trim()) ?? rounds.trim()});
+    } else if (key == 'rename') {
       final title = await _prompt(context, '修改任务名称', initial: t.title);
       if (mounted && title != null) await _act(t, 'rename', {'title': title});
     } else if (key == 'move') {
@@ -845,8 +853,8 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
             const SizedBox(height: 10),
             FilledButton(onPressed: busy ? null : run, child: Text(action)),
           ]))]),
-        if (t.active && t.autoLimit > 0 && !t.arranging) Row(children: [
-          Expanded(child: _hint(t.paused ? '当前执行继续，自动回复、审批和后续推进已暂停' : '已自动跟进 ${t.autoUsed} 次，上限 ${t.autoLimit} 次')),
+        if (t.active && t.budget > 0 && !t.arranging) Row(children: [
+          Expanded(child: _hint(t.paused ? '当前执行继续，自动回复、审批和后续推进已暂停' : t.budgetLine)),
           _button(t.paused ? '恢复自动推进' : '暂停自动推进', () => _act(t, 'pause', {'paused': !t.paused})),
         ]),
         const SizedBox(height: 14),

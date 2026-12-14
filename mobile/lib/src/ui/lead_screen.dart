@@ -48,7 +48,7 @@ String _clip(String text, int size) => text.length > size ? '${text.substring(0,
 
 const _lead = '领航', _you = '你';
 const _leads = {'approval': '要做一个操作，等批准：', 'question': '问你：', 'finished': '停下来等你：'};
-const _kinds = {'approval': '要你批准', 'question': '要你回答', 'finished': '要你定', 'job': '要你定合并', 'failed': '这一轮失败了', 'recheck': '要你看一眼', 'project': '确认建项目', 'schedule': '定时', 'grant': '要不要授权', 'tool': '要调用外部工具'};
+const _kinds = {'approval': '要你批准', 'question': '要你回答', 'finished': '要你定', 'job': '要你定合并', 'failed': '这一轮失败了', 'recheck': '要你看一眼', 'project': '确认建项目', 'schedule': '定时', 'grant': '要不要授权', 'tool': '要调用外部工具', 'budget': '任务预算用完了'};
 final _jobSaid = RegExp(r'」(做完了（[^（）]*），可以合并吗？|做完了，没有改动，收下只会关掉分支，可以吗？|停下了，等你定怎么往下走|做完了，等收下)$');
 /// Written before the answer was kept apart from the question: `why` held what waits, `asked` the conversation's words.
 bool _old(LeadItem item) => item.kind == 'finished' && item.quote == null;
@@ -919,8 +919,47 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           ],
         ]),
       ],
+      // 每天的花费上限: what today came to and what to know about the cap, in the backend's words (as the desktop's menu says
+      // them), and the cap itself, set here. A backend too old to count it says nothing of it.
+      if (view.spend case final spend?) ...[
+        const SizedBox(height: 10),
+        InkWell(
+          key: const ValueKey('spendCap'), borderRadius: BorderRadius.circular(8), onTap: () => _spendCap(sheet, spend.cap),
+          child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Row(children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('每天的花费上限', style: Theme.of(sheet).textTheme.titleMedium),
+              const SizedBox(height: 4),
+              Text([spend.said, if (spend.note.isNotEmpty) spend.note].join('；'), key: const ValueKey('spendSaid'), style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)),
+            ])),
+            const SizedBox(width: 10),
+            Text(spend.cap > 0 ? '\$${_amount(spend.cap)}' : '不限', style: TextStyle(color: palette.text2, fontSize: 14.5)),
+            Icon(Icons.chevron_right, size: 18, color: palette.text3),
+          ])),
+        ),
+      ],
       const SizedBox(height: 12),
     ];
+  }
+
+  /// A cap as it is written: `5`, `2.5`.
+  static String _amount(double cap) => cap == cap.roundToDouble() ? cap.toStringAsFixed(0) : '$cap';
+
+  /// Sets the daily cap: a number of USD, empty or 0 for none. The backend checks it and says what is wrong with it.
+  Future<void> _spendCap(BuildContext sheet, double cap) async {
+    var value = cap > 0 ? _amount(cap) : '';
+    final typed = await showDialog<String>(context: sheet, builder: (dialog) => AlertDialog(
+          title: const Text('每天的花费上限'),
+          content: TextFormField(
+            key: const ValueKey('spendCapInput'), initialValue: value, autofocus: true, keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(prefixText: '\$ ', hintText: '不限', helperText: '到了上限，领航只回你对它说的话，别的先放着，第二天接着办。留空或 0 是不设上限。', helperMaxLines: 4),
+            onChanged: (text) => value = text,
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('取消')),
+            FilledButton(key: const ValueKey('spendCapSave'), onPressed: () => Navigator.pop(dialog, value.trim()), child: const Text('保存')),
+          ]));
+    if (typed == null) return;
+    await act(() => widget.client.leadSpendCap(typed.isEmpty ? 0 : num.tryParse(typed) ?? typed));
   }
 
   @override
@@ -1133,7 +1172,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       open: _groups.contains('one:${item.id}'), onToggle: () => _toggle('one:${item.id}'), onOpen: () => openConversation(item.conversationId));
 
   /// A project to create is 领航's own question to the user; every other card comes from a conversation.
-  _Flow _flowIn(LeadItem item, {bool both = false}) => item.kind == 'project' || item.kind == 'schedule' || item.kind == 'grant' || item.kind == 'tool'
+  _Flow _flowIn(LeadItem item, {bool both = false}) => item.kind == 'project' || item.kind == 'schedule' || item.kind == 'grant' || item.kind == 'tool' || item.kind == 'budget'
       ? const _Flow(from: _lead, to: _you)
       : _Flow(from: item.conversation, fromColour: _colour(item.projectId), to: _lead, arrow: both ? '⇄' : '→');
 
@@ -2478,13 +2517,15 @@ class _AskCardState extends State<_AskCard> {
     if (mounted) setState(() => busy = false);
   }
 
-  static const _titles = {'approval': '要做一个操作，等你批准', 'question': '问你', 'finished': '停下来等你', 'job': '一件活等你定', 'failed': '这一轮失败了', 'project': '确认建项目', 'schedule': '定时', 'grant': '要不要授权', 'tool': '要调用外部工具'};
-  static const _icons = {'grant': Icons.verified_user_outlined, 'tool': Icons.extension_outlined, 'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.chat_bubble_outline, 'job': Icons.task_alt, 'failed': Icons.error_outline, 'project': Icons.create_new_folder_outlined, 'schedule': Icons.alarm};
+  static const _titles = {'approval': '要做一个操作，等你批准', 'question': '问你', 'finished': '停下来等你', 'job': '一件活等你定', 'failed': '这一轮失败了', 'project': '确认建项目', 'schedule': '定时', 'grant': '要不要授权', 'tool': '要调用外部工具', 'budget': '任务预算用完了'};
+  static const _icons = {'budget': Icons.hourglass_bottom, 'grant': Icons.verified_user_outlined, 'tool': Icons.extension_outlined, 'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.chat_bubble_outline, 'job': Icons.task_alt, 'failed': Icons.error_outline, 'project': Icons.create_new_folder_outlined, 'schedule': Icons.alarm};
 
   @override
   Widget build(BuildContext context) {
     final palette = context.palette, item = widget.item;
     final old = _old(item);
+    // A task's budget card is 领航's own question: what each answer does is its words, said in the open.
+    final own = item.kind == 'budget';
     final original = old ? item.asked : item.quote ?? '';
     final why = old ? '' : item.why;
     final text = TextStyle(color: palette.text, fontSize: 14.5, height: 1.5);
@@ -2510,6 +2551,7 @@ class _AskCardState extends State<_AskCard> {
       const SizedBox(height: 4),
       // 领航's plain words lead when it wrote them; what the conversation itself wanted waits folded below (它原本要做的).
       if (item.title.isNotEmpty) SelectableText(item.title, style: text.copyWith(fontWeight: FontWeight.w600)) else SelectableText(_askedOf(item), style: text),
+      if (own && item.title.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: SelectableText(_askedOf(item), style: TextStyle(color: palette.text2, fontSize: 13.5, height: 1.5))),
       if (widget.files case final files?) Padding(padding: const EdgeInsets.only(top: 8), child: files),
       if (why.isNotEmpty) mine(item.open ? '为什么问你' : '当时为什么问你', why),
       if (item.lean.isNotEmpty) mine('我的建议', item.lean),
@@ -2527,7 +2569,7 @@ class _AskCardState extends State<_AskCard> {
             ]), style: TextStyle(color: palette.text2, fontSize: 13, height: 1.5))),
           ]),
         )),
-      if (item.title.isNotEmpty) ...[
+      if (item.title.isNotEmpty && !own) ...[
         toggle('它原本要做的', raw, () => setState(() => raw = !raw)),
         if (raw) SelectableText(_askedOf(item), style: TextStyle(color: palette.text2, fontSize: 13, height: 1.5)),
       ],
@@ -2784,7 +2826,7 @@ class _AskLine extends StatelessWidget {
   final Color colour;
   final VoidCallback onOpen;
 
-  static const _marks = {'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.help_outline, 'job': Icons.call_merge, 'failed': Icons.error_outline, 'project': Icons.create_new_folder_outlined, 'schedule': Icons.alarm};
+  static const _marks = {'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.help_outline, 'job': Icons.call_merge, 'failed': Icons.error_outline, 'project': Icons.create_new_folder_outlined, 'schedule': Icons.alarm, 'budget': Icons.hourglass_bottom};
 
   @override
   Widget build(BuildContext context) {

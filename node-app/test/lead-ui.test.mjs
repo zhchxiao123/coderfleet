@@ -2468,6 +2468,58 @@ test('授权 cards: their own answers as buttons, no 按建议办 or 打字回�
   assert.deepEqual(sent.at(-1), ['POST', 'lead/asks/gq2', { answer: '取消' }]);
 });
 
+test('a task\'s budget card: 领航\'s own question, its words open, answered with its two buttons; 等你 / 在跑 gives them at once', async () => {
+  const budget = { ...base, id: 'bq1', type: 'ask', kind: 'budget', conversationId: '', conversation: '登录页改版', projectId: 'app', taskId: 'task1', channel: 'project:app', key: 'b:task1:1', turnId: '',
+    title: '「登录页改版」的自动推进用完了，要不要接着推进？', asked: '这件任务我已经自己推进了 12 轮，还没做完。选「再给 12 轮」我接着办；选「先停下」这件任务就暂停自动推进，正在跑的对话不受影响。',
+    why: '每件任务有个预算，免得我自己转圈；任务里也能直接改这个数', lean: '', options: ['再给 12 轮', '先停下'], free: false, evidence: [], resolved: null };
+  const { visit, sent, CF } = grantPage([budget]);
+  const shown = visit();
+  const row = shown.container.one('transcript-inner').children.find(node => node.dataset?.ask === 'bq1');
+  assert.match(row.textContent, /登录页改版.*自动推进用完了.*⚑ 任务预算用完了/);
+  // 等你 / 在跑: both answers, one click each.
+  shown.wait().click();
+  const [quick] = shown.drawer.all('lead-quick');
+  assert.deepEqual(quick.one('lead-actions').all('btn').map(button => button.textContent), ['再给 12 轮', '先停下']);
+  // Inline: what each answer does is said in the open (nothing is folded as 它原本要做的), no 按建议办, no 打字回它.
+  const inline = CF.lead.pendingCard(budget);
+  assert.match(inline.one('lead-grant-said').textContent, /已经自己推进了 12 轮/);
+  assert.equal(inline.one('lead-panel-fold'), undefined);
+  assert.deepEqual(inline.one('lead-actions').all('btn').map(button => button.textContent).filter(text => text !== '看详情'), ['再给 12 轮', '先停下']);
+  inline.one('lead-actions').all('btn')[0].click();
+  await settle();
+  assert.deepEqual(sent.at(-1), ['POST', 'lead/asks/bq1', { answer: '再给 12 轮' }]);
+});
+
+test('每天的花费上限 is a line of the model menu: the cap, under it what today came to; it opens a sheet that sets the cap', async () => {
+  const { sheets, sent, CF, state } = grantPage();
+  assert.equal(CF.lead.spendItem({}), null, 'a backend from before it');
+  const none = CF.lead.spendItem({ spend: { cap: 0, said: '今天花了 $0.42（12 次）', note: '' } });
+  assert.deepEqual([none.label, none.hint], ['每天的花费上限 · 不限', '今天花了 $0.42（12 次）']);
+  const capped = CF.lead.spendItem({ spend: { cap: 2.5, said: '今天花了 $2.51（40 次）', note: '今天到上限了，只回你的话' } });
+  assert.deepEqual([capped.label, capped.hint], ['每天的花费上限 · $2.5', '今天花了 $2.51（40 次）；今天到上限了，只回你的话']);
+  // The sheet: today's line, the cap as it is, and 保存 sends the number (empty: no cap).
+  let foot = [];
+  const made = CF.sheet;
+  CF.sheet = (head, build) => { const sheet = made(head, build); sheet.foot = (...buttons) => { foot = buttons; }; sheet.error = () => {}; return sheet; };
+  CF.api = async (method, path, body) => { sent.push([method, path, JSON.parse(JSON.stringify(body))]); return state; };
+  capped.run();
+  const sheet = sheets.at(-1);
+  assert.equal(sheet.head.title, '每天的花费上限');
+  const [said, input] = sheet.body;
+  assert.match(said.textContent, /今天花了 \$2\.51/);
+  assert.equal(input.value, '2.5');
+  input.value = '8';
+  foot[1].click();
+  await settle();
+  assert.deepEqual(sent.at(-1), ['PUT', 'lead/model', { spendCap: 8 }]);
+  assert.equal(sheet.closed, true);
+  none.run();
+  sheets.at(-1).body[1].value = '';
+  foot[1].click();
+  await settle();
+  assert.deepEqual(sent.at(-1), ['PUT', 'lead/model', { spendCap: 0 }]);
+});
+
 test('规矩 tab: the text typed there survives the page being drawn again (a change of 领航 coming in) as the same box, with the focus; the grid under it is drawn anew', async () => {
   const { visit, sheets, state, CF, document: page } = grantPage();
   const shown = visit();

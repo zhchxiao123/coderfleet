@@ -337,6 +337,9 @@
     const current = t.workers.filter(w=>!w.previous);
     return current.length===1 && current[0].state!=='missing' && current[0].name || t.title;
   }
+  // A task's budget in a line: rounds used of those it has, and what its runs of 领航's model cost so far when that is known.
+  const budgetLine = t => '已自动推进 '+t.rounds+' / '+t.budget+' 轮'+(t.spent?'，用完了，等你说要不要继续':'')+(t.cost?' · 花了 '+t.cost:'');
+
   function detail(t) {
     const id = t.id;
     const act = async (action, data = {}) => {
@@ -366,7 +369,7 @@
     const proto = groups[0].length===1 && groups[0][0];
     const hasOutput = count || current.some(w=>w.result||w.assessment) || t.assessment;
     const canFinish = !done && !suggestion && !running && !pending && !decision && !t.arranging;
-    const auto = t.state==='active' && t.autoLimit && !t.arranging;
+    const auto = t.state==='active' && t.budget && !t.arranging;
     const target = pending || running || current[0];
     const title = taskTitle(t);
     const canAccept = t.status==='wait' && t.ready && canFinish;
@@ -395,6 +398,11 @@
         const dest = select('目标频道',channels(),t.channel);
         dialog('移动到频道',[dest],'移动',()=>act('move',{channel:dest.value}),'只改变任务归属，已有对话仍在原项目执行。');
       }},
+      // The task's budget: how many rounds 领航 may advance it by itself before it asks (the backend checks the number).
+      t.budget && !done && {label:'改预算',run:()=>{
+        const rounds = h('input', {type:'number',min:1,max:200,step:1,value:String(t.budget),'aria-label':'预算（轮）'});
+        dialog('这件任务的预算',[rounds],'保存',()=>act('budget',{budget:Number(rounds.value)}),'领航自己最多推进多少轮；用完了会先问你要不要继续。已用 '+t.rounds+' 轮。');
+      }},
       done && {label:'重新打开',run:()=>act('reopen')},
       t.state==='active' && t.canVerify && {label:'核对整体结果',run:()=>act('verify')},
       canFinish && {label:'确认完成',run:()=>act('done')},
@@ -408,7 +416,7 @@
       row(h('span.lb-kicker.lb-status.'+t.status,statusText(t)),h('small',t.updated ? CF.shortTime(t.updated)+' 更新' : '')),
       h('h2',title),h('p.lb-current',{title:summary},summary),
       h('div.lb-next',h('div',h('small','下一步'),next),main),
-      auto ? row(h('small',t.paused?'当前执行继续，自动回复、审批和后续推进已暂停':'已自动跟进 '+t.autoUsed+' 次，上限 '+t.autoLimit+' 次'),
+      auto ? row(h('small.lb-budget',t.paused?'当前执行继续，自动回复、审批和后续推进已暂停':budgetLine(t)),
         button(t.paused?'恢复自动推进':'暂停自动推进',()=>act('pause',{paused:!t.paused}))) : null,
       h('h4',row('交付物',h('div.spacer'),hasOutput && !canAccept && (!done || proto) ? button('查看成果',review) : null)),
       count ? h('div.lb-items',fileGroups(groups)) : h('p.lb-muted',hasOutput?'点「'+(canAccept?'开始验收':'查看成果')+'」查看文字结果和依据。':'暂无交付文件。'),

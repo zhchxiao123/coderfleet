@@ -516,6 +516,9 @@ class BackendClient {
   /// 思考量: how much 领航's model thinks before it answers (one of [LeadView.thinkingLevels]).
   Future<void> leadThinking(String level) => _call('PUT', 'lead/model', body: {'thinking': level});
 
+  /// 每天的花费上限: the most 领航's model may cost in a day, in USD (0: no cap). What is not such a number is refused, and said.
+  Future<void> leadSpendCap(Object cap) => _call('PUT', 'lead/model', body: {'spendCap': cap});
+
   /// Takes back what 领航 settled (stops the turn it started or let go on).
   Future<void> leadUndo(String didId) => _call('POST', 'lead/undo/$didId');
 
