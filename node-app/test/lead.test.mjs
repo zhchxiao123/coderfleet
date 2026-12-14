@@ -8,7 +8,6 @@ import { test } from 'node:test';
 import { answerOnly, chooseAccount, dangerous, mergeBlockers, mustAsk, pickAccount, raisedLimits, refused, REPLY_BOUNDARY, turnFiles, workMode } from '../dist/lead.js';
 import { asChecked, checkOnly } from '../dist/lead-commands.js';
 import { openaiApi, run } from '../dist/lead-engine.js';
-import { LeadRuns } from '../dist/lead-runs.js';
 import { deviceAllowed } from '../dist/server.js';
 import { environment, lastTurn, systemModel, until } from './helpers.mjs';
 import { fakeClaude, jobCodex } from './fakes.mjs';
@@ -1588,7 +1587,8 @@ test('what 领航 writes to the user shows as it comes, and what it is looking a
     const looking = await until(() => env.get('lead'), value => value.body.step, 'the look');
     assert.equal(looking.body.step, '正在运行命令');
     const [started] = looking.body.items.find(item => item.type === 'user').progress;
-    assert.deepEqual(started, { id: started.id, title: '运行命令', status: 'running' });
+    // What the step names of its call: the conversation and the program, never the command as written.
+    assert.deepEqual(started, { id: started.id, title: '运行命令', status: 'running', target: '「hello」 · sleep' });
     assert.equal(looking.body.working, '你的话');
     const writing = await until(() => env.get('lead'), value => value.body.draft, 'the first words');
     assert.ok(answer.startsWith(writing.body.draft) && writing.body.draft.length < answer.length, writing.body.draft);
@@ -1620,20 +1620,13 @@ test('停止 ends the run going on for good, and what was queued comes next', { 
     assert.equal(note.text, '你让我停下了，这一轮到此为止');
     const [said] = await until(() => items('lead'), value => value.length === 1, 'the queued answer');
     assert.equal(said.text, '第二句收到了。');
-    // Each run is kept: the stopped one as not done, the user's words it was for named by their thread line.
+    // Each answer names the user's words it was for by their thread line.
     const [first, second] = await items('user');
     assert.equal(note.requestId, first.id);
     assert.ok(note.partial.startsWith(writing.body.draft));
     assert.equal(said.requestId, second.id);
     assert.equal(writing.body.chatTurn.id, first.id);
     assert.equal(writing.body.chatTurn.phase, 'reply');
-    const stopped = (await env.get('lead/runs/' + note.run)).body;
-    assert.deepEqual([stopped.outcome, stopped.error, stopped.trigger.type, stopped.trigger.item, stopped.trigger.text, stopped.items], ['error', '你让它停下了', 'user', first.id, '第一句', [note.id]]);
-    await until(async () => (await env.get('lead/runs/' + said.run)).status, value => value === 200, 'the second run kept');
-    const answered = (await env.get('lead/runs/' + said.run)).body;
-    assert.deepEqual([answered.outcome, answered.trigger.item, answered.items], ['none', second.id, [said.id]]);
-    // Its last words are the thread's line: kept as the final step.
-    assert.deepEqual(answered.steps, [{ kind: 'text', at: answered.steps[0].at, text: '第二句收到了。', final: true }]);
     const after = (await env.get('lead')).body;
     assert.deepEqual([after.run, after.working, after.draft], [null, null, '']);
     // Not carried on: the stopped run asked the model once, and its words never became an answer.
@@ -1708,7 +1701,7 @@ test('switching 领航 off drops what conversations wait with, not what the user
   } finally { await close(); }
 });
 
-test('a command off the allowlist never reaches the container: the model is told why, and the run keeps it as not run', { timeout: 120_000 }, async () => {
+test('a command off the allowlist never reaches the container: the model is told why, and its step shows as not done', { timeout: 120_000 }, async () => {
   const { env, talk, items, close } = await setup((prompt, results) => {
     if (!results) return [['run_command', { command: 'touch made-by-lead' }]];
     if (results.length === 1 && /不能跑/.test(results[0])) return [['run_command', { command: 'cat readme-lead.txt | grep -c line' }]];
@@ -1722,11 +1715,7 @@ test('a command off the allowlist never reaches the container: the model is told
     // Not run: nothing was made in the project, and the evidence has only the command that ran.
     assert.equal(existsSync(join(env.project, 'made-by-lead')), false);
     assert.deepEqual(did.evidence, [{ command: 'cat readme-lead.txt | grep -c line', output: '2' }]);
-    const steps = (await env.get('lead/runs/' + did.run)).body.steps.filter(step => step.name === 'run_command');
-    assert.equal(steps[0].blocked, 'touch 不在查证命令的白名单里');
-    assert.match(steps[0].output, /不能跑.*只放行查证的命令/);
-    assert.equal(steps[1].blocked, undefined);
-    assert.equal(steps[1].output, '2');
+    assert.deepEqual(did.steps.map(step => [step.title, step.target, step.status]), [['运行命令', 'touch', 'failed'], ['运行命令', 'cat', 'completed'], ['处理授权', undefined, 'completed']]);
   } finally { await close(); }
 });
 
@@ -1750,21 +1739,23 @@ test('停止 while 领航 is looking into a project: the look is its last step',
 
 // The model writes slowly and then acts in the same message: stopped while it writes, the action must never happen.
 const slowly = '我先把它要做的事想清楚，再决定要不要替你答应。'.repeat(6);
-// Stops the run 领航 is on for an event whose key starts with `prefix`, once the model has been asked about it (`about`); returns that run's key.
+// Stops the run 领航 is on for an event whose key starts with `prefix` (as the page lists it in `going`), once the model has been asked about it (`about`); returns that run's key.
 const stopEvent = async (env, llm, prefix, about) => {
-  const view = await until(() => env.get('lead'), value => value.body.run?.startsWith(prefix) && llm.requests.some(request => about.test(event(request.prompt))), 'the run for ' + prefix);
-  assert.deepEqual((await env.post('lead/stop', { run: view.body.run })).body, { stopped: true });
-  return view.body.run;
+  const going = body => body.going.find(item => item.run.startsWith(prefix));
+  const view = await until(() => env.get('lead'), value => going(value.body) && llm.requests.some(request => about.test(event(request.prompt))), 'the run for ' + prefix);
+  // An event's run is not the one on the user's words: the box's 停止 does not name it.
+  assert.equal(view.body.run, null);
+  const { run } = going(view.body);
+  assert.deepEqual((await env.post('lead/stop', { run })).body, { stopped: true });
+  return run;
 };
-// What a stopped event run leaves: the card for the user, its run kept as stopped, nothing done, no note, and nothing more asked of the model.
+// What a stopped event run leaves: the card for the user, nothing done, no note, and nothing more asked of the model.
 const stoppedCard = async (env, llm, items, conversation, run) => {
   const card = await until(async () => (await items('ask')).find(item => item.conversationId === conversation), value => value, 'the card for ' + conversation);
   assert.equal(card.key, run);
   assert.equal(card.why, '你让我停下了，这件你来');
   assert.equal(card.lean, '');
   assert.equal(card.resolved, null);
-  const kept = await until(() => env.get('lead/runs/' + card.run), value => value.status === 200, 'the stopped run kept');
-  assert.deepEqual([kept.body.outcome, kept.body.error], ['error', '你让它停下了']);
   assert.equal(llm.requests.filter(request => request.results).length, 0);
   assert.deepEqual(await items('did'), []);
   assert.deepEqual(await items('note'), []);
@@ -1989,103 +1980,51 @@ test('领航 accepts a job once an independent review passed, after a look in it
   } finally { await env.close(); await llm.close(); }
 });
 
-test('each run of the model is kept step by step, and the thread lines it wrote point to it', { timeout: 120_000 }, async () => {
+test('what an event\'s run did shows step by step with the line it wrote, on the page and after a restart; nothing of a call\'s input or output is in it', { timeout: 120_000 }, async () => {
   const { env, talk, items, close } = await setup((prompt, results) => {
     if (!results) return { text: '先看看它的测试脚本。', calls: [['run_command', { command: 'head -c 3000 /dev/zero | tr "\\0" x' }]] };
-    if (/^x+$/.test(results[0])) return { text: '输出很长，没问题。再试一条推送。', calls: [['run_command', { command: 'git push origin main' }]] };
+    if (/^x+$/.test(results[0])) return { text: '输出很长，没问题。再试一条推送。', calls: [['run_command', { command: 'git push origin PRIVATE_BRANCH' }]] };
     return [['approve', { rule: 'r1', reason: '只是列目录' }]];
   });
   try {
-    // A line from before runs were kept: no `run`, and it stays as it was.
-    mkdirSync(join(env.root, 'state', 'lead'), { recursive: true });
-    appendFileSync(join(env.root, 'state', 'lead', 'thread.jsonl'), JSON.stringify({ id: 'old1', at: '2026-01-01T00:00:00.000Z', type: 'note', text: '以前的记录' }) + '\n');
+    // A line from before runs were named, and run records an older version kept: the line stays as it was, the records are left alone.
+    const directory = join(env.root, 'state', 'lead');
+    mkdirSync(join(directory, 'runs'), { recursive: true });
+    writeFileSync(join(directory, 'runs', '2026-01-01.jsonl'), '{"id":"old"}\n');
+    appendFileSync(join(directory, 'thread.jsonl'), JSON.stringify({ id: 'old1', at: '2026-01-01T00:00:00.000Z', type: 'note', text: '以前的记录' }) + '\n');
     await env.restart();
     await env.put('lead/settings', { enabled: true });
-    const conversation = await talk('tool');
+    await talk('tool');
     const [did] = await until(() => items('did'), value => value.length === 1, 'approved');
     assert.match(did.run, /^[a-f0-9]{12}$/);
     const [old] = await items('note');
-    assert.equal(old.run, undefined);
+    assert.deepEqual([old.run, old.steps], [undefined, undefined]);
 
-    const found = (await env.get('lead/runs/' + did.run)).body;
-    assert.equal(found.id, did.run);
-    assert.equal(found.outcome, 'acted');
-    assert.deepEqual(found.items, [did.id]);
-    assert.equal(found.trigger.type, 'permission');
-    assert.equal(found.trigger.conversationId, conversation);
-    assert.match(found.trigger.key, /^p:/);
-    assert.match(found.trigger.text, /Bash：ls/);
-    assert.ok(found.startedAt <= found.endedAt && found.ms >= 0);
-    // In order: the words before each call, each call; the last call ends the run.
-    assert.deepEqual(found.steps.map(step => step.kind === 'text' ? 'text:' + step.text : 'tool:' + step.name), [
-      'text:先看看它的测试脚本。', 'tool:run_command', 'text:输出很长，没问题。再试一条推送。', 'tool:run_command', 'tool:approve']);
-    const [, long, , blocked, approve] = found.steps;
-    assert.equal(long.size, 3000);
-    assert.equal(long.output, 'x'.repeat(2000) + '…');
-    assert.equal(long.blocked, undefined);
-    assert.ok(long.ms >= 0 && long.at >= 0);
-    assert.equal(blocked.blocked, '要推送');
-    assert.match(blocked.output, /不能跑/);
-    assert.deepEqual(approve.input, { rule: 'r1', reason: '只是列目录' });
-    assert.equal(approve.output, '做了');
-    assert.ok(found.steps.every((step, index) => !index || step.at >= found.steps[index - 1].at));
-    // What was said in the thread stays as it was: the evidence, without the command that was kept from running.
+    // In order: each call, with the words the model wrote before it; what it was on is named, never written out.
+    const steps = did.steps;
+    assert.deepEqual(steps.map(({ id, ...step }) => step), [
+      { title: '运行命令', status: 'completed', target: 'head', summary: '先看看它的测试脚本。' },
+      { title: '运行命令', status: 'failed', target: 'git push', summary: '输出很长，没问题。再试一条推送。' },
+      { title: '处理授权', status: 'completed' }]);
+    assert.equal(new Set(steps.map(step => step.id)).size, 3);
+    assert.doesNotMatch(JSON.stringify(steps), /PRIVATE_|xxxx|\/dev\/zero/);
+    // What was said in the thread stays as it was: the evidence (the line's own 依据), without the command that was kept from running.
     assert.equal(did.evidence.length, 1);
 
-    // The turn the approval let finish is read too: a run of its own, behind the `seen` line.
+    // The turn the approval let finish is read too: a run of its own, with its own steps behind the `seen` line.
     const [seen] = await until(() => items('seen'), value => value.length === 1, 'seen');
-    await until(async () => (await env.get('lead/runs/' + seen.run)).status, value => value === 200, 'seen run kept');
-    const second = (await env.get('lead/runs/' + seen.run)).body;
-    assert.equal(second.outcome, 'seen');
-    assert.equal(second.trigger.type, 'finished');
-    assert.deepEqual(second.items, [seen.id]);
+    assert.notEqual(seen.run, did.run);
+    assert.deepEqual(seen.steps.map(step => [step.title, step.status]), [['确认无事', 'completed']]);
+    await until(() => env.get('lead'), value => value.body.working === null, 'idle');
 
-    // On disk: one line a run, in the day's file, as private as the thread.
-    const directory = join(env.root, 'state', 'lead', 'runs');
-    const [file] = readdirSync(directory);
-    assert.match(file, /^\d{4}-\d{2}-\d{2}\.jsonl$/);
-    const lines = readFileSync(join(directory, file), 'utf8').trim().split('\n').map(line => JSON.parse(line));
-    assert.deepEqual(lines.map(line => line.id), [did.run, seen.run]);
-    if (process.platform !== 'win32') assert.equal(statSync(join(directory, file)).mode & 0o777, 0o600);
-
-    const list = (await env.get('lead/runs')).body;
-    assert.deepEqual(list.runs.map(item => item.id), [seen.run, did.run]);
-    assert.equal(list.runs[1].steps, 5);
-    assert.equal(list.more, false);
-    assert.deepEqual((await env.get('lead/runs?before=' + encodeURIComponent(second.startedAt))).body.runs.map(item => item.id), [did.run]);
-    assert.equal((await env.get('lead/runs/0123456789ab')).status, 404);
+    // The steps are part of the thread file; no run is written anywhere else, and no route answers for one.
+    assert.deepEqual(readdirSync(join(directory, 'runs')), ['2026-01-01.jsonl']);
+    assert.equal((await env.get('lead/runs/' + did.run)).status, 404);
+    await env.restart();
+    const [again] = await items('did');
+    assert.deepEqual(again.steps, steps);
+    assert.deepEqual(readFileSync(join(directory, 'runs', '2026-01-01.jsonl'), 'utf8'), '{"id":"old"}\n');
   } finally { await close(); }
-});
-
-test('kept runs: days past keeping are deleted, then the oldest while all of them are too big; other files stay', () => {
-  const directory = mkdtempSync(join(tmpdir(), 'lead-runs-'));
-  try {
-    const now = new Date('2026-11-27T12:00:00.000Z');
-    const day = ago => new Date(now.getTime() - ago * 86_400_000).toISOString().slice(0, 10);
-    const write = (name, size = 10) => writeFileSync(join(directory, name), 'x'.repeat(size));
-    for (const ago of [0, 1, 29, 30, 31, 45]) write(day(ago) + '.jsonl');
-    write('notes.txt'); write('old.jsonl');
-    new LeadRuns(directory).prune(now);
-    assert.deepEqual(readdirSync(directory).sort(), [day(30), day(29), day(1), day(0)].map(name => name + '.jsonl').concat(['notes.txt', 'old.jsonl']).sort());
-
-    // Too big: the oldest days go, never the newest one.
-    const small = new LeadRuns(directory, { days: 30, size: 25 });
-    small.prune(now);
-    assert.deepEqual(readdirSync(directory).filter(name => name.endsWith('.jsonl') && name !== 'old.jsonl').sort(), [day(1), day(0)].map(name => name + '.jsonl'));
-    write(day(0) + '.jsonl', 100);
-    small.prune(now);
-    assert.deepEqual(readdirSync(directory).filter(name => /^\d/.test(name)), [day(0) + '.jsonl']);
-
-    // Read back by id, newest first; a line cut off by a crash is skipped.
-    rmSync(join(directory, day(0) + '.jsonl'));
-    const runs = new LeadRuns(directory);
-    const record = (id, startedAt) => ({ id, startedAt, endedAt: startedAt, ms: 1, trigger: { type: 'user', key: 'u:x', text: 'x' }, outcome: 'none', items: [], steps: [{ kind: 'text', at: 0, text: 'hi' }] });
-    runs.add(record('a', new Date().toISOString()));
-    appendFileSync(join(directory, new Date().toISOString().slice(0, 10) + '.jsonl'), '{"id":"cut');
-    assert.equal(runs.get('a').steps[0].text, 'hi');
-    assert.equal(runs.get('missing'), undefined);
-    assert.deepEqual(runs.list().runs.map(item => [item.id, item.steps]), [['a', 1]]);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
 test('我去看 on something a conversation left for the user: it waits until the user says 我知道了 there, or the conversation moves on', { timeout: 120_000 }, async () => {
