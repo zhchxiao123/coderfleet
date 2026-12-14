@@ -177,7 +177,8 @@ export class LeadBoard {
     const data = structuredClone(this.data);
     const t = data.tasks.find(t => t.id === key);
     if (!t || t.state !== 'active') throw new BoardError('任务状态已变');
-    t.budget = Math.min(TASK_BUDGET_MAX, Math.max(t.budget ?? TASK_BUDGET, t.rounds ?? 0) + TASK_BUDGET);
+    // (Past what may be typed on the task too: a yes always gives rounds to go on with.)
+    t.budget = Math.max(t.budget ?? TASK_BUDGET, t.rounds ?? 0) + TASK_BUDGET;
     log(t, '你同意再推进 ' + TASK_BUDGET + ' 轮');
     this.write(data);
   }

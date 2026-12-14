@@ -2,9 +2,9 @@
 // in the user's time zone, and to the task it was for. Kept in lead/spend.json, the latest `SPEND_DAYS` days of it; one
 // synchronous read-modify-write per run, so runs that end at the same moment (lead.ts runs them in lanes) each leave theirs.
 // The daily cap (`spendCap` in lead/state.json) is read against a day's total here; lead.ts decides what waits when it is reached.
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import { atomicJSON, record } from './state.js';
+import { atomicJSON, message, record } from './state.js';
 import { zonedParts } from './timezone.js';
 import type { Usage } from './lead-engine.js';
 
@@ -74,7 +74,16 @@ export class LeadSpend {
 
   private read(): Data {
     let raw: Record<string, unknown> = {};
-    try { raw = record(JSON.parse(readFileSync(this.file, 'utf8'))); } catch { /* nothing spent yet, or a file cut off by a crash: counted from here */ }
+    let text = '';
+    try { text = readFileSync(this.file, 'utf8'); } catch { /* nothing spent yet */ }
+    if (text) {
+      try { raw = record(JSON.parse(text)); }
+      catch (error) {
+        // Not what this wrote (edited by hand, a disk fault): counted from nothing, and the file is kept aside, never written over.
+        console.error('Lead spend file unreadable, kept as spend.json.unreadable:', message(error));
+        try { renameSync(this.file, this.file + '.unreadable'); } catch { /* it stays where it is */ }
+      }
+    }
     const days = Object.create(null) as Data['days'];
     for (const [day, value] of Object.entries(record(raw.days))) if (DAY.test(day)) days[day] = { ...tally(value), ...(record(value).told === true ? { told: true as const } : {}) };
     const tasks = Object.create(null) as Data['tasks'];
@@ -115,7 +124,9 @@ export class LeadSpend {
   /** What the day `at` falls on has added up to so far. */
   public day(at = new Date()): Tally & { day: string } {
     const day = this.today(at);
-    return { ...empty(), ...(this.data ??= this.read()).days[day], day };
+    const found: Day = (this.data ??= this.read()).days[day] ?? empty();
+    const { told: _told, ...sum } = found;
+    return { ...sum, day };
   }
 
   /** What a task's runs have added up to; none ran (or its record is too old to be kept): undefined. */

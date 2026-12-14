@@ -1884,7 +1884,8 @@ test('a tool\'s images reach a model the catalog says takes images; any other mo
     llm: { name: 'm', problem: '', provider: 'anthropic', apiKey: 'sk-test', model, proxy: '', baseUrl: 'http://127.0.0.1:' + llm.port }, directory, system: '你只做决定', prompt: '看一下', limitMs: 30_000, toolImages: true,
     tools: [{ name: 'peek', description: 'look', parameters: { type: 'object', properties: { what: { type: 'string' } }, required: ['what'] } }],
     call: async () => ({ output: '一张图', images: [{ data: PNG, mimeType: 'image/png' }] }),
-  });
+  // (What the run used is lead-spend.test.mjs's to check.)
+  }).then(({ text, ended }) => ({ text, ended }));
   // A tool's answer as sent: blocks, or just its text.
   const result = () => [llm.requests.at(-1).body.messages.at(-1).content.find(block => block.type === 'tool_result').content].flat();
   try {
@@ -1935,7 +1936,7 @@ test('the model is reached through the model proxy, an OpenAI-style one too, and
     llm: { name: 'm', problem: '', apiKey: 'sk-$HOME-!literal', model: 'm', proxy: '', ...config }, directory, system: '你只做决定', prompt: '看一下', limitMs: 30_000,
     tools: [{ name: 'peek', description: 'look', parameters: { type: 'object', properties: { what: { type: 'string' } }, required: ['what'] } }],
     call: async call => ({ output: 'saw ' + call.input.what }),
-  });
+  }).then(({ text, ended }) => ({ text, ended }));
   const environmentBefore = JSON.stringify(process.env);
   try {
     const result = await ask({ provider: 'anthropic', baseUrl: 'http://127.0.0.1:' + llm.port, proxy: 'http://127.0.0.1:' + proxy.address().port });

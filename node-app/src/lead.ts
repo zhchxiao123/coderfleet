@@ -8,6 +8,11 @@
 // lines and the event. Events are handled one at a time. What the thread says was done is
 // written by this code after the action succeeded, never by the model.
 //
+// Its model is paid by use, so two things hold it back. Every run's cost is added to the user's day (lead-spend.ts): once the
+// day has reached their cap, only their own words are answered; what conversations stop on waits for the next day or a higher
+// cap (`mayAdvance`, `pump`). And a task is advanced by itself for as many rounds as its budget has (lead-progress.ts
+// TASK_BUDGET, `round`); used up, what stops there waits and one card asks the user whether it goes on (`askBudget`).
+//
 // Before anything reaches a conversation an intent is written; after a restart, one whose end was not written is handed to
 // the user as a recheck card and its conversation paused, never judged or done again (`carry`, `handOver`, `paused`).
 //
@@ -16,6 +21,7 @@
 // lead/SOUL.md       owner-editable operating principles
 // lead/state.json    switch, rules, memories (lead-memory.ts), conversations the user keeps, handled events, the user's words not yet answered
 // lead/runs/         each run of the model, step by step (lead-runs.ts); what a run wrote to the thread names it in `run`
+// lead/spend.json    what its runs cost, by the user's day and by task (lead-spend.ts); the daily cap itself is `spendCap` in state.json
 // lead/uploads/      files the user gave it (`/lead/uploads/<16 hex>-<name>`); a conversation they are handed to gets copies
 //
 // A conversation's own files (what the user attached there, what its AI sent with CF_SEND) stay in its project: 领航 reads
@@ -1697,8 +1703,8 @@ export class Lead {
     const today = this.spend.day();
     const key = llm.provider + ' ' + llm.model;
     const known = configured(llm) ? this.pricing.get(key) : undefined;
-    if (configured(llm) && known === undefined && !this.pricingAsked.has(key)) {
-      // (Asked once per model; the page is drawn again when the answer is there.)
+    if (configured(llm) && known === undefined && !this.pricingAsked.has(key) && (state.enabled || state.spendCap > 0)) {
+      // (Asked once per model, and only where it is used: the page is drawn again when the answer is there.)
       this.pricingAsked.add(key);
       void priced(llm, join(this.directory, 'engine')).then(found => { if (!this.pricing.has(key)) this.pricing.set(key, found); this.changedChat(); },
         error => { this.pricingAsked.delete(key); console.error('Lead model price not looked up:', message(error)); });
@@ -1709,8 +1715,9 @@ export class Lead {
     const said = !today.runs ? '今天还没有花费'
       : today.unpriced >= today.runs ? '今天用了 ' + tokenText(tokens(today)) + ' token' + runs + '，金额未知'
       : '今天花了 ' + usdText(today.usd) + runs + (today.unpriced ? '，另有 ' + today.unpriced + ' 次金额未知' : '');
-    const note = known === false ? '现在这个模型查不到价格，花了多少算不出来，上限管不到它'
-      : capped ? '今天到上限了：只回你的话，别的明天接着办，调高上限马上接着办' : '';
+    // (Short: the desktop says it on one line of a menu.)
+    const note = known === false ? '这个模型查不到价格，金额算不出，上限管不到它'
+      : capped ? '今天到上限了，只回你的话' : '';
     return { day: today.day, usd: today.usd, runs: today.runs, tokens: tokens(today), unpriced: today.unpriced, cap, capped, priced: known ?? null, said, note };
   }
 
@@ -1740,7 +1747,7 @@ export class Lead {
 
   /**
    * A task has used up its budget and something there waits to be advanced: the user is asked, on one card, whether it goes
-   * on. Not again while that card is open. Until they say so nothing more is advanced there by itself (`startable`).
+   * on. Not again while that card is open. Until they say so nothing more is advanced there by itself (`pump`).
    */
   private askBudget(taskId: string): void {
     const task = this.board.task(taskId);
@@ -2750,8 +2757,8 @@ export class Lead {
     for (let index = 0; index < this.queue.length;) {
       const event = this.queue[index] as Event;
       const lane = this.laneOf(event);
-      const spent = event.type !== 'user' && !capped ? this.taskOf(event) : '';
-      if (spent && this.board.spent(spent)) { this.askBudget(spent); index += 1; continue; }
+      const task = event.type !== 'user' && !capped ? this.taskOf(event) : '';
+      if (task && this.board.spent(task)) { this.askBudget(task); index += 1; continue; }
       if ((capped && event.type !== 'user') || !this.startable(event)) { index += 1; continue; }
       this.queue.splice(index, 1);
       const run: Run = { event, lane, halt: new AbortController(), draft: '', step: '', draftInProgress: false, took: [] };
@@ -3102,7 +3109,8 @@ export class Lead {
       ].join('\n'), [tool('accept_job', '让原对话把挡着的事处理完，再合并一次。', reason)], evidence, async call => {
         if (call.name !== 'accept_job') return false;
         if (!allowedMerge() || suspended() || !this.following(conversation.id)) throw new RuleRequired('任务跟进状态已变，请你确认');
-        if (!this.round(this.board.linked(conversation.id)?.id ?? '', '让它把挡着的事处理完再合一次')) throw new RuleRequired(NO_ROUND);
+        const task = this.board.linked(conversation.id);
+        if (task && !this.round(task.id, '让它把挡着的事处理完再合一次')) throw new RuleRequired(NO_ROUND);
         await this.carry(event.key, 'accept', { conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, turnId: last.id, said: job.title }, async key => {
           const turnId = await this.host.accept(conversation.id,true);
           this.did(conversation, { action: 'accept', turnId, asked: what + '收下了但没合进去：' + clip(job.mergeError ?? '', 300), said: ACCEPT, reason: text(call.input.reason), evidence, undo: 'stop', intent: key });

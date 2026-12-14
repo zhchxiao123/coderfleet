@@ -186,9 +186,11 @@ test('the latest days are kept, older ones and the tasks last run on them go; th
   assert.equal(spend.task('old'), undefined);
   assert.equal(spend.task('new').runs, 1);
   assert.deepEqual([spend.tell(day(70)), spend.tell(day(70)), new LeadSpend(directory, () => 'UTC').tell(day(70)), spend.tell(day(71))], [true, false, false, true]);
-  // A file a crash cut off, or one that is not what it should be, is counted from nothing, never thrown on.
+  // A file that is not what was written here is counted from nothing, never thrown on.
   writeFileSync(join(directory, 'spend.json'), '{"days":{"2026-03-01":{"usd":"x","runs":-1},"nonsense":{}},"tasks":[');
   assert.equal(new LeadSpend(directory, () => 'UTC').day(day(70)).usd, 0);
+  // (What could not be read is kept aside, not written over.)
+  assert.equal(readFileSync(join(directory, 'spend.json.unreadable'), 'utf8').endsWith('"tasks":['), true);
   writeFileSync(join(directory, 'spend.json'), '{"days":{"2026-03-12":{"usd":"x","runs":-1,"input":7},"nonsense":{"usd":1}},"tasks":{"t":{"usd":1}}}');
   const read = new LeadSpend(directory, () => 'UTC');
   assert.deepEqual([read.day(day(70)).usd, read.day(day(70)).runs, read.day(day(70)).input, read.task('t')], [0, 0, 7, undefined]);

@@ -1421,10 +1421,10 @@ void main() {
     expect(backend.requests.where((request) => request['path'] == 'lead/model').single['body'], {'spendCap': 5});
     expect(find.descendant(of: find.byKey(const ValueKey('spendCap')), matching: find.text(r'$5')), findsOneWidget);
     // What the backend says about the cap just now is said with the day's line.
-    (backend.lead!['spend'] as Map)..['said'] = r'今天花了 $5.02（40 次）'..['note'] = '今天到上限了：只回你的话，别的明天接着办，调高上限马上接着办';
+    (backend.lead!['spend'] as Map)..['said'] = r'今天花了 $5.02（40 次）'..['note'] = '今天到上限了，只回你的话';
     backend.changed();
     await settle(tester);
-    expect(find.text(r'今天花了 $5.02（40 次）；今天到上限了：只回你的话，别的明天接着办，调高上限马上接着办'), findsOneWidget);
+    expect(find.text(r'今天花了 $5.02（40 次）；今天到上限了，只回你的话'), findsOneWidget);
     // Not a number: the backend refuses it and says why; the cap stays.
     await setCap('很多');
     expect(find.textContaining('每天的花费上限填 0 到 10000'), findsOneWidget);

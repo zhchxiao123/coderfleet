@@ -2465,8 +2465,8 @@ test('每天的花费上限 is a line of the model menu: the cap, under it what 
   assert.equal(CF.lead.spendItem({}), null, 'a backend from before it');
   const none = CF.lead.spendItem({ spend: { cap: 0, said: '今天花了 $0.42（12 次）', note: '' } });
   assert.deepEqual([none.label, none.hint], ['每天的花费上限 · 不限', '今天花了 $0.42（12 次）']);
-  const capped = CF.lead.spendItem({ spend: { cap: 2.5, said: '今天花了 $2.51（40 次）', note: '今天到上限了：只回你的话，别的明天接着办，调高上限马上接着办' } });
-  assert.deepEqual([capped.label, capped.hint], ['每天的花费上限 · $2.5', '今天花了 $2.51（40 次）；今天到上限了：只回你的话，别的明天接着办，调高上限马上接着办']);
+  const capped = CF.lead.spendItem({ spend: { cap: 2.5, said: '今天花了 $2.51（40 次）', note: '今天到上限了，只回你的话' } });
+  assert.deepEqual([capped.label, capped.hint], ['每天的花费上限 · $2.5', '今天花了 $2.51（40 次）；今天到上限了，只回你的话']);
   // The sheet: today's line, the cap as it is, and 保存 sends the number (empty: no cap).
   let foot = [];
   const made = CF.sheet;
