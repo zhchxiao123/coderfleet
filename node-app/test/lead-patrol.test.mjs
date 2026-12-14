@@ -243,6 +243,46 @@ test('a task whose conversations all stopped with nothing pending is found; when
   } finally { await r.close(); }
 });
 
+test('a turn 领航 read and found nothing in is not the patrol\'s to find again', { timeout: 60_000 }, async () => {
+  const time = clock();
+  const r = await rig({ delegated: true, clock: time.read });
+  try {
+    r.seed(null, on);
+    const lead = r.lead();
+    const c = r.w.conv('整理文档');
+    r.w.turn(c, { status: 'done', answer: '整理好了', prompt: '整理', createdAt: iso(time.now - 12 * MIN), finishedAt: iso(time.now - 11 * MIN) });
+    r.w.script = ({ event }) => /这一轮结束了/.test(event) ? [['nothing', {}]] : '不该问到';
+    await look(lead);
+    assert.equal(r.llm.requests.length, 1);
+    assert.equal(lead.view().items.filter(item => item.type === 'seen').length, 1);
+    time.forward(PATROL_EVERY_MS);
+    await look(lead);
+    assert.equal(r.llm.requests.length, 1);
+  } finally { await r.close(); }
+});
+
+test('an alarm whose run is stopped before it looked (领航 switched off) waits again', { timeout: 60_000 }, async () => {
+  const time = clock();
+  const r = await rig({ clock: time.read });
+  let release = () => {};
+  try {
+    r.seed(null, on);
+    const lead = r.lead();
+    r.w.script = ({ prompt, said, results }) => /闹钟到了/.test(prompt) ? new Promise(resolve => { release = () => resolve('看过了，没事。'); })
+      : results ? '好' : said ? [['wake_me', { minutes: 5, note: '看部署' }]] : '没事';
+    lead.say('5 分钟后看部署');
+    await idle(lead);
+    time.forward(6 * MIN);
+    lead.scan();
+    await until(() => r.llm.requests.filter(request => /闹钟到了/.test(request.prompt)).length, count => count === 1, 'the alarm\'s run asked the model');
+    assert.deepEqual(r.state().alarms, [], 'off the list while its run goes on');
+    lead.setEnabled(false);
+    await idle(lead);
+    assert.deepEqual(r.state().alarms.map(item => item.note), ['看部署']);
+    assert.deepEqual(unasked(lead, 'alarm'), []);
+  } finally { release(); await r.close(); }
+});
+
 test('wake_me: an alarm survives a restart and comes back in the same kept conversation with its note, for one run that opens no work', { timeout: 60_000 }, async () => {
   const time = clock();
   const r = await rig({ clock: time.read });

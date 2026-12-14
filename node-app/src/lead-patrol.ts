@@ -52,7 +52,7 @@ export interface PatrolTask {
   readonly id: string; readonly title: string;
   /** 领航 is on something of it already, or something of it waits its turn. */
   readonly busy: boolean;
-  /** How its conversations stand now has been checked (an assessment for their latest turns), or it waits for the user to accept. */
+  /** How its conversations stand now has been checked (an assessment for their latest turns, or 领航 read each of them), or it waits for the user to accept. */
   readonly assessed: boolean;
   readonly workers: readonly PatrolWorker[];
 }

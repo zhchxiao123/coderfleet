@@ -14,7 +14,8 @@
 // In the backend's state directory:
 // lead/thread.jsonl  the thread, one item a line, only appended to
 // lead/SOUL.md       owner-editable operating principles
-// lead/state.json    switch, rules, memories (lead-memory.ts), conversations the user keeps, handled events, the user's words not yet answered
+// lead/state.json    switch, rules, memories (lead-memory.ts), conversations the user keeps, handled events, the user's words not yet answered,
+//                    and what it does unasked (lead-patrol.ts): 巡查 on or off and what it told, its alarms, 简报时间 and the last brief
 // lead/runs/         each run of the model, step by step (lead-runs.ts); what a run wrote to the thread names it in `run`
 // lead/uploads/      files the user gave it (`/lead/uploads/<16 hex>-<name>`); a conversation they are handed to gets copies
 //
@@ -959,6 +960,8 @@ const bare = (words: string): string => words.trim().replace(/[。！!\s]+$/u, '
 const instruction = (words: string): boolean => KEEP_WORDS.test(words) || RULE_WORDS.test(words) || APPROVE_WORDS.test(bare(words)) || bare(words) === ACCEPT || DELEGATE_WORDS.test(words);
 /** Before words the user said while a run on their earlier words was going on, as that run's model reads them. */
 const ALSO = '## 用户又说了一句（你还在办上一句的时候说的；两句都要办到，后说的和先说的不一致时以后说的为准）\n';
+/** How often it is asked whether the brief is due. */
+const BRIEF_LOOK_MS = 15_000;
 /** What a run nobody asked for is called where the page says what 领航 is on. */
 const UNASKED: Readonly<Record<Proactive, string>> = { patrol: '巡查', alarm: '闹钟', brief: '简报' };
 /** How many events are handled at the same time (the user's words are apart from these: they never wait for an event). */
@@ -2642,14 +2645,16 @@ export class Lead {
       // A finished turn is taken up as soon as it ends, whoever sent it (a turn still running has no `finishedAt` yet); once per turn (`seen`).
       else if (!conversation.job || conversation.job === 'accepted' || conversation.job === 'discarded') add({ key: 't:' + last.id, type: 'finished', conversationId: conversation.id, turnId: last.id }, conversation.id);
     }
-    this.comeBy(state, seen);
+    // (What it does unasked never keeps what waits from being taken up.)
+    try { this.comeBy(state, seen); } catch (error) { console.error('Lead patrol failed:', message(error)); }
     void this.pump();
   }
 
   // ── Coming by itself: patrol, alarms, the brief (lead-patrol.ts) ──
 
-  /** When the tasks were last looked over, by `clock`. */
+  /** When the tasks were last looked over, and when the brief was last asked about, by `clock`. */
   private patrolAt = -Infinity;
+  private briefLooked = -Infinity;
   /** Events put off (no run was to be had for them): not before when, by `clock`. */
   private readonly deferred = new Map<string, number>();
 
@@ -2672,15 +2677,19 @@ export class Lead {
       if (Date.parse(alarm.at) > now) continue;
       const task = alarm.taskId ? this.board.task(alarm.taskId) : undefined;
       let gone = Boolean(alarm.taskId) && (!task || task.state === 'done');
-      try { this.board.channel(alarm.channel ?? ''); } catch { gone = true; }
+      if (!alarm.taskId) try { this.board.channel(alarm.channel ?? ''); } catch { gone = true; }
       // What it was to come back to is over (its task done, its channel gone): it is dropped, nothing runs.
       if (gone) { this.update(next => { next.alarms = next.alarms.filter(item => item.id !== alarm.id); }); continue; }
       // Its task is paused or put off: it waits, as everything of that task does.
       if (task && (task.paused || task.state !== 'active')) continue;
       push({ key: 'al:' + alarm.id, type: 'alarm', alarm, scope: { ...(task ? { taskId: task.id, channel: task.channel } : alarm.channel ? { channel: alarm.channel } : {}) } });
     }
-    const day = briefDue(state, now, this.zone());
-    if (day) push({ key: 'br:' + day, type: 'brief', day });
+    // (Whether the brief is due is asked a few times a minute, not at every look: it reads the workspace's clock setting.)
+    if (state.briefAt && now - this.briefLooked >= BRIEF_LOOK_MS) {
+      this.briefLooked = now;
+      const day = briefDue(state, now, this.zone());
+      if (day) push({ key: 'br:' + day, type: 'brief', day });
+    }
     if (!state.patrol || now - this.patrolAt < PATROL_EVERY_MS) return;
     this.patrolAt = now;
     const told = new Set(state.patrolled);
@@ -2703,7 +2712,9 @@ export class Lead {
     return this.taskView(listed).tasks.filter(task => task.state === 'active' && !task.paused && (!own || task.id === own)).map(task => ({
       id: task.id, title: task.title,
       busy: !own && (task.arranging || this.going.has(keptName('task', task.id)) || waiting.has(keptName('task', task.id))),
-      assessed: Boolean(task.assessment) || task.ready || task.workers.some(worker => !worker.previous && worker.assessment),
+      // (Checked: an assessment for how it stands, or 领航 has read every conversation's last turn: seen, or acted on.)
+      assessed: Boolean(task.assessment) || task.ready || task.workers.some(worker => !worker.previous && worker.assessment)
+        || task.workers.filter(worker => !worker.previous).every(worker => this.touched.has(worker.turn ?? '')),
       workers: task.workers.flatMap(worker => {
         const conversation = byId.get(worker.id);
         if (worker.previous || !conversation) return [];
@@ -2756,9 +2767,11 @@ export class Lead {
       // Off the list as its run begins: after a crash it is not run a second time.
       this.update(next => { next.alarms = next.alarms.filter(item => item.id !== alarm.id); });
       const when = shortZonedTime(new Date(alarm.at), zone);
-      await this.unasked(event, '## 你给自己定的闹钟到了（不是用户说的话）\n定在 ' + when + '，当时记的是：\n<闹钟>\n' + quoted(alarm.note) + '\n</闹钟>'
+      const done = await this.unasked(event, '## 你给自己定的闹钟到了（不是用户说的话）\n定在 ' + when + '，当时记的是：\n<闹钟>\n' + quoted(alarm.note) + '\n</闹钟>'
         + '\n\n照当时记的去看一眼。你自己能办的就办；要用户知道或要他定的，用一两句话告诉用户。还要再等才看得出结果的，可以再定一次 wake_me（不能一直接着定：最多连着 ' + ALARM_CHAIN + ' 次）。没事就调用 nothing，什么都不用说。',
         '我定的闹钟到了（' + when + '，要看：' + clip(alarm.note, 200) + '），但没能看成（我的模型没答上来），你看一眼。');
+      // Stopped before it had looked (领航 switched off, its task paused): it waits again, as it would have.
+      if (!done) this.update(next => { if (!next.alarms.some(item => item.id === alarm.id)) next.alarms.push(alarm); });
       return;
     }
     if (briefDue(state, now, zone) !== event.day) return;

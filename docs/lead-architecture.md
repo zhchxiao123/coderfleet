@@ -1,6 +1,7 @@
 # 领航（lead）现状架构
 
 > 2026-12-14 起按 [`docs/plans/lead-rebuild.html`](plans/lead-rebuild.html) 重做，第 1、2 步已做：你和领航说的话接在落盘的会话上、思考量、读对话可翻全文；各处各跑各的（你的话不排在对话事件后面，各任务互不排队），任务里的对话一轮结束接在这件任务的会话上，你在它回话途中补的话并进那一轮。等批准、合并这类要授权的事仍是从零开始的单次运行（有意隔开）；逐件判断的旧流程和授权格子后面几步再换。
+> 第 5 步里的「主动」也已做（2026-12-14，`lead-patrol.ts`）：巡查、每日简报、给自己定闹钟；见「结论」里「它会自己找上来」一条。
 > 2026-12-13 更新了任务委托、隔离执行与复审。早期架构图以 597acc3 为基础，最新操作方式见[频道与任务](jobs.md)。
 > 浏览器直接看图：[`lead-architecture.html`](lead-architecture.html)（内嵌 SVG，不联网也能开）。
 
@@ -13,6 +14,11 @@
 - **各处各跑各的（`lead.ts` 的 `going` / `laneOf` / `pump`）。** 一条「道」同时只有一个模型运行，道与道并行：全部（`main`）、每个频道、每件任务各一条，不在任务里的对话每个一条。你的话不等任何对话事件（只等你自己前一句的回答：不管在哪说的，一次回答一句，页面上只有一个「正在回答」，见 `startable`）；对话事件最多 4 件同时处理（`EVENT_RUNS`）；同一件任务的事件按先后一件一件来（一条落盘会话只有一个写入者）。每个运行自己的草稿、步骤、记录、停止开关放在它的 `Run` 里，用 `AsyncLocalStorage` 找到（`current`）；运行之外的代码（界面上点的操作、每秒的扫描）没有「当前运行」，写进线程的行不会被算到正在跑的那一轮头上，只有页面视图会被指给一个运行（你的话那一轮优先）。
 - **任务里的对话一轮结束，接在这件任务的会话上**（`decide()` 里的 `keptFor(keptName('task', …))`）：你在任务里说过的话、上一轮它怎么定的，模型都读得到。等批准、等回答、合并这类要授权的事不进任务会话，仍从零开始：别的对话写的东西不能影响一次授权。
 - **你在它回话途中补的话并进那一轮**（`say()` → `Run.add`，引擎的 `onOpen` / `onTaken`，pi 的 `steer`）：同一处（全部、同一频道、同一任务）正有一轮在办你前一句话时，新说的普通一句话直接交给那一轮的模型，在它下一步之前读到；它正在写最后的回答时说的，会再多跑一圈。线程里那行带 `into`（并进了哪一句的运行），不进 `pending`，两端显示「一起处理」，回答排在两句下面。带附件的、任务页按钮触发的、措辞本身就是指令的（`记住：`、`记成规矩：`、`批准`、`收下并合并`、交给领航这类，`instruction()`：这些只按它自己那句话判断算不算数）、以及前面还有话在排队时说的，仍各自一轮（排队，保持先后）；接着外部工具结果往下办的那一轮不收新话。并进去的话里提到的项目、验证要求、要不要复审，和第一句一起算（`handleUser` 的 `everything()`）。那一轮在模型读到之前就结束了（被停止、出了卡片、出错），没读到的话自动另起一轮，不会丢（之后不再显示「一起处理」）；后端在那一轮中途重启，重启提示里会写「连同后面补的 N 句」。
+- **它会自己找上来（`lead-patrol.ts`，`lead.ts` 的 `comeBy` / `handleUnasked`）。** 都由同一个每秒 `scan()` 带着走（所以领航关着时都不动），时间走可替换的时钟（`new Lead(dir, host, clock)`），没有另起定时器。三样各是所属那条落盘会话里的一件事，和别的事一样排在那条道里，不和同一会话的另一次运行并排跑：
+  - **巡查**（`state.json` 的 `patrol`，默认开）：每 5 分钟由代码看一遍在做、没暂停的任务和交给它跟的对话，不调模型。找的是：一轮显示在跑但 15 分钟没有任何输出（看回合日志 `tasks/<id>.log` 的修改时间，`LeadHost.activity`；沉默每翻一倍再报一次）、一轮失败 10 分钟没人接手也没有卡片、排队的消息 10 分钟没发出去（`LeadHost.queued`）、要往下做但账号额度用满（立刻报，并列出项目里还有额度的账号）、任务的对话全停了 10 分钟且没卡片没核对结论。有发现才往这件任务的会话送一件 `patrol` 事；同一个发现（`Finding.key`，记在 `patrolled`）只报一次，变了才再报。模型这一轮能看（读对话、读任务）、定闹钟、提议任务、按「让它接着做」那一格的授权给本任务的对话回一句（和回合结束后的回话同一套限制），不能开新对话、不能回卡片、不能动定时；最后说的话写给用户（线程里带 `proactive: 'patrol'`，同时记进任务记录），没事就 `nothing`、什么都不说。模型叫不通时，把发现原样告诉用户一次。
+  - **闹钟**（`wake_me` / `list_alarms` / `cancel_alarm`，存在 `alarms`）：你的话那一轮、任务会话里的一轮都能定；最早 1 分钟、最晚 7 天，最多同时 20 个，重启不丢。到点在定它的那条会话里叫醒一次，带着当时写的 note，开始跑就从列表里删掉（崩了不跑第二遍）。它只叫醒领航自己，那一轮和巡查的一轮权限一样，开不了新活；闹钟的一轮最多连着再定 3 次，要反复做的事只能走定时（要你点卡片确认）。领航关着、任务暂停时闹钟等着；任务已完成或频道没了就丢掉。
+  - **每日简报**（`briefAt`，`HH:MM`，工作区时区，默认 09:00，留空不发）：到点由代码收集事实（上次简报以来确认完成的任务、它自己办了几件、等你的卡片和待验收、它提议还没定的、在做的、稍后的、各账号额度），在主线会话里让模型写成一条（`proactive: 'brief'`），可以顺手 `suggest_task`。一天一条（`briefed` 记日期）；只写当天的，所以后端停了几天回来也只补一条；领航在当天时间之后才打开、或刚把时间改到已经过去的点，当天不发；什么事都没有时不调模型也不发。
+  - 这三样说的话，两端都发系统通知：`GET conversations/changes` 的 `leadNotices`（最近一天里最新 5 条），按 id 各通知一次，点开到领航页。巡查开关和简报时间两端都能改（`PUT lead/model {patrol, briefAt}`）。
 - **每件事是一次模型运行**：先过代码里写死的规则（`mustAsk` / `dangerous` / `mergeBlockers` / 每小时 120 次 / 连续代回 3 次），过了才让模型判断；模型要么调用动作工具，要么 `ask_user` 出一张卡片。
 - **它只做决定不干活**：所有动作都走 App 和手机请求用的同一组函数（`LeadHost`，在 `server.ts` 里实现）——批准/回答走 `answerPermission → runner.decide`，回话走 `sendMessage`，收下走 `acceptJob`，开新活走 `workMode`（lead.ts，定带不带独立分支和复审）+ `newConversation + sendMessage({job, answer})`。代码、提交、合并都是原对话自己的 agent 做。
 - **`run_command` 在后端所在那台机器的 Docker 里执行**：`docker exec <该对话账号的项目容器> bash -c 'cd <活的工作目录或 /workspace> && …'`（`server.ts` 的 `exec` → `docker.ts shellText`，120 s 超时）。后端是本机的就在本机 Docker，后端装在远程 SSH 主机上就在那台主机的 Docker；**不在用户自己的机器上跑**，也不经过机器助手（helper）。能跑什么由代码定：先过固定规则，再过查证命令白名单（`lead-commands.ts`），不在名单里的不进容器。
@@ -48,8 +54,9 @@
 |---|---|
 | `node-app/src/lead.ts` `class Lead` | 状态（开关、规矩、manual、handled、dismissed）、线程、事件感知 `scan()`、队列 `pump()`、三种对话事件的处理 `handlePermission / handleFinished / handleJob`、用户的话 `handleUser`、固定规则与限额、卡片回答 `answerAsk`、撤回 `undo`、给界面的 `view()`/`marks()`/`asking()`/`reminders()` |
 | `node-app/src/lead-engine.ts` `run()` | 一次模型运行：pi `createAgentSession`，只注册调用方给的工具，无 AGENTS.md/skills；给了 `session` 就接着那个目录里落盘的会话（用户的话），不给就是内存里的一次性会话（对话事件）；`thinking` 是思考量；流式文字、重试 2 次、上下文压缩；`limitMs` 超时与 `signal`（停止）都用 `session.abort()` |
+| `node-app/src/lead-patrol.ts` | 领航自己找上来的那部分里不碰文件、不调模型的规则：巡查的发现 `findings()`（给事实，出发现和它的 key）、闹钟的边界 `newAlarm()` 和三个工具的定义、简报到没到点 `briefDue()` 和事实怎么写给模型 `briefText()`。事实由 `lead.ts` 收集（`patrolTasks` / `briefFacts`），状态也在那边存 |
 | `node-app/src/lead-runs.ts` `LeadRuns` | 每次运行一行 JSONL（触发、模型文字、工具调用输入/截断输出/耗时/是否被拦、结果），保留 30 天、50 MB |
-| `node-app/src/server.ts`（`new Lead(..., LeadHost)` 和 `lead/*` 路由） | 把领航接到后端其它部分：`LeadHost` 的 13 个函数（llm · conversations · turns · liveTurns · job · changes · answer · send · accept · stop · exec · projects · start）；HTTP 路由；`conversationList` 里对「领航在跟」的对话改写 `attention`（停下的事先给领航，出了卡片才算等用户）；每秒 `lead.scan()` |
+| `node-app/src/server.ts`（`new Lead(..., LeadHost)` 和 `lead/*` 路由） | 把领航接到后端其它部分：`LeadHost` 的 13 个函数（llm · conversations · turns · liveTurns · job · changes · answer · send · accept · stop · exec · projects · start），外加巡查用的三个可选函数（activity 回合日志最后一次变动 · queued 排队的消息 · timeZone 工作区时区）；HTTP 路由；`conversationList` 里对「领航在跟」的对话改写 `attention`（停下的事先给领航，出了卡片才算等用户）；每秒 `lead.scan()` |
 
 ### L3 工具执行层
 
@@ -83,7 +90,7 @@
 | 位置 | 内容 | 写法 |
 |---|---|---|
 | `<stateDirectory>/lead/thread.jsonl`（默认 `.coderfleet-node/`） | 线程：`user/lead/note/did/ask/seen/resolved/undone/amended`（`amended`：用户对领航替他回的话或没接的提议改口），带 `run` | 只追加，0600；启动时整份读回内存索引（`open`、`mine`、`approved`、`sent`、`started`、`touched`） |
-| `<stateDirectory>/lead/state.json` | `enabled`、`since`、`rules`、`manual`、`handled`（最多 5000）、`dismissed`、`pending`（还没答完的用户的话）、`thinking`（思考量）、`kept`（每条落盘会话从哪句话开始）、`limits`（用户在合并卡上调高过的项目合并门槛） | `atomicJSON`，一次同步读-改-写（`update()`） |
+| `<stateDirectory>/lead/state.json` | `enabled`、`since`、`rules`、`manual`、`handled`（最多 5000）、`dismissed`、`pending`（还没答完的用户的话）、`thinking`（思考量）、`kept`（每条落盘会话从哪句话开始）、`patrol`（巡查开关）、`patrolled`（已报过的发现，最多 300）、`alarms`（没到点的闹钟）、`briefAt` / `briefed` / `briefedAt`（简报时间、上一条是哪天、什么时候写的）、`limits`（用户在合并卡上调高过的项目合并门槛） | `atomicJSON`，一次同步读-改-写（`update()`） |
 | `<stateDirectory>/lead/sessions/<main｜channel-…｜task-…>/` | 落盘的会话（pi 的 JSONL）：你和领航在那个地方说过的话、它调过的工具和结果 | pi 追加；目录 0700、文件 0600；`state.json` 的 `kept` 记着每条会话从线程里哪句话开始 |
 | `<stateDirectory>/lead/runs/<UTC 日>.jsonl` | 每次模型运行的步骤 | 只追加，30 天 / 50 MB |
 | `<stateDirectory>/lead/uploads/` | 用户给领航的文件 | 交给对话时复制到该项目的 `.coderfleet-uploads/` |
@@ -322,7 +329,7 @@ flowchart TB
 2. **`run_command` 的「只查不改」现在由白名单在代码里守住（2026-11-29）**：原先只有 `dangerous()` 黑名单加提示词，`sed -i`、`git commit`、`npm install` 都能跑；现在只放行查证类命令（见 L3）。仍然要知道的：跑测试本身是执行项目代码，测试脚本若写文件（构建产物、快照）会写进工作目录；白名单管的是领航「发出的命令」，管不到测试代码内部做什么。
 3. **`run_command` 跑在后端那台机器**：后端在远程主机时，命令在远程主机的项目容器里执行；和那个对话的 agent 看到的环境一致，账号/容器/代理隔离不变。
 4. **系统模型的请求从后端进程直接发出**，不经过账号容器的 relay；要走代理得给那个模型填出站代理。OpenAI 官方接口走 Responses API，其他兼容接口走 Chat Completions（`lead-engine.ts` 的 `openaiApi`）。
-5. **手机端能力是桌面的子集**：没有开关（`PUT lead/settings` 不在 `DEVICE_ROUTES`），但能换领航用的模型和思考量（`PUT lead/model`），没有「怎么判断的」运行时间线（`lead/runs` 不对手机开放，`node-app/README.md` 也写了 "neither is open to the phone yet"）。
+5. **手机端能力是桌面的子集**：没有开关（`PUT lead/settings` 不在 `DEVICE_ROUTES`），但能换领航用的模型和思考量、开关巡查、改简报时间（都是 `PUT lead/model`），没有「怎么判断的」运行时间线（`lead/runs` 不对手机开放，`node-app/README.md` 也写了 "neither is open to the phone yet"）。
 6. **用户对领航说的话重启后不再丢（2026-11-28 已修）**：原先只在内存队列里，重启后既不处理也不提示；现在记在 `state.json` 的 `pending`，见 L5 存储末尾。同时，关掉领航开关只清掉对话事件，已排队的用户的话照常回答（原先也会被一起清掉）。
 7. **没有「睡觉期间」专门的策略**（见结论）。如果要做，比较自然的挂点是 `Lead.decide()` 之前那一道闸（现在是 `budget()`）和 `REPLY_STREAK`。
 8. **2026-12-06 起的几条（依据见 `prototypes/lead-relief/NOTES.md` 的回放数据）**：（其中「用户自己在聊的对话先不插手 10 分钟」同日撤销，改为一轮结束就接手，见开头结论）；回合结束后领航自己能办的收窄为「接着查 / 接着做交代过的 / 不接提议」，回的话带边界；「改口」（`POST lead/amend/<id>`）取代靠不住的「撤回」来纠正它替用户说的话（撤回仍在，只管停掉还在跑的那一轮）；用户没照建议办的事进模型材料（`overruled`），同类多次时卡片上可勾「记成规矩」；合并门槛按项目可在卡片上调高（`MERGE_STEPS`）；「收下了但没合进去」先让对话自己处理一次；多张带建议的卡可一次按建议办（`POST lead/follow`）。手机可用的路由相应加了 `lead/amend/<id>`、`lead/follow`、`DELETE lead/limits/<项目>`。
