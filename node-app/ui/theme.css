@@ -1837,6 +1837,7 @@ dialog.sheet:has(.lead-rules-sheet) .sheet-body { flex: 1; min-height: 0; scroll
 .lead-grant-days { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-2); }
 .lead-grant-days input { width: 4.5em; font: inherit; font-size: 12.5px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); }
 .lead-grant-said { margin: 4px 0 0; font-size: 12.5px; color: var(--text-2); line-height: 1.5; }
+.lead-spend-said { margin: 0 0 10px; font-size: 13px; color: var(--text-2); line-height: 1.5; }
 .lead-mem-filter { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
 .lead-mem-search { font: inherit; font-size: 13px; height: 32px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--line-strong); width: 200px; background: var(--surface); color: var(--text); }
 /* 范围 beside the search: as tall as it. */

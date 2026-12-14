@@ -532,7 +532,7 @@
   }
 
   const LEADS = { approval: '要做一个操作，等批准：', question: '问你：', finished: '停下来等你：', project: '', schedule: '' };
-  const KINDS = { approval: '要你批准', question: '要你回答', finished: '要你定', job: '要你定合并', failed: '这一轮失败了', recheck: '要你看一眼', project: '确认建项目', schedule: '定时', grant: '要不要授权', tool: '要你批准调用' };
+  const KINDS = { approval: '要你批准', question: '要你回答', finished: '要你定', job: '要你定合并', failed: '这一轮失败了', recheck: '要你看一眼', project: '确认建项目', schedule: '定时', grant: '要不要授权', tool: '要你批准调用', budget: '任务预算用完了' };
   const MINE = '我去看';
   // ── 每次问 outside tools: a card only the user approves (批准调用 / 取消), and a line for every call made (lead-mcp.ts). ──
   /** What a tool card asks, in one line (null for any other card). */
@@ -713,8 +713,10 @@
     return wrap;
   }
 
-  /** A 授权 card's own words (what the numbers are, or what the user said), open under its title: there is nothing else it was going to do. */
-  const grantSaid = item => item.kind === 'grant' && item.asked ? h('p.lead-grant-said', plain(item.asked)) : null;
+  /** A card that is 领航's own question (授权, a task's 预算), not something a conversation was going to do. */
+  const ownAsk = item => item.kind === 'grant' || item.kind === 'budget';
+  /** Such a card's own words (what the numbers are, what the user said, what each answer does), open under its title: there is nothing else it was going to do. */
+  const grantSaid = item => ownAsk(item) && item.asked ? h('p.lead-grant-said', plain(item.asked)) : null;
 
   /**
    * An inline card, kept in the thread after 我知道了: what it is in plain words (领航's `title`, else what
@@ -738,7 +740,7 @@
     const rule = ruleTick(item);
     const rawKey = item.id + ':raw';
     const rawOpen = panelFolds.has(rawKey);
-    const foldBtn = item.title && item.kind !== 'grant' && item.kind !== 'tool' ? h('button.lead-panel-fold' + (rawOpen ? '.open' : ''), { 'aria-expanded': String(rawOpen), on: { click: () => { rawOpen ? panelFolds.delete(rawKey) : panelFolds.add(rawKey); card.replaceWith(pendingAskNode(item)); } } }, h('span.chev', '›'), '它原本要做的') : null;
+    const foldBtn = item.title && !ownAsk(item) && item.kind !== 'tool' ? h('button.lead-panel-fold' + (rawOpen ? '.open' : ''), { 'aria-expanded': String(rawOpen), on: { click: () => { rawOpen ? panelFolds.delete(rawKey) : panelFolds.add(rawKey); card.replaceWith(pendingAskNode(item)); } } }, h('span.chev', '›'), '它原本要做的') : null;
     const card = h('div.lead-pending-card' + (item.kind === 'failed' ? '.bad' : '') + (item.dismissed ? '.dismissed' : ''),
       h('div.lead-pending-head',
         item.archived ? h('span.lead-tag-k.done', '对话已归档') : !item.dismissed ? h('span.lead-wait-tag' + (item.kind === 'failed' ? '.bad' : ''), item.kind === 'failed' ? '! 失败了，等你看' : '⚑ ' + (KINDS[item.kind] || '待你确认')) : h('span.lead-tag-k.done', '已收起'),
@@ -886,7 +888,7 @@
         basisRow(item),
         ruleTick(item),
         questions.length ? questionList(item, renderDrawer) : null,
-        item.title && item.kind !== 'grant' && item.kind !== 'tool' ? panelFold(item, 'raw', '它原本要做的', () => h('div.quote', words(askedOf(item)))) : null,
+        item.title && !ownAsk(item) && item.kind !== 'tool' ? panelFold(item, 'raw', '它原本要做的', () => h('div.quote', words(askedOf(item)))) : null,
         quote ? panelFold(item, 'quote', '它的原话', () => h('div.quote', CF.markdown(quote))) : null,
         // A job's card: what the independent reviewer wrote, open, since it is what the user decides on.
         item.review ? h('div.lead-review', h('b', '复审意见'), h('div.quote', CF.markdown(item.review))) : null,
@@ -920,7 +922,7 @@
           h('button.btn.ghost.small.x', { title: '关上（Esc）', 'aria-label': '关上', on: { click: closeDrawer } }, '✕')),
         toolSaid(item) ? h('div.headline', toolSaid(item)) : item.title ? h('div.headline', item.title) : h('div.headline', (LEADS[item.kind] || ''), words(askedOf(item)))),
       h('div.db',
-        item.kind === 'tool' ? section('参数', toolArgs(item)) : item.kind === 'grant' ? grantSaid(item) : item.title ? section('它原本要做的', h('div.quote', words(askedOf(item)))) : null,
+        item.kind === 'tool' ? section('参数', toolArgs(item)) : ownAsk(item) ? grantSaid(item) : item.title ? section('它原本要做的', h('div.quote', words(askedOf(item)))) : null,
         why ? section(resolved ? '当时为什么问你' : '为什么问你', h('p', why)) : null,
         item.lean ? section('我的建议', h('p', item.lean)) : null,
         playLine(item),
@@ -1711,6 +1713,23 @@
   }
   const keepFocus = draw => { const restore = holdFocus(); draw(); restore(); };
 
+  /**
+   * 每天的花费上限, with the model and 思考量: one line of the menu, saying the cap and under it what today came to (`spend.said`,
+   * and `spend.note` when the cap is reached or cannot hold this model: the backend's words, as on the phone). null for a backend
+   * from before it. It opens the sheet the cap is set in.
+   */
+  const spendItem = state => state.spend ? { label: '每天的花费上限 · ' + (state.spend.cap ? '$' + state.spend.cap : '不限'),
+    hint: [state.spend.said, state.spend.note].filter(Boolean).join('；'), run: () => spendSheet(state.spend) } : null;
+  /** The cap in USD (empty or 0: none); the backend checks the number and says what is wrong with it. */
+  function spendSheet(spend) {
+    const cap = h('input', { type: 'number', min: '0', step: '0.5', placeholder: '不限', value: spend.cap ? String(spend.cap) : '', 'aria-label': '每天的花费上限（美元）' });
+    const sheet = CF.sheet({ title: '每天的花费上限', subtitle: '到了上限，领航只回你对它说的话，别的先放着，第二天接着办。填美元数，留空或 0 是不设上限。' },
+      () => [h('p.lead-spend-said', [spend.said, spend.note].filter(Boolean).join('；')), cap]);
+    sheet.foot(h('button.btn', { on: { click: () => sheet.close() } }, '取消'), h('button.btn.primary', { on: { click: event => CF.busy(event.currentTarget, async () => {
+      try { accept(await CF.api('PUT', 'lead/model', { spendCap: Number(cap.value || 0) })); sheet.close(); render(true); } catch (error) { sheet.error(error); }
+    }) } }, '保存'));
+  }
+
   /** Which model 领航 judges with: picked here or on the phone; the models themselves are kept in settings. */
   function modelButton(state) {
     const names = state.names ?? [];
@@ -1727,9 +1746,11 @@
       accept(await CF.api('PUT', 'lead/model', { thinking: level }));
       render(true);
     });
-    const button = h('button.btn.ghost.small', { title: '领航用哪个模型判断，想多深', on: { click: () => CF.menu(button, [
+    const spend = spendItem(state);
+    const button = h('button.btn.ghost.small', { title: '领航用哪个模型判断，想多深，每天最多花多少', on: { click: () => CF.menu(button, [
       ...names.map(name => ({ label: name, checked: name === current && !gone, run: () => pick(name) })),
       ...((state.thinkingLevels ?? []).length ? ['-'] : []), ...(state.thinkingLevels ?? []).map(level => ({ label: '思考量 · ' + level.label, checked: level.id === state.thinking, run: () => think(level.id) })),
+      ...(spend ? ['-', spend] : []),
       '-', { label: '管理模型…', icon: 'sliders', run: () => CF.app.go({ name: 'settings' }) },
     ]) } }, CF.icon('spark', 13), gone ? current + '（已删除）' : current);
     return button;
@@ -1994,6 +2015,8 @@
     tally,
     /** 这 N 件都按建议办 for these waiting cards (null for fewer than two). */
     followAll,
+    /** 每天的花费上限 as the model menu's line says it. */
+    spendItem,
 
     mount(container) {
       const inner = h('div.transcript-inner');

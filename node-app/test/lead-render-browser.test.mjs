@@ -377,3 +377,40 @@ test('completed task keeps old verdicts in history, groups deliveries and previe
   assert.deepEqual(result,{title:'侧边栏原型',status:'已完成',stale:false,inHistory:true,
     groups:['交互原型','桌面截图','手机截图'],preview:true});
 });
+
+test('a task says how many rounds of its budget are used and what it cost; 改预算 in its menu sends the new number', { skip: !binary }, () => {
+  const result = checkBoard(() => {
+    const { CF, document } = window;
+    const worker = { id: 'work', name: '修登录页', project: 'app', state: 'run', running: true, part: {}, files: [], result: '' };
+    const task = { id: 'task', title: '登录检查', summary: '1 个对话在执行', status: 'run', state: 'active', budget: 12, rounds: 5, spent: false, cost: '$0.42',
+      history: [], workers: [worker], conversations: ['work'] };
+    CF.state.lead = { board: { channels: [], tasks: [task], brief: [] }, items: [] };
+    CF.state.backendId = 'local';
+    const sent = [];
+    CF.api = async (method, path, body) => { sent.push([method, path, body]); return { id: 'task', ...CF.state.lead }; };
+    const boardNode = CF.h('div.lb-host'), composerWrap = {}, transcript = {};
+    document.body.append(boardNode);
+    const draw = () => CF.leadBoard.render(CF.state.lead, { boardNode, composerWrap, transcript }, draw);
+    CF.app = { rerender() {}, go(view) { CF.state.view = view; CF.leadBoard.navigate(view); draw(); } };
+    CF.leadBoard.navigate({ section: '任务' });
+    CF.leadBoard.open('task');
+    draw();
+    const line = () => boardNode.querySelector('.lb-budget').textContent;
+    const said = line();
+    task.rounds = 12; task.spent = true; task.cost = '';
+    draw();
+    const used = line();
+    boardNode.querySelector('.lb-detail [title="任务操作"]').click();
+    const item = [...document.querySelectorAll('.menu button')].find(node => node.textContent.includes('改预算'));
+    item.click();
+    const dialog = document.querySelector('dialog');
+    const input = dialog.querySelector('input[type=number]');
+    const before = input.value;
+    input.value = '30';
+    [...dialog.querySelectorAll('button')].find(node => node.textContent === '保存').click();
+    // (Sent in the click itself: nothing to wait for.)
+    document.querySelector('#result').textContent = JSON.stringify({ said, used, before, sent });
+  });
+  assert.deepEqual(result, { said: '已自动推进 5 / 12 轮 · 花了 $0.42', used: '已自动推进 12 / 12 轮，用完了，等你说要不要继续', before: '12',
+    sent: [['POST', 'lead/board', { action: 'budget', id: 'task', budget: 30 }]] });
+});
