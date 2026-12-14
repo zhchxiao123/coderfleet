@@ -765,11 +765,23 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         lead!['chosen'] = name;
         _touch();
         return _json(lead!);
-      // 停止 for the run the view named: it ends, and 领航 is idle again.
+      // 停止 for a run the view named: the one on the user's words (`run`), or one going on for an event (`going`). It ends;
+      // an event's hands its conversation to the user.
       case ('POST', ['lead', 'stop']) when lead != null:
         final run = body['run'];
+        final going = (lead!['going'] as List? ?? const []).cast<Map<String, dynamic>>();
+        final event = going.where((item) => item['run'] == run).firstOrNull;
+        if (event != null) {
+          going.remove(event);
+          if (going.isEmpty && lead!['run'] == null) lead!['working'] = null;
+          leadItems.add({'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'ask', 'kind': 'finished', 'conversationId': event['conversationId'], 'conversation': event['conversation'],
+            'projectId': event['projectId'], 'turnId': '', 'asked': '这一轮结束了，它的回答里有事等你', 'quote': '', 'why': '你让我停下了，这件你来', 'lean': '', 'options': ['我去看'], 'free': true,
+            'evidence': <Map<String, dynamic>>[], 'resolved': null, 'steps': event['steps']});
+          _touch();
+          return _json({'stopped': true});
+        }
         if (run != lead!['run']) return _json({'stopped': false});
-        lead!.addAll({'run': null, 'working': null, 'draft': '', 'step': ''});
+        lead!.addAll({'run': null, 'working': going.isEmpty ? null : going.first['conversation'], 'draft': '', 'step': ''});
         leadItems.add({'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'note', 'text': '已停止'});
         _touch();
         return _json({'stopped': true});
@@ -803,7 +815,12 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         {'conversationId': conversation['id'], 'conversation': conversation['name'], 'projectId': conversation['projectId'], 'turnId': 't-${conversation['id']}', 'at': at};
     lead = {
       'configured': true, 'model': 'demo', 'enabled': true, 'rules': [{'id': 'r1', 'text': '删除、推送这类要紧的操作一律问你', 'fixed': true}, {'id': 'r2', 'text': '测试没过不收下'}],
-      'manual': <String>[], 'rest': 4, 'working': 'Demo', 'draft': '', 'step': '在读对话「修登录页」',
+      // It is on one event right now (a turn of 修登录页 that ended): listed in `going`, with the step it is on.
+      'manual': <String>[], 'rest': 4, 'working': login['name'], 'draft': '', 'step': '', 'run': null,
+      'going': [
+        {'run': 't:t-${login['id']}', 'label': '这一轮结束了', 'conversationId': login['id'], 'conversation': login['name'], 'projectId': 'reminis-app', 'taskId': '', 'task': '', 'channel': '',
+          'step': '正在读取对话', 'steps': [{'id': 'g1', 'title': '读取对话', 'target': '「${login['name']}」', 'status': 'running', 'summary': '先看它这一轮说了什么。'}]},
+      ],
       'watching': [
         {'id': port['id'], 'name': port['name'], 'projectId': 'coderfleet', 'account': 'claude-1', 'status': 'waiting', 'note': '等你批准', 'at': at},
         {'id': login['id'], 'name': login['name'], 'projectId': 'reminis-app', 'account': 'codex-1', 'status': 'running', 'note': '', 'at': ''},

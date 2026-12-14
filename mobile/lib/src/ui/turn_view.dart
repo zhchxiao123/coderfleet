@@ -612,8 +612,10 @@ class _Pill extends StatelessWidget {
 
 /// A read-only step uses the same labels and glyphs without fetching inputs or outputs.
 class ProgressToolRow extends StatelessWidget {
-  const ProgressToolRow({super.key, required this.tool});
+  const ProgressToolRow({super.key, required this.tool, this.target = ''});
   final Tool tool;
+  /// What the call was on, by name ([LeadStep.target]).
+  final String target;
 
   @override
   Widget build(BuildContext context) {
@@ -623,7 +625,10 @@ class ProgressToolRow extends StatelessWidget {
       child: Row(children: [
         ToolGlyph(status: tool.status),
         const SizedBox(width: 8),
-        Flexible(child: Text(tool.title, style: TextStyle(color: palette.text2, fontWeight: FontWeight.w500))),
+        Flexible(child: Text.rich(TextSpan(children: [
+          TextSpan(text: tool.title, style: TextStyle(color: palette.text2, fontWeight: FontWeight.w500)),
+          if (target.isNotEmpty) TextSpan(text: '  $target', style: TextStyle(color: palette.text3, fontSize: 13)),
+        ]), maxLines: 2, overflow: TextOverflow.ellipsis)),
         const SizedBox(width: 6),
         _Pill(text: _toolLabels[tool.status]!, color: switch (tool.status) {
           ToolStatus.running => palette.accent,

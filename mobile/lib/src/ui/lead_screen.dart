@@ -252,6 +252,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   final _stopping = <String>{};
   /// 停止 asked for this run of 领航's own, until the view has moved on from it.
   String? _stoppingRun;
+  /// Runs for events the user asked to stop on their rows, until they are over.
+  final _stoppingGoing = <String>{};
   /// What the user is part way through on a card stays across redraws and the sheet closing: picks on its questions.
   final _picks = <String, Map<String, Set<String>>>{};
   /// Runs of settled lines unfolded, by their first line.
@@ -507,6 +509,14 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     setState(() => _stoppingRun = run);
     final asked = await act(() => widget.client.leadStop(run));
     if (!asked && mounted) setState(() => _stoppingRun = null);
+  }
+
+  /// 停止 on the row of a run going on for an event: that run alone (its conversation is handed to the user).
+  Future<void> stopGoing(String run) async {
+    if (_stoppingGoing.contains(run)) return;
+    setState(() => _stoppingGoing.add(run));
+    final asked = await act(() => widget.client.leadStop(run));
+    if (!asked && mounted) setState(() => _stoppingGoing.remove(run));
   }
 
   /// A project whose merge limits the user raised on a job's card: the two numbers, and 改回默认.
@@ -945,7 +955,9 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     final turn = view.chatTurn;
     final requestId = turn?.id ?? (view.run?.startsWith('u:') == true ? view.run!.substring(2) : '');
     final stopping = turn?.phase == 'stopping' || (_stoppingRun != null && _stoppingRun == view.run);
-    final active = liveHere && view.working != null && !shown.any((i) => i.id == requestId && i.queued);
+    // The run on the user's words, as it writes. What goes on for events only is listed under the thread ([LeadView.going]).
+    final active = liveHere && view.working != null && (view.run != null || view.going.isEmpty) && !shown.any((i) => i.id == requestId && i.queued);
+    _stoppingGoing.removeWhere((run) => !view.going.any((entry) => entry.run == run));
     final reconnecting = lead.error != null && !lead.unauthorized;
     final thinking = active && !reconnecting && !stopping && view.draft.isEmpty && (turn?.phase == 'thinking' ||
         (turn == null && view.step.isEmpty && (requestId.isNotEmpty || view.working == '你的话')));
@@ -967,6 +979,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       // Its answer as it is being written ends the thread, with the conversations this run opened already under it (as they will be once it is kept).
       ..._thread(shown, draft: liveHere ? view.draft : '', liveRun: view.liveRun, requestId: requestId,
         status: status == null ? null : _Working(key: const ValueKey('working'), text: status, thinking: thinking)),
+      for (final entry in view.going)
+        if (_channel.isEmpty || entry.channel == _channel) _goingRow(entry),
     ].reversed.toList();
     final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
     // The ledger gives its room to the thread and the box whenever the box is in use: the keyboard up, a card being
@@ -1071,6 +1085,24 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     ));
   }
 
+  /// A run's steps, each call in a row with the words the model wrote before it.
+  List<Widget> _stepRows(List<LeadStep> steps, {required bool compact}) => [
+    for (final step in steps) ...[
+      if (step.summary.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 5),
+        child: Text(step.summary, style: TextStyle(color: context.palette.text2, fontSize: compact ? 13 : null))),
+      ProgressToolRow(key: ValueKey(step.tool.id), tool: step.tool, target: step.target),
+    ],
+  ];
+
+  /// The steps of an opened fold, set in from the line they belong to.
+  Widget _stepsBody(List<LeadStep> steps) => Container(
+    margin: const EdgeInsets.only(left: 7, bottom: 6),
+    decoration: BoxDecoration(border: Border(left: BorderSide(color: context.palette.line))),
+    padding: const EdgeInsets.only(left: 14),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _stepRows(steps, compact: true)),
+  );
+
+  /// Under the user's words: what the run on them did. Each step as it comes while the run goes on; folded once it is answered.
   List<Widget> _progress(LeadItem item) {
     if (item.progress.isEmpty) return const [];
     final view = lead.view!;
@@ -1078,16 +1110,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     final folded = view.chatTurn?.id != item.id && !item.progress.any((s)=>s.tool.status==ToolStatus.running)
         && (view.hasChatTurns || view.items.any((line)=>line.requestId == item.id));
     final open = !folded || _groups.contains(key);
-    final failed = item.progress.where((s)=>s.tool.status==ToolStatus.failed).length;
     final palette = context.palette;
-    final steps = [
-      if (open) for (final step in item.progress) ...[
-        if (step.summary.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 5),
-          child: Text(step.summary, style: TextStyle(color: palette.text2, fontSize: folded ? 13 : null))),
-        ProgressToolRow(key: ValueKey(step.tool.id), tool: step.tool),
-      ],
-    ];
-    if (!folded) return steps;
+    if (!folded) return _stepRows(item.progress, compact: false);
     return [
       Align(alignment: Alignment.centerLeft, child: Semantics(expanded: open, child: TextButton(
         onPressed: () => _toggle(key),
@@ -1103,23 +1127,75 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           const SizedBox(width: 6),
           const Text('执行过程', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
           const SizedBox(width: 6),
-          Flexible(child: Text('${item.progress.length} 次调用${failed == 0 ? '' : ' · $failed 次失败'}',
+          Flexible(child: Text(leadStepsCount(item.progress),
             style: TextStyle(color: palette.text3, fontSize: 12, fontWeight: FontWeight.w400))),
           const SizedBox(width: 3),
           Icon(open ? Icons.expand_more : Icons.chevron_right, size: 16, color: palette.text3),
         ]),
       ))),
-      if (open) Container(
-        margin: const EdgeInsets.only(left: 7, bottom: 6),
-        decoration: BoxDecoration(border: Border(left: BorderSide(color: palette.line))),
-        padding: const EdgeInsets.only(left: 14),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: steps),
-      ),
+      if (open) _stepsBody(item.progress),
     ];
   }
 
-  /// [cards]: under a reply, the conversations the same run opened (their blocks, between its words and its time).
+  /// Under a line an event's run wrote (or the row of one going on): what that run did, folded into one quiet line.
+  List<Widget> _runSteps(String id, List<LeadStep> steps) {
+    if (steps.isEmpty) return const [];
+    final key = 'steps:$id';
+    final open = _groups.contains(key);
+    final palette = context.palette;
+    return [
+      Align(alignment: Alignment.centerLeft, child: Semantics(button: true, expanded: open, child: InkWell(
+        key: ValueKey(key), borderRadius: BorderRadius.circular(6), onTap: () => _toggle(key),
+        child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(open ? Icons.expand_more : Icons.chevron_right, size: 16, color: palette.text3),
+          const SizedBox(width: 2),
+          Flexible(child: Text('执行过程 · ${leadStepsCount(steps)}', style: TextStyle(color: palette.text3, fontSize: 12.5))),
+        ])),
+      ))),
+      if (open) _stepsBody(steps),
+    ];
+  }
+
+  /// A row that is one line until tapped (what 领航 saw, or settled and cannot take back): what its run did shows once it is opened.
+  bool _oneLine(LeadItem item) => item.type == 'seen' || (item.type == 'did' && item.action != 'start' && _settled(item));
+
+  /// A thread line, with what the run that wrote it did folded under it (the view's `steps`, on the first line of an event's run).
   Widget _item(LeadItem item, {List<LeadItem> cards = const [], bool showTask = false}) {
+    final row = _row(item, cards: cards, showTask: showTask);
+    if (item.type == 'user' || item.steps.isEmpty) return row;
+    return Column(key: ValueKey('line:${item.id}'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      row,
+      if (!_oneLine(item) || _groups.contains('one:${item.id}')) ..._runSteps(item.id, item.steps),
+    ]);
+  }
+
+  /// A run going on for an event: what it is about, the step it is on, and 停止 for this run alone; what it has done so far folds under it.
+  Widget _goingRow(LeadGoing entry) {
+    final palette = context.palette;
+    final name = entry.conversation.isNotEmpty ? entry.conversation : entry.task.isNotEmpty ? entry.task : _lead;
+    final stopping = _stoppingGoing.contains(entry.run);
+    return Column(key: ValueKey('going:${entry.run}'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.4, color: palette.accent)),
+        const SizedBox(width: 8),
+        Expanded(child: InkWell(
+          borderRadius: BorderRadius.circular(6), onTap: entry.conversationId.isEmpty ? null : () => openConversation(entry.conversationId),
+          child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Text.rich(TextSpan(children: [
+            TextSpan(text: name, style: TextStyle(color: palette.text, fontWeight: FontWeight.w600)),
+            TextSpan(text: ' · ${entry.label} · ', style: TextStyle(color: palette.text3)),
+            TextSpan(text: entry.step.isEmpty ? '在想…' : '${entry.step}…', style: TextStyle(color: palette.accent)),
+          ]), style: const TextStyle(fontSize: 13, height: 1.45))),
+        )),
+        TextButton(key: ValueKey('stop:${entry.run}'), onPressed: stopping ? null : () => stopGoing(entry.run),
+          style: TextButton.styleFrom(minimumSize: const Size(44, 36), padding: const EdgeInsets.symmetric(horizontal: 8), foregroundColor: palette.text2),
+          child: Text(stopping ? '正在停止…' : '停止', style: const TextStyle(fontSize: 13))),
+      ]),
+      ..._runSteps('going:${entry.run}', entry.steps),
+    ]);
+  }
+
+  /// [cards]: under a reply, the conversations the same run opened (their blocks, between its words and its time).
+  Widget _row(LeadItem item, {List<LeadItem> cards = const [], bool showTask = false}) {
     final key = ValueKey(item.id);
     return switch (item.type) {
       // The user's time is a line under the bubble, on their side (as in a conversation).
