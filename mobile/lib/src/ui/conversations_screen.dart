@@ -213,8 +213,15 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       showMessage(context, '这件任务在另一个后端，请切换后查看');
       return;
     }
+    // What 领航 said unasked (its brief, what a patrol found): its page, on the backend that said it.
+    final own = conversationId.startsWith(leadPayload);
+    if (own && !conversationId.startsWith(leadPrefix(widget.state.client?.profile.id ?? ''))) {
+      showMessage(context, '这是另一个后端的领航说的，请切换后查看');
+      return;
+    }
     Navigator.of(context).popUntil((route) => route.isFirst);
     _cancelRestore();
+    if (own) { _lead(); return; }
     if (conversationId.startsWith(prefix)) {
       _lead(conversationId.substring(prefix.length));
       return;

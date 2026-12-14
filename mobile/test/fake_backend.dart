@@ -47,6 +47,9 @@ class FakeBackend {
   final schedules = <Map<String, dynamic>>[];
   /// 定时 whose latest run by the clock did not start, as the conversation feed lists them.
   final taskNotices = <Map<String, dynamic>>[];
+  /// What 领航 said unasked lately (a brief, what a patrol or an alarm turned up), as the conversation feed lists it.
+  final leadNotices = <Map<String, dynamic>>[];
+  void leadSaid(Map<String, dynamic> notice) { leadNotices.add(notice); _touch(); }
   String Function(Map<String, dynamic>)? boardAction;
   final scheduleFailures = <Map<String, dynamic>>[];
   final turns = <String, List<Map<String, dynamic>>>{};
@@ -306,7 +309,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         final ordered = says
             ? [for (final turn in ['you', 'ai', '']) ...found.where((item) => (item['turn'] ?? '') == turn)]
             : [...found.where((item) => item['attention'] == true), ...found.where((item) => item['attention'] != true)];
-        return _json({'etag': etag, 'conversations': ordered.take(limit).toList(), 'total': found.length, 'scheduleFailures': scheduleFailures, 'taskNotices': taskNotices});
+        return _json({'etag': etag, 'conversations': ordered.take(limit).toList(), 'total': found.length, 'scheduleFailures': scheduleFailures, 'taskNotices': taskNotices, 'leadNotices': leadNotices});
       // `recent`: the latest 7 runs, oldest first, as the backend marks them in the list.
       case ('GET', ['schedules']):
         return _json([for (final item in schedules) _withRecent(item)]);
@@ -758,6 +761,16 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         if (body.containsKey('thinking')) {
           if (!(lead!['thinkingLevels'] as List? ?? const []).any((level) => level is Map && level['id'] == body['thinking'])) return _json({'error': '思考量只能是 关、低、中、高'}, 400);
           lead!['thinking'] = body['thinking'];
+        }
+        // 巡查 and 简报时间 too: a switch, and a time of day or nothing.
+        if (body.containsKey('patrol')) {
+          if (body['patrol'] is! bool) return _json({'error': 'Invalid setting'}, 400);
+          lead!['patrol'] = body['patrol'];
+        }
+        if (body.containsKey('briefAt')) {
+          final time = body['briefAt'];
+          if (time is! String || (time.isNotEmpty && !RegExp(r'^([01]\d|2[0-3]):[0-5]\d$').hasMatch(time))) return _json({'error': '简报时间写成 09:00 这样的时间；留空就是不发'}, 400);
+          lead!['briefAt'] = time;
         }
         if (!body.containsKey('model')) { _touch(); return _json(lead!); }
         final name = body['model'] as String? ?? '';

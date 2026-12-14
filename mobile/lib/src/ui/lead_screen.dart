@@ -827,7 +827,40 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           ],
         ]),
       ],
+      ..._own(sheet, view),
       const SizedBox(height: 12),
+    ];
+  }
+
+  /// 巡查 and 每日简报: what 领航 does without being asked, set here as on the desktop's model menu. Nothing from a backend too old to have them.
+  List<Widget> _own(BuildContext sheet, LeadView view) {
+    final patrol = view.patrol, briefAt = view.briefAt;
+    if (patrol == null || briefAt == null) return const [];
+    final palette = sheet.palette;
+    Widget row(String title, String note, Widget trailing) => Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(children: [
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: TextStyle(color: palette.text, fontSize: 14.5)),
+            Text(note, style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)),
+          ])),
+          trailing,
+        ]));
+    Future<void> pick() async {
+      final parts = briefAt.split(':');
+      final picked = await showTimePicker(context: sheet, initialTime: TimeOfDay(hour: int.tryParse(parts.first) ?? 9, minute: parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0),
+          helpText: '每天几点发简报', confirmText: '确定', cancelText: '取消', hourLabelText: '时', minuteLabelText: '分', errorInvalidText: '写一个有效的时间', builder: (context, child) => MediaQuery(data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true), child: child!));
+      if (picked == null) return;
+      await act(() => widget.client.leadBriefAt('${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}'));
+    }
+    return [
+      const SizedBox(height: 10),
+      Text('主动', style: Theme.of(sheet).textTheme.titleMedium),
+      row('巡查', '每隔几分钟自己看一遍在做的任务，有异常才处理或告诉你。',
+          Switch(key: const ValueKey('patrol'), value: patrol, onChanged: (on) => act(() => widget.client.leadPatrol(on)))),
+      row('每日简报', briefAt.isEmpty ? '不发。' : '每天 $briefAt 说一遍：做完的、等你的、建议先做的。', Row(mainAxisSize: MainAxisSize.min, children: [
+        if (briefAt.isNotEmpty) TextButton(key: const ValueKey('briefAt'), onPressed: pick, child: Text(briefAt)),
+        // (Switched on again it is 09:00, the time it has until one is picked.)
+        Switch(key: const ValueKey('brief'), value: briefAt.isNotEmpty, onChanged: (on) => act(() => widget.client.leadBriefAt(on ? '09:00' : ''))),
+      ])),
     ];
   }
 
@@ -1130,7 +1163,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         ])),
       // A reply's time is under its words, on its side (as under a conversation's answer); its head says only whose words go to whom.
       'lead' => _LeadMark(key: key, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const _Flow(from: _lead, to: _you),
+          // (Said unasked: what brought it is marked beside who said it.)
+          _Flow(from: _lead, to: _you, tag: const {'brief': '简报', 'patrol': '巡查', 'alarm': '闹钟'}[item.proactive] ?? ''),
           WholeMessage(text: item.text, child: StreamingAnswer(immediate: true, key: _replyWords[item.id] ?? const ValueKey('words'), text: item.text, live: false, onConversation: openConversation)),
           if (_basis(item) case final basis?) Padding(padding: const EdgeInsets.only(top: 4), child: basis),
           for (final card in cards) _item(card),
@@ -1983,8 +2017,10 @@ class _Time extends StatelessWidget {
 /// Whose words go to whom, on everything on 领航's side: 会话 → 领航, 领航 → 会话, 领航 → 你 (⇄: it asked and 领航 answered).
 /// It comes from the line's type, never from its words; what the user says has none (it is all said to 领航).
 class _Flow extends StatelessWidget {
-  const _Flow({required this.from, required this.to, this.arrow = '→', this.fromColour, this.toColour});
+  const _Flow({required this.from, required this.to, this.arrow = '→', this.fromColour, this.toColour, this.tag = ''});
   final String from, to, arrow;
+  /// What brought words 领航 said unasked (简报, 巡查, 闹钟), after the two ends; '' for none.
+  final String tag;
   /// A conversation's end carries its project's dot.
   final Color? fromColour, toColour;
   @override
@@ -2002,6 +2038,10 @@ class _Flow extends StatelessWidget {
       ...end(from, fromColour),
       Padding(padding: const EdgeInsets.symmetric(horizontal: 5), child: Text(arrow, style: TextStyle(color: palette.text3, fontSize: 12.5))),
       ...end(to, toColour),
+      if (tag.isNotEmpty) Container(
+        key: const ValueKey('leadOwn'), margin: const EdgeInsets.only(left: 6), padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+        decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(9)),
+        child: Text(tag, style: TextStyle(color: palette.text3, fontSize: 11.5))),
     ]));
   }
 }

@@ -1377,6 +1377,49 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('巡查 and 每日简报 are set on the phone under the model, as on the desktop; what 领航 said unasked is marked; an older backend shows neither', (tester) async {
+    final backend = FakeBackend()..lead = {'configured': true, 'enabled': true, 'names': ['gpt'], 'chosen': '', 'patrol': true, 'briefAt': '09:00', 'rules': [], 'watching': [], 'rest': 0, 'working': null, 'draft': '', 'step': ''};
+    backend.leadItems.addAll([
+      {'id': 'b1', 'at': '2026-12-14T01:00:00.000Z', 'type': 'lead', 'text': '等你的有 1 件', 'proactive': 'brief'},
+      {'id': 'l1', 'at': '2026-12-14T01:05:00.000Z', 'type': 'lead', 'text': '好了。'},
+    ]);
+    await pumpApp(tester, backend);
+    await tester.tap(find.byTooltip('领航'));
+    await settle(tester);
+    // The brief is marked as what it came with by itself; an answer is not.
+    expect(find.descendant(of: find.byKey(const ValueKey('leadOwn')), matching: find.text('简报')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('leadMore')));
+    await settle(tester);
+    List<Object?> sent() => [for (final request in backend.requests.where((request) => request['path'] == 'lead/model')) request['body']];
+    expect(find.text('每天 09:00 说一遍：做完的、等你的、建议先做的。'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('patrol')));
+    await tester.tap(find.byKey(const ValueKey('patrol')));
+    await settle(tester);
+    expect(sent(), [{'patrol': false}]);
+    expect(backend.lead!['patrol'], false);
+    // 每日简报 off, and on again at the time it has until one is picked.
+    await tester.tap(find.byKey(const ValueKey('brief')));
+    await settle(tester);
+    expect(sent().last, {'briefAt': ''});
+    expect((find.text('不发。').evaluate().length, find.byKey(const ValueKey('briefAt')).evaluate().length), (1, 0));
+    await tester.tap(find.byKey(const ValueKey('brief')));
+    await settle(tester);
+    expect(sent().last, {'briefAt': '09:00'});
+    // Its time opens a clock; the time picked is what is sent.
+    await tester.tap(find.byKey(const ValueKey('briefAt')));
+    await settle(tester);
+    expect(find.text('每天几点发简报'), findsOneWidget);
+    await tester.tap(find.text('确定'));
+    await settle(tester);
+    expect(sent().last, {'briefAt': '09:00'});
+    // A backend from before them says neither: nothing to set.
+    backend.lead = {...backend.lead!}..remove('patrol')..remove('briefAt');
+    backend.changed();
+    await settle(tester);
+    expect((find.text('巡查').evaluate().length, find.text('每日简报').evaluate().length), (0, 0));
+    await teardown(tester);
+  });
+
   testWidgets('领航\'s model is picked on the phone from the ones the computer keeps', (tester) async {
     final backend = FakeBackend()..lead = {'configured': true, 'enabled': true, 'names': ['gpt', 'haiku'], 'chosen': '', 'rules': [], 'watching': [], 'rest': 0, 'working': null, 'draft': '', 'step': ''};
     await pumpApp(tester, backend);
