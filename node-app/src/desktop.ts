@@ -202,7 +202,7 @@ function notify(backendId: string, event: ConversationEvent): void {
   notification.on('click', () => {
     shown.delete(notification);
     // A 定时 that did not start has no conversation: its page says why.
-    void openConversation({ backendId, conversationId: event.conversation.id, projectId: event.conversation.projectId, ...(event.task ? { page:'lead', taskId:event.task.id } : event.schedule ? { page: 'schedules' } : {}) });
+    void openConversation({ backendId, conversationId: event.conversation.id, projectId: event.conversation.projectId, ...(event.task ? { page:'lead', taskId:event.task.id } : event.lead ? { page: 'lead' } : event.schedule ? { page: 'schedules' } : {}) });
   });
   notification.show();
 }

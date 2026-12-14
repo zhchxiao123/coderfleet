@@ -1163,6 +1163,8 @@
   const attachmentList = paths => paths?.length ? h('div.user-images', CF.uploadList(null, paths)) : null;
 
   /** A 领航 → 你 reply: words (whole-copyable), optional subordinated action attachments, time + copy button + folded 怎么判断的 at bottom-left. */
+  /** What brought a line 领航 said unasked (`proactive`). */
+  const OWN = { brief: '简报', patrol: '巡查', alarm: '闹钟' };
   function leadReplyNode(item, attachments = [], showTask = true) {
     const attachedNodes = attachments.map(entry => entry.type === 'answered' ? relayedAttach(entry) : startAttach(entry));
     // Still being written: the words and the cards under them, its time and 怎么判断的 once it is kept.
@@ -1172,8 +1174,11 @@
     const going = waitLines && item.run && writing.has(item.run) && !writing.get(item.run).settled;
     const said = CF.wholeText(going ? writtenWords(item.run, item.text, true) : words(item.text), item.text);
     const copy = CF.copyButton(item.text, '.turn-action.msg-copy');
+    // Said unasked (the day's brief, what a patrol found, an alarm of its own): marked as such beside who said it.
+    const head = flow(LEAD, YOU, '→');
+    if (OWN[item.proactive]) head.append(h('span.lead-own', { title: '没人问，是它自己来说的' }, OWN[item.proactive]));
     return leadMsg(
-      flow(LEAD, YOU, '→'),
+      head,
       said,
       basisRow(item),
       ...attachedNodes,
@@ -1727,12 +1732,35 @@
       accept(await CF.api('PUT', 'lead/model', { thinking: level }));
       render(true);
     });
-    const button = h('button.btn.ghost.small', { title: '领航用哪个模型判断，想多深', on: { click: () => CF.menu(button, [
+    // 巡查 and 简报时间: what it does without being asked (a backend from before them says neither, and offers neither).
+    const set = change => CF.busy(button, async () => {
+      accept(await CF.api('PUT', 'lead/model', change));
+      render(true);
+    });
+    const own = typeof state.patrol === 'boolean' ? ['-',
+      { label: '巡查', hint: '每隔几分钟自己看一遍在做的任务，有异常才处理或告诉你', checked: state.patrol, run: () => set({ patrol: !state.patrol }) },
+      { label: '每日简报 · ' + (state.briefAt || '不发'), hint: '每天这个时间说一遍：做完的、等你的、建议先做的', run: () => briefSheet(state) }] : [];
+    const button = h('button.btn.ghost.small', { title: '领航用哪个模型判断，想多深，自己主动做什么', on: { click: () => CF.menu(button, [
       ...names.map(name => ({ label: name, checked: name === current && !gone, run: () => pick(name) })),
       ...((state.thinkingLevels ?? []).length ? ['-'] : []), ...(state.thinkingLevels ?? []).map(level => ({ label: '思考量 · ' + level.label, checked: level.id === state.thinking, run: () => think(level.id) })),
+      ...own,
       '-', { label: '管理模型…', icon: 'sliders', run: () => CF.app.go({ name: 'settings' }) },
     ]) } }, CF.icon('spark', 13), gone ? current + '（已删除）' : current);
     return button;
+  }
+
+  /** 简报时间: a time of day (the workspace's clock), or no brief at all. */
+  function briefSheet(state) {
+    const time = h('input', { type: 'time', value: state.briefAt || '09:00', required: true, 'aria-label': '简报时间' });
+    const sheet = CF.sheet({ title: '每日简报', subtitle: '每天到这个时间，领航在它的对话里说一遍：做完了什么、什么在等你、建议先做哪件、各账号额度。' }, () => time);
+    const save = briefAt => async () => {
+      try { accept(await CF.api('PUT', 'lead/model', { briefAt })); } catch (error) { sheet.error(error); return; }
+      sheet.close();
+      render(true);
+    };
+    sheet.foot(
+      h('button.btn', { on: { click: save('') } }, '不发简报'),
+      h('button.btn.primary', { on: { click: () => (time.value ? save(time.value)() : sheet.error('选一个时间')) } }, '保存'));
   }
 
   function renderBar() {
