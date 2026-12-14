@@ -190,7 +190,7 @@ test('words given to a run that stops before its model saw them are not lost: th
   } finally { first.go(); await r.close(); }
 });
 
-test('the user is answered one line at a time, wherever it was said: the page shows that run, and its steps can be read while it goes on', { timeout: 60_000 }, async () => {
+test('the user is answered one line at a time, wherever it was said: the page shows that run', { timeout: 60_000 }, async () => {
   const r = await rig();
   const answers = gate();
   try {
@@ -204,9 +204,8 @@ test('the user is answered one line at a time, wherever it was said: the page sh
     assert.deepEqual([b.into, b.queued], [undefined, true]);
     const view = lead.view();
     assert.deepEqual([view.run, view.chatTurn.id], ['u:' + a.id, a.id]);
-    // (Asked from outside the run, as the page does.)
-    assert.equal(lead.run(view.liveRun).live, true);
-    assert.equal(lead.run('none'), undefined);
+    assert.equal(typeof view.liveRun, 'string');
+    assert.deepEqual(view.going, []);
     answers.go();
     await answers.held(1);
     assert.equal(lead.view().run, 'u:' + b.id);
@@ -214,6 +213,66 @@ test('the user is answered one line at a time, wherever it was said: the page sh
     await idle(lead);
     assert.deepEqual(replies(lead), ['主线里答的', '任务里答的']);
   } finally { answers.go(); await r.close(); }
+});
+
+test('the runs going on for events are listed with what each is doing, and each can be stopped by itself; what a run did stays with the line it wrote', { timeout: 60_000 }, async () => {
+  const r = await rig();
+  const looks = gate(), answers = gate();
+  try {
+    r.seed(null, on);
+    const lead = r.lead();
+    const one = r.w.conv('登录页改版');
+    const two = r.w.conv('账单导出');
+    lead.setFollow(one.id, true);
+    lead.setFollow(two.id, true);
+    const task = lead.taskLinks().get(one.id).taskId;
+    ended(r.w, one, { prompt: '查登录页' });
+    ended(r.w, two, { prompt: '查账单' });
+    // Each reads its conversation first (held while it does), then lets it go on.
+    r.host.exec = () => looks.hold('PRIVATE_OUTPUT');
+    r.w.script = ({ event, results }) => !event ? answers.hold('在，听着呢')
+      : results ? [['reply', { text: '接着改', reason: '只读，接着办' }]]
+      : { text: '先看一眼它改了什么。', calls: [['run_command', { command: 'git diff --stat PRIVATE_PATH' }]] };
+    lead.scan();
+    await looks.held(2);
+    // Both are on the page, each with its conversation, its task and the step it is on; neither is the run the box's 停止 names.
+    let view = lead.view();
+    assert.deepEqual(view.going.map(item => [item.conversation, item.label, item.step, item.steps.map(step => [step.title, step.target, step.status, step.summary])]), [
+      ['登录页改版', '这一轮结束了', '正在运行命令', [['运行命令', 'git diff', 'running', '先看一眼它改了什么。']]],
+      ['账单导出', '这一轮结束了', '正在运行命令', [['运行命令', 'git diff', 'running', '先看一眼它改了什么。']]]]);
+    assert.deepEqual([view.going[0].conversationId, view.going[0].taskId, view.going[0].projectId], [one.id, task, 'app']);
+    assert.equal(view.going[0].task, lead.view().board.tasks.find(item => item.id === task).title);
+    assert.deepEqual([view.run, view.chatTurn, view.liveRun, view.step, view.working], [null, null, null, '', '登录页改版']);
+    assert.doesNotMatch(JSON.stringify(view), /PRIVATE_/);
+    // The user's words meanwhile are a run of their own: the box names that one, the list still the two events'.
+    const mine = lead.say('在吗');
+    await answers.held(1);
+    view = lead.view();
+    assert.deepEqual([view.run, view.working, view.going.length], ['u:' + mine.id, '你的话', 2]);
+    // 停止 on the first: only that run ends, its step cut short, and the conversation is handed to the user.
+    assert.equal(lead.stop(view.going[0].run), true);
+    assert.equal(lead.view().going[0].step, '正在停止');
+    looks.go();
+    answers.go();
+    await idle(lead);
+    view = lead.view();
+    assert.deepEqual(view.going, []);
+    const card = view.items.find(item => item.type === 'ask' && item.conversationId === one.id);
+    assert.equal(card.why, '你让我停下了，这件你来');
+    assert.deepEqual(card.steps.map(step => [step.title, step.status]), [['运行命令', 'interrupted']]);
+    // The other went through: what it did is folded with the line that says what it settled.
+    const did = view.items.find(item => item.type === 'did' && item.conversationId === two.id);
+    assert.deepEqual(did.steps.map(step => [step.title, step.target, step.status]), [['运行命令', 'git diff', 'completed'], ['回复对话', undefined, 'completed']]);
+    assert.equal(r.w.counts.send, 1);
+    // The user's own answer has no steps of an event's, and no line shows a run's steps twice.
+    assert.equal(view.items.filter(item => item.steps).length, 2);
+    // (What a line keeps of its looks, its 依据, is its own; the steps never carry a command or what it gave back.)
+    assert.doesNotMatch(JSON.stringify(view.items.flatMap(item => item.steps ?? [])), /PRIVATE_/);
+    // After a restart the steps are still with their lines (a call the old process left running reads as cut short).
+    const again = r.lead().view();
+    assert.deepEqual(again.items.find(item => item.id === did.id).steps, did.steps);
+    assert.deepEqual(again.items.find(item => item.id === card.id).steps, card.steps);
+  } finally { looks.go(); answers.go(); await r.close(); }
 });
 
 test('stopping 领航 ends what it was looking at for the conversations, not its answer to the user', { timeout: 60_000 }, async () => {

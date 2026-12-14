@@ -517,12 +517,33 @@ class LeadGrantOffer {
   bool get upgrade => offer == 'upgrade';
 }
 
+/// One step of a run of 领航's: the call ([tool]: its title and how it went), what it was on by name ([target]: a conversation,
+/// a file, a program; '' when it names none) and what the model wrote before it ([summary]).
+typedef LeadStep = ({Tool tool, String summary, String target});
+/// How many steps, and how many of them did not go through, as both Apps say it on a fold.
+String leadStepsCount(List<LeadStep> steps) {
+  final failed = steps.where((step) => step.tool.status == ToolStatus.failed).length;
+  return '${steps.length} 步${failed == 0 ? '' : ' · $failed 步没成'}';
+}
+List<LeadStep> _leadSteps(Object? value) => [for (final step in _maps(value)) (tool: Tool.fromJson(step), summary: _text(step['summary']), target: _text(step['target']))];
+
+/// A run of 领航's going on for an event (not on the user's own words), as the view lists it in `going`: [run] names it for 停止,
+/// [label] says what it is about, [step] what it is doing now ('' while it thinks), [steps] what it has done so far.
+class LeadGoing {
+  LeadGoing({required this.run, this.label = '', this.conversationId = '', this.conversation = '', this.projectId = '', this.taskId = '', this.task = '', this.channel = '', this.step = '', this.steps = const []});
+  factory LeadGoing.fromJson(Map<String, dynamic> json) => LeadGoing(
+        run: _text(json['run']), label: _text(json['label']), conversationId: _text(json['conversationId']), conversation: _text(json['conversation']), projectId: _text(json['projectId']),
+        taskId: _text(json['taskId']), task: _text(json['task']), channel: _text(json['channel']), step: _text(json['step']), steps: _leadSteps(json['steps']));
+  final String run, label, conversationId, conversation, projectId, taskId, task, channel, step;
+  final List<LeadStep> steps;
+}
+
 /// One entry of 领航's thread: `user` / `lead` / `note` (text), `did` (what it settled),
 /// `seen` (a finished turn with nothing for the user), `ask` (handed to the user) or `remember` (记住？: a line it offers to add to
 /// 记忆 or 规矩, [target]) or `tool` (an outside tool it called, [tool]).
 class LeadItem {
   LeadItem({
-    required this.id, required this.type, this.queued = false, this.requestId = '', this.partial = '', this.into = '', this.progress = const [], this.progressId = '', this.channel = '', this.taskId = '', this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
+    required this.id, required this.type, this.queued = false, this.requestId = '', this.partial = '', this.into = '', this.progress = const [], this.steps = const [], this.progressId = '', this.channel = '', this.taskId = '', this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false,
     this.kind = '', this.title = '', this.rule = '', this.quote, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
     this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.archived = false, this.at, this.run = '', this.reminder = '',
@@ -530,8 +551,7 @@ class LeadItem {
     this.target = 'memory', this.project = '', this.from = '', this.fromText = '', this.done = '', this.act = '', this.grant, this.tool,
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
-        progress: [for (final step in _maps(json['progress']))
-          (tool: Tool.fromJson(step), summary: _text(step['summary']))],
+        progress: _leadSteps(json['progress']), steps: _leadSteps(json['steps']),
         requestId: _text(json['requestId']), partial: _text(json['partial']), into: _text(json['into']),
         progressId: _text(json['progressId']),
         id: _text(json['id']), queued: json['queued'] == true, channel: _text(json['channel']), taskId: _text(json['taskId']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
@@ -557,7 +577,11 @@ class LeadItem {
   final String action, asked, said, reason, undo;
   final List<LeadEvidence> evidence;
   final bool queued, undone;
-  final List<({Tool tool, String summary})> progress;
+  /// (The user's words.) What the run on them did, step by step: each as it comes while the run goes on.
+  final List<LeadStep> progress;
+  /// What the run that wrote this line did (an event's run: a turn that ended, an approval, a job, a joint check), on the first
+  /// line that run wrote. Shown folded under the line.
+  final List<LeadStep> steps;
   final String progressId, requestId, partial;
   /// (The user's words.) The line whose run took these in, said while it was going on; its reply answers both.
   final String into;
@@ -747,7 +771,7 @@ class LeadBoard {
 class LeadView {
   LeadView({
     this.board, this.manual = const [], this.activeChannel = '', required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.thinking = '', this.thinkingLevels = const [], this.knowledge = '', this.waiting = 0, this.items = const [], this.earlier = 0,
-    this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.progressVersion = 0, this.chatTurn, this.hasChatTurns = false, this.run, this.liveRun, this.waitingList = const [],
+    this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.progressVersion = 0, this.chatTurn, this.hasChatTurns = false, this.run, this.liveRun, this.going = const [], this.waitingList = const [],
     this.limits = const [], this.remembering = const [], this.mergeLimits = (files: 10, lines: 400),
     this.grantTypes = const {}, this.grantCells = const [], this.tools = const [], this.toolTiers = const {},
   });
@@ -771,6 +795,7 @@ class LeadView {
         progressVersion: json['progressVersion'] is int ? json['progressVersion'] as int : 0,
         run: json['run'] is String && (json['run'] as String).isNotEmpty ? json['run'] as String : null,
         liveRun: json['liveRun'] is String && (json['liveRun'] as String).isNotEmpty ? json['liveRun'] as String : null,
+        going: _maps(json['going']).map(LeadGoing.fromJson).where((item) => item.run.isNotEmpty).toList(),
         waitingList: _maps(json['waitingList']).map((item) => (id: _text(item['id']), name: _text(item['name']), projectId: _text(item['projectId']), says: _text(item['says']), reminder: _text(item['reminder']))).toList(),
         remembering: _maps(json['remembering']).map(LeadItem.fromJson).where((item) => item.remembering).toList(),
         limits: [for (final item in _maps(json['limits'])) if (_mergeLimits(item) case final limits?) (projectId: _text(item['projectId']), files: limits.files, lines: limits.lines)],
@@ -816,11 +841,14 @@ class LeadView {
   final int rest;
   /// How many older lines of the thread [items] leaves out: GET lead/earlier brings them (`BackendClient.leadEarlier`).
   final int earlier;
-  /// What it is looking at right now ('' for the user's words; null when idle), its answer as it is being written, and its current step.
+  /// What it is on right now (你的话 while it answers the user, else a conversation it handles an event of; null when nothing
+  /// goes on), and of the run on the user's words: its answer as it is being written, and its current step.
   final String? working;
   final String draft, step;
-  /// The run going on, for 停止 to name (null when idle).
+  /// The run on the user's words, for 停止 to name (null when they are not being answered).
   final String? run;
+  /// The runs going on for events, each with what it is doing and its own 停止.
+  final List<LeadGoing> going;
   /// The id the lines written by the run going on carry ([LeadItem.run]): the conversations it opened go under [draft]. Null when idle.
   final String? liveRun;
   final int progressVersion;

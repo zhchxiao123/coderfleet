@@ -176,7 +176,7 @@ void main() {
     expect(tester.getTopLeft(find.text('已停止')).dy,lessThan(tester.getTopLeft(find.byKey(const ValueKey('later'))).dy));
     final toggle = find.widgetWithText(TextButton, '执行过程');
     expect(tester.getSize(toggle).height, greaterThanOrEqualTo(44));
-    expect(find.descendant(of: toggle, matching: find.text('1 次调用')), findsOneWidget);
+    expect(find.descendant(of: toggle, matching: find.text('1 步')), findsOneWidget);
     expect(find.descendant(of: toggle, matching: find.byIcon(Icons.chevron_right)), findsOneWidget);
     await tester.tap(toggle);
     await settle(tester);
@@ -184,6 +184,77 @@ void main() {
     expect(tester.getTopLeft(find.text('查看项目说明。')).dx, greaterThan(tester.getTopLeft(toggle).dx));
     expect(find.text('查看项目说明。'), findsOneWidget);
     expect(find.textContaining('第一段正文',findRichText:true), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('领航在处理的事件一条条列在对话末尾：做到哪一步、做过什么（折着）、各自能停；发送键还是发送', (tester) async {
+    final (b, named) = await openLead(tester, width: 390);
+    final login = named['login']!;
+    final row = find.byKey(ValueKey('going:t:t-${login['id']}'));
+    expect(row, findsOneWidget);
+    expect(find.descendant(of: row, matching: find.textContaining('修登录页 · 这一轮结束了 · 正在读取对话…', findRichText: true)), findsOneWidget);
+    // Nothing of the user's is being answered: no general line that it is working, and the box sends.
+    expect(find.byKey(const ValueKey('working')), findsNothing);
+    expect(find.byTooltip('停止'), findsNothing);
+    // What it has done so far is one folded line under the row; opened, each step with what it was on and the words before it.
+    final fold = find.byKey(ValueKey('steps:going:t:t-${login['id']}'));
+    expect(find.descendant(of: fold, matching: find.text('执行过程 · 1 步')), findsOneWidget);
+    expect(find.text('先看它这一轮说了什么。'), findsNothing);
+    await tester.tap(fold);
+    await settle(tester);
+    expect(find.text('先看它这一轮说了什么。'), findsOneWidget);
+    expect(find.descendant(of: row, matching: find.textContaining('读取对话  「修登录页」', findRichText: true)), findsOneWidget);
+    // The next step: the row says it, the fold counts it.
+    final going = (b.lead!['going'] as List).cast<Map<String, dynamic>>();
+    (going.first['steps'] as List)..first['status'] = 'completed'..add({'id': 'g2', 'title': '运行命令', 'target': 'npm test', 'status': 'failed'});
+    going.first['step'] = '';
+    b.changed();
+    await settle(tester);
+    expect(find.descendant(of: row, matching: find.textContaining('这一轮结束了 · 在想…', findRichText: true)), findsOneWidget);
+    expect(find.descendant(of: fold, matching: find.text('执行过程 · 2 步 · 1 步没成')), findsOneWidget);
+    // 停止 on the row names that run alone; once it is over the row goes, and what it did stays with the line it wrote.
+    await tester.tap(find.byKey(ValueKey('stop:t:t-${login['id']}')));
+    await settle(tester);
+    expect(posts(b, 'lead/stop').single['body'], {'run': 't:t-${login['id']}'});
+    expect(row, findsNothing);
+    final card = b.leadItems.last;
+    expect(card['why'], '你让我停下了，这件你来');
+    expect(find.descendant(of: find.byKey(ValueKey('steps:${card['id']}')), matching: find.text('执行过程 · 2 步 · 1 步没成')), findsOneWidget);
+    await teardown(tester);
+  });
+
+  testWidgets('事件那一轮做了什么折在它写下的那条记录下面；只占一行的记录点开才有', (tester) async {
+    final steps = [
+      {'id': 's1', 'title': '读取对话', 'target': '「修登录页」', 'status': 'completed'},
+      {'id': 's2', 'title': '运行命令', 'target': 'git diff', 'status': 'completed', 'summary': '再看一眼它改了什么。'},
+      {'id': 's3', 'title': '处理授权', 'status': 'completed'},
+    ];
+    await openLead(tester, width: 390, prepare: (b, _) {
+      b.lead!.addAll({'working': null, 'going': <Map<String, dynamic>>[]});
+      // d1 can still be taken back (a whole row); s1 is one line until tapped.
+      b.leadItems.firstWhere((item) => item['id'] == 'd1').addAll({'run': 'r1', 'steps': steps});
+      b.leadItems.firstWhere((item) => item['id'] == 's1').addAll({'run': 'r2', 'steps': steps.sublist(0, 1)});
+    });
+    final fold = find.byKey(const ValueKey('steps:d1'));
+    expect(find.descendant(of: fold, matching: find.text('执行过程 · 3 步')), findsOneWidget);
+    // Under its line, and folded: none of its steps is on the page yet.
+    expect(tester.getTopLeft(fold).dy, greaterThan(tester.getTopLeft(find.byKey(const ValueKey('d1'))).dy));
+    expect(find.text('再看一眼它改了什么。'), findsNothing);
+    expect(find.byType(ProgressToolRow), findsNothing);
+    await tester.tap(fold);
+    await settle(tester);
+    expect(find.byType(ProgressToolRow), findsNWidgets(3));
+    expect(find.text('再看一眼它改了什么。'), findsOneWidget);
+    expect(find.textContaining('运行命令  git diff', findRichText: true), findsOneWidget);
+    await tester.tap(fold);
+    await settle(tester);
+    expect(find.byType(ProgressToolRow), findsNothing);
+    // A line no run's steps came with has no fold; the one-line row gets its fold once it is opened.
+    expect(find.byKey(const ValueKey('steps:d2')), findsNothing);
+    expect(find.byKey(const ValueKey('steps:s1')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('s1')));
+    await settle(tester);
+    expect(find.descendant(of: find.byKey(const ValueKey('steps:s1')), matching: find.text('执行过程 · 1 步')), findsOneWidget);
     await teardown(tester);
   });
 
@@ -448,8 +519,8 @@ void main() {
     expect(find.descendant(of: find.byKey(const ValueKey('a5')), matching: settled('你说', '拒绝')), findsOneWidget);
     expect(find.byKey(const ValueKey('answer:a5')), findsNothing);
     expect(find.text('删除一律问你'), findsNothing);
-    // What 领航 is looking at right now.
-    expect(find.text('领航在读对话「修登录页」…'), findsOneWidget);
+    // What 领航 is on right now: the event it handles, and the step it is at.
+    expect(find.descendant(of: keyed('going:'), matching: find.textContaining('修登录页 · 这一轮结束了 · 正在读取对话…', findRichText: true)), findsOneWidget);
     await teardown(tester);
   });
 
@@ -1303,10 +1374,10 @@ void main() {
   });
 
   testWidgets('停止 for 领航\'s own run: only while it runs and nothing is typed; it names the run, and the page does not stay on 正在回复', (tester) async {
-    final (backend, _) = await openLead(tester, prepare: (backend, _) => backend.lead!['run'] = 'u:demo');
+    final (backend, _) = await openLead(tester, prepare: (backend, _) => backend.lead!.addAll({'run': 'u:demo', 'working': '你的话'}));
     expect(find.byTooltip('停止'), findsOneWidget);
     expect(find.byTooltip('发送'), findsNothing);
-    expect(find.text('领航在读对话「修登录页」…'), findsOneWidget);
+    expect(find.text('思考中…'), findsOneWidget);
     // Typed words are sent after the run: the button sends again.
     final box = find.widgetWithText(TextField, leadPlaceholder);
     await tester.enterText(box, '先别合并');
@@ -1323,8 +1394,10 @@ void main() {
     expect(find.byTooltip('停止'), findsNothing);
     expect(find.byTooltip('正在停止…'), findsNothing);
     expect(find.byTooltip('发送'), findsOneWidget);
-    expect(find.text('领航在读对话「修登录页」…'), findsNothing);
+    expect(find.text('思考中…'), findsNothing);
     expect(find.text('已停止'), findsOneWidget);
+    // The event it was on meanwhile is not the box's to stop: its row is still there.
+    expect(keyed('going:'), findsOneWidget);
     await teardown(tester);
   });
 
