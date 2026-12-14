@@ -196,10 +196,6 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     var key = await _chooseChannel(c);
     if (mounted && key == 'search') key = await _chooseChannel(c, search: true);
     if (!mounted || key == null) return;
-    if (key == 'memory' && c != null) {
-      await _run(() => _memory(c.note));
-      return;
-    }
     if (key == '+' || key == 'edit') {
       await _run(() => _channel(key == '+' ? null : c));
       return;
@@ -237,7 +233,6 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
                   for (final c in projects) c.id: '项目 · ${c.name}',
                   if (!search) ...{
                     '+': '＋ 新建频道',
-                    if (current != null && board.accounts.isNotEmpty) 'memory': '频道记忆',
                     if (current != null && !current.automatic) 'edit': '编辑频道',
                   },
                 }.entries.toList();
@@ -454,23 +449,6 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
           child: Text(label),
         )
       : TextButton(onPressed: busy ? null : () => _run(fn), child: Text(label));
-  Future<void> _memory(String value, {String? task}) async {
-    final note = await _prompt(
-      context,
-      task == null ? '频道记忆' : '任务记忆',
-      initial: value,
-      label: '保存',
-      hint: '只作参考，不改变权限。清空后保存即可忘记。',
-      limit: 300,
-    );
-    if (note != null && mounted) {
-      await _change('note', {
-        if (task == null) 'channel': widget.channel else 'id': task,
-        'note': note,
-      });
-    }
-  }
-
   Future<void> _handoff(LeadTask t, TaskWorker w) async {
     final accounts = board.accounts[w.project] ?? [];
     if (accounts.isEmpty) {
@@ -485,7 +463,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
       context: context,
       builder: (d) => AlertDialog(
         title: Text('交接给 $account？'),
-        content: const Text('新对话会在原项目接收目标、分工、任务记忆、最近结果和文件路径。未关闭的任务分支会随交接保留，原对话保留为记录。'),
+        content: const Text('新对话会在原项目接收目标、分工、最近结果和文件路径。未关闭的任务分支会随交接保留，原对话保留为记录。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(d),
@@ -652,7 +630,6 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     final key = await _choose(context, '任务操作', {
       'rename': '改名',
       if (t.status == 'done') 'reopen': '重新打开',
-      if (t.autoLimit > 0) 'memory': '任务记忆',
       if (t.active && t.canVerify && !t.arranging) 'verify': '核对整体结果',
       if (t.status == 'suggested') ...{'later': '先记下','ignore':'忽略'},
       if (t.status != 'suggested' && t.status != 'done' && !t.arranging &&
@@ -665,9 +642,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
         'later': '放到稍后',
     });
     if (!mounted || key == null) return;
-    if (key == 'memory') {
-      await _memory(t.note, task:t.id);
-    } else if (key == 'rename') {
+    if (key == 'rename') {
       final title = await _prompt(context, '修改任务名称', initial: t.title);
       if (mounted && title != null) await _act(t, 'rename', {'title': title});
     } else if (key == 'move') {
@@ -908,7 +883,6 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
           ..._history(t),
         ],
         if (t.active) Wrap(children: [
-          if (t.autoLimit > 0) _button(t.note.isEmpty ? '任务记忆' : '查看任务记忆', () => _memory(t.note, task: t.id)),
           if (!t.arranging && action != '补充要求') _button('补充要求', reply),
         ]),
       ],
@@ -1338,7 +1312,6 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
       ]),
       if(selected.purpose.isNotEmpty) Text(selected.purpose),
       Text('关联项目 · ${selected.projects.join('、')}'),
-      TextButton(onPressed:()=>_run(()=>_memory(selected.note)),child:const Text('频道记忆')),
       FilledButton(onPressed:()=>widget.openChannel(selected.id),child:const Text('在此频道找领航')),
       const SizedBox(height:20),
       const Text('关联任务'),

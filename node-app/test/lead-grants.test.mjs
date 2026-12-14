@@ -4,7 +4,7 @@
 // The backend is the in-memory stand-in (lead-world.mjs).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { later, rig } from './lead-world.mjs';
+import { later, rig, ruleId } from './lead-world.mjs';
 
 const past = new Date(Date.now() - 3_600_000).toISOString();
 const on = { enabled: true, since: past, handled: [], rules: [], manual: [], dismissed: {}, pending: [] };
@@ -22,9 +22,9 @@ test('the cells at the start: every project may 接着做 and 先不做 by itsel
     r.seed(null, on);
     const lead = r.lead();
     const view = lead.view();
-    assert.deepEqual(Object.keys(view.grantTypes), ['answer', 'continue', 'skip', 'dispatch']);
+    assert.deepEqual(Object.keys(view.grantTypes), ['answer', 'continue', 'skip']);
     assert.deepEqual(view.grantCells.map(row => row.project), ['', 'app']);
-    assert.deepEqual(['answer', 'continue', 'skip', 'dispatch'].map(type => cell(lead, '', type).level), ['L1', 'L2', 'L2', 'L1']);
+    assert.deepEqual(['answer', 'continue', 'skip'].map(type => cell(lead, '', type).level), ['L1', 'L2', 'L2']);
     assert.deepEqual([cell(lead, 'app', 'continue').level, cell(lead, 'app', 'continue').from, cell(lead, 'app', 'continue').source], ['L2', 'all', 'default']);
     // As before: it goes on by itself, the record says which cell it went by.
     const c = r.w.conv('TestFlight 核查');
@@ -35,7 +35,6 @@ test('the cells at the start: every project may 接着做 and 先不做 by itsel
     assert.equal(tools(r).includes('answer'), false, '回答它的问题 is not given yet');
     let [did] = dids(lead);
     assert.deepEqual([did.action, did.act, did.ruleId], ['reply', 'continue', 'g-continue']);
-    assert.deepEqual(did.basis?.map(item => [item.kind, item.ref]), [['grant', 'g-continue']]);
     assert.ok(cell(lead, 'app', 'continue').lastUsed, '上次用到');
     // Taken back for every project: no reply tool, and what it would have said is a card with its kind.
     lead.setGrant({ action: 'revoke', project: '', type: 'continue' });
@@ -117,7 +116,6 @@ test('回答它的问题 given for a project: the answer tool after a finished t
     assert.match(r.llm.requests.at(-1).prompt, new RegExp('\\(' + id + '\\) app ×「回答它的问题」：可以直接办'));
     const [did] = dids(lead);
     assert.deepEqual([did.action, did.said, did.act, did.ruleId, did.amend], ['reply', '用 cursor', 'answer', id, true]);
-    assert.deepEqual(did.basis?.map(item => [item.kind, item.ref, item.gone]), [['grant', id, undefined]]);
     // A question tool in a running turn: answered when it cites the cell.
     r.w.turns[c.id].at(-1).status = 'done';
     const d = r.w.conv('选项');
@@ -286,7 +284,9 @@ test('propose_grant: the user asks 领航 to answer by itself, a card they say �
 test('a cell taken back while the model thinks is not used; a rule of the user\'s still lets it reply, recorded as the rule', { timeout: 60_000 }, async () => {
   const r = await rig({delegated:true});
   try {
+    // (A rule an older version kept: carried into rules.md, cited from then on by its own words.)
     r.seed(null, { ...on, rules: [{ id: 'r9', text: '它问要不要跑测试，就回「跑」' }] });
+    const r9 = ruleId('它问要不要跑测试，就回「跑」');
     const lead = r.lead();
     const c = r.w.conv('TestFlight 核查');
     ended(r.w, c);
@@ -307,14 +307,13 @@ test('a cell taken back while the model thinks is not used; a rule of the user\'
     const d = r.w.conv('测试');
     ended(r.w, d, { answer: '要我跑一下测试吗？' });
     r.w.script = ({ event, results }) => !/这一轮结束了/.test(event) ? '没事'
-      : !results ? [['reply', { text: '跑', rule: 'r8', reason: '规矩' }]] : [['reply', { text: '跑', rule: 'r9', reason: '规矩 r9' }]];
+      : !results ? [['reply', { text: '跑', rule: 'r8', reason: '规矩' }]] : [['reply', { text: '跑', rule: r9, reason: '规矩 r9' }]];
     await r.settle(lead);
     const request = r.llm.requests.at(-1).body.tools.find(item => item.name === 'reply');
     assert.deepEqual(request.input_schema.required, ['text', 'rule', 'reason']);
     assert.match(r.llm.requests.at(-1).results?.[0] ?? '', /没有这条能照着回的规矩：r8/);
     const [did] = dids(lead);
-    assert.deepEqual([did.said, did.ruleId, did.act], ['跑', 'r9', undefined]);
-    assert.deepEqual(did.basis?.map(item => [item.kind, item.ref]), [['rule', 'r9']]);
+    assert.deepEqual([did.said, did.ruleId, did.act], ['跑', r9, undefined]);
   } finally { await r.close(); }
 });
 

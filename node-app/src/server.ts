@@ -188,8 +188,10 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['GET', /^turns\/[\w-]+\/tools\/.+$/], ['GET', /^turns\/[\w-]+\/files$/], ['POST', /^turns\/[\w-]+\/(permission|cancel)$/],
   ['GET', /^system-llm$/], ['POST', /^translate$/],
   // 领航: its thread, the user's words and answers to it, and who keeps a conversation. Its switch stays on the computer; its model is picked on either.
-  ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(board|messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|amend\/[\w-]+|memories|remember\/[\w-]+|grants|playbooks|tools\/revoke)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
+  ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(board|messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|amend\/[\w-]+|remember\/[\w-]+|grants|tools\/revoke)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
   ['PUT', /^lead\/model$/],
+  // 规矩、记忆、打法: the texts 领航 goes by, read and saved on the phone as on the computer.
+  ['GET', /^lead\/knowledge$/], ['PUT', /^lead\/knowledge\/(rules|memory|playbook)$/],
   // 定时: the phone shows, confirms and manages them as the App does (the same checks: what a 定时 does or may do changes only when confirmed).
   ['GET', /^schedules$/], ['GET', /^schedules\/[\w-]+$/], ['POST', /^schedules(\/preview)?$/], ['PUT', /^schedules\/[\w-]+$/], ['DELETE', /^schedules\/[\w-]+$/],
   ['POST', /^schedules\/[\w-]+\/run$/],
@@ -2119,23 +2121,25 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       await lead.changeServer({ action: text(input.action), id: text(input.id), tool: text(input.tool), tier: input.tier });
       return lead.view();
     })],
-    // The user's playbooks (the view's `playbooks`): bring an older `version` back, delete one, or set how many go along it at once (`maxOpen`).
-    ['POST', /^lead\/playbooks$/, async request => leadCall(async () => {
+    // 规矩、记忆、打法: the three texts 领航 goes by (lead-files.ts), whole, each with the `version` a save is checked against.
+    ['GET', /^lead\/knowledge$/, async () => lead.knowledge()],
+    // { text, base }: the user saves 规矩 or 记忆 whole. `base`: the version they edited; refused (409, in words) when it changed meanwhile.
+    ['PUT', /^lead\/knowledge\/(rules|memory)$/, async (request, [kind]) => leadCall(async () => {
       const input = await body(request);
-      lead.changePlaybook({ action: text(input.action), id: text(input.id), version: input.version, maxOpen: input.maxOpen });
-      return lead.view();
+      if (typeof input.text !== 'string' || typeof input.base !== 'string') throw new HttpError(400, 'Invalid text');
+      lead.saveKnowledge(kind as 'rules' | 'memory', { text: input.text, base: input.base });
+      return lead.knowledge();
     })],
-    // What 领航 remembers (the view's `memories`): delete one, or edit its text, why or project.
-    ['POST', /^lead\/memories$/, async request => leadCall(async () => {
+    // { slug, text, base, remove? }: a playbook saved (`slug` '' and `base` '': a new one, named by its first heading) or deleted.
+    ['PUT', /^lead\/knowledge\/playbook$/, async request => leadCall(async () => {
       const input = await body(request);
-      if (input.action !== 'delete' && input.action !== 'edit') throw new LeadError('action 只能是 delete 或 edit');
-      lead.changeMemory(text(input.id), input.action, input.patch);
-      return lead.view();
+      if (typeof input.text !== 'string' || typeof input.base !== 'string') throw new HttpError(400, 'Invalid text');
+      lead.savePlaybook({ slug: text(input.slug), text: input.text, base: input.base, remove: input.remove === true });
+      return lead.knowledge();
     })],
-    // 记住？ (the view's `remembering`): keep it (as offered, or rewritten, for a project or all of them), or wave it off.
+    // 记住？ (the view's `remembering`): { action } `save` adds its line to 记忆 or 规矩, `skip` waves it off.
     ['POST', /^lead\/remember\/([\w-]+)$/, async (request, [id]) => leadCall(async () => {
-      const input = await body(request);
-      lead.settleRemember(identifier(id), { action: text(input.action), ...(typeof input.text === 'string' ? { text: input.text } : {}), ...(typeof input.why === 'string' ? { why: input.why } : {}), ...(typeof input.project === 'string' ? { project: input.project } : {}) });
+      lead.settleRemember(identifier(id), { action: text((await body(request)).action) });
       return lead.view();
     })],
     // A project's merge limits go back to the default (the view's `limits` lists the raised ones).

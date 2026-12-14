@@ -49,7 +49,7 @@ function check() {
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
   const state = { configured: true, enabled: true, items: [{ id: 'u1', type: 'user', text: '冷启动空白，看一下', at: '2026-11-28T10:00:00.000Z' }],
-    watching: [], rest: 0, waiting: 0, rules: [], memories: [], run: 'u:u1', working: '', step: '', draft: '', liveRun: 'r1' };
+    watching: [], rest: 0, waiting: 0, run: 'u:u1', working: '', step: '', draft: '', liveRun: 'r1' };
   CF.state.backendId = 'local';
   CF.state.conversations = [];
   CF.state.lead = state;

@@ -251,12 +251,6 @@
     };
     return h('div.lb-quick',row(CF.icon('plus'),text),row(target,h('div.spacer'),button('先记下',()=>save(false),'outline'),button('交给领航',()=>save(true),'primary')));
   }
-  function memory(target, isTask) {
-    const box = h('textarea', { rows:5, maxLength:300, value:target.note || '', placeholder:'长期约定、背景或已确定的取舍…' });
-    dialog(isTask ? '任务记忆' : '频道记忆', [field(target.title || target.name,box)],'保存',
-      () => mutate('note',{ ...(isTask ? {id:target.id} : {channel:target.id}), note:box.value }),
-      '仅用于当前范围的判断，不改变权限。清空后保存即可忘记。');
-  }
   function handoff(w, act) {
     const options = board().accounts?.[w.project] || [];
     const account = select('接手账号', [['','请选择'], ...options.map(a=>[a,a])], w.account);
@@ -264,7 +258,7 @@
       h('div.lb-text', w.result || w.failure || w.name)], '确认交接', () => {
         if (!account.value) throw new Error('请选择接手账号');
         return act('handoff',{conversation:w.id,account:account.value});
-      }, '新对话在原项目执行，接收任务目标、分工、任务记忆、最近结果和文件路径。未关闭的任务分支会随交接保留，原对话保留为记录。');
+      }, '新对话在原项目执行，接收任务目标、分工、最近结果和文件路径。未关闭的任务分支会随交接保留，原对话保留为记录。');
   }
   function verdict(review) {
     if (!review) return null;
@@ -401,7 +395,6 @@
         const dest = select('目标频道',channels(),t.channel);
         dialog('移动到频道',[dest],'移动',()=>act('move',{channel:dest.value}),'只改变任务归属，已有对话仍在原项目执行。');
       }},
-      t.autoLimit && {label:'任务记忆',run:()=>memory(t,true)},
       done && {label:'重新打开',run:()=>act('reopen')},
       t.state==='active' && t.canVerify && {label:'核对整体结果',run:()=>act('verify')},
       canFinish && {label:'确认完成',run:()=>act('done')},
@@ -430,8 +423,7 @@
           return h('div.lb-note',{dataset:{at}},h('small',CF.fullTime(note.at)),h('div.lb-text',note.text),
             note.evidence ? h('details',{dataset:{at}},h('summary',note.text==='领航建议'?'看来源':'查看当时的依据'),h('div.lb-evidence',note.evidence)) : null);
         })),
-      t.state==='active' ? h('div.lb-quick.lb-reply',reply,row(
-        button(t.note?'查看任务记忆':'任务记忆',()=>memory(t,true)),h('div.spacer'),
+      t.state==='active' ? h('div.lb-quick.lb-reply',reply,row(h('div.spacer'),
         button('发给领航',()=>act('reply',{text:reply.value}),'primary'))) : null);
   }
 
@@ -439,7 +431,6 @@
   function channelMenu(c) {
     return c ? iconButton('more','频道设置',e=>CF.menu(e.currentTarget,[
       board().projectShortcuts && {label:pinLabel(c)+'频道',run:()=>pinProject(c)},
-      {label:'频道记忆',run:()=>memory(c,false)},
       !c.automatic && {label:'编辑频道',run:()=>editChannel(c)},
     ])) : null;
   }

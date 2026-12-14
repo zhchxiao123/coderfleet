@@ -336,10 +336,7 @@ void main() {
     expect(find.text('交接到新对话'), findsOneWidget);
     expect(find.text('1. 复现问题'), findsOneWidget);
     expect(find.text('已核对'), findsNothing);
-    await tester.tap(find.text('任务记忆'));
-    await settle(tester);
-    await tester.tap(find.text('取消'));
-    await settle(tester);
+    expect(find.text('任务记忆'), findsNothing);
     await tester.tap(find.byTooltip('返回列表'));
     await settle(tester);
     expect(find.text('其他频道任务'), findsNothing);
@@ -1057,11 +1054,11 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('leadMore')));
     await settle(tester);
     expect(find.text('领航的规矩'), findsOneWidget);
-    expect(find.textContaining('删除、推送这类要紧的操作一律问你', findRichText: true), findsOneWidget);
+    expect(tester.widget<TextField>(find.byKey(const ValueKey('knowText:rules'))).controller!.text, contains('测试没过不收下'));
     // One size whichever tab is open, short or long.
     final sheet = find.byKey(const ValueKey('rulesSheet'));
     final height = tester.getSize(sheet).height;
-    for (final tab in ['memory', 'playbooks', 'tools', 'grants']) {
+    for (final tab in ['memory', 'playbooks', 'tools', 'rules']) {
       await tester.tap(find.byKey(ValueKey('rulesTab:$tab')));
       await settle(tester);
       expect(tester.getSize(sheet).height, height, reason: tab);
@@ -1862,7 +1859,7 @@ void main() {
     await settle(tester);
     expect(posts(backend, 'lead/asks/p7').single['body'], {'answer': '拒绝'});
     // The next card unfolds, its own tick not set: approved so, nothing is recorded; the rules are as they were.
-    final rules = (backend.lead!['rules'] as List).length;
+    final rules = backend.leadRules;
     expect(find.byKey(const ValueKey('card:p8')), findsOneWidget);
     expect(find.byIcon(Icons.check_box), findsNothing);
     await tester.tap(find.byKey(const ValueKey('ruleTick')));
@@ -1870,7 +1867,8 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, '批准'));
     await settle(tester);
     expect(posts(backend, 'lead/asks/p8').single['body'], {'answer': '批准', 'rule': true});
-    expect((backend.lead!['rules'] as List).length, rules + 1);
+    expect(backend.leadRules.length, greaterThan(rules.length));
+    expect(backend.leadRules, startsWith(rules));
     // Nothing waits any more: the sheet is gone, the top entry says so, and the thread notes the rule.
     expect(find.byType(BottomSheet), findsNothing);
     expect(find.text('等你 0'), findsOneWidget);
@@ -1910,14 +1908,13 @@ void main() {
     for (final line in ['· 批了 1 个操作', '· 答了 1 个提问', '· 确认 1 件做完', '批的操作里：只读 1']) {
       expect(find.text(line), findsOneWidget, reason: line);
     }
-    // The latest first, each opening its conversation; the rules as 规矩 lists them.
+    // The latest first, each opening its conversation; then the way to the rules.
     expect(find.byKey(const ValueKey('ledger:d2')), findsOneWidget);
     expect(find.byKey(const ValueKey('ledger:d1')), findsOneWidget);
     expect(find.byKey(const ValueKey('ledger:s1')), findsOneWidget);
     expect(find.byKey(const ValueKey('ledger:d3')), findsNothing);
-    expect(find.text('它照着办的规矩'), findsOneWidget);
-    expect(find.textContaining('删除、推送这类要紧的操作一律问你', findRichText: true), findsOneWidget);
-    expect(find.text('想加规矩、改规矩或去掉一条，直接跟它说。'), findsOneWidget);
+    expect(find.byKey(const ValueKey('ledgerRules')), findsOneWidget);
+    expect(find.text('想加规矩或改一条，点开「规矩」直接改，或者跟它说「记成规矩：…」。'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('ledger:d1')));
     await settle(tester);
     expect(find.byType(BottomSheet), findsNothing);
@@ -2520,13 +2517,13 @@ void main() {
     // Two cards 领航 advised on: both can be answered at once (tried in the next test); here each with its tick.
     expect(find.widgetWithText(FilledButton, '这 2 件都按建议办'), findsOneWidget);
     expect(find.textContaining('回它时记成规矩，这类以后我直接这么办：$rule', findRichText: true), findsOneWidget);
-    final rules = (backend.lead!['rules'] as List).length;
+    final rules = backend.leadRules;
     await tester.tap(find.byKey(const ValueKey('ruleTick')));
     await tester.pump();
     await tester.tap(find.text('按建议办'));
     await settle(tester);
     expect(posts(backend, 'lead/asks/h1').single['body'], {'follow': true, 'rule': true});
-    expect((backend.lead!['rules'] as List).length, rules + 1);
+    expect(backend.leadRules, '$rules- $rule\n');
     // The job's card unfolds: its tick names the two numbers, and goes with 收下并合并.
     expect(find.byKey(const ValueKey('card:j1')), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '这 2 件都按建议办'), findsNothing);

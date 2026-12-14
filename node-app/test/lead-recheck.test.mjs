@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { MINE } from '../dist/lead.js';
 import { until } from './helpers.mjs';
-import { later, rig, sleep } from './lead-world.mjs';
+import { later, rig, ruleId, sleep } from './lead-world.mjs';
 
 const UNCONFIRMED = 'The reply was delivered but not confirmed yet. It will not be resent.';
 const HELPER_DOWN = '机器助手没有在运行，到设置里启动它';
@@ -33,7 +33,7 @@ const ACTIONS = {
       const t = w.turn(c, { status: 'running', permission: { id: 'perm2', title: 'AskUserQuestion', details: '', questions: [{ question: '选哪个', header: '', multiSelect: false, options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] }] } });
       return { c, origin: 'p:' + t.id + ':perm2' };
     },
-    script: ({ event }) => /选择题/.test(event) ? [['answer_question', { rule: 'test-choice', answers: { 选哪个: 'A' }, reason: '规矩说选 A' }]] : '没事',
+    script: ({ event }) => /选择题/.test(event) ? [['answer_question', { rule: ruleId('「选哪个」回答 A'), answers: { 选哪个: 'A' }, reason: '规矩说选 A' }]] : '没事',
   },
   reply: {
     action: 'send', event: true,

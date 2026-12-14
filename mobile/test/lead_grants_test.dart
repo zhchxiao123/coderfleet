@@ -1,5 +1,4 @@
-// 领航 as the user's stand-in, step 2 (授权格子): the grid in ⋯'s 授权, what it sends, the grant card in the thread and in 等你, and the
-// grant basis chip.
+// 领航 as the user's stand-in, step 2 (授权格子): the grid in ⋯'s 规矩 tab, what it sends, the grant card in the thread and in 等你.
 import 'package:coderfleet_mobile/src/clock.dart';
 import 'package:coderfleet_mobile/src/models.dart';
 import 'package:coderfleet_mobile/src/ui/theme.dart';
@@ -47,6 +46,7 @@ void seedGrants(FakeBackend backend, Map<String, Map<String, dynamic>> named) {
     'evidence': <Map<String, dynamic>>[], 'resolved': null, 'act': 'answer', 'at': at(Duration.zero),
     'grant': {'project': 'coderfleet', 'type': 'answer', 'expires': '', 'offer': 'upgrade', 'agree': 18, 'total': 20},
   });
+  // (A line an older version wrote: what it went by is no longer drawn, the line still is.)
   backend.leadItems.firstWhere((item) => item['id'] == 'd1')
     ..['act'] = 'continue'
     ..['basis'] = [{'kind': 'grant', 'ref': 'g-continue', 'text': '所有项目 ×「让它接着做」'}];
@@ -94,7 +94,7 @@ void main() {
     expect((card.act, card.grant!.project, card.grant!.type, card.grant!.upgrade, card.grant!.expires), ('answer', '', 'skip', false, DateTime.utc(2026, 12, 31)));
     expect(card.options, ['授权', '取消']);
     final did = view.items.last;
-    expect((did.act, did.grant, did.basis.single.grant, did.basis.single.ref, did.basis.single.remembered), ('continue', null, true, 'g-continue', false));
+    expect((did.act, did.grant), ('continue', null));
     // An older backend: no grid, no kinds.
     final old = LeadView.fromJson({'configured': true, 'enabled': true});
     expect(old.grantTypes, isEmpty);
@@ -104,13 +104,13 @@ void main() {
   testWidgets('the 授权 grid: a part per project, 所有项目 first, each kind with its level and numbers', (tester) async {
     await openLead(tester, prepare: seedGrants);
     await openGrid(tester);
-    expect(rulesTabSelected(tester, 'grants'), isTrue);
+    expect(rulesTabSelected(tester, 'rules'), isTrue);
     // Parts in order, the labels the backend gives.
     final heads = [for (final name in ['所有项目', 'coderfleet', 'reminis-app']) tester.getTopLeft(find.text(name).last).dy];
     expect(heads, orderedEquals([...heads]..sort()));
     expect(find.text('回答它的问题'), findsNWidgets(3));
-    // Above the rules.
-    expect(tester.getTopLeft(find.byKey(const ValueKey('grantRow:reminis-app|skip'))).dy, lessThan(tester.getTopLeft(find.text('· 测试没过不收下')).dy));
+    // Under the rules' text.
+    expect(tester.getTopLeft(find.byKey(const ValueKey('grantRow:|answer'))).dy, greaterThan(tester.getBottomLeft(find.byKey(const ValueKey('knowText:rules'))).dy));
 
     expect(level(tester, '|answer'), '先问你');
     expect(meta('|answer'), findsNothing);
@@ -229,18 +229,11 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('a grant basis chip says 授权 and opens ⋯ on 授权 with that cell marked', (tester) async {
+  testWidgets('a line an older version wrote with what it went by still shows, without the chip', (tester) async {
     await openLead(tester, prepare: seedGrants);
     final row = find.byKey(const ValueKey('d1'));
-    expect(find.descendant(of: row, matching: find.textContaining('授权 所有项目 ×「让它接着做」', findRichText: true)), findsOneWidget);
-    await tester.tap(find.descendant(of: row, matching: find.byKey(const ValueKey('basisChip:g-continue'))));
-    await settle(tester);
-    expect(rulesTabSelected(tester, 'grants'), isTrue);
-    expect(find.byKey(const ValueKey('grantRow:|continue')).hitTestable(), findsOneWidget);
-    // Marked: the row the chip went by carries the focus (its outline); the others do not.
-    BoxDecoration box(String cell) => tester.widget<Container>(find.ancestor(of: find.byKey(ValueKey('grantRow:$cell')), matching: find.byType(Container)).first).decoration! as BoxDecoration;
-    expect(box('|continue').border, isNotNull);
-    expect(box('coderfleet|continue').border, isNull);
+    expect(row, findsOneWidget);
+    expect(find.textContaining('所有项目 ×「让它接着做」', findRichText: true), findsNothing);
     expect(tester.takeException(), isNull);
     await teardown(tester);
   });

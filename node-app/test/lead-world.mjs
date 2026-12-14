@@ -4,8 +4,11 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Lead } from '../dist/lead.js';
+import { ruleId, rulesOf } from '../dist/lead-files.js';
 import { systemModel, until } from './helpers.mjs';
 
+/** What a rule of the user's is cited by: its own words (lead-files.ts). */
+export { ruleId };
 export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 /** After the moment 领航 was switched on: what it handles. */
 export const later = () => new Date(Date.now() + 2000).toISOString();
@@ -107,6 +110,10 @@ export async function rig({ delegated = false } = {}) {
     /** The thread as written, every line. */
     lines: () => { try { return readFileSync(file('thread.jsonl'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)); } catch { return []; } },
     state: () => JSON.parse(readFileSync(file('state.json'), 'utf8')),
+    /** One of the three texts in 领航's home (rules.md, memory.md, playbooks/<slug>.md); '' when it is not there. */
+    home: name => { try { return readFileSync(join(directory, 'lead', 'home', name), 'utf8'); } catch { return ''; } },
+    /** The rules in rules.md, one a line. */
+    rules: () => rulesOf(r.home('rules.md')),
     rechecks: () => r.lines().filter(line => line.type === 'ask' && line.kind === 'recheck'),
     /** Lines written before the Lead is built: a card, an intent, the state. */
     seed: (lines, state) => {

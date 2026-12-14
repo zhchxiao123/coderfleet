@@ -44,30 +44,35 @@ The page (`ui/js/lead.js`) is laid out by who has to act. What waits for the use
 
 ### Operating principles and memory
 
-When 领航 is first enabled, the backend seeds `lead/SOUL.md` in its state directory and preserves existing files. Edit it on the backend host. The next ordinary decision run reads up to 4,000 characters. Automatic approval, question answering and merge runs leave out SOUL and anything remembered.
+When 领航 is first enabled, the backend seeds `lead/SOUL.md` in its state directory and preserves existing files. Edit it on the backend host. The next ordinary decision run reads up to 4,000 characters. Automatic approval, question answering and merge runs leave out SOUL and 记忆.
 
-Rules authorize actions. To add a rule by chat, send `记成规矩：<rule text>`. Automatic approvals and answers must cite an existing non-fixed rule ID, which is recorded with the decision. The fixed rules and merge checks still apply.
+### 规矩、记忆、打法: three texts the user edits
 
-What 领航 remembers (`state.json` `memories`, `src/lead-memory.ts`) only helps it judge and never grants anything. It comes in two kinds:
+What 领航 goes by is three texts in its own directory (`<state directory>/lead/home/`, mounted as `/lead` in its 工作间; `src/lead-files.ts`), each read and edited whole on either App:
 
-- **Judgments** say how the user settles a kind of thing, for one project or for all of them. They are kept only when the user says so. Either they keep a 记住？ row (`POST lead/remember/<id>` with `save`, optionally rewritten or rescoped, or `skip`), or they send `记住：<text>`, which is kept for all projects without a model run. 领航 offers a 记住？ row with `propose_memory`, using the user's current words only (never attachments). It also offers one when the user answers a finished-turn or job card against its advice.
-- **Facts** are things 领航 checked in a project itself. `note_fact` takes only a command that the same run actually ran there with `run_command`. A fact not checked for 14 days is marked `stale`, and the model is told to check it again: it notes the fact again or removes it with `retire_fact`.
+- **`rules.md` (规矩)**: one rule a line, in the user's words. A rule is cited by its own words (`ruleId`, a short hash; the line a workspace starts with, 读文件、改文件、跑测试：直接批, is `r1` and lets approvals through only), so a line that was edited is another rule. Automatic approvals and answers must cite a rule that is in the file, which is recorded with the decision. The rules that are code (the merge policy `r2`, the fixed rule) are not in the file: the model is told them and the 规矩 page shows them beside the text (`builtIn`). The fixed rules and merge checks still apply whatever the text says.
+- **`memory.md` (记忆)**: what was kept to help 领航 judge, under a heading for where it holds (`## 所有项目`, `## 项目 <id>`, `## 频道「name」`, `## 任务「title」`). It never grants anything.
+- **`playbooks/<slug>.md` (打法)**: how a kind of work is done; a playbook's first heading is its name. It grants nothing and is not tracked step by step.
 
-Words that grant something (批准, 合并, 放行, 不用问…) are refused in a memory's text and in its why: they belong in a rule. Runs that may grant something get no memories, no 记住？ lines and no 「记住：」 lines from the thread, and no memory tools. Other runs see at most 15 memories, the most relevant first. Their action tools take a `basis` (memory IDs), or the run calls `cite` when it only answers. Every `did`, `ask` or reply keeps what it went by as a snapshot: an approval's rule plus the memories cited. The view marks entries deleted since as `gone`.
+**Who writes them.** The user, directly (below). 领航 only with the user's say: `记成规矩：<rule text>` adds that sentence to 规矩 (`add_rule` takes nothing else), a card's tick does (批准时记成规矩), and `记住：<text>` adds a line to 记忆 without a model run (under the channel's or task's heading when said there). For anything else it offers a 记住？ row first (`propose_memory`, `to: 'memory' | 'rules'`; also when the user answers a finished-turn or job card against its advice) and writes only on `POST lead/remember/<id>` `{action: 'save'}` (`skip` waves it off). Words that grant something (批准, 合并, 放行, 不用问…) are never offered or kept as memory: they go to 规矩. `write_playbook` exists only in a run on words the user typed, for when they ask for a playbook to be saved or changed; `read_playbook` reads one, and `start_work`'s `playbook` sends the whole text after the first message.
 
-Both Apps show this the same way:
+**A rule counts only as the user last saved it.** `state.json` `rulesSeal` is the version of `rules.md` as the user saved it or as it was added to with their say. While the file is another (written from the 工作间, an editor, anything else), 领航 goes by none of its lines and adds none; the 规矩 page says so (`outside`) and the user's next save takes the text as it reads.
 
-- `basis` as chips (授权 / 判断 / 事实).
-- 记住？ rows in the thread and at the top of 等你 (the view's `remembering`, with `fromText`).
-- A 它记得的 tab next to 授权 under 规矩 (desktop) or ⋯ (phone), to search, edit or delete (`POST lead/memories` `{id, action: 'delete' | 'edit', patch}`).
+**What a run gets.** The rules as a list with their ids, always. 记忆 whole (it is kept within 16,000 characters; 规矩 8,000, a playbook 8,000, 50 playbooks), except in runs that may grant something (an approval, a question tool, a merge): those get no 记忆, no 记住？ lines and no 「记住：」 lines from the thread. Playbooks by name in the run on the user's words.
+
+**API.** `GET lead/knowledge` returns `{rules: {text, version, limit, outside?}, builtIn, memory: {text, version, limit}, playbooks: [{slug, title, text, version}], playbookLimit}`. `PUT lead/knowledge/rules|memory` `{text, base}` saves one whole; `PUT lead/knowledge/playbook` `{slug, text, base, remove?}` saves a playbook (`slug` and `base` empty: a new one) or deletes it. `base` is the version that was edited: when the text is another by now (the other App saved, 领航 added a line) the save is refused with 409 and a sentence, so nothing is overwritten unseen. The view's `knowledge` changes whenever a text does; the Apps fetch the texts again by it. All of these are open to a paired phone.
+
+**Both Apps** show 记住？ rows in the thread and at the top of 等你 (the view's `remembering`, with `target` and `fromText`), and under 规矩 (desktop) or ⋯ (phone) four tabs: 规矩, 记忆, 打法 (three texts, each with its count and 保存; 授权格子 sits under 规矩) and 工具. What is typed in a text's box is kept apart from the page's redraws: a refresh, another tab or closing the sheet does not lose it, and the box itself is not rebuilt while it is being typed in.
+
+**Carried over once.** On the first start with no `rules.md`, what an older version kept is written into the three texts, nothing left out: every rule of the user's, every memory under its project's heading (with why, and for a fact what was checked and when), lessons, every channel's and task's 300-character note under its own heading, every playbook's version in use as a numbered list. The old fields (`state.json` `rules`, `memories`, `lessons`, `playbooks`, `playing`; `board.json` `notes` and a task's `note`) stay where they were and are not read again. Thread lines an older version wrote (`basis`, `play`, a 记住？ row of `kind: 'judgment' | 'playbook'`) still load: what a line went by is no longer drawn, and an open row can still be kept.
 
 ### 授权格子: what 领航 settles by itself
 
-What 领航 may settle by itself after a finished turn lives in `state.json` `grants` (`src/lead-grants.ts`). It is set per cell: a kind of thing × a project or 所有项目, optionally until some date. The four kinds are `answer` (回答它的问题), `continue` (让它接着做), `skip` (先不做) and `dispatch` (按打法往下派, see 打法 below; it starts as L1 everywhere).
+What 领航 may settle by itself after a finished turn lives in `state.json` `grants` (`src/lead-grants.ts`). It is set per cell: a kind of thing × a project or 所有项目, optionally until some date. The three kinds are `answer` (回答它的问题), `continue` (让它接着做) and `skip` (先不做).
 
 - **L2** means 领航 does it and leaves a line the user can 改口. **L1** means it asks with a card.
 - **Which setting applies:** a project's own setting wins. Otherwise 所有项目's L2 applies, otherwise L1.
-- **The model only gets tools for L2 cells**, and each cell is read again when the model acts, so a cell taken back meanwhile is not used. The did records `act` and the grant ID as its basis. A question tool (AskUserQuestion) counts as `answer`: it may be answered by citing that project's `answer` grant ID, and such an answer can be 改口'd.
+- **The model only gets tools for L2 cells**, and each cell is read again when the model acts, so a cell taken back meanwhile is not used. The did records `act` and the grant ID (`ruleId`). A question tool (AskUserQuestion) counts as `answer`: it may be answered by citing that project's `answer` grant ID, and such an answer can be 改口'd.
 - **Defaults:** `continue` and `skip` start as 所有项目 L2 (`g-continue`, `g-skip`), so nothing changes until the user takes them back.
 - **Rules still apply:** the user's own rules still let 领航 reply when it cites one; the reply is then recorded under that rule, not a cell. Fixed rules, approvals and merge limits are not cells.
 - **Upgrade offer:** a card offers L2 after the user personally decided at least 20 cards of that kind in that project within 30 days, at least 9 in 10 as advised, with nothing taken back among the latest 10 things 领航 did there.
@@ -75,22 +80,8 @@ What 领航 may settle by itself after a finished turn lives in `state.json` `gr
 - **Going back to asking:** when 2 of the latest 10 things done in a project's cell were taken back, that cell goes back to L1 with the reason in the thread. What was done counts from the cell's last change (`counted`), so following 所有项目 again starts clean.
 - **Changing a cell:** `POST lead/grants` `{action: 'grant' | 'revoke' | 'reset', project, type, days?}` changes a cell (days 1–365). It closes any card still open about that cell.
 
-On the desktop the 授权 tab opens with the grid of what 领航 does by itself (the view's `grantTypes` and `grantCells`: 所有项目 first, then a row per project): a click on a cell gives 授权 (optionally for some days), 收回 and 跟所有项目, each `POST lead/grants`. A `grant` card is answered only on the card itself (its own options, no 按建议办 or typed answer); 等你's drawer gives it only 看看, which goes to it in the thread. A 授权 chip of `kind: 'grant'` opens the grid at its cell.
+On the desktop the 规矩 tab has, under the rules' text, the grid of what 领航 does by itself (the view's `grantTypes` and `grantCells`: 所有项目 first, then a row per project): a click on a cell gives 授权 (optionally for some days), 收回 and 跟所有项目, each `POST lead/grants`. A `grant` card is answered only on the card itself (its own options, no 按建议办 or typed answer); 等你's drawer gives it only 看看, which goes to it in the thread.
 
-### 打法: playbooks the user keeps
-
-A playbook (`state.json` `playbooks`, `src/lead-playbooks.ts`) is a way of doing a kind of work: a name, when to use it, steps, and for each step its 验收 (what it must show to count as done) and whether it is a 停点 (stop after it until the user has looked). It grants nothing: approvals, merging and pushing still go by the fixed rules.
-
-- **Saving:** only the user saves one, on a 「存成打法？」 row (a `remember` item of `kind: 'playbook'` with the draft in `playbook`; `POST lead/remember/<id>` `save` or `skip`). 领航 offers one with `propose_playbook` when the user dictates steps, asks to change one (`replaces`: saved as the next version), or when it saw the same steps asked for in two or more conversations (`source: 'lead'`).
-- **Versions:** every change is a new version; bringing an older one back adds it as the newest (`回到 vN`), so the number only grows. `POST lead/playbooks` `{action: 'rollback', id, version}` / `{action: 'delete', id}` / `{action: 'limit', id, maxOpen}` (1–10, default 3).
-- **Starting work:** `start_work` takes `playbook` (a name or ID; the project's own first, then one for every project). A playbook named like a built-in skill wins over the skill, and the start line says so; given both `playbook` and `skill`, the playbook is used. The first message is 「按〔名 vN〕做：…」, the whole playbook in `<打法 …>` markers, and 「现在只做第 1 步」. At most `maxOpen` conversations go along a playbook at once (`open` in the view).
-- **Where a conversation stands:** `state.json` `playing[conversationId] = {playbook, version, step}`, the step last sent. A conversation stays on the version it was started on.
-- **The next step:** when a turn ends, the model reads the step it is at and the playbook. A step goes out by itself (`dispatch` tool; a `reply` did with `act: 'dispatch'`, `play` and a basis naming the cell and the playbook) only when the `dispatch` cell is L2, the step just done is no 停点, the user did not take the last step back, the account is known, under 90% and not billed by use, and the step's words reach nothing outward (all read again when it sends). Otherwise it is a `finished` card with `act: 'dispatch'`, `play`, and the step's message as its `lean`, so 按建议办 sends exactly that step; why it waits is the card's `why`. The pointer moves only when the step went out (sent by itself, or the card answered as advised); 改口 on a step it sent moves it back one and marks it `held`, so that step goes on a card until the user sends one. While a step is left to send, `continue` is not offered there, and a reply or answer that names a step is refused: steps go out only as themselves. A held card carries no `act`, so routine stop points do not count toward offering `dispatch` L2. Sending the next step does not count toward the reply streak.
-- **Versions kept:** the latest 30, plus any a conversation still goes along. A draft that replaces a playbook records the version it was written against (`base`); saving it after the playbook moved on is refused.
-- The view's `playbooks` lists each with its current `version`, `when`, `steps`, all `versions`, `uses`, `lastUsed`, `maxOpen` and `open`. A basis chip of `kind: 'playbook'` names the playbook, version and step.
-- **Desktop** (`ui/js/lead.js`): a 「存成打法？」 row shows the name, scope, when, the numbered steps with each 验收 and the 停点 marked, 改成 vN for a new version, and 存下 / 不用 (no editing: ask 领航 for another draft); settled, one line. The 规矩 sheet's third tab 打法 has a card per playbook: its steps, 在做 open/maxOpen · 用过 N 次, the 最多同时 box (1–10, saved on change), the versions (回到这版 on the ones not in use) and 删除 (asks first). An 打法 chip opens that tab on the playbook; a finished card along one says 按打法〔name vN〕第 N 步.
-
-Older lessons migrate on start: confirmed ones become judgments for all projects, and unconfirmed ones become 记住？ rows.
 
 ### 外部工具: MCP servers 领航 may use
 
@@ -122,9 +113,9 @@ A 定时 may carry a 先检查 (`check`, `src/schedule-check.ts`): a shell comma
 
 见[使用说明](../docs/jobs.md)。`src/lead-board.ts` 保存自建频道、任务、执行对话关联和完成时的摘要（后端状态目录下的 `lead/board.json`）。项目频道根据可对话的项目动态生成。`GET lead` 及 `GET lead/changes` 返回相同的 `board` 视图，`POST lead/board` 接受任务或频道操作，`POST lead/messages` 可带频道 ID。`GET lead/earlier` 支持 `channel` 参数，按频道筛选后再分页。模型查阅频道记录和历史分页使用相同的筛选逻辑。
 
-`src/lead.ts` 给领航提供 `save_task`、`suggest_task`、`list_tasks`、`read_task`、`start_saved_task` 和已有的 `start_work`。任务中补充的消息只可转达给关联的执行对话。独立分支、审批和复审仍走对话的原流程。自装 Skill 与已保存打法继续可用。`src/skills.ts` 只用于迁移旧版安装的 Skill。测试见 `test/lead-board.test.mjs` 和 `test/skills.test.mjs`。
+`src/lead.ts` 给领航提供 `save_task`、`suggest_task`、`list_tasks`、`read_task`、`start_saved_task` 和已有的 `start_work`。任务中补充的消息只可转达给关联的执行对话。独立分支、审批和复审仍走对话的原流程。自装 Skill 与已保存的打法继续可用。`src/skills.ts` 只用于迁移旧版安装的 Skill。测试见 `test/lead-board.test.mjs` 和 `test/skills.test.mjs`。
 
-任务的跟进规则在 `src/lead-progress.ts`。每个执行对话的分工、验收依据、自动跟进次数、记忆和交接状态保存在任务里。整体验收只读，使用每个对话的最新回合 ID 校验结果时效。测试见 `test/lead-progress.test.mjs`。
+任务的跟进规则在 `src/lead-progress.ts`。每个执行对话的分工、验收依据、自动跟进次数和交接状态保存在任务里；在任务里说的「记住：…」记进「记忆」里这件任务的小节。整体验收只读，使用每个对话的最新回合 ID 校验结果时效。测试见 `test/lead-progress.test.mjs`。
 
 构建后可用 `node scripts/lead-smoke.mjs --live [工作区目录]` 做显式的真实模型验证。默认读取本机 `~/.coderfleet` 选定的领航模型，会消耗模型额度。所有项目、工作对话和执行结果均为合成数据，测试使用临时状态目录，不会在实际项目中执行工作。请使用支持 Zstandard 的 Node.js 版本，例如 Node 24。
 
@@ -178,4 +169,4 @@ Conversations and turns are stored the Python way, in the workspace: `conversati
 
 `lead.ts` 在最后一个执行对话核对通过后检查任务是否满足自动验收条件。自动验收与用户发起的核对共用只读工具集，开始前和写回前检查每个对话的最新回合与跟进状态。手动关联的任务可在详情中主动核对。历史依据随最近 60 条进展保留。
 
-`GET conversations/changes` 的 `taskNotices` 随核对版本和结论更新，分页时覆盖所有项目的当前任务。两端用任务 ID、回合版本及结论去重。通知只展示任务标题和结论类别，不包含依据或记忆正文。后端测试见 `test/lead-progress.test.mjs` 和 `test/notifications.test.mjs`。
+`GET conversations/changes` 的 `taskNotices` 随核对版本和结论更新，分页时覆盖所有项目的当前任务。两端用任务 ID、回合版本及结论去重。通知只展示任务标题和结论类别，不包含依据。后端测试见 `test/lead-progress.test.mjs` 和 `test/notifications.test.mjs`。
