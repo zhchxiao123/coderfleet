@@ -1125,7 +1125,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       // The user's time is a line under the bubble, on their side (as in a conversation).
       'user' => Padding(key: key, padding: const EdgeInsets.only(top: 4),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          UserMessage(text: item.text, images: item.attachments, cache: images, time: item.at, label: item.queued ? '已排队' : null),
+          UserMessage(text: item.text, images: item.attachments, cache: images, time: item.at, label: item.queued ? '已排队' : item.into.isNotEmpty ? '一起处理' : null),
           ..._progress(item),
         ])),
       // A reply's time is under its words, on its side (as under a conversation's answer); its head says only whose words go to whom.
@@ -1232,10 +1232,18 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     bool quiet((LeadItem, bool) entry) => !entry.$2 && (_settled(entry.$1) || _elsewhere(entry.$1));
     final rows = <Widget>[];
     // A newly queued bubble must not split a preceding turn from its reply.
-    final users = shown.where((item)=>item.type=='user').map((item)=>item.id).toList();
-    final nextUser = {for (var i=1; i<users.length; i++) users[i-1]: users[i]};
+    // (Words the run on the line before took in are answered by that run's reply: it goes under them.)
+    final users = shown.where((item)=>item.type=='user').toList();
+    String? nextUser(String owner) {
+      final at = users.indexWhere((item)=>item.id == owner);
+      if (at < 0) return null;
+      for (final item in users.skip(at + 1)) {
+        if (item.into != owner) return item.id;
+      }
+      return null;
+    }
     void place(String owner, Widget row) {
-      final next = nextUser[owner];
+      final next = nextUser(owner);
       final index = next == null ? -1 : rows.indexWhere((w)=>w.key == ValueKey(next));
       rows.insert(index < 0 ? rows.length : index, row);
     }

@@ -1,0 +1,267 @@
+// 领航 on several things at once: its own thread, each channel's, each task's are lanes of their own. The user's words never wait
+// behind an event, one task's events never behind another's, and what stops in one task's conversations is taken up in order, in
+// the conversation kept for that task (what was said in the task is there to read); an approval is settled apart, from nothing.
+// Words said while 领航 is on the user's line before go into that run, which answers both.
+// The backend is the in-memory stand-in (lead-world.mjs); the model's answers can be held back.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { until } from './helpers.mjs';
+import { rig, sleep } from './lead-world.mjs';
+import { run } from '../dist/lead-engine.js';
+import { systemModel } from './helpers.mjs';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const past = new Date(Date.now() - 3_600_000).toISOString();
+const on = { enabled: true, since: past, handled: [], rules: [], manual: [], dismissed: {}, pending: [] };
+const ago = ms => new Date(Date.now() - ms).toISOString();
+const ended = (w, c, extra = {}) => w.turn(c, { status: 'done', answer: '查完了，要我接着改吗？', ...extra, createdAt: ago(1000), finishedAt: ago(0) });
+const idle = lead => until(() => lead.view().working, value => value === null, 'idle');
+const heard = request => JSON.stringify(request.body.messages);
+const replies = lead => lead.view().items.filter(item => item.type === 'lead').map(item => item.text);
+/** An answer the test lets go when it wants: `held(n)` waits for n of them to be asked for, `go()` lets all of them through. */
+function gate() {
+  const waiting = [];
+  return {
+    hold: answer => new Promise(resolve => waiting.push(() => resolve(answer))),
+    held: count => until(() => waiting.length, value => value >= count, count + ' answers held'),
+    count: () => waiting.length,
+    go: () => { for (const release of waiting.splice(0)) release(); },
+  };
+}
+
+test('the user\'s words are answered while events are still looked at; two tasks\' events go on at once, one task\'s in order', { timeout: 60_000 }, async () => {
+  const r = await rig();
+  const events = gate();
+  try {
+    r.seed(null, on);
+    const lead = r.lead();
+    const one = r.w.conv('登录页改版');
+    const two = r.w.conv('账单导出');
+    const also = r.w.conv('登录页改版 · 手机端');
+    // Two tasks; the first has two conversations.
+    lead.setFollow(one.id, true);
+    lead.setFollow(two.id, true);
+    const task = lead.taskLinks().get(one.id).taskId;
+    lead.boardAction({ action: 'link', id: task, conversation: also.id, delegate: true });
+    assert.equal(lead.taskLinks().get(also.id).taskId, task);
+    ended(r.w, one, { prompt: '查登录页' });
+    ended(r.w, two, { prompt: '查账单' });
+    r.w.script = ({ event, said }) => event ? events.hold([['reply', { text: '接着改', reason: '只读，接着办' }]]) : said ? '在，听着呢' : '没事';
+    lead.scan();
+    // Both are with the model before either is answered.
+    await events.held(2);
+    assert.equal(r.llm.requests.length, 2);
+    assert.match(r.llm.requests[0].prompt, /对话「登录页改版」/);
+    assert.match(r.llm.requests[1].prompt, /对话「账单导出」/);
+    // The user's words: not queued behind them, and answered while they are still held.
+    const receipt = lead.say('在吗');
+    assert.equal(receipt.queued, undefined);
+    await until(() => replies(lead), value => value.includes('在，听着呢'), 'the answer to the user');
+    assert.equal(events.count(), 2, 'both events are still with the model');
+    assert.equal(r.w.counts.send, 0);
+    // A turn ends in the first task's other conversation meanwhile: it waits for what the task is on, and for nothing else.
+    ended(r.w, also, { prompt: '查手机端登录页' });
+    for (let index = 0; index < 5; index += 1) { lead.scan(); await sleep(5); }
+    const about = () => r.llm.requests.filter(request => /现在要你处理的事/.test(request.prompt));
+    assert.equal(about().length, 2, 'the task\'s next event has not started');
+    events.go();
+    await events.held(1);
+    assert.match(about()[2].prompt, /对话「登录页改版 · 手机端」/);
+    // It is read in the task's conversation: what was settled about the first is there.
+    assert.match(heard(about()[2]), /对话「登录页改版」[\s\S]*"name":"reply"/);
+    assert.doesNotMatch(heard(about()[2]), /账单导出/);
+    events.go();
+    await idle(lead);
+    assert.equal(r.w.counts.send, 3);
+  } finally { events.go(); await r.close(); }
+});
+
+test('what stops in a task\'s conversation is read in the conversation kept for the task; an approval is settled apart, from nothing', { timeout: 60_000 }, async () => {
+  const r = await rig({ delegated: true });
+  try {
+    r.seed(null, on);
+    const lead = r.lead();
+    const c = r.w.conv('支付回调');
+    const taskId = lead.taskLinks().get(c.id).taskId;
+    r.w.script = ({ event, said }) => said ? '记下了' : /这一轮结束了/.test(event) ? [['reply', { text: '接着查', reason: '只读' }]] : '没事';
+    lead.say('这件事只许看，不许改线上配置', [], { taskId });
+    await idle(lead);
+    const before = r.llm.requests.length;
+    ended(r.w, c, { prompt: '查回调为什么丢' });
+    await r.settle(lead);
+    const event = r.llm.requests.slice(before).find(request => /这一轮结束了/.test(request.prompt));
+    assert.ok(event, 'the finished turn was put to the model');
+    // What the user said in the task is there, as said; how things stand is in the system prompt, not in what was said.
+    assert.match(heard(event), /这件事只许看，不许改线上配置/);
+    assert.match(heard(event), /记下了/);
+    assert.doesNotMatch(heard(event), /# 现在的情况/);
+    // The next thing that stops there reads what was settled about the one before.
+    r.w.turns[c.id].at(-1).status = 'done';
+    r.w.turns[c.id].at(-1).finishedAt = ago(0);
+    ended(r.w, c, { prompt: '接着查', answer: '查到了，是签名校验的问题，要我修吗？' });
+    const second = r.llm.requests.length;
+    await r.settle(lead);
+    const again = r.llm.requests.slice(second).find(request => /这一轮结束了/.test(request.prompt));
+    assert.ok(again);
+    assert.match(heard(again), /查完了，要我接着改吗？[\s\S]*"name":"reply"[\s\S]*查到了，是签名校验的问题/);
+    // An approval asked there: nothing of the task's conversation goes with it.
+    const d = r.w.conv('支付回调 · 修复');
+    const linked = lead.taskLinks().get(d.id).taskId;
+    lead.say('修的时候别动签名密钥', [], { taskId: linked });
+    await idle(lead);
+    const third = r.llm.requests.length;
+    r.w.turn(d, { status: 'running', permission: { id: 'p1', title: '选一个', details: '', questions: [{ question: '用哪个库', options: [{ label: 'zod' }, { label: 'yup' }] }] } });
+    await r.settle(lead);
+    const approval = r.llm.requests.slice(third).find(request => /用哪个库/.test(request.prompt));
+    assert.ok(approval, 'the approval was put to the model');
+    assert.doesNotMatch(heard(approval), /修的时候别动签名密钥/);
+    assert.equal(approval.body.messages.filter(message => message.role === 'user').length, 1);
+  } finally { await r.close(); }
+});
+
+test('words said while 领航 is on the line before go into that run: one answer for both, nothing queued; 记住： and the like still wait their turn', { timeout: 60_000 }, async () => {
+  const r = await rig();
+  const first = gate();
+  try {
+    const lead = r.lead();
+    let asked = 0;
+    r.w.script = ({ prompt }) => { asked += 1; return asked === 1 ? first.hold('先看第一句') : /又说了一句/.test(prompt) ? '两句都办了' : '好'; };
+    const a = lead.say('把登录页的报错查一下');
+    await first.held(1);
+    const b = lead.say('顺便看看注册页');
+    assert.equal(b.into, a.id);
+    assert.equal(b.queued, undefined);
+    assert.deepEqual(r.state().pending.map(entry => entry.id), [a.id], 'only the first line waits for an answer');
+    first.go();
+    await idle(lead);
+    assert.equal(r.llm.requests.length, 2, 'one run: its first words, then once more with what was said meanwhile');
+    assert.match(r.llm.requests[1].prompt, /用户又说了一句[\s\S]*顺便看看注册页/);
+    assert.match(heard(r.llm.requests[1]), /把登录页的报错查一下/);
+    const lines = lead.view().items.filter(item => item.type === 'user' || item.type === 'lead');
+    assert.deepEqual(lines.map(item => [item.type, item.text, item.into ?? item.requestId ?? '']), [['user', '把登录页的报错查一下', ''], ['user', '顺便看看注册页', a.id], ['lead', '两句都办了', a.id]]);
+    assert.deepEqual(r.state().pending, []);
+    // The next run has both in what was said, and neither again in 最近的记录.
+    lead.say('还有别的吗');
+    await idle(lead);
+    const later = r.llm.requests.at(-1);
+    assert.match(heard(later), /顺便看看注册页/);
+    assert.doesNotMatch(later.prompt.split('## 用户刚对你说')[0], /用户：顺便看看注册页|用户：把登录页的报错查一下/);
+    // What is an instruction by its wording stays a run of its own, judged by its own words: said while a run goes on, it waits.
+    // And plain words said while others wait keep their place behind them.
+    const second = gate();
+    r.w.script = () => second.hold('好');
+    lead.say('再查一下首页');
+    await second.held(1);
+    const alone = ['记住：首页的图都走 CDN', '记成规矩：文档改动直接批', '批准', '都批准吧。', '收下并合并', '这个对话交给领航'].map(words => lead.say(words));
+    for (const item of alone) assert.deepEqual([item.text, item.into, item.queued], [item.text, undefined, true]);
+    const behind = lead.say('首页顺便也看下加载速度');
+    assert.deepEqual([behind.into, behind.queued], [undefined, true]);
+    second.go();
+    await second.held(1);
+    second.go();
+    await until(() => { second.go(); return lead.view().working; }, value => value === null, 'all answered');
+    assert.equal(replies(lead).some(text => /记住了/.test(text)), true);
+    const order = r.llm.requests.map(request => request.prompt.split('## 用户刚对你说\n')[1] ?? '').filter(Boolean);
+    assert.deepEqual(order.slice(-6), ['再查一下首页', '记成规矩：文档改动直接批', '批准', '都批准吧。', '收下并合并', '这个对话交给领航', '首页顺便也看下加载速度'].slice(-6));
+  } finally { first.go(); await r.close(); }
+});
+
+test('words given to a run that stops before its model saw them are not lost: they are the next run, by themselves', { timeout: 60_000 }, async () => {
+  const r = await rig();
+  const first = gate();
+  try {
+    const lead = r.lead();
+    let asked = 0;
+    r.w.script = ({ said }) => { asked += 1; return asked === 1 ? first.hold('先看第一句') : '单独办了：' + said.trim(); };
+    const a = lead.say('把登录页的报错查一下');
+    await first.held(1);
+    const b = lead.say('顺便看看注册页');
+    assert.equal(b.into, a.id);
+    assert.equal(lead.stop(lead.view().run), true);
+    await idle(lead);
+    first.go();
+    assert.equal(replies(lead).at(-1), '单独办了：顺便看看注册页');
+    assert.equal(lead.view().items.find(item => item.type === 'lead' && item.text.startsWith('单独办了')).requestId, b.id);
+    assert.deepEqual(r.state().pending, []);
+    // Answered by itself, the line is no longer shown as part of the first's run.
+    assert.equal(lead.view().items.find(item => item.id === b.id).into, undefined);
+  } finally { first.go(); await r.close(); }
+});
+
+test('the user is answered one line at a time, wherever it was said: the page shows that run, and its steps can be read while it goes on', { timeout: 60_000 }, async () => {
+  const r = await rig();
+  const answers = gate();
+  try {
+    const lead = r.lead();
+    const id = lead.boardAction({ action: 'create', goal: '查登录跳转' });
+    r.w.script = ({ prompt }) => answers.hold(/任务里问的/.test(prompt) ? '任务里答的' : '主线里答的');
+    const a = lead.say('主线里问的');
+    await answers.held(1);
+    // Said in a task meanwhile: another place, so not that run's; it waits for the answer being written.
+    const b = lead.say('任务里问的', [], { taskId: id });
+    assert.deepEqual([b.into, b.queued], [undefined, true]);
+    const view = lead.view();
+    assert.deepEqual([view.run, view.chatTurn.id], ['u:' + a.id, a.id]);
+    // (Asked from outside the run, as the page does.)
+    assert.equal(lead.run(view.liveRun).live, true);
+    assert.equal(lead.run('none'), undefined);
+    answers.go();
+    await answers.held(1);
+    assert.equal(lead.view().run, 'u:' + b.id);
+    answers.go();
+    await idle(lead);
+    assert.deepEqual(replies(lead), ['主线里答的', '任务里答的']);
+  } finally { answers.go(); await r.close(); }
+});
+
+test('stopping 领航 ends what it was looking at for the conversations, not its answer to the user', { timeout: 60_000 }, async () => {
+  const r = await rig({ delegated: true });
+  const answers = gate();
+  try {
+    r.seed(null, on);
+    const lead = r.lead();
+    const c = r.w.conv('搜索优化');
+    ended(r.w, c, { prompt: '查搜索慢' });
+    r.w.script = ({ event }) => answers.hold(event ? [['reply', { text: '接着查', reason: '只读' }]] : '听到了');
+    lead.scan();
+    await answers.held(1);
+    lead.say('先都停一下');
+    await answers.held(2);
+    lead.setEnabled(false);
+    answers.go();
+    await idle(lead);
+    assert.equal(r.w.counts.send, 0, 'nothing went to the conversation');
+    assert.equal(replies(lead).at(-1), '听到了');
+  } finally { answers.go(); await r.close(); }
+});
+
+test('the engine: words added while the model writes its last words get one more round; added to a run that then ends, they are reported as not taken', { timeout: 60_000 }, async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'cf-engine-add-'));
+  const llm = await systemModel(prompt => /插进来的话/.test(prompt) ? '两件都说完了' : '这是第一句的回答，写得慢一点', { pace: 15 });
+  const config = { name: 'm', provider: 'anthropic', apiKey: 'sk-ant-test', model: 'm', baseUrl: 'http://127.0.0.1:' + llm.port, proxy: '', problem: '' };
+  const tools = [{ name: 'finish', description: '结束', parameters: { type: 'object', properties: {} } }];
+  try {
+    let add, added = false;
+    const taken = [];
+    const result = await run({ llm: config, directory, system: 's', prompt: '第一句', tools, limitMs: 30_000, session: join(directory, 'kept'), call: async () => ({ output: '' }),
+      onOpen: put => { add = put; }, onTaken: words => taken.push(words),
+      onText: words => { if (words && !added) { added = true; assert.equal(add('插进来的话'), true); } } });
+    assert.equal(result.text, '两件都说完了');
+    assert.deepEqual(taken, ['插进来的话']);
+    assert.equal(llm.requests.length, 2);
+    assert.equal(add('太晚了'), false, 'a run that is over takes nothing');
+  } finally { await llm.close(); }
+  const ending = await systemModel(() => [['finish', {}]]);
+  try {
+    const taken = [];
+    let add;
+    const result = await run({ llm: { ...config, baseUrl: 'http://127.0.0.1:' + ending.port }, directory, system: 's', prompt: '第一句', tools, limitMs: 30_000,
+      call: async () => { assert.equal(add('没赶上的话'), true); return { output: '完', end: true }; },
+      onOpen: put => { add = put; }, onTaken: words => taken.push(words) });
+    assert.equal(result.ended, true);
+    assert.deepEqual(taken, []);
+    assert.equal(ending.requests.length, 1);
+  } finally { await ending.close(); }
+});

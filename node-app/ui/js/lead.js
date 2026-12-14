@@ -1206,6 +1206,8 @@
     if (item.type === 'user') {
       const time = CF.messageTime(item.at);
       if (item.queued) time?.append(h('span', ' · 已排队'));
+      // Said while 领航 was on the line before: that run took it in, and its answer is for both.
+      else if (item.into) time?.append(h('span', ' · 一起处理'));
       const message = h('div.user-msg', attachmentList(item.attachments), item.text ? CF.userWords(item.text, time) : null, time);
       if (!item.progress?.length) return message;
       return h('div.lead-request', { dataset: { message: item.id } }, message, progressOf(item));
@@ -1938,7 +1940,8 @@
       if (!entry.requestId) continue;
       const owner = items.findIndex(i=>i.type==='user' && i.id===entry.requestId);
       if (owner < 0) continue;
-      const next = items.findIndex((i,n)=>n>owner && i.type==='user');
+      // (Not above words the same run took in: it answers them too.)
+      const next = items.findIndex((i,n)=>n>owner && i.type==='user' && i.into!==entry.requestId);
       const at = items.indexOf(entry);
       if (next >= 0 && at > next) items.splice(next,0,...items.splice(at,1));
     }

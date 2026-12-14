@@ -82,6 +82,24 @@ Finder settled(String who, [String? answer]) => find.byElementPredicate((element
     }, description: 'a settled card: $who ${answer ?? ''}');
 
 void main() {
+  testWidgets('words the run took in while it went on are marked 一起处理; its answer comes under both, above what is queued', (tester) async {
+    await openLead(tester, width: 390, prepare: (b, _) {
+      b.leadItems..clear()..addAll([
+        {'type':'user','id':'a','text':'查登录页'},
+        {'type':'user','id':'b','text':'顺便看注册页','into':'a'},
+        {'type':'user','id':'c','text':'另一件事','queued':true},
+        {'type':'lead','id':'z','requestId':'a','run':'r','text':'两句都办了'},
+      ]);
+    });
+    double top(String text) => tester.getTopLeft(find.textContaining(text, findRichText: true).first).dy;
+    expect(find.text('一起处理'), findsOneWidget);
+    expect(find.text('已排队'), findsOneWidget);
+    expect(top('查登录页') < top('顺便看注册页'), isTrue);
+    expect(top('顺便看注册页') < top('两句都办了'), isTrue);
+    expect(top('两句都办了') < top('另一件事'), isTrue);
+    await teardown(tester);
+  });
+
   testWidgets('转发确认后等总结，重连恢复同一轮，正文到达后替换提示', (tester) async {
     final (b, _) = await openLead(tester, width: 390, prepare: (b, _) {
       b.leadItems..clear()..add({'type':'user','id':'a','text':'交代检查'});

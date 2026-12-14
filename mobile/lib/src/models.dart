@@ -577,7 +577,7 @@ class LeadMemory {
 /// kind `playbook`: 存成打法？, a playbook it offers to keep) or `tool` (an outside tool it called, [tool]).
 class LeadItem {
   LeadItem({
-    required this.id, required this.type, this.queued = false, this.requestId = '', this.partial = '', this.progress = const [], this.progressId = '', this.channel = '', this.taskId = '', this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
+    required this.id, required this.type, this.queued = false, this.requestId = '', this.partial = '', this.into = '', this.progress = const [], this.progressId = '', this.channel = '', this.taskId = '', this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false,
     this.kind = '', this.title = '', this.rule = '', this.quote, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
     this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.archived = false, this.at, this.run = '', this.reminder = '',
@@ -587,7 +587,7 @@ class LeadItem {
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
         progress: [for (final step in _maps(json['progress']))
           (tool: Tool.fromJson(step), summary: _text(step['summary']))],
-        requestId: _text(json['requestId']), partial: _text(json['partial']),
+        requestId: _text(json['requestId']), partial: _text(json['partial']), into: _text(json['into']),
         progressId: _text(json['progressId']),
         id: _text(json['id']), queued: json['queued'] == true, channel: _text(json['channel']), taskId: _text(json['taskId']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
         conversation: _text(json['conversation']), projectId: _text(json['projectId']), action: _text(json['action']), asked: _text(json['asked']),
@@ -617,6 +617,8 @@ class LeadItem {
   final bool queued, undone;
   final List<({Tool tool, String summary})> progress;
   final String progressId, requestId, partial;
+  /// (The user's words.) The line whose run took these in, said while it was going on; its reply answers both.
+  final String into;
   /// `did`: 改口 can still take it back ([BackendClient.leadAmend]): words 领航 sent a conversation by itself (`reply`), or an offer it
   /// left alone (`skip`, where `asked` is the offer and nothing was sent). [amended]: what the user said there instead ('' when not taken back).
   final bool amend;
