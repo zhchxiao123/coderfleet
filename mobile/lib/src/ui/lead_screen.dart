@@ -805,6 +805,28 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
             Expanded(child: Text(view.names.contains(name) ? name : '$name（已删除）', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontSize: 14.5))),
           ])),
         ),
+      // 思考量: the levels the backend lists, as the desktop's model menu has them; a backend too old to have it lists none.
+      if (view.thinkingLevels.isNotEmpty) ...[
+        const SizedBox(height: 10),
+        Text('思考量', style: Theme.of(sheet).textTheme.titleMedium),
+        const SizedBox(height: 4),
+        Text('越高想得越细，也越慢、越费。', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)),
+        const SizedBox(height: 8),
+        Row(children: [
+          for (final (index, (id: level, :label)) in view.thinkingLevels.indexed) ...[
+            if (index > 0) const SizedBox(width: 6),
+            Expanded(child: InkWell(
+              key: ValueKey('thinking:$level'), borderRadius: BorderRadius.circular(10),
+              onTap: level == view.thinking ? null : () => act(() => widget.client.leadThinking(level)),
+              child: Container(
+                alignment: Alignment.center, padding: const EdgeInsets.symmetric(vertical: 9),
+                decoration: BoxDecoration(color: level == view.thinking ? palette.accent.withValues(alpha: 0.12) : palette.fill, borderRadius: BorderRadius.circular(10)),
+                child: Text(label, style: TextStyle(color: level == view.thinking ? palette.accent : palette.text2, fontSize: 14, fontWeight: level == view.thinking ? FontWeight.w600 : FontWeight.w400)),
+              ),
+            )),
+          ],
+        ]),
+      ],
       const SizedBox(height: 12),
     ];
   }

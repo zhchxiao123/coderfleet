@@ -816,7 +816,7 @@ class LeadBoard {
 /// 领航's state as GET lead and GET lead/changes return it.
 class LeadView {
   LeadView({
-    this.board, this.manual = const [], this.activeChannel = '', required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.rules = const [], this.waiting = 0, this.items = const [], this.earlier = 0,
+    this.board, this.manual = const [], this.activeChannel = '', required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.thinking = '', this.thinkingLevels = const [], this.rules = const [], this.waiting = 0, this.items = const [], this.earlier = 0,
     this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.progressVersion = 0, this.chatTurn, this.hasChatTurns = false, this.run, this.liveRun, this.waitingList = const [],
     this.limits = const [], this.memories = const [], this.remembering = const [], this.mergeLimits = (files: 10, lines: 400),
     this.grantTypes = const {}, this.grantCells = const [], this.playbooks = const [], this.tools = const [], this.toolTiers = const {},
@@ -825,6 +825,9 @@ class LeadView {
         manual: _strings(json['manual']), board: json['board'] is Map ? LeadBoard.fromJson(_map(json['board'])) : null, activeChannel: _text(json['activeChannel']),
         configured: json['configured'] == true, enabled: json['enabled'] == true, model: _text(json['model']), problem: _text(json['problem']),
         names: (json['names'] is List ? json['names'] as List : const []).whereType<String>().toList(), chosen: _text(json['chosen']),
+        // (A backend from before 思考量 says neither: it runs without thinking, and has nothing to set.)
+        thinking: json['thinking'] is String ? json['thinking'] as String : '',
+        thinkingLevels: _maps(json['thinkingLevels']).map((item) => (id: _text(item['id']), label: _text(item['label']))).where((item) => item.id.isNotEmpty).toList(),
         rules: _maps(json['rules']).map((item) => LeadRule(_text(item['text']), fixed: item['fixed'] == true)).toList(),
         waiting: json['waiting'] is int ? json['waiting'] as int : 0, items: _maps(json['items']).map(LeadItem.fromJson).toList(),
         earlier: json['earlier'] is int ? json['earlier'] as int : 0,
@@ -857,6 +860,10 @@ class LeadView {
   /// The models 领航 may be given (managed on the computer), and the one picked ('' = the first).
   final List<String> names;
   final String chosen;
+  /// 思考量: how much its model thinks before it answers, and the levels it may be set to with the names the backend gives them
+  /// (the desktop draws the same list); '' and none from a backend too old to have it.
+  final String thinking;
+  final List<({String id, String label})> thinkingLevels;
   final List<LeadRule> rules;
   /// What it remembers, newest first ([BackendClient.leadChangeMemory] edits or deletes one).
   final List<LeadMemory> memories;

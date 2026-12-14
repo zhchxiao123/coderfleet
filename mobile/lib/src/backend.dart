@@ -513,6 +513,9 @@ class BackendClient {
   /// Which model 领航 judges with: one of [LeadView.names], '' for the first.
   Future<void> leadModel(String name) => _call('PUT', 'lead/model', body: {'model': name});
 
+  /// 思考量: how much 领航's model thinks before it answers (one of [LeadView.thinkingLevels]).
+  Future<void> leadThinking(String level) => _call('PUT', 'lead/model', body: {'thinking': level});
+
   /// Takes back what 领航 settled (stops the turn it started or let go on).
   Future<void> leadUndo(String didId) => _call('POST', 'lead/undo/$didId');
 

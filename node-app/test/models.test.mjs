@@ -35,6 +35,16 @@ test('models: an older system model moves over, each use picks one, and no use i
     // 领航's own pick, the same one the phone makes; its view lists what may be picked.
     const lead = (await env.put('lead/model', { model: 'fast' })).body;
     assert.deepEqual([lead.chosen, lead.names, lead.model, lead.configured], ['fast', ['gpt-6.2-sol', 'fast'], 'claude-haiku-4-5', true]);
+    // 思考量 goes the same way (the phone may set it too): high until picked, kept, and nothing else is taken for it.
+    assert.equal(lead.thinking, 'high');
+    assert.equal((await env.put('lead/model', { thinking: 'low' })).body.thinking, 'low');
+    assert.deepEqual([(await env.get('lead')).body.thinking, (await env.get('lead')).body.chosen], ['low', 'fast']);
+    assert.deepEqual((r => [r.status, r.body.error])(await env.put('lead/model', { thinking: 'loud' })), [400, '思考量只能是 关、低、中、高']);
+    // Both in one call, one of them wrong: neither is kept.
+    assert.equal((await env.put('lead/model', { thinking: 'off', model: 'nope' })).body.error, '没有这个模型：nope');
+    assert.equal((await env.put('lead/model', { thinking: 'loud', model: '' })).status, 400);
+    assert.deepEqual((view => [view.thinking, view.chosen, view.thinkingLevels.map(level => level.id + level.label).join(' ')])((await env.get('lead')).body), ['low', 'fast', 'off关 low低 medium中 high高']);
+    assert.equal((await env.put('lead/model', {})).status, 400);
 
     // Edited with the key left as shown: the key stays. Renamed: the uses follow.
     view = (await env.put('models/fast', { name: 'quick', provider: 'anthropic', model: 'claude-haiku-4-5', apiKey: '••••••••', proxy: 'http://127.0.0.1:1' })).body;

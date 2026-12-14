@@ -1719,8 +1719,15 @@
       accept(await CF.api('PUT', 'lead/model', { model: name }));
       render(true);
     });
-    const button = h('button.btn.ghost.small', { title: '领航用哪个模型判断', on: { click: () => CF.menu(button, [
+    // 思考量: how much it thinks before it answers. The levels and their names are the backend's (`thinkingLevels`), as on the phone;
+    // a backend from before it lists none.
+    const think = level => CF.busy(button, async () => {
+      accept(await CF.api('PUT', 'lead/model', { thinking: level }));
+      render(true);
+    });
+    const button = h('button.btn.ghost.small', { title: '领航用哪个模型判断，想多深', on: { click: () => CF.menu(button, [
       ...names.map(name => ({ label: name, checked: name === current && !gone, run: () => pick(name) })),
+      ...((state.thinkingLevels ?? []).length ? ['-'] : []), ...(state.thinkingLevels ?? []).map(level => ({ label: '思考量 · ' + level.label, checked: level.id === state.thinking, run: () => think(level.id) })),
       '-', { label: '管理模型…', icon: 'sliders', run: () => CF.app.go({ name: 'settings' }) },
     ]) } }, CF.icon('spark', 13), gone ? current + '（已删除）' : current);
     return button;

@@ -1,10 +1,14 @@
 // 领航's engine: one run of the system model with tools, on pi's agent loop (the
 // @earendil-works/pi-coding-agent SDK, shipped whole in dist/vendor/pi). The loop, the streamed
-// answer, the retries of a failed request and the compaction of a run that outgrows the model's
-// context are pi's. What the model may do is not: pi's own tools (files, shell) are left out,
-// its project files (AGENTS.md, skills, extensions, settings) are not read, and the session
-// lives in memory. The only tools are the ones the caller passes.
-import { mkdirSync } from 'node:fs';
+// answer, the retries of a failed request and the compaction of a conversation that outgrows the
+// model's context are pi's. What the model may do is not: pi's own tools (files, shell) are left
+// out, its project files (AGENTS.md, skills, extensions, settings) are not read. The only tools
+// are the ones the caller passes.
+// A run is one of two kinds. With `session` it goes on with a conversation kept in a file there
+// (领航's own thread with the user, and each task's): what was said before is the model's to read,
+// also after a restart. Without it the run starts from nothing and leaves nothing (one event).
+// What lead-engine-contract.test.mjs pins of pi is what this relies on.
+import { chmodSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { message, record, text } from './state.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
@@ -14,6 +18,11 @@ export interface ToolSpec { readonly name: string; readonly description: string;
 export interface ToolCall { readonly name: string; readonly input: Record<string, unknown> }
 /** An image the prompt comes with: base64 data and its type. */
 export interface Image { readonly data: string; readonly mimeType: string }
+
+/** 思考量: how much the model reasons before it answers (pi's levels; the ones 领航 offers). */
+export const THINKING = ['off', 'low', 'medium', 'high'] as const;
+export type Thinking = typeof THINKING[number];
+export const thinkingOf = (value: unknown): Thinking | undefined => THINKING.find(level => level === value);
 
 export class EngineError extends Error {}
 /** The run was stopped from outside (`signal`): it ends there and is not carried on. */
@@ -35,6 +44,10 @@ export interface RunOptions {
   readonly limitMs: number;
   /** Stops the run the way its time limit does. */
   readonly signal?: AbortSignal;
+  /** How much the model thinks before it answers; 'off' sends no thinking setting at all. */
+  readonly thinking?: Thinking;
+  /** A directory: the conversation kept there is gone on with (made on the first run). */
+  readonly session?: string;
   /** What the model has written so far in the message it is on. */
   onText?(text: string): void;
   /** What the model wrote in a message it finished (between tool calls, or its last words); messages with no text are left out. */
@@ -43,7 +56,7 @@ export interface RunOptions {
 }
 
 // The part of pi's SDK used here.
-interface PiModel { readonly id: string; readonly contextWindow: number; readonly maxTokens: number; readonly input?: readonly string[] }
+interface PiModel { readonly id: string; readonly contextWindow: number; readonly maxTokens: number; readonly input?: readonly string[]; readonly reasoning?: boolean; readonly compat?: unknown; readonly thinkingLevelMap?: unknown }
 type PiStream = (model: unknown, context: unknown, options?: Record<string, unknown>) => unknown;
 interface PiRuntime {
   getModels(): readonly PiModel[];
@@ -68,7 +81,7 @@ interface PiSession {
 interface Pi {
   createAgentSession(options: Record<string, unknown>): Promise<{ session: PiSession }>;
   ModelRuntime: { create(options: Record<string, unknown>): Promise<PiRuntime> };
-  SessionManager: { inMemory(cwd: string): unknown };
+  SessionManager: { inMemory(cwd: string): unknown; create(cwd: string, directory: string): unknown; open(file: string, directory: string): unknown };
   SettingsManager: { inMemory(settings: Record<string, unknown>): unknown };
   createExtensionRuntime(): unknown;
 }
@@ -93,8 +106,16 @@ export function openaiApi(baseUrl: string): string {
 }
 /** For a model pi's catalog does not know: small enough for any current model, so a long run is compacted in time. */
 const CONTEXT_WINDOW = 100_000;
-/** A decision is short; this also fits every model's output limit. */
-const MAX_OUTPUT = 4096;
+/** The most a model is asked to write in one answer: room for its thinking and a page of findings, whatever more it could. */
+const MAX_OUTPUT = 32_000;
+/** For a model pi's catalog does not know: what every current model's own limit allows (some stop at 8192). */
+const UNKNOWN_OUTPUT = 8192;
+
+/** The file of the conversation kept in `directory`, or none yet: one pi wrote there (`<time>_<id>.jsonl`), the newest of them. */
+export function sessionFile(directory: string): string | undefined {
+  try { return readdirSync(directory).filter(name => /^\d{4}-\d\d-\d\dT[\d-]+Z_[\w-]+\.jsonl$/.test(name)).sort().map(name => join(directory, name)).at(-1); }
+  catch { return undefined; }
+}
 
 /** The text of a message, without its tool calls. */
 const written = (message: PiMessage): string => (Array.isArray(message.content) ? message.content : []).map(block => record(block)).filter(block => block.type === 'text').map(block => text(block.text)).join('').trim();
@@ -107,12 +128,20 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
   if (!provider) throw new EngineError('未知的接口类型: ' + llm.provider);
   const sdk = await pi();
   mkdirSync(options.directory, { recursive: true });
+  const kept = options.session;
+  if (kept) mkdirSync(kept, { recursive: true, mode: 0o700 });
   const runtime = await sdk.ModelRuntime.create({ authPath: join(options.directory, 'auth.json'), modelsPath: null });
   const known = runtime.getModels().find(item => item.id === llm.model);
+  const thinking = options.thinking ?? 'off';
+  // What pi's catalog knows of the model stays as it is: one that does not reason is sent no thinking, whatever 思考量 says;
+  // one pi does not know is taken to reason.
+  const reasons = thinking !== 'off' && known?.reasoning !== false;
   runtime.registerProvider(PROVIDER, {
     name: 'CoderFleet system model', baseUrl: llm.baseUrl || provider.baseUrl, apiKey: PROVIDER, api: llm.provider === 'openai' ? openaiApi(llm.baseUrl) : provider.api,
-    models: [{ type: 'chat', id: llm.model, name: llm.model, reasoning: false, input: options.images?.length || options.toolImages && known?.input?.includes('image') ? ['text', 'image'] : ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      contextWindow: known?.contextWindow ?? CONTEXT_WINDOW, maxTokens: Math.min(known?.maxTokens ?? MAX_OUTPUT, MAX_OUTPUT) }],
+    // (How its thinking is asked for is the catalog's to say too: `compat`, `thinkingLevelMap`.)
+    models: [{ ...(known?.compat ? { compat: known.compat } : {}), ...(known?.thinkingLevelMap ? { thinkingLevelMap: known.thinkingLevelMap } : {}),
+      type: 'chat', id: llm.model, name: llm.model, reasoning: reasons, input: options.images?.length || options.toolImages && known?.input?.includes('image') ? ['text', 'image'] : ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: known?.contextWindow ?? CONTEXT_WINDOW, maxTokens: known ? Math.min(known.maxTokens, MAX_OUTPUT) : UNKNOWN_OUTPUT }],
   });
   // Set as a value, not as configuration: pi reads `$NAME` and `!command` in a configured key.
   await runtime.setRuntimeApiKey(PROVIDER, llm.apiKey);
@@ -142,14 +171,14 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
   }));
   const nothing = { diagnostics: [] };
   ({ session } = await sdk.createAgentSession({
-    cwd: options.directory, agentDir: options.directory, modelRuntime: runtime, model, thinkingLevel: 'off', noTools: 'builtin', customTools: tools,
+    cwd: options.directory, agentDir: options.directory, modelRuntime: runtime, model, thinkingLevel: reasons ? thinking : 'off', noTools: 'builtin', customTools: tools,
     resourceLoader: {
       getExtensions: () => ({ extensions: [], errors: [], runtime: sdk.createExtensionRuntime() }),
       getSkills: () => ({ skills: [], ...nothing }), getPrompts: () => ({ prompts: [], ...nothing }), getThemes: () => ({ themes: [], ...nothing }),
       getAgentsFiles: () => ({ agentsFiles: [] }), getSystemPrompt: () => options.system, getSystemPromptSource: () => undefined,
       getAppendSystemPrompt: () => [], getAppendSystemPromptSources: () => [], extendResources: () => {}, reload: async () => {},
     },
-    sessionManager: sdk.SessionManager.inMemory(options.directory),
+    sessionManager: kept ? (file => file ? sdk.SessionManager.open(file, kept) : sdk.SessionManager.create(options.directory, kept))(sessionFile(kept)) : sdk.SessionManager.inMemory(options.directory),
     settingsManager: sdk.SettingsManager.inMemory({ compaction: { enabled: true }, retry: { enabled: true, maxRetries: 2, baseDelayMs: 1000 } }),
   }));
   let draft = '';
@@ -172,7 +201,9 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
     if (late) throw new EngineError('看了 ' + Math.round(options.limitMs / 60_000) + ' 分钟还没有定下来');
     const last = session.messages.at(-1);
     if (!last || last.role !== 'assistant') throw new EngineError('模型没有回答');
-    if (last.stopReason === 'error' || last.stopReason === 'aborted') throw new EngineError('请求系统模型失败：' + (last.errorMessage || last.stopReason));
+    if (last.stopReason === 'error' || last.stopReason === 'aborted') throw new EngineError('请求系统模型失败：' + (last.errorMessage || last.stopReason)
+      // (A model that takes no thinking setting refuses the request: said, since the message of such a refusal rarely does.)
+      + (reasons && last.stopReason === 'error' ? '。这个模型要是不支持思考，把领航的思考量调成「关」再试' : ''));
     if (last.stopReason === 'length') throw new EngineError('模型输出未完成（达到长度上限）');
     return { text: written(last), ended: false };
   } catch (error) {
@@ -181,5 +212,8 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
     clearTimeout(timer);
     options.signal?.removeEventListener('abort', stop);
     session.dispose();
+    // What was said holds rules, memories and what tools returned: the user's alone to read, as the thread and the state are.
+    const file = kept && sessionFile(kept);
+    if (file) try { chmodSync(file, 0o600); } catch { /* gone meanwhile */ }
   }
 }
