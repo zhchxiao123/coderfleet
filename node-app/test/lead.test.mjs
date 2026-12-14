@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { answerOnly, chooseAccount, dangerous, mergeBlockers, mustAsk, pickAccount, raisedLimits, refused, REPLY_BOUNDARY, turnFiles, workMode } from '../dist/lead.js';
+import { answerOnly, BUDGET_MORE, BUDGET_STOP, chooseAccount, dangerous, mergeBlockers, mustAsk, pickAccount, raisedLimits, refused, REPLY_BOUNDARY, turnFiles, workMode } from '../dist/lead.js';
 import { asChecked, checkOnly } from '../dist/lead-commands.js';
 import { openaiApi, run } from '../dist/lead-engine.js';
 import { LeadRuns } from '../dist/lead-runs.js';
@@ -1241,7 +1241,7 @@ test('on the real backend a turn the user typed is taken up as soon as it ends (
   } finally { await close(); }
 });
 
-test('领航 reads every answer a turn ends on, and replies a few times in a row at most', { timeout: 120_000 }, async () => {
+test('领航 reads every answer a turn ends on, and replies by itself for as many rounds as the task\'s budget has, then asks whether to go on', { timeout: 120_000 }, async () => {
   let replies = 0;
   let read = 0;
   const { env, talk, items, close } = await setup((prompt, results, body) => {
@@ -1249,7 +1249,8 @@ test('领航 reads every answer a turn ends on, and replies a few times in a row
     read += 1;
     // No question mark anywhere: the model is the one to see that it waits.
     if (/够了/.test(event(prompt))) return [['nothing', {}]];
-    if (!body.tools.some(item => item.name === 'reply')) return [['ask_user', { question: '它还在等' }]];
+    if (replies >= 3) return [['ask_user', { question: '它还在等' }]];
+    assert.ok(body.tools.some(item => item.name === 'reply'));
     replies += 1;
     return [['reply', { text: '第' + replies + '次：要的话我就接着做', reason: '规矩里说了可以' }]];
   }, { finished: true });
@@ -1257,10 +1258,20 @@ test('领航 reads every answer a turn ends on, and replies a few times in a row
     await env.put('lead/settings', { enabled: true });
     // The fake agent echoes the prompt: an answer that leaves the next step to the user, without a question mark.
     const conversation = await talk('要的话我就做');
-    // Three replies from 领航, each a turn of its own; the fourth question goes to the user.
-    const [ask] = await until(() => items('ask'), value => value.length === 1, 'card after the streak', 600);
+    // The task may advance by itself for three rounds (the user's number, set on the task).
+    const task = (await until(async () => (await env.get('lead')).body.board.tasks, value => value.length === 1, 'the task'))[0].id;
+    assert.equal((await env.post('lead/board', { action: 'budget', id: task, budget: 3 })).status, 200);
+    // Three replies from 领航, each a turn of its own; then nothing more is put to the model: one card asks whether to go on.
+    const [budget] = await until(() => items('ask'), value => value.length === 1, 'the budget card', 600);
+    assert.deepEqual([budget.kind, budget.taskId, budget.options], ['budget', task, [BUDGET_MORE, BUDGET_STOP]]);
+    assert.match(budget.asked, /推进了 3 轮/);
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    assert.deepEqual([replies, read, (await items('ask')).length], [3, 3, 1]);
+    assert.deepEqual((({ budget: total, rounds, spent }) => [total, rounds, spent])((await env.get('lead')).body.board.tasks[0]), [3, 3, true]);
+    // Yes on the card: the answer that waited is read, and what it leaves to the user is theirs.
+    assert.equal((await env.post('lead/asks/' + budget.id, { answer: BUDGET_MORE })).status, 200);
+    const ask = (await until(() => items('ask'), value => value.length === 2, 'the card about what waits', 600))[1];
     assert.equal(ask.kind, 'finished');
-    assert.match(ask.why, /连续回了 3 次/);
     // What waits is said in 领航's words; the conversation's own go along as the quote.
     assert.equal(ask.asked, '它还在等');
     assert.match(ask.quote, /第3次：要的话我就接着做/);
@@ -1282,11 +1293,11 @@ test('领航 reads every answer a turn ends on, and replies a few times in a row
     await env.post('lead/asks/' + ask.id, { answer: '停下，够了。' });
     const last = await until(() => lastTurn(env, conversation), value => value.prompt === '停下，够了。' && value.status === 'done', 'the user\'s turn');
     assert.equal(last.lead, undefined);
-    assert.equal((await items('ask'))[0].resolved.answer, '停下，够了。');
+    assert.equal((await items('ask'))[1].resolved.answer, '停下，够了。');
     // That answer was read too, and left nothing to the user.
     await until(async () => read, value => value === 5, 'the last answer read');
     await new Promise(resolve => setTimeout(resolve, 500));
-    assert.equal((await items('ask')).length, 1);
+    assert.equal((await items('ask')).length, 2);
     assert.equal(replies, 3);
     // Reading it and finding nothing is on record; the conversation is at rest, so it leaves the list.
     const [seen] = await until(() => items('seen'), value => value.length === 1, 'the record of the answer read');

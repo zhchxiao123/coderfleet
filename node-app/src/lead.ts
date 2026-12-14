@@ -31,11 +31,13 @@ import { atomicJSON, active, entries, message, questionsFrom, record, text, type
 import { toolFields } from './schedules.js';
 import { asChecked, checkOnly, readWords } from './lead-commands.js';
 import { dangerous, fixedRule, serious } from './fixed-rules.js';
-import { run, StoppedError, THINKING, thinkingOf, type Image, type Thinking, type ToolCall, type ToolSpec } from './lead-engine.js';
+import { priced, run, StoppedError, THINKING, thinkingOf, type Image, type Thinking, type ToolCall, type ToolSpec, type Usage } from './lead-engine.js';
 import { LeadRuns, type LeadRun, type RunOutcome, type RunStep, type RunTrigger } from './lead-runs.js';
 import { describePlan, type CreateProjectInput, type ProjectPlan } from './project-create.js';
 import { fallbackTitle } from './titles.js';
-import { assignment, deliveryCheck, deliveryReview, review, transient, WORKER_LIMIT } from './lead-progress.js';
+import { assignment, deliveryCheck, deliveryReview, review, transient, TASK_BUDGET, WORKER_LIMIT } from './lead-progress.js';
+import { LeadSpend, spendCapOf, tokenText, tokens, usdText } from './lead-spend.js';
+import { systemTimeZone } from './timezone.js';
 import { LeadBoard, type Scope } from './lead-board.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
 import { MCP_PREFIX, SERVERS_MAX, TOOL_TIERS, callTool, listTools, modelName, parseSecret, parseServers, serverId, serverInput, slug, toolTier, withTiers, type McpServer, type McpTool, type Reach, type Secret } from './lead-mcp.js';
@@ -66,9 +68,10 @@ export interface Rule { readonly id: string; readonly text: string; /** Also enf
 /** `project`: 领航 proposes a new project; only the user, on the card, creates it. */
 /** `schedule`: 领航 proposes to create, change or delete a 定时 (only the user, on the card, confirms), or a 定时's run did not start. */
 /** `grant`: 领航 offers to do one kind of thing in a project by itself from now on (lead-grants.ts); only the user, on the card, says yes. */
-export type AskKind = 'approval' | 'question' | 'finished' | 'job' | 'failed' | 'recheck' | 'project' | 'schedule' | 'grant' | 'tool';
+/** `budget`: a task has used up its rounds of automatic advancing (lead-progress.ts) and is not finished; only the user, on the card, says whether it goes on. */
+export type AskKind = 'approval' | 'question' | 'finished' | 'job' | 'failed' | 'recheck' | 'project' | 'schedule' | 'grant' | 'tool' | 'budget';
 /** Cards about no conversation's turn, or only the user's to close: they wait until answered, also while 领航 is stopped, and 我知道了 does not hide them. */
-const STANDING: ReadonlySet<AskKind> = new Set(['recheck', 'project', 'schedule', 'grant', 'tool']);
+const STANDING: ReadonlySet<AskKind> = new Set(['recheck', 'project', 'schedule', 'grant', 'tool', 'budget']);
 /** What a 定时 card proposes; `input` is what the user confirms, checked again then. */
 export type ScheduleChange =
   | { readonly action: 'create'; readonly input: Readonly<Record<string, unknown>> }
@@ -276,6 +279,8 @@ interface State {
   thinking: Thinking;
   /** Since which of the user's words a conversation is kept (lead/sessions/<name>): what was said from then on is in it. */
   kept: Record<string, string>;
+  /** The most its model may cost in a day, in USD (lead-spend.ts); 0: no cap. Reached, only the user's own words are answered until the day turns. */
+  spendCap: number;
 }
 
 export interface LeadConversation {
@@ -302,6 +307,8 @@ export interface LeadHost {
   llm(): SystemLLMConfig;
   /** The models one may pick for 领航, and the one picked ('' = the first). */
   models(): { names: string[]; chosen: string };
+  /** The user's time zone (the workspace's): a day of spending is a day there. None: the backend machine's own. */
+  readonly timeZone?: () => string;
   conversations(): LeadConversation[];
   /**
    * The archived conversations' ids. A card about one stays as it was (not answered, closed or dropped), but does not wait for
@@ -419,10 +426,11 @@ const OUTWARD = new RegExp([
 export const outward = (words: string): boolean => OUTWARD.test(words);
 /** What every reply 领航 sends by itself after a finished turn ends with: how far the conversation may go on it. */
 export const REPLY_BOUNDARY = '（这句是领航替我回的：只做能退回的事；要删除、推送、发布、合并或往外发东西，先停下问我。）';
-/** After this many replies in a row from 领航 with none from the user, the conversation's next question goes to the user. */
-export const REPLY_STREAK = 3;
-/** Model runs in an hour; past it everything goes to the user until the hour has moved on. */
-export const RUNS_PER_HOUR = 120;
+/** A `budget` card's answers: one more budget's worth of rounds, or the task stops being advanced by itself (it is paused). */
+export const BUDGET_MORE = '再给 ' + TASK_BUDGET + ' 轮';
+export const BUDGET_STOP = '先停下';
+/** What the model is told when what it was about to do by itself needs a round the task no longer has, or the task stands still: the matter is the user's. */
+const NO_ROUND = '这件任务的自动推进暂停了或预算用完了，这次请你定';
 /** A run that has not decided by then hands the event to the user. Looking is not capped by steps: a long run is compacted by the engine. */
 const RUN_LIMIT_MS = 10 * 60_000;
 /** From here on an account counts as nearly used up, and new work goes to a less used one. */
@@ -441,7 +449,7 @@ const ANSWER_SHOWN = 20_000;
 const THREAD_SHOWN = 200;
 /** Conversations listed as being followed: every one that waits or runs, then the latest that stopped. */
 const WATCHED_SHOWN = 12;
-const WAITS: Record<AskKind, string> = { approval: '等你 · 要你批一个操作', question: '等你 · 有问题要你答', finished: '等你 · 有事要你定', job: '等你 · 一件活要你定', failed: '等你 · 这一轮失败了', recheck: '等你 · 有件事要你看一眼', project: '等你 · 确认建项目', schedule: '等你 · 定时要你确认', grant: '等你 · 要不要授权', tool: '等你 · 批一次外部工具调用' };
+const WAITS: Record<AskKind, string> = { approval: '等你 · 要你批一个操作', question: '等你 · 有问题要你答', finished: '等你 · 有事要你定', job: '等你 · 一件活要你定', failed: '等你 · 这一轮失败了', recheck: '等你 · 有件事要你看一眼', project: '等你 · 确认建项目', schedule: '等你 · 定时要你确认', grant: '等你 · 要不要授权', tool: '等你 · 批一次外部工具调用', budget: '等你 · 任务预算用完了' };
 /** Thread lines kept only to find intents after a restart: never shown, never in the model's material. */
 const BOOKKEEPING: ReadonlySet<LeadItem['type']> = new Set(['intent', 'failed', 'unsettled', 'remembered']);
 /**
@@ -1000,6 +1008,8 @@ export class Lead {
       return t.id;
     }
     const key = this.board.change(input, this.pendingTasks());
+    // A budget raised on the task answers its card, and what waited for it is taken up.
+    if (action === 'budget') { for (const ask of [...this.open.values()]) if (ask.kind === 'budget' && !this.waiting(ask)) this.resolve(ask, '', 'elsewhere'); this.pump(); }
     if (action === 'delegate' || ((action === 'convert' || action === 'link') && input.delegate === true)) {
       this.update(state => { state.manual = state.manual.filter(id => id !== input.conversation); });
     }
@@ -1115,7 +1125,11 @@ export class Lead {
     this.wake.add(listener);
     return () => this.wake.delete(listener);
   }
-  private runs: number[] = [];
+  /** What its model's runs cost, by day and by task (lead-spend.ts). */
+  private readonly spend: LeadSpend;
+  /** Whether pi's catalog has a price for a model (`<interface> <model>`), once known: looked up when the page first shows it (`pricingAsked`), and said by every run. */
+  private readonly pricing = new Map<string, boolean>();
+  private readonly pricingAsked = new Set<string>();
   private readonly records: LeadRuns;
   /** The run of the model going on (in this lane), as it is kept. */
   private get recording(): Recording | undefined { return this.current?.recording; }
@@ -1127,6 +1141,7 @@ export class Lead {
     this.directory = join(stateDirectory, 'lead');
     this.board = new LeadBoard(this.directory, host, turn => turnFiles(turn).sent);
     this.uploads = leadUploads(stateDirectory);
+    this.spend = new LeadSpend(this.directory, () => host.timeZone?.() ?? systemTimeZone());
     this.records = new LeadRuns(join(this.directory, 'runs'));
     try { this.records.prune(); } catch (error) { console.error('Lead runs not pruned:', message(error)); }
     let raw = '';
@@ -1247,6 +1262,7 @@ export class Lead {
       playbooks: parsePlaybooks(raw.playbooks), playing: parsePlaying(raw.playing), tools: parseServers(raw.tools),
       thinking: thinkingOf(raw.thinking) ?? 'high',
       kept: Object.assign(Object.create(null) as Record<string, string>, Object.fromEntries(Object.entries(record(raw.kept)).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))),
+      spendCap: typeof raw.spendCap === 'number' && Number.isFinite(raw.spendCap) && raw.spendCap > 0 ? raw.spendCap : 0,
     };
   }
 
@@ -1540,8 +1556,11 @@ export class Lead {
     const llm = this.host.llm();
     return {
       activeChannel: this.scope()?.channel,
-      board: this.taskView(listed),
+      // (Each task with what its runs of the model have cost so far, as an amount in words: '' when none is known.)
+      board: (board => ({ ...board, tasks: board.tasks.map(task => ({ ...task, cost: (sum => sum && sum.usd > 0 ? usdText(sum.usd) : '')(this.spend.task(task.id)) })) }))(this.taskView(listed)),
       configured: configured(llm), model: llm.model, problem: llm.problem, ...this.host.models(), thinking: state.thinking, thinkingLevels: THINKING.map(level => ({ id: level, label: THINKING_LABELS[level] })), enabled: state.enabled, rules: state.rules,
+      // What its model cost today and the daily cap (PUT lead/model { spendCap }), in the words both Apps show (`spendView`).
+      spend: this.spendView(state, llm),
       // What it remembers, newest first, each with the words it came from (a judgment's line in the thread).
       memories: state.memories.map(memory => {
         const source = memory.kind === 'judgment' ? this.items.find(item => item.id === memory.source) : undefined;
@@ -1641,6 +1660,112 @@ export class Lead {
     if (!level) throw new LeadError(THINKING_SAID);
     this.update(state => { state.thinking = level; });
     this.changedChat();
+  }
+
+  /** The daily cap, as the user set it on either App (USD; 0: none). Raised, what waited for it is taken up at once. */
+  public setSpendCap(value: unknown): void {
+    let cap: number;
+    try { cap = spendCapOf(value); } catch (error) { throw new LeadError(message(error)); }
+    this.update(state => { state.spendCap = cap; });
+    this.changedChat();
+    this.pump();
+  }
+
+  /**
+   * Whether a run nobody asked for just now may start: what a conversation stopped on, a task's joint check, a patrol, a brief.
+   * False once today's spend (the user's day, lead-spend.ts) has reached their cap: such runs wait until the day turns or the
+   * cap is raised, and the user is told once (`tellCapped`). What the user says to 领航 is answered all the same. Without a cap,
+   * always true; a model the catalog does not price adds nothing to the day's amount, so the cap cannot hold it.
+   */
+  public mayAdvance(): boolean {
+    const cap = this.read().spendCap;
+    return !(cap > 0) || this.spend.day().usd < cap;
+  }
+
+  /** Says once a day, in the thread, that the cap is reached: what still goes on, what waits, and how to go on now. */
+  private tellCapped(): void {
+    if (!this.on() || !this.spend.tell()) return;
+    this.append({ ...this.stamp(), type: 'note', text: '今天的花费到上限了（' + usdText(this.spend.day().usd) + '，上限 ' + usdText(this.read().spendCap) + '）。你跟我说的话我照常回；对话里新出的事先放着，不会丢，明天接着办。想现在就接着办，把「每天的花费上限」调高（和领航的模型、思考量在一起）。' }, false);
+    this.changedChat();
+  }
+
+  /**
+   * Today's spend and the cap as both Apps show them: `said` is the day in a line, `note` what the user should know about the
+   * cap just now ('' when nothing). `priced`: whether the model's price is known (null: not looked up yet).
+   */
+  private spendView(state: State, llm: SystemLLMConfig): Record<string, unknown> {
+    const today = this.spend.day();
+    const key = llm.provider + ' ' + llm.model;
+    const known = configured(llm) ? this.pricing.get(key) : undefined;
+    if (configured(llm) && known === undefined && !this.pricingAsked.has(key)) {
+      // (Asked once per model; the page is drawn again when the answer is there.)
+      this.pricingAsked.add(key);
+      void priced(llm, join(this.directory, 'engine')).then(found => { if (!this.pricing.has(key)) this.pricing.set(key, found); this.changedChat(); },
+        error => { this.pricingAsked.delete(key); console.error('Lead model price not looked up:', message(error)); });
+    }
+    const cap = state.spendCap;
+    const capped = cap > 0 && today.usd >= cap;
+    const runs = '（' + today.runs + ' 次）';
+    const said = !today.runs ? '今天还没有花费'
+      : today.unpriced >= today.runs ? '今天用了 ' + tokenText(tokens(today)) + ' token' + runs + '，金额未知'
+      : '今天花了 ' + usdText(today.usd) + runs + (today.unpriced ? '，另有 ' + today.unpriced + ' 次金额未知' : '');
+    const note = known === false ? '现在这个模型查不到价格，花了多少算不出来，上限管不到它'
+      : capped ? '今天到上限了：只回你的话，别的明天接着办，调高上限马上接着办' : '';
+    return { day: today.day, usd: today.usd, runs: today.runs, tokens: tokens(today), unpriced: today.unpriced, cap, capped, priced: known ?? null, said, note };
+  }
+
+  /** A run of the model is over: what it used goes on the day's account, and on the task's it was for (lead-spend.ts). */
+  private account(usage: Usage, llm: SystemLLMConfig, taskId: string): void {
+    this.pricing.set(llm.provider + ' ' + llm.model, usage.cost !== null);
+    // (Nothing was asked of the model: a run stopped before its first request.)
+    if (!usage.requests) return;
+    try { this.spend.add(usage, taskId); } catch (error) { console.error('Lead spend not recorded:', message(error)); }
+    this.changedChat();
+  }
+
+  /** The task a run for the event is for ('' when none): the one it was said in or opened, or the one its conversation works for. */
+  private taskOf(event: Event): string {
+    if (event.type === 'joint') return event.scope.taskId;
+    if (event.type === 'user') { const id = event.scope?.taskId || event.from || event.key.slice(2); return this.board.task(id) ? id : ''; }
+    return this.board.linked(this.conversationOf(event)?.id ?? '')?.id ?? '';
+  }
+
+  /**
+   * Takes one of the task's rounds for the run going on (lead-progress.ts TASK_BUDGET), before what it does by itself goes out.
+   * False: none is left, or the task stands still; what was about to be done is then the user's.
+   */
+  private round(taskId: string, note = '', retry = false): boolean {
+    return this.board.round(taskId, this.busy?.key ?? '', note, retry);
+  }
+
+  /**
+   * A task has used up its budget and something there waits to be advanced: the user is asked, on one card, whether it goes
+   * on. Not again while that card is open. Until they say so nothing more is advanced there by itself (`startable`).
+   */
+  private askBudget(taskId: string): void {
+    const task = this.board.task(taskId);
+    if (!task || [...this.open.values()].some(ask => ask.kind === 'budget' && ask.taskId === taskId) || !this.on()) return;
+    const rounds = task.rounds ?? 0;
+    this.append({ ...this.stamp(), type: 'ask', kind: 'budget', key: 'b:' + taskId + ':' + short(), taskId, channel: task.channel,
+      conversationId: '', conversation: task.title, projectId: task.project, turnId: '',
+      title: '「' + clip(task.title, 40) + '」的自动推进用完了，要不要接着推进？',
+      asked: '这件任务我已经自己推进了 ' + rounds + ' 轮，还没做完。选「' + BUDGET_MORE + '」我接着办；选「' + BUDGET_STOP + '」这件任务就暂停自动推进，正在跑的对话不受影响。',
+      why: '每件任务有个预算，免得我自己转圈；任务里也能直接改这个数', lean: '', options: [BUDGET_MORE, BUDGET_STOP], free: false, evidence: [] }, false);
+    this.changedChat();
+  }
+
+  /** The user's answer on a budget card: more rounds, or the task is paused. Only theirs: 领航 does not extend its own budget. */
+  private answerBudget(ask: Ask, answer: string, by: Answerer): void {
+    if (by !== 'user') throw new LeadError('预算的卡片要用户本人在卡片上点，你不能替用户点');
+    if (answer !== BUDGET_MORE && answer !== BUDGET_STOP) throw new LeadError('这张卡片只能选「' + BUDGET_MORE + '」或「' + BUDGET_STOP + '」');
+    const id = ask.taskId ?? '';
+    // (No longer used up: the user raised it on the task, or closed or paused the task, meanwhile. The card just closes.)
+    if (this.board.spent(id)) {
+      if (answer === BUDGET_MORE) this.board.extend(id);
+      else this.boardAction({ action: 'pause', id, paused: true });
+    }
+    this.resolve(ask, answer, by);
+    this.pump();
   }
 
   public setEnabled(enabled: boolean): void {
@@ -1744,6 +1869,7 @@ export class Lead {
     if (ask.kind === 'schedule') { this.answerSchedule(ask, answer, by); return; }
     if (ask.kind === 'grant') { this.answerGrant(ask, answer, by); return; }
     if (ask.kind === 'tool') { await this.answerTool(ask, answer, by); return; }
+    if (ask.kind === 'budget') { this.answerBudget(ask, answer, by); return; }
     if (answer === MINE) { this.resolve(ask, MINE, by); return; }
     try {
       if (ask.kind === 'approval') {
@@ -2521,6 +2647,8 @@ export class Lead {
 
   /** Whether what a card asks about still waits for an answer. */
   private waiting(ask: Ask): boolean {
+    // A budget card waits while its task is out of rounds: given more on the task, paused or closed there, it is answered.
+    if (ask.kind === 'budget') return this.board.spent(ask.taskId ?? '');
     // Waits until the user looks: nothing in the conversation answers it.
     if (STANDING.has(ask.kind)) return true;
     if (ask.kind === 'approval' || ask.kind === 'question') return this.host.liveTurns().some(turn => turn.id === ask.turnId && active(turn) && turn.permission?.id === ask.permissionId);
@@ -2611,12 +2739,20 @@ export class Lead {
     return event.type === 'user' ? !runs.some(run => run.event.type === 'user') : runs.filter(run => run.event.type !== 'user').length < EVENT_RUNS;
   }
 
-  /** Starts what waits and may start (`startable`), in the order it came. */
+  /**
+   * Starts what waits and may start (`startable`), in the order it came. What nobody asked for just now (anything but the
+   * user's words) waits, and is not dropped, while today's spend is at the cap (`mayAdvance`) and while its task is out of
+   * rounds (the user is then asked once whether the task goes on, `askBudget`): raised, either is taken up from here again.
+   */
   private pump(): void {
+    const capped = !this.mayAdvance();
+    if (capped) this.tellCapped();
     for (let index = 0; index < this.queue.length;) {
       const event = this.queue[index] as Event;
       const lane = this.laneOf(event);
-      if (!this.startable(event)) { index += 1; continue; }
+      const spent = event.type !== 'user' && !capped ? this.taskOf(event) : '';
+      if (spent && this.board.spent(spent)) { this.askBudget(spent); index += 1; continue; }
+      if ((capped && event.type !== 'user') || !this.startable(event)) { index += 1; continue; }
       this.queue.splice(index, 1);
       const run: Run = { event, lane, halt: new AbortController(), draft: '', step: '', draftInProgress: false, took: [] };
       this.going.set(lane, run);
@@ -2681,18 +2817,6 @@ export class Lead {
 
   private did(conversation: LeadConversation, input: Omit<Did, 'id' | 'at' | 'type' | 'conversationId' | 'conversation' | 'projectId'>): void {
     this.append({ ...this.stamp(), type: 'did', conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, ...input, ...this.basisOf(input.ruleId, input.play) });
-  }
-
-  /** How many of the conversation's latest turns in a row 领航 started. */
-  private streak(conversationId: string): number {
-    let count = 0;
-    for (const turn of this.host.turns(conversationId).reverse()) {
-      // Turns the job machinery sent (the review; an older version's check rounds and review feedback) are neither the user's nor 领航's.
-      if (turn.checkRound || turn.role === 'review' || turn.role === 'review-feedback') continue;
-      if (!this.started.has(turn.id)) break;
-      count += 1;
-    }
-    return count;
   }
 
   private async handle(event: Event): Promise<void> {
@@ -2785,8 +2909,8 @@ export class Lead {
       const grant = levelOf(this.read().grants,conversation.projectId,'continue');
       if (managed && this.started.has(turn.id) && transient(turn) && !this.paused(conversation.id)
           && !this.host.job(conversation.id) && !this.playOf(this.read(),conversation.id) &&
-          !outward(turn.prompt) && !outward(task.goal) && this.streak(conversation.id) < REPLY_STREAK &&
-          grant.level === 'L2' && grant.grant && this.budget() && this.board.reserve(task.id, turn.id, true)) {
+          !outward(turn.prompt) && !outward(task.goal) &&
+          grant.level === 'L2' && grant.grant && this.round(task.id, '连接失败，自动重试一次', true)) {
         try {
           const retry = '连接曾中断。先检查当前进度，只补未完成的部分。\n' + clip(turn.prompt,4000);
           if (await this.reply(event.key,conversation,turn.id,turn.error || '',retry,'连接失败且未产生输出，重试一次',[],REPLY_BOUNDARY,{ruleId:grant.grant.id,act:'continue'})) this.grantUsed(grant.grant);
@@ -2807,8 +2931,6 @@ export class Lead {
       const live = this.board.linked(conversation.id);
       return current() && task && live?.id === task.id && live.state === 'active' && !live.paused;
     };
-    // After a few replies in a row with no word from the user, what still waits is theirs.
-    const over = this.streak(conversation.id) >= REPLY_STREAK;
     // The card says what waits in 领航's words when it has them; the answer itself goes along as the quote.
     // What it may settle here by itself: the L2 cells of this project (lead-grants.ts). Anything else is the user's card, with its view.
     // Read again when the model acts: a cell taken back (or run out) while it thought is not used.
@@ -2829,7 +2951,7 @@ export class Lead {
       const stepping = act === 'dispatch' && nextPlay && !questions.length;
       this.ask(conversation, { ...base, kind: 'finished',
         asked: question || '这一轮结束了，它的回答里有事等你', ...cardWords(words, !outward(words.rule ?? '')), ...(act && (act !== 'dispatch' || (stepping && !held)) ? { act } : {}), quote: tail(turn.answer.trim(), 2000),
-        why: over && !stepping ? '这个对话里我已经连续回了 ' + REPLY_STREAK + ' 次，你还没出现过，这次你来' : stepping && held ? held : question ? '' : why,
+        why: stepping && held ? held : question ? '' : why,
         lean: stepping ? nextWords : lean, ...(stepping ? { play: nextPlay } : {}), evidence, options: [MINE], ...asking(questions), free: true });
     };
     const evidence: Evidence[] = [];
@@ -2848,12 +2970,11 @@ export class Lead {
       + (managed && !nextPlay ? '\n这是任务的一部分。先核对这次分工及验收要求，用 read_conversation、run_command 等查证。界面改动必须用 read_file 查看本轮运行截图并对照设计，跨端分别核对实际操作结果。汇报结论用 assess_task 代替 nothing；有缺口且仍属原范围可给出 next，遇到需要用户决定的问题仍用 ask_user。不要把执行者的自述写成自己验证过的结果。' : '')
       + '\nask_user 时在 act 里写你的倾向属于哪一类（answer 回答它的问题、continue 让它接着做、skip 先不做' + (nextPlay ? '、dispatch 按打法派下一步' : '') + '），都不是就不写：用户照你的倾向办得多了，会考虑授权你直接办这一类。'
       + (rules.length ? '\n用户的规矩明确写了怎么回的，照规矩 reply，rule 里写那条规矩的 ID。' : '') + '要用户在几个方案里选、要改变原来交代的范围、要合并、推送、发布、部署、删除或往外发东西的，一律 ask_user。用户改过口的那类事（记录里的「用户改口」），照用户改的来，拿不准就 ask_user。'
-      + (over ? '\n这个对话你已经连续回了 ' + REPLY_STREAK + ' 次，这次不能再替用户回：它在等，就 ask_user。' + (may.dispatch ? '按打法派下一步不算替用户回，照上面的办。' : '') : '')
       + '\n<对话内容>\n' + tail(turn.answer, 4000) + '\n</对话内容>', [
-      ...(over || !replying ? [] : [tool('reply', '替用户回一句话' + (may.continue ? '，让这个对话接着查或接着做用户交代过的事。只有上面写的那种情况，或用户的规矩写明了怎么回时才用。' : '。只有用户的规矩写明了怎么回时才用。'), {
+      ...(!replying ? [] : [tool('reply', '替用户回一句话' + (may.continue ? '，让这个对话接着查或接着做用户交代过的事。只有上面写的那种情况，或用户的规矩写明了怎么回时才用。' : '。只有用户的规矩写明了怎么回时才用。'), {
         text: { ...str, description: '发给那个对话的话，像用户自己说的一样；不要写合并、推送、发布、部署、删除这类事' },
         ...(rules.length ? { rule: { ...str, description: '照用户的哪条规矩回（规矩 ID）；只是' + GRANT_TYPES.continue + '就不填' } } : {}), ...reason }, may.continue ? ['text', 'reason'] : ['text', 'rule', 'reason'])]),
-      ...(over || !may.answer ? [] : [tool('answer', '替用户回答它问的技术问题。', { text: { ...str, description: '给那个对话的回答，像用户自己说的一样，一两句话；不要写合并、推送、发布、部署、删除这类事' }, ...reason })]),
+      ...(!may.answer ? [] : [tool('answer', '替用户回答它问的技术问题。', { text: { ...str, description: '给那个对话的回答，像用户自己说的一样，一两句话；不要写合并、推送、发布、部署、删除这类事' }, ...reason })]),
       ...(may.skip ? [tool('skip', '它提议顺手多做一件事，现在不用做：不回话，只记下它提议了什么。', { offer: { ...str, description: '它提议做什么，一句话，像「把结论整理成评审意见」' }, ...reason })] : []),
       ...(may.dispatch ? [tool('dispatch', '按打法把第 ' + nextPlay?.step + ' 步派给它，话是定好的，你不用写。只有它做完了这一步、验收达到、没留问题时才用。', reason)] : []),
       ...(managed && !nextPlay ? [tool('assess_task','对照本次分工核对交付，给用户结论和具体证据。ready 有依据，gap 缺少可补的工作，blocked 需用户介入。', {
@@ -2879,6 +3000,7 @@ export class Lead {
         if (!now || now.version.v !== nextPlay.version || now.step !== nextPlay.step - 1) throw new LeadError('这个对话的打法变了（删了或进度变了）：用 ask_user');
         const hold = this.holdOf(conversation, now.at, now.version, nextWords);
         if (hold) throw new LeadError(hold + '：用 ask_user，act 写 dispatch');
+        if (task && !this.round(task.id, '按打法派下一步')) throw new RuleRequired(NO_ROUND);
         if (await this.reply(event.key, conversation, turn.id, asked, nextWords, text(call.input.reason), evidence, '', { ruleId: grant.id, act: 'dispatch', play: nextPlay })) {
           this.stepSent(conversation.id, nextPlay);
           this.grantUsed(grant);
@@ -2887,13 +3009,15 @@ export class Lead {
       }
       if (call.name === 'assess_task' && task && managed && !nextPlay) {
         if (!current() || !canAdvance()) return true;
+        // The check is what this run does by itself: its round; going on from a gap it found is the same run's.
+        if (!this.round(task.id)) throw new RuleRequired(NO_ROUND);
         const raw = review(turn,call.input,evidence.filter(e=>!e.screenshot).map(e => e.command + ' · ' + clip(e.output,200)));
         const goal = task.conversations.filter(id=>!task.retired?.includes(id)).length === 1 ? task.goal : task.assignments?.[conversation.id]?.goal || '';
         const report = deliveryReview(raw,goal,[turn.answer],evidence.flatMap(e=>e.screenshot || []));
         this.board.assess(task.id,conversation.id,report);
         const grant = cell('continue');
-        if (report.verdict === 'gap' && grant && may.continue && canAdvance() && !over && !along &&
-            !outward(report.next) && !outward(task.goal) && this.board.reserve(task.id,turn.id)) {
+        if (report.verdict === 'gap' && grant && may.continue && canAdvance() && !along &&
+            !outward(report.next) && !outward(task.goal) && this.round(task.id, '根据核对结果继续推进')) {
           if (await this.reply(event.key,conversation,turn.id,asked,report.next,report.summary,evidence,REPLY_BOUNDARY,{ruleId:grant.id,act:'continue'})) this.grantUsed(grant);
           return true;
         }
@@ -2906,7 +3030,6 @@ export class Lead {
         return true;
       }
       if ((call.name !== 'reply' || !replying) && (call.name !== 'answer' || !may.answer)) return false;
-      if (over) return false;
       // A cited rule is what it goes by; else the cell, as it stands now.
       const ruleId = call.name === 'reply' ? text(call.input.rule).trim() : '';
       const rule = ruleId ? this.read().rules.find(item => item.id === ruleId && actionable(item, 'reply')) : undefined;
@@ -2919,7 +3042,7 @@ export class Lead {
       if (!words) throw new LeadError('text 不能为空');
       // What cannot be taken back with another message is never said for the user: the model is told, and hands it over.
       if (outward(words)) throw new LeadError('这句话里有合并、推送、发布、部署、删除或往外发东西这类回不了头的事，不能替用户回：用 ask_user 交给用户，写上你的倾向');
-      if (!canAdvance() || (task && !this.board.reserve(task.id,turn.id))) throw new RuleRequired('自动推进已暂停或达到次数上限，请你查看');
+      if (!canAdvance() || (task && !this.round(task.id, '替你回了它一句，让它接着做'))) throw new RuleRequired(NO_ROUND);
       await this.reply(event.key, conversation, turn.id, asked, words, text(call.input.reason), evidence, REPLY_BOUNDARY, grant ? { ruleId: grant.id, act: call.name === 'answer' ? 'answer' : 'continue' } : { ruleId: (rule as Rule).id });
       if (grant) this.grantUsed(grant);
       return true;
@@ -2970,7 +3093,7 @@ export class Lead {
       // Accepted already, and what is in the way may be the conversation's own to clear (changes not committed, a merge it did not run):
       // it is told to finish once more, once per job; the second time, or when it asks something, the user gets the card.
       const again = this.items.some(item => item.type === 'did' && item.action === 'accept' && item.conversationId === conversation.id && (item.intent ?? '').startsWith(['j', conversation.id, job.id, 'waiting', 'merge', ''].join(':')));
-      if (!allowedMerge() || suspended() || job.reason !== 'merge' || again || this.streak(conversation.id) >= REPLY_STREAK) { stopped(why); return; }
+      if (!allowedMerge() || suspended() || job.reason !== 'merge' || again) { stopped(why); return; }
       const evidence: Evidence[] = [];
       await this.decide(event, conversation, [
         '对话「' + conversation.name + '」（ID ' + conversation.id + '）里' + what + '已经收下了，但没合进去：' + (job.mergeError ?? '没有说明原因'),
@@ -2979,6 +3102,7 @@ export class Lead {
       ].join('\n'), [tool('accept_job', '让原对话把挡着的事处理完，再合并一次。', reason)], evidence, async call => {
         if (call.name !== 'accept_job') return false;
         if (!allowedMerge() || suspended() || !this.following(conversation.id)) throw new RuleRequired('任务跟进状态已变，请你确认');
+        if (!this.round(this.board.linked(conversation.id)?.id ?? '', '让它把挡着的事处理完再合一次')) throw new RuleRequired(NO_ROUND);
         await this.carry(event.key, 'accept', { conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, turnId: last.id, said: job.title }, async key => {
           const turnId = await this.host.accept(conversation.id,true);
           this.did(conversation, { action: 'accept', turnId, asked: what + '收下了但没合进去：' + clip(job.mergeError ?? '', 300), said: ACCEPT, reason: text(call.input.reason), evidence, undo: 'stop', intent: key });
@@ -3024,6 +3148,7 @@ export class Lead {
     ], evidence, async call => {
       if (call.name === 'accept_job') {
         if (!allowedMerge() || suspended() || !this.following(conversation.id)) throw new RuleRequired('任务跟进状态已变，请你确认');
+        if (linked && !this.round(linked.id, '复审通过，让它把分支合进去')) throw new RuleRequired(NO_ROUND);
         await this.carry(event.key, 'accept', { conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, turnId: last.id, said: job.title }, async key => {
           const turnId = await this.host.accept(conversation.id,true);
           this.did(conversation, { action: 'accept', turnId, asked, said: ACCEPT, reason: text(call.input.reason), evidence, undo: 'stop', intent: key });
@@ -3034,7 +3159,7 @@ export class Lead {
       const words = text(call.input.text).trim();
       if (!words) throw new LeadError('text 不能为空');
       if (suspended() || !this.following(conversation.id) || outward(words)) throw new RuleRequired('这次如何继续需要你确认');
-      if (linked && !this.board.reserve(linked.id,last.id)) throw new RuleRequired('自动跟进已达上限，请你查看');
+      if (linked && !this.round(linked.id, '还不能收，回了它一句让它接着改')) throw new RuleRequired(NO_ROUND);
       await this.reply(event.key, conversation, last.id, asked, words, text(call.input.reason), evidence,REPLY_BOUNDARY);
       return true;
     }, card, () => this.host.turns(conversation.id).at(-1)?.id !== last.id);
@@ -3160,7 +3285,7 @@ export class Lead {
       if (!found || (scope?.channel && found.channel !== scope.channel) || (scope?.taskId && scope.taskId !== key)) return unsuccessful('当前范围没有这件任务');
       return JSON.stringify({title:found.title, goal:clip(found.goal,2000), status:found.status, summary:found.summary,
         paused:!!found.paused, ready:found.ready, assessment:found.assessment, canVerify:found.canVerify,
-        autoUsed:found.autoUsed, autoLimit:found.autoLimit,
+        budget:found.budget, rounds:found.rounds,
         workers:[...found.workers].sort((a,b)=>Number(a.previous)-Number(b.previous)).slice(0,12), history:found.history.slice(0,5)});
     }
     const named = text(call.input.conversation);
@@ -3211,14 +3336,6 @@ export class Lead {
     const project = this.host.conversations().find(item => item.id === id)?.projectId;
     if (ran && this.recording && project) (this.recording.checks ??= []).push({ command, project });
     return { output: clip(output, 8000) || '（没有输出）', failed: failed || !ran };
-  }
-
-  private budget(): boolean {
-    const hour = Date.now() - 3_600_000;
-    this.runs = this.runs.filter(at => at > hour);
-    if (this.runs.length >= RUNS_PER_HOUR) return false;
-    this.runs.push(Date.now());
-    return true;
   }
 
   /** The owner and cancellation signal are captured once, never looked up from the next queued run. */
@@ -3305,9 +3422,13 @@ export class Lead {
       }
     };
     let result: Awaited<ReturnType<typeof run>>;
+    const llm = this.host.llm();
+    // (The task as it reads now, for a run on a turn's approval: that turn may be over when the run is.)
+    const event = this.busy;
+    const about = event ? this.taskOf(event) : '';
     try {
       result = await run({
-        llm: this.host.llm(), directory: join(this.directory, 'engine'), thinking: this.read().thinking, ...(kept ? { session: kept.session } : {}),
+        llm, directory: join(this.directory, 'engine'), onUsage: usage => this.account(usage, llm, (event ? this.taskOf(event) : '') || about), thinking: this.read().thinking, ...(kept ? { session: kept.session } : {}),
         // A kept conversation: how things stand now is said here, afresh each time, and never piles up in what was said.
         system: (includeSoul ? SYSTEM + '\n\n# 工作原则（不改变固定规则或权限）\n' + this.soul() : SYSTEM) + (kept ? '\n\n' + kept.now : ''), prompt, images, tools, toolImages: tools.some(item => item.name === 'read_file'), limitMs: RUN_LIMIT_MS, signal: this.halt?.signal,
         // (`open`: what the user says meanwhile, in the same place, goes into this run; see `say`.)
@@ -3452,7 +3573,6 @@ export class Lead {
     act: (call: ToolCall) => Promise<boolean>, card: (why: string, lean?: string, evidence?: readonly Evidence[], question?: string, questions?: readonly LeadQuestion[], words?: CardWords) => void, gone: () => boolean): Promise<void> {
     // Paused: something 领航 set out to do there waits for the user to look at; until then everything there is theirs, no model asked.
     if (this.paused(conversation.id)) { card('这个对话有件事要你先看一眼（「要你看一眼」那张卡片），看过之前这里的事都交给你'); return; }
-    if (!this.budget()) { card('这一小时我已经处理了 ' + RUNS_PER_HOUR + ' 件，超过上限了，这件你来'); return; }
     const look = tool('run_command', '在这个对话的项目容器里跑一条命令来查证（看文件、看 diff、跑测试）。只查不改：只放行读文件、只读 git、跑测试、看进程和磁盘的命令，别的不会执行。', { command: { ...str, description: 'bash 命令' } });
     let outcome: Outcome;
     try {
@@ -3537,7 +3657,7 @@ export class Lead {
   private async verifyTask(id: string, automatic?: string) {
     const read = () => this.taskView().tasks.find(t => t.id === id && t.state === 'active' && t.canVerify);
     const task = read();
-    if (!task || !this.budget()) throw new LeadError('任务已变化或领航已达本小时上限，请稍后核对');
+    if (!task) throw new LeadError('任务已变化，请稍后核对');
     const inputs = task.workers.filter(w => !w.previous).map(w=>({
       id:w.id,project:w.project,part:w.part,assessment:w.assessment,result:w.result,files:w.files,
     }));
@@ -3554,6 +3674,8 @@ export class Lead {
       const latest = read();
       if (!latest || latest.version !== task.version || latest.note !== task.note ||
           (automatic && this.jointVersion(id) !== automatic)) throw new RuleRequired('对话或任务已有变化，请重新核对');
+      // Checked by itself (not on the user's 核对): the check is this run's round.
+      if (automatic && !this.round(id)) throw new RuleRequired(NO_ROUND);
       const result = deliveryReview(review({id:task.version},call.input,[]),task.goal,
         inputs.map(w=>w.result),proof.flatMap(e=>e.screenshot || []));
       this.board.overall(id,result);
@@ -3705,7 +3827,6 @@ export class Lead {
       this.append({ ...this.stamp(), type: 'lead', lessonNotice: true, text: '记住了（所有项目）：' + said + '\n\n只帮我判断，不给我权限。在「规矩 · 它记得的」里能改范围或删掉。', basis: [{ kind: 'judgment', ref: id, text: said }] });
       return;
     }
-    if (!this.budget()) { this.append({ ...this.stamp(), type: 'note', text: '这一小时我已经处理了 ' + RUNS_PER_HOUR + ' 件，超过上限了，过一会儿再说' }); return; }
     const conversation = { conversation: { ...str, description: '对话 ID' } };
     const channel = this.board.channel(scope.channel || '');
     const task = this.board.task(scope.taskId || from);
@@ -3848,6 +3969,7 @@ export class Lead {
           if (card.kind === 'schedule') throw new LeadError('定时的卡片要用户本人在卡片上点，你不能替用户点');
           if (card.kind === 'grant') throw new LeadError('授权的卡片要用户本人在卡片上点「' + GRANT_YES + '」，你不能替用户点');
           if (card.kind === 'tool') throw new LeadError('调用外部工具的卡片要用户本人在卡片上点「' + TOOL_YES + '」，你不能替用户点');
+          if (card.kind === 'budget') throw new LeadError('任务预算的卡片要用户本人在卡片上点，或在任务里改预算，你不能替用户点');
           free(card.conversationId);
           // This tool relays an explicit answer. Learning context cannot act as one.
           const choice = answer.trim();

@@ -1,7 +1,18 @@
 // A review is evidence for the user, never a grant or a replacement for a branch review.
 import { text, type Turn } from './state.js';
 
-export const AUTO_LIMIT = 3;
+/**
+ * A task's budget, unless the user set another on it: how many rounds 领航 may advance it by itself before it asks whether to go
+ * on. A round is one run of its model that it started by itself for the task (something happened in one of the task's
+ * conversations, or all of them handed back and the whole is checked), never one on the user's own words, and in which it did
+ * something that moves the work on: sent words to a conversation (a reply, an answer, a playbook's next step, a retry after a
+ * dropped connection), had a branch taken in, or checked the work and recorded what it found. A run that only read and handed
+ * the matter to the user as a card, found nothing to do, left an offer alone, or approved a tool call of a turn already running
+ * takes none. One run takes one round at most.
+ */
+export const TASK_BUDGET = 12;
+/** The most a task's budget may be set to. */
+export const TASK_BUDGET_MAX = 200;
 export const WORKER_LIMIT = 6;
 export interface Review {
   turn: string;
@@ -21,7 +32,12 @@ export interface Assignment {
 export interface Progress {
   assignments?: Record<string, Assignment>;
   reviews?: Record<string, Review>;
-  attempts?: { turn: string; retry: boolean }[];
+  /** Rounds 领航 may advance the task by itself (`TASK_BUDGET` when not set), and those it has. */
+  budget?: number;
+  rounds?: number;
+  /** The event the last round was taken for (a run takes one, whatever it does), and whether a dropped connection was retried once. */
+  roundFor?: string;
+  retried?: true;
   retired?: string[];
   paused?: boolean;
   note?: string;

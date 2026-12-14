@@ -1,6 +1,6 @@
 // A task records the user's request and links. Turns, approvals and branch work
 // stay authoritative in their existing stores. Moving a task never moves a worker.
-import { AUTO_LIMIT, failureHint, handoff, type Assignment, type Progress, type Review } from './lead-progress.js';
+import { TASK_BUDGET, TASK_BUDGET_MAX, failureHint, handoff, type Assignment, type Progress, type Review } from './lead-progress.js';
 import { memoryProblem } from './lead-memory.js';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
@@ -49,6 +49,13 @@ export class LeadBoard {
   constructor(private directory: string, private host: LeadHost, private files: (turn: Turn) => string[]) {
     this.file = join(directory, 'board.json');
     this.data = existsSync(this.file) ? JSON.parse(readFileSync(this.file,'utf8')) : {channels: [], tasks: []};
+    // An older version counted a task's automatic follow-ups (three at most) as a list: they are the rounds it has used.
+    for (const t of this.data.tasks as (Task & { attempts?: { retry?: boolean }[] })[]) {
+      if (!Array.isArray(t.attempts)) continue;
+      t.rounds ??= t.attempts.length;
+      if (t.attempts.some(a => a?.retry)) t.retried = true;
+      delete t.attempts;
+    }
   }
   private write(data: Data) {
     mkdirSync(this.directory, { recursive: true });
@@ -146,18 +153,33 @@ export class LeadBoard {
     log(t, '派发到 ' + conversation.projectId + ' · ' + conversation.name);
     this.write(data);
   }
-  // Record the reservation before sending. An interrupted dispatch consumes its
-  // slot as well, so a restart cannot create a second attempt for the same turn.
-  reserve(key: string, turn: string, retry = false) {
+  // Whether the task has used up its budget: nothing more is advanced there by itself until the user gives it more.
+  spent(key: string) {
+    const t = this.task(key);
+    return !!t && t.state === 'active' && !t.paused && (t.rounds ?? 0) >= (t.budget ?? TASK_BUDGET);
+  }
+  // Takes a round for the run on `event` (lead-progress.ts TASK_BUDGET), recorded before what the run does goes out, so an
+  // interrupted action has used its round as well. A run takes one round whatever it does: asked again for the same
+  // event, nothing more is taken. `retry`: a dropped connection is retried once per task.
+  round(key: string, event: string, note = '', retry = false) {
     const data = structuredClone(this.data);
     const t = data.tasks.find(t => t.id === key);
-    if (!t || t.state !== 'active' || t.paused) return false;
-    const attempts = t.attempts ??= [];
-    if (attempts.length >= AUTO_LIMIT || attempts.some(a => a.turn === turn || (retry && a.retry))) return false;
-    attempts.push({turn,retry});
-    log(t, retry ? '连接失败，自动重试一次' : '根据核对结果继续推进');
-    this.write(data);
+    if (!t || t.state !== 'active' || t.paused || (retry && t.retried)) return false;
+    const again = !!event && t.roundFor === event;
+    if (!again && (t.rounds ?? 0) >= (t.budget ?? TASK_BUDGET)) return false;
+    if (!again) { t.rounds = (t.rounds ?? 0) + 1; t.roundFor = event; }
+    if (retry) t.retried = true;
+    if (!again || note) { if (note) log(t, note); this.write(data); }
     return true;
+  }
+  // The user said to go on: one more budget's worth from where the task stands.
+  extend(key: string) {
+    const data = structuredClone(this.data);
+    const t = data.tasks.find(t => t.id === key);
+    if (!t || t.state !== 'active') throw new BoardError('任务状态已变');
+    t.budget = Math.min(TASK_BUDGET_MAX, Math.max(t.budget ?? TASK_BUDGET, t.rounds ?? 0) + TASK_BUDGET);
+    log(t, '你同意再推进 ' + TASK_BUDGET + ' 轮');
+    this.write(data);
   }
   assess(key: string, conversation: string, result: Review) {
     const data = structuredClone(this.data);
@@ -242,7 +264,7 @@ export class LeadBoard {
       data.tasks.unshift(t);
     }
     if (!t) throw new BoardError('任务已不存在');
-    if (pending.has(t.id) && action !== 'pin' && action !== 'pause') throw new BoardError('领航还在处理这件事');
+    if (pending.has(t.id) && action !== 'pin' && action !== 'pause' && action !== 'budget') throw new BoardError('领航还在处理这件事');
     const workers = currentIds(t);
     const busy = () => this.host.conversations().some(c => workers.includes(c.id) && (c.attention || ['starting','running'].includes(c.status) || this.host.job(c.id)));
     let note = '';
@@ -274,6 +296,12 @@ export class LeadBoard {
         t.paused = input.paused === true;
         note = t.paused ? '暂停自动推进，当前执行继续' : '恢复自动推进'; break;
       case 'pin': t.pinned = !t.pinned; break;
+      case 'budget': {
+        const budget = typeof input.budget === 'number' ? input.budget : Number(text(input.budget).trim() || NaN);
+        if (t.state === 'done') throw new BoardError('这件事已经完成');
+        if (!Number.isInteger(budget) || budget < 1 || budget > TASK_BUDGET_MAX) throw new BoardError('预算填 1 到 ' + TASK_BUDGET_MAX + ' 之间的整数（轮）');
+        t.budget = budget; note = '预算改为 ' + budget + ' 轮'; break;
+      }
       case 'rename': t.title = required(input.title, 120); note = '改名为 ' + t.title; break;
       case 'move':
         this.channel(channel); t.channel = channel; note = '已调整频道，原执行项目不变'; break;
@@ -366,7 +394,7 @@ export class LeadBoard {
     const last = new Map(this.lastMessage);
     const unfinished = new Set<string>();
     const tasks = this.data.tasks.map(t => {
-      const {snapshot,handedOff,reviews,assignments,attempts,retired,overall,...fields} = t;
+      const {snapshot,handedOff,reviews,assignments,roundFor,retried,retired,overall,...fields} = t;
       const workers = this.workers(t, byId, questions);
       for (const w of workers) if (!snapshot && !w.previous && manual.has(w.id)) w.delegated = false;
       const current = workers.filter(w => !w.previous);
@@ -393,7 +421,9 @@ export class LeadBoard {
         : blocked?.branchPending ? (assessment?.verdict === 'ready' ? '验收通过，等待确认合并' : assessment?.summary || '等待核对改动和分支') : blocked ? '请查看执行对话' : running ? running + ' 个对话在执行' : assessment?.summary || gap?.assessment?.summary ||
           (ready ? '领航已核对，等你验收' : '执行已结束，请核对结果'));
       const progress = blocked && running ? summary + ' · 另有 ' + running + ' 个对话在执行' : summary;
-      return { ...fields, conversations:current.map(w=>w.id), workers, arranging, status, summary:progress, assessment, canVerify, version, ready, autoUsed:attempts?.length ?? 0, autoLimit:AUTO_LIMIT,
+      return { ...fields, conversations:current.map(w=>w.id), workers, arranging, status, summary:progress, assessment, canVerify, version, ready,
+        // (`budget`, `rounds`: how many rounds it may advance by itself and has; `spent`: none left, it waits for the user's word to go on.)
+        budget:t.budget ?? TASK_BUDGET, rounds:t.rounds ?? 0, spent:this.spent(t.id),
         updated: [t.updated,...current.map(w => w.at)].sort().at(-1) };
     }).sort((a,b) => Number(b.pinned)-Number(a.pinned) || String(b.updated).localeCompare(String(a.updated)));
     const projects = this.host.projects();
