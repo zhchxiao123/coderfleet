@@ -541,10 +541,11 @@
     turnNode,
 
     // Public summaries have no tool detail endpoint. Never offer the ordinary input/output panel.
+    // (`target`: what the call was on, by name, as 领航's backend says it: lead-steps.ts.)
     progressRow(tool) {
       const state = TOOL_STATES[tool.status] || TOOL_STATES.unknown;
       return h('div.flow-row.tool-' + state.className, { dataset: { step: tool.id } },
-        toolGlyph(tool.status), h('span.label', tool.title), h('span.tool-state', state.label));
+        toolGlyph(tool.status), h('span.label', tool.title), tool.target ? h('span.target', tool.target) : null, h('span.tool-state', state.label));
     },
     slashMatches,
 

@@ -60,8 +60,11 @@ const h = (tag, props, ...children) => {
   return element;
 };
 
-const load = get => {
-  const CF = { h, get, errorText: error => String(error?.message ?? error), findConversation: id => id === 'c1' ? { id, name: '修登录页样式' } : undefined };
+/** A step's row, as chat.js draws it (CF.chat.progressRow): its title, what it was on, how it went. */
+const stepRow = tool => h('div.flow-row.tool-' + tool.status, h('span.label', tool.title), tool.target ? h('span.target', tool.target) : null, h('span.tool-state', tool.status));
+/** What goes under a thread line (CF.lead.process). `get`: the backend, which it never reads. */
+const load = (get = () => { throw new Error('not read'); }) => {
+  const CF = { h, get, errorText: error => String(error?.message ?? error), findConversation: id => id === 'c1' ? { id, name: '修登录页样式' } : undefined, chat: { progressRow: stepRow } };
   runInNewContext(readFileSync(new URL('../ui/js/lead.js', import.meta.url), 'utf8'), { window: { CF }, document });
   return CF.lead.process;
 };
@@ -92,31 +95,20 @@ const how = row => row.one('r-how').children.map(child => child.textContent);
 /** A head's words without the message's time at its end (`lead-time`, checked on its own). */
 const flowText = node => node.children.filter(child => !child.classList?.contains('lead-time')).map(child => child.textContent).join('');
 
-const RUN = {
-  id: 'r1', startedAt: '2026-11-27T10:02:00.000Z', endedAt: '2026-11-27T10:02:21.400Z', ms: 21400, outcome: 'acted', items: ['d1'],
-  trigger: { type: 'permission', key: 'p:t:p', conversationId: 'c1', conversation: '修登录页样式', projectId: 'app', text: 'Bash：npm test -- auth' },
-  steps: [
-    { kind: 'tool', at: 1800, ms: 40, name: 'read_conversation', input: { conversation: 'c1' }, output: '用户：登录页按钮对不齐\nAI：改好了', size: 20 },
-    { kind: 'text', at: 6100, text: '只是跑测试，看一眼 test 脚本。' },
-    { kind: 'tool', at: 7200, ms: 900, name: 'run_command', input: { command: 'cat package.json' }, output: '"test": "vitest run"', size: 5000 },
-    { kind: 'tool', at: 9800, ms: 0, name: 'run_command', input: { command: 'rm -rf node_modules/.cache' }, output: '这条命令不能跑', size: 7, blocked: '要删除文件' },
-    { kind: 'tool', at: 21400, ms: 5, name: 'approve', input: { reason: '只是跑测试，符合规矩 r1' }, output: '做了', size: 2 },
-    { kind: 'text', at: 21400, text: '批了。', final: true },
-  ],
-};
+/** What an event's run did, as the view gives it on the first line that run wrote (`steps`, lead-steps.ts). */
+const RUN_STEPS = [
+  { id: 's1', title: '读取对话', target: '「修登录页样式」', status: 'completed' },
+  { id: 's2', title: '运行命令', target: 'cat', status: 'completed', summary: '只是跑测试，看一眼 test 脚本。' },
+  { id: 's3', title: '运行命令', target: 'rm', status: 'failed' },
+  { id: 's4', title: '处理授权', status: 'completed' },
+];
 
-test('what started a run on a job, and the sidebar dot of a job, are said without naming 做完为止', async () => {
-  const process = load(async () => ({ ...RUN, trigger: { type: 'job', key: 'j:c1', conversationId: 'c1', conversation: '修登录页样式', projectId: 'app', text: '' } }));
-  const page = mount(process({ id: 'd1', type: 'did', run: 'r1' }));
-  page.children[0].one('lead-why-toggle').click();
-  await settle();
-  const event = page.children[0].all('lead-st')[0].textContent;
-  assert.match(event, /收到一件活停下了/);
-  assert.doesNotMatch(event, /做完为止/);
+test('the sidebar dot of a job is said without naming 做完为止', async () => {
   const CF = { h, icon: name => h('svg.icon-' + name), relative: iso => iso };
   runInNewContext(readFileSync(new URL('../ui/js/job.js', import.meta.url), 'utf8'), { window: { CF }, document });
   assert.equal(CF.job.dot('working').attributes.title, '独立分支 · 在做');
   assert.equal(CF.job.dot('review').attributes.title, '独立分支 · 待验收');
+  assert.doesNotMatch(CF.job.dot('working').attributes.title, /做完为止/);
 });
 
 test('a sub-agent review says its verdict and the reply\'s first words, and opens the whole reply on a click', () => {
@@ -144,101 +136,42 @@ test('a job\'s own turns show as lines: the review says what it does; turns of o
   assert.equal(CF.job.criteriaBlock, undefined);
 });
 
-test('a thread line written before runs were kept gets no 怎么判断的', () => {
-  const process = load(() => { throw new Error('not read'); });
-  for (const item of [{ id: 'd0', type: 'did', action: 'approve' }, { id: 'n0', type: 'note', text: '以前' }, { id: 'u0', type: 'user', text: 'hi' }])
-    assert.equal(process(item), null, item.type);
+test('a thread line without steps gets nothing under it: one from before steps were kept, a later line of the same run, the user\'s own', () => {
+  const process = load();
+  for (const item of [{ id: 'd0', type: 'did', action: 'approve' }, { id: 'n0', type: 'note', text: '以前' }, { id: 'u0', type: 'user', text: 'hi' },
+    { id: 'd1', type: 'did', action: 'reply', run: 'r1' }, { id: 'd2', type: 'did', action: 'reply', run: 'r1', steps: [] }])
+    assert.equal(process(item), null, item.id);
 });
 
-test('怎么判断的 is folded until opened, then shows only what can be checked: event, looks with outputs folded, the blocked command, the action and its reason — not what the model wrote to itself', async () => {
+test('what a run did is one folded line under the line it wrote; opened, each step says what it was, on what and how it went, with the model\'s words before it', () => {
   const asked = [];
-  const process = load(async path => { asked.push(path); return RUN; });
-  const page = mount(process({ id: 'd1', type: 'did', run: 'r1' }));
+  const process = load(path => { asked.push(path); throw new Error('not read'); });
+  const page = mount(process({ id: 'd1', type: 'did', run: 'r1', steps: RUN_STEPS }));
   let why = page.children[0];
-  // Folded: one short line, nothing read yet.
+  // Folded: one short line that says how much there is, and how much of it did not go through.
   assert.equal(why.one('lead-process'), undefined);
-  assert.equal(why.textContent, '›怎么判断的');
-  assert.deepEqual(asked, []);
+  assert.equal(why.textContent, '›执行过程 · 4 步 · 1 步没成');
+  assert.equal(why.one('lead-why-toggle').attributes['aria-expanded'], 'false');
 
   why.one('lead-why-toggle').click();
-  await settle();
   why = page.children[0];
-  assert.deepEqual(asked, ['lead/runs/r1']);
-  const steps = why.all('lead-st');
-  assert.deepEqual(steps.map(step => ['event', 'look', 'think', 'blocked', 'action'].find(kind => step.classList.contains(kind))), ['event', 'look', 'look', 'blocked', 'action']);
-  assert.match(steps[0].textContent, /收到等批准：Bash：npm test -- auth/);
-  assert.match(steps[1].textContent, /读对话「修登录页样式」/);
-  assert.match(steps[2].textContent, /查cat package\.json/);
-  assert.match(steps[3].textContent, /没跑：要删除文件/);
-  assert.match(steps[4].textContent, /批准/);
-  assert.equal(steps[4].one('reason').textContent, '只是跑测试，符合规矩 r1');
-  // What the model wrote to itself is not shown (its reason for the action is, as the action keeps it).
-  assert.doesNotMatch(why.textContent, /看一眼 test 脚本/);
-  // Its last words are the line above: left out.
-  assert.doesNotMatch(why.textContent, /批了。/);
-  assert.match(why.one('foot').textContent, /共 5 步 · 21 秒 · 自己定了/);
-  assert.match(why.one('lead-why-toggle').textContent, /查了 2 处 · 21 秒/);
+  assert.equal(why.one('lead-why-toggle').attributes['aria-expanded'], 'true');
+  const rows = why.one('lead-process').all('flow-row');
+  assert.deepEqual(rows.map(row => [row.one('label').textContent, row.one('target')?.textContent, row.one('tool-state').textContent]), [
+    ['读取对话', '「修登录页样式」', 'completed'], ['运行命令', 'cat', 'completed'], ['运行命令', 'rm', 'failed'], ['处理授权', undefined, 'completed']]);
+  // The model's words go before the step they led to.
+  const flow = why.one('flow').children;
+  assert.deepEqual(flow.map(node => node.classList.contains('lead-step-summary') ? 'words' : 'step'), ['step', 'words', 'step', 'step', 'step']);
+  assert.equal(why.one('lead-step-summary').textContent, '只是跑测试，看一眼 test 脚本。');
 
-  // Outputs are folded to their first line until asked for; a clipped one says so.
-  assert.equal(steps[2].all('more')[0].textContent, '看输出');
-  assert.equal(steps[2].one('sum').textContent, '→ "test": "vitest run"');
-  steps[2].one('more').click();
-  const opened = why.all('lead-st')[2];
-  assert.equal(opened.one('more').textContent, '收起输出');
-  const pre = opened.children.find(child => child.tag === 'pre');
-  assert.match(pre.textContent, /^"test": "vitest run"\n…（太长，只留了前 20 字，原文 5000 字）$/);
-
-  // Folded again: the run is not read twice.
+  // Folded again, and opened again: all of it came with the line, nothing is read from the backend.
   why.one('lead-why-toggle').click();
   assert.equal(page.children[0].one('lead-process'), undefined);
   page.children[0].one('lead-why-toggle').click();
   assert.ok(page.children[0].one('lead-process'));
-  assert.deepEqual(asked, ['lead/runs/r1']);
-});
-
-test('a run no longer kept says so in a line, and what the line keeps itself is still shown; one that could not be read is tried again', async () => {
-  const process = load(async path => { if (path.endsWith('gone')) throw new Error('过程记录已清理'); throw new Error('connection lost'); });
-  const did = { id: 'd2', type: 'did', action: 'reply', run: 'gone', asked: '选 A 还是 B', said: '用 B', reason: '你说过别占端口', evidence: [{ command: 'grep supertest package.json', output: '"supertest": "^7"' }] };
-  const gone = mount(process(did));
-  gone.children[0].one('lead-why-toggle').click();
-  assert.equal(gone.children[0].one('lead-process').textContent, '在取…');
-  await settle();
-  assert.equal(gone.children[0].one('lead-process').textContent, '过程记录已清理');
-  assert.equal(gone.children[0].all('lead-st').length, 0);
-  // The did's own 依据 from the thread: asked, looks, said, reason.
-  const kept = gone.children[0].one('lead-more').textContent;
-  for (const part of [' → 领航', '选 A 还是 B', 'grep supertest package.json', '"supertest": "^7"', '领航 → ', '用 B', '依据', '你说过别占端口']) assert.ok(kept.includes(part), part);
-  // An ask keeps its looks; a line keeping nothing gets only the sentence.
-  const ask = mount(process({ id: 'a2', type: 'ask', run: 'gone', evidence: [{ command: 'git status', output: 'clean' }] }));
-  ask.children[0].one('lead-why-toggle').click();
-  await settle();
-  assert.match(ask.children[0].one('lead-more').textContent, /git statusclean/);
-  const seen = mount(process({ id: 's2', type: 'seen', run: 'gone' }));
-  seen.children[0].one('lead-why-toggle').click();
-  await settle();
-  assert.equal(seen.children[0].one('lead-more'), undefined);
-  assert.equal(seen.children[0].one('lead-process').textContent, '过程记录已清理');
-
-  let calls = 0;
-  const flaky = load(async () => { calls += 1; if (calls === 1) throw new Error('connection lost'); return RUN; });
-  const page = mount(flaky({ id: 'd3', type: 'ask', run: 'r1' }));
-  page.children[0].one('lead-why-toggle').click();
-  await settle();
-  assert.match(page.children[0].one('lead-process').textContent, /暂时取不到/);
-  page.children[0].one('lead-why-toggle').click();
-  page.children[0].one('lead-why-toggle').click();
-  await settle();
-  assert.equal(page.children[0].all('lead-st').length, 5);
-});
-
-test('what a run kept clipped is shown whole when the line itself keeps it whole', async () => {
-  const said = '用方案 B：' + '别占端口。'.repeat(200);
-  const clipped = { ...RUN, id: 'r2', steps: [{ kind: 'tool', at: 100, ms: 5, name: 'reply', input: { text: said.slice(0, 500) + '…', reason: '你说过' }, output: '做了', size: 2 }] };
-  const process = load(async () => clipped);
-  const page = mount(process({ id: 'd4', type: 'did', action: 'reply', run: 'r2', said }));
-  page.children[0].one('lead-why-toggle').click();
-  await settle();
-  assert.equal(page.children[0].one('action').one('what').textContent, '回它：' + said);
+  assert.deepEqual(asked, []);
+  // All went through: only the count.
+  assert.equal(process({ id: 'd2', type: 'seen', run: 'r2', steps: RUN_STEPS.slice(0, 1) }).textContent, '›执行过程 · 1 步');
 });
 
 test('停下 is on the followed conversations whose turn is going on: it cancels that turn, and waits as 正在停下 until the turn is over', async () => {
@@ -552,6 +485,7 @@ const loadThread = () => {
   CF.userWords = (text, time) => { const copy = CF.copyButton(text, '.turn-action.msg-copy'); if (time) time.append(copy); return h('div.bubble', text, time ? null : copy); };
   CF.uploadList = (projectId, paths) => paths.map(path => CF.isImageUpload(path) ? CF.uploadThumb(projectId, path) : CF.fileChip(CF.uploadName(path), CF.uploadSize(path)));
   fakeStreams(CF, h);
+  CF.chat = { progressRow: stepRow };
   runInNewContext(readFileSync(new URL('../ui/js/lead.js', import.meta.url), 'utf8'), { window: { CF }, document });
   CF.api = async (method, path, body) => { calls.push(JSON.parse(JSON.stringify([method, path, body]))); return {}; };
   CF.busy = async (button, action) => action();
@@ -1094,13 +1028,12 @@ test('no message-level .lift hover shadow exists in DOM or theme.css; buttons in
   const { CF, calls } = loadThread();
   CF.isImageUpload = path => path.endsWith('.png');
   CF.uploadThumb = () => h('div.thumb');
-  CF.get = async () => RUN;
   const nodes = Array.from(CF.lead.thread([
     { ...base, id: 'u1', type: 'user', text: '帮我看看' },
     { ...base, id: 'u2', type: 'user', text: '', attachments: ['lead/uploads/shot.png'] },
     { ...base, id: 'l1', type: 'lead', text: '都停着', run: 'r1' },
     approval, failed, asks.merged,
-    { ...did('d1', 'stop'), run: 'r2' },
+    { ...did('d1', 'stop'), run: 'r2', steps: RUN_STEPS },
     did('d2', 'stop'),
     seen('s1'), seen('s2'),
     { ...base, id: 'n1', type: 'note', text: '这一轮结束了', run: 'r3' },
@@ -1118,12 +1051,11 @@ test('no message-level .lift hover shadow exists in DOM or theme.css; buttons in
   assert.equal(writing.textContent.includes('在写'), true);
   assert.equal(writing.classList.contains('lift'), false);
   // Buttons inside a row still act.
-  const page = mount(h('div', CF.lead.thread([{ ...did('d1', 'stop'), run: 'r1' }, approval])));
+  const page = mount(h('div', CF.lead.thread([{ ...did('d1', 'stop'), run: 'r1', steps: RUN_STEPS }, approval])));
   const row = page.one('lead-did');
   row.one('lead-why-toggle').click();
   assert.equal(row.one('lead-why-toggle').classList.contains('open'), true);
-  await settle();
-  assert.ok(row.one('lead-tl'));
+  assert.equal(row.one('lead-process').all('flow-row').length, RUN_STEPS.length);
   row.one('lead-reply-foot').all('lead-link').find(link => link.textContent === '撤回').click();
   await settle();
   assert.deepEqual(calls.slice(0, 2), [['POST', 'lead/undo/d1', null], ['refresh lead']]);
@@ -1139,16 +1071,16 @@ test('a card that waits is marked statically (red when failed); a resolved card 
   assert.equal(page.all('lead-resolved-row').length, 1);
 });
 
-test('a new conversation 领航 opened is one line without its avatar: 已开新对话, the name to click (cut on a narrow window), 撤回 apart at its end; the task under it, its time and 怎么判断的 at bottom-left', () => {
+test('a new conversation 领航 opened is one line without its avatar: 已开新对话, the name to click (cut on a narrow window), 撤回 apart at its end; the task under it, its time and what its run did (folded) at bottom-left', () => {
   const { CF } = loadThread();
   const opened = [];
   CF.findConversation = id => (opened.push(id), undefined);
   CF.toast = () => {};
   const task = '结合随附《CoderFleet Agent Run Event System》设计，核对仓库实际实现，交一份完整、可落地的实施方案。只读仓库、只交结论和方案（可直接在回复里交付），不改文件/业务代码。';
   // A line from before the fix: the whole task kept as the conversation's name.
-  const line = { ...base, id: 'd9', type: 'did', action: 'start', conversation: task, said: task, attachments: ['lead/uploads/a.md'], reason: '只要方案', undo: 'stop', run: 'r9' };
+  const line = { ...base, id: 'd9', type: 'did', action: 'start', conversation: task, said: task, attachments: ['lead/uploads/a.md'], reason: '只要方案', undo: 'stop', run: 'r9', steps: RUN_STEPS };
   const nodes = CF.lead.thread([line]).filter(Boolean);
-  // One message: it holds its one 怎么判断的 (nothing is put under it).
+  // One message: it holds what its run did itself (nothing is put under it).
   assert.equal(nodes.length, 1);
   const page = mount(h('div', nodes));
   const block = page.one('lead-attach');
@@ -1170,7 +1102,7 @@ test('a new conversation 领航 opened is one line without its avatar: 已开新
   assert.deepEqual(head.one('lead-start-acts').all('lead-link').map(node => node.textContent), ['撤回']);
   assert.equal(head.one('lead-start-acts').one('undo').textContent, '撤回');
   assert.match(block.one('lead-attach-text').textContent, /^结合随附.*（带了 1 个附件）$/);
-  // Its time leads the bottom-left footer under the block, then the folded 怎么判断的.
+  // Its time leads the bottom-left footer under the block, then what its run did, folded.
   const foot = page.one('lead-did').one('lead-reply-foot');
   assert.deepEqual(foot.children.map(node => ['lead-time', 'lead-why'].find(name => node.classList.contains(name))), ['lead-time', 'lead-why']);
   assert.equal(foot.one('lead-why-toggle').attributes['aria-expanded'], 'false');
@@ -1179,7 +1111,7 @@ test('a new conversation 领航 opened is one line without its avatar: 已开新
   const has = (node, name) => node.classList.contains(name) || Boolean(node.one(name));
   assert.deepEqual(later.map(node => has(node, 'lead-attach') ? 'start' : has(node, 'one') ? 'line' : 'other'), ['line', 'start', 'line']);
   // Without a run its 依据 opens in place; taken back, it says so.
-  const old = mount(h('div', CF.lead.thread([{ ...line, run: undefined, attachments: [], undone: true, undo: '' }])));
+  const old = mount(h('div', CF.lead.thread([{ ...line, run: undefined, steps: undefined, attachments: [], undone: true, undo: '' }])));
   assert.match(old.one('lead-start-line').textContent, /已开新对话.*已撤回/);
   assert.deepEqual(old.all('lead-link').map(node => node.textContent), ['查了什么']);
   old.all('lead-link')[0].click();
@@ -1196,9 +1128,9 @@ test('a new conversation 领航 opened is one line without its avatar: 已开新
   assert.match(rule('.lead-drawer .tags .lead-ref'), /min-width: 0/);
 });
 
-test('a reply of 领航 has no avatar, and puts time + copy button + 怎么判断的 in its bottom-left footer (as under a conversation answer)', () => {
+test('a reply of 领航 has no avatar, and puts time + copy button + what its run did (folded) in its bottom-left footer (as under a conversation answer)', () => {
   const { CF } = loadThread();
-  const [reply] = CF.lead.thread([{ id: 'l1', type: 'lead', text: '都停着', run: 'r1', at: '2026-11-30T01:00:05Z' }]).filter(Boolean);
+  const [reply] = CF.lead.thread([{ id: 'l1', type: 'lead', text: '都停着', run: 'r1', steps: RUN_STEPS, at: '2026-11-30T01:00:05Z' }]).filter(Boolean);
   assert.equal(reply.all('lead-av').length, 0);
   assert.equal(reply.children.length, 1);
   const body = reply.one('lead-body').children;
@@ -1285,16 +1217,16 @@ test('every message of the thread says its own time: multi-line left-side messag
   assert.equal(card.one('lead-pending-head').all('lead-time').length, 0);
   assert.equal(card.one('lead-reply-foot').children[0].textContent, '10:03');
   // What 领航 saw is a single line: its time at row end; opened, the footer under it has no second time.
-  const seenRow = one({ ...seen('s1'), at: at('04'), run: 'r-s1' });
+  const seenRow = one({ ...seen('s1'), at: at('04'), run: 'r-s1', steps: RUN_STEPS });
   assert.equal(seenRow.one('lead-folded-head').children.at(-1).textContent, '10:04');
   seenRow.one('lead-folded-head').click();
   assert.deepEqual(seenRow.one('lead-reply-foot').children.map(node => ['lead-time', 'lead-link', 'lead-why'].find(name => node.classList.contains(name))), ['lead-link', 'lead-why']);
   assert.deepEqual(time(seenRow), ['10:04']);
-  const didRow = one({ ...did('d1', 'stop'), at: at('05'), run: 'r-d1' });
+  const didRow = one({ ...did('d1', 'stop'), at: at('05'), run: 'r-d1', steps: RUN_STEPS });
   assert.equal(didRow.one('lead-flow').all('lead-time').length, 0);
-  // A did row's time leads its footer, on the same line as what can be done with it, then 怎么判断的.
-  assert.deepEqual(didRow.one('lead-reply-foot').children.map(node => ['lead-time', 'lead-link', 'lead-why'].find(name => node.classList.contains(name))), ['lead-time', 'lead-link', 'lead-link', 'lead-why']);
-  assert.deepEqual(didRow.one('lead-reply-foot').all('lead-link').map(node => node.textContent), ['打开对话', '撤回']);
+  // A did row's time leads its footer, on the same line as what can be done with it (查了什么, 打开对话, 撤回), then what its run did, folded.
+  assert.deepEqual(didRow.one('lead-reply-foot').children.map(node => ['lead-time', 'lead-link', 'lead-why'].find(name => node.classList.contains(name))), ['lead-time', 'lead-link', 'lead-link', 'lead-link', 'lead-why']);
+  assert.deepEqual(didRow.one('lead-reply-foot').all('lead-link').map(node => node.textContent), ['查了什么', '打开对话', '撤回']);
   assert.deepEqual(time(didRow), ['10:05']);
   const receipt = one({ ...did('d2', 'stop'), action: 'start', said: '做一件事', at: at('06') });
   assert.equal(receipt.one('lead-start-line').all('lead-time').length, 0);
@@ -1448,9 +1380,9 @@ test('v2: consecutive resolved-elsewhere cards (and mixed quiet items) fold into
   });
   const items = [
     elsewhere('e1', '53', '结论一'),
-    { ...did('d1'), at: at('54'), run: 'r-did' },
+    { ...did('d1'), at: at('54'), run: 'r-did', steps: RUN_STEPS },
     elsewhere('e2', '55', '结论二'),
-    { ...seen('s1'), at: at('56'), run: 'r-seen' },
+    { ...seen('s1'), at: at('56'), run: 'r-seen', steps: RUN_STEPS },
   ];
   const collapsed = mount(h('div', CF.lead.thread(items)));
   assert.equal(collapsed.all('lead-folded').length, 1);
@@ -1462,11 +1394,11 @@ test('v2: consecutive resolved-elsewhere cards (and mixed quiet items) fold into
   assert.equal(expanded.all('lead-resolved-row').length, 2);
   assert.equal(expanded.one('lead-folded-body').all('one').length, 2);
   assert.equal(expanded.one('lead-folded-head').attributes['aria-expanded'], 'true');
-  // 怎么判断的 is inside a line, there once the line is opened.
+  // What a line's run did is inside the line, there once the line is opened.
   assert.equal(expanded.all('lead-why-toggle').length, 0);
   expanded.one('lead-folded-body').one('one').one('lead-folded-head').click();
   assert.equal(expanded.all('lead-why-toggle').length, 1);
-  // No negative vertical margins on .lead-note or .lead-why that would cause 怎么判断的 to overlap text inside folded or standalone rows.
+  // No negative vertical margins on .lead-note or .lead-why that would make what a run did overlap text inside folded or standalone rows.
   const css = readFileSync(new URL('../ui/theme.css', import.meta.url), 'utf8');
   const rule = selector => css.split('\n').find(text => text.startsWith(selector + ' {')) ?? '';
   assert.doesNotMatch(rule('.lead-note'), /margin(?:-[a-z]+)?:\s*[^;]*-\d/);
@@ -2857,6 +2789,50 @@ test('thinking belongs to one running request; process, deltas and final reply s
   assert.equal(box.container.one('lead-compass'),undefined);
   box.container.one('lead-steps-toggle').click();
   assert.match(box.container.textContent,/进度一.*读取文件.*正文结束.*下一轮/s);
+});
+
+test('runs going on for events are listed under the thread, each with the step it is on and its own 停止; the box and the thinking line stay the user\'s run\'s', async () => {
+  const { CF, sent, visit } = page();
+  const box = visit();
+  await settle();
+  const base = { ...CF.state.lead };
+  CF.markdown = text => CF.h('div', text);
+  CF.chat.progressRow = stepRow;
+  const going = [
+    { run: 't:t1', label: '这一轮结束了', conversationId: 'c1', conversation: '登录页改版', projectId: 'app', taskId: 'k1', task: '登录页', channel: '',
+      step: '正在读取对话', steps: [{ id: 's1', title: '读取对话', target: '「登录页改版」', status: 'running', summary: '先看它说了什么。' }] },
+    { run: 'jv:k2', label: '核对整体结果', conversationId: '', conversation: '', projectId: '', taskId: 'k2', task: '账单导出', channel: '', step: '', steps: [] },
+  ];
+  const items = [{ type: 'user', id: 'a', text: '早', at: new Date().toISOString() }, { type: 'lead', id: 'l', requestId: 'a', run: 'r0', text: '早。', at: new Date().toISOString() }];
+  const show = async extra => { CF.getWithStatus = async () => ({ ...base, items: [...items], working: '登录页改版', run: null, chatTurn: null, draft: '', going, ...extra }); await CF.lead.refresh(); };
+  await show();
+  let rows = box.container.all('lead-going');
+  assert.deepEqual(rows.map(row => [row.dataset.run, row.one('what').textContent, row.one('step').textContent]), [['t:t1', '这一轮结束了', '正在读取对话…'], ['jv:k2', '核对整体结果', '在想…']]);
+  // What each is about: its conversation (to open), or its task when it is about none.
+  assert.equal(rows[0].one('lead-ref').one('name').textContent, '登录页改版');
+  assert.equal(rows[1].one('end').textContent, '账单导出');
+  // What the first has done so far folds under its row, as under a line; the second has done nothing yet.
+  assert.deepEqual(box.container.all('lead-why-toggle').map(toggle => toggle.textContent), ['›执行过程 · 1 步']);
+  box.container.one('lead-why-toggle').click();
+  assert.match(box.container.one('lead-process').textContent, /先看它说了什么。读取对话「登录页改版」running/);
+  // Nothing of the user's is being answered: no thinking line, no general 正在处理, and the box sends (it stops nothing).
+  assert.equal(box.container.one('lead-compass'), undefined);
+  assert.equal(box.container.one('running-status'), undefined);
+  assert.doesNotMatch(box.send.title, /停止/);
+  // 停止 on a row names that run alone.
+  rows[1].one('stop').click();
+  await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.filter(call => call[1] === 'lead/stop'))), [['POST', 'lead/stop', { run: 'jv:k2' }]]);
+  // The user's words meanwhile: their run thinks above, the events' rows stay under it.
+  items.push({ type: 'user', id: 'b', text: '在吗', at: new Date().toISOString() });
+  await show({ working: '你的话', run: 'u:b', chatTurn: { id: 'b', phase: 'thinking', revision: 1 } });
+  assert.equal(box.container.all('lead-compass').length, 1);
+  assert.equal(box.container.all('lead-going').length, 2);
+  assert.match(box.container.textContent, /在吗.*思考中….*登录页改版.*账单导出/s);
+  assert.match(box.send.title, /停止/);
+  // All over: the rows go.
+  await show({ working: null, going: [] });
+  assert.equal(box.container.all('lead-going').length, 0);
 });
 
 test('words the run took in while it went on sit under the line it began on, marked 一起处理; its answer comes under both, above what is queued', async () => {
