@@ -1,0 +1,1570 @@
+{
+ "GET accounts": [
+  {
+   "name": "claude-work",
+   "type": "claude",
+   "typeLabel": "Claude Code",
+   "auth": "login",
+   "proxy": "relay",
+   "runtime": "container",
+   "projects": [
+    "coderfleet"
+   ],
+   "envKeys": [],
+   "hasLogin": true,
+   "usage": {
+    "fiveHour": {
+     "used": 82,
+     "resetsAt": "2026-12-14T10:50:56.546Z"
+    },
+    "sevenDay": {
+     "used": 37,
+     "resetsAt": "2026-12-18T02:26:56.546Z"
+    },
+    "plan": "max",
+    "fetchedAt": "2026-12-14T08:26:56.585Z",
+    "error": ""
+   }
+  },
+  {
+   "name": "codex-team",
+   "type": "codex",
+   "typeLabel": "Codex CLI",
+   "auth": "login",
+   "proxy": "relay",
+   "runtime": "container",
+   "projects": [
+    "coderfleet",
+    "reminis-app"
+   ],
+   "envKeys": [],
+   "hasLogin": true,
+   "usage": {
+    "fiveHour": {
+     "used": 12,
+     "resetsAt": "2026-12-14T10:56:57.000Z"
+    },
+    "sevenDay": {
+     "used": 64,
+     "resetsAt": "2026-12-17T19:46:57.000Z"
+    },
+    "plan": "pro",
+    "fetchedAt": "2026-12-14T08:26:56.652Z",
+    "error": ""
+   }
+  },
+  {
+   "name": "google-agy",
+   "type": "antigravity",
+   "typeLabel": "Antigravity CLI",
+   "auth": "login",
+   "proxy": "relay",
+   "runtime": "container",
+   "projects": [
+    "agy-lab"
+   ],
+   "envKeys": [],
+   "hasLogin": false,
+   "usage": {}
+  },
+  {
+   "name": "claude-api",
+   "type": "claude",
+   "typeLabel": "Claude Code",
+   "auth": "env",
+   "proxy": "relay",
+   "runtime": "container",
+   "projects": [],
+   "envKeys": [
+    "ANTHROPIC_API_KEY"
+   ],
+   "hasLogin": true,
+   "usage": null
+  }
+ ],
+ "GET conversations": [
+  {
+   "id": "4f2ad53e4b88",
+   "projectId": "coderfleet",
+   "name": "跑一遍检查",
+   "createdAt": "2026-12-14T08:27:00.016Z",
+   "type": "claude",
+   "turn": "",
+   "says": "",
+   "account": "claude-work",
+   "forkedFrom": null,
+   "updatedAt": "2026-12-14T08:27:01.015Z",
+   "status": "done",
+   "turns": 1,
+   "attention": false,
+   "job": "",
+   "schedule": "",
+   "lead": true,
+   "taskTitle": "跑一遍检查",
+   "taskId": "4ca655a9-2368-4f23",
+   "dispatched": false
+  },
+  {
+   "id": "ed4f8ff1efbf",
+   "projectId": "coderfleet",
+   "name": "请运行检查并修复",
+   "createdAt": "2026-12-14T08:26:59.820Z",
+   "type": "claude",
+   "turn": "ai",
+   "says": "在做",
+   "account": "claude-work",
+   "forkedFrom": null,
+   "updatedAt": "2026-12-14T08:26:59.838Z",
+   "status": "running",
+   "turns": 1,
+   "attention": false,
+   "job": "",
+   "schedule": "",
+   "lead": false
+  },
+  {
+   "id": "7cf600830188",
+   "projectId": "coderfleet",
+   "name": "看看昨天的提交有没有问题，有就列出来",
+   "createdAt": "2026-12-14T08:26:59.534Z",
+   "type": "claude",
+   "turn": "",
+   "says": "",
+   "account": "claude-work",
+   "forkedFrom": null,
+   "updatedAt": "2026-12-14T08:26:59.742Z",
+   "status": "done",
+   "turns": 1,
+   "attention": false,
+   "job": "",
+   "schedule": "每天 09:00",
+   "lead": false
+  },
+  {
+   "id": "56ed8488b53a",
+   "projectId": "coderfleet",
+   "name": "看看昨天的提交有没有问题，有就列出来",
+   "createdAt": "2026-12-14T08:26:59.262Z",
+   "type": "claude",
+   "turn": "",
+   "says": "",
+   "account": "claude-work",
+   "forkedFrom": null,
+   "updatedAt": "2026-12-14T08:26:59.485Z",
+   "status": "done",
+   "turns": 1,
+   "attention": false,
+   "job": "",
+   "schedule": "每天 09:00",
+   "lead": false
+  },
+  {
+   "id": "22b59ec8cbd3",
+   "projectId": "reminis-app",
+   "name": "端口改成读环境变量 PORT，默认 8765",
+   "createdAt": "2026-12-14T08:26:58.491Z",
+   "type": "codex",
+   "turn": "you",
+   "says": "复审通过，等你收下",
+   "account": "codex-team",
+   "forkedFrom": null,
+   "updatedAt": "2026-12-14T08:26:59.231Z",
+   "status": "done",
+   "turns": 2,
+   "attention": false,
+   "job": "review",
+   "schedule": "",
+   "lead": false
+  },
+  {
+   "id": "41d9cfce17ee",
+   "projectId": "coderfleet",
+   "name": "给启动流程补上集成测试",
+   "createdAt": "2026-12-14T08:26:57.740Z",
+   "type": "claude",
+   "turn": "you",
+   "says": "复审要改，等你定",
+   "account": "claude-work",
+   "forkedFrom": null,
+   "updatedAt": "2026-12-14T08:26:58.474Z",
+   "status": "done",
+   "turns": 2,
+   "attention": false,
+   "job": "review",
+   "schedule": "",
+   "lead": false
+  },
+  {
+   "id": "705300f4654e",
+   "projectId": "coderfleet",
+   "name": "请帮我梳理一下服务启动流程",
+   "createdAt": "2026-12-14T08:26:57.228Z",
+   "type": "codex",
+   "turn": "",
+   "says": "",
+   "account": "codex-team",
+   "forkedFrom": null,
+   "updatedAt": "2026-12-14T08:26:57.717Z",
+   "status": "done",
+   "turns": 2,
+   "attention": false,
+   "job": "",
+   "schedule": "",
+   "lead": false
+  },
+  {
+   "id": "28ba10c94cef",
+   "projectId": "coderfleet",
+   "name": "hello",
+   "createdAt": "2026-12-14T08:26:57.005Z",
+   "type": "codex",
+   "turn": "",
+   "says": "",
+   "account": "codex-team",
+   "forkedFrom": null,
+   "updatedAt": "2026-12-14T08:26:57.212Z",
+   "status": "done",
+   "turns": 1,
+   "attention": false,
+   "job": "",
+   "schedule": "",
+   "lead": false
+  },
+  {
+   "id": "91d668c4c53c",
+   "projectId": "reminis-app",
+   "name": "修一下登录页的样式",
+   "createdAt": "2026-12-14T08:26:56.693Z",
+   "type": "codex",
+   "turn": "",
+   "says": "",
+   "account": "codex-team",
+   "forkedFrom": null,
+   "updatedAt": "2026-12-14T08:26:56.956Z",
+   "status": "done",
+   "turns": 1,
+   "attention": false,
+   "job": "",
+   "schedule": "",
+   "lead": false
+  }
+ ],
+ "GET projects": [
+  {
+   "id": "coderfleet",
+   "name": "coderfleet",
+   "account": "claude-work",
+   "type": "claude",
+   "typeLabel": "Claude Code",
+   "path": "/tmp/coderfleet-node-test-rNj6us/project",
+   "active": true,
+   "runtime": "container",
+   "container": "claude-coderfleet",
+   "state": "running",
+   "mounts": [],
+   "helper": "off",
+   "image": "",
+   "chat": true,
+   "accounts": [
+    {
+     "name": "claude-work",
+     "type": "claude",
+     "typeLabel": "Claude Code",
+     "chat": true,
+     "signedIn": true,
+     "used": 82
+    },
+    {
+     "name": "codex-team",
+     "type": "codex",
+     "typeLabel": "Codex CLI",
+     "chat": true,
+     "signedIn": true,
+     "used": 64
+    }
+   ],
+   "defaultAccount": "claude-work"
+  },
+  {
+   "id": "reminis-app",
+   "name": "reminis-app",
+   "account": "codex-team",
+   "type": "codex",
+   "typeLabel": "Codex CLI",
+   "path": "/tmp/coderfleet-node-test-rNj6us/project",
+   "active": true,
+   "runtime": "container",
+   "container": "codex-reminis-app",
+   "state": "running",
+   "mounts": [],
+   "helper": "off",
+   "image": "",
+   "chat": true,
+   "accounts": [
+    {
+     "name": "codex-team",
+     "type": "codex",
+     "typeLabel": "Codex CLI",
+     "chat": true,
+     "signedIn": true,
+     "used": 64
+    }
+   ],
+   "defaultAccount": "codex-team"
+  },
+  {
+   "id": "agy-lab",
+   "name": "agy-lab",
+   "account": "google-agy",
+   "type": "antigravity",
+   "typeLabel": "Antigravity CLI",
+   "path": "/tmp/coderfleet-node-test-rNj6us/project",
+   "active": true,
+   "runtime": "container",
+   "container": "antigravity-agy-lab",
+   "state": "missing",
+   "mounts": [],
+   "helper": "off",
+   "image": "",
+   "chat": true,
+   "accounts": [
+    {
+     "name": "google-agy",
+     "type": "antigravity",
+     "typeLabel": "Antigravity CLI",
+     "chat": true,
+     "signedIn": false,
+     "used": null
+    }
+   ],
+   "defaultAccount": "google-agy"
+  }
+ ],
+ "GET overview": {
+  "workspace": "/tmp/coderfleet-node-test-rNj6us/workspace",
+  "initialized": true,
+  "docker": "27.0.0",
+  "image": {
+   "name": "coderfleet:latest",
+   "exists": true,
+   "dockerfile": true
+  },
+  "backend": {
+   "build": "0.6.0",
+   "buildId": "0.6.0+941134727ef9",
+   "pid": 1143326,
+   "host": "127.0.0.1",
+   "port": 45177
+  },
+  "python": null,
+  "accountTypes": [
+   {
+    "id": "claude",
+    "label": "Claude Code",
+    "envAuth": true,
+    "envHint": "在环境变量里配置 ANTHROPIC_API_KEY 等，例如 ANTHROPIC_API_KEY=sk-ant-...",
+    "chat": true,
+    "machineHelper": true
+   },
+   {
+    "id": "codex",
+    "label": "Codex CLI",
+    "envAuth": false,
+    "envHint": "",
+    "chat": true,
+    "machineHelper": true
+   },
+   {
+    "id": "antigravity",
+    "label": "Antigravity CLI",
+    "envAuth": true,
+    "envHint": "在环境变量里配置 GEMINI_API_KEY，或使用 Google 账号登录。",
+    "chat": true,
+    "machineHelper": true
+   },
+   {
+    "id": "opencode",
+    "label": "OpenCode",
+    "envAuth": true,
+    "envHint": "在环境变量里配置 API Key。",
+    "chat": true,
+    "machineHelper": false
+   },
+   {
+    "id": "hermes",
+    "label": "Hermes Agent",
+    "envAuth": true,
+    "envHint": "在环境变量里配置 ANTHROPIC_API_KEY 或 OPENAI_API_KEY。",
+    "chat": true,
+    "machineHelper": false
+   },
+   {
+    "id": "grok",
+    "label": "Grok Build",
+    "envAuth": true,
+    "envHint": "在环境变量里配置 XAI_API_KEY。",
+    "chat": true,
+    "machineHelper": true
+   },
+   {
+    "id": "kimi",
+    "label": "Kimi Code",
+    "envAuth": true,
+    "envHint": "在环境变量里配置 KIMI_MODEL_NAME、KIMI_MODEL_API_KEY。",
+    "chat": true,
+    "machineHelper": false
+   },
+   {
+    "id": "pi",
+    "label": "Pi Agent",
+    "envAuth": true,
+    "envHint": "在环境变量里配置 provider API Key；订阅登录在 pi 会话里执行 /login。",
+    "chat": true,
+    "machineHelper": false
+   }
+  ],
+  "operations": [
+   {
+    "id": "d417a35f-4ac1-4b9a-a592-3d76802b2a0f",
+    "kind": "start",
+    "target": "reminis-app",
+    "startedAt": "2026-12-14T08:26:56.483Z",
+    "status": "succeeded",
+    "finishedAt": "2026-12-14T08:26:56.524Z",
+    "lastLine": "up codex-project-reminis-app"
+   },
+   {
+    "id": "2de70075-f900-4a0c-9e5d-6b8fce10747e",
+    "kind": "start",
+    "target": "coderfleet",
+    "startedAt": "2026-12-14T08:26:56.476Z",
+    "status": "succeeded",
+    "finishedAt": "2026-12-14T08:26:56.518Z",
+    "lastLine": "up claude-project-coderfleet"
+   }
+  ],
+  "timeZone": {
+   "zone": "Asia/Shanghai",
+   "system": "Asia/Shanghai",
+   "chosen": ""
+  }
+ },
+ "GET operations": [
+  {
+   "id": "d417a35f-4ac1-4b9a-a592-3d76802b2a0f",
+   "kind": "start",
+   "target": "reminis-app",
+   "startedAt": "2026-12-14T08:26:56.483Z",
+   "status": "succeeded",
+   "finishedAt": "2026-12-14T08:26:56.524Z",
+   "lastLine": "up codex-project-reminis-app"
+  },
+  {
+   "id": "2de70075-f900-4a0c-9e5d-6b8fce10747e",
+   "kind": "start",
+   "target": "coderfleet",
+   "startedAt": "2026-12-14T08:26:56.476Z",
+   "status": "succeeded",
+   "finishedAt": "2026-12-14T08:26:56.518Z",
+   "lastLine": "up claude-project-coderfleet"
+  }
+ ],
+ "GET lead/changes": {
+  "etag": "d59712a55c96893a",
+  "board": {
+   "channels": [
+    {
+     "id": "project:coderfleet",
+     "name": "coderfleet",
+     "purpose": "",
+     "projects": [
+      "coderfleet"
+     ],
+     "defaultProject": "coderfleet",
+     "automatic": true,
+     "note": "",
+     "pinned": false
+    },
+    {
+     "id": "project:reminis-app",
+     "name": "reminis-app",
+     "purpose": "",
+     "projects": [
+      "reminis-app"
+     ],
+     "defaultProject": "reminis-app",
+     "automatic": true,
+     "note": "",
+     "pinned": false
+    },
+    {
+     "id": "project:agy-lab",
+     "name": "agy-lab",
+     "purpose": "",
+     "projects": [
+      "agy-lab"
+     ],
+     "defaultProject": "agy-lab",
+     "automatic": true,
+     "note": "",
+     "pinned": false
+    }
+   ],
+   "projectShortcuts": [
+    "project:coderfleet"
+   ],
+   "tasks": [
+    {
+     "id": "4ca655a9-2368-4f23",
+     "title": "跑一遍检查",
+     "goal": "跑一遍检查",
+     "channel": "project:coderfleet",
+     "project": "coderfleet",
+     "state": "active",
+     "conversations": [
+      "4f2ad53e4b88"
+     ],
+     "history": [
+      {
+       "at": "2026-12-14T08:27:00.018Z",
+       "text": "委托领航跟进 · 跑一遍检查"
+      }
+     ],
+     "pinned": false,
+     "updated": "2026-12-14T08:27:01.015Z",
+     "delegated": [
+      "4f2ad53e4b88"
+     ],
+     "workers": [
+      {
+       "id": "4f2ad53e4b88",
+       "branchPending": false,
+       "delegated": true,
+       "turn": "322bdd61bdf0",
+       "previous": false,
+       "canHandoff": true,
+       "name": "跑一遍检查",
+       "project": "coderfleet",
+       "account": "claude-work",
+       "state": "review",
+       "at": "2026-12-14T08:27:01.015Z",
+       "result": "ran",
+       "files": [],
+       "fileTurns": {},
+       "failure": "",
+       "running": false
+      }
+     ],
+     "arranging": false,
+     "status": "wait",
+     "summary": "执行已结束，请核对结果",
+     "canVerify": true,
+     "version": "4f2ad53e4b88:322bdd61bdf0",
+     "ready": false,
+     "autoUsed": 0,
+     "autoLimit": 3
+    }
+   ],
+   "brief": [
+    "4ca655a9-2368-4f23"
+   ],
+   "accounts": {
+    "coderfleet": [
+     "claude-work",
+     "codex-team"
+    ],
+    "reminis-app": [
+     "codex-team"
+    ],
+    "agy-lab": [
+     "google-agy"
+    ]
+   }
+  },
+  "configured": true,
+  "model": "demo-model",
+  "problem": "",
+  "names": [
+   "demo"
+  ],
+  "chosen": "",
+  "enabled": true,
+  "rules": [
+   {
+    "id": "r1",
+    "text": "读文件、改文件、跑测试：直接批"
+   },
+   {
+    "id": "r2",
+    "text": "合并：只有明确授权的任务，独立复审通过、改动不大（最多 10 个文件、400 行、不删文件）的，你来定"
+   },
+   {
+    "id": "fixed",
+    "text": "删掉整个项目或项目外的目录、强推或直接推主分支、推 tag、发布、部署、动密钥、花钱的事，以及要在我这台机器上跑的命令：一定问我；清理构建产物、推自己的工作分支这类日常操作不用问",
+    "fixed": true
+   }
+  ],
+  "memories": [],
+  "grantTypes": {
+   "answer": "回答它的问题",
+   "continue": "让它接着做",
+   "skip": "先不做",
+   "dispatch": "按打法往下派"
+  },
+  "grantCells": [
+   {
+    "project": "",
+    "cells": [
+     {
+      "type": "answer",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "continue",
+      "level": "L2",
+      "grant": "g-continue",
+      "from": "own",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "skip",
+      "level": "L2",
+      "grant": "g-skip",
+      "from": "own",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "dispatch",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     }
+    ]
+   },
+   {
+    "project": "coderfleet",
+    "cells": [
+     {
+      "type": "answer",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "continue",
+      "level": "L2",
+      "grant": "g-continue",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "skip",
+      "level": "L2",
+      "grant": "g-skip",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "dispatch",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     }
+    ]
+   },
+   {
+    "project": "reminis-app",
+    "cells": [
+     {
+      "type": "answer",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "continue",
+      "level": "L2",
+      "grant": "g-continue",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "skip",
+      "level": "L2",
+      "grant": "g-skip",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "dispatch",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     }
+    ]
+   },
+   {
+    "project": "agy-lab",
+    "cells": [
+     {
+      "type": "answer",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "continue",
+      "level": "L2",
+      "grant": "g-continue",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "skip",
+      "level": "L2",
+      "grant": "g-skip",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "dispatch",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     }
+    ]
+   }
+  ],
+  "playbooks": [],
+  "tools": [],
+  "toolTiers": {
+   "off": "关",
+   "read": "可查",
+   "ask": "每次问"
+  },
+  "remembering": [],
+  "manual": [],
+  "mergeLimits": {
+   "files": 10,
+   "lines": 400
+  },
+  "limits": [],
+  "waiting": 2,
+  "waitingList": [
+   {
+    "id": "22b59ec8cbd3",
+    "name": "端口改成读环境变量 PORT，默认 8765",
+    "projectId": "reminis-app",
+    "says": "复审通过，等你收下"
+   },
+   {
+    "id": "41d9cfce17ee",
+    "name": "给启动流程补上集成测试",
+    "projectId": "coderfleet",
+    "says": "复审要改，等你定"
+   }
+  ],
+  "items": [
+   {
+    "id": "74a49ae52744",
+    "at": "2026-12-14T08:27:01.016Z",
+    "type": "did",
+    "conversationId": "4f2ad53e4b88",
+    "conversation": "跑一遍检查",
+    "projectId": "coderfleet",
+    "action": "approve",
+    "turnId": "322bdd61bdf0",
+    "toolId": "tool-1",
+    "asked": "Bash：ls",
+    "said": "批准",
+    "ruleId": "r1",
+    "reason": "规矩 r1：只读目录列表",
+    "evidence": [],
+    "undo": "",
+    "intent": "p:322bdd61bdf0:tool-1#approve#1",
+    "basis": [
+     {
+      "kind": "rule",
+      "ref": "r1",
+      "text": "读文件、改文件、跑测试：直接批"
+     }
+    ],
+    "run": "26bf92b54f90",
+    "undone": false
+   },
+   {
+    "id": "ebde05ce8369",
+    "at": "2026-12-14T08:27:01.020Z",
+    "type": "user",
+    "text": "现在都在忙什么"
+   },
+   {
+    "id": "cf79c1a7e986",
+    "at": "2026-12-14T08:27:02.781Z",
+    "type": "lead",
+    "text": "1 个在跑，2 件等你，其余停着。\n\n- [请运行检查并修复](conv:ed4f8ff1efbf) 在跑，刚才要跑检查，我批了\n- [给启动流程补上集成测试](conv:41d9cfce17ee) 复审认为要改，要你定合不合，在上面\n- [端口改成读环境变量 PORT](conv:22b59ec8cbd3) 做完了，等你点头合并",
+    "requestId": "ebde05ce8369",
+    "run": "4104cad7e81e"
+   },
+   {
+    "id": "5cec4efeee45",
+    "at": "2026-12-14T08:27:02.797Z",
+    "type": "seen",
+    "conversationId": "4f2ad53e4b88",
+    "conversation": "跑一遍检查",
+    "projectId": "coderfleet",
+    "turnId": "322bdd61bdf0",
+    "run": "9e35f67ce649"
+   }
+  ],
+  "earlier": 0,
+  "watching": [],
+  "rest": 1,
+  "working": null,
+  "chatTurn": null,
+  "draft": "",
+  "step": "",
+  "draftInProgress": false,
+  "progressVersion": 0,
+  "liveRun": null,
+  "run": null
+ },
+ "GET system-llm": {
+  "configured": true,
+  "provider": "anthropic",
+  "model": "demo-model",
+  "problem": ""
+ },
+ "GET conversations/4f2ad53e4b88/changes": {
+  "etag": "4a094d31a40a7e46",
+  "full": true,
+  "order": [
+   "322bdd61bdf0"
+  ],
+  "followUps": [],
+  "turns": [
+   {
+    "id": "322bdd61bdf0",
+    "origin": "node",
+    "conversationId": "4f2ad53e4b88",
+    "projectId": "coderfleet",
+    "account": "claude-work",
+    "type": "claude",
+    "prompt": "tool",
+    "requestedModel": "",
+    "images": [],
+    "auto": false,
+    "createdAt": "2026-12-14T08:27:00.038Z",
+    "status": "done",
+    "answer": "ran",
+    "tools": [
+     {
+      "id": "tool-1",
+      "title": "Bash",
+      "status": "completed",
+      "detail": "ls",
+      "hasDetail": true
+     }
+    ],
+    "blocks": [
+     {
+      "kind": "tool",
+      "id": "tool-1"
+     },
+     {
+      "kind": "text",
+      "text": "ran"
+     }
+    ],
+    "sessionId": "claude-session-1",
+    "finishedAt": "2026-12-14T08:27:01.015Z",
+    "controlReady": true,
+    "capabilities": [
+     "approval",
+     "answer",
+     "interrupt",
+     "message"
+    ],
+    "lead": {
+     "tools": [
+      "tool-1"
+     ]
+    }
+   }
+  ]
+ },
+ "GET updates": {
+  "current": "0.6.0",
+  "latest": "",
+  "available": false,
+  "page": "",
+  "assets": [],
+  "checkedAt": "",
+  "failed": false,
+  "enabled": true
+ },
+ "GET conversations/4f2ad53e4b88/job": {
+  "job": null,
+  "earlier": []
+ },
+ "GET projects/coderfleet/job-support?account=claude-work": {
+  "supported": true,
+  "reason": ""
+ },
+ "GET projects/coderfleet/models?account=claude-work": [
+  {
+   "id": "",
+   "label": "默认（Opus 5.5）",
+   "title": "Opus 5.5 · Best for everyday, complex tasks",
+   "efforts": [
+    {
+     "id": "low",
+     "label": "低"
+    },
+    {
+     "id": "medium",
+     "label": "中"
+    },
+    {
+     "id": "high",
+     "label": "高"
+    },
+    {
+     "id": "xhigh",
+     "label": "更高"
+    },
+    {
+     "id": "max",
+     "label": "最高"
+    }
+   ]
+  },
+  {
+   "id": "opus",
+   "label": "Opus 5.5",
+   "title": "For complex work",
+   "efforts": [
+    {
+     "id": "low",
+     "label": "低"
+    },
+    {
+     "id": "medium",
+     "label": "中"
+    },
+    {
+     "id": "high",
+     "label": "高"
+    },
+    {
+     "id": "xhigh",
+     "label": "更高"
+    },
+    {
+     "id": "max",
+     "label": "最高"
+    }
+   ]
+  },
+  {
+   "id": "claude-fable-5-2",
+   "label": "Fable 5.2",
+   "title": "For your toughest challenges",
+   "efforts": [
+    {
+     "id": "low",
+     "label": "低"
+    },
+    {
+     "id": "high",
+     "label": "高"
+    }
+   ]
+  },
+  {
+   "id": "haiku",
+   "label": "Haiku 5.5",
+   "title": "Fastest for quick answers"
+  }
+ ],
+ "GET lead": {
+  "board": {
+   "channels": [
+    {
+     "id": "project:coderfleet",
+     "name": "coderfleet",
+     "purpose": "",
+     "projects": [
+      "coderfleet"
+     ],
+     "defaultProject": "coderfleet",
+     "automatic": true,
+     "note": "",
+     "pinned": false
+    },
+    {
+     "id": "project:reminis-app",
+     "name": "reminis-app",
+     "purpose": "",
+     "projects": [
+      "reminis-app"
+     ],
+     "defaultProject": "reminis-app",
+     "automatic": true,
+     "note": "",
+     "pinned": false
+    },
+    {
+     "id": "project:agy-lab",
+     "name": "agy-lab",
+     "purpose": "",
+     "projects": [
+      "agy-lab"
+     ],
+     "defaultProject": "agy-lab",
+     "automatic": true,
+     "note": "",
+     "pinned": false
+    }
+   ],
+   "projectShortcuts": [
+    "project:coderfleet"
+   ],
+   "tasks": [
+    {
+     "id": "4ca655a9-2368-4f23",
+     "title": "跑一遍检查",
+     "goal": "跑一遍检查",
+     "channel": "project:coderfleet",
+     "project": "coderfleet",
+     "state": "active",
+     "conversations": [
+      "4f2ad53e4b88"
+     ],
+     "history": [
+      {
+       "at": "2026-12-14T08:27:00.018Z",
+       "text": "委托领航跟进 · 跑一遍检查"
+      }
+     ],
+     "pinned": false,
+     "updated": "2026-12-14T08:27:01.015Z",
+     "delegated": [
+      "4f2ad53e4b88"
+     ],
+     "workers": [
+      {
+       "id": "4f2ad53e4b88",
+       "branchPending": false,
+       "delegated": true,
+       "turn": "322bdd61bdf0",
+       "previous": false,
+       "canHandoff": true,
+       "name": "跑一遍检查",
+       "project": "coderfleet",
+       "account": "claude-work",
+       "state": "review",
+       "at": "2026-12-14T08:27:01.015Z",
+       "result": "ran",
+       "files": [],
+       "fileTurns": {},
+       "failure": "",
+       "running": false
+      }
+     ],
+     "arranging": false,
+     "status": "wait",
+     "summary": "执行已结束，请核对结果",
+     "canVerify": true,
+     "version": "4f2ad53e4b88:322bdd61bdf0",
+     "ready": false,
+     "autoUsed": 0,
+     "autoLimit": 3
+    }
+   ],
+   "brief": [
+    "4ca655a9-2368-4f23"
+   ],
+   "accounts": {
+    "coderfleet": [
+     "claude-work",
+     "codex-team"
+    ],
+    "reminis-app": [
+     "codex-team"
+    ],
+    "agy-lab": [
+     "google-agy"
+    ]
+   }
+  },
+  "configured": true,
+  "model": "demo-model",
+  "problem": "",
+  "names": [
+   "demo"
+  ],
+  "chosen": "",
+  "enabled": true,
+  "rules": [
+   {
+    "id": "r1",
+    "text": "读文件、改文件、跑测试：直接批"
+   },
+   {
+    "id": "r2",
+    "text": "合并：只有明确授权的任务，独立复审通过、改动不大（最多 10 个文件、400 行、不删文件）的，你来定"
+   },
+   {
+    "id": "fixed",
+    "text": "删掉整个项目或项目外的目录、强推或直接推主分支、推 tag、发布、部署、动密钥、花钱的事，以及要在我这台机器上跑的命令：一定问我；清理构建产物、推自己的工作分支这类日常操作不用问",
+    "fixed": true
+   }
+  ],
+  "memories": [],
+  "grantTypes": {
+   "answer": "回答它的问题",
+   "continue": "让它接着做",
+   "skip": "先不做",
+   "dispatch": "按打法往下派"
+  },
+  "grantCells": [
+   {
+    "project": "",
+    "cells": [
+     {
+      "type": "answer",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "continue",
+      "level": "L2",
+      "grant": "g-continue",
+      "from": "own",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "skip",
+      "level": "L2",
+      "grant": "g-skip",
+      "from": "own",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "dispatch",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     }
+    ]
+   },
+   {
+    "project": "coderfleet",
+    "cells": [
+     {
+      "type": "answer",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "continue",
+      "level": "L2",
+      "grant": "g-continue",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "skip",
+      "level": "L2",
+      "grant": "g-skip",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "dispatch",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     }
+    ]
+   },
+   {
+    "project": "reminis-app",
+    "cells": [
+     {
+      "type": "answer",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "continue",
+      "level": "L2",
+      "grant": "g-continue",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "skip",
+      "level": "L2",
+      "grant": "g-skip",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "dispatch",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     }
+    ]
+   },
+   {
+    "project": "agy-lab",
+    "cells": [
+     {
+      "type": "answer",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "continue",
+      "level": "L2",
+      "grant": "g-continue",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "skip",
+      "level": "L2",
+      "grant": "g-skip",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "dispatch",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     }
+    ]
+   }
+  ],
+  "playbooks": [],
+  "tools": [],
+  "toolTiers": {
+   "off": "关",
+   "read": "可查",
+   "ask": "每次问"
+  },
+  "remembering": [],
+  "manual": [],
+  "mergeLimits": {
+   "files": 10,
+   "lines": 400
+  },
+  "limits": [],
+  "waiting": 2,
+  "waitingList": [
+   {
+    "id": "22b59ec8cbd3",
+    "name": "端口改成读环境变量 PORT，默认 8765",
+    "projectId": "reminis-app",
+    "says": "复审通过，等你收下"
+   },
+   {
+    "id": "41d9cfce17ee",
+    "name": "给启动流程补上集成测试",
+    "projectId": "coderfleet",
+    "says": "复审要改，等你定"
+   }
+  ],
+  "items": [
+   {
+    "id": "74a49ae52744",
+    "at": "2026-12-14T08:27:01.016Z",
+    "type": "did",
+    "conversationId": "4f2ad53e4b88",
+    "conversation": "跑一遍检查",
+    "projectId": "coderfleet",
+    "action": "approve",
+    "turnId": "322bdd61bdf0",
+    "toolId": "tool-1",
+    "asked": "Bash：ls",
+    "said": "批准",
+    "ruleId": "r1",
+    "reason": "规矩 r1：只读目录列表",
+    "evidence": [],
+    "undo": "",
+    "intent": "p:322bdd61bdf0:tool-1#approve#1",
+    "basis": [
+     {
+      "kind": "rule",
+      "ref": "r1",
+      "text": "读文件、改文件、跑测试：直接批"
+     }
+    ],
+    "run": "26bf92b54f90",
+    "undone": false
+   },
+   {
+    "id": "ebde05ce8369",
+    "at": "2026-12-14T08:27:01.020Z",
+    "type": "user",
+    "text": "现在都在忙什么"
+   },
+   {
+    "id": "cf79c1a7e986",
+    "at": "2026-12-14T08:27:02.781Z",
+    "type": "lead",
+    "text": "1 个在跑，2 件等你，其余停着。\n\n- [请运行检查并修复](conv:ed4f8ff1efbf) 在跑，刚才要跑检查，我批了\n- [给启动流程补上集成测试](conv:41d9cfce17ee) 复审认为要改，要你定合不合，在上面\n- [端口改成读环境变量 PORT](conv:22b59ec8cbd3) 做完了，等你点头合并",
+    "requestId": "ebde05ce8369",
+    "run": "4104cad7e81e"
+   },
+   {
+    "id": "5cec4efeee45",
+    "at": "2026-12-14T08:27:02.797Z",
+    "type": "seen",
+    "conversationId": "4f2ad53e4b88",
+    "conversation": "跑一遍检查",
+    "projectId": "coderfleet",
+    "turnId": "322bdd61bdf0",
+    "run": "9e35f67ce649"
+   }
+  ],
+  "earlier": 0,
+  "watching": [],
+  "rest": 1,
+  "working": null,
+  "chatTurn": null,
+  "draft": "",
+  "step": "",
+  "draftInProgress": false,
+  "progressVersion": 0,
+  "liveRun": null,
+  "run": null
+ },
+ "GET conversations/ed4f8ff1efbf/changes": {
+  "etag": "4709f5d142183715",
+  "unchanged": true
+ },
+ "GET conversations/ed4f8ff1efbf/job": {
+  "job": null,
+  "earlier": []
+ },
+ "GET settings": {
+  "PROXY_HOST": "host.docker.internal",
+  "PROXY_HTTP_PORT": "7890",
+  "CONTAINER_TIMEZONE": "",
+  "BUILD_PLATFORM": "linux/amd64",
+  "IMAGE_NAME": "coderfleet",
+  "IMAGE_TAG": "latest",
+  "IMAGE_SOURCE": "ghcr.io/zhchxiao123/coderfleet-worker",
+  "PROJECTS_ROOT": "~/coderfleet-projects",
+  "UPDATE_CHECK": "on"
+ },
+ "GET mobile": {
+  "listening": {
+   "host": "127.0.0.1",
+   "port": 45177,
+   "beyondLoopback": false
+  },
+  "addresses": [],
+  "interfaces": [
+   {
+    "url": "http://172.21.0.6:45177",
+    "kind": "lan",
+    "label": "局域网 · eth0"
+   }
+  ],
+  "extra": [],
+  "tailscale": null,
+  "devices": [],
+  "failures": []
+ },
+ "GET models": {
+  "models": [
+   {
+    "name": "demo",
+    "provider": "anthropic",
+    "model": "demo-model",
+    "baseUrl": "http://127.0.0.1:46761",
+    "proxy": "",
+    "apiKey": "••••••••"
+   }
+  ],
+  "uses": {
+   "lead": {
+    "chosen": "",
+    "missing": false
+   },
+   "translate": {
+    "chosen": "",
+    "missing": false
+   },
+   "titles": {
+    "chosen": "",
+    "missing": false
+   }
+  }
+ },
+ "GET dispatch-rules": {
+  "order": [],
+  "models": {}
+ },
+ "GET helper": {
+  "bundled": "0.2.0",
+  "installed": "",
+  "running": false,
+  "version": "",
+  "compatible": true,
+  "upgrade": false,
+  "host": "127.0.0.1",
+  "port": 8790,
+  "url": "http://172.21.0.2:8767/mcp",
+  "relay": "unknown",
+  "home": "/home/byclaw/.coderfleet-helper",
+  "tasks": 0,
+  "pending": 0,
+  "policyError": "",
+  "machine": ""
+ },
+ "GET relay/image": {
+  "image": "gogost/gost:3",
+  "host": "e55a0800eaef",
+  "docker": "27.0.0",
+  "exists": true,
+  "id": "sha256:1111",
+  "digest": "sha256:2222",
+  "created": "2026-11-30T08:00:00Z"
+ },
+ "GET dispatch-rules/choices": [
+  {
+   "id": "claude",
+   "label": "Claude Code",
+   "takes": true,
+   "models": [
+    {
+     "id": "opus",
+     "label": "Opus 5.5"
+    },
+    {
+     "id": "claude-fable-5-2",
+     "label": "Fable 5.2"
+    },
+    {
+     "id": "haiku",
+     "label": "Haiku 5.5"
+    }
+   ]
+  },
+  {
+   "id": "codex",
+   "label": "Codex CLI",
+   "takes": true,
+   "models": [
+    {
+     "id": "gpt-a",
+     "label": "GPT A"
+    },
+    {
+     "id": "gpt-b",
+     "label": "GPT B"
+    }
+   ]
+  },
+  {
+   "id": "antigravity",
+   "label": "Antigravity CLI",
+   "takes": true,
+   "models": null,
+   "problem": "列不出模型（agy-lab）：Container antigravity-agy-lab is not running. Start it with `coderfleet up` first."
+  }
+ ]
+}

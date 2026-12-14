@@ -1,0 +1,114 @@
+/* PROTOTYPE — 新样子，参考用户小当时「UI设计」里的记录。只换配色、圆角、层次，不动布局。只画了浅色。
+   soft  柔卡（用户 2026-12-14 选定）：照 saggar（agent 平台仪表盘）和 Designme 的 Soft 风格——浅灰桌面上一张白纸，无描边的大圆角块，
+               墨色胶囊按钮，一个主色（蓝紫）管「在做」和选中，一个警示色（余烬橙）只留给「等你」和「没过」，绿色只留给「通过」。
+   （另一套「暖纸」没被选中，已删。） */
+
+/* ══ soft ══ */
+:root[data-look=soft] {
+  --canvas:#ececf1; --sidebar:#ececf1; --panel:#ececf1; --surface:#ffffff; --surface-2:#f3f3f7;
+  --fill:rgba(22,23,36,.05); --hover:rgba(22,23,36,.05); --active:rgba(22,23,36,.09);
+  --line:rgba(22,23,36,.07); --line-strong:rgba(22,23,36,.13);
+  --text:#16171d; --text-2:#55586a; --text-3:#9295a6; --ink:#16171d; --ink-text:#ffffff;
+  --accent:#3347f5; --accent-soft:rgba(51,71,245,.09);
+  --amber:#ee5d1c; --amber-soft:rgba(238,93,28,.1);
+  --green:#1e9a57; --green-soft:rgba(30,154,87,.11);
+  --shadow-panel:none; --shadow-card:0 1px 2px rgba(22,23,36,.04), 0 8px 26px rgba(22,23,36,.06);
+  --radius-lg:24px; --radius:16px; --radius-sm:10px;
+}
+:root[data-look=soft] body { background:var(--canvas); }
+:root[data-look=soft] .winbar { background:transparent; border:0; }
+:root[data-look=soft] .rail { background:transparent; border:0; }
+:root[data-look=soft] .sidebar { background:transparent; box-shadow:none; border:0; }
+:root[data-look=soft] .main-col { background:var(--surface); border-top:0; border-radius:24px; margin:0 10px 10px 2px; overflow:hidden; box-shadow:0 1px 2px rgba(22,23,36,.04), 0 10px 30px rgba(22,23,36,.05); }
+:root[data-look=soft] .rail .rail-btn { border-radius:13px; height:42px; }
+:root[data-look=soft] .rail .rail-btn.on { background:var(--ink); color:#fff; }
+:root[data-look=soft] .rail .rail-btn.on svg { color:#fff; }
+:root[data-look=soft] .rail .search, :root[data-look=soft] .search { background:var(--surface); box-shadow:none; border-radius:13px; }
+:root[data-look=soft] .workspace-backend { border-top:0; }
+:root[data-look=soft] .workspace-nav hr { border-top-color:var(--line-strong); }
+:root[data-look=soft] .topbar .title { font-size:19px; font-weight:720; letter-spacing:-.02em; }
+:root[data-look=soft] .btn { border-radius:999px; box-shadow:inset 0 0 0 1px var(--line-strong); }
+:root[data-look=soft] .btn.primary { box-shadow:none; }
+:root[data-look=soft] .btn.ghost { box-shadow:none; }
+:root[data-look=soft] .btn.small { border-radius:999px; height:30px; padding:0 13px; }
+:root[data-look=soft] .switch.on { background:var(--accent); }
+:root[data-look=soft] .lead-ledger { background:var(--fill); color:var(--text-2); }
+:root[data-look=soft] .composer { border-radius:24px; }
+:root[data-look=soft] .user-msg .bubble { background:var(--surface-2); border-radius:20px; }
+:root[data-look=soft] .sheet { border-radius:26px; }
+:root[data-look=soft] .lead-tabs { border-radius:999px; padding:3px; }
+:root[data-look=soft] .lead-tabs button { border-radius:999px; }
+:root[data-look=soft] .lead-drawer { border-radius:24px 0 0 24px; }
+:root[data-look=soft] .lead-panel-card { border-radius:20px; }
+:root[data-look=soft] .lead-panel-card .option.on { background:var(--ink); }
+/* 任务 */
+:root[data-look=soft] .lb-task { border-radius:16px; padding:12px 14px; }
+:root[data-look=soft] .lb-task.selected { background:var(--surface-2); }
+:root[data-look=soft] .lb-task.selected b { color:var(--text); }
+:root[data-look=soft] .lb-task.idea { background:none; box-shadow:inset 0 0 0 1px var(--line-strong); }
+:root[data-look=soft] .lb-task.idea.selected { background:var(--surface-2); box-shadow:none; }
+:root[data-look=soft] .lb-location { color:var(--text-3); }
+:root[data-look=soft] .lb-detail h2 { font-size:30px; font-weight:740; letter-spacing:-.03em; line-height:1.25; }
+:root[data-look=soft] .lb-detail h4 { font-size:13px; color:var(--text-3); font-weight:600; margin:26px 0 10px; }
+:root[data-look=soft] .lb-status { display:inline-flex; align-items:center; gap:7px; padding:4px 11px 4px 9px; }
+:root[data-look=soft] .lb-status::before { content:''; width:7px; height:7px; border-radius:50%; background:currentColor; }
+:root[data-look=soft] .lb-next { border-radius:18px; padding:16px 18px; }
+:root[data-look=soft] .lb-items, :root[data-look=soft] .pn-steps { border:0; background:var(--surface-2); border-radius:18px; }
+:root[data-look=soft] .lb-items>*+*, :root[data-look=soft] .lb-file, :root[data-look=soft] .pn-steps li+li { border-top:1px solid var(--surface); }
+:root[data-look=soft] .lb-quick { border:0; border-radius:22px; }
+:root[data-look=soft] .pn-detail .lb-reply { box-shadow:0 0 0 1px var(--line), 0 8px 26px rgba(22,23,36,.10), 0 -14px 16px 10px var(--surface), 0 16px 0 12px var(--surface); }
+:root[data-look=soft] .lb-ticket { border:0; box-shadow:none; background:var(--surface-2); border-radius:20px; }
+:root[data-look=soft] .pn-stat { background:var(--surface-2); border-radius:18px; }
+:root[data-look=soft] .pn-bar i.done { background:var(--accent); }
+:root[data-look=soft] .pn-bar i.doing { background:color-mix(in srgb, var(--accent) 38%, transparent); }
+:root[data-look=soft] .pn-steps li.done .pn-mark { background:var(--ink); border-color:var(--ink); }
+:root[data-look=soft] .lb-signal.wait { background:var(--amber); }
+:root[data-look=soft] .pn-steps li.you, :root[data-look=soft] .pn-steps li.fail { background:var(--amber-soft); }
+:root[data-look=soft] .pn-text { border:0; background:var(--surface-2); border-radius:16px; }
+:root[data-look=soft] .pn-play, :root[data-look=soft] .pn-server { border:0; background:var(--surface-2); border-radius:16px; }
+:root[data-look=soft] .pn-tag { background:var(--fill); color:var(--text-2); }
+
+:root[data-look=soft] .lb-detail .lb-reply .btn.primary { background:var(--ink); color:var(--ink-text); }
+
+/* ── 细修 ── */
+/* 按钮：次要按钮是灰底、没有描边；放在灰块里的换成白底，才分得出来。 */
+:root[data-look=soft] .btn { background:var(--fill); box-shadow:none; }
+:root[data-look=soft] .btn:hover { background:var(--active); }
+:root[data-look=soft] .btn.primary { background:var(--ink); }
+:root[data-look=soft] .btn.primary:hover { background:var(--ink); opacity:.86; }
+:root[data-look=soft] .btn.ghost { background:none; }
+:root[data-look=soft] .btn.ghost:hover { background:var(--fill); }
+:root[data-look=soft] .lb-next .btn:not(.primary):not(.ghost), :root[data-look=soft] .lb-ticket .btn:not(.primary):not(.ghost),
+:root[data-look=soft] .lb-quick .btn:not(.primary):not(.ghost), :root[data-look=soft] .lead-panel-card .btn:not(.primary):not(.ghost),
+:root[data-look=soft] .pn-propose .btn:not(.primary) { background:var(--surface); }
+/* 主线：等你定的那一行是一整条橙底的圆角行；回过的收成一条灰底的行。 */
+:root[data-look=soft] .lead-resolved-row { padding:9px 14px; border-radius:14px; background:var(--surface-2); }
+:root[data-look=soft] .lead-resolved-row:hover { background:var(--active); }
+:root[data-look=soft] .lead-resolved-row.waits { padding:12px 14px; background:var(--amber-soft); }
+:root[data-look=soft] .lead-resolved-row.waits:hover { background:color-mix(in srgb, var(--amber) 15%, transparent); }
+:root[data-look=soft] .lead-resolved-row.waits .r-conv { font-weight:650; }
+:root[data-look=soft] .lead-resolved-row .r-how i { background:var(--surface); }
+:root[data-look=soft] .lead-wait-tag { background:none; color:var(--amber); font-weight:650; }
+/* 任务卡上的状态：带圆点的胶囊，和任务详情里一样。 */
+:root[data-look=soft] .lb-ticket .lb-kicker { display:inline-flex; align-items:center; gap:6px; padding:3px 10px 3px 8px; border-radius:999px; background:color-mix(in srgb, currentColor 10%, transparent); font-size:12px; }
+:root[data-look=soft] .lb-ticket .lb-kicker::before { content:''; width:6px; height:6px; border-radius:50%; background:currentColor; }
+:root[data-look=soft] .lb-ticket { padding:16px 18px; }
+/* 任务列表：页签做成一条胶囊；「写下一件事」是灰块，不再浮着。 */
+:root[data-look=soft] .lb-slices { border-bottom:0; background:var(--fill); border-radius:999px; padding:3px; gap:2px; }
+:root[data-look=soft] .lb-slices button:not(.lb-icon) { flex:1; justify-content:center; text-align:center; padding:6px 8px; border:0; border-radius:999px; font-size:13px; white-space:nowrap; }
+:root[data-look=soft] .lb-slices button.active { background:var(--surface); color:var(--text); box-shadow:0 1px 2px rgba(22,23,36,.08); }
+:root[data-look=soft] .lb-list .lb-quick { box-shadow:none; background:var(--surface-2); border-radius:20px; }
+:root[data-look=soft] .lb-group { font-size:12.5px; }
+/* 任务详情：在做的步骤只留一个转圈；等你时「下一步」那块是橙底。 */
+:root[data-look=soft] .pn-steps li.doing .pn-mark { border-color:transparent; }
+:root[data-look=soft] .pn-steps li.doing .pn-mark .spinner { width:16px; height:16px; }
+:root[data-look=soft] .lb-next.pn-wait { background:var(--amber-soft); }
+:root[data-look=soft] .lb-next.pn-wait small { color:var(--amber); }
+:root[data-look=soft] .pn-update+.pn-update, :root[data-look=soft] .pn-older { border-top-color:var(--surface-2); }
+/* 对话列表（侧栏）：选中的一行是白卡。 */
+:root[data-look=soft] .conv-row { border-radius:12px; }
+:root[data-look=soft] .conv-row.selected { background:var(--surface); box-shadow:0 1px 2px rgba(22,23,36,.06); }
+/* 规矩面板 */
+:root[data-look=soft] .pn-field { border-bottom-color:var(--surface-2); }
+:root[data-look=soft] .pn-field select, :root[data-look=soft] .pn-field input, :root[data-look=soft] .pn-tool select { border-radius:10px; }
+:root[data-look=soft] .pn-process > summary { border-radius:18px; padding:14px 16px; }

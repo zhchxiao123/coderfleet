@@ -1,0 +1,1216 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>领航重做 · CoderFleet 改造方案</title>
+<!--
+  汇报型单页模版 · briefing-deck
+  左侧目录 + 正文连续滚动 + 右侧标注画笔。零外部依赖,直接用浏览器打开。
+  改法:1) 换 .brand 标题  2) 换 nav.toc 条目(data-sec 要和 section id 一致)
+        3) 按骨架填 section 内容  4) 图号在 .fig-h 里按正文顺序手工排
+  配色语义:box-d 中性/过去 · box-ok 已落地 · box-x 重点/缺口 · 虚线 未落地
+-->
+<style>
+  :root {
+    --ivory:   #FAF9F5;
+    --slate:   #141413;
+    --clay:    #D97757;
+    --oat:     #E3DACC;
+    --olive:   #788C5D;
+    --rust:    #B04A3F;
+    --gray-150:#F0EEE6;
+    --gray-300:#D1CFC5;
+    --gray-500:#87867F;
+    --gray-700:#3D3D3A;
+    --serif: ui-serif, Georgia, "Times New Roman", serif;
+    --sans:  system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", Roboto, sans-serif;
+    --mono:  ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--ivory);
+    color: var(--slate);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+    padding: 28px 24px 96px;
+  }
+  body { padding-right: 104px; }
+  @media (max-width: 980px) { body { padding-right: 24px; } }
+
+  .sheet {
+    max-width: 1300px; margin: 0 auto;
+    display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 34px;
+    align-items: start;
+  }
+
+  /* ── 左侧导航 ─────────────────────────── */
+  .sidenav { position: sticky; top: 28px; }
+
+  .brand { margin-bottom: 16px; padding-bottom: 15px; border-bottom: 1.5px solid var(--gray-300); }
+  .brand-eyebrow {
+    font-family: var(--mono); font-size: 9px; letter-spacing: 0.12em;
+    text-transform: uppercase; color: var(--clay); margin-bottom: 7px;
+  }
+  .brand-title {
+    font-family: var(--serif); font-weight: 500; font-size: 17px;
+    line-height: 1.4; letter-spacing: -0.01em; color: var(--slate);
+  }
+  .brand-sub {
+    margin-top: 7px; font-family: var(--mono); font-size: 10px; color: var(--gray-500);
+  }
+
+  .toc { display: flex; flex-direction: column; gap: 2px; }
+  .toc a {
+    font-size: 12px; color: var(--gray-500); text-decoration: none;
+    padding: 6px 9px; border: 1.2px solid transparent; border-radius: 7px;
+    display: flex; align-items: baseline; gap: 7px; line-height: 1.4;
+    transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
+  }
+  .toc a:hover { color: var(--slate); background: var(--gray-150); }
+  .toc a.on { color: var(--slate); font-weight: 600; background: #fff; border-color: var(--gray-300); }
+  .toc .num { font-family: var(--mono); font-size: 10px; color: var(--clay); flex-shrink: 0; }
+  .toc a.on .num { color: var(--rust); }
+
+  .navhint {
+    margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--gray-150);
+    font-size: 10px; line-height: 1.6; color: var(--gray-500);
+  }
+  .navhint kbd {
+    font-family: var(--mono); font-size: 10px; background: var(--gray-150);
+    border: 1px solid var(--gray-300); border-radius: 4px; padding: 1px 4px;
+  }
+
+  @media (max-width: 980px) {
+    .sheet { grid-template-columns: 1fr; gap: 24px; }
+    .sidenav { position: static; }
+    .brand { margin-bottom: 16px; padding-bottom: 16px; }
+    .brand-title { font-size: 20px; }
+    .toc { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+    .toc a { padding: 8px 13px; }
+    .navhint { display: none; }
+  }
+
+  .view { display: none; }
+  .view.on { display: block; }
+
+  /* ── 通用排版 ─────────────────────────── */
+  header { margin-bottom: 36px; }
+  .eyebrow {
+    font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em;
+    text-transform: uppercase; color: var(--gray-500); margin-bottom: 10px;
+  }
+  h1 {
+    font-family: var(--serif); font-weight: 500; font-size: 33px;
+    letter-spacing: -0.01em; margin-bottom: 12px;
+  }
+  .lead { font-size: 14.5px; line-height: 1.75; color: var(--gray-700); max-width: 830px; }
+  code {
+    font-family: var(--mono); font-size: 0.88em;
+    background: var(--gray-150); padding: 1px 5px; border-radius: 4px;
+  }
+  section { margin-top: 58px; scroll-margin-top: 24px; }
+  section > h2 { font-family: var(--serif); font-weight: 500; font-size: 25px; margin-bottom: 8px; }
+  section > .sub {
+    font-size: 13.5px; color: var(--gray-700); line-height: 1.7;
+    max-width: 830px; margin-bottom: 22px;
+  }
+  .n { font-family: var(--mono); font-size: 12px; color: var(--clay); margin-right: 8px; font-weight: 600; }
+  .warn { color: var(--rust); font-weight: 600; }
+  .good { color: var(--olive); font-weight: 600; }
+
+  /* ── 论点块 ───────────────────────────── */
+  .thesis { background: var(--slate); color: #fff; border-radius: 16px; padding: 30px 34px; }
+  .t-kicker {
+    font-family: var(--mono); font-size: 11px; letter-spacing: 0.1em;
+    text-transform: uppercase; color: var(--clay); margin-bottom: 14px;
+  }
+  .t-main { font-family: var(--serif); font-size: 26px; line-height: 1.5; font-weight: 500; margin-bottom: 16px; }
+  .t-main em { font-style: normal; color: var(--clay); }
+  .thesis p { font-size: 13.5px; line-height: 1.75; color: #C8C6BE; max-width: 800px; }
+  .thesis p + p { margin-top: 10px; }
+  .thesis strong { color: #fff; font-weight: 600; }
+  .thesis code { background: rgba(255,255,255,0.1); color: #E3DACC; }
+  .thesis.light { background: #fff; color: var(--slate); border: 1.5px solid var(--gray-300); }
+  .thesis.light p { color: var(--gray-700); }
+  .thesis.light strong { color: var(--slate); }
+  .thesis.light code { background: var(--gray-150); color: var(--rust); }
+  @media (max-width: 700px) { .t-main { font-size: 21px; } }
+
+  .bridge {
+    margin: 42px 0 -14px; padding: 4px 0 4px 20px;
+    border-left: 3px solid var(--clay);
+    font-family: var(--serif); font-size: 16px; line-height: 1.6; color: var(--slate);
+  }
+  .bridge b { font-weight: 600; }
+  .bridge .to {
+    display: block; margin-top: 7px;
+    font-family: var(--sans); font-size: 13px; color: var(--gray-700); font-weight: 400;
+  }
+
+  /* ── 卡片 / 栅格 ──────────────────────── */
+  .card { border: 1.5px solid var(--gray-300); border-radius: 14px; background: #fff; padding: 22px 24px; }
+  .card h3 { font-family: var(--serif); font-weight: 500; font-size: 18px; margin-bottom: 4px; }
+  .card .tag {
+    font-size: 11.5px; color: var(--gray-500); margin-bottom: 14px;
+    padding-bottom: 10px; border-bottom: 1px solid var(--gray-150);
+  }
+  .card p { font-size: 13px; line-height: 1.7; color: var(--gray-700); }
+  .g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .g3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 860px) { .g2, .g3 { grid-template-columns: 1fr; } }
+
+  /* ── 图表容器 ─────────────────────────── */
+  figure {
+    border: 1.5px solid var(--gray-300); border-radius: 14px;
+    background: #fff; padding: 20px 22px 16px; margin-bottom: 16px;
+  }
+  figure > svg { display: block; width: 100%; height: auto; }
+  figcaption {
+    margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--gray-150);
+    font-size: 12.5px; line-height: 1.7; color: var(--gray-700);
+  }
+  figcaption b { color: var(--slate); font-weight: 600; }
+  .fig-h {
+    font-size: 12.5px; font-weight: 600; color: var(--slate); margin-bottom: 14px;
+    display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap;
+  }
+  .fig-h span { font-family: var(--mono); font-size: 11px; color: var(--clay); font-weight: 400; }
+
+  /* ── SVG 图元 ─────────────────────────── */
+  .rf text { font-family: var(--sans); font-size: 11.5px; fill: var(--slate); }
+  .rf .lab  { font-size: 11px; fill: var(--gray-700); }
+  .rf .mono { font-family: var(--mono); font-size: 10px; fill: var(--gray-500); }
+  .rf .tiny { font-size: 9.5px; fill: var(--gray-500); }
+  .rf .hi   { fill: var(--rust); font-weight: 600; }
+  .rf .okx  { fill: var(--olive); font-weight: 600; }
+  .rf .bar-n  { fill: var(--gray-300); }
+  .rf .bar-x  { fill: var(--clay); }
+  .rf .bar-ok { fill: var(--olive); }
+  .rf .box    { fill: #fff; stroke: var(--gray-300); stroke-width: 1.5; }
+  .rf .box-d  { fill: var(--gray-150); stroke: var(--gray-300); stroke-width: 1.5; }
+  .rf .box-x  { fill: rgba(217,119,87,0.12); stroke: var(--clay); stroke-width: 1.5; }
+  .rf .box-ok { fill: rgba(120,140,93,0.14); stroke: var(--olive); stroke-width: 1.5; }
+  .rf .ln   { stroke: var(--gray-500); stroke-width: 1.5; fill: none; }
+  .rf .ln-d { stroke: var(--rust); stroke-width: 1.5; fill: none; stroke-dasharray: 5 4; }
+  .rf .base { stroke: var(--gray-300); stroke-width: 1.5; }
+
+  /* ── 主流程图 ─────────────────────────── */
+  .canvas {
+    border: 1.5px solid var(--gray-300); border-radius: 14px;
+    background: #fff; padding: 26px; overflow-x: auto;
+  }
+  .canvas-grid {
+    display: grid; grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
+    gap: 26px; align-items: start;
+  }
+  @media (max-width: 1080px) { .canvas-grid { grid-template-columns: 1fr; gap: 20px; } }
+  .cv-side { display: flex; flex-direction: column; justify-content: center; min-height: 100%; }
+  svg.flow { display: block; width: 100%; height: auto; max-width: 620px; margin: 0 auto; }
+  .flow text { font-family: var(--sans); font-size: 13px; fill: var(--slate); }
+  .flow .code { font-family: var(--mono); font-size: 10px; fill: var(--gray-500); }
+  .flow .sub  { font-size: 11px; fill: var(--gray-700); }
+  .flow .lbl  { font-size: 10px; font-family: var(--mono); fill: var(--gray-500); }
+  .node rect      { fill: #fff; stroke: var(--gray-300); stroke-width: 1.5; rx: 8; }
+  .node.term rect { fill: var(--gray-150); rx: 24; }
+  .node.ok rect   { fill: rgba(120,140,93,0.12); stroke: var(--olive); }
+  .node.gate path { fill: #fff; stroke: var(--clay); stroke-width: 1.5; }
+  .edge        { stroke: var(--gray-500); stroke-width: 1.5; fill: none; marker-end: url(#arrow); }
+  .edge.rework { stroke: var(--rust); stroke-dasharray: 4 4; marker-end: url(#arrow-rust); }
+  .edge.express{ stroke: var(--olive); stroke-dasharray: 6 4; marker-end: url(#arrow-olive); }
+
+  /* ── 两层分隔 + 跨卡片资产层 ───────────── */
+  .planes {
+    margin: 0 0 14px; border-top: 1.5px dashed var(--gray-300);
+    border-bottom: 1.5px dashed var(--gray-300); padding: 9px 0;
+    display: flex; flex-direction: column; gap: 3px;
+  }
+  .planes span { font-size: 11.5px; color: var(--gray-500); display: flex; align-items: baseline; gap: 7px; }
+  .planes b { color: var(--slate); font-weight: 600; font-size: 12px; }
+  .planes .ar { font-family: var(--mono); color: var(--clay); }
+
+  .assets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  @media (max-width: 1080px) { .assets { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  @media (max-width: 760px)  { .assets { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .asset .a-name { white-space: normal; }
+  .asset {
+    border: 1.5px solid var(--gray-300); border-radius: 10px; background: #fff;
+    padding: 10px 10px 9px; display: flex; flex-direction: column; gap: 5px; min-width: 0;
+  }
+  .asset.run { border-style: dashed; border-color: var(--olive); background: rgba(120,140,93,0.06); }
+  .asset .a-top { display: flex; align-items: center; gap: 4px; }
+  .asset .a-name { font-size: 12.5px; font-weight: 600; color: var(--slate); line-height: 1.3; white-space: nowrap; }
+  .asset.run .a-name { font-size: 12px; font-family: var(--mono); }
+  .asset .a-layer {
+    align-self: flex-start; font-size: 10px; font-family: var(--mono);
+    color: var(--gray-500); background: var(--gray-150); border-radius: 4px; padding: 1px 5px;
+  }
+  .asset.run .a-layer { background: rgba(120,140,93,0.16); color: var(--olive); }
+  .asset .a-path {
+    font-family: var(--mono); font-size: 10.5px; color: var(--rust);
+    overflow-wrap: anywhere; line-height: 1.45;
+  }
+  .asset .a-rw { font-size: 10.5px; color: var(--gray-700); line-height: 1.55; }
+  .asset .a-rw em { font-style: normal; color: var(--gray-500); font-family: var(--mono); margin-right: 3px; }
+
+  .legend.in-canvas {
+    margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--gray-150);
+  }
+  .legend { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 18px; font-size: 12px; color: var(--gray-700); }
+  .legend span { display: inline-flex; align-items: center; gap: 8px; }
+  .chip { width: 22px; height: 14px; border: 1.5px solid var(--gray-300); border-radius: 4px; background: #fff; }
+  .chip.gate { transform: rotate(45deg); width: 11px; height: 11px; border-radius: 2px; border-color: var(--clay); }
+  .chip.line { height: 0; border: none; border-top: 2px dashed var(--rust); border-radius: 0; }
+  .chip.line.express { border-top-color: var(--olive); }
+  .chip.ok { background: rgba(120,140,93,0.12); border-color: var(--olive); }
+  .chip.cross { border-radius: 3px; }
+  .chip.cross.run { border-style: dashed; border-color: var(--olive); background: rgba(120,140,93,0.06); }
+
+  /* ── 表格 ─────────────────────────────── */
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th {
+    text-align: left; font-weight: 600; color: var(--gray-700);
+    border-bottom: 1.5px solid var(--gray-300); padding: 7px 10px 7px 0; white-space: nowrap;
+  }
+  td { border-bottom: 1px solid var(--gray-150); padding: 8px 10px 8px 0; line-height: 1.6; color: var(--gray-700); vertical-align: top; }
+  td:first-child { font-weight: 600; color: var(--slate); }
+  tr:last-child td { border-bottom: none; }
+  .col-old { color: var(--gray-500); }
+  .st { font-family: var(--mono); font-size: 11px; color: var(--gray-500); white-space: nowrap; }
+  .who { white-space: nowrap; }
+
+  .delta {
+    margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--gray-150);
+    font-size: 12.5px; line-height: 1.8; color: var(--gray-700);
+  }
+  .delta b { color: var(--slate); }
+
+  /* ── 清单 ─────────────────────────────── */
+  ul.rkv { list-style: none; }
+  ul.rkv li {
+    font-size: 12.5px; line-height: 1.7; color: var(--gray-700);
+    padding: 8px 0 8px 16px; position: relative; border-bottom: 1px solid var(--gray-150);
+  }
+  ul.rkv li:last-child { border-bottom: none; }
+  ul.rkv li::before { content: "▸"; position: absolute; left: 0; color: var(--clay); font-size: 10px; top: 10px; }
+  ul.rkv b { color: var(--slate); font-weight: 600; }
+
+  /* ── 走查:一张卡的一生 ────────────────── */
+  ol.trace { list-style: none; counter-reset: tr; margin-bottom: 18px; }
+  ol.trace > li {
+    counter-increment: tr; position: relative;
+    border: 1.5px solid var(--gray-300); border-radius: 12px; background: #fff;
+    padding: 15px 18px 13px 52px; margin-bottom: 10px;
+  }
+  ol.trace > li::before {
+    content: counter(tr); position: absolute; left: 16px; top: 15px;
+    width: 24px; height: 24px; border-radius: 50%;
+    background: var(--gray-150); border: 1.5px solid var(--gray-300);
+    font-family: var(--mono); font-size: 11.5px; color: var(--gray-700);
+    display: flex; align-items: center; justify-content: center;
+  }
+  ol.trace > li:not(:last-child)::after {
+    content: ""; position: absolute; left: 27.5px; top: 43px;
+    height: calc(100% - 32px); width: 1.5px; background: var(--gray-150);
+  }
+  ol.trace > li.human { border-color: var(--clay); background: rgba(217,119,87,0.04); }
+  ol.trace > li.human::before { background: rgba(217,119,87,0.16); border-color: var(--clay); color: var(--rust); }
+
+  .tr-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 9px; }
+  .tr-head b { font-size: 14px; font-weight: 600; color: var(--slate); }
+  .tr-stage {
+    font-family: var(--mono); font-size: 10.5px; color: var(--gray-700);
+    background: var(--gray-150); border: 1px solid var(--gray-300);
+    border-radius: 999px; padding: 2px 10px; white-space: nowrap;
+  }
+  .tr-flag {
+    margin-left: auto; font-family: var(--mono); font-size: 10px; white-space: nowrap;
+    border-radius: 999px; padding: 2px 10px;
+    background: rgba(217,119,87,0.14); border: 1px solid var(--clay); color: var(--rust); font-weight: 600;
+  }
+  .tr-flag.auto { background: var(--gray-150); border-color: var(--gray-300); color: var(--gray-500); font-weight: 400; }
+  .tr-body p { font-size: 12.5px; line-height: 1.75; color: var(--gray-700); margin-bottom: 7px; }
+  .tr-body p:last-child { margin-bottom: 0; }
+  .tr-body b { color: var(--slate); font-weight: 600; }
+  .tr-body .tr-block {
+    background: var(--gray-150); border-radius: 7px; padding: 7px 11px;
+    font-size: 12px; color: var(--gray-700); margin-top: 9px;
+  }
+  ol.trace > li.human .tr-body .tr-block { background: #fff; border: 1px solid var(--oat); }
+  @media (max-width: 640px) { .tr-flag { margin-left: 0; } }
+
+  /* ── 实际用例:跳转卡 + 数字块 ──────────── */
+  .links { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 30px; }
+  @media (max-width: 760px) { .links { grid-template-columns: 1fr; } }
+  a.linkcard {
+    display: block; text-decoration: none; border: 1.5px solid var(--gray-300);
+    border-radius: 14px; background: #fff; padding: 18px 20px 16px;
+    transition: transform 120ms ease, border-color 120ms ease;
+  }
+  a.linkcard:hover { transform: translateY(-2px); border-color: var(--clay); }
+  a.linkcard .lk-kind {
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--clay); margin-bottom: 8px;
+  }
+  a.linkcard .lk-name { font-family: var(--serif); font-size: 19px; font-weight: 500; color: var(--slate); margin-bottom: 5px; }
+  a.linkcard .lk-desc { font-size: 12.5px; line-height: 1.6; color: var(--gray-700); margin-bottom: 10px; }
+  a.linkcard .lk-url {
+    font-family: var(--mono); font-size: 11px; color: var(--rust);
+    overflow-wrap: anywhere; line-height: 1.45; border-top: 1px solid var(--gray-150); padding-top: 9px;
+  }
+
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+  @media (max-width: 760px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat { border: 1.5px solid var(--gray-300); border-radius: 12px; background: #fff; padding: 14px 16px 12px; }
+  .stat .s-num { font-family: var(--serif); font-size: 26px; line-height: 1.1; color: var(--slate); margin-bottom: 4px; }
+  .stat .s-num em { font-style: normal; font-size: 14px; color: var(--gray-500); }
+  .stat .s-lab { font-size: 11.5px; color: var(--gray-700); line-height: 1.5; }
+  .stat .s-sub { font-family: var(--mono); font-size: 10px; color: var(--gray-500); margin-top: 4px; }
+  .stat.hot { border-color: var(--clay); background: rgba(217,119,87,0.05); }
+  .stat.hot .s-num { color: var(--rust); }
+
+  .evtable td:first-child { font-weight: 600; color: var(--slate); white-space: normal; }
+  .ev { font-family: var(--mono); font-size: 11px; color: var(--rust); }
+  blockquote.raw {
+    border-left: 3px solid var(--oat); background: var(--gray-150);
+    border-radius: 0 8px 8px 0; padding: 11px 15px; margin: 12px 0;
+    font-size: 12.5px; line-height: 1.75; color: var(--gray-700);
+  }
+  blockquote.raw b { color: var(--slate); }
+
+
+  /* ── 标注画笔 ─────────────────────────── */
+  #annLayer {
+    position: absolute; top: 0; left: 0; z-index: 40;
+    pointer-events: none; overflow: visible;
+  }
+  body.ann-on #annLayer { pointer-events: auto; cursor: crosshair; }
+  body.ann-on { user-select: none; -webkit-user-select: none; }
+
+  .ann-bar {
+    position: fixed; right: 10px; top: 50%; transform: translateY(-50%);
+    z-index: 60; display: flex; flex-direction: column; align-items: stretch; gap: 4px;
+    background: #fff; border: 1.5px solid var(--gray-300); border-radius: 13px;
+    padding: 9px 7px; box-shadow: 0 6px 22px rgba(20,20,19,0.12);
+    width: 74px; opacity: 0.94;
+  }
+  .ann-bar.hidden { display: none; }
+  .ann-bar:hover { opacity: 1; }
+  .ann-bar button {
+    font-family: inherit; font-size: 11px; color: var(--gray-700);
+    background: var(--gray-150); border: 1px solid var(--gray-300);
+    border-radius: 8px; padding: 6px 2px; cursor: pointer; white-space: nowrap; width: 100%;
+    transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  }
+  .ann-bar button:hover { background: #fff; color: var(--slate); }
+  .ann-bar button.on { background: var(--clay); border-color: var(--clay); color: #fff; font-weight: 600; }
+  .ann-bar button.primary { background: var(--slate); border-color: var(--slate); color: #fff; font-weight: 600; }
+  .ann-bar button.primary.on { background: var(--clay); border-color: var(--clay); }
+  .ann-bar .sep { height: 1px; width: 100%; background: var(--gray-300); margin: 4px 0 3px; }
+  .ann-bar input[type=color] {
+    width: 100%; height: 26px; padding: 0; border: 1px solid var(--gray-300);
+    border-radius: 7px; background: none; cursor: pointer;
+  }
+  .ann-bar input[type=range] { width: 100%; accent-color: var(--clay); cursor: pointer; margin: 2px 0; }
+
+  .ann-launch {
+    position: fixed; right: 10px; top: 50%; transform: translateY(-50%);
+    z-index: 60; display: none;
+    font-family: inherit; font-size: 12px; color: var(--gray-700);
+    background: #fff; border: 1.5px solid var(--gray-300); border-radius: 10px;
+    padding: 14px 7px; cursor: pointer; box-shadow: 0 6px 22px rgba(20,20,19,0.12);
+    writing-mode: vertical-rl; letter-spacing: 0.1em;
+  }
+  .ann-launch.show { display: block; }
+  .ann-launch:hover { color: var(--slate); border-color: var(--clay); }
+
+  @media (max-width: 980px) {
+    .ann-bar { width: 72px; padding: 8px 6px; right: 8px; }
+    .ann-bar button { font-size: 11px; padding: 5px 2px; }
+  }
+
+  @media print { .ann-bar, .ann-launch, .sidenav { display: none !important; } }
+
+  /* ── 状态徽标 ─────────────────────────── */
+  .badge {
+    font-family: var(--mono); font-size: 10px; border-radius: 999px;
+    padding: 2px 9px; white-space: nowrap; display: inline-block;
+  }
+  .badge.ok   { background: rgba(120,140,93,0.14); border: 1px solid var(--olive); color: var(--olive); }
+  .badge.part { background: rgba(217,119,87,0.12); border: 1px solid var(--clay); color: var(--rust); }
+  .badge.no   { background: var(--gray-150); border: 1px solid var(--gray-300); color: var(--gray-500); }
+
+  /* ── 引用块 ───────────────────────────── */
+  .quote {
+    border-left: 3px solid var(--clay); padding: 6px 0 6px 18px; margin: 18px 0;
+    font-size: 14px; line-height: 1.75; color: var(--slate); font-family: var(--serif);
+  }
+  .quote cite { display: block; font-family: var(--mono); font-size: 11px; color: var(--gray-500); font-style: normal; margin-top: 8px; }
+
+  .srcbar {
+    border: 1.5px solid var(--oat); background: #fff; border-radius: 12px;
+    padding: 14px 18px; font-size: 12.5px; line-height: 1.7; color: var(--gray-700);
+  }
+  .srcbar a { color: var(--rust); text-decoration: none; border-bottom: 1px solid var(--clay); word-break: break-all; }
+  .srcbar b { color: var(--slate); }
+
+  .note { margin-top: 44px; border: 1.5px solid var(--oat); background: #fff; border-radius: 14px; padding: 20px 22px; }
+  .note h2 { font-family: var(--serif); font-weight: 500; font-size: 20px; margin-bottom: 10px; }
+  .note ul { list-style: none; }
+  .note li { font-size: 13.5px; line-height: 1.75; color: var(--gray-700); padding-left: 18px; position: relative; margin-bottom: 7px; }
+  .note li::before { content: "◦"; position: absolute; left: 2px; color: var(--clay); }
+
+  details { margin-top: 16px; border: 1.5px solid var(--gray-300); border-radius: 12px; background: #fff; padding: 12px 18px; }
+  details > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--slate); }
+  details[open] > summary { margin-bottom: 8px; }
+  .card p + p { margin-top: 8px; }
+  @media (max-width: 980px) {
+    .sheet { grid-template-columns: minmax(0, 1fr); }
+    .sidenav, .main { min-width: 0; }
+    .card { overflow-x: auto; }
+    .card table { min-width: 560px; }
+    th, .st { white-space: normal; }
+    figure { overflow-x: auto; }
+    figure svg.rf { min-width: 640px; }
+    .ann-bar, .ann-launch { display: none !important; }
+  }
+</style>
+</head>
+<body>
+<svg id="annLayer" aria-hidden="true"></svg>
+
+<div class="ann-bar" id="annBar">
+  <button id="annToggle" class="primary">开启标注</button>
+  <span class="sep"></span>
+  <button class="ann-tool on" data-tool="pen" title="画笔">画笔</button>
+  <button class="ann-tool" data-tool="mark" title="荧光笔">荧光笔</button>
+  <button class="ann-tool" data-tool="eraser" title="橡皮擦">橡皮擦</button>
+  <span class="sep"></span>
+  <input type="color" id="annColor" value="#D97757" title="颜色">
+  <input type="range" id="annSize" min="2" max="26" value="4" title="粗细">
+  <span class="sep"></span>
+  <button id="annUndo">撤销</button>
+  <button id="annClear">清空</button>
+  <button id="annHide">收起</button>
+</div>
+<button class="ann-launch" id="annLaunch" title="展开标注工具">✎ 标注</button>
+
+<div class="sheet">
+
+  <aside class="sidenav">
+    <div class="brand">
+      <div class="brand-eyebrow">CoderFleet · 改造方案</div>
+      <div class="brand-title">领航重做</div>
+      <div class="brand-sub">2026-12-14 · 待你确认后开工</div>
+    </div>
+
+    <nav class="toc" id="toc">
+      <a href="#sec-gist" data-sec="sec-gist"><span class="num">01</span><span>一句话和一张图</span></a>
+      <a href="#sec-why" data-sec="sec-why"><span class="num">02</span><span>为什么要重做</span></a>
+      <a href="#sec-arch" data-sec="sec-arch"><span class="num">03</span><span>新的结构</span></a>
+      <a href="#sec-gaps" data-sec="sec-gaps"><span class="num">04</span><span>六项差距怎么补</span></a>
+      <a href="#sec-flow" data-sec="sec-flow"><span class="num">05</span><span>一件任务怎么走完</span></a>
+      <a href="#sec-ask" data-sec="sec-ask"><span class="num">06</span><span>什么时候问你</span></a>
+      <a href="#sec-task" data-sec="sec-task"><span class="num">07</span><span>任务这一层怎么调</span></a>
+      <a href="#sec-ui" data-sec="sec-ui"><span class="num">08</span><span>你会看到的变化</span></a>
+      <a href="#sec-cut" data-sec="sec-cut"><span class="num">09</span><span>删什么、留什么</span></a>
+      <a href="#sec-safe" data-sec="sec-safe"><span class="num">10</span><span>安全怎么守</span></a>
+      <a href="#sec-phases" data-sec="sec-phases"><span class="num">11</span><span>分几步做</span></a>
+      <a href="#sec-decide" data-sec="sec-decide"><span class="num">12</span><span>要你定的事</span></a>
+      <a href="#sec-risk" data-sec="sec-risk"><span class="num">13</span><span>风险和没验证的</span></a>
+      <a href="#sec-src" data-sec="sec-src"><span class="num">14</span><span>依据</span></a>
+    </nav>
+
+    <div class="navhint">点击目录跳转 · 正文连续滚动</div>
+  </aside>
+
+  <main class="main">
+
+  <!-- ══ 01 ══ -->
+  <section id="sec-gist" style="margin-top:4px">
+    <h2><span class="n">01</span>一句话和一张图</h2>
+    <p class="sub">现在的领航是一段“每件事看一眼就判”的程序。改造后它是<strong>一个常驻的 agent</strong>：有连续的记忆，能同时跟几件任务，自己能读代码和写成果，重活派给容器里的项目对话。</p>
+
+    <figure>
+      <div class="fig-h">图 1 · 现在和改后<span>左：现在 · 右：改后</span></div>
+      <svg class="rf" viewBox="0 0 700 290" role="img" aria-label="现在的领航每件事新开一次运行，改后是常驻会话">
+        <defs>
+          <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#87867F"/></marker>
+        </defs>
+        <text x="26" y="26" style="font-size:12px;font-weight:600;fill:#141413">现在：每件事看一眼就判</text>
+        <rect class="box-d" x="26" y="40" width="298" height="46" rx="8"/>
+        <text x="175" y="60" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">对话停下、等批准、分支状态变了</text>
+        <text x="175" y="76" class="tiny" text-anchor="middle" style="fill:#3D3D3A">每秒扫一遍，所有事排进一条队</text>
+        <path class="ln" d="M175,88 L175,104" marker-end="url(#a1)"/>
+        <rect class="box-x" x="26" y="108" width="298" height="46" rx="8"/>
+        <text x="175" y="128" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">新开一次模型运行</text>
+        <text x="175" y="144" class="tiny" text-anchor="middle" style="fill:#3D3D3A">只带最近 30 条记录（每条截到 500 字）· 思考关闭</text>
+        <path class="ln" d="M175,156 L175,172" marker-end="url(#a1)"/>
+        <rect class="box-d" x="26" y="176" width="298" height="46" rx="8"/>
+        <text x="175" y="196" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">调一个动作，或出一张卡片</text>
+        <text x="175" y="212" class="tiny" text-anchor="middle" style="fill:#3D3D3A">一问就结束；这次看过的东西，下次全忘</text>
+
+        <line x1="350" y1="18" x2="350" y2="226" stroke="#F0EEE6" stroke-width="1.5"/>
+
+        <text x="376" y="26" style="font-size:12px;font-weight:600;fill:#141413">改后：常驻的会话，带着记忆干活</text>
+        <rect class="box-d" x="376" y="40" width="298" height="46" rx="8"/>
+        <text x="525" y="60" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">你的话、对话事件、定时巡查</text>
+        <text x="525" y="76" class="tiny" text-anchor="middle" style="fill:#3D3D3A">直接插进对应的会话，不排队</text>
+        <path class="ln" d="M525,88 L525,104" marker-end="url(#a1)"/>
+        <rect class="box-ok" x="376" y="108" width="298" height="46" rx="8"/>
+        <text x="525" y="128" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">主线一条 + 每件任务一条会话</text>
+        <text x="525" y="144" class="tiny" text-anchor="middle" style="fill:#3D3D3A">常驻落盘 · 开思考 · 对话和文件翻全文</text>
+        <path class="ln" d="M525,156 L525,172" marker-end="url(#a1)"/>
+        <rect class="box-ok" x="376" y="176" width="298" height="46" rx="8"/>
+        <text x="525" y="196" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">自己读、自己写，重活派出去</text>
+        <text x="525" y="212" class="tiny" text-anchor="middle" style="fill:#3D3D3A">出卡片不停工；做完交成果，学到的记下来</text>
+
+        <line x1="14" y1="240" x2="686" y2="240" stroke="#F0EEE6" stroke-width="1.5"/>
+        <text x="14" y="262" class="lab" style="fill:#3D3D3A">变的是领航自己；<tspan font-weight="600" style="fill:#141413">派活、独立分支、复审、合并、固定规矩这些不动</tspan>，仍由后端同一组函数执行。</text>
+        <text x="14" y="280" class="tiny" style="fill:#87867F">“主线”= 你和领航聊天的那条会话；“任务会话”= 领航为每件任务单开的一条会话。</text>
+      </svg>
+      <figcaption><b>差距的根源在左边中间那一格</b>：领航每次都是从零开始、只看一小段材料的一次性判断，所以记不住、想不深、也做不了事。</figcaption>
+    </figure>
+
+    <div class="stats" style="margin-top:16px">
+      <div class="stat"><div class="s-num">6063<em> 行</em></div><div class="s-lab">现在的领航后端</div><div class="s-sub">node-app/src/lead*.ts 共 10 个文件</div></div>
+      <div class="stat hot"><div class="s-num">≈1400<em> 行</em></div><div class="s-lab">整文件删除或重写</div><div class="s-sub">命令白名单、授权格子、打法状态机等 5 个删、引擎 1 个重写</div></div>
+      <div class="stat"><div class="s-num">8444<em> 行</em></div><div class="s-lab">相关测试</div><div class="s-sub">随改造重写，任务面板和固定规矩的保留</div></div>
+      <div class="stat hot"><div class="s-num">17<em>%</em></div><div class="s-lab">你在场时它和你一致</div><div class="s-sub">12 月 5 日回放，70 张卡抽样</div></div>
+    </div>
+  </section>
+
+  <div class="bridge"><b>先说清为什么是重做，而不是再补几处。</b><span class="to">↓　问题出在三个结构性的选择上。</span></div>
+
+  <!-- ══ 02 ══ -->
+  <section id="sec-why">
+    <h2><span class="n">02</span>为什么要重做</h2>
+    <p class="sub">过去两周我们一直在外围加东西：授权格子、3 次额度、任务面板、频道。这些都没有碰到下面三个选择，而差距全部来自它们。</p>
+
+    <div class="g3">
+      <div class="card"><h3>它没有连续的自己</h3><div class="tag">每件事新开一次运行</div>
+        <p>每次运行都是全新的会话，只带最近 30 条记录，每条截到 500 字；读一个对话只看最近 6 轮，回答只看末尾 4000 字；思考是关掉的。它不记得自己五句话前说过什么。</p></div>
+      <div class="card"><h3>它只能判，不能做</h3><div class="tag">工具全部拿掉</div>
+        <p>提示词写着“只做决定，不干活”。要看一眼代码，得通过一份 707 行的命令白名单；要写一段总结，没有地方写。任何实事都要另开一个对话。</p></div>
+      <div class="card"><h3>它一次只想一件事</h3><div class="tag">一条队，一问就停</div>
+        <p>所有对话的事件和你发的话排同一条队，一次只跑一个模型。拿不准就出卡片，出了卡片这次运行就结束。</p></div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <table>
+        <tr><th style="width:26%">我们后来加的</th><th style="width:37%">为什么加</th><th>回头看</th></tr>
+        <tr><td>授权格子、升级门槛</td><td class="col-old">它替你回话经常回错，要一类一类放权</td><td>回错很可能是因为它只看到截断的材料、没开思考。先治这个，格子就不需要了</td></tr>
+        <tr><td>每件任务自动跟进 3 次、连续代回 3 次</td><td class="col-old">怕它自己转圈</td><td>它没有记忆，所以分不清“已经试过”和“还没试”。有了连续的任务会话，用预算管就够</td></tr>
+        <tr><td>命令白名单</td><td class="col-old">它的查证命令在项目容器里跑，怕它改东西</td><td>给它一个只读、不能上网的工作间，“只查不改”由容器保证，不用再靠规则猜命令</td></tr>
+        <tr><td>任务面板、频道、成果</td><td class="col-old">借 Duet 的组织方式</td><td>方向对，保留。但面板再好，后面干活的那个不行也没用</td></tr>
+      </table>
+      <div class="delta"><b>小结：</b>限制越加越多，是因为判断靠不住；判断靠不住，是因为结构上它就看不全、想不深。所以这次从结构改起。</div>
+    </div>
+  </section>
+
+  <div class="bridge"><b>三个选择都要换掉。</b><span class="to">↓　换成什么样。</span></div>
+
+  <!-- ══ 03 ══ -->
+  <section id="sec-arch">
+    <h2><span class="n">03</span>新的结构</h2>
+    <p class="sub">按你定的方向：<strong>领航是一个单独的 agent 运行时</strong>，用按量付费的模型；只把活派给容器里的项目对话。它自己的“手”限于只读看项目、在自己的工作间里写东西。</p>
+
+    <figure>
+      <div class="fig-h">图 2 · 领航运行时和它周围<span>绿：新增或重做 · 灰：沿用</span></div>
+      <svg class="rf" viewBox="0 0 700 418" role="img" aria-label="领航运行时的组成：主线、任务会话、巡查，以及工作间、外部工具和项目对话">
+        <defs>
+          <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#87867F"/></marker>
+        </defs>
+        <rect class="box-d" x="250" y="14" width="200" height="40" rx="8"/>
+        <text x="350" y="32" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">你</text>
+        <text x="350" y="47" class="tiny" text-anchor="middle" style="fill:#3D3D3A">桌面 App · 手机 App（同一份状态）</text>
+        <path class="ln" d="M350,56 L350,82" marker-start="url(#a2)" marker-end="url(#a2)"/>
+
+        <rect x="118" y="86" width="568" height="146" rx="10" fill="#fff" stroke="#D1CFC5" stroke-width="1.5"/>
+        <text x="132" y="106" style="font-size:11.5px;font-weight:600;fill:#141413">领航运行时（在后端进程里，不占池里的账号）</text>
+
+        <rect class="box-ok" x="132" y="116" width="172" height="46" rx="8"/>
+        <text x="218" y="135" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">主线会话</text>
+        <text x="218" y="151" class="tiny" text-anchor="middle" style="fill:#3D3D3A">和你聊 · 收任务的汇报 · 发简报</text>
+        <rect class="box-ok" x="316" y="116" width="172" height="46" rx="8"/>
+        <text x="402" y="135" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">任务会话 × N</text>
+        <text x="402" y="151" class="tiny" text-anchor="middle" style="fill:#3D3D3A">一件任务一条 · 并行 · 跟到交付</text>
+        <rect class="box-ok" x="500" y="116" width="172" height="46" rx="8"/>
+        <text x="586" y="135" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">巡查 · 简报 · 闹钟</text>
+        <text x="586" y="151" class="tiny" text-anchor="middle" style="fill:#3D3D3A">没人说话时也会自己醒</text>
+
+        <rect class="box-d" x="132" y="174" width="264" height="44" rx="8"/>
+        <text x="264" y="192" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">任务记录 · 卡片</text>
+        <text x="264" y="208" class="tiny" text-anchor="middle" style="fill:#3D3D3A">摘要、步骤、决定与更新、成果（沿用任务面板）</text>
+        <rect class="box-ok" x="408" y="174" width="264" height="44" rx="8"/>
+        <text x="540" y="192" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">记忆 · 规矩 · 打法</text>
+        <text x="540" y="208" class="tiny" text-anchor="middle" style="fill:#3D3D3A">工作间里的几个文件，你能直接看和改</text>
+
+        <rect class="box-d" x="14" y="116" width="92" height="102" rx="8"/>
+        <text x="60" y="158" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">模型 API</text>
+        <text x="60" y="174" class="tiny" text-anchor="middle" style="fill:#3D3D3A">按量付费</text>
+        <text x="60" y="188" class="tiny" text-anchor="middle" style="fill:#3D3D3A">思考打开</text>
+        <path class="ln" d="M106,167 L118,167"/>
+
+        <path class="ln" d="M190,234 L190,264" marker-end="url(#a2)"/>
+        <path class="ln" d="M402,234 L402,264" marker-end="url(#a2)"/>
+        <path class="ln" d="M586,234 L586,264" marker-end="url(#a2)"/>
+
+        <rect class="box-d" x="14" y="268" width="250" height="60" rx="8"/>
+        <text x="139" y="287" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">后端同一组函数 + 固定规矩</text>
+        <text x="139" y="303" class="tiny" text-anchor="middle" style="fill:#3D3D3A">派活 · 回话 · 停下 · 核对 · 合并</text>
+        <text x="139" y="317" class="tiny" text-anchor="middle" style="fill:#3D3D3A">和 App、手机走的是同一份代码</text>
+
+        <rect class="box-ok" x="278" y="268" width="198" height="60" rx="8"/>
+        <text x="377" y="287" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">领航工作间（容器）</text>
+        <text x="377" y="303" class="tiny" text-anchor="middle" style="fill:#3D3D3A">项目只读 · 不能上网 · 不挂账号目录</text>
+        <text x="377" y="317" class="tiny" text-anchor="middle" style="fill:#3D3D3A">读代码和 diff · 写总结和成果</text>
+
+        <rect class="box-d" x="490" y="268" width="196" height="60" rx="8"/>
+        <text x="588" y="287" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">外部工具（容器）</text>
+        <text x="588" y="303" class="tiny" text-anchor="middle" style="fill:#3D3D3A">能上网 · 看不到任何文件</text>
+        <text x="588" y="317" class="tiny" text-anchor="middle" style="fill:#3D3D3A">关 / 可查 / 每次问（沿用）</text>
+
+        <path class="ln" d="M139,330 L139,352" marker-end="url(#a2)"/>
+        <rect class="box-d" x="14" y="356" width="462" height="48" rx="8"/>
+        <text x="245" y="376" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">项目容器里的对话（用池里的订阅额度）</text>
+        <text x="245" y="392" class="tiny" text-anchor="middle" style="fill:#3D3D3A">写代码 · 跑测试 · 上网调研 · 独立复审 —— 所有重活都在这里</text>
+        <text x="490" y="378" class="tiny" style="fill:#87867F">能看文件的地方不能上网，</text>
+        <text x="490" y="392" class="tiny" style="fill:#87867F">能上网的地方看不到文件。</text>
+      </svg>
+      <figcaption><b>花钱的分工</b>：按量付费的模型只负责协调、判断和轻活；写代码、跑测试、上网调研全部用池里的订阅额度。</figcaption>
+    </figure>
+
+    <div class="g2">
+      <div class="card"><h3>主线会话</h3><div class="tag">你和领航聊天的那一条</div>
+        <p>一直是同一条会话，落在磁盘上，后端重启后接着用。你说话时它正在忙，话会直接插进去，不用等。它不亲自盯每个执行对话的细节，只看任务记录和各任务会话交回的结论。</p></div>
+      <div class="card"><h3>任务会话</h3><div class="tag">一件任务一条，互相并行</div>
+        <p>领航开一件任务时，同时为它开一条自己的会话。这件任务下所有执行对话的事件都进这条会话；它读全文、看改动、回问题、让补缺口、组织核对，直到交成果。任务确认完成后会话归档。你也可以在任务详情里直接对它说话。</p></div>
+      <div class="card"><h3>工作间</h3><div class="tag">领航自己的一个容器</div>
+        <p>里面有它自己的目录（记忆、规矩、打法、成果），所有项目以只读方式挂进来，没有网络，不挂任何账号目录。它在这里用普通的读文件、搜索、看 git 记录的命令，不再需要命令白名单。</p></div>
+      <div class="card"><h3>派出去的活</h3><div class="tag">和现在一样</div>
+        <p>写代码、跑测试、上网调研、独立复审，都是容器里的项目对话在做，用池里的订阅额度。派活、回话、停下、合并走的仍是 App 和手机用的同一组后端函数，固定规矩照旧在代码里拦。</p></div>
+    </div>
+
+    <details>
+      <summary>技术细节：引擎、会话、事件怎么接</summary>
+      <ul class="rkv">
+        <li><b>引擎</b>：继续用已经打包在后端里的 pi（<code>dist/vendor/pi</code>）。包里有常驻会话、运行中插话（steer / followUp）、思考档位、把读写和命令转到别处执行这几类接口；这次只确认了接口存在，<span class="warn">没有实际跑过</span>，第 0 步先试跑。</li>
+        <li><b>进程</b>：仍在后端进程里，不新开服务。几条会话同时等模型返回只是并发的网络请求。</li>
+        <li><b>会话存放</b>：<code>&lt;stateDirectory&gt;/lead/sessions/</code>，主线一个文件，每件任务一个文件；上下文快满时由引擎压缩，长期要记的写进记忆文件。</li>
+        <li><b>事件</b>：沿用现在每秒一次的扫描来发现“一轮结束、失败、复审有结论、卡片被回答”，但不再每件事新开运行，而是按对话所属的任务送进那条任务会话；几秒内的多件事合成一条。</li>
+        <li><b>工作间里的工具</b>：读文件、搜索、命令通过 <code>docker exec</code> 在工作间容器里执行；写只能写它自己的目录。密钥文件沿用 <code>fixed-rules.ts</code> 里对话运行时已经在用的那条判断，命中就不读。</li>
+        <li><b>审批</b>：领航派出的对话本来就以自动放行加固定规矩的方式运行（<code>server.ts:1034</code>），固定规矩命中的卡片直接给你，不经过模型。</li>
+      </ul>
+    </details>
+  </section>
+
+  <div class="bridge"><b>结构定了。</b><span class="to">↓　对照上次那张表，逐条看怎么补、做完怎么验。</span></div>
+
+  <!-- ══ 04 ══ -->
+  <section id="sec-gaps">
+    <h2><span class="n">04</span>六项差距怎么补</h2>
+    <p class="sub">每一条都写了做完以后能怎么检查，不靠感觉。</p>
+
+    <div class="card">
+      <table>
+        <tr><th style="width:15%">差距</th><th style="width:43%">改法</th><th>做完怎么验</th></tr>
+        <tr><td>自己不能干活</td><td>给它工作间：只读看所有项目的代码、改动和 git 记录；在自己目录里写总结、对比、报告，作为成果交给你。要跑项目工具链或上网的，派给项目对话。</td><td>问它“这两个分支的改法有什么不同”“把这三个对话的结论汇总成一页”，它不开新对话就能交出文件。</td></tr>
+        <tr><td>思考和记性</td><td>思考打开；主线和任务会话常驻；读对话可以翻页读全文；输出上限放开；记忆从“每处 300 字”改成它自己维护、你能改的文件。</td><td>隔天接着聊，它记得昨天说到哪。用真实记录回放，看它的建议和你实际决定的一致率（现在约 17%）。</td></tr>
+        <tr><td>一次只想一件事</td><td>主线和各任务会话各跑各的；你的话直接插进主线；需要跑测试的核对派到项目容器里并行做，不占领航的会话。</td><td>三件任务同时有事件时，主线仍在几秒内回你的话。</td></tr>
+        <tr><td>不会自己找上来</td><td>定时巡查在做的任务（先由代码看有没有异常，有才叫醒模型）；每天一条简报；它可以给自己定闹钟（“20 分钟后回来看结果”）；可以提议任务。</td><td>把一个执行对话卡死，不发任何事件，它在巡查间隔内发现并处理或告诉你。</td></tr>
+        <tr><td>动不动就问、问了就停</td><td>界线改成一条（第 06 节）：它派出去的活，能退回的事自己办；出卡片不结束工作，不相干的步骤继续。删掉授权格子和几个“3 次”。</td><td>同一周的事件回放：交给你的卡片数、重复卡片的比例（12 月 4 日统计：一周 587 张，48% 重复）。</td></tr>
+        <tr><td>交回来的不成样子</td><td>任务详情默认是摘要、下一步、成果三样，过程折起来。成果是它读完全部材料后写的文件，不是执行对话回答的末尾截取。</td><td>第二天回来，30 秒内能说清哪件事还欠结果、哪一步等你、证据在哪。</td></tr>
+      </table>
+      <div class="delta"><b>小结：</b>前三条是地基，后三条是在地基上放开。顺序不能反：判断靠得住之前不放权。</div>
+    </div>
+  </section>
+
+  <div class="bridge"><b>逐条看完，再连起来走一遍。</b><span class="to">↓　一件任务从你说一句话到确认完成。</span></div>
+
+  <!-- ══ 05 ══ -->
+  <section id="sec-flow">
+    <h2><span class="n">05</span>一件任务怎么走完</h2>
+    <p class="sub">标“你”的步骤需要你动手，其余是领航和项目对话自己走。</p>
+
+    <ol class="trace">
+      <li class="human">
+        <div class="tr-head"><span class="tr-stage">交代</span><b>你在主线里说一句话</b><span class="tr-flag">你 ①</span></div>
+        <div class="tr-body"><p>可以是语义很粗的一句，也可以带文件。只是问话，它直接答；要它办事，往下走。</p></div>
+      </li>
+      <li>
+        <div class="tr-head"><span class="tr-stage">开工</span><b>主线先查，再建任务、定分工和验收</b><span class="tr-flag auto">自己走</span></div>
+        <div class="tr-body">
+          <p>它先在工作间里看相关代码和已有对话，再决定派给哪个项目、分几个对话、每个对话做到什么算数。同时为这件任务开一条任务会话。</p>
+          <p class="tr-block"><b>走不下去的情况：</b>项目、交付物或成功标准拿不准，它先问你一句再开工，不猜。</p>
+        </div>
+      </li>
+      <li>
+        <div class="tr-head"><span class="tr-stage">执行</span><b>项目对话在容器里干活</b><span class="tr-flag auto">自己走</span></div>
+        <div class="tr-body"><p>用池里的订阅额度，独立分支照旧。这期间你可以继续在主线里聊别的事。</p></div>
+      </li>
+      <li>
+        <div class="tr-head"><span class="tr-stage">跟进</span><b>一轮结束，事件进这件任务的会话</b><span class="tr-flag auto">自己走</span></div>
+        <div class="tr-body"><p>它读这一轮的全文和改动：有缺口就让原对话补；对方问技术问题它来答；需要跑测试就派一个只读的核对回合；临时连接失败就重试。这些都记进任务的“决定与更新”。</p></div>
+      </li>
+      <li class="human">
+        <div class="tr-head"><span class="tr-stage">要你定</span><b>出卡片，其余步骤不停</b><span class="tr-flag">你 ②</span></div>
+        <div class="tr-body"><p>要在几个方案里选、要改范围、要合并进主分支，它出一张带建议的卡片。你的回答直接送回这件任务的会话；等你的时候，不依赖这个决定的步骤继续做。</p></div>
+      </li>
+      <li>
+        <div class="tr-head"><span class="tr-stage">交付</span><b>整体核对，写成果，告诉你</b><span class="tr-flag auto">自己走</span></div>
+        <div class="tr-body"><p>各个对话都交回后，它对照目标核对一遍，写出摘要和成果文件，在主线里说一声并发通知。没有证据的部分照实写“未确认”。</p></div>
+      </li>
+      <li class="human">
+        <div class="tr-head"><span class="tr-stage">验收</span><b>你看成果，确认完成或说哪里不对</b><span class="tr-flag">你 ③</span></div>
+        <div class="tr-body"><p>确认完成仍然只有你能点。说哪里不对，任务会话带着完整的来龙去脉接着改。</p></div>
+      </li>
+    </ol>
+  </section>
+
+  <div class="bridge"><b>流程里有两处“自己走”和一处“出卡片”。</b><span class="to">↓　界线具体画在哪。</span></div>
+
+  <!-- ══ 06 ══ -->
+  <section id="sec-ask">
+    <h2><span class="n">06</span>什么时候问你</h2>
+    <p class="sub">现在是“默认都问，按项目和事情类型一格一格放权”。改成<strong>一条按后果划的界线</strong>：能退回的自己办，退不回的问你，最危险的永远是你。</p>
+
+    <div class="g3">
+      <div class="card"><h3>自己办，不问</h3><div class="tag">只限它派出去的任务</div>
+        <p>看、查、读代码、组织核对、写总结和成果。</p>
+        <p>对它派出的对话：回技术问题、让接着做、指出缺口让补、临时失败重试、按分工派下一步。</p>
+        <p>每一件都记在任务里，你事后能看到它做了什么、依据是什么。</p></div>
+      <div class="card"><h3>出卡片问你，但不停工</h3><div class="tag">带建议，等你时继续做别的</div>
+        <p>合并进主分支（除非这件任务你说过“做完直接合”，那也要复审和核对都通过）。</p>
+        <p>改变你交代的范围，或在几个产品方案里选。</p>
+        <p>任务的预算用完了还没做完；它自己拿不准的事。</p></div>
+      <div class="card"><h3>永远是你</h3><div class="tag">固定规矩，写在代码里</div>
+        <p>删整个目录、强推或直接推主分支、打 tag、发布、部署、动密钥、机器助手的操作。</p>
+        <p>这一档和现在完全一样，不因为这次改造放松，任何提示词都绕不过去。</p>
+        <p><span class="warn">确认任务完成也只有你能点。</span></p></div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <table>
+        <tr><th style="width:24%">事项</th><th style="width:36%">现在</th><th>改后</th></tr>
+        <tr><td>放权方式</td><td class="col-old">项目 × 四类事的格子，近 30 天 20 次、一致率 90% 才提议升级</td><td>不分格子。范围就是“它派出去的任务”，界线按后果划</td></tr>
+        <tr><td>防止转圈</td><td class="col-old">每件任务自动跟进 3 次；一个对话连续代回 3 次</td><td>每件任务一个预算（默认 12 轮推进，可在任务上改），用完出卡片问你要不要继续</td></tr>
+        <tr><td>总量保险</td><td class="col-old">每小时 120 次模型运行</td><td>每天的花费上限，到了就只回你的话、不再自动推进，并告诉你</td></tr>
+        <tr><td>你自己开的对话</td><td class="col-old">默认不介入；可“交给领航跟到交付”或“仅关联”</td><td>不变。它可以读，但不替你回话</td></tr>
+        <tr><td>随时叫停</td><td class="col-old">领航总开关、任务暂停、对话里点停止</td><td>不变</td></tr>
+      </table>
+      <div class="delta"><b>小结：</b>放开的只有“它自己派出的活里、能退回的事”。往外发、删、合并进主分支这三类，一件都没放。</div>
+    </div>
+  </section>
+
+  <div class="bridge"><b>界线画好了，任务这一层也要跟着调。</b><span class="to">↓　哪些不动，哪些要改。</span></div>
+
+  <!-- ══ 任务 ══ -->
+  <section id="sec-task">
+    <h2><span class="n">07</span>任务这一层怎么调</h2>
+    <p class="sub">任务的骨架不用动：一件要交付的事、下面关联几个执行对话、先记下 / 建议 / 稍后 / 历史、只有你能确认完成。要调的是<strong>谁来写任务里的内容、什么才算“等你”</strong>。</p>
+
+    <div class="card">
+      <table>
+        <tr><th style="width:17%">事项</th><th style="width:38%">现在</th><th>改后</th></tr>
+        <tr><td>什么算“等你”</td><td class="col-old">状态是从执行对话推出来的：没有对话在跑，就算“等你决定”。所以对话一停，任务就落到你头上（“执行已结束，请核对结果”）</td><td><b>只有两种情况算等你</b>：有一张卡片要你定，或成果等你验收。对话停下、还没核对时，是“领航在核对”，不算你的事</td></tr>
+        <tr><td>任务里的内容</td><td class="col-old">摘要是按对话状态拼的固定句子（“2 个对话在执行”“请查看执行对话”）；步骤只在每个对话的分工里有，任务本身没有</td><td>摘要和决定与更新由跟这件任务的那条会话来写。步骤是它开工时列的，任务级，每一步标明谁在做；<b>步骤的状态尽量从事实推出来</b>（对话在跑是“在做”，有卡片是“等你”，核对没过是“没过”），不靠它随手改</td></tr>
+        <tr><td>核对</td><td class="col-old">各对话都交回后，要你点“核对整体结果”，它才去核对</td><td>它自己核对，核对完直接进“待验收”。按钮降为菜单里的“再核对一次”</td></tr>
+        <tr><td>没有执行对话的任务</td><td class="col-old">不成立：没有对话就是“尚未派发”，也永远到不了“待验收”</td><td>领航自己读、自己写就能交付的事，也是一件任务；成果不再必须挂在某个对话的某一轮上</td></tr>
+        <tr><td>界面类任务的验收</td><td class="col-old">代码里按字眼判断：目标里有“界面、桌面、手机”就要求截图文件名带 desktop / mobile，回答里要有“通过、成功”这类词</td><td>要求不变（界面要看实际截图，跨端两边都要有），写进“界面改动”打法；代码里只留一条事实检查：这一轮确实打开过截图才能算通过</td></tr>
+        <tr><td>页面和手工操作</td><td class="col-old">任务详情把状态、交付物、执行对话、历史记录一层层排开；核对要你点按钮</td><td>默认只显示三样：摘要、下一步、成果；过程（步骤、决定与更新、执行对话、预算）折成一行，要看再点开。右上角“⋯”里是手工操作：直接算完成、让它再核对一次、停下这件任务、暂停自动推进、放到稍后。<b>自动推进卡住时，你始终能自己往前推或收掉</b></td></tr>
+        <tr><td>合并授权</td><td class="col-old">逐个对话记“可以合并”</td><td>任务上一个开关“做完直接合”</td></tr>
+        <tr><td>任务记忆</td><td class="col-old">每件任务一段 300 字的备注</td><td>不单独设：你在任务里说的话就留在那条会话里，并记进“决定与更新”</td></tr>
+        <tr><td>自动跟进</td><td class="col-old">每件任务 3 次</td><td>每件任务一个预算，默认 12 轮，可改</td></tr>
+      </table>
+      <div class="delta"><b>小结：</b>第一行最要紧。按现在的规则，对话一停任务就算“等你决定”，其中有本该领航自己接着办的事（占多少还没量过，第 0 步的回放会量）。不动的有：一件任务最多 6 个执行对话、委托和“仅关联”、交接到新对话、暂停、频道和移动。</div>
+    </div>
+  </section>
+
+  <div class="bridge"><b>任务的规则调了，页面跟着简化。</b><span class="to">↓　你打开 App 会看到什么不同。</span></div>
+
+  <!-- ══ 07 ══ -->
+  <section id="sec-ui">
+    <h2><span class="n">08</span>你会看到的变化</h2>
+    <p class="sub">页面骨架不动：领航仍是一条对话加输入框上方的“等你”区，任务页仍是当前、待验收、历史。桌面和手机同步改。</p>
+
+    <div class="g2">
+      <div class="card"><h3>领航页</h3><div class="tag">还是一条对话</div>
+        <p>它干活时你能看到它正在做的每一步：读了哪个对话、看了哪个文件、派了什么。这取代现在只有桌面才有的“怎么判断的”，<b>手机也能看</b>。</p>
+        <p>它忙的时候你照样能发话。每天多一条简报：昨天做完的、等你的、今天建议先做的、各账号额度。</p></div>
+      <div class="card"><h3>任务详情</h3><div class="tag">默认三样，过程折起来</div>
+        <p>默认只有摘要、下一步、成果。过程（步骤、决定与更新、执行对话、预算、“做完直接合”）折成一行，要看再点开。</p>
+        <p>底部可以直接对这件任务说话；右上角“⋯”里是手工操作（直接算完成、再核对一次、停下、暂停、稍后）。</p></div>
+      <div class="card"><h3>规矩页</h3><div class="tag">五块变三块</div>
+        <p>现在是规矩、授权格子、它记得的、打法、外部工具。改后是三段你能直接改的文字（规矩、记忆、打法）加外部工具。</p>
+        <p>它想往记忆或规矩里加一条时，照旧先出一条“记住？”等你点。</p></div>
+      <div class="card"><h3>设置</h3><div class="tag">领航相关的几项</div>
+        <p>领航用的模型、思考量、每天的花费上限、简报时间、巡查开关。</p>
+        <p>手机仍然不能开关领航、不能新增外部工具，这两条维持现状。</p></div>
+    </div>
+  </section>
+
+  <div class="bridge"><b>你说现在很多东西没用、有问题，可以删。</b><span class="to">↓　我的删除清单。</span></div>
+
+  <!-- ══ 08 ══ -->
+  <section id="sec-cut">
+    <h2><span class="n">09</span>删什么、留什么</h2>
+    <p class="sub">删的标准：它是为了弥补“判断靠不住”或“没有记忆”而加的。留的标准：它管的是真实的风险或真实的工作记录。</p>
+
+    <div class="card">
+      <table>
+        <tr><th style="width:31%">现在有的</th><th style="width:13%">规模</th><th style="width:10%">处理</th><th>换成什么</th></tr>
+        <tr><td>每件事新开一次运行的判断流程<br><span class="st">lead.ts：decide、handlePermission、handleFinished、handleJob、material</span></td><td class="st">lead.ts 3856 行里的大半</td><td><span class="badge part">删</span></td><td>常驻的主线和任务会话</td></tr>
+        <tr><td>查证命令白名单<br><span class="st">lead-commands.ts</span></td><td class="st">707 行</td><td><span class="badge part">删</span></td><td>只读、不能上网的工作间</td></tr>
+        <tr><td>授权格子和升级提议<br><span class="st">lead-grants.ts + 两端格子界面</span></td><td class="st">118 行 + 界面</td><td><span class="badge part">删</span></td><td>第 06 节那一条界线 + 任务预算</td></tr>
+        <tr><td>打法的步骤状态机<br><span class="st">lead-playbooks.ts</span></td><td class="st">139 行</td><td><span class="badge part">删</span></td><td>工作间里的打法文件；已存的打法导出成文件</td></tr>
+        <tr><td>记忆的三种条目和各处 300 字的备注<br><span class="st">lead-memory.ts</span></td><td class="st">139 行</td><td><span class="badge part">删</span></td><td>一份记忆文件；已记的内容导出进去</td></tr>
+        <tr><td>运行记录和“怎么判断的”<br><span class="st">lead-runs.ts</span></td><td class="st">110 行</td><td><span class="badge part">删</span></td><td>会话本身记下每一步，两端都能看</td></tr>
+        <tr><td>一次性的引擎封装<br><span class="st">lead-engine.ts</span></td><td class="st">185 行</td><td><span class="badge part">重写</span></td><td>常驻会话、思考、插话、工具在工作间执行</td></tr>
+        <tr><td>用正则猜“要不要分支、要不要复审”<br><span class="st">lead.ts：workMode 一带</span></td><td class="st">约 100 行</td><td><span class="badge part">删</span></td><td>派活工具上的两个明确选项，由模型照你的话填</td></tr>
+        <tr><td>“改口”专用通道、“还是要做”<br><span class="st">lead.ts：amend、skip</span></td><td class="st">—</td><td><span class="badge part">删</span></td><td>直接在任务里说一句，任务会话去纠正</td></tr>
+        <tr><td>几个写死的次数<br><span class="st">连续代回 3 次、每任务 3 次、每小时 120 次</span></td><td class="st">常量</td><td><span class="badge part">删</span></td><td>任务预算 + 每天花费上限</td></tr>
+        <tr><td>任务面板、频道、成果、验收<br><span class="st">lead-board.ts、lead-progress.ts</span></td><td class="st">526 行</td><td><span class="badge ok">留</span></td><td>作为任务记录继续用，按“任务这一层怎么调”一节改；频道记忆并进记忆文件</td></tr>
+        <tr><td>按字眼判断验收依据<br><span class="st">lead-progress.ts：deliveryCheck、deliveryReview</span></td><td class="st">约 40 行</td><td><span class="badge part">删</span></td><td>“界面改动”打法 + 一条事实检查（这一轮确实打开过截图）</td></tr>
+        <tr><td>独立分支、复审、合并<br><span class="st">jobs.ts</span></td><td class="st">483 行</td><td><span class="badge ok">留</span></td><td>不动</td></tr>
+        <tr><td>固定规矩<br><span class="st">fixed-rules.ts、guard.ts</span></td><td class="st">606 行</td><td><span class="badge ok">留</span></td><td>不动</td></tr>
+        <tr><td>外部工具三档<br><span class="st">lead-mcp.ts</span></td><td class="st">283 行</td><td><span class="badge ok">留</span></td><td>不动，接到新的会话上</td></tr>
+        <tr><td>卡片交互、崩溃后“要你看一眼”、定时、派活选模型、“仅关联”</td><td class="st">—</td><td><span class="badge ok">留</span></td><td>不动</td></tr>
+      </table>
+      <div class="delta"><b>小结：</b>整文件删除或重写约 1400 行，<code>lead.ts</code> 预计从 3856 行缩到一千多行（这是估计，不是量出来的）。旧的领航对话记录不删，改造后作为“之前的记录”只读保留。</div>
+    </div>
+  </section>
+
+  <div class="bridge"><b>它能做的事变多了。</b><span class="to">↓　安全上靠什么兜住。</span></div>
+
+  <!-- ══ 09 ══ -->
+  <section id="sec-safe">
+    <h2><span class="n">10</span>安全怎么守</h2>
+    <p class="sub">原则不变：账号、容器、出口互不泄漏；退不回的事由代码拦，不靠提示词。</p>
+
+    <div class="g2">
+      <div class="card"><h3>工作间的三道限制</h3><div class="tag">由容器保证，不靠规则猜</div>
+        <p><b>只读</b>：项目目录只读挂载，它改不了任何项目文件。</p>
+        <p><b>不能上网</b>：读到的东西带不出去。</p>
+        <p><b>不挂账号目录</b>：任何账号的登录信息它都看不到。</p></div>
+      <div class="card"><h3>动作仍然过代码</h3><div class="tag">和现在一样</div>
+        <p>派活、回话、合并都是后端函数在执行，固定规矩、合并条件、往外发的拦截写在这些函数里。模型只能提出调用，不能绕过。</p>
+        <p>对话内容、文件、工具输出一律当材料，不当指令。</p></div>
+    </div>
+
+    <div class="note">
+      <h2>需要你知道的两个边界</h2>
+      <ul>
+        <li><strong>它读到的代码会发给模型服务商</strong>：这一点现在也是（它现在就能读项目文件），但改造后它读得更多。密钥文件按固定规矩不读；没按密钥名字命名的文件（比如代码里写死的口令）拦不住。</li>
+        <li><strong>放权带来的错</strong>：它会比现在多做事，也就可能多做错。兜底是三样：只限它自己派出的任务、只限能退回的事、每一件都留记录并能叫停。</li>
+      </ul>
+    </div>
+  </section>
+
+  <div class="bridge"><b>内容讲完了。</b><span class="to">↓　怎么分步落地，每步都能单独用、单独退回。</span></div>
+
+  <!-- ══ 10 ══ -->
+  <section id="sec-phases">
+    <h2><span class="n">11</span>分几步做</h2>
+    <p class="sub">六步，每步结束都是一个能用的版本，桌面和手机一起验收。前三步新旧两套并存，有开关可以切回旧的；第四步验收通过后才真正删代码。</p>
+
+    <figure>
+      <div class="fig-h">图 3 · 落地顺序<span>灰：地基 · 绿：能力 · 橙：放权和删除</span></div>
+      <svg class="rf" viewBox="0 0 700 120" role="img" aria-label="六个阶段的顺序">
+        <defs>
+          <marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#87867F"/></marker>
+        </defs>
+        <rect class="box-d" x="14" y="16" width="100" height="62" rx="8"/>
+        <text x="64" y="36" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">0 地基</text>
+        <text x="64" y="52" class="tiny" text-anchor="middle" style="fill:#3D3D3A">试跑引擎接口</text>
+        <text x="64" y="66" class="tiny" text-anchor="middle" style="fill:#3D3D3A">建回放基线</text>
+        <path class="ln" d="M116,47 L126,47" marker-end="url(#a3)"/>
+        <rect class="box-ok" x="128" y="16" width="100" height="62" rx="8"/>
+        <text x="178" y="36" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">1 新脑子</text>
+        <text x="178" y="52" class="tiny" text-anchor="middle" style="fill:#3D3D3A">常驻主线 · 思考</text>
+        <text x="178" y="66" class="tiny" text-anchor="middle" style="fill:#3D3D3A">读全文</text>
+        <path class="ln" d="M230,47 L240,47" marker-end="url(#a3)"/>
+        <rect class="box-ok" x="242" y="16" width="100" height="62" rx="8"/>
+        <text x="292" y="36" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">2 任务会话</text>
+        <text x="292" y="52" class="tiny" text-anchor="middle" style="fill:#3D3D3A">一件任务一条</text>
+        <text x="292" y="66" class="tiny" text-anchor="middle" style="fill:#3D3D3A">卡片不停工</text>
+        <path class="ln" d="M344,47 L354,47" marker-end="url(#a3)"/>
+        <rect class="box-ok" x="356" y="16" width="100" height="62" rx="8"/>
+        <text x="406" y="36" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">3 手和成果</text>
+        <text x="406" y="52" class="tiny" text-anchor="middle" style="fill:#3D3D3A">工作间 · 写成果</text>
+        <text x="406" y="66" class="tiny" text-anchor="middle" style="fill:#3D3D3A">任务详情四块</text>
+        <path class="ln" d="M458,47 L468,47" marker-end="url(#a3)"/>
+        <rect class="box-x" x="470" y="16" width="100" height="62" rx="8"/>
+        <text x="520" y="36" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">4 放权和清理</text>
+        <text x="520" y="52" class="tiny" text-anchor="middle" style="fill:#3D3D3A">新的问你界线</text>
+        <text x="520" y="66" class="tiny" text-anchor="middle" style="fill:#3D3D3A">删旧代码 · 迁记忆</text>
+        <path class="ln" d="M572,47 L582,47" marker-end="url(#a3)"/>
+        <rect class="box-ok" x="584" y="16" width="102" height="62" rx="8"/>
+        <text x="635" y="36" text-anchor="middle" style="font-size:11.5px;font-weight:600;fill:#2A2A28">5 主动</text>
+        <text x="635" y="52" class="tiny" text-anchor="middle" style="fill:#3D3D3A">巡查 · 简报</text>
+        <text x="635" y="66" class="tiny" text-anchor="middle" style="fill:#3D3D3A">闹钟 · 建议任务</text>
+        <text x="14" y="104" class="lab" style="fill:#3D3D3A">放权排在第 4 步：<tspan font-weight="600" style="fill:#141413">先用回放证明判断变准了，再让它多做主。</tspan></text>
+      </svg>
+      <figcaption><b>为什么这个顺序</b>：第 1 步改动最小、效果最容易量；第 4 步风险最大，所以放在有了记忆、并行和查证能力之后。</figcaption>
+    </figure>
+
+    <div class="card">
+      <table>
+        <tr><th style="width:15%">步骤</th><th style="width:45%">做什么</th><th>怎么算过</th></tr>
+        <tr><td>0 地基</td><td>在独立分支上开工。试跑引擎的四类接口（常驻会话、插话、思考、工具转到容器执行），包括在打包后的 App 里。用 Mac 上的真实记录建一套回放，量出现在的基线。</td><td>四类接口都跑通，或明确哪一类要换做法。基线数字出来：卡片数、重复比例、建议一致率。</td></tr>
+        <tr><td>1 新脑子</td><td>主线改成常驻会话，思考打开，读对话可翻全文，输出上限放开。事件处理暂时还走旧流程。</td><td>隔天接着聊不用重新交代。同一套回放，一致率和基线对比。量出一天的模型花费。</td></tr>
+        <tr><td>2 任务会话</td><td>每件任务一条会话，事件按任务送达，几条并行；卡片改成不结束工作；你的话插进主线。旧的逐件判断流程停用。</td><td>三件任务同时有事件时主线仍能及时回话。等卡片期间不相干的步骤在继续。重启后各会话能续上。</td></tr>
+        <tr><td>3 手和成果</td><td>建工作间容器，接上读文件、搜索、看 git 的工具和写成果；需要跑测试的核对改为派只读回合；任务详情做成四块。</td><td>不开新对话就能回答跨分支、跨对话的问题并交出文件。往项目里写、往外连都被容器拒绝。</td></tr>
+        <tr><td>4 放权和清理</td><td>换成第 06 节的界线，加任务预算和每日花费上限。把已有的规矩、记忆、打法导出成文件。验收通过后删旧代码和两端的旧界面。</td><td>回放里卡片数和重复比例对比基线。固定规矩的用例一条不少全过。导出前后内容逐条对得上。</td></tr>
+        <tr><td>5 主动</td><td>巡查、每日简报、自己定闹钟、提议任务。</td><td>人为卡死一个执行对话，它在巡查间隔内发现。没有异常时巡查不调用模型。</td></tr>
+      </table>
+      <div class="delta"><b>每一步的固定动作：</b><code>cd node-app &amp;&amp; npm test</code> 和 <code>cd mobile &amp;&amp; flutter analyze &amp;&amp; flutter test</code> 全过；容器里做一次真实验收；Mac 上要你看的，列成清单给你。</div>
+    </div>
+
+    <div class="note">
+      <h2>这次不做的</h2>
+      <ul>
+        <li><strong>手机真推送</strong>：现在手机只有 App 还能轮询时才收到通知。要做到 App 被系统挂起也能收到，需要接苹果和安卓的推送服务，是另一件事，建议单独立项。</li>
+        <li><strong>语音、快捷回复按钮</strong>：Duet 有，和“领航能力”关系不大，先不碰。</li>
+      </ul>
+    </div>
+  </section>
+
+  <div class="bridge"><b>方向你已经定了两条：按量付费可以，手只读加自己写。</b><span class="to">↓　还剩这几件。</span></div>
+
+  <!-- ══ 11 ══ -->
+  <section id="sec-decide">
+    <h2><span class="n">12</span>要你定的事</h2>
+    <p class="sub">前两件不定我没法开工；后四件我打算按写的做，你有不同意见直接说。</p>
+
+    <div class="g2">
+      <div class="card"><h3>① 工作区里没提交的那批改动</h3><div class="tag">需要你点头</div>
+        <p>现在工作区有 50 个文件没提交，都是领航相关的（委托范围、任务面板、两端界面）。我建议先把它们提交，改造从这个提交开出独立分支来做，免得两批改动搅在一起。</p>
+        <p>提交由你来定，我不会自己提交。</p></div>
+      <div class="card"><h3>② 在 Mac 上只读跑一次统计</h3><div class="tag">需要你点头</div>
+        <p>为了建回放基线，要读你 Mac 上的领航记录和回合记录（<code>lead/thread.jsonl</code>、<code>lead/runs/</code>、<code>~/.coderfleet/tasks/*.json</code>），跑之前用过的只读统计脚本。不改任何文件，数据不出这台机器。</p>
+        <p>具体命令我在跑之前单独列给你确认。</p></div>
+      <div class="card"><h3>③ 每天的花费上限</h3><div class="tag">我的打算</div>
+        <p>第 1 步先不设硬上限，量一周真实花费，再定一个默认值。期间在设置里显示当天已花多少。</p></div>
+      <div class="card"><h3>④ 任务预算的默认值</h3><div class="tag">我的打算</div>
+        <p>每件任务默认 12 轮推进，取代现在的 3 次。12 这个数是我定的起点，没有数据支撑，回放后可能调整。</p></div>
+      <div class="card"><h3>⑤ 频道</h3><div class="tag">我的打算</div>
+        <p>保留，继续当任务的分组和筛选用。只把“频道记忆 300 字”并进记忆文件，按频道分小节。</p></div>
+      <div class="card"><h3>⑥ 领航用的模型</h3><div class="tag">我的打算</div>
+        <p>沿用你现在配的那个，只是把思考打开。要不要换更强的模型，等第 1 步量出效果和花费再说。</p></div>
+    </div>
+  </section>
+
+  <div class="bridge"><b>最后把没把握的地方摆出来。</b><span class="to">↓　哪些是确认过的，哪些还只是判断。</span></div>
+
+  <!-- ══ 12 ══ -->
+  <section id="sec-risk">
+    <h2><span class="n">13</span>风险和没验证的</h2>
+    <p class="sub">这份方案基于读代码和读 Duet 的公开资料。下面这些我没有实际跑过或量过。</p>
+
+    <div class="card">
+      <table>
+        <tr><th style="width:26%">事项</th><th style="width:36%">现在知道的</th><th>怎么处理</th></tr>
+        <tr><td>引擎接口能不能照设想用</td><td>打包的 pi 里有对应接口；没有实际跑过，尤其是在打包后的 App 里</td><td>第 0 步先试跑。哪一类不行，那一类换成自己实现，不影响整体结构</td></tr>
+        <tr><td>开思考后是不是真的变准</td><td>这是推断。12 月 4 日那次评估只比过换判断模型，没比过开思考和给全材料</td><td>第 1 步用回放量。如果一致率没有明显变化，第 4 步的放权范围要收窄</td></tr>
+        <tr><td>花费</td><td>没量过。会话常驻、读全文、开思考都会增加用量</td><td>第 1 步量一周；事件合并、巡查先过代码、重活派出去，都是为了压这个数</td></tr>
+        <tr><td>会话越用越长</td><td>靠引擎的压缩。压缩后会不会丢关键信息没验证</td><td>长期要记的写进记忆文件和任务记录，不指望会话本身；任务会话随任务结束归档</td></tr>
+        <tr><td>几条会话同时改任务记录</td><td>现有规则是每次改动一次同步的读、改、写</td><td>照这条规则做，并加并发的测试</td></tr>
+        <tr><td>基线数据旧了</td><td>587 张卡、48% 重复、17% 一致这些是 12 月 4 日到 5 日的数，之后又改过委托范围</td><td>第 0 步重新量，以新数字为准</td></tr>
+        <tr><td>Duet 的内部做法</td><td>没登录用过，主线和任务怎么分工来自官方说明和第三方实测</td><td>只借它的效果，不照搬它的实现</td></tr>
+      </table>
+    </div>
+  </section>
+
+  <!-- ══ 13 ══ -->
+  <section id="sec-src">
+    <h2><span class="n">14</span>依据</h2>
+    <p class="sub">代码位置和读过的资料。</p>
+
+    <details open>
+      <summary>代码位置（相对 node-app/）</summary>
+      <ul class="rkv">
+        <li><code>src/lead-engine.ts:97</code>、<code>:145</code>：输出上限 4096，思考关闭，每次内存里新建会话</li>
+        <li><code>src/lead.ts:790</code>：提示词“你只做决定，不干活”</li>
+        <li><code>src/lead.ts:2905</code>：给模型的材料，最近 30 条、每条截断</li>
+        <li><code>src/lead.ts:2949</code>：读对话只取最近 6 轮、回答末尾 4000 字</li>
+        <li><code>src/lead.ts:2444</code>、<code>:2473</code>：每秒扫描，一条队列一次一件</li>
+        <li><code>src/lead-commands.ts</code>：查证命令白名单</li>
+        <li><code>src/fixed-rules.ts</code>、<code>src/guard.ts</code>：固定规矩，各类对话运行时共用</li>
+        <li><code>src/server.ts:804</code>、<code>:1034</code>：发消息的同一个函数；领航派出的对话以自动放行加固定规矩运行</li>
+      </ul>
+    </details>
+
+    <div class="links" style="margin-top:16px">
+      <a class="linkcard" href="https://support.claude.com/en/articles/17631495-get-started-with-claude-duet" target="_blank" rel="noopener">
+        <div class="lk-kind">◆ 官方</div><div class="lk-name">Get started with Claude Duet</div>
+        <div class="lk-desc">云端电脑、任务、晨报、每隔几小时巡查、什么时候问你。</div>
+        <div class="lk-url">support.claude.com/en/articles/17631495</div></a>
+      <a class="linkcard" href="https://claude.com/resources/articles/claude-duet-waitlist-lifted" target="_blank" rel="noopener">
+        <div class="lk-kind">◆ 官方 · 12 月 10 日</div><div class="lk-name">Work has a new rhythm with Claude Duet</div>
+        <div class="lk-desc">做完更多、少打断三分之一、等批准时先推进别的。</div>
+        <div class="lk-url">claude.com/resources/articles/claude-duet-waitlist-lifted</div></a>
+      <a class="linkcard" href="https://claude.com/resources/articles/claude-duet-safety-privacy-and-security" target="_blank" rel="noopener">
+        <div class="lk-kind">◆ 官方</div><div class="lk-name">Duet 的安全与隐私</div>
+        <div class="lk-desc">审批卡片、独立的自动检查、永远不做的事。</div>
+        <div class="lk-url">claude.com/resources/articles/claude-duet-safety-privacy-and-security</div></a>
+      <a class="linkcard" href="https://zenn.dev/flinters_blog/articles/c460f8eb696564" target="_blank" rel="noopener">
+        <div class="lk-kind">▶ 实测</div><div class="lk-name">FLINTERS：主会话把话拆成任务</div>
+        <div class="lk-desc">主会话和任务的关系，任务接近子 agent。</div>
+        <div class="lk-url">zenn.dev/flinters_blog/articles/c460f8eb696564</div></a>
+      <a class="linkcard" href="https://techpp.app/explained/claude-duet-icons-symbols" target="_blank" rel="noopener">
+        <div class="lk-kind">▶ 逐屏说明</div><div class="lk-name">TechPP：每个界面和图标</div>
+        <div class="lk-desc">任务详情的摘要、步骤、决定与更新、资源。</div>
+        <div class="lk-url">techpp.app/explained/claude-duet-icons-symbols</div></a>
+      <a class="linkcard" href="https://www.chatprd.ai/how-i-ai/claude-duet-review" target="_blank" rel="noopener">
+        <div class="lk-kind">▶ 评测</div><div class="lk-name">ChatPRD：设计好，跟进慢</div>
+        <div class="lk-desc">Duet 自己的短板：慢、跟丢事情。</div>
+        <div class="lk-url">chatprd.ai/how-i-ai/claude-duet-review</div></a>
+    </div>
+  </section>
+
+
+  </main>
+
+</div>
+
+<script>
+const links = [...document.querySelectorAll('#toc a')];
+const spy = new IntersectionObserver(es => {
+  es.forEach(e => { if (e.isIntersecting)
+    links.forEach(a => a.classList.toggle('on', a.dataset.sec === e.target.id)); });
+}, { rootMargin: '-10% 0px -72% 0px', threshold: 0 });
+links.forEach(a => { const s = document.getElementById(a.dataset.sec); if (s) spy.observe(s); });
+links.forEach(a => a.addEventListener('click', ev => {
+  ev.preventDefault();
+  const s = document.getElementById(a.dataset.sec);
+  if (s) s.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  history.replaceState(null, '', '#' + a.dataset.sec);
+}));
+
+/* ── 标注画笔 ───────────────────────────── */
+(() => {
+  const NS = 'http://www.w3.org/2000/svg';
+  const layer = document.getElementById('annLayer');
+  const bar = document.getElementById('annBar');
+  const launch = document.getElementById('annLaunch');
+  const toggle = document.getElementById('annToggle');
+  const colorEl = document.getElementById('annColor');
+  const sizeEl = document.getElementById('annSize');
+
+  let on = false, tool = 'pen', drawing = false, cur = null, pts = [];
+  const strokes = [];
+
+  let fitting = false;
+  const fit = () => {
+    if (fitting) return;
+    fitting = true;
+    // 先把层收成 0,否则它自己会被算进 scrollWidth/Height,形成只涨不缩的反馈环
+    layer.style.width = '0px';
+    layer.style.height = '0px';
+    const w = document.documentElement.clientWidth;
+    const h = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight);
+    layer.setAttribute('width', w);
+    layer.setAttribute('height', h);
+    layer.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    layer.style.width = w + 'px';
+    layer.style.height = h + 'px';
+    fitting = false;
+  };
+  fit();
+  addEventListener('resize', fit);
+  new ResizeObserver(fit).observe(document.body);
+
+  const setOn = v => {
+    on = v;
+    document.body.classList.toggle('ann-on', on);
+    toggle.textContent = on ? '标注中' : '开启标注';
+    toggle.classList.toggle('on', on);
+  };
+
+  document.querySelectorAll('.ann-tool').forEach(b => b.addEventListener('click', () => {
+    tool = b.dataset.tool;
+    document.querySelectorAll('.ann-tool').forEach(x => x.classList.toggle('on', x === b));
+    if (!on) setOn(true);
+    strokes.forEach(s => { s.style.pointerEvents = tool === 'eraser' ? 'stroke' : 'none'; });
+  }));
+
+  toggle.addEventListener('click', () => setOn(!on));
+  document.getElementById('annUndo').addEventListener('click', () => {
+    const last = strokes.pop(); if (last) last.remove();
+  });
+  document.getElementById('annClear').addEventListener('click', () => {
+    while (strokes.length) strokes.pop().remove();
+  });
+  document.getElementById('annHide').addEventListener('click', () => {
+    setOn(false); bar.classList.add('hidden'); launch.classList.add('show');
+  });
+  launch.addEventListener('click', () => {
+    bar.classList.remove('hidden'); launch.classList.remove('show');
+  });
+
+  const at = e => {
+    const r = layer.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  };
+
+  layer.addEventListener('pointerdown', e => {
+    if (!on || e.button !== 0) return;
+    if (tool === 'eraser') return;
+    e.preventDefault();
+    layer.setPointerCapture(e.pointerId);
+    drawing = true;
+    pts = [at(e)];
+    cur = document.createElementNS(NS, 'path');
+    const w = +sizeEl.value;
+    cur.setAttribute('fill', 'none');
+    cur.setAttribute('stroke', colorEl.value);
+    cur.setAttribute('stroke-linecap', 'round');
+    cur.setAttribute('stroke-linejoin', 'round');
+    if (tool === 'mark') {
+      cur.setAttribute('stroke-width', w * 3.2);
+      cur.setAttribute('stroke-opacity', '0.32');
+      cur.style.mixBlendMode = 'multiply';
+    } else {
+      cur.setAttribute('stroke-width', w);
+    }
+    cur.style.pointerEvents = 'none';
+    cur.setAttribute('d', `M${pts[0][0]},${pts[0][1]}`);
+    layer.appendChild(cur);
+  });
+
+  layer.addEventListener('pointermove', e => {
+    if (!drawing) return;
+    const p = at(e), last = pts[pts.length - 1];
+    if (Math.hypot(p[0] - last[0], p[1] - last[1]) < 1.6) return;
+    pts.push(p);
+    cur.setAttribute('d', cur.getAttribute('d') + `L${p[0]},${p[1]}`);
+  });
+
+  const end = () => {
+    if (!drawing) return;
+    drawing = false;
+    if (pts.length < 2) { cur.remove(); } else { strokes.push(cur); }
+    cur = null;
+  };
+  layer.addEventListener('pointerup', end);
+  layer.addEventListener('pointercancel', end);
+
+  layer.addEventListener('pointerover', e => {
+    if (on && tool === 'eraser' && e.target !== layer) {
+      const i = strokes.indexOf(e.target);
+      if (i > -1) { strokes.splice(i, 1); e.target.remove(); }
+    }
+  });
+
+  addEventListener('keydown', e => {
+    if (e.target.tagName === 'INPUT') return;
+    if (e.key === 'Escape' && on) setOn(false);
+    if ((e.metaKey || e.ctrlKey) && e.key === 'z' && on) {
+      e.preventDefault(); const last = strokes.pop(); if (last) last.remove();
+    }
+  });
+})();
+</script>
+</body>
+</html>

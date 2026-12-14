@@ -1,0 +1,2478 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CoderFleet · 领航重做原型（手机）</title>
+<style>/* PROTOTYPE — 手机端原型：照着手机 App（mobile/lib/src/ui 的领航页和任务页）的版式和配色画的，不是 Flutter 本身。 */
+:root { --canvas:#F2F3F6; --surface:#fff; --fill:rgba(38,49,72,.055); --line:rgba(38,49,72,.09); --text:#151A24; --text2:#4A5263; --text3:#8A91A0;
+  --ink:#151A24; --inkText:#fff; --accent:#4A63E7; --green:#1F9D55; --red:#D64545; --amber:#C97A0A; --sheet:#fff; --bubble:#E4E8F3; }
+@media (prefers-color-scheme: dark) { :root { --canvas:#111318; --surface:#1B1E25; --fill:rgba(220,228,245,.07); --line:rgba(220,228,245,.12); --text:#E8EBF2; --text2:#B4BAC6; --text3:#7D8596;
+  --ink:#E8EBF2; --inkText:#111318; --accent:#8197FF; --green:#4CC38A; --red:#F07070; --amber:#E6A23C; --sheet:#1B1E25; --bubble:#2A3142; } }
+* { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html, body { height:100%; margin:0; }
+body { background:#e9ebf0; font:14px/1.5 -apple-system,"PingFang SC","Noto Sans CJK SC","Noto Sans SC",sans-serif; color:var(--text); }
+@media (prefers-color-scheme: dark) { body { background:#08090c; } }
+button { font:inherit; color:inherit; border:0; background:none; padding:0; cursor:pointer; text-align:left; }
+textarea, input, select { font:inherit; color:inherit; }
+.stage { height:calc(100% - 58px); display:flex; align-items:center; justify-content:center; padding:14px 16px; }
+.phone { position:relative; width:390px; height:100%; max-height:844px; background:var(--canvas); color:var(--text); border-radius:30px; overflow:hidden;
+  box-shadow:0 0 0 9px #1b1c20, 0 14px 34px rgba(0,0,0,.28); display:flex; flex-direction:column; }
+.status { height:34px; flex:none; display:flex; align-items:flex-end; justify-content:space-between; padding:0 26px 3px; font-size:13px; font-weight:600; }
+.home { height:22px; flex:none; display:flex; align-items:center; justify-content:center; }
+.home i { width:128px; height:4.5px; border-radius:3px; background:var(--text); opacity:.85; }
+/* 真手机上打开：不要外框，整屏就是 App。 */
+@media (max-width:560px) { .stage { padding:0; height:100%; } .status, .home { display:none; } .phone { width:100%; max-height:none; border-radius:0; box-shadow:none; padding-bottom:52px; } }
+
+.appbar { flex:none; min-height:50px; display:flex; align-items:center; gap:6px; padding:4px 8px 4px 4px; }
+.appbar .back { width:34px; height:40px; font-size:24px; color:var(--text2); text-align:center; flex:none; }
+.appbar b { flex:1; min-width:0; font-size:17px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding-left:8px; }
+.pill { flex:none; padding:5px 10px; border-radius:14px; font-size:12.5px; white-space:nowrap; color:var(--text3); }
+.pill.wait { color:var(--amber); background:color-mix(in srgb, var(--amber) 14%, transparent); font-weight:700; }
+.pill.spend { color:var(--green); background:color-mix(in srgb, var(--green) 12%, transparent); font-weight:600; }
+.more { width:36px; height:40px; text-align:center; font-size:20px; color:var(--text2); flex:none; }
+.tabs { flex:none; display:flex; gap:22px; padding:2px 18px 8px; border-bottom:1px solid var(--line); }
+.tabs button { font-size:14px; color:var(--text3); padding:4px 0; }
+.tabs button.on { color:var(--text); font-weight:600; box-shadow:0 2px 0 var(--accent); }
+.tabs em { font-style:normal; margin-left:4px; font-size:12px; color:var(--amber); font-weight:700; }
+
+.scroll { flex:1; min-height:0; overflow-y:auto; padding:10px 16px 16px; display:flex; flex-direction:column; gap:14px; }
+.time { font-size:11.5px; color:var(--text3); font-variant-numeric:tabular-nums; }
+.user { align-self:flex-end; max-width:84%; }
+.user .bubble { background:var(--bubble); border-radius:18px; padding:9px 13px; font-size:15px; line-height:1.5; }
+.user .time { display:block; text-align:right; margin-top:3px; }
+.steps { align-self:stretch; font-size:13px; color:var(--text2); }
+.steps summary { color:var(--text3); cursor:pointer; list-style:none; }
+.steps summary::-webkit-details-marker { display:none; }
+.steprow { display:flex; align-items:center; gap:8px; padding:3px 0; }
+.steprow i { width:14px; text-align:center; font-style:normal; color:var(--green); flex:none; }
+.steprow i.spin { width:10px; height:10px; margin:0 2px; border:1.4px solid var(--accent); border-right-color:transparent; border-radius:50%; animation:spin 1s linear infinite; }
+@keyframes spin { to { transform:rotate(360deg); } }
+.lead .from { font-size:12px; color:var(--text3); font-weight:600; margin-bottom:3px; display:flex; align-items:center; gap:8px; }
+.tag { padding:1px 8px; border-radius:999px; font-size:11px; color:var(--accent); background:color-mix(in srgb, var(--accent) 12%, transparent); }
+.md { font-size:15px; line-height:1.62; }
+.md p { margin:0 0 8px; } .md p:last-child { margin-bottom:0; }
+.md ul { margin:0 0 8px; padding-left:20px; } .md li { margin:3px 0; }
+.md a { color:var(--accent); font-weight:600; text-decoration:none; }
+.md table { border-collapse:collapse; font-size:13px; margin:0 0 8px; } .md td, .md th { border:1px solid var(--line); padding:4px 7px; text-align:left; }
+.md h1 { font-size:17px; margin:0 0 8px; } .md code { background:var(--fill); padding:1px 4px; border-radius:4px; font-size:.9em; }
+.ticket { margin-top:8px; background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:11px 13px; display:block; width:100%; }
+.ticket .top { display:flex; align-items:center; gap:8px; }
+.ticket .top b { flex:1; min-width:0; font-size:14.5px; font-weight:600; }
+.ticket small { display:block; color:var(--text3); font-size:12.5px; margin-top:2px; }
+.st { font-size:12.5px; font-weight:600; white-space:nowrap; }
+.st.wait { color:var(--amber); } .st.run { color:var(--accent); } .st.done { color:var(--green); } .st.suggested, .st.later { color:var(--text3); }
+.waitrow { display:flex; align-items:center; gap:8px; width:100%; padding:9px 12px; border-radius:14px; background:color-mix(in srgb, var(--amber) 10%, transparent); font-size:14px; }
+.waitrow span { flex:1; min-width:0; } .waitrow em { font-style:normal; color:var(--amber); font-weight:700; font-size:12.5px; white-space:nowrap; }
+.answered { font-size:13px; color:var(--text3); }
+.busy { font-size:13px; color:var(--text3); display:flex; align-items:center; gap:8px; }
+
+.composer { flex:none; margin:0 12px 6px; background:var(--surface); border:1px solid var(--line); border-radius:22px; display:flex; align-items:flex-end; gap:6px; padding:6px 6px 6px 14px; }
+.composer textarea { flex:1; border:0; outline:0; background:transparent; resize:none; font-size:15px; line-height:1.4; padding:6px 0; max-height:96px; }
+.composer button { width:34px; height:34px; border-radius:50%; background:var(--ink); color:var(--inkText); text-align:center; font-size:17px; flex:none; }
+.hint { flex:none; text-align:center; font-size:11.5px; color:var(--text3); padding:0 16px 4px; }
+
+.group { font-size:13px; font-weight:600; color:var(--text2); margin:4px 0 -6px; }
+.group.wait { color:var(--amber); } .group.run { color:var(--accent); }
+.trow { display:block; width:100%; background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:11px 13px; }
+.trow b { display:block; font-size:15px; font-weight:600; } .trow span { display:block; font-size:13px; color:var(--text2); margin-top:2px; } .trow small { display:block; font-size:12px; color:var(--text3); margin-top:3px; }
+.trow.suggested { border-style:dashed; }
+
+.detail h2 { font-size:21px; line-height:1.35; margin:2px 0 4px; }
+.detail .goal { font-size:12.5px; color:var(--text3); margin:0; }
+.detail h4 { font-size:14px; margin:6px 0 -6px; }
+.detail .summary { font-size:15px; line-height:1.65; margin:0; }
+.next { background:var(--fill); border-radius:14px; padding:12px 13px; font-size:14px; line-height:1.55; }
+.next small { display:block; font-weight:600; color:var(--text3); font-size:12px; margin-bottom:2px; }
+.next .acts { display:flex; gap:8px; margin-top:10px; }
+.btn { padding:8px 14px; border-radius:12px; font-size:14px; font-weight:600; background:var(--surface); border:1px solid var(--line); text-align:center; }
+.btn.primary { background:var(--ink); color:var(--inkText); border-color:var(--ink); }
+.meta { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; font-size:13px; color:var(--text2); }
+.meta .link { color:var(--accent); }
+.switch { width:40px; height:24px; border-radius:12px; background:var(--line); position:relative; flex:none; }
+.switch i { position:absolute; top:2px; left:2px; width:20px; height:20px; border-radius:50%; background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.25); transition:left .15s; }
+.switch.on { background:var(--green); } .switch.on i { left:18px; }
+.box { background:var(--surface); border:1px solid var(--line); border-radius:14px; overflow:hidden; }
+.step { display:flex; gap:10px; padding:11px 12px; align-items:flex-start; } .step + .step { border-top:1px solid var(--line); }
+.step .mark { width:18px; height:18px; border-radius:50%; border:1.5px solid var(--line); flex:none; margin-top:2px; display:grid; place-items:center; font-size:11px; color:#fff; }
+.step.done .mark { background:var(--green); border-color:var(--green); } .step.doing .mark { border-color:var(--accent); } .step.you { background:color-mix(in srgb, var(--amber) 9%, transparent); } .step.you .mark { background:var(--amber); border-color:var(--amber); }
+.step b { font-size:14px; font-weight:600; } .step.todo b { color:var(--text3); font-weight:500; }
+.step small { display:block; font-size:12px; color:var(--text3); } .step.you small { color:var(--amber); font-weight:600; }
+.step p { margin:3px 0 0; font-size:13px; color:var(--text2); line-height:1.5; }
+.upd { display:grid; grid-template-columns:40px 1fr; gap:8px; padding:9px 12px; font-size:13.5px; line-height:1.55; } .upd + .upd { border-top:1px solid var(--line); }
+.upd em { font-style:normal; font-size:11.5px; font-weight:600; color:var(--text3); margin-right:6px; } .upd em.ask, .upd em.you { color:var(--amber); } .upd em.patrol { color:var(--accent); } .upd em.report { color:var(--green); } .upd em.check { color:var(--accent); }
+.upd details { margin-top:2px; } .upd summary { font-size:12.5px; color:var(--text3); } .upd ul { margin:3px 0 0; padding-left:16px; font-size:12.5px; color:var(--text2); }
+.file { display:flex; align-items:center; gap:10px; width:100%; padding:11px 12px; font-size:14px; } .file + .file { border-top:1px solid var(--line); } .file span { flex:1; min-width:0; } .file small { display:block; font-size:12px; color:var(--text3); }
+.muted { font-size:13px; color:var(--text3); margin:0; }
+.talk { display:flex; flex-direction:column; gap:8px; } .talk div { font-size:14px; line-height:1.55; max-width:88%; } .talk .you { align-self:flex-end; background:var(--bubble); border-radius:14px; padding:7px 11px; } .talk small { display:block; font-size:11.5px; color:var(--text3); }
+
+.shade { position:absolute; inset:0; background:rgba(0,0,0,.36); display:flex; flex-direction:column; justify-content:flex-end; z-index:5; }
+.sheet { background:var(--sheet); border-radius:22px 22px 0 0; max-height:86%; overflow-y:auto; padding:8px 16px 22px; display:flex; flex-direction:column; gap:12px; }
+.sheet .grab { width:38px; height:4.5px; border-radius:3px; background:var(--line); align-self:center; margin:2px 0 4px; flex:none; }
+.sheet h3 { margin:0; font-size:17px; } .sheet .why { font-size:13.5px; color:var(--text2); line-height:1.6; margin:0; } .sheet .why b { color:var(--text); }
+.opt { display:block; width:100%; padding:11px 13px; border-radius:14px; border:1px solid var(--line); background:var(--surface); } .opt.on { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 10%, transparent); }
+.opt b { font-size:14.5px; font-weight:600; } .opt small { display:block; font-size:12.5px; color:var(--text3); margin-top:1px; } .opt em { font-style:normal; font-size:11.5px; color:var(--accent); margin-left:8px; }
+.sheet .acts { display:flex; gap:8px; } .sheet .acts .btn { flex:1; }
+.sheet .text { width:100%; border:1px solid var(--line); border-radius:12px; background:var(--surface); padding:10px; font-size:14px; line-height:1.6; resize:vertical; }
+.menu button { display:flex; width:100%; align-items:center; gap:10px; padding:13px 2px; font-size:15px; border-bottom:1px solid var(--line); } .menu button span { flex:1; } .menu button small { color:var(--text3); font-size:12.5px; }
+.field { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--line); font-size:14.5px; } .field span { flex:1; } .field small { display:block; color:var(--text3); font-size:12px; } .field select, .field input { border:1px solid var(--line); border-radius:9px; background:var(--surface); padding:5px 7px; max-width:120px; }
+.lock { font-size:13.5px; color:var(--text2); padding:3px 0; }
+.propose { background:color-mix(in srgb, var(--amber) 9%, transparent); border:1px solid color-mix(in srgb, var(--amber) 40%, transparent); border-radius:14px; padding:10px 12px; font-size:14px; }
+.propose small { display:block; color:var(--text3); font-size:12px; margin:2px 0 8px; }
+.ticket .bar { display:flex; gap:3px; margin:9px 0 6px; } .ticket .bar i { flex:1; height:4px; border-radius:2px; background:var(--line); }
+.ticket .bar i.done { background:var(--green); } .ticket .bar i.doing { background:var(--accent); } .ticket .bar i.you { background:var(--amber); }
+.ticket small em { font-style:normal; font-weight:600; color:var(--accent); } .ticket small em.you { color:var(--amber); }
+.sheet details { border:1px solid var(--line); border-radius:12px; padding:10px 12px; } .sheet details .text { margin:8px 0; } .sheet summary { font-size:14px; }
+.scroll > * { flex:none; }
+.meta .merge { display:inline-flex; align-items:center; gap:8px; white-space:nowrap; }
+@media (max-width:560px) { .shade { bottom:52px; } }
+.stats { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:6px; }
+.stat { background:var(--surface); border:1px solid var(--line); border-radius:13px; padding:9px 10px; min-width:0; text-align:left; }
+.stat small { display:block; font-size:11px; color:var(--text3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.stat b { font-size:18px; font-weight:700; letter-spacing:-.02em; } .stat b i { font-style:normal; font-size:11px; font-weight:500; color:var(--text3); }
+.meta { justify-content:flex-end; }
+.step.fail { background:color-mix(in srgb, var(--amber) 9%, transparent); } .step.fail .mark { background:var(--amber); border-color:var(--amber); } .step.fail small { color:var(--amber); font-weight:600; }
+.ticket .bar i.fail { background:var(--amber); }
+
+/* ── 柔卡（和桌面的 looks.css 同一套颜色）── */
+:root[data-look=soft] { --canvas:#ececf1; --surface:#fff; --fill:rgba(22,23,36,.05); --line:rgba(22,23,36,.09); --text:#16171d; --text2:#55586a; --text3:#9295a6; --ink:#16171d; --inkText:#fff; --accent:#3347f5; --green:#1e9a57; --amber:#ee5d1c; --sheet:#fff; --bubble:#fff; }
+:root[data-look=soft] body { background:#dcdce3; }
+:root[data-look=soft] .ticket, :root[data-look=soft] .trow, :root[data-look=soft] .box, :root[data-look=soft] .stat, :root[data-look=soft] .composer { border:0; }
+:root[data-look=soft] .ticket, :root[data-look=soft] .trow, :root[data-look=soft] .box { border-radius:20px; }
+:root[data-look=soft] .stat { border-radius:16px; }
+:root[data-look=soft] .next { background:var(--surface); border-radius:20px; }
+:root[data-look=soft] .trow.suggested { background:none; box-shadow:inset 0 0 0 1px var(--line); }
+:root[data-look=soft] .btn { border-radius:999px; } :root[data-look=soft] .opt { border-radius:18px; }
+:root[data-look=soft] .tabs button.on { box-shadow:0 2px 0 var(--ink); }
+:root[data-look=soft] .switch.on { background:var(--accent); }
+:root[data-look=soft] .step.done .mark { background:var(--ink); border-color:var(--ink); }
+:root[data-look=soft] .ticket .bar i.done { background:var(--accent); } :root[data-look=soft] .ticket .bar i.doing { background:color-mix(in srgb, var(--accent) 38%, transparent); }
+:root[data-look=soft] .pill.spend, :root[data-look=soft] .tag { background:var(--fill); color:var(--text2); }
+:root[data-look=soft] .detail h2 { font-size:25px; font-weight:740; letter-spacing:-.03em; }
+:root[data-look=soft] .detail h4 { font-size:12.5px; color:var(--text3); font-weight:600; }
+:root[data-look=soft] .sheet { border-radius:26px 26px 0 0; }
+
+:root[data-look=soft] .st { display:inline-flex; align-items:center; gap:6px; padding:2px 10px 2px 8px; border-radius:999px; background:color-mix(in srgb, currentColor 10%, transparent); font-size:12px; }
+:root[data-look=soft] .st::before { content:''; width:6px; height:6px; border-radius:50%; background:currentColor; }
+:root[data-look=soft] .next.wait { background:color-mix(in srgb, var(--amber) 10%, var(--surface)); } :root[data-look=soft] .next.wait small { color:var(--amber); }
+:root[data-look=soft] .waitrow { border-radius:16px; padding:12px 14px; }
+:root[data-look=soft] .btn:not(.primary) { background:var(--fill); border-color:transparent; } :root[data-look=soft] .next .btn:not(.primary), :root[data-look=soft] .propose .btn:not(.primary) { background:var(--canvas); }
+:root[data-look=soft] .composer { border-radius:24px; box-shadow:0 6px 20px rgba(22,23,36,.08); }
+:root[data-look=soft] .upd + .upd, :root[data-look=soft] .step + .step, :root[data-look=soft] .file + .file { border-top-color:var(--canvas); }
+.seg { display:inline-flex; flex:none !important; background:var(--fill); border-radius:999px; padding:3px; gap:2px; }
+.seg button { border-radius:999px; padding:5px 11px; font-size:13px; color:var(--text2); } .seg button.on { background:var(--surface); color:var(--text); font-weight:600; box-shadow:0 1px 2px rgba(20,28,45,.12); }
+.step.doing .mark { border-color:var(--accent); border-right-color:transparent; animation:spin 1s linear infinite; }
+.process > summary { list-style:none; display:flex; align-items:center; gap:10px; padding:12px 14px; border-radius:16px; background:var(--surface); border:1px solid var(--line); font-size:14px; color:var(--text3); }
+.process > summary::-webkit-details-marker { display:none; }
+.process > summary b { color:var(--text); font-weight:600; } .process > summary span { flex:1; min-width:0; font-size:12.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.process[open] > summary { margin-bottom:14px; }
+.process h4 { margin:14px 0 8px !important; } .process .muted { margin:-4px 0 8px; font-size:12px; }
+:root[data-look=soft] .process > summary { border:0; border-radius:18px; }
+
+.proto-switch { position:fixed; left:50%; bottom:14px; transform:translateX(-50%); z-index:99999; display:flex; align-items:center; gap:12px; padding:7px 10px 7px 8px; border-radius:999px;
+  background:#1c1c1e; color:#f2f2f2; font:13px/1 system-ui,-apple-system,"PingFang SC",sans-serif; box-shadow:0 8px 28px rgba(0,0,0,.28); max-width:calc(100vw - 20px); }
+.proto-switch .tabs { display:flex; background:#3a3a3c; border-radius:999px; padding:2px; flex:none; }
+.proto-switch .tabs a { padding:6px 13px; border-radius:999px; cursor:pointer; color:#d0d0d0; white-space:nowrap; }
+.proto-switch .tabs a.on { background:#f2f2f2; color:#111; font-weight:600; }
+.proto-switch button { all:unset; cursor:pointer; padding:6px 12px; border-radius:999px; background:#3a3a3c; white-space:nowrap; }
+.proto-switch .sum { color:#b8b8b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding-right:6px; }
+/* 桌面：放在侧栏左下角，不挡输入框。提示语收进 title。 */
+body:not(.proto-phone) .proto-switch { left:10px; bottom:66px; transform:none; gap:6px; padding:5px; flex-wrap:wrap; width:205px; border-radius:18px; }
+.proto-switch .demo { background:#4a63e7; color:#fff; text-align:center; }
+.proto-switch .demo[disabled] { background:#3a3a3c; color:#8a8a8a; cursor:default; }
+body:not(.proto-phone) .proto-switch .demo { flex:1 1 100%; box-sizing:border-box; }
+.proto-switch .looks { display:flex; background:#3a3a3c; border-radius:999px; padding:2px; flex:1 1 100%; }
+.proto-switch .looks a { flex:1; text-align:center; padding:6px 8px; border-radius:999px; cursor:pointer; color:#d0d0d0; white-space:nowrap; }
+.proto-switch .looks a.on { background:#f2f2f2; color:#111; font-weight:600; }
+body.proto-phone .proto-switch .looks { flex:none; }
+body:not(.proto-phone) .proto-switch .sum { display:none; }
+@media (max-width: 760px) { .proto-switch .sum { display:none; } }
+body.proto-phone .proto-switch { bottom:10px; }
+</style></head>
+<body><script>window.PROTO_PHONE = true;
+;
+window.PROTO_VARIANT = new URLSearchParams(location.search).get("variant") === "never" ? "now" : "new";
+{ const look = new URLSearchParams(location.search).get("look") || "soft"; if (window.PROTO_VARIANT === "new" && look !== "plain") document.documentElement.dataset.look = look; }
+window.PROTO_FIXTURES = {
+ "GET accounts": [
+  {
+   "name": "claude-work",
+   "type": "claude",
+   "typeLabel": "Claude Code",
+   "auth": "login",
+   "proxy": "relay",
+   "runtime": "container",
+   "projects": [
+    "coderfleet"
+   ],
+   "envKeys": [],
+   "hasLogin": true,
+   "usage": {
+    "fiveHour": {
+     "used": 82,
+     "resetsAt": "2026-12-14T10:50:56.546Z"
+    },
+    "sevenDay": {
+     "used": 37,
+     "resetsAt": "2026-12-18T02:26:56.546Z"
+    },
+    "plan": "max",
+    "fetchedAt": "2026-12-14T08:26:56.585Z",
+    "error": ""
+   }
+  },
+  {
+   "name": "codex-team",
+   "type": "codex",
+   "typeLabel": "Codex CLI",
+   "auth": "login",
+   "proxy": "relay",
+   "runtime": "container",
+   "projects": [
+    "coderfleet",
+    "reminis-app"
+   ],
+   "envKeys": [],
+   "hasLogin": true,
+   "usage": {
+    "fiveHour": {
+     "used": 12,
+     "resetsAt": "2026-12-14T10:56:57.000Z"
+    },
+    "sevenDay": {
+     "used": 64,
+     "resetsAt": "2026-12-17T19:46:57.000Z"
+    },
+    "plan": "pro",
+    "fetchedAt": "2026-12-14T08:26:56.652Z",
+    "error": ""
+   }
+  },
+  {
+   "name": "google-agy",
+   "type": "antigravity",
+   "typeLabel": "Antigravity CLI",
+   "auth": "login",
+   "proxy": "relay",
+   "runtime": "container",
+   "projects": [
+    "agy-lab"
+   ],
+   "envKeys": [],
+   "hasLogin": false,
+   "usage": {}
+  },
+  {
+   "name": "claude-api",
+   "type": "claude",
+   "typeLabel": "Claude Code",
+   "auth": "env",
+   "proxy": "relay",
+   "runtime": "container",
+   "projects": [],
+   "envKeys": [
+    "ANTHROPIC_API_KEY"
+   ],
+   "hasLogin": true,
+   "usage": null
+  }
+ ],
+ "GET conversations": [
+  {
+   "id": "4f2ad53e4b88",
+   "projectId": "coderfleet",
+   "name": "跑一遍检查",
+   "createdAt": "2026-12-14T08:27:00.016Z",
+   "type": "claude",
+   "turn": "",
+   "says": "",
+   "account": "claude-work",
+   "forkedFrom": null,
+   "updatedAt": "2026-12-14T08:27:01.015Z",
+   "status": "done",
+   "turns": 1,
+   "attention": false,
+   "job": "",
+   "schedule": "",
+   "lead": true,
+   "taskTitle": "跑一遍检查",
+   "taskId": "4ca655a9-2368-4f23",
+   "dispatched": false
+  },
+  {
+   "id": "ed4f8ff1efbf",
+   "projectId": "coderfleet",
+   "name": "请运行检查并修复",
+   "createdAt": "2026-12-14T08:26:59.820Z",
+   "type": "claude",
+   "turn": "ai",
+   "says": "在做",
+   "account": "claude-work",
+   "forkedFrom": null,
+   "updatedAt": "2026-12-14T08:26:59.838Z",
+   "status": "running",
+   "turns": 1,
+   "attention": false,
+   "job": "",
+   "schedule": "",
+   "lead": false
+  },
+  {
+   "id": "7cf600830188",
+   "projectId": "coderfleet",
+   "name": "看看昨天的提交有没有问题，有就列出来",
+   "createdAt": "2026-12-14T08:26:59.534Z",
+   "type": "claude",
+   "turn": "",
+   "says": "",
+   "account": "claude-work",
+   "forkedFrom": null,
+   "updatedAt": "2026-12-14T08:26:59.742Z",
+   "status": "done",
+   "turns": 1,
+   "attention": false,
+   "job": "",
+   "schedule": "每天 09:00",
+   "lead": false
+  },
+  {
+   "id": "56ed8488b53a",
+   "projectId": "coderfleet",
+   "name": "看看昨天的提交有没有问题，有就列出来",
+   "createdAt": "2026-12-14T08:26:59.262Z",
+   "type": "claude",
+   "turn": "",
+   "says": "",
+   "account": "claude-work",
+   "forkedFrom": null,
+   "updatedAt": "2026-12-14T08:26:59.485Z",
+   "status": "done",
+   "turns": 1,
+   "attention": false,
+   "job": "",
+   "schedule": "每天 09:00",
+   "lead": false
+  },
+  {
+   "id": "22b59ec8cbd3",
+   "projectId": "reminis-app",
+   "name": "端口改成读环境变量 PORT，默认 8765",
+   "createdAt": "2026-12-14T08:26:58.491Z",
+   "type": "codex",
+   "turn": "you",
+   "says": "复审通过，等你收下",
+   "account": "codex-team",
+   "forkedFrom": null,
+   "updatedAt": "2026-12-14T08:26:59.231Z",
+   "status": "done",
+   "turns": 2,
+   "attention": false,
+   "job": "review",
+   "schedule": "",
+   "lead": false
+  },
+  {
+   "id": "41d9cfce17ee",
+   "projectId": "coderfleet",
+   "name": "给启动流程补上集成测试",
+   "createdAt": "2026-12-14T08:26:57.740Z",
+   "type": "claude",
+   "turn": "you",
+   "says": "复审要改，等你定",
+   "account": "claude-work",
+   "forkedFrom": null,
+   "updatedAt": "2026-12-14T08:26:58.474Z",
+   "status": "done",
+   "turns": 2,
+   "attention": false,
+   "job": "review",
+   "schedule": "",
+   "lead": false
+  },
+  {
+   "id": "705300f4654e",
+   "projectId": "coderfleet",
+   "name": "请帮我梳理一下服务启动流程",
+   "createdAt": "2026-12-14T08:26:57.228Z",
+   "type": "codex",
+   "turn": "",
+   "says": "",
+   "account": "codex-team",
+   "forkedFrom": null,
+   "updatedAt": "2026-12-14T08:26:57.717Z",
+   "status": "done",
+   "turns": 2,
+   "attention": false,
+   "job": "",
+   "schedule": "",
+   "lead": false
+  },
+  {
+   "id": "28ba10c94cef",
+   "projectId": "coderfleet",
+   "name": "hello",
+   "createdAt": "2026-12-14T08:26:57.005Z",
+   "type": "codex",
+   "turn": "",
+   "says": "",
+   "account": "codex-team",
+   "forkedFrom": null,
+   "updatedAt": "2026-12-14T08:26:57.212Z",
+   "status": "done",
+   "turns": 1,
+   "attention": false,
+   "job": "",
+   "schedule": "",
+   "lead": false
+  },
+  {
+   "id": "91d668c4c53c",
+   "projectId": "reminis-app",
+   "name": "修一下登录页的样式",
+   "createdAt": "2026-12-14T08:26:56.693Z",
+   "type": "codex",
+   "turn": "",
+   "says": "",
+   "account": "codex-team",
+   "forkedFrom": null,
+   "updatedAt": "2026-12-14T08:26:56.956Z",
+   "status": "done",
+   "turns": 1,
+   "attention": false,
+   "job": "",
+   "schedule": "",
+   "lead": false
+  }
+ ],
+ "GET projects": [
+  {
+   "id": "coderfleet",
+   "name": "coderfleet",
+   "account": "claude-work",
+   "type": "claude",
+   "typeLabel": "Claude Code",
+   "path": "/tmp/coderfleet-node-test-rNj6us/project",
+   "active": true,
+   "runtime": "container",
+   "container": "claude-coderfleet",
+   "state": "running",
+   "mounts": [],
+   "helper": "off",
+   "image": "",
+   "chat": true,
+   "accounts": [
+    {
+     "name": "claude-work",
+     "type": "claude",
+     "typeLabel": "Claude Code",
+     "chat": true,
+     "signedIn": true,
+     "used": 82
+    },
+    {
+     "name": "codex-team",
+     "type": "codex",
+     "typeLabel": "Codex CLI",
+     "chat": true,
+     "signedIn": true,
+     "used": 64
+    }
+   ],
+   "defaultAccount": "claude-work"
+  },
+  {
+   "id": "reminis-app",
+   "name": "reminis-app",
+   "account": "codex-team",
+   "type": "codex",
+   "typeLabel": "Codex CLI",
+   "path": "/tmp/coderfleet-node-test-rNj6us/project",
+   "active": true,
+   "runtime": "container",
+   "container": "codex-reminis-app",
+   "state": "running",
+   "mounts": [],
+   "helper": "off",
+   "image": "",
+   "chat": true,
+   "accounts": [
+    {
+     "name": "codex-team",
+     "type": "codex",
+     "typeLabel": "Codex CLI",
+     "chat": true,
+     "signedIn": true,
+     "used": 64
+    }
+   ],
+   "defaultAccount": "codex-team"
+  },
+  {
+   "id": "agy-lab",
+   "name": "agy-lab",
+   "account": "google-agy",
+   "type": "antigravity",
+   "typeLabel": "Antigravity CLI",
+   "path": "/tmp/coderfleet-node-test-rNj6us/project",
+   "active": true,
+   "runtime": "container",
+   "container": "antigravity-agy-lab",
+   "state": "missing",
+   "mounts": [],
+   "helper": "off",
+   "image": "",
+   "chat": true,
+   "accounts": [
+    {
+     "name": "google-agy",
+     "type": "antigravity",
+     "typeLabel": "Antigravity CLI",
+     "chat": true,
+     "signedIn": false,
+     "used": null
+    }
+   ],
+   "defaultAccount": "google-agy"
+  }
+ ],
+ "GET overview": {
+  "workspace": "/tmp/coderfleet-node-test-rNj6us/workspace",
+  "initialized": true,
+  "docker": "27.0.0",
+  "image": {
+   "name": "coderfleet:latest",
+   "exists": true,
+   "dockerfile": true
+  },
+  "backend": {
+   "build": "0.6.0",
+   "buildId": "0.6.0+941134727ef9",
+   "pid": 1143326,
+   "host": "127.0.0.1",
+   "port": 45177
+  },
+  "python": null,
+  "accountTypes": [
+   {
+    "id": "claude",
+    "label": "Claude Code",
+    "envAuth": true,
+    "envHint": "在环境变量里配置 ANTHROPIC_API_KEY 等，例如 ANTHROPIC_API_KEY=sk-ant-...",
+    "chat": true,
+    "machineHelper": true
+   },
+   {
+    "id": "codex",
+    "label": "Codex CLI",
+    "envAuth": false,
+    "envHint": "",
+    "chat": true,
+    "machineHelper": true
+   },
+   {
+    "id": "antigravity",
+    "label": "Antigravity CLI",
+    "envAuth": true,
+    "envHint": "在环境变量里配置 GEMINI_API_KEY，或使用 Google 账号登录。",
+    "chat": true,
+    "machineHelper": true
+   },
+   {
+    "id": "opencode",
+    "label": "OpenCode",
+    "envAuth": true,
+    "envHint": "在环境变量里配置 API Key。",
+    "chat": true,
+    "machineHelper": false
+   },
+   {
+    "id": "hermes",
+    "label": "Hermes Agent",
+    "envAuth": true,
+    "envHint": "在环境变量里配置 ANTHROPIC_API_KEY 或 OPENAI_API_KEY。",
+    "chat": true,
+    "machineHelper": false
+   },
+   {
+    "id": "grok",
+    "label": "Grok Build",
+    "envAuth": true,
+    "envHint": "在环境变量里配置 XAI_API_KEY。",
+    "chat": true,
+    "machineHelper": true
+   },
+   {
+    "id": "kimi",
+    "label": "Kimi Code",
+    "envAuth": true,
+    "envHint": "在环境变量里配置 KIMI_MODEL_NAME、KIMI_MODEL_API_KEY。",
+    "chat": true,
+    "machineHelper": false
+   },
+   {
+    "id": "pi",
+    "label": "Pi Agent",
+    "envAuth": true,
+    "envHint": "在环境变量里配置 provider API Key；订阅登录在 pi 会话里执行 /login。",
+    "chat": true,
+    "machineHelper": false
+   }
+  ],
+  "operations": [
+   {
+    "id": "d417a35f-4ac1-4b9a-a592-3d76802b2a0f",
+    "kind": "start",
+    "target": "reminis-app",
+    "startedAt": "2026-12-14T08:26:56.483Z",
+    "status": "succeeded",
+    "finishedAt": "2026-12-14T08:26:56.524Z",
+    "lastLine": "up codex-project-reminis-app"
+   },
+   {
+    "id": "2de70075-f900-4a0c-9e5d-6b8fce10747e",
+    "kind": "start",
+    "target": "coderfleet",
+    "startedAt": "2026-12-14T08:26:56.476Z",
+    "status": "succeeded",
+    "finishedAt": "2026-12-14T08:26:56.518Z",
+    "lastLine": "up claude-project-coderfleet"
+   }
+  ],
+  "timeZone": {
+   "zone": "Asia/Shanghai",
+   "system": "Asia/Shanghai",
+   "chosen": ""
+  }
+ },
+ "GET operations": [
+  {
+   "id": "d417a35f-4ac1-4b9a-a592-3d76802b2a0f",
+   "kind": "start",
+   "target": "reminis-app",
+   "startedAt": "2026-12-14T08:26:56.483Z",
+   "status": "succeeded",
+   "finishedAt": "2026-12-14T08:26:56.524Z",
+   "lastLine": "up codex-project-reminis-app"
+  },
+  {
+   "id": "2de70075-f900-4a0c-9e5d-6b8fce10747e",
+   "kind": "start",
+   "target": "coderfleet",
+   "startedAt": "2026-12-14T08:26:56.476Z",
+   "status": "succeeded",
+   "finishedAt": "2026-12-14T08:26:56.518Z",
+   "lastLine": "up claude-project-coderfleet"
+  }
+ ],
+ "GET lead/changes": {
+  "etag": "d59712a55c96893a",
+  "board": {
+   "channels": [
+    {
+     "id": "project:coderfleet",
+     "name": "coderfleet",
+     "purpose": "",
+     "projects": [
+      "coderfleet"
+     ],
+     "defaultProject": "coderfleet",
+     "automatic": true,
+     "note": "",
+     "pinned": false
+    },
+    {
+     "id": "project:reminis-app",
+     "name": "reminis-app",
+     "purpose": "",
+     "projects": [
+      "reminis-app"
+     ],
+     "defaultProject": "reminis-app",
+     "automatic": true,
+     "note": "",
+     "pinned": false
+    },
+    {
+     "id": "project:agy-lab",
+     "name": "agy-lab",
+     "purpose": "",
+     "projects": [
+      "agy-lab"
+     ],
+     "defaultProject": "agy-lab",
+     "automatic": true,
+     "note": "",
+     "pinned": false
+    }
+   ],
+   "projectShortcuts": [
+    "project:coderfleet"
+   ],
+   "tasks": [
+    {
+     "id": "4ca655a9-2368-4f23",
+     "title": "跑一遍检查",
+     "goal": "跑一遍检查",
+     "channel": "project:coderfleet",
+     "project": "coderfleet",
+     "state": "active",
+     "conversations": [
+      "4f2ad53e4b88"
+     ],
+     "history": [
+      {
+       "at": "2026-12-14T08:27:00.018Z",
+       "text": "委托领航跟进 · 跑一遍检查"
+      }
+     ],
+     "pinned": false,
+     "updated": "2026-12-14T08:27:01.015Z",
+     "delegated": [
+      "4f2ad53e4b88"
+     ],
+     "workers": [
+      {
+       "id": "4f2ad53e4b88",
+       "branchPending": false,
+       "delegated": true,
+       "turn": "322bdd61bdf0",
+       "previous": false,
+       "canHandoff": true,
+       "name": "跑一遍检查",
+       "project": "coderfleet",
+       "account": "claude-work",
+       "state": "review",
+       "at": "2026-12-14T08:27:01.015Z",
+       "result": "ran",
+       "files": [],
+       "fileTurns": {},
+       "failure": "",
+       "running": false
+      }
+     ],
+     "arranging": false,
+     "status": "wait",
+     "summary": "执行已结束，请核对结果",
+     "canVerify": true,
+     "version": "4f2ad53e4b88:322bdd61bdf0",
+     "ready": false,
+     "autoUsed": 0,
+     "autoLimit": 3
+    }
+   ],
+   "brief": [
+    "4ca655a9-2368-4f23"
+   ],
+   "accounts": {
+    "coderfleet": [
+     "claude-work",
+     "codex-team"
+    ],
+    "reminis-app": [
+     "codex-team"
+    ],
+    "agy-lab": [
+     "google-agy"
+    ]
+   }
+  },
+  "configured": true,
+  "model": "demo-model",
+  "problem": "",
+  "names": [
+   "demo"
+  ],
+  "chosen": "",
+  "enabled": true,
+  "rules": [
+   {
+    "id": "r1",
+    "text": "读文件、改文件、跑测试：直接批"
+   },
+   {
+    "id": "r2",
+    "text": "合并：只有明确授权的任务，独立复审通过、改动不大（最多 10 个文件、400 行、不删文件）的，你来定"
+   },
+   {
+    "id": "fixed",
+    "text": "删掉整个项目或项目外的目录、强推或直接推主分支、推 tag、发布、部署、动密钥、花钱的事，以及要在我这台机器上跑的命令：一定问我；清理构建产物、推自己的工作分支这类日常操作不用问",
+    "fixed": true
+   }
+  ],
+  "memories": [],
+  "grantTypes": {
+   "answer": "回答它的问题",
+   "continue": "让它接着做",
+   "skip": "先不做",
+   "dispatch": "按打法往下派"
+  },
+  "grantCells": [
+   {
+    "project": "",
+    "cells": [
+     {
+      "type": "answer",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "continue",
+      "level": "L2",
+      "grant": "g-continue",
+      "from": "own",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "skip",
+      "level": "L2",
+      "grant": "g-skip",
+      "from": "own",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "dispatch",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     }
+    ]
+   },
+   {
+    "project": "coderfleet",
+    "cells": [
+     {
+      "type": "answer",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "continue",
+      "level": "L2",
+      "grant": "g-continue",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "skip",
+      "level": "L2",
+      "grant": "g-skip",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "dispatch",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     }
+    ]
+   },
+   {
+    "project": "reminis-app",
+    "cells": [
+     {
+      "type": "answer",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "continue",
+      "level": "L2",
+      "grant": "g-continue",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "skip",
+      "level": "L2",
+      "grant": "g-skip",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "dispatch",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     }
+    ]
+   },
+   {
+    "project": "agy-lab",
+    "cells": [
+     {
+      "type": "answer",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "continue",
+      "level": "L2",
+      "grant": "g-continue",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "skip",
+      "level": "L2",
+      "grant": "g-skip",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "dispatch",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     }
+    ]
+   }
+  ],
+  "playbooks": [],
+  "tools": [],
+  "toolTiers": {
+   "off": "关",
+   "read": "可查",
+   "ask": "每次问"
+  },
+  "remembering": [],
+  "manual": [],
+  "mergeLimits": {
+   "files": 10,
+   "lines": 400
+  },
+  "limits": [],
+  "waiting": 2,
+  "waitingList": [
+   {
+    "id": "22b59ec8cbd3",
+    "name": "端口改成读环境变量 PORT，默认 8765",
+    "projectId": "reminis-app",
+    "says": "复审通过，等你收下"
+   },
+   {
+    "id": "41d9cfce17ee",
+    "name": "给启动流程补上集成测试",
+    "projectId": "coderfleet",
+    "says": "复审要改，等你定"
+   }
+  ],
+  "items": [
+   {
+    "id": "74a49ae52744",
+    "at": "2026-12-14T08:27:01.016Z",
+    "type": "did",
+    "conversationId": "4f2ad53e4b88",
+    "conversation": "跑一遍检查",
+    "projectId": "coderfleet",
+    "action": "approve",
+    "turnId": "322bdd61bdf0",
+    "toolId": "tool-1",
+    "asked": "Bash：ls",
+    "said": "批准",
+    "ruleId": "r1",
+    "reason": "规矩 r1：只读目录列表",
+    "evidence": [],
+    "undo": "",
+    "intent": "p:322bdd61bdf0:tool-1#approve#1",
+    "basis": [
+     {
+      "kind": "rule",
+      "ref": "r1",
+      "text": "读文件、改文件、跑测试：直接批"
+     }
+    ],
+    "run": "26bf92b54f90",
+    "undone": false
+   },
+   {
+    "id": "ebde05ce8369",
+    "at": "2026-12-14T08:27:01.020Z",
+    "type": "user",
+    "text": "现在都在忙什么"
+   },
+   {
+    "id": "cf79c1a7e986",
+    "at": "2026-12-14T08:27:02.781Z",
+    "type": "lead",
+    "text": "1 个在跑，2 件等你，其余停着。\n\n- [请运行检查并修复](conv:ed4f8ff1efbf) 在跑，刚才要跑检查，我批了\n- [给启动流程补上集成测试](conv:41d9cfce17ee) 复审认为要改，要你定合不合，在上面\n- [端口改成读环境变量 PORT](conv:22b59ec8cbd3) 做完了，等你点头合并",
+    "requestId": "ebde05ce8369",
+    "run": "4104cad7e81e"
+   },
+   {
+    "id": "5cec4efeee45",
+    "at": "2026-12-14T08:27:02.797Z",
+    "type": "seen",
+    "conversationId": "4f2ad53e4b88",
+    "conversation": "跑一遍检查",
+    "projectId": "coderfleet",
+    "turnId": "322bdd61bdf0",
+    "run": "9e35f67ce649"
+   }
+  ],
+  "earlier": 0,
+  "watching": [],
+  "rest": 1,
+  "working": null,
+  "chatTurn": null,
+  "draft": "",
+  "step": "",
+  "draftInProgress": false,
+  "progressVersion": 0,
+  "liveRun": null,
+  "run": null
+ },
+ "GET system-llm": {
+  "configured": true,
+  "provider": "anthropic",
+  "model": "demo-model",
+  "problem": ""
+ },
+ "GET conversations/4f2ad53e4b88/changes": {
+  "etag": "4a094d31a40a7e46",
+  "full": true,
+  "order": [
+   "322bdd61bdf0"
+  ],
+  "followUps": [],
+  "turns": [
+   {
+    "id": "322bdd61bdf0",
+    "origin": "node",
+    "conversationId": "4f2ad53e4b88",
+    "projectId": "coderfleet",
+    "account": "claude-work",
+    "type": "claude",
+    "prompt": "tool",
+    "requestedModel": "",
+    "images": [],
+    "auto": false,
+    "createdAt": "2026-12-14T08:27:00.038Z",
+    "status": "done",
+    "answer": "ran",
+    "tools": [
+     {
+      "id": "tool-1",
+      "title": "Bash",
+      "status": "completed",
+      "detail": "ls",
+      "hasDetail": true
+     }
+    ],
+    "blocks": [
+     {
+      "kind": "tool",
+      "id": "tool-1"
+     },
+     {
+      "kind": "text",
+      "text": "ran"
+     }
+    ],
+    "sessionId": "claude-session-1",
+    "finishedAt": "2026-12-14T08:27:01.015Z",
+    "controlReady": true,
+    "capabilities": [
+     "approval",
+     "answer",
+     "interrupt",
+     "message"
+    ],
+    "lead": {
+     "tools": [
+      "tool-1"
+     ]
+    }
+   }
+  ]
+ },
+ "GET updates": {
+  "current": "0.6.0",
+  "latest": "",
+  "available": false,
+  "page": "",
+  "assets": [],
+  "checkedAt": "",
+  "failed": false,
+  "enabled": true
+ },
+ "GET conversations/4f2ad53e4b88/job": {
+  "job": null,
+  "earlier": []
+ },
+ "GET projects/coderfleet/job-support?account=claude-work": {
+  "supported": true,
+  "reason": ""
+ },
+ "GET projects/coderfleet/models?account=claude-work": [
+  {
+   "id": "",
+   "label": "默认（Opus 5.5）",
+   "title": "Opus 5.5 · Best for everyday, complex tasks",
+   "efforts": [
+    {
+     "id": "low",
+     "label": "低"
+    },
+    {
+     "id": "medium",
+     "label": "中"
+    },
+    {
+     "id": "high",
+     "label": "高"
+    },
+    {
+     "id": "xhigh",
+     "label": "更高"
+    },
+    {
+     "id": "max",
+     "label": "最高"
+    }
+   ]
+  },
+  {
+   "id": "opus",
+   "label": "Opus 5.5",
+   "title": "For complex work",
+   "efforts": [
+    {
+     "id": "low",
+     "label": "低"
+    },
+    {
+     "id": "medium",
+     "label": "中"
+    },
+    {
+     "id": "high",
+     "label": "高"
+    },
+    {
+     "id": "xhigh",
+     "label": "更高"
+    },
+    {
+     "id": "max",
+     "label": "最高"
+    }
+   ]
+  },
+  {
+   "id": "claude-fable-5-2",
+   "label": "Fable 5.2",
+   "title": "For your toughest challenges",
+   "efforts": [
+    {
+     "id": "low",
+     "label": "低"
+    },
+    {
+     "id": "high",
+     "label": "高"
+    }
+   ]
+  },
+  {
+   "id": "haiku",
+   "label": "Haiku 5.5",
+   "title": "Fastest for quick answers"
+  }
+ ],
+ "GET lead": {
+  "board": {
+   "channels": [
+    {
+     "id": "project:coderfleet",
+     "name": "coderfleet",
+     "purpose": "",
+     "projects": [
+      "coderfleet"
+     ],
+     "defaultProject": "coderfleet",
+     "automatic": true,
+     "note": "",
+     "pinned": false
+    },
+    {
+     "id": "project:reminis-app",
+     "name": "reminis-app",
+     "purpose": "",
+     "projects": [
+      "reminis-app"
+     ],
+     "defaultProject": "reminis-app",
+     "automatic": true,
+     "note": "",
+     "pinned": false
+    },
+    {
+     "id": "project:agy-lab",
+     "name": "agy-lab",
+     "purpose": "",
+     "projects": [
+      "agy-lab"
+     ],
+     "defaultProject": "agy-lab",
+     "automatic": true,
+     "note": "",
+     "pinned": false
+    }
+   ],
+   "projectShortcuts": [
+    "project:coderfleet"
+   ],
+   "tasks": [
+    {
+     "id": "4ca655a9-2368-4f23",
+     "title": "跑一遍检查",
+     "goal": "跑一遍检查",
+     "channel": "project:coderfleet",
+     "project": "coderfleet",
+     "state": "active",
+     "conversations": [
+      "4f2ad53e4b88"
+     ],
+     "history": [
+      {
+       "at": "2026-12-14T08:27:00.018Z",
+       "text": "委托领航跟进 · 跑一遍检查"
+      }
+     ],
+     "pinned": false,
+     "updated": "2026-12-14T08:27:01.015Z",
+     "delegated": [
+      "4f2ad53e4b88"
+     ],
+     "workers": [
+      {
+       "id": "4f2ad53e4b88",
+       "branchPending": false,
+       "delegated": true,
+       "turn": "322bdd61bdf0",
+       "previous": false,
+       "canHandoff": true,
+       "name": "跑一遍检查",
+       "project": "coderfleet",
+       "account": "claude-work",
+       "state": "review",
+       "at": "2026-12-14T08:27:01.015Z",
+       "result": "ran",
+       "files": [],
+       "fileTurns": {},
+       "failure": "",
+       "running": false
+      }
+     ],
+     "arranging": false,
+     "status": "wait",
+     "summary": "执行已结束，请核对结果",
+     "canVerify": true,
+     "version": "4f2ad53e4b88:322bdd61bdf0",
+     "ready": false,
+     "autoUsed": 0,
+     "autoLimit": 3
+    }
+   ],
+   "brief": [
+    "4ca655a9-2368-4f23"
+   ],
+   "accounts": {
+    "coderfleet": [
+     "claude-work",
+     "codex-team"
+    ],
+    "reminis-app": [
+     "codex-team"
+    ],
+    "agy-lab": [
+     "google-agy"
+    ]
+   }
+  },
+  "configured": true,
+  "model": "demo-model",
+  "problem": "",
+  "names": [
+   "demo"
+  ],
+  "chosen": "",
+  "enabled": true,
+  "rules": [
+   {
+    "id": "r1",
+    "text": "读文件、改文件、跑测试：直接批"
+   },
+   {
+    "id": "r2",
+    "text": "合并：只有明确授权的任务，独立复审通过、改动不大（最多 10 个文件、400 行、不删文件）的，你来定"
+   },
+   {
+    "id": "fixed",
+    "text": "删掉整个项目或项目外的目录、强推或直接推主分支、推 tag、发布、部署、动密钥、花钱的事，以及要在我这台机器上跑的命令：一定问我；清理构建产物、推自己的工作分支这类日常操作不用问",
+    "fixed": true
+   }
+  ],
+  "memories": [],
+  "grantTypes": {
+   "answer": "回答它的问题",
+   "continue": "让它接着做",
+   "skip": "先不做",
+   "dispatch": "按打法往下派"
+  },
+  "grantCells": [
+   {
+    "project": "",
+    "cells": [
+     {
+      "type": "answer",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "continue",
+      "level": "L2",
+      "grant": "g-continue",
+      "from": "own",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "skip",
+      "level": "L2",
+      "grant": "g-skip",
+      "from": "own",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "dispatch",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     }
+    ]
+   },
+   {
+    "project": "coderfleet",
+    "cells": [
+     {
+      "type": "answer",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "continue",
+      "level": "L2",
+      "grant": "g-continue",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "skip",
+      "level": "L2",
+      "grant": "g-skip",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "dispatch",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     }
+    ]
+   },
+   {
+    "project": "reminis-app",
+    "cells": [
+     {
+      "type": "answer",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "continue",
+      "level": "L2",
+      "grant": "g-continue",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "skip",
+      "level": "L2",
+      "grant": "g-skip",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "dispatch",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     }
+    ]
+   },
+   {
+    "project": "agy-lab",
+    "cells": [
+     {
+      "type": "answer",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "continue",
+      "level": "L2",
+      "grant": "g-continue",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "skip",
+      "level": "L2",
+      "grant": "g-skip",
+      "from": "all",
+      "since": "",
+      "expires": "",
+      "lastUsed": "",
+      "source": "default",
+      "agree": 0,
+      "total": 0
+     },
+     {
+      "type": "dispatch",
+      "level": "L1",
+      "agree": 0,
+      "total": 0
+     }
+    ]
+   }
+  ],
+  "playbooks": [],
+  "tools": [],
+  "toolTiers": {
+   "off": "关",
+   "read": "可查",
+   "ask": "每次问"
+  },
+  "remembering": [],
+  "manual": [],
+  "mergeLimits": {
+   "files": 10,
+   "lines": 400
+  },
+  "limits": [],
+  "waiting": 2,
+  "waitingList": [
+   {
+    "id": "22b59ec8cbd3",
+    "name": "端口改成读环境变量 PORT，默认 8765",
+    "projectId": "reminis-app",
+    "says": "复审通过，等你收下"
+   },
+   {
+    "id": "41d9cfce17ee",
+    "name": "给启动流程补上集成测试",
+    "projectId": "coderfleet",
+    "says": "复审要改，等你定"
+   }
+  ],
+  "items": [
+   {
+    "id": "74a49ae52744",
+    "at": "2026-12-14T08:27:01.016Z",
+    "type": "did",
+    "conversationId": "4f2ad53e4b88",
+    "conversation": "跑一遍检查",
+    "projectId": "coderfleet",
+    "action": "approve",
+    "turnId": "322bdd61bdf0",
+    "toolId": "tool-1",
+    "asked": "Bash：ls",
+    "said": "批准",
+    "ruleId": "r1",
+    "reason": "规矩 r1：只读目录列表",
+    "evidence": [],
+    "undo": "",
+    "intent": "p:322bdd61bdf0:tool-1#approve#1",
+    "basis": [
+     {
+      "kind": "rule",
+      "ref": "r1",
+      "text": "读文件、改文件、跑测试：直接批"
+     }
+    ],
+    "run": "26bf92b54f90",
+    "undone": false
+   },
+   {
+    "id": "ebde05ce8369",
+    "at": "2026-12-14T08:27:01.020Z",
+    "type": "user",
+    "text": "现在都在忙什么"
+   },
+   {
+    "id": "cf79c1a7e986",
+    "at": "2026-12-14T08:27:02.781Z",
+    "type": "lead",
+    "text": "1 个在跑，2 件等你，其余停着。\n\n- [请运行检查并修复](conv:ed4f8ff1efbf) 在跑，刚才要跑检查，我批了\n- [给启动流程补上集成测试](conv:41d9cfce17ee) 复审认为要改，要你定合不合，在上面\n- [端口改成读环境变量 PORT](conv:22b59ec8cbd3) 做完了，等你点头合并",
+    "requestId": "ebde05ce8369",
+    "run": "4104cad7e81e"
+   },
+   {
+    "id": "5cec4efeee45",
+    "at": "2026-12-14T08:27:02.797Z",
+    "type": "seen",
+    "conversationId": "4f2ad53e4b88",
+    "conversation": "跑一遍检查",
+    "projectId": "coderfleet",
+    "turnId": "322bdd61bdf0",
+    "run": "9e35f67ce649"
+   }
+  ],
+  "earlier": 0,
+  "watching": [],
+  "rest": 1,
+  "working": null,
+  "chatTurn": null,
+  "draft": "",
+  "step": "",
+  "draftInProgress": false,
+  "progressVersion": 0,
+  "liveRun": null,
+  "run": null
+ },
+ "GET conversations/ed4f8ff1efbf/changes": {
+  "etag": "4709f5d142183715",
+  "unchanged": true
+ },
+ "GET conversations/ed4f8ff1efbf/job": {
+  "job": null,
+  "earlier": []
+ },
+ "GET settings": {
+  "PROXY_HOST": "host.docker.internal",
+  "PROXY_HTTP_PORT": "7890",
+  "CONTAINER_TIMEZONE": "",
+  "BUILD_PLATFORM": "linux/amd64",
+  "IMAGE_NAME": "coderfleet",
+  "IMAGE_TAG": "latest",
+  "IMAGE_SOURCE": "ghcr.io/zhchxiao123/coderfleet-worker",
+  "PROJECTS_ROOT": "~/coderfleet-projects",
+  "UPDATE_CHECK": "on"
+ },
+ "GET mobile": {
+  "listening": {
+   "host": "127.0.0.1",
+   "port": 45177,
+   "beyondLoopback": false
+  },
+  "addresses": [],
+  "interfaces": [
+   {
+    "url": "http://172.21.0.6:45177",
+    "kind": "lan",
+    "label": "局域网 · eth0"
+   }
+  ],
+  "extra": [],
+  "tailscale": null,
+  "devices": [],
+  "failures": []
+ },
+ "GET models": {
+  "models": [
+   {
+    "name": "demo",
+    "provider": "anthropic",
+    "model": "demo-model",
+    "baseUrl": "http://127.0.0.1:46761",
+    "proxy": "",
+    "apiKey": "••••••••"
+   }
+  ],
+  "uses": {
+   "lead": {
+    "chosen": "",
+    "missing": false
+   },
+   "translate": {
+    "chosen": "",
+    "missing": false
+   },
+   "titles": {
+    "chosen": "",
+    "missing": false
+   }
+  }
+ },
+ "GET dispatch-rules": {
+  "order": [],
+  "models": {}
+ },
+ "GET helper": {
+  "bundled": "0.2.0",
+  "installed": "",
+  "running": false,
+  "version": "",
+  "compatible": true,
+  "upgrade": false,
+  "host": "127.0.0.1",
+  "port": 8790,
+  "url": "http://172.21.0.2:8767/mcp",
+  "relay": "unknown",
+  "home": "/home/byclaw/.coderfleet-helper",
+  "tasks": 0,
+  "pending": 0,
+  "policyError": "",
+  "machine": ""
+ },
+ "GET relay/image": {
+  "image": "gogost/gost:3",
+  "host": "e55a0800eaef",
+  "docker": "27.0.0",
+  "exists": true,
+  "id": "sha256:1111",
+  "digest": "sha256:2222",
+  "created": "2026-11-30T08:00:00Z"
+ },
+ "GET dispatch-rules/choices": [
+  {
+   "id": "claude",
+   "label": "Claude Code",
+   "takes": true,
+   "models": [
+    {
+     "id": "opus",
+     "label": "Opus 5.5"
+    },
+    {
+     "id": "claude-fable-5-2",
+     "label": "Fable 5.2"
+    },
+    {
+     "id": "haiku",
+     "label": "Haiku 5.5"
+    }
+   ]
+  },
+  {
+   "id": "codex",
+   "label": "Codex CLI",
+   "takes": true,
+   "models": [
+    {
+     "id": "gpt-a",
+     "label": "GPT A"
+    },
+    {
+     "id": "gpt-b",
+     "label": "GPT B"
+    }
+   ]
+  },
+  {
+   "id": "antigravity",
+   "label": "Antigravity CLI",
+   "takes": true,
+   "models": null,
+   "problem": "列不出模型（agy-lab）：Container antigravity-agy-lab is not running. Start it with `coderfleet up` first."
+  }
+ ]
+};
+;
+'use strict';
+// PROTOTYPE — 用完即删。「领航重做」原型的假后端：顶替 Electron 的 window.coderFleet，数据都在内存里，刷新就回到初始状态。
+//   now  现状：tools/record.mjs 从真实界面 + 演示后端录下来的回答（fixtures.json），只能看，不能改。
+//   new  改造后（docs/plans/lead-rebuild.html）：主线会话 + 每件任务一条会话；任务详情四块；卡片不停工；简报、巡查；规矩面板换成几段能改的文字。
+// 桌面（真实的 node-app/ui，打了几处补丁）和手机（phone.js，用 HTML 照手机 App 的版式画的）共用这一份。
+(() => {
+  const VARIANT = window.PROTO_VARIANT === 'now' ? 'now' : 'new';
+  const FIX = window.PROTO_FIXTURES;
+  const clone = value => JSON.parse(JSON.stringify(value));
+  const today = new Date();
+  // 时间就是今天上午这几个钟点（不随打开的时间平移：简报说「早」、巡查说「20 分钟没输出」才对得上）。
+  const at = hm => { const [hh, mm] = hm.split(':').map(Number); const d = new Date(today); d.setHours(hh, mm, 0, 0); return d.toISOString(); };
+  const now = () => new Date().toISOString();
+  let n = 0; const id = (p = 'i') => p + (++n);
+
+  // ── 对话：领航派出去的执行对话，和一个你自己开的 ──
+  const sample = FIX['GET conversations'][0];
+  const conv = (cid, name, projectId, account, type, status, hm, extra = {}) => ({ ...sample, id: cid, name, projectId, account, type, status, createdAt: at(hm), updatedAt: at(hm), turns: 2, attention: false, job: '', lead: true, dispatched: true, taskTitle: '', taskId: '', ...extra });
+  const C = {
+    mob: conv('w-mob', '卡片展开跳动 · 手机端', 'coderfleet', 'codex-team', 'codex', 'done', '09:25', { job: 'working' }),
+    desk: conv('w-desk', '卡片展开跳动 · 桌面核对', 'coderfleet', 'claude-work', 'claude', 'running', '09:58'),
+    ucf: conv('w-ucf', 'undici 升级 · coderfleet', 'coderfleet', 'claude-work', 'claude', 'running', '10:01', { job: 'working' }),
+    urm: conv('w-urm', 'undici 升级 · reminis-app', 'reminis-app', 'codex-team', 'codex', 'running', '10:02', { job: 'working' }),
+    tdd: conv('w-tdd', '成果预览 · 桌面端', 'coderfleet', 'claude-work', 'claude', 'done', '09:55', { job: 'working' }),
+    tdm: conv('w-tdm', '成果预览 · 手机端', 'coderfleet', 'codex-team', 'codex', 'done', '10:00', { job: 'working' }),
+    mine: conv('w-mine', '梳理一下服务启动流程', 'coderfleet', 'claude-work', 'claude', 'done', '08:05', { lead: false, dispatched: false }),
+  };
+  const conversations = Object.values(C);
+
+  // ── 任务（任务记录）。`next` 是改造后才有的：摘要、步骤、决定与更新、成果、预算、和这件任务的对话。──
+  const worker = (c, state, part) => ({ id: c.id, branchPending: false, delegated: true, turn: 't-' + c.id, previous: false, canHandoff: false, name: c.name, project: c.projectId, account: c.account,
+    state, at: c.updatedAt, result: '', files: [], fileTurns: {}, failure: '', running: state === 'run', part });
+  const task = (tid, title, o) => ({ id: tid, title, goal: o.goal || title, channel: 'project:' + o.project, project: o.project, state: o.state || 'active', conversations: (o.workers || []).map(w => w.id),
+    history: [], pinned: false, updated: o.updated, delegated: (o.workers || []).map(w => w.id), workers: o.workers || [], arranging: false, status: o.status, summary: o.line, canVerify: false,
+    version: tid + ':1', ready: Boolean(o.ready), autoUsed: o.next?.budget.used ?? 0, autoLimit: o.next?.budget.limit ?? 12, next: o.next });
+  const T1 = task('T1', '手机端卡片展开时跳一下', { project: 'coderfleet', status: 'wait', updated: at('09:58'), line: '原因找到了，修法有两种，等你选',
+    goal: '手机端领航页的卡片展开时会跳一下，查原因并修掉，两端都要验',
+    workers: [worker(C.mob, 'review', { steps: ['复现并定位跳动的原因', '按选定的修法改', '在模拟器里录屏验证'], check: '展开和收起各录一段，逐帧看不到位移', environment: { branch: 'cf/card-jump' } }),
+      worker(C.desk, 'run', { steps: ['确认桌面端同一处有没有同样的问题', '有就一并修，没有就给出依据'], check: '桌面端展开卡片的截图前后对比' })],
+    next: {
+      summary: '原因是卡片展开时先按旧高度排了一帧，再换成新高度，中间那一帧就是你看到的跳动。手机端的修法有两种，各有代价，需要你选。桌面端我在核对有没有同样的问题，这一步不等你。',
+      steps: [
+        { text: '查原因', state: 'done', who: '领航', result: '在工作间里读了 lead_screen.dart 和最近 5 次相关提交：高度是展开后才量的' },
+        { text: '手机端复现并定位', state: 'done', who: C.mob.name, result: '模拟器里复现，定位到 _PendingCard 的 AnimatedSize 和列表重排撞在同一帧' },
+        { text: '选修法', state: 'you', who: '你', result: '两种修法见卡片' },
+        { text: '手机端按选定的修法改，录屏验证', state: 'todo', who: C.mob.name },
+        { text: '桌面端核对有没有同样的问题', state: 'doing', who: C.desk.name, result: '正在对比展开前后的截图' },
+        { text: '整体核对，写成果', state: 'todo', who: '领航' },
+      ],
+      updates: [
+        { at: at('09:58'), kind: 'did', text: '桌面核对问「要不要顺手把抽屉里的卡片也看一遍」，我回：要，抽屉里是同一个组件', looked: ['读了对话「卡片展开跳动 · 桌面核对」最近一轮全文', '在工作间里看了 ui/js/lead.js 的 pendingAskNode 和 panelCard'] },
+        { at: at('09:27'), kind: 'ask', text: '修法有两种，出卡片问你。等你的时候，桌面端的核对继续' },
+        { at: at('09:25'), kind: 'did', text: '手机端问「模拟器用 iPhone 17 还是 16」，我回：17，和你上次验收用的一致', looked: ['记忆里有一条：手机验收用 iPhone 17 模拟器'] },
+        { at: at('09:14'), kind: 'did', text: '分成两个对话派出去：手机端（独立分支 cf/card-jump）和桌面核对（只读）' },
+        { at: at('09:12'), kind: 'did', text: '先自己查了一遍，原因大致清楚，建了这件任务' },
+      ],
+      files: [{ name: '跳动原因.md', kind: 'md', by: '领航', at: at('09:13'), text: '# 卡片展开为什么会跳\n\n1. 点开卡片时，列表先按旧高度排版一帧。\n2. 下一帧量到新高度，列表整体下移。\n3. 两帧之间的位移就是看到的「跳一下」。\n\n依据：`mobile/lib/src/ui/lead_screen.dart` 的 `_PendingCard`，以及提交 5ee0b6a 之后才出现。' }],
+      budget: { used: 4, limit: 12, cost: 0.21 }, autoMerge: false,
+      talk: [],
+    } });
+  const T2 = task('T2', '对比两个分支对端口配置的改法', { project: 'coderfleet', status: 'wait', ready: true, updated: at('09:48'), line: '对比写好了，等你看',
+    goal: '对比一下 cf/port-env 和 cf/port-config 两个分支对端口配置的改法，告诉我该留哪个',
+    workers: [],
+    next: {
+      summary: '两个分支都能用。cf/port-env 改动小（3 个文件），只读环境变量；cf/port-config 多引入了一个配置文件格式，改了 9 个文件。只为了改端口的话，我建议留 cf/port-env。这件事我没有派对话，是在工作间里直接读两个分支写的。',
+      steps: [
+        { text: '读两个分支各自的改动', state: 'done', who: '领航', result: 'cf/port-env：3 个文件 +41 −6；cf/port-config：9 个文件 +212 −30' },
+        { text: '对照你当初的要求', state: 'done', who: '领航', result: '原话是「端口改成读环境变量 PORT，默认 8765」，两个分支都满足' },
+        { text: '写对比', state: 'done', who: '领航', result: '成果里那一页' },
+      ],
+      updates: [
+        { at: at('09:48'), kind: 'report', text: '对比写好了，交给你看' },
+        { at: at('09:41'), kind: 'did', text: '没有派对话：只是读和比，不需要跑项目里的东西', looked: ['工作间里 git diff main...cf/port-env', '工作间里 git diff main...cf/port-config', '读了对话「端口改成读环境变量 PORT，默认 8765」第一轮'] },
+      ],
+      files: [{ name: '端口配置两种改法对比.md', kind: 'md', by: '领航', at: at('09:48'), text: '# 端口配置：两个分支怎么选\n\n| | cf/port-env | cf/port-config |\n|---|---|---|\n| 改动 | 3 个文件 | 9 个文件 |\n| 做法 | 读环境变量 PORT，默认 8765 | 新增配置文件，再由配置读端口 |\n| 测试 | 原有测试全过 | 多了 4 个新测试，全过 |\n\n**建议留 cf/port-env**：你要的只是改端口，另一个分支多带进来一种配置格式，以后要一直维护。' }],
+      budget: { used: 1, limit: 12, cost: 0.06 }, autoMerge: false, talk: [],
+    } });
+  const T3 = task('T3', 'undici 升到 7.x', { project: 'coderfleet', status: 'run', updated: at('10:02'), line: '两个项目都在跑测试',
+    goal: 'undici 有安全公告，coderfleet 和 reminis-app 都升到 7.x，测试都过了再交给我',
+    workers: [worker(C.ucf, 'run', { steps: ['升级并改掉不兼容的调用', '跑全量测试'], check: 'npm test 全过', environment: { branch: 'cf/undici-7' } }),
+      worker(C.urm, 'run', { steps: ['升级并改掉不兼容的调用', '跑全量测试'], check: '测试全过', environment: { branch: 'cf/undici-7' } })],
+    next: {
+      summary: '两个项目都已升级，正在跑测试。reminis-app 那边有一条用例卡了 20 分钟没输出，巡查时发现的，我让它单独重跑那一条，现在在继续。这件任务你说过「做完直接合」，但合并前仍要复审和核对都通过。',
+      steps: [
+        { text: 'coderfleet：升级，改不兼容的调用', state: 'done', who: C.ucf.name, result: '改了 4 处 fetch 的超时写法' },
+        { text: 'coderfleet：跑全量测试', state: 'doing', who: C.ucf.name, result: '已过 212 / 约 340' },
+        { text: 'reminis-app：升级，改不兼容的调用', state: 'done', who: C.urm.name, result: '改了 2 处' },
+        { text: 'reminis-app：跑全量测试', state: 'doing', who: C.urm.name, result: '卡住的那条已单独重跑通过，其余继续' },
+        { text: '两边各做一次独立复审', state: 'todo', who: '复审对话' },
+        { text: '整体核对，合并', state: 'todo', who: '领航' },
+      ],
+      updates: [
+        { at: at('10:02'), kind: 'patrol', text: '巡查：reminis-app 的测试 20 分钟没有输出。看了它的回合，是一条依赖网络的用例在等超时；让它单独重跑那一条', looked: ['读了对话「undici 升级 · reminis-app」当前这一轮的工具记录', '工作间里看了 test/sync_retry_test.dart'] },
+        { at: at('09:36'), kind: 'did', text: 'coderfleet 问「超时写法要不要保留旧的兼容层」，我回：不留，直接换成新的写法', looked: ['工作间里搜了 fetch 的全部调用，共 4 处，都在后端'] },
+        { at: at('09:20'), kind: 'did', text: '分成两个对话派出去，各自独立分支' },
+      ],
+      files: [], budget: { used: 3, limit: 12, cost: 0.17 }, autoMerge: true, talk: [],
+    } });
+  const T4 = task('T4', '给启动流程的集成测试补上失败用例', { project: 'coderfleet', state: 'suggested', status: 'suggested', updated: at('10:02'), line: '领航建议',
+    goal: '启动流程的集成测试只测了成功的路径，补上端口被占用、配置缺失两种失败用例', workers: [],
+    next: { summary: '巡查「undici 升到 7.x」时顺带看到的：启动流程的集成测试只有成功路径。这只是建议，你点了才开工。', steps: [], updates: [{ at: at('10:02'), kind: 'patrol', text: '提议这件任务', looked: ['工作间里看了 test/startup.test.mjs：3 个用例都是成功路径'] }], files: [], budget: { used: 0, limit: 12, cost: 0 }, autoMerge: false, talk: [] } });
+  const T5 = task('T5', '把 README 的安装步骤更新到 0.6.0', { project: 'coderfleet', state: 'done', status: 'done', updated: at('08:10'), line: '你已确认完成',
+    workers: [], next: { summary: '昨天做完，你已确认。', steps: [{ text: '对照 0.6.0 的安装流程改 README', state: 'done', who: '执行对话' }, { text: '核对', state: 'done', who: '领航' }], updates: [{ at: at('08:10'), kind: 'you', text: '你确认完成' }], files: [{ name: 'README.md 改动摘要.md', kind: 'md', by: '领航', at: at('08:08'), text: '改了「安装」一节的三步，其余没动。' }], budget: { used: 2, limit: 12, cost: 0.08 }, autoMerge: false, talk: [] } });
+  // 界面类任务：两个对话都交回了，没有对话在跑。按现在的规则这就是「等你决定 · 执行已结束，请核对结果」；改造后是「领航在核对」，不算你的事。
+  // 底部「演示」按钮让它往下走：手机端没交截图被打回 → 补了再核对 → 两端截图都看过才进待验收（advance）。
+  const T6 = task('T6', '任务详情加成果预览（两端）', { project: 'coderfleet', status: 'run', updated: at('10:00'), line: '两个对话都交回了，领航在核对',
+    goal: '任务详情里加一个成果预览，桌面和手机都要，照原型做',
+    workers: [worker(C.tdd, 'review', { steps: ['照原型加成果预览', '跑起来截一张实际运行的图'], check: '本轮实际运行的截图，和原型逐项对照', environment: { branch: 'cf/result-preview' } }),
+      worker(C.tdm, 'review', { steps: ['照原型加成果预览', '在模拟器里截一张实际运行的图'], check: '本轮实际运行的截图，和原型逐项对照', environment: { branch: 'cf/result-preview-mobile' } })],
+    next: { phase: 'check',
+      summary: '两个对话都交回了，现在是我在核对，这一步不用你。界面的事照「界面改动」打法验：两端各要一张这一轮实际运行的截图，我打开看过、和原型对上了才算数。',
+      steps: [
+        { text: '桌面端照原型做', state: 'done', who: C.tdd.name, result: '交回：改了 3 个文件，附 desktop-task-detail.png' },
+        { text: '手机端照原型做', state: 'done', who: C.tdm.name, result: '交回：改了 2 个文件，回答里写「已在模拟器验证」' },
+        { text: '核对桌面端', state: 'doing', who: '领航', result: '正在看它这一轮交回的截图' },
+        { text: '核对手机端', state: 'todo', who: '领航' },
+        { text: '整体核对，写成果', state: 'todo', who: '领航' },
+      ],
+      updates: [
+        { at: at('10:00'), kind: 'check', text: '两个对话都交回了，开始核对。没有对话在跑，但这不是等你：核对是我的事' },
+        { at: at('08:52'), kind: 'did', text: '分成两个对话派出去，各自独立分支；带上了「界面改动」打法' },
+      ],
+      files: [], budget: { used: 2, limit: 12, cost: 0.11 }, autoMerge: false, talk: [] } });
+  let tasks = [T1, T2, T3, T6, T4, T5];
+  C.tdd.taskId = C.tdm.taskId = 'T6'; C.tdd.taskTitle = C.tdm.taskTitle = T6.title;
+  C.mob.taskId = C.desk.taskId = 'T1'; C.mob.taskTitle = C.desk.taskTitle = T1.title;
+  C.ucf.taskId = C.urm.taskId = 'T3'; C.ucf.taskTitle = C.urm.taskTitle = T3.title;
+
+  // ── 主线：你和领航的那条对话 ──
+  const step = (title, status = 'completed') => ({ id: id('s'), title, status });
+  const did = (c, hm, action, asked, said, taskId) => ({ id: id(), at: at(hm), type: 'did', conversationId: c.id, conversation: c.name, projectId: c.projectId, action, asked, said, reason: '', evidence: [], undo: '', undone: false, taskId, inTask: true });
+  const ASK1 = { id: 'ask1', at: at('09:27'), type: 'ask', kind: 'finished', conversationId: C.mob.id, conversation: '手机端卡片展开时跳一下', projectId: C.mob.projectId, turnId: 't-w-mob', taskId: 'T1',
+    title: '卡片展开的跳动，选一种修法', asked: '手机端卡片展开跳动的原因找到了，有两种修法，要你选一种。',
+    why: '这是在两个方案里选，不是能退回的小事。', meanwhile: '桌面端的核对在继续，不等这一步。', lean: '',
+    quote: '定位到了：_PendingCard 用 AnimatedSize 做展开动画，和列表的重排落在同一帧，所以先按旧高度排一帧再跳到新高度。两种修法：\nA. 展开前先离屏量好高度，再开始动画；\nB. 去掉高度动画，直接切换，只留淡入。\n要哪一种？',
+    options: ['我去看'], free: true, evidence: [],
+    questions: [{ header: '修法', question: '用哪种修法？', multiSelect: false, lean: 'A 保留了你之前认可的展开动效；代价是多量一次高度，卡片很多时首帧会慢一点。',
+      options: [{ label: '先量好高度再动画', description: '保留展开动效；多一次测量' }, { label: '去掉高度动画', description: '最稳，但展开会显得生硬' }] }] };
+  const items = [
+    { id: 'm-brief', at: at('08:30'), type: 'lead', brief: true, text: '**早。昨天到现在：**\n\n- 做完 1 件：[把 README 的安装步骤更新到 0.6.0](task:T5)，你已确认。\n- 等你 0 件。\n- 夜里没有对话在跑。\n\n**今天建议先看：** undici 发了安全公告，coderfleet 和 reminis-app 都在用受影响的版本。要升的话说一声。\n\n额度：Claude 5 小时窗口用了 82%，2 小时后重置；Codex 12%。我昨天的花费 $0.31。' },
+    { id: 'u0', at: at('08:50'), type: 'user', text: '任务详情里加一个成果预览，桌面和手机都要，照原型做', progress: [step('读原型里任务详情那一页'), step('在工作间里看两端现在的任务详情代码'), step('建任务，派两个对话')] },
+    { id: 'l0', at: at('08:52'), type: 'lead', requestId: 'u0', taskId: 'T6', text: '开工了，桌面和手机各一个对话。这是界面的事，我照「界面改动」打法验：两端各交一张这一轮实际运行的截图，我打开看过才算做完。' },
+    { id: 'u1', at: at('09:10'), type: 'user', text: '手机端领航页的卡片展开时会跳一下，查原因并修掉，两端都要验',
+      progress: [step('读手机端的 lead_screen.dart'), step('看最近 5 次动到这个文件的提交'), step('读对话「领航卡片收起只留一行」'), step('写下原因，建任务，派两个对话')] },
+    { id: 'l1', at: at('09:14'), type: 'lead', requestId: 'u1', taskId: 'T1', text: '查过了。卡片展开时先按旧高度排了一帧，再换成新高度，所以会跳；是 12 月 4 日那次改卡片收起之后才有的。\n\n我开了一件任务，分给两个对话：手机端去复现和修（独立分支），桌面端核对同一处有没有同样的问题（只读）。原因我写成了一页，在任务的成果里。' },
+    { id: 'u2', at: at('09:18'), type: 'user', text: 'undici 的公告我看到了，两个项目都升到 7.x，测试都过了可以直接合',
+      progress: [step('在工作间里搜两个项目里 undici 的用法'), step('建任务，派两个对话')] },
+    { id: 'l2', at: at('09:20'), type: 'lead', requestId: 'u2', taskId: 'T3', text: '开工了，两个项目各一个对话，各自独立分支。你说了可以直接合，我记在这件任务上：测试、独立复审、我的核对都过了才合，有一样不过就来问你。' },
+    did(C.mob, '09:25', 'answer', '模拟器用 iPhone 17 还是 16', '17，和你上次验收用的一致', 'T1'),
+    ASK1,
+    { id: 'l3', at: at('09:27'), type: 'lead', taskId: 'T1', text: '「手机端卡片展开时跳一下」有一步要你定：原因找到了，修法有两种，点上面那一行「要你定」来选。等你的时候，桌面端的核对在继续。' },
+    did(C.ucf, '09:36', 'answer', '超时写法要不要保留旧的兼容层', '不留，直接换成新的写法', 'T3'),
+    { id: 'u3', at: at('09:40'), type: 'user', text: '对比一下 cf/port-env 和 cf/port-config 两个分支对端口配置的改法，告诉我该留哪个',
+      progress: [step('工作间里看 cf/port-env 相对 main 的改动'), step('工作间里看 cf/port-config 相对 main 的改动'), step('读对话「端口改成读环境变量 PORT，默认 8765」'), step('写对比，放进成果')] },
+    { id: 'l4', at: at('09:48'), type: 'lead', requestId: 'u3', taskId: 'T2', text: '看完了，建议留 cf/port-env：只为了改端口的话它改动最小（3 个文件）；另一个分支多带进来一种配置文件格式。两边测试都过。\n\n这件事我没派对话，是自己读两个分支写的，对比在成果里，你看一眼再定。' },
+    did(C.desk, '09:58', 'answer', '要不要顺手把抽屉里的卡片也看一遍', '要，抽屉里是同一个组件', 'T1'),
+    { id: 'l5', at: at('10:02'), type: 'lead', patrol: true, taskId: 'T3', text: '巡查时看到「undici 升级 · reminis-app」的测试 20 分钟没有输出：是一条依赖网络的用例在等超时。我让它单独重跑那一条，已经过了，其余在继续。\n\n顺带看到启动流程的集成测试只测了成功路径，提了一件建议任务，要做的话在任务里点一下。' },
+  ];
+
+  // ── 改造后才有的：规矩、记忆、打法都是能直接改的文字；运行设置；今天的花费 ──
+  const next = {
+    spend: { today: 0.52, yesterday: 0.31, cap: '' },
+    thinking: 'high', model: 'gpt-6.2-sol', models: ['gpt-6.2-sol', 'gpt-6.3-astra'],
+    brief: { on: true, time: '08:30' }, patrol: { on: true, minutes: 10, last: at('10:02') }, budget: 12,
+    rules: '合并：默认问我。任务上我说了「做完直接合」的，测试、独立复审、你的核对都过了可以合。\n派活：写代码的事一律独立分支；小改动可以不复审，但要写明没复审。\n汇报：先说结论，再说过程。等我定的事放最前面。',
+    fixed: ['删掉整个项目或项目外的目录', '强推，或直接推主分支；打 tag', '发布、部署', '动密钥和登录信息', '要在我这台机器上跑的命令（机器助手）', '确认一件任务完成'],
+    memory: '## 我的习惯\n- 两端功能一致：改了桌面就同步改手机。\n- 手机验收用 iPhone 17 模拟器。\n- 汇报先说结论，再说过程。\n\n## coderfleet\n- 后端测试：cd node-app && npm test，大约 3 分钟。\n- 手机测试：cd mobile && flutter analyze && flutter test。\n- 12 月 4 日改过领航卡片的收起，之后手机端展开会跳。\n\n## reminis-app\n- 同步相关的代码先别动，等我在真机上看过。',
+    proposals: [{ id: 'p1', text: 'reminis-app 的 sync_retry_test 依赖网络，卡住时单独重跑那一条', from: '今天巡查时学到的', section: 'reminis-app' }],
+    playbooks: [
+      { id: 'pb1', name: '依赖升级', when: '某个依赖有安全公告或要升大版本', text: '1. 在工作间里搜出所有用到它的地方。\n2. 每个项目派一个对话，独立分支：升级，改不兼容的调用。\n3. 跑全量测试。\n4. 各做一次独立复审。\n5. 全过了按任务上的合并设置办；有一样不过就停下问我。' },
+      { id: 'pb2', name: '界面改动', when: '改了桌面或手机的界面', gate: '程序另外把一道关：这一轮确实打开过截图，才能记成通过。这一条不靠它自觉，也改不了。', text: '1. 桌面和手机一起改。\n2. 各出一张实际运行的截图。\n3. 有原型的，和原型逐项对照。\n4. 没有截图不算做完。' },
+    ],
+    tools: [{ id: 'tl1', name: 'Linear', tools: [{ name: 'search_issues', tier: 'read' }, { name: 'create_issue', tier: 'ask' }] }, { id: 'tl2', name: '小当时', tools: [{ name: 'search_entries', tier: 'read' }, { name: 'create_entry', tier: 'off' }] }],
+  };
+
+  // ── 视图 ──
+  let version = 1;
+  const waiters = new Set();
+  const bump = () => { version += 1; for (const wake of [...waiters]) wake(); };
+  let enabled = true, working = null, chatTurn = null, draft = '';
+  const base = clone(FIX['GET lead']);
+  const channels = clone(base.board.channels);
+  const view = () => {
+    const open = items.filter(item => item.type === 'ask' && !item.resolved && !item.dismissed);
+    return { ...base, model: next.model, names: next.models, chosen: next.model, enabled, rules: [], memories: [], playbooks: [], tools: [], grantCells: [],
+      board: { ...base.board, channels, tasks, brief: tasks.filter(t => t.status === 'wait' || t.status === 'suggested').map(t => t.id) },
+      waiting: open.length, waitingList: open.map(item => ({ id: item.conversationId, name: item.conversation, projectId: item.projectId, says: item.title })),
+      items, earlier: 0, watching: [], rest: 0, working, chatTurn, draft, step: '', draftInProgress: false, progressVersion: version, liveRun: null, run: null, next };
+  };
+  const later = (ms, run) => setTimeout(() => { run(); bump(); }, ms);
+  const say = (text, extra = {}) => { const item = { id: id('l'), at: now(), type: 'lead', text, ...extra }; items.push(item); return item; };
+  const taskOf = tid => tasks.find(t => t.id === tid);
+  const update = (t, kind, text, looked) => { t.next.updates.unshift({ at: now(), kind, text, ...(looked ? { looked } : {}) }); t.updated = now(); };
+
+  // 你对主线说一句话：它边做边把步骤显示出来；它正忙时再说一句，直接插进去，不排队。
+  let run = null;
+  function message(text) {
+    const user = { id: id('u'), at: now(), type: 'user', text, progress: [] };
+    items.push(user);
+    if (run) {
+      run.owner.progress.push({ ...step('收到你的补充：' + (text.length > 18 ? text.slice(0, 18) + '…' : text)), id: id('s') });
+      run.more.push(text);
+      user.joined = run.owner.id;
+      return user;
+    }
+    const asking = /进度|进展|忙什么|怎么样|在做|有哪些|等我/.test(text) && !/修|改|加|做一下|升级|实现|写/.test(text);
+    const plan = asking
+      ? ['读任务记录', '看三件在做的任务各自的最新一轮']
+      : ['在工作间里看相关代码', '看有没有已经在做的同一件事', '建任务，派对话'];
+    run = { owner: user, more: [] };
+    working = '你的话'; chatTurn = { id: user.id, phase: 'thinking', revision: 1 };
+    plan.forEach((title, index) => later(700 + index * 900, () => {
+      for (const s of user.progress) if (s.status === 'running') s.status = 'completed';
+      user.progress.push(step(title, 'running')); chatTurn = { id: user.id, phase: 'tool', revision: chatTurn.revision + 1 };
+    }));
+    later(700 + plan.length * 900 + 600, () => {
+      for (const s of user.progress) s.status = 'completed';
+      const last = items.filter(item => item.type === 'user' && (item === user || item.joined === user.id)).at(-1);
+      const more = run.more.length ? '\n\n你中途补充的「' + run.more.join('」「') + '」我一并算进去了。' : '';
+      if (asking) say('现在 3 件在办：\n\n- [手机端卡片展开时跳一下](task:T1)：' + (ASK1.resolved ? '修法定了，手机端在改' : '等你选修法，桌面核对在继续') + '\n- [对比两个分支对端口配置的改法](task:T2)：写好了，等你看\n- [undici 升到 7.x](task:T3)：两个项目都在跑测试\n\n另有 1 件建议没开工。' + more, { requestId: last.id });
+      else {
+        const title = text.length > 22 ? text.slice(0, 22) + '…' : text;
+        const c = conv(id('w-'), title, 'coderfleet', 'claude-work', 'claude', 'running', '10:04');
+        conversations.unshift(c);
+        const t = task(id('T'), title, { project: 'coderfleet', status: 'run', updated: now(), line: '刚派出去', goal: text, workers: [worker(c, 'run', { steps: ['照交代的做', '自查并说明怎么验的'], check: '给出能复查的依据', environment: { branch: 'cf/' + c.id } })],
+          next: { summary: '刚开工。我先在工作间里看了相关代码，派了一个对话去做，独立分支。' + (run.more.length ? '你补充的要求已经带给它。' : ''), steps: [{ text: '先查一遍相关代码', state: 'done', who: '领航' }, { text: '照交代的做', state: 'doing', who: c.name }, { text: '核对，写成果', state: 'todo', who: '领航' }],
+            updates: [{ at: now(), kind: 'did', text: '建任务，派出一个对话' }], files: [], budget: { used: 1, limit: next.budget, cost: 0.03 }, autoMerge: false, talk: [] } });
+        c.taskId = t.id; c.taskTitle = t.title;
+        tasks = [t, ...tasks];
+        flow(t);
+        say('开工了，派了一个对话去做，独立分支。做完我核对过再交给你。' + more, { requestId: last.id, taskId: t.id });
+      }
+      next.spend.today = Math.round((next.spend.today + 0.03) * 100) / 100;
+      working = null; chatTurn = null; run = null;
+    });
+    return user;
+  }
+
+  // 一件在做的任务自己往下走：对话交回 → 领航在核对 → 待验收。每一步都是事件触发的，不用你点；你停下或确认完成了就不再走。
+  function flow(t) {
+    const token = t.flow = id('f');
+    const alive = () => tasks.includes(t) && t.state === 'active' && !t.stopped && t.flow === token;
+    later(9000, () => {
+      if (!alive()) return;
+      for (const w of t.workers) { w.running = false; w.state = 'review'; }
+      for (const c of conversations) if (c.taskId === t.id) c.status = 'done';
+      const doing = t.next.steps.find(s => s.state === 'doing'); if (doing) { doing.state = 'done'; doing.result = '交回：改了 2 个文件，说明了怎么验的'; }
+      const check = t.next.steps.find(s => s.state === 'todo'); if (check) { check.state = 'doing'; check.result = '正在看它交回的改动和测试结果'; }
+      t.next.phase = 'check'; t.summary = '对话交回了，领航在核对';
+      t.next.summary = '对话做完交回了。现在没有对话在跑，但这一步是我的：我在核对它的改动和测试结果，不用你。';
+      update(t, 'check', '对话交回了，开始核对');
+      later(6000, () => {
+        if (!alive() || t.next.phase !== 'check') return;
+        for (const s of t.next.steps) if (s.state === 'doing') { s.state = 'done'; s.result = '改动和测试结果都对得上'; }
+        t.next.phase = ''; t.status = 'wait'; t.ready = true; t.summary = '核对过了，等你验收';
+        t.next.summary = '做完了，等你验收。我看了改动和跑过的测试结果，和你交代的对得上。';
+        t.next.files = [{ name: '做了什么.md', kind: 'md', by: '领航', at: now(), text: '# ' + t.title + '\n\n- 改了 2 个文件，独立分支。\n- 原有测试全过，新加 1 个用例。\n- 还没合并：等你验收后再定。' }];
+        t.next.budget.used += 1; t.autoUsed = t.next.budget.used; t.next.budget.cost = Math.round((t.next.budget.cost + 0.04) * 100) / 100;
+        update(t, 'report', '核对通过，交给你验收');
+        say('「' + t.title + '」做完了，我核对过，等你验收。', { taskId: t.id });
+      });
+    });
+  }
+
+  // 回一张卡片：答案送回那件任务的会话，它接着往下做。
+  function answer(askId, input) {
+    const ask = items.find(item => item.id === askId);
+    if (!ask || ask.resolved) return;
+    const said = input.answers ? Object.values(input.answers).join('；') : (input.answer || '');
+    ask.resolved = { by: 'user', answer: said, at: now() };
+    const t = taskOf(ask.taskId);
+    if (!t) return;
+    if (said === '我去看') { update(t, 'you', '你说自己去看，这一步留给你'); return; }
+    for (const s of t.next.steps) { if (s.state === 'you') { s.state = 'done'; s.result = '你选了：' + said; } }
+    const todo = t.next.steps.find(s => s.state === 'todo'); if (todo) { todo.state = 'doing'; todo.result = '按「' + said + '」在改'; }
+    t.status = 'run'; t.summary = '修法定了，手机端在改'; t.next.summary = t.next.summary.replace('手机端的修法有两种，各有代价，需要你选。', '修法你选了「' + said + '」，手机端在按它改。');
+    t.workers[0].state = 'run'; t.workers[0].running = true; C.mob.status = 'running';
+    update(t, 'you', '你选了：' + said);
+    later(1100, () => { update(t, 'did', '把你的决定带给手机端：按「' + said + '」改，改完录屏'); t.next.budget.used += 1; t.autoUsed = t.next.budget.used;
+      say('收到，「' + said + '」。已经带给手机端，它在改；改完录屏，我核对后一起交给你。', { taskId: t.id }); });
+  }
+
+  function boardAction(body) {
+    const t = taskOf(body.id);
+    const { action } = body;
+    if (action === 'create' || action === 'save') {
+      const title = (body.goal || body.title || '新任务').slice(0, 40);
+      const fresh = task(id('T'), title, { project: 'coderfleet', state: 'later', status: 'later', updated: now(), line: '先记下', workers: [], next: { summary: '只是记下了，还没开工。', steps: [], updates: [{ at: now(), kind: 'you', text: '你记下了这件事' }], files: [], budget: { used: 0, limit: next.budget, cost: 0 }, autoMerge: false, talk: [] } });
+      tasks = [fresh, ...tasks]; return { id: fresh.id };
+    }
+    if (!t) return {};
+    if (action === 'reply') {
+      t.next.talk.push({ from: 'you', text: body.text, at: now() });
+      update(t, 'you', '你在任务里说：' + body.text);
+      later(1300, () => { t.next.talk.push({ from: 'lead', at: now(), text: /进展|进度|怎么样|到哪/.test(body.text) ? (t.next.steps.filter(s => s.state === 'doing').map(s => s.text + '（' + s.who + '）').join('、') || '没有在跑的步骤') + ' 在做；' + (t.next.steps.some(s => s.state === 'you') ? '有一步等你定。' : '没有等你的事。') : '收到，记进这件任务了' + (t.workers.length ? '，并带给了' + t.workers.filter(w => w.running).map(w => '「' + w.name + '」').join('、') + '。' : '。') }); });
+    }
+    else if (action === 'pause') t.paused = body.paused;
+    else if (action === 'automerge') { t.next.autoMerge = body.on; update(t, 'you', body.on ? '你打开了「做完直接合」' : '你关掉了「做完直接合」'); }
+    else if (action === 'budget') { t.next.budget.limit = t.autoLimit = body.limit; update(t, 'you', '你把预算改成 ' + body.limit + ' 轮'); }
+    else if (action === 'done') { for (const w of t.workers) { w.running = false; w.state = 'review'; } t.next.phase = ''; t.state = t.status = 'done'; t.ready = false; t.summary = '你已确认完成'; update(t, 'you', '你确认完成'); }
+    else if (action === 'reopen') { t.state = 'active'; t.status = 'wait'; t.ready = true; update(t, 'you', '你重新打开了这件任务'); }
+    else if (action === 'later') { t.state = t.status = 'later'; }
+    else if (action === 'ignore') tasks = tasks.filter(item => item !== t);
+    else if (action === 'pin') t.pinned = !t.pinned;
+    else if (action === 'start') {
+      const c = conv(id('w-'), t.title, t.project, 'claude-work', 'claude', 'running', '10:04'); c.taskId = t.id; c.taskTitle = t.title; conversations.unshift(c);
+      t.state = 'active'; t.status = 'run'; t.summary = '刚派出去'; t.workers = [worker(c, 'run', { steps: ['补两种失败用例', '跑测试'], check: '新用例先红后绿', environment: { branch: 'cf/' + c.id } })]; t.conversations = [c.id];
+      t.next.summary = '你点了开工。派了一个对话去做，独立分支。'; t.next.steps = [{ text: '补两种失败用例', state: 'doing', who: c.name }, { text: '核对，写成果', state: 'todo', who: '领航' }]; t.next.budget.used = 1;
+      update(t, 'you', '你点了「交给领航」'); update(t, 'did', '派出一个对话');
+      flow(t);
+    }
+    // 手工的：停下、接着做、再核对一次、改名。自动推进卡住时，你始终有办法自己把它往前推或者收掉。
+    else if (action === 'stop') {
+      for (const w of t.workers) { w.running = false; w.state = 'review'; }
+      for (const c of conversations) if (c.taskId === t.id) c.status = 'done';
+      for (const s of t.next.steps) if (s.state === 'doing') { s.state = 'todo'; s.result = '停在这里'; }
+      t.stopped = true; t.next.phase = ''; t.status = 'wait'; t.ready = false; t.summary = '你停下了';
+      t.next.summary = '你把这件任务停下了：在跑的对话都停了，我也不再往下推。要接着做说一声，或者直接算完成。';
+      update(t, 'you', '你停下了这件任务');
+    }
+    else if (action === 'resume') {
+      t.stopped = false; t.status = 'run'; t.summary = '接着做';
+      const s = t.next.steps.find(one => one.state === 'todo'); if (s) { s.state = 'doing'; s.result = '接着做'; }
+      for (const w of t.workers) { w.running = true; w.state = 'run'; }
+      for (const c of conversations) if (c.taskId === t.id) c.status = 'running';
+      t.next.summary = '你让它接着做，对话重新跑起来了。';
+      update(t, 'you', '你让它接着做'); flow(t);
+    }
+    else if (action === 'verify') {
+      const was = t.ready; t.next.phase = 'check'; update(t, 'you', '你让它再核对一次');
+      later(3000, () => { if (!tasks.includes(t) || t.next.phase !== 'check' || t.state !== 'active') return; t.next.phase = ''; t.ready = was; update(t, 'check', '又核对了一遍，结论没变'); });
+    }
+    else if (action === 'rename') { if (String(body.title || '').trim()) t.title = String(body.title).trim().slice(0, 60); }
+    return { id: t.id };
+  }
+
+  // 演示：「任务详情加成果预览」的核对往下走一步（底部切换条上的按钮；只是为了看原型，不是设计的一部分）。
+  let stage = 0;
+  function advance() {
+    const t = T6, x = t.next, mob = t.workers[1];
+    if (stage === 0) {
+      x.steps[2] = { text: '核对桌面端', state: 'done', who: '领航', result: '打开了这一轮交回的 desktop-task-detail.png，和原型对照 4 项，一致' };
+      x.steps[3] = { text: '核对手机端', state: 'fail', who: '领航', result: '回答写了「已在模拟器验证」，但这一轮没有交回截图' };
+      x.steps.splice(4, 0, { text: '手机端补一张实际运行的截图', state: 'doing', who: C.tdm.name, result: '已让它补' }, { text: '再核对手机端', state: 'todo', who: '领航' });
+      x.phase = ''; mob.state = 'run'; mob.running = true; C.tdm.status = 'running'; t.summary = '桌面端过了；手机端缺截图，已让它补';
+      x.summary = '桌面端核对过了：打开了这一轮的截图，和原型一致。手机端没过：它说验证过，但没有交回截图，照「界面改动」打法这不算做完。我已让它补一张，没有来问你。';
+      update(t, 'check', '手机端没过：它说「已在模拟器验证」，但这一轮没有交回截图。没有截图不算做完，让它补一张实际运行的', ['读了对话「成果预览 · 手机端」最近一轮的全文和交回的文件：0 张图片', '打法「界面改动」第 2、4 条']);
+      update(t, 'check', '桌面端过了', ['打开了 desktop-task-detail.png（这一轮交回的）', '对照原型：标题、四块顺序、成果文件行、底部输入框，一致']);
+      x.budget.used += 1; x.budget.cost = 0.16;
+    } else if (stage === 1) {
+      x.steps[4] = { ...x.steps[4], state: 'done', result: '交回：mobile-task-detail.png' };
+      x.steps[5] = { text: '再核对手机端', state: 'doing', who: '领航', result: '正在看它补交的截图' };
+      x.phase = 'check'; mob.state = 'review'; mob.running = false; C.tdm.status = 'done'; t.summary = '手机端补交了截图，领航在核对';
+      x.summary = '手机端补交了截图，两个对话又都停下了，我在核对。还是不用你。';
+      update(t, 'check', '手机端补交了截图，接着核对');
+    } else if (stage === 2) {
+      x.steps[5] = { text: '再核对手机端', state: 'done', who: '领航', result: '打开了 mobile-task-detail.png，和原型对照 4 项，一致' };
+      x.steps[6] = { text: '整体核对，写成果', state: 'done', who: '领航', result: '两端做法一致，成果在下面' };
+      x.phase = ''; t.status = 'wait'; t.ready = true; t.summary = '两端截图都看过，等你验收';
+      x.summary = '做完了，等你验收。两端这一轮的实际截图我都打开看过，和原型一致。手机端第一次没交截图，我让它补了一次，没有惊动你。';
+      x.files = [{ name: '两端核对.md', kind: 'md', by: '领航', at: now(), text: '# 任务详情的成果预览：两端核对\n\n| | 桌面 | 手机 |\n|---|---|---|\n| 这一轮的截图 | desktop-task-detail.png | mobile-task-detail.png |\n| 和原型对照 | 4 项一致 | 4 项一致 |\n| 测试 | npm test 全过 | flutter test 全过 |\n\n手机端第一次交回时没有截图，打回补过一次。' },
+        { name: 'desktop-task-detail.png', kind: 'png', by: C.tdd.name, at: at('09:55'), text: '（原型里不放真图。真实界面里这里是对话交回的截图。）' },
+        { name: 'mobile-task-detail.png', kind: 'png', by: C.tdm.name, at: now(), text: '（原型里不放真图。真实界面里这里是对话交回的截图。）' }];
+      update(t, 'check', '手机端过了；验收依据：这一轮打开过的截图 2 张（桌面 1、手机 1）', ['打开了 mobile-task-detail.png（补交的）', '对照原型 4 项，一致']);
+      update(t, 'report', '整体核对通过，交给你验收');
+      x.budget.used += 1; x.budget.cost = 0.22;
+      say('「任务详情加成果预览」做完了，等你验收。两端这一轮的实际截图我都打开看过，和原型一致。手机端第一次没交截图，我让它补了一次。', { taskId: t.id });
+    } else return stage;
+    t.autoUsed = x.budget.used; stage += 1; bump();
+    return stage;
+  }
+
+  // 新方案里几段文字和设置的修改（next.js 直接调，不走 HTTP）。
+  window.PROTO_MOCK = {
+    variant: VARIANT, next, tasks: () => tasks, advance, stages: 3,
+    set(change) { change(next); bump(); },
+    propose(pid, accept) { const p = next.proposals.find(item => item.id === pid); next.proposals = next.proposals.filter(item => item !== p); if (p && accept) next.memory = next.memory.replace('## ' + p.section + '\n', '## ' + p.section + '\n- ' + p.text + '。\n'); bump(); },
+    view,
+  };
+
+  // ── 传输层 ──
+  const wait = ms => new Promise(resolve => { const done = () => { clearTimeout(timer); waiters.delete(done); resolve(); }; const timer = setTimeout(done, ms); waiters.add(done); });
+  const READ_ONLY = '这是录下来的现状，只能看。切到「改造后」可以点。';
+  const fixture = key => (key in FIX ? clone(FIX[key]) : undefined);
+  async function handle(method, full, body) {
+    const path = full.replace(/^\/v1\//, '');
+    const [bare, query = ''] = path.split('?');
+    const params = new URLSearchParams(query);
+    if (method === 'GET') {
+      if (bare === 'lead/changes') {
+        const since = params.get('since') || '';
+        const etag = VARIANT + '-' + version;
+        if (since === etag) { await wait(Number(params.get('wait')) || 20000); if (VARIANT + '-' + version === since) return { unchanged: true }; }
+        return VARIANT === 'now' ? { ...fixture('GET lead'), etag: VARIANT + '-' + version } : { ...clone(view()), etag: VARIANT + '-' + version };
+      }
+      if (bare === 'lead') return VARIANT === 'now' ? fixture('GET lead') : clone(view());
+      if (bare === 'lead/earlier') return { items: [], earlier: 0 };
+      if (bare.startsWith('lead/runs/')) return fixture('GET ' + bare) ?? { id: bare.slice(10), steps: [], ms: 0 };
+      if (bare === 'conversations' && VARIANT === 'new') return clone(conversations);
+      if (bare === 'operations') return fixture('GET operations') ?? [];
+      const turns = /^conversations\/([\w-]+)\/changes$/.exec(bare);
+      if (turns) {
+        if (params.get('since')) { await wait(20000); return { unchanged: true, etag: params.get('since') }; }
+        const recorded = Object.keys(FIX).find(key => /^GET conversations\/[\w-]+\/changes$/.test(key) && (VARIANT === 'now' ? key.includes(turns[1]) : true)) ?? Object.keys(FIX).find(key => /^GET conversations\/[\w-]+\/changes$/.test(key));
+        return clone(FIX[recorded]);
+      }
+      if (/^conversations\/[\w-]+\/job(\/changes)?$/.test(bare)) return { job: null };
+      if (/^conversations\/[\w-]+\/follow-ups$/.test(bare)) return [];
+      const exact = fixture('GET ' + path) ?? fixture('GET ' + bare);
+      if (exact !== undefined) return exact;
+      const alike = Object.keys(FIX).find(key => key.startsWith('GET ') && key.slice(4).replace(/\/[^/?]+/, '/*').split('?')[0] === bare.replace(/\/[^/?]+/, '/*'));
+      if (alike) return clone(FIX[alike]);
+      if (bare === 'schedules') return [];
+      throw Object.assign(new Error('原型里没有这一页的数据'), { status: 404 });
+    }
+    if (VARIANT === 'now') throw new Error(READ_ONLY);
+    if (bare === 'lead/messages') { const item = message(String(body?.text || '')); bump(); return clone(item); }
+    if (bare.startsWith('lead/asks/')) { answer(bare.slice(10), body || {}); bump(); return clone(view()); }
+    if (bare === 'lead/follow') { for (const one of body?.ids ?? []) answer(one, { answer: items.find(item => item.id === one)?.questions?.[0]?.options?.[0]?.label || '按建议办' }); bump(); return clone(view()); }
+    if (bare === 'lead/dismiss') { for (const item of items) if (item.type === 'ask' && item.conversationId === body?.conversation && !item.resolved) item.dismissed = true; bump(); return clone(view()); }
+    if (bare === 'lead/board') { const result = boardAction(body || {}); bump(); return result; }
+    if (bare === 'lead/settings') { enabled = Boolean(body?.enabled); bump(); return clone(view()); }
+    if (bare === 'lead/model') { next.model = body?.model || next.model; bump(); return clone(view()); }
+    if (bare === 'lead/stop') { working = null; chatTurn = null; run = null; bump(); return {}; }
+    throw new Error('原型里这个按钮没接：' + method + ' ' + bare);
+  }
+  window.coderFleet = {
+    platform: 'darwin',
+    list: async () => [{ id: 'local', name: '本机', kind: 'local', url: 'http://127.0.0.1:57381' }],
+    connect: async () => ({}), setLan: async () => ({}), restartLocal: async () => ({}), setupLocal: async () => 'local', addRemote: async () => 'local', remove: async () => [],
+    pickDirectory: null, pickFile: null, bundle: async () => ({ version: '0.6.0', app: '0.6.0' }),
+    request: async (_id, method, path, body) => handle(method, path, body),
+    call: async (_id, method, path, body) => { try { return { ok: true, status: 200, data: await handle(method, path, body) }; } catch (error) { return { ok: false, status: error.status || 400, error: error.message }; } },
+  };
+})();
+
+;
+'use strict';
+// PROTOTYPE — 用完即删。手机端：用 HTML 照手机 App 的版式画的（不是 Flutter），和桌面共用 mock.js，只画「改造后」。
+// 画面：领航（对话 / 任务两个页签）→ 任务详情四块；等你定的卡片是底部弹层；⋯ 里是规矩、记忆、打法、工具、运行。
+(() => {
+  const api = (method, path, body) => window.coderFleet.request('local', method, '/v1/' + path, body);
+  const M = () => window.PROTO_MOCK;
+  const el = (spec, props, ...children) => {
+    const [tag, ...classes] = spec.split('.');
+    const node = document.createElement(tag || 'div');
+    if (classes.length) node.className = classes.join(' ');
+    for (const [key, value] of Object.entries(props || {})) { if (key === 'on') for (const [name, run] of Object.entries(value)) node.addEventListener(name, run); else if (value != null && value !== false) node[key] = value; }
+    const add = child => { if (child == null || child === false) return; if (Array.isArray(child)) child.forEach(add); else node.append(child.nodeType ? child : document.createTextNode(String(child))); };
+    children.forEach(add);
+    return node;
+  };
+  const hm = at => { const d = new Date(at); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+  const money = value => '$' + Number(value).toFixed(2);
+  const LABEL = { wait: '等你决定', run: '正在做', suggested: '领航建议', later: '稍后', done: '已完成' };
+  const status = t => t.next?.phase === 'check' ? '领航在核对' : t.status === 'wait' && t.ready ? '待验收' : LABEL[t.status];
+  const KIND = { did: '我办了', ask: '问你', report: '交回', patrol: '巡查', you: '你', check: '核对' };
+
+  // 很小的一份 Markdown：段落、列表、表格、标题、粗体、代码、指向任务的链接。
+  const inline = text => {
+    const out = []; let rest = text; const pattern = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\(task:([\w-]+)\)/;
+    for (let found; (found = pattern.exec(rest));) {
+      if (found.index) out.push(rest.slice(0, found.index));
+      out.push(found[1] ? el('b', null, found[1]) : found[2] ? el('code', null, found[2]) : el('a', { href: '#', on: { click: event => { event.preventDefault(); go({ name: 'task', id: found[4] }); } } }, found[3]));
+      rest = rest.slice(found.index + found[0].length);
+    }
+    if (rest) out.push(rest);
+    return out;
+  };
+  const md = source => el('div.md', null, source.split(/\n\n+/).map(block => {
+    const lines = block.split('\n');
+    if (lines.every(line => /^[-*] /.test(line))) return el('ul', null, lines.map(line => el('li', null, inline(line.slice(2)))));
+    if (lines.every(line => /^\d+\. /.test(line))) return el('ul', null, lines.map(line => el('li', null, inline(line.replace(/^\d+\. /, '')))));
+    if (lines.length > 1 && lines.every(line => line.startsWith('|'))) return el('table', null, lines.filter(line => !/^\|[-| ]+\|$/.test(line)).map((line, row) => el('tr', null, line.split('|').slice(1, -1).map(cell => el(row ? 'td' : 'th', null, inline(cell.trim()))))));
+    if (/^#+ /.test(block)) return el('h1', null, block.replace(/^#+ /, ''));
+    return el('p', null, lines.flatMap((line, index) => [index ? el('br') : null, ...inline(line)]));
+  }));
+
+  let view = null, at = { name: 'lead', tab: 'chat' }, sheet = null, version = 0;
+  const drafts = new Map();
+  const root = el('div.stage');
+  document.body.append(root);
+  const go = next => { at = next; sheet = null; render(); };
+  const act = async (method, path, body) => { try { await api(method, path, body); } catch (error) { alert(error.message); } await pull(); };
+  const pull = async () => { view = await api('GET', 'lead'); render(); };
+  const tasks = () => view.board.tasks;
+  const openAsk = () => view.items.filter(item => item.type === 'ask' && !item.resolved && !item.dismissed);
+  const toggle = (on, run) => el('button.switch' + (on ? '.on' : ''), { on: { click: run } }, el('i'));
+
+  const ticket = t => {
+    const x = t.next, done = x.steps.filter(s => s.state === 'done').length, you = x.steps.find(s => s.state === 'you'), doing = x.steps.filter(s => s.state === 'doing');
+    return el('button.ticket', { on: { click: () => go({ name: 'task', id: t.id }) } },
+      el('div.top', null, el('b', null, t.title), el('span.st.' + t.status, null, status(t))),
+      x.steps.length ? el('div.bar', null, x.steps.map(s => el('i.' + s.state))) : null,
+      you ? el('small', null, el('em.you', null, '等你 '), you.text) : null,
+      doing.length ? el('small', null, el('em', null, you ? '同时在做 ' : '在做 '), doing.map(s => s.text).join('；')) : null,
+      !you && !doing.length ? el('small', null, t.summary) : null);
+  };
+
+  // ── 领航：对话 ──
+  function chat() {
+    const nodes = [];
+    for (const item of view.items) {
+      if (item.inTask) continue;
+      if (item.type === 'user') {
+        nodes.push(el('div.user', null, el('div.bubble', null, item.text), el('span.time', null, hm(item.at) + (item.joined ? ' · 已插进正在做的这一轮' : ''))));
+        if (item.progress?.length) {
+          const live = view.chatTurn?.id === item.id;
+          const rows = item.progress.map(s => el('div.steprow', null, s.status === 'running' ? el('i.spin') : el('i', null, '✓'), s.title));
+          nodes.push(live ? el('div.steps', null, rows) : el('details.steps', null, el('summary', null, '执行过程 · ' + item.progress.length + ' 步 ›'), rows));
+        }
+      } else if (item.type === 'lead') {
+        const t = item.taskId && tasks().find(one => one.id === item.taskId);
+        const latest = view.items.filter(one => one.type === 'lead' && one.taskId === item.taskId).at(-1) === item;
+        nodes.push(el('div.lead', null, el('div.from', null, '领航', item.brief ? el('span.tag', null, '每日简报') : item.patrol ? el('span.tag', null, '巡查') : null, el('span.time', null, hm(item.at))),
+          md(item.text), t && latest ? ticket(t) : null));
+      } else if (item.type === 'ask') {
+        nodes.push(item.resolved ? el('div.answered', null, '「' + item.title + '」你回了：' + item.resolved.answer)
+          : el('button.waitrow', { on: { click: () => { sheet = { name: 'ask', id: item.id, pick: '' }; render(); } } }, el('span', null, item.title), el('em', null, '⚑ 要你定 ›')));
+      }
+    }
+    if (view.working && !view.chatTurn) nodes.push(el('div.busy', null, el('i.steprow', null, el('i.spin')), '领航在想…'));
+    return nodes;
+  }
+
+  // ── 领航：任务 ──
+  function list() {
+    const groups = [['wait', '等你决定'], ['run', '正在做'], ['suggested', '领航建议'], ['later', '稍后'], ['done', '历史']];
+    return groups.flatMap(([key, label]) => {
+      const found = tasks().filter(t => t.status === key);
+      return found.length ? [el('div.group.' + key, null, label + ' ' + found.length), ...found.map(t => el('button.trow.' + key, { on: { click: () => go({ name: 'task', id: t.id }) } },
+        el('b', null, t.title), el('span', null, (t.ready ? '待验收 · ' : '') + t.summary), el('small', null, '# ' + t.project + ' · ' + hm(t.updated))))] : [];
+    });
+  }
+
+  // 任务详情：默认只有摘要、下一步、成果；过程折在一行里。手工操作在右上角 ⋯。
+  const openProcess = new Set();
+  function detail(t) {
+    const x = t.next, ask = openAsk().find(item => item.taskId === t.id);
+    const board = body => act('POST', 'lead/board', { id: t.id, ...body });
+    const active = t.state === 'active';
+    const btn = (label, run, primary) => el('button.btn' + (primary ? '.primary' : ''), { on: { click: run } }, label);
+    const [next, buttons] = t.state === 'suggested' ? ['这是领航的建议，你点了才开工。', [btn('忽略', () => { board({ action: 'ignore' }); go({ name: 'lead', tab: 'tasks' }); }), btn('交给领航', () => board({ action: 'start' }), true)]]
+      : t.state === 'done' ? ['已完成，随时可以回看成果。', [btn('重新打开', () => board({ action: 'reopen' }))]]
+      : t.stopped ? ['你停下了这件任务。', [btn('直接算完成', () => board({ action: 'done' })), btn('接着做', () => board({ action: 'resume' }), true)]]
+      : ask ? ['有一步等你定。别的步骤在继续，不用等这一步。', [btn('处理决定', () => { sheet = { name: 'ask', id: ask.id, pick: '' }; render(); }, true)]]
+      : x.phase === 'check' ? ['对话都交回了，领航在核对。这一步不用你，核对完会进「待验收」。', []]
+      : t.ready ? ['成果在下面。看过没问题就确认完成；哪里不对，在最下面直接说。', [btn('确认完成', () => board({ action: 'done' }), true)]]
+      : ['现在不用你做什么，做完或有事要你定会告诉你。', []];
+    const upd = u => el('div.upd', null, el('span.time', null, hm(u.at)), el('div', null, el('em.' + u.kind, null, KIND[u.kind]), u.text,
+      u.looked?.length ? el('details', null, el('summary', null, '查了什么'), el('ul', null, u.looked.map(line => el('li', null, line)))) : null));
+    const doneSteps = x.steps.filter(s => s.state === 'done').length;
+    const meta = [x.steps.length ? '第 ' + Math.min(doneSteps + 1, x.steps.length) + ' / ' + x.steps.length + ' 步' : '', x.budget.cost ? money(x.budget.cost) : '', t.workers.length ? t.workers.length + ' 个对话' : '领航自己做的'].filter(Boolean).join(' · ');
+    const process = el('details.process', { open: openProcess.has(t.id), on: { toggle: event => { if (event.currentTarget.open) openProcess.add(t.id); else openProcess.delete(t.id); } } },
+      el('summary', null, el('b', null, '过程'), el('span', null, meta), '›'),
+      x.steps.length ? [el('h4', null, '步骤'), el('p.muted', null, '开工时领航列的，状态跟着对话和卡片的实际情况走。'), el('div.box', null, x.steps.map(s => el('div.step.' + s.state, null, el('i.mark', null, s.state === 'done' ? '✓' : s.state === 'fail' ? '✕' : ''),
+        el('div', null, el('b', null, s.text), el('small', null, s.who + (s.state === 'done' ? '' : ' · ' + { doing: '在做', you: '等你', todo: '还没到', fail: '没过' }[s.state])), s.result ? el('p', null, s.result) : null))))] : null,
+      el('h4', null, '决定与更新'), el('div.box', null, x.updates.map(upd)),
+      t.workers.length ? [el('h4', null, '执行对话'), el('div.box', null, t.workers.map(w => el('div.file', null, '💬', el('span', null, w.name, el('small', null, w.project + ' · ' + w.account)), el('span.st.' + (w.running ? 'run' : 'wait'), null, w.running ? '执行中' : '已交回'))))] : null,
+      active ? [el('h4', null, '设置'), el('div.meta', null, '预算 ' + x.budget.used + ' / ' + x.budget.limit + ' 轮', el('button.link', { on: { click: () => board({ action: 'budget', limit: x.budget.limit === 12 ? 20 : x.budget.limit === 20 ? 30 : 12 }) } }, '改'),
+        el('span.merge', null, '做完直接合', toggle(x.autoMerge, () => board({ action: 'automerge', on: !x.autoMerge }))))] : null);
+    return [el('div.detail.scroll', null,
+      el('div', null, el('span.st.' + t.status, null, status(t)), t.paused && active ? el('span.time', { style: 'color:var(--amber)' }, '  自动推进已暂停') : null, el('span.time', null, '  ' + hm(t.updated) + ' 更新')),
+      el('div', null, el('h2', null, t.title), t.goal !== t.title ? el('p.goal', null, (t.state === 'suggested' ? '领航提议的：' : '你交代的：') + t.goal) : null),
+      el('p.summary', null, x.summary),
+      el('div.next' + (ask || t.ready || t.stopped ? '.wait' : ''), null, el('small', null, '下一步'), next, buttons.length ? el('div.acts', null, buttons) : null),
+      x.files.length ? [el('h4', null, '成果'), el('div.box', null, x.files.map(f => el('button.file', { on: { click: () => { sheet = { name: 'file', file: f }; render(); } } }, '📄', el('span', null, f.name, el('small', null, f.by + ' 写的 · ' + hm(f.at))), '›')))] : null,
+      t.state === 'suggested' || t.state === 'later' ? null : process,
+      x.talk.length ? el('div.talk', null, x.talk.map(line => el('div.' + line.from, null, line.from === 'lead' ? el('small', null, '这件任务的会话') : null, line.text))) : null),
+      active ? composer('task:' + t.id, '对这件任务说点什么…', text => board({ action: 'reply', text })) : null];
+  }
+
+  function composer(key, placeholder, send) {
+    const input = el('textarea', { rows: 1, placeholder, value: drafts.get(key) || '', on: { input: event => drafts.set(key, event.target.value), keydown: event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); fire(); } } } });
+    const fire = () => { const text = input.value.trim(); if (!text) return; drafts.delete(key); input.value = ''; send(text); };
+    const box = el('div.composer', { dataset: undefined }, input, el('button', { on: { click: fire } }, '↑'));
+    box.dataset.key = key;
+    return box;
+  }
+
+  // ── 底部弹层 ──
+  function sheetBody() {
+    if (sheet.name === 'ask') {
+      const item = view.items.find(one => one.id === sheet.id);
+      if (!item || item.resolved) { sheet = null; return null; }
+      const q = item.questions[0];
+      return [el('h3', null, item.title), el('p.why', null, el('b', null, '为什么问你：'), item.why), item.meanwhile ? el('p.why', null, el('b', null, '等你的时候：'), item.meanwhile) : null,
+        el('p.why', null, el('b', null, '我的建议：'), q.lean),
+        q.options.map((option, index) => el('button.opt' + (sheet.pick === option.label ? '.on' : ''), { on: { click: () => { sheet.pick = option.label; render(); } } }, el('b', null, option.label, index === 0 ? el('em', null, '建议') : null), el('small', null, option.description))),
+        el('div.acts', null, el('button.btn', { on: { click: () => { const id = item.id; sheet = null; act('POST', 'lead/asks/' + id, { answer: '我去看' }); } } }, '我去看'),
+          el('button.btn.primary', { on: { click: () => { const id = item.id, answer = sheet.pick || q.options[0].label; sheet = null; act('POST', 'lead/asks/' + id, { answers: { [q.question]: answer } }); } } }, sheet.pick ? '就这样回它' : '按建议办'))];
+    }
+    if (sheet.name === 'file') return [el('h3', null, sheet.file.name), md(sheet.file.text)];
+    if (sheet.name === 'taskmenu') {
+      const t = tasks().find(one => one.id === sheet.id);
+      if (!t) { sheet = null; return null; }
+      const active = t.state === 'active', running = t.workers.some(w => w.running);
+      const item = (label, hint, body) => el('button', { on: { click: () => { sheet = null; act('POST', 'lead/board', { id: t.id, ...body }); } } }, el('span', null, label), el('small', null, hint));
+      return [el('h3', null, '手工操作'), el('div.menu', null,
+        active ? item('直接算完成', '不等它了', { action: 'done' }) : null,
+        active && !t.stopped && t.next.phase !== 'check' ? item('让它再核对一次', '', { action: 'verify' }) : null,
+        active && running ? item('停下这件任务', '在跑的对话都停', { action: 'stop' }) : null,
+        active && t.stopped ? item('接着做', '', { action: 'resume' }) : null,
+        active && !t.stopped ? item(t.paused ? '恢复自动推进' : '暂停自动推进', '', { action: 'pause', paused: !t.paused }) : null,
+        active && !running ? item('放到稍后', '', { action: 'later' }) : null,
+        t.state === 'done' ? item('重新打开', '', { action: 'reopen' }) : null)];
+    }
+    const x = view.next;
+    if (sheet.name === 'more') return [el('h3', null, '领航'), el('div.menu', null,
+      [['rules', '规矩', '你对它的要求'], ['memory', '记忆', x.proposals.length ? '有 ' + x.proposals.length + ' 条等你定' : '它记得的事'], ['playbooks', '打法', x.playbooks.length + ' 份'], ['tools', '工具', x.tools.length + ' 个'], ['run', '运行', '今天 ' + money(x.spend.today)]]
+        .map(([name, label, hint]) => el('button', { on: { click: () => { sheet = { name }; render(); } } }, el('span', null, label), el('small', null, hint), '›')))];
+    const back = el('button.btn', { on: { click: () => { sheet = { name: 'more' }; render(); } } }, '‹ 返回');
+    const save = change => { M().set(change); pull(); };
+    if (sheet.name === 'rules') { const text = el('textarea.text', { rows: 7, value: x.rules }); return [el('h3', null, '规矩'), el('p.why', null, '你对它的要求，用自己的话写。它每次开工前都会读。'), text,
+      el('div.acts', null, back, el('button.btn.primary', { on: { click: () => save(n => { n.rules = text.value; }) } }, '保存')), el('p.why', null, el('b', null, '固定的，谁也改不了')), x.fixed.map(line => el('div.lock', null, '🔒 ' + line))]; }
+    if (sheet.name === 'memory') { const text = el('textarea.text', { rows: 12, value: x.memory }); return [el('h3', null, '记忆'), el('p.why', null, '它想加一条时先问你；你随时能改、能删。只帮它判断，不给它权限。'),
+      x.proposals.map(p => el('div.propose', null, el('b', null, '记住？'), ' ' + p.text, el('small', null, p.from + ' · 记到「' + p.section + '」'), el('div.acts', null,
+        el('button.btn', { on: { click: () => { M().propose(p.id, false); pull(); } } }, '不用'), el('button.btn.primary', { on: { click: () => { M().propose(p.id, true); pull(); } } }, '记住')))),
+      text, el('div.acts', null, back, el('button.btn.primary', { on: { click: () => save(n => { n.memory = text.value; }) } }, '保存'))]; }
+    if (sheet.name === 'playbooks') return [el('h3', null, '打法'), el('p.why', null, '一类事照什么步骤做。只是做法，不给权限。'),
+      x.playbooks.map(p => { const text = el('textarea.text', { rows: 5, value: p.text }); return el('details', null, el('summary', null, el('b', null, p.name), ' · ' + p.when), text, p.gate ? el('p.why', null, '🔒 ' + p.gate) : null,
+        el('div.acts', null, el('button.btn.primary', { on: { click: () => save(n => { n.playbooks.find(one => one.id === p.id).text = text.value; }) } }, '保存'))); }), el('div.acts', null, back)];
+    if (sheet.name === 'tools') return [el('h3', null, '工具'), el('p.why', null, '手机上能改档位，接入新工具要在电脑上。'),
+      x.tools.flatMap(server => [el('p.why', null, el('b', null, server.name)), ...server.tools.map(tool => el('div.field', null, el('span', null, tool.name), el('span.seg', null, [['off', '关'], ['read', '可查'], ['ask', '每次问']].map(([value, label]) =>
+        el('button' + (tool.tier === value ? '.on' : ''), { on: { click: () => save(n => { n.tools.find(one => one.id === server.id).tools.find(one => one.name === tool.name).tier = value; }) } }, label)))))]), el('div.acts', null, back)];
+    const pick = (options, current, change) => { const node = el('select', { on: { change: event => save(n => change(n, event.target.value)) } }, options.map(([value, label]) => el('option', { value }, label))); node.value = current; return node; };
+    return [el('h3', null, '运行'),
+      el('div.field', null, el('span', null, '模型', el('small', null, '按量付费，不占池里的账号')), pick(x.models.map(name => [name, name]), x.model, (n, value) => { n.model = value; })),
+      el('div.field', null, el('span', null, '思考量', el('small', null, '越高判断越稳，也越慢、越贵')), pick([['low', '低'], ['medium', '中'], ['high', '高']], x.thinking, (n, value) => { n.thinking = value; })),
+      el('div.field', null, el('span', null, '每天的花费上限', el('small', null, '今天 ' + money(x.spend.today) + ' · 昨天 ' + money(x.spend.yesterday))), el('input', { value: x.spend.cap, placeholder: '不设', on: { change: event => save(n => { n.spend.cap = event.target.value; }) } })),
+      el('div.field', null, el('span', null, '每日简报', el('small', null, x.brief.time)), toggle(x.brief.on, () => save(n => { n.brief.on = !n.brief.on; }))),
+      el('div.field', null, el('span', null, '巡查', el('small', null, '每 ' + x.patrol.minutes + ' 分钟，有异常才叫醒模型')), toggle(x.patrol.on, () => save(n => { n.patrol.on = !n.patrol.on; }))),
+      el('div.field', null, el('span', null, '任务预算的默认值', el('small', null, '用完来问你要不要继续')), x.budget + ' 轮'),
+      el('div.acts', null, back)];
+  }
+
+  function render() {
+    if (!view) return;
+    const waits = openAsk().length;
+    const task = at.name === 'task' ? tasks().find(t => t.id === at.id) : null;
+    if (at.name === 'task' && !task) at = { name: 'lead', tab: 'tasks' };
+    const stick = root.querySelector('.scroll');
+    const bottom = stick ? stick.scrollHeight - stick.scrollTop - stick.clientHeight < 60 : true;
+    const keep = stick && stick.dataset.key === JSON.stringify(at) ? stick.scrollTop : null;
+    const focused = document.activeElement?.closest?.('.composer')?.dataset.key;
+    const body = task ? detail(task)
+      : at.tab === 'tasks' ? [el('div.scroll', null, list())]
+      : [el('div.scroll', null, chat()), composer('lead', view.working ? '它在忙，也可以直接说…' : '交代事情，或问问进度…', text => act('POST', 'lead/messages', { text }))];
+    const phone = el('div.phone', null,
+      el('div.status', null, el('span', null, '9:41'), el('span', null, '5G ▮▮▮')),
+      task ? el('div.appbar', null, el('button.back', { on: { click: () => go({ name: 'lead', tab: 'tasks' }) } }, '‹'), el('b', null, '任务'), el('button.more', { on: { click: () => { sheet = { name: 'taskmenu', id: task.id }; render(); } } }, '⋯'))
+        : el('div.appbar', null, el('b', null, '领航'), el('span.pill' + (waits ? '.wait' : ''), null, '等你 ' + waits), el('span.pill.spend', null, '今天 ' + money(view.next.spend.today)),
+          el('button.more', { on: { click: () => { sheet = { name: 'more' }; render(); } } }, '⋯')),
+      task ? null : el('div.tabs', null, el('button' + (at.tab === 'chat' ? '.on' : ''), { on: { click: () => go({ name: 'lead', tab: 'chat' }) } }, '对话'),
+        el('button' + (at.tab === 'tasks' ? '.on' : ''), { on: { click: () => go({ name: 'lead', tab: 'tasks' }) } }, '任务', tasks().some(t => t.status === 'wait') ? el('em', null, String(tasks().filter(t => t.status === 'wait').length)) : null)),
+      body,
+      el('div.home', null, el('i')),
+      sheet ? el('div.shade', { on: { click: event => { if (event.target === event.currentTarget) { sheet = null; render(); } } } }, el('div.sheet', null, el('i.grab'), sheetBody())) : null);
+    root.replaceChildren(phone);
+    const scroll = root.querySelector('.scroll');
+    if (scroll) { scroll.dataset.key = JSON.stringify(at); scroll.scrollTop = keep != null && !(at.tab === 'chat' && bottom) ? keep : at.name === 'lead' && at.tab === 'chat' ? scroll.scrollHeight : 0; }
+    if (focused) root.querySelector('.composer[data-key="' + focused + '"] textarea')?.focus();
+  }
+
+  (async () => {
+    await pull();
+    for (let etag = '';;) {
+      const changes = await api('GET', 'lead/changes?since=' + encodeURIComponent(etag) + '&wait=20000');
+      if (changes.unchanged) continue;
+      etag = changes.etag; view = changes;
+      // 正在弹层里打字（规矩、记忆）时不重画，免得冲掉没保存的字。
+      if (!(sheet && document.activeElement?.matches?.('textarea.text, input'))) render();
+    }
+  })();
+})();
+
+;
+'use strict';
+// PROTOTYPE — 底部切换条：现状 ↔ 改造后；桌面 ↔ 手机。只是看原型用的，不是设计的一部分。
+(() => {
+  const variant = window.PROTO_VARIANT;
+  const phone = Boolean(window.PROTO_PHONE);
+  const go = (next, file) => { const url = new URL(location.href); url.searchParams.set('variant', next); if (file) url.pathname = url.pathname.replace(/[^/]+$/, file); location.href = url.toString(); };
+  const bar = document.createElement('div');
+  bar.className = 'proto-switch';
+  const tabs = document.createElement('span');
+  tabs.className = 'tabs';
+  for (const [key, label] of [['now', '现状'], ['new', '改造后']]) { const tab = document.createElement('a'); tab.textContent = label; tab.className = key === variant ? 'on' : ''; tab.onclick = () => key !== variant && go(key); tabs.append(tab); }
+  const flip = document.createElement('button');
+  flip.textContent = phone ? '看桌面' : '看手机';
+  flip.onclick = () => go(phone ? 'new' : variant, phone ? 'lead-rebuild.html' : 'lead-rebuild-phone.html');
+  const sum = document.createElement('span');
+  sum.className = 'sum';
+  sum.textContent = variant === 'new' ? '试试：发一句话（它忙时再发一句）· 回卡片 · 点开任务 · 顶栏「规矩」' : '录下来的现状，只能看';
+  // 演示按钮：让「任务详情加成果预览」的核对往下走一步（领航在核对 → 缺截图打回 → 再核对 → 待验收）。
+  const demo = document.createElement('button');
+  demo.className = 'demo';
+  const mock = window.PROTO_MOCK;
+  const label = done => { demo.textContent = done >= mock.stages ? (phone ? '演示完' : '演示走完了') : phone ? '演示 ' + done + '/' + mock.stages : '演示：核对走一步（' + done + '/' + mock.stages + '）'; if (done >= mock.stages) demo.disabled = true; };
+  label(0);
+  demo.title = '「任务详情加成果预览」这件任务：领航在核对 → 手机端缺截图被打回 → 补了再核对 → 待验收';
+  demo.onclick = () => label(mock.advance());
+  // 样子：原样 / 柔卡 / 暖纸（looks.css）。只换配色和层次，不动布局。
+  const looks = document.createElement('span');
+  looks.className = 'looks';
+  const look = document.documentElement.dataset.look || '';
+  for (const [key, name] of [['plain', '原样'], ['soft', '柔卡']]) { const one = document.createElement('a'); one.textContent = name; one.className = (look || 'plain') === key ? 'on' : ''; one.onclick = () => { const url = new URL(location.href); url.searchParams.set('look', key); location.href = url.toString(); }; looks.append(one); }
+  bar.title = sum.textContent;
+  if (phone) document.body.classList.add('proto-phone');
+  if (phone) { sum.textContent = ''; bar.append(flip, looks, demo); } else if (variant === 'new') bar.append(tabs, flip, looks, demo, sum); else bar.append(tabs, flip, sum);
+  document.body.append(bar);
+  // 桌面：打开就在领航页（真实 App 会回到上次看的对话）。
+  if (!phone) { const timer = setInterval(() => { const CF = window.CF; if (!CF?.state?.lead || !CF.app?.go) return; clearInterval(timer); if (!location.hash.includes('stay')) CF.app.go({ name: 'lead' }); }, 120); }
+})();
+</script></body></html>
