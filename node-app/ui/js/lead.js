@@ -992,6 +992,8 @@
   const attachmentList = paths => paths?.length ? h('div.user-images', CF.uploadList(null, paths)) : null;
 
   /** A 领航 → 你 reply: words (whole-copyable), optional subordinated action attachments, time + copy button + what its run did (folded) at bottom-left. */
+  /** What brought a line 领航 said unasked (`proactive`). */
+  const OWN = { brief: '简报', patrol: '巡查', alarm: '闹钟' };
   function leadReplyNode(item, attachments = [], showTask = true) {
     const attachedNodes = attachments.map(entry => entry.type === 'answered' ? relayedAttach(entry) : startAttach(entry));
     // Still being written: the words and the cards under them, its time once it is kept.
@@ -1001,8 +1003,11 @@
     const going = waitLines && item.run && writing.has(item.run) && !writing.get(item.run).settled;
     const said = CF.wholeText(going ? writtenWords(item.run, item.text, true) : words(item.text), item.text);
     const copy = CF.copyButton(item.text, '.turn-action.msg-copy');
+    // Said unasked (the day's brief, what a patrol found, an alarm of its own): marked as such beside who said it.
+    const head = flow(LEAD, YOU, '→');
+    if (OWN[item.proactive]) head.append(h('span.lead-own', { title: '没人问，是它自己来说的' }, OWN[item.proactive]));
     return leadMsg(
-      flow(LEAD, YOU, '→'),
+      head,
       said,
       ...attachedNodes,
       showTask && item.taskId ? CF.leadBoard?.ticket(item.taskId) : null,
@@ -1569,12 +1574,12 @@
   const keepFocus = draw => { const restore = holdFocus(); draw(); restore(); };
 
   /**
-   * 每天的花费上限, with the model and 思考量: one line of the menu, saying the cap and under it what today came to (`spend.said`,
-   * and `spend.note` when the cap is reached or cannot hold this model: the backend's words, as on the phone). null for a backend
-   * from before it. It opens the sheet the cap is set in.
+   * 今天花费 and 每天上限, with the model and 思考量: one line of the menu, what today came to (`spend.said`; `spend.note` in its
+   * place when the cap is reached or cannot hold this model: the backend's words, as on the phone) and the cap. null for a
+   * backend from before it. It opens the sheet the cap is set in, which says both.
    */
-  const spendItem = state => state.spend ? { label: '每天的花费上限 · ' + (state.spend.cap ? '$' + state.spend.cap : '不限'),
-    hint: [state.spend.said, state.spend.note].filter(Boolean).join('；'), run: () => spendSheet(state.spend) } : null;
+  const spendItem = state => state.spend ? { label: (state.spend.note || state.spend.said) + ' · ' + (state.spend.cap ? '每天上限 $' + state.spend.cap : '不设上限'),
+    run: () => spendSheet(state.spend) } : null;
   /** The cap in USD (empty or 0: none); the backend checks the number and says what is wrong with it. */
   function spendSheet(spend) {
     const cap = h('input', { type: 'number', min: '0', step: '0.5', placeholder: '不限', value: spend.cap ? String(spend.cap) : '', 'aria-label': '每天的花费上限（美元）' });
@@ -1601,14 +1606,38 @@
       accept(await CF.api('PUT', 'lead/model', { thinking: level }));
       render(true);
     });
+    // Under the models and 思考量, what else is set for 领航, one line each: what today cost and the daily cap, 巡查, 简报时间 (a
+    // backend from before one of them does not say it, and it is not offered). All go through PUT lead/model, as on the phone.
+    const set = change => CF.busy(button, async () => {
+      accept(await CF.api('PUT', 'lead/model', change));
+      render(true);
+    });
     const spend = spendItem(state);
-    const button = h('button.btn.ghost.small', { title: '领航用哪个模型判断，想多深，每天最多花多少', on: { click: () => CF.menu(button, [
+    const own = typeof state.patrol === 'boolean' ? [
+      { label: '巡查', checked: state.patrol, run: () => set({ patrol: !state.patrol }) },
+      { label: '简报时间 · ' + (state.briefAt || '不发'), run: () => briefSheet(state) }] : [];
+    const more = [...(spend ? [spend] : []), ...own];
+    const button = h('button.btn.ghost.small', { title: '领航的模型、思考量、每天花费上限、巡查和简报时间', on: { click: () => CF.menu(button, [
       ...names.map(name => ({ label: name, checked: name === current && !gone, run: () => pick(name) })),
       ...((state.thinkingLevels ?? []).length ? ['-'] : []), ...(state.thinkingLevels ?? []).map(level => ({ label: '思考量 · ' + level.label, checked: level.id === state.thinking, run: () => think(level.id) })),
-      ...(spend ? ['-', spend] : []),
+      ...(more.length ? ['-', ...more] : []),
       '-', { label: '管理模型…', icon: 'sliders', run: () => CF.app.go({ name: 'settings' }) },
     ]) } }, CF.icon('spark', 13), gone ? current + '（已删除）' : current);
     return button;
+  }
+
+  /** 简报时间: a time of day (the workspace's clock), or no brief at all. */
+  function briefSheet(state) {
+    const time = h('input', { type: 'time', value: state.briefAt || '09:00', required: true, 'aria-label': '简报时间' });
+    const sheet = CF.sheet({ title: '简报时间', subtitle: '每天到这个时间，领航在它的对话里说一遍：做完了什么、什么在等你、建议先做哪件、各账号额度。' }, () => time);
+    const save = briefAt => async () => {
+      try { accept(await CF.api('PUT', 'lead/model', { briefAt })); } catch (error) { sheet.error(error); return; }
+      sheet.close();
+      render(true);
+    };
+    sheet.foot(
+      h('button.btn', { on: { click: save('') } }, '不发简报'),
+      h('button.btn.primary', { on: { click: () => (time.value ? save(time.value)() : sheet.error('选一个时间')) } }, '保存'));
   }
 
   function renderBar() {

@@ -54,7 +54,8 @@ if (command === 'pull') {
   process.exit(0);
 }
 if (command === 'tag') process.exit(0);
-if (command === 'rm') { for (const name of args.filter(value => !value.startsWith('-'))) delete containers[name]; save(); process.exit(0); }
+// (Nothing removed, nothing written: a removal of what is not there must not undo what another command, run at the same moment, just wrote.)
+if (command === 'rm') { const there = args.filter(value => !value.startsWith('-') && value in containers); for (const name of there) delete containers[name]; if (there.length) save(); process.exit(0); }
 if (command === 'compose') {
   // compose -f <file> [--profile <name>] <action> [services]
   const rest = args.slice(2);

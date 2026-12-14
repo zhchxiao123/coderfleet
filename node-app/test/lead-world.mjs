@@ -114,7 +114,12 @@ export function hostOf(w, port) {
     }),
     stop: turnId => w.gate('stop', () => { w.find(turnId).cancelRequested = true; }),
     file: () => { throw new Error('no files here'); },
-    projects: () => [{ id: 'app', accounts: [{ name: 'a', type: 'claude', used: 0 }], defaultAccount: 'a' }],
+    // (`w.accounts`: the project's accounts and how full each is, when a test says so.)
+    projects: () => [{ id: 'app', accounts: w.accounts ?? [{ name: 'a', type: 'claude', used: 0 }], defaultAccount: 'a' }],
+    // What a patrol goes by: a turn's `activityAt` (when it last put out anything), `w.waiting[conversation id]` (messages queued for it).
+    activity: turnId => w.find(turnId)?.activityAt ?? '',
+    queued: id => w.waiting?.[id] ?? [],
+    timeZone: () => 'UTC',
     start: (projectId, account, text) => w.gate('start', () => {
       const conversation = w.conv(text.slice(0, 12));
       const turn = w.turn(conversation, { prompt: text, status: 'running' });
@@ -123,8 +128,8 @@ export function hostOf(w, port) {
   };
 }
 
-/** A state directory, a world, a scripted model; `lead()` is the backend (re)started on them. */
-export async function rig({ delegated = false } = {}) {
+/** A state directory, a world, a scripted model; `lead()` is the backend (re)started on them. `clock`: what time it is for alarms, the brief and the patrol. */
+export async function rig({ delegated = false, clock = undefined } = {}) {
   const w = world();
   const event = prompt => prompt.split('## 现在要你处理的事\n')[1] ?? '';
   const said = prompt => prompt.split('## 用户刚对你说\n')[1] ?? '';
@@ -147,7 +152,7 @@ export async function rig({ delegated = false } = {}) {
     w, llm, directory, host,
     /** Gives 领航 a 工作间 (a stand-in on a directory here, `fakeWorkspace`); call before `lead()`. */
     room: projects => { box = fakeWorkspace(mkdtempSync(join(tmpdir(), 'cf-lead-room-')), projects); host.workspace = box; return box; },
-    lead: () => { current = new Lead(directory, host); w.conversations.forEach(delegate); return current; },
+    lead: () => { current = new Lead(directory, host, clock); w.conversations.forEach(delegate); return current; },
     /** The thread as written, every line. */
     lines: () => { try { return readFileSync(file('thread.jsonl'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)); } catch { return []; } },
     state: () => JSON.parse(readFileSync(file('state.json'), 'utf8')),
@@ -160,7 +165,8 @@ export async function rig({ delegated = false } = {}) {
     seed: (lines, state) => {
       mkdirSync(join(directory, 'lead'), { recursive: true });
       if (lines) writeFileSync(file('thread.jsonl'), lines.map(line => JSON.stringify(line)).join('\n') + '\n');
-      if (state) writeFileSync(file('state.json'), JSON.stringify(state));
+      // (No daily brief unless the test sets a time: whether one is due would depend on the hour the test runs at.)
+      if (state) writeFileSync(file('state.json'), JSON.stringify({ briefAt: '', ...state }));
     },
     /** Runs what waits until 领航 is idle. */
     settle: async lead => { lead.scan(); await sleep(20); await until(() => lead.view().working, value => value === null, 'idle'); },

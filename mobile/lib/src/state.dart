@@ -217,6 +217,8 @@ class ConversationFeed extends Feed {
   /// 定时 whose latest run by the clock did not start (notified once each, in the background).
   List<ScheduleFailure> scheduleFailures = [];
   List<TaskNotice> taskNotices = [];
+  /// What 领航 said unasked lately (notified once each, in the background).
+  List<LeadNotice> leadNotices = [];
   List<Project> projects = [];
   bool loaded = false;
   DateTime _projectsAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -280,6 +282,7 @@ class ConversationFeed extends Feed {
     conversations = changes.conversations;
     scheduleFailures = changes.scheduleFailures;
     taskNotices = changes.taskNotices;
+    leadNotices = changes.leadNotices;
     total = changes.total;
     pending = false;
     loaded = true;

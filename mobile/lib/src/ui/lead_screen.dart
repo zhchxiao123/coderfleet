@@ -919,24 +919,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           ],
         ]),
       ],
-      // 每天的花费上限: what today came to and what to know about the cap, in the backend's words (as the desktop's menu says
-      // them), and the cap itself, set here. A backend too old to count it says nothing of it.
-      if (view.spend case final spend?) ...[
-        const SizedBox(height: 10),
-        InkWell(
-          key: const ValueKey('spendCap'), borderRadius: BorderRadius.circular(8), onTap: () => _spendCap(sheet, spend.cap),
-          child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Row(children: [
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('每天的花费上限', style: Theme.of(sheet).textTheme.titleMedium),
-              const SizedBox(height: 4),
-              Text([spend.said, if (spend.note.isNotEmpty) spend.note].join('；'), key: const ValueKey('spendSaid'), style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)),
-            ])),
-            const SizedBox(width: 10),
-            Text(spend.cap > 0 ? '\$${_amount(spend.cap)}' : '不限', style: TextStyle(color: palette.text2, fontSize: 14.5)),
-            Icon(Icons.chevron_right, size: 18, color: palette.text3),
-          ])),
-        ),
-      ],
+      ..._settings(sheet, view),
       const SizedBox(height: 12),
     ];
   }
@@ -945,13 +928,14 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   static String _amount(double cap) => cap == cap.roundToDouble() ? cap.toStringAsFixed(0) : '$cap';
 
   /// Sets the daily cap: a number of USD, empty or 0 for none. The backend checks it and says what is wrong with it.
-  Future<void> _spendCap(BuildContext sheet, double cap) async {
+  /// [today]: what today came to and what to know about the cap just now, in the backend's words.
+  Future<void> _spendCap(BuildContext sheet, double cap, String today) async {
     var value = cap > 0 ? _amount(cap) : '';
     final typed = await showDialog<String>(context: sheet, builder: (dialog) => AlertDialog(
           title: const Text('每天的花费上限'),
           content: TextFormField(
             key: const ValueKey('spendCapInput'), initialValue: value, autofocus: true, keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(prefixText: '\$ ', hintText: '不限', helperText: '到了上限，领航只回你对它说的话，别的先放着，第二天接着办。留空或 0 是不设上限。', helperMaxLines: 4),
+            decoration: InputDecoration(prefixText: '\$ ', hintText: '不限', helperText: '$today。到了上限，领航只回你对它说的话，别的先放着，第二天接着办。留空或 0 是不设上限。', helperMaxLines: 6),
             onChanged: (text) => value = text,
           ),
           actions: [
@@ -960,6 +944,43 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           ]));
     if (typed == null) return;
     await act(() => widget.client.leadSpendCap(typed.isEmpty ? 0 : num.tryParse(typed) ?? typed));
+  }
+
+  /// Under the model and 思考量, what else is set for 领航, one line each as on the desktop's model menu: what today cost and the
+  /// daily cap (the backend's words; what to know about the cap just now stands in the day's place), 巡查, 简报时间. A backend
+  /// too old to have one of them says nothing of it, and it is not shown.
+  List<Widget> _settings(BuildContext sheet, LeadView view) {
+    final palette = sheet.palette;
+    final spend = view.spend, patrol = view.patrol, briefAt = view.briefAt;
+    Widget line(Widget title, List<Widget> trailing, {Key? key, VoidCallback? onTap}) => InkWell(
+          key: key, borderRadius: BorderRadius.circular(8), onTap: onTap,
+          child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 44), child: Row(children: [Expanded(child: title), const SizedBox(width: 10), ...trailing])),
+        );
+    Text words(String text, {Key? key}) => Text(text, key: key, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontSize: 14.5));
+    Future<void> pick(String now) async {
+      final parts = now.split(':');
+      final picked = await showTimePicker(context: sheet, initialTime: TimeOfDay(hour: int.tryParse(parts.first) ?? 9, minute: parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0),
+          helpText: '每天几点发简报', confirmText: '确定', cancelText: '取消', hourLabelText: '时', minuteLabelText: '分', errorInvalidText: '写一个有效的时间', builder: (context, child) => MediaQuery(data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true), child: child!));
+      if (picked == null) return;
+      await act(() => widget.client.leadBriefAt('${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}'));
+    }
+    return [
+      if (spend != null || (patrol != null && briefAt != null)) const SizedBox(height: 10),
+      if (spend != null)
+        line(words(spend.note.isNotEmpty ? spend.note : spend.said, key: const ValueKey('spendSaid')), [
+          Text(spend.cap > 0 ? '每天上限 \$${_amount(spend.cap)}' : '不设上限', style: TextStyle(color: palette.text2, fontSize: 14.5)),
+          Icon(Icons.chevron_right, size: 18, color: palette.text3),
+        ], key: const ValueKey('spendCap'), onTap: () => _spendCap(sheet, spend.cap, [spend.said, if (spend.note.isNotEmpty) spend.note].join('；'))),
+      if (patrol != null && briefAt != null) ...[
+        line(words('巡查'), [Switch(key: const ValueKey('patrol'), value: patrol, onChanged: (on) => act(() => widget.client.leadPatrol(on)))]),
+        line(words('简报时间'), [
+          if (briefAt.isNotEmpty) TextButton(key: const ValueKey('briefAt'), onPressed: () => pick(briefAt), child: Text(briefAt))
+          else Text('不发', style: TextStyle(color: palette.text2, fontSize: 14.5)),
+          // (Switched on again it is 09:00, the time it has until one is picked.)
+          Switch(key: const ValueKey('brief'), value: briefAt.isNotEmpty, onChanged: (on) => act(() => widget.client.leadBriefAt(on ? '09:00' : ''))),
+        ]),
+      ],
+    ];
   }
 
   @override
@@ -1322,7 +1343,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         ])),
       // A reply's time is under its words, on its side (as under a conversation's answer); its head says only whose words go to whom.
       'lead' => _LeadMark(key: key, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const _Flow(from: _lead, to: _you),
+          // (Said unasked: what brought it is marked beside who said it.)
+          _Flow(from: _lead, to: _you, tag: const {'brief': '简报', 'patrol': '巡查', 'alarm': '闹钟'}[item.proactive] ?? ''),
           WholeMessage(text: item.text, child: StreamingAnswer(immediate: true, key: _replyWords[item.id] ?? const ValueKey('words'), text: item.text, live: false, onConversation: openConversation)),
           for (final card in cards) _item(card),
           if (showTask) _ticket(item.taskId),
@@ -2173,8 +2195,10 @@ class _Time extends StatelessWidget {
 /// Whose words go to whom, on everything on 领航's side: 会话 → 领航, 领航 → 会话, 领航 → 你 (⇄: it asked and 领航 answered).
 /// It comes from the line's type, never from its words; what the user says has none (it is all said to 领航).
 class _Flow extends StatelessWidget {
-  const _Flow({required this.from, required this.to, this.arrow = '→', this.fromColour, this.toColour});
+  const _Flow({required this.from, required this.to, this.arrow = '→', this.fromColour, this.toColour, this.tag = ''});
   final String from, to, arrow;
+  /// What brought words 领航 said unasked (简报, 巡查, 闹钟), after the two ends; '' for none.
+  final String tag;
   /// A conversation's end carries its project's dot.
   final Color? fromColour, toColour;
   @override
@@ -2192,6 +2216,10 @@ class _Flow extends StatelessWidget {
       ...end(from, fromColour),
       Padding(padding: const EdgeInsets.symmetric(horizontal: 5), child: Text(arrow, style: TextStyle(color: palette.text3, fontSize: 12.5))),
       ...end(to, toColour),
+      if (tag.isNotEmpty) Container(
+        key: const ValueKey('leadOwn'), margin: const EdgeInsets.only(left: 6), padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+        decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(9)),
+        child: Text(tag, style: TextStyle(color: palette.text3, fontSize: 11.5))),
     ]));
   }
 }

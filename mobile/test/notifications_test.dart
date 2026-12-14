@@ -109,6 +109,41 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('what 领航 said unasked notifies once in the background, and a tap opens its page', (tester) async {
+    final backend = FakeBackend()..seedDemo();
+    backend.lead = {'configured': true, 'enabled': true, 'names': ['gpt'], 'chosen': '', 'rules': [], 'watching': [], 'rest': 0, 'working': null, 'draft': '', 'step': ''};
+    backend.leadItems.add({'id': 'b1', 'at': '2026-12-14T01:00:00.000Z', 'type': 'lead', 'text': '等你的有 1 件：「导出报表」失败了', 'proactive': 'brief'});
+    // (There before the app left the foreground: not notified.)
+    backend.leadSaid({'id': 'old', 'at': '2026-12-13T01:00:00.000Z', 'kind': 'patrol', 'text': '昨天的'});
+    final notifier = FakeNotifier();
+    await pumpApp(tester, backend, notifier: notifier);
+    await lifecycle(tester, background);
+    await settle(tester, 3);
+    backend.leadSaid({'id': 'b1', 'at': '2026-12-14T01:00:00.000Z', 'kind': 'brief', 'text': '等你的有 1 件：「导出报表」失败了'});
+    await settle(tester);
+    backend.changed();
+    await settle(tester);
+    expect(notifier.shown.map((event) => (event.kind, event.title, event.body)), [(ConversationEventKind.lead, '领航 · 今日简报', '等你的有 1 件：「导出报表」失败了')]);
+    expect(notifier.shown.single.payload, startsWith(leadPayload));
+    await lifecycle(tester, foreground);
+    notifier.tap(notifier.shown.single.payload);
+    await settle(tester);
+    expect(find.text('等你的有 1 件：「导出报表」失败了'), findsOneWidget);
+    // Another backend's: it says so and opens nothing.
+    await tester.pageBack();
+    await settle(tester);
+    notifier.tap('${leadPrefix('elsewhere')}x1');
+    await settle(tester);
+    expect(find.text('这是另一个后端的领航说的，请切换后查看'), findsOneWidget);
+    await teardown(tester);
+  });
+
+  test('领航\'s own words are titled by what brought them', () {
+    LeadNotice notice(String kind) => LeadNotice.fromJson({'id': kind, 'kind': kind, 'text': '话'});
+    expect([for (final event in leadEvents([notice('brief')], [notice('brief'), notice('patrol'), notice('alarm'), notice('new')], 'p')) (event.title, event.payload)],
+        [('领航 · 巡查发现', 'lead:p:patrol'), ('领航 · 闹钟到了', 'lead:p:alarm'), ('领航', 'lead:p:new')]);
+  });
+
   testWidgets('with a chat open, going to the background still watches every conversation', (tester) async {
     final backend = FakeBackend()..seedDemo();
     final notifier = FakeNotifier();

@@ -480,6 +480,12 @@
       if (backendId === CF.state.backendId) CF.leadBoard.open(taskId);
       return;
     }
+    // What 领航 said unasked (its brief, what a patrol found): its page, on that backend.
+    if (page === 'lead') {
+      if (backendId !== CF.state.backendId) { remember({ name: 'lead' }); await connect(backendId); }
+      CF.app.go({ name: 'lead' });
+      return;
+    }
     // A 定时 that did not start: its page, on that backend.
     if (page === 'schedules') {
       if (backendId !== CF.state.backendId) { remember({ name: 'schedules' }); await connect(backendId); }

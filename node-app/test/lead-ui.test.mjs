@@ -2490,13 +2490,14 @@ test('a task\'s budget card: 领航\'s own question, its words open, answered wi
   assert.deepEqual(sent.at(-1), ['POST', 'lead/asks/bq1', { answer: '再给 12 轮' }]);
 });
 
-test('每天的花费上限 is a line of the model menu: the cap, under it what today came to; it opens a sheet that sets the cap', async () => {
+test('今天花费 and 每天上限 are one line of the model menu: what today came to and the cap; it opens a sheet that sets the cap', async () => {
   const { sheets, sent, CF, state } = grantPage();
   assert.equal(CF.lead.spendItem({}), null, 'a backend from before it');
   const none = CF.lead.spendItem({ spend: { cap: 0, said: '今天花了 $0.42（12 次）', note: '' } });
-  assert.deepEqual([none.label, none.hint], ['每天的花费上限 · 不限', '今天花了 $0.42（12 次）']);
+  assert.deepEqual([none.label, none.hint], ['今天花了 $0.42（12 次） · 不设上限', undefined]);
   const capped = CF.lead.spendItem({ spend: { cap: 2.5, said: '今天花了 $2.51（40 次）', note: '今天到上限了，只回你的话' } });
-  assert.deepEqual([capped.label, capped.hint], ['每天的花费上限 · $2.5', '今天花了 $2.51（40 次）；今天到上限了，只回你的话']);
+  // What to know about the cap just now stands in the day's place on the line; the sheet says both.
+  assert.deepEqual([capped.label, capped.hint], ['今天到上限了，只回你的话 · 每天上限 $2.5', undefined]);
   // The sheet: today's line, the cap as it is, and 保存 sends the number (empty: no cap).
   let foot = [];
   const made = CF.sheet;
@@ -2932,4 +2933,55 @@ test('reconnect overrides the forward summary until a fresh snapshot, then text 
   CF.state.backendId = 'other';
   reads[4].resolve(state);
   await watch;
+});
+
+test('what 领航 said unasked is marked beside its name; its menu is one list, a plain line each: the models, 思考量, today\'s spend and the cap, 巡查, 简报时间; 巡查 and 简报时间 are set through the same call the phone makes', async () => {
+  // A brief, a patrol's finding and an alarm's are marked; an answer is not.
+  const { CF: drawn } = loadThread();
+  const line = (id, proactive) => ({ id, at: '2026-12-14T01:00:00.000Z', type: 'lead', text: '等你的有 1 件', ...(proactive ? { proactive } : {}) });
+  const thread = mount(h('div', drawn.lead.thread([line('l1', 'brief'), line('l2', 'patrol'), line('l3', 'alarm'), line('l4')]).filter(Boolean)));
+  assert.deepEqual(thread.all('lead-own').map(node => node.textContent), ['简报', '巡查', '闹钟']);
+  assert.equal(thread.all('lead-flow').length, 4);
+
+  const { CF, visit } = page();
+  const state = CF.state.lead;
+  Object.assign(state, { names: ['m'], chosen: '', thinking: 'high', thinkingLevels: [{ id: 'high', label: '高' }], spend: { cap: 0, said: '今天花了 $0.42（12 次）', note: '' }, patrol: true, briefAt: '09:00' });
+  const sent = [];
+  CF.api = async (method, path, body) => { sent.push(JSON.parse(JSON.stringify([method, path, body]))); Object.assign(state, body); return state; };
+  let bar = null;
+  let menu = [];
+  let sheet = null;
+  CF.app.setBar = node => { bar = node; };
+  CF.menu = (_anchor, items) => { menu = [...items].filter(item => item !== '-'); };
+  CF.sheet = (options, build) => { sheet = { options, body: build(), buttons: [], closed: false, said: '', error: words => { sheet.said = String(words); }, close: () => { sheet.closed = true; }, foot: (...buttons) => { sheet.buttons = buttons; } }; return sheet; };
+  visit();
+  const open = () => { bar.find('button').find(button => button.textContent === 'm').click(); return menu; };
+  assert.deepEqual(open().map(item => [item.label, item.checked ?? null]), [['m', true], ['思考量 · 高', true],
+    ['今天花了 $0.42（12 次） · 不设上限', null], ['巡查', true], ['简报时间 · 09:00', null], ['管理模型…', null]]);
+  assert.ok(open().every(item => item.hint === undefined), 'one line each: nothing under a line');
+  open().find(item => item.label === '巡查').run();
+  await settle();
+  assert.deepEqual(sent, [['PUT', 'lead/model', { patrol: false }]]);
+  assert.equal(open().find(item => item.label === '巡查').checked, false);
+  // 简报时间: a time of day, or none.
+  open().find(item => item.label.startsWith('简报时间')).run();
+  assert.deepEqual([sheet.options.title, sheet.body.value, sheet.buttons.map(button => button.textContent)], ['简报时间', '09:00', ['不发简报', '保存']]);
+  sheet.body.value = '';
+  sheet.buttons[1].click();
+  assert.equal(sheet.said, '选一个时间');
+  sheet.body.value = '18:30';
+  sheet.buttons[1].click();
+  await settle();
+  assert.deepEqual([sent.at(-1), sheet.closed], [['PUT', 'lead/model', { briefAt: '18:30' }], true]);
+  assert.ok(open().some(item => item.label === '简报时间 · 18:30'));
+  open().find(item => item.label.startsWith('简报时间')).run();
+  sheet.buttons[0].click();
+  await settle();
+  assert.deepEqual(sent.at(-1), ['PUT', 'lead/model', { briefAt: '' }]);
+  assert.ok(open().some(item => item.label === '简报时间 · 不发'));
+  // A backend from before them says neither: the menu offers neither.
+  delete state.patrol;
+  delete state.briefAt;
+  CF.lead.refresh && await CF.lead.refresh();
+  assert.ok(!open().some(item => item.label === '巡查' || item.label.startsWith('简报时间')));
 });

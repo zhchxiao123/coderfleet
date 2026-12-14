@@ -23,6 +23,7 @@ import { Lead, LeadError, LEAD_UPLOADS, leadUploads, THINKING_SAID, type Schedul
 import { Workspace, homeFile, leadHome } from './lead-workspace.js';
 import { thinkingOf } from './lead-engine.js';
 import { spendCapOf } from './lead-spend.js';
+import { BRIEF_SAID, briefTime } from './lead-patrol.js';
 import { BoardError } from './lead-board.js';
 import { Lifecycle, type Operation } from './lifecycle.js';
 import { assertProjectDirectory, projectDirectories, planProject, type CreateMode, type ProjectPlan } from './project-create.js';
@@ -921,7 +922,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   });
   const lead: Lead = new Lead(config.stateDirectory, {
     workspace: leadWorkspace,
-    // A day of 领航's spending is a day in the workspace's time zone.
+    // The workspace's time zone: a day of 领航's spending is a day there, and 简报时间 and its alarms go by that clock.
     timeZone: zoneOr,
     // 领航's local MCP servers run in the 领航工具 container (started here on first use), never on this machine.
     leadTools: (command, env) => lifecycle.leadTools(command, env),
@@ -1008,6 +1009,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       accounts: item.accounts.filter(chatAccount).map(account => ({ name: account.name, type: account.type, used: usedMost(account), paid: account.auth === 'env' })),
     })).filter(item => item.accounts.length),
     dispatchRules: () => readDispatch(workspace),
+    // What a patrol goes by: when a turn's worker last wrote to its log, the messages that wait for a conversation, the workspace's clock.
+    activity: turnId => { try { return statSync(store.logPath(turnId)).mtime.toISOString(); } catch { return ''; } },
+    queued: id => followUps.list(id).map(item => ({ id: item.id, createdAt: item.createdAt })),
     modelIds: async (projectId, account) => {
       const target = chatProject(projectId, account);
       if (!target) throw new LeadError('项目里没有这个账号，或它不支持对话');
@@ -1752,20 +1756,22 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         const completed = new Map(all.filter(c => c.taskTitle && c.status === 'done' && !c.attention &&
           (!c.job || c.job === 'accepted' || c.job === 'discarded') && latest.has(c.id)).map(c => [c.id, latest.get(c.id)!]));
         const taskNotices = query.length ? [] : lead.taskNotices(completed);
+        // What 领航 said unasked (a brief, what a patrol or an alarm turned up): both Apps notify each once, as for a task notice.
+        const leadNotices = query.length ? [] : lead.notices();
         // 定时 whose latest run by the clock did not start: both Apps notify each once (notifications.ts, notifications.dart).
         const scheduleFailures = schedules.list().flatMap(item => {
           const last = item.runs.at(-1);
           return last?.result === 'failed' && !last.manual ? [{ id: item.id, at: last.at, projectId: item.projectId, label: labelOf(item.rule), name: scheduleName(item), prompt: item.prompt, note: last.note ?? '' }] : [];
         });
         if (!limit && !query.length) {
-          const etag = digest([found, scheduleFailures, taskNotices]);
-          return etag === since ? undefined : { etag, conversations: found, scheduleFailures, taskNotices };
+          const etag = digest([found, scheduleFailures, taskNotices, leadNotices]);
+          return etag === since ? undefined : { etag, conversations: found, scheduleFailures, taskNotices, leadNotices };
         }
         // 轮到谁 first, as the Apps section the list: what waits for the user, then what is at work, then the rest by time.
         const ordered = [...found.filter(item => item.turn === 'you'), ...found.filter(item => item.turn === 'ai'), ...found.filter(item => !item.turn)];
         const conversations = (limit ? ordered.slice(0, limit) : ordered).map(item => ({ ...item, preview: preview(latest.get(item.id)) }));
-        const etag = digest([conversations, found.length, scheduleFailures, taskNotices]);
-        return etag === since ? undefined : { etag, conversations, total: found.length, scheduleFailures, taskNotices };
+        const etag = digest([conversations, found.length, scheduleFailures, taskNotices, leadNotices]);
+        return etag === since ? undefined : { etag, conversations, total: found.length, scheduleFailures, taskNotices, leadNotices };
       });
       return result ?? { etag: since, unchanged: true };
     }],
@@ -2164,17 +2170,22 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return lead.view();
     })],
     // { model }: which model 领航 judges with ('' = the first one); { thinking }: how much it thinks before it answers
-    // (off, low, medium, high); { spendCap }: the most it may cost in a day, in USD (0 = no cap). The App and the phone both
-    // set them; a call may set any of them.
+    // (off, low, medium, high); { spendCap }: the most it may cost in a day, in USD (0 = no cap); { patrol }: whether it looks
+    // over the tasks by itself every few minutes; { briefAt }: when its daily brief is written (`HH:MM` in the workspace's zone,
+    // '' = never). The App and the phone both set them; a call may set any of them.
     ['PUT', /^lead\/model$/, async request => leadCall(async () => {
       const input = await body(request);
-      if (!('model' in input) && !('thinking' in input) && !('spendCap' in input)) throw new HttpError(400, 'Invalid setting');
+      if (!['model', 'thinking', 'spendCap', 'patrol', 'briefAt'].some(key => key in input)) throw new HttpError(400, 'Invalid setting');
       // All are looked at before any is kept: a call that names a wrong one changes nothing.
       if ('thinking' in input && !thinkingOf(input.thinking)) throw new HttpError(400, THINKING_SAID);
       if ('spendCap' in input) { try { spendCapOf(input.spendCap); } catch (error) { throw new HttpError(400, message(error)); } }
+      if ('patrol' in input && typeof input.patrol !== 'boolean') throw new HttpError(400, 'Invalid setting');
+      if ('briefAt' in input && briefTime(input.briefAt) === undefined) throw new HttpError(400, BRIEF_SAID);
       if ('model' in input) setModelUse(workspace, 'lead', text(input.model).trim());
       if ('thinking' in input) lead.setThinking(input.thinking);
       if ('spendCap' in input) lead.setSpendCap(input.spendCap);
+      if ('patrol' in input) lead.setPatrol(input.patrol);
+      if ('briefAt' in input) lead.setBriefAt(input.briefAt);
       return lead.view();
     })],
     ['PUT', /^conversations\/([\w-]+)\/lead$/, async (request, [id]) => {

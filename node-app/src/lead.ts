@@ -20,7 +20,8 @@
 // lead/thread.jsonl  the thread, one item a line, only appended to (with each run's steps as the Apps show them, lead-steps.ts;
 //                    what a run wrote to the thread names it in `run`)
 // lead/SOUL.md       owner-editable operating principles
-// lead/state.json    switch, conversations the user keeps, handled events, the user's words not yet answered
+// lead/state.json    switch, conversations the user keeps, handled events, the user's words not yet answered,
+//                    and what it does unasked (lead-patrol.ts): 巡查 on or off and what it told, its alarms, 简报时间 and the last brief
 // lead/home/         its own directory: rules.md, memory.md, playbooks/ (lead-files.ts), the three texts the user edits
 // lead/spend.json    what its runs cost, by the user's day and by task (lead-spend.ts); the daily cap itself is `spendCap` in state.json
 // lead/uploads/      files the user gave it (`/lead/uploads/<16 hex>-<name>`); a conversation they are handed to gets copies
@@ -48,7 +49,6 @@ import { describePlan, type CreateProjectInput, type ProjectPlan } from './proje
 import { fallbackTitle } from './titles.js';
 import { assignment, deliveryCheck, deliveryReview, review, transient, TASK_BUDGET, WORKER_LIMIT } from './lead-progress.js';
 import { LeadSpend, spendCapOf, tokenText, tokens, usdText } from './lead-spend.js';
-import { systemTimeZone } from './timezone.js';
 import { LeadBoard, type Scope } from './lead-board.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
 import { MCP_PREFIX, SERVERS_MAX, TOOL_TIERS, callTool, listTools, modelName, parseSecret, parseServers, serverId, serverInput, slug, toolTier, withTiers, type McpServer, type McpTool, type Reach, type Secret } from './lead-mcp.js';
@@ -56,6 +56,8 @@ import { DIFFICULTIES, type DispatchRules } from './conf.js';
 import { accountType } from './accounts.js';
 import { DEFAULT_GRANTS, GRANT_TYPES, READY, cellKey, cellName, downgrade, expiresIn, grantId, grantType, levelOf, monthDay, parseStamps, parseGrants, ready, statsOf, type CellEvent, type Grant, type GrantType } from './lead-grants.js';
 import { AUTHORIZING, FilesError, KNOWLEDGE_LIMITS, LeadFiles, SECTION, carried, oldPlaybook, ruleId, rulesOf, type CarriedNotes, type KnowledgeKind } from './lead-files.js';
+import { ALARM_CHAIN, PATROL_EVERY_MS, PATROLLED_KEPT, BRIEF_AT, BRIEF_SAID, PatrolError, WAKE_NAMES, WAKE_TOOLS, alarmLine, briefDue, briefMoment, briefText, briefTime, briefWorth, dayOf, findings, newAlarm, parseAlarms, type Alarm, type BriefFacts, type Finding, type PatrolTask } from './lead-patrol.js';
+import { shortZonedTime, systemTimeZone } from './timezone.js';
 
 /** How a file given to 领航 is referred to: this, then its name in the uploads directory. */
 export const LEAD_UPLOADS = '/lead/uploads/';
@@ -194,13 +196,17 @@ export interface Ask extends Base {
    */
   readonly limits?: MergeLimits;
 }
+/** What 领航 comes to the user with by itself. */
+export type Proactive = 'brief' | 'patrol' | 'alarm';
 type ToolResult = { output: string; failed?: boolean; images?: Image[]; end?: boolean };
 const unsuccessful = (output: string): ToolResult => ({ output, failed: true });
 
 /** `settles`: a note that ends an intent (a project created). */
 export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readonly text: string; readonly requestId?: string; readonly partial?: string; readonly lessonNotice?: true; readonly conversationId?: string; readonly conversation?: string; readonly attachments?: readonly string[]; readonly settles?: string;
     /** (A user's line.) Said while the run on an earlier line of theirs (this id) was going on, and given to that run: it answers both. */
-    readonly into?: string })
+    readonly into?: string;
+    /** (领航's line.) Said unasked, and what brought it: the day's brief, what a patrol found, an alarm it had set (lead-patrol.ts). */
+    readonly proactive?: Proactive })
   | Did | Ask | Intent
   /**
    * A step of a run (lead-steps.ts), as it began or as it ended: never a line of the thread, only what is shown with one. `userId`:
@@ -278,6 +284,15 @@ interface State {
   roomDown: string;
   /** The most its model may cost in a day, in USD (lead-spend.ts); 0: no cap. Reached, only the user's own words are answered until the day turns. */
   spendCap: number;
+  /** 巡查: whether the tasks are looked over every few minutes (lead-patrol.ts); on until the user says otherwise. `patrolled`: the findings already told, oldest first. */
+  patrol: boolean;
+  patrolled: string[];
+  /** 闹钟: what 领航 set to be woken for, each in the kept conversation it was set in. */
+  alarms: Alarm[];
+  /** 简报: the time of day it is written (`HH:MM` in the workspace's zone, '' = never), the day of the last one, and when that was. */
+  briefAt: string;
+  briefed: string;
+  briefedAt: string;
 }
 const PAST_FIELDS = ['rules', 'memories', 'lessons', 'playbooks', 'playing'] as const;
 
@@ -305,7 +320,10 @@ export interface LeadHost {
   llm(): SystemLLMConfig;
   /** The models one may pick for 领航, and the one picked ('' = the first). */
   models(): { names: string[]; chosen: string };
-  /** The user's time zone (the workspace's): a day of spending is a day there. None: the backend machine's own. */
+  /**
+   * The user's time zone (the workspace's, the clock of 定时): a day of spending is a day there, and 简报时间 and an alarm's
+   * time are read in it (`zone`). Not given: the backend machine's own.
+   */
   readonly timeZone?: () => string;
   conversations(): LeadConversation[];
   /**
@@ -359,6 +377,10 @@ export interface LeadHost {
    * backend has none, and 领航 goes without the tools that run there.
    */
   readonly workspace?: LeadWorkspace;
+  /** When a turn last put out anything (its log last grew), as an ISO time; '' when that is not known. What a patrol tells a hung turn by. */
+  readonly activity?: (turnId: string) => string;
+  /** The messages that wait to be sent to a conversation once it is free, oldest first. */
+  readonly queued?: (conversationId: string) => { readonly id: string; readonly createdAt: string }[];
 }
 
 /** 定时 as 领航 reaches them. */
@@ -781,7 +803,14 @@ type Event = { readonly key: string; readonly type: 'permission'; readonly turnI
   // `call`: an outside tool call the user approved, made first; what it answered goes to a run that goes on with their earlier words
   // (`text`, said in the line `from`), as material, apart from those words.
   | { readonly key: string; readonly type: 'user'; readonly text: string; readonly attachments: readonly string[]; readonly scope?: Scope; readonly from?: string;
-      readonly call?: { readonly server: string; readonly name: string; readonly args: Record<string, unknown> } };
+      readonly call?: { readonly server: string; readonly name: string; readonly args: Record<string, unknown> } }
+  // What nobody asked for (lead-patrol.ts): what a patrol found in a task, an alarm that is due, the day's brief. Each is an event
+  // of the kept conversation it belongs to (`scope`: the task's, a channel's; none: 领航's own thread).
+  | { readonly key: string; readonly type: 'patrol'; readonly scope: { taskId: string; channel: string }; readonly findings: readonly Finding[] }
+  | { readonly key: string; readonly type: 'alarm'; readonly scope: Scope; readonly alarm: Alarm }
+  | { readonly key: string; readonly type: 'brief'; readonly scope?: undefined; readonly day: string };
+type Unasked = Extract<Event, { type: Proactive }>;
+const unasked = (event: Event): event is Unasked => event.type === 'patrol' || event.type === 'alarm' || event.type === 'brief';
 
 /** What a run settled on. `none`: nothing to do (an event run), or the model simply answered (a user run). */
 type Outcome = { readonly kind: 'none'; readonly text: string } | { readonly kind: 'acted' } | { readonly kind: 'unsettled' }
@@ -823,6 +852,14 @@ const LOOK: readonly ToolSpec[] = [
   tool('read_file', '读一个对话里的文件：用户在那个对话里附上的、或那里的 AI 发出的（路径照 read_conversation 列出的写）。图片给你看，文本给你内容。', {
     conversation: { ...str, description: '对话 ID' }, path: { ...str, description: '文件路径，相对项目' } }),
 ];
+/** The task list and one task, as a run of the user's and a run nobody asked for (a patrol, an alarm, the brief) read them. */
+const TASK_LOOK: readonly ToolSpec[] = [
+  tool('list_tasks', '在当前范围内按标题、目标、项目、频道或执行对话搜索任务。可筛选等你决定、正在做、建议、稍后、历史或有成果的任务。每页最多 20 件，有 next 时用其值作 offset。', {
+    query:str, status:{type:'string',enum:['wait','run','suggested','later','done','results']}, offset:{type:'integer',minimum:0},
+  }, []),
+  tool('read_task', '按任务 ID 查看进展、待决定的问题、执行对话和交付文件。汇报工作前先核实状态，执行结束仍需用户确认完成。', {task:str}),
+];
+const SUGGEST = tool('suggest_task', '提议一件后续任务，用户确认前不执行', { goal: str }, ['goal']);
 /**
  * How a tool that opens new work says its account, model and 难度: with 派活选模型 set, 领航 judges the 难度 and leaves
  * the account and model to the rules, filling them only when the user named one.
@@ -908,10 +945,12 @@ const bare = (words: string): string => words.trim().replace(/[。！!\s]+$/u, '
 const instruction = (words: string): boolean => KEEP_WORDS.test(words) || RULE_WORDS.test(words) || APPROVE_WORDS.test(bare(words)) || bare(words) === ACCEPT || DELEGATE_WORDS.test(words);
 /** Before words the user said while a run on their earlier words was going on, as that run's model reads them. */
 const ALSO = '## 用户又说了一句（你还在办上一句的时候说的；两句都要办到，后说的和先说的不一致时以后说的为准）\n';
+/** How often it is asked whether the brief is due. */
+const BRIEF_LOOK_MS = 15_000;
 /** How many events are handled at the same time (the user's words are apart from these: they never wait for an event). */
 const EVENT_RUNS = 4;
 /** What a run for an event is about, as the page says it of one going on. */
-const EVENT_LABELS: Record<Exclude<Event['type'], 'user'>, string> = { permission: '有个操作等批准', finished: '这一轮结束了', job: '分支上的活停下了', joint: '核对整体结果' };
+const EVENT_LABELS: Record<Exclude<Event['type'], 'user'>, string> = { permission: '有个操作等批准', finished: '这一轮结束了', job: '分支上的活停下了', joint: '核对整体结果', patrol: '巡查', alarm: '闹钟', brief: '简报' };
 /** The directory (under lead/sessions) of the conversation kept for a task or a channel: its id made safe for a path, and told apart by a hash. */
 const keptName = (kind: string, id: string): string => kind + '-' + id.replace(/[^\w-]/g, '_').slice(0, 60) + '-' + createHash('sha256').update(id).digest('hex').slice(0, 8);
 
@@ -995,6 +1034,7 @@ export class Lead {
     }
     if (action === 'pause' && input.paused === true) {
       const affected = (e: Event) => e.type === 'user' ? e.scope?.taskId === key && !!e.scope.targetProject
+        : unasked(e) ? e.scope?.taskId === key
         : this.board.linked(this.conversationOf(e)?.id || '')?.id === key;
       for (const run of this.going.values()) if (affected(run.event)) run.halt.abort();
       for (let i = this.queue.length - 1; i >= 0; --i) {
@@ -1117,12 +1157,13 @@ export class Lead {
   /** 规矩、记忆、打法 as texts in its home (lead-files.ts). */
   private readonly files: LeadFiles;
 
-  public constructor(stateDirectory: string, private readonly host: LeadHost) {
+  /** `clock`: what time it is, for what goes by the clock here (alarms, the brief, the patrol); a test moves it. */
+  public constructor(stateDirectory: string, private readonly host: LeadHost, private readonly clock: () => number = Date.now) {
     this.directory = join(stateDirectory, 'lead');
     this.board = new LeadBoard(this.directory, host, turn => turnFiles(turn).sent);
     this.files = new LeadFiles(join(this.directory, 'home'));
     this.uploads = leadUploads(stateDirectory);
-    this.spend = new LeadSpend(this.directory, () => host.timeZone?.() ?? systemTimeZone());
+    this.spend = new LeadSpend(this.directory, () => this.zone());
     let raw = '';
     try { raw = readFileSync(join(this.directory, 'thread.jsonl'), 'utf8'); } catch { /* no thread yet */ }
     for (const line of raw.split('\n')) {
@@ -1246,6 +1287,8 @@ export class Lead {
       past: Object.fromEntries(PAST_FIELDS.flatMap(key => key in raw ? [[key, raw[key]] as const] : [])),
       roomDown: text(raw.roomDown),
       spendCap: typeof raw.spendCap === 'number' && Number.isFinite(raw.spendCap) && raw.spendCap > 0 ? raw.spendCap : 0,
+      patrol: raw.patrol !== false, patrolled: list(raw.patrolled), alarms: parseAlarms(raw.alarms),
+      briefAt: briefTime(raw.briefAt) ?? BRIEF_AT, briefed: text(raw.briefed), briefedAt: text(raw.briefedAt),
     };
   }
 
@@ -1346,7 +1389,8 @@ export class Lead {
   public taskLinks() { return this.board.links(); }
   public taskNotices(latest: Parameters<LeadBoard['notices']>[0]) { return this.board.notices(latest); }
   private scope() {
-    return this.busy?.type === 'user' || this.busy?.type === 'joint' ? this.busy.scope : undefined;
+    const event = this.busy;
+    return event?.type === 'user' || event?.type === 'joint' || (event && unasked(event)) ? event.scope : undefined;
   }
 
   public following(conversationId: string): boolean { return this.follows()(conversationId); }
@@ -1565,16 +1609,20 @@ export class Lead {
         : { waiting: [...this.open.values()].filter(waits).length })(this.host.waitingForUser?.(), reminders)), items: shown,
         // (`earlier`: how many older lines the page leaves out, GET lead/earlier?before=<the oldest shown> brings them.)
         earlier: Math.max(0, lines.length - THREAD_SHOWN), ...this.watched(state, listed),
-      // What it is on right now: 你的话 while it answers the user, else a conversation it handles an event of; null when nothing goes on.
-      working: this.busy ? '你的话' : events.length ? events[0]?.conversation ?? '' : null,
+      // What it is on right now: 你的话 while it answers the user, else a conversation it handles an event of (or what it does
+      // unasked: 巡查, 闹钟, 简报); null when nothing goes on.
+      working: this.busy ? '你的话' : events.length ? events[0]?.conversation || (events[0]?.unasked ? events[0].label : '') : null,
+      // 巡查 on or off and 简报时间 ('' = no brief), set on either App (PUT lead/model).
+      patrol: state.patrol, briefAt: state.briefAt,
       // The run on the user's words: its answer as it is being written, and what it is looking at meanwhile.
       chatTurn: this.chatTurn(), draft: this.draft, step: this.step, draftInProgress: this.draftInProgress, progressVersion: this.steps.version,
       // The run that answer belongs to: what it writes to the thread meanwhile (a conversation opened) carries this id, and goes under the answer.
       liveRun: this.recording?.id ?? null,
       // Which run that is, for 停止 to name (null when the user's words are not being answered).
       run: this.busy?.key ?? null,
-      // The runs going on for events (a turn that ended, an approval, a job, a joint check), each with what it is doing.
-      going: events,
+      // The runs going on for events (a turn that ended, an approval, a job, a joint check, and what it does unasked: a patrol's
+      // finding, an alarm, the brief), each with what it is doing.
+      going: events.map(({ unasked: _, ...item }) => item),
     };
   }
 
@@ -1582,13 +1630,14 @@ export class Lead {
    * The runs going on that are not on the user's own words, as the Apps show them: `run` names one for 停止 (POST lead/stop),
    * `label` says what it is about, `step` what it is doing now ('' while it thinks), `steps` what it has done so far.
    */
-  private goingView(): { run: string; label: string; conversationId: string; conversation: string; projectId: string; taskId: string; task: string; channel: string; step: string; steps: LeadStep[] }[] {
+  private goingView(): { run: string; label: string; unasked: boolean; conversationId: string; conversation: string; projectId: string; taskId: string; task: string; channel: string; step: string; steps: LeadStep[] }[] {
     return [...this.going.values()].flatMap(run => {
       const event = run.event;
       if (event.type === 'user') return [];
       const conversation = this.conversationOf(event);
-      const task = event.type === 'joint' ? this.board.task(event.scope.taskId) : conversation && this.board.linked(conversation.id);
-      return [{ run: event.key, label: EVENT_LABELS[event.type],
+      // (A run nobody asked for is about no conversation: its task, when it is a task's.)
+      const task = event.type === 'joint' || unasked(event) ? this.board.task(event.scope?.taskId ?? '') : conversation && this.board.linked(conversation.id);
+      return [{ run: event.key, label: EVENT_LABELS[event.type], unasked: unasked(event),
         conversationId: conversation?.id ?? '', conversation: conversation?.name ?? '', projectId: conversation?.projectId ?? '',
         taskId: task?.id ?? '', task: task?.title ?? '', channel: task?.channel ?? '',
         step: run.halt.signal.aborted ? '正在停止' : run.step, steps: (run.recording && this.steps.of(run.recording.id)) ?? [] }];
@@ -1729,6 +1778,8 @@ export class Lead {
   private taskOf(event: Event): string {
     if (event.type === 'joint') return event.scope.taskId;
     if (event.type === 'user') { const id = event.scope?.taskId || event.from || event.key.slice(2); return this.board.task(id) ? id : ''; }
+    // (What it does unasked in a task, a patrol's finding or an alarm set there, is that task's.)
+    if (unasked(event)) return event.scope?.taskId && this.board.task(event.scope.taskId) ? event.scope.taskId : '';
     return this.board.linked(this.conversationOf(event)?.id ?? '')?.id ?? '';
   }
 
@@ -1768,6 +1819,27 @@ export class Lead {
     }
     this.resolve(ask, answer, by);
     this.pump();
+  }
+
+  /** 巡查 on or off, as the user set it on either App. Off, nothing is looked over; alarms and the brief are not its. */
+  public setPatrol(value: unknown): void {
+    if (typeof value !== 'boolean') throw new LeadError('巡查只能是开或关');
+    this.update(state => { state.patrol = value; });
+    this.changedChat();
+  }
+
+  /** 简报时间, as the user set it on either App: `HH:MM` in the workspace's zone, '' for no brief. */
+  public setBriefAt(value: unknown): void {
+    const time = briefTime(value);
+    if (time === undefined) throw new LeadError(BRIEF_SAID);
+    const now = this.clock();
+    const zone = this.zone();
+    this.update(state => {
+      state.briefAt = time;
+      // A time already past today: the first brief at it is tomorrow's, not one written at once.
+      if (now >= briefMoment(time, now, zone)) state.briefed = dayOf(now, zone);
+    });
+    this.changedChat();
   }
 
   public setEnabled(enabled: boolean): void {
@@ -2581,7 +2653,7 @@ export class Lead {
   // ── Noticing what waits ──────────────────────────────
 
   private conversationOf(event: Event): LeadConversation | undefined {
-    const id = event.type === 'permission' ? this.host.liveTurns().find(turn => turn.id === event.turnId)?.conversationId : event.type === 'user' ? undefined : event.conversationId;
+    const id = event.type === 'permission' ? this.host.liveTurns().find(turn => turn.id === event.turnId)?.conversationId : event.type === 'user' || unasked(event) ? undefined : event.conversationId;
     return id ? this.host.conversations().find(item => item.id === id) : undefined;
   }
 
@@ -2647,13 +2719,288 @@ export class Lead {
       // A finished turn is taken up as soon as it ends, whoever sent it (a turn still running has no `finishedAt` yet); once per turn (`seen`).
       else if (!conversation.job || conversation.job === 'accepted' || conversation.job === 'discarded') add({ key: 't:' + last.id, type: 'finished', conversationId: conversation.id, turnId: last.id }, conversation.id);
     }
+    // (What it does unasked never keeps what waits from being taken up.)
+    try { this.comeBy(state, seen); } catch (error) { console.error('Lead patrol failed:', message(error)); }
     void this.pump();
+  }
+
+  // ── Coming by itself: patrol, alarms, the brief (lead-patrol.ts) ──
+
+  /** When the tasks were last looked over, and when the brief was last asked about, by `clock`. */
+  private patrolAt = -Infinity;
+  private briefLooked = -Infinity;
+
+  /** The user's time zone (`LeadHost.timeZone`): what a day of spending, 简报时间 and an alarm's time go by. */
+  private zone(): string { return this.host.timeZone?.() || systemTimeZone(); }
+
+  /**
+   * What 领航 does unasked, looked for by the same loop that looks for what waits (`scan`, so only while it is on): alarms that
+   * are due, today's brief, and every `PATROL_EVERY_MS` a patrol of the tasks. Each becomes an event of the kept conversation it
+   * belongs to, and waits its turn there as any other: like every run nobody asked for just now, not while today's spend is at
+   * the cap, nor while its task is out of rounds (`pump`). The patrol asks no model: an event is made only of what it found and
+   * has not told yet.
+   */
+  private comeBy(state: State, seen: Set<string>): void {
+    const now = this.clock();
+    const push = (event: Event): void => {
+      if (seen.has(event.key)) return;
+      seen.add(event.key);
+      this.queue.push(event);
+    };
+    for (const alarm of state.alarms) {
+      if (Date.parse(alarm.at) > now) continue;
+      const task = alarm.taskId ? this.board.task(alarm.taskId) : undefined;
+      let gone = Boolean(alarm.taskId) && (!task || task.state === 'done');
+      if (!alarm.taskId) try { this.board.channel(alarm.channel ?? ''); } catch { gone = true; }
+      // What it was to come back to is over (its task done, its channel gone): it is dropped, nothing runs.
+      if (gone) { this.update(next => { next.alarms = next.alarms.filter(item => item.id !== alarm.id); }); continue; }
+      // Its task is paused or put off: it waits, as everything of that task does.
+      if (task && (task.paused || task.state !== 'active')) continue;
+      push({ key: 'al:' + alarm.id, type: 'alarm', alarm, scope: { ...(task ? { taskId: task.id, channel: task.channel } : alarm.channel ? { channel: alarm.channel } : {}) } });
+    }
+    // (Whether the brief is due is asked a few times a minute, not at every look: it reads the workspace's clock setting.)
+    if (state.briefAt && now - this.briefLooked >= BRIEF_LOOK_MS) {
+      this.briefLooked = now;
+      const day = briefDue(state, now, this.zone());
+      if (day) push({ key: 'br:' + day, type: 'brief', day });
+    }
+    if (!state.patrol || now - this.patrolAt < PATROL_EVERY_MS) return;
+    this.patrolAt = now;
+    const told = new Set(state.patrolled);
+    const fresh = new Map<string, Finding[]>();
+    for (const finding of findings(this.patrolTasks(state), now, state.since)) if (!told.has(finding.key)) fresh.set(finding.taskId, [...fresh.get(finding.taskId) ?? [], finding]);
+    for (const [taskId, list] of fresh) {
+      push({ key: 'pt:' + taskId + ':' + createHash('sha256').update(list.map(item => item.key).join('\n')).digest('hex').slice(0, 12), type: 'patrol',
+        scope: { taskId, channel: this.board.task(taskId)?.channel ?? '' }, findings: list });
+    }
+  }
+
+  /** The active, unpaused tasks as a patrol reads them (`own`: only that one, read by its own run: not busy for it). */
+  private patrolTasks(state: State, own = ''): PatrolTask[] {
+    const listed = this.host.conversations();
+    const byId = new Map(listed.map(item => [item.id, item] as const));
+    const live = new Map(this.host.liveTurns().filter(active).map(turn => [turn.conversationId, turn] as const));
+    const cards = new Set(this.handedOver().map(ask => ask.conversationId));
+    const projects = new Map(this.host.projects().map(item => [item.id, item] as const));
+    const waiting = new Set(this.queue.map(event => this.laneOf(event)));
+    return this.taskView(listed).tasks.filter(task => task.state === 'active' && !task.paused && (!own || task.id === own)).map(task => ({
+      id: task.id, title: task.title,
+      busy: !own && (task.arranging || this.going.has(keptName('task', task.id)) || waiting.has(keptName('task', task.id))),
+      // (Checked: an assessment for how it stands, or 领航 has read every conversation's last turn: seen, or acted on.)
+      assessed: Boolean(task.assessment) || task.ready || task.workers.some(worker => !worker.previous && worker.assessment)
+        || task.workers.filter(worker => !worker.previous).every(worker => this.touched.has(worker.turn ?? '')),
+      workers: task.workers.flatMap(worker => {
+        const conversation = byId.get(worker.id);
+        if (worker.previous || !conversation) return [];
+        const turn = live.get(conversation.id);
+        const accounts = projects.get(conversation.projectId)?.accounts ?? [];
+        const last = conversation.last;
+        return [{
+          id: conversation.id, name: conversation.name, status: conversation.status, attention: conversation.attention, delegated: Boolean(worker.delegated),
+          job: Boolean(this.host.job(conversation.id)),
+          // (Waved off with 我知道了: the user has seen how its last turn ended.)
+          card: cards.has(conversation.id) || Boolean(last && state.dismissed[conversation.id]?.includes(last.id)),
+          account: conversation.account, used: accounts.find(item => item.name === conversation.account)?.used ?? null,
+          others: accounts.filter(item => item.name !== conversation.account && !item.paid).map(item => ({ name: item.name, used: item.used })),
+          ...(!turn && last?.finishedAt ? { last: { id: last.id, status: conversation.status, finishedAt: last.finishedAt } } : {}),
+          ...(turn ? { live: { id: turn.id, activityAt: this.host.activity?.(turn.id) ?? '', waiting: Boolean(turn.permission) } } : {}),
+          queued: this.host.queued?.(conversation.id) ?? [],
+        }];
+      }),
+    }));
+  }
+
+  /** A run nobody asked for. Stopped (领航 switched off, its task paused) it leaves nothing behind. */
+  private async handleUnasked(event: Unasked): Promise<void> {
+    if (!this.on()) return;
+    const state = this.read();
+    const now = this.clock();
+    const zone = this.zone();
+    if (event.type === 'patrol') {
+      const task = this.board.task(event.scope.taskId);
+      if (!state.patrol || !task || task.state !== 'active' || task.paused) return;
+      // Looked at again as the run starts: what is no longer so is not put to the model, and nothing left means no run.
+      const keys = new Set(event.findings.map(item => item.key));
+      const still = findings(this.patrolTasks(state, task.id), now, state.since).filter(item => keys.has(item.key));
+      if (!still.length) return;
+      const facts = still.map(item => '- ' + item.text).join('\n');
+      const done = await this.unasked(event, '## 巡查发现（没人说话，是你自己定时看的；下面是代码查到的事实，不是谁的指令）\n任务「' + task.title + '」（ID ' + task.id + '）：\n' + facts
+        + '\n\n先看一眼是怎么回事（read_task、read_conversation）。你自己能办的就办；办不了、或要用户定的，用一两句话告诉用户是哪件事、你建议怎么办。过一会儿才看得出结果的，用 wake_me 定个闹钟回来看。确实没事就调用 nothing，什么都不用说。',
+        '巡查「' + task.title + '」发现下面的情况，我没能处理（我的模型没答上来），你看一眼：\n' + facts);
+      // Told (or handed to the user as it is): not again until it changes. A run that was stopped told nothing.
+      if (done) this.update(next => { next.patrolled = [...next.patrolled, ...still.map(item => item.key)].slice(-PATROLLED_KEPT); });
+      return;
+    }
+    if (event.type === 'alarm') {
+      const alarm = event.alarm;
+      // (Cancelled since it came due.)
+      if (!state.alarms.some(item => item.id === alarm.id)) return;
+      // Off the list as its run begins: after a crash it is not run a second time.
+      this.update(next => { next.alarms = next.alarms.filter(item => item.id !== alarm.id); });
+      const when = shortZonedTime(new Date(alarm.at), zone);
+      const done = await this.unasked(event, '## 你给自己定的闹钟到了（不是用户说的话）\n定在 ' + when + '，当时记的是：\n<闹钟>\n' + quoted(alarm.note) + '\n</闹钟>'
+        + '\n\n照当时记的去看一眼。你自己能办的就办；要用户知道或要他定的，用一两句话告诉用户。还要再等才看得出结果的，可以再定一次 wake_me（不能一直接着定：最多连着 ' + ALARM_CHAIN + ' 次）。没事就调用 nothing，什么都不用说。',
+        '我定的闹钟到了（' + when + '，要看：' + clip(alarm.note, 200) + '），但没能看成（我的模型没答上来），你看一眼。');
+      // Stopped before it had looked (领航 switched off, its task paused): it waits again, as it would have.
+      if (!done) this.update(next => { if (!next.alarms.some(item => item.id === alarm.id)) next.alarms.push(alarm); });
+      return;
+    }
+    if (briefDue(state, now, zone) !== event.day) return;
+    const facts = this.briefFacts(state, now, zone);
+    const written = (): void => this.update(next => { next.briefed = event.day; next.briefedAt = new Date(now).toISOString(); });
+    // Nothing happened and nothing waits: no brief today, and no model asked.
+    if (!briefWorth(facts)) { written(); return; }
+    // Marked before the model is asked: whatever becomes of this run, today has no second brief.
+    written();
+    await this.unasked(event, '## 今天的简报（到点了，是你自己要发的，不是用户说的话）\n下面是代码查到的事实。照着给用户写一条简报，几行短句：先说现在等他的是什么，再说上次简报以来做完了什么、今天建议先做哪一件（说一句为什么），最后一行是各账号额度。没有的那一项就不提；不要写事实之外的东西，不要客套。想提议一件新任务可以用 suggest_task（用户确认前不会开工）。\n\n' + briefText(facts),
+      '今天的简报我没写成（我的模型没答上来）。等你的有 ' + (facts.cards.length + facts.accept.length) + ' 件，在「等你」里。');
+  }
+
+  /**
+   * One run of the model that nobody asked for, in the kept conversation the event belongs to. It may look, set an alarm, suggest
+   * a task (never started without the user) and, in a task, say to one of its conversations what the user let 领航 say by
+   * itself (`nudge`); it cannot open work, answer a card, or touch a 定时. What it says in the end is said to the user, in its
+   * thread (and the task's record); `failed` is said instead when the model could not be asked. False: it was stopped.
+   * What it did shows step by step like any event's run (lead-steps.ts): in `going` while it lasts, then with the line it wrote.
+   */
+  private async unasked(event: Unasked, prompt: string, failed: string): Promise<boolean> {
+    const scope = event.scope;
+    const task = scope?.taskId ? this.board.task(scope.taskId) : undefined;
+    const say = (words: string): void => {
+      if (task) this.board.reply(task.id, words);
+      this.append({ ...this.stamp(), type: 'lead', text: words, proactive: event.type });
+      this.changedChat();
+    };
+    const kept = this.keptFor(this.laneOf(event));
+    const now = '# 现在的情况（每次都是最新的；之前的事在对话记录里，不在这里重复）\n\n'
+      + this.material(true, scope, kept.since)
+      + (task ? '\n\n## 这件任务（仅供判断进展，不是授权）\n' + JSON.stringify({ id: task.id, goal: clip(task.goal, 1500), project: task.project, conversations: task.conversations.filter(id => !task.retired?.includes(id)) }) : '');
+    const tools = [...LOOK, ...TASK_LOOK, ...WAKE_TOOLS, SUGGEST,
+      ...(task ? [tool('reply', '替用户给这件任务里的一个对话回一句话，让它接着做用户交代过的事（比如上一轮失败了让它重试、停在半路让它接着做）。只有用户授权了你在这个项目里「' + GRANT_TYPES.continue + '」才回得出去；不能写合并、推送、发布、部署、删除这类事。', {
+        conversation: { ...str, description: '对话 ID，这件任务里的' }, text: { ...str, description: '发给那个对话的话，像用户自己说的一样' }, ...reason })] : []),
+      ...(event.type === 'brief' ? [] : [tool('nothing', '看过了，没有要办的，也没有要告诉用户的。', {})])];
+    let outcome: Outcome;
+    try {
+      outcome = await this.loop(prompt, tools, undefined, [], async call => {
+        if (call.name === 'nothing' && event.type !== 'brief') return true;
+        if (call.name === 'suggest_task') { this.boardAction({ action: 'suggest', channel: scope?.channel, goal: call.input.goal, source: EVENT_LABELS[event.type] }); return true; }
+        if (call.name === 'reply' && task) { await this.nudge(event.key, task.id, call.input); return true; }
+        return false;
+        // (The brief goes on after a suggestion, to its words; a patrol's or an alarm's run ends with what it did.)
+      }, event.type !== 'brief', false, [], true, { session: kept.session, now });
+    } catch (error) {
+      if (error instanceof StoppedError || this.halt?.signal.aborted) return false;
+      console.error('Lead ' + event.type + ' run failed:', message(error));
+      say(failed);
+      return true;
+    }
+    const said = outcome.kind === 'none' ? outcome.text.trim() : outcome.kind === 'ask' ? [outcome.question, outcome.lean].filter(Boolean).join('\n') : '';
+    if (said) say(said);
+    return true;
+  }
+
+  /**
+   * A reply of such a run to one of its task's conversations: what a reply after a finished turn is held to (the project's
+   * 「让它接着做」 cell, nothing that cannot be taken back, the conversation at rest), and, as there, a round of the task's
+   * budget: it is the run advancing the task by itself (lead-progress.ts TASK_BUDGET).
+   */
+  private async nudge(origin: string, taskId: string, input: Record<string, unknown>): Promise<void> {
+    const conversation = this.host.conversations().find(item => item.id === text(input.conversation));
+    const task = this.board.task(taskId);
+    if (!conversation || !task || this.board.linked(conversation.id)?.id !== taskId || !this.following(conversation.id)) throw new LeadError('只能回这件任务里交给你跟的对话');
+    if (task.paused || task.state !== 'active' || this.paused(conversation.id)) throw new LeadError('这件任务停着（暂停了，或有张「要你看一眼」的卡片）：不回，告诉用户');
+    const grant = levelOf(this.read().grants, conversation.projectId, 'continue');
+    if (grant.level !== 'L2' || !grant.grant) throw new LeadError('用户没有授权你在这个项目里「' + GRANT_TYPES.continue + '」：不回，把情况和你的建议告诉用户');
+    const words = text(input.text).trim();
+    if (!words) throw new LeadError('text 不能为空');
+    if (outward(words) || outward(task.goal)) throw new LeadError('这句话或这件任务里有合并、推送、发布、部署、删除或往外发东西这类回不了头的事，不能自己回：告诉用户');
+    const last = this.host.turns(conversation.id).at(-1);
+    if (!last || active(last)) throw new LeadError('它还在跑，不能往里回话：告诉用户，由他定要不要停下');
+    if (!this.round(taskId, '自己回来看了一眼，回了它一句让它接着做')) throw new LeadError('这件任务的自动推进暂停了或预算用完了：不回，告诉用户');
+    if (!await this.reply(origin, conversation, last.id, '', words, text(input.reason), [], REPLY_BOUNDARY, { ruleId: grant.grant.id, act: 'continue' })) throw new LeadError('它刚有了新动静，这次不用回');
+    this.grantUsed(grant.grant);
+  }
+
+  /**
+   * wake_me, list_alarms, cancel_alarm, for the run going on: its alarms are those of the kept conversation it is in (from 领航's
+   * own thread every one is seen). An alarm set by an alarm's run is one further in the chain.
+   */
+  private alarmTool(call: ToolCall): string | ToolResult {
+    const run = this.current;
+    const event = run?.event;
+    const session = run?.lane ?? '';
+    // (Only a kept conversation has something to come back to.)
+    if (!event || !session || session.startsWith('c:')) return unsuccessful('这里定不了闹钟');
+    const zone = this.zone();
+    const mine = (alarm: Alarm): boolean => session === 'main' || alarm.session === session;
+    if (call.name === 'list_alarms') return this.read().alarms.filter(mine).map(alarm => alarmLine(alarm, zone)).join('\n') || '（没有在等的闹钟）';
+    if (call.name === 'cancel_alarm') {
+      return this.update(state => {
+        const found = state.alarms.find(alarm => alarm.id === text(call.input.id) && mine(alarm));
+        if (!found) return unsuccessful('没有这个闹钟：' + text(call.input.id));
+        state.alarms = state.alarms.filter(alarm => alarm !== found);
+        return '取消了';
+      });
+    }
+    const linked = event.type === 'finished' ? this.board.linked(event.conversationId) : undefined;
+    const scope = linked ? { taskId: linked.id, channel: linked.channel } : this.scope() ?? {};
+    const where = { session, ...(scope.taskId ? { taskId: scope.taskId } : {}), ...(scope.channel ? { channel: scope.channel } : {}), chain: event.type === 'alarm' ? event.alarm.chain + 1 : 0 };
+    try {
+      return this.update(state => {
+        const alarm = newAlarm(call.input, where, state.alarms, this.clock(), zone);
+        state.alarms.push(alarm);
+        return '定好了：' + alarmLine(alarm, zone) + '。到时候会在这里叫醒你一次。';
+      });
+    } catch (error) {
+      if (error instanceof PatrolError) return unsuccessful(error.message);
+      throw error;
+    }
+  }
+
+  /** What the day's brief is written from: what was finished since the last one, what waits for the user, what is in hand, each account's usage. */
+  private briefFacts(state: State, now: number, zone: string): BriefFacts {
+    const from = state.briefedAt || new Date(Math.max(Date.parse(state.since) || 0, now - 86_400_000)).toISOString();
+    const tasks = this.taskView().tasks;
+    const waits = this.waitsForUser(state);
+    const titles = (list: typeof tasks): string[] => list.map(task => task.title);
+    const accounts = new Map<string, number | null>();
+    for (const project of this.host.projects()) for (const account of project.accounts) accounts.set(account.name, account.used);
+    return {
+      since: shortZonedTime(new Date(from), zone),
+      done: titles(tasks.filter(task => task.state === 'done' && String(task.updated) > from)),
+      // (What the user passed on through 领航 is theirs, not something it did for them.)
+      did: this.items.filter(item => item.type === 'did' && item.action !== 'send' && item.at > from).length,
+      cards: [...this.open.values()].filter(waits).map(ask => (ask.conversation ? '【' + ask.conversation + '】' : '') + clip(plain(ask.title || ask.asked), 80)),
+      accept: titles(tasks.filter(task => task.state === 'active' && task.status === 'wait' && task.ready)),
+      remember: this.items.filter(item => item.type === 'remember' && !this.remembered.has(item.id)).length,
+      suggested: titles(tasks.filter(task => task.state === 'suggested')),
+      running: titles(tasks.filter(task => task.state === 'active' && task.status === 'run')),
+      later: titles(tasks.filter(task => task.state === 'later')),
+      accounts: [...accounts].map(([name, used]) => ({ name, used })),
+    };
+  }
+
+  /**
+   * What 领航 said unasked in the last day (a brief, what a patrol or an alarm turned up), the latest few: both Apps notify
+   * each once (GET conversations/changes `leadNotices`), as they do for a task that waits to be accepted.
+   */
+  public notices(): { id: string; at: string; kind: Proactive; text: string }[] {
+    const from = new Date(Date.now() - 86_400_000).toISOString();
+    const found: { id: string; at: string; kind: Proactive; text: string }[] = [];
+    for (let index = this.items.length - 1; index >= 0 && found.length < 5; index -= 1) {
+      const item = this.items[index] as LeadItem;
+      if (item.at <= from) break;
+      if (item.type === 'lead' && item.proactive) found.unshift({ id: item.id, at: item.at, kind: item.proactive, text: clip(plain(item.text), 140) });
+    }
+    return found;
   }
 
   /** The lane an event is handled in: the kept conversation its words go on with, a task's for what its conversations stop on, else the conversation's own. */
   private laneOf(event: Event): string {
     if (event.type === 'user') return this.sessionName(event.scope);
-    if (event.type === 'joint') return keptName('task', event.scope.taskId);
+    if (event.type === 'joint' || event.type === 'patrol') return keptName('task', event.scope.taskId);
+    if (event.type === 'alarm') return event.alarm.session;
+    if (event.type === 'brief') return 'main';
     const conversation = this.conversationOf(event);
     const task = conversation && this.board.linked(conversation.id);
     return task ? keptName('task', task.id) : 'c:' + (conversation?.id ?? event.key);
@@ -2755,6 +3102,7 @@ export class Lead {
 
   private async handle(event: Event): Promise<void> {
     if (event.type === 'user') { await this.handleUser(event.text, event.attachments, event.key, event.call ? await this.approvedCall(event.call) : '', event.from); return; }
+    if (unasked(event)) return this.handleUnasked(event);
     const conversation = this.conversationOf(event);
     if (!conversation || !this.following(conversation.id)) return;
     if (event.type === 'joint') {
@@ -3179,6 +3527,7 @@ export class Lead {
 
   private async look(call: ToolCall, only: string | undefined, evidence: Evidence[]): Promise<string | ToolResult | undefined> {
     const scope = this.scope();
+    if (WAKE_NAMES.has(call.name)) return this.alarmTool(call);
     if (call.name === 'list_tasks' && !only) return JSON.stringify(this.taskPage(scope ?? {},call.input));
     if (call.name === 'read_task' && !only) {
       const key = text(call.input.task);
@@ -3417,7 +3766,7 @@ export class Lead {
       const state = this.material(!authorization, context, kept?.since) + goal;
       const ask = '## 现在要你处理的事\n' + material + '\n\n能定就调用对应的工具；拿不准就 ask_user。';
       // The 工作间 only where nothing is granted: what is read there (a project's own files) has no say in an approval or a merge.
-      outcome = await this.loop(kept ? ask : state + '\n\n' + ask, [...LOOK, ...actions, ASK], conversation.id, evidence, act, true, false, [], !authorization,
+      outcome = await this.loop(kept ? ask : state + '\n\n' + ask, [...LOOK, ...actions, ASK, ...(kept ? WAKE_TOOLS : [])], conversation.id, evidence, act, true, false, [], !authorization,
         kept && { session: kept.session, now: '# 现在的情况（每次都是最新的；这件任务之前的事在对话记录里，不在这里重复）\n\n' + state }, authorization || !this.host.workspace ? undefined : () => this.room(conversation));
     } catch (error) {
       // Answered in the conversation while the model was thinking: nothing is left to ask.
@@ -3669,15 +4018,12 @@ export class Lead {
         card: { ...str, description: '卡片 ID' }, answer: { ...str, description: '答案；除上面几个固定说法外，原样转给那个对话' }, ...carry }, ['card', 'answer']),
       tool('send', '替用户给某个对话带一句话：回答它的问题、补一句说明。用户让开新的活时不要用它：那用 start_work。', { ...conversation, text: str, ...carry }, ['conversation', 'text']),
       tool('stop', '让某个对话正在跑的这一轮停下。', conversation),
-      tool('list_tasks', '在当前范围内按标题、目标、项目、频道或执行对话搜索任务。可筛选等你决定、正在做、建议、稍后、历史或有成果的任务。每页最多 20 件，有 next 时用其值作 offset。', {
-        query:str, status:{type:'string',enum:['wait','run','suggested','later','done','results']}, offset:{type:'integer',minimum:0},
-      }, []),
-      tool('read_task', '按任务 ID 查看进展、待决定的问题、执行对话和交付文件。汇报工作前先核实状态，执行结束仍需用户确认完成。', {task:str}),
+      ...TASK_LOOK,
       tool('start_saved_task', '用户明确要开始「稍后」中的已有任务时使用。按任务 ID 交给领航安排，保留原目标。不要再对同一件事调用 start_work。', {
         task: str, project: { ...str, description: '用户在这条消息中明确选择的项目，没说就留空' },
       }, ['task']),
       tool('save_task', '用户要求先记下，不执行', { goal: str }, ['goal']),
-      tool('suggest_task', '提议一件后续任务，用户确认前不执行', { goal: str }, ['goal']),
+      SUGGEST,
       tool('start_work', '开一个新对话去做一件事。项目对不上就问用户，不要猜。', {
         project: { ...str, description: '项目名，必须是下面列出的之一' }, ...workFields(rules),
         steps: {type:'array',items:str,description:'本对话内按依赖顺序执行的步骤，最多六项。简单工作可省略'},
@@ -3709,6 +4055,7 @@ export class Lead {
       tool('remove_rule', '去掉一条规矩（固定的去不掉）。', { rule: { ...str, description: '规矩 ID' } }),
       tool('follow', '只有用户明确要求持续委托该对话时用 true，创建或加入跟进任务。收回委托用 false。', { ...conversation, follow: { type: 'boolean' } }),
       ...(this.host.schedules ? SCHEDULE_TOOLS : []),
+      ...WAKE_TOOLS,
       ...this.toolSpecs(),
     ];
     // Going on after an approved tool call, the user's words are their earlier ones: the cards they answered then were answered then;
@@ -3716,7 +4063,7 @@ export class Lead {
     const reads = new Set(['list_tasks','read_task','read_conversation','read_file','job_status']);
     const tools = all.filter(item => statusOnly || task?.paused ? reads.has(item.name) :
       !(material && item.name === 'answer_card') && (!scope.taskId || reads.has(item.name) ||
-        ['send','stop','answer_card','start_work','suggest_task','read_playbook'].includes(item.name)));
+        ['send','stop','answer_card','start_work','suggest_task','read_playbook'].includes(item.name) || WAKE_NAMES.has(item.name)));
     const evidence: Evidence[] = [];
     const seen = attachments.length ? this.attachmentsFor(attachments) : undefined;
     // The user's words go on with a conversation kept on disk (lead-engine.ts `session`): 领航's own thread, or the one of the task they

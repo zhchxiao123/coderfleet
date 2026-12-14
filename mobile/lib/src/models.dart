@@ -547,12 +547,12 @@ class LeadItem {
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false,
     this.kind = '', this.title = '', this.rule = '', this.quote, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
     this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.archived = false, this.at, this.run = '', this.reminder = '',
-    this.amend = false, this.amended = '', this.advised = false, this.limits, this.tick,
+    this.amend = false, this.amended = '', this.advised = false, this.limits, this.tick, this.proactive = '',
     this.target = 'memory', this.project = '', this.from = '', this.fromText = '', this.done = '', this.act = '', this.grant, this.tool,
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
         progress: _leadSteps(json['progress']), steps: _leadSteps(json['steps']),
-        requestId: _text(json['requestId']), partial: _text(json['partial']), into: _text(json['into']),
+        requestId: _text(json['requestId']), partial: _text(json['partial']), into: _text(json['into']), proactive: _text(json['proactive']),
         progressId: _text(json['progressId']),
         id: _text(json['id']), queued: json['queued'] == true, channel: _text(json['channel']), taskId: _text(json['taskId']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
         conversation: _text(json['conversation']), projectId: _text(json['projectId']), action: _text(json['action']), asked: _text(json['asked']),
@@ -585,6 +585,8 @@ class LeadItem {
   final String progressId, requestId, partial;
   /// (The user's words.) The line whose run took these in, said while it was going on; its reply answers both.
   final String into;
+  /// (领航's words.) Said unasked, and what brought them: `brief` (the day's brief), `patrol` (what a patrol found), `alarm` (an alarm it had set); '' for an answer.
+  final String proactive;
   /// `did`: 改口 can still take it back ([BackendClient.leadAmend]): words 领航 sent a conversation by itself (`reply`), or an offer it
   /// left alone (`skip`, where `asked` is the offer and nothing was sent). [amended]: what the user said there instead ('' when not taken back).
   final bool amend;
@@ -686,6 +688,13 @@ class TaskNotice {
   bool get valid => id.isNotEmpty && version.isNotEmpty && const {'ready', 'gap', 'blocked'}.contains(verdict);
 }
 
+/// Something 领航 said unasked, as the conversation feed lists it: the day's brief, what a patrol or an alarm of its own turned up.
+class LeadNotice {
+  LeadNotice.fromJson(Map<String, dynamic> data) : id = _text(data['id']), kind = _text(data['kind']), text = _text(data['text']);
+  final String id, kind, text;
+  bool get valid => id.isNotEmpty && text.isNotEmpty;
+}
+
 class TaskAssessment {
   TaskAssessment.fromJson(Map<String,dynamic> data)
       : verdict = _text(data['verdict']), summary = _text(data['summary']), evidence = _text(data['evidence']), next = _text(data['next']);
@@ -778,7 +787,7 @@ class LeadBoard {
 /// 领航's state as GET lead and GET lead/changes return it.
 class LeadView {
   LeadView({
-    this.board, this.manual = const [], this.activeChannel = '', required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.thinking = '', this.thinkingLevels = const [], this.spend, this.knowledge = '', this.waiting = 0, this.items = const [], this.earlier = 0,
+    this.board, this.manual = const [], this.activeChannel = '', required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.thinking = '', this.thinkingLevels = const [], this.spend, this.patrol, this.briefAt, this.knowledge = '', this.waiting = 0, this.items = const [], this.earlier = 0,
     this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.progressVersion = 0, this.chatTurn, this.hasChatTurns = false, this.run, this.liveRun, this.going = const [], this.waitingList = const [],
     this.limits = const [], this.remembering = const [], this.mergeLimits = (files: 10, lines: 400),
     this.grantTypes = const {}, this.grantCells = const [], this.tools = const [], this.toolTiers = const {},
@@ -794,6 +803,7 @@ class LeadView {
           final Map<dynamic, dynamic> spend => (cap: spend['cap'] is num ? (spend['cap'] as num).toDouble() : 0.0, said: _text(spend['said']), note: _text(spend['note'])),
           _ => null,
         },
+        patrol: json['patrol'] is bool ? json['patrol'] as bool : null, briefAt: json['briefAt'] is String ? json['briefAt'] as String : null,
         knowledge: _text(json['knowledge']),
         waiting: json['waiting'] is int ? json['waiting'] as int : 0, items: _maps(json['items']).map(LeadItem.fromJson).toList(),
         earlier: json['earlier'] is int ? json['earlier'] as int : 0,
@@ -832,6 +842,10 @@ class LeadView {
   /// What its model cost today, in the backend's words ([said]; [note]: what to know about the cap just now, '' when nothing),
   /// and the daily cap in USD (0: none; [BackendClient.leadSpendCap] sets it). null from a backend too old to count it.
   final ({double cap, String said, String note})? spend;
+  /// What it does unasked: 巡查 (it looks over the tasks every few minutes) on or off, and 简报时间 (`HH:MM` on the workspace's clock,
+  /// '' = no daily brief). Both null from a backend too old to have them: nothing to set.
+  final bool? patrol;
+  final String? briefAt;
   /// Changes whenever 规矩、记忆 or a playbook does ([BackendClient.leadKnowledge] reads them): what the 规矩 sheet fetches them again by.
   final String knowledge;
   /// 记住？ rows not settled yet, all of them (the thread shows only its latest lines); [BackendClient.leadRemember] settles one.

@@ -301,7 +301,7 @@ class BackendClient {
 
   /// Long poll of the conversation list: returns null when nothing changed within [wait].
   /// Only the [limit] most recent conversations come back; `total` counts all of them. (A search is GET search.)
-  Future<({String etag, List<Conversation> conversations, int total, List<ScheduleFailure> scheduleFailures, List<TaskNotice> taskNotices})?> conversationChanges(String since,
+  Future<({String etag, List<Conversation> conversations, int total, List<ScheduleFailure> scheduleFailures, List<TaskNotice> taskNotices, List<LeadNotice> leadNotices})?> conversationChanges(String since,
       {Duration wait = const Duration(seconds: 25), required int limit}) async {
     final data = asMap(await _call('GET',
         'conversations/changes?since=${Uri.encodeQueryComponent(since)}&wait=${wait.inMilliseconds}&limit=$limit',
@@ -311,7 +311,9 @@ class BackendClient {
     // A backend from before paging sends everything and no total.
     return (etag: data['etag'] as String? ?? '', conversations: conversations, total: data['total'] is int ? data['total'] as int : conversations.length,
         scheduleFailures: parseList(data['scheduleFailures'], ScheduleFailure.fromJson),
-        taskNotices: parseList(data['taskNotices'], TaskNotice.fromJson).where((n) => n.valid).toList());
+        taskNotices: parseList(data['taskNotices'], TaskNotice.fromJson).where((n) => n.valid).toList(),
+        // (A backend from before them lists none.)
+        leadNotices: parseList(data['leadNotices'], LeadNotice.fromJson).where((n) => n.valid).toList());
   }
 
   /// Long poll of one conversation's [last] latest turns.
@@ -518,6 +520,12 @@ class BackendClient {
 
   /// 每天的花费上限: the most 领航's model may cost in a day, in USD (0: no cap). What is not such a number is refused, and said.
   Future<void> leadSpendCap(Object cap) => _call('PUT', 'lead/model', body: {'spendCap': cap});
+
+  /// 巡查: whether 领航 looks over the tasks by itself every few minutes.
+  Future<void> leadPatrol(bool on) => _call('PUT', 'lead/model', body: {'patrol': on});
+
+  /// 简报时间: when its daily brief is written (`HH:MM` on the workspace's clock); '' for none.
+  Future<void> leadBriefAt(String time) => _call('PUT', 'lead/model', body: {'briefAt': time});
 
   /// Takes back what 领航 settled (stops the turn it started or let go on).
   Future<void> leadUndo(String didId) => _call('POST', 'lead/undo/$didId');

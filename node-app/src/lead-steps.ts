@@ -31,7 +31,7 @@ const STEP_TITLES: Readonly<Record<string, string>> = {
   send: '发送消息', answer: '回复对话', reply: '回复对话', answer_card: '处理确认卡', answer_question: '回答问题',
   approve: '处理授权', accept_job: '接收成果', stop: '停止执行', follow: '更新跟进', propose_project: '提议创建项目',
   propose_grant: '提议授权', propose_memory: '提议记住', read_playbook: '读取打法', write_playbook: '保存打法', add_rule: '添加规矩',
-  remove_rule: '移除规矩',
+  remove_rule: '移除规矩', wake_me: '定闹钟', list_alarms: '查看闹钟', cancel_alarm: '取消闹钟',
   skip: '暂不处理', nothing: '确认无事',
   // What it does in its 工作间 (lead-workspace.ts `WORKSPACE_TOOLS`).
   read: '读取文件', grep: '搜索内容', find: '查找文件', ls: '查看目录', bash: '运行命令', write: '写文件',

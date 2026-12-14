@@ -1468,7 +1468,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('每天的花费上限 is under the model and 思考量: what today came to in the backend\'s words, and the cap, set there; an older backend shows none', (tester) async {
+  testWidgets('今天花费 and 每天上限 are one line under the model and 思考量: what today came to in the backend\'s words, and the cap, set there; an older backend shows none', (tester) async {
     final backend = FakeBackend()..lead = {'configured': true, 'enabled': true, 'names': ['gpt'], 'chosen': '', 'thinking': 'high', 'thinkingLevels': [{'id': 'high', 'label': '高'}],
       'spend': {'cap': 0, 'said': r'今天花了 $0.42（12 次）', 'note': ''}, 'rules': [], 'watching': [], 'rest': 0, 'working': null, 'draft': '', 'step': ''};
     await pumpApp(tester, backend);
@@ -1476,9 +1476,8 @@ void main() {
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('leadMore')));
     await settle(tester);
-    expect(find.text('每天的花费上限'), findsOneWidget);
     expect(find.descendant(of: find.byKey(const ValueKey('spendCap')), matching: find.text(r'今天花了 $0.42（12 次）')), findsOneWidget);
-    expect(find.descendant(of: find.byKey(const ValueKey('spendCap')), matching: find.text('不限')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('spendCap')), matching: find.text('不设上限')), findsOneWidget);
     Future<void> setCap(String typed) async {
       await tester.ensureVisible(find.byKey(const ValueKey('spendCap')));
       await tester.tap(find.byKey(const ValueKey('spendCap')));
@@ -1489,12 +1488,17 @@ void main() {
     }
     await setCap('5');
     expect(backend.requests.where((request) => request['path'] == 'lead/model').single['body'], {'spendCap': 5});
-    expect(find.descendant(of: find.byKey(const ValueKey('spendCap')), matching: find.text(r'$5')), findsOneWidget);
-    // What the backend says about the cap just now is said with the day's line.
+    expect(find.descendant(of: find.byKey(const ValueKey('spendCap')), matching: find.text(r'每天上限 $5')), findsOneWidget);
+    // What the backend says about the cap just now stands in the day's place on the line; the dialog says both.
     (backend.lead!['spend'] as Map)..['said'] = r'今天花了 $5.02（40 次）'..['note'] = '今天到上限了，只回你的话';
     backend.changed();
     await settle(tester);
-    expect(find.text(r'今天花了 $5.02（40 次）；今天到上限了，只回你的话'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('spendCap')), matching: find.text('今天到上限了，只回你的话')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('spendCap')));
+    await settle(tester);
+    expect(find.textContaining(r'今天花了 $5.02（40 次）；今天到上限了，只回你的话。'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await settle(tester);
     // Not a number: the backend refuses it and says why; the cap stays.
     await setCap('很多');
     expect(find.textContaining('每天的花费上限填 0 到 10000'), findsOneWidget);
@@ -1502,12 +1506,55 @@ void main() {
     // Emptied: no cap.
     await setCap('');
     expect(backend.requests.where((request) => request['path'] == 'lead/model').last['body'], {'spendCap': 0});
-    expect(find.descendant(of: find.byKey(const ValueKey('spendCap')), matching: find.text('不限')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('spendCap')), matching: find.text('不设上限')), findsOneWidget);
     // A backend from before it says nothing of it: nothing to set.
     backend.lead = {...backend.lead!}..remove('spend');
     backend.changed();
     await settle(tester);
-    expect(find.text('每天的花费上限'), findsNothing);
+    expect(find.byKey(const ValueKey('spendCap')), findsNothing);
+    await teardown(tester);
+  });
+
+  testWidgets('巡查 and 简报时间 are set on the phone under the model, one line each as on the desktop; what 领航 said unasked is marked; an older backend shows neither', (tester) async {
+    final backend = FakeBackend()..lead = {'configured': true, 'enabled': true, 'names': ['gpt'], 'chosen': '', 'patrol': true, 'briefAt': '09:00', 'rules': [], 'watching': [], 'rest': 0, 'working': null, 'draft': '', 'step': ''};
+    backend.leadItems.addAll([
+      {'id': 'b1', 'at': '2026-12-14T01:00:00.000Z', 'type': 'lead', 'text': '等你的有 1 件', 'proactive': 'brief'},
+      {'id': 'l1', 'at': '2026-12-14T01:05:00.000Z', 'type': 'lead', 'text': '好了。'},
+    ]);
+    await pumpApp(tester, backend);
+    await tester.tap(find.byTooltip('领航'));
+    await settle(tester);
+    // The brief is marked as what it came with by itself; an answer is not.
+    expect(find.descendant(of: find.byKey(const ValueKey('leadOwn')), matching: find.text('简报')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('leadMore')));
+    await settle(tester);
+    List<Object?> sent() => [for (final request in backend.requests.where((request) => request['path'] == 'lead/model')) request['body']];
+    expect((find.text('巡查').evaluate().length, find.text('简报时间').evaluate().length), (1, 1));
+    await tester.ensureVisible(find.byKey(const ValueKey('patrol')));
+    await tester.tap(find.byKey(const ValueKey('patrol')));
+    await settle(tester);
+    expect(sent(), [{'patrol': false}]);
+    expect(backend.lead!['patrol'], false);
+    // 每日简报 off, and on again at the time it has until one is picked.
+    await tester.tap(find.byKey(const ValueKey('brief')));
+    await settle(tester);
+    expect(sent().last, {'briefAt': ''});
+    expect((find.text('不发').evaluate().length, find.byKey(const ValueKey('briefAt')).evaluate().length), (1, 0));
+    await tester.tap(find.byKey(const ValueKey('brief')));
+    await settle(tester);
+    expect(sent().last, {'briefAt': '09:00'});
+    // Its time opens a clock; the time picked is what is sent.
+    await tester.tap(find.byKey(const ValueKey('briefAt')));
+    await settle(tester);
+    expect(find.text('每天几点发简报'), findsOneWidget);
+    await tester.tap(find.text('确定'));
+    await settle(tester);
+    expect(sent().last, {'briefAt': '09:00'});
+    // A backend from before them says neither: nothing to set.
+    backend.lead = {...backend.lead!}..remove('patrol')..remove('briefAt');
+    backend.changed();
+    await settle(tester);
+    expect((find.text('巡查').evaluate().length, find.text('简报时间').evaluate().length), (0, 0));
     await teardown(tester);
   });
 
