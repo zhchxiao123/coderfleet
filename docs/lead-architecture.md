@@ -1,11 +1,14 @@
 # 领航（lead）现状架构
 
+> 2026-12-14 起按 [`docs/plans/lead-rebuild.html`](plans/lead-rebuild.html) 重做，第 1 步已做：你和领航说的话接在落盘的会话上、思考量、读对话可翻全文。对话事件（等批准、一轮结束、分支状态）仍是一次一件的单次运行，后面几步再换。
 > 2026-12-13 更新了任务委托、隔离执行与复审。早期架构图以 597acc3 为基础，最新操作方式见[频道与任务](jobs.md)。
 > 浏览器直接看图：[`lead-architecture.html`](lead-architecture.html)（内嵌 SVG，不联网也能开）。
 
 ## 结论
 
 - **领航是后端进程里的一个对象**（`node-app/src/lead.ts` 的 `class Lead`），不是单独的服务，也不是容器里的 agent。它用**给领航选的模型**（`models.conf` 里的一个，`config.conf` 的 `LEAD_MODEL` 指名，没指名用第一个；不占池子里的账号）在后端进程里跑 pi 的 agent 循环（`lead-engine.ts`，pi SDK 打包在 `dist/vendor/pi`，pi 自带的文件/命令工具全部去掉）。
+- **你和它说的话接在落盘的会话上。** 每个说话的地方一条：全部（`lead/sessions/main`）、每个频道、每件任务各一条（`lead-engine.ts` 的 `session`）。之前说过什么，模型下一次和重启后都读得到；「现在的情况」（规矩、各对话状态、项目、任务）每次重新写进系统提示词，不进会话记录，所以不会越积越多。上下文快满时由 pi 压缩。
+- **思考量**（关 / 低 / 中 / 高，默认高）存在 `state.json` 的 `thinking`，两端在模型菜单里改（`PUT lead/model {thinking}`），每次运行都带上；模型目录里写明不会思考的模型不带，只认自适应思考的按它的方式带。一次回答的长度不再压到 4096：目录里有的模型按它自己的上限（最多 32000），目录里没有的按 8192。
 - **它怎么知道对话停下了：轮询。** 后端主循环每秒调一次 `lead.scan()`（`server.ts` 里的 250 ms 定时器，`titlesTicked` 那一段），从回合记录里找新的 `permission`（等批准/等回答）、新结束的回合、「做完为止」活的状态变化；不是推送，`runner.onFinish` 没有通知领航。
 - **事件一件一件处理**（`queue` + `pump()`，同时只有一个模型运行）。每件事是一次模型运行：先过代码里写死的规则（`mustAsk` / `dangerous` / `mergeBlockers` / 每小时 120 次 / 连续代回 3 次），过了才让模型判断；模型要么调用动作工具，要么 `ask_user` 出一张卡片。
 - **它只做决定不干活**：所有动作都走 App 和手机请求用的同一组函数（`LeadHost`，在 `server.ts` 里实现）——批准/回答走 `answerPermission → runner.decide`，回话走 `sendMessage`，收下走 `acceptJob`，开新活走 `workMode`（lead.ts，定带不带独立分支和复审）+ `newConversation + sendMessage({job, answer})`。代码、提交、合并都是原对话自己的 agent 做。
@@ -41,7 +44,7 @@
 | 文件 | 职责 |
 |---|---|
 | `node-app/src/lead.ts` `class Lead` | 状态（开关、规矩、manual、handled、dismissed）、线程、事件感知 `scan()`、队列 `pump()`、三种对话事件的处理 `handlePermission / handleFinished / handleJob`、用户的话 `handleUser`、固定规则与限额、卡片回答 `answerAsk`、撤回 `undo`、给界面的 `view()`/`marks()`/`asking()`/`reminders()` |
-| `node-app/src/lead-engine.ts` `run()` | 一次模型运行：pi `createAgentSession`，只注册调用方给的工具，内存会话、无 AGENTS.md/skills；流式文字、重试 2 次、上下文压缩；`limitMs` 超时与 `signal`（停止）都用 `session.abort()` |
+| `node-app/src/lead-engine.ts` `run()` | 一次模型运行：pi `createAgentSession`，只注册调用方给的工具，无 AGENTS.md/skills；给了 `session` 就接着那个目录里落盘的会话（用户的话），不给就是内存里的一次性会话（对话事件）；`thinking` 是思考量；流式文字、重试 2 次、上下文压缩；`limitMs` 超时与 `signal`（停止）都用 `session.abort()` |
 | `node-app/src/lead-runs.ts` `LeadRuns` | 每次运行一行 JSONL（触发、模型文字、工具调用输入/截断输出/耗时/是否被拦、结果），保留 30 天、50 MB |
 | `node-app/src/server.ts`（`new Lead(..., LeadHost)` 和 `lead/*` 路由） | 把领航接到后端其它部分：`LeadHost` 的 13 个函数（llm · conversations · turns · liveTurns · job · changes · answer · send · accept · stop · exec · projects · start）；HTTP 路由；`conversationList` 里对「领航在跟」的对话改写 `attention`（停下的事先给领航，出了卡片才算等用户）；每秒 `lead.scan()` |
 
@@ -51,7 +54,7 @@
 
 | 工具 | 何时有 | 实际执行 |
 |---|---|---|
-| `read_conversation` | 都有（对话事件限当前对话，写别的对话直接拒） | `Lead.lookAt` → `host.turns()`：最近 6 轮的提示、工具、回答，用户在回合里插的话，每轮用户附的文件和 AI 用 CF_SEND 发出的文件（`turnFiles`，相对项目的路径） |
+| `read_conversation` | 都有（对话事件限当前对话，写别的对话直接拒） | `Lead.lookAt` → `host.turns()`：默认最近 6 轮的提示、工具、回答（`first`、`count` 读任意一段，最多 12 轮；一轮的回答给最后 20000 字，更长的用 `turn`、`offset` 一页页读，整个对话都读得到）；内容里的 `</对话内容>` 和行首的 `#` 会被换掉，关不掉围栏、也起不了提示词里的小节；用户在回合里插的话，每轮用户附的文件和 AI 用 CF_SEND 发出的文件（`turnFiles`，相对项目的路径） |
 | `read_file` | 都有（对话事件限当前对话，写别的对话直接拒） | 只读 `turnFiles` 列出的文件（该对话任一轮的附件或 CF_SEND 文件，代码里引用的标记不算）；`host.file` → `files.ts` 的 `resolveInside`（真实路径要在目录里，符号链接逃出去就拒；做完为止的活没结束时，AI 发出的文件在它的 worktree 里找，附件仍在项目根的 `.coderfleet-uploads/`），和文件面板、手机下载 CF_SEND 同一道闸。图片随工具结果给模型看（≤5 MB；pi 目录里不认识、或认识但不收图的模型只收到一句「图片略去」），文本给内容（≤40000 字），PDF 和其它二进制只说读不了。文件留在项目里，不复制给领航 |
 | `job_status` | 都有（对话事件限当前对话） | `host.job()` + `host.changes()`（`jobs.changes`，容器里 `git diff`） |
 | `run_command` | 都有（对话事件限当前对话；用户的话要写 `conversation`） | 两道闸，任一命中都不执行、不进容器：先 `dangerous(command)`（固定规则：删除/git clean/reset --hard/push/tag/publish/deploy/sudo/curl\|sh/密钥路径，命中让模型 `ask_user`），再 `checkOnly(command)`（`lead-commands.ts` 的**白名单**：读文件、只读 git、跑测试、看进程/磁盘；变量、`$'…'`、花括号展开、命令替换、子 shell、后台、here-doc、重定向写文件一律不行（检查的和执行的会不一样）；不加引号的通配符只给纯读命令（展开后可能变成好几个词、或以 `-` 开头变成选项；要用就加引号交给 git、`node --test` 自己匹配）；长选项的缩写和全称一样对待；注释（`#`）不行，`<` 读入的只能是普通路径；放行的读命令里能写文件或跑程序的选项另外挡（`git grep -O`、`find -exec`、`sort -o`…），跑测试的工具每个只认一小份选项白名单（筛选、输出详略），更新快照、写报告、加任务、加载代码都不行，给它的文件/包/筛选只能在项目里（相对路径或 `/workspace` 下面；`node --test`、`pytest`、`dart test`、`npm test --`、jest、vitest 拿到的只能是测试文件或测试目录（`test_a.py`、`a_test.go`、`a.test.mjs`、`a.spec.ts`、`tests.py`，或 `test/`、`tests/` 下面），不能是别的脚本（`run_tests.js` 这类跑测试的脚本也不算）或 `node_modules` 里的，`cd` 也进不了 `node_modules`；`timeout` 后面只能是命令，不能是变量赋值；`cargo test --` 后面只放行挑选和输出的选项（`--nocapture`、`--exact`…）、`cargo clippy --` 只放行 `-D`/`-W`/`-A`，不能 `--logfile`、`--emit`，`go test` 不能带 `--`；不能是 `/dev/stdin` 这类别的绝对路径、`..`、工具自己会展开的花括号和方括号、`@文件`；只认普通字符，没有 dart 会解码的 `%2E%2E/`、`file:///`），`cd`、`git -C`、`--git-dir`、`--work-tree` 只能指向项目里的子目录，`npm`/`pnpm`/`yarn` 只跑名字不带 fix/update/write/watch 的 test/check/typecheck 脚本，只转交路径和 `--grep=`、`--testNamePattern=` 这样的筛选；指向文件的选项值（`tsc -p`、`mvn -pl`）只能在项目里（`python3 -m …` 必须写成 `python3 -P -m …`，当前目录里的同名模块顶替不了 pytest、unittest、json.tool；unittest 只认 `discover -s 测试目录`、模式只能是测试文件名、不许 `-t`，因为它会调用给它的任何可调用对象，discover 又会导入匹配到的每个模块；`go test 包` 仍可能指到标准库里的测试，算已知边界），`npx` 只认 `npx --no -- <工具>`（不带 `--no` 没装时会下载同名包来跑，不带 `--` 后面的选项会被 npx 自己吃掉）；固定规则也查分词后的词和 `<` 读入的文件名，引号藏不住密钥（`cat '.e'nv`、`cat <.env`），带通配符的路径不能进隐藏目录或 `~`（`.env*`、`~/.ss?/id_*`）——但通配符恰好匹配到不隐藏的密钥文件（当前目录里的 `id_rsa` 被 `cat *` 读到）仍守不住；`timeout`、`xargs` 自己的参数不能带通配符；短开关不能带 `=…`（老版 argparse 会把 `-q=c文件` 读成 `-q -c 文件`）；固定规则把 `/proc` 下带 `environ` 或通配符的路径都算作密钥，`ps e`、jq 的 `env`/`$ENV` 不放行（都会打出环境变量）；往下搜项目外目录的常见写法会被拒绝（`grep -r`、`rg`、`find`、`diff -r`、`git diff --no-index`、`sort --files0-from`），`xargs` 只接 `find`、`git ls-files`、`grep -l`、`rg -l` 原样打印的文件名（不能 `find -printf`、不能自带 `<`）、接 grep 要以 `--` 结尾，jq 的程序只能写在命令行上。这些只是收窄查证能读到的范围，**不保证读不到密钥**：查证本来就要读，run_command 能读到容器里能读的文件，固定规则按命令里写出的名字认密钥，读命令往下读的办法也比这些规则知道的多；没按密钥名字出现的文件（项目自己的 `.env` 被 `grep -r .` 读到、`cat *` 匹配到 `id_rsa`）仍可能被读到。这是已知边界；`;` `&&` `\|\|` `\|` 连起来的每一段都要在名单里；挡下时告诉模型能跑什么）。都过了才执行，而且执行的不是模型写的原文，是检查器读出的词逐个重新加引号拼成的命令（`asChecked`，只有校验过的通配符、`$((数字))`、开头的 `~/` 不加引号），shell 不会再读出别的意思：`host.exec` → `docker exec` 项目容器，工作目录 = 活的 worktree 或 `/workspace`，120 s；输出给模型 ≤8000 字、存证据 ≤1500 字。被挡的步骤记进运行记录的 `blocked`，桌面时间线显示「没跑：原因」。（2026-11-29 起；之前只有黑名单。） |
@@ -77,7 +80,8 @@
 | 位置 | 内容 | 写法 |
 |---|---|---|
 | `<stateDirectory>/lead/thread.jsonl`（默认 `.coderfleet-node/`） | 线程：`user/lead/note/did/ask/seen/resolved/undone/amended`（`amended`：用户对领航替他回的话或没接的提议改口），带 `run` | 只追加，0600；启动时整份读回内存索引（`open`、`mine`、`approved`、`sent`、`started`、`touched`） |
-| `<stateDirectory>/lead/state.json` | `enabled`、`since`、`rules`、`manual`、`handled`（最多 5000）、`dismissed`、`pending`（还没答完的用户的话）、`limits`（用户在合并卡上调高过的项目合并门槛） | `atomicJSON`，一次同步读-改-写（`update()`） |
+| `<stateDirectory>/lead/state.json` | `enabled`、`since`、`rules`、`manual`、`handled`（最多 5000）、`dismissed`、`pending`（还没答完的用户的话）、`thinking`（思考量）、`kept`（每条落盘会话从哪句话开始）、`limits`（用户在合并卡上调高过的项目合并门槛） | `atomicJSON`，一次同步读-改-写（`update()`） |
+| `<stateDirectory>/lead/sessions/<main｜channel-…｜task-…>/` | 落盘的会话（pi 的 JSONL）：你和领航在那个地方说过的话、它调过的工具和结果 | pi 追加；目录 0700、文件 0600；`state.json` 的 `kept` 记着每条会话从线程里哪句话开始 |
 | `<stateDirectory>/lead/runs/<UTC 日>.jsonl` | 每次模型运行的步骤 | 只追加，30 天 / 50 MB |
 | `<stateDirectory>/lead/uploads/` | 用户给领航的文件 | 交给对话时复制到该项目的 `.coderfleet-uploads/` |
 | `ask` / `seen` 条目的 `files` | 那一轮的文件（`turnFiles`），写条目时记下 | 领航页按条目的 `projectId` 显示成文件卡片（`CF.files.card`，和对话里 CF_SEND 的卡片同一个），点开走 `projects/:name/files/preview` |
@@ -145,7 +149,7 @@ sequenceDiagram
   UI->>S: POST lead/uploads（可选附件）→ /lead/uploads/<hex>-<name>
   UI->>S: POST lead/messages {text, attachments}
   S->>L: say(): 写 user 行，入队 u:<id>，pump
-  L->>E: material + 项目与账号用量 + 附件（图片给模型看，文本读内容）+ 用户的话（live：draft 流式给界面）
+  L->>E: 系统提示词里：material + 项目与账号用量（现在的情况）；消息里：附件 + 用户的话，接在 lead/sessions 里落盘的会话上（live：draft 流式给界面）
   alt start_work {project, account?, text}
     L->>L: chooseAccount：指定的，或默认账号；默认账号 ≥90% 换用得最少的
     L->>L: workMode(用户原话, 任务, deliverable, said) → 带 / 只要结论 / 用户说不用
@@ -236,7 +240,7 @@ flowchart TB
       ROUTES["HTTP 路由 lead/*<br/>GET lead · lead/changes(etag 长轮询) · lead/runs<br/>POST messages · asks/:id · stop · dismiss · undo/:id · uploads<br/>PUT lead/settings（仅主 token）· conversations/:id/lead"]
       TICK["主循环定时器 250ms<br/>每 1s lead.scan()"]
       LEAD["Lead（lead.ts）<br/>scan → queue → pump（一次一件）<br/>handlePermission · handleFinished · handleJob · handleUser<br/>固定规则 mustAsk/dangerous/mergeBlockers<br/>限额 120 次/时 · 连续代回 3 次 · 单次 10 分钟"]
-      ENGINE["lead-engine.ts run()<br/>pi agent 循环（无内置工具、内存会话、压缩、重试）"]
+      ENGINE["lead-engine.ts run()<br/>pi agent 循环（无内置工具、压缩、重试）<br/>用户的话：落盘会话；对话事件：一次性"]
       HOST["LeadHost（server.ts 实现）<br/>answer · send · accept · stop · exec · start · changes · job · turns"]
     end
     subgraph L3["L3 工具执行层"]
@@ -315,7 +319,7 @@ flowchart TB
 2. **`run_command` 的「只查不改」现在由白名单在代码里守住（2026-11-29）**：原先只有 `dangerous()` 黑名单加提示词，`sed -i`、`git commit`、`npm install` 都能跑；现在只放行查证类命令（见 L3）。仍然要知道的：跑测试本身是执行项目代码，测试脚本若写文件（构建产物、快照）会写进工作目录；白名单管的是领航「发出的命令」，管不到测试代码内部做什么。
 3. **`run_command` 跑在后端那台机器**：后端在远程主机时，命令在远程主机的项目容器里执行；和那个对话的 agent 看到的环境一致，账号/容器/代理隔离不变。
 4. **系统模型的请求从后端进程直接发出**，不经过账号容器的 relay；要走代理得给那个模型填出站代理。OpenAI 官方接口走 Responses API，其他兼容接口走 Chat Completions（`lead-engine.ts` 的 `openaiApi`）。
-5. **手机端能力是桌面的子集**：没有开关（`PUT lead/settings` 不在 `DEVICE_ROUTES`），但能换领航用的模型（`PUT lead/model`），没有「怎么判断的」运行时间线（`lead/runs` 不对手机开放，`node-app/README.md` 也写了 "neither is open to the phone yet"）。
+5. **手机端能力是桌面的子集**：没有开关（`PUT lead/settings` 不在 `DEVICE_ROUTES`），但能换领航用的模型和思考量（`PUT lead/model`），没有「怎么判断的」运行时间线（`lead/runs` 不对手机开放，`node-app/README.md` 也写了 "neither is open to the phone yet"）。
 6. **用户对领航说的话重启后不再丢（2026-11-28 已修）**：原先只在内存队列里，重启后既不处理也不提示；现在记在 `state.json` 的 `pending`，见 L5 存储末尾。同时，关掉领航开关只清掉对话事件，已排队的用户的话照常回答（原先也会被一起清掉）。
 7. **没有「睡觉期间」专门的策略**（见结论）。如果要做，比较自然的挂点是 `Lead.decide()` 之前那一道闸（现在是 `budget()`）和 `REPLY_STREAK`。
 8. **2026-12-06 起的几条（依据见 `prototypes/lead-relief/NOTES.md` 的回放数据）**：（其中「用户自己在聊的对话先不插手 10 分钟」同日撤销，改为一轮结束就接手，见开头结论）；回合结束后领航自己能办的收窄为「接着查 / 接着做交代过的 / 不接提议」，回的话带边界；「改口」（`POST lead/amend/<id>`）取代靠不住的「撤回」来纠正它替用户说的话（撤回仍在，只管停掉还在跑的那一轮）；用户没照建议办的事进模型材料（`overruled`），同类多次时卡片上可勾「记成规矩」；合并门槛按项目可在卡片上调高（`MERGE_STEPS`）；「收下了但没合进去」先让对话自己处理一次；多张带建议的卡可一次按建议办（`POST lead/follow`）。手机可用的路由相应加了 `lead/amend/<id>`、`lead/follow`、`DELETE lead/limits/<项目>`。

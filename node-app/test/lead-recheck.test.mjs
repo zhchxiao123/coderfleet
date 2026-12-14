@@ -405,7 +405,7 @@ test('without a crash each action ends in one record and no recheck card; what t
   }
 });
 
-test('the bookkeeping lines take no room: twenty actions on, the model still gets the last thirty lines, and the thread shown has none of them', { timeout: 120_000 }, async () => {
+test('the bookkeeping lines take no room: twenty actions on, the model gets what it did (what was said is in the kept conversation), and the thread shown has none of them', { timeout: 120_000 }, async () => {
   const r = await rig({delegated:true});
   try {
     const c = r.w.conv('支付回调');
@@ -424,8 +424,14 @@ test('the bookkeeping lines take no room: twenty actions on, the model still get
     assert.equal(r.lines().filter(line => line.type === 'intent').length, 20);
     const prompt = r.llm.requests.at(-1).prompt;
     const recent = prompt.split('## 领航对话最近的记录\n')[1].split('\n\n')[0].split('\n');
-    assert.equal(recent.length, 30);
+    // What it did before this run began (19 sends), and nothing else: no bookkeeping line, and none of what the two said to
+    // each other, which the kept conversation holds from its first words on.
+    assert.equal(recent.length, 19);
+    assert.equal(recent.every(line => line.startsWith('你做了')), true);
     assert.equal(recent.some(line => line.trim() === '' || /#send#/.test(line)), false);
+    const heard = JSON.stringify(r.llm.requests.at(-1).body.messages);
+    assert.match(heard, /第 1 句/);
+    assert.match(heard, /第 20 句/);
     assert.equal(lead.view().items.some(item => ['intent', 'failed', 'unsettled'].includes(item.type)), false);
   } finally { await r.close(); }
 });

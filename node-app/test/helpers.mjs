@@ -267,7 +267,11 @@ export async function systemModel(script, { pace = 0 } = {}) {
       if (!body.tools?.length) { response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: '__DEFER__' }] })); return; }
       const last = body.messages.at(-1).content;
       const results = Array.isArray(last) && last.some(block => block.type === 'tool_result') ? last.filter(block => block.type === 'tool_result').map(block => words(block.content)) : undefined;
-      const prompt = words(body.messages[0].content);
+      // What the model was given for this turn: how things stand (the system prompt, where a kept conversation says it) and the
+      // newest words that are not a tool's result; what was said in earlier turns of a kept conversation is in `body.messages`.
+      const system = typeof body.system === 'string' ? body.system : (body.system ?? []).map(block => block.text ?? '').join('\n');
+      const newest = body.messages.findLast(message => message.role === 'user' && !(Array.isArray(message.content) && message.content.some(block => block.type === 'tool_result')));
+      const prompt = system + '\n\n' + words(newest?.content ?? '');
       requests.push({ prompt, results, body });
       let said;
       try { said = script(prompt, results, body); }

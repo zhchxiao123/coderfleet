@@ -19,7 +19,8 @@ import { FollowUps, type FollowUp } from './follow-ups.js';
 import { acceptPrompt, closedNote, JobError, jobStand, Jobs, open as jobOpen, preamble, reviewPrompt, reviewReasons, reviewVerdict, reviewSkip, subagentReview, type TaskWork, type Job } from './jobs.js';
 import { ForkError, forkOf, transcript } from './fork.js';
 import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './helper-host.js';
-import { Lead, LeadError, LEAD_UPLOADS, leadUploads, type ScheduleChange } from './lead.js';
+import { Lead, LeadError, LEAD_UPLOADS, leadUploads, THINKING_SAID, type ScheduleChange } from './lead.js';
+import { thinkingOf } from './lead-engine.js';
 import { BoardError } from './lead-board.js';
 import { Lifecycle, type Operation } from './lifecycle.js';
 import { projectDirectories, planProject, type CreateMode, type ProjectPlan } from './project-create.js';
@@ -2153,12 +2154,17 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       lead.setEnabled(input.enabled);
       return lead.view();
     })],
-    // { model }: which model 领航 judges with ('' = the first one); the App and the phone both pick it.
-    ['PUT', /^lead\/model$/, async request => {
+    // { model }: which model 领航 judges with ('' = the first one); { thinking }: how much it thinks before it answers
+    // (off, low, medium, high). The App and the phone both pick them; a call may set either or both.
+    ['PUT', /^lead\/model$/, async request => leadCall(async () => {
       const input = await body(request);
-      setModelUse(workspace, 'lead', text(input.model).trim());
+      if (!('model' in input) && !('thinking' in input)) throw new HttpError(400, 'Invalid setting');
+      // Both are looked at before either is kept: a call that names a wrong one changes nothing.
+      if ('thinking' in input && !thinkingOf(input.thinking)) throw new HttpError(400, THINKING_SAID);
+      if ('model' in input) setModelUse(workspace, 'lead', text(input.model).trim());
+      if ('thinking' in input) lead.setThinking(input.thinking);
       return lead.view();
-    }],
+    })],
     ['PUT', /^conversations\/([\w-]+)\/lead$/, async (request, [id]) => {
       const conversation = store.conversation(identifier(id));
       if (!conversation) throw new HttpError(404, 'Conversation not found');

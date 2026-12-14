@@ -754,6 +754,12 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         return _json({'accepted': true});
       // Which model 领航 takes; like the backend, only one of the names it lists.
       case ('PUT', ['lead', 'model']) when lead != null:
+        // 思考量 goes the same way, alone or with the model.
+        if (body.containsKey('thinking')) {
+          if (!(lead!['thinkingLevels'] as List? ?? const []).any((level) => level is Map && level['id'] == body['thinking'])) return _json({'error': '思考量只能是 关、低、中、高'}, 400);
+          lead!['thinking'] = body['thinking'];
+        }
+        if (!body.containsKey('model')) { _touch(); return _json(lead!); }
         final name = body['model'] as String? ?? '';
         if (name.isNotEmpty && !(lead!['names'] as List? ?? const []).contains(name)) return _json({'error': '没有这个模型：$name'}, 400);
         lead!['chosen'] = name;

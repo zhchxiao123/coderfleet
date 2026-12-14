@@ -1331,6 +1331,34 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('思考量 is picked on the phone under the model, the same four levels as the desktop; an older backend shows none', (tester) async {
+    final backend = FakeBackend()..lead = {'configured': true, 'enabled': true, 'names': ['gpt'], 'chosen': '', 'thinking': 'high', 'thinkingLevels': [{'id': 'off', 'label': '关'}, {'id': 'low', 'label': '低'}, {'id': 'medium', 'label': '中'}, {'id': 'high', 'label': '高'}], 'rules': [], 'watching': [], 'rest': 0, 'working': null, 'draft': '', 'step': ''};
+    await pumpApp(tester, backend);
+    await tester.tap(find.byTooltip('领航'));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('leadMore')));
+    await settle(tester);
+    expect(find.text('思考量'), findsOneWidget);
+    // The levels and their names are the backend's.
+    for (final (level, label) in [('off', '关'), ('low', '低'), ('medium', '中'), ('high', '高')]) {
+      expect(find.descendant(of: find.byKey(ValueKey('thinking:$level')), matching: find.text(label)), findsOneWidget);
+    }
+    await tester.tap(find.byKey(const ValueKey('thinking:low')));
+    await settle(tester);
+    expect(backend.requests.where((request) => request['path'] == 'lead/model').single['body'], {'thinking': 'low'});
+    expect(backend.lead!['thinking'], 'low');
+    // Tapping the one picked asks for nothing.
+    await tester.tap(find.byKey(const ValueKey('thinking:low')));
+    await settle(tester);
+    expect(backend.requests.where((request) => request['path'] == 'lead/model'), hasLength(1));
+    // A backend from before 思考量 says nothing of it: nothing to pick.
+    backend.lead = {...backend.lead!}..remove('thinking')..remove('thinkingLevels');
+    backend.changed();
+    await settle(tester);
+    expect(find.text('思考量'), findsNothing);
+    await teardown(tester);
+  });
+
   testWidgets('领航\'s model is picked on the phone from the ones the computer keeps', (tester) async {
     final backend = FakeBackend()..lead = {'configured': true, 'enabled': true, 'names': ['gpt', 'haiku'], 'chosen': '', 'rules': [], 'watching': [], 'rest': 0, 'working': null, 'draft': '', 'step': ''};
     await pumpApp(tester, backend);
