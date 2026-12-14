@@ -332,7 +332,7 @@ test('where the user did not do as advised is what the model reads next; a kind 
     await assert.rejects(lead.answerAsk(card.id, { answer: MINE, rule: true }), /回答这件事的时候/);
     await assert.rejects(lead.answerAsk(card.id, { answer: '修', rule: true }, 'lead'), /回答这件事的时候/);
     await lead.answerAsk(card.id, { answer: '修', rule: true });
-    assert.equal(r.state().rules.at(-1).text, '干活时顺手发现的小问题：直接让它修');
+    assert.equal(r.rules().at(-1), '干活时顺手发现的小问题：直接让它修');
     assert.match(r.lines().at(-1).text, /记下了一条规矩：干活时顺手发现的小问题：直接让它修/);
     // A rule about what cannot be taken back is not offered on such a card.
     const e = r.w.conv('版本'); ended(r.w, e, 0, { answer: '可以发布了吗' });
@@ -426,7 +426,7 @@ test('a card answered while 领航 looks the other way is not closed under the a
     r.host.send = send;
     const [after] = asks(lead);
     assert.deepEqual([after.resolved.by, after.resolved.follow], ['user', true]);
-    assert.equal(r.state().rules.at(-1).text, '顺手发现的小问题：先不修');
+    assert.equal(r.rules().at(-1), '顺手发现的小问题：先不修');
     // Done as advised: not among what the user did otherwise.
     r.w.turns[c.id].at(-1).status = 'done';
     ended(r.w, c, 0, { answer: '修好了，还有吗' });

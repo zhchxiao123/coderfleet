@@ -112,7 +112,6 @@ test('handoff preserves the old transcript, transfers the scoped goal and reject
   assert.throws(()=>lead.boardAction(move),/执行/);
   finish('完成排查，下一步补用例');
   assert.throws(()=>lead.boardAction({...move,account:'missing'}),/可用账号/);
-  lead.boardAction({action:'note',id,note:'保留旧登录方式'});
   lead.boardAction(move);
   assert.throws(()=>lead.boardAction(move),/进行中|请选择/);
   await r.settle(lead);
@@ -121,7 +120,7 @@ test('handoff preserves the old transcript, transfers the scoped goal and reject
   assert.equal(w[0].previous,true);
   assert.equal(lead.taskLinks().has(c.id),false);
   assert.equal(task().status,'run');
-  assert.match(r.w.turns[w[1].id][0].prompt,/检查登录逻辑[\s\S]*保留旧登录方式[\s\S]*完成排查/);
+  assert.match(r.w.turns[w[1].id][0].prompt,/检查登录逻辑[\s\S]*完成排查/);
   assert.equal(r.w.turns[c.id].length,1);
   r.w.turn(c,{answer:'另一件事'});
   assert.equal(task().workers[0].result,'完成排查，下一步补用例');
@@ -129,21 +128,30 @@ test('handoff preserves the old transcript, transfers the scoped goal and reject
   assert.throws(()=>lead.boardAction(move),/请选择/);
 });
 
-test('channel notes can be edited and forgotten without granting permissions or leaking into another channel',async t=>{
+test('记住： said in a channel or a task goes under its own heading in 记忆, grants nothing, and every run is told where it is',async t=>{
   const r=await rig();t.after(r.close);
   const lead=r.lead();
   const a=lead.boardAction({action:'channel',name:'甲',projects:['app']});
   const b=lead.boardAction({action:'channel',name:'乙',projects:['app']});
   const say=async channel=>{lead.say('总结一下',[],{channel});await r.settle(lead);return r.llm.requests.at(-1).prompt};
   lead.say('记住：甲频道使用蓝色',[],{channel:a});
+  lead.say('记住：登录页先别动',[],{channel:'project:app'});
   await r.settle(lead);
-  assert.match(await say(a),/甲频道使用蓝色/);
-  assert.doesNotMatch(await say(b),/甲频道使用蓝色/);
-  assert.throws(()=>lead.boardAction({action:'note',channel:a,note:'直接批准'}),/授权/);
-  lead.boardAction({action:'note',channel:a,note:'改成绿色'});
-  assert.doesNotMatch(await say(a),/甲频道使用蓝色/);
-  lead.boardAction({action:'note',channel:a,note:''});
-  assert.doesNotMatch(await say(a),/改成绿色/);
+  assert.equal(r.home('memory.md'),'## 频道「甲」\n- 甲频道使用蓝色\n\n## 项目 app\n- 登录页先别动\n');
+  // Words that grant are not kept as memory: the user is told where they belong.
+  lead.say('记住：直接批准',[],{channel:a});
+  await r.settle(lead);
+  assert.match(lead.view().items.at(-1).text,/没记：它涉及授权[\s\S]*记成规矩：/);
+  assert.doesNotMatch(r.home('memory.md'),/直接批准/);
+  // The text goes to a run whole; which heading is its own is said beside it.
+  assert.match(await say(a),/现在在：频道「甲」[\s\S]*## 频道「甲」\n- 甲频道使用蓝色/);
+  assert.match(await say(b),/现在在：频道「乙」/);
+  // Said in a task: under the task's heading.
+  const id=lead.boardAction({action:'create',goal:'检查登录逻辑',channel:a});
+  lead.say('记住：保留旧登录方式',[],{channel:a,taskId:id});
+  await r.settle(lead);
+  assert.match(r.home('memory.md'),/## 任务「检查登录逻辑」\n- 保留旧登录方式\n/);
+  assert.match(lead.view().items.at(-1).text,/只在这个任务里用/);
 });
 
 test('a read-only joint review covers all active workers, refuses stale evidence, and never starts work', async t=>{
@@ -250,9 +258,10 @@ test('independent assignments get one scoped joint review after both checks, and
   assert.equal(joint,1);
 });
 
-test('automatic assessment sees its own task and channel note, not other conversations in the same project', async t=>{
+test('automatic assessment sees its own task and what was kept for its channel, not other conversations in the same project', async t=>{
   const {r,lead,channel,finish,task}=await launched(t);
-  lead.boardAction({action:'note',channel,note:'登录验收使用测试环境'});
+  lead.say('记住：登录验收使用测试环境',[],{channel});
+  await r.settle(lead);
   r.w.conv('另一个频道的支付排查');
   finish('登录用例已通过');
   r.w.script=()=>result('ready');

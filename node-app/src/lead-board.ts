@@ -1,7 +1,7 @@
 // A task records the user's request and links. Turns, approvals and branch work
 // stay authoritative in their existing stores. Moving a task never moves a worker.
 import { AUTO_LIMIT, failureHint, handoff, type Assignment, type Progress, type Review } from './lead-progress.js';
-import { memoryProblem } from './lead-memory.js';
+import type { CarriedNotes } from './lead-files.js';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -75,25 +75,17 @@ export class LeadBoard {
     if (!c) throw new BoardError('频道或关联项目已不存在');
     return c;
   }
-  note(channel: string) { return this.data.notes?.[channel] || ''; }
-  remember(channel: string, taskId: string, value: string) {
-    const note = value.trim();
-    const why = note && memoryProblem(note);
-    if (why) throw new BoardError(why);
-    const data = structuredClone(this.data);
-    if (taskId) {
-      const t = data.tasks.find(t => t.id === taskId);
-      if (!t) throw new BoardError('任务已不存在');
-      t.note = note;
-      delete t.overall;
-    } else {
-      if (!this.channel(channel)) throw new BoardError('请先选择频道');
-      data.notes ??= {};
-      if (note) data.notes[channel] = note;
-      else delete data.notes[channel];
-    }
-    this.write(data);
-    return taskId || channel;
+  /**
+   * The notes an older version kept for channels (`notes`) and tasks (a task's `note`), for lead-files.ts to carry into 记忆 once.
+   * They stay in board.json as they were and are not read otherwise.
+   */
+  notes(): CarriedNotes {
+    return {
+      channels: Object.entries(this.data.notes ?? {}).map(([id, note]) => id.startsWith('project:')
+        ? { name: id.slice(8), project: id.slice(8), note: text(note) }
+        : { name: this.data.channels.find(c => c.id === id)?.name || id, note: text(note) }),
+      tasks: this.data.tasks.map(t => ({ title: t.title, note: text((t as { note?: unknown }).note) })),
+    };
   }
   task(key: string) { return this.data.tasks.find(t => t.id === key); }
   channelConversations(key: string) {
@@ -190,7 +182,7 @@ export class LeadBoard {
     if (output.running || output.permission || (this.host.job(c.id) && !checkout) || c.attention) throw new BoardError('请先处理执行、审批或分支');
     const snapshot = this.workers({...t,conversations:[conversation]},new Map([[c.id,c]]),new Map())[0]!;
     return { checkout, project:c.projectId, turn:c.last?.id, account:c.account, snapshot, part:t.assignments?.[conversation],
-      message:handoff(t.goal,t.assignments?.[conversation],output.result,output.files,t.note || '',snapshot.assessment) };
+      message:handoff(t.goal,t.assignments?.[conversation],output.result,output.files,snapshot.assessment) };
   }
   reply(key: string, note: string) {
     const data = structuredClone(this.data);
@@ -216,7 +208,6 @@ export class LeadBoard {
       this.write(data);
       return channel;
     }
-    if (action === 'note') return this.remember(channel, key, text(input.note));
     if (action === 'channel') {
       const name = required(input.name, 60);
       const projects = [...new Set(Array.isArray(input.projects) ? input.projects.map(p => required(p,100)) : [])];
@@ -367,6 +358,8 @@ export class LeadBoard {
     const unfinished = new Set<string>();
     const tasks = this.data.tasks.map(t => {
       const {snapshot,handedOff,reviews,assignments,attempts,retired,overall,...fields} = t;
+      // (An older version's note for the task: carried into 记忆, no longer the task's.)
+      delete (fields as { note?: unknown }).note;
       const workers = this.workers(t, byId, questions);
       for (const w of workers) if (!snapshot && !w.previous && manual.has(w.id)) w.delegated = false;
       const current = workers.filter(w => !w.previous);
@@ -399,7 +392,7 @@ export class LeadBoard {
     const projects = this.host.projects();
     const pinned = new Set(this.data.pinnedProjects);
     const channels = this.channels(projects).map(c => ({
-      ...c, note:this.note(c.id), ...('automatic' in c ? { pinned: pinned.has(c.id) } : {}),
+      ...c, ...('automatic' in c ? { pinned: pinned.has(c.id) } : {}),
     }));
     // Both clients render this order. All channels remain available for search and task assignment.
     const cutoff = Date.now() - 30 * 86400000;
