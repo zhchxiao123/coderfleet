@@ -6,9 +6,12 @@
 //   - no account: nothing of the workspace (accounts/, the conf files with their keys), of the backend's state or of an
 //     account's key file is mounted, no CLI sign-in, no proxy settings, no Docker socket. A project whose directory holds one
 //     of those, or lies in one, is left out (`workspaceMounts`);
-//   - 领航's home (<stateDirectory>/lead/home, /lead inside) is the only place it can write: the root file system is
-//     read-only, /tmp is in memory; no capabilities, no new privileges; it runs as the backend's own user, so what it writes
-//     is the owner's.
+//   - of 领航's home (<stateDirectory>/lead/home, /lead inside) it can write two directories only, /lead/deliverables (what
+//     it hands over) and /lead/work (its own notes and scratch): the home itself is mounted read-only with those two mounted
+//     over it, so the texts the user decides (lead-files.ts: rules.md, memory.md, playbooks/) are read there and never
+//     changed there, whether they exist yet or not. Those are written by the backend alone, on the user's say;
+//   - the root file system is read-only, /tmp is in memory; no capabilities, no new privileges; it runs as the backend's
+//     own user, so what it writes is the owner's.
 // On top of that, the projects' real secret files (fixed-rules.ts `secretPath`: .env, keys, credentials…) are covered with an
 // empty file when the container is made, and the tools refuse a path or a command that names one (`secretRefusal`,
 // `commandRefusal`): what a conversation's turn would have to ask the user for is not done here at all.
@@ -36,6 +39,12 @@ export const WORKSPACE_CONTAINER = 'coderfleet-lead-workspace';
 /** 领航's home and the projects, as paths inside the 工作间. */
 export const WORKSPACE_HOME = '/lead';
 export const WORKSPACE_PROJECTS = '/projects';
+/**
+ * The directories of its home the 工作间 can write (`workspaceArgs` mounts nothing else writable): what it hands over (a
+ * task's under deliverables/<task id>/), and its own notes and scratch.
+ */
+export const WORKSPACE_WRITABLE = ['deliverables', 'work'] as const;
+const writable = (): string => WORKSPACE_WRITABLE.map(name => WORKSPACE_HOME + '/' + name + '/').join(' 和 ');
 /** The container's label: what it was made from (`signature`); another one, and it is made again. */
 export const WORKSPACE_LABEL = 'coderfleet.lead-workspace';
 /** The tools the model gets on it (lead-engine.ts `workspaceTools`). */
@@ -46,7 +55,7 @@ const EXEC_TIMEOUT_MOST = 600_000;
 /** How long a check that the container runs is trusted. */
 const READY_TTL = 5_000;
 /** Counted up when `workspaceArgs` changes what a container is made as: one made before is then made again. */
-const MADE_AS = 1;
+const MADE_AS = 2;
 
 /** 领航's home on this machine: its own files (rules, memory, playbooks, deliverables), /lead in the 工作间. */
 export const leadHome = (stateDirectory: string): string => join(stateDirectory, 'lead', 'home');
@@ -119,7 +128,9 @@ export function workspaceArgs(input: {
     '-e', 'HOME=/tmp', '-e', 'TZ=' + input.timeZone, '-e', 'LANG=C.UTF-8',
     // git: every project is another user's directory, nothing is locked or asked for, and no pager waits.
     '-e', 'GIT_CONFIG_COUNT=1', '-e', 'GIT_CONFIG_KEY_0=safe.directory', '-e', 'GIT_CONFIG_VALUE_0=*', '-e', 'GIT_OPTIONAL_LOCKS=0', '-e', 'GIT_TERMINAL_PROMPT=0', '-e', 'GIT_PAGER=cat',
-    '-v', input.home + ':' + WORKSPACE_HOME];
+    // Its home read-only, and over it the two directories it writes: nothing else of the home can be changed in there.
+    '-v', input.home + ':' + WORKSPACE_HOME + ':ro',
+    ...WORKSPACE_WRITABLE.flatMap(name => ['-v', join(input.home, name) + ':' + WORKSPACE_HOME + '/' + name])];
   for (const mount of input.mounts) {
     args.push('-v', mount.path + ':' + projectPath(mount.id) + ':ro');
     for (const secret of input.secrets[mount.id] ?? []) args.push('-v', input.empty + ':' + projectPath(mount.id) + '/' + secret + ':ro');
@@ -199,6 +210,8 @@ export class Workspace implements LeadWorkspace {
       catch { throw new WorkspaceDown('要用的镜像 ' + image + ' 还没有，先在设置里下载或构建镜像'); }
       mkdirSync(this.options.home, { recursive: true, mode: 0o700 });
       chmodSync(this.options.home, 0o700);
+      // (What is mounted over the read-only home has to be there first.)
+      for (const name of WORKSPACE_WRITABLE) mkdirSync(join(this.options.home, name), { recursive: true, mode: 0o700 });
       mkdirSync(this.options.scratch, { recursive: true });
       const empty = join(this.options.scratch, 'check-empty');
       if (!existsSync(empty)) closeSync(openSync(empty, 'w'));
@@ -268,10 +281,16 @@ export function commandRefusal(command: string, cwd = WORKSPACE_HOME): string {
 export function commandBlocked(command: string, cwd = WORKSPACE_HOME): string {
   return serious(command, cwd, 0, WORKSPACE_HOME);
 }
-/** Why a path cannot be written: only 领航's home can; '' when it is in there (as written: links are looked at where it is written). */
+/**
+ * Why a path cannot be written: only the two directories of 领航's home that the container lets it write can (`WORKSPACE_WRITABLE`);
+ * '' when it is in one (as written: links are looked at where it is written).
+ */
 export function writeRefusal(path: string): string {
   const normal = posix.normalize(path);
-  if (!path.startsWith('/') || path.includes('\0') || !normal.startsWith(WORKSPACE_HOME + '/')) return '没写：只能写在 ' + WORKSPACE_HOME + ' 下面（你自己的目录），' + path + ' 不在里面。';
+  if (!path.startsWith('/') || path.includes('\0') || !WORKSPACE_WRITABLE.some(name => normal.startsWith(WORKSPACE_HOME + '/' + name + '/'))) {
+    return '没写：只能写在 ' + writable() + ' 下面，' + path + ' 不在里面。'
+      + (normal.startsWith(WORKSPACE_HOME + '/') ? '规矩、记忆、打法在工作间里只能看，改不了。' : '');
+  }
   return secretPath(normal) ? '没写：' + path + ' 是密钥或登录信息的文件名，不写这类文件。' : '';
 }
 
@@ -417,13 +436,13 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal) {
         const no = writeRefusal(directory + '/x');
         if (no) throw new Error(no);
       },
-      /** Into 领航's home only: by the path as written, and by where it really is (no link on the way leads out). */
+      /** Into what it may write of its home only: by the path as written, and by where it really is (no link on the way leads out). */
       writeFile: async (path: string, content: string): Promise<void> => {
         const no = writeRefusal(path);
         if (no) throw new Error(no);
         const done = await sh('p=' + quote(posix.normalize(path)) + '; d=$(dirname -- "$p"); a=$d; while [ ! -e "$a" ]; do a=$(dirname -- "$a"); done; '
-          + 'r=$(cd -- "$a" 2>/dev/null && pwd -P) || exit 9; case "$r/" in ' + WORKSPACE_HOME + '/*) ;; *) exit 9;; esac; [ -L "$p" ] && exit 9; mkdir -p -- "$d" && cat > "$p"', { stdin: content });
-        if (done.code === 9) throw new Error('没写：' + path + ' 经过一个链接，实际不在 ' + WORKSPACE_HOME + ' 下面。');
+          + 'r=$(cd -- "$a" 2>/dev/null && pwd -P) || exit 9; case "$r/" in ' + WORKSPACE_WRITABLE.map(name => WORKSPACE_HOME + '/' + name + '/*').join(' | ') + ') ;; *) exit 9;; esac; [ -L "$p" ] && exit 9; mkdir -p -- "$d" && cat > "$p"', { stdin: content });
+        if (done.code === 9) throw new Error('没写：' + path + ' 经过一个链接，实际不在 ' + writable() + ' 下面。');
         if (done.code !== 0) throw new Error('没写成：' + (done.err || '退出码 ' + done.code));
       },
     },

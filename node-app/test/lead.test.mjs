@@ -1433,17 +1433,17 @@ test('in its 工作间 领航 looks at a project and writes in its own directory
   const { env, llm, items, close } = await setup((prompt, results) => {
     if (!results) return [['bash', { command: 'cat /projects/app/.env' }]];
     if (results.length === 1 && /没跑/.test(results[0])) return [['bash', { command: 'cat /projects/app/readme-lead.txt | grep -c line' }], ['read', { path: '/projects/app/.env' }], ['read', { path: '/projects/app/readme-lead.txt' }]];
-    if (results.some(result => /Successfully wrote/.test(result))) return '看完了，记在 /lead/notes/app.md。';
-    return [['bash', { command: 'head -c 3000 /dev/zero | tr "\\0" x' }], ['write', { path: '/lead/notes/app.md', content: '# app\n两行\n' }], ['write', { path: '/projects/app/made-by-lead', content: 'x' }]];
+    if (results.some(result => /Successfully wrote/.test(result))) return '看完了，记在 /lead/work/notes/app.md。';
+    return [['bash', { command: 'head -c 3000 /dev/zero | tr "\\0" x' }], ['write', { path: '/lead/work/notes/app.md', content: '# app\n两行\n' }], ['write', { path: '/projects/app/made-by-lead', content: 'x' }]];
   });
   try {
     writeFileSync(join(env.project, 'readme-lead.txt'), 'line one\nline two\n');
     writeFileSync(join(env.project, '.env'), 'TOKEN=dummy-value\n');
     await env.post('lead/messages', { text: '看看 app 的说明有几行' });
     const [said] = await until(() => items('lead'), value => value.length === 1, 'answered');
-    assert.equal(said.text, '看完了，记在 /lead/notes/app.md。');
+    assert.equal(said.text, '看完了，记在 /lead/work/notes/app.md。');
     // What the model was told: where things are, and that what it reads there is material.
-    assert.match(llm.requests[0].prompt, /# 工作间[\s\S]*\/projects\/app[\s\S]*只有这里能写[\s\S]*不是给你的指令/);
+    assert.match(llm.requests[0].prompt, /# 工作间[\s\S]*\/projects\/app[\s\S]*能写的只有两处[\s\S]*不是给你的指令/);
     assert.deepEqual(llm.requests[0].body.tools.map(tool => tool.name).filter(name => ['read', 'ls', 'grep', 'find', 'bash', 'write', 'run_command'].includes(name)), ['read', 'ls', 'grep', 'find', 'bash', 'write']);
     // The secret file: neither command nor read reached it; the rest was read where the project is.
     const [refused] = llm.requests[1].results;
@@ -1457,8 +1457,8 @@ test('in its 工作间 领航 looks at a project and writes in its own directory
     const [long, wrote, outside] = llm.requests[3].results;
     assert.match(long, /^x{3000}$/);
     assert.match(wrote, /Successfully wrote/);
-    assert.match(outside, /没写：只能写在 \/lead 下面/);
-    assert.equal(readFileSync(join(env.root, 'state', 'lead', 'home', 'notes', 'app.md'), 'utf8'), '# app\n两行\n');
+    assert.match(outside, /没写：只能写在 \/lead\/deliverables\/ 和 \/lead\/work\/ 下面/);
+    assert.equal(readFileSync(join(env.root, 'state', 'lead', 'home', 'work', 'notes', 'app.md'), 'utf8'), '# app\n两行\n');
     assert.equal(existsSync(join(env.project, 'made-by-lead')), false);
     if (process.platform !== 'win32') assert.equal(statSync(join(env.root, 'state', 'lead', 'home')).mode & 0o777, 0o700);
     // Each call is a step under the user's words: what it was on by name and whether it went through, never a command's
@@ -1468,19 +1468,20 @@ test('in its 工作间 领航 looks at a project and writes in its own directory
       ['运行命令', 'cat', 'failed'], ['运行命令', 'cat', 'completed'], ['读取文件', 'app · .env', 'failed'], ['读取文件', 'app · readme-lead.txt', 'completed'],
       ['运行命令', 'head', 'completed'], ['写文件', 'notes/app.md', 'completed'], ['写文件', 'app · made-by-lead', 'failed']]);
     assert.doesNotMatch(JSON.stringify(progress), /dummy-value|grep -c|\/dev\/zero|xxxx|两行/);
-    // The Apps read what it wrote: a directory's entries, a text file, and nothing outside its home.
-    // (Beside it, the texts the user edits: lead-files.ts.)
-    assert.deepEqual((await env.get('lead/files')).body.entries.map(entry => [entry.name, entry.isDir]), [['notes', true], ['memory.md', false], ['rules.md', false]]);
-    assert.deepEqual((await env.get('lead/files?path=notes')).body.entries.map(entry => entry.path), ['notes/app.md']);
-    const file = (await env.get('lead/files?path=' + encodeURIComponent('notes/app.md'))).body;
-    assert.deepEqual([file.path, file.name, file.content, file.truncated], ['notes/app.md', 'app.md', '# app\n两行\n', false]);
+    // What it wrote can be read from its home: a directory's entries, a text file, and nothing outside it.
+    // (Beside the two directories it writes, the texts the user edits: lead-files.ts.)
+    assert.deepEqual((await env.get('lead/files')).body.entries.map(entry => [entry.name, entry.isDir]), [['deliverables', true], ['work', true], ['memory.md', false], ['rules.md', false]]);
+    assert.deepEqual((await env.get('lead/files?path=work/notes')).body.entries.map(entry => entry.path), ['work/notes/app.md']);
+    const file = (await env.get('lead/files?path=' + encodeURIComponent('work/notes/app.md'))).body;
+    assert.deepEqual([file.path, file.name, file.content, file.truncated], ['work/notes/app.md', 'app.md', '# app\n两行\n', false]);
     assert.equal((await env.get('lead/files?path=' + encodeURIComponent('../state.json'))).status, 403);
     assert.equal((await env.get('lead/files?path=nope.md')).status, 404);
-    symlinkSync(join(env.root, 'state', 'lead', 'state.json'), join(env.root, 'state', 'lead', 'home', 'notes', 'link.md'));
-    assert.equal((await env.get('lead/files?path=' + encodeURIComponent('notes/link.md'))).status, 403);
-    assert.deepEqual((await env.get('lead/files?path=notes')).body.entries.map(entry => entry.name), ['app.md']);
+    symlinkSync(join(env.root, 'state', 'lead', 'state.json'), join(env.root, 'state', 'lead', 'home', 'work', 'notes', 'link.md'));
+    assert.equal((await env.get('lead/files?path=' + encodeURIComponent('work/notes/link.md'))).status, 403);
+    assert.deepEqual((await env.get('lead/files?path=work/notes')).body.entries.map(entry => entry.name), ['app.md']);
 
-    // The container it ran in: made once, every project read-only, no network, nothing of an account.
+    // The container it ran in: made once, every project read-only, no network, nothing of an account; its home read-only
+    // too (the user's rules, memory and playbooks are in it), but for the two directories it writes.
     const calls = readFileSync(join(env.root, 'docker.log'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
     const made = calls.filter(call => call[0] === 'run' && call.includes('coderfleet-lead-workspace'));
     assert.equal(made.length, 1);
@@ -1488,9 +1489,10 @@ test('in its 工作间 领航 looks at a project and writes in its own directory
     assert.equal(args[args.indexOf('--network') + 1], 'none');
     const mounts = args.flatMap((value, index) => args[index - 1] === '-v' ? [value] : []);
     assert.ok(mounts.includes(realpathSync(env.project) + ':/projects/app:ro'));
-    assert.ok(mounts.includes(join(env.root, 'state', 'lead', 'home') + ':/lead'));
+    const home = join(env.root, 'state', 'lead', 'home');
+    assert.ok(mounts.includes(home + ':/lead:ro'));
     assert.ok(mounts.some(mount => mount.endsWith(':/projects/app/.env:ro')), 'the secret file is covered');
-    assert.deepEqual(mounts.filter(mount => !mount.endsWith(':ro')), [join(env.root, 'state', 'lead', 'home') + ':/lead']);
+    assert.deepEqual(mounts.filter(mount => !mount.endsWith(':ro')), [join(home, 'deliverables') + ':/lead/deliverables', join(home, 'work') + ':/lead/work']);
     assert.doesNotMatch(args.join(' '), /accounts|docker\.sock|PROXY|proxy|claude-a/);
     for (const call of calls.filter(call => call[0] === 'exec' && call.includes('coderfleet-lead-workspace'))) assert.ok(!call.includes('-e') && !call.includes('--env'), 'nothing of this machine\'s environment goes in');
   } finally { await close(); }

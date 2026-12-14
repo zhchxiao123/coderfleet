@@ -12,7 +12,7 @@
 import { chmodSync, mkdirSync, readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { message, record, text } from './state.js';
-import { WORKSPACE_HOME, workspaceBackends, type GrepInput, type LeadWorkspace } from './lead-workspace.js';
+import { WORKSPACE_HOME, WORKSPACE_WRITABLE, workspaceBackends, type GrepInput, type LeadWorkspace } from './lead-workspace.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
 
 /** A tool the model may call: its name, what it is for, and the JSON Schema of its input. */
@@ -169,9 +169,9 @@ function workspaceTools(sdk: Pi, box: LeadWorkspace, cwd: string, signal?: Abort
     { ...grep, description: '在工作间的一个目录或文件里按内容搜索，给出匹配的行（文件:行号: 内容）。默认最多 100 处，按 .gitignore 跳过不相干的文件。' + where,
       execute: async (_id, input) => ({ content: [{ type: 'text', text: await on.grep({ ...input, path: posix.resolve(cwd, text(input.path) || '.') } as GrepInput) }] }) },
     { ...sdk.createFindToolDefinition(cwd, { operations: on.find }), description: '在工作间的一个目录里按文件名的 glob 找文件（如 *.ts、src/**/*.test.ts），给出相对路径。' + where },
-    { ...sdk.createBashToolDefinition(cwd, { operations: on.bash, exposeSessionEnvironment: false }), description: '在工作间里跑一条 bash 命令：看 git 记录和改动（git log、git diff、git show）、统计、对比，或在 ' + WORKSPACE_HOME
+    { ...sdk.createBashToolDefinition(cwd, { operations: on.bash, exposeSessionEnvironment: false }), description: '在工作间里跑一条 bash 命令：看 git 记录和改动（git log、git diff、git show）、统计、对比，或在 ' + WORKSPACE_WRITABLE.map(name => WORKSPACE_HOME + '/' + name).join('、')
       + ' 下整理你自己的文件。在 ' + cwd + ' 里跑。项目只读，没有网络，跑不了项目的测试和构建（那些交给项目对话）。输出太长只留最后一段。可以给 timeout（秒）。' },
-    { ...sdk.createWriteToolDefinition(cwd, { operations: on.write }), description: '把内容写成一个文件（没有就新建，有就整个换掉，上级目录自动建）。只能写在 ' + WORKSPACE_HOME + ' 下面：总结、对比、报告这类你自己的东西；项目里的文件改不了，要改就让项目对话去改。' },
+    { ...sdk.createWriteToolDefinition(cwd, { operations: on.write }), description: '把内容写成一个文件（没有就新建，有就整个换掉，上级目录自动建）。只能写在 ' + WORKSPACE_WRITABLE.map(name => WORKSPACE_HOME + '/' + name + '/').join(' 和 ') + ' 下面：总结、对比、报告这类你自己的东西；项目里的文件改不了，要改就让项目对话去改。' },
   ];
 }
 

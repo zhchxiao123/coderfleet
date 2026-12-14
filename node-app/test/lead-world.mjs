@@ -54,11 +54,13 @@ export function world() {
 
 /**
  * A stand-in for 领航's 工作间 that runs on a directory of this machine: `<root>/lead` is its /lead, `<root>/projects/<id>` its
- * /projects/<id>. Commands are real bash, with those paths mapped there and back. `down`: why it cannot start (none: it does).
+ * /projects/<id>. Nothing is read-only here as it is in the container: what may be written is held by the tools' own
+ * checks alone (`writeRefusal`). Commands are real bash, with those paths mapped there and back. `down`: why it cannot start (none: it does).
  * `plain`: an image without ripgrep.
  */
 export function fakeWorkspace(directory, projects = ['app']) {
-  mkdirSync(join(directory, 'lead'), { recursive: true });
+  // (As in the container: the two directories of its home it can write are always there.)
+  for (const name of ['deliverables', 'work']) mkdirSync(join(directory, 'lead', name), { recursive: true });
   for (const id of projects) mkdirSync(join(directory, 'projects', id), { recursive: true });
   const root = realpathSync(directory);
   const out = text => text.replaceAll(/(^|[\s'"=:(])\/(lead|projects)(?=[/\s'"):;]|$)/gm, (_, before, name) => before + root + '/' + name);
