@@ -1,9 +1,14 @@
 // A task records the user's request and links. Turns, approvals and branch work
 // stay authoritative in their existing stores. Moving a task never moves a worker.
-import { TASK_BUDGET, TASK_BUDGET_MAX, failureHint, handoff, type Assignment, type Progress, type Review } from './lead-progress.js';
+//
+// What a task says of itself (摘要, 下一步, its steps, 决定与更新) is written by the conversation 领航 keeps for it (`record`,
+// update_task in lead.ts). Where it stands is never written: `view` reads it from what is the case (turns running, cards open,
+// the overall check), for both Apps alike (lead-progress.ts `phaseOf`, `stepStates`).
+import { PHASE_LABELS, STEP_LABELS, TASK_BUDGET, TASK_BUDGET_MAX, TASK_TEXT, failureHint, handoff, phaseOf, stepStates, stepsFrom,
+  type Assignment, type Phase, type Progress, type Review, type Step, type StepFacts } from './lead-progress.js';
 import type { CarriedNotes } from './lead-files.js';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { active, atomicJSON, text, type Turn } from './state.js';
 import type { LeadConversation, LeadHost } from './lead.js';
@@ -13,17 +18,69 @@ export interface Scope { channel?: string; taskId?: string; targetProject?: stri
 interface Channel { pinned?: boolean; id: string; name: string; purpose: string; projects: string[]; defaultProject: string }
 interface Worker {
   branchPending?: boolean; delegated?: boolean; reviewSkipped?: string; turn?: string; assessment?: Review; part?: Assignment; previous?: boolean; canHandoff?: boolean; failure?: string;
+  /** The turn its work stands at: its last one that is neither the independent review nor the merge, which change nothing of it. */
+  work?: string;
+  /** The conversation itself waits for an approval or an answer. */
+  attention?: boolean;
   id: string; name: string; project?: string; account?: string; state: string; running: boolean;
   question?: string; at: string; result: string; files: string[]; fileTurns: Record<string,string>;
 }
+/** Who a line of 决定与更新 is by: the user (said or did it on the task), 领航 (did or wrote it), or a check's result. */
+type NoteKind = 'you' | 'lead' | 'check';
 interface Task extends Progress {
-  delegated?: string[]; mergeAllowed?: string[];
+  delegated?: string[];
+  /** 做完直接合: its branches are taken in without a card, once the independent review and the overall check both passed. */
+  autoMerge?: boolean;
+  /** Written by the conversation 领航 keeps for the task (`record`): what it comes to so far, what comes next, its steps. */
+  summary?: string; next?: string; steps?: Step[];
   snapshot?: Worker[]; handedOff?: Record<string,Worker>; overall?: Review;
   id: string; channel: string; title: string; goal: string; project: string; conversations: string[];
   state: 'later' | 'active' | 'done' | 'suggested'; pinned: boolean; updated: string;
-  history: { at: string; text: string; evidence?: string }[];
+  history: { at: string; text: string; evidence?: string; kind?: NoteKind }[];
 }
 interface Data { pinnedProjects?: string[]; channels: Channel[]; tasks: Task[]; notes?: Record<string,string> }
+
+/**
+ * What lead.ts knows of the moment and the board does not: which of its runs are going, which cards are open, whether it
+ * advances anything by itself. `view` reads where each task stands from these and from the conversations.
+ */
+export interface BoardFacts {
+  /** Tasks 领航 is on for the user's own words (a run going, or waiting its turn). */
+  readonly arranging: ReadonlySet<string>;
+  /** Tasks whose overall check is going or waits its turn. */
+  readonly checking: ReadonlySet<string>;
+  /** Conversations something of which 领航 is on, or is about to take up (a turn that ended, a branch that stopped). */
+  readonly attending: ReadonlySet<string>;
+  /** Open cards, each with what it waits for: by conversation, and those about a task itself (its budget). */
+  readonly cards: ReadonlyMap<string, string>;
+  readonly taskCards: ReadonlyMap<string, string>;
+  /** Conversations the user keeps to themselves. */
+  readonly manual: ReadonlySet<string>;
+  /** Why 领航 advances nothing just now ('' when it does): switched off, or today's spend at the cap. */
+  readonly idle: string;
+  /**
+   * Why the overall check of a task as it stands (`version`) will not come by itself ('' when it will): it was tried and
+   * left no result, or its conversations stopped before 领航 was switched on.
+   */
+  readonly noCheck: (taskId: string, version: string) => string;
+}
+export const NO_FACTS: BoardFacts = { arranging: new Set(), checking: new Set(), attending: new Set(), cards: new Map(), taskCards: new Map(), manual: new Set(), idle: '', noCheck: () => '' };
+
+/**
+ * One file of a task's 成果: what 领航 wrote for it under its home's deliverables/<task id>/ (`path` relative to the home, read
+ * with GET lead/files), or what one of its conversations sent (`path` relative to that project, read by its `turn`).
+ */
+export interface Deliverable {
+  readonly name: string; readonly path: string; readonly source: 'lead' | 'conversation';
+  /** Who wrote it, as the page says it: 领航, or the conversation's name. */
+  readonly by: string;
+  readonly at: string; readonly size?: number; readonly turn?: string; readonly project?: string; readonly conversation?: string;
+}
+/** How many files of a task's own directory are listed, and how deep. */
+const DELIVERABLES_SHOWN = 40;
+const DELIVERABLES_DEPTH = 3;
+/** The directory names tasks' deliverables go by: an id that is a plain name, nothing that could leave the directory. */
+const plainId = (id: string): boolean => /^[\w-]{1,80}$/.test(id);
 const required = (value: unknown, max = 20000) => {
   const s = text(value).trim();
   if (!s || s.length > max) throw new BoardError('请填写 1 到 ' + max + ' 个字');
@@ -31,13 +88,15 @@ const required = (value: unknown, max = 20000) => {
 };
 const id = () => randomUUID().slice(0, 18);
 const projectChannel = (project: string) => 'project:' + project;
+/** How a task stands, as its overall check is bound to it: each conversation at the turn its work is at; `self` with none. */
 const versionOf = (ids: string[], turn: (id: string) => string | undefined) =>
-  ids.map(id => id + ':' + (turn(id) || '')).join('|');
+  ids.length ? ids.map(id => id + ':' + (turn(id) || '')).join('|') : 'self';
 const currentIds = (t: Task) => t.conversations.filter(id => !t.retired?.includes(id));
-const log = (task: Task, note: string, evidence?: string) => {
+const log = (task: Task, note: string, evidence?: string, kind?: NoteKind) => {
   task.updated = new Date().toISOString();
-  task.history = [{ at: task.updated, text: note, ...(evidence ? {evidence} : {}) }, ...task.history].slice(0, 60);
+  task.history = [{ at: task.updated, text: note, ...(evidence ? {evidence} : {}), ...(kind ? {kind} : {}) }, ...task.history].slice(0, 60);
 };
+const clipped = (value: unknown, size: number): string => text(value).trim().slice(0, size);
 function create(goal: string, channel: string, project: string, key = id()): Task {
   return { id: key, title: goal.replace(/\s+/g, ' ').slice(0, 65), goal, channel, project,
     state: 'later', conversations: [], history: [], pinned: false, updated: '' };
@@ -46,15 +105,26 @@ function create(goal: string, channel: string, project: string, key = id()): Tas
 export class LeadBoard {
   private data: Data;
   private readonly file: string;
+  /** Where 领航 writes what it hands over, a directory per task (lead-workspace.ts: /lead/deliverables in its 工作间). */
+  private readonly deliverables: string;
   constructor(private directory: string, private host: LeadHost, private files: (turn: Turn) => string[]) {
     this.file = join(directory, 'board.json');
+    this.deliverables = join(directory, 'home', 'deliverables');
     this.data = existsSync(this.file) ? JSON.parse(readFileSync(this.file,'utf8')) : {channels: [], tasks: []};
-    // An older version counted a task's automatic follow-ups (three at most) as a list: they are the rounds it has used.
-    for (const t of this.data.tasks as (Task & { attempts?: { retry?: boolean }[] })[]) {
-      if (!Array.isArray(t.attempts)) continue;
-      t.rounds ??= t.attempts.length;
-      if (t.attempts.some(a => a?.retry)) t.retried = true;
-      delete t.attempts;
+    for (const t of this.data.tasks as (Task & { attempts?: { retry?: boolean }[]; mergeAllowed?: string[] })[]) {
+      // An older version counted a task's automatic follow-ups (three at most) as a list: they are the rounds it has used.
+      if (Array.isArray(t.attempts)) {
+        t.rounds ??= t.attempts.length;
+        if (t.attempts.some(a => a?.retry)) t.retried = true;
+        delete t.attempts;
+      }
+      // An older version let merging be allowed conversation by conversation. The task's one switch is on only where that
+      // held for every conversation 领航 follows there: allowed for some is not allowed for the task.
+      if (Array.isArray(t.mergeAllowed)) {
+        const followed = currentIds(t).filter(id => t.assignments?.[id] || t.delegated?.includes(id));
+        if (t.autoMerge === undefined && t.state !== 'done' && followed.length > 0 && followed.every(id => t.mergeAllowed?.includes(id))) t.autoMerge = true;
+        delete t.mergeAllowed;
+      }
     }
   }
   private write(data: Data) {
@@ -139,10 +209,48 @@ export class LeadBoard {
     if (replace) {
       (t.retired ??= []).push(replace.id);
       (t.handedOff ??= {})[replace.id] = {...replace, previous:true, canHandoff:false};
-      log(t, '已交接到新对话，保留原对话记录');
+      // Its steps go on in the conversation that took over.
+      for (const step of t.steps ?? []) if (step.by === replace.id) step.by = conversation.id;
+      log(t, '已交接到新对话，保留原对话记录', undefined, 'lead');
+    } else {
+      // The task's steps begin with what this conversation was given to do, in the order it was given; 领航 rewrites them as it goes (`record`).
+      const given = part.steps.length ? part.steps : [part.goal.split('\n')[0] ?? ''];
+      t.steps = [...t.steps ?? [], ...given.map(step => ({ text: step.replace(/\s+/g, ' ').trim().slice(0, TASK_TEXT.step), by: conversation.id })).filter(step => step.text)].slice(0, TASK_TEXT.steps);
     }
     t.state = 'active';
-    log(t, '派发到 ' + conversation.projectId + ' · ' + conversation.name);
+    log(t, '派发到 ' + conversation.projectId + ' · ' + conversation.name, undefined, 'lead');
+    this.write(data);
+  }
+  /**
+   * A task 领航 does by itself, reading and writing in its 工作间, with no conversation: active from the start, under `key`
+   * (the line of the user's it began on). Answers with its id; one already there under that key is left as it is.
+   */
+  own(key: string, goal: string, channel: string) {
+    const data = structuredClone(this.data);
+    if (data.tasks.some(t => t.id === key)) return key;
+    const t = create(required(goal), channel, this.target(channel, ''), key);
+    t.state = 'active';
+    log(t, '领航自己来做，没有派对话', undefined, 'lead');
+    data.tasks.unshift(t);
+    this.write(data);
+    return key;
+  }
+  /**
+   * What the conversation kept for the task writes of it (update_task), in one write: `summary` (what it comes to so far),
+   * `next` (what comes next), `update` (a line of 决定与更新), `steps` (the whole list, each with who does it). Sizes are
+   * bounded (lead-progress.ts TASK_TEXT). Where each step stands is not written here: `view` reads it.
+   */
+  record(key: string, input: Record<string, unknown>) {
+    const data = structuredClone(this.data);
+    const t = data.tasks.find(t => t.id === key);
+    if (!t || t.state === 'done') throw new BoardError('这件任务不在了，或已经完成');
+    const summary = clipped(input.summary, TASK_TEXT.summary), next = clipped(input.next, TASK_TEXT.next), update = clipped(input.update, TASK_TEXT.update);
+    const steps = Array.isArray(input.steps) && input.steps.length ? stepsFrom(input.steps, new Set(currentIds(t))) : undefined;
+    if (!summary && !next && !update && !steps) throw new BoardError('summary、next、update、steps 至少写一样');
+    if (summary) t.summary = summary;
+    if (next) t.next = next;
+    if (steps) t.steps = steps;
+    if (update) log(t, update, undefined, 'lead'); else t.updated = new Date().toISOString();
     this.write(data);
   }
   // Whether the task has used up its budget: nothing more is advanced there by itself until the user gives it more.
@@ -161,7 +269,7 @@ export class LeadBoard {
     if (!again && (t.rounds ?? 0) >= (t.budget ?? TASK_BUDGET)) return false;
     if (!again) { t.rounds = (t.rounds ?? 0) + 1; t.roundFor = event; }
     if (retry) t.retried = true;
-    if (!again || note) { if (note) log(t, note); this.write(data); }
+    if (!again || note) { if (note) log(t, note, undefined, 'lead'); this.write(data); }
     return true;
   }
   // The user said to go on: one more budget's worth from where the task stands.
@@ -171,25 +279,57 @@ export class LeadBoard {
     if (!t || t.state !== 'active') throw new BoardError('任务状态已变');
     // (Past what may be typed on the task too: a yes always gives rounds to go on with.)
     t.budget = Math.max(t.budget ?? TASK_BUDGET, t.rounds ?? 0) + TASK_BUDGET;
-    log(t, '你同意再推进 ' + TASK_BUDGET + ' 轮');
+    log(t, '你同意再推进 ' + TASK_BUDGET + ' 轮', undefined, 'you');
     this.write(data);
   }
+  /**
+   * What a check of one conversation's turn found. In a task of that one conversation, with no branch waiting, a check that
+   * passed is the check of the whole: it is kept as the overall one too, so the same work is not checked twice.
+   */
   assess(key: string, conversation: string, result: Review) {
     const data = structuredClone(this.data);
     const t = data.tasks.find(t => t.id === key);
     if (!t || t.state !== 'active' || this.linked(conversation)?.id !== key) return;
     (t.reviews ??= {})[conversation] = result;
-    log(t, '核对 · ' + result.summary, result.evidence);
+    const ids = currentIds(t);
+    const c = this.host.conversations().find(c => c.id === conversation);
+    if (result.verdict === 'ready' && ids.length === 1 && c && c.last?.id === result.turn && !this.host.job(conversation)) {
+      t.overall = { ...result, turn: versionOf(ids, () => this.output(c).work || c.last?.id) };
+      t.summary = result.summary;
+    }
+    log(t, '核对 · ' + result.summary, result.evidence, 'check');
     this.write(data);
   }
-  // Bind a task-wide assessment to the exact set of per-worker results.
+  /** How the task stands now, as an overall check is bound to it (`versionOf`). */
+  version(key: string) {
+    const t = this.task(key);
+    if (!t) return '';
+    const byId = new Map(this.host.conversations().map(c => [c.id, c]));
+    return versionOf(currentIds(t), id => { const c = byId.get(id); return c && (this.output(c).work || c.last?.id); });
+  }
+  // Bind a task-wide assessment to the exact set of per-worker results. One that passed is what the task comes to: its summary.
   overall(key: string, result: Review) {
     const data = structuredClone(this.data);
     const t = data.tasks.find(t => t.id === key);
     if (!t || t.state !== 'active') throw new BoardError('任务状态已变');
     t.overall = result;
-    log(t, '整体验收 · ' + result.summary, result.evidence);
+    if (result.verdict === 'ready') t.summary = result.summary;
+    log(t, '整体核对 · ' + result.summary + (result.unconfirmed ? '（未确认：' + result.unconfirmed + '）' : ''), result.evidence, 'check');
     this.write(data);
+  }
+  /**
+   * Whether the branch of a task's conversation may be taken in without a card: the task says 做完直接合, it is being
+   * advanced, and its overall check passed for how it stands now. (The independent review, the size of the change and the
+   * fixed rules are lead.ts's and the job's to hold, as for any merge.)
+   */
+  mergeable(conversation: string) {
+    const t = this.linked(conversation);
+    return !!t && t.state === 'active' && !t.paused && t.autoMerge === true && t.overall?.verdict === 'ready' && t.overall.turn === this.version(t.id);
+  }
+  /** Whether such a branch waits for the overall check: 做完直接合 is on and the task, as it stands, is not checked yet. */
+  mergeWaits(conversation: string) {
+    const t = this.linked(conversation);
+    return !!t && t.state === 'active' && !t.paused && t.autoMerge === true && t.overall?.turn !== this.version(t.id);
   }
   private checkout(t: Task, conversation: string) {
     const job = this.host.job(conversation)?.job;
@@ -207,10 +347,11 @@ export class LeadBoard {
     return { checkout, project:c.projectId, turn:c.last?.id, account:c.account, snapshot, part:t.assignments?.[conversation],
       message:handoff(t.goal,t.assignments?.[conversation],output.result,output.files,snapshot.assessment) };
   }
-  reply(key: string, note: string) {
+  /** A line of 决定与更新: what the user said in the task (`you`), or what 领航 answered or did there. */
+  reply(key: string, note: string, kind: NoteKind = 'lead') {
     const data = structuredClone(this.data);
     const task = data.tasks.find(t => t.id === key);
-    if (task && note) { log(task, note.slice(0, 2000)); this.write(data); }
+    if (task && note) { log(task, note.slice(0, 2000), undefined, kind); this.write(data); }
   }
   change(input: Record<string, unknown>, pending: Set<string>) {
     const data = structuredClone(this.data);
@@ -256,7 +397,7 @@ export class LeadBoard {
       data.tasks.unshift(t);
     }
     if (!t) throw new BoardError('任务已不存在');
-    if (pending.has(t.id) && action !== 'pin' && action !== 'pause' && action !== 'budget') throw new BoardError('领航还在处理这件事');
+    if (pending.has(t.id) && !['pin', 'pause', 'stop', 'budget', 'autoMerge'].includes(action)) throw new BoardError('领航还在处理这件事');
     const workers = currentIds(t);
     const busy = () => this.host.conversations().some(c => workers.includes(c.id) && (c.attention || ['starting','running'].includes(c.status) || this.host.job(c.id)));
     let note = '';
@@ -274,10 +415,12 @@ export class LeadBoard {
       case 'delegate':
         if (!conv || t.state !== 'active' || !workers.includes(conv.id)) throw new BoardError('请先恢复任务');
         t.delegated = [...new Set([...(t.delegated || []),conv.id])];
-        t.mergeAllowed = (t.mergeAllowed || []).filter(id => id !== conv.id);
-        if (input.allowMerge === true) t.mergeAllowed.push(conv.id);
-        note = '委托领航跟进 · ' + conv.name + (input.allowMerge === true ? ' · 已授权小改动合并' : '');
+        note = '委托领航跟进 · ' + conv.name;
         break;
+      case 'autoMerge':
+        if (typeof input.on !== 'boolean' || t.state === 'done') throw new BoardError('这件事已经完成');
+        t.autoMerge = input.on;
+        note = input.on ? '打开「做完直接合」：复审和核对都通过才合' : '关掉「做完直接合」：合并前先问你'; break;
       case 'suggest': t.state = 'suggested'; note = '领航建议'; break;
       case 'ignore':
         if (t.state !== 'suggested') throw new BoardError('这条建议已处理');
@@ -287,6 +430,10 @@ export class LeadBoard {
         if (t.state !== 'active') throw new BoardError('只能暂停当前任务');
         t.paused = input.paused === true;
         note = t.paused ? '暂停自动推进，当前执行继续' : '恢复自动推进'; break;
+      // 停下这件任务: nothing more is advanced there; lead.ts stops the turns that run.
+      case 'stop':
+        if (t.state !== 'active') throw new BoardError('只能停下当前任务');
+        t.paused = true; note = '你停下了这件任务'; break;
       case 'pin': t.pinned = !t.pinned; break;
       case 'budget': {
         const budget = typeof input.budget === 'number' ? input.budget : Number(text(input.budget).trim() || NaN);
@@ -307,11 +454,11 @@ export class LeadBoard {
         if (busy() || t.state === 'done') throw new BoardError('先停下执行或处理分支，再放到稍后');
         t.state = 'later'; note = '已放到稍后'; break;
       case 'resume':
-        if (t.state !== 'later' || !workers.length) throw new BoardError('该任务没有可恢复的对话');
+        if (t.state !== 'later' || (!workers.length && !t.summary && !t.overall)) throw new BoardError('该任务没有可恢复的对话');
         t.state = 'active'; note = '恢复跟进'; break;
       case 'reopen':
         if (t.state !== 'done' || workers.some(c => this.linked(c))) throw new BoardError('任务未完成或对话已关联其他任务');
-        delete t.snapshot; t.paused = workers.length > 0; t.mergeAllowed = [];
+        delete t.snapshot; t.paused = workers.length > 0; t.autoMerge = false;
         t.state = workers.length ? 'active' : 'later'; note = '重新打开'; break;
       case 'start':
         if (workers.length || t.state === 'done') throw new BoardError('已有执行对话，请在任务中继续');
@@ -319,29 +466,28 @@ export class LeadBoard {
         t.state = 'active'; t.paused = false; note = '交给领航 · ' + t.project; break;
       default: throw new BoardError('未知任务操作');
     }
-    if (note) log(t, note, action === 'suggest' ? text(input.source).trim().slice(0, 300) || undefined : undefined);
+    if (note) log(t, note, action === 'suggest' ? text(input.source).trim().slice(0, 300) || undefined : undefined, action === 'suggest' ? 'lead' : 'you');
     this.write(data);
     return t.id;
   }
 
-  // Use the latest turn ids the conversation feed already has. No transcript reads,
-  // assessment evidence, personal notes or model calls on this polling path.
+  // A task that was checked as it stands now (待验收, or the check found something), for the conversation feed's notices.
+  // The turns' summaries are the cached ones (`output`): nothing is read anew on this polling path once a turn has ended.
   notices(latest: ReadonlyMap<string, {id:string; finishedAt:string}>) {
-    return this.data.tasks.flatMap(t => {
-      if (t.state !== 'active') return [];
+    const checked = this.data.tasks.filter(t => t.state === 'active' && t.overall);
+    if (!checked.length) return [];
+    const byId = new Map(this.host.conversations().map(c => [c.id, c]));
+    return checked.flatMap(t => {
       const ids = currentIds(t);
-      if (!ids.length || ids.some(id => !latest.get(id)?.finishedAt)) return [];
-      const version = versionOf(ids, id => latest.get(id)?.id);
-      const reviews = ids.map(id => t.reviews?.[id]).filter((a,i): a is Review => !!a && a.turn === latest.get(ids[i]!)?.id);
-      const result = t.overall?.turn === version ? t.overall :
-        reviews.find(a => a.verdict !== 'ready') ?? (ids.length === 1 ? reviews[0] : undefined);
-      if (!result) return [];
-      return [{id:t.id, title:t.title, version, verdict:result.verdict, conversations:ids}];
+      if (ids.some(id => !latest.get(id)?.finishedAt)) return [];
+      const version = versionOf(ids, id => { const c = byId.get(id); return c && (this.output(c).work || c.last?.id); });
+      const result = t.overall as Review;
+      return result.turn === version ? [{id:t.id, title:t.title, version, verdict:result.verdict, conversations:ids}] : [];
     });
   }
 
   // Most polls change only a draft. Reuse completed turn summaries until the last turn changes.
-  private cache = new Map<string,{key:string; value:Pick<Worker,'result'|'at'|'files'|'fileTurns'|'running'> & {permission:boolean; failure:string}}>();
+  private cache = new Map<string,{key:string; value:Pick<Worker,'result'|'at'|'files'|'fileTurns'|'running'|'work'> & {permission:boolean; failure:string}}>();
   private output(c: LeadConversation) {
     const key = c.last?.finishedAt ? c.last.id + ':' + c.last.finishedAt : '';
     const cached = this.cache.get(c.id);
@@ -357,11 +503,13 @@ export class LeadBoard {
       files, fileTurns: Object.fromEntries(files.map(file => [file, sent.get(file)!])),
       failure: last?.status === 'failed' ? failureHint(last.error || '') : '',
       running: !!last && active(last), permission: !!last?.permission,
+      // The independent reviewer's turn and the merge the user (or 领航) asked for add nothing to what was checked.
+      work: turns.findLast(turn => turn.role !== 'review' && turn.role !== 'accept')?.id ?? '',
     };
     if (key && !value.running) this.cache.set(c.id,{key,value});
     return value;
   }
-  private workers(t: Task, byId: Map<string,LeadConversation>, questions: Map<string,string>): Worker[] {
+  private workers(t: Task, byId: Map<string,LeadConversation>, questions: ReadonlyMap<string,string>): Worker[] {
     if (t.snapshot) return t.snapshot;
     return t.conversations.map(id => {
       if (t.handedOff?.[id]) return t.handedOff[id];
@@ -378,19 +526,54 @@ export class LeadBoard {
         : this.host.job(id) ? 'wait' : c.status === 'done' ? 'review' : 'wait';
       return {id, branchPending, reviewSkipped:job?.reviewSkipped, delegated:!!part || !!t.delegated?.includes(id), turn:c.last?.id, part, previous, assessment: assessment && assessment.turn === c.last?.id ? assessment : undefined,
         canHandoff: !previous && !t.paused && !output.running && !permission && !c.attention && (!this.host.job(id) || !!this.checkout(t,id)),
+        attention: c.attention || permission,
         name:c.name, project:c.projectId, account:c.account, state, question, ...output};
     });
   }
-  view(list: LeadConversation[], pending: Set<string>, questions: Map<string,string>, manual = new Set<string>()) {
+  /** The files 领航 wrote for each task under its home's deliverables/, newest first; only the tasks that have any. */
+  private written(): Map<string, Deliverable[]> {
+    const found = new Map<string, Deliverable[]>();
+    let ids: string[];
+    try { ids = readdirSync(this.deliverables); } catch { return found; }
+    for (const id of ids) {
+      if (!plainId(id)) continue;
+      const files: Deliverable[] = [];
+      const walk = (relative: string, depth: number): void => {
+        let names: string[];
+        try { names = readdirSync(join(this.deliverables, id, relative)).sort(); } catch { return; }
+        for (const name of names) {
+          if (name.startsWith('.') || files.length >= DELIVERABLES_SHOWN) continue;
+          const path = relative ? relative + '/' + name : name;
+          let stat;
+          try { stat = statSync(join(this.deliverables, id, path)); } catch { continue; }
+          if (stat.isDirectory()) { if (depth < DELIVERABLES_DEPTH) walk(path, depth + 1); }
+          else if (stat.isFile()) files.push({ name: path, path: 'deliverables/' + id + '/' + path, source: 'lead', by: '领航', at: stat.mtime.toISOString(), size: stat.size });
+        }
+      };
+      walk('', 1);
+      if (files.length) found.set(id, files.sort((a, b) => b.at.localeCompare(a.at)));
+    }
+    return found;
+  }
+  /**
+   * The board as both Apps draw it. Each task says where it stands in `status`, `phase` and `label`, read from what is the
+   * case (never stored): 等你 only when a card of it is open (`ask`) or its result awaits acceptance (`accept`, 待验收, also
+   * `ready`); conversations that stopped and are not checked yet are 领航's (`check`), not the user's; `held` when nothing
+   * moves by itself and nothing was asked, with why in `guide`. `guide` says whose move it is in a sentence; `summary`,
+   * `next` and `steps` are what the task's conversation wrote, each step with the state read for it; `deliverables` is the
+   * task's 成果, 领航's own files and those its conversations sent, in one list.
+   */
+  view(list: LeadConversation[], facts: BoardFacts = NO_FACTS) {
     const byId = new Map(list.map(c => [c.id,c]));
     const last = new Map(this.lastMessage);
     const unfinished = new Set<string>();
+    const written = this.written();
     const tasks = this.data.tasks.map(t => {
-      const {snapshot,handedOff,reviews,assignments,roundFor,retried,retired,overall,...fields} = t;
+      const {snapshot,handedOff,reviews,assignments,roundFor,retried,retired,overall,steps:planned,...fields} = t;
       // (An older version's note for the task: carried into 记忆, no longer the task's.)
       delete (fields as { note?: unknown }).note;
-      const workers = this.workers(t, byId, questions);
-      for (const w of workers) if (!snapshot && !w.previous && manual.has(w.id)) w.delegated = false;
+      const workers = this.workers(t, byId, facts.cards);
+      for (const w of workers) if (!snapshot && !w.previous && facts.manual.has(w.id)) w.delegated = false;
       const current = workers.filter(w => !w.previous);
       // Use the task's own log, never conversation turn dates (the UI's updated field includes those).
       const time = Date.parse(t.updated || t.history[0]?.at || '');
@@ -400,22 +583,69 @@ export class LeadBoard {
         if (t.state !== 'done') unfinished.add(id);
         if (time > (last.get(id) ?? 0)) last.set(id, time);
       }
-      const arranging = pending.has(t.id);
-      const blocked = current.find(w => w.state === 'wait' || w.state === 'missing');
+      const active = t.state === 'active';
+      const arranging = facts.arranging.has(t.id);
       const running = current.filter(w => w.running).length;
-      const status = t.state !== 'active' ? t.state : arranging ? 'run' : blocked ? 'wait' : running ? 'run' : 'wait';
-      const gap = current.find(w => w.assessment && w.assessment.verdict !== 'ready');
-      const turns = new Map(current.map(w => [w.id, w.turn]));
-      const version = versionOf([...turns.keys()], id => turns.get(id));
-      const assessment = overall?.turn === version ? overall : undefined;
-      const canVerify = current.length > 0 && current.every(w => (w.state === 'review' || (w.branchPending && !w.running)) && w.turn);
-      const ready = canVerify && !current.some(w=>w.branchPending) && (assessment ? assessment.verdict === 'ready' : current.length === 1 && current[0]?.assessment?.verdict === 'ready');
-      const summary = arranging ? '领航在安排' : t.state !== 'active' ? t.history[0]?.text : !current.length ? t.history[0]?.text || '尚未派发'
-        : current.find(w => w.question)?.question || blocked?.failure || (blocked?.state === 'missing' ? '有关联对话不可用'
-        : blocked?.branchPending ? (assessment?.verdict === 'ready' ? '验收通过，等待确认合并' : assessment?.summary || '等待核对改动和分支') : blocked ? '请查看执行对话' : running ? running + ' 个对话在执行' : assessment?.summary || gap?.assessment?.summary ||
-          (ready ? '领航已核对，等你验收' : '执行已结束，请核对结果'));
-      const progress = blocked && running ? summary + ' · 另有 ' + running + ' 个对话在执行' : summary;
-      return { ...fields, conversations:current.map(w=>w.id), workers, arranging, status, summary:progress, assessment, canVerify, version, ready,
+      const version = versionOf(current.map(w => w.id), id => { const w = current.find(w => w.id === id); return w?.work || w?.turn; });
+      const assessment = snapshot ? overall : overall?.turn === version ? overall : undefined;
+      // Handed back: every conversation stopped on a finished turn (or on a branch that passed its review), nothing pending in it.
+      const back = current.every(w => (w.state === 'review' || (w.branchPending && !w.running)) && !!w.turn);
+      const branch = current.some(w => w.branchPending);
+      // What waits for the user: a card of one of its conversations or of the task itself, or a conversation nobody but
+      // the user answers (领航 does not follow it) that asks for an approval or an answer.
+      const asked = current.find(w => w.question)?.question || facts.taskCards.get(t.id)
+        || (current.some(w => w.attention && !w.delegated) ? '对话在等你批准或回答' : '');
+      const attending = facts.checking.has(t.id) || current.some(w => facts.attending.has(w.id));
+      const unfollowed = current.some(w => !w.delegated && w.state !== 'missing');
+      const stalled = t.paused ? '自动推进暂停了，这件任务停在这里' : facts.idle || (unfollowed ? '有对话只是关联，领航不替你跟' : '')
+        || (!current.length ? '现在没有在推进的事' : facts.noCheck(t.id, version));
+      const phase: Phase | '' = active ? phaseOf({ card: !!asked, running: running > 0, arranging, attending, back, checked: assessment?.verdict ?? '', branch, stalled }) : '';
+      const status = !active ? t.state : phase === 'ask' || phase === 'accept' ? 'wait' : phase === 'held' ? 'held' : 'run';
+      const ready = phase === 'accept';
+      const why = phase !== 'held' ? '' : stalled && !(back && assessment) ? stalled
+        : assessment && assessment.verdict !== 'ready' ? '核对没过：' + assessment.summary
+        : assessment && branch ? '核对过了，分支还没合并' : current.some(w => w.state === 'missing') ? '有关联对话不可用' : stalled || '对话停下了，没有在推进';
+      const guide = t.state === 'suggested' ? '这是领航的建议，你点了才开工。'
+        : t.state === 'done' ? '已完成，随时可以回看成果。'
+        : t.state === 'later' ? (t.conversations.length ? '放在稍后了，恢复后接着推进。' : '只是记下了，还没开工。')
+        : phase === 'ask' ? '有一步等你定。' + (running ? '别的步骤在继续，不用等这一步。' : '')
+        : phase === 'accept' ? '成果在下面。看过没问题就确认完成；哪里不对，在最下面直接说。'
+        : phase === 'check' ? (back ? '对话都交回了，领航在核对。这一步不用你，核对完会进「待验收」。' : '对话停下了，领航在看。这一步不用你。')
+        : phase === 'work' ? (arranging && !running ? '领航在安排。现在不用你做什么。' : '现在不用你做什么，做完或有事要你定会告诉你。')
+        : why + '。可以在最下面说一句让它接着做，或在右上角「⋯」里自己收掉。';
+      const names = new Map(workers.map(w => [w.id, w.name]));
+      const stepFacts = (id: string): StepFacts | undefined => {
+        const w = current.find(w => w.id === id);
+        if (!w || w.state === 'missing') return undefined;
+        return { running: w.running, card: !!w.question || (!!w.attention && !w.delegated),
+          // (A branch that passed its review carries a note of that, not a check that failed.)
+          failed: !!w.failure || (!w.branchPending && !!w.assessment && w.assessment.verdict !== 'ready'),
+          checked: assessment?.verdict === 'ready' || w.assessment?.verdict === 'ready', back: w.state === 'review' || !!w.branchPending };
+      };
+      const plan = planned ?? [];
+      const states = t.state === 'done' ? plan.map(() => 'done' as const) : stepStates(plan, stepFacts, { busy: arranging || facts.checking.has(t.id), asked: !!asked });
+      const steps = plan.map((step, index) => ({ text: step.text, by: step.by, who: step.by === 'lead' ? '领航' : step.by === 'user' ? '你' : names.get(step.by) ?? '对话已移除',
+        state: states[index], label: STEP_LABELS[states[index] ?? 'todo'], note: step.note ?? '' }));
+      const sent = new Set<string>();
+      const deliverables: Deliverable[] = [...written.get(t.id) ?? [], ...current.flatMap(w => w.files.flatMap(path => {
+        const turn = w.fileTurns[path] ?? '';
+        const key = (turn || w.id) + '\n' + path;
+        if (sent.has(key)) return [];
+        sent.add(key);
+        return [{ name: path.split('/').pop() || path, path, source: 'conversation' as const, by: w.name, at: w.at, turn, conversation: w.id, ...(w.project ? { project: w.project } : {}) }];
+      }))];
+      const summary = t.summary || assessment?.summary || '';
+      // One line for the list: what waits for the user, else what comes next, else what it comes to, else the latest of its log.
+      const line = (phase === 'ask' ? asked : phase === 'held' ? why : '') || t.next || summary || t.history[0]?.text || '';
+      // (As the `done` action holds it: nothing running, no approval pending, no branch left open.)
+      const busy = !snapshot && current.some(w => w.attention || w.running || (w.state !== 'missing' && !!this.host.job(w.id)));
+      return { ...fields, conversations:current.map(w=>w.id), workers, arranging, status, phase,
+        label: phase ? PHASE_LABELS[phase] : ({ later: '稍后', done: '已完成', suggested: '领航建议' } as Record<string, string>)[t.state] ?? '',
+        guide, summary, next: t.next ?? '', line, steps, deliverables, assessment, version, ready, running,
+        // (`canVerify`: 再核对一次 can be asked for; `canFinish`: 直接算完成 would go through as things are.)
+        canVerify: active && back && !arranging && !facts.checking.has(t.id) && (current.length > 0 || !!t.summary || deliverables.length > 0),
+        canFinish: (active || t.state === 'later') && !arranging && !busy,
+        autoMerge: t.autoMerge === true,
         // (`budget`, `rounds`: how many rounds it may advance by itself and has; `spent`: none left, it waits for the user's word to go on.)
         budget:t.budget ?? TASK_BUDGET, rounds:t.rounds ?? 0, spent:this.spent(t.id),
         updated: [t.updated,...current.map(w => w.at)].sort().at(-1) };
@@ -432,6 +662,7 @@ export class LeadBoard {
       .sort((a, b) => Number(pinned.has(b)) - Number(pinned.has(a))
         || (last.get(b) ?? 0) - (last.get(a) ?? 0) || a.localeCompare(b, 'zh-CN') || (a < b ? -1 : a > b ? 1 : 0));
     const accounts = Object.fromEntries(projects.map(p => [p.id,p.accounts.map(a => a.name)]));
+    // What is the user's: a card first, then a result to accept, then what 领航 suggests.
     const brief = tasks.filter(t => t.status === 'wait' || t.status === 'suggested')
       .sort((a,b) => Number(a.status === 'suggested') - Number(b.status === 'suggested') || Number(a.ready)-Number(b.ready))
       .map(t => t.id);
