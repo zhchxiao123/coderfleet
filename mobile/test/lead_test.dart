@@ -303,7 +303,7 @@ void main() {
         'brief':['a'], 'accounts':{'app':['user']},
         'channels': [{'id': 'project:app', 'name': 'app', 'automatic': true, 'projects':['app']}],
         'tasks': [
-          {'id': 'a', 'channel': 'project:app', 'status':'wait', 'title':'检查登录', 'goal':'检查登录', 'autoLimit':3, 'canVerify':true, 'workers':[
+          {'id': 'a', 'channel': 'project:app', 'status':'wait', 'title':'检查登录', 'goal':'检查登录', 'budget':12, 'canVerify':true, 'workers':[
             {'id':'c1', 'name':'检查授权', 'project':'app', 'state':'review', 'result':'已生成报告', 'files':['report.md'], 'canHandoff':true,
              'part':{'steps':['复现问题','回归验证'],'check':'登录用例通过'},
              'assessment':{'verdict':'ready','summary':'检查完成','evidence':'2/2 用例通过'}}
@@ -723,6 +723,27 @@ void main() {
       expect(find.text('这个对话已经不在了'), findsNothing);
       expect(find.text('这件没有对应的对话，到对话列表里看一眼'), findsNothing);
       expect(waitEntry, findsOneWidget);
+      await teardown(tester);
+    });
+
+    testWidgets('a task\'s budget card is 领航\'s own question: what each answer does is said in the open, and it is answered with its two buttons', (tester) async {
+      final (backend, named) = await openLead(tester, prepare: (backend, named) {
+        backend.leadItems
+          ..clear()
+          ..add({...card('bq1', named['port']!, kind: 'budget'), 'conversationId': '', 'conversation': '登录页改版', 'projectId': 'app', 'taskId': 'task1', 'turnId': '', 'free': false,
+            'title': '「登录页改版」的自动推进用完了，要不要接着推进？',
+            'asked': '这件任务我已经自己推进了 12 轮，还没做完。选「再给 12 轮」我接着办；选「先停下」这件任务就暂停自动推进，正在跑的对话不受影响。',
+            'why': '每件任务有个预算，免得我自己转圈；任务里也能直接改这个数', 'options': ['再给 12 轮', '先停下']});
+      });
+      await openWaiting(tester);
+      await settle(tester);
+      expect(find.textContaining('已经自己推进了 12 轮'), findsWidgets);
+      expect(find.text('它原本要做的'), findsNothing);
+      expect(find.widgetWithText(TextButton, '打字回它'), findsNothing);
+      expect(find.widgetWithText(OutlinedButton, '先停下'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, '再给 12 轮'));
+      await settle(tester);
+      expect(posts(backend, 'lead/asks/bq1').single['body'], {'answer': '再给 12 轮'});
       await teardown(tester);
     });
 
@@ -1374,6 +1395,49 @@ void main() {
     backend.changed();
     await settle(tester);
     expect(find.text('思考量'), findsNothing);
+    await teardown(tester);
+  });
+
+  testWidgets('每天的花费上限 is under the model and 思考量: what today came to in the backend\'s words, and the cap, set there; an older backend shows none', (tester) async {
+    final backend = FakeBackend()..lead = {'configured': true, 'enabled': true, 'names': ['gpt'], 'chosen': '', 'thinking': 'high', 'thinkingLevels': [{'id': 'high', 'label': '高'}],
+      'spend': {'cap': 0, 'said': r'今天花了 $0.42（12 次）', 'note': ''}, 'rules': [], 'watching': [], 'rest': 0, 'working': null, 'draft': '', 'step': ''};
+    await pumpApp(tester, backend);
+    await tester.tap(find.byTooltip('领航'));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('leadMore')));
+    await settle(tester);
+    expect(find.text('每天的花费上限'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('spendCap')), matching: find.text(r'今天花了 $0.42（12 次）')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('spendCap')), matching: find.text('不限')), findsOneWidget);
+    Future<void> setCap(String typed) async {
+      await tester.ensureVisible(find.byKey(const ValueKey('spendCap')));
+      await tester.tap(find.byKey(const ValueKey('spendCap')));
+      await settle(tester);
+      await tester.enterText(find.byKey(const ValueKey('spendCapInput')), typed);
+      await tester.tap(find.byKey(const ValueKey('spendCapSave')));
+      await settle(tester);
+    }
+    await setCap('5');
+    expect(backend.requests.where((request) => request['path'] == 'lead/model').single['body'], {'spendCap': 5});
+    expect(find.descendant(of: find.byKey(const ValueKey('spendCap')), matching: find.text(r'$5')), findsOneWidget);
+    // What the backend says about the cap just now is said with the day's line.
+    (backend.lead!['spend'] as Map)..['said'] = r'今天花了 $5.02（40 次）'..['note'] = '今天到上限了：只回你的话，别的明天接着办，调高上限马上接着办';
+    backend.changed();
+    await settle(tester);
+    expect(find.text(r'今天花了 $5.02（40 次）；今天到上限了：只回你的话，别的明天接着办，调高上限马上接着办'), findsOneWidget);
+    // Not a number: the backend refuses it and says why; the cap stays.
+    await setCap('很多');
+    expect(find.textContaining('每天的花费上限填 0 到 10000'), findsOneWidget);
+    expect((backend.lead!['spend'] as Map)['cap'], 5);
+    // Emptied: no cap.
+    await setCap('');
+    expect(backend.requests.where((request) => request['path'] == 'lead/model').last['body'], {'spendCap': 0});
+    expect(find.descendant(of: find.byKey(const ValueKey('spendCap')), matching: find.text('不限')), findsOneWidget);
+    // A backend from before it says nothing of it: nothing to set.
+    backend.lead = {...backend.lead!}..remove('spend');
+    backend.changed();
+    await settle(tester);
+    expect(find.text('每天的花费上限'), findsNothing);
     await teardown(tester);
   });
 

@@ -420,7 +420,7 @@ void main() {
               'title': body['goal'],
               'channel': body['channel'],
               'status': 'later',
-              'autoLimit': 3,
+              'budget': 12, 'rounds': 5, 'cost': r'$0.42',
             });
           case 'start':
             tasks.single.addAll({
@@ -429,6 +429,8 @@ void main() {
             });
           case 'pause':
             tasks.single['paused'] = body['paused'];
+          case 'budget':
+            tasks.single['budget'] = body['budget'];
           case 'verify':
             tasks.single['assessment'] = {...check, 'evidence': '整体核对完成'};
           case 'handoff':
@@ -481,6 +483,19 @@ void main() {
       expect(find.text('验收要求 · 用例通过'), findsOneWidget);
       expect(find.text('独立分支 · cf/login'), findsOneWidget);
       expect(find.text('交接到新对话'), findsNothing);
+      // The task's budget in a line: rounds used of those it has, and what it cost; changed from the task's menu.
+      expect(find.text(r'已自动推进 5 / 12 轮 · 花了 $0.42'), findsOneWidget);
+      await tap(find.byTooltip('任务操作'));
+      await tap(find.text('改预算'));
+      expect(find.textContaining('已用 5 轮'), findsOneWidget);
+      await tester.enterText(find.byType(EditableText).last, '30');
+      await tap(find.text('保存'));
+      expect(requests.last, {'action': 'budget', 'id': 't1', 'budget': 30});
+      expect(find.text(r'已自动推进 5 / 30 轮 · 花了 $0.42'), findsOneWidget);
+      tasks.single.addAll({'rounds': 30, 'spent': true});
+      b.changed();
+      await settle(tester);
+      expect(find.text(r'已自动推进 30 / 30 轮，用完了，等你说要不要继续 · 花了 $0.42'), findsOneWidget);
       await tap(find.text('暂停自动推进'));
       expect(requests.last, {'action': 'pause', 'id': 't1', 'paused': true});
       expect(find.text('当前执行继续，自动回复、审批和后续推进已暂停'), findsOneWidget);
@@ -514,6 +529,7 @@ void main() {
       expect(requests.map((e) => e['action']), [
         'create',
         'start',
+        'budget',
         'pause',
         'pause',
         'verify',

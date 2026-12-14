@@ -759,6 +759,12 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
           if (!(lead!['thinkingLevels'] as List? ?? const []).any((level) => level is Map && level['id'] == body['thinking'])) return _json({'error': '思考量只能是 关、低、中、高'}, 400);
           lead!['thinking'] = body['thinking'];
         }
+        // The daily cap too: a number of USD from 0 (none) up.
+        if (body.containsKey('spendCap')) {
+          final cap = body['spendCap'];
+          if (cap is! num || cap < 0 || cap > 10000) return _json({'error': '每天的花费上限填 0 到 10000 之间的美元数，0 是不设上限'}, 400);
+          (lead!['spend'] as Map)['cap'] = cap;
+        }
         if (!body.containsKey('model')) { _touch(); return _json(lead!); }
         final name = body['model'] as String? ?? '';
         if (name.isNotEmpty && !(lead!['names'] as List? ?? const []).contains(name)) return _json({'error': '没有这个模型：$name'}, 400);

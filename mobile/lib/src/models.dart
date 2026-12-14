@@ -771,7 +771,8 @@ class LeadTask {
         note = _text(data['note']), paused = data['paused'] == true, ready = data['ready'] == true,
         canVerify = data['canVerify'] == true,
         assessment = data['assessment'] is Map ? TaskAssessment.fromJson(_map(data['assessment'])) : null,
-        autoUsed = data['autoUsed'] as int? ?? 0, autoLimit = data['autoLimit'] as int? ?? 0,
+        budget = data['budget'] is int ? data['budget'] as int : 0, rounds = data['rounds'] is int ? data['rounds'] as int : 0,
+        spent = data['spent'] == true, cost = _text(data['cost']),
         pinned = data['pinned'] == true, arranging = data['arranging'] == true;
   final String id, title, channel, goal, status, project, summary;
   final DateTime? updated;
@@ -780,7 +781,14 @@ class LeadTask {
   final bool pinned, arranging, paused, ready, canVerify;
   final TaskAssessment? assessment;
   final String note;
-  final int autoUsed, autoLimit;
+  /// Its budget: how many rounds 领航 may advance it by itself ([budget], 0 from a backend too old to have one) and has
+  /// ([rounds]); [spent]: none left, it waits for the user to say whether it goes on. [cost]: what its runs of 领航's model
+  /// came to so far, as the backend words it ('' when not known).
+  final int budget, rounds;
+  final bool spent;
+  final String cost;
+  /// The budget in a line, as the desktop's task page says it.
+  String get budgetLine => '已自动推进 $rounds / $budget 轮${spent ? '，用完了，等你说要不要继续' : ''}${cost.isEmpty ? '' : ' · 花了 $cost'}';
   bool get awaitingAcceptance => status == 'wait' && ready;
   String get label => awaitingAcceptance ? '待验收' : const {
     'wait':'等你决定','run':'正在做','suggested':'领航建议','later':'稍后','done':'已完成',
@@ -818,7 +826,7 @@ class LeadBoard {
 /// 领航's state as GET lead and GET lead/changes return it.
 class LeadView {
   LeadView({
-    this.board, this.manual = const [], this.activeChannel = '', required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.thinking = '', this.thinkingLevels = const [], this.rules = const [], this.waiting = 0, this.items = const [], this.earlier = 0,
+    this.board, this.manual = const [], this.activeChannel = '', required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.thinking = '', this.thinkingLevels = const [], this.spend, this.rules = const [], this.waiting = 0, this.items = const [], this.earlier = 0,
     this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.progressVersion = 0, this.chatTurn, this.hasChatTurns = false, this.run, this.liveRun, this.waitingList = const [],
     this.limits = const [], this.memories = const [], this.remembering = const [], this.mergeLimits = (files: 10, lines: 400),
     this.grantTypes = const {}, this.grantCells = const [], this.playbooks = const [], this.tools = const [], this.toolTiers = const {},
@@ -830,6 +838,10 @@ class LeadView {
         // (A backend from before 思考量 says neither: it runs without thinking, and has nothing to set.)
         thinking: json['thinking'] is String ? json['thinking'] as String : '',
         thinkingLevels: _maps(json['thinkingLevels']).map((item) => (id: _text(item['id']), label: _text(item['label']))).where((item) => item.id.isNotEmpty).toList(),
+        spend: switch (json['spend']) {
+          final Map<dynamic, dynamic> spend => (cap: spend['cap'] is num ? (spend['cap'] as num).toDouble() : 0.0, said: _text(spend['said']), note: _text(spend['note'])),
+          _ => null,
+        },
         rules: _maps(json['rules']).map((item) => LeadRule(_text(item['text']), fixed: item['fixed'] == true)).toList(),
         waiting: json['waiting'] is int ? json['waiting'] as int : 0, items: _maps(json['items']).map(LeadItem.fromJson).toList(),
         earlier: json['earlier'] is int ? json['earlier'] as int : 0,
@@ -866,6 +878,9 @@ class LeadView {
   /// (the desktop draws the same list); '' and none from a backend too old to have it.
   final String thinking;
   final List<({String id, String label})> thinkingLevels;
+  /// What its model cost today, in the backend's words ([said]; [note]: what to know about the cap just now, '' when nothing),
+  /// and the daily cap in USD (0: none; [BackendClient.leadSpendCap] sets it). null from a backend too old to count it.
+  final ({double cap, String said, String note})? spend;
   final List<LeadRule> rules;
   /// What it remembers, newest first ([BackendClient.leadChangeMemory] edits or deletes one).
   final List<LeadMemory> memories;
