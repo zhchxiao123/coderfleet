@@ -1415,7 +1415,7 @@ input[type=time], input[type=number] {
 .lead-note .what b { font-weight: 560; }
 .lead-note.undone .what { text-decoration: line-through; color: var(--text-3); }
 .lead-note .lead-link { margin-left: 0; }
-/* A line 领航 settled: its words, then its footer (time, what can be done with it, 怎么判断的) right under them. */
+/* A line 领航 settled: its words, then its footer (time, what can be done with it, what its run did) right under them. */
 .lead-did { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .lead-reply-foot .lead-link, .lead-reply-foot .lead-tag { margin-left: 0; }
 .lead-note .lead-more, .lead-reply-foot .lead-more { flex-basis: 100%; }

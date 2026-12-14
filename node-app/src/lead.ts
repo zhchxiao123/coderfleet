@@ -78,7 +78,7 @@ export type ScheduleChange =
 /** Who answered a card in 领航's thread: the user on the card, or 领航 passing on what the user said to it. */
 export type Answerer = 'user' | 'lead';
 export type LeadQuestion = Question & { readonly lean?: string };
-/** `run`: the run of the model that wrote it (lead-runs.ts); not on lines written before runs were kept, nor on what no run wrote. */
+/** `run`: the run of the model that wrote it (its steps name it too, lead-steps.ts); not on lines an older version wrote, nor on what no run wrote. */
 interface Base extends Scope { readonly id: string; readonly at: string; readonly run?: string }
 /** One command 领航 ran in the project to check something, and what it printed. */
 export interface Evidence { readonly screenshot?: string; readonly command: string; readonly output: string }
