@@ -921,14 +921,14 @@ const reason = { reason: { ...str, description: '一句话理由' } };
  * One run of the model, while it goes on. `id`: what it writes to the thread, and its steps, name it (`run`);
  * `forwarded`: it passed the user's words on to a conversation (false: it tried and could not).
  */
-type Recording = { id: string; forwarded?: boolean };
+type ModelRun = { id: string; forwarded?: boolean };
 /** A run going on: the event it is for, the lane it is in, and what is its alone while it lasts. */
 /** A run's use of the 工作间: what its tools run on (none while it cannot be used), and what the model is told about it. */
 interface Room { readonly run?: { readonly box: LeadWorkspace; readonly cwd: string }; readonly note: string }
 interface Run {
   readonly event: Event; readonly lane: string; readonly halt: AbortController;
   draft: string; step: string; draftInProgress: boolean;
-  recording?: Recording | undefined; toolRun?: { readonly words: string; readonly from: string } | undefined;
+  modelRun?: ModelRun | undefined; toolRun?: { readonly words: string; readonly from: string } | undefined;
   /** Puts words the user says meanwhile to the model of this run (lead-engine.ts `onOpen`); none while the run cannot take any. */
   add?: ((text: string) => boolean) | undefined;
   /** The words it was given that way, by their thread line; `taken`: the model was shown them. */
@@ -1130,12 +1130,12 @@ export class Lead {
   private chatTurn() {
     const id = this.requestId();
     if (!id) return null;
-    const run = this.recording?.id;
+    const run = this.modelRun?.id;
     const waiting = run && [...this.open.values()].some(ask => ask.run === run);
     const phase = this.halt?.signal.aborted ? 'stopping' : waiting ? 'waiting'
       : this.steps.running(id) ? 'tool'
       : this.draft && !this.draftInProgress ? 'reply'
-      : this.recording?.forwarded ? 'summarizing' : 'thinking';
+      : this.modelRun?.forwarded ? 'summarizing' : 'thinking';
     return { id, phase, revision: this.chatRevision };
   }
 
@@ -1150,8 +1150,8 @@ export class Lead {
   private readonly pricing = new Map<string, boolean>();
   private readonly pricingAsked = new Set<string>();
   /** The run of the model going on (in this lane). */
-  private get recording(): Recording | undefined { return this.current?.recording; }
-  private set recording(value: Recording | undefined) { const run = this.current; if (run) run.recording = value; }
+  private get modelRun(): ModelRun | undefined { return this.current?.modelRun; }
+  private set modelRun(value: ModelRun | undefined) { const run = this.current; if (run) run.modelRun = value; }
   /** 记住？ rows the user settled, by row. */
   private readonly remembered = new Map<string, LeadItem & { type: 'remembered' }>();
   /** 规矩、记忆、打法 as texts in its home (lead-files.ts). */
@@ -1350,11 +1350,11 @@ export class Lead {
 
   /** `own` false: not a line of the run of the model going on (what a project creation writes when it ends). */
   private append<T extends LeadItem>(written: T, own = true): T {
-    const recording = own ? this.recording : undefined;
+    const modelRun = own ? this.modelRun : undefined;
     const scope = own ? this.scope() : undefined;
     if (scope) written = { ...written, ...scope };
     if (own && written.type === 'lead' && this.requestId()) written = { ...written, requestId: this.requestId() };
-    const item = recording && RUN_ITEMS.has(written.type) ? { ...written, run: recording.id } : written;
+    const item = modelRun && RUN_ITEMS.has(written.type) ? { ...written, run: modelRun.id } : written;
     mkdirSync(this.directory, { recursive: true });
     appendFileSync(join(this.directory, 'thread.jsonl'), JSON.stringify(item) + '\n', { mode: 0o600 });
     this.index(item);
@@ -1617,7 +1617,7 @@ export class Lead {
       // The run on the user's words: its answer as it is being written, and what it is looking at meanwhile.
       chatTurn: this.chatTurn(), draft: this.draft, step: this.step, draftInProgress: this.draftInProgress, progressVersion: this.steps.version,
       // The run that answer belongs to: what it writes to the thread meanwhile (a conversation opened) carries this id, and goes under the answer.
-      liveRun: this.recording?.id ?? null,
+      liveRun: this.modelRun?.id ?? null,
       // Which run that is, for 停止 to name (null when the user's words are not being answered).
       run: this.busy?.key ?? null,
       // The runs going on for events (a turn that ended, an approval, a job, a joint check, and what it does unasked: a patrol's
@@ -1640,7 +1640,7 @@ export class Lead {
       return [{ run: event.key, label: EVENT_LABELS[event.type], unasked: unasked(event),
         conversationId: conversation?.id ?? '', conversation: conversation?.name ?? '', projectId: conversation?.projectId ?? '',
         taskId: task?.id ?? '', task: task?.title ?? '', channel: task?.channel ?? '',
-        step: run.halt.signal.aborted ? '正在停止' : run.step, steps: (run.recording && this.steps.of(run.recording.id)) ?? [] }];
+        step: run.halt.signal.aborted ? '正在停止' : run.step, steps: (run.modelRun && this.steps.of(run.modelRun.id)) ?? [] }];
     });
   }
 
@@ -3628,7 +3628,7 @@ export class Lead {
     const mine = this.current;
     if (!mine) return;
     const event = mine.event;
-    const run = mine.recording?.id;
+    const run = mine.modelRun?.id;
     const userId = event.type === 'user' ? event.from ?? event.key.slice(2) : '';
     const owner = userId || run;
     if (!owner) return;
@@ -3670,8 +3670,8 @@ export class Lead {
     let open = false;
     const mine = this.current;
     // What this run writes to the thread from now on, and its steps, name it.
-    const recording: Recording = { id: short() };
-    this.recording = recording;
+    const modelRun: ModelRun = { id: short() };
+    this.modelRun = modelRun;
     // (Its 工作间 is started here, when it has to be: the run is already the one going on, as the user sees it.)
     const room = place ? await place() : undefined;
     // Only user-facing text events are eligible. No provider reasoning or audit steps.
@@ -3715,7 +3715,7 @@ export class Lead {
         onTaken: (said: string) => { const entry = mine.took.find(item => item.text === said && !item.taken); if (entry) entry.taken = true; } } : {}),
       // A new message starts with no words: the last ones stay until its first arrive, so what this run sent out is not left without its words in between.
       onText: words => {
-        if (!live || !words || this.halt?.signal.aborted || this.recording !== recording) return;
+        if (!live || !words || this.halt?.signal.aborted || this.modelRun !== modelRun) return;
         this.draft = words;
         this.draftInProgress = false;
         this.changedChat();
@@ -3737,13 +3737,13 @@ export class Lead {
           return done;
         } finally {
           // Publish with the tool's terminal event, never from the intent or a previous run.
-          if (call.name === 'send') recording.forwarded = !failed;
+          if (call.name === 'send') modelRun.forwarded = !failed;
           progress?.finish(failed);
         }
       },
     });
     // A turn with a send needs real final words. Keep an explicit hand-off or recheck intact.
-    if (recording.forwarded !== undefined && !result.ended && !result.text) throw new LeadError('本轮总结为空');
+    if (modelRun.forwarded !== undefined && !result.ended && !result.text) throw new LeadError('本轮总结为空');
     // A run that goes on after acting (the user's own) ends on what the model says about it.
     return open ? { kind: 'unsettled' } : asked ?? (result.ended || acted && !result.text ? { kind: 'acted' } : { kind: 'none', text: result.text });
   }
@@ -4296,8 +4296,8 @@ export class Lead {
     } catch (error) {
       const note = error instanceof StoppedError || this.halt?.signal.aborted
         ? '你让我停下了，这一轮到此为止'
-        : this.recording?.forwarded ? '消息已转发，但本轮总结生成失败。可进入对话查看进展，无需重复转发。'
-        : this.recording?.forwarded === false ? '转发失败，未能生成本轮总结。请查看执行过程。'
+        : this.modelRun?.forwarded ? '消息已转发，但本轮总结生成失败。可进入对话查看进展，无需重复转发。'
+        : this.modelRun?.forwarded === false ? '转发失败，未能生成本轮总结。请查看执行过程。'
         : '我没处理成：请求失败，请稍后重试。';
       if (scope.taskId) this.board.reply(scope.taskId, note);
       this.append({ ...this.stamp(), type: 'note', text: note, requestId: from,

@@ -2,13 +2,13 @@
 
 > 2026-12-14 起按 [`docs/plans/lead-rebuild.html`](plans/lead-rebuild.html) 重做，第 1、2 步已做：你和领航说的话接在落盘的会话上、思考量、读对话可翻全文；各处各跑各的（你的话不排在对话事件后面，各任务互不排队），任务里的对话一轮结束接在这件任务的会话上，你在它回话途中补的话并进那一轮。等批准、合并这类要授权的事仍是从零开始的单次运行（有意隔开）；逐件判断的旧流程和授权格子后面几步再换。
 > 2026-12-14 第 4 步的一部分已做：规矩、记忆、打法改成领航目录里三份你能直接改的文字（`lead-files.ts`），旧的记忆条目、依据引用、打法步骤状态机和频道/任务备注已删，原有内容首次启动时搬进这三份文字。
-> 第 5 步里的「主动」也已做（2026-12-14，`lead-patrol.ts`）：巡查、每日简报、给自己定闹钟；见「结论」里「它会自己找上来」一条。
+> 同一天合进来的还有四样（各见「结论」里对应的一条）：每一轮做了什么都按同一套「步骤」记在线程里、两端折着看（`lead-steps.ts`，单独的运行记录和「怎么判断的」时间线已删）；领航自己的工作间（`lead-workspace.ts`，查证命令白名单和 `run_command` 已删）；花费记账、每天上限和每件任务的预算（`lead-spend.ts`，三个写死的次数已删）；巡查、每日简报、给自己定闹钟（`lead-patrol.ts`）。
 > 2026-12-13 更新了任务委托、隔离执行与复审。早期架构图以 597acc3 为基础，最新操作方式见[频道与任务](jobs.md)。
 > 浏览器直接看图：[`lead-architecture.html`](lead-architecture.html)（内嵌 SVG，不联网也能开）。
 
 ## 结论
 
-- **领航是后端进程里的一个对象**（`node-app/src/lead.ts` 的 `class Lead`），不是单独的服务，也不是容器里的 agent。它用**给领航选的模型**（`models.conf` 里的一个，`config.conf` 的 `LEAD_MODEL` 指名，没指名用第一个；不占池子里的账号）在后端进程里跑 pi 的 agent 循环（`lead-engine.ts`，pi SDK 打包在 `dist/vendor/pi`，pi 自带的文件/命令工具全部去掉）。
+- **领航是后端进程里的一个对象**（`node-app/src/lead.ts` 的 `class Lead`），不是单独的服务，也不是容器里的 agent。它用**给领航选的模型**（`models.conf` 里的一个，`config.conf` 的 `LEAD_MODEL` 指名，没指名用第一个；不占池子里的账号）在后端进程里跑 pi 的 agent 循环（`lead-engine.ts`，pi SDK 打包在 `dist/vendor/pi`；pi 自带的读文件和命令工具只在有工作间的运行里有，而且在工作间那个容器里执行，从不在后端这台机器上）。
 - **你和它说的话接在落盘的会话上。** 每个说话的地方一条：全部（`lead/sessions/main`）、每个频道、每件任务各一条（`lead-engine.ts` 的 `session`）。之前说过什么，模型下一次和重启后都读得到；「现在的情况」（规矩、各对话状态、项目、任务）每次重新写进系统提示词，不进会话记录，所以不会越积越多。上下文快满时由 pi 压缩。
 - **思考量**（关 / 低 / 中 / 高，默认高）存在 `state.json` 的 `thinking`，两端在模型菜单里改（`PUT lead/model {thinking}`），每次运行都带上；模型目录里写明不会思考的模型不带，只认自适应思考的按它的方式带。一次回答的长度不再压到 4096：目录里有的模型按它自己的上限（最多 32000），目录里没有的按 8192。
 - **规矩、记忆、打法是三份文字**（`lead-files.ts`，在 `<stateDirectory>/lead/home/`：`rules.md`、`memory.md`、`playbooks/<slug>.md`，0600，写时先写临时文件再改名）。两端在「规矩」页整段读、整段改（`GET lead/knowledge`，`PUT lead/knowledge/rules|memory|playbook`）；保存带着读到的那一版（`base`，内容的哈希），这期间变了就拒绝并说明（409），所以一端不会悄悄盖掉另一端的改动或领航自己加的那一行。字数上限：规矩 8000、记忆 16000、每套打法 8000、打法最多 50 套；规矩和记忆整份进提示词，所以这也是一次运行带得动的上限。
@@ -44,7 +44,7 @@
 | **手机 App**（`mobile/`，Flutter） | 领航页 `mobile/lib/src/ui/lead_screen.dart` | 设备 token 直连后端 HTTP（局域网 / Tailscale / 反向隧道），只能走 `DEVICE_ROUTES` 里的路由（`server.ts:157`） |
 | **后端进程** `serve`（Node，`server.ts`；本机时由 App 以分离进程启动，`local-backend.ts`；也可装在远程主机） | HTTP 路由、回合调度 `TaskRunner`、`Jobs`、**`Lead` 对象和它的 pi 引擎**、主循环定时器 | 对容器：`docker exec`（`docker.ts`）+ 绑定挂载的项目目录里的文件（`.coderfleet-tasks/`）；对系统模型：HTTPS（可选经 `SYSTEM_LLM_PROXY`） |
 | **项目容器**（每个 项目×账号类型 一个，`compose.ts` 的 `container_name: <type>-<project>`，项目目录挂到 `/workspace`） | 各 AI 的 worker（`claude-worker.js`、`codex-worker.js`、`acp-worker.js`…，`tasks.ts WORKERS`），活的 git worktree `/workspace/.coderfleet-work/<id>` | 由后端 `docker exec` 分离启动；事件写回 `.coderfleet-tasks/<turn>.log`，审批/插话从 `<turn>.control` 邮箱读（`control.ts`） |
-| **领航工作间**（一个容器 `coderfleet-lead-workspace`，`lead-workspace.ts`；不在 `docker-compose.yml` 里） | 所有项目只读挂在 `/projects/<项目名>`，领航自己的目录 `/lead` 只读，其中 `deliverables/`、`work/` 可写；没有网络，不挂任何账号目录 | 后端 `docker exec … timeout <秒> bash -c <命令>`，不带后端进程的任何环境变量；领航目录里的文件两端经 `GET lead/files?path=` 只读查看 |
+| **领航工作间**（一个容器 `coderfleet-lead-workspace`，`lead-workspace.ts`；不在 `docker-compose.yml` 里） | 所有项目只读挂在 `/projects/<项目名>`，领航自己的目录 `/lead` 只读，其中 `deliverables/`、`work/` 可写；没有网络，不挂任何账号目录 | 后端 `docker exec … timeout <秒> bash -c <命令>`，不带后端进程的任何环境变量；领航目录里的文件后端经 `GET lead/files?path=` 只读给出（两端界面还没有用它的入口） |
 | **系统模型 API**（Anthropic / OpenAI 兼容） | 领航的「脑子」 | 后端进程直接发请求；不经过任何账号容器 |
 | 机器助手（`helper/`，宿主机上单独的程序） | 容器里的 agent 要在宿主机上跑命令时的确认卡片 | 领航**不碰**：凡是 `HELPER_CARD` 开头的审批一律交给用户（`mustAsk`） |
 
@@ -54,9 +54,9 @@
 
 | 端 | 文件 | 职责 |
 |---|---|---|
-| 桌面 | `node-app/ui/js/lead.js` | 领航页：顶部「正在跟的对话」面板（`view().watching`，按项目分组、项目筛选 chip、折叠 ▾/▸，折叠状态存 `localStorage['cf.leadWatchFolded']`；在跑的行有「停下」→ `POST turns/<turn>/cancel`；只是提醒的行有「我知道了」→ `POST lead/dismiss`）；线程（`did` 一行淡字、`ask` 卡片、`seen`、`note`、用户/领航的话）；卡片按钮 → `POST lead/asks/<id>`；撤回 → `POST lead/undo/<id>`；事件那一轮写下的行下面折着「执行过程 · N 步」（那一行的 `steps`，点开是每一步的标题、对象、成没成和它之前的那句话；不再向后端另取）；对话末尾列出正在处理的事件（`going`），每条有自己的「停止」；输入框 → `POST lead/messages`，运行中空输入时按钮变「停止」→ `POST lead/stop {run}`；开关 → `PUT lead/settings`；`CF.lead.watch()` 长轮询 `lead/changes`。卡片节点在重绘之间复用（`cards` Map），不丢正在选的选项。 |
+| 桌面 | `node-app/ui/js/lead.js` | 领航页：顶部「正在跟的对话」面板（`view().watching`，按项目分组、项目筛选 chip、折叠 ▾/▸，折叠状态存 `localStorage['cf.leadWatchFolded']`；在跑的行有「停下」→ `POST turns/<turn>/cancel`；只是提醒的行有「我知道了」→ `POST lead/dismiss`）；线程（`did` 一行淡字、`ask` 卡片、`seen`、`note`、用户/领航的话）；卡片按钮 → `POST lead/asks/<id>`；撤回 → `POST lead/undo/<id>`；事件那一轮写下的行下面折着「执行过程 · N 步」（那一行的 `steps`，点开是每一步的标题、对象、成没成和它之前的那句话；不再向后端另取）；对话末尾列出正在处理的事件（`going`），每条有自己的「停止」；输入框 → `POST lead/messages`，运行中空输入时按钮变「停止」→ `POST lead/stop {run}`；开关 → `PUT lead/settings`；模型按钮的菜单是领航的设置，一行一项：模型、思考量、今天花费和每天上限、巡查、简报时间（都走 `PUT lead/model`）；它自己找上来说的话在名字旁标「简报」「巡查」「闹钟」；`CF.lead.watch()` 长轮询 `lead/changes`。卡片节点在重绘之间复用（`cards` Map），不丢正在选的选项。 |
 | 桌面 | `ui/js/app.js`、`ui/js/chat.js` | 侧栏「领航」一行和等你数（`lead.waiting`）；对话页「交给领航」按钮 → `POST lead/board`；回合里标出「领航批准」「领航 替你回」（来自 `turn.lead` = `Lead.marks()`）。 |
-| 手机 | `mobile/lib/src/ui/lead_screen.dart`、`state.dart`（长轮询）、`backend.dart`（`leadChanges/leadSay/leadAnswer/leadDismiss/leadStop/leadUndo`） | 同样的面板（含「停下」）、线程、卡片、附件；运行中空输入时发送键变「停止」；开关只读；和桌面一样有折着的「执行过程」和正在处理的事件列表（只占一行的记录点开后才显示它的执行过程）。⋯ 里「规矩」「记忆」「打法」三栏是能直接改的文字（`leadKnowledge/leadSaveText/leadSavePlaybook`），和桌面「规矩」页同一套接口。 |
+| 手机 | `mobile/lib/src/ui/lead_screen.dart`、`state.dart`（长轮询）、`backend.dart`（`leadChanges/leadSay/leadAnswer/leadDismiss/leadStop/leadUndo`） | 同样的面板（含「停下」）、线程、卡片、附件；运行中空输入时发送键变「停止」；开关只读；和桌面一样有折着的「执行过程」和正在处理的事件列表（只占一行的记录点开后才显示它的执行过程）。⋯ 里「规矩」「记忆」「打法」三栏是能直接改的文字（`leadKnowledge/leadSaveText/leadSavePlaybook`），和桌面「规矩」页同一套接口；⋯ 里模型和思考量下面是和桌面菜单同一列设置，一行一项：今天花费和每天上限、巡查、简报时间（`leadSpendCap/leadPatrol/leadBriefAt`）。 |
 
 ### L2 领航服务 / 会话中枢（后端进程内）
 
@@ -101,13 +101,12 @@
 | 位置 | 内容 | 写法 |
 |---|---|---|
 | `<stateDirectory>/lead/thread.jsonl`（默认 `.coderfleet-node/`） | 线程：`user/lead/note/did/ask/seen/resolved/undone/amended`（`amended`：用户对领航替他回的话或没接的提议改口），带 `run`；还有不算线程条目的 `chat_step`（每一轮的步骤，见上） | 只追加，0600；启动时整份读回内存索引（`open`、`mine`、`approved`、`sent`、`started`、`touched`） |
-| `<stateDirectory>/lead/home/` | 领航自己的目录（工作间里是 `/lead`）：`rules.md`、`memory.md`、`playbooks/<slug>.md` 三类文字 | `lead-files.ts`：目录 0700、文件 0600，临时文件改名；保存带版本，变了就拒绝 |
+| `<stateDirectory>/lead/home/` | 领航自己的目录（工作间里是 `/lead`）：你定的三类文字 `rules.md`、`memory.md`、`playbooks/<slug>.md`；它自己写的东西在 `deliverables/`（总结、对比、报告，一件任务的放 `deliverables/<任务 ID>/`）和 `work/`（笔记、草稿） | 目录 0700。三类文字只由后端写（`lead-files.ts`：文件 0600，临时文件改名；保存带版本，变了就拒绝），工作间里只读；`deliverables/`、`work/` 由工作间里的 `write` / `bash` 写。`GET lead/files?path=` 只读给出（列目录或给文本文件，出不了这个目录，符号链接也不行；手机的令牌也能读，两端界面还没有入口） |
 | `<stateDirectory>/lead/state.json` | `enabled`、`since`、`rulesSeal`（规矩文件算数的那一版）、`manual`、`handled`（最多 5000）、`dismissed`、`pending`（还没答完的用户的话）、`thinking`（思考量）、`spendCap`（每天花费上限，美元，0 不设）、`kept`（每条落盘会话从哪句话开始）、`patrol`（巡查开关）、`patrolled`（已报过的发现，最多 300）、`alarms`（没到点的闹钟）、`briefAt` / `briefed` / `briefedAt`（简报时间、上一条是哪天、什么时候写的）、`limits`（用户在合并卡上调高过的项目合并门槛） | `atomicJSON`，一次同步读-改-写（`update()`） |
 | `<stateDirectory>/lead/spend.json` | 领航的模型花了多少：`days`（按你所在时区的日子：运行次数、请求数、各类 token、美元、金额未知的次数、当天是否已提醒到上限）、`tasks`（按任务累计），留最近 60 天 | `atomicJSON`，每次运行一次同步读-改-写（`lead-spend.ts`） |
 | `<stateDirectory>/lead/board.json` 里每件任务的 `budget` / `rounds` | 这件任务的预算（轮，不写就是 12）和已用的轮数；`roundFor` 是最后一轮记在哪个事件上，`retried` 是断线重试用过了 | `LeadBoard` 的读-改-写 |
 | `<stateDirectory>/lead/sessions/<main｜channel-…｜task-…>/` | 落盘的会话（pi 的 JSONL）：你和领航在那个地方说过的话、它调过的工具和结果 | pi 追加；目录 0700、文件 0600；`state.json` 的 `kept` 记着每条会话从线程里哪句话开始 |
 | `<stateDirectory>/lead/uploads/` | 用户给领航的文件 | 交给对话时复制到该项目的 `.coderfleet-uploads/` |
-| `<stateDirectory>/lead/home/` | 领航自己的目录，工作间里的 `/lead`：它写的总结、对比、报告（一件任务的成果放 `deliverables/<任务 ID>/`） | 只有工作间里的 `write` / `bash` 写；目录 0700；两端经 `GET lead/files?path=` 只读查看（列目录或给文本文件，出不了这个目录，符号链接也不行；手机也能读） |
 | `ask` / `seen` 条目的 `files` | 那一轮的文件（`turnFiles`），写条目时记下 | 领航页按条目的 `projectId` 显示成文件卡片（`CF.files.card`，和对话里 CF_SEND 的卡片同一个），点开走 `projects/:name/files/preview` |
 | `<stateDirectory>/lead/engine/` | pi 的（空）凭据文件 `auth.json` | key 只在内存 |
 | `<stateDirectory>/jobs.json`、`follow-ups.json` | 「做完为止」的活、排队消息 | 同上 |
