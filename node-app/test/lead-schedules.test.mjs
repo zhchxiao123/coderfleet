@@ -162,7 +162,7 @@ test('a 定时 run 领航 follows: its finished first turn is 领航\'s at once,
 test('a 定时 that does not let 领航 merge: a run\'s branch that passed its review waits for the user; one that does: 领航 takes it in', { timeout: 180_000 }, async () => {
   const llm = await systemModel((prompt, results) => {
     const about = prompt.split('## 现在要你处理的事\n')[1] ?? '';
-    if (/等用户收下/.test(about)) return results ? [['accept_job', { reason: '复审通过' }]] : [['run_command', { command: 'cat port.txt' }]];
+    if (/等用户收下/.test(about)) return results ? [['accept_job', { reason: '复审通过' }]] : [['job_status', { conversation: /（ID ([\w-]+)）/.exec(about)[1] }]];
     return [['nothing', {}]];
   });
   const env = await environment({

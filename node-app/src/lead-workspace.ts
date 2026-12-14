@@ -1,0 +1,489 @@
+// 领航's 工作间: one long-lived container of 领航's own, where it looks at every project's code, changes and git history with
+// ordinary commands and writes files of its own (summaries, comparisons, reports). What it cannot do there is the container's
+// doing, not a reading of its commands:
+//   - every project's directory is mounted read-only, at /projects/<project id>: nothing of a project can be changed there;
+//   - no network at all (`--network none`): what is read there cannot be sent anywhere;
+//   - no account: nothing of the workspace (accounts/, the conf files with their keys), of the backend's state or of an
+//     account's key file is mounted, no CLI sign-in, no proxy settings, no Docker socket. A project whose directory holds one
+//     of those, or lies in one, is left out (`workspaceMounts`);
+//   - 领航's home (<stateDirectory>/lead/home, /lead inside) is the only place it can write: the root file system is
+//     read-only, /tmp is in memory; no capabilities, no new privileges; it runs as the backend's own user, so what it writes
+//     is the owner's.
+// On top of that, the projects' real secret files (fixed-rules.ts `secretPath`: .env, keys, credentials…) are covered with an
+// empty file when the container is made, and the tools refuse a path or a command that names one (`secretRefusal`,
+// `commandRefusal`): what a conversation's turn would have to ask the user for is not done here at all.
+//
+// It is run with `docker run`, not from docker-compose.yml: that file is generated from the conf files for the projects'
+// containers and their relay, and nothing of it (an account, a network, a relay) is this container's. The image is the
+// workspace's own (the one projects run on by default, and 领航工具): it has git, ripgrep and the usual shell tools, and is on
+// the machine already whenever a project has run. It is made on first use and made again when the set of projects changes.
+//
+// `LeadWorkspace` is the seam 领航 reaches it through (lead.ts `LeadHost.workspace`): the backend gives `Workspace`, tests a
+// stand-in that runs on a directory of their own.
+import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, realpathSync, statSync } from 'node:fs';
+import { join, posix, sep } from 'node:path';
+import { promisify } from 'node:util';
+import { quote } from './docker.js';
+import { FileAccessError, listFiles, previewFile, resolveInside, type FileEntry } from './files.js';
+import { secretPath, serious } from './fixed-rules.js';
+import { secretFiles } from './schedule-check.js';
+
+const run = promisify(execFile);
+
+export const WORKSPACE_CONTAINER = 'coderfleet-lead-workspace';
+/** 领航's home and the projects, as paths inside the 工作间. */
+export const WORKSPACE_HOME = '/lead';
+export const WORKSPACE_PROJECTS = '/projects';
+/** The container's label: what it was made from (`signature`); another one, and it is made again. */
+export const WORKSPACE_LABEL = 'coderfleet.lead-workspace';
+/** The tools the model gets on it (lead-engine.ts `workspaceTools`). */
+export const WORKSPACE_TOOLS = ['read', 'ls', 'grep', 'find', 'bash', 'write'] as const;
+/** How long a command may run when its caller names no time, and the most it may name. */
+const EXEC_TIMEOUT = 120_000;
+const EXEC_TIMEOUT_MOST = 600_000;
+/** How long a check that the container runs is trusted. */
+const READY_TTL = 5_000;
+/** Counted up when `workspaceArgs` changes what a container is made as: one made before is then made again. */
+const MADE_AS = 1;
+
+/** 领航's home on this machine: its own files (rules, memory, playbooks, deliverables), /lead in the 工作间. */
+export const leadHome = (stateDirectory: string): string => join(stateDirectory, 'lead', 'home');
+/** Where a project is in the 工作间. */
+export const projectPath = (projectId: string): string => WORKSPACE_PROJECTS + '/' + projectId;
+
+export interface WorkspaceExec {
+  /** A directory inside the 工作间; its home when not given. */
+  readonly cwd?: string;
+  readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
+  /** What the command printed (stdout). */
+  onData?(chunk: Buffer): void;
+  /** What it printed on stderr; not given, that goes to `onData` too, in the order it came. */
+  onError?(chunk: Buffer): void;
+  /** Written to its stdin. */
+  readonly stdin?: string;
+}
+/** `stopped`: it did not end by itself (`exitCode` is then null). */
+export interface WorkspaceResult { readonly exitCode: number | null; readonly stopped?: 'timeout' | 'aborted' }
+/** What is in the 工作间: the projects mounted, and those left out with the reason. */
+export interface WorkspaceState { readonly projects: readonly string[]; readonly left: readonly { readonly id: string; readonly why: string }[] }
+export interface LeadWorkspace {
+  /** Makes sure it runs (made, or made again, when it has to be). Throws a `WorkspaceDown` when it cannot. */
+  start(): Promise<WorkspaceState>;
+  /** Runs a bash command in it. */
+  exec(command: string, options?: WorkspaceExec): Promise<WorkspaceResult>;
+}
+/** The 工作间 cannot be used; the message says why in the user's words. */
+export class WorkspaceDown extends Error {}
+
+export interface ProjectDirectory { readonly id: string; readonly path: string }
+
+const real = (path: string): string | undefined => { try { return realpathSync(path); } catch { return undefined; } };
+const within = (inner: string, outer: string): boolean => inner === outer || inner.startsWith(outer.endsWith(sep) ? outer : outer + sep);
+
+/**
+ * The projects that go into the 工作间, by their real directories. Left out: one whose directory is not there, one that
+ * holds, or lies in, something that must never be mounted (`kept`: the workspace with its accounts, the backend's state,
+ * an account's key file), and one `refused` has something against (the check a new project's directory is held to).
+ */
+export function workspaceMounts(projects: readonly ProjectDirectory[], kept: readonly string[], refused: (path: string) => string = () => ''): { mounts: ProjectDirectory[]; left: { id: string; why: string }[] } {
+  const guarded = kept.flatMap(path => real(path) ?? []);
+  const mounts: ProjectDirectory[] = [];
+  const left: { id: string; why: string }[] = [];
+  for (const project of [...projects].sort((a, b) => a.id.localeCompare(b.id))) {
+    const path = real(project.path);
+    let directory = false;
+    try { directory = path !== undefined && statSync(path).isDirectory(); } catch { /* gone meanwhile */ }
+    // (`:` separates the parts of a mount: a directory with one in its name cannot be mounted this way.)
+    if (!path || !directory || !/^[\w.-]+$/.test(project.id) || path.includes(':')) left.push({ id: project.id, why: '目录不在或挂不了' });
+    else if (guarded.some(secret => within(secret, path) || within(path, secret)) || refused(path)) left.push({ id: project.id, why: '它的目录和账号、密钥所在的目录重叠' });
+    else mounts.push({ id: project.id, path });
+  }
+  return { mounts, left };
+}
+
+/** The `docker run` arguments that make the 工作间 (no shell in between: every value is its own argument). */
+export function workspaceArgs(input: {
+  image: string; platform: string; home: string; mounts: readonly ProjectDirectory[]; signature: string;
+  /** `<uid>:<gid>` it runs as; '' where the machine has no such thing (the image's own user then). */
+  user: string; timeZone: string;
+  /** An empty file, and each project's secret files (relative) it covers. */
+  empty: string; secrets: Readonly<Record<string, readonly string[]>>;
+}): string[] {
+  const args = ['run', '-d', '--name', WORKSPACE_CONTAINER, '--label', WORKSPACE_LABEL + '=' + input.signature, '--pull', 'never', '--platform', input.platform,
+    '--init', '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '512', '--memory', '2g', '--cpus', '2',
+    '--tmpfs', '/tmp:rw,mode=1777,size=512m', ...(input.user ? ['--user', input.user] : []),
+    // Its home is not $HOME: what tools drop there (caches, histories) stays out of 领航's own files.
+    '-e', 'HOME=/tmp', '-e', 'TZ=' + input.timeZone, '-e', 'LANG=C.UTF-8',
+    // git: every project is another user's directory, nothing is locked or asked for, and no pager waits.
+    '-e', 'GIT_CONFIG_COUNT=1', '-e', 'GIT_CONFIG_KEY_0=safe.directory', '-e', 'GIT_CONFIG_VALUE_0=*', '-e', 'GIT_OPTIONAL_LOCKS=0', '-e', 'GIT_TERMINAL_PROMPT=0', '-e', 'GIT_PAGER=cat',
+    '-v', input.home + ':' + WORKSPACE_HOME];
+  for (const mount of input.mounts) {
+    args.push('-v', mount.path + ':' + projectPath(mount.id) + ':ro');
+    for (const secret of input.secrets[mount.id] ?? []) args.push('-v', input.empty + ':' + projectPath(mount.id) + '/' + secret + ':ro');
+  }
+  args.push('-w', WORKSPACE_HOME, '--entrypoint', 'sleep', input.image, 'infinity');
+  return args;
+}
+
+/**
+ * The `docker exec` arguments of one command. Nothing of this process's environment goes in. The time limit is kept inside
+ * the container (`timeout`): a `docker exec` that is killed leaves its command running there.
+ */
+export function workspaceExecArgs(command: string, options: { cwd?: string; seconds: number; stdin?: boolean }): string[] {
+  return ['exec', ...(options.stdin ? ['-i'] : []), '-w', options.cwd || WORKSPACE_HOME, WORKSPACE_CONTAINER, 'timeout', '-k', '5', String(options.seconds), 'bash', '-c', command];
+}
+
+export interface WorkspaceOptions {
+  /** 领航's home on this machine (`leadHome`). */
+  readonly home: string;
+  /** Where the empty file that covers secret files is kept. */
+  readonly scratch: string;
+  image(): string;
+  platform(): string;
+  timeZone(): string;
+  projects(): readonly ProjectDirectory[];
+  /** What must never be mounted, whole or in part (`workspaceMounts`). */
+  kept(): readonly string[];
+  /** Why a directory may not be a project's at all ('' when it may): such a project is left out. */
+  refused?(path: string): string;
+}
+
+const said = (error: unknown): string => {
+  const failed = error as { stderr?: unknown; message?: unknown };
+  const stderr = typeof failed.stderr === 'string' ? failed.stderr.trim().split('\n').at(-1) ?? '' : '';
+  return (stderr || (typeof failed.message === 'string' ? failed.message : String(error))).slice(0, 300);
+};
+const missing = (error: unknown): boolean => (error as { code?: unknown }).code === 'ENOENT';
+
+/** The 工作间 on this machine's Docker. */
+export class Workspace implements LeadWorkspace {
+  private starting: Promise<WorkspaceState> | undefined;
+  private ready: { signature: string; at: number } | undefined;
+
+  public constructor(private readonly dockerPath: string, private readonly options: WorkspaceOptions) {}
+
+  public start(): Promise<WorkspaceState> {
+    this.starting ??= this.ensure().finally(() => { this.starting = undefined; });
+    return this.starting;
+  }
+
+  private async ensure(): Promise<WorkspaceState> {
+    const { mounts, left } = workspaceMounts(this.options.projects(), this.options.kept(), path => this.options.refused?.(path) ?? '');
+    const image = this.options.image();
+    const platform = this.options.platform();
+    const user = process.getuid && process.getgid ? process.getuid() + ':' + process.getgid() : '';
+    const signature = createHash('sha1').update(JSON.stringify([MADE_AS, image, platform, user, this.options.home, mounts])).digest('hex').slice(0, 16);
+    const state = { projects: mounts.map(mount => mount.id), left };
+    if (this.ready?.signature === signature && Date.now() - this.ready.at < READY_TTL) return state;
+    this.ready = undefined;
+    // What is there now: running or not, and what it was made from.
+    let found: { running: boolean; signature: string } | undefined;
+    try {
+      const { stdout } = await run(this.dockerPath, ['inspect', '--format', '{{.State.Running}}\t{{index .Config.Labels "' + WORKSPACE_LABEL + '"}}', WORKSPACE_CONTAINER], { timeout: 10_000 });
+      const [running = '', label = ''] = stdout.trim().split('\t');
+      found = { running: running === 'true', signature: label };
+    } catch (error) {
+      if (missing(error)) throw new WorkspaceDown('这台机器上没找到 Docker');
+      if (!/no such/i.test(said(error))) throw new WorkspaceDown('Docker 没有响应');
+    }
+    if (found?.signature === signature && !found.running) {
+      try { await run(this.dockerPath, ['start', WORKSPACE_CONTAINER], { timeout: 60_000 }); found = { ...found, running: true }; }
+      catch { /* made again below: what it mounts may be gone */ }
+    }
+    if (found?.signature !== signature || !found.running) {
+      await run(this.dockerPath, ['rm', '-f', WORKSPACE_CONTAINER], { timeout: 60_000 }).catch(() => undefined);
+      try { await run(this.dockerPath, ['image', 'inspect', '--format', '{{.Id}}', image], { timeout: 10_000 }); }
+      catch { throw new WorkspaceDown('要用的镜像 ' + image + ' 还没有，先在设置里下载或构建镜像'); }
+      mkdirSync(this.options.home, { recursive: true, mode: 0o700 });
+      chmodSync(this.options.home, 0o700);
+      mkdirSync(this.options.scratch, { recursive: true });
+      const empty = join(this.options.scratch, 'check-empty');
+      if (!existsSync(empty)) closeSync(openSync(empty, 'w'));
+      const secrets = Object.fromEntries(mounts.map(mount => [mount.id, secretFiles(mount.path)]));
+      try {
+        await run(this.dockerPath, workspaceArgs({ image, platform, home: this.options.home, mounts, signature, user, timeZone: this.options.timeZone(), empty, secrets }), { timeout: 120_000, maxBuffer: 4_000_000 });
+      } catch (error) {
+        await run(this.dockerPath, ['rm', '-f', WORKSPACE_CONTAINER], { timeout: 60_000 }).catch(() => undefined);
+        throw new WorkspaceDown('容器没起来（' + said(error) + '）');
+      }
+    }
+    this.ready = { signature, at: Date.now() };
+    return state;
+  }
+
+  public async exec(command: string, options: WorkspaceExec = {}): Promise<WorkspaceResult> {
+    await this.start();
+    if (options.signal?.aborted) return { exitCode: null, stopped: 'aborted' };
+    const limit = Math.min(EXEC_TIMEOUT_MOST, Math.max(1000, options.timeoutMs ?? EXEC_TIMEOUT));
+    const seconds = Math.ceil(limit / 1000);
+    return new Promise<WorkspaceResult>((resolve, reject) => {
+      const child = spawn(this.dockerPath, workspaceExecArgs(command, { ...(options.cwd ? { cwd: options.cwd } : {}), seconds, stdin: options.stdin !== undefined }),
+        { stdio: [options.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+      let stopped: WorkspaceResult['stopped'];
+      let errors = '';
+      const stop = (why: NonNullable<WorkspaceResult['stopped']>): void => { stopped ??= why; child.kill('SIGKILL'); };
+      // (The container's own `timeout` ends the command; this only ends a `docker exec` that does not come back.)
+      const timer = setTimeout(() => stop('timeout'), limit + 15_000);
+      const abort = (): void => stop('aborted');
+      options.signal?.addEventListener('abort', abort, { once: true });
+      child.stdout?.on('data', (chunk: Buffer) => options.onData?.(chunk));
+      child.stderr?.on('data', (chunk: Buffer) => { errors = (errors + chunk.toString()).slice(-2000); (options.onError ?? options.onData)?.(chunk); });
+      child.once('error', error => { clearTimeout(timer); options.signal?.removeEventListener('abort', abort); reject(missing(error) ? new WorkspaceDown('这台机器上没找到 Docker') : error); });
+      child.once('close', code => {
+        clearTimeout(timer);
+        options.signal?.removeEventListener('abort', abort);
+        // Gone since it was last looked at: the next call makes it again.
+        if (code !== 0 && /No such container|is not running/i.test(errors)) this.ready = undefined;
+        // (124: what `timeout` exits with when the time is up.)
+        if (!stopped && code === 124) stopped = 'timeout';
+        resolve(stopped ? { exitCode: null, stopped } : { exitCode: code });
+      });
+      child.stdin?.on('error', () => { /* the command ended without reading it */ });
+      if (options.stdin !== undefined) child.stdin?.end(options.stdin);
+    });
+  }
+
+  /** Stops and removes it (全部容器 → 停止); the next use makes it again. */
+  public async remove(): Promise<void> {
+    this.ready = undefined;
+    await run(this.dockerPath, ['rm', '-f', WORKSPACE_CONTAINER], { timeout: 60_000 }).catch(() => undefined);
+  }
+}
+
+// ── What the tools do there (lead-engine.ts puts pi's own tool definitions on these) ───────
+
+/** Why a file is not read or written: it is a key or a sign-in (the check a conversation's turn is held to); '' when it may be. */
+export function secretRefusal(path: string): string {
+  return secretPath(path) ? '没读：' + path + ' 是密钥或登录信息的文件，按固定规矩不看。真需要里面的内容，问用户。' : '';
+}
+/** Why a command is not run in the 工作间: what a conversation would have to ask the user for is not done here at all; '' when it may run. */
+export function commandRefusal(command: string, cwd = WORKSPACE_HOME): string {
+  const why = commandBlocked(command, cwd);
+  return why ? '没跑：这条命令' + why + '，工作间里不做这类事。要做就交给项目对话，或让用户定。' : '';
+}
+/** The reason alone, in the fixed rules' words (`serious`: deleting a whole tree, a push that cannot be undone, a secret file…). */
+export function commandBlocked(command: string, cwd = WORKSPACE_HOME): string {
+  return serious(command, cwd, 0, WORKSPACE_HOME);
+}
+/** Why a path cannot be written: only 领航's home can; '' when it is in there (as written: links are looked at where it is written). */
+export function writeRefusal(path: string): string {
+  const normal = posix.normalize(path);
+  if (!path.startsWith('/') || path.includes('\0') || !normal.startsWith(WORKSPACE_HOME + '/')) return '没写：只能写在 ' + WORKSPACE_HOME + ' 下面（你自己的目录），' + path + ' 不在里面。';
+  return secretPath(normal) ? '没写：' + path + ' 是密钥或登录信息的文件名，不写这类文件。' : '';
+}
+
+/** The most of a command's output that is kept for the model, its end: under what pi's bash would cut itself (and keep whole in a file on this machine). */
+const OUTPUT_KEPT = 40_000;
+const LINES_KEPT = 1800;
+/** The most a file read, or a search's raw output, may be. */
+const READ_MOST = 32 * 1024 * 1024;
+const SEARCH_MOST = 4 * 1024 * 1024;
+const LINE_MOST = 500;
+
+export interface GrepInput { pattern: string; path: string; glob?: string; ignoreCase?: boolean; literal?: boolean; context?: number; limit?: number }
+
+/** An image's type by its first bytes (the ones a model is shown); undefined for anything else. */
+function imageType(head: Buffer, path: string): string | undefined {
+  const ascii = (at: number, word: string): boolean => head.subarray(at, at + word.length).toString('latin1') === word;
+  if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return 'image/jpeg';
+  if (ascii(1, 'PNG') && head[0] === 0x89) return 'image/png';
+  if (ascii(0, 'GIF87a') || ascii(0, 'GIF89a')) return 'image/gif';
+  if (ascii(0, 'RIFF') && ascii(8, 'WEBP')) return 'image/webp';
+  if (ascii(0, 'BM') && /\.bmp$/i.test(path)) return 'image/bmp';
+  return undefined;
+}
+
+/**
+ * What pi's read, ls, find, bash and write tools run on (their `operations`), and a search for its grep, all carried out in
+ * the 工作间. Paths are absolute paths in there. `signal`: the run's, so nothing goes on after it was stopped.
+ */
+export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal) {
+  /** A short command whose output is wanted whole: what it printed, apart from what it complained of. */
+  const sh = async (script: string, options: { cwd?: string; stdin?: string; most?: number; timeoutMs?: number } = {}): Promise<{ code: number | null; out: Buffer; err: string; over: boolean }> => {
+    const chunks: Buffer[] = [];
+    let size = 0, err = '', over = false;
+    if (signal?.aborted) throw new Error('Operation aborted');
+    const enough = new AbortController();
+    const stop = (): void => enough.abort();
+    signal?.addEventListener('abort', stop, { once: true });
+    try {
+      const result = await box.exec(script, {
+        ...(options.cwd ? { cwd: options.cwd } : {}), ...(options.stdin !== undefined ? { stdin: options.stdin } : {}), signal: enough.signal, timeoutMs: options.timeoutMs ?? 60_000,
+        onData: chunk => { size += chunk.length; if (size > (options.most ?? READ_MOST)) { over = true; enough.abort(); } else chunks.push(chunk); },
+        onError: chunk => { err = (err + chunk.toString()).slice(0, 2000); },
+      });
+      if (signal?.aborted) throw new Error('Operation aborted');
+      if (result.stopped === 'timeout') throw new Error('太久了，停下了');
+      return { code: result.exitCode, out: Buffer.concat(chunks), err: err.trim(), over };
+    } finally { signal?.removeEventListener('abort', stop); }
+  };
+  const test = async (flag: string, path: string): Promise<boolean> => (await sh('test ' + flag + ' ' + quote(path))).code === 0;
+  // What `access` saw of a file's first bytes, for the question that follows it; and what `readdir` saw of its entries.
+  const heads = new Map<string, string | undefined>();
+  const kinds = new Map<string, boolean>();
+
+  return {
+    read: {
+      access: async (path: string): Promise<void> => {
+        const no = secretRefusal(path);
+        if (no) throw new Error(no);
+        const seen = await sh('p=' + quote(path) + '; [ -e "$p" ] || exit 3; [ -d "$p" ] && exit 4; [ -r "$p" ] || exit 5; head -c 16 -- "$p" | od -An -tx1');
+        if (seen.code === 3) throw new Error('没有这个文件：' + path);
+        if (seen.code === 4) throw new Error(path + ' 是目录，用 ls 看');
+        if (seen.code !== 0) throw new Error('读不了：' + path + (seen.err ? '（' + seen.err + '）' : ''));
+        heads.set(path, imageType(Buffer.from(seen.out.toString().replace(/\s+/g, ''), 'hex'), path));
+      },
+      detectImageMimeType: async (path: string): Promise<string | undefined> => { const type = heads.get(path); heads.delete(path); return type; },
+      readFile: async (path: string): Promise<Buffer> => {
+        const no = secretRefusal(path);
+        if (no) throw new Error(no);
+        const file = await sh('cat -- ' + quote(path));
+        if (file.over) throw new Error('文件太大（超过 ' + READ_MOST / 1024 / 1024 + ' MB），用 bash 的 head、sed -n 看其中一段');
+        if (file.code !== 0) throw new Error('读不了：' + path + (file.err ? '（' + file.err + '）' : ''));
+        return file.out;
+      },
+    },
+    ls: {
+      exists: (path: string): Promise<boolean> => test('-e', path),
+      stat: async (path: string): Promise<{ isDirectory: () => boolean }> => {
+        const known = kinds.get(path);
+        if (known !== undefined) { kinds.delete(path); return { isDirectory: () => known }; }
+        if (!await test('-e', path)) throw new Error('没有这个路径：' + path);
+        const directory = await test('-d', path);
+        return { isDirectory: () => directory };
+      },
+      readdir: async (path: string): Promise<string[]> => {
+        // `-p` marks the directories, so each entry need not be asked about.
+        const listed = await sh('ls -1Ap -- ' + quote(path), { most: SEARCH_MOST });
+        if (listed.code !== 0) throw new Error(listed.err || '列不出来');
+        return listed.out.toString().split('\n').filter(Boolean).map(entry => {
+          const name = entry.replace(/\/$/, '');
+          kinds.set(posix.join(path, name), entry.endsWith('/'));
+          return name;
+        });
+      },
+    },
+    find: {
+      exists: (path: string): Promise<boolean> => test('-e', path),
+      // Files by a glob, .gitignore respected where ripgrep is there; else `find`, without the usual heavy directories.
+      glob: async (pattern: string, cwd: string, options: { limit: number }): Promise<string[]> => {
+        const glob = pattern.replace(/^(?:\.\/)+/, '');
+        const found = await sh('if command -v rg >/dev/null 2>&1; then rg --no-config --files --hidden --null --glob \'!.git\' --glob \'!node_modules\' --glob ' + quote(glob) + ' .; '
+          + 'else find . \\( -name .git -o -name node_modules \\) -prune -o -type f ' + (glob.includes('/') ? '-path ' + quote('./' + glob) : '-name ' + quote(glob)) + ' -print0; fi', { cwd, most: SEARCH_MOST });
+        if (found.code !== 0 && found.code !== 1 && !found.over) throw new Error(found.err || '找不了');
+        return found.out.toString().split('\0').filter(Boolean).map(path => path.replace(/^\.\//, '')).sort().slice(0, options.limit);
+      },
+    },
+    bash: {
+      /** Hands over the end of what the command printed, once it is over. */
+      exec: async (command: string, cwd: string, options: { onData: (data: Buffer) => void; signal?: AbortSignal; timeout?: number }): Promise<{ exitCode: number | null }> => {
+        const no = commandRefusal(command, cwd);
+        if (no) { options.onData(Buffer.from(no)); return { exitCode: 1 }; }
+        let kept = Buffer.alloc(0);
+        let dropped = 0;
+        const stopping = options.signal ?? signal;
+        const result = await box.exec(command, {
+          cwd, ...(stopping ? { signal: stopping } : {}), ...(options.timeout ? { timeoutMs: options.timeout * 1000 } : {}),
+          onData: chunk => {
+            kept = Buffer.concat([kept, chunk]);
+            if (kept.length > OUTPUT_KEPT * 2) { dropped += kept.length - OUTPUT_KEPT; kept = kept.subarray(kept.length - OUTPUT_KEPT); }
+          },
+        });
+        if (kept.length > OUTPUT_KEPT) { dropped += kept.length - OUTPUT_KEPT; kept = kept.subarray(kept.length - OUTPUT_KEPT); }
+        // Its last lines only, when there are very many.
+        let lines = 0;
+        for (let at = kept.length - 1; at >= 0; at -= 1) {
+          if (kept[at] !== 0x0a || (lines += 1) <= LINES_KEPT) continue;
+          dropped += at + 1; kept = kept.subarray(at + 1);
+          break;
+        }
+        if (dropped) {
+          // Cut at a line, so no character is cut in half.
+          const line = kept.indexOf(0x0a);
+          if (line >= 0 && line < kept.length - 1) { dropped += line + 1; kept = kept.subarray(line + 1); }
+          options.onData(Buffer.from('[输出太长，前面 ' + dropped + ' 字节没留；要看前面的，用 head、grep 或 sed -n 只取一段]\n'));
+        }
+        options.onData(kept);
+        if (result.stopped === 'aborted') throw new Error('aborted');
+        if (result.stopped === 'timeout') throw new Error('timeout:' + (options.timeout ?? EXEC_TIMEOUT / 1000));
+        return { exitCode: result.exitCode };
+      },
+    },
+    write: {
+      mkdir: async (directory: string): Promise<void> => {
+        const no = writeRefusal(directory + '/x');
+        if (no) throw new Error(no);
+      },
+      /** Into 领航's home only: by the path as written, and by where it really is (no link on the way leads out). */
+      writeFile: async (path: string, content: string): Promise<void> => {
+        const no = writeRefusal(path);
+        if (no) throw new Error(no);
+        const done = await sh('p=' + quote(posix.normalize(path)) + '; d=$(dirname -- "$p"); a=$d; while [ ! -e "$a" ]; do a=$(dirname -- "$a"); done; '
+          + 'r=$(cd -- "$a" 2>/dev/null && pwd -P) || exit 9; case "$r/" in ' + WORKSPACE_HOME + '/*) ;; *) exit 9;; esac; [ -L "$p" ] && exit 9; mkdir -p -- "$d" && cat > "$p"', { stdin: content });
+        if (done.code === 9) throw new Error('没写：' + path + ' 经过一个链接，实际不在 ' + WORKSPACE_HOME + ' 下面。');
+        if (done.code !== 0) throw new Error('没写成：' + (done.err || '退出码 ' + done.code));
+      },
+    },
+    /**
+     * Matching lines under a directory or in a file, as pi's grep prints them (`file:line: text`, context `file-line- text`):
+     * ripgrep where it is there, else grep. Lines of a secret file are left out.
+     */
+    grep: async (input: GrepInput): Promise<string> => {
+      const context = input.context && input.context > 0 ? Math.floor(input.context) : 0;
+      const limit = Math.max(1, Math.floor(input.limit ?? 100));
+      const glob = input.glob?.replace(/^(!?)(?:\.\/)+/, '$1');
+      const rg = ['rg', '--no-config', '--null', '--line-number', '--with-filename', '--no-heading', '--color=never', '--hidden', '--glob', quote('!.git'),
+        ...(input.ignoreCase ? ['--ignore-case'] : []), ...(input.literal ? ['--fixed-strings'] : []), ...(glob ? ['--glob', quote(glob)] : []), ...(context ? ['--context', String(context)] : [])];
+      const grep = ['grep', '-rnHI', '--null', '--exclude-dir=.git', '--exclude-dir=node_modules', input.literal ? '-F' : '-E',
+        ...(input.ignoreCase ? ['-i'] : []), ...(glob ? ['--include=' + quote(glob)] : []), ...(context ? ['-C', String(context)] : [])];
+      const found = await sh('p=' + quote(input.path) + '; if [ -d "$p" ]; then cd -- "$p" && t=.; elif [ -e "$p" ]; then t=$p; else exit 3; fi; '
+        + 'if command -v rg >/dev/null 2>&1; then ' + rg.join(' ') + ' -- ' + quote(input.pattern) + ' "$t"; else ' + grep.join(' ') + ' -- ' + quote(input.pattern) + ' "$t"; fi', { most: SEARCH_MOST });
+      if (found.code === 3) throw new Error('没有这个路径：' + input.path);
+      if (found.code !== 0 && found.code !== 1 && !found.over) throw new Error(found.err || '搜不了');
+      const lines: string[] = [];
+      let matches = 0, more = false, hidden = 0, cut = false, size = 0;
+      for (const record of found.out.toString().split('\n')) {
+        const at = record.indexOf('\0');
+        const parts = at < 0 ? null : /^(\d+)([:-])(.*)$/s.exec(record.slice(at + 1));
+        if (!parts) continue;
+        const file = record.slice(0, at).replace(/^\.\//, '');
+        const match = parts[2] === ':';
+        if (secretPath(file) || secretPath(posix.join(input.path, file))) { if (match) hidden += 1; continue; }
+        if (match && matches >= limit) { more = true; break; }
+        if (match) matches += 1;
+        const words = parts[3] as string;
+        if (words.length > LINE_MOST) cut = true;
+        const line = (file === input.path ? posix.basename(file) : file) + parts[2] + parts[1] + parts[2] + ' ' + words.slice(0, LINE_MOST);
+        size += Buffer.byteLength(line) + 1;
+        if (size > OUTPUT_KEPT) { more = true; break; }
+        lines.push(line);
+      }
+      const notes = [
+        ...(more || found.over ? ['只列了前 ' + matches + ' 处，还有更多：把 pattern 或 path 收窄，或调大 limit'] : []),
+        ...(cut ? ['太长的行只留了前 ' + LINE_MOST + ' 字，用 read 看全'] : []),
+        ...(hidden ? [hidden + ' 处在密钥或登录信息的文件里，按固定规矩不看'] : []),
+      ];
+      return (lines.length ? lines.join('\n') : 'No matches found') + (notes.length ? '\n\n[' + notes.join('。') + ']' : '');
+    },
+  };
+}
+
+// ── 领航's home, as the Apps read it ───────
+
+/** A directory of 领航's home (its entries) or one of its files, as text; nothing outside it, links included. */
+export type HomeFile = { readonly path: string; readonly entries: FileEntry[] }
+  | { readonly path: string; readonly name: string; readonly size: number; readonly content: string; readonly truncated: boolean };
+
+/** What `GET lead/files?path=` answers with. Throws a FileAccessError for what is not there, not inside, or not text. */
+export function homeFile(home: string, path: string): HomeFile {
+  const relative = path.replace(/^\/+/, '');
+  // Nothing written yet: an empty home, not an error.
+  if (!relative && !existsSync(home)) return { path: '', entries: [] };
+  if (statSync(resolveInside(home, relative).target).isDirectory()) return { path: relative, entries: listFiles(home, relative) };
+  const preview = previewFile(home, relative);
+  if (!('kind' in preview) || preview.kind !== 'text') throw new FileAccessError(415, '只能看文本文件');
+  return { path: relative, name: preview.name, size: preview.size, content: preview.content, truncated: preview.truncated };
+}

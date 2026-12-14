@@ -220,6 +220,7 @@ test('the runs going on for events are listed with what each is doing, and each 
   const looks = gate(), answers = gate();
   try {
     r.seed(null, on);
+    const box = r.room(['app']);
     const lead = r.lead();
     const one = r.w.conv('登录页改版');
     const two = r.w.conv('账单导出');
@@ -228,11 +229,13 @@ test('the runs going on for events are listed with what each is doing, and each 
     const task = lead.taskLinks().get(one.id).taskId;
     ended(r.w, one, { prompt: '查登录页' });
     ended(r.w, two, { prompt: '查账单' });
-    // Each reads its conversation first (held while it does), then lets it go on.
-    r.host.exec = () => looks.hold('PRIVATE_OUTPUT');
+    // Each looks into the project first, in 领航's 工作间 (held while it does), then lets its conversation go on.
+    const exec = box.exec;
+    box.exec = (command, options) => !command.includes('PRIVATE_PATH') ? exec(command, options)
+      : looks.hold({ exitCode: 0 }).then(result => { options?.onData?.(Buffer.from('PRIVATE_OUTPUT')); return result; });
     r.w.script = ({ event, results }) => !event ? answers.hold('在，听着呢')
       : results ? [['reply', { text: '接着改', reason: '只读，接着办' }]]
-      : { text: '先看一眼它改了什么。', calls: [['run_command', { command: 'git diff --stat PRIVATE_PATH' }]] };
+      : { text: '先看一眼它改了什么。', calls: [['bash', { command: 'git diff --stat PRIVATE_PATH' }]] };
     lead.scan();
     await looks.held(2);
     // Both are on the page, each with its conversation, its task and the step it is on; neither is the run the box's 停止 names.

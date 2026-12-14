@@ -1,16 +1,18 @@
 // 领航's engine: one run of the system model with tools, on pi's agent loop (the
 // @earendil-works/pi-coding-agent SDK, shipped whole in dist/vendor/pi). The loop, the streamed
 // answer, the retries of a failed request and the compaction of a conversation that outgrows the
-// model's context are pi's. What the model may do is not: pi's own tools (files, shell) are left
-// out, its project files (AGENTS.md, skills, extensions, settings) are not read. The only tools
-// are the ones the caller passes.
+// model's context are pi's. What the model may do is not: pi's project files (AGENTS.md, skills,
+// extensions, settings) are not read, and the only tools are the ones the caller passes. pi's own
+// file and shell tools are among them only for a run given 领航's 工作间 (`workspace`), and then they
+// are carried out there (lead-workspace.ts), never on this machine.
 // A run is one of two kinds. With `session` it goes on with a conversation kept in a file there
 // (领航's own thread with the user, and each task's): what was said before is the model's to read,
 // also after a restart. Without it the run starts from nothing and leaves nothing (one event).
 // What lead-engine-contract.test.mjs pins of pi is what this relies on.
 import { chmodSync, mkdirSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { message, record, text } from './state.js';
+import { WORKSPACE_HOME, workspaceBackends, type GrepInput, type LeadWorkspace } from './lead-workspace.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
 
 /** A tool the model may call: its name, what it is for, and the JSON Schema of its input. */
@@ -18,6 +20,8 @@ export interface ToolSpec { readonly name: string; readonly description: string;
 export interface ToolCall { readonly name: string; readonly input: Record<string, unknown> }
 /** An image the prompt comes with: base64 data and its type. */
 export interface Image { readonly data: string; readonly mimeType: string }
+/** What a call in the 工作间 came to: what it printed or read, images it read, and whether it went wrong. */
+export interface WorkOutput { readonly output: string; readonly failed?: boolean; readonly images?: readonly Image[] }
 
 /** 思考量: how much the model reasons before it answers (pi's levels; the ones 领航 offers). */
 export const THINKING = ['off', 'low', 'medium', 'high'] as const;
@@ -39,8 +43,16 @@ export interface RunOptions {
   readonly tools: readonly ToolSpec[];
   /** A tool may answer with images: shown to a model pi's catalog says takes them; to any other pi says in words that an image was left out. */
   readonly toolImages?: boolean;
-  /** Performs a call. `end`: the run is over with it, the model is not asked again. `images` go with the output. */
-  call(call: ToolCall): Promise<{ output: string; end?: boolean; images?: readonly Image[] }>;
+  /**
+   * 领航's 工作间: the model also gets pi's own read, ls, grep, find and bash, carried out there, and write, into its home only
+   * (`WORKSPACE_TOOLS`). `cwd`: the directory in there that relative paths and commands start from.
+   */
+  readonly workspace?: { readonly box: LeadWorkspace; readonly cwd: string };
+  /**
+   * Performs a call. `end`: the run is over with it, the model is not asked again. `images` go with the output.
+   * `work`: the call is one of the 工作间's tools, and this carries it out there (it never throws: what went wrong is its output).
+   */
+  call(call: ToolCall, work?: () => Promise<WorkOutput>): Promise<{ output: string; end?: boolean; images?: readonly Image[] }>;
   readonly limitMs: number;
   /** Stops the run the way its time limit does. */
   readonly signal?: AbortSignal;
@@ -89,7 +101,15 @@ interface PiSession {
   abort(): Promise<void>;
   dispose(): void;
 }
+/** One of pi's own tools, as its `create…ToolDefinition` makes it. */
+interface PiTool {
+  readonly name: string; readonly description: string; readonly parameters: Record<string, unknown>;
+  execute(id: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<{ readonly content: readonly { readonly type: string; readonly text?: string; readonly data?: string; readonly mimeType?: string }[]; readonly isError?: boolean }>;
+}
+type PiToolMaker = (cwd: string, options?: Record<string, unknown>) => PiTool;
 interface Pi {
+  createReadToolDefinition: PiToolMaker; createLsToolDefinition: PiToolMaker; createGrepToolDefinition: PiToolMaker;
+  createFindToolDefinition: PiToolMaker; createBashToolDefinition: PiToolMaker; createWriteToolDefinition: PiToolMaker;
   createAgentSession(options: Record<string, unknown>): Promise<{ session: PiSession }>;
   ModelRuntime: { create(options: Record<string, unknown>): Promise<PiRuntime> };
   SessionManager: { inMemory(cwd: string): unknown; create(cwd: string, directory: string): unknown; open(file: string, directory: string): unknown };
@@ -131,6 +151,30 @@ export function sessionFile(directory: string): string | undefined {
 /** The text of a message, without its tool calls. */
 const written = (message: PiMessage): string => (Array.isArray(message.content) ? message.content : []).map(block => record(block)).filter(block => block.type === 'text').map(block => text(block.text)).join('').trim();
 
+/**
+ * pi's own read, ls, grep, find, bash and write, with their backends in 领航's 工作间: what a call reads, lists, searches,
+ * runs or writes is there, at that container's paths (`cwd` is one of them), never on this machine. Their inputs and the
+ * way a long file or output is cut are pi's; what they say they do is said in 领航's words, for where they run.
+ * (pi's grep always runs ripgrep on this machine, so only its input is kept and the search is done there. Of this machine pi
+ * asks one thing only: whether a path of that name is here too, when it settles how a path to read or write is spelled;
+ * nothing is opened.)
+ */
+function workspaceTools(sdk: Pi, box: LeadWorkspace, cwd: string, signal?: AbortSignal): PiTool[] {
+  const on = workspaceBackends(box, signal);
+  const where = '路径是工作间里的路径：项目在 /projects/<项目名>（只读），你自己的目录是 ' + WORKSPACE_HOME + '；相对路径从 ' + cwd + ' 算起。';
+  const grep = sdk.createGrepToolDefinition(cwd);
+  return [
+    { ...sdk.createReadToolDefinition(cwd, { operations: on.read }), description: '读工作间里的一个文件：文本给你内容（最多 2000 行或 50KB，更长的用 offset、limit 接着读），图片给你看。' + where + '密钥和登录信息的文件不读。' },
+    { ...sdk.createLsToolDefinition(cwd, { operations: on.ls }), description: '列出工作间里一个目录的内容（目录名后带 /，含隐藏文件）。' + where },
+    { ...grep, description: '在工作间的一个目录或文件里按内容搜索，给出匹配的行（文件:行号: 内容）。默认最多 100 处，按 .gitignore 跳过不相干的文件。' + where,
+      execute: async (_id, input) => ({ content: [{ type: 'text', text: await on.grep({ ...input, path: posix.resolve(cwd, text(input.path) || '.') } as GrepInput) }] }) },
+    { ...sdk.createFindToolDefinition(cwd, { operations: on.find }), description: '在工作间的一个目录里按文件名的 glob 找文件（如 *.ts、src/**/*.test.ts），给出相对路径。' + where },
+    { ...sdk.createBashToolDefinition(cwd, { operations: on.bash, exposeSessionEnvironment: false }), description: '在工作间里跑一条 bash 命令：看 git 记录和改动（git log、git diff、git show）、统计、对比，或在 ' + WORKSPACE_HOME
+      + ' 下整理你自己的文件。在 ' + cwd + ' 里跑。项目只读，没有网络，跑不了项目的测试和构建（那些交给项目对话）。输出太长只留最后一段。可以给 timeout（秒）。' },
+    { ...sdk.createWriteToolDefinition(cwd, { operations: on.write }), description: '把内容写成一个文件（没有就新建，有就整个换掉，上级目录自动建）。只能写在 ' + WORKSPACE_HOME + ' 下面：总结、对比、报告这类你自己的东西；项目里的文件改不了，要改就让项目对话去改。' },
+  ];
+}
+
 /** Runs the model until it stops calling tools (its last words are the answer) or a call ends the run. */
 export async function run(options: RunOptions): Promise<{ text: string; ended: boolean }> {
   const { llm } = options;
@@ -151,7 +195,7 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
     name: 'CoderFleet system model', baseUrl: llm.baseUrl || provider.baseUrl, apiKey: PROVIDER, api: llm.provider === 'openai' ? openaiApi(llm.baseUrl) : provider.api,
     // (How its thinking is asked for is the catalog's to say too: `compat`, `thinkingLevelMap`.)
     models: [{ ...(known?.compat ? { compat: known.compat } : {}), ...(known?.thinkingLevelMap ? { thinkingLevelMap: known.thinkingLevelMap } : {}),
-      type: 'chat', id: llm.model, name: llm.model, reasoning: reasons, input: options.images?.length || options.toolImages && known?.input?.includes('image') ? ['text', 'image'] : ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      type: 'chat', id: llm.model, name: llm.model, reasoning: reasons, input: options.images?.length || (options.toolImages || options.workspace) && known?.input?.includes('image') ? ['text', 'image'] : ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow: known?.contextWindow ?? CONTEXT_WINDOW, maxTokens: known ? Math.min(known.maxTokens, MAX_OUTPUT) : UNKNOWN_OUTPUT }],
   });
   // Set as a value, not as configuration: pi reads `$NAME` and `!command` in a configured key.
@@ -169,12 +213,22 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
 
   let session: PiSession | undefined;
   let ended = false;
-  const tools = options.tools.map(tool => ({
+  // A 工作间 tool is carried out by pi's own definition of it; what it throws (no such file, a path refused) is its output.
+  const work = (tool: PiTool, id: string, input: Record<string, unknown>) => async (): Promise<WorkOutput> => {
+    try {
+      const done = await tool.execute(id, input, options.signal);
+      return { output: done.content.filter(block => block.type === 'text').map(block => text(block.text)).join('\n'), failed: done.isError === true,
+        images: done.content.flatMap(block => block.type === 'image' && block.data && block.mimeType ? [{ data: block.data, mimeType: block.mimeType }] : []) };
+    } catch (error) { return { output: message(error), failed: true }; }
+  };
+  const given: readonly (ToolSpec & { native?: PiTool })[] = [...options.tools, ...(options.workspace
+    ? workspaceTools(sdk, options.workspace.box, options.workspace.cwd, options.signal).map(native => ({ name: native.name, description: native.description, parameters: native.parameters, native })) : [])];
+  const tools = given.map(tool => ({
     name: tool.name, label: tool.name, description: tool.description, parameters: tool.parameters, executionMode: 'sequential',
-    execute: async (_id: string, input: unknown) => {
+    execute: async (id: string, input: unknown) => {
       // A call after the one that ended the run is not carried out.
       if (ended) return { content: [{ type: 'text', text: '已经结束' }], details: undefined, terminate: true };
-      const result = await options.call({ name: tool.name, input: record(input) });
+      const result = await options.call({ name: tool.name, input: record(input) }, tool.native && work(tool.native, id, record(input)));
       if (result.end) { ended = true; void session?.abort(); }
       const images = (result.images ?? []).map(image => ({ type: 'image' as const, data: image.data, mimeType: image.mimeType }));
       return { content: [{ type: 'text', text: result.output }, ...images], details: undefined, terminate: result.end === true };

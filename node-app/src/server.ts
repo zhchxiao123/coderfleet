@@ -12,18 +12,19 @@ import {
   addAccount, addProject, envKeys, migrateSystemModel, modelFor, readModels, removeModel, saveModel, setModelUse, MODEL_USES, SECRET_PLACEHOLDER, type ModelUse, initWorkspace, readDispatch, readSettings, readWorkspace, writeDispatch, loadConfig, workspaceTimeZone, removeAccount, setProjectActive, updateEnv, writeSettings, WorkspaceError, type Account, type WorkspaceProject, projectAs, setProjectAccounts, readProjectEnv, writeProjectEnv, projectHelperAccess, projectMountSpecs, setProjectHelper, setProjectMounts, defaultProjectImage, projectImage, readProjectDockerfile, setProjectImage, writeProjectDockerfile,
 } from './conf.js';
 import { shortZonedTime, systemTimeZone } from './timezone.js';
-import { projectMounts } from './compose.js';
-import { assertContainer, codexModels, containerPath, grokModels, models, shellResult } from './docker.js';
+import { imageName, projectMounts } from './compose.js';
+import { assertContainer, codexModels, containerPath, grokModels, models } from './docker.js';
 import { Devices, FailedAuth, type Device, type DeviceAccess } from './devices.js';
 import { FollowUps, type FollowUp } from './follow-ups.js';
 import { acceptPrompt, closedNote, JobError, jobStand, Jobs, open as jobOpen, preamble, reviewPrompt, reviewReasons, reviewVerdict, reviewSkip, subagentReview, type TaskWork, type Job } from './jobs.js';
 import { ForkError, forkOf, transcript } from './fork.js';
 import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './helper-host.js';
 import { Lead, LeadError, LEAD_UPLOADS, leadUploads, THINKING_SAID, type ScheduleChange } from './lead.js';
+import { Workspace, homeFile, leadHome } from './lead-workspace.js';
 import { thinkingOf } from './lead-engine.js';
 import { BoardError } from './lead-board.js';
 import { Lifecycle, type Operation } from './lifecycle.js';
-import { projectDirectories, planProject, type CreateMode, type ProjectPlan } from './project-create.js';
+import { assertProjectDirectory, projectDirectories, planProject, type CreateMode, type ProjectPlan } from './project-create.js';
 import { CHECK_HINT, checkRefused, checkVerdict, ScheduleChecks } from './schedule-check.js';
 import { label as ruleLabel, localReading, toolFields, nextAfter, RECENT_RUNS, ruleInput, parseTitle, runOutcome, scheduleName, ScheduleError, Schedules, scopeChanges, summary as scheduleSummary, withPatch, type Run, type Schedule, type SchedulePatch } from './schedules.js';
 import { connectLink, ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
@@ -184,7 +185,7 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['DELETE', /^conversations\/[\w-]+\/follow-ups\/[\w-]+$/],
   // 在独立分支上做: the job of a conversation, what it changed, and its two endings, as the App's card has them.
   ['GET', /^conversations\/[\w-]+\/job(\/changes)?$/], ['POST', /^conversations\/[\w-]+\/job\/(accept|discard)$/],
-  ['POST', /^(projects\/[\w.-]+|lead)\/uploads$/], ['GET', /^(projects\/[\w.-]+|lead)\/uploads\/[^/]+$/],
+  ['POST', /^(projects\/[\w.-]+|lead)\/uploads$/], ['GET', /^(projects\/[\w.-]+|lead)\/uploads\/[^/]+$/], ['GET', /^lead\/files$/],
   ['GET', /^turns\/[\w-]+\/tools\/.+$/], ['GET', /^turns\/[\w-]+\/files$/], ['POST', /^turns\/[\w-]+\/(permission|cancel)$/],
   ['GET', /^system-llm$/], ['POST', /^translate$/],
   // 领航: its thread, the user's words and answers to it, and who keeps a conversation. Its switch stays on the computer; its model is picked on either.
@@ -908,7 +909,17 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     name: text(input.name).trim(), provider: text(input.provider).trim().toLowerCase() || 'anthropic', model: text(input.model).trim(),
     apiKey: text(input.apiKey).trim(), baseUrl: text(input.baseUrl).trim().replace(/\/+$/, ''), proxy: text(input.proxy).trim(),
   });
+  // 领航's 工作间 (lead-workspace.ts): its own container, made on first use. Every project read-only, no network, and nothing of
+  // an account: a project whose directory overlaps the workspace, this backend's state or an account's key file stays out.
+  const leadWorkspace = new Workspace(config.dockerPath, {
+    home: leadHome(config.stateDirectory), scratch: config.stateDirectory,
+    image: () => imageName(loadConfig(workspace)), platform: () => loadConfig(workspace).BUILD_PLATFORM || 'linux/amd64', timeZone,
+    projects: () => readWorkspace(workspace).projects.map(item => ({ id: item.name, path: item.path })),
+    kept: () => [workspace, config.stateDirectory, ...readWorkspace(workspace).accounts.flatMap(item => item.envFile ? [item.envFile] : [])],
+    refused: path => { try { assertProjectDirectory(workspace, path); return ''; } catch (error) { return message(error); } },
+  });
   const lead: Lead = new Lead(config.stateDirectory, {
+    workspace: leadWorkspace,
     // 领航's local MCP servers run in the 领航工具 container (started here on first use), never on this machine.
     leadTools: (command, env) => lifecycle.leadTools(command, env),
     waitingForUser: () => conversationList().filter(item => item.turn === 'you').map(item => ({ id: item.id, name: item.name, projectId: item.projectId, says: item.says })),
@@ -978,12 +989,6 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (!turn || !active(turn)) throw new LeadError('这一轮已经结束了');
       if (turn.origin !== 'node') throw new LeadError('这一轮由原 Python 服务运行，请在它的界面里处理');
       await runner.cancel(turn);
-    },
-    exec: async (id, command) => {
-      const target = conversationProject(leadConversation(id));
-      await assertContainer(config.dockerPath, target);
-      const job = jobs.get(id);
-      return shellResult(config.dockerPath, target.container, job && jobOpen(job) ? job.directory : '/workspace', command);
     },
     // Behind the gate of the App's file panel and a phone's CF_SEND download: inside the directory, symlinks included. What a
     // 做完为止 turn sent is in its worktree; uploads are the project's own (the worktree links to them).
@@ -1583,6 +1588,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // Every container at once. Main token only (not in DEVICE_ROUTES).
     ['POST', /^containers\/(start|stop|restart)$/, async (_request, [action]) => {
       if (action === 'start') return lifecycle.startAll();
+      // 领航's 工作间 goes with them; it is made again when 领航 next needs it.
+      void leadWorkspace.remove();
       if (action === 'stop') return lifecycle.stopAll();
       return lifecycle.restartAll();
     }],
@@ -2080,6 +2087,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return { path: LEAD_UPLOADS + file, ...saved };
     }],
     ['GET', /^lead\/uploads\/([a-f0-9]{16}(?:[-.%][^/]*)?)$/i, async (_request, [encoded], url) => readUpload(leadUploads(config.stateDirectory), encoded as string, url)],
+    // What 领航 wrote in its own directory (its 工作间's /lead): a directory's entries, or a text file. Read only, and nothing outside it.
+    ['GET', /^lead\/files$/, async (_request, _params, url) => fileCall(() => homeFile(leadHome(config.stateDirectory), url.searchParams.get('path') ?? ''))],
     ['POST', /^lead\/asks\/([\w-]+)$/, async (request, [id]) => leadCall(async () => {
       const input = await body(request);
       await lead.answerAsk(identifier(id), { answer: text(input.answer), answers: Object.fromEntries(Object.entries(record(input.answers)).map(([question, value]) => [question, text(value)])), attachments: leadAttachments(input.attachments), follow: input.follow === true, rule: input.rule === true });

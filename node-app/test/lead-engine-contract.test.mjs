@@ -2,8 +2,9 @@
 // upgrade of pi that changes one of them fails loudly:
 //   a session kept in a file goes on after it is opened again; words said while it runs are taken in (steer) or run one
 //   more round when it would stop (followUp); the thinking level reaches the request (Anthropic and OpenAI Responses) and
-//   the output is not capped at a short answer; pi's own read / ls / bash run on a backend given to them (later: docker
-//   exec into 领航's workspace container) and never on this machine; two sessions run at once.
+//   the output is not capped at a short answer; pi's own read / ls / bash run on a backend given to them (领航's 工作间,
+//   lead-workspace.ts; what the engine makes of all six tools there is in lead-workspace.test.mjs) and never on this
+//   machine; two sessions run at once.
 // The model is the scripted stand-in the 领航 tests use (helpers.mjs systemModel, Anthropic's API).
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';

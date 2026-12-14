@@ -4,6 +4,7 @@
 //
 // The steps are kept in the thread file (`chat_step` lines: one when a call begins, one when it is over, the later one
 // standing for the call) and replayed from it after a restart; this file holds what is in memory of them, bounded.
+import { WORKSPACE_PROJECTS } from './lead-workspace.js';
 import { text, type ToolStatus } from './state.js';
 
 /** One tool call as the Apps show it. `target`: what it was on, in a few words; `summary`: what the model wrote before it. */
@@ -23,7 +24,7 @@ export const STEP_SUMMARY = 300;
 
 /** What each tool is called on the page. A tool that is not here still shows (`STEP_TITLE`), with whatever its input names. */
 const STEP_TITLES: Readonly<Record<string, string>> = {
-  read_conversation: '读取对话', job_status: '查看执行状态', read_file: '读取文件', run_command: '运行命令',
+  read_conversation: '读取对话', job_status: '查看执行状态', read_file: '读取文件',
   list_tasks: '查询任务清单', read_task: '核对任务进展', list_schedules: '查看定时任务', schedule: '设置定时任务',
   run_schedule: '运行定时任务', ask_user: '询问用户', start_work: '派发任务', dispatch: '派发任务',
   save_task: '保存任务', suggest_task: '建议任务', start_saved_task: '启动任务', assess_task: '核对任务成果',
@@ -32,8 +33,8 @@ const STEP_TITLES: Readonly<Record<string, string>> = {
   propose_grant: '提议授权', propose_memory: '提议记住', read_playbook: '读取打法', write_playbook: '保存打法', add_rule: '添加规矩',
   remove_rule: '移除规矩',
   skip: '暂不处理', nothing: '确认无事',
-  // What a tool that looks into files is commonly called.
-  read: '读取文件', grep: '搜索内容', find: '查找文件', glob: '查找文件', ls: '查看目录', bash: '运行命令',
+  // What it does in its 工作间 (lead-workspace.ts `WORKSPACE_TOOLS`).
+  read: '读取文件', grep: '搜索内容', find: '查找文件', ls: '查看目录', bash: '运行命令', write: '写文件',
 };
 const STEP_TITLE = '使用工具';
 export const stepTitle = (name: string): string => Object.hasOwn(STEP_TITLES, name) ? STEP_TITLES[name] as string : STEP_TITLE;
@@ -69,9 +70,17 @@ export function fileName(path: string): string {
   return clip(parts.slice(-2).join('/'), STEP_TARGET);
 }
 
+/** A path as a step names it: a file by its name; one in a project of the 工作间, by that project and the file's name. */
+function pathName(path: string): string {
+  const inside = path.trim().startsWith(WORKSPACE_PROJECTS + '/') ? path.trim().slice(WORKSPACE_PROJECTS.length + 1).split('/').filter(Boolean) : undefined;
+  if (!inside?.length) return fileName(path);
+  return [clip(inside[0] as string, 30), fileName(inside.slice(1).join('/'))].filter(Boolean).join(' · ');
+}
+
 /**
  * What a call was on, from what its input names, whatever the tool: the conversation, task, card or project by name, a
- * file by its name, a command by its program. '' when its input names none of these.
+ * file by its name, a command by its program. '' when its input names none of these. Nothing else of the input is ever
+ * part of it: not what is searched for (`pattern`), not what is written (`content`).
  */
 export function stepTarget(input: Readonly<Record<string, unknown>>, names: StepNames): string {
   const first = (...keys: string[]): string => keys.map(key => typeof input[key] === 'string' ? text(input[key]).trim() : '').find(Boolean) ?? '';
@@ -80,7 +89,7 @@ export function stepTarget(input: Readonly<Record<string, unknown>>, names: Step
     quote(names.task(first('task'))),
     quote(names.card(first('card'))),
     first('conversation', 'task', 'card') ? '' : clip(first('project'), 30),
-    fileName(first('path', 'file', 'file_path')),
+    pathName(first('path', 'file', 'file_path')),
     commandName(first('command')),
   ].filter(Boolean);
   return clip(parts.join(' · '), STEP_TARGET);

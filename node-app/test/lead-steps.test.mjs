@@ -16,7 +16,17 @@ test('a tool has a plain title; one that is not in the table still shows, with w
   assert.equal(stepTitle('some_new_tool'), '使用工具');
   // (Not a property of every object.)
   assert.equal(stepTitle('constructor'), '使用工具');
-  assert.equal(stepTarget({ path: '/projects/app/src/ui/login.ts' }, names), 'ui/login.ts');
+  // The tools of its 工作间, by the inputs they really take: a path there names its project; what is searched for, what is
+  // written and a command's arguments are never part of a step.
+  for (const name of ['read', 'ls', 'find', 'grep', 'bash', 'write']) assert.notEqual(stepTitle(name), '使用工具', name);
+  assert.equal(stepTitle('write'), '写文件');
+  assert.equal(stepTarget({ path: '/projects/app/src/ui/login.ts', offset: 10, limit: 40 }, names), 'app · ui/login.ts');
+  assert.equal(stepTarget({ path: '/projects/app' }, names), 'app');
+  assert.equal(stepTarget({ path: '/projects/app/package.json' }, names), 'app · package.json');
+  assert.equal(stepTarget({ pattern: '*.PRIVATE', path: '/projects/app/src' }, names), 'app · src');
+  assert.equal(stepTarget({ pattern: 'PRIVATE_TOKEN', path: '/projects/app/src', glob: '*.PRIVATE', ignoreCase: true }, names), 'app · src');
+  assert.equal(stepTarget({ command: 'git -C /projects/app log --grep PRIVATE', timeout: 30 }, names), 'git');
+  assert.equal(stepTarget({ path: '/lead/deliverables/t1/report.md', content: 'PRIVATE report' }, names), 't1/report.md');
   assert.equal(stepTarget({ pattern: 'PRIVATE_TOKEN', path: 'src' }, names), 'src');
   assert.equal(stepTarget({ whatever: 'PRIVATE' }, names), '');
 });
