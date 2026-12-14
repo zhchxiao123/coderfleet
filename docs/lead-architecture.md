@@ -1,6 +1,6 @@
 # 领航（lead）现状架构
 
-> 2026-12-14 起按 [`docs/plans/lead-rebuild.html`](plans/lead-rebuild.html) 重做，第 1 步已做：你和领航说的话接在落盘的会话上、思考量、读对话可翻全文。对话事件（等批准、一轮结束、分支状态）仍是一次一件的单次运行，后面几步再换。
+> 2026-12-14 起按 [`docs/plans/lead-rebuild.html`](plans/lead-rebuild.html) 重做，第 1、2 步已做：你和领航说的话接在落盘的会话上、思考量、读对话可翻全文；各处各跑各的（你的话不排在对话事件后面，各任务互不排队），任务里的对话一轮结束接在这件任务的会话上，你在它回话途中补的话并进那一轮。等批准、合并这类要授权的事仍是从零开始的单次运行（有意隔开）；逐件判断的旧流程和授权格子后面几步再换。
 > 2026-12-13 更新了任务委托、隔离执行与复审。早期架构图以 597acc3 为基础，最新操作方式见[频道与任务](jobs.md)。
 > 浏览器直接看图：[`lead-architecture.html`](lead-architecture.html)（内嵌 SVG，不联网也能开）。
 
@@ -10,7 +10,10 @@
 - **你和它说的话接在落盘的会话上。** 每个说话的地方一条：全部（`lead/sessions/main`）、每个频道、每件任务各一条（`lead-engine.ts` 的 `session`）。之前说过什么，模型下一次和重启后都读得到；「现在的情况」（规矩、各对话状态、项目、任务）每次重新写进系统提示词，不进会话记录，所以不会越积越多。上下文快满时由 pi 压缩。
 - **思考量**（关 / 低 / 中 / 高，默认高）存在 `state.json` 的 `thinking`，两端在模型菜单里改（`PUT lead/model {thinking}`），每次运行都带上；模型目录里写明不会思考的模型不带，只认自适应思考的按它的方式带。一次回答的长度不再压到 4096：目录里有的模型按它自己的上限（最多 32000），目录里没有的按 8192。
 - **它怎么知道对话停下了：轮询。** 后端主循环每秒调一次 `lead.scan()`（`server.ts` 里的 250 ms 定时器，`titlesTicked` 那一段），从回合记录里找新的 `permission`（等批准/等回答）、新结束的回合、「做完为止」活的状态变化；不是推送，`runner.onFinish` 没有通知领航。
-- **事件一件一件处理**（`queue` + `pump()`，同时只有一个模型运行）。每件事是一次模型运行：先过代码里写死的规则（`mustAsk` / `dangerous` / `mergeBlockers` / 每小时 120 次 / 连续代回 3 次），过了才让模型判断；模型要么调用动作工具，要么 `ask_user` 出一张卡片。
+- **各处各跑各的（`lead.ts` 的 `going` / `laneOf` / `pump`）。** 一条「道」同时只有一个模型运行，道与道并行：全部（`main`）、每个频道、每件任务各一条，不在任务里的对话每个一条。你的话不等任何对话事件（只等你自己前一句的回答：不管在哪说的，一次回答一句，页面上只有一个「正在回答」，见 `startable`）；对话事件最多 4 件同时处理（`EVENT_RUNS`）；同一件任务的事件按先后一件一件来（一条落盘会话只有一个写入者）。每个运行自己的草稿、步骤、记录、停止开关放在它的 `Run` 里，用 `AsyncLocalStorage` 找到（`current`）；运行之外的代码（界面上点的操作、每秒的扫描）没有「当前运行」，写进线程的行不会被算到正在跑的那一轮头上，只有页面视图会被指给一个运行（你的话那一轮优先）。
+- **任务里的对话一轮结束，接在这件任务的会话上**（`decide()` 里的 `keptFor(keptName('task', …))`）：你在任务里说过的话、上一轮它怎么定的，模型都读得到。等批准、等回答、合并这类要授权的事不进任务会话，仍从零开始：别的对话写的东西不能影响一次授权。
+- **你在它回话途中补的话并进那一轮**（`say()` → `Run.add`，引擎的 `onOpen` / `onTaken`，pi 的 `steer`）：同一处（全部、同一频道、同一任务）正有一轮在办你前一句话时，新说的普通一句话直接交给那一轮的模型，在它下一步之前读到；它正在写最后的回答时说的，会再多跑一圈。线程里那行带 `into`（并进了哪一句的运行），不进 `pending`，两端显示「一起处理」，回答排在两句下面。带附件的、任务页按钮触发的、措辞本身就是指令的（`记住：`、`记成规矩：`、`批准`、`收下并合并`、交给领航这类，`instruction()`：这些只按它自己那句话判断算不算数）、以及前面还有话在排队时说的，仍各自一轮（排队，保持先后）；接着外部工具结果往下办的那一轮不收新话。并进去的话里提到的项目、验证要求、要不要复审，和第一句一起算（`handleUser` 的 `everything()`）。那一轮在模型读到之前就结束了（被停止、出了卡片、出错），没读到的话自动另起一轮，不会丢（之后不再显示「一起处理」）；后端在那一轮中途重启，重启提示里会写「连同后面补的 N 句」。
+- **每件事是一次模型运行**：先过代码里写死的规则（`mustAsk` / `dangerous` / `mergeBlockers` / 每小时 120 次 / 连续代回 3 次），过了才让模型判断；模型要么调用动作工具，要么 `ask_user` 出一张卡片。
 - **它只做决定不干活**：所有动作都走 App 和手机请求用的同一组函数（`LeadHost`，在 `server.ts` 里实现）——批准/回答走 `answerPermission → runner.decide`，回话走 `sendMessage`，收下走 `acceptJob`，开新活走 `workMode`（lead.ts，定带不带独立分支和复审）+ `newConversation + sendMessage({job, answer})`。代码、提交、合并都是原对话自己的 agent 做。
 - **`run_command` 在后端所在那台机器的 Docker 里执行**：`docker exec <该对话账号的项目容器> bash -c 'cd <活的工作目录或 /workspace> && …'`（`server.ts` 的 `exec` → `docker.ts shellText`，120 s 超时）。后端是本机的就在本机 Docker，后端装在远程 SSH 主机上就在那台主机的 Docker；**不在用户自己的机器上跑**，也不经过机器助手（helper）。能跑什么由代码定：先过固定规则，再过查证命令白名单（`lead-commands.ts`），不在名单里的不进容器。
 - **合并需单独授权。** 任务分支先根据需求和实际改动决定是否进行独立只读复审。跳过复审不会产生通过记录。自动合并还要检查授权、复审结论、改动规模和复审后内容是否变化。最终交付验收单独核对任务目标和各端证据。
@@ -93,7 +96,7 @@
 **只在内存里的**：事件队列（用户的话另记在 `pending`）、当前运行（`busy`/`draft`/`step`/`recording`）、每小时运行计数 `runs`。后端重启后队列没了，两类事件结局不同：
 
 - **对话事件**（`p:` 等批准、`t:` 回合结束、`j:` 活的状态变化）能找回：下一次 `scan()` 会按 `handled` 重新找出还没处理的；它们只在 `pump` 的 `finally` 里（处理完之后）才记进 `handled`，所以重启时正在跑的那次不会续跑，而是从头再处理一遍。
-- **用户对领航说的话**（`u:<线程行 id>`）：`say()` 写线程的同时把它记进 `state.json` 的 `pending`；`pump` 开始处理时标上 `started`，处理完（答了、出错、被停止）才删掉。重启时构造函数里的 `resume()` 把还没开始的重新排队、照常回答；已经开始的不重跑（避免重复开对话、重复转达），线程里写一行「后端重启时你这句话我还没处理完…要接着办，再说一次」。升级前的 `state.json` 没有 `pending`，不会重放旧消息。（2026-11-28 修；之前这类话重启后会悄悄丢掉。）
+- **用户对领航说的话**（`u:<线程行 id>`）：`say()` 写线程的同时把它记进 `state.json` 的 `pending`；`pump` 开始处理时标上 `started`，处理完（答了、出错、被停止）才删掉。并进前一句运行的话（`into`）不记 `pending`：它跟那一轮同生死，那一轮没来得及让模型读到的会重新记上、另起一轮。重启时构造函数里的 `resume()` 把还没开始的重新排队、照常回答；已经开始的不重跑（避免重复开对话、重复转达），线程里写一行「后端重启时你这句话我还没处理完…要接着办，再说一次」。升级前的 `state.json` 没有 `pending`，不会重放旧消息。（2026-11-28 修；之前这类话重启后会悄悄丢掉。）
 
 ## 3. 关键链路
 
@@ -239,8 +242,8 @@ flowchart TB
     subgraph L2["L2 领航服务 / 会话中枢"]
       ROUTES["HTTP 路由 lead/*<br/>GET lead · lead/changes(etag 长轮询) · lead/runs<br/>POST messages · asks/:id · stop · dismiss · undo/:id · uploads<br/>PUT lead/settings（仅主 token）· conversations/:id/lead"]
       TICK["主循环定时器 250ms<br/>每 1s lead.scan()"]
-      LEAD["Lead（lead.ts）<br/>scan → queue → pump（一次一件）<br/>handlePermission · handleFinished · handleJob · handleUser<br/>固定规则 mustAsk/dangerous/mergeBlockers<br/>限额 120 次/时 · 连续代回 3 次 · 单次 10 分钟"]
-      ENGINE["lead-engine.ts run()<br/>pi agent 循环（无内置工具、压缩、重试）<br/>用户的话：落盘会话；对话事件：一次性"]
+      LEAD["Lead（lead.ts）<br/>scan → queue → pump（每条道一件，道与道并行）<br/>handlePermission · handleFinished · handleJob · handleUser<br/>固定规则 mustAsk/dangerous/mergeBlockers<br/>限额 120 次/时 · 连续代回 3 次 · 单次 10 分钟"]
+      ENGINE["lead-engine.ts run()<br/>pi agent 循环（无内置工具、压缩、重试）<br/>用户的话、任务里一轮结束：落盘会话；要授权的事：一次性"]
       HOST["LeadHost（server.ts 实现）<br/>answer · send · accept · stop · exec · start · changes · job · turns"]
     end
     subgraph L3["L3 工具执行层"]

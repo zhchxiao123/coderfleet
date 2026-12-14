@@ -20,6 +20,7 @@
 //
 // A conversation's own files (what the user attached there, what its AI sent with CF_SEND) stay in its project: 领航 reads
 // them where they are (read_file, only those, only of the conversation an event is about) and never copies them out.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -204,7 +205,9 @@ const toolTitles = new Map(Object.entries({
 }));
 
 /** `settles`: a note that ends an intent (a project created). */
-export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readonly text: string; readonly requestId?: string; readonly partial?: string; readonly lessonNotice?: true; readonly basis?: readonly Basis[]; readonly conversationId?: string; readonly conversation?: string; readonly attachments?: readonly string[]; readonly settles?: string })
+export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readonly text: string; readonly requestId?: string; readonly partial?: string; readonly lessonNotice?: true; readonly basis?: readonly Basis[]; readonly conversationId?: string; readonly conversation?: string; readonly attachments?: readonly string[]; readonly settles?: string;
+    /** (A user's line.) Said while the run on an earlier line of theirs (this id) was going on, and given to that run: it answers both. */
+    readonly into?: string })
   | Did | Ask | Intent
   | (Base & { readonly type: 'chat_step'; readonly userId: string; readonly step: ChatStep })
   /** An intent that plainly did not happen (`failed`), or whose outcome is not known (`unsettled`: delivered, not confirmed). */
@@ -894,12 +897,42 @@ const MEMORY_TOOLS: readonly ToolSpec[] = [
   tool('retire_fact', '一条「记得的」事实你刚查过、已经不对了：删掉它。', { memory: { ...str, description: '事实的 ID' }, command: { ...str, description: '查出它不对的那条 run_command 命令，原样抄' } }),
 ];
 
+/** A run of the model as it is kept (lead-runs.ts), while it goes on. */
+type Recording = { id: string; start: number; trigger: RunTrigger; steps: RunStep[]; items: string[]; kinds: Set<string>; acted: boolean; forwarded?: boolean; result?: Outcome['kind']; error?: string;
+    /** What the call going on cites (`basis`), what the run cited in all, and the commands it ran in which project (what note_fact may go by). */
+    cite?: Basis[]; cited?: Basis[]; checks?: { command: string; project: string }[] };
+/** A run going on: the event it is for, the lane it is in, and what is its alone while it lasts. */
+interface Run {
+  readonly event: Event; readonly lane: string; readonly halt: AbortController;
+  draft: string; step: string; draftInProgress: boolean;
+  recording?: Recording | undefined; toolRun?: { readonly words: string; readonly from: string } | undefined;
+  /** Puts words the user says meanwhile to the model of this run (lead-engine.ts `onOpen`); none while the run cannot take any. */
+  add?: ((text: string) => boolean) | undefined;
+  /** The words it was given that way, by their thread line; `taken`: the model was shown them. */
+  readonly took: { readonly text: string; readonly event: Event & { type: 'user' }; taken: boolean }[];
+}
+/** Sentences that are an instruction by their very wording: each is a run of its own, judged by its own words alone. */
+const KEEP_WORDS = /^记住[：:]/u;
+const RULE_WORDS = /^记成规矩[：:]/u;
+const APPROVE_WORDS = /^(?:(?:都)?批准(?:吧)?|批了吧)$/u;
+const DELEGATE_WORDS = /交给领航|委托|跟到底|跟到交付|帮我跟进|由你跟进/;
+/** A sentence without what may end it (。！ and spaces): what such a wording is compared by. */
+const bare = (words: string): string => words.trim().replace(/[。！!\s]+$/u, '');
+/** Whether the words are one of those instructions. */
+const instruction = (words: string): boolean => KEEP_WORDS.test(words) || RULE_WORDS.test(words) || APPROVE_WORDS.test(bare(words)) || bare(words) === ACCEPT || DELEGATE_WORDS.test(words);
+/** Before words the user said while a run on their earlier words was going on, as that run's model reads them. */
+const ALSO = '## 用户又说了一句（你还在办上一句的时候说的；两句都要办到，后说的和先说的不一致时以后说的为准）\n';
+/** How many events are handled at the same time (the user's words are apart from these: they never wait for an event). */
+const EVENT_RUNS = 4;
+/** The directory (under lead/sessions) of the conversation kept for a task or a channel: its id made safe for a path, and told apart by a hash. */
+const keptName = (kind: string, id: string): string => kind + '-' + id.replace(/[^\w-]/g, '_').slice(0, 60) + '-' + createHash('sha256').update(id).digest('hex').slice(0, 8);
+
 export class Lead {
   private readonly directory: string;
   private readonly board: LeadBoard;
   private pendingTasks(): Set<string> {
     const pending = new Set<string>();
-    for (const e of [this.busy, ...this.queue]) {
+    for (const e of [...[...this.going.values()].map(run => run.event), ...this.queue]) {
       if (e?.type === 'joint') pending.add(e.scope.taskId);
       else if (e?.type === 'user') pending.add(e.scope?.taskId || e.from || e.key.slice(2));
     }
@@ -963,7 +996,7 @@ export class Lead {
       if (this.pendingTasks().has(t.id)) throw new LeadError('请等这次安排结束再补充');
       const words = text(input.text).trim();
       this.say(words, [], { taskId: t.id, channel: t.channel });
-      if (!/^记住[：:]/u.test(words)) this.board.reply(t.id, '你：' + words);
+      if (!KEEP_WORDS.test(words)) this.board.reply(t.id, '你：' + words);
       return t.id;
     }
     const key = this.board.change(input, this.pendingTasks());
@@ -973,7 +1006,7 @@ export class Lead {
     if (action === 'pause' && input.paused === true) {
       const affected = (e: Event) => e.type === 'user' ? e.scope?.taskId === key && !!e.scope.targetProject
         : this.board.linked(this.conversationOf(e)?.id || '')?.id === key;
-      if (this.busy && affected(this.busy)) this.halt?.abort();
+      for (const run of this.going.values()) if (affected(run.event)) run.halt.abort();
       for (let i = this.queue.length - 1; i >= 0; --i) {
         const e = this.queue[i]!;
         if (e.type !== 'user' && affected(e)) this.queue.splice(i,1);
@@ -1016,15 +1049,39 @@ export class Lead {
   /** The last thing 领航 did about a turn: a `Did`'s action, or `seen`. */
   private readonly touched = new Map<string, string>();
   private readonly queue: Event[] = [];
-  private busy: Event | undefined;
-  /** Stops the run going on (`busy`'s): the user's 停止. */
-  private halt: AbortController | undefined;
-  /** The user's words the run going on is for and the line they said them in, while it may call outside tools (only the user's own runs may). */
-  private toolRun: { readonly words: string; readonly from: string } | undefined;
-  /** Of the run going on: what the model is writing to the user, and what it is looking at. */
-  private draft = '';
-  private step = '';
-  private draftInProgress = false;
+  /**
+   * The runs going on, one in each lane (`laneOf`): 领航's own thread, each channel's, each task's, each conversation's that is
+   * in no task. A lane takes its events one after another (a kept conversation has one writer); lanes go on at the same time,
+   * so the user's words do not wait behind an event, and one task's events do not wait behind another's.
+   */
+  private readonly going = new Map<string, Run>();
+  /** The run the code running now is part of (`pump` starts each in its own async context). */
+  private readonly scene = new AsyncLocalStorage<Run>();
+  /**
+   * That run. Outside any (a request of the user's, the loop that looks every second) there is none: what is written or done
+   * there is no run's. The page alone is shown one from outside (`shown`): the run on the user's own words, else any going on.
+   */
+  private get current(): Run | undefined {
+    const own = this.scene.getStore();
+    // (What a run left behind, a timer say, is no longer part of it.)
+    if (own && this.going.get(own.lane) === own) return own;
+    return this.shown ? [...this.going.values()].findLast(run => run.event.type === 'user') ?? this.going.values().next().value : undefined;
+  }
+  /** Set while the page's view is made. */
+  private shown = false;
+  private get busy(): Event | undefined { return this.current?.event; }
+  /** Stops that run: the user's 停止. */
+  private get halt(): AbortController | undefined { return this.current?.halt; }
+  /** The user's words the run is for and the line they said them in, while it may call outside tools (only the user's own runs may). */
+  private get toolRun(): Run['toolRun'] { return this.current?.toolRun; }
+  private set toolRun(value: Run['toolRun']) { const run = this.current; if (run) run.toolRun = value; }
+  /** Of the run: what the model is writing to the user, and what it is looking at. */
+  private get draft(): string { return this.current?.draft ?? ''; }
+  private set draft(value: string) { const run = this.current; if (run) run.draft = value; }
+  private get step(): string { return this.current?.step ?? ''; }
+  private set step(value: string) { const run = this.current; if (run) run.step = value; }
+  private get draftInProgress(): boolean { return this.current?.draftInProgress ?? false; }
+  private set draftInProgress(value: boolean) { const run = this.current; if (run) run.draftInProgress = value; }
   private readonly progress = new Map<string, Map<string, ChatStep>>();
   private progressVersion = 0;
   private readonly progressRuns = new Set<string>();
@@ -1060,10 +1117,9 @@ export class Lead {
   }
   private runs: number[] = [];
   private readonly records: LeadRuns;
-  /** The run of the model going on, as it is kept. */
-  private recording: { id: string; start: number; trigger: RunTrigger; steps: RunStep[]; items: string[]; kinds: Set<string>; acted: boolean; forwarded?: boolean; result?: Outcome['kind']; error?: string;
-    /** What the call going on cites (`basis`), what the run cited in all, and the commands it ran in which project (what note_fact may go by). */
-    cite?: Basis[]; cited?: Basis[]; checks?: { command: string; project: string }[] } | undefined;
+  /** The run of the model going on (in this lane), as it is kept. */
+  private get recording(): Recording | undefined { return this.current?.recording; }
+  private set recording(value: Recording | undefined) { const run = this.current; if (run) run.recording = value; }
   /** 记住？ rows the user settled, by row. */
   private readonly remembered = new Map<string, LeadItem & { type: 'remembered' }>();
 
@@ -1110,18 +1166,19 @@ export class Lead {
   private resume(orphans: readonly Intent[]): void {
     const pending = this.read().pending;
     if (!pending.length) return;
-    const cut: { id: string; words: string }[] = [];
+    const cut: { id: string; words: string; more: number }[] = [];
     for (const entry of pending) {
       const item = this.items.find(line => line.id === entry.id);
       if (item?.type !== 'user') continue;
-      if (entry.started) cut.push({ id: item.id, words: clip(item.text || '（只发了附件）', 60) });
+      // (With what was said into that run meanwhile: it went down with it.)
+      if (entry.started) cut.push({ id: item.id, words: clip(item.text || '（只发了附件）', 60), more: this.items.filter(line => line.type === 'user' && line.into === item.id).length });
       else this.queue.push({ key: 'u:' + item.id, type: 'user', text: item.text, attachments: item.attachments ?? [], scope: { channel: item.channel, taskId: item.taskId, targetProject: item.targetProject, transfer: item.transfer, verify:item.verify } });
     }
     const queued = new Set(this.queue.map(event => event.key.slice(2)));
     this.update(state => { state.pending = state.pending.filter(entry => queued.has(entry.id)); });
-    for (const { id, words } of cut) {
+    for (const { id, words, more } of cut) {
       const left = orphans.filter(intent => intent.origin === 'u:' + id);
-      this.append({ ...this.stamp(), type: 'note', requestId: id, text: '后端重启时你这句话我还没处理完（「' + words + '」），' + (left.length ? '我当时要做的动作见下面的卡片，看过再定要不要接着办' : '已经做了的看上面；要接着办，再说一次') });
+      this.append({ ...this.stamp(), type: 'note', requestId: id, text: '后端重启时你这句话我还没处理完（「' + words + '」' + (more ? '，连同后面补的 ' + more + ' 句' : '') + '），' + (left.length ? '我当时要做的动作见下面的卡片，看过再定要不要接着办' : '已经做了的看上面；要接着办，再说一次') });
       for (const intent of left) this.handOver(intent, true);
     }
   }
@@ -1444,10 +1501,12 @@ export class Lead {
     const known = new Set([...state.memories.map(item => item.id), ...state.rules.map(item => item.id), ...state.grants.filter(item => item.level === 'L2').map(item => item.id), ...state.playbooks.map(item => item.id)]);
     const based = (item: LeadItem): LeadItem => 'basis' in item && item.basis?.length ? { ...item, basis: item.basis.map(entry => known.has(entry.ref) ? entry : { ...entry, gone: true }) } as LeadItem : item;
     const queued = new Set(state.pending.filter(entry => !entry.started).map(entry => entry.id));
+    // (Words given to a run that ended before its model read them are a run of their own: `into` no longer holds for them.)
+    const alone = new Set([...state.pending.map(entry => entry.id), ...lines.flatMap(line => (line.type === 'lead' || line.type === 'note') && line.requestId ? [line.requestId] : [])]);
     return lines.map(named).map(based).map(item =>
       item.run && this.progressRuns.has(item.run) ? { ...item, hasProgress: true } : item
     ).map(item =>
-      item.type === 'user' ? { ...item, ...(queued.has(item.id) ? { queued: true } : {}),
+      item.type === 'user' ? { ...item, ...(queued.has(item.id) ? { queued: true } : {}), ...(item.into && alone.has(item.id) ? { into: undefined } : {}),
         ...(this.progress.has(item.id) ? { progress: [...this.progress.get(item.id)!.values()] } : {}) } :
       item.type === 'tool' ? { ...item, args: '', error: undefined } :
       item.type === 'remember' ? this.rememberView(item) :
@@ -1465,6 +1524,11 @@ export class Lead {
   }
 
   public view(): Record<string, unknown> {
+    this.shown = true;
+    try { return this.viewed(); } finally { this.shown = false; }
+  }
+
+  private viewed(): Record<string, unknown> {
     const state = this.read();
     const secrets = this.secrets();
     const listed = this.host.conversations();
@@ -1590,7 +1654,7 @@ export class Lead {
     });
     // Stopped, it handles no conversation's events; what the user said to it is still answered.
     // A recheck card stays: only the user closes it, also when 领航 is stopped.
-    if (!enabled && this.busy && this.busy.type !== 'user') this.halt?.abort();
+    if (!enabled) for (const run of this.going.values()) if (run.event.type !== 'user') run.halt.abort();
     if (!enabled) { this.queue.splice(0, this.queue.length, ...this.queue.filter(event => event.type === 'user')); for (const ask of [...this.open.values()]) if (!STANDING.has(ask.kind)) this.resolve(ask, '', 'elsewhere'); }
   }
 
@@ -1616,19 +1680,34 @@ export class Lead {
     const words = input.trim();
     if ((!words && !attachments.length) || words.length > 20_000) throw new LeadError('写点什么再发');
     this.usable();
-    const item = this.append({ ...this.stamp(), type: 'user', ...scope, text: words, ...(attachments.length ? { attachments: [...attachments] } : {}) }, false);
+    // Plain words, said where a run on the user's earlier words is going on: they go into that run, which answers both, and
+    // wait for nothing. Anything else is a run of its own: files, an instruction by its wording (记住：, 批准, …: judged by
+    // its own words alone), what a button of the task page asks for; and words said while others still wait, which keep their order.
+    const going = this.going.get(this.sessionName(scope));
+    const plain = Boolean(words) && !attachments.length && !instruction(words) && !scope.targetProject && !scope.transfer && !scope.verify
+      && !this.queue.some(event => event.type === 'user');
+    const into = plain && going?.event.type === 'user' && !going.halt.signal.aborted && going.add?.(ALSO + words) ? going.event.key.slice(2) : '';
+    const item = this.append({ ...this.stamp(), type: 'user', ...scope, text: words, ...(attachments.length ? { attachments: [...attachments] } : {}), ...(into ? { into } : {}) }, false);
+    if (into && going) {
+      going.took.push({ text: ALSO + words, event: { key: 'u:' + item.id, type: 'user', text: words, attachments, scope }, taken: false });
+      this.changedChat();
+      return item;
+    }
     this.update(state => { state.pending.push({ id: item.id }); });
-    this.queue.push({ key: 'u:' + item.id, type: 'user', text: words, attachments, scope });
-    const queued = Boolean(this.busy);
-    void this.pump();
+    const event: Event = { key: 'u:' + item.id, type: 'user', text: words, attachments, scope };
+    this.queue.push(event);
+    // 已排队: behind the user's own words that are being answered or wait, or what the same task is on; never behind an event elsewhere.
+    const queued = !this.startable(event);
+    this.pump();
     // A property of the receipt, never of the line saved to the thread.
     return queued ? { ...item, queued: true } : item;
   }
 
   /** The user's 停止: ends the run going on if it is still `run` (what the view showed); it is not carried on, and what is queued comes next. */
   public stop(run: string): boolean {
-    if (!this.busy || this.busy.key !== run || !this.halt) return false;
-    this.halt.abort();
+    const found = [...this.going.values()].find(item => item.event.key === run);
+    if (!found) return false;
+    found.halt.abort();
     this.changedChat();
     return true;
   }
@@ -2406,9 +2485,9 @@ export class Lead {
 
   /** One run of the model, step by step; undefined when it is not kept (any more). */
   public run(id: string): (LeadRun & { live?: true }) | undefined {
-    const recording = this.recording;
-    // The run going on: its steps so far.
-    if (recording?.id === id) return { id, startedAt: new Date(recording.start).toISOString(), endedAt: '', ms: Date.now() - recording.start, trigger: recording.trigger, outcome: 'none', items: [...recording.items], steps: [...recording.steps], live: true };
+    // A run going on: its steps so far.
+    const recording = [...this.going.values()].find(run => run.recording?.id === id)?.recording;
+    if (recording) return { id, startedAt: new Date(recording.start).toISOString(), endedAt: '', ms: Date.now() - recording.start, trigger: recording.trigger, outcome: 'none', items: [...recording.items], steps: [...recording.steps], live: true };
     return this.records.get(id);
   }
 
@@ -2476,7 +2555,7 @@ export class Lead {
     // Stopped: no conversation's events are looked for, but the user's words still queued (after a restart) are answered.
     if (!this.on()) { void this.pump(); return; }
     const state = this.read();
-    const seen = new Set([...state.handled, ...this.queue.map(event => event.key), ...(this.busy ? [this.busy.key] : [])]);
+    const seen = new Set([...state.handled, ...this.queue.map(event => event.key), ...[...this.going.values()].map(run => run.event.key)]);
     const follows = this.follows();
     const add = (event: Event, conversationId: string): void => {
       if (seen.has(event.key)) return;
@@ -2499,30 +2578,77 @@ export class Lead {
     void this.pump();
   }
 
-  private async pump(): Promise<void> {
-    if (this.busy) return;
-    for (;;) {
-      const event = this.queue.shift();
-      if (!event) return;
-      this.busy = event;
-      this.halt = new AbortController();
-      const words = event.type === 'user' ? event.key.slice(2) : '';
-      if (words) this.update(state => { for (const entry of state.pending) if (entry.id === words) entry.started = true; });
-      if (words) this.changedChat();
-      try { await this.handle(event); }
-      catch (error) {
-        console.error('Lead event not handled:', event.key, message(error));
-        this.append({ ...this.stamp(), type: 'note', requestId: this.requestId(), text: words ? '处理失败，请稍后重试。' : '这件事我没处理成：' + message(error) });
-      } finally {
-        if (event.type !== 'user') {
-          // A paused decision is still pending. Resume will re-evaluate only the latest event.
-          if (this.following(this.conversationOf(event)?.id || '')) this.handled(event.key);
+  /** The lane an event is handled in: the kept conversation its words go on with, a task's for what its conversations stop on, else the conversation's own. */
+  private laneOf(event: Event): string {
+    if (event.type === 'user') return this.sessionName(event.scope);
+    if (event.type === 'joint') return keptName('task', event.scope.taskId);
+    const conversation = this.conversationOf(event);
+    const task = conversation && this.board.linked(conversation.id);
+    return task ? keptName('task', task.id) : 'c:' + (conversation?.id ?? event.key);
+  }
+
+  /** Which kept conversation words said in `scope` go on with: a task's, a channel's, or 领航's own thread (全部). */
+  private sessionName(scope: Scope | undefined): string {
+    return scope?.taskId ? keptName('task', scope.taskId) : scope?.channel ? keptName('channel', scope.channel) : 'main';
+  }
+
+  /**
+   * The conversation kept under `name`: where it is, and since which moment of the thread it is kept (noted with its first
+   * words: what the thread holds from before them is not in it, and stands in 最近的记录 instead).
+   */
+  private keptFor(name: string, first?: string): { session: string; since: string } {
+    return { session: join(this.directory, 'sessions', name), since: this.update(state => state.kept[name] ??= first ?? new Date().toISOString()) };
+  }
+
+  /**
+   * Whether a run for the event may start now: its lane is free, and of its kind there is room. The user's words are answered
+   * one at a time, wherever they were said (the page shows one answer being written), and never wait for an event elsewhere;
+   * events go a few at a time.
+   */
+  private startable(event: Event): boolean {
+    if (this.going.has(this.laneOf(event))) return false;
+    const runs = [...this.going.values()];
+    return event.type === 'user' ? !runs.some(run => run.event.type === 'user') : runs.filter(run => run.event.type !== 'user').length < EVENT_RUNS;
+  }
+
+  /** Starts what waits and may start (`startable`), in the order it came. */
+  private pump(): void {
+    for (let index = 0; index < this.queue.length;) {
+      const event = this.queue[index] as Event;
+      const lane = this.laneOf(event);
+      if (!this.startable(event)) { index += 1; continue; }
+      this.queue.splice(index, 1);
+      const run: Run = { event, lane, halt: new AbortController(), draft: '', step: '', draftInProgress: false, took: [] };
+      this.going.set(lane, run);
+      void this.scene.run(run, () => this.attend(event)).finally(() => {
+        // Words it was given and never showed its model (it ended first) are a run of their own, next in this lane.
+        for (const entry of run.took.filter(item => !item.taken).reverse()) {
+          this.update(state => { state.pending.push({ id: entry.event.key.slice(2) }); });
+          this.queue.unshift(entry.event);
         }
-        else this.update(state => { state.pending = state.pending.filter(entry => entry.id !== words); });
-        this.keep();
-        this.busy = undefined; this.halt = undefined; this.draft = ''; this.step = ''; this.draftInProgress = false;
-        if (words) this.changedChat();
+        this.going.delete(lane);
+        if (event.type === 'user') this.changedChat();
+        this.pump();
+      });
+    }
+  }
+
+  /** One event, from the moment its run starts to the moment nothing of it is left going on. */
+  private async attend(event: Event): Promise<void> {
+    const words = event.type === 'user' ? event.key.slice(2) : '';
+    if (words) this.update(state => { for (const entry of state.pending) if (entry.id === words) entry.started = true; });
+    if (words) this.changedChat();
+    try { await this.handle(event); }
+    catch (error) {
+      console.error('Lead event not handled:', event.key, message(error));
+      this.append({ ...this.stamp(), type: 'note', requestId: this.requestId(), text: words ? '处理失败，请稍后重试。' : '这件事我没处理成：' + message(error) });
+    } finally {
+      if (event.type !== 'user') {
+        // A paused decision is still pending. Resume will re-evaluate only the latest event.
+        if (this.following(this.conversationOf(event)?.id || '')) this.handled(event.key);
       }
+      else this.update(state => { state.pending = state.pending.filter(entry => entry.id !== words); });
+      this.keep();
     }
   }
 
@@ -2952,9 +3078,9 @@ export class Lead {
     // already and is not said twice. What is not in it stays: words no run took up, and what 领航 wrote on its own, after an event.)
     const answered = new Set(this.items.flatMap(item => item.type === 'lead' && item.requestId ? [item.requestId] : []));
     const inKept = (item: LeadItem): boolean => Boolean(kept) && item.at >= kept
-      && (item.type === 'lead' ? Boolean(item.requestId) : item.type === 'user' && (answered.has(item.id) || this.busy?.key === 'u:' + item.id));
+      && (item.type === 'lead' ? Boolean(item.requestId) : item.type === 'user' && [item.id, item.into].some(id => id && (answered.has(id) || this.busy?.key === 'u:' + id)));
     const recent = this.items.filter(item => inScope(item) && !inKept(item)
-      && !(item.type === 'user' && (item.channel || item.taskId) && /^记住[：:]/u.test(item.text)) && item.type !== 'undone' && !BOOKKEEPING.has(item.type) && !retired(item) && !('lessonNotice' in item && item.lessonNotice) && (focus || !remembering(item))).slice(-30).map(item =>
+      && !(item.type === 'user' && (item.channel || item.taskId) && KEEP_WORDS.test(item.text)) && item.type !== 'undone' && !BOOKKEEPING.has(item.type) && !retired(item) && !('lessonNotice' in item && item.lessonNotice) && (focus || !remembering(item))).slice(-30).map(item =>
       item.type === 'user' ? '用户：' + clip(item.text, 500) + (item.attachments?.length ? '（附件：' + item.attachments.join('、') + '）' : '') : item.type === 'lead' ? '你：' + clip(item.text, 500) : item.type === 'note' ? '（' + clip(item.text, 200) + '）'
         : item.type === 'amended' ? ((did) => did?.type === 'did' ? '用户改口【' + did.conversation + '】：你' + (did.action === 'skip' ? '没接它提议的「' + clip(did.asked, 100) + '」，用户说要做' : '替他回的「' + clip(did.said, 100) + '」不算，他说的是「' + clip(item.text, 200) + '」') + '。这类事以后照用户的来' : '')(this.items.find(entry => entry.id === item.did))
         : item.type === 'did' && item.action === 'skip' ? '你没接【' + item.conversation + '】提议的事（没回话）：' + clip(item.asked, 200)
@@ -3127,10 +3253,11 @@ export class Lead {
    * `remembering`: the run got memories (`material`): its action tools take a `basis`, and it may cite, note and retire facts.
    * Off for a run that may grant something: nothing remembered goes into a permission.
    */
-  private async loop(prompt: string, given: readonly ToolSpec[], only: string | undefined, evidence: Evidence[], act: (call: ToolCall) => Promise<boolean>, stopOnAction: boolean, live: boolean, images: readonly Image[] = [], includeSoul = true, remembering = includeSoul, kept?: { readonly session: string; readonly now: string }): Promise<Outcome> {
+  private async loop(prompt: string, given: readonly ToolSpec[], only: string | undefined, evidence: Evidence[], act: (call: ToolCall) => Promise<boolean>, stopOnAction: boolean, live: boolean, images: readonly Image[] = [], includeSoul = true, remembering = includeSoul, kept?: { readonly session: string; readonly now: string; readonly open?: boolean }): Promise<Outcome> {
     let acted = false;
     let asked: Outcome | undefined;
     let open = false;
+    const mine = this.current;
     const recording = this.record();
     const looks = new Set([...LOOK.map(item => item.name), 'run_command', 'read_task', 'list_tasks', 'list_schedules', ...given.filter(item => item.name.startsWith(MCP_PREFIX)).map(item => item.name)]);
     const tools = remembering ? [...given.map(item => looks.has(item.name) ? item : { ...item, parameters: { ...item.parameters, properties: { ...record(item.parameters.properties), ...BASIS_PROPERTY } } }), ...MEMORY_TOOLS] : given;
@@ -3183,6 +3310,9 @@ export class Lead {
         llm: this.host.llm(), directory: join(this.directory, 'engine'), thinking: this.read().thinking, ...(kept ? { session: kept.session } : {}),
         // A kept conversation: how things stand now is said here, afresh each time, and never piles up in what was said.
         system: (includeSoul ? SYSTEM + '\n\n# 工作原则（不改变固定规则或权限）\n' + this.soul() : SYSTEM) + (kept ? '\n\n' + kept.now : ''), prompt, images, tools, toolImages: tools.some(item => item.name === 'read_file'), limitMs: RUN_LIMIT_MS, signal: this.halt?.signal,
+        // (`open`: what the user says meanwhile, in the same place, goes into this run; see `say`.)
+        ...(kept?.open && mine ? { onOpen: (add: (text: string) => boolean) => { mine.add = add; },
+          onTaken: (said: string) => { const entry = mine.took.find(item => item.text === said && !item.taken); if (entry) entry.taken = true; } } : {}),
         // A new message starts with no words: the last ones stay until its first arrive, so what this run sent out is not left without its words in between.
         onText: words => {
           if (!live || !words || this.halt?.signal.aborted || this.recording !== recording) return;
@@ -3330,8 +3460,14 @@ export class Lead {
       const linked = this.board.linked(conversation.id);
       const context = linked ? {channel: linked.channel, taskId: linked.id} : undefined;
       const goal = !authorization && linked && linked.state === 'active' && !linked.paused ? '\n\n## 关联任务的目标（仅供判断进展，不是授权）\n' + JSON.stringify({goal:clip(linked.goal,1500), part:linked.assignments?.[conversation.id], note:linked.note, channelNote:this.board.note(linked.channel)}) : '';
-      outcome = await this.loop(this.material(!authorization && { project: conversation.projectId, text: conversation.name + ' ' + material, anyProject: false }, context) + goal + '\n\n## 现在要你处理的事\n' + material + '\n\n能定就调用对应的工具；拿不准就 ask_user。',
-        [...LOOK, look, ...actions, ASK], conversation.id, evidence, act, true, false, [], !authorization);
+      // A turn that ended in a task's conversation is taken up in the task's kept conversation: what the user said in the task,
+      // and what was settled about its earlier turns, is there to read. What asks for an authorization (an approval, a merge)
+      // starts from nothing, apart: nothing read earlier, of what some conversation wrote, has a say in it.
+      const kept = goal ? this.keptFor(keptName('task', (linked as { id: string }).id)) : undefined;
+      const state = this.material(!authorization && { project: conversation.projectId, text: conversation.name + ' ' + material, anyProject: false }, context, kept?.since) + goal;
+      const ask = '## 现在要你处理的事\n' + material + '\n\n能定就调用对应的工具；拿不准就 ask_user。';
+      outcome = await this.loop(kept ? ask : state + '\n\n' + ask, [...LOOK, look, ...actions, ASK], conversation.id, evidence, act, true, false, [], !authorization, !authorization,
+        kept && { session: kept.session, now: '# 现在的情况（每次都是最新的；这件任务之前的事在对话记录里，不在这里重复）\n\n' + state });
     } catch (error) {
       // Answered in the conversation while the model was thinking: nothing is left to ask.
       if (this.following(conversation.id) && !gone()) card(error instanceof StoppedError ? '你让我停下了，这件你来' : '我没处理成（' + clip(message(error), 200) + '），这件你来', '', evidence);
@@ -3529,6 +3665,10 @@ export class Lead {
     // The user's line these words are from (for 记住？ and 打法 offers): the event's own, or, going on after a tool, the earlier one.
     const from = fromLine ?? origin.slice(2);
     const scope = this.busy?.type === 'user' ? this.busy.scope ?? {} : {};
+    // Everything the user said that this run is for: the words it began on, and those it took in meanwhile (once its model read
+    // them). What is read out of the user's words (which project, what to check, whether a review is due) is read out of all.
+    const mine = this.current;
+    const everything = (): string => [words, ...(mine?.took.filter(item => item.taken).map(item => item.event.text) ?? [])].join('\n');
     if (scope.verify) {
       try { await this.verifyTask(scope.taskId!); }
       catch (error) {
@@ -3676,11 +3816,7 @@ export class Lead {
     // now (rules, conversations, tasks, projects) is said in the system prompt, afresh each time.
     // One for each place the words are said in: a task, a channel, or 全部. What is said in one channel (and read there, of its
     // projects' conversations) stays out of another's, as the thread shown is kept apart by channel.
-    const place = (kind: string, id: string): string => kind + '-' + id.replace(/[^\w-]/g, '_').slice(0, 60) + '-' + createHash('sha256').update(id).digest('hex').slice(0, 8);
-    const name = scope.taskId ? place('task', scope.taskId) : scope.channel ? place('channel', scope.channel) : 'main';
-    const session = join(this.directory, 'sessions', name);
-    // Noted with its first words: what the thread holds from before them is not in it, and stands in 最近的记录 instead.
-    const since = this.update(state => state.kept[name] ??= this.items.find(item => item.id === from)?.at ?? new Date().toISOString());
+    const { session, since } = this.keptFor(this.sessionName(scope), this.items.find(item => item.id === from)?.at);
     const now = '# 现在的情况（每次都是最新的；之前说过的话在对话记录里，不在这里重复）\n\n' + this.material({ text: words, anyProject: true }, undefined, since)
       + '\n\n## 项目\n' + (projects.map(item => '- ' + item.id + '（账号：' + item.accounts.map(entry => entry.name + (entry.used === null ? '' : ' ' + entry.used + '%')).join('、') + '）').join('\n') || '（还没有项目）')
       + rulesText(rules) + context + this.playbooksText()
@@ -3715,8 +3851,8 @@ export class Lead {
           free(card.conversationId);
           // This tool relays an explicit answer. Learning context cannot act as one.
           const choice = answer.trim();
-          const affirmative = words.trim().replace(/[。！!\s]+$/u, '');
-          if (card.kind === 'approval' && choice === ALLOW && !/^(?:(?:都)?批准(?:吧)?|批了吧)$/u.test(affirmative)) {
+          const affirmative = bare(words);
+          if (card.kind === 'approval' && choice === ALLOW && !APPROVE_WORDS.test(affirmative)) {
             throw new LeadError('请在卡片上批准，或明确发送「批准」。');
           }
           if (card.kind === 'job' && choice === ACCEPT && affirmative !== ACCEPT) {
@@ -3770,7 +3906,7 @@ export class Lead {
           if (scope.targetProject && target !== scope.targetProject) throw new LeadError('请选择任务指定的执行项目');
           const project = projects.find(item => item.id === target);
           if (!project) throw new LeadError('没有这个项目：' + text(input.project));
-          const mentioned = words.match(/[A-Za-z0-9_.-]+/g) ?? [];
+          const mentioned = everything().match(/[A-Za-z0-9_.-]+/g) ?? [];
           if (!scope.targetProject && !mentioned.some(name => name === target) && target !== preferred) {
             throw new RuleRequired('在哪个项目执行？可选项目有 ' + projects.map(p => p.id).join('、'));
           }
@@ -3785,7 +3921,7 @@ export class Lead {
           if (existing && existing.conversations.filter(id => !existing.retired?.includes(id)).length >= WORKER_LIMIT) throw new RuleRequired('已有六个执行对话，请先检查已有分工');
           const part = assignment(words_, input);
           if (Object.values(existing?.assignments || {}).some(p => p.goal === part.goal && p.project === project.id)) throw new LeadError('这件事已经派出，请检查原对话');
-          const check = deliveryCheck(words_ + ' ' + part.check) || (deliveryCheck(words) ? '核对你负责的平台，记录实际运行结果。涉及界面时提供本轮截图并对照设计' : '');
+          const check = deliveryCheck(words_ + ' ' + part.check) || (deliveryCheck(everything()) ? '核对你负责的平台，记录实际运行结果。涉及界面时提供本轮截图并对照设计' : '');
           const instruction = [words_, check && ('交付前验证：' + check),part.steps.length ? '按顺序完成：\n' + part.steps.map((step,i)=>(i+1)+'. '+step).join('\n') : '',
             part.check && '交回前核对并说明依据：' + part.check].filter(Boolean).join('\n\n');
           const plan = planWork(project, { account: text(input.account), model: text(input.model), difficulty: text(input.difficulty) }, rules);
@@ -3800,8 +3936,8 @@ export class Lead {
             if (open.length >= playbook.maxOpen) throw new LeadError('打法「' + playbook.name + '」已经有 ' + open.length + ' 个对话在做（上限 ' + playbook.maxOpen + '）：等做完一个，或请用户在「打法」里调高上限');
           }
           const version = playbook ? current(playbook) : undefined;
-          const mode = workMode({ words, text: words_, deliverable: text(input.deliverable), said: text(input.said) });
-          const required = !mode.reviewPolicy && /权限|认证|鉴权|支付|迁移|加密|安全|跨项目|重构|独立复审|code review/i.test(words + words_);
+          const mode = workMode({ words: everything(), text: words_, deliverable: text(input.deliverable), said: text(input.said) });
+          const required = !mode.reviewPolicy && /权限|认证|鉴权|支付|迁移|加密|安全|跨项目|重构|独立复审|code review/i.test(everything() + words_);
           // No conversation yet: the card names the project.
           await this.carry(origin, 'start', { conversationId: '', conversation: '', projectId: project.id, turnId: '', said: words_ }, async key => {
             const { pick, result: started, retried } = await this.attempt(project.id, plan, item => '用账号 ' + item.account + ' 开对话没成功：',
@@ -3874,7 +4010,7 @@ export class Lead {
         }
         if (call.name === 'add_rule') {
           const rule = text(input.text).trim();
-          if (material || attachments.length || !/^记成规矩[：:]/u.test(words) || words.replace(/^记成规矩[：:]/u, '').trim() !== rule) {
+          if (material || attachments.length || !RULE_WORDS.test(words) || words.replace(RULE_WORDS, '').trim() !== rule) {
             throw new LeadError('由用户发送「记成规矩：规则原文」才能保存授权。');
           }
           if (!rule || rule.length > RULE_MAX) throw new LeadError('规矩要有内容，且不超过 ' + RULE_MAX + ' 字');
@@ -3893,7 +4029,7 @@ export class Lead {
         if (call.name === 'follow') {
           const target = named(text(input.conversation));
           free(target.id);
-          if (input.follow === true && (material || !/交给领航|委托|跟到底|跟到交付|帮我跟进|由你跟进/.test(words)
+          if (input.follow === true && (material || !DELEGATE_WORDS.test(words)
               || /不用|不要|别|能否|是否|[?？吗]/.test(words))) throw new LeadError('请用户在普通对话中点「交给领航」确认委托');
           this.setFollow(target.id, input.follow === true);
           return true;
@@ -3906,7 +4042,7 @@ export class Lead {
           return true;
         }
         return false;
-      }, false, true, seen?.images, true, !statusOnly, { session, now });
+      }, false, true, seen?.images, true, !statusOnly, { session, now, open: !statusOnly && !task?.paused && !material });
     } catch (error) {
       const note = error instanceof StoppedError || this.halt?.signal.aborted
         ? '你让我停下了，这一轮到此为止'

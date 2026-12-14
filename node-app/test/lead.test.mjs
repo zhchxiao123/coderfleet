@@ -1652,32 +1652,35 @@ test('what the user said to 领航 outlives a restart: waiting words are answere
   const directory = join(env.root, 'state', 'lead');
   const pending = () => JSON.parse(readFileSync(join(directory, 'state.json'), 'utf8')).pending;
   try {
-    // While a run is on the first words and the second wait, both are kept: the first as begun.
+    // While a run is on the first words, they are kept as begun; the second, said meanwhile, are that run's too (lead-lanes.test.mjs).
     await env.post('lead/messages', { text: '第一句' });
     const writing = await until(() => env.get('lead'), value => value.body.draft, 'the first words');
     await env.post('lead/messages', { text: '第二句' });
     const [first, second] = await items('user');
-    assert.deepEqual(pending(), [{ id: first.id, started: true }, { id: second.id }]);
-    // Once answered (here: stopped, then the second answered), nothing is left.
+    assert.equal(second.into, first.id);
+    assert.deepEqual(pending(), [{ id: first.id, started: true }]);
+    // Once answered (here: stopped before the second were read, so they are answered by themselves), nothing is left.
     await env.post('lead/stop', { run: writing.body.run });
     await until(() => items('lead'), value => value.length === 1, 'the second answered');
     await until(async () => pending(), value => value.length === 0, 'nothing pending');
 
     // A backend that went down mid-run: the third words were begun, the fourth were waiting.
-    const line = (id, text) => JSON.stringify({ id, at: new Date().toISOString(), type: 'user', text }) + '\n';
-    appendFileSync(join(directory, 'thread.jsonl'), line('third', '第三句') + line('fourth', '第四句'));
+    // (And a line said into the third's run: it went down with it.)
+    const line = (id, text, extra = {}) => JSON.stringify({ id, at: new Date().toISOString(), type: 'user', text, ...extra }) + '\n';
+    appendFileSync(join(directory, 'thread.jsonl'), line('third', '第三句') + line('aside', '顺便一句', { into: 'third' }) + line('fourth', '第四句'));
     const state = JSON.parse(readFileSync(join(directory, 'state.json'), 'utf8'));
     writeFileSync(join(directory, 'state.json'), JSON.stringify({ ...state, pending: [{ id: 'third', started: true }, { id: 'fourth' }, { id: 'gone' }] }));
     const asked = llm.requests.length;
     await env.restart();
     const [, cut] = await until(() => items('note'), value => value.length === 2, 'the cut-off words named');
-    assert.match(cut.text, /后端重启时你这句话我还没处理完（「第三句」）/);
+    assert.match(cut.text, /后端重启时你这句话我还没处理完（「第三句」，连同后面补的 1 句）/);
     const answered = await until(() => items('lead'), value => value.length === 2, 'the waiting words answered');
     assert.equal(answered[1].text, '收到。');
     await until(async () => pending(), value => value.length === 0, 'nothing pending after the restart');
     const after = llm.requests.slice(asked).map(request => request.prompt.split('## 用户刚对你说\n')[1] ?? '');
     assert.equal(after.filter(said => said.startsWith('第四句')).length, 1);
     assert.equal(after.filter(said => said.startsWith('第三句')).length, 0);
+    assert.equal(after.filter(said => said.startsWith('顺便一句')).length, 0);
 
     // A thread from before words were kept (no `pending`) replays nothing.
     const { pending: _left, ...older } = JSON.parse(readFileSync(join(directory, 'state.json'), 'utf8'));
@@ -1692,7 +1695,8 @@ test('what the user said to 领航 outlives a restart: waiting words are answere
 
 test('switching 领航 off drops what conversations wait with, not what the user said to it', { timeout: 120_000 }, async () => {
   const slow = '这一句很长，一段一段慢慢到，用来在中途被停下。'.repeat(4);
-  const { env, items, close } = await setup(prompt => /用户刚对你说\n第二句/.test(prompt) ? '第二句收到了。' : slow, { pace: 100 });
+  // (The second words are said while the first are answered: that run takes them in.)
+  const { env, items, close } = await setup(prompt => /\n第二句$/.test(prompt) ? '第二句收到了。' : slow, { pace: 100 });
   try {
     await env.put('lead/settings', { enabled: true });
     await env.post('lead/messages', { text: '第一句' });
@@ -2138,9 +2142,8 @@ test('a run that writes, sends a task out and writes again keeps its words on th
   } finally { await close(); }
 });
 
-test('lead changes recover slow tools by id before the reply, isolate the queued line and replay after restart', { timeout: 60000 }, async () => {
-  const { env, close } = await setup((prompt, results) => results ? '检查结束' :
-    prompt.split('## 用户刚对你说\n').at(-1).startsWith('下一条') ? '另一条回答' :
+test('lead changes recover slow tools by id before the reply, keep them off the line said meanwhile and replay after restart', { timeout: 60000 }, async () => {
+  const { env, close } = await setup((prompt, results) => /又说了一句[^\n]*\n下一条$/.test(prompt) ? '两条都办了' : results ? '检查结束' :
       { text: '先看目录。', calls: [
         ['run_command', { conversation: /- (\w+) 【app】/.exec(prompt)[1], command: 'sleep 1; echo PRIVATE_OUTPUT' }],
         ['run_command', { conversation: /- (\w+) 【app】/.exec(prompt)[1], command: 'sleep 1; cat PRIVATE_PATH' }],
@@ -2152,8 +2155,9 @@ test('lead changes recover slow tools by id before the reply, isolate the queued
     const start = (await until(() => env.get('lead/changes'), res => progress(res.body)[0]?.status === 'running', 'first start')).body;
     assert.equal(start.chatTurn.id, id);
     assert.equal(start.chatTurn.phase, 'tool');
+    // Said while the tools run: the run takes it in (it is not queued), and its steps stay with the line it began on.
     const next = (await env.post('lead/messages', { text: '下一条' })).body.item;
-    assert.ok(next.queued);
+    assert.deepEqual([next.into, next.queued], [id, undefined]);
     const poll = async since => (await env.get('lead/changes?since=' + since + '&wait=3000')).body;
     let view = start;
     while (progress(view).length < 2) view = await poll(view.etag);
@@ -2171,8 +2175,8 @@ test('lead changes recover slow tools by id before the reply, isolate the queued
     await env.restart();
     const replay = (await env.get('lead')).body;
     assert.equal(replay.chatTurn, null);
-    assert.equal(replay.items.find(item => item.text === '检查结束').requestId, id);
-    assert.equal(replay.items.find(item => item.text === '另一条回答').requestId, next.id);
+    assert.equal(replay.items.find(item => item.text === '两条都办了').requestId, id);
+    assert.equal(replay.items.filter(item => item.type === 'lead').length, 1);
     assert.deepEqual(progress(replay), steps);
     assert.deepEqual(replay.items.map(item => item.id), end.items.map(item => item.id));
   } finally { await close(); }

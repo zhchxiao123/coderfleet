@@ -53,6 +53,14 @@ export interface RunOptions {
   /** What the model wrote in a message it finished (between tool calls, or its last words); messages with no text are left out. */
   onMessage?(text: string): void;
   onTool?(call: ToolCall): void;
+  /**
+   * Called once the run can take what is said while it goes on. `add(text)` puts words before the model's next step, or, said
+   * while it writes its last words, has it go on with them; false once the run is past taking any (they are then for a run of
+   * their own).
+   */
+  onOpen?(add: (text: string) => boolean): void;
+  /** Words given to `add` were put to the model. Any that never are (the run ended first) are the caller's to take up again. */
+  onTaken?(text: string): void;
 }
 
 // The part of pi's SDK used here.
@@ -75,6 +83,9 @@ interface PiSession {
   readonly messages: readonly PiMessage[];
   subscribe(listener: (event: PiEvent) => void): () => void;
   prompt(text: string, options?: { images?: readonly { type: 'image'; data: string; mimeType: string }[] }): Promise<void>;
+  steer(text: string): Promise<unknown>;
+  readonly pendingMessageCount: number;
+  clearQueue(): { steering: string[]; followUp: string[] };
   abort(): Promise<void>;
   dispose(): void;
 }
@@ -185,17 +196,49 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
   session.subscribe(event => {
     if (event.type === 'message_start' && event.message?.role === 'assistant') { draft = ''; options.onText?.(''); }
     else if (event.type === 'message_update' && event.assistantMessageEvent?.type === 'text_delta') { draft += event.assistantMessageEvent.delta ?? ''; options.onText?.(draft); }
-    else if (event.type === 'message_end' && event.message?.role === 'assistant') { const said = written(event.message); if (said) options.onMessage?.(said); }
+    else if (event.type === 'message_end' && event.message?.role === 'assistant') {
+      if (event.message.stopReason !== 'aborted' && event.message.stopReason !== 'error') for (const words of shown.splice(0)) options.onTaken?.(words);
+      const said = written(event.message);
+      if (said) options.onMessage?.(said);
+    }
     else if (event.type === 'tool_execution_start') options.onTool?.({ name: text(event.toolName), input: record(event.args) });
+    else if (event.type === 'message_start' && event.message?.role === 'user') taken(written(event.message));
   });
   let late = false;
+  // Whether words said meanwhile can still be taken (`onOpen`), and those of them the model was not shown yet.
+  let open = true;
+  const flying: string[] = [];
+  // (Taken once the model has answered with them before it: put into the conversation by a step that then ended the run, they were not.)
+  const shown: string[] = [];
+  const taken = (said: string): void => {
+    const at = flying.findIndex(words => words.trim() === said);
+    if (at >= 0) shown.push(...flying.splice(at, 1));
+  };
   const timer = setTimeout(() => { late = true; void session?.abort(); }, options.limitMs);
   const stop = (): void => { void session?.abort(); };
   options.signal?.addEventListener('abort', stop, { once: true });
   try {
     if (options.signal?.aborted) throw new StoppedError('停下了');
     const images = (options.images ?? []).map(image => ({ type: 'image' as const, data: image.data, mimeType: image.mimeType }));
-    await session.prompt(options.prompt, images.length ? { images } : undefined);
+    const live = session;
+    const adding: Promise<unknown>[] = [];
+    options.onOpen?.(words => {
+      if (!open || ended || late || options.signal?.aborted) return false;
+      flying.push(words);
+      adding.push(live.steer(words).catch(() => { /* not queued: it stays in `flying`, for one more round */ }));
+      return true;
+    });
+    for (let next = options.prompt, first = true; ; first = false) {
+      await session.prompt(next, first && images.length ? { images } : undefined);
+      if (ended || late || options.signal?.aborted) break;
+      // Words that came after the model's last step were not put to it: one more round, for them.
+      while (adding.length) await Promise.allSettled(adding.splice(0));
+      if (session.pendingMessageCount) session.clearQueue();
+      if (!flying.length) break;
+      next = flying.join('\n\n');
+      shown.push(...flying.splice(0));
+    }
+    open = false;
     if (ended) return { text: '', ended: true };
     if (options.signal?.aborted) throw new StoppedError('停下了');
     if (late) throw new EngineError('看了 ' + Math.round(options.limitMs / 60_000) + ' 分钟还没有定下来');
@@ -209,6 +252,7 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
   } catch (error) {
     throw error instanceof EngineError ? error : new EngineError(message(error));
   } finally {
+    open = false;
     clearTimeout(timer);
     options.signal?.removeEventListener('abort', stop);
     session.dispose();

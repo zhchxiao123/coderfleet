@@ -2859,6 +2859,25 @@ test('thinking belongs to one running request; process, deltas and final reply s
   assert.match(box.container.textContent,/进度一.*读取文件.*正文结束.*下一轮/s);
 });
 
+test('words the run took in while it went on sit under the line it began on, marked 一起处理; its answer comes under both, above what is queued', async () => {
+  const { CF, visit } = page();
+  const box = visit();
+  await settle();
+  const base = { ...CF.state.lead, working:'你的话', run:'u:a', liveRun:'r' };
+  CF.markdown = text => CF.h('div',text);
+  const at = new Date().toISOString();
+  const items = [{type:'user',id:'a',at,text:'查登录页'},{type:'user',id:'b',at,text:'顺便看注册页',into:'a'},{type:'user',id:'c',at,text:'另一件事',queued:true}];
+  const show = async (phase,draft='') => {
+    CF.getWithStatus = async () => ({...base,items:[...items],working:phase?'你的话':null,draft,chatTurn:phase?{id:'a',phase,revision:1}:null});
+    await CF.lead.refresh();
+  };
+  await show('reply','两句都在办');
+  assert.match(box.container.textContent,/查登录页.*顺便看注册页.*一起处理.*两句都在办.*另一件事.*已排队/s);
+  items.push({type:'lead',id:'z',requestId:'a',run:'r',text:'两句都办了'});
+  await show(null);
+  assert.match(box.container.textContent,/查登录页.*顺便看注册页.*一起处理.*两句都办了.*另一件事/s);
+});
+
 test('reconnect overrides the forward summary until a fresh snapshot, then text replaces the status', async () => {
   const {CF, visit, sent} = page();
   CF.markdown = text => CF.h('div',text);

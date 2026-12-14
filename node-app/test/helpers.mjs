@@ -252,7 +252,7 @@ export async function lastTurn(env, conversation) {
 
 // A stand-in for the system model (Anthropic Messages). `script(prompt, results, body)`: `prompt`
 // is the run's first message, `results` what the tool calls of the step before printed
-// (undefined on a run's first step). It answers with tool calls ([name, input]) or a sentence;
+// (undefined on a run's first step). It answers with tool calls ([name, input]) or a sentence, at once or as a promise;
 // throwing makes the request fail. A streamed request (领航's) gets the answer as events, the
 // sentence in pieces `pace` ms apart; any other gets it whole. Requests without tools (naming
 // a conversation) are put off and not recorded.
@@ -274,7 +274,8 @@ export async function systemModel(script, { pace = 0 } = {}) {
       const prompt = system + '\n\n' + words(newest?.content ?? '');
       requests.push({ prompt, results, body });
       let said;
-      try { said = script(prompt, results, body); }
+      // (A script may take its time: a promise holds the answer back until it settles.)
+      try { said = await script(prompt, results, body); }
       catch { response.writeHead(500, { 'content-type': 'application/json' }); response.end(JSON.stringify({ type: 'error', error: { type: 'api_error', message: 'down' } })); return; }
       // A string is the model's last words; [[name, input], …] its tool calls; { text, calls } words and then calls, in one message.
       const calls = typeof said === 'string' ? [] : Array.isArray(said) ? said : said.calls;
