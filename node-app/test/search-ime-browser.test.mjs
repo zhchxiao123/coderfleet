@@ -31,15 +31,16 @@ const binary = chrome();
 
 /** Runs in the page before the App's scripts: the preload bridge, answering from fixed data and noting every request. */
 function bridge(view) {
-  const recent = new Date(Date.now() - 2 * 24 * 3600_000).toISOString();
   window.leadTick = 0;
-  // 领航 with three memories; leadTick changes the state (as a push from the backend would).
-  const lead = () => ({ etag: 'e' + window.leadTick, tick: window.leadTick, enabled: true, configured: true, waiting: 0, items: [], rules: [], limits: [], mergeLimits: { files: 20, lines: 800 },
-    remembering: [], playbooks: [], tools: [], grantCells: [], memories: [
-      { id: 'm1', kind: 'judgment', project: 'p', text: '不稳定的用例先重跑两次', why: '', source: 'u1', at: recent, uses: 3, lastUsed: recent },
-      { id: 'm2', kind: 'fact', project: '', text: '画图用 mermaid', why: '', source: 'grep', at: recent, checked: recent, uses: 1, lastUsed: '' },
-      { id: 'm3', kind: 'fact', project: '', text: 'PR target branch is main', why: '', source: 'git', at: recent, checked: recent, uses: 0, lastUsed: '' },
-    ] });
+  // 领航 and its three texts. leadTick changes its state (as a push from the backend would); memoryTick says 记忆 was changed
+  // elsewhere (the view's `knowledge` is another, and so is the text's version).
+  window.memoryTick = 0;
+  window.memoryText = '## 所有项目\n- 画图用 mermaid\n';
+  window.saves = [];
+  const lead = () => ({ etag: 'e' + window.leadTick + '.' + window.memoryTick, tick: window.leadTick, enabled: true, configured: true, waiting: 0, items: [], limits: [], mergeLimits: { files: 20, lines: 800 },
+    remembering: [], tools: [], grantCells: [], knowledge: 'k' + window.memoryTick });
+  const knowledge = () => ({ rules: { text: '- 跑测试可以直接批\n', version: 'r1', limit: 8000 }, builtIn: ['删库、发布一定问我'],
+    memory: { text: window.memoryText, version: 'm' + window.memoryTick, limit: 16000 }, playbooks: [], playbookLimit: 8000 });
   const answers = {
     overview: { initialized: true },
     projects: [{ id: 'p', name: 'demo', chat: true, active: true, accounts: [] }],
@@ -48,23 +49,25 @@ function bridge(view) {
   };
   window.requests = [];
   // Answered after a task, as over IPC; a long poll (?wait=) is held open, as by a backend with nothing new.
-  const answer = path => new Promise(resolve => {
+  const answer = (path, method, body) => new Promise(resolve => {
     if (/[?&]wait=[1-9]/.test(path)) return;
-    setTimeout(() => resolve(reply(path)), 5);
+    setTimeout(() => resolve(reply(path, method, body)), 5);
   });
-  const reply = path => {
+  const reply = (path, method, body) => {
     window.requests.push(path);
     const route = path.replace(/^\/v1\//, '').split('?')[0];
     if (route === 'search') return { results: [], next: null };
     if (route === 'lead' || route === 'lead/changes') return lead();
+    if (route === 'lead/knowledge') return knowledge();
+    if (route === 'lead/knowledge/memory' && method === 'PUT') { window.saves.push(body); window.memoryText = body.text; window.memoryTick++; return knowledge(); }
     return route in answers ? answers[route] : [];
   };
   window.coderFleet = new Proxy({
     platform: 'darwin',
     list: async () => [{ id: 'local', kind: 'local', name: '本机' }],
     connect: async () => undefined,
-    request: async (_id, _method, path) => answer(path),
-    call: async (_id, _method, path) => ({ ok: true, data: await answer(path) }),
+    request: async (_id, method, path, body) => answer(path, method, body),
+    call: async (_id, method, path, body) => ({ ok: true, data: await answer(path, method, body) }),
   }, { get: (target, key) => key in target || key === 'then' ? target[key] : async () => undefined });
   try { localStorage.setItem('cf.view', JSON.stringify({ name: view })); } catch { /* storage unavailable */ }
 }
@@ -153,45 +156,51 @@ test('typing 拼音 in the sidebar search is not cut short by redraws, and searc
   });
 });
 
-test('typing 拼音 in 领航的规矩 · 它记得的 search is not cut short (by its own redraw or a push), and filters only by the picked 汉字', { skip: !binary && 'no Chromium found', timeout: 60000 }, async () => {
+test('typing 拼音 into 领航的规矩 · 记忆 is not cut short by a redraw, a push, or the text changing elsewhere: the same box all along; then the save is held back until the latest is looked at', { skip: !binary && 'no Chromium found', timeout: 60000 }, async () => {
   await inApp('lead', async ({ page, evaluate }) => {
     const button = text => `[...document.querySelectorAll('button')].find(b => b.textContent.trim().startsWith(${JSON.stringify(text)}))`;
-    for (let tries = 0; !(await evaluate(`!!${button('规矩')}`)); tries++) {
-      assert.ok(tries < 100, 'the 领航 page did not show');
-      await pause(100);
-    }
+    const until = async (expression, what) => { for (let tries = 0; !(await evaluate(expression)); tries++) { assert.ok(tries < 100, what); await pause(100); } };
+    await until(`!!${button('规矩')}`, 'the 领航 page did not show');
     await evaluate(`${button('规矩')}.click()`);
-    await evaluate(`[...document.querySelectorAll('.lead-tabs button')].find(b => b.textContent.includes('它记得的')).click()`);
-    await evaluate(`window.field = document.querySelector('.lead-mem-search'); field.focus();`);
-    const rows = () => evaluate(`document.querySelectorAll('.lead-mem-row').length`);
-    const same = `document.querySelector('.lead-mem-search') === field && document.activeElement === field`;
-    assert.equal(await rows(), 3);
+    await evaluate(`[...document.querySelectorAll('.lead-tabs button')].find(b => b.textContent.includes('记忆')).click()`);
+    await until(`document.querySelector('.lead-know-text')?.value === memoryText`, '记忆 did not come');
+    await evaluate(`window.field = document.querySelector('.lead-know-text'); field.focus(); field.setSelectionRange(field.value.length, field.value.length);`);
+    const same = `document.querySelector('.lead-know-text') === field && document.activeElement === field`;
+    const save = `[...document.querySelectorAll('.lead-know-foot .btn.primary')].at(-1)`;
+    assert.equal(await evaluate(`${save}.disabled`), true, 'nothing typed, nothing to save');
 
-    // 拼音 key by key, and 领航's state changing meanwhile: the same field all along, the list not filtered by the letters.
-    for (const text of ['c', 'ch', 'cho', 'chong']) {
+    // 拼音 key by key. Meanwhile 领航's state changes (a push), then 记忆 itself changes elsewhere: the same box all along.
+    for (const text of ['c', 'ch', 'cho', 'chon', 'chong']) {
       await page('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
-      if (text === 'cho') { await evaluate('leadTick++; CF.lead.refresh()'); await pause(100); }
-      assert.equal(await evaluate(same), true, 'the same field, still focused, at ' + text);
-      assert.equal(await evaluate('field.value'), text);
-      assert.equal(await rows(), 3, 'not filtered while composing');
+      if (text === 'ch') { await evaluate('leadTick++; CF.lead.refresh()'); await pause(100); }
+      if (text === 'chon') {
+        await evaluate(`memoryText = '## 所有项目\\n- 画图用 mermaid\\n- 领航刚加的一条\\n'; memoryTick++; CF.lead.refresh()`);
+        await until(`!!document.querySelector('.lead-know-warn')`, 'the notice did not come');
+      }
+      assert.equal(await evaluate(same), true, 'the same box, still focused, at ' + text);
+      assert.equal(await evaluate('field.value'), '## 所有项目\n- 画图用 mermaid\n' + text);
     }
-    // 重 picked: the list follows it (the field may be drawn anew now, focused, with the 汉字 and the caret after it).
-    await page('Input.insertText', { text: '重' });
+    await page('Input.insertText', { text: '重跑两次' });
     await pause(50);
-    assert.equal(await evaluate(`document.activeElement === document.querySelector('.lead-mem-search') && document.activeElement.value`), '重');
-    assert.deepEqual(await evaluate(`[...document.querySelectorAll('.lead-mem-row')].map(row => row.dataset.ref)`), ['m1']);
-
-    // English filters as it is typed; emptying the field shows them all again.
-    await evaluate(`window.field = document.querySelector('.lead-mem-search'); field.select();`);
-    for (const ch of 'main') await page('Input.insertText', { text: ch });
+    assert.equal(await evaluate(same), true);
+    assert.equal(await evaluate('field.value'), '## 所有项目\n- 画图用 mermaid\n重跑两次');
+    assert.equal(await evaluate(`document.querySelector('.lead-know-count').textContent`), '26 / 16000 字');
+    // What was typed is an edit of the older text: it is not saved over the line added elsewhere.
+    assert.match(await evaluate(`document.querySelector('.lead-know-warn').textContent`), /刚在别处改过/);
+    assert.equal(await evaluate(`${save}.disabled`), true);
+    assert.deepEqual(await evaluate('saves'), []);
+    // 看最新的: the box anew with the latest text; typed on that, it saves against that version.
+    await evaluate(`document.querySelector('.lead-know-warn .lead-link').click()`);
+    assert.equal(await evaluate(`document.querySelector('.lead-know-text').value`), '## 所有项目\n- 画图用 mermaid\n- 领航刚加的一条\n');
+    assert.equal(await evaluate(`!!document.querySelector('.lead-know-warn')`), false);
+    await evaluate(`window.field = document.querySelector('.lead-know-text'); field.focus(); field.setSelectionRange(field.value.length, field.value.length);`);
+    await page('Input.insertText', { text: '- 不稳定的用例先重跑两次' });
     await pause(50);
-    assert.equal(await evaluate(`document.querySelector('.lead-mem-search').value`), 'main');
-    assert.deepEqual(await evaluate(`[...document.querySelectorAll('.lead-mem-row')].map(row => row.dataset.ref)`), ['m3']);
-    await evaluate(`document.querySelector('.lead-mem-search').select()`);
-    await page('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
-    await page('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
-    await pause(50);
-    assert.equal(await evaluate(`document.querySelector('.lead-mem-search').value`), '');
-    assert.equal(await rows(), 3);
+    assert.equal(await evaluate(`${save}.disabled`), false);
+    await evaluate(`${save}.click()`);
+    await until('saves.length === 1', 'the save did not go out');
+    assert.deepEqual(await evaluate('saves'), [{ text: '## 所有项目\n- 画图用 mermaid\n- 领航刚加的一条\n- 不稳定的用例先重跑两次', base: 'm1' }]);
+    await until(`${save}.disabled === true`, 'saved: nothing left to save');
+    assert.equal(await evaluate(`document.querySelector('.lead-know-text').value`), '## 所有项目\n- 画图用 mermaid\n- 领航刚加的一条\n- 不稳定的用例先重跑两次');
   });
 });

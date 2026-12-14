@@ -1,6 +1,7 @@
 # 领航（lead）现状架构
 
 > 2026-12-14 起按 [`docs/plans/lead-rebuild.html`](plans/lead-rebuild.html) 重做，第 1、2 步已做：你和领航说的话接在落盘的会话上、思考量、读对话可翻全文；各处各跑各的（你的话不排在对话事件后面，各任务互不排队），任务里的对话一轮结束接在这件任务的会话上，你在它回话途中补的话并进那一轮。等批准、合并这类要授权的事仍是从零开始的单次运行（有意隔开）；逐件判断的旧流程和授权格子后面几步再换。
+> 2026-12-14 第 4 步的一部分已做：规矩、记忆、打法改成领航目录里三份你能直接改的文字（`lead-files.ts`），旧的记忆条目、依据引用、打法步骤状态机和频道/任务备注已删，原有内容首次启动时搬进这三份文字。
 > 2026-12-13 更新了任务委托、隔离执行与复审。早期架构图以 597acc3 为基础，最新操作方式见[频道与任务](jobs.md)。
 > 浏览器直接看图：[`lead-architecture.html`](lead-architecture.html)（内嵌 SVG，不联网也能开）。
 
@@ -9,6 +10,10 @@
 - **领航是后端进程里的一个对象**（`node-app/src/lead.ts` 的 `class Lead`），不是单独的服务，也不是容器里的 agent。它用**给领航选的模型**（`models.conf` 里的一个，`config.conf` 的 `LEAD_MODEL` 指名，没指名用第一个；不占池子里的账号）在后端进程里跑 pi 的 agent 循环（`lead-engine.ts`，pi SDK 打包在 `dist/vendor/pi`，pi 自带的文件/命令工具全部去掉）。
 - **你和它说的话接在落盘的会话上。** 每个说话的地方一条：全部（`lead/sessions/main`）、每个频道、每件任务各一条（`lead-engine.ts` 的 `session`）。之前说过什么，模型下一次和重启后都读得到；「现在的情况」（规矩、各对话状态、项目、任务）每次重新写进系统提示词，不进会话记录，所以不会越积越多。上下文快满时由 pi 压缩。
 - **思考量**（关 / 低 / 中 / 高，默认高）存在 `state.json` 的 `thinking`，两端在模型菜单里改（`PUT lead/model {thinking}`），每次运行都带上；模型目录里写明不会思考的模型不带，只认自适应思考的按它的方式带。一次回答的长度不再压到 4096：目录里有的模型按它自己的上限（最多 32000），目录里没有的按 8192。
+- **规矩、记忆、打法是三份文字**（`lead-files.ts`，在 `<stateDirectory>/lead/home/`：`rules.md`、`memory.md`、`playbooks/<slug>.md`，0600，写时先写临时文件再改名）。两端在「规矩」页整段读、整段改（`GET lead/knowledge`，`PUT lead/knowledge/rules|memory|playbook`）；保存带着读到的那一版（`base`，内容的哈希），这期间变了就拒绝并说明（409），所以一端不会悄悄盖掉另一端的改动或领航自己加的那一行。字数上限：规矩 8000、记忆 16000、每套打法 8000、打法最多 50 套；规矩和记忆整份进提示词，所以这也是一次运行带得动的上限。
+- **文字只帮它判断，不给权限；它能自己办什么仍在代码里定。** 规矩一行一条，用那句话本身的哈希当编号（`ruleId`；开箱那一行「读文件、改文件、跑测试：直接批」是 `r1`，只管审批），代办审批和回答必须引用文件里现有的一条。写进代码的两条（合并门槛 `r2`、固定规矩）不在文件里，提示词里照说、页面上列在文字旁边。`state.json` 的 `rulesSeal` 记着规矩文件「你最后一次保存、或经你同意加了一行」时的版本：文件被别的东西改过（工作间、编辑器）时，领航一条也不照办、也不往里加，页面提示你看一遍再保存。记忆不进有可能授权的运行（审批、选择题、合并）。
+- **谁能写这三份文字。** 你自己直接改。领航只在你同意时写：你说「记成规矩：…」（`add_rule` 只认这句原话）、卡片上勾「记成规矩」、你说「记住：…」（不调模型，记到你说话的那个频道或任务的小节）。别的它先出一行「记住？」（`propose_memory`，`to` 写 `memory` 或 `rules`；你没照它的建议办时也会出），你点了才写（`POST lead/remember/<id>`）。带授权意思的话不当记忆记。打法只在你这句话让它存或改时写（`write_playbook`，只在你说话的那次运行里有）；`start_work` 的 `playbook` 把整套文字跟在第一条消息后面，不再按步骤跟踪。
+- **旧数据搬一次。** 没有 `rules.md` 时（`Lead.migrate()` → `lead-files.ts` 的 `carried`）：`state.json` 里的规矩、记忆（按项目分小节，带理由和查证时间）、旧经验、打法（当前版本写成编号步骤），以及任务面板里每个频道和任务的备注，全部写进三份文字；旧字段原样留在原处（`State.past`），不再读，所以退回旧版本还找得到。旧线程里带 `basis`、`play` 的行照常加载，只是不再画「依据」；还没定的旧「记住？」「存成打法？」仍然可以点。
 - **它怎么知道对话停下了：轮询。** 后端主循环每秒调一次 `lead.scan()`（`server.ts` 里的 250 ms 定时器，`titlesTicked` 那一段），从回合记录里找新的 `permission`（等批准/等回答）、新结束的回合、「做完为止」活的状态变化；不是推送，`runner.onFinish` 没有通知领航。
 - **各处各跑各的（`lead.ts` 的 `going` / `laneOf` / `pump`）。** 一条「道」同时只有一个模型运行，道与道并行：全部（`main`）、每个频道、每件任务各一条，不在任务里的对话每个一条。你的话不等任何对话事件（只等你自己前一句的回答：不管在哪说的，一次回答一句，页面上只有一个「正在回答」，见 `startable`）；对话事件最多 4 件同时处理（`EVENT_RUNS`）；同一件任务的事件按先后一件一件来（一条落盘会话只有一个写入者）。每个运行自己的草稿、步骤、记录、停止开关放在它的 `Run` 里，用 `AsyncLocalStorage` 找到（`current`）；运行之外的代码（界面上点的操作、每秒的扫描）没有「当前运行」，写进线程的行不会被算到正在跑的那一轮头上，只有页面视图会被指给一个运行（你的话那一轮优先）。
 - **任务里的对话一轮结束，接在这件任务的会话上**（`decide()` 里的 `keptFor(keptName('task', …))`）：你在任务里说过的话、上一轮它怎么定的，模型都读得到。等批准、等回答、合并这类要授权的事不进任务会话，仍从零开始：别的对话写的东西不能影响一次授权。
@@ -40,7 +45,7 @@
 |---|---|---|
 | 桌面 | `node-app/ui/js/lead.js` | 领航页：顶部「正在跟的对话」面板（`view().watching`，按项目分组、项目筛选 chip、折叠 ▾/▸，折叠状态存 `localStorage['cf.leadWatchFolded']`；在跑的行有「停下」→ `POST turns/<turn>/cancel`；只是提醒的行有「我知道了」→ `POST lead/dismiss`）；线程（`did` 一行淡字、`ask` 卡片、`seen`、`note`、用户/领航的话）；卡片按钮 → `POST lead/asks/<id>`；撤回 → `POST lead/undo/<id>`；每条由运行写下的行下折叠「怎么判断的」→ `GET lead/runs/<run>` 画内联时间线（文字/工具调用/被固定规则拦下的命令、耗时）；输入框 → `POST lead/messages`，运行中空输入时按钮变「停止」→ `POST lead/stop {run}`；开关 → `PUT lead/settings`；`CF.lead.watch()` 长轮询 `lead/changes`。卡片节点在重绘之间复用（`cards` Map），不丢正在选的选项。 |
 | 桌面 | `ui/js/app.js`、`ui/js/chat.js` | 侧栏「领航」一行和等你数（`lead.waiting`）；对话页「交给领航」按钮 → `POST lead/board`；回合里标出「领航批准」「领航 替你回」（来自 `turn.lead` = `Lead.marks()`）。 |
-| 手机 | `mobile/lib/src/ui/lead_screen.dart`、`state.dart`（长轮询）、`backend.dart`（`leadChanges/leadSay/leadAnswer/leadDismiss/leadStop/leadUndo`） | 同样的面板（含「停下」）、线程、卡片、附件；运行中空输入时发送键变「停止」；开关只读；没有「怎么判断的」时间线（线程里的 `did` 只显示依据 `evidence`）。 |
+| 手机 | `mobile/lib/src/ui/lead_screen.dart`、`state.dart`（长轮询）、`backend.dart`（`leadChanges/leadSay/leadAnswer/leadDismiss/leadStop/leadUndo`） | 同样的面板（含「停下」）、线程、卡片、附件；运行中空输入时发送键变「停止」；开关只读；没有「怎么判断的」时间线（线程里的 `did` 只显示依据 `evidence`）。⋯ 里「规矩」「记忆」「打法」三栏是能直接改的文字（`leadKnowledge/leadSaveText/leadSavePlaybook`），和桌面「规矩」页同一套接口。 |
 
 ### L2 领航服务 / 会话中枢（后端进程内）
 
@@ -68,7 +73,7 @@
 | `nothing` | 回合结束 | 写一行 `seen` |
 | `skip` | 回合结束 | 对话提议顺手多做一件事、而现在不用做：不发消息（对话不多跑一轮），写一行 `did`（`action: 'skip'`，`asked` 是它提议的事）；用户点「还是要做」走 `amend` |
 | `accept_job` | 活待收下且过了 `mergeBlockers`（门槛按项目读 `state.json` 的 `limits`，没调过用 `MERGE_LIMITS`）；或收下了但没合进去（每件活只催一次） | `host.accept` → `acceptJob` → 起 `role:'accept'` 回合发 `acceptPrompt` |
-| `answer_card` / `send` / `stop` / `start_work` / `add_rule` / `remove_rule` / `follow` | 只在用户对领航说话时 | `answerAsk` / `host.send` / `host.stop`（`runner.cancel`）/ `chooseAccount` + `workMode` + `host.start`（`newConversation` + `sendMessage({job: workMode 要带且项目支持, answer: 只要结论})`）/ 改 `state.json` / `setFollow` |
+| `answer_card` / `send` / `stop` / `start_work` / `add_rule` / `remove_rule` / `propose_memory` / `read_playbook` / `write_playbook` / `follow` | 只在用户对领航说话时 | `answerAsk` / `host.send` / `host.stop`（`runner.cancel`）/ `chooseAccount` + `workMode` + `host.start`（`newConversation` + `sendMessage({job: workMode 要带且项目支持, answer: 只要结论})`）/ 写 `rules.md`（`addRule`）/ 出「记住？」/ 读写 `playbooks/` / `setFollow` |
 
 线程里「我做了什么」（`did`）都是**动作成功之后由代码写的**，不是模型写的。
 
@@ -83,7 +88,8 @@
 | 位置 | 内容 | 写法 |
 |---|---|---|
 | `<stateDirectory>/lead/thread.jsonl`（默认 `.coderfleet-node/`） | 线程：`user/lead/note/did/ask/seen/resolved/undone/amended`（`amended`：用户对领航替他回的话或没接的提议改口），带 `run` | 只追加，0600；启动时整份读回内存索引（`open`、`mine`、`approved`、`sent`、`started`、`touched`） |
-| `<stateDirectory>/lead/state.json` | `enabled`、`since`、`rules`、`manual`、`handled`（最多 5000）、`dismissed`、`pending`（还没答完的用户的话）、`thinking`（思考量）、`kept`（每条落盘会话从哪句话开始）、`limits`（用户在合并卡上调高过的项目合并门槛） | `atomicJSON`，一次同步读-改-写（`update()`） |
+| `<stateDirectory>/lead/home/` | 领航自己的目录（工作间里是 `/lead`）：`rules.md`、`memory.md`、`playbooks/<slug>.md` 三类文字 | `lead-files.ts`：目录 0700、文件 0600，临时文件改名；保存带版本，变了就拒绝 |
+| `<stateDirectory>/lead/state.json` | `enabled`、`since`、`rulesSeal`（规矩文件算数的那一版）、`manual`、`handled`（最多 5000）、`dismissed`、`pending`（还没答完的用户的话）、`thinking`（思考量）、`kept`（每条落盘会话从哪句话开始）、`limits`（用户在合并卡上调高过的项目合并门槛） | `atomicJSON`，一次同步读-改-写（`update()`） |
 | `<stateDirectory>/lead/sessions/<main｜channel-…｜task-…>/` | 落盘的会话（pi 的 JSONL）：你和领航在那个地方说过的话、它调过的工具和结果 | pi 追加；目录 0700、文件 0600；`state.json` 的 `kept` 记着每条会话从线程里哪句话开始 |
 | `<stateDirectory>/lead/runs/<UTC 日>.jsonl` | 每次模型运行的步骤 | 只追加，30 天 / 50 MB |
 | `<stateDirectory>/lead/uploads/` | 用户给领航的文件 | 交给对话时复制到该项目的 `.coderfleet-uploads/` |
@@ -268,7 +274,7 @@ flowchart TB
 
   subgraph L5["L5 存储（后端 stateDirectory 与 workspace）"]
     THREAD["lead/thread.jsonl（只追加）"]
-    STATE["lead/state.json（同步读改写）<br/>enabled · since · rules · manual · handled · dismissed · pending"]
+    STATE["lead/state.json（同步读改写）<br/>enabled · since · rulesSeal · manual · handled · dismissed · pending"]
     RUNS["lead/runs/日期.jsonl（30 天 / 50MB）"]
     UPL["lead/uploads/ → 项目 .coderfleet-uploads/"]
     REC["conversations/*.json · tasks/*.json|.log<br/>jobs.json · follow-ups.json"]

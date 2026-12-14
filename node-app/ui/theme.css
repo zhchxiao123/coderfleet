@@ -1821,7 +1821,9 @@ dialog.sheet:has(.lead-rules-sheet) .sheet-body { flex: 1; min-height: 0; scroll
 .lead-know-count { font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .lead-know-count.over { color: var(--red); }
 .lead-know-warn { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: var(--amber-soft); color: var(--text); font-size: 12.5px; line-height: 1.6; }
-.lead-know-warn .lead-link { margin: 0 2px; }
+.lead-know-warn .lead-link { margin: 0 2px; color: var(--accent); }
+.lead-know-part > .lead-rules { margin-bottom: 14px; }
+.lead-rules-sheet .lead-remember { max-width: none; margin: 0 0 10px; }
 .lead-know-title { margin: 6px 0; font-size: 13.5px; font-weight: 600; }
 .lead-know-head { display: flex; align-items: baseline; gap: 8px; width: 100%; margin: 0 0 6px; padding: 8px 10px; border: 0; border-radius: 8px; background: var(--surface-2); color: var(--text); text-align: left; font-size: 13.5px; }
 .lead-know-head:hover { background: var(--hover); }
