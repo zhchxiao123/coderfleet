@@ -118,7 +118,7 @@ A 定时 may carry a 先检查 (`check`, `src/schedule-check.ts`): a shell comma
 
 `src/lead.ts` 给领航提供 `save_task`、`suggest_task`、`list_tasks`、`read_task`、`start_saved_task` 和已有的 `start_work`。任务中补充的消息只可转达给关联的执行对话。独立分支、审批和复审仍走对话的原流程。自装 Skill 与已保存的打法继续可用。`src/skills.ts` 只用于迁移旧版安装的 Skill。测试见 `test/lead-board.test.mjs` 和 `test/skills.test.mjs`。
 
-任务的跟进规则在 `src/lead-progress.ts`。每个执行对话的分工、验收依据和交接状态保存在任务里，任务的预算（`budget`，默认 `TASK_BUDGET` = 12 轮）和已用轮数（`rounds`）也在：领航自己推进一次（回话、重试、合并、核对）用一轮，用完后这件任务的事件先等着，出一张 `budget` 卡片问用户要不要继续（`POST lead/board {action:'budget', id, budget}` 改预算，两端都在任务的「⋯」里）。在任务里说的「记住：…」记进「记忆」里这件任务的小节。整体验收只读，使用每个对话的最新回合 ID 校验结果时效。测试见 `test/lead-progress.test.mjs`。
+任务的跟进规则在 `src/lead-progress.ts`。每个执行对话的分工、验收依据和交接状态保存在任务里，任务的预算（`budget`，默认 `TASK_BUDGET` = 12 轮）和已用轮数（`rounds`）也在：领航自己推进一次（回话、重试、合并、核对）用一轮，用完后这件任务的事件先等着，出一张 `budget` 卡片问用户要不要继续（`POST lead/board {action:'budget', id, budget}` 改预算，两端都在任务的「过程」里就地改）。在任务里说的「记住：…」记进「记忆」里这件任务的小节。整体验收只读，使用每个对话的最新回合 ID 校验结果时效。测试见 `test/lead-progress.test.mjs`。
 
 构建后可用 `node scripts/lead-smoke.mjs --live [工作区目录]` 做显式的真实模型验证。默认读取本机 `~/.coderfleet` 选定的领航模型，会消耗模型额度。所有项目、工作对话和执行结果均为合成数据，测试使用临时状态目录，不会在实际项目中执行工作。请使用支持 Zstandard 的 Node.js 版本，例如 Node 24。
 
@@ -170,6 +170,6 @@ Conversations and turns are stored the Python way, in the workspace: `conversati
 
 ### 领航的整体验收和任务提醒
 
-`lead.ts` 在最后一个执行对话核对通过后检查任务是否满足自动验收条件。自动验收与用户发起的核对共用只读工具集，开始前和写回前检查每个对话的最新回合与跟进状态。手动关联的任务可在详情中主动核对。历史依据随最近 60 条进展保留。
+任务在哪一步只由一个函数按事实读出（`lead-progress.ts` 的 `phaseOf`：有卡片等你是「等你决定」，整体核对过了是「待验收」，其余是正在做、领航在核对或停着），每一步的状态同样按对话和卡片读出（`stepStates`）。任务自己的内容（摘要、下一步、决定与更新里的一行、步骤和谁做）由这件任务一直用的那条会话用 `update_task` 写（`LeadBoard.record`，长度有上限 `TASK_TEXT`）。执行对话都交回后，`lead.ts` 自己排一次整体核对（`queueChecks`，`joint` 事件），在那条会话里做（`verifyTask`，工具 `assess_task`、`update_task`、`read_playbook`）：过了进「待验收」，没证据的写进 `unconfirmed`；界面只有这一轮打开过截图才能记成看过（`uiChecked`），打法「界面改动」第一次启动时种进 `playbooks/`（`LeadFiles.seed`，标记在 `<state>/lead/seeded.json`，改了删了都不再写）。只读只写就能交付的事领航自己做：`open_task` 开一件没有对话的任务，成果写进 `home/deliverables/<任务>/`，`deliver_task` 交到「待验收」。任务的成果（`deliverables`）是这个目录里的文件加上执行对话用 CF_SEND 发的文件，两端用 `lead/files?path=…&preview|raw` 和 `turns/<id>/files` 打开。合并只看一个开关「做完直接合」（`autoMerge`，`POST lead/board {action:'autoMerge', id, on}`）；旧的逐个对话的 `mergeAllowed` 读进来时，只有它跟进的对话全都允许才算开。历史依据随最近 60 条进展保留。
 
 `GET conversations/changes` 的 `taskNotices` 随核对版本和结论更新，分页时覆盖所有项目的当前任务。两端用任务 ID、回合版本及结论去重。通知只展示任务标题和结论类别，不包含依据。后端测试见 `test/lead-progress.test.mjs` 和 `test/notifications.test.mjs`。

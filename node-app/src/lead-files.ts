@@ -10,7 +10,7 @@
 // written against and is refused when the file changed meanwhile, so one App never overwrites the other's edit or a line 领航 added.
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { entries, record, text } from './state.js';
 
 /** How long each text may be, in characters. Rules and memory go to the model whole, so these are also what a run may carry of them. */
@@ -63,6 +63,24 @@ export function addUnder(body: string, heading: string, line: string): string {
   while (into > at + 1 && !(lines[into - 1] ?? '').trim()) into -= 1;
   return stored([...lines.slice(0, into), line, ...(end < lines.length ? [''] : []), ...lines.slice(end)].join('\n'));
 }
+
+/** The playbook an interface change is checked by: what has to be shown and looked at. Code holds one fact of it (lead-progress.ts `uiChecked`). */
+export const UI_PLAYBOOK = '界面改动';
+/**
+ * The playbooks a workspace starts with (`LeadFiles.seed`): each written once, the user's from then on to edit or delete.
+ * 界面改动 carries what code used to judge by the wording of a goal: an interface change is accepted on screenshots of it running.
+ */
+export const SEEDED_PLAYBOOKS: readonly { readonly name: string; readonly text: string }[] = [{ name: UI_PLAYBOOK, text: `# ${UI_PLAYBOOK}
+
+什么时候用：这件事会改用户看得到的界面（桌面 App、手机 App、网页）。
+
+1. 派活时把要求写进交代里：改完要把界面真的跑起来，交回这一轮实际运行的截图；有设计稿或原型的，逐项说明和它的差异。
+2. 桌面和手机两端都要改的，两端各交各的截图和实际操作结果；哪一端没跑、没测到，要写明。
+3. 核对时打开这一轮交回的截图自己看，不凭文件名，也不凭「已验证」「通过」这类话；有设计稿或原型的，对着它一项项比。
+4. 看过截图、对得上，界面这一项才算通过。拿不到截图就照实写「未确认」，说清缺哪一端的，不算通过。
+
+程序只把一道关：这一轮确实打开过截图，才能把界面记成「看过」。其余照上面做，你可以按自己的习惯改。
+` }];
 
 /** A playbook's name: the first heading of its text, else its first line. */
 export const titleOf = (value: string): string => {
@@ -178,6 +196,27 @@ export class LeadFiles {
     if (base !== undefined && base !== found.version) throw new FilesError('这套打法刚被改过：没删。先看最新的');
     unlinkSync(join(this.playbookDirectory, slug + '.md'));
     this.writes += 1;
+  }
+
+  /**
+   * Writes each of `playbooks` once: one named here before (seeded.json beside the home, not in it: the user never sees it)
+   * is never written again, so what the user changed or deleted stays as they left it; one whose name is already taken is
+   * left alone too. Nothing before the texts are there (`written`): a home being set up is `initialize`'s.
+   */
+  public seed(playbooks: readonly { readonly name: string; readonly text: string }[]): void {
+    if (!this.written) return;
+    const marker = join(dirname(this.home), 'seeded.json');
+    let done: string[] = [];
+    try { const kept: unknown = JSON.parse(readFileSync(marker, 'utf8')); if (Array.isArray(kept)) done = kept.filter((item): item is string => typeof item === 'string'); }
+    catch (error) { if (record(error).code !== 'ENOENT') throw error; }
+    const fresh = playbooks.filter(item => !done.includes(item.name));
+    if (!fresh.length) return;
+    const all = this.playbooks();
+    for (const item of fresh) {
+      const slug = slugOf(item.name);
+      if (slug && all.length < KNOWLEDGE_LIMITS.playbooks && !all.some(found => found.slug === slug || found.title === item.name)) this.writeFile(join(this.playbookDirectory, slug + '.md'), stored(item.text));
+    }
+    this.writeFile(marker, JSON.stringify([...done, ...fresh.map(item => item.name)]) + '\n');
   }
 
   /**

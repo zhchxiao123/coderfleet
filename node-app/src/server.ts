@@ -2071,7 +2071,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }],
     // 领航: one thread between the user and every conversation it follows.
     ['POST', /^lead\/board$/, async request => leadCall(async () => {
-      const id = lead.boardAction(await body(request));
+      const input = await body(request);
+      // 停下这件任务 also stops the turns running there, which takes a moment; everything else is one write.
+      const id = text(input.action) === 'stop' ? await lead.stopTask(text(input.id)) : lead.boardAction(input);
       return { id, ...lead.view() };
     })],
     ['GET', /^lead$/, async () => lead.view()],
@@ -2099,7 +2101,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }],
     ['GET', /^lead\/uploads\/([a-f0-9]{16}(?:[-.%][^/]*)?)$/i, async (_request, [encoded], url) => readUpload(leadUploads(config.stateDirectory), encoded as string, url)],
     // What 领航 wrote in its own directory (its 工作间's /lead): a directory's entries, or a text file. Read only, and nothing outside it.
-    ['GET', /^lead\/files$/, async (_request, _params, url) => fileCall(() => homeFile(leadHome(config.stateDirectory), url.searchParams.get('path') ?? ''))],
+    // (`preview`, `raw`: a file as the Apps' file views take one, to show an image too or to save a copy: what a task's 成果 opens with.)
+    ['GET', /^lead\/files$/, async (_request, _params, url) => fileCall(() => homeFile(leadHome(config.stateDirectory), url.searchParams.get('path') ?? '',
+      url.searchParams.has('raw') ? 'raw' : url.searchParams.has('preview') ? 'preview' : undefined))],
     ['POST', /^lead\/asks\/([\w-]+)$/, async (request, [id]) => leadCall(async () => {
       const input = await body(request);
       await lead.answerAsk(identifier(id), { answer: text(input.answer), answers: Object.fromEntries(Object.entries(record(input.answers)).map(([question, value]) => [question, text(value)])), attachments: leadAttachments(input.attachments), follow: input.follow === true, rule: input.rule === true });
@@ -2187,7 +2191,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (!conversation) throw new HttpError(404, 'Conversation not found');
       const input = await body(request);
       if (typeof input.follow !== 'boolean') throw new HttpError(400, 'Invalid setting');
-      lead.setFollow(conversation.id, input.follow, input.allowMerge === true);
+      lead.setFollow(conversation.id, input.follow);
       return { follow: input.follow };
     }],
   ];

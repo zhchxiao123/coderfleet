@@ -29,7 +29,7 @@ import { chmodSync, closeSync, existsSync, mkdirSync, openSync, realpathSync, st
 import { join, posix, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { quote } from './docker.js';
-import { FileAccessError, listFiles, previewFile, resolveInside, type FileEntry } from './files.js';
+import { FileAccessError, listFiles, previewFile, rawFile, resolveInside, type FileEntry, type Preview } from './files.js';
 import { secretPath, serious } from './fixed-rules.js';
 import { secretFiles } from './schedule-check.js';
 
@@ -496,9 +496,14 @@ export function workspaceBackends(box: LeadWorkspace, signal?: AbortSignal) {
 export type HomeFile = { readonly path: string; readonly entries: FileEntry[] }
   | { readonly path: string; readonly name: string; readonly size: number; readonly content: string; readonly truncated: boolean };
 
-/** What `GET lead/files?path=` answers with. Throws a FileAccessError for what is not there, not inside, or not text. */
-export function homeFile(home: string, path: string): HomeFile {
+/**
+ * What `GET lead/files?path=` answers with. Throws a FileAccessError for what is not there, not inside, or not text.
+ * `mode`: a file as the Apps' file views take one: `preview` (text, an image, or only named when neither), `raw` (whole, to save a copy).
+ */
+export function homeFile(home: string, path: string, mode?: 'preview' | 'raw'): HomeFile | Preview | ReturnType<typeof rawFile> {
   const relative = path.replace(/^\/+/, '');
+  if (mode === 'raw') return rawFile(home, relative);
+  if (mode === 'preview') { const preview = previewFile(home, relative); if ('kind' in preview) return preview; throw new FileAccessError(415, '这个文件不能在这里看'); }
   // Nothing written yet: an empty home, not an error.
   if (!relative && !existsSync(home)) return { path: '', entries: [] };
   if (statSync(resolveInside(home, relative).target).isDirectory()) return { path: relative, entries: listFiles(home, relative) };

@@ -8,10 +8,10 @@ import '../state.dart';
 import 'file_view.dart';
 import 'theme.dart';
 
-typedef _Delivery = ({String path, String turn});
-
+// The groups of the list, in order: what is the user's (a card, or a result to accept), what stands still, what goes on.
 const _labels = {
-  'wait': '等你决定',
+  'wait': '等你',
+  'held': '停着',
   'run': '正在做',
   'suggested': '领航建议',
   'later': '稍后',
@@ -109,7 +109,7 @@ Future<void> connectLeadTask(
         openTask(current.id);
         return;
       }
-      showMessage(context, '已关联「${current.title}」 · ${current.summary}');
+      showMessage(context, '已关联「${current.title}」 · ${current.label}');
       return;
     }
     final key = await _choose(context, '选择任务', {
@@ -184,7 +184,6 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     }
   }
 
-  bool results = false;
   bool busy = false;
   LeadBoard get board => widget.feed.view!.board!;
   Map<String, String> get channels => {
@@ -483,66 +482,15 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     }
   }
 
-  Widget _assessment(TaskAssessment review) => Container(
-    margin: const EdgeInsets.symmetric(vertical: 8),
-    padding: const EdgeInsets.all(12),
-    decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.surfaceContainerHigh,
-      borderRadius: BorderRadius.circular(10),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          {'ready': '已核对', 'gap': '待补充'}[review.verdict] ?? '待确认',
-          style: Theme.of(context).textTheme.labelLarge,
-        ),
-        Text(review.summary),
-        if (review.evidence.isNotEmpty) SelectableText(review.evidence),
-        if (review.next.isNotEmpty) Text('建议 · ${review.next}'),
-      ],
-    ),
-  );
-
-  static const _groups = ['交互原型', '桌面截图', '手机截图', '其他文件'];
-  static const _icons = [Icons.code, Icons.desktop_windows_outlined, Icons.phone_iphone, Icons.description_outlined];
-
-  List<List<_Delivery>> _deliveries(Iterable<TaskWorker> workers) {
-    final groups = [for (final _ in _groups) <_Delivery>[]];
-    final seen = <(String, String)>{};
-    for (final w in workers) {
-      for (final path in w.files) {
-        final turn = w.fileTurns[path];
-        if (!seen.add((turn is String ? turn : w.id, path))) continue;
-        final lower = path.toLowerCase();
-        final image = RegExp(r'\.(png|jpe?g|webp|gif|avif)$').hasMatch(lower);
-        final group = RegExp(r'\.html?$').hasMatch(lower) ? 0
-            : image && RegExp('desktop|桌面').hasMatch(lower) ? 1
-            : image && RegExp('mobile|phone|android|ios[-_./]|手机|移动端').hasMatch(lower) ? 2 : 3;
-        groups[group].add((path: path, turn: turn is String ? turn : ''));
-      }
-    }
-    return groups;
-  }
-
-  String _manifest(List<List<_Delivery>> groups) {
-    const units = ['份', '张', '张', '个'];
-    final parts = [
-      for (final (i, files) in groups.indexed)
-        if (files.isNotEmpty) '${files.length} ${units[i]}${_groups[i]}',
-    ];
-    return '交付清单列有 ${parts.join('、')}。';
-  }
-
-  void _preview(_Delivery file) {
-    if (file.turn.isEmpty) {
-      showMessage(context, '缺少文件来源，无法预览。请从执行对话查看交付记录。');
-      return;
-    }
+  void _openDeliverable(TaskDeliverable file) {
     final client = widget.feed.client;
-    openFile(context, name: file.path.split('/').last,
-      load: () => client.sentFilePreview(file.turn, file.path),
-      read: () => client.sentFile(file.turn, file.path));
+    if (file.mine) {
+      openFile(context, name: file.name, load: () => client.leadFilePreview(file.path), read: () => client.leadFile(file.path));
+    } else if (file.turn.isNotEmpty) {
+      openFile(context, name: file.name, load: () => client.sentFilePreview(file.turn, file.path), read: () => client.sentFile(file.turn, file.path));
+    } else {
+      showMessage(context, '找不到这个文件是哪一轮发的，请到执行对话里看');
+    }
   }
 
   Widget _box(List<Widget> children) => Material(
@@ -558,7 +506,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
   );
 
   Widget _kind(IconData icon) {
-    final color = icon == Icons.phone_iphone ? context.palette.green : context.palette.accent;
+    final color = context.palette.accent;
     return Container(width: 34, height: 34,
       decoration: BoxDecoration(color: color.withValues(alpha: .09), borderRadius: BorderRadius.circular(10)),
       child: Icon(icon, size: 18, color: color));
@@ -566,34 +514,22 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
 
   Widget _hint(String label) => Text(label, style: TextStyle(fontSize: 12, color: context.palette.text2));
 
-  Widget _file(_Delivery file, [int? group]) => ListTile(
+  Widget _deliverable(TaskDeliverable file) => ListTile(
+    key: ValueKey('deliverable:${file.source}:${file.turn}:${file.path}'),
     contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-    leading: group == null ? null : _kind(_icons[group]),
     dense: true,
-    onTap: () => _preview(file),
-    title: Text(group == null ? file.path.split('/').last : _groups[group],
-      maxLines: 2, overflow: TextOverflow.ellipsis),
-    subtitle: group == null ? null : Text(file.path.split('/').last, maxLines: 1, overflow: TextOverflow.ellipsis),
-    trailing: _hint(file.turn.isEmpty ? '无法预览' : '预览'),
+    leading: _kind(RegExp(r'\.(png|jpe?g|webp|gif|avif)$', caseSensitive: false).hasMatch(file.name) ? Icons.image_outlined : Icons.description_outlined),
+    title: Text(file.name, maxLines: 2, overflow: TextOverflow.ellipsis),
+    subtitle: Text([file.mine ? '${file.by} 写的' : '${file.by} 发的', if (file.at != null) relativeTime(file.at!)].join(' · '),
+      maxLines: 1, overflow: TextOverflow.ellipsis),
+    trailing: const Icon(Icons.chevron_right, size: 18),
+    onTap: () => _openDeliverable(file),
   );
 
-  Widget _files(List<List<_Delivery>> groups) => _box([
-    for (final (i, files) in groups.indexed)
-      if (files.length == 1) _file(files.single, i)
-      else if (files.isNotEmpty) ExpansionTile(
-        key: ValueKey('files:$detail:$i'),
-        tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-        leading: _kind(_icons[i]),
-        title: Text(_groups[i], style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-        subtitle: _hint('${files.length} 个文件'),
-        children: [for (final file in files) _file(file)],
-      ),
-  ]);
-
-  Widget _worker(LeadTask t, TaskWorker w, String? decision) {
+  Widget _worker(LeadTask t, TaskWorker w) {
     final ask = widget.feed.view?.items.where((i) => i.waiting && i.conversationId == w.id).firstOrNull;
     final operations = [
-      if (!w.previous && t.active && ask != null && ask.id != decision)
+      if (!w.previous && t.active && ask != null)
         TextButton(onPressed: () => widget.decide(ask.id), child: const Text('处理决定')),
       if (w.linkedOnly && !w.previous && t.active && w.state != 'missing')
         _button('交给领航跟进', () => _act(t, 'delegate', {'conversation': w.id})),
@@ -606,7 +542,6 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
       if (w.check.isNotEmpty) Text('验收要求 · ${w.check}'),
       if (t.active && w.reviewSkipped.isNotEmpty) Text(w.reviewSkipped),
       if (w.previous && w.result.isNotEmpty) SelectableText(w.result),
-      if (w.previous && w.files.isNotEmpty) _files(_deliveries([w])),
       if (operations.isNotEmpty) Wrap(children: operations),
     ];
     return Column(key: ValueKey('worker:${w.id}'), children: [
@@ -628,34 +563,29 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     ]);
   }
 
+  /// 「⋯」: what the user does by hand, so a task never stays stuck on what goes by itself.
   Future<void> _options(LeadTask t) async {
-    final key = await _choose(context, '任务操作', {
+    final done = t.status == 'done', suggestion = t.status == 'suggested';
+    final key = await _choose(context, '手工操作', {
+      if (t.canFinish && !suggestion && !done) 'done': '直接算完成',
+      if (t.active && t.canVerify) 'verify': '再核对一次',
+      if (t.active && !t.paused) 'stop': '停下这件任务（正在跑的对话也停下）',
+      if (t.active) 'pause': t.paused ? '恢复自动推进' : '暂停自动推进（正在跑的对话照常做完）',
+      if ((t.active || suggestion) && t.running == 0 && !t.arranging) 'later': suggestion ? '先记下' : '放到稍后',
+      if (suggestion) 'ignore': '忽略',
+      if (done) 'reopen': '重新打开',
       'rename': '改名',
-      if (t.status == 'done') 'reopen': '重新打开',
-      if (t.budget > 0 && t.status != 'done') 'budget': '改预算',
-      if (t.active && t.canVerify && !t.arranging) 'verify': '核对整体结果',
-      if (t.status == 'suggested') ...{'later': '先记下','ignore':'忽略'},
-      if (t.status != 'suggested' && t.status != 'done' && !t.arranging &&
-          !t.workers.any((w) => !w.previous && (w.running || w.question.isNotEmpty || w.state == 'wait' || w.failure.isNotEmpty)))
-        'done': '确认完成',
       'move': '移动到频道',
-      if (t.active &&
-          !t.arranging &&
-          !t.workers.any((w) => !w.previous && w.running))
-        'later': '放到稍后',
     });
     if (!mounted || key == null) return;
-    if (key == 'budget') {
-      // The task's budget, in rounds; the backend checks the number and says what is wrong with it.
-      final rounds = await _prompt(context, '这件任务的预算', initial: '${t.budget}', label: '保存', number: true,
-          hint: '领航自己最多推进多少轮；用完了会先问你要不要继续。已用 ${t.rounds} 轮。');
-      if (mounted && rounds != null) await _act(t, 'budget', {'budget': int.tryParse(rounds.trim()) ?? rounds.trim()});
-    } else if (key == 'rename') {
+    if (key == 'rename') {
       final title = await _prompt(context, '修改任务名称', initial: t.title);
       if (mounted && title != null) await _act(t, 'rename', {'title': title});
     } else if (key == 'move') {
       final id = await _choose(context, '移动到频道 · 原执行项目不变', channels);
       if (mounted && id != null) await _act(t, 'move', {'channel': id});
+    } else if (key == 'pause') {
+      await _act(t, 'pause', {'paused': !t.paused});
     } else {
       await _act(t, key);
     }
@@ -689,6 +619,9 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     }
   }
 
+  static const _kinds = {'you': '你', 'lead': '领航', 'check': '核对'};
+
+  /// 决定与更新: each line with when, by whom, and the evidence a check went by folded under it.
   List<Widget> _history(LeadTask t) {
     if (_lastDetail?.id != t.id) {
       _records.clear();
@@ -703,20 +636,25 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     ];
     final live = keys.toSet();
     _records.removeWhere((key, _) => !live.contains(key));
+    final p = context.palette;
     return [
       for (final (i, note) in t.history.indexed)
         Padding(
           key: _records.putIfAbsent(keys[i], GlobalKey.new),
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (DateTime.tryParse(note.at) case final time?)
-              _hint(wallTime(time).toString().substring(0, 16)),
+            Row(children: [
+              if (DateTime.tryParse(note.at) case final time?) _hint(wallTime(time).toString().substring(5, 16)),
+              const SizedBox(width: 8),
+              Text(_kinds[note.kind] ?? '', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600,
+                color: note.kind == 'you' ? p.amber : note.kind == 'check' ? p.accent : p.text2)),
+            ]),
             note.evidence.isEmpty
               ? Text(note.text)
               : ExpansionTile(
                   tilePadding: EdgeInsets.zero,
                   title: Text(note.text),
-                  subtitle: Text(note.text == '领航建议' ? '看来源' : '查看当时的依据'),
+                  subtitle: Text(note.text == '领航建议' ? '看来源' : '依据'),
                   children: [SelectableText(note.evidence)],
                 ),
           ]),
@@ -731,171 +669,217 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     return worker == null || worker.name.isEmpty || worker.state == 'missing' ? t.title : worker.name;
   }
 
-  String? _historyId;
-  Widget _detail(LeadTask t) {
-    final current = t.workers.where((w) => !w.previous).toList();
-    final running = current.where((w) => w.running).firstOrNull;
-    final pending = current.where((w) => w.question.isNotEmpty || w.failure.isNotEmpty || w.state == 'wait' || w.state == 'missing').firstOrNull;
-    final decision = t.active ? widget.feed.view?.items.where((i) => i.waiting && current.any((w) => w.id == i.conversationId)).firstOrNull : null;
-    final target = pending ?? running ?? current.firstOrNull;
-    final groups = _deliveries(current);
-    final count = groups.expand((items) => items).length;
-    final proto = groups.first.length == 1 ? groups.first.single : null;
-    final done = t.status == 'done';
-    final output = count > 0 || current.any((w) => w.result.isNotEmpty || w.assessment != null) || t.assessment != null;
-    final title = _taskTitle(t);
-    final summary = done ? (count > 0 ? _manifest(groups) : '你已确认完成这项任务。')
-        : t.arranging ? '领航正在安排下一步。' : t.summary.isNotEmpty ? t.summary
-        : running != null ? '执行对话正在处理任务。'
-        : target != null && target.result.isNotEmpty ? target.result
-        : t.canVerify ? '执行对话已交回结果。'
-        : target != null ? '请查看执行对话的最新情况。' : '还没有执行记录。';
+  TextEditingController _draft(String key, [String initial = '']) => _drafts.putIfAbsent(key, () => TextEditingController(text: initial));
+
+  /// What was last said in the task from its page, and its answer: as it is written while the run on it goes on, then as the
+  /// task's conversation recorded it (the first of 领航's lines of 决定与更新 after the words).
+  Widget? _talk(LeadTask t) {
+    final view = widget.feed.view!;
+    final said = view.items.where((i) => i.type == 'user' && i.taskId == t.id).lastOrNull;
+    if (said == null) return null;
+    final answering = view.run != null && view.run == 'u:${said.into.isNotEmpty ? said.into : said.id}';
+    final at = said.at?.toUtc().toIso8601String() ?? '';
+    final answer = answering ? null : t.history.where((n) => n.kind == 'lead' && n.at.compareTo(at) >= 0 && n.text != said.text).lastOrNull;
+    final live = answering ? (view.draft.isNotEmpty ? view.draft : view.step.isNotEmpty ? view.step : '在想…') : answer?.text;
     final p = context.palette;
-    final color = done ? p.green : t.status == 'wait' ? p.amber : t.status == 'run' ? p.accent : p.text2;
-    void review() => setState(() => results = true);
-    Future<void> reply() async {
-      final words = await _prompt(context, '补充要求或追问进展', label: '发送');
-      if (words != null && mounted) await _act(t, 'reply', {'text': words});
-    }
-    final String next;
-    final String action;
-    final VoidCallback run;
-    if (done) {
-      next = '无需操作，随时可以回看交付物。';
-      action = proto != null ? '查看原型文件' : output ? '查看成果' : '重新打开';
-      run = proto != null ? () => _preview(proto) : output ? review : () => _run(() => _act(t,'reopen'));
-    } else if (t.arranging) {
-      next = '等待领航更新任务进展。';
-      action = '补充要求';
-      run = () => _run(reply);
-    } else if (t.status == 'later' && t.workers.isNotEmpty) {
-      next = '恢复跟进后继续推进。';
-      action = '恢复跟进';
-      run = () => _run(() => _act(t,'resume'));
-    } else if (t.workers.isEmpty) {
-      next = '选择项目后交给领航执行。';
-      action = '交给领航';
-      run = () => _run(() => _start(t));
-    } else if (decision != null) {
-      next = '处理当前问题，决定如何继续。';
-      action = '处理决定';
-      run = () => widget.decide(decision.id);
-    } else if (t.awaitingAcceptance && running == null && pending == null) {
-      next = '查看交付物和验收依据，再决定是否通过。';
-      action = '开始验收';
-      run = review;
-    } else if (t.canVerify && running == null) {
-      next = '请领航根据交付物核对整体结果。';
-      action = '核对整体结果';
-      run = () => _run(() => _act(t, 'verify'));
-    } else if (target != null && target.state != 'missing') {
-      next = pending == null ? '等待执行对话交回结果。' : '查看执行对话，处理当前问题。';
-      action = '查看执行对话';
-      run = () => widget.open(target.id);
-    } else {
-      next = '向领航补充要求，安排后续工作。';
-      action = '补充要求';
-      run = () => _run(reply);
-    }
-    final heading = Theme.of(context).textTheme.titleSmall;
-    return ListView(
-      key: ValueKey(t.id),
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-      children: [
-      Row(
-        children: [
-          IconButton(
-            tooltip: '返回列表',
-            onPressed: () => setState(() => detail = ''),
-            icon: const Icon(Icons.arrow_back),
-          ),
-          Expanded(
-            child: Text(
-              board.channel(t.channel)?.name ?? '未分类',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: context.palette.text2),
-            ),
-          ),
-          IconButton(
-            tooltip: t.pinned ? '取消置顶' : '置顶',
-            onPressed: busy ? null : () => _run(() => _act(t, 'pin')),
-            icon: Icon(
-              t.pinned ? Icons.push_pin : Icons.push_pin_outlined,
-              size: 19,
-            ),
-          ),
-          IconButton(
-            tooltip: '任务操作',
-            onPressed: busy ? null : () => _run(() => _options(t)),
-            icon: const Icon(Icons.more_horiz),
-          ),
-        ],
-      ),
-        const SizedBox(height: 12),
-        Row(children: [
-          Container(
-            decoration: BoxDecoration(color: color.withValues(alpha: .1), borderRadius: BorderRadius.circular(18)),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            child: Text(t.label, style: TextStyle(color: color, fontSize: 13, fontWeight: FontWeight.w600))),
-          if (t.updated != null) ...[const SizedBox(width: 10), _hint('${relativeTime(t.updated!)}更新')],
-        ]),
-        const SizedBox(height: 10),
-        Text(title, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 8),
-        Text(summary, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.text2)),
-        const SizedBox(height: 16),
-        _box([Padding(padding: const EdgeInsets.all(14), child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            _hint('下一步'),
-            const SizedBox(height: 3),
-            Text(next),
-            const SizedBox(height: 10),
-            FilledButton(onPressed: busy ? null : run, child: Text(action)),
-          ]))]),
-        if (t.active && t.budget > 0 && !t.arranging) Row(children: [
-          Expanded(child: _hint(t.paused ? '当前执行继续，自动回复、审批和后续推进已暂停' : t.budgetLine)),
-          _button(t.paused ? '恢复自动推进' : '暂停自动推进', () => _act(t, 'pause', {'paused': !t.paused})),
-        ]),
-        const SizedBox(height: 14),
-        Row(children: [
-          Expanded(child: Text('交付物', style: heading)),
-          if (output && action != '查看成果' && action != '开始验收')
-            TextButton(onPressed: review, child: const Text('查看成果')),
-        ]),
-        const SizedBox(height: 8),
-        if (count > 0)
-          _files(groups)
-        else
-          _hint(output ? '点「${action == '开始验收' ? action : '查看成果'}」查看文字结果和依据。' : '暂无交付文件。'),
-        if (t.workers.isNotEmpty) ...[
-          const SizedBox(height: 20),
-          Text('执行对话', style: heading),
+    return Padding(
+      key: const ValueKey('taskTalk'),
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Align(alignment: Alignment.centerRight, child: Container(
+          constraints: const BoxConstraints(maxWidth: 300),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(14)),
+          child: Text(said.text))),
+        if (live != null) ...[
           const SizedBox(height: 8),
-          _box([for (final w in [...current, ...t.workers.where((w)=>w.previous)]) _worker(t,w,decision?.id)]),
+          _hint(answering ? '这件任务的会话 · 正在回' : '这件任务的会话'),
+          Text(live),
         ],
-        const SizedBox(height: 16),
-        const Divider(),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.history, size: 20),
-          title: Text('历史记录', style: heading),
-          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-            _hint('${t.history.length} 条'),
-            Icon(_historyId == t.id ? Icons.expand_more : Icons.chevron_right),
-          ]),
-          onTap: () => setState(() => _historyId = _historyId == t.id ? null : t.id),
-        ),
-        if (_historyId == t.id) ...[
-          if (t.goal.isNotEmpty && t.goal != title) Text('任务目标 · ${t.goal}'),
-          ..._history(t),
-        ],
-        if (t.active) Wrap(children: [
-          if (!t.arranging && action != '补充要求') _button('补充要求', reply),
-        ]),
-      ],
+      ]),
     );
   }
+
+  /// One task. By default only what it comes to: 摘要 (with what is 未确认), 下一步 (whose move it is) and 成果. 过程 is
+  /// folded into one line: its steps, 决定与更新, its conversations, its budget and 做完直接合. 「⋯」 holds what the user does by
+  /// hand; at the bottom the user talks to the task's own conversation.
+  Widget _detail(LeadTask t) {
+    final current = t.workers.where((w) => !w.previous).toList();
+    final done = t.status == 'done', later = t.status == 'later', suggestion = t.status == 'suggested';
+    final ask = t.active ? widget.feed.view?.items.where((i) => i.waiting && (i.taskId == t.id || t.conversations.contains(i.conversationId))).firstOrNull : null;
+    final p = context.palette;
+    final waits = t.status == 'wait';
+    final color = done ? p.green : waits ? p.amber : t.status == 'run' ? p.accent : p.text2;
+    final finished = t.steps.where((s) => s.state == 'done').length;
+    final meta = [
+      if (t.steps.isNotEmpty) '第 ${(finished + 1).clamp(1, t.steps.length)} / ${t.steps.length} 步',
+      if (t.active || done) '推进了 ${t.rounds} 轮',
+      if (t.cost.isNotEmpty) '花费 ${t.cost}',
+      current.isNotEmpty ? '${current.length} 个对话' : t.active || done ? '领航自己做的' : '',
+    ].where((s) => s.isNotEmpty).join(' · ');
+    final List<Widget> actions = suggestion ? [_button('忽略', () => _act(t, 'ignore')), _button('交给领航', () => _start(t), primary: true)]
+      : done ? [_button('重新打开', () => _act(t, 'reopen'))]
+      : later ? [t.workers.isNotEmpty || t.summary.isNotEmpty ? _button('恢复跟进', () => _act(t, 'resume'), primary: true) : _button('交给领航', () => _start(t), primary: true)]
+      : t.phase == 'ask' ? [if (ask != null) FilledButton(onPressed: () => widget.decide(ask.id), child: const Text('处理决定'))
+          else if (current.where((w) => w.question.isNotEmpty || w.state == 'wait').firstOrNull case final w?) FilledButton(onPressed: () => widget.open(w.id), child: const Text('查看执行对话'))]
+      : t.phase == 'accept' ? [if (t.canFinish) _button('确认完成', () => _act(t, 'done'), primary: true)]
+      : t.phase == 'held' && t.paused ? [_button('恢复自动推进', () => _act(t, 'pause', {'paused': false}), primary: true)]
+      : t.phase == 'held' && t.canVerify ? [_button('再核对一次', () => _act(t, 'verify'))]
+      : const [];
+    final heading = Theme.of(context).textTheme.titleSmall;
+    final budgetKey = 'budget:${t.id}';
+    final editing = _drafts.containsKey(budgetKey);
+    final reply = _draft('reply:${t.id}');
+    final open = _process.contains(t.id);
+    final unconfirmed = t.assessment?.unconfirmed ?? '';
+    final talk = t.active ? _talk(t) : null;
+    return Column(key: ValueKey(t.id), children: [
+      Expanded(child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+        children: [
+          Row(children: [
+            IconButton(tooltip: '返回列表', onPressed: () => setState(() => detail = ''), icon: const Icon(Icons.arrow_back)),
+            Expanded(child: Text(board.channel(t.channel)?.name ?? '未分类', maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: context.palette.text2))),
+            IconButton(tooltip: t.pinned ? '取消置顶' : '置顶', onPressed: busy ? null : () => _run(() => _act(t, 'pin')),
+              icon: Icon(t.pinned ? Icons.push_pin : Icons.push_pin_outlined, size: 19)),
+            IconButton(tooltip: '手工操作', onPressed: busy ? null : () => _run(() => _options(t)), icon: const Icon(Icons.more_horiz)),
+          ]),
+          const SizedBox(height: 12),
+          Row(children: [
+            Container(
+              decoration: BoxDecoration(color: color.withValues(alpha: .1), borderRadius: BorderRadius.circular(18)),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              child: Text(t.label, style: TextStyle(color: color, fontSize: 13, fontWeight: FontWeight.w600))),
+            if (t.active && t.paused) ...[const SizedBox(width: 10), Text('自动推进已暂停', style: TextStyle(fontSize: 12, color: p.amber, fontWeight: FontWeight.w600))],
+            if (t.updated != null) ...[const SizedBox(width: 10), _hint('${relativeTime(t.updated!)}更新')],
+          ]),
+          const SizedBox(height: 10),
+          Text(_taskTitle(t), style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+          if (t.goal.isNotEmpty && t.goal != t.title) Padding(padding: const EdgeInsets.only(top: 4),
+            child: _hint('${suggestion ? '领航提议的' : '你交代的'}：${t.goal}')),
+          if (t.summary.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: SelectableText(t.summary, style: const TextStyle(fontSize: 15, height: 1.55))),
+          if (unconfirmed.isNotEmpty) Container(
+            margin: const EdgeInsets.only(top: 10),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(12)),
+            child: Text.rich(TextSpan(children: [
+              TextSpan(text: '未确认　', style: TextStyle(color: p.amber, fontWeight: FontWeight.w600)),
+              TextSpan(text: unconfirmed),
+            ]))),
+          const SizedBox(height: 14),
+          Container(
+            key: const ValueKey('taskNext'),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(color: waits ? p.amber.withValues(alpha: .1) : p.surface, borderRadius: BorderRadius.circular(14)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('下一步', style: TextStyle(fontSize: 12, color: waits ? p.amber : p.text2, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 3),
+              Text(t.guide),
+              if (t.phase == 'ask' && t.line.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(t.line, style: const TextStyle(fontWeight: FontWeight.w600))),
+              if (t.next.isNotEmpty && (t.active || later)) Padding(padding: const EdgeInsets.only(top: 4), child: _hint('接下来：${t.next}')),
+              if (actions.isNotEmpty) ...[const SizedBox(height: 10), Wrap(alignment: WrapAlignment.end, spacing: 8, children: actions)],
+            ])),
+          const SizedBox(height: 18),
+          Text('成果', style: heading),
+          const SizedBox(height: 8),
+          if (t.deliverables.isNotEmpty) _box([for (final file in t.deliverables) _deliverable(file)])
+          else _hint(done ? '这件任务没有留下文件。' : '还没有成果文件。做完会放在这里。'),
+          if (!suggestion) ...[
+            const SizedBox(height: 18),
+            Material(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(14),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                key: const ValueKey('taskProcess'),
+                onTap: () => setState(() => open ? _process.remove(t.id) : _process.add(t.id)),
+                child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13), child: Row(children: [
+                  const Text('过程', style: TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(meta.isEmpty ? '还没有开工' : meta, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: p.text2))),
+                  Icon(open ? Icons.expand_more : Icons.chevron_right, size: 18, color: p.text3),
+                ])),
+              ),
+            ),
+            if (open) ...[
+              if (t.steps.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Text('步骤', style: heading),
+                const SizedBox(height: 8),
+                _box([for (final s in t.steps) ListTile(
+                  dense: true,
+                  leading: Icon(switch (s.state) { 'done' => Icons.check_circle, 'fail' => Icons.cancel_outlined, 'doing' => Icons.timelapse, 'you' => Icons.error_outline, _ => Icons.radio_button_unchecked },
+                    size: 20, color: switch (s.state) { 'done' => p.text, 'fail' || 'you' => p.amber, 'doing' => p.accent, _ => p.text3 }),
+                  title: Text(s.text, style: TextStyle(fontWeight: s.state == 'todo' ? FontWeight.normal : FontWeight.w600)),
+                  subtitle: Text([s.who, if (s.state != 'done') s.label, if (s.note.isNotEmpty) s.note].join(' · ')),
+                )]),
+              ],
+              const SizedBox(height: 16),
+              Text('决定与更新', style: heading),
+              if (t.history.isEmpty) _hint('还没有记录。') else ..._history(t),
+              if (t.workers.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Text('执行对话', style: heading),
+                const SizedBox(height: 8),
+                _box([for (final w in [...current, ...t.workers.where((w) => w.previous)]) _worker(t, w)]),
+              ],
+              if (t.active || later) ...[
+                const SizedBox(height: 16),
+                Text('设置', style: heading),
+                Row(children: [
+                  if (!editing) ...[
+                    Expanded(child: Text('预算 ${t.rounds} / ${t.budget} 轮${t.spent ? '，用完了' : ''}')),
+                    if (t.active) TextButton(onPressed: () => setState(() => _draft(budgetKey, '${t.budget}')), child: const Text('改预算')),
+                  ] else ...[
+                    Flexible(child: Text('已用 ${t.rounds} 轮，预算 ')),
+                    SizedBox(width: 64, child: TextField(key: const ValueKey('taskBudget'), controller: _drafts[budgetKey], keyboardType: TextInputType.number)),
+                    const Text(' 轮'),
+                    const Spacer(),
+                    TextButton(onPressed: () => setState(() => _drafts.remove(budgetKey)?.dispose()), child: const Text('取消')),
+                    _button('保存', () async {
+                      final value = _drafts[budgetKey]?.text.trim() ?? '';
+                      await _act(t, 'budget', {'budget': int.tryParse(value) ?? value});
+                      if (mounted) setState(() => _drafts.remove(budgetKey)?.dispose());
+                    }, primary: true),
+                  ],
+                ]),
+                SwitchListTile(
+                  key: const ValueKey('taskAutoMerge'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('做完直接合'),
+                  subtitle: const Text('独立复审和领航的整体核对都通过才合；关着时，合并前都先问你'),
+                  value: t.autoMerge,
+                  onChanged: busy ? null : (on) => _run(() => _act(t, 'autoMerge', {'on': on})),
+                ),
+              ],
+            ],
+          ],
+          ?talk,
+        ],
+      )),
+      if (t.active) SafeArea(top: false, child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Expanded(child: TextField(
+            key: const ValueKey('taskReply'),
+            controller: reply,
+            minLines: 1, maxLines: 5,
+            decoration: const InputDecoration(hintText: '补要求、问进展，直接说'),
+          )),
+          IconButton(tooltip: '发给这件任务', icon: const Icon(Icons.send),
+            onPressed: busy ? null : () => _run(() async {
+              final words = reply.text.trim();
+              if (words.isEmpty) return;
+              await _act(t, 'reply', {'text': words});
+              if (mounted) reply.clear();
+            })),
+        ]),
+      )),
+    ]);
+  }
+  /// The tasks whose 过程 is open, kept while the page lives.
+  final _process = <String>{};
   final _drafts = <String, TextEditingController>{};
   final _folded = <String>{};
   final _search = TextEditingController();
@@ -916,7 +900,6 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
   void didUpdateWidget(LeadBoardPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.channel != widget.channel || oldWidget.tab != widget.tab) {
-      results = false;
       bucket = '当前';
       detail = '';
       _folded.clear();
@@ -1056,6 +1039,8 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
                     ? Icons.check_circle_outline
                     : t.status == 'run'
                     ? Icons.timelapse
+                    : t.status == 'held'
+                    ? Icons.pause_circle_outline
                     : Icons.circle,
                 size: t.status == 'wait' ? 9 : 14,
                 color: color,
@@ -1076,11 +1061,11 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
                       fontSize: 15,
                     ),
                   ),
-                  if (t.status != 'done' && t.summary.isNotEmpty)
+                  if (t.status != 'done' && (t.label.isNotEmpty || t.line.isNotEmpty))
                     Padding(
                       padding: const EdgeInsets.only(top: 3),
                       child: Text(
-                        t.summary,
+                        [t.label, t.line].where((s) => s.isNotEmpty).join(' · '),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: p.text2, fontSize: 13),
@@ -1089,7 +1074,6 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
                   const SizedBox(height: 4),
                   Text(
                     [
-                      if (t.awaitingAcceptance) '待验收',
                       channel == null ? '未分类' : '# ${channel.name}',
                       if (t.updated != null) relativeTime(t.updated!),
                     ].join('  ·  '),
@@ -1165,33 +1149,6 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     );
   }
 
-  Widget _results(LeadTask t) => ListView(
-    key:ValueKey('results:${t.id}'),
-    padding:const EdgeInsets.all(16),
-    children:[
-      Align(alignment:Alignment.centerLeft,child:TextButton.icon(
-        onPressed:()=>setState(()=>results=false),icon:const Icon(Icons.arrow_back),label:const Text('返回任务'))),
-      Text(_taskTitle(t),style:Theme.of(context).textTheme.titleLarge),
-      Text(t.awaitingAcceptance?'执行对话已交回，等你验收后确认完成。':t.label),
-      if(t.status != 'done' && t.assessment != null) _assessment(t.assessment!),
-      if(t.awaitingAcceptance && !t.arranging)
-        _button('确认完成', () async {
-          await _act(t,'done');
-          if(mounted) setState(()=>results=false);
-        }, primary:true),
-      for(final w in t.workers)...[
-        const Divider(height:26),
-        Text('${w.name} · ${w.label}',style:Theme.of(context).textTheme.titleSmall),
-        if(t.status != 'done' && !w.previous && w.assessment != null) _assessment(w.assessment!),
-        if(w.files.isNotEmpty) _files(_deliveries([w])),
-        if(w.result.isNotEmpty) ...[
-          if (t.status == 'done' || w.previous) _hint('执行对话交回时的记录'),
-          SelectableText(w.result),
-        ],
-      ],
-    ],
-  );
-
   bool _inBucket(LeadTask t,String name) => name=='待验收'?t.awaitingAcceptance:t.group==name;
 
   Widget _list(List<LeadTask> tasks) {
@@ -1205,6 +1162,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
               [
                 t.title,
                 t.summary,
+                t.line,
                 t.goal,
                 ...t.workers.map((w) => w.name),
               ].any((v) => v.toLowerCase().contains(q))),
@@ -1348,7 +1306,6 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
         .where((t) => widget.channel.isEmpty || t.channel == widget.channel)
         .toList();
     final current = tasks.where((t) => t.id == detail).firstOrNull;
-    if (current?.id != _historyId) _historyId = null;
     if(widget.tab=='频道') return _channels(c,tasks);
     return Column(
       children: [
@@ -1367,7 +1324,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
               ? widget.chat()
               : SafeArea(
                   top: false,
-                  child: current == null ? _list(tasks) : results ? _results(current) : _detail(current),
+                  child: current == null ? _list(tasks) : _detail(current),
                 ),
         ),
       ],

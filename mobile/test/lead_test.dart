@@ -374,7 +374,8 @@ void main() {
         'brief':['a'], 'accounts':{'app':['user']},
         'channels': [{'id': 'project:app', 'name': 'app', 'automatic': true, 'projects':['app']}],
         'tasks': [
-          {'id': 'a', 'channel': 'project:app', 'status':'wait', 'title':'检查登录', 'goal':'检查登录', 'budget':12, 'canVerify':true, 'workers':[
+          {'id': 'a', 'channel': 'project:app', 'status':'held', 'phase':'held', 'title':'检查登录', 'goal':'检查登录', 'budget':12, 'canVerify':true,
+           'summary':'已生成报告', 'deliverables':[{'name':'report.md','path':'report.md','source':'conversation','by':'检查授权','turn':'t9','project':'app'}], 'workers':[
             {'id':'c1', 'name':'检查授权', 'project':'app', 'state':'review', 'result':'已生成报告', 'files':['report.md'], 'canHandoff':true,
              'part':{'steps':['复现问题','回归验证'],'check':'登录用例通过'},
              'assessment':{'verdict':'ready','summary':'检查完成','evidence':'2/2 用例通过'}}
@@ -400,29 +401,30 @@ void main() {
     await settle(tester);
     await tester.tap(find.text('检查登录').first);
     await settle(tester);
-    expect(find.text('核对整体结果'), findsOneWidget);
-    expect(find.text('暂停自动推进'), findsOneWidget);
+    // The default page: what it comes to, what is next, what it made; by hand is in 「⋯」.
+    expect(find.text('再核对一次'), findsOneWidget);
+    expect(find.text('已生成报告'), findsOneWidget);
+    expect(find.text('report.md'), findsOneWidget);
+    expect(find.text('分工与操作'), findsNothing);
+    await tester.tap(find.byTooltip('手工操作'));
+    await settle(tester);
+    expect(find.text('暂停自动推进（正在跑的对话照常做完）'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('taskProcess')));
+    await settle(tester);
+    await tester.ensureVisible(find.text('分工与操作'));
+    await settle(tester);
     await tester.tap(find.text('分工与操作'));
+    await settle(tester);
+    await tester.ensureVisible(find.text('交接到新对话'));
     await settle(tester);
     expect(find.text('交接到新对话'), findsOneWidget);
     expect(find.text('1. 复现问题'), findsOneWidget);
-    expect(find.text('已核对'), findsNothing);
     expect(find.text('任务记忆'), findsNothing);
     await tester.tap(find.byTooltip('返回列表'));
     await settle(tester);
     expect(find.text('其他频道任务'), findsNothing);
-    await tester.tap(find.text('检查登录'));
-    await settle(tester);
-    expect(find.text('已生成报告'), findsOneWidget);
-    expect(find.text('report.md'), findsOneWidget);
-    expect(find.text('无法预览'), findsOneWidget);
-    await tester.tap(find.text('查看成果'));
-    await settle(tester);
-    expect(find.text('检查登录'), findsOneWidget);
-    expect(find.text('report.md'), findsOneWidget);
-    expect(find.text('已生成报告'), findsOneWidget);
-    expect(find.text('已核对'), findsOneWidget);
-    expect(find.text('交接到新对话'), findsNothing);
     await teardown(tester);
   });
 

@@ -635,8 +635,29 @@ class LeadNotice {
 
 class TaskAssessment {
   TaskAssessment.fromJson(Map<String,dynamic> data)
-      : verdict = _text(data['verdict']), summary = _text(data['summary']), evidence = _text(data['evidence']), next = _text(data['next']);
-  final String verdict, summary, evidence, next;
+      : verdict = _text(data['verdict']), summary = _text(data['summary']), evidence = _text(data['evidence']), next = _text(data['next']),
+        unconfirmed = _text(data['unconfirmed']);
+  /// [unconfirmed]: what the check found no evidence for, said plainly (未确认).
+  final String verdict, summary, evidence, next, unconfirmed;
+}
+
+/// A step of a task as its kept conversation wrote it, with the state the backend read for it from what is the case
+/// (todo 还没到, doing 在做, you 等你, fail 没过, check 待核对, done 做完; [label] says it). [who]: 领航, 你, or the conversation's name.
+class TaskStep {
+  TaskStep.fromJson(Map<String, dynamic> data)
+      : text = _text(data['text']), who = _text(data['who']), state = _text(data['state']), label = _text(data['label']), note = _text(data['note']);
+  final String text, who, state, label, note;
+}
+
+/// One file of a task's 成果: one 领航 wrote in its own directory ([source] 'lead', [path] read with GET lead/files), or one a
+/// conversation sent ([source] 'conversation', read by its [turn]).
+class TaskDeliverable {
+  TaskDeliverable.fromJson(Map<String, dynamic> data)
+      : name = _text(data['name']), path = _text(data['path']), source = _text(data['source']), by = _text(data['by']),
+        turn = _text(data['turn']), project = _text(data['project']), at = DateTime.tryParse(_text(data['at']))?.toLocal();
+  final String name, path, source, by, turn, project;
+  final DateTime? at;
+  bool get mine => source == 'lead';
 }
 
 class TaskWorker {
@@ -665,20 +686,35 @@ class LeadTask {
   LeadTask.fromJson(Map<String, dynamic> data)
       : id = _text(data['id']), title = _text(data['title']), channel = _text(data['channel']), goal = _text(data['goal']),
         updated = DateTime.tryParse(_text(data['updated']))?.toLocal(),
-        status = _text(data['status']), project = _text(data['project']), summary = _text(data['summary']),
+        status = _text(data['status']), phase = _text(data['phase']), stands = _text(data['label']), guide = _text(data['guide']),
+        project = _text(data['project']), summary = _text(data['summary']), next = _text(data['next']), line = _text(data['line']),
         workers = _maps(data['workers']).map(TaskWorker.fromJson).toList(),
-        history = _maps(data['history']).map((e) => (at: _text(e['at']), text: _text(e['text']), evidence: _text(e['evidence']))).toList(),
+        steps = _maps(data['steps']).map(TaskStep.fromJson).toList(),
+        deliverables = _maps(data['deliverables']).map(TaskDeliverable.fromJson).toList(),
+        history = _maps(data['history']).map((e) => (at: _text(e['at']), text: _text(e['text']), evidence: _text(e['evidence']), kind: _text(e['kind']))).toList(),
         paused = data['paused'] == true, ready = data['ready'] == true,
-        canVerify = data['canVerify'] == true,
+        canVerify = data['canVerify'] == true, canFinish = data['canFinish'] == true, autoMerge = data['autoMerge'] == true,
+        running = data['running'] is int ? data['running'] as int : 0,
+        conversations = _strings(data['conversations']),
         assessment = data['assessment'] is Map ? TaskAssessment.fromJson(_map(data['assessment'])) : null,
         budget = data['budget'] is int ? data['budget'] as int : 0, rounds = data['rounds'] is int ? data['rounds'] as int : 0,
         spent = data['spent'] == true, cost = _text(data['cost']),
         pinned = data['pinned'] == true, arranging = data['arranging'] == true;
-  final String id, title, channel, goal, status, project, summary;
+  /// [status]: the list's group (wait 等你, held 停着, run 正在做, suggested, later, done); [phase]: where an active task stands
+  /// (ask, accept 待验收, work, check 领航在核对, held), [stands] in words, and [guide] whose move it is, in a sentence.
+  /// [summary], [next] and [steps] are what the task's conversation wrote; [line] is the task in one line for the list.
+  final String id, title, channel, goal, status, phase, stands, guide, project, summary, next, line;
   final DateTime? updated;
   final List<TaskWorker> workers;
-  final List<({String at, String text, String evidence})> history;
-  final bool pinned, arranging, paused, ready, canVerify;
+  final List<TaskStep> steps;
+  /// The task's 成果: 领航's own files and those its conversations sent, in one list.
+  final List<TaskDeliverable> deliverables;
+  /// 决定与更新, newest first; [kind]: you (the user said or did it), lead (领航), check (a check's result).
+  final List<({String at, String text, String evidence, String kind})> history;
+  /// [canVerify]: 再核对一次 can be asked for; [canFinish]: 直接算完成 would go through; [autoMerge]: 做完直接合.
+  final bool pinned, arranging, paused, ready, canVerify, canFinish, autoMerge;
+  final int running;
+  final List<String> conversations;
   final TaskAssessment? assessment;
   /// Its budget: how many rounds 领航 may advance it by itself ([budget], 0 from a backend too old to have one) and has
   /// ([rounds]); [spent]: none left, it waits for the user to say whether it goes on. [cost]: what its runs of 领航's model
@@ -686,13 +722,11 @@ class LeadTask {
   final int budget, rounds;
   final bool spent;
   final String cost;
-  /// The budget in a line, as the desktop's task page says it.
-  String get budgetLine => '已自动推进 $rounds / $budget 轮${spent ? '，用完了，等你说要不要继续' : ''}${cost.isEmpty ? '' : ' · 花了 $cost'}';
-  bool get awaitingAcceptance => status == 'wait' && ready;
-  String get label => awaitingAcceptance ? '待验收' : const {
-    'wait':'等你决定','run':'正在做','suggested':'领航建议','later':'稍后','done':'已完成',
+  bool get awaitingAcceptance => phase == 'accept';
+  String get label => stands.isNotEmpty ? stands : const {
+    'wait':'等你','held':'停着','run':'正在做','suggested':'领航建议','later':'稍后','done':'已完成',
   }[status] ?? '';
-  bool get active => status == 'run' || status == 'wait';
+  bool get active => status == 'run' || status == 'wait' || status == 'held';
   String get group => status == 'done' ? '历史' : status == 'later' ? '稍后' : '当前';
 }
 

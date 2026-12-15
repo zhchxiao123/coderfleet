@@ -248,19 +248,21 @@ test('each run of 领航 is put on the day\'s account and on its task\'s; both A
     await r.settle(lead);
     const file = spendFile(r);
     const day = file.days[today()];
-    assert.equal(day.runs, 2);
-    assert.equal(day.requests, r.llm.requests.length);
-    near(day.usd, perRequest * r.llm.requests.length);
+    // (The words, what stopped in the conversation, and the task's overall check that came by itself after it.)
+    assert.equal(day.runs, 3);
+    const requests = r.llm.requests.length + r.checks.length;
+    assert.equal(day.requests, requests);
+    near(day.usd, perRequest * requests);
     assert.equal(day.unpriced, 0);
-    // The run on what stopped in the task's conversation is the task's; the user's words to 领航 itself are nobody's.
+    // The runs on what stopped in the task's conversation and on the task are the task's; the user's words to 领航 itself are nobody's.
     assert.deepEqual(Object.keys(file.tasks), [task]);
-    assert.equal(file.tasks[task].runs, 1);
+    assert.equal(file.tasks[task].runs, 2);
     const view = lead.view();
-    assert.equal(view.spend.said, '今天花了 ' + usdText(day.usd) + '（2 次）');
-    assert.deepEqual([view.spend.runs, view.spend.capped, view.spend.priced, view.spend.note], [2, false, true, '']);
+    assert.equal(view.spend.said, '今天花了 ' + usdText(day.usd) + '（3 次）');
+    assert.deepEqual([view.spend.runs, view.spend.capped, view.spend.priced, view.spend.note], [3, false, true, '']);
     assert.equal(view.board.tasks.find(item => item.id === task).cost, usdText(file.tasks[task].usd));
     // After a restart the day goes on from the file.
-    assert.equal(r.lead().view().spend.runs, 2);
+    assert.equal(r.lead().view().spend.runs, 3);
   } finally { await r.close(); }
 });
 
@@ -396,10 +398,11 @@ test('two runs that end at the same moment both leave their record', { timeout: 
     for (const release of waiting.splice(0)) release();
     await idle(lead);
     const file = spendFile(r);
-    assert.equal(file.days[today()].runs, 2);
-    assert.deepEqual(Object.values(file.tasks).map(task => task.runs), [1, 1]);
+    // (Each task's overall check came by itself after its run: one more run each, one request.)
+    assert.equal(file.days[today()].runs, 4);
+    assert.deepEqual(Object.values(file.tasks).map(task => task.runs), [2, 2]);
     assert.deepEqual(Object.keys(file.tasks).sort(), [lead.taskLinks().get(one.id).taskId, lead.taskLinks().get(two.id).taskId].sort());
-    near(file.days[today()].usd, perRequest * 2);
+    near(file.days[today()].usd, perRequest * 4);
   } finally { for (const release of waiting) release(); await r.close(); }
 });
 

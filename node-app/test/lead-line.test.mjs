@@ -7,16 +7,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ACCEPT, ALLOW, BUDGET_MORE, CONFIRM, CREATE, MINE } from '../dist/lead.js';
-import { later, rig, sleep } from './lead-world.mjs';
+import { CHECKING, later, rig, sleep } from './lead-world.mjs';
 
 const past = new Date(Date.now() - 3_600_000).toISOString();
 /** Switched on an hour ago, no brief, no patrol: only what a test makes happen is an event. */
 const on = { enabled: true, since: past, handled: [], manual: [], dismissed: {}, pending: [], patrol: false };
 const asks = lead => lead.view().items.filter(item => item.type === 'ask');
-/** The model's runs: each request that is not the model being shown what its calls came to. */
-const runs = r => r.llm.requests.filter(entry => !entry.results);
-/** A task made of the conversation and handed to 领航 (交给领航); `merge`: with 做完直接合's per-conversation grant. */
-const handed = (lead, c, merge = false) => { lead.setFollow(c.id, true, merge); return lead.view().board.tasks.find(task => task.conversations.includes(c.id)).id; };
+/** The model's runs on what a task's conversations stop on: each request that is not the model being shown what its calls came
+ * to, nor the overall check that comes by itself once a task's conversations have all handed back. */
+const runs = r => r.llm.requests.filter(entry => !entry.results && !entry.prompt.includes(CHECKING));
+/** A task made of the conversation and handed to 领航 (交给领航), 做完直接合 off. */
+const handed = (lead, c) => { lead.setFollow(c.id, true); return lead.view().board.tasks.find(task => task.conversations.includes(c.id)).id; };
 /** A finished turn in the conversation, as its newest. */
 const ended = (r, c, answer, extra = {}) => r.w.turn(c, { status: 'done', answer, finishedAt: later(), ...extra });
 const nothingSent = r => assert.deepEqual(r.w.counts, { answer: 0, send: 0, stop: 0, accept: 0, start: 0 });
