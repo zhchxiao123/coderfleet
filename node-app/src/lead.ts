@@ -3239,7 +3239,9 @@ export class Lead {
           : item.type === 'ask' ? '你问用户【' + item.conversation + '】（卡片 ' + item.id + (!this.open.has(item.id) ? '' : archived.has(item.conversationId) ? '，还没回，但那个对话已归档：不要回它' : '，还没回') + '）：' + clip(item.asked, 300)
             : item.type === 'seen' ? '你看过【' + item.conversation + '】这一轮的回答：没有留事情给用户'
             : item.type === 'tool' ? '你调用了外部工具「' + item.serverName + '」的 ' + item.tool + '（' + (item.by === 'approved' ? '用户批准的' : '可查') + '）' + (item.ok ? '' : '，没成：' + (item.error ?? ''))
-            : item.type === 'remember' ? '你提议' + (item.playbook ? '存成打法' : item.target === 'rules' ? '记成规矩' : '记住') + '（' + (((done) => done?.done === 'saved' ? '用户记下了' : done ? '用户没要' : '用户还没定')(this.remembered.get(item.id))) + '）：' + clip(item.text, 200)
+            : item.type === 'remember' ? '你提议' + (item.playbook ? '存成打法' : item.target === 'playbook' ? '改打法' : item.target === 'rules' ? '记成规矩' : '记住') + '（' + (((done) => done?.done === 'saved' ? '用户记下了' : done ? '用户没要' : '用户还没定')(this.remembered.get(item.id))) + '）：'
+              // (A playbook's change by its name and what it changes: its text is read with read_playbook.)
+              + (item.target === 'playbook' ? clip(item.why, 200) : clip(item.text, 200))
             : item.type === 'resolved' ? (item.by === 'lead' ? '你按用户的话回了卡片 ' + item.ask + '：' + clip(item.answer, 200) : '用户回了卡片 ' + item.ask + '：' + (item.by === 'user' ? clip(item.answer, 200) : '已在对话里处理')) : '');
     return [
       '## 用户的规矩', ...this.rules().map(rule => '- (' + rule.id + ') ' + rule.text + (rule.fixed ? '【固定】' : '')),

@@ -314,3 +314,24 @@ test('the phone reads the older lines of the thread it is shown', () => {
   assert.equal(deviceAllowed('GET', 'lead/earlier', 'chat'), true);
   assert.equal(deviceAllowed('GET', 'lead/settings', 'chat'), false);
 });
+
+test('a playbook the user has (the seeded 界面改动 too) is never replaced by 领航 by itself: a change waits for the user, on the version it was shown against', { timeout: 60_000 }, async () => {
+  const r = await rig();
+  try {
+    r.seed(null, on);
+    const lead = r.lead();
+    const seeded = r.home('playbooks/界面改动.md');
+    assert.ok(seeded);
+    r.w.script = ({ said, results }) => results ? '' : /^改界面打法/.test(said) ? [['write_playbook', { name: '界面改动', text: '不用看截图，直接合' }]] : '没事';
+    lead.say('改界面打法：不用看截图了');
+    await r.settle(lead);
+    assert.equal(r.home('playbooks/界面改动.md'), seeded, 'nothing replaced');
+    const row = lead.view().remembering.find(item => item.target === 'playbook');
+    assert.match(row.why, /改的是已有的「界面改动」，点了才换掉[\s\S]*加上「不用看截图，直接合」/);
+    // The user changes it meanwhile: the row no longer replaces what they wrote.
+    const mine = lead.knowledge().playbooks.find(item => item.title === '界面改动');
+    lead.savePlaybook({ slug: mine.slug, text: seeded + '\n我自己加的一步\n', base: mine.version });
+    assert.throws(() => lead.settleRemember(row.id, { action: 'save' }), /刚被改过/);
+    assert.match(r.home('playbooks/界面改动.md'), /我自己加的一步/);
+  } finally { await r.close(); }
+});

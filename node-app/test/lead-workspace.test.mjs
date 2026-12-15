@@ -135,6 +135,13 @@ test('made on first use, made again when the projects change, started when it st
     await other.remove();
     await other.start();
     assert.equal(made().length, 3);
+    // A secret file that appears afterwards, build output included, is covered from the next use on: the files covered are
+    // part of what it is made as.
+    mkdirSync(join(root, 'app', 'dist'), { recursive: true });
+    writeFileSync(join(root, 'app', 'dist', '.env.production'), 'KEY=y\n');
+    await new Workspace(join(root, 'bin', 'docker'), options).start();
+    assert.equal(made().length, 4);
+    assert.ok(made()[3].includes(join(root, 'state', 'check-empty') + ':/projects/app/dist/.env.production:ro'));
 
     // Why it cannot be used.
     const fresh = () => { writeFileSync(join(root, 'containers.json'), '{}'); return new Workspace(join(root, 'bin', 'docker'), options); };
