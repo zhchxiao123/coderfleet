@@ -111,11 +111,10 @@ void main() {
       await tester.drag(find.byType(ListView).last, const Offset(0, -4000));
       await settle(tester, 2);
       // 等你: the sheet opened from a card's line in the thread.
-      await tester.tap(find.byKey(const ValueKey('dq1')).hitTestable().first, warnIfMissed: false);
-      await settle(tester, 2);
       final bar = find.descendant(of: find.byKey(const ValueKey('dq1')), matching: find.byType(InkWell));
-      await tester.tap(bar.last);
+      await tester.tap(bar.hitTestable().last);
       await settle(tester, 4);
+      expect(find.byKey(const ValueKey('card:dq1')), findsOneWidget);
       await screenshot(tester, '$out/$name-04-wait-sheet.png');
       Navigator.of(tester.element(find.byKey(const ValueKey('card:dq1')))).pop();
       await settle(tester, 3);

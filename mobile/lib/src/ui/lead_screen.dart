@@ -136,7 +136,7 @@ String leadTally(Iterable<LeadItem> list) {
 
 /// 领航's pages, in 柔卡 ([softTheme]): the page and every sheet and dialog it opens; the side menu keeps the App's own look.
 class LeadScreen extends StatelessWidget {
-  const LeadScreen({super.key, required this.client, required this.feed, this.initialTask = '', this.initialPage=Destination.lead, this.initialChannel='', this.select, this.wait = const Duration(seconds: 25), this.attachmentSource = pickAttachments});
+  const LeadScreen({super.key, required this.client, required this.feed, this.initialTask = '', this.initialPage=Destination.lead, this.initialChannel='', this.select, this.onSidebar, this.wait = const Duration(seconds: 25), this.attachmentSource = pickAttachments});
   final BackendClient client;
   final String initialTask;
   /// The conversation list: a conversation opened from here is looked up in it, and the chat page reads its projects.
@@ -144,6 +144,7 @@ class LeadScreen extends StatelessWidget {
   final Destination initialPage;
   final String initialChannel;
   final ValueChanged<Destination>? select;
+  final ValueChanged<WorkspaceDrawer>? onSidebar;
   final Duration wait;
   final AttachmentSource attachmentSource;
   @override
@@ -193,7 +194,16 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
         input.text=_drafts[channel] ?? '';
       }
     });
+    _updateSidebar();
   }
+
+  WorkspaceDrawer get _sidebar => WorkspaceDrawer(
+    feed: widget.feed, board: lead.view?.board, select: _select, channel: _channel,
+    active: _tab == '任务' ? Destination.tasks : _tab == '频道' ? Destination.channels : Destination.lead,
+    openChannel: (id) => _navigate('对话', channel: id),
+  );
+
+  void _updateSidebar() => widget.screen.onSidebar?.call(_sidebar);
 
   void _select(Destination page) {
     switch (page) {
@@ -230,6 +240,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
         input.text = _drafts[_channel] ?? '';
       }
     });
+    _updateSidebar();
   }
 
   final _drafts = <String, String>{};
@@ -296,6 +307,12 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     input.addListener(() => setState(() {}));
+    if (widget.screen.onSidebar != null) {
+      lead.addListener(_updateSidebar);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _updateSidebar();
+      });
+    }
   }
 
   @override
@@ -910,13 +927,11 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
       final view = lead.view;
       final board=view?.board;
       return WorkspaceScaffold(
-        drawer: board==null ? null : Theme(data: widget.app, child: WorkspaceDrawer(feed:widget.feed,board:board,select:_select,
-          active:_tab=='任务'?Destination.tasks:_tab=='频道'?Destination.channels:Destination.lead,
-          openChannel:(id)=>_navigate('对话',channel:id))),
+        drawer: board == null && !dockSidebar(context) ? null : Theme(data: widget.app, child: _sidebar),
         appBar: (docked) => AppBar(
           automaticallyImplyLeading: !docked,
-          leading: board == null || docked ? null : const SidebarButton(),
-          titleSpacing: docked ? 20 : 0,
+          leading: docked ? const SidebarToggle() : board == null ? null : const SidebarButton(),
+          titleSpacing: 0,
           flexibleSpace: iosGlass(context) ? glassBar : null,
           backgroundColor: iosGlass(context) ? Colors.transparent : null,
           title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1480,6 +1495,7 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   void _startReply(LeadItem item, BuildContext sheet) {
     Navigator.of(sheet).pop();
     setState(() { _tab = '对话'; _replyTo = item.id; });
+    _updateSidebar();
     inputFocus.requestFocus();
   }
 

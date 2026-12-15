@@ -331,7 +331,8 @@ class _WorkbenchState extends State<Workbench> {
     return WorkspaceScaffold(
       drawer: dockSidebar(context) ? widget.sidebar : null,
       extendBodyBehindAppBar: ios,
-      appBar: (_) => AppBar(
+      appBar: (docked) => AppBar(
+        leading: docked ? const SidebarToggle() : null,
         titleSpacing: 0,
         backgroundColor: ios ? Colors.transparent : null,
         flexibleSpace: ios ? glassBar : null,
@@ -341,8 +342,8 @@ class _WorkbenchState extends State<Workbench> {
               ? '项目'
               : accountsTab
               ? '账号'
-              : '管理',
-          style: TextStyle(fontSize: ios ? 18 : 22, fontWeight: FontWeight.w600),
+              : docked ? '设置' : '管理',
+          style: docked ? null : TextStyle(fontSize: ios ? 18 : 22, fontWeight: FontWeight.w600),
         ),
         actions: [
           if (projectsTab)

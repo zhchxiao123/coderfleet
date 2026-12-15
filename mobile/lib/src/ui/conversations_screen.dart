@@ -144,7 +144,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     _pendingOpen = null;
     _selection++;
     _restoring = client != null;
-    if (feed != null) unawaited(_restore(feed!, _selection));
+    if (feed != null) unawaited(_restore(feed!, _selection, initial: true));
     _positions.clear();
     threadDrafts.clear();
     if (draft.text.isNotEmpty) draft.clear();
@@ -183,6 +183,10 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _taps?.cancel();
+    final entry = _entry;
+    _entry = null;
+    entry?.remove();
+    _sidebar.dispose();
     draft.dispose();
     _searchText.dispose();
     _typing?.cancel();
@@ -219,7 +223,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       showMessage(context, '这是另一个后端的领航说的，请切换后查看');
       return;
     }
-    Navigator.of(context).popUntil((route) => route.isFirst);
+    _returnToChat();
     _cancelRestore();
     if (own) { _lead(); return; }
     if (conversationId.startsWith(prefix)) {
@@ -242,11 +246,15 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     _restoring = false;
   }
 
-  Future<void> _restore(ConversationFeed current, int selection) async {
+  Future<void> _restore(ConversationFeed current, int selection, {bool initial = false}) async {
     final id = await widget.state.lastChat(current.client.profile.id);
     if (!mounted || selection != _selection) return;
     if (id == null || id.isEmpty) {
-      setState(() => _restoring = false);
+      final showList = initial && dockSidebar(context);
+      setState(() {
+        _restoring = false;
+        browsing = showList;
+      });
       return;
     }
     _pendingOpen = id;
@@ -313,7 +321,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     final client = widget.state.client, current = feed;
     if (client == null || current == null) return;
     _cancelRestore();
-    final secondary = ModalRoute.of(context)?.isCurrent == false;
+    final secondary = _section != null || ModalRoute.of(context)?.isCurrent == false;
     final fromList = browsing && !secondary;
     final useDraft = action != null;
     final initialText = useDraft ? draft.text : threadDrafts[conversation?.id] ?? '';
@@ -418,16 +426,69 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     })));
   }
 
-  /// 领航's thread; like a conversation, the list stops polling while it is open.
+  // Keep the chat mounted behind a primary section. Details and sheets still
+  // use the full navigator, but changing a section never slides the sidebar.
+  Widget? _section;
+  LocalHistoryEntry? _entry;
+  final _sidebar = ValueNotifier<WorkspaceDrawer?>(null);
+
+  void _returnToChat() {
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    _entry?.remove();
+  }
+
+  void _showSection(Widget child, WorkspaceDrawer sidebar, VoidCallback onLeave) {
+    _entry?.remove();
+    _entry = LocalHistoryEntry(onRemove: () {
+      if (_entry == null) return;
+      _entry = null;
+      if (!mounted) return;
+      setState(() => _section = null);
+      _sidebar.value = null;
+      onLeave();
+    });
+    ModalRoute.of(context)!.addLocalHistoryEntry(_entry!);
+    _sidebar.value = sidebar;
+    setState(() => _section = child);
+  }
+
   String _origin = '全部';
   void _lead([String task = '', Destination page = Destination.lead, String channel = '']) {
     final client = widget.state.client, current = feed;
     if (client == null || current == null) return;
     current.stop();
     openThreads++;
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => LeadScreen(client: client, feed: current, wait: widget.feedWait, initialTask: task, initialPage:page, initialChannel:channel, select:_select))).then((_) {
+    late final LeadScreen screen;
+    screen = LeadScreen(
+      key: UniqueKey(), client: client, feed: current, wait: widget.feedWait, initialTask: task,
+      initialPage: page, initialChannel: channel, select: _select,
+      onSidebar: (menu) {
+        if (mounted && _section == screen) _sidebar.value = menu;
+      },
+    );
+    _showSection(screen, _drawer(current, active: task.isEmpty ? page : Destination.tasks), () {
       openThreads--;
-      if (mounted && !_chatOpen) feed?.start();
+      if (!_chatOpen) feed?.start();
+    });
+  }
+
+  void _manage(ConversationFeed current, Destination destination) {
+    final menu = _drawer(current, active: destination);
+    final screen = Workbench(
+      key: ValueKey((current.client, destination)), feed: current, servers: _backends,
+      schedules: _schedules, openChat: _startChat, sidebar: menu,
+    );
+    if (_section is Workbench) {
+      _sidebar.value = menu;
+      setState(() => _section = screen);
+      return;
+    }
+    _showSection(screen, menu, () {
+      if (feed == current && current.client == widget.state.client) {
+        unawaited(current.refreshProjects().then((_) {
+          if (mounted && feed == current) setState(() {});
+        }).catchError((_) {}));
+      }
     });
   }
 
@@ -461,7 +522,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
             onTap: () {
               Navigator.pop(sheet);
               if (profile.id != state.current?.id) {
-                Navigator.of(context).popUntil((route) => route.isFirst);
+                _returnToChat();
                 state.switchTo(profile);
               }
             },
@@ -469,7 +530,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
           ),
         ListTile(leading: const Icon(Icons.add), title: const Text('添加后端'), onTap: () {
           Navigator.pop(sheet);
-          Navigator.of(context).popUntil((route) => route.isFirst);
+          _returnToChat();
           Navigator.of(context).push(MaterialPageRoute(builder: (_) => ConnectScreen(state: state, canClose: true)));
         }),
       ])));
@@ -479,7 +540,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   Future<void> _editBackend(Profile profile) async {
     if (profile.ssh != null) {
       if (await confirmAction(context, profile.name, '${profile.destination}\n从手机移除 SSH 连接与凭据？服务器和项目会保留。', action:'从手机上移除')) {
-        if (mounted && profile.id == widget.state.current?.id) Navigator.of(context).popUntil((route) => route.isFirst);
+        if (mounted && profile.id == widget.state.current?.id) _returnToChat();
         await widget.state.remove(profile);
       }
       return;
@@ -531,14 +592,14 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
           FilledButton(onPressed: () { if (take()) { Navigator.pop(sheet, true); } else { setSheet(() {}); } }, child: const Text('保存')),
           TextButton(onPressed: () async {
             Navigator.pop(sheet, false);
-            if (mounted && profile.id == widget.state.current?.id) Navigator.of(context).popUntil((route) => route.isFirst);
+            if (mounted && profile.id == widget.state.current?.id) _returnToChat();
             await widget.state.remove(profile);
           }, child: Text('从手机上移除', style: TextStyle(color: palette.red))),
         ]),
       );
     }));
     if (saved == true && mounted) {
-      if (profile.id == widget.state.current?.id) Navigator.of(context).popUntil((route) => route.isFirst);
+      if (profile.id == widget.state.current?.id) _returnToChat();
       await widget.state.update(profile.copyWith(addresses: addresses));
     }
   }
@@ -567,7 +628,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     ]);
   }
 
-  Widget _drawer(ConversationFeed current, {Destination active = Destination.history}) => WorkspaceDrawer(
+  WorkspaceDrawer _drawer(ConversationFeed current, {Destination active = Destination.history}) => WorkspaceDrawer(
     active: active,
     feed:current, select:_select, openChannel:(id)=>_lead('',Destination.lead,id),
   );
@@ -581,7 +642,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       case Destination.history:
       case Destination.search:
       case Destination.compose:
-        Navigator.of(context).popUntil((route) => route.isFirst);
+        _returnToChat();
         _endSearch();
         _origin = '全部';
         searching = destination == Destination.search;
@@ -609,34 +670,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       case Destination.accounts:
       case Destination.settings:
         if (!current.client.canManage) return;
-        const tabs = {Destination.projects, Destination.accounts, Destination.settings};
-        var active = destination;
-        Navigator.of(context).push(MaterialPageRoute(builder: (_) => StatefulBuilder(
-          builder: (route, update) {
-            void select(Destination page) {
-              if (tabs.contains(page)) {
-                update(() => active = page);
-              } else {
-                if (page != Destination.servers) Navigator.of(route).popUntil((r) => r.isFirst);
-                _select(page);
-              }
-            }
-            return Workbench(
-              key: ValueKey((current.client, active)), feed: current, servers: _backends,
-              schedules: _schedules, openChat: _startChat,
-              sidebar: WorkspaceDrawer(feed: current, active: active, select: select, openChannel: (id) {
-                Navigator.of(route).popUntil((r) => r.isFirst);
-                _lead('', Destination.lead, id);
-              }),
-            );
-          },
-        ))).then((_) {
-          if (mounted && feed == current && current.client == widget.state.client) {
-            unawaited(current.refreshProjects().then((_) {
-              if (mounted && feed == current) setState(() {});
-            }).catchError((_) {}));
-          }
-        });
+        _manage(current, destination);
     }
   }
 
@@ -644,21 +678,38 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   Widget build(BuildContext context) {
     final current = feed;
     if (current == null) return _list(context);
+    final section = _section;
+    return WorkspaceLayout(
+      sidebar: ValueListenableBuilder<WorkspaceDrawer?>(
+        valueListenable: _sidebar,
+        builder: (_, menu, _) => menu ?? _drawer(current),
+      ),
+      child: Stack(fit: StackFit.expand, children: [
+        Offstage(offstage: section != null, child: TickerMode(
+          enabled: section == null,
+          child: ExcludeFocus(excluding: section != null, child: _content(context, current)),
+        )),
+        ?section,
+      ]),
+    );
+  }
+
+  Widget _content(BuildContext context, ConversationFeed current) {
     final active = _active;
     if (active != null) {
       return PopScope(
-        canPop: !_fromHistory,
+        canPop: _section != null || !_fromHistory,
         onPopInvokedWithResult: (popped, _) {
-          if (!popped && _fromHistory) _showHistory();
+          if (_section == null && !popped && _fromHistory) _showHistory();
         },
         child: active(),
       );
     }
     if (browsing) {
       return PopScope(
-        canPop: false,
+        canPop: _section != null,
         onPopInvokedWithResult: (popped, _) {
-          if (!popped) _leaveHistory();
+          if (_section == null && !popped) _leaveHistory();
         },
         child: _list(context),
       );
@@ -670,18 +721,18 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     }
     final ios = iosGlass(context);
     return WorkspaceScaffold(
-      drawer: _drawer(current, active: Destination.compose),
+      drawer: _drawer(current),
       onDrawerChanged: (open) { if (open) FocusManager.instance.primaryFocus?.unfocus(); },
       appBar: (docked) => AppBar(
-        leading: docked ? null : const SidebarButton(),
-        titleSpacing: docked ? 20 : 0,
+        leading: docked ? const SidebarToggle() : const SidebarButton(),
+        titleSpacing: 0,
         backgroundColor: ios ? Colors.transparent : null,
         flexibleSpace: ios ? glassBar : null,
         title: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: _backends,
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('新对话'),
+            Text(docked ? '对话' : '新对话'),
             ListenableBuilder(listenable: current, builder: (context, _) {
               final offline = current.loaded && current.error != null;
               return Row(children: [
@@ -731,13 +782,13 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     return WorkspaceScaffold(
       drawer: current == null ? null : _drawer(current),
       appBar: (docked) => AppBar(
-        leading: searching || current == null ? BackButton(onPressed: _leaveHistory) : docked ? null : const SidebarButton(),
+        leading: docked ? const SidebarToggle() : searching || current == null ? BackButton(onPressed: _leaveHistory) : const SidebarButton(),
         flexibleSpace: iosGlass(context) ? glassBar : null,
         backgroundColor: iosGlass(context) ? Colors.transparent : null,
-        titleSpacing: docked && !searching ? 20 : 0,
+        titleSpacing: 0,
         title: searching
             ? TextField(controller: _searchText, autofocus: true, decoration: const InputDecoration(hintText: '搜索对话', border: InputBorder.none, filled: false), onChanged: _search)
-            : GestureDetector(onTap: _backends, child: Row(mainAxisSize: MainAxisSize.min, children: [
+            : docked ? const Text('对话') : GestureDetector(onTap: _backends, child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Flexible(child: Text(widget.state.current?.name ?? 'CoderFleet',overflow:TextOverflow.ellipsis)),
                 const SizedBox(width: 4),
                 Icon(Icons.expand_more, size: 20, color: palette.text3),
@@ -782,7 +833,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                               // The row after the last conversation: reaching it asks for the next page.
                               if (index == list.length) return _More(onShown: current.loadMore);
                               final item = list[index], now = currentTime();
-                              final section = _section(item, now), first = index == 0 || _section(list[index - 1], now) != section;
+                              final section = _dateSection(item, now), first = index == 0 || _dateSection(list[index - 1], now) != section;
                               return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                                 if (first)
                                   Padding(padding: EdgeInsets.fromLTRB(16, index == 0 ? 8 : 20, 16, 4),
@@ -819,7 +870,7 @@ class _MoreState extends State<_More> {
 }
 
 /// The section a conversation is listed under, by 轮到谁 as on the desktop: what waits for the user, what is at work, the rest by day.
-String _section(Conversation conversation, DateTime now) {
+String _dateSection(Conversation conversation, DateTime now) {
   if (conversation.waits) return '等你回';
   if (conversation.working) return '在跑';
   final local = wallTime(conversation.updatedAt), today = wallDay(wallTime(now));

@@ -536,8 +536,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       extendBodyBehindAppBar: ios && !hasTask,
       appBar: (docked) => AppBar(
         automaticallyImplyLeading: !docked,
-        leading: docked ? null : widget.onHistory != null ? BackButton(onPressed: widget.onHistory) : widget.drawer != null ? const SidebarButton() : null,
-        titleSpacing: docked ? 20 : 0,
+        leading: docked ? const SidebarToggle() : widget.onHistory != null ? BackButton(onPressed: widget.onHistory) : widget.drawer != null ? const SidebarButton() : null,
+        titleSpacing: 0,
         backgroundColor: ios ? Colors.transparent : null,
         flexibleSpace: ios ? glassBar : null,
         scrolledUnderElevation: 0,

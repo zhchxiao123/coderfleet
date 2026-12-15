@@ -348,11 +348,19 @@ void main() {
     // Rotate while in settings; changing management tabs should not stack routes.
     tester.view.physicalSize = const Size(2266, 1488);
     await settle(tester);
+    final sidebar = tester.element(find.widgetWithText(ListTile, '领航'));
     await tap('账号');
+    expect(tester.element(find.widgetWithText(ListTile, '领航')), same(sidebar));
     expect(find.byTooltip('添加账号'), findsOneWidget);
+    await tester.tap(find.byTooltip('收起侧栏'));
+    await settle(tester);
+    expect(find.widgetWithText(ListTile, '领航'), findsNothing);
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await settle(tester);
     await tap('项目');
+    expect(tester.element(find.widgetWithText(ListTile, '领航')), same(sidebar));
     expect(find.byTooltip('创建项目'), findsOneWidget);
-    await tester.pageBack();
+    await tester.binding.handlePopRoute();
     await settle(tester);
     expect(find.text('选择项目'), findsOneWidget);
     await teardown(tester);

@@ -556,10 +556,10 @@ void main() {
     expect(find.descendant(of: find.byKey(const ValueKey('led')), matching: settled('领航转过去', relayed)), findsOneWidget);
     // The user's: said on the card's line, with no bubble of its own.
     expect(find.descendant(of: find.byKey(const ValueKey('mine')), matching: settled('你说', relayed)), findsOneWidget);
-    final width = tester.getSize(find.byType(LeadScreen)).width;
+    final pane = tester.getRect(find.byType(LeadScreen));
     final passedText = tester.getRect(find.descendant(of: passed, matching: find.text(relayed)));
-    expect(passedText.left, lessThan(width / 4));
-    expect(passedText.right, lessThan(width - 40));
+    expect(passedText.left, inExclusiveRange(pane.left, pane.left + pane.width / 4));
+    expect(passedText.right, lessThan(pane.right - 40));
     await teardown(tester);
   });
 
@@ -1433,7 +1433,7 @@ void main() {
 
   testWidgets('leaving the page stops following 领航', (tester) async {
     final (backend, _) = await openLead(tester);
-    await tester.pageBack();
+    await tester.binding.handlePopRoute();
     await settle(tester);
     int polls() => backend.queries.where((url) => url.path == '/v1/lead/changes').length;
     final before = polls();
@@ -1854,7 +1854,7 @@ void main() {
     });
     Finder inRow(String key, Finder finder) => find.descendant(of: find.byKey(ValueKey(key)), matching: finder);
     Rect rect(Finder finder) => tester.getRect(finder);
-    final thread = rect(find.byType(ListView));
+    final thread = rect(find.descendant(of: find.byType(LeadScreen), matching: find.byType(ListView)));
     // A row of what is over (a card settled by the user, one 领航 passed the answer to): its time ends the row's first line, after the conversation's name.
     for (final (key, minute) in [('a2', 6), ('a3', 8)]) {
       final time = inRow(key, find.text(stamp(minute)));
@@ -1999,7 +1999,7 @@ void main() {
         for (final row in ['a5', 'led', 'd2', 's1']) row: dotLeft(ValueKey(row)),
       };
       expect(lefts.values.toSet().length, 1, reason: '$width: $lefts');
-      final thread = tester.getRect(find.byType(ListView));
+      final thread = tester.getRect(find.descendant(of: find.byType(LeadScreen), matching: find.byType(ListView)));
       expect(lefts['l1']! - thread.left, inInclusiveRange(0, 23));
       // The words, the passed-on bubble and the card's bar start at that edge too.
       expect(tester.getRect(find.byKey(const ValueKey('relayed'))).left, lefts['l1']);
