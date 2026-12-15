@@ -430,7 +430,7 @@ test('what cannot be taken back is read widely; a project named like an object\'
     (r.w.changes ??= {})[c.id] = sized(300, 90000);
     ended(r.w, c, 0, { answer: '做完了' });
     r.w.script = ({ event }) => /等用户收下并合并/.test(event) ? [['accept_job', { reason: '在门槛内' }]] : '没事';
-    await r.settle(lead);
+    await r.scans(lead, 20);
     assert.equal(r.w.counts.accept, 0);
     assert.equal(asks(lead)[0].kind, 'job');
     assert.throws(() => lead.resetLimits('constructor'), /没有调过/);
@@ -440,7 +440,7 @@ test('what cannot be taken back is read widely; a project named like an object\'
     r.w.branch(d);
     (r.w.changes ??= {})[d.id] = { files: [{ path: 'src/auth.ts', status: 'modified', added: 1, removed: 0 }], added: 1, removed: 0 };
     ended(r.w, d, 0, { answer: '做完了' });
-    await r.settle(lead);
+    await r.scans(lead, 20);
     const card = asks(lead).find(item => item.conversationId === d.id);
     assert.equal(card.advised, undefined, 'no view: nothing to answer at once');
   } finally { await r.close(); }

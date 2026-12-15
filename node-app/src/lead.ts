@@ -2855,8 +2855,9 @@ export class Lead {
     let candidate: Candidate;
     try { candidate = await (this.host.delivery as NonNullable<LeadHost['delivery']>)(conversation.id); }
     catch (error) { other(what + '做完了，等合并决定', '我没能读出它现在的改动：' + clip(message(error), 200)); return undefined; }
-    // Changed since it was checked: the task's version moved with it, the check comes again, then this.
-    if (job.candidate && candidate.key !== job.candidate.key) return undefined;
+    // Changed since it was checked, or not read before the check (the check was not of this candidate): the task's version
+    // moves with it, the check comes again, then this.
+    if (!job.candidate || candidate.key !== job.candidate.key) return undefined;
     if (!here()) return undefined;
     if (candidate.pending.length) {
       const left = (why: string): void => other(what + '成果没齐：有改了没提交的文件', why + '：' + candidate.pending.slice(0, 5).join('、'));
