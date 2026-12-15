@@ -230,6 +230,8 @@ export interface ServeOptions {
   readonly onShutdown?: () => void;
   /** How long 领航 gathers a task's events before it puts them to the task's session (lead.ts `EVENT_GATHER_MS` when not given); a test passes 0. */
   readonly leadGatherMs?: number;
+  /** How often open branches are checked against the facts (`settleJob`; once a minute when not given); a test passes less. */
+  readonly branchCheckMs?: number;
 }
 
 export async function serve(configPath: string, options: ServeOptions = {}): Promise<Server> {
@@ -2290,7 +2292,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     for (const turn of store.liveTurns()) if (active(turn)) void runner.tick(turn);
     void drainFollowUps();
     // Open branches, once a minute: merged or gone by the facts (`settleJob`).
-    if (Date.now() - branchesChecked > 60_000) {
+    if (Date.now() - branchesChecked > (options.branchCheckMs ?? 60_000)) {
       branchesChecked = Date.now();
       for (const job of jobs.list()) if (jobOpen(job)) void settleJob(job.conversationId);
     }

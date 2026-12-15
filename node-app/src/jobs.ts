@@ -139,7 +139,7 @@ export function preamble(job: Job, continued = false): string {
   return [
     (continued ? '从现在起，这件事换到一个独立的工作目录里做：' : '你在一个独立的工作目录里做这件事：') + job.directory + '（git 分支 ' + job.branch
       + (delivery ? '，从 ' + job.baseBranch + ' 分支的提交 ' + job.base.slice(0, 12) + ' 分出来' + (job.checkout && job.checkout !== job.baseBranch ? '；' + ROOT + ' 现在检出的是 ' + job.checkout + '，和这件事无关' : '') + '）。'
-        : '，从 ' + ROOT + (job.baseBranch ? ' 的 ' + job.baseBranch + ' 分支' : '') + ' 现在的提交分出来）。'),
+        : '，从 ' + ROOT + (job.baseBranch ? ' 的 ' + job.baseBranch + ' 分支' : ' ') + '现在的提交分出来）。'),
     ...(delivery ? ['- 交付目标是 ' + job.target + ' 分支：做完后合并进那里（合并由任务决定，不是你）。'] : []),
     ...(continued ? ['- 前面对话里说过的需求和定下的做法都算数。'] : []),
     ...(job.dirtyAtStart ? ['- ' + ROOT + ' 里还没提交的改动不在这个目录里；这件事要用到它们的话，先告诉我。'] : []),
@@ -521,7 +521,8 @@ export class Jobs {
    * only as `finishDelivery` says; when it does not, `mergeError` says why. Undefined when nothing changed or git could not be read.
    */
   public async settle(project: WorkspaceProject, job: Job): Promise<Job | undefined> {
-    if (!open(job)) return undefined;
+    // (Still being started: no base yet, its worktree not made. Not gone.)
+    if (!open(job) || !job.base) return undefined;
     let facts: Awaited<ReturnType<Jobs['facts']>>;
     try { facts = await this.facts(project, job); } catch { return undefined; }
     if (!facts.tip || !facts.directory) {
