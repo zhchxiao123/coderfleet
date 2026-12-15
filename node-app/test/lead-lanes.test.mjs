@@ -365,3 +365,24 @@ test('a run whose end finds the host failing (the workspace taken away under it)
     await r.close();
   }
 });
+
+test('sending is answered at once: what the run does before its first wait (finding its 工作间) comes after the receipt', { timeout: 60_000 }, async () => {
+  const r = await rig();
+  try {
+    const box = r.room();
+    let started = 0;
+    const start = box.start.bind(box);
+    // A 工作间 that holds whoever asks for it, as a walk of a big project used to.
+    box.start = () => { started += 1; const until = Date.now() + 300; while (Date.now() < until) { /* busy */ } return start(); };
+    r.w.script = () => '好';
+    const lead = r.lead();
+    const begun = Date.now();
+    const item = lead.say('看一下登录页');
+    assert.ok(Date.now() - begun < 100, 'the receipt did not wait for the run');
+    assert.equal(item.type, 'user');
+    assert.equal(started, 0);
+    await idle(lead);
+    assert.equal(started >= 1, true);
+    assert.deepEqual(replies(lead), ['好']);
+  } finally { await r.close(); }
+});

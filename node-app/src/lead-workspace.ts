@@ -54,6 +54,8 @@ const EXEC_TIMEOUT = 120_000;
 const EXEC_TIMEOUT_MOST = 600_000;
 /** How long a check that the container runs is trusted. */
 const READY_TTL = 5_000;
+/** How long a project's secret files, once looked for, are taken as they are (a walk of a big project takes seconds). */
+const SECRETS_TTL = 60_000;
 /** Counted up when `workspaceArgs` changes what a container is made as: one made before is then made again. */
 const MADE_AS = 2;
 
@@ -173,6 +175,16 @@ const missing = (error: unknown): boolean => (error as { code?: unknown }).code 
 export class Workspace implements LeadWorkspace {
   private starting: Promise<WorkspaceState> | undefined;
   private ready: { made: string; at: number } | undefined;
+  /** Each project's secret files as last found, and when (`SECRETS_TTL`). */
+  private readonly secrets = new Map<string, { files: string[]; at: number }>();
+
+  private async secretsOf(path: string): Promise<string[]> {
+    const known = this.secrets.get(path);
+    if (known && Date.now() - known.at < SECRETS_TTL) return known.files;
+    const files = await secretFiles(path);
+    this.secrets.set(path, { files, at: Date.now() });
+    return files;
+  }
 
   public constructor(private readonly dockerPath: string, private readonly options: WorkspaceOptions) {}
 
@@ -191,7 +203,7 @@ export class Workspace implements LeadWorkspace {
     if (this.ready?.made === made && Date.now() - this.ready.at < READY_TTL) return state;
     this.ready = undefined;
     // The secret files it covers are part of what it is made as: one that appeared since (a new .env) is covered from the next use on.
-    const secrets = Object.fromEntries(mounts.map(mount => [mount.id, secretFiles(mount.path)]));
+    const secrets = Object.fromEntries(await Promise.all(mounts.map(async mount => [mount.id, await this.secretsOf(mount.path)] as const)));
     const signature = createHash('sha1').update(made + JSON.stringify(secrets)).digest('hex').slice(0, 16);
     // What is there now: running or not, and what it was made from.
     let found: { running: boolean; signature: string } | undefined;
