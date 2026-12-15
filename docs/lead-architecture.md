@@ -9,6 +9,7 @@
 >
 > 2026-12-15 复查后补的安全线（`test/lead-safety.test.mjs`）：批准、答题按后果判断，合并和往外的一律是你的卡片（`userOnly` / `leaving`）；领航自己发进对话的每句话过 `leadWords`；工具输出隐去密钥（`masked`），密钥文件清单进工作间签名；代码出的卡片不等花费上限和预算；有「未确认」的核对不直接合，挡下的分支在核对结束或关开关后出卡片；批准、答题、叫停算一轮；同一张卡片同时回两次只办一次（`answerAsk` 先占住）；手机能读 `GET lead/earlier`；改已有打法要你点。
 > 2026-12-15 收尾：任务确认完成后它的会话收进 `lead/sessions/archive/`（`lead-sessions.ts`，留最新 200 条），重新打开从原来的会话接着；`decide` 卡片你不点、直接在任务里说（任务会话用 `close_card` 关）或在卡片说的那个对话里自己回了（代码关），都不再留成「等你」；`lead.ts` 里自成一块的搬了出去（`lead-types.ts`、`lead-work.ts`、`lead-tools.ts`、`lead-text.ts`，见「代码在哪」）；改造后没人用的字段和步骤名清掉了（任务清单的 `brief`、手机 `TaskWorker` 的 `branchPending` / `fileTurns`）。
+> 2026-12-15 核对、合并、状态合一：一件任务只核对一次（单个代码分支以复审为准，不另做整体核对），合并只按项目的合并规矩（`lead-work.ts` 的 `mergeRule`，见 `node-app/README.md`「统一交付」），任务的 `autoMerge`、`accept_job`、`assess_task` 和逐对话的核对都已删；下文提到它们的地方是旧设计，以那份 README 为准。
 > 2026-12-13 更新了任务委托、隔离执行与复审。早期架构图以 597acc3 为基础，最新操作方式见[频道与任务](jobs.md)。
 > 浏览器直接看图：[`lead-architecture.html`](lead-architecture.html)（内嵌 SVG，不联网也能开；那是 2026-11-28（597acc3）的快照，仓库里没有生成它的脚本，之后没再更新，和本文不一致时以本文为准）。
 
