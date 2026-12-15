@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 
 import 'package:coderfleet_mobile/src/ui/chat_screen.dart';
 import 'package:coderfleet_mobile/src/ui/sidebar.dart';
@@ -555,6 +556,17 @@ void main() {
     expect(dockWidth(tester), closeTo(closing, 40));
     await frame(tester, 300);
     expect(dockWidth(tester), 264);
+
+    // 领航 whose board does not come (the backend unreachable): its column holds only until 领航 has said it has
+    // no list, then closes, instead of staying an empty pane.
+    fake.leadDown = http.Response('offline', 502);
+    await pick('领航');
+    await frame(tester, 0);
+    expect(dockWidth(tester), 264);
+    await settle(tester);
+    expect(dockWidth(tester), 0);
+    expect(find.byType(SidebarToggle), findsNothing);
+    fake.leadDown = null;
     await teardown(tester);
   });
 

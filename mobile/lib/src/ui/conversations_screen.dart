@@ -189,6 +189,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     entry?.remove();
     _railState.dispose();
     _contextPane.dispose();
+    _leadListComing.dispose();
     draft.dispose();
     _searchText.dispose();
     _typing?.cancel();
@@ -457,6 +458,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   LocalHistoryEntry? _entry;
   final _railState = ValueNotifier<({Destination active, LeadBoard? board})>((active: Destination.history, board: null));
   final _contextPane = ValueNotifier<Widget?>(null);
+  // 领航 has not said yet what its list is (it does once its page is on screen): until then its column keeps its place.
+  final _leadListComing = ValueNotifier(false);
   String _projectScope = '';
 
   void _returnToChat() {
@@ -501,9 +504,11 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         if (mounted && _section == screen) {
           _railState.value = (active: active, board: board ?? _railState.value.board);
           _contextPane.value = contextList;
+          _leadListComing.value = false;
         }
       },
     );
+    _leadListComing.value = true;
     _showSection(
       screen,
       task.isEmpty ? page : Destination.tasks,
@@ -1031,14 +1036,16 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
           SectionFade(section: _pageOf(st.active), child: child!),
     );
     return ListenableBuilder(
-      listenable: Listenable.merge([_contextPane, _railState]),
+      listenable: Listenable.merge([_contextPane, _railState, _leadListComing]),
       builder: (_, _) => WorkspaceLayout(
         rail: rail,
         contextList: section == null ? _conversationsContextList(current) : _contextPane.value,
         onSearch: () => _select(Destination.search),
         onCompose: () => unawaited(_newChat()),
         section: _pageOf(_railState.value.active),
-        keepsListPlace: section is LeadScreen && const {Destination.lead, Destination.tasks}.contains(_railState.value.active),
+        keepsListPlace: section is LeadScreen &&
+            _leadListComing.value &&
+            const {Destination.lead, Destination.tasks}.contains(_railState.value.active),
         child: content,
       ),
     );

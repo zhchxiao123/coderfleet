@@ -114,9 +114,8 @@ class WorkspaceLayout extends StatefulWidget {
   /// page's list is where it is going from its first frame, and only the page's own fade plays.
   final Object? section;
 
-  /// This page shows a context list even before it has handed one over (领航 and 任务 build theirs once
-  /// they are on screen and their board is in): the column keeps its place, empty, instead of closing and
-  /// opening again.
+  /// This page is about to hand its context list over (领航 and 任务 report theirs once their page is on
+  /// screen): until it does, the column keeps its place, empty, instead of closing and opening again.
   final bool keepsListPlace;
 
   static void closeOverlayOf(BuildContext context) {
