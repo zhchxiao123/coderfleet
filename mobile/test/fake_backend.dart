@@ -132,6 +132,8 @@ class FakeBackend {
   /// While set, what answers GET lead/changes instead (something on the way failing, as a tunnel whose computer is offline).
   http.Response? leadDown, leadSendFailure;
   Future<void>? leadSendGate;
+  /// While set, GET lead/changes waits for it before answering (a slow first load of 领航).
+  Future<void>? leadChangesGate;
   bool leadQueued = false;
   final leadItems = <Map<String, dynamic>>[];
   /// 规矩、记忆、打法 (GET lead/knowledge), as the backend keeps them: three texts, each with a version that is another whenever its
@@ -293,6 +295,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
     queries.add(request.url);
     requests.add({'method': request.method, 'path': path, 'body': body, if (raw) 'name': request.url.queryParameters['name'], if (raw) 'bytes': request.bodyBytes});
     final parts = path.split('/');
+    if (path == 'lead/changes' && leadChangesGate != null) await leadChangesGate;
     if (path == 'lead/changes' && leadDown != null) return leadDown!;
     switch ((request.method, parts)) {
       case ('GET', ['health']):

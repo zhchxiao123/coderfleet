@@ -1,8 +1,10 @@
 // Motion of the iPad context list (docked in landscape, slide-over in portrait) and of switching
 // pages on the rail. CF_MOTION_SHOTS=<dir> also writes key frames (PNG) of each motion.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -570,6 +572,130 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('mouse click on the toggle keeps the chat input focused and typing goes on in the same draft', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final size in const [Size(1133, 744), Size(744, 1133)]) {
+      tester.view.physicalSize = size;
+      final fake = FakeBackend();
+      await longChat(fake);
+      await pumpApp(tester, fake);
+      await tester.tap(find.text('检查横屏动效').first);
+      await settle(tester);
+      final field = find.byType(TextField);
+      await tester.enterText(field, '鼠标收展');
+      bool inputFocused() =>
+          tester.widget<EditableText>(find.descendant(of: field.first, matching: find.byType(EditableText))).focusNode.hasFocus;
+      expect(inputFocused(), isTrue);
+      // Click (mouse) the toggle to fold or open, then again to undo it: the input keeps the focus throughout.
+      // (In landscape the toolbar moves with the main pane, so the button is looked up each time.)
+      final landscape = size.width > 900;
+      for (final round in [0, 1]) {
+        await tester.tapAt(tester.getCenter(find.byType(SidebarToggle).hitTestable()), kind: PointerDeviceKind.mouse);
+        await frame(tester, 1);
+        await frame(tester, 60);
+        expect(inputFocused(), isTrue, reason: '$size, 60ms after a mouse click');
+        await frame(tester, 300);
+        expect(inputFocused(), isTrue, reason: '$size, after the motion');
+        // The click did what it says: folded / opened, then back.
+        final listShown = landscape ? dockWidth(tester) == 264 : overlayPanel.evaluate().isNotEmpty;
+        expect(listShown, landscape ? round == 1 : round == 0);
+      }
+      // Typing goes on into the same draft.
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      tester.testTextInput.enterText('鼠标收展，接着打字');
+      await tester.pump();
+      expect(find.text('鼠标收展，接着打字'), findsOneWidget);
+      await teardown(tester);
+    }
+  });
+
+  testWidgets('landscape 领航: the column waits at its width for the first answer, then shows or closes', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1133, 744);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend()..seedDemo();
+    fake.seedLead();
+    seedBoard(fake);
+    await pumpApp(tester, fake, openHistory: false);
+    await tester.tap(find.text('请帮我梳理一下服务启动流程').first);
+    await settle(tester);
+    final rail = find.byType(WorkspaceRail);
+    final main = find.byType(SectionFade);
+    Future<void> pick(String tooltip) => tester.tap(find.descendant(of: rail, matching: find.byTooltip(tooltip)));
+    final listText = find.text('全部频道');
+    final chatList = find.text('全部项目');
+
+    // Slow success: the column stays at 264, empty, the main pane in place, until the board is in; then the list shows there.
+    var gate = Completer<void>();
+    fake.leadChangesGate = gate.future;
+    await pick('领航');
+    for (final step in [0, 16, 16, 32, 100, 400, 1000]) {
+      await frame(tester, step);
+      expect(dockWidth(tester), 264, reason: 'waiting, +${step}ms');
+      expect(tester.getTopLeft(main).dx, 54 + 264);
+      expect(chatList, findsNothing, reason: 'no list of the page left behind');
+      expect(listText, findsNothing);
+    }
+    gate.complete();
+    fake.leadChangesGate = null;
+    await frame(tester, 0);
+    await frame(tester, 16);
+    await frame(tester, 16);
+    expect(listText, findsOneWidget);
+    expect(dockWidth(tester), 264);
+    expect(tester.getTopLeft(main).dx, 54 + 264);
+    await settle(tester);
+    expect(dockWidth(tester), 264);
+
+    // First answer a failure: the column waits, then closes.
+    await pick('对话');
+    await settle(tester);
+    gate = Completer<void>();
+    fake.leadChangesGate = gate.future;
+    fake.leadDown = http.Response('offline', 502);
+    await pick('领航');
+    await frame(tester, 0);
+    await frame(tester, 300);
+    expect(dockWidth(tester), 264);
+    gate.complete();
+    fake.leadChangesGate = null;
+    await settle(tester);
+    expect(dockWidth(tester), 0);
+    expect(tester.getTopLeft(main).dx, 54);
+    expect(find.byType(SidebarToggle), findsNothing);
+    fake.leadDown = null;
+
+    // Leaving before the answer: the late answer changes nothing on the page now shown.
+    await pick('对话');
+    await settle(tester);
+    expect(dockWidth(tester), 264);
+    gate = Completer<void>();
+    fake.leadChangesGate = gate.future;
+    await pick('领航');
+    await frame(tester, 0);
+    await frame(tester, 100);
+    await pick('对话');
+    await frame(tester, 0);
+    expect(dockWidth(tester), 264);
+    expect(chatList, findsOneWidget);
+    final chatLeft = tester.getTopLeft(main).dx;
+    gate.complete();
+    fake.leadChangesGate = null;
+    for (final step in [0, 16, 32, 100]) {
+      await frame(tester, step);
+      expect(dockWidth(tester), 264);
+      expect(chatList, findsOneWidget);
+      expect(tester.getTopLeft(main).dx, chatLeft);
+    }
+    await settle(tester);
+    await teardown(tester);
+  });
+
   testWidgets('reduced motion: list and overlay switch in one frame, rail pages without a fade', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(resetDebugVars);
@@ -725,7 +851,8 @@ void main() {
             .opacity
             .value;
         final toggle = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<SidebarToggle>();
-        final focus = toggle == null ? 'elsewhere' : toggle.floating ? 'floating toggle' : 'toolbar toggle';
+        final input = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>() != null;
+        final focus = toggle != null ? (toggle.floating ? 'floating toggle' : 'toolbar toggle') : input ? 'chat input' : 'elsewhere';
         return '${dockWidth(tester).toStringAsFixed(1)},$overlay,${fade.toStringAsFixed(3)},$focus';
       }
 
@@ -751,6 +878,24 @@ void main() {
     await record('menu-tasks', () => tester.tap(find.descendant(of: rail, matching: find.byTooltip('任务'))), frames: 10);
     await record('menu-chat', () => tester.tap(find.descendant(of: rail, matching: find.byTooltip('对话'))), frames: 10);
     Future<void> pick(String name) => tester.tap(find.descendant(of: rail, matching: find.byTooltip(name)));
+    Future<void> click() =>
+        tester.tapAt(tester.getCenter(find.byType(SidebarToggle).hitTestable()), kind: PointerDeviceKind.mouse);
+    // Mouse clicks on the toggle with a draft in the input: the input keeps the focus.
+    await tester.enterText(find.byType(TextField).first, '鼠标收展的草稿');
+    await tester.pump();
+    await record('landscape-mouse-collapse', click);
+    await record('landscape-mouse-expand', click);
+    // 领航 whose first answer takes 160ms: the column waits at its width, empty, then the list shows in place.
+    final slow = Completer<void>();
+    fake.leadChangesGate = slow.future;
+    await record('switch-lead-slow', () => pick('领航'), frames: 14, taps: {
+      8: ('first answer of 领航 arrives right after this frame', () async {
+        slow.complete();
+        fake.leadChangesGate = null;
+      }),
+    });
+    await pick('对话');
+    await settle(tester);
     // Mid-way through a dock motion, another rail page: the width stops where it is going at once.
     await tester.tap(find.byTooltip('收起侧栏'));
     await settle(tester);
@@ -774,6 +919,10 @@ void main() {
         frames: 16, taps: {3: ('tap again (same point) right after this frame', () => tester.tapAt(button))});
     await record('portrait-open-again', () => tester.tapAt(button));
     await record('portrait-scrim-close', () => tester.tapAt(const Offset(600, 500)));
+    await tester.enterText(find.byType(TextField).first, '竖屏鼠标的草稿');
+    await tester.pump();
+    await record('portrait-mouse-open', click);
+    await record('portrait-mouse-close', click);
     // Keyboard: Tab to the toolbar toggle, then Space; the focus follows the button.
     for (var i = 0; i < 40; i++) {
       final toggle = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<SidebarToggle>();

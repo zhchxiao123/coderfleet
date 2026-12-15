@@ -149,7 +149,9 @@ class LeadScreen extends StatelessWidget {
   final Destination initialPage;
   final String initialChannel;
   final ValueChanged<Destination>? select;
-  final void Function(Destination active, LeadBoard? board, Widget? contextList)? onWorkspace;
+  /// What the workspace shows beside 领航: the rail page, the board and the context list. `settled` is false
+  /// until the first request for the board has an answer (a board, a failure, or no 领航 on this backend).
+  final void Function(Destination active, LeadBoard? board, Widget? contextList, bool settled)? onWorkspace;
   final Duration wait;
   final AttachmentSource attachmentSource;
   @override
@@ -411,7 +413,8 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
     );
   }
 
-  void _updateSidebar() => widget.screen.onWorkspace?.call(_activeDestination, lead.view?.board, _contextList());
+  void _updateSidebar() => widget.screen.onWorkspace
+      ?.call(_activeDestination, lead.view?.board, _contextList(), lead.loaded || lead.error != null);
 
   void _select(Destination page) {
     switch (page) {

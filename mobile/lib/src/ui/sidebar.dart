@@ -114,8 +114,8 @@ class WorkspaceLayout extends StatefulWidget {
   /// page's list is where it is going from its first frame, and only the page's own fade plays.
   final Object? section;
 
-  /// This page is about to hand its context list over (领航 and 任务 report theirs once their page is on
-  /// screen): until it does, the column keeps its place, empty, instead of closing and opening again.
+  /// This page's context list is still on its way (领航 and 任务 until their first request for the board
+  /// has an answer): the column keeps its place, empty, instead of closing and opening again.
   final bool keepsListPlace;
 
   static void closeOverlayOf(BuildContext context) {
@@ -541,7 +541,9 @@ class _SidebarToggleState extends State<SidebarToggle> {
     // Says what a tap does next; the icon takes the accent while the portrait overlay is out. The
     // button stays where it is and can be pressed again mid-way to turn the list back.
     final highlighted = scope.layout == LayoutClass.medium && scope.overlayOpen;
-    return Semantics(
+    // A click on it counts as inside the chat input (as on the desktop): a mouse does not take the input's
+    // focus away, so the draft can be typed on at once. Keyboard focus on the button itself is unchanged.
+    return TextFieldTapRegion(child: Semantics(
       toggled: open,
       child: IconButton(
         focusNode: _focus,
@@ -553,7 +555,7 @@ class _SidebarToggleState extends State<SidebarToggle> {
         ),
         onPressed: scope.toggle,
       ),
-    );
+    ));
   }
 }
 

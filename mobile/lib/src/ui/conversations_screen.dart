@@ -458,7 +458,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   LocalHistoryEntry? _entry;
   final _railState = ValueNotifier<({Destination active, LeadBoard? board})>((active: Destination.history, board: null));
   final _contextPane = ValueNotifier<Widget?>(null);
-  // 领航 has not said yet what its list is (it does once its page is on screen): until then its column keeps its place.
+  // 领航's first request for its board has no answer yet: until it has, its column keeps its place, empty.
   final _leadListComing = ValueNotifier(false);
   String _projectScope = '';
 
@@ -500,11 +500,11 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     screen = LeadScreen(
       key: UniqueKey(), client: client, feed: current, wait: widget.feedWait, initialTask: task,
       initialPage: page, initialChannel: channel, select: _select,
-      onWorkspace: (active, board, contextList) {
+      onWorkspace: (active, board, contextList, settled) {
         if (mounted && _section == screen) {
           _railState.value = (active: active, board: board ?? _railState.value.board);
           _contextPane.value = contextList;
-          _leadListComing.value = false;
+          _leadListComing.value = !settled;
         }
       },
     );
