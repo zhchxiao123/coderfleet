@@ -1,6 +1,6 @@
 # ============================================================
 #  CoderFleet — 统一工作容器镜像
-#  包含：Python 3.12 / Node.js 22 / Rust / Java 21 + Maven
+#  包含：Python 3.12 / Node.js 24 / Rust / Java 21 + Maven
 #        Codex CLI / Claude Code / OpenCode / Hermes / Grok / Kimi / Pi
 #        FFmpeg / LibreOffice (headless) / Playwright + Chromium
 #  平台：linux/amd64 + linux/arm64（多平台镜像）
@@ -53,10 +53,12 @@ RUN mkdir -p -m 755 /etc/apt/keyrings \
     && apt-get install -y gh \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
-# ── Node.js 22 (via NodeSource) ───────────────────────────
-# pi (@earendil-works/pi-coding-agent) requires node>=22.19.0; bumped from 20.
-RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
-    && apt-get install -y nodejs \
+# ── Node.js 24 (via NodeSource) ───────────────────────────
+# DeepSeek Harness 0.3.0-rc.2 requires at least 24.22.3 on the Node 24 line.
+RUN curl -fsSL https://deb.nodesource.com/setup_24.x -o /tmp/nodesource.sh \
+    && bash /tmp/nodesource.sh && rm /tmp/nodesource.sh \
+    && apt-get install -y 'nodejs=24.*' \
+    && dpkg --compare-versions "$(node -p 'process.versions.node')" ge 24.22.3 \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # 验证 Node 版本并安装常用全局包
@@ -65,8 +67,7 @@ RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
 # optionalDependencies — e.g. @anthropic-ai/claude-code's native binary —
 # while still exiting 0). Don't float this back to npm@latest without first
 # checking those issues are closed upstream.
-RUN node --version && npm --version \
-    && npm install -g npm@11.4.2
+RUN node --version && npm install -g npm@11.4.2 && npm --version
 
 # ── Python 3.12 (via deadsnakes PPA) ─────────────────────
 RUN apt-get update && apt-get install -y --no-install-recommends \

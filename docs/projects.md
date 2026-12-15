@@ -48,7 +48,9 @@
 所有项目默认共用一个镜像，在「通用 → 高级 → 工作区与镜像」里下载或者自己构建。「下载镜像」取的是随 App 每个版本发布的现成镜像，按这台机器的芯片（Intel / AMD 或 ARM）自动选择。镜像基于 Ubuntu 24.04，带有：
 
 - 各家编程 CLI：Claude Code、Codex、OpenCode、Hermes、Grok、Kimi、Pi、Antigravity
-- 运行时：Node.js 22、Python 3.12、Rust、Java 21 和 Maven
+- 运行时：Node.js 24（至少 24.22.3）、Python 3.12、Rust、Java 21 和 Maven
 - 工具：`gh`、FFmpeg、LibreOffice、Playwright 和 Chromium、code-server
 
 想改镜像里装的东西，就改工作区里的 `Dockerfile`，然后点「自己构建」并重启项目。之后再点「下载镜像」会换回现成的镜像。
+
+已有工作区的 `Dockerfile` 会保留。如果自己构建的镜像仍在使用 Node.js 22，请对照[共享镜像模板](https://github.com/zhchxiao123/coderfleet/blob/main/node-app/template/Dockerfile)更新 Node.js 安装段，重新构建并重启项目。可在项目终端运行 `node --version` 核对版本。

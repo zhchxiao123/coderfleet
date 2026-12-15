@@ -1,6 +1,6 @@
 # CoderFleet 接入 DeepSeek Harness
 
-2026-12-15，基于 CoderFleet `f967a2c`，对照 [DeepSeek Harness 源码 5cbf6b8](https://github.com/deepseek-ai/deepseek-harness/tree/5cbf6b8d614020bb10f4c1343b0f26c61a40767f) 和 [npm 发布包 0.3.0-rc.2](https://registry.npmjs.org/@deepseek-ai/dsh/0.3.0-rc.2)。本分支只做实验，未启用新账号。
+2026-12-15，基于 CoderFleet `f967a2c`，对照 [DeepSeek Harness 源码 5cbf6b8](https://github.com/deepseek-ai/deepseek-harness/tree/5cbf6b8d614020bb10f4c1343b0f26c61a40767f) 和 [npm 发布包 0.3.0-rc.2](https://registry.npmjs.org/@deepseek-ai/dsh/0.3.0-rc.2)。研究分支将共享镜像模板升级到 Node.js 24，尚未预装 dsh 或启用新账号。
 
 ## 建议
 
@@ -41,7 +41,7 @@ const display = { ...prior, ...tool };
 
 ## 落地顺序
 
-1. **先验证运行环境。** [Dockerfile](../../node-app/template/Dockerfile) 的共享 Node 是 22，发布包要求 `^24.22.3 || >=26.13.1`。先在项目镜像给 dsh 单装固定版本 Node 和 CLI，用绝对路径包装启动，保留其他 CLI 使用的 Node 与 npm。分别验证 Linux arm64 和 x64 的原生依赖，以及默认权限下读写、执行测试、取消和退出。Linux 的[沙箱实现](https://github.com/deepseek-ai/deepseek-harness/blob/5cbf6b8d614020bb10f4c1343b0f26c61a40767f/packages/sandbox/sandbox-local/README.md) 会探测 bubblewrap 和 Landlock。运行器不可用时明确报告，不自动提权。
+1. **共享 Node.js 24。** dsh 发布包要求 `^24.22.3 || >=26.13.1`。[Dockerfile](../../node-app/template/Dockerfile) 用 NodeSource 的 24.x，构建时检查最低版本 24.22.3，保留 npm 11.4.2。worker 和 dsh 可用同一个 Node。后续在镜像中安装固定版本的 dsh，分别验证 Linux arm64 和 amd64 的原生依赖、默认权限下的读写、执行测试、取消和退出。Linux 的[沙箱实现](https://github.com/deepseek-ai/deepseek-harness/blob/5cbf6b8d614020bb10f4c1343b0f26c61a40767f/packages/sandbox/sandbox-local/README.md) 会探测 bubblewrap 和 Landlock。运行器不可用时明确报告，不自动提权。
 2. **账号和凭据。** 在 [accounts.ts](../../node-app/src/accounts.ts) 注册 `dsh`，独立挂载 `/home/byclaw/.dsh`，设置 `DSH_HOME`、`DSH_TELEMETRY_DISABLED=1`，首版只接受 `DEEPSEEK_API_KEY`。在 [conf.ts](../../node-app/src/conf.ts)、[桌面](../../node-app/ui/js/accounts.js) 和 [手机](../../mobile/lib/src/ui/account_manager.dart) 补齐只允许环境变量认证的选择及校验。现有 `envAuth` 只表示允许环境变量，仍会给出登录选项。ACP 的 `authenticate` 不验证模型凭据。[官方适配器](https://github.com/deepseek-ai/deepseek-harness/blob/5cbf6b8d614020bb10f4c1343b0f26c61a40767f/packages/llm/llm-deepseek-api-key/README.md) 使用 Messages 协议，不能直接照搬系统模型的 Chat Completions 地址。
 3. **先核对隔离再开放共享。** [compose.ts](../../node-app/src/compose.ts) 在单账号项目使用 `env_file`，多账号项目由 [docker.ts](../../node-app/src/docker.ts) 的 `accountExec` 按轮注入。同一容器会挂载各账号目录，[基础配置](https://github.com/deepseek-ai/deepseek-harness/blob/5cbf6b8d614020bb10f4c1343b0f26c61a40767f/packages/bundle/base/cordis.patch.yml) 还会优先读取托管凭据。验证换 key、空 key、账号切换和两个项目共用账号，避免读到旧凭据或其他账号的文件。分别测直连与 relay，确认模型请求遵守出口，回环 MCP 走 `NO_PROXY`。
 4. **复用现有对话链。** 分别在 [tasks.ts](../../node-app/src/tasks.ts) 的 `WORKERS` 和 [acp-worker.ts](../../node-app/src/acp-worker.ts) 的 `ACP_AGENTS` 注册，`requireDefaultMode: false`，关闭机器助手和插话，后续消息排队。保持手动审批，不加入 `AUTO_KEEPS_FIXED_RULES`。先用默认模型，同步收紧 `takesModel`，否则新类型会自动接受任意模型名。开放模型选择时读取 [分组配置项](https://github.com/deepseek-ai/deepseek-harness/blob/5cbf6b8d614020bb10f4c1343b0f26c61a40767f/packages/acp/acp/src/model-control.ts) 中的原始 `value`，显示 `name`。思考强度也需读取实际选项。
@@ -49,7 +49,9 @@ const display = { ...prior, ...tool };
 
 ## 复现
 
-在仓库根目录运行。实测环境为 Linux arm64，worker 使用 Node 22.23.5，dsh 使用 Node 26.14.0，pnpm 10.34.10。已编译的项目可以跳过第一行。将 `DSH_NODE` 设为符合版本要求的 Node 可执行文件绝对路径。临时安装跳过生命周期脚本，排除了下载较慢的 Linux arm64 LibreOffice 二进制包，本次未验证文档工具。pnpm 提示 OpenTelemetry 同级依赖版本不匹配，实验关闭了遥测。
+在 Linux arm64 上使用 NodeSource 的 Node.js 24.24.0 同时运行 worker 与 dsh，9 项检查全部通过。另在宿主机现有的 CoderFleet arm64 镜像中离线升级 Node 和 npm，确认 Codex、Claude Code、OpenCode、Pi、Trellis、Playwright 均能输出版本。该检查只覆盖已有的 CLI 版本。在当前工作容器中切到 Node.js 24.24.0 后，另确认了 Codex 0.177.3、Claude Code 2.1.335、OpenCode 1.19.6、Pi 1.7.0、Trellis 0.6.17 和 Playwright 1.65.2 能启动并输出版本。
+
+在仓库根目录运行以下命令，使用符合要求的 Node 24 和 pnpm 10（实测 10.34.10）。已编译的项目可以跳过第一行。临时安装跳过生命周期脚本，排除了下载较慢的 Linux arm64 LibreOffice 二进制包，本次未验证文档工具。pnpm 提示 OpenTelemetry 同级依赖版本不匹配，实验关闭了遥测。
 
 ```bash
 (cd node-app && npm ci && npm run build)
@@ -62,7 +64,7 @@ cat > "$probe_dir/package.json" <<'JSON'
 }
 JSON
 (cd "$probe_dir" && pnpm install --ignore-scripts)
-node scripts/deepseek-harness-probe.mjs "$DSH_NODE" "$probe_dir/node_modules/@deepseek-ai/dsh/lib/bin.js"
+node scripts/deepseek-harness-probe.mjs "$(command -v node)" "$probe_dir/node_modules/@deepseek-ai/dsh/lib/bin.js"
 ```
 
-预期出现 9 行 `PASS`。其中 `moved` 验证跨目录请求会被拒绝，`interrupt` 验证中断退出。脚本会清理临时会话和测试文件，安装目录可复用。当前环境没有 Docker CLI，项目镜像构建、真实账号登录与计费、代理出口、容器重建和客户端交互仍需单独验收。
+预期出现 9 行 `PASS`。其中 `moved` 验证跨目录请求会被拒绝，`interrupt` 验证中断退出。脚本会清理临时会话和测试文件，安装目录可复用。Docker Hub 拉取 Ubuntu 基础镜像时连接被重置。完整双架构镜像构建、真实账号登录与计费、代理出口、容器重建和客户端交互仍需单独验收。
