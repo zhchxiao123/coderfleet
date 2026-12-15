@@ -34,9 +34,14 @@
     if (p === 'projects') return projects;
     if (p === 'accounts') return accounts;
     if (p === 'operations') return operations;
+    if (p.startsWith('search')) return { results: [], next: null };
+    if (/^conversations\/[^/]+\/changes/.test(p)) { await new Promise(r => setTimeout(r, 30000)); return { turns: [], unchanged: true }; }
+    if (p.startsWith('conversations/')) return [];
     if (p.startsWith('conversations')) return [
       { id: 'c1', name: '对话', projectId: 'ai-workspace', account: 'zhchxiao123456-proton-me', status: 'running', updatedAt: new Date().toISOString() },
-      { id: 'c2', name: '对话', projectId: 'dsh-cubesandbox-verify', account: 'zhchxiao123456-proton-me', status: 'running', updatedAt: new Date().toISOString() }];
+      { id: 'c2', name: '对话', projectId: 'dsh-cubesandbox-verify', account: 'zhchxiao123456-proton-me', status: 'running', updatedAt: new Date().toISOString() },
+      ...['排查项目Tab顶部与底部项目不一致', '研究 deepseek-harness 集成方案', 'CoderFleet 双端项目页去重与截图验收', '直接发布版本到TestFlight', '优化AI问答流式输出打字机效果', 'Reminis产品iPad适配改造研究']
+        .map((name, i) => ({ id: 'h' + i, name, projectId: i < 3 ? 'ai-workspace' : 'by-framework', account: 'zhchxiao123456-proton-me', status: 'done', updatedAt: new Date(Date.now() - i * 3600e3).toISOString() }))];
     if (p === 'lead') return { enabled: false, items: [], rules: [], watching: [] };
     if (p.startsWith('lead/changes')) { await new Promise(r => setTimeout(r, 30000)); return { unchanged: true }; }
     if (method !== 'GET') console.warn('[mock] unhandled', method, p);

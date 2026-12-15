@@ -62,7 +62,8 @@
         const target = CF.state.conversations.find(c => c.id === view.conversationId);
         if (target && !matchesOrigin(target)) origin = '全部';
       }
-      if (!fromTrail) leadSearch.value = '';
+      // Going from one conversation to another (a search hit, say) keeps the search; going to another page ends it.
+      if (!fromTrail && !(view.name === 'chat' && CF.state.view.name === 'chat')) clearSearch();
       CF.state.view = view;
       remember(view);
       renderSidebar();
@@ -129,7 +130,7 @@
     CF.dock.reset();
     CF.state.lead = null;
     origin = '全部';
-    leadSearch.value = '';
+    clearSearch();
     CF.state.backendId = id;
     CF.state.connected = false;
     localStorage.setItem('cf.backend', id);
@@ -217,16 +218,16 @@
       remote)));
   }
 
+  // The one search of the window (⌘K), at the top of the left column on every page. On the conversations page it
+  // narrows their list (names, projects and what was said) and the left column lists the tasks it finds; elsewhere
+  // the left column lists both.
   let filter = '';
-  const searchFor = () => { filter = search.value.trim(); CF.sidebar.searchMessages(filter); renderConversations(); };
+  const searchFor = () => { filter = leadSearch.value.trim(); CF.sidebar.searchMessages(filter); renderSidebar(); };
+  const clearSearch = () => { leadSearch.value = ''; filter = ''; CF.sidebar.searchMessages(''); };
   // While an input method is composing (拼音 before a 汉字 is picked), the text is not the words yet: the search waits for them.
-  const search = h('input', { placeholder: '搜索对话、项目…', spellcheck: false, 'aria-label': '搜索对话', on: {
-    input: event => { if (!event.isComposing) searchFor(); },
-    compositionend: searchFor,
-  } });
-  const leadSearch = h('input', {placeholder:'搜索任务、对话', 'aria-label':'搜索任务、对话', on:{
-    input:e=>{if(!e.isComposing) renderSidebar();}, compositionend:()=>renderSidebar(),
-    keydown:e=>{if(e.key==='Escape'){leadSearch.value='';renderSidebar();}}
+  const leadSearch = h('input', {placeholder:'搜索对话、任务', spellcheck:false, 'aria-label':'搜索对话、任务', on:{
+    input:e=>{if(!e.isComposing) searchFor();}, compositionend:searchFor,
+    keydown:e=>{if(e.key==='Escape'){clearSearch();renderSidebar();}}
   }});
   const leadTop = h('div.sidebar-top',h('label.search',CF.icon('search',14),leadSearch,h('span.kbd',CF.transport?.platform==='darwin'?'⌘K':'Ctrl K')));
   let origin = '全部';
@@ -242,9 +243,9 @@
     if (!target) { CF.app.go({ name: 'projects' }); CF.toast('先新建一个项目'); return; }
     CF.app.go({ name: 'chat', projectId: target.id });
   } } }, CF.icon('compose', 15));
-  const searchTop = h('div.sidebar-top',
-    h('label.search', CF.icon('search', 14), search),
-    newChat);
+  // The conversation list's own row: where they come from, and a new one. Searching is the left column's.
+  const originTabs = h('div.lb-slices.origin-tabs');
+  const searchTop = h('div.sidebar-top.list-top', originTabs, newChat);
   const renderConversations = () => conversationsHost.replaceChildren(CF.sidebar.list(filter, matchesOrigin));
   // Background operations (image builds, container starts): a progress row above the backend row.
   const activityHost = h('div.activity-host');
@@ -382,7 +383,7 @@
       item('container','项目',view.name==='projects',()=>CF.app.go({name:'projects'})),
       item('accounts','账号',view.name==='accounts',()=>CF.app.go({name:'accounts'})),
       settings,
-      board || query ? CF.leadBoard.shortcutsPanel(query) : null,
+      board || query ? CF.leadBoard.shortcutsPanel(query, { conversations: view.name !== 'chat' }) : null,
     ].filter(Boolean));
     navigation.scrollTop = scroll;
     backendButton.querySelector('.nav-label').replaceChildren(h('b',current?.name || '未连接'),
@@ -409,9 +410,9 @@
     // method is composing and leaves the 拼音 typed so far in the field.
     if (sidebar.firstChild !== searchTop) sidebar.replaceChildren(searchTop);
     while (searchTop.nextSibling) searchTop.nextSibling.remove();
+    originTabs.replaceChildren(...['全部','领航派发','我发起的'].map(name=>
+      h('button'+(origin===name?'.active':''),{on:{click:()=>{origin=name;renderSidebar();}}},name)));
     sidebar.append(...[
-      h('div.lb-slices.origin-tabs',['全部','领航派发','我发起的'].map(name=>
-        h('button'+(origin===name?'.active':''),{on:{click:()=>{origin=name;renderSidebar();}}},name))),
       CF.state.connected ? CF.sidebar.scope() : null,
       h('div.sidebar-scroll',conversationsHost),
     ].filter(Boolean));
