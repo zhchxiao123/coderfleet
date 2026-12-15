@@ -110,6 +110,8 @@ void main() {
   });
 
   testWidgets('what 领航 said unasked notifies once in the background, and a tap opens its page', (tester) async {
+    tester.view.physicalSize = const Size(1179, 2556);
+    addTearDown(tester.view.reset);
     final backend = FakeBackend()..seedDemo();
     backend.lead = {'configured': true, 'enabled': true, 'names': ['gpt'], 'chosen': '', 'rules': [], 'watching': [], 'rest': 0, 'working': null, 'draft': '', 'step': ''};
     backend.leadItems.add({'id': 'b1', 'at': '2026-12-14T01:00:00.000Z', 'type': 'lead', 'text': '等你的有 1 件：「导出报表」失败了', 'proactive': 'brief'});

@@ -14,6 +14,8 @@ import 'package:flutter/material.dart';
 import '../backend.dart';
 import '../clock.dart';
 import '../models.dart';
+import 'glass.dart';
+import 'sidebar.dart';
 import 'theme.dart';
 
 const _weekdays = [(1, '一'), (2, '二'), (3, '三'), (4, '四'), (5, '五'), (6, '六'), (0, '日')];
@@ -68,10 +70,11 @@ String _reading(DateTime wall) {
 }
 
 class SchedulesScreen extends StatefulWidget {
-  const SchedulesScreen({super.key, required this.client, required this.onConversation});
+  const SchedulesScreen({super.key, required this.client, required this.onConversation, this.drawer});
   final BackendClient client;
   /// Opens a conversation a run started (the list's own way in, so it is the same screen as from the list).
   final void Function(String conversationId) onConversation;
+  final Widget? drawer;
   @override
   State<SchedulesScreen> createState() => _SchedulesScreenState();
 }
@@ -146,10 +149,18 @@ class _SchedulesScreenState extends State<SchedulesScreen> with _ScheduleActions
     final palette = context.palette;
     final list = items;
     final zone = workspaceZone.isEmpty ? '手机的时区' : ' $workspaceZone ';
-    return Scaffold(
-      appBar: AppBar(title: const Text('定时'), actions: [
-        if (list != null && list.isNotEmpty) IconButton(key: const ValueKey('newSchedule'), icon: const Icon(Icons.add), tooltip: '新建定时', onPressed: () => edit()),
-      ]),
+    return WorkspaceScaffold(
+      drawer: widget.drawer,
+      appBar: (rail) => AppBar(
+        automaticallyImplyLeading: !rail,
+        leading: rail ? SidebarToggle.maybe(context) : widget.drawer != null ? const SidebarButton() : null,
+        titleSpacing: rail ? 16 : null,
+        shape: rail ? Border(bottom: BorderSide(color: palette.line, width: .5)) : null,
+        title: const Text('定时'),
+        actions: [
+          if (list != null && list.isNotEmpty) IconButton(key: const ValueKey('newSchedule'), icon: const Icon(Icons.add), tooltip: '新建定时', onPressed: () => edit()),
+        ],
+      ),
       body: RefreshIndicator.adaptive(onRefresh: reload, child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
         Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 8), child: Text('到点开一个新对话去做，或接着某个对话发一条；时间按$zone。点一行看它的详情和每次运行。', style: TextStyle(color: palette.text3, fontSize: 13))),
         if (error != null) Padding(padding: const EdgeInsets.all(16), child: Text(error!, style: TextStyle(color: palette.red))),
@@ -356,8 +367,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> with _ScheduleActions {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final item = this.item;
-    return Scaffold(
-      appBar: AppBar(title: const Text('定时')),
+    return WorkspaceScaffold(
+      appBar: (_) => AppBar(title: const Text('定时')),
       body: item == null
           ? Center(child: error != null ? Padding(padding: const EdgeInsets.all(16), child: Text(error!, style: TextStyle(color: palette.red))) : const CircularProgressIndicator.adaptive())
           : RefreshIndicator.adaptive(onRefresh: reload, child: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 32), children: [
@@ -664,8 +675,8 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
     final shown = (conversations ?? const <Conversation>[])
         .where((entry) => words.isEmpty || '${entry.name} ${_projectName(entry.projectId)}'.toLowerCase().contains(words)).take(30).toList();
     Widget field(String title, Widget child) => Padding(padding: const EdgeInsets.only(top: 14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: label), const SizedBox(height: 6), child]));
-    return Scaffold(
-      appBar: AppBar(title: Text(was == null ? '新建定时' : '编辑定时')),
+    return WorkspaceScaffold(
+      appBar: (_) => AppBar(title: Text(was == null ? '新建定时' : '编辑定时')),
       // Built whole (not lazily): what the user confirms is always there to scroll to.
       body: SafeArea(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('到点开一个新对话去做，或接着某个对话发一条；可以只一次，也可以反复。', style: TextStyle(color: palette.text3, fontSize: 13)),

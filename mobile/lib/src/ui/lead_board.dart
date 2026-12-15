@@ -6,6 +6,7 @@ import '../clock.dart';
 import '../models.dart';
 import '../state.dart';
 import 'file_view.dart';
+import 'sidebar.dart';
 import 'theme.dart';
 
 // The groups of the list, in order: what is the user's (a card, or a result to accept), what stands still, what goes on.
@@ -22,7 +23,7 @@ Future<String?> _choose(
   BuildContext context,
   String title,
   Map<String, String> choices,
-) => showModalBottomSheet<String>(
+) => showAdaptiveSheet<String>(
   context: context,
   useSafeArea: true,
   showDragHandle: true,
@@ -227,11 +228,15 @@ class LeadBoardPanel extends StatefulWidget {
     required this.onChannel,
     required this.open,
     required this.decide,
+    this.masterDetail = false,
+    this.onSelectTask,
   });
   final LeadFeed feed;
   final String channel, tab, initialTask;
   final Widget Function() chat;
   final ValueChanged<String> openChannel, showTask, onChannel, open, decide;
+  final bool masterDetail;
+  final ValueChanged<String>? onSelectTask;
   @override
   State<LeadBoardPanel> createState() => LeadBoardPanelState();
 }
@@ -278,7 +283,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
 
   Future<String?> _chooseChannel(LeadChannel? current, {bool search = false}) {
     var query = '';
-    return showModalBottomSheet<String>(
+    return showAdaptiveSheet<String>(
       context: context,
       useSafeArea: true,
       showDragHandle: true,
@@ -809,7 +814,11 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
         children: [
           Row(children: [
-            IconButton(tooltip: '返回列表', onPressed: () => setState(() => detail = ''), icon: const Icon(Icons.arrow_back)),
+            if (!widget.masterDetail)
+              IconButton(tooltip: '返回列表', onPressed: () {
+                setState(() => detail = '');
+                widget.onSelectTask?.call('');
+              }, icon: const Icon(Icons.arrow_back)),
             Expanded(child: Text(board.channel(t.channel)?.name ?? '未分类', maxLines: 1, overflow: TextOverflow.ellipsis,
               style: TextStyle(color: context.palette.text2))),
             IconButton(tooltip: t.pinned ? '取消置顶' : '置顶', onPressed: busy ? null : () => _run(() => _act(t, 'pin')),
@@ -972,6 +981,15 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     super.dispose();
   }
 
+  void selectTask(String id) {
+    final task = board.tasks.where((t) => t.id == id).firstOrNull;
+    setState(() {
+      detail = id;
+      if (task != null) bucket = task.group;
+    });
+    widget.onSelectTask?.call(id);
+  }
+
   @override
   void didUpdateWidget(LeadBoardPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -981,6 +999,12 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
       _folded.clear();
       _search.clear();
       searching = false;
+    } else if (oldWidget.initialTask != widget.initialTask && widget.initialTask.isNotEmpty) {
+      final task = board.tasks.where((t) => t.id == widget.initialTask).firstOrNull;
+      if (task != null) {
+        detail = task.id;
+        bucket = task.group;
+      }
     }
   }
 
@@ -1108,7 +1132,10 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     return Padding(padding: const EdgeInsets.only(bottom: 10), child: DecoratedBox(
       decoration: ShapeDecoration(shape: shape, shadows: suggested ? null : context.soft.lift),
       child: Material(color: suggested ? Colors.transparent : p.surface, shape: shape, clipBehavior: Clip.antiAlias, child: InkWell(
-      onTap: () => setState(() => detail = t.id),
+      onTap: () {
+        setState(() => detail = t.id);
+        widget.onSelectTask?.call(t.id);
+      },
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
         child: Row(
@@ -1380,7 +1407,8 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     final tasks = board.tasks
         .where((t) => widget.channel.isEmpty || t.channel == widget.channel)
         .toList();
-    final current = tasks.where((t) => t.id == detail).firstOrNull;
+    final picked = tasks.where((t) => t.id == detail).firstOrNull;
+    final current = picked ?? (widget.masterDetail && tasks.isNotEmpty ? tasks.first : null);
     if(widget.tab=='频道') return _channels(c,tasks);
     return Column(
       children: [

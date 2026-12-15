@@ -66,7 +66,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   Future<void> _startChat(Project project, {_DraftAction? action}) async {
     final current = feed;
     if (project.choices.isEmpty) return _open(project: project, action: action);
-    final account = await showModalBottomSheet<ProjectAccount>(
+    final account = await showAdaptiveSheet<ProjectAccount>(
       context: context,
       isScrollControlled: true,
       builder: (context) => AccountPicker(project: project),
@@ -79,10 +79,11 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     try {
       final entries = records(await api.manage('GET', 'conversations?archived=1'));
       if (!mounted) return;
-      final id = await showModalBottomSheet<String>(
+      final id = await showAdaptiveSheet<String>(
         context: context,
         builder: (ctx) => SafeArea(
           child: ListView(
+            shrinkWrap: true,
             children: [
               if (entries.isEmpty) const ListTile(title: Text('还没有归档对话')),
               for (final item in entries)
@@ -186,7 +187,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     final entry = _entry;
     _entry = null;
     entry?.remove();
-    _sidebar.dispose();
+    _railState.dispose();
+    _contextPane.dispose();
     draft.dispose();
     _searchText.dispose();
     _typing?.cancel();
@@ -309,12 +311,25 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     if (!mounted || feed != current) return;
     final eligible = current.projects.where((item) => item.canChat).toList()..sort((a, b) => a.name.compareTo(b.name));
     final projects = pinnedFirst(eligible, pins, (item) => item.id);
-    final picked = await showModalBottomSheet<String>(context: context, builder: (sheet) => SafeArea(child: ListView(shrinkWrap: true, children: [
+    final picked = await showAdaptiveSheet<String>(context: context, builder: (sheet) => SafeArea(child: ListView(shrinkWrap: true, children: [
       ListTile(leading: Icon(search.project.isEmpty ? Icons.check : Icons.layers_outlined), title: const Text('全部项目'), onTap: () => Navigator.pop(sheet, '')),
       for (final item in projects)
         ListTile(leading: Icon(search.project == item.id ? Icons.check : Icons.folder_outlined), title: Text(item.name), onTap: () => Navigator.pop(sheet, item.id)),
     ])));
     if (picked != null) search.scope(project: picked);
+  }
+
+  Future<void> _pickListProject(ConversationFeed current) async {
+    final pins = await projectPins(current.client);
+    if (!mounted || feed != current) return;
+    final eligible = current.projects.where((item) => item.canChat).toList()..sort((a, b) => a.name.compareTo(b.name));
+    final projects = pinnedFirst(eligible, pins, (item) => item.id);
+    final picked = await showAdaptiveSheet<String>(context: context, builder: (sheet) => SafeArea(child: ListView(shrinkWrap: true, children: [
+      ListTile(leading: Icon(_projectScope.isEmpty ? Icons.check : Icons.layers_outlined), title: const Text('全部项目'), onTap: () => Navigator.pop(sheet, '')),
+      for (final item in projects)
+        ListTile(leading: Icon(_projectScope == item.id ? Icons.check : Icons.folder_outlined), title: Text(item.name), onTap: () => Navigator.pop(sheet, item.id)),
+    ])));
+    if (picked != null && mounted) setState(() => _projectScope = picked);
   }
 
   void _open({Conversation? conversation, Project? project, String? account, String? revealTurn, _DraftAction? action}) {
@@ -414,41 +429,61 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
 
   /// 定时, as on the desktop; a run's conversation opens from there as from the list.
   void _schedules() {
-    final client = widget.state.client;
-    if (client == null) return;
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => SchedulesScreen(client: client, onConversation: (id) {
+    final client = widget.state.client, current = feed;
+    if (client == null || current == null) return;
+    void openConv(String id) {
       final known = feed?.conversations.where((item) => item.id == id).firstOrNull;
       if (known != null) { _open(conversation: known); return; }
       // Not on the list's page yet (just opened): once the list has it.
       _pendingOpen = id;
       feed?.start();
       unawaited(feed?.refresh());
-    })));
+    }
+    if (hasRail(context)) {
+      _showSection(
+        SchedulesScreen(key: UniqueKey(), client: client, onConversation: openConv),
+        Destination.schedules,
+        contextList: null,
+        onLeave: () {},
+      );
+      return;
+    }
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => SchedulesScreen(client: client, onConversation: openConv)));
   }
 
   // Keep the chat mounted behind a primary section. Details and sheets still
-  // use the full navigator, but changing a section never slides the sidebar.
+  // use the full navigator, but changing a section never slides the rail.
   Widget? _section;
   LocalHistoryEntry? _entry;
-  final _sidebar = ValueNotifier<WorkspaceDrawer?>(null);
+  final _railState = ValueNotifier<({Destination active, LeadBoard? board})>((active: Destination.history, board: null));
+  final _contextPane = ValueNotifier<Widget?>(null);
+  String _projectScope = '';
 
   void _returnToChat() {
     Navigator.of(context).popUntil((route) => route.isFirst);
     _entry?.remove();
   }
 
-  void _showSection(Widget child, WorkspaceDrawer sidebar, VoidCallback onLeave) {
+  void _showSection(
+    Widget child,
+    Destination active, {
+    LeadBoard? board,
+    Widget? contextList,
+    required VoidCallback onLeave,
+  }) {
     _entry?.remove();
     _entry = LocalHistoryEntry(onRemove: () {
       if (_entry == null) return;
       _entry = null;
       if (!mounted) return;
       setState(() => _section = null);
-      _sidebar.value = null;
+      _railState.value = (active: Destination.history, board: _railState.value.board);
+      _contextPane.value = null;
       onLeave();
     });
     ModalRoute.of(context)!.addLocalHistoryEntry(_entry!);
-    _sidebar.value = sidebar;
+    _railState.value = (active: active, board: board ?? _railState.value.board);
+    _contextPane.value = contextList;
     setState(() => _section = child);
   }
 
@@ -462,14 +497,21 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     screen = LeadScreen(
       key: UniqueKey(), client: client, feed: current, wait: widget.feedWait, initialTask: task,
       initialPage: page, initialChannel: channel, select: _select,
-      onSidebar: (menu) {
-        if (mounted && _section == screen) _sidebar.value = menu;
+      onWorkspace: (active, board, contextList) {
+        if (mounted && _section == screen) {
+          _railState.value = (active: active, board: board ?? _railState.value.board);
+          _contextPane.value = contextList;
+        }
       },
     );
-    _showSection(screen, _drawer(current, active: task.isEmpty ? page : Destination.tasks), () {
-      openThreads--;
-      if (!_chatOpen) feed?.start();
-    });
+    _showSection(
+      screen,
+      task.isEmpty ? page : Destination.tasks,
+      onLeave: () {
+        openThreads--;
+        if (!_chatOpen) feed?.start();
+      },
+    );
   }
 
   void _manage(ConversationFeed current, Destination destination) {
@@ -479,11 +521,12 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       schedules: _schedules, openChat: _startChat, sidebar: menu,
     );
     if (_section is Workbench) {
-      _sidebar.value = menu;
+      _railState.value = (active: destination, board: _railState.value.board);
+      _contextPane.value = null;
       setState(() => _section = screen);
       return;
     }
-    _showSection(screen, menu, () {
+    _showSection(screen, destination, contextList: null, onLeave: () {
       if (feed == current && current.client == widget.state.client) {
         unawaited(current.refreshProjects().then((_) {
           if (mounted && feed == current) setState(() {});
@@ -503,7 +546,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     final eligible = current.projects.where((item) => item.canChat).toList()
       ..sort((a, b) => a.running != b.running ? (a.running ? -1 : 1) : a.name.compareTo(b.name));
     final projects = pinnedFirst(eligible, pins, (item) => item.id);
-    final picked = await showModalBottomSheet<Project>(context: context, isScrollControlled: true, builder: (context) => ProjectPicker(projects: projects));
+    final picked = await showAdaptiveSheet<Project>(context: context, isScrollControlled: true, builder: (context) => ProjectPicker(projects: projects));
     if (picked == null || !mounted || feed != current) return;
     // A project with several accounts: the conversation is with one of them, chosen here.
     await _startChat(picked, action: action);
@@ -511,7 +554,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
 
   void _backends() {
     final state = widget.state;
-    showModalBottomSheet<void>(context: context, builder: (sheet) {
+    showAdaptiveSheet<void>(context: context, builder: (sheet) {
       final palette = sheet.palette;
       return SafeArea(child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         for (final profile in state.profiles)
@@ -563,7 +606,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         return false;
       }
     }
-    final saved = await showModalBottomSheet<bool>(context: context, isScrollControlled: true, builder: (sheet) => StatefulBuilder(builder: (sheet, setSheet) {
+    final saved = await showAdaptiveSheet<bool>(context: context, isScrollControlled: true, builder: (sheet) => StatefulBuilder(builder: (sheet, setSheet) {
       final palette = sheet.palette;
       return Padding(
         padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.of(sheet).viewInsets.bottom),
@@ -604,8 +647,95 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     }
   }
 
+  /// Global search overlay (⌘K / rail search icon) on tablets (>=600pt).
+  Future<void> _openSearchDialog(ConversationFeed current) async {
+    final activeSearch = search;
+    if (activeSearch == null) return;
+    await showAdaptiveSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      maxWidth: 520,
+      maxHeight: 580,
+      builder: (sheet) {
+        final p = sheet.palette;
+        return Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 2, 8, 8),
+                child: Row(
+                  children: [
+                    Icon(CupertinoIcons.search, size: 18, color: p.text2),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: _searchText,
+                        autofocus: true,
+                        decoration: const InputDecoration(
+                          hintText: '搜索对话',
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          filled: false,
+                        ),
+                        onChanged: _search,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '关闭',
+                      icon: const Icon(Icons.close, size: 18),
+                      onPressed: () => Navigator.pop(sheet),
+                    ),
+                  ],
+                ),
+              ),
+              Divider(height: .5, color: p.line),
+              Expanded(
+                child: ListenableBuilder(
+                  listenable: Listenable.merge([current, activeSearch]),
+                  builder: (ctx, _) {
+                    if (activeSearch.query.isEmpty) {
+                      final items = current.conversations.take(12).toList();
+                      if (items.isEmpty) {
+                        return Center(child: Text('输入关键词搜索对话与消息', style: TextStyle(color: p.text3, fontSize: 13)));
+                      }
+                      return ListView.separated(
+                        itemCount: items.length,
+                        separatorBuilder: (_, _) => Padding(padding: const EdgeInsets.only(left: 16), child: Divider(color: p.line)),
+                        itemBuilder: (_, i) {
+                          final item = items[i];
+                          return _Row(
+                            conversation: item,
+                            project: _place(current.project(item.projectId), item),
+                            onTap: () {
+                              Navigator.pop(sheet);
+                              _returnToChat();
+                              _open(conversation: item);
+                            },
+                          );
+                        },
+                      );
+                    }
+                    return _searchList(current, activeSearch, onSelect: (hit) {
+                      Navigator.pop(sheet);
+                      _returnToChat();
+                      _openHit(hit);
+                    });
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    _endSearch();
+  }
+
   /// A search: its scope (project, 含已归档), then the backend's results in its order, as on the desktop.
-  Widget _searchList(ConversationFeed current, Search search) {
+  Widget _searchList(ConversationFeed current, Search search, {ValueChanged<SearchHit>? onSelect}) {
     final palette = context.palette;
     final small = TextStyle(color: palette.text3, fontSize: 13);
     final note = search.error != null ? '搜不了：${search.error}'
@@ -621,11 +751,203 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       if (note != null) Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 4), child: Text(note, style: small)),
       for (final (index, hit) in search.hits.indexed) ...[
         if (index > 0) Padding(padding: const EdgeInsets.only(left: 16), child: Divider(color: palette.line)),
-        _HitRow(hit: hit, project: current.project(hit.projectId)?.name ?? hit.projectId, onTap: () => _openHit(hit)),
+        _HitRow(hit: hit, project: current.project(hit.projectId)?.name ?? hit.projectId, onTap: () => (onSelect ?? _openHit)(hit)),
       ],
       if (search.next.isNotEmpty)
         Center(child: TextButton(onPressed: search.loading ? null : search.more, child: Text(search.loading ? '正在加载…' : '再看更多'))),
     ]);
+  }
+
+  /// Docked (264pt on >=900pt) or slide-over (286pt on 600..899pt) conversation timeline list.
+  Widget _conversationsContextList(ConversationFeed current) {
+    return Builder(builder: (ctx) {
+      final p = ctx.palette;
+      return Material(
+        color: listPaneColor(ctx),
+        shape: Border(right: BorderSide(color: p.line, width: .5)),
+        child: Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+          child: SafeArea(
+            right: false,
+            child: ListenableBuilder(
+              listenable: current,
+              builder: (ctx, _) {
+                final scoped = current.conversations.where((c) {
+                  if (_projectScope.isNotEmpty && c.projectId != _projectScope) return false;
+                  if (_origin == '领航派发') return c.dispatched;
+                  if (_origin == '我发起的') return !c.dispatched;
+                  return true;
+                }).toList();
+                final scopeName = _projectScope.isEmpty ? '全部项目' : (current.project(_projectScope)?.name ?? _projectScope);
+                final now = currentTime();
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(
+                      height: kToolbarHeight,
+                      padding: const EdgeInsets.only(left: 10, right: 4),
+                      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line, width: .5))),
+                      child: Row(
+                        children: [
+                          for (final label in ['全部', '领航派发', '我发起的'])
+                            GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => setState(() => _origin = label),
+                              child: Container(
+                                height: kToolbarHeight,
+                                alignment: Alignment.center,
+                                padding: const EdgeInsets.symmetric(horizontal: 6),
+                                decoration: label == _origin
+                                    ? BoxDecoration(border: Border(bottom: BorderSide(color: p.accent, width: 2)))
+                                    : null,
+                                child: Text(
+                                  label,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: label == _origin ? FontWeight.w600 : FontWeight.w500,
+                                    color: label == _origin ? p.accent : p.text2,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          const Spacer(),
+                          IconButton(
+                            tooltip: '新对话',
+                            icon: Icon(CupertinoIcons.square_pencil, size: 19, color: p.text),
+                            onPressed: () {
+                              WorkspaceLayout.closeOverlayOf(ctx);
+                              unawaited(_newChat());
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                    InkWell(
+                      onTap: () => unawaited(_pickListProject(current)),
+                      child: Container(
+                        height: 36,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line, width: .5))),
+                        child: Row(
+                          children: [
+                            Icon(_projectScope.isEmpty ? Icons.layers_outlined : Icons.folder_outlined, size: 14, color: p.text2),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                scopeName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: p.text),
+                              ),
+                            ),
+                            Text('${scoped.length} 个对话', style: TextStyle(fontSize: 11.5, color: p.text3)),
+                            const SizedBox(width: 2),
+                            Icon(CupertinoIcons.chevron_down, size: 11, color: p.text3),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: !current.loaded
+                          ? Center(child: current.error != null ? Text(current.error!, style: TextStyle(color: p.text3, fontSize: 12.5)) : const CircularProgressIndicator.adaptive())
+                          : scoped.isEmpty
+                          ? Center(child: Text('暂无对话', style: TextStyle(color: p.text3, fontSize: 13)))
+                          : ListView.builder(
+                              primary: false,
+                              padding: const EdgeInsets.fromLTRB(8, 6, 8, 16),
+                              itemCount: scoped.length + (current.hasMore ? 1 : 0),
+                              itemBuilder: (ctx, index) {
+                                if (index == scoped.length) return _More(onShown: current.loadMore);
+                                final item = scoped[index];
+                                final sec = _dateSection(item, now);
+                                final first = index == 0 || _dateSection(scoped[index - 1], now) != sec;
+                                final selected = _active != null && _activeId == item.id;
+                                final dot = item.waits ? p.amber : item.working ? p.accent : null;
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (first)
+                                      Padding(
+                                        padding: EdgeInsets.fromLTRB(8, index == 0 ? 4 : 12, 8, 4),
+                                        child: Text(
+                                          sec,
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: item.waits ? p.amber : item.working ? p.accent : p.text3,
+                                          ),
+                                        ),
+                                      ),
+                                    Material(
+                                      color: selected ? p.surface : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(10),
+                                      child: InkWell(
+                                        borderRadius: BorderRadius.circular(10),
+                                        onTap: () {
+                                          WorkspaceLayout.closeOverlayOf(ctx);
+                                          _open(conversation: item);
+                                        },
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Row(
+                                                children: [
+                                                  Expanded(
+                                                    child: Text(
+                                                      item.name,
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 13.5,
+                                                        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                                                        color: p.text,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 6),
+                                                  if (dot != null)
+                                                    Container(width: 6.5, height: 6.5, decoration: BoxDecoration(color: dot, shape: BoxShape.circle))
+                                                  else
+                                                    Text(relativeTime(item.updatedAt), style: TextStyle(fontSize: 11, color: p.text3)),
+                                                ],
+                                              ),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                _place(current.project(item.projectId), item),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(fontSize: 11.5, color: p.text3),
+                                              ),
+                                              if (item.taskTitle.isNotEmpty)
+                                                Padding(
+                                                  padding: const EdgeInsets.only(top: 1),
+                                                  child: Text(
+                                                    '${item.dispatched ? '领航派发' : '关联任务'} · ${item.taskTitle}',
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: TextStyle(fontSize: 11, color: p.accent),
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      );
+    });
   }
 
   WorkspaceDrawer _drawer(ConversationFeed current, {Destination active = Destination.history}) => WorkspaceDrawer(
@@ -639,13 +961,22 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     FocusScope.of(context).unfocus();
     _cancelRestore();
     switch (destination) {
-      case Destination.history:
       case Destination.search:
+        if (hasRail(context)) {
+          unawaited(_openSearchDialog(current));
+          return;
+        }
+        _returnToChat();
+        _endSearch();
+        _origin = '全部';
+        searching = true;
+        _showHistory();
+      case Destination.history:
       case Destination.compose:
         _returnToChat();
         _endSearch();
         _origin = '全部';
-        searching = destination == Destination.search;
+        searching = false;
         if (destination == Destination.compose) {
           widget.state.rememberChat(current.client.profile.id, null);
           setState(() {
@@ -653,6 +984,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
             browsing = false;
           });
           current.start();
+        } else if (dockSidebar(context) && _active != null) {
+          setState(() => browsing = false);
         } else {
           _showHistory();
         }
@@ -679,18 +1012,26 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     final current = feed;
     if (current == null) return _list(context);
     final section = _section;
-    return WorkspaceLayout(
-      sidebar: ValueListenableBuilder<WorkspaceDrawer?>(
-        valueListenable: _sidebar,
-        builder: (_, menu, _) => menu ?? _drawer(current),
+    final rail = ValueListenableBuilder<({Destination active, LeadBoard? board})>(
+      valueListenable: _railState,
+      builder: (_, st, _) => WorkspaceRail(feed: current, select: _select, active: st.active, board: st.board),
+    );
+    final mainStack = Stack(fit: StackFit.expand, children: [
+      Offstage(offstage: section != null, child: TickerMode(
+        enabled: section == null,
+        child: ExcludeFocus(excluding: section != null, child: _content(context, current)),
+      )),
+      ?section,
+    ]);
+    return ValueListenableBuilder<Widget?>(
+      valueListenable: _contextPane,
+      builder: (_, pane, _) => WorkspaceLayout(
+        rail: rail,
+        contextList: section == null ? _conversationsContextList(current) : pane,
+        onSearch: () => _select(Destination.search),
+        onCompose: () => unawaited(_newChat()),
+        child: mainStack,
       ),
-      child: Stack(fit: StackFit.expand, children: [
-        Offstage(offstage: section != null, child: TickerMode(
-          enabled: section == null,
-          child: ExcludeFocus(excluding: section != null, child: _content(context, current)),
-        )),
-        ?section,
-      ]),
     );
   }
 
@@ -705,7 +1046,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         child: active(),
       );
     }
-    if (browsing) {
+    if (browsing && !dockSidebar(context)) {
       return PopScope(
         canPop: _section != null,
         onPopInvokedWithResult: (popped, _) {
@@ -720,19 +1061,23 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       ));
     }
     final ios = iosGlass(context);
+    final rail = hasRail(context);
     return WorkspaceScaffold(
+      backgroundColor: rail ? chatCanvasColor(context) : null,
       drawer: _drawer(current),
       onDrawerChanged: (open) { if (open) FocusManager.instance.primaryFocus?.unfocus(); },
-      appBar: (docked) => AppBar(
-        leading: docked ? const SidebarToggle() : const SidebarButton(),
+      appBar: (hasWorkspaceRail) => AppBar(
+        automaticallyImplyLeading: !hasWorkspaceRail,
+        leading: hasWorkspaceRail ? const RailLeading() : const SidebarButton(),
         titleSpacing: 0,
-        backgroundColor: ios ? Colors.transparent : null,
-        flexibleSpace: ios ? glassBar : null,
+        backgroundColor: hasWorkspaceRail ? chatCanvasColor(context) : ios ? Colors.transparent : null,
+        flexibleSpace: !hasWorkspaceRail && ios ? glassBar : null,
+        shape: hasWorkspaceRail ? Border(bottom: BorderSide(color: context.palette.line, width: .5)) : null,
         title: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: _backends,
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(docked ? '对话' : '新对话'),
+            Text(hasWorkspaceRail ? '对话' : '新对话'),
             ListenableBuilder(listenable: current, builder: (context, _) {
               final offline = current.loaded && current.error != null;
               return Row(children: [
@@ -779,26 +1124,30 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   Widget _list(BuildContext context) {
     final palette = context.palette;
     final current = feed;
+    final rail = hasRail(context);
+    final docked = dockSidebar(context);
     return WorkspaceScaffold(
       drawer: current == null ? null : _drawer(current),
-      appBar: (docked) => AppBar(
-        leading: docked ? const SidebarToggle() : searching || current == null ? BackButton(onPressed: _leaveHistory) : const SidebarButton(),
-        flexibleSpace: iosGlass(context) ? glassBar : null,
-        backgroundColor: iosGlass(context) ? Colors.transparent : null,
+      appBar: (hasWorkspaceRail) => AppBar(
+        automaticallyImplyLeading: !hasWorkspaceRail,
+        leading: hasWorkspaceRail ? const RailLeading() : searching || current == null ? BackButton(onPressed: _leaveHistory) : const SidebarButton(),
+        flexibleSpace: !hasWorkspaceRail && iosGlass(context) ? glassBar : null,
+        backgroundColor: !hasWorkspaceRail && iosGlass(context) ? Colors.transparent : null,
+        shape: hasWorkspaceRail ? Border(bottom: BorderSide(color: palette.line, width: .5)) : null,
         titleSpacing: 0,
         title: searching
             ? TextField(controller: _searchText, autofocus: true, decoration: const InputDecoration(hintText: '搜索对话', border: InputBorder.none, filled: false), onChanged: _search)
-            : docked ? const Text('对话') : GestureDetector(onTap: _backends, child: Row(mainAxisSize: MainAxisSize.min, children: [
+            : hasWorkspaceRail ? const Text('对话') : GestureDetector(onTap: _backends, child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Flexible(child: Text(widget.state.current?.name ?? 'CoderFleet',overflow:TextOverflow.ellipsis)),
                 const SizedBox(width: 4),
                 Icon(Icons.expand_more, size: 20, color: palette.text3),
               ])),
         actions: [
-          IconButton(icon: Icon(searching ? Icons.close : Icons.search), onPressed: () => searching ? _endSearch() : setState(() => searching = true)),
-          if (!searching && current?.client.canManage != true) IconButton(icon: const Icon(Icons.explore_outlined), tooltip: '领航', onPressed: _lead),
+          if (!rail) IconButton(tooltip: searching ? '关闭搜索' : '搜索对话', icon: Icon(searching ? Icons.close : Icons.search), onPressed: () => searching ? _endSearch() : setState(() => searching = true)),
+          if (!searching && !rail && current?.client.canManage != true) IconButton(icon: const Icon(Icons.explore_outlined), tooltip: '领航', onPressed: _lead),
           if (!searching && current?.client.canManage == true) IconButton(icon: const Icon(Icons.archive_outlined), tooltip:'已归档',onPressed:_archive),
-          if (!searching) IconButton(key: const ValueKey('schedules'), icon: const Icon(Icons.alarm), tooltip: '定时', onPressed: _schedules),
-          if (!searching) IconButton(icon: const Icon(Icons.edit_outlined), tooltip: '新对话', onPressed: _newChat),
+          if (!searching && !rail) IconButton(key: const ValueKey('schedules'), icon: const Icon(Icons.alarm), tooltip: '定时', onPressed: _schedules),
+          if (!searching && !docked) IconButton(icon: const Icon(CupertinoIcons.square_pencil), tooltip: '新对话', onPressed: _newChat),
         ],
       ),
       body: current == null

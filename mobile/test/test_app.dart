@@ -81,8 +81,17 @@ Future<void> teardown(WidgetTester tester) async {
   await tester.pump(const Duration(seconds: 2));
 }
 
-/// Navigate through the workspace sidebar, opening it first on narrow windows.
+/// Navigate through the workspace rail (>=600pt) or glass drawer (<600pt).
 Future<void> workspacePage(WidgetTester tester, String name) async {
+  final rail = find.byType(WorkspaceRail);
+  if (rail.evaluate().isNotEmpty) {
+    final railBtn = find.descendant(of: rail, matching: find.byTooltip(name));
+    if (railBtn.evaluate().isNotEmpty) {
+      await tester.tap(railBtn);
+      await settle(tester);
+      return;
+    }
+  }
   final open = find.byTooltip('打开侧栏');
   if (open.evaluate().isNotEmpty) {
     await tester.tap(open);

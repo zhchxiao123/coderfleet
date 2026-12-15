@@ -6,6 +6,7 @@ import 'dart:async';
 // flutter_markdown_plus builds on this library; one Material keeps one theme.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../backend.dart';
@@ -135,7 +136,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Future<void> _details() async {
     final item = quota;
-    await showModalBottomSheet<void>(
+    await showAdaptiveSheet<void>(
       context: context,
       builder: (sheet) => SafeArea(child: ListView(shrinkWrap: true, children: [
         ListTile(title: Text(title), subtitle: Text(_place)),
@@ -523,8 +524,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final task=widget.linkedTask;
     final worker=task?.workers.where((w)=>w.id==conversationId).firstOrNull;
     final hasTask=task!=null || widget.conversation?.taskId.isNotEmpty==true;
-    final inset = ios && !hasTask ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0.0;
+    final rail = hasRail(context);
+    final inset = ios && !hasTask && !rail ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0.0;
     return WorkspaceScaffold(
+      backgroundColor: rail ? chatCanvasColor(context) : null,
       drawer: widget.drawer?.call(conversationId),
       onDrawerChanged: (open) {
         if (open) {
@@ -533,18 +536,29 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           widget.feed.stop();
         }
       },
-      extendBodyBehindAppBar: ios && !hasTask,
-      appBar: (docked) => AppBar(
-        automaticallyImplyLeading: !docked,
-        leading: docked ? const SidebarToggle() : widget.onHistory != null ? BackButton(onPressed: widget.onHistory) : widget.drawer != null ? const SidebarButton() : null,
+      extendBodyBehindAppBar: ios && !hasTask && !rail,
+      appBar: (hasWorkspaceRail) => AppBar(
+        automaticallyImplyLeading: !hasWorkspaceRail,
+        leading: hasWorkspaceRail
+            ? const RailLeading()
+            : widget.onHistory != null
+            ? BackButton(onPressed: widget.onHistory)
+            : widget.drawer != null
+            ? const SidebarButton()
+            : null,
         titleSpacing: 0,
-        backgroundColor: ios ? Colors.transparent : null,
-        flexibleSpace: ios ? glassBar : null,
+        backgroundColor: hasWorkspaceRail
+            ? chatCanvasColor(context)
+            : ios
+            ? Colors.transparent
+            : null,
+        flexibleSpace: !hasWorkspaceRail && ios ? glassBar : null,
         scrolledUnderElevation: 0,
+        shape: hasWorkspaceRail ? Border(bottom: BorderSide(color: palette.line, width: .5)) : null,
         title: feed == null ? _heading() : ListenableBuilder(listenable: feed, builder: (_, _) => _heading()),
         actions: [
-          if (widget.onCompose != null) IconButton(tooltip: '新对话', icon: const Icon(CupertinoIcons.square_pencil), onPressed: widget.onCompose),
-          if (conversationId != null && !widget.client.canManage) IconButton(icon: const Icon(Icons.edit_outlined), tooltip: '重命名', onPressed: _rename),
+          if (widget.onCompose != null && !dockSidebar(context))
+            IconButton(tooltip: '新对话', icon: const Icon(CupertinoIcons.square_pencil), onPressed: widget.onCompose),
           if (conversationId != null) PopupMenuButton<String>(tooltip: '对话选项',
             onSelected: (choice) {
               switch (choice) {
@@ -555,8 +569,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             },
             itemBuilder: (_) => [
               PopupMenuItem(value: 'task', child: Text(task != null || widget.conversation?.taskTitle.isNotEmpty == true ? '查看任务' : '交给领航')),
+              const PopupMenuItem(value: 'rename', child: Text('重命名')),
               if (widget.client.canManage) ...const [
-                PopupMenuItem(value: 'rename', child: Text('重命名')),
                 PopupMenuItem(value: 'archive', child: Text('归档对话')),
                 PopupMenuItem(value: 'delete', child: Text('删除对话')),
               ],

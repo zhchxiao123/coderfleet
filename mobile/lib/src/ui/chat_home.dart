@@ -53,11 +53,18 @@ class _ChatComposer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return Container(
+    final view = View.of(context);
+    final dpr = view.devicePixelRatio;
+    final insets = view.viewInsets.bottom / dpr;
+    final availableHeight = (view.physicalSize.height / dpr) - insets;
+    final compactLines = insets > 0 && availableHeight < 520 ? 3 : 6;
+    final rail = hasRail(context);
+    final box = Container(
       padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
       decoration: BoxDecoration(
         color: palette.surface,
         borderRadius: BorderRadius.circular(22),
+        border: rail ? Border.all(color: palette.line) : null,
         boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.07), blurRadius: 20, offset: const Offset(0, 4))],
       ),
       child: Column(
@@ -68,7 +75,7 @@ class _ChatComposer extends StatelessWidget {
           TextField(
             controller: input,
             minLines: 1,
-            maxLines: 6,
+            maxLines: compactLines,
             textInputAction: TextInputAction.newline,
             decoration: InputDecoration(
               hintText: hint,
@@ -102,6 +109,15 @@ class _ChatComposer extends StatelessWidget {
           ),
         ],
       ),
+    );
+    return CallbackShortcuts(
+      bindings: onSend == null
+          ? const {}
+          : {
+              const SingleActivator(LogicalKeyboardKey.enter, meta: true): onSend!,
+              const SingleActivator(LogicalKeyboardKey.enter, control: true): onSend!,
+            },
+      child: box,
     );
   }
 }

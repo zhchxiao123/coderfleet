@@ -12,6 +12,8 @@ List<String> _asked(FakeBackend backend, String path) =>
 
 void main() {
   testWidgets('the list shows the latest page, more at its end, and searches on the backend', (tester) async {
+    tester.view.physicalSize = const Size(1179, 2556);
+    addTearDown(tester.view.reset);
     final backend = FakeBackend();
     final now = currentTime();
     // 第 1 条 is the newest, 第 70 条 the oldest.

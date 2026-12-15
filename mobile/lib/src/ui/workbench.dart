@@ -328,22 +328,25 @@ class _WorkbenchState extends State<Workbench> {
     final projectsTab = widget.sidebar.active == Destination.projects;
     final accountsTab = widget.sidebar.active == Destination.accounts;
     final ios = iosGlass(context);
+    final rail = hasRail(context);
     return WorkspaceScaffold(
-      drawer: dockSidebar(context) ? widget.sidebar : null,
-      extendBodyBehindAppBar: ios,
-      appBar: (docked) => AppBar(
-        leading: docked ? const SidebarToggle() : null,
-        titleSpacing: 0,
-        backgroundColor: ios ? Colors.transparent : null,
-        flexibleSpace: ios ? glassBar : null,
+      drawer: null,
+      extendBodyBehindAppBar: ios && !rail,
+      appBar: (hasWorkspaceRail) => AppBar(
+        automaticallyImplyLeading: !hasWorkspaceRail,
+        leading: hasWorkspaceRail ? SidebarToggle.maybe(context) : null,
+        titleSpacing: hasWorkspaceRail ? 16 : 0,
+        backgroundColor: !hasWorkspaceRail && ios ? Colors.transparent : null,
+        flexibleSpace: !hasWorkspaceRail && ios ? glassBar : null,
         scrolledUnderElevation: 0,
+        shape: hasWorkspaceRail ? Border(bottom: BorderSide(color: context.palette.line, width: .5)) : null,
         title: Text(
           projectsTab
               ? '项目'
               : accountsTab
               ? '账号'
-              : docked ? '设置' : '管理',
-          style: docked ? null : TextStyle(fontSize: ios ? 18 : 22, fontWeight: FontWeight.w600),
+              : '设置',
+          style: hasWorkspaceRail ? null : TextStyle(fontSize: ios ? 18 : 22, fontWeight: FontWeight.w600),
         ),
         actions: [
           if (projectsTab)
@@ -386,7 +389,7 @@ class _WorkbenchState extends State<Workbench> {
               child: ListView(
                 padding: EdgeInsets.fromLTRB(
                   15,
-                  10 + (ios ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0),
+                  10 + (ios && !rail ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0),
                   15,
                   24 + MediaQuery.paddingOf(context).bottom,
                 ),
