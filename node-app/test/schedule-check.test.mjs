@@ -40,14 +40,14 @@ test('a check command: what is refused, how its output is kept, how its exit cod
   assert.match(checkVerdict({ exitCode: null, timedOut: true }).note, /超时/);
 });
 
-test('the check container: read-only project, one writable folder, secrets covered, no sign-in, no privileges, limited', () => {
+test('the check container: read-only project, one writable folder, secrets covered, no sign-in, no privileges, limited', async () => {
   const project = temporary();
   try {
     for (const name of ['.env', '.env.example', 'config/.npmrc', 'keys/server.pem', 'node_modules/x/.env', 'src/app.js', '.ssh/id_ed25519', '.ssh/id_ed25519.pub']) {
       mkdirSync(join(project, name, '..'), { recursive: true });
       writeFileSync(join(project, name), 'x');
     }
-    assert.deepEqual(secretFiles(project).sort(), ['.env', '.ssh/id_ed25519', 'config/.npmrc', 'keys/server.pem']);
+    assert.deepEqual((await secretFiles(project)).sort(), ['.env', '.ssh/id_ed25519', 'config/.npmrc', 'keys/server.pem']);
     const args = checkArgs({ name: 'coderfleet-check-1', image: 'coderfleet:latest', platform: 'linux/arm64', network: 'coderfleet_intnet', env: ['HTTP_PROXY=http://172.21.0.2:7890', 'TZ=UTC'],
       projectPath: '/p', checkPath: '/p/.coderfleet/check', empty: '/state/check-empty', secrets: ['.env'], command: './check.sh' });
     const pairs = new Set(args.map((value, index) => args[index - 1] + ' ' + value));

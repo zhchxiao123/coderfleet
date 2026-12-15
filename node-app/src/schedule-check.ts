@@ -14,7 +14,8 @@
 // Exit 0: the run starts. Exit 1, and only 1: the condition is not met, no conversation. Anything else is an error.
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, rmSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, rmSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import { join, posix, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { masked, secretPath, serious } from './fixed-rules.js';
@@ -65,25 +66,28 @@ export function tail(value: string, bytes = CHECK_OUTPUT): string {
 const SKIP = new Set(['.git', 'node_modules', '.coderfleet-uploads', '.venv', 'venv', '__pycache__', '.dart_tool']);
 const MAX_SCAN = 50_000;
 const MAX_DEPTH = 12;
-/** The project's real secret files, relative (posix): covered in the check's container. */
-export function secretFiles(projectPath: string): string[] {
+/**
+ * The project's real secret files, relative (posix): covered in the check's container. Read a directory at a time without
+ * holding the backend: a big project takes seconds to walk, and the Apps are answered meanwhile.
+ */
+export async function secretFiles(projectPath: string): Promise<string[]> {
   const found: string[] = [];
   let seen = 0;
-  const walk = (directory: string, depth: number): void => {
+  const walk = async (directory: string, depth: number): Promise<void> => {
     if (depth > MAX_DEPTH || seen > MAX_SCAN) return;
     let names: import('node:fs').Dirent[];
-    try { names = readdirSync(directory, { withFileTypes: true }); } catch { return; }
+    try { names = await readdir(directory, { withFileTypes: true }); } catch { return; }
     for (const entry of names) {
       seen += 1;
       const path = join(directory, entry.name);
-      if (entry.isDirectory()) { if (!SKIP.has(entry.name)) walk(path, depth + 1); continue; }
+      if (entry.isDirectory()) { if (!SKIP.has(entry.name)) await walk(path, depth + 1); continue; }
       // A link is not covered: a mount over it would land where it points.
       if (!entry.isFile()) continue;
       const name = relative(projectPath, path).split(sep).join(posix.sep);
       if (secretPath(name) || secretPath('/' + name)) found.push(name);
     }
   };
-  walk(projectPath, 0);
+  await walk(projectPath, 0);
   return found;
 }
 
@@ -167,7 +171,7 @@ export class ScheduleChecks {
       const empty = join(this.scratch, 'check-empty');
       if (!existsSync(empty)) closeSync(openSync(empty, 'w'));
       const name = 'coderfleet-check-' + randomUUID().slice(0, 8);
-      const args = checkArgs({ name, image: host.image, platform: input.platform, network: host.networks[0] as string, env: host.env, projectPath: input.projectPath, checkPath, empty, secrets: secretFiles(input.projectPath), command: input.command });
+      const args = checkArgs({ name, image: host.image, platform: input.platform, network: host.networks[0] as string, env: host.env, projectPath: input.projectPath, checkPath, empty, secrets: await secretFiles(input.projectPath), command: input.command });
       const started = Date.now();
       const timeout = this.options.timeout ?? CHECK_TIMEOUT;
       return await new Promise<CheckOutcome>(resolve => {

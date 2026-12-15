@@ -2595,6 +2595,9 @@ export class Lead {
 
   /** One event, from the moment its run starts to the moment nothing of it is left going on. */
   private async attend(event: Event): Promise<void> {
+    // The run holds its lane from here, but does its work only once whoever started it is answered: what it does before its
+    // first wait (reading the state, finding its 工作间) is never the sender's receipt to wait for.
+    await new Promise<void>(resolve => setImmediate(resolve));
     const words = event.type === 'user' ? event.key.slice(2) : '';
     if (words) this.update(state => { for (const entry of state.pending) if (entry.id === words) entry.started = true; });
     this.changedChat();
