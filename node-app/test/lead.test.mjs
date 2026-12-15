@@ -108,9 +108,11 @@ test('new work goes to the project\'s usual account unless it is nearly used up'
 
 test('a phone may read and answer 领航 and pick its model, not switch it on or off or manage models', () => {
   for (const [method, path] of [['GET', 'lead'], ['GET', 'lead/changes'], ['GET', 'lead/files'], ['POST', 'lead/messages'], ['POST', 'lead/stop'], ['POST', 'lead/uploads'], ['GET', 'lead/uploads/0123456789abcdef-a.png'],
-    ['POST', 'lead/asks/abc123'], ['POST', 'lead/undo/abc123'], ['POST', 'lead/amend/abc123'], ['POST', 'lead/follow'], ['POST', 'lead/remember/abc123'], ['POST', 'lead/grants'], ['GET', 'lead/knowledge'], ['PUT', 'lead/knowledge/rules'], ['PUT', 'lead/knowledge/memory'], ['PUT', 'lead/knowledge/playbook'], ['DELETE', 'lead/limits/my-app'], ['POST', 'lead/dismiss'], ['PUT', 'conversations/abc/lead'], ['PUT', 'lead/model']])
+    ['POST', 'lead/asks/abc123'], ['POST', 'lead/undo/abc123'], ['POST', 'lead/follow'], ['POST', 'lead/remember/abc123'], ['GET', 'lead/knowledge'], ['PUT', 'lead/knowledge/rules'], ['PUT', 'lead/knowledge/memory'], ['PUT', 'lead/knowledge/playbook'], ['DELETE', 'lead/limits/my-app'], ['POST', 'lead/dismiss'], ['PUT', 'conversations/abc/lead'], ['PUT', 'lead/model']])
     assert.equal(deviceAllowed(method, path), true, method + ' ' + path);
   assert.equal(deviceAllowed('PUT', 'lead/settings'), false);
+  // 改口 and the grid are gone: the user says it in the task.
+  for (const path of ['lead/amend/abc123', 'lead/grants']) assert.equal(deviceAllowed('POST', path), false, path);
   // The lists an older version edited row by row are gone: 规矩、记忆、打法 are saved whole.
   for (const path of ['lead/memories', 'lead/playbooks']) assert.equal(deviceAllowed('POST', path), false, path);
   for (const [method, path] of [['GET', 'models'], ['POST', 'models'], ['PUT', 'models/a'], ['DELETE', 'models/a'], ['PUT', 'model-uses']]) assert.equal(deviceAllowed(method, path), false, method + ' ' + path);
@@ -134,6 +136,8 @@ const setup = async (script, { finished = false, accounts = 'NAME=claude-a TYPE=
   return { llm, env, talk, items, close: async () => { await env.close(); await llm.close(); } };
 };
 const event = prompt => prompt.split('## 现在要你处理的事\n')[1] ?? '';
+/** The conversation the first thing a task's session is told of is about (the task itself is named by an ID too, before it). */
+const conversationIn = prompt => /对话「[^」]*」（ID ([\w-]+)）/.exec(event(prompt))?.[1] ?? '';
 
 test('规矩、记忆、打法 over HTTP: read whole, saved against the version edited, a stale save refused in words; 记住？ and 记住： write the texts', { timeout: 120_000 }, async () => {
   const judgment = '派发只读调查时明确交代只查不改。';
@@ -224,19 +228,17 @@ test('规矩、记忆、打法 over HTTP: read whole, saved against the version 
     assert.equal(statSync(home).mode & 0o777, 0o700);
     assert.equal(statSync(join(home, 'rules.md')).mode & 0o777, 0o600);
     assert.deepEqual(readdirSync(home).filter(name => name.endsWith('.tmp')), []);
-    // The grid's route, as before: refused for what is not there, the view back otherwise.
-    assert.equal((await env.post('lead/grants', { action: 'grant', project: 'nope', type: 'answer' })).status, 409);
-    assert.equal((await env.post('lead/grants', { action: 'grant', type: 'merge' })).status, 409);
-    const granted = await env.post('lead/grants', { action: 'grant', type: 'answer', days: 3 });
-    assert.deepEqual(granted.body.grantCells[0].cells.map(item => [item.type, item.level]), [['answer', 'L2'], ['continue', 'L2'], ['skip', 'L2']]);
-    assert.equal((await env.post('lead/grants', { action: 'revoke', type: 'answer' })).body.grantCells[0].cells[0].level, 'L1');
+    // The grid is gone: neither its route nor its cells.
+    assert.equal((await env.post('lead/grants', { action: 'grant', type: 'answer' })).status, 404);
+    assert.equal('grantCells' in (await view()), false);
   } finally { await close(); }
 });
 
-test('领航 approves what the rules allow after looking, and records it', { timeout: 120_000 }, async () => {
+test('领航 approves what no fixed rule names in a conversation it was given, after looking, and records it', { timeout: 120_000 }, async () => {
   const { llm, env, talk, items, close } = await setup((prompt, results) => {
-    if (!results) return [['read_conversation', { conversation: /（ID ([\w-]+)）/.exec(prompt)[1] }]];
-    return [['approve', { rule: 'r1', reason: '只是列目录' }]];
+    const id = conversationIn(prompt);
+    if (!results) return [['read_conversation', { conversation: id }]];
+    return /<对话内容>/.test(results[0]) ? [['approve', { conversation: id, reason: '只是列目录' }]] : '';
   });
   try {
     // Not started yet: the approval waits for the user and no model is asked.
@@ -255,23 +257,20 @@ test('领航 approves what the rules allow after looking, and records it', { tim
     assert.equal(first.answer, 'ran');
     const [did] = await items('did');
     assert.equal(did.action, 'approve');
-    assert.equal(did.ruleId, 'r1');
-    assert.equal(did.reason, '规矩 r1：只是列目录');
+    assert.equal(did.reason, '只是列目录');
     assert.equal(did.conversationId, before);
     assert.deepEqual(did.evidence, []);
     assert.match(did.asked, /Bash：ls/);
     // The conversation shows whose approval it was.
     assert.deepEqual(first.lead, { tools: [did.toolId] });
     assert.ok(first.tools.some(tool => tool.id === did.toolId));
-    // The model saw the rules, the conversation and the request, and what it read of the conversation. A run that may grant
-    // something has no 工作间: nothing read in a project has a say in an approval.
-    assert.match(llm.requests[0].prompt, /用户的规矩[\s\S]*所有对话现在的状态[\s\S]*Bash/);
+    // The model saw the rules, the conversation and the request, fenced as material, and what it read of the conversation.
+    assert.match(llm.requests[0].prompt, /用户的规矩[\s\S]*所有对话现在的状态[\s\S]*<对话内容>[\s\S]*Bash/);
     assert.match(llm.requests[1].results[0], /<对话内容>[\s\S]*tool/);
-    assert.deepEqual(llm.requests[0].body.tools.map(tool => tool.name).filter(name => ['read', 'ls', 'grep', 'find', 'bash', 'write', 'run_command'].includes(name)), []);
-    assert.doesNotMatch(llm.requests[0].prompt, /# 工作间/);
     // The same approval is never handled twice, also after a restart.
-    // (The turn the approval let finish is read once, like every answer.)
-    await until(async () => llm.requests.length, value => value === 3, 'the finished turn read');
+    // (The turn the approval let finish is read once, like every answer: one run more.)
+    await until(async () => llm.requests.filter(entry => !entry.results).length, value => value === 2, 'the finished turn read');
+    await until(() => env.get('lead'), value => value.body.working === null, 'idle');
     const calls = llm.requests.length;
     await env.restart();
     await new Promise(resolve => setTimeout(resolve, 1500));
@@ -296,8 +295,10 @@ test('what 领航 cannot settle becomes a card, and the user\'s answer goes back
   let fail = false;
   const { llm, env, talk, items, close } = await setup((prompt, results, body) => {
     if (fail) throw new Error('down');
+    if (results) return '';
     if (/这一轮结束了/.test(event(prompt))) return [['nothing', {}]];
-    if (/选择题/.test(event(prompt))) return [['ask_user', { question: '它问选 A 还是 B', lean: '我倾向 A' }]];
+    // (Named: the card is the question that conversation waits on, answered there.)
+    if (/提了选择题/.test(event(prompt))) return [['ask_user', { question: '它问选 A 还是 B', lean: '我倾向 A', conversation: conversationIn(prompt) }]];
     return '说不好';
   });
   try {
@@ -325,12 +326,13 @@ test('what 领航 cannot settle becomes a card, and the user\'s answer goes back
     assert.equal(answered.resolved.answer, 'B');
     assert.equal((await env.post('lead/asks/' + ask.id, { answer: 'A' })).status, 409);
 
-    // The model says something instead of deciding: a card with what it said. Answered in the
-    // conversation itself, the card closes by itself.
+    // The model says something instead of deciding: the approval is the user's, on a card, and what it said is in the thread.
+    // Answered in the conversation itself, the card closes by itself.
     const second = await talk('tool');
     const [, card] = await until(() => items('ask'), value => value.length === 2, 'second card');
     assert.equal(card.kind, 'approval');
-    assert.equal(card.lean, '说不好');
+    assert.equal(card.why, '这件我没定下来，你来定');
+    assert.ok((await items('lead')).some(line => line.text === '说不好'));
     assert.deepEqual(card.options, ['批准', '拒绝', '我去看']);
     assert.equal((await env.post('lead/asks/' + card.id, { answer: '随便' })).status, 409);
     const waiting = await lastTurn(env, second);
@@ -351,10 +353,16 @@ test('what 领航 cannot settle becomes a card, and the user\'s answer goes back
   } finally { await close(); }
 });
 
-test('a card keeps 领航\'s plain words and its rule; 这类以后直接批 records the rule only with the approval; 按建议办 sends 领航\'s view as the user\'s answer', { timeout: 120_000 }, async () => {
-  const { env, talk, items, close } = await setup(prompt => /这一轮结束了/.test(event(prompt))
-    ? [['ask_user', { question: '要不要把结论整理成评审意见', lean: '先不整理，现在没人等着看', title: '审查做完了，问要不要整理成评审意见', rule: '审查做完后的评审意见：没人等着看就先不整理' }]]
-    : [['ask_user', { question: '要装依赖，规矩里没写', lean: '批准，只装开发依赖', title: '要给项目装依赖', rule: 'app 项目里装开发依赖，直接批' }]], { finished: true });
+test('a card keeps 领航\'s plain words and its rule; 这类以后直接批 records the rule only with the approval; 按建议办 goes back to the task\'s session as the user\'s answer', { timeout: 120_000 }, async () => {
+  const { env, talk, items, close } = await setup((prompt, results) => {
+    if (results) return '';
+    const now = event(prompt);
+    // The user's answer to the session's own card: it passes it on to the conversation, as their decision.
+    if (/用户回了你出的卡片/.test(now)) return [['reply', { conversation: /对话 ID ([\w-]+)/.exec(now)[1], text: /<用户的回答>\n([\s\S]*?)\n<\/用户的回答>/.exec(now)[1], reason: '用户定了' }]];
+    return /这一轮结束了/.test(now)
+      ? [['ask_user', { question: '要不要把结论整理成评审意见', lean: '先不整理，现在没人等着看', title: '审查做完了，问要不要整理成评审意见', conversation: conversationIn(prompt) }]]
+      : [['ask_user', { question: '要装依赖，规矩里没写', lean: '批准，只装开发依赖', title: '要给项目装依赖', rule: 'app 项目里装开发依赖，直接批', conversation: conversationIn(prompt) }]];
+  }, { finished: true });
   try {
     await env.put('lead/settings', { enabled: true });
     const conversation = await talk('tool');
@@ -374,18 +382,18 @@ test('a card keeps 领航\'s plain words and its rule; 这类以后直接批 rec
     assert.deepEqual(await rules(), [...before, 'app 项目里装开发依赖，直接批']);
     assert.deepEqual((await items('note')).map(note => note.text), ['记下了一条规矩：app 项目里装开发依赖，直接批']);
     assert.deepEqual((await items('ask'))[0].resolved.answer, '批准');
-    // The turn that ended leaves something to the user: a card in 领航's words. Its rule (how the user settles this kind of thing) goes with an answer of theirs, not with 我去看.
-    const [, finished] = await until(() => items('ask'), value => value.length === 2, 'finished card');
-    assert.equal(finished.kind, 'finished');
+    // The turn that ended leaves something to the user: the task's session asks on a card in its own words. It offers no rule to tick.
+    const [, finished] = await until(() => items('ask'), value => value.length === 2, 'decide card');
+    assert.deepEqual([finished.kind, finished.conversationId], ['decide', conversation]);
     assert.equal(finished.title, '审查做完了，问要不要整理成评审意见');
-    assert.equal(finished.rule, '审查做完后的评审意见：没人等着看就先不整理');
+    assert.equal(finished.rule, undefined);
     assert.equal((await env.post('lead/asks/' + finished.id, { answer: '我去看', rule: true })).status, 409);
     assert.deepEqual(await rules(), [...before, 'app 项目里装开发依赖，直接批']);
-    // 按建议办: the conversation is told 领航's view as the user's answer, and the card says so.
+    // 按建议办: 领航's view is the user's answer; it goes back to the task's session, which tells the conversation, and the card says so.
     const approved = (await lastTurn(env, conversation)).id;
     assert.deepEqual((await env.post('lead/asks/' + finished.id, { follow: true })).body, { accepted: true });
     const next = await until(() => lastTurn(env, conversation), value => value.id !== approved, 'the follow turn');
-    assert.equal(next.prompt, '按这个建议办：先不整理，现在没人等着看');
+    assert.equal(next.prompt.split('\n')[0], '按这个建议办：先不整理，现在没人等着看');
     const settled = (await items('ask'))[1].resolved;
     // (The Apps are shown the view alone, marked `follow`: they say 你按建议定了 without knowing the words it was sent with.)
     assert.deepEqual([settled.by, settled.answer, settled.follow], ['user', '先不整理，现在没人等着看', true]);
@@ -395,7 +403,7 @@ test('a card keeps 领航\'s plain words and its rule; 这类以后直接批 rec
 test('an answer 领航 passes on from what the user told it is recorded as 领航\'s, not as the user\'s own', { timeout: 120_000 }, async () => {
   const { llm, env, talk, items, close } = await setup((prompt, results) => {
     const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
-    if (/选择题/.test(event(prompt))) return [['ask_user', { question: '它问选 A 还是 B', lean: '我倾向 A' }]];
+    if (/提了选择题/.test(event(prompt))) return results ? '' : [['ask_user', { question: '它问选 A 还是 B', lean: '我倾向 A', conversation: conversationIn(prompt) }]];
     if (/就选 B/.test(said)) return results ? '已回复：选 B。' : [['answer_card', { card: /卡片 (\w+)，还没回/.exec(prompt)[1], answer: 'B', attachments: [] }]];
     return '好的。';
   });
@@ -475,6 +483,8 @@ test('an archived conversation\'s card leaves 等你 untouched, and comes back o
   });
   const lead = async () => (await env.get('lead')).body;
   const card = async conversation => (await items('ask')).find(item => item.conversationId === conversation);
+  // 领航's answers to the user's words (what a task's session said by itself is in the thread too).
+  const replies = async () => (await items('lead')).filter(item => item.requestId);
   // What every 等你 shows: the backend's count (bar and rail badge), its list, and the open cards the Apps count and list.
   const waits = async () => (view => [view.waiting, view.waitingList.map(item => item.id).sort(),
     view.items.filter(item => item.type === 'ask' && !item.resolved && !item.dismissed && !item.archived).map(item => item.conversationId).sort()])(await lead());
@@ -502,12 +512,12 @@ test('an archived conversation\'s card leaves 等你 untouched, and comes back o
     assert.equal(llm.requests.length, calls);
     assert.deepEqual(await waits(), [1, [other], [other]]);
     assert.equal((await env.post('lead/messages', { text: '都批准吧' })).status, 200);
-    const [reply] = await until(() => items('lead'), value => value.length === 1, 'reply');
+    const [reply] = await until(replies, value => value.length === 1, 'reply');
     assert.match(reply.text, /没做成：这张卡片的对话已归档，卡片原样留着/);
     assert.equal((await card(archived)).resolved, null);
     assert.equal((await lastTurn(env, archived)).permission?.id, asking.permission.id);
     assert.equal((await env.post('lead/messages', { text: '那张我去看' })).status, 200);
-    const [, looked] = await until(() => items('lead'), value => value.length === 2, 'second reply');
+    const [, looked] = await until(replies, value => value.length === 2, 'second reply');
     assert.match(looked.text, /没做成：这张卡片的对话已归档，卡片原样留着/);
     assert.deepEqual([(await card(archived)).resolved, (await card(archived)).archived], [null, true]);
     assert.equal((await lastTurn(env, archived)).permission?.id, asking.permission.id);
