@@ -98,6 +98,8 @@ flutter emulators --launch <id> && flutter run   # Android 模拟器
 
 ### iPad mini 布局与验收
 
+全端统一 UI 布局设计标准（Mac / iPad mini 横竖屏 / iPhone 断点、纯图标轨、上下文列表、弹层与键盘规范）见 [跨端 UI 布局标准](../docs/agents/ui-layout-standard.md) 与交互原型 [`prototypes/ipad-mini/unified-design.html`](../prototypes/ipad-mini/unified-design.html)。
+
 工作区按窗口宽度切换布局，单位为 Flutter 逻辑像素。宽度达到 900 时，左侧默认展开 264 宽的侧栏。点右侧标题栏左端的侧栏图标可以收起或展开，同一工作区内旋转和分屏不会重置这个选择。宽屏启动优先恢复上次对话，未选过对话时打开对话列表。新建入口在对话页右上角。窗口变窄时，对话和领航等页面恢复抽屉，管理页保留返回按钮。正文、列表和输入区在剩余空间中居中，最大宽度为 760。终端和文件预览继续使用整个窗口。
 
 用 `CF_NAV_SHOTS=/tmp/ipad flutter test test/ipad_layout_test.dart` 可以生成模拟数据下的横竖屏截图。真机上建议按以下顺序验证。
