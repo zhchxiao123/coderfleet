@@ -944,8 +944,9 @@ test('领航 reads every answer a turn ends on, and replies by itself for as man
     await new Promise(resolve => setTimeout(resolve, 500));
     assert.equal((await items('ask')).length, 2);
     assert.equal(replies, 3);
-    // The conversation is at rest, so it leaves the list. (That turn was 领航's own reply: its line stands for it, no `seen` line.)
-    assert.deepEqual((await items('seen')).length, 0);
+    // Reading it and finding nothing is on record (also of a turn 领航's own reply started); the conversation is at rest, so it leaves the list.
+    const [seen] = await until(() => items('seen'), value => value.length === 1, 'the record of the answer read');
+    assert.deepEqual([seen.conversationId, seen.projectId, seen.turnId], [conversation, 'app', last.id]);
     const settled = await until(async () => (await env.get('lead')).body, value => value.working === null, 'idle');
     assert.deepEqual([settled.watching, settled.rest], [[], 1]);
   } finally { await close(); }
@@ -1660,8 +1661,11 @@ test('the model is reached through the model proxy, an OpenAI-style one too, and
 test('领航 accepts a job once an independent review passed, after a look at what it changed', { timeout: 120_000 }, async () => {
   const llm = await systemModel((prompt, results) => {
     const about = event(prompt);
-    if (/等用户收下/.test(about)) return results ? [['accept_job', { reason: '复审通过，只加了一个文件' }]] : [['job_status', { conversation: /（ID ([\w-]+)）/.exec(about)[1] }]];
-    return [['nothing', {}]];
+    if (/做完了，独立复审通过/.test(about)) {
+      if (!results) return [['job_status', { conversation: conversationIn(prompt) }]];
+      return /port\.txt/.test(results[0]) ? [['accept_job', { conversation: conversationIn(prompt), reason: '复审通过，只加了一个文件' }]] : '';
+    }
+    return results ? '' : [['nothing', {}]];
   });
   const env = await environment({
     accounts: 'NAME=codex-a TYPE=codex\nNAME=codex-b TYPE=codex\n',
@@ -1683,15 +1687,14 @@ test('领航 accepts a job once an independent review passed, after a look at wh
     assert.equal(readFileSync(join(env.project, 'port.txt'), 'utf8'), '8080\n');
     const dids = (await env.get('lead')).body.items.filter(item => item.type === 'did');
     assert.deepEqual(dids.map(item => item.action), ['accept']);
-    // What 领航 was given to decide on: the reviewer's verdict and reasons, no criteria.
-    const asked = llm.requests.find(request => /等用户收下/.test(event(request.prompt)));
-    assert.match(event(asked.prompt), /独立复审[\s\S]*结论：通过。它的理由：\n结论：通过\n- 改动和要做的事对得上/);
-    assert.doesNotMatch(event(asked.prompt), /标准/);
-    // It looked at what the job changed before accepting. A run that may merge has no 工作间: nothing read in the project has a say in it.
-    assert.match(llm.requests.find(request => request.results && /等用户收下/.test(event(request.prompt))).results[0], /port\.txt/);
-    assert.deepEqual(asked.body.tools.map(tool => tool.name).filter(name => ['read', 'ls', 'grep', 'find', 'bash', 'write'].includes(name)), []);
+    // What 领航 was given to decide on: the reviewer's verdict and reasons, fenced as material, and that every condition of a merge holds.
+    const asked = llm.requests.find(request => /做完了，独立复审通过/.test(event(request.prompt)));
+    assert.match(event(asked.prompt), /做完了，独立复审通过。\n<对话内容>\n复审的理由：结论：通过\n- 改动和要做的事对得上/);
+    assert.match(event(asked.prompt), /合并的条件都满足/);
+    // It looked at what the job changed before accepting. (Whether it may merge at all is the code's: `mergeHeld`, asked again at accept_job.)
+    assert.match(llm.requests.find(request => request.results && /做完了，独立复审通过/.test(event(request.prompt))).results[0], /port\.txt/);
     assert.deepEqual(dids[0].evidence, []);
-    assert.match(dids[0].asked, /1 个文件/);
+    assert.match(dids[0].asked, /做完了，复审通过/);
     const turns = (await env.get('conversations/' + conversation + '/turns')).body;
     assert.deepEqual(turns.map(turn => [turn.role ?? '', Boolean(turn.lead?.prompt)]), [['', false], ['review', false], ['accept', true]]);
     assert.equal((await env.get('lead')).body.items.filter(item => item.type === 'ask').length, 0);
@@ -1700,10 +1703,10 @@ test('领航 accepts a job once an independent review passed, after a look at wh
 
 test('what an event\'s run did shows step by step with the line it wrote, on the page and after a restart; nothing of a call\'s input or output is in it', { timeout: 120_000 }, async () => {
   const { env, talk, items, close } = await setup((prompt, results) => {
-    const conversation = /（ID ([\w-]+)）/.exec(prompt)?.[1];
+    const conversation = conversationIn(prompt);
     if (!results) return { text: '先看看它说了什么。', calls: [['read_conversation', { conversation }]] };
     if (/<对话内容>/.test(results[0])) return { text: '再看它是不是在分支上做的。', calls: [['job_status', { conversation }]] };
-    return [['approve', { rule: 'r1', reason: '只是列目录' }]];
+    return /没有在独立分支上做的活/.test(results[0]) ? [['approve', { conversation, reason: '只是列目录' }]] : '';
   });
   try {
     // A line from before runs were named, and run records an older version kept: the line stays as it was, the records are left alone.
@@ -1724,7 +1727,7 @@ test('what an event\'s run did shows step by step with the line it wrote, on the
     assert.deepEqual(steps.map(({ id, ...step }) => step), [
       { title: '读取对话', status: 'completed', target: '「' + did.conversation + '」', summary: '先看看它说了什么。' },
       { title: '查看执行状态', status: 'failed', target: '「' + did.conversation + '」', summary: '再看它是不是在分支上做的。' },
-      { title: '处理授权', status: 'completed' }]);
+      { title: '处理授权', status: 'completed', target: '「' + did.conversation + '」' }]);
     assert.equal(new Set(steps.map(step => step.id)).size, 3);
     // Neither a call's input (the conversation's ID, the reason given) nor what it gave back.
     assert.doesNotMatch(JSON.stringify(steps), new RegExp(conversation + '|对话内容|独立分支|只是列目录'));
@@ -1746,22 +1749,24 @@ test('what an event\'s run did shows step by step with the line it wrote, on the
 });
 
 test('我去看 on something a conversation left for the user: it waits until the user says 我知道了 there, or the conversation moves on', { timeout: 120_000 }, async () => {
-  const { env, talk, items, close } = await setup(prompt => /这一轮结束了/.test(event(prompt)) ? [['ask_user', { question: '要不要把 #363 补到 D0.7.0？', title: '是否补上漏掉的 #363' }]] : '说不好', { finished: true });
+  // The task's session could not be asked about the turn that ended: what it may leave is the user's, on a card.
+  const { env, talk, items, close } = await setup(prompt => { if (/这一轮结束了/.test(event(prompt))) throw new Error('down'); return '说不好'; }, { finished: true });
   const lead = async () => (await env.get('lead')).body;
   const listed = async id => (await env.get('conversations')).body.find(item => item.id === id);
+  const says = '这一轮结束了，它的回答里可能有事等你';
   try {
     await env.put('lead/settings', { enabled: true });
     const conversation = await talk('hello');
     const [card] = await until(() => items('ask'), value => value.length === 1, 'card');
-    assert.equal(card.kind, 'finished');
+    assert.deepEqual([card.kind, card.asked, card.options], ['finished', says, ['我去看']]);
     // Not answered yet: it may already be waved off, by the card's own key.
     assert.equal((await lead()).watching.find(item => item.id === conversation).reminder, card.key);
     await env.post('lead/asks/' + card.id, { answer: '我去看' });
     // Taken: still the user's move, said in the card's own words, and now it can be waved off, wherever it is listed.
     let view = await lead();
-    assert.deepEqual([view.waiting, view.waitingList.map(item => [item.id, item.says, item.reminder])], [1, [[conversation, '是否补上漏掉的 #363', card.key]]]);
+    assert.deepEqual([view.waiting, view.waitingList.map(item => [item.id, item.says, item.reminder])], [1, [[conversation, says, card.key]]]);
     assert.equal(view.watching.find(item => item.id === conversation).reminder, card.key);
-    assert.deepEqual((({ turn, says, reminder }) => [turn, says, reminder])(await listed(conversation)), ['you', '是否补上漏掉的 #363', card.key]);
+    assert.deepEqual((({ turn, says, reminder }) => [turn, says, reminder])(await listed(conversation)), ['you', says, card.key]);
     // 我知道了: at rest everywhere, the same count in every place.
     assert.deepEqual((await env.post('lead/dismiss', { conversation, reminder: card.key })).body, { dismissed: true });
     view = await lead();
