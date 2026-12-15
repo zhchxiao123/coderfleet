@@ -550,6 +550,11 @@ ${fileOffer}
 import { createInterface } from 'node:readline';
 const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\\n');
 const name = process.argv[1].split('/').pop();
+if (name === 'dsh') {
+  if (process.argv[2] === '--version') { console.log('0.3.0-rc.2'); process.exit(0); }
+  if (process.argv.slice(2).join(' ') !== '--profile acp' || process.env.DSH_HOME !== process.env.HOME + '/.dsh'
+    || process.env.DSH_TELEMETRY_DISABLED !== '1') throw Error('Incorrect Harness launch');
+}
 // \`grok models\` as Grok 2.0.9 prints it; GROK_HOME shows the account the list was asked for.
 if (name === 'grok' && process.argv.at(-1) === 'models') {
   console.log('You are logged in.\\n\\nDefault model: grok-4.7\\n\\nAvailable models:\\n  - default\\n  * grok-4.7 (default)\\n  - grok-4.6\\n  - ' + (process.env.GROK_HOME ? 'home-set' : 'home-unset'));
@@ -579,11 +584,12 @@ for await (const line of createInterface({ input: process.stdin })) {
     promptId = id;
     // A dispatched brief comes with the task's text after it: its first line says what to do.
     const first = params.prompt[0].text.split('\\n')[0];
+    if (name === 'dsh' && process.env.DEEPSEEK_API_KEY !== (first === 'again' ? 'sk-new' : 'sk-fixture')) throw Error('Wrong key');
     if (first === 'offer report') { chunk(offer(params.prompt.at(-1).text)); end(); }
     else if (first === 'slow' || first === 'slow-late') { running = first; queue('p' + id); chunk('working'); }
-    else if (params.prompt[0].text === 'approve') {
+    else if (params.prompt[0].text === 'approve' || (name === 'dsh' && first === 'unmatched')) {
       send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'k1', title: 'Shell', rawInput: { command: 'make' }, status: 'pending' } } });
-      send({ id: 'ask', method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: 'k1', title: 'Shell', rawInput: { command: 'make' } }, options: [{ kind: 'allow_once', optionId: 'y' }, { kind: 'reject_once', optionId: 'n' }] } });
+      send({ id: 'ask', method: 'session/request_permission', params: { sessionId, toolCall: name === 'dsh' ? { toolCallId: first === 'unmatched' ? 'unknown' : 'k1' } : { toolCallId: 'k1', title: 'Shell', rawInput: { command: 'make' } }, options: [{ kind: 'allow_once', optionId: 'y' }, { kind: 'reject_once', optionId: 'n' }] } });
     } else { chunk(name + ':' + params.prompt[0].text + ':' + model + (resumed ? ':resumed=' + resumed : '')); send({ id, result: { stopReason: 'end_turn' } }); }
   } else if (id === 'ask') {
     send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'k1', status: result.outcome.optionId === 'y' ? 'completed' : 'failed' } } });

@@ -149,9 +149,11 @@ export class WorkspaceError extends Error {}
 
 export interface NewAccount { name: string; type: string; auth: 'login' | 'env'; proxy: 'relay' | 'off' }
 
-export function addAccount(workspace: string, input: NewAccount): Account {
+export function addAccount(workspace: string, input: NewAccount, env: Record<string, string> = {}): Account {
   if (!NAME.test(input.name)) throw new WorkspaceError('账号名只能包含字母、数字和连字符');
   if (!ACCOUNT_TYPES[input.type]) throw new WorkspaceError('不支持的账号类型');
+  const key = accountType(input.type).apiKeyEnv;
+  if (key && (input.auth !== 'env' || !env[key]?.trim())) throw new WorkspaceError('请填写 ' + key);
   if (input.auth === 'env' && !accountType(input.type).envAuth) throw new WorkspaceError(accountType(input.type).label + ' 不支持环境变量认证');
   const path = join(workspace, 'accounts.conf');
   if (parseConf(path).some(record => record.NAME === input.name)) throw new WorkspaceError('账号 ' + input.name + ' 已存在');
@@ -161,10 +163,13 @@ export function addAccount(workspace: string, input: NewAccount): Account {
   tokens.RUNTIME = 'container';
   tokens.SANDBOX_CONFIRMED = 'false';
   tokens.CLAUDE_BACKEND = input.type === 'claude' ? 'sdk' : 'cli';
-  mkdirSync(workspace, { recursive: true });
+  const account = toAccount(workspace, tokens);
+  const directory = join(workspace, 'accounts', input.name);
+  if (key) mkdirSync(directory, { recursive: true, mode: 0o700 });
+  else ensureBindMountDir(directory);
+  if (input.auth === 'env' && Object.keys(env).length) updateEnv(account, env);
   appendConf(path, tokens);
-  ensureBindMountDir(join(workspace, 'accounts', input.name));
-  return toAccount(workspace, tokens);
+  return account;
 }
 
 export function removeAccount(workspace: string, name: string): void {
@@ -186,6 +191,16 @@ export function envKeys(account: Account): string[] {
 /** Sets or removes variables in the env file. An empty value removes the variable. */
 export function updateEnv(account: Account, values: Record<string, string>): void {
   if (account.auth !== 'env') throw new WorkspaceError('该账号使用登录认证');
+  const keyName = accountType(account.type).apiKeyEnv;
+  if (keyName) {
+    if (Object.keys(values).some(name => name !== keyName)) throw new WorkspaceError('这个账号只接受 ' + keyName);
+    const value = values[keyName];
+    if (value === undefined) return;
+    if (/[\s\0]/.test(value)) throw new WorkspaceError(keyName + ' 不能包含空白或空字符');
+    // Reusing a removed account name must not resurrect other environment variables.
+    writeText(account.envFile, value ? keyName + '=' + value + '\n' : '', 0o600);
+    return;
+  }
   for (const key of Object.keys(values)) if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new WorkspaceError('无效的变量名 ' + key);
   for (const value of Object.values(values)) if (/[\r\n]/.test(value)) throw new WorkspaceError('变量值不能包含换行');
   mkdirSync(resolve(account.envFile, '..'), { recursive: true });

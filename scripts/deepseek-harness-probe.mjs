@@ -1,4 +1,4 @@
-// Research only. Run with a built node-app and the absolute paths of Node and dsh/lib/bin.js.
+// Run with a built node-app and the pinned dsh on PATH.
 // Each turn uses the real worker in a fresh process. Script the model and backend replies.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -7,23 +7,16 @@ import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { ACP_AGENTS, runWorker } from '../node-app/dist/acp-worker.js';
+import { runWorker } from '../node-app/dist/acp-worker.js';
 import { ControlMailbox } from '../node-app/dist/control.js';
 import { applyEvent } from '../node-app/dist/tasks.js';
 
 if (process.argv[2] === '--worker') {
-  ACP_AGENTS.dsh = {
-    label: 'DeepSeek Harness', command: [process.argv[3], process.argv[4], '--profile', 'acp'],
-    requireDefaultMode: false,
-  };
-  process.exitCode = await runWorker(JSON.parse(process.argv[5]));
+  process.exitCode = await runWorker(JSON.parse(process.argv[3]));
 } else {
-  const [runtime, cli] = process.argv.slice(2);
-  assert.ok(runtime && cli && [runtime, cli].every(p => isAbsolute(p) && existsSync(p)),
-    'Expected absolute paths to the Node executable and @deepseek-ai/dsh/lib/bin.js');
-  await probe(runtime, cli);
+  await probe();
 }
 
 // Minimal Messages stream for the official DeepSeek adapter.
@@ -47,7 +40,7 @@ function reply(res, model, block) {
   res.end();
 }
 
-async function probe(runtime, cli) {
+async function probe() {
   const root = mkdtempSync(join(tmpdir(), 'cf-dsh-'));
   const cwd = join(root, 'project');
   const other = join(root, 'worktree');
@@ -59,6 +52,12 @@ async function probe(runtime, cli) {
     for await (const chunk of req) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks));
     respond(body, res);
+  });
+  // For the MCP turn this same listener acts as an HTTP proxy for a deliberately unresolvable host.
+  server.on('connect', (req, socket) => {
+    assert.equal(req.url, 'model.invalid:80');
+    socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+    server.emit('connection', socket);
   });
   try {
     server.listen(0, '127.0.0.1');
@@ -103,8 +102,11 @@ async function probe(runtime, cli) {
         }
         reply(res, body.model, { type: 'text', text: 'answer-' + prompt });
       };
-      const child = spawn(process.execPath, [import.meta.filename, '--worker', runtime, cli, JSON.stringify(spec)],
-        { env, cwd: directory, stdio: ['ignore', 'pipe', 'inherit'], timeout: 45000 });
+      const child = spawn(process.execPath, [import.meta.filename, '--worker', JSON.stringify(spec)],
+        { env: prompt === 'mcp' ? {
+          ...env, HTTP_PROXY: env.DEEPSEEK_BASE_URL, HTTPS_PROXY: env.DEEPSEEK_BASE_URL, NO_PROXY: 'localhost,127.0.0.1',
+          DEEPSEEK_BASE_URL: 'http://model.invalid',
+        } : env, cwd: directory, stdio: ['ignore', 'pipe', 'inherit'], timeout: 45000 });
       const exited = once(child, 'close');
       for await (const line of createInterface({ input: child.stdout })) {
         const event = JSON.parse(line);
@@ -115,7 +117,8 @@ async function probe(runtime, cli) {
         }
         if (event.subtype === 'coderfleet_permission_pending') {
           const tool = view.tools.find(t => t.id === view.permission.toolId);
-          console.log('Approval:', view.permission.title, 'linked tool:', tool?.title, 'input keys:', Object.keys(event.tool_input));
+          assert.equal(view.permission.title, 'write');
+          assert.equal(JSON.parse(view.permission.details).rawInput.file_path, join(root, prompt));
           const allowed = prompt === 'allow' && tool?.title === 'write' && tool.input?.file_path === join(root, 'allow');
           mailbox.submit(randomUUID(), 'approval', { tool_call_id: event.tool_call_id, decision: allowed ? 'allow' : 'deny' });
         }

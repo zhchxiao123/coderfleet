@@ -186,6 +186,13 @@ void main() {
             'operations': [],
             'accountTypes': [
               {'id': 'codex', 'label': 'Codex CLI'},
+              {
+                'id': 'dsh',
+                'label': 'DeepSeek Harness',
+                'chat': true,
+                'envAuth': true,
+                'apiKeyEnv': 'DEEPSEEK_API_KEY',
+              },
             ],
           });
         case 'accounts':
@@ -301,6 +308,22 @@ void main() {
     expect(find.byType(TerminalScreen), findsOneWidget);
     await tester.pageBack();
     await settle(tester);
+    await tester.tap(find.byTooltip('添加账号'));
+    await settle(tester);
+    await tap('DeepSeek Harness');
+    expect(find.text('在终端登录'), findsNothing);
+    expect(tester.widget<TextField>(find.byType(TextField).last).obscureText, isTrue);
+    await tester.enterText(find.byType(TextField).first, 'ds');
+    await tester.enterText(find.byType(TextField).last, 'sk-fixture');
+    await tap('添加并配置');
+    expect(created['accounts'], {
+      'name': 'ds',
+      'type': 'dsh',
+      'auth': 'env',
+      'proxy': 'relay',
+      'env': {'DEEPSEEK_API_KEY': 'sk-fixture'},
+    });
+    expect(requests, isNot(contains('POST accounts/ds/login')));
     await openMenu(tester);
     await tap('项目');
     await tester.tap(find.byTooltip('创建项目'));

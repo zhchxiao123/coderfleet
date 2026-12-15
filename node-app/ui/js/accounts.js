@@ -37,6 +37,20 @@
     };
   }
 
+  function apiKeyEditor(key, existing = false) {
+    const input = h('input.mono', { type: 'password', autocomplete: 'off', placeholder: existing ? '已设置，留空保持不变' : key });
+    const clear = h('input', { type: 'checkbox', on: { change: () => { input.disabled = clear.checked; } } });
+    return {
+      node: h('div', h('label.field', h('span', 'API Key'), input), existing ? h('label', clear, ' 清除密钥') : null),
+      values() {
+        if (clear.checked) return { [key]: '' };
+        const value = input.value.trim();
+        if (!existing && !value) throw new Error('请填写 API Key');
+        return value ? { [key]: value } : {};
+      },
+    };
+  }
+
   const resetText = iso => {
     const at = Date.parse(iso);
     if (!Number.isFinite(at)) return '';
@@ -115,6 +129,7 @@
       let nameTouched = false;
       name.addEventListener('input', () => { nameTouched = true; });
       const env = envEditor();
+      let keyEditor;
       const envField = h('div.field', h('span', '环境变量'), h('div.hint'), env.node);
       const authField = h('div.field');
       const cards = h('div.type-grid');
@@ -131,11 +146,18 @@
       };
       const render = () => {
         cards.replaceChildren(...types.map(item => h('button.type-card' + (item.id === type.id ? '.on' : ''), { type: 'button', on: { click: () => {
+          if (type.apiKeyEnv || !item.envAuth) auth = 'login';
           type = item;
-          if (!type.envAuth) auth = 'login';
           if (!nameTouched) name.value = suggest();
           render();
         } } }, h('strong', item.label), h('small', item.chat ? '可在 App 里对话' : '可用终端'))));
+        keyEditor = type.apiKeyEnv ? apiKeyEditor(type.apiKeyEnv) : null;
+        if (keyEditor) {
+          auth = 'env';
+          envField.hidden = true;
+          authField.replaceChildren(keyEditor.node, h('div.hint', type.envHint));
+          return;
+        }
         authField.replaceChildren(h('span', '认证方式'), type.envAuth
           ? segmented([['login', '登录账号'], ['env', 'API Key 等环境变量']], auth, value => { auth = value; render(); })
           : h('div.hint', type.label + ' 只支持登录账号。'));
@@ -157,7 +179,7 @@
       const save = h('button.btn.primary', { on: { click: () => CF.busy(save, async () => {
         sheet.error('');
         try {
-          await CF.api('POST', 'accounts', { name: name.value.trim(), type: type.id, auth, proxy, env: auth === 'env' ? env.values() : undefined });
+          await CF.api('POST', 'accounts', { name: name.value.trim(), type: type.id, auth, proxy, env: auth === 'env' ? (keyEditor ?? env).values() : undefined });
           sheet.close();
           savedFilters.set(CF.state.backendId, '全部');
           await CF.app.refreshAccounts();
@@ -173,8 +195,12 @@
     },
 
     editEnv(account) {
-      const env = envEditor(account.envKeys);
-      const sheet = CF.sheet({ title: account.name + ' · 环境变量', subtitle: '已有的值不会显示。修改后重启该账号的项目生效。' }, () => env.node);
+      const key = account.apiKeyEnv;
+      const env = key ? apiKeyEditor(key, account.envKeys.includes(key)) : envEditor(account.envKeys);
+      const sheet = CF.sheet({
+        title: account.name + (key ? ' · 更新 API Key' : ' · 环境变量'),
+        subtitle: key ? '已有密钥不会显示，修改后下一轮对话生效。' : '已有的值不会显示。修改后重启该账号的项目生效。',
+      }, () => env.node);
       const save = h('button.btn.primary', { on: { click: () => CF.busy(save, async () => {
         try {
           await CF.api('PUT', 'accounts/' + account.name + '/env', { values: env.values() });
@@ -205,7 +231,7 @@
       };
       const row = account => {
         const menuButton = h('button.btn.ghost.icon.small', { title: '更多', on: { click: () => CF.menu(menuButton, [
-          account.auth === 'env' ? { label: '编辑环境变量', icon: 'key', run: () => CF.accounts.editEnv(account) } : { label: '重新登录', icon: 'user', run: () => CF.accounts.login(account.name) },
+          account.auth === 'env' ? { label: account.apiKeyEnv ? '更新 API Key' : '编辑环境变量', icon: 'key', run: () => CF.accounts.editEnv(account) } : { label: '重新登录', icon: 'user', run: () => CF.accounts.login(account.name) },
           account.usage ? { label: '刷新额度', icon: 'spark', run: () => refreshUsage(account) } : null,
           '-',
           { label: '删除账号', icon: 'trash', danger: true, run: async () => {
@@ -230,7 +256,7 @@
           h('div.row-actions',
             account.auth === 'login'
               ? h('button.btn.small' + (!needsSetup ? '' : '.soft'), { on: { click: () => CF.accounts.login(account.name) } }, CF.icon('user', 13), !needsSetup ? '重新登录' : '登录')
-              : h('button.btn.small', { on: { click: () => CF.accounts.editEnv(account) } }, CF.icon('key', 13), '变量'),
+              : h('button.btn.small', { on: { click: () => CF.accounts.editEnv(account) } }, CF.icon('key', 13), account.apiKeyEnv ? 'API Key' : '变量'),
             menuButton));
       };
       draw(filter);

@@ -8,13 +8,23 @@
 
 | 字段 | 说明 |
 | --- | --- |
-| 类型 | Claude Code、Codex CLI、Antigravity CLI、OpenCode、Hermes Agent、Grok Build、Kimi Code、Pi Agent |
+| 类型 | Claude Code、Codex CLI、Antigravity CLI、OpenCode、Hermes Agent、Grok Build、Kimi Code、Pi Agent、DeepSeek Harness |
 | 名称 | 字母、数字和连字符；App 会建议 `claude`、`claude-2` 这样的名字 |
-| 认证方式 | 「登录账号」或「API Key 等环境变量」。Codex CLI 只支持登录账号 |
+| 认证方式 | 「登录账号」或「API Key 等环境变量」。Codex CLI 只支持登录账号，DeepSeek Harness 只支持 API Key |
 | 环境变量 | 选了 API Key 方式时填写，例如 `ANTHROPIC_API_KEY` |
 | 网络 | 「经 relay（推荐）」或「直连」，见 [网络与代理](network.md) |
 
 同一类型可以添加多个账号，用不同的名称区分。
+
+## DeepSeek Harness
+
+1. 先按[镜像说明](projects.md#镜像)确认项目里有 `dsh 0.3.0-rc.2`。
+2. 在桌面或有管理权限的手机上点「添加账号」，选择「DeepSeek Harness」，填入 DeepSeek 开放平台的 API Key，选择网络出口。
+3. 创建项目时选这个账号，或把它加入已有项目并重启项目。在「新对话」里选择项目和账号就能开始。
+
+账号使用 Harness 默认模型。后续消息排队，可以中断、在原项目目录续聊。Harness 在工作区内可直接执行常规操作，需要额外授权时才显示审批卡。开启「自动」或运行定时任务会自动批准能关联到工具的请求。首版不支持插话、机器助手和独立分支任务。
+
+在账号列表点「API Key」或「更新 API Key」可以更换或清除密钥，下一轮对话生效。密钥保存在后端工作区的 `accounts/<名称>/env`，只在启动该账号的对话时注入。项目终端不会自动获得这个密钥。删除账号会保留文件，想移除密钥请先清除。
 
 ## 登录
 

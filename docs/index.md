@@ -32,3 +32,4 @@
 | Grok Build | 登录账号，或 API Key |
 | Kimi Code | 登录账号，或 API Key |
 | Pi Agent | 登录账号，或 API Key |
+| [DeepSeek Harness](accounts.md#deepseek-harness) | 只支持 API Key |

@@ -1,7 +1,7 @@
 # ============================================================
 #  CoderFleet — 统一工作容器镜像
 #  包含：Python 3.12 / Node.js 24 / Rust / Java 21 + Maven
-#        Codex CLI / Claude Code / OpenCode / Hermes / Grok / Kimi / Pi
+#        Codex CLI / Claude Code / OpenCode / Hermes / Grok / Kimi / Pi / DeepSeek Harness
 #        FFmpeg / LibreOffice (headless) / Playwright + Chromium
 #  平台：linux/amd64 + linux/arm64（多平台镜像）
 # ============================================================
@@ -267,6 +267,15 @@ RUN set -eu; \
     tar -xzf "$stage/agy.tar.gz" -C "$stage" antigravity; \
     install -m 0755 "$stage/antigravity" /usr/local/bin/agy; \
     test "$(agy --version)" = "1.5.15"
+
+# DeepSeek Harness. Keep the ACP release in sync with acp-worker.ts.
+ARG DSH_VERSION=0.3.0-rc.2
+RUN set -eu; \
+    npm install -g --ignore-scripts @deepseek-ai/dsh@${DSH_VERSION}; \
+    export DSH_HOME="$(mktemp -d)" DSH_TELEMETRY_DISABLED=1; \
+    test "$(dsh --version)" = "$DSH_VERSION"; \
+    dsh --profile acp --help >/dev/null; \
+    rm -rf "$DSH_HOME"
 
 # ── 启动脚本 ──────────────────────────────────────────────
 COPY entrypoint.sh /entrypoint.sh

@@ -26,13 +26,13 @@ const TASKS = '.coderfleet-tasks';
 /** The in-container worker for each account type that supports conversations. */
 const WORKERS: Readonly<Record<string, string>> = {
   claude: 'claude-worker.js', codex: 'codex-worker.js', opencode: 'opencode-worker.js', pi: 'pi-worker.js', hermes: 'hermes-worker.js',
-  antigravity: 'acp-worker.js', kimi: 'acp-worker.js', grok: 'acp-worker.js',
+  antigravity: 'acp-worker.js', kimi: 'acp-worker.js', dsh: 'acp-worker.js', grok: 'acp-worker.js',
 };
 /**
  * Account types whose worker, in auto mode, still asks before what the fixed rules name (fixed-rules.ts): only these
  * get auto mode without the user choosing it (a conversation 领航 opens, a scheduled run). Claude: a
  * PreToolUse hook in the SDK; Codex, Grok and Antigravity: their CLI's own PreToolUse hook reaching the worker
- * (guard.ts). The others approve every call in auto mode (Kimi over ACP, OpenCode, Hermes' --yolo) or never ask (Pi).
+ * (guard.ts). The others approve every call in auto mode (Kimi and DeepSeek Harness over ACP, OpenCode, Hermes' --yolo) or never ask (Pi).
  */
 export const AUTO_KEEPS_FIXED_RULES: ReadonlySet<string> = new Set(['claude', 'codex', 'grok', 'antigravity']);
 const BUNDLE_FILES = ['control.js', 'worker-kit.js', 'agent-tools.js', 'fixed-rules.js', 'guard.js', 'guard-hook.js', 'claude-models.js', ...new Set(Object.values(WORKERS))];
@@ -84,9 +84,9 @@ function installBundle(host: string): string {
 
 export function chatSupported(type: string): boolean { return type in WORKERS; }
 
-/** Account types whose agent can be told which model to use (Pi and Hermes run their own). */
-export function takesModel(type: string): boolean { return chatSupported(type) && type !== 'pi' && type !== 'hermes'; }
-/** Account types whose models can be listed (`GET projects/<name>/models`); the others take a model by name only. */
+/** Account types whose agent can be told which model to use (Pi, Hermes and Harness use their defaults). */
+export function takesModel(type: string): boolean { return chatSupported(type) && type !== 'pi' && type !== 'hermes' && type !== 'dsh'; }
+/** Account types whose models can be listed (`GET projects/<name>/models`); other types with takesModel accept a name. */
 export const MODEL_LISTS: ReadonlySet<string> = new Set(['claude', 'codex', 'antigravity', 'grok']);
 function writeShared(path: string, bytes: Buffer | string): void {
   const temporary = path + '.' + randomBytes(6).toString('hex') + '.tmp';

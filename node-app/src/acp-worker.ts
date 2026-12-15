@@ -1,13 +1,13 @@
 // Runs one Agent Client Protocol (ACP) turn inside the project's persistent
 // container, for every CLI that speaks ACP over stdio: Antigravity (`agy acp`),
-// Kimi Code (`kimi acp`) and Grok (`grok agent stdio`).
+// Kimi Code (`kimi acp`), DeepSeek Harness (`dsh --profile acp`) and Grok (`grok agent stdio`).
 // Port of coderfleet/data/scripts/coderfleet_antigravity_worker.py: same task
 // specification, same stream-json events on stdout, same control mailbox and
 // exit codes (0 done, 143 interrupted, 1 failed). Only Node built-ins may be
 // imported: the host copies this file into the project's .coderfleet-tasks.
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { watch, type FSWatcher } from 'node:fs';
+import { existsSync, watch, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -26,8 +26,8 @@ export interface AcpAgent {
   readonly version?: { readonly command: readonly string[]; readonly expected: string };
   /** Antigravity must run in its manual-approval mode; others use it when offered. */
   readonly requireDefaultMode: boolean;
-  /** Environment-variable authentication: the variable and the ACP auth method. */
-  readonly envAuth?: { readonly variable: string; readonly method: string };
+  /** Environment-variable authentication: the variable and, if needed, the ACP auth method. */
+  readonly envAuth?: { readonly variable: string; readonly method?: string };
   /**
    * The tool an approval request is for, read where this agent itself puts it (never from the
    * model's arguments of another tool): it decides whether the request is a machine-helper call.
@@ -60,6 +60,11 @@ export const ACP_AGENTS: Readonly<Record<string, AcpAgent>> = {
     toolName: toolCall => str(toolCall.name),
     guardHome: env => join(env.HOME || homedir(), '.gemini'),
     forms: true, steer: 'prompt',
+  },
+  dsh: {
+    label: 'DeepSeek Harness', command: ['dsh', '--profile', 'acp'], requireDefaultMode: false,
+    version: { command: ['dsh', '--version'], expected: '0.3.0-rc.2' },
+    envAuth: { variable: 'DEEPSEEK_API_KEY' },
   },
   kimi: { label: 'Kimi Code', command: ['kimi', 'acp'], requireDefaultMode: false },
   grok: {
@@ -435,7 +440,10 @@ export class Turn {
     }
     const params = object(message.params);
     const tool = object(params.toolCall);
-    if (!this.active || params.sessionId !== this.sessionId || this.cancelled) {
+    // Harness sends only a toolCallId. Require the live call from this turn before even considering auto mode.
+    const display = this.spec.agent === 'dsh' ? this.tools.get(str(tool.toolCallId)) : tool;
+    if (!this.active || params.sessionId !== this.sessionId || this.cancelled || !display ||
+        (this.spec.agent === 'dsh' && (display._settled || !str(display.title) || display.rawInput == null))) {
       rpc.send({ id: request, result: { outcome: { outcome: 'cancelled' } } });
       return;
     }
@@ -457,8 +465,8 @@ export class Turn {
       return;
     }
     const details: Json = {};
-    for (const key of ['rawInput', 'content', 'locations']) if (key in tool) details[key] = tool[key];
-    this.permissions.push({ request, key: randomUUID().replaceAll('-', ''), toolId: str(tool.toolCallId), title: str(tool.title) || 'Tool', details, choices });
+    for (const key of ['rawInput', 'content', 'locations']) if (key in display) details[key] = display[key];
+    this.permissions.push({ request, key: randomUUID().replaceAll('-', ''), toolId: str(tool.toolCallId), title: str(display.title) || 'Tool', details, choices });
     if (this.permissions.length === 1) this.showPermission();
   }
 
@@ -654,8 +662,7 @@ export class Turn {
       params.sessionId = supplied;
     }
     const envAuth = this.agent.envAuth;
-    if (this.spec.env_auth && envAuth) {
-      if (!process.env[envAuth.variable]?.trim()) throw new AcpError('Configure ' + envAuth.variable + ' for this ' + this.agent.label + ' account');
+    if (this.spec.env_auth && envAuth?.method) {
       if (!list(initialized.authMethods).some(method => method.id === envAuth.method)) throw new AcpError(this.agent.label + ' did not advertise ' + envAuth.method + ' authentication');
       await rpc.request('authenticate', { methodId: envAuth.method });
     }
@@ -760,6 +767,13 @@ export async function runWorker(spec: WorkerSpec): Promise<number> {
     const ownershipToken = writeState(spec);
     const env: NodeJS.ProcessEnv = { ...process.env, CODERFLEET_SDK_OWNER_TOKEN: ownershipToken };
     if (agent.envAuth && !spec.env_auth) delete env[agent.envAuth.variable];
+    if (agent.envAuth && (spec.env_auth || !agent.envAuth.method) && !env[agent.envAuth.variable]?.trim()) {
+      throw new AcpError('Configure ' + agent.envAuth.variable + ' for this ' + agent.label + ' account');
+    }
+    // Harness gives its managed credentials priority over the inherited key, even after a rotation.
+    if (spec.agent === 'dsh' && existsSync(join(env.DSH_HOME || join(homedir(), '.dsh'), '.credentials.yaml'))) {
+      throw new AcpError('DeepSeek Harness 的 .credentials.yaml 可能覆盖账号密钥，请先移走该文件再重试');
+    }
     if (agent.guardHome) {
       installAgentHook(spec.agent === 'grok' ? 'grok' : 'antigravity', agent.guardHome(env), spec.permission_timeout);
       guard = await startGuard(spec.cwd, Boolean(helper), turn.hold);

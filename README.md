@@ -1,6 +1,6 @@
 # CoderFleet
 
-> 把多个 Codex CLI / Claude Code / OpenCode / Hermes Agent / Grok Build / Kimi Code 账号变成一支可调度的 AI 开发舰队。
+> 把多个 Codex CLI / Claude Code / OpenCode / Hermes Agent / Grok Build / Kimi Code / DeepSeek Harness 账号变成一支可调度的 AI 开发舰队。
 
 [![Apps](https://github.com/zhchxiao123/coderfleet/actions/workflows/app.yml/badge.svg)](https://github.com/zhchxiao123/coderfleet/actions/workflows/app.yml)
 [![Release](https://img.shields.io/github/v/release/zhchxiao123/coderfleet?label=下载)](https://github.com/zhchxiao123/coderfleet/releases/latest)
@@ -19,14 +19,14 @@ CoderFleet 是面向 AI 编程重度用户的多账号开发工作台：在一�
 
 ## 适合谁？
 
-- 同时使用多个 Codex / Claude Code / OpenCode / Grok Build / Kimi Code 账号的开发者
+- 同时使用多个 Codex / Claude Code / OpenCode / Grok Build / Kimi Code / DeepSeek Harness 账号的开发者
 - 经常遇到单账号额度限制的 AI 编程重度用户
 - 希望多个 AI Agent 并行处理任务的独立开发者
 - 需要本地容器隔离、代理隔离和账号隔离的用户
 
 ## 核心能力
 
-- 多账号：Claude Code / Codex / OpenCode / Hermes Agent / Grok Build / Kimi Code / Antigravity / Pi，每个账号独立容器
+- 多账号：Claude Code / Codex / OpenCode / Hermes Agent / Grok Build / Kimi Code / Antigravity / Pi / [DeepSeek Harness](docs/accounts.md#deepseek-harness)，每个账号独立容器
 - 每个项目绑定一个账号，在项目里直接对话；工具调用需要确认时在 App 里批准
 - 交付验收：改动在独立分支里完成，看过差异和核对结果后再收下
 - 定时任务、文件预览、容器终端、订阅额度一眼可见

@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { accountType } from './accounts.js';
-import { type Account, type WorkspaceProject } from './conf.js';
+import { envKeys, type Account, type WorkspaceProject } from './conf.js';
 
 const run = promisify(execFile);
 const CONTAINER_ROOT = '/workspace';
@@ -117,15 +117,13 @@ export async function models(dockerPath: string, project: WorkspaceProject): Pro
   });
 }
 
-/**
- * What a command run for the project's account brings into the container: nothing when the account has the
- * container to itself (compose.ts gave it the account's settings and key file); in a container shared by several
- * accounts, which carries none of them, the account's own settings and (env sign-in) key file.
- */
+/** Shared containers and API-key-only accounts receive credentials at exec time, including after key rotation. */
 export function accountExec(project: WorkspaceProject): { env: Record<string, string>; envFile?: string } {
-  if (project.accounts.length <= 1) return { env: {} };
+  const spec = accountType(project.account.type);
+  if (project.accounts.length <= 1 && !spec.apiKeyEnv) return { env: {} };
+  if (spec.apiKeyEnv && !envKeys(project.account).includes(spec.apiKeyEnv)) throw new Error('请为账号 ' + project.account.name + ' 设置 ' + spec.apiKeyEnv);
   const keys = project.account.auth === 'env' && existsSync(project.account.envFile) ? project.account.envFile : undefined;
-  return { env: { ...accountType(project.account.type).envVars }, ...(keys ? { envFile: keys } : {}) };
+  return { env: { ...spec.envVars }, ...(keys ? { envFile: keys } : {}) };
 }
 
 /**
