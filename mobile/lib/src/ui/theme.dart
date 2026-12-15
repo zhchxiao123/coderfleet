@@ -114,7 +114,9 @@ ThemeData softTheme(ThemeData app) {
     chipTheme: ChipThemeData(
       color: WidgetStateProperty.resolveWith((states) => on(states) ? palette.ink : palette.fill),
       side: BorderSide.none, shape: const StadiumBorder(), showCheckmark: false,
-      labelStyle: TextStyle(color: WidgetStateColor.resolveWith((states) => on(states) ? palette.inkText : palette.text2), fontWeight: FontWeight.w500),
+      // (Built on the App's label style, so the chip keeps the App's fonts.)
+      labelStyle: (app.textTheme.labelLarge ?? const TextStyle()).copyWith(
+          color: WidgetStateColor.resolveWith((states) => on(states) ? palette.inkText : palette.text2), fontWeight: FontWeight.w500),
     ),
     switchTheme: SwitchThemeData(
       thumbColor: const WidgetStatePropertyAll(Colors.white),

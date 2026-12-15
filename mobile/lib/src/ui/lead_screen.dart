@@ -2238,13 +2238,15 @@ class _ResolvedRow extends StatelessWidget {
       decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(999)),
       child: Text(resolved.who, style: TextStyle(color: palette.text2, fontSize: 11.5)),
     );
-    // (柔卡: settled, a card is a plain white row; just jumped to, it is tinted for a moment.)
-    return Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: AnimatedContainer(duration: _motion(context, 250),
-        decoration: BoxDecoration(color: flash ? Color.alphaBlend(look.emberSoft, palette.surface) : palette.surface, borderRadius: BorderRadius.circular(SoftLook.rowRadius)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    // (柔卡: settled, a card is a plain white row; just jumped to, it is tinted for a moment. The white reaches [_rowBleed] past the
+    // thread's edge so the dot still starts at that edge, where every other row of the thread starts.)
+    return Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Stack(clipBehavior: Clip.none, children: [
+      Positioned(left: -_rowBleed, right: -_rowBleed, top: 0, bottom: 0, child: AnimatedContainer(duration: _motion(context, 250),
+          decoration: BoxDecoration(color: flash ? Color.alphaBlend(look.emberSoft, palette.surface) : palette.surface, borderRadius: BorderRadius.circular(SoftLook.rowRadius)))),
+      Material(type: MaterialType.transparency, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Semantics(button: true, child: InkWell(
         key: ValueKey('resolved:${item.id}'), borderRadius: BorderRadius.circular(SoftLook.rowRadius), onTap: onOpen,
-        child: Padding(padding: const EdgeInsets.fromLTRB(14, 9, 14, 9), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        child: Padding(padding: const EdgeInsets.fromLTRB(0, 9, 0, 9), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             _Dot(colour: colour), const SizedBox(width: 6),
             Expanded(child: Text(item.conversation, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontWeight: FontWeight.w600, fontSize: 13.5))),
@@ -2259,10 +2261,14 @@ class _ResolvedRow extends StatelessWidget {
           ])),
         ])),
       )),
-      if (chips != null) Padding(padding: const EdgeInsets.fromLTRB(28, 0, 14, 10), child: chips),
-    ])));
+      if (chips != null) Padding(padding: const EdgeInsets.fromLTRB(14, 0, 0, 10), child: chips),
+    ])),
+    ]));
   }
 }
+
+/// How far a white row of the thread reaches past the thread's edge on each side (the thread's padding is 16).
+const double _rowBleed = 10;
 
 /// A conversation 领航 opened, as a block of its own: 已开新对话, then the conversation's name (a tap opens it) and what it was told;
 /// under the block its time and what can be done with it, 撤回 last and apart.
