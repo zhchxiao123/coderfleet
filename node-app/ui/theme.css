@@ -2385,3 +2385,9 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
   .app:not(.no-sidebar,.sidebar-hidden) { --nav-w:190px; }
   .app.work-chat:not(.sidebar-hidden) { --list-w:min(240px,var(--sidebar-w,264px)); }
 }
+
+/* Projects page: 需要处理. */
+.needs-fix .card-head h2 { display: flex; align-items: center; gap: 8px; }
+.row-avatar .status.failed { background: var(--red); }
+.row-avatar .status.waiting { background: var(--amber); }
+.row-sub .reason { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
