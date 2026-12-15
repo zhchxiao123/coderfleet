@@ -128,13 +128,21 @@ export function hostOf(w, port) {
   };
 }
 
+/** What the prompt of an overall check begins with (lead.ts `verifyTask`). */
+export const CHECKING = '## 现在要你做的事：整体核对';
+
 /** A state directory, a world, a scripted model; `lead()` is the backend (re)started on them. `clock`: what time it is for alarms, the brief and the patrol. */
 export async function rig({ delegated = false, clock = undefined } = {}) {
   const w = world();
   const event = prompt => prompt.split('## 现在要你处理的事\n')[1] ?? '';
   const said = prompt => prompt.split('## 用户刚对你说\n')[1] ?? '';
   w.script = () => '没事';
-  const llm = await systemModel((prompt, results) => w.script({ prompt, event: event(prompt), said: said(prompt), results }));
+  // The overall check 领航 makes by itself once a task's conversations have all handed back. The suites that delegate every
+  // conversation are about what happens in one conversation: there it passes (`w.check`), unless a test says what it finds
+  // (a list of calls, or undefined for the test's own script to answer it).
+  w.check = delegated ? [['assess_task', { verdict: 'ready', summary: '核对通过', evidence: '读过交回的结果' }]] : undefined;
+  const llm = await systemModel((prompt, results) => w.check && prompt.includes(CHECKING) ? (results ? '核对完了' : w.check)
+    : w.script({ prompt, event: event(prompt), said: said(prompt), results }));
   const directory = mkdtempSync(join(tmpdir(), 'cf-lead-recheck-'));
   const host = hostOf(w, llm.port);
   // 领航's 工作间, for the tests that give it one (`r.room()`): a directory of this rig's own.
@@ -143,8 +151,9 @@ export async function rig({ delegated = false, clock = undefined } = {}) {
   // Legacy automation suites exercise actions *after* explicit task delegation.
   let current;
   const create = w.conv;
+  // (With 做完直接合 on its task: these suites let 领航 take a branch in by itself.)
   const delegate = c => {
-    if (delegated && current && !current.taskLinks().has(c.id)) current.setFollow(c.id,true,true);
+    if (delegated && current && !current.taskLinks().has(c.id)) { current.setFollow(c.id,true); current.boardAction({ action: 'autoMerge', id: current.taskLinks().get(c.id).taskId, on: true }); }
     return c;
   };
   w.conv = (...args) => delegate(create(...args));

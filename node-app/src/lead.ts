@@ -3506,7 +3506,7 @@ export class Lead {
         evidence:[size, ...changes.files.slice(0,8).map(f=>f.path), reasons].join(' · ').slice(0,1200),next:''});
     }
     if (job.reviewSkipped) { card(job.reviewSkipped + '，合并需要你确认'); return; }
-    // 做完直接合: the branch is taken in once the whole task is checked (`mergeChecked`), not before, and no card asks meanwhile.
+    // 做完直接合: the branch is taken up again once the whole task is checked (`branchesAfterCheck`); no card asks meanwhile.
     if (this.board.mergeWaits(conversation.id) && job.review?.verdict === 'pass') return;
     const blockers = [...(!allowedMerge() ? ['合并需要你确认'] : []), ...(conversation.scheduled && conversation.scheduleMerge !== true ? ['这件活是定时开的，那个定时没让我自己合并'] : []), ...mergeBlockers(job, changes, limits)];
     if (blockers.length) { card(blockers.join('；') + '，这次合不合由你定' + (reasons && job.review?.verdict !== 'pass' ? '。复审说：' + clip(plain(reasons), 300) : ''), raise ? ACCEPT + '。复审通过，没有删文件，只是比门槛大。' : ''); return; }
@@ -3987,7 +3987,7 @@ export class Lead {
    * in the conversation kept for the task, reads (the conversations, their files, its 工作间) and may write the task's 成果
    * there; it opens no work and confirms nothing done. What it finds (assess_task) is bound to how the task stands:
    *   ready    the task goes to 待验收 with the summary, what found no evidence said plainly as 未确认; a branch that waited
-   *            for this check under 做完直接合 is taken in (`mergeChecked`);
+   *            for this check under 做完直接合 is taken up again (`branchesAfterCheck`);
    *   gap      what is missing goes back to the conversation concerned, where that is 领航's to do (it follows it, a round is left);
    *   blocked  (or a gap it may not send) the user gets a card on that conversation.
    * `automatic`: checked by itself, for the version given: the check is that run's round. The user's 再核对一次 takes none.
@@ -4035,8 +4035,8 @@ export class Lead {
     const line = (words: string): void => { this.append({ ...this.stamp(), type: 'lead', taskId: id, channel: task.channel, text: words }); };
     const title = '「' + task.title + '」';
     if (result.verdict === 'ready') {
-      const merging = await this.mergeChecked(id, origin);
-      line(title + '整体核对过了' + (merging ? '，' + merging : '，等你验收') + '：' + result.summary + (result.unconfirmed ? '\n未确认：' + result.unconfirmed : ''));
+      const branches = this.branchesAfterCheck(id);
+      line(title + '整体核对过了' + (branches ? '，' + branches : '，等你验收') + '：' + result.summary + (result.unconfirmed ? '\n未确认：' + result.unconfirmed : ''));
       return;
     }
     const worker = current.find(w => w.id === to) ?? (current.length === 1 || result.verdict === 'blocked' ? current[0] : undefined);
@@ -4059,49 +4059,23 @@ export class Lead {
   }
 
   /**
-   * 做完直接合, after the overall check passed: each branch of the task that waits is taken in without a card when nothing
-   * stands against it (the independent review passed, the change is within the project's limits and deletes nothing:
-   * `mergeBlockers`; the merge itself runs through the same fixed rules as any), else the user gets the card for that
-   * branch. Answers what to say of it ('' when no branch waited, or the switch is off: the user's card is there already).
+   * After the overall check passed: the branches of the task that wait to be merged. Under 做完直接合 each was left alone
+   * when it stopped (`mergeWaits`); it is taken up again now as any branch that stopped is (`scan` makes its event anew), and
+   * what merges or asks is the same code as ever: the independent review, the size of the change, the fixed rules. Without
+   * the switch the user's card for it is there already. Answers what to say of them ('' when no branch waits).
    */
-  private async mergeChecked(id: string, origin: string): Promise<string> {
+  private branchesAfterCheck(id: string): string {
     const task = this.board.task(id);
-    if (!task) return '';
-    let merged = 0, asked = 0;
-    for (const conversationId of task.conversations.filter(item => !task.retired?.includes(item))) {
-      const conversation = this.host.conversations().find(item => item.id === conversationId);
+    const waiting = (task?.conversations ?? []).filter(item => !task?.retired?.includes(item)).flatMap(conversationId => {
       const current = this.host.job(conversationId);
       const last = this.host.turns(conversationId).at(-1);
-      if (!conversation || !current || !last || current.job.state !== 'review' || current.job.accepting) continue;
-      const { job } = current;
-      // (Without the switch the merge is the user's: the card for it was written when the branch stopped.)
-      if (!task.autoMerge) { asked += 1; continue; }
-      const key = this.jobKey(conversationId, job, last.id);
-      if ([...this.open.values()].some(ask => ask.key === key)) { asked += 1; continue; }
-      const what = '「' + job.title + '」';
-      const reasons = job.review?.reasons?.trim() ?? '';
-      let changes: Changes | undefined;
-      let unseen = '';
-      try { changes = await this.host.changes(conversationId); } catch (error) { unseen = '我没能看到它改了什么：' + clip(message(error), 200); }
-      const raised = this.read().limits;
-      const limits = Object.hasOwn(raised, conversation.projectId) ? raised[conversation.projectId] as MergeLimits : MERGE_LIMITS;
-      const blockers = !changes ? [unseen] : [...(job.reviewSkipped ? [job.reviewSkipped] : []), ...mergeBlockers(job, changes, limits), ...(!this.canAutoMerge(conversationId) ? ['这件任务现在不能自己合'] : [])];
-      if (changes && !blockers.length && this.round(id, '复审和整体核对都过了，把分支合进去')) {
-        await this.carry(origin, 'accept', { conversationId, conversation: conversation.name, projectId: conversation.projectId, turnId: last.id, said: job.title }, async intent => {
-          const turnId = await this.host.accept(conversationId, true);
-          this.did(conversation, { action: 'accept', turnId, asked: what + '做完了，复审和整体核对都通过', said: ACCEPT, reason: '这件任务开了「做完直接合」', evidence: [], undo: 'stop', intent });
-        });
-        merged += 1;
-        continue;
-      }
-      const size = changes ? changes.files.length + ' 个文件，+' + changes.added + ' −' + changes.removed : '';
-      const raise = changes ? raisedLimits(job, changes, limits) : undefined;
-      this.ask(conversation, { key, turnId: last.id, kind: 'job', free: true, asked: what + '做完了' + (size ? '（' + size + '）' : '') + '，可以合并吗？',
-        why: (blockers.length ? blockers.join('；') : '这件任务的预算用完了') + '，这次合不合由你定', lean: raise ? ACCEPT + '。复审通过，没有删文件，只是比门槛大。' : '', evidence: [], options: [ACCEPT, MINE],
-        ...(raise ? { limits: raise } : {}), ...(reasons ? { review: reasons } : {}) });
-      asked += 1;
-    }
-    return merged ? '分支在合并，合完进「待验收」' : asked ? '分支合并等你点' : '';
+      return current && last && current.job.state === 'review' && !current.job.accepting ? [this.jobKey(conversationId, current.job, last.id)] : [];
+    });
+    if (!task || !waiting.length) return '';
+    if (!task.autoMerge) return '分支合并等你定';
+    const again = new Set(waiting);
+    this.update(state => { state.handled = state.handled.filter(key => !again.has(key)); });
+    return '接着合并分支，合完进「待验收」';
   }
 
   /** Handoffs are explicit. They never copy an account session or switch projects. */

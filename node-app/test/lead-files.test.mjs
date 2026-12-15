@@ -148,7 +148,8 @@ test('a workspace with nothing kept starts with the one rule; lessons an older v
     const lead = fresh.lead();
     assert.equal(fresh.home('rules.md'), '- 读文件、改文件、跑测试：直接批\n');
     assert.equal(fresh.home('memory.md'), '');
-    assert.deepEqual(lead.knowledge().playbooks, []);
+    // (The one playbook every workspace starts with: how an interface change is checked.)
+    assert.deepEqual(lead.knowledge().playbooks.map(item => item.title), ['界面改动']);
     assert.equal(lead.knowledge().rules.outside, undefined);
   } finally { await fresh.close(); }
   const r = await rig();
@@ -306,17 +307,17 @@ test('打法: 领航 writes one only in a run on the user\'s words, lists them b
         : /^改打法/.test(said) ? [['write_playbook', { name: '修 bug', text: steps + '\n4. 补回归用例' }]]
           : /^看打法/.test(said) ? [['read_playbook', { name: '修 bug' }], ['read_playbook', { name: '没有的' }]]
             : /^按打法/.test(said) ? [['start_work', { project: 'app', text: '登录页点了没反应', deliverable: 'change', playbook: said.includes('没有的') ? '没有的' : '修 bug' }]] : '没事';
-    assert.match((await say(r, lead, '现在有哪些打法')).prompt, /## 打法\n[^\n]*只是做法，不给任何权限[^\n]*\n（还没有）/);
+    assert.match((await say(r, lead, '现在有哪些打法')).prompt, /## 打法\n[^\n]*只是做法，不给任何权限[^\n]*\n- 界面改动\n\n/);
     await say(r, lead, '存成打法：修 bug 的时候先复现再改，改完给我看');
     assert.equal(r.home('playbooks/修-bug.md'), '# 修 bug\n\n' + steps + '\n');
     assert.match(lead.view().items.findLast(item => item.type === 'note').text, /存下了打法「修 bug」[\s\S]*不给我权限/);
     await say(r, lead, '改打法：再加一步补回归用例');
     assert.match(r.home('playbooks/修-bug.md'), /3\. 停点：改完先给我看\n4\. 补回归用例\n$/);
-    assert.equal(lead.knowledge().playbooks.length, 1);
+    assert.deepEqual(lead.knowledge().playbooks.map(item => item.title).sort(), ['修 bug', '界面改动']);
     assert.match(lead.view().items.findLast(item => item.type === 'note').text, /改了打法「修 bug」/);
     // By name in what the model is given; whole when it asks, or when work is opened along it.
     const listed = await say(r, lead, '看打法');
-    assert.match(listed.prompt, /## 打法\n[^\n]*\n- 修 bug\n/);
+    assert.match(listed.prompt, /## 打法\n[^\n]*\n(?:- [^\n]*\n)*- 修 bug\n/);
     assert.doesNotMatch(listed.prompt, /先复现，写出失败的测试/);
     const read = r.llm.requests.at(-1).results;
     assert.match(read[0], /^<打法 修 bug>\n# 修 bug[\s\S]*4\. 补回归用例\n<\/打法>$/);

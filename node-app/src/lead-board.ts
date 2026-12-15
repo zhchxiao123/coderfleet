@@ -597,7 +597,7 @@ export class LeadBoard {
         || (current.some(w => w.attention && !w.delegated) ? '对话在等你批准或回答' : '');
       const attending = facts.checking.has(t.id) || current.some(w => facts.attending.has(w.id));
       const unfollowed = current.some(w => !w.delegated && w.state !== 'missing');
-      const stalled = t.paused ? '自动推进暂停了，这件任务停在这里' : facts.idle || (unfollowed ? '有对话只是关联，领航不替你跟' : '')
+      const stalled = t.paused ? '自动推进暂停了，这件任务停在这里' : (unfollowed ? '有对话只是关联，领航不替你跟' : '') || facts.idle
         || (!current.length ? '现在没有在推进的事' : facts.noCheck(t.id, version));
       const phase: Phase | '' = active ? phaseOf({ card: !!asked, running: running > 0, arranging, attending, back, checked: assessment?.verdict ?? '', branch, stalled }) : '';
       const status = !active ? t.state : phase === 'ask' || phase === 'accept' ? 'wait' : phase === 'held' ? 'held' : 'run';
