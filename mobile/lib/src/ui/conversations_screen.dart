@@ -115,15 +115,20 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     }
   }
 
+  /// Whether the page that started an asking (picking a project, setting up) is still the one shown: every move to
+  /// another (a chat opened, a notification tapped, another section) counts a selection. An answer coming back to a page
+  /// left meanwhile does nothing (no picker, no settings over the chat the user went to).
+  bool _still(ConversationFeed? current, int selection) => mounted && current != null && feed == current && selection == _selection;
+
   Future<void> _startChat(Project project, {_DraftAction? action}) async {
-    final current = feed;
+    final current = feed, selection = _selection;
     if (project.choices.isEmpty) return _open(project: project, action: action);
     final account = await showAdaptiveSheet<ProjectAccount>(
       context: context,
       isScrollControlled: true,
       builder: (context) => AccountPicker(project: project),
     );
-    if (account != null && mounted && feed == current) _open(project: project, account: account.name, action: action);
+    if (account != null && _still(current, selection)) _open(project: project, account: account.name, action: action);
   }
 
   Future<void> _archive() async {
@@ -368,11 +373,12 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
 
   /// 全部项目 or one project to search in, as the desktop's project line.
   Future<void> _pickProject(ConversationFeed current, Search search) async {
+    final selection = _selection;
     // The list may be resting (search results hide it): projects added since must be choosable.
     if (current.projectsStale) await current.refreshProjects().catchError((_) {});
-    if (!mounted || feed != current) return;
+    if (!mounted || !_still(current, selection)) return;
     final pins = await projectPins(current.client);
-    if (!mounted || feed != current) return;
+    if (!mounted || !_still(current, selection)) return;
     final eligible = current.projects.where((item) => item.canChat).toList()..sort((a, b) => a.name.compareTo(b.name));
     final projects = pinnedFirst(eligible, pins, (item) => item.id);
     final picked = await showAdaptiveSheet<String>(context: context, builder: (sheet) => SafeArea(child: ListView(shrinkWrap: true, children: [
@@ -380,12 +386,13 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       for (final item in projects)
         ListTile(leading: Icon(search.project == item.id ? Icons.check : Icons.folder_outlined), title: Text(item.name), onTap: () => Navigator.pop(sheet, item.id)),
     ])));
-    if (picked != null) search.scope(project: picked);
+    if (picked != null && _still(current, selection)) search.scope(project: picked);
   }
 
   Future<void> _pickListProject(ConversationFeed current) async {
+    final selection = _selection;
     final pins = await projectPins(current.client);
-    if (!mounted || feed != current) return;
+    if (!mounted || !_still(current, selection)) return;
     final eligible = current.projects.where((item) => item.canChat).toList()..sort((a, b) => a.name.compareTo(b.name));
     final projects = pinnedFirst(eligible, pins, (item) => item.id);
     final picked = await showAdaptiveSheet<String>(context: context, builder: (sheet) => SafeArea(child: ListView(shrinkWrap: true, children: [
@@ -393,7 +400,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       for (final item in projects)
         ListTile(leading: Icon(_projectScope == item.id ? Icons.check : Icons.folder_outlined), title: Text(item.name), onTap: () => Navigator.pop(sheet, item.id)),
     ])));
-    if (picked != null && mounted) setState(() => _projectScope = picked);
+    if (picked != null && _still(current, selection)) setState(() => _projectScope = picked);
   }
 
   void _open({Conversation? conversation, Project? project, String? account, String? revealTurn, _DraftAction? action}) {
@@ -604,10 +611,10 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   /// 设置工作区 was offered because no project could chat when the page last knew: the feed rests on this page, so ask
   /// again first. One became usable meanwhile (enabled elsewhere): choose it for the draft instead.
   Future<void> _setupOrChoose() async {
-    final current = feed;
+    final current = feed, selection = _selection;
     if (current == null) return;
     await current.refreshProjects().catchError((_) {});
-    if (!mounted || feed != current) return;
+    if (!mounted || !_still(current, selection)) return;
     if (current.projects.any((project) => project.canChat)) {
       await _newChat(action: _DraftAction.compose);
     } else {
@@ -616,19 +623,19 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   }
 
   Future<void> _newChat({_DraftAction? action}) async {
-    final current = feed;
+    final current = feed, selection = _selection;
     if (current == null) return;
     FocusScope.of(context).unfocus();
     // The list may have been stopped for a while (no list on screen): projects added since must be choosable.
     if (current.projects.isEmpty || current.projectsStale) await current.refreshProjects().catchError((_) {});
-    if (!mounted) return;
+    if (!mounted || !_still(current, selection)) return;
     final pins = await projectPins(current.client);
-    if (!mounted || feed != current) return;
+    if (!mounted || !_still(current, selection)) return;
     final eligible = current.projects.where((item) => item.canChat).toList()
       ..sort((a, b) => a.running != b.running ? (a.running ? -1 : 1) : a.name.compareTo(b.name));
     final projects = pinnedFirst(eligible, pins, (item) => item.id);
     final picked = await showAdaptiveSheet<Project>(context: context, isScrollControlled: true, builder: (context) => ProjectPicker(projects: projects));
-    if (picked == null || !mounted || feed != current) return;
+    if (picked == null || !_still(current, selection)) return;
     // A project with several accounts: the conversation is with one of them, chosen here.
     await _startChat(picked, action: action);
   }
