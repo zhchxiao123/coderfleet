@@ -33,7 +33,7 @@
   --radius: 12px;
   --radius-sm: 8px;
   /* 柔卡, the look of 领航's pages: grey blocks without borders, larger corners, and ember kept for what waits for the user
-     or did not pass (--ember-ink where it is text). */
+     or did not pass (--ember-ink where it is text; --accent-ink is accent as small text, a step darker on 领航's pages). */
   --soft-block: #f3f3f7;
   --soft-raised: #ffffff;
   --soft-r-sheet: 24px;
@@ -42,6 +42,7 @@
   --ember: #ee5d1c;
   --ember-ink: #c2410c;
   --ember-soft: rgba(238, 93, 28, 0.1);
+  --accent-ink: var(--accent);
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   --font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
 }
@@ -1391,7 +1392,7 @@ input[type=time], input[type=number] {
 /* 柔卡 inks: on 领航's pages small text sits on grey blocks, so the secondary grey and the status colors are a step stronger
    there than in the rest of the App, enough for 4.5:1 on --soft-block and on the tinted rows. */
 @media (prefers-color-scheme: light) {
-  :where(.lead-bar, .lead-chat, body:has(.lead-chat) > dialog.sheet, body:has(.lead-chat) > .menu) { --text-3: #656b7a; --accent: #4058e0; --green: #13773a; --red: #c9272d; }
+  :where(.lead-bar, .lead-chat, body:has(.lead-chat) > dialog.sheet, body:has(.lead-chat) > .menu) { --text-3: #656b7a; --accent-ink: #4058e0; --green: #13773a; --red: #c9272d; }
 }
 @media (prefers-color-scheme: dark) {
   :where(.lead-bar, .lead-chat, body:has(.lead-chat) > dialog.sheet, body:has(.lead-chat) > .menu) { --text-3: #9aa1ae; --red: #ff8a8e; }
@@ -1472,7 +1473,7 @@ input[type=time], input[type=number] {
 .lead-going .spinner { flex: none; }
 .lead-going .end { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-going .what { flex: none; color: var(--text-3); }
-.lead-going .step { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent); }
+.lead-going .step { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent-ink); }
 .lead-going .stop { flex: none; }
 /* No avatar and no slot for one: every message on 领航's side starts at the same edge. Calm static separation (no message-level hover lift). */
 .lead-msg { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
@@ -1507,7 +1508,7 @@ input[type=time], input[type=number] {
 .lead-attach.undone .lead-attach-text { text-decoration: line-through; color: var(--text-3); }
 .lead-attach-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; font-size: 12px; color: var(--text-2); }
 .lead-attach-tag { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: var(--text-2); flex: none; }
-.lead-attach.start .lead-attach-tag { color: var(--accent); }
+.lead-attach.start .lead-attach-tag { color: var(--accent-ink); }
 .lead-attach-ref { color: var(--text-3); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lead-attach-text { color: var(--text-2); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .lead-attach-text.expanded { display: block; -webkit-line-clamp: unset; }
@@ -1525,7 +1526,7 @@ input[type=time], input[type=number] {
 .lead-pending-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .lead-pending-head .lead-ref { min-width: 0; }
 .lead-pending-lean { display: flex; align-items: baseline; gap: 7px; font-size: 13px; color: var(--text-2); background: var(--soft-raised); padding: 7px 11px; border-radius: 10px; line-height: 1.5; }
-.lead-pending-lean b { color: var(--accent); font-weight: 600; flex: none; }
+.lead-pending-lean b { color: var(--accent-ink); font-weight: 600; flex: none; }
 /* One-line rows of what is over or waits. A card is a filled row: ember while it waits for the user (red when a turn failed), grey
    once it is settled. What 领航 settled or saw, and a folded run of such lines, stay flat, so 领航's words and the cards are what is
    seen first. A row reaches 10px past the thread's left and right edge (where a flat row's hover fill shows, and a flat row's dot
@@ -1633,7 +1634,7 @@ input[type=time], input[type=number] {
 .lead-questions .question + .question { margin-top: 0; padding-top: 12px; border-top: 1px solid var(--line); }
 .lead-q-head { display: block; font-size: 12px; color: var(--text-3); margin-bottom: 2px; }
 .lead-q-lean { font-size: 13px; color: var(--text-2); margin: -4px 0 8px; }
-.lead-q-lean b { color: var(--accent); font-weight: 600; font-size: 12px; }
+.lead-q-lean b { color: var(--accent-ink); font-weight: 600; font-size: 12px; }
 .lead-q-mine { margin-left: 6px; font-size: 11px; opacity: .7; }
 .lead-q-notes { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--text-3); }
 /* 等你 N: the topbar button (opens unified right drawer in pending mode). */
@@ -1733,7 +1734,7 @@ input[type=time], input[type=number] {
 .lead-quick .head .when { margin-left: auto; color: var(--text-3); white-space: nowrap; }
 .lead-quick .said { margin-top: 4px; font-size: 13.5px; font-weight: 600; line-height: 1.5; color: var(--text); }
 .lead-quick .lean { margin-top: 3px; font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
-.lead-quick .lean b { color: var(--accent); margin-right: 6px; font-weight: 600; }
+.lead-quick .lean b { color: var(--accent-ink); margin-right: 6px; font-weight: 600; }
 .lead-quick .acts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .lead-quick .acts .lead-actions { display: contents; }
 .lead-other { margin-left: auto; color: var(--text-2); }
@@ -1759,7 +1760,7 @@ input[type=time], input[type=number] {
 .lead-filter { display: inline-flex; align-items: center; gap: 6px; flex: none; border: 0; border-radius: 999px; padding: 4px 10px; background: none; color: var(--text-2); font-size: 12.5px; }
 .lead-filter:hover { background: var(--hover); }
 .lead-filter.on { background: var(--soft-block); color: var(--text); font-weight: 600; }
-.lead-filter.conv-only { background: var(--accent-soft); color: var(--accent); box-shadow: none; font-weight: 600; }
+.lead-filter.conv-only { background: var(--accent-soft); color: var(--accent-ink); box-shadow: none; font-weight: 600; }
 .lead-filter.conv-only .x { opacity: 0.7; margin-left: 2px; }
 .lead-filter b { font-weight: 600; color: var(--ember-ink); }
 .lead-overview .item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px 8px 18px; border: 0; border-radius: 10px; background: none; color: var(--text); font-size: 13.5px; text-align: left; }
@@ -1785,7 +1786,7 @@ input[type=time], input[type=number] {
 /* 记住？: a judgment it offers to keep; settled, one quiet line. */
 .lead-remember { margin: 8px 0; padding: 12px 14px; border-radius: var(--soft-r-block); background: var(--accent-soft); max-width: 720px; }
 .lead-remember .head { display: flex; align-items: baseline; gap: 8px; }
-.lead-remember .k { flex: none; font-weight: 700; color: var(--accent); font-size: 13px; }
+.lead-remember .k { flex: none; font-weight: 700; color: var(--accent-ink); font-size: 13px; }
 .lead-remember .head small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: 12px; }
 .lead-remember .text { margin: 4px 0 0; font-size: 14px; font-weight: 600; line-height: 1.5; }
 .lead-remember .why { margin: 2px 0 0; font-size: 12.5px; color: var(--text-2); }
@@ -1826,7 +1827,7 @@ dialog.sheet:has(.lead-rules-sheet) .sheet-body { flex: 1; min-height: 0; scroll
 .lead-grant-main .lv small { margin-left: 6px; font-size: 11px; font-weight: 400; color: var(--text-3); }
 .lead-grant-main .nums, .lead-grant-main .why { font-size: 11.5px; color: var(--text-3); }
 .lead-grant-main .why.warn { color: var(--ember-ink); }
-.lead-grant-offer { align-self: flex-start; margin: 0 11px 8px; font-size: 11.5px; color: var(--accent); }
+.lead-grant-offer { align-self: flex-start; margin: 0 11px 8px; font-size: 11.5px; color: var(--accent-ink); }
 .lead-grant-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 11px 10px; border-top: 1px solid var(--surface); }
 .lead-grant-days { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-2); }
 .lead-grant-days input { width: 4.5em; height: 30px; font: inherit; font-size: 12.5px; padding: 0 8px; border: 0; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line-strong); background: var(--surface); color: var(--text); }
@@ -2109,7 +2110,7 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-row { display:flex; gap:7px; align-items:center; flex-wrap:wrap; }
 .lb-row input[type=checkbox] { width:auto; }
 .lb-row select { width:auto; max-width:200px; font-size:13px; padding:6px 10px; }
-.lb-mark { background:var(--accent-soft); color:var(--accent); box-shadow:none; }
+.lb-mark { background:var(--accent-soft); color:var(--accent-ink); box-shadow:none; }
 .lb-mark { padding:0 3px; border-radius:4px; font-size:11px; }
 .lb-list,.lb-detail { overflow:auto; padding:18px; }
 .lb-quick { padding:12px 12px 10px; border-radius:var(--soft-r-sheet); margin:0 0 16px; background:var(--soft-block); }
@@ -2119,7 +2120,7 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-host small { font-size:12px; color:var(--text-3); }
 .lb-kicker { font-weight:600; font-size:13px; color:var(--text-2); }
 .lb-kicker.wait { color:var(--ember-ink); }
-.lb-kicker.run { color:var(--accent); }
+.lb-kicker.run { color:var(--accent-ink); }
 .lb-kicker.done { color:var(--green); }
 .lb-task:hover { background:var(--hover); }
 .lb-summary { margin:12px 0; color:var(--text-2); font-size:14px; }
@@ -2131,7 +2132,7 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-context { width:min(var(--chat-width),100% - 64px); margin:14px auto 0; display:flex; gap:14px; align-items:center; border:0; border-radius:10px; color:var(--text); background:var(--accent-soft); padding:12px 15px; cursor:pointer; text-align:left; font-size:13px; }
 .lb-context:hover { box-shadow:inset 0 0 0 1px var(--accent); }
 .lb-context span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.lb-context b,.lb-context strong { color:var(--accent); font-weight:550; }
+.lb-context b,.lb-context strong { color:var(--accent-ink); font-weight:550; }
 .lb-steps,.lb-check { margin:10px 0 0; line-height:1.65; color:var(--text-2); font-size:13px; }
 .lb-steps { padding-left:20px; }
 .lb-verdict { margin-top:12px; border-radius:var(--soft-r-row); background:var(--soft-block); padding:12px 14px; font-size:13px; line-height:1.65; }
@@ -2370,7 +2371,7 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 .pn-update ul { margin:4px 0 0; padding-left:18px; color:var(--text-2); font-size:12.5px; }
 .pn-kind { font-size:11.5px; font-weight:600; color:var(--text-2); white-space:nowrap; }
 .pn-kind.ask, .pn-kind.you { color:var(--ember-ink); }
-.pn-kind.patrol, .pn-kind.check { color:var(--accent); }
+.pn-kind.patrol, .pn-kind.check { color:var(--accent-ink); }
 .pn-kind.report { color:var(--green); }
 .pn-gate { display:flex; gap:8px; align-items:flex-start; margin:8px 0 0; font-size:12.5px; line-height:1.55; color:var(--text-2); }
 .pn-gate svg { flex:none; margin-top:2px; }
@@ -2394,10 +2395,10 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 .pn-bar i.doing { background:color-mix(in srgb, var(--accent) 38%, transparent); }
 .pn-bar i.you, .pn-bar i.fail { background:var(--ember); }
 .pn-now { font-size:14px; line-height:1.6; margin:2px 0; }
-.pn-now em { font-style:normal; font-size:12px; font-weight:600; color:var(--accent); margin-right:8px; }
+.pn-now em { font-style:normal; font-size:12px; font-weight:600; color:var(--accent-ink); margin-right:8px; }
 .pn-now.you em { color:var(--ember-ink); }
 .pn-tag { display:inline-block; margin:0 0 6px; padding:1px 8px; border-radius:999px; font-size:11.5px; font-weight:600; color:var(--text-2); background:var(--fill); }
-.pn-tasklink { color:var(--accent); text-decoration:none; font-weight:600; }
+.pn-tasklink { color:var(--accent-ink); text-decoration:none; font-weight:600; }
 .pn-tasklink:hover { text-decoration:underline; }
 @media (max-width:1100px) {
   .app:not(.no-sidebar,.sidebar-hidden) { --nav-w:190px; }

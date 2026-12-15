@@ -1334,13 +1334,11 @@ test('no message of 领航\'s thread has an avatar or a slot for one: every kind
   assert.match(rule('.lead-msg'), /grid-template-columns: minmax\(0, 1fr\);/);
   assert.match(rule('.lead-did'), /grid-template-columns: minmax\(0, 1fr\);/);
   assert.doesNotMatch(rule('.lead-msg'), /26px|gap:/);
-  // One-line rows (a settled card, what 领航 settled, a folded run) put their dot and their time on the same two edges as 领航's words:
-  // a row is padded 10px for its hover fill and reaches 10px past the thread on each side.
+  // One-line rows (a settled card, what 领航 settled, a folded run) reach 10px past the thread on each side.
   assert.match(rule('.lead-chat .transcript-inner > :is(.lead-resolved-row, .lead-resolved-wrap, .lead-folded)'), /margin-left: -10px; margin-right: -10px;/);
-  assert.match(rule('.lead-resolved-row'), /padding: 5px 10px;/);
   assert.match(rule('.lead-folded-head'), /padding: 5px 10px;/);
-  // They are flat: no border, no fill until hovered.
-  assert.match(rule('.lead-resolved-row'), /background: none;/);
+  // A settled card is a soft grey block: filled, no border, no shadow.
+  assert.match(rule('.lead-resolved-row'), /border: 0;.*background: var\(--soft-block\);/);
   assert.doesNotMatch(rule('.lead-resolved-row'), /box-shadow/);
   assert.equal(/\.lead-av\b/.test(css), false);
 });
