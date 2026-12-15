@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { CANCEL, CONFIRM, MINE } from '../dist/lead.js';
 import { fakeCodex, jobCodex } from './fakes.mjs';
 import { environment, lastTurn, systemModel, until } from './helpers.mjs';
+import { CHECKING } from './lead-world.mjs';
 
 const said = prompt => (prompt.split('## 用户刚对你说\n')[1] ?? '').split('\n')[0];
 const RULE = { kind: 'daily', time: '12:00' };
@@ -163,6 +164,7 @@ test('a 定时 that does not let 领航 merge: a run\'s branch that passed its r
   const llm = await systemModel((prompt, results) => {
     const about = prompt.split('## 现在要你处理的事\n')[1] ?? '';
     if (/等用户收下/.test(about)) return results ? [['accept_job', { reason: '复审通过' }]] : [['job_status', { conversation: /（ID ([\w-]+)）/.exec(about)[1] }]];
+    if (prompt.includes(CHECKING)) return results ? '核对完了' : [['assess_task', { verdict: 'ready', summary: '核对过了', evidence: '读过交回的结果' }]];
     return [['nothing', {}]];
   });
   const env = await environment({
