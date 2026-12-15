@@ -67,6 +67,8 @@ class FakeBackend {
 
   /// Set while the search index is still reading history: GET search says so (done, total).
   (int, int)? searchIndexing;
+  /// Set to hold answers back (a slow backend): called with each request's URL once it is counted in [queries].
+  Future<void> Function(Uri url)? hold;
   /// Hits in one page of GET search.
   int searchPage = 20;
   /// GET search's answer by query, as the real backend gave it (test/fixtures/search_ranking.json), instead of the one
@@ -296,6 +298,8 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
     final raw = request.headers['Content-Type'] == 'application/octet-stream';
     final body = raw || request.body.isEmpty ? <String, dynamic>{} : (jsonDecode(request.body) as Map).cast<String, dynamic>();
     queries.add(request.url);
+    // A slow answer: the request is in (counted above), its answer waits for what [hold] returns.
+    if (hold case final slow?) await slow(request.url);
     requests.add({'method': request.method, 'path': path, 'body': body, if (raw) 'name': request.url.queryParameters['name'], if (raw) 'bytes': request.bodyBytes});
     final parts = path.split('/');
     if (path == 'lead/changes' && leadDown != null) return leadDown!;

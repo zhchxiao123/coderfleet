@@ -1190,6 +1190,143 @@ void main() {
     await back(tester);
     await teardown(tester);
   }, skip: undecided);
+
+  // ── The eighth review (of 211e1f88): the search's own requests. ──
+
+  int searches(FakeBackend fake) => fake.queries.where((url) => url.path.endsWith('/search')).length;
+
+  /// /projects answered only once the returned completer is completed (from the next request on).
+  Completer<void> slowProjectsOf(FakeBackend fake) {
+    final slow = Completer<void>();
+    fake.hold = (url) async { if (url.path.endsWith('/projects')) await slow.future; };
+    return slow;
+  }
+
+  testWidgets('iPhone: 全部项目 asked slowly, the search closed (and opened again) meanwhile: no picker; a later choice still works', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final saved = timeSource;
+    addTearDown(() => timeSource = saved);
+    final fake = FakeBackend();
+    fake.conversation('coderfleet', '核实启动机制')['turn'] = '';
+    await pumpApp(tester, fake);
+    await tester.tap(find.byTooltip('搜索对话'));
+    await settle(tester, 2);
+    await tester.enterText(find.byType(TextField).first, '核实');
+    await settle(tester, 4);
+    timeSource = () => saved().add(const Duration(minutes: 2)); // the projects are stale: the chip asks first
+    final slow = slowProjectsOf(fake);
+    await tester.tap(find.byKey(const ValueKey('searchProject')));
+    await settle(tester, 2);
+    await tester.tap(find.byTooltip('关闭搜索'));
+    await settle(tester, 2);
+    await tester.tap(find.byTooltip('搜索对话'));
+    await settle(tester, 2);
+    slow.complete();
+    await settle(tester, 4);
+    expect(find.text('reminis-app'), findsNothing, reason: 'the choice belonged to the search closed');
+    await shot(tester, 'iphone-search-closed-slow-projects');
+    fake.hold = null;
+    await tester.enterText(find.byType(TextField).first, '核实');
+    await settle(tester, 4);
+    await tester.tap(find.byKey(const ValueKey('searchProject')));
+    await settle(tester, 4);
+    await tester.tap(find.text('reminis-app'));
+    await settle(tester, 4);
+    expect(fake.queries.where((url) => url.path.endsWith('/search')).last.queryParameters['project'], 'reminis-app');
+    await teardown(tester);
+  });
+
+  testWidgets('iPad: 全部项目 asked slowly, the search dialog closed meanwhile: no picker over the workspace', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1133, 744);
+    addTearDown(tester.view.reset);
+    final saved = timeSource;
+    addTearDown(() => timeSource = saved);
+    final fake = FakeBackend();
+    fake.conversation('coderfleet', '核实启动机制')['turn'] = '';
+    await pumpApp(tester, fake, openHistory: false);
+    await openSearch(tester);
+    await tester.enterText(find.descendant(of: find.byType(Dialog), matching: find.byType(TextField)), '核实');
+    await settle(tester, 4);
+    timeSource = () => saved().add(const Duration(minutes: 2));
+    final slow = slowProjectsOf(fake);
+    await tester.tap(find.byKey(const ValueKey('searchProject')));
+    await settle(tester, 2);
+    await tester.tap(find.byTooltip('关闭'));
+    await settle(tester, 2);
+    expect(find.byType(Dialog), findsNothing);
+    slow.complete();
+    await settle(tester, 4);
+    expect(find.text('reminis-app'), findsNothing);
+    fake.hold = null;
+    await teardown(tester);
+  });
+
+  testWidgets('iPhone search while history is still indexed: nothing asked in the background, an answer on its way asks no more; back, one recheck', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend()..searchIndexing = (3, 9);
+    fake.conversation('coderfleet', '核实启动机制')['turn'] = '';
+    await pumpApp(tester, fake);
+    await tester.tap(find.byTooltip('搜索对话'));
+    await settle(tester, 2);
+    await tester.enterText(find.byType(TextField).first, '核实');
+    await settle(tester, 4);
+    // Hold the next recheck on its way, then leave.
+    final slow = Completer<void>();
+    fake.hold = (url) async { if (url.path.endsWith('/search')) await slow.future; };
+    final before = searches(fake);
+    for (var tries = 0; tries < 20 && searches(fake) == before; tries++) {
+      await settle(tester, 1);
+    }
+    expect(searches(fake), before + 1, reason: 'a recheck is on its way');
+    await away(tester);
+    fake.hold = null;
+    slow.complete();
+    await settle(tester, 30); // ten seconds: three rechecks' worth
+    expect(searches(fake), before + 1, reason: 'nothing asked in the background');
+    await back(tester);
+    await settle(tester, 2);
+    expect(searches(fake), before + 2, reason: 'the one recheck due');
+    expect(find.widgetWithText(TextField, '核实'), findsOneWidget);
+    expect(find.text('核实启动机制'), findsWidgets);
+    await teardown(tester);
+  });
+
+  testWidgets('iPhone search with a second page, still indexing: background and back keep both pages, words and scope; nothing asked', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend()..searchIndexing = (3, 9)..searchPage = 2;
+    for (var index = 0; index < 4; index++) {
+      fake.conversation('coderfleet', '核实 $index', updatedAt: currentTime().subtract(Duration(minutes: index)))['turn'] = '';
+    }
+    await pumpApp(tester, fake);
+    await tester.tap(find.byTooltip('搜索对话'));
+    await settle(tester, 2);
+    await tester.enterText(find.byType(TextField).first, '核实');
+    await settle(tester, 2);
+    await tester.tap(find.byKey(const ValueKey('searchArchived')));
+    await settle(tester, 2);
+    await tester.tap(find.text('再看更多'));
+    await settle(tester, 3);
+    final before = searches(fake);
+    await away(tester);
+    await settle(tester, 20);
+    await back(tester);
+    await settle(tester, 12);
+    expect(searches(fake), before);
+    for (var index = 0; index < 4; index++) {
+      expect(find.text('核实 $index'), findsOneWidget, reason: 'both pages stay');
+    }
+    expect(find.widgetWithText(TextField, '核实'), findsOneWidget);
+    expect(tester.widget<FilterChip>(find.byKey(const ValueKey('searchArchived'))).selected, isTrue);
+    await shot(tester, 'iphone-search-indexing-after-background');
+    await teardown(tester);
+  });
 }
 
 class _Notifier implements Notifier {

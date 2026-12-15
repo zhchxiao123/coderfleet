@@ -221,6 +221,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       _watch?.stop();
       final wasPaused = _paused;
       _paused = false;
+      search?.resume();
       final client = widget.state.client;
       if (client != null && !client.canManage && client.profile.secureOnly) unawaited(_access(client));
       // A poll from before the background may hang on a connection the OS dropped: ask afresh now (its answer, when
@@ -229,6 +230,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       _syncFeed();
     } else if (state == AppLifecycleState.paused) {
       _paused = true;
+      // A search still reading history asks again every few seconds: not from the background.
+      search?.pause();
       // In the background the list keeps polling (as long as the OS lets the app run) to notify.
       if (_watch == null) {
         feed?.stop();
@@ -270,7 +273,11 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     _typing = Timer(const Duration(milliseconds: 250), () => search?.search(value.trim()));
   }
 
+  /// Counts each search the user closes: what was started from a closed one (a project choice still asking) is dropped.
+  int _searchSession = 0;
+
   void _endSearch() {
+    _searchSession++;
     _typing?.cancel();
     _searchText.clear();
     search?.search('');
@@ -373,12 +380,13 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
 
   /// 全部项目 or one project to search in, as the desktop's project line.
   Future<void> _pickProject(ConversationFeed current, Search search) async {
-    final selection = _selection;
+    final selection = _selection, session = _searchSession;
+    bool still() => _still(current, selection) && session == _searchSession;
     // The list may be resting (search results hide it): projects added since must be choosable.
     if (current.projectsStale) await current.refreshProjects().catchError((_) {});
-    if (!mounted || !_still(current, selection)) return;
+    if (!mounted || !still()) return;
     final pins = await projectPins(current.client);
-    if (!mounted || !_still(current, selection)) return;
+    if (!mounted || !still()) return;
     final eligible = current.projects.where((item) => item.canChat).toList()..sort((a, b) => a.name.compareTo(b.name));
     final projects = pinnedFirst(eligible, pins, (item) => item.id);
     final picked = await showAdaptiveSheet<String>(context: context, builder: (sheet) => SafeArea(child: ListView(shrinkWrap: true, children: [
@@ -386,7 +394,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       for (final item in projects)
         ListTile(leading: Icon(search.project == item.id ? Icons.check : Icons.folder_outlined), title: Text(item.name), onTap: () => Navigator.pop(sheet, item.id)),
     ])));
-    if (picked != null && _still(current, selection)) search.scope(project: picked);
+    if (picked != null && still()) search.scope(project: picked);
   }
 
   Future<void> _pickListProject(ConversationFeed current) async {

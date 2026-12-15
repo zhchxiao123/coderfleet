@@ -378,6 +378,31 @@ class Search extends ChangeNotifier {
   bool _paged = false;
   Timer? _again;
   bool _disposed = false;
+  /// The App is in the background: no search is asked (an answer already on its way is still taken, but asks nothing
+  /// more); [_due] the recheck that would have been asked meanwhile, asked on [resume].
+  bool _paused = false, _due = false;
+
+  /// In the background: what is shown stays (words, scope, pages), and the rechecks wait.
+  void pause() {
+    _paused = true;
+    if (_again?.isActive ?? false) _due = true;
+    _again?.cancel();
+  }
+
+  /// In front again: only a recheck that came due meanwhile is asked (the first page, while no further one was asked).
+  void resume() {
+    if (!_paused) return;
+    _paused = false;
+    if (!_due) return;
+    _due = false;
+    if (!_paged && query.isNotEmpty && !_disposed) unawaited(_ask(_round, more: false));
+  }
+
+  void _recheck(int round) {
+    if (round != _round || _paged || _disposed) return;
+    if (_paused) { _due = true; return; }
+    unawaited(_ask(round, more: false));
+  }
 
   /// Searches for [value] ('' clears it).
   void search(String value) {
@@ -396,6 +421,7 @@ class Search extends ChangeNotifier {
 
   void _restart() {
     _again?.cancel();
+    _due = false;
     hits = [];
     next = '';
     indexing = null;
@@ -411,6 +437,7 @@ class Search extends ChangeNotifier {
   Future<void> more() async {
     if (next.isEmpty || loading) return;
     _again?.cancel();
+    _due = false;
     _paged = true;
     loading = true;
     _notify();
@@ -427,7 +454,7 @@ class Search extends ChangeNotifier {
       indexing = page.indexing;
       error = null;
       if (!more && page.indexing != null) {
-        _again = Timer(recheck, () { if (round == _round && !_paged) unawaited(_ask(round, more: false)); });
+        if (_paused) { _due = true; } else { _again = Timer(recheck, () => _recheck(round)); }
       }
     } on BackendError catch (failure) {
       if (round != _round || _disposed) return;
