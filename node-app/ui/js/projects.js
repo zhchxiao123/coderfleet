@@ -69,7 +69,60 @@
     void show('');
   }
 
+  /** The 需要处理 card: one row per thing to fix, nothing at all when there is none. */
+  const attentionCard = items => {
+    if (!items.length) return null;
+    const avatar = (letter, type, status) => h('span.row-avatar' + (type ? '.' + type : ''), letter.slice(0, 1).toUpperCase(), h('span.status.' + status));
+    const row = item => {
+      if (item.kind === 'account') {
+        const { account, uses } = item;
+        const env = account.auth === 'env';
+        return h('li.row',
+          h('div.row-lead', avatar(account.name, account.type, 'waiting'),
+            h('div.row-main', h('div.row-title', h('span.name', account.name), CF.typeBadge(account.type, account.typeLabel)),
+              h('div.row-sub', h('span', env ? '还没配置' : '还没登录'), h('span.sep'), h('span', uses ? uses + ' 个项目要用它' : '没有项目在用')))),
+          h('div.row-actions', h('button.btn.small', { on: { click: () => env ? CF.accounts.editEnv(account) : CF.accounts.login(account.name) } },
+            CF.icon(env ? 'key' : 'user', 13), env ? '配置' : '登录')));
+      }
+      const { project, operation } = item;
+      const failed = item.kind === 'failed';
+      const reason = failed ? (operation.error || operation.lastLine || '').split('\n')[0] : '';
+      const retry = h('button.btn.small', { on: { click: async event => {
+        const path = failed ? 'start' : 'restart';
+        const next = await CF.busy(event.currentTarget, () => CF.api('POST', 'projects/' + project.id + '/' + path));
+        if (next) void track(project.id, failed ? '启动' : '重启', next);
+      } } }, CF.icon(failed ? 'play' : 'restart', 12), failed ? '重试' : '重启');
+      return h('li.row',
+        h('div.row-lead', avatar(project.name, project.type, 'failed'),
+          h('div.row-main', h('div.row-title', h('span.name', project.name)),
+            h('div.row-sub', h('span', failed ? CF.operationLabel(operation).split(' ')[0] + '失败' : project.state === 'dead' ? '容器出错停下了' : '容器一直在重启'),
+              reason ? h('span.sep') : null, reason ? h('span.reason', { title: operation.error || reason }, reason) : null))),
+        h('div.row-actions',
+          failed ? h('button.btn.small.ghost', { on: { click: () => CF.operationLog(operation, CF.operationLabel(operation)) } }, '日志') : null, retry));
+    };
+    return h('div.card.needs-fix', h('div.card-head', h('h2', '需要处理', h('span.badge.amber', String(items.length)))), h('ul.list', ...items.map(row)));
+  };
+
   CF.projects = {
+    /**
+     * What the projects page asks the owner to fix: projects whose last create/start/restart failed or whose
+     * container Docker gave up on, then accounts nobody can use yet (most used first). A container that is
+     * only stopped is not on it: the list below says so and starts it. `operations`: newest first;
+     * `containers`: whether the container states are known; `busy(id)`: an operation of the page runs on it.
+     */
+    attention({ projects, accounts, operations, containers = true, busy = () => '' }) {
+      const latest = new Map();
+      for (const op of operations || []) if (['create', 'start', 'restart'].includes(op.kind) && !latest.has(op.target)) latest.set(op.target, op);
+      const broken = (containers ? projects : []).filter(item => item.active && item.state !== 'running' && !busy(item.id) && latest.get(item.id)?.status !== 'running').flatMap(project => {
+        const operation = latest.get(project.id);
+        if (operation?.status === 'failed') return [{ kind: 'failed', project, operation }];
+        return ['dead', 'restarting'].includes(project.state) ? [{ kind: 'broken', project }] : [];
+      });
+      const blocked = accounts.filter(account => !CF.accounts.available(account)).map(account => ({ kind: 'account', account,
+        uses: projects.filter(item => item.active && (item.accounts || [{ name: item.account }]).some(entry => entry.name === account.name)).length }));
+      return [...broken, ...blocked.sort((left, right) => right.uses - left.uses)];
+    },
+
     async start(id, button) {
       const operation = await CF.busy(button, () => CF.api('POST', 'projects/' + id + '/start'));
       if (operation) await track(id, '启动', operation);
@@ -483,12 +536,8 @@
           stat('user', '', '账号', CF.state.accounts.length, undefined, CF.state.accounts.filter(CF.accounts.available).length + ' 个可用账号'),
           stat('chat', 'neutral', '进行中', active, undefined, '个对话'),
           stat('shield', 'amber', '等你确认', waiting, undefined, waiting ? '去对话里处理' : '没有待办')),
-        ...(!overview?.docker || !overview.initialized ? [] : projects.filter(item => item.active && item.state !== 'running' && !busyFor(item.id)).map(item =>
-          h('div.banner', h('div.text', h('strong', '需要处理 · ' + item.name), CF.stateText(item.state)),
-            h('button.btn.small', { on: { click: event => CF.projects.start(item.id, event.currentTarget) } }, '启动 ' + item.name)))),
-        ...CF.state.accounts.filter(a => !CF.accounts.available(a)).map(a =>
-          h('div.banner', h('div.text', h('strong', '需要处理 · ' + a.name), a.auth === 'env' ? '未配置' : '未登录'),
-            h('button.btn.small', { on: { click: () => a.auth === 'env' ? CF.accounts.editEnv(a) : CF.accounts.login(a.name) } }, a.auth === 'env' ? '配置' : '登录'))),
+        attentionCard(CF.projects.attention({ projects, accounts: CF.state.accounts, operations: overview?.operations,
+          containers: Boolean(overview?.docker && overview.initialized), busy: busyFor })),
         projects.length
           ? h('div.card', h('div.card-head', h('div', h('h2', '全部项目'), h('p', '项目使用所选账号的网络出口，直连或经 relay。')), allButton), h('div.card-head', query, tabs), rows)
           : h('div.card', h('div.empty', h('div.glyph', CF.icon('folder', 22)), h('h3', '还没有项目'),
