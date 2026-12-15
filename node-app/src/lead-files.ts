@@ -10,7 +10,7 @@
 // written against and is refused when the file changed meanwhile, so one App never overwrites the other's edit or a line 领航 added.
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { entries, record, text } from './state.js';
 
 /** How long each text may be, in characters. Rules and memory go to the model whole, so these are also what a run may carry of them. */
@@ -199,13 +199,13 @@ export class LeadFiles {
   }
 
   /**
-   * Writes each of `playbooks` once: one named here before (`.seeded.json` in the home) is never written again, so what the
-   * user changed or deleted stays as they left it; one whose name is already taken is left alone too. Nothing before the
-   * texts are there (`written`): a home being set up is `initialize`'s.
+   * Writes each of `playbooks` once: one named here before (seeded.json beside the home, not in it: the user never sees it)
+   * is never written again, so what the user changed or deleted stays as they left it; one whose name is already taken is
+   * left alone too. Nothing before the texts are there (`written`): a home being set up is `initialize`'s.
    */
   public seed(playbooks: readonly { readonly name: string; readonly text: string }[]): void {
     if (!this.written) return;
-    const marker = join(this.home, '.seeded.json');
+    const marker = join(dirname(this.home), 'seeded.json');
     let done: string[] = [];
     try { const kept: unknown = JSON.parse(readFileSync(marker, 'utf8')); if (Array.isArray(kept)) done = kept.filter((item): item is string => typeof item === 'string'); }
     catch (error) { if (record(error).code !== 'ENOENT') throw error; }

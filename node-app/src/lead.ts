@@ -3528,7 +3528,9 @@ export class Lead {
     // (A conversation that waits for the user's look: what comes up there is theirs, as in `decide`.)
     if (this.paused(conversation.id)) { card(PAUSED_THEIRS); return; }
     if (this.board.mergeWaits(conversation.id) && job.review?.verdict === 'pass') return;
-    const blockers = [...(!allowedMerge() ? ['合并需要你确认'] : []), ...(conversation.scheduled && conversation.scheduleMerge !== true ? ['这件活是定时开的，那个定时没让我自己合并'] : []), ...mergeBlockers(job, changes, limits)];
+    const held = [...(conversation.scheduled && conversation.scheduleMerge !== true ? ['这件活是定时开的，那个定时没让我自己合并'] : []), ...mergeBlockers(job, changes, limits)];
+    // (Under 做完直接合 a branch held back by its review is the user's for that reason alone, not for want of the overall check.)
+    const blockers = !allowedMerge() && !(held.length && this.board.mergeWaits(conversation.id)) ? ['合并需要你确认', ...held] : held;
     if (blockers.length) { card(blockers.join('；') + '，这次合不合由你定' + (reasons && job.review?.verdict !== 'pass' ? '。复审说：' + clip(plain(reasons), 300) : ''), raise ? ACCEPT + '。复审通过，没有删文件，只是比门槛大。' : ''); return; }
     const evidence: Evidence[] = [];
     await this.decide(event, conversation, [
