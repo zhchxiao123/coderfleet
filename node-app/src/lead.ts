@@ -1414,7 +1414,7 @@ export class Lead {
    * 「有事要你定」 alone does not tell which of several conversations is about what. One wording for every list that names it.
    */
   private waitsFor(ask: Ask): string {
-    const words = plain(ask.title || (ask.kind === 'finished' || ask.kind === 'question' ? ask.asked : ''));
+    const words = plain(ask.title || (ask.kind === 'finished' || ask.kind === 'question' || ask.kind === 'decide' ? ask.asked : ''));
     return words ? clip(words, 40) : WAITS[ask.kind].replace(/^等你 · /, '');
   }
 
@@ -3405,8 +3405,10 @@ export class Lead {
       }
       if ([...this.open.values()].some(item => item.kind === 'decide' && item.taskId === task.id && item.asked === question)) throw new LeadError('这件事已经有一张卡片在等用户了，不用再问');
       const title = clip(words.title.trim(), 200);
-      const card = this.append({ ...this.stamp(), type: 'ask', kind: 'decide', key: 'd:' + task.id + ':' + short(), conversationId: named?.id ?? '', conversation: named?.name ?? task.title, projectId: named?.projectId ?? task.project, turnId: '',
-        asked: question, ...(title ? { title } : {}), why: '', lean, options: [], free: true, evidence: [...evidence], ...asking(askedQuestions(input.questions)) });
+      // (About a conversation: its latest turn, whose files the card shows.)
+      const about = named ? this.host.turns(named.id).at(-1)?.id ?? '' : '';
+      const card = this.append({ ...this.stamp(), type: 'ask', kind: 'decide', key: 'd:' + task.id + ':' + short(), conversationId: named?.id ?? '', conversation: named?.name ?? task.title, projectId: named?.projectId ?? task.project, turnId: about,
+        asked: question, ...(title ? { title } : {}), why: '', lean, options: [], free: true, evidence: [...evidence], ...asking(askedQuestions(input.questions)), ...(named && about ? this.filesOf(named.id, about) : {}) });
       this.board.reply(task.id, '问你：' + clip(plain(title || question), 200));
       this.changedChat();
       return '卡片出了（ID ' + card.id + '）。不用等：不依赖这个决定的事接着办；用户回了会作为新情况告诉你。';

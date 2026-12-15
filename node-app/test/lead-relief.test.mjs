@@ -27,8 +27,8 @@ test('a finished turn is taken up as soon as it ends, the user\'s own included: 
     const first = ended(r.w, read, 0, { prompt: '帮我查下 TestFlight 为什么没出包' });
     const choose = r.w.conv('列表改版');
     const second = ended(r.w, choose, 0, { prompt: '列表怎么改好', answer: '有两个方案：A 分页，B 无限滚动，选哪个？' });
-    r.w.script = ({ event }) => !/这一轮结束了/.test(event) ? '没事'
-      : /选哪个/.test(event) ? [['ask_user', { question: '列表用分页还是无限滚动', lean: 'A 分页' }]] : [['reply', { text: '接着查', reason: '只读，接着查' }]];
+    r.w.script = ({ event, results }) => results ? '' : !/这一轮结束了/.test(event) ? '没事'
+      : /选哪个/.test(event) ? [['ask_user', { question: '列表用分页还是无限滚动', lean: 'A 分页', conversation: choose.id }]] : [['reply', { conversation: read.id, text: '接着查', reason: '只读，接着查' }]];
     await r.settle(lead);
     // No wait: the first scan after the turns ended queued both.
     const [did] = dids(lead);
@@ -36,15 +36,16 @@ test('a finished turn is taken up as soon as it ends, the user\'s own included: 
     assert.equal(did.turnId, r.w.turns[read.id].at(-1).id, 'the turn it started is the conversation\'s newest');
     assert.equal(r.w.counts.send, 1, 'the reply went to the conversation');
     const [card] = asks(lead);
-    assert.deepEqual([card.kind, card.conversationId, card.turnId, card.lean], ['finished', choose.id, second.id, 'A 分页']);
+    assert.deepEqual([card.kind, card.conversationId, card.turnId, card.lean], ['decide', choose.id, second.id, 'A 分页']);
     assert.equal(lead.view().waiting, 1);
     // The row: the card's words; the one going on says what 领航 did there, not 在跑 again, and nothing promises a later look.
     assert.deepEqual([row(lead, choose).status, row(lead, choose).note], ['waiting', '等你 · 列表用分页还是无限滚动']);
     assert.deepEqual([row(lead, read).status, row(lead, read).note], ['running', '我回了它']);
     assert.equal(lead.view().watching.some(item => /你在聊|再接|在跑/.test(item.note)), false);
     // The same events seen again (the loop looks every second; a restart reads them from the state): nothing more.
+    // (Each run: the model acts, then is shown what came of it and ends.)
     const requests = r.llm.requests.length;
-    assert.equal(requests, 2);
+    assert.equal(r.llm.requests.filter(entry => !entry.results).length, 2, 'one run for each task');
     await r.scans(lead, 20);
     const again = r.lead();
     await r.scans(again, 20);
