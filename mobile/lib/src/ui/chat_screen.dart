@@ -503,14 +503,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final inset = ios && !hasTask && !rail ? MediaQuery.paddingOf(context).top + kToolbarHeight : 0.0;
     return WorkspaceScaffold(
       backgroundColor: rail ? chatCanvasColor(context) : null,
+      // The list's feed follows the drawer from the screen that gives it (it is a list on screen while open).
       drawer: widget.drawer?.call(conversationId),
-      onDrawerChanged: (open) {
-        if (open) {
-          widget.feed.start();
-        } else if (ModalRoute.of(context)?.isCurrent == true) {
-          widget.feed.stop();
-        }
-      },
       extendBodyBehindAppBar: ios && !hasTask && !rail,
       appBar: (hasWorkspaceRail) => AppBar(
         automaticallyImplyLeading: !hasWorkspaceRail,

@@ -193,12 +193,13 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _watch?.stop();
+      final wasPaused = _paused;
       _paused = false;
       final client = widget.state.client;
       if (client != null && !client.canManage && client.profile.secureOnly) unawaited(_access(client));
       // A poll from before the background may hang on a connection the OS dropped: ask afresh now (its answer, when
-      // it still comes, is dropped as one from an earlier start).
-      feed?.stop();
+      // it still comes, is dropped as one from an earlier start). Only inactive (Control Center, a prompt): go on.
+      if (wasPaused) feed?.stop();
       _syncFeed();
     } else if (state == AppLifecycleState.paused) {
       _paused = true;
@@ -413,7 +414,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         _select(fromList ? Destination.history : Destination.compose);
       },
       onHistory: fromList ? _showHistory : null,
-      drawer: secondary ? null : (active) => _drawer(current),
+      // The phone's drawer shows the list too: open, it keeps the list asking (also across a resize that closes it).
+      drawer: secondary ? null : (active) => _ListPresence(onShown: _listPresence, always: true, child: _drawer(current)),
       onCompose: secondary ? null : () => _select(Destination.compose),
     );
     remember(conversation?.id);
@@ -1471,9 +1473,11 @@ class _UpdateBar extends StatelessWidget {
 /// Tells the screen whether this context list is on screen: in a layout that shows it (docked and expanded, or slid
 /// over) and on the route in front (a chat or page pushed over it hides it).
 class _ListPresence extends StatefulWidget {
-  const _ListPresence({required this.onShown, required this.child});
+  const _ListPresence({required this.onShown, required this.child, this.always = false});
   final void Function(Object list, bool shown) onShown;
   final Widget child;
+  /// Shown whenever it is built (a drawer, built only while open), whatever the layout says.
+  final bool always;
   @override
   State<_ListPresence> createState() => _ListPresenceState();
 }
@@ -1484,7 +1488,7 @@ class _ListPresenceState extends State<_ListPresence> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final shown = WorkspaceLayout.listShownOf(context) && (ModalRoute.of(context)?.isCurrent ?? true);
+    final shown = (widget.always || WorkspaceLayout.listShownOf(context)) && (ModalRoute.of(context)?.isCurrent ?? true);
     if (shown == _shown) return;
     _shown = shown;
     widget.onShown(this, shown);

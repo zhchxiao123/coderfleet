@@ -13,6 +13,7 @@ import 'package:http/testing.dart';
 import 'package:coderfleet_mobile/src/backend.dart';
 import 'package:coderfleet_mobile/src/notifications.dart';
 import 'package:coderfleet_mobile/src/state.dart';
+import 'package:coderfleet_mobile/src/ui/sidebar.dart';
 
 import 'fake_backend.dart';
 import 'test_app.dart';
@@ -181,11 +182,43 @@ void main() {
     final quiet = polls(fake);
     say(fake, mine, 'ai', says: '正在处理');
     await settle(tester);
-    expect(polls(fake), quiet);
+    expect(polls(fake), quiet, reason: 'a chat fills the phone: the list is not asked for');
+    // The drawer (from the left edge): it shows the list's 等你回 count, so the list asks while it is open.
+    await tester.dragFrom(const Offset(2, 400), const Offset(300, 0));
+    await settle(tester, 3);
+    expect(find.byType(WorkspaceDrawer), findsOneWidget);
+    expect(polls(fake), greaterThan(quiet));
+    await tester.tapAt(const Offset(380, 400)); // the scrim
+    await settle(tester, 3);
+    final closed = polls(fake);
+    say(fake, mine, 'you', says: '批准');
+    await settle(tester);
+    expect(polls(fake), closed, reason: 'the drawer closed: quiet again');
     await tester.pageBack();
     await settle(tester);
-    expect(find.text('在跑'), findsOneWidget);
+    expect(find.text('等你回'), findsOneWidget);
     await shot(tester, 'iphone-list');
+    await teardown(tester);
+  });
+
+  testWidgets('a phone turned to a landscape width >= 900 with its drawer open docks a list that stays live', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(430, 932);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    final mine = fake.conversation('coderfleet', '核实启动机制')..['turn'] = '';
+    await pumpApp(tester, fake);
+    await tester.tap(find.text('核实启动机制'));
+    await settle(tester);
+    await tester.dragFrom(const Offset(2, 400), const Offset(300, 0));
+    await settle(tester, 3);
+    expect(find.byType(WorkspaceDrawer), findsOneWidget);
+    tester.view.physicalSize = const Size(932, 430);
+    await settle(tester, 4); // the drawer closes itself; the docked list takes over
+    expect(find.byType(WorkspaceDrawer), findsNothing);
+    say(fake, mine, 'ai');
+    await settle(tester);
+    expect(sectionOf(tester, '核实启动机制'), '在跑');
     await teardown(tester);
   });
 
