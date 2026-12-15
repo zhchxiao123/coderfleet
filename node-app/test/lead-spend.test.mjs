@@ -310,7 +310,7 @@ test('at the daily cap the user is still answered, what stops in conversations w
     spentToday(r, 5 - perRequest / 2);
     const lead = r.lead();
     const c = r.w.conv('登录页改版');
-    r.w.script = ({ event, said }) => said ? '在，听着呢' : event ? [['reply', { text: '接着改', reason: '只读，接着办' }]] : '没事';
+    r.w.script = ({ event, said, results }) => results ? '' : said ? '在，听着呢' : event ? [['reply', { conversation: c.id, text: '接着改', reason: '只读，接着办' }]] : '没事';
     assert.equal(lead.mayAdvance(), true);
     lead.say('在吗');
     await idle(lead);
@@ -361,7 +361,7 @@ test('when the user\'s day turns, what waited for the cap is taken up, and the n
     spentToday(r, 5);
     const lead = r.lead();
     const c = r.w.conv('登录页改版');
-    r.w.script = ({ event }) => event ? [['reply', { text: '接着改', reason: '只读，接着办' }]] : '没事';
+    r.w.script = ({ event, results }) => results ? '' : event ? [['reply', { conversation: c.id, text: '接着改', reason: '只读，接着办' }]] : '没事';
     ended(r.w, c);
     await r.scans(lead, 20);
     assert.equal(r.llm.requests.length, 0);
@@ -418,7 +418,7 @@ test('a task advances by itself for as many rounds as its budget; then what stop
     assert.throws(() => lead.boardAction({ action: 'budget', id, budget: 0 }), /预算填 1 到/);
     assert.throws(() => lead.boardAction({ action: 'budget', id, budget: 2.5 }), /预算填 1 到/);
     lead.boardAction({ action: 'budget', id, budget: 2 });
-    r.w.script = ({ event, said }) => said ? '在，听着呢' : /这一轮结束了/.test(event) ? [['reply', { text: '接着改', reason: '只读，接着办' }]] : [['nothing', {}]];
+    r.w.script = ({ event, said, results }) => results ? '' : said ? '在，听着呢' : /这一轮结束了/.test(event) ? [['reply', { conversation: c.id, text: '接着改', reason: '只读，接着办' }]] : [['nothing', {}]];
     const finish = () => { const turn = r.w.turns[c.id].at(-1); turn.status = c.status = 'done'; turn.answer = '查完了，要我接着改吗？'; turn.finishedAt = c.last.finishedAt = ago(0); };
     // Two turns end, each answered by 领航 itself: two rounds.
     ended(r.w, c);
@@ -467,7 +467,7 @@ test('先停下 on the budget card pauses the task; a budget raised on the task 
     const cards = () => lead.view().items.filter(item => item.type === 'ask' && item.kind === 'budget');
     const finish = () => { const turn = r.w.turns[c.id].at(-1); turn.status = c.status = 'done'; turn.answer = '查完了，要我接着改吗？'; turn.finishedAt = c.last.finishedAt = ago(0); };
     lead.boardAction({ action: 'budget', id, budget: 1 });
-    r.w.script = ({ event }) => /这一轮结束了/.test(event) ? [['reply', { text: '接着改', reason: '只读，接着办' }]] : [['nothing', {}]];
+    r.w.script = ({ event, results }) => results ? '' : /这一轮结束了/.test(event) ? [['reply', { conversation: c.id, text: '接着改', reason: '只读，接着办' }]] : [['nothing', {}]];
     ended(r.w, c);
     await r.settle(lead);
     finish();

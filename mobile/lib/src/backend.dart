@@ -530,10 +530,6 @@ class BackendClient {
   /// Takes back what 领航 settled (stops the turn it started or let go on).
   Future<void> leadUndo(String didId) => _call('POST', 'lead/undo/$didId');
 
-  /// 改口 on what 领航 said for the user in a conversation ([LeadItem.amend]): it does not count, [text] goes there as the user's own
-  /// words. On an offer it left alone [text] may be empty: the conversation is told to go ahead with it.
-  Future<void> leadAmend(String didId, String text) => _call('POST', 'lead/amend/$didId', body: {'text': text});
-
   /// 这几件都按建议办: each card ([LeadItem.advised]) is answered as 领航 advised. Returns why, for those left unanswered.
   /// [ticked]: the cards whose tick is on; each takes it along, as its own button would.
   Future<List<String>> leadFollow(List<String> askIds, {List<String> ticked = const []}) async =>
@@ -554,11 +550,6 @@ class BackendClient {
   /// [leadSaveText] is. Returns the texts as they are now.
   Future<LeadKnowledge> leadSavePlaybook({required String slug, required String text, required String base, bool remove = false}) async =>
       LeadKnowledge.fromJson(asMap(await _call('PUT', 'lead/knowledge/playbook', body: {'slug': slug, 'text': text, 'base': base, if (remove) 'remove': true})));
-
-  /// A cell of the 授权 grid ([LeadView.grantCells]): `grant` makes it L2 (for [days], 1..365, or no end), `revoke` makes it ask (a project
-  /// held back even where 所有项目 is L2), `reset` lets a project row with a setting of its own follow 所有项目 again. Returns the view.
-  Future<LeadView> leadSetGrant({required String action, required String project, required String type, int? days}) async =>
-      LeadView.fromJson(asMap(await _call('POST', 'lead/grants', body: {'action': action, 'project': project, 'type': type, 'days': ?days})));
 
   /// What the phone may do with an outside tool server ([LeadView.tools]): `tier` sets [tool]'s tier (`off` / `read` / `ask`), `disable`
   /// switches the server off, `remove` takes it away. Connecting one and switching it on again are the desktop App's. Returns the view.

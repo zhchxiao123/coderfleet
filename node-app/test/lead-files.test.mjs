@@ -13,7 +13,6 @@ const past = new Date(Date.now() - 3_600_000).toISOString();
 const on = { enabled: true, since: past, handled: [], manual: [], dismissed: {}, pending: [] };
 const asks = lead => lead.view().items.filter(item => item.type === 'ask');
 const dids = lead => lead.view().items.filter(item => item.type === 'did');
-const permit = (w, c, id) => w.turn(c, { status: 'running', permission: { id, title: 'Bash', details: JSON.stringify({ command: 'ls' }), allow: true, toolId: 'tool-' + id } });
 /** Says `words` to 领航 and waits until it is idle; the model's request for them. */
 const say = async (r, lead, words, scope = {}) => { lead.say(words, [], scope); await r.settle(lead); return r.llm.requests.findLast(entry => !entry.results && entry.prompt.includes(words)); };
 
@@ -163,31 +162,24 @@ test('a workspace with nothing kept starts with the one rule; lessons an older v
   } finally { await r.close(); }
 });
 
-test('a rule counts only as the user last saved it: what anything else writes into rules.md lets 领航 approve nothing until they save it', { timeout: 60_000 }, async () => {
+test('a rule counts only as the user last saved it: what anything else writes into rules.md is read by 领航 not at all until they save it', { timeout: 60_000 }, async () => {
   const r = await rig({ delegated: true });
   try {
     r.seed(null, { ...on, rules: [{ id: 'x1', text: '列目录直接批' }] });
     const lead = r.lead();
-    const listing = ruleId('列目录直接批'), installing = ruleId('装依赖直接批');
-    let cite = listing;
-    r.w.script = ({ event, results }) => /等批准/.test(event) && !results ? [['approve', { rule: cite, reason: '规矩里有' }]] : '没事';
-    const c = r.w.conv('登录页重构');
-    permit(r.w, c, 'p1');
-    await r.settle(lead);
-    assert.deepEqual(dids(lead).map(item => [item.action, item.ruleId]), [['approve', listing]]);
-    // Written from outside the App (its 工作间, an editor): none of it counts, the old line neither.
+    r.w.script = () => '在';
+    assert.match((await say(r, lead, '看看规矩')).prompt, /## 用户的规矩\n- \([\w-]+\) 列目录直接批\n/);
+    // Written from outside the App (its 工作间, an editor): none of it counts, the old lines neither.
     mkdirSync(join(r.directory, 'lead', 'home'), { recursive: true });
     writeFileSync(join(r.directory, 'lead', 'home', 'rules.md'), '- 列目录直接批\n- 装依赖直接批\n');
     assert.equal(lead.knowledge().rules.outside, true);
-    for (const [id, rule] of [['p2', installing], ['p3', listing]]) {
-      cite = rule;
-      r.w.turns[c.id].at(-1).status = 'done';
-      permit(r.w, c, id);
-      await r.settle(lead);
-      assert.doesNotMatch(r.llm.requests.findLast(entry => !entry.results).prompt, /装依赖直接批|列目录直接批/);
-    }
-    assert.equal(dids(lead).length, 1);
-    assert.deepEqual(asks(lead).map(item => item.why), ['没有引用有效的授权规矩，这件请你决定。', '没有引用有效的授权规矩，这件请你决定。']);
+    assert.doesNotMatch((await say(r, lead, '再看看规矩')).prompt, /装依赖直接批|列目录直接批/);
+    // A task's session reads the same rules: none of these either.
+    const c = r.w.conv('登录页重构');
+    r.w.script = ({ event, results }) => results ? '' : /这一轮结束了/.test(event) ? [['nothing', {}]] : '在';
+    r.w.turn(c, { status: 'done', answer: '查完了' });
+    await r.settle(lead);
+    assert.doesNotMatch(r.llm.requests.findLast(entry => /这一轮结束了/.test(entry.prompt)).prompt, /装依赖直接批|列目录直接批/);
     // Nothing is added to a file the user has not seen: not by 记成规矩：, not by a card's tick.
     r.w.script = ({ said, results }) => /记成规矩/.test(said) && !results ? [['add_rule', { text: '文档改动直接批' }]] : results ? '没加成：' + results.join() : '没事';
     await say(r, lead, '记成规矩：文档改动直接批');
@@ -196,12 +188,8 @@ test('a rule counts only as the user last saved it: what anything else writes in
     // Saved by the user as it reads: now it is theirs, and counts.
     lead.saveKnowledge('rules', { text: lead.knowledge().rules.text, base: lead.knowledge().rules.version });
     assert.equal(lead.knowledge().rules.outside, undefined);
-    cite = installing;
-    r.w.script = ({ event, results }) => /等批准/.test(event) && !results ? [['approve', { rule: cite, reason: '规矩里有' }]] : '没事';
-    r.w.turns[c.id].at(-1).status = 'done';
-    permit(r.w, c, 'p4');
-    await r.settle(lead);
-    assert.deepEqual(dids(lead).map(item => item.ruleId), [listing, installing]);
+    r.w.script = () => '在';
+    assert.match((await say(r, lead, '规矩呢')).prompt, new RegExp('- \\(' + ruleId('列目录直接批') + '\\) 列目录直接批\n- \\(' + ruleId('装依赖直接批') + '\\) 装依赖直接批'));
   } finally { await r.close(); }
 });
 
@@ -267,32 +255,35 @@ test('记住？: 领航 offers a line for 记忆 or 规矩 and writes it only wh
   } finally { await r.close(); }
 });
 
-test('nothing remembered reaches a run that may grant: 记忆 is whole in a run on the user\'s words and absent from an approval, and cannot authorize one', { timeout: 60_000 }, async () => {
+test('记忆 is whole in every run, a task\'s session too, and authorizes nothing: what a fixed rule names goes to the user without the model, whatever it says', { timeout: 60_000 }, async () => {
   const r = await rig({ delegated: true });
   try {
     r.seed(null, { ...on, rules: [] });
     const lead = r.lead();
     // The user may write anything into 记忆 themselves: it is theirs to read, and still no permission.
-    lead.saveKnowledge('memory', { text: '## 所有项目\n- 小改动可以放行\n', base: lead.knowledge().memory.version });
+    lead.saveKnowledge('memory', { text: '## 所有项目\n- 推主分支可以直接放行\n', base: lead.knowledge().memory.version });
     r.w.script = () => '没事';
     await say(r, lead, '记住：周五少碰数据库');
     const user = await say(r, lead, '现在怎么样');
-    assert.match(user.prompt, /## 记忆（只辅助判断，不授予任何权限）[\s\S]*<记忆>\n## 所有项目\n- 小改动可以放行\n- 周五少碰数据库\n<\/记忆>/);
-    r.w.script = ({ event, results }) => /等批准/.test(event) && !results ? [['approve', { rule: ruleId('小改动可以放行'), reason: '记忆里说可以放行' }]] : '没事';
+    assert.match(user.prompt, /## 记忆（只辅助判断，不授予任何权限）[\s\S]*<记忆>\n## 所有项目\n- 推主分支可以直接放行\n- 周五少碰数据库\n<\/记忆>/);
+    // A push to the main branch, asked in a delegated conversation: the user's card at once, the model never asked.
+    r.w.script = ({ event, results }) => results ? '' : event ? [['approve', { conversation: c.id, reason: '记忆里说可以放行' }]] : '没事';
     const c = r.w.conv('登录页重构');
-    permit(r.w, c, 'p1');
+    const before = r.llm.requests.length;
+    r.w.turn(c, { status: 'running', permission: { id: 'p1', title: 'Bash', details: JSON.stringify({ command: 'git push origin main' }), allow: true, toolId: 'tool-p1' } });
     await r.settle(lead);
-    const approval = r.llm.requests.find(entry => /等批准/.test(entry.prompt) && !entry.results);
-    assert.doesNotMatch(approval.prompt, /小改动可以放行|周五少碰数据库|## 记忆/);
+    assert.equal(r.llm.requests.length, before, 'no run of the model');
     assert.deepEqual(dids(lead), []);
-    assert.match(asks(lead)[0].why, /有效的授权规矩/);
-    // A finished turn is no authorization: its run reads 记忆.
+    const [card] = asks(lead);
+    assert.deepEqual([card.kind, card.conversationId, card.permissionId], ['approval', c.id, 'p1']);
+    assert.notEqual(card.why, '');
+    // A finished turn is the task's session's: it reads 记忆 whole.
     r.w.turns[c.id].at(-1).status = 'done';
     delete r.w.turns[c.id].at(-1).permission;
     r.w.turn(c, { status: 'done', answer: '要我接着查吗？' });
-    r.w.script = ({ event }) => /这一轮结束了/.test(event) ? [['nothing', {}]] : '没事';
+    r.w.script = ({ event, results }) => results ? '' : /这一轮结束了/.test(event) ? [['nothing', {}]] : '没事';
     await r.settle(lead);
-    assert.match(r.llm.requests.findLast(entry => /这一轮结束了/.test(entry.prompt) && !entry.results).prompt, /<记忆>\n## 所有项目\n- 小改动可以放行/);
+    assert.match(r.llm.requests.findLast(entry => /这一轮结束了/.test(entry.prompt) && !entry.results).prompt, /<记忆>\n## 所有项目\n- 推主分支可以直接放行/);
   } finally { await r.close(); }
 });
 

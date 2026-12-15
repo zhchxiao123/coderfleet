@@ -176,7 +176,7 @@ test('new work that cannot start as the first choice goes once to the next', { t
 test('the backend keeps 派活选模型 for the desktop only, and the conversation 领航 opens runs on the model it picked', { timeout: 120_000 }, async () => {
   const llm = await systemModel((prompt, results) => {
     if (!(prompt.split('## 用户刚对你说\n')[1] ?? '')) return [['nothing', {}]];
-    return results ? '办好了。' : [['start_work', { project: 'app', text: '重写派发', said:'直接改', difficulty: '难' }]];
+    return results ? '办好了。' : [['start_work', { project: 'app', text: '重写派发', branch: false, difficulty: '难' }]];
   });
   const env = await environment({
     accounts: 'NAME=claude-a TYPE=claude\n', projects: project => `NAME=app ACCOUNT=claude-a PATH=${project}\n`,

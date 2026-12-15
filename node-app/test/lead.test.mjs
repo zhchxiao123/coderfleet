@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { answerOnly, BUDGET_MORE, BUDGET_STOP, chooseAccount, mergeBlockers, mustAsk, pickAccount, raisedLimits, REPLY_BOUNDARY, turnFiles, workMode } from '../dist/lead.js';
+import { BUDGET_MORE, BUDGET_STOP, chooseAccount, mergeBlockers, mustAsk, pickAccount, raisedLimits, REPLY_BOUNDARY, turnFiles, workMode } from '../dist/lead.js';
 import { openaiApi, run } from '../dist/lead-engine.js';
 import { deviceAllowed } from '../dist/server.js';
 import { environment, lastTurn, systemModel, until } from './helpers.mjs';
@@ -28,136 +28,25 @@ test('the fixed rules send deleting, pushing, publishing and secrets to the user
   assert.notEqual(mustAsk({ id: 'p', title: 'Shell', details: 'git push origin main' }), '');
 });
 
-test('work 领航 starts gets its own branch and a review unless the user said not this time, or only an answer is wanted', () => {
-  // The user's own few words, found in what they said: holding on to the review, not this time, or nothing recognised.
-  const said = phrase => workMode({ words: '帮我改一下登录页，' + phrase, text: '改登录页', deliverable: 'change', said: phrase });
-  const notThisTime = ['不用做完为止', '别开分支', '直接改', '这次直接改', '不用做完为止，直接改',
-    '不用「做完为止」', '不用 做完为止', '没必要做完为止', '不想走做完为止', '用不着做完为止', '不用搞做完为止', '不需要走一遍做完为止', '没必要开分支', '不想开分支',
-    '不用另开分支', '不用单独开分支', '不用帮我开个分支', '别给我开分支', '不用麻烦开分支'];
-  for (const phrase of notThisTime) assert.deepEqual(said(phrase), { job: false, answer: false, insisted: false, why: '你说这次不用（「' + phrase + '」），直接在项目目录里做，不复审' }, phrase);
-  for (const phrase of ['不要复审','不用列标准','无需核对']) {
-    assert.equal(said(phrase).job,true);
-    assert.equal(said(phrase).reviewPolicy,'skip');
-  }
-  assert.equal(said('要复审').reviewPolicy,'required');
-  const holding = ['做完为止', '要复审', '开个分支', '列个标准', '别直接改', '不要直接改，开分支', '勿直接在主目录', '不用直接改', '不用跑测试，开个分支',
-    '不能跳过复审', '别忘了开分支', '不管怎样都要复审', '不要省掉复审', '一定别漏了核对', '不许跳过做完为止', '没复审不能合'];
-  for (const phrase of holding) assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, true], phrase);
-  // A "no" not recognised never turns into holding on to it, nor into not this time: the branch and review, with how to say it.
-  for (const phrase of ['这次不用', '不用了', '不用测试', '不用跑测试开个分支']) {
-    assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
-    assert.match(said(phrase).why, /没认成.*「不用开分支」或「直接改」/, phrase);
-  }
-  // "直接改" with a "no" anywhere in its clause is never not this time: the branch and review.
-  for (const phrase of ['不要再直接改', '别再直接改了', '不再直接改', '不准你直接改', '不许你直接改主目录', '别给我直接改', '不要在主目录直接改', '别在主目录里直接改',
-    '不可以直接改', '不可直接改', '禁止直接改', '不要 直接改', '直接改不行', '直接改可不行', '直接改是不对的', '别不复审直接改'])
-    assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
-  for (const phrase of ['不用了，直接改', '这次就直接改吧']) assert.equal(said(phrase).job, false, phrase);
-  // A "no" with anything around it that could turn it (a question, 我没说…, 上次…, …不行, …会出事) is never not this time.
-  for (const phrase of ['直接改会被骂', '我没说不用复审', '谁说不用开分支了', '不是不用复审', '这次不能不用复审', '别以为不用复审', '不用复审是不行的', '不要复审的话不行',
-    '改完不用复审就合并不行', '不用复审？', '直接改吗', '直接改。不可以', '不用复审？那不行'])
-    assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
-  for (const phrase of ['直接改的话会出事，开分支', '上次不用复审，这次要复审', '必须复审', '记得复审', '复审要做'])
-    assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, true], phrase);
-  // Holding on to it in words not among the few known: the branch, not marked as held on to.
-  assert.deepEqual([said('直接改之前要复审').job, said('直接改之前要复审').insisted], [true, false]);
-  // A "no" and an ask in what was copied: the branch, but not held on to.
-  assert.deepEqual([said('直接改，不行，要复审').job, said('直接改，不行，要复审').insisted], [true, false]);
-  // A question, a reproach or another time before the "no" is never not this time.
-  for (const phrase of ['难道不用复审', '怎么能不用复审', '怎么可以直接改', '为什么直接改', '凭什么不用复审', '岂能直接改', '你敢直接改', '还直接改', '又直接改', '下次直接改就行', '不用复审，开玩笑的'])
-    assert.equal(said(phrase).job, true, phrase);
-  // Waved off while naming it: never held on to.
-  for (const phrase of ['开分支太麻烦了，直接改', '做完为止太慢了，这次直接改', '开个分支多麻烦，直接改吧']) assert.equal(said(phrase).insisted, false, phrase);
-  for (const phrase of ['分支就不开了', '做完为止那套就免了', '开分支没必要', 'B 直接改']) assert.equal(said(phrase).job, false, phrase);
-  // A question anywhere in the sentence: never not this time, and never held on to either.
-  for (const phrase of ['直接改？不行，开分支', '直接改？不，要复审', '不用做完为止？不，要做完为止', '开分支？不用', '要复审吗？不用'])
-    assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
-  // Asking for it in words that wave it off is not holding on to it; a "算了" after a "no" may take it back.
-  for (const phrase of ['开个分支干嘛', '不用复审，算了']) assert.deepEqual([said(phrase).job, said(phrase).insisted], [true, false], phrase);
-  // More ways of saying not this time.
-  for (const phrase of ['不开分支', '不开分支了', '不复审', '不复审了', '这个不用复审', '小改不用复审', '复审不用了', '复审就免了', '不用建分支', '不用新建分支', '不用开新分支',
-    '不用 review', '直接改就好了', '跳过做完为止', '省了做完为止', '做完为止就算了', '跳过复审']) assert.equal(said(phrase).job, /复审|review/.test(phrase), phrase);
-  // The model may copy only a few words: they are read in the sentence they stand in, so what turns them is never lost.
-  const copied = (words, few) => workMode({ words, text: '改登录页', deliverable: 'change', said: few });
-  for (const [words, few] of [['以后不用复审，这次要', '不用复审'], ['直接改。不行，要开分支', '直接改'], ['跳过复审。绝对不行', '跳过复审'], ['不用复审\n不对，要复审', '不用复审'],
-    ['不要复审。我开玩笑的', '不要复审'], ['不用复审, 除非改动大', '不用复审'], ['文案不用复审。首页我没说不用复审', '不用复审'], ['写登录页，我没说不用复审', '不用复审'], ['写登录页，不用复审是不行的', '不用复审'], ['直接改？不行，开分支', '直接改'], ['不要再直接改了', '直接改'],
-    ['别以为不用开分支', '不用开分支'], ['上次直接改出事了，这次开分支', '直接改'], ['谁说不用开分支了', '不用开分支'], ['不用复审，算了', '不用复审'], ['直接改，不行，要复审', '直接改'], ['不用复审？那不行', '不用复审']])
-    assert.equal(copied(words, few).job, true, words + ' / ' + few);
-  for (const [words, few] of [['帮我把登录页的错别字改了，不用开分支', '不用开分支'], ['修一下这个 bug。这次直接改。', '直接改'], ['不用开新分支', '不用开新分支']])
-    assert.equal(copied(words, few).job, false, words + ' / ' + few);
-  assert.equal(copied('首页：做完为止。文案：这次直接改', '做完为止').insisted, true);
-  // A subject not among the few known, a past "直接改了", or anything after it in the sentence: never not this time.
-  for (const [words, few] of [['你直接改了，重新来过', '直接改'], ['你直接改了，重新来过', '你直接改了'], ['你居然直接改了，重新做一遍', '直接改'], ['你老是直接改，烦死了', '直接改'],
-    ['刚刚直接改了，结果全挂了', '直接改'], ['那次不用复审，结果线上炸了', '不用复审'], ['去年跳过复审，出了大事故', '跳过复审'], ['防止直接改', '防止直接改'], ['拒绝跳过复审', '拒绝跳过复审'],
-    ['我反对不用复审', '我反对不用复审'], ['首页做完为止，文案直接改', '直接改'], ['不用开分支，改完告诉我', '不用开分支']])
-    assert.equal(copied(words, few).job, true, words + ' / ' + few);
-  // Asking to skip it with a bare "不" ("要不直接改吧", "为什么不直接改") or with a question is never holding on to it.
-  for (const phrase of ['要不直接改吧', '为什么不直接改', '怎么不直接改？', '干嘛不直接改', '何不直接改', '不能直接改吗？', '不直接改吗', '不能跳过复审吗？', '为啥不跳过复审', '要不跳过复审吧'])
-    for (const few of [phrase, phrase.includes('跳过') ? '跳过复审' : '直接改']) assert.equal(copied(phrase, few).insisted, false, phrase + ' / ' + few);
-  for (const phrase of ['千万别直接改', '别直接改']) assert.equal(copied('改登录页，' + phrase, phrase).insisted, true, phrase);
-  // A condition, someone's words or a "no" before it in the sentence: never not this time. A plain reason before it is fine.
-  for (const [words, few] of [['如果只是改文案，直接改', '直接改'], ['要是改动小，不用开分支', '不用开分支'], ['我没说：直接改', '直接改'], ['别这样：直接改', '直接改'],
-    ['我从没说过：不用复审', '不用复审'], ['谁说的：不用复审', '不用复审'], ['no 直接改', 'no 直接改'],
-    // An ask for it, or a "no", anywhere before it in the message.
-    ['开个分支，直接改', '直接改'], ['开个分支，直接改就行', '直接改就行'], ['先开个分支，直接改', '直接改'], ['要复审，直接改', '直接改'], ['复审不能省，直接改', '直接改'],
-    ['一定要复审，直接改吧', '直接改吧'], ['复审还是要的，直接改吧', '直接改吧'], ['复审必须有，直接改', '直接改'], ['复审少不了，直接改', '直接改'], ['复审一定要做，这次直接改', '这次直接改'],
-    ['开分支。直接改就行', '直接改就行'], ['要复审！直接改', '直接改'], ['NO 直接改', 'NO 直接改'], ['NO，直接改', '直接改'], ['No，直接改', '直接改'], ['不用新标准', '不用新标准'],
-    ['首页：做完为止。文案：这次直接改', '这次直接改']]) assert.equal(copied(words, few).job, true, words + ' / ' + few);
-  for (const [words, few] of [['就一行，直接改', '直接改'], ['小改，直接改', '直接改'], ['不用了，直接改', '直接改'], ['算了，直接改', '直接改']]) assert.equal(copied(words, few).job, false, words + ' / ' + few);
-  // A "算了" after it, in its sentence or a later one, may take it back.
-  // Nothing may follow it: whatever does may take it back ("算啦", "等等", "我再想想"), so the branch, even after a harmless "谢谢".
-  for (const [words, few] of [['这次直接改。算了，你看着办', '这次直接改'], ['直接改。算了', '直接改'], ['不用复审。算了', '不用复审'], ['直接改。嗯算了', '直接改'], ['不用开分支。好了', '不用开分支'],
-    ['直接改。算啦', '直接改'], ['直接改。罢了', '直接改'], ['直接改。收回', '直接改'], ['直接改。撤回', '直接改'], ['直接改。等等', '直接改'], ['直接改。等一下', '直接改'],
-    ['直接改。我再想想', '直接改'], ['直接改。谢谢', '直接改'], ['不用复审。改完告诉我', '不用复审']])
-    assert.equal(copied(words, few).job, true, words + ' / ' + few);
-  // Waved off in words not among the few known ways of asking: not held on to.
-  for (const phrase of ['这点小事开分支浪费时间', '开个分支太重了', '走做完为止太费劲', '做完为止太啰嗦', '开分支有点小题大做', '开个分支多此一举', '做完为止拉倒吧', '还开分支呢'])
-    assert.equal(copied(phrase, phrase).insisted, false, phrase);
-  // Copied words that stand in what was said more than once: no telling which, so the branch.
-  assert.deepEqual([copied('首页别直接改，文案直接改', '直接改').job, copied('首页别直接改，文案直接改', '直接改').insisted], [true, false]);
-  // The hint goes with a "no" only, found or not; never with a request for the branch.
-  assert.match(copied('把登录页改了', '不用复审').why, /没认成/);
-  assert.doesNotMatch(copied('文案不用开分支，首页开分支', '开分支').why, /没认成/);
-  // Nothing recognised and no "no" in it: no word about skipping.
-  for (const phrase of ['直接告诉我', '开分支浪费时间', '开个分支太重了']) assert.deepEqual(said(phrase), { job: true, answer: false, insisted: false, why: '在独立分支上做，按风险复审，合并需授权' }, phrase);
-  // Words the user did not say count for nothing, and each piece of work goes by its own.
-  assert.equal(workMode({ words: '把登录页改了', text: '改登录页', deliverable: 'change', said: '不用复审' }).job, true);
-  const both = '首页：做完为止。文案：这次直接改';
-  assert.equal(workMode({ words: both, text: '改首页', deliverable: 'change', said: '做完为止' }).insisted, true);
-  // An ask for it anywhere else in the message keeps the branch for the other piece too: the user says the "no" again on its own.
-  assert.equal(workMode({ words: both, text: '改文案', deliverable: 'change', said: '这次直接改' }).job, true);
-  assert.equal(workMode({ words: '文案：这次直接改', text: '改文案', deliverable: 'change', said: '这次直接改' }).job, false);
-  assert.deepEqual(workMode({ words: both, text: '改文案', deliverable: 'change' }), { job: true, answer: false, insisted: false, why: '在独立分支上做，按风险复审，合并需授权' });
-
-  // Only an answer: when the model and the task's words agree; anything that leaves a change behind gets the branch.
-  assert.deepEqual(workMode({ words: 'x', text: '查一下 CI 为什么慢，告诉我原因', deliverable: 'answer' }), { job: false, answer: true, insisted: false, why: '只要结论，直接在项目里答，不开分支' });
-  assert.equal(workMode({ words: 'x', text: '看看能不能修一下登录页', deliverable: 'answer' }).job, true);
-  assert.equal(workMode({ words: 'x', text: '查一下 CI 为什么慢', deliverable: 'change' }).job, true);
-  assert.equal(workMode({ words: 'x', text: '调研一下 X，写一份文档放 docs/', deliverable: 'answer' }).job, true);
-  assert.equal(workMode({ words: 'x', text: '查一下 CI 为什么慢' }).job, true);
-  // Asked for in so many words, it is held on to even when only an answer looks wanted.
-  assert.equal(workMode({ words: '做完为止：查一下为什么慢', text: '查一下为什么慢', deliverable: 'answer', said: '做完为止' }).job, true);
-  assert.equal(answerOnly('分析一下这段日志是什么意思？'), true);
-  assert.equal(answerOnly('分析日志，然后 fix 掉'), false);
-  assert.equal(answerOnly('把按钮改成蓝色'), false);
-  for (const task of ['分析一下然后把依赖更新到最新', '查一下为什么失败，解决掉', '看看能不能优化一下', '查一下，清理掉', '分析下要不要重命名', '查一下哪里该写测试',
-    '看看能不能把超时调大', '查一下哪些依赖过期了，升到最新', '看看为什么挂了，重启一下服务', '检查一下 lint 报错并处理', '看看是什么问题，弄好它', '查一下为什么失败，搞定它',
-    '调研下，把方案落地', '分析下然后回滚到上个版本', '看看依赖，把 lodash 换成原生', '评估一下，然后切到新版本', '查一下为什么慢，重写这个函数', '调研一下并接入 sentry', '看看 README，翻译成英文',
-    '看看能不能建个索引', '查一下原因，顺便写一下注释', '看看能不能把 node 升一个大版本', '查一下为什么挂了，push 一下', '看看能不能把这个文件挪到 src 下', '分析一下，把结果保存到 result.txt',
-    '看看能不能拆分一下这个文件', '看看能不能把 X 换掉', '看看能不能搭个测试环境', '查一下格式，统一一下', '看看能不能把版本 bump 一下', '分析下，然后把结论记到 notes.txt', '看看依赖，把它们装好',
-    '调研一下，起个草稿放仓库里', '分析一下，把日志导出到文件', '看看能不能把这段抽成函数', '把 TODO 都标出来', '把它注释掉',
-    '调研一下，帮我把包升了', '看看依赖有没有过期，有就升', '查一下为什么，帮我回退', '看看为什么挂了，把它恢复', '对比一下两个方案，选一个实施', '检查一下为什么慢，然后提个 MR',
-    '看看有没有重复代码，合一下', '查一下数据库里有没有脏数据，有就清', '分析一下为什么，帮我把它关了', '看看能不能把日志级别降下来',
-    '看看能不能做个深色模式', '调研一下，把这个功能做出来', '看看能不能把这个 TODO 做了', '看看，把这个页面重做', '看看，支持 Windows', '看看，引入 eslint', '看看，开启 gzip',
-    '看看，适配 iPad', '看看，兼容 node 18', '看看，把这个功能去了', '看看，把超时延长', '看看，搞个缓存', '看看，把 X 下线', '看看，把类型标注上', '看看，把测试覆盖率提上去',
-    '看看，把它跑起来', '看看，把 any 消灭掉', '看看，瘦身一下',
-    ...['看看能不能弄个深色模式', '整个缓存', '搞一下', '弄一个', '把 TODO 搞了', '把依赖干了', '把 X 撤掉', '拿掉', '砍掉', '废弃', '隐藏', '屏蔽', '把版本锁定', '接上 Sentry', '打通',
-      '对接一下', '迁过去', '移植到 Rust', '缩短超时', '提高性能', '扩容'].map(task => '看看，' + task),
-    '看看能不能让按钮变蓝', '看看能不能把测试跑通', '查一下为什么慢，顺手提速', '看看能不能简化这段代码', '看看是什么问题，纠正它', '看看能不能把 CI 弄绿', '看看能不能 rm 掉临时文件', '查一下，然后 mv a b',
-    ...['把按钮变成蓝色', '卸载 lodash', '发布一下', '上线', '然后发版', '设置成默认', '设成 debug', '清掉', '清空', '复制到', '停掉', '启动一下服务', '做成 svg', '转成英文', '去除这个依赖',
-      '合到一起', '然后打包', '画个架构图放仓库', 'remove x', 'delete x', 'rename x', 'install x', 'create x', 'write x', 'change x', 'revert x', 'merge x', 'rebase x', 'npm publish'].map(task => '看看，' + task)])
-    assert.equal(answerOnly(task), false, task);
-  for (const task of ['调研一下 X 方案', '评估一下给个建议', '这个函数是否存在内存泄漏？', '解释一下这段代码，讲清楚', '分析一下怎么做比较好']) assert.equal(answerOnly(task), true, task);
+test('how work 领航 starts is done is said outright on the dispatch tool: its own branch and a review by risk unless said otherwise, read-only for an answer', () => {
+  const own = { job: true, answer: false, why: '在独立分支上做，按风险复审，合并需授权' };
+  // Nothing said: its own branch, reviewed by risk.
+  assert.deepEqual(workMode({ deliverable: 'change' }), own);
+  assert.deepEqual(workMode({}), own);
+  // The two options, as the model filled them from the user's words.
+  assert.deepEqual(workMode({ branch: true, review: true }), { job: true, answer: false, reviewPolicy: 'required', why: '在独立分支上做，按要求独立复审，合并需授权' });
+  assert.deepEqual(workMode({ review: false }), { job: true, answer: false, reviewPolicy: 'skip', why: '在独立分支上做，按要求不做独立复审（没有复审记录，合并由你定），合并需授权' });
+  assert.deepEqual(workMode({ branch: false }), { job: false, answer: false, why: '你说这次不用开分支，直接在项目目录里做，不复审' });
+  // Only an answer wanted: a read-only turn, no branch; a branch asked for outright wins.
+  assert.deepEqual(workMode({ deliverable: 'answer' }), { job: false, answer: true, why: '只要结论，只读着答，不开分支' });
+  assert.equal(workMode({ deliverable: 'answer', branch: true }).job, true);
+  // Anything but a plain yes or no is not said: a word, a number, null.
+  for (const value of ['false', 0, null, 'no']) assert.deepEqual(workMode({ branch: value, review: value }), own, String(value));
+  // What 领航 dispatches by itself (no words of the user's in that run) never works straight in a project's directory: the
+  // safety rule that stays in code. Its own branch, or read-only.
+  assert.deepEqual(workMode({ branch: false }, true), own);
+  assert.deepEqual(workMode({ branch: false, review: false }, true).job, true);
+  assert.deepEqual(workMode({ deliverable: 'answer', branch: false }, true), { job: false, answer: true, why: '只要结论，只读着答，不开分支' });
 });
 
 test('a job is 领航\'s to accept only when an independent review passed and it is small and deletes nothing', () => {
@@ -219,9 +108,11 @@ test('new work goes to the project\'s usual account unless it is nearly used up'
 
 test('a phone may read and answer 领航 and pick its model, not switch it on or off or manage models', () => {
   for (const [method, path] of [['GET', 'lead'], ['GET', 'lead/changes'], ['GET', 'lead/files'], ['POST', 'lead/messages'], ['POST', 'lead/stop'], ['POST', 'lead/uploads'], ['GET', 'lead/uploads/0123456789abcdef-a.png'],
-    ['POST', 'lead/asks/abc123'], ['POST', 'lead/undo/abc123'], ['POST', 'lead/amend/abc123'], ['POST', 'lead/follow'], ['POST', 'lead/remember/abc123'], ['POST', 'lead/grants'], ['GET', 'lead/knowledge'], ['PUT', 'lead/knowledge/rules'], ['PUT', 'lead/knowledge/memory'], ['PUT', 'lead/knowledge/playbook'], ['DELETE', 'lead/limits/my-app'], ['POST', 'lead/dismiss'], ['PUT', 'conversations/abc/lead'], ['PUT', 'lead/model']])
+    ['POST', 'lead/asks/abc123'], ['POST', 'lead/undo/abc123'], ['POST', 'lead/follow'], ['POST', 'lead/remember/abc123'], ['GET', 'lead/knowledge'], ['PUT', 'lead/knowledge/rules'], ['PUT', 'lead/knowledge/memory'], ['PUT', 'lead/knowledge/playbook'], ['DELETE', 'lead/limits/my-app'], ['POST', 'lead/dismiss'], ['PUT', 'conversations/abc/lead'], ['PUT', 'lead/model']])
     assert.equal(deviceAllowed(method, path), true, method + ' ' + path);
   assert.equal(deviceAllowed('PUT', 'lead/settings'), false);
+  // 改口 and the grid are gone: the user says it in the task.
+  for (const path of ['lead/amend/abc123', 'lead/grants']) assert.equal(deviceAllowed('POST', path), false, path);
   // The lists an older version edited row by row are gone: 规矩、记忆、打法 are saved whole.
   for (const path of ['lead/memories', 'lead/playbooks']) assert.equal(deviceAllowed('POST', path), false, path);
   for (const [method, path] of [['GET', 'models'], ['POST', 'models'], ['PUT', 'models/a'], ['DELETE', 'models/a'], ['PUT', 'model-uses']]) assert.equal(deviceAllowed(method, path), false, method + ' ' + path);
@@ -245,6 +136,10 @@ const setup = async (script, { finished = false, accounts = 'NAME=claude-a TYPE=
   return { llm, env, talk, items, close: async () => { await env.close(); await llm.close(); } };
 };
 const event = prompt => prompt.split('## 现在要你处理的事\n')[1] ?? '';
+/** What a task's session is told when the user answered its card: the conversation it was about, and the user's answer. */
+const answered = prompt => (now => /用户回了你出的卡片/.test(now) ? { conversation: /对话 ID ([\w-]+)/.exec(now)?.[1] ?? '', text: /<用户的回答>\n([\s\S]*?)\n<\/用户的回答>/.exec(now)[1] } : undefined)(event(prompt));
+/** The conversation the first thing a task's session is told of is about (the task itself is named by an ID too, before it). */
+const conversationIn = prompt => /对话「[^」]*」（ID ([\w-]+)）/.exec(event(prompt))?.[1] ?? '';
 
 test('规矩、记忆、打法 over HTTP: read whole, saved against the version edited, a stale save refused in words; 记住？ and 记住： write the texts', { timeout: 120_000 }, async () => {
   const judgment = '派发只读调查时明确交代只查不改。';
@@ -335,19 +230,17 @@ test('规矩、记忆、打法 over HTTP: read whole, saved against the version 
     assert.equal(statSync(home).mode & 0o777, 0o700);
     assert.equal(statSync(join(home, 'rules.md')).mode & 0o777, 0o600);
     assert.deepEqual(readdirSync(home).filter(name => name.endsWith('.tmp')), []);
-    // The grid's route, as before: refused for what is not there, the view back otherwise.
-    assert.equal((await env.post('lead/grants', { action: 'grant', project: 'nope', type: 'answer' })).status, 409);
-    assert.equal((await env.post('lead/grants', { action: 'grant', type: 'merge' })).status, 409);
-    const granted = await env.post('lead/grants', { action: 'grant', type: 'answer', days: 3 });
-    assert.deepEqual(granted.body.grantCells[0].cells.map(item => [item.type, item.level]), [['answer', 'L2'], ['continue', 'L2'], ['skip', 'L2']]);
-    assert.equal((await env.post('lead/grants', { action: 'revoke', type: 'answer' })).body.grantCells[0].cells[0].level, 'L1');
+    // The grid is gone: neither its route nor its cells.
+    assert.equal((await env.post('lead/grants', { action: 'grant', type: 'answer' })).status, 404);
+    assert.equal('grantCells' in (await view()), false);
   } finally { await close(); }
 });
 
-test('领航 approves what the rules allow after looking, and records it', { timeout: 120_000 }, async () => {
+test('领航 approves what no fixed rule names in a conversation it was given, after looking, and records it', { timeout: 120_000 }, async () => {
   const { llm, env, talk, items, close } = await setup((prompt, results) => {
-    if (!results) return [['read_conversation', { conversation: /（ID ([\w-]+)）/.exec(prompt)[1] }]];
-    return [['approve', { rule: 'r1', reason: '只是列目录' }]];
+    const id = conversationIn(prompt);
+    if (!results) return [['read_conversation', { conversation: id }]];
+    return /<对话内容>/.test(results[0]) ? [['approve', { conversation: id, reason: '只是列目录' }]] : '';
   });
   try {
     // Not started yet: the approval waits for the user and no model is asked.
@@ -366,23 +259,20 @@ test('领航 approves what the rules allow after looking, and records it', { tim
     assert.equal(first.answer, 'ran');
     const [did] = await items('did');
     assert.equal(did.action, 'approve');
-    assert.equal(did.ruleId, 'r1');
-    assert.equal(did.reason, '规矩 r1：只是列目录');
+    assert.equal(did.reason, '只是列目录');
     assert.equal(did.conversationId, before);
     assert.deepEqual(did.evidence, []);
     assert.match(did.asked, /Bash：ls/);
     // The conversation shows whose approval it was.
     assert.deepEqual(first.lead, { tools: [did.toolId] });
     assert.ok(first.tools.some(tool => tool.id === did.toolId));
-    // The model saw the rules, the conversation and the request, and what it read of the conversation. A run that may grant
-    // something has no 工作间: nothing read in a project has a say in an approval.
-    assert.match(llm.requests[0].prompt, /用户的规矩[\s\S]*所有对话现在的状态[\s\S]*Bash/);
+    // The model saw the rules, the conversation and the request, fenced as material, and what it read of the conversation.
+    assert.match(llm.requests[0].prompt, /用户的规矩[\s\S]*所有对话现在的状态[\s\S]*<对话内容>[\s\S]*Bash/);
     assert.match(llm.requests[1].results[0], /<对话内容>[\s\S]*tool/);
-    assert.deepEqual(llm.requests[0].body.tools.map(tool => tool.name).filter(name => ['read', 'ls', 'grep', 'find', 'bash', 'write', 'run_command'].includes(name)), []);
-    assert.doesNotMatch(llm.requests[0].prompt, /# 工作间/);
     // The same approval is never handled twice, also after a restart.
-    // (The turn the approval let finish is read once, like every answer.)
-    await until(async () => llm.requests.length, value => value === 3, 'the finished turn read');
+    // (The turn the approval let finish is read once, like every answer: one run more.)
+    await until(async () => llm.requests.filter(entry => !entry.results).length, value => value === 2, 'the finished turn read');
+    await until(() => env.get('lead'), value => value.body.working === null, 'idle');
     const calls = llm.requests.length;
     await env.restart();
     await new Promise(resolve => setTimeout(resolve, 1500));
@@ -407,8 +297,10 @@ test('what 领航 cannot settle becomes a card, and the user\'s answer goes back
   let fail = false;
   const { llm, env, talk, items, close } = await setup((prompt, results, body) => {
     if (fail) throw new Error('down');
+    if (results) return '';
     if (/这一轮结束了/.test(event(prompt))) return [['nothing', {}]];
-    if (/选择题/.test(event(prompt))) return [['ask_user', { question: '它问选 A 还是 B', lean: '我倾向 A' }]];
+    // (Named: the card is the question that conversation waits on, answered there.)
+    if (/提了选择题/.test(event(prompt))) return [['ask_user', { question: '它问选 A 还是 B', lean: '我倾向 A', conversation: conversationIn(prompt) }]];
     return '说不好';
   });
   try {
@@ -436,12 +328,13 @@ test('what 领航 cannot settle becomes a card, and the user\'s answer goes back
     assert.equal(answered.resolved.answer, 'B');
     assert.equal((await env.post('lead/asks/' + ask.id, { answer: 'A' })).status, 409);
 
-    // The model says something instead of deciding: a card with what it said. Answered in the
-    // conversation itself, the card closes by itself.
+    // The model says something instead of deciding: the approval is the user's, on a card, and what it said is in the thread.
+    // Answered in the conversation itself, the card closes by itself.
     const second = await talk('tool');
     const [, card] = await until(() => items('ask'), value => value.length === 2, 'second card');
     assert.equal(card.kind, 'approval');
-    assert.equal(card.lean, '说不好');
+    assert.equal(card.why, '这件我没定下来，你来定');
+    assert.ok((await items('lead')).some(line => line.text === '说不好'));
     assert.deepEqual(card.options, ['批准', '拒绝', '我去看']);
     assert.equal((await env.post('lead/asks/' + card.id, { answer: '随便' })).status, 409);
     const waiting = await lastTurn(env, second);
@@ -462,10 +355,16 @@ test('what 领航 cannot settle becomes a card, and the user\'s answer goes back
   } finally { await close(); }
 });
 
-test('a card keeps 领航\'s plain words and its rule; 这类以后直接批 records the rule only with the approval; 按建议办 sends 领航\'s view as the user\'s answer', { timeout: 120_000 }, async () => {
-  const { env, talk, items, close } = await setup(prompt => /这一轮结束了/.test(event(prompt))
-    ? [['ask_user', { question: '要不要把结论整理成评审意见', lean: '先不整理，现在没人等着看', title: '审查做完了，问要不要整理成评审意见', rule: '审查做完后的评审意见：没人等着看就先不整理' }]]
-    : [['ask_user', { question: '要装依赖，规矩里没写', lean: '批准，只装开发依赖', title: '要给项目装依赖', rule: 'app 项目里装开发依赖，直接批' }]], { finished: true });
+test('a card keeps 领航\'s plain words and its rule; 这类以后直接批 records the rule only with the approval; 按建议办 goes back to the task\'s session as the user\'s answer', { timeout: 120_000 }, async () => {
+  const { env, talk, items, close } = await setup((prompt, results) => {
+    if (results) return '';
+    const now = event(prompt);
+    // The user's answer to the session's own card: it passes it on to the conversation, as their decision.
+    if (/用户回了你出的卡片/.test(now)) return [['reply', { conversation: /对话 ID ([\w-]+)/.exec(now)[1], text: /<用户的回答>\n([\s\S]*?)\n<\/用户的回答>/.exec(now)[1], reason: '用户定了' }]];
+    return /这一轮结束了/.test(now)
+      ? [['ask_user', { question: '要不要把结论整理成评审意见', lean: '先不整理，现在没人等着看', title: '审查做完了，问要不要整理成评审意见', conversation: conversationIn(prompt) }]]
+      : [['ask_user', { question: '要装依赖，规矩里没写', lean: '批准，只装开发依赖', title: '要给项目装依赖', rule: 'app 项目里装开发依赖，直接批', conversation: conversationIn(prompt) }]];
+  }, { finished: true });
   try {
     await env.put('lead/settings', { enabled: true });
     const conversation = await talk('tool');
@@ -485,18 +384,18 @@ test('a card keeps 领航\'s plain words and its rule; 这类以后直接批 rec
     assert.deepEqual(await rules(), [...before, 'app 项目里装开发依赖，直接批']);
     assert.deepEqual((await items('note')).map(note => note.text), ['记下了一条规矩：app 项目里装开发依赖，直接批']);
     assert.deepEqual((await items('ask'))[0].resolved.answer, '批准');
-    // The turn that ended leaves something to the user: a card in 领航's words. Its rule (how the user settles this kind of thing) goes with an answer of theirs, not with 我去看.
-    const [, finished] = await until(() => items('ask'), value => value.length === 2, 'finished card');
-    assert.equal(finished.kind, 'finished');
+    // The turn that ended leaves something to the user: the task's session asks on a card in its own words. It offers no rule to tick.
+    const [, finished] = await until(() => items('ask'), value => value.length === 2, 'decide card');
+    assert.deepEqual([finished.kind, finished.conversationId], ['decide', conversation]);
     assert.equal(finished.title, '审查做完了，问要不要整理成评审意见');
-    assert.equal(finished.rule, '审查做完后的评审意见：没人等着看就先不整理');
+    assert.equal(finished.rule, undefined);
     assert.equal((await env.post('lead/asks/' + finished.id, { answer: '我去看', rule: true })).status, 409);
     assert.deepEqual(await rules(), [...before, 'app 项目里装开发依赖，直接批']);
-    // 按建议办: the conversation is told 领航's view as the user's answer, and the card says so.
+    // 按建议办: 领航's view is the user's answer; it goes back to the task's session, which tells the conversation, and the card says so.
     const approved = (await lastTurn(env, conversation)).id;
     assert.deepEqual((await env.post('lead/asks/' + finished.id, { follow: true })).body, { accepted: true });
     const next = await until(() => lastTurn(env, conversation), value => value.id !== approved, 'the follow turn');
-    assert.equal(next.prompt, '按这个建议办：先不整理，现在没人等着看');
+    assert.equal(next.prompt.split('\n')[0], '按这个建议办：先不整理，现在没人等着看');
     const settled = (await items('ask'))[1].resolved;
     // (The Apps are shown the view alone, marked `follow`: they say 你按建议定了 without knowing the words it was sent with.)
     assert.deepEqual([settled.by, settled.answer, settled.follow], ['user', '先不整理，现在没人等着看', true]);
@@ -506,7 +405,7 @@ test('a card keeps 领航\'s plain words and its rule; 这类以后直接批 rec
 test('an answer 领航 passes on from what the user told it is recorded as 领航\'s, not as the user\'s own', { timeout: 120_000 }, async () => {
   const { llm, env, talk, items, close } = await setup((prompt, results) => {
     const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
-    if (/选择题/.test(event(prompt))) return [['ask_user', { question: '它问选 A 还是 B', lean: '我倾向 A' }]];
+    if (/提了选择题/.test(event(prompt))) return results ? '' : [['ask_user', { question: '它问选 A 还是 B', lean: '我倾向 A', conversation: conversationIn(prompt) }]];
     if (/就选 B/.test(said)) return results ? '已回复：选 B。' : [['answer_card', { card: /卡片 (\w+)，还没回/.exec(prompt)[1], answer: 'B', attachments: [] }]];
     return '好的。';
   });
@@ -586,6 +485,8 @@ test('an archived conversation\'s card leaves 等你 untouched, and comes back o
   });
   const lead = async () => (await env.get('lead')).body;
   const card = async conversation => (await items('ask')).find(item => item.conversationId === conversation);
+  // 领航's answers to the user's words (what a task's session said by itself is in the thread too).
+  const replies = async () => (await items('lead')).filter(item => item.requestId);
   // What every 等你 shows: the backend's count (bar and rail badge), its list, and the open cards the Apps count and list.
   const waits = async () => (view => [view.waiting, view.waitingList.map(item => item.id).sort(),
     view.items.filter(item => item.type === 'ask' && !item.resolved && !item.dismissed && !item.archived).map(item => item.conversationId).sort()])(await lead());
@@ -613,12 +514,12 @@ test('an archived conversation\'s card leaves 等你 untouched, and comes back o
     assert.equal(llm.requests.length, calls);
     assert.deepEqual(await waits(), [1, [other], [other]]);
     assert.equal((await env.post('lead/messages', { text: '都批准吧' })).status, 200);
-    const [reply] = await until(() => items('lead'), value => value.length === 1, 'reply');
+    const [reply] = await until(replies, value => value.length === 1, 'reply');
     assert.match(reply.text, /没做成：这张卡片的对话已归档，卡片原样留着/);
     assert.equal((await card(archived)).resolved, null);
     assert.equal((await lastTurn(env, archived)).permission?.id, asking.permission.id);
     assert.equal((await env.post('lead/messages', { text: '那张我去看' })).status, 200);
-    const [, looked] = await until(() => items('lead'), value => value.length === 2, 'second reply');
+    const [, looked] = await until(replies, value => value.length === 2, 'second reply');
     assert.match(looked.text, /没做成：这张卡片的对话已归档，卡片原样留着/);
     assert.deepEqual([(await card(archived)).resolved, (await card(archived)).archived], [null, true]);
     assert.equal((await lastTurn(env, archived)).permission?.id, asking.permission.id);
@@ -641,7 +542,11 @@ test('an archived conversation\'s card leaves 等你 untouched, and comes back o
 });
 
 test('我知道了 waves off a failed turn once: it rests with the others until the next run, and never applies to an approval', { timeout: 120_000 }, async () => {
-  const { env, talk, items, close } = await setup(prompt => /这一轮结束了/.test(event(prompt)) ? [['nothing', {}]] : '说不好');
+  // A failed turn the task's session could not settle (its model could not be asked) is the user's card.
+  const { env, talk, items, close } = await setup((prompt, results) => {
+    if (/的这一轮失败了/.test(event(prompt))) throw new Error('down');
+    return results ? '' : /这一轮结束了/.test(event(prompt)) ? [['nothing', {}]] : '说不好';
+  });
   const conversations = async () => (await env.get('conversations')).body;
   const lead = async () => (await env.get('lead')).body;
   try {
@@ -709,7 +614,7 @@ test('我知道了 waves off a failed turn once: it rests with the others until 
 test('我知道了 on a job: done and waiting to be accepted, failed, or held back by its review', { timeout: 120_000 }, async () => {
   const llm = await systemModel(prompt => {
     const about = event(prompt);
-    if (/等用户收下/.test(about)) return '这次你来收';
+    if (/做完了，独立复审通过/.test(about)) return '这次你来收';
     return [['nothing', {}]];
   });
   const env = await environment({
@@ -731,9 +636,10 @@ test('我知道了 on a job: done and waiting to be accepted, failed, or held ba
     const view = await until(() => lead(), value => value.items.some(item => item.type === 'ask' && item.conversationId === done && /做完了/.test(item.asked)), 'done job card', 600);
     const card = view.items.find(item => item.type === 'ask' && item.conversationId === done && /做完了/.test(item.asked));
     assert.equal(card.kind, 'job');
-    // 按建议办 is not for a card that gives an answer of its own, even one that takes words and has a view: sent as words, the view
-    // would close the card without merging anything.
-    assert.deepEqual([card.free, card.lean, card.options], [true, '这次你来收', ['收下并合并', '我去看']]);
+    // The task's session did not settle it (it only said something): the card is the user's. 按建议办 is not for a card that gives an
+    // answer of its own: sent as words, it would close the card without merging anything.
+    assert.deepEqual([card.free, card.why, card.options], [true, '这件我没定下来，合不合由你定', ['收下并合并', '我去看']]);
+    assert.ok(view.items.some(item => item.type === 'lead' && item.text === '这次你来收'));
     assert.equal((await env.post('lead/asks/' + card.id, { follow: true })).status, 409);
     assert.equal((await lead()).items.find(item => item.id === card.id).resolved, null);
     assert.equal(view.watching.find(item => item.id === done).reminder, card.key);
@@ -747,8 +653,9 @@ test('我知道了 on a job: done and waiting to be accepted, failed, or held ba
     const stopped = await until(() => lead(), value => value.watching.some(item => item.id === failed && item.status === 'waiting'), 'failed job card', 600);
     assert.ok(stopped.watching.find(item => item.id === failed).reminder);
 
-    // A job its reviewer wants changed: nothing goes back to the author, the user gets the card with the reviewer's reasons,
-    // and 领航 is not asked to decide it. The user may say it needs nothing more from them as well.
+    // A job its reviewer wants changed: the user gets the card with the reviewer's reasons at once, written by code; the task's
+    // session is told the card is out (it may only have the author fill a gap), and nothing goes back to the author by itself.
+    // The user may say it needs nothing more from them as well.
     const asks = (await env.post('conversations', { projectId: 'web', name: '要改' })).body.id;
     await env.put('conversations/' + asks + '/lead', { follow:true, allowMerge:true });
     await env.post('conversations/' + asks + '/turns', { prompt: 'write state.txt bad', job: true });
@@ -759,7 +666,7 @@ test('我知道了 on a job: done and waiting to be accepted, failed, or held ba
     assert.equal(ask.review, '结论：要改\n- state.txt 第 1 行应该是 good');
     assert.equal(ask.lean, '');
     assert.deepEqual((await env.get('conversations/' + asks + '/turns')).body.map(turn => turn.role), [undefined, 'review']);
-    assert.equal(llm.requests.filter(({ prompt }) => event(prompt).includes(asks)).length, 0);
+    assert.ok(llm.requests.some(({ prompt }) => event(prompt).includes(asks) && /合并进主分支要用户定：卡片已经出了/.test(event(prompt))));
     assert.equal(question.watching.find(item => item.id === asks).reminder, ask.key);
     assert.equal((await env.get('conversations')).body.find(item => item.id === asks).reminder, ask.key);
     assert.deepEqual((await env.post('lead/dismiss', { conversation: asks, reminder: ask.key })).body, { dismissed: true });
@@ -774,11 +681,11 @@ test('领航 starts new work as the account it is told, and says which one when 
   const { env, items, close } = await setup((prompt, results) => {
     const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
     if (results) return /没做成|不能|没有|没成功/.test(results.join()) ? '没办成：' + results.join() : '办好了。';
-    if (/用 b 开/.test(said)) return [['start_work', { project: 'app', said:'直接改', account: 'claude-b', text: 'long' }]];
+    if (/用 b 开/.test(said)) return [['start_work', { project: 'app', branch: false, account: 'claude-b', text: 'long' }]];
     if (/用 c 开/.test(said)) return [['start_work', { project: 'app', account: 'claude-c', text: 'x' }]];
     if (/用本地开/.test(said)) return [['start_work', { project: 'app', account: 'local-c', text: 'x' }]];
-    if (/测试账号/.test(said)) return [['start_work', { project: 'app', said:'直接改', account: 'claude-b', text: 'x' }]];
-    return [['start_work', { project: 'app', said:'直接改', text: 'long' }]];
+    if (/测试账号/.test(said)) return [['start_work', { project: 'app', branch: false, account: 'claude-b', text: 'x' }]];
+    return [['start_work', { project: 'app', branch: false, text: 'long' }]];
   }, {
     accounts: 'NAME=claude-a TYPE=claude\nNAME=claude-b TYPE=claude\nNAME=local-c TYPE=claude RUNTIME=local\n',
     projects: project => `NAME=app ACCOUNT=claude-a PATH=${project} SECONDARY_ACCOUNTS=claude-b,local-c\n`,
@@ -823,7 +730,7 @@ test('a conversation 领航 opens is named short until its title is written, and
   // The task as 领航 hands it over: long, several lines; it is the conversation's first message whole, never its name.
   const task = '结合随附《CoderFleet Agent Run Event System》设计，核对仓库实际实现，交一份完整、可落地的实施方案。只读仓库、只交结论和方案（可直接在回复里交付），不改文件/业务代码。'.repeat(2)
     + '\n\n第二段：先列出现在已经有的部分，再列缺的。';
-  const { env, items, close } = await setup((prompt, results) => results ? '办好了。' : [['start_work', { project: 'app', said:'直接改', text: task }]]);
+  const { env, items, close } = await setup((prompt, results) => results ? '办好了。' : [['start_work', { project: 'app', branch: false, text: task }]]);
   try {
     await env.put('lead/settings', { enabled: true });
     assert.equal((await env.post('lead/messages', { text: '开一个对话做方案，直接改' })).status, 200);
@@ -848,14 +755,14 @@ test('a conversation 领航 opens is named short until its title is written, and
   } finally { await close(); }
 });
 
-test('领航 opens work in its own branch by default, in the project when only an answer is wanted or the user said not this time', { timeout: 120_000 }, async () => {
+test('领航 opens work in its own branch by default, in the project when only an answer is wanted or the dispatch says not this time (branch: false)', { timeout: 120_000 }, async () => {
   const llm = await systemModel((prompt, results) => {
     const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
     if (!said) return [['nothing', {}]];
     if (results) return /没成功/.test(results.join()) ? '没办成：' + results.join() : '办好了。';
     if (/为什么慢/.test(said)) return [['start_work', { project: 'web', text: '查一下 CI 为什么慢，告诉我原因', deliverable: 'answer' }]];
-    if (/不用做完为止/.test(said)) return [['start_work', { project: 'web', text: 'write direct.txt x', deliverable: 'change', said: '不用做完为止' }]];
-    if (/要复审/.test(said)) return [['start_work', { project: 'web', text: 'write held.txt x', deliverable: 'change', said: '要复审' }]];
+    if (/不用做完为止/.test(said)) return [['start_work', { project: 'web', text: 'write direct.txt x', deliverable: 'change', branch: false }]];
+    if (/要复审/.test(said)) return [['start_work', { project: 'web', text: 'write held.txt x', deliverable: 'change', review: true }]];
     return [['start_work', { project: 'web', text: 'write branch.txt y', deliverable: 'change' }]];
   });
   const env = await environment({
@@ -887,7 +794,7 @@ test('领航 opens work in its own branch by default, in the project when only a
     // Not this time, in a project that cannot have a branch anyway: started in the project, no refusal.
     await say('这次不用做完为止');
     const skipped = await started(1);
-    assert.match(skipped.reason, /^你说这次不用（「不用做完为止」）/);
+    assert.match(skipped.reason, /^你说这次不用开分支，直接在项目目录里做，不复审/);
     assert.equal(await jobOf(skipped.conversationId), null);
     await first(skipped.conversationId);
 
@@ -897,14 +804,14 @@ test('领航 opens work in its own branch by default, in the project when only a
     // Only an answer: no branch, and the first turn is told not to change files.
     await say('CI 为什么慢？');
     const answer = await started(2);
-    assert.equal(answer.reason, '只要结论，直接在项目里答，不开分支；账号 codex-a');
+    assert.equal(answer.reason, '只要结论，只读着答，不开分支；账号 codex-a');
     assert.equal(await jobOf(answer.conversationId), null);
     const told = JSON.parse((await first(answer.conversationId)).answer.split('\n')[0]);
     assert.deepEqual([told.answer, told.preamble, told.cwd], [true, false, env.project]);
     // The user said not this time: the project's directory, no job, the user's words in the reason.
     await say('这次不用做完为止');
     const direct = await started(3);
-    assert.match(direct.reason, /^你说这次不用（「不用做完为止」），直接在项目目录里做，不复审/);
+    assert.match(direct.reason, /^你说这次不用开分支，直接在项目目录里做，不复审/);
     assert.equal(await jobOf(direct.conversationId), null);
     await first(direct.conversationId);
     assert.equal(readFileSync(join(env.project, 'direct.txt'), 'utf8'), 'x\n');
@@ -944,7 +851,14 @@ test('领航 opens work in its own branch by default, in the project when only a
 });
 
 test('on the real backend a turn the user typed is taken up as soon as it ends (no 你在聊 wait), its card answered with 这几件都按建议办; the new routes refuse what they cannot do', { timeout: 120_000 }, async () => {
-  const { llm, env, talk, items, close } = await setup(prompt => /这一轮结束了/.test(event(prompt)) ? [['ask_user', { question: '要不要接着做', lean: '接着做' }]] : '好', { finished: true });
+  const { llm, env, talk, items, close } = await setup((prompt, results) => {
+    if (results) return '';
+    const now = event(prompt);
+    // The user's answer comes back to the task's session, which passes it on.
+    if (/用户回了你出的卡片/.test(now)) return [['reply', { conversation: /对话 ID ([\w-]+)/.exec(now)[1], text: /<用户的回答>\n([\s\S]*?)\n<\/用户的回答>/.exec(now)[1], reason: '用户定了' }]];
+    return /这一轮结束了/.test(now) ? [['ask_user', { question: '要不要接着做', lean: '接着做', conversation: conversationIn(prompt) }]] : '好';
+  }, { finished: true });
+  const runs = () => llm.requests.filter(entry => !entry.results).length;
   try {
     await env.put('lead/settings', { enabled: true });
     const conversation = await talk('要的话我就做');
@@ -953,17 +867,18 @@ test('on the real backend a turn the user typed is taken up as soon as it ends (
     const ended = Date.parse((await until(() => lastTurn(env, conversation), value => value.status === 'done', 'the user\'s turn')).finishedAt);
     const [ask] = await until(() => items('ask'), value => value.length === 1, 'the card at once', 100);
     assert.ok(Date.parse(ask.at) - ended < 8_000, 'the card came right after the turn ended');
-    assert.equal(ask.advised, true);
+    assert.deepEqual([ask.kind, ask.advised], ['decide', true]);
     assert.deepEqual([(await row()).status, (await row()).note], ['waiting', '等你 · 要不要接着做']);
-    assert.equal(llm.requests.length, 1);
+    assert.equal(runs(), 1);
     const before = (await lastTurn(env, conversation)).id;
     const followed = await env.post('lead/follow', { ids: [ask.id, 'nope'] });
     assert.deepEqual(followed.body, { done: [ask.id], left: [{ id: 'nope', error: '这张卡片已经处理过了' }] });
     const next = await until(() => lastTurn(env, conversation), value => value.id !== before && value.status === 'done', 'the turn the answer started');
-    assert.equal(next.prompt, '按这个建议办：接着做');
-    // That turn is read at once too.
-    await until(() => llm.requests.length, value => value === 2, 'the answer read at once', 100);
-    assert.equal((await env.post('lead/amend/nope', { text: 'x' })).status, 409);
+    assert.equal(next.prompt.split('\n')[0], '按这个建议办：接着做');
+    // That turn is read at once too: the answer's run, then the one on the turn it started.
+    await until(runs, value => value === 3, 'the answer read at once', 100);
+    // 改口 is gone.
+    assert.equal((await env.post('lead/amend/nope', { text: 'x' })).status, 404);
     assert.equal((await env.delete('lead/limits/app')).status, 409);
   } finally { await close(); }
 });
@@ -972,14 +887,18 @@ test('领航 reads every answer a turn ends on, and replies by itself for as man
   let replies = 0;
   let read = 0;
   const { env, talk, items, close } = await setup((prompt, results, body) => {
+    if (results) return '';
+    // The user's answer to its card: passed on to the conversation, as theirs to decide.
+    const user = answered(prompt);
+    if (user) return [['reply', { conversation: user.conversation, text: user.text, reason: '用户定的' }]];
     if (!/这一轮结束了/.test(event(prompt))) return '好';
     read += 1;
     // No question mark anywhere: the model is the one to see that it waits.
     if (/够了/.test(event(prompt))) return [['nothing', {}]];
-    if (replies >= 3) return [['ask_user', { question: '它还在等' }]];
+    if (replies >= 3) return [['ask_user', { question: '它还在等', conversation: conversationIn(prompt) }]];
     assert.ok(body.tools.some(item => item.name === 'reply'));
     replies += 1;
-    return [['reply', { text: '第' + replies + '次：要的话我就接着做', reason: '规矩里说了可以' }]];
+    return [['reply', { conversation: conversationIn(prompt), text: '第' + replies + '次：要的话我就接着做', reason: '规矩里说了可以' }]];
   }, { finished: true });
   try {
     await env.put('lead/settings', { enabled: true });
@@ -998,10 +917,9 @@ test('领航 reads every answer a turn ends on, and replies by itself for as man
     // Yes on the card: the answer that waited is read, and what it leaves to the user is theirs.
     assert.equal((await env.post('lead/asks/' + budget.id, { answer: BUDGET_MORE })).status, 200);
     const ask = (await until(() => items('ask'), value => value.length === 2, 'the card about what waits', 600))[1];
-    assert.equal(ask.kind, 'finished');
-    // What waits is said in 领航's words; the conversation's own go along as the quote.
-    assert.equal(ask.asked, '它还在等');
-    assert.match(ask.quote, /第3次：要的话我就接着做/);
+    // What waits is said in 领航's words, about that conversation and its last turn.
+    assert.deepEqual([ask.kind, ask.asked, ask.conversationId], ['decide', '它还在等', conversation]);
+    assert.equal(ask.turnId, (await lastTurn(env, conversation)).id);
     // The list of followed conversations says this one waits for the user.
     const waiting = (await env.get('lead')).body;
     assert.deepEqual(waiting.watching.map(item => [item.id, item.projectId, item.status, item.note]), [[conversation, 'app', 'waiting', '等你 · 它还在等']], 'the row says what the card asks, as the sidebar does');
@@ -1016,55 +934,59 @@ test('领航 reads every answer a turn ends on, and replies by itself for as man
     // The finished turns cannot be taken back.
     assert.equal(dids[0].undo, '');
     assert.equal((await env.post('lead/undo/' + dids[0].id)).status, 409);
-    // The user's answer to the card is sent as their own message.
+    // The user's answer to the card goes back to the task's session, which passes it on word for word: the user's, not 领航's.
     await env.post('lead/asks/' + ask.id, { answer: '停下，够了。' });
-    const last = await until(() => lastTurn(env, conversation), value => value.prompt === '停下，够了。' && value.status === 'done', 'the user\'s turn');
-    assert.equal(last.lead, undefined);
+    const last = await until(() => lastTurn(env, conversation), value => value.prompt === '停下，够了。' && value.status === 'done', 'the passed-on turn');
+    assert.equal(last.lead?.prompt, undefined);
     assert.equal((await items('ask'))[1].resolved.answer, '停下，够了。');
     // That answer was read too, and left nothing to the user.
     await until(async () => read, value => value === 5, 'the last answer read');
     await new Promise(resolve => setTimeout(resolve, 500));
     assert.equal((await items('ask')).length, 2);
     assert.equal(replies, 3);
-    // Reading it and finding nothing is on record; the conversation is at rest, so it leaves the list.
+    // Reading it and finding nothing is on record (also of a turn 领航's own reply started); the conversation is at rest, so it leaves the list.
     const [seen] = await until(() => items('seen'), value => value.length === 1, 'the record of the answer read');
     assert.deepEqual([seen.conversationId, seen.projectId, seen.turnId], [conversation, 'app', last.id]);
-    const settled = (await env.get('lead')).body;
+    const settled = await until(async () => (await env.get('lead')).body, value => value.working === null, 'idle');
     assert.deepEqual([settled.watching, settled.rest], [[], 1]);
   } finally { await close(); }
 });
 
-test('several things handed over at once are questions on the card: each picked, they go to the conversation as one message', { timeout: 120_000 }, async () => {
+test('several things handed over at once are questions on the card: each picked, they go back to the task\'s session and on to the conversation as one message', { timeout: 120_000 }, async () => {
   const questions = [
     { question: '220 的磁盘删哪一批？', header: '220 磁盘清理', options: [{ label: '先删明确没用的', description: '约 11GB' }, { label: '先都别动' }], lean: '分两批更稳' },
     { question: '钉钉 401 谁去查？', header: '钉钉 401', options: [{ label: '开对话加日志' }, { label: '我自己去查' }] },
     // Nothing to pick from: dropped.
     { question: '还有别的吗？', options: [] },
   ];
-  const { env, talk, items, close } = await setup(prompt => {
+  const { env, talk, items, close } = await setup((prompt, results) => {
+    if (results) return '';
+    // The picks come back to the task's session as the user's answer: it passes them on as they are.
+    const user = answered(prompt);
+    if (user) return [['reply', { conversation: user.conversation, text: user.text, reason: '用户定的' }]];
     if (!/这一轮结束了/.test(event(prompt))) return '好';
-    // The user's picks come back as a turn of their own: nothing waits in it.
+    // The turn the picks started: nothing waits in it.
     if (/删哪一批？：/.test(event(prompt))) return [['nothing', {}]];
-    return [['ask_user', { question: '172 的巡检回来了，两件要你定', lean: '我的倾向写在每件里', questions }]];
+    return [['ask_user', { question: '172 的巡检回来了，两件要你定', lean: '我的倾向写在每件里', questions, conversation: conversationIn(prompt) }]];
   }, { finished: true });
   try {
     await env.put('lead/settings', { enabled: true });
     const conversation = await talk('巡检结果：两件事等你定');
     const [ask] = await until(() => items('ask'), value => value.length === 1, 'card');
-    assert.equal(ask.kind, 'finished');
+    assert.equal(ask.kind, 'decide');
     assert.equal(ask.asked, '172 的巡检回来了，两件要你定');
     assert.deepEqual(ask.questions.map(item => [item.question, item.header, item.options.map(option => option.label), item.lean ?? '']),
       [['220 的磁盘删哪一批？', '220 磁盘清理', ['先删明确没用的', '先都别动'], '分两批更稳'], ['钉钉 401 谁去查？', '钉钉 401', ['开对话加日志', '我自己去查'], '']]);
-    assert.deepEqual(ask.options, ['我去看']);
+    assert.deepEqual(ask.options, []);
     // Every one has to be picked.
     assert.equal((await env.post('lead/asks/' + ask.id, { answers: { '220 的磁盘删哪一批？': '先删明确没用的' } })).status, 409);
     assert.equal((await items('ask'))[0].resolved, null);
     assert.deepEqual((await env.post('lead/asks/' + ask.id, { answers: { '220 的磁盘删哪一批？': '先删明确没用的', '钉钉 401 谁去查？': '我自己去查' } })).body, { accepted: true });
+    // The user's own decision, passed on whole by the session: words like 删 in it are theirs, not 领航's to hold back.
     const turn = await until(() => lastTurn(env, conversation), value => value.prompt !== '巡检结果：两件事等你定' && value.status === 'done', 'the picks sent');
-    assert.equal(turn.prompt, '220 的磁盘删哪一批？：先删明确没用的\n钉钉 401 谁去查？：我自己去查');
-    assert.equal(turn.lead, undefined);
+    assert.ok(turn.prompt.startsWith('220 的磁盘删哪一批？：先删明确没用的\n钉钉 401 谁去查？：我自己去查'), turn.prompt);
     const [answered] = await items('ask');
-    assert.deepEqual([answered.resolved.by, answered.resolved.answer], ['user', '先删明确没用的；我自己去查']);
+    assert.deepEqual([answered.resolved.by, answered.resolved.answer], ['user', '220 的磁盘删哪一批？：先删明确没用的\n钉钉 401 谁去查？：我自己去查']);
     assert.equal((await env.post('lead/asks/' + ask.id, { answers: { '220 的磁盘删哪一批？': '先都别动', '钉钉 401 谁去查？': '我自己去查' } })).status, 409);
   } finally { await close(); }
 });
@@ -1074,7 +996,7 @@ test('the user talks to 领航: rules, new work, and who keeps a conversation', 
     const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
     if (results) return /没做成|没跑/.test(results.join()) ? '没办成：' + results.join() : '办好了。';
     if (/规矩|自己加授权/.test(said)) return [['add_rule', { text: '文档改动直接批' }], ['remove_rule', { rule: 'fixed' }]];
-    if (/开个活/.test(said)) return [['start_work', { project: 'app', said:'直接改', text: 'long' }]];
+    if (/开个活/.test(said)) return [['start_work', { project: 'app', branch: false, text: 'long' }]];
     if (/别的项目/.test(said)) return [['start_work', { project: 'nope', text: 'x' }]];
     if (/我自己管/.test(said)) return [['follow', { conversation: /- (\w+) 【app】slow/.exec(prompt)[1], follow: false }]];
     if (/删/.test(said)) return [['bash', { command: 'rm -rf .' }]];
@@ -1160,7 +1082,7 @@ test('files given to 领航 are checked, read by the model, and go along with wh
   const { llm, env, talk, items, close } = await setup((prompt, results) => {
     const said = prompt.split('## 用户刚对你说\n')[1] ?? '';
     if (results) return /没做成/.test(results.join()) ? '没办成：' + results.join() : '办好了。';
-    if (/开个活/.test(said)) return [['start_work', { project: 'app', said:'直接改', text: 'hello' }]];
+    if (/开个活/.test(said)) return [['start_work', { project: 'app', branch: false, text: 'hello' }]];
     if (/转给它/.test(said)) return [['send', { conversation: /- (\w+) 【app】first/.exec(prompt)[1], text: 'see the files' }]];
     if (/只转图/.test(said)) return [['send', { conversation: /- (\w+) 【app】first/.exec(prompt)[1], text: 'only the picture', attachments: [paths[0]] }]];
     if (/乱转/.test(said)) return [['send', { conversation: /- (\w+) 【app】first/.exec(prompt)[1], text: 'x', attachments: ['/lead/uploads/0123456789abcdef-other.txt'] }]];
@@ -1284,8 +1206,8 @@ test('a conversation\'s files reach 领航: listed when it reads the conversatio
     const seen = await until(() => items('seen'), value => value.length === 2, 'both turns seen');
     assert.deepEqual(seen.find(item => item.conversationId === ids.made).files, ['out/report.txt', 'link.txt', '../secret.txt']);
     assert.deepEqual(seen.find(item => item.conversationId === ids.given).files, [rel(picture), rel(notes)]);
-    // In the run about the turn that made files, another conversation is not looked at, nor its files read.
-    assert.deepEqual(other.map(result => /只能看这个对话自己的/.test(result)), [true, true]);
+    // In the run about the turn that made files (its task's session), another task's conversation is not looked at, nor its files read.
+    assert.deepEqual(other.map(result => /请只查看当前任务或频道关联的对话/.test(result)), [true, true]);
 
     const before = (await items('lead')).length;
     await env.post('lead/messages', { text: '看看文件' });
@@ -1530,19 +1452,22 @@ test('停止 while 领航 is looking into a project: the look is its last step',
 // The model writes slowly and then acts in the same message: stopped while it writes, the action must never happen.
 const slowly = '我先把它要做的事想清楚，再决定要不要替你答应。'.repeat(6);
 // Stops the run 领航 is on for an event whose key starts with `prefix` (as the page lists it in `going`), once the model has been asked about it (`about`); returns that run's key.
-const stopEvent = async (env, llm, prefix, about) => {
-  const going = body => body.going.find(item => item.run.startsWith(prefix));
-  const view = await until(() => env.get('lead'), value => going(value.body) && llm.requests.some(request => about.test(event(request.prompt))), 'the run for ' + prefix);
+const stopEvent = async (env, llm, conversation, about) => {
+  // The run of the task's session, while it is on that conversation alone.
+  const going = body => body.going.find(item => item.conversationId === conversation);
+  const view = await until(() => env.get('lead'), value => going(value.body) && llm.requests.some(request => about.test(event(request.prompt))), 'the run for ' + conversation);
   // An event's run is not the one on the user's words: the box's 停止 does not name it.
   assert.equal(view.body.run, null);
   const { run } = going(view.body);
+  assert.match(run, /^k:/);
   assert.deepEqual((await env.post('lead/stop', { run })).body, { stopped: true });
   return run;
 };
-// What a stopped event run leaves: the card for the user, nothing done, no note, and nothing more asked of the model.
-const stoppedCard = async (env, llm, items, conversation, run) => {
+// What a stopped event run leaves: the card for the user (for what the conversation stopped on, `key`), nothing done, no note,
+// and nothing more asked of the model.
+const stoppedCard = async (env, llm, items, conversation, run, key) => {
   const card = await until(async () => (await items('ask')).find(item => item.conversationId === conversation), value => value, 'the card for ' + conversation);
-  assert.equal(card.key, run);
+  assert.ok(card.key.startsWith(key), card.key);
   assert.equal(card.why, '你让我停下了，这件你来');
   assert.equal(card.lean, '');
   assert.equal(card.resolved, null);
@@ -1556,9 +1481,10 @@ const stoppedCard = async (env, llm, items, conversation, run) => {
 test('停止 while 领航 is on an approval, a question or a finished turn: the user gets the card, and the run goes no further', { timeout: 120_000 }, async () => {
   const { llm, env, talk, items, close } = await setup(prompt => {
     const about = event(prompt);
-    if (/这一轮结束了/.test(about)) return { text: slowly, calls: [['reply', { text: '接着做', reason: '规矩里说了可以' }]] };
-    if (/选择题/.test(about)) return { text: slowly, calls: [['answer_question', { rule: 'test-choice', answers: { 'Pick one?': 'A' }, reason: '规矩里说了选 A' }]] };
-    return { text: slowly, calls: [['approve', { rule: 'r1', reason: '只是列目录' }]] };
+    const conversation = conversationIn(prompt);
+    if (/这一轮结束了/.test(about)) return { text: slowly, calls: [['reply', { conversation, text: '接着做', reason: '规矩里说了可以' }]] };
+    if (/提了选择题/.test(about)) return { text: slowly, calls: [['answer_question', { conversation, answers: { 'Pick one?': 'A' }, reason: '技术上的，选 A' }]] };
+    return { text: slowly, calls: [['approve', { conversation, reason: '只是列目录' }]] };
   }, { finished: true, pace: 100 });
   try {
     await env.put('lead/settings', { enabled: true });
@@ -1566,8 +1492,8 @@ test('停止 while 领航 is on an approval, a question or a finished turn: the 
     // Waiting for approval.
     const approval = await talk('tool');
     const waiting = await until(() => lastTurn(env, approval), value => value.permission, 'approval');
-    const first = await stopEvent(env, llm, 'p:' + waiting.id + ':', /等批准/);
-    const card = await stoppedCard(env, llm, items, approval, first);
+    const first = await stopEvent(env, llm, approval, /等批准/);
+    const card = await stoppedCard(env, llm, items, approval, first, 'p:' + waiting.id + ':');
     assert.equal(card.kind, 'approval');
     assert.deepEqual(card.options, ['批准', '拒绝', '我去看']);
     assert.match(card.asked, /Bash：ls/);
@@ -1579,8 +1505,8 @@ test('停止 while 领航 is on an approval, a question or a finished turn: the 
     // Waiting for an answer.
     const question = await talk('ask');
     const asking = await until(() => lastTurn(env, question), value => value.permission, 'question');
-    const second = await stopEvent(env, llm, 'p:' + asking.id + ':', /选择题/);
-    const answer = await stoppedCard(env, llm, items, question, second);
+    const second = await stopEvent(env, llm, question, /提了选择题/);
+    const answer = await stoppedCard(env, llm, items, question, second, 'p:' + asking.id + ':');
     assert.equal(answer.kind, 'question');
     assert.equal(answer.questions[0].question, 'Pick one?');
     assert.equal((await lastTurn(env, question)).permission?.id, asking.permission.id);
@@ -1588,8 +1514,8 @@ test('停止 while 领航 is on an approval, a question or a finished turn: the 
     // A turn that ended, read for what it leaves to the user.
     const finished = await talk('要的话我就做');
     const ended = await until(() => lastTurn(env, finished), value => value.status === 'done', 'finished turn');
-    const third = await stopEvent(env, llm, 't:' + ended.id, /这一轮结束了/);
-    const read = await stoppedCard(env, llm, items, finished, third);
+    const third = await stopEvent(env, llm, finished, /这一轮结束了/);
+    const read = await stoppedCard(env, llm, items, finished, third, 't:' + ended.id);
     assert.equal(read.kind, 'finished');
     assert.equal(read.quote, ended.answer.trim());
     assert.deepEqual(read.options, ['我去看']);
@@ -1609,8 +1535,8 @@ test('停止 while 领航 is on an approval, a question or a finished turn: the 
 });
 
 test('停止 while 领航 settles a job that passed its review: the user gets the card, and nothing is accepted', { timeout: 120_000 }, async () => {
-  const llm = await systemModel(prompt => /等用户收下/.test(event(prompt))
-    ? { text: slowly, calls: [['accept_job', { reason: '复审通过，只加了一个文件' }]] } : [['nothing', {}]], { pace: 100 });
+  const llm = await systemModel(prompt => /做完了，独立复审通过/.test(event(prompt))
+    ? { text: slowly, calls: [['accept_job', { conversation: conversationIn(prompt), reason: '复审通过，只加了一个文件' }]] } : [['nothing', {}]], { pace: 100 });
   const env = await environment({
     accounts: 'NAME=codex-a TYPE=codex\nNAME=codex-b TYPE=codex\n',
     projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\nNAME=web-review ACCOUNT=codex-b PATH=${project}\n`,
@@ -1627,8 +1553,8 @@ test('停止 while 领航 settles a job that passed its review: the user gets th
     const conversation = (await env.post('conversations', { projectId: 'web', name: '端口' })).body.id;
     await env.put('conversations/' + conversation + '/lead', { follow:true, allowMerge:true });
     await env.post('conversations/' + conversation + '/turns', { prompt: 'write port.txt 8080', job: true });
-    const run = await stopEvent(env, llm, 'j:' + conversation + ':', /等用户收下/);
-    const card = await stoppedCard(env, llm, items, conversation, run);
+    const run = await stopEvent(env, llm, conversation, /做完了，独立复审通过/);
+    const card = await stoppedCard(env, llm, items, conversation, run, 'j:' + conversation + ':');
     assert.equal(card.kind, 'job');
     assert.match(card.asked, /做完了（1 个文件，\+1 −0），可以合并吗？/);
     assert.deepEqual(card.options, ['收下并合并', '我去看']);
@@ -1735,8 +1661,11 @@ test('the model is reached through the model proxy, an OpenAI-style one too, and
 test('领航 accepts a job once an independent review passed, after a look at what it changed', { timeout: 120_000 }, async () => {
   const llm = await systemModel((prompt, results) => {
     const about = event(prompt);
-    if (/等用户收下/.test(about)) return results ? [['accept_job', { reason: '复审通过，只加了一个文件' }]] : [['job_status', { conversation: /（ID ([\w-]+)）/.exec(about)[1] }]];
-    return [['nothing', {}]];
+    if (/做完了，独立复审通过/.test(about)) {
+      if (!results) return [['job_status', { conversation: conversationIn(prompt) }]];
+      return /port\.txt/.test(results[0]) ? [['accept_job', { conversation: conversationIn(prompt), reason: '复审通过，只加了一个文件' }]] : '';
+    }
+    return results ? '' : [['nothing', {}]];
   });
   const env = await environment({
     accounts: 'NAME=codex-a TYPE=codex\nNAME=codex-b TYPE=codex\n',
@@ -1758,15 +1687,14 @@ test('领航 accepts a job once an independent review passed, after a look at wh
     assert.equal(readFileSync(join(env.project, 'port.txt'), 'utf8'), '8080\n');
     const dids = (await env.get('lead')).body.items.filter(item => item.type === 'did');
     assert.deepEqual(dids.map(item => item.action), ['accept']);
-    // What 领航 was given to decide on: the reviewer's verdict and reasons, no criteria.
-    const asked = llm.requests.find(request => /等用户收下/.test(event(request.prompt)));
-    assert.match(event(asked.prompt), /独立复审[\s\S]*结论：通过。它的理由：\n结论：通过\n- 改动和要做的事对得上/);
-    assert.doesNotMatch(event(asked.prompt), /标准/);
-    // It looked at what the job changed before accepting. A run that may merge has no 工作间: nothing read in the project has a say in it.
-    assert.match(llm.requests.find(request => request.results && /等用户收下/.test(event(request.prompt))).results[0], /port\.txt/);
-    assert.deepEqual(asked.body.tools.map(tool => tool.name).filter(name => ['read', 'ls', 'grep', 'find', 'bash', 'write'].includes(name)), []);
+    // What 领航 was given to decide on: the reviewer's verdict and reasons, fenced as material, and that every condition of a merge holds.
+    const asked = llm.requests.find(request => /做完了，独立复审通过/.test(event(request.prompt)));
+    assert.match(event(asked.prompt), /做完了，独立复审通过。\n<对话内容>\n复审的理由：结论：通过\n- 改动和要做的事对得上/);
+    assert.match(event(asked.prompt), /合并的条件都满足/);
+    // It looked at what the job changed before accepting. (Whether it may merge at all is the code's: `mergeHeld`, asked again at accept_job.)
+    assert.match(llm.requests.find(request => request.results && /做完了，独立复审通过/.test(event(request.prompt))).results[0], /port\.txt/);
     assert.deepEqual(dids[0].evidence, []);
-    assert.match(dids[0].asked, /1 个文件/);
+    assert.match(dids[0].asked, /做完了，复审通过/);
     const turns = (await env.get('conversations/' + conversation + '/turns')).body;
     assert.deepEqual(turns.map(turn => [turn.role ?? '', Boolean(turn.lead?.prompt)]), [['', false], ['review', false], ['accept', true]]);
     assert.equal((await env.get('lead')).body.items.filter(item => item.type === 'ask').length, 0);
@@ -1775,10 +1703,10 @@ test('领航 accepts a job once an independent review passed, after a look at wh
 
 test('what an event\'s run did shows step by step with the line it wrote, on the page and after a restart; nothing of a call\'s input or output is in it', { timeout: 120_000 }, async () => {
   const { env, talk, items, close } = await setup((prompt, results) => {
-    const conversation = /（ID ([\w-]+)）/.exec(prompt)?.[1];
+    const conversation = conversationIn(prompt);
     if (!results) return { text: '先看看它说了什么。', calls: [['read_conversation', { conversation }]] };
     if (/<对话内容>/.test(results[0])) return { text: '再看它是不是在分支上做的。', calls: [['job_status', { conversation }]] };
-    return [['approve', { rule: 'r1', reason: '只是列目录' }]];
+    return /没有在独立分支上做的活/.test(results[0]) ? [['approve', { conversation, reason: '只是列目录' }]] : '';
   });
   try {
     // A line from before runs were named, and run records an older version kept: the line stays as it was, the records are left alone.
@@ -1799,7 +1727,7 @@ test('what an event\'s run did shows step by step with the line it wrote, on the
     assert.deepEqual(steps.map(({ id, ...step }) => step), [
       { title: '读取对话', status: 'completed', target: '「' + did.conversation + '」', summary: '先看看它说了什么。' },
       { title: '查看执行状态', status: 'failed', target: '「' + did.conversation + '」', summary: '再看它是不是在分支上做的。' },
-      { title: '处理授权', status: 'completed' }]);
+      { title: '处理授权', status: 'completed', target: '「' + did.conversation + '」' }]);
     assert.equal(new Set(steps.map(step => step.id)).size, 3);
     // Neither a call's input (the conversation's ID, the reason given) nor what it gave back.
     assert.doesNotMatch(JSON.stringify(steps), new RegExp(conversation + '|对话内容|独立分支|只是列目录'));
@@ -1821,22 +1749,24 @@ test('what an event\'s run did shows step by step with the line it wrote, on the
 });
 
 test('我去看 on something a conversation left for the user: it waits until the user says 我知道了 there, or the conversation moves on', { timeout: 120_000 }, async () => {
-  const { env, talk, items, close } = await setup(prompt => /这一轮结束了/.test(event(prompt)) ? [['ask_user', { question: '要不要把 #363 补到 D0.7.0？', title: '是否补上漏掉的 #363' }]] : '说不好', { finished: true });
+  // The task's session could not be asked about the turn that ended: what it may leave is the user's, on a card.
+  const { env, talk, items, close } = await setup(prompt => { if (/这一轮结束了/.test(event(prompt))) throw new Error('down'); return '说不好'; }, { finished: true });
   const lead = async () => (await env.get('lead')).body;
   const listed = async id => (await env.get('conversations')).body.find(item => item.id === id);
+  const says = '这一轮结束了，它的回答里可能有事等你';
   try {
     await env.put('lead/settings', { enabled: true });
     const conversation = await talk('hello');
     const [card] = await until(() => items('ask'), value => value.length === 1, 'card');
-    assert.equal(card.kind, 'finished');
+    assert.deepEqual([card.kind, card.asked, card.options], ['finished', says, ['我去看']]);
     // Not answered yet: it may already be waved off, by the card's own key.
     assert.equal((await lead()).watching.find(item => item.id === conversation).reminder, card.key);
     await env.post('lead/asks/' + card.id, { answer: '我去看' });
     // Taken: still the user's move, said in the card's own words, and now it can be waved off, wherever it is listed.
     let view = await lead();
-    assert.deepEqual([view.waiting, view.waitingList.map(item => [item.id, item.says, item.reminder])], [1, [[conversation, '是否补上漏掉的 #363', card.key]]]);
+    assert.deepEqual([view.waiting, view.waitingList.map(item => [item.id, item.says, item.reminder])], [1, [[conversation, says, card.key]]]);
     assert.equal(view.watching.find(item => item.id === conversation).reminder, card.key);
-    assert.deepEqual((({ turn, says, reminder }) => [turn, says, reminder])(await listed(conversation)), ['you', '是否补上漏掉的 #363', card.key]);
+    assert.deepEqual((({ turn, says, reminder }) => [turn, says, reminder])(await listed(conversation)), ['you', says, card.key]);
     // 我知道了: at rest everywhere, the same count in every place.
     assert.deepEqual((await env.post('lead/dismiss', { conversation, reminder: card.key })).body, { dismissed: true });
     view = await lead();

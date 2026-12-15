@@ -139,12 +139,13 @@ test('a turn hung without any event is found within the patrol interval and put 
     await look(lead);
     assert.equal(r.llm.requests.length, before + 1);
     const request = r.llm.requests.at(-1);
-    assert.match(request.prompt, /## 巡查发现[\s\S]*对话「导出报表」（ID c1）这一轮还显示在跑，但已经 19 分钟没有任何输出和工具动静/);
+    assert.match(request.prompt, /巡查发现[\s\S]*对话「导出报表」（ID c1）这一轮还显示在跑，但已经 19 分钟没有任何输出和工具动静/);
     assert.match(heard(request), /这件事只许看，不许改线上配置/, 'what was said in the task is there to read');
-    // It may look, set an alarm, suggest, and say to its conversations what it may say there; nothing that opens work.
+    // It has the task's session's tools, as for anything else of the task: look, set an alarm, act on the task's own conversations,
+    // ask the user on a card; nothing that is the user's alone (speaking for them anywhere, 定时, answering cards).
     const tools = request.body.tools.map(item => item.name);
-    for (const name of ['read_conversation', 'read_task', 'wake_me', 'suggest_task', 'reply', 'nothing']) assert.ok(tools.includes(name), name);
-    for (const name of ['start_work', 'send', 'stop', 'schedule', 'answer_card', 'ask_user']) assert.ok(!tools.includes(name), name);
+    for (const name of ['read_conversation', 'read_task', 'wake_me', 'suggest_task', 'reply', 'stop', 'start_work', 'ask_user', 'nothing']) assert.ok(tools.includes(name), name);
+    for (const name of ['send', 'schedule', 'answer_card', 'start_saved_task', 'propose_project', 'add_rule']) assert.ok(!tools.includes(name), name);
     // What it says is said to the user, in its thread and the task's record, and both Apps are told to notify.
     const [line] = unasked(lead, 'patrol');
     assert.deepEqual([line.text, line.taskId], ['「导出报表」卡住了，建议停下重来。', taskId]);
@@ -211,18 +212,19 @@ test('a failure nobody took up: the patrol\'s run says to that conversation only
     const answers = [];
     r.w.script = ({ prompt, results }) => {
       if (!/巡查发现/.test(prompt)) return '没事';
-      if (results) { answers.push(results[0]); return answers.length === 1 ? [['reply', { conversation: c.id, text: '连接断了，再跑一次同步', reason: '连接失败，重试' }]] : '好了'; }
+      if (results) { answers.push(results[0]); return answers.length === 1 ? [['reply', { conversation: c.id, text: '连接断了，再跑一次同步', reason: '连接失败，重试' }]] : '同步连接断了，让它重跑了一次'; }
       return [['reply', { conversation: c.id, text: '把改动推到主分支再重试', reason: '重试' }]];
     };
     await look(lead);
     assert.match(r.llm.requests[0].prompt, /对话「同步脚本」（ID c1）上一轮失败了，已经 11 分钟没人接手，也没有卡片在等用户/);
     // What cannot be taken back is refused, as after a finished turn; the retry goes out with its boundary, as 领航's own.
-    assert.match(answers[0], /没做成：这句话或这件任务里有合并、推送/);
+    assert.match(answers[0], /没做成：这句话里有合并、推送/);
     assert.equal(r.w.counts.send, 1);
     assert.match(r.w.turns[c.id].at(-1).prompt, /^连接断了，再跑一次同步\n（这句是领航替我回的/);
     const did = lead.view().items.find(item => item.type === 'did');
-    assert.deepEqual([did.action, did.said, did.act], ['reply', '连接断了，再跑一次同步', 'continue']);
-    assert.deepEqual(unasked(lead, 'patrol'), [], 'it acted: nothing more is said');
+    assert.deepEqual([did.action, did.said], ['reply', '连接断了，再跑一次同步']);
+    // What it says of what it did is said to the user, as something it came with by itself.
+    assert.deepEqual(unasked(lead, 'patrol').map(item => item.text), ['同步连接断了，让它重跑了一次']);
     assert.deepEqual(r.state().patrolled, ['failed:t2']);
   } finally { await r.close(); }
 });
@@ -389,11 +391,13 @@ test('the brief: once a day at 简报时间, written by the model in 领航\'s o
     lead.setFollow(c.id, true);
     r.w.turn(c, { status: 'failed', error: '超时', prompt: '导出' });
     r.w.accounts = [{ name: 'a', type: 'claude', used: 62 }, { name: 'b', type: 'codex', used: null }];
-    r.w.script = ({ prompt, said }) => /今天的简报/.test(prompt) ? '等你的：「导出报表」失败了，要你定怎么办。额度：a 62%。' : said ? '在' : '没事';
+    // (The failed turn goes to the task's session, which hands it to the user on a card.)
+    r.w.script = ({ prompt, said, event, results }) => results ? '' : /今天的简报/.test(prompt) ? '等你的：「导出报表」失败了，要你定怎么办。额度：a 62%。' : said ? '在'
+      : /失败了/.test(event) ? [['ask_user', { question: '这一轮失败了：超时', conversation: c.id }]] : '没事';
     lead.say('在吗');
     await idle(lead);
     await look(lead);
-    assert.equal(lead.view().items.filter(item => item.type === 'ask' && item.kind === 'failed').length, 1, 'a card waits');
+    assert.equal(lead.view().items.filter(item => item.type === 'ask' && item.kind === 'decide').length, 1, 'a card waits');
     const before = r.llm.requests.length;
     assert.equal(lead.view().briefAt, '09:00');
     // 08:59: not yet. 09:00: one run, in 领航's own kept conversation, from facts gathered in code.
@@ -541,7 +545,7 @@ test('what a patrol\'s run says to a conversation by itself is one of the task\'
     await look(lead);
     assert.equal(r.w.counts.send, 1);
     assert.deepEqual([task().rounds, task().spent], [1, true]);
-    assert.match(task().history.map(item => item.text).join('\n'), /自己回来看了一眼，回了它一句让它接着做/);
+    assert.match(task().history.map(item => item.text).join('\n'), /回了「同步脚本」：连接断了，再跑一次同步/);
     // It fails again. The task has no round left: the finding is not put to the model, and one card asks whether the task goes on.
     const again = r.w.turns[c.id].at(-1);
     assert.equal(again.id, 't3');

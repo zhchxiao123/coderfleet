@@ -191,7 +191,7 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['GET', /^turns\/[\w-]+\/tools\/.+$/], ['GET', /^turns\/[\w-]+\/files$/], ['POST', /^turns\/[\w-]+\/(permission|cancel)$/],
   ['GET', /^system-llm$/], ['POST', /^translate$/],
   // 领航: its thread, the user's words and answers to it, and who keeps a conversation. Its switch stays on the computer; its model is picked on either.
-  ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(board|messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|amend\/[\w-]+|remember\/[\w-]+|grants|tools\/revoke)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
+  ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(board|messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|remember\/[\w-]+|tools\/revoke)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
   ['PUT', /^lead\/model$/],
   // 规矩、记忆、打法: the texts 领航 goes by, read and saved on the phone as on the computer.
   ['GET', /^lead\/knowledge$/], ['PUT', /^lead\/knowledge\/(rules|memory|playbook)$/],
@@ -225,6 +225,8 @@ type AuthedRequest = IncomingMessage & { device?: Device };
 export interface ServeOptions {
   /** Called after an authenticated POST /v1/shutdown; only the standalone service passes it. */
   readonly onShutdown?: () => void;
+  /** How long 领航 gathers a task's events before it puts them to the task's session (lead.ts `EVENT_GATHER_MS` when not given); a test passes 0. */
+  readonly leadGatherMs?: number;
 }
 
 export async function serve(configPath: string, options: ServeOptions = {}): Promise<Server> {
@@ -1054,7 +1056,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         throw error instanceof HttpError ? new LeadError(error.message) : error;
       }
     },
-  });
+  }, undefined, options.leadGatherMs);
   // 定时
   /** Whether the item's latest run is still going: starting, a turn running or queued, or its job working. */
   const scheduleBusy = (item: Schedule): boolean => {
@@ -2110,20 +2112,12 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return { dismissed: true };
     })],
     ['POST', /^lead\/undo\/([\w-]+)$/, async (_request, [id]) => leadCall(async () => { await lead.undo(identifier(id)); return { accepted: true }; })],
-    // { text }: 改口 on what 领航 said for the user in a conversation (a line's `amend`): it does not count, the user's words go there instead.
-    ['POST', /^lead\/amend\/([\w-]+)$/, async (request, [id]) => leadCall(async () => { await lead.amend(identifier(id), text((await body(request)).text)); return { accepted: true }; })],
     // { ids, rule? }: 这几件都按建议办, the cards whose `advised` is set. Answers which were answered (`done`) and which were left, with why (`left`).
     ['POST', /^lead\/follow$/, async request => leadCall(async () => {
       const input = await body(request);
       const list = (value: unknown): string[] => Array.isArray(value) ? value.map(text).filter(Boolean).slice(0, 100) : [];
       // (`rule`: the cards whose tick is on; each takes it along as its own button would.)
       return lead.followAll(list(input.ids), list(input.rule));
-    })],
-    // What 领航 may do by itself (the view's `grantCells`): a cell made L2 (`days` optional), taken back, or a project following every project again.
-    ['POST', /^lead\/grants$/, async request => leadCall(async () => {
-      const input = await body(request);
-      lead.setGrant({ action: text(input.action), project: text(input.project), type: text(input.type), days: input.days });
-      return lead.view();
     })],
     // Outside tools (the view's `tools`): connect one (`add`), or `refresh` / `enable` it, from the App only; tiers and taking one back also here.
     ['POST', /^lead\/tools$/, async request => leadCall(async () => {

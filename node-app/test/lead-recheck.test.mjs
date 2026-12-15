@@ -6,13 +6,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { MINE } from '../dist/lead.js';
 import { until } from './helpers.mjs';
-import { later, rig, ruleId, sleep } from './lead-world.mjs';
+import { later, rig, sleep } from './lead-world.mjs';
 
 const UNCONFIRMED = 'The reply was delivered but not confirmed yet. It will not be resent.';
 const HELPER_DOWN = '机器助手没有在运行，到设置里启动它';
 const askLine = (id, conversation, turn, extra = {}) => ({ id, at: new Date(Date.now() - 60_000).toISOString(), type: 'ask', kind: 'finished', key: 't:' + turn.id,
   conversationId: conversation.id, conversation: conversation.name, projectId: 'app', turnId: turn.id, asked: '选 A 还是 B', why: '', lean: '', options: [MINE], free: true, evidence: [], ...extra });
 const past = new Date(Date.now() - 3_600_000).toISOString();
+/** The conversation a task session's event is about, as the facts name it. */
+const about = event => /对话「[^」]*」（ID ([\w-]+)）/.exec(event)?.[1] ?? '';
 
 // The eight actions: how each comes about, what the model does, which of the backend's actions it is, where a crash hangs it.
 const ACTIONS = {
@@ -23,7 +25,7 @@ const ACTIONS = {
       const t = w.turn(c, { status: 'running', permission: { id: 'perm1', title: 'Bash', details: JSON.stringify({ command: 'ls' }), allow: true, toolId: 'tool1' } });
       return { c, origin: 'p:' + t.id + ':perm1' };
     },
-    script: ({ event }) => /等批准/.test(event) ? [['approve', { rule: 'r1', reason: '只是列目录' }]] : '没事',
+    script: ({ event, results }) => results ? '' : /等批准/.test(event) ? [['approve', { conversation: about(event), reason: '只是列目录' }]] : '没事',
   },
   answer_question: {
     action: 'answer', event: true,
@@ -33,7 +35,7 @@ const ACTIONS = {
       const t = w.turn(c, { status: 'running', permission: { id: 'perm2', title: 'AskUserQuestion', details: '', questions: [{ question: '选哪个', header: '', multiSelect: false, options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] }] } });
       return { c, origin: 'p:' + t.id + ':perm2' };
     },
-    script: ({ event }) => /选择题/.test(event) ? [['answer_question', { rule: ruleId('「选哪个」回答 A'), answers: { 选哪个: 'A' }, reason: '规矩说选 A' }]] : '没事',
+    script: ({ event, results }) => results ? '' : /选择题/.test(event) ? [['answer_question', { conversation: about(event), answers: { 选哪个: 'A' }, reason: '规矩说选 A' }]] : '没事',
   },
   reply: {
     action: 'send', event: true,
@@ -42,7 +44,7 @@ const ACTIONS = {
       const t = w.turn(c, { status: 'done', answer: '要不要顺手把测试也改了？' });
       return { c, origin: 't:' + t.id };
     },
-    script: ({ event }) => /这一轮结束了/.test(event) ? [['reply', { text: '改吧，测试一起改', reason: '你说过要改' }]] : '没事',
+    script: ({ event, results }) => results ? '' : /这一轮结束了/.test(event) ? [['reply', { conversation: about(event), text: '改吧，测试一起改', reason: '你说过要改' }]] : '没事',
   },
   accept_job: {
     action: 'accept', event: true,
@@ -52,7 +54,7 @@ const ACTIONS = {
       w.jobs[c.id] = { job: { id: 'j1', conversationId: c.id, state: 'review', title: '首页改版', review: { verdict: 'pass' }, directory: '/w/j1' } };
       return { c, origin: ['j', c.id, 'j1', 'review', '', t.id].join(':') };
     },
-    script: ({ event }) => /等用户收下并合并/.test(event) ? [['accept_job', { reason: '复审过了，改动小' }]] : '没事',
+    script: ({ event, results }) => results ? '' : /在独立分支上做的活/.test(event) ? [['accept_job', { conversation: about(event), reason: '复审过了，改动小' }]] : '没事',
   },
   send: {
     action: 'send', event: false, words: '告诉它先别动数据库迁移',

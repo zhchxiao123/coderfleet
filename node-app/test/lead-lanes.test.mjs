@@ -1,6 +1,6 @@
 // 领航 on several things at once: its own thread, each channel's, each task's are lanes of their own. The user's words never wait
 // behind an event, one task's events never behind another's, and what stops in one task's conversations is taken up in order, in
-// the conversation kept for that task (what was said in the task is there to read); an approval is settled apart, from nothing.
+// the conversation kept for that task (what was said in the task is there to read), approvals and questions as well.
 // Words said while 领航 is on the user's line before go into that run, which answers both.
 // The backend is the in-memory stand-in (lead-world.mjs); the model's answers can be held back.
 import assert from 'node:assert/strict';
@@ -20,6 +20,8 @@ const ended = (w, c, extra = {}) => w.turn(c, { status: 'done', answer: '查完�
 const idle = lead => until(() => lead.view().working, value => value === null, 'idle');
 const heard = request => JSON.stringify(request.body.messages);
 const replies = lead => lead.view().items.filter(item => item.type === 'lead').map(item => item.text);
+/** The conversation an event the model is told of is about: the first one its facts name. */
+const about = event => /（ID (c\d+)）/.exec(event)?.[1] ?? '';
 /** An answer the test lets go when it wants: `held(n)` waits for n of them to be asked for, `go()` lets all of them through. */
 function gate() {
   const waiting = [];
@@ -48,7 +50,7 @@ test('the user\'s words are answered while events are still looked at; two tasks
     assert.equal(lead.taskLinks().get(also.id).taskId, task);
     ended(r.w, one, { prompt: '查登录页' });
     ended(r.w, two, { prompt: '查账单' });
-    r.w.script = ({ event, said }) => event ? events.hold([['reply', { text: '接着改', reason: '只读，接着办' }]]) : said ? '在，听着呢' : '没事';
+    r.w.script = ({ event, said, results }) => results ? '' : event ? events.hold([['reply', { conversation: about(event), text: '接着改', reason: '只读，接着办' }]]) : said ? '在，听着呢' : '没事';
     lead.scan();
     // Both are with the model before either is answered.
     await events.held(2);
@@ -64,28 +66,28 @@ test('the user\'s words are answered while events are still looked at; two tasks
     // A turn ends in the first task's other conversation meanwhile: it waits for what the task is on, and for nothing else.
     ended(r.w, also, { prompt: '查手机端登录页' });
     for (let index = 0; index < 5; index += 1) { lead.scan(); await sleep(5); }
-    const about = () => r.llm.requests.filter(request => /现在要你处理的事/.test(request.prompt));
-    assert.equal(about().length, 2, 'the task\'s next event has not started');
+    const told = () => r.llm.requests.filter(request => /现在要你处理的事/.test(request.prompt) && !request.results);
+    assert.equal(told().length, 2, 'the task\'s next event has not started');
     events.go();
     await events.held(1);
-    assert.match(about()[2].prompt, /对话「登录页改版 · 手机端」/);
+    assert.match(told()[2].prompt, /对话「登录页改版 · 手机端」/);
     // It is read in the task's conversation: what was settled about the first is there.
-    assert.match(heard(about()[2]), /对话「登录页改版」[\s\S]*"name":"reply"/);
-    assert.doesNotMatch(heard(about()[2]), /账单导出/);
+    assert.match(heard(told()[2]), /对话「登录页改版」[\s\S]*"name":"reply"/);
+    assert.doesNotMatch(heard(told()[2]), /账单导出/);
     events.go();
     await idle(lead);
     assert.equal(r.w.counts.send, 3);
   } finally { events.go(); await r.close(); }
 });
 
-test('what stops in a task\'s conversation is read in the conversation kept for the task; an approval is settled apart, from nothing', { timeout: 60_000 }, async () => {
+test('what stops in a task\'s conversation is read in the conversation kept for the task, a question asked there too', { timeout: 60_000 }, async () => {
   const r = await rig({ delegated: true });
   try {
     r.seed(null, on);
     const lead = r.lead();
     const c = r.w.conv('支付回调');
     const taskId = lead.taskLinks().get(c.id).taskId;
-    r.w.script = ({ event, said }) => said ? '记下了' : /这一轮结束了/.test(event) ? [['reply', { text: '接着查', reason: '只读' }]] : '没事';
+    r.w.script = ({ event, said, results }) => results ? '' : said ? '记下了' : /这一轮结束了/.test(event) ? [['reply', { conversation: about(event), text: '接着查', reason: '只读' }]] : '没事';
     lead.say('这件事只许看，不许改线上配置', [], { taskId });
     await idle(lead);
     const before = r.llm.requests.length;
@@ -106,7 +108,8 @@ test('what stops in a task\'s conversation is read in the conversation kept for 
     const again = r.llm.requests.slice(second).find(request => /这一轮结束了/.test(request.prompt));
     assert.ok(again);
     assert.match(heard(again), /查完了，要我接着改吗？[\s\S]*"name":"reply"[\s\S]*查到了，是签名校验的问题/);
-    // An approval asked there: nothing of the task's conversation goes with it.
+    // A question asked there is the task's too: it is put to the same kept conversation, what the user said in the task with it,
+    // and what the conversation asked stays fenced material.
     const d = r.w.conv('支付回调 · 修复');
     const linked = lead.taskLinks().get(d.id).taskId;
     lead.say('修的时候别动签名密钥', [], { taskId: linked });
@@ -115,9 +118,8 @@ test('what stops in a task\'s conversation is read in the conversation kept for 
     r.w.turn(d, { status: 'running', permission: { id: 'p1', title: '选一个', details: '', questions: [{ question: '用哪个库', options: [{ label: 'zod' }, { label: 'yup' }] }] } });
     await r.settle(lead);
     const approval = r.llm.requests.slice(third).find(request => /用哪个库/.test(request.prompt));
-    assert.ok(approval, 'the approval was put to the model');
-    assert.doesNotMatch(heard(approval), /修的时候别动签名密钥/);
-    assert.equal(approval.body.messages.filter(message => message.role === 'user').length, 1);
+    assert.ok(approval, 'the question was put to the model');
+    assert.match(heard(approval), /修的时候别动签名密钥[\s\S]*<对话内容>\\n问题：用哪个库/);
   } finally { await r.close(); }
 });
 
@@ -234,7 +236,7 @@ test('the runs going on for events are listed with what each is doing, and each 
     box.exec = (command, options) => !command.includes('PRIVATE_PATH') ? exec(command, options)
       : looks.hold({ exitCode: 0 }).then(result => { options?.onData?.(Buffer.from('PRIVATE_OUTPUT')); return result; });
     r.w.script = ({ event, results }) => !event ? answers.hold('在，听着呢')
-      : results ? [['reply', { text: '接着改', reason: '只读，接着办' }]]
+      : results ? (results.includes('做了') ? '' : [['reply', { conversation: about(event), text: '接着改', reason: '只读，接着办' }]])
       : { text: '先看一眼它改了什么。', calls: [['bash', { command: 'git diff --stat PRIVATE_PATH' }]] };
     lead.scan();
     await looks.held(2);
@@ -265,7 +267,7 @@ test('the runs going on for events are listed with what each is doing, and each 
     assert.deepEqual(card.steps.map(step => [step.title, step.status]), [['运行命令', 'interrupted']]);
     // The other went through: what it did is folded with the line that says what it settled.
     const did = view.items.find(item => item.type === 'did' && item.conversationId === two.id);
-    assert.deepEqual(did.steps.map(step => [step.title, step.target, step.status]), [['运行命令', 'git diff', 'completed'], ['回复对话', undefined, 'completed']]);
+    assert.deepEqual(did.steps.map(step => [step.title, step.target, step.status]), [['运行命令', 'git diff', 'completed'], ['回复对话', '「账单导出」', 'completed']]);
     assert.equal(r.w.counts.send, 1);
     // The user's own answer has no steps of an event's, and no line shows a run's steps twice.
     assert.equal(view.items.filter(item => item.steps).length, 2);

@@ -592,15 +592,6 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         }
         _touch();
         return _json({'dismissed': true});
-      // 改口, like the backend: once, on a line that says it can (`amend`); a reply needs the user's words.
-      case ('POST', ['lead', 'amend', final id]) when lead != null:
-        final did = leadItems.where((item) => item['id'] == id && item['type'] == 'did').firstOrNull;
-        if (did == null || did['amend'] != true) return _json({'error': '这一条改不了口'}, 409);
-        final words = (body['text'] as String? ?? '').trim();
-        if (did['action'] == 'reply' && words.isEmpty) return _json({'error': '写上你本来想说的'}, 409);
-        did..remove('amend')..['amended'] = words.isEmpty ? '还是要做' : words..['undo'] = '';
-        _touch();
-        return _json({'accepted': true});
       // 这几件都按建议办, like the backend: each card marked `advised` is answered; the rest are said to be left.
       case ('POST', ['lead', 'follow']) when lead != null:
         final done = <String>[], left = <Map<String, dynamic>>[];
@@ -661,47 +652,6 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         } else {
           return _json({'error': 'action 只能是 save 或 skip'}, 409);
         }
-        _touch();
-        return _json({...lead!, 'items': leadItems});
-      // The 授权 grid, like the backend: `grant` makes a cell L2 (for `days`, 1..365), `revoke` makes it ask, `reset` lets a project row with a
-      // setting of its own follow 所有项目 again; each says so in the thread. Returns the view.
-      case ('POST', ['lead', 'grants']) when lead != null:
-        final rows = ((lead!['grantCells'] ??= <Map<String, dynamic>>[]) as List).cast<Map<String, dynamic>>();
-        final project = body['project'] as String? ?? '', type = body['type'] as String? ?? '';
-        final row = rows.where((item) => item['project'] == project).firstOrNull;
-        final cell = (row?['cells'] as List?)?.cast<Map<String, dynamic>>().where((item) => item['type'] == type).firstOrNull;
-        if (cell == null) return _json({'error': '没有这类事：$type'}, 409);
-        final days = body['days'];
-        if (days != null && (days is! int || days < 1 || days > 365)) return _json({'error': '期限要是 1 到 365 天'}, 409);
-        final all = (rows.first['cells'] as List).cast<Map<String, dynamic>>().firstWhere((item) => item['type'] == type);
-        final name = '${project.isEmpty ? '所有项目' : project} ×「${(lead!['grantTypes'] as Map?)?[type] ?? type}」';
-        String said;
-        switch (body['action']) {
-          case 'grant':
-            final next = <String, dynamic>{'type': type, 'level': 'L2', 'grant': 'g-${_id()}', 'from': 'own', 'source': 'grid', 'agree': cell['agree'] ?? 0, 'total': cell['total'] ?? 0,
-              'expires': days is int ? currentTime().add(Duration(days: days)).toUtc().toIso8601String() : ''};
-            cell.clear();
-            next.forEach((key, value) => cell[key] = value);
-            said = '授权了：$name 我可以直接办。';
-          case 'revoke':
-            // Every project's L2 is taken away; a project is held back by a setting of its own.
-            cell..remove('expired')..remove('reason')..remove('lastUsed')..['level'] = 'L1'..['expires'] = '';
-            if (project.isEmpty) {
-              cell..remove('grant')..remove('from')..remove('source');
-            } else {
-              cell.addAll({'grant': 'g-${_id()}', 'from': 'own', 'source': 'grid'});
-            }
-            said = '收回了：$name，之后这类事先问你。';
-          case 'reset' when project.isNotEmpty:
-            if (cell['from'] != 'own' && cell['expired'] == null) return _json({'error': '这个项目没有单独设过'}, 409);
-            final next = <String, dynamic>{'type': type, 'level': all['level'], 'agree': 0, 'total': 0, if (all['grant'] != null) ...{'grant': all['grant'], 'from': 'all', 'expires': all['expires'] ?? ''}};
-            cell.clear();
-            next.forEach((key, value) => cell[key] = value);
-            said = '$name 改回跟「所有项目」一样。';
-          default:
-            return _json({'error': 'action 只能是 grant、revoke 或 reset'}, 409);
-        }
-        leadItems.add({'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'note', 'text': said});
         _touch();
         return _json({...lead!, 'items': leadItems});
       // Outside tools from the phone, like the backend: a tool's tier, switching a server off, or removing it; never adding or switching one on.
