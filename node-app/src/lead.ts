@@ -26,6 +26,7 @@
 // lead/state.json    switch, conversations the user keeps, handled events, the user's words not yet answered,
 //                    and what it does unasked (lead-patrol.ts): 巡查 on or off and what it told, its alarms, 简报时间 and the last brief
 // lead/home/         its own directory: rules.md, memory.md, playbooks/ (lead-files.ts), the three texts the user edits
+// lead/sessions/    its kept conversations (lead-sessions.ts): main, channel-…, task-…; a done task's under archive/
 // lead/spend.json    what its runs cost, by the user's day and by task (lead-spend.ts); the daily cap itself is `spendCap` in state.json
 // lead/uploads/      files the user gave it (`/lead/uploads/<16 hex>-<name>`); a conversation they are handed to gets copies
 //
