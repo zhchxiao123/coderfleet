@@ -3037,7 +3037,8 @@ export class Lead {
     if (this.paused(conversation.id)) { left(PAUSED_WHY); return undefined; }
     const head = '对话「' + nameOf(conversation) + '」（ID ' + conversation.id + '）的这一轮';
     const part = task.assignments?.[conversation.id];
-    if (failed) return { stop: event, conversation, left, after: () => left('这一轮失败了，我没让它重试'), fact: head + '失败了，原因：\n<对话内容>\n' + quoted(clip(turn.error || '没有说明原因', 1000)) + '\n</对话内容>\n'
+    // (Left alone by the session, and nothing about it asked: the user's card.)
+    if (failed) return { stop: event, conversation, left, after: () => { if (![...this.open.values()].some(ask => ask.conversationId === conversation.id)) left('这一轮失败了，我没让它重试'); }, fact: head + '失败了，原因：\n<对话内容>\n' + quoted(clip(turn.error || '没有说明原因', 1000)) + '\n</对话内容>\n'
       + (transient(turn) && this.started.has(turn.id) ? '代码查到的：像是临时的连接问题，这一轮还没有任何输出，可以 reply 让它重试。' : '代码查到的：不像临时的连接问题，或者这一轮已经做了一部分。先看原因；重试也解决不了的，告诉用户。') };
     return { stop: event, conversation, left, fact: head + '结束了。' + (part ? '它的分工：' + clip(plain(part.goal), 300) + (part.check ? '（交回前要核对：' + clip(plain(part.check), 200) + '）' : '') + '。' : '')
       + '看它的回答是不是留了事情：提了问题、给了几个方案让选、说「要的话我就做」、还有缺口没补。它最后说：\n<对话内容>\n' + quoted(tail(turn.answer, 4000)) + '\n</对话内容>' };
