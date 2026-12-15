@@ -1590,7 +1590,13 @@ input[type=time], input[type=number] {
 .lead-review > b { font-size: 12.5px; color: var(--text-2); }
 .lead-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 21; width: min(480px, 92%); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; border-radius: var(--soft-r-sheet) 0 0 var(--soft-r-sheet); background: var(--surface); box-shadow: var(--shadow-lg); animation: lead-drawer-in .18s ease-out; }
 @keyframes lead-drawer-in { from { transform: translateX(20px); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .lead-drawer { animation: none; } }
+/* Reduced motion on 领航's pages: nothing slides, scales, turns or pulses; open and folded states still read from the chevron's
+   direction and the content shown. */
+@media (prefers-reduced-motion: reduce) {
+  .lead-drawer, body:has(.lead-chat) > dialog.sheet[open], .lead-chat :is(.running-status .orb, .spinner) { animation: none; }
+  .lead-flash { animation: none; background: var(--ember-soft); }
+  :where(.lead-chat, body:has(.lead-chat) > dialog.sheet) :is(.chev, summary svg) { transition: none; }
+}
 .lead-drawer:focus { outline: none; }
 .option:disabled { cursor: default; opacity: .6; }
 .lead-drawer .dh { padding: 14px 18px 12px; border-bottom: 1px solid var(--line); display: grid; gap: 8px; }
