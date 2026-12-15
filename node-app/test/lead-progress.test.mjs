@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { rig, later } from './lead-world.mjs';
-import { review, transient } from '../dist/lead-progress.js';
+import { rig, later, CHECKING } from './lead-world.mjs';
+import { NO_SCREENSHOT, review, transient, uiChecked } from '../dist/lead-progress.js';
 
 async function launched(t) {
   const r = await rig();
@@ -174,7 +174,8 @@ test('a read-only joint review covers all active workers, refuses stale evidence
   lead.boardAction({action:'verify',id});
   await r.settle(lead);
   assert.match(r.llm.requests[0].prompt,/前端已对接[\s\S]*后端已测试/);
-  assert.deepEqual(r.llm.requests[0].body.tools.map(t=>t.name).sort(),['assess_task','job_status','read_conversation','read_file']);
+  // Reads, the playbooks, and what the task says of itself: nothing that sends, starts or merges.
+  assert.deepEqual(r.llm.requests[0].body.tools.map(t=>t.name).sort(),['assess_task','job_status','read_conversation','read_file','read_playbook','update_task']);
   assert.equal(read().assessment.verdict,'ready');
   assert.equal(read().ready,true);
   r.w.turn(b,{answer:'接口变动'});
@@ -233,7 +234,7 @@ test('independent assignments get one scoped joint review after both checks, and
   assert.equal(read().workers.length,2);
   let joint = 0;
   w.script = ({prompt}) => {
-    if (prompt.includes('核对整个任务。')) {
+    if (prompt.includes(CHECKING)) {
       joint++;
       return [['assess_task',{verdict:'ready',summary:'组合检查通过',evidence:'登录授权相互兼容'}]];
     }
@@ -250,7 +251,7 @@ test('independent assignments get one scoped joint review after both checks, and
   }
   await r.settle(lead);
   assert.equal(joint,1);
-  assert.deepEqual(r.llm.requests.at(-1).body.tools.map(t=>t.name).sort(),['assess_task','job_status','read_conversation','read_file']);
+  assert.deepEqual(r.llm.requests.at(-1).body.tools.map(t=>t.name).sort(),['assess_task','job_status','read_conversation','read_file','read_playbook','update_task']);
   assert.equal(read().assessment.evidence,'登录授权相互兼容');
   assert.equal(read().state,'active');
   assert.equal(notices()[0].verdict,'ready');
@@ -308,33 +309,43 @@ test('only explicit delegation admits events, and pause also suspends approvals 
   assert.equal(r.llm.requests.length,1);
 });
 
-test('UI acceptance requires opening fresh delivered images, and separate results for both platforms', async t=>{
+test('an interface is recorded as looked at only by a run that opened a screenshot; what was said or how files are named decides nothing', async t=>{
   const {writeFileSync} = await import('node:fs');
   const r=await rig(); t.after(r.close);
   const lead=r.lead(), c=r.w.conv('跨端登录界面');
   const file=r.directory+'/image.png';
   writeFileSync(file,'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
   r.host.file=()=>file;
-  const images='\n<!-- CF_SEND: desktop.png -->\n<!-- CF_SEND: desktop-2.png -->\n<!-- CF_SEND: mobile.png -->';
-  const goal='对照原型，验证桌面端和手机端的登录界面';
-  const id=lead.boardAction({action:'convert',conversation:c.id,goal});
-  const verify=async (paths=[])=>{
-    r.w.script=({results})=>!results && paths.length ? paths.map(path=>['read_file',{conversation:c.id,path}])
-      : [['assess_task',{verdict:'ready',summary:'核对通过',evidence:'与原型对照一致'}]];
+  const images='\n<!-- CF_SEND: shot-a.png -->\n<!-- CF_SEND: shot-b.png -->';
+  const id=lead.boardAction({action:'convert',conversation:c.id,goal:'对照原型，验证桌面端和手机端的登录界面'});
+  const verify=async (paths, check)=>{
+    r.w.script=({results})=>results?.some(result=>result.includes(NO_SCREENSHOT)) ? '拿不到截图'
+      : !results && paths.length ? paths.map(path=>['read_file',{conversation:c.id,path}])
+      : [['assess_task',{verdict:'ready',summary:'核对通过',evidence:'与原型对照一致',...check}]];
     lead.boardAction({action:'verify',id}); await r.settle(lead);
     return lead.view().board.tasks[0].assessment;
   };
-  r.w.turn(c,{answer:'桌面端登录通过。手机端未运行'+images});
-  assert.match((await verify(['desktop.png','mobile.png'])).next,/手机端/);
-  r.w.turn(c,{answer:'桌面端登录通过。手机端登录通过'+images});
-  assert.equal((await verify()).verdict,'blocked');
-  assert.equal((await verify(['desktop.png'])).verdict,'blocked');
-  assert.match((await verify(['desktop.png','desktop-2.png'])).next,/手机端本轮截图/);
-  const ready=await verify(['desktop.png','mobile.png']);
-  assert.equal(ready.verdict,'ready');
-  assert.match(ready.evidence,/desktop.png.*mobile.png/);
-  r.w.turn(c,{answer:'桌面端登录通过。手机端登录通过'});
-  assert.equal((await verify(['desktop.png','mobile.png'])).verdict,'blocked');
+  // Words that once failed a check by their wording (未运行) and file names without desktop/mobile decide nothing now.
+  r.w.turn(c,{answer:'桌面端登录好了。手机端未运行'+images});
+  // Recorded as passed without a screenshot opened in that run: refused, and nothing is recorded.
+  assert.equal(await verify([],{ui:'passed'}),undefined);
+  assert.match(lead.view().board.tasks[0].history[0].text,/没有得到核对结论/);
+  const seen=await verify(['shot-a.png','shot-b.png'],{ui:'passed'});
+  assert.equal(seen.verdict,'ready');
+  assert.deepEqual(seen.screenshots,[c.id+'/shot-a.png',c.id+'/shot-b.png']);
+  assert.match(seen.evidence,/看过的截图 · .*shot-a.png.*shot-b.png/);
+  // What could not be seen is said plainly beside the summary, and the task goes to 待验收 with it.
+  r.w.turn(c,{answer:'桌面端登录好了'+images});
+  const unsure=await verify([],{ui:'unconfirmed',unconfirmed:'手机端没有截图，没法确认界面'});
+  assert.deepEqual([unsure.verdict,unsure.unconfirmed,unsure.screenshots],['ready','手机端没有截图，没法确认界面',undefined]);
+  assert.equal(lead.view().board.tasks[0].phase,'accept');
+  // The rule itself, without a run: passed needs an image opened, unconfirmed or nothing said needs none.
+  assert.throws(()=>uiChecked({ui:'passed'},[]),new RegExp(NO_SCREENSHOT.slice(0,10)));
+  assert.deepEqual(uiChecked({ui:'passed'},['a.png','a.png']),['a.png']);
+  assert.deepEqual(uiChecked({ui:'unconfirmed'},[]),[]);
+  assert.deepEqual(uiChecked({},[]),[]);
+  // What is to be looked at is the user's playbook, written once and theirs to change.
+  assert.match(r.home('playbooks/界面改动.md'),/打开这一轮交回的截图自己看/);
   assert.equal(r.w.counts.send+r.w.counts.accept,0);
 });
 
@@ -353,10 +364,12 @@ test('review policy and explicit merge authority are separate decisions',async t
   lead.boardAction({action:'convert',conversation:c.id,delegate:true});
   r.w.turn(c,{answer:'完成'});
   r.w.jobs[c.id]={job:{id:'j',conversationId:c.id,state:'review',title:c.name,review:{verdict:'pass'}}};
-  r.w.script=()=>[['accept_job',{reason:'复审通过'}]];
+  // (The overall check that comes by itself once the branch stopped passes: the merge is still the user's, 做完直接合 is off.)
+  r.w.script=({prompt})=>prompt.includes(CHECKING) ? result('ready') : [['accept_job',{reason:'复审通过'}]];
   await r.settle(lead);
   assert.equal(r.w.counts.accept,0);
   assert.ok(lead.view().items.some(i=>i.kind==='job' && i.why.includes('合并需要你确认')));
+  assert.match(lead.view().items.findLast(i=>i.type==='lead').text,/整体核对过了，分支合并等你定/);
 });
 
 test('pausing during an approval check invalidates the in-flight decision and leaves the question actionable',async t=>{
