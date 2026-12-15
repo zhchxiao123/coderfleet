@@ -79,12 +79,30 @@ Future<void> recordMotion(WidgetTester tester, String name, Future<void> Functio
           .value;
       final toggle = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<SidebarToggle>();
       final input = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>() != null;
-      final focus = toggle != null ? (toggle.floating ? 'floating toggle' : 'toolbar toggle') : input ? 'chat input' : 'elsewhere';
+      final at = FocusManager.instance.primaryFocus?.context;
+      var inOverlay = false;
+      at?.visitAncestorElements((e) => !(inOverlay = e.widget.key == const ValueKey('context-overlay')));
+      final focus = toggle != null
+          ? (toggle.floating ? 'floating toggle' : 'toolbar toggle')
+          : input
+              ? 'chat input'
+              : inOverlay
+                  ? 'overlay list'
+                  : at?.findAncestorWidgetOfExactType<SectionFade>() != null
+                      ? 'main pane'
+                      : at?.findAncestorWidgetOfExactType<WorkspaceRail>() != null
+                          ? 'rail'
+                          : 'elsewhere';
       final toggles = find.byType(SidebarToggle).hitTestable().evaluate().length;
-      return '${dockWidth(tester).toStringAsFixed(1)},$overlay,${fade.toStringAsFixed(3)},$focus,$toggles';
+      final kept = find.descendant(
+          of: find.byKey(const ValueKey('context-overlay'), skipOffstage: false),
+          matching: find.byType(Scrollable, skipOffstage: false));
+      final scroll = kept.evaluate().isEmpty ? '' : tester.state<ScrollableState>(kept.first).position.pixels.toStringAsFixed(0);
+      return '${dockWidth(tester).toStringAsFixed(1)},$overlay,${fade.toStringAsFixed(3)},$focus,$toggles,$scroll';
     }
 
-    final log = StringBuffer('frame,t_ms,dock_width,overlay_left,page_opacity,focus,toggles,event\n00,before,${measured()},screen before the input\n');
+    final log = StringBuffer(
+        'frame,t_ms,dock_width,overlay_left,page_opacity,focus,toggles,overlay_list_scroll,event\n00,before,${measured()},screen before the input\n');
     await screenshot(tester, '$shots/rec-$name-00.png');
     await action();
     await tester.pump();
@@ -1094,6 +1112,228 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('portrait overlay out: Tab and Shift+Tab skip the covered main pane; Space there never acts behind the scrim', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(744, 1133);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    await longChat(fake);
+    fake.conversation('reminis-app', '另一个对话');
+    await pumpApp(tester, fake);
+    await tester.tap(find.text('检查横屏动效').first);
+    await settle(tester);
+    final chat = tester.state<State<ChatScreen>>(find.byType(ChatScreen));
+    final field = find.byType(TextField);
+    BuildContext? focused() => FocusManager.instance.primaryFocus?.context;
+    bool inMain() => focused()?.findAncestorWidgetOfExactType<SectionFade>() != null;
+    bool onToggle() => focused()?.findAncestorWidgetOfExactType<SidebarToggle>() != null;
+    Future<void> tab({bool back = false}) async {
+      if (back) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      if (back) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pump();
+    }
+
+    // The review's path: Tab to the toggle, Space opens, then Tab from 收起侧栏 and Space.
+    for (var i = 0; i < 40 && !onToggle(); i++) {
+      await tab();
+    }
+    expect(onToggle(), isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await frame(tester, 1);
+    await frame(tester, 300);
+    expect(tester.getTopLeft(overlayList).dx, 54);
+    expect(find.byTooltip('收起侧栏'), findsOneWidget);
+    await tab();
+    expect(inMain(), isFalse, reason: 'Tab from 收起侧栏 does not reach the covered main pane (新对话)');
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await frame(tester, 300);
+    expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat), reason: 'the chat behind is still the one shown');
+    expect(find.text('检查横屏动效'), findsWidgets);
+    // That Space went to what Tab reached in the overlay (here the project picker of the list): Escape puts it
+    // away again (or, when nothing opened, closes the overlay, which is opened again below).
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    // Around the whole order, both ways: never into the main pane while the overlay is out.
+    if (overlayPanel.evaluate().isEmpty) {
+      await tester.tap(find.byTooltip('打开侧栏'));
+      await frame(tester, 1);
+      await frame(tester, 300);
+    }
+    for (final back in [false, true]) {
+      for (var i = 0; i < 30; i++) {
+        await tab(back: back);
+        expect(inMain(), isFalse, reason: '${back ? 'Shift+Tab' : 'Tab'} #${i + 1} with the overlay out');
+      }
+    }
+    expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat));
+    // Closed again: the main pane is back in the Tab order.
+    await tester.tapAt(const Offset(600, 500));
+    await frame(tester, 1);
+    await frame(tester, 300);
+    expect(overlayPanel, findsNothing);
+    var reached = false;
+    for (var i = 0; i < 40 && !reached; i++) {
+      await tab();
+      reached = inMain();
+    }
+    expect(reached, isTrue, reason: 'Tab reaches the main pane once the overlay is closed');
+
+    // An input focused before the overlay opens keeps its focus and its connection; typing goes on.
+    await tester.tap(field.first);
+    await tester.pump();
+    tester.testTextInput.enterText('浮层打开前的草稿');
+    await tester.pump();
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await frame(tester, 1);
+    await frame(tester, 300);
+    expect(tester.getTopLeft(overlayList).dx, 54);
+    final input = tester.widget<EditableText>(find.descendant(of: field.first, matching: find.byType(EditableText))).focusNode;
+    expect(input.hasFocus, isTrue);
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+    tester.testTextInput.enterText('浮层打开前的草稿，接着写');
+    await tester.pump();
+    expect(find.text('浮层打开前的草稿，接着写'), findsOneWidget);
+    await tester.tapAt(const Offset(600, 500));
+    await frame(tester, 1);
+    await frame(tester, 300);
+    expect(input.hasFocus, isTrue);
+    await teardown(tester);
+  });
+
+  testWidgets('portrait overlay: the list keeps its scroll position across close and open; closed, it takes nothing', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(744, 1133);
+    addTearDown(tester.view.reset);
+    await loadIcons();
+    final fake = FakeBackend()..seedDemo();
+    fake.seedLead();
+    seedBoard(fake);
+    for (var i = 0; i < 80; i++) {
+      fake.conversation('coderfleet', '长列表对话 $i');
+    }
+    await pumpApp(tester, fake);
+    await settle(tester);
+    final rail = find.byType(WorkspaceRail);
+    Future<void> pick(String tooltip) => tester.tap(find.descendant(of: rail, matching: find.byTooltip(tooltip)));
+    // Into a chat by touch from the rail's list page, then the overlay.
+    await tester.tap(find.text('长列表对话 79').first);
+    await settle(tester);
+    final chat = tester.state<State<ChatScreen>>(find.byType(ChatScreen));
+    ScrollPosition listPosition() =>
+        tester.state<ScrollableState>(find.descendant(of: overlayPanel, matching: find.byType(Scrollable)).first).position;
+    Future<void> toggle() async {
+      await tester.tap(find.byType(SidebarToggle).hitTestable());
+      await frame(tester, 1);
+    }
+
+    await toggle();
+    await frame(tester, 300);
+    listPosition().jumpTo(580);
+    await tester.pump();
+    expect(listPosition().pixels, 580);
+    if (shots.isNotEmpty) await screenshot(tester, '$shots/scroll-open-580.png');
+    await toggle();
+    await frame(tester, 400, 'scroll-closed');
+    expect(overlayPanel, findsNothing);
+    // Closed: the list is kept (offstage) but nothing of it takes a tap, the focus or a key.
+    final keptRows = find.descendant(
+        of: find.byKey(const ValueKey('context-overlay'), skipOffstage: false),
+        matching: find.textContaining('长列表对话', skipOffstage: false));
+    expect(keptRows, findsWidgets);
+    expect(keptRows.hitTestable(), findsNothing);
+    await tester.tapAt(const Offset(200, 600));
+    await tester.pump();
+    expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat));
+    for (var i = 0; i < 30; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      var inClosedList = false;
+      FocusManager.instance.primaryFocus?.context?.visitAncestorElements(
+          (element) => !(inClosedList = element.widget.key == const ValueKey('context-overlay')));
+      expect(inClosedList, isFalse, reason: 'Tab #${i + 1} reached the closed list');
+    }
+    // Open again: the same place in the same list.
+    await toggle();
+    await frame(tester, 60, 'scroll-reopen-060ms');
+    await frame(tester, 300, 'scroll-reopen-done');
+    expect(listPosition().pixels, 580, reason: 'same list, same scroll offset');
+    expect(find.descendant(of: overlayPanel, matching: find.textContaining('长列表对话')).hitTestable(), findsWidgets);
+    await toggle();
+    await frame(tester, 300);
+    // Another page's list starts at its own top, not at this offset.
+    await pick('领航');
+    await settle(tester);
+    await toggle();
+    await frame(tester, 300);
+    expect(listPosition().pixels, 0, reason: 'another list does not take the offset');
+    await toggle();
+    await frame(tester, 300);
+    await teardown(tester);
+  });
+
+  testWidgets('held ⌘\\: one turn per press, with a control focused and with nothing focused; released, it turns back', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final size in const [Size(744, 1133), Size(1133, 744)]) {
+      for (final inputFocused in [false, true]) {
+        tester.view.physicalSize = size;
+        final fake = FakeBackend();
+        await longChat(fake);
+        await pumpApp(tester, fake);
+        await tester.tap(find.text('检查横屏动效').first);
+        await settle(tester);
+        final field = find.byType(TextField);
+        if (inputFocused) {
+          await tester.tap(field.first);
+          await tester.pump();
+        }
+        final where = '$size, ${inputFocused ? 'input focused' : 'nothing focused'}';
+        final landscape = size.width > 900;
+        double shown() => landscape ? dockWidth(tester) / 264 : (overlayPanel.evaluate().isEmpty ? 0 : (tester.getTopLeft(overlayList).dx + 232) / 286);
+        final start = shown();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        // First press: turns once.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.backslash);
+        await frame(tester, 1);
+        await frame(tester, 300);
+        final turned = shown();
+        expect((turned - start).abs(), closeTo(1, .01), reason: '$where: first press turns it');
+        // Held: the repeats change nothing.
+        for (var repeat = 0; repeat < 5; repeat++) {
+          await tester.sendKeyRepeatEvent(LogicalKeyboardKey.backslash);
+          await frame(tester, 1);
+          await frame(tester, 60);
+          expect(shown(), closeTo(turned, .01), reason: '$where: held, repeat ${repeat + 1}');
+        }
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.backslash);
+        await frame(tester, 300);
+        expect(shown(), closeTo(turned, .01), reason: '$where: released');
+        // Pressed again after the release: turns back.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.backslash);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.backslash);
+        await frame(tester, 1);
+        await frame(tester, 300);
+        expect(shown(), closeTo(start, .01), reason: '$where: second press turns it back');
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump();
+        if (inputFocused) {
+          expect(tester.widget<EditableText>(find.descendant(of: field.first, matching: find.byType(EditableText))).focusNode.hasFocus, isTrue);
+          tester.testTextInput.enterText('按住快捷键后照常打字');
+          await tester.pump();
+          expect(find.text('按住快捷键后照常打字'), findsOneWidget, reason: '$where: typing goes on');
+        }
+        await teardown(tester);
+      }
+    }
+  });
+
   testWidgets('reduced motion: list and overlay switch in one frame, rail pages without a fade', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(resetDebugVars);
@@ -1233,6 +1473,9 @@ void main() {
     addTearDown(tester.view.reset);
     await loadIcons();
     final fake = FakeBackend()..seedDemo();
+    for (var i = 0; i < 80; i++) {
+      fake.conversation('coderfleet', '长列表对话 $i', updatedAt: DateTime.utc(2026, 1, 1).add(Duration(minutes: i)));
+    }
     await pumpApp(tester, fake);
     await tester.tap(find.text('请帮我梳理一下服务启动流程').first);
     await settle(tester);
@@ -1252,6 +1495,46 @@ void main() {
         frames: 16, taps: {3: ('tap the edge point (55 28) again right after this frame', () => tester.tapAt(edge))});
     await recordMotion(tester, 'portrait-edge-open', () => tester.tapAt(edge));
     await recordMotion(tester, 'portrait-edge-close', () => tester.tapAt(edge));
+
+    // Held cmd+backslash with nothing focused: the first press opens; repeats while held change nothing; after the
+    // release a press closes.
+    Future<void> metaDown() => tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    Future<void> metaUp() => tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await recordMotion(tester, 'portrait-held-cmd', () async {
+      await metaDown();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.backslash);
+    }, frames: 30, taps: {
+      for (final at in [12, 14, 16, 18])
+        at: ('key repeat (still held) right after this frame', () => tester.sendKeyRepeatEvent(LogicalKeyboardKey.backslash)),
+      19: ('key released right after this frame', () async {
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.backslash);
+        await metaUp();
+      }),
+      20: ('pressed again (new press) right after this frame', () async {
+        await metaDown();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.backslash);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.backslash);
+        await metaUp();
+      }),
+    });
+
+    // The overlay out: Tab steps through what can be seen, never the main pane under the scrim.
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await settle(tester);
+    Future<void> tab() => tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await recordMotion(tester, 'portrait-tab-overlay-out', tab, frames: 12, taps: {
+      for (final at in [2, 4, 6, 8, 10]) at: ('Tab right after this frame', tab),
+    });
+    await tester.tapAt(const Offset(600, 500));
+    await settle(tester);
+
+    // The overlay list scrolled, closed, opened again: the same offset.
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await settle(tester);
+    tester.state<ScrollableState>(find.descendant(of: overlayPanel, matching: find.byType(Scrollable)).first).position.jumpTo(580);
+    await tester.pump();
+    await recordMotion(tester, 'portrait-scroll-close', () => tester.tap(find.byType(SidebarToggle).hitTestable()));
+    await recordMotion(tester, 'portrait-scroll-reopen', () => tester.tap(find.byType(SidebarToggle).hitTestable()));
     await teardown(tester);
   }, skip: shots.isEmpty);
 

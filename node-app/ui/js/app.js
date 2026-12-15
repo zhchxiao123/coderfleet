@@ -326,7 +326,8 @@
       if (!sidebarOpen()) { setSidebar(true); renderWinbar(); }
       leadSearch.focus(); leadSearch.select();
     }
-    if ((event.metaKey || event.ctrlKey) && event.key === '\\') { event.preventDefault(); CF.app.toggleSidebar(); }
+    // Held down, the key repeats: only the first press folds or opens the list.
+    if ((event.metaKey || event.ctrlKey) && event.key === '\\') { event.preventDefault(); if (!event.repeat) CF.app.toggleSidebar(); }
     if ((event.metaKey || event.ctrlKey) && event.key === ',') { event.preventDefault(); CF.app.go({ name: 'settings' }); }
     if (event.key === 'Escape' && !['chat', 'lead'].includes(CF.state.view.name) && !document.querySelector('dialog[open], .menu')
       && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) CF.app.closeSettings();

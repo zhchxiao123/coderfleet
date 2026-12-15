@@ -259,13 +259,14 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
     }
   }
 
-  /// The keys that fold the list or close the overlay, for this layout as it is now.
+  /// The keys that fold the list or close the overlay, for this layout as it is now. A held key acts once:
+  /// the repeats sent while it is still down are not taken (a second press after the release turns it back).
   Map<ShortcutActivator, VoidCallback> _foldKeys(LayoutClass layout) => {
         if (layout != LayoutClass.compact && _listFor(layout) != null) ...{
-          const SingleActivator(LogicalKeyboardKey.backslash, meta: true): () => _toggle(layout),
-          const SingleActivator(LogicalKeyboardKey.backslash, control: true): () => _toggle(layout),
+          const SingleActivator(LogicalKeyboardKey.backslash, meta: true, includeRepeats: false): () => _toggle(layout),
+          const SingleActivator(LogicalKeyboardKey.backslash, control: true, includeRepeats: false): () => _toggle(layout),
         },
-        if (overlayOpen) const SingleActivator(LogicalKeyboardKey.escape): _closeOverlay,
+        if (overlayOpen) const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false): _closeOverlay,
       };
 
   ModalRoute<Object?>? _route;
@@ -415,19 +416,32 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
           child: Stack(
             fit: StackFit.expand,
             children: [
-              widget.child,
+              // While the overlay is out the page under the scrim stays as it is (a focused input keeps its focus
+              // and its connection) but its controls leave the Tab order: Tab and Shift+Tab stay on what can be seen.
+              Focus(
+                canRequestFocus: false,
+                skipTraversal: true,
+                descendantsAreTraversable: !(hasOverlay && overlayOpen),
+                child: widget.child,
+              ),
               if (hasOverlay)
                 AnimatedBuilder(
                   animation: _slide,
                   builder: (context, list) {
                     final shown = _slide.value;
-                    if (shown == 0) return const SizedBox.shrink();
+                    // Closed, the list stays built (offstage) so it opens again where it was scrolled to; it takes
+                    // no taps, focus or keys then and its tickers stop.
+                    final closed = shown == 0;
                     // Closing: taps and focus already belong to the page underneath.
                     final closing = !overlayOpen;
-                    return IgnorePointer(
-                      ignoring: closing,
+                    return Offstage(
+                      offstage: closed,
+                      child: TickerMode(
+                        enabled: !closed,
+                        child: IgnorePointer(
+                      ignoring: closing || closed,
                       child: ExcludeFocus(
-                        excluding: closing,
+                        excluding: closing || closed,
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
@@ -454,6 +468,8 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
                           ],
                         ),
                       ),
+                        ),
+                      ),
                     );
                   },
                   child: SizedBox(
@@ -476,7 +492,11 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
                             child: MediaQuery.removePadding(
                               context: context,
                               removeTop: true,
-                              child: widget.contextList ?? const SizedBox.shrink(),
+                              // One kept scroll position per page: another rail page's list starts at its own top.
+                              child: KeyedSubtree(
+                                key: ValueKey(widget.section),
+                                child: widget.contextList ?? const SizedBox.shrink(),
+                              ),
                             ),
                           ),
                         ],

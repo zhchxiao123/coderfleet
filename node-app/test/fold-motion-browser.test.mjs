@@ -215,6 +215,26 @@ test('⌘\\ and the bar button fold with motion and keep the draft, focus, scrol
       await fold(); await pause(40); await fold();
       await settled();
       assert.equal(await evaluate(COLUMNS), folded);
+      // Held ⌘\ (Ctrl here): the first press turns it once; the key repeats the browser sends while it is still down
+      // (KeyboardEvent.repeat) change nothing; after the release, the next press turns it back.
+      const listOpen = () => evaluate(`!document.getElementById('app').classList.contains('sidebar-hidden')`);
+      const down = autoRepeat => page('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: '\\', code: 'Backslash', windowsVirtualKeyCode: 220, modifiers: 2, autoRepeat });
+      const held = await listOpen();
+      await down(false);
+      assert.equal(await listOpen(), !held, 'first press: turned once');
+      for (let repeat = 0; repeat < 4; repeat++) {
+        await pause(35);
+        await down(true);
+        assert.equal(await listOpen(), !held, `held, repeat ${repeat + 1}: no change`);
+      }
+      assert.equal(await evaluate(`document.activeElement === ${DRAFT} && ${DRAFT}.value`), '折叠时别丢123', 'the draft took no repeated key');
+      await page('Input.dispatchKeyEvent', { type: 'keyUp', key: '\\', code: 'Backslash', windowsVirtualKeyCode: 220, modifiers: 2 });
+      await settled();
+      assert.equal(await listOpen(), !held, 'released: still turned once');
+      await fold();
+      assert.equal(await listOpen(), held, 'pressed again after the release: turned back');
+      await settled();
+      assert.equal(await evaluate(COLUMNS), folded);
       await clean('after folding');
 
       // Folded, on 项目, then 对话 from the rail: rail and list are in place at once, only the page fades in.
