@@ -1539,7 +1539,7 @@ input[type=time], input[type=number] {
 .lead-resolved-row.waits:hover { background: color-mix(in srgb, var(--ember) 16%, transparent); }
 .lead-resolved-row.waits:has(.lead-wait-tag.bad) { background: var(--red-soft); }
 .lead-resolved-row.waits:has(.lead-wait-tag.bad):hover { background: color-mix(in srgb, var(--red) 14%, transparent); }
-.lead-resolved-row.waits .r-conv { font-weight: 650; }
+.lead-resolved-row.waits .r-conv { flex-shrink: 0; font-weight: 650; }
 .lead-resolved-row.waits .r-sum { flex: 0 1 auto; max-width: none; min-width: 0; color: var(--text); }
 .lead-resolved-row.waits.archived .r-sum { color: var(--text-2); }
 /* A narrow thread (a small window, or the sidebar and a side pane both open) has no room for all of that on one line: the row becomes
@@ -1646,7 +1646,8 @@ input[type=time], input[type=number] {
 .lead-panel-card .option:hover { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .lead-panel-card .option.on, .lead-panel-card .option.on:hover { background: var(--ink); color: var(--ink-text); box-shadow: none; }
 .lead-panel-card .quote { padding: 2px 10px; border-left: 2px solid var(--line-strong); color: var(--text-2); font-size: 12.5px; line-height: 1.6; max-height: 220px; overflow: auto; overflow-wrap: anywhere; }
-.lead-panel-card .lead-more { margin: 0; background: var(--soft-raised); }
+.lead-panel-card :is(.lead-more, .lead-tool-args) { background: var(--soft-raised); }
+.lead-panel-card .lead-more { margin: 0; }
 .lead-panel-card .lead-why { margin-top: 0; }
 /* Card details and the daily ledger. */
 .lead-ledger { border: 0; height: 28px; padding: 0 13px; border-radius: 999px; background: var(--fill); color: var(--text-2); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
@@ -1730,7 +1731,7 @@ input[type=time], input[type=number] {
 /* 我知道了 apart from a card's answers, under a dashed line, with what it does said beside it. */
 .lead-known { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line-strong); color: var(--text-3); font-size: 12px; line-height: 1.45; }
 .lead-known .known { flex: none; }
-/* 等你 · 在跑 in the bar: two words, no button shape; only 等你's dot and number are amber. */
+/* 等你 · 在跑 in the bar: two words, no button shape; only 等你's dot and number are ember. */
 .lead-segs { display: inline-flex; align-items: center; gap: 2px; }
 .lead-seg.lead-wait, .lead-seg { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 0; border-radius: 999px; background: none; color: var(--text); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .lead-seg.lead-wait::before { content: none; }
@@ -1876,7 +1877,7 @@ dialog.sheet:has(.lead-rules-sheet) .sheet-body { flex: 1; min-height: 0; scroll
 .lead-tool-line-head[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .lead-tool-line.bad .text { color: var(--ember-ink); }
 .lead-tool-line .lead-tool-args { flex-basis: 100%; }
-.by-lead { flex: none; font-size: 11.5px; font-weight: 560; padding: 0 8px; height: 19px; line-height: 19px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+.by-lead { flex: none; font-size: 11.5px; font-weight: 560; padding: 0 7px; height: 19px; line-height: 19px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); }
 
 /* ── Sidebar: search + new in one row, 领航, the project line, one timeline ── */
 .sidebar-top { display: flex; align-items: center; gap: 6px; padding: 12px 10px 6px; }
@@ -2295,12 +2296,15 @@ dialog.lightbox::backdrop { background: transparent; }
 .lead-bar .title { font-size: 19px; font-weight: 720; letter-spacing: -0.02em; }
 .lead-chat .composer { border-radius: var(--soft-r-sheet); }
 .lead-chat .dot.waiting { background: var(--ember); }
+/* The notice above the box (no model yet, not started yet): a grey block, its mark in ember. */
+.lead-chat .banner { border-radius: var(--soft-r-block); background: var(--soft-block); box-shadow: none; }
+.lead-chat .banner .banner-icon { border-radius: 12px; background: var(--ember-soft); color: var(--ember-ink); }
 body:has(.lead-chat) > dialog.sheet { border-radius: var(--soft-r-sheet); }
 body:has(.lead-chat) .menu { padding: 6px; border-radius: 16px; }
 body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 /* A plain button on a grey block is raised from it, or it would not be told from the block. */
-:is(.lb-next, .lb-ticket, .lb-list .lb-quick, .lb-items, .lb-results article, .lead-panel-card, .lead-quick, .lead-playbook, .lead-tool-add, .lead-remember, .lead-pending-card, .lead-know-foot) :is(.btn:not(.primary):not(.ghost):not(.accent), .lead-ack) { background: var(--soft-raised); }
-:is(.lb-next, .lb-ticket, .lb-list .lb-quick, .lb-items, .lb-results article, .lead-panel-card, .lead-quick, .lead-playbook, .lead-tool-add, .lead-remember, .lead-pending-card, .lead-know-foot) :is(.btn:not(.primary):not(.ghost):not(.accent), .lead-ack):hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
+:is(.lb-next, .lb-ticket, .lb-list .lb-quick, .lb-items, .lb-results article, .lead-panel-card, .lead-quick, .lead-playbook, .lead-tool-add, .lead-remember, .lead-pending-card, .lead-chat .banner) :is(.btn:not(.primary):not(.ghost):not(.accent), .lead-ack) { background: var(--soft-raised); }
+:is(.lb-next, .lb-ticket, .lb-list .lb-quick, .lb-items, .lb-results article, .lead-panel-card, .lead-quick, .lead-playbook, .lead-tool-add, .lead-remember, .lead-pending-card, .lead-chat .banner) :is(.btn:not(.primary):not(.ghost):not(.accent), .lead-ack):hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
 
 /* The task page's parts (lead-board.js): the task under 领航's words as a bar of steps and what is on now, and the task's own page as
    its summary, 下一步 and 成果 with the rest folded under 过程 (the steps, 决定与更新, the conversations, what was said to it). */
