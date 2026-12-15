@@ -2216,7 +2216,7 @@ dialog.lightbox::backdrop { background: transparent; }
 .lb-switch:hover { color:var(--accent); }
 .lb-list .lb-quick .lb-row { flex-wrap:nowrap; gap:5px; }
 .lb-list .lb-quick button { flex:none; padding:0 7px; }
-.lb-list .lb-quick .lb-row select { flex-basis:60px; }
+.lb-list .lb-quick .lb-row select { flex:0 1 auto; }
 .lb-list .lb-quick .lb-row textarea { min-height:26px; }
 .lb-detail .lb-reply textarea { resize:none; }
 .lb-detail { scroll-padding-bottom:132px; }
