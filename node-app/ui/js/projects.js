@@ -515,7 +515,7 @@
       const waiting = CF.state.conversations.filter(item => item.turn === 'you').length;
       const filter = filters.get(CF.state.backendId) || { text: '', state: '全部' };
       filters.set(CF.state.backendId, filter);
-      const query = h('input', { type: 'search', value: filter.text, placeholder: '搜索项目', 'aria-label': '搜索项目' });
+      const query = h('input', { type: 'search', value: filter.text, placeholder: '搜索项目', 'aria-label': '搜索项目', spellcheck: false });
       const tabs = h('div.segmented');
       const rows = h('ul.list');
       const draw = () => {
@@ -544,7 +544,7 @@
         attentionCard(CF.projects.attention({ projects, accounts: CF.state.accounts, operations: overview?.operations,
           containers: Boolean(overview?.docker && overview.initialized), busy: busyFor })),
         projects.length
-          ? h('div.card', h('div.card-head', h('div', h('h2', '全部项目'), h('p', '项目使用所选账号的网络出口，直连或经 relay。')), allButton), h('div.card-head', query, tabs), rows)
+          ? h('div.card', h('div.card-head', h('div', h('h2', '全部项目'), h('p', '项目使用所选账号的网络出口，直连或经 relay。')), allButton), h('div.card-head', h('label.search.list-search', CF.icon('search', 14), query), tabs), rows)
           : h('div.card', h('div.empty', h('div.glyph', CF.icon('folder', 22)), h('h3', '还没有项目'),
             h('p', '选一个本地目录作为项目，用某个账号在容器里打开它。'),
             h('button.btn.primary', { on: { click: () => CF.projects.create() } }, CF.icon('plus', 14), '新建项目'))),

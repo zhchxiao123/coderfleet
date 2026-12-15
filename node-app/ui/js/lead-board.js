@@ -195,15 +195,16 @@
       if (e.target.open) expanded.add(key); else expanded.delete(key);
     }}},h('summary',title),children);
   }
-  function shortcutsPanel(filter) {
+  /** The left column under its search: what it finds (`conversations` false: they are in the conversation list beside it), else the pinned channels. */
+  function shortcutsPanel(filter, { conversations: withConversations = true } = {}) {
     sync();
     const q = filter.toLowerCase();
     const {tasks,channels} = board() || {tasks:[],channels:[]};
     if (q) {
       const found = tasks.filter(t=>matches(t,q));
-      const conversations = CF.state.conversations.filter(c=>[c.name,c.projectId].some(v=>v?.toLowerCase().includes(q)));
+      const conversations = withConversations ? CF.state.conversations.filter(c=>[c.name,c.projectId].some(v=>v?.toLowerCase().includes(q))) : [];
       return h('div.lb-side',h('small','任务 · '+found.length),found.map(t=>nav('tasks',t.title,()=>open(t.id))),
-        h('small','对话 · '+conversations.length),conversations.map(c=>nav('chats',c.name,()=>CF.app.go({name:'chat',projectId:c.projectId,conversationId:c.id}))));
+        withConversations ? [h('small','对话 · '+conversations.length),conversations.map(c=>nav('chats',c.name,()=>CF.app.go({name:'chat',projectId:c.projectId,conversationId:c.id})))] : null);
     }
     const pins = channels.filter(c=>c.pinned);
     return pins.length ? h('div.lb-side',h('hr'),fold('置顶频道','pins',pins.map(c=>

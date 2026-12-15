@@ -212,7 +212,7 @@ img.brand-mark { display: block; object-fit: cover; user-select: none; -webkit-u
 .icon-btn:hover { background: var(--active); color: var(--text); }
 .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
-input[type=text], input[type=password], input[type=url], input:not([type]), select, textarea {
+input[type=text], input[type=password], input[type=url], input[type=search], input:not([type]), select, textarea {
   width: 100%; height: 36px; padding: 0 11px; border-radius: 10px;
   border: 0; box-shadow: inset 0 0 0 1px var(--line-strong); background: var(--surface); outline: none;
   transition: box-shadow 0.12s;
@@ -2391,3 +2391,14 @@ body:has(.lead-chat) .menu button { padding: 8px 11px; border-radius: 10px; }
 .row-avatar .status.failed { background: var(--red); }
 .row-avatar .status.waiting { background: var(--amber); }
 .row-sub .reason { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* A search field: icon and input in one rounded box (.search), the input itself bare. */
+.search input { border: 0; box-shadow: none; background: none; padding: 0; height: 100%; flex: 1; min-width: 0; border-radius: 0; font-size: 13px; }
+.search input:focus { box-shadow: none; }
+.search input::-webkit-search-cancel-button { cursor: pointer; }
+.card-head .list-search { width: 260px; height: 32px; border-radius: 9px; }
+
+/* The conversation list's top row: where they come from, and a new one (searching is the left column's). */
+.sidebar-top.list-top { gap: 8px; }
+.list-top .origin-tabs { flex: 1; min-width: 0; margin: 0; padding: 0 4px; border-bottom: 0; justify-content: flex-start; gap: 16px; height: 32px; }
+.list-top .origin-tabs button { padding: 0; height: 32px; border-bottom-width: 2px; }

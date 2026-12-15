@@ -129,13 +129,13 @@ async function inApp(view, run) {
   }
 }
 
-test('typing 拼音 in the sidebar search is not cut short by redraws, and searches only for the picked 汉字', { skip: !binary && 'no Chromium found', timeout: 60000 }, async () => {
+test('typing 拼音 in the search of the left column is not cut short by redraws, and searches only for the picked 汉字', { skip: !binary && 'no Chromium found', timeout: 60000 }, async () => {
   await inApp('chat', async ({ page, evaluate }) => {
-    for (let tries = 0; !(await evaluate(`!!(window.CF?.state?.connected && document.querySelector('#sidebar .search input'))`)); tries++) {
+    for (let tries = 0; !(await evaluate(`!!(window.CF?.state?.connected && document.querySelector('#rail .search input'))`)); tries++) {
       assert.ok(tries < 100, 'the App did not connect to the stand-in backend');
       await pause(100);
     }
-    await evaluate(`window.field = document.querySelector('#sidebar .search input'); field.focus(); requests.length = 0;`);
+    await evaluate(`window.field = document.querySelector('#rail .search input'); field.focus(); requests.length = 0;`);
 
     // The input method shows 拼音 while the user types; the App redraws the sidebar meanwhile (a status poll,
     // a search answer). Long enough between keys for a search to have gone out.
@@ -146,7 +146,7 @@ test('typing 拼音 in the sidebar search is not cut short by redraws, and searc
     await evaluate('CF.app.rerender()');
     await pause(600);
     assert.deepEqual(await evaluate(`requests.filter(path => path.includes('search'))`), [], 'no search for the 拼音 while composing');
-    assert.equal(await evaluate(`document.querySelector('#sidebar .search input') === field && document.activeElement === field`), true, 'the same field, still focused');
+    assert.equal(await evaluate(`document.querySelector('#rail .search input') === field && document.activeElement === field`), true, 'the same field, still focused');
 
     // The user picks 定时: it replaces the 拼音, and that is what is searched for.
     await page('Input.insertText', { text: '定时' });
