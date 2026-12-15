@@ -1215,7 +1215,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           ListTile(contentPadding:EdgeInsets.zero,dense:true,title:Text(w.name,maxLines:1,overflow:TextOverflow.ellipsis),
             trailing:Text(w.label),onTap:w.state=='missing'?null:()=>openConversation(w.id)),
         Row(children:[
-          Expanded(child:Text(task.summary,style:Theme.of(context).textTheme.bodySmall)),
+          Expanded(child:Text(task.line,style:Theme.of(context).textTheme.bodySmall)),
           FilledButton(onPressed:()=>_showTask(id),child:const Text('查看任务')),
         ]),
       ]),

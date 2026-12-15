@@ -449,6 +449,15 @@ class BackendClient {
     return (name: data['name'] as String? ?? path.split('/').last, bytes: base64Decode(data['data'] as String? ?? ''));
   }
 
+  /// A file 领航 wrote in its own directory (a task's 成果, `deliverables/<task id>/…`), as the file view shows it.
+  Future<FilePreview> leadFilePreview(String path) => _preview('lead/files?path=${Uri.encodeQueryComponent(path)}&preview');
+
+  /// Such a file whole (up to 50 MB), to save on the phone.
+  Future<({String name, Uint8List bytes})> leadFile(String path) async {
+    final data = asMap(await _call('GET', 'lead/files?path=${Uri.encodeQueryComponent(path)}&raw=1', timeout: const Duration(seconds: 300)));
+    return (name: data['name'] as String? ?? path.split('/').last, bytes: base64Decode(data['data'] as String? ?? ''));
+  }
+
   /// Branches a new conversation off a finished Claude answer.
   Future<Conversation> fork(String conversationId, String turnId) async =>
       Conversation.fromJson(asMap(await _call('POST', 'conversations/$conversationId/fork', body: {'turnId': turnId})));
