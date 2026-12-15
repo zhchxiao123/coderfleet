@@ -53,6 +53,7 @@ import { fallbackTitle } from './titles.js';
 import { assignment, review, transient, TASK_BUDGET, TASK_TEXT, UI_CHECKS, WORKER_LIMIT, type Review } from './lead-progress.js';
 import { LeadSpend, spendCapOf, tokenText, tokens, usdText } from './lead-spend.js';
 import { LeadBoard, type BoardFacts, type Scope } from './lead-board.js';
+import { KeptSessions, keptName } from './lead-sessions.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
 import { MCP_PREFIX, SERVERS_MAX, TOOL_TIERS, callTool, listTools, modelName, parseSecret, parseServers, serverId, serverInput, slug, toolTier, withTiers, type McpServer, type McpTool, type Reach, type Secret } from './lead-mcp.js';
 import { DIFFICULTIES, type DispatchRules } from './conf.js';
@@ -923,8 +924,6 @@ const TASK_GUIDE = [
 ].join('\n');
 /** What the overall check of a task as it stands (`version`) is queued and remembered by. */
 const jointKey = (taskId: string, version: string): string => 'joint:' + taskId + ':' + createHash('sha256').update(version).digest('hex').slice(0, 16);
-/** The directory (under lead/sessions) of the conversation kept for a task or a channel: its id made safe for a path, and told apart by a hash. */
-const keptName = (kind: string, id: string): string => kind + '-' + id.replace(/[^\w-]/g, '_').slice(0, 60) + '-' + createHash('sha256').update(id).digest('hex').slice(0, 8);
 
 /** A task, as the board keeps it. */
 type Tasked = NonNullable<ReturnType<LeadBoard['task']>>;
@@ -946,6 +945,8 @@ const nameOf = (conversation: LeadConversation): string => clip(conversation.nam
 
 export class Lead {
   private readonly directory: string;
+  /** Its kept conversations on disk (lead-sessions.ts): a done task's is put away (`shelve`). */
+  private readonly sessions: KeptSessions;
   private readonly board: LeadBoard;
   private pendingTasks(): Set<string> {
     const pending = new Set<string>();
@@ -1069,6 +1070,8 @@ export class Lead {
       return t.id;
     }
     const key = this.board.change(input, this.pendingTasks());
+    // Done: the task's conversation is put away (when no run goes on in it; else once that run ends). Reopened: it goes on from it.
+    if (action === 'done' || action === 'reopen') this.shelve(key);
     // A budget raised on the task answers its card, and what waited for it is taken up.
     if (action === 'budget') { for (const ask of [...this.open.values()]) if (ask.kind === 'budget' && !this.waiting(ask)) this.resolve(ask, '', 'elsewhere'); this.pump(); }
     if (action === 'delegate' || ((action === 'convert' || action === 'link') && input.delegate === true)) {
@@ -1222,6 +1225,7 @@ export class Lead {
    */
   public constructor(stateDirectory: string, private readonly host: LeadHost, private readonly clock: () => number = Date.now, private readonly gatherMs: number = EVENT_GATHER_MS) {
     this.directory = join(stateDirectory, 'lead');
+    this.sessions = new KeptSessions(join(this.directory, 'sessions'));
     this.board = new LeadBoard(this.directory, host, turn => turnFiles(turn).sent);
     this.files = new LeadFiles(join(this.directory, 'home'));
     this.uploads = leadUploads(stateDirectory);
@@ -1248,6 +1252,8 @@ export class Lead {
     // Answers the last process took and did not get to tell the task's session.
     const told = new Set(this.read().handled);
     for (const id of [...this.answers.keys()]) if (told.has('a:' + id)) this.answers.delete(id);
+    // A task done while a run went on in its conversation, and the process ended before that run did: put away now (nothing runs yet).
+    for (const id of this.board.finished()) this.shelve(id);
   }
 
   /**
@@ -2945,7 +2951,25 @@ export class Lead {
    * words: what the thread holds from before them is not in it, and stands in 最近的记录 instead).
    */
   private keptFor(name: string, first?: string): { session: string; since: string } {
-    return { session: join(this.directory, 'sessions', name), since: this.update(state => state.kept[name] ??= first ?? new Date().toISOString()) };
+    // (A done task's, put away: back where it is used, for this run; put away again when the run ends, `shelve`.)
+    this.sessions.restore(name);
+    return { session: this.sessions.path(name), since: this.update(state => state.kept[name] ??= first ?? new Date().toISOString()) };
+  }
+
+  /**
+   * A task's kept conversation where it belongs as the task stands: put away (lead/sessions/archive) once the task is done and
+   * no run goes on in it, so nothing writes to it any more; back in use when the task was opened again. Asked when the task is
+   * done or reopened, when a run in its lane ends, and at start. What the archive drops to stay within its bound is forgotten
+   * here too (`kept`).
+   */
+  private shelve(taskId: string): void {
+    const name = keptName('task', taskId);
+    if (this.going.has(name)) return;
+    try {
+      if (this.board.task(taskId)?.state !== 'done') { this.sessions.restore(name); return; }
+      const dropped = this.sessions.shelve(name);
+      if (dropped.length) this.update(state => { for (const gone of dropped) delete state.kept[gone]; });
+    } catch (error) { console.error('Lead task conversation not moved:', taskId, message(error)); }
   }
 
   /**
@@ -3039,6 +3063,11 @@ export class Lead {
     };
     const settle = (): void => {
       this.going.delete(lane);
+      // (Its task done meanwhile: its conversation is put away now that nothing writes to it.)
+      step('archive', () => {
+        const task = event.type === 'user' ? event.scope?.taskId ?? '' : this.taskOf(event);
+        if (task && lane === keptName('task', task)) this.shelve(task);
+      });
       // Words it was given and never showed its model (it ended first) are a run of their own, next in this lane.
       step('words', () => {
         for (const entry of run.took.filter(item => !item.taken).reverse()) {

@@ -165,6 +165,8 @@ export class LeadBoard {
     };
   }
   task(key: string) { return this.data.tasks.find(t => t.id === key); }
+  /** The tasks the user confirmed done (历史). */
+  finished() { return this.data.tasks.filter(t => t.state === 'done').map(t => t.id); }
   channelConversations(key: string) {
     return new Set(this.data.tasks.filter(t => t.channel === key).flatMap(currentIds));
   }
