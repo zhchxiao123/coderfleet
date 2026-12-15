@@ -259,8 +259,47 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
     }
   }
 
+  /// The keys that fold the list or close the overlay, for this layout as it is now.
+  Map<ShortcutActivator, VoidCallback> _foldKeys(LayoutClass layout) => {
+        if (layout != LayoutClass.compact && _listFor(layout) != null) ...{
+          const SingleActivator(LogicalKeyboardKey.backslash, meta: true): () => _toggle(layout),
+          const SingleActivator(LogicalKeyboardKey.backslash, control: true): () => _toggle(layout),
+        },
+        if (overlayOpen) const SingleActivator(LogicalKeyboardKey.escape): _closeOverlay,
+      };
+
+  ModalRoute<Object?>? _route;
+
+  /// The fold keys when no control in the workspace has the focus (right after a chat is opened by touch the
+  /// focus sits on the route, above this layout, where the [CallbackShortcuts] in [build] never sees a key).
+  /// With a focused control inside, those shortcuts handle the key instead, so a press acts once; a sheet or
+  /// dialog on top (another route) keeps its own keys.
+  bool _keyWithNothingFocused(KeyEvent event) {
+    if (event is KeyUpEvent || !mounted || !(_route?.isCurrent ?? true)) return false;
+    final focused = FocusManager.instance.primaryFocus?.context;
+    if (focused != null) {
+      var above = false;
+      context.visitAncestorElements((element) => !(above = element == focused));
+      if (!above) return false;
+    }
+    for (final MapEntry(key: activator, value: action) in _foldKeys(layoutClassOf(context)).entries) {
+      if (activator.accepts(event, HardwareKeyboard.instance)) {
+        action();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_keyWithNothingFocused);
+  }
+
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_keyWithNothingFocused);
     _dock.dispose();
     _slide.dispose();
     super.dispose();
@@ -292,11 +331,9 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
       state: this,
       child: _buildBody(context, layout, hasList),
     );
+    _route = ModalRoute.of(context);
     final bindings = <ShortcutActivator, VoidCallback>{
-      if (layout != LayoutClass.compact && hasList) ...{
-        const SingleActivator(LogicalKeyboardKey.backslash, meta: true): () => _toggle(layout),
-        const SingleActivator(LogicalKeyboardKey.backslash, control: true): () => _toggle(layout),
-      },
+      ..._foldKeys(layout),
       if (widget.onSearch != null) ...{
         const SingleActivator(LogicalKeyboardKey.keyK, meta: true): widget.onSearch!,
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): widget.onSearch!,
@@ -305,7 +342,6 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
         const SingleActivator(LogicalKeyboardKey.keyN, meta: true): widget.onCompose!,
         const SingleActivator(LogicalKeyboardKey.keyN, control: true): widget.onCompose!,
       },
-      if (overlayOpen) const SingleActivator(LogicalKeyboardKey.escape): _closeOverlay,
     };
     return bindings.isEmpty ? scope : CallbackShortcuts(bindings: bindings, child: scope);
   }
@@ -456,7 +492,8 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
                   top: MediaQuery.paddingOf(context).top,
                   width: kToolbarHeight,
                   height: kToolbarHeight,
-                  child: const Center(child: SidebarToggle(floating: true)),
+                  // The whole square, as the toolbar's leading slot gives its button (no Center shrinking it to 48).
+                  child: const SidebarToggle(floating: true),
                 ),
             ],
           ),

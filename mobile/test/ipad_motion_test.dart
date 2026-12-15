@@ -3,6 +3,8 @@
 import 'dart:async';
 import 'dart:io';
 
+// ignore: deprecated_member_use
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
@@ -64,6 +66,38 @@ void seedBoard(FakeBackend fake) {
     ],
   };
 }
+
+/// CF_MOTION_SHOTS only: [action], then every 20ms of what follows as `rec-<name>-NN.png` with its measures in
+/// `rec-<name>.csv` (frame 00 = the screen before the action). `taps` lists extra inputs by frame.
+Future<void> recordMotion(WidgetTester tester, String name, Future<void> Function() action,
+      {int frames = 14, Map<int, (String, Future<void> Function())> taps = const {}}) async {
+    String measured() {
+      final overlay = overlayPanel.evaluate().isEmpty ? '' : tester.getTopLeft(overlayList).dx.toStringAsFixed(1);
+      final fade = tester
+          .widget<FadeTransition>(find.descendant(of: find.byType(SectionFade), matching: find.byType(FadeTransition)).first)
+          .opacity
+          .value;
+      final toggle = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<SidebarToggle>();
+      final input = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>() != null;
+      final focus = toggle != null ? (toggle.floating ? 'floating toggle' : 'toolbar toggle') : input ? 'chat input' : 'elsewhere';
+      final toggles = find.byType(SidebarToggle).hitTestable().evaluate().length;
+      return '${dockWidth(tester).toStringAsFixed(1)},$overlay,${fade.toStringAsFixed(3)},$focus,$toggles';
+    }
+
+    final log = StringBuffer('frame,t_ms,dock_width,overlay_left,page_opacity,focus,toggles,event\n00,before,${measured()},screen before the input\n');
+    await screenshot(tester, '$shots/rec-$name-00.png');
+    await action();
+    await tester.pump();
+    for (var at = 1; at <= frames; at++) {
+      await tester.pump(const Duration(milliseconds: 20));
+      final frame = at.toString().padLeft(2, '0');
+      await screenshot(tester, '$shots/rec-$name-$frame.png');
+      log.writeln('$frame,${at * 20},${measured()},${taps[at]?.$1 ?? ''}');
+      await taps[at]?.$2();
+    }
+    File('$shots/rec-$name.csv').writeAsStringSync(log.toString());
+    await settle(tester);
+  }
 
 void main() {
 
@@ -890,6 +924,176 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('portrait keys with no control focused: ⌘\\ opens and closes, Escape closes; once per press', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(744, 1133);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    await longChat(fake);
+    fake.conversation('reminis-app', '另一个对话');
+    await pumpApp(tester, fake);
+    // Into the chat by touch only; nothing is clicked into or focused by hand.
+    await tester.tap(find.text('检查横屏动效').first);
+    await settle(tester);
+    final layout = tester.element(find.byType(WorkspaceLayout));
+    bool focusInside() {
+      var inside = false;
+      final focused = FocusManager.instance.primaryFocus?.context;
+      if (focused == null) return false;
+      (focused as Element).visitAncestorElements((e) => !(inside = e == layout));
+      return inside;
+    }
+
+    expect(focusInside(), isFalse, reason: 'precondition: no control in the workspace has the focus');
+    final chat = tester.state<State<ChatScreen>>(find.byType(ChatScreen));
+    Future<void> commandBackslash() async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.backslash);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await frame(tester, 1);
+    }
+
+    await commandBackslash();
+    await frame(tester, 60, 'unfocused-cmd-open-060ms');
+    expect(tester.getTopLeft(overlayList).dx, inExclusiveRange(54 - 286, 54));
+    await frame(tester, 300, 'unfocused-cmd-open-done');
+    expect(tester.getTopLeft(overlayList).dx, 54, reason: 'one press, one toggle');
+    expect(focusInside(), isFalse, reason: 'the key did not move the focus');
+    await commandBackslash();
+    await frame(tester, 300);
+    expect(overlayPanel, findsNothing);
+
+    // Opened by touch, closed by Escape with nothing focused.
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await frame(tester, 1);
+    await frame(tester, 300);
+    expect(tester.getTopLeft(overlayList).dx, 54);
+    expect(focusInside(), isFalse, reason: 'precondition: a touch on the button focuses nothing');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await frame(tester, 1);
+    await frame(tester, 60, 'unfocused-escape-060ms');
+    expect(tester.getTopLeft(overlayList).dx, inExclusiveRange(54 - 286, 54));
+    await frame(tester, 300, 'unfocused-escape-done');
+    expect(overlayPanel, findsNothing);
+    expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat));
+    // Escape with nothing open does nothing here.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await frame(tester, 300);
+    expect(overlayPanel, findsNothing);
+    expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat));
+
+    // With the input focused, the same key still toggles once and the input keeps the focus.
+    final field = find.byType(TextField);
+    await tester.tap(field.first);
+    await tester.pump();
+    await commandBackslash();
+    await frame(tester, 300);
+    expect(tester.getTopLeft(overlayList).dx, 54, reason: 'one press, one toggle, focused case');
+    expect(tester.widget<EditableText>(find.descendant(of: field.first, matching: find.byType(EditableText))).focusNode.hasFocus, isTrue);
+    await commandBackslash();
+    await frame(tester, 300);
+    expect(overlayPanel, findsNothing);
+
+    // A sheet on top (search) keeps its own keys: ⌘\ there does not reach the workspace behind.
+    await tester.tap(find.descendant(of: find.byType(WorkspaceRail), matching: find.byTooltip('搜索对话')));
+    await settle(tester);
+    expect(find.byType(ModalBarrier), findsWidgets);
+    final barriers = find.byType(ModalBarrier).evaluate().length;
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    await commandBackslash();
+    await frame(tester, 300);
+    expect(overlayPanel, findsNothing, reason: 'not while a sheet is on top');
+    expect(find.byType(ModalBarrier).evaluate().length, barriers);
+    await teardown(tester);
+  });
+
+  testWidgets('phone width: ⌘\\ with nothing focused adds no list toggle', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    await longChat(fake);
+    await pumpApp(tester, fake);
+    await tester.tap(find.text('检查横屏动效').first);
+    await settle(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.backslash);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await settle(tester);
+    expect(find.byType(WorkspaceDrawer), findsNothing);
+    expect(overlayPanel, findsNothing);
+    await teardown(tester);
+  });
+
+  testWidgets('portrait: the floating toggle takes the toolbar button\'s whole 56×56 square, edges included', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(744, 1133);
+    addTearDown(tester.view.reset);
+    await loadIcons();
+    final fake = FakeBackend();
+    await longChat(fake);
+    fake.conversation('reminis-app', '另一个对话');
+    await pumpApp(tester, fake);
+    await tester.tap(find.text('检查横屏动效').first);
+    await settle(tester);
+    final chat = tester.state<State<ChatScreen>>(find.byType(ChatScreen));
+    const edge = Offset(55, 28);
+    final toolbarIcon = tester.getRect(find.byIcon(CupertinoIcons.sidebar_left));
+    final floating = find.byWidgetPredicate((w) => w is SidebarToggle && w.floating);
+    bool toggleHit() {
+      final button = tester.renderObject(find.descendant(of: floating, matching: find.byType(IconButton)));
+      return tester.hitTestOnBinding(edge).path.any((entry) => entry.target == button);
+    }
+
+    void oneToggle() {
+      expect(find.byType(IconButton).hitTestable().evaluate().where((e) => (e.widget as IconButton).tooltip?.contains('侧栏') ?? false).length, 1);
+      // The toolbar's SidebarToggle steps aside (builds nothing) while the overlay is out: one button, one focus stop.
+      expect(find.byWidgetPredicate((w) => w is IconButton && (w.tooltip?.contains('侧栏') ?? false)), findsOneWidget,
+          reason: 'one keyboard entry');
+    }
+
+    // Open at the edge point, at 60ms tap the same point again: the floating toggle takes it and turns back.
+    await tester.tapAt(edge);
+    await frame(tester, 1);
+    await frame(tester, 60, 'edge-open-060ms');
+    final opening = tester.getTopLeft(overlayList).dx;
+    expect(opening, inExclusiveRange(54 - 286, 54));
+    expect(toggleHit(), isTrue, reason: '(55, 28) is on the floating toggle, not the scrim or the list');
+    oneToggle();
+    expect(tester.getRect(find.descendant(of: floating, matching: find.byIcon(CupertinoIcons.sidebar_left))), toolbarIcon,
+        reason: 'the icon stays where the toolbar draws it');
+    await tester.tapAt(edge);
+    await frame(tester, 16, 'edge-reversed-076ms');
+    expect(tester.getTopLeft(overlayList).dx, inInclusiveRange(opening - 60, opening));
+    await frame(tester, 300);
+    expect(overlayPanel, findsNothing);
+    expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat));
+
+    // Fully open, then the same edge point closes it with the slide (not the scrim: the toggle takes the tap).
+    await tester.tapAt(edge);
+    await frame(tester, 1);
+    await frame(tester, 300, 'edge-open-done');
+    expect(tester.getTopLeft(overlayList).dx, 54);
+    expect(toggleHit(), isTrue);
+    oneToggle();
+    await tester.tapAt(edge);
+    await frame(tester, 1);
+    await frame(tester, 60, 'edge-close-060ms');
+    expect(tester.getTopLeft(overlayList).dx, inExclusiveRange(54 - 286, 54));
+    await frame(tester, 300);
+    expect(overlayPanel, findsNothing);
+    expect(tester.state<State<ChatScreen>>(find.byType(ChatScreen)), same(chat));
+    expect(find.text('另一个对话'), findsNothing, reason: 'nothing in the list was picked');
+    await teardown(tester);
+  });
+
   testWidgets('reduced motion: list and overlay switch in one frame, rail pages without a fade', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(resetDebugVars);
@@ -1020,6 +1224,37 @@ void main() {
     await teardown(tester);
   });
 
+  // CF_MOTION_SHOTS only: the portrait keys with nothing focused (chat entered by touch) and the floating toggle's edge.
+  testWidgets('records portrait keys with nothing focused and taps at the toggle\'s edge', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(744, 1133);
+    addTearDown(tester.view.reset);
+    await loadIcons();
+    final fake = FakeBackend()..seedDemo();
+    await pumpApp(tester, fake);
+    await tester.tap(find.text('请帮我梳理一下服务启动流程').first);
+    await settle(tester);
+    Future<void> commandBackslash() async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.backslash);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    }
+
+    await recordMotion(tester, 'portrait-unfocused-cmd-open', commandBackslash);
+    await recordMotion(tester, 'portrait-unfocused-cmd-close', commandBackslash);
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await settle(tester);
+    await recordMotion(tester, 'portrait-unfocused-escape-close', () => tester.sendKeyEvent(LogicalKeyboardKey.escape));
+    const edge = Offset(55, 28);
+    await recordMotion(tester, 'portrait-edge-reverse', () => tester.tapAt(edge),
+        frames: 16, taps: {3: ('tap the edge point (55 28) again right after this frame', () => tester.tapAt(edge))});
+    await recordMotion(tester, 'portrait-edge-open', () => tester.tapAt(edge));
+    await recordMotion(tester, 'portrait-edge-close', () => tester.tapAt(edge));
+    await teardown(tester);
+  }, skip: shots.isEmpty);
+
   // CF_MOTION_SHOTS only: every 20ms of each motion as a numbered frame (rec-<motion>-NN.png) with its time in
   // rec-<motion>.csv. Time is the test's fake clock: 0 = the frame the tap is handled in (the motion's first
   // frame); frame 00 is the screen just before the tap; frame n is n×20ms later. `taps` lists extra taps by frame.
@@ -1037,34 +1272,8 @@ void main() {
     await tester.tap(find.text('请帮我梳理一下服务启动流程').first);
     await settle(tester);
     Future<void> record(String name, Future<void> Function() action,
-        {int frames = 14, Map<int, (String, Future<void> Function())> taps = const {}}) async {
-      String measured() {
-        final overlay = overlayPanel.evaluate().isEmpty ? '' : tester.getTopLeft(overlayList).dx.toStringAsFixed(1);
-        final fade = tester
-            .widget<FadeTransition>(find.descendant(of: find.byType(SectionFade), matching: find.byType(FadeTransition)).first)
-            .opacity
-            .value;
-        final toggle = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<SidebarToggle>();
-        final input = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>() != null;
-        final focus = toggle != null ? (toggle.floating ? 'floating toggle' : 'toolbar toggle') : input ? 'chat input' : 'elsewhere';
-        final toggles = find.byType(SidebarToggle).hitTestable().evaluate().length;
-        return '${dockWidth(tester).toStringAsFixed(1)},$overlay,${fade.toStringAsFixed(3)},$focus,$toggles';
-      }
-
-      final log = StringBuffer('frame,t_ms,dock_width,overlay_left,page_opacity,focus,toggles,event\n00,before,${measured()},screen before the input\n');
-      await screenshot(tester, '$shots/rec-$name-00.png');
-      await action();
-      await tester.pump();
-      for (var at = 1; at <= frames; at++) {
-        await tester.pump(const Duration(milliseconds: 20));
-        final frame = at.toString().padLeft(2, '0');
-        await screenshot(tester, '$shots/rec-$name-$frame.png');
-        log.writeln('$frame,${at * 20},${measured()},${taps[at]?.$1 ?? ''}');
-        await taps[at]?.$2();
-      }
-      File('$shots/rec-$name.csv').writeAsStringSync(log.toString());
-      await settle(tester);
-    }
+        {int frames = 14, Map<int, (String, Future<void> Function())> taps = const {}}) =>
+        recordMotion(tester, name, action, frames: frames, taps: taps);
 
     await record('landscape-collapse', () => tester.tap(find.byTooltip('收起侧栏')));
     await record('landscape-expand', () => tester.tap(find.byTooltip('打开侧栏')));
