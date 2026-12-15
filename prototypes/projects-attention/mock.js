@@ -6,20 +6,20 @@
     acc('zhchxiao123456-proton-me', 'claude', 'Claude Code'), acc('claude-zhchxiao123-proton-me', 'claude', 'Claude Code'),
     acc('codex-zhchxiao123-at-proton-me', 'codex', 'Codex CLI'), acc('deepseek-v4-pro-1m-ollama', 'claude', 'Claude Code'),
     acc('grok', 'grok', 'Grok Build'), acc('agy-main', 'antigravity', 'Antigravity CLI'),
-    acc('pi-local', 'pi', 'Pi', { auth: 'env', signedIn: false }), acc('codex-xiaozhongcheng2022-proton-me', 'codex', 'Codex CLI', { signedIn: false }),
+    acc('pi-local', 'pi', 'Pi Agent', { auth: 'env', signedIn: false, runtime: 'local' }), acc('codex-xiaozhongcheng2022-proton-me', 'codex', 'Codex CLI', { signedIn: false }),
   ];
   const by = Object.fromEntries(accounts.map(a => [a.name, a]));
   let n = 0;
-  const proj = (name, account, state, extra = {}) => { const a = by[account]; return { id: name, name, account, type: a.type, typeLabel: a.typeLabel, path: '/Users/me/code/' + name, active: true, runtime: 'container', container: a.type + '-' + name, state, chat: true, helper: 'off', mounts: [], accounts: [{ name: account, type: a.type, typeLabel: a.typeLabel, chat: true, signedIn: a.signedIn }], defaultAccount: account, ...extra, n: n++ }; };
+  const proj = (name, account, state, extra = {}) => { const a = by[account]; return { id: name, name, account, type: a.type, typeLabel: a.typeLabel, path: '/Users/me/code/' + name, active: true, runtime: a.runtime || 'container', container: a.type + '-' + name, state, chat: true, helper: 'off', mounts: [], accounts: [{ name: account, type: a.type, typeLabel: a.typeLabel, chat: true, signedIn: a.signedIn }], defaultAccount: account, ...extra, n: n++ }; };
   const projects = [
     proj('dsh-cubesandbox-verify', 'zhchxiao123456-proton-me', 'running'), proj('ai-workspace', 'zhchxiao123456-proton-me', 'running'),
     proj('byclaw-code-agent', 'zhchxiao123456-proton-me', 'exited'), proj('timelog', 'zhchxiao123456-proton-me', 'missing', { active: false }),
     proj('codex-ai-workspace', 'codex-zhchxiao123-at-proton-me', 'exited'), proj('zhchxiao123-explone', 'deepseek-v4-pro-1m-ollama', 'exited'),
     proj('by-framework', 'zhchxiao123456-proton-me', 'exited'), proj('gbrain', 'codex-zhchxiao123-at-proton-me', 'restarting'),
     proj('coderfleet', 'zhchxiao123456-proton-me', 'missing'), proj('Trellis', 'claude-zhchxiao123-proton-me', 'exited'),
-    proj('mac-management', 'zhchxiao123456-proton-me', 'missing'), proj('byclaw-verify', 'zhchxiao123456-proton-me', 'exited'),
+    proj('mac-management', 'pi-local', 'missing'), proj('byclaw-verify', 'zhchxiao123456-proton-me', 'exited'),
     proj('fluss', 'codex-zhchxiao123-at-proton-me', 'exited'), proj('agentTeams', 'zhchxiao123456-proton-me', 'exited'),
-    proj('pi-local-demo', 'pi-local', 'exited'), proj('muse-rea', 'codex-xiaozhongcheng2022-proton-me', 'exited'),
+    proj('coderfleet-pi', 'pi-local', 'missing', { active: false }), proj('muse-rea', 'codex-xiaozhongcheng2022-proton-me', 'exited'),
     proj('dsh', 'zhchxiao123456-proton-me', 'exited'), proj('grok-explore', 'grok', 'missing', { active: false }),
   ];
   const now = Date.now();

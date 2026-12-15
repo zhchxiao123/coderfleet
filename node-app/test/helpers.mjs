@@ -93,6 +93,7 @@ if (command === 'run' && args.includes(ROOM)) {
   containers[ROOM] = 'running'; save();
   process.exit(0);
 }
+if (command === 'stop') { for (const name of args.filter(value => !value.startsWith('-') && containers[value])) containers[name] = 'exited'; save(); process.exit(0); }
 if (command === 'start') { if (!containers[args.at(-1)]) { console.error('No such container'); process.exit(1); } containers[args.at(-1)] = 'running'; save(); process.exit(0); }
 if (command === 'inspect' && args[1].includes('.Config.Env')) {
   // A 定时's check reads the project container's image, environment and networks (stopped or not).

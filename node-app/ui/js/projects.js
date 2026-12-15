@@ -450,6 +450,9 @@
       const row = project => {
         const busy = busyFor(project.id);
         const running = project.state === 'running';
+        // A project on a local account (left from the Python version): no container, so nothing here starts or configures it.
+        const managed = project.runtime === 'container';
+        const stateText = managed ? CF.stateText(project.state) : '本机账号，不在容器里';
         const act = (path, label) => async event => {
           if (path === 'stop' || path === 'restart') {
             const active = CF.state.conversations.filter(c => c.projectId === project.id && ['starting', 'running'].includes(c.status)).length;
@@ -463,18 +466,20 @@
           running && !busy ? { label: '停止容器', icon: 'stop', run: () => act('stop', '停止')({ currentTarget: menuButton }) } : null,
           running && !busy ? { label: '重启容器', icon: 'restart', run: () => act('restart', '重启')({ currentTarget: menuButton }) } : null,
           running ? { label: '打开终端', icon: 'terminal', run: () => CF.projects.terminal(project.id) } : null,
-          project.accounts ? { label: '账号…', icon: 'user', run: () => CF.projects.accounts(project) } : null,
-          { label: '环境变量…', icon: 'key', run: () => CF.projects.env(project) },
-          { label: '挂载目录…', icon: 'folder', run: () => CF.projects.mounts(project) },
-          project.runtime === 'container' ? { label: '镜像…', icon: 'box', run: () => CF.projects.image(project) } : null,
-          { label: project.helper === 'command' ? '关闭机器操作' : '允许机器操作…', icon: 'terminal', run: () => CF.projects.helper(project) },
+          ...(managed ? [
+            project.accounts ? { label: '账号…', icon: 'user', run: () => CF.projects.accounts(project) } : null,
+            { label: '环境变量…', icon: 'key', run: () => CF.projects.env(project) },
+            { label: '挂载目录…', icon: 'folder', run: () => CF.projects.mounts(project) },
+            { label: '镜像…', icon: 'box', run: () => CF.projects.image(project) },
+            { label: project.helper === 'command' ? '关闭机器操作' : '允许机器操作…', icon: 'terminal', run: () => CF.projects.helper(project) },
+          ] : []),
           { label: project.active ? '停用项目' : '启用项目', run: () => CF.busy(null, async () => {
             await CF.api('POST', 'projects/' + project.id + '/' + (project.active ? 'disable' : 'enable'));
             await CF.app.refreshProjects();
           }) },
           '-',
           { label: '删除项目', icon: 'trash', danger: true, run: async () => {
-            if (!await CF.confirm('删除项目 ' + project.name + '？', '会删除它的容器并从配置里移除。项目目录和账号数据都会保留。', { danger: true, label: '删除' })) return;
+            if (!await CF.confirm('删除项目 ' + project.name + '？', (managed ? '会删除它的容器并从配置里移除。' : '会从配置里移除。') + '项目目录和账号数据都会保留。', { danger: true, label: '删除' })) return;
             const operation = await CF.busy(null, () => CF.api('DELETE', 'projects/' + project.id));
             if (operation) void track(project.id, '删除', operation);
           } },
@@ -482,15 +487,15 @@
         // One contextual action: talk when the container runs, otherwise start it.
         const primary = busy ? h('button.btn.small', { disabled: true }, h('span.spinner'), busy + '中')
           : running && project.active && project.chat ? h('button.btn.small', { on: { click: () => CF.app.go({ name: 'chat', projectId: project.id }) } }, CF.icon('chat', 13), '对话')
-            : running ? null
-              : h('button.btn.small.soft', { disabled: !project.active, on: { click: act('start', '启动') } }, CF.icon('play', 11), '启动');
+            : running || !managed ? null
+              : h('button.btn.small.soft', { disabled: !project.active, title: project.active ? '' : '项目已停用，在「更多」里启用', on: { click: act('start', '启动') } }, CF.icon('play', 11), '启动');
         return h('li.row',
           h('div.row-lead',
             h('span.row-avatar.' + project.type, project.name.slice(0, 1).toUpperCase(),
-              h('span.status' + (busy ? '.busy' : running ? '.running' : ''), { title: CF.stateText(project.state) })),
+              h('span.status' + (busy ? '.busy' : running ? '.running' : ''), { title: stateText })),
             h('div.row-main',
               h('div.row-title', h('span.name', project.name), CF.pins.has(project.id) ? h('span.pin-mark', { title: '已置顶' }, CF.icon('pin', 12)) : null, ...(project.accounts || [project]).map(item => CF.typeBadge(item.type, item.typeLabel)), project.active ? null : h('span.badge', '已停用')),
-              h('div.row-sub', h('span', busy ? busy + '中…' : CF.stateText(project.state)), h('span.sep'), h('span', { title: (project.accounts || []).map(item => item.name).join('、') }, project.accounts?.length > 1 ? project.accounts.length + ' 个账号' : project.account),
+              h('div.row-sub', h('span', busy ? busy + '中…' : stateText), h('span.sep'), h('span', { title: (project.accounts || []).map(item => item.name).join('、') }, project.accounts?.length > 1 ? project.accounts.length + ' 个账号' : project.account),
                 h('span.sep'), h('span.path', { title: project.path }, CF.shortPath(project.path))))),
           h('div.row-actions',
             running ? h('button.btn.small.icon', { title: '终端', 'aria-label': '终端', on: { click: () => CF.projects.terminal(project.id) } }, CF.icon('terminal', 14)) : null,
@@ -532,7 +537,7 @@
           h('button.btn.primary', { on: { click: () => CF.projects.create() } }, CF.icon('plus', 14), '新建项目')),
         CF.pythonNotice(CF.state.overview), banners,
         h('div.stats',
-          stat('box', 'green', '运行中', running, projects.length, '个项目容器'),
+          stat('box', 'green', '运行中', running, containers.length, '个项目容器'),
           stat('user', '', '账号', CF.state.accounts.length, undefined, CF.state.accounts.filter(CF.accounts.available).length + ' 个可用账号'),
           stat('chat', 'neutral', '进行中', active, undefined, '个对话'),
           stat('shield', 'amber', '等你确认', waiting, undefined, waiting ? '去对话里处理' : '没有待办')),
