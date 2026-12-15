@@ -302,10 +302,14 @@ test('打法: 领航 writes one only in a run on the user\'s words, lists them b
     await say(r, lead, '存成打法：修 bug 的时候先复现再改，改完给我看');
     assert.equal(r.home('playbooks/修-bug.md'), '# 修 bug\n\n' + steps + '\n');
     assert.match(lead.view().items.findLast(item => item.type === 'note').text, /存下了打法「修 bug」[\s\S]*不给我权限/);
+    // One the user has is not replaced by itself: the change is a 存成打法？ row that says what changes, kept when they tap it.
     await say(r, lead, '改打法：再加一步补回归用例');
+    assert.equal(r.home('playbooks/修-bug.md'), '# 修 bug\n\n' + steps + '\n', 'nothing is replaced before the user says so');
+    const change = lead.view().remembering.find(item => item.target === 'playbook');
+    assert.match(change.why, /改的是已有的「修 bug」[\s\S]*加上「4\. 补回归用例」/);
+    lead.settleRemember(change.id, { action: 'save' });
     assert.match(r.home('playbooks/修-bug.md'), /3\. 停点：改完先给我看\n4\. 补回归用例\n$/);
     assert.deepEqual(lead.knowledge().playbooks.map(item => item.title).sort(), ['修 bug', '界面改动']);
-    assert.match(lead.view().items.findLast(item => item.type === 'note').text, /改了打法「修 bug」/);
     // By name in what the model is given; whole when it asks, or when work is opened along it.
     const listed = await say(r, lead, '看打法');
     assert.match(listed.prompt, /## 打法\n[^\n]*\n(?:- [^\n]*\n)*- 修 bug\n/);

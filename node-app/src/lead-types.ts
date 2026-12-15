@@ -159,7 +159,8 @@ export type LeadItem = (Base & { readonly type: 'user' | 'lead' | 'note'; readon
    * every one), which decides the heading it goes under in 记忆; `from`: the card or the user's line it comes from.
    * A row an older version wrote has no `target`: a judgment (`kind`) goes to 记忆, a playbook draft (`playbook`) is kept as a playbook.
    */
-  | (Base & { readonly type: 'remember'; readonly target?: KnowledgeKind; readonly project: string; readonly text: string; readonly why: string; readonly from?: string; readonly kind?: string; readonly playbook?: unknown })
+  // `target` 'playbook': a change of the playbook `slug`, made on its version `base` (`text`: the whole new text, `why`: what changes).
+  | (Base & { readonly type: 'remember'; readonly target?: KnowledgeKind | 'playbook'; readonly project: string; readonly text: string; readonly why: string; readonly from?: string; readonly kind?: string; readonly playbook?: unknown; readonly slug?: string; readonly base?: string })
   /**
    * A call of an outside tool (lead-mcp.ts), as the record of it: which server and tool, with what (clipped), whether it answered,
    * and how much; `by`: 可查 (it called by itself) or the user's 批准 on a card.

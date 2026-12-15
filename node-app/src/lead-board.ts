@@ -8,7 +8,7 @@ import { PHASE_LABELS, STEP_LABELS, TASK_BUDGET, TASK_BUDGET_MAX, TASK_TEXT, fai
   type Assignment, type Phase, type Progress, type Review, type Step, type StepFacts } from './lead-progress.js';
 import type { CarriedNotes } from './lead-files.js';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { active, atomicJSON, text, type Turn } from './state.js';
 import type { LeadConversation, LeadHost } from './lead-types.js';
@@ -321,13 +321,15 @@ export class LeadBoard {
   }
   /**
    * Whether the branch of a task's conversation may be taken in without a card: the task says 做完直接合, it is being
-   * advanced, and its overall check passed for how it stands now. (The independent review, the size of the change and the
-   * fixed rules are lead.ts's and the job's to hold, as for any merge.) `accepted`: the branch was accepted already (by the
-   * user, or after both checks) and only its merge is left to finish: the switch alone decides.
+   * advanced, and its overall check passed for how it stands now, with nothing left unconfirmed (a part it could not confirm,
+   * say an interface nobody saw, is the user's to look at before a merge). (The independent review, the size of the change
+   * and the fixed rules are lead.ts's and the job's to hold, as for any merge.) `accepted`: the branch was accepted already
+   * (by the user, or after both checks) and only its merge is left to finish: the switch alone decides.
    */
   mergeable(conversation: string, accepted = false) {
     const t = this.linked(conversation);
-    return !!t && t.state === 'active' && !t.paused && t.autoMerge === true && (accepted || (t.overall?.verdict === 'ready' && t.overall.turn === this.version(t.id)));
+    return !!t && t.state === 'active' && !t.paused && t.autoMerge === true
+      && (accepted || (t.overall?.verdict === 'ready' && !t.overall.unconfirmed?.trim() && t.overall.turn === this.version(t.id)));
   }
   /** Whether such a branch waits for the overall check: 做完直接合 is on and the task, as it stands, is not checked yet. */
   mergeWaits(conversation: string) {
@@ -533,13 +535,17 @@ export class LeadBoard {
         name:c.name, project:c.projectId, account:c.account, state, question, ...output};
     });
   }
-  /** The files 领航 wrote for each task under its home's deliverables/, newest first; only the tasks that have any. */
+  /**
+   * The files 领航 wrote for each task under its home's deliverables/, newest first; only the tasks that have any. Links are
+   * not followed (the 工作间 can write one to anywhere on this machine): only real files and directories are listed.
+   */
   private written(): Map<string, Deliverable[]> {
     const found = new Map<string, Deliverable[]>();
     let ids: string[];
     try { ids = readdirSync(this.deliverables); } catch { return found; }
     for (const id of ids) {
       if (!plainId(id)) continue;
+      try { if (!lstatSync(join(this.deliverables, id)).isDirectory()) continue; } catch { continue; }
       const files: Deliverable[] = [];
       const walk = (relative: string, depth: number): void => {
         let names: string[];
@@ -548,7 +554,7 @@ export class LeadBoard {
           if (name.startsWith('.') || files.length >= DELIVERABLES_SHOWN) continue;
           const path = relative ? relative + '/' + name : name;
           let stat;
-          try { stat = statSync(join(this.deliverables, id, path)); } catch { continue; }
+          try { stat = lstatSync(join(this.deliverables, id, path)); } catch { continue; }
           if (stat.isDirectory()) { if (depth < DELIVERABLES_DEPTH) walk(path, depth + 1); }
           else if (stat.isFile()) files.push({ name: path, path: 'deliverables/' + id + '/' + path, source: 'lead', by: '领航', at: stat.mtime.toISOString(), size: stat.size });
         }

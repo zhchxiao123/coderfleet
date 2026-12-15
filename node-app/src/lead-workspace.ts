@@ -172,7 +172,7 @@ const missing = (error: unknown): boolean => (error as { code?: unknown }).code 
 /** The 工作间 on this machine's Docker. */
 export class Workspace implements LeadWorkspace {
   private starting: Promise<WorkspaceState> | undefined;
-  private ready: { signature: string; at: number } | undefined;
+  private ready: { made: string; at: number } | undefined;
 
   public constructor(private readonly dockerPath: string, private readonly options: WorkspaceOptions) {}
 
@@ -186,10 +186,13 @@ export class Workspace implements LeadWorkspace {
     const image = this.options.image();
     const platform = this.options.platform();
     const user = process.getuid && process.getgid ? process.getuid() + ':' + process.getgid() : '';
-    const signature = createHash('sha1').update(JSON.stringify([MADE_AS, image, platform, user, this.options.home, mounts])).digest('hex').slice(0, 16);
+    const made = createHash('sha1').update(JSON.stringify([MADE_AS, image, platform, user, this.options.home, mounts])).digest('hex');
     const state = { projects: mounts.map(mount => mount.id), left };
-    if (this.ready?.signature === signature && Date.now() - this.ready.at < READY_TTL) return state;
+    if (this.ready?.made === made && Date.now() - this.ready.at < READY_TTL) return state;
     this.ready = undefined;
+    // The secret files it covers are part of what it is made as: one that appeared since (a new .env) is covered from the next use on.
+    const secrets = Object.fromEntries(mounts.map(mount => [mount.id, secretFiles(mount.path)]));
+    const signature = createHash('sha1').update(made + JSON.stringify(secrets)).digest('hex').slice(0, 16);
     // What is there now: running or not, and what it was made from.
     let found: { running: boolean; signature: string } | undefined;
     try {
@@ -215,7 +218,6 @@ export class Workspace implements LeadWorkspace {
       mkdirSync(this.options.scratch, { recursive: true });
       const empty = join(this.options.scratch, 'check-empty');
       if (!existsSync(empty)) closeSync(openSync(empty, 'w'));
-      const secrets = Object.fromEntries(mounts.map(mount => [mount.id, secretFiles(mount.path)]));
       try {
         await run(this.dockerPath, workspaceArgs({ image, platform, home: this.options.home, mounts, signature, user, timeZone: this.options.timeZone(), empty, secrets }), { timeout: 120_000, maxBuffer: 4_000_000 });
       } catch (error) {
@@ -223,7 +225,7 @@ export class Workspace implements LeadWorkspace {
         throw new WorkspaceDown('容器没起来（' + said(error) + '）');
       }
     }
-    this.ready = { signature, at: Date.now() };
+    this.ready = { made, at: Date.now() };
     return state;
   }
 
