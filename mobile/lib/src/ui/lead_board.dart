@@ -942,7 +942,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
               border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, disabledBorder: InputBorder.none,
               contentPadding: const EdgeInsets.symmetric(vertical: 12)),
           )),
-          IconButton(tooltip: '发给这件任务', icon: const Icon(Icons.send, size: 19),
+          IconButton(tooltip: '发给这件任务', icon: const Icon(Icons.arrow_upward_rounded, size: 20),
             style: IconButton.styleFrom(backgroundColor: p.ink, foregroundColor: p.inkText, disabledBackgroundColor: p.fill),
             onPressed: busy ? null : () => _run(() async {
               final words = reply.text.trim();
