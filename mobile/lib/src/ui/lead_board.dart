@@ -184,6 +184,36 @@ class StepBar extends StatelessWidget {
   }
 }
 
+/// 柔卡's tabs: a grey capsule with the picked one a raised pill in it ([SoftTab] each, laid out by the caller).
+class SoftTrack extends StatelessWidget {
+  const SoftTrack({super.key, required this.children});
+  final List<Widget> children;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(3),
+    decoration: BoxDecoration(color: context.palette.fill, borderRadius: BorderRadius.circular(999)),
+    child: Row(children: children),
+  );
+}
+
+/// One tab of a [SoftTrack]: 44 high, the picked one raised; [inkKey] is the key its tap target carries.
+class SoftTab extends StatelessWidget {
+  const SoftTab({super.key, required this.selected, required this.onTap, required this.child, this.inkKey});
+  final bool selected;
+  final VoidCallback? onTap;
+  final Widget child;
+  final Key? inkKey;
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: ShapeDecoration(shape: const StadiumBorder(), color: selected ? context.soft.raised : null,
+        shadows: selected ? [BoxShadow(color: context.soft.shadow, blurRadius: 3, offset: const Offset(0, 1))] : null),
+    child: Material(type: MaterialType.transparency, child: InkWell(
+      key: inkKey, customBorder: const StadiumBorder(), onTap: onTap,
+      child: SizedBox(height: 44, child: Center(child: child)),
+    )),
+  );
+}
+
 class LeadBoardPanel extends StatefulWidget {
   const LeadBoardPanel({
     super.key,

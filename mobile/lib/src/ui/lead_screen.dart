@@ -830,24 +830,14 @@ class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
         const SizedBox(height: 4),
         Text('越高想得越细，也越慢、越费。', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)),
         const SizedBox(height: 8),
-        Container(
-          padding: const EdgeInsets.all(3), decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(999)),
-          child: Row(children: [
-            for (final (id: level, :label) in view.thinkingLevels)
-              Expanded(child: Material(
-                color: level == view.thinking ? sheet.soft.raised : Colors.transparent, shape: const StadiumBorder(),
-                elevation: level == view.thinking ? 1 : 0, shadowColor: Colors.black26,
-                child: InkWell(
-                  key: ValueKey('thinking:$level'), customBorder: const StadiumBorder(),
-                  onTap: level == view.thinking ? null : () => act(() => widget.client.leadThinking(level)),
-                  child: Container(
-                    alignment: Alignment.center, height: 44,
-                    child: Text(label, style: TextStyle(color: level == view.thinking ? palette.text : palette.text2, fontSize: 14, fontWeight: level == view.thinking ? FontWeight.w600 : FontWeight.w400)),
-                  ),
-                ),
-              )),
-          ]),
-        ),
+        SoftTrack(children: [
+          for (final (id: level, :label) in view.thinkingLevels)
+            Expanded(child: SoftTab(
+              inkKey: ValueKey('thinking:$level'), selected: level == view.thinking,
+              onTap: level == view.thinking ? null : () => act(() => widget.client.leadThinking(level)),
+              child: Text(label, style: TextStyle(color: level == view.thinking ? palette.text : palette.text2, fontSize: 14, fontWeight: level == view.thinking ? FontWeight.w600 : FontWeight.w400)),
+            )),
+        ]),
       ],
       ..._settings(sheet, view),
       const SizedBox(height: 12),
@@ -2901,20 +2891,16 @@ class _RulesTabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return Container(
-      padding: const EdgeInsets.all(3), decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(999)),
-      child: Row(children: [
-        for (final (key, label, count) in tabs)
-          Expanded(child: Semantics(key: ValueKey('rulesTab:$key'), selected: key == selected, button: true, child: Material(
-            color: key == selected ? context.soft.raised : Colors.transparent, shape: const StadiumBorder(),
-            elevation: key == selected ? 1 : 0, shadowColor: Colors.black26,
-            child: InkWell(customBorder: const StadiumBorder(), onTap: () => onSelected(key),
-              child: SizedBox(height: 44, child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: Text.rich(TextSpan(children: [
-                TextSpan(text: label, style: TextStyle(fontSize: 13.5, color: key == selected ? palette.text : palette.text2, fontWeight: key == selected ? FontWeight.w600 : FontWeight.w400)),
-                if (count > 0) TextSpan(text: ' $count', style: TextStyle(fontSize: 11.5, color: palette.text3)),
-              ])))))))))),
-      ]),
-    );
+    return SoftTrack(children: [
+      for (final (key, label, count) in tabs)
+        Expanded(child: Semantics(key: ValueKey('rulesTab:$key'), selected: key == selected, button: true, child: SoftTab(
+          selected: key == selected, onTap: () => onSelected(key),
+          child: FittedBox(fit: BoxFit.scaleDown, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: Text.rich(TextSpan(children: [
+            TextSpan(text: label, style: TextStyle(fontSize: 13.5, color: key == selected ? palette.text : palette.text2, fontWeight: key == selected ? FontWeight.w600 : FontWeight.w400)),
+            if (count > 0) TextSpan(text: ' $count', style: TextStyle(fontSize: 11.5, color: palette.text3)),
+          ])))),
+        ))),
+    ]);
   }
 }
 

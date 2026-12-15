@@ -81,6 +81,8 @@ ThemeData softTheme(ThemeData app) {
   final palette = dark ? Palette.softDark : Palette.softLight, look = dark ? SoftLook.dark : SoftLook.light;
   final pill = WidgetStatePropertyAll<OutlinedBorder>(const StadiumBorder());
   bool on(Set<WidgetState> states) => states.contains(WidgetState.selected);
+  // (Built on the App's own label style, so the fonts the App was given stay.)
+  final label = app.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600);
   final field = OutlineInputBorder(borderRadius: BorderRadius.circular(SoftLook.blockRadius), borderSide: BorderSide.none);
   return app.copyWith(
     scaffoldBackgroundColor: palette.canvas,
@@ -92,10 +94,10 @@ ThemeData softTheme(ThemeData app) {
         titleTextStyle: app.appBarTheme.titleTextStyle?.copyWith(color: palette.text, fontWeight: FontWeight.w700, letterSpacing: -0.2)),
     dividerTheme: DividerThemeData(color: palette.line, thickness: 0.5, space: 0.5),
     filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(backgroundColor: palette.ink, foregroundColor: palette.inkText,
-        minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 18), textStyle: const TextStyle(fontWeight: FontWeight.w600)).copyWith(shape: pill)),
+        minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 18), textStyle: label).copyWith(shape: pill)),
     // A second answer is a grey pill, not an outline.
     outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(foregroundColor: palette.text, backgroundColor: palette.fill, side: BorderSide.none,
-        minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 18), textStyle: const TextStyle(fontWeight: FontWeight.w600)).copyWith(shape: pill)),
+        minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 18), textStyle: label).copyWith(shape: pill)),
     textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: palette.text, minimumSize: const Size(0, 44)).copyWith(shape: pill)),
     iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(foregroundColor: palette.text2, minimumSize: const Size(44, 44))),
     inputDecorationTheme: InputDecorationTheme(filled: true, fillColor: look.block, isDense: true, hintStyle: TextStyle(color: palette.text3),
