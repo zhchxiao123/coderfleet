@@ -23,20 +23,28 @@ async function launched(t) {
   };
   return {r,lead,c,channel,id,finish,task:()=>lead.view().board.tasks[0]};
 }
-const result = (verdict, next='') => [['assess_task',{verdict,summary:'核对登录',evidence:'登录用例 2/2',next}]];
+/** A task's session acts once on what it is told, then ends when it is shown what came of it. */
+const once = calls => ({results}) => results ? '' : calls;
+/** The whole task's check (verifyTask): it ends on its one assess_task. */
+const overall = verdict => [['assess_task',{verdict,summary:'核对登录',evidence:'登录用例 2/2'}]];
+const result = (conversation, verdict, next='') => once([['assess_task',{conversation,verdict,summary:'核对登录',evidence:'登录用例 2/2',next}]]);
+/** The conversation a task's session is told of (the first named in what it is told). */
+const told = event => /（ID (c\d+)）/.exec(event)?.[1] ?? '';
+/** assess_task on whichever conversation the session is told of. */
+const assessing = (verdict, next='') => ({event,results}) => results ? '' : [['assess_task',{conversation:told(event),verdict,summary:'核对登录',evidence:'登录用例 2/2',next}]];
 
 test('assignment, evidence and a gap drive a bounded continuation then human review',async t=>{
   const {r,lead,id,c,finish,task}=await launched(t);
   assert.match(r.w.turns[c.id][0].prompt,/阅读实现[\s\S]*跑回归[\s\S]*登录用例通过/);
   finish('还差回归');
-  r.w.script=()=>result('gap','继续跑回归');
+  r.w.script=result(c.id,'gap','继续跑回归');
   await r.settle(lead);
   assert.equal(r.w.counts.send,1);
   // Checking and going on from the gap it found are one run: one round of the task's budget.
   assert.deepEqual([task().rounds,task().budget],[1,12]);
   assert.equal(task().workers[0].assessment,undefined);
   finish('登录用例 2/2');
-  r.w.script=()=>result('ready');
+  r.w.script=result(c.id,'ready');
   await r.settle(lead);
   assert.equal(task().rounds,2);
   assert.equal(task().ready,true);
@@ -50,21 +58,28 @@ test('assignment, evidence and a gap drive a bounded continuation then human rev
   assert.equal(review({id:'t'},{verdict:'ready',summary:'通过',evidence:'2/2 用例通过',next:'未发现遗漏'},[]).verdict,'ready');
 });
 
-test('paused work, outward steps and a disabled grant cannot trigger automatic fixes', async t=>{
+test('paused work, outward steps and a conversation taken back cannot trigger automatic fixes', async t=>{
   const {r,lead,c,finish,id,task}=await launched(t);
   lead.boardAction({action:'pause',id,paused:true});
   finish('没有跑测试');
-  r.w.script=()=>[['reply',{text:'继续',reason:'没完成'}]];
+  r.w.script=once([['reply',{conversation:c.id,text:'继续',reason:'没完成'}]]);
   await r.settle(lead);
   assert.equal(r.w.counts.send,0);
   lead.boardAction({action:'pause',id,paused:false});
   r.w.turn(c,{answer:'完成了'});
-  r.w.script=()=>result('gap','推送到远端');
+  r.w.script=result(c.id,'gap','推送到远端');
   await r.settle(lead);
   assert.equal(r.w.counts.send,0);
   assert.equal(task().ready,false);
+  // Said outright, words that cannot be taken back are refused too.
+  r.w.turn(c,{answer:'还差一步'});
+  r.w.script=once([['reply',{conversation:c.id,text:'合并到 main 吧',reason:'做完了'}]]);
+  await r.settle(lead);
+  assert.equal(r.w.counts.send,0);
+  assert.match(r.llm.requests.at(-1).results.join(),/回不了头/);
   lead.setFollow(c.id,false);
   r.w.turn(c,{answer:'有个问题'});
+  r.w.script=once([['reply',{conversation:c.id,text:'继续',reason:'没完成'}]]);
   await r.settle(lead);
   assert.equal(r.w.counts.send,0);
 });
@@ -72,7 +87,7 @@ test('paused work, outward steps and a disabled grant cannot trigger automatic f
 test('a task\'s conversations share its budget, also after a restart: out of rounds, what stops next waits and one card asks whether to go on',async t=>{
   const {r,lead,id,finish,task}=await launched(t);
   lead.boardAction({action:'budget',id,budget:3});
-  r.w.script=()=>result('gap','补充回归用例');
+  r.w.script=assessing('gap','补充回归用例');
   finish('还差回归');
   await r.settle(lead);
   for (const name of ['注册','找回密码']) {
@@ -103,6 +118,8 @@ test('a transient failure before any output retries once across restarts',async 
   for(const extra of [{tools:[{}]},{images:['a']},{permission:{}},{answer:'部分结果'},{interrupted:true},{error:'401'},{error:'context limit 503'}]){
     assert.equal(transient({...first,...extra}),false);
   }
+  // The session is told it looks transient, and has the conversation try again; each time it is told so.
+  r.w.script=({event,results})=>results || !/像是临时的连接问题/.test(event) ? '' : [['reply',{conversation:told(event),text:'连接断了，接着做',reason:'临时连接失败，重试'}]];
   await r.settle(lead);
   assert.equal(r.w.counts.send,1);
   assert.equal(task().rounds,1);
@@ -170,7 +187,7 @@ test('a read-only joint review covers all active workers, refuses stale evidence
   const id=lead.boardAction({action:'convert',conversation:a.id});
   lead.boardAction({action:'link',id,conversation:b.id});
   const read=()=>lead.view().board.tasks[0];
-  r.w.script=()=>result('ready');
+  r.w.script=()=>overall('ready');
   lead.boardAction({action:'verify',id});
   await r.settle(lead);
   assert.match(r.llm.requests[0].prompt,/前端已对接[\s\S]*后端已测试/);
@@ -179,7 +196,7 @@ test('a read-only joint review covers all active workers, refuses stale evidence
   assert.equal(read().ready,true);
   r.w.turn(b,{answer:'接口变动'});
   assert.equal(read().assessment,undefined);
-  r.w.script=()=>{r.w.turn(b,{status:'running'});return result('ready');};
+  r.w.script=()=>{r.w.turn(b,{status:'running'});return overall('ready');};
   lead.boardAction({action:'verify',id});
   await r.settle(lead);
   assert.equal(read().ready,false);
@@ -188,7 +205,7 @@ test('a read-only joint review covers all active workers, refuses stale evidence
   assert.equal(r.w.counts.send+r.w.counts.start+r.w.counts.accept,0);
 });
 
-test('two independent projects share one goal but can only continue their own part; a revoked grant holds the task',async t=>{
+test('two independent projects share one goal but can only continue their own part; a conversation taken back is only read',async t=>{
   const r=await rig();t.after(r.close);
   const [app]=r.host.projects();
   r.host.projects=()=>[app,{...app,id:'web'}];
@@ -206,8 +223,9 @@ test('two independent projects share one goal but can only continue their own pa
   await r.settle(lead);
   const [task]=lead.view().board.tasks;
   assert.deepEqual(task.workers.map(w=>w.project),['app','web']);
-  lead.setGrant({action:'revoke',project:'web',type:'continue'});
-  r.w.script=()=>result('gap','补充回归用例');
+  // The user keeps the web one to themselves: 领航 may still read it, never speak in it.
+  lead.setFollow(task.workers[1].id,false);
+  r.w.script=({results})=>results?'':task.workers.map(worker=>['assess_task',{conversation:worker.id,verdict:'gap',summary:'核对登录',evidence:'登录用例 0/2',next:'补充回归用例'}]);
   for(const c of r.w.conversations){
     const turn=r.w.turns[c.id][0];
     turn.finishedAt=c.last.finishedAt=later();
@@ -215,7 +233,9 @@ test('two independent projects share one goal but can only continue their own pa
   }
   await r.settle(lead);
   assert.equal(r.w.counts.send,1);
+  assert.equal(r.w.turns[task.workers[0].id].length,2);
   assert.equal(r.w.turns[task.workers[1].id].length,1);
+  assert.match(r.llm.requests.at(-1).results.join(),/不是交给你跟的/);
   assert.equal(lead.view().board.tasks[0].ready,false);
 });
 
@@ -232,12 +252,13 @@ test('independent assignments get one scoped joint review after both checks, and
   const notices = () => lead.taskNotices(new Map(w.conversations.map(c=>[c.id,c.last])));
   assert.equal(read().workers.length,2);
   let joint = 0;
-  w.script = ({prompt}) => {
+  const each = assessing('ready');
+  w.script = ({prompt, event, results}) => {
     if (prompt.includes('核对整个任务。')) {
       joint++;
       return [['assess_task',{verdict:'ready',summary:'组合检查通过',evidence:'登录授权相互兼容'}]];
     }
-    return result('ready');
+    return each({event, results});
   };
   for (const c of w.conversations) {
     assert.equal(joint,0);
@@ -271,9 +292,9 @@ test('automatic assessment sees its own task and what was kept for its channel, 
   await r.settle(lead);
   r.w.conv('另一个频道的支付排查');
   finish('登录用例已通过');
-  r.w.script=()=>result('ready');
+  r.w.script=assessing('ready');
   await r.settle(lead);
-  const prompt=r.llm.requests.at(-1).prompt;
+  const prompt=r.llm.requests.findLast(entry=>!entry.results).prompt;
   assert.match(prompt,/登录验收使用测试环境/);
   assert.match(prompt,/检查登录逻辑/);
   assert.doesNotMatch(prompt,/另一个频道的支付排查/);
@@ -286,7 +307,7 @@ test('only explicit delegation admits events, and pause also suspends approvals 
   const c=r.w.conv('直接讨论'), other=r.w.conv('普通对话');
   r.w.turn(other,{answer:'可以继续吗？'});
   const turn=r.w.turn(c,{status:'running', permission:{id:'p1', title:'Bash',details:'ls',allow:true}});
-  r.w.script=()=>[['approve',{rule:'r1',reason:'只读'}]];
+  r.w.script=once([['approve',{conversation:c.id,reason:'只读'}]]);
   await r.settle(lead);
   const id=lead.boardAction({action:'convert',conversation:c.id});
   await r.settle(lead);
@@ -305,7 +326,7 @@ test('only explicit delegation admits events, and pause also suspends approvals 
   r.w.turn(c,{answer:'还要做吗？'});
   await r.settle(lead);
   assert.equal(lead.following(c.id),false);
-  assert.equal(r.llm.requests.length,1);
+  assert.equal(r.llm.requests.filter(entry=>!entry.results).length,1);
 });
 
 test('UI acceptance requires opening fresh delivered images, and separate results for both platforms', async t=>{
@@ -353,9 +374,10 @@ test('review policy and explicit merge authority are separate decisions',async t
   lead.boardAction({action:'convert',conversation:c.id,delegate:true});
   r.w.turn(c,{answer:'完成'});
   r.w.jobs[c.id]={job:{id:'j',conversationId:c.id,state:'review',title:c.name,review:{verdict:'pass'}}};
-  r.w.script=()=>[['accept_job',{reason:'复审通过'}]];
+  r.w.script=once([['accept_job',{conversation:c.id,reason:'复审通过'}]]);
   await r.settle(lead);
   assert.equal(r.w.counts.accept,0);
+  assert.match(r.llm.requests.at(-1).results.join(),/合并由用户定/);
   assert.ok(lead.view().items.some(i=>i.kind==='job' && i.why.includes('合并需要你确认')));
 });
 
@@ -368,14 +390,14 @@ test('pausing during an approval check invalidates the in-flight decision and le
   // Paused while the model, having looked, is about to answer.
   r.w.script=({results})=>{
     if (!results) return [['read_conversation',{conversation:c.id}]];
-    lead.boardAction({action:'pause',id,paused:true});
-    return [['approve',{rule:'r1',reason:'只读'}]];
+    if (results.length && /对话内容/.test(results[0])) { lead.boardAction({action:'pause',id,paused:true}); return [['approve',{conversation:c.id,reason:'只读'}]]; }
+    return '';
   };
   await r.settle(lead);
   assert.equal(lead.view().board.tasks[0].paused,true);
   assert.equal(turn.permission.id,'p');
   assert.equal(r.w.counts.answer,0);
-  r.w.script=()=>[['approve',{rule:'r1',reason:'只读'}]];
+  r.w.script=once([['approve',{conversation:c.id,reason:'只读'}]]);
   lead.boardAction({action:'pause',id,paused:false});
   await r.settle(lead);
   assert.equal(r.w.counts.answer,1);
