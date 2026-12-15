@@ -162,8 +162,10 @@ test('a 定时 run 领航 follows: its finished first turn is 领航\'s at once,
 test('a 定时 that does not let 领航 merge: a run\'s branch that passed its review waits for the user; one that does: 领航 takes it in', { timeout: 180_000 }, async () => {
   const llm = await systemModel((prompt, results) => {
     const about = prompt.split('## 现在要你处理的事\n')[1] ?? '';
-    if (/等用户收下/.test(about)) return results ? [['accept_job', { reason: '复审通过' }]] : [['job_status', { conversation: /（ID ([\w-]+)）/.exec(about)[1] }]];
-    return [['nothing', {}]];
+    const conversation = /对话「[^」]*」（ID ([\w-]+)）/.exec(about)?.[1];
+    // A branch done and reviewed: a look at it, then (where merging is the task's to do) accept_job, then the run ends.
+    if (/独立分支上做的活[\s\S]*做完了/.test(about)) return !results ? [['job_status', { conversation }]] : /"state":"review"/.test(results.join()) ? [['accept_job', { conversation, reason: '复审通过' }]] : '';
+    return results ? '' : [['nothing', {}]];
   });
   const env = await environment({
     accounts: 'NAME=codex-a TYPE=codex\nNAME=codex-b TYPE=codex\n',
