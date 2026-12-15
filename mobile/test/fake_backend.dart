@@ -34,9 +34,8 @@ class FakeBackend {
   final commands = <Map<String, dynamic>>[];
   /// 在独立分支上做: why the projects cannot ('' = they can), as `GET projects/<id>/job-support` says it.
   String jobUnsupported = '';
-  /// 在独立分支上做: each conversation's job (as `GET conversations/<id>/job` gives it) and what it changed.
+  /// 在独立分支上做: each conversation's branch (as `GET conversations/<id>/job` gives it).
   final jobs = <String, Map<String, dynamic>>{};
-  final jobChanges = <String, Map<String, dynamic>>{};
   final projects = <Map<String, dynamic>>[
     {'id': 'coderfleet', 'name': 'coderfleet', 'type': 'claude', 'typeLabel': 'Claude Code', 'state': 'running', 'chat': true, 'active': true},
     {'id': 'reminis-app', 'name': 'reminis-app', 'type': 'codex', 'typeLabel': 'Codex CLI', 'state': 'running', 'chat': true, 'active': true},
@@ -61,8 +60,6 @@ class FakeBackend {
   final leadFiles = <String, List<int>>{};
   /// Files of tasks' archives (统一交付: what a branch sent, kept after its worktree is gone), by their `archive` path: GET lead/archive.
   final archivedFiles = <String, List<int>>{};
-  /// Conversations whose job is merged by its task's one decision (`taskDecides` on GET conversations/{id}/job).
-  final taskDecides = <String>{};
 
   /// Set while the search index is still reading history: GET search says so (done, total).
   (int, int)? searchIndexing;
@@ -277,7 +274,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         if ((item['check'] as String?)?.isNotEmpty == true) '先检查：${item['check']}（在只读的临时容器里运行）',
         '要做的事：${(item['prompt'] as String?)?.isNotEmpty == true ? item['prompt'] : '（还没写）'}',
         '在哪做：项目 ${item['projectId']}，账号 ${(item['account'] as String?)?.isNotEmpty == true ? item['account'] : '${projects.firstWhere((entry) => entry['id'] == item['projectId'])['type']}-a'}',
-        item['job'] == true ? (item['merge'] == true ? '合并：领航可以自己收下并合并' : '合并：领航不自己合并，每次都等你定') : '合并：没有合并这一步',
+        item['job'] == true ? '合并：领航不合并；你在那个对话里说合并或丢掉，它照办' : '合并：没有合并这一步',
         '到点就开一个新对话，反复触发，直到关掉或删除',
       ];
 
@@ -312,15 +309,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         // Opus takes 思考强度 levels; Sonnet (here) takes none.
         return _json(id == 'coderfleet' ? [{'id': 'opus', 'label': 'Opus', 'efforts': [{'id': 'low', 'label': '低'}, {'id': 'high', 'label': '高'}]}, {'id': 'sonnet', 'label': 'Sonnet'}] : []);
       case ('GET', ['conversations', final id, 'job']):
-        return _json({'job': jobs[id], 'earlier': [], if (taskDecides.contains(id)) 'taskDecides': true});
-      case ('GET', ['conversations', final id, 'job', 'changes']):
-        return _json(jobChanges[id] ?? {'files': [], 'added': 0, 'removed': 0});
-      case ('POST', ['conversations', final id, 'job', final action]) when jobs[id] != null:
-        // Simplified: the merge is done at once (the backend asks the agent to merge and closes the job when it has).
-        jobs[id] = {...jobs[id]!, 'state': action == 'accept' ? 'accepted' : 'discarded', if (action == 'accept') 'mergedInto': 'main'};
-        conversations.firstWhere((item) => item['id'] == id)['job'] = jobs[id]!['state'];
-        _touch();
-        return _json({'job': jobs[id]});
+        return _json({'job': jobs[id], 'earlier': []});
       case ('GET', ['projects', _, 'job-support']):
         return _json({'supported': jobUnsupported.isEmpty, 'reason': jobUnsupported});
       case ('GET', ['projects', _, 'commands']):
@@ -430,8 +419,8 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
           final summary = conversations.firstWhere((item) => item['id'] == id);
           if (summary['name'] == '新对话') summary['name'] = prompt;
           if (body['job'] == true) {
-            summary['job'] = 'working';
-            jobs[id] = {'id': _id(), 'state': 'working', 'branch': 'cf/${_id()}'};
+            summary['job'] = 'open';
+            jobs[id] = {'id': _id(), 'state': 'open', 'branch': 'cf/${_id()}'};
           }
           return _json({'delivered': 'turn', 'turn': turn});
         }
@@ -465,8 +454,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
       case ('GET', ['turns', final turnId, 'tools', final toolId]):
         final turn = turns.values.expand((list) => list).firstWhere((item) => item['id'] == turnId);
         final tool = (turn['tools'] as List).cast<Map<String, dynamic>>().firstWhere((item) => item['id'] == Uri.decodeComponent(toolId));
-        return _json({'id': tool['id'], 'title': tool['title'], 'status': tool['status'], 'input': tool['input'] ?? {}, 'output': tool['output'] ?? '', 'images': tool['images'] ?? [],
-          if (tool['review'] != null) 'review': {'verdict': (tool['review'] as Map)['verdict'], 'report': tool['report'] ?? ''}});
+        return _json({'id': tool['id'], 'title': tool['title'], 'status': tool['status'], 'input': tool['input'] ?? {}, 'output': tool['output'] ?? '', 'images': tool['images'] ?? []});
       case ('GET', ['turns', _, 'files']):
         final path = request.url.queryParameters['path'] ?? '';
         final bytes = sentFiles[path] ?? utf8.encode('file');

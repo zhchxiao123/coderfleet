@@ -104,17 +104,6 @@
     return data;
   }
 
-  /** A sub-agent's review at its Agent call: the verdict line, and its whole reply in a sheet. */
-  function reviewResult(turn, tool) {
-    return CF.job.reviewLine(tool.review, () => CF.sheet({ title: '复审回复', subtitle: tool.detail || undefined, wide: true }, () => {
-      const holder = h('div.review-report', h('div.empty-note', '正在读取…'));
-      toolDetail(turn, tool).then(data => holder.replaceChildren(data.review?.report
-        ? answerContent(turn.projectId, data.review.report) : h('div.empty-note', '这次复审的回复没有记录下来。')))
-        .catch(error => holder.replaceChildren(h('div.empty-note', '读取失败：' + (error?.message || error))));
-      return holder;
-    }));
-  }
-
   function toolRow(turn, tool) {
     const state = TOOL_STATES[tool.status] || TOOL_STATES.running;
     const detail = CF.projectPath(tool.detail);
@@ -134,7 +123,6 @@
       h('span.chev', CF.icon('chevron', 11)));
     node.append(row);
     if (open) node.append(toolPanel(turn, tool));
-    if (tool.review) node.append(reviewResult(turn, tool));
     // An Agent call's own steps, indented under it: the latest few while it runs, folded once it is done.
     const children = turn.tools.filter(item => item.parent === tool.id);
     if (children.length) {
@@ -172,8 +160,6 @@
       h('span.chev', CF.icon('chevron', 11)));
     flow.append(summary);
     if (open) flow.append(h('div.flow-children', tools.map(tool => toolRow(turn, tool))));
-    // A review stays in sight while its call is folded into the summary.
-    else flow.append(...tools.filter(tool => tool.review).map(tool => reviewResult(turn, tool)));
     return flow;
   }
 
@@ -731,8 +717,8 @@
       let savedAuto = '';
       try { savedAuto = localStorage.getItem(autoKey) || ''; } catch { /* storage unavailable */ }
       // 在独立分支上做: a message can start a job, in a new conversation or one already going. From
-      // then on the work happens in its own branch and directory until its changes are accepted
-      // or discarded (see job.js); after that the conversation goes on, and can start another.
+      // then on the work happens in its own branch and directory until the branch is closed (merged
+      // or dropped, see job.js); after that the conversation goes on, and can start another.
       let jobWanted = false;
       const jobIsOpen = () => Boolean(current.job) && !CF.job.closed(current.job);
       const setJobWanted = on => {
@@ -742,16 +728,16 @@
         renderSwitches();
       };
       // While a job is open its messages go to it: neither switch is offered then.
-      let jobOffered = !['working', 'waiting', 'review'].includes(conversation?.job);
+      let jobOffered = conversation?.job !== 'open';
       let jobSupport = { supported: false, reason: '' };
       const autoOffered = () => jobOffered && !jobWanted;
       const toggleJob = () => {
         if (!jobWanted && !jobSupport.supported) { CF.toast('在独立分支上做用不了' + (jobSupport.reason ? '：' + jobSupport.reason : ''), { error: true }); return; }
         setJobWanted(!jobWanted);
-        if (jobWanted) CF.toast('在独立分支上做，做完另找一个 AI 复审，再由你（或领航）收下或丢弃');
+        if (jobWanted) CF.toast('在独立分支上做：做完停在分支上，你在对话里说合并或丢掉，它照办');
       };
       const jobToggle = h('button.auto-toggle.job-toggle', {
-        title: '在独立分支上做，做完另找一个 AI 复审，再由你（或领航）收下或丢弃（合并）。点一下关闭。',
+        title: '在独立分支上做：做完停在分支上，你在对话里说合并或丢掉，它照办。点一下关闭。',
         on: { click: toggleJob },
       }, CF.icon('check', 13), h('span', '在独立分支上做'), CF.icon('x', 11));
       const renderSwitches = () => {
@@ -803,7 +789,6 @@
         sendButton.setAttribute('aria-label', sendButton.title);
         hint.textContent = running?.stopping ? '正在停止…' : running && !content ? '正在回答 · Esc 停止，也可以继续输入'
           : running ? (canInject(running) ? '发送会插入这一轮回答' : '发送会排在这轮回答之后')
-          : current.job?.state === 'review' && !running ? '发消息就是让它再改 · Enter 发送'
           : '';
         modelSelect.disabled = Boolean(running);
         effortSelect.disabled = Boolean(running);
@@ -1013,7 +998,7 @@
       const jobLines = new Map();
       const renderJobLines = () => {
         if (!current.job || !current.turns.length) return;
-        for (const job of [...(current.jobCard?.earlier || []), current.job]) {
+        for (const job of [...(current.jobWatch?.earlier || []), current.job]) {
           let lines = jobLines.get(job.id);
           if (!lines) jobLines.set(job.id, lines = { start: null, end: null, after: undefined });
           if (!lines.start) {
@@ -1101,8 +1086,8 @@
             current.followUps = changes.followUps;
             current.etag = changes.etag;
           }
-          mountJob();
-          if (Date.now() - current.jobAt >= JOB_EVERY) { current.jobAt = Date.now(); await current.jobCard?.refresh(); }
+          watchJob();
+          if (Date.now() - current.jobAt >= JOB_EVERY) { current.jobAt = Date.now(); await current.jobWatch?.refresh(); }
           if (!latest()) return;
           applyModel();
           renderEffort();
@@ -1248,29 +1233,19 @@
       ].filter(Boolean)) } }, CF.icon('more', 16));
 
       const chatRow = h('div.chat-row');
-      // The job card over the top-right corner, and the button that brings it back once folded.
       const chatColumn = h('div.chat');
-      const jobButton = h('button.btn.ghost.small.job-button', { hidden: true, title: '这件事的进度', on: { click: () => current.jobCard?.toggle() } }, CF.icon('check', 14), '进度');
-      const mountJob = () => {
-        if (current.jobCard || !current.conversationId) return;
-        current.jobCard = CF.job.mount(chatColumn, current.conversationId, {
-          changed: job => {
-            const first = !current.job && job;
-            current.job = job;
-            jobButton.hidden = !job;
-            // While a job is open its messages go to it; once closed, the next can start here.
-            jobOffered = !jobIsOpen();
-            renderSwitches();
-            renderHeader();
-            renderJobLines();
-            if (!first) void CF.app.refreshConversations();
-          },
-          summary: (job, changes, open) => {
-            jobButton.classList.toggle('on', open);
-            jobButton.setAttribute('aria-expanded', String(open));
-            if (job) jobButton.replaceChildren(...CF.job.summary(job, changes).filter(Boolean));
-          },
-          say: async text => { textarea.value = text; updateComposer(); await send(); },
+      // The conversation's branch, if it works in one: the lines it puts in the transcript and whether another can start.
+      const watchJob = () => {
+        if (current.jobWatch || !current.conversationId) return;
+        current.jobWatch = CF.job.watch(current.conversationId, job => {
+          const first = !current.job && job;
+          current.job = job;
+          // While a job is open its messages go to it; once closed, the next can start here.
+          jobOffered = !jobIsOpen();
+          renderSwitches();
+          renderHeader();
+          renderJobLines();
+          if (!first) void CF.app.refreshConversations();
         });
       };
       const taskContext = h('button.lb-context.task-context',{hidden:true,on:{click:()=>{
@@ -1283,7 +1258,7 @@
       }}});
       // The project's files and shell, in the third column: they belong to the project, so they stay through its conversations.
       CF.dock.enter(projectId || '');
-      const topbar = h('div.topbar', title, meta, h('div.spacer'), taskButton, jobButton, more, projectId ? CF.dock.button(projectId) : null);
+      const topbar = h('div.topbar', title, meta, h('div.spacer'), taskButton, more, projectId ? CF.dock.button(projectId) : null);
       // The title row sits in the window bar, above the sidebar and the page.
       CF.app.setBar(topbar);
       container.replaceChildren(chatRow);

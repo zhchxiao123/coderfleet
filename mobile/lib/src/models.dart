@@ -74,10 +74,10 @@ class Conversation {
         turn: json['turn'] is String ? json['turn'] as String : null, says: _text(json['says']), schedule: _text(json['schedule']), job: _text(json['job']), taskTitle: _text(json['taskTitle']), taskId:_text(json['taskId']), dispatched:json['dispatched']==true);
   final String taskTitle, taskId;
   final bool dispatched;
-  /// 在独立分支上做: the state of this conversation's job ('' when it has none; `accepted` / `discarded` once closed).
+  /// 在独立分支上做: the state of this conversation's branch ('' when it has none; `open`, or `merged` / `dropped` once closed).
   final String job;
   /// A job is open: its messages go to it, so starting another is not offered (as on the desktop).
-  bool get jobOpen => job == 'working' || job == 'waiting' || job == 'review';
+  bool get jobOpen => job == 'open';
   /// 定时: the rule (as shown) of the schedule that opened it; '' when the user did.
   final String schedule;
   /// `preview`: the line the latest answer ended on ('' while it runs or when there is none).
@@ -168,27 +168,11 @@ enum ToolStatus { running, waiting, completed, failed, denied, interrupted, unkn
 
 ToolStatus _toolStatus(String value) => ToolStatus.values.firstWhere((item) => item.name == value, orElse: () => ToolStatus.running);
 
-/// What a sub-agent's review at an Agent call concluded: `passed` or changes wanted, and its reply as one short line.
-class ToolReview {
-  ToolReview({required this.passed, required this.summary});
-  /// Null unless the backend found a verdict line in the reply: nothing is shown that the reviewer did not write.
-  static ToolReview? fromJson(Object? value) {
-    if (value is! Map) return null;
-    final verdict = value['verdict'];
-    if (verdict != 'pass' && verdict != 'changes') return null;
-    return ToolReview(passed: verdict == 'pass', summary: value['summary'] is String ? value['summary'] as String : '');
-  }
-  final bool passed;
-  final String summary;
-}
-
 class Tool {
-  Tool({required this.id, required this.title, required this.status, required this.detail, required this.hasDetail, this.parent = '', this.outputUnreported = false, this.review});
+  Tool({required this.id, required this.title, required this.status, required this.detail, required this.hasDetail, this.parent = '', this.outputUnreported = false});
   factory Tool.fromJson(Map<String, dynamic> json) => Tool(
         id: _text(json['id']), title: _text(json['title']), status: _toolStatus(_text(json['status'])), detail: _text(json['detail']), hasDetail: json['hasDetail'] == true,
-        parent: _text(json['parent']), outputUnreported: json['outputUnreported'] == true, review: ToolReview.fromJson(json['review']));
-  /// A sub-agent's review: its verdict here, its whole reply in [ToolDetail.report].
-  final ToolReview? review;
+        parent: _text(json['parent']), outputUnreported: json['outputUnreported'] == true);
   /// `parent`: the Agent call this step ran inside (empty for the turn's own steps).
   final String id, title, detail, parent;
   final ToolStatus status;
@@ -198,15 +182,12 @@ class Tool {
 }
 
 class ToolDetail {
-  ToolDetail({required this.input, required this.output, this.images = const [], this.report = ''});
+  ToolDetail({required this.input, required this.output, this.images = const []});
   factory ToolDetail.fromJson(Map<String, dynamic> json) => ToolDetail(
         input: _map(json['input']), output: json['output'] is String ? json['output'] as String : (json['output'] == null ? '' : json['output'].toString()),
-        images: _maps(json['images']).map((item) => _text(item['data'])).where((data) => data.isNotEmpty).toList(),
-        report: _text(_map(json['review'])['report']));
+        images: _maps(json['images']).map((item) => _text(item['data'])).where((data) => data.isNotEmpty).toList());
   final Map<String, dynamic> input;
   final String output;
-  /// A sub-agent's review: the reply it wrote, without the CLI's frame; '' for any other call.
-  final String report;
   /// Images the tool returned (e.g. Read of a picture), base64.
   final List<String> images;
 }
@@ -686,14 +667,12 @@ class WorkerDelivery {
       : branch = _text(data['branch']), start = _text(data['start']), base = _text(data['base']), checkout = _text(data['checkout']),
         target = _text(data['target']), from = _text(data['from']), fromLabel = _text(data['fromLabel']),
         stage = _text(data['stage']), stageLabel = _text(data['stageLabel']), note = _text(data['note']),
-        review = data['review'] is Map ? (label: _text(_map(data['review'])['label']), verdict: _text(_map(data['review'])['verdict']), tests: _text(_map(data['review'])['tests']), version: _text(_map(data['review'])['version'])) : null,
         landing = data['landing'] is Map ? Landing.fromJson(_map(data['landing'])) : null,
         loose = _strings(data['loose']), pending = _strings(data['pending']),
         merged = data['merged'] is Map ? (target: _text(_map(data['merged'])['target']), head: _text(_map(data['merged'])['head']), commit: _text(_map(data['merged'])['commit'])) : null;
   final String branch, start, base, checkout, target, from, fromLabel, note;
-  /// working / reviewing / stopped / review-failed / incomplete / checking / decide / merging / not-merged / merged / delivered / closed.
+  /// working / stopped / incomplete / checking / decide / merging / not-merged / merged / delivered / closed.
   final String stage, stageLabel;
-  final ({String label, String verdict, String tests, String version})? review;
   final Landing? landing;
   /// Changed in the worktree but not landing (not committed: screenshots, scripts), and tracked files changed but not committed.
   final List<String> loose, pending;
@@ -718,7 +697,7 @@ class TaskWorker {
       : id = _text(data['id']), name = _text(data['name']), project = _text(data['project']),
         state = _text(data['state']), question = _text(data['question']), result = _text(data['result']),
         previous = data['previous'] == true, running = data['running'] == true || data['state'] == 'run',
-        branch = _text(_map(_map(data['part'])['environment'])['branch']), reviewSkipped = _text(data['reviewSkipped']),
+        branch = _text(_map(_map(data['part'])['environment'])['branch']),
         dispatched = data['part'] is Map, linkedOnly = data['delegated'] == false,
         canHandoff = data['canHandoff'] == true, failure = _text(data['failure']), account = _text(data['account']),
         steps = _strings(_map(data['part'])['steps']), check = _text(_map(data['part'])['check']),
@@ -735,7 +714,7 @@ class TaskWorker {
   String get label => previous ? '已交接' : failure.isNotEmpty ? '失败' : running ? '执行中'
       : state == 'review' ? '已交回' : state == 'missing' ? '对话不可用' : '待处理';
   final bool dispatched, previous, canHandoff, running, linkedOnly;
-  final String branch, reviewSkipped;
+  final String branch;
   final List<String> files;
 }
 
@@ -1104,56 +1083,12 @@ class ScheduleFailure {
   String get key => '$id@$at';
 }
 
-/// 在独立分支上做: a conversation's job, as `GET conversations/<id>/job` gives it (the App's job card reads the same).
+/// 在独立分支上做: a conversation's branch, as `GET conversations/<id>/job` gives it: open, or closed (merged / dropped).
 class Job {
-  Job({required this.id, required this.state, required this.branch, this.phase = '', this.accepting = false, this.reason = '', this.error = '',
-      this.mergeError = '', this.mergedInto = '', this.reviewSkipped = '', this.verdict = '', this.reasons = '',
-      this.target = '', this.start = '', this.base = '', this.checkout = '', this.taskDecides = false, this.merged});
-  factory Job.fromJson(Map<String, dynamic> json) {
-    final review = _map(json['review']);
-    return Job(id: _text(json['id']), state: _text(json['state']), branch: _text(json['branch']), phase: _text(json['phase']), accepting: json['accepting'] == true,
-        reason: _text(json['reason']), error: _text(json['error']), mergeError: _text(json['mergeError']), mergedInto: _text(json['mergedInto']),
-        reviewSkipped: _text(json['reviewSkipped']), verdict: _text(review['verdict']), reasons: _text(review['reasons']).isNotEmpty ? _text(review['reasons']) : _text(review['error']),
-        target: _text(json['target']), start: _text(json['baseBranch']), base: _text(json['base']), checkout: _text(json['checkout']), taskDecides: json['taskDecides'] == true,
-        merged: json['merge'] is Map ? (target: _text(_map(json['merge'])['target']), head: _text(_map(json['merge'])['head']), commit: _text(_map(json['merge'])['commit'])) : null);
-  }
-  /// 统一交付 (a branch 领航 dispatched): where it goes ([target], '' for any other job), the branch and commit it started from, and
-  /// what the project has checked out (untouched). [taskDecides]: its merge is the task's one decision, not this card's 收下.
-  final String target, start, base, checkout;
-  final bool taskDecides;
-  /// Merged into its target: the commit taken and where the target stands now.
-  final ({String target, String head, String commit})? merged;
-  /// working / waiting / review; accepted / discarded once closed.
+  Job({required this.id, required this.state, required this.branch});
+  factory Job.fromJson(Map<String, dynamic> json) => Job(id: _text(json['id']), state: _text(json['state']), branch: _text(json['branch']));
+  /// open; merged / dropped once closed.
   final String id, state, branch;
-  /// `reviewing` while the independent review runs.
-  final String phase;
-  /// 收下 was said: the agent is merging the branch.
-  final bool accepting;
-  /// Why it waits (`failed`, `stopped`, `merge`) and what went wrong.
-  final String reason, error, mergeError, mergedInto, reviewSkipped;
-  /// The last review: pass / changes / unclear / failed ('' before one), and what the reviewer wrote.
-  final String verdict, reasons;
-  bool get open => state == 'working' || state == 'waiting' || state == 'review';
-  /// In a few words, as the App's card says it.
-  String get label => phase == 'reviewing' ? '复审中' : state == 'working' && accepting ? '合并中'
-      : const {'working': '在做', 'waiting': '等你', 'review': '待验收', 'accepted': '已收下', 'discarded': '已丢弃'}[state] ?? state;
+  bool get open => state == 'open';
 }
 
-/// What a job changed in its branch (`GET conversations/<id>/job/changes`).
-class JobChanges {
-  JobChanges({required this.files, required this.added, required this.removed});
-  factory JobChanges.fromJson(Map<String, dynamic> json) => JobChanges(
-      files: [for (final item in json['files'] is List ? json['files'] as List : const []) ChangedFile.fromJson(_map(item))],
-      added: json['added'] is int ? json['added'] as int : 0, removed: json['removed'] is int ? json['removed'] as int : 0);
-  final List<ChangedFile> files;
-  final int added, removed;
-}
-
-class ChangedFile {
-  ChangedFile({required this.path, required this.status, required this.added, required this.removed});
-  factory ChangedFile.fromJson(Map<String, dynamic> json) => ChangedFile(path: _text(json['path']), status: _text(json['status']),
-      added: json['added'] is int ? json['added'] as int : 0, removed: json['removed'] is int ? json['removed'] as int : 0);
-  /// added / modified / deleted.
-  final String path, status;
-  final int added, removed;
-}

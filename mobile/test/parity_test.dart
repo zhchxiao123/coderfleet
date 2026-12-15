@@ -100,17 +100,18 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets("a sub-agent's review shows its verdict at its call in its own turn, opens its whole reply, and system turns are lines", (tester) async {
+  testWidgets("older review turns still read as lines; an Agent call is an ordinary tool, with no verdict of its own", (tester) async {
     tester.view.physicalSize = const Size(1000, 4800);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
     final backend = FakeBackend();
     final job = backend.conversation('coderfleet', '调研报告复审');
     const changes = '我逐条核对了。结论：要改。\n\n```标准\n- [ ] 第四节 —— 行号偏一行\n```\n\n**具体问题**\n\n1. 第四节第 3 条和代码不符。\n\n结论：要改';
+    // (An older backend sent a sub-agent's verdict with the call: `review`; nothing of it shows now.)
     Map<String, dynamic> agent(String id, String detail, [String? verdict, String summary = '', String report = '']) => {
           'id': id, 'title': 'Agent', 'status': 'completed', 'detail': detail, 'hasDetail': true,
           'input': {'prompt': '内部复审要求'}, 'output': '[Subagent hand-back] … agentId: a1',
-          if (verdict != null) 'review': {'verdict': verdict, 'summary': summary}, if (verdict != null) 'report': report,
+          if (verdict != null) 'review': {'verdict': verdict, 'summary': summary},
         };
     Map<String, dynamic> bash(String id) => {'id': id, 'title': 'Bash', 'status': 'completed', 'detail': 'ls', 'hasDetail': true};
     // The author's own turn: two commands, a look-around Agent and a review that wants changes (folded into one row of 4).
@@ -139,10 +140,8 @@ void main() {
     });
     await pumpApp(tester, backend);
     Future<void> check() async {
-      expect(find.text('复审结论'), findsNWidgets(3));
-      expect(find.text('要改'), findsOneWidget);
-      expect(find.text('通过'), findsNWidgets(2));
-      expect(find.text('我逐条核对了。结论：要改。 具体问题 1. 第四节第 3 条和代码不符。 结论：要改'), findsOneWidget);
+      // A branch carries no review of its own any more: nothing is read out of an Agent call as a verdict.
+      expect(find.text('复审结论'), findsNothing);
       // The service's turns are lines, not the user's words; their prompts are not shown.
       expect(find.textContaining('系统让它接着做', findRichText: true), findsOneWidget);
       expect(find.textContaining('交回给它', findRichText: true), findsOneWidget);
@@ -153,22 +152,8 @@ void main() {
     }
     await openChat(tester, '调研报告复审');
     await check();
-    // The review in the folded row of four opens its whole reply, as the reviewer wrote it.
     expect(find.text('使用了 4 个工具'), findsOneWidget);
-    await tester.tap(find.text('要改'));
-    await settle(tester, 4);
-    final sheet = find.byType(ReviewSheet);
-    Finder inSheet(String text) => find.descendant(of: sheet, matching: find.textContaining(text, findRichText: true));
-    expect(inSheet('复审回复'), findsOneWidget);
-    expect(inSheet('第一次复审'), findsOneWidget);
-    expect(inSheet('第四节第 3 条和代码不符'), findsWidgets);
-    expect(inSheet('行号偏一行'), findsWidgets);
-    expect(inSheet('都核过了'), findsNothing);
-    expect(find.textContaining('Subagent hand-back', findRichText: true), findsNothing);
-    expect(find.textContaining('agentId', findRichText: true), findsNothing);
-    await tester.tapAt(const Offset(10, 10));
-    await settle(tester, 4);
-    // Back out and in again: the same three, once each.
+    // Back out and in again: the same lines, once each.
     await tester.pageBack();
     await settle(tester);
     await openChat(tester, '调研报告复审');

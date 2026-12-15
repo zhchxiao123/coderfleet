@@ -24,7 +24,6 @@ const loose = ['scratch.sh', 'shots/project-page.png', 'verify.log'];
 Map<String, dynamic> delivery(String stage, String label, {bool merged = false, String note = ''}) => {
   'branch': 'cf/dedupe-48ac', 'start': 'main', 'base': 'eb9dfa1b85a1', 'checkout': 'research', 'target': 'main', 'from': 'user', 'fromLabel': '你指定的',
   'stage': stage, 'stageLabel': label, 'note': note,
-  'review': {'verdict': 'pass', 'label': '通过', 'tests': 'npm test 12 passed', 'version': sha.substring(0, 12), 'reasons': ''},
   'landing': {'count': 7, 'added': 7, 'removed': 0, 'files': files}, 'loose': loose, 'pending': <String>[],
   if (merged) 'merged': {'target': 'main', 'head': sha, 'commit': 'bc9db54d6975c15d13aa5abb0e8f76b1b8559ae4', 'at': '2026-12-15T07:10:48Z'},
 };
@@ -71,7 +70,8 @@ void main() {
     expect(find.text('main@eb9dfa1'), findsOneWidget);
     expect(find.textContaining('项目检出的是 research，不动它'), findsOneWidget);
     expect(find.textContaining('等领航核对', findRichText: true), findsOneWidget);
-    expect(find.textContaining('复审 通过 · 版本 cb52e15 · 测试：npm test 12 passed'), findsOneWidget);
+    // A branch carries no review of its own (the review is the task's).
+    expect(find.textContaining('复审 通过'), findsNothing);
     expect(find.textContaining('入库 7 个文件', findRichText: true), findsOneWidget);
     expect(find.textContaining('不入库 3 个', findRichText: true), findsOneWidget);
     // Before the merge nothing says it merged.
@@ -136,26 +136,6 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('a branch of 领航\'s task: its job card says where it goes and sends the merge to the task; no 收下 here', (tester) async {
-    final b = FakeBackend()..seedDemo();
-    final item = b.conversation('coderfleet', '分支里的活')..['job'] = 'review';
-    final id = item['id'] as String;
-    b.jobs[id] = {'id': 'job1', 'state': 'review', 'branch': 'cf/dedupe-48ac', 'target': 'main', 'baseBranch': 'main', 'base': 'eb9dfa1b85a17e6c', 'checkout': 'research',
-      'review': {'verdict': 'pass', 'reasons': '结论：通过'}};
-    b.jobChanges[id] = {'files': files, 'added': 7, 'removed': 0};
-    b.taskDecides.add(id);
-    await pumpApp(tester, b);
-    await tester.tap(find.text('分支里的活'));
-    await settle(tester, 4);
-    expect(find.byKey(const ValueKey('jobRoute')), findsOneWidget);
-    expect(find.text('交付到 main（从 main@eb9dfa1 起，项目检出的 research 不受影响）；合并在任务页的合并决定里确认'), findsOneWidget);
-    expect(find.widgetWithText(FilledButton, '收下'), findsNothing);
-    expect(find.textContaining('在任务页给出唯一的合并决定'), findsOneWidget);
-    // 丢弃 stays: it was never a merge.
-    expect(find.widgetWithText(TextButton, '丢弃'), findsOneWidget);
-    await teardown(tester);
-  });
-
   testWidgets('a 统一交付 card\'s line drops the job\'s 「title」 as the desktop does (JOB_SAID); other words stay whole', (tester) async {
     final b = FakeBackend()..seedLead();
     final c = b.conversation('web', '项目页去重');
@@ -209,8 +189,6 @@ void main() {
       c['job'] = (job['job'] as Map)['state'];
       b.turns[w['id'] as String] = [];
       b.jobs[w['id'] as String] = job['job'] as Map<String, dynamic>;
-      b.jobChanges[w['id'] as String] = read('$name.changes.json');
-      if (job['taskDecides'] == true) b.taskDecides.add(w['id'] as String);
       for (final f in t['deliverables'] as List) {
         final file = f as Map<String, dynamic>;
         final bytes = file['name'] == 'verify.log' ? log : png;
@@ -233,15 +211,9 @@ void main() {
         await screenshot(tester, '$shots/$shot.png');
       }
     }
-    // 等领航核对: reviewed, but the check left a part unconfirmed: no merge decision; the job card sends the merge to the task.
+    // 等领航核对: the check left a part unconfirmed: no merge decision yet.
     var b = await stage('03-checking');
     await taskPage(b, 'phone-03-task-checking');
-    await teardown(tester);
-    b = await stage('03-checking');
-    await pumpApp(tester, b);
-    await tester.tap(find.text(b.conversations.firstWhere((c) => c['projectId'] == 'web')['name'] as String).first);
-    await settle(tester, 4);
-    await screenshot(tester, '$shots/phone-03-job-card-task-decides.png');
     await teardown(tester);
     // The one merge decision (7 files land, 3 do not).
     b = await stage('04-decide');

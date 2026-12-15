@@ -283,9 +283,9 @@
     h('span.lb-tile-name',h('b.pn-mono',f.name),h('small',f.by+(f.source==='lead'?' 写的':' 发的')+(f.at?' · '+CF.shortTime(f.at):'')
       +(f.archive?' · 已归档'+(f.version?' · '+f.version.slice(0,7):''):''))),
     CF.icon('chevron',14));
-  // 统一交付: a branch 领航 dispatched — where it started and goes, where it stands, its review, what lands apart from what
+  // 统一交付: a branch 领航 dispatched — where it started and goes, where it stands, what lands apart from what
   // stays out of git, and the real merge. The one place its merge is decided is its card (处理决定), never here.
-  const STAGE_TONE = {merged:'done', delivered:'done', decide:'wait', 'not-merged':'fail', 'review-failed':'fail', incomplete:'fail'};
+  const STAGE_TONE = {merged:'done', delivered:'done', decide:'wait', 'not-merged':'fail', incomplete:'fail'};
   function delivery(w) {
     const d = w.delivery;
     if (!d) return null;
@@ -295,8 +295,6 @@
         h('small',d.fromLabel+(d.checkout && d.checkout!==d.target?'；项目检出的是 '+d.checkout+'，不动它':''))),
       // Merged: the real result says it (target, commit, where the target is now), not the stage again.
       d.merged ? null : h('div.pn-stage.'+(STAGE_TONE[d.stage]||'run'),h('b',d.stageLabel),d.note?h('small',d.note):null),
-      d.review ? h('div.pn-review',h('span','复审 '),h('b',d.review.label),d.review.version?h('small',' · 版本 '+d.review.version.slice(0,7)):null,
-        d.review.tests?h('small',' · 测试：'+d.review.tests):null) : null,
       d.merged ? h('div.pn-merged',CF.icon('check',12),'已合入 ',h('b',d.merged.target),'：提交 ',h('code',d.merged.head.slice(0,7)),'，',d.merged.target,' 现在在 ',h('code',d.merged.commit.slice(0,7))) : null,
       d.landing ? h('details.pn-landing',{dataset:{at:'landing-'+w.id}},
         h('summary',h('b',(d.stage==='merged'?'已入库 ':'入库 ')+d.landing.count+' 个文件'),h('span.add',' +'+d.landing.added),h('span.del',' −'+d.landing.removed),
@@ -320,12 +318,11 @@
         h('span.lb-kind.chats',CF.icon('chats',17)),
         h('span.lb-tile-name',h('b',w.name),h('small',[part?'领航派发':'',w.project,w.account].filter(Boolean).join(' · '))),
         h('small',workerText(w)),CF.icon('chevron',14)),
-      part?.steps?.length || part?.check || part?.environment || w.reviewSkipped || w.previous || tools.some(Boolean)
+      part?.steps?.length || part?.check || part?.environment || w.previous || tools.some(Boolean)
         ? h('details.lb-assignment',{dataset:{at:'part-'+w.id}},h('summary','分工与操作'),
           part?.environment ? h('small','独立分支 · '+part.environment.branch+(part.environment.target?' · 交付到 '+part.environment.target:'')) : null,
           part?.steps?.length ? h('ol.lb-steps',part.steps.map(step=>h('li',step))) : null,
           part?.check ? h('div.lb-check','验收要求 · '+part.check) : null,
-          t.state!=='done' && w.reviewSkipped ? h('small',w.reviewSkipped) : null,
           w.previous && w.result ? h('div.lb-text',w.result) : null,row(tools)) : null);
   }
   function taskTitle(t) {

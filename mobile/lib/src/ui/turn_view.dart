@@ -557,11 +557,7 @@ class _ToolGroupState extends State<ToolGroup> {
         for (final tool in tools) ToolRow(tool: tool, turn: widget.turn, client: widget.client),
       ]));
     }
-    // A review stays in sight while its call is folded into the summary.
-    return Padding(padding: const EdgeInsets.only(bottom: 8), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      _summary(palette),
-      for (final tool in tools.where((tool) => tool.review != null)) ReviewResult(tool: tool, turn: widget.turn, client: widget.client),
-    ]));
+    return Padding(padding: const EdgeInsets.only(bottom: 8), child: _summary(palette));
   }
 
   Widget _summary(Palette palette) {
@@ -680,9 +676,8 @@ class _ToolRowState extends State<ToolRow> {
       ])),
     );
     // An Agent call's own steps, indented under it: the latest few while it runs, folded once it is done.
-    final review = tool.review == null ? null : ReviewResult(tool: tool, turn: widget.turn, client: widget.client);
     final children = widget.turn.children(tool.id);
-    if (children.isEmpty) return review == null ? row : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [row, review]);
+    if (children.isEmpty) return row;
     final running = !tool.settled;
     final failed = children.where((item) => item.status == ToolStatus.failed).length;
     final shown = unfolded ? children : running ? children.sublist(children.length > 5 ? children.length - 5 : 0) : <Tool>[];
@@ -691,7 +686,6 @@ class _ToolRowState extends State<ToolRow> {
             : '${children.length} 个子步骤${failed > 0 ? ' · $failed 个失败' : ''}';
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       row,
-      ?review,
       Container(
         margin: const EdgeInsets.only(left: 7), padding: const EdgeInsets.only(left: 12),
         decoration: BoxDecoration(border: Border(left: BorderSide(color: palette.line, width: 1.5))),
@@ -740,72 +734,6 @@ class SystemLine extends StatelessWidget {
         ))),
         Expanded(child: Divider(color: palette.line)),
       ]),
-    );
-  }
-}
-
-/// What a sub-agent's review concluded, at its Agent call; tapping opens its whole reply.
-class ReviewResult extends StatelessWidget {
-  const ReviewResult({super.key, required this.tool, required this.turn, required this.client});
-  final Tool tool;
-  final Turn turn;
-  final BackendClient client;
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.palette;
-    final review = tool.review!;
-    final colour = review.passed ? palette.green : palette.amber;
-    return Padding(
-      padding: const EdgeInsets.only(top: 2, bottom: 6),
-      child: Material(
-        color: palette.fill, borderRadius: BorderRadius.circular(10),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(10),
-          onTap: () => showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (_) => ReviewSheet(tool: tool, turn: turn, client: client)),
-          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Text('复审结论', style: TextStyle(color: palette.text, fontWeight: FontWeight.w600, fontSize: 13.5)),
-              const SizedBox(width: 8),
-              _Pill(text: review.passed ? '通过' : '要改', color: colour),
-              const Spacer(),
-              Text('完整回复', style: TextStyle(color: palette.text3, fontSize: 12.5)),
-              Icon(Icons.chevron_right, size: 16, color: palette.text3),
-            ]),
-            if (review.summary.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4),
-                child: Text(review.summary, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text3, fontSize: 13, height: 1.4))),
-          ])),
-        ),
-      ),
-    );
-  }
-}
-
-/// A sub-agent review's whole reply, fetched when opened.
-class ReviewSheet extends StatelessWidget {
-  const ReviewSheet({super.key, required this.tool, required this.turn, required this.client});
-  final Tool tool;
-  final Turn turn;
-  final BackendClient client;
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.palette;
-    return DraggableScrollableSheet(
-      expand: false, initialChildSize: 0.75, maxChildSize: 0.92,
-      builder: (context, scroll) => FutureBuilder<ToolDetail>(
-        future: client.toolDetail(turn.id, tool.id),
-        builder: (context, snapshot) {
-          final detail = snapshot.data;
-          return ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(20, 0, 20, 32), children: [
-            Text('复审回复', style: Theme.of(context).textTheme.titleMedium),
-            if (tool.detail.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(tool.detail, style: TextStyle(color: palette.text3, fontSize: 13))),
-            const SizedBox(height: 14),
-            if (snapshot.hasError) Text('读取失败：${snapshot.error}', style: TextStyle(color: palette.red)),
-            if (detail == null && !snapshot.hasError) const Center(child: CircularProgressIndicator.adaptive()),
-            if (detail != null && detail.report.isEmpty) Text('这次复审的回复没有记录下来。', style: TextStyle(color: palette.text3)),
-            if (detail != null && detail.report.isNotEmpty) Answer(text: detail.report),
-          ]);
-        },
-      ),
     );
   }
 }
