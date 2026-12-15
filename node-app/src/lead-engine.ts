@@ -12,6 +12,7 @@
 import { chmodSync, mkdirSync, readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { message, record, text } from './state.js';
+import { masked } from './fixed-rules.js';
 import { WORKSPACE_HOME, WORKSPACE_WRITABLE, workspaceBackends, type GrepInput, type LeadWorkspace } from './lead-workspace.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
 
@@ -261,9 +262,9 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
   const work = (tool: PiTool, id: string, input: Record<string, unknown>) => async (): Promise<WorkOutput> => {
     try {
       const done = await tool.execute(id, input, options.signal);
-      return { output: done.content.filter(block => block.type === 'text').map(block => text(block.text)).join('\n'), failed: done.isError === true,
+      return { output: masked(done.content.filter(block => block.type === 'text').map(block => text(block.text)).join('\n')), failed: done.isError === true,
         images: done.content.flatMap(block => block.type === 'image' && block.data && block.mimeType ? [{ data: block.data, mimeType: block.mimeType }] : []) };
-    } catch (error) { return { output: message(error), failed: true }; }
+    } catch (error) { return { output: masked(message(error)), failed: true }; }
   };
   const given: readonly (ToolSpec & { native?: PiTool })[] = [...options.tools, ...(options.workspace
     ? workspaceTools(sdk, options.workspace.box, options.workspace.cwd, options.signal).map(native => ({ name: native.name, description: native.description, parameters: native.parameters, native })) : [])];
@@ -275,7 +276,8 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
       const result = await options.call({ name: tool.name, input: record(input) }, tool.native && work(tool.native, id, record(input)));
       if (result.end) { ended = true; void session?.abort(); }
       const images = (result.images ?? []).map(image => ({ type: 'image' as const, data: image.data, mimeType: image.mimeType }));
-      return { content: [{ type: 'text', text: result.output }, ...images], details: undefined, terminate: result.end === true };
+      // What looks like a secret never reaches the model or the kept session, whatever tool brought it (`masked`).
+      return { content: [{ type: 'text', text: masked(result.output) }, ...images], details: undefined, terminate: result.end === true };
     },
   }));
   const nothing = { diagnostics: [] };

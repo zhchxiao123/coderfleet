@@ -1,7 +1,7 @@
 // How 领航 starts work and when it may take work in by itself: which account and model new work goes to (派活选模型), in its
 // own branch or read-only, and the gates a merge and an approval pass in code (fixed rules, review, size).
 import { HELPER_CARD } from './helper-host.js';
-import { fixedRule, serious } from './fixed-rules.js';
+import { commandOf, fixedRule, leaving, pathsOf, serious } from './fixed-rules.js';
 import { record, type Permission } from './state.js';
 import type { Changes, Job } from './jobs.js';
 import { DIFFICULTIES, type DispatchRules } from './conf.js';
@@ -25,6 +25,64 @@ export function mustAsk(permission: Pick<Permission, 'id' | 'title' | 'details'>
   // No structure to tell a command from file content by: the whole text is read as a command.
   if (!input || !Object.keys(input).length) return serious(permission.details || permission.title);
   return fixedRule(input);
+}
+
+/**
+ * Words 领航 never sends to a conversation as the user's by itself: what they set off cannot be taken back with another message.
+ * Read widely on purpose (a reply that only mentions one of them goes to the user as a card too).
+ */
+const OUTWARD = new RegExp([
+  '合并', '合进', '合入', '合到', '合回', '合吧', '推送', '推到', '推上', '推吧', '推了', '推一下', '强推', '发布', '发版', '发吧', '发出', '发送', '发邮件', '发消息', '发给', '发到',
+  '上线', '上架', '上传', '部署', '删', '移除', '清理', '清除', '清空', '清掉', '回滚', '重置', '重启', '提交审核', '提审', '转账', '付款', '购买', '打\\s*tag',
+  '\\b(?:merg|push|releas|publish|deploy|delet|remov|revert|reset|restart|rollback|upload)\\w*', '\\b(?:drop|send|tag|PR)\\b', 'pull request', '\\brm\\s',
+].join('|'), 'i');
+/** Whether words name something that cannot be taken back with another message (`OUTWARD`). */
+export const outward = (words: string): boolean => OUTWARD.test(words);
+/** What every message 领航 sends into a conversation by itself ends with: how far the conversation may go on it. */
+export const REPLY_BOUNDARY = '（这句是领航替我回的：只做能退回的事；要删除、推送、发布、合并或往外发东西，先停下问我。）';
+/** What the model is told when words it would send name what cannot be taken back. */
+export const OUTWARD_SAID = '这句话里有合并、推送、发布、部署、删除或往外发东西这类回不了头的事，不能替用户说：用 ask_user 交给用户，写上你的建议';
+
+/**
+ * Words 领航 sends into a conversation by itself (a reply, a gap to fill, a retry, the next step it dispatches), as they are
+ * sent: with the line on how far they reach (`REPLY_BOUNDARY`). Throws when they name what cannot be taken back (`outward`):
+ * those are the user's to say.
+ */
+export function leadWords(words: string): string {
+  if (outward(words)) throw new LeadError(OUTWARD_SAID);
+  return words + '\n' + REPLY_BOUNDARY;
+}
+
+/** An outside tool (`mcp__server__tool`) whose name says it only reads. */
+const READS = /(?:^|[_\W])(?:get|list|read|search|view|fetch|find|query|show|describe|lookup|browse|open|screenshot|snapshot|status|check|count|diff)(?:$|[_\W])/i;
+
+/**
+ * Why approving what a conversation's turn waits on is the user's alone, by what the approval would let it do: what a fixed
+ * rule names (`mustAsk`), a merge (which may land on the main branch) or anything outward, read from the command or the tool
+ * itself (`leaving`, `outward` of an outside tool's name); for its question, the question with the option picked (`answers`,
+ * none: the question alone). '' when 领航 may judge it. Not the model's to weigh: a conversation can word a request any way.
+ */
+export function userOnly(permission: Pick<Permission, 'id' | 'title' | 'details' | 'questions'>, answers?: Readonly<Record<string, string>>): string {
+  const fixed = mustAsk(permission);
+  if (fixed) return fixed;
+  if (permission.questions) {
+    const picked = permission.questions.map(item => {
+      const chosen = answers?.[item.question] ?? '';
+      return [item.question, chosen, item.options.find(option => option.label === chosen)?.description ?? ''].join('\n');
+    }).join('\n');
+    return outward(picked) ? '这道题' + (answers ? '选的这一项' : '') + '涉及合并、推送、发布、删除或往外发东西' : '';
+  }
+  let input: Record<string, unknown> | undefined;
+  try { const parsed: unknown = JSON.parse(permission.details); if (parsed && typeof parsed === 'object') input = record(parsed); } catch { /* not JSON: read as text */ }
+  if (!input || !Object.keys(input).length) return leaving(permission.details || permission.title);
+  const command = commandOf(input);
+  if (command) return leaving(command);
+  // Another tool: what it is called says what it does. Files of the conversation's own are its own work; an outside tool
+  // (mcp__…) that does not say it only reads may write somewhere else.
+  const name = permission.title.replace(/[_\W]+/g, ' ');
+  if (outward(name)) return '要用工具「' + permission.title + '」做回不了头的事';
+  if (pathsOf(input).length) return '';
+  return /__|^mcp/i.test(permission.title) && !READS.test(permission.title) ? '要用外部工具「' + permission.title + '」（可能往外发东西）' : '';
 }
 
 /** Why a job cannot be accepted without the user: every reason, or none. */

@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, rmSync } from 'node:fs';
 import { join, posix, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
-import { secretPath, serious } from './fixed-rules.js';
+import { masked, secretPath, serious } from './fixed-rules.js';
 
 const run = promisify(execFile);
 
@@ -51,14 +51,8 @@ export function checkRefused(command: string): string {
   return why ? '检查命令' + why + '，定时跑的时候没人能批准，不能保存' : '';
 }
 
-const TOKENS: readonly RegExp[] = [
-  /\b(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{16,}/g, /\bsk-[A-Za-z0-9_-]{16,}/g, /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
-  /\bAKIA[0-9A-Z]{16}\b/g, /(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi,
-];
-/** Token-like strings replaced with ***: the common shapes only, not a promise that nothing is left. */
-export function masked(value: string): string {
-  return TOKENS.reduce((result, pattern) => result.replace(pattern, (...match) => (typeof match[1] === 'string' && /^Bearer/i.test(match[1]) ? match[1] : '') + '***'), value);
-}
+/** Token-like strings replaced with *** (fixed-rules.ts `masked`): the common shapes only, not a promise that nothing is left. */
+export { masked };
 
 /** The end of `value`, at most `bytes` UTF-8 bytes, cut at a character. */
 export function tail(value: string, bytes = CHECK_OUTPUT): string {
@@ -67,14 +61,16 @@ export function tail(value: string, bytes = CHECK_OUTPUT): string {
   return buffer.subarray(buffer.length - bytes).toString('utf8').replace(/^�+/, '');
 }
 
-const SKIP = new Set(['.git', 'node_modules', '.coderfleet-uploads', '.venv', 'venv', '__pycache__', '.dart_tool', 'build', 'dist', 'target', '.next', '.cache']);
-const MAX_SCAN = 20_000;
+/** Not looked into: version control and installed dependencies (build output is: a build can copy a secret file there). */
+const SKIP = new Set(['.git', 'node_modules', '.coderfleet-uploads', '.venv', 'venv', '__pycache__', '.dart_tool']);
+const MAX_SCAN = 50_000;
+const MAX_DEPTH = 12;
 /** The project's real secret files, relative (posix): covered in the check's container. */
 export function secretFiles(projectPath: string): string[] {
   const found: string[] = [];
   let seen = 0;
   const walk = (directory: string, depth: number): void => {
-    if (depth > 8 || seen > MAX_SCAN) return;
+    if (depth > MAX_DEPTH || seen > MAX_SCAN) return;
     let names: import('node:fs').Dirent[];
     try { names = readdirSync(directory, { withFileTypes: true }); } catch { return; }
     for (const entry of names) {
