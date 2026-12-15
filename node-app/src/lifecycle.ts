@@ -125,9 +125,15 @@ export class Lifecycle {
     } catch { return ''; }
   }
 
-  private project(name: string): WorkspaceProject {
+  /** A project of any account, also one that runs without a container. */
+  private anyProject(name: string): WorkspaceProject {
     const project = readWorkspace(this.workspace).projects.find(item => item.name === name);
     if (!project) throw new WorkspaceError('项目不存在');
+    return project;
+  }
+
+  private project(name: string): WorkspaceProject {
+    const project = this.anyProject(name);
     if (project.account.runtime !== 'container') throw new WorkspaceError('该项目的账号不使用容器');
     return project;
   }
@@ -457,13 +463,18 @@ export class Lifecycle {
     });
   }
 
-  /** Stops and removes the project's containers, then removes it from projects.conf. Files stay. */
+  /**
+   * Stops and removes the project's containers, then removes it from projects.conf. Files stay.
+   * A project whose account runs without a container has none, so Docker is not asked.
+   */
   public removeProject(name: string): Operation {
-    const project = this.project(name);
+    const project = this.anyProject(name);
     return this.start('remove', name, async (log, exec) => {
-      const containers = await this.containers();
-      for (const container of [project.container, 'coderfleet-ide-' + project.name]) {
-        if (containers.has(container)) await exec(['rm', '--force', container]);
+      if (project.account.runtime === 'container') {
+        const containers = await this.containers();
+        for (const container of [project.container, 'coderfleet-ide-' + project.name]) {
+          if (containers.has(container)) await exec(['rm', '--force', container]);
+        }
       }
       removeProject(this.workspace, name);
       if (readWorkspace(this.workspace).projects.some(item => item.active && item.account.runtime === 'container')) await this.writeCompose();
