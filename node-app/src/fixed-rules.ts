@@ -371,6 +371,11 @@ function leaves(words: readonly string[], heres: readonly string[], depth: numbe
   const name = posix.basename(words[at] ?? '');
   const args = words.slice(at + 1);
   if (!name) return '';
+  // Behind a wrapper whose own arguments were not all skipped (`sudo -u someone git push`): from the first command it may run.
+  if (at > 0 && !LEAVE_HEADS.has(name)) {
+    const next = words.findIndex((word, index) => index > at && LEAVE_HEADS.has(posix.basename(word)));
+    if (next > 0) return leaves(words.slice(next), heres, depth + 1);
+  }
   if (name === 'git') return gitLeaves(args, depth);
   if (name === 'gh') return ghLeaves(args);
   if (name === 'curl' || name === 'wget') return curlLeaves(name, args) ? LEAVE_NET : '';
@@ -438,7 +443,9 @@ export function masked(value: string): string {
   for (const pattern of TOKENS) result = result.replace(pattern, HIDDEN);
   result = result.replace(/\b((?:authorization|proxy-authorization)["']?\s*[:=]\s*["']?(?:(?:basic|bearer|token|digest)\s+)?)([^\s"',;]+)/gi, (_, before: string, secret: string) => hideValue(before, secret))
     .replace(/(\bBearer\s+)([A-Za-z0-9._~+/=-]{12,})/g, (_, before: string, secret: string) => hideValue(before, secret))
-    .replace(new RegExp('(\\b' + SECRET_NAME + '["\']?\\s*(?:=>|[:=])\\s*)(["\'`])([^"\'`\\n]*)\\2', 'gi'), (whole: string, before: string, quote: string, secret: string) => secret.trim() ? hideValue(before + quote, secret) + quote : whole)
-    .replace(new RegExp('^(\\s*(?:export\\s+)?' + SECRET_NAME + '\\s*[:=]\\s*)([^\\s#\'"`][^\\s#]*)', 'gim'), (_, before: string, secret: string) => hideValue(before, secret));
+    .replace(new RegExp('(?<![\\w.-])(' + SECRET_NAME + '["\']?\\s*(?:=>|[:=])\\s*)(["\'`])([^"\'`\\n]*)\\2', 'gi'), (whole: string, before: string, quote: string, secret: string) => secret.trim() ? hideValue(before + quote, secret) + quote : whole)
+    // Unquoted (an environment file, a config line, `grep` output of one): up to the end of the word.
+    // (A count of tokens is not one: max_tokens: 4096.)
+    .replace(new RegExp('(?<![\\w.-])(' + SECRET_NAME + '\\s*[:=]\\s*)([^\\s#\'"`=*][^\\s#]*)', 'gi'), (_, before: string, secret: string) => /tokens\W*$/i.test(before) && /^\d+$/.test(secret) ? before + secret : hideValue(before, secret));
   return result;
 }
