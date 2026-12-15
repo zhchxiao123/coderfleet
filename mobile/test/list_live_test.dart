@@ -901,6 +901,148 @@ void main() {
     expect(polls(fake), quiet, reason: 'the history list stays rested');
     await teardown(tester);
   });
+
+  // ── The sixth review (of 15a4912b). ──
+
+  /// The names on the first page as the backend gives it to any client now.
+  Future<List<String>> firstPage(WidgetTester tester, FakeBackend fake) async {
+    final answer = await tester.runAsync(() => fake.client.get(Uri.parse('${profile.address}/v1/conversations/changes?limit=30'), headers: {'Authorization': 'Bearer ${fake.token}'}));
+    return [for (final row in jsonDecode(utf8.decode(answer!.bodyBytes))['conversations'] as List) '${row['name']}'];
+  }
+
+  testWidgets('a full first page (30 waiting on the user): one leaves, one done yesterday moves up into its place: not told', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    // Waiting for approval for days: older than the one done yesterday, which waits on no one and so sits off the page.
+    for (var index = 0; index < 30; index++) {
+      fake.conversation('coderfleet', '待审批 $index', updatedAt: currentTime().subtract(Duration(days: 3, minutes: index)))
+        ..['turn'] = 'you'..['says'] = '批准';
+    }
+    fake.conversation('coderfleet', '昨天做完的', updatedAt: currentTime().subtract(const Duration(days: 1)))..['turn'] = ''..['status'] = 'done';
+    final notifier = _Notifier();
+    await pumpApp(tester, fake, notifier: notifier); // the history: the 30 waiting fill the first page
+    await settle(tester, 4);
+    expect(await firstPage(tester, fake), isNot(contains('昨天做完的')));
+    await away(tester);
+    fake.conversations.firstWhere((row) => row['name'] == '待审批 0')['archived'] = true; // done with on the desktop
+    fake.changed();
+    await settle(tester, 6);
+    expect(await firstPage(tester, fake), contains('昨天做完的'), reason: 'it took the free place');
+    expect(polls(fake), greaterThan(0));
+    expect(notifier.shown, isEmpty, reason: 'nothing ended while the phone was away');
+    await back(tester);
+    await teardown(tester);
+  });
+
+  testWidgets('the whole list on screen: a conversation started and finished elsewhere while the phone is away is told once', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    fake.conversation('coderfleet', '早就做完的', updatedAt: currentTime().subtract(const Duration(hours: 1)))['turn'] = '';
+    final notifier = _Notifier();
+    await pumpApp(tester, fake, notifier: notifier); // the history, the whole of it
+    await settle(tester, 4);
+    await away(tester);
+    final fresh = fake.conversation('coderfleet', '后台时新开的');
+    say(fake, fresh, '', status: 'done'); // started and done on the desktop before the phone's next answer
+    await settle(tester, 6);
+    expect(told(notifier), [('后台时新开的', ConversationEventKind.done)]);
+    await back(tester);
+    await away(tester);
+    await settle(tester, 4);
+    expect(told(notifier), hasLength(1), reason: 'not told again');
+    await back(tester);
+    await teardown(tester);
+  });
+
+  test('projects: a picker\'s slow answer arriving after the poll\'s newer one does not put the old projects back', () async {
+    final fake = FakeBackend();
+    final slow = Completer<void>();
+    var asked = 0;
+    final api = MockClient((request) async {
+      final copy = http.Request(request.method, request.url)..headers.addAll(request.headers)..bodyBytes = request.bodyBytes;
+      final first = request.url.path.endsWith('/projects') && asked++ == 0;
+      // The picker's request (portrait) is read now and answered late: it says what the backend had then.
+      final answer = await http.Response.fromStream(await fake.client.send(copy));
+      if (first) await slow.future;
+      return answer;
+    });
+    final feed = ConversationFeed(BackendClient(Profile(id: 'p1', name: '本机', token: fake.token, addresses: [profile.address]), client: api),
+        wait: const Duration(milliseconds: 50));
+    final picked = feed.refreshProjects();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    fake.projects.add({...fake.projects.first, 'id': 'new-app', 'name': 'new-app'});
+    feed.start(); // turned to landscape: the docked list polls, and asks for the projects first
+    for (var tries = 0; tries < 50 && feed.project('new-app') == null; tries++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(feed.project('new-app'), isNotNull);
+    slow.complete();
+    await picked;
+    expect(feed.project('new-app'), isNotNull, reason: 'the late answer to the earlier request is dropped');
+    feed.dispose();
+  });
+
+  testWidgets('iPhone search into the background and back: the words, both result pages and the filter stay; the history stays quiet', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend()..searchPage = 2;
+    for (var index = 0; index < 4; index++) {
+      fake.conversation('coderfleet', '核实 $index', updatedAt: currentTime().subtract(Duration(minutes: index)))['turn'] = '';
+    }
+    final notifier = _Notifier();
+    await pumpApp(tester, fake, notifier: notifier);
+    await tester.tap(find.byTooltip('搜索对话'));
+    await settle(tester, 2);
+    await tester.enterText(find.byType(TextField).first, '核实');
+    await settle(tester, 4);
+    await tester.tap(find.text('再看更多'));
+    await settle(tester, 4);
+    for (var index = 0; index < 4; index++) {
+      expect(find.text('核实 $index'), findsOneWidget, reason: 'two pages of results');
+    }
+    await away(tester);
+    await settle(tester, 4);
+    await back(tester);
+    final quiet = polls(fake);
+    await settle(tester, 6);
+    expect(find.widgetWithText(TextField, '核实'), findsOneWidget, reason: 'the words stay');
+    for (var index = 0; index < 4; index++) {
+      expect(find.text('核实 $index'), findsOneWidget, reason: 'both pages stay');
+    }
+    expect(find.byKey(const ValueKey('searchProject')), findsOneWidget);
+    expect(polls(fake), quiet, reason: 'the history is still hidden behind the results');
+    await shot(tester, 'iphone-search-after-background');
+    await teardown(tester);
+  });
+
+  testWidgets('iPhone chat open past the project interval, then away: what ended in the chat is not told', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final saved = timeSource;
+    addTearDown(() => timeSource = saved);
+    final fake = FakeBackend();
+    final mine = fake.conversation('coderfleet', '核实启动机制');
+    say(fake, mine, 'ai');
+    final notifier = _Notifier();
+    await pumpApp(tester, fake, notifier: notifier);
+    await tester.tap(find.text('核实启动机制'));
+    await settle(tester, 4);
+    say(fake, mine, '', status: 'done'); // seen ending in the chat; the list (behind it) is stopped
+    await settle(tester, 4);
+    timeSource = () => saved().add(const Duration(minutes: 2)); // longer than the projects wait
+    await settle(tester, 2);
+    await away(tester);
+    await settle(tester, 6);
+    expect(notifier.shown, isEmpty);
+    await back(tester);
+    await teardown(tester);
+  });
 }
 
 class _Notifier implements Notifier {

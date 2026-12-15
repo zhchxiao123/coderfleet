@@ -231,8 +231,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         // What the next answers are compared with: the list as the feed last had it, when the user was on a list or on a
         // page with neither list nor chat (新对话, search results: the feed rests there, its list still the one the user
         // last had; conversations started since are told by BackgroundWatch from the backend's times). From a chat
-        // (what ended there was seen there) the next answer is the start instead.
-        _endSearch();
+        // (what ended there was seen there) the next answer is the start instead. A search stays as it was (words,
+        // pages, filter): coming back, the feed rests again under its results.
         final known = _listShown || !_inChat;
         _watch.start(feed!, current: known);
         if (!known) feed!.resync();

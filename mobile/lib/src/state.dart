@@ -258,14 +258,12 @@ class ConversationFeed extends Feed {
     final generation = _generation;
     // Project states (container running or not) change rarely; refresh them at most every 20 s.
     if (currentTime().difference(_projectsAt) > const Duration(seconds: 20)) {
+      final ticket = ++_projectsAsked;
       final fetched = await client.projects();
       if (!isCurrent(generation)) return;
       final zone = await client.timeZone();
       if (!isCurrent(generation)) return;
-      projects = fetched;
-      setWorkspaceZone(zone);
-      _projectsAt = currentTime();
-      if (loaded) notifyListeners();
+      if (_takeProjects(ticket, fetched, zone) && loaded) notifyListeners();
     }
     if (currentTime().difference(_updatesAt) > const Duration(minutes: 10)) {
       // Not what the list waits for: a backend that cannot say leaves the last answer as it was, and is asked again in a
@@ -332,11 +330,25 @@ class ConversationFeed extends Feed {
   }
 
   Future<void> refreshProjects() async {
-    projects = await client.projects();
-    setWorkspaceZone(await client.timeZone());
-    _projectsAt = currentTime();
-    notifyListeners();
+    final ticket = ++_projectsAsked;
+    final fetched = await client.projects();
+    final zone = await client.timeZone();
+    if (_takeProjects(ticket, fetched, zone)) notifyListeners();
   }
+
+  /// Projects are asked for by the poll and by pickers (refreshProjects), each in its own time: an answer to a question
+  /// asked before the one already shown is dropped, so a slow first answer cannot put back the projects a later one
+  /// replaced. Says whether the answer was taken.
+  bool _takeProjects(int ticket, List<Project> fetched, String zone) {
+    if (ticket < _projectsShown) return false;
+    _projectsShown = ticket;
+    projects = fetched;
+    setWorkspaceZone(zone);
+    _projectsAt = currentTime();
+    return true;
+  }
+
+  int _projectsAsked = 0, _projectsShown = 0;
 
   Project? project(String id) => projects.where((item) => item.id == id).firstOrNull;
 
