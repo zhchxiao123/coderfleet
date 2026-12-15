@@ -14,6 +14,10 @@ const tinyPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9
 class FakeBackend {
   FakeBackend({this.token = 'cfd_test', this.reachable = const {'http://192.168.1.20:8877'}});
   final String token;
+  /// This device was removed on the desktop: every request is refused (401) from now on.
+  bool revoked = false;
+  /// Every request that reached this backend, refused ones too.
+  int received = 0;
   final Set<String> reachable;
   final List<Map<String, dynamic>> requests = [];
   /// Every request that reached an address that answers, as 'METHOD origin/path' (which address was asked what).
@@ -283,7 +287,8 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
   late final http.Client client = MockClient((request) async {
     final base = request.url.origin;
     if (!reachable.contains(base)) throw http.ClientException('connection refused', request.url);
-    if (request.headers['Authorization'] != 'Bearer $token') return _json({'error': 'Invalid backend token'}, 401);
+    received++;
+    if (revoked || request.headers['Authorization'] != 'Bearer $token') return _json({'error': 'Invalid backend token'}, 401);
     final path = request.url.path.replaceFirst('/v1/', '');
     arrivals.add('${request.method} $base/$path');
     if (cut.contains(base) && path != 'health') throw http.ClientException('connection closed before the answer', request.url);

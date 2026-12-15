@@ -12,6 +12,7 @@ import 'package:http/testing.dart';
 
 import 'package:coderfleet_mobile/src/backend.dart';
 import 'package:coderfleet_mobile/src/notifications.dart';
+import 'package:coderfleet_mobile/src/clock.dart';
 import 'package:coderfleet_mobile/src/state.dart';
 import 'package:coderfleet_mobile/src/ui/sidebar.dart';
 
@@ -54,6 +55,11 @@ Future<String?> backendTurn(WidgetTester tester, FakeBackend fake, String id) as
   final rows = (jsonDecode(utf8.decode(answer!.bodyBytes))['conversations'] as List).cast<Map<String, dynamic>>();
   return rows.firstWhere((row) => row['id'] == id)['turn'] as String?;
 }
+
+/// Where the docked or slid-over list is scrolled to.
+ScrollPosition contextPlace(WidgetTester tester) => tester.state<ScrollableState>(find.descendant(
+    of: find.byWidgetPredicate((widget) => widget is ListView && '${widget.key}'.contains('conversation-context-list')),
+    matching: find.byType(Scrollable)).first).position;
 
 int polls(FakeBackend fake) => fake.queries.where((url) => url.path.endsWith('/conversations/changes')).length;
 
@@ -464,8 +470,7 @@ void main() {
     await pumpApp(tester, fake, openHistory: false);
     await tester.tap(find.text('核实启动机制'));
     await settle(tester);
-    ScrollPosition place() => tester.state<ScrollableState>(find.descendant(
-        of: find.byKey(const PageStorageKey<String>('conversation-context-list')), matching: find.byType(Scrollable)).first).position;
+    ScrollPosition place() => contextPlace(tester);
     place().jumpTo(350);
     await settle(tester, 2);
     say(fake, mine, 'ai');
@@ -509,6 +514,167 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 100));
     expect(asked.where((path) => path.endsWith('/conversations/changes')), isEmpty);
     expect(feed.loaded, isFalse);
+    feed.dispose();
+  });
+
+  // ── The third review (of 58538eef). ──
+
+  testWidgets('refused (401): the list stops for good, whatever shows it, until this device is paired again', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1133, 744);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    fake.conversation('coderfleet', '核实启动机制')['turn'] = '';
+    await pumpApp(tester, fake, openHistory: false);
+    fake.revoked = true;
+    fake.changed();
+    await settle(tester, 6);
+    final refused = fake.received;
+    // The docked list stays on screen; it is collapsed and shown again: nothing more is asked.
+    for (var frame = 0; frame < 10; frame++) {
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    }
+    await tester.tap(find.byTooltip('收起侧栏'));
+    await settle(tester, 2);
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await settle(tester, 4);
+    expect(fake.received, refused, reason: 'a removed device does not keep knocking');
+    await teardown(tester);
+  });
+
+  testWidgets('iPhone draft page: after a while with no list asking, 选择项目并继续 offers a project added meanwhile', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final saved = timeSource;
+    addTearDown(() => timeSource = saved);
+    final fake = FakeBackend();
+    fake.conversation('coderfleet', '核实启动机制')['turn'] = '';
+    await pumpApp(tester, fake, openHistory: false); // 新对话: no list on screen
+    await tester.enterText(find.byType(TextField), '先写好的需求');
+    await settle(tester, 3);
+    final quiet = polls(fake);
+    fake.projects.add({...fake.projects.first, 'id': 'new-app', 'name': 'new-app'});
+    timeSource = () => saved().add(const Duration(minutes: 2));
+    await settle(tester, 4);
+    expect(polls(fake), quiet, reason: 'still no list on screen: nothing asked');
+    await tester.tap(find.byTooltip('选择项目并继续'));
+    await settle(tester, 4);
+    expect(find.text('new-app'), findsOneWidget);
+    expect(polls(fake), quiet);
+    await shot(tester, 'iphone-draft-project-picker');
+    await tester.tap(find.text('new-app'));
+    await settle(tester, 4);
+    expect(find.text('先写好的需求'), findsOneWidget, reason: 'the draft goes along');
+    await teardown(tester);
+  });
+
+  testWidgets('iPad portrait: the search with no conversation yet shows the first one started elsewhere', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(744, 1133);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    await pumpApp(tester, fake, openHistory: false);
+    await openSearch(tester);
+    expect(inDialog('输入关键词搜索对话与消息'), findsOneWidget);
+    fake.conversation('coderfleet', '第一个对话')..['turn'] = 'ai'..['says'] = '正在处理';
+    await settle(tester);
+    expect(inDialog('第一个对话'), findsOneWidget);
+    await shot(tester, 'ipad-portrait-search-first');
+    await teardown(tester);
+  });
+
+  testWidgets('each workspace keeps its own list place; one workspace shares it between landscape and portrait', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1133, 744);
+    addTearDown(tester.view.reset);
+    const other = 'http://192.168.1.30:8877';
+    final fake = FakeBackend(reachable: {profile.address, other});
+    for (var index = 0; index < 30; index++) {
+      fake.conversation('coderfleet', '旧对话 $index', updatedAt: DateTime.now().subtract(Duration(days: 3, minutes: index)))['turn'] = '';
+    }
+    final state = await pumpApp(tester, fake, openHistory: false);
+    contextPlace(tester).jumpTo(500);
+    await settle(tester, 2);
+    final first = state.current!;
+    final second = Profile(id: 'p2', name: '另一台', token: fake.token, addresses: [other]);
+    await tester.runAsync(() => state.add(second));
+    await settle(tester, 4);
+    if (state.current?.id != 'p2') {
+      await tester.runAsync(() => state.switchTo(second));
+      await settle(tester, 4);
+    }
+    expect(contextPlace(tester).pixels, 0, reason: 'a first visit to another workspace starts at the top');
+    contextPlace(tester).jumpTo(120);
+    await settle(tester, 2);
+    await tester.runAsync(() => state.switchTo(first));
+    await settle(tester, 4);
+    expect(contextPlace(tester).pixels, 500);
+    tester.view.physicalSize = const Size(744, 1133);
+    await settle(tester, 3);
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await settle(tester, 3);
+    expect(contextPlace(tester).pixels, 500, reason: 'the same workspace, slid over in portrait');
+    await teardown(tester);
+  });
+
+  /// A backend whose /projects, /time-zone and /updates answer only when the test says so; [asked] is every path asked.
+  ({MockClient client, List<String> asked, Map<String, Completer<void>> gates}) gated() {
+    final asked = <String>[];
+    final gates = {'projects': Completer<void>(), 'time-zone': Completer<void>(), 'updates': Completer<void>()};
+    http.Response json(Object value, [int status = 200]) => http.Response.bytes(utf8.encode(jsonEncode(value)), status, headers: {'content-type': 'application/json'});
+    final client = MockClient((request) async {
+      final path = request.url.path;
+      asked.add(path.replaceFirst('/v1/', ''));
+      if (path.endsWith('/health')) return json({'service': 'coderfleet-node', 'version': 1});
+      for (final entry in gates.entries) {
+        if (path.endsWith('/${entry.key}')) await entry.value.future;
+      }
+      if (path.endsWith('/projects')) return json([]);
+      if (path.endsWith('/time-zone')) return json({'zone': 'UTC', 'system': 'UTC', 'chosen': ''});
+      if (path.endsWith('/updates')) return json({'latest': '9.9.9'});
+      // Like the long poll: nothing new takes a moment (an instant answer would spin the feed without end).
+      if (request.url.queryParameters['since'] == '1') {
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        return json({'etag': '1', 'unchanged': true});
+      }
+      return json({'etag': '1', 'total': 0, 'conversations': []});
+    });
+    return (client: client, asked: asked, gates: gates);
+  }
+
+  test('a step stopped while it waited for /projects asks nothing after it (no /time-zone)', () async {
+    final backend = gated();
+    final feed = ConversationFeed(BackendClient(Profile(id: 'p1', name: '本机', token: 't', addresses: [profile.address]), client: backend.client))..start();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(backend.asked.last, 'projects');
+    feed.stop();
+    backend.gates['projects']!.complete();
+    backend.gates['time-zone']!.complete();
+    backend.gates['updates']!.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(backend.asked.where((path) => path != 'health'), ['projects']);
+    feed.dispose();
+  });
+
+  test('an /updates answer for a stopped step is dropped and does not stop the next start from asking', () async {
+    final backend = gated();
+    backend.gates['projects']!.complete();
+    backend.gates['time-zone']!.complete();
+    final feed = ConversationFeed(BackendClient(Profile(id: 'p1', name: '本机', token: 't', addresses: [profile.address]), client: backend.client),
+        wait: const Duration(milliseconds: 50))..start();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(backend.asked.last, 'updates');
+    feed.stop();
+    backend.gates['updates']!.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(feed.updates, isNull, reason: 'the stopped step wrote nothing');
+    final before = backend.asked.where((path) => path == 'updates').length;
+    feed.start();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(backend.asked.where((path) => path == 'updates').length, before + 1, reason: 'asked again at once, not in ten minutes');
+    expect(feed.updates, isNotNull);
     feed.dispose();
   });
 }

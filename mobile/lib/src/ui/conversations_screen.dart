@@ -56,7 +56,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   /// last chat to reopen, a conversation a notification or a 定时 asked to open.
   void _syncFeed() {
     final current = feed;
-    if (current == null || _paused) return;
+    // Paused: the background decides. Refused (this device was removed): nothing more until it is paired again (a new feed).
+    if (current == null || _paused || current.unauthorized) return;
     if (_listShown || !current.loaded || _pendingOpen != null || _restoring) {
       current.start();
     } else {
@@ -591,7 +592,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     final current = feed;
     if (current == null) return;
     FocusScope.of(context).unfocus();
-    if (current.projects.isEmpty) await current.refreshProjects().catchError((_) {});
+    // The list may have been stopped for a while (no list on screen): projects added since must be choosable.
+    if (current.projects.isEmpty || current.projectsStale) await current.refreshProjects().catchError((_) {});
     if (!mounted) return;
     final pins = await projectPins(current.client);
     if (!mounted || feed != current) return;
@@ -751,7 +753,9 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                     if (activeSearch.query.isEmpty) {
                       final items = current.conversations.take(12).toList();
                       if (items.isEmpty) {
-                        return Center(child: Text('输入关键词搜索对话与消息', style: TextStyle(color: p.text3, fontSize: 13)));
+                        // Empty, it is still the list: the first conversation started elsewhere shows up here.
+                        return _ListPresence(onShown: _listPresence, always: true,
+                            child: Center(child: Text('输入关键词搜索对话与消息', style: TextStyle(color: p.text3, fontSize: 13))));
                       }
                       // The recent ones are the list too: it keeps asking while they show.
                       return _ListPresence(onShown: _listPresence, always: true, child: ListView.separated(
@@ -906,8 +910,9 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                           : scoped.isEmpty
                           ? Center(child: Text('暂无对话', style: TextStyle(color: p.text3, fontSize: 13)))
                           : ListView.builder(
-                              // Docked (landscape) and slid over (portrait) are two lists in turn: one saved place.
-                              key: const PageStorageKey<String>('conversation-context-list'),
+                              // Docked (landscape) and slid over (portrait) are two lists in turn: one saved place per
+                              // workspace (another backend starts at its own).
+                              key: PageStorageKey<String>('conversation-context-list:${current.client.profile.id}'),
                               primary: false,
                               padding: const EdgeInsets.fromLTRB(8, 6, 8, 16),
                               itemCount: scoped.length + (current.hasMore ? 1 : 0),

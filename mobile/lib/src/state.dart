@@ -259,6 +259,7 @@ class ConversationFeed extends Feed {
     // Project states (container running or not) change rarely; refresh them at most every 20 s.
     if (currentTime().difference(_projectsAt) > const Duration(seconds: 20)) {
       final fetched = await client.projects();
+      if (!isCurrent(generation)) return;
       final zone = await client.timeZone();
       if (!isCurrent(generation)) return;
       projects = fetched;
@@ -267,13 +268,19 @@ class ConversationFeed extends Feed {
       if (loaded) notifyListeners();
     }
     if (currentTime().difference(_updatesAt) > const Duration(minutes: 10)) {
-      _updatesAt = currentTime();
-      // Not what the list waits for: a backend that cannot say leaves the last answer as it was.
-      // …and is asked again in a minute.
+      // Not what the list waits for: a backend that cannot say leaves the last answer as it was, and is asked again in a
+      // minute. Only a current step marks when it asked: a stopped one's answer is dropped, so the next start asks again.
+      final asked = currentTime();
       (Updates?,)? said;
-      try { said = (await client.updates(),); } on BackendError { _updatesAt = currentTime().subtract(const Duration(minutes: 9)); }
+      try { said = (await client.updates(),); } on BackendError {
+        if (!isCurrent(generation)) return;
+        _updatesAt = asked.subtract(const Duration(minutes: 9));
+      }
       if (!isCurrent(generation)) return;
-      if (said != null) updates = said.$1;
+      if (said != null) {
+        _updatesAt = asked;
+        updates = said.$1;
+      }
       if (loaded) notifyListeners();
     }
     // Stopped while those were asked: no list request from this step.
@@ -332,6 +339,10 @@ class ConversationFeed extends Feed {
   }
 
   Project? project(String id) => projects.where((item) => item.id == id).firstOrNull;
+
+  /// The projects were last fetched longer ago than the feed would wait to fetch them again (it is stopped, or never
+  /// asked): a picker opening now asks first.
+  bool get projectsStale => currentTime().difference(_projectsAt) > const Duration(seconds: 20);
 }
 
 /// A search of conversations (GET search, the desktop's search and list too): those whose name or project has the
