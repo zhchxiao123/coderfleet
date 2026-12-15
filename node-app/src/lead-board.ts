@@ -320,11 +320,12 @@ export class LeadBoard {
   /**
    * Whether the branch of a task's conversation may be taken in without a card: the task says 做完直接合, it is being
    * advanced, and its overall check passed for how it stands now. (The independent review, the size of the change and the
-   * fixed rules are lead.ts's and the job's to hold, as for any merge.)
+   * fixed rules are lead.ts's and the job's to hold, as for any merge.) `accepted`: the branch was accepted already (by the
+   * user, or after both checks) and only its merge is left to finish: the switch alone decides.
    */
-  mergeable(conversation: string) {
+  mergeable(conversation: string, accepted = false) {
     const t = this.linked(conversation);
-    return !!t && t.state === 'active' && !t.paused && t.autoMerge === true && t.overall?.verdict === 'ready' && t.overall.turn === this.version(t.id);
+    return !!t && t.state === 'active' && !t.paused && t.autoMerge === true && (accepted || (t.overall?.verdict === 'ready' && t.overall.turn === this.version(t.id)));
   }
   /** Whether such a branch waits for the overall check: 做完直接合 is on and the task, as it stands, is not checked yet. */
   mergeWaits(conversation: string) {

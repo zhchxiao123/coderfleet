@@ -235,11 +235,19 @@ test('a task whose conversations all stopped with nothing pending is found; when
     const lead = r.lead();
     const c = r.w.conv('整理文档');
     r.w.turn(c, { status: 'done', answer: '整理好了', prompt: '整理', createdAt: iso(time.now - 12 * MIN), finishedAt: iso(time.now - 11 * MIN) });
+    // (The overall check that comes by itself is asked of the same model, which is down: the task is left unchecked.)
+    r.w.check = undefined;
     r.w.script = () => { throw new Error('down'); };
     await look(lead);
     assert.ok(r.llm.requests.length >= 1);
+    const held = lead.view().board.tasks[0];
+    assert.deepEqual([held.status, held.label], ['held', '停着']);
+    assert.match(held.guide, /上次核对没做成/);
+    assert.deepEqual(unasked(lead, 'patrol'), [], 'the check was on its way when the patrol came by');
+    time.forward(PATROL_EVERY_MS);
+    await look(lead);
     const [line] = unasked(lead, 'patrol');
-    assert.match(line.text, /^巡查「整理文档」发现下面的情况，我没能处理（我的模型没答上来），你看一眼：\n- 这件任务的 1 个对话都停下了（最后一个停在 11 分钟前），没有卡片在等用户，也还没有核对结论：现在没有人在推进$/);
+    assert.match(line.text, /^巡查「整理文档」发现下面的情况，我没能处理（我的模型没答上来），你看一眼：\n- 这件任务的 1 个对话都停下了（最后一个停在 16 分钟前），没有卡片在等用户，也还没有核对结论：现在没有人在推进$/);
     const asked = r.llm.requests.length;
     time.forward(PATROL_EVERY_MS);
     await look(lead);
@@ -258,6 +266,8 @@ test('a turn 领航 read and found nothing in is not the patrol\'s to find again
     r.w.script = ({ event }) => /这一轮结束了/.test(event) ? [['nothing', {}]] : '不该问到';
     await look(lead);
     assert.equal(r.llm.requests.length, 1);
+    // (Nothing pending in its task: the overall check came by itself.)
+    assert.equal(r.checks.length, 2);
     assert.equal(lead.view().items.filter(item => item.type === 'seen').length, 1);
     time.forward(PATROL_EVERY_MS);
     await look(lead);

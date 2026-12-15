@@ -138,11 +138,17 @@ export async function rig({ delegated = false, clock = undefined } = {}) {
   const said = prompt => prompt.split('## 用户刚对你说\n')[1] ?? '';
   w.script = () => '没事';
   // The overall check 领航 makes by itself once a task's conversations have all handed back. The suites that delegate every
-  // conversation are about what happens in one conversation: there it passes (`w.check`), unless a test says what it finds
-  // (a list of calls, or undefined for the test's own script to answer it).
+  // conversation are about what happens in one conversation: there it passes (`w.check`), and what it asked of the model is
+  // kept apart (`r.checks`, not in `r.llm.requests`), unless a test says what it finds (a list of calls, or undefined for the
+  // test's own script to answer it).
   w.check = delegated ? [['assess_task', { verdict: 'ready', summary: '核对通过', evidence: '读过交回的结果' }]] : undefined;
-  const llm = await systemModel((prompt, results) => w.check && prompt.includes(CHECKING) ? (results ? '核对完了' : w.check)
-    : w.script({ prompt, event: event(prompt), said: said(prompt), results }));
+  const checks = [];
+  const llm = await systemModel((prompt, results) => {
+    if (!w.check || !prompt.includes(CHECKING)) return w.script({ prompt, event: event(prompt), said: said(prompt), results });
+    // (Called right after its request was noted: the last one is this one.)
+    checks.push(llm.requests.pop());
+    return results ? '核对完了' : w.check;
+  });
   const directory = mkdtempSync(join(tmpdir(), 'cf-lead-recheck-'));
   const host = hostOf(w, llm.port);
   // 领航's 工作间, for the tests that give it one (`r.room()`): a directory of this rig's own.
@@ -158,7 +164,7 @@ export async function rig({ delegated = false, clock = undefined } = {}) {
   };
   w.conv = (...args) => delegate(create(...args));
   const r = {
-    w, llm, directory, host,
+    w, llm, directory, host, checks,
     /** Gives 领航 a 工作间 (a stand-in on a directory here, `fakeWorkspace`); call before `lead()`. */
     room: projects => { box = fakeWorkspace(mkdtempSync(join(tmpdir(), 'cf-lead-room-')), projects); host.workspace = box; return box; },
     lead: () => { current = new Lead(directory, host, clock); w.conversations.forEach(delegate); return current; },

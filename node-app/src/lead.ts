@@ -980,6 +980,8 @@ const BRIEF_LOOK_MS = 15_000;
 const EVENT_RUNS = 4;
 /** What a run for an event is about, as the page says it of one going on. */
 const EVENT_LABELS: Record<Exclude<Event['type'], 'user'>, string> = { permission: '有个操作等批准', finished: '这一轮结束了', job: '分支上的活停下了', joint: '整体核对', patrol: '巡查', alarm: '闹钟', brief: '简报' };
+/** Why what comes up in a conversation with an open 要你看一眼 card goes to the user as it is. */
+const PAUSED_THEIRS = '这个对话有件事要你先看一眼（「要你看一眼」那张卡片），看过之前这里的事都交给你';
 /** What the overall check of a task as it stands (`version`) is queued and remembered by. */
 const jointKey = (taskId: string, version: string): string => 'joint:' + taskId + ':' + createHash('sha256').update(version).digest('hex').slice(0, 16);
 /** The directory (under lead/sessions) of the conversation kept for a task or a channel: its id made safe for a path, and told apart by a hash. */
@@ -1484,11 +1486,12 @@ export class Lead {
    * Whether the branch of a conversation 领航 follows may be taken in without a card. In a task: its switch 做完直接合 is on
    * and its overall check passed for how it stands (lead-board.ts `mergeable`); the independent review, the size of the change
    * (`mergeBlockers`) and the fixed rules are held where the merge is made, as before. A 定时's conversation goes by its 定时.
+   * `accepted`: the branch was accepted already and its merge did not go through; finishing it needs the switch alone.
    */
-  public canAutoMerge(id: string) {
+  public canAutoMerge(id: string, accepted = false) {
     if (!this.following(id)) return false;
     const c = this.host.conversations().find(c=>c.id === id);
-    return c?.scheduled ? c.scheduleMerge === true : !!c && this.board.mergeable(id);
+    return c?.scheduled ? c.scheduleMerge === true : !!c && this.board.mergeable(id, accepted);
   }
   public taskLinks() { return this.board.links(); }
   public taskNotices(latest: Parameters<LeadBoard['notices']>[0]) { return this.board.notices(latest); }
@@ -2823,9 +2826,7 @@ export class Lead {
       // A finished turn is taken up as soon as it ends, whoever sent it (a turn still running has no `finishedAt` yet); once per turn (`seen`).
       else if (!conversation.job || conversation.job === 'accepted' || conversation.job === 'discarded') add({ key: 't:' + last.id, type: 'finished', conversationId: conversation.id, turnId: last.id }, conversation.id);
     }
-    // A task whose conversations have all handed back, with nothing of theirs left to take up, is checked as a whole: by
-    // itself, once for how it stands (`jointKey`), in the task's own lane behind whatever of it still waits there.
-    for (const due of this.checksDue()) add({ key: jointKey(due.id, due.version), type: 'joint', conversationId: due.conversationId, scope: { taskId: due.id, channel: due.channel }, version: due.version }, due.conversationId);
+    this.queueChecks();
     // (What it does unasked never keeps what waits from being taken up.)
     try { this.comeBy(state, seen); } catch (error) { console.error('Lead patrol failed:', message(error)); }
     void this.pump();
@@ -2836,6 +2837,20 @@ export class Lead {
    * back with nothing pending, none of it still to be taken up, and not checked yet as they stand. (A task without a
    * conversation is 领航's own work: the run that does it hands it over itself, deliver_task.)
    */
+  /**
+   * A task whose conversations have all handed back, with nothing of theirs left to take up, is checked as a whole: by itself,
+   * once for how it stands (`jointKey`), in the task's own lane behind whatever of it still waits there. Looked for by the
+   * loop (`scan`) and whenever a run ends (`pump`): the check follows what the last conversation stopped on at once.
+   */
+  private queueChecks(): void {
+    if (!this.on()) return;
+    const seen = new Set([...this.read().handled, ...this.queue.map(event => event.key), ...[...this.going.values()].map(run => run.event.key)]);
+    for (const due of this.checksDue()) {
+      const key = jointKey(due.id, due.version);
+      if (!seen.has(key)) this.queue.push({ key, type: 'joint', conversationId: due.conversationId, scope: { taskId: due.id, channel: due.channel }, version: due.version });
+    }
+  }
+
   private checksDue(): { id: string; version: string; channel: string; conversationId: string }[] {
     const listed = this.host.conversations();
     const facts = this.taskFacts(listed);
@@ -3182,6 +3197,8 @@ export class Lead {
         this.going.delete(lane);
         // (The page shows every run going on: one that began or ended is a change to it.)
         this.changedChat();
+        // (What this run settled may have been the last thing its task waited for: its overall check is due then.)
+        try { this.queueChecks(); } catch (error) { console.error('Lead checks not looked for:', message(error)); }
         this.pump();
       });
     }
@@ -3447,7 +3464,8 @@ export class Lead {
     const last = turns.at(-1);
     if (!current || !last || turns.some(active) || this.jobKey(conversation.id, current.job, last.id) !== event.key) return;
     const { job } = current;
-    const allowedMerge = () => this.canAutoMerge(conversation.id);
+    // (A branch accepted already and not merged yet was decided on: finishing that merge asks for the task's switch alone.)
+    const allowedMerge = () => this.canAutoMerge(conversation.id, job.state === 'waiting');
     const suspended = () => {
       const task = this.board.linked(conversation.id);
       return !!task && (task.paused || task.state !== 'active');
@@ -3507,6 +3525,8 @@ export class Lead {
     }
     if (job.reviewSkipped) { card(job.reviewSkipped + '，合并需要你确认'); return; }
     // 做完直接合: the branch is taken up again once the whole task is checked (`branchesAfterCheck`); no card asks meanwhile.
+    // (A conversation that waits for the user's look: what comes up there is theirs, as in `decide`.)
+    if (this.paused(conversation.id)) { card(PAUSED_THEIRS); return; }
     if (this.board.mergeWaits(conversation.id) && job.review?.verdict === 'pass') return;
     const blockers = [...(!allowedMerge() ? ['合并需要你确认'] : []), ...(conversation.scheduled && conversation.scheduleMerge !== true ? ['这件活是定时开的，那个定时没让我自己合并'] : []), ...mergeBlockers(job, changes, limits)];
     if (blockers.length) { card(blockers.join('；') + '，这次合不合由你定' + (reasons && job.review?.verdict !== 'pass' ? '。复审说：' + clip(plain(reasons), 300) : ''), raise ? ACCEPT + '。复审通过，没有删文件，只是比门槛大。' : ''); return; }
@@ -3875,7 +3895,7 @@ export class Lead {
   private async decide(event: Event, conversation: LeadConversation, material: string, actions: readonly ToolSpec[], evidence: Evidence[],
     act: (call: ToolCall) => Promise<boolean>, card: (why: string, lean?: string, evidence?: readonly Evidence[], question?: string, questions?: readonly LeadQuestion[], words?: CardWords) => void, gone: () => boolean): Promise<void> {
     // Paused: something 领航 set out to do there waits for the user to look at; until then everything there is theirs, no model asked.
-    if (this.paused(conversation.id)) { card('这个对话有件事要你先看一眼（「要你看一眼」那张卡片），看过之前这里的事都交给你'); return; }
+    if (this.paused(conversation.id)) { card(PAUSED_THEIRS); return; }
     let outcome: Outcome;
     try {
       const authorization = event.type === 'permission' || event.type === 'job';
@@ -4069,12 +4089,14 @@ export class Lead {
     const waiting = (task?.conversations ?? []).filter(item => !task?.retired?.includes(item)).flatMap(conversationId => {
       const current = this.host.job(conversationId);
       const last = this.host.turns(conversationId).at(-1);
-      return current && last && current.job.state === 'review' && !current.job.accepting ? [this.jobKey(conversationId, current.job, last.id)] : [];
+      return current && last && current.job.state === 'review' && !current.job.accepting ? [{ key: this.jobKey(conversationId, current.job, last.id), conversationId }] : [];
     });
     if (!task || !waiting.length) return '';
     if (!task.autoMerge) return '分支合并等你定';
-    const again = new Set(waiting);
+    const again = new Map(waiting.map(item => [item.key, item.conversationId] as const));
     this.update(state => { state.handled = state.handled.filter(key => !again.has(key)); });
+    // (Queued here, in the task's lane behind this check, as the loop would within a second.)
+    for (const [key, conversationId] of again) if (!this.queue.some(event => event.key === key)) this.queue.push({ key, type: 'job', conversationId });
     return '接着合并分支，合完进「待验收」';
   }
 
