@@ -172,8 +172,13 @@ void main() {
         .where((box) => box.color.r == 0 && box.color.g == 0 && box.color.b == 0 && box.color.a > 0 && box.color.a < .3)
         .firstOrNull;
 
+    // The toolbar button's place, (82, 28) here: every tap below on the toggle goes to this same point.
+    final button = tester.getCenter(find.byTooltip('打开侧栏'));
+    expect(button, const Offset(54 + 28, 28));
+    Offset toggleAt() => tester.getCenter(find.byType(SidebarToggle).hitTestable());
+
     await frame(tester, 0, 'portrait-open-000ms');
-    await tester.tap(find.byTooltip('打开侧栏'));
+    await tester.tapAt(button);
     await frame(tester, 1);
     await frame(tester, 50, 'portrait-open-050ms');
     final left = tester.getTopLeft(overlayList).dx;
@@ -184,6 +189,39 @@ void main() {
     expect(tester.getTopLeft(overlayList).dx, 54);
     expect(scrim()!.color.a, closeTo(.22, .001));
     expect(tester.getRect(find.byType(WorkspaceRail)), rail);
+    // Fully out: the one toggle is still at the toolbar's place, above the list, and says it closes.
+    expect(find.byTooltip('收起侧栏'), findsOneWidget);
+    expect(toggleAt(), button);
+    expect(find.byTooltip('收起侧栏').hitTestable(at: Alignment.center), findsOneWidget);
+    if (shots.isNotEmpty) await screenshot(tester, '$shots/portrait-open-button.png');
+
+    // The same button at the same place closes it, with the slide.
+    await tester.tapAt(button);
+    await frame(tester, 1);
+    await frame(tester, 60, 'portrait-button-close-060ms');
+    expect(tester.getTopLeft(overlayList).dx, inExclusiveRange(54 - 286, 54));
+    expect(toggleAt(), button);
+    await frame(tester, 300, 'portrait-button-close-done');
+    expect(overlayPanel, findsNothing);
+    expect(scrim(), isNull);
+    expect(find.byTooltip('打开侧栏'), findsOneWidget);
+    expect(tester.getCenter(find.byTooltip('打开侧栏')), button);
+
+    // Open, and at 60ms (the list already over the toolbar) tap the same point: it turns back and stays closed.
+    await tester.tapAt(button);
+    await frame(tester, 1);
+    await frame(tester, 60);
+    expect(tester.getTopLeft(overlayList).dx + 286, greaterThan(button.dx + 24));
+    expect(toggleAt(), button);
+    await tester.tapAt(button);
+    await frame(tester, 1);
+    await frame(tester, 400);
+    expect(overlayPanel, findsNothing);
+    expect(scrim(), isNull);
+    expect(find.text('浮层后面的草稿').hitTestable(), findsOneWidget);
+
+    await tester.tapAt(button);
+    await settle(tester);
 
     // Tap the scrim: it fades as the list slides back; mid-way the page already takes taps and keys.
     await tester.tapAt(const Offset(600, 500));
@@ -196,17 +234,29 @@ void main() {
     expect(scrim(), isNull);
     expect(overlayPanel, findsNothing);
 
-    // Rapid taps: five in a row end where an odd number of taps should, with nothing left behind.
-    // While the list is out the toolbar button is under it; any tap on the scrim turns it back.
+    // Rapid taps on the same point, 40ms apart: five from closed end open, four more end open again; nothing left behind.
     for (var tap = 0; tap < 5; tap++) {
-      if (tap.isEven) {
-        await tester.tap(find.byTooltip('打开侧栏'));
-      } else {
-        await tester.tapAt(const Offset(600, 500));
-      }
+      await tester.tapAt(button);
       await frame(tester, 1);
       await frame(tester, 40);
     }
+    await frame(tester, 300);
+    expect(tester.getTopLeft(overlayList).dx, 54);
+    expect(find.byTooltip('收起侧栏'), findsOneWidget);
+    for (var tap = 0; tap < 4; tap++) {
+      await tester.tapAt(button);
+      await frame(tester, 1);
+      await frame(tester, 40);
+    }
+    await frame(tester, 300);
+    expect(tester.getTopLeft(overlayList).dx, 54);
+    // The scrim still closes it too.
+    await tester.tapAt(const Offset(600, 500));
+    await frame(tester, 1);
+    await frame(tester, 300);
+    expect(overlayPanel, findsNothing);
+    await tester.tapAt(button);
+    await frame(tester, 1);
     await frame(tester, 300);
     expect(tester.getTopLeft(overlayList).dx, 54);
     // Escape closes it the same way.
@@ -378,7 +428,9 @@ void main() {
     await teardown(tester);
   });
 
-  // CF_MOTION_SHOTS only: every 20ms of each motion as a numbered frame (rec-<motion>-NN.png), for a video.
+  // CF_MOTION_SHOTS only: every 20ms of each motion as a numbered frame (rec-<motion>-NN.png) with its time in
+  // rec-<motion>.csv. Time is the test's fake clock: 0 = the frame the tap is handled in (the motion's first
+  // frame); frame 00 is the screen just before the tap; frame n is n×20ms later. `taps` lists extra taps by frame.
   testWidgets('records frame sequences of the motions', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(resetDebugVars);
@@ -392,14 +444,29 @@ void main() {
     await pumpApp(tester, fake, openHistory: false);
     await tester.tap(find.text('请帮我梳理一下服务启动流程').first);
     await settle(tester);
-    Future<void> record(String name, Future<void> Function() action, {int frames = 14}) async {
+    Future<void> record(String name, Future<void> Function() action,
+        {int frames = 14, Map<int, Future<void> Function()> taps = const {}}) async {
+      String measured() {
+        final overlay = overlayPanel.evaluate().isEmpty ? '' : tester.getTopLeft(overlayList).dx.toStringAsFixed(1);
+        final fade = tester
+            .widget<FadeTransition>(find.descendant(of: find.byType(SectionFade), matching: find.byType(FadeTransition)).first)
+            .opacity
+            .value;
+        return '${dockWidth(tester).toStringAsFixed(1)},$overlay,${fade.toStringAsFixed(3)}';
+      }
+
+      final log = StringBuffer('frame,t_ms,dock_width,overlay_left,page_opacity,event\n00,before,${measured()},screen before the tap\n');
       await screenshot(tester, '$shots/rec-$name-00.png');
       await action();
       await tester.pump();
       for (var at = 1; at <= frames; at++) {
         await tester.pump(const Duration(milliseconds: 20));
-        await screenshot(tester, '$shots/rec-$name-${at.toString().padLeft(2, '0')}.png');
+        final frame = at.toString().padLeft(2, '0');
+        await screenshot(tester, '$shots/rec-$name-$frame.png');
+        log.writeln('$frame,${at * 20},${measured()},${taps.containsKey(at) ? 'tap again (same point) right after this frame' : ''}');
+        await taps[at]?.call();
       }
+      File('$shots/rec-$name.csv').writeAsStringSync(log.toString());
       await settle(tester);
     }
 
@@ -411,8 +478,13 @@ void main() {
     await record('menu-chat', () => tester.tap(find.descendant(of: rail, matching: find.byTooltip('对话'))), frames: 10);
     tester.view.physicalSize = const Size(744, 1133);
     await settle(tester);
-    await record('portrait-open', () => tester.tap(find.byTooltip('打开侧栏')));
-    await record('portrait-close', () => tester.tapAt(const Offset(600, 500)));
+    final button = tester.getCenter(find.byTooltip('打开侧栏'));
+    await record('portrait-open', () => tester.tapAt(button));
+    await record('portrait-button-close', () => tester.tapAt(button));
+    // Open, then at 60ms tap the same point again: it turns back.
+    await record('portrait-button-reverse', () => tester.tapAt(button), frames: 16, taps: {3: () => tester.tapAt(button)});
+    await record('portrait-open-again', () => tester.tapAt(button));
+    await record('portrait-scrim-close', () => tester.tapAt(const Offset(600, 500)));
     await teardown(tester);
   }, skip: shots.isEmpty);
 }

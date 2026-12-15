@@ -132,7 +132,14 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   bool overlayOpen = false;
   // 1 = shown. Driven toward the wanted state from wherever they are, so a second tap mid-way turns them around.
   late final _dock = AnimationController(vsync: this, value: 1);
-  late final _slide = AnimationController(vsync: this);
+  late final _slide = AnimationController(vsync: this)
+    // Fully closed: the toolbar's own button takes over from the one floating above the overlay.
+    ..addStatusListener((status) {
+      if (status == AnimationStatus.dismissed && mounted) setState(() {});
+    });
+
+  /// The portrait overlay is out, coming or going: its toggle floats above it, where the toolbar's was.
+  bool get _overlayShown => overlayOpen || _slide.value > 0;
 
   void _drive(AnimationController controller, bool shown) {
     final duration = motionOf(context, sidebarMotion);
@@ -194,6 +201,7 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
       layout: layout,
       expanded: expanded,
       overlayOpen: overlayOpen,
+      overlayShown: layout == LayoutClass.medium && hasList && _overlayShown,
       hasContextList: hasList,
       toggle: () => _toggle(layout),
       closeOverlay: _closeOverlay,
@@ -311,9 +319,37 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
                       elevation: 14,
                       shadowColor: Colors.black38,
                       color: listPaneColor(context),
-                      child: widget.contextList,
+                      // The top row stays free for the toggle floating above it, on the toolbar's line.
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Container(
+                            height: MediaQuery.paddingOf(context).top + kToolbarHeight,
+                            decoration: BoxDecoration(
+                              border: Border(bottom: BorderSide(color: context.palette.line, width: .5)),
+                            ),
+                          ),
+                          Expanded(
+                            child: MediaQuery.removePadding(
+                              context: context,
+                              removeTop: true,
+                              child: widget.contextList ?? const SizedBox.shrink(),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
+                ),
+              // The same button at the same place as the toolbar's (leading slot, kToolbarHeight square), above the
+              // scrim and the list: it closes what it opened, and turns a slide around mid-way.
+              if (hasOverlay && _overlayShown)
+                Positioned(
+                  left: 0,
+                  top: MediaQuery.paddingOf(context).top,
+                  width: kToolbarHeight,
+                  height: kToolbarHeight,
+                  child: const Center(child: SidebarToggle(floating: true)),
                 ),
             ],
           ),
@@ -371,6 +407,7 @@ class _SidebarScope extends InheritedWidget {
     required this.layout,
     required this.expanded,
     required this.overlayOpen,
+    required this.overlayShown,
     required this.hasContextList,
     required this.toggle,
     required this.closeOverlay,
@@ -380,6 +417,7 @@ class _SidebarScope extends InheritedWidget {
   final LayoutClass layout;
   final bool expanded;
   final bool overlayOpen;
+  final bool overlayShown;
   final bool hasContextList;
   final VoidCallback toggle;
   final VoidCallback closeOverlay;
@@ -391,12 +429,16 @@ class _SidebarScope extends InheritedWidget {
       layout != oldWidget.layout ||
       expanded != oldWidget.expanded ||
       overlayOpen != oldWidget.overlayOpen ||
+      overlayShown != oldWidget.overlayShown ||
       hasContextList != oldWidget.hasContextList;
 }
 
 /// Toggles the contextual list pane (docked on >=900pt, slide-over on 600..899pt).
 class SidebarToggle extends StatelessWidget {
-  const SidebarToggle({super.key});
+  const SidebarToggle({super.key, this.floating = false});
+
+  /// The copy [WorkspaceLayout] floats above the portrait overlay; the toolbar's own steps aside meanwhile.
+  final bool floating;
 
   /// Returns a [SidebarToggle] only when the current section has a context list.
   static Widget? maybe(BuildContext context) {
@@ -409,6 +451,7 @@ class SidebarToggle extends StatelessWidget {
   Widget build(BuildContext context) {
     final scope = context.dependOnInheritedWidgetOfExactType<_SidebarScope>();
     if (scope == null || !scope.hasContextList) return const SizedBox.shrink();
+    if (!floating && scope.overlayShown) return const SizedBox.shrink();
     final open = scope.listVisible;
     // Says what a tap does next; the icon takes the accent while the portrait overlay is out. The
     // button stays where it is and can be pressed again mid-way to turn the list back.

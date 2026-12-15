@@ -35,6 +35,9 @@
     CF.app.go(trail[index], true);
   };
 
+  /** A page of the rail: 领航, 任务 and 频道 are each one; every conversation is the one page 对话. */
+  const pageOf = view => view.name === 'lead' ? 'lead:' + (view.section || '领航') : view.name;
+
   CF.app = {
     /** Leaves a page of the rail (定时, 项目, 账号, 通用) for the conversation that was open before. */
     closeSettings() {
@@ -58,6 +61,8 @@
         trailAt = trail.length - 1;
       }
       if (view.name === 'lead') CF.leadBoard.navigate(view);
+      // Another page while a fold is still moving: the columns land where they are going, at once.
+      if (pageOf(view) !== pageOf(CF.state.view)) settleFold();
       if (view.name === 'chat' && view.conversationId !== CF.state.view.conversationId) {
         const target = CF.state.conversations.find(c => c.id === view.conversationId);
         if (target && !matchesOrigin(target)) origin = '全部';
@@ -272,12 +277,15 @@
   const appNode = document.getElementById('app');
   // Only folding and unfolding moves the columns (.folding, for the length of the motion): going to another page,
   // which also brings the conversation list or takes it away, swaps them in place.
+  // Opened on the way to a page (the rail's 对话), it is in place at once: { animate: false }.
   let folding = 0;
-  const setSidebar = open => {
+  const setSidebar = (open, { animate = true } = {}) => {
     if (open === !appNode.classList.contains('sidebar-hidden')) return;
-    appNode.classList.add('folding');
-    clearTimeout(folding);
-    folding = setTimeout(() => appNode.classList.remove('folding'), 260);
+    if (animate) {
+      appNode.classList.add('folding');
+      clearTimeout(folding);
+      folding = setTimeout(() => appNode.classList.remove('folding'), 260);
+    } else settleFold();
     appNode.classList.toggle('sidebar-hidden', !open);
     // Folding away, the list takes no keys or clicks from the start, while it still fades.
     sidebar.inert = !open;
@@ -338,13 +346,19 @@
   CF.app.setBar = setBar;
   function renderWinbar() {
     const mod = CF.transport?.platform === 'darwin' ? '⌘' : 'Ctrl+';
-    const button = (cls, icon, title, run, disabled) => h('button.icon-btn' + cls, { title, 'aria-label': title, disabled: disabled || null, on: { click: run } }, CF.icon(icon, 16));
+    // A mouse press leaves the focus where it was (the draft keeps taking keys); Tab and Enter/Space still reach them.
+    const button = (cls, icon, title, run, disabled) => h('button.icon-btn' + cls, { title, 'aria-label': title, disabled: disabled || null,
+      on: { click: run, mousedown: event => event.preventDefault() } }, CF.icon(icon, 16));
+    // Drawn anew on every change: a button that had the keyboard focus hands it to its successor.
+    const kinds = ['win-back', 'win-forward', 'sidebar-toggle', 'win-new'];
+    const held = winNav.contains(document.activeElement) ? kinds.find(kind => document.activeElement.classList.contains(kind)) : null;
     winNav.replaceChildren(
       button('.win-back', 'chevron', '后退', () => travel(-1), trailTarget(-1) < 0),
       button('.win-forward', 'chevron', '前进', () => travel(1), trailTarget(1) < 0),
       button('.sidebar-toggle', 'sidebar', (sidebarOpen() ? '隐藏' : '显示') + '侧边栏（' + mod + '\\）', () => CF.app.toggleSidebar()),
       sidebarOpen() ? null : button('.win-new', 'compose', '新对话', () => newChat.click()),
     );
+    if (held) (winNav.querySelector('.' + held + ':not(:disabled)') || winNav.querySelector('.sidebar-toggle')).focus();
   }
 
   /**
@@ -380,7 +394,7 @@
     navigation.replaceChildren(...[
       leadPage('lead','领航'),
       item('chats','对话',view.name==='chat',()=>{
-        if (!sidebarOpen()) { setSidebar(true); renderWinbar(); }
+        if (!sidebarOpen()) { setSidebar(true, { animate: false }); renderWinbar(); }
         if (view.name==='chat') return;
         const last = CF.state.lastChat;
         const recent = CF.state.conversations[0];
@@ -432,11 +446,15 @@
   let shownView = '';
   /** The rail's page shown last (领航, 任务 and 频道 are each one): only going to another fades the new one in. */
   let shownPage = '';
+  function settleFold() {
+    clearTimeout(folding);
+    appNode.classList.remove('folding');
+  }
   function renderMain() {
     const { view, connected } = CF.state;
     if (!connected && view.name !== 'settings') return;
     if (view.name === 'chat') { const { turnId: _turn, ...chat } = view; CF.state.lastChat = chat; }
-    const page = view.name === 'lead' ? 'lead:' + (view.section || '领航') : view.name;
+    const page = pageOf(view);
     const container = h('div.view' + (shownPage && page !== shownPage ? '.view-enter' : ''));
     shownPage = page;
     // 项目 and 账号 are redrawn in place after every change (start, save, poll): keep where the user scrolled to.
