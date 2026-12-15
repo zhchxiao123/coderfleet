@@ -25,6 +25,20 @@ class Palette extends ThemeExtension<Palette> {
     green: Color(0xFF4CC38A), red: Color(0xFFF07070), amber: Color(0xFFE6A23C), code: Color(0xFF0B0D11),
   );
 
+  /// 柔卡, the look of 领航's pages only (as the desktop's theme.css does them): white cards on a grey canvas, and inks a step
+  /// stronger than the App's so small text keeps 4.5:1 on the grey canvas, the grey blocks and the tinted rows. [amber] is the
+  /// ember as text (--ember-ink); the ember itself, for dots and bars, is [SoftLook.ember].
+  static const softLight = Palette(
+    canvas: Color(0xFFECECF1), surface: Colors.white, fill: Color(0x0D161724), line: Color(0x17161724), text: Color(0xFF16171D),
+    text2: Color(0xFF55586A), text3: Color(0xFF5E6472), ink: Color(0xFF16171D), inkText: Colors.white, accent: Color(0xFF3347F5),
+    green: Color(0xFF12703A), red: Color(0xFFBE252B), amber: Color(0xFFAE3A0B), code: Color(0xFF0F1115),
+  );
+  static const softDark = Palette(
+    canvas: Color(0xFF111318), surface: Color(0xFF1D2027), fill: Color(0x12DCE4F5), line: Color(0x1ADCE4F5), text: Color(0xFFECEEF3),
+    text2: Color(0xFFA7ADBA), text3: Color(0xFF9AA1AE), ink: Color(0xFFECEEF3), inkText: Color(0xFF111318), accent: Color(0xFF8DA0FF),
+    green: Color(0xFF4CC38A), red: Color(0xFFFF8A8E), amber: Color(0xFFFF9A6A), code: Color(0xFF0B0D11),
+  );
+
   @override
   Palette copyWith() => this;
   @override
@@ -33,6 +47,84 @@ class Palette extends ThemeExtension<Palette> {
 
 extension PaletteOf on BuildContext {
   Palette get palette => Theme.of(this).extension<Palette>() ?? Palette.light;
+  /// The 柔卡 values on 领航's pages; elsewhere (never asked there) the light ones.
+  SoftLook get soft => Theme.of(this).extension<SoftLook>() ?? SoftLook.light;
+}
+
+/// What 柔卡 adds to [Palette] (the desktop's --soft-block, --ember, --ember-soft, --accent-soft): [block] is a grey block on a
+/// white card or sheet, [ember] the warm colour kept for what waits for the user or did not pass (dots, bars, the tint of a row;
+/// its text is [Palette.amber]), [emberSoft] and [accentSoft] the tints of a row that waits or is being done.
+class SoftLook extends ThemeExtension<SoftLook> {
+  const SoftLook({required this.block, required this.ember, required this.emberSoft, required this.accentSoft, required this.shadow});
+  final Color block, ember, emberSoft, accentSoft, shadow;
+
+  /// Corners: a sheet, a card on the canvas, a block inside a card, a row.
+  static const sheetRadius = 26.0, cardRadius = 20.0, blockRadius = 16.0, rowRadius = 14.0;
+
+  static const light = SoftLook(block: Color(0xFFF3F3F7), ember: Color(0xFFEE5D1C), emberSoft: Color(0x1AEE5D1C), accentSoft: Color(0x173347F5), shadow: Color(0x14161724));
+  static const dark = SoftLook(block: Color(0xFF262A33), ember: Color(0xFFFF8A50), emberSoft: Color(0x29FF8A50), accentSoft: Color(0x248DA0FF), shadow: Color(0x59000000));
+
+  /// A card on the canvas: no border, a faint lift.
+  List<BoxShadow> get lift => [BoxShadow(color: shadow, blurRadius: 18, offset: const Offset(0, 4))];
+
+  @override
+  SoftLook copyWith() => this;
+  @override
+  SoftLook lerp(SoftLook? other, double t) => t < 0.5 ? this : (other ?? this);
+}
+
+/// The App's theme ([app]) with 柔卡 on it, for 领航's pages only: the same fonts, the soft palette, pill buttons, borderless
+/// fields on grey, larger corners.
+ThemeData softTheme(ThemeData app) {
+  final dark = app.brightness == Brightness.dark;
+  final palette = dark ? Palette.softDark : Palette.softLight, look = dark ? SoftLook.dark : SoftLook.light;
+  final pill = WidgetStatePropertyAll<OutlinedBorder>(const StadiumBorder());
+  bool on(Set<WidgetState> states) => states.contains(WidgetState.selected);
+  final field = OutlineInputBorder(borderRadius: BorderRadius.circular(SoftLook.blockRadius), borderSide: BorderSide.none);
+  return app.copyWith(
+    scaffoldBackgroundColor: palette.canvas,
+    extensions: [...app.extensions.values.where((item) => item is! Palette && item is! SoftLook), palette, look],
+    colorScheme: app.colorScheme.copyWith(surface: palette.surface, onSurface: palette.text, onSurfaceVariant: palette.text2, primary: palette.ink,
+        onPrimary: palette.inkText, secondaryContainer: look.block, onSecondaryContainer: palette.text, outline: palette.line, outlineVariant: palette.line,
+        surfaceContainerHighest: look.block, surfaceContainerHigh: palette.surface, surfaceContainerLow: palette.surface, surfaceContainer: palette.surface),
+    appBarTheme: app.appBarTheme.copyWith(backgroundColor: palette.canvas, foregroundColor: palette.text,
+        titleTextStyle: app.appBarTheme.titleTextStyle?.copyWith(color: palette.text, fontWeight: FontWeight.w700, letterSpacing: -0.2)),
+    dividerTheme: DividerThemeData(color: palette.line, thickness: 0.5, space: 0.5),
+    filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(backgroundColor: palette.ink, foregroundColor: palette.inkText,
+        minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 18), textStyle: const TextStyle(fontWeight: FontWeight.w600)).copyWith(shape: pill)),
+    // A second answer is a grey pill, not an outline.
+    outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(foregroundColor: palette.text, backgroundColor: palette.fill, side: BorderSide.none,
+        minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 18), textStyle: const TextStyle(fontWeight: FontWeight.w600)).copyWith(shape: pill)),
+    textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: palette.text, minimumSize: const Size(0, 44)).copyWith(shape: pill)),
+    iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(foregroundColor: palette.text2, minimumSize: const Size(44, 44))),
+    inputDecorationTheme: InputDecorationTheme(filled: true, fillColor: look.block, isDense: true, hintStyle: TextStyle(color: palette.text3),
+        border: field, enabledBorder: field, disabledBorder: field,
+        focusedBorder: field.copyWith(borderSide: BorderSide(color: palette.accent, width: 1.4))),
+    bottomSheetTheme: BottomSheetThemeData(backgroundColor: palette.surface, surfaceTintColor: Colors.transparent, showDragHandle: true, dragHandleColor: palette.line,
+        dragHandleSize: const Size(38, 4.5), modalBarrierColor: Colors.black.withValues(alpha: dark ? 0.5 : 0.36),
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(SoftLook.sheetRadius)))),
+    dialogTheme: DialogThemeData(backgroundColor: palette.surface, surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24))),
+    cardTheme: CardThemeData(color: palette.surface, surfaceTintColor: Colors.transparent, elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(SoftLook.cardRadius))),
+    // Picked: an ink pill; the others grey, no outline, no tick.
+    chipTheme: ChipThemeData(
+      color: WidgetStateProperty.resolveWith((states) => on(states) ? palette.ink : palette.fill),
+      side: BorderSide.none, shape: const StadiumBorder(), showCheckmark: false,
+      labelStyle: TextStyle(color: WidgetStateColor.resolveWith((states) => on(states) ? palette.inkText : palette.text2), fontWeight: FontWeight.w500),
+    ),
+    switchTheme: SwitchThemeData(
+      thumbColor: const WidgetStatePropertyAll(Colors.white),
+      trackColor: WidgetStateProperty.resolveWith((states) => on(states) ? palette.accent : (dark ? const Color(0x33DCE4F5) : const Color(0x29161724))),
+      trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+    ),
+    radioTheme: RadioThemeData(fillColor: WidgetStateProperty.resolveWith((states) => on(states) ? palette.accent : palette.text3)),
+    checkboxTheme: CheckboxThemeData(fillColor: WidgetStateProperty.resolveWith((states) => on(states) ? palette.accent : Colors.transparent),
+        side: BorderSide(color: palette.text3, width: 1.5), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5))),
+    progressIndicatorTheme: ProgressIndicatorThemeData(color: palette.accent),
+    listTileTheme: ListTileThemeData(iconColor: palette.text2, textColor: palette.text, selectedColor: palette.accent, selectedTileColor: look.accentSoft),
+    expansionTileTheme: ExpansionTileThemeData(shape: const Border(), collapsedShape: const Border(), iconColor: palette.text3, collapsedIconColor: palette.text3),
+  );
 }
 
 /// [fontFamily] and [fontFamilyFallback] are for tests; on phones the system font (with its CJK fallback) is used.

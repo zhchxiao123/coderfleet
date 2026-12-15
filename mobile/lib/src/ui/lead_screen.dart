@@ -134,7 +134,8 @@ String leadTally(Iterable<LeadItem> list) {
   );
 }
 
-class LeadScreen extends StatefulWidget {
+/// 领航's pages, in 柔卡 ([softTheme]): the page and every sheet and dialog it opens; the side menu keeps the App's own look.
+class LeadScreen extends StatelessWidget {
   const LeadScreen({super.key, required this.client, required this.feed, this.initialTask = '', this.initialPage=Destination.lead, this.initialChannel='', this.select, this.wait = const Duration(seconds: 25), this.attachmentSource = pickAttachments});
   final BackendClient client;
   final String initialTask;
@@ -146,10 +147,30 @@ class LeadScreen extends StatefulWidget {
   final Duration wait;
   final AttachmentSource attachmentSource;
   @override
-  State<LeadScreen> createState() => _LeadScreenState();
+  Widget build(BuildContext context) {
+    final app = Theme.of(context);
+    return Theme(data: softTheme(app), child: _LeadPage(screen: this, app: app));
+  }
 }
 
-class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
+class _LeadPage extends StatefulWidget {
+  const _LeadPage({required this.screen, required this.app});
+  final LeadScreen screen;
+  /// The App's own theme, for what on this page is not 领航's (the side menu).
+  final ThemeData app;
+  BackendClient get client => screen.client;
+  String get initialTask => screen.initialTask;
+  ConversationFeed get feed => screen.feed;
+  Destination get initialPage => screen.initialPage;
+  String get initialChannel => screen.initialChannel;
+  ValueChanged<Destination>? get select => screen.select;
+  Duration get wait => screen.wait;
+  AttachmentSource get attachmentSource => screen.attachmentSource;
+  @override
+  State<_LeadPage> createState() => _LeadScreenState();
+}
+
+class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   late final LeadFeed lead = LeadFeed(widget.client, wait: widget.wait)..start();
   late String _channel = widget.initialChannel;
   late String _tab = widget.initialTask.isNotEmpty || widget.initialPage==Destination.tasks ? '任务'
@@ -896,9 +917,9 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       final view = lead.view;
       final board=view?.board;
       return Scaffold(
-        drawer: board==null ? null : WorkspaceDrawer(feed:widget.feed,board:board,select:_select,
+        drawer: board==null ? null : Theme(data: widget.app, child: WorkspaceDrawer(feed:widget.feed,board:board,select:_select,
           active:_tab=='任务'?Destination.tasks:_tab=='频道'?Destination.channels:Destination.lead,
-          openChannel:(id)=>_navigate('对话',channel:id)),
+          openChannel:(id)=>_navigate('对话',channel:id))),
         appBar: AppBar(
           leading:board==null?null:const SidebarButton(),
           titleSpacing:0,
