@@ -381,73 +381,39 @@ class LeadResolved {
   String get who => byUser ? (follow ? '你按建议定了' : '你说') : byLead ? '领航转过去' : '已在对话里处理';
 }
 
-/// What a line went by (node-app/src/lead-memory.ts `Basis`): a rule (`rule`), a cell it may act in by itself (`grant`: [ref] is the
-/// grant, [text] the cell's name), something it remembers (`judgment` / `fact`) or a playbook (`playbook`: [ref] is its id, [text]
-/// names it with version and step, 〔修 bug v1〕 第 2 步), as it read then. `gone`: deleted since (the rule taken
-/// away, the memory deleted); it still reads as it was.
-class LeadBasis {
-  LeadBasis({required this.kind, required this.ref, required this.text, this.gone = false});
-  factory LeadBasis.fromJson(Map<String, dynamic> json) => LeadBasis(kind: _text(json['kind']), ref: _text(json['ref']), text: _text(json['text']), gone: json['gone'] == true);
-  final String kind, ref, text;
-  final bool gone;
-  bool get remembered => kind == 'judgment' || kind == 'fact';
-  bool get grant => kind == 'grant';
-  bool get playbook => kind == 'playbook';
+/// One of the texts 领航 goes by (node-app/src/lead-files.ts): 规矩 or 记忆, whole, as GET lead/knowledge gives it. [version]: what a save
+/// is checked against; [limit]: how long it may be. [outside] (规矩 only): the file was changed outside the App, so 领航 goes by none of
+/// it until the user saves it again.
+class LeadText {
+  LeadText({this.text = '', this.version = '', this.limit = 0, this.outside = false});
+  factory LeadText.fromJson(Map<String, dynamic> json) =>
+      LeadText(text: _text(json['text']), version: _text(json['version']), limit: json['limit'] is int ? json['limit'] as int : 0, outside: json['outside'] == true);
+  final String text, version;
+  final int limit;
+  final bool outside;
 }
 
-/// One step of a playbook (node-app/src/lead-playbooks.ts `PlaybookStep`): what to do, what it must show to count as done (验收, ''
-/// none) and whether it is a 停点 (the user looks before it goes on).
-class LeadPlaybookStep {
-  LeadPlaybookStep({required this.text, this.check = '', this.stop = false});
-  factory LeadPlaybookStep.fromJson(Map<String, dynamic> json) => LeadPlaybookStep(text: _text(json['text']), check: _text(json['check']), stop: json['stop'] == true);
-  final String text, check;
-  final bool stop;
-}
-
-List<LeadPlaybookStep> _steps(Object? value) => _maps(value).map(LeadPlaybookStep.fromJson).where((step) => step.text.isNotEmpty).toList();
-
-/// A version of a playbook: its number, when it was made, what changed ('' the first), and its words.
-class LeadPlaybookVersion {
-  LeadPlaybookVersion({required this.v, this.at, this.note = '', this.when = '', this.steps = const []});
-  factory LeadPlaybookVersion.fromJson(Map<String, dynamic> json) => LeadPlaybookVersion(
-        v: json['v'] is int ? json['v'] as int : 0, at: DateTime.tryParse(_text(json['at'])), note: _text(json['note']), when: _text(json['when']), steps: _steps(json['steps']));
-  final int v;
-  final DateTime? at;
-  final String note, when;
-  final List<LeadPlaybookStep> steps;
-}
-
-/// 打法: a way of doing a kind of work the user keeps (the view's `playbooks`; lead-playbooks.ts). [project] '' is every project;
-/// [source] `user` (they dictated it) or `lead` (领航 offered it from what it saw). [version], [when] and [steps] are the version in
-/// use; [versions] all of them, oldest first. [open]: conversations along it now, at most [maxOpen] ([BackendClient.leadPlaybook]).
+/// 打法: a way of doing a kind of work the user keeps, as a text ([slug] names its file, [title] is its first heading).
 class LeadPlaybook {
-  LeadPlaybook({required this.id, required this.name, this.project = '', this.source = 'user', this.version = 1, this.when = '', this.steps = const [],
-      this.versions = const [], this.uses = 0, this.lastUsed, this.maxOpen = 3, this.open = 0});
-  factory LeadPlaybook.fromJson(Map<String, dynamic> json) => LeadPlaybook(
-        id: _text(json['id']), name: _text(json['name']), project: _text(json['project']), source: _text(json['source']) == 'lead' ? 'lead' : 'user',
-        version: json['version'] is int ? json['version'] as int : 1, when: _text(json['when']), steps: _steps(json['steps']),
-        versions: _maps(json['versions']).map(LeadPlaybookVersion.fromJson).where((item) => item.v > 0).toList(),
-        uses: json['uses'] is int ? json['uses'] as int : 0, lastUsed: DateTime.tryParse(_text(json['lastUsed'])),
-        maxOpen: json['maxOpen'] is int ? json['maxOpen'] as int : 3, open: json['open'] is int ? json['open'] as int : 0);
-  final String id, name, project, source, when;
-  final int version, uses, maxOpen, open;
-  final DateTime? lastUsed;
-  final List<LeadPlaybookStep> steps;
-  final List<LeadPlaybookVersion> versions;
+  LeadPlaybook({required this.slug, required this.title, this.text = '', this.version = ''});
+  factory LeadPlaybook.fromJson(Map<String, dynamic> json) =>
+      LeadPlaybook(slug: _text(json['slug']), title: _text(json['title']), text: _text(json['text']), version: _text(json['version']));
+  final String slug, title, text, version;
 }
 
-/// The playbook a 「存成打法？」 row would keep (lead-playbooks.ts `PlaybookDraft`): [replaces] the id of the one it would be the next
-/// version of ('' a new one), [note] what changed.
-class LeadPlaybookDraft {
-  LeadPlaybookDraft({required this.name, this.project = '', this.when = '', this.steps = const [], this.replaces = '', this.note = ''});
-  factory LeadPlaybookDraft.fromJson(Map<String, dynamic> json) => LeadPlaybookDraft(
-        name: _text(json['name']), project: _text(json['project']), when: _text(json['when']), steps: _steps(json['steps']), replaces: _text(json['replaces']), note: _text(json['note']));
-  final String name, project, when, replaces, note;
-  final List<LeadPlaybookStep> steps;
+/// 规矩、记忆、打法 as GET lead/knowledge returns them, and each save of one ([BackendClient.leadSaveText], [BackendClient.leadSavePlaybook]).
+/// [builtIn]: the rules that are code, shown beside 规矩, not the user's to change.
+class LeadKnowledge {
+  LeadKnowledge({required this.rules, required this.memory, this.builtIn = const [], this.playbooks = const [], this.playbookLimit = 0});
+  factory LeadKnowledge.fromJson(Map<String, dynamic> json) => LeadKnowledge(
+        rules: LeadText.fromJson(_map(json['rules'])), memory: LeadText.fromJson(_map(json['memory'])), builtIn: _strings(json['builtIn']),
+        playbooks: _maps(json['playbooks']).map(LeadPlaybook.fromJson).where((item) => item.slug.isNotEmpty).toList(),
+        playbookLimit: json['playbookLimit'] is int ? json['playbookLimit'] as int : 0);
+  final LeadText rules, memory;
+  final List<String> builtIn;
+  final List<LeadPlaybook> playbooks;
+  final int playbookLimit;
 }
-
-/// A playbook and step a line or card is about (lead-playbooks.ts `Play`).
-typedef LeadPlay = ({String id, String name, int version, int step});
 
 /// One tool of an outside tool server (node-app/src/lead-mcp.ts `McpTool`): its name, what it says it does, and the tier the user set
 /// (`off` never offered, `read` 领航 calls it by itself and each call leaves a line, `ask` each call is a card the user approves).
@@ -496,98 +462,42 @@ class LeadToolCall {
   final int size;
 }
 
-/// One cell of the 授权 grid (node-app/src/lead.ts `grantCells`): a kind of thing ([type], named by [LeadView.grantTypes]) in a project
-/// or in every project. `L2`: 领航 does it by itself, leaves a line, and the user can 改口; `L1`: it asks first.
-class LeadGrantCell {
-  LeadGrantCell({required this.type, required this.level, this.grant = '', this.from = '', this.since, this.expires, this.lastUsed, this.source = '',
-      this.reason = '', this.expired, this.agree = 0, this.total = 0, this.offered = '', this.declined = ''});
-  factory LeadGrantCell.fromJson(Map<String, dynamic> json) => LeadGrantCell(
-        type: _text(json['type']), level: _text(json['level']) == 'L2' ? 'L2' : 'L1', grant: _text(json['grant']), from: _text(json['from']),
-        since: DateTime.tryParse(_text(json['since'])), expires: DateTime.tryParse(_text(json['expires'])), lastUsed: DateTime.tryParse(_text(json['lastUsed'])),
-        source: _text(json['source']), reason: _text(json['reason']), expired: DateTime.tryParse(_text(json['expired'])),
-        agree: json['agree'] is int ? json['agree'] as int : 0, total: json['total'] is int ? json['total'] as int : 0,
-        offered: _text(json['offered']), declined: _text(json['declined']));
-  final String type, level;
-  /// The setting it goes by ('' for a plain L1), and where it is set: `own` on this row, `all` on 所有项目 (inherited).
-  final String grant, from;
-  /// When that setting was made, when it ends (null: never), when an L2 last went into something done (null: not yet).
-  final DateTime? since, expires, lastUsed;
-  /// How it was set: `default` / `grid` / `card`, or `downgrade` (it went back to asking by itself, [reason] says why).
-  final String source, reason;
-  /// This row's own setting ran out (when); the cell now goes by 所有项目.
-  final DateTime? expired;
-  /// The user's own decisions here lately that matched 领航's view, out of how many.
-  final int agree, total;
-  /// An open grant card offers this cell (its id): it waits for the user's 授权.
-  final String offered;
-  /// An upgrade the user waved off: until when (ISO), or `never` (这类别提); '' when not.
-  final String declined;
-  bool get direct => level == 'L2';
-  bool get inherited => from == 'all';
-  /// This row has a setting of its own (live, or run out): only then can a project row go back to 所有项目 ([BackendClient.leadSetGrant] `reset`).
-  bool get own => from == 'own' || expired != null;
-  bool get downgraded => source == 'downgrade';
+/// One step of a run of 领航's: the call ([tool]: its title and how it went), what it was on by name ([target]: a conversation,
+/// a file, a program; '' when it names none) and what the model wrote before it ([summary]).
+typedef LeadStep = ({Tool tool, String summary, String target});
+/// How many steps, and how many of them did not go through, as both Apps say it on a fold.
+String leadStepsCount(List<LeadStep> steps) {
+  final failed = steps.where((step) => step.tool.status == ToolStatus.failed).length;
+  return '${steps.length} 步${failed == 0 ? '' : ' · $failed 步没成'}';
 }
+List<LeadStep> _leadSteps(Object? value) => [for (final step in _maps(value)) (tool: Tool.fromJson(step), summary: _text(step['summary']), target: _text(step['target']))];
 
-/// A row of the 授权 grid: [project] ('' 所有项目, always the first row) and a cell per kind of thing.
-class LeadGrantRow {
-  LeadGrantRow({required this.project, this.cells = const []});
-  factory LeadGrantRow.fromJson(Map<String, dynamic> json) =>
-      LeadGrantRow(project: _text(json['project']), cells: _maps(json['cells']).map(LeadGrantCell.fromJson).where((cell) => cell.type.isNotEmpty).toList());
-  final String project;
-  final List<LeadGrantCell> cells;
-}
-
-/// What a `grant` card offers: a cell ([project] '' every project, [type]) to make L2, until [expires] (null: no end). `offer`: `upgrade`
-/// (领航 offers it from the numbers, [agree] of [total] decisions like its view) or `asked` (the user asked for it in words).
-class LeadGrantOffer {
-  LeadGrantOffer({required this.project, required this.type, this.expires, this.offer = '', this.agree = 0, this.total = 0});
-  factory LeadGrantOffer.fromJson(Map<String, dynamic> json) => LeadGrantOffer(
-        project: _text(json['project']), type: _text(json['type']), expires: DateTime.tryParse(_text(json['expires'])), offer: _text(json['offer']),
-        agree: json['agree'] is int ? json['agree'] as int : 0, total: json['total'] is int ? json['total'] as int : 0);
-  final String project, type, offer;
-  final DateTime? expires;
-  final int agree, total;
-  bool get upgrade => offer == 'upgrade';
-}
-
-/// Something 领航 remembers (the view's `memories`): never a permission. `judgment`: how the user settles a kind of thing (kept only
-/// when they said so); `fact`: something it checked in a project itself. `project` '' is every project.
-class LeadMemory {
-  LeadMemory({required this.id, required this.kind, this.project = '', required this.text, this.why = '', this.source = '', this.at, this.uses = 0,
-      this.lastUsed, this.checked, this.sourceText = '', this.stale = false});
-  factory LeadMemory.fromJson(Map<String, dynamic> json) => LeadMemory(
-        id: _text(json['id']), kind: _text(json['kind']), project: _text(json['project']), text: _text(json['text']), why: _text(json['why']),
-        source: _text(json['source']), at: DateTime.tryParse(_text(json['at'])), uses: json['uses'] is int ? json['uses'] as int : 0,
-        lastUsed: DateTime.tryParse(_text(json['lastUsed'])), checked: DateTime.tryParse(_text(json['checked'])), sourceText: _text(json['sourceText']),
-        stale: json['stale'] == true);
-  final String id, kind, project, text, why, source;
-  /// When it was kept, how often it was cited and when last; a fact: when it was last checked (null until checked again: [at] then).
-  final DateTime? at, lastUsed, checked;
-  final int uses;
-  /// A judgment: the words of the user's it came from ('' when not kept).
-  final String sourceText;
-  bool get fact => kind == 'fact';
-  /// A fact old enough to be checked again before it is gone by: the backend says so (lead-memory.ts `stale`), one reading for both Apps.
-  final bool stale;
+/// A run of 领航's going on for an event (not on the user's own words), as the view lists it in `going`: [run] names it for 停止,
+/// [label] says what it is about, [step] what it is doing now ('' while it thinks), [steps] what it has done so far.
+class LeadGoing {
+  LeadGoing({required this.run, this.label = '', this.conversationId = '', this.conversation = '', this.projectId = '', this.taskId = '', this.task = '', this.channel = '', this.step = '', this.steps = const []});
+  factory LeadGoing.fromJson(Map<String, dynamic> json) => LeadGoing(
+        run: _text(json['run']), label: _text(json['label']), conversationId: _text(json['conversationId']), conversation: _text(json['conversation']), projectId: _text(json['projectId']),
+        taskId: _text(json['taskId']), task: _text(json['task']), channel: _text(json['channel']), step: _text(json['step']), steps: _leadSteps(json['steps']));
+  final String run, label, conversationId, conversation, projectId, taskId, task, channel, step;
+  final List<LeadStep> steps;
 }
 
 /// One entry of 领航's thread: `user` / `lead` / `note` (text), `did` (what it settled),
-/// `seen` (a finished turn with nothing for the user), `ask` (handed to the user) or `remember` (记住？: a judgment it offers to keep;
-/// kind `playbook`: 存成打法？, a playbook it offers to keep) or `tool` (an outside tool it called, [tool]).
+/// `seen` (a finished turn with nothing for the user), `ask` (handed to the user) or `remember` (记住？: a line it offers to add to
+/// 记忆 or 规矩, [target]) or `tool` (an outside tool it called, [tool]).
 class LeadItem {
   LeadItem({
-    required this.id, required this.type, this.queued = false, this.requestId = '', this.partial = '', this.into = '', this.progress = const [], this.progressId = '', this.channel = '', this.taskId = '', this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
+    required this.id, required this.type, this.queued = false, this.requestId = '', this.partial = '', this.into = '', this.progress = const [], this.steps = const [], this.progressId = '', this.channel = '', this.taskId = '', this.text = '', this.conversationId = '', this.conversation = '', this.projectId = '',
     this.action = '', this.asked = '', this.said = '', this.reason = '', this.evidence = const [], this.undo = '', this.undone = false,
     this.kind = '', this.title = '', this.rule = '', this.quote, this.review = '', this.why = '', this.lean = '', this.options = const [], this.questions = const [], this.free = false, this.resolved,
     this.attachments = const [], this.files = const [], this.turnId = '', this.dismissed = false, this.archived = false, this.at, this.run = '', this.reminder = '',
-    this.amend = false, this.amended = '', this.advised = false, this.limits, this.tick,
-    this.basis = const [], this.project = '', this.from = '', this.fromText = '', this.done = '', this.memory = '', this.act = '', this.grant, this.playbook, this.source = '', this.play, this.tool,
+    this.amended = '', this.advised = false, this.limits, this.tick, this.proactive = '',
+    this.target = 'memory', this.project = '', this.from = '', this.fromText = '', this.done = '', this.tool,
   });
   factory LeadItem.fromJson(Map<String, dynamic> json) => LeadItem(
-        progress: [for (final step in _maps(json['progress']))
-          (tool: Tool.fromJson(step), summary: _text(step['summary']))],
-        requestId: _text(json['requestId']), partial: _text(json['partial']), into: _text(json['into']),
+        progress: _leadSteps(json['progress']), steps: _leadSteps(json['steps']),
+        requestId: _text(json['requestId']), partial: _text(json['partial']), into: _text(json['into']), proactive: _text(json['proactive']),
         progressId: _text(json['progressId']),
         id: _text(json['id']), queued: json['queued'] == true, channel: _text(json['channel']), taskId: _text(json['taskId']), type: _text(json['type']), text: _text(json['text']), conversationId: _text(json['conversationId']),
         conversation: _text(json['conversation']), projectId: _text(json['projectId']), action: _text(json['action']), asked: _text(json['asked']),
@@ -599,14 +509,10 @@ class LeadItem {
         resolved: json['resolved'] is Map ? LeadResolved(answer: _text(_map(json['resolved'])['answer']), by: _text(_map(json['resolved'])['by']), at: DateTime.tryParse(_text(_map(json['resolved'])['at'])), follow: _map(json['resolved'])['follow'] == true) : null,
         attachments: _strings(json['attachments']), files: _strings(json['files']), turnId: _text(json['turnId']),
         dismissed: json['dismissed'] == true, archived: json['archived'] == true, at: DateTime.tryParse(_text(json['at'])), run: _text(json['run']), reminder: _text(json['reminder']),
-        amend: json['amend'] == true, amended: _text(json['amended']), advised: json['advised'] == true, limits: _mergeLimits(json['limits']),
+        amended: _text(json['amended']), advised: json['advised'] == true, limits: _mergeLimits(json['limits']),
         tick: json['tick'] is Map ? (lead: _text(_map(json['tick'])['lead']), text: _text(_map(json['tick'])['text']), note: _text(_map(json['tick'])['note']), answer: _text(_map(json['tick'])['answer'])) : null,
-        basis: _maps(json['basis']).map(LeadBasis.fromJson).where((item) => item.ref.isNotEmpty).toList(),
-        project: _text(json['project']), from: _text(json['from']), fromText: _text(json['fromText']), done: _text(json['done']), memory: _text(json['memory']),
-        act: _text(json['act']), grant: json['grant'] is Map ? LeadGrantOffer.fromJson(_map(json['grant'])) : null,
-        playbook: json['playbook'] is Map ? LeadPlaybookDraft.fromJson(_map(json['playbook'])) : null, source: _text(json['source']),
-        play: json['play'] is Map && _text(_map(json['play'])['id']).isNotEmpty ? (id: _text(_map(json['play'])['id']), name: _text(_map(json['play'])['name']),
-            version: _map(json['play'])['version'] is int ? _map(json['play'])['version'] as int : 1, step: _map(json['play'])['step'] is int ? _map(json['play'])['step'] as int : 1) : null,
+        target: json['target'] is String ? json['target'] as String : 'memory',
+        project: _text(json['project']), from: _text(json['from']), fromText: _text(json['fromText']), done: _text(json['done']),
         tool: json['type'] == 'tool' ? LeadToolCall.made(json) : json['tool'] is Map ? LeadToolCall.asked(_map(json['tool'])) : null);
   final String id, channel, taskId, type, text, conversationId, conversation, projectId;
   /// The run of 领航 that wrote it ('' for a line written outside one): a reply and the conversations it opened in the same run go together.
@@ -615,13 +521,17 @@ class LeadItem {
   final String action, asked, said, reason, undo;
   final List<LeadEvidence> evidence;
   final bool queued, undone;
-  final List<({Tool tool, String summary})> progress;
+  /// (The user's words.) What the run on them did, step by step: each as it comes while the run goes on.
+  final List<LeadStep> progress;
+  /// What the run that wrote this line did (an event's run: a turn that ended, an approval, a job, a joint check), on the first
+  /// line that run wrote. Shown folded under the line.
+  final List<LeadStep> steps;
   final String progressId, requestId, partial;
   /// (The user's words.) The line whose run took these in, said while it was going on; its reply answers both.
   final String into;
-  /// `did`: 改口 can still take it back ([BackendClient.leadAmend]): words 领航 sent a conversation by itself (`reply`), or an offer it
-  /// left alone (`skip`, where `asked` is the offer and nothing was sent). [amended]: what the user said there instead ('' when not taken back).
-  final bool amend;
+  /// (领航's words.) Said unasked, and what brought them: `brief` (the day's brief), `patrol` (what a patrol found), `alarm` (an alarm it had set); '' for an answer.
+  final String proactive;
+  /// `did`, on lines an older version wrote: what the user said instead of 领航's words there (改口; '' when not taken back), shown as history.
   final String amended;
   /// `ask`: 按建议办 means an answer this card takes, so it may be answered with the others at once ([BackendClient.leadFollow]).
   final bool advised;
@@ -658,23 +568,12 @@ class LeadItem {
   final String turnId;
   /// When the line was written.
   final DateTime? at;
-  /// `did`, `ask`, `lead`: what it went by (the rule an approval cites, the memories 领航 cited), as each read then.
-  final List<LeadBasis> basis;
-  /// `remember` (记住？): the project the judgment would hold for ('' every project), the card or line of the user's it comes from,
-  /// `done` once settled (`saved` / `skipped`, '' while open) and, saved, the memory it became.
-  final String project, from, done, memory;
+  /// `remember` (记住？): where its line would go (`memory` 记忆, `rules` 规矩, `playbook` a playbook an older version drafted, whole in
+  /// [text]), the project it holds for ('' every project), the card or line of the user's it comes from, and `done` once settled
+  /// (`saved` / `skipped`, '' while open).
+  final String target, project, from, done;
   /// A 记住？ row: what it came from in a line (the card's subject or the user's words; '' when not known).
   final String fromText;
-  /// `ask`, `did`: which kind of thing it is in the 授权 grid (one of [LeadView.grantTypes]' keys); '' none.
-  final String act;
-  /// `ask` of kind `grant`: the cell it offers; null on every other line.
-  final LeadGrantOffer? grant;
-  /// `remember` of kind `playbook` (存成打法？): the playbook it would keep, and who offered it ([source] `user`: the user dictated it;
-  /// `lead`: 领航 read it from their conversations). Null on every other line.
-  final LeadPlaybookDraft? playbook;
-  final String source;
-  /// `ask`, `did` along a playbook: which and the step (a finished card's [lean] is that step's message); null otherwise.
-  final LeadPlay? play;
   /// `ask` of kind `tool`: the call it asks to make; `tool`: the call made. Null on every other line.
   final LeadToolCall? tool;
   bool get canUndo => undo.isNotEmpty && !undone;
@@ -707,19 +606,13 @@ class LeadWatch {
   return files is int && lines is int ? (files: files, lines: lines) : null;
 }
 
-class LeadRule {
-  LeadRule(this.text, {this.fixed = false});
-  final String text;
-  /// Also enforced in code: cannot be removed.
-  final bool fixed;
-}
 
 class LeadChannel {
   LeadChannel.fromJson(Map<String, dynamic> data)
       : id = _text(data['id']), name = _text(data['name']), purpose = _text(data['purpose']),
-        note = _text(data['note']), projects = _strings(data['projects']), preferred = _text(data['defaultProject']),
+        projects = _strings(data['projects']), preferred = _text(data['defaultProject']),
         pinned = data['pinned'] == true, automatic = data['automatic'] == true;
-  final String id, name, purpose, preferred, note;
+  final String id, name, purpose, preferred;
   final bool automatic, pinned;
   final List<String> projects;
 }
@@ -733,10 +626,38 @@ class TaskNotice {
   bool get valid => id.isNotEmpty && version.isNotEmpty && const {'ready', 'gap', 'blocked'}.contains(verdict);
 }
 
+/// Something 领航 said unasked, as the conversation feed lists it: the day's brief, what a patrol or an alarm of its own turned up.
+class LeadNotice {
+  LeadNotice.fromJson(Map<String, dynamic> data) : id = _text(data['id']), kind = _text(data['kind']), text = _text(data['text']);
+  final String id, kind, text;
+  bool get valid => id.isNotEmpty && text.isNotEmpty;
+}
+
 class TaskAssessment {
   TaskAssessment.fromJson(Map<String,dynamic> data)
-      : verdict = _text(data['verdict']), summary = _text(data['summary']), evidence = _text(data['evidence']), next = _text(data['next']);
-  final String verdict, summary, evidence, next;
+      : verdict = _text(data['verdict']), summary = _text(data['summary']), evidence = _text(data['evidence']), next = _text(data['next']),
+        unconfirmed = _text(data['unconfirmed']);
+  /// [unconfirmed]: what the check found no evidence for, said plainly (未确认).
+  final String verdict, summary, evidence, next, unconfirmed;
+}
+
+/// A step of a task as its kept conversation wrote it, with the state the backend read for it from what is the case
+/// (todo 还没到, doing 在做, you 等你, fail 没过, check 待核对, done 做完; [label] says it). [who]: 领航, 你, or the conversation's name.
+class TaskStep {
+  TaskStep.fromJson(Map<String, dynamic> data)
+      : text = _text(data['text']), who = _text(data['who']), state = _text(data['state']), label = _text(data['label']), note = _text(data['note']);
+  final String text, who, state, label, note;
+}
+
+/// One file of a task's 成果: one 领航 wrote in its own directory ([source] 'lead', [path] read with GET lead/files), or one a
+/// conversation sent ([source] 'conversation', read by its [turn]).
+class TaskDeliverable {
+  TaskDeliverable.fromJson(Map<String, dynamic> data)
+      : name = _text(data['name']), path = _text(data['path']), source = _text(data['source']), by = _text(data['by']),
+        turn = _text(data['turn']), project = _text(data['project']), at = DateTime.tryParse(_text(data['at']))?.toLocal();
+  final String name, path, source, by, turn, project;
+  final DateTime? at;
+  bool get mine => source == 'lead';
 }
 
 class TaskWorker {
@@ -745,54 +666,73 @@ class TaskWorker {
         state = _text(data['state']), question = _text(data['question']), result = _text(data['result']),
         previous = data['previous'] == true, running = data['running'] == true || data['state'] == 'run',
         branch = _text(_map(_map(data['part'])['environment'])['branch']), reviewSkipped = _text(data['reviewSkipped']),
-        dispatched = data['part'] is Map, linkedOnly = data['delegated'] == false, branchPending = data['branchPending'] == true,
+        dispatched = data['part'] is Map, linkedOnly = data['delegated'] == false,
         canHandoff = data['canHandoff'] == true, failure = _text(data['failure']), account = _text(data['account']),
         steps = _strings(_map(data['part'])['steps']), check = _text(_map(data['part'])['check']),
         assessment = data['assessment'] is Map ? TaskAssessment.fromJson(_map(data['assessment'])) : null,
-        files = _strings(data['files']), fileTurns = _map(data['fileTurns']);
+        files = _strings(data['files']);
   final String id, name, project, state, question, result, check, failure, account;
   final List<String> steps;
   final TaskAssessment? assessment;
   String get label => previous ? '已交接' : failure.isNotEmpty ? '失败' : running ? '执行中'
       : state == 'review' ? '已交回' : state == 'missing' ? '对话不可用' : '待处理';
-  final bool dispatched, previous, canHandoff, running, linkedOnly, branchPending;
+  final bool dispatched, previous, canHandoff, running, linkedOnly;
   final String branch, reviewSkipped;
   final List<String> files;
-  final Map<String, dynamic> fileTurns;
 }
 
 class LeadTask {
   LeadTask.fromJson(Map<String, dynamic> data)
       : id = _text(data['id']), title = _text(data['title']), channel = _text(data['channel']), goal = _text(data['goal']),
         updated = DateTime.tryParse(_text(data['updated']))?.toLocal(),
-        status = _text(data['status']), project = _text(data['project']), summary = _text(data['summary']),
+        status = _text(data['status']), phase = _text(data['phase']), stands = _text(data['label']), guide = _text(data['guide']),
+        project = _text(data['project']), summary = _text(data['summary']), next = _text(data['next']), line = _text(data['line']),
         workers = _maps(data['workers']).map(TaskWorker.fromJson).toList(),
-        history = _maps(data['history']).map((e) => (at: _text(e['at']), text: _text(e['text']), evidence: _text(e['evidence']))).toList(),
-        note = _text(data['note']), paused = data['paused'] == true, ready = data['ready'] == true,
-        canVerify = data['canVerify'] == true,
+        steps = _maps(data['steps']).map(TaskStep.fromJson).toList(),
+        deliverables = _maps(data['deliverables']).map(TaskDeliverable.fromJson).toList(),
+        history = _maps(data['history']).map((e) => (at: _text(e['at']), text: _text(e['text']), evidence: _text(e['evidence']), kind: _text(e['kind']))).toList(),
+        paused = data['paused'] == true, ready = data['ready'] == true,
+        canVerify = data['canVerify'] == true, canFinish = data['canFinish'] == true, autoMerge = data['autoMerge'] == true,
+        running = data['running'] is int ? data['running'] as int : 0,
+        conversations = _strings(data['conversations']),
         assessment = data['assessment'] is Map ? TaskAssessment.fromJson(_map(data['assessment'])) : null,
-        autoUsed = data['autoUsed'] as int? ?? 0, autoLimit = data['autoLimit'] as int? ?? 0,
+        budget = data['budget'] is int ? data['budget'] as int : 0, rounds = data['rounds'] is int ? data['rounds'] as int : 0,
+        spent = data['spent'] == true, cost = _text(data['cost']),
         pinned = data['pinned'] == true, arranging = data['arranging'] == true;
-  final String id, title, channel, goal, status, project, summary;
+  /// [status]: the list's group (wait 等你, held 停着, run 正在做, suggested, later, done); [phase]: where an active task stands
+  /// (ask, accept 待验收, work, check 领航在核对, held), [stands] in words, and [guide] whose move it is, in a sentence.
+  /// [summary], [next] and [steps] are what the task's conversation wrote; [line] is the task in one line for the list.
+  final String id, title, channel, goal, status, phase, stands, guide, project, summary, next, line;
   final DateTime? updated;
   final List<TaskWorker> workers;
-  final List<({String at, String text, String evidence})> history;
-  final bool pinned, arranging, paused, ready, canVerify;
+  final List<TaskStep> steps;
+  /// The task's 成果: 领航's own files and those its conversations sent, in one list.
+  final List<TaskDeliverable> deliverables;
+  /// 决定与更新, newest first; [kind]: you (the user said or did it), lead (领航), check (a check's result).
+  final List<({String at, String text, String evidence, String kind})> history;
+  /// [canVerify]: 再核对一次 can be asked for; [canFinish]: 直接算完成 would go through; [autoMerge]: 做完直接合.
+  final bool pinned, arranging, paused, ready, canVerify, canFinish, autoMerge;
+  final int running;
+  final List<String> conversations;
   final TaskAssessment? assessment;
-  final String note;
-  final int autoUsed, autoLimit;
-  bool get awaitingAcceptance => status == 'wait' && ready;
-  String get label => awaitingAcceptance ? '待验收' : const {
-    'wait':'等你决定','run':'正在做','suggested':'领航建议','later':'稍后','done':'已完成',
+  /// Its budget: how many rounds 领航 may advance it by itself ([budget], 0 from a backend too old to have one) and has
+  /// ([rounds]); [spent]: none left, it waits for the user to say whether it goes on. [cost]: what its runs of 领航's model
+  /// came to so far, as the backend words it ('' when not known).
+  final int budget, rounds;
+  final bool spent;
+  final String cost;
+  bool get awaitingAcceptance => phase == 'accept';
+  String get label => stands.isNotEmpty ? stands : const {
+    'wait':'等你','held':'停着','run':'正在做','suggested':'领航建议','later':'稍后','done':'已完成',
   }[status] ?? '';
-  bool get active => status == 'run' || status == 'wait';
+  bool get active => status == 'run' || status == 'wait' || status == 'held';
   String get group => status == 'done' ? '历史' : status == 'later' ? '稍后' : '当前';
 }
 
 class LeadBoard {
   LeadBoard.fromJson(Map<String, dynamic> data)
       : tasks = _maps(data['tasks']).map(LeadTask.fromJson).toList(),
-        brief = _strings(data['brief']), accounts = _map(data['accounts']).map((key, value) => MapEntry(key, _strings(value))),
+        accounts = _map(data['accounts']).map((key, value) => MapEntry(key, _strings(value))),
         projectShortcuts = data['projectShortcuts'] is List ? _strings(data['projectShortcuts']) : null,
         channels = _maps(data['channels']).map(LeadChannel.fromJson).toList();
   final List<String>? projectShortcuts;
@@ -801,7 +741,6 @@ class LeadBoard {
     // Older servers send only the complete list.
     return projectShortcuts?.map((id) => byId[id]).nonNulls.toList() ?? byId.values.toList();
   }
-  final List<String> brief;
   final Map<String,List<String>> accounts;
   final List<LeadTask> tasks;
   final List<LeadChannel> channels;
@@ -818,10 +757,10 @@ class LeadBoard {
 /// 领航's state as GET lead and GET lead/changes return it.
 class LeadView {
   LeadView({
-    this.board, this.manual = const [], this.activeChannel = '', required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.thinking = '', this.thinkingLevels = const [], this.rules = const [], this.waiting = 0, this.items = const [], this.earlier = 0,
-    this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.progressVersion = 0, this.chatTurn, this.hasChatTurns = false, this.run, this.liveRun, this.waitingList = const [],
-    this.limits = const [], this.memories = const [], this.remembering = const [], this.mergeLimits = (files: 10, lines: 400),
-    this.grantTypes = const {}, this.grantCells = const [], this.playbooks = const [], this.tools = const [], this.toolTiers = const {},
+    this.board, this.manual = const [], this.activeChannel = '', required this.configured, required this.enabled, this.model = '', this.problem = '', this.names = const [], this.chosen = '', this.thinking = '', this.thinkingLevels = const [], this.spend, this.patrol, this.briefAt, this.knowledge = '', this.waiting = 0, this.items = const [], this.earlier = 0,
+    this.watching = const [], this.rest = 0, this.working, this.draft = '', this.step = '', this.progressVersion = 0, this.chatTurn, this.hasChatTurns = false, this.run, this.liveRun, this.going = const [], this.waitingList = const [],
+    this.limits = const [], this.remembering = const [], this.mergeLimits = (files: 10, lines: 400),
+    this.tools = const [], this.toolTiers = const {},
   });
   factory LeadView.fromJson(Map<String, dynamic> json) => LeadView(
         manual: _strings(json['manual']), board: json['board'] is Map ? LeadBoard.fromJson(_map(json['board'])) : null, activeChannel: _text(json['activeChannel']),
@@ -830,7 +769,12 @@ class LeadView {
         // (A backend from before 思考量 says neither: it runs without thinking, and has nothing to set.)
         thinking: json['thinking'] is String ? json['thinking'] as String : '',
         thinkingLevels: _maps(json['thinkingLevels']).map((item) => (id: _text(item['id']), label: _text(item['label']))).where((item) => item.id.isNotEmpty).toList(),
-        rules: _maps(json['rules']).map((item) => LeadRule(_text(item['text']), fixed: item['fixed'] == true)).toList(),
+        spend: switch (json['spend']) {
+          final Map<dynamic, dynamic> spend => (cap: spend['cap'] is num ? (spend['cap'] as num).toDouble() : 0.0, said: _text(spend['said']), note: _text(spend['note'])),
+          _ => null,
+        },
+        patrol: json['patrol'] is bool ? json['patrol'] as bool : null, briefAt: json['briefAt'] is String ? json['briefAt'] as String : null,
+        knowledge: _text(json['knowledge']),
         waiting: json['waiting'] is int ? json['waiting'] as int : 0, items: _maps(json['items']).map(LeadItem.fromJson).toList(),
         earlier: json['earlier'] is int ? json['earlier'] as int : 0,
         watching: _maps(json['watching']).map(LeadWatch.fromJson).toList(), rest: json['rest'] is int ? json['rest'] as int : 0,
@@ -843,14 +787,11 @@ class LeadView {
         progressVersion: json['progressVersion'] is int ? json['progressVersion'] as int : 0,
         run: json['run'] is String && (json['run'] as String).isNotEmpty ? json['run'] as String : null,
         liveRun: json['liveRun'] is String && (json['liveRun'] as String).isNotEmpty ? json['liveRun'] as String : null,
+        going: _maps(json['going']).map(LeadGoing.fromJson).where((item) => item.run.isNotEmpty).toList(),
         waitingList: _maps(json['waitingList']).map((item) => (id: _text(item['id']), name: _text(item['name']), projectId: _text(item['projectId']), says: _text(item['says']), reminder: _text(item['reminder']))).toList(),
-        memories: _maps(json['memories']).map(LeadMemory.fromJson).where((item) => item.id.isNotEmpty).toList(),
         remembering: _maps(json['remembering']).map(LeadItem.fromJson).where((item) => item.remembering).toList(),
         limits: [for (final item in _maps(json['limits'])) if (_mergeLimits(item) case final limits?) (projectId: _text(item['projectId']), files: limits.files, lines: limits.lines)],
         mergeLimits: _mergeLimits(json['mergeLimits']) ?? (files: 10, lines: 400),
-        grantTypes: {for (final entry in _map(json['grantTypes']).entries) if (entry.value is String) entry.key: entry.value as String},
-        grantCells: _maps(json['grantCells']).map(LeadGrantRow.fromJson).toList(),
-        playbooks: _maps(json['playbooks']).map(LeadPlaybook.fromJson).where((item) => item.id.isNotEmpty).toList(),
         tools: _maps(json['tools']).map(LeadToolServer.fromJson).where((item) => item.id.isNotEmpty).toList(),
         toolTiers: {for (final entry in _map(json['toolTiers']).entries) if (entry.value is String) entry.key: entry.value as String});
   /// `configured`: 领航's model can be called; `problem` says why not.
@@ -866,21 +807,21 @@ class LeadView {
   /// (the desktop draws the same list); '' and none from a backend too old to have it.
   final String thinking;
   final List<({String id, String label})> thinkingLevels;
-  final List<LeadRule> rules;
-  /// What it remembers, newest first ([BackendClient.leadChangeMemory] edits or deletes one).
-  final List<LeadMemory> memories;
+  /// What its model cost today, in the backend's words ([said]; [note]: what to know about the cap just now, '' when nothing),
+  /// and the daily cap in USD (0: none; [BackendClient.leadSpendCap] sets it). null from a backend too old to count it.
+  final ({double cap, String said, String note})? spend;
+  /// What it does unasked: 巡查 (it looks over the tasks every few minutes) on or off, and 简报时间 (`HH:MM` on the workspace's clock,
+  /// '' = no daily brief). Both null from a backend too old to have them: nothing to set.
+  final bool? patrol;
+  final String? briefAt;
+  /// Changes whenever 规矩、记忆 or a playbook does ([BackendClient.leadKnowledge] reads them): what the 规矩 sheet fetches them again by.
+  final String knowledge;
   /// 记住？ rows not settled yet, all of them (the thread shows only its latest lines); [BackendClient.leadRemember] settles one.
   final List<LeadItem> remembering;
   /// How big a job 领航 accepts by itself ([mergeLimits]), and the projects where the user raised it on a job's card
   /// ([limits]; [BackendClient.leadResetLimits] puts one back).
   final List<({String projectId, int files, int lines})> limits;
   final ({int files, int lines}) mergeLimits;
-  /// The kinds of things 领航 may do by itself, by key, in the backend's words (labels are never written here).
-  final Map<String, String> grantTypes;
-  /// The 授权 grid: 所有项目 first, then each project ([BackendClient.leadSetGrant] changes a cell).
-  final List<LeadGrantRow> grantCells;
-  /// The user's playbooks ([BackendClient.leadPlaybook] brings a version back, sets the limit or deletes one).
-  final List<LeadPlaybook> playbooks;
   /// Outside tool servers ([BackendClient.leadToolRevoke] changes a tier, switches one off or removes it), and the tiers by key in the
   /// backend's words (`off` / `read` / `ask`).
   final List<LeadToolServer> tools;
@@ -893,11 +834,14 @@ class LeadView {
   final int rest;
   /// How many older lines of the thread [items] leaves out: GET lead/earlier brings them (`BackendClient.leadEarlier`).
   final int earlier;
-  /// What it is looking at right now ('' for the user's words; null when idle), its answer as it is being written, and its current step.
+  /// What it is on right now (你的话 while it answers the user, else a conversation it handles an event of; null when nothing
+  /// goes on), and of the run on the user's words: its answer as it is being written, and its current step.
   final String? working;
   final String draft, step;
-  /// The run going on, for 停止 to name (null when idle).
+  /// The run on the user's words, for 停止 to name (null when they are not being answered).
   final String? run;
+  /// The runs going on for events, each with what it is doing and its own 停止.
+  final List<LeadGoing> going;
   /// The id the lines written by the run going on carry ([LeadItem.run]): the conversations it opened go under [draft]. Null when idle.
   final String? liveRun;
   final int progressVersion;

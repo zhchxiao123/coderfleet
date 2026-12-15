@@ -36,7 +36,11 @@ test('ordinary conversations can be converted and linked without starting or dup
   assert.throws(()=>lead.boardAction({action:'done',id}),/先处理/);
   assert.equal(lead.view().board.tasks[0].status,'run');
   running.status=b.status='done';
-  assert.equal(lead.view().board.tasks[0].status,'wait');
+  // Only linked: nobody checks them, and nothing was asked. The task is not the user's to decide, it just stands still, and says why.
+  const stopped=lead.view().board.tasks[0];
+  assert.deepEqual([stopped.status,stopped.phase,stopped.label,stopped.ready],['held','held','停着',false]);
+  assert.match(stopped.guide,/只是关联，领航不替你跟/);
+  assert.equal(stopped.canFinish,true);
   lead.boardAction({action:'done',id});
   assert.deepEqual(r.lead().view().board.tasks[0].workers[0].files,['report.md']);
   lead.boardAction({action:'reopen',id});
@@ -155,7 +159,7 @@ test('a task progress question is read-only and shows the actual paused task, no
   assert.deepEqual(r.llm.requests[0].body.tools.map(x=>x.name).sort(),['job_status','list_tasks','read_conversation','read_file','read_task']);
   const prompt=r.llm.requests[0].prompt;
   assert.match(prompt,/"paused":true/);
-  assert.match(prompt,/"status":"wait"/);
+  assert.match(prompt,/"status":"held"/);
   assert.doesNotMatch(prompt,/不相关的登录任务|领航在安排/);
   assert.match(JSON.stringify(r.llm.requests.at(-1)),/report.md/);
   assert.equal(r.w.counts.send+r.w.counts.start,0);

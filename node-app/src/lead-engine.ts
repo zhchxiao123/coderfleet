@@ -1,16 +1,19 @@
 // 领航's engine: one run of the system model with tools, on pi's agent loop (the
 // @earendil-works/pi-coding-agent SDK, shipped whole in dist/vendor/pi). The loop, the streamed
 // answer, the retries of a failed request and the compaction of a conversation that outgrows the
-// model's context are pi's. What the model may do is not: pi's own tools (files, shell) are left
-// out, its project files (AGENTS.md, skills, extensions, settings) are not read. The only tools
-// are the ones the caller passes.
+// model's context are pi's. What the model may do is not: pi's project files (AGENTS.md, skills,
+// extensions, settings) are not read, and the only tools are the ones the caller passes. pi's own
+// file and shell tools are among them only for a run given 领航's 工作间 (`workspace`), and then they
+// are carried out there (lead-workspace.ts), never on this machine.
 // A run is one of two kinds. With `session` it goes on with a conversation kept in a file there
 // (领航's own thread with the user, and each task's): what was said before is the model's to read,
 // also after a restart. Without it the run starts from nothing and leaves nothing (one event).
 // What lead-engine-contract.test.mjs pins of pi is what this relies on.
 import { chmodSync, mkdirSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { message, record, text } from './state.js';
+import { masked } from './fixed-rules.js';
+import { WORKSPACE_HOME, WORKSPACE_WRITABLE, workspaceBackends, type GrepInput, type LeadWorkspace } from './lead-workspace.js';
 import { configured, proxyFetch, type SystemLLMConfig } from './translate.js';
 
 /** A tool the model may call: its name, what it is for, and the JSON Schema of its input. */
@@ -18,11 +21,22 @@ export interface ToolSpec { readonly name: string; readonly description: string;
 export interface ToolCall { readonly name: string; readonly input: Record<string, unknown> }
 /** An image the prompt comes with: base64 data and its type. */
 export interface Image { readonly data: string; readonly mimeType: string }
+/** What a call in the 工作间 came to: what it printed or read, images it read, and whether it went wrong. */
+export interface WorkOutput { readonly output: string; readonly failed?: boolean; readonly images?: readonly Image[] }
 
 /** 思考量: how much the model reasons before it answers (pi's levels; the ones 领航 offers). */
 export const THINKING = ['off', 'low', 'medium', 'high'] as const;
 export type Thinking = typeof THINKING[number];
 export const thinkingOf = (value: unknown): Thinking | undefined => THINKING.find(level => level === value);
+
+/** What a run used: every request it made (compaction's too), in tokens, and what they cost. */
+export interface Usage {
+  readonly requests: number;
+  /** Tokens put to the model that no cache held, written by it, read from its cache, and written to its cache. */
+  readonly input: number; readonly output: number; readonly cacheRead: number; readonly cacheWrite: number;
+  /** In USD, by the price pi's catalog has for the model. null: the catalog has none, and none is guessed. */
+  readonly cost: number | null;
+}
 
 export class EngineError extends Error {}
 /** The run was stopped from outside (`signal`): it ends there and is not carried on. */
@@ -39,8 +53,16 @@ export interface RunOptions {
   readonly tools: readonly ToolSpec[];
   /** A tool may answer with images: shown to a model pi's catalog says takes them; to any other pi says in words that an image was left out. */
   readonly toolImages?: boolean;
-  /** Performs a call. `end`: the run is over with it, the model is not asked again. `images` go with the output. */
-  call(call: ToolCall): Promise<{ output: string; end?: boolean; images?: readonly Image[] }>;
+  /**
+   * 领航's 工作间: the model also gets pi's own read, ls, grep, find and bash, carried out there, and write, into its home only
+   * (`WORKSPACE_TOOLS`). `cwd`: the directory in there that relative paths and commands start from.
+   */
+  readonly workspace?: { readonly box: LeadWorkspace; readonly cwd: string };
+  /**
+   * Performs a call. `end`: the run is over with it, the model is not asked again. `images` go with the output.
+   * `work`: the call is one of the 工作间's tools, and this carries it out there (it never throws: what went wrong is its output).
+   */
+  call(call: ToolCall, work?: () => Promise<WorkOutput>): Promise<{ output: string; end?: boolean; images?: readonly Image[] }>;
   readonly limitMs: number;
   /** Stops the run the way its time limit does. */
   readonly signal?: AbortSignal;
@@ -61,10 +83,15 @@ export interface RunOptions {
   onOpen?(add: (text: string) => boolean): void;
   /** Words given to `add` were put to the model. Any that never are (the run ended first) are the caller's to take up again. */
   onTaken?(text: string): void;
+  /** What the run used, once, when it is over, however it ended (answered, failed, stopped, out of time). */
+  onUsage?(usage: Usage): void;
 }
 
 // The part of pi's SDK used here.
-interface PiModel { readonly id: string; readonly contextWindow: number; readonly maxTokens: number; readonly input?: readonly string[]; readonly reasoning?: boolean; readonly compat?: unknown; readonly thinkingLevelMap?: unknown }
+interface PiCost { readonly input: number; readonly output: number; readonly cacheRead: number; readonly cacheWrite: number }
+interface PiModel { readonly id: string; readonly provider?: string; readonly contextWindow: number; readonly maxTokens: number; readonly input?: readonly string[]; readonly reasoning?: boolean; readonly compat?: unknown; readonly thinkingLevelMap?: unknown; readonly cost?: PiCost }
+/** What a request used, as pi says it on the assistant's message (and on a compaction's result): tokens, and their cost by the model's registered price. */
+interface PiUsage { readonly input?: number; readonly output?: number; readonly cacheRead?: number; readonly cacheWrite?: number; readonly cost?: { readonly total?: number } }
 type PiStream = (model: unknown, context: unknown, options?: Record<string, unknown>) => unknown;
 interface PiRuntime {
   getModels(): readonly PiModel[];
@@ -74,9 +101,11 @@ interface PiRuntime {
   streamSimple: PiStream;
   completeSimple: PiStream;
 }
-interface PiMessage { readonly role: string; readonly content?: unknown; readonly stopReason?: string; readonly errorMessage?: string }
+interface PiMessage { readonly role: string; readonly content?: unknown; readonly stopReason?: string; readonly errorMessage?: string; readonly usage?: PiUsage }
 interface PiEvent {
   readonly type: string; readonly message?: PiMessage; readonly toolName?: string; readonly args?: unknown;
+  /** (`compaction_end`.) */
+  readonly result?: { readonly usage?: PiUsage };
   readonly assistantMessageEvent?: { readonly type: string; readonly delta?: string };
 }
 interface PiSession {
@@ -89,7 +118,15 @@ interface PiSession {
   abort(): Promise<void>;
   dispose(): void;
 }
+/** One of pi's own tools, as its `create…ToolDefinition` makes it. */
+interface PiTool {
+  readonly name: string; readonly description: string; readonly parameters: Record<string, unknown>;
+  execute(id: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<{ readonly content: readonly { readonly type: string; readonly text?: string; readonly data?: string; readonly mimeType?: string }[]; readonly isError?: boolean }>;
+}
+type PiToolMaker = (cwd: string, options?: Record<string, unknown>) => PiTool;
 interface Pi {
+  createReadToolDefinition: PiToolMaker; createLsToolDefinition: PiToolMaker; createGrepToolDefinition: PiToolMaker;
+  createFindToolDefinition: PiToolMaker; createBashToolDefinition: PiToolMaker; createWriteToolDefinition: PiToolMaker;
   createAgentSession(options: Record<string, unknown>): Promise<{ session: PiSession }>;
   ModelRuntime: { create(options: Record<string, unknown>): Promise<PiRuntime> };
   SessionManager: { inMemory(cwd: string): unknown; create(cwd: string, directory: string): unknown; open(file: string, directory: string): unknown };
@@ -122,6 +159,32 @@ const MAX_OUTPUT = 32_000;
 /** For a model pi's catalog does not know: what every current model's own limit allows (some stop at 8192). */
 const UNKNOWN_OUTPUT = 8192;
 
+const NO_PRICE: PiCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+/**
+ * The price pi's catalog has for a model id, per million tokens (with its tiers, when it has some): the one of the service the
+ * interface is (Anthropic's, OpenAI's) when it lists the model; else the one every service that prices it agrees on. None when
+ * no service prices it, or they disagree: a price is never guessed.
+ */
+export function catalogPrice(models: readonly PiModel[], provider: string, id: string): PiCost | undefined {
+  const priced = models.filter(item => item.id === id && item.cost && (item.cost.input > 0 || item.cost.output > 0));
+  const own = priced.find(item => item.provider === provider);
+  if (own) return own.cost;
+  const prices = new Set(priced.map(item => JSON.stringify(item.cost)));
+  return prices.size === 1 ? (priced[0] as PiModel).cost : undefined;
+}
+
+let catalog: Promise<readonly PiModel[]> | undefined;
+/** Whether pi's catalog has a price for the model (`catalogPrice`): what a run on it costs is then known. `directory`: as `RunOptions.directory`. */
+export async function priced(llm: Pick<SystemLLMConfig, 'provider' | 'model'>, directory: string): Promise<boolean> {
+  catalog ??= (async () => {
+    mkdirSync(directory, { recursive: true });
+    return (await (await pi()).ModelRuntime.create({ authPath: join(directory, 'auth.json'), modelsPath: null })).getModels();
+  })();
+  let models: readonly PiModel[];
+  try { models = await catalog; } catch (error) { catalog = undefined; throw error; }
+  return Boolean(catalogPrice(models, llm.provider, llm.model));
+}
+
 /** The file of the conversation kept in `directory`, or none yet: one pi wrote there (`<time>_<id>.jsonl`), the newest of them. */
 export function sessionFile(directory: string): string | undefined {
   try { return readdirSync(directory).filter(name => /^\d{4}-\d\d-\d\dT[\d-]+Z_[\w-]+\.jsonl$/.test(name)).sort().map(name => join(directory, name)).at(-1); }
@@ -131,8 +194,32 @@ export function sessionFile(directory: string): string | undefined {
 /** The text of a message, without its tool calls. */
 const written = (message: PiMessage): string => (Array.isArray(message.content) ? message.content : []).map(block => record(block)).filter(block => block.type === 'text').map(block => text(block.text)).join('').trim();
 
+/**
+ * pi's own read, ls, grep, find, bash and write, with their backends in 领航's 工作间: what a call reads, lists, searches,
+ * runs or writes is there, at that container's paths (`cwd` is one of them), never on this machine. Their inputs and the
+ * way a long file or output is cut are pi's; what they say they do is said in 领航's words, for where they run.
+ * (pi's grep always runs ripgrep on this machine, so only its input is kept and the search is done there. Of this machine pi
+ * asks one thing only: whether a path of that name is here too, when it settles how a path to read or write is spelled;
+ * nothing is opened.)
+ */
+function workspaceTools(sdk: Pi, box: LeadWorkspace, cwd: string, signal?: AbortSignal): PiTool[] {
+  const on = workspaceBackends(box, signal);
+  const where = '路径是工作间里的路径：项目在 /projects/<项目名>（只读），你自己的目录是 ' + WORKSPACE_HOME + '；相对路径从 ' + cwd + ' 算起。';
+  const grep = sdk.createGrepToolDefinition(cwd);
+  return [
+    { ...sdk.createReadToolDefinition(cwd, { operations: on.read }), description: '读工作间里的一个文件：文本给你内容（最多 2000 行或 50KB，更长的用 offset、limit 接着读），图片给你看。' + where + '密钥和登录信息的文件不读。' },
+    { ...sdk.createLsToolDefinition(cwd, { operations: on.ls }), description: '列出工作间里一个目录的内容（目录名后带 /，含隐藏文件）。' + where },
+    { ...grep, description: '在工作间的一个目录或文件里按内容搜索，给出匹配的行（文件:行号: 内容）。默认最多 100 处，按 .gitignore 跳过不相干的文件。' + where,
+      execute: async (_id, input) => ({ content: [{ type: 'text', text: await on.grep({ ...input, path: posix.resolve(cwd, text(input.path) || '.') } as GrepInput) }] }) },
+    { ...sdk.createFindToolDefinition(cwd, { operations: on.find }), description: '在工作间的一个目录里按文件名的 glob 找文件（如 *.ts、src/**/*.test.ts），给出相对路径。' + where },
+    { ...sdk.createBashToolDefinition(cwd, { operations: on.bash, exposeSessionEnvironment: false }), description: '在工作间里跑一条 bash 命令：看 git 记录和改动（git log、git diff、git show）、统计、对比，或在 ' + WORKSPACE_WRITABLE.map(name => WORKSPACE_HOME + '/' + name).join('、')
+      + ' 下整理你自己的文件。在 ' + cwd + ' 里跑。项目只读，没有网络，跑不了项目的测试和构建（那些交给项目对话）。输出太长只留最后一段。可以给 timeout（秒）。' },
+    { ...sdk.createWriteToolDefinition(cwd, { operations: on.write }), description: '把内容写成一个文件（没有就新建，有就整个换掉，上级目录自动建）。只能写在 ' + WORKSPACE_WRITABLE.map(name => WORKSPACE_HOME + '/' + name + '/').join(' 和 ') + ' 下面：总结、对比、报告这类你自己的东西；项目里的文件改不了，要改就让项目对话去改。' },
+  ];
+}
+
 /** Runs the model until it stops calling tools (its last words are the answer) or a call ends the run. */
-export async function run(options: RunOptions): Promise<{ text: string; ended: boolean }> {
+export async function run(options: RunOptions): Promise<{ text: string; ended: boolean; usage: Usage }> {
   const { llm } = options;
   if (!configured(llm)) throw new EngineError(llm.problem || '领航的模型没有配好');
   const provider = APIS[llm.provider];
@@ -143,6 +230,8 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
   if (kept) mkdirSync(kept, { recursive: true, mode: 0o700 });
   const runtime = await sdk.ModelRuntime.create({ authPath: join(options.directory, 'auth.json'), modelsPath: null });
   const known = runtime.getModels().find(item => item.id === llm.model);
+  // What the run costs is pi's to work out, by the price the model is registered with: the catalog's, or none.
+  const price = catalogPrice(runtime.getModels(), llm.provider, llm.model);
   const thinking = options.thinking ?? 'off';
   // What pi's catalog knows of the model stays as it is: one that does not reason is sent no thinking, whatever 思考量 says;
   // one pi does not know is taken to reason.
@@ -151,7 +240,7 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
     name: 'CoderFleet system model', baseUrl: llm.baseUrl || provider.baseUrl, apiKey: PROVIDER, api: llm.provider === 'openai' ? openaiApi(llm.baseUrl) : provider.api,
     // (How its thinking is asked for is the catalog's to say too: `compat`, `thinkingLevelMap`.)
     models: [{ ...(known?.compat ? { compat: known.compat } : {}), ...(known?.thinkingLevelMap ? { thinkingLevelMap: known.thinkingLevelMap } : {}),
-      type: 'chat', id: llm.model, name: llm.model, reasoning: reasons, input: options.images?.length || options.toolImages && known?.input?.includes('image') ? ['text', 'image'] : ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      type: 'chat', id: llm.model, name: llm.model, reasoning: reasons, input: options.images?.length || (options.toolImages || options.workspace) && known?.input?.includes('image') ? ['text', 'image'] : ['text'], cost: price ?? NO_PRICE,
       contextWindow: known?.contextWindow ?? CONTEXT_WINDOW, maxTokens: known ? Math.min(known.maxTokens, MAX_OUTPUT) : UNKNOWN_OUTPUT }],
   });
   // Set as a value, not as configuration: pi reads `$NAME` and `!command` in a configured key.
@@ -169,15 +258,26 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
 
   let session: PiSession | undefined;
   let ended = false;
-  const tools = options.tools.map(tool => ({
+  // A 工作间 tool is carried out by pi's own definition of it; what it throws (no such file, a path refused) is its output.
+  const work = (tool: PiTool, id: string, input: Record<string, unknown>) => async (): Promise<WorkOutput> => {
+    try {
+      const done = await tool.execute(id, input, options.signal);
+      return { output: masked(done.content.filter(block => block.type === 'text').map(block => text(block.text)).join('\n')), failed: done.isError === true,
+        images: done.content.flatMap(block => block.type === 'image' && block.data && block.mimeType ? [{ data: block.data, mimeType: block.mimeType }] : []) };
+    } catch (error) { return { output: masked(message(error)), failed: true }; }
+  };
+  const given: readonly (ToolSpec & { native?: PiTool })[] = [...options.tools, ...(options.workspace
+    ? workspaceTools(sdk, options.workspace.box, options.workspace.cwd, options.signal).map(native => ({ name: native.name, description: native.description, parameters: native.parameters, native })) : [])];
+  const tools = given.map(tool => ({
     name: tool.name, label: tool.name, description: tool.description, parameters: tool.parameters, executionMode: 'sequential',
-    execute: async (_id: string, input: unknown) => {
+    execute: async (id: string, input: unknown) => {
       // A call after the one that ended the run is not carried out.
       if (ended) return { content: [{ type: 'text', text: '已经结束' }], details: undefined, terminate: true };
-      const result = await options.call({ name: tool.name, input: record(input) });
+      const result = await options.call({ name: tool.name, input: record(input) }, tool.native && work(tool.native, id, record(input)));
       if (result.end) { ended = true; void session?.abort(); }
       const images = (result.images ?? []).map(image => ({ type: 'image' as const, data: image.data, mimeType: image.mimeType }));
-      return { content: [{ type: 'text', text: result.output }, ...images], details: undefined, terminate: result.end === true };
+      // What looks like a secret never reaches the model or the kept session, whatever tool brought it (`masked`).
+      return { content: [{ type: 'text', text: masked(result.output) }, ...images], details: undefined, terminate: result.end === true };
     },
   }));
   const nothing = { diagnostics: [] };
@@ -193,7 +293,18 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
     settingsManager: sdk.SettingsManager.inMemory({ compaction: { enabled: true }, retry: { enabled: true, maxRetries: 2, baseDelayMs: 1000 } }),
   }));
   let draft = '';
+  const used = { requests: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+  const count = (usage: PiUsage | undefined): void => {
+    if (!usage) return;
+    used.requests += 1;
+    used.input += usage.input ?? 0; used.output += usage.output ?? 0; used.cacheRead += usage.cacheRead ?? 0; used.cacheWrite += usage.cacheWrite ?? 0;
+    used.cost += usage.cost?.total ?? 0;
+  };
+  const usage = (): Usage => ({ ...used, cost: price ? used.cost : null });
   session.subscribe(event => {
+    // Every request ends in an assistant's message (one that failed or was cut off too), but a compaction's: that says its own.
+    if (event.type === 'message_end' && event.message?.role === 'assistant') count(event.message.usage);
+    else if (event.type === 'compaction_end') count(event.result?.usage);
     if (event.type === 'message_start' && event.message?.role === 'assistant') { draft = ''; options.onText?.(''); }
     else if (event.type === 'message_update' && event.assistantMessageEvent?.type === 'text_delta') { draft += event.assistantMessageEvent.delta ?? ''; options.onText?.(draft); }
     else if (event.type === 'message_end' && event.message?.role === 'assistant') {
@@ -239,7 +350,7 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
       shown.push(...flying.splice(0));
     }
     open = false;
-    if (ended) return { text: '', ended: true };
+    if (ended) return { text: '', ended: true, usage: usage() };
     if (options.signal?.aborted) throw new StoppedError('停下了');
     if (late) throw new EngineError('看了 ' + Math.round(options.limitMs / 60_000) + ' 分钟还没有定下来');
     const last = session.messages.at(-1);
@@ -248,7 +359,7 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
       // (A model that takes no thinking setting refuses the request: said, since the message of such a refusal rarely does.)
       + (reasons && last.stopReason === 'error' ? '。这个模型要是不支持思考，把领航的思考量调成「关」再试' : ''));
     if (last.stopReason === 'length') throw new EngineError('模型输出未完成（达到长度上限）');
-    return { text: written(last), ended: false };
+    return { text: written(last), ended: false, usage: usage() };
   } catch (error) {
     throw error instanceof EngineError ? error : new EngineError(message(error));
   } finally {
@@ -256,6 +367,7 @@ export async function run(options: RunOptions): Promise<{ text: string; ended: b
     clearTimeout(timer);
     options.signal?.removeEventListener('abort', stop);
     session.dispose();
+    options.onUsage?.(usage());
     // What was said holds rules, memories and what tools returned: the user's alone to read, as the thread and the state are.
     const file = kept && sessionFile(kept);
     if (file) try { chmodSync(file, 0o600); } catch { /* gone meanwhile */ }

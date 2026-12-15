@@ -9,21 +9,25 @@ import { fileURLToPath } from 'node:url';
 import { gzip } from 'node:zlib';
 import { ACCOUNT_TYPES, accountType } from './accounts.js';
 import {
-  addAccount, addProject, envKeys, migrateSystemModel, modelFor, readModels, removeModel, saveModel, setModelUse, MODEL_USES, SECRET_PLACEHOLDER, type ModelUse, initWorkspace, readDispatch, readSettings, readWorkspace, writeDispatch, loadConfig, workspaceTimeZone, removeAccount, setProjectActive, updateEnv, writeSettings, WorkspaceError, type Account, type WorkspaceProject, projectAs, setProjectAccounts, readProjectEnv, writeProjectEnv, projectHelperAccess, projectMountSpecs, setProjectHelper, setProjectMounts, defaultProjectImage, projectImage, readProjectDockerfile, setProjectImage, writeProjectDockerfile,
+  addAccount, envKeys, migrateSystemModel, modelFor, readModels, removeModel, saveModel, setModelUse, MODEL_USES, SECRET_PLACEHOLDER, type ModelUse, initWorkspace, readDispatch, readSettings, readWorkspace, writeDispatch, loadConfig, workspaceTimeZone, removeAccount, setProjectActive, updateEnv, writeSettings, WorkspaceError, type Account, type WorkspaceProject, projectAs, setProjectAccounts, readProjectEnv, writeProjectEnv, projectHelperAccess, projectMountSpecs, setProjectHelper, setProjectMounts, defaultProjectImage, projectImage, readProjectDockerfile, setProjectImage, writeProjectDockerfile,
 } from './conf.js';
 import { shortZonedTime, systemTimeZone } from './timezone.js';
-import { projectMounts } from './compose.js';
-import { assertContainer, codexModels, containerPath, grokModels, models, shellResult } from './docker.js';
+import { imageName, projectMounts } from './compose.js';
+import { assertContainer, codexModels, containerPath, grokModels, models } from './docker.js';
 import { Devices, FailedAuth, type Device, type DeviceAccess } from './devices.js';
 import { FollowUps, type FollowUp } from './follow-ups.js';
 import { acceptPrompt, closedNote, JobError, jobStand, Jobs, open as jobOpen, preamble, reviewPrompt, reviewReasons, reviewVerdict, reviewSkip, subagentReview, type TaskWork, type Job } from './jobs.js';
 import { ForkError, forkOf, transcript } from './fork.js';
 import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './helper-host.js';
-import { Lead, LeadError, LEAD_UPLOADS, leadUploads, THINKING_SAID, type ScheduleChange } from './lead.js';
+import { Lead, LEAD_UPLOADS, leadUploads, THINKING_SAID } from './lead.js';
+import { LeadError, type ScheduleChange } from './lead-types.js';
+import { Workspace, homeFile, leadHome } from './lead-workspace.js';
 import { thinkingOf } from './lead-engine.js';
+import { spendCapOf } from './lead-spend.js';
+import { BRIEF_SAID, briefTime } from './lead-patrol.js';
 import { BoardError } from './lead-board.js';
 import { Lifecycle, type Operation } from './lifecycle.js';
-import { projectDirectories, planProject, type CreateMode, type ProjectPlan } from './project-create.js';
+import { assertProjectDirectory, projectDirectories, planProject, type CreateMode, type ProjectPlan } from './project-create.js';
 import { CHECK_HINT, checkRefused, checkVerdict, ScheduleChecks } from './schedule-check.js';
 import { label as ruleLabel, localReading, toolFields, nextAfter, RECENT_RUNS, ruleInput, parseTitle, runOutcome, scheduleName, ScheduleError, Schedules, scopeChanges, summary as scheduleSummary, withPatch, type Run, type Schedule, type SchedulePatch } from './schedules.js';
 import { connectLink, ExtraAddresses, interfaceAddresses, listensBeyondLoopback, pairingLink, tailscaleName, type Address } from './mobile.js';
@@ -184,12 +188,14 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['DELETE', /^conversations\/[\w-]+\/follow-ups\/[\w-]+$/],
   // 在独立分支上做: the job of a conversation, what it changed, and its two endings, as the App's card has them.
   ['GET', /^conversations\/[\w-]+\/job(\/changes)?$/], ['POST', /^conversations\/[\w-]+\/job\/(accept|discard)$/],
-  ['POST', /^(projects\/[\w.-]+|lead)\/uploads$/], ['GET', /^(projects\/[\w.-]+|lead)\/uploads\/[^/]+$/],
+  ['POST', /^(projects\/[\w.-]+|lead)\/uploads$/], ['GET', /^(projects\/[\w.-]+|lead)\/uploads\/[^/]+$/], ['GET', /^lead\/files$/],
   ['GET', /^turns\/[\w-]+\/tools\/.+$/], ['GET', /^turns\/[\w-]+\/files$/], ['POST', /^turns\/[\w-]+\/(permission|cancel)$/],
   ['GET', /^system-llm$/], ['POST', /^translate$/],
   // 领航: its thread, the user's words and answers to it, and who keeps a conversation. Its switch stays on the computer; its model is picked on either.
-  ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(board|messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|amend\/[\w-]+|memories|remember\/[\w-]+|grants|playbooks|tools\/revoke)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
+  ['GET', /^lead$/], ['GET', /^lead\/(changes|earlier)$/], ['POST', /^lead\/(board|messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|remember\/[\w-]+|tools\/revoke)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
   ['PUT', /^lead\/model$/],
+  // 规矩、记忆、打法: the texts 领航 goes by, read and saved on the phone as on the computer.
+  ['GET', /^lead\/knowledge$/], ['PUT', /^lead\/knowledge\/(rules|memory|playbook)$/],
   // 定时: the phone shows, confirms and manages them as the App does (the same checks: what a 定时 does or may do changes only when confirmed).
   ['GET', /^schedules$/], ['GET', /^schedules\/[\w-]+$/], ['POST', /^schedules(\/preview)?$/], ['PUT', /^schedules\/[\w-]+$/], ['DELETE', /^schedules\/[\w-]+$/],
   ['POST', /^schedules\/[\w-]+\/run$/],
@@ -220,6 +226,8 @@ type AuthedRequest = IncomingMessage & { device?: Device };
 export interface ServeOptions {
   /** Called after an authenticated POST /v1/shutdown; only the standalone service passes it. */
   readonly onShutdown?: () => void;
+  /** How long 领航 gathers a task's events before it puts them to the task's session (lead.ts `EVENT_GATHER_MS` when not given); a test passes 0. */
+  readonly leadGatherMs?: number;
 }
 
 export async function serve(configPath: string, options: ServeOptions = {}): Promise<Server> {
@@ -906,7 +914,19 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     name: text(input.name).trim(), provider: text(input.provider).trim().toLowerCase() || 'anthropic', model: text(input.model).trim(),
     apiKey: text(input.apiKey).trim(), baseUrl: text(input.baseUrl).trim().replace(/\/+$/, ''), proxy: text(input.proxy).trim(),
   });
+  // 领航's 工作间 (lead-workspace.ts): its own container, made on first use. Every project read-only, no network, and nothing of
+  // an account: a project whose directory overlaps the workspace, this backend's state or an account's key file stays out.
+  const leadWorkspace = new Workspace(config.dockerPath, {
+    home: leadHome(config.stateDirectory), scratch: config.stateDirectory,
+    image: () => imageName(loadConfig(workspace)), platform: () => loadConfig(workspace).BUILD_PLATFORM || 'linux/amd64', timeZone,
+    projects: () => readWorkspace(workspace).projects.map(item => ({ id: item.name, path: item.path })),
+    kept: () => [workspace, config.stateDirectory, ...readWorkspace(workspace).accounts.flatMap(item => item.envFile ? [item.envFile] : [])],
+    refused: path => { try { assertProjectDirectory(workspace, path); return ''; } catch (error) { return message(error); } },
+  });
   const lead: Lead = new Lead(config.stateDirectory, {
+    workspace: leadWorkspace,
+    // The workspace's time zone: a day of 领航's spending is a day there, and 简报时间 and its alarms go by that clock.
+    timeZone: zoneOr,
     // 领航's local MCP servers run in the 领航工具 container (started here on first use), never on this machine.
     leadTools: (command, env) => lifecycle.leadTools(command, env),
     waitingForUser: () => conversationList().filter(item => item.turn === 'you').map(item => ({ id: item.id, name: item.name, projectId: item.projectId, says: item.says })),
@@ -977,12 +997,6 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (turn.origin !== 'node') throw new LeadError('这一轮由原 Python 服务运行，请在它的界面里处理');
       await runner.cancel(turn);
     },
-    exec: async (id, command) => {
-      const target = conversationProject(leadConversation(id));
-      await assertContainer(config.dockerPath, target);
-      const job = jobs.get(id);
-      return shellResult(config.dockerPath, target.container, job && jobOpen(job) ? job.directory : '/workspace', command);
-    },
     // Behind the gate of the App's file panel and a phone's CF_SEND download: inside the directory, symlinks included. What a
     // 做完为止 turn sent is in its worktree; uploads are the project's own (the worktree links to them).
     file: (id, path) => {
@@ -998,6 +1012,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       accounts: item.accounts.filter(chatAccount).map(account => ({ name: account.name, type: account.type, used: usedMost(account), paid: account.auth === 'env' })),
     })).filter(item => item.accounts.length),
     dispatchRules: () => readDispatch(workspace),
+    // What a patrol goes by: when a turn's worker last wrote to its log, the messages that wait for a conversation, the workspace's clock.
+    activity: turnId => { try { return statSync(store.logPath(turnId)).mtime.toISOString(); } catch { return ''; } },
+    queued: id => followUps.list(id).map(item => ({ id: item.id, createdAt: item.createdAt })),
     modelIds: async (projectId, account) => {
       const target = chatProject(projectId, account);
       if (!target) throw new LeadError('项目里没有这个账号，或它不支持对话');
@@ -1040,7 +1057,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         throw error instanceof HttpError ? new LeadError(error.message) : error;
       }
     },
-  });
+  }, undefined, options.leadGatherMs);
   // 定时
   /** Whether the item's latest run is still going: starting, a turn running or queued, or its job working. */
   const scheduleBusy = (item: Schedule): boolean => {
@@ -1581,6 +1598,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // Every container at once. Main token only (not in DEVICE_ROUTES).
     ['POST', /^containers\/(start|stop|restart)$/, async (_request, [action]) => {
       if (action === 'start') return lifecycle.startAll();
+      // 领航's 工作间 goes with them; it is made again when 领航 next needs it.
+      void leadWorkspace.remove();
       if (action === 'stop') return lifecycle.stopAll();
       return lifecycle.restartAll();
     }],
@@ -1740,20 +1759,22 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         const completed = new Map(all.filter(c => c.taskTitle && c.status === 'done' && !c.attention &&
           (!c.job || c.job === 'accepted' || c.job === 'discarded') && latest.has(c.id)).map(c => [c.id, latest.get(c.id)!]));
         const taskNotices = query.length ? [] : lead.taskNotices(completed);
+        // What 领航 said unasked (a brief, what a patrol or an alarm turned up): both Apps notify each once, as for a task notice.
+        const leadNotices = query.length ? [] : lead.notices();
         // 定时 whose latest run by the clock did not start: both Apps notify each once (notifications.ts, notifications.dart).
         const scheduleFailures = schedules.list().flatMap(item => {
           const last = item.runs.at(-1);
           return last?.result === 'failed' && !last.manual ? [{ id: item.id, at: last.at, projectId: item.projectId, label: labelOf(item.rule), name: scheduleName(item), prompt: item.prompt, note: last.note ?? '' }] : [];
         });
         if (!limit && !query.length) {
-          const etag = digest([found, scheduleFailures, taskNotices]);
-          return etag === since ? undefined : { etag, conversations: found, scheduleFailures, taskNotices };
+          const etag = digest([found, scheduleFailures, taskNotices, leadNotices]);
+          return etag === since ? undefined : { etag, conversations: found, scheduleFailures, taskNotices, leadNotices };
         }
         // 轮到谁 first, as the Apps section the list: what waits for the user, then what is at work, then the rest by time.
         const ordered = [...found.filter(item => item.turn === 'you'), ...found.filter(item => item.turn === 'ai'), ...found.filter(item => !item.turn)];
         const conversations = (limit ? ordered.slice(0, limit) : ordered).map(item => ({ ...item, preview: preview(latest.get(item.id)) }));
-        const etag = digest([conversations, found.length, scheduleFailures, taskNotices]);
-        return etag === since ? undefined : { etag, conversations, total: found.length, scheduleFailures, taskNotices };
+        const etag = digest([conversations, found.length, scheduleFailures, taskNotices, leadNotices]);
+        return etag === since ? undefined : { etag, conversations, total: found.length, scheduleFailures, taskNotices, leadNotices };
       });
       return result ?? { etag: since, unchanged: true };
     }],
@@ -2051,7 +2072,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }],
     // 领航: one thread between the user and every conversation it follows.
     ['POST', /^lead\/board$/, async request => leadCall(async () => {
-      const id = lead.boardAction(await body(request));
+      const input = await body(request);
+      // 停下这件任务 also stops the turns running there, which takes a moment; everything else is one write.
+      const id = text(input.action) === 'stop' ? await lead.stopTask(text(input.id)) : lead.boardAction(input);
       return { id, ...lead.view() };
     })],
     ['GET', /^lead$/, async () => lead.view()],
@@ -2078,6 +2101,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return { path: LEAD_UPLOADS + file, ...saved };
     }],
     ['GET', /^lead\/uploads\/([a-f0-9]{16}(?:[-.%][^/]*)?)$/i, async (_request, [encoded], url) => readUpload(leadUploads(config.stateDirectory), encoded as string, url)],
+    // What 领航 wrote in its own directory (its 工作间's /lead): a directory's entries, or a text file. Read only, and nothing outside it.
+    // (`preview`, `raw`: a file as the Apps' file views take one, to show an image too or to save a copy: what a task's 成果 opens with.)
+    ['GET', /^lead\/files$/, async (_request, _params, url) => fileCall(() => homeFile(leadHome(config.stateDirectory), url.searchParams.get('path') ?? '',
+      url.searchParams.has('raw') ? 'raw' : url.searchParams.has('preview') ? 'preview' : undefined))],
     ['POST', /^lead\/asks\/([\w-]+)$/, async (request, [id]) => leadCall(async () => {
       const input = await body(request);
       await lead.answerAsk(identifier(id), { answer: text(input.answer), answers: Object.fromEntries(Object.entries(record(input.answers)).map(([question, value]) => [question, text(value)])), attachments: leadAttachments(input.attachments), follow: input.follow === true, rule: input.rule === true });
@@ -2090,20 +2117,12 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return { dismissed: true };
     })],
     ['POST', /^lead\/undo\/([\w-]+)$/, async (_request, [id]) => leadCall(async () => { await lead.undo(identifier(id)); return { accepted: true }; })],
-    // { text }: 改口 on what 领航 said for the user in a conversation (a line's `amend`): it does not count, the user's words go there instead.
-    ['POST', /^lead\/amend\/([\w-]+)$/, async (request, [id]) => leadCall(async () => { await lead.amend(identifier(id), text((await body(request)).text)); return { accepted: true }; })],
     // { ids, rule? }: 这几件都按建议办, the cards whose `advised` is set. Answers which were answered (`done`) and which were left, with why (`left`).
     ['POST', /^lead\/follow$/, async request => leadCall(async () => {
       const input = await body(request);
       const list = (value: unknown): string[] => Array.isArray(value) ? value.map(text).filter(Boolean).slice(0, 100) : [];
       // (`rule`: the cards whose tick is on; each takes it along as its own button would.)
       return lead.followAll(list(input.ids), list(input.rule));
-    })],
-    // What 领航 may do by itself (the view's `grantCells`): a cell made L2 (`days` optional), taken back, or a project following every project again.
-    ['POST', /^lead\/grants$/, async request => leadCall(async () => {
-      const input = await body(request);
-      lead.setGrant({ action: text(input.action), project: text(input.project), type: text(input.type), days: input.days });
-      return lead.view();
     })],
     // Outside tools (the view's `tools`): connect one (`add`), or `refresh` / `enable` it, from the App only; tiers and taking one back also here.
     ['POST', /^lead\/tools$/, async request => leadCall(async () => {
@@ -2119,34 +2138,29 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       await lead.changeServer({ action: text(input.action), id: text(input.id), tool: text(input.tool), tier: input.tier });
       return lead.view();
     })],
-    // The user's playbooks (the view's `playbooks`): bring an older `version` back, delete one, or set how many go along it at once (`maxOpen`).
-    ['POST', /^lead\/playbooks$/, async request => leadCall(async () => {
+    // 规矩、记忆、打法: the three texts 领航 goes by (lead-files.ts), whole, each with the `version` a save is checked against.
+    ['GET', /^lead\/knowledge$/, async () => lead.knowledge()],
+    // { text, base }: the user saves 规矩 or 记忆 whole. `base`: the version they edited; refused (409, in words) when it changed meanwhile.
+    ['PUT', /^lead\/knowledge\/(rules|memory)$/, async (request, [kind]) => leadCall(async () => {
       const input = await body(request);
-      lead.changePlaybook({ action: text(input.action), id: text(input.id), version: input.version, maxOpen: input.maxOpen });
-      return lead.view();
+      if (typeof input.text !== 'string' || typeof input.base !== 'string') throw new HttpError(400, 'Invalid text');
+      lead.saveKnowledge(kind as 'rules' | 'memory', { text: input.text, base: input.base });
+      return lead.knowledge();
     })],
-    // What 领航 remembers (the view's `memories`): delete one, or edit its text, why or project.
-    ['POST', /^lead\/memories$/, async request => leadCall(async () => {
+    // { slug, text, base, remove? }: a playbook saved (`slug` '' and `base` '': a new one, named by its first heading) or deleted.
+    ['PUT', /^lead\/knowledge\/playbook$/, async request => leadCall(async () => {
       const input = await body(request);
-      if (input.action !== 'delete' && input.action !== 'edit') throw new LeadError('action 只能是 delete 或 edit');
-      lead.changeMemory(text(input.id), input.action, input.patch);
-      return lead.view();
+      if (typeof input.text !== 'string' || typeof input.base !== 'string') throw new HttpError(400, 'Invalid text');
+      lead.savePlaybook({ slug: text(input.slug), text: input.text, base: input.base, remove: input.remove === true });
+      return lead.knowledge();
     })],
-    // 记住？ (the view's `remembering`): keep it (as offered, or rewritten, for a project or all of them), or wave it off.
+    // 记住？ (the view's `remembering`): { action } `save` adds its line to 记忆 or 规矩, `skip` waves it off.
     ['POST', /^lead\/remember\/([\w-]+)$/, async (request, [id]) => leadCall(async () => {
-      const input = await body(request);
-      lead.settleRemember(identifier(id), { action: text(input.action), ...(typeof input.text === 'string' ? { text: input.text } : {}), ...(typeof input.why === 'string' ? { why: input.why } : {}), ...(typeof input.project === 'string' ? { project: input.project } : {}) });
+      lead.settleRemember(identifier(id), { action: text((await body(request)).action) });
       return lead.view();
     })],
     // A project's merge limits go back to the default (the view's `limits` lists the raised ones).
     ['DELETE', /^lead\/limits\/([\w.-]+)$/, async (_request, [project]) => leadCall(async () => { lead.resetLimits(project as string); return lead.view(); })],
-    // How a run of 领航's model went, step by step (a thread item's `run`); the list is the newest first, `before` an ISO time.
-    ['GET', /^lead\/runs$/, async (_request, _params, url) => lead.runList(url.searchParams.get('before') ?? '')],
-    ['GET', /^lead\/runs\/([\w-]+)$/, async (_request, [id]) => {
-      const found = lead.run(identifier(id));
-      if (!found) throw new HttpError(404, '过程记录已清理');
-      return found;
-    }],
     // { enabled }: 领航 starts or stops handling things; { follow } on a conversation: 领航在跟 / 我自己来.
     ['PUT', /^lead\/settings$/, async request => leadCall(async () => {
       const input = await body(request);
@@ -2155,14 +2169,22 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return lead.view();
     })],
     // { model }: which model 领航 judges with ('' = the first one); { thinking }: how much it thinks before it answers
-    // (off, low, medium, high). The App and the phone both pick them; a call may set either or both.
+    // (off, low, medium, high); { spendCap }: the most it may cost in a day, in USD (0 = no cap); { patrol }: whether it looks
+    // over the tasks by itself every few minutes; { briefAt }: when its daily brief is written (`HH:MM` in the workspace's zone,
+    // '' = never). The App and the phone both set them; a call may set any of them.
     ['PUT', /^lead\/model$/, async request => leadCall(async () => {
       const input = await body(request);
-      if (!('model' in input) && !('thinking' in input)) throw new HttpError(400, 'Invalid setting');
-      // Both are looked at before either is kept: a call that names a wrong one changes nothing.
+      if (!['model', 'thinking', 'spendCap', 'patrol', 'briefAt'].some(key => key in input)) throw new HttpError(400, 'Invalid setting');
+      // All are looked at before any is kept: a call that names a wrong one changes nothing.
       if ('thinking' in input && !thinkingOf(input.thinking)) throw new HttpError(400, THINKING_SAID);
+      if ('spendCap' in input) { try { spendCapOf(input.spendCap); } catch (error) { throw new HttpError(400, message(error)); } }
+      if ('patrol' in input && typeof input.patrol !== 'boolean') throw new HttpError(400, 'Invalid setting');
+      if ('briefAt' in input && briefTime(input.briefAt) === undefined) throw new HttpError(400, BRIEF_SAID);
       if ('model' in input) setModelUse(workspace, 'lead', text(input.model).trim());
       if ('thinking' in input) lead.setThinking(input.thinking);
+      if ('spendCap' in input) lead.setSpendCap(input.spendCap);
+      if ('patrol' in input) lead.setPatrol(input.patrol);
+      if ('briefAt' in input) lead.setBriefAt(input.briefAt);
       return lead.view();
     })],
     ['PUT', /^conversations\/([\w-]+)\/lead$/, async (request, [id]) => {
@@ -2170,7 +2192,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (!conversation) throw new HttpError(404, 'Conversation not found');
       const input = await body(request);
       if (typeof input.follow !== 'boolean') throw new HttpError(400, 'Invalid setting');
-      lead.setFollow(conversation.id, input.follow, input.allowMerge === true);
+      lead.setFollow(conversation.id, input.follow);
       return { follow: input.follow };
     }],
   ];

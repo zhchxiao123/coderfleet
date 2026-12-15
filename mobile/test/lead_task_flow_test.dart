@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
@@ -28,27 +29,31 @@ Map<String, dynamic> boardWith(List<Map<String, dynamic>> tasks) => {
 };
 
 void main() {
-  testWidgets('已完成任务只在历史显示旧验收记录，按用途打开文件', (tester) async {
+  testWidgets('成果是任务上的一张单子：领航写的从它的目录打开，对话发的按那一轮打开，不按文件名分组', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final b = FakeBackend()..seedLead();
     b.sentFiles['sidebar.html'] = '<p>Sidebar demo</p>'.codeUnits;
+    b.leadFiles['deliverables/d1/对比.md'] = utf8.encode('# 对比\n\n方案 B 更省事');
     const original = 'CoderFleet 双端侧边栏可点击原型';
     const stale = '当时文件打不开，未能逐项核对。';
-    final files = ['sidebar.html', 'desktop-chat.png', 'desktop-review.png', 'mobile-chat.png', 'mobile-review.png'];
     final t = <String,dynamic>{
-      'id':'d1','title':'app','channel':'project:app','status':'done','summary':stale,
+      'id':'d1','title':'app','channel':'project:app','status':'done','label':'已完成','guide':'已完成，随时可以回看成果。',
+      'summary':'侧边栏原型做好了，桌面和手机都能点',
       'updated': '2026-12-14T00:25:00Z',
-      'assessment': {'verdict':'blocked','summary':stale},
       'workers':[{
         'id':'w','name':original,'state':'review','project':'app','account':'alice','part':{'steps':['制作原型']},
-        'files':files, 'fileTurns':{for(final f in files.take(4)) f:'turn1'},
-        'assessment':{'verdict':'blocked','summary':stale},
+        'files':['sidebar.html','mobile-review.png'], 'fileTurns':{'sidebar.html':'turn1'},
       }],
+      'deliverables':[
+        {'name':'对比.md','path':'deliverables/d1/对比.md','source':'lead','by':'领航','at':'2026-12-14T00:20:00Z'},
+        {'name':'sidebar.html','path':'sidebar.html','source':'conversation','by':original,'turn':'turn1','project':'app'},
+        {'name':'mobile-review.png','path':'mobile-review.png','source':'conversation','by':original,'turn':'','project':'app'},
+      ],
       'history':[
-        {'text':'你确认完成','at':'2026-12-14T00:25:00Z'},
-        {'text':stale,'at':'2026-12-13T23:48:00Z'},
+        {'text':'你确认完成','at':'2026-12-14T00:25:00Z','kind':'you'},
+        {'text':stale,'at':'2026-12-13T23:48:00Z','kind':'check'},
       ],
     };
     b.lead!['board'] = boardWith([t]);
@@ -64,28 +69,31 @@ void main() {
     await tap('历史 1');
     await tap(original);
     expect(find.text('已完成'), findsOneWidget);
-    expect(find.text('待确认'), findsNothing);
-    expect(find.text('交付清单列有 1 份交互原型、2 张桌面截图、2 张手机截图。'), findsOneWidget);
+    expect(find.text('侧边栏原型做好了，桌面和手机都能点'), findsOneWidget);
+    // One list, each file under its own name and who wrote or sent it; none grouped by what its name says.
+    expect(find.textContaining('领航 写的'), findsOneWidget);
+    expect(find.textContaining('$original 发的'), findsNWidgets(2));
+    expect(find.text('手机截图'), findsNothing);
     expect(find.text(stale), findsNothing);
-    expect(find.text('查看原型文件').hitTestable(), findsOneWidget);
-    expect(find.text('手机截图'), findsOneWidget);
-    expect(find.text('桌面截图'), findsOneWidget);
     final shots = Platform.environment['CF_NAV_SHOTS'] ?? '';
     if (shots.isNotEmpty) await screenshot(tester,'$shots/new-mobile-done.png');
-    await tap('查看原型文件');
-    expect(find.textContaining('这是网页的源码'), findsOneWidget);
-    expect(b.queries.any((q) => q.path.endsWith('/turns/turn1/files') && q.queryParameters['preview']=='1'),isTrue);
-    if (shots.isNotEmpty) await screenshot(tester,'$shots/new-mobile-preview.png');
+    await tap('对比.md');
+    expect(find.textContaining('方案 B 更省事'), findsOneWidget);
+    expect(b.queries.any((q) => q.path.endsWith('/lead/files') && q.queryParameters['path'] == 'deliverables/d1/对比.md' && q.queryParameters.containsKey('preview')), isTrue);
     await tester.pageBack();
     await settle(tester);
-    await tap('手机截图');
+    await tap('sidebar.html');
+    expect(find.textContaining('这是网页的源码'), findsOneWidget);
+    expect(b.queries.any((q) => q.path.endsWith('/turns/turn1/files') && q.queryParameters['preview']=='1'),isTrue);
+    await tester.pageBack();
+    await settle(tester);
     await tap('mobile-review.png');
-    expect(find.textContaining('缺少文件来源'),findsOneWidget);
-    if (shots.isNotEmpty) await screenshot(tester,'$shots/new-mobile-missing.png');
+    expect(find.textContaining('找不到这个文件是哪一轮发的'),findsOneWidget);
     await tester.pump(const Duration(seconds: 6));
     await settle(tester);
-    await tap('手机截图');
-    await tap('历史记录');
+    // What happened on the way is folded into 过程.
+    await tester.tap(find.byKey(const ValueKey('taskProcess')));
+    await settle(tester);
     await tester.scrollUntilVisible(find.text(stale), 120,
         scrollable: find.descendant(of:find.byKey(const ValueKey('d1')),matching:find.byType(Scrollable)).first);
     await settle(tester);
@@ -117,8 +125,9 @@ void main() {
     b.addTurn(worker['id'],{'prompt':'核对登录授权跳转和会话恢复。','answer':'已在桌面和手机核对，两个用例都通过了。'});
     worker.addAll({'taskId':'t1', 'taskTitle':title, 'dispatched':true});
     tasks.add({
-      'id':'t1','title':title,'channel':'project:app','status':'wait','ready':true,
-      'summary':'已核对，等你验收',
+      'id':'t1','title':title,'channel':'project:app','status':'wait','phase':'accept','label':'待验收','ready':true,'canFinish':true,
+      'guide':'成果在下面。看过没问题就确认完成；哪里不对，在最下面直接说。','line':'已核对，等你验收',
+      'summary':proof, 'conversations':[worker['id']],
       'workers':[
         {'id':worker['id'],'name':'修登录页','project':'app','part':{'check':'检查授权跳转'},
           'state':'review','result':'授权跳转和会话恢复正常。',
@@ -144,6 +153,10 @@ void main() {
     await settle(tester);
     expect(find.text('待验收'), findsWidgets);
     await capture('new-mobile-review');
+    // The default page is what it comes to; its conversations are in 过程.
+    expect(find.text('修登录页'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('taskProcess')));
+    await settle(tester);
     await tester.scrollUntilVisible(find.text('修登录页'), 200, scrollable:find.descendant(of:find.byKey(const ValueKey('t1')),matching:find.byType(Scrollable)).first);
     await tester.tap(find.text('修登录页'));
     await settle(tester);
@@ -152,16 +165,14 @@ void main() {
     await capture('phone-worker');
     await tester.tap(find.text('查看任务 ›'));
     await settle(tester);
-    await tester.tap(find.text('开始验收'));
-    await settle(tester);
     expect(find.text(proof),findsOneWidget);
-    expect(find.textContaining('等你验收后确认完成'), findsOneWidget);
+    expect(find.textContaining('看过没问题就确认完成'), findsOneWidget);
     await capture('phone-results');
     expect(b.requests.where((r)=>r['path']=='lead/board'),isEmpty);
     final actions = <Map<String, dynamic>>[];
     b.boardAction = (body) {
       actions.add(body);
-      tasks.single.addAll({'status':'done','ready':false});
+      tasks.single.addAll({'status':'done','phase':'','label':'已完成','ready':false});
       return 't1';
     };
     await tester.tap(find.text('确认完成'));
@@ -270,14 +281,14 @@ void main() {
     ];
     b.lead!['board'] = boardWith([
       for (final id in ['甲', '乙'])
-        {'id': id, 'title': '长任务$id', 'status': 'run', 'history': history},
+        {'id': id, 'title': '长任务$id', 'status': 'run', 'phase': 'work', 'history': history},
     ]);
     await pumpApp(tester, b);
     await workspacePage(tester,'任务');
     await tester.tap(find.text('长任务甲').first);
     await settle(tester);
     expect(find.text('检查记录 0'),findsNothing);
-    await tester.tap(find.text('历史记录'));
+    await tester.tap(find.byKey(const ValueKey('taskProcess')));
     await settle(tester);
     final note = find.text('检查记录 21');
     final scroll = find.descendant(of: find.byKey(const ValueKey('甲')), matching: find.byType(Scrollable)).first;
@@ -348,16 +359,16 @@ void main() {
         ('run','排查冷启动耗时','已定位到模型加载，正在复测'),
         ('suggested','整理反馈改进清单','本周有 3 个问题被反复提到'),
       ].indexed)
-        {'id':'t$i','channel':'project:app','status':item.$1,'title':item.$2,'summary':item.$3},
+        {'id':'t$i','channel':'project:app','status':item.$1,'title':item.$2,'line':item.$3},
     ]);
     await pumpApp(tester,b);
     await workspacePage(tester,'任务');
     expect(find.text('我的任务'),findsOneWidget);
     expect(find.text('当前 5'),findsOneWidget);
-    await tester.tap(find.text('等你决定  2'));
+    await tester.tap(find.text('等你  2'));
     await settle(tester);
     expect(find.text('双端发布回归'),findsNothing);
-    await tester.tap(find.text('等你决定  2'));
+    await tester.tap(find.text('等你  2'));
     await tester.tap(find.byTooltip('搜索任务'));
     await settle(tester);
     await tester.enterText(find.byType(EditableText).first,'回归');
@@ -420,7 +431,7 @@ void main() {
               'title': body['goal'],
               'channel': body['channel'],
               'status': 'later',
-              'autoLimit': 3,
+              'budget': 12, 'rounds': 5, 'cost': r'$0.42',
             });
           case 'start':
             tasks.single.addAll({
@@ -429,8 +440,11 @@ void main() {
             });
           case 'pause':
             tasks.single['paused'] = body['paused'];
+          case 'budget':
+            tasks.single['budget'] = body['budget'];
           case 'verify':
-            tasks.single['assessment'] = {...check, 'evidence': '整体核对完成'};
+            tasks.single.addAll({'assessment': {...check, 'evidence': '整体核对完成'}, 'summary': '整体核对完成', 'status': 'wait', 'phase': 'accept', 'label': '待验收',
+              'guide': '成果在下面。看过没问题就确认完成。', 'canVerify': false, 'canFinish': true});
           case 'handoff':
             tasks.single.addAll({
               'workers': [
@@ -443,7 +457,7 @@ void main() {
                   'running': true,
                 },
               ],
-              'status': 'run',
+              'status': 'run', 'phase': 'work', 'label': '正在做', 'summary': '',
               'assessment': null,
               'canVerify': false,
             });
@@ -477,32 +491,55 @@ void main() {
       expect(requests.last, {'action': 'start', 'id': 't1', 'project': 'app'});
       final shots = Platform.environment['CF_NAV_SHOTS'] ?? '';
       if (!narrow && shots.isNotEmpty) await screenshot(tester,'$shots/new-mobile-run.png');
+      // 过程, folded into one line: what it cost so far, then its conversations, budget and 做完直接合 when opened.
+      expect(find.textContaining(r'推进了 5 轮 · 花费 $0.42'), findsOneWidget);
+      await tap(find.byKey(const ValueKey('taskProcess')));
       await tap(find.text('分工与操作'));
       expect(find.text('验收要求 · 用例通过'), findsOneWidget);
       expect(find.text('独立分支 · cf/login'), findsOneWidget);
       expect(find.text('交接到新对话'), findsNothing);
-      await tap(find.text('暂停自动推进'));
+      // The budget is changed in place: what is typed survives a refresh until it is saved.
+      await tester.scrollUntilVisible(find.text('预算 5 / 12 轮'), 200,
+          scrollable: find.descendant(of: find.byKey(const ValueKey('t1')), matching: find.byType(Scrollable)).first);
+      await settle(tester);
+      await tap(find.text('改预算'));
+      await tester.enterText(find.byKey(const ValueKey('taskBudget')), '30');
+      b.changed();
+      await settle(tester);
+      expect(find.text('30'), findsOneWidget);
+      await tap(find.text('保存'));
+      expect(requests.last, {'action': 'budget', 'id': 't1', 'budget': 30});
+      expect(find.text('预算 5 / 30 轮'), findsOneWidget);
+      tasks.single.addAll({'rounds': 30, 'spent': true});
+      b.changed();
+      await settle(tester);
+      expect(find.text('预算 30 / 30 轮，用完了'), findsOneWidget);
+      // What the user does by hand is in 「⋯」.
+      await tester.scrollUntilVisible(find.byTooltip('手工操作'), -300,
+          scrollable: find.descendant(of: find.byKey(const ValueKey('t1')), matching: find.byType(Scrollable)).first);
+      await settle(tester);
+      await tap(find.byTooltip('手工操作'));
+      await tap(find.text('暂停自动推进（正在跑的对话照常做完）'));
       expect(requests.last, {'action': 'pause', 'id': 't1', 'paused': true});
-      expect(find.text('当前执行继续，自动回复、审批和后续推进已暂停'), findsOneWidget);
+      expect(find.text('自动推进已暂停'), findsOneWidget);
+      await tap(find.byTooltip('手工操作'));
       await tap(find.text('恢复自动推进'));
       expect(requests.last, {'action': 'pause', 'id': 't1', 'paused': false});
+      // Handed back, the check found no result: it stands still and says so; 再核对一次 is on its 下一步.
       first.addAll({'running': false, 'state':'review', 'canHandoff': true, 'assessment': check});
-      tasks.single.addAll({'status': 'wait', 'canVerify': true});
+      tasks.single.addAll({'status': 'held', 'phase': 'held', 'label': '停着', 'guide': '上次核对没做成。可以在最下面说一句让它接着做，或在右上角「⋯」里自己收掉。', 'canVerify': true});
       b.changed();
       await settle(tester);
       await workspacePage(tester,'领航');
       expect(find.textContaining('领航简报'),findsNothing);
       await workspacePage(tester,'任务');
       await tap(find.text(title).first);
-      expect(find.text('执行对话已交回结果。'), findsOneWidget);
-      if (!narrow && shots.isNotEmpty) await screenshot(tester,'$shots/new-mobile-decision.png');
-      await tap(find.text('查看成果'));
-      expect(find.text(proof), findsOneWidget);
-      await tap(find.text('返回任务'));
-      await tap(find.text('核对整体结果'));
-      await tap(find.text('查看成果'));
+      expect(find.textContaining('上次核对没做成'), findsOneWidget);
+      if (!narrow && shots.isNotEmpty) await screenshot(tester,'$shots/new-mobile-held.png');
+      await tap(find.text('再核对一次'));
       expect(find.text('整体核对完成'), findsOneWidget);
-      await tap(find.text('返回任务'));
+      expect(find.text('确认完成'), findsOneWidget);
+      if (!narrow && shots.isNotEmpty) await screenshot(tester,'$shots/new-mobile-accept.png');
       await tap(find.text('分工与操作'));
       for (final confirm in [false, true]) {
         await tap(find.text('交接到新对话'));
@@ -514,6 +551,7 @@ void main() {
       expect(requests.map((e) => e['action']), [
         'create',
         'start',
+        'budget',
         'pause',
         'pause',
         'verify',
@@ -558,8 +596,14 @@ void main() {
       expect(requests.single['action'],'convert');
       expect(requests.single['conversation'],chat['id']);
       expect(requests.single['delegate'],delegate);
+      await tester.tap(find.byKey(const ValueKey('taskProcess')));
+      await settle(tester);
       if(!delegate) {
+        await tester.ensureVisible(find.text('分工与操作'));
+        await settle(tester);
         await tester.tap(find.text('分工与操作'));
+        await settle(tester);
+        await tester.ensureVisible(find.text('交给领航跟进'));
         await settle(tester);
       }
       expect(find.text('交给领航跟进'),delegate ? findsNothing : findsOneWidget);
@@ -573,7 +617,7 @@ void main() {
     chat['taskTitle'] = title;
     b.lead!['board'] = boardWith([
       {
-        'id': 't1', 'title': title, 'status': 'wait',
+        'id': 't1', 'title': title, 'status': 'wait', 'phase': 'accept', 'summary': proof,
         'workers': [{'id': chat['id'], 'name': '登录检查', 'result': proof}],
       },
     ]);
@@ -629,9 +673,9 @@ void main() {
     await settle(tester);
     expect(find.text(title), findsOneWidget);
     expect(find.text('另一个任务'), findsNothing);
-    await tester.tap(find.text('历史记录'));
+    await tester.tap(find.byKey(const ValueKey('taskProcess')));
     await settle(tester);
-    await tester.tap(find.text('查看当时的依据'));
+    await tester.tap(find.text('依据'));
     await settle(tester);
     expect(find.text(proof), findsOneWidget);
     await teardown(tester);

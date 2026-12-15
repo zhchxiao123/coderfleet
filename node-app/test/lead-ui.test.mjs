@@ -8,6 +8,7 @@ class Node {
   constructor() { this.parent = null; this.connected = false; }
   get isConnected() { let node = this; while (node.parent) node = node.parent; return node.connected; }
   replaceWith(next) { const list = this.parent.children; list[list.indexOf(this)] = next; next.parent = this.parent; this.parent = null; }
+  remove() { if (!this.parent) return; const list = this.parent.children; list.splice(list.indexOf(this), 1); this.parent = null; }
 }
 class Text extends Node {
   constructor(text) { super(); this.text = text; }
@@ -29,6 +30,7 @@ class Element extends Node {
     }
   }
   replaceChildren(...nodes) { for (const child of this.children) child.parent = null; this.children = []; this.append(...nodes.map(node => typeof node === 'string' ? document.createTextNode(node) : node)); }
+  insertBefore(node, before) { node.remove(); this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, node); node.parent = this; return node; }
   setAttribute(key, value) { this.attributes[key] = String(value); }
   querySelectorAll(selector) {
     if (selector !== '[data-conv]') return [];
@@ -60,8 +62,11 @@ const h = (tag, props, ...children) => {
   return element;
 };
 
-const load = get => {
-  const CF = { h, get, errorText: error => String(error?.message ?? error), findConversation: id => id === 'c1' ? { id, name: '修登录页样式' } : undefined };
+/** A step's row, as chat.js draws it (CF.chat.progressRow): its title, what it was on, how it went. */
+const stepRow = tool => h('div.flow-row.tool-' + tool.status, h('span.label', tool.title), tool.target ? h('span.target', tool.target) : null, h('span.tool-state', tool.status));
+/** What goes under a thread line (CF.lead.process). `get`: the backend, which it never reads. */
+const load = (get = () => { throw new Error('not read'); }) => {
+  const CF = { h, get, errorText: error => String(error?.message ?? error), findConversation: id => id === 'c1' ? { id, name: '修登录页样式' } : undefined, chat: { progressRow: stepRow } };
   runInNewContext(readFileSync(new URL('../ui/js/lead.js', import.meta.url), 'utf8'), { window: { CF }, document });
   return CF.lead.process;
 };
@@ -92,31 +97,20 @@ const how = row => row.one('r-how').children.map(child => child.textContent);
 /** A head's words without the message's time at its end (`lead-time`, checked on its own). */
 const flowText = node => node.children.filter(child => !child.classList?.contains('lead-time')).map(child => child.textContent).join('');
 
-const RUN = {
-  id: 'r1', startedAt: '2026-11-27T10:02:00.000Z', endedAt: '2026-11-27T10:02:21.400Z', ms: 21400, outcome: 'acted', items: ['d1'],
-  trigger: { type: 'permission', key: 'p:t:p', conversationId: 'c1', conversation: '修登录页样式', projectId: 'app', text: 'Bash：npm test -- auth' },
-  steps: [
-    { kind: 'tool', at: 1800, ms: 40, name: 'read_conversation', input: { conversation: 'c1' }, output: '用户：登录页按钮对不齐\nAI：改好了', size: 20 },
-    { kind: 'text', at: 6100, text: '只是跑测试，看一眼 test 脚本。' },
-    { kind: 'tool', at: 7200, ms: 900, name: 'run_command', input: { command: 'cat package.json' }, output: '"test": "vitest run"', size: 5000 },
-    { kind: 'tool', at: 9800, ms: 0, name: 'run_command', input: { command: 'rm -rf node_modules/.cache' }, output: '这条命令不能跑', size: 7, blocked: '要删除文件' },
-    { kind: 'tool', at: 21400, ms: 5, name: 'approve', input: { reason: '只是跑测试，符合规矩 r1' }, output: '做了', size: 2 },
-    { kind: 'text', at: 21400, text: '批了。', final: true },
-  ],
-};
+/** What an event's run did, as the view gives it on the first line that run wrote (`steps`, lead-steps.ts). */
+const RUN_STEPS = [
+  { id: 's1', title: '读取对话', target: '「修登录页样式」', status: 'completed' },
+  { id: 's2', title: '运行命令', target: 'cat', status: 'completed', summary: '只是跑测试，看一眼 test 脚本。' },
+  { id: 's3', title: '运行命令', target: 'rm', status: 'failed' },
+  { id: 's4', title: '处理授权', status: 'completed' },
+];
 
-test('what started a run on a job, and the sidebar dot of a job, are said without naming 做完为止', async () => {
-  const process = load(async () => ({ ...RUN, trigger: { type: 'job', key: 'j:c1', conversationId: 'c1', conversation: '修登录页样式', projectId: 'app', text: '' } }));
-  const page = mount(process({ id: 'd1', type: 'did', run: 'r1' }));
-  page.children[0].one('lead-why-toggle').click();
-  await settle();
-  const event = page.children[0].all('lead-st')[0].textContent;
-  assert.match(event, /收到一件活停下了/);
-  assert.doesNotMatch(event, /做完为止/);
+test('the sidebar dot of a job is said without naming 做完为止', async () => {
   const CF = { h, icon: name => h('svg.icon-' + name), relative: iso => iso };
   runInNewContext(readFileSync(new URL('../ui/js/job.js', import.meta.url), 'utf8'), { window: { CF }, document });
   assert.equal(CF.job.dot('working').attributes.title, '独立分支 · 在做');
   assert.equal(CF.job.dot('review').attributes.title, '独立分支 · 待验收');
+  assert.doesNotMatch(CF.job.dot('working').attributes.title, /做完为止/);
 });
 
 test('a sub-agent review says its verdict and the reply\'s first words, and opens the whole reply on a click', () => {
@@ -144,101 +138,42 @@ test('a job\'s own turns show as lines: the review says what it does; turns of o
   assert.equal(CF.job.criteriaBlock, undefined);
 });
 
-test('a thread line written before runs were kept gets no 怎么判断的', () => {
-  const process = load(() => { throw new Error('not read'); });
-  for (const item of [{ id: 'd0', type: 'did', action: 'approve' }, { id: 'n0', type: 'note', text: '以前' }, { id: 'u0', type: 'user', text: 'hi' }])
-    assert.equal(process(item), null, item.type);
+test('a thread line without steps gets nothing under it: one from before steps were kept, a later line of the same run, the user\'s own', () => {
+  const process = load();
+  for (const item of [{ id: 'd0', type: 'did', action: 'approve' }, { id: 'n0', type: 'note', text: '以前' }, { id: 'u0', type: 'user', text: 'hi' },
+    { id: 'd1', type: 'did', action: 'reply', run: 'r1' }, { id: 'd2', type: 'did', action: 'reply', run: 'r1', steps: [] }])
+    assert.equal(process(item), null, item.id);
 });
 
-test('怎么判断的 is folded until opened, then shows only what can be checked: event, looks with outputs folded, the blocked command, the action and its reason — not what the model wrote to itself', async () => {
+test('what a run did is one folded line under the line it wrote; opened, each step says what it was, on what and how it went, with the model\'s words before it', () => {
   const asked = [];
-  const process = load(async path => { asked.push(path); return RUN; });
-  const page = mount(process({ id: 'd1', type: 'did', run: 'r1' }));
+  const process = load(path => { asked.push(path); throw new Error('not read'); });
+  const page = mount(process({ id: 'd1', type: 'did', run: 'r1', steps: RUN_STEPS }));
   let why = page.children[0];
-  // Folded: one short line, nothing read yet.
+  // Folded: one short line that says how much there is, and how much of it did not go through.
   assert.equal(why.one('lead-process'), undefined);
-  assert.equal(why.textContent, '›怎么判断的');
-  assert.deepEqual(asked, []);
+  assert.equal(why.textContent, '›执行过程 · 4 步 · 1 步没成');
+  assert.equal(why.one('lead-why-toggle').attributes['aria-expanded'], 'false');
 
   why.one('lead-why-toggle').click();
-  await settle();
   why = page.children[0];
-  assert.deepEqual(asked, ['lead/runs/r1']);
-  const steps = why.all('lead-st');
-  assert.deepEqual(steps.map(step => ['event', 'look', 'think', 'blocked', 'action'].find(kind => step.classList.contains(kind))), ['event', 'look', 'look', 'blocked', 'action']);
-  assert.match(steps[0].textContent, /收到等批准：Bash：npm test -- auth/);
-  assert.match(steps[1].textContent, /读对话「修登录页样式」/);
-  assert.match(steps[2].textContent, /查cat package\.json/);
-  assert.match(steps[3].textContent, /没跑：要删除文件/);
-  assert.match(steps[4].textContent, /批准/);
-  assert.equal(steps[4].one('reason').textContent, '只是跑测试，符合规矩 r1');
-  // What the model wrote to itself is not shown (its reason for the action is, as the action keeps it).
-  assert.doesNotMatch(why.textContent, /看一眼 test 脚本/);
-  // Its last words are the line above: left out.
-  assert.doesNotMatch(why.textContent, /批了。/);
-  assert.match(why.one('foot').textContent, /共 5 步 · 21 秒 · 自己定了/);
-  assert.match(why.one('lead-why-toggle').textContent, /查了 2 处 · 21 秒/);
+  assert.equal(why.one('lead-why-toggle').attributes['aria-expanded'], 'true');
+  const rows = why.one('lead-process').all('flow-row');
+  assert.deepEqual(rows.map(row => [row.one('label').textContent, row.one('target')?.textContent, row.one('tool-state').textContent]), [
+    ['读取对话', '「修登录页样式」', 'completed'], ['运行命令', 'cat', 'completed'], ['运行命令', 'rm', 'failed'], ['处理授权', undefined, 'completed']]);
+  // The model's words go before the step they led to.
+  const flow = why.one('flow').children;
+  assert.deepEqual(flow.map(node => node.classList.contains('lead-step-summary') ? 'words' : 'step'), ['step', 'words', 'step', 'step', 'step']);
+  assert.equal(why.one('lead-step-summary').textContent, '只是跑测试，看一眼 test 脚本。');
 
-  // Outputs are folded to their first line until asked for; a clipped one says so.
-  assert.equal(steps[2].all('more')[0].textContent, '看输出');
-  assert.equal(steps[2].one('sum').textContent, '→ "test": "vitest run"');
-  steps[2].one('more').click();
-  const opened = why.all('lead-st')[2];
-  assert.equal(opened.one('more').textContent, '收起输出');
-  const pre = opened.children.find(child => child.tag === 'pre');
-  assert.match(pre.textContent, /^"test": "vitest run"\n…（太长，只留了前 20 字，原文 5000 字）$/);
-
-  // Folded again: the run is not read twice.
+  // Folded again, and opened again: all of it came with the line, nothing is read from the backend.
   why.one('lead-why-toggle').click();
   assert.equal(page.children[0].one('lead-process'), undefined);
   page.children[0].one('lead-why-toggle').click();
   assert.ok(page.children[0].one('lead-process'));
-  assert.deepEqual(asked, ['lead/runs/r1']);
-});
-
-test('a run no longer kept says so in a line, and what the line keeps itself is still shown; one that could not be read is tried again', async () => {
-  const process = load(async path => { if (path.endsWith('gone')) throw new Error('过程记录已清理'); throw new Error('connection lost'); });
-  const did = { id: 'd2', type: 'did', action: 'reply', run: 'gone', asked: '选 A 还是 B', said: '用 B', reason: '你说过别占端口', evidence: [{ command: 'grep supertest package.json', output: '"supertest": "^7"' }] };
-  const gone = mount(process(did));
-  gone.children[0].one('lead-why-toggle').click();
-  assert.equal(gone.children[0].one('lead-process').textContent, '在取…');
-  await settle();
-  assert.equal(gone.children[0].one('lead-process').textContent, '过程记录已清理');
-  assert.equal(gone.children[0].all('lead-st').length, 0);
-  // The did's own 依据 from the thread: asked, looks, said, reason.
-  const kept = gone.children[0].one('lead-more').textContent;
-  for (const part of [' → 领航', '选 A 还是 B', 'grep supertest package.json', '"supertest": "^7"', '领航 → ', '用 B', '依据', '你说过别占端口']) assert.ok(kept.includes(part), part);
-  // An ask keeps its looks; a line keeping nothing gets only the sentence.
-  const ask = mount(process({ id: 'a2', type: 'ask', run: 'gone', evidence: [{ command: 'git status', output: 'clean' }] }));
-  ask.children[0].one('lead-why-toggle').click();
-  await settle();
-  assert.match(ask.children[0].one('lead-more').textContent, /git statusclean/);
-  const seen = mount(process({ id: 's2', type: 'seen', run: 'gone' }));
-  seen.children[0].one('lead-why-toggle').click();
-  await settle();
-  assert.equal(seen.children[0].one('lead-more'), undefined);
-  assert.equal(seen.children[0].one('lead-process').textContent, '过程记录已清理');
-
-  let calls = 0;
-  const flaky = load(async () => { calls += 1; if (calls === 1) throw new Error('connection lost'); return RUN; });
-  const page = mount(flaky({ id: 'd3', type: 'ask', run: 'r1' }));
-  page.children[0].one('lead-why-toggle').click();
-  await settle();
-  assert.match(page.children[0].one('lead-process').textContent, /暂时取不到/);
-  page.children[0].one('lead-why-toggle').click();
-  page.children[0].one('lead-why-toggle').click();
-  await settle();
-  assert.equal(page.children[0].all('lead-st').length, 5);
-});
-
-test('what a run kept clipped is shown whole when the line itself keeps it whole', async () => {
-  const said = '用方案 B：' + '别占端口。'.repeat(200);
-  const clipped = { ...RUN, id: 'r2', steps: [{ kind: 'tool', at: 100, ms: 5, name: 'reply', input: { text: said.slice(0, 500) + '…', reason: '你说过' }, output: '做了', size: 2 }] };
-  const process = load(async () => clipped);
-  const page = mount(process({ id: 'd4', type: 'did', action: 'reply', run: 'r2', said }));
-  page.children[0].one('lead-why-toggle').click();
-  await settle();
-  assert.equal(page.children[0].one('action').one('what').textContent, '回它：' + said);
+  assert.deepEqual(asked, []);
+  // All went through: only the count.
+  assert.equal(process({ id: 'd2', type: 'seen', run: 'r2', steps: RUN_STEPS.slice(0, 1) }).textContent, '›执行过程 · 1 步');
 });
 
 test('停下 is on the followed conversations whose turn is going on: it cancels that turn, and waits as 正在停下 until the turn is over', async () => {
@@ -300,7 +235,7 @@ const page = ({ bridge } = {}) => {
   const window = { coderFleet: bridge ?? { call: async (_id, _method, path) => ({ ok: true, data: await window.CF.get(path.replace(/^\/v1\//, '')) }) } };
   runInNewContext(readFileSync(new URL('../ui/js/core.js', import.meta.url), 'utf8'), { window, document: fieldDocument, Element: Field, Node, navigator: {}, setTimeout, clearTimeout, Intl, Date });
   const CF = window.CF;
-  const state = { enabled: true, configured: true, items: [], watching: [], rest: 0, waiting: 0, rules: [], run: null, working: null, draft: null };
+  const state = { enabled: true, configured: true, items: [], watching: [], rest: 0, waiting: 0, run: null, working: null, draft: null };
   const sent = [];
   const uploads = [];
   CF.state.backendId = 'local';
@@ -391,9 +326,7 @@ test('领航 shows opening examples on its empty page only: a click puts the wor
   assert.deepEqual(bar().children.map(child => [...['composer-icon', 'hint', 'send'].filter(name => child.classList.contains(name))]).flat(), ['composer-icon', 'hint', 'send']);
   shown.type('接着说');
   assert.equal(shown.send.disabled, false);
-  // What 领航 may settle on its own is behind 规矩 in the top bar, the one place for it.
-  const rules = [{ text: '跑测试、读文件可以直接批' }, { text: '删除、推送要问你', fixed: true }];
-  CF.state.lead.rules = rules;
+  // What 领航 goes by is behind 规矩 in the top bar, the one place for it.
   let top = null, sheet = null;
   CF.app.setBar = node => { top = node; };
   CF.sheet = (head, body) => { sheet = { head, body: body() }; return { close: () => {} }; };
@@ -401,10 +334,9 @@ test('领航 shows opening examples on its empty page only: a click puts the wor
   const button = top.children.find(child => child.textContent === '规矩');
   button.click();
   assert.equal(sheet.head.title, '领航的规矩');
-  // Four tabs: 授权 (the rules, as before), 它记得的, 打法 and 工具; nothing of the old 经验 list.
-  assert.deepEqual(sheet.body.one('lead-tabs').children.map(tab => tab.textContent), ['授权2', '它记得的0', '打法0', '工具0']);
-  assert.doesNotMatch(sheet.body.textContent, /经验/);
-  assert.deepEqual(sheet.body.one('lead-rules').children.map(item => item.textContent), ['跑测试、读文件可以直接批', '删除、推送要问你固定，改不了']);
+  // Four tabs: 规矩, 记忆 and 打法 (three texts to edit) and 工具; nothing of the old lists.
+  assert.deepEqual(sheet.body.one('lead-tabs').children.map(tab => tab.textContent), ['规矩', '记忆', '打法', '工具']);
+  assert.doesNotMatch(sheet.body.textContent, /经验|授权规则|它记得的/);
 });
 
 test('without a model the opening examples are shown but do nothing, as on the phone: nothing lands in a box that cannot send', () => {
@@ -552,6 +484,7 @@ const loadThread = () => {
   CF.userWords = (text, time) => { const copy = CF.copyButton(text, '.turn-action.msg-copy'); if (time) time.append(copy); return h('div.bubble', text, time ? null : copy); };
   CF.uploadList = (projectId, paths) => paths.map(path => CF.isImageUpload(path) ? CF.uploadThumb(projectId, path) : CF.fileChip(CF.uploadName(path), CF.uploadSize(path)));
   fakeStreams(CF, h);
+  CF.chat = { progressRow: stepRow };
   runInNewContext(readFileSync(new URL('../ui/js/lead.js', import.meta.url), 'utf8'), { window: { CF }, document });
   CF.api = async (method, path, body) => { calls.push(JSON.parse(JSON.stringify([method, path, body]))); return {}; };
   CF.busy = async (button, action) => action();
@@ -1094,13 +1027,12 @@ test('no message-level .lift hover shadow exists in DOM or theme.css; buttons in
   const { CF, calls } = loadThread();
   CF.isImageUpload = path => path.endsWith('.png');
   CF.uploadThumb = () => h('div.thumb');
-  CF.get = async () => RUN;
   const nodes = Array.from(CF.lead.thread([
     { ...base, id: 'u1', type: 'user', text: '帮我看看' },
     { ...base, id: 'u2', type: 'user', text: '', attachments: ['lead/uploads/shot.png'] },
     { ...base, id: 'l1', type: 'lead', text: '都停着', run: 'r1' },
     approval, failed, asks.merged,
-    { ...did('d1', 'stop'), run: 'r2' },
+    { ...did('d1', 'stop'), run: 'r2', steps: RUN_STEPS },
     did('d2', 'stop'),
     seen('s1'), seen('s2'),
     { ...base, id: 'n1', type: 'note', text: '这一轮结束了', run: 'r3' },
@@ -1118,12 +1050,11 @@ test('no message-level .lift hover shadow exists in DOM or theme.css; buttons in
   assert.equal(writing.textContent.includes('在写'), true);
   assert.equal(writing.classList.contains('lift'), false);
   // Buttons inside a row still act.
-  const page = mount(h('div', CF.lead.thread([{ ...did('d1', 'stop'), run: 'r1' }, approval])));
+  const page = mount(h('div', CF.lead.thread([{ ...did('d1', 'stop'), run: 'r1', steps: RUN_STEPS }, approval])));
   const row = page.one('lead-did');
   row.one('lead-why-toggle').click();
   assert.equal(row.one('lead-why-toggle').classList.contains('open'), true);
-  await settle();
-  assert.ok(row.one('lead-tl'));
+  assert.equal(row.one('lead-process').all('flow-row').length, RUN_STEPS.length);
   row.one('lead-reply-foot').all('lead-link').find(link => link.textContent === '撤回').click();
   await settle();
   assert.deepEqual(calls.slice(0, 2), [['POST', 'lead/undo/d1', null], ['refresh lead']]);
@@ -1139,16 +1070,16 @@ test('a card that waits is marked statically (red when failed); a resolved card 
   assert.equal(page.all('lead-resolved-row').length, 1);
 });
 
-test('a new conversation 领航 opened is one line without its avatar: 已开新对话, the name to click (cut on a narrow window), 撤回 apart at its end; the task under it, its time and 怎么判断的 at bottom-left', () => {
+test('a new conversation 领航 opened is one line without its avatar: 已开新对话, the name to click (cut on a narrow window), 撤回 apart at its end; the task under it, its time and what its run did (folded) at bottom-left', () => {
   const { CF } = loadThread();
   const opened = [];
   CF.findConversation = id => (opened.push(id), undefined);
   CF.toast = () => {};
   const task = '结合随附《CoderFleet Agent Run Event System》设计，核对仓库实际实现，交一份完整、可落地的实施方案。只读仓库、只交结论和方案（可直接在回复里交付），不改文件/业务代码。';
   // A line from before the fix: the whole task kept as the conversation's name.
-  const line = { ...base, id: 'd9', type: 'did', action: 'start', conversation: task, said: task, attachments: ['lead/uploads/a.md'], reason: '只要方案', undo: 'stop', run: 'r9' };
+  const line = { ...base, id: 'd9', type: 'did', action: 'start', conversation: task, said: task, attachments: ['lead/uploads/a.md'], reason: '只要方案', undo: 'stop', run: 'r9', steps: RUN_STEPS };
   const nodes = CF.lead.thread([line]).filter(Boolean);
-  // One message: it holds its one 怎么判断的 (nothing is put under it).
+  // One message: it holds what its run did itself (nothing is put under it).
   assert.equal(nodes.length, 1);
   const page = mount(h('div', nodes));
   const block = page.one('lead-attach');
@@ -1170,7 +1101,7 @@ test('a new conversation 领航 opened is one line without its avatar: 已开新
   assert.deepEqual(head.one('lead-start-acts').all('lead-link').map(node => node.textContent), ['撤回']);
   assert.equal(head.one('lead-start-acts').one('undo').textContent, '撤回');
   assert.match(block.one('lead-attach-text').textContent, /^结合随附.*（带了 1 个附件）$/);
-  // Its time leads the bottom-left footer under the block, then the folded 怎么判断的.
+  // Its time leads the bottom-left footer under the block, then what its run did, folded.
   const foot = page.one('lead-did').one('lead-reply-foot');
   assert.deepEqual(foot.children.map(node => ['lead-time', 'lead-why'].find(name => node.classList.contains(name))), ['lead-time', 'lead-why']);
   assert.equal(foot.one('lead-why-toggle').attributes['aria-expanded'], 'false');
@@ -1179,7 +1110,7 @@ test('a new conversation 领航 opened is one line without its avatar: 已开新
   const has = (node, name) => node.classList.contains(name) || Boolean(node.one(name));
   assert.deepEqual(later.map(node => has(node, 'lead-attach') ? 'start' : has(node, 'one') ? 'line' : 'other'), ['line', 'start', 'line']);
   // Without a run its 依据 opens in place; taken back, it says so.
-  const old = mount(h('div', CF.lead.thread([{ ...line, run: undefined, attachments: [], undone: true, undo: '' }])));
+  const old = mount(h('div', CF.lead.thread([{ ...line, run: undefined, steps: undefined, attachments: [], undone: true, undo: '' }])));
   assert.match(old.one('lead-start-line').textContent, /已开新对话.*已撤回/);
   assert.deepEqual(old.all('lead-link').map(node => node.textContent), ['查了什么']);
   old.all('lead-link')[0].click();
@@ -1196,9 +1127,9 @@ test('a new conversation 领航 opened is one line without its avatar: 已开新
   assert.match(rule('.lead-drawer .tags .lead-ref'), /min-width: 0/);
 });
 
-test('a reply of 领航 has no avatar, and puts time + copy button + 怎么判断的 in its bottom-left footer (as under a conversation answer)', () => {
+test('a reply of 领航 has no avatar, and puts time + copy button + what its run did (folded) in its bottom-left footer (as under a conversation answer)', () => {
   const { CF } = loadThread();
-  const [reply] = CF.lead.thread([{ id: 'l1', type: 'lead', text: '都停着', run: 'r1', at: '2026-11-30T01:00:05Z' }]).filter(Boolean);
+  const [reply] = CF.lead.thread([{ id: 'l1', type: 'lead', text: '都停着', run: 'r1', steps: RUN_STEPS, at: '2026-11-30T01:00:05Z' }]).filter(Boolean);
   assert.equal(reply.all('lead-av').length, 0);
   assert.equal(reply.children.length, 1);
   const body = reply.one('lead-body').children;
@@ -1285,16 +1216,16 @@ test('every message of the thread says its own time: multi-line left-side messag
   assert.equal(card.one('lead-pending-head').all('lead-time').length, 0);
   assert.equal(card.one('lead-reply-foot').children[0].textContent, '10:03');
   // What 领航 saw is a single line: its time at row end; opened, the footer under it has no second time.
-  const seenRow = one({ ...seen('s1'), at: at('04'), run: 'r-s1' });
+  const seenRow = one({ ...seen('s1'), at: at('04'), run: 'r-s1', steps: RUN_STEPS });
   assert.equal(seenRow.one('lead-folded-head').children.at(-1).textContent, '10:04');
   seenRow.one('lead-folded-head').click();
   assert.deepEqual(seenRow.one('lead-reply-foot').children.map(node => ['lead-time', 'lead-link', 'lead-why'].find(name => node.classList.contains(name))), ['lead-link', 'lead-why']);
   assert.deepEqual(time(seenRow), ['10:04']);
-  const didRow = one({ ...did('d1', 'stop'), at: at('05'), run: 'r-d1' });
+  const didRow = one({ ...did('d1', 'stop'), at: at('05'), run: 'r-d1', steps: RUN_STEPS });
   assert.equal(didRow.one('lead-flow').all('lead-time').length, 0);
-  // A did row's time leads its footer, on the same line as what can be done with it, then 怎么判断的.
-  assert.deepEqual(didRow.one('lead-reply-foot').children.map(node => ['lead-time', 'lead-link', 'lead-why'].find(name => node.classList.contains(name))), ['lead-time', 'lead-link', 'lead-link', 'lead-why']);
-  assert.deepEqual(didRow.one('lead-reply-foot').all('lead-link').map(node => node.textContent), ['打开对话', '撤回']);
+  // A did row's time leads its footer, on the same line as what can be done with it (查了什么, 打开对话, 撤回), then what its run did, folded.
+  assert.deepEqual(didRow.one('lead-reply-foot').children.map(node => ['lead-time', 'lead-link', 'lead-why'].find(name => node.classList.contains(name))), ['lead-time', 'lead-link', 'lead-link', 'lead-link', 'lead-why']);
+  assert.deepEqual(didRow.one('lead-reply-foot').all('lead-link').map(node => node.textContent), ['查了什么', '打开对话', '撤回']);
   assert.deepEqual(time(didRow), ['10:05']);
   const receipt = one({ ...did('d2', 'stop'), action: 'start', said: '做一件事', at: at('06') });
   assert.equal(receipt.one('lead-start-line').all('lead-time').length, 0);
@@ -1403,13 +1334,11 @@ test('no message of 领航\'s thread has an avatar or a slot for one: every kind
   assert.match(rule('.lead-msg'), /grid-template-columns: minmax\(0, 1fr\);/);
   assert.match(rule('.lead-did'), /grid-template-columns: minmax\(0, 1fr\);/);
   assert.doesNotMatch(rule('.lead-msg'), /26px|gap:/);
-  // One-line rows (a settled card, what 领航 settled, a folded run) put their dot and their time on the same two edges as 领航's words:
-  // a row is padded 10px for its hover fill and reaches 10px past the thread on each side.
+  // One-line rows (a settled card, what 领航 settled, a folded run) reach 10px past the thread on each side.
   assert.match(rule('.lead-chat .transcript-inner > :is(.lead-resolved-row, .lead-resolved-wrap, .lead-folded)'), /margin-left: -10px; margin-right: -10px;/);
-  assert.match(rule('.lead-resolved-row'), /padding: 5px 10px;/);
   assert.match(rule('.lead-folded-head'), /padding: 5px 10px;/);
-  // They are flat: no border, no fill until hovered.
-  assert.match(rule('.lead-resolved-row'), /background: none;/);
+  // A settled card is a soft grey block: filled, no border, no shadow.
+  assert.match(rule('.lead-resolved-row'), /border: 0;.*background: var\(--soft-block\);/);
   assert.doesNotMatch(rule('.lead-resolved-row'), /box-shadow/);
   assert.equal(/\.lead-av\b/.test(css), false);
 });
@@ -1448,9 +1377,9 @@ test('v2: consecutive resolved-elsewhere cards (and mixed quiet items) fold into
   });
   const items = [
     elsewhere('e1', '53', '结论一'),
-    { ...did('d1'), at: at('54'), run: 'r-did' },
+    { ...did('d1'), at: at('54'), run: 'r-did', steps: RUN_STEPS },
     elsewhere('e2', '55', '结论二'),
-    { ...seen('s1'), at: at('56'), run: 'r-seen' },
+    { ...seen('s1'), at: at('56'), run: 'r-seen', steps: RUN_STEPS },
   ];
   const collapsed = mount(h('div', CF.lead.thread(items)));
   assert.equal(collapsed.all('lead-folded').length, 1);
@@ -1462,11 +1391,11 @@ test('v2: consecutive resolved-elsewhere cards (and mixed quiet items) fold into
   assert.equal(expanded.all('lead-resolved-row').length, 2);
   assert.equal(expanded.one('lead-folded-body').all('one').length, 2);
   assert.equal(expanded.one('lead-folded-head').attributes['aria-expanded'], 'true');
-  // 怎么判断的 is inside a line, there once the line is opened.
+  // What a line's run did is inside the line, there once the line is opened.
   assert.equal(expanded.all('lead-why-toggle').length, 0);
   expanded.one('lead-folded-body').one('one').one('lead-folded-head').click();
   assert.equal(expanded.all('lead-why-toggle').length, 1);
-  // No negative vertical margins on .lead-note or .lead-why that would cause 怎么判断的 to overlap text inside folded or standalone rows.
+  // No negative vertical margins on .lead-note or .lead-why that would make what a run did overlap text inside folded or standalone rows.
   const css = readFileSync(new URL('../ui/theme.css', import.meta.url), 'utf8');
   const rule = selector => css.split('\n').find(text => text.startsWith(selector + ' {')) ?? '';
   assert.doesNotMatch(rule('.lead-note'), /margin(?:-[a-z]+)?:\s*[^;]*-\d/);
@@ -1641,7 +1570,6 @@ test('the bar says how much 领航 settled today against what it handed over, an
     { ...approval, at: now }, { ...asks.merged, at: now },
     { ...asks.merged, id: 'e1', at: now, resolved: { at: now, answer: '', by: 'elsewhere' } },
   ]);
-  state.rules = [{ id: 'f', text: '删除要问你', fixed: true }, { id: 'r1', text: '只读的直接批' }];
   const shown = visit();
   // Today's only; a conversation it opened and a card answered in the conversation itself are neither.
   assert.equal(shown.ledger().textContent, '今天替你办了 3 件 · 交给你 2 件');
@@ -1651,7 +1579,7 @@ test('the bar says how much 领航 settled today against what it handed over, an
   assert.deepEqual(shown.drawer.one('lead-ledger-nums').children.map(node => node.textContent), ['3替你办了', '2交给你定', '1还在等你']);
   // One line per kind of thing, folded: no wall of every approval's reason, no list of the rules.
   const kinds = () => shown.drawer.all('lead-ledger-kind');
-  assert.deepEqual(kinds().map(node => node.textContent), ['›批了 1 个操作', '›答了 1 个提问', '›确认 1 件做完', '›2 件', '›它照着 2 条规矩办，点开看']);
+  assert.deepEqual(kinds().map(node => node.textContent), ['›批了 1 个操作', '›答了 1 个提问', '›确认 1 件做完', '›2 件', '›它照着办的规矩、记忆和打法，点开看、直接改']);
   assert.equal(shown.drawer.all('lead-dq-row').length, 0);
   assert.equal(shown.drawer.all('lead-rules').length, 0);
   // A kind unfolds to its own lines and stays so; the others stay folded.
@@ -1985,63 +1913,21 @@ test('the rows of 等你 and 在跑 say only what helps: title, mark, time, butt
   assert.equal(CF.lead.overview(empty, 'wait').all('rest').length, 0);
 });
 
-test('what 领航 settled alone: an offer it left with 还是要做, a reply taken back with 改口 in the box below', async () => {
-  const { CF, calls } = loadThread();
-  // An offer it did not take up: said as such, and taken up with one click.
-  const skip = { ...base, id: 'd1', type: 'did', action: 'skip', conversation: '改动审查', asked: '把结论整理成评审意见', said: '', reason: '现在没人等着看', undo: '', amend: true };
+test('lines an older version wrote stay as history: an offer it left, a reply the user took back (改口); neither has 还是要做 or 改口 any more', async () => {
+  const { CF } = loadThread();
+  const skip = { ...base, id: 'd1', type: 'did', action: 'skip', conversation: '改动审查', asked: '把结论整理成评审意见', said: '', reason: '现在没人等着看', undo: '' };
   const page = mount(h('div', CF.lead.thread([skip])));
   assert.match(page.textContent, /它提议把结论整理成评审意见，我没接，也没让它多跑一轮/);
-  assert.deepEqual(page.all('lead-link').map(item => item.textContent), ['查了什么', '打开对话', '还是要做']);
-  page.all('lead-link').at(-1).click();
-  await settle();
-  assert.deepEqual(calls.slice(-2), [['POST', 'lead/amend/d1', { text: '' }], ['refresh lead']]);
-  assert.match(mount(h('div', CF.lead.thread([{ ...skip, amend: undefined, amended: '还是要做' }]))).textContent, /（你改口了：还是要做）/);
-  assert.match(CF.lead.tally([{ ...skip }, { ...base, id: 'd2', type: 'did', action: 'reply', said: 'x' }]), /答了 1 个提问，没接 1 个提议/);
-});
-
-test('改口 turns the box below to that line: it says which, takes words only, sends them to the line, and is 领航\'s again after; gone on meanwhile, the box says so and keeps the words', async () => {
-  const reply = { ...base, id: 'd2', type: 'did', action: 'reply', conversation: 'TestFlight 核查', asked: '要我接着查吗？', said: '接着查', reason: '只读的核对', undo: 'stop', amend: true };
-  const { CF, state, sent, visit } = waitingPage([reply]);
-  const toasts = [];
-  CF.toast = text => toasts.push(text);
-  const api = CF.api;
-  CF.api = async (method, path, body) => {
-    if (path !== 'lead/amend/d2') return api(method, path, body);
-    sent.push(JSON.parse(JSON.stringify([method, path, body])));
-    state.items = state.items.map(item => item.id === 'd2' ? { ...item, amend: undefined, undo: '', amended: body.text } : item);
-    return { accepted: true };
-  };
-  let shown = visit();
-  const PLACEHOLDER = shown.textarea.attributes.placeholder;
-  const link = () => shown.container.all('lead-link').find(item => item.textContent === '改口');
-  assert.match(shown.container.textContent, /我回它：接着查/);
-  link().click();
-  await settle();
-  shown = visit();
-  assert.equal(shown.composer.classList.contains('replying'), true);
-  assert.equal(shown.replying.textContent, '改口 TestFlight 核查：「接着查」不算，改成✕');
-  assert.equal(shown.textarea.attributes.placeholder, '你本来想说的');
-  assert.equal(shown.send.textContent, '改口');
-  assert.equal(shown.send.disabled, true, 'it needs words');
-  shown.type('不用查了，收尾吧');
-  shown.textarea.fire('keydown', { key: 'Enter' });
-  await settle();
-  assert.deepEqual(sent.at(-1), ['POST', 'lead/amend/d2', { text: '不用查了，收尾吧' }]);
-  assert.equal(shown.composer.classList.contains('replying'), false);
-  assert.equal(shown.textarea.attributes.placeholder, PLACEHOLDER);
-  assert.equal(shown.textarea.value, '');
-  // Another line taken back while the conversation goes on there: the box lets it go, says why, and keeps what was typed.
-  state.items = [...state.items, { ...reply, id: 'd3' }];
-  shown = visit();
-  shown.container.all('lead-link').find(item => item.textContent === '改口').click();
-  await settle();
-  shown.type('改成别的');
-  state.items = state.items.map(item => item.id === 'd3' ? { ...item, amend: undefined } : item);
-  shown = visit();
-  assert.equal(shown.composer.classList.contains('replying'), false);
-  assert.equal(shown.textarea.value, '改成别的');
-  assert.deepEqual(toasts, ['这个对话已经往下走了，直接到对话里说']);
-  assert.equal(sent.filter(call => call[1] === 'lead/amend/d3').length, 0);
+  // (Quiet lines: folded to one line; opened, what can be done on it.)
+  const links = node => { node.one('lead-folded-head')?.click(); return node.all('lead-link').map(item => item.textContent); };
+  const opened = links(page);
+  assert.ok(opened.includes('打开对话'), opened.join());
+  assert.equal(opened.some(text => /还是要做|改口/.test(text)), false);
+  const taken = { ...base, id: 'd2', type: 'did', action: 'reply', conversation: 'TestFlight 核查', asked: '要我接着查吗？', said: '接着查', reason: '只读的核对', undo: '', amended: '不用查了，收尾吧' };
+  const back = mount(h('div', CF.lead.thread([taken])));
+  assert.match(back.textContent, /我回它：接着查（你改口了：不用查了，收尾吧）/);
+  assert.equal(links(back).some(text => /还是要做|改口/.test(text)), false);
+  assert.match(CF.lead.tally([{ ...skip }, { ...base, id: 'd3', type: 'did', action: 'reply', said: 'x' }]), /答了 1 个提问，没接 1 个提议/);
 });
 
 test('a card\'s tick is the backend\'s (`tick`), and goes with the answer it names: any of the user\'s but 我去看 when it names none; several cards are answered as advised at once, ticks along', async () => {
@@ -2136,431 +2022,339 @@ test('等你\'s drawer: a card answers with one click and the drawer stays; 其�
   assert.equal(shown.activeCard().dataset.ask, 'f1');
 });
 
-// 记忆 + 依据: what a line went by, 记住？ rows, and 它记得的 in the 规矩 sheet.
+// 规矩、记忆、打法: 记住？ rows, and the three texts in the 规矩 sheet.
+/** The texts as GET lead/knowledge gives them, and a backend that keeps them: a save against another version than the kept one is refused. */
+const knowledgeOf = () => ({
+  rules: { text: '- 跑测试可以直接批\n', version: 'r-v1', limit: 8000 }, builtIn: ['合并：复审通过、改动不大的你来定', '删库、发布这类一定问我'],
+  memory: { text: '## 所有项目\n- 周报用中文写\n', version: 'm-v1', limit: 16000 },
+  playbooks: [{ slug: '修-bug', title: '修 bug', text: '# 修 bug\n\n1. 先复现\n', version: 'p-v1' }], playbookLimit: 8000,
+});
 const memoryPage = () => {
   const made = loadThread();
-  const { CF } = made;
+  const { CF, calls } = made;
   CF.state.projects = [{ id: 'app', name: 'app' }, { id: 'web', name: 'Web' }];
-  const recent = new Date(Date.now() - 2 * 24 * 3600_000).toISOString();
-  CF.state.lead = { items: [], rules: [{ id: 'r1', text: '跑测试可以直接批' }], limits: [], mergeLimits: { files: 20, lines: 800 }, remembering: [], memories: [
-    { id: 'm1', kind: 'judgment', project: 'app', text: '不稳定的用例先重跑两次', why: '跳过的以后没人回头看', source: 'u1', sourceText: '别直接跳过', at: recent, uses: 3, lastUsed: recent },
-    { id: 'm2', kind: 'fact', project: '', text: '后端测试命令：npm test', why: 'grep test package.json', source: 'grep', at: '2026-10-01T12:00:00.000Z', checked: '2026-10-01T12:00:00.000Z', uses: 1, lastUsed: '', stale: true },
-    { id: 'm3', kind: 'fact', project: 'web', text: 'PR 目标分支是 main', why: '', source: 'git', at: recent, checked: recent, uses: 0, lastUsed: '' },
-  ] };
+  CF.state.lead = { items: [], limits: [], mergeLimits: { files: 20, lines: 800 }, remembering: [], knowledge: 's1' };
+  const kept = knowledgeOf();
+  let saves = 0;
+  CF.api = async (method, path, body) => {
+    calls.push(JSON.parse(JSON.stringify([method, path, body])));
+    if (path === 'lead/knowledge') return JSON.parse(JSON.stringify(kept));
+    const kind = /^lead\/knowledge\/(rules|memory)$/.exec(path)?.[1];
+    if (kind) {
+      if (body.base !== kept[kind].version) throw new Error('「' + (kind === 'rules' ? '规矩' : '记忆') + '」刚被改过');
+      kept[kind] = { ...kept[kind], text: body.text.trimEnd() + '\n', version: kind + '-saved' + (++saves) };
+      delete kept[kind].outside;
+    } else if (path === 'lead/knowledge/playbook') {
+      const found = kept.playbooks.find(item => item.slug === body.slug);
+      if ((found?.version ?? '') !== body.base) throw new Error('这套打法刚被改过');
+      if (body.remove) kept.playbooks = kept.playbooks.filter(item => item !== found);
+      else if (found) Object.assign(found, { text: body.text, version: 'p-saved' + (++saves) });
+      else kept.playbooks.push({ slug: 'new' + (++saves), title: body.text.split('\n')[0].replace(/^# /, ''), text: body.text, version: 'p-new' });
+    } else return {};
+    CF.state.lead.knowledge = 's' + (saves + 1);
+    return JSON.parse(JSON.stringify(kept));
+  };
+  const failures = [];
+  CF.fail = error => failures.push(error.message);
+  CF.busy = async (button, action) => { try { return await action(); } catch (error) { CF.fail(error); return undefined; } };
+  CF.confirmed = true;
+  CF.confirm = async () => CF.confirmed;
   const sheets = [];
-  CF.sheet = (head, build) => { const sheet = { head, body: build(), closed: false, close: () => { sheet.closed = true; } }; sheets.push(sheet); return sheet; };
-  return { ...made, sheets };
+  CF.sheet = (head, build) => { const sheet = { head, body: build(), closed: false, close: () => { sheet.closed = true; head.onClose?.(); } }; sheets.push(sheet); return sheet; };
+  /** Opens the 规矩 sheet on a tab, as 看看 on a settled 记住？ row does; the texts have come by the time it returns. */
+  const open = async (target = 'rules') => {
+    mount(h('div', CF.lead.thread([{ id: 'rm0', type: 'remember', target, project: '', text: '# 看看', why: '', done: 'saved', at: base.at }]))).one('lead-link').click();
+    await settle();
+    return sheets.at(-1);
+  };
+  return { ...made, sheets, kept, failures, open };
 };
+const tabOf = sheet => sheet.body.one('lead-tabs').children.find(tab => tab.classList.contains('on')).textContent;
+const boxOf = sheet => sheet.body.one('lead-know-text');
+const type = (box, value) => { box.value = value; box.listeners.input[0]({ target: box }); };
+const footOf = sheet => sheet.body.all('lead-know-foot').find(foot => foot.one('lead-know-count'));
+const buttonOf = (node, label) => node.all('btn').find(button => button.textContent === label);
 
-test('依据: a line says what it went by, one chip each (授权 / 判断 / 事实); one deleted since is struck and opens nothing; 等你 / 在跑 shows the first and +N', () => {
-  const { CF, calls, sheets } = memoryPage();
-  const basis = [{ kind: 'rule', ref: 'r1', text: '跑测试可以直接批' }, { kind: 'judgment', ref: 'm1', text: '不稳定的用例先重跑两次' }, { kind: 'fact', ref: 'gone1', text: '旧的分支', gone: true }];
-  const page = mount(h('div', CF.lead.thread([{ ...did('d1', 'stop'), basis }, { id: 'l1', type: 'lead', text: '好的', at: base.at, basis: basis.slice(1, 2) }])));
-  const [row, reply] = page.all('lead-basis');
-  assert.deepEqual(row.children.map(child => child.textContent), ['依据', '授权跑测试可以直接批', '判断不稳定的用例先重跑两次', '事实旧的分支依据已删除']);
-  assert.equal(reply.children.length, 2);
-  // The 查了什么 link (what it looked at) no longer shares the name.
-  assert.deepEqual(page.all('lead-link').filter(link => /依据|查了什么/.test(link.textContent)).map(link => link.textContent), ['查了什么']);
-  // A judgment opens 它记得的 on that line; a rule opens 授权; the deleted one is not a button.
-  row.children[2].click();
-  assert.equal(sheets.length, 1);
-  assert.equal(sheets[0].body.one('lead-tabs').children.find(tab => tab.classList.contains('on')).textContent, '它记得的3');
-  assert.ok(sheets[0].body.all('lead-mem-row').find(item => item.dataset.ref === 'm1').classList.contains('focus'));
-  row.children[1].click();
-  assert.equal(sheets[0].closed, true);
-  assert.ok(sheets[1].body.one('lead-rules').children[0].classList.contains('focus'));
-  assert.equal(row.children[3].tag, 'span');
+test('old lines still show: what a line went by (basis) and a step along a playbook are no longer drawn, the line itself is', () => {
+  const { CF, calls } = memoryPage();
+  const basis = [{ kind: 'rule', ref: 'r1', text: '跑测试可以直接批' }, { kind: 'judgment', ref: 'm1', text: '不稳定的用例先重跑两次', gone: true }];
+  const page = mount(h('div', CF.lead.thread([{ ...did('d1', 'stop'), basis, play: { id: '打-1', name: '修 bug', version: 2, step: 2 } }, { id: 'l1', type: 'lead', text: '好的', at: base.at, basis }])));
+  assert.match(page.textContent, /走跳板/);
+  assert.match(page.textContent, /好的/);
+  assert.doesNotMatch(page.textContent, /依据|按打法|不稳定的用例/);
+  assert.equal(page.all('lead-basis').length, 0);
+  const ask = { ...approval, id: 'q1', basis, play: { id: '打-1', name: '修 bug', version: 2, step: 2 } };
+  assert.doesNotMatch(mount(h('div', CF.lead.card(ask))).textContent, /依据|按打法/);
+  assert.doesNotMatch(mount(h('div', CF.lead.overview({ items: [ask], watching: [], waitingList: [] }))).textContent, /依据|按打法/);
   assert.deepEqual(calls, []);
-  // In 等你 / 在跑: the first one and +N, which shows them all.
-  const ask = { ...approval, id: 'q1', basis: basis.slice(0, 2) };
-  const drawn = mount(h('div', CF.lead.overview({ items: [ask], watching: [], waitingList: [] })));
-  const compact = drawn.one('lead-quick').one('lead-basis');
-  assert.ok(compact.classList.contains('compact'));
-  assert.deepEqual(compact.children.map(child => child.textContent), ['依据', '授权跑测试可以直接批', '+1']);
-  // A card whole has its basis too.
-  assert.match(mount(h('div', CF.lead.card(ask))).one('lead-basis').textContent, /判断不稳定的用例先重跑两次/);
-  assert.match(mount(CF.lead.pendingCard(ask)).one('lead-basis').textContent, /授权跑测试可以直接批/);
 });
 
-test('记住？ rows: keep it as offered or rewritten for the project picked, or 不用; what was typed survives a redraw; settled ones are one quiet line; open ones are on top of 等你', async () => {
-  const { CF, calls } = memoryPage();
-  const offer = { id: 'rm1', type: 'remember', kind: 'judgment', project: 'app', text: '这类用例直接跳过', why: '你没照我的建议', from: 'q9', fromText: '升级依赖要不要跑全量测试', at: base.at };
-  CF.state.lead.items = [{ ...approval, id: 'q9', conversation: '升级依赖' }, offer];
-  const draw = () => mount(h('div', CF.lead.thread([offer]))).one('lead-remember');
-  let row = draw();
-  assert.match(row.textContent, /^记住？来自「升级依赖要不要跑全量测试」这类用例直接跳过你没照我的建议/);
-  const select = row.one('lead-scope');
-  assert.deepEqual(select.children.map(option => option.textContent), ['所有项目', 'app', 'Web']);
-  assert.equal(select.children[1].attributes.selected, 'true');
-  // 改一下: the words in boxes; what is typed and the scope picked are still there when the thread is drawn again.
-  row.all('btn').find(button => button.textContent === '改一下').click();
-  row = mount(h('div', CF.lead.thread([offer]))).one('lead-remember');
-  const [words] = row.all('lead-field').map(field => field.children[1]);
-  words.listeners.input[0]({ target: { value: '这类用例先重跑一次' } });
-  row.one('lead-scope').listeners.change[0]({ target: { value: '' } });
-  row = draw();
-  assert.equal(row.all('lead-field')[0].children[1].attributes.value, '这类用例先重跑一次');
-  assert.equal(row.one('lead-scope').children[0].attributes.selected, 'true');
-  row.all('btn').find(button => button.textContent === '记住').click();
+test('记住？ rows: the line as it would be written, where it goes (记忆 / 规矩 / a playbook an older version drafted), 记住 / 不用; settled ones are one quiet line that opens its text; open ones are on top of 等你', async () => {
+  const { CF, calls, sheets } = memoryPage();
+  const offer = { id: 'rm1', type: 'remember', target: 'memory', project: 'app', text: '这类用例先重跑一次', why: '你没照我的建议', from: 'q9', fromText: '升级依赖要不要跑全量测试', at: base.at };
+  const draw = item => mount(h('div', CF.lead.thread([item]))).one('lead-remember');
+  let row = draw(offer);
+  assert.equal(row.textContent, '记住？来自「升级依赖要不要跑全量测试」这类用例先重跑一次你没照我的建议app不用记住记进「记忆」，只用来帮我判断，不当授权。');
+  // Nothing to fill in on the row: what it says is changed afterwards, in the text.
+  assert.equal(row.all('lead-field').length + row.all('lead-scope').length, 0);
+  buttonOf(row, '记住').click();
   await settle();
-  assert.deepEqual(calls, [['POST', 'lead/remember/rm1', { action: 'save', project: '', text: '这类用例先重跑一次' }], ['refresh lead']]);
-  // As offered: only the scope goes.
+  assert.deepEqual(calls, [['POST', 'lead/remember/rm1', { action: 'save' }], ['refresh lead']]);
   calls.length = 0;
-  const other = { ...offer, id: 'rm2' };
-  mount(h('div', CF.lead.thread([other]))).one('lead-remember').all('btn').find(button => button.textContent === '记住').click();
+  buttonOf(draw({ ...offer, id: 'rm2', project: '' }), '不用').click();
   await settle();
-  assert.deepEqual(calls[0], ['POST', 'lead/remember/rm2', { action: 'save', project: 'app' }]);
-  calls.length = 0;
-  mount(h('div', CF.lead.thread([{ ...offer, id: 'rm3' }]))).one('lead-remember').all('btn').find(button => button.textContent === '不用').click();
-  await settle();
-  assert.deepEqual(calls[0], ['POST', 'lead/remember/rm3', { action: 'skip' }]);
-  // Settled: one line, with what was kept as it is now.
-  const saved = mount(h('div', CF.lead.thread([{ ...offer, done: 'saved', memory: 'm1' }]))).one('lead-remember');
+  assert.deepEqual(calls[0], ['POST', 'lead/remember/rm2', { action: 'skip' }]);
+  assert.match(draw({ ...offer, project: '' }).textContent, /所有项目不用记住/);
+  // For 规矩: said as what it is, a rule it will act on.
+  row = draw({ ...offer, id: 'rm3', target: 'rules', text: '文档改动直接批', why: '' });
+  assert.equal(row.textContent, '记成规矩？来自「升级依赖要不要跑全量测试」文档改动直接批不用记成规矩记进「规矩」后，这类事我以后直接照它办。');
+  // A row an older version wrote without a target is a line of 记忆; its playbook draft is shown whole.
+  assert.match(draw({ ...offer, target: undefined }).textContent, /^记住？/);
+  row = draw({ ...offer, id: 'rm4', target: 'playbook', text: '# 发版\n\n1. 跑全量测试\n', why: '' });
+  assert.match(row.textContent, /^存成打法？.*# 发版\n\n1\. 跑全量测试\n不用存下只是做法，不当授权/s);
+  assert.ok(row.classList.contains('playbook'));
+  // Settled: one line; 看看 opens the sheet on the text it went to.
+  const saved = draw({ ...offer, done: 'saved' });
   assert.ok(saved.classList.contains('done'));
-  assert.equal(saved.textContent, '记住了：不稳定的用例先重跑两次app看看');
-  assert.equal(mount(h('div', CF.lead.thread([{ ...offer, done: 'skipped' }]))).one('lead-remember').textContent, '没记：这类用例直接跳过');
+  assert.equal(saved.textContent, '记住了：这类用例先重跑一次看看');
+  assert.equal(draw({ ...offer, done: 'skipped' }).textContent, '没记：这类用例先重跑一次');
+  assert.equal(draw({ ...offer, target: 'playbook', text: '# 发版\n\n1. 跑全量测试\n', done: 'saved' }).textContent, '存下了打法：发版看看');
+  saved.one('lead-link').click();
+  assert.equal(tabOf(sheets.at(-1)), '记忆');
+  draw({ ...offer, target: 'rules', done: 'saved' }).one('lead-link').click();
+  assert.equal(tabOf(sheets.at(-1)), '规矩');
   // Open ones are on top of 等你 in 等你 / 在跑.
   const drawn = mount(h('div', CF.lead.overview({ items: [], watching: [], waitingList: [], remembering: [offer] })));
-  assert.match(drawn.one('lead-ov-remember').textContent, /记住？.*这类用例直接跳过/);
+  assert.match(drawn.one('lead-ov-remember').textContent, /记住？.*这类用例先重跑一次/);
 });
 
-test('它记得的: search, a project filter, each memory with its kind, scope, why and uses, an old fact marked 可能过时; 改 and 删 post lead/memories; empty, one plain sentence', async () => {
-  const { CF, calls, sheets } = memoryPage();
-  CF.lead.thread([]);
-  // Opened from a chip, as the bar's 规矩 then the tab would.
-  mount(h('div', CF.lead.thread([{ ...did('d1', 'stop'), basis: [{ kind: 'fact', ref: 'm2', text: '后端测试命令：npm test' }] }]))).one('lead-basis-chip').click();
-  const sheet = sheets[0];
-  const rows = () => sheet.body.all('lead-mem-row');
-  assert.deepEqual(rows().map(row => row.one('lead-mem-k').textContent), ['判断', '事实', '事实']);
-  assert.match(rows()[0].textContent, /不稳定的用例先重跑两次因为：跳过的以后没人回头看app · 出处：别直接跳过 · 用过 3 次/);
-  assert.match(rows()[1].textContent, /所有项目 · 查证于 10-01 · 用过 1 次可能过时/);
-  assert.doesNotMatch(rows()[2].textContent, /可能过时/);
-  // The filter: 全部, 所有项目, each project; and the search.
-  // One 范围 button beside the search, not a pill per project; 全部 (every memory) is not 所有项目 (the ones that hold everywhere).
-  assert.equal(sheet.body.all('lead-pill').length, 0);
-  const filter = () => sheet.body.one('lead-mem-filter').one('lead-scope');
-  assert.deepEqual(filter().children.map(option => [option.attributes.value, option.textContent]), [['all', '全部'], ['', '所有项目'], ['app', 'app'], ['web', 'Web']]);
-  assert.equal(filter().children[0].attributes.selected, 'true');
-  filter().listeners.change[0]({ target: { value: '' } });
-  assert.deepEqual(rows().map(row => row.dataset.ref), ['m2']);
-  filter().listeners.change[0]({ target: { value: 'web' } });
-  assert.deepEqual(rows().map(row => row.dataset.ref), ['m3']);
-  assert.equal(filter().children[3].attributes.selected, 'true');
-  filter().listeners.change[0]({ target: { value: 'all' } });
-  assert.deepEqual(rows().map(row => row.dataset.ref), ['m1', 'm2', 'm3']);
-  sheet.body.one('lead-mem-search').listeners.input[0]({ target: { value: '重跑' } });
-  assert.deepEqual(rows().map(row => row.dataset.ref), ['m1']);
-  sheet.body.one('lead-mem-search').listeners.input[0]({ target: { value: '' } });
-  // 改: text, why and scope in boxes; 保存 sends them.
-  rows()[0].all('lead-ack').find(button => button.textContent === '改').click();
-  const editing = sheet.body.one('lead-mem-row');
-  assert.ok(editing.classList.contains('editing'));
-  editing.all('lead-field')[0].children[1].listeners.input[0]({ target: { value: '不稳定的用例先重跑三次' } });
-  editing.one('lead-scope').listeners.change[0]({ target: { value: '' } });
-  editing.all('btn').find(button => button.textContent === '保存').click();
-  await settle();
-  assert.deepEqual(calls.slice(0, 2), [['POST', 'lead/memories', { id: 'm1', action: 'edit', patch: { text: '不稳定的用例先重跑三次', why: '跳过的以后没人回头看', project: '' } }], ['refresh lead']]);
-  assert.equal(sheet.body.all('lead-mem-row').filter(row => row.classList.contains('editing')).length, 0);
-  calls.length = 0;
-  rows()[2].all('lead-ack').find(button => button.textContent === '删').click();
-  await settle();
-  assert.deepEqual(calls[0], ['POST', 'lead/memories', { id: 'm3', action: 'delete' }]);
-  // Nothing remembered: one sentence that says what it keeps, and that it never grants anything.
-  CF.state.lead.memories = [];
+test('规矩 sheet: four tabs; 规矩 and 记忆 are texts to edit, each with its count and 保存, the built-in rules under 规矩; 记住？ rows still open sit on their tab', async () => {
+  const { CF, calls, open } = memoryPage();
+  CF.state.lead.remembering = [{ id: 'rm1', type: 'remember', target: 'memory', project: '', text: '周五少碰数据库', why: '', at: base.at }];
+  const sheet = await open('rules');
+  assert.deepEqual(sheet.body.one('lead-tabs').children.map(tab => tab.textContent), ['规矩', '记忆1', '打法1', '工具']);
+  assert.deepEqual(calls, [['GET', 'lead/knowledge', null]]);
+  assert.equal(boxOf(sheet).value, '- 跑测试可以直接批\n');
+  assert.equal(footOf(sheet).one('lead-know-count').textContent, '11 / 8000 字');
+  // Nothing typed: nothing to save or to give up.
+  assert.equal(buttonOf(footOf(sheet), '保存').disabled, true);
+  assert.equal(buttonOf(footOf(sheet), '放弃改动').hidden, true);
+  assert.deepEqual(sheet.body.one('lead-rules').children.map(line => line.textContent), ['合并：复审通过、改动不大的你来定', '删库、发布这类一定问我']);
+  assert.doesNotMatch(sheet.body.textContent, /记成规矩：规则原文|它记得的|授权规则/);
+  // 记忆: its 记住？ row on top, then the text.
   sheet.body.one('lead-tabs').children[1].click();
-  assert.equal(sheet.body.one('lead-mem-empty').textContent, '它只记你让它记住的事，和它自己查到的项目情况；只用来给建议，从不当成授权。');
+  assert.equal(tabOf(sheet), '记忆1');
+  assert.match(sheet.body.one('lead-remember').textContent, /记住？周五少碰数据库/);
+  assert.equal(boxOf(sheet).value, '## 所有项目\n- 周报用中文写\n');
+  assert.equal(sheet.body.all('lead-rules').length + sheet.body.all('limit').length, 0);
+  // Typed: counted as it is typed, saved whole against the version read; then the box holds what was kept.
+  type(boxOf(sheet), '## 所有项目\n- 周报用英文写\n');
+  assert.equal(footOf(sheet).one('lead-know-count').textContent, '17 / 16000 字');
+  assert.equal(buttonOf(footOf(sheet), '保存').disabled, false);
+  buttonOf(footOf(sheet), '保存').click();
+  await settle();
+  assert.deepEqual(calls.findLast(([method]) => method === 'PUT'), ['PUT', 'lead/knowledge/memory', { text: '## 所有项目\n- 周报用英文写\n', base: 'm-v1' }]);
+  assert.equal(boxOf(sheet).value, '## 所有项目\n- 周报用英文写\n');
+  assert.equal(buttonOf(footOf(sheet), '保存').disabled, true);
+  // Too long: said in the count, not sent.
+  type(boxOf(sheet), '记'.repeat(16001));
+  assert.ok(footOf(sheet).one('lead-know-count').classList.contains('over'));
+  assert.equal(buttonOf(footOf(sheet), '保存').disabled, true);
+  // 放弃改动: back to what is kept.
+  buttonOf(footOf(sheet), '放弃改动').click();
+  assert.equal(boxOf(sheet).value, '## 所有项目\n- 周报用英文写\n');
 });
 
-// 授权格子: what 领航 does by itself, project × kind of thing, in the 规矩 sheet's 授权 tab; 授权 cards; the 授权 chip.
-const GRANT_TYPES = { answer: '回答它的问题', continue: '让它接着做', skip: '先不做' };
-const grantCells = () => [
-  { project: '', cells: [
-    { type: 'answer', level: 'L1', agree: 0, total: 0 },
-    { type: 'continue', level: 'L2', grant: 'g-continue', from: 'own', since: '', expires: '', lastUsed: '2026-12-01T09:00:00.000Z', source: 'default', agree: 0, total: 0 },
-    { type: 'skip', level: 'L2', grant: 'g-s', from: 'own', since: '2026-12-01T12:00:00.000Z', expires: '2026-12-20T12:00:00.000Z', lastUsed: '', source: 'grid', agree: 3, total: 4 }] },
-  { project: 'app', cells: [
-    { type: 'answer', level: 'L1', agree: 18, total: 20, offered: 'gq1' },
-    { type: 'continue', level: 'L2', grant: 'g-continue', from: 'all', since: '', expires: '', lastUsed: '2026-12-01T09:00:00.000Z', source: 'default', agree: 0, total: 0 },
-    { type: 'skip', level: 'L1', grant: 'g-x', from: 'own', since: '2026-12-02T12:00:00.000Z', expires: '', lastUsed: '', source: 'downgrade', reason: '近 10 次里你改口了 2 次', agree: 8, total: 10 }] },
-  { project: 'web', cells: [
-    { type: 'answer', level: 'L1', expired: '2026-12-01T12:00:00.000Z', declined: 'never', agree: 0, total: 0 },
-    { type: 'continue', level: 'L1', grant: 'g-h', from: 'own', since: '', expires: '', lastUsed: '', source: 'grid', agree: 0, total: 0 },
-    { type: 'skip', level: 'L2', grant: 'g-s', from: 'all', since: '', expires: '2026-12-20T12:00:00.000Z', lastUsed: '', source: 'grid', agree: 0, total: 0 }] },
-];
-const grantCard = { ...base, id: 'gq1', type: 'ask', kind: 'grant', conversationId: '', conversation: 'app ×「回答它的问题」', projectId: 'app', key: 'gr:app|answer:1', turnId: '',
-  title: '要不要让我直接回答它的问题（app）', asked: '近 30 天你亲自定的「回答它的问题」20 次里，18 次和我的建议一样。', why: '授权后：app 里这类事我直接办，办完留一行，你可以改口。',
-  lean: '', options: ['授权', '再看看', '这类别提'], free: false, grant: { project: 'app', type: 'answer', expires: '', offer: 'upgrade', agree: 18, total: 20 }, resolved: null };
-/** The whole page with the grid in its view, a 规矩 sheet that can be opened, and a backend that answers lead/grants with the view. */
-const grantPage = (items = []) => {
+test('an edit in progress is not lost: another tab and back, the sheet closed and opened again; when the text changes elsewhere meanwhile the save is held back, said in words, until the latest is looked at', async () => {
+  const { CF, calls, kept, failures, open } = memoryPage();
+  const sheet = await open('memory');
+  type(boxOf(sheet), '## 所有项目\n- 周报用英文写\n');
+  // Drawn again where it is: the same box.
+  const box = boxOf(sheet);
+  sheet.body.one('lead-tabs').children[1].click();
+  assert.equal(boxOf(sheet), box);
+  // Another tab and back; closed and opened again: what was typed is still there, still to be saved.
+  sheet.body.one('lead-tabs').children[0].click();
+  sheet.body.one('lead-tabs').children[1].click();
+  assert.equal(boxOf(sheet).value, '## 所有项目\n- 周报用英文写\n');
+  sheet.close();
+  const reopened = await open('memory');
+  assert.equal(boxOf(reopened).value, '## 所有项目\n- 周报用英文写\n');
+  assert.equal(buttonOf(footOf(reopened), '保存').disabled, false);
+  // Meanwhile 领航 added a line: the save is refused, the box is not touched, and a notice says why.
+  kept.memory = { ...kept.memory, text: '## 所有项目\n- 周报用中文写\n- 发版前跑全量测试\n', version: 'm-v2' };
+  CF.state.lead.knowledge = 's2';
+  const typing = boxOf(reopened);
+  type(typing, '## 所有项目\n- 周报用英文写\n- 我还在打字');
+  buttonOf(footOf(reopened), '保存').click();
+  await settle();
+  assert.deepEqual(failures, ['「记忆」刚被改过']);
+  assert.equal(boxOf(reopened), typing, 'the same box');
+  assert.equal(typing.value, '## 所有项目\n- 周报用英文写\n- 我还在打字');
+  assert.match(reopened.body.one('lead-know-warn').textContent, /刚在别处改过.*你没存的改动还在下面.*看最新的/);
+  assert.equal(buttonOf(footOf(reopened), '保存').disabled, true);
+  // 看最新的: the latest text, which can be edited and saved.
+  reopened.body.one('lead-know-warn').one('lead-link').click();
+  assert.equal(boxOf(reopened).value, '## 所有项目\n- 周报用中文写\n- 发版前跑全量测试\n');
+  assert.equal(reopened.body.all('lead-know-warn').length, 0);
+  type(boxOf(reopened), '## 所有项目\n- 周报用英文写\n- 发版前跑全量测试\n');
+  buttonOf(footOf(reopened), '保存').click();
+  await settle();
+  assert.deepEqual(calls.findLast(([method]) => method === 'PUT'), ['PUT', 'lead/knowledge/memory', { text: '## 所有项目\n- 周报用英文写\n- 发版前跑全量测试\n', base: 'm-v2' }]);
+  assert.equal(failures.length, 1);
+});
+
+test('rules changed outside the App: said above the text, and 保存 is there to take them as they read', async () => {
+  const { calls, kept, open } = memoryPage();
+  kept.rules.outside = true;
+  const sheet = await open('rules');
+  assert.match(sheet.body.one('lead-know-warn').textContent, /在 App 外面被改过，领航暂时不照它办/);
+  assert.equal(buttonOf(footOf(sheet), '保存').disabled, false);
+  buttonOf(footOf(sheet), '保存').click();
+  await settle();
+  assert.deepEqual(calls.findLast(([method]) => method === 'PUT'), ['PUT', 'lead/knowledge/rules', { text: '- 跑测试可以直接批\n', base: 'r-v1' }]);
+  assert.equal(sheet.body.all('lead-know-warn').length, 0);
+  assert.equal(buttonOf(footOf(sheet), '保存').disabled, true);
+});
+
+test('打法 tab: each playbook by name, folded; open, its text to edit and save against its version, 删除 asks first; 新建打法 starts one that is saved as new; none, one plain sentence', async () => {
+  const { CF, calls, kept, open } = memoryPage();
+  const sheet = await open('playbook');
+  assert.equal(tabOf(sheet), '打法1');
+  const heads = () => sheet.body.all('lead-know-head');
+  assert.deepEqual(heads().map(head => head.textContent), ['›修 bug']);
+  assert.equal(sheet.body.all('lead-know-text').length, 0);
+  heads()[0].click();
+  assert.equal(heads()[0].attributes['aria-expanded'], 'true');
+  assert.equal(boxOf(sheet).value, '# 修 bug\n\n1. 先复现\n');
+  type(boxOf(sheet), '# 修 bug\n\n1. 先写失败的测试\n');
+  assert.match(heads()[0].textContent, /改了，还没存/);
+  buttonOf(footOf(sheet), '保存').click();
+  await settle();
+  assert.deepEqual(calls.findLast(([method]) => method === 'PUT'), ['PUT', 'lead/knowledge/playbook', { slug: '修-bug', text: '# 修 bug\n\n1. 先写失败的测试\n', base: 'p-v1' }]);
+  assert.equal(boxOf(sheet).value, '# 修 bug\n\n1. 先写失败的测试\n');
+  // 新建打法: a text to fill in, sent as a new one; 取消 drops it.
+  buttonOf(sheet.body, '＋ 新建打法').click();
+  const fresh = sheet.body.all('lead-know-text').at(-1);
+  assert.match(fresh.value, /^# 新打法\n/);
+  buttonOf(sheet.body.all('lead-know-foot').at(-1), '取消').click();
+  assert.equal(sheet.body.all('lead-know-text').length, 1);
+  buttonOf(sheet.body, '＋ 新建打法').click();
+  type(sheet.body.all('lead-know-text').at(-1), '# 发版前检查\n\n1. 跑全量测试');
+  buttonOf(sheet.body.all('lead-know-foot').at(-1), '保存').click();
+  await settle();
+  assert.deepEqual(calls.findLast(([method]) => method === 'PUT'), ['PUT', 'lead/knowledge/playbook', { slug: '', text: '# 发版前检查\n\n1. 跑全量测试', base: '' }]);
+  assert.deepEqual(heads().map(head => head.children[1].textContent), ['修 bug', '发版前检查']);
+  // 删除: asked first, then sent against the version shown.
+  CF.confirmed = false;
+  buttonOf(sheet.body, '删除').click();
+  await settle();
+  assert.equal(calls.filter(([, , body]) => body?.remove).length, 0);
+  CF.confirmed = true;
+  buttonOf(sheet.body, '删除').click();
+  await settle();
+  assert.deepEqual(calls.find(([, , body]) => body?.remove), ['PUT', 'lead/knowledge/playbook', { slug: '修-bug', text: '', base: 'p-saved1', remove: true }]);
+  assert.equal(kept.playbooks.length, 1);
+  assert.deepEqual(heads().map(head => head.children[1].textContent), ['发版前检查']);
+});
+
+// The 规矩 sheet's 规矩 tab with what goes under the text: the projects whose merge limits the user raised.
+/** The whole page with a 规矩 sheet that can be opened, and a backend that answers what is not the three texts with nothing. */
+const rulesPage = (items = []) => {
   const made = waitingPage(items);
   const { CF, state } = made;
   CF.state.projects = [{ id: 'app', name: 'app' }, { id: 'web', name: 'Web' }];
-  Object.assign(state, { grantTypes: GRANT_TYPES, grantCells: grantCells(), limits: [], mergeLimits: { files: 20, lines: 800 }, memories: [], waitingList: [] });
+  Object.assign(state, { limits: [], mergeLimits: { files: 10, lines: 400 }, waitingList: [], knowledge: 's1' });
   const sheets = [];
   CF.sheet = (head, build) => { const sheet = { head, body: build(), closed: false, close: () => { sheet.closed = true; } }; sheets.push(sheet); return sheet; };
   const answer = CF.api;
-  CF.api = async (method, path, body) => { await answer(method, path, body); if (path !== 'lead/grants') return {}; if (CF.refuse) throw new Error(CF.refuse); return state; };
+  CF.api = async (method, path, body) => { const got = await answer(method, path, body); if (path === 'lead/knowledge') return knowledgeOf(); if (CF.refuse) throw new Error(CF.refuse); return path.startsWith('lead/limits/') ? state : got ?? {}; };
   // As core.js's: a refusal is said, not thrown on.
   const failures = [];
   CF.fail = error => failures.push(error.message);
   CF.busy = async (button, action) => { try { return await action(); } catch (error) { CF.fail(error); return undefined; } };
   return { ...made, sheets, failures };
 };
-const cellsOf = sheet => sheet.body.all('lead-grant-row').filter(row => !row.classList.contains('head')).map(row => row.all('lead-grant-cell'));
 
-test('授权格子: a row per project (所有项目 first), a column per kind as the view names it; each cell says 直接办 / 先问你, inherited, its numbers, expiry, why it went back, an expired one, and a card waiting', () => {
-  const { visit, sheets } = grantPage([grantCard]);
+test('a task\'s budget card: 领航\'s own question, its words open, answered with its two buttons; 等你 / 在跑 gives them at once', async () => {
+  const budget = { ...base, id: 'bq1', type: 'ask', kind: 'budget', conversationId: '', conversation: '登录页改版', projectId: 'app', taskId: 'task1', channel: 'project:app', key: 'b:task1:1', turnId: '',
+    title: '「登录页改版」的自动推进用完了，要不要接着推进？', asked: '这件任务我已经自己推进了 12 轮，还没做完。选「再给 12 轮」我接着办；选「先停下」这件任务就暂停自动推进，正在跑的对话不受影响。',
+    why: '每件任务有个预算，免得我自己转圈；任务里也能直接改这个数', lean: '', options: ['再给 12 轮', '先停下'], free: false, evidence: [], resolved: null };
+  const { visit, sent, CF } = rulesPage([budget]);
   const shown = visit();
-  shown.wait().parent.parent.children.find(child => child.textContent === '规矩').click();
-  const sheet = sheets[0];
-  const grid = sheet.body.one('lead-grant-grid');
-  // Above the rules.
-  const tab = sheet.body.one('lead-tab-body');
-  assert.ok(tab.children.indexOf(grid) < tab.children.indexOf(tab.one('lead-rules')));
-  assert.deepEqual(grid.one('head').all('lead-grant-type').map(type => type.textContent), ['回答它的问题', '让它接着做', '先不做']);
-  assert.deepEqual(sheet.body.all('lead-grant-project').map(name => name.textContent), ['所有项目', 'app', 'Web']);
-  assert.deepEqual(cellsOf(sheet).map(row => row.map(cell => cell.one('lead-grant-main').textContent)), [
-    ['先问你', '直接办上次用到 12-01', '直接办一致 3/4 · 到 12-20'],
-    ['先问你一致 18/20', '直接办跟所有项目上次用到 12-01', '先问你一致 8/10近 10 次里你改口了 2 次'],
-    ['先问你你说过这类别提已过期', '先问你这个项目单独收回了', '直接办跟所有项目到 12-20'],
-  ]);
-  assert.ok(cellsOf(sheet)[0][1].classList.contains('L2'));
-  // A card waiting for 授权 says so in its cell, and a click there goes to it.
-  const offer = cellsOf(sheet)[1][0].one('lead-grant-offer');
-  assert.equal(offer.textContent, '等你点授权');
-  assert.equal(cellsOf(sheet).flat().filter(cell => cell.one('lead-grant-offer')).length, 1);
-  offer.click();
+  const row = shown.container.one('transcript-inner').children.find(node => node.dataset?.ask === 'bq1');
+  assert.match(row.textContent, /登录页改版.*自动推进用完了.*⚑ 任务预算用完了/);
+  // 等你 / 在跑: both answers, one click each.
+  shown.wait().click();
+  const [quick] = shown.drawer.all('lead-quick');
+  assert.deepEqual(quick.one('lead-actions').all('btn').map(button => button.textContent), ['再给 12 轮', '先停下']);
+  // Inline: what each answer does is said in the open (nothing is folded as 它原本要做的), no 按建议办, no 打字回它.
+  const inline = CF.lead.pendingCard(budget);
+  assert.match(inline.one('lead-grant-said').textContent, /已经自己推进了 12 轮/);
+  assert.equal(inline.one('lead-panel-fold'), undefined);
+  assert.deepEqual(inline.one('lead-actions').all('btn').map(button => button.textContent).filter(text => text !== '看详情'), ['再给 12 轮', '先停下']);
+  inline.one('lead-actions').all('btn')[0].click();
+  await settle();
+  assert.deepEqual(sent.at(-1), ['POST', 'lead/asks/bq1', { answer: '再给 12 轮' }]);
+});
+
+test('今天花费 and 每天上限 are one line of the model menu: what today came to and the cap; it opens a sheet that sets the cap', async () => {
+  const { sheets, sent, CF, state } = rulesPage();
+  assert.equal(CF.lead.spendItem({}), null, 'a backend from before it');
+  const none = CF.lead.spendItem({ spend: { cap: 0, said: '今天花了 $0.42（12 次）', note: '' } });
+  assert.deepEqual([none.label, none.hint], ['今天花了 $0.42（12 次） · 不设上限', undefined]);
+  const capped = CF.lead.spendItem({ spend: { cap: 2.5, said: '今天花了 $2.51（40 次）', note: '今天到上限了，只回你的话' } });
+  // What to know about the cap just now stands in the day's place on the line; the sheet says both.
+  assert.deepEqual([capped.label, capped.hint], ['今天到上限了，只回你的话 · 每天上限 $2.5', undefined]);
+  // The sheet: today's line, the cap as it is, and 保存 sends the number (empty: no cap).
+  let foot = [];
+  const made = CF.sheet;
+  CF.sheet = (head, build) => { const sheet = made(head, build); sheet.foot = (...buttons) => { foot = buttons; }; sheet.error = () => {}; return sheet; };
+  CF.api = async (method, path, body) => { sent.push([method, path, JSON.parse(JSON.stringify(body))]); return state; };
+  capped.run();
+  const sheet = sheets.at(-1);
+  assert.equal(sheet.head.title, '每天的花费上限');
+  const [said, input] = sheet.body;
+  assert.match(said.textContent, /今天花了 \$2\.51/);
+  assert.equal(input.value, '2.5');
+  input.value = '8';
+  foot[1].click();
+  await settle();
+  assert.deepEqual(sent.at(-1), ['PUT', 'lead/model', { spendCap: 8 }]);
   assert.equal(sheet.closed, true);
-  assert.ok(shown.container.one('transcript-inner').children.find(node => node.dataset?.ask === 'gq1').classList.contains('lead-flash'));
+  none.run();
+  sheets.at(-1).body[1].value = '';
+  foot[1].click();
+  await settle();
+  assert.deepEqual(sent.at(-1), ['PUT', 'lead/model', { spendCap: 0 }]);
 });
 
-test('授权格子: a click on a cell opens 授权 (with days, or for good), 收回 and, on a project with its own setting, 跟所有项目; each posts lead/grants and draws the cell again; a refusal is said and the control stays', async () => {
-  const { visit, sheets, sent, state, failures, CF } = grantPage();
+test('规矩 tab: the text typed there survives the page being drawn again (a change of 领航 coming in) as the same box, with the focus; the raised merge limits under it are drawn anew', async () => {
+  const { visit, sheets, state, sent, CF, document: page } = rulesPage();
+  state.limits = [{ projectId: 'app', files: 20, lines: 800 }];
   const shown = visit();
   shown.wait().parent.parent.children.find(child => child.textContent === '规矩').click();
+  await settle();
   const sheet = sheets[0];
-  const cell = (row, column) => cellsOf(sheet)[row][column];
-  const buttons = node => node.one('lead-grant-edit').all('btn').map(button => button.textContent);
-  // 所有项目 × 回答它的问题 (先问你): 授权 only.
-  cell(0, 0).one('lead-grant-main').click();
-  assert.deepEqual(buttons(cell(0, 0)), ['授权']);
-  // One open at a time; a project row following 所有项目 has no 跟所有项目.
-  cell(1, 1).one('lead-grant-main').click();
-  assert.equal(cell(0, 0).one('lead-grant-edit'), undefined);
-  assert.deepEqual(buttons(cell(1, 1)), ['授权', '收回']);
-  // A project's own setting (and an expired one) can follow 所有项目 again.
-  cell(1, 2).one('lead-grant-main').click();
-  assert.deepEqual(buttons(cell(1, 2)), ['授权', '跟所有项目']);
-  cell(2, 0).one('lead-grant-main').click();
-  assert.deepEqual(buttons(cell(2, 0)), ['授权', '跟所有项目']);
-  // 授权 for 7 days.
-  cell(1, 0).one('lead-grant-main').click();
-  cell(1, 0).one('lead-grant-days').children[0].fire('input', { target: { value: '7' } });
-  state.grantCells[1].cells[0] = { type: 'answer', level: 'L2', grant: 'g-new', from: 'own', since: '2026-12-07T12:00:00.000Z', expires: '2026-12-14T12:00:00.000Z', lastUsed: '', source: 'grid', agree: 18, total: 20 };
-  cell(1, 0).one('lead-grant-edit').all('btn').find(button => button.textContent === '授权').click();
-  await settle();
-  assert.deepEqual(sent.at(-1), ['POST', 'lead/grants', { action: 'grant', project: 'app', type: 'answer', days: 7 }]);
-  assert.equal(cell(1, 0).one('lead-grant-edit'), undefined);
-  assert.equal(cell(1, 0).one('lead-grant-main').textContent, '直接办一致 18/20 · 到 12-14');
-  // For good: no days.
-  cell(0, 0).one('lead-grant-main').click();
-  cell(0, 0).one('lead-grant-edit').all('btn')[0].click();
-  await settle();
-  assert.deepEqual(sent.at(-1), ['POST', 'lead/grants', { action: 'grant', project: '', type: 'answer' }]);
-  cell(1, 1).one('lead-grant-main').click();
-  cell(1, 1).one('lead-grant-edit').all('btn').find(button => button.textContent === '收回').click();
-  await settle();
-  assert.deepEqual(sent.at(-1), ['POST', 'lead/grants', { action: 'revoke', project: 'app', type: 'continue' }]);
-  cell(2, 1).one('lead-grant-main').click();
-  CF.refuse = '这一格没有单独的设置';
-  cell(2, 1).one('lead-grant-edit').all('btn').find(button => button.textContent === '跟所有项目').click();
-  await settle();
-  assert.deepEqual(sent.at(-1), ['POST', 'lead/grants', { action: 'reset', project: 'web', type: 'continue' }]);
-  assert.deepEqual(failures, ['这一格没有单独的设置']);
-  assert.ok(cell(2, 1).one('lead-grant-edit'));
-});
-
-test('授权格子: the days typed in an open cell survive the list being drawn again (a change of 领航 coming in), and keep the focus', async () => {
-  const { visit, sheets, state, CF, document: page } = grantPage();
-  const shown = visit();
-  shown.wait().parent.parent.children.find(child => child.textContent === '规矩').click();
-  const sheet = sheets[0];
-  cellsOf(sheet)[1][0].one('lead-grant-main').click();
-  const box = cellsOf(sheet)[1][0].one('lead-grant-days').children[0];
-  box.fire('input', { target: { value: '30' } });
-  box.value = '30';
-  // The box has the focus; the page finds the one drawn anew by its data-keep.
+  const box = boxOf(sheet);
+  assert.equal(box.value, '- 跑测试可以直接批\n');
+  type(box, '- 跑测试可以直接批\n- 文档改动直接批');
+  box.selection = [5, 5];
   page.activeElement = box;
-  page.querySelector = selector => sheet.body.all('lead-grant-days').map(days => days.children[0]).find(input => selector.includes('"' + input.dataset.keep + '"')) ?? null;
+  const limit = sheet.body.one('limit');
+  assert.match(limit.textContent, /项目 app 的合并门槛：20 个文件、800 行（默认 10 个、400 行）改回默认/);
   state.items = [{ id: 'u9', type: 'user', at: base.at, text: '新的一句' }];
   await CF.lead.refresh();
-  const again = cellsOf(sheet)[1][0].one('lead-grant-days').children[0];
-  assert.notEqual(again, box);
-  assert.equal(again.value, '30');
-  assert.equal(again.focused, true);
-});
-
-test('授权 cards: their own answers as buttons, no 按建议办 or 打字回它; each posts {answer}; 等你 / 在跑 shows only 看看, which goes to the card in the thread', async () => {
-  const asked = { ...grantCard, id: 'gq2', options: ['授权', '取消'], grant: { project: 'app', type: 'skip', expires: '', offer: 'asked' }, title: '以后 app 里的提议我直接不做？', asked: '你说：app 里的提议都先别做' };
-  const { visit, sent, CF } = grantPage([grantCard, asked]);
-  const shown = visit();
-  // In the thread, one line each, saying what it waits for.
-  const row = shown.container.one('transcript-inner').children.find(node => node.dataset?.ask === 'gq1');
-  assert.match(row.textContent, /要不要让我直接回答它的问题（app）⚑ 要不要授权/);
-  // 等你 / 在跑: only 看看 ›.
-  shown.wait().click();
-  const quick = shown.drawer.all('lead-quick');
-  assert.deepEqual(quick.map(card => card.dataset.ask), ['gq1', 'gq2']);
-  for (const card of quick) {
-    assert.deepEqual(card.all('btn'), []);
-    assert.equal(card.one('lead-other'), undefined);
-    assert.equal(card.one('lead-look').textContent, '看看 ›');
-  }
-  quick[0].one('lead-look').click();
-  assert.equal(shown.drawer.hidden, true);
-  assert.ok(row.classList.contains('lead-flash'));
-  // The card whole: its numbers in the open, its options, nothing else to answer with.
-  row.click();
-  const card = shown.activeCard();
-  assert.match(card.textContent, /要不要让我直接回答它的问题（app）近 30 天你亲自定的「回答它的问题」20 次里，18 次和我的建议一样。/);
-  assert.deepEqual(card.one('lead-actions').all('btn').map(button => button.textContent), ['授权', '再看看', '这类别提']);
-  assert.equal(card.one('lead-panel-fold'), undefined);
-  card.one('lead-actions').all('btn')[0].click();
+  assert.equal(boxOf(sheet), box, 'the same node: caret, scroll and 拼音 half typed are not disturbed');
+  assert.equal(box.value, '- 跑测试可以直接批\n- 文档改动直接批');
+  assert.equal(box.isConnected || box.parent !== null, true);
+  assert.notEqual(sheet.body.one('limit'), limit);
+  assert.equal(buttonOf(footOf(sheet), '保存').disabled, false);
+  // 改回默认: the project's limits go back (DELETE lead/limits/<project>), and the sheet closes.
+  sheet.body.one('limit').one('lead-ack').click();
   await settle();
-  assert.deepEqual(sent.at(-1), ['POST', 'lead/asks/gq1', { answer: '授权' }]);
-  // Inline, from the user's own words: 授权 / 取消.
-  const inline = CF.lead.pendingCard(asked);
-  assert.match(inline.textContent, /你说：app 里的提议都先别做/);
-  const given = inline.one('lead-actions').all('btn').map(button => button.textContent);
-  assert.deepEqual(given.filter(text => text !== '看详情'), ['授权', '取消']);
-  inline.one('lead-actions').all('btn').find(button => button.textContent === '取消').click();
-  await settle();
-  assert.deepEqual(sent.at(-1), ['POST', 'lead/asks/gq2', { answer: '取消' }]);
-});
-
-test('依据 授权: a chip names the cell it went by and opens the 授权 tab with that cell marked; one deleted since is struck and opens nothing', () => {
-  const { visit, sheets, CF, sent } = grantPage();
-  visit();
-  const basis = [{ kind: 'grant', ref: 'g-x', text: 'app ×「先不做」' }, { kind: 'grant', ref: 'g-old', text: 'web ×「先不做」', gone: true }];
-  const page = mount(h('div', CF.lead.thread([{ ...did('d1', 'stop'), action: 'skip', act: 'skip', basis }])));
-  const chips = page.one('lead-basis').children;
-  assert.deepEqual(chips.map(chip => chip.textContent), ['依据', '授权app ×「先不做」', '授权web ×「先不做」依据已删除']);
-  assert.equal(chips[2].tag, 'span');
-  chips[1].click();
-  assert.equal(sheets.length, 1);
-  assert.equal(sheets[0].body.one('lead-tabs').children.find(tab => tab.classList.contains('on')).textContent, '授权0');
-  const marked = sheets[0].body.all('lead-grant-cell').filter(cell => cell.classList.contains('focus'));
-  assert.deepEqual(marked.map(cell => cell.dataset.cell), ['app|skip']);
-  assert.equal(marked[0].dataset.ref, 'g-x');
-  assert.deepEqual(sent.filter(([, path]) => path === 'lead/grants'), []);
-});
-
-// 打法: 「存成打法？」 rows, the 规矩 sheet's 打法 tab, the 打法 chip.
-const STEPS = [{ text: '先写一个能复现的测试', check: '测试红了', stop: false }, { text: '改到测试变绿', check: '全部测试通过', stop: true }];
-const playbooks = () => [{ id: '打-1', name: '修 bug', project: 'app', source: 'user', version: 2, when: '用户报了 bug', steps: STEPS,
-  versions: [{ v: 1, at: '2026-12-01T10:00:00.000Z', note: '', when: '用户报了 bug', steps: STEPS.slice(0, 1) }, { v: 2, at: '2026-12-03T10:00:00.000Z', note: '加了验收', when: '用户报了 bug', steps: STEPS }],
-  uses: 4, lastUsed: '2026-12-05T10:00:00.000Z', maxOpen: 3, open: 1 }];
-/** 它记得的's page with playbooks in the view, and a backend that answers lead/playbooks with the view. */
-const playbookPage = () => {
-  const made = memoryPage();
-  const { CF, calls } = made;
-  CF.state.lead.playbooks = playbooks();
-  CF.api = async (method, path, body) => { calls.push(JSON.parse(JSON.stringify([method, path, body]))); return path === 'lead/playbooks' ? CF.state.lead : {}; };
-  CF.confirmed = true;
-  CF.confirm = async () => CF.confirmed;
-  return made;
-};
-const offerPlaybook = { id: 'rp1', type: 'remember', kind: 'playbook', project: '', text: '发版', why: '你两次都这么做', source: 'lead', at: base.at,
-  playbook: { name: '发版', project: '', when: '要发新版本时', steps: STEPS } };
-
-test('存成打法？: the name, scope, when, numbered steps with 验收 and 停点, where it came from; 存下 / 不用 post lead/remember; a new version says so; settled, one line', async () => {
-  const { CF, calls, sheets } = playbookPage();
-  const row = mount(h('div', CF.lead.thread([offerPlaybook]))).one('lead-remember');
-  assert.match(row.textContent, /^存成打法？我从你的对话里看出来的发版所有项目什么时候用：要发新版本时你两次都这么做/);
-  assert.deepEqual(row.one('lead-play-steps').children.map(step => step.textContent), ['先写一个能复现的测试验收：测试红了', '改到测试变绿停点验收：全部测试通过']);
-  // No words to edit, no scope to pick: it is kept as offered.
-  assert.equal(row.one('lead-scope'), undefined);
-  assert.deepEqual(row.all('btn').map(button => button.textContent), ['不用', '存下']);
-  row.all('btn').find(button => button.textContent === '存下').click();
-  await settle();
-  assert.deepEqual(calls.slice(0, 2), [['POST', 'lead/remember/rp1', { action: 'save' }], ['refresh lead']]);
-  calls.length = 0;
-  mount(h('div', CF.lead.thread([{ ...offerPlaybook, id: 'rp2' }]))).one('lead-remember').all('btn').find(button => button.textContent === '不用').click();
-  await settle();
-  assert.deepEqual(calls[0], ['POST', 'lead/remember/rp2', { action: 'skip' }]);
-  // The next version of one kept: 改成 vN and what changed.
-  const change = { ...offerPlaybook, id: 'rp3', source: 'user', text: '修 bug', project: 'app', playbook: { name: '修 bug', project: 'app', when: '用户报了 bug', steps: STEPS, replaces: '打-1', note: '先复现' } };
-  const changed = mount(h('div', CF.lead.thread([change]))).one('lead-remember');
-  assert.match(changed.one('text').textContent, /^修 bug改成 v3$/);
-  assert.match(changed.textContent, /改了什么：先复现/);
-  // Settled: one line; a saved one opens 打法 on it.
-  const saved = mount(h('div', CF.lead.thread([{ ...change, done: 'saved', memory: '打-1' }]))).one('lead-remember');
-  assert.equal(saved.textContent, '存下了打法：修 bug看看');
-  saved.one('lead-link').click();
-  assert.equal(sheets[0].body.one('lead-tabs').children.find(tab => tab.classList.contains('on')).textContent, '打法1');
-  assert.equal(mount(h('div', CF.lead.thread([{ ...offerPlaybook, done: 'skipped' }]))).one('lead-remember').textContent, '没存：发版');
-  // In 等你 / 在跑 too.
-  const drawn = mount(h('div', CF.lead.overview({ items: [], watching: [], waitingList: [], remembering: [offerPlaybook] })));
-  assert.match(drawn.one('lead-ov-remember').textContent, /存成打法？.*发版/);
-});
-
-test('打法 tab: each playbook with its version, scope, when, steps and use; 上限 posts limit and keeps what is typed across a redraw; 版本 lists versions with 回到这版; 删除 asks first; empty, one plain sentence', async () => {
-  const { CF, calls, sheets } = playbookPage();
-  mount(h('div', CF.lead.thread([{ ...did('d1', 'stop'), basis: [{ kind: 'playbook', ref: '打-1', text: '〔修 bug v2〕 第 2 步' }] }]))).one('lead-basis-chip').click();
-  const sheet = sheets[0];
-  const card = () => sheet.body.one('lead-playbook');
-  assert.match(card().textContent, /^修 bugv2app什么时候用：用户报了 bug先写一个能复现的测试验收：测试红了改到测试变绿停点验收：全部测试通过在做/);
-  assert.match(card().one('lead-play-use').textContent, /^在做 1\/3 · 用过 4 次 · 上次 12-05$/);
-  // 上限: typed words survive a redraw; a change posts limit.
-  const box = () => card().one('lead-play-limit').children.find(child => child.tag === 'input');
-  assert.equal(box().attributes.value, '3');
-  box().listeners.input[0]({ target: { value: '5' } });
-  sheet.body.one('lead-tabs').children[2].click();
-  assert.equal(box().attributes.value, '5');
-  CF.state.lead.playbooks[0].maxOpen = 5;
-  box().listeners.change[0]({ target: { value: '5' } });
-  assert.equal(calls.length, 0, 'same as now: nothing to save');
-  CF.state.lead.playbooks[0].maxOpen = 3;
-  box().listeners.change[0]({ target: { value: '5' } });
-  await settle();
-  assert.deepEqual(calls.at(-1), ['POST', 'lead/playbooks', { action: 'limit', id: '打-1', maxOpen: 5 }]);
-  // 版本: newest first, the one in use marked; 回到这版 on the others.
-  card().all('lead-ack').find(button => /^版本/.test(button.textContent)).click();
-  const versions = card().one('lead-play-versions').children;
-  assert.deepEqual(versions.map(item => item.textContent), ['v212-03加了验收在用', 'v112-01第一版回到这版']);
-  versions[1].one('lead-ack').click();
-  await settle();
-  assert.deepEqual(calls.at(-1), ['POST', 'lead/playbooks', { action: 'rollback', id: '打-1', version: 1 }]);
-  // 删除: asks first; said no, nothing goes.
-  calls.length = 0;
-  CF.confirmed = false;
-  card().all('lead-ack').find(button => button.textContent === '删除').click();
-  await settle();
-  assert.deepEqual(calls, []);
-  CF.confirmed = true;
-  card().all('lead-ack').find(button => button.textContent === '删除').click();
-  await settle();
-  await settle();
-  assert.deepEqual(calls[0], ['POST', 'lead/playbooks', { action: 'delete', id: '打-1' }]);
-  CF.state.lead.playbooks = [];
-  sheet.body.one('lead-tabs').children[2].click();
-  assert.equal(sheet.body.one('lead-mem-empty').textContent, '还没有打法：跟领航说「把刚才这几步存成打法」，它写好后由你存下。');
-});
-
-test('依据 打法: a chip names the playbook and step and opens the 打法 tab with it marked; one deleted since is struck and opens nothing; a finished card says which step it would send', () => {
-  const { CF, sheets } = playbookPage();
-  const basis = [{ kind: 'playbook', ref: '打-1', text: '〔修 bug v2〕 第 2 步' }, { kind: 'playbook', ref: '打-old', text: '〔发版 v1〕 第 1 步', gone: true }];
-  const chips = mount(h('div', CF.lead.thread([{ ...did('d1', 'stop'), basis }]))).one('lead-basis').children;
-  assert.deepEqual(chips.map(chip => chip.textContent), ['依据', '打法〔修 bug v2〕 第 2 步', '打法〔发版 v1〕 第 1 步依据已删除']);
-  assert.equal(chips[2].tag, 'span');
-  chips[1].click();
-  assert.equal(sheets.length, 1);
-  assert.equal(sheets[0].body.one('lead-tabs').children.find(tab => tab.classList.contains('on')).textContent, '打法1');
-  assert.ok(sheets[0].body.one('lead-playbook').classList.contains('focus'));
-  assert.equal(sheets[0].body.one('lead-playbook').dataset.ref, '打-1');
-  // A finished card along a playbook: 按打法〔name vN〕第 N 步.
-  const finished = { ...base, id: 'fp1', type: 'ask', kind: 'finished', conversation: '修登录', asked: '第 1 步做完了', quote: '', why: '第 2 步是停点前一步', lean: '按〔修 bug v2〕做第 2 步：改到测试变绿', options: ['我去看'], free: true, resolved: null, act: 'dispatch', play: { id: '打-1', name: '修 bug', version: 2, step: 2 } };
-  assert.equal(mount(CF.lead.pendingCard(finished)).one('lead-play-line').textContent, '按打法〔修 bug v2〕第 2 步');
+  assert.deepEqual(sent.at(-1), ['DELETE', 'lead/limits/app', null]);
+  assert.equal(sheet.closed, true);
 });
 
 // 外部工具: the 规矩 sheet's 工具 tab (servers, each tool's tier, 接入), the 每次问 card, the line every call leaves.
@@ -2571,7 +2365,7 @@ const toolServers = () => [
 ];
 /** Elements under `node` whose data-keep is `key`. */
 const kept = (node, key) => node.children.flatMap(child => child instanceof Element ? [...(child.dataset.keep === key ? [child] : []), ...kept(child, key)] : []);
-/** 它记得的's page with outside tools in the view, the 规矩 sheet open on 工具, and a backend that answers lead/tools with the view (or refuses). */
+/** The 规矩 sheet's page with outside tools in the view, the 规矩 sheet open on 工具, and a backend that answers lead/tools with the view (or refuses). */
 const toolPage = () => {
   const made = memoryPage();
   const { CF, calls, sheets } = made;
@@ -2589,16 +2383,18 @@ const toolPage = () => {
   CF.busy = async (button, action) => { try { return await action(); } catch (error) { CF.fail(error); return undefined; } };
   CF.confirmed = true;
   CF.confirm = async () => CF.confirmed;
-  mount(h('div', CF.lead.thread([{ ...did('d1', 'stop'), basis: [{ kind: 'rule', ref: 'r1', text: '跑测试可以直接批' }] }]))).one('lead-basis-chip').click();
+  mount(h('div', CF.lead.thread([{ id: 'rm0', type: 'remember', target: 'rules', project: '', text: '看看', why: '', done: 'saved', at: base.at }]))).one('lead-link').click();
   const sheet = sheets[0];
   const tab = () => sheet.body.one('lead-tabs').children[3];
   tab().click();
+  // (Opening the sheet asked for the three texts: not what these tests are about.)
+  calls.length = 0;
   return { ...made, sheet, tab, failures };
 };
 
 test('工具 tab: each server with how it is reached, its header names (never values), its tools with 关 / 可查 / 每次问; a tier, 停用 / 启用, 刷新 post lead/tools; 删除 asks first', async () => {
   const { CF, calls, sheet, tab, failures } = toolPage();
-  assert.deepEqual(sheet.body.one('lead-tabs').children.map(item => item.textContent), ['授权1', '它记得的3', '打法0', '工具2']);
+  assert.deepEqual(sheet.body.one('lead-tabs').children.map(item => item.textContent), ['规矩', '记忆', '打法', '工具2']);
   assert.ok(tab().classList.contains('on'));
   assert.equal(sheet.body.one('lead-rules-lede').textContent, '领航能用的外部工具。可查：领航自己调用，留记录；每次问：每次先问你。');
   const [docs, local] = sheet.body.all('lead-tool-server');
@@ -2859,6 +2655,50 @@ test('thinking belongs to one running request; process, deltas and final reply s
   assert.match(box.container.textContent,/进度一.*读取文件.*正文结束.*下一轮/s);
 });
 
+test('runs going on for events are listed under the thread, each with the step it is on and its own 停止; the box and the thinking line stay the user\'s run\'s', async () => {
+  const { CF, sent, visit } = page();
+  const box = visit();
+  await settle();
+  const base = { ...CF.state.lead };
+  CF.markdown = text => CF.h('div', text);
+  CF.chat.progressRow = stepRow;
+  const going = [
+    { run: 't:t1', label: '这一轮结束了', conversationId: 'c1', conversation: '登录页改版', projectId: 'app', taskId: 'k1', task: '登录页', channel: '',
+      step: '正在读取对话', steps: [{ id: 's1', title: '读取对话', target: '「登录页改版」', status: 'running', summary: '先看它说了什么。' }] },
+    { run: 'jv:k2', label: '核对整体结果', conversationId: '', conversation: '', projectId: '', taskId: 'k2', task: '账单导出', channel: '', step: '', steps: [] },
+  ];
+  const items = [{ type: 'user', id: 'a', text: '早', at: new Date().toISOString() }, { type: 'lead', id: 'l', requestId: 'a', run: 'r0', text: '早。', at: new Date().toISOString() }];
+  const show = async extra => { CF.getWithStatus = async () => ({ ...base, items: [...items], working: '登录页改版', run: null, chatTurn: null, draft: '', going, ...extra }); await CF.lead.refresh(); };
+  await show();
+  let rows = box.container.all('lead-going');
+  assert.deepEqual(rows.map(row => [row.dataset.run, row.one('what').textContent, row.one('step').textContent]), [['t:t1', '这一轮结束了', '正在读取对话…'], ['jv:k2', '核对整体结果', '在想…']]);
+  // What each is about: its conversation (to open), or its task when it is about none.
+  assert.equal(rows[0].one('lead-ref').one('name').textContent, '登录页改版');
+  assert.equal(rows[1].one('end').textContent, '账单导出');
+  // What the first has done so far folds under its row, as under a line; the second has done nothing yet.
+  assert.deepEqual(box.container.all('lead-why-toggle').map(toggle => toggle.textContent), ['›执行过程 · 1 步']);
+  box.container.one('lead-why-toggle').click();
+  assert.match(box.container.one('lead-process').textContent, /先看它说了什么。读取对话「登录页改版」running/);
+  // Nothing of the user's is being answered: no thinking line, no general 正在处理, and the box sends (it stops nothing).
+  assert.equal(box.container.one('lead-compass'), undefined);
+  assert.equal(box.container.one('running-status'), undefined);
+  assert.doesNotMatch(box.send.title, /停止/);
+  // 停止 on a row names that run alone.
+  rows[1].one('stop').click();
+  await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.filter(call => call[1] === 'lead/stop'))), [['POST', 'lead/stop', { run: 'jv:k2' }]]);
+  // The user's words meanwhile: their run thinks above, the events' rows stay under it.
+  items.push({ type: 'user', id: 'b', text: '在吗', at: new Date().toISOString() });
+  await show({ working: '你的话', run: 'u:b', chatTurn: { id: 'b', phase: 'thinking', revision: 1 } });
+  assert.equal(box.container.all('lead-compass').length, 1);
+  assert.equal(box.container.all('lead-going').length, 2);
+  assert.match(box.container.textContent, /在吗.*思考中….*登录页改版.*账单导出/s);
+  assert.match(box.send.title, /停止/);
+  // All over: the rows go.
+  await show({ working: null, going: [] });
+  assert.equal(box.container.all('lead-going').length, 0);
+});
+
 test('words the run took in while it went on sit under the line it began on, marked 一起处理; its answer comes under both, above what is queued', async () => {
   const { CF, visit } = page();
   const box = visit();
@@ -2908,4 +2748,55 @@ test('reconnect overrides the forward summary until a fresh snapshot, then text 
   CF.state.backendId = 'other';
   reads[4].resolve(state);
   await watch;
+});
+
+test('what 领航 said unasked is marked beside its name; its menu is one list, a plain line each: the models, 思考量, today\'s spend and the cap, 巡查, 简报时间; 巡查 and 简报时间 are set through the same call the phone makes', async () => {
+  // A brief, a patrol's finding and an alarm's are marked; an answer is not.
+  const { CF: drawn } = loadThread();
+  const line = (id, proactive) => ({ id, at: '2026-12-14T01:00:00.000Z', type: 'lead', text: '等你的有 1 件', ...(proactive ? { proactive } : {}) });
+  const thread = mount(h('div', drawn.lead.thread([line('l1', 'brief'), line('l2', 'patrol'), line('l3', 'alarm'), line('l4')]).filter(Boolean)));
+  assert.deepEqual(thread.all('lead-own').map(node => node.textContent), ['简报', '巡查', '闹钟']);
+  assert.equal(thread.all('lead-flow').length, 4);
+
+  const { CF, visit } = page();
+  const state = CF.state.lead;
+  Object.assign(state, { names: ['m'], chosen: '', thinking: 'high', thinkingLevels: [{ id: 'high', label: '高' }], spend: { cap: 0, said: '今天花了 $0.42（12 次）', note: '' }, patrol: true, briefAt: '09:00' });
+  const sent = [];
+  CF.api = async (method, path, body) => { sent.push(JSON.parse(JSON.stringify([method, path, body]))); Object.assign(state, body); return state; };
+  let bar = null;
+  let menu = [];
+  let sheet = null;
+  CF.app.setBar = node => { bar = node; };
+  CF.menu = (_anchor, items) => { menu = [...items].filter(item => item !== '-'); };
+  CF.sheet = (options, build) => { sheet = { options, body: build(), buttons: [], closed: false, said: '', error: words => { sheet.said = String(words); }, close: () => { sheet.closed = true; }, foot: (...buttons) => { sheet.buttons = buttons; } }; return sheet; };
+  visit();
+  const open = () => { bar.find('button').find(button => button.textContent === 'm').click(); return menu; };
+  assert.deepEqual(open().map(item => [item.label, item.checked ?? null]), [['m', true], ['思考量 · 高', true],
+    ['今天花了 $0.42（12 次） · 不设上限', null], ['巡查', true], ['简报时间 · 09:00', null], ['管理模型…', null]]);
+  assert.ok(open().every(item => item.hint === undefined), 'one line each: nothing under a line');
+  open().find(item => item.label === '巡查').run();
+  await settle();
+  assert.deepEqual(sent, [['PUT', 'lead/model', { patrol: false }]]);
+  assert.equal(open().find(item => item.label === '巡查').checked, false);
+  // 简报时间: a time of day, or none.
+  open().find(item => item.label.startsWith('简报时间')).run();
+  assert.deepEqual([sheet.options.title, sheet.body.value, sheet.buttons.map(button => button.textContent)], ['简报时间', '09:00', ['不发简报', '保存']]);
+  sheet.body.value = '';
+  sheet.buttons[1].click();
+  assert.equal(sheet.said, '选一个时间');
+  sheet.body.value = '18:30';
+  sheet.buttons[1].click();
+  await settle();
+  assert.deepEqual([sent.at(-1), sheet.closed], [['PUT', 'lead/model', { briefAt: '18:30' }], true]);
+  assert.ok(open().some(item => item.label === '简报时间 · 18:30'));
+  open().find(item => item.label.startsWith('简报时间')).run();
+  sheet.buttons[0].click();
+  await settle();
+  assert.deepEqual(sent.at(-1), ['PUT', 'lead/model', { briefAt: '' }]);
+  assert.ok(open().some(item => item.label === '简报时间 · 不发'));
+  // A backend from before them says neither: the menu offers neither.
+  delete state.patrol;
+  delete state.briefAt;
+  CF.lead.refresh && await CF.lead.refresh();
+  assert.ok(!open().some(item => item.label === '巡查' || item.label.startsWith('简报时间')));
 });

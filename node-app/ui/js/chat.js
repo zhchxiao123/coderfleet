@@ -541,10 +541,11 @@
     turnNode,
 
     // Public summaries have no tool detail endpoint. Never offer the ordinary input/output panel.
+    // (`target`: what the call was on, by name, as 领航's backend says it: lead-steps.ts.)
     progressRow(tool) {
       const state = TOOL_STATES[tool.status] || TOOL_STATES.unknown;
       return h('div.flow-row.tool-' + state.className, { dataset: { step: tool.id } },
-        toolGlyph(tool.status), h('span.label', tool.title), h('span.tool-state', state.label));
+        toolGlyph(tool.status), h('span.label', tool.title), tool.target ? h('span.target', tool.target) : null, h('span.tool-state', state.label));
     },
     slashMatches,
 
@@ -819,7 +820,7 @@
           const worker = task.workers.find(w=>w.id===record.id);
           taskContext.replaceChildren(h('b',worker?.part?'领航派发':'关联任务'),h('span',task.title),
             h('small',worker ? CF.leadBoard.workerText(worker)+' · ' : '', '任务',CF.leadBoard.statusText(task)),
-            h('strong',task.ready?'查看成果 ›':'查看任务 ›'));
+            h('strong',task.phase==='accept'?'去验收 ›':'查看任务 ›'));
         }
         taskButton.hidden ||= !!task;
         taskButton.textContent = task ? '查看任务' : '交给领航';
@@ -1261,7 +1262,7 @@
       };
       const taskContext = h('button.lb-context.task-context',{hidden:true,on:{click:()=>{
         const task = CF.leadBoard.linked(current.conversationId);
-        if (task) CF.leadBoard.open(task.id,!!task.ready);
+        if (task) CF.leadBoard.open(task.id);
       }}});
       const taskButton = h('button.btn.small.ghost', { hidden:true, on:{click:()=>{
         const record = CF.findConversation(current.conversationId);

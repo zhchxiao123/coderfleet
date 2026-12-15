@@ -49,7 +49,7 @@ function check() {
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
   const state = { configured: true, enabled: true, items: [{ id: 'u1', type: 'user', text: '冷启动空白，看一下', at: '2026-11-28T10:00:00.000Z' }],
-    watching: [], rest: 0, waiting: 0, rules: [], memories: [], run: 'u:u1', working: '', step: '', draft: '', liveRun: 'r1' };
+    watching: [], rest: 0, waiting: 0, run: 'u:u1', working: '', step: '', draft: '', liveRun: 'r1' };
   CF.state.backendId = 'local';
   CF.state.conversations = [];
   CF.state.lead = state;
@@ -156,6 +156,8 @@ function check() {
 }
 
 function page(dir, run = check) {
+  // (A check that throws says so in the result instead of leaving it empty.)
+  if (run !== check) { const body = run; run = `() => { try { (${body})(); } catch (error) { document.getElementById('result').textContent = JSON.stringify({ crash: String(error?.stack ?? error) }); } }`; }
   const csp = /<meta http-equiv="Content-Security-Policy"[^>]*>/.exec(readFileSync(join(ui, 'index.html'), 'utf8'))[0];
   writeFileSync(join(dir, 'check.js'), `window.REPLY = ${JSON.stringify(REPLY)};\nconst REPLY = window.REPLY;\n(${run})();`);
   const scripts = ['vendor/katex/katex.min.js', 'js/core.js', 'js/markdown.js', 'js/diagram.js', 'js/stream.js', 'js/files.js', 'js/lead.js'];
@@ -221,7 +223,7 @@ function checkBoard(run) {
     const file = page(dir, run);
     const dom = execFileSync(binary, ['--headless', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files',
       '--window-size=1400,1000', '--dump-dom', pathToFileURL(file).href], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'ignore'] });
-    return JSON.parse(/<pre id="result"[^>]*>(.*?)<\/pre>/.exec(dom)[1]);
+    return JSON.parse(/<pre id="result"[^>]*>(.*?)<\/pre>/.exec(dom)[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -233,8 +235,9 @@ test('board redraws keep both scroll positions and the expanded record, switchin
     CF.state.backendId = 'local';
     CF.app = { rerender() {} };
     const tasks = Array.from({ length: 25 }, (_, id) => ({
-      id: String(id), title: '任务' + id, summary: '进行中', status: 'run', state: 'active', conversations: [], workers: [],
-      history: Array.from({ length: 35 }, (_, i) => ({ text: '进展' + i, evidence: '旧依据', at: new Date(i).toISOString() })),
+      id: String(id), title: '任务' + id, summary: '进行中', status: 'run', phase: 'work', label: '正在做', guide: '现在不用你做什么。', state: 'active',
+      conversations: [], workers: [], steps: [], deliverables: [], budget: 12, rounds: 0,
+      history: Array.from({ length: 35 }, (_, i) => ({ text: '进展' + i, evidence: '旧依据', kind: 'check', at: new Date(i).toISOString() })),
     }));
     CF.state.lead = { board: { channels: [], tasks }, items: [] };
     CF.leadBoard.navigate({section:'任务'});
@@ -242,12 +245,14 @@ test('board redraws keep both scroll positions and the expanded record, switchin
     document.body.append(host);
     const draw = () => CF.leadBoard.render(CF.state.lead, { boardNode: host, composerWrap: {}, transcript: {} }, draw);
     draw();
-    const line = () => [...host.querySelectorAll('details')].find(el => el.dataset.at === new Date(18).toISOString());
+    const line = () => [...host.querySelectorAll('details')].find(el => el.dataset.at === new Date(18).toISOString() + '-evidence');
     assertCollapsed();
+    // 过程 starts folded into its line; the older lines of 决定与更新 are folded again inside it.
     function assertCollapsed() {
-      const history = host.querySelector('.lb-history');
-      if (history.open) throw new Error('history should start closed');
-      history.querySelector('summary').click();
+      const process = host.querySelector('.pn-process');
+      if (process.open) throw new Error('过程 should start closed');
+      process.querySelector('summary').click();
+      host.querySelector('.pn-older summary').click();
     }
     line().open = true;
     line().scrollIntoView({ block: 'center' });
@@ -300,14 +305,19 @@ test('project shortcuts keep server order without hiding custom channels or narr
   });
 });
 
-test('lead opens straight into chat and links a handed-back worker to pending acceptance', {skip:!binary}, () => {
+test('lead opens straight into chat; a task waiting for acceptance says so on its ticket, and its page offers 确认完成 under the summary', {skip:!binary}, () => {
   const result=checkBoard(()=>{
     const { CF,document }=window;
     const worker={id:'work',name:'修登录页',project:'app',state:'review',part:{},files:[],result:'用例 2/2'};
-    const task={id:'task',title:'登录检查',summary:'核对通过',status:'wait',state:'active',ready:true,
-      history:[],workers:[worker],conversations:['work']};
-    CF.state.lead={board:{channels:[],tasks:[task],brief:['task']},items:[]};
+    const task={id:'task',title:'登录检查',summary:'登录页改好了，用例 2/2 通过',status:'wait',phase:'accept',label:'待验收',guide:'成果在下面。看过没问题就确认完成。',
+      state:'active',ready:true,canFinish:true,canVerify:true,line:'登录页改好了',next:'',budget:12,rounds:2,autoMerge:false,
+      steps:[{text:'改登录页',by:'work',who:'修登录页',state:'done',label:'做完',note:''},{text:'你验收',by:'user',who:'你',state:'todo',label:'还没到',note:''}],
+      deliverables:[],history:[],workers:[worker],conversations:['work']};
+    CF.state.lead={board:{channels:[],tasks:[task]},items:[]};
     CF.state.backendId='local';
+    const sent=[];
+    CF.api=async (method,path,body)=>{ sent.push([path,body]); return { id:'task' }; };
+    CF.lead={...CF.lead,refresh:async()=>{}};
     const boardNode=CF.h('div.lb-host'), composerWrap={}, transcript={};
     document.body.append(boardNode);
     const draw=()=>CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap,transcript},draw);
@@ -315,44 +325,54 @@ test('lead opens straight into chat and links a handed-back worker to pending ac
     CF.app.go({name:'lead'});
     const chat=!composerWrap.hidden && !transcript.hidden && boardNode.childElementCount===0;
     const ticket=CF.leadBoard.ticket(task.id);
-    const handed=ticket.textContent.includes('已交回')&&ticket.textContent.includes('待验收');
+    const said=[ticket.querySelector('.lb-kicker').textContent,ticket.querySelectorAll('.pn-bar i').length,ticket.querySelector('.pn-now').textContent];
     ticket.querySelector('.btn').click();
     const dispatched=CF.leadBoard.dispatched(worker);
     const detail=boardNode.querySelector('.lb-detail');
-    const results=[...detail.querySelectorAll('button')].find(n=>n.textContent==='开始验收');
-    results.click();
-    const text=boardNode.querySelector('.lb-results').textContent;
-    document.querySelector('#result').textContent=JSON.stringify({chat,handed,dispatched,
-      evidence:text.includes('用例 2/2'), pending:text.includes('等你验收') && task.state==='active'});
+    const next=detail.querySelector('.lb-next');
+    next.querySelector('.primary').click();
+    document.querySelector('#result').textContent=JSON.stringify({chat,said,dispatched,
+      summary:detail.querySelector('.pn-summary').textContent, waits:next.classList.contains('pn-wait'), button:next.querySelector('.primary').textContent, sent});
   });
-  assert.deepEqual(result,{chat:true,handed:true,dispatched:true,evidence:true,pending:true});
+  assert.deepEqual(result,{chat:true,said:['待验收',2,'登录页改好了'],dispatched:true,summary:'登录页改好了，用例 2/2 通过',waits:true,button:'确认完成',
+    sent:[['lead/board',{action:'done',id:'task'}]]});
 });
 
 test('a just dispatched worker opens by id before the conversation poll catches up', {skip:!binary}, () => {
   const result = checkBoard(() => {
     const {CF,document}=window;
     const worker={id:'fresh',project:'app',state:'run',name:'回归'};
-    CF.state.lead={board:{tasks:[{id:'task',title:'检查',workers:[worker],status:'run'}],channels:[]}};
+    CF.state.lead={board:{tasks:[{id:'task',title:'检查',workers:[worker],conversations:['fresh'],status:'run',phase:'work',state:'active',
+      steps:[],deliverables:[],history:[],budget:12,rounds:0}],channels:[]},items:[]};
+    CF.state.backendId='local';
     CF.state.conversations=[];
     CF.state.archived=[];
     CF.get=async path=>path==='conversations'?[{id:'fresh',projectId:'app'}]:[];
-    CF.app={go(view){
-      document.querySelector('#result').textContent=JSON.stringify([view.conversationId,CF.findConversation(view.conversationId)?.id]);
+    const boardNode=CF.h('div.lb-host');
+    document.body.append(boardNode);
+    CF.app={rerender(){},go(view){
+      if (view.name==='chat') document.querySelector('#result').textContent=JSON.stringify([view.conversationId,CF.findConversation(view.conversationId)?.id]);
     }};
-    CF.leadBoard.ticket('task').querySelector('.lb-nav').click();
+    CF.leadBoard.navigate({section:'任务',taskId:'task'});
+    CF.leadBoard.render(CF.state.lead,{boardNode,composerWrap:{},transcript:{}},()=>{});
+    // (Its conversations are in 过程, folded until opened.)
+    boardNode.querySelector('.pn-process .lb-worker .lb-tile').click();
   });
   assert.deepEqual(result,['fresh','fresh']);
 });
 
-test('completed task keeps old verdicts in history, groups deliveries and previews the original turn', {skip:!binary}, () => {
+test('成果 is one list on the task: what 领航 wrote opens from its directory, what a conversation sent from its turn; nothing is grouped by its name', {skip:!binary}, () => {
   const result = checkBoard(() => {
     const { CF, document } = window;
-    const stale = '当时文件打不开，未能逐项核对。';
-    const files = ['sidebar.html','desktop-review.png','mobile-overview.png','mobile-review.png'];
-    const assessment = {verdict:'blocked',summary:stale};
-    const worker = {id:'w',name:'侧边栏原型',project:'app',state:'review',files,fileTurns:{'sidebar.html':'t1'},assessment};
-    const task = {id:'a',title:'app',channel:'project:app',state:'done',status:'done',workers:[worker],conversations:['w'],
-      summary:stale,assessment,history:[{at:new Date().toISOString(),text:stale}]};
+    const old = '当时文件打不开，未能逐项核对。';
+    const worker = {id:'w',name:'侧边栏原型',project:'app',state:'review',files:['sidebar.html','desktop-review.png'],fileTurns:{'sidebar.html':'t1'}};
+    const deliverables = [
+      {name:'对比.md',path:'deliverables/a/对比.md',source:'lead',by:'领航',at:new Date().toISOString(),size:120},
+      {name:'sidebar.html',path:'sidebar.html',source:'conversation',by:'侧边栏原型',at:new Date().toISOString(),turn:'t1',conversation:'w',project:'app'},
+      {name:'desktop-review.png',path:'desktop-review.png',source:'conversation',by:'侧边栏原型',at:new Date().toISOString(),turn:'',conversation:'w',project:'app'}];
+    const task = {id:'a',title:'app',channel:'project:app',state:'done',status:'done',phase:'',label:'已完成',guide:'已完成，随时可以回看成果。',
+      workers:[worker],conversations:['w'],summary:'侧边栏改好了',steps:[],deliverables,budget:12,rounds:3,
+      history:[{at:new Date().toISOString(),text:old,kind:'check'}]};
     CF.state.backendId = 'local';
     CF.state.lead = {board:{channels:[{id:'project:app',name:'app',projects:['app']}],tasks:[task]},items:[]};
     CF.app = {rerender() {}};
@@ -364,16 +384,101 @@ test('completed task keeps old verdicts in history, groups deliveries and previe
     const before = detail.innerText;
     const requests = [];
     CF.get = path => { requests.push(path); return new Promise(()=>{}); };
-    detail.querySelector('.lb-history summary').click();
-    const inHistory = detail.innerText.includes(stale);
-    detail.querySelector('.lb-next .primary').click();
+    detail.querySelector('.pn-process summary').click();
+    const inProcess = detail.innerText.includes(old);
+    const tiles = [...detail.querySelectorAll(':scope > .lb-items .lb-tile')];
+    tiles[0].click(); tiles[1].click(); tiles[2].click();
     document.querySelector('#result').textContent = JSON.stringify({
       title:detail.querySelector('h2').textContent, status:detail.querySelector('.lb-status').textContent,
-      stale:before.includes(stale)||before.includes('待确认'), inHistory,
-      groups:[...detail.querySelector('.lb-items').querySelectorAll('.lb-tile-name b')].map(el=>el.textContent),
-      preview:requests.length===1 && requests[0]==='turns/t1/files?path=sidebar.html&preview=1',
+      folded:!before.includes(old), inProcess, names:tiles.map(el=>el.querySelector('b').textContent),
+      by:tiles.map(el=>el.querySelector('small').textContent.split(' · ')[0]), requests,
     });
   });
-  assert.deepEqual(result,{title:'侧边栏原型',status:'已完成',stale:false,inHistory:true,
-    groups:['交互原型','桌面截图','手机截图'],preview:true});
+  assert.deepEqual(result,{title:'侧边栏原型',status:'已完成',folded:true,inProcess:true,
+    names:['对比.md','sidebar.html','desktop-review.png'],by:['领航 写的','侧边栏原型 发的','侧边栏原型 发的'],
+    requests:['lead/files?path=deliverables%2Fa%2F%E5%AF%B9%E6%AF%94.md&preview=1','turns/t1/files?path=sidebar.html&preview=1','projects/app/files/preview?path=desktop-review.png']});
+});
+
+test('a task\'s budget is changed in place under 过程: what is typed stays through a redraw, 保存 sends the number; 做完直接合 is a switch there', { skip: !binary }, () => {
+  const result = checkBoard(() => {
+    const { CF, document } = window;
+    const worker = { id: 'work', name: '修登录页', project: 'app', state: 'run', running: true, part: {}, files: [], result: '' };
+    const task = { id: 'task', title: '登录检查', summary: '', status: 'run', phase: 'work', label: '正在做', guide: '现在不用你做什么。', state: 'active',
+      budget: 12, rounds: 5, spent: false, cost: '$0.42', autoMerge: false, steps: [], deliverables: [], history: [], workers: [worker], conversations: ['work'] };
+    CF.state.lead = { board: { channels: [], tasks: [task] }, items: [] };
+    CF.state.backendId = 'local';
+    const sent = [];
+    CF.api = async (method, path, body) => { sent.push([method, path, body]); return { id: 'task' }; };
+    CF.lead = { ...CF.lead, refresh: async () => {} };
+    const boardNode = CF.h('div.lb-host'), composerWrap = {}, transcript = {};
+    document.body.append(boardNode);
+    const draw = () => CF.leadBoard.render(CF.state.lead, { boardNode, composerWrap, transcript }, draw);
+    CF.app = { rerender() {}, go(view) { CF.state.view = view; CF.leadBoard.navigate(view); draw(); } };
+    CF.leadBoard.navigate({ section: '任务' });
+    CF.leadBoard.open('task');
+    draw();
+    const process = () => boardNode.querySelector('.pn-process');
+    const line = process().querySelector('summary span').textContent;
+    process().querySelector('summary').click();
+    const said = boardNode.querySelector('.pn-meta').textContent;
+    [...boardNode.querySelectorAll('.pn-meta button')].find(node => node.textContent === '改').click();
+    const input = () => boardNode.querySelector('.pn-meta input[type=number]');
+    input().value = '30';
+    input().dispatchEvent(new Event('input'));
+    input().focus();
+    task.rounds = 6;
+    draw();
+    const kept = [input().value, document.activeElement === input(), process().open];
+    boardNode.querySelector('.pn-meta .switch').click();
+    [...boardNode.querySelectorAll('.pn-meta button')].find(node => node.textContent === '保存').click();
+    document.querySelector('#result').textContent = JSON.stringify({ line, said, kept, sent });
+  });
+  assert.deepEqual(result, { line: '推进了 5 轮 · 花费 $0.42 · 1 个对话', said: '预算 5 / 12 轮改做完直接合', kept: ['30', true, true],
+    sent: [['POST', 'lead/board', { action: 'autoMerge', id: 'task', on: true }], ['POST', 'lead/board', { action: 'budget', id: 'task', budget: 30 }]] });
+});
+
+test('the default page shows only 摘要, 下一步 and 成果; 「⋯」 holds what the user does by hand; a word typed for the task survives a redraw', { skip: !binary }, () => {
+  const result = checkBoard(() => {
+    const { CF, document } = window;
+    const task = { id: 'task', title: '对比三个方案', summary: '方案 B 最省事', status: 'held', phase: 'held', label: '停着', guide: '上次核对没做成。可以在最下面说一句让它接着做，或在右上角「⋯」里自己收掉。',
+      state: 'active', canVerify: true, canFinish: true, autoMerge: false, budget: 12, rounds: 1, next: '等你看对比表', line: '上次核对没做成',
+      assessment: { verdict: 'ready', summary: '方案 B 最省事', unconfirmed: '没跑过性能测试' },
+      steps: [{ text: '读三个方案', by: 'lead', who: '领航', state: 'done', label: '做完', note: '' }, { text: '写对比表', by: 'lead', who: '领航', state: 'todo', label: '还没到', note: '' }],
+      deliverables: [], history: [{ at: new Date().toISOString(), text: '只要对比，不要改代码', kind: 'you' }], workers: [], conversations: [] };
+    CF.state.lead = { board: { channels: [], tasks: [task] }, items: [{ id: 'u1', type: 'user', taskId: 'task', text: '只要对比，不要改代码', at: new Date().toISOString() }],
+      run: 'u:u1', draft: '好，我只写对比', step: '' };
+    CF.state.backendId = 'local';
+    const sent = [];
+    CF.api = async (method, path, body) => { sent.push([path, body]); return { id: 'task' }; };
+    CF.lead = { ...CF.lead, refresh: async () => {} };
+    const boardNode = CF.h('div.lb-host');
+    document.body.append(boardNode);
+    const draw = () => CF.leadBoard.render(CF.state.lead, { boardNode, composerWrap: {}, transcript: {} }, draw);
+    CF.app = { rerender() {}, go(view) { CF.state.view = view; CF.leadBoard.navigate(view); draw(); } };
+    CF.leadBoard.navigate({ section: '任务', taskId: 'task' });
+    draw();
+    const detail = () => boardNode.querySelector('.lb-detail');
+    const shown = [...detail().querySelectorAll(':scope > h4')].map(n => n.textContent);
+    const visible = detail().innerText;
+    const box = detail().querySelector('.lb-reply textarea');
+    box.value = '再加一个方案 D';
+    box.dispatchEvent(new Event('input'));
+    box.focus();
+    draw();
+    const typed = [detail().querySelector('.lb-reply textarea').value, document.activeElement === detail().querySelector('.lb-reply textarea')];
+    detail().querySelector('[title="手工操作"]').click();
+    const menu = [...document.querySelectorAll('.menu button')].map(n => n.querySelector('.menu-text span')?.textContent ?? n.textContent);
+    [...document.querySelectorAll('.menu button')].find(n => n.textContent.includes('再核对一次')).click();
+    document.querySelector('#result').textContent = JSON.stringify({ shown, typed, menu, sent,
+      unconfirmed: detail().querySelector('.lb-verdict').textContent, steps: visible.includes('读三个方案'),
+      talk: [...detail().querySelectorAll('.pn-line')].map(n => n.lastChild.textContent), next: detail().querySelector('.lb-next').textContent });
+  });
+  assert.deepEqual(result.shown, ['成果']);
+  assert.equal(result.steps, false, 'steps are under 过程');
+  assert.deepEqual(result.typed, ['再加一个方案 D', true]);
+  assert.deepEqual(result.menu, ['直接算完成', '再核对一次', '停下这件任务', '暂停自动推进', '放到稍后', '改名', '移动到频道']);
+  assert.deepEqual(result.sent, [['lead/board', { action: 'verify', id: 'task' }]]);
+  assert.equal(result.unconfirmed, '未确认　没跑过性能测试');
+  assert.deepEqual(result.talk, ['只要对比，不要改代码', '好，我只写对比']);
+  assert.match(result.next, /^下一步上次核对没做成。.*接下来：等你看对比表再核对一次$/);
 });

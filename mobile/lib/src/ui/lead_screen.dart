@@ -48,21 +48,14 @@ String _clip(String text, int size) => text.length > size ? '${text.substring(0,
 
 const _lead = '领航', _you = '你';
 const _leads = {'approval': '要做一个操作，等批准：', 'question': '问你：', 'finished': '停下来等你：'};
-const _kinds = {'approval': '要你批准', 'question': '要你回答', 'finished': '要你定', 'job': '要你定合并', 'failed': '这一轮失败了', 'recheck': '要你看一眼', 'project': '确认建项目', 'schedule': '定时', 'grant': '要不要授权', 'tool': '要调用外部工具'};
+const _kinds = {'approval': '要你批准', 'question': '要你回答', 'finished': '要你定', 'job': '要你定合并', 'failed': '这一轮失败了', 'recheck': '要你看一眼', 'project': '确认建项目', 'schedule': '定时', 'grant': '要不要授权', 'tool': '要调用外部工具', 'budget': '任务预算用完了'};
 final _jobSaid = RegExp(r'」(做完了（[^（）]*），可以合并吗？|做完了，没有改动，收下只会关掉分支，可以吗？|停下了，等你定怎么往下走|做完了，等收下)$');
 /// Written before the answer was kept apart from the question: `why` held what waits, `asked` the conversation's words.
 bool _old(LeadItem item) => item.kind == 'finished' && item.quote == null;
 String _askedOf(LeadItem item) => _old(item) ? item.why : item.asked;
-/// A card answered in the thread itself with its own buttons (要不要授权, 批准调用 an outside tool): only the user settles it, so
+/// A card answered in the thread itself with its own buttons (批准调用 an outside tool): only the user settles it, so
 /// 等你 has a line that goes there and nothing that answers it.
-bool _ownButtons(LeadItem item) => item.kind == 'grant' || item.kind == 'tool';
-/// A card along a playbook: which and the step its 按建议办 sends (null when it is along none).
-Widget? _playNote(LeadItem item, Palette palette) => switch (item.play) {
-      final play? => Padding(padding: const EdgeInsets.only(top: 4), child: Text('按打法〔${play.name} v${play.version}〕第 ${play.step} 步', key: ValueKey('play:${item.id}'),
-          style: TextStyle(color: palette.text3, fontSize: 12.5))),
-      null => null,
-    };
-
+bool _ownButtons(LeadItem item) => item.kind == 'tool';
 String _plain(String text) => text.replaceAllMapped(RegExp(r'\[([^\]]+)\]\([^)]+\)'), (m) => m[1]!).replaceAll('**', '').replaceAll('`', '').replaceAll(RegExp(r'\s+'), ' ').trim();
 /// What a card says in one line. A job's card names the job by the words it was given, or its task (lead.ts: '「' + job.title + '」做完了…';
 /// older backends also wrote '任务「' + title + '」做完了…');
@@ -86,7 +79,7 @@ String _saidOf(LeadItem item) {
 
 /// What folds, as on the desktop (lead.js `foldable`): a line 领航 settled that cannot be taken back and was not (never a conversation it
 /// opened: that is a block of its own), and a card dealt with in the conversation itself, with or without files (the user saw them there).
-bool _settled(LeadItem item) => item.type == 'seen' || (item.type == 'did' && item.action != 'start' && item.undo.isEmpty && !item.undone && !item.amend);
+bool _settled(LeadItem item) => item.type == 'seen' || (item.type == 'did' && item.action != 'start' && item.undo.isEmpty && !item.undone);
 bool _elsewhere(LeadItem item) => item.type == 'ask' && item.resolved?.by == 'elsewhere';
 
 // The files of the turn a line is about are of two kinds: what its AI sent back (the thing to look at) and what the user attached
@@ -96,7 +89,7 @@ List<String> _sentFiles(LeadItem item) => [...item.files.where((path) => !_attac
 List<String> _ownFiles(LeadItem item) => [...item.files.where(_attachedThere)];
 
 const _seenSaid = '做完了，我看过，没有留事情给你';
-/// 改口, said on the line it took back: what the user said there instead.
+/// (Lines an older version wrote.) What the user said instead of a line of 领航's (改口), shown as history.
 String _amendedSaid(LeadItem item) => item.amended.isEmpty ? '' : '（你改口了：${_clip(item.amended, 40)}）';
 /// Whether a ticked card's tick goes with this answer, as the backend takes it (the card's `tick.answer`; '' any answer of the user's but 我去看).
 bool leadTickGoes(LeadItem item, String? answer) => item.tick != null && answer != leadMine && (item.tick!.answer.isEmpty || answer == item.tick!.answer);
@@ -141,7 +134,8 @@ String leadTally(Iterable<LeadItem> list) {
   );
 }
 
-class LeadScreen extends StatefulWidget {
+/// 领航's pages, in 柔卡 ([softTheme]): the page and every sheet and dialog it opens; the side menu keeps the App's own look.
+class LeadScreen extends StatelessWidget {
   const LeadScreen({super.key, required this.client, required this.feed, this.initialTask = '', this.initialPage=Destination.lead, this.initialChannel='', this.select, this.wait = const Duration(seconds: 25), this.attachmentSource = pickAttachments});
   final BackendClient client;
   final String initialTask;
@@ -153,10 +147,30 @@ class LeadScreen extends StatefulWidget {
   final Duration wait;
   final AttachmentSource attachmentSource;
   @override
-  State<LeadScreen> createState() => _LeadScreenState();
+  Widget build(BuildContext context) {
+    final app = Theme.of(context);
+    return Theme(data: softTheme(app), child: _LeadPage(screen: this, app: app));
+  }
 }
 
-class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
+class _LeadPage extends StatefulWidget {
+  const _LeadPage({required this.screen, required this.app});
+  final LeadScreen screen;
+  /// The App's own theme, for what on this page is not 领航's (the side menu).
+  final ThemeData app;
+  BackendClient get client => screen.client;
+  String get initialTask => screen.initialTask;
+  ConversationFeed get feed => screen.feed;
+  Destination get initialPage => screen.initialPage;
+  String get initialChannel => screen.initialChannel;
+  ValueChanged<Destination>? get select => screen.select;
+  Duration get wait => screen.wait;
+  AttachmentSource get attachmentSource => screen.attachmentSource;
+  @override
+  State<_LeadPage> createState() => _LeadScreenState();
+}
+
+class _LeadScreenState extends State<_LeadPage> with WidgetsBindingObserver {
   late final LeadFeed lead = LeadFeed(widget.client, wait: widget.wait)..start();
   late String _channel = widget.initialChannel;
   late String _tab = widget.initialTask.isNotEmpty || widget.initialPage==Destination.tasks ? '任务'
@@ -164,7 +178,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
 
   void _navigate(String tab, {String? channel}) {
     final changed = channel != null && channel != _channel;
-    if (changed && (!attachments.isEmpty || sending || _replyTo.isNotEmpty || _amendTo.isNotEmpty)) {
+    if (changed && (!attachments.isEmpty || sending || _replyTo.isNotEmpty)) {
       showMessage(context,'请先处理输入框里的附件或回复');
       return;
     }
@@ -200,7 +214,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       return;
     }
     if (_channel.isNotEmpty && task.channel != _channel &&
-        (!attachments.isEmpty || sending || _replyTo.isNotEmpty || _amendTo.isNotEmpty)) {
+        (!attachments.isEmpty || sending || _replyTo.isNotEmpty)) {
       showMessage(context, '请先处理输入框里的附件或回复');
       return;
     }
@@ -252,26 +266,30 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   final _stopping = <String>{};
   /// 停止 asked for this run of 领航's own, until the view has moved on from it.
   String? _stoppingRun;
+  /// Runs for events the user asked to stop on their rows, until they are over.
+  final _stoppingGoing = <String>{};
   /// What the user is part way through on a card stays across redraws and the sheet closing: picks on its questions.
   final _picks = <String, Map<String, Set<String>>>{};
   /// Runs of settled lines unfolded, by their first line.
   final _groups = <String>{};
   /// Cards whose tick is on ([leadTick]): it stays across redraws and the sheet closing, and goes only with the answer it belongs to.
   final _ruleTicks = <String>{};
-  /// The line of 领航's the box takes back (改口), '' when none: until sent or let go the box holds what the user meant instead.
-  String _amendTo = '';
-  /// 记住？ rows part way through (rewritten, scoped, being sent), by id: they stay across redraws, and the thread and 等你 / 在跑's
-  /// sheet show the same one.
-  final _rememberDrafts = <String, _RememberDraft>{};
-  /// ⋯'s sheet: its tab (`grants` 授权 / `memory` 它记得的 / `playbooks` 打法 / `tools` 工具); in 它记得的, the search, the project picked (`*` all of them) and the
-  /// memories being edited, by id (they stay across redraws).
-  String _rulesTab = 'grants';
-  final _memorySearch = TextEditingController();
-  String _memoryProject = '*';
-  final _memoryEdits = <String, _MemoryDraft>{};
-  /// The 授权 grid: the cell whose controls are open (`project|type`, '' none), and the days typed for each cell (they stay across redraws).
-  String _grantOpen = '';
-  final _grantDays = <String, TextEditingController>{};
+  /// 记住？ rows being settled (sent, not answered yet), by id: neither the thread's copy nor 等你's sends one twice.
+  final _remembering = ValueNotifier<Set<String>>(const {});
+  /// ⋯'s sheet: its tab (`rules` 规矩 / `memory` 记忆 / `playbooks` 打法 / `tools` 工具).
+  String _rulesTab = 'rules';
+  /// 规矩、记忆、打法 as last fetched ([BackendClient.leadKnowledge]; null until then), the view's [LeadView.knowledge] they were
+  /// fetched at (another by now: they changed and are fetched again), and why they could not be read ('' when they were).
+  LeadKnowledge? _knowledge;
+  String? _knowledgeAt;
+  bool _knowledgeLoading = false;
+  String _knowledgeError = '';
+  /// What the user has in each text's box (`rules`, `memory`, `playbook:<slug>`, `playbook:` a new one): they stay across redraws
+  /// and the sheet closing, so an edit is never lost to a refresh. The playbooks unfolded, by slug.
+  final _edits = <String, _TextEdit>{};
+  final _playbooksOpen = <String>{};
+  /// Redraws the open 规矩 sheet (a box's words changed what its foot says, or the texts came).
+  final _knowledgeTick = ValueNotifier<int>(0);
 
   @override
   void initState() {
@@ -295,15 +313,10 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     lead.dispose();
     _flashTimer?.cancel();
     input.dispose();
-    _memorySearch.dispose();
-    for (final draft in _rememberDrafts.values) {
-      draft.dispose();
-    }
-    for (final draft in _memoryEdits.values) {
-      draft.dispose();
-    }
-    for (final days in _grantDays.values) {
-      days.dispose();
+    _remembering.dispose();
+    _knowledgeTick.dispose();
+    for (final edit in _edits.values) {
+      edit.controller.dispose();
     }
     inputFocus.dispose();
     attachments.dispose();
@@ -441,41 +454,6 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     });
   }
 
-  /// The reply of 领航's the box takes back, while 改口 still applies to it.
-  LeadItem? _amendTarget(LeadView? view) {
-    if (_amendTo.isEmpty) return null;
-    final item = view?.items.where((entry) => entry.id == _amendTo && entry.amend).firstOrNull;
-    if (item == null && view != null) {
-      // Gone on there, or taken back elsewhere: the box is 领航's again and says so; what was typed stays in it.
-      _amendTo = '';
-      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) showMessage(context, '这个对话已经往下走了，直接到对话里说'); });
-    }
-    return item;
-  }
-
-  /// 改口 on a line: an offer 领航 left alone is taken up at once; a reply of its own waits for the user's words in the box.
-  Future<void> _amend(LeadItem item) async {
-    if (item.action == 'skip') { await act(() => widget.client.leadAmend(item.id, '')); return; }
-    setState(() { _tab = '对话'; _amendTo = item.id; _replyTo = ''; });
-    inputFocus.requestFocus();
-  }
-
-  /// Sends what the box holds as what the user meant instead of 领航's reply.
-  Future<void> amendSend(LeadItem target) async {
-    final words = input.text.trim();
-    if (words.isEmpty || sending) return;
-    setState(() => sending = true);
-    final sent = await act(() => widget.client.leadAmend(target.id, words));
-    if (!mounted) return;
-    setState(() {
-      sending = false;
-      if (sent && _amendTo == target.id) _amendTo = '';
-    });
-    if (!sent) return;
-    input.clear();
-    if (scroller.hasClients) scroller.jumpTo(0);
-  }
-
   /// Sends what the box holds to the card it answers, as written; one answer per card, the next words are 领航's again.
   Future<void> reply(LeadItem target) async {
     final words = input.text.trim(), files = attachments.paths;
@@ -509,6 +487,14 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     if (!asked && mounted) setState(() => _stoppingRun = null);
   }
 
+  /// 停止 on the row of a run going on for an event: that run alone (its conversation is handed to the user).
+  Future<void> stopGoing(String run) async {
+    if (_stoppingGoing.contains(run)) return;
+    setState(() => _stoppingGoing.add(run));
+    final asked = await act(() => widget.client.leadStop(run));
+    if (!asked && mounted) setState(() => _stoppingGoing.remove(run));
+  }
+
   /// A project whose merge limits the user raised on a job's card: the two numbers, and 改回默认.
   Widget _limitRow(BuildContext context, LeadView view, ({String projectId, int files, int lines}) item) {
     final palette = context.palette;
@@ -526,234 +512,266 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     return name.isEmpty ? id : name;
   }
 
-  /// The scopes a judgment can be given: every project, then the projects there are (the project list), and the one it holds for now
-  /// even when the list does not have it (yet, or any more): the backend says so if it is gone.
-  List<String> _scopes(String current) => ['', for (final project in widget.feed.projects) if (project.id.isNotEmpty) project.id, if (current.isNotEmpty && widget.feed.project(current) == null) current];
-
-  _RememberDraft _rememberDraft(LeadItem item) => _rememberDrafts.putIfAbsent(item.id, () => _RememberDraft(item));
-
-  /// 记住 / 不用 on a 记住？ row; 记住 takes the words as rewritten (改一下) and the scope picked. What was typed stays when it is refused.
+  /// 记住 / 不用 on a 记住？ row. Until the view says it is settled it is not sent twice.
   Future<void> _settleRemember(LeadItem item, String action) async {
-    final draft = _rememberDraft(item);
-    if (draft.busy) return;
-    draft.change(() => draft.busy = true);
-    // A 存成打法？ row is kept as offered: its words and scope are the draft's.
-    final save = action == 'save' && item.kind != 'playbook';
-    final done = await act(() => widget.client.leadRemember(item.id, action,
-        text: save && draft.editing ? draft.text.text.trim() : null, why: save && draft.editing ? draft.why.text.trim() : null, project: save ? draft.project : null));
-    // Settled, it leaves with the next view; until then it is not sent twice.
-    if (!done) draft.change(() => draft.busy = false);
+    if (_remembering.value.contains(item.id)) return;
+    _remembering.value = {..._remembering.value, item.id};
+    await act(() => widget.client.leadRemember(item.id, action));
+    if (mounted) _remembering.value = {..._remembering.value}..remove(item.id);
   }
 
-  /// A 记住？ row: open, with its words, why, scope and 记住 / 改一下 / 不用; settled, one line (记住了：… / 没记：…).
+  /// A 记住？ row: open, the line as it would be written, where it goes and 记住 / 不用; settled, one line (记住了：… / 没记：…).
   Widget _rememberRow(LeadItem item, {required Key key}) {
-    if (item.kind == 'playbook') {
-      final name = item.playbook?.name ?? item.text;
-      if (!item.remembering) return _RememberedLine(key: key, item: item, text: name, playbook: true);
-      final draft = _rememberDraft(item);
-      final replaced = lead.view?.playbooks.where((entry) => entry.id == item.playbook?.replaces).firstOrNull;
-      return ListenableBuilder(key: key, listenable: draft, builder: (context, _) => _PlaybookRememberRow(
-            item: item, busy: draft.busy, scope: _projectName(item.playbook?.project ?? item.project),
-            next: item.playbook?.replaces.isNotEmpty == true ? (replaced == null ? 0 : replaced.version + 1) : null,
-            onSave: () => _settleRemember(item, 'save'), onSkip: () => _settleRemember(item, 'skip')));
-    }
-    if (!item.remembering) {
-      final memory = lead.view?.memories.where((entry) => entry.id == item.memory).firstOrNull;
-      return _RememberedLine(key: key, item: item, text: memory?.text ?? item.text, scope: item.done == 'saved' ? _projectName(memory?.project ?? item.project) : '');
-    }
-    final draft = _rememberDraft(item);
-    return ListenableBuilder(key: key, listenable: draft, builder: (context, _) => _RememberRow(
-          item: item, draft: draft, scopes: _scopes(item.project), name: _projectName,
+    if (!item.remembering) return _RememberedLine(key: key, item: item);
+    return ValueListenableBuilder(key: key, valueListenable: _remembering, builder: (context, busy, _) => _RememberRow(
+          item: item, busy: busy.contains(item.id), scope: _projectName(item.project),
           onSave: () => _settleRemember(item, 'save'), onSkip: () => _settleRemember(item, 'skip')));
   }
 
-  /// What a line went by, as chips ([compact]: the first and +N, where room is short); a judgment or fact opens it in 它记得的, a rule in 授权,
-  /// a grant in 授权 with its cell marked (the cell that goes by that grant now; none marked when no cell does any more).
-  Widget? _basis(LeadItem item, {bool compact = false}) => item.basis.isEmpty ? null : _BasisChips(key: ValueKey('basis:${item.id}'), list: item.basis, compact: compact,
-      onTap: (basis) {
-        if (lead.view case final view?) {
-          final cell = basis.grant ? [for (final row in view.grantCells) for (final cell in row.cells) if (cell.grant == basis.ref) _cellKey(row.project, cell.type)].firstOrNull ?? '' : '';
-          if (basis.playbook) {
-            _rules(view, tab: 'playbooks', playbook: basis.ref);
-          } else {
-            _rules(view, tab: basis.remembered ? 'memory' : 'grants', focus: basis.remembered ? basis.ref : '', cell: cell);
-          }
-        }
-      });
-
-  /// A cell of the 授权 grid by its row and kind.
-  static String _cellKey(String project, String type) => '$project|$type';
-
-  /// 授权 / 收回 / 跟所有项目 on a cell; the days typed go with 授权 (none: no end). Done, its controls close and the days are let go.
-  Future<void> _setGrant(String project, String type, String action, BuildContext sheet, StateSetter redraw) async {
-    final key = _cellKey(project, type);
-    int? days;
-    if (action == 'grant') {
-      final typed = _grantDays[key]?.text.trim() ?? '';
-      if (typed.isNotEmpty) {
-        days = int.tryParse(typed);
-        if (days == null || days < 1 || days > 365) {
-          showMessage(context, '天数要是 1 到 365 的整数，不限期就空着');
-          return;
-        }
-      }
+  /// Reads 规矩、记忆、打法 again: the sheet opened, the view says they changed, or 再读一次. A box nobody typed in takes the new words;
+  /// one being edited keeps what was typed (its foot then says the text is another).
+  Future<void> _loadKnowledge() async {
+    if (_knowledgeLoading) return;
+    _knowledgeLoading = true;
+    final at = lead.view?.knowledge;
+    try {
+      final got = await widget.client.leadKnowledge();
+      if (!mounted) return;
+      _knowledgeError = '';
+      _took(got);
+    } on BackendError catch (error) {
+      if (!mounted) return;
+      _knowledgeError = error.message;
+    } finally {
+      _knowledgeLoading = false;
     }
-    final done = await act(() => widget.client.leadSetGrant(action: action, project: project, type: type, days: days));
-    if (!done || !mounted) return;
-    if (_grantOpen == key) _grantOpen = '';
-    final typed = _grantDays.remove(key);
-    if (sheet.mounted) redraw(() {});
-    // Let go once the field that showed it is gone.
-    WidgetsBinding.instance.addPostFrameCallback((_) => typed?.dispose());
+    // (Also after a failure: asked again when the texts change or the user says so, not on every redraw.)
+    _knowledgeAt = at;
+    _knowledgeTick.value++;
   }
 
-  /// The 授权 grid, on top of 授权: a part per project (所有项目 first), a row per kind of thing, each saying whether it does it itself
-  /// or asks, and its numbers; a tap opens 授权 (with days) / 收回 / 跟所有项目 under the row. [cell]: the one a basis chip opened (marked).
-  List<Widget> _grantGrid(BuildContext sheet, LeadView view, StateSetter redraw, {required String cell, required GlobalKey focused}) {
-    if (view.grantCells.isEmpty) return const [];
+  /// The texts as they are now ([_knowledge]): every box without an edit in it shows them.
+  void _took(LeadKnowledge got) {
+    _knowledge = got;
+    ({String text, String version})? kept(String id) => switch (id) {
+          'rules' => (text: got.rules.text, version: got.rules.version),
+          'memory' => (text: got.memory.text, version: got.memory.version),
+          _ => switch (got.playbooks.where((item) => 'playbook:${item.slug}' == id).firstOrNull) { final found? => (text: found.text, version: found.version), null => null },
+        };
+    for (final entry in _edits.entries.toList()) {
+      if (entry.key == _newPlaybook || entry.value.changed) continue;
+      final now = kept(entry.key);
+      if (now == null) {
+        // A playbook deleted elsewhere: its box goes once nothing shows it any more.
+        final gone = _edits.remove(entry.key);
+        WidgetsBinding.instance.addPostFrameCallback((_) => gone?.controller.dispose());
+      } else if (now.version != entry.value.base) {
+        entry.value.reset(now.text, now.version);
+      }
+    }
+  }
+
+  _TextEdit _edit(String id, String text, String version) => _edits.putIfAbsent(id, () => _TextEdit(text, version)..controller.addListener(() => _knowledgeTick.value++));
+
+  /// Saves what a box holds, against the version its words began from. Refused (it changed meanwhile, it is too long): said, the
+  /// words stay, and the texts are read again so the box's notice says where things stand.
+  Future<void> _saveText(String id, Future<LeadKnowledge> Function(String text, String base) save) async {
+    final edit = _edits[id];
+    if (edit == null || edit.saving) return;
+    final sent = edit.controller.text, before = {for (final item in _knowledge?.playbooks ?? const <LeadPlaybook>[]) item.slug};
+    edit.saving = true;
+    _knowledgeTick.value++;
+    try {
+      final got = await save(sent, edit.base);
+      if (!mounted) return;
+      edit.saving = false;
+      if (id == _newPlaybook) {
+        // A new playbook is one of the list now, unfolded where it landed.
+        _edits.remove(id);
+        WidgetsBinding.instance.addPostFrameCallback((_) => edit.controller.dispose());
+        _playbooksOpen.addAll(got.playbooks.map((item) => item.slug).where((slug) => !before.contains(slug)));
+      } else {
+        final now = switch (id) { 'rules' => got.rules, 'memory' => got.memory, _ => null };
+        final playbook = got.playbooks.where((item) => 'playbook:${item.slug}' == id).firstOrNull;
+        final text = now?.text ?? playbook?.text ?? sent, version = now?.version ?? playbook?.version ?? '';
+        // (More typed while it was being saved stays an edit, of what was just saved.)
+        if (edit.controller.text == sent) { edit.reset(text, version); } else { edit..kept = text..base = version; }
+      }
+      _took(got);
+      lead.poke();
+      if (mounted) showMessage(context, '已保存');
+    } on BackendError catch (error) {
+      edit.saving = false;
+      if (mounted) showMessage(context, error.message);
+      await _loadKnowledge();
+    }
+    if (mounted) _knowledgeTick.value++;
+  }
+
+  /// One text to edit: a notice when it changed elsewhere under the edit, the box, and under it how long it is, 放弃改动 and 保存.
+  /// [force]: 保存 is there with nothing typed (规矩 changed outside the App: saving takes them as they read).
+  List<Widget> _textEditor(BuildContext sheet, {required String id, required String text, required String version, required int limit,
+      required Future<LeadKnowledge> Function(String text, String base) save, int lines = 8, String hint = '', bool force = false, Widget? more, VoidCallback? onDrop}) {
     final palette = sheet.palette;
+    final edit = _edit(id, text, version);
+    final fresh = id == _newPlaybook;
+    final length = edit.controller.text.length;
+    // (`behind`: the text is another than the one this edit began from: saving is held back until the user has seen it.)
+    final behind = !fresh && edit.changed && edit.base != version;
     return [
-      Text('直接办：它自己办，办完留一行，你可以改口。先问你：先出卡片等你定。', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)),
-      for (final row in view.grantCells) ...[
-        Padding(padding: const EdgeInsets.only(top: 10, bottom: 2), child: Text(_projectName(row.project), style: TextStyle(color: palette.text2, fontWeight: FontWeight.w600, fontSize: 13.5))),
-        for (final item in row.cells)
-          _GrantRow(
-            key: _cellKey(row.project, item.type) == cell ? focused : ValueKey('grant:${_cellKey(row.project, item.type)}'),
-            cellKey: _cellKey(row.project, item.type), project: row.project, cell: item, label: view.grantTypes[item.type] ?? item.type,
-            focus: _cellKey(row.project, item.type) == cell, open: _grantOpen == _cellKey(row.project, item.type),
-            days: _grantOpen == _cellKey(row.project, item.type) ? _grantDays.putIfAbsent(_cellKey(row.project, item.type), TextEditingController.new) : null,
-            onTap: () => redraw(() => _grantOpen = _grantOpen == _cellKey(row.project, item.type) ? '' : _cellKey(row.project, item.type)),
-            onGrant: () => _setGrant(row.project, item.type, 'grant', sheet, redraw),
-            onRevoke: () => _setGrant(row.project, item.type, 'revoke', sheet, redraw),
-            onReset: () => _setGrant(row.project, item.type, 'reset', sheet, redraw)),
-      ],
-      const SizedBox(height: 14),
+      if (behind)
+        Container(
+          key: ValueKey('knowBehind:$id'), margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+          decoration: BoxDecoration(color: sheet.soft.emberSoft, borderRadius: BorderRadius.circular(SoftLook.rowRadius)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('这份文字刚在别处改过（另一台设备，或领航自己加了一条）。你没存的改动还在下面，但存不进去：先把要留的复制出来。', style: TextStyle(color: palette.text, fontSize: 12.5, height: 1.5)),
+            TextButton(key: ValueKey('knowLatest:$id'), onPressed: () => edit.reset(text, version), style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: EdgeInsets.zero), child: const Text('看最新的')),
+          ])),
+      // (A long text scrolls inside its box: the count and 保存 stay within reach under it.)
+      TextField(
+        key: ValueKey('knowText:$id'), controller: edit.controller, minLines: lines, maxLines: 14, keyboardType: TextInputType.multiline, autocorrect: false,
+        style: TextStyle(color: palette.text, fontSize: 14, height: 1.6),
+        decoration: InputDecoration(isDense: true, hintText: hint, hintMaxLines: 3, contentPadding: const EdgeInsets.all(14))),
+      Padding(padding: const EdgeInsets.only(top: 4, bottom: 12), child: Row(children: [
+        Text('$length / $limit 字', key: ValueKey('knowCount:$id'), style: TextStyle(color: length > limit ? palette.red : palette.text3, fontSize: 11.5)),
+        const Spacer(),
+        ?more,
+        if (fresh || edit.changed)
+          TextButton(key: ValueKey('knowDrop:$id'), onPressed: edit.saving ? null : onDrop ?? () => edit.reset(text, version),
+              style: TextButton.styleFrom(visualDensity: VisualDensity.compact), child: Text(fresh ? '取消' : '放弃改动')),
+        const SizedBox(width: 6),
+        FilledButton(key: ValueKey('knowSave:$id'), onPressed: (edit.changed || force) && !behind && length <= limit && !edit.saving ? () => _saveText(id, save) : null,
+            style: FilledButton.styleFrom(visualDensity: VisualDensity.compact), child: const Text('保存')),
+      ])),
     ];
   }
 
-  /// ⋯: which model 领航 judges with, then its rules in two tabs: 授权 (what it may do) and 它记得的 (what it remembers, never a permission).
-  /// [focus]: a memory to show (a basis chip tapped): the search and the project picked are cleared so it is in the list.
-  /// [cell]: a cell of the 授权 grid to show (a grant basis chip tapped), marked and scrolled to.
-  /// [playbook]: a playbook to show in 打法 (a playbook basis chip tapped), marked and scrolled to.
-  void _rules(LeadView shown, {String? tab, String focus = '', String cell = '', String playbook = ''}) {
+  /// 记住？ rows still open for one of the texts, on top of its tab.
+  List<Widget> _offered(LeadView view, String target) => [
+        for (final item in view.remembering)
+          if (item.target == target) Padding(padding: const EdgeInsets.only(bottom: 8), child: _rememberRow(item, key: ValueKey('sheetRemember:${item.id}'))),
+      ];
+
+  /// Where a text would be while the texts are not here: being read, or why not, with 再读一次.
+  Widget _knowledgeWait(BuildContext sheet) => Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: _knowledgeError.isEmpty
+      ? Text('正在读…', key: const ValueKey('knowWait'), style: TextStyle(color: sheet.palette.text3, fontSize: 12.5))
+      : Row(children: [
+          Expanded(child: Text('没读到：$_knowledgeError', key: const ValueKey('knowError'), style: TextStyle(color: sheet.palette.text3, fontSize: 12.5, height: 1.5))),
+          TextButton(key: const ValueKey('knowRetry'), onPressed: () { _knowledgeError = ''; _knowledgeTick.value++; _loadKnowledge(); }, child: const Text('再读一次')),
+        ]));
+
+  /// ⋯: which model 领航 judges with, then what it goes by in four tabs: 规矩, 记忆 and 打法 (three texts the user edits, lead-files.ts)
+  /// and 工具. Under 规矩: the rules that are code and the raised merge limits.
+  void _rules(LeadView shown, {String? tab}) {
     if (tab != null) _rulesTab = tab;
-    if (focus.isNotEmpty) {
-      _memorySearch.clear();
-      _memoryProject = '*';
-    }
-    final focused = GlobalKey();
-    var placed = focus.isEmpty && cell.isEmpty && playbook.isEmpty;
-    showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (sheet) => ListenableBuilder(listenable: Listenable.merge([lead, _memorySearch]), builder: (sheet, _) => StatefulBuilder(builder: (sheet, redraw) {
-          // (It follows the thread: a limit put back or a memory deleted leaves the list at once.)
-          final palette = sheet.palette, view = lead.view ?? shown;
-          if (!placed) {
-            placed = true;
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (focused.currentContext case final row? when row.mounted) Scrollable.ensureVisible(row, alignment: 0.3);
-            });
+    showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (sheet) => ListenableBuilder(listenable: Listenable.merge([lead, _knowledgeTick]), builder: (sheet, _) => StatefulBuilder(builder: (sheet, redraw) {
+          // (It follows the thread: a limit put back or a 记住？ settled leaves the list at once.)
+          final palette = sheet.palette, view = lead.view ?? shown, known = _knowledge;
+          // The texts changed (the view says so), or were never read: read them, after this frame.
+          if (!_knowledgeLoading && (view.knowledge != _knowledgeAt || (known == null && _knowledgeError.isEmpty))) {
+            WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _loadKnowledge(); });
           }
-          // One height whichever tab is open (授权 long, 它记得的 maybe empty), as on the desktop.
+          Widget lede(String words) => Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(words, style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)));
+          int offered(String target) => view.remembering.where((item) => item.target == target).length;
+          // One height whichever tab is open, as on the desktop.
           return SafeArea(child: SizedBox(
             key: const ValueKey('rulesSheet'), height: MediaQuery.of(sheet).size.height * 0.7,
             child: ListView(padding: EdgeInsets.fromLTRB(20, 0, 20, 16 + MediaQuery.viewInsetsOf(sheet).bottom), children: [
               ..._models(sheet, view),
-              Text('领航的规矩', style: Theme.of(sheet).textTheme.titleMedium),
+              Text('领航的规矩', style: _sheetTitle(sheet)),
               const SizedBox(height: 6),
-              // One row of tabs with how many each holds, as on the desktop (授权 counts its rules).
+              // One row of tabs, as on the desktop: 规矩 and 记忆 count the 记住？ rows waiting there, 打法 and 工具 what they hold.
               _RulesTabs(selected: _rulesTab, onSelected: (key) => redraw(() => _rulesTab = key), tabs: [
-                ('grants', '授权', view.rules.length), ('memory', '它记得的', view.memories.length), ('playbooks', '打法', view.playbooks.length), ('tools', '工具', view.tools.length),
+                ('rules', '规矩', offered('rules')), ('memory', '记忆', offered('memory')), ('playbooks', '打法', known?.playbooks.length ?? 0), ('tools', '工具', view.tools.length),
               ]),
               const SizedBox(height: 10),
-              if (_rulesTab == 'grants') ...[
-                ..._grantGrid(sheet, view, redraw, cell: cell, focused: focused),
-                Text('授权规则用「记成规矩：规则原文」添加。', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)),
-                const SizedBox(height: 8),
-                for (final rule in view.rules)
-                  Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Text.rich(TextSpan(children: [
-                    TextSpan(text: '· ${rule.text}', style: TextStyle(color: palette.text, height: 1.5)),
-                    if (rule.fixed) TextSpan(text: '  固定，改不了', style: TextStyle(color: palette.text3, fontSize: 12)),
-                  ]))),
-                for (final item in view.limits) _limitRow(sheet, view, item),
-              ] else if (_rulesTab == 'playbooks')
-                ..._playbooks(sheet, view, focus: playbook, focused: focused)
-              else if (_rulesTab == 'tools')
+              if (_rulesTab == 'tools')
                 ..._toolServers(sheet, view)
-              else
-                ..._memories(sheet, view, redraw, focus: focus, focused: focused),
+              else if (_rulesTab == 'memory') ...[
+                lede('它记得的事：你的习惯，和各个项目里的情况。它想加一条时先问你；你随时能改、能删。只帮它判断，不给它权限。'),
+                ..._offered(view, 'memory'),
+                if (known == null) _knowledgeWait(sheet) else
+                  ..._textEditor(sheet, id: 'memory', text: known.memory.text, version: known.memory.version, limit: known.memory.limit, lines: 10,
+                      hint: '还没有记下什么。可以直接写，也可以跟它说「记住：…」。', save: (text, base) => widget.client.leadSaveText('memory', text: text, base: base)),
+              ] else if (_rulesTab == 'playbooks') ...[
+                lede('一类事照什么步骤做，第一行写「# 名字」。只是做法，不给权限。让它开活时说「按「名字」做」，它会带上那一份。'),
+                ..._offered(view, 'playbook'),
+                if (known == null) _knowledgeWait(sheet) else ..._playbooks(sheet, known),
+              ] else ...[
+                lede('你对它的要求，用自己的话写，一行一条，它照着办。合并、推送、发布、删除这类回不了头的事，它照样先问你。'),
+                ..._offered(view, 'rules'),
+                if (known == null) _knowledgeWait(sheet) else ...[
+                  if (known.rules.outside)
+                    Container(
+                      key: const ValueKey('rulesOutside'), margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                      decoration: BoxDecoration(color: sheet.soft.emberSoft, borderRadius: BorderRadius.circular(SoftLook.rowRadius)),
+                      child: Text('这份规矩在 App 外面被改过，领航暂时不照它办。看一遍，没问题就点保存。', style: TextStyle(color: palette.text, fontSize: 12.5, height: 1.5))),
+                  ..._textEditor(sheet, id: 'rules', text: known.rules.text, version: known.rules.version, limit: known.rules.limit, lines: 6, force: known.rules.outside,
+                      save: (text, base) => widget.client.leadSaveText('rules', text: text, base: base)),
+                  if (known.builtIn.isNotEmpty) lede('固定的，改不了：'),
+                  for (final line in known.builtIn)
+                    Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('· $line', style: TextStyle(color: palette.text2, fontSize: 13, height: 1.5))),
+                  const SizedBox(height: 8),
+                ],
+                for (final item in view.limits) _limitRow(sheet, view, item),
+              ],
             ]),
           ));
         })));
   }
 
-  /// 它记得的: a search and a project filter over what 领航 remembers, each with its kind, project, words, why, how often it was used, a
-  /// fact's check date (可能过时 when old), and 改 / 删. Empty, one sentence.
-  List<Widget> _memories(BuildContext sheet, LeadView view, StateSetter redraw, {required String focus, required GlobalKey focused}) {
+  /// 打法: each playbook by name, folded; open, its text to edit, with 删除 (after a confirm). 新建打法 starts one. None, one sentence.
+  List<Widget> _playbooks(BuildContext sheet, LeadKnowledge known) {
     final palette = sheet.palette;
-    Widget faint(String text) => Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text(text, style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)));
-    if (view.memories.isEmpty) return [faint('还没有记得的。它只记你点了「记住」的做法和它自己查到的事实，只用来给建议，从不当作授权。')];
-    final projects = {for (final memory in view.memories) if (memory.project.isNotEmpty) memory.project}.toList()..sort();
-    if (_memoryProject != '*' && _memoryProject.isNotEmpty && !projects.contains(_memoryProject)) _memoryProject = '*';
-    // The 拼音 still being composed is left out: the list follows the picked 汉字, not the letters on the way to them.
-    final typed = _memorySearch.value;
-    final words = (typed.composing.isValid && !typed.composing.isCollapsed ? typed.text.replaceRange(typed.composing.start, typed.composing.end, '') : typed.text).trim().toLowerCase();
-    final list = [
-      for (final memory in view.memories)
-        if ((_memoryProject == '*' || memory.project == _memoryProject) &&
-            (words.isEmpty || '${memory.text}\n${memory.why}\n${_projectName(memory.project)}'.toLowerCase().contains(words))) memory,
-    ];
+    final fresh = _edits[_newPlaybook];
     return [
-      faint('只用来给建议，不给权限。'),
-      // The search, and beside it one 范围 button: 全部 (every memory), 所有项目 (the ones that hold everywhere), then each project.
-      Row(children: [
-        // As tall as the 范围 button beside it.
-        Expanded(child: SizedBox(height: 36, child: TextField(key: const ValueKey('memorySearch'), controller: _memorySearch, style: const TextStyle(fontSize: 14), decoration: InputDecoration(
-            isDense: true, hintText: '搜记得的', contentPadding: const EdgeInsets.symmetric(vertical: 8),
-            prefixIcon: Icon(Icons.search, size: 18, color: palette.text3), prefixIconConstraints: const BoxConstraints(minWidth: 34, minHeight: 36),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: palette.line)),
-            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: palette.line)))))),
-        const SizedBox(width: 8),
-        _ScopePicker(id: 'memoryProject', scopes: ['*', '', ...projects], current: _memoryProject, maxWidth: 140, height: 36,
-            name: (key) => key == '*' ? '全部' : _projectName(key), onChanged: (key) => redraw(() => _memoryProject = key)),
-      ]),
-      const SizedBox(height: 4),
-      if (list.isEmpty) faint('没有对得上的。'),
-      for (final memory in list)
-        _MemoryRow(key: memory.id == focus ? focused : ValueKey('memory:${memory.id}'), memory: memory, focus: memory.id == focus, name: _projectName,
-            draft: _memoryEdits[memory.id], scopes: _scopes(memory.project),
-            onEdit: () => redraw(() => _memoryEdits[memory.id] ??= _MemoryDraft(memory)),
-            onCancel: () => redraw(() => _memoryEdits.remove(memory.id)),
-            onScope: (project) => redraw(() => _memoryEdits[memory.id]?.project = project),
-            onSave: () async {
-              final draft = _memoryEdits[memory.id];
-              if (draft == null) return;
-              final done = await act(() => widget.client.leadChangeMemory(memory.id, 'edit', text: draft.text.text.trim(), why: draft.why.text.trim(), project: draft.project));
-              if (done && sheet.mounted) redraw(() => _memoryEdits.remove(memory.id));
-            },
-            onDelete: () => act(() => widget.client.leadChangeMemory(memory.id, 'delete'))),
-    ];
-  }
-
-  /// 打法: each playbook the user kept, with its steps, how much it is used, its 上限, its versions (回到这版) and 删除. Empty, one sentence.
-  List<Widget> _playbooks(BuildContext sheet, LeadView view, {required String focus, required GlobalKey focused}) {
-    final palette = sheet.palette;
-    if (view.playbooks.isEmpty) {
-      return [Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text('还没有打法。跟领航说「把…存成打法」，以后它就照着那几步派活。',
-          style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)))];
-    }
-    return [
-      for (final item in view.playbooks)
-        _PlaybookRow(key: item.id == focus ? focused : ValueKey('playbook:${item.id}'), playbook: item, focus: item.id == focus, scope: _projectName(item.project),
-            onLimit: (maxOpen) => act(() => widget.client.leadPlaybook(action: 'limit', id: item.id, maxOpen: maxOpen)),
-            onRollback: (version) => act(() => widget.client.leadPlaybook(action: 'rollback', id: item.id, version: version)),
-            onDelete: () async {
-              final sure = await showDialog<bool>(context: sheet, builder: (dialog) => AlertDialog(
-                    content: Text('删除打法「${item.name}」？已经照它在做的对话会继续，只是不再往下派它的步骤。'),
-                    actions: [
-                      TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('取消')),
-                      TextButton(key: const ValueKey('playbookDeleteSure'), onPressed: () => Navigator.pop(dialog, true), child: Text('删除', style: TextStyle(color: palette.red))),
-                    ]));
-              if (sure == true) await act(() => widget.client.leadPlaybook(action: 'delete', id: item.id));
-            }),
+      if (known.playbooks.isEmpty && fresh == null)
+        Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text('还没有打法：点「新建打法」自己写，或者跟领航说「把刚才这几步存成打法」。', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5))),
+      for (final item in known.playbooks) ...[
+        Material(color: sheet.soft.block, borderRadius: BorderRadius.circular(SoftLook.rowRadius), child: InkWell(
+          key: ValueKey('playbook:${item.slug}'), borderRadius: BorderRadius.circular(SoftLook.rowRadius),
+          onTap: () { if (!_playbooksOpen.remove(item.slug)) _playbooksOpen.add(item.slug); _knowledgeTick.value++; },
+          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13), child: Row(children: [
+            Icon(_playbooksOpen.contains(item.slug) ? Icons.keyboard_arrow_down_rounded : Icons.chevron_right_rounded, size: 18, color: palette.text3),
+            const SizedBox(width: 4),
+            Expanded(child: Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontSize: 14, fontWeight: FontWeight.w600))),
+            if (_edits['playbook:${item.slug}']?.changed == true) Text('改了，还没存', style: TextStyle(color: palette.amber, fontSize: 11.5)),
+          ])))),
+        const SizedBox(height: 6),
+        if (_playbooksOpen.contains(item.slug))
+          ..._textEditor(sheet, id: 'playbook:${item.slug}', text: item.text, version: item.version, limit: known.playbookLimit, lines: 6,
+              save: (text, base) => widget.client.leadSavePlaybook(slug: item.slug, text: text, base: base),
+              more: TextButton(key: ValueKey('playbookDelete:${item.slug}'), style: TextButton.styleFrom(visualDensity: VisualDensity.compact), onPressed: () async {
+                final sure = await showDialog<bool>(context: sheet, builder: (dialog) => AlertDialog(
+                      content: Text('删除打法「${item.title}」？删掉后领航不再能照它派活；已经派出去的不受影响。'),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('取消')),
+                        TextButton(key: const ValueKey('playbookDeleteSure'), onPressed: () => Navigator.pop(dialog, true), child: Text('删除', style: TextStyle(color: palette.red))),
+                      ]));
+                if (sure != true || !mounted) return;
+                try {
+                  final got = await widget.client.leadSavePlaybook(slug: item.slug, text: '', base: item.version, remove: true);
+                  if (!mounted) return;
+                  _playbooksOpen.remove(item.slug);
+                  final gone = _edits.remove('playbook:${item.slug}');
+                  WidgetsBinding.instance.addPostFrameCallback((_) => gone?.controller.dispose());
+                  _took(got);
+                  lead.poke();
+                } on BackendError catch (error) {
+                  if (mounted) showMessage(context, error.message);
+                  await _loadKnowledge();
+                }
+                if (mounted) _knowledgeTick.value++;
+              }, child: Text('删除', style: TextStyle(color: palette.red)))),
+      ],
+      if (fresh != null) ...[
+        Padding(padding: const EdgeInsets.only(top: 4, bottom: 6), child: Text('新打法', style: TextStyle(color: palette.text, fontSize: 14, fontWeight: FontWeight.w600))),
+        ..._textEditor(sheet, id: _newPlaybook, text: '', version: '', limit: known.playbookLimit, lines: 6,
+            save: (text, base) => widget.client.leadSavePlaybook(slug: '', text: text, base: ''),
+            onDrop: () { final gone = _edits.remove(_newPlaybook); WidgetsBinding.instance.addPostFrameCallback((_) => gone?.controller.dispose()); _knowledgeTick.value++; }),
+      ] else
+        Align(alignment: Alignment.centerLeft, child: OutlinedButton(key: const ValueKey('playbookNew'), style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+            onPressed: () { _edit(_newPlaybook, '', '').controller.text = '# 新打法\n\n什么时候用：\n\n1. '; }, child: const Text('＋ 新建打法'))),
       const SizedBox(height: 8),
     ];
   }
@@ -791,7 +809,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     final palette = sheet.palette;
     final current = view.chosen.isEmpty ? view.names.first : view.chosen;
     return [
-      Text('判断用的模型', style: Theme.of(sheet).textTheme.titleMedium),
+      Text('判断用的模型', style: _sheetTitle(sheet)),
       const SizedBox(height: 4),
       Text('模型在电脑上的 设置 → 通用 → 模型 里添加和修改。', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)),
       const SizedBox(height: 4),
@@ -799,7 +817,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         InkWell(
           key: ValueKey('model:$name'), borderRadius: BorderRadius.circular(8),
           onTap: name == current || !view.names.contains(name) ? null : () => act(() => widget.client.leadModel(name)),
-          child: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Row(children: [
+          child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 44), child: Row(children: [
             Icon(name == current ? Icons.radio_button_checked : Icons.radio_button_unchecked, size: 20, color: name == current ? palette.accent : palette.text3),
             const SizedBox(width: 10),
             Expanded(child: Text(view.names.contains(name) ? name : '$name（已删除）', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontSize: 14.5))),
@@ -808,26 +826,80 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       // 思考量: the levels the backend lists, as the desktop's model menu has them; a backend too old to have it lists none.
       if (view.thinkingLevels.isNotEmpty) ...[
         const SizedBox(height: 10),
-        Text('思考量', style: Theme.of(sheet).textTheme.titleMedium),
+        Text('思考量', style: _sheetTitle(sheet)),
         const SizedBox(height: 4),
         Text('越高想得越细，也越慢、越费。', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.5)),
         const SizedBox(height: 8),
-        Row(children: [
-          for (final (index, (id: level, :label)) in view.thinkingLevels.indexed) ...[
-            if (index > 0) const SizedBox(width: 6),
-            Expanded(child: InkWell(
-              key: ValueKey('thinking:$level'), borderRadius: BorderRadius.circular(10),
+        SoftTrack(children: [
+          for (final (id: level, :label) in view.thinkingLevels)
+            Expanded(child: SoftTab(
+              inkKey: ValueKey('thinking:$level'), selected: level == view.thinking,
               onTap: level == view.thinking ? null : () => act(() => widget.client.leadThinking(level)),
-              child: Container(
-                alignment: Alignment.center, padding: const EdgeInsets.symmetric(vertical: 9),
-                decoration: BoxDecoration(color: level == view.thinking ? palette.accent.withValues(alpha: 0.12) : palette.fill, borderRadius: BorderRadius.circular(10)),
-                child: Text(label, style: TextStyle(color: level == view.thinking ? palette.accent : palette.text2, fontSize: 14, fontWeight: level == view.thinking ? FontWeight.w600 : FontWeight.w400)),
-              ),
+              child: Text(label, style: TextStyle(color: level == view.thinking ? palette.text : palette.text2, fontSize: 14, fontWeight: level == view.thinking ? FontWeight.w600 : FontWeight.w400)),
             )),
-          ],
         ]),
       ],
+      ..._settings(sheet, view),
       const SizedBox(height: 12),
+    ];
+  }
+
+  /// A cap as it is written: `5`, `2.5`.
+  static String _amount(double cap) => cap == cap.roundToDouble() ? cap.toStringAsFixed(0) : '$cap';
+
+  /// Sets the daily cap: a number of USD, empty or 0 for none. The backend checks it and says what is wrong with it.
+  /// [today]: what today came to and what to know about the cap just now, in the backend's words.
+  Future<void> _spendCap(BuildContext sheet, double cap, String today) async {
+    var value = cap > 0 ? _amount(cap) : '';
+    final typed = await showDialog<String>(context: sheet, builder: (dialog) => AlertDialog(
+          title: const Text('每天的花费上限'),
+          content: TextFormField(
+            key: const ValueKey('spendCapInput'), initialValue: value, autofocus: true, keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(prefixText: '\$ ', hintText: '不限', helperText: '$today。到了上限，领航只回你对它说的话，别的先放着，第二天接着办。留空或 0 是不设上限。', helperMaxLines: 6),
+            onChanged: (text) => value = text,
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('取消')),
+            FilledButton(key: const ValueKey('spendCapSave'), onPressed: () => Navigator.pop(dialog, value.trim()), child: const Text('保存')),
+          ]));
+    if (typed == null) return;
+    await act(() => widget.client.leadSpendCap(typed.isEmpty ? 0 : num.tryParse(typed) ?? typed));
+  }
+
+  /// Under the model and 思考量, what else is set for 领航, one line each as on the desktop's model menu: what today cost and the
+  /// daily cap (the backend's words; what to know about the cap just now stands in the day's place), 巡查, 简报时间. A backend
+  /// too old to have one of them says nothing of it, and it is not shown.
+  List<Widget> _settings(BuildContext sheet, LeadView view) {
+    final palette = sheet.palette;
+    final spend = view.spend, patrol = view.patrol, briefAt = view.briefAt;
+    Widget line(Widget title, List<Widget> trailing, {Key? key, VoidCallback? onTap}) => InkWell(
+          key: key, borderRadius: BorderRadius.circular(8), onTap: onTap,
+          child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 44), child: Row(children: [Expanded(child: title), const SizedBox(width: 10), ...trailing])),
+        );
+    Text words(String text, {Key? key}) => Text(text, key: key, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontSize: 14.5));
+    Future<void> pick(String now) async {
+      final parts = now.split(':');
+      final picked = await showTimePicker(context: sheet, initialTime: TimeOfDay(hour: int.tryParse(parts.first) ?? 9, minute: parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0),
+          helpText: '每天几点发简报', confirmText: '确定', cancelText: '取消', hourLabelText: '时', minuteLabelText: '分', errorInvalidText: '写一个有效的时间', builder: (context, child) => MediaQuery(data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true), child: child!));
+      if (picked == null) return;
+      await act(() => widget.client.leadBriefAt('${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}'));
+    }
+    return [
+      if (spend != null || (patrol != null && briefAt != null)) const SizedBox(height: 10),
+      if (spend != null)
+        line(words(spend.note.isNotEmpty ? spend.note : spend.said, key: const ValueKey('spendSaid')), [
+          Text(spend.cap > 0 ? '每天上限 \$${_amount(spend.cap)}' : '不设上限', style: TextStyle(color: palette.text2, fontSize: 14.5)),
+          Icon(Icons.chevron_right, size: 18, color: palette.text3),
+        ], key: const ValueKey('spendCap'), onTap: () => _spendCap(sheet, spend.cap, [spend.said, if (spend.note.isNotEmpty) spend.note].join('；'))),
+      if (patrol != null && briefAt != null) ...[
+        line(words('巡查'), [Switch(key: const ValueKey('patrol'), value: patrol, onChanged: (on) => act(() => widget.client.leadPatrol(on)))]),
+        line(words('简报时间'), [
+          if (briefAt.isNotEmpty) TextButton(key: const ValueKey('briefAt'), onPressed: () => pick(briefAt), child: Text(briefAt))
+          else Text('不发', style: TextStyle(color: palette.text2, fontSize: 14.5)),
+          // (Switched on again it is 09:00, the time it has until one is picked.)
+          Switch(key: const ValueKey('brief'), value: briefAt.isNotEmpty, onChanged: (on) => act(() => widget.client.leadBriefAt(on ? '09:00' : ''))),
+        ]),
+      ],
     ];
   }
 
@@ -838,9 +910,9 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       final view = lead.view;
       final board=view?.board;
       return Scaffold(
-        drawer: board==null ? null : WorkspaceDrawer(feed:widget.feed,board:board,select:_select,
+        drawer: board==null ? null : Theme(data: widget.app, child: WorkspaceDrawer(feed:widget.feed,board:board,select:_select,
           active:_tab=='任务'?Destination.tasks:_tab=='频道'?Destination.channels:Destination.lead,
-          openChannel:(id)=>_navigate('对话',channel:id)),
+          openChannel:(id)=>_navigate('对话',channel:id))),
         appBar: AppBar(
           leading:board==null?null:const SidebarButton(),
           titleSpacing:0,
@@ -937,15 +1009,12 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     _askKeys.removeWhere((id, _) => !asks.contains(id));
     final starts = {for (final item in view.items) if (item.type == 'did' && item.action == 'start') item.id};
     _startKeys.removeWhere((id, _) => !starts.contains(id));
-    // A 记住？ settled (here or elsewhere) and a memory deleted take what was part way through on them along (the controllers are left to a sheet that may still show them).
-    final remembering = {for (final item in [...view.items, ...view.remembering]) if (item.remembering) item.id};
-    _rememberDrafts.removeWhere((id, _) => !remembering.contains(id));
-    final kept = {for (final memory in view.memories) memory.id};
-    _memoryEdits.removeWhere((id, _) => !kept.contains(id));
     final turn = view.chatTurn;
     final requestId = turn?.id ?? (view.run?.startsWith('u:') == true ? view.run!.substring(2) : '');
     final stopping = turn?.phase == 'stopping' || (_stoppingRun != null && _stoppingRun == view.run);
-    final active = liveHere && view.working != null && !shown.any((i) => i.id == requestId && i.queued);
+    // The run on the user's words, as it writes. What goes on for events only is listed under the thread ([LeadView.going]).
+    final active = liveHere && view.working != null && (view.run != null || view.going.isEmpty) && !shown.any((i) => i.id == requestId && i.queued);
+    _stoppingGoing.removeWhere((run) => !view.going.any((entry) => entry.run == run));
     final reconnecting = lead.error != null && !lead.unauthorized;
     final thinking = active && !reconnecting && !stopping && view.draft.isEmpty && (turn?.phase == 'thinking' ||
         (turn == null && view.step.isEmpty && (requestId.isNotEmpty || view.working == '你的话')));
@@ -967,14 +1036,16 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       // Its answer as it is being written ends the thread, with the conversations this run opened already under it (as they will be once it is kept).
       ..._thread(shown, draft: liveHere ? view.draft : '', liveRun: view.liveRun, requestId: requestId,
         status: status == null ? null : _Working(key: const ValueKey('working'), text: status, thinking: thinking)),
+      for (final entry in view.going)
+        if (_channel.isEmpty || entry.channel == _channel) _goingRow(entry),
     ].reversed.toList();
     final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
     // The ledger gives its room to the thread and the box whenever the box is in use: the keyboard up, a card being
     // answered in it, or something typed or attached (on a small phone the box alone can take most of the page).
-    final calm = !typing && _replyTo.isEmpty && _amendTo.isEmpty && input.text.trim().isEmpty && attachments.isEmpty;
+    final calm = !typing && _replyTo.isEmpty && input.text.trim().isEmpty && attachments.isEmpty;
     return LayoutBuilder(builder: (_, box) => Column(children: [
       if (lead.error != null && !(active && reconnecting))
-        Container(width: double.infinity, color: palette.amber.withValues(alpha: 0.12), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        Container(width: double.infinity, color: context.soft.emberSoft, padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             child: Text(reconnecting ? '正在重连' : lead.error!, style: TextStyle(color: palette.amber, fontSize: 13))),
       if (view.board==null && view.enabled && calm) _ledgerLine(palette, view),
       Expanded(child: Align(alignment: Alignment.topCenter, child: ListView(
@@ -1038,39 +1109,60 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   void _toggle(String key) => setState(() => _groups.contains(key) ? _groups.remove(key) : _groups.add(key));
   /// What 领航 settled or saw, as one row; opened (kept in [_groups] as `one:<id>`), what the user attached there, 查了什么 and the way to the conversation.
   Widget _quietLine(LeadItem item, Key key) => _QuietLine(key: key, item: item, colour: _colour(item.projectId), images: images, client: widget.client,
-      words: item.type == 'seen' ? _seenSaid : _didSaid(item), chips: _sentChips(item), basis: _basis(item, compact: true),
+      words: item.type == 'seen' ? _seenSaid : _didSaid(item), chips: _sentChips(item),
       open: _groups.contains('one:${item.id}'), onToggle: () => _toggle('one:${item.id}'), onOpen: () => openConversation(item.conversationId));
 
   /// A project to create is 领航's own question to the user; every other card comes from a conversation.
-  _Flow _flowIn(LeadItem item, {bool both = false}) => item.kind == 'project' || item.kind == 'schedule' || item.kind == 'grant' || item.kind == 'tool'
+  _Flow _flowIn(LeadItem item, {bool both = false}) => item.kind == 'project' || item.kind == 'schedule' || item.kind == 'grant' || item.kind == 'tool' || item.kind == 'budget'
       ? const _Flow(from: _lead, to: _you)
       : _Flow(from: item.conversation, fromColour: _colour(item.projectId), to: _lead, arrow: both ? '⇄' : '→');
 
   Widget _ticket(String id) {
     final task=lead.view?.board?.tasks.where((t)=>t.id==id).firstOrNull;
     if(task==null) return const SizedBox.shrink();
-    return Card(margin:const EdgeInsets.only(top:12,bottom:6),color:context.palette.surface,
-      shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(14),
-        side:BorderSide(color:context.palette.text3.withValues(alpha:.25))),
-      child:Padding(
-      padding:const EdgeInsets.fromLTRB(14,14,14,6),
+    final palette = context.palette, look = context.soft;
+    // (The card's white is a Material, so its rows' ink shows on it; the box around only casts the lift.)
+    return Container(margin:const EdgeInsets.only(top:12,bottom:6),
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(SoftLook.cardRadius), boxShadow: look.lift),
+      child:Material(color: palette.surface, borderRadius: BorderRadius.circular(SoftLook.cardRadius), child: Padding(
+      padding:const EdgeInsets.fromLTRB(16,14,16,6),
       child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        Row(children:[
-          Expanded(child:Text(task.title,style:const TextStyle(fontWeight:FontWeight.w600))),
-          Text(task.label,style:TextStyle(color:task.status=='wait'?context.palette.amber:context.palette.text2,fontSize:12)),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children:[
+          Expanded(child:Padding(padding: const EdgeInsets.only(top: 2), child: Text(task.title,style:TextStyle(fontWeight:FontWeight.w700, fontSize: 15, color: palette.text)))),
+          const SizedBox(width: 8),
+          StatusPill(label: task.label, colour: task.status=='wait' ? palette.amber : task.status=='done' ? palette.green : task.status=='run' ? palette.accent : palette.text2),
         ]),
-        const Divider(height:16),
+        if (task.steps.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: StepBar(states: [for (final step in task.steps) step.state]))
+        else const SizedBox(height: 6),
         for(final w in task.workers.where((w)=>!w.previous))
           ListTile(contentPadding:EdgeInsets.zero,dense:true,title:Text(w.name,maxLines:1,overflow:TextOverflow.ellipsis),
             trailing:Text(w.label),onTap:w.state=='missing'?null:()=>openConversation(w.id)),
         Row(children:[
-          Expanded(child:Text(task.summary,style:Theme.of(context).textTheme.bodySmall)),
+          Expanded(child:Text(task.line,style:Theme.of(context).textTheme.bodySmall)),
           FilledButton(onPressed:()=>_showTask(id),child:const Text('查看任务')),
         ]),
       ]),
-    ));
+    )));
   }
 
+  /// A run's steps, each call in a row with the words the model wrote before it.
+  List<Widget> _stepRows(List<LeadStep> steps, {required bool compact}) => [
+    for (final step in steps) ...[
+      if (step.summary.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 5),
+        child: Text(step.summary, style: TextStyle(color: context.palette.text2, fontSize: compact ? 13 : null))),
+      ProgressToolRow(key: ValueKey(step.tool.id), tool: step.tool, target: step.target),
+    ],
+  ];
+
+  /// The steps of an opened fold, set in from the line they belong to.
+  Widget _stepsBody(List<LeadStep> steps) => Container(
+    margin: const EdgeInsets.only(left: 7, bottom: 6),
+    decoration: BoxDecoration(border: Border(left: BorderSide(color: context.palette.line))),
+    padding: const EdgeInsets.only(left: 14),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _stepRows(steps, compact: true)),
+  );
+
+  /// Under the user's words: what the run on them did. Each step as it comes while the run goes on; folded once it is answered.
   List<Widget> _progress(LeadItem item) {
     if (item.progress.isEmpty) return const [];
     final view = lead.view!;
@@ -1078,16 +1170,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     final folded = view.chatTurn?.id != item.id && !item.progress.any((s)=>s.tool.status==ToolStatus.running)
         && (view.hasChatTurns || view.items.any((line)=>line.requestId == item.id));
     final open = !folded || _groups.contains(key);
-    final failed = item.progress.where((s)=>s.tool.status==ToolStatus.failed).length;
     final palette = context.palette;
-    final steps = [
-      if (open) for (final step in item.progress) ...[
-        if (step.summary.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 5),
-          child: Text(step.summary, style: TextStyle(color: palette.text2, fontSize: folded ? 13 : null))),
-        ProgressToolRow(key: ValueKey(step.tool.id), tool: step.tool),
-      ],
-    ];
-    if (!folded) return steps;
+    if (!folded) return _stepRows(item.progress, compact: false);
     return [
       Align(alignment: Alignment.centerLeft, child: Semantics(expanded: open, child: TextButton(
         onPressed: () => _toggle(key),
@@ -1103,36 +1187,89 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           const SizedBox(width: 6),
           const Text('执行过程', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
           const SizedBox(width: 6),
-          Flexible(child: Text('${item.progress.length} 次调用${failed == 0 ? '' : ' · $failed 次失败'}',
+          Flexible(child: Text(leadStepsCount(item.progress),
             style: TextStyle(color: palette.text3, fontSize: 12, fontWeight: FontWeight.w400))),
           const SizedBox(width: 3),
           Icon(open ? Icons.expand_more : Icons.chevron_right, size: 16, color: palette.text3),
         ]),
       ))),
-      if (open) Container(
-        margin: const EdgeInsets.only(left: 7, bottom: 6),
-        decoration: BoxDecoration(border: Border(left: BorderSide(color: palette.line))),
-        padding: const EdgeInsets.only(left: 14),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: steps),
-      ),
+      if (open) _stepsBody(item.progress),
     ];
   }
 
-  /// [cards]: under a reply, the conversations the same run opened (their blocks, between its words and its time).
+  /// Under a line an event's run wrote (or the row of one going on): what that run did, folded into one quiet line.
+  List<Widget> _runSteps(String id, List<LeadStep> steps) {
+    if (steps.isEmpty) return const [];
+    final key = 'steps:$id';
+    final open = _groups.contains(key);
+    final palette = context.palette;
+    return [
+      Align(alignment: Alignment.centerLeft, child: Semantics(button: true, expanded: open, child: InkWell(
+        key: ValueKey(key), borderRadius: BorderRadius.circular(6), onTap: () => _toggle(key),
+        child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(open ? Icons.expand_more : Icons.chevron_right, size: 16, color: palette.text3),
+          const SizedBox(width: 2),
+          Flexible(child: Text('执行过程 · ${leadStepsCount(steps)}', style: TextStyle(color: palette.text3, fontSize: 12.5))),
+        ])),
+      ))),
+      if (open) _stepsBody(steps),
+    ];
+  }
+
+  /// A row that is one line until tapped (what 领航 saw, or settled and cannot take back): what its run did shows once it is opened.
+  bool _oneLine(LeadItem item) => item.type == 'seen' || (item.type == 'did' && item.action != 'start' && _settled(item));
+
+  /// A thread line, with what the run that wrote it did folded under it (the view's `steps`, on the first line of an event's run).
   Widget _item(LeadItem item, {List<LeadItem> cards = const [], bool showTask = false}) {
+    final row = _row(item, cards: cards, showTask: showTask);
+    if (item.type == 'user' || item.steps.isEmpty) return row;
+    return Column(key: ValueKey('line:${item.id}'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      row,
+      if (!_oneLine(item) || _groups.contains('one:${item.id}')) ..._runSteps(item.id, item.steps),
+    ]);
+  }
+
+  /// A run going on for an event: what it is about, the step it is on, and 停止 for this run alone; what it has done so far folds under it.
+  Widget _goingRow(LeadGoing entry) {
+    final palette = context.palette;
+    final name = entry.conversation.isNotEmpty ? entry.conversation : entry.task.isNotEmpty ? entry.task : _lead;
+    final stopping = _stoppingGoing.contains(entry.run);
+    return Column(key: ValueKey('going:${entry.run}'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.4, color: palette.accent)),
+        const SizedBox(width: 8),
+        Expanded(child: InkWell(
+          borderRadius: BorderRadius.circular(6), onTap: entry.conversationId.isEmpty ? null : () => openConversation(entry.conversationId),
+          child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Text.rich(TextSpan(children: [
+            TextSpan(text: name, style: TextStyle(color: palette.text, fontWeight: FontWeight.w600)),
+            TextSpan(text: ' · ${entry.label} · ', style: TextStyle(color: palette.text3)),
+            TextSpan(text: entry.step.isEmpty ? '在想…' : '${entry.step}…', style: TextStyle(color: palette.accent)),
+          ]), style: const TextStyle(fontSize: 13, height: 1.45))),
+        )),
+        TextButton(key: ValueKey('stop:${entry.run}'), onPressed: stopping ? null : () => stopGoing(entry.run),
+          style: TextButton.styleFrom(minimumSize: const Size(44, 36), padding: const EdgeInsets.symmetric(horizontal: 8), foregroundColor: palette.text2),
+          child: Text(stopping ? '正在停止…' : '停止', style: const TextStyle(fontSize: 13))),
+      ]),
+      ..._runSteps('going:${entry.run}', entry.steps),
+    ]);
+  }
+
+  /// [cards]: under a reply, the conversations the same run opened (their blocks, between its words and its time).
+  Widget _row(LeadItem item, {List<LeadItem> cards = const [], bool showTask = false}) {
     final key = ValueKey(item.id);
     return switch (item.type) {
       // The user's time is a line under the bubble, on their side (as in a conversation).
       'user' => Padding(key: key, padding: const EdgeInsets.only(top: 4),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          UserMessage(text: item.text, images: item.attachments, cache: images, time: item.at, label: item.queued ? '已排队' : item.into.isNotEmpty ? '一起处理' : null),
+          // (柔卡: the user's bubble is a white card on the grey canvas.)
+          Theme(data: _bubbleTheme(context), child: UserMessage(text: item.text, images: item.attachments, cache: images, time: item.at, label: item.queued ? '已排队' : item.into.isNotEmpty ? '一起处理' : null)),
           ..._progress(item),
         ])),
       // A reply's time is under its words, on its side (as under a conversation's answer); its head says only whose words go to whom.
       'lead' => _LeadMark(key: key, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const _Flow(from: _lead, to: _you),
+          // (Said unasked: what brought it is marked beside who said it.)
+          _Flow(from: _lead, to: _you, tag: const {'brief': '简报', 'patrol': '巡查', 'alarm': '闹钟'}[item.proactive] ?? ''),
           WholeMessage(text: item.text, child: StreamingAnswer(immediate: true, key: _replyWords[item.id] ?? const ValueKey('words'), text: item.text, live: false, onConversation: openConversation)),
-          if (_basis(item) case final basis?) Padding(padding: const EdgeInsets.only(top: 4), child: basis),
           for (final card in cards) _item(card),
           if (showTask) _ticket(item.taskId),
           // Its time, then the button that copies its words whole (as under a conversation's answer).
@@ -1154,26 +1291,21 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         ]))),
       // A conversation it opened: a block of its own. What it settled and cannot be taken back: one row. What can: whole, with 撤回.
       'did' when item.action == 'start' => KeyedSubtree(key: key, child: _StartBlock(key: _startKeys.putIfAbsent(item.id, GlobalKey.new), item: item, images: images, client: widget.client,
-          colour: _colour(item.projectId), basis: _basis(item), onOpen: () => openConversation(item.conversationId), onUndo: () => act(() => widget.client.leadUndo(item.id)))),
+          colour: _colour(item.projectId), onOpen: () => openConversation(item.conversationId), onUndo: () => act(() => widget.client.leadUndo(item.id)))),
       'did' when _settled(item) => _quietLine(item, key),
-      'did' => _DidRow(key: key, item: item, images: images, colour: _colour(item.projectId), basis: _basis(item), onOpen: () => openConversation(item.conversationId),
-          onUndo: () => act(() => widget.client.leadUndo(item.id)), onAmend: item.amend ? () => _amend(item) : null),
+      'did' => _DidRow(key: key, item: item, images: images, colour: _colour(item.projectId), onOpen: () => openConversation(item.conversationId),
+          onUndo: () => act(() => widget.client.leadUndo(item.id))),
       'seen' => _quietLine(item, key),
       'remember' => _rememberRow(item, key: key),
       // Once settled: one flat row that opens the card whole. Still open (waved off or not): its line, whose bar opens 等你's sheet at it.
       'ask' when item.resolved != null => KeyedSubtree(key: key, child: _ResolvedRow(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, colour: _colour(item.projectId),
           chips: _sentChips(item), flash: _flash == item.id, onOpen: () => _openCard(item.id))),
-      // 要不要授权: 领航's own question, answered right here with its buttons (only the user raises a cell).
-      'ask' when item.kind == 'grant' => KeyedSubtree(key: key, child: _GrantCard(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, flow: _flowIn(item),
-          scope: _projectName(item.grant?.project ?? item.projectId), label: lead.view?.grantTypes[item.grant?.type ?? item.act] ?? item.grant?.type ?? '',
-          basis: _basis(item), flash: _flash == item.id, onAnswer: (answer) => act(() => widget.client.leadAnswer(item.id, answer: answer)))),
-      // 批准调用 an outside tool: as a grant card, answered right here (only the user approves a call).
+      // 批准调用 an outside tool: answered right here (only the user approves a call).
       'ask' when item.kind == 'tool' => KeyedSubtree(key: key, child: _ToolCard(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, flow: _flowIn(item),
           flash: _flash == item.id, onAnswer: (answer) => act(() => widget.client.leadAnswer(item.id, answer: answer)))),
       // An outside tool 领航 called: one line; a tap shows what it was called with.
       'tool' when item.tool != null => _ToolLine(key: key, item: item, open: _groups.contains('one:${item.id}'), onToggle: () => _toggle('one:${item.id}')),
       'ask' => KeyedSubtree(key: key, child: _AskLine(key: _askKeys.putIfAbsent(item.id, GlobalKey.new), item: item, flow: _flowIn(item), colour: _colour(item.projectId), files: _turnFiles(item),
-          basis: _basis(item, compact: true),
           // Its conversation archived: not in 等你's sheet, so the line opens the conversation.
           flash: _flash == item.id, onOpen: () => item.archived ? openConversation(item.conversationId) : _openPanel(item.id))),
       _ => SizedBox.shrink(key: key),
@@ -1346,7 +1478,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
   /// Typing an answer happens in the one box: it answers this card until sent or let go.
   void _startReply(LeadItem item, BuildContext sheet) {
     Navigator.of(sheet).pop();
-    setState(() { _tab = '对话'; _replyTo = item.id; _amendTo = ''; });
+    setState(() { _tab = '对话'; _replyTo = item.id; });
     inputFocus.requestFocus();
   }
 
@@ -1391,7 +1523,7 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                 },
                 child: Text('这 ${list.where((item) => item.advised && !item.dismissed).length} 件都按建议办')))),
             for (final item in list)
-              // A grant or tool card is answered in the thread itself: here a line that goes there.
+              // A tool card is answered in the thread itself: here a line that goes there.
               if (_ownButtons(item))
                 _PanelRow(key: ValueKey('row:${item.id}'), item: item, colour: _colour(item.projectId), onTap: () {
                   Navigator.of(sheet).pop();
@@ -1399,7 +1531,6 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                 })
               else if (item.id == _panelItem)
                 _AskCard(key: ValueKey('card:${item.id}'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(item.id, () => {}), files: _turnFiles(item),
-                    basis: _basis(item),
                     onOpen: () {
                       Navigator.of(sheet).pop();
                       openConversation(item.conversationId);
@@ -1567,8 +1698,8 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                 child: Text('这 ${advised.length} 件都按建议办')))),
             for (final item in myCards)
               _QuickCard(key: ValueKey('todo:${item.id}'), item: item, colour: _colour(item.projectId), answers: _ownButtons(item) ? const [] : _quickAnswers(item, sheet, palette),
-                  basis: _basis(item, compact: true), onOther: () => whole(item.id), onOpen: item.conversationId.isEmpty ? null : () => open(item.conversationId),
-                  // A grant or tool card: only 看看 ›, to the card in the thread, where its buttons are.
+                  onOther: () => whole(item.id), onOpen: item.conversationId.isEmpty ? null : () => open(item.conversationId),
+                  // A tool card: only 看看 ›, to the card in the thread, where its buttons are.
                   onLook: _ownButtons(item) ? () {
                     Navigator.of(sheet).pop();
                     _jumpToAsk(item.id);
@@ -1609,7 +1740,6 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         if (item == null) return SizedBox(height: 160, child: Center(child: Text('这张卡片已经不在了', style: TextStyle(color: context.palette.text3))));
         return _sheet(sheet, (context) => [
           _AskCard(key: ValueKey('card:$id'), item: item, colour: _colour(item.projectId), picked: _picks.putIfAbsent(id, () => {}), files: _turnFiles(item),
-              basis: _basis(item),
               onOpen: () {
                 Navigator.of(sheet).pop();
                 openConversation(item.conversationId);
@@ -1646,9 +1776,9 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
         Widget head(String text) => Padding(padding: const EdgeInsets.fromLTRB(4, 16, 4, 4), child: Text(text, style: TextStyle(color: palette.text3, fontSize: 12, fontWeight: FontWeight.w600)));
         Widget number(int value, String label) => Expanded(child: Container(
               margin: const EdgeInsets.symmetric(horizontal: 4), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(12)),
+              decoration: BoxDecoration(color: context.soft.block, borderRadius: BorderRadius.circular(SoftLook.blockRadius)),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('$value', style: TextStyle(color: palette.text, fontSize: 22, fontWeight: FontWeight.w700)),
+                Text('$value', style: TextStyle(color: palette.text, fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.4)),
                 Text(label, style: TextStyle(color: palette.text3, fontSize: 12)),
               ])));
         Widget line(String text, {bool faint = false}) => Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
@@ -1676,14 +1806,16 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                 if (_stamp(item.at) case final time?) Padding(padding: const EdgeInsets.only(left: 6), child: _Time(time)),
               ])),
             ),
-          head('它照着办的规矩'),
-          for (final rule in view.rules)
-            Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4), child: Text.rich(TextSpan(children: [
-              TextSpan(text: '· ${rule.text}', style: TextStyle(color: palette.text, height: 1.5)),
-              if (rule.fixed) TextSpan(text: '  固定，改不了', style: TextStyle(color: palette.text3, fontSize: 12)),
-            ]))),
+          head('规矩'),
+          InkWell(
+            key: const ValueKey('ledgerRules'), borderRadius: BorderRadius.circular(9),
+            onTap: () {
+              Navigator.of(sheet).pop();
+              _rules(view, tab: 'rules');
+            },
+            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7), child: Text('它照着办的规矩、记忆和打法，点开看、直接改 ›', style: TextStyle(color: palette.text, height: 1.5)))),
           for (final item in view.limits) Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: _limitRow(context, view, item)),
-          Padding(padding: const EdgeInsets.fromLTRB(4, 12, 4, 0), child: Text('想加规矩、改规矩或去掉一条，直接跟它说。', style: TextStyle(color: palette.text3, fontSize: 12.5))),
+          Padding(padding: const EdgeInsets.fromLTRB(4, 12, 4, 0), child: Text('想加规矩或改一条，点开「规矩」直接改，或者跟它说「记成规矩：…」。', style: TextStyle(color: palette.text3, fontSize: 12.5))),
         ]);
       }));
 
@@ -1698,16 +1830,15 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
     final ready = view.configured && !sending;
     final content = input.text.trim().isNotEmpty || !attachments.isEmpty;
     // Answering a card: the box says so in its outline, the line above it, its hint and its button. An answer needs words.
-    final fixing = _amendTarget(view);
-    final target = fixing == null ? _replyTarget(view) : null;
-    final canSend = ready && !attachments.uploading && (target == null && fixing == null ? content : input.text.trim().isNotEmpty);
+    final target = _replyTarget(view);
+    final canSend = ready && !attachments.uploading && (target == null ? content : input.text.trim().isNotEmpty);
     // While 领航 is on a run and nothing is typed, the button stops it (as on the desktop); typed words are sent after the run.
     if (_stoppingRun != null && _stoppingRun != view.run) _stoppingRun = null;
     final run = content || sending ? null : view.run;
     return SafeArea(top: false, bottom: false, child: Padding(padding: composerPadding(context), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (notice != null)
-        Container(margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: palette.amber.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
+        Container(margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            decoration: BoxDecoration(color: Color.alphaBlend(context.soft.emberSoft, palette.surface), borderRadius: BorderRadius.circular(SoftLook.blockRadius)),
             child: Text.rich(TextSpan(children: [
               TextSpan(text: '${notice.$1}  ', style: const TextStyle(fontWeight: FontWeight.w600)),
               TextSpan(text: notice.$2),
@@ -1715,22 +1846,10 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
       Glass(
         // Glass paints the 1.5 border without adding it to the layout.
         padding: const EdgeInsets.all(7.5),
-        border: target == null && fixing == null ? null : palette.amber,
+        border: target == null ? null : palette.amber,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (target != null || fixing != null || !attachments.isEmpty)
+          if (target != null || !attachments.isEmpty)
             Padding(padding: const EdgeInsets.fromLTRB(6, 0, 0, 0), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              // 改口: which reply of 领航's the box takes back.
-              if (fixing != null)
-                Row(key: const ValueKey('amending'), children: [
-                  Text('改口 ', style: TextStyle(color: palette.amber, fontSize: 12.5, fontWeight: FontWeight.w600)),
-                  _Dot(colour: _colour(fixing.projectId)), const SizedBox(width: 5),
-                  Expanded(child: Text.rich(TextSpan(children: [
-                    TextSpan(text: fixing.conversation, style: TextStyle(fontWeight: FontWeight.w600, color: palette.text)),
-                    TextSpan(text: '：「${_clip(fixing.said, 40)}」不算，改成'),
-                  ]), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text2, fontSize: 12.5))),
-                  IconButton(icon: Icon(Icons.close, size: 16, color: palette.text3), tooltip: '不改了', visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints(minWidth: 30, minHeight: 30), padding: EdgeInsets.zero, onPressed: () => setState(() => _amendTo = '')),
-                ]),
               if (target != null)
                 Row(children: [
                   Expanded(child: InkWell(
@@ -1753,11 +1872,11 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
           Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
             IconButton(icon: Icon(Icons.attach_file, color: palette.text2), tooltip: '添加附件', visualDensity: VisualDensity.compact,
                 onPressed: view.configured ? () => showAttachMenu(context, (from) => attachments.add(context, from, widget.attachmentSource)) : null),
-            Expanded(child: ConstrainedBox(constraints: BoxConstraints(maxHeight: max(32, room * 0.4 - (attachments.isEmpty ? 0 : 68) - (target == null && fixing == null ? 0 : 30))), child: TextField(
+            Expanded(child: ConstrainedBox(constraints: BoxConstraints(maxHeight: max(32, room * 0.4 - (attachments.isEmpty ? 0 : 68) - (target == null ? 0 : 30))), child: TextField(
               onChanged: (_) => _inputRevision++,
               controller: input, focusNode: inputFocus, minLines: 1, maxLines: 6, enabled: view.configured, textInputAction: TextInputAction.newline,
               decoration: InputDecoration(
-                hintText: fixing != null ? '你本来想说的' : target == null ? leadPlaceholder : '回复「${target.conversation}」…', hintMaxLines: 1,
+                hintText: target == null ? leadPlaceholder : '回复「${target.conversation}」…', hintMaxLines: 1,
                 border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, disabledBorder: InputBorder.none,
                 filled: false, contentPadding: const EdgeInsets.symmetric(vertical: 8),
               ),
@@ -1771,13 +1890,6 @@ class _LeadScreenState extends State<LeadScreen> with WidgetsBindingObserver {
                 color: palette.ink.withValues(alpha: _stoppingRun != null ? 0.45 : 1), shape: const CircleBorder(),
                 child: InkWell(customBorder: const CircleBorder(), onTap: _stoppingRun != null ? null : () => stopRun(run), child: SizedBox(width: 36, height: 36,
                     child: Center(child: Container(width: 11, height: 11, decoration: BoxDecoration(color: palette.inkText, borderRadius: BorderRadius.circular(2.5)))))),
-              ))
-            else if (fixing != null)
-              Tooltip(message: '改口', child: Material(
-                color: canSend ? palette.amber : palette.fill, borderRadius: BorderRadius.circular(18),
-                child: InkWell(key: const ValueKey('amendSend'), borderRadius: BorderRadius.circular(18), onTap: canSend ? () => amendSend(fixing) : null,
-                    child: Container(height: 36, padding: const EdgeInsets.symmetric(horizontal: 14), alignment: Alignment.center,
-                        child: Text('改口', style: TextStyle(color: canSend ? Colors.white : palette.text3, fontWeight: FontWeight.w600, fontSize: 13.5)))),
               ))
             else if (target != null)
               Tooltip(message: '回复「${target.conversation}」', child: Material(
@@ -1962,10 +2074,23 @@ class _RowButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(padding: const EdgeInsets.only(left: 6), child: OutlinedButton(
       onPressed: onPressed,
-      style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, tapTargetSize: MaterialTapTargetSize.shrinkWrap, minimumSize: const Size(0, 28),
-          padding: const EdgeInsets.symmetric(horizontal: 10), foregroundColor: context.palette.text2, side: BorderSide(color: context.palette.line),
-          textStyle: const TextStyle(fontSize: 12.5)),
+      style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, minimumSize: const Size(0, 30),
+          padding: const EdgeInsets.symmetric(horizontal: 12), foregroundColor: context.palette.text2, textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500)),
       child: Text(label)));
+}
+
+/// How long a change of look takes: none when the system asks for less motion.
+Duration _motion(BuildContext context, int milliseconds) => MediaQuery.disableAnimationsOf(context) ? Duration.zero : Duration(milliseconds: milliseconds);
+
+/// A sheet's own headings (模型, 思考量, 规矩), as the 柔卡 sheets have them.
+TextStyle _sheetTitle(BuildContext context) => TextStyle(color: context.palette.text, fontSize: 16, fontWeight: FontWeight.w700, height: 1.4);
+
+/// The user's bubble in the thread is a white card on the grey canvas (its own widget paints [Palette.fill]).
+ThemeData _bubbleTheme(BuildContext context) {
+  final theme = Theme.of(context), p = context.palette;
+  final white = Palette(canvas: p.canvas, surface: p.surface, fill: p.surface, line: p.line, text: p.text, text2: p.text2, text3: p.text3, ink: p.ink,
+      inkText: p.inkText, accent: p.accent, green: p.green, red: p.red, amber: p.amber, code: p.code);
+  return theme.copyWith(extensions: [...theme.extensions.values.where((item) => item is! Palette), white]);
 }
 
 /// A message's time as messages are stamped (turn_view.dart [shortTime], the desktop's CF.stampTime); null without one (nothing is made up).
@@ -1983,8 +2108,10 @@ class _Time extends StatelessWidget {
 /// Whose words go to whom, on everything on 领航's side: 会话 → 领航, 领航 → 会话, 领航 → 你 (⇄: it asked and 领航 answered).
 /// It comes from the line's type, never from its words; what the user says has none (it is all said to 领航).
 class _Flow extends StatelessWidget {
-  const _Flow({required this.from, required this.to, this.arrow = '→', this.fromColour, this.toColour});
+  const _Flow({required this.from, required this.to, this.arrow = '→', this.fromColour, this.toColour, this.tag = ''});
   final String from, to, arrow;
+  /// What brought words 领航 said unasked (简报, 巡查, 闹钟), after the two ends; '' for none.
+  final String tag;
   /// A conversation's end carries its project's dot.
   final Color? fromColour, toColour;
   @override
@@ -2002,6 +2129,10 @@ class _Flow extends StatelessWidget {
       ...end(from, fromColour),
       Padding(padding: const EdgeInsets.symmetric(horizontal: 5), child: Text(arrow, style: TextStyle(color: palette.text3, fontSize: 12.5))),
       ...end(to, toColour),
+      if (tag.isNotEmpty) Container(
+        key: const ValueKey('leadOwn'), margin: const EdgeInsets.only(left: 6), padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+        decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(999)),
+        child: Text(tag, style: TextStyle(color: palette.text2, fontSize: 11.5, fontWeight: FontWeight.w600))),
     ]));
   }
 }
@@ -2046,7 +2177,7 @@ Widget _under(BuildContext context, List<Widget> children) => Container(
 /// (two lines at most until opened), and under it what the AI sent back ([chips]). A tap opens it: what the user attached in that
 /// conversation (said to be theirs), a settled line's 查了什么, and the way to the conversation.
 class _QuietLine extends StatelessWidget {
-  const _QuietLine({super.key, required this.item, required this.colour, required this.words, required this.open, required this.onToggle, required this.onOpen, required this.images, required this.client, this.chips, this.basis});
+  const _QuietLine({super.key, required this.item, required this.colour, required this.words, required this.open, required this.onToggle, required this.onOpen, required this.images, required this.client, this.chips});
   final LeadItem item;
   final Color colour;
   final String words;
@@ -2056,7 +2187,6 @@ class _QuietLine extends StatelessWidget {
   final BackendClient client;
   final Widget? chips;
   /// What it went by, compact.
-  final Widget? basis;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
@@ -2078,7 +2208,6 @@ class _QuietLine extends StatelessWidget {
               style: TextStyle(color: palette.text3, fontSize: 13, height: 1.45))),
         ])),
       )),
-      if (basis != null) Padding(padding: const EdgeInsets.only(left: 14, bottom: 4), child: basis),
       if (chips != null) Padding(padding: const EdgeInsets.only(left: 14, bottom: 6), child: chips),
       if (open) _under(context, [
         if (own.isNotEmpty && item.projectId.isNotEmpty) _TurnFiles(item: item, client: client, ownOnly: true),
@@ -2103,17 +2232,21 @@ class _ResolvedRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette, resolved = item.resolved!;
     final answer = _plain(resolved.answer);
+    final look = context.soft;
     final who = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-      decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(5)),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+      decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(999)),
       child: Text(resolved.who, style: TextStyle(color: palette.text2, fontSize: 11.5)),
     );
-    return AnimatedContainer(duration: const Duration(milliseconds: 250),
-        decoration: BoxDecoration(color: flash ? palette.amber.withValues(alpha: 0.14) : Colors.transparent, borderRadius: BorderRadius.circular(8)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    // (柔卡: settled, a card is a plain white row; just jumped to, it is tinted for a moment. The white reaches [_rowBleed] past the
+    // thread's edge so the dot still starts at that edge, where every other row of the thread starts.)
+    return Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Stack(clipBehavior: Clip.none, children: [
+      Positioned(left: -_rowBleed, right: -_rowBleed, top: 0, bottom: 0, child: AnimatedContainer(duration: _motion(context, 250),
+          decoration: BoxDecoration(color: flash ? Color.alphaBlend(look.emberSoft, palette.surface) : palette.surface, borderRadius: BorderRadius.circular(SoftLook.rowRadius)))),
+      Material(type: MaterialType.transparency, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Semantics(button: true, child: InkWell(
-        key: ValueKey('resolved:${item.id}'), borderRadius: BorderRadius.circular(8), onTap: onOpen,
-        child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        key: ValueKey('resolved:${item.id}'), borderRadius: BorderRadius.circular(SoftLook.rowRadius), onTap: onOpen,
+        child: Padding(padding: const EdgeInsets.fromLTRB(0, 9, 0, 9), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             _Dot(colour: colour), const SizedBox(width: 6),
             Expanded(child: Text(item.conversation, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontWeight: FontWeight.w600, fontSize: 13.5))),
@@ -2128,18 +2261,21 @@ class _ResolvedRow extends StatelessWidget {
           ])),
         ])),
       )),
-      if (chips != null) Padding(padding: const EdgeInsets.only(left: 14, bottom: 6), child: chips),
+      if (chips != null) Padding(padding: const EdgeInsets.fromLTRB(14, 0, 0, 10), child: chips),
+    ])),
     ]));
   }
 }
 
+/// How far a white row of the thread reaches past the thread's edge on each side (the thread's padding is 16).
+const double _rowBleed = 10;
+
 /// A conversation 领航 opened, as a block of its own: 已开新对话, then the conversation's name (a tap opens it) and what it was told;
 /// under the block its time and what can be done with it, 撤回 last and apart.
 class _StartBlock extends StatefulWidget {
-  const _StartBlock({super.key, required this.item, required this.images, required this.client, required this.colour, required this.onOpen, required this.onUndo, this.basis});
+  const _StartBlock({super.key, required this.item, required this.images, required this.client, required this.colour, required this.onOpen, required this.onUndo});
   final LeadItem item;
   /// What it went by.
-  final Widget? basis;
   final UploadCache images;
   final BackendClient client;
   final Color colour;
@@ -2157,12 +2293,8 @@ class _StartBlockState extends State<_StartBlock> {
     final name = TextStyle(color: palette.text, fontWeight: FontWeight.w600, fontSize: 14, height: 1.4, decoration: item.undone ? TextDecoration.lineThrough : null);
     return Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Container(
-        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-        decoration: BoxDecoration(
-          color: Color.alphaBlend(palette.accent.withValues(alpha: 0.07), palette.fill),
-          borderRadius: const BorderRadius.only(topLeft: Radius.circular(2), bottomLeft: Radius.circular(2), topRight: Radius.circular(10), bottomRight: Radius.circular(10)),
-          border: Border(left: BorderSide(color: palette.accent, width: 2.5)),
-        ),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+        decoration: BoxDecoration(color: Color.alphaBlend(context.soft.accentSoft, palette.surface), borderRadius: BorderRadius.circular(SoftLook.blockRadius)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Row(mainAxisSize: MainAxisSize.min, children: [
@@ -2184,7 +2316,6 @@ class _StartBlockState extends State<_StartBlock> {
               style: TextStyle(color: palette.text2, fontSize: 13, height: 1.45))),
         ]),
       ),
-      if (widget.basis case final basis?) Padding(padding: const EdgeInsets.only(top: 4), child: basis),
       Row(children: [
         if (_stamp(item.at) case final time?) Padding(padding: const EdgeInsets.only(right: 4), child: _Time(time)),
         _link(context, open ? '收起' : '查了什么', () => setState(() => open = !open)),
@@ -2204,16 +2335,13 @@ class _StartBlockState extends State<_StartBlock> {
 /// What 领航 settled by itself and can still be taken back (or was): whose words went to whom, what it did, and under it its time,
 /// 查了什么, the way to the conversation and 撤回.
 class _DidRow extends StatefulWidget {
-  const _DidRow({super.key, required this.item, required this.images, required this.colour, required this.onOpen, required this.onUndo, this.onAmend, this.basis});
+  const _DidRow({super.key, required this.item, required this.images, required this.colour, required this.onOpen, required this.onUndo});
   final LeadItem item;
   /// What it went by.
-  final Widget? basis;
   final UploadCache images;
   final Color colour;
   final VoidCallback onOpen;
   final Future<bool> Function() onUndo;
-  /// 改口 on words 领航 sent by itself, 还是要做 on an offer it left alone; null where neither applies (any more).
-  final Future<void> Function()? onAmend;
   @override
   State<_DidRow> createState() => _DidRowState();
 }
@@ -2233,7 +2361,6 @@ class _DidRowState extends State<_DidRow> {
       Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         flow,
         Text(_didSaid(item), style: TextStyle(color: palette.text3, fontSize: 13, height: 1.45, decoration: item.undone ? TextDecoration.lineThrough : null)),
-        if (widget.basis case final basis?) Padding(padding: const EdgeInsets.only(top: 4), child: basis),
       ])),
       Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
         if (_stamp(item.at) case final time?) Padding(padding: const EdgeInsets.only(right: 4), child: _Time(time)),
@@ -2244,12 +2371,6 @@ class _DidRowState extends State<_DidRow> {
           _link(context, '撤回', busy ? null : () async {
             setState(() => busy = true);
             await widget.onUndo();
-            if (mounted) setState(() => busy = false);
-          }, colour: palette.red),
-        if (widget.onAmend != null)
-          _link(context, item.action == 'skip' ? '还是要做' : '改口', busy ? null : () async {
-            setState(() => busy = true);
-            await widget.onAmend!();
             if (mounted) setState(() => busy = false);
           }, colour: palette.red),
       ]),
@@ -2300,10 +2421,9 @@ Map<String, String> _leanAnswers(LeadItem item) => {for (final question in item.
 /// A card whole, in a sheet. One shape for every kind: each part shows when the card has it, and the answers are the ones the card gives;
 /// an answer typed goes through the page's one box ([onType]). What is picked belongs to the page ([picked]): it stays when the sheet closes.
 class _AskCard extends StatefulWidget {
-  const _AskCard({super.key, required this.item, required this.colour, required this.picked, required this.onOpen, required this.onAnswer, required this.onAgree, this.onType, this.onJump, this.onKnown, this.files, this.ruleTicked = false, this.onRule, this.basis});
+  const _AskCard({super.key, required this.item, required this.colour, required this.picked, required this.onOpen, required this.onAnswer, required this.onAgree, this.onType, this.onJump, this.onKnown, this.files, this.ruleTicked = false, this.onRule});
   final LeadItem item;
   /// What its view went by.
-  final Widget? basis;
   /// The files of the turn it is about.
   final Widget? files;
   final Color colour;
@@ -2334,13 +2454,15 @@ class _AskCardState extends State<_AskCard> {
     if (mounted) setState(() => busy = false);
   }
 
-  static const _titles = {'approval': '要做一个操作，等你批准', 'question': '问你', 'finished': '停下来等你', 'job': '一件活等你定', 'failed': '这一轮失败了', 'project': '确认建项目', 'schedule': '定时', 'grant': '要不要授权', 'tool': '要调用外部工具'};
-  static const _icons = {'grant': Icons.verified_user_outlined, 'tool': Icons.extension_outlined, 'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.chat_bubble_outline, 'job': Icons.task_alt, 'failed': Icons.error_outline, 'project': Icons.create_new_folder_outlined, 'schedule': Icons.alarm};
+  static const _titles = {'approval': '要做一个操作，等你批准', 'question': '问你', 'finished': '停下来等你', 'job': '一件活等你定', 'failed': '这一轮失败了', 'project': '确认建项目', 'schedule': '定时', 'grant': '要不要授权', 'tool': '要调用外部工具', 'budget': '任务预算用完了'};
+  static const _icons = {'budget': Icons.hourglass_bottom, 'grant': Icons.verified_user_outlined, 'tool': Icons.extension_outlined, 'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.chat_bubble_outline, 'job': Icons.task_alt, 'failed': Icons.error_outline, 'project': Icons.create_new_folder_outlined, 'schedule': Icons.alarm};
 
   @override
   Widget build(BuildContext context) {
     final palette = context.palette, item = widget.item;
     final old = _old(item);
+    // A task's budget card is 领航's own question: what each answer does is its words, said in the open.
+    final own = item.kind == 'budget';
     final original = old ? item.asked : item.quote ?? '';
     final why = old ? '' : item.why;
     final text = TextStyle(color: palette.text, fontSize: 14.5, height: 1.5);
@@ -2366,11 +2488,10 @@ class _AskCardState extends State<_AskCard> {
       const SizedBox(height: 4),
       // 领航's plain words lead when it wrote them; what the conversation itself wanted waits folded below (它原本要做的).
       if (item.title.isNotEmpty) SelectableText(item.title, style: text.copyWith(fontWeight: FontWeight.w600)) else SelectableText(_askedOf(item), style: text),
+      if (own && item.title.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: SelectableText(_askedOf(item), style: TextStyle(color: palette.text2, fontSize: 13.5, height: 1.5))),
       if (widget.files case final files?) Padding(padding: const EdgeInsets.only(top: 8), child: files),
       if (why.isNotEmpty) mine(item.open ? '为什么问你' : '当时为什么问你', why),
-      ?_playNote(item, palette),
       if (item.lean.isNotEmpty) mine('我的建议', item.lean),
-      if (widget.basis case final basis?) Padding(padding: const EdgeInsets.only(top: 6), child: basis),
       if (item.open && item.questions.isNotEmpty) ..._questions(palette),
       // What the tick offers, whole: recorded only when the user gives the answer it belongs to with it ticked.
       if (item.tick case final tick? when item.open && widget.onRule != null)
@@ -2385,7 +2506,7 @@ class _AskCardState extends State<_AskCard> {
             ]), style: TextStyle(color: palette.text2, fontSize: 13, height: 1.5))),
           ]),
         )),
-      if (item.title.isNotEmpty) ...[
+      if (item.title.isNotEmpty && !own) ...[
         toggle('它原本要做的', raw, () => setState(() => raw = !raw)),
         if (raw) SelectableText(_askedOf(item), style: TextStyle(color: palette.text2, fontSize: 13, height: 1.5)),
       ],
@@ -2440,7 +2561,30 @@ class _AskCardState extends State<_AskCard> {
         if (item.options.contains(leadMine)) TextButton(onPressed: busy ? null : () => _answer(answer: leadMine), child: const Text(leadMine)),
       ]);
     }
-    final card = ActionCard(icon: _icons[item.kind] ?? Icons.flag_outlined, title: item.open && item.dismissed ? '已收起' : _titles[item.kind] ?? '等你', subtitle: item.projectId, body: body, actions: actions, palette: palette);
+    final look = context.soft;
+    final waits = item.open && !item.dismissed;
+    final mark = !waits ? palette.text3 : item.kind == 'failed' ? palette.red : palette.amber;
+    // (柔卡: one grey block; what waits says so in ember on its head.)
+    final card = Container(
+      margin: const EdgeInsets.only(top: 6, bottom: 8), padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      decoration: BoxDecoration(color: look.block, borderRadius: BorderRadius.circular(SoftLook.cardRadius)),
+      child: Theme(data: softOnBlock(Theme.of(context)), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Container(width: 32, height: 32, decoration: BoxDecoration(color: waits ? look.emberSoft : palette.fill, borderRadius: BorderRadius.circular(10)),
+              child: Icon(_icons[item.kind] ?? Icons.flag_outlined, size: 18, color: mark)),
+          const SizedBox(width: 10),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(item.open && item.dismissed ? '已收起' : _titles[item.kind] ?? '等你', style: TextStyle(fontWeight: FontWeight.w700, color: waits ? mark : palette.text)),
+            Text(item.projectId, style: TextStyle(color: palette.text3, fontSize: 12.5)),
+          ])),
+        ]),
+        Padding(padding: const EdgeInsets.only(top: 12), child: body),
+        if (actions.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 8, children: actions),
+        ],
+      ])),
+    );
     // 我知道了 stands apart from the answers, under a dashed line, saying what it does: it only puts the reminder away.
     final known = item.open && widget.onKnown != null;
     return Opacity(
@@ -2507,25 +2651,24 @@ class _Dashes extends CustomPainter {
 
 /// A thing that waits, in 等你 / 在跑's sheet: whose it is, what it asks, 领航's view, the answers one tap gives, and 其他回法 ›.
 class _QuickCard extends StatelessWidget {
-  const _QuickCard({super.key, required this.item, required this.colour, required this.answers, required this.onOther, this.onOpen, this.basis, this.onLook});
+  const _QuickCard({super.key, required this.item, required this.colour, required this.answers, required this.onOther, this.onOpen, this.onLook});
   final LeadItem item;
   /// What its view went by, compact.
-  final Widget? basis;
   final Color colour;
   final List<Widget> answers;
   /// 其他回法: the card whole, in place of this sheet.
   final VoidCallback onOther;
   /// The conversation it is about (null for a card about none).
   final VoidCallback? onOpen;
-  /// 看看 ›: the card in the thread, in place of every answer here (a grant card is answered only there).
+  /// 看看 ›: the card in the thread, in place of every answer here (a tool card is answered only there).
   final VoidCallback? onLook;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
     final lean = _plain(item.lean);
     return Container(
-      margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(12)),
+      margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+      decoration: BoxDecoration(color: context.soft.block, borderRadius: BorderRadius.circular(SoftLook.cardRadius)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
           _Dot(colour: colour), const SizedBox(width: 6),
@@ -2540,15 +2683,13 @@ class _QuickCard extends StatelessWidget {
         ]),
         Padding(padding: const EdgeInsets.only(top: 4), child: Text(item.title.isNotEmpty ? item.title : _clip(_saidOf(item), 120),
             maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontSize: 14.5, fontWeight: FontWeight.w600, height: 1.45))),
-        ?_playNote(item, palette),
         if (lean.isNotEmpty)
           Padding(padding: const EdgeInsets.only(top: 4), child: Text.rich(TextSpan(children: [
             TextSpan(text: '建议  ', style: TextStyle(color: palette.accent, fontWeight: FontWeight.w600, fontSize: 12)),
             TextSpan(text: lean),
           ]), maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text2, fontSize: 13, height: 1.45))),
-        if (basis != null) Padding(padding: const EdgeInsets.only(top: 4), child: basis),
         const SizedBox(height: 8),
-        Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Theme(data: softOnBlock(Theme.of(context)), child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
           if (onLook != null)
             TextButton(key: ValueKey('look:${item.id}'), onPressed: onLook,
                 style: TextButton.styleFrom(visualDensity: VisualDensity.compact, tapTargetSize: MaterialTapTargetSize.shrinkWrap, minimumSize: const Size(0, 32), foregroundColor: palette.text2),
@@ -2559,7 +2700,7 @@ class _QuickCard extends StatelessWidget {
               style: TextButton.styleFrom(visualDensity: VisualDensity.compact, tapTargetSize: MaterialTapTargetSize.shrinkWrap, minimumSize: const Size(0, 32), foregroundColor: palette.text2),
               child: const Text('其他回法 ›')),
           ],
-        ]),
+        ])),
       ]),
     );
   }
@@ -2574,9 +2715,9 @@ class _PanelRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Material(color: palette.surface, borderRadius: BorderRadius.circular(12), child: InkWell(
-      onTap: onTap, borderRadius: BorderRadius.circular(12),
-      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11), child: Row(children: [
+    return Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Material(color: context.soft.block, borderRadius: BorderRadius.circular(SoftLook.rowRadius), child: InkWell(
+      onTap: onTap, borderRadius: BorderRadius.circular(SoftLook.rowRadius),
+      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13), child: Row(children: [
         _Dot(colour: colour), const SizedBox(width: 8),
         Expanded(child: Text.rich(TextSpan(children: [
           TextSpan(text: item.conversation, style: TextStyle(fontWeight: FontWeight.w600, color: palette.text)),
@@ -2634,10 +2775,9 @@ class _LeadMark extends StatelessWidget {
 /// Something 领航 handed to the user that still waits (waved off or not), in the thread where it came up: whose words they are, a line in
 /// 领航's words, and the bar that opens it in 等你's sheet. Nothing is answered here. (Once settled it is a [_ResolvedRow].)
 class _AskLine extends StatelessWidget {
-  const _AskLine({super.key, required this.item, required this.flow, required this.colour, required this.onOpen, this.flash = false, this.files, this.basis});
+  const _AskLine({super.key, required this.item, required this.flow, required this.colour, required this.onOpen, this.flash = false, this.files});
   final LeadItem item;
   /// What its view went by, compact.
-  final Widget? basis;
   /// The files of the turn it is about.
   final Widget? files;
   /// Just jumped to: marked for a moment.
@@ -2646,7 +2786,7 @@ class _AskLine extends StatelessWidget {
   final Color colour;
   final VoidCallback onOpen;
 
-  static const _marks = {'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.help_outline, 'job': Icons.call_merge, 'failed': Icons.error_outline, 'project': Icons.create_new_folder_outlined, 'schedule': Icons.alarm};
+  static const _marks = {'approval': Icons.shield_outlined, 'question': Icons.help_outline, 'finished': Icons.help_outline, 'job': Icons.call_merge, 'failed': Icons.error_outline, 'project': Icons.create_new_folder_outlined, 'schedule': Icons.alarm, 'budget': Icons.hourglass_bottom};
 
   @override
   Widget build(BuildContext context) {
@@ -2656,32 +2796,31 @@ class _AskLine extends StatelessWidget {
         // Waved off with 我知道了: at rest, still answerable from its card.
         : item.dismissed ? '已收起 · 点开还能回它'
         : [_kinds[item.kind] ?? '等你', if (item.questions.isNotEmpty) '${item.questions.length} 件待定', if (item.evidence.isNotEmpty) '我查了 ${item.evidence.length} 处', '点开处理'].join(' · ');
-    final mark = item.archived || item.dismissed ? palette.text3 : item.kind == 'failed' ? palette.red : palette.amber;
-    final bar = Material(color: palette.surface, borderRadius: BorderRadius.circular(12), elevation: 0.6, shadowColor: Colors.black26, child: InkWell(
-      onTap: onOpen, borderRadius: BorderRadius.circular(12),
-      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8), child: Row(children: [
-        Container(width: 30, height: 30, decoration: BoxDecoration(color: mark.withValues(alpha: 0.13), borderRadius: BorderRadius.circular(8)),
-            child: Icon(_marks[item.kind] ?? Icons.flag_outlined, size: 16, color: mark)),
+    final resting = item.archived || item.dismissed;
+    final mark = resting ? palette.text3 : item.kind == 'failed' ? palette.red : palette.amber;
+    final look = context.soft;
+    final bar = Material(color: resting ? palette.surface : Color.alphaBlend(look.emberSoft, palette.surface), borderRadius: BorderRadius.circular(SoftLook.blockRadius), child: InkWell(
+      onTap: onOpen, borderRadius: BorderRadius.circular(SoftLook.blockRadius),
+      child: Padding(padding: const EdgeInsets.fromLTRB(14, 11, 10, 11), child: Row(children: [
+        Icon(_marks[item.kind] ?? Icons.flag_outlined, size: 18, color: mark),
         const SizedBox(width: 10),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             _Dot(colour: colour), const SizedBox(width: 6),
             Flexible(child: Text(item.conversation, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontWeight: FontWeight.w600, fontSize: 14))),
           ]),
-          Text(state, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text3, fontSize: 12)),
+          Text(state, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: resting ? palette.text3 : mark, fontSize: 12.5, fontWeight: resting ? FontWeight.w400 : FontWeight.w600)),
         ])),
-        Icon(Icons.chevron_right, size: 18, color: palette.text3),
+        Icon(Icons.chevron_right, size: 18, color: mark),
       ])),
     ));
-    return AnimatedContainer(duration: const Duration(milliseconds: 250),
-        decoration: BoxDecoration(color: flash ? palette.amber.withValues(alpha: 0.14) : Colors.transparent, borderRadius: BorderRadius.circular(12)),
+    return AnimatedContainer(duration: _motion(context, 250),
+        decoration: BoxDecoration(color: flash ? look.emberSoft : Colors.transparent, borderRadius: BorderRadius.circular(SoftLook.rowRadius)),
         child: _LeadMark(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       flow,
       // 领航's plain words stand alone; only what was asked as it came gets the kind's lead-in (as on the desktop).
       Text((item.title.isNotEmpty ? '' : _leads[item.kind] ?? '') + _clip(_saidOf(item), 140), style: TextStyle(color: palette.text, fontSize: 14.5, height: 1.5)),
-      if (why.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(_clip(why, 140), style: TextStyle(color: palette.amber, fontSize: 13, height: 1.45))),
-      ?_playNote(item, palette),
-      if (basis != null) Padding(padding: const EdgeInsets.only(top: 4), child: basis),
+      if (why.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(_clip(why, 140), style: TextStyle(color: palette.text2, fontSize: 13, height: 1.45))),
       if (files != null) Padding(padding: const EdgeInsets.only(top: 6), child: files),
       const SizedBox(height: 8),
       bar,
@@ -2730,207 +2869,26 @@ class _TurnFiles extends StatelessWidget {
   }
 }
 
-/// A day as the 授权 grid and grant cards write it: MM-DD, on the workspace's clock.
-String _day(DateTime time) {
-  final wall = wallTime(time);
-  return '${wall.month.toString().padLeft(2, '0')}-${wall.day.toString().padLeft(2, '0')}';
-}
-
-/// One cell of the 授权 grid: the kind of thing, 直接办 / 先问你 (跟所有项目 where the project row goes by 所有项目), and a faint line with how
-/// its numbers went, when it last did one, until when, why it went back or that its own setting ran out, and whether a card waits.
-/// [open]: 授权 (with [days]), 收回 and 跟所有项目 under it.
-class _GrantRow extends StatelessWidget {
-  const _GrantRow({super.key, required this.cellKey, required this.project, required this.cell, required this.label, required this.onTap,
-      required this.onGrant, required this.onRevoke, required this.onReset, this.open = false, this.focus = false, this.days});
-  final String cellKey, project, label;
-  final LeadGrantCell cell;
-  final bool open, focus;
-  final TextEditingController? days;
-  final VoidCallback onTap, onGrant, onRevoke, onReset;
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.palette;
-    final colour = cell.direct ? palette.green : palette.text2;
-    final meta = [
-      if (project.isNotEmpty && cell.inherited) '跟所有项目',
-      if (cell.total > 0) '一致 ${cell.agree}/${cell.total}',
-      if (cell.lastUsed case final used?) '上次用到 ${relativeTime(used)}',
-      if (cell.direct && cell.expires != null) '到 ${_day(cell.expires!)}',
-      if (cell.declined == 'never') '你说过这类别提'
-      else if (DateTime.tryParse(cell.declined) case final until?) '${_day(until)} 前先不提',
-    ];
-    final warn = [
-      if (cell.downgraded && cell.reason.isNotEmpty) '降回先问你：${cell.reason}',
-      if (cell.expired != null) '已过期',
-      if (project.isNotEmpty && cell.from == 'own' && !cell.direct && !cell.downgraded) '这个项目单独收回了',
-      if (cell.offered.isNotEmpty) '等你点授权',
-    ];
-    Widget button(String label, VoidCallback run, {required String key, bool lead = false}) {
-      final style = (lead ? FilledButton.styleFrom : OutlinedButton.styleFrom)(visualDensity: VisualDensity.compact, tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          minimumSize: const Size(0, 32), padding: const EdgeInsets.symmetric(horizontal: 12));
-      return lead ? FilledButton(key: ValueKey('$key:$cellKey'), style: style, onPressed: run, child: Text(label))
-          : OutlinedButton(key: ValueKey('$key:$cellKey'), style: style, onPressed: run, child: Text(label));
-    }
-    return Container(
-      margin: const EdgeInsets.only(top: 4),
-      decoration: BoxDecoration(color: focus ? palette.accent.withValues(alpha: 0.08) : palette.fill, borderRadius: BorderRadius.circular(10),
-          border: focus ? Border.all(color: palette.accent.withValues(alpha: 0.4)) : null),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        InkWell(
-          key: ValueKey('grantRow:$cellKey'), borderRadius: BorderRadius.circular(10), onTap: onTap,
-          child: Padding(padding: const EdgeInsets.fromLTRB(10, 8, 10, 8), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Expanded(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text, fontSize: 14.5, fontWeight: FontWeight.w500))),
-              const SizedBox(width: 8),
-              Text(cell.direct ? '直接办' : '先问你', key: ValueKey('grantLevel:$cellKey'), style: TextStyle(color: colour, fontSize: 13, fontWeight: FontWeight.w600)),
-              Icon(open ? Icons.expand_less : Icons.expand_more, size: 18, color: palette.text3),
-            ]),
-            if (meta.isNotEmpty || warn.isNotEmpty)
-              Padding(padding: const EdgeInsets.only(top: 2), child: Text.rich(TextSpan(children: [
-                TextSpan(text: meta.join(' · ')),
-                if (warn.isNotEmpty) TextSpan(text: '${meta.isEmpty ? '' : ' · '}${warn.join(' · ')}', style: TextStyle(color: palette.amber)),
-              ]), key: ValueKey('grantMeta:$cellKey'), style: TextStyle(color: palette.text3, fontSize: 12, height: 1.45))),
-          ])),
-        ),
-        if (open && days != null)
-          Padding(padding: const EdgeInsets.fromLTRB(10, 0, 10, 10), child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            SizedBox(width: 92, child: TextField(key: ValueKey('grantDays:$cellKey'), controller: days, keyboardType: TextInputType.number,
-                style: TextStyle(color: palette.text, fontSize: 14),
-                decoration: InputDecoration(isDense: true, hintText: '天数', suffixText: '天', filled: true, fillColor: palette.surface,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: palette.line))))),
-            button('授权', onGrant, key: 'grantYes', lead: true),
-            if (cell.direct) button('收回', onRevoke, key: 'grantRevoke'),
-            if (project.isNotEmpty && cell.own) button('跟所有项目', onReset, key: 'grantReset'),
-            Text('天数空着就不限期', style: TextStyle(color: palette.text3, fontSize: 11.5)),
-          ])),
-      ]),
-    );
+/// A text in the 规矩 sheet with its box: [kept] the words the box began from and [base] their version (what a save is checked
+/// against). It is an edit once the box holds other words.
+class _TextEdit {
+  _TextEdit(String text, this.base) : kept = text, controller = TextEditingController(text: text);
+  final TextEditingController controller;
+  String base, kept;
+  bool saving = false;
+  bool get changed => controller.text != kept;
+  /// The box takes these words (the text as kept now, or as just saved): no edit any more.
+  void reset(String text, String version) {
+    kept = text;
+    base = version;
+    controller.text = text;
   }
 }
 
-/// 要不要授权: a card of 领航's own in the thread, answered right here with the answers it gives (授权 · 再看看 · 这类别提, or 授权 · 取消).
-/// Only the user raises a cell; nothing else answers it (no 按建议办, no words).
-class _GrantCard extends StatefulWidget {
-  const _GrantCard({super.key, required this.item, required this.flow, required this.scope, required this.label, required this.onAnswer, this.basis, this.flash = false});
-  final LeadItem item;
-  final _Flow flow;
-  /// The cell it offers: the project's name (or 所有项目) and the kind of thing, in the backend's words.
-  final String scope, label;
-  final Widget? basis;
-  /// Just jumped to: marked for a moment.
-  final bool flash;
-  final Future<bool> Function(String answer) onAnswer;
-  @override
-  State<_GrantCard> createState() => _GrantCardState();
-}
+/// The key of the box a new playbook is written in.
+const _newPlaybook = 'playbook:';
 
-class _GrantCardState extends State<_GrantCard> {
-  bool busy = false;
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.palette, item = widget.item, grant = item.grant;
-    final facts = [
-      if (widget.label.isNotEmpty) '${widget.scope} ×「${widget.label}」',
-      if (grant?.expires case final until?) '到 ${_day(until)}',
-      if (grant != null && grant.upgrade && grant.total > 0) '一致 ${grant.agree}/${grant.total}',
-    ];
-    Future<void> answer(String option) async {
-      setState(() => busy = true);
-      await widget.onAnswer(option);
-      if (mounted) setState(() => busy = false);
-    }
-    return AnimatedContainer(duration: const Duration(milliseconds: 250),
-        decoration: BoxDecoration(color: widget.flash ? palette.amber.withValues(alpha: 0.14) : Colors.transparent, borderRadius: BorderRadius.circular(12)),
-        child: _LeadMark(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          widget.flow,
-          Container(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-            decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(12), border: Border.all(color: palette.amber.withValues(alpha: 0.45))),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                Icon(Icons.verified_user_outlined, size: 16, color: palette.amber), const SizedBox(width: 6),
-                Text(_kinds['grant']!, style: TextStyle(color: palette.amber, fontSize: 12.5, fontWeight: FontWeight.w600)),
-              ]),
-              const SizedBox(height: 4),
-              Text(item.title.isNotEmpty ? item.title : item.conversation, style: TextStyle(color: palette.text, fontSize: 14.5, fontWeight: FontWeight.w600, height: 1.45)),
-              if (item.asked.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(item.asked, style: TextStyle(color: palette.text2, fontSize: 13.5, height: 1.5))),
-              if (item.why.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(item.why, style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.45))),
-              if (facts.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(facts.join(' · '), style: TextStyle(color: palette.text3, fontSize: 12))),
-              if (widget.basis case final basis?) Padding(padding: const EdgeInsets.only(top: 4), child: basis),
-              const SizedBox(height: 8),
-              Wrap(spacing: 8, runSpacing: 6, children: [
-                for (final (index, option) in item.options.indexed)
-                  index == 0
-                      ? FilledButton(key: ValueKey('grantAnswer:${item.id}:$option'), style: FilledButton.styleFrom(visualDensity: VisualDensity.compact), onPressed: busy ? null : () => answer(option), child: Text(option))
-                      : OutlinedButton(key: ValueKey('grantAnswer:${item.id}:$option'), style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact), onPressed: busy ? null : () => answer(option), child: Text(option)),
-              ]),
-            ]),
-          ),
-          if (_stamp(item.at) case final time?) Padding(padding: const EdgeInsets.only(top: 4), child: _Time(time)),
-        ])));
-  }
-}
-
-const _basisKinds = {'rule': '授权', 'grant': '授权', 'judgment': '判断', 'fact': '事实', 'playbook': '打法'};
-
-/// What a line went by (its basis), as chips: the kind (授权 / 判断 / 事实) and the words, cut short; one deleted since says so, muted.
-/// [compact]: only the first and +N, which unfolds the rest (where a row has little room). A tap on one still there opens it in ⋯.
-class _BasisChips extends StatefulWidget {
-  const _BasisChips({super.key, required this.list, required this.onTap, this.compact = false});
-  final List<LeadBasis> list;
-  final bool compact;
-  final ValueChanged<LeadBasis> onTap;
-  @override
-  State<_BasisChips> createState() => _BasisChipsState();
-}
-
-class _BasisChipsState extends State<_BasisChips> {
-  bool all = false;
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.palette;
-    final folded = widget.compact && !all && widget.list.length > 1;
-    final shown = folded ? widget.list.take(1) : widget.list;
-    Color colour(LeadBasis basis) => basis.gone ? palette.text3 : basis.kind == 'fact' ? palette.green : basis.kind == 'rule' ? palette.amber : palette.accent;
-    Widget chip(LeadBasis basis) => Material(color: palette.fill, borderRadius: BorderRadius.circular(6), child: InkWell(
-          key: ValueKey('basisChip:${basis.ref}'), borderRadius: BorderRadius.circular(6), onTap: basis.gone ? null : () => widget.onTap(basis),
-          child: Container(constraints: const BoxConstraints(maxWidth: 240), padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), child: Text.rich(TextSpan(children: [
-            TextSpan(text: '${_basisKinds[basis.kind] ?? basis.kind} ', style: TextStyle(color: colour(basis), fontWeight: FontWeight.w600)),
-            TextSpan(text: _clip(basis.text, 24), style: TextStyle(color: basis.gone ? palette.text3 : palette.text2, decoration: basis.gone ? TextDecoration.lineThrough : null)),
-            if (basis.gone) TextSpan(text: ' 依据已删除', style: TextStyle(color: palette.text3)),
-          ]), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12))),
-        ));
-    return Wrap(spacing: 5, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-      Text('依据', style: TextStyle(color: palette.text3, fontSize: 12)),
-      for (final basis in shown) chip(basis),
-      if (folded)
-        Material(color: palette.fill, borderRadius: BorderRadius.circular(6), child: InkWell(
-          key: const ValueKey('basisMore'), borderRadius: BorderRadius.circular(6), onTap: () => setState(() => all = true),
-          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), child: Text('+${widget.list.length - 1}', style: TextStyle(color: palette.text2, fontSize: 12))),
-        )),
-    ]);
-  }
-}
-
-/// A 记住？ row part way through: rewritten (改一下), the scope picked, being sent. It belongs to the page, so a redraw keeps it.
-class _RememberDraft extends ChangeNotifier {
-  _RememberDraft(LeadItem item) : text = TextEditingController(text: item.text), why = TextEditingController(text: item.why), project = item.project;
-  final TextEditingController text, why;
-  String project;
-  bool editing = false, busy = false;
-  void change(VoidCallback run) {
-    run();
-    notifyListeners();
-  }
-  @override
-  void dispose() {
-    text.dispose();
-    why.dispose();
-    super.dispose();
-  }
-}
-
-/// The 规矩 sheet's tabs: one row, each with how many it holds; the open one raised on the surface colour, as on the desktop (.lead-tabs).
+/// The 规矩 sheet's tabs: one row, each with a count when there is something to count; the open one raised on the surface colour, as on the desktop (.lead-tabs).
 class _RulesTabs extends StatelessWidget {
   const _RulesTabs({required this.tabs, required this.selected, required this.onSelected});
   final List<(String key, String label, int count)> tabs;
@@ -2939,339 +2897,78 @@ class _RulesTabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return Container(
-      padding: const EdgeInsets.all(2), decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(10)),
-      child: Row(children: [
-        for (final (key, label, count) in tabs)
-          Expanded(child: Semantics(key: ValueKey('rulesTab:$key'), selected: key == selected, button: true, child: Material(
-            color: key == selected ? palette.surface : Colors.transparent, borderRadius: BorderRadius.circular(8),
-            elevation: key == selected ? 0.5 : 0, shadowColor: Colors.black26,
-            child: InkWell(borderRadius: BorderRadius.circular(8), onTap: () => onSelected(key),
-              child: SizedBox(height: 34, child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: Text.rich(TextSpan(children: [
-                TextSpan(text: label, style: TextStyle(fontSize: 13.5, color: key == selected ? palette.text : palette.text2, fontWeight: key == selected ? FontWeight.w600 : FontWeight.w400)),
-                TextSpan(text: ' $count', style: TextStyle(fontSize: 11.5, color: palette.text3)),
-              ])))))))))),
-      ]),
-    );
-  }
-}
-
-/// 范围 on a 记住？ row and on a memory being edited: a small button naming the scope chosen; a tap opens a menu under it,
-/// 所有项目 first, then each project, the chosen one ticked (the 它记得的 filter puts 全部 before them). [id] keys the button; each entry is `[id]:<project>`.
-/// [onChanged] null: it cannot be changed now (the row is being saved).
-class _ScopePicker extends StatelessWidget {
-  const _ScopePicker({required this.id, required this.scopes, required this.current, required this.name, required this.onChanged, this.maxWidth = 240, this.height = 28});
-  final String id, current;
-  /// The button's widest (the name chosen is cut short past it), and its height (36 beside the search, 28 among small buttons).
-  final double maxWidth, height;
-  final List<String> scopes;
-  final String Function(String project) name;
-  final ValueChanged<String>? onChanged;
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.palette, onChanged = this.onChanged;
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      ExcludeSemantics(child: Text('范围', style: TextStyle(color: palette.text3, fontSize: 12))),
-      const SizedBox(width: 6),
-      Flexible(child: Semantics(label: '范围', child: PopupMenuButton<String>(
-        key: ValueKey(id), tooltip: '', enabled: onChanged != null, position: PopupMenuPosition.under, offset: const Offset(0, 4),
-        // A plain list on the surface colour, as small as the names allow; many projects: it stays this tall and scrolls inside.
-        constraints: const BoxConstraints(minWidth: 160, maxWidth: 240, maxHeight: 360), onSelected: onChanged,
-        color: palette.surface, surfaceTintColor: Colors.transparent, elevation: 6, menuPadding: const EdgeInsets.symmetric(vertical: 4),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: palette.line)),
-        itemBuilder: (_) => [
-          // The one chosen: its name in the accent colour with a small tick at the end (no shaded row).
-          for (final project in scopes)
-            PopupMenuItem<String>(key: ValueKey('$id:$project'), value: project, height: 40, padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: Semantics(selected: project == current, child: Row(children: [
-                  Expanded(child: Text(name(project), maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 14, color: project == current ? palette.accent : palette.text, fontWeight: project == current ? FontWeight.w600 : FontWeight.w400))),
-                  if (project == current) Padding(padding: const EdgeInsets.only(left: 8), child: Icon(Icons.check_rounded, key: const ValueKey('scopeChosen'), size: 16, color: palette.accent)),
-                ]))),
-        ],
-        child: Container(
-          height: height, constraints: BoxConstraints(maxWidth: maxWidth), padding: const EdgeInsets.only(left: 10, right: 6),
-          decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(height >= 36 ? 10 : 8), border: Border.all(color: palette.line)),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Flexible(child: Text(name(current), maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: onChanged == null ? palette.text3 : palette.text, fontSize: height >= 36 ? 13.5 : 12.5))),
-            const SizedBox(width: 2),
-            Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: palette.text3),
-          ]),
-        ),
-      ))),
+    return SoftTrack(children: [
+      for (final (key, label, count) in tabs)
+        Expanded(child: Semantics(key: ValueKey('rulesTab:$key'), selected: key == selected, button: true, child: SoftTab(
+          selected: key == selected, onTap: () => onSelected(key),
+          child: FittedBox(fit: BoxFit.scaleDown, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: Text.rich(TextSpan(children: [
+            TextSpan(text: label, style: TextStyle(fontSize: 13.5, color: key == selected ? palette.text : palette.text2, fontWeight: key == selected ? FontWeight.w600 : FontWeight.w400)),
+            if (count > 0) TextSpan(text: ' $count', style: TextStyle(fontSize: 11.5, color: palette.text3)),
+          ])))),
+        ))),
     ]);
   }
 }
 
-/// 记住？: a judgment 领航 offers to keep: its words, why, the scope (所有项目 or a project; the row's own at first), and 记住 / 改一下 / 不用.
-/// Nothing is kept until 记住.
+/// 记住？ by where its line would go: what the row asks, its yes, what it says once kept, and the note under it.
+const _rememberWords = {
+  'memory': (asks: '记住？', yes: '记住', kept: '记住了：', note: '记进「记忆」，只用来帮我判断，不当授权。'),
+  'rules': (asks: '记成规矩？', yes: '记成规矩', kept: '记成规矩了：', note: '记进「规矩」后，这类事我以后直接照它办。'),
+  // (A playbook an older version drafted and the user had not settled yet.)
+  'playbook': (asks: '存成打法？', yes: '存下', kept: '存下了打法：', note: '只是做法，不当授权：批准、合并、推送还是照规矩来。'),
+};
+({String asks, String yes, String kept, String note}) _rememberOf(LeadItem item) => _rememberWords[item.target] ?? _rememberWords['memory']!;
+/// What a 记住？ row would write, in a line: its words; a playbook's name (its first line).
+String _rememberLine(LeadItem item) => item.target == 'playbook' ? item.text.split('\n').first.replaceFirst(RegExp(r'^#\s*'), '') : item.text;
+
+/// 记住？: a line 领航 offers to add to 记忆 or 规矩 (or a playbook to keep): the line as it would be written, where it came from and
+/// holds, and its yes / 不用. Nothing is written until the yes; what it says can be changed afterwards, in the text itself.
 class _RememberRow extends StatelessWidget {
-  const _RememberRow({required this.item, required this.draft, required this.scopes, required this.name, required this.onSave, required this.onSkip});
+  const _RememberRow({required this.item, required this.busy, required this.scope, required this.onSave, required this.onSkip});
   final LeadItem item;
-  final _RememberDraft draft;
-  final List<String> scopes;
-  final String Function(String project) name;
+  final bool busy;
+  /// The project it holds for, in words (所有项目 for every one).
+  final String scope;
   final VoidCallback onSave, onSkip;
   @override
   Widget build(BuildContext context) {
-    final palette = context.palette;
-    final small = TextStyle(color: palette.text2, fontSize: 13, height: 1.45);
-    InputDecoration field(String hint) => InputDecoration(isDense: true, hintText: hint, filled: true, fillColor: palette.surface,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: palette.line)));
+    final palette = context.palette, words = _rememberOf(item);
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 4), padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-      decoration: BoxDecoration(color: Color.alphaBlend(palette.accent.withValues(alpha: 0.06), palette.fill), borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: palette.accent.withValues(alpha: 0.3))),
+      decoration: BoxDecoration(color: Color.alphaBlend(context.soft.accentSoft, palette.surface), borderRadius: BorderRadius.circular(SoftLook.blockRadius)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text.rich(TextSpan(children: [
-          TextSpan(text: '记住？', style: TextStyle(color: palette.accent, fontWeight: FontWeight.w700, fontSize: 13)),
+          TextSpan(text: words.asks, style: TextStyle(color: palette.accent, fontWeight: FontWeight.w700, fontSize: 13)),
           if (item.fromText.isNotEmpty) TextSpan(text: '  来自「${item.fromText}」', style: TextStyle(color: palette.text3, fontSize: 12)),
         ]), maxLines: 1, overflow: TextOverflow.ellipsis),
         const SizedBox(height: 4),
-        if (draft.editing) ...[
-          TextField(key: ValueKey('rememberText:${item.id}'), controller: draft.text, minLines: 1, maxLines: 4, style: TextStyle(color: palette.text, fontSize: 14.5), decoration: field('以后怎么办')),
-          const SizedBox(height: 6),
-          TextField(key: ValueKey('rememberWhy:${item.id}'), controller: draft.why, minLines: 1, maxLines: 3, style: small, decoration: field('为什么（可不填）')),
-        ] else ...[
-          Text('以后：${item.text}', style: TextStyle(color: palette.text, fontSize: 14.5, fontWeight: FontWeight.w600, height: 1.45)),
-          Padding(padding: const EdgeInsets.only(top: 2), child: Text(item.why.isEmpty ? '理由：你没说，我不编' : '因为：${item.why}', style: TextStyle(color: palette.text3, fontSize: 13, height: 1.45))),
-        ],
-        const SizedBox(height: 6),
-        _ScopePicker(id: 'rememberScope:${item.id}', scopes: scopes, current: draft.project, name: name,
-            onChanged: draft.busy ? null : (project) => draft.change(() => draft.project = project)),
+        Text(item.text, key: ValueKey('rememberWords:${item.id}'), maxLines: item.target == 'playbook' ? 12 : null, overflow: item.target == 'playbook' ? TextOverflow.ellipsis : null,
+            style: TextStyle(color: palette.text, fontSize: item.target == 'playbook' ? 13 : 14.5, fontWeight: item.target == 'playbook' ? FontWeight.w400 : FontWeight.w600, height: 1.45)),
+        if (item.why.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(item.why, style: TextStyle(color: palette.text3, fontSize: 13, height: 1.45))),
         const SizedBox(height: 6),
         Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          FilledButton(key: ValueKey('rememberSave:${item.id}'), onPressed: draft.busy ? null : onSave, style: FilledButton.styleFrom(visualDensity: VisualDensity.compact), child: const Text('记住')),
-          TextButton(key: ValueKey('rememberEdit:${item.id}'), onPressed: draft.busy ? null : () => draft.change(() => draft.editing = !draft.editing),
-              style: TextButton.styleFrom(visualDensity: VisualDensity.compact), child: Text(draft.editing ? '不改了' : '改一下')),
-          OutlinedButton(key: ValueKey('rememberSkip:${item.id}'), onPressed: draft.busy ? null : onSkip, style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact), child: const Text('不用')),
+          FilledButton(key: ValueKey('rememberSave:${item.id}'), onPressed: busy ? null : onSave, style: FilledButton.styleFrom(visualDensity: VisualDensity.compact), child: Text(words.yes)),
+          OutlinedButton(key: ValueKey('rememberSkip:${item.id}'), onPressed: busy ? null : onSkip, style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact), child: const Text('不用')),
+          if (item.target == 'memory') Text(scope, style: TextStyle(color: palette.text3, fontSize: 12)),
         ]),
-        Text('记住的只用来给建议，不等于授权。', style: TextStyle(color: palette.text3, fontSize: 11.5)),
+        Text(words.note, style: TextStyle(color: palette.text3, fontSize: 11.5)),
       ]),
     );
   }
 }
 
-/// A 记住？ settled: one quiet line, 记住了：… (and where it holds) or 没记：…; a 存成打法？ one: 存下了打法：… or 没存：….
+/// A 记住？ settled: one quiet line, 记住了：… / 记成规矩了：… / 存下了打法：…, or 没记：….
 class _RememberedLine extends StatelessWidget {
-  const _RememberedLine({super.key, required this.item, required this.text, this.scope = '', this.playbook = false});
+  const _RememberedLine({super.key, required this.item});
   final LeadItem item;
-  final String text, scope;
-  final bool playbook;
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
     final saved = item.done == 'saved';
     return Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text.rich(TextSpan(children: [
-      TextSpan(text: playbook ? (saved ? '存下了打法：' : '没存：') : saved ? '记住了：' : '没记：', style: TextStyle(color: saved ? palette.accent : palette.text3, fontWeight: FontWeight.w600)),
-      TextSpan(text: text),
-      if (scope.isNotEmpty) TextSpan(text: ' · $scope', style: TextStyle(color: palette.text3, fontSize: 12)),
+      TextSpan(text: saved ? _rememberOf(item).kept : '没记：', style: TextStyle(color: saved ? palette.accent : palette.text3, fontWeight: FontWeight.w600)),
+      TextSpan(text: _rememberLine(item)),
     ]), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text2, fontSize: 13, height: 1.45)));
-  }
-}
-
-/// A memory being edited in 它记得的: its words, why and project as changed so far.
-class _MemoryDraft {
-  _MemoryDraft(LeadMemory memory) : text = TextEditingController(text: memory.text), why = TextEditingController(text: memory.why), project = memory.project;
-  final TextEditingController text, why;
-  String project;
-  void dispose() {
-    text.dispose();
-    why.dispose();
-  }
-}
-
-/// One thing 领航 remembers in 它记得的: kind, project, words, why, how often it was used, a fact's check date (可能过时 once old), 改 / 删.
-/// [draft]: being edited (its fields in place of the words).
-class _MemoryRow extends StatelessWidget {
-  const _MemoryRow({super.key, required this.memory, required this.name, required this.scopes, required this.onEdit, required this.onCancel, required this.onScope,
-      required this.onSave, required this.onDelete, this.draft, this.focus = false});
-  final LeadMemory memory;
-  final String Function(String project) name;
-  final List<String> scopes;
-  final _MemoryDraft? draft;
-  /// Opened from a basis chip: marked.
-  final bool focus;
-  final VoidCallback onEdit, onCancel, onSave, onDelete;
-  final ValueChanged<String> onScope;
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.palette, draft = this.draft;
-    final colour = memory.fact ? palette.green : palette.accent;
-    final checked = memory.checked ?? memory.at;
-    final stale = memory.stale;
-    String day(DateTime time) { final wall = wallTime(time); return '${wall.month}月${wall.day}日'; }
-    final meta = [
-      '用过 ${memory.uses} 次',
-      if (memory.fact && checked != null) '查证于 ${day(checked)}',
-    ].join(' · ');
-    InputDecoration field(String hint) => InputDecoration(isDense: true, hintText: hint, border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)));
-    Widget action(String label, VoidCallback onTap, {Key? key, Color? colour}) => TextButton(key: key, onPressed: onTap,
-        style: TextButton.styleFrom(visualDensity: VisualDensity.compact, minimumSize: const Size(0, 28), padding: const EdgeInsets.symmetric(horizontal: 8), tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            foregroundColor: colour ?? palette.text2),
-        child: Text(label, style: const TextStyle(fontSize: 13)));
-    return Container(
-      margin: const EdgeInsets.only(top: 6), padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
-      decoration: BoxDecoration(color: focus ? palette.accent.withValues(alpha: 0.08) : palette.fill, borderRadius: BorderRadius.circular(10),
-          border: focus ? Border.all(color: palette.accent.withValues(alpha: 0.4)) : null),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Container(padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1), decoration: BoxDecoration(color: colour.withValues(alpha: 0.13), borderRadius: BorderRadius.circular(4)),
-              child: Text(memory.fact ? '事实' : '判断', style: TextStyle(color: colour, fontSize: 11.5, fontWeight: FontWeight.w600))),
-          const SizedBox(width: 6),
-          Expanded(child: Text(name(memory.project), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text3, fontSize: 12))),
-          if (draft == null) ...[
-            action('改', onEdit, key: ValueKey('memoryEdit:${memory.id}')),
-            action('删', onDelete, key: ValueKey('memoryDelete:${memory.id}'), colour: palette.red),
-          ],
-        ]),
-        const SizedBox(height: 4),
-        if (draft != null) ...[
-          TextField(key: ValueKey('memoryText:${memory.id}'), controller: draft.text, minLines: 1, maxLines: 4, decoration: field('记的内容')),
-          const SizedBox(height: 6),
-          TextField(key: ValueKey('memoryWhy:${memory.id}'), controller: draft.why, minLines: 1, maxLines: 3, decoration: field(memory.fact ? '查的是什么（可不填）' : '为什么（可不填）')),
-          const SizedBox(height: 6),
-          _ScopePicker(id: 'memoryScope:${memory.id}', scopes: scopes, current: draft.project, name: name, onChanged: onScope),
-          const SizedBox(height: 6),
-          Row(children: [
-            FilledButton(key: ValueKey('memorySave:${memory.id}'), onPressed: onSave, style: FilledButton.styleFrom(visualDensity: VisualDensity.compact), child: const Text('保存')),
-            const SizedBox(width: 6),
-            action('取消', onCancel),
-          ]),
-        ] else ...[
-          Text(memory.text, style: TextStyle(color: palette.text, fontSize: 14.5, fontWeight: FontWeight.w500, height: 1.45)),
-          if (memory.why.isNotEmpty)
-            Text('${memory.fact ? '查的是：' : '因为：'}${memory.why}', style: TextStyle(color: palette.text3, fontSize: 12.5, height: 1.45)),
-          if (memory.sourceText.isNotEmpty)
-            Text('来自：${memory.sourceText}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text3, fontSize: 12, height: 1.45)),
-          Padding(padding: const EdgeInsets.only(top: 2), child: Text.rich(TextSpan(children: [
-            TextSpan(text: meta),
-            if (stale) TextSpan(text: ' · 可能过时', style: TextStyle(color: palette.amber, fontWeight: FontWeight.w600)),
-          ]), style: TextStyle(color: palette.text3, fontSize: 12))),
-        ],
-      ]),
-    );
-  }
-}
-
-/// A playbook's steps, numbered: each with its 验收 and, on a 停点, a mark.
-class _PlaybookSteps extends StatelessWidget {
-  const _PlaybookSteps({required this.steps});
-  final List<LeadPlaybookStep> steps;
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.palette;
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      for (final (index, step) in steps.indexed)
-        Padding(padding: const EdgeInsets.only(top: 3), child: Text.rich(TextSpan(children: [
-          TextSpan(text: '${index + 1}. ${step.text}', style: TextStyle(color: palette.text)),
-          if (step.stop) TextSpan(text: '  停点', style: TextStyle(color: palette.amber, fontWeight: FontWeight.w600, fontSize: 12)),
-          if (step.check.isNotEmpty) TextSpan(text: '\n验收：${step.check}', style: TextStyle(color: palette.text3, fontSize: 12.5)),
-        ]), style: const TextStyle(fontSize: 13.5, height: 1.45))),
-    ]);
-  }
-}
-
-/// 存成打法？: a playbook 领航 offers to keep (or the next version of one, [next]; 0 when the one it replaces is gone): its name, scope,
-/// when to use it, its steps, and 存下 / 不用. Kept as offered; nothing is kept until 存下.
-class _PlaybookRememberRow extends StatelessWidget {
-  const _PlaybookRememberRow({required this.item, required this.busy, required this.scope, required this.next, required this.onSave, required this.onSkip});
-  final LeadItem item;
-  final bool busy;
-  final String scope;
-  final int? next;
-  final VoidCallback onSave, onSkip;
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.palette, draft = item.playbook;
-    final faint = TextStyle(color: palette.text3, fontSize: 12.5, height: 1.45);
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 4), padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-      decoration: BoxDecoration(color: Color.alphaBlend(palette.accent.withValues(alpha: 0.06), palette.fill), borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: palette.accent.withValues(alpha: 0.3))),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text.rich(TextSpan(children: [
-          TextSpan(text: '存成打法？', style: TextStyle(color: palette.accent, fontWeight: FontWeight.w700, fontSize: 13)),
-          if (next case final version?) TextSpan(text: version > 0 ? '  改成 v$version' : '  改一套已有的', style: TextStyle(color: palette.text3, fontSize: 12)),
-        ])),
-        const SizedBox(height: 4),
-        Text.rich(TextSpan(children: [
-          TextSpan(text: draft?.name ?? item.text, style: TextStyle(color: palette.text, fontSize: 14.5, fontWeight: FontWeight.w600)),
-          TextSpan(text: ' · $scope', style: TextStyle(color: palette.text3, fontSize: 12)),
-        ]), style: const TextStyle(height: 1.45)),
-        if (item.source == 'lead') Text('我从你的对话里看出来的', style: faint),
-        if (draft != null && draft.when.isNotEmpty) Text('什么时候用：${draft.when}', style: faint),
-        if (draft != null && draft.note.isNotEmpty) Text('改了什么：${draft.note}', style: faint),
-        if (draft != null) _PlaybookSteps(steps: draft.steps),
-        const SizedBox(height: 6),
-        Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          FilledButton(key: ValueKey('rememberSave:${item.id}'), onPressed: busy ? null : onSave, style: FilledButton.styleFrom(visualDensity: VisualDensity.compact), child: const Text('存下')),
-          OutlinedButton(key: ValueKey('rememberSkip:${item.id}'), onPressed: busy ? null : onSkip, style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact), child: const Text('不用')),
-        ]),
-        Text('打法只是做法，不给任何权限。', style: TextStyle(color: palette.text3, fontSize: 11.5)),
-      ]),
-    );
-  }
-}
-
-/// A playbook in 打法: name and version, scope, when to use it, steps, how much it is in use, the 上限 (1–10), its versions with
-/// 回到这版 on the older ones, and 删除.
-class _PlaybookRow extends StatelessWidget {
-  const _PlaybookRow({super.key, required this.playbook, required this.scope, required this.onLimit, required this.onRollback, required this.onDelete, this.focus = false});
-  final LeadPlaybook playbook;
-  final String scope;
-  final bool focus;
-  final ValueChanged<int> onLimit, onRollback;
-  final VoidCallback onDelete;
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.palette, item = playbook;
-    final faint = TextStyle(color: palette.text3, fontSize: 12.5, height: 1.45);
-    String day(DateTime time) { final wall = wallTime(time); return '${wall.month}月${wall.day}日'; }
-    Widget small(String label, VoidCallback? onTap, {Key? key, Color? colour}) => TextButton(key: key, onPressed: onTap,
-        style: TextButton.styleFrom(visualDensity: VisualDensity.compact, minimumSize: const Size(0, 28), padding: const EdgeInsets.symmetric(horizontal: 8), tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            foregroundColor: colour ?? palette.text2),
-        child: Text(label, style: const TextStyle(fontSize: 13)));
-    Widget step(IconData icon, int to, Key key) => IconButton(key: key, visualDensity: VisualDensity.compact, iconSize: 18, constraints: const BoxConstraints(minWidth: 32, minHeight: 32), padding: EdgeInsets.zero,
-        onPressed: to < 1 || to > 10 ? null : () => onLimit(to), icon: Icon(icon));
-    return Container(
-      margin: const EdgeInsets.only(top: 6), padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
-      decoration: BoxDecoration(color: focus ? palette.accent.withValues(alpha: 0.08) : palette.fill, borderRadius: BorderRadius.circular(10),
-          border: focus ? Border.all(color: palette.accent.withValues(alpha: 0.4)) : null),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Expanded(child: Text.rich(TextSpan(children: [
-            TextSpan(text: '${item.name} v${item.version}', style: TextStyle(color: palette.text, fontSize: 14.5, fontWeight: FontWeight.w600)),
-            TextSpan(text: ' · $scope', style: TextStyle(color: palette.text3, fontSize: 12)),
-          ]))),
-          small('删除', onDelete, key: ValueKey('playbookDelete:${item.id}'), colour: palette.red),
-        ]),
-        if (item.when.isNotEmpty) Text('什么时候用：${item.when}', style: faint),
-        _PlaybookSteps(steps: item.steps),
-        const SizedBox(height: 4),
-        Row(children: [
-          Expanded(child: Text('在做 ${item.open}/${item.maxOpen} · 用过 ${item.uses} 次', key: ValueKey('playbookMeta:${item.id}'), style: faint)),
-          Text('上限', style: faint),
-          step(Icons.remove, item.maxOpen - 1, ValueKey('playbookLess:${item.id}')),
-          Text('${item.maxOpen}', key: ValueKey('playbookMax:${item.id}'), style: TextStyle(color: palette.text, fontSize: 13.5)),
-          step(Icons.add, item.maxOpen + 1, ValueKey('playbookMore:${item.id}')),
-        ]),
-        if (item.versions.length > 1) ...[
-          Text('版本', style: faint),
-          for (final version in item.versions.reversed)
-            Row(children: [
-              Expanded(child: Text([
-                'v${version.v}',
-                if (version.at case final at?) day(at),
-                if (version.note.isNotEmpty) version.note,
-                if (version.v == item.version) '在用',
-              ].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: version.v == item.version ? palette.text2 : palette.text3, fontSize: 12.5))),
-              if (version.v != item.version) small('回到这版', () => onRollback(version.v), key: ValueKey('playbookRollback:${item.id}:${version.v}')),
-            ]),
-        ],
-      ]),
-    );
   }
 }
 
@@ -3293,8 +2990,8 @@ class _ToolServerRow extends StatelessWidget {
             foregroundColor: colour ?? palette.text2),
         child: Text(label, style: const TextStyle(fontSize: 13)));
     return Container(
-      margin: const EdgeInsets.only(top: 6), padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
-      decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(10)),
+      margin: const EdgeInsets.only(top: 8), padding: const EdgeInsets.fromLTRB(14, 10, 8, 12),
+      decoration: BoxDecoration(color: context.soft.block, borderRadius: BorderRadius.circular(SoftLook.blockRadius)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Expanded(child: Text.rich(TextSpan(children: [
@@ -3316,14 +3013,14 @@ class _ToolServerRow extends StatelessWidget {
             Text(tool.name, style: TextStyle(fontFamily: 'monospace', fontSize: 13, color: palette.text)),
             if (tool.description.isNotEmpty) Text(tool.description, maxLines: 2, overflow: TextOverflow.ellipsis, style: faint),
             const SizedBox(height: 2),
-            Wrap(spacing: 6, runSpacing: 4, children: [
+            Theme(data: softOnBlock(Theme.of(context)), child: Wrap(spacing: 6, runSpacing: 4, children: [
               for (final key in order)
                 ChoiceChip(key: ValueKey('toolTier:${item.id}:${tool.name}:$key'), visualDensity: VisualDensity.compact, selected: tool.tier == key,
                     label: Text(tiers[key] ?? key, style: const TextStyle(fontSize: 12.5)),
                     onSelected: (_) {
                       if (tool.tier != key) onTier(tool.name, key);
                     }),
-            ]),
+            ])),
           ])),
       ]),
     );
@@ -3355,13 +3052,14 @@ class _ToolCardState extends State<_ToolCard> {
       await widget.onAnswer(option);
       if (mounted) setState(() => busy = false);
     }
-    return AnimatedContainer(duration: const Duration(milliseconds: 250),
-        decoration: BoxDecoration(color: widget.flash ? palette.amber.withValues(alpha: 0.14) : Colors.transparent, borderRadius: BorderRadius.circular(12)),
+    final look = context.soft;
+    return AnimatedContainer(duration: _motion(context, 250),
+        decoration: BoxDecoration(color: widget.flash ? look.emberSoft : Colors.transparent, borderRadius: BorderRadius.circular(SoftLook.rowRadius)),
         child: _LeadMark(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           widget.flow,
           Container(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-            decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(12), border: Border.all(color: palette.amber.withValues(alpha: 0.45))),
+            margin: const EdgeInsets.only(top: 4), padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(SoftLook.cardRadius), boxShadow: look.lift),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
                 Icon(Icons.extension_outlined, size: 16, color: palette.amber), const SizedBox(width: 6),
@@ -3375,8 +3073,8 @@ class _ToolCardState extends State<_ToolCard> {
               if (args.isNotEmpty && args != '{}') ...[
                 const SizedBox(height: 6),
                 Container(
-                  width: double.infinity, padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-                  decoration: BoxDecoration(color: palette.fill, borderRadius: BorderRadius.circular(8)),
+                  width: double.infinity, padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                  decoration: BoxDecoration(color: look.block, borderRadius: BorderRadius.circular(12)),
                   child: Text(args, key: ValueKey('toolArgs:${item.id}'), maxLines: long && !unfolded ? 3 : null, overflow: long && !unfolded ? TextOverflow.ellipsis : null,
                       style: TextStyle(fontFamily: 'monospace', fontSize: 12, color: palette.text2, height: 1.4)),
                 ),

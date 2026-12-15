@@ -1,12 +1,12 @@
 // 领航 on several things at once: its own thread, each channel's, each task's are lanes of their own. The user's words never wait
 // behind an event, one task's events never behind another's, and what stops in one task's conversations is taken up in order, in
-// the conversation kept for that task (what was said in the task is there to read); an approval is settled apart, from nothing.
+// the conversation kept for that task (what was said in the task is there to read), approvals and questions as well.
 // Words said while 领航 is on the user's line before go into that run, which answers both.
 // The backend is the in-memory stand-in (lead-world.mjs); the model's answers can be held back.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { until } from './helpers.mjs';
-import { rig, sleep } from './lead-world.mjs';
+import { CHECKING, rig, sleep } from './lead-world.mjs';
 import { run } from '../dist/lead-engine.js';
 import { systemModel } from './helpers.mjs';
 import { mkdtempSync } from 'node:fs';
@@ -20,6 +20,8 @@ const ended = (w, c, extra = {}) => w.turn(c, { status: 'done', answer: '查完�
 const idle = lead => until(() => lead.view().working, value => value === null, 'idle');
 const heard = request => JSON.stringify(request.body.messages);
 const replies = lead => lead.view().items.filter(item => item.type === 'lead').map(item => item.text);
+/** The conversation an event the model is told of is about: the first one its facts name. */
+const about = event => /（ID (c\d+)）/.exec(event)?.[1] ?? '';
 /** An answer the test lets go when it wants: `held(n)` waits for n of them to be asked for, `go()` lets all of them through. */
 function gate() {
   const waiting = [];
@@ -48,7 +50,7 @@ test('the user\'s words are answered while events are still looked at; two tasks
     assert.equal(lead.taskLinks().get(also.id).taskId, task);
     ended(r.w, one, { prompt: '查登录页' });
     ended(r.w, two, { prompt: '查账单' });
-    r.w.script = ({ event, said }) => event ? events.hold([['reply', { text: '接着改', reason: '只读，接着办' }]]) : said ? '在，听着呢' : '没事';
+    r.w.script = ({ event, said, results }) => results ? '' : event ? events.hold([['reply', { conversation: about(event), text: '接着改', reason: '只读，接着办' }]]) : said ? '在，听着呢' : '没事';
     lead.scan();
     // Both are with the model before either is answered.
     await events.held(2);
@@ -64,28 +66,28 @@ test('the user\'s words are answered while events are still looked at; two tasks
     // A turn ends in the first task's other conversation meanwhile: it waits for what the task is on, and for nothing else.
     ended(r.w, also, { prompt: '查手机端登录页' });
     for (let index = 0; index < 5; index += 1) { lead.scan(); await sleep(5); }
-    const about = () => r.llm.requests.filter(request => /现在要你处理的事/.test(request.prompt));
-    assert.equal(about().length, 2, 'the task\'s next event has not started');
+    const told = () => r.llm.requests.filter(request => /现在要你处理的事/.test(request.prompt) && !request.results);
+    assert.equal(told().length, 2, 'the task\'s next event has not started');
     events.go();
     await events.held(1);
-    assert.match(about()[2].prompt, /对话「登录页改版 · 手机端」/);
+    assert.match(told()[2].prompt, /对话「登录页改版 · 手机端」/);
     // It is read in the task's conversation: what was settled about the first is there.
-    assert.match(heard(about()[2]), /对话「登录页改版」[\s\S]*"name":"reply"/);
-    assert.doesNotMatch(heard(about()[2]), /账单导出/);
+    assert.match(heard(told()[2]), /对话「登录页改版」[\s\S]*"name":"reply"/);
+    assert.doesNotMatch(heard(told()[2]), /账单导出/);
     events.go();
     await idle(lead);
     assert.equal(r.w.counts.send, 3);
   } finally { events.go(); await r.close(); }
 });
 
-test('what stops in a task\'s conversation is read in the conversation kept for the task; an approval is settled apart, from nothing', { timeout: 60_000 }, async () => {
+test('what stops in a task\'s conversation is read in the conversation kept for the task, a question asked there too', { timeout: 60_000 }, async () => {
   const r = await rig({ delegated: true });
   try {
     r.seed(null, on);
     const lead = r.lead();
     const c = r.w.conv('支付回调');
     const taskId = lead.taskLinks().get(c.id).taskId;
-    r.w.script = ({ event, said }) => said ? '记下了' : /这一轮结束了/.test(event) ? [['reply', { text: '接着查', reason: '只读' }]] : '没事';
+    r.w.script = ({ event, said, results }) => results ? '' : said ? '记下了' : /这一轮结束了/.test(event) ? [['reply', { conversation: about(event), text: '接着查', reason: '只读' }]] : '没事';
     lead.say('这件事只许看，不许改线上配置', [], { taskId });
     await idle(lead);
     const before = r.llm.requests.length;
@@ -106,7 +108,8 @@ test('what stops in a task\'s conversation is read in the conversation kept for 
     const again = r.llm.requests.slice(second).find(request => /这一轮结束了/.test(request.prompt));
     assert.ok(again);
     assert.match(heard(again), /查完了，要我接着改吗？[\s\S]*"name":"reply"[\s\S]*查到了，是签名校验的问题/);
-    // An approval asked there: nothing of the task's conversation goes with it.
+    // A question asked there is the task's too: it is put to the same kept conversation, what the user said in the task with it,
+    // and what the conversation asked stays fenced material.
     const d = r.w.conv('支付回调 · 修复');
     const linked = lead.taskLinks().get(d.id).taskId;
     lead.say('修的时候别动签名密钥', [], { taskId: linked });
@@ -115,9 +118,8 @@ test('what stops in a task\'s conversation is read in the conversation kept for 
     r.w.turn(d, { status: 'running', permission: { id: 'p1', title: '选一个', details: '', questions: [{ question: '用哪个库', options: [{ label: 'zod' }, { label: 'yup' }] }] } });
     await r.settle(lead);
     const approval = r.llm.requests.slice(third).find(request => /用哪个库/.test(request.prompt));
-    assert.ok(approval, 'the approval was put to the model');
-    assert.doesNotMatch(heard(approval), /修的时候别动签名密钥/);
-    assert.equal(approval.body.messages.filter(message => message.role === 'user').length, 1);
+    assert.ok(approval, 'the question was put to the model');
+    assert.match(heard(approval), /修的时候别动签名密钥[\s\S]*<对话内容>\\n问题：用哪个库/);
   } finally { await r.close(); }
 });
 
@@ -190,7 +192,7 @@ test('words given to a run that stops before its model saw them are not lost: th
   } finally { first.go(); await r.close(); }
 });
 
-test('the user is answered one line at a time, wherever it was said: the page shows that run, and its steps can be read while it goes on', { timeout: 60_000 }, async () => {
+test('the user is answered one line at a time, wherever it was said: the page shows that run', { timeout: 60_000 }, async () => {
   const r = await rig();
   const answers = gate();
   try {
@@ -204,9 +206,8 @@ test('the user is answered one line at a time, wherever it was said: the page sh
     assert.deepEqual([b.into, b.queued], [undefined, true]);
     const view = lead.view();
     assert.deepEqual([view.run, view.chatTurn.id], ['u:' + a.id, a.id]);
-    // (Asked from outside the run, as the page does.)
-    assert.equal(lead.run(view.liveRun).live, true);
-    assert.equal(lead.run('none'), undefined);
+    assert.equal(typeof view.liveRun, 'string');
+    assert.deepEqual(view.going, []);
     answers.go();
     await answers.held(1);
     assert.equal(lead.view().run, 'u:' + b.id);
@@ -214,6 +215,69 @@ test('the user is answered one line at a time, wherever it was said: the page sh
     await idle(lead);
     assert.deepEqual(replies(lead), ['主线里答的', '任务里答的']);
   } finally { answers.go(); await r.close(); }
+});
+
+test('the runs going on for events are listed with what each is doing, and each can be stopped by itself; what a run did stays with the line it wrote', { timeout: 60_000 }, async () => {
+  const r = await rig();
+  const looks = gate(), answers = gate();
+  try {
+    r.seed(null, on);
+    const box = r.room(['app']);
+    const lead = r.lead();
+    const one = r.w.conv('登录页改版');
+    const two = r.w.conv('账单导出');
+    lead.setFollow(one.id, true);
+    lead.setFollow(two.id, true);
+    const task = lead.taskLinks().get(one.id).taskId;
+    ended(r.w, one, { prompt: '查登录页' });
+    ended(r.w, two, { prompt: '查账单' });
+    // Each looks into the project first, in 领航's 工作间 (held while it does), then lets its conversation go on.
+    const exec = box.exec;
+    box.exec = (command, options) => !command.includes('PRIVATE_PATH') ? exec(command, options)
+      : looks.hold({ exitCode: 0 }).then(result => { options?.onData?.(Buffer.from('PRIVATE_OUTPUT')); return result; });
+    r.w.script = ({ event, results }) => !event ? answers.hold('在，听着呢')
+      : results ? (results.includes('做了') ? '' : [['reply', { conversation: about(event), text: '接着改', reason: '只读，接着办' }]])
+      : { text: '先看一眼它改了什么。', calls: [['bash', { command: 'git diff --stat PRIVATE_PATH' }]] };
+    lead.scan();
+    await looks.held(2);
+    // Both are on the page, each with its conversation, its task and the step it is on; neither is the run the box's 停止 names.
+    let view = lead.view();
+    assert.deepEqual(view.going.map(item => [item.conversation, item.label, item.step, item.steps.map(step => [step.title, step.target, step.status, step.summary])]), [
+      ['登录页改版', '这一轮结束了', '正在运行命令', [['运行命令', 'git diff', 'running', '先看一眼它改了什么。']]],
+      ['账单导出', '这一轮结束了', '正在运行命令', [['运行命令', 'git diff', 'running', '先看一眼它改了什么。']]]]);
+    assert.deepEqual([view.going[0].conversationId, view.going[0].taskId, view.going[0].projectId], [one.id, task, 'app']);
+    assert.equal(view.going[0].task, lead.view().board.tasks.find(item => item.id === task).title);
+    assert.deepEqual([view.run, view.chatTurn, view.liveRun, view.step, view.working], [null, null, null, '', '登录页改版']);
+    assert.doesNotMatch(JSON.stringify(view), /PRIVATE_/);
+    // The user's words meanwhile are a run of their own: the box names that one, the list still the two events'.
+    const mine = lead.say('在吗');
+    await answers.held(1);
+    view = lead.view();
+    assert.deepEqual([view.run, view.working, view.going.length], ['u:' + mine.id, '你的话', 2]);
+    // 停止 on the first: only that run ends, its step cut short, and the conversation is handed to the user.
+    assert.equal(lead.stop(view.going[0].run), true);
+    assert.equal(lead.view().going[0].step, '正在停止');
+    looks.go();
+    answers.go();
+    await idle(lead);
+    view = lead.view();
+    assert.deepEqual(view.going, []);
+    const card = view.items.find(item => item.type === 'ask' && item.conversationId === one.id);
+    assert.equal(card.why, '你让我停下了，这件你来');
+    assert.deepEqual(card.steps.map(step => [step.title, step.status]), [['运行命令', 'interrupted']]);
+    // The other went through: what it did is folded with the line that says what it settled.
+    const did = view.items.find(item => item.type === 'did' && item.conversationId === two.id);
+    assert.deepEqual(did.steps.map(step => [step.title, step.target, step.status]), [['运行命令', 'git diff', 'completed'], ['回复对话', '「账单导出」', 'completed']]);
+    assert.equal(r.w.counts.send, 1);
+    // The user's own answer has no steps of an event's, and no line shows a run's steps twice.
+    assert.equal(view.items.filter(item => item.steps).length, 2);
+    // (What a line keeps of its looks, its 依据, is its own; the steps never carry a command or what it gave back.)
+    assert.doesNotMatch(JSON.stringify(view.items.flatMap(item => item.steps ?? [])), /PRIVATE_/);
+    // After a restart the steps are still with their lines (a call the old process left running reads as cut short).
+    const again = r.lead().view();
+    assert.deepEqual(again.items.find(item => item.id === did.id).steps, did.steps);
+    assert.deepEqual(again.items.find(item => item.id === card.id).steps, card.steps);
+  } finally { looks.go(); answers.go(); await r.close(); }
 });
 
 test('stopping 领航 ends what it was looking at for the conversations, not its answer to the user', { timeout: 60_000 }, async () => {
@@ -264,4 +328,40 @@ test('the engine: words added while the model writes its last words get one more
     assert.deepEqual(taken, []);
     assert.equal(ending.requests.length, 1);
   } finally { await ending.close(); }
+});
+
+test('a run whose end finds the host failing (the workspace taken away under it) ends quietly: nothing is left unhandled, and its lane is free again', { timeout: 60_000 }, async () => {
+  const r = await rig();
+  const check = gate();
+  const unhandled = [];
+  const note = reason => unhandled.push(reason);
+  process.on('unhandledRejection', note);
+  try {
+    r.seed(null, on);
+    const lead = r.lead();
+    const c = r.w.conv('登录页改版');
+    lead.setFollow(c.id, true);
+    ended(r.w, c);
+    // The task's session reads the finished turn and leaves it; the overall check that comes by itself is held.
+    r.w.script = ({ prompt, results }) => results ? '' : prompt.includes(CHECKING) ? check.hold('') : [['nothing', {}]];
+    lead.scan();
+    await check.held(1);
+    // While the check is with the model, the host can no longer list its conversations (its directory was deleted).
+    const conversations = r.host.conversations;
+    r.host.conversations = () => { throw new Error('ENOENT: no such file or directory'); };
+    check.go();
+    await sleep(300);
+    assert.deepEqual(unhandled, []);
+    r.host.conversations = conversations;
+    await idle(lead);
+    // The task's lane is free: the user's word in the task is answered.
+    r.w.script = ({ said, results }) => results ? '' : said ? '在，听着呢' : '';
+    lead.say('还在吗', [], { taskId: lead.taskLinks().get(c.id).taskId });
+    await idle(lead);
+    assert.ok(replies(lead).includes('在，听着呢'));
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off('unhandledRejection', note);
+    await r.close();
+  }
 });

@@ -223,5 +223,11 @@
     return show({ name: path.split('/').pop(), subtitle: path, preview: route + '&preview=1', read: () => CF.get(route) });
   }
 
-  CF.files = { sent, tree, tab, glyph, preview, previewUpload, save, card, htmlFrame };
+  /** A file 领航 wrote in its own directory (a task's 成果, deliverables/<task id>/…): read through GET lead/files. */
+  function leadFile(path) {
+    const route = 'lead/files?path=' + encodeURIComponent(path);
+    return show({ name: path.split('/').pop(), subtitle: '领航写的 · ' + path.replace(/^deliverables\/[^/]+\//, ''), preview: route + '&preview=1', read: () => CF.get(route + '&raw=1') });
+  }
+
+  CF.files = { sent, leadFile, tree, tab, glyph, preview, previewUpload, save, card, htmlFrame };
 })();

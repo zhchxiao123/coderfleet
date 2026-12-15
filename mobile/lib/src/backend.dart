@@ -301,7 +301,7 @@ class BackendClient {
 
   /// Long poll of the conversation list: returns null when nothing changed within [wait].
   /// Only the [limit] most recent conversations come back; `total` counts all of them. (A search is GET search.)
-  Future<({String etag, List<Conversation> conversations, int total, List<ScheduleFailure> scheduleFailures, List<TaskNotice> taskNotices})?> conversationChanges(String since,
+  Future<({String etag, List<Conversation> conversations, int total, List<ScheduleFailure> scheduleFailures, List<TaskNotice> taskNotices, List<LeadNotice> leadNotices})?> conversationChanges(String since,
       {Duration wait = const Duration(seconds: 25), required int limit}) async {
     final data = asMap(await _call('GET',
         'conversations/changes?since=${Uri.encodeQueryComponent(since)}&wait=${wait.inMilliseconds}&limit=$limit',
@@ -311,7 +311,9 @@ class BackendClient {
     // A backend from before paging sends everything and no total.
     return (etag: data['etag'] as String? ?? '', conversations: conversations, total: data['total'] is int ? data['total'] as int : conversations.length,
         scheduleFailures: parseList(data['scheduleFailures'], ScheduleFailure.fromJson),
-        taskNotices: parseList(data['taskNotices'], TaskNotice.fromJson).where((n) => n.valid).toList());
+        taskNotices: parseList(data['taskNotices'], TaskNotice.fromJson).where((n) => n.valid).toList(),
+        // (A backend from before them lists none.)
+        leadNotices: parseList(data['leadNotices'], LeadNotice.fromJson).where((n) => n.valid).toList());
   }
 
   /// Long poll of one conversation's [last] latest turns.
@@ -447,6 +449,15 @@ class BackendClient {
     return (name: data['name'] as String? ?? path.split('/').last, bytes: base64Decode(data['data'] as String? ?? ''));
   }
 
+  /// A file 领航 wrote in its own directory (a task's 成果, `deliverables/<task id>/…`), as the file view shows it.
+  Future<FilePreview> leadFilePreview(String path) => _preview('lead/files?path=${Uri.encodeQueryComponent(path)}&preview');
+
+  /// Such a file whole (up to 50 MB), to save on the phone.
+  Future<({String name, Uint8List bytes})> leadFile(String path) async {
+    final data = asMap(await _call('GET', 'lead/files?path=${Uri.encodeQueryComponent(path)}&raw=1', timeout: const Duration(seconds: 300)));
+    return (name: data['name'] as String? ?? path.split('/').last, bytes: base64Decode(data['data'] as String? ?? ''));
+  }
+
   /// Branches a new conversation off a finished Claude answer.
   Future<Conversation> fork(String conversationId, String turnId) async =>
       Conversation.fromJson(asMap(await _call('POST', 'conversations/$conversationId/fork', body: {'turnId': turnId})));
@@ -516,36 +527,38 @@ class BackendClient {
   /// 思考量: how much 领航's model thinks before it answers (one of [LeadView.thinkingLevels]).
   Future<void> leadThinking(String level) => _call('PUT', 'lead/model', body: {'thinking': level});
 
+  /// 每天的花费上限: the most 领航's model may cost in a day, in USD (0: no cap). What is not such a number is refused, and said.
+  Future<void> leadSpendCap(Object cap) => _call('PUT', 'lead/model', body: {'spendCap': cap});
+
+  /// 巡查: whether 领航 looks over the tasks by itself every few minutes.
+  Future<void> leadPatrol(bool on) => _call('PUT', 'lead/model', body: {'patrol': on});
+
+  /// 简报时间: when its daily brief is written (`HH:MM` on the workspace's clock); '' for none.
+  Future<void> leadBriefAt(String time) => _call('PUT', 'lead/model', body: {'briefAt': time});
+
   /// Takes back what 领航 settled (stops the turn it started or let go on).
   Future<void> leadUndo(String didId) => _call('POST', 'lead/undo/$didId');
-
-  /// 改口 on what 领航 said for the user in a conversation ([LeadItem.amend]): it does not count, [text] goes there as the user's own
-  /// words. On an offer it left alone [text] may be empty: the conversation is told to go ahead with it.
-  Future<void> leadAmend(String didId, String text) => _call('POST', 'lead/amend/$didId', body: {'text': text});
 
   /// 这几件都按建议办: each card ([LeadItem.advised]) is answered as 领航 advised. Returns why, for those left unanswered.
   /// [ticked]: the cards whose tick is on; each takes it along, as its own button would.
   Future<List<String>> leadFollow(List<String> askIds, {List<String> ticked = const []}) async =>
       [for (final item in parseList(asMap(await _call('POST', 'lead/follow', body: {'ids': askIds, if (ticked.isNotEmpty) 'rule': ticked}))['left'], (json) => json)) '${item['error'] ?? ''}'.trim()];
 
-  /// What 领航 remembers ([LeadView.memories]): `delete` one, or `edit` its words, why or project ('' every project; only what is given changes).
-  /// Refused (409) for a project there is not, or words that would grant something. Returns the view.
-  Future<LeadView> leadChangeMemory(String id, String action, {String? text, String? why, String? project}) async => LeadView.fromJson(asMap(await _call('POST', 'lead/memories',
-      body: {'id': id, 'action': action, if (action == 'edit') 'patch': {'text': ?text, 'why': ?why, 'project': ?project}})));
+  /// 记住？ ([LeadView.remembering]): `save` adds its line to 记忆 or 规矩, `skip` waves it off. Returns the view.
+  Future<LeadView> leadRemember(String id, String action) async => LeadView.fromJson(asMap(await _call('POST', 'lead/remember/$id', body: {'action': action})));
 
-  /// 记住？ ([LeadView.remembering]): `save` it (as offered, or with the words, why and project given) or `skip` it. Returns the view.
-  Future<LeadView> leadRemember(String id, String action, {String? text, String? why, String? project}) async =>
-      LeadView.fromJson(asMap(await _call('POST', 'lead/remember/$id', body: {'action': action, 'text': ?text, 'why': ?why, 'project': ?project})));
+  /// 规矩、记忆、打法: the three texts 领航 goes by, whole, each with the version a save is checked against.
+  Future<LeadKnowledge> leadKnowledge() async => LeadKnowledge.fromJson(asMap(await _call('GET', 'lead/knowledge')));
 
-  /// A cell of the 授权 grid ([LeadView.grantCells]): `grant` makes it L2 (for [days], 1..365, or no end), `revoke` makes it ask (a project
-  /// held back even where 所有项目 is L2), `reset` lets a project row with a setting of its own follow 所有项目 again. Returns the view.
-  Future<LeadView> leadSetGrant({required String action, required String project, required String type, int? days}) async =>
-      LeadView.fromJson(asMap(await _call('POST', 'lead/grants', body: {'action': action, 'project': project, 'type': type, 'days': ?days})));
+  /// Saves 规矩 (`rules`) or 记忆 (`memory`) whole. [base]: the version that was edited; refused (409, in words) when the text changed
+  /// meanwhile (the other App, or a line 领航 added), or is too long. Returns the texts as they are now.
+  Future<LeadKnowledge> leadSaveText(String kind, {required String text, required String base}) async =>
+      LeadKnowledge.fromJson(asMap(await _call('PUT', 'lead/knowledge/$kind', body: {'text': text, 'base': base})));
 
-  /// A playbook ([LeadView.playbooks]): `rollback` brings [version] back (as the newest version), `limit` sets how many conversations
-  /// may go along it at once ([maxOpen], 1–10), `delete` drops it. Returns the view.
-  Future<LeadView> leadPlaybook({required String action, required String id, int? version, int? maxOpen}) async =>
-      LeadView.fromJson(asMap(await _call('POST', 'lead/playbooks', body: {'action': action, 'id': id, 'version': ?version, 'maxOpen': ?maxOpen})));
+  /// Saves a playbook ([slug] '' and [base] '': a new one, named by its first heading) or, with [remove], deletes it; refused as
+  /// [leadSaveText] is. Returns the texts as they are now.
+  Future<LeadKnowledge> leadSavePlaybook({required String slug, required String text, required String base, bool remove = false}) async =>
+      LeadKnowledge.fromJson(asMap(await _call('PUT', 'lead/knowledge/playbook', body: {'slug': slug, 'text': text, 'base': base, if (remove) 'remove': true})));
 
   /// What the phone may do with an outside tool server ([LeadView.tools]): `tier` sets [tool]'s tier (`off` / `read` / `ask`), `disable`
   /// switches the server off, `remove` takes it away. Connecting one and switching it on again are the desktop App's. Returns the view.

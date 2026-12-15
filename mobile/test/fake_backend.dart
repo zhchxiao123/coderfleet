@@ -47,6 +47,9 @@ class FakeBackend {
   final schedules = <Map<String, dynamic>>[];
   /// 定时 whose latest run by the clock did not start, as the conversation feed lists them.
   final taskNotices = <Map<String, dynamic>>[];
+  /// What 领航 said unasked lately (a brief, what a patrol or an alarm turned up), as the conversation feed lists it.
+  final leadNotices = <Map<String, dynamic>>[];
+  void leadSaid(Map<String, dynamic> notice) { leadNotices.add(notice); _touch(); }
   String Function(Map<String, dynamic>)? boardAction;
   final scheduleFailures = <Map<String, dynamic>>[];
   final turns = <String, List<Map<String, dynamic>>>{};
@@ -54,6 +57,8 @@ class FakeBackend {
   final uploads = <String, String>{};
   /// What a sent file (CF_SEND) holds, by its path as the answer names it; any other reads as "file".
   final sentFiles = <String, List<int>>{};
+  /// Files in 领航's own directory (a task's 成果), by their path there: GET lead/files.
+  final leadFiles = <String, List<int>>{};
 
   /// Set while the search index is still reading history: GET search says so (done, total).
   (int, int)? searchIndexing;
@@ -128,6 +133,30 @@ class FakeBackend {
   Future<void>? leadSendGate;
   bool leadQueued = false;
   final leadItems = <Map<String, dynamic>>[];
+  /// 规矩、记忆、打法 (GET lead/knowledge), as the backend keeps them: three texts, each with a version that is another whenever its
+  /// words are. [leadRulesOutside]: the rules were changed outside the App. [touchKnowledge] says one changed elsewhere (the other
+  /// App, or a line 领航 added), as the view's `knowledge` does.
+  String leadRules = '- 读文件、改文件、跑测试：直接批\n', leadMemory = '';
+  bool leadRulesOutside = false;
+  final leadPlaybooks = <Map<String, String>>[];
+  int _knowledge = 0;
+  void touchKnowledge() { _knowledge++; _touch(); }
+  /// The version of a text: what a save of it must name.
+  static String versionOf(String text) => 'v${text.hashCode.toUnsigned(32).toRadixString(16)}';
+  static String _stored(String text) { final body = text.replaceAll('\r\n', '\n').trimRight(); return body.isEmpty ? '' : '$body\n'; }
+  static String _titleOf(String text) => text.split('\n').map((line) => line.trim()).firstWhere((line) => line.isNotEmpty, orElse: () => '').replaceFirst(RegExp(r'^#\s+'), '');
+  Map<String, dynamic> get _knowledgeView => {
+        'rules': {'text': leadRules, 'version': versionOf(leadRules), 'limit': 8000, if (leadRulesOutside) 'outside': true},
+        'builtIn': ['合并：只有明确授权的任务，独立复审通过、改动不大的，你来定', '删掉整个项目、强推、发布、部署、动密钥、花钱的事：一定问我'],
+        'memory': {'text': leadMemory, 'version': versionOf(leadMemory), 'limit': 16000},
+        'playbooks': [for (final item in leadPlaybooks) {...item, 'version': versionOf(item['text']!)}], 'playbookLimit': 8000,
+      };
+  /// A line of 记忆 under the heading of where it holds, as the backend adds one.
+  void _remember(String text, String project) {
+    final heading = project.isEmpty ? '## 所有项目' : '## 项目 $project';
+    if (!leadMemory.contains(heading)) leadMemory += '${leadMemory.isEmpty ? '' : '\n'}$heading\n';
+    leadMemory += '- $text\n';
+  }
   /// Lines older than [leadItems], oldest first: GET lead/changes counts them (`earlier`), GET lead/earlier gives them 2 at a time.
   final leadOlder = <Map<String, dynamic>>[];
   /// Conversations whose reminder was waved off (POST lead/dismiss).
@@ -306,7 +335,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         final ordered = says
             ? [for (final turn in ['you', 'ai', '']) ...found.where((item) => (item['turn'] ?? '') == turn)]
             : [...found.where((item) => item['attention'] == true), ...found.where((item) => item['attention'] != true)];
-        return _json({'etag': etag, 'conversations': ordered.take(limit).toList(), 'total': found.length, 'scheduleFailures': scheduleFailures, 'taskNotices': taskNotices});
+        return _json({'etag': etag, 'conversations': ordered.take(limit).toList(), 'total': found.length, 'scheduleFailures': scheduleFailures, 'taskNotices': taskNotices, 'leadNotices': leadNotices});
       // `recent`: the latest 7 runs, oldest first, as the backend marks them in the list.
       case ('GET', ['schedules']):
         return _json([for (final item in schedules) _withRecent(item)]);
@@ -439,6 +468,12 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         final bytes = sentFiles[path] ?? utf8.encode('file');
         if (request.url.queryParameters['preview'] == '1') return _json(_preview(path.split('/').last, bytes));
         return _json({'name': path.split('/').last, 'size': bytes.length, 'data': base64Encode(bytes)});
+      case ('GET', ['lead', 'files']) when lead != null:
+        final path = request.url.queryParameters['path'] ?? '';
+        final bytes = leadFiles[path];
+        if (bytes == null) return _json({'error': '没有这个文件'}, 404);
+        if (request.url.queryParameters.containsKey('preview')) return _json(_preview(path.split('/').last, bytes));
+        return _json({'name': path.split('/').last, 'size': bytes.length, 'data': base64Encode(bytes)});
       case ('GET', ['system-llm']):
         return _json({'configured': translation, 'provider': 'openai', 'model': 'demo'});
       case ('POST', ['translate']):
@@ -472,7 +507,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         final open = leadItems.where((item) => item['type'] == 'ask' && item['resolved'] == null && item['dismissed'] != true).length;
         // Like the backend: 记住？ rows not settled yet, all of them; a settled one says how (`done`) in the thread.
         final remembering = leadItems.where((item) => item['type'] == 'remember' && item['done'] == null).toList();
-        return _json({'etag': etag, ...lead!, 'waiting': open, 'items': leadItems, 'earlier': leadOlder.length, 'remembering': remembering});
+        return _json({'etag': etag, ...lead!, 'waiting': open, 'items': leadItems, 'earlier': leadOlder.length, 'remembering': remembering, 'knowledge': 'k$_knowledge'});
       case ('GET', ['lead', 'earlier']) when lead != null:
         final before = request.url.queryParameters['before'];
         final at = before == leadItems.firstOrNull?['id'] ? leadOlder.length : leadOlder.indexWhere((item) => item['id'] == before);
@@ -528,7 +563,8 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
           leadItems.add({'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'note', 'text': '项目 ${ask['projectId']} 的合并门槛调到了 ${limits['files']} 个文件、${limits['lines']} 行'});
         }
         if (rule.isNotEmpty) {
-          (lead!['rules'] as List).add({'id': _id(), 'text': rule});
+          leadRules += '- $rule\n';
+          _knowledge++;
           leadItems.add({'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'note', 'text': '记下了一条规矩：$rule'});
         }
         // Like the backend's list: a conversation waits while a card of its own does, or once the user said 我去看
@@ -564,15 +600,6 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         }
         _touch();
         return _json({'dismissed': true});
-      // 改口, like the backend: once, on a line that says it can (`amend`); a reply needs the user's words.
-      case ('POST', ['lead', 'amend', final id]) when lead != null:
-        final did = leadItems.where((item) => item['id'] == id && item['type'] == 'did').firstOrNull;
-        if (did == null || did['amend'] != true) return _json({'error': '这一条改不了口'}, 409);
-        final words = (body['text'] as String? ?? '').trim();
-        if (did['action'] == 'reply' && words.isEmpty) return _json({'error': '写上你本来想说的'}, 409);
-        did..remove('amend')..['amended'] = words.isEmpty ? '还是要做' : words..['undo'] = '';
-        _touch();
-        return _json({'accepted': true});
       // 这几件都按建议办, like the backend: each card marked `advised` is answered; the rest are said to be left.
       case ('POST', ['lead', 'follow']) when lead != null:
         final done = <String>[], left = <Map<String, dynamic>>[];
@@ -585,121 +612,53 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         }
         _touch();
         return _json({'done': done, 'left': left});
-      // What 领航 remembers, like the backend: delete one, or edit its words, why or project (a project there is, or '' for all of them).
-      case ('POST', ['lead', 'memories']) when lead != null:
-        final memories = ((lead!['memories'] ??= <Map<String, dynamic>>[]) as List).cast<Map<String, dynamic>>();
-        final memory = memories.where((item) => item['id'] == body['id']).firstOrNull;
-        if (body['action'] != 'delete' && body['action'] != 'edit') return _json({'error': 'action 只能是 delete 或 edit'}, 409);
-        if (memory == null) return _json({'error': '找不到这条，可能已经删了'}, 409);
-        if (body['action'] == 'delete') {
-          (lead!['memories'] as List).remove(memory);
+      // 规矩、记忆、打法, like the backend: read whole; a save names the version it was written against and is refused when the text
+      // is another by now, or too long.
+      case ('GET', ['lead', 'knowledge']) when lead != null:
+        return _json(_knowledgeView);
+      case ('PUT', ['lead', 'knowledge', final kind]) when lead != null && (kind == 'rules' || kind == 'memory'):
+        final name = kind == 'rules' ? '规矩' : '记忆', now = kind == 'rules' ? leadRules : leadMemory, limit = kind == 'rules' ? 8000 : 16000;
+        if (body['text'] is! String || body['base'] is! String) return _json({'error': 'Invalid text'}, 400);
+        final text = _stored(body['text'] as String);
+        if (body['base'] != versionOf(now)) return _json({'error': '「$name」刚被改过（另一台设备，或领航自己加了一条）：这次没存。先看最新的，再把你的改动加上去'}, 409);
+        if (text.length > limit) return _json({'error': '「$name」最多 $limit 字，现在 ${text.length} 字：精简后再存'}, 409);
+        if (kind == 'rules') { leadRules = text; leadRulesOutside = false; } else { leadMemory = text; }
+        touchKnowledge();
+        return _json(_knowledgeView);
+      case ('PUT', ['lead', 'knowledge', 'playbook']) when lead != null:
+        final slug = body['slug'] as String? ?? '', base = body['base'] as String? ?? '';
+        final found = leadPlaybooks.where((item) => item['slug'] == slug).firstOrNull;
+        if (body['remove'] == true) {
+          if (found == null) return _json({'error': '这套打法已经不在了'}, 409);
+          if (base != versionOf(found['text']!)) return _json({'error': '这套打法刚被改过：没删。先看最新的'}, 409);
+          leadPlaybooks.remove(found);
         } else {
-          final patch = (body['patch'] as Map? ?? const {}).cast<String, dynamic>();
-          final project = patch['project'] as String?;
-          if (project != null && project.isNotEmpty && !projects.any((item) => item['id'] == project)) return _json({'error': '没有这个项目：$project'}, 409);
-          if (patch['text'] is String && (patch['text'] as String).contains('批准')) return _json({'error': '这条这条涉及授权：记性不能给权限'}, 409);
-          for (final key in ['text', 'why', 'project']) {
-            if (patch[key] is String) memory[key] = (patch[key] as String).trim();
-          }
+          final text = _stored(body['text'] as String? ?? ''), title = _titleOf(text);
+          if (title.isEmpty) return _json({'error': '打法要有名字：第一行写「# 名字」'}, 409);
+          if (base != (found == null ? '' : versionOf(found['text']!))) return _json({'error': found == null ? '这套打法已经删了：这次没存' : '这套打法刚被改过：这次没存。先看最新的，再把你的改动加上去'}, 409);
+          if (leadPlaybooks.any((item) => item != found && item['title'] == title)) return _json({'error': '已经有一套打法叫「$title」了：换个名字'}, 409);
+          if (found != null) { found..['title'] = title..['text'] = text; } else { leadPlaybooks.add({'slug': title.replaceAll(RegExp(r'[^\p{L}\p{N}_]+', unicode: true), '-'), 'title': title, 'text': text}); }
         }
-        _touch();
-        return _json({...lead!, 'items': leadItems});
-      // 记住？, like the backend: keep it (as offered, or rewritten, for a project or all of them) or wave it off; once.
+        touchKnowledge();
+        return _json(_knowledgeView);
+      // 记住？, like the backend: keep it (its line goes to 记忆 or 规矩, a drafted playbook is kept as one) or wave it off; once.
       case ('POST', ['lead', 'remember', final id]) when lead != null:
         final row = leadItems.where((item) => item['id'] == id && item['type'] == 'remember').firstOrNull;
         if (row == null) return _json({'error': '找不到这条'}, 409);
         if (row['done'] != null) return _json({'error': '这条已经定过了'}, 409);
         if (body['action'] == 'skip') {
           row['done'] = 'skipped';
-        } else if (body['action'] == 'save' && row['kind'] == 'playbook') {
-          // 存成打法？: kept as offered, a new playbook or the next version of the one it replaces.
-          final draft = (row['playbook'] as Map).cast<String, dynamic>();
-          final playbooks = ((lead!['playbooks'] ??= <Map<String, dynamic>>[]) as List).cast<Map<String, dynamic>>();
-          final now = currentTime().toUtc().toIso8601String();
-          final old = playbooks.where((item) => item['id'] == draft['replaces']).firstOrNull;
-          if (draft['replaces'] != null && old == null) return _json({'error': '没有这套打法：${draft['replaces']}'}, 409);
-          if (old != null) {
-            final v = (old['version'] as int) + 1;
-            (old['versions'] as List).add({'v': v, 'at': now, 'note': draft['note'] ?? '', 'when': draft['when'], 'steps': draft['steps']});
-            old..['version'] = v..['when'] = draft['when']..['steps'] = draft['steps'];
-          } else {
-            playbooks.add({'id': '打-${_id()}', 'name': draft['name'], 'project': draft['project'] ?? '', 'source': row['source'] ?? 'user', 'version': 1, 'when': draft['when'],
-              'steps': draft['steps'], 'versions': [{'v': 1, 'at': now, 'note': '', 'when': draft['when'], 'steps': draft['steps']}], 'uses': 0, 'lastUsed': '', 'maxOpen': 3, 'open': 0});
-          }
-          row['done'] = 'saved';
         } else if (body['action'] == 'save') {
-          final project = (body['project'] as String? ?? row['project'] as String? ?? '').trim();
-          if (project.isNotEmpty && !projects.any((item) => item['id'] == project)) return _json({'error': '没有这个项目：$project'}, 409);
-          final memory = {'id': '记-${_id()}', 'kind': 'judgment', 'project': project, 'text': (body['text'] as String? ?? row['text'] as String).trim(),
-            'why': (body['why'] as String? ?? row['why'] as String? ?? '').trim(), 'source': row['from'] ?? '', 'at': currentTime().toUtc().toIso8601String(), 'uses': 0, 'lastUsed': ''};
-          ((lead!['memories'] ??= <Map<String, dynamic>>[]) as List).insert(0, memory);
-          row..['done'] = 'saved'..['memory'] = memory['id'];
+          final text = row['text'] as String;
+          switch (row['target']) {
+            case 'rules': leadRules += '- $text\n';
+            case 'playbook': leadPlaybooks.add({'slug': _titleOf(text), 'title': _titleOf(text), 'text': text});
+            default: _remember(text + ((row['why'] as String? ?? '').isEmpty ? '' : '（因为：${row['why']}）'), row['project'] as String? ?? '');
+          }
+          _knowledge++;
+          row['done'] = 'saved';
         } else {
           return _json({'error': 'action 只能是 save 或 skip'}, 409);
-        }
-        _touch();
-        return _json({...lead!, 'items': leadItems});
-      // The 授权 grid, like the backend: `grant` makes a cell L2 (for `days`, 1..365), `revoke` makes it ask, `reset` lets a project row with a
-      // setting of its own follow 所有项目 again; each says so in the thread. Returns the view.
-      case ('POST', ['lead', 'grants']) when lead != null:
-        final rows = ((lead!['grantCells'] ??= <Map<String, dynamic>>[]) as List).cast<Map<String, dynamic>>();
-        final project = body['project'] as String? ?? '', type = body['type'] as String? ?? '';
-        final row = rows.where((item) => item['project'] == project).firstOrNull;
-        final cell = (row?['cells'] as List?)?.cast<Map<String, dynamic>>().where((item) => item['type'] == type).firstOrNull;
-        if (cell == null) return _json({'error': '没有这类事：$type'}, 409);
-        final days = body['days'];
-        if (days != null && (days is! int || days < 1 || days > 365)) return _json({'error': '期限要是 1 到 365 天'}, 409);
-        final all = (rows.first['cells'] as List).cast<Map<String, dynamic>>().firstWhere((item) => item['type'] == type);
-        final name = '${project.isEmpty ? '所有项目' : project} ×「${(lead!['grantTypes'] as Map?)?[type] ?? type}」';
-        String said;
-        switch (body['action']) {
-          case 'grant':
-            final next = <String, dynamic>{'type': type, 'level': 'L2', 'grant': 'g-${_id()}', 'from': 'own', 'source': 'grid', 'agree': cell['agree'] ?? 0, 'total': cell['total'] ?? 0,
-              'expires': days is int ? currentTime().add(Duration(days: days)).toUtc().toIso8601String() : ''};
-            cell.clear();
-            next.forEach((key, value) => cell[key] = value);
-            said = '授权了：$name 我可以直接办。';
-          case 'revoke':
-            // Every project's L2 is taken away; a project is held back by a setting of its own.
-            cell..remove('expired')..remove('reason')..remove('lastUsed')..['level'] = 'L1'..['expires'] = '';
-            if (project.isEmpty) {
-              cell..remove('grant')..remove('from')..remove('source');
-            } else {
-              cell.addAll({'grant': 'g-${_id()}', 'from': 'own', 'source': 'grid'});
-            }
-            said = '收回了：$name，之后这类事先问你。';
-          case 'reset' when project.isNotEmpty:
-            if (cell['from'] != 'own' && cell['expired'] == null) return _json({'error': '这个项目没有单独设过'}, 409);
-            final next = <String, dynamic>{'type': type, 'level': all['level'], 'agree': 0, 'total': 0, if (all['grant'] != null) ...{'grant': all['grant'], 'from': 'all', 'expires': all['expires'] ?? ''}};
-            cell.clear();
-            next.forEach((key, value) => cell[key] = value);
-            said = '$name 改回跟「所有项目」一样。';
-          default:
-            return _json({'error': 'action 只能是 grant、revoke 或 reset'}, 409);
-        }
-        leadItems.add({'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'note', 'text': said});
-        _touch();
-        return _json({...lead!, 'items': leadItems});
-      // 打法, like the backend: bring a version back (as the newest), set how many may go along it at once (1–10), or delete one.
-      case ('POST', ['lead', 'playbooks']) when lead != null:
-        final playbooks = ((lead!['playbooks'] ??= <Map<String, dynamic>>[]) as List).cast<Map<String, dynamic>>();
-        final playbook = playbooks.where((item) => item['id'] == body['id']).firstOrNull;
-        if (playbook == null) return _json({'error': '没有这套打法'}, 409);
-        switch (body['action']) {
-          case 'rollback':
-            final back = (playbook['versions'] as List).cast<Map<String, dynamic>>().where((item) => item['v'] == body['version']).firstOrNull;
-            if (back == null || back['v'] == playbook['version']) return _json({'error': '没有这个版本'}, 409);
-            final v = (playbook['version'] as int) + 1;
-            (playbook['versions'] as List).add({...back, 'v': v, 'at': currentTime().toUtc().toIso8601String(), 'note': '回到 v${back['v']}'});
-            playbook..['version'] = v..['when'] = back['when']..['steps'] = back['steps'];
-          case 'limit':
-            final maxOpen = body['maxOpen'];
-            if (maxOpen is! int || maxOpen < 1 || maxOpen > 10) return _json({'error': '上限要是 1 到 10'}, 409);
-            playbook['maxOpen'] = maxOpen;
-          case 'delete':
-            playbooks.remove(playbook);
-          default:
-            return _json({'error': 'action 只能是 rollback、delete 或 limit'}, 409);
         }
         _touch();
         return _json({...lead!, 'items': leadItems});
@@ -759,17 +718,45 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
           if (!(lead!['thinkingLevels'] as List? ?? const []).any((level) => level is Map && level['id'] == body['thinking'])) return _json({'error': '思考量只能是 关、低、中、高'}, 400);
           lead!['thinking'] = body['thinking'];
         }
+        // The daily cap too: a number of USD from 0 (none) up.
+        if (body.containsKey('spendCap')) {
+          final cap = body['spendCap'];
+          if (cap is! num || cap < 0 || cap > 10000) return _json({'error': '每天的花费上限填 0 到 10000 之间的美元数，0 是不设上限'}, 400);
+          (lead!['spend'] as Map)['cap'] = cap;
+        }
+        // 巡查 and 简报时间 too: a switch, and a time of day or nothing.
+        if (body.containsKey('patrol')) {
+          if (body['patrol'] is! bool) return _json({'error': 'Invalid setting'}, 400);
+          lead!['patrol'] = body['patrol'];
+        }
+        if (body.containsKey('briefAt')) {
+          final time = body['briefAt'];
+          if (time is! String || (time.isNotEmpty && !RegExp(r'^([01]\d|2[0-3]):[0-5]\d$').hasMatch(time))) return _json({'error': '简报时间写成 09:00 这样的时间；留空就是不发'}, 400);
+          lead!['briefAt'] = time;
+        }
         if (!body.containsKey('model')) { _touch(); return _json(lead!); }
         final name = body['model'] as String? ?? '';
         if (name.isNotEmpty && !(lead!['names'] as List? ?? const []).contains(name)) return _json({'error': '没有这个模型：$name'}, 400);
         lead!['chosen'] = name;
         _touch();
         return _json(lead!);
-      // 停止 for the run the view named: it ends, and 领航 is idle again.
+      // 停止 for a run the view named: the one on the user's words (`run`), or one going on for an event (`going`). It ends;
+      // an event's hands its conversation to the user.
       case ('POST', ['lead', 'stop']) when lead != null:
         final run = body['run'];
+        final going = (lead!['going'] as List? ?? const []).cast<Map<String, dynamic>>();
+        final event = going.where((item) => item['run'] == run).firstOrNull;
+        if (event != null) {
+          going.remove(event);
+          if (going.isEmpty && lead!['run'] == null) lead!['working'] = null;
+          leadItems.add({'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'ask', 'kind': 'finished', 'conversationId': event['conversationId'], 'conversation': event['conversation'],
+            'projectId': event['projectId'], 'turnId': '', 'asked': '这一轮结束了，它的回答里有事等你', 'quote': '', 'why': '你让我停下了，这件你来', 'lean': '', 'options': ['我去看'], 'free': true,
+            'evidence': <Map<String, dynamic>>[], 'resolved': null, 'steps': event['steps']});
+          _touch();
+          return _json({'stopped': true});
+        }
         if (run != lead!['run']) return _json({'stopped': false});
-        lead!.addAll({'run': null, 'working': null, 'draft': '', 'step': ''});
+        lead!.addAll({'run': null, 'working': going.isEmpty ? null : going.first['conversation'], 'draft': '', 'step': ''});
         leadItems.add({'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'note', 'text': '已停止'});
         _touch();
         return _json({'stopped': true});
@@ -801,9 +788,15 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
     uploads[spec] = base64Encode(utf8.encode('%PDF-1.4 demo'));
     Map<String, dynamic> about(Map<String, dynamic> conversation) =>
         {'conversationId': conversation['id'], 'conversation': conversation['name'], 'projectId': conversation['projectId'], 'turnId': 't-${conversation['id']}', 'at': at};
+    leadRules = '- 读文件、改文件、跑测试：直接批\n- 测试没过不收下\n';
     lead = {
-      'configured': true, 'model': 'demo', 'enabled': true, 'rules': [{'id': 'r1', 'text': '删除、推送这类要紧的操作一律问你', 'fixed': true}, {'id': 'r2', 'text': '测试没过不收下'}],
-      'manual': <String>[], 'rest': 4, 'working': 'Demo', 'draft': '', 'step': '在读对话「修登录页」',
+      'configured': true, 'model': 'demo', 'enabled': true,
+      // It is on one event right now (a turn of 修登录页 that ended): listed in `going`, with the step it is on.
+      'manual': <String>[], 'rest': 4, 'working': login['name'], 'draft': '', 'step': '', 'run': null,
+      'going': [
+        {'run': 't:t-${login['id']}', 'label': '这一轮结束了', 'conversationId': login['id'], 'conversation': login['name'], 'projectId': 'reminis-app', 'taskId': '', 'task': '', 'channel': '',
+          'step': '正在读取对话', 'steps': [{'id': 'g1', 'title': '读取对话', 'target': '「${login['name']}」', 'status': 'running', 'summary': '先看它这一轮说了什么。'}]},
+      ],
       'watching': [
         {'id': port['id'], 'name': port['name'], 'projectId': 'coderfleet', 'account': 'claude-1', 'status': 'waiting', 'note': '等你批准', 'at': at},
         {'id': login['id'], 'name': login['name'], 'projectId': 'reminis-app', 'account': 'codex-1', 'status': 'running', 'note': '', 'at': ''},

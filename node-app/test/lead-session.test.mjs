@@ -3,7 +3,7 @@
 // not pile up in what was said; a task's words go on in the task's own conversation; 思考量 reaches the model; and a whole
 // conversation is within read_conversation's reach, not only the end of its last turns.
 import assert from 'node:assert/strict';
-import { readdirSync, statSync } from 'node:fs';
+import { mkdirSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,6 +12,7 @@ import { test } from 'node:test';
 import { rig } from './lead-world.mjs';
 import { systemModel, until } from './helpers.mjs';
 import { run } from '../dist/lead-engine.js';
+import { KeptSessions } from '../dist/lead-sessions.js';
 
 const idle = lead => until(() => lead.view().working, value => value === null, 'idle');
 /** What a request carried as the conversation so far, in one string. */
@@ -259,4 +260,99 @@ test('思考量 goes only to a model that reasons, in the form that model takes;
     assert.equal(reasoning.body.reasoning_effort, 'high');
     assert.match(reasoning.problem, /这个模型要是不支持思考，把领航的思考量调成「关」再试/);
   } finally { await model.close(); await new Promise(resolve => { openai.closeAllConnections(); openai.close(resolve); }); }
+});
+
+/** Where a task's kept conversation is: in use, put away, or nowhere. */
+const placeOf = (r, id) => {
+  const of = directory => { try { return readdirSync(directory).find(name => name.startsWith('task-' + id + '-')); } catch { return undefined; } };
+  const used = of(join(r.directory, 'lead', 'sessions'));
+  const shelved = of(join(r.directory, 'lead', 'sessions', 'archive'));
+  return used && shelved ? 'both' : used ? 'used' : shelved ? 'archived' : 'none';
+};
+
+test('a done task\'s conversation is put away and nothing writes to it; opened again, the task goes on from it', { timeout: 60_000 }, async () => {
+  const r = await rig();
+  try {
+    r.w.script = () => '好';
+    let lead = r.lead();
+    const id = lead.boardAction({ action: 'create', goal: '查登录跳转' });
+    lead.boardAction({ action: 'start', id, project: 'app' });
+    await idle(lead);
+    lead.boardAction({ action: 'reply', id, text: '暗号是蓝莓' });
+    await idle(lead);
+    assert.equal(placeOf(r, id), 'used');
+    lead.boardAction({ action: 'done', id });
+    assert.equal(placeOf(r, id), 'archived');
+    // Kept as private as it was where it was used.
+    const archive = join(r.directory, 'lead', 'sessions', 'archive');
+    const shelved = join(archive, readdirSync(archive)[0]);
+    assert.equal(statSync(shelved).mode & 0o777, 0o700);
+    for (const name of readdirSync(shelved)) assert.equal(statSync(join(shelved, name)).mode & 0o777, 0o600);
+    // Nothing of the task's runs any more: the loop and a restart leave it where it is.
+    const requests = r.llm.requests.length;
+    for (let index = 0; index < 5; index += 1) lead.scan();
+    await idle(lead);
+    lead = r.lead();
+    await idle(lead);
+    assert.equal(r.llm.requests.length, requests);
+    assert.equal(placeOf(r, id), 'archived');
+    // Opened again: back in use, and its next run reads what was said before.
+    lead.boardAction({ action: 'reopen', id });
+    assert.equal(placeOf(r, id), 'used');
+    lead.boardAction({ action: 'start', id, project: 'app' });
+    await idle(lead);
+    assert.match(heard(r.llm.requests.at(-1)), /暗号是蓝莓/);
+    assert.equal(placeOf(r, id), 'used');
+  } finally { await r.close(); }
+});
+
+test('a task done while its session is in a run: put away once the run ends; ended by a restart instead, put away at start', { timeout: 60_000 }, async () => {
+  const r = await rig({ delegated: true });
+  try {
+    let release;
+    r.w.script = ({ event, results }) => results || !/这一轮结束了/.test(event) ? '没事' : new Promise(resolve => { release = () => resolve([['nothing', {}]]); });
+    r.seed(null, { enabled: true, since: new Date(Date.now() - 3_600_000).toISOString(), handled: [], manual: [], dismissed: {}, pending: [] });
+    const lead = r.lead();
+    const c = r.w.conv('登录跳转');
+    r.w.turn(c, { prompt: '查一下', answer: '查完了，要我接着改吗？' });
+    const id = lead.taskLinks().get(c.id).taskId;
+    lead.scan();
+    await until(() => release, value => Boolean(value), 'the session is asked');
+    lead.boardAction({ action: 'done', id });
+    assert.equal(placeOf(r, id), 'used', 'not moved under the run that writes it');
+    release();
+    await idle(lead);
+    assert.equal(placeOf(r, id), 'archived');
+
+    // The same, but the process ends before the run does: the next one puts it away as it starts.
+    lead.boardAction({ action: 'reopen', id });
+    assert.equal(placeOf(r, id), 'used');
+    const d = r.w.conv('第二件');
+    r.w.turn(d, { prompt: '查一下', answer: '查完了，要我接着改吗？' });
+    const other = lead.taskLinks().get(d.id).taskId;
+    release = undefined;
+    lead.scan();
+    await until(() => release, value => Boolean(value), 'the session is asked');
+    lead.boardAction({ action: 'done', id: other });
+    assert.equal(placeOf(r, other), 'used');
+    r.lead();
+    assert.equal(placeOf(r, other), 'archived');
+  } finally { await r.close(); }
+});
+
+test('the archive keeps only the newest conversations: older ones are deleted from it, the ones in use never', () => {
+  const root = mkdtempSync(join(tmpdir(), 'cf-lead-kept-'));
+  const sessions = new KeptSessions(root, 2);
+  const make = name => { mkdirSync(join(root, name), { recursive: true }); writeFileSync(join(root, name, 'a.jsonl'), '{}'); };
+  for (const name of ['task-a', 'task-b', 'task-c', 'main']) make(name);
+  assert.deepEqual(sessions.shelve('task-a'), []);
+  // (Their times in the archive one after another.)
+  utimesSync(join(root, 'archive', 'task-a'), 1, 1);
+  assert.deepEqual(sessions.shelve('task-b'), []);
+  utimesSync(join(root, 'archive', 'task-b'), 2, 2);
+  assert.deepEqual(sessions.shelve('task-c'), ['task-a']);
+  assert.deepEqual(readdirSync(join(root, 'archive')).sort(), ['task-b', 'task-c']);
+  assert.equal(sessions.restore('task-a'), false, 'gone for good');
+  assert.equal(sessions.restore('task-b'), true);
+  assert.deepEqual(readdirSync(root).sort(), ['archive', 'main', 'task-b']);
 });

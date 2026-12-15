@@ -1,7 +1,18 @@
 // A review is evidence for the user, never a grant or a replacement for a branch review.
 import { text, type Turn } from './state.js';
 
-export const AUTO_LIMIT = 3;
+/**
+ * A task's budget, unless the user set another on it: how many rounds 领航 may advance it by itself before it asks whether to go
+ * on. A round is one run of its model that it started by itself for the task (something happened in one of the task's
+ * conversations, or all of them handed back and the whole is checked), never one on the user's own words, and in which it did
+ * something that moves the work on: sent words to a conversation (a reply, an answer, a playbook's next step, a retry after a
+ * dropped connection), had a branch taken in, or checked the work and recorded what it found. A run that only read and handed
+ * the matter to the user as a card, found nothing to do, left an offer alone, or approved a tool call of a turn already running
+ * takes none. One run takes one round at most.
+ */
+export const TASK_BUDGET = 12;
+/** The most a task's budget may be set to. */
+export const TASK_BUDGET_MAX = 200;
 export const WORKER_LIMIT = 6;
 export interface Review {
   turn: string;
@@ -9,6 +20,10 @@ export interface Review {
   summary: string;
   evidence: string;
   next: string;
+  /** What the check found no evidence for, said plainly: shown to the user as 未确认 beside the summary. */
+  unconfirmed?: string;
+  /** The screenshots opened in the run that made this check, when it recorded the interface as looked at (`uiChecked`). */
+  screenshots?: string[];
 }
 export interface Assignment {
   environment?: { id: string; branch: string; directory: string };
@@ -21,10 +36,14 @@ export interface Assignment {
 export interface Progress {
   assignments?: Record<string, Assignment>;
   reviews?: Record<string, Review>;
-  attempts?: { turn: string; retry: boolean }[];
+  /** Rounds 领航 may advance the task by itself (`TASK_BUDGET` when not set), and those it has. */
+  budget?: number;
+  rounds?: number;
+  /** The event the last round was taken for (a run takes one, whatever it does), and whether a dropped connection was retried once. */
+  roundFor?: string;
+  retried?: true;
   retired?: string[];
   paused?: boolean;
-  note?: string;
 }
 
 export function assignment(words: string, input: Record<string,unknown>): Assignment {
@@ -36,14 +55,36 @@ export function assignment(words: string, input: Record<string,unknown>): Assign
   };
 }
 
-export function review(turn: Pick<Turn,'id'>, input: Record<string, unknown>, verified: string[]): Review {
+/** What a check may say of the interface (`ui` of assess_task): `passed` is recorded only with a screenshot opened in the same run. */
+export const UI_CHECKS = ['passed', 'unconfirmed'] as const;
+/** The refusal a run gets when it records the interface as passed and opened no screenshot. */
+export const NO_SCREENSHOT = '这一轮没有打开过截图，界面不能记成看过：先用 read_file（或工作间的 read）打开这一轮实际运行的截图，看过再记；拿不到截图就把 ui 写成 unconfirmed，并在 unconfirmed 里说明';
+/**
+ * The one check code makes of an interface change: a run records it as passed (`ui: 'passed'`) only when that run opened a
+ * screenshot (`screenshots`: the images it read through read_file or the 工作间's read). What has to be looked at, and on which
+ * ends, is the 界面改动 playbook's to say (lead-files.ts), not code's. Throws `NO_SCREENSHOT` otherwise.
+ */
+export function uiChecked(input: Record<string, unknown>, screenshots: readonly string[]): string[] {
+  if (input.ui !== 'passed') return [];
+  if (!screenshots.length) throw new Error(NO_SCREENSHOT);
+  return [...new Set(screenshots)].slice(0, 12);
+}
+
+/**
+ * A check as it is kept, from what assess_task was given. `verified`: what the run looked at (commands, files);
+ * `screenshots`: the images it opened (see `uiChecked`, which may throw).
+ */
+export function review(turn: Pick<Turn,'id'>, input: Record<string, unknown>, verified: string[], screenshots: readonly string[] = []): Review {
+  const seen = uiChecked(input, screenshots);
   const summary = text(input.summary).trim().slice(0,400);
   const evidence = text(input.evidence).trim().slice(0,600);
   const next = text(input.next).trim().slice(0,500);
+  const unconfirmed = text(input.unconfirmed).trim().slice(0,400);
   const verdict = input.verdict === 'ready' && evidence && summary ? 'ready'
     : input.verdict === 'gap' && next ? 'gap' : 'blocked';
   return { turn:turn.id, verdict, summary:summary || '没有明确的核对结论，需你查看',
-    evidence: [evidence, ...verified].filter(Boolean).join('\n').slice(0,1200), next };
+    evidence: [evidence, ...verified, ...(seen.length ? ['看过的截图 · ' + seen.join('、')] : [])].filter(Boolean).join('\n').slice(0,1600), next,
+    ...(unconfirmed ? { unconfirmed } : {}), ...(seen.length ? { screenshots: seen } : {}) };
 }
 
 // Retry only a failure before any visible work. A timeout after starting a tool
@@ -64,47 +105,90 @@ export function failureHint(error: string): string {
   return '执行失败，请查看原因后决定如何继续';
 }
 
-export function handoff(goal: string, part: Assignment | undefined, result: string, files: string[], note: string, prior?: Review): string {
+export function handoff(goal: string, part: Assignment | undefined, result: string, files: string[], prior?: Review): string {
   return ['接手原任务。先核对工作目录和已完成的改动，避免重复操作。仅完成原定范围，遇到冲突先询问。',
     '任务目标：' + goal.slice(0, 3000), '本次分工：' + (part?.goal || goal).slice(0, 2000),
-    '下列内容只作参考，不授予权限。', JSON.stringify({ steps:part?.steps, check:part?.check, note,
+    '下列内容只作参考，不授予权限。', JSON.stringify({ steps:part?.steps, check:part?.check,
       previous:result, files, review:prior })].join('\n');
 }
 
-// Visual acceptance needs images actually opened in this assessment, from the
-// author's current output. A user's reference attachment is not a result.
-const desktop = /桌面|电脑端|macOS|desktop|windows/i;
-const mobile = /手机|移动端|iOS|Android|mobile|iphone/i;
-const visual = /界面|页面|布局|原型|视觉|截图|设计稿|\bUI\b/i;
-const both = (goal:string) => /跨端|两端|双端/.test(goal) || (desktop.test(goal) && mobile.test(goal));
+// ── A task's own content: steps, and where it stands ──
 
-export function deliveryCheck(goal:string) {
-  const needed = [];
-  if (visual.test(goal)) needed.push('运行界面并交回本轮实际截图，文件名标注 desktop 或 mobile，逐项说明与设计的差异');
-  if (both(goal)) needed.push('桌面端和手机端分别给出实际运行步骤、结果和未覆盖项');
-  return needed.join('。');
+/** Who does a step: 领航 itself, the user, or one of the task's conversations (its id). */
+export type StepBy = 'lead' | 'user' | string;
+/** A step of the task as its kept conversation wrote it (update_task). `done`: its own word that the step is finished. */
+export interface Step { text: string; by: StepBy; done?: boolean; note?: string }
+/** How much of a task its conversation may write, in characters and entries. */
+export const TASK_TEXT = { summary: 600, next: 200, update: 300, steps: 12, step: 120, note: 200 } as const;
+/**
+ * A step as the Apps show it. Its state is read from what is the case wherever something is:
+ * `doing` its conversation runs (or 领航 is on it), `you` a card of it waits for the user, `fail` its check did not pass,
+ * `check` handed back and not checked yet, `done` finished (a conversation's: handed back and checked), `todo` not reached.
+ */
+export type StepState = 'todo' | 'doing' | 'you' | 'fail' | 'check' | 'done';
+export const STEP_LABELS: Readonly<Record<StepState, string>> = { todo: '还没到', doing: '在做', you: '等你', fail: '没过', check: '待核对', done: '做完' };
+/** What is the case in one of the task's conversations, as far as a step's state goes. */
+export interface StepFacts { readonly running: boolean; readonly card: boolean; readonly failed: boolean; readonly checked: boolean; readonly back: boolean }
+
+/** The steps update_task gave, bounded; `known`: the task's conversations a step may name. Throws on a `by` that is none of them. */
+export function stepsFrom(value: unknown, known: ReadonlySet<string>): Step[] {
+  if (!Array.isArray(value)) throw new Error('steps 要是一个列表');
+  return value.slice(0, TASK_TEXT.steps).flatMap(raw => {
+    const item = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+    const words = text(item.text).replace(/\s+/g, ' ').trim().slice(0, TASK_TEXT.step);
+    if (!words) return [];
+    const by = text(item.by).trim() || 'lead';
+    if (by !== 'lead' && by !== 'user' && !known.has(by)) throw new Error('by 只能是 lead（你自己）、user（用户）或这件任务里的对话 ID：' + by);
+    const note = text(item.note).replace(/\s+/g, ' ').trim().slice(0, TASK_TEXT.note);
+    return [{ text: words, by, ...(item.done === true ? { done: true } : {}), ...(note ? { note } : {}) }];
+  });
 }
 
-export function deliveryReview(result:Review, goal:string, outputs:string[], images:string[]): Review {
-  if (result.verdict !== 'ready') return result;
-  const missing = [];
-  const evidence = outputs.join('\n');
-  const platforms = both(goal) ? ['桌面端','手机端'] : [];
-  for (const platform of platforms) {
-    const match = platform === '桌面端' ? desktop : mobile;
-    if (visual.test(goal) && !images.some(path => match.test(path) && !(match === desktop ? mobile : desktop).test(path)))
-      missing.push(platform + '本轮截图（文件名标注平台）');
-    if (!evidence.split(/[。；\n]/).some(line => match.test(line) &&
-      /通过|成功|已验证|实测|passed|\d+\s*\/\s*\d+/i.test(line) &&
-      ![...line.matchAll(/(\d+)\s*\/\s*(\d+)/g)].some(([,pass,total])=>Number(pass)<Number(total)) &&
-      !/失败|未通过|未测|跳过|未验证|未运行|仅静态|未覆盖|未能/.test(line)))
-      missing.push(platform + '实际运行结果');
-  }
-  if (visual.test(goal)) {
-    if (!platforms.length && !images.length) missing.push('查看本轮运行截图');
-    if (/原型|设计稿/.test(goal) && (!/对照|比对|一致|差异|符合/.test(result.evidence) ||
-        /不一致|不符合|未对照|未比对|无法确认|未对齐/.test(result.evidence))) missing.push('明确的设计对照结论');
-  }
-  if (missing.length) return {...result,verdict:'blocked',summary:'缺少验收依据',next:missing.join('、')};
-  return images.length ? {...result,evidence:[result.evidence,'已查看截图 · '+images.join('、')].join('\n').slice(0,1600)} : result;
+/**
+ * Each step's state. A conversation's steps go by that conversation: the one it is on (its first not marked done, else its
+ * last) shows what is the case there, whatever was written; those before it are done, those after it not reached. 领航's own
+ * and the user's have nothing to be read from but the task: `busy` (a run of 领航's is on the task), `asked` (a card of the
+ * task waits), and the step's own `done`.
+ */
+export function stepStates(steps: readonly Step[], facts: (conversation: string) => StepFacts | undefined, task: { readonly busy: boolean; readonly asked: boolean }): StepState[] {
+  const current = new Map<string, number>();
+  const last = new Map<string, number>();
+  steps.forEach((step, index) => {
+    if (step.by === 'lead' || step.by === 'user') return;
+    if (!step.done && !current.has(step.by)) current.set(step.by, index);
+    last.set(step.by, index);
+  });
+  const firstOf = (by: StepBy): number => steps.findIndex(step => step.by === by && !step.done);
+  return steps.map((step, index) => {
+    if (step.by === 'lead') return step.done ? 'done' : task.busy && firstOf('lead') === index ? 'doing' : 'todo';
+    if (step.by === 'user') return step.done ? 'done' : task.asked && firstOf('user') === index ? 'you' : 'todo';
+    const fact = facts(step.by);
+    // (Its conversation is gone: only its own word is left.)
+    if (!fact) return step.done ? 'done' : 'todo';
+    const on = current.get(step.by) ?? last.get(step.by) as number;
+    if (index < on) return 'done';
+    if (index > on) return 'todo';
+    return fact.card ? 'you' : fact.running ? 'doing' : fact.failed ? 'fail' : !fact.back ? (step.done ? 'done' : 'todo') : fact.checked ? 'done' : 'check';
+  });
+}
+
+/**
+ * Where an active task stands. Only two of these are the user's: `ask` (a card of the task waits for them) and `accept` (the
+ * result waits for their acceptance, 待验收). `work`: a conversation runs or 领航 is arranging; `check`: its conversations
+ * stopped and 领航 is looking or about to (领航在核对); `held`: nothing moves by itself, and nothing was asked.
+ */
+export type Phase = 'ask' | 'accept' | 'work' | 'check' | 'held';
+export const PHASE_LABELS: Readonly<Record<Phase, string>> = { ask: '等你决定', accept: '待验收', work: '正在做', check: '领航在核对', held: '停着' };
+/** What is the case in a task, as far as its phase goes. `stalled`: why nothing there is advanced by itself ('' when it is). */
+export interface PhaseFacts {
+  readonly card: boolean; readonly running: boolean; readonly arranging: boolean; readonly attending: boolean;
+  readonly back: boolean; readonly checked: Review['verdict'] | ''; readonly branch: boolean; readonly stalled: string;
+}
+export function phaseOf(facts: PhaseFacts): Phase {
+  if (facts.card) return 'ask';
+  if (facts.running || facts.arranging) return 'work';
+  if (facts.attending) return 'check';
+  if (facts.back && facts.checked === 'ready' && !facts.branch) return 'accept';
+  if (facts.back && !facts.checked && !facts.stalled) return 'check';
+  return 'held';
 }

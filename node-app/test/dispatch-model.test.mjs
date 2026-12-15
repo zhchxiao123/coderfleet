@@ -5,7 +5,8 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Lead, planWork, workReason } from '../dist/lead.js';
+import { Lead } from '../dist/lead.js';
+import { planWork, workReason } from '../dist/lead-work.js';
 import { readDispatch, writeDispatch } from '../dist/conf.js';
 import { environment, lastTurn, systemModel, until } from './helpers.mjs';
 import { fakeClaude } from './fakes.mjs';
@@ -96,7 +97,7 @@ async function rig(script, { refuse = new Set(), lists = { 'claude-a': ['opus', 
     conversations: () => conversations.map(item => ({ ...item })),
     turns: () => [], liveTurns: () => [], job: () => undefined,
     changes: async () => ({ files: [], added: 0, removed: 0 }),
-    answer: async () => {}, send: async () => '', accept: async () => '', stop: async () => {}, exec: async () => '',
+    answer: async () => {}, send: async () => '', accept: async () => '', stop: async () => {},
     file: () => { throw new Error('no files here'); },
     projects: () => [{ ...project(['codex-a', 'codex', 10], ['claude-a', 'claude', 40]) }],
     dispatchRules: () => rules,
@@ -176,7 +177,7 @@ test('new work that cannot start as the first choice goes once to the next', { t
 test('the backend keeps 派活选模型 for the desktop only, and the conversation 领航 opens runs on the model it picked', { timeout: 120_000 }, async () => {
   const llm = await systemModel((prompt, results) => {
     if (!(prompt.split('## 用户刚对你说\n')[1] ?? '')) return [['nothing', {}]];
-    return results ? '办好了。' : [['start_work', { project: 'app', text: '重写派发', said:'直接改', difficulty: '难' }]];
+    return results ? '办好了。' : [['start_work', { project: 'app', text: '重写派发', branch: false, difficulty: '难' }]];
   });
   const env = await environment({
     accounts: 'NAME=claude-a TYPE=claude\n', projects: project => `NAME=app ACCOUNT=claude-a PATH=${project}\n`,
