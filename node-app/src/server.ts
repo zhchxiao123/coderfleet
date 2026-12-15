@@ -192,7 +192,7 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['GET', /^turns\/[\w-]+\/tools\/.+$/], ['GET', /^turns\/[\w-]+\/files$/], ['POST', /^turns\/[\w-]+\/(permission|cancel)$/],
   ['GET', /^system-llm$/], ['POST', /^translate$/],
   // 领航: its thread, the user's words and answers to it, and who keeps a conversation. Its switch stays on the computer; its model is picked on either.
-  ['GET', /^lead$/], ['GET', /^lead\/changes$/], ['POST', /^lead\/(board|messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|remember\/[\w-]+|tools\/revoke)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
+  ['GET', /^lead$/], ['GET', /^lead\/(changes|earlier)$/], ['POST', /^lead\/(board|messages|stop|dismiss|follow|asks\/[\w-]+|undo\/[\w-]+|remember\/[\w-]+|tools\/revoke)$/], ['DELETE', /^lead\/limits\/[\w.-]+$/], ['PUT', /^conversations\/[\w-]+\/lead$/],
   ['PUT', /^lead\/model$/],
   // 规矩、记忆、打法: the texts 领航 goes by, read and saved on the phone as on the computer.
   ['GET', /^lead\/knowledge$/], ['PUT', /^lead\/knowledge\/(rules|memory|playbook)$/],

@@ -169,10 +169,11 @@ export class LeadFiles {
   }
 
   /**
-   * Keeps a playbook: a new one (`slug` '': named by its text's first heading) or a change of one. `base` as for `save`
-   * ('' for a new one: refused when a playbook of that name is there already).
+   * Keeps a playbook: a new one (`slug` '': named by its text's first heading) or a change of one. `base`, always given: the
+   * version the change was made on ('' for a new one: refused when a playbook of that name is there already), so nothing the
+   * user wrote is replaced unseen.
    */
-  public savePlaybook(input: { slug?: string; text: string; base?: string }): PlaybookFile {
+  public savePlaybook(input: { slug?: string; text: string; base: string }): PlaybookFile {
     const body = stored(input.text);
     const title = titleOf(body);
     if (!title) throw new FilesError('打法要有名字：第一行写「# 名字」');
@@ -181,7 +182,7 @@ export class LeadFiles {
     if (!slug || slug !== slugOf(slug)) throw new FilesError('打法的名字里要有字或数字');
     const all = this.playbooks();
     const found = all.find(item => item.slug === slug);
-    if (input.base !== undefined && input.base !== (found?.version ?? '')) {
+    if (input.base !== (found?.version ?? '')) {
       throw new FilesError(found ? (input.base ? '这套打法刚被改过：这次没存。先看最新的，再把你的改动加上去' : '已经有一套打法叫「' + found.title + '」了：改那一套，或换个名字') : '这套打法已经删了：这次没存');
     }
     if (all.some(item => item.slug !== slug && item.title === title)) throw new FilesError('已经有一套打法叫「' + title + '」了：换个名字');
@@ -190,10 +191,10 @@ export class LeadFiles {
   }
 
   /** Deletes a playbook; `base` as for `save`. */
-  public removePlaybook(slug: string, base?: string): void {
+  public removePlaybook(slug: string, base: string): void {
     const found = this.playbooks().find(item => item.slug === slug);
     if (!found) throw new FilesError('这套打法已经不在了');
-    if (base !== undefined && base !== found.version) throw new FilesError('这套打法刚被改过：没删。先看最新的');
+    if (base !== found.version) throw new FilesError('这套打法刚被改过：没删。先看最新的');
     unlinkSync(join(this.playbookDirectory, slug + '.md'));
     this.writes += 1;
   }

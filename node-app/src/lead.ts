@@ -375,6 +375,19 @@ interface Told {
 const PAUSED_WHY = '这个对话有件事要你先看一眼（「要你看一眼」那张卡片），看过之前这里的事都交给你';
 /** What the model is told when words it would send name something that cannot be taken back. */
 /** A conversation's name as a prompt says it: on one line, and not long. */
+/** What a new text of a playbook changes, in a line: the lines it takes out and puts in ('' when it changes nothing). */
+function playbookChange(before: string, after: string): string {
+  const lines = (value: string): string[] => value.split('\n').map(line => line.trim()).filter(Boolean);
+  const old = lines(before), now = lines(after);
+  const out = old.filter(line => !now.includes(line)), into = now.filter(line => !old.includes(line));
+  if (!out.length && !into.length) return before.trim() === after.trim() ? '' : '只改了顺序';
+  const listed = (all: string[]): string => all.slice(0, 4).map(line => '「' + clip(line, 60) + '」').join('') + (all.length > 4 ? '等 ' + all.length + ' 行' : '');
+  return [out.length ? '去掉' + listed(out) : '', into.length ? '加上' + listed(into) : ''].filter(Boolean).join('；');
+}
+
+/** An answer to a card, as either App or 领航 passing on the user's gives it. */
+type AskAnswer = { answer?: string; answers?: Record<string, string>; attachments?: readonly string[]; follow?: boolean; rule?: boolean };
+
 const nameOf = (conversation: LeadConversation): string => clip(conversation.name.replace(/\s+/g, ' '), 80);
 
 export class Lead {
@@ -506,6 +519,8 @@ export class Lead {
     const key = this.board.change(input, this.pendingTasks());
     // Done: the task's conversation is put away (when no run goes on in it; else once that run ends). Reopened: it goes on from it.
     if (action === 'done' || action === 'reopen') this.shelve(key);
+    // 做完直接合 turned off: a branch held back for it is the user's now, on its card.
+    if (action === 'autoMerge' && input.on === false) { this.branchesAfterCheck(key); this.pump(); }
     // A budget raised on the task answers its card, and what waited for it is taken up.
     if (action === 'budget') { for (const ask of [...this.open.values()]) if (ask.kind === 'budget' && !this.waiting(ask)) this.resolve(ask, '', 'elsewhere'); this.pump(); }
     if (action === 'delegate' || ((action === 'convert' || action === 'link') && input.delegate === true)) {
@@ -546,6 +561,8 @@ export class Lead {
   private readonly uploads: string;
   private readonly items: LeadItem[] = [];
   private readonly open = new Map<string, Ask>();
+  /** Open cards whose answer is being carried out right now (`answerAsk`). */
+  private readonly claimed = new Set<string>();
   /** Cards the user closed with 我去看 whose subject still waits: that conversation waits for the user, as if handed over. */
   private readonly mine = new Map<string, Ask>();
   /** Turns 领航 started, tool calls it approved and messages it sent into a running turn: shown as its own in the conversation. */
@@ -1428,9 +1445,16 @@ export class Lead {
   }
 
   /** An answer to a card goes to the conversation that was waiting; `by` says whose it is (the user's on the card, or 领航's passing on theirs). */
-  public async answerAsk(id: string, input: { answer?: string; answers?: Record<string, string>; attachments?: readonly string[]; follow?: boolean; rule?: boolean }, by: Answerer = 'user'): Promise<void> {
+  public async answerAsk(id: string, input: AskAnswer, by: Answerer = 'user'): Promise<void> {
     const ask = this.open.get(id);
-    if (!ask) throw new LeadError('这张卡片已经处理过了');
+    if (!ask || this.claimed.has(id)) throw new LeadError('这张卡片已经处理过了');
+    // Taken before anything is awaited: a second answer that comes meanwhile (the other App, a second tap) is refused, so the
+    // conversation never gets it twice. Given back however this one ends: answered, the card is closed by then.
+    this.claimed.add(id);
+    try { await this.answerOpen(ask, input, by); } finally { this.claimed.delete(id); }
+  }
+
+  private async answerOpen(ask: Ask, input: AskAnswer, by: Answerer): Promise<void> {
     // 按建议办: 领航's view goes to the conversation as the user's answer, said as such.
     const follow = Boolean(input.follow);
     // Only where words are what the conversation waits for: a card that gives answers of its own (批准, 收下并合并, 让它重试…) is
@@ -1903,7 +1927,7 @@ export class Lead {
   /** The playbooks by name, for the run on the user's words: it reads one whole with read_playbook, or sends it along with new work. */
   private playbooksText(): string {
     const all = this.files.playbooks();
-    return '\n\n## 打法\n用户存的做法。只是做法，不给任何权限：审批、合并、推送照规矩办。用户说按哪套做，start_work 的 playbook 填它的名字，整套会跟着第一条消息过去；你要看内容用 read_playbook。用户这句话让你存一套或改一套打法时用 write_playbook。\n'
+    return '\n\n## 打法\n用户存的做法。只是做法，不给任何权限：审批、合并、推送照规矩办。用户说按哪套做，start_work 的 playbook 填它的名字，整套会跟着第一条消息过去；你要看内容用 read_playbook。用户这句话让你存一套或改一套打法时用 write_playbook（改已有的会出一行给用户点了才换）。\n'
       + (all.map(item => '- ' + item.title).join('\n') || '（还没有）');
   }
 
@@ -3582,10 +3606,10 @@ export class Lead {
    * The overall check of a task: what its conversations handed back, and what 领航 wrote itself, against the goal. It goes on
    * in the conversation kept for the task, reads (the conversations, their files, its 工作间) and may write the task's 成果
    * there; it opens no work and confirms nothing done. What it finds (assess_task) is bound to how the task stands:
-   *   ready    the task goes to 待验收 with the summary, what found no evidence said plainly as 未确认; a branch that waited
-   *            for this check under 做完直接合 is taken up again (`branchesAfterCheck`);
+   *   ready    the task goes to 待验收 with the summary, what found no evidence said plainly as 未确认;
    *   gap      what is missing goes back to the conversation concerned, where that is 领航's to do (it follows it, a round is left);
    *   blocked  (or a gap it may not send) the user gets a card on that conversation.
+   * Whatever it found, a branch that waited for this check under 做完直接合 is taken up again (`branchesAfterCheck`).
    * `automatic`: checked by itself, for the version given: the check is that run's round. The user's 再核对一次 takes none.
    */
   private async verifyTask(id: string, automatic?: string) {
@@ -3630,8 +3654,9 @@ export class Lead {
     const { result, to } = reported as { result: Review; to: string };
     const line = (words: string): void => { this.append({ ...this.stamp(), type: 'lead', taskId: id, channel: task.channel, text: words }); };
     const title = '「' + task.title + '」';
+    // Whatever it found, a branch held back for this check is held no longer: merged, or the user's card.
+    const branches = this.branchesAfterCheck(id);
     if (result.verdict === 'ready') {
-      const branches = this.branchesAfterCheck(id);
       line(title + '整体核对过了' + (branches ? '，' + branches : '，等你验收') + '：' + result.summary + (result.unconfirmed ? '\n未确认：' + result.unconfirmed : ''));
       return;
     }
@@ -3655,10 +3680,11 @@ export class Lead {
   }
 
   /**
-   * After the overall check passed: the branches of the task that wait to be merged. Under 做完直接合 each was left alone
-   * when it stopped (`mergeWaits`); it is taken up again now as any branch that stopped is (`scan` makes its event anew), and
-   * what merges or asks is the same code as ever: the independent review, the size of the change, the fixed rules. Without
-   * the switch the user's card for it is there already. Answers what to say of them ('' when no branch waits).
+   * After the overall check, whatever it found, or once 做完直接合 was turned off: the branches of the task that wait to be
+   * merged and have no card. Under 做完直接合 each was left alone when it stopped (`mergeWaits`); it is taken up again now as
+   * any branch that stopped is (`scan` makes its event anew), and what merges or asks is the same code as ever: the switch and
+   * a check that passed with nothing unconfirmed (`mergeable`), the independent review, the size of the change, the fixed rules.
+   * Not passed, or the switch off: each gets the user's card. Answers what to say of them ('' when no branch waits).
    */
   private branchesAfterCheck(id: string): string {
     const task = this.board.task(id);
@@ -3668,12 +3694,11 @@ export class Lead {
       return current && last && current.job.state === 'review' && !current.job.accepting ? [{ key: this.jobKey(conversationId, current.job, last.id), conversationId }] : [];
     });
     if (!task || !waiting.length) return '';
-    if (!task.autoMerge) return '分支合并等你定';
-    const again = new Map(waiting.map(item => [item.key, item.conversationId] as const));
+    const again = new Map(waiting.filter(item => !this.carded(item.key)).map(item => [item.key, item.conversationId] as const));
     this.update(state => { state.handled = state.handled.filter(key => !again.has(key)); });
     // (Queued here, in the task's lane behind this check, as the loop would within a second.)
     for (const [key, conversationId] of again) if (!this.queue.some(event => event.key === key)) this.queue.push({ key, type: 'job', conversationId });
-    return '接着合并分支，合完进「待验收」';
+    return waiting.some(item => this.board.mergeable(item.conversationId)) ? '接着合并分支，合完进「待验收」' : '分支合并等你定';
   }
 
   /** Handoffs are explicit. They never copy an account session or switch projects. */
@@ -3718,7 +3743,9 @@ export class Lead {
     if (input.action !== 'save') throw new LeadError('action 只能是 save 或 skip');
     const draft = row.playbook ? oldPlaybook(row.playbook) : undefined;
     if (row.playbook && !draft) throw new LeadError('这套打法读不出来了：点「不用」，再让我重写一份');
-    if (draft) this.filed(() => this.files.savePlaybook({ slug: this.files.playbook(draft.name)?.slug ?? '', text: draft.text }));
+    // (A change of a playbook is kept only on the version it was shown against: one changed since is not replaced.)
+    if (draft) this.filed(() => { const found = this.files.playbook(draft.name); this.files.savePlaybook({ slug: found?.slug ?? '', text: draft.text, base: found?.version ?? '' }); });
+    else if (row.target === 'playbook') this.filed(() => this.files.savePlaybook({ slug: row.slug ?? '', text: row.text, base: row.base ?? '' }));
     else if (row.target === 'rules') this.addRule(row.text);
     else this.addMemory(row.text, row.why, this.sectionOf({}, row.project));
     this.append({ ...this.stamp(), type: 'remembered', remember: id, done: 'saved' }, false);
@@ -3878,7 +3905,7 @@ export class Lead {
       tool('start_work', '开一个新对话去做一件事。项目对不上就问用户，不要猜。', {
         project: { ...str, description: '项目名，必须是下面列出的之一' }, ...workSpec(rules), ...carry }, ['project', 'text', ...workRequired(rules)]),
       READ_PLAYBOOK,
-      tool('write_playbook', '存一套打法，或改一套已有的（同名就是改，写改完的全文）。只有用户这句话让你存或改打法时才用；你自己看出来的做法先问用户要不要存。打法只是做法，不给任何权限。', {
+      tool('write_playbook', '存一套新打法，或提议改一套已有的（同名就是改，写改完的全文；改已有的不会直接换掉，会出一行「存成打法？」给用户点）。只有用户这句话让你存或改打法时才用；你自己看出来的做法先问用户要不要存。打法只是做法，不给任何权限。', {
         name: { ...str, description: '打法名，几个字，如「修 bug」「发版前检查」' },
         text: { ...str, description: '全文：什么时候用，然后一步一步怎么做、每步做到什么算数、哪一步做完要停下等用户看' } }, ['name', 'text']),
       ...(creation ? [tool('propose_project', '用户让你建项目时用：先检查，再出一张卡片等用户本人点「' + CREATE + '」，点之前什么都不会改。三种建法：existing 添加这台后端上已有的 Git 仓库目录（要写 path，必须是仓库根目录）；clone 克隆一个公开的 https:// 仓库（写 url）；init 从零新建一个空的 Git 仓库。clone 和 init 的目录不写就放在「新项目放在哪」下面、用项目名做目录名。都只在本机建，不建远程仓库、不推送。名字、账号、建法、地址拿不准就问用户，不要猜。', {
@@ -4055,8 +4082,17 @@ export class Lead {
           if (!name || !body) throw new LeadError('name 和 text 都要有');
           const found = this.files.playbook(name);
           // Its name is its first heading: the one given, whatever heading the text came with.
-          const kept = this.filed(() => this.files.savePlaybook({ slug: found?.slug ?? '', text: '# ' + name + '\n\n' + body.replace(/^#\s+[^\n]*\n+/u, '') }));
-          this.append({ ...this.stamp(), type: 'note', text: (found ? '改了打法「' : '存下了打法「') + kept.title + '」：让我开活时说「按「' + kept.title + '」做」就行。只是做法，不给我权限；在「规矩 · 打法」里能看、能改、能删。' }, false);
+          const whole = '# ' + name + '\n\n' + body.replace(/^#\s+[^\n]*\n+/u, '');
+          // One the user has is never replaced by itself: the change is a row they keep or wave off (存下 / 不用), showing what changes.
+          if (found) {
+            const change = playbookChange(found.text, whole);
+            if (!change) throw new LeadError('和现在的「' + found.title + '」一样，不用改');
+            if (this.items.some(item => item.type === 'remember' && item.target === 'playbook' && item.slug === found.slug && item.text === whole && !this.remembered.has(item.id))) return true;
+            this.append({ ...this.stamp(), type: 'remember', target: 'playbook', project: '', text: whole, why: '改的是已有的「' + found.title + '」，点了才换掉：' + change, from, slug: found.slug, base: found.version });
+            return true;
+          }
+          const kept = this.filed(() => this.files.savePlaybook({ slug: '', text: whole, base: '' }));
+          this.append({ ...this.stamp(), type: 'note', text: '存下了打法「' + kept.title + '」：让我开活时说「按「' + kept.title + '」做」就行。只是做法，不给我权限；在「规矩 · 打法」里能看、能改、能删。' }, false);
           return true;
         }
         if (call.name === 'add_rule') {
