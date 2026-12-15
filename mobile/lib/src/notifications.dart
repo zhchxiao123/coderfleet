@@ -104,9 +104,36 @@ List<ConversationEvent> conversationEvents(List<Conversation> previous, List<Con
   return events;
 }
 
+/// What in [current] happened since [since] (the moment the App left, on the backend's clock) and deserves a
+/// notification, each once ([told] keeps what was: a turn's end by its id, a wait by when it began). It does not matter
+/// whether the phone saw the conversation before: a turn that ended while the App was in front (seen or not), one long
+/// done that comes onto the page, or one restored from the archive, ended before [since] and is not told; one started and
+/// finished elsewhere after it is. A wait whose start the backend does not know is told on the change from [previous]
+/// (the conversation did not wait there), as without these times.
+List<ConversationEvent> placedEvents(List<Conversation>? previous, List<Conversation> current, DateTime since, Set<String> told) {
+  final before = {for (final item in previous ?? const <Conversation>[]) item.id: item};
+  final events = <ConversationEvent>[];
+  for (final item in current) {
+    if (item.attention) {
+      final began = item.waitingSince;
+      final news = began != null ? !began.isBefore(since) && told.add('wait:${item.id}:${began.toIso8601String()}')
+          : previous != null && before[item.id]?.attention == false;
+      if (news) events.add(ConversationEvent(ConversationEventKind.attention, item));
+      if (news || began != null) continue;
+    }
+    final ended = item.endedAt;
+    if (ended == null || ended.isBefore(since) || (item.status != 'done' && item.status != 'failed')) continue;
+    if (!told.add('end:${item.id}:${item.turnId}')) continue;
+    events.add(ConversationEvent(item.status == 'done' ? ConversationEventKind.done : ConversationEventKind.failed, item));
+  }
+  return events;
+}
+
 abstract class Notifier {
   /// Asks for permission (once per install, by the OS).
   Future<void> init();
+  /// Whether the OS lets the App show notifications now (the user may have said no, or turned them off since).
+  Future<bool> allowed();
   Future<void> show(ConversationEvent event);
   /// Conversation ids of tapped notifications, including the one that launched the app.
   Stream<String> get taps;
@@ -142,6 +169,18 @@ class LocalNotifier implements Notifier {
   }
 
   @override
+  Future<bool> allowed() async {
+    try {
+      await init();
+      final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      if (android != null) return await android.areNotificationsEnabled() ?? true;
+      final ios = _plugin.resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
+      if (ios != null) return (await ios.checkPermissions())?.isEnabled ?? true;
+    } catch (_) {/* the platform does not say: as before, assume yes */}
+    return true;
+  }
+
+  @override
   Future<void> show(ConversationEvent event) async {
     await init();
     await _plugin.show(
@@ -170,13 +209,20 @@ class BackgroundWatch {
   List<TaskNotice> _tasks = const [];
   List<LeadNotice> _said = const [];
   ConversationFeed? _feed;
+  /// The moment the App left, on the backend's clock (null from a backend that does not tell its times).
+  DateTime? _since;
+  /// What was told in this run of the App, so a later background does not tell it again.
+  final _told = <String>{};
 
-  /// The app left the foreground: what the feed reports from now on is compared with the list the
-  /// user last saw (`current`), even when the feed has rested since (no list on screen). With a chat
+  /// The app left the foreground. With a backend that tells when turns end and waits begin, what happens from now on
+  /// is told, whatever the phone saw before ([placedEvents]). Without those times, what the feed reports is compared
+  /// with the list the user last saw (`current`), even when the feed has rested since (no list on screen); with a chat
   /// open, what ended there was seen there: the feed's next answer becomes the baseline instead.
   void start(ConversationFeed feed, {required bool current}) {
     stop();
     _feed = feed..addListener(_changed);
+    _since = feed.backendNow();
+    if (_told.length > 2000) _told.clear();
     _baseline = current && feed.loaded ? feed.conversations : null;
     _seen = feed.conversations;
     _failures = feed.scheduleFailures;
@@ -201,10 +247,13 @@ class BackgroundWatch {
     _tasks = _feed!.taskNotices;
     final said = _said;
     _said = _feed!.leadNotices;
-    if (previous == null) return;
-    final tasks = taskEvents(before, _tasks, _feed!.client.profile.id);
+    final since = _since;
+    if (previous == null && since == null) return;
+    final conversations = since != null ? placedEvents(previous, current, since, _told) : conversationEvents(previous!, current);
+    final tasks = previous == null ? const <ConversationEvent>[] : taskEvents(before, _tasks, _feed!.client.profile.id);
     final covered = tasks.expand((e) => e.task!.conversations).toSet();
-    for (final event in [...conversationEvents(previous, current), ...tasks, ...scheduleEvents(failures, _failures), ...leadEvents(said, _said, _feed!.client.profile.id)]) {
+    final others = previous == null ? const <ConversationEvent>[] : [...scheduleEvents(failures, _failures), ...leadEvents(said, _said, _feed!.client.profile.id)];
+    for (final event in [...conversations, ...tasks, ...others]) {
       if (event.kind == ConversationEventKind.done && covered.contains(event.conversation.id)) continue;
       unawaited(notifier.show(event).catchError((_) {}));
     }

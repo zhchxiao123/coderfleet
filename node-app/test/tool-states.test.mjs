@@ -110,3 +110,13 @@ test('a message taken mid-turn keeps the time its event carries, and none when t
     { kind: 'user', text: 'a', at: '2026-12-01T01:06:00.000Z' }, { kind: 'user', text: 'b' }, { kind: 'user', text: 'c' },
   ]);
 });
+
+test('a wait (approval or question) carries when this service took it up: the Apps place their notifications by it', () => {
+  for (const subtype of ['coderfleet_permission_pending', 'coderfleet_question_pending']) {
+    const value = turn();
+    const before = new Date().toISOString();
+    applyEvent(value, system(subtype, { tool_call_id: 'a', tool_name: 'Bash', tool_input: {}, questions: [] }));
+    const after = new Date().toISOString();
+    assert.ok(value.permission.askedAt >= before && value.permission.askedAt <= after, subtype);
+  }
+});

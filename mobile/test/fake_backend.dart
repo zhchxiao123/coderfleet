@@ -69,6 +69,11 @@ class FakeBackend {
   (int, int)? searchIndexing;
   /// Set to hold answers back (a slow backend): called with each request's URL once it is counted in [queries].
   Future<void> Function(Uri url)? hold;
+  /// The list's answers carry the times notifications are placed by (`now`, `turnId`, `endedAt`, `waitingSince`), as
+  /// the backend does since it says them; false: an older backend.
+  bool placed = true;
+  final _turnsSeen = <String, ({String status, bool waits, int run, String endedAt, String waitingSince})>{};
+  static const _active = {'queued', 'starting', 'running'};
   /// Hits in one page of GET search.
   int searchPage = 20;
   /// GET search's answer by query, as the real backend gave it (test/fixtures/search_ranking.json), instead of the one
@@ -169,7 +174,26 @@ class FakeBackend {
   /// Conversations whose reminder was waved off (POST lead/dismiss).
   final dismissed = <String>[];
   String _id() => (++_ids).toRadixString(16).padLeft(12, '0');
-  void _touch() => _version++;
+  void _touch() {
+    _version++;
+    _stamp();
+  }
+
+  /// As the backend stamps them, at the moment they happen (each change a test makes ends in [changed]): a turn's end,
+  /// a wait's start, a new run (first seen: the row's own time).
+  void _stamp() {
+    final now = currentTime().toUtc().toIso8601String();
+    for (final row in conversations) {
+      final id = row['id'] as String, status = '${row['status']}', waits = row['attention'] == true;
+      final ended = status == 'done' || status == 'failed' || status == 'cancelled';
+      final was = _turnsSeen[id];
+      _turnsSeen[id] = was == null
+          ? (status: status, waits: waits, run: 0, endedAt: ended ? '${row['updatedAt']}' : '', waitingSince: waits ? '${row['updatedAt']}' : '')
+          : (status: status, waits: waits, run: was.run + (!ended && was.status != status && !_active.contains(was.status) ? 1 : 0),
+              endedAt: !ended ? '' : was.status == status && was.endedAt.isNotEmpty ? was.endedAt : now,
+              waitingSince: !waits ? '' : was.waits ? was.waitingSince : now);
+    }
+  }
   /// After a test changed a turn in place: the feeds see it.
   void changed() => _touch();
 
@@ -337,7 +361,16 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         final ordered = says
             ? [for (final turn in ['you', 'ai', '']) ...found.where((item) => (item['turn'] ?? '') == turn)]
             : [...found.where((item) => item['attention'] == true), ...found.where((item) => item['attention'] != true)];
-        return _json({'etag': etag, 'conversations': ordered.take(limit).toList(), 'total': found.length, 'scheduleFailures': scheduleFailures, 'taskNotices': taskNotices, 'leadNotices': leadNotices});
+        // As the backend tells the Apps for their notifications, on its clock (`now`): the newest turn, when it ended,
+        // since when the conversation waits ([placed] off: an older backend, which says none of it).
+        _stamp();
+        Map<String, dynamic> told(Map<String, dynamic> row) {
+          final seen = _turnsSeen[row['id']];
+          if (!placed || seen == null) return row;
+          return {'turnId': '${row['id']}:${seen.run}', 'endedAt': seen.endedAt, 'waitingSince': seen.waitingSince, ...row};
+        }
+        return _json({'etag': etag, 'conversations': [for (final row in ordered.take(limit)) told(row)], 'total': found.length, 'scheduleFailures': scheduleFailures,
+          'taskNotices': taskNotices, 'leadNotices': leadNotices, if (placed) 'now': currentTime().toUtc().toIso8601String()});
       // `recent`: the latest 7 runs, oldest first, as the backend marks them in the list.
       case ('GET', ['schedules']):
         return _json([for (final item in schedules) _withRecent(item)]);

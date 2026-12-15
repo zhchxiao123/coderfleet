@@ -66,12 +66,18 @@ class ModelOption {
 }
 
 class Conversation {
-  Conversation({required this.id, required this.projectId, required this.name, required this.status, required this.attention, required this.updatedAt, required this.turns, this.preview = '', this.account, this.reminder = '', this.turn, this.says = '', this.schedule = '', this.job = '', this.taskTitle = '', this.taskId = '', this.dispatched = false});
+  Conversation({required this.id, required this.projectId, required this.name, required this.status, required this.attention, required this.updatedAt, required this.turns, this.preview = '', this.account, this.reminder = '', this.turn, this.says = '', this.schedule = '', this.job = '', this.taskTitle = '', this.taskId = '', this.dispatched = false, this.turnId = '', this.endedAt, this.waitingSince});
   factory Conversation.fromJson(Map<String, dynamic> json) => Conversation(
         id: _text(json['id']), projectId: _text(json['projectId']), name: _text(json['name']), status: _text(json['status']),
         attention: json['attention'] == true, updatedAt: DateTime.tryParse(_text(json['updatedAt'])) ?? DateTime.fromMillisecondsSinceEpoch(0),
         turns: json['turns'] is int ? json['turns'] as int : 0, preview: _text(json['preview']), account: json['account'] as String?, reminder: _text(json['reminder']),
-        turn: json['turn'] is String ? json['turn'] as String : null, says: _text(json['says']), schedule: _text(json['schedule']), job: _text(json['job']), taskTitle: _text(json['taskTitle']), taskId:_text(json['taskId']), dispatched:json['dispatched']==true);
+        turn: json['turn'] is String ? json['turn'] as String : null, says: _text(json['says']), schedule: _text(json['schedule']), job: _text(json['job']), taskTitle: _text(json['taskTitle']), taskId:_text(json['taskId']), dispatched:json['dispatched']==true,
+        turnId: _text(json['turnId']), endedAt: DateTime.tryParse(_text(json['endedAt'])), waitingSince: DateTime.tryParse(_text(json['waitingSince'])));
+  /// For notifications, on the backend's clock (see [ConversationFeed.backendNow]): the newest turn, when it ended
+  /// (null while it runs, or from a backend that does not say), since when the conversation waits for the user (null
+  /// when it does not, or unknown).
+  final String turnId;
+  final DateTime? endedAt, waitingSince;
   final String taskTitle, taskId;
   final bool dispatched;
   /// 在独立分支上做: the state of this conversation's branch ('' when it has none; `open`, or `merged` / `dropped` once closed).

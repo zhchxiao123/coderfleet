@@ -45,8 +45,12 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   bool browsing = false;
   /// Chats (and 领航) pushed or shown over the main one; with the main chat, what [_inChat] counts.
   int openThreads = 0;
-  /// A chat is what the user looks at: what ends in it is seen there, not news for a notification later.
-  bool get _inChat => openThreads > 0 || (!browsing && _active != null);
+  /// A chat is what the user looks at: what ends in it is seen there, not news for a notification later. The main chat
+  /// counts only while it is what shows: not behind a section (设置, 定时), a pushed page or the search.
+  bool get _inChat => openThreads > 0 || (!browsing && _active != null && _section == null && (ModalRoute.of(context)?.isCurrent ?? true));
+  /// The OS lets the App notify (asked again each time it comes back: the user may have turned them off): without
+  /// that, the background is as with no notifications at all.
+  bool _notifying = true;
   /// The lists of conversations on screen now (each [_ListPresence]): the full history, the docked or slid-over list
   /// beside a chat, the phone's drawer, the search's recent ones. While one is, the list keeps asking, also with a chat
   /// open beside it (iPad landscape); with none, it stops to save requests.
@@ -62,12 +66,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     final current = feed;
     // Paused: the background decides. Refused (this device was removed): nothing more until it is paired again (a new feed).
     if (current == null || _paused || current.unauthorized) return;
-    // With notifications on, the list also keeps asking where no chat is open (新对话, search results, a collapsed or
-    // closed list, a section): what the user has not seen yet is still compared with what the backend had a moment ago,
-    // so leaving the App tells what ends from then on, not what ended while it was in front (the summary carries no
-    // time of its own to tell the two apart). In a chat the chat follows itself; the list rests behind it.
-    final watching = _watch != null && !_inChat;
-    if (_listShown || watching || !current.loaded || _pendingOpen != null || _restoring) {
+    if (_listShown || !current.loaded || _pendingOpen != null || _restoring) {
       current.start();
     } else {
       current.stop();
@@ -181,7 +180,14 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     WidgetsBinding.instance.addObserver(this);
     _attach();
     _taps = widget.notifier?.taps.listen(_openTapped);
-    unawaited(widget.notifier?.init().catchError((_) {}));
+    unawaited(widget.notifier?.init().catchError((_) {}).then((_) => _checkNotifying()));
+  }
+
+  Future<void> _checkNotifying() async {
+    final notifier = widget.notifier;
+    if (notifier == null) return;
+    final allowed = await notifier.allowed().catchError((_) => true);
+    if (mounted) _notifying = allowed;
   }
 
   @override
@@ -233,18 +239,20 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       // it still comes, is dropped as one from an earlier start). Only inactive (Control Center, a prompt): go on.
       if (wasPaused) feed?.stop();
       _syncFeed();
+      unawaited(_checkNotifying());
     } else if (state == AppLifecycleState.paused) {
       _paused = true;
       // A search still reading history asks again every few seconds: not from the background.
       search?.pause();
       // In the background the list keeps polling (as long as the OS lets the app run) to notify.
-      if (_watch == null) {
+      if (_watch == null || !_notifying) {
         feed?.stop();
       } else if (feed != null) {
-        // What the next answers are compared with: the list as the feed last had it, when the user was on a list or on a
-        // page with neither list nor chat (新对话, search results: the feed kept asking there, so it is current). From a
-        // chat (what ended there was seen there) the next answer is the start instead. A search stays as it was (words,
-        // pages, filter).
+        // A backend that tells its times: what happens from now on is told (BackgroundWatch places it). One that does
+        // not: the next answers are compared with the list as the feed last had it, when the user was on a list or on a
+        // page with no chat in front (新对话, search results, 设置: the feed rests there, its list the one the user last
+        // had); from a chat (what ended there was seen there) the next answer is the start instead. A search stays as it
+        // was (words, pages, filter).
         final known = _listShown || !_inChat;
         _watch.start(feed!, current: known);
         if (!known) feed!.resync();
@@ -851,7 +859,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
             label: Text(search.project.isEmpty ? '全部项目' : chosen), onPressed: () => unawaited(_pickProject(current, search))),
         FilterChip(key: const ValueKey('searchArchived'), label: const Text('含已归档'), selected: search.archived, onSelected: (on) => search.scope(archived: on)),
       ])),
-      if (note != null) Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 4), child: Text(note, style: small)),
+      if (note != null) Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 4), child: search.error == null ? Text(note, style: small)
+          : Row(children: [Expanded(child: Text(note, style: small)), TextButton(key: const ValueKey('searchRetry'), onPressed: search.retry, child: const Text('重试'))])),
       for (final (index, hit) in search.hits.indexed) ...[
         if (index > 0) Padding(padding: const EdgeInsets.only(left: 16), child: Divider(color: palette.line)),
         _HitRow(hit: hit, project: current.project(hit.projectId)?.name ?? hit.projectId, onTap: () => (onSelect ?? _openHit)(hit)),

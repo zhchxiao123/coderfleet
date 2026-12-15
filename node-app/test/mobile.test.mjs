@@ -199,6 +199,31 @@ test('change feeds answer at once on a change and wait otherwise', { timeout: 12
   } finally { await env.close(); }
 });
 
+test('the change feed tells the Apps, on its own clock, which turn is newest, when it ended and since when one waits', { timeout: 120_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=claude-a TYPE=claude\n', projects: project => `NAME=app ACCOUNT=claude-a PATH=${project}\n`,
+    containers: { 'claude-app': 'running' }, bins: { claude: fakeClaude },
+  });
+  try {
+    const conversation = (await env.post('conversations', { projectId: 'app' })).body.id;
+    const fresh = (await env.get('conversations/changes?limit=30')).body;
+    assert.ok(Number.isFinite(Date.parse(fresh.now)), 'the answer says the time it was made');
+    assert.deepEqual(['turnId', 'endedAt', 'waitingSince'].map(key => fresh.conversations[0][key]), ['', '', ''], 'no turn yet');
+    await env.post('conversations/' + conversation + '/turns', { prompt: 'first' });
+    const turn = await until(async () => (await env.get('conversations/' + conversation + '/turns')).body.at(-1), item => item?.status === 'done', 'first turn');
+    const ended = await until(async () => (await env.get('conversations/changes?limit=30')).body, value => value.conversations[0].endedAt !== '', 'ended');
+    assert.deepEqual([ended.conversations[0].turnId, ended.conversations[0].endedAt, ended.conversations[0].waitingSince], [turn.id, turn.finishedAt, '']);
+    assert.ok(ended.now >= turn.finishedAt);
+    // `now` is not part of what changed: an unchanged list still waits.
+    assert.equal((await env.get('conversations/changes?limit=30&since=' + ended.etag + '&wait=600')).body.unchanged, true);
+    // A second turn: a new newest turn, not ended while it runs.
+    await env.post('conversations/' + conversation + '/turns', { prompt: 'second' });
+    const second = await until(async () => (await env.get('conversations/' + conversation + '/turns')).body.at(-1), item => item?.status === 'done', 'second turn');
+    const again = await until(async () => (await env.get('conversations/changes?limit=30')).body, value => value.conversations[0].turnId === second.id && value.conversations[0].endedAt !== '', 'second ended');
+    assert.equal(again.conversations[0].endedAt, second.finishedAt);
+  } finally { await env.close(); }
+});
+
 test('a phone asks for a page of conversations and the latest turns, then for more', { timeout: 120_000 }, async () => {
   const env = await environment({
     accounts: 'NAME=claude-a TYPE=claude\n', projects: project => `NAME=app ACCOUNT=claude-a PATH=${project}\n`,

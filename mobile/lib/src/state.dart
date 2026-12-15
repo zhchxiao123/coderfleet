@@ -295,6 +295,8 @@ class ConversationFeed extends Feed {
       return;
     }
     _etag = changes.etag;
+    final now = changes.now;
+    _clock = now?.difference(currentTime());
     conversations = changes.conversations;
     scheduleFailures = changes.scheduleFailures;
     taskNotices = changes.taskNotices;
@@ -304,6 +306,13 @@ class ConversationFeed extends Feed {
     loaded = true;
     notifyListeners();
   }
+
+  /// How far the backend's clock is ahead of this one, as its latest answer said (null when it does not say).
+  Duration? _clock;
+
+  /// The backend's clock now, by its latest answer (a little early: by the time that answer took to arrive); null from
+  /// a backend that does not say. What the list's `endedAt` and `waitingSince` are placed against.
+  DateTime? backendNow() => _clock == null ? null : currentTime().add(_clock!);
 
   /// Asks for the whole list on the next step, even when it has not changed.
   void resync() => _etag = '';
@@ -389,14 +398,30 @@ class Search extends ChangeNotifier {
     _again?.cancel();
   }
 
-  /// In front again: only a recheck that came due meanwhile is asked (the first page, while no further one was asked).
+  /// In front again: only what came due meanwhile is asked (words typed as the App left, a recheck: the first page,
+  /// while no further one was asked); a search that failed meanwhile (no network in the background) is asked once more.
   void resume() {
     if (!_paused) return;
     _paused = false;
-    if (!_due) return;
-    _due = false;
-    if (!_paged && query.isNotEmpty && !_disposed) unawaited(_ask(_round, more: false));
+    if (_due) {
+      _due = false;
+      if (!_paged && query.isNotEmpty && !_disposed) unawaited(_ask(_round, more: false));
+    } else if (error != null) {
+      retry();
+    }
   }
+
+  /// The page that failed, asked again (重试): the first, or the next one when that was what failed.
+  void retry() {
+    if (query.isEmpty || loading || error == null || _disposed || _paused) return;
+    error = null;
+    loading = true;
+    _notify();
+    unawaited(_ask(_round, more: _failedMore));
+  }
+
+  /// The last failure was of a further page (so 重试 asks for that one again).
+  bool _failedMore = false;
 
   void _recheck(int round) {
     if (round != _round || _paged || _disposed) return;
@@ -430,6 +455,8 @@ class Search extends ChangeNotifier {
     final round = ++_round;
     loading = query.isNotEmpty;
     _notify();
+    // Typed as the App left (the pause in typing ran out in the background): asked when it is back.
+    if (_paused) { _due = query.isNotEmpty; return; }
     if (query.isNotEmpty) unawaited(_ask(round, more: false));
   }
 
@@ -459,9 +486,11 @@ class Search extends ChangeNotifier {
     } on BackendError catch (failure) {
       if (round != _round || _disposed) return;
       error = failure.message;
+      _failedMore = more;
     } catch (failure) {
       if (round != _round || _disposed) return;
       error = '$failure';
+      _failedMore = more;
     }
     loading = false;
     _notify();

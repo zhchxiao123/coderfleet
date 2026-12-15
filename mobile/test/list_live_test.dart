@@ -754,7 +754,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('iPhone without notifications: search results hide the history, so the list stops; back on the history it catches up', (tester) async {
+  testWidgets('iPhone: search results hide the history, so the list stops; back on the history it catches up', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.reset);
@@ -783,7 +783,11 @@ void main() {
 
   // ── The fifth review (of b51cd40a). ──
 
+  /// The App leaves, a moment after what came before (the test clock stands still otherwise).
   Future<void> away(WidgetTester tester) async {
+    final before = timeSource;
+    addTearDown(() => timeSource = before);
+    timeSource = () => before().add(const Duration(seconds: 1));
     for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
@@ -796,7 +800,7 @@ void main() {
   }
   List<(String, ConversationEventKind)> told(_Notifier notifier) => [for (final event in notifier.shown) (event.conversation.name, event.kind)];
 
-  testWidgets('iPhone 新对话 with notifications: the list keeps asking; one started elsewhere ends as the phone leaves: told once', (tester) async {
+  testWidgets('iPhone 新对话: a conversation started elsewhere after the list rested ends as the phone leaves: told once', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.reset);
@@ -807,9 +811,9 @@ void main() {
     await settle(tester, 4);
     final quiet = polls(fake);
     final fresh = fake.conversation('coderfleet', '另一端新开的');
-    say(fake, fresh, 'ai'); // started on the desktop
+    say(fake, fresh, 'ai'); // started on the desktop; the phone's list rests and never saw it
     await settle(tester, 4);
-    expect(polls(fake), greaterThan(quiet), reason: 'with notifications on, the list keeps the baseline current on 新对话');
+    expect(polls(fake), quiet);
     await away(tester);
     say(fake, fresh, '', status: 'done'); // ends as the phone leaves, before any background answer
     await settle(tester, 6);
@@ -936,7 +940,7 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('a conversation first seen already finished (made and done between two answers, or restored) is not told: nothing says when it ended', (tester) async {
+  testWidgets('the whole list on screen: a conversation started and finished elsewhere while the phone is away is told once', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.reset);
@@ -949,7 +953,11 @@ void main() {
     final fresh = fake.conversation('coderfleet', '后台时新开的');
     say(fake, fresh, '', status: 'done'); // started and done on the desktop before the phone's next answer
     await settle(tester, 6);
-    expect(notifier.shown, isEmpty, reason: 'as at the task\'s start: a first appearance is no evidence of when it ended');
+    expect(told(notifier), [('后台时新开的', ConversationEventKind.done)], reason: 'it ended after the App left, by the backend\'s own time');
+    await back(tester);
+    await away(tester);
+    await settle(tester, 4);
+    expect(told(notifier), hasLength(1), reason: 'not told again');
     await back(tester);
     await teardown(tester);
   });
@@ -982,7 +990,7 @@ void main() {
     feed.dispose();
   });
 
-  testWidgets('iPhone search into the background and back: the words, both result pages and the filter stay', (tester) async {
+  testWidgets('iPhone search into the background and back: the words, both result pages and the filter stay; the history stays quiet', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.reset);
@@ -1011,7 +1019,7 @@ void main() {
       expect(find.text('核实 $index'), findsOneWidget, reason: 'both pages stay');
     }
     expect(find.byKey(const ValueKey('searchProject')), findsOneWidget);
-    expect(polls(fake), greaterThan(quiet), reason: 'with notifications on, the list keeps the background baseline current under the results');
+    expect(polls(fake), quiet, reason: 'the history is still hidden behind the results');
     await shot(tester, 'iphone-search-after-background');
     await teardown(tester);
   });
@@ -1121,8 +1129,8 @@ void main() {
     await teardown(tester);
   });
 
-  // ── The seventh review, items 1 and 2: the summary has no time of its own to place an end before or after the App
-  // left, so with notifications on the list keeps asking wherever no chat is open (as at the task's start). ──
+  // ── The seventh review, items 1 and 2: the backend's answer says when the newest turn ended and its own time, so the
+  // phone places each end against the moment it left, with the list resting where it is not on screen. ──
 
   testWidgets('31 conversations, iPhone 新对话: one started elsewhere ends after the phone leaves, before its first background answer: told once', (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -1321,10 +1329,176 @@ void main() {
     await shot(tester, 'iphone-search-indexing-after-background');
     await teardown(tester);
   });
+
+  // ── The ninth review (of ddad97e2). ──
+
+  /// The App on a connection that may manage the workspace (设置 shows), at [fake].
+  Future<void> pumpManaging(WidgetTester tester, FakeBackend fake, Notifier notifier) async {
+    await loadFonts();
+    const url = 'https://cf.example.com';
+    final api = MockClient((request) async {
+      if (request.url.path == '/v1/device') {
+        return http.Response.bytes(utf8.encode(jsonEncode({'access': 'full'})), 200, headers: {'content-type': 'application/json'});
+      }
+      final copy = http.Request(request.method, request.url)..headers.addAll(request.headers)..bodyBytes = request.bodyBytes;
+      return http.Response.fromStream(await fake.client.send(copy));
+    });
+    final state = AppState(store: MemoryProfileStore([Profile(id: 'm1', name: '开发服务器', token: fake.token, addresses: [url], secureOnly: true)]),
+        clientFactory: (item) => BackendClient(item, client: api));
+    await state.load();
+    await tester.pumpWidget(RepaintBoundary(key: appKey, child: CoderFleetApp(state: state, notifier: notifier, fontFamily: 'Roboto', fontFamilyFallback: const ['NotoCJK'])));
+    await settle(tester, 6);
+  }
+
+  for (final placed in [true, false]) {
+    testWidgets('iPad: chat A open, then 设置, then away; B ends before the first background answer: told once (${placed ? 'times from the backend' : 'an older backend'})', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1133, 744);
+      addTearDown(tester.view.reset);
+      final fake = FakeBackend(reachable: {'https://cf.example.com'})..placed = placed;
+      final b = fake.conversation('coderfleet', '会话 B');
+      final a = fake.conversation('coderfleet', '会话 A');
+      a['turn'] = '';
+      say(fake, b, 'ai');
+      final notifier = _Notifier();
+      await pumpManaging(tester, fake, notifier);
+      await tester.tap(find.text('会话 A'));
+      await settle(tester, 4);
+      await workspacePage(tester, '设置');
+      await settle(tester, 3);
+      await away(tester);
+      say(fake, b, '', status: 'done'); // before any background answer
+      await settle(tester, 6);
+      expect(told(notifier), [('会话 B', ConversationEventKind.done)], reason: '设置 is what showed, not A: B ending is news');
+      await back(tester);
+      await away(tester);
+      await settle(tester, 4);
+      expect(told(notifier), hasLength(1));
+      await back(tester);
+      await teardown(tester);
+    });
+  }
+
+  testWidgets('notifications refused by the OS: 新对话 asks nothing in front, and nothing in the background either', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    final mine = fake.conversation('coderfleet', '核实启动机制');
+    say(fake, mine, 'ai');
+    final notifier = _Notifier()..granted = false;
+    await pumpApp(tester, fake, openHistory: false, notifier: notifier);
+    await settle(tester, 4);
+    final quiet = polls(fake);
+    say(fake, mine, 'ai', says: '正在处理');
+    await settle(tester, 10);
+    expect(polls(fake), quiet, reason: 'no list on screen');
+    await away(tester);
+    say(fake, mine, '', status: 'done');
+    await settle(tester, 10);
+    expect(polls(fake), quiet, reason: 'no notifications: the background does not ask either');
+    expect(notifier.shown, isEmpty);
+    await back(tester);
+    await teardown(tester);
+  });
+
+  testWidgets('notifications allowed again in the OS settings: the next background watches again', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    final mine = fake.conversation('coderfleet', '核实启动机制');
+    say(fake, mine, 'ai');
+    final notifier = _Notifier()..granted = false;
+    await pumpApp(tester, fake, openHistory: false, notifier: notifier);
+    await settle(tester, 4);
+    notifier.granted = true; // turned on in 设置 while the App was away
+    await away(tester);
+    await back(tester); // coming back asks the OS again
+    await away(tester);
+    say(fake, mine, '', status: 'done');
+    await settle(tester, 6);
+    expect(told(notifier), [('核实启动机制', ConversationEventKind.done)]);
+    await back(tester);
+    await teardown(tester);
+  });
+
+  int searchCount(FakeBackend fake) => fake.queries.where((url) => url.path.endsWith('/search')).length;
+
+  testWidgets('iPhone: words typed as the App leaves (within the typing pause) are not searched in the background; back, once', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    fake.conversation('coderfleet', '核实启动机制')['turn'] = '';
+    await pumpApp(tester, fake);
+    await tester.tap(find.byTooltip('搜索对话'));
+    await settle(tester, 2);
+    final before = searchCount(fake);
+    await tester.enterText(find.byType(TextField).first, '核实');
+    await away(tester); // within 250 ms
+    await settle(tester, 10);
+    expect(searchCount(fake), before, reason: 'nothing searched in the background');
+    await back(tester);
+    await settle(tester, 3);
+    expect(searchCount(fake), before + 1);
+    expect(fake.queries.where((url) => url.path.endsWith('/search')).last.queryParameters['q'], '核实');
+    expect(find.widgetWithText(TextField, '核实'), findsOneWidget);
+    expect(find.text('核实启动机制'), findsWidgets);
+    await teardown(tester);
+  });
+
+  testWidgets('iPhone: a search that fails in the background (no network) is asked once more on coming back; failing again, 重试 asks it', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    fake.conversation('coderfleet', '核实启动机制')['turn'] = '';
+    await pumpApp(tester, fake);
+    await tester.tap(find.byTooltip('搜索对话'));
+    await settle(tester, 2);
+    for (final again in [false, true]) {
+      // A search on its way as the App leaves, lost with the network.
+      final lost = Completer<void>();
+      fake.hold = (url) async {
+        if (!url.path.endsWith('/search')) return;
+        await lost.future;
+        throw http.ClientException('connection lost', url);
+      };
+      await tester.enterText(find.byType(TextField).first, again ? '启动' : '核实');
+      await settle(tester, 2);
+      await away(tester);
+      lost.complete();
+      await settle(tester, 3);
+      fake.hold = null;
+      if (again) fake.cut.add(profile.address); // still no network when it comes back
+      final before = searchCount(fake);
+      await back(tester);
+      await settle(tester, 3);
+      expect(searchCount(fake), again ? before : before + 1, reason: 'asked once more on coming back');
+      if (!again) {
+        expect(find.textContaining('搜不了'), findsNothing);
+        expect(find.text('核实启动机制'), findsWidgets);
+        continue;
+      }
+      expect(find.textContaining('搜不了'), findsOneWidget);
+      await shot(tester, 'iphone-search-retry');
+      fake.cut.clear();
+      await tester.tap(find.byKey(const ValueKey('searchRetry')));
+      await settle(tester, 3);
+      expect(find.textContaining('搜不了'), findsNothing);
+      expect(find.text('核实启动机制'), findsWidgets);
+    }
+    await teardown(tester);
+  });
 }
 
 class _Notifier implements Notifier {
   final shown = <ConversationEvent>[];
+  /// What the OS says of notifications (the user may say no).
+  bool granted = true;
+  @override
+  Future<bool> allowed() async => granted;
   @override
   Stream<String> get taps => const Stream.empty();
   @override

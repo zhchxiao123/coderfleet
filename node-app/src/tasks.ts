@@ -211,7 +211,7 @@ export function applyEvent(turn: Turn, event: RecordValue): boolean {
       case 'coderfleet_question_pending': {
         // Claude asks under the tool call's own ID; an ACP agent names the call apart (`tool_use_id`), and its row waits with the card.
         const toolId = text(event.tool_use_id) || text(event.tool_call_id);
-        turn.permission = { id: text(event.tool_call_id), title: '需要你回答', details: '', allow: true, toolId, questions: questionsFrom(event.questions) };
+        turn.permission = { id: text(event.tool_call_id), title: '需要你回答', details: '', allow: true, toolId, questions: questionsFrom(event.questions), askedAt: new Date().toISOString() };
         if (text(event.tool_use_id)) setTool(turn, toolId, 'waiting');
         return true;
       }
@@ -233,7 +233,7 @@ export function applyEvent(turn: Turn, event: RecordValue): boolean {
         const details = JSON.stringify(event.tool_input ?? {}, null, 2).slice(0, 16_000);
         // Claude reports the tool-use ID as the approval ID; Antigravity sends it separately.
         const toolId = text(event.tool_use_id) || text(event.tool_call_id);
-        turn.permission = { id: text(event.tool_call_id), title: text(event.tool_name) || 'Tool approval', details, allow: event.can_allow === true, toolId };
+        turn.permission = { id: text(event.tool_call_id), title: text(event.tool_name) || 'Tool approval', details, allow: event.can_allow === true, toolId, askedAt: new Date().toISOString() };
         setTool(turn, toolId, 'waiting');
         return true;
       }

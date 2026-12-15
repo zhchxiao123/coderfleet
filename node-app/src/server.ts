@@ -335,7 +335,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         const shown = turn.permission?.id.startsWith(HELPER_CARD) ? turn.permission.id : '';
         if (shown && !mine.some(item => HELPER_CARD + item.id === shown)) { delete turn.permission; store.saveTurn(turn); }
         // One card at a time: the worker's own approval, when there is one, is answered first.
-        if (!turn.permission && mine[0]) { turn.permission = helperCard(mine[0]); store.saveTurn(turn); }
+        if (!turn.permission && mine[0]) { turn.permission = { ...helperCard(mine[0]), askedAt: new Date().toISOString() }; store.saveTurn(turn); }
       }
     } finally { helperSyncing = false; }
   };
@@ -421,11 +421,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // Like the Python service (Conversation.touch at a task's start and end): a conversation's time is
     // its latest activity — the newest turn's finish, or its start while it runs. Status is the newest turn's.
     const time = (value: string): number => Date.parse(value) || 0;
-    const summaries = new Map<string, { updatedAt: string; latest: string; status: string; turns: number; attention: boolean }>();
+    const summaries = new Map<string, { updatedAt: string; latest: string; status: string; turns: number; attention: boolean; turnId: string; finishedAt: string; askedAt: string }>();
     for (const item of store.turnIds()) {
       const conversationId = store.turnConversation(item.id);
       if (!conversationId) continue;
-      const current = summaries.get(conversationId) ?? { updatedAt: '', latest: '', status: '', turns: 0, attention: false };
+      const current = summaries.get(conversationId) ?? { updatedAt: '', latest: '', status: '', turns: 0, attention: false, turnId: '', finishedAt: '', askedAt: '' };
       const activity = time(item.finishedAt) > time(item.createdAt) ? item.finishedAt : item.createdAt;
       const newest = time(item.createdAt) >= time(current.latest);
       if (newest) latest?.set(conversationId, { id: item.id, finishedAt: item.finishedAt });
@@ -435,11 +435,16 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         status: newest ? item.status : current.status,
         turns: current.turns + 1,
         attention: current.attention || item.attention,
+        turnId: newest ? item.id : current.turnId,
+        finishedAt: newest ? item.finishedAt : current.finishedAt,
+        // The newest wait of any turn (one waits at a time, as `attention` reads it).
+        askedAt: item.attention && item.askedAt > current.askedAt ? item.askedAt : current.askedAt,
       });
     }
     const jobStates = new Map(jobs.list().map(job => [job.conversationId, job.state]));
     const openJobs = new Map(jobs.list().filter(jobOpen).map(job => [job.conversationId, job]));
     const handed = lead.handed();
+    const handedSince = own ? new Map<string, string>() : lead.handedSince();
     const waved = lead.waved();
     const origins = schedules.origins();
     const projects = new Map(readWorkspace(workspace).projects.map(item => [item.name, item]));
@@ -469,6 +474,12 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         // Waiting for the user. What stops in a conversation 领航 follows waits for 领航, until it hands it over as a card
         // (`own`: 领航's own reading, which sees every stop).
         attention: !own && followed(item.id) ? handed.has(item.id) : summary?.attention ?? false,
+        // For the Apps' notifications, on this service's clock (the answer's `now`): the newest turn (`turnId`), when it
+        // ended ('' while it runs), and since when the conversation waits for the user ('' when it does not, or unknown).
+        // Older Apps read none of them.
+        turnId: summary?.turnId ?? '',
+        endedAt: summary && ['done', 'failed', 'cancelled'].includes(summary.status) ? summary.finishedAt : '',
+        waitingSince: !own && followed(item.id) ? handedSince.get(item.id) ?? '' : summary?.attention ? summary.askedAt : '',
         // 我知道了: what it waits with only tells the user something (a failed turn, a job done); POST lead/dismiss with it waves it off.
         ...(followed(item.id) && reminders.has(item.id) ? { reminder: reminders.get(item.id) } : {}),
         // 做完为止: the state of the job this conversation works on ('' when it has none).
@@ -1831,13 +1842,14 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         });
         if (!limit && !query.length) {
           const etag = digest([found, scheduleFailures, taskNotices, leadNotices]);
-          return etag === since ? undefined : { etag, conversations: found, scheduleFailures, taskNotices, leadNotices };
+          return etag === since ? undefined : { etag, conversations: found, scheduleFailures, taskNotices, leadNotices, now: new Date().toISOString() };
         }
         // 轮到谁 first, as the Apps section the list: what waits for the user, then what is at work, then the rest by time.
         const ordered = [...found.filter(item => item.turn === 'you'), ...found.filter(item => item.turn === 'ai'), ...found.filter(item => !item.turn)];
         const conversations = (limit ? ordered.slice(0, limit) : ordered).map(item => ({ ...item, preview: preview(latest.get(item.id)) }));
         const etag = digest([conversations, found.length, scheduleFailures, taskNotices, leadNotices]);
-        return etag === since ? undefined : { etag, conversations, total: found.length, scheduleFailures, taskNotices, leadNotices };
+        // `now`: this service's clock as it answers (not in the etag): what the Apps place `endedAt` / `waitingSince` against.
+        return etag === since ? undefined : { etag, conversations, total: found.length, scheduleFailures, taskNotices, leadNotices, now: new Date().toISOString() };
       });
       return result ?? { etag: since, unchanged: true };
     }],

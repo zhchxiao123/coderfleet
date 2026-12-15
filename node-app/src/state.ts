@@ -132,6 +132,8 @@ export interface Permission {
   readonly questions?: readonly Question[];
   /** The tool call this approval belongs to, when the agent reports it. */
   readonly toolId?: string;
+  /** When this service took it up (its own clock): since when the turn waits for the user, for the Apps' notifications. */
+  readonly askedAt?: string;
 }
 
 export type Decision = 'allow' | 'deny';

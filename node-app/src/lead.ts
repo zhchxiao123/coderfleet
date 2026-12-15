@@ -1015,6 +1015,15 @@ export class Lead {
     return new Map(this.handedOver().filter(this.waitsForUser(this.read(), new Set())).map(ask => [ask.conversationId, this.waitsFor(ask)] as const));
   }
 
+  /** Since when each conversation in [handed] waits for the user: the time of the newest card that hands it over. */
+  public handedSince(): Map<string, string> {
+    const since = new Map<string, string>();
+    for (const ask of this.handedOver().filter(this.waitsForUser(this.read(), new Set()))) {
+      if ((since.get(ask.conversationId) ?? '') < ask.at) since.set(ask.conversationId, ask.at);
+    }
+    return since;
+  }
+
   /**
    * What a card waits for, in its own words when it has some (领航's plain title, else the start of what it asked):
    * 「有事要你定」 alone does not tell which of several conversations is about what. One wording for every list that names it.

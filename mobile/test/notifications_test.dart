@@ -20,6 +20,8 @@ class FakeNotifier implements Notifier {
   @override
   Future<void> init() async {}
   @override
+  Future<bool> allowed() async => true;
+  @override
   Future<void> show(ConversationEvent event) async => shown.add(event);
   void tap(String id) => _taps.add(id);
 }
@@ -35,6 +37,32 @@ const background = [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLif
 const foreground = [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed];
 
 void main() {
+  test('placed by the backend\'s times: what ended or began waiting since the App left, each once, seen before or not', () {
+    final left = DateTime.utc(2026, 12, 16, 12);
+    Conversation placed(String id, {String status = 'done', String turn = 't1', DateTime? ended, bool waits = false, DateTime? since}) =>
+        Conversation(id: id, projectId: 'web', name: id, status: status, attention: waits, updatedAt: left, turns: 1, turnId: turn, endedAt: ended, waitingSince: since);
+    final told = <String>{};
+    final events = placedEvents(null, [
+      placed('in front', ended: left.subtract(const Duration(seconds: 3))), // ended while the App was in front
+      placed('restored', ended: left.subtract(const Duration(days: 2))), // back from the archive
+      placed('new', ended: left.add(const Duration(seconds: 1))), // started and done elsewhere after it left
+      placed('failed', status: 'failed', ended: left.add(const Duration(seconds: 2))),
+      placed('running', status: 'running'),
+      placed('asks', status: 'running', waits: true, since: left.add(const Duration(seconds: 1))),
+      placed('asked before', status: 'running', waits: true, since: left.subtract(const Duration(minutes: 1))),
+    ], left, told);
+    expect(events.map((event) => (event.conversation.id, event.kind)), [
+      ('new', ConversationEventKind.done), ('failed', ConversationEventKind.failed), ('asks', ConversationEventKind.attention)]);
+    // The next answer, and the next background: nothing twice; a new turn of the same conversation is new.
+    final later = left.add(const Duration(minutes: 5));
+    expect(placedEvents(null, [placed('new', ended: left.add(const Duration(seconds: 1)))], left, told), isEmpty);
+    expect(placedEvents(null, [placed('new', turn: 't2', ended: later.add(const Duration(seconds: 1)))], later, told).map((event) => event.conversation.id), ['new']);
+    // A wait the backend cannot date: told on the change from the list before, as without the times.
+    final undated = placed('undated', status: 'running', waits: true);
+    expect(placedEvents([placed('undated', status: 'running')], [undated], left, {}).map((event) => event.kind), [ConversationEventKind.attention]);
+    expect(placedEvents(null, [undated], left, {}), isEmpty);
+  });
+
   test('a turn that ends or a question that comes up is an event; nothing else is', () {
     final kinds = conversationEvents(
       [item('a', status: 'running'), item('b', status: 'running'), item('c'), item('d', status: 'running'), item('e'), item('f', status: 'running')],
