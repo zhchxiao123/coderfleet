@@ -85,7 +85,7 @@ const STANDING: ReadonlySet<AskKind> = new Set(['recheck', 'project', 'schedule'
 type ToolResult = { output: string; failed?: boolean; images?: Image[]; end?: boolean };
 const unsuccessful = (output: string): ToolResult => ({ output, failed: true });
 
-const PAST_FIELDS = ['rules', 'memories', 'lessons', 'playbooks', 'playing'] as const;
+const PAST_FIELDS = ['rules', 'memories', 'lessons', 'playbooks', 'playing', 'limits'] as const;
 
 /** 思考量 as both Apps name its levels (they draw the list from the view, `thinkingLevels`). */
 export const THINKING_LABELS: Readonly<Record<Thinking, string>> = { off: '关', low: '低', medium: '中', high: '高' };
@@ -101,6 +101,8 @@ export const ACCEPT = '收下并合并';
 export const RETRY = '让它重试';
 /** A delivery job with nothing to merge (只交成果): its one decision closes the branch, its results archived. */
 export const CLOSE_ONLY = '归档成果并关闭分支';
+/** The binding key of the card of an older 领航 job with nowhere to merge (`tellJob`): it only closes that job. */
+export const NOWHERE = 'nowhere:';
 /** Closes the card without anything being sent: the user goes to the conversation. */
 export const MINE = '我去看';
 const TOOL_YES = '批准调用';
@@ -185,12 +187,15 @@ const TOUCHED: Record<string, string> = { approve: '我批了它要做的操作'
 const FIXED_RULE_TEXT = '删掉整个项目或项目外的目录、强推或直接推主分支、推 tag、发布、部署、动密钥、花钱的事，以及要在我这台机器上跑的命令：一定问我；清理构建产物、推自己的工作分支这类日常操作不用问';
 /** The rule rules.md starts with. It lets approvals through and nothing else (`actionable`), for as long as the line reads so: it is known by these words. */
 const DIRECT_RULE = '读文件、改文件、跑测试：直接批';
+/** How the thread says an older version's switch to let 领航 merge by itself is gone, and what holds now. */
+const OLD_SWITCH = '升级说明：';
+const MERGES_NOW = '合并现在都出卡片等你定；想让我在某个项目里直接合，就在那里的合并卡片上勾「以后直接合」（只管复审通过、不超门槛、不删文件的）。';
 /** What the merge rule of a project lets 领航 do, as a line of its thread says it. */
 const grantWords = (project: string, limits: MergeLimits): string =>
-  '项目 ' + project + ' 以后复审通过（或按规则不用复审）、不删文件、不超过 ' + limits.files + ' 个文件和 ' + limits.lines + ' 行的，我直接合。';
+  '项目 ' + project + ' 以后复审通过、不删文件、不超过 ' + limits.files + ' 个文件和 ' + limits.lines + ' 行的，我直接合。';
 /** The rules that are code, not text: said to the model and shown on the 规矩 page beside rules.md, never in it. */
 const BUILT_IN: readonly Rule[] = [
-  { id: 'r2', text: '合并：一件任务只出一张合并卡片。我在合并卡片上勾过「以后直接合」的项目，复审通过（或按规则不用复审）、没超这个项目的门槛、不删文件的，你直接合；其余出卡片等我定' },
+  { id: 'r2', text: '合并：一件任务只出一张合并卡片。我在合并卡片上勾过「以后直接合」的项目，复审通过、没超这个项目的门槛、不删文件的，你直接合；没复审过的和其余的出卡片等我定' },
   { id: 'fixed', text: FIXED_RULE_TEXT, fixed: true },
 ];
 
@@ -358,7 +363,7 @@ const TASK_GUIDE = [
   '先看清是怎么回事（read_conversation、read_task，有工作间就自己去看代码和改动），再办。',
   '这些对话是你派出去的、或用户交给你跟的，下面这些你自己办，不用问：回它问的技术问题（reply，选择题用 answer_question）、让它接着做、指出缺口让它补、临时失败让它重试、批准没有命中固定规矩的操作（approve）、按分工派下一步（start_work）、让一轮停下（stop）。读过某个对话交回的东西，用 update_task 写进摘要、下一步和步骤，不另记结论；有界面改动的照「' + UI_PLAYBOOK + '」打法看（read_playbook 读它）。',
   '在独立分支上做的活交回后，要不要独立复审由系统按规则排（用户说要复审，或改动有风险）：新开一个只读对话复审，结论会告诉你。不要用普通的 start_work 另开对话去复审；同一个版本要再复审一次（上次没跑成、没给结论或作废了）才用 start_work 的 review_of。复审要改：用 reply 把理由交回执行对话去改，改完交回会再复审。',
-  '任务自己的内容由你来写：用 update_task 写摘要、下一步、步骤（每一步谁做），做了决定、情况变了记一行。一件任务只核对一次：有几个对话、或交的不是代码的，对话都交回后整体核对会自己做，不用你催；只有一个分支改代码的，复审就是那次核对，复审过了（或按规则不用复审）就出合并卡片。',
+  '任务自己的内容由你来写：用 update_task 写摘要、下一步、步骤（每一步谁做），做了决定、情况变了记一行。一件任务只核对一次：有几个对话、或交的不是代码的，对话都交回后整体核对会自己做，不用你催；只有一个分支改代码的，复审就是那次核对，复审过了（或按规则不用复审）就出合并卡片；没复审过的改动总是出卡片等用户定。',
   '要用户定的用 ask_user 出卡片，写上你的建议：合并进主分支、改变用户交代的范围、在几个产品方案里选、你拿不准的事。出了卡片不用停，不依赖这个决定的事接着办。',
   '过一会儿才看得出结果的，用 wake_me 定个闹钟回来看。',
   '办完用一两句话写下你做了什么、依据是什么（会记进任务，用户看得到）。什么都不用办、也没什么要告诉用户的，调用 nothing。',
@@ -682,27 +687,22 @@ export class Lead {
    * `gatherMs`: how long a task's events are gathered before they are put to its session (`EVENT_GATHER_MS`).
    */
   /**
-   * An older version's 做完直接合 (a task's switch, lead-board.ts `oldGrants`) is the merge rule of that task's projects now:
-   * each project it covers that has no rule yet gets the default limits, which is what the switch let 领航 merge within. Said
-   * once in the thread (the grant is per project from now on, and 「规矩」 takes it back), never done silently. The board is
-   * written without the old switches afterwards, so a rule the user takes back is not granted again on the next start.
+   * An older version's 做完直接合 (a task's switch, lead-board.ts `oldGrants`) grants nothing now: only ticking 以后直接合 on a
+   * merge card lets 领航 merge in a project. Said once in the thread for each task that had it on and is not done; the board is
+   * written without the old switches afterwards, so nothing is said again on the next start.
    */
   private takeOldGrants(): void {
-    const grants = this.board.oldGrants();
-    if (!grants.length) return;
-    const added: string[] = [];
-    this.update(state => {
-      for (const project of new Set(grants.flatMap(grant => grant.projects))) {
-        if (Object.hasOwn(state.limits, project)) continue;
-        state.limits[project] = { ...MERGE_LIMITS };
-        added.push(project);
-      }
-    });
-    for (const project of added) {
-      const tasks = grants.filter(grant => grant.projects.includes(project)).map(grant => '「' + clip(grant.task, 40) + '」');
-      this.append({ ...this.stamp(), type: 'note', text: '「做完直接合」并进了合并规矩：' + tasks.join('、') + '开过它，' + grantWords(project, MERGE_LIMITS) + '这条现在对这个项目的任务都算，「规矩」里可以改回去。' }, false);
-    }
+    for (const task of this.board.oldGrants())
+      this.append({ ...this.stamp(), type: 'note', text: OLD_SWITCH + '「' + clip(task, 40) + '」开过的「做完直接合」没有了：' + MERGES_NOW }, false);
     this.board.forgetGrants();
+  }
+  /**
+   * 定时 of an older version that let 领航 merge their runs by itself (server.ts, schedules.ts `oldMerges`): that is gone, their
+   * branches are the user's own. Said once in the thread for each.
+   */
+  public noteOldScheduleMerges(names: readonly string[]): void {
+    for (const name of names) this.append({ ...this.stamp(), type: 'note', text: OLD_SWITCH + '定时「' + clip(name, 40) + '」的「领航自己合并」没有了：它每次的分支归你，做完停在分支上，等你在那个对话里说合并或丢掉。' }, false);
+    if (names.length) this.changedChat();
   }
 
   public constructor(stateDirectory: string, private readonly host: LeadHost, private readonly clock: () => number = Date.now, private readonly gatherMs: number = EVENT_GATHER_MS) {
@@ -834,7 +834,7 @@ export class Lead {
       dismissed: Object.fromEntries(Object.entries(record(raw.dismissed)).filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
       pending: entries(raw.pending).flatMap(item => typeof item.id === 'string' && item.id ? [{ id: item.id, ...(item.started === true ? { started: true as const } : {}) }] : []),
       // (Without a prototype: a project may be called constructor or __proto__.)
-      limits: Object.assign(Object.create(null) as Record<string, MergeLimits>, Object.fromEntries(Object.entries(record(raw.limits)).flatMap(([project, value]) => {
+      grants: Object.assign(Object.create(null) as Record<string, MergeLimits>, Object.fromEntries(Object.entries(record(raw.grants)).flatMap(([project, value]) => {
         const files = Number(record(value).files), lines = Number(record(value).lines);
         return Number.isInteger(files) && Number.isInteger(lines) && files > 0 && lines > 0 ? [[project, { files, lines }] as const] : [];
       }))),
@@ -940,13 +940,23 @@ export class Lead {
     return !!task && (!!task.paused || task.state !== 'active');
   }
   /**
+   * The conversation of a review (复审) of this conversation's branch that is running now: being opened, or its turn still at
+   * work in the branch's worktree ('' when none). Nothing may merge or close the branch under it (server.ts `closable`).
+   */
+  public runningReview(conversationId: string): string {
+    const running = this.board.reviewsOf(conversationId).find(review => review.state === 'running'
+      && (this.opening.has(review.id) || !review.conversation || this.host.turns(review.conversation).some(active)));
+    return running ? running.conversation || '正在开' : '';
+  }
+
+  /**
    * Whether 领航 may still merge the branch of a conversation by itself, as its merge turn is about to start (the merge rule
    * itself was held when it decided, `mergeHeld`): it still follows it, its task is carried on, and the project's merge rule
    * still lets 领航 merge there (the user may have taken it back meanwhile).
    */
   public mayMerge(id: string): boolean {
     const c = this.host.conversations().find(c => c.id === id);
-    return !!c && !c.scheduled && this.following(id) && !this.taskPaused(this.board.linked(id)?.id ?? '') && Object.hasOwn(this.read().limits, c.projectId);
+    return !!c && !c.scheduled && this.following(id) && !this.taskPaused(this.board.linked(id)?.id ?? '') && Object.hasOwn(this.read().grants, c.projectId);
   }
   public taskLinks() { return this.board.links(); }
   public taskNotices(latest: Parameters<LeadBoard['notices']>[0]) { return this.board.notices(latest); }
@@ -1158,7 +1168,7 @@ export class Lead {
       remembering: this.items.filter((item): item is LeadItem & { type: 'remember' } => item.type === 'remember' && !this.remembered.has(item.id)).map(item => this.rememberView(item)),
       manual: state.manual,
       // The merge rule: the projects where the user lets 领航 merge by itself, each within its limits (taken back with DELETE lead/limits/<project>).
-      limits: Object.entries(state.limits).map(([projectId, limits]) => ({ projectId, ...limits })).sort((left, right) => left.projectId.localeCompare(right.projectId)),
+      limits: Object.entries(state.grants).map(([projectId, limits]) => ({ projectId, ...limits })).sort((left, right) => left.projectId.localeCompare(right.projectId)),
       // 等你 N: the conversations waiting for the user, one count for this page's bar, its strip and the sidebar. `waitingList` names them.
       // A card about no conversation (建项目) waits too: it is counted beside them.
       ...(((list, reminders) => list ? { waiting: list.length + [...this.open.values()].filter(ask => waits(ask) && !list.some(item => item.id === ask.conversationId)).length,
@@ -1500,7 +1510,7 @@ export class Lead {
     const rule = tick && ask.kind !== 'job' ? ask.rule ?? '' : '';
     const keep = (): void => {
       if (limits) {
-        this.update(state => { state.limits[ask.projectId] = limits; });
+        this.update(state => { state.grants[ask.projectId] = limits; });
         this.append({ ...this.stamp(), type: 'note', text: grantWords(ask.projectId, limits) + '「规矩」里可以改回去。' }, false);
       } else if (rule) {
         // (The answer has gone through by now: a rule that could not be added is said, never thrown.)
@@ -1670,8 +1680,8 @@ export class Lead {
 
   /** The user takes back a project's merge rule: every merge there is theirs again (DELETE lead/limits/<project>). */
   public resetLimits(projectId: string): void {
-    if (!Object.hasOwn(this.read().limits, projectId)) throw new LeadError('这个项目没有让我直接合');
-    this.update(state => { delete state.limits[projectId]; });
+    if (!Object.hasOwn(this.read().grants, projectId)) throw new LeadError('这个项目没有让我直接合');
+    this.update(state => { delete state.grants[projectId]; });
     this.append({ ...this.stamp(), type: 'note', text: '项目 ' + projectId + ' 的合并改回了都先问你。' }, false);
   }
 
@@ -1683,7 +1693,7 @@ export class Lead {
   private tickOf(ask: Ask): { lead: string; text: string; note: string; answer: string } | undefined {
     if (ask.kind === 'approval' && ask.rule) return { lead: '批准时记成规矩，这类以后直接批：', text: ask.rule, note: '', answer: ALLOW };
     if (ask.kind === 'job' && ask.limits) return { lead: '收下并合并时，以后这个项目这样的直接合：', text: ask.limits.files + ' 个文件、' + ask.limits.lines + ' 行以内',
-      note: '复审通过（或按规则不用复审）、不删文件、不超过这两个数的，我直接合；「规矩」里可以改回去', answer: ACCEPT };
+      note: '复审通过、不删文件、不超过这两个数的，我直接合；「规矩」里可以改回去', answer: ACCEPT };
     if (ask.kind === 'finished' && ask.rule) return { lead: '回它时记成规矩，这类以后我直接这么办：', text: ask.rule, note: '', answer: '' };
     return undefined;
   }
@@ -2742,7 +2752,7 @@ export class Lead {
 
   /** The project's merge rule: the limits under which the user lets 领航 merge by itself there; none: every merge there is theirs. */
   private grantOf(projectId: string): MergeLimits | undefined {
-    const granted = this.read().limits;
+    const granted = this.read().grants;
     return Object.hasOwn(granted, projectId) ? granted[projectId] as MergeLimits : undefined;
   }
   /**
@@ -2831,10 +2841,18 @@ export class Lead {
     const { job } = current;
     const stand = branchStand(job, last);
     // Stopped by the user: they know. Working or merging: nothing to take up.
-    if (!delivers(job) || stand === 'stopped' || stand === 'working' || stand === 'merging') return undefined;
+    if (stand === 'stopped' || stand === 'working' || stand === 'merging') return undefined;
     const base = { key: event.key, turnId: last.id, kind: 'job' as const, free: true, evidence: [] as Evidence[] };
     const what = '「' + job.title + '」';
     const here = (): boolean => this.following(conversation.id) && this.host.turns(conversation.id).at(-1)?.id === last.id && !this.carded(event.key);
+    // An older version's job of 领航's that started without a branch checked out (no target, jobs.ts `migrate`): there is nowhere
+    // to merge it by the task. Its one card offers to archive what it sent and close it; merging it somewhere is the user's word.
+    if (!delivers(job)) {
+      if (job.owner && stand === 'back' && here()) this.ask(conversation, { ...base, asked: what + '是旧版派的活，开分支时没有检出分支，认不出该合进哪里：归档成果后关掉分支 ' + job.branch + '？',
+        why: '要把它合进某个分支，选「' + MINE + '」后在那个对话里说', lean: '', options: [CLOSE_ONLY, MINE],
+        delivery: { binding: { target: '', head: job.base, key: NOWHERE + job.id }, branch: job.branch, start: '（没有检出分支）', base: job.base, from: 'start', landing: { files: [], added: 0, removed: 0 }, loose: [], review: '未复审', only: true } });
+      return undefined;
+    }
     const head = '对话「' + nameOf(conversation) + '」（ID ' + conversation.id + '）里那件在独立分支上做的活「' + clip(plain(job.title), 120) + '」';
     // Its turn failed, or its merge was decided and it did not land.
     if (stand === 'failed' || stand === 'not-merged') {
@@ -2929,22 +2947,30 @@ export class Lead {
       decide(held.join('；') + '，这次合不合由你定', offer ? ACCEPT + '。复审这一关过了，没有删文件。' : '');
       return carded;
     }
-    // By the merge rule 领航 merges it itself, on this very decision, the way the user's 收下并合并 does (`mergeDecided`): a round of the task's.
-    if (linked && !this.board.round(linked.id, event.key, '按合并规矩直接合「' + clip(job.title, 40) + '」进 ' + target)) { decide('这件任务的预算用完了，这次合不合由你定'); return carded; }
-    try {
-      await this.carry(event.key, 'accept', { conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, turnId: last.id, said: job.title }, async key => {
-        const turnId = await this.mergeDecided(conversation.id, card.binding, true);
-        this.did(conversation, { action: 'accept', turnId, asked: what + '交回了，' + verdict, said: ACCEPT, reason: '按合并规矩直接合：' + (grant ? grant.files + ' 个文件、' + grant.lines + ' 行以内，' : '') + '不删文件', evidence: [], undo: 'stop', intent: key });
-      });
-    } catch (error) {
-      // (Not known whether it went out: the user has it already, `carry`.)
-      if (error instanceof UnsettledError) return { ...carded, fact: facts + '按合并规矩直接合时出了问题，不知道合并开始了没有：已经交给用户看。' };
-      // (Changed while it was being merged: the event comes again for the new candidate.)
-      if (error instanceof StaleDelivery) return undefined;
-      decide('我按规矩直接合没成（' + clip(message(error), 200) + '），这次合不合由你定');
-      return carded;
-    }
-    return { stop: event, conversation, left: () => undefined, fact: facts + '按合并规矩（这个项目复审通过、不超门槛、不删文件的直接合）已经让它合进 ' + target + '，正在合并：不用你再做什么。' };
+    // By the merge rule 领航 merges it itself, on this very decision, the way the user's 收下并合并 does (`mergeDecided`): a round
+    // of the task's. Only once the task's session was told of the hand-back and its run ended (`done`), and only while nothing
+    // moved meanwhile (it sent the author more to do, the user typed there, the branch changed: the event comes again).
+    const merge = async (): Promise<void> => {
+      if (!here() || this.host.turns(conversation.id).some(active)) return;
+      const now = this.host.job(conversation.id)?.job;
+      if (!now || now.candidate?.key !== candidate.key || this.jobKey(conversation.id, now, last.id) !== event.key) return;
+      // (A card of the session's waiting on the user about this task: the merge waits for their word too.)
+      if ([...this.open.values()].some(ask => ask.conversationId === conversation.id || (ask.kind === 'decide' && linked && ask.taskId === linked.id))) { decide('有事在等你回，这次合不合也由你定'); return; }
+      if (linked && !this.board.round(linked.id, event.key, '按合并规矩直接合「' + clip(job.title, 40) + '」进 ' + target)) { decide('这件任务的预算用完了，这次合不合由你定'); return; }
+      try {
+        await this.carry(event.key, 'accept', { conversationId: conversation.id, conversation: conversation.name, projectId: conversation.projectId, turnId: last.id, said: job.title }, async key => {
+          const turnId = await this.mergeDecided(conversation.id, card.binding, true);
+          this.did(conversation, { action: 'accept', turnId, asked: what + '交回了，' + verdict, said: ACCEPT, reason: '按合并规矩直接合：复审通过，' + (grant ? grant.files + ' 个文件、' + grant.lines + ' 行以内，' : '') + '不删文件', evidence: [], undo: 'stop', intent: key });
+        });
+      } catch (error) {
+        // (Not known whether it went out: the user has it already, `carry`. Changed while it was being merged: the event comes again.)
+        if (error instanceof UnsettledError || error instanceof StaleDelivery) return;
+        decide('我按规矩直接合没成（' + clip(message(error), 200) + '），这次合不合由你定');
+      }
+    };
+    return { stop: event, conversation, left: why => decide(why + '，这次合不合由你定'),
+      done: () => { void merge().catch(error => console.error('Lead merge not started:', conversation.id, message(error))); },
+      fact: facts + '按合并规矩（这个项目复审通过、不超门槛、不删文件的直接合），你这一轮处理完就让它合进 ' + target + '：不用你做什么。你要是交回它再改，或者有理由不合（用 ask_user 说），这次就不合。' };
   }
 
   /**
@@ -3467,7 +3493,7 @@ export class Lead {
             : item.type === 'resolved' ? (item.by === 'lead' ? '你按用户的话回了卡片 ' + item.ask + '：' + clip(item.answer, 200) : '用户回了卡片 ' + item.ask + '：' + (item.by === 'user' ? clip(item.answer, 200) : '已在对话里处理')) : '');
     return [
       '## 用户的规矩', ...this.rules().map(rule => '- (' + rule.id + ') ' + rule.text + (rule.fixed ? '【固定】' : '')),
-      ...Object.entries(state.limits).map(([project, limits]) => '- 项目 ' + project + ' 的合并规矩：复审通过（或按规则不用复审）、不删文件、' + limits.files + ' 个文件和 ' + limits.lines + ' 行以内的，你直接合（系统按规矩办，不用你调工具）；别的项目合并都先问用户'),
+      ...Object.entries(state.grants).map(([project, limits]) => '- 项目 ' + project + ' 的合并规矩：复审通过、不删文件、' + limits.files + ' 个文件和 ' + limits.lines + ' 行以内的，你直接合（系统按规矩办，不用你调工具）；别的项目合并都先问用户'),
       ...((list) => list.length ? ['', '## 用户最近没照你的建议办的事', '这是用户自己的口味：同类的事，照他定的方向来，不要再往相反的方向建议。', ...list.map(item => '- 【' + item.conversation + '】' + clip(item.asked, 100) + '｜你建议：' + clip(item.lean, 140) + '｜用户说：' + clip(item.said, 140))] : [])(this.overruled(inScope)),
       ...this.memoryLines(scope ?? {}),
       '', '## 所有对话现在的状态', ...(conversations.length ? conversations.map(item =>

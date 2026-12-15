@@ -394,3 +394,22 @@ test('the title is kept apart from the prompt: the prompt is what each run is to
     assert.equal((await env.get('schedules')).body[0].name, '审查打开的 PR');
   } finally { await env.close(); }
 });
+
+test('a 定时 an older version let 领航 merge by itself loads as the user\'s own branch work, and the thread says once that this is gone', { timeout: 120_000 }, async () => {
+  const env = await setup();
+  try {
+    const now = new Date();
+    const old = (id, title, extra) => ({ id, title, projectId: 'web', account: 'codex-a', prompt: '审查 PR', check: '', rule: { kind: 'daily', time: '12:00' }, enabled: true,
+      createdAt: now.toISOString(), nextAt: new Date(now.getTime() + 86_400_000).toISOString(), runs: [], ...extra });
+    writeFileSync(join(env.root, 'state', 'schedules.json'), JSON.stringify({ schedules: [old('s1', '每日合并', { job: true, merge: true }), old('s2', '只开分支', { job: true })], origins: {}, sources: {} }));
+    await env.restart();
+    const notes = () => { try { return readFileSync(join(env.root, 'state', 'lead', 'thread.jsonl'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)).filter(line => line.type === 'note' && /定时/.test(line.text)); } catch { return []; } };
+    assert.deepEqual(notes().map(line => line.text), ['升级说明：定时「每日合并」的「领航自己合并」没有了：它每次的分支归你，做完停在分支上，等你在那个对话里说合并或丢掉。']);
+    const listed = (await env.get('schedules')).body;
+    assert.deepEqual(listed.map(item => [item.id, item.job, 'merge' in item]), [['s1', true, false], ['s2', true, false]]);
+    assert.equal(JSON.parse(readFileSync(join(env.root, 'state', 'schedules.json'), 'utf8')).schedules.some(item => 'merge' in item), false);
+    // Said once: a restart says nothing again.
+    await env.restart();
+    assert.equal(notes().length, 1);
+  } finally { await env.close(); }
+});

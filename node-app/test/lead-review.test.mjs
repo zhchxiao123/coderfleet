@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { reviewRefusal, reviewStep, reviewVerdict } from '../dist/lead-review.js';
+import { handBack, reviewRefusal, reviewStep, reviewVerdict } from '../dist/lead-review.js';
 import { reviewerPick } from '../dist/lead-work.js';
 import { later, rig } from './lead-world.mjs';
 
@@ -188,8 +188,30 @@ test('the review rule, read alone: wanted by risk or by asking, once per hand-ba
   // A new hand-back of a new version: arranged again.
   assert.equal(reviewStep('auto', { ...v, head: 'h2' }, [{ ...review, state: 'changes' }], 'a2').next, 'arrange');
   assert.deepEqual([reviewVerdict('结论：通过'), reviewVerdict('结论：**要改**'), reviewVerdict('说不好')], ['pass', 'changes', 'unclear']);
+  // The hand-back: the author's last turn, not a merge or an older version's review run in it; an older version's
+  // review-feedback turn was the author's own work on the findings, and counts.
+  assert.equal(handBack([{ id: 'a1' }, { id: 'f1', role: 'review-feedback' }, { id: 'r1', role: 'review' }, { id: 'm1', role: 'accept' }]), 'f1');
+  // Nobody reviewed it: held, whatever its size; only a pass of this very version lets it through.
+  assert.match(reviewStep('auto', { ...v, landing: small }, [], 'a1').held, /^未复审（小范围改动）：没复审过的改动不由我直接合$/);
   // The reviewer's account: another one than the author's, not one billed by use; none such: the author's own.
   const project = { id: 'p', defaultAccount: 'a', accounts: [{ name: 'a', type: 'claude', used: 0 }, { name: 'k', type: 'codex', used: 0, paid: true }, { name: 'b', type: 'codex', used: 0 }] };
   assert.equal(reviewerPick(project, 'a').account, 'b');
   assert.equal(reviewerPick({ ...project, accounts: project.accounts.slice(0, 2) }, 'a').account, 'a');
+});
+
+test('an older 领航 branch that started without a branch checked out (no target) stays the task\'s: its one card only archives and closes it, nothing reviewed or merged', { timeout: 60_000 }, async () => {
+  const r = await rig({ delegated: true });
+  try {
+    r.seed(null, on);
+    const lead = r.lead();
+    const c = r.w.conv('旧的活');
+    r.w.branch(c, { target: undefined, targetFrom: undefined, baseBranch: '' });
+    r.w.turn(c, { status: 'done', answer: '做完了', createdAt: new Date(Date.now() - 5000).toISOString(), finishedAt: later() });
+    r.w.script = () => [['nothing', {}]];
+    await r.scans(lead, 15);
+    const [card] = asks(lead).filter(ask => ask.conversationId === c.id);
+    assert.deepEqual([card.kind, card.options, card.delivery.only, card.delivery.binding.key], ['job', ['归档成果并关闭分支', '我去看'], true, 'nowhere:j' + c.id]);
+    assert.match(card.asked, /是旧版派的活，开分支时没有检出分支，认不出该合进哪里：归档成果后关掉分支 cf\/j\S+？/);
+    assert.deepEqual([r.w.counts.review ?? 0, r.w.counts.accept ?? 0], [0, 0]);
+  } finally { await r.close(); }
 });

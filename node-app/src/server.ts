@@ -20,7 +20,7 @@ import { FollowUps, type FollowUp } from './follow-ups.js';
 import { branchStand, closedNote, deliveryPrompt, delivers, JobError, Jobs, open as jobOpen, preamble, sameBinding, type Binding, type Candidate, type TaskWork, type Job } from './jobs.js';
 import { ForkError, forkOf, transcript } from './fork.js';
 import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './helper-host.js';
-import { Lead, LEAD_UPLOADS, leadUploads, THINKING_SAID, turnFiles } from './lead.js';
+import { Lead, LEAD_UPLOADS, leadUploads, NOWHERE, THINKING_SAID, turnFiles } from './lead.js';
 import { LeadError, StaleDelivery, type ScheduleChange } from './lead-types.js';
 import { archiveJob, archivedName, archiveRoot } from './lead-archive.js';
 import { Workspace, homeFile, leadHome } from './lead-workspace.js';
@@ -387,6 +387,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     catch (error) { return { zone: '', system: systemTimeZone(), chosen, problem: message(error) }; }
   };
   const schedules = new Schedules(config.stateDirectory, timeZone);
+  // 定时 an older version let 领航 merge by itself: read before anything saves the files (told of once 领航 is there).
+  const oldScheduleMerges = schedules.oldMerges();
   /** The workspace's zone, or the machine's own while config.conf names one nobody knows (that problem is reported elsewhere). */
   const zoneOr = (): string => { try { return timeZone(); } catch { return systemTimeZone(); } };
   /** How a rule reads, on the workspace's clock (a `once` names its day and time). */
@@ -547,12 +549,15 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    * After each turn of a conversation with an open job, and once a minute for every open one (never while a turn of it runs
    * or a message waits for it): the facts may close it (jobs.ts `settle`: its commits are in its target, or it is gone). A
    * delivery job that landed is its task's result (`lead.delivered`). `settling`: a look under way; a turn waits for it.
+   * `ended`: right after a turn: a delivery branch handed back has its candidate read too (the minute's look reads refs only).
    */
   const settling = new Set<string>();
-  const settleJob = async (conversationId: string): Promise<void> => {
+  const settleJob = async (conversationId: string, ended = false): Promise<void> => {
     const job = jobs.get(conversationId);
     if (!job || !jobOpen(job) || settling.has(conversationId)) return;
     if (turnsOf(conversationId).some(turn => active(turn) || turn.status === 'queued') || followUps.list(conversationId).length) return;
+    // (Nor while a review reads its worktree: the facts may wait until it ends.)
+    if (lead.runningReview(conversationId)) return;
     settling.add(conversationId);
     try {
       const done = await jobs.settle(project(job.projectId), job);
@@ -560,7 +565,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       // 统一交付: a branch handed back has its candidate read now, before 领航 checks the task on it (the check is bound to it).
       const now = jobs.get(conversationId);
       const last = turnsOf(conversationId).at(-1);
-      if (now && jobOpen(now) && delivers(now) && !now.approved && last?.status === 'done' && !last.role) await candidateNow(now, project(now.projectId));
+      if (ended && now && jobOpen(now) && delivers(now) && !now.approved && last?.status === 'done' && !last.role) await candidateNow(now, project(now.projectId));
     } catch (error) { console.error('Branch not checked:', conversationId, message(error)); }
     finally { settling.delete(conversationId); }
   };
@@ -605,7 +610,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // The task's token stops working and whatever it started on the machine is killed.
     const owner = readWorkspace(workspace).projects.find(item => item.name === turn.projectId);
     if (owner && projectHelperAccess(owner) !== 'off') void helper.revoke(turn.id);
-    titles.observe(turn); void settleJob(turn.conversationId);
+    titles.observe(turn); void settleJob(turn.conversationId, true);
   };
   const jobOf = (conversationId: string): { job: Job; target: WorkspaceProject } => {
     const job = jobs.get(identifier(conversationId));
@@ -753,6 +758,9 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
   const closable = (job: Job, verb: string): void => {
     if (!jobOpen(job)) throw new HttpError(409, '这个分支已经关了');
     if (turnsOf(job.conversationId).some(active) || followUps.list(job.conversationId).length) throw new HttpError(409, '它还在做，先停下再' + verb);
+    // (A reviewer reads the branch's worktree: merging or closing would remove it under the review.)
+    const review = lead.runningReview(job.conversationId);
+    if (review) throw new HttpError(409, '这个分支正在复审（对话 ' + review + '），等复审结束再' + verb);
   };
   /**
    * 统一交付: the task's one merge decision, bound to its target, candidate and range (`binding`), is a message to the
@@ -992,10 +1000,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     },
     closeDelivered: async (id, binding) => {
       const { job, target } = jobOf(id);
-      if (!delivers(job)) throw new LeadError('这件活没有交付目标');
+      // (An older 领航 job with nowhere to merge, lead.ts `NOWHERE`: its card only closes it, with what it sent archived.)
+      if (!delivers(job) && !(job.owner && binding.key === NOWHERE + job.id)) throw new LeadError('这件活没有交付目标');
       closable(job, '关掉');
-      const fresh = await candidateNow(job, target, binding);
-      if (fresh.landing.files.length || fresh.pending.length) throw new StaleDelivery('它现在有要入库的改动了：这次确认作废，要重新核对');
+      if (delivers(job)) {
+        const fresh = await candidateNow(job, target, binding);
+        if (fresh.landing.files.length || fresh.pending.length) throw new StaleDelivery('它现在有要入库的改动了：这次确认作废，要重新核对');
+      }
       try { await assertContainer(config.dockerPath, target); }
       catch (error) { throw new LeadError(message(error)); }
       const closed = await jobCall(() => jobs.close(target, job));
@@ -1071,6 +1082,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       }
     },
   }, undefined, options.leadGatherMs);
+  try { lead.noteOldScheduleMerges(oldScheduleMerges); schedules.forgetMerges(); }
+  catch (error) { console.error('Older 定时 merges not told of:', message(error)); }
   // 定时
   /** Whether the item's latest run is still going: starting, a turn running or queued, or its job working. */
   const scheduleBusy = (item: Schedule): boolean => {
@@ -2020,12 +2033,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }],
     ['GET', /^conversations\/([\w-]+)\/job$/, async (_request, [id]) => {
       const job = jobs.get(identifier(id));
-      // 统一交付: a branch of 领航's task is merged by the task's one decision, not from the conversation's card (`taskDecides`).
+      // (Only where the branch work is and how it closed: a branch of 领航's task is merged by the task's one card.)
       return { job: job ?? null, earlier: jobs.earlier(identifier(id)) };
-    }],
-    ['GET', /^conversations\/([\w-]+)\/job\/diff$/, async (_request, [id]) => {
-      const { job, target } = jobOf(id as string);
-      return jobCall(() => jobs.diff(target, job));
     }],
     ['GET', /^conversations\/([\w-]+)\/job\/changes$/, async (_request, [id]) => {
       const { job, target } = jobOf(id as string);
@@ -2042,7 +2051,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       if (!rule && input.id === undefined) throw new HttpError(400, '不认识的时间规则');
       const base = rule ? { label: labelOf(rule), nextAt: nextAfter(rule, new Date(), timeZone()).toISOString() } : {};
       if (input.id === undefined && input.projectId === undefined && input.conversation === undefined) return base;
-      const fields = Object.fromEntries(['title', 'conversation', 'projectId', 'account', 'prompt', 'check', 'rule', 'job', 'merge', 'enabled'].filter(key => input[key] !== undefined).map(key => [key, input[key]]));
+      const fields = Object.fromEntries(['title', 'conversation', 'projectId', 'account', 'prompt', 'check', 'rule', 'job', 'enabled'].filter(key => input[key] !== undefined).map(key => [key, input[key]]));
       // A sheet being filled in: what is not written yet reads as such, and is checked when it is saved.
       const unwritten = input.id === undefined && !text(fields.prompt).trim();
       if (unwritten) fields.prompt = '（还没写）';

@@ -18,7 +18,7 @@ const WORK = 'do commit src/p1.ts 1;commit src/p2.ts 2;commit src/p3.ts 3;commit
 
 // `checks[0]` answers every overall check until the test empties `checks`: under load the check may run once more before
 // the candidate is recorded, and that run must not change the verdict the test is waiting for.
-async function rig({ checks }) {
+async function rig({ checks, branchCheckMs = undefined }) {
   let checked = 0;
   const llm = await systemModel((prompt, results) => {
     if (prompt.includes(CHECKING)) { if (!results) checked += 1; return results ? '核对完了' : [['assess_task', checks[0] ?? { verdict: 'ready', summary: '核对通过', evidence: '读过交回的结果和截图' }]]; }
@@ -29,12 +29,13 @@ async function rig({ checks }) {
     // (Two conversations of one task, each a small change of its own.)
     if (/两边/.test(said)) return ['x1', 'x2'].map(name => ['start_work', { project: 'web', text: 'do commit src/' + name + '.ts 1', branch: true, ...(target ? { target } : {}) }]);
     const many = /大改/.test(said) ? 'do ' + Array.from({ length: 11 }, (_, index) => 'commit src/b' + index + '.ts 1').join(';') : '';
-    const text = many || (/要修/.test(said) ? 'do commit src/q.ts 1;shot shots/r.png;state bad' : /小改/.test(said) ? 'do commit src/tiny.ts 1' : /只要截图/.test(said) ? 'do shot shots/only.png;note only.log seen' : WORK);
-    return [['start_work', { project: 'web', text, branch: true, ...(/小改/.test(said) ? {} : { review: true }), ...(target ? { target } : {}) }]];
+    const text = many || (/慢复审/.test(said) ? 'do commit src/slow.ts 1;state slow' : /要修/.test(said) ? 'do commit src/q.ts 1;shot shots/r.png;state bad' : /小改/.test(said) ? 'do commit src/tiny' + (said.match(/第(\d)处/)?.[1] ?? '') + '.ts 1' : /只要截图/.test(said) ? 'do shot shots/only.png;note only.log seen' : WORK);
+    // (A small change is reviewed only when the user asks for it, 要复审.)
+    return [['start_work', { project: 'web', text, branch: true, ...(/小改/.test(said) && !/要复审/.test(said) ? {} : { review: true }), ...(target ? { target } : {}) }]];
   });
   const env = await environment({
     accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
-    containers: { 'codex-web': 'running' }, bins: { codex: deliveryCodex },
+    containers: { 'codex-web': 'running' }, bins: { codex: deliveryCodex }, branchCheckMs,
   });
   const git = (...args) => execFileSync('git', ['-C', env.project, '-c', 'user.email=t@example.com', '-c', 'user.name=T', ...args], { encoding: 'utf8' }).trim();
   git('init', '-q', '-b', 'main');
@@ -227,7 +228,8 @@ test('统一交付: the explicitly named research branch is honoured; a small ch
     // the rule (passed), then a decision for the new candidate; decided and merged into research.
     // Its task lists the screenshot once, opening the archived copy of the latest send (no second entry pointing into the
     // worktree that is gone).
-    assert.ok((await env.post('conversations/' + id + '/turns', { prompt: 'do state good;shot shots/r.png' })).status < 300);
+    // (Its fix is a commit: what is not tracked, state.txt included, never lands and makes no new version to review.)
+    assert.ok((await env.post('conversations/' + id + '/turns', { prompt: 'do state good;commit src/q.ts 2;shot shots/r.png' })).status < 300);
     const fixed = (await until(async () => (await r.open()).filter(ask => ask.delivery && ask.conversationId === id), value => value.length === 1, 'the decision after the fix', 900))[0];
     assert.match(fixed.delivery.review, /^复审通过/);
     assert.deepEqual((await r.task(id)).workers.find(w => w.id === id).delivery.reviews.map(review => review.state), ['changes', 'pass']);
@@ -255,14 +257,14 @@ test('统一交付: the explicitly named research branch is honoured; a small ch
   } finally { await r.close(); }
 });
 
-test('统一交付: paused tasks wait; the one merge rule: the user grants it on a card, then 领航 merges a small one itself, never one past the limits; a merge into the checked-out branch is not delivered', { timeout: 300_000 }, async () => {
+test('统一交付: paused tasks wait; the one merge rule: the user grants it on a card, then 领航 merges a reviewed one itself after telling the session, never one nobody reviewed or past the limits; a merge into the checked-out branch is not delivered', { timeout: 300_000 }, async () => {
   const r = await rig({ checks: [] });
   const { env, git } = r;
   try {
     // The project names its default integration branch; the user names none: that one, said as the project's (not the user's).
     assert.equal((await env.put('projects/web/merge-branch', { branch: 'main' })).status, 200);
     // Paused before its hand-back: no decision while it is.
-    await r.say('小改个功能');
+    await r.say('小改个功能，要复审');
     const [started] = await until(() => r.items('did'), value => value.length === 1, 'the start');
     assert.match(started.reason, /交付到 main（项目配置的默认集成分支）/);
     const id = started.conversationId;
@@ -276,9 +278,10 @@ test('统一交付: paused tasks wait; the one merge rule: the user grants it on
     // There is no switch on the task any more.
     assert.notEqual((await env.post('lead/board', { action: 'autoMerge', id: t.id, on: true })).status, 200);
 
-    // Resumed: small, so no review by the rule, and the project never let 领航 merge: the user's card, offering the rule.
+    // Resumed: reviewed as asked (passed), and the project never let 领航 merge: the user's card, offering the rule.
     assert.equal((await env.post('lead/board', { action: 'pause', id: t.id, paused: false })).status, 200);
     const card = (await until(async () => (await r.open()).filter(ask => ask.delivery && ask.conversationId === id), asks => asks.length === 1, 'the decision', 600))[0];
+    assert.match(card.delivery.review, /^复审通过/);
     assert.match(card.why, /这个项目的合并都先问你/);
     assert.deepEqual(card.limits, { files: 10, lines: 400 });
     assert.equal((await r.jobOf(id)).approved, undefined);
@@ -297,20 +300,34 @@ test('统一交付: paused tasks wait; the one merge rule: the user grants it on
     assert.match(turns.find(turn => turn.role === 'accept').prompt, new RegExp('^合并已经确认：把分支 \\S+ 的提交 ' + job.approved.head + ' 合并进 main 分支'));
     execFileSync('rm', [join(env.project, '.naive-merge')]);
 
-    // A second small change in the project: by the rule 领航 merges it itself, no card, no overall check, nothing asked of the model.
-    await r.say('再小改一处');
+    // A second small change, reviewed (passed): by the rule 领航 merges it itself once its task's session was told, no card,
+    // no overall check.
+    await r.say('再小改第2处，要复审');
     const second = (await until(() => r.items('did'), value => value.filter(item => item.action === 'start').length === 2, 'the second start')).filter(item => item.action === 'start').at(-1).conversationId;
     const merged = await until(() => r.jobOf(second), value => value?.state === 'merged', 'merged by the rule', 900);
     assert.equal(merged.mergedInto, 'main');
-    assert.ok((await r.items('did')).some(item => item.action === 'accept' && item.conversationId === second && /按合并规矩直接合/.test(item.reason)));
+    assert.ok((await r.items('did')).some(item => item.action === 'accept' && item.conversationId === second && /按合并规矩直接合：复审通过/.test(item.reason)));
     assert.equal((await r.items('ask')).some(ask => ask.delivery && ask.conversationId === second), false);
     assert.equal(r.checks(), 0);
+    // (The session was told before the merge started: its run on the hand-back came first.)
+    const told = r.llm.requests.findIndex(request => request.prompt.includes('按合并规矩') && request.prompt.includes(second));
+    assert.ok(told >= 0, 'the task\'s session was told of the hand-back');
     t = await until(() => r.task(second), value => value?.phase === 'accept', '待验收 after the merge by the rule');
     assert.equal(t.workers[0].delivery.stage, 'merged');
 
+    // A third small change nobody reviewed: never merged by 领航 itself, granted or not; its card says 未复审 and offers no rule.
+    await r.say('小改第3处');
+    const third0 = (await until(() => r.items('did'), value => value.filter(item => item.action === 'start').length === 3, 'the third start')).filter(item => item.action === 'start').at(-1).conversationId;
+    const unreviewed = (await until(async () => (await r.open()).filter(ask => ask.delivery && ask.conversationId === third0), asks => asks.length === 1, 'the unreviewed decision', 900))[0];
+    assert.equal(unreviewed.delivery.review, '未复审（小范围改动）');
+    assert.match(unreviewed.why, /未复审（小范围改动）：没复审过的改动不由我直接合/);
+    assert.equal(unreviewed.limits, undefined);
+    assert.equal((await env.get('conversations/' + third0 + '/turns')).body.some(turn => turn.role === 'accept'), false);
+    assert.equal((await r.jobOf(third0)).state, 'open');
+
     // Past the project's limits (eleven files): reviewed (passed), but the merge is the user's, with the next limits offered.
     await r.say('大改一版');
-    const third = (await until(() => r.items('did'), value => value.filter(item => item.action === 'start').length === 3, 'the third start')).filter(item => item.action === 'start').at(-1).conversationId;
+    const third = (await until(() => r.items('did'), value => value.filter(item => item.action === 'start').length === 4, 'the fourth start')).filter(item => item.action === 'start').at(-1).conversationId;
     const big = (await until(async () => (await r.open()).filter(ask => ask.delivery && ask.conversationId === third), asks => asks.length === 1, 'the big decision', 900))[0];
     assert.match(big.delivery.review, /^复审通过/);
     assert.match(big.why, /改了 11 个文件，超过 10 个/);
@@ -347,5 +364,28 @@ test('统一交付: a task of two conversations is checked once as a whole, read
     t = await r.task(ids[0]);
     assert.deepEqual(t.workers.map(w => w.delivery.stage), ['decide', 'decide']);
     assert.equal(t.phase, 'ask');
+  } finally { await r.close(); }
+});
+
+test('统一交付: while a review reads the branch\'s worktree nothing closes it under the reviewer, not even its commits found in the target', { timeout: 240_000 }, async () => {
+  const r = await rig({ checks: [], branchCheckMs: 300 });
+  const { env, git } = r;
+  try {
+    await r.say('慢复审，合到 main');
+    const [started] = await until(() => r.items('did'), value => value.length === 1, 'the start');
+    const id = started.conversationId;
+    const review = await until(async () => (await r.task(id))?.workers[0]?.delivery?.reviews?.[0], value => value?.state === 'running' && Boolean(value.conversation), 'the review running', 600);
+    const job = await r.jobOf(id);
+    const work = join(env.project, '.coderfleet-work', job.id);
+    // The user merges the branch into main by hand meanwhile: the once-a-minute look leaves it alone while the review runs.
+    git('update-ref', 'refs/heads/main', git('rev-parse', job.branch));
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    assert.equal((await r.jobOf(id)).state, 'open');
+    assert.equal(existsSync(work), true);
+    // The review stopped: now the facts close it, merged into main.
+    const turn = (await env.get('conversations/' + review.conversation + '/turns')).body.at(-1);
+    assert.equal((await env.post('turns/' + turn.id + '/cancel')).status, 200);
+    const closed = await until(() => r.jobOf(id), value => value?.state === 'merged', 'merged once the review ended', 600);
+    assert.equal(closed.mergedInto, 'main');
   } finally { await r.close(); }
 });

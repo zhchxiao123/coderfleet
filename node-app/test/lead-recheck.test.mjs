@@ -1,4 +1,6 @@
 // 领航 after a crash, or an action whose outcome is not known: what it set out to do is written first (an intent), and what has no
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 // recorded end goes to the user as a recheck card; its conversation is paused until they look, and nothing is done twice.
 // The backend is a stand-in kept in memory: a crash is an action that never returns, before or after it took effect, and a restart
 // is a new Lead on the same state directory. The model is the scripted one the other 领航 tests use.
@@ -47,14 +49,19 @@ const ACTIONS = {
     script: ({ event, results }) => results ? '' : /这一轮结束了/.test(event) ? [['reply', { conversation: about(event), text: '改吧，测试一起改', reason: '你说过要改' }]] : '没事',
   },
   merge: {
-    action: 'accept', event: true,
-    setup(w) {
-      // (A branch of 领航's, the task's one, small and handed back: by the merge rule of its project 领航 merges it itself, no model asked.)
+    // (Looked at again while waiting: the review's verdict is read on one scan, the branch taken up on the next.)
+    action: 'accept', event: true, rescan: true,
+    setup(w, r) {
+      // (A branch of 领航's, the task's one, small and handed back, reviewed as asked (passed): by the merge rule of its project
+      // 领航 merges it itself once the task's session was told, no model asked to.)
       const c = w.conv('首页改版');
-      const job = w.branch(c);
+      const job = w.branch(c, { owner: { taskId: 'task', reviewPolicy: 'required' } });
       w.jobs[c.id].job = { ...job, candidate: w.candidate(c.id) };
+      w.verdict = '结论：通过\n- 对\n测试：ok';
       const t = w.turn(c, { status: 'done', answer: '做完了' });
-      return { c, origin: ['j', c.id, job.id, 'back', t.id, w.candidate(c.id).key.slice(0, 12)].join(':') };
+      // (The event it merged on is the one after the review's verdict: read once it is there.)
+      const review = () => JSON.parse(readFileSync(join(r.directory, 'lead', 'board.json'), 'utf8')).tasks.flatMap(task => task.branchReviews?.[c.id] ?? []).at(-1);
+      return { c, get origin() { const last = review(); return ['j', c.id, job.id, 'back', t.id, w.candidate(c.id).key.slice(0, 12), 'r' + last.id + last.state].join(':'); } };
     },
     script: () => '没事',
   },
@@ -104,7 +111,7 @@ async function crashed(r, name, crash) {
   if (spec.event) for (const turn of Object.values(r.w.turns).flat()) if (turn.finishedAt) { turn.finishedAt = later(); r.w.byId(turn.conversationId).last.finishedAt = turn.finishedAt; }
   r.w.crash = { [spec.action]: crash };
   if (spec.event) lead.scan(); else lead.say(spec.words);
-  await until(() => r.w.frozen.length, value => value === 1, name + ' hanging ' + crash);
+  await until(() => { if (spec.rescan) lead.scan(); return r.w.frozen.length; }, value => value === 1, name + ' hanging ' + crash);
   r.w.crash = {};
   return { ...target, old: lead, origin: target.origin ?? 'u:' + r.lines().find(line => line.type === 'user')?.id };
 }
@@ -367,7 +374,7 @@ test('without a crash each action ends in one record and no recheck card; what t
       if (!r.lines().length) lead.setEnabled(true);
       if (spec.event) for (const turn of Object.values(r.w.turns).flat()) if (turn.finishedAt) { turn.finishedAt = later(); r.w.byId(turn.conversationId).last.finishedAt = turn.finishedAt; }
       if (spec.event) lead.scan(); else lead.say(spec.words);
-      await until(() => r.w.counts[spec.action], value => value === 1, name);
+      await until(() => { if (spec.rescan) lead.scan(); return r.w.counts[spec.action]; }, value => value === 1, name);
       await until(() => lead.view().working, value => value === null, 'idle');
       const lines = r.lines();
       const intents = lines.filter(line => line.type === 'intent');

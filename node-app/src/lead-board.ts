@@ -163,20 +163,20 @@ export class LeadBoard {
         delete t.attempts;
       }
       // An older version had a switch per task, 做完直接合 (`autoMerge`), and before it merging allowed conversation by
-      // conversation (`mergeAllowed`: the task's switch only where it held for every conversation 领航 follows there). Both are
-      // the one merge rule now, kept per project (lead.ts `takeOldGrants`): what the user allowed is carried over, not dropped.
+      // conversation (`mergeAllowed`: the task's switch only where it held for every conversation 领航 follows there). Neither
+      // grants anything now (only 以后直接合 on a merge card does); the user is told once (lead.ts `takeOldGrants`).
       const followed = currentIds(t).filter(id => t.assignments?.[id] || t.delegated?.includes(id));
       const granted = t.autoMerge === true || (t.autoMerge === undefined && Array.isArray(t.mergeAllowed) && followed.length > 0 && followed.every(id => t.mergeAllowed?.includes(id)));
-      if (granted && t.state !== 'done') this.grants.push({ task: t.title, projects: [...new Set([t.project, ...followed.map(id => t.assignments?.[id]?.project ?? '')].filter(Boolean))] });
+      if (granted && t.state !== 'done') this.grants.push(t.title);
       delete t.mergeAllowed; delete t.autoMerge;
       // (An older version's checks of each conversation, `reviews`: a task is checked once, as a whole.)
       delete t.reviews;
     }
   }
-  /** The tasks an older version let 领航 merge by itself (做完直接合), with their projects: for lead.ts to carry into the merge rule once. */
-  private grants: { task: string; projects: string[] }[] = [];
-  oldGrants(): readonly { task: string; projects: string[] }[] { return this.grants; }
-  /** The old grants were carried over: the board is written without them, so they are not carried again after a restart. */
+  /** The titles of the tasks (not done) an older version let 领航 merge by itself (做完直接合): for lead.ts to tell the user once. */
+  private grants: string[] = [];
+  oldGrants(): readonly string[] { return this.grants; }
+  /** The old switches were told of: the board is written without them, so they are not told again after a restart. */
   forgetGrants() {
     if (!this.grants.length) return;
     this.grants = [];

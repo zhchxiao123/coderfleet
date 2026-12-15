@@ -2672,7 +2672,7 @@ void main() {
           ask('h1', 'finished', port, {'asked': '旧问题要不要修', 'lean': '修，你前三次都这么定', 'rule': rule, 'options': ['我去看'],
             'tick': {'lead': '回它时记成规矩，这类以后我直接这么办：', 'text': rule, 'note': '', 'answer': ''}}),
           ask('j1', 'job', docs, {'asked': '「统一时区」做完了（13 个文件，+516 −40），可以合并吗？', 'why': '改了 13 个文件，超过 10 个', 'lean': '收下并合并。复审通过', 'limits': {'files': 20, 'lines': 800}, 'options': ['收下并合并', '我去看'],
-            'tick': {'lead': '收下并合并时，以后这个项目这样的直接合：', 'text': '20 个文件、800 行以内', 'note': '复审通过（或按规则不用复审）、不删文件、不超过这两个数的，我直接合；「规矩」里可以改回去', 'answer': '收下并合并'}}),
+            'tick': {'lead': '收下并合并时，以后这个项目这样的直接合：', 'text': '20 个文件、800 行以内', 'note': '复审通过、不删文件、不超过这两个数的，我直接合；「规矩」里可以改回去', 'answer': '收下并合并'}}),
         ]);
     });
     await openWaiting(tester);
@@ -2698,7 +2698,7 @@ void main() {
     await settle(tester);
     expect(posts(backend, 'lead/asks/j1').single['body'], {'answer': '收下并合并', 'rule': true});
     expect(find.byType(BottomSheet), findsNothing);
-    expect(find.text('项目 coderfleet 以后复审通过（或按规则不用复审）、不删文件、不超过 20 个文件和 800 行的，我直接合。「规矩」里可以改回去。'), findsOneWidget);
+    expect(find.text('项目 coderfleet 以后复审通过、不删文件、不超过 20 个文件和 800 行的，我直接合。「规矩」里可以改回去。'), findsOneWidget);
     // 规矩 (under ⋯) lists the project's merge rule; 改回 makes it ask again, and the row is gone.
     await tester.tap(find.byKey(const ValueKey('leadMore')));
     await settle(tester);

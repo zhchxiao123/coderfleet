@@ -87,7 +87,7 @@ export function userOnly(permission: Pick<Permission, 'id' | 'title' | 'details'
 
 /**
  * Why a job cannot be merged without the user: every reason, or none. `unreviewed`: why it has no review that lets it in
- * ('' when it has one, or by its risk needs none).
+ * ('' only when a review of exactly its version passed).
  */
 export function mergeBlockers(unreviewed: string, changes: Changes, limits: MergeLimits = MERGE_LIMITS): string[] {
   const reasons: string[] = unreviewed ? [unreviewed] : [];
@@ -99,17 +99,17 @@ export function mergeBlockers(unreviewed: string, changes: Changes, limits: Merg
 /** Why a merge is the user's in a project where they never let 领航 merge by itself. */
 export const NO_GRANT = '这个项目的合并都先问你（你在合并卡片上勾过「以后直接合」才由我直接合）';
 /**
- * The one merge rule of every branch 领航 dispatched (统一交付): reviewed and passed (or by the rule none needed), within the
- * project's limits, deleting nothing: 领航 merges it; else it is the user's card. `grant`: the limits under which the user let
- * 领航 merge by itself in that project (ticked on a merge card, `offeredGrant`; or carried over from an older version's 做完直接合);
- * none: every merge there is the user's. Answers every reason it is the user's; none: 领航 merges it.
+ * The one merge rule of every branch 领航 dispatched (统一交付): a review of exactly this version passed, within the project's
+ * limits, deleting nothing: 领航 merges it; else it is the user's card (a change nobody reviewed always is). `grant`: the limits
+ * under which the user let 领航 merge by itself in that project (ticked 以后直接合 on a merge card, `offeredGrant`); none: every
+ * merge there is the user's. Answers every reason it is the user's; none: 领航 merges it.
  */
 export function mergeRule(grant: MergeLimits | undefined, unreviewed: string, changes: Changes): string[] {
   return [...grant ? [] : [NO_GRANT], ...mergeBlockers(unreviewed, changes, grant ?? MERGE_LIMITS)];
 }
 /**
  * What a merge card may offer the user to tick (以后直接合): the limits for the project's merge rule that would have let this
- * one through. Only when nothing but the rule held it (its review passed or none was needed, it deletes nothing): the limits
+ * one through. Only when nothing but the rule held it (its review passed, it deletes nothing): the limits
  * it has (none: the default) when it is within them, else the first step that holds it. Undefined otherwise, also past the last step.
  */
 export function offeredGrant(grant: MergeLimits | undefined, unreviewed: string, changes: Changes): MergeLimits | undefined {

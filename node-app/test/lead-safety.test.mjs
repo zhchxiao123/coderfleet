@@ -182,35 +182,45 @@ test('a card code writes without the model is written while the day\'s spend is 
 
 /**
  * A task whose project lets 领航 merge by itself (the merge rule, `grant`: on unless said), its conversation's branch (a small
- * change: no review wanted) handed back. (Handed, not dispatched: no recorded target, so the task is checked as a whole first.)
+ * change) handed back; `review`: the user asked for a review of it (a change nobody reviewed is never merged by 领航 itself).
+ * (Handed, not dispatched: so the task is checked as a whole first.)
  */
-async function held(r, grant = true) {
-  r.seed(null, { ...on, ...grant ? { limits: { app: { files: 10, lines: 400 } } } : {} });
+async function held(r, grant = true, review = false) {
+  r.seed(null, { ...on, ...grant ? { grants: { app: { files: 10, lines: 400 } } } : {} });
   const lead = r.lead();
   const c = r.w.conv('登录页');
   const task = handed(lead, c);
-  r.w.branch(c, { owner: { taskId: task } });
+  r.w.branch(c, { owner: { taskId: task, ...review ? { reviewPolicy: 'required' } : {} } });
   r.w.turn(c, { status: 'done', answer: '做完了', finishedAt: later() });
   r.w.script = () => '';
   return { lead, c, task };
 }
 const jobCards = lead => open(lead).filter(item => item.kind === 'job');
+/** Ends the reviews running with a pass, and lets 领航 take it up. */
+async function passReviews(r, lead) {
+  await r.settle(lead); await r.scans(lead, 10);
+  for (const review of r.w.reviews.filter(item => item.turn.status === 'running')) {
+    Object.assign(review.turn, { status: 'done', answer: '结论：通过\n- 对\n测试：ok', finishedAt: later() });
+    review.conversation.last = { id: review.turn.id, finishedAt: review.turn.finishedAt };
+  }
+  await r.settle(lead); await r.scans(lead, 10);
+}
 
-test('the merge rule merges after a check that passed with nothing unconfirmed, the model not asked to; a part left unconfirmed, or a project that never granted it, makes the merge the user\'s', { timeout: 60_000 }, async () => {
+test('the merge rule merges a reviewed branch after a check that passed with nothing unconfirmed, the model not asked to; a part left unconfirmed, a project that never granted it, or no review makes the merge the user\'s', { timeout: 60_000 }, async () => {
   const r = await rig();
   try {
     r.w.check = [['assess_task', { verdict: 'ready', summary: '登录页做完了', evidence: '看过改动和测试' }]];
-    const { lead, c } = await held(r);
-    await r.settle(lead); await r.scans(lead, 10);
-    assert.equal(r.w.counts.accept, 1, 'passed, nothing unconfirmed: merged by itself');
+    const { lead, c } = await held(r, true, true);
+    await passReviews(r, lead);
+    assert.equal(r.w.counts.accept, 1, 'reviewed and checked, nothing unconfirmed: merged by itself');
     assert.deepEqual(jobCards(lead), []);
     assert.ok(lead.view().items.some(item => item.type === 'did' && item.action === 'accept' && item.conversationId === c.id && /按合并规矩直接合/.test(item.reason)));
   } finally { await r.close(); }
   const u = await rig();
   try {
     u.w.check = [['assess_task', { verdict: 'ready', summary: '登录页做完了', evidence: '看过改动和测试' }]];
-    const { lead, c } = await held(u, false);
-    await u.settle(lead); await u.scans(lead, 10);
+    const { lead, c } = await held(u, false, true);
+    await passReviews(u, lead);
     assert.equal(u.w.counts.accept, 0);
     const [card] = jobCards(lead);
     assert.equal(card.conversationId, c.id);
@@ -220,11 +230,22 @@ test('the merge rule merges after a check that passed with nothing unconfirmed, 
   const s = await rig();
   try {
     s.w.check = [['assess_task', { verdict: 'ready', summary: '登录页做完了', evidence: '看过改动', unconfirmed: '界面改动没有截图，没法确认' }]];
-    const { lead, c } = await held(s);
-    await s.settle(lead); await s.scans(lead, 10);
+    const { lead, c } = await held(s, true, true);
+    await passReviews(s, lead);
     assert.equal(s.w.counts.accept, 0);
     assert.deepEqual(jobCards(lead).map(item => item.conversationId), [c.id]);
   } finally { await s.close(); }
+  // Checked and passed, granted, but nobody reviewed it: the user's card, saying 未复审.
+  const n = await rig();
+  try {
+    n.w.check = [['assess_task', { verdict: 'ready', summary: '登录页做完了', evidence: '看过改动和测试' }]];
+    const { lead, c } = await held(n);
+    await n.settle(lead); await n.scans(lead, 10);
+    assert.equal(n.w.counts.accept, 0);
+    const [card] = jobCards(lead);
+    assert.equal(card.conversationId, c.id);
+    assert.match(card.why, /未复审（小范围改动）：没复审过的改动不由我直接合/);
+  } finally { await n.close(); }
 });
 
 test('a branch of a task checked as a whole is never merged nor put to a decision before its check passed: a check that ends blocked, or none, holds it', { timeout: 60_000 }, async () => {

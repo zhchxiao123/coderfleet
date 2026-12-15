@@ -70,7 +70,8 @@ export function reviewLabel(review: Pick<BranchReview, 'state' | 'why'>): string
  *   changes  its verdict for this version is 要改: back to the author, no merge decision;
  *   go       on to the task's check and its one merge card (passed, not wanted, or no usable verdict: then the user decides).
  * `review`: the one that counts (of this version; else of this hand-back, the version moved since). `label`: as the merge card
- * says it. `held`: why the review lets nothing in without the user ('' when it passed, or the change needs none).
+ * says it. `held`: why the review lets nothing in without the user ('' only when a review of exactly this version passed: a
+ * change nobody reviewed, small or not, is never merged by 领航 itself, its card says 未复审 and why).
  * Automatic arrangement is once per hand-back (`after`): a review that failed or went void is not arranged again by itself.
  */
 export interface ReviewStep {
@@ -89,18 +90,21 @@ export function reviewStep(policy: ReviewPolicy, version: Version & { readonly l
   if (!review) {
     if (wanted) return { next: 'arrange', wanted, label: '等复审', held: '还没复审' };
     const label = policy === 'skip' ? '未复审（你说这次不用复审）' : '未复审（小范围改动）';
-    return { next: 'go', wanted, label, held: needs ? '你说这次不用复审，可改动较大或碰到敏感的地方' : '' };
+    return { next: 'go', wanted, label, held: needs ? '你说这次不用复审，可改动较大或碰到敏感的地方' : label + '：没复审过的改动不由我直接合' };
   }
   if (review.state === 'running') return { next: 'wait', wanted, review, label: REVIEW_WORDS.running, held: '还在复审' };
   if (own?.state === 'changes') return { next: 'changes', wanted, review, label: REVIEW_WORDS.changes, held: REVIEW_WORDS.changes };
   if (own?.state === 'pass') return { next: 'go', wanted, review, label: REVIEW_WORDS.pass + '（账号 ' + own.account + '）', held: '' };
   const label = own ? reviewLabel(own) : '复审作废：复审之后分支又变了' + (review.state === 'void' && review.why ? '（' + clip(review.why, 200) + '）' : '');
-  return { next: 'go', wanted, review, label, held: needs ? label : '' };
+  return { next: 'go', wanted, review, label, held: label };
 }
 
-/** The author's turn a hand-back is: the conversation's last that is not a merge (role `accept`) or an older version's review. */
+/**
+ * The author's turn a hand-back is: the conversation's last that is not a merge (role `accept`) or an older version's review
+ * run in it (`review`). An older version's `review-feedback` turn was the author's own work on its reviewer's findings: it counts.
+ */
 export function handBack(turns: readonly { readonly id: string; readonly role?: string }[]): string {
-  return turns.findLast(turn => turn.role !== 'accept' && turn.role !== 'review' && turn.role !== 'review-feedback')?.id ?? '';
+  return turns.findLast(turn => turn.role !== 'accept' && turn.role !== 'review')?.id ?? '';
 }
 
 /**

@@ -149,7 +149,7 @@ test('停下这件任务 stops what runs there and holds the task, nothing else'
   assert.throws(() => lead.boardAction({ action: 'stop', id: lead.boardAction({ action: 'create', goal: '以后再说', later: true }) }), /只能停下当前任务/);
 });
 
-test('an older board\'s 做完直接合 (and its per-conversation merge list before it) becomes its project\'s merge rule, said once, never granted again once taken back', async t => {
+test('an older board\'s 做完直接合 (and its per-conversation merge list before it) grants nothing: one line per task not done says it is gone, once; older raised limits grant nothing either', async t => {
   const r = await rig();
   t.after(r.close);
   mkdirSync(join(r.directory, 'lead'), { recursive: true });
@@ -162,14 +162,16 @@ test('an older board\'s 做完直接合 (and its per-conversation merge list bef
     task('finished', { project: 'old', state: 'done', autoMerge: true }),
     task('off', { project: 'docs', autoMerge: false }),
   ] }));
+  // An older version's raised limits (main's 合并门槛): how big a merge under 做完直接合 could be, never a grant of its own.
+  writeFileSync(join(r.directory, 'lead', 'state.json'), JSON.stringify({ limits: { app: { files: 20, lines: 800 }, docs: { files: 40, lines: 1600 } } }));
   const lead = r.lead();
-  // The projects of the tasks that had it, and no other: what the user let 领航 merge by itself is kept, not widened past them.
-  assert.deepEqual(Object.keys(r.state().limits).sort(), ['app', 'web']);
-  assert.deepEqual(r.state().limits.app, { files: 10, lines: 400 });
-  const notes = r.lines().filter(line => line.type === 'note' && /做完直接合/.test(line.text));
-  assert.equal(notes.length, 2);
-  assert.match(notes.find(line => line.text.includes('app')).text, /「switch」开过它，项目 app 以后复审通过（或按规则不用复审）、不删文件、不超过 10 个文件和 400 行的，我直接合。.*「规矩」里可以改回去/);
-  assert.deepEqual(lead.view().limits.map(item => item.projectId), ['app', 'web']);
+  assert.deepEqual(lead.view().limits, []);
+  assert.deepEqual(r.state().grants ?? {}, {});
+  // (The older field stays in the file, unread.)
+  assert.deepEqual(r.state().limits.app, { files: 20, lines: 800 });
+  const notes = () => r.lines().filter(line => line.type === 'note' && /做完直接合/.test(line.text));
+  assert.deepEqual(notes().map(line => line.text.match(/「(\w+)」/)[1]).sort(), ['all', 'switch']);
+  assert.match(notes().find(line => line.text.includes('switch')).text, /^升级说明：「switch」开过的「做完直接合」没有了：合并现在都出卡片等你定；想让我在某个项目里直接合，就在那里的合并卡片上勾「以后直接合」/);
   // The board loads, says nothing of the old switch or checks of each conversation, and is written without them.
   const tasks = Object.fromEntries(lead.view().board.tasks.map(item => [item.id, item]));
   assert.ok(Object.values(tasks).every(item => !('autoMerge' in item) && !('reviews' in item)));
@@ -177,11 +179,10 @@ test('an older board\'s 做完直接合 (and its per-conversation merge list bef
   const saved = JSON.parse(readFileSync(join(r.directory, 'lead', 'board.json'), 'utf8'));
   assert.ok(saved.tasks.every(item => !('mergeAllowed' in item) && !('autoMerge' in item) && !('reviews' in item)));
   assert.equal(saved.tasks.find(item => item.id === 'switch').overall.summary, '旧的核对');
-  // Taken back on 「规矩」: a restart does not grant it again, nor say it again.
-  lead.resetLimits('app');
+  // A restart says nothing again, and grants nothing.
   r.lead();
-  assert.deepEqual(Object.keys(r.state().limits), ['web']);
-  assert.equal(r.lines().filter(line => line.type === 'note' && /做完直接合/.test(line.text)).length, 2);
+  assert.equal(notes().length, 2);
+  assert.deepEqual(r.lead().view().limits, []);
 });
 
 test('a 成果 file opens on both Apps: previewed (text or image) or read whole, and nothing outside the home', () => {

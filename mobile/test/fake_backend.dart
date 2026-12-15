@@ -558,7 +558,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         if (limits != null) {
           final raised = (lead!['limits'] ??= <Map<String, dynamic>>[]) as List;
           raised.add(<String, dynamic>{'projectId': ask['projectId'], 'files': limits['files'], 'lines': limits['lines']});
-          leadItems.add({'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'note', 'text': '项目 ${ask['projectId']} 以后复审通过（或按规则不用复审）、不删文件、不超过 ${limits['files']} 个文件和 ${limits['lines']} 行的，我直接合。「规矩」里可以改回去。'});
+          leadItems.add({'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'note', 'text': '项目 ${ask['projectId']} 以后复审通过、不删文件、不超过 ${limits['files']} 个文件和 ${limits['lines']} 行的，我直接合。「规矩」里可以改回去。'});
         }
         if (rule.isNotEmpty) {
           leadRules += '- $rule\n';

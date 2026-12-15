@@ -38,11 +38,11 @@ export interface Changes { readonly files: ChangedFile[]; readonly added: number
  *   only     no main line is known, and the project's one checked-out branch is it.
  * Never guessed from the checkout alone when that differs from the known main line: then the start is refused (`TargetQuestion`).
  */
-export type TargetFrom = 'user' | 'project' | 'main' | 'only';
-export const TARGET_FROM: Record<TargetFrom, string> = { user: '你指定的', project: '项目配置的默认集成分支', main: '项目主线', only: '项目唯一检出的分支' };
+export type TargetFrom = 'user' | 'project' | 'main' | 'only' | 'start';
+export const TARGET_FROM: Record<TargetFrom, string> = { user: '你指定的', project: '项目配置的默认集成分支', main: '项目主线', only: '项目唯一检出的分支', start: '开分支时检出的分支' };
 /**
  * A delivery job's candidate: what would land in its target, read once its author handed back (and again before a merge
- * is decided). `head` the branch's commit; `tree` the worktree's snapshot (committed or not); `landing` the committed diff
+ * is decided). `head` the branch's commit; `tree` the snapshot of its tracked files (committed or not); `landing` the committed diff
  * from where the branch meets its target (入库差异); `loose` files not in git (screenshots, scripts: never merged);
  * `pending` tracked changes left uncommitted (成果没齐: they would be lost or merged unseen). `key` binds all of it.
  */
@@ -94,6 +94,8 @@ export interface Job {
   readonly baseBranch: string;
   /** The project had uncommitted changes at the start; they are not in the worktree. */
   readonly dirtyAtStart: boolean;
+  /** Seen with commits of its own that its target did not have (`Jobs.settle`): only then can its tip being there mean merged. */
+  readonly ahead?: boolean;
   readonly state: JobState;
   /** A delivery job whose merge was decided (`approved`): what the last look after its merge turn found still missing. */
   readonly mergeError?: string;
@@ -150,7 +152,9 @@ export function preamble(job: Job, continued = false): string {
       '- 要入库的改动提交到分支 ' + job.branch + '；截图、日志、临时脚本这类验证记录不要提交，要交给用户看的用 CF_SEND 发出来（它们会归档到任务里）。',
       '- 只提交到分支，不要合并、不要推送：合不合由任务定。交回前自检并附实际验证结果与未覆盖项。',
     ] : [
-      '- 用户让你合并，就把分支合进 ' + into + '（普通的 git merge），合完调 CoderFleet 的工具 close_branch（how: merged）；用户让你丢掉，就调 close_branch（how: drop）。',
+      job.baseBranch
+        ? '- 用户让你合并，就把分支合进 ' + into + '（普通的 git merge），合完调 CoderFleet 的工具 close_branch（how: merged）；用户让你丢掉，就调 close_branch（how: drop）。'
+        : '- 用户让你合并，就把分支合进 ' + into + '（普通的 git merge），合完调 CoderFleet 的工具 close_branch（how: drop）收掉分支（没有起点分支，认不出合进了哪里）；用户让你丢掉，也调 close_branch（how: drop）。',
       '- 用户没说合并或丢掉，就别自己合，也别推送。',
     ]),
     '', '要做的事：', '',
@@ -413,28 +417,22 @@ export class Jobs {
     }
   }
 
-  private async withSnapshot(project: WorkspaceProject, job: Job, commands: string[]): Promise<string> {
+  /** Runs `commands` on a scratch index holding the worktree as it stands (`tracked`: only the files git knows, untracked ones left out). */
+  private async withSnapshot(project: WorkspaceProject, job: Job, commands: string[], tracked = false): Promise<string> {
     const script = [
       'set -e', 'cd ' + quote(job.directory), 'g() { git -c safe.directory=\'*\' -c core.quotepath=false "$@"; }',
       'tmp=$(mktemp -d)', 'trap \'rm -f "$tmp/index" "$tmp/index.lock"; rmdir "$tmp"\' EXIT',
-      'export GIT_INDEX_FILE="$tmp/index"', 'g read-tree HEAD', 'g add -A', ...commands,
+      'export GIT_INDEX_FILE="$tmp/index"', 'g read-tree HEAD', tracked ? 'g add -u' : 'g add -A', ...commands,
     ].join('\n');
     return this.exec(project, ['bash', '-c', script]);
   }
 
+  /**
+   * The worktree's tracked files as a tree, committed or not: what a review is bound to with the commit. Untracked files (a
+   * reviewer's test output, screenshots) never land, so they do not make another version.
+   */
   public async snapshot(project: WorkspaceProject, job: Job) {
-    return (await this.withSnapshot(project,job,['g write-tree'])).trim();
-  }
-
-  public async diff(project: WorkspaceProject, job: Job): Promise<{ patch: string; truncated: boolean }> {
-    if (!open(job)) throw new JobError('这份工作已结束');
-    const limit = 512 * 1024;
-    const patch = await this.withSnapshot(project, job, [
-      'g diff --cached --no-ext-diff --no-textconv --no-color --no-renames ' + quote(job.base)
-        + ' > "$tmp/patch" || { rm -f "$tmp/patch"; exit 1; }',
-      'head -c ' + (limit + 1) + ' "$tmp/patch"', 'rm -f "$tmp/patch"',
-    ]);
-    return { patch: Buffer.from(patch).subarray(0, limit).toString(), truncated: Buffer.byteLength(patch) > limit };
+    return (await this.withSnapshot(project, job, ['g write-tree'], true)).trim();
   }
 
   /** Everything the worktree differs from its base by, committed or not (the index is left alone). */
@@ -483,28 +481,59 @@ export class Jobs {
     if (!keepBranch) await this.git(project, ROOT, 'branch', '-D', job.branch).catch(() => undefined);
   }
 
-  /** Where the branch stands in git now: its tip ('' when it is gone), whether its worktree is there, what is left uncommitted. */
-  private async facts(project: WorkspaceProject, job: Job): Promise<{ tip: string; directory: boolean; left: string[] }> {
-    const out = await this.exec(project, ['bash', '-c', 'cd ' + quote(ROOT) + ' && g() { git -c safe.directory=\'*\' -c core.quotepath=false "$@"; }; '
-      + 'g rev-parse --verify --quiet ' + quote('refs/heads/' + job.branch) + ' || echo; '
-      + 'if [ -d ' + quote(job.directory) + ' ]; then echo yes; cd ' + quote(job.directory) + ' && g status --porcelain --untracked-files=all; else echo no; fi']);
-    const [tip = '', directory = '', ...left] = out.split('\n');
-    return { tip: tip.trim(), directory: directory.trim() === 'yes', left: left.map(line => line.trim()).filter(Boolean) };
+  /**
+   * Where the branch stands in git now: its tip ('' only when git says the ref is missing), whether its worktree is there, the
+   * branch checked out in that worktree ('' when detached), whether its tip has commits `into` lacks, what is left uncommitted.
+   * Any other failure of git throws (and changes nothing).
+   */
+  private async facts(project: WorkspaceProject, job: Job, into: string): Promise<{ tip: string; directory: boolean; head: string; ahead: boolean; left: string[] }> {
+    const out = await this.exec(project, ['bash', '-c', 'cd ' + quote(ROOT) + ' || exit 3; g() { git -c safe.directory=\'*\' -c core.quotepath=false "$@"; }; '
+      // (rev-parse --verify --quiet: 1 when the ref is missing, 128 when git itself fails; symbolic-ref -q: 1 when detached.)
+      + 'tip=$(g rev-parse --verify --quiet ' + quote('refs/heads/' + job.branch) + '); rc=$?; [ $rc -le 1 ] || exit $rc; echo "$tip"; '
+      + 'n=0; if [ -n "$tip" ] && [ -n ' + quote(into) + ' ] && g rev-parse --verify --quiet ' + quote('refs/heads/' + into) + ' >/dev/null; then n=$(g rev-list --count "$tip" --not ' + quote('refs/heads/' + into) + ') || exit 4; fi; echo "$n"; '
+      + 'if [ -d ' + quote(job.directory) + ' ]; then echo yes; cd ' + quote(job.directory) + ' || exit 5; '
+      + 'h=$(g symbolic-ref -q --short HEAD); rc=$?; [ $rc -le 1 ] || exit $rc; echo "$h"; g status --porcelain --untracked-files=all || exit 6; else echo no; echo; fi']);
+    const [tip = '', ahead = '', directory = '', head = '', ...left] = out.split('\n');
+    return { tip: tip.trim(), ahead: Number(ahead.trim()) > 0, directory: directory.trim() === 'yes', head: head.trim(), left: left.map(line => line.trim()).filter(Boolean) };
   }
 
   /**
-   * Whether the branch's work is in `into` ('' : any other local branch): it has commits of its own and its tip is there.
-   * The branch it went into, or why not (`why`).
+   * A worktree still there whose branch ref is missing: the branch was renamed in it (`git branch -m`, its reflog says so) and
+   * the job follows it (the job, with its new branch); anything else (detached, another branch checked out there, the branch
+   * deleted) is unclear: why, and the job stays open with everything in it. Never a reason to remove the worktree.
+   */
+  private async lost(project: WorkspaceProject, job: Job, head: string): Promise<Job | string> {
+    if (head && head !== job.branch) {
+      const log = await this.git(project, ROOT, 'reflog', 'show', '--format=%gs', 'refs/heads/' + head).catch(() => '');
+      if (log.split('\n').some(line => line.trim() === 'Branch: renamed refs/heads/' + job.branch + ' to refs/heads/' + head))
+        return this.patch(job.conversationId, ['open'], { branch: head }) ?? '这个分支刚刚变了';
+    }
+    return '分支 ' + job.branch + ' 不在了，可工作目录 ' + job.directory + ' 还在（' + (head ? '那里检出的是 ' + head : '那里是分离的 HEAD') + '）：'
+      + '认不出这份工作现在在哪个分支上，先留着不动。要接着用就在那个目录里 `git switch -c ' + job.branch + '`；不要了就用 close_branch（how: drop）';
+  }
+
+  /**
+   * Whether the branch's work is in `into`: it made commits of its own (seen ahead of `into` before, `ahead`; or its reflog
+   * records commits made on it that are still in its history) and its tip is there. A branch whose tip only moved to commits
+   * `into` already had (fast-forwarded to it) did no work there; one started without a branch checked out (`into` '') cannot
+   * be told merged by the facts. The branch it went into, or why not (`why`).
    */
   private async landed(project: WorkspaceProject, job: Job, tip: string, into: string): Promise<{ into: string } | { why: string }> {
+    if (!into) return { why: '开分支时 ' + ROOT + ' 没有检出分支，认不出分支 ' + job.branch + ' 该合进哪里' };
     if (!tip || tip === job.base) return { why: '分支 ' + job.branch + ' 上没有提交，没有东西合进去' };
-    if (into) {
-      try { await this.git(project, ROOT, 'merge-base', '--is-ancestor', tip, 'refs/heads/' + into); return { into }; }
-      catch { return { why: '分支 ' + job.branch + ' 的提交 ' + tip.slice(0, 12) + ' 还不在 ' + into + ' 里' }; }
-    }
-    const holders = (await this.git(project, ROOT, 'for-each-ref', '--contains', tip, '--format=%(refname:short)', 'refs/heads'))
-      .split('\n').map(line => line.trim()).filter(name => name && name !== job.branch);
-    return holders.length ? { into: holders.slice(0, 3).join('、') } : { why: '分支 ' + job.branch + ' 还没有合并进别的分支' };
+    try { await this.git(project, ROOT, 'merge-base', '--is-ancestor', tip, 'refs/heads/' + into); }
+    catch { return { why: '分支 ' + job.branch + ' 的提交 ' + tip.slice(0, 12) + ' 还不在 ' + into + ' 里' }; }
+    if (!job.ahead && !(await this.madeHere(project, job, tip))) return { why: '分支 ' + job.branch + ' 上没有它自己做的提交（它现在的提交本来就在 ' + into + ' 里）' };
+    return { into };
+  }
+
+  /** Whether the branch's reflog records a commit made on it that is still in its history since its start (false when git cannot tell). */
+  private async madeHere(project: WorkspaceProject, job: Job, tip: string): Promise<boolean> {
+    try {
+      const since = new Set((await this.git(project, ROOT, 'rev-list', tip, '^' + job.base)).split('\n').map(line => line.trim()).filter(Boolean));
+      return (await this.git(project, ROOT, 'reflog', 'show', '--format=%H %gs', 'refs/heads/' + job.branch)).split('\n')
+        .some(line => /^[0-9a-f]+ commit( \(amend\))?:/.test(line.trim()) && since.has(line.trim().split(' ')[0] as string));
+    } catch { return false; }
   }
 
   /** What is left uncommitted, as the user reads it ('' when nothing). `tracked`: only changed files git knows (untracked ones are evidence). */
@@ -513,47 +542,67 @@ export class Jobs {
     return lines.length ? '工作目录里还有没提交的东西：' + lines.slice(0, 5).map(line => line.replace(/^\?\?\s+/, '（没加进 git）').replace(/^[A-Z]+\s+/, '')).join('、') + (lines.length > 5 ? ' 等 ' + lines.length + ' 项' : '') : '';
   }
 
+  /** Lost worktrees already reported in the log (once per job). */
+  private readonly reported = new Set<string>();
   /**
    * Closes an open job by the facts, when they say so; called after each turn of its conversation and once a minute (never
-   * while a turn of it runs). Its branch or worktree gone: `dropped` (nothing else is deleted). Its commits in its target
-   * (领航's: the target it recorded; manual: the branch checked out when it started) with nothing left uncommitted: `merged`,
-   * its worktree and branch removed (a delivery job's evidence archived first). A delivery job whose merge was decided counts
-   * only as `finishDelivery` says; when it does not, `mergeError` says why. Undefined when nothing changed or git could not be read.
+   * while a turn of it runs). Its worktree gone: `dropped` (its branch, if still there, is kept). Its branch ref missing with
+   * the worktree there: followed when it was renamed, else left open (`lost`). Its own commits in its target (领航's: the
+   * target it recorded; manual: the branch checked out when it started) with nothing left uncommitted: `merged`, its worktree
+   * and branch removed (a delivery job's evidence archived first). A delivery job whose merge was decided counts only as
+   * `finishDelivery` says; when it does not, `mergeError` says why. Undefined when nothing closed or git could not be read.
    */
   public async settle(project: WorkspaceProject, job: Job): Promise<Job | undefined> {
     // (Still being started: no base yet, its worktree not made. Not gone.)
     if (!open(job) || !job.base) return undefined;
+    const into = delivers(job) ? job.target as string : job.baseBranch;
     let facts: Awaited<ReturnType<Jobs['facts']>>;
-    try { facts = await this.facts(project, job); } catch { return undefined; }
-    if (!facts.tip || !facts.directory) {
+    try { facts = await this.facts(project, job, into); } catch { return undefined; }
+    if (!facts.directory) {
       await this.remove(project, job, Boolean(facts.tip));
       return this.patch(job.conversationId, ['open'], { state: 'dropped', mergeError: undefined, closedAt: new Date().toISOString() });
     }
+    if (!facts.tip) {
+      const found = await this.lost(project, job, facts.head);
+      if (typeof found !== 'string') return undefined;
+      if (!this.reported.has(job.id)) { this.reported.add(job.id); console.error('Branch kept open:', job.conversationId, found); }
+      return undefined;
+    }
+    // Its own commits seen ahead of its target: remembered, so that once its tip is in the target it counts as merged.
+    if (facts.ahead && !job.ahead) job = this.patch(job.conversationId, ['open'], { ahead: true }) ?? job;
     if (delivers(job) && job.approved) {
       const done = await this.finishDelivery(project, job);
       return done.state === 'open' && done.mergeError === job.mergeError ? undefined : done;
     }
     if (Jobs.uncommitted(facts.left, delivers(job))) return undefined;
     let found: { into: string } | { why: string };
-    try { found = await this.landed(project, job, facts.tip, delivers(job) ? job.target as string : job.baseBranch); } catch { return undefined; }
+    try { found = await this.landed(project, job, facts.tip, into); } catch { return undefined; }
     if ('why' in found) return undefined;
     return this.closeMerged(project, job, found.into, facts.tip);
   }
 
   /**
-   * close_branch, by a conversation's agent on the user's word (manual branches only): `merged` once its commits are really in
-   * the branch it started from and nothing is left uncommitted, else refused with why; `drop` removes worktree and branch.
+   * close_branch, by a conversation's agent on the user's word (manual branches only): `merged` once its own commits are really
+   * in the branch it started from and nothing is left uncommitted (the same rule as `settle`), else refused with why; `drop`
+   * removes worktree and branch.
    */
   public async closeBranch(project: WorkspaceProject, job: Job, how: 'merged' | 'drop'): Promise<Job> {
     if (!open(job)) throw new JobError('这个分支已经关了');
     if (job.owner) throw new JobError('这个分支是领航任务派的：合不合、关不关由任务定，你只管提交');
     if (how === 'drop') return this.drop(project, job);
-    const facts = await this.facts(project, job);
-    if (!facts.tip || !facts.directory) throw new JobError('分支或工作目录已经不在了，过一会儿它会被记成丢掉');
+    let facts = await this.facts(project, job, job.baseBranch);
+    if (!facts.directory) throw new JobError('工作目录已经不在了，过一会儿它会被记成丢掉');
+    if (!facts.tip) {
+      const found = await this.lost(project, job, facts.head);
+      if (typeof found === 'string') throw new JobError(found);
+      job = found;
+      facts = await this.facts(project, job, job.baseBranch);
+    }
+    if (facts.ahead && !job.ahead) job = this.patch(job.conversationId, ['open'], { ahead: true }) ?? job;
     const left = Jobs.uncommitted(facts.left, false);
     if (left) throw new JobError(left + '。要的就提交并合并，不要的就删掉，然后再调 close_branch');
     const found = await this.landed(project, job, facts.tip, job.baseBranch);
-    if ('why' in found) throw new JobError(found.why + '：先合进去再调 close_branch（how: merged）；不要这些改动就用 how: drop');
+    if ('why' in found) throw new JobError(found.why + '：' + (job.baseBranch ? '先合进去再调 close_branch（how: merged）；不要这些改动就用 how: drop' : '合好了、或者不要这些改动了，都用 how: drop 收掉分支'));
     const closed = await this.closeMerged(project, job, found.into, facts.tip);
     if (!closed) throw new JobError('这个分支刚刚变了，再看一眼');
     return closed;
@@ -628,11 +677,11 @@ export class Jobs {
   public beforeRemove?: (job: Job) => Promise<void>;
 
   /**
-   * 只交成果、不入库: a delivery job with nothing to merge is closed as delivered. What it sent is archived first; then its
-   * worktree and branch go. Recorded as merged with nothing merged into any branch.
+   * 只交成果、不入库: a delivery job with nothing to merge is closed as delivered (so is an older 领航 job with nowhere to merge,
+   * `migrate`). What it sent is archived first; then its worktree and branch go. Recorded as merged with nothing merged into any branch.
    */
   public async close(project: WorkspaceProject, job: Job): Promise<Job> {
-    if (!delivers(job)) throw new JobError('只有领航派的独立分支工作能这样关掉');
+    if (!job.owner) throw new JobError('只有领航派的独立分支工作能这样关掉');
     try { await this.beforeRemove?.(job); }
     catch (error) { throw new JobError('交付的截图和验证记录没能归档，工作目录先留着：' + (error instanceof Error ? error.message : String(error))); }
     await this.remove(project, job);
@@ -660,14 +709,16 @@ const GONE = ['task', 'delivered', 'round', 'phase', 'review', 'reason', 'error'
 const STATES: Record<string, JobState> = { working: 'open', waiting: 'open', review: 'open', accepted: 'merged', discarded: 'dropped', open: 'open', merged: 'merged', dropped: 'dropped' };
 /**
  * A job record as this version reads it: an open one of an older version (`working`, `waiting`, `review`, accepted and still
- * merging) is open, its review and why it waited dropped; a 领航 job without a target (from before 统一交付) is plain branch
- * work, closed by its agent on the user's word like any manual one.
+ * merging) is open, its review and why it waited dropped. A 领航 job without a target (from before 统一交付) stays its task's:
+ * it delivers to the branch it started from (`start`), through the task's one merge card like any other; one started without
+ * a branch checked out has nowhere to merge, and its task's card offers only to archive and close it (lead.ts `tellJob`).
  */
 function migrate(value: Record<string, unknown>): Job {
   const job: Record<string, unknown> = { ...value, state: STATES[text(value.state)] ?? 'open' };
   for (const key of GONE) delete job[key];
   // (A record still being started has no base yet, nor its target: that is not an older job.)
-  if (job.owner && !text(job.target) && text(job.base)) delete job.owner;
+  if (job.owner && !text(job.target) && text(job.base) && text(job.baseBranch))
+    Object.assign(job, { target: job.baseBranch, targetFrom: 'start', checkout: text(job.checkout) || job.baseBranch });
   if (!job.approved) delete job.mergeError;
   return job as unknown as Job;
 }

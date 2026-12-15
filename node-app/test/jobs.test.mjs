@@ -89,9 +89,8 @@ test('a branch works in its own worktree, stays open while it is handed back, an
     assert.equal((await env.get('conversations')).body.find(item => item.id === conversation).job, 'open');
     assert.deepEqual((await env.get('conversations/' + conversation + '/job/changes')).body,
       { files: [{ path: 'hello.txt', added: 1, removed: 0, status: 'added' }], added: 1, removed: 0 });
-    const diff = await env.get('conversations/' + conversation + '/job/diff');
-    assert.match(diff.body.patch, /[+]hi/);
-    assert.equal(diff.body.truncated, false);
+    // Nothing reads a branch's whole patch any more: that route is gone.
+    assert.equal((await env.get('conversations/' + conversation + '/job/diff')).status, 404);
     // There is no 收下 or 丢弃 to press: those routes are gone.
     for (const action of ['accept', 'discard']) assert.equal((await env.post('conversations/' + conversation + '/job/' + action)).status, 404, action);
     // Left alone, it stays open (the check once a minute finds nothing to close).
@@ -233,7 +232,7 @@ test('a branch works in its own worktree, stays open while it is handed back, an
   } finally { await env.close(); }
 });
 
-test('job files of older versions load: a branch waiting, in review or merging is open, its review and why it waited dropped; accepted is merged, discarded dropped', { timeout: 60_000 }, async () => {
+test('job files of older versions load: a branch waiting, in review or merging is open, its review and why it waited dropped; accepted is merged, discarded dropped; 领航\'s stay its task\'s', { timeout: 60_000 }, async () => {
   const env = await environment({
     accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=web ACCOUNT=codex-a PATH=${project}\n`,
     containers: { 'codex-web': 'running' }, bins: { codex: jobCodex },
@@ -242,7 +241,7 @@ test('job files of older versions load: a branch waiting, in review or merging i
     repository(env);
     const now = new Date().toISOString();
     const make = async () => (await env.post('conversations', { projectId: 'web' })).body.id;
-    const [waiting, review, accepting, accepted, discarded, owned] = [await make(), await make(), await make(), await make(), await make(), await make()];
+    const [waiting, review, accepting, accepted, discarded, owned, detached] = [await make(), await make(), await make(), await make(), await make(), await make(), await make()];
     const old = (conversationId, extra) => ({ id: 'j' + conversationId.slice(0, 4), conversationId, projectId: 'web', title: 'old', branch: 'cf/old-' + conversationId.slice(0, 4),
       directory: '/workspace/.coderfleet-work/j' + conversationId.slice(0, 4), base: 'abc', baseBranch: 'main', dirtyAtStart: false, createdAt: now, updatedAt: now, ...extra });
     const review_ = { account: 'codex-a', verdict: 'changes', turnId: 't0', at: now, reasons: '结论：要改' };
@@ -252,8 +251,10 @@ test('job files of older versions load: a branch waiting, in review or merging i
       [accepting]: old(accepting, { state: 'working', accepting: true, mergeError: '还没有合并进别的分支' }),
       [accepted]: old(accepted, { state: 'accepted', mergedInto: 'main' }),
       [discarded]: old(discarded, { state: 'discarded' }),
-      // 领航's, from before 统一交付 (no target): plain branch work now.
+      // 领航's, from before 统一交付 (no target): still its task's, delivering to the branch it started from; one started on a
+      // detached HEAD (no branch to deliver to) stays its task's too, with no target (its card only archives and closes it).
       [owned]: old(owned, { state: 'review', owner: { taskId: 't1', reviewPolicy: 'auto' } }),
+      [detached]: old(detached, { state: 'waiting', baseBranch: '', owner: { taskId: 't2' } }),
     }));
     for (const id of [waiting, review, accepting]) {
       const job = await jobOf(env, id);
@@ -263,7 +264,10 @@ test('job files of older versions load: a branch waiting, in review or merging i
     }
     assert.deepEqual([(await jobOf(env, accepted)).state, (await jobOf(env, accepted)).mergedInto], ['merged', 'main']);
     assert.equal((await jobOf(env, discarded)).state, 'dropped');
-    assert.deepEqual([(await jobOf(env, owned)).state, (await jobOf(env, owned)).owner], ['open', undefined]);
+    const kept = await jobOf(env, owned);
+    assert.deepEqual([kept.state, kept.owner, kept.target, kept.targetFrom, kept.checkout], ['open', { taskId: 't1', reviewPolicy: 'auto' }, 'main', 'start', 'main']);
+    const nowhere = await jobOf(env, detached);
+    assert.deepEqual([nowhere.state, nowhere.owner, nowhere.target], ['open', { taskId: 't2' }, undefined]);
     const list = (await env.get('conversations')).body;
     assert.deepEqual([waiting, review, accepting, accepted, discarded].map(id => list.find(item => item.id === id).job), ['open', 'open', 'open', 'merged', 'dropped']);
     assert.match(await cli('job', 'list', '--config', join(env.root, 'config.json')), new RegExp(waiting + '  开着'));

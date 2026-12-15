@@ -31,8 +31,9 @@ export function world() {
     w.turns[conversation.id] = [];
     return conversation;
   };
-  // (Not followed by 领航, whatever a rig does to `w.conv`: a reviewer's conversation is no part of a task.)
-  w.plainConv = w.conv;
+  // (Not followed by 领航, whatever a rig does to `w.conv`, nor after a restart: a reviewer's conversation is no part of a task.)
+  const create0 = w.conv;
+  w.plainConv = (...args) => { const made = create0(...args); made.plain = true; return made; };
   w.turn = (conversation, extra = {}) => {
     const running = extra.status === 'running';
     const turn = { id: w.id('t'), origin: 'node', conversationId: conversation.id, projectId: 'app', prompt: 'p', status: 'done', answer: '', tools: [], blocks: [],
@@ -153,10 +154,11 @@ export function hostOf(w, port) {
     activity: turnId => w.find(turnId)?.activityAt ?? '',
     queued: id => w.waiting?.[id] ?? [],
     timeZone: () => 'UTC',
-    // 复审: a new conversation whose one turn reads the branch (role `review`), running until a test ends it (`w.reviews`: what each was given).
+    // 复审: a new conversation whose one turn reads the branch (role `review`), running until a test ends it (`w.reviews`: what each was given);
+    // with `w.verdict` it has ended already, answering that.
     review: (id, account, prompt, model) => w.gate('review', () => {
       const conversation = w.plainConv('复审：' + w.byId(id).name, { account });
-      const turn = w.turn(conversation, { prompt, status: 'running', role: 'review' });
+      const turn = w.turn(conversation, { prompt, role: 'review', ...w.verdict ? { status: 'done', answer: w.verdict, finishedAt: new Date().toISOString() } : { status: 'running' } });
       w.reviews.push({ author: id, account, prompt, model, conversation, turn });
       return { conversationId: conversation.id, turnId: turn.id };
     }),
@@ -204,9 +206,9 @@ export async function rig({ delegated = false, clock = undefined, gather = 0 } =
   const grant = project => {
     let state = {};
     try { state = JSON.parse(readFileSync(file('state.json'), 'utf8')); } catch { /* first use */ }
-    if (state.limits && Object.hasOwn(state.limits, project)) return;
+    if (state.grants && Object.hasOwn(state.grants, project)) return;
     mkdirSync(join(directory, 'lead'), { recursive: true });
-    writeFileSync(file('state.json'), JSON.stringify({ ...state, limits: { ...state.limits, [project]: { files: 10, lines: 400 } } }));
+    writeFileSync(file('state.json'), JSON.stringify({ ...state, grants: { ...state.grants, [project]: { files: 10, lines: 400 } } }));
   };
   const delegate = c => {
     if (delegated && current && !current.taskLinks().has(c.id)) { current.setFollow(c.id,true); grant(c.projectId); }
@@ -217,7 +219,7 @@ export async function rig({ delegated = false, clock = undefined, gather = 0 } =
     w, llm, directory, host, checks,
     /** Gives 领航 a 工作间 (a stand-in on a directory here, `fakeWorkspace`); call before `lead()`. */
     room: projects => { box = fakeWorkspace(mkdtempSync(join(tmpdir(), 'cf-lead-room-')), projects); host.workspace = box; return box; },
-    lead: () => { current = new Lead(directory, host, clock, gather); w.conversations.forEach(delegate); return current; },
+    lead: () => { current = new Lead(directory, host, clock, gather); w.conversations.filter(c => !c.plain).forEach(delegate); return current; },
     /** The thread as written, every line. */
     lines: () => { try { return readFileSync(file('thread.jsonl'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)); } catch { return []; } },
     state: () => JSON.parse(readFileSync(file('state.json'), 'utf8')),

@@ -59,7 +59,7 @@ export const AGENT_TOOLS = [
 export const CLOSE_BRANCH = {
   name: 'close_branch',
   description: '关掉这个对话的独立分支，只在用户说了合并或丢掉以后用。how 为 merged：你已经把分支合进开分支时检出的那个分支，CoderFleet 核实确实合进去了、工作目录里没有没提交的东西，才删掉工作目录和分支（没合进去会拒绝并说原因）；'
-    + 'how 为 drop：用户不要这些改动了，直接删掉工作目录和分支。关掉以后，这个对话回到项目目录里接着做。',
+    + 'how 为 drop：用户不要这些改动了，直接删掉工作目录和分支。关掉以后工作目录就没了：这必须是你这一轮做的最后一件事，调完只用一两句话告诉用户结果，不要再跑命令、改文件；下一轮这个对话回到项目目录里接着做。',
   inputSchema: { type: 'object', required: ['how'], properties: { how: { type: 'string', enum: ['merged', 'drop'] } } },
 } as const;
 

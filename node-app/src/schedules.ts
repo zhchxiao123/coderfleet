@@ -517,6 +517,19 @@ export class Schedules {
     return file.schedules[index];
   }
 
+  /**
+   * The names of 定时 an older version let 领航 merge by itself (`merge` on one working on a branch), as the files hold them
+   * still: read once at start, to be told of (lead.ts `noteOldScheduleMerges`), then `forgetMerges`. Any save drops the field.
+   */
+  public oldMerges(): string[] {
+    // (One being moved between the two files is in both: told of once.)
+    const found = new Map([this.path, this.checkedPath].flatMap(path => entries(Schedules.load(path)?.schedules))
+      .filter(item => item.job === true && item.merge === true).map(item => [text(item.id), text(item.title).trim() || text(item.prompt).trim().slice(0, 40) || text(item.id)] as const));
+    return [...found.values()];
+  }
+  /** The files written without the older `merge` field (`oldMerges`), so it is not told of again. */
+  public forgetMerges(): void { if (this.oldMerges().length) this.update(() => undefined); }
+
   public list(): Schedule[] { return this.current().schedules; }
   public get(id: string): Schedule | undefined { return this.current().schedules.find(item => item.id === id); }
   /** Conversation → the rule (as shown) of the schedule that started it. */

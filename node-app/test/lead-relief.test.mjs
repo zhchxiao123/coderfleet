@@ -215,13 +215,13 @@ test('a job too big for the project\'s merge rule: once its review passed, the c
     await assert.rejects(lead.answerAsk(card.id, { answer: ACCEPT, rule: true }, 'lead'), /只有收下并合并的时候/);
     await lead.answerAsk(card.id, { answer: ACCEPT, rule: true });
     assert.equal(r.w.counts.accept, 1);
-    assert.deepEqual(r.state().limits, { app: { files: 20, lines: 800 } });
+    assert.deepEqual(r.state().grants, { app: { files: 20, lines: 800 } });
     assert.deepEqual(lead.view().limits, [{ projectId: 'app', files: 20, lines: 800 }]);
-    assert.match(r.lines().at(-1).text, /项目 app 以后复审通过（或按规则不用复审）、不删文件、不超过 20 个文件和 800 行的，我直接合。/);
+    assert.match(r.lines().at(-1).text, /项目 app 以后复审通过、不删文件、不超过 20 个文件和 800 行的，我直接合。/);
     // The next one that size is 领航's to accept; one past the raised limits asks again, offering the next step.
     job('再来一个', 'j2', sized(15, 600));
     await reviewed();
-    assert.match(r.llm.requests.findLast(entry => !entry.results).prompt, /项目 app 的合并规矩：复审通过（或按规则不用复审）、不删文件、20 个文件和 800 行以内的，你直接合/);
+    assert.match(r.llm.requests.findLast(entry => !entry.results).prompt, /项目 app 的合并规矩：复审通过、不删文件、20 个文件和 800 行以内的，你直接合/);
     assert.equal(r.w.counts.accept, 2);
     job('更大的', 'j3', sized(30, 900));
     await reviewed();
@@ -229,7 +229,7 @@ test('a job too big for the project\'s merge rule: once its review passed, the c
     assert.deepEqual(asks(lead).at(-1).limits, { files: 40, lines: 1600 });
     // Taken back: said in the thread, gone from the view; every merge there is the user's again.
     lead.resetLimits('app');
-    assert.deepEqual([r.state().limits, lead.view().limits], [{}, []]);
+    assert.deepEqual([r.state().grants, lead.view().limits], [{}, []]);
     assert.match(r.lines().at(-1).text, /项目 app 的合并改回了都先问你/);
     assert.throws(() => lead.resetLimits('app'), /没有让我直接合/);
     assert.equal(big.id.length > 0, true);
@@ -413,7 +413,7 @@ test('what cannot be taken back is read widely; a project named like an object\'
   assert.deepEqual(offeredGrant({ files: 30, lines: 500 }, '', sized(25, 700)), { files: 30, lines: 800 });
   const r = await rig({delegated:true});
   try {
-    r.seed(null, { ...on, limits: { other: { files: 99, lines: 9999 } } });
+    r.seed(null, { ...on, grants: { other: { files: 99, lines: 9999 } } });
     const lead = r.lead();
     r.host.projects=()=>[{id:'app',accounts:[],defaultAccount:''},{id:'constructor',accounts:[],defaultAccount:''}];
     const c = r.w.conv('大活', { projectId: 'constructor' });

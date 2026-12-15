@@ -197,11 +197,11 @@ export interface State {
    */
   pending: { id: string; started?: true }[];
   /**
-   * The merge rule, per project: where the user lets 领航 merge a branch by itself (ticked 以后直接合 on a merge card, or carried
-   * over from an older version's 做完直接合), the limits it may merge within (lead-work.ts `mergeRule`). A project not here: every
-   * merge there is the user's.
+   * The merge rule, per project (state.json `grants`): where the user lets 领航 merge a branch by itself (ticked 以后直接合 on a
+   * merge card; nothing else grants it), the limits it may merge within (lead-work.ts `mergeRule`). A project not here: every
+   * merge there is the user's. (An older version's `limits`, sizes raised for merges under 做完直接合, grant nothing: kept, unread.)
    */
-  limits: Record<string, MergeLimits>;
+  grants: Record<string, MergeLimits>;
   /** Outside tools (lead-mcp.ts): MCP servers and each tool's tier; their credentials are apart, in tool-secrets.json. */
   tools: McpServer[];
   /** 思考量: how much its model thinks before it answers (lead-engine.ts THINKING); high until the user says otherwise. */
