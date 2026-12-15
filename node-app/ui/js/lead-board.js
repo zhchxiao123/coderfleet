@@ -272,6 +272,7 @@
   }
   // One file of the task's 成果: what 领航 wrote for it in its own directory, or what a conversation sent.
   function openDeliverable(f) {
+    if (f.archive) return CF.files.archived(f);
     if (f.source==='lead') return CF.files.leadFile(f.path);
     if (f.turn) return CF.files.sent(f.turn,f.path);
     if (f.project) return CF.files.preview(f.project,{name:f.name,path:f.path.replace(/^\/workspace\//,'')});
@@ -279,8 +280,32 @@
   }
   const deliverable = f => h('button.lb-tile',{title:f.path,on:{click:()=>openDeliverable(f)}},
     CF.icon(/\.(png|jpe?g|webp|gif|avif)$/i.test(f.name)?'image':'file',18),
-    h('span.lb-tile-name',h('b.pn-mono',f.name),h('small',f.by+(f.source==='lead'?' 写的':' 发的')+(f.at?' · '+CF.shortTime(f.at):''))),
+    h('span.lb-tile-name',h('b.pn-mono',f.name),h('small',f.by+(f.source==='lead'?' 写的':' 发的')+(f.at?' · '+CF.shortTime(f.at):'')
+      +(f.archive?' · 已归档'+(f.version?' · '+f.version.slice(0,7):''):''))),
     CF.icon('chevron',14));
+  // 统一交付: a branch 领航 dispatched — where it started and goes, where it stands, its review, what lands apart from what
+  // stays out of git, and the real merge. The one place its merge is decided is its card (处理决定), never here.
+  const STAGE_TONE = {merged:'done', delivered:'done', decide:'wait', 'not-merged':'fail', 'review-failed':'fail', incomplete:'fail'};
+  function delivery(w) {
+    const d = w.delivery;
+    if (!d) return null;
+    const files = d.landing ? d.landing.files : [];
+    return h('div.pn-delivery',{dataset:{at:'delivery-'+w.id}},
+      h('div.pn-route',h('code',d.start+(d.base?'@'+d.base.slice(0,7):'')),h('span.pn-arrow','→'),h('b',d.target),
+        h('small',d.fromLabel+(d.checkout && d.checkout!==d.target?'；项目检出的是 '+d.checkout+'，不动它':''))),
+      // Merged: the real result says it (target, commit, where the target is now), not the stage again.
+      d.merged ? null : h('div.pn-stage.'+(STAGE_TONE[d.stage]||'run'),h('b',d.stageLabel),d.note?h('small',d.note):null),
+      d.review ? h('div.pn-review',h('span','复审 '),h('b',d.review.label),d.review.version?h('small',' · 版本 '+d.review.version.slice(0,7)):null,
+        d.review.tests?h('small',' · 测试：'+d.review.tests):null) : null,
+      d.merged ? h('div.pn-merged',CF.icon('check',12),'已合入 ',h('b',d.merged.target),'：提交 ',h('code',d.merged.head.slice(0,7)),'，',d.merged.target,' 现在在 ',h('code',d.merged.commit.slice(0,7))) : null,
+      d.landing ? h('details.pn-landing',{dataset:{at:'landing-'+w.id}},
+        h('summary',h('b',(d.stage==='merged'?'已入库 ':'入库 ')+d.landing.count+' 个文件'),h('span.add',' +'+d.landing.added),h('span.del',' −'+d.landing.removed),
+          d.loose.length ? h('small','　不入库 '+d.loose.length+' 个（截图、脚本等，不合并）') : null),
+        h('div.pn-files',files.map(f=>h('div',h('code',f.path),f.status==='added'?h('small',' 新'):f.status==='deleted'?h('small',' 删'):null,h('span.add',' +'+f.added),h('span.del',' −'+f.removed))),
+          d.landing.count>files.length?h('small','还有 '+(d.landing.count-files.length)+' 个'):null),
+        d.loose.length ? h('div.pn-loose',h('small','不入库：'),d.loose.map(p=>h('code',p))) : null,
+        d.pending.length ? h('div.pn-loose.fail',h('small','改了没提交：'),d.pending.map(p=>h('code',p))) : null) : null);
+  }
   function worker(t,w,act) {
     const part = w.part;
     const ask = !w.previous && t.state==='active' && CF.state.lead.items.find(i=>i.type==='ask' && !i.resolved && i.conversationId===w.id && !i.dismissed && !i.archived);
@@ -297,7 +322,7 @@
         h('small',workerText(w)),CF.icon('chevron',14)),
       part?.steps?.length || part?.check || part?.environment || w.reviewSkipped || w.previous || tools.some(Boolean)
         ? h('details.lb-assignment',{dataset:{at:'part-'+w.id}},h('summary','分工与操作'),
-          part?.environment ? h('small','独立分支 · '+part.environment.branch) : null,
+          part?.environment ? h('small','独立分支 · '+part.environment.branch+(part.environment.target?' · 交付到 '+part.environment.target:'')) : null,
           part?.steps?.length ? h('ol.lb-steps',part.steps.map(step=>h('li',step))) : null,
           part?.check ? h('div.lb-check','验收要求 · '+part.check) : null,
           t.state!=='done' && w.reviewSkipped ? h('small',w.reviewSkipped) : null,
@@ -422,6 +447,7 @@
           h('button.switch'+(t.autoMerge?'.on':''),{type:'button',role:'switch','aria-checked':String(t.autoMerge),'aria-label':'做完直接合',
             on:{click:e=>CF.busy(e.currentTarget,()=>act('autoMerge',{on:!t.autoMerge}))}},h('span.knob'))))] : null);
     const reply = input(id,'对这件任务说点什么：补要求、问进展、说哪里不对…');
+    const deliveries = t.workers.filter(w=>w.delivery && !w.previous);
     const unconfirmed = t.assessment?.unconfirmed;
     return h('section.lb-detail.pn-detail',
       row(h('span.lb-location',c?'# '+c.name:'未分类'),h('div.spacer'),
@@ -435,6 +461,7 @@
       h('div.lb-next'+(t.status==='wait'?'.pn-wait':''),h('div',h('small','下一步'),t.guide,
         t.phase==='ask' && t.line ? h('div',h('b',t.line)) : null,
         t.next && (active || later) ? h('div.lb-muted','接下来：'+t.next) : null),main),
+      deliveries.length ? [h('h4','交付'),h('div.pn-deliveries',deliveries.map(w=>h('div.pn-delivery-item',deliveries.length>1?h('small.lb-muted',w.name):null,delivery(w))))] : null,
       h('h4','成果'),
       t.deliverables.length ? h('div.lb-items',t.deliverables.map(deliverable))
         : h('p.lb-muted',done ? '这件任务没有留下文件。' : '还没有成果文件。做完会放在这里。'),

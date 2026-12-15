@@ -791,3 +791,67 @@ onTurn(() => {
   send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
 });
 `;
+
+/**
+ * Codex for 统一交付 (领航's branch work that delivers to a target). The author's last line is `do` and `;`-separated steps:
+ * `commit <path> <text>` writes and commits, `edit <path> <text>` writes without committing, `shot <path> [<picture>]` writes a PNG (a copy of picture, given) and
+ * sends it (CF_SEND), `note <path> <text>` writes a verification record and sends it, `loose <path> <text>` writes a file it
+ * neither commits nor sends, `state <text>` writes state.txt (what its reviewer goes by: good → 通过, bad → 要改, crash → fails).
+ * Told a merge was decided (`合并已经确认`), it merges exactly the commit into exactly the target named, in a temporary
+ * worktree when the target is not checked out; with `.naive-merge` in the project it merges into whatever is checked out instead.
+ */
+export const deliveryCodex = `#!/usr/bin/env node
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+${codexAppServer}
+const git = (directory, ...rest) => execFileSync('git', ['-C', directory, '-c', 'user.email=t@example.com', '-c', 'user.name=T', ...rest], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+const put = (path, content) => { mkdirSync(dirname(join(cwd, path)), { recursive: true }); writeFileSync(join(cwd, path), content); };
+const root = () => dirname(dirname(cwd));
+const sent = path => '<!-- CF_SEND: /workspace/' + cwd.slice(root().length + 1) + '/' + path + ' -->';
+onTurn(() => {
+  prompt = prompt.trim();
+  const reviewing = prompt.startsWith('请复审');
+  send({ type: 'thread.started', thread_id: reviewing ? 'review-thread' : resumed || 'author-thread' });
+  send({ type: 'turn.started' });
+  let text;
+  if (reviewing) {
+    const state = join(cwd, 'state.txt');
+    const content = existsSync(state) ? readFileSync(state, 'utf8') : 'good';
+    if (content.includes('crash')) { send({ type: 'turn.failed', error: { message: 'review crashed' } }); process.exit(1); }
+    text = '看了 git diff，跑了测试。\\n' + (content.includes('unclear') ? '说不好。' : content.includes('good') ? '结论：通过\\n- 改动和要做的事对得上\\n测试：npm test 12 passed' : '结论：要改\\n- state.txt 第 1 行应该是 good\\n测试：npm test 1 failed');
+  } else if (prompt.startsWith('合并已经确认')) {
+    const [, head, target] = prompt.match(/提交 ([0-9a-f]{40}) 合并进 (\\S+) 分支/) || [];
+    const top = root();
+    try {
+      if (existsSync(join(top, '.naive-merge'))) { git(top, 'merge', '--no-ff', '--no-edit', head); text = '合并进了 ' + git(top, 'rev-parse', '--abbrev-ref', 'HEAD') + '。'; }
+      else if (git(top, 'rev-parse', '--abbrev-ref', 'HEAD') === target) { git(top, 'merge', '--no-ff', '--no-edit', head); text = '合并进了 ' + target + '：' + git(top, 'rev-parse', 'HEAD'); }
+      else {
+        const temporary = join(top, '.coderfleet-work', 'merge-tmp');
+        git(top, 'worktree', 'add', '-q', temporary, target);
+        git(temporary, 'merge', '--no-ff', '--no-edit', head);
+        const after = git(temporary, 'rev-parse', 'HEAD');
+        git(top, 'worktree', 'remove', '--force', temporary);
+        text = '合并进了 ' + target + '：' + after;
+      }
+    } catch (error) { text = '没合并成：' + String(error.stderr || error.message).split('\\n')[0]; }
+  } else {
+    const line = prompt.split('\\n').filter(Boolean).at(-1) || '';
+    const said = [];
+    if (line.startsWith('do ')) for (const step of line.slice(3).split(';').map(item => item.trim()).filter(Boolean)) {
+      const [verb, path, ...rest] = step.split(' ');
+      const words = rest.join(' ') + '\\n';
+      if (verb === 'commit') { put(path, words); git(cwd, 'add', path); git(cwd, 'commit', '-q', '-m', 'add ' + path); said.push('提交了 ' + path); }
+      else if (verb === 'edit') { put(path, words); said.push('改了 ' + path); }
+      else if (verb === 'shot') { put(path, rest[0] ? readFileSync(rest[0]) : PNG); said.push('截图 ' + sent(path)); }
+      else if (verb === 'note') { put(path, words); said.push('验证记录 ' + sent(path)); }
+      else if (verb === 'loose') { put(path, words); said.push('临时文件 ' + path); }
+      else if (verb === 'state') { writeFileSync(join(cwd, 'state.txt'), path + '\\n'); }
+    }
+    text = said.join('\\n') || '没做什么';
+  }
+  send({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text } });
+  send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
+});
+`;

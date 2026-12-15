@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { gzip } from 'node:zlib';
 import { ACCOUNT_TYPES, accountType } from './accounts.js';
 import {
-  addAccount, envKeys, migrateSystemModel, modelFor, readModels, removeModel, saveModel, setModelUse, MODEL_USES, SECRET_PLACEHOLDER, type ModelUse, initWorkspace, readDispatch, readSettings, readWorkspace, writeDispatch, loadConfig, workspaceTimeZone, removeAccount, setProjectActive, updateEnv, writeSettings, WorkspaceError, type Account, type WorkspaceProject, projectAs, setProjectAccounts, readProjectEnv, writeProjectEnv, projectHelperAccess, projectMountSpecs, setProjectHelper, setProjectMounts, defaultProjectImage, projectImage, readProjectDockerfile, setProjectImage, writeProjectDockerfile,
+  addAccount, envKeys, migrateSystemModel, modelFor, readModels, removeModel, saveModel, setModelUse, MODEL_USES, SECRET_PLACEHOLDER, type ModelUse, initWorkspace, readDispatch, readSettings, readWorkspace, writeDispatch, loadConfig, workspaceTimeZone, removeAccount, setProjectActive, updateEnv, writeSettings, WorkspaceError, type Account, type WorkspaceProject, projectAs, setProjectAccounts, readProjectEnv, writeProjectEnv, projectHelperAccess, projectMergeBranch, projectMountSpecs, setProjectHelper, setProjectMergeBranch, setProjectMounts, defaultProjectImage, projectImage, readProjectDockerfile, setProjectImage, writeProjectDockerfile,
 } from './conf.js';
 import { shortZonedTime, systemTimeZone } from './timezone.js';
 import { imageName, projectMounts } from './compose.js';
@@ -17,11 +17,12 @@ import { catalog, harnessModels, harnessSelection, removeProvider, saveProvider,
 import { assertContainer, codexModels, containerPath, grokModels, models } from './docker.js';
 import { Devices, FailedAuth, type Device, type DeviceAccess } from './devices.js';
 import { FollowUps, type FollowUp } from './follow-ups.js';
-import { acceptPrompt, closedNote, JobError, jobStand, Jobs, open as jobOpen, preamble, reviewPrompt, reviewReasons, reviewVerdict, reviewSkip, subagentReview, type TaskWork, type Job } from './jobs.js';
+import { acceptPrompt, closedNote, delivers, JobError, jobStand, Jobs, open as jobOpen, preamble, reviewPrompt, reviewReasons, reviewTests, reviewVerdict, reviewSkip, sameBinding, subagentReview, type Binding, type Candidate, type TaskWork, type Job } from './jobs.js';
 import { ForkError, forkOf, transcript } from './fork.js';
 import { HELPER_ANSWERS, HELPER_CARD, HelperHost, type HelperPending } from './helper-host.js';
-import { Lead, LEAD_UPLOADS, leadUploads, THINKING_SAID } from './lead.js';
-import { LeadError, type ScheduleChange } from './lead-types.js';
+import { Lead, LEAD_UPLOADS, leadUploads, THINKING_SAID, turnFiles } from './lead.js';
+import { LeadError, StaleDelivery, type ScheduleChange } from './lead-types.js';
+import { archiveJob, archivedName, archiveRoot } from './lead-archive.js';
 import { Workspace, homeFile, leadHome } from './lead-workspace.js';
 import { thinkingOf } from './lead-engine.js';
 import { spendCapOf } from './lead-spend.js';
@@ -189,7 +190,7 @@ const DEVICE_ROUTES: readonly [string, RegExp][] = [
   ['DELETE', /^conversations\/[\w-]+\/follow-ups\/[\w-]+$/],
   // 在独立分支上做: the job of a conversation, what it changed, and its two endings, as the App's card has them.
   ['GET', /^conversations\/[\w-]+\/job(\/changes)?$/], ['POST', /^conversations\/[\w-]+\/job\/(accept|discard)$/],
-  ['POST', /^(projects\/[\w.-]+|lead)\/uploads$/], ['GET', /^(projects\/[\w.-]+|lead)\/uploads\/[^/]+$/], ['GET', /^lead\/files$/],
+  ['POST', /^(projects\/[\w.-]+|lead)\/uploads$/], ['GET', /^(projects\/[\w.-]+|lead)\/uploads\/[^/]+$/], ['GET', /^lead\/files$/], ['GET', /^lead\/archive$/],
   ['GET', /^turns\/[\w-]+\/tools\/.+$/], ['GET', /^turns\/[\w-]+\/files$/], ['POST', /^turns\/[\w-]+\/(permission|cancel)$/],
   ['GET', /^system-llm$/], ['POST', /^translate$/],
   // 领航: its thread, the user's words and answers to it, and who keeps a conversation. Its switch stays on the computer; its model is picked on either.
@@ -586,14 +587,16 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       account = target.account.name;
       await assertContainer(config.dockerPath, target);
       const previous = turnsOf(id).at(-1)?.id;
+      // 统一交付: what was handed back, as a candidate (its commit, the range that lands, what stays out), before any review.
+      const candidate = delivers(job) ? await jobs.candidate(target, job) : undefined;
       const skip = job.owner ? reviewSkip(job.owner,await jobs.changes(target,job)) : undefined;
-      const reviewedTree = skip ? undefined : await jobs.snapshot(target,job);
+      const reviewedTree = skip ? undefined : candidate?.tree ?? await jobs.snapshot(target,job);
       const turns = turnsOf(id);
       if (turns.at(-1)?.id !== previous || (job.owner && lead.taskPaused(job.owner.taskId))) return;
       // Re-read after the await: a message of the user's may have started a turn meanwhile.
       if (turns.some(active) || followUps.list(id).length || jobs.get(id)?.state !== 'working') return;
       if (skip) {
-        jobs.patch(id,['working'],{state:'review',reviewSkipped:skip,review:undefined,reviewedTree:undefined});
+        jobs.patch(id,['working'],{state:'review',reviewSkipped:skip,review:undefined,reviewedTree:undefined,...(candidate ? { candidate } : {})});
         return;
       }
       // Only Claude has a sub-agent tool: it reviews in the author's session, every other engine in a fresh one.
@@ -606,7 +609,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         requestedModel: '', createdAt: new Date().toISOString(), resumeId: subagent && authored ? authorSession(authored, turns) : '', status: 'starting', answer: '', tools: [], blocks: [], role: 'review',
       };
       store.createTurn(turn, target.path);
-      jobs.patch(id, ['working'], { phase: 'reviewing', reviewedTree });
+      jobs.patch(id, ['working'], { phase: 'reviewing', reviewedTree, ...(candidate ? { candidate } : {}) });
       await runner.launch(turn, { cwd: job.directory, readOnly: true });
     } catch (error) {
       jobs.patch(id, ['working'], { state: 'review', phase: undefined, reason: undefined, error: undefined,
@@ -618,8 +621,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     if (reviewing.has(job.conversationId)) return;
     const verdict = turn.status === 'done' ? reviewVerdict(turn.answer) : 'failed';
     const reasons = turn.status === 'done' ? reviewReasons(turn.answer) : '';
+    const tests = turn.status === 'done' ? reviewTests(turn.answer) : '';
     jobs.patch(job.conversationId, ['working'], { state: 'review', phase: undefined, reason: undefined, error: undefined, review: {
-      account: turn.account ?? '', verdict, turnId: turn.id, ...(reasons ? { reasons } : {}), ...(verdict === 'failed' && turn.error ? { error: turn.error } : {}), at: new Date().toISOString(),
+      account: turn.account ?? '', verdict, turnId: turn.id, ...(reasons ? { reasons } : {}), ...(verdict === 'failed' && turn.error ? { error: turn.error } : {}),
+      ...(tests ? { tests } : {}), ...(job.reviewedTree ? { tree: job.reviewedTree } : {}), ...(job.candidate ? { head: job.candidate.head } : {}), at: new Date().toISOString(),
     } });
   };
   /** 丢弃: the branch and its directory are removed; the conversation goes on in the project. */
@@ -635,9 +640,49 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     const id = job.conversationId;
     if (reviewing.has(id)) return;
     reviewing.add(id);
-    try { await jobs.finish(project(job.projectId), job); }
+    try {
+      const done = await jobs.finish(project(job.projectId), job);
+      if (done?.state === 'accepted' && delivers(done)) lead.delivered(done);
+    }
     catch (error) { jobs.patch(id, ['working'], { state: 'waiting', reason: 'merge', error: undefined, mergeError: '没能确认有没有合并：' + message(error) }); }
     finally { reviewing.delete(id); }
+  };
+  /**
+   * Before a delivery job's worktree is removed: what its conversation sent (CF_SEND, its own turns since the job began,
+   * not the reviewer's) from inside that worktree is copied into its task's archive, with where and from which version it came.
+   */
+  jobs.beforeRemove = async (job: Job): Promise<void> => {
+    if (!job.owner) return;
+    const target = project(job.projectId);
+    const worktree = join(target.path, relative(containerPath(''), job.directory + '/'));
+    const sent = turnsOf(job.conversationId).filter(turn => turn.createdAt >= job.createdAt && turn.role !== 'review')
+      .flatMap(turn => turnFiles(turn).sent.map(path => ({ path, turn: turn.id, conversation: job.conversationId })));
+    if (!sent.length) return;
+    const result = archiveJob(archiveRoot(join(config.stateDirectory, 'lead')), { taskId: job.owner.taskId, job, worktree, sent,
+      head: job.approved?.head ?? job.candidate?.head ?? '', tree: job.candidate?.tree ?? job.reviewedTree ?? '' });
+    lead.archivedFiles(job.owner.taskId, job, result);
+  };
+  /**
+   * A delivery job's candidate now, kept on the job when it changed (a decision made on the old one no longer holds:
+   * `jobKey` and the task's version move with it). Throws `StaleDelivery` when `binding` is given and does not match.
+   */
+  const candidateNow = async (job: Job, target: WorkspaceProject, binding?: Binding): Promise<{ fresh: Candidate; unreviewed: boolean }> => {
+    let fresh: Candidate;
+    try { fresh = await jobs.candidate(target, job); } catch (error) { throw new LeadError('没能读出这件活现在的改动：' + message(error)); }
+    // What was reviewed is no longer what would land (changed in the worktree, no turn of its own): the review is bound to
+    // its version, so it goes again (by risk, as at a hand-back), and the check and the decision after it.
+    const unreviewed = job.state === 'review' && (fresh.key !== job.candidate?.key || Boolean(job.reviewedTree && fresh.tree !== job.reviewedTree));
+    if (unreviewed) {
+      const again = jobs.patch(job.conversationId, ['review'], { state: 'working', phase: undefined, review: undefined, reviewedTree: undefined, reviewSkipped: undefined, candidate: fresh });
+      if (again && !turnsOf(job.conversationId).some(active)) void review(again);
+    } else if (fresh.key !== job.candidate?.key) jobs.patch(job.conversationId, ['waiting'], { candidate: fresh });
+    if (binding && (unreviewed || !sameBinding(binding, fresh))) {
+      const what = binding.target !== fresh.target ? '交付目标变了（' + binding.target + ' → ' + fresh.target + '）'
+        : binding.head !== fresh.head ? '候选版本变了（' + binding.head.slice(0, 12) + ' → ' + fresh.head.slice(0, 12) + '）'
+        : binding.key !== fresh.key ? '实际合并范围变了' : '复审之后工作目录又有改动';
+      throw new StaleDelivery(what + '：这次确认作废，' + (unreviewed ? '重新复审、核对后' : '重新核对后') + '再给新的合并决定');
+    }
+    return { fresh, unreviewed };
   };
   runner.onFinish = turn => {
     // The task's token stops working and whatever it started on the machine is killed.
@@ -744,7 +789,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }
     if (job) {
       // The user speaking asks for more work: the last review no longer covers it.
-      jobs.patch(conversation.id, ['working', 'waiting', 'review'], { state: 'working', phase: undefined, reason: undefined, error: undefined, mergeError: undefined, ...(by.role === 'accept' ? { accepting: true } : {}), ...(system ? {} : { review: undefined, reviewedTree:undefined, reviewSkipped:undefined }) });
+      jobs.patch(conversation.id, ['working', 'waiting', 'review'], { state: 'working', phase: undefined, reason: undefined, error: undefined, mergeError: undefined, ...(by.role === 'accept' ? { accepting: true } : {}), ...(system ? {} : { review: undefined, reviewedTree:undefined, reviewSkipped:undefined, candidate: undefined, approved: undefined, approvedTip: undefined }) });
     }
     // Only after a message of the user's own does the agent guess their next one (not after the service's own turns: accepting).
     const suggestions = !system;
@@ -779,11 +824,11 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     return conversation;
   };
   /** 做完为止: opens a worktree and branch for the conversation and starts its first turn there. */
-  const startJob = async (conversation: Conversation, input: Omit<FollowUp, 'id' | 'createdAt'>, owner?: TaskWork): Promise<Turn> => {
+  const startJob = async (conversation: Conversation, input: Omit<FollowUp, 'id' | 'createdAt'>, owner?: TaskWork, requested = ''): Promise<Turn> => {
     const target = conversationProject(conversation);
     const support = await jobs.support(target);
     if (!support.supported) throw new HttpError(409, '这个项目不能在独立分支上做：' + support.reason);
-    await jobCall(() => jobs.start(target, conversation.id, randomUUID().replaceAll('-', '').slice(0, 8), input.text || '图片', owner));
+    await jobCall(() => jobs.start(target, conversation.id, randomUUID().replaceAll('-', '').slice(0, 8), input.text || '图片', owner, requested));
     try { return await startTurn(conversation, input, { jobStart: true }); }
     catch (error) {
       const job = jobs.get(conversation.id);
@@ -801,12 +846,30 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    * Accepting is a message to the agent: it merges the branch where it belongs (or asks),
    * and the job is closed once that is seen to be done.
    */
-  const acceptJob = async (conversationId: string, automatic = false): Promise<Turn> => {
-    const { job } = jobOf(conversationId);
+  const acceptJob = async (conversationId: string, automatic = false, binding?: Binding): Promise<Turn> => {
+    let { job } = jobOf(conversationId);
+    const target = project(job.projectId);
     closable(job, '收下');
     const conversation = store.conversation(job.conversationId);
     if (!conversation) throw new HttpError(404, 'Conversation not found');
     if (job.state === 'working') throw new HttpError(409, '它还在做，先停下再收下');
+    if (delivers(job)) {
+      // 统一交付: merged only on a decision bound to its target, candidate and range. From the conversation's own card that is
+      // the task's one decision while 领航 follows it; otherwise the user's 收下 there is that decision, on the candidate as it is.
+      if (!binding && lead.following(job.conversationId)) throw new HttpError(409, '这件活是领航任务派的，合并在任务页的合并决定里确认（交付到 ' + job.target + '）');
+      const again = job.state === 'waiting' && job.reason === 'merge' && job.approved;
+      const read = again ? undefined : await candidateNow(job, target, binding);
+      if (read?.unreviewed) throw new LeadError('复审之后又有改动：重新复审、核对后再收下');
+      const fresh = read?.fresh;
+      if (fresh && fresh.pending.length) throw new LeadError('还有改了没提交的文件（' + fresh.pending.slice(0, 5).join('、') + '）：要入库的先提交，成果才算齐');
+      if (fresh && !fresh.landing.files.length) throw new LeadError('没有要入库的改动：这件只交成果，不用合并');
+      const approved = again ? job.approved : binding ?? { target: fresh!.target, head: fresh!.head, key: fresh!.key };
+      const approvedTip = again ? job.approvedTip : await jobs.tip(target, approved!.target);
+      const patched = jobs.patch(job.conversationId, ['review', 'waiting'], { approved, approvedTip });
+      // (Closed or started over while the candidate was read: nothing to merge on that decision.)
+      if (!patched) throw new HttpError(409, '这件活刚刚变了（已关掉或又开始做）：这次确认作废');
+      job = patched;
+    }
     const model = turnsOf(job.conversationId).findLast(item => item.role !== 'review')?.requestedModel ?? '';
     return startTurn(conversation, { text: acceptPrompt(job), images: [], model, auto: true }, { role: 'accept', automaticMerge: automatic ? job.id : undefined });
   };
@@ -814,7 +877,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
    * A message to a conversation: a new turn when nothing runs; into the running turn when its agent
    * takes messages mid-turn (Claude, Codex, Antigravity, Grok); otherwise queued as the next turn.
    */
-  const sendMessage = async (conversation: Conversation, input: { prompt: string; model: string; effort?: string; images: string[]; auto: boolean; job: boolean; answer?: boolean; owner?: TaskWork }):
+  const sendMessage = async (conversation: Conversation, input: { prompt: string; model: string; effort?: string; images: string[]; auto: boolean; job: boolean; answer?: boolean; owner?: TaskWork; target?: string }):
   Promise<{ delivered: 'turn' | 'message'; turn: Record<string, unknown> } | { delivered: 'queued'; followUp: FollowUp }> => {
     const { prompt, model, images } = input;
     // Writing in an archived conversation brings it back to the list.
@@ -841,7 +904,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }
     if (jobStart) {
       if (running) throw new HttpError(409, '等这一轮结束，再开始在独立分支上做');
-      return { delivered: 'turn', turn: publicTurn(await startJob(conversation, message_, input.owner)) };
+      return { delivered: 'turn', turn: publicTurn(await startJob(conversation, message_, input.owner, input.target)) };
     }
     if (!running) return { delivered: 'turn', turn: publicTurn(await startTurn(conversation, message_, input.answer ? { answer: true } : {})) };
     // A reviewer's turn takes no messages: what the user says waits for the author.
@@ -991,11 +1054,39 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       const sent = await sendMessage(conversation, { prompt: words, model: last?.requestedModel ?? '', images, auto: last?.auto === true, job: false, answer: part?.answerOnly });
       return sent.delivered === 'queued' ? '' : text(sent.turn.id);
     },
-    accept: async (id, automatic) => {
+    accept: async (id, automatic, binding) => {
       const { job, target } = jobOf(id);
+      if (delivers(job)) {
+        if (!binding && !(job.state === 'waiting' && job.reason === 'merge' && job.approved)) throw new LeadError('这件活要按合并决定（目标、候选版本、入库范围）来合');
+        return (await acceptJob(id, automatic, binding ?? job.approved)).id;
+      }
       if (job.reviewedTree && (await jobs.snapshot(target,job) !== job.reviewedTree ||
           jobs.get(id)?.reviewedTree !== job.reviewedTree)) throw new LeadError('复审后改动有变化，请重新核对');
       return (await acceptJob(id, automatic)).id;
+    },
+    target: async (projectId, requested) => {
+      const target = chatProject(projectId);
+      if (!target) throw new LeadError('项目不存在');
+      // (A project that cannot have a branch at all: starting says so, as it always did.)
+      if (!(await jobs.support(target)).supported) return undefined;
+      try { return await jobs.resolveTarget(target, requested); } catch (error) { throw new LeadError(message(error)); }
+    },
+    delivery: async id => {
+      const { job, target } = jobOf(id);
+      if (!delivers(job) || !jobOpen(job)) throw new LeadError('这件活没有交付目标');
+      return (await candidateNow(job, target)).fresh;
+    },
+    closeDelivered: async (id, binding) => {
+      const { job, target } = jobOf(id);
+      if (!delivers(job)) throw new LeadError('这件活没有交付目标');
+      closable(job, '关掉');
+      const { fresh } = await candidateNow(job, target, binding);
+      if (fresh.landing.files.length || fresh.pending.length) throw new StaleDelivery('它现在有要入库的改动了：这次确认作废，要重新核对');
+      try { await assertContainer(config.dockerPath, target); }
+      catch (error) { throw new LeadError(message(error)); }
+      const closed = await jobCall(() => jobs.close(target, job));
+      // The task keeps it as delivered (results only), as a merge is (`settleAccept`).
+      lead.delivered(closed);
     },
     stop: async turnId => {
       const turn = store.turn(turnId);
@@ -1055,8 +1146,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
         }
         // Auto mode for an account whose auto mode keeps the fixed rules (Claude, Codex, Grok, Antigravity), where only what they
         // name still asks; for the others 领航 answers the conversation's approvals itself.
-        const sent = await sendMessage(conversation, { prompt: words, model: model ?? '', images, auto: AUTO_KEEPS_FIXED_RULES.has(target.account.type), job, owner:{taskId:mode.taskId,reviewPolicy:mode.reviewPolicy || 'auto'}, answer: !job && mode.answer });
-        return { conversationId: conversation.id, turnId: sent.delivered === 'queued' ? '' : text(sent.turn.id), job, reason: support.reason };
+        const sent = await sendMessage(conversation, { prompt: words, model: model ?? '', images, auto: AUTO_KEEPS_FIXED_RULES.has(target.account.type), job, owner:{taskId:mode.taskId,reviewPolicy:mode.reviewPolicy || 'auto'}, answer: !job && mode.answer, target: mode.target });
+        const made = job ? jobs.get(conversation.id) : undefined;
+        const delivery = made && delivers(made) ? { branch: made.branch, start: made.baseBranch, base: made.base, checkout: made.checkout ?? '', target: made.target as string, from: made.targetFrom ?? 'user' as const } : undefined;
+        return { conversationId: conversation.id, turnId: sent.delivered === 'queued' ? '' : text(sent.turn.id), job, reason: support.reason, ...(delivery ? { delivery } : {}) };
       } catch (error) {
         // Nothing started: the empty conversation is not left behind.
         store.deleteConversation(conversation.id);
@@ -1591,7 +1684,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return projects.map(item => ({
         id: item.name, name: item.name, account: item.account.name, type: item.account.type, typeLabel: accountType(item.account.type).label,
         path: item.path, active: item.active, runtime: item.account.runtime, container: item.container,
-        state: containers.get(item.container)?.state ?? 'missing', mounts: projectMountSpecs(item), helper: projectHelperAccess(item), image: projectImage(item),
+        state: containers.get(item.container)?.state ?? 'missing', mounts: projectMountSpecs(item), helper: projectHelperAccess(item), image: projectImage(item), mergeBranch: projectMergeBranch(item),
         chat: item.accounts.some(chatAccount),
         // Every account in the container, the first being `account`; `defaultAccount`: the one a new conversation starts with.
         accounts: item.accounts.map(entry => ({ name: entry.name, type: entry.type, typeLabel: accountType(entry.type).label, chat: chatAccount(entry),
@@ -1676,6 +1769,13 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       // Turned off: running tasks lose their access now, not when they end.
       if (access === 'off') for (const turn of store.liveTurns()) if (turn.projectId === target.name && active(turn)) await helper.revoke(turn.id);
       return { helper: access };
+    }],
+    // 统一交付: the project's default integration branch (MERGE_BRANCH), where 领航's branch work goes when no target is named.
+    ['PUT', /^projects\/([\w-]+)\/merge-branch$/, async (request, [name]) => {
+      const target = project(name as string);
+      const branch = text((await body(request)).branch).trim();
+      try { setProjectMergeBranch(workspace, target.name, branch); } catch (error) { throw new HttpError(400, message(error)); }
+      return { mergeBranch: branch };
     }],
     // The machine helper: main token only (none of these is in DEVICE_ROUTES).
     ['GET', /^helper$/, () => helper.status()],
@@ -1993,7 +2093,8 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     }],
     ['GET', /^conversations\/([\w-]+)\/job$/, async (_request, [id]) => {
       const job = jobs.get(identifier(id));
-      return { job: job ?? null, earlier: jobs.earlier(identifier(id)) };
+      // 统一交付: a branch of 领航's task is merged by the task's one decision, not from the conversation's card (`taskDecides`).
+      return { job: job ?? null, earlier: jobs.earlier(identifier(id)), ...(job && jobOpen(job) && delivers(job) && lead.following(job.conversationId) ? { taskDecides: true } : {}) };
     }],
     ['GET', /^conversations\/([\w-]+)\/job\/diff$/, async (_request, [id]) => {
       const { job, target } = jobOf(id as string);
@@ -2004,7 +2105,7 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
       return jobCall(() => jobs.changes(target, job));
     }],
     ['POST', /^conversations\/([\w-]+)\/job\/(accept|discard)$/, async (_request, [id, action]) => {
-      if (action === 'accept') { await acceptJob(id as string); return { job: jobs.get(identifier(id)) }; }
+      if (action === 'accept') { await leadCall(() => acceptJob(id as string)); return { job: jobs.get(identifier(id)) }; }
       return { job: await discardJob(id as string) };
     }],
     // 定时: things started by the clock, each run in a new conversation; the App and the phone alike (DEVICE_ROUTES).
@@ -2128,6 +2229,14 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     // (`preview`, `raw`: a file as the Apps' file views take one, to show an image too or to save a copy: what a task's 成果 opens with.)
     ['GET', /^lead\/files$/, async (_request, _params, url) => fileCall(() => homeFile(leadHome(config.stateDirectory), url.searchParams.get('path') ?? '',
       url.searchParams.has('raw') ? 'raw' : url.searchParams.has('preview') ? 'preview' : undefined))],
+    // A task's archive (统一交付): the screenshots and verification records a delivery job sent, kept after its worktree is gone.
+    // Only files its manifest lists (lead-archive.ts), as the Apps' file views take one (`preview`, else `raw`).
+    ['GET', /^lead\/archive$/, async (_request, _params, url) => {
+      const root = archiveRoot(join(config.stateDirectory, 'lead'));
+      let name: string;
+      try { name = archivedName(root, url.searchParams.get('path') ?? ''); } catch (error) { throw new HttpError(404, message(error)); }
+      return fileCall(() => homeFile(root, name, url.searchParams.has('raw') ? 'raw' : 'preview'));
+    }],
     ['POST', /^lead\/asks\/([\w-]+)$/, async (request, [id]) => leadCall(async () => {
       const input = await body(request);
       await lead.answerAsk(identifier(id), { answer: text(input.answer), answers: Object.fromEntries(Object.entries(record(input.answers)).map(([question, value]) => [question, text(value)])), attachments: leadAttachments(input.attachments), follow: input.follow === true, rule: input.rule === true });

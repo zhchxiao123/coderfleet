@@ -229,5 +229,11 @@
     return show({ name: path.split('/').pop(), subtitle: '领航写的 · ' + path.replace(/^deliverables\/[^/]+\//, ''), preview: route + '&preview=1', read: () => CF.get(route + '&raw=1') });
   }
 
-  CF.files = { sent, leadFile, tree, tab, glyph, preview, previewUpload, save, card, htmlFrame };
+  /** A file kept in a task's archive (统一交付): what a branch sent, opened after its worktree is gone; where it came from in the subtitle. */
+  function archived(file) {
+    const route = 'lead/archive?path=' + encodeURIComponent(file.archive);
+    return show({ name: file.name, subtitle: '已归档 · ' + [file.branch, file.version && '版本 ' + file.version].filter(Boolean).join(' · '), preview: route + '&preview=1', read: () => CF.get(route + '&raw=1') });
+  }
+
+  CF.files = { sent, leadFile, archived, tree, tab, glyph, preview, previewUpload, save, card, htmlFrame };
 })();

@@ -26,7 +26,9 @@ export interface Review {
   screenshots?: string[];
 }
 export interface Assignment {
-  environment?: { id: string; branch: string; directory: string };
+  environment?: { id: string; branch: string; directory: string;
+    /** 统一交付: the branch and commit it started from, what the project had checked out, where it delivers to and why. */
+    start?: string; base?: string; checkout?: string; target?: string; from?: string };
   project?: string;
   answerOnly?: boolean;
   goal: string;

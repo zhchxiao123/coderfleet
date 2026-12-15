@@ -403,6 +403,24 @@ export function setProjectHelper(workspace: string, name: string, access: string
   if (!found) throw new WorkspaceError('项目不存在');
 }
 
+/**
+ * The project's default integration branch (MERGE_BRANCH in projects.conf): where 领航's branch work delivers to when the
+ * user names no target (jobs.ts `resolveTarget`). '' when none is set.
+ */
+export function projectMergeBranch(project: WorkspaceProject): string { return (project.record.MERGE_BRANCH ?? '').trim(); }
+
+/** Sets or clears ('') the project's default integration branch; a name git would take as a branch, nothing else. */
+export function setProjectMergeBranch(workspace: string, name: string, branch: string): void {
+  const value = branch.trim();
+  if (value && (!/^[\w./-]{1,120}$/.test(value) || value.startsWith('-') || value.startsWith('/') || value.endsWith('/') || value.includes('..') || value.endsWith('.lock')))
+    throw new WorkspaceError('分支名不合法：' + value);
+  const found = rewriteConf(join(workspace, 'projects.conf'), 'NAME', name, record => {
+    const { MERGE_BRANCH: _previous, ...rest } = record;
+    return value ? { ...rest, MERGE_BRANCH: value } : rest;
+  });
+  if (!found) throw new WorkspaceError('项目不存在');
+}
+
 /** Settings shown in the desktop client, with config.conf defaults (compose.py / init_wizard.py). */
 export const SETTINGS: Readonly<Record<string, string>> = {
   PROXY_HOST: 'host.docker.internal', PROXY_HTTP_PORT: '7890',

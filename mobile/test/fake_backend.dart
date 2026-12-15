@@ -59,6 +59,10 @@ class FakeBackend {
   final sentFiles = <String, List<int>>{};
   /// Files in 领航's own directory (a task's 成果), by their path there: GET lead/files.
   final leadFiles = <String, List<int>>{};
+  /// Files of tasks' archives (统一交付: what a branch sent, kept after its worktree is gone), by their `archive` path: GET lead/archive.
+  final archivedFiles = <String, List<int>>{};
+  /// Conversations whose job is merged by its task's one decision (`taskDecides` on GET conversations/{id}/job).
+  final taskDecides = <String>{};
 
   /// Set while the search index is still reading history: GET search says so (done, total).
   (int, int)? searchIndexing;
@@ -308,7 +312,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         // Opus takes 思考强度 levels; Sonnet (here) takes none.
         return _json(id == 'coderfleet' ? [{'id': 'opus', 'label': 'Opus', 'efforts': [{'id': 'low', 'label': '低'}, {'id': 'high', 'label': '高'}]}, {'id': 'sonnet', 'label': 'Sonnet'}] : []);
       case ('GET', ['conversations', final id, 'job']):
-        return _json({'job': jobs[id], 'earlier': []});
+        return _json({'job': jobs[id], 'earlier': [], if (taskDecides.contains(id)) 'taskDecides': true});
       case ('GET', ['conversations', final id, 'job', 'changes']):
         return _json(jobChanges[id] ?? {'files': [], 'added': 0, 'removed': 0});
       case ('POST', ['conversations', final id, 'job', final action]) when jobs[id] != null:
@@ -467,6 +471,12 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         final path = request.url.queryParameters['path'] ?? '';
         final bytes = sentFiles[path] ?? utf8.encode('file');
         if (request.url.queryParameters['preview'] == '1') return _json(_preview(path.split('/').last, bytes));
+        return _json({'name': path.split('/').last, 'size': bytes.length, 'data': base64Encode(bytes)});
+      case ('GET', ['lead', 'archive']) when lead != null:
+        final path = request.url.queryParameters['path'] ?? '';
+        final bytes = archivedFiles[path];
+        if (bytes == null) return _json({'error': '归档里没有这个文件'}, 404);
+        if (request.url.queryParameters.containsKey('preview')) return _json(_preview(path.split('/').last, bytes));
         return _json({'name': path.split('/').last, 'size': bytes.length, 'data': base64Encode(bytes)});
       case ('GET', ['lead', 'files']) when lead != null:
         final path = request.url.queryParameters['path'] ?? '';

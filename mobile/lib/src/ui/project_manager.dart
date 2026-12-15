@@ -226,6 +226,10 @@ extension _Projects on _WorkbenchState {
             confirm: '修改 ${v['name']} 的机器助手访问权限？开启后项目内的 AI 可以请求在服务器上执行命令。',
           );
         }),
+        row(Icons.merge_type, '默认集成分支', () {
+          close();
+          mergeBranch(v);
+        }, note: '${v['mergeBranch'] ?? ''}'.isEmpty ? '按主线' : '${v['mergeBranch']}'),
         row(Icons.pause_circle_outline, v['active'] == true ? '停用项目' : '启用项目', () {
           close();
           container(v, v['active'] == true ? 'disable' : 'enable');
@@ -336,6 +340,20 @@ extension _Projects on _WorkbenchState {
       note: '首个账号与容器绑定。移除账号后，其已有对话不能继续使用该账号。',
       editor: accountChoices(projectAccounts, chosen, locked: original.firstOrNull, original: original),
     );
+  }
+
+  /// 统一交付: where 领航's branch work in the project is merged when the user names no target (MERGE_BRANCH; empty: its main line).
+  Future<void> mergeBranch(Json p) async {
+    final v = await edit(
+      context,
+      '默认集成分支',
+      {'branch': '分支名'},
+      initial: {'branch': '${p['mergeBranch'] ?? ''}'},
+      note: '领航派的独立分支任务，你没说合到哪时就合到这里。空着：检出的是主线就合到主线，检出别的分支时领航先问你。',
+      submit: (data) async => api.manage('PUT', "projects/${p['id']}/merge-branch", body: {'branch': '${data['branch'] ?? ''}'.trim()}),
+    );
+    if (!mounted || v == null) return;
+    await refresh();
   }
 
   Future<void> mounts(Json p) async {

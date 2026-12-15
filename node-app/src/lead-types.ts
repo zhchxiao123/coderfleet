@@ -1,6 +1,6 @@
 // The shapes 领航 keeps and reaches the rest of the backend through: the thread's lines (lead/thread.jsonl), lead/state.json,
 // the cards it writes, and the host (the functions the App's and the phone's requests call). lead.ts is the code that acts on them.
-import type { Changes, Job } from './jobs.js';
+import type { Binding, Candidate, Changes, Job, TargetFrom } from './jobs.js';
 import type { Question, Turn } from './state.js';
 import type { LeadWorkspace } from './lead-workspace.js';
 import type { Thinking } from './lead-engine.js';
@@ -99,6 +99,11 @@ export interface Ask extends Base {
   readonly quote?: string;
   /** A job's card: what the independent reviewer wrote (its verdict line and reasons), what the user decides on. */
   readonly review?: string;
+  /**
+   * A delivery job's one decision (统一交付): the target, candidate and range it is for (`binding`, what answering it
+   * authorizes and nothing else), and what the card shows of them.
+   */
+  readonly delivery?: DeliveryCard;
   /** Why the user is asked: the fixed rule that applied, or what 领航 was unsure about. */
   readonly why: string;
   /** What 领航 would do, when it has a view. */
@@ -257,13 +262,33 @@ export interface LeadHost {
   answer(turnId: string, input: { id: string; decision?: 'allow' | 'deny'; answers?: Record<string, string> }): Promise<void>;
   /** Sends a message as the user would, with files given to 领航 as its attachments; answers with the turn it started or went into ('' when it was queued). */
   send(conversationId: string, text: string, attachments?: readonly string[]): Promise<string>;
-  accept(conversationId: string, automatic?: boolean): Promise<string>;
+  /**
+   * Accepts a job: its agent merges it. A delivery job (jobs.ts `delivers`) needs the decision it is accepted on (`binding`:
+   * its target, candidate commit and range), checked against how it stands now: anything changed throws `StaleDelivery`.
+   */
+  accept(conversationId: string, automatic?: boolean, binding?: Binding): Promise<string>;
+  /**
+   * A delivery job's candidate as it stands now (read from git, and kept on the job): what lands in its target and what
+   * does not. Not given: this backend has no delivery jobs.
+   */
+  readonly delivery?: (conversationId: string) => Promise<Candidate>;
+  /**
+   * 只交成果、不入库: a delivery job with nothing to merge is closed on the user's decision (`binding`, checked as for a
+   * merge): what it sent is archived, then its worktree and branch are removed.
+   */
+  readonly closeDelivered?: (conversationId: string, binding: Binding) => Promise<void>;
+  /**
+   * Where branch work in the project would deliver to (jobs.ts `resolveTarget`), checked before anything starts: `requested`
+   * the target the user named. Throws `LeadError` with what to ask when the target is not clear (never guessed from the checkout);
+   * undefined when the project cannot have a branch (starting says why).
+   */
+  readonly target?: (projectId: string, requested: string) => Promise<{ target: string; from: TargetFrom; checkout: string; main: string } | undefined>;
   stop(turnId: string): Promise<void>;
   /** Where a file of the conversation's project is (`path` relative to the project); throws when it is not there or leaves the project. */
   file(conversationId: string, path: string): string;
   projects(): LeadProject[];
   /** Branch work must start in an isolated checkout. A handoff reuses its task's checkout. */
-  start(projectId: string, account: string, text: string, attachments: readonly string[], mode: Pick<WorkMode, 'job' | 'answer' | 'reviewPolicy'> & {taskId:string; reuse?: {from:string; id:string; turn?:string}}, model?: string): Promise<{ conversationId: string; turnId: string; job: boolean; reason: string }>;
+  start(projectId: string, account: string, text: string, attachments: readonly string[], mode: Pick<WorkMode, 'job' | 'answer' | 'reviewPolicy'> & {taskId:string; target?: string; reuse?: {from:string; id:string; turn?:string}}, model?: string): Promise<{ conversationId: string; turnId: string; job: boolean; reason: string; delivery?: StartDelivery }>;
   // (`model`: the model its turn runs on; not given, the account's default.)
   /** 派活选模型 (config.conf): the order account types are tried in and each type's model per 难度; none set, as before. */
   readonly dispatchRules?: () => DispatchRules;
@@ -322,4 +347,25 @@ export interface MergeLimits { readonly files: number; readonly lines: number }
 export interface WorkMode { readonly reviewPolicy?: 'required' | 'skip'; readonly job: boolean; readonly answer: boolean; readonly why: string }
 
 
+/**
+ * Where a piece of work 领航 started in its own branch comes from and delivers to (统一交付), as its receipt and the task's
+ * page say it: `start` the branch it was cut from at commit `base`, `checkout` what the project had checked out then, `target`
+ * where it goes and why (`from`, jobs.ts `TargetFrom`).
+ */
+export interface StartDelivery { readonly branch: string; readonly start: string; readonly base: string; readonly checkout: string; readonly target: string; readonly from: TargetFrom }
+
+/**
+ * What a delivery job's decision card says and binds: the target and candidate (`binding`), where the branch came from, the
+ * range that lands (入库差异, at most 40 files listed, the counts whole), what stays out of git (截图、脚本), the review and
+ * the check it comes after. `only`: nothing lands; the decision is to close the branch with its results archived (只交成果).
+ */
+export interface DeliveryCard {
+  readonly binding: Binding;
+  readonly branch: string; readonly start: string; readonly base: string; readonly from: TargetFrom;
+  readonly landing: Changes; readonly loose: readonly string[];
+  readonly review: string; readonly only: boolean;
+}
+
 export class LeadError extends Error {}
+/** A merge decision no longer holds: the job's target, candidate commit or range changed since it was made (re-check, new card). */
+export class StaleDelivery extends LeadError {}

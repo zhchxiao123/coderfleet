@@ -747,7 +747,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final stateColor = job.state == 'review' || job.state == 'waiting' ? palette.amber : job.open ? palette.accent : palette.text3;
     final ending = job.state == 'accepted' ? (job.mergedInto.isNotEmpty ? '合并进了 ${job.mergedInto}，分支已删除' : '没有要合并的改动，分支已删除')
         : job.state == 'discarded' ? '分支和工作目录已删除，对话可以接着聊' : '';
-    final canAccept = job.state == 'review' || (job.state == 'waiting' && count > 0 && job.reason != 'merge');
+    // 统一交付: a branch of 领航's task is merged by the task's one decision, never from here.
+    final canAccept = !job.taskDecides && (job.state == 'review' || (job.state == 'waiting' && count > 0 && job.reason != 'merge'));
+    String short(String sha) => sha.length < 7 ? sha : sha.substring(0, 7);
     final canDiscard = job.state == 'review' || job.state == 'waiting';
     return Container(
       key: const ValueKey('jobCard'), margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
@@ -763,6 +765,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         ]),
         if (widget.client.canManage && job.open && count > 0)
           TextButton(onPressed:()=>Navigator.push(context, MaterialPageRoute(builder:(_)=>PatchScreen(client:widget.client,conversation:conversationId!))),child:const Text('查看代码差异')),
+        if (job.target.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(
+            '交付到 ${job.target}（从 ${job.start}@${short(job.base)} 起${job.checkout.isNotEmpty && job.checkout != job.target ? '，项目检出的 ${job.checkout} 不受影响' : ''}）'
+            '${job.taskDecides && job.open ? '；合并在任务页的合并决定里确认' : ''}', key: const ValueKey('jobRoute'), style: small)),
+        if (job.merged case final m?) Padding(padding: const EdgeInsets.only(top: 4), child: Text('已合入 ${m.target}：提交 ${short(m.head)}，${m.target} 现在在 ${short(m.commit)}', style: small)),
         if (ending.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(ending, style: small)),
         if (job.open && job.reviewSkipped.isNotEmpty) Text(job.reviewSkipped, style: small),
         if (job.open && (job.phase == 'reviewing' || job.verdict.isNotEmpty))
@@ -786,7 +792,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             '${job.reason == 'merge' ? '回它一句（比如合并到哪个分支），它就接着合并。' : '在下面回一句话，它就接着做。'}'
             '${(job.reason == 'merge' ? job.mergeError : job.error).isEmpty ? '' : '\n${job.reason == 'merge' ? job.mergeError : job.error}'}', style: small)),
         if (job.state == 'review')
-          Padding(padding: const EdgeInsets.only(top: 6), child: Text(job.verdict == 'pass' ? '想再改，直接在下面说。收下后由它把改动合并回去，拿不准合并到哪会先问你。'
+          Padding(padding: const EdgeInsets.only(top: 6), child: Text(job.taskDecides ? '领航核对后，在任务页给出唯一的合并决定（写明目标和入库的改动）。想再改，直接在下面说。'
+              : job.verdict == 'pass' ? '想再改，直接在下面说。收下后由它把改动合并回去，拿不准合并到哪会先问你。'
               : '复审没有通过：照意见让它改（在下面说），或者照现在的样子收下、丢弃。', style: small)),
         if (canAccept || canDiscard)
           Padding(padding: const EdgeInsets.only(top: 8), child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [

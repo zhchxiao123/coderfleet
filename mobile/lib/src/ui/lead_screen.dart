@@ -49,7 +49,10 @@ String _clip(String text, int size) => text.length > size ? '${text.substring(0,
 const _lead = '领航', _you = '你';
 const _leads = {'approval': '要做一个操作，等批准：', 'question': '问你：', 'finished': '停下来等你：'};
 const _kinds = {'approval': '要你批准', 'question': '要你回答', 'finished': '要你定', 'job': '要你定合并', 'failed': '这一轮失败了', 'recheck': '要你看一眼', 'project': '确认建项目', 'schedule': '定时', 'grant': '要不要授权', 'tool': '要调用外部工具', 'budget': '任务预算用完了'};
-final _jobSaid = RegExp(r'」(做完了（[^（）]*），可以合并吗？|做完了，没有改动，收下只会关掉分支，可以吗？|停下了，等你定怎么往下走|做完了，等收下)$');
+/// A job's card is a merge decision only when it offers 收下并合并 or 只交成果; one that offers neither asks the user to look.
+String? _kindOf(LeadItem item) => item.kind == 'job' && !item.options.any((option) => option == leadAccept || option == '归档成果并关闭分支') ? '要你看一眼' : _kinds[item.kind];
+/// As the desktop's `JOB_SAID` (ui/js/lead.js), including 统一交付's cards (合到…？, 只交成果, 核对还有没确认的部分, 成果没齐).
+final _jobSaid = RegExp(r'」(做完了（[^（）]*），可以合并吗？|做完了，没有改动，收下只会关掉分支，可以吗？|停下了，等你定怎么往下走|做完了，等收下|合到 [^？\s]+？.*|只交成果，不入库：.*|核对还有没确认的部分.*|成果没齐.*|[^」]*，等你定怎么往下走)$');
 /// Written before the answer was kept apart from the question: `why` held what waits, `asked` the conversation's words.
 bool _old(LeadItem item) => item.kind == 'finished' && item.quote == null;
 String _askedOf(LeadItem item) => _old(item) ? item.why : item.asked;
@@ -2515,6 +2518,8 @@ class _AskCardState extends State<_AskCard> {
         if (quote)
           Answer(text: original),
       ],
+      // 统一交付: the one merge decision, whole (target, candidate, what lands and what does not); answering decides exactly this.
+      if (item.delivery case final d?) _deliveryBlock(palette, d),
       // A job's card: what the independent reviewer wrote, open, since it is what the user decides on.
       if (item.review.isNotEmpty) ...[
         Padding(padding: const EdgeInsets.only(top: 8, bottom: 2), child: Text('复审意见', key: const ValueKey('reviewHead'), style: TextStyle(color: palette.text2, fontWeight: FontWeight.w600, fontSize: 13))),
@@ -2606,6 +2611,35 @@ class _AskCardState extends State<_AskCard> {
           if (picked[question.question]?.isNotEmpty ?? false) question.question: picked[question.question]!.join(', '),
       };
 
+  Widget _deliveryBlock(Palette palette, DeliveryCard d) {
+    final small = TextStyle(color: palette.text2, fontSize: 12.5, height: 1.45);
+    const mono = TextStyle(fontFamily: 'monospace', fontSize: 12);
+    String short(String sha) => sha.length < 7 ? sha : sha.substring(0, 7);
+    return Container(
+      key: const ValueKey('deliveryBlock'), margin: const EdgeInsets.only(top: 8), padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(12), border: Border.all(color: palette.line)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text.rich(TextSpan(children: [
+          TextSpan(text: d.only ? '只交成果，不入库' : '合并到 '),
+          if (!d.only) TextSpan(text: d.target, style: const TextStyle(fontWeight: FontWeight.w700)),
+        ]), style: TextStyle(color: palette.text, fontSize: 14)),
+        Text('分支 ${d.branch} 从 ${d.start}@${short(d.base)} 起', style: small),
+        Text('候选版本 ${short(d.head)} · ${d.review}', style: small),
+        if (!d.only) ...[
+          const SizedBox(height: 4),
+          Text.rich(TextSpan(children: [
+            TextSpan(text: '入库 ${d.landing.files.length} 个文件', style: const TextStyle(fontWeight: FontWeight.w600)),
+            TextSpan(text: ' +${d.landing.added}', style: TextStyle(color: palette.green)), TextSpan(text: ' −${d.landing.removed}', style: TextStyle(color: palette.red)),
+          ]), style: TextStyle(color: palette.text, fontSize: 13)),
+          for (final f in d.landing.files.take(12)) Text('${f.path}  +${f.added} −${f.removed}', style: mono.copyWith(color: palette.text2)),
+          if (d.landing.files.length > 12) Text('还有 ${d.landing.files.length - 12} 个', style: small),
+        ],
+        if (d.loose.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text('不入库（留在工作目录，发出的已归档）：${d.loose.join('、')}', style: small)),
+        Padding(padding: const EdgeInsets.only(top: 6), child: Text('只对这个目标、这个版本、这些改动有效；有变化这张卡作废，核对后再给新的。', style: TextStyle(color: palette.text3, fontSize: 11.5))),
+      ]),
+    );
+  }
+
   List<Widget> _questions(Palette palette) => [
         for (final question in widget.item.questions) ...[
           if (question.header.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 12), child: Text(question.header, style: TextStyle(color: palette.text3, fontSize: 12))),
@@ -2676,7 +2710,7 @@ class _QuickCard extends StatelessWidget {
             Flexible(child: InkWell(onTap: onOpen, child: Text(item.conversation.isEmpty ? '领航' : item.conversation, maxLines: 1, overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: palette.text2, fontSize: 12.5, fontWeight: FontWeight.w600)))),
             const SizedBox(width: 8),
-            Text(_kinds[item.kind] ?? '等你', style: TextStyle(color: item.kind == 'failed' ? palette.red : palette.amber, fontSize: 12)),
+            Text(_kindOf(item) ?? '等你', style: TextStyle(color: item.kind == 'failed' ? palette.red : palette.amber, fontSize: 12)),
           ])),
           const SizedBox(width: 8),
           if (item.at != null) Text(relativeTime(item.at!), style: TextStyle(color: palette.text3, fontSize: 12)),
@@ -2724,7 +2758,7 @@ class _PanelRow extends StatelessWidget {
           TextSpan(text: '：${_clip(_saidOf(item), 60)}'),
         ]), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.text2, fontSize: 13.5))),
         const SizedBox(width: 8),
-        Text(_kinds[item.kind] ?? '等你', style: TextStyle(color: palette.amber, fontSize: 12)),
+        Text(_kindOf(item) ?? '等你', style: TextStyle(color: palette.amber, fontSize: 12)),
         if (item.at != null) Padding(padding: const EdgeInsets.only(left: 6), child: Text(relativeTime(item.at!), style: TextStyle(color: palette.text3, fontSize: 12))),
       ])),
     )));
@@ -2795,7 +2829,7 @@ class _AskLine extends StatelessWidget {
     final state = item.archived ? '对话已归档 · 不算等你的事 · 点开对话'
         // Waved off with 我知道了: at rest, still answerable from its card.
         : item.dismissed ? '已收起 · 点开还能回它'
-        : [_kinds[item.kind] ?? '等你', if (item.questions.isNotEmpty) '${item.questions.length} 件待定', if (item.evidence.isNotEmpty) '我查了 ${item.evidence.length} 处', '点开处理'].join(' · ');
+        : [_kindOf(item) ?? '等你', if (item.questions.isNotEmpty) '${item.questions.length} 件待定', if (item.evidence.isNotEmpty) '我查了 ${item.evidence.length} 处', '点开处理'].join(' · ');
     final resting = item.archived || item.dismissed;
     final mark = resting ? palette.text3 : item.kind == 'failed' ? palette.red : palette.amber;
     final look = context.soft;
