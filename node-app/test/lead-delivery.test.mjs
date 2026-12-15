@@ -1,6 +1,6 @@
 // 统一交付 end to end: the real backend and 领航 on a scripted model, a fake Codex on a real temporary repository whose
 // research branch is checked out. What 领航 dispatches in its own branch delivers to a target recorded at the start; the
-// order is the executor's hand-back, the independent review, 领航's overall check, then one decision bound to the target,
+// order is the executor's hand-back, 领航's overall check, then one decision bound to the target,
 // the candidate and the range that lands; only landing in the target counts as merged; what the executor sent is archived
 // before its worktree goes, and the task is done only when the user says so.
 import assert from 'node:assert/strict';
@@ -25,7 +25,7 @@ async function rig({ checks }) {
     if (!said) return [['nothing', {}]];
     if (results) return 'R:' + results.join(' | ');
     const target = said.match(/合到 (\S+?)(?:\s|$|，)/)?.[1];
-    const text = /复审要改/.test(said) ? 'do commit src/q.ts 1;shot shots/r.png;state bad' : /小改/.test(said) ? 'do commit src/tiny.ts 1' : /只要截图/.test(said) ? 'do shot shots/only.png;note only.log seen' : WORK;
+    const text = /要修/.test(said) ? 'do commit src/q.ts 1;shot shots/r.png;state bad' : /小改/.test(said) ? 'do commit src/tiny.ts 1' : /只要截图/.test(said) ? 'do shot shots/only.png;note only.log seen' : WORK;
     return [['start_work', { project: 'web', text, branch: true, ...(/小改/.test(said) ? {} : { review: true }), ...(target ? { target } : {}) }]];
   });
   const env = await environment({
@@ -73,10 +73,7 @@ test('统一交付: target recorded at the start, check before the one decision,
     let job = await r.jobOf(id);
     assert.deepEqual([job.target, job.targetFrom, job.checkout, job.base], ['main', 'user', 'research', git('rev-parse', 'main')]);
 
-    // Handed back and reviewed: the review records its version and tests. No decision before 领航's check.
-    job = await until(() => r.jobOf(id), value => value?.state === 'review', 'reviewed', 600);
-    assert.deepEqual([job.review.verdict, job.review.tests, job.review.head], ['pass', 'npm test 12 passed', job.candidate.head]);
-    assert.deepEqual([job.candidate.landing.files.length, job.candidate.loose], [6, ['scratch.sh', 'shots/project-page.png', 'verify.log']]);
+    // Handed back: the branch stays open, with no review of its own. No decision before 领航's check.
     let t = await r.task(id);
     assert.equal(t.target, 'main');
     assert.equal(t.workers[0].part.environment.target, 'main');
@@ -84,12 +81,13 @@ test('统一交付: target recorded at the start, check before the one decision,
     // The check passed but left a part unconfirmed: no decision card, nothing merged; the user is told what is missing.
     const unconfirmed = await until(r.open, asks => asks.some(ask => /没确认/.test(ask.asked)), 'the unconfirmed card', 600);
     assert.equal(unconfirmed.filter(ask => ask.delivery).length, 0);
-    assert.equal((await env.get('conversations/' + id + '/turns')).body.filter(turn => turn.role === 'accept').length, 0);
+    assert.deepEqual((await env.get('conversations/' + id + '/turns')).body.map(turn => turn.role ?? ''), ['']);
+    assert.equal((await r.jobOf(id)).state, 'open');
     t = await r.task(id);
     assert.equal(t.workers[0].delivery.stage, 'checking');
     assert.match(t.workers[0].delivery.note, /未确认/);
-    // The conversation's own 收下 is not a second way in.
-    assert.equal((await env.post('conversations/' + id + '/job/accept')).status, 409);
+    // The conversation has no 收下 of its own: no second way in.
+    assert.equal((await env.post('conversations/' + id + '/job/accept')).status, 404);
     const card = unconfirmed.find(ask => /没确认/.test(ask.asked));
     assert.equal((await env.post('lead/asks/' + card.id, { answer: '我去看' })).status, 200);
 
@@ -97,7 +95,11 @@ test('统一交付: target recorded at the start, check before the one decision,
     assert.equal((await env.post('lead/board', { action: 'verify', id: t.id })).status, 200);
     let decisions = await until(async () => (await r.open()).filter(ask => ask.delivery), asks => asks.length === 1, 'the one decision', 600);
     let decision = decisions[0];
+    job = await r.jobOf(id);
+    assert.deepEqual([job.candidate.head, job.candidate.landing.files.length, job.candidate.loose], [decision.delivery.binding.head, 6, ['scratch.sh', 'shots/project-page.png', 'verify.log']]);
     assert.match(decision.asked, /合到 main？入库 6 个文件，\+6 −0；3 个文件不入库/);
+    // (Six files: a change that wants a review, which this step does not run; the card says so, and the merge is the user's.)
+    assert.match(decision.delivery.review, /^未复审（改动较大/);
     assert.deepEqual([decision.delivery.binding.target, decision.delivery.landing.files.length, decision.delivery.loose.length, decision.options], ['main', 6, 3, ['收下并合并', '我去看']]);
     t = await r.task(id);
     assert.equal(t.workers[0].delivery.stage, 'decide');
@@ -120,7 +122,7 @@ test('统一交付: target recorded at the start, check before the one decision,
 
     // Decided: exactly that commit goes into main (not the checked-out research branch); the real result is shown.
     assert.equal((await env.post('lead/asks/' + decision.id, { answer: '收下并合并' })).status, 200);
-    job = await until(() => r.jobOf(id), value => value?.state === 'accepted', 'merged', 600);
+    job = await until(() => r.jobOf(id), value => value?.state === 'merged', 'merged', 600);
     assert.deepEqual([job.mergedInto, job.merge.target, job.merge.head, job.merge.commit], ['main', 'main', decision.delivery.binding.head, git('rev-parse', 'main')]);
     assert.equal(git('show', 'main:src/p7.ts'), '7');
     assert.throws(() => git('show', 'research:src/p1.ts'));
@@ -154,51 +156,42 @@ test('统一交付: target recorded at the start, check before the one decision,
   } finally { await r.close(); }
 });
 
-test('统一交付: a review that wants changes, failed or skipped never counts as passed; the explicitly named research branch is honoured', { timeout: 240_000 }, async () => {
+test('统一交付: the explicitly named research branch is honoured; a small change goes unreviewed by the rule, and its card says so; a linked manual branch is not the task\'s to merge', { timeout: 240_000 }, async () => {
   const r = await rig({ checks: [] });
   const { env, git } = r;
   try {
-    // Named the research branch: done as said, from its tip.
-    await r.say('复审要改，合到 research');
+    // Named the research branch: done as said, from its tip; handed back, checked, one decision bound to research.
+    await r.say('截图要修，合到 research');
     const [started] = await until(() => r.items('did'), value => value.length === 1, 'the start');
     assert.match(started.reason, /交付到 research（你指定的）/);
     const id = started.conversationId;
-    let job = await until(() => r.jobOf(id), value => value?.state === 'review', 'reviewed', 600);
-    assert.deepEqual([job.target, job.base, job.review.verdict], ['research', git('rev-parse', 'research'), 'changes']);
-    // No decision: a card that only says the review did not pass, and no way to merge from it.
-    const asks = await until(r.open, value => value.some(ask => ask.conversationId === id), 'the review card', 600);
-    const card = asks.find(ask => ask.conversationId === id);
-    assert.equal(card.delivery, undefined);
-    assert.deepEqual(card.options, ['我去看']);
-    assert.match(card.asked, /独立复审认为要改/);
+    const first = (await until(async () => (await r.open()).filter(ask => ask.delivery && ask.conversationId === id), value => value.length === 1, 'the first decision', 600))[0];
+    let job = await r.jobOf(id);
+    assert.deepEqual([job.target, job.base, job.state, first.delivery.binding.target], ['research', git('rev-parse', 'research'), 'open', 'research']);
     let t = await r.task(id);
-    assert.equal(t.workers[0].delivery.stage, 'review-failed');
-    assert.equal(t.canVerify, false);
-    assert.equal((await env.post('lead/asks/' + card.id, { answer: '收下并合并' })).status, 409);
+    assert.equal(t.workers[0].delivery.stage, 'decide');
 
-    // A small change of the task's own (by risk, no review): skipped is not passed; after the check, the user's card says so.
+    // A small change of the task's own: no review by the rule; the card says it went unreviewed and why.
     await r.say('小改一下，合到 main');
     const second = await until(() => r.items('did'), value => value.length === 2, 'the second start');
     const other = second.at(-1).conversationId;
-    job = await until(() => r.jobOf(other), value => value?.state === 'review', 'skipped review', 600);
-    assert.match(job.reviewSkipped, /小范围改动/);
     const decision = (await until(async () => (await r.open()).filter(ask => ask.delivery && ask.conversationId === other), value => value.length === 1, 'the decision', 600))[0];
-    assert.match(decision.why, /小范围改动，未触发独立复审/);
-    assert.match(decision.delivery.review, /没有做独立复审/);
+    assert.equal(decision.delivery.review, '未复审（小改动，按规则不用复审）');
+    assert.equal((await env.get('conversations/' + other + '/turns')).body.some(turn => turn.role === 'review'), false);
     t = await r.task(other);
-    assert.match(t.workers.find(w => w.id === other).delivery.review.label, /未复审/);
 
     // 仅关联: a branch the user started in a conversation of their own and only linked to the task keeps the manual flow:
-    // no target, no 交付 on the task, no task decision, and the conversation's own 收下 is still the way in.
+    // no target, no 交付 on the task, no task decision: its own agent merges or drops it on the user's word.
     const own = (await env.post('conversations', { projectId: 'web' })).body.id;
     assert.ok((await env.post('conversations/' + own + '/turns', { prompt: 'do commit src/own.ts 1', job: true })).status < 300);
     assert.equal((await env.post('lead/board', { action: 'link', id: t.id, conversation: own })).status, 200);
-    const ownJob = await until(() => r.jobOf(own), value => value && value.state !== 'working', 'the linked job handed back', 600);
+    await until(() => env.get('conversations/' + own + '/turns'), result => result.body.at(-1)?.status === 'done', 'the linked job handed back', 600);
+    const ownJob = await r.jobOf(own);
+    assert.equal(ownJob.state, 'open');
     assert.deepEqual([ownJob.target, ownJob.owner, ownJob.candidate], [undefined, undefined, undefined]);
     const linkedWorker = (await r.task(own)).workers.find(w => w.id === own);
     assert.equal(linkedWorker.delegated, false);
     assert.equal(linkedWorker.delivery, undefined);
-    assert.equal((await env.get('conversations/' + own + '/job')).body.taskDecides, undefined);
     assert.equal((await r.open()).some(ask => ask.delivery && ask.conversationId === own), false);
 
     // Results only (nothing lands): the one decision is to archive and close; the task keeps it as delivered, not merged.
@@ -210,21 +203,23 @@ test('统一交付: a review that wants changes, failed or skipped never counts 
     assert.match(only.asked, /只交成果，不入库/);
     const mainBefore = git('rev-parse', 'main');
     assert.equal((await env.post('lead/asks/' + only.id, { answer: '归档成果并关闭分支' })).status, 200);
-    const closedJob = await until(() => r.jobOf(third), value => value?.state === 'accepted', 'closed', 600);
+    const closedJob = await until(() => r.jobOf(third), value => value?.state === 'merged', 'closed', 600);
     assert.equal(closedJob.mergedInto, '');
     assert.equal(git('rev-parse', 'main'), mainBefore);
     t = await until(() => r.task(third), value => value?.workers.find(w => w.id === third)?.delivery?.stage === 'delivered', 'delivered on the board');
     assert.ok(t.deliverables.some(file => file.name === 'only.png' && file.archive));
     assert.ok((await r.items('lead')).some(item => /只交成果，不入库：分支 \S+ 已关闭/.test(item.text)));
 
-    // The research job, told what to fix, sends its screenshot again (changed) with the fix; decided and merged into research.
+    // The research job, told what to fix, sends its screenshot again (changed) with the fix: the first card is void, a new
+    // decision comes for the new candidate; decided and merged into research.
     // Its task lists the screenshot once, opening the archived copy of the latest send (no second entry pointing into the
     // worktree that is gone).
     assert.ok((await env.post('conversations/' + id + '/turns', { prompt: 'do state good;shot shots/r.png' })).status < 300);
-    const fixed = (await until(async () => (await r.open()).filter(ask => ask.delivery && ask.conversationId === id), value => value.length === 1, 'the decision after the fix', 900))[0];
+    const fixed = (await until(async () => (await r.open()).filter(ask => ask.delivery && ask.conversationId === id), value => value.length === 1 && value[0].id !== first.id, 'the decision after the fix', 900))[0];
+    assert.equal((await env.post('lead/asks/' + first.id, { answer: '收下并合并' })).status, 409);
     assert.equal(fixed.delivery.binding.target, 'research');
     assert.equal((await env.post('lead/asks/' + fixed.id, { answer: '收下并合并' })).status, 200);
-    await until(() => r.jobOf(id), value => value?.state === 'accepted', 'merged into research', 900);
+    await until(() => r.jobOf(id), value => value?.state === 'merged', 'merged into research', 900);
     t = await until(() => r.task(id), value => value?.workers.find(w => w.id === id)?.delivery?.stage === 'merged', 'merged on the board');
     const shots = t.deliverables.filter(file => file.name === 'r.png');
     assert.equal(shots.length, 1, JSON.stringify(shots));
@@ -252,8 +247,8 @@ test('统一交付: paused tasks wait; 做完直接合 merges only after the che
   try {
     // The project names its default integration branch; the user names none: that one, said as the project's (not the user's).
     assert.equal((await env.put('projects/web/merge-branch', { branch: 'main' })).status, 200);
-    // Paused before its hand-back: no review, no check, no decision while it is.
-    await r.say('做个小功能');
+    // Paused before its hand-back: no check, no decision while it is.
+    await r.say('小改个功能');
     const [started] = await until(() => r.items('did'), value => value.length === 1, 'the start');
     assert.match(started.reason, /交付到 main（项目配置的默认集成分支）/);
     const id = started.conversationId;
@@ -262,17 +257,18 @@ test('统一交付: paused tasks wait; 做完直接合 merges only after the che
     assert.equal((await env.post('lead/board', { action: 'pause', id: t.id, paused: true })).status, 200);
     await until(() => env.get('conversations/' + id + '/turns'), result => result.body[0]?.status === 'done', 'the author turn', 600);
     await new Promise(resolve => setTimeout(resolve, 3000));
-    assert.equal((await r.jobOf(id)).state, 'working');
+    assert.deepEqual([(await r.jobOf(id)).state, (await r.jobOf(id)).approved], ['open', undefined]);
     assert.equal((await r.open()).filter(ask => ask.delivery).length, 0);
 
-    // 做完直接合 on, resumed; the executor merges wrong at first (into the research branch it has checked out).
+    // 做完直接合 on, resumed (a small change: no review wanted, so it may be 领航's); the executor merges wrong at first (into the research branch it has checked out).
     writeFileSync(join(env.project, '.naive-merge'), '');
     assert.equal((await env.post('lead/board', { action: 'autoMerge', id: t.id, on: true })).status, 200);
     assert.equal((await env.post('lead/board', { action: 'pause', id: t.id, paused: false })).status, 200);
-    let job = await until(() => r.jobOf(id), value => value?.state === 'waiting' && value.reason === 'merge', 'merged into the wrong branch', 900);
+    let job = await until(() => r.jobOf(id), value => Boolean(value?.mergeError), 'merged into the wrong branch', 900);
+    assert.equal(job.state, 'open');
     assert.match(job.mergeError, /还没有合并进 main（合进别的分支不算交付）/);
-    assert.equal(git('show', 'research:src/p1.ts'), '1');
-    assert.throws(() => git('show', 'main:src/p1.ts'));
+    assert.equal(git('show', 'research:src/tiny.ts'), '1');
+    assert.throws(() => git('show', 'main:src/tiny.ts'));
     t = await r.task(id);
     assert.equal(t.workers[0].delivery.stage, 'not-merged');
     // Merged by 领航 itself, after the check: the turn that asked was told the commit and the target.
@@ -284,8 +280,8 @@ test('统一交付: paused tasks wait; 做完直接合 merges only after the che
 
     // Put right, 领航 pushes once more (the same decision, the same commit): now it lands in main.
     execFileSync('rm', [join(env.project, '.naive-merge')]);
-    job = await until(() => r.jobOf(id), value => value?.state === 'accepted', 'merged into main', 900);
+    job = await until(() => r.jobOf(id), value => value?.state === 'merged', 'merged into main', 900);
     assert.equal(job.mergedInto, 'main');
-    assert.equal(git('show', 'main:src/p1.ts'), '1');
+    assert.equal(git('show', 'main:src/tiny.ts'), '1');
   } finally { await r.close(); }
 });

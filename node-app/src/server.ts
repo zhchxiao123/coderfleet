@@ -555,6 +555,10 @@ export async function serve(configPath: string, options: ServeOptions = {}): Pro
     try {
       const done = await jobs.settle(project(job.projectId), job);
       if (done?.state === 'merged' && delivers(done)) lead.delivered(done);
+      // 统一交付: a branch handed back has its candidate read now, before 领航 checks the task on it (the check is bound to it).
+      const now = jobs.get(conversationId);
+      const last = turnsOf(conversationId).at(-1);
+      if (now && jobOpen(now) && delivers(now) && !now.approved && last?.status === 'done' && !last.role) await candidateNow(now, project(now.projectId));
     } catch (error) { console.error('Branch not checked:', conversationId, message(error)); }
     finally { settling.delete(conversationId); }
   };

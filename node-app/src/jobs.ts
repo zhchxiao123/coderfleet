@@ -665,7 +665,8 @@ const STATES: Record<string, JobState> = { working: 'open', waiting: 'open', rev
 function migrate(value: Record<string, unknown>): Job {
   const job: Record<string, unknown> = { ...value, state: STATES[text(value.state)] ?? 'open' };
   for (const key of GONE) delete job[key];
-  if (job.owner && !text(job.target)) delete job.owner;
+  // (A record still being started has no base yet, nor its target: that is not an older job.)
+  if (job.owner && !text(job.target) && text(job.base)) delete job.owner;
   if (!job.approved) delete job.mergeError;
   return job as unknown as Job;
 }
