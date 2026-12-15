@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'package:coderfleet_mobile/main.dart';
 import 'package:coderfleet_mobile/src/backend.dart';
 import 'package:coderfleet_mobile/src/notifications.dart';
 import 'package:coderfleet_mobile/src/clock.dart';
@@ -676,6 +677,108 @@ void main() {
     expect(backend.asked.where((path) => path == 'updates').length, before + 1, reason: 'asked again at once, not in ten minutes');
     expect(feed.updates, isNotNull);
     feed.dispose();
+  });
+
+  // ── The fourth review (of 8c0e9455). ──
+
+  testWidgets('iPhone 新对话 into the background: a turn that ends before the first background answer still notifies, once', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    final mine = fake.conversation('coderfleet', '核实启动机制');
+    say(fake, mine, 'ai');
+    final notifier = _Notifier();
+    await pumpApp(tester, fake, openHistory: false, notifier: notifier); // 新对话: no list, no chat
+    await settle(tester, 4);
+    expect(find.text('想做点什么？'), findsOneWidget);
+    for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    say(fake, mine, '', status: 'done'); // before any background answer is in
+    await settle(tester, 6);
+    expect(notifier.shown.map((event) => (event.conversation.name, event.kind)), [('核实启动机制', ConversationEventKind.done)]);
+    // Back and away again: the same end is not told twice.
+    for (final state in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed,
+        AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+      await settle(tester, 1);
+    }
+    await settle(tester, 4);
+    expect(notifier.shown, hasLength(1));
+    for (final state in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await settle(tester, 2);
+    await teardown(tester);
+  });
+
+  testWidgets('a managing connection with no usable project: once one is enabled elsewhere, the draft goes to choosing it', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await loadFonts();
+    const url = 'https://cf.example.com';
+    final fake = FakeBackend(reachable: {url});
+    for (final project in fake.projects) {
+      project['chat'] = false;
+    }
+    final api = MockClient((request) async {
+      if (request.url.path == '/v1/device') {
+        return http.Response.bytes(utf8.encode(jsonEncode({'access': 'full'})), 200, headers: {'content-type': 'application/json'});
+      }
+      final copy = http.Request(request.method, request.url)..headers.addAll(request.headers)..bodyBytes = request.bodyBytes;
+      return http.Response.fromStream(await fake.client.send(copy));
+    });
+    final state = AppState(store: MemoryProfileStore([Profile(id: 'm1', name: '开发服务器', token: fake.token, addresses: [url], secureOnly: true)]),
+        clientFactory: (item) => BackendClient(item, client: api));
+    await state.load();
+    await tester.pumpWidget(RepaintBoundary(key: appKey, child: CoderFleetApp(state: state, fontFamily: 'Roboto', fontFamilyFallback: const ['NotoCJK'])));
+    await settle(tester, 6);
+    expect(state.client!.canManage, isTrue);
+    expect(find.text('先配置账号和项目，就可以开始对话。'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '先写好的需求');
+    await settle(tester, 3);
+    final quiet = polls(fake);
+    fake.projects.first['chat'] = true; // enabled on the desktop
+    await settle(tester, 4);
+    expect(polls(fake), quiet, reason: 'no list on screen: the page does not poll');
+    await tester.tap(find.byTooltip('设置工作区'));
+    await settle(tester, 4);
+    expect(find.text('在哪个项目里对话？'), findsOneWidget, reason: 'a project can chat now: choose it, not the settings');
+    await shot(tester, 'iphone-manage-first-project');
+    await tester.tap(find.text('coderfleet'));
+    await settle(tester, 4);
+    expect(find.text('先写好的需求'), findsOneWidget);
+    expect(polls(fake), quiet);
+    await teardown(tester);
+  });
+
+  testWidgets('iPhone: search results hide the history, so the list stops; back on the history it catches up', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    final mine = fake.conversation('coderfleet', '核实启动机制')..['turn'] = '';
+    await pumpApp(tester, fake); // the history
+    await tester.tap(find.byTooltip('搜索对话'));
+    await settle(tester, 2);
+    expect(polls(fake), greaterThan(0));
+    await tester.enterText(find.byType(TextField).first, '核实');
+    await settle(tester, 4);
+    expect(find.byKey(const ValueKey('searchProject')), findsOneWidget); // the results are what shows
+    final quiet = polls(fake);
+    say(fake, mine, 'ai');
+    await settle(tester, 10);
+    expect(polls(fake), quiet, reason: 'the history is not on screen');
+    expect(fake.queries.where((url) => url.path.endsWith('/search')), isNotEmpty, reason: 'the search asks for itself');
+    await shot(tester, 'iphone-search-results');
+    await tester.tap(find.byTooltip('关闭搜索'));
+    await settle(tester, 2);
+    expect(polls(fake), greaterThan(quiet));
+    expect(find.text('在跑'), findsOneWidget);
+    await shot(tester, 'iphone-search-closed');
+    await teardown(tester);
   });
 }
 

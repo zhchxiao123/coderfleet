@@ -43,6 +43,10 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   // Per-connection, memory-only. A sidebar switch must not lose unsent text.
   final threadDrafts = <String, String>{};
   bool browsing = false;
+  /// Chats (and 领航) pushed or shown over the main one; with the main chat, what [_inChat] counts.
+  int openThreads = 0;
+  /// A chat is what the user looks at: what ends in it is seen there, not news for a notification later.
+  bool get _inChat => openThreads > 0 || (!browsing && _active != null);
   /// The lists of conversations on screen now (each [_ListPresence]): the full history, the docked or slid-over list
   /// beside a chat, the phone's drawer, the search's recent ones. While one is, the list keeps asking, also with a chat
   /// open beside it (iPad landscape); with none, it stops to save requests.
@@ -224,12 +228,14 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       if (_watch == null) {
         feed?.stop();
       } else if (feed != null) {
-        // Searching, the list is not on screen: watch all of it, starting from its next answer.
+        // What the next answers are compared with: the list as the feed last had it, when the user was on a list or on a
+        // page with neither list nor chat (新对话: the feed rests there, its list still the one the user last had). From a
+        // chat (what ended there was seen there) or while searching, the next answer is the start instead.
         final shown = !searching;
         _endSearch();
-        final live = _listShown;
-        _watch.start(feed!, current: live && shown);
-        if (!live) feed!.resync();
+        final known = _listShown || !_inChat;
+        _watch.start(feed!, current: known && shown);
+        if (!known) feed!.resync();
         feed!.start();
       }
     }
@@ -437,8 +443,10 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
     );
     remember(conversation?.id);
     if (secondary) {
+      openThreads++;
       _syncFeed();
       Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen())).then((_) {
+        openThreads--;
         if (mounted) _syncFeed();
       });
       return;
@@ -546,6 +554,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
   void _lead([String task = '', Destination page = Destination.lead, String channel = '']) {
     final client = widget.state.client, current = feed;
     if (client == null || current == null) return;
+    openThreads++;
     _syncFeed();
     late final LeadScreen screen;
     screen = LeadScreen(
@@ -562,6 +571,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
       screen,
       task.isEmpty ? page : Destination.tasks,
       onLeave: () {
+        openThreads--;
         _syncFeed();
       },
     );
@@ -586,6 +596,20 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         }).catchError((_) {}));
       }
     });
+  }
+
+  /// 设置工作区 was offered because no project could chat when the page last knew: the feed rests on this page, so ask
+  /// again first. One became usable meanwhile (enabled elsewhere): choose it for the draft instead.
+  Future<void> _setupOrChoose() async {
+    final current = feed;
+    if (current == null) return;
+    await current.refreshProjects().catchError((_) {});
+    if (!mounted || feed != current) return;
+    if (current.projects.any((project) => project.canChat)) {
+      await _newChat(action: _DraftAction.compose);
+    } else {
+      _select(Destination.settings);
+    }
   }
 
   Future<void> _newChat({_DraftAction? action}) async {
@@ -1117,7 +1141,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         onPopInvokedWithResult: (popped, _) {
           if (_section == null && !popped) _leaveHistory();
         },
-        child: _ListPresence(onShown: _listPresence, always: true, child: _list(context)),
+        child: _list(context),
       );
     }
     if (_restoring) {
@@ -1170,7 +1194,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
             input: draft,
             choose: () => _newChat(action: _DraftAction.compose),
             attach: ready ? () => _newChat(action: _DraftAction.attach) : null,
-            setup: setup ? () => _select(Destination.settings) : null,
+            setup: setup ? () => unawaited(_setupOrChoose()) : null,
           ),
         ]);
       }),
@@ -1233,9 +1257,10 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                     Expanded(child: TextButton(onPressed:()=>setState(()=>_origin=label),
                       child:Text(label,style:TextStyle(color:label==_origin?palette.accent:palette.text2)))),
                 ]),
+                // Only the history itself (or its empty page) is the list on screen: search results are not.
                 Expanded(child: searching && search != null && search!.query.isNotEmpty
                     ? _searchList(current, search!)
-                    : list.isEmpty && !current.hasMore
+                    : _ListPresence(onShown: _listPresence, always: true, child: list.isEmpty && !current.hasMore
                     ? const _Notice(icon: Icons.chat_bubble_outline, title: '还没有对话', text: '点右上角的笔，选一个项目开始。')
                     : RefreshIndicator.adaptive(
                         onRefresh: _refresh,
@@ -1257,7 +1282,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
                                 _Row(conversation: item, project: _place(current.project(item.projectId), item), onTap: () => _open(conversation: item),
                                     onDismiss: item.waits && item.reminder.isNotEmpty ? () => _dismiss(item) : null),
                               ]);
-                            }))),
+                            })))),
               ]);
             }),
     );
