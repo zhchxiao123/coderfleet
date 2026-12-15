@@ -601,13 +601,14 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
     onTap: () => _openDeliverable(file),
   );
 
-  /// 统一交付: one branch's route (start → target, and the checkout it leaves alone), its stage, the review it had, what landed or
+  /// 统一交付: one branch's route (start → target, and the checkout it leaves alone), its stage, its reviews (复审: each opens
+  /// its own conversation), what landed or
   /// would land (入库, counted apart from what stays out of git) and the real merge once there is one.
   Widget _delivery(TaskWorker w) {
     final d = w.delivery!, p = context.palette;
     final small = TextStyle(fontSize: 12.5, color: p.text2, height: 1.45);
     const mono = TextStyle(fontFamily: 'monospace', fontSize: 12);
-    final tone = switch (d.stage) { 'merged' || 'delivered' || 'closed' => p.green, 'review-failed' || 'not-merged' || 'stopped' || 'incomplete' => p.red, 'decide' => p.amber, _ => p.accent };
+    final tone = switch (d.stage) { 'merged' || 'closed' => p.green, 'review-failed' => p.red, 'decide' => p.amber, _ => p.accent };
     final landing = d.landing;
     return Container(
       key: ValueKey('delivery:${w.id}'), margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
@@ -625,13 +626,22 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
           TextSpan(text: d.stageLabel, style: TextStyle(fontWeight: FontWeight.w700, color: tone)),
           if (d.note.isNotEmpty) TextSpan(text: '　${d.note}'),
         ]), style: small),
-        if (d.review case final r?) Text(['复审 ${r.label}', if (r.version.isNotEmpty) '版本 ${r.version.substring(0, r.version.length < 7 ? r.version.length : 7)}', if (r.tests.isNotEmpty) '测试：${r.tests}'].join(' · '), style: small),
+        for (final r in d.reviews) InkWell(
+          key: ValueKey('review:${r.conversation}'),
+          onTap: r.conversation.isEmpty ? null : () => widget.open(r.conversation),
+          child: Padding(padding: const EdgeInsets.only(top: 4), child: Text.rich(TextSpan(children: [
+            const TextSpan(text: '复审 '),
+            TextSpan(text: r.label, style: TextStyle(fontWeight: FontWeight.w600, color: switch (r.state) { 'pass' => p.green, 'changes' || 'failed' || 'void' => p.red, 'unclear' => p.amber, _ => p.accent })),
+            TextSpan(text: ' · 版本 ${r.version.substring(0, r.version.length < 7 ? r.version.length : 7)}${r.account.isEmpty ? '' : ' · ${r.account}'}${r.tests.isEmpty ? '' : ' · 测试：${r.tests}'}'),
+            if (r.conversation.isNotEmpty) TextSpan(text: '　打开复审对话', style: TextStyle(color: p.accent)),
+          ]), style: small)),
+        ),
         if (d.merged case final m?) Padding(padding: const EdgeInsets.only(top: 4), child: Text('已合入 ${m.target}：提交 ${m.head.substring(0, 7)}，${m.target} 现在在 ${m.commit.substring(0, 7)}',
             key: ValueKey('merged:${w.id}'), style: small.copyWith(color: p.green, fontWeight: FontWeight.w600))),
         if (landing != null) Theme(data: Theme.of(context).copyWith(dividerColor: Colors.transparent), child: ExpansionTile(
           key: ValueKey('landing:${w.id}'), tilePadding: EdgeInsets.zero, childrenPadding: const EdgeInsets.only(bottom: 4), dense: true,
           title: Text.rich(TextSpan(children: [
-            TextSpan(text: '${d.stage == 'merged' || d.stage == 'delivered' ? '已入库' : '入库'} ${landing.count} 个文件', style: const TextStyle(fontWeight: FontWeight.w600)),
+            TextSpan(text: '${d.stage == 'merged' ? '已入库' : '入库'} ${landing.count} 个文件', style: const TextStyle(fontWeight: FontWeight.w600)),
             TextSpan(text: ' +${landing.added}', style: TextStyle(color: p.green)), TextSpan(text: ' −${landing.removed}', style: TextStyle(color: p.red)),
             if (d.loose.isNotEmpty) TextSpan(text: '　不入库 ${d.loose.length} 个（截图、脚本等）', style: TextStyle(color: p.text3, fontSize: 12)),
           ]), style: const TextStyle(fontSize: 13)),
@@ -660,7 +670,6 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
       if (w.branch.isNotEmpty) Text('独立分支 · ${w.branch}'),
       for (final (index, step) in w.steps.indexed) Text('${index + 1}. $step'),
       if (w.check.isNotEmpty) Text('验收要求 · ${w.check}'),
-      if (t.active && w.reviewSkipped.isNotEmpty) Text(w.reviewSkipped),
       if (w.previous && w.result.isNotEmpty) SelectableText(w.result),
       if (operations.isNotEmpty) Wrap(children: operations),
     ];
@@ -821,7 +830,7 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
   }
 
   /// One task. By default only what it comes to: 摘要 (with what is 未确认), 下一步 (whose move it is) and 成果. 过程 is
-  /// folded into one line: its steps, 决定与更新, its conversations, its budget and 做完直接合. 「⋯」 holds what the user does by
+  /// folded into one line: its steps, 决定与更新, its conversations and its budget. 「⋯」 holds what the user does by
   /// hand; at the bottom the user talks to the task's own conversation.
   Widget _detail(LeadTask t) {
     final current = t.workers.where((w) => !w.previous).toList();
@@ -969,14 +978,6 @@ class LeadBoardPanelState extends State<LeadBoardPanel> {
                     }, primary: true),
                   ],
                 ]),
-                SwitchListTile(
-                  key: const ValueKey('taskAutoMerge'),
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('做完直接合'),
-                  subtitle: const Text('独立复审和领航的整体核对都通过才合；关着时，合并前都先问你'),
-                  value: t.autoMerge,
-                  onChanged: busy ? null : (on) => _run(() => _act(t, 'autoMerge', {'on': on})),
-                ),
               ],
             ],
           ],

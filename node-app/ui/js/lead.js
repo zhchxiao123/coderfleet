@@ -1363,11 +1363,11 @@
     return [head, ...textEditor(part, draw, { key, read, limit, rows: 10, path: 'lead/knowledge/playbook', body: { slug }, more: remove })];
   }
 
-  /** Under the rules: the projects whose merge limits the user raised (on a job card), each with 改回默认. */
+  /** Under the rules: the merge rule, the projects where the user lets 领航 merge by itself (ticked on a merge card), each with 改回. */
   function limitsPart(state, close) {
     return [
-      (state.limits ?? []).length ? h('ul.lead-rules', state.limits.map(item => h('li.limit', '项目 ' + item.projectId + ' 的合并门槛：' + item.files + ' 个文件、' + item.lines + ' 行（默认 ' + state.mergeLimits.files + ' 个、' + state.mergeLimits.lines + ' 行）',
-        h('button.lead-ack', { on: { click: event => CF.busy(event.currentTarget, async () => { accept(await CF.api('DELETE', 'lead/limits/' + encodeURIComponent(item.projectId))); close(); render(true); }) } }, '改回默认')))) : null,
+      (state.limits ?? []).length ? h('ul.lead-rules', state.limits.map(item => h('li.limit', '项目 ' + item.projectId + '：复审通过、不删文件、' + item.files + ' 个文件和 ' + item.lines + ' 行以内的，领航直接合',
+        h('button.lead-ack', { on: { click: event => CF.busy(event.currentTarget, async () => { accept(await CF.api('DELETE', 'lead/limits/' + encodeURIComponent(item.projectId))); close(); render(true); }) } }, '改回：都先问我')))) : null,
     ];
   }
 

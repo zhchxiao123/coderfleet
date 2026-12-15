@@ -57,7 +57,7 @@ void main() {
     expect(find.textContaining('要做的事：审查打开的 PR'), findsOneWidget);
     expect(find.textContaining('反复触发，直到关掉或删除'), findsOneWidget);
 
-    // Another account, its own branch, and 领航 may merge: the lines follow.
+    // Another account and its own branch: the lines follow.
     await tester.ensureVisible(find.byKey(const ValueKey('scheduleAccount')));
     await settle(tester, 2);
     await tester.tap(find.byKey(const ValueKey('scheduleAccount')));
@@ -66,30 +66,31 @@ void main() {
     await settle(tester, 2);
     await tester.ensureVisible(find.byKey(const ValueKey('scheduleJob')));
     await tester.tap(find.byKey(const ValueKey('scheduleJob')));
-    await settle(tester, 2);
-    await tester.ensureVisible(find.byKey(const ValueKey('scheduleMerge')));
-    await tester.tap(find.byKey(const ValueKey('scheduleMerge')));
     await settle(tester, 4);
     expect(find.textContaining('账号 codex-b'), findsOneWidget);
-    expect(find.textContaining('领航可以自己收下并合并'), findsOneWidget);
+    expect(find.textContaining('做完停在分支上，等你在那个对话里说合并或丢掉'), findsOneWidget);
+    // Nothing offers to let 领航 merge a 定时's branch: it is the user's own.
+    expect(find.byKey(const ValueKey('scheduleMerge')), findsNothing);
+    expect(find.textContaining('领航自己合并'), findsNothing);
 
     await tester.ensureVisible(find.byKey(const ValueKey('scheduleSave')));
     expect(find.widgetWithText(FilledButton, '确认并保存'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('scheduleSave')));
     await settle(tester);
     final body = calls(backend, 'POST', 'schedules').single['body'] as Map;
-    expect([body['projectId'], body['account'], body['prompt'], body['job'], body['merge'], body['confirmed'], body['rule']],
-        ['coderfleet', 'codex-b', '审查打开的 PR', true, true, true, {'kind': 'daily', 'time': '09:00'}]);
+    expect([body['projectId'], body['account'], body['prompt'], body['job'], body.containsKey('merge'), body['confirmed'], body['rule']],
+        ['coderfleet', 'codex-b', '审查打开的 PR', true, false, true, {'kind': 'daily', 'time': '09:00'}]);
     expect(find.text('审查打开的 PR'), findsOneWidget);
     expect(find.textContaining('coderfleet · codex-b'), findsOneWidget);
-    expect(find.textContaining('独立分支 · 领航可合并'), findsOneWidget);
+    expect(find.textContaining('独立分支'), findsWidgets);
+    expect(find.textContaining('领航可合并'), findsNothing);
     await teardown(tester);
   });
 
   testWidgets('a change of what it does needs 确认并保存 and sends only what changed; on/off is saved at once', (tester) async {
     final backend = withAccounts();
     backend.schedules.add({'id': 's1', 'projectId': 'coderfleet', 'account': 'claude-a', 'prompt': '审查 PR', 'rule': {'kind': 'daily', 'time': '12:00'}, 'label': '每天 12:00',
-      'job': false, 'merge': false, 'enabled': true, 'busy': false, 'nextAt': currentTime().add(const Duration(hours: 2)).toUtc().toIso8601String(), 'last': null, 'runs': [],
+      'job': false, 'enabled': true, 'busy': false, 'nextAt': currentTime().add(const Duration(hours: 2)).toUtc().toIso8601String(), 'last': null, 'runs': [],
       'summary': ['什么时候：每天 12:00', '要做的事：审查 PR', '在哪做：项目 coderfleet，账号 claude-a']});
     await pumpApp(tester, backend);
     await openSchedules(tester);
@@ -135,7 +136,7 @@ void main() {
   testWidgets('立即跑一次 opens the conversation it started; deleting asks first with what it was', (tester) async {
     final backend = withAccounts();
     backend.schedules.add({'id': 's1', 'projectId': 'coderfleet', 'account': 'claude-a', 'prompt': '审查 PR', 'rule': {'kind': 'daily', 'time': '12:00'}, 'label': '每天 12:00',
-      'job': false, 'merge': false, 'enabled': true, 'busy': false, 'nextAt': currentTime().add(const Duration(hours: 2)).toUtc().toIso8601String(), 'last': null, 'runs': [],
+      'job': false, 'enabled': true, 'busy': false, 'nextAt': currentTime().add(const Duration(hours: 2)).toUtc().toIso8601String(), 'last': null, 'runs': [],
       'summary': ['什么时候：每天 12:00', '要做的事：审查 PR', '在哪做：项目 coderfleet，账号 claude-a']});
     await pumpApp(tester, backend);
     await openSchedules(tester);
@@ -223,7 +224,7 @@ void main() {
   group('a 定时 is shown by a short title with its prompt as body text under it', () {
     const long = '每天检查 https://github.com/example/coderfleet 中打开的 Issue 和 PR，优先处理新增或有实质更新的条目。Issue：优先挑明确、可验证、尚无进行中修复的一项，在独立分支上尝试修复并跑相关测试，交独立复审；涉及桌面和手机共有功能时，同步修改并验收双端；需要先定方案或超出范围时只给方案，等用户点头再改。不自动推送、开 PR、关闭 Issue 或合并。';
     Map<String, dynamic> saved(String id, String title) => {'id': id, 'title': title, 'projectId': 'coderfleet', 'account': 'claude-a', 'prompt': long, 'rule': {'kind': 'daily', 'time': '12:00'},
-      'label': '每天 12:00', 'job': false, 'merge': false, 'enabled': true, 'busy': false, 'nextAt': currentTime().add(const Duration(hours: 2)).toUtc().toIso8601String(), 'last': null, 'runs': [],
+      'label': '每天 12:00', 'job': false, 'enabled': true, 'busy': false, 'nextAt': currentTime().add(const Duration(hours: 2)).toUtc().toIso8601String(), 'last': null, 'runs': [],
       'summary': ['什么时候：每天 12:00', '要做的事：$long']};
     // The fake names an untitled one by its first clause, as the backend's stand-in does (never the whole prompt).
     const standIn = '每天检查 https://github.com/example/coderfleet 中打开的 Issue 和 PR';
@@ -370,7 +371,7 @@ void main() {
       final at = currentTime().subtract(const Duration(hours: 1)).toUtc().toIso8601String();
       final run = {'at': at, 'result': 'started', 'conversationId': 'gone', 'outcome': {'text': '已发出', 'tone': '', 'dot': '', 'link': false}};
       backend.schedules.add({'id': 's1', 'title': '回头看看', 'projectId': 'coderfleet', 'account': '', 'prompt': '接着做', 'check': '', 'rule': {'kind': 'once', 'at': at},
-        'label': '一次', 'job': false, 'merge': false, 'enabled': false, 'busy': false, 'conversationId': 'gone', 'nextAt': null, 'last': run, 'runs': [run], 'summary': ['在哪做：接着对话']});
+        'label': '一次', 'job': false, 'enabled': false, 'busy': false, 'conversationId': 'gone', 'nextAt': null, 'last': run, 'runs': [run], 'summary': ['在哪做：接着对话']});
       await pumpApp(tester, backend);
       await openSchedules(tester);
       expect(find.textContaining('已触发'), findsOneWidget);

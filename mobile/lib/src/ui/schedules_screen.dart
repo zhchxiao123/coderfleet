@@ -214,7 +214,7 @@ class _ScheduleRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final small = TextStyle(color: palette.text3, fontSize: 12.5);
-    final tag = [if (item.here) '接着对话', if (item.check.isNotEmpty) '先检查', if (item.job) item.merge ? '独立分支 · 领航可合并' : '独立分支'].join(' · ');
+    final tag = [if (item.here) '接着对话', if (item.check.isNotEmpty) '先检查', if (item.job) '独立分支'].join(' · ');
     final where = item.here ? '「${item.conversationGone ? '对话已删除' : item.conversationName}」' : project + (item.account.isNotEmpty ? ' · ${item.account}' : '');
     final last = item.last;
     return InkWell(onTap: onTap, child: Opacity(opacity: item.enabled ? 1 : 0.55, child: Padding(padding: const EdgeInsets.fromLTRB(16, 12, 8, 12), child: Row(children: [
@@ -369,7 +369,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> with _ScheduleActions {
               ]), style: TextStyle(color: palette.text2, fontSize: 13.5)),
               const SizedBox(height: 2),
               Text(projectName(item.projectId) + (item.account.isNotEmpty ? ' · ${item.account}' : ''), style: TextStyle(color: palette.text2, fontSize: 13.5)),
-              if (!item.here) Text(item.job ? (item.merge ? '独立分支，领航可合并' : '独立分支，每次等你收下') : '直接在项目里做', style: TextStyle(color: palette.text2, fontSize: 13.5))
+              if (!item.here) Text(item.job ? '独立分支，做完等你说合并或丢掉' : '直接在项目里做', style: TextStyle(color: palette.text2, fontSize: 13.5))
               else if (item.conversationGone) Text('接着对话（已删除）', style: TextStyle(color: palette.text2, fontSize: 13.5))
               else InkWell(key: const ValueKey('scheduleConversation'), onTap: () => widget.onConversation(item.conversationId), child: Padding(padding: const EdgeInsets.symmetric(vertical: 2),
                   child: Text.rich(TextSpan(children: [const TextSpan(text: '接着对话 '), TextSpan(text: '「${item.conversationName}」 ›', style: TextStyle(color: palette.accent))]),
@@ -498,7 +498,6 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
   late String pick = _start.kind == 'once' ? 'custom' : 'h1';
   late DateTime custom = DateTime.tryParse('${item?.atLocal ?? ''}Z') ?? wallDay(wallTime(currentTime())).add(const Duration(days: 1, hours: 9));
   late bool job = item?.job ?? widget.preset?.job ?? false;
-  late bool merge = item?.merge ?? false;
   /// 接着某个对话 on a new one: the conversations to choose from (null until loaded), newest first, and the one chosen.
   List<Conversation>? conversations;
   String? chosen;
@@ -548,9 +547,9 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
     final was = item;
     final all = here
         ? <String, dynamic>{'title': title.text.trim(), if (was == null) 'conversation': chosen ?? '', 'prompt': prompt.text.trim(), 'check': check.text.trim()}
-        : <String, dynamic>{'title': title.text.trim(), 'projectId': project, 'account': account, 'prompt': prompt.text.trim(), 'check': check.text.trim(), 'job': job, 'merge': job && merge};
+        : <String, dynamic>{'title': title.text.trim(), 'projectId': project, 'account': account, 'prompt': prompt.text.trim(), 'check': check.text.trim(), 'job': job};
     if (was == null) return {...all, 'rule': _rule.toJson()};
-    final before = <String, dynamic>{'title': was.title, 'projectId': was.projectId, 'account': was.account, 'prompt': was.prompt, 'check': was.check, 'job': was.job, 'merge': was.merge};
+    final before = <String, dynamic>{'title': was.title, 'projectId': was.projectId, 'account': was.account, 'prompt': was.prompt, 'check': was.check, 'job': was.job};
     return {for (final entry in all.entries) if ('${entry.value}' != '${before[entry.key]}') entry.key: entry.value, if (!_sameRule) 'rule': _rule.toJson()};
   }
 
@@ -758,9 +757,7 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
               onChanged: (value) { if (value == null) return; account = value; _changed(); })),
           const SizedBox(height: 6),
           SwitchListTile.adaptive(key: const ValueKey('scheduleJob'), contentPadding: EdgeInsets.zero, value: job, title: const Text('在独立分支上做'),
-              subtitle: const Text('每次在自己的分支上做，做完独立复审，再等收下'), onChanged: (on) { job = on; if (!on) merge = false; _changed(); }),
-          SwitchListTile.adaptive(key: const ValueKey('scheduleMerge'), contentPadding: EdgeInsets.zero, value: job && merge, title: const Text('允许领航自己合并'),
-              subtitle: const Text('复审通过、改动不超过门槛、没删文件时；不开就每次等你定'), onChanged: job ? (on) { merge = on; _changed(); } : null),
+              subtitle: const Text('每次在自己的分支上做，做完停在分支上，你在那个对话里说合并或丢掉'), onChanged: (on) { job = on; _changed(); }),
         ],
         if (here) Padding(padding: const EdgeInsets.only(top: 12), child: Text('那时对话正忙或在等你批准，就排到它之后再发。', style: TextStyle(color: palette.text3, fontSize: 12.5))),
         field('保存前确认：它会这样做', Container(

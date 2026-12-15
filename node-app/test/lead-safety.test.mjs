@@ -1,7 +1,7 @@
 // The line 领航 holds by code, whatever the model or a conversation says (plan section 06/10): it never approves, answers or says
 // for the user what merges a branch or goes outward; every message it sends by itself carries how far it reaches; what looks like
-// a secret never reaches its model; the user's cards are written whatever the spend and the budget; 做完直接合 only merges after a
-// check that passed with nothing unconfirmed, and a branch held for it is never left without a card; what the 工作间 writes is
+// a secret never reaches its model; the user's cards are written whatever the spend and the budget; the merge rule only merges after a
+// check that passed with nothing unconfirmed, in a project that granted it; what the 工作间 writes is
 // listed without following its links; approvals take the task's rounds; a card is answered once; the phone reads older lines.
 import assert from 'node:assert/strict';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -180,57 +180,93 @@ test('a card code writes without the model is written while the day\'s spend is 
   } finally { await s.close(); }
 });
 
-/** A task with 做完直接合 on, its conversation's branch done and its review passed. */
-async function held(r) {
-  r.seed(null, on);
+/**
+ * A task whose project lets 领航 merge by itself (the merge rule, `grant`: on unless said), its conversation's branch (a small
+ * change) handed back; `review`: the user asked for a review of it (a change nobody reviewed is never merged by 领航 itself).
+ * (Handed, not dispatched: so the task is checked as a whole first.)
+ */
+async function held(r, grant = true, review = false) {
+  r.seed(null, { ...on, ...grant ? { grants: { app: { files: 10, lines: 400 } } } : {} });
   const lead = r.lead();
   const c = r.w.conv('登录页');
   const task = handed(lead, c);
-  lead.boardAction({ action: 'autoMerge', id: task, on: true });
+  r.w.branch(c, { owner: { taskId: task, ...review ? { reviewPolicy: 'required' } : {} } });
   r.w.turn(c, { status: 'done', answer: '做完了', finishedAt: later() });
-  r.w.jobs[c.id] = { job: { id: 'j1', conversationId: c.id, state: 'review', title: '登录页', review: { verdict: 'pass', reasons: 'ok' }, directory: '/w/j1' } };
-  r.w.script = ({ event, results }) => results ? '' : /做完了，独立复审通过/.test(event) ? [['accept_job', { conversation: c.id, reason: '都过了' }]] : '';
+  r.w.script = () => '';
   return { lead, c, task };
 }
 const jobCards = lead => open(lead).filter(item => item.kind === 'job');
+/** Ends the reviews running with a pass, and lets 领航 take it up. */
+async function passReviews(r, lead) {
+  await r.settle(lead); await r.scans(lead, 10);
+  for (const review of r.w.reviews.filter(item => item.turn.status === 'running')) {
+    Object.assign(review.turn, { status: 'done', answer: '结论：通过\n- 对\n测试：ok', finishedAt: later() });
+    review.conversation.last = { id: review.turn.id, finishedAt: review.turn.finishedAt };
+  }
+  await r.settle(lead); await r.scans(lead, 10);
+}
 
-test('做完直接合 merges after a check that passed with nothing unconfirmed; a part left unconfirmed makes the merge the user\'s', { timeout: 60_000 }, async () => {
+test('the merge rule merges a reviewed branch after a check that passed with nothing unconfirmed, the model not asked to; a part left unconfirmed, a project that never granted it, or no review makes the merge the user\'s', { timeout: 60_000 }, async () => {
   const r = await rig();
   try {
     r.w.check = [['assess_task', { verdict: 'ready', summary: '登录页做完了', evidence: '看过改动和测试' }]];
-    const { lead } = await held(r);
-    await r.settle(lead); await r.scans(lead, 10);
-    assert.equal(r.w.counts.accept, 1, 'passed, nothing unconfirmed: merged by itself');
+    const { lead, c } = await held(r, true, true);
+    await passReviews(r, lead);
+    assert.equal(r.w.counts.accept, 1, 'reviewed and checked, nothing unconfirmed: merged by itself');
+    assert.deepEqual(jobCards(lead), []);
+    assert.ok(lead.view().items.some(item => item.type === 'did' && item.action === 'accept' && item.conversationId === c.id && /按合并规矩直接合/.test(item.reason)));
   } finally { await r.close(); }
+  const u = await rig();
+  try {
+    u.w.check = [['assess_task', { verdict: 'ready', summary: '登录页做完了', evidence: '看过改动和测试' }]];
+    const { lead, c } = await held(u, false, true);
+    await passReviews(u, lead);
+    assert.equal(u.w.counts.accept, 0);
+    const [card] = jobCards(lead);
+    assert.equal(card.conversationId, c.id);
+    assert.match(card.why, /这个项目的合并都先问你/);
+    assert.deepEqual(card.limits, { files: 10, lines: 400 });
+  } finally { await u.close(); }
   const s = await rig();
   try {
     s.w.check = [['assess_task', { verdict: 'ready', summary: '登录页做完了', evidence: '看过改动', unconfirmed: '界面改动没有截图，没法确认' }]];
-    const { lead, c } = await held(s);
-    await s.settle(lead); await s.scans(lead, 10);
+    const { lead, c } = await held(s, true, true);
+    await passReviews(s, lead);
     assert.equal(s.w.counts.accept, 0);
     assert.deepEqual(jobCards(lead).map(item => item.conversationId), [c.id]);
   } finally { await s.close(); }
+  // Checked and passed, granted, but nobody reviewed it: the user's card, saying 未复审.
+  const n = await rig();
+  try {
+    n.w.check = [['assess_task', { verdict: 'ready', summary: '登录页做完了', evidence: '看过改动和测试' }]];
+    const { lead, c } = await held(n);
+    await n.settle(lead); await n.scans(lead, 10);
+    assert.equal(n.w.counts.accept, 0);
+    const [card] = jobCards(lead);
+    assert.equal(card.conversationId, c.id);
+    assert.match(card.why, /未复审（小范围改动）：没复审过的改动不由我直接合/);
+  } finally { await n.close(); }
 });
 
-test('a branch held for 做完直接合 gets its card when the check ends blocked, and when the switch is turned off', { timeout: 60_000 }, async () => {
+test('a branch of a task checked as a whole is never merged nor put to a decision before its check passed: a check that ends blocked, or none, holds it', { timeout: 60_000 }, async () => {
   const r = await rig();
   try {
     r.w.check = [['assess_task', { verdict: 'blocked', summary: '要你定用哪个文案', evidence: '读过交回的结果' }]];
-    const { lead, c } = await held(r);
+    const { lead, task } = await held(r);
     await r.settle(lead); await r.scans(lead, 10);
     assert.equal(r.w.counts.accept, 0);
-    assert.deepEqual(jobCards(lead).map(item => item.conversationId), [c.id]);
+    assert.equal(jobCards(lead).some(item => item.delivery), false);
+    assert.match(lead.view().board.tasks.find(item => item.id === task).summary, /要你定用哪个文案/);
   } finally { await r.close(); }
   const s = await rig();
   try {
-    // The check does not come to a conclusion: the branch waits for it, with no card.
-    const { lead, c, task } = await held(s);
+    // The check does not come to a conclusion: the branch waits for it, with no decision, also once the rule is taken back.
+    const { lead } = await held(s);
     await s.settle(lead); await s.scans(lead, 5);
-    assert.equal(jobCards(lead).length, 0);
-    lead.boardAction({ action: 'autoMerge', id: task, on: false });
+    lead.resetLimits('app');
     await s.settle(lead); await s.scans(lead, 10);
     assert.equal(s.w.counts.accept, 0);
-    assert.deepEqual(jobCards(lead).map(item => item.conversationId), [c.id]);
+    assert.equal(jobCards(lead).some(item => item.delivery), false);
   } finally { await s.close(); }
 });
 

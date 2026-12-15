@@ -1,5 +1,5 @@
-// CoderFleet's own tools for the agent of a conversation: 定时 of its project (list, create, change, delete), done by the
-// backend without asking the user. An MCP server inside the worker, on the container's loopback, holding a token of its
+// CoderFleet's own tools for the agent of a conversation: 定时 of its project (list, create, change, delete), and, in a
+// branch the user opened, closing that branch (close_branch), done by the backend without asking the user. An MCP server inside the worker, on the container's loopback, holding a token of its
 // own that only the agent's CLI is given. A call goes out as a line of the turn's log (`coderfleet_tool_call`) and its
 // answer comes back through the control mailbox (`tool_result`): no port of the backend is reachable from the container.
 // This file may import only Node built-ins and sibling files: the host copies it next to the worker inside the project.
@@ -48,14 +48,22 @@ export const AGENT_TOOLS = [
         here: { type: 'boolean', description: 'create 时用：true 表示到点往这个对话发 text 接着做，而不是开新对话。建好后不能改' },
         check: { ...str, description: '先检查（可选）：每次开对话前先跑的一条 shell 命令，在只读、不带账号的临时容器里跑。退出 0 才开对话；退出 1 表示这次条件没满足，不开对话也不通知；别的退出码或超时算出错。change 时填空字符串表示去掉' },
         rule: RULE,
-        job: { type: 'boolean', description: '每次在独立分支上做、做完独立复审、等用户收下；会改代码的事填 true。here 时不能用' },
+        job: { type: 'boolean', description: '每次在独立分支上做，做完停在分支上，等用户在那个对话里说合并或丢掉；会改代码的事填 true。here 时不能用' },
         enabled: { type: 'boolean', description: 'change 时用：false 关掉（不删），true 再打开' },
       },
     },
   },
 ] as const;
 
-export const AGENT_TOOL_NAMES: readonly string[] = AGENT_TOOLS.map(tool => tool.name);
+/** Offered only in a conversation working in a branch the user opened (never one of 领航's): its agent closes it on the user's word. */
+export const CLOSE_BRANCH = {
+  name: 'close_branch',
+  description: '关掉这个对话的独立分支，只在用户说了合并或丢掉以后用。how 为 merged：你已经把分支合进开分支时检出的那个分支，CoderFleet 核实确实合进去了、工作目录里没有没提交的东西，才删掉工作目录和分支（没合进去会拒绝并说原因）；'
+    + 'how 为 drop：用户不要这些改动了，直接删掉工作目录和分支。关掉以后工作目录就没了：这必须是你这一轮做的最后一件事，调完只用一两句话告诉用户结果，不要再跑命令、改文件；下一轮这个对话回到项目目录里接着做。',
+  inputSchema: { type: 'object', required: ['how'], properties: { how: { type: 'string', enum: ['merged', 'drop'] } } },
+} as const;
+
+export const AGENT_TOOL_NAMES: readonly string[] = [...AGENT_TOOLS.map(tool => tool.name), CLOSE_BRANCH.name];
 
 /**
  * Whether a tool an agent wants to call is one of these, as Claude (`mcp__coderfleet__schedule`), Grok
@@ -84,8 +92,13 @@ export function takeToolResult(mailbox: ControlMailbox, command: Command): boole
   return true;
 }
 
-/** Starts the server for one turn: a call is a line of the turn's log; its answer arrives through `takeToolResult`. */
-export async function startAgentTools(taskId: string): Promise<AgentTools> {
+/**
+ * Starts the server for one turn: a call is a line of the turn's log; its answer arrives through `takeToolResult`.
+ * `closeBranch`: the turn works in a branch the user opened, and close_branch is offered too.
+ */
+export async function startAgentTools(taskId: string, closeBranch = false): Promise<AgentTools> {
+  const tools = closeBranch ? [...AGENT_TOOLS, CLOSE_BRANCH] : AGENT_TOOLS;
+  const names: readonly string[] = tools.map(tool => tool.name);
   const token = randomBytes(32).toString('hex');
   const call = (name: string, input: Record<string, unknown>): Promise<{ text: string; error: boolean }> => new Promise(resolve => {
     const id = randomUUID().replaceAll('-', '');
@@ -125,11 +138,11 @@ export async function startAgentTools(taskId: string): Promise<AgentTools> {
       return;
     }
     if (message.method === 'ping') { reply({}); return; }
-    if (message.method === 'tools/list') { reply({ tools: AGENT_TOOLS }); return; }
+    if (message.method === 'tools/list') { reply({ tools }); return; }
     if (message.method !== 'tools/call') { fault(-32601, 'Unknown method ' + message.method); return; }
     const name = message.params?.name;
     const input = message.params?.arguments ?? {};
-    if (typeof name !== 'string' || !AGENT_TOOL_NAMES.includes(name)) { fault(-32602, 'There is no tool called ' + String(name)); return; }
+    if (typeof name !== 'string' || !names.includes(name)) { fault(-32602, 'There is no tool called ' + String(name)); return; }
     if (typeof input !== 'object' || Array.isArray(input)) { fault(-32602, 'arguments must be an object'); return; }
     const answer = await call(name, input as Record<string, unknown>);
     reply({ content: [{ type: 'text', text: answer.text }], isError: answer.error });

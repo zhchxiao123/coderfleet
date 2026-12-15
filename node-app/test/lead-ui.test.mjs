@@ -105,37 +105,21 @@ const RUN_STEPS = [
   { id: 's4', title: '处理授权', status: 'completed' },
 ];
 
-test('the sidebar dot of a job is said without naming 做完为止', async () => {
+test('a branch has no dot and no card, only lines: where it works, how it closed, and the turns the service started itself', () => {
   const CF = { h, icon: name => h('svg.icon-' + name), relative: iso => iso };
   runInNewContext(readFileSync(new URL('../ui/js/job.js', import.meta.url), 'utf8'), { window: { CF }, document });
-  assert.equal(CF.job.dot('working').attributes.title, '独立分支 · 在做');
-  assert.equal(CF.job.dot('review').attributes.title, '独立分支 · 待验收');
-  assert.doesNotMatch(CF.job.dot('working').attributes.title, /做完为止/);
-});
-
-test('a sub-agent review says its verdict and the reply\'s first words, and opens the whole reply on a click', () => {
-  const CF = { h, icon: name => h('svg.icon-' + name), relative: iso => iso };
-  runInNewContext(readFileSync(new URL('../ui/js/job.js', import.meta.url), 'utf8'), { window: { CF }, document });
-  let opened = 0;
-  const changes = CF.job.reviewLine({ verdict: 'changes', summary: '第 1 条和方案对不上 结论：要改' }, () => { opened += 1; });
-  assert.ok(changes.classList.contains('changes'));
-  assert.equal(changes.textContent, '复审结论要改第 1 条和方案对不上 结论：要改完整回复');
-  changes.click();
-  assert.equal(opened, 1);
-  const pass = CF.job.reviewLine({ verdict: 'pass', summary: '' }, () => {});
-  assert.ok(pass.classList.contains('pass'));
-  assert.equal(pass.textContent, '复审结论通过完整回复');
-});
-
-test('a job\'s own turns show as lines: the review says what it does; turns of older versions (check rounds, review feedback) still show, plainly', () => {
-  const CF = { h, icon: name => h('svg.icon-' + name), relative: iso => iso };
-  runInNewContext(readFileSync(new URL('../ui/js/job.js', import.meta.url), 'utf8'), { window: { CF }, document });
+  for (const gone of ['dot', 'mount', 'summary', 'reviewLine', 'criteriaBlock']) assert.equal(CF.job[gone], undefined, gone);
+  const job = { branch: 'cf/x', baseBranch: 'main' };
+  assert.equal(CF.job.line(job).textContent, '已开工在独立分支 cf/x 上做，不动 main');
+  assert.equal(CF.job.line({ ...job, state: 'merged', mergedInto: 'main' }, true).textContent, '分支已合并改动在 main 里，分支和工作目录已删除；对话可以接着聊');
+  assert.equal(CF.job.line({ ...job, state: 'dropped' }, true).textContent, '分支已丢掉分支和工作目录已删除；对话可以接着聊');
+  assert.equal(CF.job.line({ ...job, state: 'open' }, true), null);
+  // Turns of older versions (review, check rounds, review feedback, a manual accept) still show, plainly.
   assert.equal(CF.job.systemLine({ role: 'review', account: 'codex-a' }).textContent, '复审另一个会话只读复看改动并跑测试');
-  assert.equal(CF.job.systemLine({ role: 'accept' }).textContent, '你收下了已经让它把改动合并回去；拿不准合并到哪个分支，它会先问你');
+  assert.equal(CF.job.systemLine({ role: 'accept' }).textContent, '你收下了已经让它把改动合并回去');
+  assert.equal(CF.job.systemLine({ role: 'accept', prompt: '合并已经确认：把分支 cf/x 的提交 0123456789ab 合并进 main 分支' }).textContent, '合并已确认让它把提交 0123456 合进 main，只合这一个目标');
   assert.equal(CF.job.systemLine({ role: 'review-feedback' }).textContent, '复审意见交回给它');
   assert.equal(CF.job.systemLine({ checkRound: 2 }).textContent, '接着做系统让它接着做');
-  // Nothing of the criteria lists is left to draw.
-  assert.equal(CF.job.criteriaBlock, undefined);
 });
 
 test('a thread line without steps gets nothing under it: one from before steps were kept, a later line of the same run, the user\'s own', () => {
@@ -1948,9 +1932,9 @@ test('a card\'s tick is the backend\'s (`tick`), and goes with the answer it nam
   await click(card, '按建议办');
   assert.deepEqual(posted('h1').slice(1), [{ answer: '我去看' }, { follow: true, rule: true }], '我去看 never takes it along');
   const big = { ...base, id: 'j1', type: 'ask', kind: 'job', conversation: '统一时区', key: 'kj', asked: '做完了（13 个文件，+516 −40），可以合并吗？', why: '改了 13 个文件，超过 10 个', lean: '收下并合并。复审通过',
-    tick: { lead: '收下并合并时，把这个项目的合并门槛调到：', text: '20 个文件、800 行', note: '以后不超过这两个数的，我直接合', answer: '收下并合并' }, options: ['收下并合并', '我去看'], free: true, resolved: null, advised: true };
+    tick: { lead: '收下并合并时，以后这个项目这样的直接合：', text: '20 个文件、800 行以内', note: '复审通过、不删文件、不超过这两个数的，我直接合', answer: '收下并合并' }, options: ['收下并合并', '我去看'], free: true, resolved: null, advised: true };
   card = mount(h('div', CF.lead.waitingCard(big)));
-  assert.equal(card.one('lead-dock-rule').textContent, '收下并合并时，把这个项目的合并门槛调到：20 个文件、800 行以后不超过这两个数的，我直接合');
+  assert.equal(card.one('lead-dock-rule').textContent, '收下并合并时，以后这个项目这样的直接合：20 个文件、800 行以内复审通过、不删文件、不超过这两个数的，我直接合');
   tick(card);
   card = mount(h('div', CF.lead.waitingCard(big)));
   await click(card, '打字回它');
@@ -2033,7 +2017,7 @@ const memoryPage = () => {
   const made = loadThread();
   const { CF, calls } = made;
   CF.state.projects = [{ id: 'app', name: 'app' }, { id: 'web', name: 'Web' }];
-  CF.state.lead = { items: [], limits: [], mergeLimits: { files: 20, lines: 800 }, remembering: [], knowledge: 's1' };
+  CF.state.lead = { items: [], limits: [], remembering: [], knowledge: 's1' };
   const kept = knowledgeOf();
   let saves = 0;
   CF.api = async (method, path, body) => {
@@ -2264,7 +2248,7 @@ const rulesPage = (items = []) => {
   const made = waitingPage(items);
   const { CF, state } = made;
   CF.state.projects = [{ id: 'app', name: 'app' }, { id: 'web', name: 'Web' }];
-  Object.assign(state, { limits: [], mergeLimits: { files: 10, lines: 400 }, waitingList: [], knowledge: 's1' });
+  Object.assign(state, { limits: [], waitingList: [], knowledge: 's1' });
   const sheets = [];
   CF.sheet = (head, build) => { const sheet = { head, body: build(), closed: false, close: () => { sheet.closed = true; } }; sheets.push(sheet); return sheet; };
   const answer = CF.api;
@@ -2342,7 +2326,7 @@ test('规矩 tab: the text typed there survives the page being drawn again (a ch
   box.selection = [5, 5];
   page.activeElement = box;
   const limit = sheet.body.one('limit');
-  assert.match(limit.textContent, /项目 app 的合并门槛：20 个文件、800 行（默认 10 个、400 行）改回默认/);
+  assert.match(limit.textContent, /项目 app：复审通过、不删文件、20 个文件和 800 行以内的，领航直接合改回：都先问我/);
   state.items = [{ id: 'u9', type: 'user', at: base.at, text: '新的一句' }];
   await CF.lead.refresh();
   assert.equal(boxOf(sheet), box, 'the same node: caret, scroll and 拼音 half typed are not disturbed');
@@ -2350,7 +2334,7 @@ test('规矩 tab: the text typed there survives the page being drawn again (a ch
   assert.equal(box.isConnected || box.parent !== null, true);
   assert.notEqual(sheet.body.one('limit'), limit);
   assert.equal(buttonOf(footOf(sheet), '保存').disabled, false);
-  // 改回默认: the project's limits go back (DELETE lead/limits/<project>), and the sheet closes.
+  // 改回: the project's merge rule is taken back (DELETE lead/limits/<project>), and the sheet closes.
   sheet.body.one('limit').one('lead-ack').click();
   await settle();
   assert.deepEqual(sent.at(-1), ['DELETE', 'lead/limits/app', null]);

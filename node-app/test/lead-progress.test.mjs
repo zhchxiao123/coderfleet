@@ -27,15 +27,16 @@ async function launched(t) {
 const once = calls => ({results}) => results ? '' : calls;
 /** The whole task's check (verifyTask): it ends on its one assess_task. */
 const overall = verdict => [['assess_task',{verdict,summary:'核对登录',evidence:'登录用例 2/2'}]];
-const result = (conversation, verdict, next='') => once([['assess_task',{conversation,verdict,summary:'核对登录',evidence:'登录用例 2/2',next}]]);
+/** The task checked once, as a whole: its overall check finds `verdict` (a gap goes back to `conversation`); its session reads and records nothing more. */
+const result = (conversation, verdict, next='') => ({prompt,results}) => results || !prompt.includes(CHECKING) ? '' : [['assess_task',{conversation,verdict,summary:'核对登录',evidence:'登录用例 2/2',next}]];
 /** A script for the task's session alone: the overall check that comes by itself finds nothing to report. */
 const session = script => args => args.prompt.includes(CHECKING) ? '' : script(args);
 /** The conversation a task's session is told of (the first named in what it is told). */
 const told = event => /（ID (c\d+)）/.exec(event)?.[1] ?? '';
-/** assess_task on whichever conversation the session is told of. */
-const assessing = (verdict, next='') => ({event,results}) => results ? '' : [['assess_task',{conversation:told(event),verdict,summary:'核对登录',evidence:'登录用例 2/2',next}]];
+/** The session replies to whichever conversation it is told of, asking for what is missing. */
+const replying = next => ({prompt,event,results}) => results || prompt.includes(CHECKING) ? '' : [['reply',{conversation:told(event),text:next,reason:'有缺口'}]];
 
-test('assignment, evidence and a gap drive a bounded continuation then human review',async t=>{
+test('assignment, evidence and a gap the overall check found drive a bounded continuation then human review',async t=>{
   const {r,lead,id,c,finish,task}=await launched(t);
   assert.match(r.w.turns[c.id][0].prompt,/阅读实现[\s\S]*跑回归[\s\S]*登录用例通过/);
   finish('还差回归');
@@ -44,16 +45,17 @@ test('assignment, evidence and a gap drive a bounded continuation then human rev
   assert.equal(r.w.counts.send,1);
   // Checking and going on from the gap it found are one run: one round of the task's budget.
   assert.deepEqual([task().rounds,task().budget],[1,12]);
-  assert.equal(task().workers[0].assessment,undefined);
+  assert.equal(task().assessment,undefined);
+  assert.equal('assessment' in task().workers[0],false,'no check of each conversation of its own');
   finish('登录用例 2/2');
   r.w.script=result(c.id,'ready');
   await r.settle(lead);
   assert.equal(task().rounds,2);
   assert.equal(task().ready,true);
   assert.equal(task().state,'active');
-  assert.equal(task().workers[0].assessment.evidence,'登录用例 2/2');
+  assert.equal(task().assessment.evidence,'登录用例 2/2');
   lead.boardAction({action:'done',id});
-  assert.equal(r.lead().view().board.tasks[0].workers[0].assessment.verdict,'ready');
+  assert.equal(r.lead().view().board.tasks[0].assessment.verdict,'ready');
   assert.equal(review({id:'t'},{verdict:'ready',summary:'好了'},[]).verdict,'blocked');
   assert.equal(review({id:'t'},{verdict:'ready',summary:'通过',evidence:'2/2 用例通过',next:'未发现遗漏'},[]).verdict,'ready');
 });
@@ -87,7 +89,7 @@ test('paused work, outward steps and a conversation taken back cannot trigger au
 test('a task\'s conversations share its budget, also after a restart: out of rounds, what stops next waits and one card asks whether to go on',async t=>{
   const {r,lead,id,finish,task}=await launched(t);
   lead.boardAction({action:'budget',id,budget:3});
-  r.w.script=assessing('gap','补充回归用例');
+  r.w.script=replying('补充回归用例');
   finish('还差回归');
   await r.settle(lead);
   for (const name of ['注册','找回密码']) {
@@ -107,7 +109,6 @@ test('a task\'s conversations share its budget, also after a restart: out of rou
   // Nothing is put to the model, nothing is sent; the user is asked once, however often it is looked at.
   assert.equal(r.llm.requests.length,asked);
   assert.equal(r.w.counts.send,3);
-  assert.equal(restarted.view().board.tasks[0].workers.at(-1).assessment,undefined);
   assert.deepEqual(restarted.view().items.filter(item=>item.type==='ask').map(item=>[item.kind,item.taskId]),[['budget',id]]);
 });
 
@@ -226,7 +227,7 @@ test('two independent projects share one goal but can only continue their own pa
   assert.deepEqual(task.workers.map(w=>w.project),['app','web']);
   // The user keeps the web one to themselves: 领航 may still read it, never speak in it.
   lead.setFollow(task.workers[1].id,false);
-  r.w.script=({results})=>results?'':task.workers.map(worker=>['assess_task',{conversation:worker.id,verdict:'gap',summary:'核对登录',evidence:'登录用例 0/2',next:'补充回归用例'}]);
+  r.w.script=({prompt,results})=>results||prompt.includes(CHECKING)?'':task.workers.map(worker=>['reply',{conversation:worker.id,text:'补充回归用例',reason:'登录用例 0/2'}]);
   for(const c of r.w.conversations){
     const turn=r.w.turns[c.id][0];
     turn.finishedAt=c.last.finishedAt=later();
@@ -240,7 +241,7 @@ test('two independent projects share one goal but can only continue their own pa
   assert.equal(lead.view().board.tasks[0].ready,false);
 });
 
-test('independent assignments get one scoped joint review after both checks, and only fresh evidence is notified', async t => {
+test('independent assignments get one scoped joint review once both handed back, and only fresh evidence is notified', async t => {
   const r = await rig(); t.after(r.close);
   const lead = r.lead();
   lead.setEnabled(true);
@@ -253,13 +254,10 @@ test('independent assignments get one scoped joint review after both checks, and
   const notices = () => lead.taskNotices(new Map(w.conversations.map(c=>[c.id,c.last])));
   assert.equal(read().workers.length,2);
   let joint = 0;
-  const each = assessing('ready');
-  w.script = ({prompt, event, results}) => {
-    if (prompt.includes(CHECKING)) {
-      joint++;
-      return [['assess_task',{verdict:'ready',summary:'组合检查通过',evidence:'登录授权相互兼容'}]];
-    }
-    return each({event, results});
+  w.script = ({prompt, results}) => {
+    if (results || !prompt.includes(CHECKING)) return '';
+    joint++;
+    return [['assess_task',{verdict:'ready',summary:'组合检查通过',evidence:'登录授权相互兼容'}]];
   };
   for (const c of w.conversations) {
     assert.equal(joint,0);
@@ -293,7 +291,7 @@ test('automatic assessment sees its own task and what was kept for its channel, 
   await r.settle(lead);
   r.w.conv('另一个频道的支付排查');
   finish('登录用例已通过');
-  r.w.script=assessing('ready');
+  r.w.script=result('','ready');
   await r.settle(lead);
   const prompt=r.llm.requests.findLast(entry=>!entry.results).prompt;
   assert.match(prompt,/登录验收使用测试环境/);
@@ -368,31 +366,6 @@ test('an interface is recorded as looked at only by a run that opened a screensh
   // What is to be looked at is the user's playbook, written once and theirs to change.
   assert.match(r.home('playbooks/界面改动.md'),/打开这一轮交回的截图自己看/);
   assert.equal(r.w.counts.send+r.w.counts.accept,0);
-});
-
-test('review policy and explicit merge authority are separate decisions',async t=>{
-  const {reviewSkip}=await import('../dist/jobs.js');
-  const owner={taskId:'a',reviewPolicy:'auto'};
-  const small={files:[{path:'src/label.ts',status:'modified'}],added:2,removed:1};
-  assert.match(reviewSkip(owner,small),/小范围/);
-  for (const change of [{added:101},{files:[{path:'src/auth.ts'}]},{files:[{path:'file',status:'deleted'}]}])
-    assert.equal(reviewSkip(owner,{...small,...change}),undefined);
-  assert.equal(reviewSkip({...owner,reviewPolicy:'required'},small),undefined);
-  assert.equal(reviewSkip(undefined,small),undefined);
-  const r=await rig(); t.after(r.close);
-  const lead=r.lead(); lead.setEnabled(true);
-  const c=r.w.conv('改文案',{job:'review'});
-  lead.boardAction({action:'convert',conversation:c.id,delegate:true});
-  r.w.turn(c,{answer:'完成'});
-  r.w.jobs[c.id]={job:{id:'j',conversationId:c.id,state:'review',title:c.name,review:{verdict:'pass'}}};
-  // (The overall check that comes by itself once the branch stopped passes: the merge is still the user's, 做完直接合 is off.)
-  const merge=once([['accept_job',{conversation:c.id,reason:'复审通过'}]]);
-  r.w.script=args=>args.prompt.includes(CHECKING) ? overall('ready') : merge(args);
-  await r.settle(lead);
-  assert.equal(r.w.counts.accept,0);
-  assert.match(r.llm.requests.findLast(entry=>!entry.prompt.includes(CHECKING)).results.join(),/合并由用户定/);
-  assert.ok(lead.view().items.some(i=>i.kind==='job' && i.why.includes('合并需要你确认')));
-  assert.match(lead.view().items.findLast(i=>i.type==='lead').text,/整体核对过了，分支合并等你定/);
 });
 
 test('pausing during an approval check invalidates the in-flight decision and leaves the question actionable',async t=>{

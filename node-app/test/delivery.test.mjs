@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFil
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { acceptPrompt, candidateKey, delivers, Jobs, preamble, reviewTests, sameBinding, TargetQuestion } from '../dist/jobs.js';
+import { candidateKey, deliveryPrompt, delivers, Jobs, preamble, sameBinding, TargetQuestion } from '../dist/jobs.js';
 import { archived, archivedName, archiveJob } from '../dist/lead-archive.js';
 import { environment } from './helpers.mjs';
 
@@ -76,6 +76,9 @@ test('领航\'s branch starts from its target\'s tip and is told both; its candi
     assert.match(told, /从 main 分支的提交 [0-9a-f]{12} 分出来；\/workspace 现在检出的是 research，和这件事无关/);
     assert.match(told, /交付目标是 main 分支/);
     assert.match(told, /截图、日志、临时脚本这类验证记录不要提交/);
+    // Its agent cannot close it: the task decides.
+    await assert.rejects(jobs.closeBranch(project, job, 'drop'), /领航任务派的：合不合、关不关由任务定/);
+    assert.equal(existsSync(work), true);
     // Seven files committed, a screenshot, a log and a script left out of git.
     for (let index = 1; index <= 7; index += 1) {
       mkdirSync(join(work, 'src'), { recursive: true });
@@ -109,11 +112,12 @@ test('领航\'s branch starts from its target\'s tip and is told both; its candi
     git(work, 'add', 'src'); git(work, 'commit', '-q', '-m', 'more');
     candidate = await jobs.candidate(project, jobs.get('c1'));
     assert.equal(sameBinding(binding, candidate), false);
-    // Manual branch work: cut from the checkout, no target, the same words as before.
+    // Manual branch work: cut from the checkout, no target; merged or dropped on the user's word, with close_branch.
     const manual = await jobs.start(project, 'c2', 'e5f6a7b8', 'manual');
     assert.deepEqual([delivers(manual), manual.target, manual.baseBranch], [false, undefined, 'research']);
-    assert.match(preamble(manual), /从 \/workspace 现在的提交分出来/);
-    assert.match(acceptPrompt(manual), /合并到哪个分支由你判断/);
+    assert.match(preamble(manual), /从 \/workspace 的 research 分支现在的提交分出来/);
+    assert.match(preamble(manual), /close_branch/);
+    assert.doesNotMatch(told, /close_branch/);
   } finally { await env.close(); }
 });
 
@@ -131,14 +135,14 @@ test('a delivery job counts as merged only once the decided commit is in its tar
     writeFileSync(join(work, 'shot.png'), 'png');
     const candidate = await jobs.candidate(project, job);
     const approved = { target: 'main', head: candidate.head, key: candidate.key };
-    job = jobs.patch('c1', ['working'], { state: 'review', candidate });
-    job = jobs.patch('c1', ['review'], { state: 'working', accepting: true, approved });
-    assert.match(acceptPrompt(job), new RegExp('^合并已经确认：把分支 cf/dedupe-a1b2 的提交 ' + candidate.head + ' 合并进 main 分支'));
-    assert.match(acceptPrompt(job), /不要合进别的分支/);
-    // Merged into the research branch it happened to have checked out: not delivered.
+    job = jobs.patch('c1', ['open'], { candidate, approved });
+    assert.match(deliveryPrompt(job, approved), new RegExp('^合并已经确认：把分支 cf/dedupe-a1b2 的提交 ' + candidate.head + ' 合并进 main 分支'));
+    assert.match(deliveryPrompt(job, approved), /不要合进别的分支/);
+    // Merged into the research branch it happened to have checked out: not delivered, still open, saying why.
     git(env.project, 'merge', '-q', '--no-ff', '--no-edit', candidate.head);
-    job = await jobs.finish(project, job);
-    assert.deepEqual([job.state, job.reason], ['waiting', 'merge']);
+    const settle = async id => { await jobs.settle(project, jobs.get(id)); return jobs.get(id); };
+    job = await settle('c1');
+    assert.equal(job.state, 'open');
     assert.match(job.mergeError, /还没有合并进 main（合进别的分支不算交付）/);
     assert.deepEqual(archives, []);
     assert.equal(existsSync(work), true);
@@ -146,9 +150,8 @@ test('a delivery job counts as merged only once the decided commit is in its tar
     git(env.project, 'checkout', '-q', 'main');
     git(env.project, 'merge', '-q', '--no-ff', '--no-edit', candidate.head);
     git(env.project, 'checkout', '-q', 'research');
-    job = jobs.patch('c1', ['waiting'], { state: 'working' });
-    job = await jobs.finish(project, job);
-    assert.deepEqual([job.state, job.mergedInto, job.merge.target, job.merge.head, job.merge.commit], ['accepted', 'main', 'main', candidate.head, git(env.project, 'rev-parse', 'main')]);
+    job = await settle('c1');
+    assert.deepEqual([job.state, job.mergedInto, job.merge.target, job.merge.head, job.merge.commit], ['merged', 'main', 'main', candidate.head, git(env.project, 'rev-parse', 'main')]);
     assert.deepEqual(job.merge.landing.files.map(file => file.path), ['a.ts']);
     assert.deepEqual(archives, [job.id]);
     assert.equal(existsSync(work), false);
@@ -159,11 +162,11 @@ test('a delivery job counts as merged only once the decided commit is in its tar
     writeFileSync(join(thirdWork, 'c.ts'), 'c\n'); git(thirdWork, 'add', 'c.ts'); git(thirdWork, 'commit', '-q', '-m', 'c');
     const decided = await jobs.candidate(project, third);
     const tipThen = git(env.project, 'rev-parse', 'main');
-    third = jobs.patch('c4', ['working'], { accepting: true, approved: { target: 'main', head: decided.head, key: decided.key }, approvedTip: tipThen, candidate: decided });
+    third = jobs.patch('c4', ['open'], { approved: { target: 'main', head: decided.head, key: decided.key }, approvedTip: tipThen, candidate: decided });
     writeFileSync(join(thirdWork, 'd.ts'), 'unreviewed\n'); git(thirdWork, 'add', 'd.ts'); git(thirdWork, 'commit', '-q', '-m', 'd');
     git(env.project, 'checkout', '-q', 'main'); git(env.project, 'merge', '-q', '--no-ff', '--no-edit', 'cf/third-c1b2'); git(env.project, 'checkout', '-q', 'research');
-    third = await jobs.finish(project, third);
-    assert.deepEqual([third.state, third.reason], ['waiting', 'merge']);
+    third = await settle('c4');
+    assert.equal(third.state, 'open');
     assert.match(third.mergeError, /在确认合并之后又有提交[\s\S]*确认的只是/);
     assert.deepEqual(archives, [job.id]);
     // The merge commit itself brings in more than was decided (a file added while merging): not delivered either.
@@ -173,8 +176,7 @@ test('a delivery job counts as merged only once the decided commit is in its tar
     git(env.project, 'merge', '-q', '--no-ff', '--no-commit', decided.head);
     writeFileSync(join(env.project, 'sneaked.ts'), 's\n'); git(env.project, 'add', 'sneaked.ts'); git(env.project, 'commit', '-q', '--no-edit');
     git(env.project, 'checkout', '-q', 'research');
-    third = jobs.patch('c4', ['waiting'], { state: 'working' });
-    third = await jobs.finish(project, third);
+    third = await settle('c4');
     assert.match(third.mergeError, /合并提交 \S+ 带进了确认之外的改动（sneaked\.ts）/);
     assert.equal(existsSync(thirdWork), true);
     // Another task's merge (and a commit of the user's) reached main after this decision, then exactly the decided commit
@@ -185,9 +187,8 @@ test('a delivery job counts as merged only once the decided commit is in its tar
     git(env.project, 'checkout', '-q', 'main'); git(env.project, 'merge', '-q', '--no-ff', '--no-edit', 'other-task');
     writeFileSync(join(env.project, 'mine.md'), 'u\n'); git(env.project, 'add', 'mine.md'); git(env.project, 'commit', '-q', '-m', 'the user');
     git(env.project, 'merge', '-q', '--no-ff', '--no-edit', decided.head); git(env.project, 'checkout', '-q', 'research');
-    third = jobs.patch('c4', ['waiting'], { state: 'working' });
-    third = await jobs.finish(project, third);
-    assert.deepEqual([third.state, third.mergedInto], ['accepted', 'main']);
+    third = await settle('c4');
+    assert.deepEqual([third.state, third.mergedInto], ['merged', 'main']);
 
     // An archive that fails keeps the worktree: the merged job waits and says why.
     jobs.beforeRemove = async () => { throw new Error('disk full'); };
@@ -196,11 +197,23 @@ test('a delivery job counts as merged only once the decided commit is in its tar
     writeFileSync(join(secondWork, 'b.ts'), 'b\n'); git(secondWork, 'add', 'b.ts'); git(secondWork, 'commit', '-q', '-m', 'b');
     const next = await jobs.candidate(project, second);
     git(env.project, 'checkout', '-q', 'main'); git(env.project, 'merge', '-q', '--no-ff', '--no-edit', next.head); git(env.project, 'checkout', '-q', 'research');
-    second = jobs.patch('c3', ['working'], { accepting: true, approved: { target: 'main', head: next.head, key: next.key }, candidate: next });
-    second = await jobs.finish(project, second);
+    second = jobs.patch('c3', ['open'], { approved: { target: 'main', head: next.head, key: next.key }, candidate: next });
+    second = await settle('c3');
     assert.match(second.mergeError, /已经合进 main，但交付的截图和验证记录没能归档，工作目录先留着：disk full/);
     assert.equal(existsSync(secondWork), true);
-    await assert.rejects(jobs.discard(project, jobs.get('c3')), /没能归档/);
+    await assert.rejects(jobs.drop(project, jobs.get('c3')), /没能归档/);
+
+    // Merged into its target without a decision (the user did it by hand): closed by the facts as well, evidence archived first.
+    jobs.beforeRemove = async job => { archives.push(job.id); };
+    let fourth = await jobs.start(project, 'c5', 'd1b2c3d4', 'fourth', owner, 'main');
+    const fourthWork = join(env.project, '.coderfleet-work', fourth.id);
+    writeFileSync(join(fourthWork, 'e.ts'), 'e\n'); git(fourthWork, 'add', 'e.ts'); git(fourthWork, 'commit', '-q', '-m', 'e');
+    assert.equal(await jobs.settle(project, jobs.get('c5')), undefined, 'not in main yet: nothing changes');
+    git(env.project, 'checkout', '-q', 'main'); git(env.project, 'merge', '-q', '--no-ff', '--no-edit', 'cf/fourth-d1b2'); git(env.project, 'checkout', '-q', 'research');
+    fourth = await settle('c5');
+    assert.deepEqual([fourth.state, fourth.mergedInto, fourth.merge.target], ['merged', 'main', 'main']);
+    assert.equal(archives.at(-1), fourth.id);
+    assert.equal(existsSync(fourthWork), false);
   } finally { await env.close(); }
 });
 
@@ -242,9 +255,4 @@ test('the archive takes only what was sent from inside the job\'s worktree, with
   assert.throws(() => archivedName(root, 'task-1/manifest.json'), /归档里没有这个文件/);
   assert.throws(() => archivedName(root, 'task-1/j1/../../etc/passwd'), /归档里没有这个文件/);
   assert.throws(() => archiveJob(root, { taskId: '../x', job: { id: 'j1', branch: 'b' }, head: '', tree: '', worktree, sent }), /编号不合法/);
-});
-
-test('a reviewer\'s tests line is read for the record', () => {
-  assert.equal(reviewTests('结论：通过\n- 好\n测试：npm test 12 passed'), 'npm test 12 passed');
-  assert.equal(reviewTests('结论：通过'), '');
 });

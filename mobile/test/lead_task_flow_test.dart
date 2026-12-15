@@ -130,8 +130,7 @@ void main() {
       'summary':proof, 'conversations':[worker['id']],
       'workers':[
         {'id':worker['id'],'name':'修登录页','project':'app','part':{'check':'检查授权跳转'},
-          'state':'review','result':'授权跳转和会话恢复正常。',
-          'assessment':{'verdict':'ready','summary':'登录检查通过','evidence':proof}},
+          'state':'review','result':'授权跳转和会话恢复正常。'},
       ],
     });
     b.leadItems.add({'type':'lead','id':'dispatch','taskId':'t1','text':'已派发登录检查。'});
@@ -491,7 +490,7 @@ void main() {
       expect(requests.last, {'action': 'start', 'id': 't1', 'project': 'app'});
       final shots = Platform.environment['CF_NAV_SHOTS'] ?? '';
       if (!narrow && shots.isNotEmpty) await screenshot(tester,'$shots/new-mobile-run.png');
-      // 过程, folded into one line: what it cost so far, then its conversations, budget and 做完直接合 when opened.
+      // 过程, folded into one line: what it cost so far, then its conversations and budget when opened.
       expect(find.textContaining(r'推进了 5 轮 · 花费 $0.42'), findsOneWidget);
       await tap(find.byKey(const ValueKey('taskProcess')));
       await tap(find.text('分工与操作'));

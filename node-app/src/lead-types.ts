@@ -196,8 +196,12 @@ export interface State {
    * a started one is said to be cut off.
    */
   pending: { id: string; started?: true }[];
-  /** Per project, how big a job 领航 may accept by itself, where the user raised it from `MERGE_LIMITS` (on a job card). */
-  limits: Record<string, MergeLimits>;
+  /**
+   * The merge rule, per project (state.json `grants`): where the user lets 领航 merge a branch by itself (ticked 以后直接合 on a
+   * merge card; nothing else grants it), the limits it may merge within (lead-work.ts `mergeRule`). A project not here: every
+   * merge there is the user's. (An older version's `limits`, sizes raised for merges under 做完直接合, grant nothing: kept, unread.)
+   */
+  grants: Record<string, MergeLimits>;
   /** Outside tools (lead-mcp.ts): MCP servers and each tool's tier; their credentials are apart, in tool-secrets.json. */
   tools: McpServer[];
   /** 思考量: how much its model thinks before it answers (lead-engine.ts THINKING); high until the user says otherwise. */
@@ -227,8 +231,6 @@ export interface LeadConversation {
   readonly last?: { readonly id: string; readonly finishedAt: string };
   /** Started by a schedule (定时), not by the user typing there. */
   readonly scheduled?: boolean;
-  /** Started by a schedule that lets 领航 take its branch in by itself (`Schedule.merge`); absent or false: the user decides each time. */
-  readonly scheduleMerge?: boolean;
 }
 export interface LeadProject {
   readonly id: string;
@@ -272,6 +274,12 @@ export interface LeadHost {
    * does not. Not given: this backend has no delivery jobs.
    */
   readonly delivery?: (conversationId: string) => Promise<Candidate>;
+  /**
+   * 复审: opens a new conversation in the delivery job's project on `account` and starts its read-only reviewer turn (role
+   * `review`, in the job's worktree, without CoderFleet's own tools), with `prompt` (lead-review.ts `reviewPrompt`). Answers with
+   * the conversation and the turn. Not given: this backend has no delivery jobs.
+   */
+  readonly review?: (conversationId: string, account: string, prompt: string, model?: string) => Promise<{ conversationId: string; turnId: string }>;
   /**
    * 只交成果、不入库: a delivery job with nothing to merge is closed on the user's decision (`binding`, checked as for a
    * merge): what it sent is archived, then its worktree and branch are removed.

@@ -1,7 +1,11 @@
 // CoderFleet's own tools in a conversation (agent-tools.ts): the agent of a Claude, Codex or Antigravity turn manages the
 // 定时 of its project through the `coderfleet` MCP server its worker serves on the container's loopback, without the user's
-// confirmation; the backend holds it to its project and its own account and leaves 领航自己合并 to the user.
+// confirmation; the backend holds it to its project and its own account. A branch the user opened is closed by its agent
+// on the user's word (close_branch).
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { isAgentTool } from '../dist/agent-tools.js';
 import { guardReason } from '../dist/guard.js';
@@ -22,6 +26,7 @@ const callCoderFleet = `async (server, prompt) => {
   const line = raw.split(${NEWLINE}).find(value => value.startsWith('data: '));
   const body = JSON.parse(line ? line.slice(6) : raw);
   if (name === 'list') return body.result.tools.map(tool => tool.name).join(',');
+  if (body.error) return 'true|' + body.error.message;
   return body.result.isError + '|' + body.result.content[0].text;
 }`;
 
@@ -110,12 +115,11 @@ test('a conversation manages the 定时 of its own project itself: no confirmati
     const made = await ask(web, cf('schedule', { action: 'create', title: '每日 PR 审查', text: '审查打开的 PR，列出问题', rule: RULE, job: false }));
     assert.match(made, /^allow\|false\|建好了定时「每日 PR 审查」：每天 09:00，下次 .*，项目 web，账号 claude-a$/);
     let [item] = await list();
-    assert.deepEqual([item.projectId, item.account, item.title, item.prompt, item.enabled, item.merge], ['web', 'claude-a', '每日 PR 审查', '审查打开的 PR，列出问题', true, false]);
+    assert.deepEqual([item.projectId, item.account, item.title, item.prompt, item.enabled, 'merge' in item], ['web', 'claude-a', '每日 PR 审查', '审查打开的 PR，列出问题', true, false]);
 
-    // Held to its project and its own account; 领航自己合并 stays the user's.
+    // Held to its project and its own account.
     assert.match(await ask(web, cf('schedule', { action: 'create', text: 'x', rule: RULE, account: 'claude-b' })), /^allow\|true\|对话里不能设 account/);
     assert.match(await ask(web, cf('schedule', { action: 'create', text: 'x', rule: RULE, project: 'other' })), /^allow\|true\|对话里不能设 project/);
-    assert.match(await ask(web, cf('schedule', { action: 'change', id: item.id, job: true, merge: true })), /^allow\|true\|对话里不能设 merge/);
     assert.match(await ask(web, cf('schedule', { action: 'create', rule: RULE })), /^allow\|true\|要有项目、要做的事和时间/);
 
     // here: on this conversation itself, once; it may not name another conversation.
@@ -157,5 +161,91 @@ test('a conversation manages the 定时 of its own project itself: no confirmati
       await env.post('schedules', { projectId: 'web', prompt: 'p' + index, rule: RULE, confirmed: true });
     }
     assert.match(await ask(web, cf('schedule', { action: 'create', text: 'one more', rule: RULE })), /^allow\|true\|这个项目已经有 20 个定时/);
+  } finally { await env.close(); }
+});
+
+test('close_branch: offered only on a branch the user opened; merged only once its commits are really in the branch it started from, else refused with why; drop throws it away', { timeout: 180_000 }, async () => {
+  const env = await environment({
+    accounts: 'NAME=codex-a TYPE=codex\n', projects: project => `NAME=cx ACCOUNT=codex-a PATH=${project}\n`,
+    containers: { 'codex-cx': 'running' }, bins: { codex: cfCodex },
+  });
+  const git = (directory, ...args) => execFileSync('git', ['-C', directory, '-c', 'user.email=t@example.com', '-c', 'user.name=T', ...args], { encoding: 'utf8' }).trim();
+  const ask = async (conversation, prompt) => {
+    const sent = await env.post('conversations/' + conversation + '/turns', { prompt });
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
+    const turn = await until(() => lastTurn(env, conversation), value => value?.prompt === prompt && !['queued', 'starting', 'running'].includes(value.status), 'turn: ' + prompt);
+    assert.equal(turn.status, 'done', turn.error);
+    return turn.answer;
+  };
+  const cf = (tool, args) => 'cf ' + tool + ' ' + JSON.stringify(args);
+  const jobOf = async conversation => (await env.get('conversations/' + conversation + '/job')).body.job;
+  /** A conversation working on a branch of its own, its first turn over. */
+  const branch = async () => {
+    const conversation = (await env.post('conversations', { projectId: 'cx' })).body.id;
+    assert.equal((await env.post('conversations/' + conversation + '/turns', { prompt: 'hello', job: true })).status, 200);
+    await until(() => lastTurn(env, conversation), value => value?.status === 'done', 'the first turn');
+    const job = await jobOf(conversation);
+    return { conversation, job, work: join(env.project, '.coderfleet-work', job.id) };
+  };
+  try {
+    git(env.project, 'init', '-q', '-b', 'main');
+    writeFileSync(join(env.project, 'readme.md'), 'one\n');
+    git(env.project, 'add', 'readme.md'); git(env.project, 'commit', '-q', '-m', 'first');
+
+    // A branch the user opened: the tool is there.
+    const { conversation, job, work } = await branch();
+    assert.equal(await ask(conversation, 'cf list'), 'list_schedules,schedule,close_branch');
+    // Nothing committed yet: refused, with why; the branch stays open.
+    assert.match(await ask(conversation, cf('close_branch', { how: 'merged' })), /^true\|分支 cf\/\S+ 上没有提交，没有东西合进去：先合进去再调 close_branch（how: merged）；不要这些改动就用 how: drop$/);
+    // Committed but left in the worktree, uncommitted work beside it: refused, naming it.
+    writeFileSync(join(work, 'port.txt'), '8080\n');
+    git(work, 'add', 'port.txt'); git(work, 'commit', '-q', '-m', 'port');
+    writeFileSync(join(work, 'notes.txt'), 'draft\n');
+    assert.match(await ask(conversation, cf('close_branch', { how: 'merged' })), /^true\|工作目录里还有没提交的东西：（没加进 git）notes\.txt。要的就提交并合并，不要的就删掉/);
+    rmSync(join(work, 'notes.txt'));
+    // Committed, not merged: refused.
+    assert.match(await ask(conversation, cf('close_branch', { how: 'merged' })), /^true\|分支 cf\/\S+ 的提交 [0-9a-f]{12} 还不在 main 里：先合进去再调 close_branch/);
+    // Merged into another branch than the one it started from: not merged either.
+    git(env.project, 'branch', 'side');
+    git(env.project, 'checkout', '-q', 'side'); git(env.project, 'merge', '-q', '--no-edit', job.branch); git(env.project, 'checkout', '-q', 'main');
+    assert.match(await ask(conversation, cf('close_branch', { how: 'merged' })), /^true\|.*还不在 main 里/);
+    assert.match(await ask(conversation, cf('close_branch', { how: 'later' })), /^true\|how 只能是 merged 或 drop/);
+    assert.equal((await jobOf(conversation)).state, 'open');
+    assert.equal(existsSync(work), true);
+    // Really in main: closed as merged, its worktree and branch gone; the conversation goes on in the project. (After the
+    // look at the facts the last turn's end brought has passed: else that look closes it first, as it may.)
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    git(env.project, 'merge', '-q', '--no-edit', job.branch);
+    assert.match(await ask(conversation, cf('close_branch', { how: 'merged' })), /^false\|分支已关：改动已经在 main 里，工作目录 \S+ 和分支 cf\/\S+ 已删除。接下来这个对话回到 \/workspace 里做。$/);
+    const merged = await jobOf(conversation);
+    assert.deepEqual([merged.state, merged.mergedInto], ['merged', 'main']);
+    assert.equal(existsSync(work), false);
+    assert.equal(git(env.project, 'branch', '--list', job.branch), '');
+    // Closed: not offered any more, and refused if called. (Its first turn after is told the worktree is gone.)
+    assert.match(await ask(conversation, 'hi'), /前面那件事已经收尾，改动合并进了 main 分支/);
+    assert.equal(await ask(conversation, 'cf list'), 'list_schedules,schedule');
+    assert.match(await ask(conversation, cf('close_branch', { how: 'drop' })), /^true\|There is no tool called close_branch$/);
+
+    // Dropped: worktree and branch removed, nothing merged, whatever was in it.
+    const other = await branch();
+    writeFileSync(join(other.work, 'x.txt'), 'x\n');
+    git(other.work, 'add', 'x.txt'); git(other.work, 'commit', '-q', '-m', 'x');
+    writeFileSync(join(other.work, 'y.txt'), 'y\n');
+    assert.match(await ask(other.conversation, cf('close_branch', { how: 'drop' })), /^false\|分支已丢掉，工作目录 \S+ 和分支 cf\/\S+ 已删除/);
+    assert.equal((await jobOf(other.conversation)).state, 'dropped');
+    assert.equal(existsSync(other.work), false);
+    assert.equal(git(env.project, 'branch', '--list', other.job.branch), '');
+    assert.equal(existsSync(join(env.project, 'x.txt')), false);
+
+    // A branch of 领航's (its task decides): the tool is not offered, and a call is refused.
+    const owned = await branch();
+    const file = join(env.root, 'state', 'jobs.json');
+    const all = JSON.parse(readFileSync(file, 'utf8'));
+    all[owned.conversation] = { ...all[owned.conversation], owner: { taskId: 't1' }, target: 'main', targetFrom: 'user', checkout: 'main' };
+    writeFileSync(file, JSON.stringify(all));
+    assert.equal(await ask(owned.conversation, 'cf list'), 'list_schedules,schedule');
+    assert.match(await ask(owned.conversation, cf('close_branch', { how: 'drop' })), /^true\|There is no tool called close_branch$/);
+    assert.equal((await jobOf(owned.conversation)).state, 'open');
+    assert.equal(existsSync(owned.work), true);
   } finally { await env.close(); }
 });

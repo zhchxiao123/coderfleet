@@ -377,8 +377,7 @@ void main() {
           {'id': 'a', 'channel': 'project:app', 'status':'held', 'phase':'held', 'title':'检查登录', 'goal':'检查登录', 'budget':12, 'canVerify':true,
            'summary':'已生成报告', 'deliverables':[{'name':'report.md','path':'report.md','source':'conversation','by':'检查授权','turn':'t9','project':'app'}], 'workers':[
             {'id':'c1', 'name':'检查授权', 'project':'app', 'state':'review', 'result':'已生成报告', 'files':['report.md'], 'canHandoff':true,
-             'part':{'steps':['复现问题','回归验证'],'check':'登录用例通过'},
-             'assessment':{'verdict':'ready','summary':'检查完成','evidence':'2/2 用例通过'}}
+             'part':{'steps':['复现问题','回归验证'],'check':'登录用例通过'}}
           ]},
           {'id': 'b', 'channel': '', 'status':'run', 'title':'其他频道任务'}
         ]
@@ -845,7 +844,7 @@ void main() {
           ..clear()
           ..add({...card('s1', named['port']!, kind: 'schedule'), 'conversationId': '', 'conversation': '定时', 'projectId': 'coderfleet', 'turnId': '', 'free': false,
             'asked': '要新建这个定时，你点「确认」才会生效：\n- 什么时候：每天 12:00，下次 12-07 12:00（Asia/Shanghai）\n- 要做的事：审查打开的 PR\n- 在哪做：项目 coderfleet，账号 claude-a（Claude Code）'
-                '\n- 合并：领航不自己合并，每次都等你定\n- 到点就开一个新对话，反复触发，直到关掉或删除',
+                '\n- 怎么做：每次在自己的独立分支上做，做完停在分支上，等你在那个对话里说合并或丢掉；领航不合并它\n- 到点就开一个新对话，反复触发，直到关掉或删除',
             'why': '定时会反复自己开对话干活，不是一次性的事，要你本人看过它做什么、能做什么再确认', 'options': ['确认', '取消']});
       });
       await openWaiting(tester);
@@ -2673,7 +2672,7 @@ void main() {
           ask('h1', 'finished', port, {'asked': '旧问题要不要修', 'lean': '修，你前三次都这么定', 'rule': rule, 'options': ['我去看'],
             'tick': {'lead': '回它时记成规矩，这类以后我直接这么办：', 'text': rule, 'note': '', 'answer': ''}}),
           ask('j1', 'job', docs, {'asked': '「统一时区」做完了（13 个文件，+516 −40），可以合并吗？', 'why': '改了 13 个文件，超过 10 个', 'lean': '收下并合并。复审通过', 'limits': {'files': 20, 'lines': 800}, 'options': ['收下并合并', '我去看'],
-            'tick': {'lead': '收下并合并时，把这个项目的合并门槛调到：', 'text': '20 个文件、800 行', 'note': '以后复审通过、不删文件、不超过这两个数的，我直接合；「规矩」里可以改回去', 'answer': '收下并合并'}}),
+            'tick': {'lead': '收下并合并时，以后这个项目这样的直接合：', 'text': '20 个文件、800 行以内', 'note': '复审通过、不删文件、不超过这两个数的，我直接合；「规矩」里可以改回去', 'answer': '收下并合并'}}),
         ]);
     });
     await openWaiting(tester);
@@ -2691,7 +2690,7 @@ void main() {
     // The job's card unfolds: its tick names the two numbers, and goes with 收下并合并.
     expect(find.byKey(const ValueKey('card:j1')), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '这 2 件都按建议办'), findsNothing);
-    expect(find.textContaining('收下并合并时，把这个项目的合并门槛调到：20 个文件、800 行', findRichText: true), findsOneWidget);
+    expect(find.textContaining('收下并合并时，以后这个项目这样的直接合：20 个文件、800 行以内', findRichText: true), findsOneWidget);
     expect(find.textContaining('不超过这两个数的，我直接合', findRichText: true), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('ruleTick')));
     await tester.pump();
@@ -2699,15 +2698,15 @@ void main() {
     await settle(tester);
     expect(posts(backend, 'lead/asks/j1').single['body'], {'answer': '收下并合并', 'rule': true});
     expect(find.byType(BottomSheet), findsNothing);
-    expect(find.text('项目 coderfleet 的合并门槛调到了 20 个文件、800 行'), findsOneWidget);
-    // 规矩 (under ⋯) lists the project's raised limits beside the default; 改回默认 puts them back, and the row is gone.
+    expect(find.text('项目 coderfleet 以后复审通过、不删文件、不超过 20 个文件和 800 行的，我直接合。「规矩」里可以改回去。'), findsOneWidget);
+    // 规矩 (under ⋯) lists the project's merge rule; 改回 makes it ask again, and the row is gone.
     await tester.tap(find.byKey(const ValueKey('leadMore')));
     await settle(tester);
-    expect(find.text('· 项目 coderfleet 的合并门槛：20 个文件、800 行（默认 10 个、400 行）'), findsOneWidget);
+    expect(find.text('· 项目 coderfleet：复审通过、不删文件、20 个文件和 800 行以内的，领航直接合'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('limit:coderfleet')));
     await settle(tester);
     expect(backend.requests.where((item) => item['method'] == 'DELETE' && item['path'] == 'lead/limits/coderfleet'), hasLength(1));
-    expect(find.textContaining('的合并门槛：'), findsNothing);
+    expect(find.textContaining('领航直接合'), findsNothing);
     await teardown(tester);
   });
 

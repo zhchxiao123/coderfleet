@@ -820,6 +820,7 @@ onTurn(() => {
     const state = join(cwd, 'state.txt');
     const content = existsSync(state) ? readFileSync(state, 'utf8') : 'good';
     if (content.includes('crash')) { send({ type: 'turn.failed', error: { message: 'review crashed' } }); process.exit(1); }
+    if (content.includes('slow')) { process.on('SIGINT', () => process.exit(130)); setInterval(() => undefined, 1000); return; }
     text = '看了 git diff，跑了测试。\\n' + (content.includes('unclear') ? '说不好。' : content.includes('good') ? '结论：通过\\n- 改动和要做的事对得上\\n测试：npm test 12 passed' : '结论：要改\\n- state.txt 第 1 行应该是 good\\n测试：npm test 1 failed');
   } else if (prompt.startsWith('合并已经确认')) {
     const [, head, target] = prompt.match(/提交 ([0-9a-f]{40}) 合并进 (\\S+) 分支/) || [];

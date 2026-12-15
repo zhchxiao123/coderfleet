@@ -283,9 +283,16 @@
     h('span.lb-tile-name',h('b.pn-mono',f.name),h('small',f.by+(f.source==='lead'?' 写的':' 发的')+(f.at?' · '+CF.shortTime(f.at):'')
       +(f.archive?' · 已归档'+(f.version?' · '+f.version.slice(0,7):''):''))),
     CF.icon('chevron',14));
-  // 统一交付: a branch 领航 dispatched — where it started and goes, where it stands, its review, what lands apart from what
-  // stays out of git, and the real merge. The one place its merge is decided is its card (处理决定), never here.
-  const STAGE_TONE = {merged:'done', delivered:'done', decide:'wait', 'not-merged':'fail', 'review-failed':'fail', incomplete:'fail'};
+  // 复审: a review of the branch, a step of the task done by a conversation of its own (opened from here), its verdict on
+  // the version it looked at.
+  const REVIEW_TONE = {pass:'done', changes:'fail', failed:'fail', void:'fail', unclear:'wait'};
+  const reviewRow = (r,w) => h('div.pn-review.'+(REVIEW_TONE[r.state]||'run'),{dataset:{at:'review-'+(r.conversation||r.at)}},
+    h('span','复审 '),h('b',r.label),h('small',' · 版本 '+r.version.slice(0,7)+(r.account?' · '+r.account:'')+(r.tests?' · 测试：'+r.tests:'')),
+    r.conversation ? h('button.link',{type:'button',title:'打开复审对话',on:{click:e=>CF.busy(e.currentTarget,()=>openWorker({id:r.conversation,project:w.project}))}},'打开复审对话') : null);
+  // 统一交付: a branch 领航 dispatched — where it started and goes, where it stands (one of six stages, or 已收尾, with the
+  // rest of it in `note`), its reviews, what lands apart from what stays out of git, and the real merge. The one place its
+  // merge is decided is its card (处理决定), never here.
+  const STAGE_TONE = {merged:'done', closed:'done', decide:'wait', 'review-failed':'fail'};
   function delivery(w) {
     const d = w.delivery;
     if (!d) return null;
@@ -295,8 +302,7 @@
         h('small',d.fromLabel+(d.checkout && d.checkout!==d.target?'；项目检出的是 '+d.checkout+'，不动它':''))),
       // Merged: the real result says it (target, commit, where the target is now), not the stage again.
       d.merged ? null : h('div.pn-stage.'+(STAGE_TONE[d.stage]||'run'),h('b',d.stageLabel),d.note?h('small',d.note):null),
-      d.review ? h('div.pn-review',h('span','复审 '),h('b',d.review.label),d.review.version?h('small',' · 版本 '+d.review.version.slice(0,7)):null,
-        d.review.tests?h('small',' · 测试：'+d.review.tests):null) : null,
+      (d.reviews||[]).length ? h('div.pn-reviews',d.reviews.map(r=>reviewRow(r,w))) : null,
       d.merged ? h('div.pn-merged',CF.icon('check',12),'已合入 ',h('b',d.merged.target),'：提交 ',h('code',d.merged.head.slice(0,7)),'，',d.merged.target,' 现在在 ',h('code',d.merged.commit.slice(0,7))) : null,
       d.landing ? h('details.pn-landing',{dataset:{at:'landing-'+w.id}},
         h('summary',h('b',(d.stage==='merged'?'已入库 ':'入库 ')+d.landing.count+' 个文件'),h('span.add',' +'+d.landing.added),h('span.del',' −'+d.landing.removed),
@@ -320,12 +326,11 @@
         h('span.lb-kind.chats',CF.icon('chats',17)),
         h('span.lb-tile-name',h('b',w.name),h('small',[part?'领航派发':'',w.project,w.account].filter(Boolean).join(' · '))),
         h('small',workerText(w)),CF.icon('chevron',14)),
-      part?.steps?.length || part?.check || part?.environment || w.reviewSkipped || w.previous || tools.some(Boolean)
+      part?.steps?.length || part?.check || part?.environment || w.previous || tools.some(Boolean)
         ? h('details.lb-assignment',{dataset:{at:'part-'+w.id}},h('summary','分工与操作'),
           part?.environment ? h('small','独立分支 · '+part.environment.branch+(part.environment.target?' · 交付到 '+part.environment.target:'')) : null,
           part?.steps?.length ? h('ol.lb-steps',part.steps.map(step=>h('li',step))) : null,
           part?.check ? h('div.lb-check','验收要求 · '+part.check) : null,
-          t.state!=='done' && w.reviewSkipped ? h('small',w.reviewSkipped) : null,
           w.previous && w.result ? h('div.lb-text',w.result) : null,row(tools)) : null);
   }
   function taskTitle(t) {
@@ -369,7 +374,7 @@
 
   /**
    * One task. By default only what it comes to: 摘要 (with what is 未确认), 下一步 (whose move it is) and 成果. 过程 is folded
-   * into one line: its steps, 决定与更新, its conversations, its budget and 做完直接合. What the user does by hand is in 「⋯」.
+   * into one line: its steps, 决定与更新, its conversations and its budget. What the user does by hand is in 「⋯」.
    * At the bottom the user talks to the task's own conversation.
    */
   function detail(t) {
@@ -442,10 +447,7 @@
       notes.length ? h('div.pn-updates',notes.slice(0,6),notes.length>6 ? h('details.pn-older',{dataset:{at:'older'}},h('summary','更早的 '+(notes.length-6)+' 条'),notes.slice(6)) : null)
         : h('p.lb-muted','还没有记录。'),
       t.workers.length ? [h('h4','执行对话'),h('div.lb-items',[...t.workers].sort((a,b)=>Number(a.previous)-Number(b.previous)).map(w=>worker(t,w,act)))] : null,
-      active || later ? [h('h4','设置'),h('div.pn-meta',budgetEdit(t,act),h('div.spacer'),
-        h('label.pn-switch',{title:'独立复审和领航的整体核对都通过才合；有一样不过就来问你。关着时，合并前都先问你'},'做完直接合',
-          h('button.switch'+(t.autoMerge?'.on':''),{type:'button',role:'switch','aria-checked':String(t.autoMerge),'aria-label':'做完直接合',
-            on:{click:e=>CF.busy(e.currentTarget,()=>act('autoMerge',{on:!t.autoMerge}))}},h('span.knob'))))] : null);
+      active || later ? [h('h4','设置'),h('div.pn-meta',budgetEdit(t,act))] : null);
     const reply = input(id,'对这件任务说点什么：补要求、问进展、说哪里不对…');
     const deliveries = t.workers.filter(w=>w.delivery && !w.previous);
     const unconfirmed = t.assessment?.unconfirmed;

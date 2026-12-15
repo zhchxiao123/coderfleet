@@ -37,7 +37,7 @@ function bridge(view) {
   window.memoryTick = 0;
   window.memoryText = '## 所有项目\n- 画图用 mermaid\n';
   window.saves = [];
-  const lead = () => ({ etag: 'e' + window.leadTick + '.' + window.memoryTick, tick: window.leadTick, enabled: true, configured: true, waiting: 0, items: [], limits: [], mergeLimits: { files: 20, lines: 800 },
+  const lead = () => ({ etag: 'e' + window.leadTick + '.' + window.memoryTick, tick: window.leadTick, enabled: true, configured: true, waiting: 0, items: [], limits: [],
     remembering: [], tools: [], grantCells: [], knowledge: 'k' + window.memoryTick });
   const knowledge = () => ({ rules: { text: '- 跑测试可以直接批\n', version: 'r1', limit: 8000 }, builtIn: ['删库、发布一定问我'],
     memory: { text: window.memoryText, version: 'm' + window.memoryTick, limit: 16000 }, playbooks: [], playbookLimit: 8000 });

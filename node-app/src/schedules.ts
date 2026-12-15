@@ -78,10 +78,11 @@ export interface Schedule {
   /** 先检查: a shell command run before each run, in a container of its own (schedule-check.ts); '' when none. */
   readonly check: string;
   readonly rule: Rule;
-  /** 在独立分支上做: every run works in its own branch, is reviewed, and waits to be taken in. */
+  /**
+   * 在独立分支上做: every run works in its own branch and stops there, the user's own: merged or dropped on their word in its
+   * conversation. (Files of older versions may say `merge`, 领航 taking it in by itself: read as nothing now.)
+   */
   readonly job: boolean;
-  /** With `job`: 领航 may take a run's branch in by itself when it passes its gates; else every run's branch waits for the user. */
-  readonly merge: boolean;
   readonly enabled: boolean;
   readonly createdAt: string;
   /** The next time the clock starts it. */
@@ -270,7 +271,7 @@ function latestDue(rule: Rule, due: Date, now: Date, zone: string): Date {
  */
 interface File { schedules: Schedule[]; origins: Record<string, string>; sources: Record<string, string>; zone: string; stored: Set<string>; repair: boolean }
 
-export interface ScheduleInput { readonly title?: string; readonly conversationId?: string; readonly projectId: string; readonly account: string; readonly prompt: string; readonly check: string; readonly rule: Rule; readonly job: boolean; readonly merge: boolean }
+export interface ScheduleInput { readonly title?: string; readonly conversationId?: string; readonly projectId: string; readonly account: string; readonly prompt: string; readonly check: string; readonly rule: Rule; readonly job: boolean }
 export type SchedulePatch = Partial<ScheduleInput> & { enabled?: boolean };
 
 /**
@@ -286,13 +287,13 @@ export function toolFields(input: Record<string, unknown>): Record<string, unkno
   if (input.check !== undefined) fields.check = text(input.check);
   if (input.rule !== undefined) fields.rule = input.rule;
   if (input.conversation !== undefined) fields.conversation = text(input.conversation);
-  for (const key of ['job', 'merge', 'enabled']) if (typeof input[key] === 'boolean') fields[key] = input[key];
+  for (const key of ['job', 'enabled']) if (typeof input[key] === 'boolean') fields[key] = input[key];
   return fields;
 }
 
 /** What a schedule does and may do: changing any of it is confirmed again by the user (the title, the rule and on/off are not). */
-const SCOPE = ['projectId', 'account', 'prompt', 'check', 'job', 'merge'] as const;
-const SCOPE_WORDS: Readonly<Record<typeof SCOPE[number], string>> = { projectId: '项目', account: '账号', prompt: '要做的事', check: '先检查', job: '在独立分支上做', merge: '领航自己合并' };
+const SCOPE = ['projectId', 'account', 'prompt', 'check', 'job'] as const;
+const SCOPE_WORDS: Readonly<Record<typeof SCOPE[number], string>> = { projectId: '项目', account: '账号', prompt: '要做的事', check: '先检查', job: '在独立分支上做' };
 
 /** The parts of what it does and may do that `patch` changes ([] when none): each needs the user's confirmation. */
 export function scopeChanges(item: Schedule, patch: SchedulePatch): string[] {
@@ -300,11 +301,10 @@ export function scopeChanges(item: Schedule, patch: SchedulePatch): string[] {
   return SCOPE.filter(key => next[key] !== item[key]).map(key => SCOPE_WORDS[key]);
 }
 
-/** `item` as `patch` would leave it (merge only with job; one on an existing conversation never works on a branch). */
+/** `item` as `patch` would leave it (one on an existing conversation never works on a branch). */
 export function withPatch(item: Schedule, patch: SchedulePatch): Schedule {
   const next = { ...item, ...Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)) } as Schedule;
-  if (next.conversationId) return { ...next, job: false, merge: false };
-  return next.job ? next : { ...next, merge: false };
+  return next.conversationId ? { ...next, job: false } : next;
 }
 
 /** How the account a schedule runs on is told, also where the account is not known: one reading for every place. */
@@ -326,7 +326,7 @@ export interface ScopeFacts {
  * What the user confirms, line by line: the same words on 领航's card, the App's and the phone's sheet and the command line.
  * When it runs, what it does, where and as whom, how its work is taken in, what its tools may do, and that it keeps going.
  */
-export function summary(item: Pick<Schedule, 'projectId' | 'account' | 'prompt' | 'rule' | 'job' | 'merge'> & { check?: string; conversationId?: string }, facts: ScopeFacts): string[] {
+export function summary(item: Pick<Schedule, 'projectId' | 'account' | 'prompt' | 'rule' | 'job'> & { check?: string; conversationId?: string }, facts: ScopeFacts): string[] {
   const account = item.account
     ? item.account + (facts.accountType ? '（' + facts.accountType + '）' : '（已经不在这个项目里，到点会跑不起来）')
     : '没指定（旧定时），用项目当时用的账号' + (facts.fallbackAccount ? '，现在是 ' + facts.fallbackAccount : '');
@@ -350,10 +350,7 @@ export function summary(item: Pick<Schedule, 'projectId' | 'account' | 'prompt' 
     when, ...check,
     '要做的事：' + item.prompt,
     '在哪做：项目 ' + item.projectId + '，账号 ' + account,
-    item.job ? '怎么做：每次在自己的独立分支上做，做完由另一个 AI 独立复审' : '怎么做：直接在项目目录里做，不开分支、不经复审',
-    item.job
-      ? item.merge ? '合并：复审通过、改动不超过门槛、没删文件时，领航可以自己收下并合并；其余等你定' : '合并：领航不自己合并，每次都等你定'
-      : '合并：没有合并这一步，改动直接留在项目目录里',
+    item.job ? '怎么做：每次在自己的独立分支上做，做完停在分支上，等你在那个对话里说合并或丢掉；领航不合并它' : '怎么做：直接在项目目录里做，不开分支，改动直接留在项目目录里',
     tools,
     once ? '到点开一个新对话，只触发这一次' : '到点就开一个新对话，反复触发，直到关掉或删除',
   ];
@@ -373,11 +370,8 @@ export function runOutcome(run: Run & { gone?: boolean; status?: string; job?: s
   if (run.result === 'failed') return of('没开始：' + (run.note || '出错了'), { tone: 'bad', dot: 'failed' });
   if (run.gone) return of('对话已删除');
   if (run.queued) return of('已排进对话的队列', { link: true });
-  if (run.job) {
-    const words: Record<string, string> = { working: '在做', waiting: '等你', review: '待验收', accepted: '已收下', discarded: '已丢弃' };
-    const dots: Record<string, string> = { working: 'busy', waiting: 'waiting', review: 'running' };
-    return of(words[run.job] ?? run.job, { link: true, dot: dots[run.job] ?? '', tone: run.job === 'waiting' ? 'warn' : '' });
-  }
+  // Its branch closed: how. Open, it reads as the conversation does.
+  if (run.job === 'merged' || run.job === 'dropped') return of(run.job === 'merged' ? '分支已合并' : '分支已丢掉', { link: true });
   if (run.status === 'done') return of('做完了', { link: true, dot: 'running' });
   if (run.status === 'failed') return of('失败了', { link: true, tone: 'bad', dot: 'failed' });
   if (run.status === 'cancelled') return of('被停下了', { link: true });
@@ -412,7 +406,7 @@ export class Schedules {
     const number = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) ? value : null;
     return {
       id: text(item.id), title: text(item.title), conversationId: extended ? text(item.conversationId) : '', extended, projectId: text(item.projectId), account: text(item.account), prompt: text(item.prompt), check, rule,
-      job: item.job === true, merge: item.job === true && item.merge === true, enabled: inPlain && check ? item.on === true : item.enabled === true,
+      job: item.job === true, enabled: inPlain && check ? item.on === true : item.enabled === true,
       createdAt: text(item.createdAt), nextAt: text(item.nextAt),
       runs: entries(item.runs).map((run): Run => {
         const checked = run.check && typeof run.check === 'object' ? record(run.check) : undefined;
@@ -523,6 +517,19 @@ export class Schedules {
     return file.schedules[index];
   }
 
+  /**
+   * The names of 定时 an older version let 领航 merge by itself (`merge` on one working on a branch), as the files hold them
+   * still: read once at start, to be told of (lead.ts `noteOldScheduleMerges`), then `forgetMerges`. Any save drops the field.
+   */
+  public oldMerges(): string[] {
+    // (One being moved between the two files is in both: told of once.)
+    const found = new Map([this.path, this.checkedPath].flatMap(path => entries(Schedules.load(path)?.schedules))
+      .filter(item => item.job === true && item.merge === true).map(item => [text(item.id), text(item.title).trim() || text(item.prompt).trim().slice(0, 40) || text(item.id)] as const));
+    return [...found.values()];
+  }
+  /** The files written without the older `merge` field (`oldMerges`), so it is not told of again. */
+  public forgetMerges(): void { if (this.oldMerges().length) this.update(() => undefined); }
+
   public list(): Schedule[] { return this.current().schedules; }
   public get(id: string): Schedule | undefined { return this.current().schedules.find(item => item.id === id); }
   /** Conversation → the rule (as shown) of the schedule that started it. */
@@ -534,7 +541,7 @@ export class Schedules {
     return this.update(file => {
       const conversationId = input.conversationId ?? '';
       const item: Schedule = { ...input, title: (input.title ?? '').trim(), check: input.check.trim(), conversationId, extended: Boolean(conversationId) || input.rule.kind === 'once',
-        job: input.job && !conversationId, merge: input.job && input.merge && !conversationId, id: randomUUID().replaceAll('-', '').slice(0, 8), enabled: true, createdAt: now.toISOString(),
+        job: input.job && !conversationId, id: randomUUID().replaceAll('-', '').slice(0, 8), enabled: true, createdAt: now.toISOString(),
         nextAt: nextAfter(input.rule, now, this.zone()).toISOString(), runs: [] };
       file.schedules.push(item);
       return item;

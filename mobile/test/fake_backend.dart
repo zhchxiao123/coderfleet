@@ -34,9 +34,8 @@ class FakeBackend {
   final commands = <Map<String, dynamic>>[];
   /// 在独立分支上做: why the projects cannot ('' = they can), as `GET projects/<id>/job-support` says it.
   String jobUnsupported = '';
-  /// 在独立分支上做: each conversation's job (as `GET conversations/<id>/job` gives it) and what it changed.
+  /// 在独立分支上做: each conversation's branch (as `GET conversations/<id>/job` gives it).
   final jobs = <String, Map<String, dynamic>>{};
-  final jobChanges = <String, Map<String, dynamic>>{};
   final projects = <Map<String, dynamic>>[
     {'id': 'coderfleet', 'name': 'coderfleet', 'type': 'claude', 'typeLabel': 'Claude Code', 'state': 'running', 'chat': true, 'active': true},
     {'id': 'reminis-app', 'name': 'reminis-app', 'type': 'codex', 'typeLabel': 'Codex CLI', 'state': 'running', 'chat': true, 'active': true},
@@ -61,8 +60,6 @@ class FakeBackend {
   final leadFiles = <String, List<int>>{};
   /// Files of tasks' archives (统一交付: what a branch sent, kept after its worktree is gone), by their `archive` path: GET lead/archive.
   final archivedFiles = <String, List<int>>{};
-  /// Conversations whose job is merged by its task's one decision (`taskDecides` on GET conversations/{id}/job).
-  final taskDecides = <String>{};
 
   /// Set while the search index is still reading history: GET search says so (done, total).
   (int, int)? searchIndexing;
@@ -236,7 +233,7 @@ class FakeBackend {
   /// A 定时's run by the clock did not start: the feed lists it from its next answer.
   void failSchedule(Map<String, dynamic> failure) { scheduleFailures.add(failure); _touch(); }
 
-  static const _scope = [('projectId', '项目'), ('account', '账号'), ('prompt', '要做的事'), ('check', '先检查'), ('job', '在独立分支上做'), ('merge', '领航自己合并')];
+  static const _scope = [('projectId', '项目'), ('account', '账号'), ('prompt', '要做的事'), ('check', '先检查'), ('job', '在独立分支上做')];
   Map<String, dynamic> _scheduleLabel(Object? rule) {
     final value = rule is Map ? rule : const {};
     if (value['kind'] == 'once') {
@@ -277,7 +274,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         if ((item['check'] as String?)?.isNotEmpty == true) '先检查：${item['check']}（在只读的临时容器里运行）',
         '要做的事：${(item['prompt'] as String?)?.isNotEmpty == true ? item['prompt'] : '（还没写）'}',
         '在哪做：项目 ${item['projectId']}，账号 ${(item['account'] as String?)?.isNotEmpty == true ? item['account'] : '${projects.firstWhere((entry) => entry['id'] == item['projectId'])['type']}-a'}',
-        item['job'] == true ? (item['merge'] == true ? '合并：领航可以自己收下并合并' : '合并：领航不自己合并，每次都等你定') : '合并：没有合并这一步',
+        item['job'] == true ? '怎么做：每次在自己的独立分支上做，做完停在分支上，等你在那个对话里说合并或丢掉；领航不合并它' : '怎么做：直接在项目目录里做，不开分支，改动直接留在项目目录里',
         '到点就开一个新对话，反复触发，直到关掉或删除',
       ];
 
@@ -312,15 +309,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         // Opus takes 思考强度 levels; Sonnet (here) takes none.
         return _json(id == 'coderfleet' ? [{'id': 'opus', 'label': 'Opus', 'efforts': [{'id': 'low', 'label': '低'}, {'id': 'high', 'label': '高'}]}, {'id': 'sonnet', 'label': 'Sonnet'}] : []);
       case ('GET', ['conversations', final id, 'job']):
-        return _json({'job': jobs[id], 'earlier': [], if (taskDecides.contains(id)) 'taskDecides': true});
-      case ('GET', ['conversations', final id, 'job', 'changes']):
-        return _json(jobChanges[id] ?? {'files': [], 'added': 0, 'removed': 0});
-      case ('POST', ['conversations', final id, 'job', final action]) when jobs[id] != null:
-        // Simplified: the merge is done at once (the backend asks the agent to merge and closes the job when it has).
-        jobs[id] = {...jobs[id]!, 'state': action == 'accept' ? 'accepted' : 'discarded', if (action == 'accept') 'mergedInto': 'main'};
-        conversations.firstWhere((item) => item['id'] == id)['job'] = jobs[id]!['state'];
-        _touch();
-        return _json({'job': jobs[id]});
+        return _json({'job': jobs[id], 'earlier': []});
       case ('GET', ['projects', _, 'job-support']):
         return _json({'supported': jobUnsupported.isEmpty, 'reason': jobUnsupported});
       case ('GET', ['projects', _, 'commands']):
@@ -359,7 +348,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         final project = projects.firstWhere((entry) => entry['id'] == (on?['projectId'] ?? body['projectId']));
         final rule = body['rule'] is Map && (body['rule'] as Map)['kind'] == 'once' ? {'kind': 'once', 'at': _onceAt(body['rule'] as Map).toIso8601String()} : body['rule'];
         final item = <String, dynamic>{'id': 's${_id()}', 'title': (body['title'] as String? ?? '').trim(), 'projectId': project['id'], 'account': on != null ? '' : (body['account'] as String?)?.isNotEmpty == true ? body['account'] : '${project['type']}-a',
-          'prompt': body['prompt'], 'check': body['check'] ?? '', 'rule': rule, 'job': on == null && body['job'] == true, 'merge': on == null && body['job'] == true && body['merge'] == true, 'enabled': true, 'busy': false,
+          'prompt': body['prompt'], 'check': body['check'] ?? '', 'rule': rule, 'job': on == null && body['job'] == true, 'enabled': true, 'busy': false,
           'conversationId': on?['id'] ?? '', 'nextAt': currentTime().add(const Duration(hours: 3)).toUtc().toIso8601String(), 'last': null, 'runs': <Map<String, dynamic>>[]};
         item.addAll({..._scheduleLabel(item['rule']), 'summary': _scheduleSummary(item)});
         schedules.add(item);
@@ -430,8 +419,8 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
           final summary = conversations.firstWhere((item) => item['id'] == id);
           if (summary['name'] == '新对话') summary['name'] = prompt;
           if (body['job'] == true) {
-            summary['job'] = 'working';
-            jobs[id] = {'id': _id(), 'state': 'working', 'branch': 'cf/${_id()}'};
+            summary['job'] = 'open';
+            jobs[id] = {'id': _id(), 'state': 'open', 'branch': 'cf/${_id()}'};
           }
           return _json({'delivered': 'turn', 'turn': turn});
         }
@@ -465,8 +454,7 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
       case ('GET', ['turns', final turnId, 'tools', final toolId]):
         final turn = turns.values.expand((list) => list).firstWhere((item) => item['id'] == turnId);
         final tool = (turn['tools'] as List).cast<Map<String, dynamic>>().firstWhere((item) => item['id'] == Uri.decodeComponent(toolId));
-        return _json({'id': tool['id'], 'title': tool['title'], 'status': tool['status'], 'input': tool['input'] ?? {}, 'output': tool['output'] ?? '', 'images': tool['images'] ?? [],
-          if (tool['review'] != null) 'review': {'verdict': (tool['review'] as Map)['verdict'], 'report': tool['report'] ?? ''}});
+        return _json({'id': tool['id'], 'title': tool['title'], 'status': tool['status'], 'input': tool['input'] ?? {}, 'output': tool['output'] ?? '', 'images': tool['images'] ?? []});
       case ('GET', ['turns', _, 'files']):
         final path = request.url.queryParameters['path'] ?? '';
         final bytes = sentFiles[path] ?? utf8.encode('file');
@@ -559,18 +547,18 @@ List<String> _scheduleSummary(Map<String, dynamic> item) => (item['conversation'
         if (ask['kind'] == 'question' && (answers == null || answers.isEmpty)) return _json({'error': '先选一个答案'}, 409);
         if (ask['kind'] != 'approval' && answers == null && answer.trim().isEmpty) return _json({'error': '写点什么再发'}, 409);
         // Like the backend: what the card's tick offers goes only with the answer it belongs to, and a note says so. An approval's rule
-        // with 批准; a job's raised limits with 收下并合并; a finished turn's rule with any answer of the user's but 我去看.
+        // with 批准; a job's 以后直接合 (the project's merge rule) with 收下并合并; a finished turn's rule with any answer of the user's but 我去看.
         final ticked = body['rule'] == true;
         final limits = ticked && ask['kind'] == 'job' ? ask['limits'] as Map? : null;
         final rule = ticked && ask['kind'] != 'job' ? ask['rule'] as String? ?? '' : '';
-        if (ticked && ask['kind'] == 'job' && (answer != '收下并合并' || limits == null)) return _json({'error': '只有收下并合并的时候，才能把合并门槛调高'}, 409);
+        if (ticked && ask['kind'] == 'job' && (answer != '收下并合并' || limits == null)) return _json({'error': '只有收下并合并的时候，才能勾「以后直接合」'}, 409);
         if (ticked && ask['kind'] == 'finished' && (rule.isEmpty || answer == '我去看')) return _json({'error': '回答这件事的时候，才能把它记成以后直接这么办的规矩'}, 409);
         if (ticked && ask['kind'] != 'job' && ask['kind'] != 'finished' && (ask['kind'] != 'approval' || answer != '批准' || rule.isEmpty)) return _json({'error': '只有批准这个操作的时候，才能把它记成以后直接批的规矩'}, 409);
         ask['resolved'] = {'answer': answers == null ? answer : answers.values.join('；'), 'by': 'user', 'at': currentTime().toUtc().toIso8601String(), if (follow) 'follow': true};
         if (limits != null) {
           final raised = (lead!['limits'] ??= <Map<String, dynamic>>[]) as List;
           raised.add(<String, dynamic>{'projectId': ask['projectId'], 'files': limits['files'], 'lines': limits['lines']});
-          leadItems.add({'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'note', 'text': '项目 ${ask['projectId']} 的合并门槛调到了 ${limits['files']} 个文件、${limits['lines']} 行'});
+          leadItems.add({'id': _id(), 'at': currentTime().toUtc().toIso8601String(), 'type': 'note', 'text': '项目 ${ask['projectId']} 以后复审通过、不删文件、不超过 ${limits['files']} 个文件和 ${limits['lines']} 行的，我直接合。「规矩」里可以改回去。'});
         }
         if (rule.isNotEmpty) {
           leadRules += '- $rule\n';

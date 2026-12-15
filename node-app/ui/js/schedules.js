@@ -66,7 +66,7 @@
   const tags = item => [
     item.conversationId ? h('span.tag', { title: '到点往这个对话发一条，不开新对话' }, '接着对话') : null,
     item.check ? h('span.tag.grey', { title: item.check }, '先检查') : null,
-    item.job ? h('span.tag', item.merge ? '独立分支 · 领航可合并' : '独立分支') : null,
+    item.job ? h('span.tag', '独立分支') : null,
   ];
 
   /** A run as one mark: held (not this time), skipped or waiting on the user, failed, under way, or a conversation opened. */
@@ -171,7 +171,6 @@
     const time = h('input', { type: 'time', value: rule.time || '09:00', required: true });
     const hours = h('input', { type: 'number', min: 1, max: 168, step: 1, value: String(rule.hours || 6) });
     const job = h('input', { type: 'checkbox', checked: Boolean(source.job) });
-    const merge = h('input', { type: 'checkbox', checked: Boolean(source.merge) });
     const account = h('select');
     const jobHint = h('span.hint');
     const scope = h('ul.schedule-summary');
@@ -219,7 +218,7 @@
       custom.hidden = pick !== 'custom';
       const here = target === 'here';
       // On a conversation: its project and account are the conversation's, and there is no branch of its own.
-      projectField.hidden = here; accountField.hidden = here; jobRow.hidden = here; mergeRow.hidden = here;
+      projectField.hidden = here; accountField.hidden = here; jobRow.hidden = here;
       pickerField.hidden = !here || Boolean(item);
       promptLabel.replaceChildren(here ? '到点发的话' : '要做的事', h('span.hint', here ? ' 每次到点发进那个对话' : ' 每次运行时发给 AI 的内容'));
       prompt.placeholder = here ? '例如：到点了，看看 CI 过了没有，没过就接着修' : '例如：看看昨天的提交有没有问题，有就列出来';
@@ -235,7 +234,7 @@
       const here = target === 'here';
       const body = here
         ? { title: title.value.trim(), ...(item ? {} : { conversation: chosen }), prompt: prompt.value.trim(), check: check.value.trim(), rule: current() }
-        : { title: title.value.trim(), projectId: project.value, account: account.value, prompt: prompt.value.trim(), check: check.value.trim(), rule: current(), job: job.checked, merge: job.checked && merge.checked };
+        : { title: title.value.trim(), projectId: project.value, account: account.value, prompt: prompt.value.trim(), check: check.value.trim(), rule: current(), job: job.checked };
       if (item) {
         for (const key of Object.keys(body)) if (key !== 'rule' && JSON.stringify(item[key] ?? (key === 'title' || key === 'account' || key === 'check' ? '' : undefined)) === JSON.stringify(body[key])) delete body[key];
         if (sameRule()) delete body.rule;
@@ -245,8 +244,6 @@
     let needsConfirm = true;
     const preview = async () => {
       const mine = ++asked;
-      merge.disabled = !job.checked;
-      if (!job.checked) merge.checked = false;
       let text; let lines = []; let changes = [];
       try {
         const result = await CF.api('POST', 'schedules/preview', item ? { id: item.id, ...fields(), ...(kind === 'once' && sameRule() ? {} : { rule: current() }) } : fields());
@@ -277,9 +274,8 @@
     };
     project.addEventListener('change', () => { support(); accounts(); void preview(); });
     for (const input of [title, time, hours, prompt, check]) input.addEventListener('input', preview);
-    for (const input of [account, job, merge]) input.addEventListener('change', preview);
-    const jobRow = h('label.check.schedule-opt', job, h('span', '在独立分支上做', h('span.hint', ' 每次在自己的分支上做，做完独立复审，再等收下'), jobHint));
-    const mergeRow = h('label.check.schedule-opt', merge, h('span', '允许领航自己合并', h('span.hint', ' 复审通过、改动不超过门槛、没删文件时；不勾就每次等你定')));
+    for (const input of [account, job]) input.addEventListener('change', preview);
+    const jobRow = h('label.check.schedule-opt', job, h('span', '在独立分支上做', h('span.hint', ' 每次在自己的分支上做，做完停在分支上，你在那个对话里说合并或丢掉'), jobHint));
     const sheet = CF.sheet({ title: item ? '编辑定时' : '新建定时', subtitle: '到点开一个新对话去做，或接着某个对话发一条；可以只一次，也可以反复。' }, () => [
       item ? fixedTarget : h('div.field', h('span', '到点在哪做'), targets),
       pickerField,
@@ -290,7 +286,7 @@
       onceField, dayField, timeField, hoursField,
       accountField,
       h('label.field', h('span', '先检查（可选）', checkHint), check),
-      jobRow, mergeRow,
+      jobRow,
       h('div.field', h('span', '保存前确认：它会这样做'), scope, changed),
       h('p.sheet-note', '时间按 ' + CF.timeZone.current() + '。接着对话时，那个对话正忙或在等你，就排到它之后再发。'),
     ]);
@@ -373,7 +369,7 @@
             item.conversationId
               ? h('span', '接着对话 ', item.conversationGone ? h('b', '（已删除）')
                 : h('button.run-open', { title: '打开这个对话', on: { click: () => openConversation(item) } }, '「' + item.conversationName + '」 ›'))
-              : h('span', item.job ? (item.merge ? '独立分支，领航可合并' : '独立分支，每次等你收下') : '直接在项目里做')),
+              : h('span', item.job ? '独立分支，做完等你说合并或丢掉' : '直接在项目里做')),
           promptApart(item) || item.conversationId ? promptBlock(item.prompt, Boolean(item.conversationId)) : null,
           item.check ? h('div.detail-check', '先检查', h('code', item.check), '退出 0 才开始') : null,
           h('details.detail-how', fold('how', false), h('summary', '它会这样做（确认过的内容）'), h('ul', (item.summary || []).map(line => h('li', line))))),

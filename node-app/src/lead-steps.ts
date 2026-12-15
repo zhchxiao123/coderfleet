@@ -30,7 +30,7 @@ const STEP_TITLES: Readonly<Record<string, string>> = {
   run_schedule: '运行定时任务', ask_user: '询问用户', close_card: '关掉卡片', start_work: '派发任务',
   save_task: '保存任务', suggest_task: '建议任务', start_saved_task: '启动任务', assess_task: '核对任务成果',
   send: '发送消息', reply: '回复对话', answer_card: '处理确认卡', answer_question: '回答问题',
-  approve: '处理授权', accept_job: '接收成果', stop: '停止执行', follow: '更新跟进', propose_project: '提议创建项目',
+  approve: '处理授权', stop: '停止执行', follow: '更新跟进', propose_project: '提议创建项目',
   propose_memory: '提议记住', read_playbook: '读取打法', write_playbook: '保存打法', add_rule: '添加规矩',
   remove_rule: '移除规矩', wake_me: '定闹钟', list_alarms: '查看闹钟', cancel_alarm: '取消闹钟',
   nothing: '确认无事',
