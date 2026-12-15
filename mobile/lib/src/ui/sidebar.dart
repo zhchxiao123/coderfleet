@@ -238,6 +238,8 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
       // A button of the page about to be covered (not the chat input, which keeps its focus and connection)
       // hands its focus to the overlay's toggle, so a key pressed next never acts behind the scrim.
       final covered = !overlayOpen && _coveredControlFocused;
+      // Let go now, not after the frame: a key already queued behind ⌘\ must not reach the covered button.
+      if (covered) FocusManager.instance.primaryFocus?.unfocus();
       setState(() => overlayOpen = !overlayOpen);
       _drive(_slide, overlayOpen);
       if (keyboard || covered) _focusToggle();

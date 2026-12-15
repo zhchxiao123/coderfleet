@@ -1392,6 +1392,27 @@ void main() {
     await settle(tester);
     expect(menu, findsNothing);
 
+    // ⌘\ and Space in the same event batch, no frame between: Space still lands nowhere behind the scrim.
+    for (var i = 0; i < 40 && !onOptions(); i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    expect(onOptions(), isTrue, reason: 'Tab reaches 对话选项 again');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.backslash);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    expect(inMain(), isFalse, reason: 'the covered button let go of the focus before any frame');
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await frame(tester, 1);
+    await frame(tester, 300);
+    expect(menu, findsNothing, reason: 'a Space in the same batch as ⌘\\ did not open the menu');
+    expect(find.text('交给领航'), findsNothing);
+    expect(tester.getTopLeft(overlayList).dx, 54, reason: 'that Space hit nothing, the overlay stays out');
+    expect(onFloating(), isTrue);
+    await commandBackslash();
+    await frame(tester, 300);
+    expect(overlayPanel, findsNothing);
+
     // The chat input focused before: it keeps the focus and the connection, typing goes on.
     final field = find.byType(TextField);
     await tester.tap(field.first);
