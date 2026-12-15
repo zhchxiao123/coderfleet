@@ -136,6 +136,8 @@ const setup = async (script, { finished = false, accounts = 'NAME=claude-a TYPE=
   return { llm, env, talk, items, close: async () => { await env.close(); await llm.close(); } };
 };
 const event = prompt => prompt.split('## 现在要你处理的事\n')[1] ?? '';
+/** What a task's session is told when the user answered its card: the conversation it was about, and the user's answer. */
+const answered = prompt => (now => /用户回了你出的卡片/.test(now) ? { conversation: /对话 ID ([\w-]+)/.exec(now)?.[1] ?? '', text: /<用户的回答>\n([\s\S]*?)\n<\/用户的回答>/.exec(now)[1] } : undefined)(event(prompt));
 /** The conversation the first thing a task's session is told of is about (the task itself is named by an ID too, before it). */
 const conversationIn = prompt => /对话「[^」]*」（ID ([\w-]+)）/.exec(event(prompt))?.[1] ?? '';
 
@@ -849,7 +851,14 @@ test('领航 opens work in its own branch by default, in the project when only a
 });
 
 test('on the real backend a turn the user typed is taken up as soon as it ends (no 你在聊 wait), its card answered with 这几件都按建议办; the new routes refuse what they cannot do', { timeout: 120_000 }, async () => {
-  const { llm, env, talk, items, close } = await setup(prompt => /这一轮结束了/.test(event(prompt)) ? [['ask_user', { question: '要不要接着做', lean: '接着做' }]] : '好', { finished: true });
+  const { llm, env, talk, items, close } = await setup((prompt, results) => {
+    if (results) return '';
+    const now = event(prompt);
+    // The user's answer comes back to the task's session, which passes it on.
+    if (/用户回了你出的卡片/.test(now)) return [['reply', { conversation: /对话 ID ([\w-]+)/.exec(now)[1], text: /<用户的回答>\n([\s\S]*?)\n<\/用户的回答>/.exec(now)[1], reason: '用户定了' }]];
+    return /这一轮结束了/.test(now) ? [['ask_user', { question: '要不要接着做', lean: '接着做', conversation: conversationIn(prompt) }]] : '好';
+  }, { finished: true });
+  const runs = () => llm.requests.filter(entry => !entry.results).length;
   try {
     await env.put('lead/settings', { enabled: true });
     const conversation = await talk('要的话我就做');
@@ -858,17 +867,18 @@ test('on the real backend a turn the user typed is taken up as soon as it ends (
     const ended = Date.parse((await until(() => lastTurn(env, conversation), value => value.status === 'done', 'the user\'s turn')).finishedAt);
     const [ask] = await until(() => items('ask'), value => value.length === 1, 'the card at once', 100);
     assert.ok(Date.parse(ask.at) - ended < 8_000, 'the card came right after the turn ended');
-    assert.equal(ask.advised, true);
+    assert.deepEqual([ask.kind, ask.advised], ['decide', true]);
     assert.deepEqual([(await row()).status, (await row()).note], ['waiting', '等你 · 要不要接着做']);
-    assert.equal(llm.requests.length, 1);
+    assert.equal(runs(), 1);
     const before = (await lastTurn(env, conversation)).id;
     const followed = await env.post('lead/follow', { ids: [ask.id, 'nope'] });
     assert.deepEqual(followed.body, { done: [ask.id], left: [{ id: 'nope', error: '这张卡片已经处理过了' }] });
     const next = await until(() => lastTurn(env, conversation), value => value.id !== before && value.status === 'done', 'the turn the answer started');
-    assert.equal(next.prompt, '按这个建议办：接着做');
-    // That turn is read at once too.
-    await until(() => llm.requests.length, value => value === 2, 'the answer read at once', 100);
-    assert.equal((await env.post('lead/amend/nope', { text: 'x' })).status, 409);
+    assert.equal(next.prompt.split('\n')[0], '按这个建议办：接着做');
+    // That turn is read at once too: the answer's run, then the one on the turn it started.
+    await until(runs, value => value === 3, 'the answer read at once', 100);
+    // 改口 is gone.
+    assert.equal((await env.post('lead/amend/nope', { text: 'x' })).status, 404);
     assert.equal((await env.delete('lead/limits/app')).status, 409);
   } finally { await close(); }
 });
@@ -877,14 +887,18 @@ test('领航 reads every answer a turn ends on, and replies by itself for as man
   let replies = 0;
   let read = 0;
   const { env, talk, items, close } = await setup((prompt, results, body) => {
+    if (results) return '';
+    // The user's answer to its card: passed on to the conversation, as theirs to decide.
+    const user = answered(prompt);
+    if (user) return [['reply', { conversation: user.conversation, text: user.text, reason: '用户定的' }]];
     if (!/这一轮结束了/.test(event(prompt))) return '好';
     read += 1;
     // No question mark anywhere: the model is the one to see that it waits.
     if (/够了/.test(event(prompt))) return [['nothing', {}]];
-    if (replies >= 3) return [['ask_user', { question: '它还在等' }]];
+    if (replies >= 3) return [['ask_user', { question: '它还在等', conversation: conversationIn(prompt) }]];
     assert.ok(body.tools.some(item => item.name === 'reply'));
     replies += 1;
-    return [['reply', { text: '第' + replies + '次：要的话我就接着做', reason: '规矩里说了可以' }]];
+    return [['reply', { conversation: conversationIn(prompt), text: '第' + replies + '次：要的话我就接着做', reason: '规矩里说了可以' }]];
   }, { finished: true });
   try {
     await env.put('lead/settings', { enabled: true });
@@ -903,10 +917,9 @@ test('领航 reads every answer a turn ends on, and replies by itself for as man
     // Yes on the card: the answer that waited is read, and what it leaves to the user is theirs.
     assert.equal((await env.post('lead/asks/' + budget.id, { answer: BUDGET_MORE })).status, 200);
     const ask = (await until(() => items('ask'), value => value.length === 2, 'the card about what waits', 600))[1];
-    assert.equal(ask.kind, 'finished');
-    // What waits is said in 领航's words; the conversation's own go along as the quote.
-    assert.equal(ask.asked, '它还在等');
-    assert.match(ask.quote, /第3次：要的话我就接着做/);
+    // What waits is said in 领航's words, about that conversation and its last turn.
+    assert.deepEqual([ask.kind, ask.asked, ask.conversationId], ['decide', '它还在等', conversation]);
+    assert.equal(ask.turnId, (await lastTurn(env, conversation)).id);
     // The list of followed conversations says this one waits for the user.
     const waiting = (await env.get('lead')).body;
     assert.deepEqual(waiting.watching.map(item => [item.id, item.projectId, item.status, item.note]), [[conversation, 'app', 'waiting', '等你 · 它还在等']], 'the row says what the card asks, as the sidebar does');
@@ -921,53 +934,56 @@ test('领航 reads every answer a turn ends on, and replies by itself for as man
     // The finished turns cannot be taken back.
     assert.equal(dids[0].undo, '');
     assert.equal((await env.post('lead/undo/' + dids[0].id)).status, 409);
-    // The user's answer to the card is sent as their own message.
+    // The user's answer to the card goes back to the task's session, which passes it on (as 领航's, with how far to go on it).
     await env.post('lead/asks/' + ask.id, { answer: '停下，够了。' });
-    const last = await until(() => lastTurn(env, conversation), value => value.prompt === '停下，够了。' && value.status === 'done', 'the user\'s turn');
-    assert.equal(last.lead, undefined);
+    const last = await until(() => lastTurn(env, conversation), value => value.prompt.startsWith('停下，够了。\n') && value.status === 'done', 'the passed-on turn');
+    assert.equal(last.lead?.prompt, true);
     assert.equal((await items('ask'))[1].resolved.answer, '停下，够了。');
     // That answer was read too, and left nothing to the user.
     await until(async () => read, value => value === 5, 'the last answer read');
     await new Promise(resolve => setTimeout(resolve, 500));
     assert.equal((await items('ask')).length, 2);
     assert.equal(replies, 3);
-    // Reading it and finding nothing is on record; the conversation is at rest, so it leaves the list.
-    const [seen] = await until(() => items('seen'), value => value.length === 1, 'the record of the answer read');
-    assert.deepEqual([seen.conversationId, seen.projectId, seen.turnId], [conversation, 'app', last.id]);
-    const settled = (await env.get('lead')).body;
+    // The conversation is at rest, so it leaves the list. (That turn was 领航's own reply: its line stands for it, no `seen` line.)
+    assert.deepEqual((await items('seen')).length, 0);
+    const settled = await until(async () => (await env.get('lead')).body, value => value.working === null, 'idle');
     assert.deepEqual([settled.watching, settled.rest], [[], 1]);
   } finally { await close(); }
 });
 
-test('several things handed over at once are questions on the card: each picked, they go to the conversation as one message', { timeout: 120_000 }, async () => {
+test('several things handed over at once are questions on the card: each picked, they go back to the task\'s session and on to the conversation as one message', { timeout: 120_000 }, async () => {
   const questions = [
     { question: '220 的磁盘删哪一批？', header: '220 磁盘清理', options: [{ label: '先删明确没用的', description: '约 11GB' }, { label: '先都别动' }], lean: '分两批更稳' },
     { question: '钉钉 401 谁去查？', header: '钉钉 401', options: [{ label: '开对话加日志' }, { label: '我自己去查' }] },
     // Nothing to pick from: dropped.
     { question: '还有别的吗？', options: [] },
   ];
-  const { env, talk, items, close } = await setup(prompt => {
+  const { env, talk, items, close } = await setup((prompt, results) => {
+    if (results) return '';
+    // The picks come back to the task's session as the user's answer: it passes them on as they are.
+    const user = answered(prompt);
+    if (user) return [['reply', { conversation: user.conversation, text: user.text, reason: '用户定的' }]];
     if (!/这一轮结束了/.test(event(prompt))) return '好';
-    // The user's picks come back as a turn of their own: nothing waits in it.
+    // The turn the picks started: nothing waits in it.
     if (/删哪一批？：/.test(event(prompt))) return [['nothing', {}]];
-    return [['ask_user', { question: '172 的巡检回来了，两件要你定', lean: '我的倾向写在每件里', questions }]];
+    return [['ask_user', { question: '172 的巡检回来了，两件要你定', lean: '我的倾向写在每件里', questions, conversation: conversationIn(prompt) }]];
   }, { finished: true });
   try {
     await env.put('lead/settings', { enabled: true });
     const conversation = await talk('巡检结果：两件事等你定');
     const [ask] = await until(() => items('ask'), value => value.length === 1, 'card');
-    assert.equal(ask.kind, 'finished');
+    assert.equal(ask.kind, 'decide');
     assert.equal(ask.asked, '172 的巡检回来了，两件要你定');
     assert.deepEqual(ask.questions.map(item => [item.question, item.header, item.options.map(option => option.label), item.lean ?? '']),
       [['220 的磁盘删哪一批？', '220 磁盘清理', ['先删明确没用的', '先都别动'], '分两批更稳'], ['钉钉 401 谁去查？', '钉钉 401', ['开对话加日志', '我自己去查'], '']]);
-    assert.deepEqual(ask.options, ['我去看']);
+    assert.deepEqual(ask.options, []);
     // Every one has to be picked.
     assert.equal((await env.post('lead/asks/' + ask.id, { answers: { '220 的磁盘删哪一批？': '先删明确没用的' } })).status, 409);
     assert.equal((await items('ask'))[0].resolved, null);
     assert.deepEqual((await env.post('lead/asks/' + ask.id, { answers: { '220 的磁盘删哪一批？': '先删明确没用的', '钉钉 401 谁去查？': '我自己去查' } })).body, { accepted: true });
+    // The user's own decision, passed on whole by the session: words like 删 in it are theirs, not 领航's to hold back.
     const turn = await until(() => lastTurn(env, conversation), value => value.prompt !== '巡检结果：两件事等你定' && value.status === 'done', 'the picks sent');
-    assert.equal(turn.prompt, '220 的磁盘删哪一批？：先删明确没用的\n钉钉 401 谁去查？：我自己去查');
-    assert.equal(turn.lead, undefined);
+    assert.ok(turn.prompt.startsWith('220 的磁盘删哪一批？：先删明确没用的\n钉钉 401 谁去查？：我自己去查'), turn.prompt);
     const [answered] = await items('ask');
     assert.deepEqual([answered.resolved.by, answered.resolved.answer], ['user', '先删明确没用的；我自己去查']);
     assert.equal((await env.post('lead/asks/' + ask.id, { answers: { '220 的磁盘删哪一批？': '先都别动', '钉钉 401 谁去查？': '我自己去查' } })).status, 409);
