@@ -769,8 +769,8 @@ export async function runWorker(spec: WorkerSpec): Promise<number> {
   const custom = spec.agent === 'dsh' && process.env.CF_DSH_ROUTE;
   const agent: AcpAgent = custom ? { ...original, route: JSON.parse(custom), envAuth: { variable: 'CF_MODEL_KEY' } } : original;
   let overlayDir: string | undefined;
-  // CoderFleet's own tools (定时 of the project): not for a reviewer, which changes nothing.
-  const tools = spec.read_only ? undefined : await startAgentTools(spec.task_id);
+  // CoderFleet's own tools (定时 of the project; close_branch in a branch the user opened): not for a read-only turn.
+  const tools = spec.read_only ? undefined : await startAgentTools(spec.task_id, spec.close_branch === true);
   const turn = new Turn(spec, mailbox, agent, helper, tools);
   let child: ChildProcessWithoutNullStreams | undefined;
   let rpc: Connection | undefined;

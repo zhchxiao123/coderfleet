@@ -14,6 +14,8 @@ export interface BaseSpec {
   images?: string[]; auto?: boolean;
   /** A reviewer's turn: it reads, it does not change files. */
   read_only?: boolean;
+  /** The turn works in a branch the user opened: its CoderFleet tools include close_branch. */
+  close_branch?: boolean;
   state_path: string; control_module: string; control_directory: string; control_token: string; permission_timeout: number;
 }
 

@@ -12,7 +12,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync } from 'nod
 import { join } from 'node:path';
 import { active, atomicJSON, text, type Turn } from './state.js';
 import type { LeadConversation, LeadHost } from './lead-types.js';
-import { delivers, TARGET_FROM, type Changes, type Job, type TargetFrom } from './jobs.js';
+import { branchStand, delivers, TARGET_FROM, type Changes, type Job, type TargetFrom } from './jobs.js';
 import { archived, archiveRoot } from './lead-archive.js';
 
 export class BoardError extends Error {}
@@ -20,14 +20,13 @@ export interface Scope { channel?: string; taskId?: string; targetProject?: stri
 interface Channel { pinned?: boolean; id: string; name: string; purpose: string; projects: string[]; defaultProject: string }
 /**
  * A delivery job's progress as both task pages show it (统一交付): where it started and goes, where it stands (`stage`, in
- * words `stageLabel`), its review (verdict, version, tests), what lands (入库差异) apart from what stays out of git, and the
+ * words `stageLabel`), what lands (入库差异) apart from what stays out of git, and the
  * real merge once it happened.
  */
 export interface WorkerDelivery {
   branch: string; start: string; base: string; checkout: string; target: string; from: string; fromLabel: string;
-  stage: 'working' | 'reviewing' | 'stopped' | 'review-failed' | 'incomplete' | 'checking' | 'decide' | 'merging' | 'not-merged' | 'merged' | 'delivered' | 'closed';
+  stage: 'working' | 'stopped' | 'incomplete' | 'checking' | 'decide' | 'merging' | 'not-merged' | 'merged' | 'delivered' | 'closed';
   stageLabel: string;
-  review?: { verdict: string; label: string; tests: string; version: string; reasons: string };
   landing?: { count: number; added: number; removed: number; files: { path: string; status: string; added: number; removed: number }[] };
   loose: string[]; pending: string[];
   merged?: { target: string; head: string; commit: string; at: string };
@@ -37,7 +36,7 @@ export interface WorkerDelivery {
 interface Delivered { key: string; target: string; head: string; commit: string; landing: Changes; loose: string[]; only: boolean; at: string; branch: string }
 interface Worker {
   delivery?: WorkerDelivery;
-  branchPending?: boolean; delegated?: boolean; reviewSkipped?: string; turn?: string; assessment?: Review; part?: Assignment; previous?: boolean; canHandoff?: boolean; failure?: string;
+  branchPending?: boolean; delegated?: boolean; turn?: string; assessment?: Review; part?: Assignment; previous?: boolean; canHandoff?: boolean; failure?: string;
   /** The turn its work stands at: its last one that is neither the independent review nor the merge, which change nothing of it. */
   work?: string;
   /** The conversation itself waits for an approval or an answer. */
@@ -424,7 +423,7 @@ export class LeadBoard {
   private checkout(t: Task, conversation: string) {
     const job = this.host.job(conversation)?.job;
     return job && job.owner?.taskId === t.id && job.id === t.assignments?.[conversation]?.environment?.id &&
-      job.state !== 'working' && !job.accepting ? job.id : undefined;
+      !job.approved ? job.id : undefined;
   }
   transfer(id: string, conversation: string) {
     const t = this.task(id);
@@ -611,12 +610,13 @@ export class LeadBoard {
       const {permission,...output} = this.output(c);
       const question = questions.get(id);
       const job = this.host.job(id)?.job;
-      const branchPending = job?.state === 'review' && !!(job.reviewSkipped || job.review?.verdict === 'pass');
+      // Its branch was handed back and is not merged yet (TODO(task-one-owner step 2): and its review, where it needs one, passed).
+      const branchPending = !!job && branchStand(job, this.host.turns(id).at(-1)) === 'back';
       const mark = this.markOf(id, t);
       const delivery = this.deliveryOf(t, id, job, questions);
       const state = question || c.attention || permission ? 'wait' : output.running ? 'run'
         : this.host.job(id) ? 'wait' : c.status === 'done' ? 'review' : 'wait';
-      return {id, branchPending, reviewSkipped:job?.reviewSkipped, delegated:!!part || !!t.delegated?.includes(id), turn:c.last?.id, part, previous, assessment: assessment && assessment.turn === c.last?.id ? assessment : undefined,
+      return {id, branchPending, delegated:!!part || !!t.delegated?.includes(id), turn:c.last?.id, part, previous, assessment: assessment && assessment.turn === c.last?.id ? assessment : undefined,
         canHandoff: !previous && !t.paused && !output.running && !permission && !c.attention && (!this.host.job(id) || !!this.checkout(t,id)),
         attention: c.attention || permission,
         name:c.name, project:c.projectId, account:c.account, state, question, ...output, ...(mark ? { mark } : {}), ...(delivery ? { delivery } : {})};
@@ -638,20 +638,17 @@ export class LeadBoard {
     const count = (changes: Changes) => ({ count: changes.files.length, added: changes.added, removed: changes.removed,
       files: changes.files.slice(0, 40).map(f => ({ path: f.path, status: f.status, added: f.added, removed: f.removed })) });
     const candidate = own?.candidate;
-    const review = own?.review;
-    const verdicts: Record<string, string> = { pass: '通过', changes: '要改', unclear: '没给出结论', failed: '没跑成' };
-    const passed = !!own && (review?.verdict === 'pass' || !!own.reviewSkipped);
+    const stand = own ? branchStand(own, this.host.turns(id).at(-1)) : undefined;
     const overall = t.overall;
     let stage: WorkerDelivery['stage'];
     let stageLabel: string;
     let note = '';
     if (done) { stage = done.only ? 'delivered' : 'merged'; stageLabel = done.only ? '只交成果，不入库' : '已合入 ' + done.target; }
     else if (!own) { stage = 'closed'; stageLabel = '分支已关闭'; }
-    else if (own.accepting && own.state === 'working') { stage = 'merging'; stageLabel = '正在合并到 ' + target; }
-    else if (own.state === 'waiting' && own.reason === 'merge') { stage = 'not-merged'; stageLabel = '还没合进 ' + target; note = own.mergeError ?? ''; }
-    else if (own.state === 'working') { stage = own.phase === 'reviewing' ? 'reviewing' : 'working'; stageLabel = own.phase === 'reviewing' ? '在独立复审' : '在分支里做'; }
-    else if (own.state === 'waiting') { stage = 'stopped'; stageLabel = '停下了'; note = own.error ?? ''; }
-    else if (!passed) { stage = 'review-failed'; stageLabel = '复审' + (verdicts[review?.verdict ?? ''] ?? '没有记录') + '，交回执行者'; note = '复审不通过不出合并决定'; }
+    else if (stand === 'merging') { stage = 'merging'; stageLabel = '正在合并到 ' + target; }
+    else if (stand === 'not-merged') { stage = 'not-merged'; stageLabel = '还没合进 ' + target; note = own.mergeError ?? ''; }
+    else if (stand === 'working') { stage = 'working'; stageLabel = '在分支里做'; }
+    else if (stand === 'failed' || stand === 'stopped') { stage = 'stopped'; stageLabel = '停下了'; note = stand === 'failed' ? this.host.turns(id).at(-1)?.error ?? '' : ''; }
     else if (candidate?.pending.length) { stage = 'incomplete'; stageLabel = '成果没齐'; note = '有改了没提交的文件：' + candidate.pending.slice(0, 5).join('、'); }
     else if (this.deciding.has(id) || (questions.has(id) && overall?.verdict === 'ready' && !overall.unconfirmed?.trim())) { stage = 'decide'; stageLabel = candidate && !candidate.landing.files.length ? '等你决定：只交成果' : '等你决定合到 ' + target; }
     else { stage = 'checking'; stageLabel = '等领航核对'; note = overall?.unconfirmed?.trim() ? '核对有未确认的部分，补齐、核对通过后才出合并决定' : '核对通过后才出合并决定'; }
@@ -659,8 +656,6 @@ export class LeadBoard {
       branch: own?.branch ?? done?.branch ?? env?.branch ?? '', start: own?.baseBranch ?? env?.start ?? '', base: (own?.base ?? env?.base ?? '').slice(0, 12),
       checkout: own?.checkout ?? env?.checkout ?? '', target, from, fromLabel: from ? TARGET_FROM[from] : '',
       stage, stageLabel, note,
-      ...(own && (review || own.reviewSkipped) ? { review: { verdict: review?.verdict ?? 'skipped', label: own.reviewSkipped ? '未复审（' + own.reviewSkipped + '）' : verdicts[review?.verdict ?? ''] ?? '',
-        tests: review?.tests ?? '', version: (review?.head ?? candidate?.head ?? '').slice(0, 12), reasons: (review?.reasons ?? review?.error ?? '').slice(0, 600) } } : {}),
       ...(candidate ? { landing: count(candidate.landing) } : done ? { landing: count(done.landing) } : {}),
       loose: [...candidate?.loose ?? done?.loose ?? []], pending: [...candidate?.pending ?? []],
       ...(done && !done.only ? { merged: { target: done.target, head: done.head.slice(0, 12), commit: done.commit.slice(0, 12), at: done.at } } : {}),

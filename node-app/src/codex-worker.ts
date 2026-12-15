@@ -189,8 +189,8 @@ function inputs(cwd: string, text: string, uploads: readonly string[] | undefine
 
 export async function runCodex(spec: CodexSpec): Promise<number> {
   const helper = takeHelper();
-  // CoderFleet's own tools (定时 of the project): not for a reviewer, which changes nothing.
-  const tools = spec.read_only ? undefined : await startAgentTools(spec.task_id);
+  // CoderFleet's own tools (定时 of the project; close_branch in a branch the user opened): not for a read-only turn.
+  const tools = spec.read_only ? undefined : await startAgentTools(spec.task_id, spec.close_branch === true);
   const mailbox = openMailbox(spec);
   writeState(spec);
   let interrupted = false;

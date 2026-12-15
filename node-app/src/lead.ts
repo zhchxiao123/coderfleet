@@ -41,7 +41,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sentFiles, sentPath } from './files.js';
-import { delivers, TARGET_FROM, type Candidate, type Changes, type Job } from './jobs.js';
+import { branchStand, delivers, risky, TARGET_FROM, type Candidate, type Changes, type Job } from './jobs.js';
 import { HELPER_CARD } from './helper-host.js';
 import { atomicJSON, active, entries, message, record, text, type Permission, type Turn } from './state.js';
 import { toolFields } from './schedules.js';
@@ -309,7 +309,7 @@ const SCHEDULE_TOOLS: readonly ToolSpec[] = [
       + '只一次 {kind:"once",inMinutes:30} / {kind:"once",inHours:2} / {kind:"once",at:"2026-12-11T09:00"}（不带时区按工作区时区，至少 1 分钟以后、最多 30 天）。create 必填', properties: {
       kind: { type: 'string', enum: ['daily', 'weekly', 'every', 'once'] }, time: str, days: { type: 'array', items: { type: 'integer' } }, hours: { type: 'integer' },
       at: str, inMinutes: { type: 'integer' }, inHours: { type: 'integer' } } },
-    job: { type: 'boolean', description: '每次在独立分支上做、做完独立复审；会改代码、留下改动的事填 true' },
+    job: { type: 'boolean', description: '每次在独立分支上做，做完停在分支上，等用户在那个对话里说合并或丢掉；会改代码、留下改动的事填 true' },
     merge: { type: 'boolean', description: '只在 job 为 true 时有意义：复审通过、不超门槛时领航可以自己合并。用户明确说可以才填 true；没说就是 false，每次等用户定' },
     enabled: { type: 'boolean', description: 'change 时：打开（true）或关掉（false）' },
   }, ['action']),
@@ -374,6 +374,11 @@ interface Told {
   readonly left: (why: string, stopped: boolean) => void; readonly after?: () => void; readonly done?: () => void;
 }
 /** Why everything of a conversation is the user's while a recheck card waits there. */
+/**
+ * Why a branch has no review that lets it in without the user: a risky change wants one (jobs.ts `risky`), a small one by
+ * the rule needs none. TODO(task-one-owner step 2): the review comes back as a step of the task.
+ */
+const unreviewed = (changes: Changes): string => risky(changes) ? '改动较大或碰到敏感的地方，没有复审' : '';
 const PAUSED_WHY = '这个对话有件事要你先看一眼（「要你看一眼」那张卡片），看过之前这里的事都交给你';
 /** What the model is told when words it would send name something that cannot be taken back. */
 /** A conversation's name as a prompt says it: on one line, and not long. */
@@ -454,8 +459,9 @@ export class Lead {
   private eventKey(conversation: LeadConversation, since: string): string {
     const last = conversation.last;
     if (!last?.finishedAt || last.finishedAt <= since) return '';
-    if (conversation.job === 'review' || conversation.job === 'waiting') { const current = this.host.job(conversation.id); return current ? this.jobKey(conversation.id, current.job, last.id) : ''; }
-    return !conversation.job || conversation.job === 'accepted' || conversation.job === 'discarded' ? 't:' + last.id : '';
+    const own = this.ownBranch(conversation);
+    if (own) return own.stand === 'working' || own.stand === 'merging' ? '' : this.jobKey(conversation.id, own.job, last.id);
+    return 't:' + last.id;
   }
   private taskView(list = this.host.conversations(), own = '') {
     return this.board.view(list, this.taskFacts(list, own));
@@ -2079,7 +2085,15 @@ export class Lead {
 
   private jobKey(conversationId: string, job: Job, lastTurn: string): string {
     // (A delivery job's candidate is part of it: a decision is for that candidate, and a new one is a new event.)
-    return ['j', conversationId, job.id, job.state, job.reason ?? '', lastTurn, ...(delivers(job) && job.candidate ? [job.candidate.key.slice(0, 12)] : [])].join(':');
+    const stand = branchStand(job, this.host.turns(conversationId).at(-1));
+    return ['j', conversationId, job.id, stand, lastTurn, ...(delivers(job) && job.candidate ? [job.candidate.key.slice(0, 12)] : [])].join(':');
+  }
+
+  /** The open branch 领航 dispatched in this conversation (it has an `owner`), with how it stands; undefined for any other. */
+  private ownBranch(conversation: Pick<LeadConversation, 'id' | 'job'>): { job: Job; stand: ReturnType<typeof branchStand> } | undefined {
+    if (conversation.job !== 'open') return undefined;
+    const job = this.host.job(conversation.id)?.job;
+    return job?.owner ? { job, stand: branchStand(job, this.host.turns(conversation.id).at(-1)) } : undefined;
   }
 
   /** Whether what a card asks about still waits for an answer. */
@@ -2153,11 +2167,12 @@ export class Lead {
       if (!follows(conversation.id)) continue;
       const last = conversation.last;
       if (!last?.finishedAt || last.finishedAt <= state.since) continue;
-      const current = conversation.job === 'review' || conversation.job === 'waiting' ? this.host.job(conversation.id) : undefined;
-      if (current) add({ key: this.jobKey(conversation.id, current.job, last.id), type: 'job', conversationId: conversation.id }, conversation.id);
-      // A job's turns are settled by the job; only a conversation without one is read for a question.
-      // A finished turn is taken up as soon as it ends, whoever sent it (a turn still running has no `finishedAt` yet); once per turn (`seen`).
-      else if (!conversation.job || conversation.job === 'accepted' || conversation.job === 'discarded') add({ key: 't:' + last.id, type: 'finished', conversationId: conversation.id, turnId: last.id }, conversation.id);
+      // A branch of 领航's own (统一交付) is taken up by how it stands; working or merging it makes no event.
+      const own = this.ownBranch(conversation);
+      if (own) { if (own.stand !== 'working' && own.stand !== 'merging') add({ key: this.jobKey(conversation.id, own.job, last.id), type: 'job', conversationId: conversation.id }, conversation.id); }
+      // Any other conversation, a branch the user opened included (its merge is the user's word in it, never a card of 领航's):
+      // a finished turn is taken up as soon as it ends, whoever sent it (a turn still running has no `finishedAt` yet); once per turn (`seen`).
+      else add({ key: 't:' + last.id, type: 'finished', conversationId: conversation.id, turnId: last.id }, conversation.id);
     }
     // The user's answers to cards a task's session wrote: told to that session once, while its task is carried on.
     for (const ask of [...this.answers.values()]) {
@@ -2706,12 +2721,11 @@ export class Lead {
   private mergeHeld(conversation: LeadConversation, job: Job, changes: Changes): string[] {
     const raised = this.read().limits;
     const limits = Object.hasOwn(raised, conversation.projectId) ? raised[conversation.projectId] as MergeLimits : MERGE_LIMITS;
-    const skipped = job.reviewSkipped ? [job.reviewSkipped] : [];
-    const held = [...(conversation.scheduled && conversation.scheduleMerge !== true ? ['这件活是定时开的，那个定时没让我自己合并'] : []), ...mergeBlockers(job, changes, limits)];
+    const held = [...(conversation.scheduled && conversation.scheduleMerge !== true ? ['这件活是定时开的，那个定时没让我自己合并'] : []), ...mergeBlockers(unreviewed(changes), changes, limits)];
     // (Under 做完直接合 a branch held back by its review or its size is the user's for that reason alone, not also for want of
     // the overall check.)
-    const ask = !this.canAutoMerge(conversation.id) && !((skipped.length || held.length) && this.board.mergeWaits(conversation.id));
-    return [...skipped, ...(ask ? ['合并需要你确认'] : []), ...held];
+    const ask = !this.canAutoMerge(conversation.id) && !(held.length && this.board.mergeWaits(conversation.id));
+    return [...(ask ? ['合并需要你确认'] : []), ...held];
   }
 
   /**
@@ -2778,9 +2792,9 @@ export class Lead {
   }
 
   /**
-   * A job (work in its own branch) that stopped or whose review concluded, as the task's session is told it. Whether it may be
-   * merged without the user is settled here, by code (`mergeHeld`): when not, the user's card is written at once, and the
-   * session is told so; the work goes on meanwhile.
+   * A branch 领航 dispatched (统一交付) that stopped, was handed back, or did not land after its merge, as the task's session
+   * is told it. Whether it may be merged without the user is settled by code (`mergeHeld`): when not, the user's card is
+   * written at once, and the session is told so; the work goes on meanwhile. A branch the user opened is no event of this kind.
    */
   private async tellJob(event: Stop & { type: 'job' }): Promise<Told | undefined> {
     const conversation = this.host.conversations().find(item => item.id === event.conversationId);
@@ -2789,92 +2803,49 @@ export class Lead {
     const last = turns.at(-1);
     if (!conversation || !current || !last || turns.some(active) || this.jobKey(conversation.id, current.job, last.id) !== event.key) return undefined;
     const { job } = current;
-    // Stopped by the user: they know.
-    if (job.state === 'waiting' && job.reason === 'stopped') return undefined;
+    const stand = branchStand(job, last);
+    // Stopped by the user: they know. Working or merging: nothing to take up.
+    if (!delivers(job) || stand === 'stopped' || stand === 'working' || stand === 'merging') return undefined;
     const base = { key: event.key, turnId: last.id, kind: 'job' as const, free: true, evidence: [] as Evidence[] };
     const what = '「' + job.title + '」';
     const here = (): boolean => this.following(conversation.id) && this.host.turns(conversation.id).at(-1)?.id === last.id && !this.carded(event.key);
     const head = '对话「' + nameOf(conversation) + '」（ID ' + conversation.id + '）里那件在独立分支上做的活「' + clip(plain(job.title), 120) + '」';
-    // Waiting: its turn failed, or it was accepted and did not merge (job files of older versions: their rounds of checks ran out).
-    if (job.state === 'waiting') {
-      const why = job.reason === 'failed' ? '这件活的回合失败了' + (job.error ? '：' + clip(job.error, 300) : '') : job.reason === 'merge' ? '收下了但没合进去：' + (job.mergeError ?? '')
-        : '它停下来了，等你定怎么往下走';
+    // Its turn failed, or its merge was decided and it did not land.
+    if (stand === 'failed' || stand === 'not-merged') {
+      const why = stand === 'failed' ? '这件活的回合失败了' + (last.error ? '：' + clip(last.error, 300) : '') : '确认了合并但没合进去：' + (job.mergeError ?? '');
       const left = (reason: string): void => { if (here()) this.ask(conversation, { ...base, asked: what + '停下了，等你定怎么往下走', why: reason ? why + '（' + reason + '）' : why, lean: '', options: [MINE] }); };
       if (this.paused(conversation.id)) { left(PAUSED_WHY); return undefined; }
-      // Accepted already, and what is in the way may be the conversation's own to clear (changes not committed, a merge it did not run):
+      // What is in the way of the merge may be the conversation's own to clear (changes not committed, a merge it did not run):
       // it may be told to finish once more, once per job, where the task lets 领航 merge.
       const again = this.pushedMerge(conversation.id, job);
-      const merge = job.reason !== 'merge' ? '' : this.canAutoMerge(conversation.id, true) && !again
+      const merge = stand !== 'not-merged' ? '' : this.canAutoMerge(conversation.id, true) && !again
         ? '\n挡着的事要是它自己能处理的（工作目录里有没提交的改动、它没有执行合并）：用 accept_job 让它处理完再合一次，只能这样催一次。它在问合到哪里、冲突解决不了、或有东西要用户拿主意：ask_user。'
         : '\n合并由用户定：用 ask_user 告诉用户挡着的是什么。';
       return { stop: event, conversation, left, after: () => left(''), fact: head + '停下了：\n<对话内容>\n' + quoted(why) + '\n它最后说：' + quoted(tail(last.answer.trim(), 1500)) + '\n</对话内容>' + merge };
     }
-    // review: the work is done and waits to be accepted. 统一交付 for 领航's own branches (`tellDelivery`).
-    if (delivers(job) && this.host.delivery) return this.tellDelivery(event, conversation, job, last, base, head, here);
-    let changes: Changes;
-    try { changes = await this.host.changes(conversation.id); }
-    catch (error) { if (here()) this.ask(conversation, { ...base, asked: what + '做完了，等收下', why: '我没能看到它改了什么：' + clip(message(error), 200), lean: '', options: [ACCEPT, MINE] }); return undefined; }
-    const size = changes.files.length + ' 个文件，+' + changes.added + ' −' + changes.removed;
-    // Nothing changed: there is no merge to ask about, only whether to close its branch.
-    const asked = changes.files.length ? what + '做完了（' + size + '），可以合并吗？' : what + '做完了，没有改动，收下只会关掉分支，可以吗？';
-    const raised = this.read().limits;
-    const limits = Object.hasOwn(raised, conversation.projectId) ? raised[conversation.projectId] as MergeLimits : MERGE_LIMITS;
-    // Held back by its size alone: the card offers to raise this project's limits with the answer.
-    const raise = conversation.scheduled && conversation.scheduleMerge !== true ? undefined : raisedLimits(job, changes, limits);
-    // What the reviewer wrote goes on every card of this job: its reasons are what the user decides on.
-    const reasons = job.review?.reasons?.trim() ?? '';
-    const card = (why: string, lean = ''): void => { if (here()) this.ask(conversation, { ...base, asked, why, lean, options: [ACCEPT, MINE], ...(raise ? { limits: raise } : {}), ...(reasons ? { review: reasons } : {}) }); };
-    if (!here()) return undefined;
-    const linked = this.board.linked(conversation.id);
-    const passed = job.review?.verdict === 'pass';
-    if (linked) this.board.assess(linked.id,conversation.id,{turn:last.id,verdict:'blocked',
-      summary:job.reviewSkipped ? job.reviewSkipped + '，待验收' : passed ? '独立复审通过，等待分支处理' : '独立复审未通过，需你查看',
-      evidence:[size, ...changes.files.slice(0,8).map(f=>f.path), reasons].join(' · ').slice(0,1200),next:''});
-    if (this.paused(conversation.id)) { card(PAUSED_WHY); return undefined; }
-    // 做完直接合: a branch its review passed waits, with no card and nothing for the model, until the whole task is checked;
-    // it is told again then (`branchesAfterCheck`).
-    if (passed && !job.reviewSkipped && this.board.mergeWaits(conversation.id)) return undefined;
-    const held = this.mergeHeld(conversation, job, changes);
-    // Merging into the main branch is the user's unless the task was given it and every condition holds: their card, now.
-    if (job.reviewSkipped) card(job.reviewSkipped + '，合并需要你确认');
-    else if (held.length) card(held.join('；') + '，这次合不合由你定' + (reasons && !passed ? '。复审说：' + clip(plain(reasons), 300) : ''), raise ? ACCEPT + '。复审通过，没有删文件，只是比门槛大。' : '');
-    const verdict = job.reviewSkipped ? '没有做独立复审（' + job.reviewSkipped + '）' : passed ? '独立复审通过' : job.review?.verdict === 'changes' ? '独立复审认为要改' : '独立复审没有给出能用的结论';
-    return { stop: event, conversation, left: why => card(why), after: () => card('这件我没定下来，合不合由你定'), fact: head + '做完了，' + verdict + '。\n<对话内容>\n复审的理由：' + quoted(reasons || '（没有写）')
-      + '\n改动：' + size + '\n' + changes.files.slice(0, 40).map(file => '- ' + quoted(file.path) + '（' + file.status + '，+' + file.added + ' −' + file.removed + '）').join('\n') + '\n</对话内容>\n'
-      + (held.length ? '合并进主分支要用户定：卡片已经出了，不用你再问，也不用等。复审说要改、而且是原来交代的范围里的缺口，可以 reply 让它补（它一动，那张卡片会自己收起）。'
-        : '合并的条件都满足（这件任务开了「做完直接合」、整体核对过了、独立复审通过、改动不大）：可以 accept_job 让它合并回去；还不能收就 reply 让它接着改。') };
+    if (!this.host.delivery) return undefined;
+    return this.tellDelivery(event, conversation, job, last, base, head, here);
   }
 
   /**
-   * 统一交付: a branch 领航 dispatched, handed back and reviewed, as the task's session is told it. The order is fixed, in code:
-   * the independent review (not passed, skipped by risk aside: back to its executor, never a merge decision), then 领航's
+   * 统一交付: a branch 领航 dispatched, handed back, as the task's session is told it. The order is fixed, in code: 领航's
    * overall check of the task for this very candidate (nothing until it passed with nothing unconfirmed), the deliverables
    * complete (no tracked change left uncommitted), and only then one decision, bound to the target, the candidate commit and
-   * the range that lands (`DeliveryCard`): merged by 领航 where the task allows it and every gate holds as before (accept_job),
-   * else the user's one card. Nothing lands: the decision is to close the branch with its results archived (只交成果).
+   * the range that lands (`DeliveryCard`): merged by 领航 where the task allows it and every gate holds (accept_job), else the
+   * user's one card. Nothing lands: the decision is to close the branch with its results archived (只交成果).
+   * TODO(task-one-owner step 2): the independent review comes back as a step of the task, before the check.
    */
   private async tellDelivery(event: Stop & { type: 'job' }, conversation: LeadConversation, job: Job, last: Turn,
     base: { key: string; turnId: string; kind: 'job'; free: boolean; evidence: Evidence[] }, head: string, here: () => boolean): Promise<Told | undefined> {
     const what = '「' + job.title + '」';
     const target = job.target as string;
-    const reasons = job.review?.reasons?.trim() ?? '';
-    const passed = job.review?.verdict === 'pass';
-    const verdict = job.reviewSkipped ? '没有做独立复审（' + job.reviewSkipped + '）' : passed ? '独立复审通过' : job.review?.verdict === 'changes' ? '独立复审认为要改'
-      : job.review?.verdict === 'failed' ? '独立复审没跑成' : '独立复审没有给出能用的结论';
-    const other = (asked: string, why: string, lean = ''): void => { if (here()) this.ask(conversation, { ...base, asked, why, lean, options: [MINE], ...(reasons ? { review: reasons } : {}) }); };
+    const other = (asked: string, why: string, lean = ''): void => { if (here()) this.ask(conversation, { ...base, asked, why, lean, options: [MINE] }); };
     if (!here()) return undefined;
     const linked = this.board.linked(conversation.id);
-    if (this.paused(conversation.id)) { other(what + '做完了，' + verdict, PAUSED_WHY); return undefined; }
-    // Review not passed (要改, failed, no verdict): back to the executor within the scope, or the user's; never a merge decision.
-    if (!passed && !job.reviewSkipped) {
-      if (linked) this.board.assess(linked.id, conversation.id, { turn: last.id, verdict: 'gap', summary: verdict + '，不出合并决定', evidence: clip(plain(reasons), 1000) || verdict, next: '' });
-      const left = (why: string): void => other(what + verdict + '，等你定怎么往下走', why + '（复审不通过就不出合并决定）');
-      return { stop: event, conversation, left, after: () => left('这件我没定下来'), fact: head + '交回了，' + verdict + '，交付目标 ' + target + '。\n<对话内容>\n复审的理由：' + quoted(reasons || job.review?.error || '（没有写）') + '\n</对话内容>\n'
-        + '复审不通过就不出合并决定，也不能合。原来交代的范围里要改的：用 reply 交回它补（它改完交回会再复审）；复审没跑成或没给结论：reply 让它把交回的说明补齐，交回后会重新复审；要改范围或要用户拿主意：ask_user。' };
-    }
-    // Passed (or skipped by its risk): the decision waits for the task's overall check of this very candidate.
+    if (this.paused(conversation.id)) { other(what + '交回了', PAUSED_WHY); return undefined; }
+    // The decision waits for the task's overall check of this very candidate.
     const check = linked ? this.board.checkOf(linked.id) : undefined;
-    if (linked) this.board.assess(linked.id, conversation.id, { turn: last.id, verdict: 'blocked', summary: verdict + '，等领航核对后再定合并', evidence: clip(plain(reasons), 1000) || verdict, next: '' });
+    if (linked) this.board.assess(linked.id, conversation.id, { turn: last.id, verdict: 'blocked', summary: '交回了，等领航核对后再定合并', evidence: clip(plain(tail(last.answer.trim(), 1000)), 1000) || '交回了', next: '' });
     if (!check) return undefined;
     if (check.verdict !== 'ready') return undefined;
     if (check.unconfirmed?.trim()) {
@@ -2893,30 +2864,32 @@ export class Lead {
         + '用 reply 交回它：要入库的提交到分支，截图、日志、临时脚本不要提交（要给用户看的用 CF_SEND 发出来）。' };
     }
     const only = !candidate.landing.files.length;
+    const review = unreviewed(candidate.landing);
+    const verdict = review ? '未复审（' + review + '）' : '未复审（小改动，按规则不用复审）';
     const card: DeliveryCard = { binding: { target, head: candidate.head, key: candidate.key }, branch: job.branch, start: job.baseBranch, base: job.base, from: job.targetFrom ?? 'user',
       landing: { ...candidate.landing, files: candidate.landing.files.slice(0, 40) }, loose: candidate.loose.slice(0, 40), review: verdict, only };
     const size = candidate.landing.files.length + ' 个文件，+' + candidate.landing.added + ' −' + candidate.landing.removed;
     const outside = candidate.loose.length ? '；' + candidate.loose.length + ' 个文件不入库（' + candidate.loose.slice(0, 3).join('、') + (candidate.loose.length > 3 ? ' 等' : '') + '）' : '';
     if (only) {
       if (here()) this.ask(conversation, { ...base, asked: what + '只交成果，不入库：没有要合进 ' + target + ' 的改动，归档成果后关掉分支 ' + job.branch + '？', why: '核对通过；它交的是成果，不改代码' + outside,
-        lean: CLOSE_ONLY, options: [CLOSE_ONLY, MINE], delivery: card, ...(reasons ? { review: reasons } : {}) });
+        lean: CLOSE_ONLY, options: [CLOSE_ONLY, MINE], delivery: card });
       return undefined;
     }
     const raised = this.read().limits;
     const limits = Object.hasOwn(raised, conversation.projectId) ? raised[conversation.projectId] as MergeLimits : MERGE_LIMITS;
-    const raise = conversation.scheduled && conversation.scheduleMerge !== true ? undefined : raisedLimits(job, candidate.landing, limits);
+    const raise = conversation.scheduled && conversation.scheduleMerge !== true ? undefined : raisedLimits(review, candidate.landing, limits);
     const held = this.mergeHeld(conversation, job, candidate.landing);
     const asked = what + '合到 ' + target + '？入库 ' + size + outside;
-    const decide = (why: string, lean = ''): void => { if (here()) this.ask(conversation, { ...base, asked, why, lean, options: [ACCEPT, MINE], delivery: card, ...(raise ? { limits: raise } : {}), ...(reasons ? { review: reasons } : {}) }); };
+    const decide = (why: string, lean = ''): void => { if (here()) this.ask(conversation, { ...base, asked, why, lean, options: [ACCEPT, MINE], delivery: card, ...(raise ? { limits: raise } : {}) }); };
     const facts = head + '交回了，' + verdict + '，整体核对通过。\n<对话内容>\n交付目标：' + target + '（' + TARGET_FROM[job.targetFrom ?? 'user'] + '），从 ' + job.baseBranch + ' 的 ' + job.base.slice(0, 12) + ' 分出来\n候选版本：' + candidate.head.slice(0, 12)
       + '\n入库差异：' + size + '\n' + candidate.landing.files.slice(0, 40).map(file => '- ' + quoted(file.path) + '（' + file.status + '，+' + file.added + ' −' + file.removed + '）').join('\n')
       + (candidate.loose.length ? '\n不入库（留在工作目录、归档发出的那些）：' + candidate.loose.slice(0, 20).map(quoted).join('、') : '') + '\n</对话内容>\n';
     if (held.length) {
-      decide(held.join('；') + '，这次合不合由你定', raise ? ACCEPT + '。复审通过，没有删文件，只是比门槛大。' : '');
+      decide(held.join('；') + '，这次合不合由你定', raise ? ACCEPT + '。没有删文件，只是比门槛大。' : '');
       return { stop: event, conversation, left: () => undefined, fact: facts + '合并进 ' + target + ' 要用户定：唯一的合并决定卡片已经出了，不用你再问，也不用等。' };
     }
     return { stop: event, conversation, left: why => decide(why), after: () => decide('这件我没定下来，合不合由你定'),
-      fact: facts + '合并的条件都满足（这件任务开了「做完直接合」、整体核对过了、独立复审通过、改动不大）：可以 accept_job 让它合进 ' + target + '；还不能收就 reply 让它接着改。' };
+      fact: facts + '合并的条件都满足（这件任务开了「做完直接合」、整体核对过了、小改动按规则不用复审、改动不大）：可以 accept_job 让它合进 ' + target + '；还不能收就 reply 让它接着改。' };
   }
 
   /**
@@ -2946,7 +2919,7 @@ export class Lead {
 
   /** Whether a job that was accepted and did not merge was already told once to finish and merge again. */
   private pushedMerge(conversationId: string, job: Job): boolean {
-    return this.items.some(item => item.type === 'did' && item.action === 'accept' && item.conversationId === conversationId && (item.intent ?? '').startsWith(['j', conversationId, job.id, 'waiting', 'merge', ''].join(':')));
+    return this.items.some(item => item.type === 'did' && item.action === 'accept' && item.conversationId === conversationId && (item.intent ?? '').startsWith(['j', conversationId, job.id, 'not-merged', ''].join(':')));
   }
 
   /** The user's answer to a card the task's session wrote, as it is told it: their own decision, in their words. */
@@ -3085,7 +3058,7 @@ export class Lead {
       tool('stop', '让一个对话正在跑的这一轮停下。', { ...conversationField, ...reason }),
       tool('start_work', '按这件任务的分工派下一步：在任务的项目里开一个新对话去做。只做用户交代过的范围；要改范围、换项目，用 ask_user。你自己派的活只能在独立分支上做，或者只读。', {
         ...workSpec(rules), project: { ...str, description: '项目名：这件任务自己的项目；不写就是任务的项目' } }, ['text', ...workRequired(rules)]),
-      tool('accept_job', '让一个对话把独立分支合并回去。只有这件任务开了「做完直接合」、整体核对过了、独立复审通过、改动不大时才办得成；别的情况合并由用户定。', { ...conversationField, ...reason }),
+      tool('accept_job', '让一个对话把独立分支合并回去。只有这件任务开了「做完直接合」、整体核对过了、小改动按规则不用复审（复审还没接上）、改动不大时才办得成；别的情况合并由用户定。', { ...conversationField, ...reason }),
       tool('assess_task', '核对过一个对话交回的东西后，记下结论和具体依据。ready 有依据，gap 还缺原来范围里能补的工作（next 写要它补什么，会直接告诉它），blocked 要用户介入。', {
         ...conversationField, verdict: { type: 'string', enum: ['ready', 'gap', 'blocked'] }, ...CHECK_FIELDS, next: { ...str, description: '仅 gap 填写，只补原目标内的缺口，不扩展范围' },
       }, ['conversation', 'verdict', 'summary', 'evidence']),
@@ -3217,8 +3190,9 @@ export class Lead {
         const last = turns.at(-1);
         if (!found || !last || turns.some(active)) throw new LeadError('这个对话现在没有等着合并的活');
         const { job } = found;
-        const again = job.state === 'waiting' && job.reason === 'merge';
-        if (job.state !== 'review' && !again) throw new LeadError('这件活现在不是等合并的状态');
+        const stand = branchStand(job, last);
+        const again = stand === 'not-merged';
+        if (!delivers(job) || (stand !== 'back' && !again)) throw new LeadError('这件活现在不是等合并的状态');
         // 统一交付: only after the task's check of this candidate passed, on the candidate as it is now (its target, commit, range).
         let binding: { target: string; head: string; key: string } | undefined;
         let size: Changes | undefined;
@@ -3238,9 +3212,9 @@ export class Lead {
         if (held.length) throw new LeadError('这件活的合并由用户定（' + held.join('；') + '）：你不能自己合' + (this.carded(this.jobKey(conversation.id, job, last.id)) ? '，卡片已经出了，等用户' : '，用 ask_user 告诉用户'));
         // (Asked again after the look at its changes: the task may have been paused, or the conversation taken back, meanwhile.)
         mine(conversation.id);
-        round(again ? '让「' + conversation.name + '」把挡着的事处理完再合一次' : '复审通过，让「' + conversation.name + '」把分支合进去');
+        round(again ? '让「' + conversation.name + '」把挡着的事处理完再合一次' : '让「' + conversation.name + '」把分支合进去');
         acting();
-        const asked = '「' + job.title + '」' + (again ? '收下了但没合进去：' + clip(job.mergeError ?? '', 300) : '做完了，复审通过');
+        const asked = '「' + job.title + '」' + (again ? '确认了合并但没合进去：' + clip(job.mergeError ?? '', 300) : '做完了，核对通过');
         await this.carry(this.jobKey(conversation.id, job, last.id), 'accept', { ...target(conversation), turnId: last.id, said: job.title }, async key => {
           const turnId = await this.host.accept(conversation.id, true, binding);
           this.did(conversation, { action: 'accept', turnId, asked, said: ACCEPT, reason: text(input.reason), evidence, undo: 'stop', intent: key });
@@ -3257,7 +3231,7 @@ export class Lead {
         const report = this.checked(turn, input, evidence);
         this.board.assess(task.id, conversation.id, report);
         // A gap within what was asked for is pointed out to the conversation at once, unless its words name what cannot be taken back.
-        if (report.verdict === 'gap' && !outward(report.next) && !this.host.job(conversation.id)?.job.accepting) {
+        if (report.verdict === 'gap' && !outward(report.next) && !this.host.job(conversation.id)?.job.approved) {
           acting();
           const origin = told.find(item => item.stop.type === 'finished' && item.stop.conversationId === conversation.id && item.stop.turnId === turn.id)?.stop.key ?? batch.key;
           if (await this.reply(origin, conversation, turn.id, tail(turn.answer.trim(), 600), report.next, report.summary, evidence)) return true;
@@ -3480,7 +3454,8 @@ export class Lead {
       const current = this.host.job(id);
       if (!current) return unsuccessful('这个对话没有在独立分支上做的活');
       const changes = await this.host.changes(id).catch(error => ({ error: message(error) }));
-      return { output: JSON.stringify({ title: current.job.title, state: current.job.state, reason: current.job.reason, review: current.job.review, changes }), failed: !!changes && typeof changes === 'object' && 'error' in changes };
+      const stand = current.job.owner ? branchStand(current.job, this.host.turns(id).at(-1)) : undefined;
+      return { output: JSON.stringify({ title: current.job.title, state: current.job.state, ...(stand ? { stand } : {}), ...(current.job.mergeError ? { mergeError: current.job.mergeError } : {}), changes }), failed: !!changes && typeof changes === 'object' && 'error' in changes };
     }
     return undefined;
   }
@@ -3764,11 +3739,11 @@ export class Lead {
     const current = task.workers.filter(w => !w.previous);
     const inputs = current.map(w=>({
       id:w.id,name:w.name,project:w.project,part:w.part,assessment:w.assessment,result:w.result,files:w.files,
-      ...(w.branchPending ? { branch: w.reviewSkipped || '独立复审通过，分支还没合并' } : {}),
-      // 统一交付: where it goes, what lands (入库差异) apart from what stays out of git, and the review it passed.
+      ...(w.branchPending ? { branch: '交回了，分支还没合并' } : {}),
+      // 统一交付: where it goes, what lands (入库差异) apart from what stays out of git.
       ...(w.delivery ? { delivery: { target: w.delivery.target, start: w.delivery.start + '@' + w.delivery.base, stage: w.delivery.stageLabel,
         landing: w.delivery.landing ? { count: w.delivery.landing.count, added: w.delivery.landing.added, removed: w.delivery.landing.removed, files: w.delivery.landing.files.map(f => f.path) } : undefined,
-        notLanding: w.delivery.loose, uncommitted: w.delivery.pending, review: w.delivery.review ? w.delivery.review.label + (w.delivery.review.tests ? '；测试：' + w.delivery.review.tests : '') : '' } } : {}),
+        notLanding: w.delivery.loose, uncommitted: w.delivery.pending } } : {}),
     }));
     const proof: Evidence[] = [];
     const home = WORKSPACE_HOME + '/deliverables/' + id + '/';
@@ -3840,7 +3815,7 @@ export class Lead {
     const waiting = (task?.conversations ?? []).filter(item => !task?.retired?.includes(item)).flatMap(conversationId => {
       const current = this.host.job(conversationId);
       const last = this.host.turns(conversationId).at(-1);
-      return current && last && current.job.state === 'review' && !current.job.accepting ? [{ key: this.jobKey(conversationId, current.job, last.id), conversationId }] : [];
+      return current?.job.owner && last && branchStand(current.job, last) === 'back' ? [{ key: this.jobKey(conversationId, current.job, last.id), conversationId }] : [];
     });
     if (!task || !waiting.length) return '';
     const again = new Map(waiting.filter(item => !this.carded(item.key)).map(item => [item.key, item.conversationId] as const));

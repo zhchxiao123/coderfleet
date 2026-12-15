@@ -3,7 +3,7 @@
 import { HELPER_CARD } from './helper-host.js';
 import { commandOf, fixedRule, leaving, pathsOf, serious } from './fixed-rules.js';
 import { record, type Permission } from './state.js';
-import type { Changes, Job } from './jobs.js';
+import type { Changes } from './jobs.js';
 import { DIFFICULTIES, type DispatchRules } from './conf.js';
 import { accountType } from './accounts.js';
 import { clip } from './lead-text.js';
@@ -85,26 +85,25 @@ export function userOnly(permission: Pick<Permission, 'id' | 'title' | 'details'
   return /__|^mcp/i.test(permission.title) && !READS.test(permission.title) ? '要用外部工具「' + permission.title + '」（可能往外发东西）' : '';
 }
 
-/** Why a job cannot be accepted without the user: every reason, or none. */
-export function mergeBlockers(job: Pick<Job, 'review'>, changes: Changes, limits: MergeLimits = MERGE_LIMITS): string[] {
-  const reasons: string[] = [];
-  const review = job.review;
-  if (review?.verdict !== 'pass') {
-    reasons.push(!review ? '没有复审的记录' : review.verdict === 'changes' ? '复审认为要改' : review.verdict === 'failed' ? '复审没跑成' + (review.error ? '（' + clip(review.error, 200) + '）' : '') : '复审没有给出结论');
-  }
+/**
+ * Why a job cannot be merged without the user: every reason, or none. `unreviewed`: why it has no review that lets it in
+ * ('' when it has one, or by its risk needs none).
+ */
+export function mergeBlockers(unreviewed: string, changes: Changes, limits: MergeLimits = MERGE_LIMITS): string[] {
+  const reasons: string[] = unreviewed ? [unreviewed] : [];
   if (changes.files.length > limits.files) reasons.push('改了 ' + changes.files.length + ' 个文件，超过 ' + limits.files + ' 个');
   if (changes.added + changes.removed > limits.lines) reasons.push('改了 ' + (changes.added + changes.removed) + ' 行，超过 ' + limits.lines + ' 行');
   if (changes.files.some(file => file.status === 'deleted')) reasons.push('删了文件');
   return reasons;
 }
 /**
- * The limits a job card may offer to raise the project's to: only when the job's size alone holds it back (review passed,
- * deleting nothing), and to the first step that holds it. Undefined otherwise, also for a job past the last step.
+ * The limits a job card may offer to raise the project's to: only when the job's size alone holds it back (no review
+ * missing, deleting nothing), and to the first step that holds it. Undefined otherwise, also for a job past the last step.
  */
-export function raisedLimits(job: Pick<Job, 'review'>, changes: Changes, limits: MergeLimits = MERGE_LIMITS): MergeLimits | undefined {
-  if (!mergeBlockers(job, changes, limits).length || mergeBlockers(job, changes, { files: Infinity, lines: Infinity }).length) return undefined;
+export function raisedLimits(unreviewed: string, changes: Changes, limits: MergeLimits = MERGE_LIMITS): MergeLimits | undefined {
+  if (!mergeBlockers(unreviewed, changes, limits).length || mergeBlockers(unreviewed, changes, { files: Infinity, lines: Infinity }).length) return undefined;
   return MERGE_STEPS.map(step => ({ files: Math.max(step.files, limits.files), lines: Math.max(step.lines, limits.lines) }))
-    .find(step => (step.files > limits.files || step.lines > limits.lines) && !mergeBlockers(job, changes, step).length);
+    .find(step => (step.files > limits.files || step.lines > limits.lines) && !mergeBlockers(unreviewed, changes, step).length);
 }
 /**
  * How work is started, from the two things the dispatch tool says outright (`branch`, `review`: the model fills them from the
@@ -114,6 +113,7 @@ export function raisedLimits(job: Pick<Job, 'review'>, changes: Changes, limits:
  * directory: its own branch, or read-only. Only the user's own run may start work there, when the user said so.
  */
 export function workMode(input: { branch?: unknown; review?: unknown; deliverable?: unknown }, own = false): WorkMode {
+  // TODO(task-one-owner step 2): `review` is recorded on the branch but not acted on yet; the review comes back as a step of the task.
   const review = input.review === true ? { reviewPolicy: 'required' as const } : input.review === false ? { reviewPolicy: 'skip' as const } : {};
   const reviewed = input.review === true ? '按要求独立复审' : input.review === false ? '按要求不做独立复审（没有复审记录，合并由你定）' : '按风险复审';
   if (input.branch === true) return { job: true, answer: false, ...review, why: '在独立分支上做，' + reviewed + '，合并需授权' };

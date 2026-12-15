@@ -370,8 +370,12 @@ export class TaskRunner {
     return new ControlMailbox(this.paths(project, turn).control, turn.id, turn.controlToken);
   }
 
-  /** `run.cwd`: where the agent works (default: the project root); `run.preamble`: text put before the prompt, not shown as the user's; `run.suggestions`: the agent may guess the user's next message after the turn (Claude). */
-  public async launch(turn: Turn, run: { cwd?: string; preamble?: string; readOnly?: boolean; suggestions?: boolean } = {}): Promise<void> {
+  /**
+   * `run.cwd`: where the agent works (default: the project root); `run.preamble`: text put before the prompt, not shown as the
+   * user's; `run.suggestions`: the agent may guess the user's next message after the turn (Claude); `run.closeBranch`: its
+   * CoderFleet tools include close_branch (a branch the user opened, agent-tools.ts).
+   */
+  public async launch(turn: Turn, run: { cwd?: string; preamble?: string; readOnly?: boolean; suggestions?: boolean; closeBranch?: boolean } = {}): Promise<void> {
     // The turn's own account, never another of the project's: its sign-in and quota are what the turn was started for.
     const project = turn.account ? this.project(turn.projectId, turn.account) : undefined;
     try {
@@ -389,7 +393,7 @@ export class TaskRunner {
       writeShared(paths.spec, JSON.stringify({
         task_id: turn.id, cwd: run.cwd || containerPath('').replace(/\/$/, ''), prompt: (run.preamble ?? '') + turn.prompt, images: turn.images ?? [], auto: turn.auto === true, session_id: turn.resumeId, ...(run.readOnly ? { read_only: true } : {}),
         ...(turn.forkAt ? { fork_session_id: turn.forkAt.sessionId, resume_session_at: turn.forkAt.messageId } : {}),
-        model: project.account.type === 'dsh' ? '' : turn.requestedModel, ...(turn.requestedEffort ? { effort: turn.requestedEffort } : {}), ...(run.suggestions ? { suggestions: true } : {}), env_auth: project.account.auth === 'env',
+        model: project.account.type === 'dsh' ? '' : turn.requestedModel, ...(turn.requestedEffort ? { effort: turn.requestedEffort } : {}), ...(run.suggestions ? { suggestions: true } : {}), ...(run.closeBranch && !run.readOnly ? { close_branch: true } : {}), env_auth: project.account.auth === 'env',
         state_path: inside(turn.id + '.sdk-state.json'), control_module: inside(bundleName + '/control.js'),
         control_directory: inside(turn.id + '.control'), control_token: turn.controlToken,
         permission_timeout: PERMISSION_TIMEOUT_SECONDS, sdk_directory: inside(bundleName + '/claude-agent-sdk'),

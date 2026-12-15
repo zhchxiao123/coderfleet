@@ -350,9 +350,10 @@ export function summary(item: Pick<Schedule, 'projectId' | 'account' | 'prompt' 
     when, ...check,
     '要做的事：' + item.prompt,
     '在哪做：项目 ' + item.projectId + '，账号 ' + account,
-    item.job ? '怎么做：每次在自己的独立分支上做，做完由另一个 AI 独立复审' : '怎么做：直接在项目目录里做，不开分支、不经复审',
+    item.job ? '怎么做：每次在自己的独立分支上做，做完停在分支上，等你在那个对话里说合并或丢掉' : '怎么做：直接在项目目录里做，不开分支',
     item.job
-      ? item.merge ? '合并：复审通过、改动不超过门槛、没删文件时，领航可以自己收下并合并；其余等你定' : '合并：领航不自己合并，每次都等你定'
+      // TODO(task-one-owner): `merge` no longer lets 领航 merge a 定时's branch (it is the user's own); the switch goes with the merge rule.
+      ? '合并：领航不合并；你在那个对话里说合并或丢掉，它照办'
       : '合并：没有合并这一步，改动直接留在项目目录里',
     tools,
     once ? '到点开一个新对话，只触发这一次' : '到点就开一个新对话，反复触发，直到关掉或删除',
@@ -373,11 +374,8 @@ export function runOutcome(run: Run & { gone?: boolean; status?: string; job?: s
   if (run.result === 'failed') return of('没开始：' + (run.note || '出错了'), { tone: 'bad', dot: 'failed' });
   if (run.gone) return of('对话已删除');
   if (run.queued) return of('已排进对话的队列', { link: true });
-  if (run.job) {
-    const words: Record<string, string> = { working: '在做', waiting: '等你', review: '待验收', accepted: '已收下', discarded: '已丢弃' };
-    const dots: Record<string, string> = { working: 'busy', waiting: 'waiting', review: 'running' };
-    return of(words[run.job] ?? run.job, { link: true, dot: dots[run.job] ?? '', tone: run.job === 'waiting' ? 'warn' : '' });
-  }
+  // Its branch closed: how. Open, it reads as the conversation does.
+  if (run.job === 'merged' || run.job === 'dropped') return of(run.job === 'merged' ? '分支已合并' : '分支已丢掉', { link: true });
   if (run.status === 'done') return of('做完了', { link: true, dot: 'running' });
   if (run.status === 'failed') return of('失败了', { link: true, tone: 'bad', dot: 'failed' });
   if (run.status === 'cancelled') return of('被停下了', { link: true });

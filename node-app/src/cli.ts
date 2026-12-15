@@ -4,7 +4,7 @@
 //   init [config]    create the configuration with a random token if missing; print it as JSON
 //   status [config]  exit 0 when the configured service answers its health check
 //   version          print the backend version
-//   job list | show <conversation> | accept|discard <conversation> | start <project> <prompt> | continue <conversation> <prompt>
+//   job list | show <conversation> | start <project> <prompt> | continue <conversation> <prompt>
 //                    在独立分支上做: branch work of the running service (config: --config <path>)
 //   schedule list | show <id> | add <project> <rule> <prompt> [--title <title>] [--job] [--merge] [--account <name>] [--check <cmd>] | edit <id> … | on|off|run|remove <id>  (--yes confirms)
 //                    定时: things the service starts by itself (rule: daily HH:MM | weekly 1,3 HH:MM | every <hours>)
@@ -34,10 +34,8 @@ const flagged = flag >= 0 ? argv.splice(flag, 2)[1] : undefined;
 const [mode, rawPath] = argv;
 const configPath = resolve(flagged || (mode === 'job' || mode === 'schedule' || mode === 'helper' || mode === 'containers' || mode === 'image' ? '' : rawPath) || join(home, 'config.json'));
 
-const JOB_STATES: Readonly<Record<string, string>> = { working: '在做', waiting: '等你', review: '待验收', accepted: '已收下', discarded: '已丢弃' };
-interface JobView { conversationId: string; projectId: string; title: string; branch: string; state: string; error?: string; mergeError?: string; mergedInto?: string; createdAt: string;
-  phase?: string; reason?: string;
-  review?: { account: string; verdict: string; reasons?: string; error?: string } }
+const JOB_STATES: Readonly<Record<string, string>> = { open: '开着', merged: '已合并', dropped: '已丢掉' };
+interface JobView { conversationId: string; projectId: string; title: string; branch: string; state: string; mergeError?: string; mergedInto?: string; createdAt: string }
 
 /** Calls the running service with the configured token. */
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -73,27 +71,15 @@ async function jobCommand(verb: string | undefined, args: string[]): Promise<voi
     console.log(list.length ? list.map(jobLine).join('\n') : '没有在独立分支上做的活');
   } else if (verb === 'show' && args[0]) {
     const { job, earlier } = await call<{ job: JobView | null; earlier?: JobView[] }>('GET', 'conversations/' + args[0] + '/job');
-    if (!job) throw new Error('这个对话没有在做的事');
+    if (!job) throw new Error('这个对话没有独立分支');
     // The conversation's earlier jobs first, then the current one in full.
     for (const past of earlier ?? []) console.log(jobLine(past));
     console.log(jobLine(job));
-    if (job.error) console.log('出错：' + job.error);
-    if (job.phase === 'reviewing') console.log('复审中…');
-    else if (job.review) {
-      console.log('复审：' + ({ pass: '通过', changes: '要改', unclear: '没给出结论', failed: '没跑成' }[job.review.verdict] ?? job.review.verdict) + (job.review.error ? '，' + job.review.error : ''));
-      if (job.review.reasons && job.review.verdict !== 'pass') console.log(job.review.reasons.split('\n').map(line => '  ' + line).join('\n'));
-    }
-    if (job.reason === 'merge') console.log('收下了，还没有合并：它在对话里说了原因，回它一句它就接着合并');
     if (job.mergeError) console.log(job.mergeError);
-    if (job.state === 'accepted') console.log(job.mergedInto ? '合并进了 ' + job.mergedInto : '没有要合并的改动');
+    if (job.state === 'merged') console.log(job.mergedInto ? '合并进了 ' + job.mergedInto : '没有要合并的改动');
     const changes = await call<{ files: { path: string; added: number; removed: number }[]; added: number; removed: number }>('GET', 'conversations/' + args[0] + '/job/changes');
     console.log('变更 ' + changes.files.length + ' 个文件  +' + changes.added + ' -' + changes.removed);
     for (const file of changes.files) console.log('  +' + file.added + ' -' + file.removed + '  ' + file.path);
-  } else if ((verb === 'accept' || verb === 'discard') && args[0]) {
-    const { job } = await call<{ job: JobView }>('POST', 'conversations/' + args[0] + '/job/' + verb, {});
-    console.log(jobLine(job));
-    // Accepting hands the merge to the agent: where it goes, or what it asks, is in the conversation.
-    if (verb === 'accept') console.log('已经让它合并：合并好就自动收下；它拿不准合并到哪会先问，用 job show ' + args[0] + ' 看结果');
   } else if (verb === 'start' && args[0] && args[1]) {
     const conversation = await call<{ id: string }>('POST', 'conversations', { projectId: args[0] });
     try { await call('POST', 'conversations/' + conversation.id + '/turns', { prompt: args.slice(1).join(' '), job: true }); }
@@ -103,7 +89,7 @@ async function jobCommand(verb: string | undefined, args: string[]): Promise<voi
     // In a conversation already going: from this message on it works in its own branch.
     await call('POST', 'conversations/' + args[0] + '/turns', { prompt: args.slice(1).join(' '), job: true });
     console.log(args[0]);
-  } else throw new Error('Usage: coderfleet-backend job list | show <conversation> | accept|discard <conversation> | start <project> <prompt> | continue <conversation> <prompt> [--config config.json]');
+  } else throw new Error('Usage: coderfleet-backend job list | show <conversation> | start <project> <prompt> | continue <conversation> <prompt> [--config config.json]');
 }
 
 interface RunView { at: string; result: string; conversationId?: string; note?: string; manual?: boolean; gone?: boolean; name?: string; status?: string; error?: string; job?: string; outcome?: { text: string }; check?: { command: string; exitCode: number | null; ms: number; timedOut: boolean; output: string } }
