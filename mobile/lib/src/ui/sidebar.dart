@@ -141,7 +141,25 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   bool expanded = true;
   bool overlayOpen = false;
   // 1 = shown. Driven toward the wanted state from wherever they are, so a second tap mid-way turns them around.
-  late final _dock = AnimationController(vsync: this, value: 1);
+  late final _dock = AnimationController(vsync: this, value: 1)
+    // Still: no second tap left to catch where the first one was.
+    ..addStatusListener((status) {
+      if (status.isAnimating || _catchAt == null || !mounted) return;
+      setState(() => _catchAt = null);
+    });
+
+  /// Where the toggle was (in this layout's box) when it was pressed, read by [_toggle] right after.
+  Rect? _pressedAt;
+
+  /// While the docked list moves, the main pane and its toolbar button move with it: a second tap at the
+  /// point of the first lands here and turns the motion back, instead of on whatever has come under it.
+  Rect? _catchAt;
+
+  void _notePress(BuildContext toggle) {
+    final box = toggle.findRenderObject(), root = context.findRenderObject();
+    if (box is! RenderBox || root is! RenderBox || !box.attached || !box.hasSize) return;
+    _pressedAt = box.localToGlobal(Offset.zero, ancestor: root) & box.size;
+  }
   late final _slide = AnimationController(vsync: this)
     // Fully closed: the toolbar's own button takes over from the one floating above the overlay.
     ..addStatusListener((status) {
@@ -153,6 +171,10 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
 
   Widget? get _list =>
       widget.contextList ?? (widget.keepsListPlace ? ColoredBox(color: listPaneColor(context)) : null);
+
+  /// The list a layout can show: the docked column keeps its place for a list on its way ([_list]); the
+  /// portrait overlay only ever opens on a real one.
+  Widget? _listFor(LayoutClass layout) => layout == LayoutClass.expanded ? _list : widget.contextList;
 
   // Every toolbar and floating toggle under this layout, so the keyboard focus can follow the button
   // from one copy to the other when the overlay comes or goes.
@@ -193,9 +215,14 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   }
 
   void _toggle(LayoutClass layout) {
-    if (_list == null) return;
+    final at = _pressedAt;
+    _pressedAt = null;
+    if (_listFor(layout) == null) return;
     if (layout == LayoutClass.expanded) {
-      setState(() => expanded = !expanded);
+      setState(() {
+        expanded = !expanded;
+        if (at != null && motionOf(context, sidebarMotion) != Duration.zero) _catchAt = at;
+      });
       _drive(_dock, expanded);
     } else if (layout == LayoutClass.medium) {
       final keyboard = _toggleHasFocus;
@@ -214,11 +241,12 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   @override
   void didUpdateWidget(WorkspaceLayout oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_list == null && overlayOpen) {
+    if (widget.contextList == null && overlayOpen) {
       overlayOpen = false;
       _slide.value = 0;
     }
     if (widget.section != oldWidget.section) {
+      _catchAt = null;
       // Another rail page: no list still narrowing or sliding beside it.
       _dock
         ..stop()
@@ -241,7 +269,7 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   @override
   Widget build(BuildContext context) {
     final layout = layoutClassOf(context);
-    final hasList = _list != null;
+    final hasList = _listFor(layout) != null;
     if (layout != LayoutClass.medium && (overlayOpen || _slide.value > 0)) {
       // Leaving the portrait width (rotation, split view): the overlay and its scrim go at once, no slide
       // (outside that width they are not built at all; the controller is reset for the way back).
@@ -283,12 +311,30 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
   }
 
   Widget _buildBody(BuildContext context, LayoutClass layout, bool hasList) {
+    final catchAt = layout == LayoutClass.expanded ? _catchAt : null;
+    // Keep widget.child at one stable tree depth across compact <-> medium <-> expanded
+    // so open conversations never lose drafts, scroll position or focus on resize.
+    return Stack(fit: StackFit.expand, children: [
+      _buildPanes(context, layout, hasList),
+      if (catchAt != null)
+        Positioned.fromRect(
+          key: const ValueKey('toggle-catcher'),
+          rect: catchAt,
+          // Not a second button: no focus, no semantics; the toolbar's toggle stays the one way in by keyboard.
+          child: ExcludeSemantics(
+            child: TextFieldTapRegion(
+              child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _toggle(LayoutClass.expanded)),
+            ),
+          ),
+        ),
+    ]);
+  }
+
+  Widget _buildPanes(BuildContext context, LayoutClass layout, bool hasList) {
     final showRail = layout != LayoutClass.compact;
     final showDocked = layout == LayoutClass.expanded && hasList;
     final dockShown = showDocked && expanded;
     final hasOverlay = layout == LayoutClass.medium && hasList;
-    // Keep widget.child at one stable tree depth across compact <-> medium <-> expanded
-    // so open conversations never lose drafts, scroll position or focus on resize.
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -349,10 +395,14 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
-                            GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: _closeOverlay,
-                              child: ColoredBox(color: Colors.black.withValues(alpha: 0.22 * shown)),
+                            // Part of the chat input's tap region: a mouse click on the scrim closes the list
+                            // and leaves the draft focused, as a touch does.
+                            TextFieldTapRegion(
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: _closeOverlay,
+                                child: ColoredBox(color: Colors.black.withValues(alpha: 0.22 * shown)),
+                              ),
                             ),
                             // Clipped to the main pane: the list comes out from under the rail's edge, never over it.
                             ClipRect(
@@ -390,7 +440,7 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> with TickerProviderSt
                             child: MediaQuery.removePadding(
                               context: context,
                               removeTop: true,
-                              child: _list ?? const SizedBox.shrink(),
+                              child: widget.contextList ?? const SizedBox.shrink(),
                             ),
                           ),
                         ],
@@ -553,7 +603,10 @@ class _SidebarToggleState extends State<SidebarToggle> {
           duration: motionOf(context, const Duration(milliseconds: 150)),
           builder: (context, color, _) => Icon(CupertinoIcons.sidebar_left, size: 21, color: color),
         ),
-        onPressed: scope.toggle,
+        onPressed: () {
+          _layout?._notePress(context);
+          scope.toggle();
+        },
       ),
     ));
   }

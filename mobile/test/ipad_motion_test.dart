@@ -696,6 +696,200 @@ void main() {
     await teardown(tester);
   });
 
+  testWidgets('landscape: a second tap at the first tap\'s point mid-motion turns the dock back, never hits the list', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1133, 744);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend()..seedDemo();
+    await pumpApp(tester, fake, openHistory: false);
+    await tester.tap(find.text('请帮我梳理一下服务启动流程').first);
+    await settle(tester);
+    final dock = find.byKey(const ValueKey('context-dock'));
+    Color? tab(String label) =>
+        tester.widget<Text>(find.descendant(of: dock, matching: find.text(label)).first).style?.color;
+    List<Color?> tabs() => [for (final label in ['全部', '领航派发', '我发起的']) tab(label)];
+    final catcher = find.byKey(const ValueKey('toggle-catcher'));
+
+    // From collapsed: open at P, at 60ms tap P again (the button has moved with the main pane; P is over the list now).
+    await tester.tap(find.byTooltip('收起侧栏'));
+    await frame(tester, 1);
+    await frame(tester, 300);
+    expect(dockWidth(tester), 0);
+    final closedAt = tester.getCenter(find.byTooltip('打开侧栏'));
+    await tester.tapAt(closedAt);
+    await frame(tester, 1);
+    await frame(tester, 60, 'same-point-expand-060ms');
+    final opening = dockWidth(tester);
+    expect(opening, inExclusiveRange(0, 264));
+    expect(tester.getCenter(find.byType(SidebarToggle)).dx, greaterThan(closedAt.dx + 100));
+    final filters = tabs();
+    // One keyboard entry only: whatever catches the second tap takes no focus.
+    expect(find.byType(SidebarToggle), findsOneWidget);
+    if (catcher.evaluate().isNotEmpty) expect(find.descendant(of: catcher, matching: find.byType(Focus)), findsNothing);
+    await tester.tapAt(closedAt);
+    await frame(tester, 16, 'same-point-expand-reversed-076ms');
+    expect(dockWidth(tester), lessThanOrEqualTo(opening + 1));
+    await frame(tester, 300);
+    expect(dockWidth(tester), 0, reason: 'the second tap turned it back');
+    expect(catcher, findsNothing);
+
+    // From open: fold at Q, at 60ms tap Q again.
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await frame(tester, 1);
+    await frame(tester, 300);
+    expect(dockWidth(tester), 264);
+    final before = tabs();
+    expect(before, filters, reason: 'no filter chosen by the second tap');
+    final openAt = tester.getCenter(find.byTooltip('收起侧栏'));
+    await tester.tapAt(openAt);
+    await frame(tester, 1);
+    await frame(tester, 60, 'same-point-collapse-060ms');
+    final closing = dockWidth(tester);
+    expect(closing, inExclusiveRange(0, 264));
+    await tester.tapAt(openAt);
+    await frame(tester, 16);
+    expect(dockWidth(tester), greaterThanOrEqualTo(closing - 1));
+    await frame(tester, 300);
+    expect(dockWidth(tester), 264, reason: 'the second tap turned it back');
+    expect(tabs(), before);
+    expect(catcher, findsNothing);
+
+    // Once still, the list's own controls take taps again, and the toolbar button is the toggle.
+    await tester.tapAt(tester.getCenter(find.descendant(of: dock, matching: find.text('我发起的'))));
+    await tester.pump();
+    expect(tab('我发起的'), isNot(before[2]));
+    await tester.tapAt(tester.getCenter(find.descendant(of: dock, matching: find.text('全部'))));
+    await tester.pump();
+    expect(tabs(), before);
+    await tester.tapAt(openAt);
+    await frame(tester, 1);
+    await frame(tester, 300);
+    expect(dockWidth(tester), 0);
+    await teardown(tester);
+  });
+
+  testWidgets('portrait: a mouse click on the scrim closes the overlay and the input keeps its focus and draft', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(744, 1133);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    await longChat(fake);
+    await pumpApp(tester, fake);
+    await tester.tap(find.text('检查横屏动效').first);
+    await settle(tester);
+    final field = find.byType(TextField);
+    await tester.enterText(field, '遮罩鼠标');
+    bool inputFocused() =>
+        tester.widget<EditableText>(find.descendant(of: field.first, matching: find.byType(EditableText))).focusNode.hasFocus;
+    await tester.tapAt(tester.getCenter(find.byTooltip('打开侧栏')), kind: PointerDeviceKind.mouse);
+    await frame(tester, 1);
+    await frame(tester, 300);
+    expect(tester.getTopLeft(overlayList).dx, 54);
+    expect(inputFocused(), isTrue);
+    await tester.tapAt(const Offset(600, 500), kind: PointerDeviceKind.mouse);
+    await frame(tester, 1);
+    await frame(tester, 60, 'mouse-scrim-close-060ms');
+    expect(overlayPanel, findsOneWidget, reason: 'still closing');
+    expect(inputFocused(), isTrue, reason: 'mid-close');
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+    await frame(tester, 300, 'mouse-scrim-close-done');
+    expect(overlayPanel, findsNothing);
+    expect(inputFocused(), isTrue, reason: 'after the close');
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+    tester.testTextInput.enterText('遮罩鼠标，接着打字');
+    await tester.pump();
+    expect(find.text('遮罩鼠标，接着打字'), findsOneWidget);
+    // A mouse click on the page itself (not the scrim) still takes the focus out of the input, as anywhere outside it.
+    await tester.tapAt(const Offset(400, 400), kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    expect(inputFocused(), isFalse);
+    await teardown(tester);
+  });
+
+  testWidgets('portrait 领航: no toggle, overlay or scrim until its list is there; then it opens as usual', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(resetDebugVars);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(744, 1133);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend()..seedDemo();
+    fake.seedLead();
+    seedBoard(fake);
+    await pumpApp(tester, fake, openHistory: false);
+    await settle(tester);
+    final rail = find.byType(WorkspaceRail);
+    Future<void> pick(String tooltip) => tester.tap(find.descendant(of: rail, matching: find.byTooltip(tooltip)));
+    Future<void> shortcut() async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.backslash);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await frame(tester, 1);
+      await frame(tester, 300);
+    }
+
+    void nothingToOpen(String when) {
+      expect(find.byType(SidebarToggle), findsNothing, reason: when);
+      expect(overlayPanel, findsNothing, reason: when);
+    }
+
+    var gate = Completer<void>();
+    fake.leadChangesGate = gate.future;
+    await pick('领航');
+    await frame(tester, 0);
+    nothingToOpen('waiting, first frame');
+    await frame(tester, 200, 'portrait-lead-waiting');
+    nothingToOpen('waiting');
+    await shortcut();
+    nothingToOpen('waiting, after ⌘\\');
+    // Rotating while waiting: landscape keeps the column's place, portrait still has nothing to open.
+    tester.view.physicalSize = const Size(1133, 744);
+    await tester.pump();
+    expect(dockWidth(tester), 264);
+    tester.view.physicalSize = const Size(744, 1133);
+    await tester.pump();
+    await frame(tester, 16);
+    nothingToOpen('waiting, rotated back');
+    gate.complete();
+    fake.leadChangesGate = null;
+    await settle(tester);
+    // The list is there: the toggle shows and opens it.
+    expect(find.byType(SidebarToggle), findsOneWidget);
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await frame(tester, 1);
+    await frame(tester, 300, 'portrait-lead-open');
+    expect(tester.getTopLeft(overlayList).dx, 54);
+    expect(find.descendant(of: overlayPanel, matching: find.text('全部频道')), findsOneWidget);
+    await tester.tapAt(const Offset(600, 500));
+    await frame(tester, 1);
+    await frame(tester, 300);
+    expect(overlayPanel, findsNothing);
+
+    // First answer a failure: nothing to open before or after.
+    await pick('对话');
+    await settle(tester);
+    gate = Completer<void>();
+    fake.leadChangesGate = gate.future;
+    fake.leadDown = http.Response('offline', 502);
+    await pick('领航');
+    await frame(tester, 0);
+    await frame(tester, 200);
+    nothingToOpen('waiting for a failure');
+    gate.complete();
+    fake.leadChangesGate = null;
+    await settle(tester);
+    nothingToOpen('after the failure');
+    await shortcut();
+    nothingToOpen('after the failure, ⌘\\');
+    fake.leadDown = null;
+    await tester.pump(const Duration(seconds: 5));
+    await settle(tester);
+    await teardown(tester);
+  });
+
   testWidgets('reduced motion: list and overlay switch in one frame, rail pages without a fade', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(resetDebugVars);
@@ -853,10 +1047,11 @@ void main() {
         final toggle = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<SidebarToggle>();
         final input = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>() != null;
         final focus = toggle != null ? (toggle.floating ? 'floating toggle' : 'toolbar toggle') : input ? 'chat input' : 'elsewhere';
-        return '${dockWidth(tester).toStringAsFixed(1)},$overlay,${fade.toStringAsFixed(3)},$focus';
+        final toggles = find.byType(SidebarToggle).hitTestable().evaluate().length;
+        return '${dockWidth(tester).toStringAsFixed(1)},$overlay,${fade.toStringAsFixed(3)},$focus,$toggles';
       }
 
-      final log = StringBuffer('frame,t_ms,dock_width,overlay_left,page_opacity,focus,event\n00,before,${measured()},screen before the input\n');
+      final log = StringBuffer('frame,t_ms,dock_width,overlay_left,page_opacity,focus,toggles,event\n00,before,${measured()},screen before the input\n');
       await screenshot(tester, '$shots/rec-$name-00.png');
       await action();
       await tester.pump();
@@ -885,6 +1080,17 @@ void main() {
     await tester.pump();
     await record('landscape-mouse-collapse', click);
     await record('landscape-mouse-expand', click);
+    // A second tap at the first tap's point, 60ms in (the button has moved with the main pane): it turns back.
+    final openAt = tester.getCenter(find.byTooltip('收起侧栏'));
+    await record('landscape-same-point-collapse', () => tester.tapAt(openAt),
+        frames: 16, taps: {3: ('tap again at the first tap\'s point right after this frame', () => tester.tapAt(openAt))});
+    await tester.tap(find.byTooltip('收起侧栏'));
+    await settle(tester);
+    final closedAt = tester.getCenter(find.byTooltip('打开侧栏'));
+    await record('landscape-same-point-expand', () => tester.tapAt(closedAt),
+        frames: 16, taps: {3: ('tap again at the first tap\'s point right after this frame', () => tester.tapAt(closedAt))});
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await settle(tester);
     // 领航 whose first answer takes 160ms: the column waits at its width, empty, then the list shows in place.
     final slow = Completer<void>();
     fake.leadChangesGate = slow.future;
@@ -923,6 +1129,9 @@ void main() {
     await tester.pump();
     await record('portrait-mouse-open', click);
     await record('portrait-mouse-close', click);
+    await click();
+    await settle(tester);
+    await record('portrait-mouse-scrim-close', () => tester.tapAt(const Offset(600, 500), kind: PointerDeviceKind.mouse));
     // Keyboard: Tab to the toolbar toggle, then Space; the focus follows the button.
     for (var i = 0; i < 40; i++) {
       final toggle = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<SidebarToggle>();
@@ -935,6 +1144,16 @@ void main() {
     await record('portrait-key-close', space);
     await record('portrait-key-reverse', space,
         frames: 16, taps: {3: ('Space again right after this frame', space)});
+    // 领航 whose first answer takes 160ms, in portrait: no toggle (nothing to open) until its list is there.
+    final slowPortrait = Completer<void>();
+    fake.leadChangesGate = slowPortrait.future;
+    await record('portrait-lead-slow', () => pick('领航'), frames: 14, taps: {
+      8: ('first answer of 领航 arrives right after this frame', () async {
+        slowPortrait.complete();
+        fake.leadChangesGate = null;
+      }),
+    });
+    await record('portrait-lead-open', () => tester.tap(find.byTooltip('打开侧栏')));
     await teardown(tester);
   }, skip: shots.isEmpty);
 }
