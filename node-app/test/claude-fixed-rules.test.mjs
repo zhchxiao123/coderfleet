@@ -13,7 +13,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { ControlMailbox } from '../dist/control.js';
 import { fixedRule, serious } from '../dist/fixed-rules.js';
-import { mustAsk } from '../dist/lead.js';
+import { mustAsk } from '../dist/lead-work.js';
 import { boot } from '../helper/test/support.mjs';
 
 const app = fileURLToPath(new URL('..', import.meta.url));
