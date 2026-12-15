@@ -224,7 +224,8 @@ export async function environment({ accounts = '', projects = (project) => '', b
   const config = join(root, 'config.json');
   const servicePort = await port();
   await writeFile(config, JSON.stringify({ token, port: servicePort, dockerPath: join(bin, 'docker'), workspace: 'workspace', stateDirectory: 'state' }));
-  let server = await serve(config);
+  // (领航 puts a task's events to its session at once: the few seconds it gathers them for are lead-session.test.mjs's to test.)
+  let server = await serve(config, { leadGatherMs: 0 });
   const stop = () => new Promise(done => { server.close(done); server.closeAllConnections(); });
   const base = 'http://127.0.0.1:' + servicePort + '/v1/';
   // No keep-alive: a restarted service must not see requests on a socket the old one closed.
@@ -265,7 +266,7 @@ export async function environment({ accounts = '', projects = (project) => '', b
     delete: path => call('DELETE', path),
     put: (path, value) => call('PUT', path, value),
     del: path => call('DELETE', path),
-    async restart() { await stop(); server = await serve(config); },
+    async restart() { await stop(); server = await serve(config, { leadGatherMs: 0 }); },
     async close() {
       await stop();
       // Detached workers may still be finishing in the project directory.
