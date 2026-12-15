@@ -229,12 +229,12 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
         feed?.stop();
       } else if (feed != null) {
         // What the next answers are compared with: the list as the feed last had it, when the user was on a list or on a
-        // page with neither list nor chat (新对话: the feed rests there, its list still the one the user last had). From a
-        // chat (what ended there was seen there) or while searching, the next answer is the start instead.
-        final shown = !searching;
+        // page with neither list nor chat (新对话, search results: the feed rests there, its list still the one the user
+        // last had; conversations started since are told by BackgroundWatch from the backend's times). From a chat
+        // (what ended there was seen there) the next answer is the start instead.
         _endSearch();
         final known = _listShown || !_inChat;
-        _watch.start(feed!, current: known && shown);
+        _watch.start(feed!, current: known);
         if (!known) feed!.resync();
         feed!.start();
       }
@@ -368,6 +368,9 @@ class _ConversationsScreenState extends State<ConversationsScreen> with WidgetsB
 
   /// 全部项目 or one project to search in, as the desktop's project line.
   Future<void> _pickProject(ConversationFeed current, Search search) async {
+    // The list may be resting (search results hide it): projects added since must be choosable.
+    if (current.projectsStale) await current.refreshProjects().catchError((_) {});
+    if (!mounted || feed != current) return;
     final pins = await projectPins(current.client);
     if (!mounted || feed != current) return;
     final eligible = current.projects.where((item) => item.canChat).toList()..sort((a, b) => a.name.compareTo(b.name));

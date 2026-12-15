@@ -104,6 +104,21 @@ List<ConversationEvent> conversationEvents(List<Conversation> previous, List<Con
   return events;
 }
 
+/// Conversations [previous] did not have that started after it: newer than anything in it, both by the backend's own
+/// clock (`updatedAt`), so the user was never shown them. Whatever they already ended with or wait on is news, told by
+/// [conversationEvents] as if they had been at work. A conversation older than the list (one that only came back onto
+/// its page) is not news. The phone's clock is not used: the backend's answer carries none of its own to compare with.
+List<ConversationEvent> arrivalEvents(List<Conversation> previous, List<Conversation> current) {
+  final known = {for (final item in previous) item.id};
+  DateTime? newest;
+  for (final item in previous) {
+    if (newest == null || item.updatedAt.isAfter(newest)) newest = item.updatedAt;
+  }
+  final arrived = [for (final item in current) if (!known.contains(item.id) && (newest == null || item.updatedAt.isAfter(newest))) item];
+  final atWork = [for (final item in arrived) Conversation(id: item.id, projectId: item.projectId, name: item.name, status: 'running', attention: false, updatedAt: item.updatedAt, turns: item.turns)];
+  return conversationEvents(atWork, arrived);
+}
+
 abstract class Notifier {
   /// Asks for permission (once per install, by the OS).
   Future<void> init();
@@ -169,8 +184,8 @@ class BackgroundWatch {
   ConversationFeed? _feed;
 
   /// The app left the foreground: what the feed reports from now on is compared with the list the
-  /// user last saw. When the feed was paused (a chat was open) its list is stale, so its next answer
-  /// becomes the baseline instead.
+  /// user last saw (`current`), even when the feed has rested since (no list on screen). With a chat
+  /// open, what ended there was seen there: the feed's next answer becomes the baseline instead.
   void start(ConversationFeed feed, {required bool current}) {
     stop();
     _feed = feed..addListener(_changed);
@@ -199,7 +214,7 @@ class BackgroundWatch {
     if (previous == null) return;
     final tasks = taskEvents(before, _tasks, _feed!.client.profile.id);
     final covered = tasks.expand((e) => e.task!.conversations).toSet();
-    for (final event in [...conversationEvents(previous, current), ...tasks, ...scheduleEvents(failures, _failures), ...leadEvents(said, _said, _feed!.client.profile.id)]) {
+    for (final event in [...conversationEvents(previous, current), ...arrivalEvents(previous, current), ...tasks, ...scheduleEvents(failures, _failures), ...leadEvents(said, _said, _feed!.client.profile.id)]) {
       if (event.kind == ConversationEventKind.done && covered.contains(event.conversation.id)) continue;
       unawaited(notifier.show(event).catchError((_) {}));
     }

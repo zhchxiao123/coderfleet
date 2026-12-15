@@ -22,7 +22,7 @@ import 'test_app.dart';
 
 /// What another client (the desktop, 领航) did: the backend's summary of [row] now says [turn].
 void say(FakeBackend fake, Map<String, dynamic> row, String turn, {String status = 'running', String says = ''}) {
-  row..['turn'] = turn..['status'] = status..['says'] = says..['updatedAt'] = DateTime.now().toUtc().toIso8601String();
+  row..['turn'] = turn..['status'] = status..['says'] = says..['updatedAt'] = currentTime().toUtc().toIso8601String();
   fake.changed();
 }
 
@@ -235,7 +235,7 @@ void main() {
     addTearDown(tester.view.reset);
     final fake = FakeBackend();
     for (var index = 0; index < 34; index++) {
-      fake.conversation('coderfleet', '旧对话 $index', updatedAt: DateTime.now().subtract(Duration(days: 3, minutes: index)))['turn'] = '';
+      fake.conversation('coderfleet', '旧对话 $index', updatedAt: currentTime().subtract(Duration(days: 3, minutes: index)))['turn'] = '';
     }
     final mine = fake.conversation('coderfleet', '核实启动机制')..['turn'] = '';
     await pumpApp(tester, fake, openHistory: false);
@@ -465,7 +465,7 @@ void main() {
     addTearDown(tester.view.reset);
     final fake = FakeBackend();
     for (var index = 0; index < 25; index++) {
-      fake.conversation('coderfleet', '旧对话 $index', updatedAt: DateTime.now().subtract(Duration(days: 3, minutes: index)))['turn'] = '';
+      fake.conversation('coderfleet', '旧对话 $index', updatedAt: currentTime().subtract(Duration(days: 3, minutes: index)))['turn'] = '';
     }
     final mine = fake.conversation('coderfleet', '核实启动机制')..['turn'] = '';
     await pumpApp(tester, fake, openHistory: false);
@@ -593,7 +593,7 @@ void main() {
     const other = 'http://192.168.1.30:8877';
     final fake = FakeBackend(reachable: {profile.address, other});
     for (var index = 0; index < 30; index++) {
-      fake.conversation('coderfleet', '旧对话 $index', updatedAt: DateTime.now().subtract(Duration(days: 3, minutes: index)))['turn'] = '';
+      fake.conversation('coderfleet', '旧对话 $index', updatedAt: currentTime().subtract(Duration(days: 3, minutes: index)))['turn'] = '';
     }
     final state = await pumpApp(tester, fake, openHistory: false);
     contextPlace(tester).jumpTo(500);
@@ -778,6 +778,127 @@ void main() {
     expect(polls(fake), greaterThan(quiet));
     expect(find.text('在跑'), findsOneWidget);
     await shot(tester, 'iphone-search-closed');
+    await teardown(tester);
+  });
+
+  // ── The fifth review (of b51cd40a). ──
+
+  Future<void> away(WidgetTester tester) async {
+    for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+  }
+  Future<void> back(WidgetTester tester) async {
+    for (final state in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await settle(tester, 2);
+  }
+  List<(String, ConversationEventKind)> told(_Notifier notifier) => [for (final event in notifier.shown) (event.conversation.name, event.kind)];
+
+  testWidgets('iPhone 新对话: a conversation started elsewhere after the list rested ends as the phone leaves: told once', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    fake.conversation('coderfleet', '早就做完的', updatedAt: currentTime().subtract(const Duration(hours: 1)))['turn'] = '';
+    final notifier = _Notifier();
+    await pumpApp(tester, fake, openHistory: false, notifier: notifier);
+    await settle(tester, 4);
+    final quiet = polls(fake);
+    final fresh = fake.conversation('coderfleet', '另一端新开的');
+    say(fake, fresh, 'ai'); // started on the desktop; the phone's list rests and never saw it
+    await settle(tester, 4);
+    expect(polls(fake), quiet);
+    await away(tester);
+    say(fake, fresh, '', status: 'done'); // ends as the phone leaves, before any background answer
+    await settle(tester, 6);
+    expect(told(notifier), [('另一端新开的', ConversationEventKind.done)]);
+    await back(tester);
+    await away(tester);
+    await settle(tester, 4);
+    expect(told(notifier), hasLength(1), reason: 'not told again');
+    await back(tester);
+    await teardown(tester);
+  });
+
+  testWidgets('a finished conversation that only comes back onto the page in the background is not news', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    final oldest = fake.conversation('coderfleet', '最早做完的', updatedAt: currentTime().subtract(const Duration(days: 9)));
+    oldest['turn'] = '';
+    for (var index = 0; index < 30; index++) {
+      fake.conversation('coderfleet', '对话 $index', updatedAt: currentTime().subtract(Duration(days: 2, minutes: index)))['turn'] = '';
+    }
+    final notifier = _Notifier();
+    await pumpApp(tester, fake, openHistory: false, notifier: notifier);
+    await settle(tester, 4);
+    await away(tester);
+    // One on the page is archived on the desktop: the oldest, long done, moves up onto the 30-long page.
+    fake.conversations.firstWhere((row) => row['name'] == '对话 0')['archived'] = true;
+    fake.changed();
+    await settle(tester, 6);
+    expect(notifier.shown, isEmpty);
+    await back(tester);
+    await teardown(tester);
+  });
+
+  testWidgets('iPhone search results into the background: a turn that ends before the first background answer is told once', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final fake = FakeBackend();
+    final mine = fake.conversation('coderfleet', '核实启动机制');
+    say(fake, mine, 'ai');
+    final notifier = _Notifier();
+    await pumpApp(tester, fake, notifier: notifier); // the history, then a search
+    await tester.tap(find.byTooltip('搜索对话'));
+    await settle(tester, 2);
+    await tester.enterText(find.byType(TextField).first, '核实');
+    await settle(tester, 4);
+    expect(find.byKey(const ValueKey('searchProject')), findsOneWidget);
+    await away(tester);
+    say(fake, mine, '', status: 'done');
+    await settle(tester, 6);
+    expect(told(notifier), [('核实启动机制', ConversationEventKind.done)]);
+    await back(tester);
+    await away(tester);
+    await settle(tester, 4);
+    expect(told(notifier), hasLength(1));
+    await back(tester);
+    await teardown(tester);
+  });
+
+  testWidgets('iPhone search results: 全部项目 offers a project added meanwhile; the search works with it; the history stays quiet', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final saved = timeSource;
+    addTearDown(() => timeSource = saved);
+    final fake = FakeBackend();
+    fake.conversation('coderfleet', '核实启动机制')['turn'] = '';
+    await pumpApp(tester, fake);
+    await tester.tap(find.byTooltip('搜索对话'));
+    await settle(tester, 2);
+    await tester.enterText(find.byType(TextField).first, '核实');
+    await settle(tester, 4);
+    final quiet = polls(fake);
+    fake.projects.add({...fake.projects.first, 'id': 'new-app', 'name': 'new-app'});
+    timeSource = () => saved().add(const Duration(minutes: 2));
+    await settle(tester, 2);
+    await tester.tap(find.byKey(const ValueKey('searchProject')));
+    await settle(tester, 4);
+    expect(find.text('new-app'), findsOneWidget);
+    await shot(tester, 'iphone-search-project-picker');
+    final searched = fake.queries.where((url) => url.path.endsWith('/search')).length;
+    await tester.tap(find.text('new-app'));
+    await settle(tester, 4);
+    final last = fake.queries.where((url) => url.path.endsWith('/search')).toList();
+    expect(last.length, greaterThan(searched), reason: 'the search asks again in its new scope');
+    expect(last.last.queryParameters['project'], 'new-app');
+    expect(polls(fake), quiet, reason: 'the history list stays rested');
     await teardown(tester);
   });
 }
