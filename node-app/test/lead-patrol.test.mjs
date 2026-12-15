@@ -267,7 +267,7 @@ test('a turn 领航 read and found nothing in is not the patrol\'s to find again
     await look(lead);
     assert.equal(r.llm.requests.length, 1);
     // (Nothing pending in its task: the overall check came by itself.)
-    assert.equal(r.checks.length, 2);
+    assert.equal(r.checks.length, 1);
     assert.equal(lead.view().items.filter(item => item.type === 'seen').length, 1);
     time.forward(PATROL_EVERY_MS);
     await look(lead);
